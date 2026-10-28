@@ -3,7 +3,9 @@ import { rpc } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
 import Modal from "../components/Modal";
+import { Card, PageBody, PageHeader, SettingsRow, SettingsSection, StatusDot, type Tone } from "../components/ui";
 import { IconDownload, IconPlus, IconRefresh, IconStop, IconUpload, IconX } from "../icons";
+import "../styles/insights.css";
 import {
   parseReleaseNoticeJson,
   releaseNoticeJson,
@@ -244,11 +246,13 @@ function formatBytes(value?: number): string {
   return `${(size / 1024 ** 3).toFixed(2)} GB`;
 }
 
-function statusOf(release: Release): { label: string; className: string } {
-  if (release.status === "withdrawn") return { label: "已撤回", className: "neutral" };
-  if (release.status === "published") return { label: "已发布", className: "ok" };
-  return { label: "草稿", className: "warn" };
+function statusOf(release: Release): { label: string; tone: Tone } {
+  if (release.status === "withdrawn") return { label: "已撤回", tone: "off" };
+  if (release.status === "published") return { label: "已发布", tone: "ok" };
+  return { label: "草稿", tone: "warn" };
 }
+
+const HISTORY_COLS = "1fr 110px 120px 2fr 90px 170px";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -544,165 +548,159 @@ export default function ClientReleasesPage() {
   const activeContent = noticeContent[activeLocale];
 
   return (
-    <div className="client-releases-page">
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">发版</h1>
-        </div>
-        <div className="row">
-          <button className="secondary" onClick={() => void load()} disabled={loading}>
-            <IconRefresh />
-            {loading ? "加载中…" : "刷新"}
-          </button>
-          <button onClick={openNew}>
-            <IconPlus />
-            新建版本
-          </button>
-        </div>
-      </div>
-      {err && <p className="err">{err}</p>}
-      {notice && <p className="ok">{notice}</p>}
-
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>版本</th>
-              <th>发布日期</th>
-              <th>状态</th>
-              <th>平台包</th>
-              <th>分发</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((release) => {
-              const status = statusOf(release);
-              const releaseAssets = assetsFrom(release.assets);
-              return (
-                <tr key={release.version}>
-                  <td className="mono">
-                    {release.status === "published" ? (
-                      <strong>{release.version}</strong>
-                    ) : (
-                      <button className="release-link" onClick={() => void openExisting(release)}>
-                        {release.version}
-                      </button>
-                    )}
-                  </td>
-                  <td>{release.date}</td>
-                  <td>
-                    <span className={`badge ${status.className}`}>{status.label}</span>
-                  </td>
-                  <td className="muted">
-                    {PLATFORMS.filter((platform) => releaseAssets[platform]).join("、") || "-"}
-                  </td>
-                  <td className="muted">
-                    {currentVersion === release.version ? "当前版本" : "-"}
-                  </td>
-                  <td>
-                    <div className="row release-actions">
-                      {release.status !== "published" && (
-                        <button className="secondary sm" onClick={() => void openExisting(release)}>
-                          编辑
-                        </button>
-                      )}
-                      {currentVersion === release.version ? (
-                        <button
-                          className="danger sm"
-                          onClick={() => setConfirmAction({ kind: "withdraw", version: release.version })}
-                        >
-                          撤回
-                        </button>
-                      ) : status.label === "已发布" ? (
-                        <span className="faint">历史版本</span>
-                      ) : (
-                        <button
-                          className="sm"
-                          onClick={() => setConfirmAction({ kind: "publish", version: release.version })}
-                        >
-                          发布
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-            {!rows.length && !loading && (
-              <tr>
-                <td colSpan={6}>
-                  <div className="empty">暂无发版记录。</div>
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      <Modal
-        open={editorOpen}
-        title={editingVersion ? `版本 ${editingVersion}` : "新建发版"}
-        onClose={closeEditor}
-        footer={
+    <>
+      <PageHeader
+        title="客户端发版"
+        actions={
           <>
-            <button type="button" className="secondary" onClick={closeEditor} disabled={saving}>
-              取消
+            <button className="icon-btn" onClick={() => void load()} disabled={loading} title="刷新" type="button">
+              <IconRefresh />
             </button>
-            <button
-              type="submit"
-              form="client-release-form"
-              disabled={saving || uploading || !version.trim() || !date}
-            >
-              {saving ? "保存中…" : "保存草稿"}
+            <button onClick={openNew} type="button">
+              <IconPlus />
+              新建发版
             </button>
           </>
         }
-      >
-        <form id="client-release-form" className="release-form" onSubmit={save}>
-          {err && <p className="err">{err}</p>}
-          <div className="form-section">
-            <div className="release-form-grid">
-              <label>
-                版本
-                <input
-                  value={version}
-                  onChange={(event) => setVersion(event.target.value)}
-                  placeholder="1.2.3"
-                  required
-                  disabled={Boolean(editingVersion) || Object.keys(assets).length > 0}
-                />
-                {!editingVersion && Object.keys(assets).length > 0 && (
-                  <span className="muted">已上传安装包，改版本号需重新新建</span>
-                )}
-              </label>
-              <label>
-                发布日期
-                <input type="date" value={date} onChange={(event) => setDate(event.target.value)} required />
-              </label>
-            </div>
+      />
+      <PageBody>
+        {err && !editorOpen && <p className="err">{err}</p>}
+        {notice && <p className="ok">{notice}</p>}
+
+        <Card pad={false} className="grid ins-grid">
+          <div className="gr th" style={{ gridTemplateColumns: HISTORY_COLS }}>
+            <span>版本</span>
+            <span>状态</span>
+            <span>发布日期</span>
+            <span>平台包</span>
+            <span>分发</span>
+            <span className="r">操作</span>
           </div>
-          <div className="form-section">
-            <div className="form-section-title">平台安装包</div>
-            <div className="release-assets">
-              {PLATFORMS.map((platform) => {
-                const asset = assets[platform];
-                const uploadState = uploads[platform];
-                const request = requests.current[platform];
-                return (
-                  <div className="release-asset" key={platform}>
-                    <div className="release-asset-main">
-                      <strong>{platform}</strong>
-                      {asset ? (
-                        <span className="muted">
-                          {String(asset.filename || asset.file || asset.name || "ZIP")} · {formatBytes(asset.size)}
+          {rows.map((release) => {
+            const status = statusOf(release);
+            const releaseAssets = assetsFrom(release.assets);
+            return (
+              <div className="gr" key={release.version} style={{ gridTemplateColumns: HISTORY_COLS }}>
+                <span className="c mono">
+                  {release.status === "published" ? (
+                    <strong>{release.version}</strong>
+                  ) : (
+                    <button className="release-link" onClick={() => void openExisting(release)} type="button">
+                      {release.version}
+                    </button>
+                  )}
+                </span>
+                <StatusDot tone={status.tone}>{status.label}</StatusDot>
+                <span className="c num">{release.date}</span>
+                <span className="c">{PLATFORMS.filter((platform) => releaseAssets[platform]).join("、") || "-"}</span>
+                <span className="c">{currentVersion === release.version ? "当前版本" : "-"}</span>
+                <div className="c r release-actions" style={{ display: "flex", justifyContent: "flex-end" }}>
+                  {release.status !== "published" && (
+                    <button className="secondary sm" onClick={() => void openExisting(release)} type="button">
+                      编辑
+                    </button>
+                  )}
+                  {currentVersion === release.version ? (
+                    <button
+                      className="danger sm"
+                      onClick={() => setConfirmAction({ kind: "withdraw", version: release.version })}
+                      type="button"
+                    >
+                      撤回
+                    </button>
+                  ) : status.label === "已发布" ? (
+                    <span className="faint">历史版本</span>
+                  ) : (
+                    <button
+                      className="sm"
+                      onClick={() => setConfirmAction({ kind: "publish", version: release.version })}
+                      type="button"
+                    >
+                      发布
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {!rows.length && <div className="ins-empty">{loading ? "加载中…" : "暂无发版记录。"}</div>}
+        </Card>
+
+        <div className="client-releases-page">
+          <Modal
+            open={editorOpen}
+            title={editingVersion ? `版本 ${editingVersion}` : "新建发版"}
+            onClose={closeEditor}
+            footer={
+              <>
+                <button type="button" className="secondary" onClick={closeEditor} disabled={saving}>
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  form="client-release-form"
+                  disabled={saving || uploading || !version.trim() || !date}
+                >
+                  {saving ? "保存中…" : "保存草稿"}
+                </button>
+              </>
+            }
+          >
+            <form id="client-release-form" className="ins-form" onSubmit={save}>
+              {err && <p className="err">{err}</p>}
+              <SettingsSection title="版本信息">
+                <SettingsRow
+                  label="版本"
+                  desc={
+                    !editingVersion && Object.keys(assets).length > 0
+                      ? "已上传安装包，改版本号需重新新建"
+                      : undefined
+                  }
+                >
+                  <input
+                    value={version}
+                    onChange={(event) => setVersion(event.target.value)}
+                    placeholder="1.2.3"
+                    required
+                    aria-label="版本"
+                    disabled={Boolean(editingVersion) || Object.keys(assets).length > 0}
+                  />
+                </SettingsRow>
+                <SettingsRow label="发布日期">
+                  <input
+                    type="date"
+                    value={date}
+                    onChange={(event) => setDate(event.target.value)}
+                    required
+                    aria-label="发布日期"
+                  />
+                </SettingsRow>
+              </SettingsSection>
+
+              <SettingsSection title="平台安装包">
+                {PLATFORMS.map((platform) => {
+                  const asset = assets[platform];
+                  const uploadState = uploads[platform];
+                  const request = requests.current[platform];
+                  return (
+                    <SettingsRow
+                      key={platform}
+                      label={platform}
+                      desc={
+                        <span className="ins-asset-desc">
+                          {asset ? (
+                            <span>
+                              {String(asset.filename || asset.file || asset.name || "ZIP")} · {formatBytes(asset.size)}
+                            </span>
+                          ) : (
+                            <span>未上传</span>
+                          )}
+                          {asset?.sha256 && <code title={asset.sha256}>{asset.sha256}</code>}
+                          {request && <progress value={uploadState?.progress ?? 0} max={100} />}
+                          {uploadState?.error && <span className="err release-upload-error">{uploadState.error}</span>}
                         </span>
-                      ) : (
-                        <span className="faint">未上传</span>
-                      )}
-                      {asset?.sha256 && <code title={asset.sha256}>{asset.sha256}</code>}
-                    </div>
-                    <div className="release-upload-control">
+                      }
+                    >
                       {request ? (
                         <button type="button" className="secondary sm" onClick={() => request.abort()}>
                           <IconStop />
@@ -720,154 +718,152 @@ export default function ClientReleasesPage() {
                           />
                         </label>
                       )}
-                    </div>
-                    {request && <progress value={uploadState?.progress ?? 0} max={100} />}
-                    {uploadState?.error && (
-                      <span className="err release-upload-error">{uploadState.error}</span>
-                    )}
+                    </SettingsRow>
+                  );
+                })}
+              </SettingsSection>
+
+              <SettingsSection title="更新公告">
+                <SettingsRow label="JSON 导入 / 导出" desc="导入后请确认预览再保存草稿，文件不超过 1 MB">
+                  <button type="button" className="secondary sm" onClick={downloadTemplate}>
+                    <IconDownload />
+                    下载 JSON 模板
+                  </button>
+                  <label className="btn secondary sm file-button">
+                    <IconUpload />
+                    导入 JSON
+                    <input type="file" accept=".json,application/json" onChange={(event) => void importNotice(event)} />
+                  </label>
+                  <button
+                    type="button"
+                    className="secondary sm"
+                    onClick={exportNotice}
+                    disabled={!canExportNotice(noticeContent)}
+                    title={!canExportNotice(noticeContent) ? "中英文主题填写完整后可导出" : undefined}
+                  >
+                    <IconDownload />
+                    导出当前公告
+                  </button>
+                </SettingsRow>
+                {(noticeImportMessage || noticeImportError) && (
+                  <div className="ins-pad" style={{ paddingBottom: 0 }}>
+                    {noticeImportMessage && <p className="ok release-notice-feedback">{noticeImportMessage}</p>}
+                    {noticeImportError && <p className="err release-notice-feedback">{noticeImportError}</p>}
                   </div>
-                );
-              })}
-            </div>
-          </div>
-          <div className="form-section release-notice-section">
-            <div className="release-notice-head">
-              <div>
-                <div className="form-section-title">更新公告</div>
-              </div>
-              <div className="release-notice-tools">
-                <button type="button" className="secondary sm" onClick={downloadTemplate}>
-                  <IconDownload />
-                  下载 JSON 模板
-                </button>
-                <label className="btn secondary sm file-button">
-                  <IconUpload />
-                  导入 JSON
-                  <input type="file" accept=".json,application/json" onChange={(event) => void importNotice(event)} />
-                </label>
-                <button
-                  type="button"
-                  className="secondary sm"
-                  onClick={exportNotice}
-                  disabled={!canExportNotice(noticeContent)}
-                  title={!canExportNotice(noticeContent) ? "中英文主题填写完整后可导出" : undefined}
-                >
-                  <IconDownload />
-                  导出当前公告
-                </button>
-              </div>
-            </div>
-            {noticeImportMessage && <p className="ok release-notice-feedback">{noticeImportMessage}</p>}
-            {noticeImportError && <p className="err release-notice-feedback">{noticeImportError}</p>}
-            <div className="release-notice-tabs" role="tablist" aria-label="公告语言">
-              {NOTICE_LOCALES.map((locale) => (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeLocale === locale}
-                  className={activeLocale === locale ? "active" : ""}
-                  onClick={() => setActiveLocale(locale)}
-                  key={locale}
-                >
-                  {LOCALE_LABELS[locale]}
-                  <span>{renderableTopics(noticeContent[locale]).length}</span>
-                </button>
-              ))}
-            </div>
-            <div className="release-notice-workspace">
-              <div className="release-notice-editor">
-                <label>
-                  版本导语 <span className="faint">可选</span>
-                  <textarea
-                    value={activeContent.intro || ""}
-                    onChange={(event) =>
-                      updateLocalizedContent(activeLocale, (content) => ({
-                        ...content,
-                        intro: event.target.value,
-                      }))
-                    }
-                    rows={3}
-                    placeholder={
-                      activeLocale === "zh-CN"
-                        ? "概括本次更新最重要的变化"
-                        : "Summarize the most important changes"
-                    }
-                  />
-                </label>
-                <div className="release-topic-list">
-                  {(activeContent.topics ?? []).map((topic, index) => (
-                    <fieldset className="release-topic-editor" key={topic.id || index}>
-                      <legend>主题 {index + 1}</legend>
+                )}
+                <div className="ins-pad" style={{ paddingBottom: 0 }}>
+                  <div className="release-notice-tabs" role="tablist" aria-label="公告语言" style={{ marginBottom: 0 }}>
+                    {NOTICE_LOCALES.map((locale) => (
                       <button
                         type="button"
-                        className="icon-btn release-topic-remove"
-                        aria-label={`删除主题 ${index + 1}`}
-                        title="删除主题"
-                        onClick={() => removeTopic(activeLocale, index)}
+                        role="tab"
+                        aria-selected={activeLocale === locale}
+                        className={activeLocale === locale ? "active" : ""}
+                        onClick={() => setActiveLocale(locale)}
+                        key={locale}
                       >
-                        <IconX />
+                        {LOCALE_LABELS[locale]}
+                        <span>{renderableTopics(noticeContent[locale]).length}</span>
                       </button>
-                      <div className="release-topic-title-row">
-                        <label>
-                          分类
-                          <select
-                            value={topic.category || "feature"}
-                            onChange={(event) =>
-                              updateTopic(activeLocale, index, {
-                                category: event.target.value as ReleaseNoticeCategory,
-                              })
-                            }
-                          >
-                            {CATEGORY_ORDER.map((category) => (
-                              <option key={category} value={category}>
-                                {CATEGORY_LABELS[category]}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label>
-                          标题
-                          <input
-                            value={topic.title}
-                            onChange={(event) =>
-                              updateTopic(activeLocale, index, { title: event.target.value })
-                            }
-                            placeholder={activeLocale === "zh-CN" ? "用户能感知的变化" : "User-facing change"}
-                          />
-                        </label>
-                      </div>
-                      <label>
-                        贡献者 <span className="faint">可选，用逗号分隔</span>
-                        <input
-                          value={(topic.contributors ?? []).join(", ")}
-                          onChange={(event) =>
-                            updateTopic(activeLocale, index, {
-                              contributors: event.target.value.split(/[,，]/).map((name) => name.trim()),
-                            })
-                          }
-                          placeholder="Marcus, Cindy"
-                        />
-                      </label>
-                    </fieldset>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  className="secondary release-add-topic"
-                  onClick={() => addTopic(activeLocale)}
-                >
-                  <IconPlus />
-                  添加主题
-                </button>
-              </div>
-              <div className="release-notice-preview" aria-label={`${LOCALE_LABELS[activeLocale]}公告预览`}>
-                <div className="release-preview-label">客户端预览 · {LOCALE_LABELS[activeLocale]}</div>
-                <ReleaseNoticePreview version={version} date={date} content={activeContent} />
-              </div>
-            </div>
-          </div>
-        </form>
-      </Modal>
+                <div className="release-notice-workspace">
+                  <div className="release-notice-editor">
+                    <label>
+                      版本导语 <span className="faint">可选</span>
+                      <textarea
+                        value={activeContent.intro || ""}
+                        onChange={(event) =>
+                          updateLocalizedContent(activeLocale, (content) => ({
+                            ...content,
+                            intro: event.target.value,
+                          }))
+                        }
+                        rows={3}
+                        placeholder={
+                          activeLocale === "zh-CN"
+                            ? "概括本次更新最重要的变化"
+                            : "Summarize the most important changes"
+                        }
+                      />
+                    </label>
+                    <div className="release-topic-list">
+                      {(activeContent.topics ?? []).map((topic, index) => (
+                        <fieldset className="release-topic-editor" key={topic.id || index}>
+                          <legend>主题 {index + 1}</legend>
+                          <button
+                            type="button"
+                            className="icon-btn release-topic-remove"
+                            aria-label={`删除主题 ${index + 1}`}
+                            title="删除主题"
+                            onClick={() => removeTopic(activeLocale, index)}
+                          >
+                            <IconX />
+                          </button>
+                          <div className="release-topic-title-row">
+                            <label>
+                              分类
+                              <select
+                                value={topic.category || "feature"}
+                                onChange={(event) =>
+                                  updateTopic(activeLocale, index, {
+                                    category: event.target.value as ReleaseNoticeCategory,
+                                  })
+                                }
+                              >
+                                {CATEGORY_ORDER.map((category) => (
+                                  <option key={category} value={category}>
+                                    {CATEGORY_LABELS[category]}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label>
+                              标题
+                              <input
+                                value={topic.title}
+                                onChange={(event) =>
+                                  updateTopic(activeLocale, index, { title: event.target.value })
+                                }
+                                placeholder={activeLocale === "zh-CN" ? "用户能感知的变化" : "User-facing change"}
+                              />
+                            </label>
+                          </div>
+                          <label>
+                            贡献者 <span className="faint">可选，用逗号分隔</span>
+                            <input
+                              value={(topic.contributors ?? []).join(", ")}
+                              onChange={(event) =>
+                                updateTopic(activeLocale, index, {
+                                  contributors: event.target.value.split(/[,，]/).map((name) => name.trim()),
+                                })
+                              }
+                              placeholder="Marcus, Cindy"
+                            />
+                          </label>
+                        </fieldset>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      className="secondary release-add-topic"
+                      onClick={() => addTopic(activeLocale)}
+                    >
+                      <IconPlus />
+                      添加主题
+                    </button>
+                  </div>
+                  <div className="release-notice-preview" aria-label={`${LOCALE_LABELS[activeLocale]}公告预览`}>
+                    <div className="release-preview-label">客户端预览 · {LOCALE_LABELS[activeLocale]}</div>
+                    <ReleaseNoticePreview version={version} date={date} content={activeContent} />
+                  </div>
+                </div>
+              </SettingsSection>
+            </form>
+          </Modal>
+        </div>
+      </PageBody>
 
       <ConfirmDialog
         open={Boolean(confirmAction)}
@@ -883,6 +879,6 @@ export default function ClientReleasesPage() {
         onConfirm={() => void runAction()}
         onCancel={() => setConfirmAction(null)}
       />
-    </div>
+    </>
   );
 }

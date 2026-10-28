@@ -1,0 +1,84 @@
+/* 概览 / 用量 / 合规审查 / 日志 / 客户端发版 共用的少量样式。公共骨架在 styles.css，这里只放这几页多出来的。 */
+
+/* 工具条：筛选控件一排，右侧留白 */
+.ins-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ins-bar .sp { flex: 1; }
+.ins-field { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; font-size: 12px; font-weight: 400; color: var(--t3); }
+.ins-field select, .ins-field input { height: 32px; }
+.ins-field select { max-width: 280px; }
+.ins-bar .input { width: 260px; }
+.ins-note { font-size: 12px; color: var(--t4); }
+.ins-sub { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--t4); }
+.ins-pad { padding: 16px; }
+.ins-empty { padding: 28px 16px; text-align: center; font-size: 13px; color: var(--t4); }
+.ins-block-err { padding: 14px 16px; font-size: 12px; color: var(--t4); }
+
+/* 网格表：行宽不够时整块横向滚动，不挤压列 */
+.ins-grid .gr { min-width: 640px; }
+.ins-grid.wide .gr { min-width: 1080px; }
+.ins-grid .gr .r { text-align: right; }
+.ins-grid .gr .mono { font-family: var(--mono); font-size: 12px; color: var(--t3); }
+.ins-grid .gr .c.wrap { white-space: normal; overflow: visible; }
+.ins-grid .gr .v { color: var(--t1); font-size: 13px; }
+.ins-grid .gr.th .r { text-align: right; }
+.ins-grid .gr .meter { min-width: 0; }
+
+/* 图例：灰阶两档 */
+.ins-legend { margin-left: auto; display: inline-flex; align-items: center; gap: 14px; font-size: 12px; font-weight: 400; color: var(--t3); }
+.ins-legend i { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--t5); vertical-align: 1px; }
+.ins-legend i.dark { background: var(--t2); }
+
+/* 趋势线图（概览）：只有横向细网格 */
+.ins-chart { display: block; width: 100%; height: 180px; padding: 0 16px; }
+.ins-chart line { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.ins-chart polyline { fill: none; stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.ins-chart polyline.main { stroke: var(--t2); }
+.ins-chart polyline.sub { stroke: var(--t5); }
+.ins-chart rect { fill: transparent; }
+.ins-chart rect:hover { fill: var(--hover-soft); }
+.ins-axis { display: flex; justify-content: space-between; padding: 4px 16px 14px; font-size: 12px; color: var(--t4); font-variant-numeric: tabular-nums; }
+
+/* 用量页柱状趋势：灰阶 */
+.ins-bars { display: flex; align-items: flex-end; gap: 3px; height: 140px; padding: 12px 20px 30px; overflow-x: auto; }
+.ins-bar-col { flex: 1 0 10px; min-width: 8px; max-width: 30px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; position: relative; }
+.ins-bar-fill { width: 100%; background: var(--t4); border-radius: 3px 3px 0 0; transition: height 0.2s; }
+.ins-bar-col:hover .ins-bar-fill { background: var(--t2); }
+.ins-bar-label { position: absolute; bottom: -22px; font-size: 12px; color: var(--t4); transform: rotate(-45deg); transform-origin: top left; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* 数字条下方的 token 构成 */
+.ins-split-bar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--track); }
+.ins-split-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 8px; font-size: 12px; color: var(--t3); }
+.ins-split-legend .it { display: inline-flex; align-items: center; gap: 6px; }
+.ins-split-legend .it i { width: 8px; height: 8px; border-radius: 2px; }
+.ins-split-legend .it em { font-style: normal; color: var(--t4); }
+.ins-split-legend .note { margin-left: auto; color: var(--t4); }
+
+/* 面包屑 */
+.ins-crumb { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ins-crumb .sep { color: var(--t5); }
+.ins-crumb button { min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: var(--t3); font-size: 12px; font-weight: 400; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 2px; }
+.ins-crumb button:hover:not(:disabled) { background: none; color: var(--t1); }
+
+/* 发版编辑区 */
+.ins-asset-desc { display: flex; flex-direction: column; gap: 4px; }
+.ins-asset-desc progress { width: 240px; height: 4px; }
+.ins-asset-desc code { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t4); }
+.ins-asset-desc .err { font-size: 12px; }
+.ins-form .srow input[type='text'], .ins-form .srow input:not([type]) { width: 240px; }
+.ins-form .release-notice-workspace { padding: 16px; }
+.ins-form .release-notice-intro { padding: 16px 16px 0; }
+.ins-form .release-notice-intro textarea { width: 100%; }
+.ins-form .release-notice-feedback { margin: 6px 0 0; }
+
+@media (max-width: 760px) {
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat-grid .stat-cell:nth-child(3) { border-left: 0; }
+  .stat-grid .stat-cell:nth-child(n + 3) { border-top: 1px solid var(--line); }
+  .ins-bar .input { width: 100%; }
+}
+
+/* 行内趋势细线：灰阶 */
+.ins-spark { display: block; width: 100%; height: 24px; }
+.ins-spark polyline { fill: none; stroke: var(--t2); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.ins-spark rect { fill: transparent; }
+.ins-spark rect:hover { fill: var(--hover-soft); }

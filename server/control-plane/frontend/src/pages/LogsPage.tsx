@@ -25,7 +25,9 @@ import {
   type LogOptions,
 } from "../api";
 import { useAuth } from "../auth";
+import { Card, PageBody, PageHeader, Segmented } from "../components/ui";
 import { IconDownload, IconRefresh } from "../icons";
+import "../styles/insights.css";
 
 const KIND_LABELS: Record<string, string> = {
   service: "进程日志",
@@ -70,6 +72,9 @@ function saveBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+const FILE_COLS = "2.2fr 1.2fr 110px 90px 170px 90px";
+const MATCH_COLS = "130px 100px 160px 110px 100px 140px 1fr 110px";
+
 export default function LogsPage() {
   const { token } = useAuth();
   // 账号详情的「查看日志」用 ?operator=<用户名> 预选归属；URL 是唯一入口，页面无 props。
@@ -84,6 +89,7 @@ export default function LogsPage() {
   const [error, setError] = useState("");
   const [code, setCode] = useState("");
   const [matches, setMatches] = useState<ClientLogUpload[] | null>(null);
+  const [kind, setKind] = useState("");
 
   // URL 里的账号是外部入口（账号详情），跟着它走；其余归属的切换只改本地状态。
   const urlOperator = params.get("operator") || "";
@@ -195,94 +201,124 @@ export default function LogsPage() {
     }
   };
 
+  const shown = useMemo(() => (kind ? files.filter((file) => file.kind === kind) : files), [files, kind]);
   const totalBytes = useMemo(
-    () => files.reduce((sum, file) => sum + Number(file.bytes || 0), 0),
-    [files]
+    () => shown.reduce((sum, file) => sum + Number(file.bytes || 0), 0),
+    [shown]
   );
 
   return (
-    <div>
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">日志</h1>
-        </div>
-        <div className="row">
-          <button className="secondary" disabled={busy} onClick={() => void downloadDay()} type="button">
-            <IconDownload />下载这一天
-          </button>
-          <button className="icon-btn" disabled={busy} onClick={() => void load()} title="刷新" type="button">
-            <IconRefresh />
-          </button>
-        </div>
-      </div>
-
-      <form className="row" onSubmit={(e) => void searchByCode(e)} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
-        <label style={{ flex: "0 1 240px" }}>归属
-          <select value={scope} onChange={(e) => changeScope(e.target.value)}>
-            <option value="">全部归属</option>
-            <option value="service">控制面</option>
-            {options.nodes.map((node) => (
-              <option key={node.id} value={`node:${node.id}`}>{node.name}（节点）</option>
-            ))}
-            {options.operators.map((op) => (
-              <option key={op.username} value={`operator:${op.username}`}>
-                {op.username}（账号 · {op.home_node_name || op.home_node_id}）
-              </option>
-            ))}
-          </select>
-        </label>
-        <label style={{ flex: "0 1 180px" }}>日期（北京时间）
-          <input type="date" value={date} max={todayBeijing()} onChange={(e) => setDate(e.target.value)} />
-        </label>
-        <label style={{ flex: "1 1 240px" }}>上传编号
+    <>
+      <PageHeader
+        title="日志"
+        desc={busy ? "加载中…" : `${shown.length} 个文件 · 共 ${bytes(totalBytes)}`}
+        actions={
+          <>
+            <button className="secondary" disabled={busy} onClick={() => void downloadDay()} type="button">
+              <IconDownload />下载这一天
+            </button>
+            <button className="icon-btn" disabled={busy} onClick={() => void load()} title="刷新" type="button">
+              <IconRefresh />
+            </button>
+          </>
+        }
+      />
+      <PageBody>
+        <form className="ins-bar" onSubmit={(e) => void searchByCode(e)}>
+          <Segmented
+            value={kind}
+            onChange={setKind}
+            options={[
+              { value: "", label: "全部" },
+              { value: "service", label: "进程日志" },
+              { value: "daemon", label: "daemon" },
+              { value: "client", label: "客户端上报" },
+            ]}
+          />
+          <label className="ins-field">
+            归属
+            <select value={scope} onChange={(e) => changeScope(e.target.value)}>
+              <option value="">全部归属</option>
+              <option value="service">控制面</option>
+              {options.nodes.map((node) => (
+                <option key={node.id} value={`node:${node.id}`}>{node.name}（节点）</option>
+              ))}
+              {options.operators.map((op) => (
+                <option key={op.username} value={`operator:${op.username}`}>
+                  {op.username}（账号 · {op.home_node_name || op.home_node_id}）
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="ins-field">
+            日期（北京时间）
+            <input type="date" value={date} max={todayBeijing()} onChange={(e) => setDate(e.target.value)} />
+          </label>
+          <span className="sp" />
           <input
+            className="input"
             placeholder="客户端上报编号（如 AB23-CD45，填了就直接找）"
+            aria-label="上传编号"
             value={code}
             onChange={(e) => setCode(e.target.value)}
           />
-        </label>
-        <button className="btn" disabled={busy} type="submit">查编号</button>
-      </form>
+          <button className="secondary" disabled={busy} type="submit">查编号</button>
+        </form>
 
-      {error && <p className="err">{error}</p>}
-      {errors.map((item) => <p className="resource-warning" key={item}>{item}</p>)}
-      <p className="muted">
-        {busy ? "加载中…" : `${files.length} 个文件 · 共 ${bytes(totalBytes)}`}
-      </p>
+        {error && <p className="err">{error}</p>}
+        {errors.map((item) => <p className="resource-warning" key={item}>{item}</p>)}
 
-      {matches && <section className="panel">
-        <h3>编号 {code.trim()} 的匹配</h3>
-        <div className="table-wrap"><table>
-          <thead><tr><th>编号</th><th>日期</th><th>上传时间</th><th>平台</th><th>节点</th></tr></thead>
-          <tbody>{matches.map((row) => <tr key={`${row.node_id}/${row.day}/${row.uploadCode}`}>
-            <td className="mono"><strong>{row.uploadCode}</strong></td>
-            <td>{row.day}</td>
-            <td>{time(row.receivedAt)}</td>
-            <td>{row.platform || "-"}</td>
-            <td>{row.node_name || row.node_id}</td>
-          </tr>)}</tbody>
-        </table></div>
-      </section>}
-
-      <section className="panel">
-        {files.length === 0
-          ? <div className="empty">
-              {busy ? "加载中…" : "这一天没有日志文件。换一天，或换归属。"}
+        {matches && (
+          <Card pad={false} className="grid ins-grid wide">
+            <div className="sec-t">
+              编号 {code.trim()} 的匹配
+              <span className="r">
+                <button className="quiet sm" type="button" onClick={() => setMatches(null)}>收起</button>
+              </span>
             </div>
-          : <div className="table-wrap"><table>
-              <thead><tr><th>文件</th><th>归属</th><th>类别</th><th>大小</th><th>更新时间</th><th /></tr></thead>
-              <tbody>{files.map((file) => <tr key={`${file.node_id}-${file.rel}`}>
-                <td className="mono">{file.name}</td>
-                <td>{file.kind === "service" ? (file.node_name || file.node_id) : file.owner}</td>
-                <td className="muted">{KIND_LABELS[file.kind] || file.group}</td>
-                <td>{bytes(file.bytes)}</td>
-                <td>{time(file.mtimeMs)}</td>
-                <td><button className="btn sm secondary" disabled={busy} onClick={() => void downloadFile(file)} type="button">
+            <div className="gr th" style={{ gridTemplateColumns: MATCH_COLS }}>
+              <span>编号</span><span>日期</span><span>上传时间</span><span>平台</span>
+              <span>应用版本</span><span>系统</span><span>原因</span><span>节点</span>
+            </div>
+            {matches.length === 0 && <div className="ins-empty">没有匹配</div>}
+            {matches.map((row) => (
+              <div className="gr" key={`${row.node_id}/${row.day}/${row.uploadCode}`} style={{ gridTemplateColumns: MATCH_COLS }}>
+                <span className="c mono"><strong>{row.uploadCode}</strong></span>
+                <span className="c num">{row.day}</span>
+                <span className="c num">{time(row.receivedAt)}</span>
+                <span className="c">{[row.platform, row.arch].filter(Boolean).join(" ") || "-"}</span>
+                <span className="c">{row.appVersion || "-"}</span>
+                <span className="c">{row.osVersion || "-"}</span>
+                <span className="c">{row.reason || "-"}</span>
+                <span className="c">{row.node_name || row.node_id}</span>
+              </div>
+            ))}
+          </Card>
+        )}
+
+        <Card pad={false} className="grid ins-grid">
+          <div className="gr th" style={{ gridTemplateColumns: FILE_COLS }}>
+            <span>文件</span><span>归属</span><span>类别</span><span className="r">大小</span><span>更新时间</span><span />
+          </div>
+          {shown.length === 0 && (
+            <div className="ins-empty">{busy ? "加载中…" : "这一天没有日志文件。换一天，或换归属。"}</div>
+          )}
+          {shown.map((file) => (
+            <div className="gr" key={`${file.node_id}-${file.rel}`} style={{ gridTemplateColumns: FILE_COLS }}>
+              <span className="c mono" title={file.name}>{file.name}</span>
+              <span className="c v">{file.kind === "service" ? (file.node_name || file.node_id) : file.owner}</span>
+              <span className="c">{KIND_LABELS[file.kind] || file.group}</span>
+              <span className="c r num">{bytes(file.bytes)}</span>
+              <span className="c num">{time(file.mtimeMs)}</span>
+              <span className="c r">
+                <button className="btn sm secondary" disabled={busy} onClick={() => void downloadFile(file)} type="button">
                   <IconDownload />下载
-                </button></td>
-              </tr>)}</tbody>
-            </table></div>}
-      </section>
-    </div>
+                </button>
+              </span>
+            </div>
+          ))}
+        </Card>
+      </PageBody>
+    </>
   );
 }
