@@ -395,6 +395,8 @@ interface MarkdownRendererProps {
    * （如 `title="…"`），返回 null / undefined 走默认代码块。不传时代码块渲染不变（Solo 不传）。
    */
   renderCodeBlock?: (language: string, code: string, meta: string | null) => ReactNode | null | undefined;
+  /** 追加到 remark 链尾的插件（Team 的 `==高亮==`）；要传模块级常量，引用不稳会让 react-markdown 每次重新解析。不传时渲染不变（Solo 不传） */
+  extraRemarkPlugins?: PluggableList;
 }
 
 function parseSessionCardHref(href: string): {
@@ -1746,7 +1748,12 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
   renderLink,
   renderImage,
   renderCodeBlock,
+  extraRemarkPlugins,
 }: MarkdownRendererProps) {
+  const remarkPlugins = useMemo(() => {
+    const base = allowPrivilegedLinks ? REMARK_PLUGINS_PRIVILEGED : REMARK_PLUGINS;
+    return extraRemarkPlugins ? [...base, ...extraRemarkPlugins] : base;
+  }, [allowPrivilegedLinks, extraRemarkPlugins]);
   // Cap markdown re-parse + syntax highlight cost during streaming.
   // Static callers (TextLightbox) leave isStreaming undefined → false,
   // so the throttle is fully bypassed — same behavior as before.
@@ -2016,9 +2023,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
             key={chunk.start}
             sourceKey={String(chunk.start)}
             content={chunk.content}
-            remarkPlugins={
-              allowPrivilegedLinks ? REMARK_PLUGINS_PRIVILEGED : REMARK_PLUGINS
-            }
+            remarkPlugins={remarkPlugins}
             rehypePlugins={REHYPE_PLUGINS}
             components={components}
             urlTransform={
@@ -2031,7 +2036,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
         ))
       ) : (
         <ReactMarkdown
-          remarkPlugins={allowPrivilegedLinks ? REMARK_PLUGINS_PRIVILEGED : REMARK_PLUGINS}
+          remarkPlugins={remarkPlugins}
           rehypePlugins={REHYPE_PLUGINS}
           components={components}
           urlTransform={allowPrivilegedLinks ? trustedUrlTransform : previewSafeUrlTransform}

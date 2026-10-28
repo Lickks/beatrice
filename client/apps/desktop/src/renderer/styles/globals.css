@@ -1769,6 +1769,14 @@ mark.doc-search-mark [class] {
   white-space: nowrap;
 }
 
+/* 团队空间 ==高亮==：只读渲染（remarkHighlight）和编辑器（Highlight 扩展）都输出 <mark> */
+.msg-markdown mark,
+.ProseMirror mark {
+  border-radius: 2px;
+  background: color-mix(in srgb, #facc15 45%, transparent);
+  color: inherit;
+}
+
 /* Sidebar peek 抽屉滑入(useSidebarPeek / Sidebar.tsx peeking 态)。
    用 keyframes 而非双 rAF 翻 transition:animation-name 从 none 变为有值即
    触发一次播放,无首帧竞态;滑出走 peekClosing 态的 transition(见 Sidebar.tsx)。 */

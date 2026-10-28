@@ -10,6 +10,7 @@ import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { fenceTitle, HtmlBlock } from '../comments/HtmlBlock';
 import { MentionChip } from '../comments/MentionChip';
 import { useLinkHoverCard } from '../comments/MentionHoverCard';
+import remarkHighlight from '../comments/remarkHighlight';
 import { AttachmentImage, attachmentRef, previewFile } from '../comments/attachmentImage';
 import { AttachmentPreviewLayer } from './attachments';
 import { useIssueIdentifierLinks } from './issueRefs';
@@ -106,9 +107,11 @@ function renderTeamCodeBlock(language: string, code: string, meta: string | null
   return language.toLowerCase() === 'html' ? <HtmlBlock html={code} title={fenceTitle(meta)} /> : null;
 }
 
+const TEAM_REMARK_PLUGINS = [remarkHighlight];
+
 /**
  * 团队空间里的 Markdown（描述、评论、对话）：复用聊天的 MarkdownRenderer，不开本地路径特权；```html 就地渲染（Solo 不开）；
- * 外链悬停出地址卡片（复制 / 打开）；正文里的裸任务编号（ABC-12）查得到就渲染成任务提及（issueRefs）。
+ * 外链悬停出地址卡片（复制 / 打开）；正文里的裸任务编号（ABC-12）查得到就渲染成任务提及（issueRefs）；`==文字==` 显示成高亮（Solo 聊天不开）。
  */
 export const TeamMarkdown = memo(function TeamMarkdown({ content }: { content: string }) {
   const box = useRef<HTMLDivElement>(null);
@@ -124,6 +127,7 @@ export const TeamMarkdown = memo(function TeamMarkdown({ content }: { content: s
         renderLink={renderMentionLink}
         renderImage={renderAttachmentImage}
         renderCodeBlock={renderTeamCodeBlock}
+        extraRemarkPlugins={TEAM_REMARK_PLUGINS}
       />
     </div>
   );

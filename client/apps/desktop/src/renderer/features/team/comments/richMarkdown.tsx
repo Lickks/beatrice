@@ -2,7 +2,7 @@
  * 任务描述 / 评论 / 新建任务的所见即所得编辑器（CommentEditor `lists`）的 Markdown 规则：编辑器里看到的块和详情页 TeamMarkdown 渲染出来的一一对应。
  *
  * - 读：用 marked 按 CommonMark/GFM 切块（和详情页的 remark 同一套语法）。标题、段落、引用、列表（可嵌套、任务清单）、分隔线、
- *   ``` 代码块（richCode）、`$$` 公式块（richMath）、表格、图片、文件卡片是编辑器节点；加粗、斜体、删除线、链接、`行内代码` 是标记，提及是 chip；
+ *   ``` 代码块（richCode）、`$$` 公式块（richMath）、表格、图片、文件卡片是编辑器节点；加粗、斜体、删除线、`==高亮==`、链接、`行内代码` 是标记，提及是 chip；
  *   编辑器不认识的块和行内片段（HTML、链接定义……）原样留成等宽文字（rawBlock / rawInline），保存时一字不差。
  * - 写：块和块之间空一行（段落下面紧跟的列表只换一行，渲染一样），Shift+Enter 是 `  \n` 硬换行；文字里会被 Markdown 当成语法的
  *   字符（`*` `` ` `` `[` 行首的 `#` `>` `-` 等）加反斜杠，中文和普通标点不动；加粗 / 斜体两侧的空格挪到记号外面。
@@ -15,12 +15,15 @@ import { exitCode } from '@tiptap/pm/commands';
 import type { Fragment, Node as PMNode } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
+import Highlight from '@tiptap/extension-highlight';
 import { TableKit } from '@tiptap/extension-table';
+import Typography from '@tiptap/extension-typography';
 import StarterKit from '@tiptap/starter-kit';
-import { Marked, type Token, type Tokens } from 'marked';
+import { Marked, type Token, type TokenizerAndRendererExtension, type Tokens } from 'marked';
 
 import { MENTION_RE, mentionMarkdown } from '../issues/mentions';
 import { attachmentIdOf, attachmentRef } from './attachmentImage';
+import { matchHighlightAt } from './highlightMatch';
 import { CodeBlock } from './richCode';
 import { INLINE_MATH_SOURCE, RICH_MATH_EXTENSIONS } from './richMath';
 import { RICH_NODE_EXTENSIONS } from './richNodes';
@@ -82,9 +85,12 @@ const STARTER_KIT = StarterKit.configure({
   link: { openOnClick: false, autolink: true, linkOnPaste: true },
 });
 
+// Highlight：`==文字==` 输入规则、⌘⇧H；Typography：`->` 变 →、弯引号等（代码块、行内代码里 tiptap 的输入规则本来就不跑）
 export const RICH_EXTENSIONS = [
   STARTER_KIT,
   TableKit.configure({ table: { resizable: false } }),
+  Highlight.configure({ multicolor: false }),
+  Typography,
   ...RICH_NODE_EXTENSIONS,
   CodeBlock,
   ...RICH_MATH_EXTENSIONS,
@@ -184,9 +190,20 @@ export function richKeyDown(view: EditorView, event: KeyboardEvent): boolean {
 
 type Mk = { type: string; attrs?: Record<string, unknown> };
 
-/** 公式：行内 `$公式$`（规则见 richMath）和整块 `$$\n公式\n$$` / 一行写完的 `$$公式$$`；marked 不认识，在这里补上 */
+/** `==文字==`：边界规则和只读渲染（remarkHighlight）共用 highlightMatch，里面的加粗、链接等照常解析 */
+const highlightToken: TokenizerAndRendererExtension = {
+  name: 'highlight',
+  level: 'inline',
+  start: (src: string) => src.indexOf('=='),
+  tokenizer(src: string) {
+    const hit = matchHighlightAt(src, 0);
+    return hit ? { type: 'highlight', raw: src.slice(0, hit.end), tokens: this.lexer.inlineTokens(hit.inner) } : undefined;
+  },
+};
+/** `==高亮==`（上面的 highlightToken）和公式：行内 `$公式$`（规则见 richMath）和整块 `$$\n公式\n$$` / 一行写完的 `$$公式$$`；marked 不认识，在这里补上 */
 const richMarked = new Marked({
   extensions: [
+    highlightToken,
     {
       name: 'blockMath',
       level: 'block',
@@ -246,6 +263,8 @@ function inline(tokens: Token[], marks: Mk[] = []): JSONContent[] {
       out.push(...inline((tok as Tokens.Em).tokens, [...marks, { type: 'italic' }]));
     else if (tok.type === 'del')
       out.push(...inline((tok as Tokens.Del).tokens, [...marks, { type: 'strike' }]));
+    else if (tok.type === 'highlight')
+      out.push(...inline((tok as Tokens.Generic).tokens ?? [], [...marks, { type: 'highlight' }]));
     else if (tok.type === 'link') {
       const link = tok as Tokens.Link;
       out.push(...inline(link.tokens, [...marks, { type: 'link', attrs: { href: link.href } }]));
@@ -363,13 +382,14 @@ const WORD = /[\p{L}\p{N}]/u;
 
 /** 文字里会被当成 Markdown 语法的字符加反斜杠；`lineStart` 时行首的 `#` `>` `-` `+` `1.` 一并处理 */
 export function escapeMarkdownText(s: string, lineStart = false): string {
-  let out = s.replace(/[\\`*[<_~]/g, (c, i: number) => {
+  let out = s.replace(/[\\`*[<_~=]/g, (c, i: number) => {
     const prev = s[i - 1] ?? '';
     const next = s[i + 1] ?? '';
     if (c === '\\') return !next || PUNCT.test(next) ? '\\\\' : c;
     if (c === '<') return /[A-Za-z/!?]/.test(next) ? '\\<' : c;
     if (c === '_') return WORD.test(prev) && WORD.test(next) ? c : '\\_';
     if (c === '~') return prev === '~' || next === '~' ? '\\~' : c;
+    if (c === '=') return prev === '=' || next === '=' ? '\\=' : c;
     return `\\${c}`;
   });
   if (lineStart)
@@ -389,8 +409,8 @@ const ESCAPE_HREF: Record<string, string> = {
 };
 const escapeHref = (href: string) => href.replace(/[ ()<>]/g, (c) => ESCAPE_HREF[c]);
 
-const MARK_ORDER = ['link', 'bold', 'italic', 'strike'] as const;
-const MARK_DELIMITER: Record<string, string> = { bold: '**', italic: '*', strike: '~~' };
+const MARK_ORDER = ['link', 'highlight', 'bold', 'italic', 'strike'] as const;
+const MARK_DELIMITER: Record<string, string> = { highlight: '==', bold: '**', italic: '*', strike: '~~' };
 
 function leaf(child: PMNode, lineStart: boolean, br: string): string {
   const name = child.type.name;
