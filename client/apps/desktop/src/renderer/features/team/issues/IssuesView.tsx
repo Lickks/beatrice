@@ -415,6 +415,8 @@ export function IssuesView({
     try {
       const savedIssue = await write(issue, p, handoff);
       if (!savedIssue) refresh();
+      // 用服务端返回的任务落定本地（位置、状态、负责人可能被工作流改过），不等重取
+      else patchLocal(issue.id, savedIssue);
     } catch (e) {
       toast.error(decodeTeamError(e).message);
       refresh();

@@ -167,7 +167,7 @@ export function useIssues(
   loading: boolean;
   error: string | null;
   refresh: () => void;
-  /** 乐观更新：先改本地，服务端结果回来再以重取为准 */
+  /** 乐观更新：先改本地并作废在路上的重取，写入完成后的事件再重取为准 */
   patchLocal: (id: string, patch: Partial<TeamIssue>) => void;
   /** 按组分页时才有 */
   paging: GroupPaging | null;
@@ -243,6 +243,11 @@ export function useIssues(
   });
 
   const patchLocal = useCallback((id: string, patch: Partial<TeamIssue>) => {
+    // 乐观改动之后，在路上的重取（写入前发出的）和排队中的事件重取都会带回旧数据把改动冲回去，作废它们；
+    // 写入完成的事件会再触发一次重取
+    ++seq.current;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
     setIssues((list) => list.map((i) => (i.id === id ? { ...i, ...patch } : i)));
   }, []);
 
