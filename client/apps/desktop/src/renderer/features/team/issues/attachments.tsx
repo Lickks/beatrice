@@ -238,7 +238,7 @@ function DraftItem({ blob, onRemove }: { blob: UploadedBlob; onRemove: () => voi
   );
 }
 
-/** 附件预览弹窗。弹窗是 portal，React 事件仍沿组件树冒泡到评论卡片（右键菜单、点击编辑描述），在这里截住 */
+/** 附件预览弹窗。弹窗是 portal，React 事件仍沿组件树冒泡到评论卡片（右键菜单等），在这里截住 */
 export function AttachmentPreviewLayer({ file, onClose, sequence }: { file: PreviewFile; onClose: () => void; sequence?: PreviewSequence }) {
   const stop = (e: SyntheticEvent) => e.stopPropagation();
   return (
