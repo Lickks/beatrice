@@ -340,7 +340,7 @@ class TeamProperty(ControlBase):
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
     name: Mapped[str] = mapped_column(String(64), nullable=False)
-    #: text / number / select / multi_select / date / checkbox / url / actor / multi_actor
+    #: text / number / select / multi_select / date / checkbox / url / actor / multi_actor / multi_text / multi_url
     type: Mapped[str] = mapped_column(String(16), nullable=False)
     description: Mapped[str] = mapped_column(String(256), nullable=False, default="")
     #: select 的选项 {"options": [{"id","name","color"}]}

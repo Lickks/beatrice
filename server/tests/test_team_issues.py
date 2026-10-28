@@ -222,6 +222,36 @@ def test_labels_and_properties_validation() -> None:
         == ["Severity", "Owner", "Tags"]
 
 
+def test_list_property_types_multi_text_and_multi_url() -> None:
+    """multi_text / multi_url（照 Multica）：非空字符串数组，去重保序，最多 20 项，逐项按 text / url 校验；筛选命中任一项。"""
+    e = Env()
+    issue = e.create()
+    other = e.create()
+    notes = e.req("POST", f"/spaces/{e.space}/properties", json={"name": "Notes", "type": "multi_text"}).json()["result"]
+    links = e.req("POST", f"/spaces/{e.space}/properties", json={"name": "Links", "type": "multi_url"}).json()["result"]
+    assert notes["type"] == "multi_text" and links["type"] == "multi_url"
+
+    def code(props: dict) -> int:
+        return e.patch(issue["id"], properties=props).status_code
+
+    for bad in ("a", [], [1], ["  "], ["x" * 2001], [str(i) for i in range(21)]):
+        assert code({notes["id"]: bad}) == 400, bad
+    for bad in ("https://a.com", [], ["ftp://a.com"], ["not a url"], ["https://a.com/" + "x" * 2048]):
+        assert code({links["id"]: bad}) == 400, bad
+    r = e.patch(issue["id"], properties={notes["id"]: ["b", "a", "b"], links["id"]: [" https://a.com ", "http://b.com", "https://a.com"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["result"]["properties"] == {notes["id"]: ["b", "a"], links["id"]: ["https://a.com", "http://b.com"]}
+    e.patch(other["id"], properties={notes["id"]: ["z"]})
+
+    def found(query: str) -> list[str]:
+        res = e.req("GET", f"/spaces/{e.space}/issues?{query}").json()["result"]["issues"]
+        return sorted(i["id"] for i in res)
+
+    assert found(f"property={notes['id']}:a") == [issue["id"]]
+    assert found(f"property={notes['id']}:a&property={notes['id']}:z") == sorted([issue["id"], other["id"]])
+    assert found(f"property={links['id']}:__none__") == [other["id"]]
+
+
 def test_revision_bus_events_activity_and_outcomes() -> None:
     e = Env()
 

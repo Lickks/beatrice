@@ -92,7 +92,8 @@ TRACKED = (
     "project_id", "start_date", "due_date", "position", "properties_json", "metadata_json", "duplicate_of_issue_id",
     "goal_id", "unblock_json",
 )
-PROPERTY_TYPES = ("text", "number", "select", "multi_select", "date", "checkbox", "url", "actor", "multi_actor")
+PROPERTY_TYPES = ("text", "number", "select", "multi_select", "date", "checkbox", "url", "actor", "multi_actor",
+                  "multi_text", "multi_url")
 MAX_ACTIVE_PROPERTIES = 20
 MAX_LIST_VALUES = 20
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -409,14 +410,21 @@ def validate_property_value(session: Session, prop: tm.TeamProperty, value: Any)
             raise fail(f"value cannot list more than {MAX_LIST_VALUES} entries")
         return list(dict.fromkeys(item(x) for x in v))
 
-    if t == "text":
-        return text(value, 2000)
-    if t == "url":
-        url = text(value, 2048).strip()
+    def url_item(v: Any) -> str:
+        url = text(v, 2048).strip()
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             raise fail("value must be an http(s) URL")
         return url
+
+    if t == "text":
+        return text(value, 2000)
+    if t == "multi_text":
+        return unique_list(value, lambda v: text(v, 2000))
+    if t == "url":
+        return url_item(value)
+    if t == "multi_url":
+        return unique_list(value, url_item)
     if t == "number":
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise fail("value must be a number")

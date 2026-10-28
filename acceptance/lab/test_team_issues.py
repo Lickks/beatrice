@@ -1,4 +1,4 @@
-"""Team · 任务与评论：W-14 ~ W-19、W-91。只经控制面 /team/v1 对外接口。"""
+"""Team · 任务与评论：W-14 ~ W-19、W-91、W-610（多行文本 / 多个链接属性）。只经控制面 /team/v1 对外接口。"""
 
 from __future__ import annotations
 
@@ -116,6 +116,33 @@ def test_labels_and_custom_properties(me: Node, tmp_account) -> None:
         assert bad.status == 400
         must(team("PATCH", f"/issues/{issue['id']}", other, {"properties": {prop["id"]: option}}))
         assert must(team("GET", f"/issues/{issue['id']}", me))["properties"] == {prop["id"]: option}
+
+
+@pytest.mark.case("W-610")
+def test_list_property_types(me: Node) -> None:
+    with new_space(me) as space:
+        sid = space["id"]
+        notes = must(team("POST", f"/spaces/{sid}/properties", me, {"name": "acc-notes", "type": "multi_text"}))
+        links = must(team("POST", f"/spaces/{sid}/properties", me, {"name": "acc-links", "type": "multi_url"}))
+        a, b = new_issue(me, sid), new_issue(me, sid)
+
+        def patch(issue: dict, props: dict) -> Resp:
+            return team("PATCH", f"/issues/{issue['id']}", me, {"properties": props})
+
+        for bad in ("a", [], [1], ["  "], [str(i) for i in range(21)]):
+            assert patch(a, {notes["id"]: bad}).status == 400, bad
+        for bad in ("https://a.com", [], ["ftp://a.com"], ["not a url"]):
+            assert patch(a, {links["id"]: bad}).status == 400, bad
+        got = must(patch(a, {notes["id"]: ["b", "a", "b"], links["id"]: [" https://a.com ", "http://b.com", "https://a.com"]}))
+        assert got["properties"] == {notes["id"]: ["b", "a"], links["id"]: ["https://a.com", "http://b.com"]}
+        must(patch(b, {notes["id"]: ["z"]}))
+
+        def found(query: str) -> set[str]:
+            return {i["id"] for i in must(team("GET", f"/spaces/{sid}/issues?{query}", me))["issues"]}
+
+        assert found(f"property={notes['id']}:a") == {a["id"]}
+        assert found(f"property={notes['id']}:a&property={notes['id']}:z") == {a["id"], b["id"]}
+        assert found(f"property={links['id']}:__none__") == {b["id"]}
 
 
 @pytest.mark.case("W-18")
