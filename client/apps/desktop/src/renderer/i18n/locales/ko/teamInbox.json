@@ -12,6 +12,7 @@
   "filters": {
     "tooltip": "받은편지함 필터",
     "unread_only": "읽지 않은 항목만",
+    "no_agents_working": "작업 중인 디지털 직원 없음",
     "status": "상태",
     "priority": "우선순위",
     "from": "보낸 사람",

@@ -1,4 +1,4 @@
-"""Team · 对话：W-58 ~ W-60、W-401、W-402。只经控制面 /team/v1 对外接口；W-60、W-401 等数字员工在节点上真跑完（[双]）。"""
+"""Team · 对话：W-58 ~ W-60、W-401、W-402、W-601。只经控制面 /team/v1 对外接口；W-60、W-401 等数字员工在节点上真跑完（[双]）。"""
 
 from __future__ import annotations
 
@@ -121,6 +121,35 @@ def test_queue_clear_and_stop_restores_draft(cp: Cp, me: Node) -> None:
         else:
             # 还没有执行记录：消息删掉，内容随 chat:done 带回给输入框
             assert [r["content"] for r in done[-1]["restored"]] == [first["message"]["content"]]
+
+
+@pytest.mark.case("W-601")
+def test_cancelled_input_stays_restorable_until_consumed(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space")
+        cid = new_chat(me, sid, emp)["id"]
+        first = send(me, cid, "acc 先运行 `sleep 60`，结束后只回复 OK")
+        second = send(me, cid, "acc 迟到的草稿")
+        assert second["queued"] is True
+        try:
+            seq = head(me)
+            # 不走「取消排队」，直接停掉排在后面、还没开始的这一轮（等同在别处取消）
+            assert must(team("POST", f"/runs/{second['run_id']}/cancel", me), "停掉第二条")["status"] == "cancelled"
+            assert "acc 迟到的草稿" not in [m["content"] for m in messages(me, cid)]
+            done = [e["payload"] for e in events_after(me, seq)
+                    if e["type"] == "chat:done" and e["payload"].get("run_id") == second["run_id"]]
+            assert done and [r["content"] for r in done[-1]["restored"]] == ["acc 迟到的草稿"]
+            # 没来得及放进输入框：重新取，内容还在，取几次都在
+            for _ in range(2):
+                got = must(team("GET", f"/chats/{cid}/draft-restores", me), "读待恢复输入")["restores"]
+                assert [(r["id"], r["content"]) for r in got] == [(done[-1]["restored"][0]["id"], "acc 迟到的草稿")]
+            # 放进输入框后消费；重复消费不报错，之后是空的
+            rid = got[0]["id"]
+            must(team("DELETE", f"/chats/{cid}/draft-restores/{rid}", me), "消费")
+            must(team("DELETE", f"/chats/{cid}/draft-restores/{rid}", me), "重复消费")
+            assert must(team("GET", f"/chats/{cid}/draft-restores", me), "读待恢复输入")["restores"] == []
+        finally:
+            team("POST", f"/runs/{first['run_id']}/cancel", me)
 
 
 @pytest.mark.case("W-60")

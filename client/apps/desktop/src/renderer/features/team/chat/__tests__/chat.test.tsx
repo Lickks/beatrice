@@ -202,6 +202,7 @@ describe('ChatPage', () => {
       if (path === '/team/v1/runs/r1/cancel') {
         routes['/team/v1/chats/c1/messages?limit=50'] = { messages: [], has_more: false, next_cursor: null };
         routes['/team/v1/chats/c1/pending'] = { run_id: null, status: null, queued: [] };
+        routes['/team/v1/chats/c1/draft-restores'] = { restores: [{ id: 'd1', content: 'please do it' }] };
         return {};
       }
       throw new Error(`unexpected post ${path}`);
@@ -216,6 +217,31 @@ describe('ChatPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'input.stop' }));
     await waitFor(() => expect((screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement).value).toBe('please do it'));
     expect(api.post).toHaveBeenCalledWith('/team/v1/runs/r1/cancel');
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/chats/c1/draft-restores/d1'));
+  });
+
+  it('a cancelled input the server kept (cancelled elsewhere / while away) lands in the input on open and on chat:done, once, then is consumed', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m0', 'assistant', 'hello', 'r0')], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+      '/team/v1/chats/c1/draft-restores': { restores: [{ id: 'd1', content: 'late one' }] },
+    });
+    api.del.mockRejectedValueOnce(new Error('offline')); // 消费失败：下次再取到同一条也不能重复放
+    renderAt('/team/s1/chat?session=c1');
+    const box = () => screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement;
+    await waitFor(() => expect(box().value).toBe('late one'));
+    expect(api.del).toHaveBeenCalledWith('/team/v1/chats/c1/draft-restores/d1');
+
+    routes['/team/v1/chats/c1/draft-restores'] = { restores: [{ id: 'd1', content: 'late one' }, { id: 'd2', content: 'later one' }] };
+    emit('chat:done', { chat_id: 'c1', run_id: 'r9', status: 'cancelled', restored: [] });
+    await waitFor(() => expect(box().value).toBe('later one\n\nlate one'));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/chats/c1/draft-restores/d2'));
+
+    emit('chat:done', { chat_id: 'c2', run_id: 'r9', status: 'cancelled', restored: [] }); // 别的对话的事件不取
+    emit('chat:done', { chat_id: 'c1', run_id: 'r10', status: 'completed', restored: [] });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(box().value).toBe('later one\n\nlate one');
   });
 
   it('an archived chat says so in the disabled input, with unarchive in the send button spot', async () => {

@@ -6,6 +6,7 @@
 // D-381 「问员工」宽视口停靠两栏（属性栏收进「属性」）、窄视口浮成抽屉；D-382 从任务发起的对话标题是「编号 任务标题」；
 // D-383 对话页没选对话时直接是新对话页。
 // D-391 模型类失败的卡片主按钮「换模型分组」；D-392 回复中列表行保留预览、运行行转圈计秒；D-393 「问员工」任务 chip 只写编号、停靠和抽屉同一种底色。
+// D-1021 被取消的排队输入退回输入框（在别处取消、切走再回来也不丢）。
 // D-752 回复后输入框里的下一句预测灰字（Tab 填入、不自动发送）；D-753 对话列表顶部的常用员工（点头像开新对话、「+」添加、右键移出）。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
@@ -662,4 +663,33 @@ test(acc.case('D-753', '对话：列表顶部常用员工，「+」添加，点�
   await press(page.getByRole('menuitem', { name: '移出常用', exact: true }));
   await until(async () => (await bar.getByRole('button', { name: b.name, exact: true }).count()) === 0, '移出常用后头像还在');
   assert.deepEqual(await api('GET', `/team/v1/spaces/${space.id}/chat-pinned-employees`), [], '服务端还留着常用员工');
+});
+
+test(acc.case('D-1021', '对话：排队中的消息在别处被取消，输入框收回那句话；切走期间被取消的，再打开这段对话也收回'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  const chat = await openChat(space, emp, accName('draft'));
+  const first = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: 'acc 先运行 `sleep 60`，结束后只回复 OK' } });
+  cleanups.unshift(() => api('POST', `/team/v1/runs/${first.run_id}/cancel`).catch(() => {}));
+  const sendQueued = async (text) => {
+    const sent = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: text } });
+    assert.equal(sent.queued, true, '第二条没有排在第一条后面');
+    return sent;
+  };
+
+  // 在窗口里看着：排队的消息被接口取消（不走窗口里的编辑 / 停止按钮）→ 输入框拿回这句话
+  const second = await sendQueued('acc 迟到的草稿一');
+  await page.locator('[aria-label="排队中的消息"]').getByText('acc 迟到的草稿一').waitFor();
+  await api('POST', `/team/v1/runs/${second.run_id}/cancel`);
+  await until(async () => (await input().inputValue()).includes('acc 迟到的草稿一'), '别处取消后，输入框没有收回那句话');
+  await until(async () => (await api('GET', `/team/v1/chats/${chat.id}/draft-restores`)).restores.length === 0, '放进输入框后服务端的待恢复记录没有消费掉');
+
+  // 切走：窗口不在这段对话期间被取消 → 回来时收回
+  await input().fill('');
+  await go(page, `#/team/${space.id}/chat`);
+  const third = await sendQueued('acc 迟到的草稿二');
+  await api('POST', `/team/v1/runs/${third.run_id}/cancel`);
+  await go(page, `#/team/${space.id}/chat?session=${chat.id}`);
+  await page.locator(`[data-chat-id="${chat.id}"]`).waitFor();
+  await until(async () => (await input().inputValue()).includes('acc 迟到的草稿二'), '切走期间被取消的那句话，回来后输入框里没有');
+  await until(async () => (await api('GET', `/team/v1/chats/${chat.id}/draft-restores`)).restores.length === 0, '回来后待恢复记录没有消费掉');
 });

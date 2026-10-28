@@ -1,4 +1,4 @@
-"""Team · 评论框补齐 Multica：W-420 编辑评论（取消叫醒、加附件）、W-421 @项目、W-422 停止并重新开始。只经控制面 /team/v1 对外接口。
+"""Team · 评论框补齐 Multica：W-420 编辑评论（取消叫醒、加附件）、W-421 @项目、W-422 停止并重新开始、W-600 删评论留不留痕。只经控制面 /team/v1 对外接口。
 
 触发出来的运行会被 lab 节点领走真跑；用例断言完立刻停掉。
 """
@@ -77,3 +77,34 @@ def test_stop_then_comment_starts_fresh(cp: Cp, me: Node) -> None:
             assert [r["trigger_comment_id"] for r in after.values() if r["id"] != first["id"]] == [c["id"]]
         finally:
             stop_all(me, iid)
+
+
+@pytest.mark.case("W-600")
+def test_delete_comment_leaves_tombstone_only_when_it_has_replies(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, _made):
+        iid = new_issue(me, sid)["id"]
+
+        def timeline() -> dict[str, dict]:
+            entries = must(team("GET", f"/issues/{iid}/timeline", me), "读时间线")["entries"]
+            return {e["id"]: e for e in entries if e["type"] == "comment"}
+
+        root = comment(me, iid, "acc 首条")
+        a = comment(me, iid, "acc 回复 A", parent_id=root["id"])
+        b = comment(me, iid, "acc 回复 B", parent_id=a["id"])
+        # 没有回复的回复：直接移除，不留「已删除」
+        must(team("DELETE", f"/comments/{b['id']}", me), "删 B")
+        assert set(timeline()) == {root["id"], a["id"]}
+        # 有回复的回复：留墓碑（内容清空、带 deleted_at），回复还在
+        b = comment(me, iid, "acc 回复 B", parent_id=a["id"])
+        must(team("DELETE", f"/comments/{a['id']}", me), "删 A")
+        tl = timeline()
+        assert tl[a["id"]]["deleted_at"] and tl[a["id"]]["content"] == "" and tl[b["id"]]["content"] == "acc 回复 B"
+        # 删掉最后一条回复：它和因此没了回复的墓碑一并消失，首条还在
+        must(team("DELETE", f"/comments/{b['id']}", me), "删 B")
+        assert set(timeline()) == {root["id"]}
+        # 有回复的首条：留墓碑；没有回复的首条：移除
+        c = comment(me, iid, "acc 回复 C", parent_id=root["id"])
+        must(team("DELETE", f"/comments/{root['id']}", me), "删首条")
+        assert timeline()[root["id"]]["deleted_at"]
+        must(team("DELETE", f"/comments/{c['id']}", me), "删 C")
+        assert timeline() == {}

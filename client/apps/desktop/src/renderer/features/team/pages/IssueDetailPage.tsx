@@ -39,7 +39,7 @@ import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
 import { CreateIssueDialog } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
 import { CommentComposer } from '../issues/detail/CommentComposer';
-import { CommentFocusContext, useCommentLanding } from '../issues/detail/commentFocus';
+import { CommentFocusContext, commentLandingTarget, useCommentLanding } from '../issues/detail/commentFocus';
 import { DeliverablesSection } from '../issues/detail/DeliverablesSection';
 import { DuplicatesSection } from '../issues/detail/DuplicatesSection';
 import { ExecutionLog, FailedRunBanner, isActiveRun, latestFailedRun } from '../issues/detail/ExecutionLog';
@@ -159,7 +159,7 @@ export function IssueDetailBody({
   const [findRoot, setFindRoot] = useState<HTMLDivElement | null>(null);
   const find = useIssueFind(findRoot, scroller);
   const [params] = useSearchParams();
-  const focusTarget = highlightCommentId ?? params.get('comment');
+  const focusTarget = commentLandingTarget(highlightCommentId ?? params.get('comment'), detail.entries);
   const highlighted = useCommentLanding(focusTarget, Boolean(issue) && detail.timelineLoaded);
   // 要定位评论时不滚回上次的位置（照 Multica：新的定位优先）；预览总从顶上开始（照 Multica：一瞥，不是要回来的地方），也不给完整页留位置
   useScrollRestore(`issue:${issueId}`, peek ? null : scroller, Boolean(issue) && detail.timelineLoaded, Boolean(focusTarget));

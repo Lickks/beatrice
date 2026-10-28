@@ -52,6 +52,7 @@ import { EmptyState } from '../inbox/EmptyState';
 import {
   EMPTY_FILTERS,
   actorKey,
+  archiveFilters,
   failureKind,
   filterCount,
   filterItems,
@@ -63,6 +64,7 @@ import {
   type InboxView,
 } from '../inbox/inboxModel';
 import { GoalDetailEmbed, IssueDetailEmbed } from '../inbox/IssueDetailEmbed';
+import { useActiveIssueIds } from '../inbox/useActiveIssueIds';
 import { GoalStatusIcon } from '../goals/GoalBits';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
@@ -377,16 +379,20 @@ function FilterMenu({
   facets,
   filters,
   setFilters,
+  activeIssueIds,
   t,
 }: {
   items: InboxItem[];
+  /** 有数字员工在跑的任务（「没有数字员工在工作」的计数用；已归档视图没有这一项） */
+  activeIssueIds: ReadonlySet<string>;
   /** 已归档视图：选项和计数取服务端（列表是分页的） */
   facets?: ArchivedFacets | null;
   filters: InboxFilters;
   setFilters: (f: InboxFilters) => void;
   t: T;
 }) {
-  const count = filterCount(filters);
+  const archived = Boolean(facets);
+  const count = filterCount(archived ? archiveFilters(filters) : filters);
   const statusName = useStatusName();
   const statuses = facets
     ? [...new Set([...filters.statuses, ...Object.keys(facets.statuses)])]
@@ -435,6 +441,20 @@ function FilterMenu({
           <span aria-hidden className="absolute left-2 size-3.5 rounded-[4px] border border-muted-foreground/60" />
           {t('filters.unread_only')}
         </DropdownMenuCheckboxItem>
+        {/* 已归档在服务端筛选，没有这一维 */}
+        {!archived && (
+          <DropdownMenuCheckboxItem
+            checked={filters.idleOnly}
+            onCheckedChange={() => setFilters({ ...filters, idleOnly: !filters.idleOnly })}
+            onSelect={(e) => e.preventDefault()}
+          >
+            <span aria-hidden className="absolute left-2 size-3.5 rounded-[4px] border border-muted-foreground/60" />
+            <span className="flex-1">{t('filters.no_agents_working')}</span>
+            <span className="ml-3 text-12 text-muted-foreground">
+              {filterItems(items, { ...filters, idleOnly: true }, { activeIssueIds }).length}
+            </span>
+          </DropdownMenuCheckboxItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuSub>
           <DropdownMenuSubTrigger disabled={statuses.length === 0}>{t('filters.status')}</DropdownMenuSubTrigger>
@@ -576,6 +596,8 @@ function InboxBody() {
   const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}/inbox`;
   // 已归档按组分页、在服务端筛选（照 Multica archived/page）：筛选覆盖全部归档，不只已翻到的
   const archivedQuery = view === 'archived' ? archivedFilterQuery(filters) : '';
+  const effectiveFilters = useMemo(() => (view === 'archived' ? archiveFilters(filters) : filters), [view, filters]);
+  const activeIssueIds = useActiveIssueIds(spaceId, view !== 'archived');
   const fetchPage = useCallback(
     (after: string | null) =>
       teamApi.get<ArchivedPage>(
@@ -652,7 +674,20 @@ function InboxBody() {
   });
 
   const grouped = useMemo(() => groupByIssue(raw), [raw]);
-  const visible = useMemo(() => filterItems(grouped, filters), [grouped, filters]);
+  // 在「没人在跑」下打开的那组：在详情里回复会让数字员工跑起来，不能让它从眼前消失；筛选刚打开时已经在跑的仍然筛掉
+  const pinnedIdleRef = useRef<string | null>(null);
+  const visible = useMemo(
+    () =>
+      filterItems(grouped, effectiveFilters, {
+        activeIssueIds,
+        pinnedIdleKey: pinnedIdleRef.current === selectedKey ? selectedKey : null,
+      }),
+    [grouped, effectiveFilters, activeIssueIds, selectedKey],
+  );
+  useEffect(() => {
+    if (!effectiveFilters.idleOnly || !selectedKey) pinnedIdleRef.current = null;
+    else if (visible.some((i) => groupKey(i) === selectedKey)) pinnedIdleRef.current = selectedKey;
+  }, [effectiveFilters.idleOnly, selectedKey, visible]);
   const selected = visible.find((i) => groupKey(i) === selectedKey) ?? null;
   const blank = loaded && grouped.length === 0;
   const statusName = useStatusName();
@@ -820,6 +855,7 @@ function InboxBody() {
               items={grouped}
               facets={view === 'archived' ? facets : undefined}
               filters={filters}
+              activeIssueIds={activeIssueIds}
               setFilters={(f) => {
                 pagesRef.current = 1;
                 setFilters(f);

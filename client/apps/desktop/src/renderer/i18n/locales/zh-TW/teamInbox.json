@@ -12,6 +12,7 @@
   "filters": {
     "tooltip": "篩選收件箱",
     "unread_only": "只看未讀",
+    "no_agents_working": "沒有數位員工在工作",
     "status": "狀態",
     "priority": "優先級",
     "from": "來自",
