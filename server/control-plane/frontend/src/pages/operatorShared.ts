@@ -1,4 +1,4 @@
-// 账号列表属性栏与账号详情页共用：生命周期取值 / RPC / 确认文案，两处走同一套。
+// 账号列表与账号详情共用：生命周期取值 / RPC / 确认文案 / 账号行取值。
 import { rpc, type ControlPlaneOperator } from "../api";
 import type { Tone } from "../components/ui";
 
@@ -45,3 +45,49 @@ export function message(error: unknown): string {
 export function operatorPath(id: string, tab?: string): string {
   return `/operators/${encodeURIComponent(id)}${tab ? `?tab=${tab}` : ""}`;
 }
+
+// ── 账号行（列表 + 详情共用）
+export type OperatorRow = ControlPlaneOperator & {
+  lifecycle?: string;
+  workspaces?: number;
+  sessions?: number;
+  last_login_at?: string | null;
+};
+
+export const isAi = (row: ControlPlaneOperator) => row.kind === "ai";
+
+/** 额度用到这个百分比以上，列表上标「额度紧张」。 */
+export const QUOTA_TIGHT_PERCENT = 80;
+
+export function workspaceCount(row: OperatorRow): number {
+  for (const key of ["workspaces", "workspace_count"] as const) {
+    const raw = row[key];
+    if (raw === undefined || raw === null) continue;
+    const value = Number(raw);
+    if (Number.isFinite(value)) return value;
+  }
+  return 0;
+}
+
+/**
+ * 活会话数单独取值：心跳不再逐个 operator 探测 daemon，未采集时后端发 null。
+ * 「不知道」要显示成「-」，不能塌成 0 —— 那会把「没采集」谎报成「一个会话都没有」。
+ */
+export function sessionCountOf(row: OperatorRow): number | null {
+  for (const key of ["sessions", "session_count"] as const) {
+    const raw = row[key];
+    if (raw === undefined || raw === null) continue;
+    const value = Number(raw);
+    if (Number.isFinite(value)) return value;
+  }
+  return null;
+}
+
+/** 会话合计：任一账号未采集（null）整个合计就显示「-」，不把「没采集」当 0 求和。 */
+export function sessionCountTotal(rows: OperatorRow[]): string {
+  const counts = rows.map(sessionCountOf);
+  if (counts.some((value) => value === null)) return "-";
+  return String(counts.reduce((sum: number, value) => sum + (value ?? 0), 0));
+}
+
+export const unixLabel = (row: OperatorRow) => (row.unix_user ? `${row.unix_user}(${row.unix_uid ?? "?"})` : "未 provision");
