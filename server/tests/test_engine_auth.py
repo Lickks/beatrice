@@ -77,6 +77,7 @@ class EngineAuthTests(unittest.TestCase):
         engine_auth._refresh_fail_token = None  # type: ignore[attr-defined]
         engine_auth._refresh_fail_count = 0  # type: ignore[attr-defined]
         engine_auth._refresh_fail_until = 0.0  # type: ignore[attr-defined]
+        engine_auth._rejected_tokens.clear()  # type: ignore[attr-defined]
         self._tmpdir.cleanup()
 
     def test_default_mode_gateway(self) -> None:
@@ -528,6 +529,29 @@ class EngineAuthTests(unittest.TestCase):
             engine_auth._request_refresh = orig  # type: ignore[assignment]
         self.assertIsNone(out)
 
+
+    def test_invalid_grant_stops_retrying_until_relogin(self) -> None:
+        # 登录掉了（refresh token 被撤销）：继续打 token 端点没有意义，换了 refresh token（重新登录）才恢复。
+        engine_auth.save_oauth({"accessToken": "at-old", "refreshToken": "rt-revoked"})
+        calls = {"n": 0}
+
+        def revoked(_current):
+            calls["n"] += 1
+            return None, True
+
+        orig = engine_auth._request_refresh
+        engine_auth._request_refresh = revoked  # type: ignore[assignment]
+        try:
+            self.assertIsNone(engine_auth.refresh_access_token(stale_token="at-old", force=True))
+            self.assertIsNone(engine_auth.refresh_access_token(stale_token="at-old", force=True))
+            self.assertEqual(calls["n"], 1)
+            remaining = engine_auth._refresh_fail_until - time.monotonic()  # type: ignore[attr-defined]
+            self.assertGreater(remaining, engine_auth.REFRESH_FAIL_BACKOFF_MAX_SEC * 10)
+            engine_auth.save_oauth({"accessToken": "at-new", "refreshToken": "rt-relogin", "expiresAt": 1})
+            engine_auth.refresh_access_token(force=True)
+        finally:
+            engine_auth._request_refresh = orig  # type: ignore[assignment]
+        self.assertEqual(calls["n"], 2)
 
     def test_refresh_failure_backoff_skips_repeat_attempts(self) -> None:
         engine_auth.save_oauth({"accessToken": "at-old", "refreshToken": "rt-blocked"})
@@ -1001,6 +1025,44 @@ class EngineAuthTests(unittest.TestCase):
         self.assertTrue(captured["authorization"].startswith("Bearer "))
         self.assertEqual(captured["anthropic-beta"], engine_auth.ANTHROPIC_OAUTH_BETA)
         self.assertTrue(captured["user-agent"].startswith("claude-code/"))
+
+    def test_subscription_usage_401_stops_retrying_until_token_changes(self) -> None:
+        self.store.get_platform_setting.return_value = {"mode": engine_auth.MODE_SUBSCRIPTION}
+        engine_auth.save_oauth({"accessToken": "at-dead", "refreshToken": "rt-1", "scopes": ["user:inference"]})
+        calls = {"n": 0}
+
+        def unauthorized(*_a, **_k):
+            calls["n"] += 1
+            raise urllib.error.HTTPError(
+                engine_auth.CLAUDE_OAUTH_USAGE_URL, 401, "no", hdrs={}, fp=BytesIO(b"")
+            )
+
+        with patch("awb_common.engine.engine_auth.urllib.request.urlopen", side_effect=unauthorized):
+            first = engine_auth.subscription_usage_snapshot(force=True)
+            second = engine_auth.subscription_usage_snapshot(force=True)
+            self.assertEqual(first["reason"], "unauthorized")
+            self.assertEqual(second["reason"], "unauthorized")
+            self.assertEqual(calls["n"], 1)
+            engine_auth.save_oauth({"accessToken": "at-new", "refreshToken": "rt-2", "scopes": ["user:inference"]})
+            engine_auth.subscription_usage_snapshot(force=True)
+        self.assertEqual(calls["n"], 2)
+
+    def test_subscription_catalog_401_stops_retrying_until_token_changes(self) -> None:
+        engine_auth.save_oauth({"accessToken": "at-dead", "refreshToken": "rt-1"})
+        calls = {"n": 0}
+
+        def fake_fetch(_oauth, **_k):
+            calls["n"] += 1
+            return [], "anthropic HTTP 401"
+
+        with patch.object(engine_auth, "_fetch_official_models", side_effect=fake_fetch):
+            engine_auth.subscription_model_catalog(force_refresh=True)
+            engine_auth.subscription_model_catalog(force_refresh=True)
+            self.assertEqual(calls["n"], 1)
+            self.assertEqual(engine_auth.subscription_catalog_meta()["error"], "anthropic HTTP 401")
+            engine_auth.save_oauth({"accessToken": "at-new", "refreshToken": "rt-2"})
+            engine_auth.subscription_model_catalog(force_refresh=True)
+        self.assertEqual(calls["n"], 2)
 
     def test_subscription_usage_rate_limit_keeps_cache(self) -> None:
         self.store.get_platform_setting.return_value = {

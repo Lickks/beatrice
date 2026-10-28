@@ -150,6 +150,13 @@ REFRESH_FAIL_BACKOFF_MAX_SEC = 300.0
 _refresh_fail_token: str | None = None
 _refresh_fail_count = 0
 _refresh_fail_until = 0.0  # time.monotonic()
+# refresh token 被上游撤销(invalid_grant)= 登录已掉,重试没有意义:冷却一整天。
+# 冷却只锁这一枚 token,重新登录换了 refresh token 就立即恢复。
+REFRESH_REVOKED_BACKOFF_SEC = 24 * 3600.0
+# 上游对某个端点回 401 的 access token:同一枚 token 再打同一个端点只会再 401。
+# 键 = (端点, token 指纹),值 = 失效时刻;token 换代(重新登录 / 刷新成功)自然不命中。
+REJECTED_TOKEN_TTL_SEC = 3600.0
+_rejected_tokens: dict[tuple[str, str], float] = {}
 _last_write_error: str | None = None
 _usage_cache: dict[str, Any] | None = None
 _usage_cache_at: float = 0.0
@@ -492,6 +499,20 @@ def set_mode(mode: str, *, engine: str = ENGINE_CLAUDE, actor: str = "admin") ->
 
 def _fingerprint(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+
+
+def _mark_rejected(endpoint: str, token: str) -> None:
+    now = time.monotonic()
+    with _lock:
+        for key in [k for k, until in _rejected_tokens.items() if until <= now]:
+            del _rejected_tokens[key]
+        _rejected_tokens[(endpoint, _fingerprint(token))] = now + REJECTED_TOKEN_TTL_SEC
+
+
+def _is_rejected(endpoint: str, token: str) -> bool:
+    with _lock:
+        until = _rejected_tokens.get((endpoint, _fingerprint(token)))
+    return until is not None and time.monotonic() < until
 
 
 def _normalize_oauth(raw: Any) -> dict[str, Any]:
@@ -939,8 +960,10 @@ def _refresh_backoff_active(refresh_token: Any) -> bool:
         return _refresh_fail_token == refresh_token and time.monotonic() < _refresh_fail_until
 
 
-def _note_refresh_result(refresh_token: Any, *, ok: bool) -> None:
+def _note_refresh_result(refresh_token: Any, *, ok: bool, revoked: bool = False) -> None:
     """刷新结果记账:成功清零;失败对同一枚 token 指数退避(封顶 5 分钟)。
+
+    ``revoked``(上游回 invalid_grant,登录已掉)直接冷却一整天。
 
     冷却只锁这一枚 token——宿主/别的实例把凭证文件换代后,新 token 不受
     影响,下一次调用立即恢复正常刷新。
@@ -951,6 +974,11 @@ def _note_refresh_result(refresh_token: Any, *, ok: bool) -> None:
             _refresh_fail_token = None
             _refresh_fail_count = 0
             _refresh_fail_until = 0.0
+            return
+        if revoked:
+            _refresh_fail_token = refresh_token
+            _refresh_fail_count = 1
+            _refresh_fail_until = time.monotonic() + REFRESH_REVOKED_BACKOFF_SEC
             return
         if _refresh_fail_token != refresh_token:
             _refresh_fail_token = refresh_token
@@ -1055,7 +1083,9 @@ def refresh_access_token(
         if _refresh_backoff_active(latest.get("refreshToken")):
             return None if force else latest
         next_oauth, invalid_grant = _request_refresh(latest)
-        _note_refresh_result(latest.get("refreshToken"), ok=next_oauth is not None)
+        _note_refresh_result(
+            latest.get("refreshToken"), ok=next_oauth is not None, revoked=invalid_grant
+        )
         post = _load_oauth_raw()
         if (
             post
@@ -1611,8 +1641,14 @@ def subscription_model_catalog(*, force_refresh: bool = False) -> list[dict[str,
         oauth = load_oauth(refresh_if_needed=True)
         err: str | None = "missing_oauth"
         live: list[dict[str, Any]] = []
-        if oauth:
+        token = str((oauth or {}).get("accessToken") or "")
+        skipped = bool(token) and _is_rejected("catalog", token)
+        if skipped:
+            err = "anthropic HTTP 401"
+        elif oauth:
             live, err = _fetch_official_models(oauth)
+            if err == "anthropic HTTP 401":
+                _mark_rejected("catalog", token)
         if live:
             models = live
             source = "anthropic"
@@ -1621,7 +1657,7 @@ def subscription_model_catalog(*, force_refresh: bool = False) -> list[dict[str,
                 _catalog_cache_at = now
                 _catalog_cache_source = source
         else:
-            if err:
+            if err and not skipped:
                 log.warning("official subscription catalog unavailable: %s", err)
             catalog_error = err
             with _lock:
@@ -1920,11 +1956,12 @@ def _fetch_oauth_usage(oauth: dict[str, Any]) -> tuple[dict[str, Any] | None | s
         with urllib.request.urlopen(req, timeout=CLAUDE_OAUTH_USAGE_TIMEOUT_SEC) as resp:
             body = resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
+        log.warning("claude subscription usage HTTP %s", e.code)
         if e.code in (401, 403):
+            _mark_rejected("usage", token)
             return None, "unauthorized"
         if e.code == 429:
             return None, "rate_limited"
-        log.warning("claude subscription usage HTTP %s", e.code)
         return None, f"http_{e.code}"
     except Exception as e:  # noqa: BLE001
         log.warning("claude subscription usage fetch failed: %s", e)
@@ -1964,6 +2001,9 @@ def subscription_usage_snapshot(*, force: bool = False) -> dict[str, Any]:
     if not oauth or not oauth.get("accessToken"):
         _clear_usage_cache()
         return _unavailable("missing_credentials")
+    if _is_rejected("usage", str(oauth["accessToken"])):
+        _clear_usage_cache()
+        return _unavailable("unauthorized")
     fingerprint = _fingerprint(str(oauth["accessToken"]))
     subscription_type = (
         str(oauth["subscriptionType"]) if oauth.get("subscriptionType") else None

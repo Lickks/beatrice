@@ -34,7 +34,9 @@ thread 磁盘上没有 rollout,``thread/archive`` 会报 ``no rollout found`` �
 
 from __future__ import annotations
 
+import logging
 import threading
+import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -47,6 +49,8 @@ if TYPE_CHECKING:
 from awb_common.admin import platform_settings as platset
 
 _TZ = ZoneInfo("Asia/Shanghai")
+
+log = logging.getLogger("awb.quota")
 
 WINDOW_SEC = 5 * 3600
 
@@ -64,6 +68,10 @@ ROLLING_STEP_MIN = 10
 #: 最近见过的订阅重置点（epoch 秒）落在 platform_settings 的 key。
 LAST_RESET_KEY = "usage.window_last_reset"
 _last_reset = 0
+
+#: 退化成滚动窗口的提示最多这么久打一条（额度判定在发消息的热路径上）。
+ROLLING_LOG_GAP_SEC = 600.0
+_last_rolling_log = 0.0
 
 #: 进程内桶缓存（写穿）：send 热路径判定只读这里，不碰 SQL。
 _BUCKETS: dict[str, "_Bucket"] = {}
@@ -137,9 +145,22 @@ def current_window(snapshot: dict[str, Any] | None = None) -> tuple[str, int | N
     recent = [r for r in (*passed, last_reset()) if r and r <= now_ts < r + WINDOW_SEC]
     if recent:
         return datetime.fromtimestamp(max(recent), _TZ).isoformat(timespec="seconds"), None
+    _log_rolling()
     start = now - timedelta(seconds=WINDOW_SEC)
     start = start.replace(minute=start.minute - start.minute % ROLLING_STEP_MIN, second=0, microsecond=0)
     return start.isoformat(timespec="seconds"), None
+
+
+def _log_rolling() -> None:
+    global _last_rolling_log
+    mono = time.monotonic()
+    if _last_rolling_log and mono - _last_rolling_log < ROLLING_LOG_GAP_SEC:
+        return
+    _last_rolling_log = mono
+    log.info(
+        "token quota window: no subscription reset point known (no snapshot, no recent reset), "
+        "falling back to rolling 5h window"
+    )
 
 
 def _remember_reset(resets_at: int) -> None:

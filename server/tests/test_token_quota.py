@@ -152,6 +152,14 @@ def test_window_ignores_reset_time_outside_the_window() -> None:
     )
 
 
+def test_rolling_fallback_logs_once_per_gap(caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(token_quota, "_last_rolling_log", 0.0)
+    with caplog.at_level("INFO", logger="awb.quota"):
+        token_quota.current_window({"available": False})
+        token_quota.current_window({"available": False})
+    assert len([r for r in caplog.records if "rolling 5h window" in r.getMessage()]) == 1
+
+
 def test_rolling_window_start_is_stable_within_ten_minutes() -> None:
     """滚动窗口起点按 10 分钟取整：桶不会每次判定都作废、重新 SUM。"""
     start = datetime.fromisoformat(token_quota.current_window({"available": False})[0])
