@@ -143,7 +143,13 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
 31. **GitLab 设置页的「MR 侧栏」「Co-authored-by」两个开关**：键名 `vcs_pr_sidebar` / `vcs_co_author`（团队空间 `settings`，缺省开），名字和作用照 Multica 的 `github_pr_sidebar_enabled` / `co_authored_by_enabled`。关 MR 侧栏只隐藏任务详情侧栏的「合并请求」区，关联与自动流转照旧。Co-authored-by 的差别：
     - Multica 给员工提交加固定的 `Co-authored-by: multica-agent <github@multica.ai>`，靠 prepare-commit-msg 钩子加上一份状态文件。我们的提交作者已经是数字员工，署名要说明的是「谁派的活」：加 `Co-authored-by: <触发人显示名> <用户名>@beatrice.invalid`，触发人取运行链顶端的真人（`originator_user_id`）。自动化、系统唤醒或链顶是数字员工时没有真人，不加。用户资料没有邮箱，所以用 `@beatrice.invalid`，和节点代提交用的身份一致。
     - 钩子是节点在项目 Git 检出里装的静态 prepare-commit-msg（带标记，不覆盖别人的钩子），由运行环境变量 `BEATRICE_COAUTHOR_TRAILER` 开关，随派发的运行下发，Claude Code 和 Codex 都走同一条环境注入；开关改了不用重装钩子。该变量名在员工自定义环境变量里被拦（防员工伪造）。节点代员工提交遗留改动时也带同一行。员工自己在工位里另行 clone 的仓库不装钩子（Multica 的非托管检出同样没有）。
-
+32. **AI 多轮起草数字员工与未建完草稿**：流程照 Multica 的 Agent Builder（和 AI 多轮对话、草稿自动存、没建完的能接着做、建好后清掉）。剩下的差别：
+    - Multica 每轮把整份草稿和技能 / 成员目录发给一个隐藏的载体 agent，由助手在回复末尾附 `<agent_draft>` 块；我们没有载体 agent，
+      每轮走创建者归属节点的 `team_oneshot`（无状态，用量记创建者），把对话历史、当前草稿、可选技能拼进一个 prompt，模型回 JSON，只回它改动的字段（`patch`），技能只认可选列表里的 ID。
+      原因：复用现有辅助调用通道，不另起模型调用；两个引擎走同一条路。
+    - 草稿存 `team_employee_draft_sessions`（对话 + 当前表单内容，按人私有，别人读写一律 404）；Multica 草稿挂在载体会话上，建好后归档会话，我们建好或丢弃就直接删。
+    - 会话在第一轮 AI 成功后才建，失败不留空会话；没有 Multica 的 `applied_message_id`（我们每轮带当前表单内容，不需要对账哪条回复已套用）。
+    - 续接入口：新建起点页顶部的提示条，只有一份直接接着做，多份时在提示条里挑；Multica 多份时开弹窗。
 
 ## 后果
 
