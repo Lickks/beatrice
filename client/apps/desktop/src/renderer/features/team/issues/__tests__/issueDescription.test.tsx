@@ -29,7 +29,7 @@ import { IssueDescription } from '../detail/IssueDescription';
 import { revisionConflictRows, saveTextField } from '../detail/RevisionConflict';
 import type { TeamAttachment, TeamIssue, TeamMember } from '../types';
 
-const ISSUE = { id: 'i1', space_id: 's1', title: 'T', description: 'first', revision: 3, attachments: [], reactions: [] } as unknown as TeamIssue;
+const ISSUE = { id: 'i1', identifier: 'T-1', space_id: 's1', title: 'T', description: 'first', revision: 3, attachments: [], reactions: [] } as unknown as TeamIssue;
 const conflictError = () => new TeamApiError('x', 'team_issue_revision_conflict', 409);
 
 function att(over: Partial<TeamAttachment> = {}): TeamAttachment {
@@ -219,7 +219,7 @@ describe('IssueDescription', () => {
     const editor = (await screen.findByLabelText('create.descriptionPlaceholder')) as HTMLElement & {
       editor: { getJSON: () => { content: { content?: { type: string; attrs?: { src: string } }[] }[] } };
     };
-    const zone = editor.closest('.relative') as HTMLElement;
+    const zone = editor.closest('.mt-3.relative') as HTMLElement;
     const dataTransfer = { types: ['Files'], files: [new File(['x'], 'drop.png', { type: 'image/png' })] };
     fireEvent.dragEnter(zone, { dataTransfer });
     expect(zone.querySelector('[data-file-drop-overlay]')).toBeTruthy();

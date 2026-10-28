@@ -4,6 +4,7 @@
  *   停笔 1.5 秒自动保存（Multica ContentEditor debounceMs），离开页面、关窗前补存（flushPendingOnUnmount）
  * - 你改的期间别人也改了描述：不覆盖、不丢你的版本，出「服务端版本 / 我的版本」对比二选一（RevisionConflict）；
  *   没改过时别人（员工、别的成员）改了描述，编辑器直接换成新内容
+ * - 打 `@` 选成员 / 数字员工 / 小队 / 项目 / 任务，打完任务编号（如 ABC-12）再敲空格自动变任务提及（和评论一样）
  * - 粘贴 / 拖进编辑器的图片就地显示在光标处（`![名字](attachment://<blob_id>)`），其余文件是一张文件卡片，都同时挂成任务附件；
  *   图片和文件卡片在正文里显示，下面的附件卡片行不再重复列它们
  * - 下方一行：任务本身的表情回应、加表情、加附件（Multica ReactionBar + FileUploadButton）；
@@ -15,12 +16,13 @@ import { useTranslation } from 'react-i18next';
 
 import { decodeTeamError, teamApi } from '../../api';
 import { AnnotatableDescription } from '../../comments/AnnotatableDescription';
-import type { CommentEditorHandle } from '../../comments/CommentEditor';
 import { AttachmentCards, FileDropOverlay, uploadFiles, useAttachmentRemoval, useFileDropZone } from '../attachments';
 import { useIssueCatalog } from '../catalog';
 import type { TeamIssue } from '../types';
 import { EmojiPicker, Reactions } from './Reactions';
+import { resolveIssueRef } from './CommentComposer';
 import { RevisionConflictCompare, saveTextField } from './RevisionConflict';
+import { useMentionPicker } from './useMentionPicker';
 
 const CommentEditor = lazy(() => import('../../comments/CommentEditor').then((m) => ({ default: m.CommentEditor })));
 
@@ -49,7 +51,10 @@ export function IssueDescription({
   const [editorKey, setEditorKey] = useState(0);
   const [uploading, setUploading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
-  const editor = useRef<CommentEditorHandle>(null);
+  // @ 弹层（成员、数字员工、小队、项目、任务）；弹层在编辑器下方，描述在页面上部
+  const picker = useMentionPicker({ spaceId: issue.space_id, issueId: issue.id, placement: 'below' });
+  const editor = picker.editor;
+  const prefix = issue.identifier.split('-')[0] ?? '';
   const removal = useAttachmentRemoval(onReload, onError);
 
   const latest = useRef(issue);
@@ -184,7 +189,7 @@ export function IssueDescription({
       {drop.isDragOver && <FileDropOverlay />}
       <div className="flex flex-col gap-1">
         <AnnotatableDescription issue={issue}>
-          <div className="rounded-md border border-transparent hover:bg-[var(--surface-hover-soft)] focus-within:border-[var(--border-default)] focus-within:bg-transparent">
+          <div className="relative rounded-md border border-transparent hover:bg-[var(--surface-hover-soft)] focus-within:border-[var(--border-default)] focus-within:bg-transparent">
             <Suspense fallback={<div className="min-h-[72px]" />}>
               <CommentEditor
                 key={editorKey}
@@ -195,8 +200,10 @@ export function IssueDescription({
                 className="min-h-[72px] p-1"
                 onChange={onChange}
                 onFiles={(files) => void attachInline(files)}
-                onTrigger={() => {}}
+                onTrigger={picker.onTrigger}
+                resolveIssueRef={(ref) => (ref.startsWith(`${prefix}-`) ? resolveIssueRef(issue.space_id, ref) : Promise.resolve(null))}
                 onKeyDown={(e) => {
+                  if (picker.onKeyDown(e)) return true;
                   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                     void flush();
                     return true;
@@ -205,6 +212,7 @@ export function IssueDescription({
                 }}
               />
             </Suspense>
+            {picker.popup}
           </div>
         </AnnotatableDescription>
         {conflict && (
