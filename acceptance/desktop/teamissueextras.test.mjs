@@ -1,4 +1,4 @@
-// Team · 任务重复与搜索：D-241 状态选择器「标为重复」与侧栏重复区；D-242 Ctrl+K 搜索结果；D-250 命令面板的命令、页面和最近。
+// Team · 任务重复与搜索：D-241 状态选择器「标为重复」与侧栏重复区；D-242 Ctrl+K 搜索结果；D-250 命令面板的命令、页面和最近；D-1282 搜索结果命中词高亮、片段图标和负责人头像。
 // 团队空间和任务经控制面对外接口准备，收尾经接口删空间。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -142,4 +142,30 @@ test(acc.case('D-250', 'Ctrl+K 命令面板：空查询列出新建任务和最�
   await press(page.getByRole('option', { name: '新建任务' }));
   await page.getByRole('dialog').getByRole('button', { name: '创建任务' }).waitFor();
   await page.keyboard.press('Escape');
+});
+
+test(acc.case('D-1282', 'Ctrl+K 搜索：任务描述里命中的词在结果里标黄、片段前带文档图标，任务行尾带负责人头像'), async () => {
+  const token = await login();
+  const space = await newSpace(token);
+  const word = accName('hl');
+  const me = await api('POST', '/auth/login', { body: { username: USER, password: PASSWORD } });
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    token,
+    body: { title: `${word} title`, description: `详细说明里也提到 ${word} 这个词`, assignee_type: 'member', assignee_id: String(me.user.id) },
+  });
+  await api('POST', `/team/v1/issues/${issue.id}/comments`, { token, body: { content: `评论里也有 ${word}` } });
+
+  await go(page, `#/team/${space.id}/issues`);
+  await page.getByRole('button', { name: /^搜索/ }).waitFor();
+  await page.keyboard.press('Control+K');
+  await page.getByRole('combobox', { name: '输入命令或关键词搜索…' }).fill(word);
+  const row = page.getByRole('option', { name: new RegExp(issue.identifier) });
+  await row.waitFor();
+  const marks = row.locator('mark');
+  await until(async () => (await marks.count()) === 3, '标题、描述片段、评论片段里的命中词没有各标黄一处');
+  for (const text of await marks.allInnerTexts()) assert.equal(text.toLowerCase(), word.toLowerCase(), `标黄的不是命中词：${text}`);
+  assert.equal(await row.locator('svg.lucide-file-text').count(), 1, '描述片段前没有文档图标');
+  assert.equal(await row.locator('svg.lucide-message-square').count(), 1, '评论片段前没有评论图标');
+  assert.equal(await row.locator('.rounded-full').count(), 1, '任务行尾没有负责人头像');
+  assert.ok((await row.innerText()).replace(/\s+/g, '').includes(`${word}title`), '加了高亮后任务标题的文字被拆坏了');
 });

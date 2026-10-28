@@ -1,6 +1,6 @@
 // Team · 收件箱与订阅：D-232 收件箱列表、已读未读、归档与恢复；D-233 设置·通知关掉「评论」；
 // D-254 收件箱地址带 ?issue= 时选中那一行（系统通知横幅点开的目标）；D-255 离开团队空间清掉那里的评论草稿；
-// D-750 已归档分页加载、服务端筛选；D-1022 筛选「没有数字员工在工作」。
+// D-750 已归档分页加载、服务端筛选；D-1022 筛选「没有数字员工在工作」；D-1280 详情头「标记为已完成」；D-1281 行上「正在工作」徽标。
 // 临时号建团队空间、拉我进去、派任务和评论，都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, go, detach, PASSWORD, press, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -371,4 +371,54 @@ test(acc.case('D-1022', '收件箱筛选「没有数字员工在工作」：隐�
   await press(page.getByRole('button', { name: '筛选收件箱', exact: true }));
   assert.equal(await page.getByRole('menuitemcheckbox', { name: /没有数字员工在工作/ }).count(), 0, '已归档视图里不该有这一项');
   await page.keyboard.press('Escape');
+});
+
+test(acc.case('D-1280', '收件箱选中一条通知，详情头的「标记为已完成」把任务改成已完成并归档这条通知，选中的行消失'), async () => {
+  const { me, space, issue } = await setup();
+  await go(page, `#/team/${space.id}/inbox`);
+  await until(async () => (await rows().count()) === 1, '收件箱里没有派给我的任务');
+  await press(rows().first());
+  const done = page.getByRole('button', { name: '标记为已完成', exact: true });
+  await done.waitFor();
+  await press(done);
+  await until(async () => (await rows().count()) === 0, '点「标记为已完成」后这一行没消失');
+  await until(async () => (await api('GET', `/team/v1/issues/${issue.id}`, { token: me.token })).status === 'done', '任务没变成已完成');
+  // 任务已完成时同一个按钮变成「归档」（不再改状态）
+  await press(page.getByRole('button', { name: '已归档', exact: true }));
+  await until(async () => (await rows().count()) === 1, '「已归档」里看不到它');
+});
+
+test(acc.case('D-1281', '收件箱里有数字员工在跑的任务，行右侧时间旁显示「正在工作」，停掉后徽标消失；没人在跑的任务没有徽标'), async () => {
+  const { me, other, space, issue } = await setup();
+  const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+    token: other.token,
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
+  });
+  cleanups.unshift(async () => {
+    await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+    await admin('admin_operator_delete', { name: emp.username });
+  });
+  const busy = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    token: other.token,
+    body: { title: accName('busy-issue'), assignee_type: 'member', assignee_id: me.userId },
+  });
+  await commentAs(other, busy, `[@acc](mention://employee/${emp.id}) acc 先运行 \`sleep 60\` 再回复 OK`);
+  const runs = () => api('GET', `/team/v1/issues/${busy.id}/runs`, { token: other.token });
+  const stopRuns = async () => {
+    for (const r of await runs()) await api('POST', `/team/v1/runs/${r.id}/cancel`, { token: other.token }).catch(() => {});
+  };
+  cleanups.unshift(stopRuns);
+  await until(async () => (await runs()).some((r) => ['queued', 'dispatched', 'running'].includes(r.status)), '员工没有开始在这个任务上跑');
+
+  await go(page, `#/team/${space.id}/inbox`);
+  await until(async () => (await rows().count()) === 2, '收件箱里不是两个任务');
+  const rowOf = (title) => rows().filter({ hasText: title });
+  const badge = (title) => rowOf(title).getByTestId('inbox-activity-badge');
+  await until(async () => (await badge(busy.title).count()) === 1, '有员工在跑的任务行上没有徽标');
+  assert.equal(await badge(issue.title).count(), 0, '没人在跑的任务不该有徽标');
+  // 刚派发还没开跑时是「排队中」，开跑后是「正在工作」
+  await until(async () => (await badge(busy.title).innerText()).includes('正在工作'), '员工开跑后徽标不是「正在工作」', 60_000);
+
+  await stopRuns();
+  await until(async () => (await badge(busy.title).count()) === 0, '员工停了之后徽标没消失');
 });
