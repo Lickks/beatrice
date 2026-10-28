@@ -97,5 +97,10 @@
     "view": "View",
     "viewTable": "Table",
     "viewCards": "Cards"
+  },
+  "state": {
+    "loading": "Loading",
+    "loadFailed": "Failed to load",
+    "retry": "Retry"
   }
 }

@@ -95,5 +95,10 @@
     "view": "视图",
     "viewTable": "表格",
     "viewCards": "卡片"
+  },
+  "state": {
+    "loading": "加载中",
+    "loadFailed": "加载失败",
+    "retry": "重试"
   }
 }
