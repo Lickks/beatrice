@@ -1,77 +1,278 @@
-import type { ReactNode } from "react";
-import { Navigate, NavLink, Route, Routes } from "react-router-dom";
+import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Navigate, NavLink, Route, Routes, useNavigate } from "react-router-dom";
+import { listNodeRegistrations, listNodes, listOperators, rpc } from "./api";
 import { useAuth } from "./auth";
+import { Toast } from "./components/ui";
+import {
+  IconBox,
+  IconBrand,
+  IconFile,
+  IconHome,
+  IconLayers,
+  IconLogout,
+  IconMoon,
+  IconSearch,
+  IconServer,
+  IconSettings,
+  IconShield,
+  IconSpark,
+  IconSun,
+  IconUpload,
+  IconUsage,
+  IconUsers,
+} from "./icons";
+import { toggleTheme } from "./theme";
+import ClientReleasesPage from "./pages/ClientReleasesPage";
+import CompliancePage from "./pages/CompliancePage";
 import LoginPage from "./pages/LoginPage";
-import OperatorsPage from "./pages/OperatorsPage";
+import LogsPage from "./pages/LogsPage";
+import ModelsPage from "./pages/ModelsPage";
+import NodeDetailPage from "./pages/NodeDetailPage";
+import NodeUpgradePage from "./pages/NodeUpgradePage";
 import OperatorDetailPage from "./pages/OperatorDetailPage";
+import OperatorsPage from "./pages/OperatorsPage";
+import OverviewPage from "./pages/OverviewPage";
+import ResourcesPage from "./pages/ResourcesPage";
 import SettingsPage from "./pages/SettingsPage";
 import UsagePage from "./pages/UsagePage";
-import NodeDetailPage from "./pages/NodeDetailPage";
-import ResourcesPage from "./pages/ResourcesPage";
-import ClientReleasesPage from "./pages/ClientReleasesPage";
-import NodeUpgradePage from "./pages/NodeUpgradePage";
-import LogsPage from "./pages/LogsPage";
-import CompliancePage from "./pages/CompliancePage";
-import { IconBrand, IconBox, IconDownload, IconLogout, IconServer, IconSettings, IconStop, IconUpload, IconUsage, IconUsers } from "./icons";
+
+type NavItem = { to: string; label: string; icon: ReactNode; badge?: "nodes" | "compliance" };
+const NAV: { title?: string; items: NavItem[] }[] = [
+  { items: [{ to: "/overview", label: "概览", icon: <IconHome /> }] },
+  {
+    title: "人员与算力",
+    items: [
+      { to: "/operators", label: "账号", icon: <IconUsers /> },
+      { to: "/nodes", label: "节点", icon: <IconServer />, badge: "nodes" },
+      { to: "/upgrades", label: "升级与引擎", icon: <IconUpload /> },
+      { to: "/models", label: "模型与额度", icon: <IconSpark /> },
+    ],
+  },
+  {
+    title: "观测",
+    items: [
+      { to: "/usage", label: "用量", icon: <IconUsage /> },
+      { to: "/compliance", label: "合规审查", icon: <IconShield />, badge: "compliance" },
+      { to: "/logs", label: "日志", icon: <IconFile /> },
+    ],
+  },
+  {
+    title: "发布与系统",
+    items: [
+      { to: "/client-releases", label: "客户端发版", icon: <IconBox /> },
+      { to: "/settings", label: "平台设置", icon: <IconSettings /> },
+    ],
+  },
+];
+const NAV_FLAT = NAV.flatMap((g) => g.items);
+
+type Hit = { key: string; group: string; label: string; sub?: string; to: string; icon: ReactNode };
+
+function Palette({ onClose }: { onClose: () => void }) {
+  const { token } = useAuth();
+  const nav = useNavigate();
+  const [q, setQ] = useState("");
+  const [idx, setIdx] = useState(0);
+  const [people, setPeople] = useState<Hit[]>([]);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // 打开时才拉账号 / 节点；失败就只剩页面入口，不弹错。
+  useEffect(() => {
+    if (!token) return;
+    let alive = true;
+    Promise.allSettled([listOperators(token), listNodes(token)]).then(([ops, nodes]) => {
+      if (!alive) return;
+      const out: Hit[] = [];
+      if (ops.status === "fulfilled")
+        for (const o of ops.value)
+          out.push({
+            key: `op:${o.id}`,
+            group: "账号",
+            label: o.username,
+            sub: o.display_name || undefined,
+            to: `/operators/${encodeURIComponent(o.id)}`,
+            icon: <IconUsers />,
+          });
+      if (nodes.status === "fulfilled")
+        for (const n of nodes.value)
+          out.push({
+            key: `node:${n.id}`,
+            group: "节点",
+            label: n.name,
+            sub: n.public_url || undefined,
+            to: `/nodes/${encodeURIComponent(n.id)}`,
+            icon: <IconServer />,
+          });
+      setPeople(out);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [token]);
+
+  const hits = useMemo(() => {
+    const all: Hit[] = [
+      ...NAV_FLAT.map((n) => ({ key: n.to, group: "页面", label: n.label, to: n.to, icon: n.icon })),
+      ...people,
+    ];
+    const s = q.trim().toLowerCase();
+    const f = s ? all.filter((h) => `${h.label} ${h.sub || ""}`.toLowerCase().includes(s)) : all;
+    return f.slice(0, 60);
+  }, [q, people]);
+
+  useEffect(() => setIdx(0), [q]);
+  useEffect(() => {
+    listRef.current?.querySelector(".mi.on")?.scrollIntoView({ block: "nearest" });
+  }, [idx]);
+
+  const run = (h?: Hit) => {
+    if (!h) return;
+    onClose();
+    nav(h.to);
+  };
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setIdx((i) => Math.min(i + 1, hits.length - 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setIdx((i) => Math.max(i - 1, 0));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      run(hits[idx]);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      onClose();
+    }
+  };
+
+  let lastGroup = "";
+  return (
+    <div className="pal-backdrop" onMouseDown={onClose}>
+      <div className="palette" role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}>
+        <input
+          autoFocus
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={onKey}
+          placeholder="搜索页面、账号、节点…"
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <div className="pal-list" ref={listRef}>
+          {hits.length === 0 && <div className="pal-empty">没有匹配项</div>}
+          {hits.map((h, i) => {
+            const head = h.group !== lastGroup ? <div className="pal-group">{h.group}</div> : null;
+            lastGroup = h.group;
+            return (
+              <div key={h.key}>
+                {head}
+                <button
+                  type="button"
+                  className={`mi${i === idx ? " on" : ""}`}
+                  onMouseMove={() => setIdx(i)}
+                  onClick={() => run(h)}
+                >
+                  {h.icon}
+                  {h.label}
+                  {h.sub && <span>{h.sub}</span>}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 侧栏角标：待批准的节点注册（琥珀点）、近 7 天合规命中数。拿不到就不显示。 */
+function useBadges(token: string | null) {
+  const [pending, setPending] = useState(0);
+  const [hits, setHits] = useState(0);
+  useEffect(() => {
+    if (!token) return;
+    let alive = true;
+    const load = () => {
+      listNodeRegistrations(token).then((r) => alive && setPending(r.length), () => {});
+      rpc<{ per_operator?: { recent_hits: number }[] }>(token, "admin_compliance_overview", { days: 7 }).then(
+        (d) => alive && setHits((d.per_operator || []).reduce((a, r) => a + (r.recent_hits || 0), 0)),
+        () => {}
+      );
+    };
+    load();
+    const t = setInterval(load, 60_000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [token]);
+  return { pending, hits };
+}
 
 function Shell({ children }: { children: ReactNode }) {
-  const { logout } = useAuth();
+  const { token, logout } = useAuth();
+  const [palette, setPalette] = useState(false);
+  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === "dark" ||
+    (!document.documentElement.dataset.theme && window.matchMedia("(prefers-color-scheme: dark)").matches));
+  const { pending, hits } = useBadges(token);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPalette((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   return (
-    <div className="layout">
+    <div className="app">
       <aside className="side">
         <div className="brand">
-          <span className="brand-mark">
-            <IconBrand />
-          </span>
-          <span>
-            <div className="brand-title">AWB 管理端</div>
-            <div className="brand-sub">Beatrice</div>
-          </span>
+          <IconBrand />
+          <span>Beatrice 管理端</span>
         </div>
-        <div className="nav-label">管理</div>
-        <nav>
-          <NavLink to="/operators">
-            <IconUsers />
-            账号
-          </NavLink>
-          <NavLink to="/usage">
-            <IconUsage />
-            用量
-          </NavLink>
-          <NavLink to="/compliance">
-            <IconStop />
-            合规审查
-          </NavLink>
-          <NavLink to="/resources">
-            <IconServer />
-            资源
-          </NavLink>
-          <NavLink to="/client-releases">
-            <IconBox />
-            发版
-          </NavLink>
-          <NavLink to="/node-upgrades">
-            <IconUpload />
-            节点升级
-          </NavLink>
-          <NavLink to="/logs">
-            <IconDownload />
-            日志
-          </NavLink>
-          <NavLink to="/settings">
-            <IconSettings />
-            设置
-          </NavLink>
-        </nav>
+        <button type="button" className="find" onClick={() => setPalette(true)}>
+          <IconSearch />
+          搜索
+          <kbd>Ctrl K</kbd>
+        </button>
+        {NAV.map((g, gi) => (
+          <nav className="grp" key={gi}>
+            {g.title && <div className="grp-t">{g.title}</div>}
+            {g.items.map((n) => (
+              <NavLink key={n.to} to={n.to} className={({ isActive }) => `nav${isActive ? " on" : ""}`}>
+                {n.icon}
+                {n.label}
+                {n.badge === "nodes" && pending > 0 && <i className="pip" title={`${pending} 个节点等待批准`} />}
+                {n.badge === "compliance" && hits > 0 && <span className="n">{hits}</span>}
+              </NavLink>
+            ))}
+          </nav>
+        ))}
         <div className="side-foot">
-          <div className="who">已登录 · Admin</div>
-          <button className="logout-btn" onClick={logout}>
+          <span>Admin</span>
+          <span className="sp" />
+          <button
+            type="button"
+            className="iconb"
+            aria-label="切换外观"
+            title="切换外观"
+            onClick={() => setDark(toggleTheme() === "dark")}
+          >
+            {dark ? <IconSun /> : <IconMoon />}
+          </button>
+          <button type="button" className="iconb" aria-label="退出登录" title="退出登录" onClick={logout}>
             <IconLogout />
-            退出登录
           </button>
         </div>
       </aside>
       <main className="main">{children}</main>
+      {palette && <Palette onClose={() => setPalette(false)} />}
+      <Toast />
     </div>
   );
 }
@@ -82,103 +283,31 @@ function Private({ children }: { children: ReactNode }) {
   return <Shell>{children}</Shell>;
 }
 
+const page = (el: ReactNode) => <Private>{el}</Private>;
+
 export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
-      <Route path="/" element={<Navigate to="/operators" replace />} />
-      <Route
-        path="/operators"
-        element={
-          <Private>
-            <OperatorsPage />
-          </Private>
-        }
-      />
-      <Route
-        path="/operators/:name"
-        element={
-          <Private>
-            <OperatorDetailPage />
-          </Private>
-        }
-      />
-      <Route
-        path="/nodes"
-        element={
-          <Private>
-            <Navigate to="/resources" replace />
-          </Private>
-        }
-      />
-      <Route
-        path="/nodes/:nodeId"
-        element={
-          <Private>
-            <NodeDetailPage />
-          </Private>
-        }
-      />
-      <Route
-        path="/compliance"
-        element={
-          <Private>
-            <CompliancePage />
-          </Private>
-        }
-      />
-      <Route
-        path="/resources"
-        element={
-          <Private>
-            <ResourcesPage />
-          </Private>
-        }
-      />
-      <Route
-        path="/client-releases"
-        element={
-          <Private>
-            <ClientReleasesPage />
-          </Private>
-        }
-      />
-      <Route
-        path="/node-upgrades"
-        element={
-          <Private>
-            <NodeUpgradePage />
-          </Private>
-        }
-      />
-      <Route
-        path="/logs"
-        element={
-          <Private>
-            <LogsPage />
-          </Private>
-        }
-      />
+      <Route path="/" element={<Navigate to="/overview" replace />} />
+      <Route path="/overview" element={page(<OverviewPage />)} />
+      <Route path="/operators" element={page(<OperatorsPage />)} />
+      <Route path="/operators/:name" element={page(<OperatorDetailPage />)} />
+      <Route path="/nodes" element={page(<ResourcesPage />)} />
+      <Route path="/nodes/:nodeId" element={page(<NodeDetailPage />)} />
+      <Route path="/resources" element={<Navigate to="/nodes" replace />} />
+      <Route path="/upgrades" element={page(<NodeUpgradePage />)} />
+      <Route path="/node-upgrades" element={<Navigate to="/upgrades" replace />} />
+      <Route path="/models" element={page(<ModelsPage />)} />
+      <Route path="/usage" element={page(<UsagePage />)} />
+      <Route path="/compliance" element={page(<CompliancePage />)} />
+      <Route path="/logs" element={page(<LogsPage />)} />
       {/* 旧入口并入「日志」页，保留重定向免得书签/外链失效。 */}
       <Route path="/client-logs" element={<Navigate to="/logs" replace />} />
       <Route path="/service-logs" element={<Navigate to="/logs" replace />} />
-      <Route
-        path="/settings"
-        element={
-          <Private>
-            <SettingsPage />
-          </Private>
-        }
-      />
-      <Route
-        path="/usage"
-        element={
-          <Private>
-            <UsagePage />
-          </Private>
-        }
-      />
-      <Route path="*" element={<Navigate to="/operators" replace />} />
+      <Route path="/client-releases" element={page(<ClientReleasesPage />)} />
+      <Route path="/settings" element={page(<SettingsPage />)} />
+      <Route path="*" element={<Navigate to="/overview" replace />} />
     </Routes>
   );
 }

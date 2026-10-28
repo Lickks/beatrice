@@ -29,16 +29,11 @@ export default function LoginPage() {
   return (
     <div className="login-stage">
       <div className="login">
-        <div className="brand">
-          <span className="brand-mark">
-            <IconBrand />
-          </span>
-          <span>
-            <div className="brand-title">AWB 管理端</div>
-            <div className="brand-sub">Beatrice</div>
-          </span>
+        <div className="login-brand">
+          <IconBrand />
+          <span>Beatrice</span>
         </div>
-        <h1>登录</h1>
+        <h1>Beatrice 管理端</h1>
         <p className="lead">粘贴 admin_token 进入管理端。</p>
         <form onSubmit={onSubmit}>
           <label>
