@@ -5,19 +5,23 @@
  * 底栏只放中文报错，服务端原文放在 title 里。
  * 一打开就随机定一个预设头像，表单里预览的就是建好后的头像。
  * 首次引导的第 3 步（`?onboarding`）：顶上一条引导进度，建好后去任务页派第一条任务给它。
+ * AI 起草是多轮的（照 Multica Agent Builder）：生成第一版后表单左边多一栏对话，接着聊，AI 每轮只改它认为该改的几项，
+ * 表单里手改的内容下一句一起带给它；对话和草稿自动存在 Server（地址带 `?draft=`），没建完就离开，起点页会提示接着做。
  */
 import { ArrowLeft, ChevronRight, FilePlus2, Sparkles } from 'lucide-react';
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
+import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Textarea } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { TeamPage } from '../components/TeamPage';
+import { DraftChat } from '../employees/DraftChat';
 import { randomAvatar } from '../employees/EmployeeAvatar';
 import {
   EmployeeForm,
@@ -29,23 +33,49 @@ import {
   isNameTaken,
   type EmployeeError,
 } from '../employees/EmployeeForm';
-import { EMPTY_DRAFT, draftPayload, employeeApi, type EmployeeDraft, type Engine } from '../employees/types';
+import {
+  EMPTY_DRAFT,
+  draftPayload,
+  employeeApi,
+  type DraftMessage,
+  type DraftSession,
+  type DraftSessionSummary,
+  type EmployeeDraft,
+  type Engine,
+} from '../employees/types';
+import { UnfinishedDrafts } from '../employees/UnfinishedDrafts';
 import { sameName, useNameTaken, useSpaceMembers } from '../employees/useEmployees';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { ONBOARDING_PARAM, OnboardingStrip } from '../onboarding/OnboardingStrip';
 
 type Step = 'choose' | 'ai' | 'form';
 
+/** 把还没落盘的表单草稿存到 Server；失败不打扰，下一次改动会再存 */
+function saveDraftNow(pending: MutableRefObject<{ id: string; draft: EmployeeDraft } | null>) {
+  const p = pending.current;
+  pending.current = null;
+  if (p) employeeApi.saveDraftSession(p.id, p.draft).catch(() => undefined);
+}
+
 export function CreateEmployeePage() {
   const { t } = useTranslation('teamEmployees');
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
+  const location = useLocation();
+  const dialog = useOptionalConfirmDialog();
   const members = useSpaceMembers(spaceId);
   const [step, setStep] = useState<Step>('choose');
   const [draft, setDraft] = useState<EmployeeDraft>(() => ({ ...EMPTY_DRAFT, avatar: randomAvatar() }));
   const [idea, setIdea] = useState('');
   const [ideaEngine, setIdeaEngine] = useState<Engine>('claude');
   const [busy, setBusy] = useState(false);
+  /** 正在起草的那段对话：生成第一版时在 Server 建出来，之后每句、每次手改都落到它名下 */
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<DraftMessage[]>([]);
+  const [sending, setSending] = useState(false);
+  const [chatError, setChatError] = useState('');
+  const [unfinished, setUnfinished] = useState<DraftSessionSummary[]>([]);
+  const pendingSave = useRef<{ id: string; draft: EmployeeDraft } | null>(null);
   const [error, setError] = useState<EmployeeError | null>(null);
   /** 服务端说重名的那个名字（本地列表里看不到的员工也可能撞名） */
   const [serverTaken, setServerTaken] = useState('');
@@ -54,31 +84,121 @@ export function CreateEmployeePage() {
   const fail = (e: unknown) => setError(employeeError(t, e));
 
   // 从小队详情的「新建数字员工」进来时带 ?squad=：建好直接入队并回到小队（照 Multica Create Agent）
-  const search = new URLSearchParams(useLocation().search);
+  const search = new URLSearchParams(location.search);
   const squadId = search.get('squad');
   const onboarding = search.has(ONBOARDING_PARAM);
   const back = () => navigate(teamPath(spaceId, squadId ? `squads/${squadId}` : 'employees'));
   const patch = (p: Partial<EmployeeDraft>) => setDraft((d) => ({ ...d, ...p }));
+  const draftParam = search.get('draft');
+  /** 地址里记着正在起草的是哪段，刷新、关掉再开都能接上 */
+  const setDraftParam = (id: string | null) => {
+    const q = new URLSearchParams(location.search);
+    if (id) q.set('draft', id);
+    else q.delete('draft');
+    navigate({ pathname: location.pathname, search: q.toString() ? `?${q}` : '' }, { replace: true });
+  };
   const go = (next: Step) => {
     setError(null);
+    if (next === 'choose' && sessionId) {
+      // 退回起点：这段对话留着，起点页会提示接着做
+      saveDraftNow(pendingSave);
+      setSessionId(null);
+      setMessages([]);
+      setChatError('');
+      setDraftParam(null);
+    }
     setStep(next);
+  };
+
+  const resume = (s: DraftSession) => {
+    setSessionId(s.id);
+    setMessages(s.messages);
+    setIdeaEngine(s.engine);
+    setDraft((d) => ({ ...EMPTY_DRAFT, avatar: d.avatar, engine: s.engine, ...s.draft }));
+    setStep('form');
+  };
+
+  // 起点页列出没建完的起草；地址带 ?draft= 时直接接上那一段
+  useEffect(() => {
+    if (step !== 'choose') return;
+    employeeApi.draftSessions(spaceId).then(setUnfinished, () => setUnfinished([]));
+  }, [spaceId, step]);
+  useEffect(() => {
+    if (!draftParam || draftParam === sessionId) return;
+    let live = true;
+    employeeApi.getDraftSession(draftParam).then(
+      (s) => live && resume(s),
+      () => live && setDraftParam(null),
+    );
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在地址里的草稿 id 变时接
+  }, [draftParam]);
+
+  // 表单里手改的内容停手 0.8 秒存一次，离开页面时把没存的补上
+  useEffect(() => {
+    if (!sessionId || sending) return;
+    pendingSave.current = { id: sessionId, draft };
+    const timer = setTimeout(() => saveDraftNow(pendingSave), 800);
+    return () => clearTimeout(timer);
+  }, [draft, sessionId, sending]);
+  useEffect(() => () => saveDraftNow(pendingSave), []);
+
+  const sendChat = async (message: string) => {
+    if (!sessionId) return false;
+    setSending(true);
+    setChatError('');
+    try {
+      const out = await employeeApi.draft(spaceId, { message, engine: draft.engine, session_id: sessionId, draft });
+      setMessages(out.messages);
+      setDraft((d) => ({ ...d, ...out.patch }));
+      return true;
+    } catch (e) {
+      setChatError(employeeError(t, e).text);
+      return false;
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const discard = async () => {
+    if (!sessionId) return;
+    const ok =
+      !dialog ||
+      (await dialog.confirm({
+        title: t('create.chat.discardTitle'),
+        description: t('create.chat.discardBody'),
+        confirmText: t('create.chat.discard'),
+        confirmVariant: 'destructive',
+      }));
+    if (!ok) return;
+    pendingSave.current = null;
+    await employeeApi.discardDraftSession(sessionId).catch(() => undefined);
+    setSessionId(null);
+    setMessages([]);
+    setChatError('');
+    setDraft((d) => ({ ...EMPTY_DRAFT, avatar: d.avatar }));
+    setDraftParam(null);
+    setStep('choose');
   };
 
   const generate = async () => {
     setBusy(true);
     setError(null);
     try {
-      const out = await employeeApi.draft(spaceId, idea.trim(), ideaEngine);
+      const out = await employeeApi.draft(spaceId, { message: idea.trim(), engine: ideaEngine });
       setDraft((d) => ({
         ...EMPTY_DRAFT,
         avatar: d.avatar,
         skill_ids: d.skill_ids,
-        name: out.name,
-        description: out.description,
-        instructions: out.instructions,
-        starters: out.starters ?? [],
         engine: ideaEngine,
+        ...out.patch,
       }));
+      setSessionId(out.session_id);
+      setMessages(out.messages);
+      setIdea('');
+      setDraftParam(out.session_id);
       setStep('form');
     } catch (e) {
       fail(e);
@@ -92,6 +212,11 @@ export function CreateEmployeePage() {
     setError(null);
     try {
       const saved = await employeeApi.create(spaceId, draftPayload(draft));
+      if (sessionId) {
+        // 建好了，这段起草就不再算没建完
+        pendingSave.current = null;
+        await employeeApi.discardDraftSession(sessionId).catch(() => undefined);
+      }
       if (squadId) {
         await teamApi
           .post(`/team/v1/squads/${encodeURIComponent(squadId)}/members`, { member_type: 'employee', member_id: saved.id, role: '' })
@@ -126,50 +251,63 @@ export function CreateEmployeePage() {
     >
       <div className="flex h-full flex-col">
         {onboarding && <OnboardingStrip step="employee" onSkip={() => navigate(teamPath(spaceId, 'employees?new'), { replace: true })} />}
-        <div className="min-h-0 flex-1 overflow-auto">
-          {step === 'choose' && (
-            <div className="mx-auto flex min-h-full max-w-3xl flex-col items-center justify-center px-6 py-10 pb-[12vh] text-center">
-              <span className="text-12 uppercase tracking-wider text-[var(--text-secondary)]">{t('create.title')}</span>
-              <h2 className="mt-2 text-28 font-semibold text-[var(--settings-section-title)]">{t('create.chooseTitle')}</h2>
-              <p className="mt-3 max-w-lg text-14 leading-relaxed text-[var(--text-secondary)] [text-wrap:balance]">{t('create.chooseHint')}</p>
-              <div className="mt-10 grid w-full gap-4 sm:grid-cols-2">
-                <ChoiceCard icon={<FilePlus2 size={18} />} title={t('create.blank')} body={t('create.blankHint')} onClick={() => go('form')} />
-                <ChoiceCard
-                  icon={<Sparkles size={18} />}
-                  title={t('create.ai')}
-                  body={t('create.aiHint')}
-                  badge={t('create.recommended')}
-                  featured
-                  onClick={() => go('ai')}
-                />
-              </div>
-            </div>
+        <div className="flex min-h-0 flex-1">
+          {step === 'form' && sessionId && (
+            <DraftChat messages={messages} sending={sending} error={chatError} onSend={sendChat} onDiscard={() => void discard()} />
           )}
-          {step === 'ai' && (
-            <div className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-6">
-              <FormSection title={t('create.ai')} hint={t('create.aiHint')}>
-                <Field label={t('create.aiDescribe')} stack>
-                  <Textarea
-                    value={idea}
-                    onChange={setIdea}
-                    rows={5}
-                    aria-label={t('create.aiDescribe')}
-                    placeholder={t('create.aiPlaceholder')}
-                    maxLength={2000}
-                    className={FIELD_CLASS}
+          <div className="min-h-0 flex-1 overflow-auto">
+            {step === 'choose' && (
+              <div className="mx-auto flex min-h-full max-w-3xl flex-col items-center justify-center px-6 py-10 pb-[12vh] text-center">
+                <span className="text-12 uppercase tracking-wider text-[var(--text-secondary)]">{t('create.title')}</span>
+                <h2 className="mt-2 text-28 font-semibold text-[var(--settings-section-title)]">{t('create.chooseTitle')}</h2>
+                <p className="mt-3 max-w-lg text-14 leading-relaxed text-[var(--text-secondary)] [text-wrap:balance]">
+                  {t('create.chooseHint')}
+                </p>
+                <div className="mt-10 grid w-full gap-4 sm:grid-cols-2">
+                  <ChoiceCard
+                    icon={<FilePlus2 size={18} />}
+                    title={t('create.blank')}
+                    body={t('create.blankHint')}
+                    onClick={() => go('form')}
                   />
-                </Field>
-                <Field label={t('form.engine')}>
-                  <EngineSwitch value={ideaEngine} onChange={setIdeaEngine} />
-                </Field>
-              </FormSection>
-            </div>
-          )}
-          {step === 'form' && (
-            <div className="mx-auto max-w-3xl px-6 py-6">
-              <EmployeeForm spaceId={spaceId} value={draft} members={members} nameTaken={nameTaken} nameRef={nameRef} onChange={patch} />
-            </div>
-          )}
+                  <ChoiceCard
+                    icon={<Sparkles size={18} />}
+                    title={t('create.ai')}
+                    body={t('create.aiHint')}
+                    badge={t('create.recommended')}
+                    featured
+                    onClick={() => go('ai')}
+                  />
+                </div>
+                <UnfinishedDrafts sessions={unfinished} onResume={setDraftParam} />
+              </div>
+            )}
+            {step === 'ai' && (
+              <div className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-6">
+                <FormSection title={t('create.ai')} hint={t('create.aiHint')}>
+                  <Field label={t('create.aiDescribe')} stack>
+                    <Textarea
+                      value={idea}
+                      onChange={setIdea}
+                      rows={5}
+                      aria-label={t('create.aiDescribe')}
+                      placeholder={t('create.aiPlaceholder')}
+                      maxLength={2000}
+                      className={FIELD_CLASS}
+                    />
+                  </Field>
+                  <Field label={t('form.engine')}>
+                    <EngineSwitch value={ideaEngine} onChange={setIdeaEngine} />
+                  </Field>
+                </FormSection>
+              </div>
+            )}
+            {step === 'form' && (
+              <div className="mx-auto max-w-3xl px-6 py-6">
+                <EmployeeForm spaceId={spaceId} value={draft} members={members} nameTaken={nameTaken} nameRef={nameRef} onChange={patch} />
+              </div>
+            )}
+          </div>
         </div>
         {step !== 'choose' && (
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] px-6 py-3">

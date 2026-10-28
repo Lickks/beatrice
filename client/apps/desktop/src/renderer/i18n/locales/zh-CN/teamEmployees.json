@@ -87,7 +87,7 @@
     "blank": "从空白开始",
     "blankHint": "已经清楚它的职责，想自己填写每一项。",
     "ai": "让 AI 起草",
-    "aiHint": "用一句话描述，AI 起草名称、描述、指令和开场建议，你检查修改后再保存。",
+    "aiHint": "先用一句话描述，AI 起草名称、描述、指令、开场建议和技能；之后可以接着和它聊着改，没建完也会留着。",
     "aiDescribe": "这名数字员工要做什么？",
     "aiPlaceholder": "例如：审查前端合并请求，只看 React 正确性和可访问性，只在评论里给结论，不改代码。",
     "generate": "生成草稿",
@@ -98,7 +98,22 @@
     "recommended": "推荐",
     "continue": "继续",
     "needName": "填写名称后才能创建",
-    "nameTaken": "名称重复，改一下才能创建"
+    "nameTaken": "名称重复，改一下才能创建",
+    "chat": {
+      "title": "继续和 AI 调整",
+      "input": "对 AI 说",
+      "placeholder": "例如：只审不改；再加一条开场建议；换个更正式的名字",
+      "send": "发送",
+      "thinking": "AI 正在改草稿…",
+      "discard": "丢弃草稿",
+      "discardTitle": "丢弃这份草稿？",
+      "discardBody": "对话和已填的内容都会删掉，不可恢复。"
+    },
+    "drafts": {
+      "banner_one": "你有 1 份没建完的 AI 草稿，点这里接着做",
+      "banner_other": "你有 {{count}} 份没建完的 AI 草稿，点这里挑一份接着做",
+      "untitled": "未命名草稿"
+    }
   },
   "form": {
     "name": "名称",

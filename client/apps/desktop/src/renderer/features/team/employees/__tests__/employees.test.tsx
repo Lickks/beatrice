@@ -198,11 +198,21 @@ describe('EmployeesPage', () => {
     });
     api.post.mockImplementation(async (path: string, body: Record<string, unknown>) => {
       if (path.endsWith('/employees/draft')) {
-        return { name: 'PR 审查', description: '审 PR', instructions: '只审不改', starters: [{ label: '审查', prompt: '审一下' }] };
+        return {
+          session_id: 'd1',
+          reply: '先给你一版',
+          patch: { name: 'PR 审查', description: '审 PR', instructions: '只审不改', starters: [{ label: '审查', prompt: '审一下' }] },
+          messages: [
+            { role: 'user', text: '帮我审 PR', at: '' },
+            { role: 'assistant', text: '先给你一版', at: '' },
+          ],
+        };
       }
       if (path.endsWith('/employees')) return emp({ ...(body as Partial<TeamEmployee>), id: 'e9' });
       throw new Error(path);
     });
+    api.put.mockResolvedValue({ saved: true });
+    api.del.mockResolvedValue({ deleted: true });
     at('/team/s1/employees');
     await screen.findByText('emptyTitle');
     fireEvent.click(screen.getByRole('button', { name: /new/ }));
@@ -213,7 +223,8 @@ describe('EmployeesPage', () => {
     const name = (await screen.findByLabelText('form.name')) as HTMLInputElement;
     expect(name.value).toBe('PR 审查');
     expect((screen.getByLabelText('form.instructions') as HTMLTextAreaElement).value).toBe('只审不改');
-    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/employees/draft', { description: '帮我审 PR', engine: 'codex' });
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/employees/draft', { message: '帮我审 PR', engine: 'codex' });
+    expect(screen.getByText('先给你一版')).toBeTruthy();
     fireEvent.change(name, { target: { value: 'PR 审查员' } });
     fireEvent.click(screen.getByRole('radio', { name: 'access.space' }));
     fireEvent.click(screen.getByRole('button', { name: 'form.model' }));
@@ -226,6 +237,86 @@ describe('EmployeesPage', () => {
       instructions: '只审不改', starters: [{ label: '审查', prompt: '审一下' }],
     });
     await screen.findByRole('tab', { name: 'tabs.overview' });
+    // 建好了，这段起草不再算没建完
+    expect(api.del).toHaveBeenCalledWith('/team/v1/employee-draft-sessions/d1');
+  });
+
+  it('keeps chatting with AI: sends the hand-edited draft, applies only what AI changed, then discards', async () => {
+    routes({
+      '/team/v1/spaces/s1/employees': [],
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+    });
+    dialog.confirm = async () => true;
+    const turn = (patch: Record<string, unknown>, reply: string) => ({
+      session_id: 'd1',
+      reply,
+      patch,
+      messages: [
+        { role: 'user', text: '帮我审 PR', at: '' },
+        { role: 'assistant', text: '先给你一版', at: '' },
+        { role: 'user', text: '只审不改', at: '' },
+        { role: 'assistant', text: reply, at: '' },
+      ],
+    });
+    api.post.mockImplementationOnce(async () => ({
+      ...turn({ name: 'PR 审查', instructions: '审 PR' }, '先给你一版'),
+      messages: [
+        { role: 'user', text: '帮我审 PR', at: '' },
+        { role: 'assistant', text: '先给你一版', at: '' },
+      ],
+    }));
+    api.post.mockImplementationOnce(async () => turn({ instructions: '只审不改' }, '好，已改指令'));
+    api.put.mockResolvedValue({ saved: true });
+    api.del.mockResolvedValue({ deleted: true });
+    at('/team/s1/employees');
+    await screen.findByText('emptyTitle');
+    fireEvent.click(screen.getByRole('button', { name: /new/ }));
+    fireEvent.click(await screen.findByText('create.ai'));
+    fireEvent.change(screen.getByLabelText('create.aiDescribe'), { target: { value: '帮我审 PR' } });
+    fireEvent.click(screen.getByRole('button', { name: 'create.generate' }));
+    const name = (await screen.findByLabelText('form.name')) as HTMLInputElement;
+    fireEvent.change(name, { target: { value: '我改的名字' } });
+    fireEvent.change(screen.getByLabelText('create.chat.input'), { target: { value: '只审不改' } });
+    fireEvent.click(screen.getByRole('button', { name: 'create.chat.send' }));
+    await screen.findByText('好，已改指令');
+    expect(api.post).toHaveBeenLastCalledWith(
+      '/team/v1/spaces/s1/employees/draft',
+      expect.objectContaining({ message: '只审不改', engine: 'claude', session_id: 'd1', draft: expect.objectContaining({ name: '我改的名字' }) }),
+    );
+    expect((screen.getByLabelText('form.instructions') as HTMLTextAreaElement).value).toBe('只审不改');
+    expect((screen.getByLabelText('form.name') as HTMLInputElement).value).toBe('我改的名字');
+    // 手改和 AI 改的都自动存到 Server
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/employee-draft-sessions/d1/draft', { draft: expect.objectContaining({ name: '我改的名字', instructions: '只审不改' }) }));
+    fireEvent.click(screen.getByRole('button', { name: 'create.chat.discard' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/employee-draft-sessions/d1'));
+    expect(await screen.findByText('create.chooseTitle')).toBeTruthy();
+  });
+
+  it('lists unfinished AI drafts on the start page and resumes one with its conversation and edits', async () => {
+    routes({
+      '/team/v1/spaces/s1/employees/draft-sessions': [
+        { id: 'd1', engine: 'codex', name: '审查员', last_message: '好，已改指令', updated_at: '2026-10-02T00:00:00Z' },
+      ],
+      '/team/v1/employee-draft-sessions/d1': {
+        id: 'd1', space_id: 's1', engine: 'codex',
+        messages: [{ role: 'user', text: '帮我审 PR', at: '' }, { role: 'assistant', text: '好，已改指令', at: '' }],
+        draft: { name: '审查员', instructions: '只审不改', engine: 'codex', model: 'codex-m' },
+      },
+      '/team/v1/spaces/s1/employees': [],
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+    });
+    api.put.mockResolvedValue({ saved: true });
+    at('/team/s1/employees');
+    await screen.findByText('emptyTitle');
+    fireEvent.click(screen.getByRole('button', { name: /new/ }));
+    // 只有一份：点一下直接接着做
+    fireEvent.click(await screen.findByRole('button', { name: /create.drafts.banner/ }));
+    expect(((await screen.findByLabelText('form.name')) as HTMLInputElement).value).toBe('审查员');
+    expect((screen.getByLabelText('form.instructions') as HTMLTextAreaElement).value).toBe('只审不改');
+    expect(screen.getByRole('radio', { name: 'Codex' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText('好，已改指令')).toBeTruthy();
   });
 
   it('manual create starts on Claude Code and only waits for a name', async () => {

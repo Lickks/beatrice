@@ -87,7 +87,7 @@
     "blank": "Start blank",
     "blankHint": "You already know what it should do and want to fill in every field yourself.",
     "ai": "Draft with AI",
-    "aiHint": "Describe it in a sentence; AI drafts the name, description, instructions and starters for you to review.",
+    "aiHint": "Describe it in a sentence; AI drafts the name, description, instructions, starters and skills. Keep chatting to refine it — unfinished drafts are kept.",
     "aiDescribe": "What should this digital employee do?",
     "aiPlaceholder": "e.g. Review front-end merge requests for React and accessibility issues, comment only, never push code.",
     "generate": "Generate draft",
@@ -98,7 +98,22 @@
     "recommended": "Recommended",
     "continue": "Continue",
     "needName": "Enter a name to create it",
-    "nameTaken": "이름이 중복됩니다. 바꿔야 만들 수 있습니다"
+    "nameTaken": "이름이 중복됩니다. 바꿔야 만들 수 있습니다",
+    "chat": {
+      "title": "Keep refining with AI",
+      "input": "Message to AI",
+      "placeholder": "e.g. Review only, never change code; add one more starter; pick a more formal name",
+      "send": "Send",
+      "thinking": "AI is updating the draft…",
+      "discard": "Discard draft",
+      "discardTitle": "Discard this draft?",
+      "discardBody": "The conversation and everything filled in so far will be deleted."
+    },
+    "drafts": {
+      "banner_one": "You have 1 unfinished AI draft — click to pick it up",
+      "banner_other": "You have {{count}} unfinished AI drafts — click to pick one",
+      "untitled": "Untitled draft"
+    }
   },
   "form": {
     "name": "Name",
