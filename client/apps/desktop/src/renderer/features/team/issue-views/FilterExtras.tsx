@@ -12,10 +12,11 @@ import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
 import { useIssueCatalog } from '../issues/catalog';
-import { ActorAvatar, useStatusLabel } from '../issues/pickers';
+import { ActorAvatar, useStatusLabel, useSubmenu } from '../issues/pickers';
 import type { PropertyType, TeamIssue, TeamProperty, TeamRun } from '../issues/types';
 import type { PropertyFilterOp, PropertyFilterValue } from '../issues/useIssues';
 import { runErrorDetail } from '../projects/model';
+import { localDate } from '../wakeups/model';
 import { propertyText } from './display';
 import {
   activeDimensions,
@@ -185,21 +186,25 @@ export function PropertyFilterMenu({
   const catalog = useIssueCatalog();
   const current = value ?? {};
   const count = Object.values(current).filter((v) => v.length).length;
+  const [open, setOpen] = useState(false);
+  const sub = useSubmenu(open, setOpen, () => setOpen(false));
   if (catalog.properties.length === 0) return null;
   const toggle = (pid: string, v: string) =>
     onChange({ ...current, [pid]: toggleIn(current[pid], v) });
   return (
-    <Popover>
-      <PopoverTrigger asChild>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild {...sub.trigger}>
         <button type="button" aria-label={t('filter.property')} className="w-full">
           <FilterButton label={t('filter.property')} count={count} />
         </button>
       </PopoverTrigger>
       <PopoverContent
+        side="right"
         align="start"
         className="z-[10001] max-h-96 w-72 overflow-auto p-1"
         role="menu"
         aria-label={t('filter.property')}
+        {...sub.content}
       >
         {catalog.properties.map((p) => {
           const sel = current[p.id] ?? [];
@@ -240,17 +245,27 @@ export function DateFilterMenu({
   const { t } = useTranslation('teamIssueViews');
   const on = !!(value?.from || value?.to);
   const cur: DateFilter = value ?? { field: 'created' };
+  const [open, setOpen] = useState(false);
+  const sub = useSubmenu(open, setOpen, () => setOpen(false));
+  // 预设：今天 / 最近 N 天（含今天），按本地日期，点一下就生效，菜单不关（照 Multica applyPreset）
+  const preset = (days: number) => {
+    const from = new Date();
+    from.setDate(from.getDate() - (days - 1));
+    onChange({ ...cur, from: localDate(from), to: localDate(new Date()) });
+  };
   return (
-    <Popover>
-      <PopoverTrigger asChild>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild {...sub.trigger}>
         <button type="button" aria-label={t('filter.date')} className="w-full">
           <FilterButton label={t('filter.date')} count={on ? 1 : 0} />
         </button>
       </PopoverTrigger>
       <PopoverContent
+        side="right"
         align="start"
         className="z-[10001] flex w-64 flex-col gap-2 p-3"
         aria-label={t('filter.date')}
+        {...sub.content}
       >
         <div role="radiogroup" className="flex gap-1">
           {(['created', 'updated'] as const).map((f) => (
@@ -268,6 +283,18 @@ export function DateFilterMenu({
               onClick={() => onChange({ ...cur, field: f })}
             >
               {t(`filter.dateField.${f}`)}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-col">
+          {([['today', 1], ['last3Days', 3], ['last7Days', 7]] as const).map(([key, days]) => (
+            <button
+              key={key}
+              type="button"
+              className="rounded-md px-2 py-1.5 text-left text-sm hover:bg-[var(--surface-hover)]"
+              onClick={() => preset(days)}
+            >
+              {t(`filter.${key}`)}
             </button>
           ))}
         </div>
@@ -572,6 +599,7 @@ export function FilterChipsBar({
 }) {
   const { t } = useTranslation('teamIssueViews');
   const ti = useTranslation('teamIssues').t;
+  const tp = useTranslation('teamProjects').t;
   const catalog = useIssueCatalog();
   const statusLabel = useStatusLabel();
   const operatorText = useOperatorText();
@@ -623,6 +651,11 @@ export function FilterChipsBar({
                 : (catalog.projects.find((x) => x.id === p)?.title ?? p),
             )
             .join(', '),
+        ];
+      case 'project_status':
+        return [
+          ti('field.projectStatus'),
+          (filters.project_status ?? []).map((s) => tp(`status.${s}`)).join(', '),
         ];
       case 'label':
         return [

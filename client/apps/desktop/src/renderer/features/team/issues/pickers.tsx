@@ -80,6 +80,81 @@ const composing = (e: React.KeyboardEvent) => e.nativeEvent.isComposing || e.key
 const matches = (label: string, q: string) =>
   label.toLowerCase().includes(q) || matchesPinyin(label, q);
 
+/** 悬停多久才展开二级菜单：斜着划过上下相邻的行去够二级时，不会中途换成别的行的二级 */
+const SUBMENU_HOVER_MS = 80;
+/** 当前展开的二级菜单；同一时刻只开一个 */
+let activeSubmenu: { close: () => void } | null = null;
+
+/** 菜单里的普通行（非二级）悬停时调它，收起已展开的二级菜单 */
+export function closeSubmenu() {
+  activeSubmenu?.close();
+}
+
+/**
+ * 嵌在菜单里的二级菜单（筛选里一维一行、对话「+」里的项目上下文）：悬停即展开，点击 / → 也能开，
+ * ↑↓ 在同一菜单的二级项之间移动，← 或 Esc 收起回到这一行（照 Multica DropdownMenuSub）。
+ * 点击只展开不收起，所以悬停已经展开后再点不会合上。
+ */
+export function useSubmenu(open: boolean, setOpen: (v: boolean) => void, close: () => void) {
+  const timer = useRef<number>();
+  const me = useRef({ close });
+  me.current.close = close;
+  useEffect(() => {
+    if (!open && activeSubmenu === me.current) activeSubmenu = null;
+  }, [open]);
+  useEffect(
+    () => () => {
+      window.clearTimeout(timer.current);
+      if (activeSubmenu === me.current) activeSubmenu = null;
+    },
+    [],
+  );
+  const show = () => {
+    window.clearTimeout(timer.current);
+    if (activeSubmenu && activeSubmenu !== me.current) activeSubmenu.close();
+    activeSubmenu = me.current;
+    setOpen(true);
+  };
+  return {
+    trigger: {
+      'data-submenu-trigger': '',
+      onMouseEnter: () => {
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(show, SUBMENU_HOVER_MS);
+      },
+      onMouseLeave: () => window.clearTimeout(timer.current),
+      onClick: (e: React.MouseEvent) => {
+        e.preventDefault(); // 不走 Popover 触发器的开合切换
+        show();
+      },
+      onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          show();
+        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          const menu = e.currentTarget.closest('[role="dialog"],[role="menu"]');
+          const rows = Array.from(menu?.querySelectorAll<HTMLElement>('[data-submenu-trigger]') ?? []);
+          const at = rows.indexOf(e.currentTarget);
+          if (at < 0 || rows.length < 2) return;
+          e.preventDefault();
+          activeSubmenu?.close();
+          rows[(at + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length].focus();
+        }
+      },
+    },
+    content: {
+      onKeyDown: (e: React.KeyboardEvent) => {
+        if (e.key !== 'ArrowLeft' || composing(e)) return;
+        const el = e.target as HTMLElement;
+        // 输入框里 ← 先管光标；日期框里 ← 管年月日切换
+        if (el instanceof HTMLInputElement && (el.type !== 'text' || (el.selectionStart ?? 0) > 0)) return;
+        e.preventDefault();
+        close();
+      },
+    },
+  };
+}
+
 export function OptionsPicker({
   trigger,
   options,
@@ -111,7 +186,7 @@ export function OptionsPicker({
   /** 搜索框有字、却没有可选的高亮行时按回车（如「新建标签」） */
   onCommit?: (query: string) => void;
   align?: 'start' | 'end' | 'center';
-  /** 嵌在别的菜单里当二级菜单时传 'right'，从父菜单侧边展开、不盖住父菜单（多选照 Multica 选完不关，方便连选） */
+  /** 嵌在别的菜单里当二级菜单时传 'right'，从父菜单侧边展开、不盖住父菜单，悬停即展开（见 useSubmenu；多选照 Multica 选完不关，方便连选） */
   side?: 'right' | 'bottom';
   /** 浮层宽度（Tailwind 宽度类），长名字列表（如挂载员工）给宽一点 */
   width?: string;
@@ -149,9 +224,11 @@ export function OptionsPicker({
     onSelect(o.value);
     if (!multiple) close();
   };
+  const sub = useSubmenu(open, setOpen, close);
   // 照 Multica PropertyPicker：↑↓ 循环移动高亮，回车选高亮项；没高亮但只剩一项时回车直接选它
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (composing(e)) return;
+    if (side === 'right') sub.content.onKeyDown(e);
     if (e.key === 'Enter' && onCommit && query.trim() && hi < 0 && !(live.length === 1 && !live[0].empty)) {
       e.preventDefault();
       return onCommit(query);
@@ -178,7 +255,7 @@ export function OptionsPicker({
   let lastGroup: string | undefined;
   return (
     <Popover open={open} onOpenChange={(v) => (v ? setOpen(true) : close())}>
-      <PopoverTrigger asChild aria-label={ariaLabel}>
+      <PopoverTrigger asChild aria-label={ariaLabel} {...(side === 'right' ? sub.trigger : {})}>
         {trigger}
       </PopoverTrigger>
       <PopoverContent

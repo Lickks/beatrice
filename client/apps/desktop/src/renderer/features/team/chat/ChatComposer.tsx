@@ -48,7 +48,7 @@ import { ImageThumb } from '../issues/attachmentThumb';
 import { useIssueCatalog } from '../issues/catalog';
 import { isThumbnailable, type PreviewFile } from '../issues/previewKind';
 import { StatusIcon } from '../issues/icons';
-import { OptionsPicker } from '../issues/pickers';
+import { closeSubmenu, OptionsPicker } from '../issues/pickers';
 import type { ChatProject, IssueRef } from './model';
 
 /** 底栏的胶囊按钮：静息无框，悬停浮出外框（同 Solo composer 的「+」和模型选择） */
@@ -334,6 +334,7 @@ export function ChatComposer({
               type="button"
               className={MENU_ROW}
               disabled={uploading}
+              onMouseEnter={closeSubmenu}
               onClick={() => {
                 setMenuOpen(false);
                 fileInput.current?.click();
