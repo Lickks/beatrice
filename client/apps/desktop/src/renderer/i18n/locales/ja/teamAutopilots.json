@@ -19,7 +19,8 @@
       "active": "有効",
       "paused": "一時停止中"
     },
-    "noMatch": "一致する自動化はありません"
+    "noMatch": "一致する自動化はありません",
+    "rowMenu": "「{{title}}」の操作"
   },
   "table": {
     "name": "Name",
@@ -336,7 +337,10 @@
     "actions": "Actions",
     "viewIssue": "View issue",
     "attempts": "Attempts",
-    "attempt": "Attempt {{n}} / {{total}}"
+    "attempt": "Attempt {{n}} / {{total}}",
+    "viewLog": "実行ログを表示",
+    "skippedLabel": "スキップ済み",
+    "skippedSummary_other": "スキップされた実行 {{count}} 件"
   },
   "source": {
     "schedule": "Schedule",

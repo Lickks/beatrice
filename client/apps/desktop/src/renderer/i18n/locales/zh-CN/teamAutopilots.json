@@ -19,7 +19,8 @@
       "active": "启用",
       "paused": "已暂停"
     },
-    "noMatch": "没有匹配的自动化"
+    "noMatch": "没有匹配的自动化",
+    "rowMenu": "「{{title}}」的操作"
   },
   "table": {
     "name": "名称",
@@ -336,7 +337,10 @@
     "actions": "操作",
     "viewIssue": "查看任务",
     "attempts": "各次尝试",
-    "attempt": "尝试 {{n}} / {{total}}"
+    "attempt": "尝试 {{n}} / {{total}}",
+    "viewLog": "查看执行日志",
+    "skippedLabel": "已跳过",
+    "skippedSummary_other": "{{count}} 条跳过的运行"
   },
   "source": {
     "schedule": "时间表",

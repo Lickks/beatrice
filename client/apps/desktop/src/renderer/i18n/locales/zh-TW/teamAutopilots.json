@@ -19,7 +19,8 @@
       "active": "啟用",
       "paused": "已暫停"
     },
-    "noMatch": "沒有符合的自動化"
+    "noMatch": "沒有符合的自動化",
+    "rowMenu": "「{{title}}」的操作"
   },
   "table": {
     "name": "名称",
@@ -336,7 +337,10 @@
     "actions": "操作",
     "viewIssue": "查看任務",
     "attempts": "各次嘗試",
-    "attempt": "嘗試 {{n}} / {{total}}"
+    "attempt": "嘗試 {{n}} / {{total}}",
+    "viewLog": "查看執行日誌",
+    "skippedLabel": "已跳過",
+    "skippedSummary_other": "{{count}} 筆跳過的運行"
   },
   "source": {
     "schedule": "時間表",

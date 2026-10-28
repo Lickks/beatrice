@@ -19,7 +19,8 @@
       "active": "Active",
       "paused": "Paused"
     },
-    "noMatch": "No matching autopilots"
+    "noMatch": "No matching autopilots",
+    "rowMenu": "Actions for {{title}}"
   },
   "table": {
     "name": "Name",
@@ -336,7 +337,11 @@
     "actions": "Actions",
     "viewIssue": "View issue",
     "attempts": "Attempts",
-    "attempt": "Attempt {{n}} / {{total}}"
+    "attempt": "Attempt {{n}} / {{total}}",
+    "viewLog": "View execution log",
+    "skippedLabel": "Skipped",
+    "skippedSummary_one": "{{count}} skipped run",
+    "skippedSummary_other": "{{count}} skipped runs"
   },
   "source": {
     "schedule": "Schedule",

@@ -19,7 +19,8 @@
       "active": "활성",
       "paused": "일시 중지됨"
     },
-    "noMatch": "일치하는 자동화가 없습니다"
+    "noMatch": "일치하는 자동화가 없습니다",
+    "rowMenu": "「{{title}}」 작업"
   },
   "table": {
     "name": "Name",
@@ -336,7 +337,10 @@
     "actions": "Actions",
     "viewIssue": "View issue",
     "attempts": "Attempts",
-    "attempt": "Attempt {{n}} / {{total}}"
+    "attempt": "Attempt {{n}} / {{total}}",
+    "viewLog": "실행 로그 보기",
+    "skippedLabel": "건너뜀",
+    "skippedSummary_other": "건너뛴 실행 {{count}}건"
   },
   "source": {
     "schedule": "Schedule",
