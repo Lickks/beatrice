@@ -167,6 +167,8 @@
     "addTitle": "添加 Skill",
     "addSubmit": "添加（{{count}}）",
     "noneLeft": "团队空间里的 Skill 都已经挂上了。",
+    "search": "搜索 skill…",
+    "noMatch": "没有匹配的 skill。",
     "empty": "还没有挂载 Skill。",
     "enabled": "启用 {{name}}",
     "remove": "卸载 {{name}}",

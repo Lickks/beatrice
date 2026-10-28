@@ -22,7 +22,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
 import { StarterList, useShownStarters } from '../chat/StarterList';
-import { useTeamResource, type TeamSkill } from '../skills/skills';
+import { filterSkills, useTeamResource, type TeamSkill } from '../skills/skills';
 import { ACCESS_ICON, ACCESS_LEVELS } from './EmployeeBits';
 import { AvatarCropDialog } from './AvatarCropDialog';
 import { AVATAR_ICONS, EmployeeAvatar } from './EmployeeAvatar';
@@ -553,18 +553,24 @@ export function SkillChecklist({
   const { data, loading } = useTeamResource<TeamSkill[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/skills`, [], (type) =>
     type.startsWith('skill:'),
   );
+  const [query, setQuery] = useState('');
   const skills = Array.isArray(data) ? data : [];
   if (!loading && skills.length === 0) return <p className="text-13 text-[var(--text-secondary)]">{t('form.skillsEmpty')}</p>;
   const toggle = (id: string) => onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
+  const shown = filterSkills(skills, query);
   return (
-    <div
-      role="group"
-      aria-label={t('form.skills')}
-      className="flex max-h-64 flex-col divide-y divide-[var(--settings-theme-card-border)] overflow-auto rounded-lg border border-[var(--settings-theme-card-border)]"
-    >
-      {skills.map((s) => (
-        <SkillRow key={s.id} skill={s} checked={selected.includes(s.id)} onToggle={() => toggle(s.id)} />
-      ))}
+    <div className="flex flex-col gap-2">
+      <Input size="sm" value={query} onChange={setQuery} placeholder={t('form.skillSearch')} aria-label={t('form.skillSearch')} />
+      <div
+        role="group"
+        aria-label={t('form.skills')}
+        className="flex max-h-64 flex-col divide-y divide-[var(--settings-theme-card-border)] overflow-auto rounded-lg border border-[var(--settings-theme-card-border)]"
+      >
+        {shown.map((s) => (
+          <SkillRow key={s.id} skill={s} checked={selected.includes(s.id)} onToggle={() => toggle(s.id)} />
+        ))}
+        {shown.length === 0 && <p className="px-3 py-4 text-center text-13 text-[var(--text-secondary)]">{t('form.skillNoMatch')}</p>}
+      </div>
     </div>
   );
 }

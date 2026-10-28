@@ -186,6 +186,8 @@
     "skills": "Skills",
     "skillsHint": "Pick team space skills for it. You can change them later on the Skills & MCP tab.",
     "skillsEmpty": "No skills in this team space yet. You can add them on the Skills & MCP tab later.",
+    "skillSearch": "Search skills…",
+    "skillNoMatch": "No matching skills.",
     "nameTaken": "This team space already has a digital employee named \"{{name}}\". Pick another name.",
     "startersPreview": "New chat preview",
     "startersPreviewDefaults": "These are the built-in defaults. Add a starter above to replace the whole set."

@@ -4,6 +4,7 @@
 import type { TFunction } from 'i18next';
 import { useCallback, useEffect, useState } from 'react';
 
+import { matchesPinyin } from '../employees/activity';
 import { decodeTeamError, teamApi } from '../api';
 import { useTeamEvents } from '../events';
 
@@ -65,6 +66,13 @@ export interface SkillEmployee {
   avatar: string;
   enabled: boolean;
   can_manage: boolean;
+}
+
+/** 选 Skill 的列表里搜：名称、说明里包含，或名称拼音匹配 */
+export function filterSkills<T extends { name: string; description?: string | null }>(skills: T[], query: string): T[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return skills;
+  return skills.filter((s) => s.name.toLowerCase().includes(q) || (s.description ?? '').toLowerCase().includes(q) || matchesPinyin(s.name, q));
 }
 
 export interface TeamSkillDetail extends TeamSkill {

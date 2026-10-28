@@ -591,6 +591,27 @@ describe('EmployeeSkillsTab', () => {
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/employees/e1/skills/sk1'));
   });
 
+  it('添加 Skill 弹窗里能搜：按名称、说明筛，没有命中时给提示，已勾选的不丢', async () => {
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/employees/e1/skills' ? []
+      : path.endsWith('/local-skills') ? []
+        : [SKILL, { ...SKILL, id: 'sk2', name: 'lint', description: 'Style checks' }, { ...SKILL, id: 'sk3', name: '代码审查', description: '' }]));
+    render(<MemoryRouter><EmployeeSkillsTab spaceId="s1" employeeId="e1" canManage /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('employeeTab.add'));
+    await screen.findByText('lint');
+    const box = screen.getByPlaceholderText('employeeTab.search');
+    fireEvent.click(screen.getAllByRole('checkbox')[1]);
+    fireEvent.change(box, { target: { value: 'style' } });
+    expect(screen.getByText('lint')).toBeTruthy();
+    expect(screen.queryByText('review')).toBeNull();
+    fireEvent.change(box, { target: { value: 'daima' } });
+    expect(screen.getByText('代码审查')).toBeTruthy();
+    expect(screen.queryByText('lint')).toBeNull();
+    fireEvent.change(box, { target: { value: 'zzz' } });
+    expect(screen.getByText('employeeTab.noMatch')).toBeTruthy();
+    fireEvent.change(box, { target: { value: '' } });
+    expect((screen.getAllByRole('checkbox')[1] as HTMLInputElement).checked).toBe(true);
+  });
+
   it('hides edit controls without manage rights', async () => {
     api.get.mockImplementation(async (path: string) => (path.endsWith('/local-skills') ? []
       : [{ id: 'sk1', name: 'review', description: '', enabled: true, origin: null }]));

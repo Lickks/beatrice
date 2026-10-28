@@ -186,6 +186,8 @@
     "skills": "Skills",
     "skillsHint": "從團隊空間裡挑它要用的 Skill，建好後也能在「Skill 與 MCP」頁籤裡改。",
     "skillsEmpty": "團隊空間裡還沒有 Skill，建好後可以在「Skill 與 MCP」頁籤新增。",
+    "skillSearch": "搜尋 skill…",
+    "skillNoMatch": "沒有符合的 skill。",
     "nameTaken": "這個團隊空間裡已經有叫「{{name}}」的數位員工了，換個名字吧。",
     "startersPreview": "新對話預覽",
     "startersPreviewDefaults": "以上是內建的預設建議。在上方新增一條建議，就會整組換成你寫的。"

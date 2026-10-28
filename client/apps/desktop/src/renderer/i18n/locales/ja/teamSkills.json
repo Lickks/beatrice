@@ -167,6 +167,8 @@
     "addTitle": "Add skills",
     "addSubmit": "Add ({{count}})",
     "noneLeft": "Every skill in this team space is already attached.",
+    "search": "skill を検索…",
+    "noMatch": "一致する skill はありません。",
     "empty": "No skills attached.",
     "enabled": "{{name}} enabled",
     "remove": "Detach {{name}}",

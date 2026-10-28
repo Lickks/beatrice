@@ -16,12 +16,14 @@ import { useNavigate } from 'react-router-dom';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
 import { teamPath } from '../nav';
 import {
+  filterSkills,
   isSkillOrEmployeeEvent,
   originKey,
   skillErrorText,
@@ -166,7 +168,9 @@ function AddSkillsDialog({ spaceId, attached, onClose, onAdd }: {
     (type) => type.startsWith('skill:'));
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState('');
   const options = (Array.isArray(data) ? data : []).filter((s) => !attached.has(s.id));
+  const shown = filterSkills(options, query);
   const toggle = (id: string) => setPicked((prev) => {
     const next = new Set(prev);
     if (!next.delete(id)) next.add(id);
@@ -186,8 +190,11 @@ function AddSkillsDialog({ spaceId, attached, onClose, onAdd }: {
           {options.length === 0 ? (
             <p className="mt-4 text-13 text-muted-foreground">{t('employeeTab.noneLeft')}</p>
           ) : (
-            <ul className="mt-4 max-h-72 overflow-auto rounded-lg border border-[var(--border-default)]">
-              {options.map((s) => (
+            <>
+            <Input size="sm" className="mt-4" value={query} onChange={setQuery}
+              placeholder={t('employeeTab.search')} aria-label={t('employeeTab.search')} />
+            <ul className="mt-2 max-h-72 overflow-auto rounded-lg border border-[var(--border-default)]">
+              {shown.map((s) => (
                 <li key={s.id}>
                   <label className="flex cursor-pointer items-start gap-2 px-3 py-2 hover:bg-[var(--surface-hover)]">
                     <input type="checkbox" className="mt-1" checked={picked.has(s.id)} onChange={() => toggle(s.id)} />
@@ -198,7 +205,9 @@ function AddSkillsDialog({ spaceId, attached, onClose, onAdd }: {
                   </label>
                 </li>
               ))}
+              {shown.length === 0 && <li className="px-3 py-4 text-center text-13 text-muted-foreground">{t('employeeTab.noMatch')}</li>}
             </ul>
+            </>
           )}
           <div className="mt-4 flex justify-end gap-2">
             <Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button>

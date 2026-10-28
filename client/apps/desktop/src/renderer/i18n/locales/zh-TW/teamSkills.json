@@ -167,6 +167,8 @@
     "addTitle": "添加 Skill",
     "addSubmit": "添加（{{count}}）",
     "noneLeft": "團隊空間裡的 Skill 都已經掛上了。",
+    "search": "搜尋 skill…",
+    "noMatch": "沒有符合的 skill。",
     "empty": "還沒有掛載 Skill。",
     "enabled": "啟用 {{name}}",
     "remove": "卸載 {{name}}",

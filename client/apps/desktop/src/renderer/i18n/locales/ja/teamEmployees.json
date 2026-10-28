@@ -186,6 +186,8 @@
     "skills": "Skills",
     "skillsHint": "Pick team space skills for it. You can change them later on the Skills & MCP tab.",
     "skillsEmpty": "No skills in this team space yet. You can add them on the Skills & MCP tab later.",
+    "skillSearch": "skill を検索…",
+    "skillNoMatch": "一致する skill はありません。",
     "nameTaken": "このチームスペースには「{{name}}」というデジタル社員がすでにいます。別の名前にしてください。",
     "startersPreview": "New chat preview",
     "startersPreviewDefaults": "These are the built-in defaults. Add a starter above to replace the whole set."

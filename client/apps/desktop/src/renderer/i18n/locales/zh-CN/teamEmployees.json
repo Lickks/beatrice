@@ -186,6 +186,8 @@
     "skills": "Skills",
     "skillsHint": "从团队空间里挑它要用的 Skill，建好后也能在「Skill 与 MCP」页签里改。",
     "skillsEmpty": "团队空间里还没有 Skill，建好后可以在「Skill 与 MCP」页签添加。",
+    "skillSearch": "搜索 skill…",
+    "skillNoMatch": "没有匹配的 skill。",
     "nameTaken": "这个团队空间里已经有叫「{{name}}」的数字员工了，换个名字吧。",
     "startersPreview": "新对话预览",
     "startersPreviewDefaults": "以上是内置的默认建议。在上方添加一条建议，就会整组换成你写的。"
