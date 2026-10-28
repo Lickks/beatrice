@@ -2,7 +2,7 @@
  * 成员详情（照 Multica members/member-detail-page）：面包屑「成员 / 名字」，标题区头像、名字、角色徽标；
  * 下面是他的任务（照 Multica ActorIssuesPanel：「已分配 / 已创建」两档，任务页同一个列表，只有列表视图）。
  * Multica 详情页不列名下智能体（只在悬停卡里有），我们在标题区多一行名下的数字员工，点了进员工详情（ADR-0025）。
- * 成员已离开团队空间时显示「未找到该成员」。
+ * 成员已离开团队空间时显示「未找到该成员」；成员名册还没取到时画头像、名字和任务列表的骨架，不先闪「未找到」。
  */
 import { ListTodo, UserRound } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -13,6 +13,7 @@ import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 
+import { Skeleton, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { EmptyState } from '../inbox/EmptyState';
@@ -64,7 +65,18 @@ function MemberDetail({ spaceId }: { spaceId: string }) {
   if (!member) {
     return (
       <TeamPage title={title}>
-        {catalog.loaded && (
+        {!catalog.loaded ? (
+          <div>
+            <div className="flex items-center gap-4 px-6 pt-6">
+              <Skeleton className="h-14 w-14 shrink-0 rounded-full" />
+              <div className="flex flex-col gap-2">
+                <Skeleton className="h-5 w-40" />
+                <Skeleton className="h-4 w-20" />
+              </div>
+            </div>
+            <SkeletonRows rows={6} className="mt-6 px-6" />
+          </div>
+        ) : (
           <div className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
             <UserRound className="h-8 w-8 text-[var(--text-tertiary)]" aria-hidden />
             <div>

@@ -144,6 +144,21 @@ describe('成员详情页', () => {
     await waitFor(() => expect(JSON.parse(screen.getByTestId('issues').dataset.fixed!)).toEqual({ creator: ['member:u1'] }));
   });
 
+  it('名册没回来前画骨架（不闪「未找到」），回来后换成资料', async () => {
+    const pending: (() => void)[] = [];
+    api.get.mockImplementation(
+      (path: string) =>
+        new Promise((resolve) => {
+          pending.push(() => resolve(path.endsWith('/members') ? MEMBERS : path.endsWith('/employees') ? EMPLOYEES : path === '/team/v1/me' ? { id: 'u1', username: 'alice', display_name: 'Alice' } : []));
+        }),
+    );
+    page('u1');
+    expect(screen.getByRole('status', { name: 'state.loading' })).toBeTruthy();
+    expect(screen.queryByText('member.notFound')).toBeNull();
+    pending.forEach((r) => r());
+    expect(await screen.findByTestId('member-detail')).toBeTruthy();
+  });
+
   it('不在这个团队空间的人：未找到', async () => {
     page('nobody');
     expect(await screen.findByText('member.notFound')).toBeTruthy();

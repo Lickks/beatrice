@@ -12,6 +12,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('../projects/pickers', () => ({ ProjectIcon: ({ value }: { value: string }) => <span data-testid="project-icon">{value}</span> }));
 vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
 vi.mock('../issues/detail/ExecutionLog', () => ({
   RunTranscriptDialog: ({ run }: { run: { id: string } | null }) => (run ? <div role="dialog">transcript {run.id}</div> : null),
@@ -101,7 +102,7 @@ describe('TeamSelect', () => {
     expect(option.getAttribute('title')).toBe(long);
     // 选项文字套在单行截断的 span 里（Radix ItemText 自己不收 className）
     const text = within(option).getByText(long);
-    expect(text.parentElement?.className).toContain('truncate');
+    expect(text.className).toContain('truncate');
     expect(option.className).toContain('h-9');
     const panel = option.closest('[data-radix-popper-content-wrapper] > *') ?? option.closest('[role="listbox"]')?.parentElement;
     expect(panel?.className).toContain('w-[max(var(--radix-select-trigger-width),240px)]');
@@ -254,6 +255,50 @@ describe('UsagePage project filter', () => {
     await screen.findByText('Coder');
     expect(screen.queryByText('$0.00')).toBeNull();
     expect(screen.queryByText('kpi.unpriced')).toBeNull();
+  });
+});
+
+describe('UsagePage 加载态', () => {
+  it('第一次取数前画骨架，不画 0 值 KPI；取到后头部写「时区 · 更新于 HH:MM」', async () => {
+    const pending: (() => void)[] = [];
+    api.get.mockImplementation(
+      (path: string) =>
+        new Promise((resolve) => {
+          if (path === '/team/v1/spaces/s1/projects') return resolve([]);
+          pending.push(() => resolve([]));
+        }),
+    );
+    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    expect(screen.getByRole('status', { name: 'state.loading' })).toBeTruthy();
+    expect(screen.queryByText('page.timezoneUpdated', { exact: false })).toBeNull();
+    pending.forEach((r) => r());
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'state.loading' })).toBeNull());
+    expect(screen.getByText(/page\.timezoneUpdated\{"tz":"GMT[+-]\d/)).toBeTruthy();
+    expect(screen.getByText(/"time":"\d\d:\d\d"/)).toBeTruthy();
+  });
+
+  it('取数失败给「加载失败 + 重试」，不当成没有用量；重试成功后恢复', async () => {
+    let fail = true;
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1/projects') return [];
+      if (fail && path.includes('/usage/daily')) throw new Error('boom');
+      return [];
+    });
+    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByText('page.timezoneUpdated', { exact: false })).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'state.retry' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('项目下拉里每项带项目图标', async () => {
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/spaces/s1/projects' ? [{ id: 'p1', title: 'Chip', icon: '🚀' }] : []));
+    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'state.loading' })).toBeNull());
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'page.project' }), { key: 'ArrowDown', code: 'ArrowDown' });
+    const option = await screen.findByRole('option', { name: /Chip/ });
+    expect(within(option).getByTestId('project-icon').textContent).toBe('🚀');
   });
 });
 

@@ -9,7 +9,9 @@
  * 列不出来的（私有数字员工、别人的私聊、已删除的对话）按缘由分别计数；失败数旁的提示写「可查看 N / 共 M」。
  * 看不见的私有数字员工合并成「受限」一行。
  * 卡片、KPI 小块、柱图、下拉都照 Solo 设置 → 用量历史的样式。费用为 0（没配单价）时一律写「未计价 / —」。
- * 选了项目时筛选器旁有「×」回到全部项目。收到运行结束事件或 `reset` 时重取。
+ * 选了项目时筛选器旁有「×」回到全部项目，项目下拉里每项带项目图标。收到运行结束事件或 `reset` 时重取。
+ * 头部右侧写「时区偏移 · 更新于 HH:MM」（按个人资料里的时区，时间是最近一次取数成功的时刻）；
+ * 第一次取数前画骨架块（不画 0 值 KPI 和空状态），取数失败给「加载失败 + 重试」，不把失败当成「没有用量」。
  */
 import { ArrowDown, ArrowUp, BarChart3, ChevronRight, Lock, RefreshCw, ScrollText, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
@@ -21,12 +23,15 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 
 import { qs, teamApi } from '../api';
+import { timezoneOffset } from '../autopilots/autopilotData';
+import { LoadFailed, Skeleton } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { EmployeeQuotaText } from '../employees/EmployeeQuota';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { ProjectIcon } from '../projects/pickers';
 import { BarChart } from '../usage/BarChart';
 import { TeamSelect } from './settings/TeamSelect';
 import {
@@ -83,10 +88,14 @@ function grainsFor(days: TimeRange): Grain[] {
 function useUsageData(spaceId: string, days: TimeRange, projectId: string) {
   const [data, setData] = useState<Data>(EMPTY);
   const [loading, setLoading] = useState(true);
+  // 取过一次数才算「有数据」：之前画骨架；失败了给重试，不当成没有用量
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const load = useCallback(() => {
     const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}/usage`;
     const q = qs({ days, project_id: projectId || undefined, tz: viewerTz() });
-    const get = <T,>(p: string) => teamApi.get<T[]>(`${base}/${p}${q}`).then((r) => (Array.isArray(r) ? r : [])).catch(() => [] as T[]);
+    const get = <T,>(p: string) => teamApi.get<T[]>(`${base}/${p}${q}`).then((r) => (Array.isArray(r) ? r : []));
     setLoading(true);
     void Promise.all([
       get<DailyUsage>('daily'),
@@ -96,24 +105,30 @@ function useUsageData(spaceId: string, days: TimeRange, projectId: string) {
       teamApi
         .get<FailedRunsPage>(`${base}/failures/runs${q}`)
         .then((r) => (r && Array.isArray(r.runs) ? { runs: r.runs, hidden: Array.isArray(r.hidden) ? r.hidden : [] } : NO_RUNS))
+        // 失败运行明细是附带的列表，取不到只当没有，不拖垮整页
         .catch(() => NO_RUNS),
-    ]).then(([daily, byEmployee, failuresDaily, failuresByEmployee, failedRuns]) => {
-      setData({ daily, byEmployee, failuresDaily, failuresByEmployee, failedRuns });
-      setLoading(false);
-    });
+    ])
+      .then(([daily, byEmployee, failuresDaily, failuresByEmployee, failedRuns]) => {
+        setData({ daily, byEmployee, failuresDaily, failuresByEmployee, failedRuns });
+        setFailed(false);
+        setLoaded(true);
+        setUpdatedAt(new Date());
+      })
+      .catch(() => setFailed(true))
+      .finally(() => setLoading(false));
   }, [spaceId, days, projectId]);
   useEffect(load, [load]);
   useTeamEvents((e) => {
     if (e.type === 'reset' || (REFRESH_EVENTS.has(e.type) && e.space_id === spaceId)) load();
   });
-  return { data, loading, reload: load };
+  return { data, loading, loaded, failed, updatedAt, reload: load };
 }
 
 function useProjects(spaceId: string) {
-  const [projects, setProjects] = useState<{ id: string; title: string }[]>([]);
+  const [projects, setProjects] = useState<{ id: string; title: string; icon: string }[]>([]);
   useEffect(() => {
     teamApi
-      .get<{ id: string; title: string }[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/projects`)
+      .get<{ id: string; title: string; icon: string }[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/projects`)
       .then((r) => setProjects(Array.isArray(r) ? r : []))
       .catch(() => setProjects([]));
   }, [spaceId]);
@@ -149,6 +164,29 @@ function Card({ title, subtitle, actions, children }: { title: string; subtitle?
 
 const ALL_PROJECTS = '__all__';
 
+/** 第一次取数前的占位：KPI 四块 + 趋势图 + 排行表（和取到数据后的版面同尺寸，不跳）。 */
+function UsageSkeleton() {
+  const { t } = useTranslation('team');
+  return (
+    <div role="status" aria-label={t('state.loading')} className="flex flex-col gap-3.5">
+      <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4">
+        <Skeleton className="mb-3 h-4 w-32" />
+        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+          {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-[74px]" />)}
+        </div>
+      </div>
+      <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4">
+        <Skeleton className="mb-3 h-4 w-24" />
+        <Skeleton className="h-48 w-full" />
+      </div>
+      <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4">
+        <Skeleton className="h-4 w-28" />
+        {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-4 w-full" />)}
+      </div>
+    </div>
+  );
+}
+
 export function UsagePage() {
   const { t } = useTranslation('teamUsage');
   const spaceId = useTeamSpaceId();
@@ -157,7 +195,7 @@ export function UsagePage() {
   const [days, setDays] = useState<TimeRange>(30);
   const [projectId, setProjectId] = useState('');
   const projects = useProjects(spaceId);
-  const { data, loading, reload } = useUsageData(spaceId, days, projectId);
+  const { data, loading, loaded, failed, updatedAt, reload } = useUsageData(spaceId, days, projectId);
 
   const setTab = (next: Tab) => setParams(next === 'usage' ? {} : { tab: next }, { replace: true });
 
@@ -165,10 +203,20 @@ export function UsagePage() {
     <TeamPage
       title={t('page.title')}
       actions={
-        <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('page.refresh')} onClick={reload}
-          disabled={loading}>
-          <RefreshCw size={14} className={cn(loading && 'animate-spin')} />
-        </Button>
+        <>
+          {updatedAt && (
+            <span className="mr-2 text-12 tabular-nums text-[var(--text-tertiary)]">
+              {t('page.timezoneUpdated', {
+                tz: timezoneOffset(viewerTz()),
+                time: updatedAt.toLocaleTimeString('en-GB', { timeZone: viewerTz(), hour: '2-digit', minute: '2-digit' }),
+              })}
+            </span>
+          )}
+          <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('page.refresh')} onClick={reload}
+            disabled={loading}>
+            <RefreshCw size={14} className={cn(loading && 'animate-spin')} />
+          </Button>
+        </>
       }
     >
       <div className="flex h-11 items-center justify-between gap-2 overflow-x-auto border-b border-[var(--border-default)] px-4">
@@ -205,7 +253,7 @@ export function UsagePage() {
               ariaLabel={t('page.project')}
               value={projectId || ALL_PROJECTS}
               onValueChange={(v) => setProjectId(v === ALL_PROJECTS ? '' : v)}
-              options={[{ value: ALL_PROJECTS, label: t('page.allProjects') }, ...projects.map((p) => ({ value: p.id, label: p.title }))]}
+              options={[{ value: ALL_PROJECTS, label: t('page.allProjects') }, ...projects.map((p) => ({ value: p.id, label: p.title, icon: <ProjectIcon value={p.icon} size={14} /> }))]}
             />
             {projectId && (
               <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('page.clearProject')}
@@ -217,8 +265,12 @@ export function UsagePage() {
         </div>
       </div>
       <div className="mx-auto flex max-w-6xl flex-col gap-3.5 p-6">
-        {tab === 'usage' ? (
-          <UsageTab data={data} days={days} loading={loading} filtered={Boolean(projectId)} onShowAll={() => setProjectId('')} />
+        {failed ? (
+          <LoadFailed onRetry={reload} />
+        ) : !loaded ? (
+          <UsageSkeleton />
+        ) : tab === 'usage' ? (
+          <UsageTab data={data} days={days} filtered={Boolean(projectId)} onShowAll={() => setProjectId('')} />
         ) : (
           <ErrorsTab data={data} days={days} />
         )}
@@ -240,10 +292,9 @@ const RUN_SERIES = [
 const runParts = (u: UsageTotals | undefined) =>
   !u ? [0, 0, 0] : [Math.max(0, u.run_count - u.failed_count - u.cancelled_count), u.failed_count, u.cancelled_count];
 
-function UsageTab({ data, days, loading, filtered, onShowAll }: {
+function UsageTab({ data, days, filtered, onShowAll }: {
   data: Data;
   days: TimeRange;
-  loading: boolean;
   /** 筛了单个项目：空状态说「这个项目没有运行」，给回到全部项目的按钮 */
   filtered: boolean;
   onShowAll: () => void;
@@ -257,7 +308,7 @@ function UsageTab({ data, days, loading, filtered, onShowAll }: {
   const keys = useMemo(() => dayKeys(days), [days]);
   const byDate = useMemo(() => new Map(data.daily.map((d) => [d.date, d])), [data.daily]);
 
-  if (!loading && data.daily.length === 0 && data.byEmployee.length === 0) {
+  if (data.daily.length === 0 && data.byEmployee.length === 0) {
     return (
       <div className="flex flex-col items-center rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] py-12 text-center">
         <BarChart3 size={22} className="text-[var(--text-tertiary)]" />
