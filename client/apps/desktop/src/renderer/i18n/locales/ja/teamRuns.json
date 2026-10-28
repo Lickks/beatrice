@@ -82,7 +82,12 @@
     "all": "All events",
     "tools": "Tools only",
     "errors": "Errors only",
-    "empty": "No events match this filter"
+    "text": "返信のみ",
+    "thinking": "思考のみ",
+    "empty": "一致するステップはありません。"
+  },
+  "search": {
+    "placeholder": "この実行を検索…"
   },
   "kind": {
     "tool": "Tool",

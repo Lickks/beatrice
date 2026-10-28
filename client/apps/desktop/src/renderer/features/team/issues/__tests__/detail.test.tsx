@@ -4,6 +4,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { post, get, del } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), del: vi.fn() }));
+/** 最近一次渲染注册的实时事件回调 */
+const live = vi.hoisted(() => ({ handler: (_e: { type: string; payload?: unknown }) => {} }));
 
 vi.mock('react-i18next', () => ({
   // 执行记录复用 Solo 的工具行，它那条依赖链会初始化 i18n
@@ -14,7 +16,11 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, del, patch: vi.fn() } }));
-vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('../../events', () => ({
+  useTeamEvents: (h: (e: { type: string; payload?: unknown }) => void) => {
+    live.handler = h;
+  },
+}));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => null }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
@@ -474,6 +480,67 @@ describe('run transcript', () => {
     expect(document.querySelector('[data-type="thinking"] [aria-expanded="false"]')).toBeTruthy();
     expect(document.body.textContent).not.toContain('mcp__beatrice_team__call_tool');
     expect(document.body.textContent).toContain('meta.events|3');
+  });
+
+  it('searches steps by tool name / input / output / text, filters by several kinds, and remembers the filter', async () => {
+    localStorage.clear();
+    const done = run({ id: 'd2', status: 'completed', started_at: '2026-10-24T10:00:00Z', completed_at: '2026-10-24T10:01:05Z' });
+    get.mockImplementation(async (path: string) =>
+      path.endsWith('/messages?after=0')
+        ? [
+            msg({ seq: 1, type: 'tool_use', tool: 'Bash', call_id: 'c1', input: { command: 'ls src/needle.ts' } }),
+            msg({ seq: 2, type: 'tool_result', call_id: 'c1', output: 'needle.ts' }),
+            msg({ seq: 3, type: 'text', content: 'all fine' }),
+            msg({ seq: 4, type: 'error', content: 'boom' }),
+          ]
+        : done,
+    );
+    const { unmount } = render(<RunTranscriptDialog run={done} onClose={() => {}} />);
+    await waitFor(() => expect(document.querySelectorAll('[data-seq]').length).toBe(3));
+    const box = screen.getByRole('searchbox', { name: 'search.placeholder' });
+    fireEvent.change(box, { target: { value: 'NEEDLE' } });
+    expect([...document.querySelectorAll('[data-seq]')].map((r) => r.getAttribute('data-type'))).toEqual(['tool']);
+    fireEvent.change(box, { target: { value: 'nothing-like-this' } });
+    expect(document.querySelectorAll('[data-seq]').length).toBe(0);
+    expect(screen.getByText('filter.empty')).toBeTruthy();
+    fireEvent.change(box, { target: { value: '' } });
+    // 类型过滤可多选：工具 + 错误
+    const pick = async (name: string) => {
+      const trigger = screen.getByRole('button', { name: /filter\.label/ });
+      fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+      if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.keyDown(trigger, { key: 'Enter' });
+      fireEvent.click(await screen.findByRole('menuitem', { name }));
+    };
+    await pick('filter.tools');
+    await pick('filter.errors');
+    expect([...document.querySelectorAll('[data-seq]')].map((r) => r.getAttribute('data-type'))).toEqual(['tool', 'error']);
+    expect(JSON.parse(localStorage.getItem('team.runTranscript.prefs')!).kinds).toEqual(['tool', 'error']);
+    // 重新打开仍是这两个类型
+    unmount();
+    render(<RunTranscriptDialog run={done} onClose={() => {}} />);
+    await waitFor(() => expect(document.querySelectorAll('[data-seq]').length).toBe(2));
+  });
+
+  it('follows new steps to the bottom of a live run only while the list is scrolled to the bottom', async () => {
+    const running = run({ id: 'l1', status: 'running', started_at: '2026-10-24T10:00:00Z' });
+    get.mockImplementation(async (path: string) => (path.endsWith('/messages?after=0') ? [msg({ seq: 1, type: 'text', content: 'a' })] : running));
+    render(<RunTranscriptDialog run={running} onClose={() => {}} />);
+    const list = (await screen.findByRole('list', { name: 'transcript' })) as HTMLElement;
+    await waitFor(() => expect(list.querySelectorAll('[data-seq]').length).toBe(1));
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 1000 });
+    Object.defineProperty(list, 'clientHeight', { configurable: true, value: 200 });
+    const push = (seq: number) =>
+      act(() => live.handler({ type: 'run:message', payload: { ...msg({ seq, type: 'text', content: `m${seq}` }), run_id: 'l1' } }));
+    // 停在底部：新步骤来了跟到底
+    list.scrollTop = 800;
+    fireEvent.scroll(list);
+    push(2);
+    expect(list.scrollTop).toBe(1000);
+    // 往上翻：不再跟
+    list.scrollTop = 100;
+    fireEvent.scroll(list);
+    push(3);
+    expect(list.scrollTop).toBe(100);
   });
 
   it('flags the latest failed run under the title and opens the history in the execution log', () => {

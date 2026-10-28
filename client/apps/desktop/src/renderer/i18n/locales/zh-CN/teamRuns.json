@@ -82,7 +82,12 @@
     "all": "全部事件",
     "tools": "只看工具",
     "errors": "只看错误",
-    "empty": "没有符合筛选的事件"
+    "text": "只看回复",
+    "thinking": "只看思考",
+    "empty": "没有匹配的步骤。"
+  },
+  "search": {
+    "placeholder": "搜索这次运行…"
   },
   "kind": {
     "tool": "工具",

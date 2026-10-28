@@ -82,7 +82,12 @@
     "all": "All events",
     "tools": "Tools only",
     "errors": "Errors only",
-    "empty": "No events match this filter"
+    "text": "Replies only",
+    "thinking": "Thinking only",
+    "empty": "No matching steps."
+  },
+  "search": {
+    "placeholder": "Search this run…"
   },
   "kind": {
     "tool": "Tool",

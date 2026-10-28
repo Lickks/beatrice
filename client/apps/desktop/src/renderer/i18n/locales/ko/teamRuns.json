@@ -82,7 +82,12 @@
     "all": "All events",
     "tools": "Tools only",
     "errors": "Errors only",
-    "empty": "No events match this filter"
+    "text": "답변만",
+    "thinking": "생각만",
+    "empty": "일치하는 단계가 없습니다."
+  },
+  "search": {
+    "placeholder": "이 실행 검색…"
   },
   "kind": {
     "tool": "Tool",

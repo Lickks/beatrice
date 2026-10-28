@@ -12,8 +12,8 @@
  * 文字走 TeamMarkdown。失败运行顶部只放一个错误块（原因、处理建议、重试），事件里同一段报错不再重复。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { AlertCircle, ArrowDownUp, Ban, Check, ChevronDown, ChevronRight, Clock, Copy, ListFilter, Loader2, RotateCcw, ScrollText, Square, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, ArrowDownUp, Ban, Check, ChevronDown, ChevronRight, Clock, Copy, ListFilter, Loader2, RotateCcw, ScrollText, Search, Square, X } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 
@@ -574,7 +574,32 @@ const KIND_BADGE: Record<TranscriptKind, string> = {
   error: 'bg-[var(--error-bg)] text-[var(--error-fg)]',
 };
 
-type Filter = 'all' | 'tools' | 'errors';
+/** 类型过滤可多选（空 = 全部）；菜单文案的 key 和事件类型的对应 */
+const FILTER_ITEMS: [TranscriptKind, string][] = [
+  ['tool', 'tools'],
+  ['text', 'text'],
+  ['thinking', 'thinking'],
+  ['error', 'errors'],
+];
+
+/** 类型过滤和排序方向记在本机，下次打开保留（照 Multica 运行记录） */
+const PREFS_KEY = 'team.runTranscript.prefs';
+interface TranscriptPrefs {
+  kinds: TranscriptKind[];
+  newestFirst: boolean;
+}
+function loadPrefs(): TranscriptPrefs {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<TranscriptPrefs>;
+    const known = FILTER_ITEMS.map(([k]) => k);
+    return {
+      kinds: Array.isArray(raw.kinds) ? raw.kinds.filter((k) => known.includes(k)) : [],
+      newestFirst: raw.newestFirst === true,
+    };
+  } catch {
+    return { kinds: [], newestFirst: false };
+  }
+}
 
 export function TranscriptRow({
   item,
@@ -667,8 +692,11 @@ export function RunTranscriptDialog({
   const failure = useFailure();
   const [detail, setDetail] = useState<TeamRun | null>(null);
   const [messages, setMessages] = useState<TeamRunMessage[]>([]);
-  const [newestFirst, setNewestFirst] = useState(false);
-  const [filter, setFilter] = useState<Filter>('all');
+  const [prefs, setPrefs] = useState(loadPrefs);
+  const { kinds, newestFirst } = prefs;
+  const [query, setQuery] = useState('');
+  /** 滚动条在底部时，新步骤来了窗口跟着滚到底；用户往上翻就不再跟 */
+  const stick = useRef(true);
   const { call, pending } = useRunAction(() => onChanged?.());
   const listRef = useRef<HTMLUListElement>(null);
   const runId = run?.id;
@@ -683,7 +711,8 @@ export function RunTranscriptDialog({
   useEffect(() => {
     setDetail(null);
     setMessages([]);
-    setFilter('all');
+    setQuery('');
+    stick.current = true;
     if (!runId) return;
     loadDetail();
     teamApi
@@ -706,12 +735,29 @@ export function RunTranscriptDialog({
   const view = detail ?? run;
   const items = useMemo(() => buildTranscript(messages, view, t), [messages, view, t]);
   const shown = useMemo(() => {
-    const list = items.filter((i) => filter === 'all' || (filter === 'tools' ? i.kind === 'tool' : i.kind === 'error'));
+    const q = query.trim().toLowerCase();
+    const list = items.filter((i) => (!kinds.length || kinds.includes(i.kind)) && (!q || itemText(i).toLowerCase().includes(q)));
     return newestFirst ? [...list].reverse() : list;
-  }, [items, filter, newestFirst]);
+  }, [items, kinds, query, newestFirst]);
+  const live = view ? isActiveRun(view) : false;
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (el && live && !newestFirst && stick.current) el.scrollTop = el.scrollHeight;
+  }, [shown, live, newestFirst]);
+  const updatePrefs = (next: Partial<TranscriptPrefs>) =>
+    setPrefs((p) => {
+      const merged = { ...p, ...next };
+      try {
+        localStorage.setItem(PREFS_KEY, JSON.stringify(merged));
+      } catch {
+        // 存不了就只在这次打开里生效
+      }
+      return merged;
+    });
+  const toggleKind = (k: TranscriptKind) => updatePrefs({ kinds: kinds.includes(k) ? kinds.filter((x) => x !== k) : [...kinds, k] });
   if (!view) return <Dialog.Root open={false} />;
 
-  const active = isActiveRun(view);
+  const active = live;
   const failed = view.status === 'failed' ? failure(view.failure_reason, view.error) : null;
   const startMs = time(view.started_at ?? view.created_at);
   const endMs = time(view.completed_at ?? undefined) ?? (active ? Date.now() : null);
@@ -732,7 +778,8 @@ export function RunTranscriptDialog({
       .then(() => toast.success(t('copied')))
       .catch(() => {});
   const seek = (seq: number) => {
-    setFilter('all');
+    updatePrefs({ kinds: [] });
+    setQuery('');
     requestAnimationFrame(() => listRef.current?.querySelector(`[data-seq="${seq}"]`)?.scrollIntoView({ block: 'center' }));
   };
   const statusTone =
@@ -776,22 +823,39 @@ export function RunTranscriptDialog({
             <span className="mr-auto">{meta.join(' · ')}</span>
             {items.length > 0 && (
               <>
+            <label className="flex h-7 min-w-0 flex-1 items-center gap-1 rounded-md bg-[var(--surface-chip)] px-2 sm:max-w-[240px]">
+              <Search className="h-3.5 w-3.5 shrink-0" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t('search.placeholder')}
+                aria-label={t('search.placeholder')}
+                className="min-w-0 flex-1 bg-transparent text-xs text-[var(--text-primary)] outline-none placeholder:text-[var(--text-tertiary)]"
+              />
+            </label>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button type="button" className={cn(toolButton, filter !== 'all' && 'text-[var(--text-primary)]')}>
+                <button type="button" className={cn(toolButton, kinds.length > 0 && 'text-[var(--text-primary)]')}>
                   <ListFilter className="h-3.5 w-3.5" />
-                  {filter === 'all' ? t('filter.label') : t(`filter.${filter}`)}
+                  {t('filter.label')}
+                  {kinds.length > 0 && <span data-filter-count>{kinds.length}</span>}
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="z-[10001]">
-                {(['all', 'tools', 'errors'] as const).map((f) => (
-                  <DropdownMenuItem key={f} onSelect={() => setFilter(f)}>
-                    {t(`filter.${f}`)}
+                <DropdownMenuItem onSelect={() => updatePrefs({ kinds: [] })}>
+                  <Check className={cn('h-3.5 w-3.5', kinds.length > 0 && 'invisible')} />
+                  {t('filter.all')}
+                </DropdownMenuItem>
+                {FILTER_ITEMS.map(([kind, key]) => (
+                  <DropdownMenuItem key={kind} onSelect={() => toggleKind(kind)}>
+                    <Check className={cn('h-3.5 w-3.5', !kinds.includes(kind) && 'invisible')} />
+                    {t(`filter.${key}`)}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
-            <button type="button" aria-pressed={newestFirst} className={toolButton} onClick={() => setNewestFirst((v) => !v)}>
+            <button type="button" aria-pressed={newestFirst} className={toolButton} onClick={() => updatePrefs({ newestFirst: !newestFirst })}>
               <ArrowDownUp className="h-3.5 w-3.5" />
               {newestFirst ? t('newestFirst') : t('oldestFirst')}
             </button>
@@ -847,7 +911,15 @@ export function RunTranscriptDialog({
               )}
             </ErrorNotice>
           )}
-          <ul ref={listRef} className="flex min-h-0 flex-1 flex-col gap-1 overflow-auto empty:hidden" aria-label={t('transcript')}>
+          <ul
+            ref={listRef}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+            }}
+            className="flex min-h-0 flex-1 flex-col gap-1 overflow-auto empty:hidden"
+            aria-label={t('transcript')}
+          >
             {shown.map((item) => {
               const i = items.indexOf(item);
               return (
