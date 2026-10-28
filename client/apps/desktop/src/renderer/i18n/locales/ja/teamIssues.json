@@ -583,5 +583,20 @@
     "running": "作業中",
     "queued": "待機中",
     "open": "実行ログを開く"
+  },
+  "emoji": {
+    "more": "その他の絵文字…",
+    "search": "絵文字を検索",
+    "none": "一致する絵文字がありません",
+    "group": {
+      "smileys": "顔と人",
+      "gestures": "ジェスチャー",
+      "hearts": "ハート",
+      "nature": "動物と自然",
+      "food": "食べ物と飲み物",
+      "activity": "アクティビティと乗り物",
+      "objects": "物",
+      "symbols": "記号"
+    }
   }
 }

@@ -583,5 +583,20 @@
     "running": "작업 중",
     "queued": "대기 중",
     "open": "실행 로그 열기"
+  },
+  "emoji": {
+    "more": "이모지 더 보기…",
+    "search": "이모지 검색",
+    "none": "일치하는 이모지가 없습니다",
+    "group": {
+      "smileys": "표정과 사람",
+      "gestures": "손동작",
+      "hearts": "하트",
+      "nature": "동물과 자연",
+      "food": "음식과 음료",
+      "activity": "활동과 교통",
+      "objects": "사물",
+      "symbols": "기호"
+    }
   }
 }

@@ -583,5 +583,20 @@
     "running": "正在工作",
     "queued": "排队中",
     "open": "查看执行日志"
+  },
+  "emoji": {
+    "more": "更多表情…",
+    "search": "搜索表情",
+    "none": "没有匹配的表情",
+    "group": {
+      "smileys": "表情与人物",
+      "gestures": "手势",
+      "hearts": "爱心",
+      "nature": "动物与自然",
+      "food": "食物与饮料",
+      "activity": "活动与交通",
+      "objects": "物品",
+      "symbols": "符号"
+    }
   }
 }

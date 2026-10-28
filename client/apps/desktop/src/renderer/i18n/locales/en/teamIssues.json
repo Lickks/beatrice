@@ -588,5 +588,20 @@
     "running": "Working",
     "queued": "Queued",
     "open": "Open execution log"
+  },
+  "emoji": {
+    "more": "More emojis…",
+    "search": "Search emoji",
+    "none": "No matching emoji",
+    "group": {
+      "smileys": "Smileys & people",
+      "gestures": "Gestures",
+      "hearts": "Hearts",
+      "nature": "Animals & nature",
+      "food": "Food & drink",
+      "activity": "Activities & travel",
+      "objects": "Objects",
+      "symbols": "Symbols"
+    }
   }
 }

@@ -1,13 +1,17 @@
 /** 表情回应（照 Multica ReactionBar）：评论和任务本身共用一套，同一表情按人合并计数，悬停看是谁 */
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
 import { useIssueCatalog } from '../catalog';
 import type { TeamReaction } from '../types';
+import { EMOJI_BY_GROUP, searchEmoji } from './emojiData';
 
-export const QUICK_EMOJI = ['👍', '❤️', '🎉', '😄', '👀', '🚀'];
+/** 照 Multica quick-emoji-picker 的 8 个常用表情 */
+export const QUICK_EMOJI = ['👍', '👌', '❤️', '✅', '🎉', '😕', '🚀', '👀'];
 
 export function Reactions({
   reactions,
@@ -29,45 +33,96 @@ export function Reactions({
       {[...groups].map(([emoji, list]) => {
         const mine = list.some((r) => r.actor_type === 'member' && r.actor_id === meId);
         return (
-          <button
-            key={emoji}
-            type="button"
-            aria-pressed={mine}
-            title={list.map((r) => catalog.actorName(r.actor_type, r.actor_id)).join(', ')}
-            className={cn(
-              'flex h-6 items-center gap-1 rounded-full border px-2 text-xs',
-              mine ? 'border-[var(--accent-cta-bg)] bg-[var(--surface-chip)]' : 'border-[var(--border-default)]',
-            )}
-            onClick={() => onToggle(emoji, mine)}
-          >
-            <span>{emoji}</span>
-            <span>{list.length}</span>
-          </button>
+          <Tip key={emoji} text={list.map((r) => catalog.actorName(r.actor_type, r.actor_id)).join(', ')}>
+            <button
+              type="button"
+              aria-pressed={mine}
+              className={cn(
+                'flex h-6 items-center gap-1 rounded-full border px-2 text-xs',
+                mine ? 'border-[var(--accent-cta-bg)] bg-[var(--surface-chip)]' : 'border-[var(--border-default)]',
+              )}
+              onClick={() => onToggle(emoji, mine)}
+            >
+              <span>{emoji}</span>
+              <span>{list.length}</span>
+            </button>
+          </Tip>
         );
       })}
     </div>
   );
 }
 
+/** 8 个常用表情 + 「更多表情…」展开的全量选择器（分组网格 + 搜索，数据见 emojiData） */
 export function EmojiPicker({ onPick, trigger }: { onPick: (emoji: string) => void; trigger: ReactNode }) {
+  const { t } = useTranslation('teamIssues');
   const [open, setOpen] = useState(false);
+  const [full, setFull] = useState(false);
+  const [query, setQuery] = useState('');
+  const found = useMemo(() => searchEmoji(query), [query]);
+  const pick = (e: string) => {
+    onPick(e);
+    setOpen(false);
+  };
+  const cell = (e: string) => (
+    <button key={e} type="button" className="h-8 w-8 rounded-md text-lg hover:bg-[var(--surface-hover)]" onClick={() => pick(e)}>
+      {e}
+    </button>
+  );
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(v) => {
+        setOpen(v);
+        if (!v) {
+          setFull(false);
+          setQuery('');
+        }
+      }}
+    >
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent className="z-[10001] flex w-auto gap-1 p-1">
-        {QUICK_EMOJI.map((e) => (
-          <button
-            key={e}
-            type="button"
-            className="h-7 w-7 rounded-md text-base hover:bg-[var(--surface-hover)]"
-            onClick={() => {
-              onPick(e);
-              setOpen(false);
-            }}
-          >
-            {e}
-          </button>
-        ))}
+      <PopoverContent className="z-[10001] w-auto p-1.5">
+        {full ? (
+          <div className="flex w-[17.5rem] flex-col gap-1.5" data-emoji-full>
+            <input
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t('emoji.search')}
+              aria-label={t('emoji.search')}
+              className="h-8 rounded-md border border-[var(--border-default)] bg-transparent px-2 text-sm outline-none focus:border-[var(--accent-cta-bg)]"
+            />
+            <div className="max-h-64 overflow-y-auto">
+              {query.trim() ? (
+                found.length ? (
+                  <div className="flex flex-wrap">{found.map((e) => cell(e.emoji))}</div>
+                ) : (
+                  <p className="px-1 py-3 text-center text-xs text-[var(--text-tertiary)]">{t('emoji.none')}</p>
+                )
+              ) : (
+                EMOJI_BY_GROUP.map((g) => (
+                  <section key={g.id}>
+                    <h3 className="sticky top-0 bg-popover px-1 py-1 text-xs font-medium text-[var(--text-secondary)]">
+                      {t(`emoji.group.${g.id}`)}
+                    </h3>
+                    <div className="flex flex-wrap">{g.entries.map((e) => cell(e.emoji))}</div>
+                  </section>
+                ))
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="flex gap-0.5">{QUICK_EMOJI.map(cell)}</div>
+            <button
+              type="button"
+              className="mt-1 w-full rounded-md py-1 text-center text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              onClick={() => setFull(true)}
+            >
+              {t('emoji.more')}
+            </button>
+          </>
+        )}
       </PopoverContent>
     </Popover>
   );

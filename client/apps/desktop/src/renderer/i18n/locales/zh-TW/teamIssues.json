@@ -583,5 +583,20 @@
     "running": "正在工作",
     "queued": "排隊中",
     "open": "查看執行日誌"
+  },
+  "emoji": {
+    "more": "更多表情…",
+    "search": "搜尋表情",
+    "none": "沒有符合的表情",
+    "group": {
+      "smileys": "表情與人物",
+      "gestures": "手勢",
+      "hearts": "愛心",
+      "nature": "動物與自然",
+      "food": "食物與飲料",
+      "activity": "活動與交通",
+      "objects": "物品",
+      "symbols": "符號"
+    }
   }
 }
