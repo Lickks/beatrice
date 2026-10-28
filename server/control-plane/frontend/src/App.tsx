@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { Navigate, NavLink, Route, Routes, useNavigate } from "react-router-dom";
+import { Navigate, NavLink, Route, Routes, useNavigate, useSearchParams } from "react-router-dom";
 import { listNodeRegistrations, listNodes, listOperators, rpc } from "./api";
 import { useAuth } from "./auth";
 import { Toast } from "./components/ui";
@@ -26,15 +26,27 @@ import ClientReleasesPage from "./pages/ClientReleasesPage";
 import CompliancePage from "./pages/CompliancePage";
 import LoginPage from "./pages/LoginPage";
 import LogsPage from "./pages/LogsPage";
+import ModelGroupsPage from "./pages/ModelGroupsPage";
 import ModelsPage from "./pages/ModelsPage";
 import NodeDetailPage from "./pages/NodeDetailPage";
 import NodeUpgradePage from "./pages/NodeUpgradePage";
 import OperatorDetailPage from "./pages/OperatorDetailPage";
 import OperatorsPage from "./pages/OperatorsPage";
 import OverviewPage from "./pages/OverviewPage";
+import QuotasPage from "./pages/QuotasPage";
 import ResourcesPage from "./pages/ResourcesPage";
 import SettingsPage from "./pages/SettingsPage";
 import UsagePage from "./pages/UsagePage";
+
+/** 额度：仪表盘弧线 + 指针（icons.tsx 里没有现成的）。 */
+function IconQuota() {
+  return (
+    <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M4 17a8 8 0 1 1 16 0" />
+      <path d="M12 17l4-5" />
+    </svg>
+  );
+}
 
 type NavItem = { to: string; label: string; icon: ReactNode; badge?: "nodes" | "compliance" };
 const NAV: { title?: string; items: NavItem[] }[] = [
@@ -44,8 +56,15 @@ const NAV: { title?: string; items: NavItem[] }[] = [
     items: [
       { to: "/operators", label: "账号", icon: <IconUsers /> },
       { to: "/nodes", label: "节点", icon: <IconServer />, badge: "nodes" },
-      { to: "/upgrades", label: "升级与引擎", icon: <IconUpload /> },
-      { to: "/models", label: "模型与额度", icon: <IconSpark /> },
+      { to: "/upgrades", label: "引擎与升级", icon: <IconUpload /> },
+    ],
+  },
+  {
+    title: "模型",
+    items: [
+      { to: "/models", label: "模型目录", icon: <IconSpark /> },
+      { to: "/model-groups", label: "模型分组", icon: <IconLayers /> },
+      { to: "/quotas", label: "额度", icon: <IconQuota /> },
     ],
   },
   {
@@ -285,6 +304,15 @@ function Private({ children }: { children: ReactNode }) {
 
 const page = (el: ReactNode) => <Private>{el}</Private>;
 
+/** 老链接 /models?section=groups|quota 分别落到新页面。 */
+function ModelsRoute() {
+  const [params] = useSearchParams();
+  const section = params.get("section");
+  if (section === "groups") return <Navigate to="/model-groups" replace />;
+  if (section === "quota") return <Navigate to="/quotas" replace />;
+  return page(<ModelsPage />);
+}
+
 export default function App() {
   return (
     <Routes>
@@ -298,7 +326,9 @@ export default function App() {
       <Route path="/resources" element={<Navigate to="/nodes" replace />} />
       <Route path="/upgrades" element={page(<NodeUpgradePage />)} />
       <Route path="/node-upgrades" element={<Navigate to="/upgrades" replace />} />
-      <Route path="/models" element={page(<ModelsPage />)} />
+      <Route path="/models" element={<ModelsRoute />} />
+      <Route path="/model-groups" element={page(<ModelGroupsPage />)} />
+      <Route path="/quotas" element={page(<QuotasPage />)} />
       <Route path="/usage" element={page(<UsagePage />)} />
       <Route path="/compliance" element={page(<CompliancePage />)} />
       <Route path="/logs" element={page(<LogsPage />)} />

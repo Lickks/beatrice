@@ -1,4 +1,4 @@
-// 「模型与额度」(/models) 和「平台设置」(/settings) 共用：布局壳、分区 URL、设置读写、目录辅助函数。
+// 模型目录 / 模型分组 / 额度 / 平台设置共用：设置读写、目录辅助函数、设置页布局壳。
 import { ReactNode, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -31,12 +31,6 @@ export function tokens(value: unknown): string {
   return String(n);
 }
 
-export function displayTime(value?: string | null): string {
-  if (!value) return "";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString("zh-CN", { hour12: false });
-}
-
 // ── 布局：左分区导航 + 右内容；当前分区写进 ?section=
 export function useSection<T extends string>(ids: readonly T[], fallback: T): [T, (s: T) => void] {
   const [params, setParams] = useSearchParams();
@@ -53,7 +47,7 @@ export function SetLayout<T extends string>({
   children,
 }: {
   title: string;
-  items: { id: T; label: string }[];
+  items: { id: T; label: string; dirty?: boolean }[];
   section: T;
   onSection: (s: T) => void;
   children: ReactNode;
@@ -66,6 +60,7 @@ export function SetLayout<T extends string>({
           {items.map((item) => (
             <button key={item.id} type="button" className={`nav${item.id === section ? " on" : ""}`} onClick={() => onSection(item.id)}>
               {item.label}
+              {item.dirty && <i className="set-dot" title="有未保存的修改" />}
             </button>
           ))}
         </div>
@@ -95,17 +90,6 @@ export function Note({ tone, children }: { tone?: "warn" | "err"; children: Reac
     <div className={`set-note${tone === "err" ? " err" : ""}`}>
       {tone === "warn" && <i className="dot warn" />}
       <span>{children}</span>
-    </div>
-  );
-}
-
-/** 卡片底部的保存条：未改动时禁用。 */
-export function SaveFoot({ dirty, busy, label = "保存", onSave }: { dirty: boolean; busy: boolean; label?: string; onSave: () => void }) {
-  return (
-    <div className="set-foot">
-      <button type="button" disabled={!dirty || busy} onClick={onSave}>
-        {busy ? "保存中..." : label}
-      </button>
     </div>
   );
 }
@@ -193,6 +177,25 @@ export function engineHasCatalog(settings: ControlSettings | null, authMode: str
 
 export function engineOverrides(settings: ControlSettings | null, engine: ModelEngine): Record<string, GlobalModelOverride> {
   return settings?.model_overrides?.[engine] || {};
+}
+
+/** 某引擎某分区的目录视图：认证模式、目录是否匹配、是否在后台获取、是否需要刷新。 */
+export function engineCatalogView(settings: ControlSettings | null, engine: ModelEngine) {
+  const authMode = savedAuthModes(settings)[engine];
+  const catalog = engineCatalog(settings, engine);
+  const meta = engineCatalogMeta(settings, engine);
+  const hasCatalog = engineHasCatalog(settings, authMode, engine);
+  const hasRaw = Boolean(catalog?.models?.length || catalog?.model_ids?.length);
+  const mismatch = hasRaw && !catalogMatchesAuthMode(catalog, authMode);
+  const pending = settings !== null && !hasCatalog && Boolean(meta.loading || meta.pending);
+  return { authMode, catalog, meta, hasCatalog, mismatch, pending, models: engineCatalogModels(settings, authMode, engine) };
+}
+
+/** 分组勾选的候选：当期目录（按该引擎当前认证模式）+ 手工添加的模型（服务端会注入目录，这里兜底）。 */
+export function engineCandidateIds(settings: ControlSettings | null, engine: ModelEngine): string[] {
+  const live = engineCatalogModels(settings, savedAuthModes(settings)[engine], engine).map((m) => m.id);
+  const manual = Object.entries(engineOverrides(settings, engine)).filter(([, ov]) => ov.manual).map(([id]) => id);
+  return Array.from(new Set([...live, ...manual])).sort();
 }
 
 export const CLAUDE_CONTEXT_STANDARD = 200_000;

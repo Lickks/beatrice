@@ -1,21 +1,19 @@
 // 平台设置：概况 / 对外访问 / 认证方式 / GitLab 反馈 / 会话与工作区。
-// 模型目录、分组、额度在 /models。客户端设置页同款布局，当前分区写在 ?section=。
-import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { listClientReleases, MODEL_ENGINE_LABELS, MODEL_ENGINES, type ClientRelease, type ControlSettings, type ControlSettingsPatch } from "../api";
+// 模型目录在 /models，分组在 /model-groups，额度在 /quotas。客户端设置页同款布局，当前分区写在 ?section=。
+// 所有分区共用一份表单：改了哪儿左边导航就亮个点，底部浮条统一「放弃 / 保存」，只提交改过的字段。
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { listClientReleases, MODEL_ENGINE_LABELS, MODEL_ENGINES, type ClientRelease, type ControlSettings, type ControlSettingsPatch, type ModelEngine } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { EmptyState, ErrorBar, SettingsRow, StatusDot, Switch } from "../components/ui";
+import { EmptyState, ErrorBar, RelTime, SettingsRow, StatusDot, Switch } from "../components/ui";
 import { IconRefresh } from "../icons";
 import {
   AUTH_LABELS,
   Note,
   Sec,
-  SaveFoot,
   SetLayout,
-  catalogMatchesAuthMode,
-  engineCatalog,
-  engineCatalogModels,
+  engineCatalogView,
   errorMessage,
   notifyErr,
   saveSettings,
@@ -40,6 +38,8 @@ type FormState = {
   codexAuthMode: string;
   gatewayUrl: string;
   gatewayKey: string;
+  /** 点了「清除」、保存时才真正清掉 */
+  clearGatewayKey: boolean;
   sessionIdleMinutes: string;
   uploadMaxMb: string;
   uploadSshEnabled: boolean;
@@ -48,6 +48,7 @@ type FormState = {
   gitlabUrl: string;
   gitlabProject: string;
   gitlabToken: string;
+  clearGitlabToken: boolean;
 };
 
 function toForm(settings: ControlSettings | null): FormState {
@@ -57,7 +58,8 @@ function toForm(settings: ControlSettings | null): FormState {
     authMode: modes.claude,
     codexAuthMode: modes.codex,
     gatewayUrl: settings?.gateway?.base_url || "",
-    gatewayKey: settings?.gateway?.api_key || "",
+    gatewayKey: "",
+    clearGatewayKey: false,
     sessionIdleMinutes: String(Math.round((settings?.session_policy?.idle_ms ?? 1_800_000) / 60_000)),
     uploadMaxMb: String(Math.round((settings?.upload?.max_bytes ?? 500 * 1024 * 1024) / 1024 / 1024)),
     uploadSshEnabled: settings?.upload?.ssh_enabled === true,
@@ -65,9 +67,17 @@ function toForm(settings: ControlSettings | null): FormState {
     workspaceQuotaMb: String(Math.round((settings?.workspace?.quota_bytes ?? 5 * 1024 * 1024 * 1024) / 1024 / 1024)),
     gitlabUrl: settings?.gitlab?.base_url || "",
     gitlabProject: settings?.gitlab?.project_path || "",
-    gitlabToken: settings?.gitlab?.token || "",
+    gitlabToken: "",
+    clearGitlabToken: false,
   };
 }
+
+const SECTION_KEYS: Record<Exclude<SectionId, "overview">, (keyof FormState)[]> = {
+  access: ["publicUrl", "gatewayUrl", "gatewayKey", "clearGatewayKey"],
+  auth: ["authMode", "codexAuthMode"],
+  gitlab: ["gitlabUrl", "gitlabProject", "gitlabToken", "clearGitlabToken"],
+  session: ["sessionIdleMinutes", "uploadMaxMb", "uploadSshEnabled", "workspaceQuotaEnabled", "workspaceQuotaMb"],
+};
 
 function positiveNumber(value: string, label: string): number {
   const number = Number(value);
@@ -79,17 +89,30 @@ function positiveNumber(value: string, label: string): number {
 function SecretInput({
   value,
   configured,
+  clearing,
   onChange,
   onClear,
+  onUndoClear,
   label,
 }: {
   value: string;
   configured: boolean;
+  /** 已点清除，等保存 */
+  clearing: boolean;
   onChange: (v: string) => void;
   onClear: () => void;
+  onUndoClear: () => void;
   label: string;
 }) {
   const [show, setShow] = useState(false);
+  if (clearing) {
+    return (
+      <div className="srow-secret">
+        <span className="muted">保存后清除</span>
+        <button type="button" className="secondary" onClick={onUndoClear}>撤销</button>
+      </div>
+    );
+  }
   return (
     <div className="srow-secret">
       <input type={show ? "text" : "password"} autoComplete="off" aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} placeholder={configured ? "填写新值以更换" : "未配置"} />
@@ -101,13 +124,49 @@ function SecretInput({
 
 const secretDesc = (configured?: boolean, fingerprint?: string | null) => (configured ? `已配置 · 指纹 ${fingerprint || "-"}` : "未配置");
 
+/** 有未保存修改时：关标签页 / 刷新弹浏览器提示；点站内链接弹确认。
+ *  ponytail: 路由是 BrowserRouter（没有 useBlocker），命令面板跳转和浏览器后退拦不到；换 data router 后可改用 useBlocker。 */
+function useLeaveGuard(dirty: boolean) {
+  const navigate = useNavigate();
+  const [target, setTarget] = useState<string | null>(null);
+  useEffect(() => {
+    if (!dirty) return;
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    const onClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const a = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!a || (a.target && a.target !== "_self") || a.origin !== window.location.origin) return;
+      if (a.pathname === window.location.pathname && a.search === window.location.search) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setTarget((a.pathname.replace(/^\/admin(?=\/|$)/, "") || "/") + a.search + a.hash);
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      window.removeEventListener("beforeunload", beforeUnload);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, [dirty]);
+  return {
+    pending: target !== null,
+    stay: () => setTarget(null),
+    leave: () => {
+      const to = target;
+      setTarget(null);
+      if (to) navigate(to);
+    },
+  };
+}
+
 export default function SettingsPage() {
   const { token } = useAuth();
   const [section, setSection] = useSection(ITEMS.map((item) => item.id), "overview" as SectionId);
   const { settings, setSettings, loadError, loading, reload } = useControlSettings(token);
   const [form, setForm] = useState<FormState>(() => toForm(null));
-  const [gatewayKeyDirty, setGatewayKeyDirty] = useState(false);
-  const [gitlabTokenDirty, setGitlabTokenDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmClearSecret, setConfirmClearSecret] = useState<"gateway" | "gitlab" | null>(null);
   const [release, setRelease] = useState<ClientRelease | null>(null);
@@ -116,8 +175,6 @@ export default function SettingsPage() {
   // 设置重新读到 / 保存成功后，表单回到服务端的值。
   useEffect(() => {
     setForm(toForm(settings));
-    setGatewayKeyDirty(false);
-    setGitlabTokenDirty(false);
   }, [settings]);
 
   const loadRelease = useCallback(async () => {
@@ -134,78 +191,88 @@ export default function SettingsPage() {
     void loadRelease();
   }, [loadRelease]);
 
-  const saved = toForm(settings);
+  const saved = useMemo(() => toForm(settings), [settings]);
   const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((current) => ({ ...current, [key]: value }));
 
-  const save = async (patch: ControlSettingsPatch, success: string) => {
-    if (!token) return;
+  // 密钥字段：只有真输入了新值才算改动，留空不覆盖
+  const keyChanged = (key: keyof FormState) => {
+    if (key === "gatewayKey") return form.gatewayKey.trim() !== "";
+    if (key === "gitlabToken") return form.gitlabToken.trim() !== "";
+    return form[key] !== saved[key];
+  };
+  const sectionDirty = (id: keyof typeof SECTION_KEYS) => SECTION_KEYS[id].some(keyChanged);
+  const dirtyMap = { access: sectionDirty("access"), auth: sectionDirty("auth"), gitlab: sectionDirty("gitlab"), session: sectionDirty("session") };
+  const dirty = Object.values(dirtyMap).some(Boolean);
+  const guard = useLeaveGuard(dirty);
+
+  // 只提交改动过的分区：改对外地址不会连带让网关目录 / 档位探测失效。
+  const buildPatch = (): { patch: ControlSettingsPatch; success: string } => {
+    const patch: ControlSettingsPatch = {};
+    if (form.publicUrl !== saved.publicUrl) patch.public_base_url = form.publicUrl.trim();
+    if (form.gatewayUrl !== saved.gatewayUrl) patch.gateway_base_url = form.gatewayUrl.trim();
+    if (keyChanged("gatewayKey") && !form.clearGatewayKey) patch.gateway_api_key = form.gatewayKey.trim();
+    if (form.clearGatewayKey) patch.clear_gateway_api_key = true;
+    if (dirtyMap.auth) {
+      patch.auth_mode = form.authMode;
+      patch.codex_auth_mode = form.codexAuthMode;
+    }
+    if (form.gitlabUrl !== saved.gitlabUrl || form.gitlabProject !== saved.gitlabProject) {
+      patch.gitlab_base_url = form.gitlabUrl.trim();
+      patch.gitlab_project_path = form.gitlabProject.trim();
+    }
+    if (keyChanged("gitlabToken") && !form.clearGitlabToken) patch.gitlab_token = form.gitlabToken.trim();
+    if (form.clearGitlabToken) patch.clear_gitlab_token = true;
+    if (dirtyMap.session) {
+      patch.sessions_idle_ms = Math.round(positiveNumber(form.sessionIdleMinutes, "会话闲置回收时长") * 60_000);
+      patch.upload_max_bytes = Math.round(positiveNumber(form.uploadMaxMb, "上传上限") * 1024 * 1024);
+      patch.upload_ssh_enabled = form.uploadSshEnabled;
+      patch.workspace_quota_enabled = form.workspaceQuotaEnabled;
+      patch.workspace_quota_bytes = Math.round(Number(form.workspaceQuotaMb) * 1024 * 1024);
+    }
+    return { patch, success: dirtyMap.auth ? "设置已保存。认证方式变了，到「模型目录」刷新对应引擎的目录" : "设置已保存" };
+  };
+
+  const save = async () => {
+    if (!token || !dirty) return;
+    let built: ReturnType<typeof buildPatch>;
+    try {
+      built = buildPatch();
+    } catch (validationError) {
+      notifyErr(errorMessage(validationError));
+      return;
+    }
     setBusy(true);
-    const result = await saveSettings(token, patch, success);
+    const result = await saveSettings(token, built.patch, built.success);
     if (result) setSettings(result);
     setBusy(false);
   };
 
-  // 只提交改动过的字段：改对外地址不会连带让网关目录 / 档位探测失效。
-  const gatewayKeyChanged = gatewayKeyDirty && form.gatewayKey.trim() !== "";
-  const accessDirty = form.publicUrl !== saved.publicUrl || form.gatewayUrl !== saved.gatewayUrl || gatewayKeyChanged;
-  const saveAccess = () => {
-    const patch: ControlSettingsPatch = {};
-    if (form.publicUrl !== saved.publicUrl) patch.public_base_url = form.publicUrl.trim();
-    if (form.gatewayUrl !== saved.gatewayUrl) patch.gateway_base_url = form.gatewayUrl.trim();
-    if (gatewayKeyChanged) patch.gateway_api_key = form.gatewayKey.trim();
-    void save(patch, "对外访问设置已保存");
-  };
-
-  const authDirty = form.authMode !== saved.authMode || form.codexAuthMode !== saved.codexAuthMode;
-  const saveAuth = () => void save({ auth_mode: form.authMode, codex_auth_mode: form.codexAuthMode }, "认证方式已保存");
-
-  const gitlabTokenChanged = gitlabTokenDirty && form.gitlabToken.trim() !== "";
-  const gitlabDirty = form.gitlabUrl !== saved.gitlabUrl || form.gitlabProject !== saved.gitlabProject || gitlabTokenChanged;
-  const saveGitlab = () => {
-    const patch: ControlSettingsPatch = { gitlab_base_url: form.gitlabUrl.trim(), gitlab_project_path: form.gitlabProject.trim() };
-    if (gitlabTokenChanged) patch.gitlab_token = form.gitlabToken.trim();
-    void save(patch, "GitLab 设置已保存");
-  };
-
-  const sessionKeys = ["sessionIdleMinutes", "uploadMaxMb", "uploadSshEnabled", "workspaceQuotaEnabled", "workspaceQuotaMb"] as const;
-  const sessionDirty = sessionKeys.some((key) => form[key] !== saved[key]);
-  const saveSession = () => {
-    try {
-      void save(
-        {
-          sessions_idle_ms: Math.round(positiveNumber(form.sessionIdleMinutes, "会话闲置回收时长") * 60_000),
-          upload_max_bytes: Math.round(positiveNumber(form.uploadMaxMb, "上传上限") * 1024 * 1024),
-          upload_ssh_enabled: form.uploadSshEnabled,
-          workspace_quota_enabled: form.workspaceQuotaEnabled,
-          workspace_quota_bytes: Math.round(Number(form.workspaceQuotaMb) * 1024 * 1024),
-        },
-        "会话与工作区设置已保存",
-      );
-    } catch (validationError) {
-      notifyErr(errorMessage(validationError));
-    }
-  };
-
-  const clearSecret = async () => {
-    const target = confirmClearSecret;
-    setConfirmClearSecret(null);
-    if (!target) return;
-    await save(target === "gateway" ? { clear_gateway_api_key: true } : { clear_gitlab_token: true }, target === "gateway" ? "网关 API Key 已清除" : "GitLab Token 已清除");
-  };
+  const discard = () => setForm(toForm(settings));
 
   const modes = savedAuthModes(settings);
   const authModes = settings?.auth?.modes?.length ? settings.auth.modes : ["gateway", "claude_subscription"];
-  const catalogLine = (engine: "claude" | "codex") => {
-    const catalog = engineCatalog(settings, engine);
-    if ((catalog?.models?.length || catalog?.model_ids?.length) && !catalogMatchesAuthMode(catalog, modes[engine])) return "与当前认证模式不一致";
-    if (!catalog?.source) return "还没探过";
-    return `${catalog.source} · ${engineCatalogModels(settings, modes[engine], engine).length} 个`;
+  // 概况里的目录状态：数据来自 settings.catalog / settings.codex_catalog 及各自的 *_meta
+  const catalogMetaOf = (engine: ModelEngine) => (engine === "codex" ? settings?.codex_catalog_meta : settings?.catalog_meta);
+  const catalogOf = (engine: ModelEngine) => (engine === "codex" ? settings?.codex_catalog : settings?.catalog);
+  const catalogRow = (engine: ModelEngine) => {
+    const view = engineCatalogView(settings, engine);
+    const meta = catalogMetaOf(engine);
+    const source = catalogOf(engine)?.source;
+    if (view.mismatch) return <StatusDot tone="warn">需要刷新 · 目录与当前认证模式不一致</StatusDot>;
+    if (view.pending || meta?.loading) return <StatusDot tone="warn">正在后台获取</StatusDot>;
+    if (!view.hasCatalog) return <StatusDot tone="warn">需要刷新 · 还没有目录</StatusDot>;
+    return (
+      <StatusDot tone={meta?.stale || meta?.last_error ? "warn" : "ok"}>
+        {source || "-"} · {view.models.length} 个{meta?.fetched_at && <> · <RelTime value={meta.fetched_at} /></>}
+      </StatusDot>
+    );
   };
   const releaseTopics = release ? (release.contentByLocale || release.content_by_locale)?.["zh-CN"]?.topics || [] : [];
   const engineReady = Boolean(settings?.engine?.ready);
+  const authChanged = (engine: ModelEngine) => (engine === "codex" ? form.codexAuthMode !== saved.codexAuthMode : form.authMode !== saved.authMode);
 
   return (
-    <SetLayout title="平台设置" items={[...ITEMS]} section={section} onSection={setSection}>
+    <SetLayout title="平台设置" items={ITEMS.map((item) => ({ ...item, dirty: item.id !== "overview" && dirtyMap[item.id] }))} section={section} onSection={setSection}>
       {loadError && <ErrorBar onRetry={() => void reload()}>{loadError}</ErrorBar>}
 
       {section === "overview" && (
@@ -213,7 +280,7 @@ export default function SettingsPage() {
           <Sec
             title="当前状态"
             actions={
-              <button type="button" className="secondary" disabled={loading} onClick={() => { void reload(); void loadRelease(); }}>
+              <button type="button" className="secondary" disabled={loading || dirty} title={dirty ? "有未保存的修改，先保存或放弃" : undefined} onClick={() => { void reload(); void loadRelease(); }}>
                 <IconRefresh />刷新
               </button>
             }
@@ -234,12 +301,12 @@ export default function SettingsPage() {
                   </SettingsRow>
                 ))}
                 {MODEL_ENGINES.map((engine) => (
-                  <SettingsRow key={`catalog-${engine}`} label={`${MODEL_ENGINE_LABELS[engine]} 目录`}>
-                    <span className="srow-val">{catalogLine(engine)}</span>
+                  <SettingsRow key={`catalog-${engine}`} label={`${MODEL_ENGINE_LABELS[engine]} 目录`} desc={<Link className="link" to="/models">到模型目录查看 / 刷新</Link>}>
+                    <span className="srow-val">{catalogRow(engine)}</span>
                   </SettingsRow>
                 ))}
-                <SettingsRow label="网关"><span className="srow-val mono">{form.gatewayUrl || "-"}</span></SettingsRow>
-                <SettingsRow label="对外地址"><span className="srow-val mono">{form.publicUrl || "-"}</span></SettingsRow>
+                <SettingsRow label="网关"><span className="srow-val mono">{saved.gatewayUrl || "-"}</span></SettingsRow>
+                <SettingsRow label="对外地址"><span className="srow-val mono">{saved.publicUrl || "-"}</span></SettingsRow>
                 <SettingsRow label="GitLab">
                   <StatusDot tone={settings.gitlab?.configured ? "ok" : "off"}>{settings.gitlab?.configured ? "已就绪" : "未完整配置"}</StatusDot>
                 </SettingsRow>
@@ -277,11 +344,12 @@ export default function SettingsPage() {
               label="网关 API Key"
               value={form.gatewayKey}
               configured={Boolean(settings?.gateway?.api_key_configured)}
-              onChange={(value) => { setField("gatewayKey", value); setGatewayKeyDirty(true); }}
+              clearing={form.clearGatewayKey}
+              onChange={(value) => setField("gatewayKey", value)}
               onClear={() => setConfirmClearSecret("gateway")}
+              onUndoClear={() => setField("clearGatewayKey", false)}
             />
           </SettingsRow>
-          <SaveFoot dirty={accessDirty} busy={busy} label="保存对外访问设置" onSave={saveAccess} />
         </Sec>
       )}
 
@@ -297,7 +365,13 @@ export default function SettingsPage() {
               {authModes.map((mode) => <option key={mode} value={mode}>{AUTH_LABELS[mode] || mode}</option>)}
             </select>
           </SettingsRow>
-          <SaveFoot dirty={authDirty} busy={busy} label="保存认证设置" onSave={saveAuth} />
+          {MODEL_ENGINES.some(authChanged) ? (
+            <Note tone="warn">
+              保存后 {MODEL_ENGINES.filter(authChanged).map((engine) => MODEL_ENGINE_LABELS[engine]).join("、")} 的模型目录会标为「需要刷新」，到 <Link className="link" to="/models">模型目录</Link> 刷新一次。
+            </Note>
+          ) : (
+            <Note>改认证方式后，对应引擎的模型目录要到「模型目录」刷新一次。</Note>
+          )}
         </Sec>
       )}
 
@@ -314,11 +388,12 @@ export default function SettingsPage() {
               label="Project Access Token"
               value={form.gitlabToken}
               configured={Boolean(settings?.gitlab?.token_configured)}
-              onChange={(value) => { setField("gitlabToken", value); setGitlabTokenDirty(true); }}
+              clearing={form.clearGitlabToken}
+              onChange={(value) => setField("gitlabToken", value)}
               onClear={() => setConfirmClearSecret("gitlab")}
+              onUndoClear={() => setField("clearGitlabToken", false)}
             />
           </SettingsRow>
-          <SaveFoot dirty={gitlabDirty} busy={busy} label="保存 GitLab" onSave={saveGitlab} />
         </Sec>
       )}
 
@@ -339,19 +414,39 @@ export default function SettingsPage() {
           <SettingsRow label="默认配额" desc="单位 MB，0 表示不限。">
             <input type="number" min="0" max="1048576" aria-label="默认配额（MB，0 为不限）" value={form.workspaceQuotaMb} onChange={(event) => setField("workspaceQuotaMb", event.target.value)} />
           </SettingsRow>
-          <SaveFoot dirty={sessionDirty} busy={busy} label="保存会话与工作区设置" onSave={saveSession} />
         </Sec>
+      )}
+
+      {dirty && (
+        <div className="mp-dirtybar" role="region" aria-label="未保存的修改">
+          <span>有未保存的修改{ITEMS.filter((item) => item.id !== "overview" && dirtyMap[item.id]).length > 0 && <> · {ITEMS.filter((item) => item.id !== "overview" && dirtyMap[item.id]).map((item) => item.label).join("、")}</>}</span>
+          <button type="button" className="secondary" disabled={busy} onClick={discard}>放弃</button>
+          <button type="button" disabled={busy} onClick={() => void save()}>{busy ? "保存中..." : "保存"}</button>
+        </div>
       )}
 
       <ConfirmDialog
         open={confirmClearSecret !== null}
         title={confirmClearSecret === "gateway" ? "清除网关 API Key？" : "清除 GitLab Token？"}
-        body={<p className="muted">清除后依赖该凭据的全局能力会立即不可用。</p>}
+        body={<p className="muted">清除后依赖该凭据的全局能力会不可用。点底部「保存」后生效，保存前可以撤销。</p>}
         confirmLabel="确认清除"
         danger
-        busy={busy}
-        onConfirm={() => void clearSecret()}
+        onConfirm={() => {
+          if (confirmClearSecret === "gateway") setField("clearGatewayKey", true);
+          if (confirmClearSecret === "gitlab") setField("clearGitlabToken", true);
+          setConfirmClearSecret(null);
+        }}
         onCancel={() => setConfirmClearSecret(null)}
+      />
+      <ConfirmDialog
+        open={guard.pending}
+        title="放弃未保存的修改？"
+        body={<p className="muted">平台设置里有改动还没保存，离开后会丢失。</p>}
+        confirmLabel="放弃并离开"
+        cancelLabel="留在这里"
+        danger
+        onConfirm={guard.leave}
+        onCancel={guard.stay}
       />
     </SetLayout>
   );
