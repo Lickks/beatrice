@@ -12,12 +12,15 @@
  * 点这一行展开中文结论 + 建议，英文原始输出收在「错误详情」里，重试过的再列出「尝试 i / n」（状态和行上同一套：失败红点、
  * 进行中蓝色转圈「运行中」）；工作环境准备失败（多半是克隆仓库失败）时结论卡和重试又失败的 toast 带修复入口：关联了项目
  * 「去项目改仓库地址」（打开项目详情 `?fix=repo`），没关联「去关联项目」（打开编辑、展开「关联项目」）；
+ * 「仅运行」的运行记录（有运行、没建任务）行尾是「查看执行日志」，打开员工那次运行的转录（运行中也能看）；
+ * 「已跳过」的运行合成运行历史最下面默认折叠的一行（「已跳过 · N 条跳过的运行」+ 最近一次时间），点开逐条列出；
+ * 数据没回来前画属性 / 触发器 / 运行历史三段骨架，请求失败（不是 404）是红字 + 「重试」，404 才写「未找到该自动化」。
  * 宽窗口原因列最多两行不截断，窄窗口能展开的行在状态后挂 ›；从列表「上次运行」进来先滚到这里）、
  * Webhook 运行展开后还有收起的事件预览（照 Multica webhook-payload-preview）、
  * Webhook 投递（行上带「重放」和收到次数，点这一行开投递详情弹窗，见 `autopilots/DeliveryDetail.tsx`）、规则版本（暂停 / 恢复分开写）、协作者、
  * 红色的危险操作（删除 = 归档）。收到本自动化的 `autopilot:*` 或 `reset` 重取。
  */
-import { AlertTriangle, ChevronDown, ChevronRight, Pencil, Play, Plus, RotateCcw, X } from 'lucide-react';
+import { AlertTriangle, Ban, ChevronDown, ChevronRight, Pencil, Play, Plus, RotateCcw, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -32,7 +35,7 @@ import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-import { teamApi } from '../api';
+import { decodeTeamError, teamApi } from '../api';
 import { AutopilotDialog, usePickerData } from '../autopilots/AutopilotDialog';
 import {
   autopilotErrorText,
@@ -47,6 +50,7 @@ import {
   GROUP_TITLE,
   isCloneFailure,
   RUN_DOT,
+  splitSkipped,
   STATUS_TEXT,
   type Autopilot,
   type AutopilotRun,
@@ -54,10 +58,13 @@ import {
 } from '../autopilots/autopilotData';
 import { DeliveryDetailDialog, WebhookPayloadPreview } from '../autopilots/DeliveryDetail';
 import { TriggersSection } from '../autopilots/TriggersSection';
+import { LoadFailed, Skeleton } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { ActorAvatar, OptionsPicker } from '../issues/pickers';
+import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
+import type { TeamRun } from '../issues/types';
 import { TeamMarkdown } from '../issues/mentions';
 import { useSpace } from '../spaces/useSpace';
 import { useEmployees } from '../squads/squadData';
@@ -90,6 +97,23 @@ function Prop({ label, children }: { label: string; children: ReactNode }) {
     <div className="flex min-w-0 flex-col gap-1 text-14">
       <span className={FIELD_LABEL}>{label}</span>
       <span className="min-w-0 truncate">{children}</span>
+    </div>
+  );
+}
+
+/** 加载中：属性 / 触发器 / 运行历史三段（照 Multica 自动化详情的骨架） */
+function DetailSkeleton() {
+  const { t } = useTranslation('team');
+  return (
+    <div role="status" aria-label={t('state.loading')} className="mx-auto flex max-w-4xl flex-col gap-7 px-6 py-5">
+      {[4, 2, 3].map((rows, i) => (
+        <div key={i} className="flex flex-col gap-2">
+          <Skeleton className="h-4 w-20" />
+          <div className={cn(CARD, 'flex flex-col gap-3 p-4')}>
+            {Array.from({ length: rows }, (_, j) => <Skeleton key={j} className="h-4" style={{ width: `${45 + ((j * 19 + i * 7) % 45)}%` }} />)}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -164,6 +188,12 @@ export function AutopilotDetailPage() {
   const pickers = usePickerData(spaceId, employees, members, space?.name);
   const [ap, setAp] = useState<Autopilot | null>(null);
   const [missing, setMissing] = useState(false);
+  /** 没拿到自动化、又不是 404（断网 / 服务端出错）：给「重试」 */
+  const [loadError, setLoadError] = useState<string | null>(null);
+  /** 「仅运行」那次运行的转录弹窗 */
+  const [transcript, setTranscript] = useState<TeamRun | null>(null);
+  /** 「已跳过」那一行是否展开 */
+  const [skippedOpen, setSkippedOpen] = useState(false);
   const [runs, setRuns] = useState<AutopilotRun[]>([]);
   /** 编辑弹窗；focus 给了就打开后直接展开那一项（「去关联项目」） */
   const [editing, setEditing] = useState<{ focus?: 'project' } | null>(null);
@@ -186,10 +216,15 @@ export function AutopilotDetailPage() {
       .then((value) => {
         setAp(value);
         setMissing(false);
+        setLoadError(null);
       })
-      .catch(() => setMissing(true));
+      .catch((error) => {
+        const e = decodeTeamError(error);
+        if (e.status === 404 || e.status === 403) setMissing(true);
+        else setLoadError(autopilotErrorText(t, e));
+      });
     teamApi.get<AutopilotRun[]>(`${base}/runs`).then((r) => setRuns(Array.isArray(r) ? r : [])).catch(() => setRuns([]));
-  }, [base]);
+  }, [base, t]);
   /** 修复入口：去项目详情改仓库地址（项目页按 `?fix=repo` 打开仓库设置），或打开编辑展开「关联项目」 */
   const openFix = (fix: RepoFix, projectId: string | null) => (fix === 'repo'
     ? navigate(`${teamPath(spaceId, `projects/${projectId}`)}?fix=repo`)
@@ -246,7 +281,13 @@ export function AutopilotDetailPage() {
   if (missing) {
     return <TeamPage title={crumb()}><p className="p-6 text-13 text-muted-foreground">{t('detail.notFound')}</p></TeamPage>;
   }
-  if (!ap) return <TeamPage title={crumb()} />;
+  if (!ap) {
+    return (
+      <TeamPage title={crumb()}>
+        {loadError ? <LoadFailed message={loadError} onRetry={() => { setLoadError(null); load(); }} /> : <DetailSkeleton />}
+      </TeamPage>
+    );
+  }
 
   const archived = ap.status === 'archived';
   const canWrite = Boolean(ap.can_write) && !archived;
@@ -286,6 +327,12 @@ export function AutopilotDetailPage() {
   };
 
   const history = runs.filter((r) => !DELIVERY_ONLY.has(r.status));
+  const { visible, skipped } = splitSkipped(history);
+  /** 运行历史的行：非跳过的在前，「已跳过」折叠组在最后，展开后逐条跟在它后面 */
+  const historyRows: (AutopilotRun | 'skipped')[] = [...visible, ...(skipped.length ? ['skipped' as const] : []), ...(skippedOpen ? skipped : [])];
+  const viewLog = (r: AutopilotRun) => setTranscript({
+    id: r.run_id!, employee_name: ap.assignee_name, status: r.run_status ?? 'running', created_at: r.triggered_at,
+  } as unknown as TeamRun);
   const reasonText = (r: AutopilotRun) => failureText(t, tRuns, r.failure_code, r.failure_reason);
   const pendingRetry = Object.keys(retrying).length > 0;
   const streak = failureStreak(history);
@@ -432,7 +479,25 @@ export function AutopilotDetailPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {history.map((r) => {
+                  {historyRows.map((r) => {
+                    if (r === 'skipped') {
+                      return (
+                        <tr key="skipped-group" className="border-b border-[var(--settings-theme-card-border)] bg-[var(--surface-hover)]/40 text-13 last:border-b-0">
+                          <td colSpan={cols} className="p-0">
+                            <button type="button" aria-expanded={skippedOpen} onClick={() => setSkippedOpen((o) => !o)}
+                              className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-[var(--surface-hover)]">
+                              {skippedOpen ? <ChevronDown size={12} className="text-muted-foreground" /> : <ChevronRight size={12} className="text-muted-foreground" />}
+                              <Ban size={12} className="text-muted-foreground" />
+                              <span className="font-medium text-muted-foreground">{t('runs.skippedLabel')}</span>
+                              <span className="min-w-0 flex-1 truncate text-12 text-muted-foreground">{t('runs.skippedSummary', { count: skipped.length })}</span>
+                              <span className="shrink-0 text-12 text-muted-foreground">
+                                {formatShortDateTime(skipped[0].last_attempt_at ?? skipped[0].triggered_at, i18n.language)}
+                              </span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    }
                     const pending = retrying[r.id];
                     const running = Boolean(r.active || pending);
                     const failed = r.status === 'failed' && !running;
@@ -490,6 +555,14 @@ export function AutopilotDetailPage() {
                           </td>
                         )}
                         <td className="whitespace-nowrap px-3 py-2 text-right">
+                          {r.run_id && !r.issue_id && (
+                            <Button size="xxs" variant="secondary" className="mr-1.5" onClick={(e) => {
+                              e.stopPropagation();
+                              viewLog(r);
+                            }}>
+                              {t('runs.viewLog')}
+                            </Button>
+                          )}
                           {(failed || running) && (
                             <span className="inline-flex gap-1.5" onClick={(e) => e.stopPropagation()}>
                               {running && r.issue_id ? (
@@ -638,6 +711,7 @@ export function AutopilotDetailPage() {
           </Section>
         )}
       </div>
+      <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} />
       <DeliveryDetailDialog delivery={openDelivery} onOpenChange={(v) => !v && setOpenDelivery(null)} canWrite={canWrite}
         active={ap.status === 'active'} onReplay={replay} />
       <AutopilotDialog open={editing !== null} onOpenChange={(v) => !v && setEditing(null)} spaceId={spaceId} data={pickers}

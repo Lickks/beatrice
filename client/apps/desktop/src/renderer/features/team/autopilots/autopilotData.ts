@@ -158,6 +158,11 @@ export const canReplay = (d: AutopilotRun) =>
 /** 投递记录里不算「运行」的两种 */
 export const DELIVERY_ONLY = new Set(['ignored', 'rejected']);
 
+/** 运行历史把「已跳过」拆出来折成一行（照 Multica RunHistoryList）；两边各保持原来的先后 */
+export function splitSkipped(history: AutopilotRun[]): { visible: AutopilotRun[]; skipped: AutopilotRun[] } {
+  return { visible: history.filter((r) => r.status !== 'skipped'), skipped: history.filter((r) => r.status === 'skipped') };
+}
+
 /** 空状态模板（Multica autopilots-page TEMPLATES），名称、简介、Runbook 在文案里 */
 export const TEMPLATES = [
   { id: 'daily_news', cron: '0 9 * * *' },
