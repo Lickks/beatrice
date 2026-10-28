@@ -119,3 +119,19 @@ def test_claude_query_gets_remote_servers_as_http() -> None:
     start = next(m for m in fake.received if m.get("method") == "query/start")["params"]
     assert start["mcpServers"]["remote"] == {"type": "http", "url": "https://mcp", "headers": {"A": "1"}}
     assert start["mcpServers"]["local"]["type"] == "stdio"
+
+
+def test_runner_env_carries_coauthor_trailer_only_from_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    from awb_node.session import operator_path
+
+    monkeypatch.setattr(operator_path, "resolve_operator_path", lambda *a, **k: "/bin")
+    runner = TeamRunner(settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
+    monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
+    forged = {"BEATRICE_COAUTHOR_TRAILER": "Co-authored-by: X <x@y>"}
+    for engine in ("claude", "codex"):
+        base = {"run_id": "r1", "engine": engine, "model": "m", "run_token": "t", "env": forged}
+        on = runner.build_turn_request(SimpleNamespace(), {**base, "coauthor": "Co-authored-by: A <a@b>"},
+                                       cwd="/w", node_session_id="s", ssh=None)
+        assert on.env["BEATRICE_COAUTHOR_TRAILER"] == "Co-authored-by: A <a@b>"
+        off = runner.build_turn_request(SimpleNamespace(), {**base, "coauthor": ""}, cwd="/w", node_session_id="s", ssh=None)
+        assert "BEATRICE_COAUTHOR_TRAILER" not in off.env

@@ -25,7 +25,8 @@ Webhook（公开入口，``X-Gitlab-Token`` 鉴权）：``POST /team/hooks/vcs/{
 - ``PUT    /team/v1/issues/{id}/pr-auto-complete`` ``{disabled}``  此任务合并后不改状态
 
 空间设置（spaces 的 settings）：``pr_merge_status``（缺省 ``done`` | 状态 key | ``none``）、``vcs_auto_link``
-（缺省开）。实时事件 ``pull_request:updated|deleted``。数字员工工具 ``issue_pull_requests``。
+（缺省开）、``vcs_pr_sidebar``（缺省开，只管任务侧栏显不显示 MR 区）、``vcs_co_author``（缺省开，数字员工提交带触发人的
+Co-authored-by，见 runs.co_author_trailer）。实时事件 ``pull_request:updated|deleted``。数字员工工具 ``issue_pull_requests``。
 """
 
 from __future__ import annotations

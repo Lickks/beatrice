@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from typing import Any
@@ -215,6 +216,19 @@ def _publish_run(session: Session, event: str, payload: dict[str, Any], run: tm.
         publish(session, event, payload, space_id=None, user_id=chat.user_id if chat else None)
         return
     publish(session, event, payload, space_id=run.space_id)
+
+
+def co_author_trailer(session: Session, run: tm.TeamRun) -> str:
+    """提交里的 ``Co-authored-by`` 行：触发这条链的真人。空间设置 ``vcs_co_author`` 关了、没有真人触发
+    （自动驾驶、系统唤醒）时给空串。作者已经是数字员工自己，所以 trailer 署名的是人（Multica 署固定的 multica-agent）。"""
+    space = session.get(tm.TeamSpace, run.space_id)
+    if space is None or (space.settings_json or {}).get("vcs_co_author") is False:
+        return ""
+    human = session.get(cm.User, run.originator_user_id) if run.originator_user_id else None
+    if human is None or human.kind != "human":
+        return ""
+    name = " ".join(re.sub(r"[<>\r\n]", " ", human.display_name or human.username).split()) or human.username
+    return f"Co-authored-by: {name} <{human.username}@beatrice.invalid>"
 
 
 class RunService:
@@ -619,6 +633,8 @@ class RunService:
             "skills": skill_payload,
             # 工位里自带、但这个数字员工停用的 skill 目录名（Multica disabled_runtime_skills），节点运行前关掉
             "disabled_skills": [str(n) for n in employee.disabled_runtime_skills_json or []],
+            # 空间设置 vcs_co_author 开着时，员工提交末尾加这个 trailer（节点装 prepare-commit-msg hook，按运行环境变量生效）
+            "coauthor": co_author_trailer(session, run),
             "memory": {"enabled": bool(employee.memory_enabled), "scope_key": spec.get("memory_scope", "")},
             # 分配且启用的空间库条目 + 它自己的配置（同名以自己的为准）
             "mcp_servers": employee_mcp_servers(session, employee),

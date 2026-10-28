@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from awb_cp import models as cm
 from awb_cp.team import models as tm
 from awb_cp.team.core import iso, new_id
+from awb_cp.team.runs import co_author_trailer
 from team_harness import TeamHarness
 
 
@@ -187,6 +189,27 @@ def test_claim_payload_carries_disabled_runtime_skills() -> None:
         s.get(tm.TeamEmployee, x.emp).disabled_runtime_skills_json = ["notes"]
     enqueue(h, x)
     assert poll(h)[0]["run"]["disabled_skills"] == ["notes"]
+
+
+def test_claim_payload_coauthor_follows_space_setting_and_human_originator() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    with h.ctx.session() as s:
+        s.get(cm.User, x.alice["id"]).display_name = "Alice <Ops>"
+    enqueue(h, x, originator_user_id=x.alice["id"])
+    assert poll(h)[0]["run"]["coauthor"] == "Co-authored-by: Alice Ops <alice@beatrice.invalid>"
+    # 空间关了开关 / 没有真人触发（originator 是数字员工自己）→ 空
+    with h.ctx.session() as s:
+        s.get(tm.TeamSpace, "tsp").settings_json = {"vcs_co_author": False}
+    c = add_comment(h, x.alice["id"])
+    run = enqueue(h, x, trigger_source="mention", trigger_comment_id=c, originator_user_id=x.alice["id"])["run_id"]
+    with h.ctx.session() as s:
+        assert co_author_trailer(s, s.get(tm.TeamRun, run)) == ""
+        s.get(tm.TeamSpace, "tsp").settings_json = {}
+        s.get(tm.TeamRun, run).originator_user_id = x.emp
+        assert co_author_trailer(s, s.get(tm.TeamRun, run)) == ""
+        s.get(tm.TeamRun, run).originator_user_id = None
+        assert co_author_trailer(s, s.get(tm.TeamRun, run)) == ""
 
 
 def test_cancel_all_runs_of_an_employee_needs_manage_and_leaves_trail() -> None:

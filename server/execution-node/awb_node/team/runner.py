@@ -534,6 +534,12 @@ class TeamRunner:
         engine = payload["engine"]
         env = filter_custom_env(payload.get("env") or {})
         env["PATH"] = resolve_operator_path(self.settings, op, engine=engine)
+        # 两个引擎都走 req.env（Claude 进程环境 / Codex shell_environment_policy.set）；自定义环境变量里的同名键不算
+        from awb_node.team.repos import COAUTHOR_ENV
+
+        env.pop(COAUTHOR_ENV, None)
+        if payload.get("coauthor"):
+            env[COAUTHOR_ENV] = str(payload["coauthor"])
         python = str(_host_bin("python3") or _host_bin("python") or "python3")
         port = int(getattr(self.settings, "port", 8788) or 8788)
         mcp: dict[str, dict[str, Any]] = {
@@ -680,8 +686,10 @@ class TeamRunner:
             _, status = repos._git(self.settings, op, Path(cwd), "status", "--porcelain", check=False)  # noqa: SLF001
             if status.strip():
                 repos._git(self.settings, op, Path(cwd), "add", "-A")  # noqa: SLF001
-                repos._git(self.settings, op, Path(cwd), "commit", "-m",  # noqa: SLF001
-                           f"Beatrice: uncommitted changes from run {payload['run_id']}", config=identity)
+                message = f"Beatrice: uncommitted changes from run {payload['run_id']}"
+                if payload.get("coauthor"):
+                    message += f"\n\n{payload['coauthor']}"
+                repos._git(self.settings, op, Path(cwd), "commit", "-m", message, config=identity)  # noqa: SLF001
             elif repo:
                 repos.drop_empty_issue_branch(self.settings, op, repo, branch, base_ref=base_ref)
         except Exception:  # noqa: BLE001 - 提交不了就保留 worktree，下一轮还能看到
