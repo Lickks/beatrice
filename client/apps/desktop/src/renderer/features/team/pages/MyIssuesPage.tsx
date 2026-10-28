@@ -1,7 +1,7 @@
 /**
  * 我的任务：分配给我 / 我创建的 / 我的数字员工和小队（我的数字员工或我所在小队负责的，对应 Multica「我的智能体和小队」）。
  * 标题旁是任务数和 Solo 同款分段页签，选中的页签在地址 `?scope=` 上（从任务详情返回时还在原页签）。
- * 一个任务都没有时居中空状态 + 「新建任务」（在「分配给我」里新建默认分给自己）。
+ * 一个任务都没有时居中空状态 + 「新建任务」，看板列 / 列表组头的「+」预填那一组的状态（在「分配给我」里新建默认分给自己）。
  */
 import { ListTodo, Plus } from 'lucide-react';
 import { useCallback, useState } from 'react';
@@ -15,7 +15,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { TeamPage } from '../components/TeamPage';
 import { EmptyState } from '../inbox/EmptyState';
 import { IssueCatalogProvider } from '../issues/catalog';
-import { CreateIssueDialog } from '../issues/CreateIssueDialog';
+import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
 import { IssuesView } from '../issues/IssuesView';
 import type { MyIssuesScope } from '../issues/useIssues';
@@ -31,7 +31,8 @@ export function MyIssuesPage() {
   const [params, setParams] = useSearchParams();
   const raw = params.get('scope') as MyIssuesScope | null;
   const scope: MyIssuesScope = raw && SCOPES.includes(raw) ? raw : 'assigned';
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<Partial<IssueDraft> | null>(null);
+  const mine: Partial<IssueDraft> = scope === 'assigned' && me ? { assignee_type: 'member', assignee_id: me.id } : {};
   const onCreated = useIssueCreatedToast(spaceId);
   const [total, setTotal] = useState<number | null>(null);
   const onTotal = useCallback((n: number) => setTotal(n), []);
@@ -74,13 +75,14 @@ export function MyIssuesPage() {
             storageKey={`team.issues.view.${spaceId}.my`}
             defaultMode="board"
             onTotal={onTotal}
+            onCreate={(defaults) => setCreating({ ...mine, ...(defaults as Partial<IssueDraft>) })}
             empty={
               <EmptyState
                 icon={ListTodo}
                 title={t(`my.empty.${scope}`)}
                 hint={t('my.emptyHint')}
                 action={
-                  <Button variant="primary" size="sm" compact onClick={() => setCreating(true)}>
+                  <Button variant="primary" size="sm" compact onClick={() => setCreating(mine)}>
                     <Plus className="h-3.5 w-3.5" />
                     {t('create.button')}
                   </Button>
@@ -92,9 +94,9 @@ export function MyIssuesPage() {
       </TeamPage>
       <CreateIssueDialog
         spaceId={spaceId}
-        open={creating}
-        onOpenChange={setCreating}
-        defaults={scope === 'assigned' && me ? { assignee_type: 'member', assignee_id: me.id } : undefined}
+        open={creating !== null}
+        onOpenChange={(o) => !o && setCreating(null)}
+        defaults={creating ?? undefined}
         onCreated={onCreated}
       />
     </IssueCatalogProvider>

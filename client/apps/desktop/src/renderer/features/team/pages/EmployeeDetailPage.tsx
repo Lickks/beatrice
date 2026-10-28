@@ -34,7 +34,8 @@ import { ENGINE_LABEL, employeeApi, workloadOf, type EmployeeRun, type SpaceMemb
 import { isEmployeeEvent, useSpaceMembers } from '../employees/useEmployees';
 import { isSkillOrEmployeeEvent } from '../skills/skills';
 import { EmptyState } from '../inbox/EmptyState';
-import { CreateIssueDialog } from '../issues/CreateIssueDialog';
+import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
+import { useIssueCreatedToast } from '../issues/createdToast';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { IssuesView } from '../issues/IssuesView';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
@@ -354,6 +355,8 @@ type WorkScope = 'assigned' | 'created';
 function WorkTab({ spaceId, employeeId }: { spaceId: string; employeeId: string }) {
   const { t } = useTranslation('teamEmployees');
   const [scope, setScope] = useState<WorkScope>('assigned');
+  const [creating, setCreating] = useState<Partial<IssueDraft> | null>(null);
+  const onCreated = useIssueCreatedToast(spaceId);
   const fixed = useMemo(
     () => (scope === 'assigned' ? { assignee: [`employee:${employeeId}`] } : { creator: [`employee:${employeeId}`] }),
     [scope, employeeId],
@@ -377,9 +380,17 @@ function WorkTab({ spaceId, employeeId }: { spaceId: string; employeeId: string 
           fixed={fixed}
           listOnly
           storageKey={`team.issues.view.${spaceId}.employee`}
+          onCreate={(defaults) => setCreating(defaults as Partial<IssueDraft>)}
           empty={<EmptyState icon={ListTodo} title={t(`work.empty.${scope}`)} />}
         />
       </div>
+      <CreateIssueDialog
+        spaceId={spaceId}
+        open={creating !== null}
+        onOpenChange={(o) => !o && setCreating(null)}
+        defaults={creating ?? undefined}
+        onCreated={onCreated}
+      />
     </div>
   );
 }

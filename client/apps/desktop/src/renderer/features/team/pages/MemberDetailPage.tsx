@@ -18,6 +18,8 @@ import { TeamPage } from '../components/TeamPage';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { EmptyState } from '../inbox/EmptyState';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
+import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
+import { useIssueCreatedToast } from '../issues/createdToast';
 import { IssuesView } from '../issues/IssuesView';
 import { MemberFace, RoleBadge, useOwnedEmployees } from '../members/MemberBits';
 import { teamPath, useTeamSpaceId } from '../nav';
@@ -130,6 +132,8 @@ function MemberDetail({ spaceId }: { spaceId: string }) {
 function WorkPanel({ spaceId, userId }: { spaceId: string; userId: string }) {
   const { t } = useTranslation('teamSpaces');
   const [scope, setScope] = useState<WorkScope>('assigned');
+  const [creating, setCreating] = useState<Partial<IssueDraft> | null>(null);
+  const onCreated = useIssueCreatedToast(spaceId);
   const fixed = useMemo(
     () => (scope === 'assigned' ? { assignee: [`member:${userId}`] } : { creator: [`member:${userId}`] }),
     [scope, userId],
@@ -153,9 +157,17 @@ function WorkPanel({ spaceId, userId }: { spaceId: string; userId: string }) {
           fixed={fixed}
           listOnly
           storageKey={`team.issues.view.${spaceId}.member`}
+          onCreate={(defaults) => setCreating(defaults as Partial<IssueDraft>)}
           empty={<EmptyState icon={ListTodo} title={t(`member.work.empty.${scope}`)} />}
         />
       </div>
+      <CreateIssueDialog
+        spaceId={spaceId}
+        open={creating !== null}
+        onOpenChange={(o) => !o && setCreating(null)}
+        defaults={creating ?? undefined}
+        onCreated={onCreated}
+      />
     </div>
   );
 }
