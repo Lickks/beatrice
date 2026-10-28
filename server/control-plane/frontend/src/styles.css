@@ -659,3 +659,22 @@ button.op-card:hover:not(:disabled) { background: var(--hover-soft); border-colo
   .model-browser { grid-template-columns: 1fr; }
   .model-browser-items { max-height: 14rem; }
 }
+
+/* ── 就地编辑 / 复制 ── */
+.inline-select { position: relative; display: inline-flex; max-width: 100%; }
+.inline-select-value { display: inline-flex; align-items: center; gap: 6px; height: 28px; max-width: 100%; padding: 0 8px; margin: 0 -8px; border-radius: 8px; background: none; border: 0; color: var(--t1); font-size: 13px; font-weight: 400; cursor: pointer; }
+.inline-select-value:hover:not(:disabled) { background: var(--hover); }
+.inline-select-value:disabled { cursor: default; opacity: 1; }
+.inline-select-value > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inline-select-chev { font-size: 10px; color: var(--t4); opacity: 0; transition: opacity .15s; }
+.inline-select-value:hover .inline-select-chev { opacity: 1; }
+.inline-select-menu { position: absolute; top: calc(100% + 4px); left: -8px; z-index: 40; min-width: 220px; max-height: 320px; overflow: auto; padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-menu, 0 4px 16px rgb(0 0 0 / .15)); }
+.inline-select-menu > button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 0; border-radius: 8px; background: none; color: var(--t2); font-size: 13px; font-weight: 400; text-align: left; height: auto; cursor: pointer; }
+.inline-select-menu > button:hover:not(:disabled), .inline-select-menu > button.on { background: var(--hover); color: var(--t1); }
+.inline-select-menu > button.on { font-weight: 500; }
+.inline-select-menu > button small { margin-left: auto; color: var(--t4); font-size: 12px; }
+.inline-select-menu > button:disabled { opacity: .45; cursor: not-allowed; }
+.inline-select-foot { margin-top: 4px; padding: 6px 10px 4px; border-top: 1px solid var(--line); color: var(--t3); font-size: 12px; }
+.copyable { display: inline; padding: 0; margin: 0; height: auto; border: 0; background: none; color: inherit; font: inherit; font-weight: inherit; cursor: copy; text-align: left; }
+.copyable.mono { font-family: var(--mono); font-size: 12px; }
+.copyable:hover { color: var(--t1); text-decoration: underline dotted; text-underline-offset: 3px; }

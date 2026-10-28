@@ -1,6 +1,8 @@
-// 管理端公用小组件：页面骨架、卡片、状态点、仪表条、分段控件、开关、设置行、右侧属性栏、toast。
-import { ReactNode, useEffect, useState } from "react";
+// 管理端公用小组件：页面骨架、卡片、状态点、仪表条、分段控件、开关、设置行、右侧属性栏、toast、
+// 就地编辑、复制、相对时间、CSV 导出、记住筛选。
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { IconClose } from "../icons";
+import { copyText } from "../copyText";
 
 export function PageHeader({
   title,
@@ -253,4 +255,154 @@ export function Toast() {
       )}
     </div>
   );
+}
+
+// ── 就地编辑：点值弹出选项，选中即调用 onChange；失败时 toast 报错并保持原值
+export type InlineOption = { value: string; label: ReactNode; hint?: ReactNode; disabled?: boolean };
+export function InlineSelect({
+  value,
+  options,
+  onChange,
+  display,
+  footer,
+  disabled,
+}: {
+  value: string;
+  options: InlineOption[];
+  onChange: (value: string) => void | Promise<unknown>;
+  display?: ReactNode;
+  footer?: ReactNode;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [open]);
+  const current = options.find((o) => o.value === value);
+  const pick = async (v: string) => {
+    setOpen(false);
+    if (v === value) return;
+    setBusy(true);
+    try {
+      await onChange(v);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), { ms: 8000 });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="inline-select" ref={ref}>
+      <button type="button" className="inline-select-value" disabled={disabled || busy} onClick={() => setOpen((o) => !o)}>
+        <span>{busy ? "保存中…" : display ?? current?.label ?? value}</span>
+        {!disabled && <span className="inline-select-chev" aria-hidden>▾</span>}
+      </button>
+      {open && (
+        <div className="inline-select-menu" role="listbox">
+          {options.map((o) => (
+            <button
+              type="button"
+              key={o.value}
+              role="option"
+              aria-selected={o.value === value}
+              className={o.value === value ? "on" : ""}
+              disabled={o.disabled}
+              onClick={() => void pick(o.value)}
+            >
+              <span>{o.label}</span>
+              {o.hint && <small>{o.hint}</small>}
+            </button>
+          ))}
+          {footer && <div className="inline-select-foot">{footer}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 点一下复制，悬停显示「点击复制」。用于 ID、地址、会话号。 */
+export function Copyable({ text, children, mono = true }: { text: string; children?: ReactNode; mono?: boolean }) {
+  return (
+    <button
+      type="button"
+      className={`copyable${mono ? " mono" : ""}`}
+      title="点击复制"
+      onClick={async (e) => {
+        e.stopPropagation();
+        toast((await copyText(text)) ? "已复制" : "复制失败，请手动选中复制");
+      }}
+    >
+      {children ?? text}
+    </button>
+  );
+}
+
+/** 相对时间（刚刚 / 5 分钟前 / 昨天 14:02 / 10-12），悬停看完整时间。 */
+export function RelTime({ value, empty = "—" }: { value?: string | number | null; empty?: string }) {
+  if (value === null || value === undefined || value === "") return <span className="faint">{empty}</span>;
+  const d = new Date(typeof value === "number" && value < 1e12 ? value * 1000 : value);
+  if (Number.isNaN(d.getTime())) return <span>{String(value)}</span>;
+  return <span title={d.toLocaleString("zh-CN", { hour12: false })}>{relTime(d)}</span>;
+}
+
+export function relTime(d: Date, now = new Date()): string {
+  const s = Math.round((now.getTime() - d.getTime()) / 1000);
+  const hm = d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (s < 0) return d.toLocaleString("zh-CN", { hour12: false });
+  if (s < 60) return "刚刚";
+  if (s < 3600) return `${Math.floor(s / 60)} 分钟前`;
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((day(now) - day(d)) / 86400000);
+  if (days === 0) return `今天 ${hm}`;
+  if (days === 1) return `昨天 ${hm}`;
+  if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, "0")} ${hm}`;
+  return d.toLocaleDateString("zh-CN");
+}
+
+/** 把表格导成 CSV（带 BOM，Excel 直接打开不乱码）。 */
+export function downloadCsv(filename: string, header: string[], rows: (string | number | null | undefined)[][]) {
+  const cell = (v: string | number | null | undefined) => {
+    const t = v === null || v === undefined ? "" : String(v);
+    return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  const body = [header, ...rows].map((r) => r.map(cell).join(",")).join("\r\n");
+  const url = URL.createObjectURL(new Blob(["\ufeff" + body], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename.endsWith(".csv") ? filename : `${filename}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** 记住页面上的筛选、视图选择（localStorage，按 key 区分）。 */
+export function usePersistedState<T>(key: string, initial: T): [T, (v: T) => void] {
+  const full = `awb-admin:${key}`;
+  const [v, setV] = useState<T>(() => {
+    try {
+      const raw = localStorage.getItem(full);
+      return raw === null ? initial : (JSON.parse(raw) as T);
+    } catch {
+      return initial;
+    }
+  });
+  const set = (next: T) => {
+    setV(next);
+    try {
+      localStorage.setItem(full, JSON.stringify(next));
+    } catch {
+      /* 隐私模式写不进就只在内存里 */
+    }
+  };
+  return [v, set];
 }
