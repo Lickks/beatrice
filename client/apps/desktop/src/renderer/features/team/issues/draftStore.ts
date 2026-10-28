@@ -4,12 +4,15 @@
  */
 import { useSyncExternalStore } from 'react';
 
+import type { UploadedBlob } from './attachments';
 import type { IssueDraft } from './CreateIssueDialog';
 
 /** savedAt 是最后一次改动的时间 */
 export interface SpaceDraft {
   manual: IssueDraft | null;
   prompt: string;
+  /** 已上传的附件（含正文里嵌的图），两种模式共用一池；恢复草稿后创建，图才绑得到新任务 */
+  files: UploadedBlob[];
   savedAt: number;
 }
 
@@ -25,7 +28,7 @@ export const hasWords = (d: SpaceDraft | undefined) => !!(d && (manualWords(d.ma
 export const issueDrafts = {
   get: (spaceId: string) => map.get(spaceId),
   save(spaceId: string, patch: Partial<Omit<SpaceDraft, 'savedAt'>>) {
-    map.set(spaceId, { manual: null, prompt: '', ...map.get(spaceId), ...patch, savedAt: Date.now() });
+    map.set(spaceId, { manual: null, prompt: '', files: [], ...map.get(spaceId), ...patch, savedAt: Date.now() });
     notify();
   },
   delete(spaceId: string) {

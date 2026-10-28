@@ -10,6 +10,8 @@
  * 两种模式是同一份草稿（照 Multica draft-store：手动的标题 / 描述 / 属性和数字员工模式的那段话存在一起）：「丢弃草稿」和建好都两边一起清掉。
  * 恢复出来的字只在写它的那种模式里自动填上：打开时当前模式这边没字、另一种模式那边有字，或者没改过恢复的内容就切到另一种模式，
  * 都不自动带过去，顶部换成一条「有一份未提交的草稿（40 分钟前）[恢复] [丢弃]」；点「恢复」才带进当前模式，不理它直接写就当重新开始、旧的那份不要了。
+ * 草稿把已上传的附件（回形针选的、描述里嵌的图 / 文件卡片）一起存，恢复后创建照样挂到新任务上。
+ * 描述里粘贴 / 拖入的图片和文件当场放上传占位、传完换成图片 / 文件卡片（嵌入附件，没传完不能创建）；回形针选的、拖到描述以外地方的文件进下面的附件小条。
  * 草稿里没写字（标题、描述、那段话都空）就不恢复，重新从「待办」开始：只改过状态 / 负责人的空草稿不会悄悄带到下一次。
  * 建好后由调用方提示（`useIssueCreatedToast`：「已创建 UX-n · 查看」），留在当前页面。开「继续创建」时照 Multica resetForNextIssue：
  * 只留负责人（和打开时的预填），状态回到「待办」、其余属性清空。
@@ -265,8 +267,15 @@ export function CreateIssueDialog({
   const common = useTranslation().t;
   const catalog = useIssueCatalog();
   const [draft, setDraft] = useState<IssueDraft>({ ...EMPTY, ...defaults });
-  const [files, setFiles] = useState<UploadedBlob[]>([]);
-  // 选、拖进弹窗、在描述里粘贴的文件都传成附件，随任务一起提交
+  const [files, setFilesState] = useState<UploadedBlob[]>([]);
+  /** 增删附件：不带预填打开时同步进草稿（Esc 关掉再打开，正文里嵌的图和小条里的附件都还在） */
+  const setFiles = (update: (cur: UploadedBlob[]) => UploadedBlob[]) =>
+    setFilesState((cur) => {
+      const next = update(cur);
+      if (keepDraft.current) issueDrafts.save(spaceId, { files: next });
+      return next;
+    });
+  // 回形针选的、拖进弹窗（描述以外的地方）的文件进附件小条；在描述里粘贴 / 拖入的嵌在描述里。都传成附件，随任务一起提交
   const uploads = useUploads(spaceId);
   const attach = async (picked: File[]) => {
     const blobs = await uploads.upload(picked);
@@ -278,8 +287,8 @@ export function CreateIssueDialog({
   /** 描述 / 那段话里有还没传完（或传失败还没移除）的粘贴文件：挡住创建 */
   const [uploadingInline, setUploadingInline] = useState(false);
   /**
-   * 粘贴 / 拖进描述编辑器的单个文件：编辑器先放上传占位，传完图片原位换成图片（标成「从正文嵌入」，创建时按 inline_attachment_ids 提交、不进附件小条）；
-   * 其他文件进底部的附件小条，占位直接去掉（返回 null）。
+   * 粘贴 / 拖进描述编辑器的单个文件：编辑器先放上传占位，传完原位换成图片 / 文件卡片（和任务描述、评论一样），
+   * 标成「从正文嵌入」，创建时按 inline_attachment_ids 提交、不进附件小条。
    */
   const embedFile = async (file: File) => {
     let blob: UploadedBlob;
@@ -288,11 +297,10 @@ export function CreateIssueDialog({
     } catch (e) {
       throw new Error(decodeTeamError(e).message);
     }
-    const image = blob.content_type.startsWith('image/');
-    setFiles((cur) => [...cur, image ? { ...blob, embedded: true } : blob]);
-    return image ? blob : null;
+    setFiles((cur) => [...cur, { ...blob, embedded: true }]);
+    return blob;
   };
-  /** 提交的附件：小条里的 + 正文（手动的描述、数字员工创建的那段话）里还引用着的嵌入图片（嵌入后又从正文删掉的不带） */
+  /** 提交的附件：小条里的 + 正文（手动的描述、数字员工创建的那段话）里还引用着的嵌入图片 / 文件（嵌入后又从正文删掉的不带） */
   const attachmentIds = (text: string) => ({
     attachment_ids: files.filter((f) => !f.embedded).map((f) => f.id),
     inline_attachment_ids: files.filter((f) => f.embedded && text.includes(`attachment://${f.id}`)).map((f) => f.id),
@@ -410,7 +418,7 @@ export function CreateIssueDialog({
       setDraft(saved ?? { ...EMPTY, ...defaults });
       setRestoredAt(restore ? restore.savedAt : null);
       setPendingAt(restore && elsewhere ? restore.savedAt : null);
-      setFiles([]);
+      setFilesState(restore?.files ?? []);
       setError(null);
       setEditorKey((k) => k + 1);
       // 恢复了草稿就全选标题：直接打字是换掉它，不是接在后面
@@ -439,6 +447,7 @@ export function CreateIssueDialog({
     issueDrafts.delete(spaceId);
     restoredRef.current = null;
     setPrompt('');
+    setFilesState([]);
     setDraft({ ...EMPTY, ...defaults });
     setRestoredAt(null);
     setPendingAt(null);
@@ -542,7 +551,7 @@ export function CreateIssueDialog({
       setPendingAt(null);
       if (another) {
         setPrompt('');
-        setFiles([]);
+        setFilesState([]);
         setEditorKey((k) => k + 1);
       } else {
         onOpenChange(false);
@@ -587,7 +596,7 @@ export function CreateIssueDialog({
       if (another) {
         // 继续创建（照 Multica resetForNextIssue）：只留负责人和打开时的预填，状态回到待办、其余清空
         setDraft({ ...EMPTY, ...defaults, assignee_type: draft.assignee_type, assignee_id: draft.assignee_id });
-        setFiles([]);
+        setFilesState([]);
         setEditorKey((k) => k + 1);
         titleRef.current?.focus();
       } else {

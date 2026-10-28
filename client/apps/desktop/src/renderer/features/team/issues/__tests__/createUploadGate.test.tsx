@@ -41,6 +41,7 @@ vi.mock('../catalog', async (orig) => ({
 
 import { CreateIssueDialog } from '../CreateIssueDialog';
 import { resetCreateFieldsForTest } from '../createFields';
+import { issueDrafts } from '../draftStore';
 
 // 编辑器聚焦会量光标位置，jsdom 没有布局
 const rect = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) };
@@ -99,7 +100,7 @@ describe('new issue dialog: pasted files in the description', () => {
     );
   });
 
-  it('an image deleted from the description is neither listed below nor attached; a pasted non-image goes to the strip', async () => {
+  it('an image deleted from the description is neither listed below nor attached; a pasted non-image becomes a file card in the description', async () => {
     upload.mockResolvedValueOnce({ id: 'b1', filename: 'shot.png', size_bytes: 1, content_type: 'image/png' });
     upload.mockResolvedValueOnce({ id: 'b2', filename: 'a.zip', size_bytes: 1, content_type: 'application/zip' });
     render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
@@ -111,12 +112,53 @@ describe('new issue dialog: pasted files in the description', () => {
     act(() => ed.editor.commands.clearContent());
     expect(document.querySelector('[data-draft-attachment="shot.png"]')).toBeNull();
     paste(ed, [new File(['x'], 'a.zip', { type: 'application/zip' })]);
-    await waitFor(() => expect(document.querySelector('[data-draft-attachment="a.zip"]')).toBeTruthy());
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(JSON.stringify((ed as unknown as { editor: { getJSON: () => unknown } }).editor.getJSON())).toContain('"id":"b2"'));
+    // 文件卡片在描述里，不进附件小条
+    expect(document.querySelector('[data-draft-attachment="a.zip"]')).toBeNull();
     expect(document.querySelector('[data-upload-placeholder]')).toBeNull();
     fireEvent.click(submit());
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith('/team/v1/spaces/s1/issues', expect.objectContaining({ attachment_ids: ['b2'], inline_attachment_ids: [] })),
+      expect(post).toHaveBeenCalledWith(
+        '/team/v1/spaces/s1/issues',
+        expect.objectContaining({ description: '[a.zip](attachment://b2)', attachment_ids: [], inline_attachment_ids: ['b2'] }),
+      ),
     );
+  });
+
+  it('a draft restored with its attachments still binds the pasted image and the strip file to the new issue', async () => {
+    issueDrafts.save('s1', {
+      manual: {
+        title: 'T',
+        description: '![shot.png](attachment://b1)',
+        status: 'todo',
+        priority: 'none',
+        assignee_type: null,
+        assignee_id: null,
+        project_id: null,
+        parent_id: null,
+        stage: null,
+        start_date: null,
+        due_date: null,
+        label_ids: [],
+      },
+      files: [
+        { id: 'b1', filename: 'shot.png', size_bytes: 1, content_type: 'image/png', embedded: true },
+        { id: 'b3', filename: 'clip.txt', size_bytes: 1, content_type: 'text/plain' },
+      ],
+    });
+    render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
+    await screen.findByLabelText('create.descriptionPlaceholder');
+    await waitFor(() => expect(document.querySelector('[data-draft-attachment="clip.txt"]')).toBeTruthy());
+    expect(document.querySelector('[data-draft-attachment="shot.png"]')).toBeNull();
+    fireEvent.click(submit());
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        '/team/v1/spaces/s1/issues',
+        expect.objectContaining({ attachment_ids: ['b3'], inline_attachment_ids: ['b1'] }),
+      ),
+    );
+    issueDrafts.delete('s1');
   });
 });
 
