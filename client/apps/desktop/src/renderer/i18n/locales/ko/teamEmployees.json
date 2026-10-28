@@ -141,13 +141,20 @@
       "assistant": "팀의 프로젝트 기획과 작성 지원"
     }
   },
+  "avatarCrop": {
+    "title": "아바타 편집",
+    "zoom": "확대/축소",
+    "zoomIn": "확대",
+    "zoomOut": "축소",
+    "save": "저장",
+    "loadFailed": "이미지를 불러오지 못했습니다"
+  },
   "form": {
     "name": "Name",
     "namePlaceholder": "Unique within this team space",
     "avatar": "Avatar",
     "avatarUpload": "Upload",
     "avatarNotImage": "Choose an image file.",
-    "avatarTooLarge": "Image must be 256 KB or smaller.",
     "description": "Description",
     "descriptionHint": "Shown to teammates only; not sent to the model.",
     "instructions": "Instructions",

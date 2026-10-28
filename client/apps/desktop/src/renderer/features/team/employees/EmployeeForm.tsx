@@ -24,6 +24,7 @@ import { decodeTeamError } from '../api';
 import { StarterList, useShownStarters } from '../chat/StarterList';
 import { useTeamResource, type TeamSkill } from '../skills/skills';
 import { ACCESS_ICON, ACCESS_LEVELS } from './EmployeeBits';
+import { AvatarCropDialog } from './AvatarCropDialog';
 import { AVATAR_ICONS, EmployeeAvatar } from './EmployeeAvatar';
 import {
   ENGINE_LABEL,
@@ -39,7 +40,6 @@ import {
 } from './types';
 
 /** 上传头像的上限：存成 data URL 放在配置里，别太大 */
-const MAX_AVATAR_BYTES = 256 * 1024;
 
 /** 模型面板（6 行列表 + 搜索、默认项）约 340px，再加新建页底栏约 64px */
 const MODEL_PANEL_ROOM = 420;
@@ -101,14 +101,12 @@ export function AvatarPicker({ value, name, onChange }: { value: string; name: s
   const { t } = useTranslation('teamEmployees');
   const fileRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState('');
+  const [cropping, setCropping] = useState<File | null>(null);
   const onFile = (file: File | undefined) => {
     if (!file) return;
     if (!file.type.startsWith('image/')) return setError(t('form.avatarNotImage'));
-    if (file.size > MAX_AVATAR_BYTES) return setError(t('form.avatarTooLarge'));
     setError('');
-    const reader = new FileReader();
-    reader.onload = () => onChange(String(reader.result || ''));
-    reader.readAsDataURL(file);
+    setCropping(file);
   };
   return (
     <div role="group" aria-label={t('form.avatar')} className="flex flex-wrap items-center gap-1.5">
@@ -139,7 +137,18 @@ export function AvatarPicker({ value, name, onChange }: { value: string; name: s
         accept="image/*"
         className="hidden"
         data-testid="avatar-file"
-        onChange={(e) => onFile(e.target.files?.[0])}
+        onChange={(e) => {
+          onFile(e.target.files?.[0]);
+          e.target.value = '';
+        }}
+      />
+      <AvatarCropDialog
+        file={cropping}
+        onCancel={() => setCropping(null)}
+        onConfirm={(dataUrl) => {
+          setCropping(null);
+          onChange(dataUrl);
+        }}
       />
       {error && <span className="w-full text-xs text-[var(--error-fg)]">{error}</span>}
     </div>

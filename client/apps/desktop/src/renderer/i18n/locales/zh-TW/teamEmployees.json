@@ -141,13 +141,20 @@
       "assistant": "協助團隊規劃和撰寫專案"
     }
   },
+  "avatarCrop": {
+    "title": "編輯頭像",
+    "zoom": "縮放",
+    "zoomIn": "放大",
+    "zoomOut": "縮小",
+    "save": "儲存",
+    "loadFailed": "圖片載入失敗"
+  },
   "form": {
     "name": "名稱",
     "namePlaceholder": "團隊空間內唯一",
     "avatar": "頭像",
     "avatarUpload": "上傳",
     "avatarNotImage": "请選擇圖片文件。",
-    "avatarTooLarge": "圖片不能超過 256 KB。",
     "description": "描述",
     "descriptionHint": "只給團隊成員看，不会發給模型。",
     "instructions": "指令",
