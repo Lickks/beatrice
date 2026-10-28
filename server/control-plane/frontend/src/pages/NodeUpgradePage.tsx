@@ -1,21 +1,43 @@
 import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
-  deleteNodeImage, getNodeUpgradeLog, getNodeUpgradeOverview, listNodes, startNodeUpgrade,
-  type ControlPlaneNode, type NodeImage, type NodeUpgradeOverview,
+  checkEngineUpdates, deleteNodeImage, getEngineNodeVersions, getEngineUpdateStatus, getNodeUpgradeLog, getNodeUpgradeOverview, listNodes,
+  rollbackEngineUpdates, startEngineUpdates, startNodeUpgrade,
+  type ControlPlaneNode, type EngineKey, type EngineUpdateState, type NodeImage, type NodeUpgradeOverview,
 } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { bytes, time } from "../components/nodeResources";
+import { bytes, dotTone, time } from "../components/nodeResources";
 import { nodeStatus } from "../components/NodeSelect";
+import { PageBody, PageHeader, StatusDot, toast, type Tone } from "../components/ui";
 import { IconRefresh, IconUpload } from "../icons";
+import "../styles/nodes.css";
 
 const IMAGE_NAME = /^beatrice-execution-node-(.+)\.tar$/;
-const JOB_LABEL: Record<string, [string, string]> = {
+const JOB_LABEL: Record<string, [string, Tone]> = {
   queued: ["等待执行器领取", "warn"],
   running: ["执行中", "warn"],
   succeeded: ["已完成", "ok"],
-  failed: ["失败", "danger"],
+  failed: ["失败", "bad"],
 };
+
+function engineUpdateLabel(state?: string): string {
+  const labels: Record<string, string> = {
+    pending: "等待更新",
+    downloading: "下载校验中",
+    takeover: "正在接管",
+    applied: "已接管",
+    failed: "更新失败",
+    offline: "离线，等待上线",
+    rolled_back: "已回滚",
+  };
+  return labels[state || ""] || "尚未下发";
+}
+
+// 这些状态表示这一轮更新已结束，节点结果直接显示实测版本；其余状态显示更新进度。
+// 节点也可能经心跳自行装好目标版本而控制面记录没跟上，实测已是目标版本时同样按结束算。
+const ENGINE_SETTLED = new Set(["applied", "rolled_back"]);
+const ENGINE_KEYS = ["claude", "codex"] as const;
+const engineLabel = (engine: EngineKey) => (engine === "claude" ? "Claude Code" : "Codex");
 
 function message(reason: unknown) {
   return reason instanceof Error ? reason.message : String(reason);
@@ -48,6 +70,12 @@ export default function NodeUpgradePage() {
   const logRef = useRef(log);
   logRef.current = log;
   const selectionReady = useRef(false);
+  const [latest, setLatest] = useState<Record<string, string>>({});
+  const [nodeVersions, setNodeVersions] = useState<Record<string, { claude?: string | null; codex?: string | null; error?: string }>>({});
+  const [engineUpdate, setEngineUpdate] = useState<EngineUpdateState | null>(null);
+  const [engineBusy, setEngineBusy] = useState("");
+  const [engineConfirm, setEngineConfirm] = useState<{ engines?: EngineKey[]; nodeIds?: string[]; text: string } | null>(null);
+  const wasUpdating = useRef(false);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -143,76 +171,193 @@ export default function NodeUpgradePage() {
     }
   };
 
+  const loadEngineUpdate = useCallback(async () => {
+    if (!token) return;
+    try { setEngineUpdate(await getEngineUpdateStatus(token)); } catch (reason) { setError(message(reason)); }
+  }, [token]);
+  const onEngineCheck = useCallback(async () => {
+    if (!token) return;
+    setEngineBusy("check");
+    try {
+      const [checked, installed] = await Promise.allSettled([checkEngineUpdates(token), getEngineNodeVersions(token)]);
+      if (checked.status === "fulfilled") setLatest(checked.value.versions);
+      if (installed.status === "fulfilled") setNodeVersions(installed.value.nodes);
+      const failed = [checked, installed].find((item): item is PromiseRejectedResult => item.status === "rejected");
+      if (failed) setError(message(failed.reason));
+    } finally { setEngineBusy(""); }
+  }, [token]);
+  // 最新版本只放页面里：存进 engine.update 的 targets 会经心跳让节点自动开始更新。
+  useEffect(() => { void onEngineCheck(); }, [onEngineCheck]);
+  useEffect(() => {
+    void loadEngineUpdate();
+    const id = window.setInterval(() => { if (!document.hidden) void loadEngineUpdate(); }, 5000);
+    return () => window.clearInterval(id);
+  }, [loadEngineUpdate]);
+  const updating = Object.values(engineUpdate?.nodes || {}).some((values) => Object.values(values || {}).some((item) => !!item?.state && !["applied", "rolled_back", "failed", "offline"].includes(item.state)));
+  useEffect(() => {
+    if (wasUpdating.current && !updating && token) void getEngineNodeVersions(token).then((result) => setNodeVersions(result.nodes), () => undefined);
+    wasUpdating.current = updating;
+  }, [updating, token]);
+
+  const nodeName = (id: string) => nodes.find((node) => node.id === id)?.name || id;
+  const outdated = Object.entries(nodeVersions).flatMap(([nodeId, versions]) => ENGINE_KEYS.filter((engine) => latest[engine] && versions[engine] !== latest[engine]).map((engine) => `${nodeName(nodeId)} 的 ${engineLabel(engine)}`));
+  const upToDate = !!latest.claude && !!latest.codex && Object.keys(nodeVersions).length > 0 && outdated.length === 0;
+  const askEngineStart = (scope: { engines?: EngineKey[]; nodeIds?: string[] } = {}) => {
+    const target = scope.engines || scope.nodeIds
+      ? `${(scope.nodeIds || []).map(nodeName).join("、") || "所有节点"} 的 ${(scope.engines || ENGINE_KEYS).map(engineLabel).join("、")}`
+      : outdated.join("、");
+    setEngineConfirm({ ...scope, text: `${target ? `将更新：${target}。` : "所有节点将更新 Claude Code 和 Codex。"}对应引擎正在跑的任务会中断。继续吗？` });
+  };
+  const onEngineStart = async () => {
+    if (!token || !engineConfirm) return;
+    const { engines, nodeIds } = engineConfirm;
+    setEngineConfirm(null);
+    setEngineBusy("start");
+    try { setEngineUpdate(await startEngineUpdates(token, { engines, nodeIds })); toast("已下发引擎更新"); } catch (reason) { setError(message(reason)); } finally { setEngineBusy(""); }
+  };
+  const onEngineRollback = async (engine: EngineKey, nodeId?: string) => {
+    if (!token) return;
+    setEngineBusy(`rollback:${engine}`);
+    try { setEngineUpdate(await rollbackEngineUpdates(token, engine, nodeId)); } catch (reason) { setError(message(reason)); } finally { setEngineBusy(""); }
+  };
+
   const toggle = (id: string) => setSelected((current) => {
     const next = new Set(current);
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
-  const nodeName = (id: string) => nodes.find((node) => node.id === id)?.name || id;
   const seen = overview?.upgrader.last_seen_at ? new Date(overview.upgrader.last_seen_at).getTime() : 0;
   const upgraderOnline = Date.now() - seen < 30000;
   const selectedNodes = nodes.filter((node) => selected.has(node.id));
   const downgrade = !!confirm && selectedNodes.some((node) => isOlder(confirm.version, node.server_version));
+  const refreshAll = () => { void load(); void onEngineCheck(); void loadEngineUpdate(); };
+  const engineNodeIds = [...new Set([...Object.keys(nodeVersions), ...Object.keys(engineUpdate?.nodes || {})])];
 
-  return <div>
-    <div className="page-head">
-      <div><h1 className="page-title">节点升级</h1></div>
-      <div className="row">
+  return <>
+    <PageHeader
+      title="升级与引擎"
+      desc="引擎（Claude Code / Codex）版本更新，以及执行节点镜像升级"
+      actions={<>
+        <button type="button" className="secondary" title="刷新" onClick={refreshAll}><IconRefresh />刷新</button>
         <label className={`btn file-button ${upload ? "disabled" : ""}`}>
           <IconUpload />{upload ? `上传 ${upload.version} ${upload.progress}%` : "上传节点镜像"}
           <input type="file" multiple accept=".tar,.sig" disabled={!!upload} onChange={(event) => void onFiles(event)} />
         </label>
-        <button className="icon-btn" title="刷新" onClick={() => void load()}><IconRefresh /></button>
+      </>}
+    />
+    <PageBody>
+      {error && <p className="err">{error}</p>}
+
+      <div className="nd-sec-head">
+        <div><h2>引擎版本</h2><p>各节点 Claude Code / Codex 的实测版本与更新进度</p></div>
+        <div className="nd-eng-head" style={{ padding: 0 }}>
+          <button type="button" className="secondary" onClick={() => void onEngineCheck()} disabled={!!engineBusy}>{engineBusy === "check" ? "检查中…" : "检查更新"}</button>
+          <button type="button" onClick={() => askEngineStart()} disabled={!!engineBusy || upToDate}>{engineBusy === "start" ? "下发中…" : upToDate ? "已是最新" : "全部更新"}</button>
+        </div>
       </div>
-    </div>
-    {error && <p className="err">{error}</p>}
-    {overview && !overview.upgrader.configured && <p className="resource-warning">控制面没有配置执行器令牌（AWB_UPGRADER_TOKEN），升级任务不会被执行。按 CP 部署手册部署 Node 升级执行器后再用。</p>}
-    {overview?.upgrader.configured && !upgraderOnline && <p className="resource-warning">执行器{seen ? `最后在线 ${time(overview.upgrader.last_seen_at)}` : "还没连上控制面"}，发起的升级会一直排队，直到它上线。</p>}
+      <div className="card">
+        {ENGINE_KEYS.map((engine) => {
+          const results = engineNodeIds.map((nodeId) => ({ nodeId, name: nodeName(nodeId), installed: nodeVersions[nodeId]?.[engine] || "", probeError: nodeVersions[nodeId]?.error || "", ...(engineUpdate?.nodes?.[nodeId]?.[engine] || {}) }));
+          const failed = results.filter((item) => item.state === "failed" && item.installed !== item.target_version);
+          return <div className="nd-eng" key={engine}>
+            <div className="nd-eng-head">
+              <strong>{engineLabel(engine)}</strong>
+              <span className="nd-sub">最新版本 <span className="mono">{latest[engine] || (engineBusy === "check" ? "检查中…" : "未检查")}</span></span>
+              <span className="sp" />
+              <span className="acts">
+                {failed.length > 0 && <button type="button" className="secondary sm" disabled={!!engineBusy} onClick={() => askEngineStart({ engines: [engine], nodeIds: failed.map((item) => item.nodeId) })}>重试</button>}
+                {results.some((item) => !!latest[engine] && item.installed !== latest[engine]) && <button type="button" className="secondary sm" disabled={!!engineBusy} onClick={() => askEngineStart({ engines: [engine] })}>更新此引擎</button>}
+                {engineUpdate?.nodes && <button type="button" className="secondary sm" disabled={!!engineBusy} onClick={() => void onEngineRollback(engine)}>回滚</button>}
+              </span>
+            </div>
+            <div className="grid">
+              {results.map((item) => {
+                const progress = !!item.state && !ENGINE_SETTLED.has(item.state) && !(item.installed && item.installed === item.target_version);
+                const tone: Tone = progress ? (item.state === "failed" ? "bad" : "warn") : !item.installed ? "warn" : latest[engine] && item.installed !== latest[engine] ? "warn" : "ok";
+                const stale = !progress && !!latest[engine] && item.installed !== latest[engine];
+                return <div className="gr" key={item.nodeId}>
+                  <span className="name">{item.name}</span>
+                  <span className="c" title={item.probeError || undefined}>
+                    <StatusDot tone={tone}>{progress ? `${engineUpdateLabel(item.state)}${item.target_version ? ` → ${item.target_version}` : ""}${item.error ? `：${item.error}` : ""}` : item.installed || "版本未知"}</StatusDot>
+                  </span>
+                  <span className="acts">
+                    {stale && <button type="button" className="secondary sm" title={`只更新 ${item.name} 的 ${engineLabel(engine)}`} disabled={!!engineBusy} onClick={() => askEngineStart({ engines: [engine], nodeIds: [item.nodeId] })}>更新</button>}
+                    {!!item.state && <button type="button" className="quiet sm" title={`只回滚 ${item.name} 的 ${engineLabel(engine)}`} disabled={!!engineBusy} onClick={() => void onEngineRollback(engine, item.nodeId)}>回滚</button>}
+                  </span>
+                </div>;
+              })}
+              {!results.length && <div className="empty">{engineBusy === "check" ? "检查中…" : "无在线节点"}</div>}
+            </div>
+          </div>;
+        })}
+      </div>
 
-    <section className="panel">
-      <div className="resource-section-head"><div><h2>节点</h2><span>勾选要升级的节点。升级时这些节点会一起停服，正在跑的任务会中断</span></div></div>
-      <div className="table-wrap"><table>
-        <thead><tr><th /><th>节点</th><th>状态</th><th>当前版本</th><th>最后心跳</th></tr></thead>
-        <tbody>{nodes.map((node) => {
-          const status = nodeStatus(node);
-          return <tr key={node.id}>
-            <td><input type="checkbox" aria-label={`选择 ${node.name}`} checked={selected.has(node.id)} onChange={() => toggle(node.id)} /></td>
-            <td><strong>{node.name}</strong> <span className="mono muted">{node.id}</span></td>
-            <td><span className={`badge ${status.tone}`}>{status.label}</span></td>
-            <td className="mono">{node.server_version || "未知"}</td>
-            <td>{time(node.last_heartbeat_at)}</td>
-          </tr>;
-        })}{!nodes.length && <tr><td colSpan={5}><div className="empty">还没有节点</div></td></tr>}</tbody>
-      </table></div>
-    </section>
+      <div className="nd-sec-head">
+        <div><h2>节点镜像</h2><p>升级执行节点本身。只接受发版私钥签过名的镜像包；选中的节点会一起停服</p></div>
+      </div>
+      {overview && !overview.upgrader.configured && <div className="card"><div className="nd-note warn bare">控制面没有配置执行器令牌（AWB_UPGRADER_TOKEN），升级任务不会被执行。按 CP 部署手册部署 Node 升级执行器后再用。</div></div>}
+      {overview?.upgrader.configured && !upgraderOnline && <div className="card"><div className="nd-note warn bare">执行器{seen ? `最后在线 ${time(overview.upgrader.last_seen_at)}` : "还没连上控制面"}，发起的升级会一直排队，直到它上线。</div></div>}
 
-    <section className="panel">
-      <div className="resource-section-head"><div><h2>节点镜像</h2><span>只接受发版私钥签过名的镜像包</span></div></div>
-      <div className="table-wrap"><table>
-        <thead><tr><th>版本</th><th>大小</th><th>SHA256</th><th>上传时间</th><th /></tr></thead>
-        <tbody>{(overview?.images || []).map((image) => <tr key={image.version}>
-          <td className="mono"><strong>{image.version}</strong></td>
-          <td>{bytes(image.size)}</td>
-          <td className="mono muted" title={image.sha256}>{image.sha256.slice(0, 12)}…</td>
-          <td>{time(image.uploaded_at)}</td>
-          <td className="row">
-            <button type="button" disabled={active || !selected.size} onClick={() => setConfirm(image)}>升级到此版本</button>
-            <button type="button" className="secondary" disabled={active && job?.version === image.version} onClick={() => void onDelete(image)}>删除</button>
-          </td>
-        </tr>)}{!overview?.images.length && <tr><td colSpan={5}><div className="empty">还没有上传节点镜像</div></td></tr>}</tbody>
-      </table></div>
-    </section>
+      <section className="sec">
+        <h2>选择节点</h2>
+        <div className="card grid nd-pick">
+          <div className="gr th"><span /><span>节点</span><span>状态</span><span>当前版本</span><span>最后心跳</span></div>
+          {nodes.map((node) => {
+            const status = nodeStatus(node);
+            return <div className="gr" key={node.id}>
+              <span><input type="checkbox" aria-label={`选择 ${node.name}`} checked={selected.has(node.id)} onChange={() => toggle(node.id)} /></span>
+              <span className="name">{node.name} <span className="mono nd-sub">{node.id}</span></span>
+              <span><StatusDot tone={dotTone(status.tone)}>{status.label}</StatusDot></span>
+              <span className="c mono">{node.server_version || "未知"}</span>
+              <span className="c">{time(node.last_heartbeat_at)}</span>
+            </div>;
+          })}
+          {!nodes.length && <div className="empty">还没有节点</div>}
+        </div>
+      </section>
 
-    {job && <section className="panel">
-      <div className="resource-section-head"><div>
-        <h2>最近一次升级 <span className={`badge ${JOB_LABEL[job.status][1]}`}>{JOB_LABEL[job.status][0]}</span></h2>
-        <span>{job.node_ids.map(nodeName).join("、")} → {job.version} · 发起于 {time(job.created_at)}{job.finished_at ? ` · 结束于 ${time(job.finished_at)}` : ""}</span>
-      </div></div>
-      {job.error && <p className="err">{job.error}</p>}
-      {Object.keys(job.results).length > 0 && <p>{Object.entries(job.results).map(([id, result]) => <span key={id} className={`badge ${result === "succeeded" ? "ok" : "danger"}`}>{nodeName(id)} {result === "succeeded" ? "已升级" : "失败"}</span>)}</p>}
-      <pre className="mono" style={{ maxHeight: "28rem", overflow: "auto", whiteSpace: "pre-wrap" }}>{log.jobId === job.id && log.text ? log.text : "暂无日志"}</pre>
-    </section>}
+      <section className="sec">
+        <h2>镜像列表</h2>
+        <div className="card grid nd-img">
+          <div className="gr th"><span>版本</span><span>大小</span><span>SHA256</span><span>上传时间</span><span /></div>
+          {(overview?.images || []).map((image) => <div className="gr" key={image.version}>
+            <span className="name mono">{image.version}</span>
+            <span className="c">{bytes(image.size)}</span>
+            <span className="c mono" title={image.sha256}>{image.sha256.slice(0, 12)}…</span>
+            <span className="c">{time(image.uploaded_at)}</span>
+            <span className="acts">
+              <button type="button" className="sm" disabled={active || !selected.size} onClick={() => setConfirm(image)}>升级到此版本</button>
+              <button type="button" className="secondary sm" disabled={active && job?.version === image.version} onClick={() => void onDelete(image)}>删除</button>
+            </span>
+          </div>)}
+          {!overview?.images.length && <div className="empty">还没有上传节点镜像</div>}
+        </div>
+      </section>
 
+      {job && <section className="sec">
+        <h2>最近一次升级</h2>
+        <div className="card">
+          <div className="nd-eng-head">
+            <StatusDot tone={JOB_LABEL[job.status][1]}>{JOB_LABEL[job.status][0]}</StatusDot>
+            <span className="nd-sub">{job.node_ids.map(nodeName).join("、")} → {job.version} · 发起于 {time(job.created_at)}{job.finished_at ? ` · 结束于 ${time(job.finished_at)}` : ""}</span>
+          </div>
+          {job.error && <p className="err" style={{ margin: "4px 16px" }}>{job.error}</p>}
+          {Object.keys(job.results).length > 0 && <div className="nd-eng-head">{Object.entries(job.results).map(([id, result]) => <StatusDot key={id} tone={result === "succeeded" ? "ok" : "bad"}>{nodeName(id)} {result === "succeeded" ? "已升级" : "失败"}</StatusDot>)}</div>}
+          <pre className="mono nd-log">{log.jobId === job.id && log.text ? log.text : "暂无日志"}</pre>
+        </div>
+      </section>}
+    </PageBody>
+
+    <ConfirmDialog
+      open={!!engineConfirm}
+      title="更新引擎"
+      danger
+      busy={!!engineBusy}
+      confirmLabel="开始更新"
+      body={<p>{engineConfirm?.text}</p>}
+      onConfirm={() => void onEngineStart()}
+      onCancel={() => setEngineConfirm(null)}
+    />
     <ConfirmDialog
       open={!!confirm}
       title={`把 ${selectedNodes.length} 台节点升级到 ${confirm?.version || ""}`}
@@ -228,5 +373,5 @@ export default function NodeUpgradePage() {
       onConfirm={() => void onStart()}
       onCancel={() => setConfirm(null)}
     />
-  </div>;
+  </>;
 }

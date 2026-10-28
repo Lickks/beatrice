@@ -1,0 +1,74 @@
+/* 节点 / 升级与引擎区域专用样式（节点列表、节点详情、升级页）。全局规则见 ../styles.css。 */
+
+/* 横条 & 提示 */
+.nd-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px; font-size: 13px; }
+.nd-banner .nd-main { flex: 1; min-width: 260px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.nd-banner .nd-meta { font-size: 12px; color: var(--t4); }
+.nd-banner input { width: 180px; height: 28px; }
+.nd-banner .nd-acts { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.nd-note { position: relative; padding: 10px 16px 10px 32px; font-size: 12px; line-height: 1.5; color: var(--t3); border-top: 1px solid var(--line); }
+.nd-note:first-child { border-top: 0; }
+.nd-note::before { content: ''; position: absolute; left: 16px; top: 15px; width: 6px; height: 6px; border-radius: 50%; background: var(--t5); }
+.nd-note.warn::before { background: var(--warn); }
+.nd-note.bad::before { background: var(--bad); }
+.nd-note.bare { padding-left: 16px; }
+.nd-note.bare::before { display: none; }
+.nd-sub { font-size: 12px; color: var(--t4); }
+.nd-upd { color: var(--blue); }
+.nd-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--t3); }
+.nd-bar label.nd-switch { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; font-weight: 400; color: var(--t1); }
+
+/* 节点列表：网格表格 */
+.nd-grid .gr { grid-template-columns: minmax(160px, 1.4fr) 96px minmax(88px, 1fr) minmax(88px, 1fr) minmax(88px, 1fr) 52px 52px 132px minmax(150px, 1.2fr) 28px; min-width: 1120px; }
+.nd-grid .gr.clickable { cursor: pointer; }
+.nd-grid .gr.off { opacity: 0.6; }
+.nd-grid .r { text-align: right; }
+.nd-grid .name b { font-family: inherit; }
+.nd-grid .name .mono { font-family: var(--mono); }
+.nd-grid .c.two { line-height: 1.5; white-space: normal; }
+.nd-grid .c .nd-err { color: var(--bad-fg); }
+.nd-menu-mask { position: fixed; inset: 0; z-index: 19; }
+.nd-menu { position: fixed; z-index: 20; min-width: 132px; padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--menu); }
+.nd-menu a { display: block; padding: 6px 10px; border-radius: 8px; font-size: 13px; color: var(--t2); }
+.nd-menu a:hover { background: var(--hover); color: var(--t1); }
+.nd-grid .more.open { opacity: 1; background: var(--hover); }
+
+/* 节点详情：账号网格、仪表条、模型目录 */
+.nd-acc { overflow-x: auto; }
+.nd-acc .gr { grid-template-columns: minmax(130px, 1.2fr) minmax(140px, 1.2fr) 72px 88px 56px 56px minmax(150px, 1.2fr) 150px 56px; min-width: 980px; }
+.nd-acc .gr.th button.sortb { min-height: 0; height: 20px; padding: 0; border: 0; background: none; color: inherit; font-size: inherit; font-weight: 400; gap: 2px; justify-content: flex-start; }
+.nd-acc .gr.th button.sortb:hover:not(:disabled) { background: none; color: var(--t1); }
+.nd-acc .gr.detail { display: block; padding: 0; background: var(--hover-soft); }
+.nd-acc .gr.detail:hover { background: var(--hover-soft); }
+.nd-acc .gr.detail .resource-details { border-top: 0; }
+.nd-acc .tg { min-height: 24px; padding: 0 8px; border: 0; background: none; color: var(--t3); font-size: 12px; font-weight: 400; }
+.nd-acc .tg:hover:not(:disabled) { background: var(--hover); color: var(--t1); }
+.nd-acc .dm { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.nd-models .gr { grid-template-columns: minmax(180px, 1.4fr) minmax(120px, 1fr) 100px 100px 64px; min-width: 640px; }
+.nd-models { overflow-x: auto; }
+.nd-meter { width: 220px; }
+.nd-val { font-size: 13px; color: var(--t1); text-align: right; max-width: 360px; overflow-wrap: anywhere; }
+.nd-save { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.srow .sinput.nd-in { width: 280px; }
+
+/* 升级页 */
+.nd-sec-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.nd-sec-head h2 { font-size: 16px; font-weight: 500; line-height: 1.2; }
+.nd-sec-head p { margin: 4px 0 0; font-size: 12px; color: var(--t3); }
+.nd-eng + .nd-eng { border-top: 1px solid var(--line); }
+.nd-eng-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px 4px; }
+.nd-eng-head .sp { flex: 1; }
+.nd-eng-head .acts { display: flex; align-items: center; gap: 6px; }
+.nd-eng .gr { grid-template-columns: minmax(140px, 1fr) minmax(220px, 3fr) 120px; }
+.nd-eng .gr:last-child { border-bottom: 0; }
+.nd-eng .gr .acts { display: flex; justify-content: flex-end; gap: 6px; }
+.nd-eng .gr .c { white-space: normal; overflow: visible; }
+.nd-img .gr { grid-template-columns: minmax(100px, 1fr) 90px minmax(120px, 1fr) minmax(150px, 1.2fr) 210px; min-width: 700px; }
+.nd-img { overflow-x: auto; }
+.nd-img .acts { display: flex; justify-content: flex-end; gap: 6px; }
+.nd-pick .gr { grid-template-columns: 28px minmax(160px, 1.4fr) 96px 120px minmax(150px, 1fr); min-width: 600px; }
+.nd-pick { overflow-x: auto; }
+.nd-log { margin: 0; padding: 12px 16px; max-height: 28rem; overflow: auto; white-space: pre-wrap; background: var(--card-soft); border-top: 1px solid var(--line); border-radius: 0 0 12px 12px; font-size: 12px; color: var(--t2); }
+
+/* 凭据弹窗 */
+.nd-cred { margin: 0; padding: 12px 16px; border-radius: 8px; background: var(--chip); font-size: 13px; user-select: all; word-break: break-all; white-space: pre-wrap; }

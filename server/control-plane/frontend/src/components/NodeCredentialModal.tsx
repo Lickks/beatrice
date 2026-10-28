@@ -1,4 +1,5 @@
 import { useState } from "react";
+import "../styles/nodes.css";
 import { copyText } from "../copyText";
 import { IconCheck, IconClose, IconCopy } from "../icons";
 
@@ -28,24 +29,11 @@ export default function NodeCredentialModal({
             <IconClose />
           </button>
         </div>
-        <p className="muted" style={{ margin: ".5rem 0 .75rem" }}>
+        <p className="muted" style={{ margin: "8px 0 12px", fontSize: 13 }}>
           凭证只显示这一次，请立即复制到执行节点。
         </p>
-        <pre
-          className="mono"
-          style={{
-            background: "rgba(128,128,128,.12)",
-            padding: ".75rem 1rem",
-            borderRadius: 8,
-            fontSize: 15,
-            userSelect: "all",
-            wordBreak: "break-all",
-            whiteSpace: "pre-wrap",
-          }}
-        >
-          {credential}
-        </pre>
-        <div className="row" style={{ marginTop: ".85rem", justifyContent: "flex-end" }}>
+        <pre className="mono nd-cred">{credential}</pre>
+        <div className="confirm-actions">
           <button type="button" className="secondary" onClick={onClose}>我已保存</button>
           <button type="button" onClick={copy}>
             {copyState === "copied" ? <IconCheck /> : <IconCopy />}

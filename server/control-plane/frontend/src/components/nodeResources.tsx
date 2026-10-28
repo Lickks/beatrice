@@ -7,6 +7,7 @@
  */
 import type { AdminData } from "../api";
 import SessionTable, { type SessionRow } from "./SessionTable";
+import type { Tone } from "./ui";
 
 // 快照里每个账号一个引擎桶（awb_node/resources.py 同时产 claude 与 codex）。
 export const ENGINES = [
@@ -71,6 +72,8 @@ export function normalizeUser(raw: AdminData, index: number): UserResource {
 }
 
 export function daemonTone(value: string) { return value === "运行中" ? "ok" : "neutral"; }
+/** 旧 badge tone（ok/warn/danger/neutral）转成 StatusDot 的 tone。 */
+export function dotTone(tone: string): Tone { return tone === "ok" ? "ok" : tone === "warn" ? "warn" : tone === "danger" ? "bad" : "off"; }
 /**
  * 快照里各引擎的活跃清单，按引擎收成 id 集合，供会话列表标「运行中」。
  *
