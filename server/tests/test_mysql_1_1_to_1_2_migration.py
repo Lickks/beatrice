@@ -678,3 +678,20 @@ def test_node_v6_to_v7_alter_adds_auth_mode_and_is_rerunnable() -> None:
         assert _fetch_one(
             config, "SELECT COUNT(*) AS n FROM turns WHERE auth_mode IS NOT NULL"
         )["n"] == 0
+
+
+def test_node_v8_to_v9_alter_adds_usage_meter_applied_and_is_rerunnable(tmp_path: Path) -> None:
+    """1.5.0 → 1.6.0：新增 usage_meter_applied，存量表不动，脚本可重复跑。"""
+    with _temporary_database("beatrice_migration_node_v9") as config:
+        _run_sql_file(config, _SQL_DIR / "init-schema-node.sql")
+        drop = tmp_path / "drop.sql"
+        drop.write_text("DROP TABLE usage_meter_applied;")
+        _run_sql_file(config, drop)
+        assert "usage_meter_applied" not in _table_names(config)
+        alter = _SQL_DIR / "alter-node-1.5.0-to-1.6.0.sql"
+        _run_sql_file(config, alter)
+        _run_sql_file(config, alter)
+        assert "usage_meter_applied" in _table_names(config)
+        assert _fetch_one(
+            config, "SELECT version FROM schema_meta WHERE component='execution-node'"
+        )["version"] == 9

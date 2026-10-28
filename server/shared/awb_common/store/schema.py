@@ -10,7 +10,7 @@ from awb_common.store.models import NODE_INDEXES, NodeBase, OperatorRow, SchemaM
 from awb_common.store.types import _now
 
 # Execution Node 表结构版本，写进 schema_meta，供 DBA 判断某个库到第几版。
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 class SchemaMixin:
