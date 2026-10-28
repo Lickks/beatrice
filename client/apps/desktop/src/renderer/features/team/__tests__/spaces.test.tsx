@@ -25,7 +25,7 @@ import { SettingsLeaveGuardContext, type LeaveGuard } from '../pages/settings/le
 import { LabelsSettings } from '../pages/settings/LabelsSettings';
 import { MembersSettings } from '../pages/settings/MembersSettings';
 import { PropertiesSettings } from '../pages/settings/PropertiesSettings';
-import { nameToSlug, normalizePrefix, prefixFromSlug } from '../spaces/spaceForm';
+import { nameToSlug, normalizePrefix, prefixFromSlug, slugDropsChars } from '../spaces/spaceForm';
 
 class ResizeObserverStub {
   observe() {}
@@ -72,7 +72,15 @@ afterEach(() => {
 describe('space form rules', () => {
   it('derives slug and prefix like the server', () => {
     expect(nameToSlug('  Acme Eng!! 2 ')).toBe('acme-eng-2');
-    expect(nameToSlug('芯片组')).toBe('');
+    // 中文名转拼音（整段转，多音字看上下文），日韩名称不转
+    expect(nameToSlug('芯片组')).toBe('xinpianzu');
+    expect(nameToSlug('长沙组')).toBe('changshazu');
+    expect(nameToSlug('芯片 Team')).toBe('xinpian-team');
+    expect(nameToSlug('東京チーム')).toBe('');
+    expect(nameToSlug('東京支社', 'ja')).toBe('');
+    expect(nameToSlug('東京支社', 'zh-CN')).toBe('dongjingzhishe');
+    expect(slugDropsChars('芯片 Team', 'zh-CN')).toBe(false);
+    expect(slugDropsChars('チーム Team', 'zh-CN')).toBe(true);
     expect(prefixFromSlug('front-end')).toBe('FRON');
     expect(normalizePrefix('ab-c123456789x')).toBe('ABC1234567');
   });
@@ -110,11 +118,14 @@ describe('CreateSpaceDialog', () => {
     expect(await screen.findByText('errors.team_slug_taken')).toBeTruthy();
   });
 
-  it('asks to check the URL when the name has characters the URL drops, until the URL is edited', () => {
+  it('turns a Chinese name into pinyin for the URL and only asks to check it when characters were dropped, until the URL is edited', () => {
     render(<CreateSpaceDialog open onOpenChange={() => {}} onCreated={() => {}} />);
     fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'Acme' } });
     expect(screen.queryByText('create.slugNeedsReview')).toBeNull();
     fireEvent.change(screen.getByLabelText('create.name'), { target: { value: '芯片 Space' } });
+    expect(screen.getByLabelText('create.slug')).toHaveProperty('value', 'xinpian-space');
+    expect(screen.queryByText('create.slugNeedsReview')).toBeNull();
+    fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'チーム Space' } });
     expect(screen.getByLabelText('create.slug')).toHaveProperty('value', 'space');
     expect(screen.getByText('create.slugNeedsReview')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('create.slug'), { target: { value: 'chip-space' } });

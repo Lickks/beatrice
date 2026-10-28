@@ -1,5 +1,5 @@
 // Team · 团队空间与成员：D-204 新建团队空间后切进去；D-205 设置·成员；D-206 设置·通用改名称和任务前缀；
-// D-289 中文名称生成 URL 时提示手动确认；D-369 设置·标签；D-370 设置·属性；D-464 设置·属性删除；D-371 设置导航分组（个人在最上、组头带头像名字）、900 宽仍竖排；
+// D-289 中文名称自动转拼音生成 URL、转不了的字符提示手动确认；D-369 设置·标签；D-370 设置·属性；D-464 设置·属性删除；D-371 设置导航分组（个人在最上、组头带头像名字）、900 宽仍竖排；
 // D-379 通用页圆形图标与未保存提示；D-380 窄于 768 时导航是分组下拉；D-389 900 宽直接打开后面的分区时它在竖排导航里露出并高亮。
 // 临时号、任务经控制面对外接口准备，团队空间收尾经接口删掉。
 import assert from 'node:assert/strict';
@@ -109,7 +109,7 @@ test(acc.case('D-204', '新建团队空间：URL 和前缀自动带出，建好�
   assert.ok(await slug.isDisabled(), '设置里的 URL 应不可修改');
 });
 
-test(acc.case('D-289', '新建团队空间：名称有中文时提示 URL 需要手动确认，手改后提示消失'), async () => {
+test(acc.case('D-289', '新建团队空间：中文名称自动转拼音填 URL；名称里有转不成拼音的字符（日文假名）时提示 URL 需要手动确认，手改后提示消失'), async () => {
   await go(page, '#/cc-agent');
   await press(switcher());
   await press(page.getByRole('menuitem', { name: '新建团队空间', exact: true }));
@@ -117,8 +117,11 @@ test(acc.case('D-289', '新建团队空间：名称有中文时提示 URL 需要
   const name = accName('team');
   try {
     await dialog.getByLabel('名称', { exact: true }).fill(`${name} 试建`);
-    assert.equal(await dialog.getByLabel('URL', { exact: true }).inputValue(), name, 'URL 应去掉名称里的中文');
-    await seen(dialog.getByText('URL 需要手动确认'), '名称有中文时没有提示 URL 需要手动确认');
+    assert.equal(await dialog.getByLabel('URL', { exact: true }).inputValue(), `${name}-shijian`, 'URL 应把名称里的中文转成拼音');
+    assert.equal(await dialog.getByText('URL 需要手动确认').count(), 0, '中文已转拼音，不该再提示手动确认');
+    await dialog.getByLabel('名称', { exact: true }).fill(`${name} ひら`);
+    assert.equal(await dialog.getByLabel('URL', { exact: true }).inputValue(), name, 'URL 应去掉转不成拼音的假名');
+    await seen(dialog.getByText('URL 需要手动确认'), '名称有假名时没有提示 URL 需要手动确认');
     await dialog.getByLabel('URL', { exact: true }).fill(`${name}-x`);
     await dialog.getByText('URL 需要手动确认').waitFor({ state: 'detached' });
     await seen(dialog.getByText('只能用小写字母、数字和连字符，创建后不可修改。'), '手改 URL 后没有换回普通说明');

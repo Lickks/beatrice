@@ -14,7 +14,7 @@ import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 
 import { teamApi, decodeTeamError } from '../api';
-import { MAX_SLUG, SLUG_RE, nameToSlug, normalizePrefix, prefixFromSlug, spaceErrorText } from '../spaces/spaceForm';
+import { MAX_SLUG, SLUG_RE, nameToSlug, slugDropsChars, normalizePrefix, prefixFromSlug, spaceErrorText } from '../spaces/spaceForm';
 import type { TeamSpace } from '../useTeamSpaces';
 
 export function CreateSpaceDialog({
@@ -26,7 +26,7 @@ export function CreateSpaceDialog({
   onOpenChange: (open: boolean) => void;
   onCreated: (space: TeamSpace, fromTemplate: boolean) => void;
 }) {
-  const { t } = useTranslation('teamSpaces');
+  const { t, i18n } = useTranslation('teamSpaces');
   const { t: tt } = useTranslation('teamTemplates');
   const [fromTemplate, setFromTemplate] = useState(false);
   const [name, setName] = useState('');
@@ -59,8 +59,8 @@ export function CreateSpaceDialog({
 
   const slugError = slug && !SLUG_RE.test(slug) ? t('errors.team_slug_invalid') : slugServerError;
   const canSubmit = !busy && name.trim() !== '' && slug !== '' && !slugError && prefix !== '';
-  // 自动生成的 URL 丢掉了名称里的中文等字符（「芯片 Team」→ team），没手改过就提醒用户确认
-  const slugNeedsReview = !slugTouched.current && /[^\p{ASCII}]/u.test(name);
+  // 自动生成的 URL 丢掉了名称里转不成拼音的字符（表情、日文假名），没手改过就提醒用户确认；中文名转拼音不算丢
+  const slugNeedsReview = !slugTouched.current && slugDropsChars(name, i18n.language);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -115,7 +115,7 @@ export function CreateSpaceDialog({
                   placeholder={t('create.namePlaceholder')}
                   onChange={(value) => {
                     setName(value);
-                    if (!slugTouched.current) applySlug(nameToSlug(value));
+                    if (!slugTouched.current) applySlug(nameToSlug(value, i18n.language));
                   }}
                 />
               )}
