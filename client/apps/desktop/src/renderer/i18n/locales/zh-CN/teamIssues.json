@@ -65,7 +65,11 @@
     "unstaged": "未分阶段"
   },
   "property": {
-    "empty": "未填写"
+    "empty": "未填写",
+    "addPlaceholder": "输入内容后回车添加",
+    "urlScheme": "链接必须以 http:// 或 https:// 开头。",
+    "openLink": "打开链接",
+    "removeItem": "移除 {{value}}"
   },
   "action": {
     "clear": "清除",
@@ -158,7 +162,8 @@
     "pending": "有一份未提交的草稿（{{time}}）",
     "restoreDraft": "恢复",
     "discard": "丢弃",
-    "draftSaved": "已存为草稿，下次新建时带出来"
+    "draftSaved": "已存为草稿，下次新建时带出来",
+    "moreFields": "更多字段"
   },
   "quick": {
     "title": "用数字员工创建",
@@ -532,5 +537,13 @@
     "openModeHint": "按住 Shift 点击会打开另一种。鼠标停在任务上按空格也能预览。",
     "page": "详情页",
     "peek": "悬浮预览"
+  },
+  "createFields": {
+    "title": "创建任务时显示的字段",
+    "hint": "勾上的字段常驻在新建任务对话框的工具栏上；没勾的收进「⋯」菜单，已经有值时会自动显示。",
+    "field": "字段",
+    "manual": "手动创建",
+    "quick": "数字员工创建",
+    "unsupported": "数字员工创建不支持这个字段"
   }
 }

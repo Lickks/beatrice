@@ -65,7 +65,11 @@
     "unstaged": "No stage"
   },
   "property": {
-    "empty": "Empty"
+    "empty": "Empty",
+    "addPlaceholder": "Type a value and press Enter",
+    "urlScheme": "URL must start with http:// or https://.",
+    "openLink": "Open link",
+    "removeItem": "Remove {{value}}"
   },
   "action": {
     "clear": "Clear",
@@ -158,7 +162,8 @@
     "pending": "You have an unsubmitted draft ({{time}})",
     "restoreDraft": "Restore",
     "discard": "Discard",
-    "draftSaved": "Saved as a draft for next time"
+    "draftSaved": "Saved as a draft for next time",
+    "moreFields": "More fields"
   },
   "quick": {
     "title": "Create with a digital employee",
@@ -533,5 +538,13 @@
     "openModeHint": "Shift-click opens the other one. Press Space over an issue to preview it.",
     "page": "Full page",
     "peek": "Side peek"
+  },
+  "createFields": {
+    "title": "Fields shown when creating an issue",
+    "hint": "Checked fields stay on the New issue toolbar; unchecked ones live in the \"...\" menu and show up automatically once they hold a value.",
+    "field": "Field",
+    "manual": "Manual",
+    "quick": "Digital employee",
+    "unsupported": "Not supported when a digital employee creates the issue"
   }
 }

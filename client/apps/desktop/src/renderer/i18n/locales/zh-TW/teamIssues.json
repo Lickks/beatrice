@@ -65,7 +65,11 @@
     "unstaged": "未分階段"
   },
   "property": {
-    "empty": "未填寫"
+    "empty": "未填寫",
+    "addPlaceholder": "輸入內容後按 Enter 新增",
+    "urlScheme": "連結必須以 http:// 或 https:// 開頭。",
+    "openLink": "開啟連結",
+    "removeItem": "移除 {{value}}"
   },
   "action": {
     "clear": "清除",
@@ -158,7 +162,8 @@
     "pending": "有一份未送出的草稿（{{time}}）",
     "restoreDraft": "還原",
     "discard": "捨棄",
-    "draftSaved": "已存為草稿，下次新建時帶出來"
+    "draftSaved": "已存為草稿，下次新建時帶出來",
+    "moreFields": "更多欄位"
   },
   "quick": {
     "title": "用數位員工建立",
@@ -532,5 +537,13 @@
     "openModeHint": "按住 Shift 點擊會開啟另一種。滑鼠停在任務上按空白鍵也能預覽。",
     "page": "詳情頁",
     "peek": "懸浮預覽"
+  },
+  "createFields": {
+    "title": "建立任務時顯示的欄位",
+    "hint": "勾選的欄位常駐在新增任務對話框的工具列上；沒勾的收進「⋯」選單，已經有值時會自動顯示。",
+    "field": "欄位",
+    "manual": "手動建立",
+    "quick": "數位員工建立",
+    "unsupported": "數位員工建立不支援這個欄位"
   }
 }

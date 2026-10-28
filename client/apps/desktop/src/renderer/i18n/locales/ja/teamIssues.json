@@ -65,7 +65,11 @@
     "unstaged": "No stage"
   },
   "property": {
-    "empty": "Empty"
+    "empty": "Empty",
+    "addPlaceholder": "入力して Enter で追加",
+    "urlScheme": "URL は http:// または https:// で始めてください。",
+    "openLink": "リンクを開く",
+    "removeItem": "{{value}} を削除"
   },
   "action": {
     "clear": "Clear",
@@ -158,7 +162,8 @@
     "pending": "You have an unsubmitted draft ({{time}})",
     "restoreDraft": "Restore",
     "discard": "Discard",
-    "draftSaved": "Saved as a draft for next time"
+    "draftSaved": "Saved as a draft for next time",
+    "moreFields": "その他のフィールド"
   },
   "quick": {
     "title": "デジタル社員で作成",
@@ -532,5 +537,13 @@
     "openModeHint": "Shift を押しながらクリックするともう一方で開きます。Issue の上でスペースキーを押してもプレビューできます。",
     "page": "詳細ページ",
     "peek": "サイドプレビュー"
+  },
+  "createFields": {
+    "title": "Issue 作成時に表示するフィールド",
+    "hint": "チェックしたフィールドは新規 Issue のツールバーに常に表示されます。チェックしていないものは「…」メニューにあり、値が入ると自動で表示されます。",
+    "field": "フィールド",
+    "manual": "手動作成",
+    "quick": "デジタル社員で作成",
+    "unsupported": "デジタル社員での作成ではこのフィールドは使えません"
   }
 }

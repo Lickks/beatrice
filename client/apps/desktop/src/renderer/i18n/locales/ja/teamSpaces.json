@@ -208,7 +208,9 @@
       "checkbox": "Checkbox",
       "url": "URL",
       "actor": "Person",
-      "multi_actor": "People"
+      "multi_actor": "People",
+      "multi_text": "テキストリスト",
+      "multi_url": "URL リスト"
     },
     "delete": "削除",
     "deleted": "プロパティを削除しました",

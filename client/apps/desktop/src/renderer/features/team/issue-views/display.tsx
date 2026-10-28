@@ -23,6 +23,9 @@ export function propertyText(
       return actor(value);
     case 'multi_actor':
       return Array.isArray(value) ? value.map(actor).join(', ') : '';
+    case 'multi_text':
+    case 'multi_url':
+      return Array.isArray(value) ? value.join(', ') : '';
     case 'checkbox':
       return value === true ? '✓' : '';
     default:

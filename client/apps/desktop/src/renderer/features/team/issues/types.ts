@@ -35,7 +35,9 @@ export type PropertyType =
   | 'checkbox'
   | 'url'
   | 'actor'
-  | 'multi_actor';
+  | 'multi_actor'
+  | 'multi_text'
+  | 'multi_url';
 
 export interface PropertyOption {
   id: string;

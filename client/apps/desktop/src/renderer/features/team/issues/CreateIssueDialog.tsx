@@ -24,12 +24,13 @@
  * 来源在预览后变了服务端回 409，这里重取预览、提示再提交一次。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowLeftRight, GitBranch, History, Maximize2, Minimize2 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowLeftRight, CalendarDays, CalendarPlus, CircleUser, FolderKanban, GitBranch, History, Maximize2, MoreHorizontal, Minimize2, Tag } from 'lucide-react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Switch } from '@/components/ui/switch';
 import { formatAbsolute, formatRelative } from '@/hooks/useRelativeTime';
 import { toast } from '@/lib/toast';
@@ -40,7 +41,9 @@ import { CreateHandoffHint } from '../workflows/CreateHandoffHint';
 import { AttachmentDraft, FileDropOverlay, useFileDropZone, useUploads, type UploadedBlob } from './attachments';
 import { SourceContextPreviewCard, useSourceContextFailure } from './detail/SourceContext';
 import { isAgentAssignee, useIssueCatalog } from './catalog';
+import { MANUAL_CREATE_FIELDS, QUICK_CREATE_FIELDS, useCreateFields, type ManualCreateField } from './createFields';
 import { DIALOG_ICON_BUTTON, DialogHeader } from './DialogHeader';
+import { PriorityIcon, StatusIcon } from './icons';
 import {
   ActorAvatar,
   AssigneePicker,
@@ -307,6 +310,10 @@ export function CreateIssueDialog({
   /** 不带预填打开的才记草稿（子任务、看板某列这类带预填的不覆盖它） */
   const keepDraft = useRef(false);
   const [mode, setMode] = useState<CreateMode>('manual');
+  // 工具栏上没勾常驻的字段收在「⋯」里：从那里点出来的字段留在工具栏（opening 是刚点的那个，挂上就打开它的选择器）
+  const createFields = useCreateFields(spaceId);
+  const [revealed, setRevealed] = useState<ReadonlySet<ManualCreateField>>(new Set());
+  const [opening, setOpening] = useState<ManualCreateField | null>(null);
   const [prompt, setPrompt] = useState('');
   const [actor, setActor] = useState<QuickActor | null>(null);
   const [source, setSource] = useState<{ preview: SourceContextPreview | null; loading: boolean; error: unknown }>({
@@ -387,6 +394,8 @@ export function CreateIssueDialog({
       // 恢复了草稿就全选标题：直接打字是换掉它，不是接在后面
       selectTitle.current = !!saved?.title && !elsewhere;
       setMode(startMode);
+      setRevealed(new Set());
+      setOpening(null);
       setPrompt(restore?.prompt ?? '');
       const a = (saved ?? defaults)?.assignee_type;
       const aid = (saved ?? defaults)?.assignee_id;
@@ -475,6 +484,7 @@ export function CreateIssueDialog({
       setActor({ type: draft.assignee_type, id: draft.assignee_id });
     }
     writeStored(MODE_KEY, next);
+    setOpening(null);
     setError(null);
     setEditorKey((k) => k + 1);
     setMode(next);
@@ -560,6 +570,57 @@ export function CreateIssueDialog({
   };
 
   const agent = mode === 'agent';
+  const listed = (agent ? createFields.quick : createFields.manual) as string[];
+  const holds: Record<ManualCreateField, boolean> = {
+    status: draft.status !== 'todo',
+    priority: draft.priority !== 'none',
+    assignee: !!draft.assignee_id,
+    labels: draft.label_ids.length > 0,
+    project: !!draft.project_id,
+    due_date: !!draft.due_date,
+    start_date: !!draft.start_date,
+  };
+  /** 常驻、已经有值、或刚从「⋯」点出来的字段才摆在工具栏上，隐藏不会让已填的值看不见 */
+  const shown = (f: ManualCreateField) => listed.includes(f) || holds[f] || revealed.has(f);
+  const defaultOpen = (f: ManualCreateField) => opening === f;
+  const hiddenFields = (agent ? QUICK_CREATE_FIELDS : MANUAL_CREATE_FIELDS).filter((f) => !shown(f));
+  const menuIcon: Record<ManualCreateField, ReactNode> = {
+    status: <StatusIcon status={catalog.status(draft.status)} />,
+    priority: <PriorityIcon priority="none" />,
+    assignee: <CircleUser className="h-3.5 w-3.5" />,
+    labels: <Tag className="h-3.5 w-3.5" />,
+    project: <FolderKanban className="h-3.5 w-3.5" />,
+    due_date: <CalendarDays className="h-3.5 w-3.5" />,
+    start_date: <CalendarPlus className="h-3.5 w-3.5" />,
+  };
+  const moreFields = hiddenFields.length > 0 && (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={t('create.moreFields')}
+          title={t('create.moreFields')}
+          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
+        >
+          <MoreHorizontal className="h-3.5 w-3.5" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="z-[10001] min-w-40" onCloseAutoFocus={(e) => e.preventDefault()}>
+        {hiddenFields.map((f) => (
+          <DropdownMenuItem
+            key={f}
+            onSelect={() => {
+              setRevealed((cur) => new Set(cur).add(f));
+              setOpening(f);
+            }}
+          >
+            {menuIcon[f]}
+            {t(`field.${f === 'due_date' ? 'dueDate' : f === 'start_date' ? 'startDate' : f}`)}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 
   return (
     <Dialog.Root
@@ -697,31 +758,44 @@ export function CreateIssueDialog({
                   setError(null);
                 }}
               />
-              <ProjectPicker value={draft.project_id} onChange={(v) => set('project_id', v)} />
-              <PriorityPicker value={draft.priority} onChange={(v) => set('priority', v)} />
-              <DateChip label={t('field.dueDate')} value={draft.due_date} onChange={(v) => set('due_date', v)} />
+              {shown('project') && <ProjectPicker value={draft.project_id} onChange={(v) => set('project_id', v)} defaultOpen={defaultOpen('project')} />}
+              {shown('priority') && <PriorityPicker value={draft.priority} onChange={(v) => set('priority', v)} defaultOpen={defaultOpen('priority')} />}
+              {shown('due_date') && (
+                <DateChip label={t('field.dueDate')} value={draft.due_date} onChange={(v) => set('due_date', v)} defaultOpen={defaultOpen('due_date')} />
+              )}
               {draft.parent_id && !anchorCommentId && (
                 <ParentPicker spaceId={spaceId} value={draft.parent_id} onChange={(v) => set('parent_id', v)} enabled={open} />
               )}
+              {moreFields}
             </div>
           ) : (
             <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--border-default)] px-5 py-2">
-              <StatusPicker value={draft.status} projectId={draft.project_id} onChange={(v) => set('status', v)} />
-              <PriorityPicker value={draft.priority} onChange={(v) => set('priority', v)} />
-              <AssigneePicker
-                type={draft.assignee_type}
-                id={draft.assignee_id}
-                onChange={(type, id) => update({ assignee_type: type, assignee_id: id })}
-              />
-              <ProjectPicker value={draft.project_id} onChange={(v) => set('project_id', v)} />
+              {shown('status') && (
+                <StatusPicker value={draft.status} projectId={draft.project_id} onChange={(v) => set('status', v)} defaultOpen={defaultOpen('status')} />
+              )}
+              {shown('priority') && <PriorityPicker value={draft.priority} onChange={(v) => set('priority', v)} defaultOpen={defaultOpen('priority')} />}
+              {shown('assignee') && (
+                <AssigneePicker
+                  type={draft.assignee_type}
+                  id={draft.assignee_id}
+                  onChange={(type, id) => update({ assignee_type: type, assignee_id: id })}
+                  defaultOpen={defaultOpen('assignee')}
+                />
+              )}
+              {shown('project') && <ProjectPicker value={draft.project_id} onChange={(v) => set('project_id', v)} defaultOpen={defaultOpen('project')} />}
               {/* 从评论创建时父任务固定是来源任务 */}
               {!anchorCommentId && (
                 <ParentPicker spaceId={spaceId} value={draft.parent_id} onChange={(v) => set('parent_id', v)} enabled={open} />
               )}
               {draft.parent_id && <StageField value={draft.stage} onChange={(v) => set('stage', v)} />}
-              <LabelPicker value={draft.label_ids} onChange={(v) => set('label_ids', v)} />
-              <DateChip start label={t('field.startDate')} value={draft.start_date} onChange={(v) => set('start_date', v)} />
-              <DateChip label={t('field.dueDate')} value={draft.due_date} onChange={(v) => set('due_date', v)} />
+              {shown('labels') && <LabelPicker value={draft.label_ids} onChange={(v) => set('label_ids', v)} defaultOpen={defaultOpen('labels')} />}
+              {shown('start_date') && (
+                <DateChip start label={t('field.startDate')} value={draft.start_date} onChange={(v) => set('start_date', v)} defaultOpen={defaultOpen('start_date')} />
+              )}
+              {shown('due_date') && (
+                <DateChip label={t('field.dueDate')} value={draft.due_date} onChange={(v) => set('due_date', v)} defaultOpen={defaultOpen('due_date')} />
+              )}
+              {moreFields}
             </div>
           )}
           <div className="flex shrink-0 items-center gap-2 px-5 pb-4 pt-2">

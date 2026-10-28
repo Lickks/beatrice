@@ -2,8 +2,8 @@
  * 任务属性的选择器：状态、优先级、负责人、标签（可新建）、项目、日期、阶段、自定义属性。
  * 都是「按钮 + 弹出列表」，值由调用方持有；字典从 useIssueCatalog() 取。
  */
-import { CalendarDays, CalendarPlus, Check, CircleUser, Copy, CornerDownRight, FolderKanban, Plus, Tag, Users, X } from 'lucide-react';
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { CalendarDays, CalendarPlus, Check, CircleUser, Copy, CornerDownRight, ExternalLink, FolderKanban, Plus, Tag, Users, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -52,6 +52,7 @@ export function OptionsPicker({
   width = 'w-64',
   open: openProp,
   onOpenChange,
+  defaultOpen = false,
 }: {
   trigger: ReactNode;
   options: PickerOption[];
@@ -71,9 +72,11 @@ export function OptionsPicker({
   /** 受控打开（右键菜单里选「负责人」后由外面打开）；不给就自己管 */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** 挂上时就打开（新建对话框从「⋯」菜单里露出一个字段时用） */
+  defaultOpen?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
-  const [innerOpen, setInnerOpen] = useState(false);
+  const [innerOpen, setInnerOpen] = useState(defaultOpen);
   const open = openProp ?? innerOpen;
   const setOpen = (v: boolean) => {
     setInnerOpen(v);
@@ -287,6 +290,7 @@ export function StatusPicker({
   issue,
   onMarkDuplicate,
   isDuplicate,
+  defaultOpen,
 }: {
   value: string;
   onChange: (key: string, handoff?: HandoffChoice) => void;
@@ -297,6 +301,7 @@ export function StatusPicker({
   onMarkDuplicate?: () => void;
   /** 已是重复时入口改叫「更改原任务…」 */
   isDuplicate?: boolean;
+  defaultOpen?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
@@ -334,6 +339,7 @@ export function StatusPicker({
   return (
     <>
       <OptionsPicker
+        defaultOpen={defaultOpen}
         ariaLabel={t('field.status')}
         options={options}
         selected={[value]}
@@ -382,14 +388,17 @@ export function PriorityPicker({
   value,
   onChange,
   trigger,
+  defaultOpen,
 }: {
   value: IssuePriority;
   onChange: (p: IssuePriority) => void;
   trigger?: ReactNode;
+  defaultOpen?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   return (
     <OptionsPicker
+      defaultOpen={defaultOpen}
       ariaLabel={t('field.priority')}
       searchable={false}
       options={PRIORITIES.map((p) => ({ value: p, label: t(`priority.${p}`), icon: <PriorityIcon priority={p} /> }))}
@@ -419,6 +428,7 @@ export function AssigneePicker({
   ariaLabel,
   open,
   onOpenChange,
+  defaultOpen,
 }: {
   type: ActorType | null;
   id: string | null;
@@ -430,6 +440,7 @@ export function AssigneePicker({
   ariaLabel?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  defaultOpen?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
@@ -466,6 +477,7 @@ export function AssigneePicker({
   const name = catalog.actorName(type, id);
   return (
     <OptionsPicker
+      defaultOpen={defaultOpen}
       ariaLabel={ariaLabel ?? t('field.assignee')}
       open={open}
       onOpenChange={onOpenChange}
@@ -528,10 +540,12 @@ export function LabelPicker({
   value,
   onChange,
   trigger,
+  defaultOpen,
 }: {
   value: string[];
   onChange: (ids: string[]) => void;
   trigger?: ReactNode;
+  defaultOpen?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
@@ -540,6 +554,7 @@ export function LabelPicker({
   return (
     <OptionsPicker
       multiple
+      defaultOpen={defaultOpen}
       ariaLabel={t('field.labels')}
       options={catalog.labels.map((l) => ({ value: l.id, label: l.name, icon: <LabelDot color={l.color} /> }))}
       selected={value}
@@ -586,10 +601,12 @@ export function ProjectPicker({
   value,
   onChange,
   trigger,
+  defaultOpen,
 }: {
   value: string | null;
   onChange: (id: string | null) => void;
   trigger?: ReactNode;
+  defaultOpen?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
@@ -597,6 +614,7 @@ export function ProjectPicker({
   const icon = <FolderKanban className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />;
   return (
     <OptionsPicker
+      defaultOpen={defaultOpen}
       ariaLabel={t('field.project')}
       options={[
         { value: 'none', label: t('project.none'), icon },
@@ -627,6 +645,14 @@ export function DateField({
   return <DateChip value={value} onChange={onChange} label={ariaLabel} placeholder={t('field.notSet')} />;
 }
 
+function openCalendar(input: HTMLInputElement | null) {
+  try {
+    input?.showPicker();
+  } catch {
+    input?.focus();
+  }
+}
+
 /**
  * 日期 chip（和「无项目 / 无标签」同款）：没填时显示「开始日期」之类的名字，点开是系统日历浮层（原生 date 输入的 showPicker），
  * 填了显示日期，旁边的 × 清掉。
@@ -637,6 +663,7 @@ export function DateChip({
   label,
   placeholder,
   start = false,
+  defaultOpen = false,
 }: {
   value: string | null;
   onChange: (v: string | null) => void;
@@ -645,10 +672,17 @@ export function DateChip({
   placeholder?: string;
   /** 开始日期用带「+」的日历图标，截止日期用普通日历 */
   start?: boolean;
+  /** 挂上时就弹出日历（新建对话框从「⋯」菜单里露出日期时用） */
+  defaultOpen?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const input = useRef<HTMLInputElement>(null);
   const Icon = start ? CalendarPlus : CalendarDays;
+  useEffect(() => {
+    if (defaultOpen) openCalendar(input.current);
+    // 只在挂上时弹一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
     <span className="relative inline-flex items-center">
       <PropertyButton
@@ -657,13 +691,7 @@ export function DateChip({
         icon={<Icon className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />}
         label={value ?? undefined}
         placeholder={placeholder ?? label}
-        onClick={() => {
-          try {
-            input.current?.showPicker();
-          } catch {
-            input.current?.focus();
-          }
-        }}
+        onClick={() => openCalendar(input.current)}
       />
       <input
         ref={input}
@@ -704,6 +732,94 @@ export function StageField({ value, onChange }: { value: number | null; onChange
 // ---------------------------------------------------------------------------
 // 自定义属性
 // ---------------------------------------------------------------------------
+
+/**
+ * 多行文本 / 多个链接（照 Multica ListPropertyEditor）：已有条目是可删的行，下面一个输入框回车追加；
+ * 每次增删都整组写回，删到最后一条就清除这个值。链接必须以 http(s):// 开头。
+ */
+function ListPropertyEditor({
+  property,
+  value,
+  onChange,
+}: {
+  property: TeamProperty;
+  value: unknown;
+  onChange: (value: unknown) => void;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const isUrl = property.type === 'multi_url';
+  const items = Array.isArray(value) ? (value as string[]) : [];
+  const commit = (next: string[]) => onChange(next.length ? next : null);
+  const add = () => {
+    const text = draft.trim();
+    if (!text) return;
+    if (isUrl && !/^https?:\/\//i.test(text)) return setError(t('property.urlScheme'));
+    if (!items.includes(text)) commit([...items, text]);
+    setDraft('');
+    setError(null);
+  };
+  return (
+    <Popover>
+      <PopoverTrigger asChild aria-label={property.name}>
+        <PropertyButton label={items.length ? items.join(', ') : undefined} placeholder={t('property.empty')} />
+      </PopoverTrigger>
+      <PopoverContent align="start" collisionPadding={8} className="z-[10001] w-64 p-2" onClick={(e) => e.stopPropagation()}>
+        {items.length > 0 && (
+          <ul className="mb-2 max-h-48 overflow-y-auto">
+            {items.map((item) => (
+              <li key={item} className="flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 hover:bg-[var(--surface-hover)]">
+                <span className="min-w-0 flex-1 truncate text-sm">{item}</span>
+                {isUrl && (
+                  <button
+                    type="button"
+                    aria-label={t('property.openLink')}
+                    className="shrink-0 rounded p-0.5 hover:bg-[var(--surface-hover)]"
+                    onClick={() => window.open(item, '_blank', 'noopener,noreferrer')}
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label={t('property.removeItem', { value: item })}
+                  className="shrink-0 rounded p-0.5 hover:bg-[var(--surface-hover)]"
+                  onClick={() => commit(items.filter((x) => x !== item))}
+                >
+                  <X className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <input
+          autoFocus
+          aria-label={property.name}
+          aria-invalid={error !== null}
+          placeholder={isUrl ? 'https://…' : t('property.addPlaceholder')}
+          className="h-8 w-full rounded-md border border-[var(--border-default)] bg-transparent px-2 text-sm outline-none"
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setError(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              add();
+            }
+          }}
+        />
+        {error && (
+          <p role="alert" className="mt-1 text-xs text-[var(--error-fg)]">
+            {error}
+          </p>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 /** 按属性类型渲染编辑控件；onChange(null) 表示清除这个值。 */
 export function PropertyEditor({
@@ -794,6 +910,9 @@ export function PropertyEditor({
         />
       );
     }
+    case 'multi_text':
+    case 'multi_url':
+      return <ListPropertyEditor property={property} value={value} onChange={onChange} />;
     default: {
       const shown = draft ?? (value == null ? '' : String(value));
       return (

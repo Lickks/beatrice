@@ -208,7 +208,9 @@
       "checkbox": "Checkbox",
       "url": "URL",
       "actor": "Person",
-      "multi_actor": "People"
+      "multi_actor": "People",
+      "multi_text": "Text list",
+      "multi_url": "URL list"
     },
     "delete": "Delete",
     "deleted": "Property deleted",

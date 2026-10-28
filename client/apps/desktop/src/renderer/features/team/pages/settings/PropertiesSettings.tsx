@@ -35,7 +35,7 @@ import { spaceErrorText } from '../../spaces/spaceForm';
 import { useSpace } from '../../spaces/useSpace';
 import { TeamSelect } from './TeamSelect';
 
-const TYPES: PropertyType[] = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url', 'actor', 'multi_actor'];
+const TYPES: PropertyType[] = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url', 'actor', 'multi_actor', 'multi_text', 'multi_url'];
 const MAX_ACTIVE = 20;
 const hasOptions = (type: PropertyType) => type === 'select' || type === 'multi_select';
 
