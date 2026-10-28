@@ -1,7 +1,7 @@
-"""Team · 追加 · 额度（第 25 项）：W-115 ~ W-117、W-161。只经控制面对外接口（/team/v1 与管理端 RPC）。
+"""Team · 追加 · 额度（第 25 项）：W-115 ~ W-117、W-732。只经控制面对外接口（/team/v1 与管理端 RPC）。
 
 压额度只压用例临时建的数字员工（它自己的 AI 账号），不碰 marcus 和全局默认值：改账号级额度会挡住同时在跑的别的用例。
-W-116、W-117 要数字员工先真跑完一个任务、记下用量；W-161 让数字员工跑到一半额度用完（[双]，周档）。
+W-116、W-117 要数字员工先真跑完一个任务、记下用量；W-732 让数字员工跑到一半额度用完（[双]，周档）。
 """
 
 from __future__ import annotations
@@ -134,7 +134,7 @@ def test_window_exhausted_fails_and_reruns_at_reset_and_tells_owner_once(cp: Cp,
             set_limit(cp, emp["id"], None)
 
 
-@pytest.mark.case("W-161")
+@pytest.mark.case("W-732")
 @pytest.mark.weekly
 @pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ["claude", "codex"])

@@ -1,5 +1,5 @@
 // 个人额度用完后的提示：D-93 已有会话问过一轮后额度用完，再发一条 → 消息流里出现额度用完的提示，
-// 不再静默没反应 [双][A]。D-445 跑到一半额度用完被 Server 叫停 → 横幅写明几点重置后自动继续，
+// 不再静默没反应 [双][A]。D-1387 跑到一半额度用完被 Server 叫停 → 横幅写明几点重置后自动继续，
 // 额度恢复后自动接着跑；取消自动继续后不再续 [双][A]。
 // 额度临时调成 1 只动 lab 上公用号自己的个人上限，收尾按原值恢复（NULL = 跟随全局默认）。
 import assert from 'node:assert/strict';
@@ -87,7 +87,7 @@ test(acc.case('D-93', 'Codex 会话额度用完后再发一条，消息流里出
 });
 
 // ---------------------------------------------------------------------------
-// D-445：跑到一半额度用完被叫停，额度恢复后自动续跑。
+// D-1387：跑到一半额度用完被叫停，额度恢复后自动续跑。
 // ---------------------------------------------------------------------------
 
 const LONG_TASK = 'acc：用 shell 依次执行六次 `sleep 20`（每次单独一条命令），全部跑完后只回复 DONE。';
@@ -144,15 +144,15 @@ async function stopAndResumeAfterRecovery(engine) {
   await waitSessionIdle(page, id, 60_000);
 }
 
-test(acc.case('D-445', 'Claude 会话跑到一半额度用完被叫停，额度恢复后自动续跑'), slower, async () => {
+test(acc.case('D-1387', 'Claude 会话跑到一半额度用完被叫停，额度恢复后自动续跑'), slower, async () => {
   await stopAndResumeAfterRecovery('Claude');
 });
 
-test(acc.case('D-445', 'Codex 会话跑到一半额度用完被叫停，额度恢复后自动续跑'), slower, async () => {
+test(acc.case('D-1387', 'Codex 会话跑到一半额度用完被叫停，额度恢复后自动续跑'), slower, async () => {
   await stopAndResumeAfterRecovery('Codex');
 });
 
-test(acc.case('D-445', '取消自动继续后额度恢复也不续跑'), slower, async () => {
+test(acc.case('D-1387', '取消自动继续后额度恢复也不续跑'), slower, async () => {
   const id = await startLongTask('Claude');
   await withQuotaStopped(id, async (restore) => {
     await press(page.getByRole('button', { name: '取消自动继续', exact: true }));
