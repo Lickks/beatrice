@@ -20,11 +20,12 @@
 
 ### 服务端 — 2026-10-27
 
-- 截止 commit：`1eceb76c24`（本版记录与公告；功能截止同主线 `56ed06c78e`）
+- 截止 commit：`1a6f4deeb6`（手册改成带 Node 库 ALTER 的版本也能一键升级；功能截止同主线 `56ed06c78e`）
+- 重打包：首次打包（截止 `1eceb76c24`，SHA256 `10725a2c6536789ac5b9af1f022aa6d422d8c56848ed7add1bcb8884dc844d3e`）未发版，旧包加 `-superseded-1eceb76c` 后缀留在 217 同目录，不要交付；复用镜像模式因 `client/apps/desktop/forge.config.ts` 变过被脚本拒绝，所以整包重打
 - 上一版：`967ae3287`（1.4.0 实际打包）
-- 产物：测试机 217 `~/beatrice-lab/release-1.5.0/release/1.5.0/server/beatrice-release-1.5.0.tar.gz`（744,579,627 字节）
-- SHA256：`10725a2c6536789ac5b9af1f022aa6d422d8c56848ed7add1bcb8884dc844d3e`
-- 核对：包内 13 个文件，`SHA256SUMS` 全部通过，manifest commit `1eceb76c24` 非 dirty；镜像内 Claude Code 2.1.280、Codex 0.158.0；用 `AWB_BUILD_NPM_REGISTRY=http://10.0.9.226:4873` 构建。按要求快速打包，未重跑 lab 快档和四路真实回复
+- 产物：测试机 217 `~/beatrice-lab/release-1.5.0/release/1.5.0/server/beatrice-release-1.5.0.tar.gz`（744,580,559 字节；本机副本 `C:\bt-rel150\client\release\1.5.0\server\`）
+- SHA256：`cfd3275c7ddf0de7be6e313cbb8f997dfa28038641fd2d6ecc2f54bf21959b09`
+- 核对：包内 13 个文件，`SHA256SUMS` 全部通过，manifest commit `1a6f4deeb6` 非 dirty；镜像内 Claude Code 2.1.280、Codex 0.158.0；用 `AWB_BUILD_NPM_REGISTRY=http://10.0.9.226:4873` 构建。按要求快速打包，未重跑 lab 快档和四路真实回复
 - 表结构：CP 库 v13 → v14（账号表加一列 `kind`，新建 `team_*` 前缀各表，本版不启用），Node 库 v7 → v8（新建 `usage_bindings`）；包内带三份 init 和 `alter-control-1.4.0-to-1.5.0.sql`、`alter-node-1.4.0-to-1.5.0.sql`；升级仅支持 1.4.0 → 1.5.0，三篇手册已改成这个口径。Node 库有 ALTER，Node 不走管理端一键升级
 - 镜像 pin 不变：Claude Code `2.1.280`、Codex `0.158.0`
 
