@@ -6754,7 +6754,11 @@
     "mermaidLightbox": {
       "zoomOut": "축소",
       "zoomIn": "확대",
-      "close": "닫기"
+      "close": "닫기",
+      "export": "내보내기",
+      "exportPng": "PNG 다운로드",
+      "exportSvg": "SVG 다운로드",
+      "exportSource": ".mmd 다운로드"
     },
     "lightbox": {
       "pathCopied": "경로를 복사했습니다",

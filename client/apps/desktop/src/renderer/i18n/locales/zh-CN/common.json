@@ -6776,7 +6776,11 @@
     "mermaidLightbox": {
       "zoomOut": "缩小",
       "zoomIn": "放大",
-      "close": "关闭"
+      "close": "关闭",
+      "export": "导出",
+      "exportPng": "下载 PNG",
+      "exportSvg": "下载 SVG",
+      "exportSource": "下载 .mmd"
     },
     "lightbox": {
       "pathCopied": "路径已复制",

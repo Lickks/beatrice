@@ -16,9 +16,10 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy, Minus, Pen, Plus, X } from 'lucide-react';
+import { Check, Code2, Copy, Download, Image as ImageIcon, Minus, Pen, Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
+import { buildStandaloneSvg, diagramFilenameStem, downloadBlob } from '@/lib/mermaidExport';
 import { resolveExportBackground, svgToPngBlob } from '@/lib/rasterizeToImage';
 import { useCopyAsImage } from './useCopyAsImage';
 import {
@@ -53,6 +54,7 @@ export function MermaidLightbox({ svg, source, onAnnotate, onClose }: MermaidLig
   const [translate, setTranslate] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const [isWheeling, setIsWheeling] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const dragStartRef = useRef<{ x: number; y: number; tx: number; ty: number } | null>(null);
   const isClosingRef = useRef(false);
   const isWheelingRef = useRef(false);
@@ -72,6 +74,25 @@ export function MermaidLightbox({ svg, source, onAnnotate, onClose }: MermaidLig
     }),
     plainText: source,
   }));
+
+  // 导出（PNG / SVG / .mmd，照 Multica 的导出菜单）：文件名取源码首行；PNG 失败不打断查看
+  const exportAs = async (kind: 'png' | 'svg' | 'mmd') => {
+    setExportOpen(false);
+    const stem = diagramFilenameStem(source ?? '');
+    const card = cardRef.current;
+    const background = resolveExportBackground(card);
+    const fontFamily = window.getComputedStyle(card ?? document.body).fontFamily;
+    try {
+      if (kind === 'mmd') downloadBlob(new Blob([source ?? ''], { type: 'text/vnd.mermaid;charset=utf-8' }), `${stem}.mmd`);
+      else if (kind === 'png') downloadBlob(await svgToPngBlob(svg, { background, fontFamily }), `${stem}.png`);
+      else {
+        const standalone = buildStandaloneSvg(svg, { background, fontFamily });
+        if (standalone) downloadBlob(new Blob([standalone], { type: 'image/svg+xml;charset=utf-8' }), `${stem}.svg`);
+      }
+    } catch {
+      /* 栅格化尽力而为，.svg / .mmd 仍可下载 */
+    }
+  };
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => setIsVisible(true));
@@ -334,6 +355,39 @@ export function MermaidLightbox({ svg, source, onAnnotate, onClose }: MermaidLig
         >
           {copiedImage ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
         </ToolbarButton>
+        <div className="relative">
+          <ToolbarButton onClick={() => setExportOpen((v) => !v)} label={t('chat.mermaidLightbox.export')}>
+            <Download className="h-4 w-4" />
+          </ToolbarButton>
+          {exportOpen ? (
+            <div
+              role="menu"
+              className={cn(
+                'absolute bottom-full left-1/2 mb-2 -translate-x-1/2 min-w-[8rem] rounded-lg p-1',
+                'border border-[var(--lightbox-toolbar-border)] bg-[var(--lightbox-toolbar-bg)] backdrop-blur',
+              )}
+            >
+              {(
+                [
+                  ['png', 'exportPng', ImageIcon],
+                  ['svg', 'exportSvg', ImageIcon],
+                  ['mmd', 'exportSource', Code2],
+                ] as const
+              ).map(([kind, key, Icon]) => (
+                <button
+                  key={kind}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void exportAs(kind)}
+                  className="flex w-full items-center gap-2 whitespace-nowrap rounded-md px-2 py-1.5 text-12 text-[var(--lightbox-toolbar-fg)] hover:bg-[var(--lightbox-toolbar-hover-bg)] hover:text-[var(--lightbox-toolbar-fg-hover)]"
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {t(`chat.mermaidLightbox.${key}`)}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
         <ToolbarButton onClick={handleClose} label={t('chat.mermaidLightbox.close')}>
           <X className="h-4 w-4" />
         </ToolbarButton>

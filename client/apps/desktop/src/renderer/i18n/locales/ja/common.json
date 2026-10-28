@@ -6754,7 +6754,11 @@
     "mermaidLightbox": {
       "zoomOut": "縮小",
       "zoomIn": "拡大",
-      "close": "閉じる"
+      "close": "閉じる",
+      "export": "エクスポート",
+      "exportPng": "PNG をダウンロード",
+      "exportSvg": "SVG をダウンロード",
+      "exportSource": ".mmd をダウンロード"
     },
     "lightbox": {
       "pathCopied": "パスをコピーしました",

@@ -6783,7 +6783,11 @@
     "mermaidLightbox": {
       "zoomOut": "Zoom out",
       "zoomIn": "Zoom in",
-      "close": "Close"
+      "close": "Close",
+      "export": "Export",
+      "exportPng": "Download PNG",
+      "exportSvg": "Download SVG",
+      "exportSource": "Download .mmd"
     },
     "lightbox": {
       "pathCopied": "Path copied",

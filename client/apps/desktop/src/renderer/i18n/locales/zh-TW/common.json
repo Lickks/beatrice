@@ -6780,7 +6780,11 @@
     "mermaidLightbox": {
       "zoomOut": "縮小",
       "zoomIn": "放大",
-      "close": "關閉"
+      "close": "關閉",
+      "export": "匯出",
+      "exportPng": "下載 PNG",
+      "exportSvg": "下載 SVG",
+      "exportSource": "下載 .mmd"
     },
     "lightbox": {
       "pathCopied": "路徑已複製",
