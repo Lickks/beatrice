@@ -30,6 +30,7 @@ import logging
 import re
 import secrets
 import sys
+import time
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query
@@ -649,6 +650,23 @@ def _draft_history(messages: list[dict[str, Any]]) -> str:
     return "\n".join(reversed(lines)) or "(none yet)"
 
 
+#: 用户点了「停止」的起草轮（(user_id, turn_id) → 过期时刻）。CP 是单进程，放内存即可；
+#: 多进程部署时取消不会互通，退化成只靠客户端丢弃这一轮的结果。
+_CANCELLED_TURNS: dict[tuple[str, str], float] = {}
+CANCELLED_TURN_TTL = 600.0
+
+
+def cancel_draft_turn(user_id: str, turn_id: str) -> None:
+    now = time.monotonic()
+    for key in [k for k, exp in _CANCELLED_TURNS.items() if exp <= now]:
+        del _CANCELLED_TURNS[key]
+    _CANCELLED_TURNS[(user_id, turn_id)] = now + CANCELLED_TURN_TTL
+
+
+def _draft_turn_cancelled(user_id: str, turn_id: str) -> bool:
+    return bool(turn_id) and _CANCELLED_TURNS.get((user_id, turn_id), 0.0) > time.monotonic()
+
+
 def _draft_session(session: Session, session_id: str, user_id: str) -> tm.TeamEmployeeDraftSession:
     """别人的、不存在的、我已不在空间里的一律 404。"""
     row = session.get(tm.TeamEmployeeDraftSession, session_id)
@@ -702,6 +720,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         message = _text(body.get("message"), "message", MAX_DRAFT_INPUT, required=True)
         engine = _engine(body.get("engine"))
         session_id = _text(body.get("session_id"), "session_id", 64)
+        turn_id = _text(body.get("turn_id"), "turn_id", 64)
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             history, saved = [], {}
@@ -721,6 +740,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             history=_draft_history(history), message=message)
         # 以创建者身份跑一次辅助模型：用量记在他名下，按他的模型分组选模型
         result = _node(ctx, user["id"], "team_oneshot", {"engine": engine, "prompt": prompt}, timeout=120)
+        # 用户在等待期间点了「停止」：这一轮作废，不写会话，免得对话里留下用户没看到的一轮
+        if _draft_turn_cancelled(user["id"], turn_id):
+            raise TeamError("draft turn cancelled", "team_employee_draft_cancelled", status=409)
         out = _parse_draft(str((result or {}).get("text") or ""), {s["id"] for s in skills})
         now = iso()
         history += [{"role": "user", "text": message, "at": now}, {"role": "assistant", "text": out["reply"], "at": now}]
@@ -735,6 +757,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             row.messages_json = history[-MAX_DRAFT_MESSAGES:]
             row.draft_json = {**draft, **out["patch"]}
             return ok({"session_id": row.id, "reply": out["reply"], "patch": out["patch"], "messages": row.messages_json})
+
+    @router.post("/v1/spaces/{space_id}/employees/draft/cancel")
+    def cancel_draft(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)):
+        turn_id = _text(body.get("turn_id"), "turn_id", 64, required=True)
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+        cancel_draft_turn(user["id"], turn_id)
+        return ok({"cancelled": True})
 
     @router.get("/v1/spaces/{space_id}/employees/draft-sessions")
     def list_draft_sessions(space_id: str, user: dict = Depends(current_user)):

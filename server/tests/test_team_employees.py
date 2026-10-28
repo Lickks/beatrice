@@ -395,6 +395,38 @@ def test_draft_goes_through_creators_node_oneshot() -> None:
     assert [r["id"] for r in h.client.get(f"{url}-sessions", headers=alice["headers"]).json()["result"]] == [out["session_id"]]
 
 
+def test_cancelled_draft_turn_is_dropped_without_touching_the_session() -> None:
+    h = TeamHarness(node_handler=lambda *_: {"text": '{"reply": "好", "name": "PR 审查"}'})
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    sid = _space(h, alice)
+    _add(h, alice, sid, bob)
+    url = f"/team/v1/spaces/{sid}/employees/draft"
+    first = h.client.post(url, json={"message": "审 PR", "engine": "claude"}, headers=alice["headers"]).json()["result"]
+
+    # 用户点了停止：这一轮跑完也作废，会话里不留这一轮
+    cancel = h.client.post(f"{url}/cancel", json={"turn_id": "t-stop"}, headers=alice["headers"])
+    assert cancel.status_code == 200 and cancel.json()["result"] == {"cancelled": True}
+    r = h.client.post(url, json={"message": "再加一条", "engine": "claude", "session_id": first["session_id"], "turn_id": "t-stop"},
+                      headers=alice["headers"])
+    assert (r.status_code, r.json()["code"]) == (409, "team_employee_draft_cancelled")
+    got = h.client.get(f"/team/v1/employee-draft-sessions/{first['session_id']}", headers=alice["headers"]).json()["result"]
+    assert len(got["messages"]) == 2
+
+    # 首轮被取消：不建会话，草稿列表里还是只有前面那一段
+    r = h.client.post(url, json={"message": "x", "engine": "claude", "turn_id": "t-stop"}, headers=alice["headers"])
+    assert r.status_code == 409
+    assert [x["id"] for x in h.client.get(f"{url}-sessions", headers=alice["headers"]).json()["result"]] == [first["session_id"]]
+
+    # 取消只对取消的人和那一轮生效：别人同名 turn_id、自己另一轮、不带 turn_id 都照常
+    assert h.client.post(url, json={"message": "x", "engine": "claude", "turn_id": "t-stop"}, headers=bob["headers"]).status_code == 200
+    assert h.client.post(url, json={"message": "x", "engine": "claude", "turn_id": "t-next"}, headers=alice["headers"]).status_code == 200
+    assert h.client.post(url, json={"message": "x", "engine": "claude"}, headers=alice["headers"]).status_code == 200
+    # 不是成员、没带 turn_id 的取消都被拒
+    carol = h.add_user("carol")
+    assert h.client.post(f"{url}/cancel", json={"turn_id": "t"}, headers=carol["headers"]).status_code == 404
+    assert h.client.post(f"{url}/cancel", json={}, headers=alice["headers"]).status_code == 400
+
+
 def test_draft_is_multi_turn_resumable_and_private() -> None:
     replies = iter([])
     h = TeamHarness(node_handler=lambda *_: {"text": next(replies)})
