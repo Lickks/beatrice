@@ -49,6 +49,12 @@
   - `build-info.json`（打包提交 `aeee46f650`、Electron 42.11.12、本机库迁移到 0111）、`发版公告-1.5.0.json`
 - 验收：打包冒烟测试被本机文件加密软件拦下（迁移记录文件重命名报 `EXDEV`，与「下载失败」同类），用 `--skip-smoke` 完成打包；首轮冒烟曾拦下 `@mixmark-io/domino` 没进包（启动报找不到模块，浏览器配方依赖），补进 `forge.config.ts` 后再跑冒烟已越过模块加载。包内 drizzle 迁移 113 份齐全。**安装包没有实机装过，发布前请在一台没有加密软件的机器上装一次看能否启动**
 - 打包注意：本机内存紧时 Rust 更新器编译会 OOM，打包前先停掉 Beatrice-dev，并加 `CARGO_BUILD_JOBS=1`
+- Linux x64 补打（2026-10-28，给 Debian 12 机器用）：`release/1.5.0/client/linux-x64/`（开发工作区检出，已同步一份到本机 `C:\bt-rel150\client\release\1.5.0\client\linux-x64\`），代码同 `aeee46f650` 之后的 `release/1.5.0`（含隐藏未开放入口的提交），打包改动在分支 `task/linux-1.5.0`（`b031e3f1cc`，由 1.4.0 的 Linux 打包提交 `9c039304f` 摘入并补一处守卫函数改名，不合回主线，主线仍只发 Windows）
+  - `beatrice-1.5.0-amd64.deb`（`sudo apt install ./beatrice-1.5.0-amd64.deb`，205,658,264 字节）SHA256：`60a3030f736e5ebc40612864f6da11b8f303291c226d15c820940d56843f60b0`
+  - `beatrice-1.5.0-linux-x64.tar.gz`（解压即用，260,373,023 字节）SHA256：`4a8395f7f677c3d8a8986b12f8abeb9f78904901597b6305b95546167c4bdb75`
+  - 无热更新，升级要手动换包；Windows 专属的右键菜单、文件关联、录音时静音系统声音不可用
+  - 验收：217 上 Debian 12 容器内 `apt install` deb 依赖齐全，`--smoke-test` 通过（`schema_version=112`）；开发工作区缺图形库没跑打包自带的冒烟，用 `--skip-smoke`；界面未在真机走查
+  - 打包注意：开发工作区拉 Electron 运行时（GitHub 与 npmmirror 都只有约 100 KB/s）要二十多分钟，先下到本地再起本地镜像、设 `ELECTRON_MIRROR` 指过去；镜像目录要同时有 `42.11.12/` 和 `v42.11.12/`（安装脚本与打包器的路径前缀不同）
 - 公告：`docs/release/发版公告-1.5.0.json`（53 条：新功能 4、改进 24、修复 25）；需配合服务端 1.5.0 使用
 - 本机库迁移：自 1.4.0 起新增，旧数据自带迁移（打包冒烟核对最新迁移号）
 
