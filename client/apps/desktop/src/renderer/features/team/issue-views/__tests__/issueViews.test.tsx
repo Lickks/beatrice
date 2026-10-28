@@ -984,7 +984,8 @@ describe('IssueTableView in-place editing', () => {
     fireEvent.click(screen.getByLabelText('column.project'));
     fireEvent.click(screen.getByText('Apollo'));
     expect(onEdit).toHaveBeenLastCalledWith(target, { project_id: 'pr1' });
-    fireEvent.click(screen.getByLabelText('action.clear'));
+    fireEvent.click(screen.getByText('2026-03-01').closest('button')!);
+    fireEvent.click(document.querySelector('[data-date-empty]')!);
     expect(onEdit).toHaveBeenLastCalledWith(target, { due_date: null });
   });
 
