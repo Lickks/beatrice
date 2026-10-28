@@ -10,8 +10,8 @@
  * 两种模式是同一份草稿（照 Multica draft-store：手动的标题 / 描述 / 属性和数字员工模式的那段话存在一起）：「丢弃草稿」和建好都两边一起清掉。
  * 恢复出来的字只在写它的那种模式里自动填上：打开时当前模式这边没字、另一种模式那边有字，或者没改过恢复的内容就切到另一种模式，
  * 都不自动带过去，顶部换成一条「有一份未提交的草稿（40 分钟前）[恢复] [丢弃]」；点「恢复」才带进当前模式，不理它直接写就当重新开始、旧的那份不要了。
- * 草稿把已上传的附件（回形针选的、描述里嵌的图 / 文件卡片）一起存，恢复后创建照样挂到新任务上。
- * 描述里粘贴 / 拖入的图片和文件当场放上传占位、传完换成图片 / 文件卡片（嵌入附件，没传完不能创建）；回形针选的、拖到描述以外地方的文件进下面的附件小条。
+ * 草稿把已上传的附件（描述里嵌的图 / 文件卡片）一起存，恢复后创建照样挂到新任务上。
+ * 粘贴、拖入（拖到弹窗任何位置）、点底部回形针选的图片和文件三种方式一样：在光标处放上传占位、传完换成图片 / 文件卡片（嵌入附件，没聚焦过接在末尾，没传完不能创建），没有待提交附件条。
  * 草稿里没写字（标题、描述、那段话都空）就不恢复，重新从「待办」开始：只改过状态 / 负责人的空草稿不会悄悄带到下一次。
  * 建好后由调用方提示（`useIssueCreatedToast`：「已创建 UX-n · 查看」），留在当前页面。开「继续创建」时照 Multica resetForNextIssue：
  * 只留负责人（和打开时的预填），状态回到「待办」、其余属性清空。
@@ -41,7 +41,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { CreateHandoffHint } from '../workflows/CreateHandoffHint';
-import { AttachmentDraft, FileDropOverlay, uploadFiles, useFileDropZone, useUploads, type UploadedBlob } from './attachments';
+import { FileDropOverlay, FileUploadButton, LegacyDraftAttachments, uploadFiles, useFileDropZone, type UploadedBlob } from './attachments';
 import { resolveIssueRef } from './detail/CommentComposer';
 import { useMentionPicker } from './detail/useMentionPicker';
 import { SourceContextPreviewCard, useSourceContextFailure } from './detail/SourceContext';
@@ -268,22 +268,17 @@ export function CreateIssueDialog({
   const catalog = useIssueCatalog();
   const [draft, setDraft] = useState<IssueDraft>({ ...EMPTY, ...defaults });
   const [files, setFilesState] = useState<UploadedBlob[]>([]);
-  /** 增删附件：不带预填打开时同步进草稿（Esc 关掉再打开，正文里嵌的图和小条里的附件都还在） */
+  /** 增删附件：不带预填打开时同步进草稿（Esc 关掉再打开，正文里嵌的图和文件卡片都还在） */
   const setFiles = (update: (cur: UploadedBlob[]) => UploadedBlob[]) =>
     setFilesState((cur) => {
       const next = update(cur);
       if (keepDraft.current) issueDrafts.save(spaceId, { files: next });
       return next;
     });
-  // 回形针选的、拖进弹窗（描述以外的地方）的文件进附件小条；在描述里粘贴 / 拖入的嵌在描述里。都传成附件，随任务一起提交
-  const uploads = useUploads(spaceId);
-  const attach = async (picked: File[]) => {
-    const blobs = await uploads.upload(picked);
-    if (blobs.length) setFiles((cur) => [...cur, ...blobs]);
-    return blobs;
-  };
   // 描述、数字员工创建那段话里的 @ 弹层和任务编号自动链接（和评论、详情页描述一样；两种模式的编辑器不同时存在，共用一个）
   const picker = useMentionPicker({ spaceId, placement: 'below' });
+  // 回形针选的、拖进弹窗（描述以外的地方）的文件和在描述里粘贴 / 拖入的一样：在光标处放占位、传完嵌在描述里（没聚焦过接在末尾），随任务一起提交
+  const attach = (picked: File[]) => picker.editor.current?.uploadFiles(picked);
   /** 描述 / 那段话里有还没传完（或传失败还没移除）的粘贴文件：挡住创建 */
   const [uploadingInline, setUploadingInline] = useState(false);
   /**
@@ -305,7 +300,7 @@ export function CreateIssueDialog({
     attachment_ids: files.filter((f) => !f.embedded).map((f) => f.id),
     inline_attachment_ids: files.filter((f) => f.embedded && text.includes(`attachment://${f.id}`)).map((f) => f.id),
   });
-  const drop = useFileDropZone((picked) => void attach(picked), open);
+  const drop = useFileDropZone(attach, open);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -522,7 +517,7 @@ export function CreateIssueDialog({
   };
 
   const submitQuick = async () => {
-    if (!prompt.trim() || !actorUsable(actor) || busy || uploads.busy) return;
+    if (!prompt.trim() || !actorUsable(actor) || busy) return;
     if (uploadingInline || picker.editor.current?.hasActiveUploads()) {
       setError(t('upload.blocked'));
       return;
@@ -572,7 +567,7 @@ export function CreateIssueDialog({
 
   const submit = async () => {
     if (mode === 'agent') return submitQuick();
-    if (!draft.title.trim() || busy || uploads.busy) return;
+    if (!draft.title.trim() || busy) return;
     if (uploadingInline || picker.editor.current?.hasActiveUploads()) {
       setError(t('upload.blocked'));
       return;
@@ -848,12 +843,11 @@ export function CreateIssueDialog({
             </div>
           )}
           <div className="flex shrink-0 items-center gap-2 px-5 pb-4 pt-2">
-            <AttachmentDraft
-              // 从描述里粘贴 / 拖入嵌进去的图片只在描述里显示，不进这个小条（描述里删掉也不冒出来）
+            <FileUploadButton onSelect={attach} />
+            {/* 旧版本草稿里留下的非嵌入附件照旧列出、能移除；新选的文件都嵌在描述里 */}
+            <LegacyDraftAttachments
               value={files.filter((f) => !f.embedded)}
               onChange={(kept) => setFiles((cur) => [...cur.filter((f) => f.embedded), ...kept])}
-              uploads={uploads}
-              onPick={(picked) => void attach(picked)}
             />
             <span className="flex-1" />
             {uploadingInline && <span className="text-xs text-[var(--text-tertiary)]">{t('upload.blocked')}</span>}
@@ -878,7 +872,7 @@ export function CreateIssueDialog({
                 aria-label={agent ? t('quick.submit') : t('create.submit')}
                 // 缺标题时用 aria-disabled：按钮仍可悬停出提示，点一下把焦点送回标题框（照 Multica）；submit() 自己也会判空
                 aria-disabled={titleMissing || undefined}
-                disabled={uploads.busy || uploadingInline || (!!anchorCommentId && !source.preview) || (agent && (!prompt.trim() || !actorUsable(actor)))}
+                disabled={uploadingInline || (!!anchorCommentId && !source.preview) || (agent && (!prompt.trim() || !actorUsable(actor)))}
                 className={cn(titleMissing && 'cursor-not-allowed opacity-60')}
                 loading={busy}
                 onClick={() => (titleMissing ? titleRef.current?.focus() : void submit())}

@@ -33,7 +33,7 @@ export type { RunChoice, RunShape } from './runConfirm';
 export { issueQuery, useIssues } from './useIssues';
 export type { IssueFilters, MyIssuesScope } from './useIssues';
 export * from './types';
-export { AttachmentCards, AttachmentDraft, uploadFiles } from './attachments';
+export { AttachmentCards, FileUploadButton, uploadFiles } from './attachments';
 export type { UploadedBlob } from './attachments';
 export { CreateIssueDialog } from './CreateIssueDialog';
 export type { IssueDraft } from './CreateIssueDialog';

@@ -69,7 +69,6 @@
     "descriptionPlaceholder": "Write the project background, goals and conventions…",
     "descriptionSaveFailed": "Description not saved: {{error}}",
     "descriptionRetry": "Retry",
-    "descriptionUploading": "Uploading…",
     "notFound": "This project does not exist or was deleted.",
     "failedRuns_one": "{{count}} issue failed to run",
     "failedRuns_other": "{{count}} issues failed to run"

@@ -72,9 +72,10 @@ describe('ProjectDescription', () => {
     rerender(<ProjectDescription spaceId="s1" projectId="p1" value="three" onSaved={() => {}} />);
     expect(el.editor.getText()).toBe('two!');
   });
-  it('a pasted image and a dropped file go into the text as attachment references and are saved with it', async () => {
+  it('a pasted image, a dropped file and a paperclip-picked file go into the text as attachment references and are saved with it', async () => {
     api.upload.mockResolvedValueOnce({ id: 'b1', filename: 'shot.png', size_bytes: 1, content_type: 'image/png' });
     api.upload.mockResolvedValueOnce({ id: 'b2', filename: 'note.txt', size_bytes: 1, content_type: 'text/plain' });
+    api.upload.mockResolvedValueOnce({ id: 'b3', filename: 'clip.txt', size_bytes: 1, content_type: 'text/plain' });
     api.patch.mockImplementation(async (_u: string, body: { description: string }) => ({ id: 'p1', description: body.description }));
     render(<ProjectDescription spaceId="s1" projectId="p1" value="spec" onSaved={() => {}} />);
     const el = (await screen.findByLabelText('detail.descriptionPlaceholder')) as Ed;
@@ -91,12 +92,15 @@ describe('ProjectDescription', () => {
     const zone = el.closest('.relative') as HTMLElement;
     fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [new File(['x'], 'note.txt', { type: 'text/plain' })] } });
     await waitFor(() => expect(api.upload).toHaveBeenCalledTimes(2));
+    fireEvent.change(screen.getByLabelText('attachment.add', { selector: 'input' }), { target: { files: [new File(['z'], 'clip.txt', { type: 'text/plain' })] } });
+    await waitFor(() => expect(api.upload).toHaveBeenCalledTimes(3));
 
     await waitFor(
       () => {
         const last = api.patch.mock.calls.at(-1)?.[1] as { description: string } | undefined;
         expect(last?.description).toContain('![shot.png](attachment://b1)');
         expect(last?.description).toContain('[note.txt](attachment://b2)');
+        expect(last?.description).toContain('[clip.txt](attachment://b3)');
       },
       { timeout: 3500 },
     );

@@ -14,6 +14,7 @@ import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 
 import { teamApi } from '../api';
+import { FileDropOverlay, FileUploadButton, useFileDropZone } from '../issues/attachments';
 import { resolveIssueRef } from '../issues/detail/CommentComposer';
 import { useMentionPicker } from '../issues/detail/useMentionPicker';
 import { DialogHeader } from '../issues/DialogHeader';
@@ -49,6 +50,9 @@ export function CreateProjectDialog({
   const [editorKey, setEditorKey] = useState(0);
   const [uploading, setUploading] = useState(false);
   const picker = useMentionPicker({ spaceId, placement: 'below' });
+  /** 粘贴 / 拖入（弹窗任何位置）/ 回形针选的文件都在描述光标处放占位上传（没聚焦过接在末尾） */
+  const attach = (files: File[]) => picker.editor.current?.uploadFiles(files);
+  const drop = useFileDropZone(attach, open);
   const [status, setStatus] = useState<ProjectStatus>('planned');
   const [priority, setPriority] = useState<ProjectPriority>('none');
   const [lead, setLead] = useState('');
@@ -116,7 +120,9 @@ export function CreateProjectDialog({
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit();
           }}
+          {...drop.dropZoneProps}
         >
+          {drop.isDragOver && <FileDropOverlay />}
           <DialogHeader title={t('page.new')} subtitle={t('page.emptyHint')} />
           <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-6 pb-3">
             <div className="flex items-center gap-2">
@@ -211,7 +217,8 @@ export function CreateProjectDialog({
             <DateChip label={t('field.dueDate')} value={dueDate} onChange={setDueDate} />
           </div>
           <div className="flex shrink-0 items-center justify-end gap-2 px-5 pb-4 pt-2">
-            {error && <span className="mr-auto text-xs text-[var(--error-fg)]">{error}</span>}
+            <FileUploadButton onSelect={attach} />
+            {error ? <span className="mr-auto text-xs text-[var(--error-fg)]">{error}</span> : <span className="mr-auto" />}
             <Button variant="secondary" size="md" onClick={() => onOpenChange(false)}>
               {t('action.cancel')}
             </Button>

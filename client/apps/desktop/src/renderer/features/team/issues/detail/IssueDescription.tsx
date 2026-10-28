@@ -6,17 +6,18 @@
  *   没改过时别人（员工、别的成员）改了描述，编辑器直接换成新内容
  * - 打 `@` 选成员 / 数字员工 / 小队 / 项目 / 任务，打完任务编号（如 ABC-12）再敲空格自动变任务提及（和评论一样）
  * - 粘贴 / 拖进编辑器的文件当场在光标处放一个上传占位，传完原位换成图片（`![名字](attachment://<blob_id>)`）或文件卡片，同时挂成任务附件并标成「从正文嵌入」；
- *   嵌入的附件不进下面的附件卡片行（正文里把图删了也不冒出来，记录留着，撤销能恢复）；回形针、附件区加的才列在下面
- * - 下方一行：任务本身的表情回应、加表情、加附件（Multica ReactionBar + FileUploadButton）；
- *   再下面是描述附件卡片，上传者或 owner / admin 可删，点开应用内预览；文件拖到描述区外圈、点回形针，只挂附件卡片
+ *   嵌入的附件不进下面的附件卡片行（正文里把图删了也不冒出来，记录留着，撤销能恢复）
+ * - 下方一行：任务本身的表情回应、加表情、加附件（Multica ReactionBar + FileUploadButton）；点回形针、文件拖到描述区外圈，和粘贴 / 拖进编辑器一样：
+ *   嵌在光标处（没聚焦过就接在末尾）并挂成嵌入附件（编辑器的 uploadFiles）；
+ *   再下面是描述附件卡片（员工用工具传的、旧数据里非嵌入的才列在这里），上传者或 owner / admin 可删，点开应用内预览
  */
-import { Paperclip, SmilePlus } from 'lucide-react';
+import { SmilePlus } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { decodeTeamError, teamApi } from '../../api';
 import { AnnotatableDescription } from '../../comments/AnnotatableDescription';
-import { AttachmentCards, FileDropOverlay, uploadFiles, useAttachmentRemoval, useFileDropZone } from '../attachments';
+import { AttachmentCards, FileDropOverlay, FileUploadButton, uploadFiles, useAttachmentRemoval, useFileDropZone } from '../attachments';
 import { useIssueCatalog } from '../catalog';
 import type { TeamIssue } from '../types';
 import { EmojiPicker, Reactions } from './Reactions';
@@ -49,8 +50,6 @@ export function IssueDescription({
   const [conflict, setConflict] = useState(false);
   /** 换成服务端版本时重挂编辑器（它只认初始内容） */
   const [editorKey, setEditorKey] = useState(0);
-  const [uploading, setUploading] = useState(false);
-  const fileInput = useRef<HTMLInputElement>(null);
   // @ 弹层（成员、数字员工、小队、项目、任务）；弹层在编辑器下方，描述在页面上部
   const picker = useMentionPicker({ spaceId: issue.space_id, issueId: issue.id, placement: 'below' });
   const editor = picker.editor;
@@ -159,21 +158,8 @@ export function IssueDescription({
       onError(decodeTeamError(e).message);
     }
   };
-  const attach = async (files: File[]) => {
-    setUploading(true);
-    try {
-      const blobs = await uploadFiles(issue.space_id, files);
-      // attachment_ids 是追加；不带 expected_revision，正在改的描述按内容判冲突，不受它影响
-      onIssue(await teamApi.patch<TeamIssue>(`/team/v1/issues/${issue.id}`, { attachment_ids: blobs.map((b) => b.id) }));
-      onError(null);
-      return blobs;
-    } catch (e) {
-      onError(decodeTeamError(e).message);
-      return [];
-    } finally {
-      setUploading(false);
-    }
-  };
+  /** 回形针选的、拖到描述外圈的文件：和粘贴一样嵌在光标处（见 CommentEditor.uploadFiles） */
+  const attach = (files: File[]) => editor.current?.uploadFiles(files);
   /**
    * 粘贴 / 拖进编辑器的单个文件：传上去、挂成任务附件并标成「从正文嵌入」（inline_attachment_ids），编辑器把占位原位换成图片 / 文件卡片。
    * 嵌入的附件永远不进下面的附件列表；正文里把图删了附件记录也留着，撤销能把图恢复出来。
@@ -190,7 +176,7 @@ export function IssueDescription({
     }
   };
 
-  const drop = useFileDropZone((files) => void attach(files));
+  const drop = useFileDropZone(attach);
 
   const reactions = issue.reactions ?? [];
   // 从正文嵌入的（粘贴 / 拖入）永远不列；其余（回形针、附件区加的）正文里已经引用的也不重复
@@ -256,29 +242,11 @@ export function IssueDescription({
             </button>
           }
         />
-        <input
-          ref={fileInput}
-          type="file"
-          multiple
-          hidden
-          aria-label={t('attachment.add')}
-          onChange={(e) => {
-            const files = Array.from(e.target.files ?? []);
-            e.target.value = '';
-            if (files.length) void attach(files);
-          }}
-        />
-        <button
-          type="button"
-          disabled={uploading}
-          aria-label={t('attachment.add')}
-          title={t('attachment.add')}
+        <FileUploadButton
+          onSelect={attach}
+          iconClass="h-4 w-4"
           className="flex items-center gap-1 rounded-md p-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-          onClick={() => fileInput.current?.click()}
-        >
-          <Paperclip className="h-4 w-4" />
-          {uploading ? t('attachment.uploading') : null}
-        </button>
+        />
       </div>
     </div>
   );

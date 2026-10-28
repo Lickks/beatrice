@@ -197,7 +197,6 @@
   },
   "attachment": {
     "add": "Attach files",
-    "uploading": "Uploading…",
     "delete": "Delete attachment {{name}}",
     "deleteTitle": "Delete this attachment?",
     "deleteDescription": "\"{{name}}\" will be removed from here. This cannot be undone.",

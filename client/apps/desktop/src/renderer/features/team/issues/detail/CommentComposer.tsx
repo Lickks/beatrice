@@ -10,7 +10,8 @@
  * 输入框是富文本编辑器（comments/CommentEditor，照 Multica）：提及是整块的 chip，发送时是结构化链接，任务 chip 可点开任务；
  * 打完任务编号再敲空格或标点，编号就地变成任务 chip（issueAutolink），发送时再把剩下的纯文本编号转一遍。
  * 草稿（正文 + 批注 + 已传好的附件）存本机，刷新可恢复；有批注时上方显示批注计数，发送时拼成引用 + 意见 + 整体回复。
- * 文件可以点回形针选、拖到框上、或直接粘贴（截图），传完进草稿；还在上传时不能发送（照 Multica 上传闸）。
+ * 文件可以点回形针选、拖到框上任何位置（含外圈）、或直接粘贴（截图），三种方式一样：在光标处放上传占位，传完原位换成图片 / 文件卡片
+ * （没聚焦过就接在末尾），挂成嵌入附件，没有待发附件条；还在上传时不能发送（照 Multica 上传闸）。
  *
  * `editing` 给了时是编辑已发的评论（照 Multica comments「编辑和删除」）：同一个编辑器和 @ 候选，触发预览只算新加的 @，
  * 可取消勾选；能再加附件（已有附件在评论卡片上删）；不织进、不停止运行。按钮是「取消 / 保存」。
@@ -39,7 +40,7 @@ import { CommentEditor, type CommentEditorHandle, type ComposerTrigger } from '.
 import { ReplyAnnotations } from '../../comments/ReplyAnnotations';
 import { useQuickActionSlash } from '../../quick-actions/useQuickActionSlash';
 import { recentIssues } from '../../search/recentIssues';
-import { AttachmentDraft, FileDropOverlay, uploadFiles, useFileDropZone, useUploads } from '../attachments';
+import { FileDropOverlay, FileUploadButton, LegacyDraftAttachments, uploadFiles, useFileDropZone } from '../attachments';
 import { useIssueCatalog } from '../catalog';
 import { isNote, mentionMarkdown, mentionText } from '../mentions';
 import { ProjectIcon } from '../../projects/pickers';
@@ -257,22 +258,17 @@ export function CommentComposer({
   const annotations = draft.annotations;
   const replyParent = draft.replyTarget?.commentId ?? parentId;
   const targetGone = Boolean(draft.replyTarget && canReplyTo && !canReplyTo(draft.replyTarget.commentId));
-  /** 草稿里所有附件：附件小条里的（回形针、拖到框上）+ 从正文粘贴 / 拖入嵌进去的（embedded，不进小条） */
+  /** 草稿里所有附件：从正文粘贴 / 拖入 / 回形针嵌进去的（embedded）+ 旧版本草稿里留下的非嵌入附件（files，照旧列出） */
   const draftFiles = draft.attachments;
   const files = useMemo(() => draftFiles.filter((f) => !f.embedded), [draftFiles]);
-  const uploads = useUploads(issue.space_id);
   /** 正文里有还没传完（或传失败还没移除）的粘贴文件：挡住发送 */
   const [uploadingInline, setUploadingInline] = useState(false);
-  /** 上传期间草稿被发出 / 清空，传完的就不再落进来（drafts 代次） */
-  const attach = (picked: File[]) => {
-    const key = draftKey;
-    const generation = commentDrafts.generation(key);
-    void uploads.upload(picked).then((blobs) => commentDrafts.addAttachments(key, blobs, generation));
-  };
+  /** 粘贴 / 拖进 / 回形针选的文件（回复框壳里先选的）：编辑器在光标处放占位上传 */
+  const attach = (picked: File[]) => editor.current?.uploadFiles(picked);
   useEffect(() => {
     if (pickedFiles?.length) attach(pickedFiles);
   }, []);
-  /** 粘贴 / 拖进编辑器的单个文件：传上去，进草稿并标成「从正文嵌入」，编辑器把占位原位换成图片 / 文件卡片 */
+  /** 单个文件：传上去，进草稿并标成「从正文嵌入」，编辑器把占位原位换成图片 / 文件卡片；上传期间草稿被发出 / 清空，传完的就不再落进来（drafts 代次） */
   const embedFile = async (file: File) => {
     const key = draftKey;
     const generation = commentDrafts.generation(key);
@@ -454,7 +450,7 @@ export function CommentComposer({
   const embeddedIds = draftFiles.filter((f) => f.embedded && markdown.includes(`attachment://${f.id}`)).map((f) => f.id);
   const attachedCount = files.length + embeddedIds.length;
   const triggered = (preview?.employees ?? []).filter((e) => !suppressed.has(e.id));
-  const canSend = hasReplyIntent(markdown, annotations) && !busy && !uploads.busy && !uploadingInline && !targetGone;
+  const canSend = hasReplyIntent(markdown, annotations) && !busy && !uploadingInline && !targetGone;
   /** 这条评论会路由给、正在这个任务上跑（或刚领走）的运行；编辑不织进也不停止运行 */
   const activeRun = editing
     ? undefined
@@ -569,7 +565,6 @@ export function CommentComposer({
         }}
         onTrigger={onTrigger}
         onKeyDown={onKeyDown}
-        onFiles={attach}
         onUploadFile={embedFile}
         onUploadingChange={setUploadingInline}
         resolveIssueRef={(ref) => (ref.startsWith(`${prefix}-`) ? resolveIssueRef(issue.space_id, ref) : Promise.resolve(null))}
@@ -689,11 +684,10 @@ export function CommentComposer({
       )}
       {attachmentsBlockSteer && <p className="px-3 pb-1 text-xs text-[var(--text-tertiary)]">{t('steer.attachmentNotice')}</p>}
       <div className="flex items-center gap-2 px-2 pb-2">
-        <AttachmentDraft
+        <FileUploadButton onSelect={attach} />
+        <LegacyDraftAttachments
           value={files}
           onChange={(next) => files.filter((f) => !next.includes(f)).forEach((f) => commentDrafts.removeAttachment(draftKey, f.id))}
-          uploads={uploads}
-          onPick={attach}
         />
         {isNote(markdown) && <span className="text-xs text-[var(--text-tertiary)]">{t('comment.noteHint')}</span>}
         <span className="flex-1" />

@@ -197,7 +197,6 @@
   },
   "attachment": {
     "add": "Attach files",
-    "uploading": "Uploading…",
     "delete": "添付ファイル {{name}} を削除",
     "deleteTitle": "この添付ファイルを削除しますか？",
     "deleteDescription": "「{{name}}」をここから削除します。元に戻せません。",

@@ -4,7 +4,7 @@
  * 退格整块删；其余是纯文字，Enter 换行、Shift+Enter 软换行。进出都是 Markdown：一段一行，提及是
  * `[@名字](mention://…)`，粘贴 / 插入带结构化提及的 Markdown 时变成 chip。
  *
- * `onFiles` 给了时（评论、任务描述）：粘贴 / 拖进来的文件交给它上传（照 Multica extensions/file-upload 的 handlePaste / handleDrop）。
+ * `onFiles` 给了时：粘贴 / 拖进来的文件交给它上传（照 Multica extensions/file-upload 的 handlePaste / handleDrop）。
  * `lists` 时再给 `onUploadFile`：粘贴 / 拖进来的文件当场在原位放占位（文件名 + 转圈），传完原位换成图片 / 文件卡片，失败占位变红可移除
  * （见 uploadPlaceholder）；有占位时 `hasActiveUploads()` 为真，宿主据此挡住发送 / 创建（照 Multica use-upload-gate）。
  *
@@ -88,6 +88,8 @@ export interface CommentEditorHandle {
   insertText(text: string): void;
   /** 在光标处放上传好的文件：图片嵌进正文原位，其余文件是光标所在段落后面的一张文件卡片（见 richNodes） */
   insertAttachment(blob: { id: string; filename: string; content_type: string }): void;
+  /** 点回形针 / 拖到输入框外圈的文件：和粘贴、拖进正文一个效果，在光标处放上传占位并上传；编辑器没聚焦过就接在末尾（需要 `lists` + `onUploadFile`） */
+  uploadFiles(files: File[]): void;
   /** 光标在列表项、代码块、引用、表格里：回车是编辑器自己的换行 / 续项，发送框不要把它当发送键 */
   inBlock(): boolean;
   /** 有还在传的或传失败还没移除的上传占位（提交时现读，按钮的禁用态会慢一帧；见 uploadPlaceholder） */
@@ -263,6 +265,8 @@ export const CommentEditor = forwardRef<
   const handlers = useRef({ onChange, onTrigger, onKeyDown, onFiles, onUploadFile, onUploadingChange, t });
   handlers.current = { onChange, onTrigger, onKeyDown, onFiles, onUploadFile, onUploadingChange, t };
   const uploading = useRef(false);
+  /** 编辑器聚焦过：光标是用户放的，回形针 / 外圈拖入的文件落在那里；没聚焦过接在末尾 */
+  const touched = useRef(false);
   const resolver = useRef(resolveIssueRef);
   resolver.current = resolveIssueRef;
   const [linkOpen, setLinkOpen] = useState(false);
@@ -395,6 +399,9 @@ export const CommentEditor = forwardRef<
       handlers.current.onTrigger(triggerAt(e.view));
     },
     onSelectionUpdate: ({ editor: e }) => handlers.current.onTrigger(triggerAt(e.view)),
+    onFocus: () => {
+      touched.current = true;
+    },
     onBlur: () => handlers.current.onTrigger(null),
   });
 
@@ -433,6 +440,18 @@ export const CommentEditor = forwardRef<
           const { $to } = editor.state.selection;
           editor.chain().focus().insertContentAt($to.after($to.depth > 0 ? 1 : 0), { type: 'fileCard', attrs: { id: blob.id, name: blob.filename } }).run();
         }
+      },
+      uploadFiles(files) {
+        if (!editor || !files.length) return;
+        if (!touched.current) {
+          // 没聚焦过：光标挪到末尾；最后一块不是文字块（文件卡片、列表…）就补一个空段落放占位
+          if (!editor.state.doc.lastChild?.isTextblock) {
+            editor.view.dispatch(editor.state.tr.insert(editor.state.doc.content.size, editor.state.schema.nodes.paragraph.create()));
+          }
+          const { doc } = editor.state;
+          editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(doc, doc.content.size - 1)));
+        }
+        startUploads(editor.view, files);
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps

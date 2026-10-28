@@ -15,7 +15,7 @@ vi.mock('@/components/chat/ImageLightbox', () => ({ ImageLightbox: ({ src }: { s
 vi.mock('@/features/cc-agent/workdir-browse/PdfPreview', () => ({ PdfPreview: () => <div /> }));
 
 import { AttachmentPreview, type PreviewFile } from '../AttachmentPreview';
-import { AttachmentCards, AttachmentDraft, PreviewSequenceProvider } from '../attachments';
+import { AttachmentCards, LegacyDraftAttachments, PreviewSequenceProvider } from '../attachments';
 import { isThumbnailable, structuredKind, THUMB_MAX_BYTES } from '../previewKind';
 import { compareCells, CsvTable, JsonTree, parseDelimited, previewOf, sniffDelimiter } from '../StructuredViews';
 import type { TeamAttachment } from '../types';
@@ -216,17 +216,15 @@ describe('image attachments in place', () => {
     expect(onDelete).toHaveBeenCalled();
   });
 
-  it('pending draft attachments show thumbnails; non-images stay filename chips', async () => {
+  it('leftover draft attachments show thumbnails; non-images stay filename chips', async () => {
     const onChange = vi.fn();
     render(
-      <AttachmentDraft
+      <LegacyDraftAttachments
         value={[
           { id: 'u1', filename: 'pic.png', content_type: 'image/png', size_bytes: 5 },
           { id: 'u2', filename: 'n.txt', content_type: 'text/plain', size_bytes: 5 },
         ]}
         onChange={onChange}
-        uploads={{ busy: false, error: null }}
-        onPick={() => {}}
       />,
     );
     await waitFor(() => expect(document.querySelector('[data-draft-attachment="pic.png"] button[data-thumb="ready"]')).toBeTruthy());

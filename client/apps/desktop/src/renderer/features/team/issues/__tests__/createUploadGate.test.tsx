@@ -162,6 +162,47 @@ describe('new issue dialog: pasted files in the description', () => {
   });
 });
 
+describe('new issue dialog: paperclip and outer-ring drop embed like paste', () => {
+  const json = (el: Element) => JSON.stringify((el as unknown as { editor: { getJSON: () => unknown } }).editor.getJSON());
+  const pickFile = (file: File) => fireEvent.change(screen.getByLabelText('attachment.add', { selector: 'input' }), { target: { files: [file] } });
+
+  it('manual description: the paperclip puts the file card in the description and creates it as an inline attachment', async () => {
+    upload.mockResolvedValue({ id: 'c1', filename: 'a.zip', size_bytes: 1, content_type: 'application/zip' });
+    render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'T' } });
+    const ed = await screen.findByLabelText('create.descriptionPlaceholder');
+    pickFile(new File(['x'], 'a.zip', { type: 'application/zip' }));
+    await waitFor(() => expect(json(ed)).toContain('"id":"c1"'));
+    expect(document.querySelector('[data-draft-attachment]')).toBeNull();
+    fireEvent.click(submit());
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith('/team/v1/spaces/s1/issues', expect.objectContaining({ attachment_ids: [], inline_attachment_ids: ['c1'] })),
+    );
+  });
+
+  it('agent prompt: a file dropped on the dialog (outside the editor) and the paperclip both land in the prompt', async () => {
+    upload.mockResolvedValueOnce({ id: 'd1', filename: 'drop.png', size_bytes: 1, content_type: 'image/png' });
+    upload.mockResolvedValueOnce({ id: 'd2', filename: 'clip.png', size_bytes: 1, content_type: 'image/png' });
+    post.mockResolvedValue({ run_id: 'r1' });
+    render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
+    fireEvent.click(screen.getByText('quick.toAgent'));
+    const ed = await screen.findByLabelText('quick.placeholder');
+    typeInto('quick.placeholder', 'look');
+    const zone = ed.closest('[role="dialog"]') as HTMLElement;
+    const dataTransfer = { types: ['Files'], files: [new File(['x'], 'drop.png', { type: 'image/png' })] };
+    fireEvent.dragEnter(zone, { dataTransfer });
+    expect(zone.querySelector('[data-file-drop-overlay]')).toBeTruthy();
+    fireEvent.drop(zone, { dataTransfer });
+    await waitFor(() => expect(json(ed)).toContain('attachment://d1'));
+    pickFile(new File(['x'], 'clip.png', { type: 'image/png' }));
+    await waitFor(() => expect(json(ed)).toContain('attachment://d2'));
+    expect(document.querySelector('[data-draft-attachment]')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'quick.submit' }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(post.mock.calls[0][1].inline_attachment_ids.sort()).toEqual(['d1', 'd2']);
+  });
+});
+
 describe('create with a digital employee: the prompt box is the same rich editor', () => {
   it('pasting an image puts a placeholder, blocks sending until it is uploaded, then sends it as an inline attachment', async () => {
     let finish: (b: unknown) => void = () => {};

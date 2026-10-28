@@ -192,22 +192,26 @@ describe('IssueDescription', () => {
     expect(p.onReload).toHaveBeenCalled();
   });
 
-  it('lists description attachments, adds more and deletes one', async () => {
+  it('lists leftover attachments, the paperclip embeds the picked file in the body, and one can be deleted', async () => {
     api.upload.mockResolvedValue({ id: 'b2', filename: 'b.txt', size_bytes: 1, content_type: 'text/plain' });
     api.patch.mockResolvedValue({ ...ISSUE, revision: 4 });
     api.del.mockResolvedValue({ deleted: true });
     const p = props();
     render(<IssueDescription issue={{ ...ISSUE, attachments: [att()] }} {...p} />);
+    const editor = (await screen.findByLabelText('create.descriptionPlaceholder')) as HTMLElement & { editor: { getJSON: () => unknown } };
     expect(screen.getByText('spec.pdf')).toBeTruthy();
     const input = screen.getByLabelText('attachment.add', { selector: 'input' });
     fireEvent.change(input, { target: { files: [new File(['x'], 'b.txt', { type: 'text/plain' })] } });
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { attachment_ids: ['b2'] }));
+    // 回形针选的文件和粘贴一样：占位 → 文件卡片嵌在正文里，挂成 embedded 附件，不进非嵌入列表
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { inline_attachment_ids: ['b2'] }));
+    expect(api.patch).not.toHaveBeenCalledWith('/team/v1/issues/i1', { attachment_ids: ['b2'] });
+    await waitFor(() => expect(JSON.stringify(editor.editor.getJSON())).toContain('"fileCard"'));
     fireEvent.click(screen.getByRole('button', { name: 'attachment.delete' }));
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/attachments/a1'));
     expect(p.onReload).toHaveBeenCalled();
   });
 
-  it('a file dropped on the description is attached as a card; one pasted into the editor is shown inline and not listed twice', async () => {
+  it('a file dropped on the description or pasted into the editor is embedded in the body and not listed twice', async () => {
     api.upload.mockResolvedValueOnce({ id: 'b3', filename: 'drop.png', size_bytes: 1, content_type: 'image/png' });
     api.upload.mockResolvedValueOnce({ id: 'b4', filename: 'paste.png', size_bytes: 1, content_type: 'image/png' });
     api.patch.mockImplementation(async (_url: string, body: Record<string, unknown>) =>
@@ -224,7 +228,8 @@ describe('IssueDescription', () => {
     fireEvent.dragEnter(zone, { dataTransfer });
     expect(zone.querySelector('[data-file-drop-overlay]')).toBeTruthy();
     fireEvent.drop(zone, { dataTransfer });
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { attachment_ids: ['b3'] }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { inline_attachment_ids: ['b3'] }));
+    await waitFor(() => expect(JSON.stringify(editor.editor.getJSON())).toContain('attachment://b3'));
 
     const paste = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown };
     paste.clipboardData = { files: [new File(['y'], 'paste.png', { type: 'image/png' })], types: ['Files'], getData: () => '' };
@@ -245,7 +250,7 @@ describe('IssueDescription', () => {
     rerender(<IssueDescription issue={{ ...ISSUE, revision: 6, description: 'first', attachments: [embedded] }} {...props()} />);
     expect(screen.queryByText('paste.png', { selector: 'span.truncate' })).toBeNull();
     expect(api.del).not.toHaveBeenCalled();
-    // 回形针加的附件即使正文没引用也照列
+    // 员工传的 / 旧数据里非嵌入的附件，正文没引用也照列
     rerender(<IssueDescription issue={{ ...ISSUE, revision: 6, description: 'first', attachments: [embedded, att({ id: 'a5', blob_id: 'b5', filename: 'clip.pdf' })] }} {...props()} />);
     expect(screen.getByText('clip.pdf')).toBeTruthy();
   });

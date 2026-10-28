@@ -5,13 +5,14 @@
  * 别人改了描述（项目事件刷新进来）时，自己没有未存的改动才换成新内容。
  * 和任务描述一样：打 `@` 选成员 / 数字员工 / 小队 / 项目 / 任务，打完任务编号变任务提及；粘贴 / 拖进编辑器的文件当场放上传占位
  * （占位不进 Markdown，自动保存不会把它存出去），传完原位换成图片 / 文件卡片（`attachment://<blob_id>`，文件本身存在团队空间的 blob，
- * 数字员工用 attachment_download 取）。项目没有附件记录，所以没有「从正文嵌入」之分；拖到编辑器外圈的文件传完直接插在光标处。
+ * 数字员工用 attachment_download 取）。项目没有附件记录，所以没有「从正文嵌入」之分；拖到编辑器外圈、点下面的回形针选的文件和粘贴一样，
+ * 在光标处放占位、传完原位换成卡片（没聚焦过接在末尾）。
  */
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { decodeTeamError, teamApi } from '../api';
-import { FileDropOverlay, uploadFiles, useFileDropZone } from '../issues/attachments';
+import { FileDropOverlay, FileUploadButton, uploadFiles, useFileDropZone } from '../issues/attachments';
 import { resolveIssueRef } from '../issues/detail/CommentComposer';
 import { DESCRIPTION_AUTOSAVE_MS } from '../issues/detail/IssueDescription';
 import { useMentionPicker } from '../issues/detail/useMentionPicker';
@@ -42,8 +43,6 @@ export function ProjectDescription({
   const { t } = useTranslation('teamProjects');
   const [editorKey, setEditorKey] = useState(0);
   const [error, setError] = useState('');
-  const [uploadError, setUploadError] = useState('');
-  const [uploading, setUploading] = useState(false);
   const picker = useMentionPicker({ spaceId, placement: 'below' });
   /** base：服务端上次给的描述；draft：编辑器里现在的内容；saving：有一次保存在路上 */
   const s = useRef({ base: value, draft: value, timer: undefined as ReturnType<typeof setTimeout> | undefined, saving: false, again: false });
@@ -101,19 +100,9 @@ export function ProjectDescription({
     st.timer = setTimeout(() => void save(), DESCRIPTION_AUTOSAVE_MS);
   };
 
-  /** 拖到编辑器外圈的文件：传完直接插在光标处 */
-  const attachInline = async (files: File[]) => {
-    setUploading(true);
-    try {
-      for (const blob of await uploadFiles(spaceId, files)) picker.editor.current?.insertAttachment(blob);
-      setUploadError('');
-    } catch (e) {
-      setUploadError(decodeTeamError(e).message);
-    } finally {
-      setUploading(false);
-    }
-  };
-  const drop = useFileDropZone((files) => void attachInline(files));
+  /** 拖到编辑器外圈、回形针选的文件：和粘贴一样在光标处放占位上传 */
+  const attach = (files: File[]) => picker.editor.current?.uploadFiles(files);
+  const drop = useFileDropZone(attach);
 
   return (
     <div className="relative" {...drop.dropZoneProps}>
@@ -141,12 +130,9 @@ export function ProjectDescription({
         />
       </Suspense>
       {picker.popup}
-      {uploading && <p className="mt-1 text-xs text-[var(--text-secondary)]">{t('detail.descriptionUploading')}</p>}
-      {uploadError && (
-        <p role="alert" className="mt-1 text-xs text-[var(--error-fg)]">
-          {uploadError}
-        </p>
-      )}
+      <div className="mt-1 flex items-center">
+        <FileUploadButton onSelect={attach} />
+      </div>
       {error && (
         <p role="alert" className="mt-1 flex items-center gap-2 text-xs text-[var(--error-fg)]">
           <span>{t('detail.descriptionSaveFailed', { error })}</span>

@@ -197,7 +197,6 @@
   },
   "attachment": {
     "add": "添加附件",
-    "uploading": "上传中…",
     "delete": "删除附件 {{name}}",
     "deleteTitle": "删除这个附件？",
     "deleteDescription": "「{{name}}」会从这里移除，无法撤销。",

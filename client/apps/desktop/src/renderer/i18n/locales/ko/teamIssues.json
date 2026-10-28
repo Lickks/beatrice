@@ -197,7 +197,6 @@
   },
   "attachment": {
     "add": "Attach files",
-    "uploading": "Uploading…",
     "delete": "첨부 파일 {{name}} 삭제",
     "deleteTitle": "이 첨부 파일을 삭제할까요?",
     "deleteDescription": "\"{{name}}\"이(가) 여기에서 제거됩니다. 되돌릴 수 없습니다.",

@@ -69,7 +69,6 @@
     "descriptionPlaceholder": "프로젝트 배경, 목표, 규칙을 적어 보세요…",
     "descriptionSaveFailed": "설명을 저장하지 못했습니다: {{error}}",
     "descriptionRetry": "다시 시도",
-    "descriptionUploading": "업로드 중…",
     "notFound": "프로젝트가 없거나 삭제되었습니다.",
     "failedRuns_one": "작업 {{count}}개 실행 실패",
     "failedRuns_other": "작업 {{count}}개 실행 실패"

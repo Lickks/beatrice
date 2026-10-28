@@ -4,7 +4,7 @@
  * 任务描述和评论上的附件卡片带删除（照 Multica DeleteAttachment：上传者本人或 owner / admin），只摘掉附件、不删文件本身。
  * 图片附件原位显示成缩略图（点开是看图层），其余是文件卡片；两种都带「下载」（弹另存为）。
  * 任务页 / 对话用 PreviewSequenceProvider 把一页里的附件排成一串，打开任意一个都能翻上一个 / 下一个（照 Multica PreviewSequenceProvider）。
- * 待发条（评论草稿、新建任务弹窗）上传好的图片同样显示缩略图。
+ * 评论、描述、新建任务弹窗里选的 / 拖的 / 粘贴的文件一律嵌在编辑器光标处（FileUploadButton → 编辑器 uploadFiles），没有待发条。
  */
 import { Download, Paperclip, X } from 'lucide-react';
 import {
@@ -91,33 +91,6 @@ export function dedupFiles(files: ArrayLike<File>): File[] {
   });
 }
 
-/**
- * 上传状态：`upload` 返回传好的 blob（失败返回空数组、错误写进 error）。结果交给调用方的回调写去哪里由调用方定，
- * 组件卸载了也照样落地（评论草稿靠这个在关掉回复框后仍收到附件，照 Multica upload-coordinator）。
- */
-export function useUploads(spaceId: string) {
-  const [pending, setPending] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const upload = useCallback(
-    async (files: File[]): Promise<UploadedBlob[]> => {
-      if (!files.length) return [];
-      setPending((n) => n + 1);
-      try {
-        const out = await uploadFiles(spaceId, files);
-        setError(null);
-        return out;
-      } catch (e) {
-        setError(decodeTeamError(e).message);
-        return [];
-      } finally {
-        setPending((n) => n - 1);
-      }
-    },
-    [spaceId],
-  );
-  return { busy: pending > 0, error, upload };
-}
-
 /** 照 Multica useFileDropZone：拖着文件进来时 isDragOver；编辑器自己处理过的 drop（defaultPrevented）不再重复上传 */
 export function useFileDropZone(onDrop: (files: File[]) => void, enabled = true) {
   const [isDragOver, setIsDragOver] = useState(false);
@@ -165,23 +138,12 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** 草稿里的待提交附件：上传按钮 + 已传列表（可移除）。拖放、粘贴由外层输入框接，同一个 uploads */
-export function AttachmentDraft({
-  value,
-  onChange,
-  uploads,
-  onPick,
-}: {
-  value: UploadedBlob[];
-  onChange: (v: UploadedBlob[]) => void;
-  uploads: { busy: boolean; error: string | null };
-  /** 选好的文件（调用方上传并把结果加进 value） */
-  onPick: (files: File[]) => void;
-}) {
+/** 回形针：点一下选文件（照 Multica FileUploadButton），选好的交给 `onSelect`；调用方把它们交给编辑器 `uploadFiles`，嵌在光标处 */
+export function FileUploadButton({ onSelect, className, iconClass }: { onSelect: (files: File[]) => void; className?: string; iconClass?: string }) {
   const { t } = useTranslation('teamIssues');
   const input = useRef<HTMLInputElement>(null);
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <>
       <input
         ref={input}
         type="file"
@@ -191,24 +153,30 @@ export function AttachmentDraft({
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
           e.target.value = '';
-          if (files.length) onPick(files);
+          if (files.length) onSelect(files);
         }}
       />
       <button
         type="button"
-        disabled={uploads.busy}
         aria-label={t('attachment.add')}
         title={t('attachment.add')}
-        className="flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+        className={className ?? 'flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]'}
         onClick={() => input.current?.click()}
       >
-        <Paperclip className="h-3.5 w-3.5" />
-        {uploads.busy ? t('attachment.uploading') : null}
+        <Paperclip className={iconClass ?? 'h-3.5 w-3.5'} />
       </button>
+    </>
+  );
+}
+
+/** 旧版本存在草稿里、不是嵌在正文里的待提交附件：照旧列出来，能移除（新选的文件都嵌进正文，不再进这里） */
+export function LegacyDraftAttachments({ value, onChange }: { value: UploadedBlob[]; onChange: (v: UploadedBlob[]) => void }) {
+  if (!value.length) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
       {value.map((b) => (
         <DraftItem key={b.id} blob={b} onRemove={() => onChange(value.filter((x) => x.id !== b.id))} />
       ))}
-      {uploads.error && <span className="text-xs text-[var(--error-fg)]">{uploads.error}</span>}
     </div>
   );
 }
