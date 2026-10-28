@@ -322,7 +322,14 @@
       "employee": "數位員工",
       "squad": "小隊",
       "project": "專案"
-    }
+    },
+    "group": {
+      "users": "使用者",
+      "issues": "任務",
+      "cancelled": "已取消"
+    },
+    "searching": "搜尋中...",
+    "noResults": "無結果"
   },
   "preview": {
     "label": "觸發預覽",

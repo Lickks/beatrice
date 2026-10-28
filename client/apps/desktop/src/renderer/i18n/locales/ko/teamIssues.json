@@ -322,7 +322,14 @@
       "employee": "Employee",
       "squad": "Squad",
       "project": "Project"
-    }
+    },
+    "group": {
+      "users": "사용자",
+      "issues": "이슈",
+      "cancelled": "취소됨"
+    },
+    "searching": "검색 중...",
+    "noResults": "결과 없음"
   },
   "preview": {
     "label": "Trigger preview",

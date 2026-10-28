@@ -322,7 +322,14 @@
       "employee": "Employee",
       "squad": "Squad",
       "project": "Project"
-    }
+    },
+    "group": {
+      "users": "Users",
+      "issues": "Issues",
+      "cancelled": "Cancelled"
+    },
+    "searching": "Searching...",
+    "noResults": "No results"
   },
   "preview": {
     "label": "Trigger preview",

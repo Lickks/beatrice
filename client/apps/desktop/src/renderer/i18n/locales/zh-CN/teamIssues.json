@@ -322,7 +322,14 @@
       "employee": "数字员工",
       "squad": "小队",
       "project": "项目"
-    }
+    },
+    "group": {
+      "users": "用户",
+      "issues": "任务",
+      "cancelled": "已取消"
+    },
+    "searching": "搜索中...",
+    "noResults": "无结果"
   },
   "preview": {
     "label": "触发预览",

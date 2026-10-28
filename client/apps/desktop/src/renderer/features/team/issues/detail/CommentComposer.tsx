@@ -40,10 +40,20 @@ import { useQuickActionSlash } from '../../quick-actions/useQuickActionSlash';
 import { recentIssues } from '../../search/recentIssues';
 import { AttachmentDraft, FileDropOverlay, useFileDropZone, useUploads } from '../attachments';
 import { useIssueCatalog } from '../catalog';
-import { isNote, mentionMarkdown, mentionText, type MentionKind } from '../mentions';
+import { isNote, mentionMarkdown, mentionText } from '../mentions';
 import { ProjectIcon } from '../../projects/pickers';
+import { StatusIcon } from '../icons';
 import { ActorAvatar, squadBlocked } from '../pickers';
 import type { TeamComment, TeamIssue, TeamRun, TriggerOutcome } from '../types';
+import {
+  isClosedIssue,
+  isDemoted,
+  isImeComposing,
+  matchesMention,
+  mentionGroupOf,
+  orderMentionOptions,
+  type MentionOption,
+} from './mentionOptions';
 
 interface PreviewEmployee {
   id: string;
@@ -60,13 +70,6 @@ interface Preview {
 
 /** 正在运行的数字员工收到这条评论时怎么处理（照 Multica RecipientAction 的 steer / after_run / restart） */
 type RunningAction = 'steer' | 'after_run' | 'restart';
-
-interface MentionOption {
-  kind: MentionKind;
-  id: string;
-  label: string;
-  hint?: string;
-}
 
 /** 按编号找这个团队空间里的任务；查不到 / 出错是 null */
 export async function resolveIssueRef(spaceId: string, ref: string): Promise<{ id: string; identifier: string } | null> {
@@ -248,6 +251,8 @@ export function CommentComposer({
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const [active, setActive] = useState(0);
   const [issueHits, setIssueHits] = useState<TeamIssue[]>([]);
+  /** issueHits 是按哪段搜索词查回来的；和当前词对不上说明还在查（弹层写「搜索中」而不是「无结果」） */
+  const [hitsFor, setHitsFor] = useState('');
   const quick = useQuickActionSlash(issue.space_id, issue.id);
   const mention = trigger?.char === '@' ? trigger : null;
   const slashAt = trigger?.char === '/' ? trigger : null;
@@ -287,17 +292,21 @@ export function CommentComposer({
   useEffect(() => {
     if (!mention) {
       setIssueHits([]);
+      setHitsFor('');
       return;
     }
     if (!mention.query) {
       setIssueHits(recentIssues(issue.space_id) as TeamIssue[]);
+      setHitsFor('');
       return;
     }
+    const query = mention.query;
     const h = setTimeout(() => {
       teamApi
-        .get<{ issues: TeamIssue[] }>(`/team/v1/spaces/${issue.space_id}/issues?q=${encodeURIComponent(mention.query)}&limit=5`)
+        .get<{ issues: TeamIssue[] }>(`/team/v1/spaces/${issue.space_id}/issues?q=${encodeURIComponent(query)}&limit=5`)
         .then((r) => setIssueHits(r.issues ?? []))
-        .catch(() => setIssueHits([]));
+        .catch(() => setIssueHits([]))
+        .finally(() => setHitsFor(query));
     }, 200);
     return () => clearTimeout(h);
   }, [mention, issue.space_id]);
@@ -317,21 +326,29 @@ export function CommentComposer({
         hint: squadBlocked(catalog.employees, s) ? t('assignee.noAccess') : undefined,
       })),
       { kind: 'all' as const, id: 'all', label: 'all', hint: t('mention.all') },
-    ].filter((o) => o.label.toLowerCase().includes(q));
+    ].filter((o) => matchesMention(o.label, q));
     const issues = issueHits
       .filter((i) => i.id !== issue.id)
-      .map((i) => ({ kind: 'issue' as const, id: i.id, label: i.identifier, hint: i.title }));
+      .map((i) => ({
+        kind: 'issue' as const,
+        id: i.id,
+        label: i.identifier,
+        hint: i.title,
+        status: i.status,
+        category: i.status_category,
+      }));
     // 项目按名字匹配，输入了才列（空 @ 只给人和最近看过的任务）
     const projects = q
       ? catalog.projects
-          .filter((p) => p.title.toLowerCase().includes(q))
+          .filter((p) => matchesMention(p.title, q))
           .slice(0, 2)
           .map((p) => ({ kind: 'project' as const, id: p.id, label: p.title, hint: t('mention.kind.project') }))
       : [];
-    // 人和东西都要露出来：项目 + 任务最多 4 条，其余给成员 / 数字员工 / 小队
-    const things = [...projects, ...issues].slice(0, 4);
-    return [...all.slice(0, 12 - things.length), ...things];
+    // 人和东西都要露出来：项目 + 任务最多 4 条（已取消的排在活着的后面，不挤掉活着的名额），其余给成员 / 数字员工 / 小队
+    const things = [...projects, ...issues].sort((a, b) => Number(isDemoted(a, q)) - Number(isDemoted(b, q))).slice(0, 4);
+    return orderMentionOptions([...all.slice(0, 12 - things.length), ...things], q);
   }, [mention, catalog, issueHits, issue.id, t]);
+  const searching = Boolean(mention?.query) && hitsFor !== mention?.query;
 
   const insertMention = (o: MentionOption) => {
     if (!mention) return;
@@ -354,6 +371,8 @@ export function CommentComposer({
 
   /** 弹层里上下选、Enter / Tab 选中、Esc 关；发送键跟随「应用设置」的发送快捷键（Enter 或 Ctrl/Cmd+Enter，照 Multica send） */
   const onKeyDown = (e: KeyboardEvent): boolean => {
+    // 输入法正在组词：回车上屏拼音、方向键选字，都是输入法的，不选候选也不发送
+    if (isImeComposing(e)) return false;
     const items = mention ? options.length : slashAt ? slashItems.length : 0;
     if (items) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -496,42 +515,55 @@ export function CommentComposer({
         onFiles={attach}
         resolveIssueRef={(ref) => (ref.startsWith(`${prefix}-`) ? resolveIssueRef(issue.space_id, ref) : Promise.resolve(null))}
       />
-      {mention && options.length > 0 && (
-        <div role="listbox" aria-label={t('mention.label')} className="absolute bottom-full left-2 z-[10001] mb-1 w-80 max-w-[calc(100%-16px)] rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
-          {options.map((o, i) => (
-            <button
-              key={`${o.kind}:${o.id}`}
-              type="button"
-              role="option"
-              aria-selected={i === active}
-              title={o.hint ? `${o.label} · ${o.hint}` : o.label}
-              className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm', i === active && 'bg-[var(--surface-hover)]')}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                insertMention(o);
-              }}
-            >
-              {o.kind === 'all' ? (
-                <AtSign className="h-4 w-4" />
-              ) : o.kind === 'project' ? (
-                <ProjectIcon value={catalog.projects.find((p) => p.id === o.id)?.icon ?? ''} size={15} />
-              ) : o.kind === 'issue' ? null : (
-                <ActorAvatar name={o.label} type={o.kind} id={o.id} />
-              )}
-              <span className={cn('truncate', o.kind === 'issue' ? 'shrink-0 font-mono text-xs' : 'min-w-0 flex-1')}>{mentionText(o.kind, o.label)}</span>
-              {/* 右边写清是成员、数字员工还是小队（不可用时写原因）；类型列不让长名字挤掉，任务标题可以截 */}
-              {(o.hint || o.kind === 'member' || o.kind === 'employee' || o.kind === 'squad') && (
-                <span
-                  className={cn(
-                    'ml-auto truncate text-xs text-[var(--text-tertiary)]',
-                    o.kind === 'issue' ? 'min-w-0' : 'shrink-0 max-w-[45%]',
-                  )}
+      {mention && (options.length > 0 || mention.query) && (
+        <div role="listbox" aria-label={t('mention.label')} className="absolute bottom-full left-2 z-[10001] mb-1 max-h-72 w-80 max-w-[calc(100%-16px)] overflow-y-auto rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
+          {options.length === 0 && (
+            <div className="px-2 py-1.5 text-xs text-[var(--text-tertiary)]">{t(searching ? 'mention.searching' : 'mention.noResults')}</div>
+          )}
+          {options.map((o, i) => {
+            const group = mentionGroupOf(o, mention.query);
+            const header = group !== (i > 0 ? mentionGroupOf(options[i - 1], mention.query) : null) ? group : null;
+            const closed = isClosedIssue(o);
+            return (
+              <div key={`${o.kind}:${o.id}`}>
+                {header && <div className="px-2 pb-0.5 pt-1 text-xs text-[var(--text-tertiary)]">{t(`mention.group.${header}`)}</div>}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={i === active}
+                  title={o.hint ? `${o.label} · ${o.hint}` : o.label}
+                  className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm', i === active && 'bg-[var(--surface-hover)]', closed && 'opacity-60')}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    insertMention(o);
+                  }}
                 >
-                  {o.hint ?? t(`mention.kind.${o.kind}`)}
-                </span>
-              )}
-            </button>
-          ))}
+                  {o.kind === 'all' ? (
+                    <AtSign className="h-4 w-4" />
+                  ) : o.kind === 'project' ? (
+                    <ProjectIcon value={catalog.projects.find((p) => p.id === o.id)?.icon ?? ''} size={15} />
+                  ) : o.kind === 'issue' ? (
+                    <StatusIcon status={o.status ? catalog.status(o.status) : undefined} category={o.category} />
+                  ) : (
+                    <ActorAvatar name={o.label} type={o.kind} id={o.id} />
+                  )}
+                  <span className={cn('truncate', o.kind === 'issue' ? 'shrink-0 font-mono text-xs' : 'min-w-0 flex-1')}>{mentionText(o.kind, o.label)}</span>
+                  {/* 右边写清是成员、数字员工还是小队（不可用时写原因）；类型列不让长名字挤掉，任务标题可以截 */}
+                  {(o.hint || o.kind === 'member' || o.kind === 'employee' || o.kind === 'squad') && (
+                    <span
+                      className={cn(
+                        'ml-auto truncate text-xs text-[var(--text-tertiary)]',
+                        o.kind === 'issue' ? 'min-w-0' : 'shrink-0 max-w-[45%]',
+                        closed && o.kind === 'issue' && 'line-through',
+                      )}
+                    >
+                      {o.hint ?? t(`mention.kind.${o.kind}`)}
+                    </span>
+                  )}
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
       {slashAt && slashItems.length > 0 && (
