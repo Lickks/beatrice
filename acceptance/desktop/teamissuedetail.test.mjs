@@ -285,25 +285,32 @@ test(acc.case('D-285', '评论框和回复框 @ 数字员工：显示「<名字>
   await thread.getByRole('button', { name: `${emp.name} 发送后开始工作` }).waitFor();
 });
 
-test(acc.case('D-286', '执行日志：最近一次运行直接平铺，更早的收在「显示历史运行」，展开后按钮变「收起历史运行」'), weekly, async () => {
+test(acc.case('D-286', '执行日志：只直接列最近 3 次运行，更早的收在「打开时间线 · 还有 N 次」，点开是「运行记录」弹窗'), weekly, async () => {
   const space = await createSpace();
   const emp = await createEmployee(space);
   const issue = await createIssue(space, { status: 'todo', assignee_type: 'employee', assignee_id: emp.id });
+  // 派活起一次运行，之后每次「停掉 → 重试」多出一次，凑够 4 次
   const first = await until(async () => (await runsOf(issue))[0], '派活后没有运行', 60_000);
-  await api('POST', `/team/v1/runs/${first.id}/cancel`);
-  await until(async () => (await runsOf(issue)).find((r) => r.id === first.id && r.status === 'cancelled'), '第一次运行没停下', 60_000);
-  await api('POST', `/team/v1/runs/${first.id}/retry`);
-  const second = await until(async () => (await runsOf(issue)).find((r) => r.id !== first.id), '重试没有新运行', 60_000);
-  await api('POST', `/team/v1/runs/${second.id}/cancel`);
-  await until(async () => (await runsOf(issue)).every((r) => r.status === 'cancelled'), '第二次运行没停下', 60_000);
+  let latest = first;
+  for (let n = 1; n <= 4; n += 1) {
+    await api('POST', `/team/v1/runs/${latest.id}/cancel`);
+    await until(async () => (await runsOf(issue)).find((r) => r.id === latest.id && r.status === 'cancelled'), `第 ${n} 次运行没停下`, 60_000);
+    if (n === 4) break;
+    const seen = new Set((await runsOf(issue)).map((r) => r.id));
+    await api('POST', `/team/v1/runs/${latest.id}/retry`);
+    latest = await until(async () => (await runsOf(issue)).find((r) => !seen.has(r.id)), `第 ${n} 次重试没有新运行`, 60_000);
+  }
+  const runs = [...(await runsOf(issue))].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  assert.equal(runs.length, 4, `应有 4 次运行，实际 ${runs.length}`);
   await openIssue(space, issue);
 
   const log = page.getByRole('region', { name: '执行日志' });
-  await log.locator(`[data-run-id="${second.id}"]`).getByRole('button', { name: '查看记录', exact: true }).waitFor();
-  assert.equal(await log.locator(`[data-run-id="${first.id}"]`).count(), 0, '更早的运行没有收进历史');
-  await press(log.getByRole('button', { name: '显示历史运行（1）', exact: true }));
-  await log.locator(`[data-run-id="${first.id}"]`).waitFor();
-  await log.getByRole('button', { name: '收起历史运行', exact: true }).waitFor();
+  for (const r of runs.slice(1)) await log.locator(`[data-run-id="${r.id}"]`).getByRole('button', { name: '查看记录', exact: true }).waitFor();
+  assert.equal(await log.locator(`[data-run-id="${runs[0].id}"]`).count(), 0, '更早的运行没有收起来');
+  await press(log.getByRole('button', { name: '打开时间线 · 还有 1 次', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '运行记录', exact: true });
+  await dialog.locator(`[data-timeline-run="${runs[0].id}"]`).waitFor();
+  assert.equal(await dialog.locator('[data-timeline-run]').count(), 4, '运行记录里应列出全部 4 次运行');
 });
 
 test(acc.case('D-294', '标签增删记进动态：同一人连着加一个、去一个合成一行'), async () => {
