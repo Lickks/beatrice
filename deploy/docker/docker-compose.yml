@@ -71,16 +71,17 @@ services:
       - "3306:3306"
 
   # 只给控制面用，不对外发布端口；桶由控制面首次启动时自己建。
+  # 官方 minio/minio 已从 Docker Hub 和国内镜像站下架，lab 用 Bitnami 打包的同一版 MinIO
+  # （2025.4.22 = RELEASE.2025-04-22T22-12-26Z）。测试机没外网，镜像需提前 docker load。
   minio:
-    image: ${AWB_LAB_MINIO_IMAGE:-minio/minio:RELEASE.2025-04-22T22-12-26Z}
+    image: ${AWB_LAB_MINIO_IMAGE:-bitnamilegacy/minio:2025.4.22-debian-12-r2}
     container_name: beatrice-minio
     logging: *default-logging
-    command: ["server", "/data"]
     environment:
       MINIO_ROOT_USER: ${AWB_OBJECT_STORE_ACCESS_KEY:-beatrice-lab}
       MINIO_ROOT_PASSWORD: ${AWB_OBJECT_STORE_SECRET_KEY:-beatrice-lab-secret}
     volumes:
-      - beatrice-minio:/data
+      - beatrice-minio:/bitnami/minio/data
     healthcheck:
       test: ["CMD", "mc", "ready", "local"]
       interval: 5s
