@@ -1,4 +1,4 @@
-"""Team · 任务视图：W-76 ~ W-77、W-85 ~ W-86、W-501（按组分页）、W-502（负责人常用度）。只经控制面 /team/v1 对外接口。"""
+"""Team · 任务视图：W-76 ~ W-77、W-85 ~ W-86、W-501（按组分页）、W-502（负责人常用度）、W-750（任务拖到别处的位置）、W-751（管理视图拖动排序）。只经控制面 /team/v1 对外接口。"""
 
 from __future__ import annotations
 
@@ -169,3 +169,49 @@ def test_assignee_frequency(cp: Cp, me: Node) -> None:
         freq = must(team("GET", f"/spaces/{sid}/assignee-frequency", me))
         assert freq == [{"assignee_type": "employee", "assignee_id": emp["id"], "frequency": 4}]
         assert must(team("GET", f"/spaces/{other['id']}/assignee-frequency", me)) == []
+
+
+@pytest.mark.case("W-750")
+def test_issue_drag_lands_between_neighbours(me: Node) -> None:
+    """看板 / 列表拖动：被拖的任务一次 PATCH 带上新状态和夹在邻居之间的 position，按位置排的列表立刻是新顺序，其余任务不动。"""
+    with new_space(me) as space:
+        sid = space["id"]
+        a, b, c = (new_issue(me, sid, title=f"acc-{n}", status="todo") for n in "abc")
+        d = new_issue(me, sid, title="acc-d", status="in_progress")
+        by_pos = lambda status: [i["id"] for i in must(team("GET", f"/spaces/{sid}/issues?status={status}&sort=position", me))["issues"]]
+        order = by_pos("todo")
+        assert set(order) == {a["id"], b["id"], c["id"]}
+        rows = {i["id"]: i for i in must(team("GET", f"/spaces/{sid}/issues?status=todo&sort=position", me))["issues"]}
+        # 同一列：把最后一张拖到第一张和第二张之间
+        mid = (rows[order[0]]["position"] + rows[order[1]]["position"]) / 2
+        must(team("PATCH", f"/issues/{order[2]}", me, {"position": mid}))
+        assert by_pos("todo") == [order[0], order[2], order[1]]
+        # 跨列：状态和位置一次改，落到目标列最前
+        top = must(team("GET", f"/issues/{d['id']}", me))["position"]
+        moved = must(team("PATCH", f"/issues/{order[0]}", me, {"status": "in_progress", "position": top - 1}))
+        assert moved["status"] == "in_progress" and moved["position"] == top - 1
+        assert by_pos("in_progress") == [order[0], d["id"]]
+        assert by_pos("todo") == [order[2], order[1]]
+
+
+@pytest.mark.case("W-751")
+def test_saved_view_reorder_by_position(me: Node) -> None:
+    """管理视图拖动排序：只改被拖那一个视图的 position，列表按它排；版本号照常 +1，旧版本号再改 409。"""
+    with new_space(me) as space:
+        sid = space["id"]
+        base = f"/spaces/{sid}/issue-views"
+        views = [must(team("POST", base, me, {"name": f"acc-v{n}", "config": {"scope": "issues", "mode": "list"}})) for n in "123"]
+        names = lambda: [v["name"] for v in must(team("GET", base, me))]
+        assert names() == ["acc-v1", "acc-v2", "acc-v3"]
+        first, second, third = views
+        moved = must(team("PATCH", f"/issue-views/{third['id']}", me,
+                          {"position": (first["position"] + second["position"]) / 2, "expected_revision": third["revision"]}))
+        assert moved["revision"] == third["revision"] + 1
+        assert names() == ["acc-v1", "acc-v3", "acc-v2"]
+        must(team("PATCH", f"/issue-views/{first['id']}", me, {"position": third["position"] + 10, "expected_revision": first["revision"]}))
+        assert names() == ["acc-v3", "acc-v2", "acc-v1"]
+        stale = team("PATCH", f"/issue-views/{third['id']}", me, {"position": 0, "expected_revision": third["revision"]})
+        assert stale.status == 409
+        assert team("PATCH", f"/issue-views/{second['id']}", me, {"position": "x", "expected_revision": second["revision"]}).status == 400
+        for v in views:
+            must(team("DELETE", f"/issue-views/{v['id']}", me))

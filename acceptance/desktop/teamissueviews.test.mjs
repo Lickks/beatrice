@@ -2,6 +2,7 @@
 // 团队空间、任务经控制面对外接口准备；收尾删团队空间（视图、置顶随空间一起删）。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER } from './desktop.mjs';
+import { dragDrop } from './dnd.mjs';
 
 let page;
 let me;
@@ -207,8 +208,8 @@ test(acc.case('D-240', '保存视图：保存、切回、改了再保存、改�
   await pinned.waitFor({ state: 'detached' });
 });
 
-/** 附着 CDP 时 dragTo 触发不了原生 HTML5 拖放：按拖放事件派发（共用一个 DataTransfer），同 D-214 */
-async function dragDrop(source, target) {
+/** 表头换列序用的是原生 HTML5 拖放（不是 dnd-kit）：按拖放事件派发（共用一个 DataTransfer） */
+async function dragHeader(source, target) {
   const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
   await source.dispatchEvent('dragstart', { dataTransfer });
   await target.dispatchEvent('dragover', { dataTransfer });
@@ -236,7 +237,7 @@ test(acc.case('D-246', '看板按负责人 / 单选属性分列，拖到别的�
   const myColumn = page.locator(`[data-group="member:${me.userId}"]`);
   await myColumn.locator(`[data-issue-id="${mine.id}"]`).waitFor();
   await page.getByRole('region', { name: '无负责人', exact: true }).locator(`[data-issue-id="${loose.id}"]`).waitFor();
-  await dragDrop(page.locator(`[data-issue-id="${loose.id}"]`), myColumn);
+  await dragDrop(page, page.locator(`[data-issue-id="${loose.id}"]`), myColumn);
   await until(async () => (await getIssue(loose)).assignee_id === me.userId, '拖到我的列后负责人没变成我');
   await myColumn.locator(`[data-issue-id="${loose.id}"]`).waitFor();
 
@@ -244,7 +245,7 @@ test(acc.case('D-246', '看板按负责人 / 单选属性分列，拖到别的�
   const prodColumn = page.getByRole('region', { name: 'prod', exact: true });
   await page.getByRole('region', { name: 'dev', exact: true }).waitFor();
   await page.getByRole('region', { name: '无值', exact: true }).locator(`[data-issue-id="${mine.id}"]`).waitFor();
-  await dragDrop(page.locator(`[data-issue-id="${mine.id}"]`), prodColumn);
+  await dragDrop(page, page.locator(`[data-issue-id="${mine.id}"]`), prodColumn);
   await until(async () => (await getIssue(mine)).properties?.[prop.id] === prod.id, '拖到 prod 列后属性没变成 prod');
   await prodColumn.locator(`[data-issue-id="${mine.id}"]`).waitFor();
   await chooseInDisplay('分组', '状态');
@@ -272,7 +273,7 @@ test(acc.case('D-247', '表格：拖表头改列宽、拖表头换列序、子�
 
   const order = () => table.locator('thead th[data-column]').evaluateAll((ths) => ths.map((th) => th.dataset.column));
   assert.deepEqual((await order()).slice(0, 3), ['title', 'status', 'priority']);
-  await dragDrop(table.locator('th[data-column="priority"]'), status);
+  await dragHeader(table.locator('th[data-column="priority"]'), status);
   await until(async () => (await order()).slice(0, 3).join() === 'title,priority,status', '拖「优先级」表头到「状态」上后列序没变');
 
   const kidRow = table.locator(`[data-issue-id="${kid.id}"]`);

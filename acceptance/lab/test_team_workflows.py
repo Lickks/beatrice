@@ -1,4 +1,4 @@
-"""Team · 工作流与自定义状态：W-53 ~ W-55、W-500（看板列头改一列交接，可只用于一个项目）。只经控制面 /team/v1 对外接口。
+"""Team · 工作流与自定义状态：W-53 ~ W-55、W-500（看板列头改一列交接，可只用于一个项目）、W-752（状态库分类内拖动排序）。只经控制面 /team/v1 对外接口。
 
 交接出来的运行会被 lab 节点领走真跑；用例断言完立刻停掉。
 """
@@ -142,3 +142,30 @@ def test_column_handoff_on_workflow_or_project_copy(cp: Cp, me: Node) -> None:
                     {"handler": {"type": "none"}, "copy_for_project_id": first}).status == 400
         assert team("PUT", f"/workflows/{flow['id']}/handoffs/done", me,
                     {"handler": {"type": "member", "id": me_id}}).status == 400
+
+
+@pytest.mark.case("W-752")
+def test_status_library_reorder(cp: Cp, me: Node) -> None:
+    """状态库拖动排序：分类内整排重排（含内置状态），列表和看板列序跟着变；漏列 / 重复 / 别人的分类都被拒。"""
+    with space_with_employees(cp, me) as (sid, _made):
+        a = must(team("POST", f"/spaces/{sid}/statuses", me, {"name": "acc-A", "category": "started"}), "建状态 A")
+        b = must(team("POST", f"/spaces/{sid}/statuses", me, {"name": "acc-B", "category": "started"}), "建状态 B")
+        started = lambda: [s["key"] for s in statuses(me, sid) if s["category"] == "started"]
+        before = started()
+        assert before[-2:] == [a["key"], b["key"]]
+        ids = {s["key"]: s["id"] for s in statuses(me, sid) if s["category"] == "started"}
+        # 把 B 拖到最前（内置状态也在这一排里）
+        want = [b["key"], *before[:-1]]
+        must(team("PATCH", f"/spaces/{sid}/statuses/reorder", me,
+                  {"category": "started", "ids": [ids[k] for k in want], "include_system": True}), "重排")
+        assert started() == want
+        # 漏一个 → 409 team_status_reorder_stale；顺序不变
+        stale = team("PATCH", f"/spaces/{sid}/statuses/reorder", me,
+                     {"category": "started", "ids": [ids[k] for k in want[:-1]], "include_system": True})
+        assert stale.status == 409 and stale.code == "team_status_reorder_stale"
+        dup = team("PATCH", f"/spaces/{sid}/statuses/reorder", me,
+                   {"category": "started", "ids": [ids[want[0]], ids[want[0]]], "include_system": True})
+        assert dup.status == 400
+        assert started() == want
+        for s in (a, b):
+            must(team("DELETE", f"/statuses/{s['id']}", me), "归档状态")

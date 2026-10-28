@@ -3,6 +3,7 @@
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
+import { dragDrop, dragHover } from './dnd.mjs';
 
 let page;
 let me;
@@ -50,18 +51,6 @@ const viewMenu = () => page.getByRole('button', { name: /^视图：/ });
 async function chooseMode(name) {
   await viewMenu().click(); // radix 菜单用真实点击打开
   await press(page.getByRole('menuitemradio', { name, exact: true }));
-}
-
-/** 原生拖放：逐步派发事件，中间能看到拖动中的样子 */
-async function dragStart(source) {
-  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
-  await source.dispatchEvent('dragstart', { dataTransfer });
-  return dataTransfer;
-}
-const dragOver = (target, dataTransfer) => target.dispatchEvent('dragover', { dataTransfer });
-async function dragEnd(source, target, dataTransfer) {
-  await target.dispatchEvent('drop', { dataTransfer });
-  await source.dispatchEvent('dragend', { dataTransfer });
 }
 
 before(async () => {
@@ -116,15 +105,11 @@ test(acc.case('D-1201', '列表里把一行拖到另一个状态组：任务状�
   const el = page.locator(`[data-issue-id="${row.id}"]`);
   await el.waitFor();
 
-  const same = await dragStart(el);
-  await dragOver(page.locator('section[data-status="todo"]'), same);
-  await dragEnd(el, page.locator('section[data-status="todo"]'), same);
+  await dragDrop(page, el, page.locator('section[data-status="todo"]'));
   await page.waitForTimeout(500);
   assert.equal((await getIssue(row)).status, 'todo', '拖回原来的组，状态却变了');
 
-  const data = await dragStart(el);
-  await dragOver(page.locator('section[data-status="in_progress"]'), data);
-  await dragEnd(el, page.locator('section[data-status="in_progress"]'), data);
+  await dragDrop(page, el, page.locator('section[data-status="in_progress"]'));
   await until(async () => (await getIssue(row)).status === 'in_progress', '把行拖到「进行中」组后服务端状态没变');
   await page.locator(`section[data-status="in_progress"] [data-issue-id="${row.id}"]`).waitFor();
 });
@@ -132,7 +117,7 @@ test(acc.case('D-1201', '列表里把一行拖到另一个状态组：任务状�
 test(acc.case('D-1202', '排序不是「手动」时：拖着看板卡片经过一列，列上盖「按 X 排序」；在同一列内落到别处，提示切换到手动排序，位置不变'), async () => {
   const space = await createSpace();
   const first = await createIssue(space, { status: 'todo' });
-  await createIssue(space, { status: 'todo' });
+  const second = await createIssue(space, { status: 'todo' });
   await go(page, `#/team/${space.id}/issues`);
   await chooseMode('看板');
   await press(page.getByRole('button', { name: '显示', exact: true }));
@@ -145,12 +130,11 @@ test(acc.case('D-1202', '排序不是「手动」时：拖着看板卡片经过�
   const before = (await getIssue(first)).position;
 
   const todo = page.locator('section[data-status="todo"]');
-  const data = await dragStart(el);
-  await dragOver(todo, data);
+  await dragHover(page, el, page.locator(`[data-issue-id="${second.id}"]`));
   const overlay = todo.getByTestId('ordered-by');
   await overlay.waitFor();
   assert.match(await overlay.innerText(), /^按.+排序$/, '拖着卡片经过时，列上没有写「按 X 排序」');
-  await dragEnd(el, todo, data);
+  await page.mouse.up();
   await page.getByText(/才能调整同一列内的顺序/).first().waitFor();
   assert.equal((await getIssue(first)).position, before, '提示之后卡片的位置还是变了');
 });
@@ -170,11 +154,10 @@ test(acc.case('D-1203', '任务所在项目的工作流里没有的状态：拖�
     const el = page.locator(`[data-issue-id="${row.id}"]`);
     await el.waitFor();
     const done = page.locator('section[data-status="done"]');
-    const data = await dragStart(el);
-    await dragOver(done, data);
+    await dragHover(page, el, done);
     await done.getByTestId('drop-blocked').waitFor();
     assert.equal(await page.locator('section[data-status="in_review"]').getByTestId('drop-blocked').count(), 0, `${mode}：工作流里有的状态也盖了斜纹`);
-    await dragEnd(el, done, data);
+    await page.mouse.up();
     await page.getByText(new RegExp(`不在「${flow.name}」工作流中`)).first().waitFor();
     assert.equal((await getIssue(row)).status, 'in_progress', `${mode}：落在工作流不收的状态上，任务状态却变了`);
   }

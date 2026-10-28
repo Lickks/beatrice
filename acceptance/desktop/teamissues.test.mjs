@@ -2,6 +2,7 @@
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
+import { dragDrop } from './dnd.mjs';
 
 let page;
 let me;
@@ -100,12 +101,7 @@ test(acc.case('D-214', '看板：把卡片拖到另一列即改状态'), async (
   await press(page.getByRole('menuitemradio', { name: '看板', exact: true }));
   const card = page.locator(`[data-issue-id="${issue.id}"]`);
   const column = page.getByRole('region', { name: '进行中', exact: true });
-  // 附着 CDP 时 dragTo 的鼠标序列触发不了原生 HTML5 拖放，按拖放事件派发（共用一个 DataTransfer）
-  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
-  await card.dispatchEvent('dragstart', { dataTransfer });
-  await column.dispatchEvent('dragover', { dataTransfer });
-  await column.dispatchEvent('drop', { dataTransfer });
-  await card.dispatchEvent('dragend', { dataTransfer });
+  await dragDrop(page, card, column); // 真鼠标：按下卡片、移到「进行中」列、松开（dnd-kit 认的是指针事件）
   await until(async () => (await api('GET', `/team/v1/issues/${issue.id}`)).status === 'in_progress', '拖到「进行中」后状态没变');
   await column.locator(`[data-issue-id="${issue.id}"]`).waitFor();
 });
