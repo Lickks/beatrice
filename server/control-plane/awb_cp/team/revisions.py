@@ -41,6 +41,7 @@ COLUMNS = {
     "effort": "effort",
     "memory_enabled": "memory_enabled",
     "max_concurrent": "max_concurrent",
+    "allow_manage_employees": "allow_manage_employees",
     "mcp_config": "mcp_config_json",
     "access": "access",
     "access_members": "access_members_json",

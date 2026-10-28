@@ -116,6 +116,8 @@ class TeamEmployee(ControlBase):
     access_members_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
     memory_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("1"))
     max_concurrent: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("6"))
+    #: 允许它经工具新建、复制数字员工（占节点磁盘和额度）；默认关，只有团队空间 owner/admin 能改
+    allow_manage_employees: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
     #: 环境变量（如 GITLAB_TOKEN）；只有所有者和团队空间 owner/admin 能读写
     custom_env_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     #: 额外 MCP（{name: {command,args,env}}），非所有者读到的是脱敏版

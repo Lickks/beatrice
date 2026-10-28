@@ -287,6 +287,7 @@ CREATE TABLE IF NOT EXISTS team_employees (
 	access_members_json JSON NOT NULL, 
 	memory_enabled BOOL NOT NULL DEFAULT 1, 
 	max_concurrent INTEGER NOT NULL DEFAULT 6, 
+	allow_manage_employees BOOL NOT NULL DEFAULT 0, 
 	custom_env_json JSON NOT NULL, 
 	mcp_config_json JSON NOT NULL, 
 	disabled_runtime_skills_json JSON NOT NULL, 

@@ -10,7 +10,7 @@
 请求经节点回环 ``$BEATRICE_TEAM_URL/{tool,tools/list}`` 转发到控制面，身份由控制面按
 ``$BEATRICE_TEAM_TOKEN``（这次运行的短期令牌）认定。令牌不写进任何输出；日志只写 stderr。
 
-``attachment_upload`` 的 ``path`` 与 ``attachment_download`` 的落盘在这里做（相对工作目录），
+``attachment_upload`` / ``employee_avatar`` 的 ``path`` 与 ``attachment_download`` 的落盘在这里做（相对工作目录），
 免得文件内容经模型上下文来回搬。
 """
 
@@ -187,8 +187,10 @@ def call_tool(arguments: dict):
         args = {}
     if not isinstance(args, dict):
         raise ToolError("args must be a JSON object", "INVALID_ARGS")
-    if name == "attachment_upload":
+    if name in ("attachment_upload", "employee_avatar"):
         args = prepare_upload(args)
+        if name == "employee_avatar":
+            args.pop("filename", None)  # 头像不收文件名
     result = post("tool", {"name": name, "args": args})
     if name == "attachment_download":
         result = save_download(args, result)

@@ -55,6 +55,8 @@ from awb_cp.team.core import (
     can_invoke_employee,
     can_manage_employee,
     can_view_employee,
+    ROLE_ADMIN,
+    ROLE_OWNER,
     display_name,
     iso,
     member_role,
@@ -263,6 +265,7 @@ def employee_view(
         "access_members": list(row.access_members_json or []),
         "memory_enabled": bool(row.memory_enabled),
         "max_concurrent": int(row.max_concurrent),
+        "allow_manage_employees": bool(row.allow_manage_employees),
         "custom_env_count": len(row.custom_env_json or {}),
         "mcp_config": mcp if secrets_ok else None,
         "mcp_config_redacted": bool(mcp) and not secrets_ok,
@@ -276,6 +279,7 @@ def employee_view(
         view["can_manage"] = secrets_ok
         view["can_invoke"] = can_invoke_employee(session, row, actor_type=ACTOR_MEMBER, actor_id=viewer_id)
         view["is_owner"] = row.owner_id == viewer_id
+        view["is_space_admin"] = member_role(session, row.space_id, viewer_id) in (ROLE_OWNER, ROLE_ADMIN)
     return view
 
 
@@ -352,7 +356,7 @@ def _push_projections(ctx: TeamContext, user_ids: list[str]) -> list[str]:
     return warnings
 
 
-def _push_after_commit(ctx: TeamContext, session: Session, user_ids: list[str]) -> None:
+def push_after_commit(ctx: TeamContext, session: Session, user_ids: list[str]) -> None:
     """总线订阅者在别人的事务里，提交后再推投影。"""
     event.listen(session, "after_commit", lambda _s: _push_projections(ctx, user_ids), once=True)
 
@@ -435,18 +439,76 @@ def _create(
     return row
 
 
-def _archive(ctx: TeamContext, session: Session, row: tm.TeamEmployee, actor_id: str) -> None:
+def create_from_body(ctx: TeamContext, session: Session, *, space_id: str, owner_id: str, body: dict[str, Any]
+                     ) -> tm.TeamEmployee:
+    """跨项服务：按新建接口的 body 校验并建数字员工，``owner_id`` 是所有者（也决定落哪个节点）。权限由调用方判。"""
+    access = _access(body.get("access", "private"))
+    fields = {
+        "name": _text(body.get("name"), "name", MAX_NAME, required=True),
+        "avatar": _text(body.get("avatar"), "avatar"),
+        "description": _text(body.get("description"), "description", MAX_DESCRIPTION),
+        "instructions": _text(body.get("instructions"), "instructions"),
+        "starters_json": _starters(body.get("starters")),
+        "engine": _engine(body.get("engine")),
+        "model": _text(body.get("model"), "model", 256),
+        "effort": _text(body.get("effort"), "effort", 32),
+        "access": access,
+        "access_members_json": (_access_members(session, space_id, body.get("access_members"))
+                                if access == "members" else []),
+        "memory_enabled": _bool(body.get("memory_enabled", True), "memory_enabled"),
+        "max_concurrent": _concurrency(body.get("max_concurrent")),
+        "custom_env_json": _env(body.get("custom_env")),
+        "mcp_config_json": _mcp(body.get("mcp_config")),
+    }
+    row = _create(ctx, session, space_id=space_id, owner_id=owner_id, fields=fields,
+                  skill_ids=_skill_ids(session, space_id, body.get("skill_ids")))
+    return row
+
+
+def archive_row(ctx: TeamContext, session: Session, row: tm.TeamEmployee, actor_id: str) -> None:
+    """跨项服务：归档（取消它的运行）。已归档的原样返回。"""
+    if row.archived_at:
+        return
     row.archived_at = row.updated_at = iso()
     row.archived_by = actor_id
     _publish(session, "employee:archived", row, actor_id)
     ctx.bus.emit(session, "employee.archived", employee=row, actor_id=actor_id)
 
 
+def restore_row(session: Session, row: tm.TeamEmployee, actor_id: str) -> None:
+    """跨项服务：恢复归档。没归档的原样返回。"""
+    if not row.archived_at:
+        return
+    row.archived_at = row.archived_by = None
+    row.updated_at = iso()
+    _publish(session, "employee:restored", row, actor_id)
+
+
+def copy_row(ctx: TeamContext, session: Session, src: tm.TeamEmployee, *, owner_id: str, name: str | None,
+                  with_skills: bool) -> tm.TeamEmployee:
+    """跨项服务：在同一团队空间复制出一个新数字员工，``owner_id`` 是新员工的所有者（也决定它落在哪个节点）。
+    环境变量、MCP 配置、「允许管理员工」永不复制。权限由调用方判。"""
+    name = _text(name, "name", MAX_NAME, required=True) if name is not None else f"{src.name} (copy)"[:MAX_NAME]
+    skill_ids = []
+    if with_skills:
+        skill_ids = list(session.scalars(select(tm.TeamEmployeeSkill.skill_id)
+                                         .where(tm.TeamEmployeeSkill.employee_id == src.user_id)))
+    fields = {
+        "name": name, "avatar": src.avatar, "description": src.description,
+        "instructions": src.instructions, "starters_json": list(src.starters_json or []),
+        "engine": src.engine, "model": src.model, "effort": src.effort, "access": src.access,
+        "access_members_json": list(src.access_members_json or []),
+        "memory_enabled": bool(src.memory_enabled), "max_concurrent": int(src.max_concurrent),
+        "custom_env_json": {}, "mcp_config_json": {},
+    }
+    return _create(ctx, session, space_id=src.space_id, owner_id=owner_id, fields=fields, skill_ids=skill_ids)
+
+
 #: PATCH 能改的配置（Access 另行处理，只有所有者能改；环境变量走 /env）
 EDITABLE_FIELDS = ("name", "avatar", "description", "instructions", "starters", "engine", "model", "effort",
-                   "memory_enabled", "max_concurrent", "mcp_config")
+                   "memory_enabled", "max_concurrent", "allow_manage_employees", "mcp_config")
 #: 给 MCP 工具（第 7 项）的 update_employee 只放这几项：Access、环境变量、MCP 留给人
-SERVICE_FIELDS = frozenset({"name", "description", "instructions", "starters", "model", "effort", "max_concurrent"})
+SERVICE_FIELDS = frozenset({"name", "avatar", "description", "instructions", "starters", "model", "effort", "max_concurrent"})
 _COLUMNS = {"starters": "starters_json", "mcp_config": "mcp_config_json"}
 
 
@@ -475,6 +537,7 @@ def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]
         "effort": lambda v: _text(v, "effort", 32),
         "memory_enabled": lambda v: _bool(v, "memory_enabled"),
         "max_concurrent": lambda v: _concurrency(v if v is not None else row.max_concurrent),
+        "allow_manage_employees": lambda v: _bool(v, "allow_manage_employees"),
         "mcp_config": _mcp,
     }
     for key, parse in parsers.items():
@@ -496,7 +559,7 @@ def update_employee(
         raise TeamError(f"cannot change {', '.join(unknown)} here", "team_employee_invalid")
     before = revisions.snapshot(row)
     if _apply_fields(session, row, fields):
-        _push_after_commit(ctx, session, [row.user_id])
+        push_after_commit(ctx, session, [row.user_id])
     revisions.record(session, row, actor_type=actor_type, actor_id=actor_id or actor_user_id, run_id=run_id,
                      changes=revisions.since(before, row))
     row.updated_at = iso()
@@ -626,26 +689,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                         user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            access = _access(body.get("access", "private"))
-            fields = {
-                "name": _text(body.get("name"), "name", MAX_NAME, required=True),
-                "avatar": _text(body.get("avatar"), "avatar"),
-                "description": _text(body.get("description"), "description", MAX_DESCRIPTION),
-                "instructions": _text(body.get("instructions"), "instructions"),
-                "starters_json": _starters(body.get("starters")),
-                "engine": _engine(body.get("engine")),
-                "model": _text(body.get("model"), "model", 256),
-                "effort": _text(body.get("effort"), "effort", 32),
-                "access": access,
-                "access_members_json": (_access_members(session, space_id, body.get("access_members"))
-                                        if access == "members" else []),
-                "memory_enabled": _bool(body.get("memory_enabled", True), "memory_enabled"),
-                "max_concurrent": _concurrency(body.get("max_concurrent")),
-                "custom_env_json": _env(body.get("custom_env")),
-                "mcp_config_json": _mcp(body.get("mcp_config")),
-            }
-            row = _create(ctx, session, space_id=space_id, owner_id=user["id"], fields=fields,
-                          skill_ids=_skill_ids(session, space_id, body.get("skill_ids")))
+            row = create_from_body(ctx, session, space_id=space_id, owner_id=user["id"], body=body)
             employee_id = row.user_id
         warnings = _push_projections(ctx, [employee_id])
         with ctx.session() as session:
@@ -753,9 +797,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                        user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed(session, employee_id, user["id"])
+            if ("allow_manage_employees" in body
+                    and _bool(body["allow_manage_employees"], "allow_manage_employees") != bool(row.allow_manage_employees)
+                    and member_role(session, row.space_id, user["id"]) not in (ROLE_OWNER, ROLE_ADMIN)):
+                raise TeamForbidden("only a team space owner/admin can change whether this employee may manage "
+                                    "employees", "team_employee_manage_employees_admin_only")
             before = revisions.snapshot(row)
             if _apply_fields(session, row, {k: v for k, v in body.items() if k in EDITABLE_FIELDS}):
-                _push_after_commit(ctx, session, [row.user_id])
+                push_after_commit(ctx, session, [row.user_id])
             if "access" in body or "access_members" in body:
                 access = _access(body.get("access", row.access))
                 members = (_access_members(session, row.space_id, body.get("access_members", row.access_members_json))
@@ -776,18 +825,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def archive_employee(employee_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed(session, employee_id, user["id"])
-            if not row.archived_at:
-                _archive(ctx, session, row, user["id"])
+            archive_row(ctx, session, row, user["id"])
             return ok(employee_view(session, row, user["id"]))
 
     @router.post("/v1/employees/{employee_id}/restore")
     def restore_employee(employee_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed(session, employee_id, user["id"])
-            if row.archived_at:
-                row.archived_at = row.archived_by = None
-                row.updated_at = iso()
-                _publish(session, "employee:restored", row, user["id"])
+            restore_row(session, row, user["id"])
             return ok(employee_view(session, row, user["id"]))
 
     @router.get("/v1/employees/{employee_id}/disk-usage")
@@ -813,8 +858,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                     tm.TeamSquad.leader_id == row.user_id, tm.TeamSquad.archived_at.is_(None)))):
                 raise TeamConflict(f"this digital employee leads squad {', '.join(leading)}; "
                                    "change the leader or delete the squad first", "team_employee_leads_squad")
-            if not row.archived_at:
-                _archive(ctx, session, row, user["id"])
+            archive_row(ctx, session, row, user["id"])
             assignment = session.get(cm.UserNodeAssignment, row.user_id)
             node_id = assignment.node_id if assignment else ""
         if node_id:
@@ -859,22 +903,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         环境变量和 MCP 配置永不复制。"""
         with ctx.session() as session:
             src = _visible(session, employee_id, user["id"])
-            name = (_text(body["name"], "name", MAX_NAME, required=True) if body.get("name") is not None
-                    else f"{src.name} (copy)"[:MAX_NAME])
-            skill_ids = []
-            if _bool(body.get("with_skills", True), "with_skills"):
-                skill_ids = list(session.scalars(select(tm.TeamEmployeeSkill.skill_id)
-                                                 .where(tm.TeamEmployeeSkill.employee_id == src.user_id)))
-            fields = {
-                "name": name, "avatar": src.avatar, "description": src.description,
-                "instructions": src.instructions, "starters_json": list(src.starters_json or []),
-                "engine": src.engine, "model": src.model, "effort": src.effort, "access": src.access,
-                "access_members_json": list(src.access_members_json or []),
-                "memory_enabled": bool(src.memory_enabled), "max_concurrent": int(src.max_concurrent),
-                "custom_env_json": {}, "mcp_config_json": {},
-            }
-            row = _create(ctx, session, space_id=src.space_id, owner_id=user["id"], fields=fields,
-                          skill_ids=skill_ids)
+            row = copy_row(ctx, session, src, owner_id=user["id"], name=body.get("name"),
+                                with_skills=_bool(body.get("with_skills", True), "with_skills"))
             new_id = row.user_id
         warnings = _push_projections(ctx, [new_id])
         with ctx.session() as session:
@@ -957,14 +987,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         Linux 用户和工位不删，和真人账号一样由管理员在管理端清理。"""
         user_ids = []
         for row in session.scalars(select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id)):
-            if not row.archived_at:
-                _archive(ctx, session, row, actor_id)
+            archive_row(ctx, session, row, actor_id)
             ai_user = session.get(cm.User, row.user_id)
             if ai_user is not None and ai_user.kind == USER_KIND_AI:
                 ai_user.active, ai_user.lifecycle, ai_user.updated_at = False, "archived", iso_utc()
                 user_ids.append(ai_user.id)
         if user_ids:
-            _push_after_commit(ctx, session, user_ids)
+            push_after_commit(ctx, session, user_ids)
 
     ctx.bus.on("member.removed", on_member_removed)
     ctx.bus.on("space.deleted", on_space_deleted)

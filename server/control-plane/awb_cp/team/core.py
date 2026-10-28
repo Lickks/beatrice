@@ -255,6 +255,8 @@ class ToolSpec:
     #: JSON Schema（object）
     input_schema: dict[str, Any]
     handler: Callable[[Session, "TeamContext", RunIdentity, dict[str, Any]], Any]
+    #: 给了就按这次运行判断工具对它出不出现（不出现的不进 tools/list，直接调也当不存在）；不给 = 一直出现
+    visible: Callable[[Session, RunIdentity], bool] | None = None
 
 
 class ToolRegistry:
@@ -268,12 +270,13 @@ class ToolRegistry:
         category: str,
         description: str,
         input_schema: dict[str, Any] | None = None,
+        visible: Callable[[Session, RunIdentity], bool] | None = None,
     ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         def deco(fn: Callable[..., Any]) -> Callable[..., Any]:
             if name in self._tools:
                 raise RuntimeError(f"duplicate team tool: {name}")
             self._tools[name] = ToolSpec(
-                name, category, description, input_schema or {"type": "object", "properties": {}}, fn
+                name, category, description, input_schema or {"type": "object", "properties": {}}, fn, visible
             )
             return fn
 
@@ -284,6 +287,9 @@ class ToolRegistry:
 
     def all(self) -> list[ToolSpec]:
         return sorted(self._tools.values(), key=lambda t: (t.category, t.name))
+
+    def visible_to(self, session: Session, ident: RunIdentity) -> list[ToolSpec]:
+        return [t for t in self.all() if t.visible is None or t.visible(session, ident)]
 
 
 # ---------------------------------------------------------------------------

@@ -1301,9 +1301,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             ident = service.resolve_token(session, str((body or {}).get("token") or ""))
             spec = ctx.tools.get(name)
-            if spec is None:
+            if spec is None or (spec.visible and not spec.visible(session, ident)):
                 raise TeamNotFound(f"unknown tool: {name}", "UNKNOWN_TOOL",
-                                   data={"available": [t.name for t in ctx.tools.all()]})
+                                   data={"available": [t.name for t in ctx.tools.visible_to(session, ident)]})
             return ok(spec.handler(session, ctx, ident, args))
 
     @router.post("/node/v1/tools/list")
@@ -1311,8 +1311,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         _node(request, authorization)
         category = (body or {}).get("category")
         with ctx.session() as session:
-            service.resolve_token(session, str((body or {}).get("token") or ""))
-        tools = ctx.tools.all()
+            ident = service.resolve_token(session, str((body or {}).get("token") or ""))
+            tools = ctx.tools.visible_to(session, ident)
         if not category:
             counts: dict[str, int] = {}
             for tool in tools:

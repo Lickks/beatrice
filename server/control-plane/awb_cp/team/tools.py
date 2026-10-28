@@ -38,6 +38,7 @@ from awb_cp.team.core import (
     TeamForbidden,
     TeamNotFound,
     can_manage_employee,
+    can_view_employee,
     display_name,
     member_role,
 )
@@ -50,7 +51,8 @@ MAX_TOOL_BYTES = 20 * 1024 * 1024
 SUMMARY_CHARS = 200
 
 Handler = Callable[[Session, TeamContext, RunIdentity, dict[str, Any]], Any]
-_TOOLS: list[tuple[str, str, str, dict[str, Any], Handler]] = []
+Visible = Callable[[Session, RunIdentity], bool]
+_TOOLS: list[tuple[str, str, str, dict[str, Any], Handler, Visible | None]] = []
 
 
 # ---------------------------------------------------------------------------
@@ -63,13 +65,13 @@ def _p(type_: Any, description: str, **extra: Any) -> dict[str, Any]:
 
 
 def _tool(name: str, category: str, description: str, props: dict[str, Any] | None = None,
-          required: tuple[str, ...] = ()) -> Callable[[Handler], Handler]:
+          required: tuple[str, ...] = (), visible: Visible | None = None) -> Callable[[Handler], Handler]:
     schema: dict[str, Any] = {"type": "object", "properties": props or {}, "additionalProperties": False}
     if required:
         schema["required"] = list(required)
 
     def deco(fn: Handler) -> Handler:
-        _TOOLS.append((name, category, description, schema, fn))
+        _TOOLS.append((name, category, description, schema, fn, visible))
         return fn
 
     return deco
@@ -124,8 +126,9 @@ def _checked(schema: dict[str, Any], fn: Handler) -> Handler:
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
-    for name, category, description, schema, fn in _TOOLS:
-        ctx.tools.register(name, category=category, description=description, input_schema=schema)(_checked(schema, fn))
+    for name, category, description, schema, fn, visible in _TOOLS:
+        ctx.tools.register(name, category=category, description=description, input_schema=schema,
+                           visible=visible)(_checked(schema, fn))
 
 
 # ---------------------------------------------------------------------------
@@ -1243,6 +1246,144 @@ def employee_skills_list(session: Session, ctx: TeamContext, ident: RunIdentity,
                            .where(tm.TeamEmployeeSkill.employee_id == emp.user_id).order_by(tm.TeamSkill.name))
     return {"skills": [{"id": s.id, "name": s.name, "description": s.description, "enabled": bool(link.enabled)}
                        for link, s in rows]}
+
+
+def _manageable(session: Session, ctx: TeamContext, ident: RunIdentity, ref: Any) -> tuple[tm.TeamEmployee, str]:
+    """归档、恢复、改头像：照 Multica canManageAgent，令牌背后的人（员工的所有者）得能管目标员工。"""
+    target = _employee(session, ident, ref)
+    owner, _ = _owner_role(session, ident)
+    if target.deleted_at:
+        raise TeamNotFound(f"employee not found: {ref}", "team_employee_not_found")
+    if not owner or not can_manage_employee(session, target, owner):
+        raise TeamForbidden("only the employee's owner or a team-space owner / admin can manage it",
+                            "team_employee_manage_forbidden")
+    return target, owner
+
+
+@_tool("employee_archive", "employee", "Archive a digital employee: its queued and running runs are cancelled and it "
+       "can no longer be assigned or mentioned (multica agent archive). Same permission as employee_update.",
+       {"employee_id": _EMPLOYEE_REF}, required=("employee_id",))
+def employee_archive(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.employees import employee_view
+
+    target, owner = _manageable(session, ctx, ident, args["employee_id"])
+    if target.archived_at:
+        raise TeamConflict("employee is already archived", "team_employee_already_archived")
+    _svc(ctx, "employees", "archive_row")(ctx, session, target, owner)
+    return employee_view(session, target)
+
+
+@_tool("employee_restore", "employee", "Restore an archived digital employee (multica agent restore). Same permission "
+       "as employee_update.", {"employee_id": _EMPLOYEE_REF}, required=("employee_id",))
+def employee_restore(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.employees import employee_view
+
+    target, owner = _manageable(session, ctx, ident, args["employee_id"])
+    if not target.archived_at:
+        raise TeamConflict("employee is not archived", "team_employee_not_archived")
+    _svc(ctx, "employees", "restore_row")(session, target, owner)
+    return employee_view(session, target)
+
+
+#: 头像上限（和桌面上传一致）与认得的图片格式（按文件头判，不信文件名）
+MAX_AVATAR_BYTES = 256 * 1024
+_IMAGE_MAGIC = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF8", "image/gif"))
+
+
+def _image_type(data: bytes) -> str | None:
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return next((mime for magic, mime in _IMAGE_MAGIC if data.startswith(magic)), None)
+
+
+@_tool("employee_avatar", "employee", "Set a digital employee's avatar from an image file (multica agent avatar). "
+       "PNG / JPEG / GIF / WebP, at most 256 KiB. Same permission as employee_update.", {
+           "employee_id": _EMPLOYEE_REF,
+           "path": _p("string", "Local image file, relative to your working directory"),
+           "content_base64": _p("string", "Image content, base64"),
+       }, required=("employee_id",))
+def employee_avatar(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.employees import employee_view
+
+    if args.get("path"):
+        raise _bad("path is read by the MCP bridge; send content_base64 instead")
+    if not args.get("content_base64"):
+        raise _bad("give path or content_base64")
+    target, owner = _manageable(session, ctx, ident, args["employee_id"])
+    try:
+        data = base64.b64decode(args["content_base64"], validate=True)
+    except (binascii.Error, ValueError) as error:
+        raise _bad("content_base64 is not valid base64") from error
+    if len(data) > MAX_AVATAR_BYTES:
+        raise TeamError(f"avatar is larger than {MAX_AVATAR_BYTES // 1024} KiB; shrink the image first", "TOO_LARGE")
+    mime = _image_type(data)
+    if mime is None:
+        raise _bad("avatar must be a PNG, JPEG, GIF or WebP image")
+    row = _svc(ctx, "employees", "update_employee")(
+        session, ctx, target.user_id, actor_user_id=owner, actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id,
+        run_id=ident.run_id, fields={"avatar": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"})
+    return employee_view(session, row)
+
+
+def _may_manage_employees(session: Session, ident: RunIdentity) -> bool:
+    me = session.get(tm.TeamEmployee, ident.employee_id)
+    return bool(me and me.allow_manage_employees)
+
+
+def _creator(session: Session, ident: RunIdentity) -> str:
+    """新员工的所有者 = 令牌背后的人；他得还在这个空间里。"""
+    owner, role = _owner_role(session, ident)
+    if not owner or role is None:
+        raise TeamForbidden("your owner is no longer a member of this team space", "team_employee_manage_forbidden")
+    return owner
+
+
+_CREATE_NOTE = (" It takes disk and quota on the execution node, so it only exists for employees whose "
+                "\"allow managing employees\" switch a team-space owner / admin turned on. The new employee is "
+                "owned by your owner, private, and cannot manage employees itself.")
+
+
+@_tool("employee_create", "employee", "Create a new digital employee in this team space (multica agent create)."
+       + _CREATE_NOTE, {
+           "name": _p("string", "Name (unique in the space)"),
+           "description": _p("string", "Description (display only)"),
+           "instructions": _p("string", "Instructions included in every run"),
+           "conversation_starters": _p("array", "Up to 3 chat starters", items={"type": "object"}),
+           "engine": _p("string", "claude or codex", enum=["claude", "codex"]),
+           "model": _p("string", "Model id (empty = engine default)"),
+           "thinking_level": _p("string", "Reasoning effort"),
+           "max_concurrent_tasks": _p("integer", "Max concurrent runs", minimum=1),
+           "skill_ids": _p("array", "Space skill ids to bind", items={"type": "string"}),
+       }, required=("name", "engine"), visible=_may_manage_employees)
+def employee_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.employees import employee_view
+
+    owner = _creator(session, ident)
+    rename = {"conversation_starters": "starters", "thinking_level": "effort", "max_concurrent_tasks": "max_concurrent"}
+    row = _svc(ctx, "employees", "create_from_body")(
+        ctx, session, space_id=ident.space_id, owner_id=owner, body={rename.get(k, k): v for k, v in args.items()})
+    _svc(ctx, "employees", "push_after_commit")(ctx, session, [row.user_id])
+    return employee_view(session, row)
+
+
+@_tool("employee_copy", "employee", "Copy a digital employee into a new one in this team space (multica agent copy). "
+       "Instructions, model, avatar, access and skills are copied; environment variables and MCP config never are."
+       + _CREATE_NOTE, {
+           "employee_id": _EMPLOYEE_REF,
+           "name": _p("string", "Name of the copy (default: \"<source name> (copy)\")"),
+           "with_skills": _p("boolean", "Also copy the skill bindings (default true)"),
+       }, required=("employee_id",), visible=_may_manage_employees)
+def employee_copy(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.employees import employee_view
+
+    owner = _creator(session, ident)
+    src = _employee(session, ident, args["employee_id"])
+    if src.deleted_at or not can_view_employee(session, src, owner):
+        raise TeamNotFound(f"employee not found: {args['employee_id']}", "team_employee_not_found")
+    row = _svc(ctx, "employees", "copy_row")(ctx, session, src, owner_id=owner, name=args.get("name"),
+                                             with_skills=args.get("with_skills", True))
+    _svc(ctx, "employees", "push_after_commit")(ctx, session, [row.user_id])
+    return employee_view(session, row)
 
 
 def _env_denied(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
