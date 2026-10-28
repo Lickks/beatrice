@@ -140,6 +140,10 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
       建空间时勾了「从模板安装」的直接去装模板，引导到此为止。
     - 问卷：没有「从哪知道 Beatrice」和「其他（自填）」；答案不单独存（Multica 存 `onboarding_questionnaire`），合成一句写进个人资料的
       「关于你」，原来写过就不覆盖。原因：数字员工运行时读的就是「关于你」，同一件事不存两份。
+31. **GitLab 设置页的「MR 侧栏」「Co-authored-by」两个开关**：键名 `vcs_pr_sidebar` / `vcs_co_author`（团队空间 `settings`，缺省开），名字和作用照 Multica 的 `github_pr_sidebar_enabled` / `co_authored_by_enabled`。关 MR 侧栏只隐藏任务详情侧栏的「合并请求」区，关联与自动流转照旧。Co-authored-by 的差别：
+    - Multica 给员工提交加固定的 `Co-authored-by: multica-agent <github@multica.ai>`，靠 prepare-commit-msg 钩子加上一份状态文件。我们的提交作者已经是数字员工，署名要说明的是「谁派的活」：加 `Co-authored-by: <触发人显示名> <用户名>@beatrice.invalid`，触发人取运行链顶端的真人（`originator_user_id`）。自动化、系统唤醒或链顶是数字员工时没有真人，不加。用户资料没有邮箱，所以用 `@beatrice.invalid`，和节点代提交用的身份一致。
+    - 钩子是节点在项目 Git 检出里装的静态 prepare-commit-msg（带标记，不覆盖别人的钩子），由运行环境变量 `BEATRICE_COAUTHOR_TRAILER` 开关，随派发的运行下发，Claude Code 和 Codex 都走同一条环境注入；开关改了不用重装钩子。该变量名在员工自定义环境变量里被拦（防员工伪造）。节点代员工提交遗留改动时也带同一行。员工自己在工位里另行 clone 的仓库不装钩子（Multica 的非托管检出同样没有）。
+
 
 ## 后果
 

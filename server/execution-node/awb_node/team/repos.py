@@ -22,6 +22,8 @@ git 一律以 operator 身份经 ``spawn_as_operator`` 跑（与 ``git_exec`` �
 from __future__ import annotations
 
 import base64
+import logging
+import os
 import re
 import shutil
 import urllib.parse
@@ -211,6 +213,64 @@ def resolve_base_ref(settings: Settings, operator: Operator, repo: Path, ref: st
     return None
 
 
+#: 运行环境变量（节点按空间设置 vcs_co_author 给，见 runner.build_turn_request）；没有就不动提交信息
+COAUTHOR_ENV = "BEATRICE_COAUTHOR_TRAILER"
+COAUTHOR_HOOK_MARKER = "# beatrice:prepare-commit-msg:co-authored-by"
+COAUTHOR_HOOK = f"""#!/bin/sh
+{COAUTHOR_HOOK_MARKER}
+# 数字员工提交时在末尾加触发人的 Co-authored-by；开关在运行环境变量里，关了就是空操作。
+[ -n "${COAUTHOR_ENV}" ] || exit 0
+case "$2" in merge|squash) exit 0 ;; esac
+grep -qxF "${COAUTHOR_ENV}" "$1" 2>/dev/null && exit 0
+git interpret-trailers --in-place --trailer "${COAUTHOR_ENV}" "$1"
+"""
+
+
+def install_coauthor_hook(operator: Operator, repo: Path) -> None:
+    """主检出的 ``.git/hooks/prepare-commit-msg``（各任务 worktree 共用）。仓库自带的同名 hook 不覆盖；
+    节点是 root，沿 ``O_NOFOLLOW`` 逐级打开，operator 把 ``.git`` / ``hooks`` / 文件换成链接也写不到别处。"""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fds: list[int] = []
+    try:
+        fds.append(os.open(repo, flags))
+        fds.append(os.open(".git", flags, dir_fd=fds[-1]))
+        try:
+            fds.append(os.open("hooks", flags, dir_fd=fds[-1]))
+        except FileNotFoundError:
+            os.mkdir("hooks", 0o755, dir_fd=fds[-1])
+            fds.append(os.open("hooks", flags, dir_fd=fds[-1]))
+            _chown_fd(operator, fds[-1], 0o755)
+        name = "prepare-commit-msg"
+        try:
+            with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fds[-1]), encoding="utf-8", errors="replace") as fh:
+                current = fh.read()
+        except FileNotFoundError:
+            current = ""
+        if current == COAUTHOR_HOOK or (current and COAUTHOR_HOOK_MARKER not in current):
+            return
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o755, dir_fd=fds[-1])
+        try:
+            os.write(fd, COAUTHOR_HOOK.encode())
+            _chown_fd(operator, fd, 0o755)
+        finally:
+            os.close(fd)
+    except OSError as e:  # 装不上只是少一个 trailer，不挡运行
+        logging.getLogger(__name__).warning("co-author hook not installed in %s: %s", repo, e)
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+def _chown_fd(operator: Operator, fd: int, mode: int) -> None:
+    if operator.unix_uid is None or operator.unix_gid is None:
+        return
+    try:
+        os.fchown(fd, int(operator.unix_uid), int(operator.unix_gid))
+        os.fchmod(fd, mode)
+    except OSError:  # 非 root 的单测环境
+        pass
+
+
 def prepare_project_workspace(
     settings: Settings,
     store: Any,
@@ -244,6 +304,7 @@ def prepare_project_workspace(
             raise RepoError(f"{repo} exists but is not a git checkout", "team_repo_corrupt")
         else:
             _git(settings, operator, ws, "clone", "--", git_url, REPO_DIR, config=auth, timeout=CLONE_TIMEOUT)
+        install_coauthor_hook(operator, repo)
         return {"path": str(repo), "is_git": True, "base_ref": resolve_base_ref(settings, operator, repo, ref)}
     if source == "upload":
         if not blob_path:

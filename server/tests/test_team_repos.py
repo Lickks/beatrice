@@ -196,6 +196,40 @@ def test_issue_worktree_lifecycle(env: SimpleNamespace) -> None:
     assert code(lambda: repos.ensure_issue_worktree(None, env.op, repo, "agent/a/../../x")) == "bad_params"
 
 
+def test_coauthor_hook_follows_env_and_spares_foreign_hooks(env: SimpleNamespace) -> None:
+    repo = Path(prepare(env, workspace="tp-co", source="git", git_url=str(env.bare))["path"])
+    hook = repo / ".git" / "hooks" / "prepare-commit-msg"
+    assert hook.read_text() == repos.COAUTHOR_HOOK and os.access(hook, os.X_OK)
+    wt = Path(repos.ensure_issue_worktree(None, env.op, repo, "agent/emp-a/eng-1", base_ref="origin/HEAD"))
+    trailer = "Co-authored-by: Alice <alice@beatrice.invalid>"
+
+    def commit(msg: str, **extra: str) -> str:
+        (wt / "a.txt").write_text(msg)
+        sh(wt, "add", "-A")
+        e = {"PATH": os.environ["PATH"], "HOME": str(env.tmp), "GIT_CONFIG_NOSYSTEM": "1", **GIT_ID, **extra}
+        subprocess.run(["git", "commit", "-q", "-m", msg], cwd=wt, env=e, check=True, capture_output=True)
+        return sh(wt, "log", "-1", "--format=%B").strip()
+
+    assert commit("off") == "off"  # 没有环境变量：不动提交信息
+    assert commit("on", **{repos.COAUTHOR_ENV: trailer}) == f"on\n\n{trailer}"
+    assert commit("again", **{repos.COAUTHOR_ENV: trailer}).count(trailer) == 1
+    # 仓库自带的 hook 不覆盖；旧版本的（带标记）会被换成最新的
+    hook.write_text("#!/bin/sh\nexit 0\n")
+    prepare(env, workspace="tp-co", source="git", git_url=str(env.bare))
+    assert hook.read_text() == "#!/bin/sh\nexit 0\n"
+    hook.write_text(f"#!/bin/sh\n{repos.COAUTHOR_HOOK_MARKER}\nold\n")
+    prepare(env, workspace="tp-co", source="git", git_url=str(env.bare))
+    assert hook.read_text() == repos.COAUTHOR_HOOK
+    # hooks 目录被换成链接：不跟着写到别处
+    other = env.tmp / "elsewhere"
+    other.mkdir()
+    (repo / ".git" / "hooks" / "prepare-commit-msg").unlink()
+    (repo / ".git" / "hooks").rename(repo / ".git" / "hooks.bak")
+    (repo / ".git" / "hooks").symlink_to(other)
+    prepare(env, workspace="tp-co", source="git", git_url=str(env.bare))
+    assert list(other.iterdir()) == []
+
+
 def test_empty_repository_has_no_base(env: SimpleNamespace) -> None:
     empty_bare = env.tmp / "empty.git"
     sh(env.tmp, "init", "-q", "--bare", str(empty_bare))

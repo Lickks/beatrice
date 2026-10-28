@@ -64,7 +64,7 @@ class TeamSpace(ControlBase):
     issue_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
     issue_counter: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     #: system_wakeup_child_done(bool) / system_wakeup_child_done_instruction /
-    #: pr_merge_status("done"|状态 key|"none") / vcs_auto_link(bool) / notification 默认等
+    #: pr_merge_status("done"|状态 key|"none") / vcs_auto_link(bool) / vcs_pr_sidebar(bool) / vcs_co_author(bool) / notification 默认等
     settings_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     created_by: Mapped[str] = _id()
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
