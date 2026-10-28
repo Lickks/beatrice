@@ -144,7 +144,8 @@
     "runsFailedSection": "运行失败",
     "runsOnly": "只看这些",
     "runsLog": "执行记录",
-    "runsElapsed": "已运行 {{time}}"
+    "runsElapsed": "已运行 {{time}}",
+    "issueCount_other": "{{count}} 个任务"
   },
   "batch": {
     "label": "批量操作",
@@ -191,5 +192,20 @@
   "paging": {
     "loading": "加载中…",
     "noMore": "没有更多了"
+  },
+  "board": {
+    "emptyColumn": "无任务",
+    "orderedBy": "按{{field}}排序",
+    "manualReorderHint": "切换到“手动”排序后，才能调整同一列内的顺序。"
+  },
+  "workflow": {
+    "dropBlocked": "「{{status}}」不在「{{name}}」工作流中"
+  },
+  "activity": {
+    "headerRuns_other": "{{count}} 次运行进行中",
+    "headerQueued_other": "{{count}} 次运行排队中",
+    "running": "正在工作",
+    "queued": "排队中",
+    "queuedWho": "{{names}} 排队中"
   }
 }

@@ -148,7 +148,8 @@
     "runsFailedSection": "Run failed",
     "runsOnly": "Only these",
     "runsLog": "Transcript",
-    "runsElapsed": "Running for {{time}}"
+    "runsElapsed": "Running for {{time}}",
+    "issueCount_other": "Issue {{count}} 件"
   },
   "batch": {
     "label": "Bulk actions",
@@ -197,5 +198,20 @@
   "paging": {
     "loading": "Loading…",
     "noMore": "No more"
+  },
+  "board": {
+    "emptyColumn": "Issue なし",
+    "orderedBy": "{{field}} 順に並べたボード",
+    "manualReorderHint": "列内の順序を変更するには、並び順を「手動」に切り替えてください。"
+  },
+  "workflow": {
+    "dropBlocked": "「{{status}}」はワークフロー「{{name}}」に含まれていません"
+  },
+  "activity": {
+    "headerRuns_other": "進行中の実行 {{count}} 件",
+    "headerQueued_other": "待機中の実行 {{count}} 件",
+    "running": "作業中",
+    "queued": "待機中",
+    "queuedWho": "{{names}} が待機中"
   }
 }

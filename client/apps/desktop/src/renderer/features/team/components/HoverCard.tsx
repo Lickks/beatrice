@@ -9,13 +9,13 @@ import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 const SHOW_DELAY = 500;
 const HIDE_DELAY = 150;
 
-/** 停 0.5 秒打开、移开 0.15 秒关；移到卡片上取消关闭 */
-export function useHoverOpen() {
+/** 停 0.5 秒（`showDelay` 可改）打开、移开 0.15 秒关；移到卡片上取消关闭 */
+export function useHoverOpen(showDelay = SHOW_DELAY) {
   const [open, setOpen] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   const schedule = (next: boolean) => {
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setOpen(next), next ? SHOW_DELAY : HIDE_DELAY);
+    timer.current = window.setTimeout(() => setOpen(next), next ? showDelay : HIDE_DELAY);
   };
   useEffect(() => () => window.clearTimeout(timer.current), []);
   return { open, setOpen, schedule, keep: () => window.clearTimeout(timer.current) };
@@ -23,8 +23,19 @@ export function useHoverOpen() {
 
 export const HOVER_CARD_CLASS = 'z-[10001] w-80 max-w-[calc(100vw-1rem)] p-3 text-xs';
 
-export function HoverCard({ label, card, children }: { label: string; card: ReactNode; children: ReactNode }) {
-  const hover = useHoverOpen();
+export function HoverCard({
+  label,
+  card,
+  children,
+  delay,
+}: {
+  label: string;
+  card: ReactNode;
+  children: ReactNode;
+  /** 悬停多久打开（毫秒），默认 500 */
+  delay?: number;
+}) {
+  const hover = useHoverOpen(delay);
   return (
     <Popover open={hover.open} onOpenChange={hover.setOpen}>
       <PopoverAnchor asChild>

@@ -68,7 +68,7 @@ import { ActorAvatar, type HandoffChoice, LabelDot, OptionsPicker, PRIORITIES, t
 import { IssuePeekHost, useIssuePeek, useIssuePeekClick } from './peek';
 import { useIssueWriter } from './runConfirm';
 import type { TeamIssue, TeamRun } from './types';
-import { type IssueFilters, type MyIssuesScope, useFailedRuns, useIssues, useWorkingRuns } from './useIssues';
+import { type IssueFilters, type MyIssuesScope, useFailedRuns, useIssueFacets, useIssues, useWorkingRuns } from './useIssues';
 
 // 执行记录弹窗连带 Solo 的消息组件，点「运行失败」时才加载
 const RunTranscriptDialog = lazy(() => import('./detail/ExecutionLog').then((m) => ({ default: m.RunTranscriptDialog })));
@@ -164,23 +164,36 @@ function useCompactToolbar(ref: RefObject<HTMLElement | null>): boolean {
   return compact;
 }
 
+/** 筛选项右边的任务数；读屏读选项名时不带它（数字在悬停提示里） */
+function FacetCount({ n, title }: { n: number; title: string }) {
+  return (
+    <span className="shrink-0 tabular-nums text-xs text-[var(--text-tertiary)]" title={title} aria-hidden data-testid="facet-count">
+      {n}
+    </span>
+  );
+}
+
 function MultiFilter({
   label,
   options,
   value,
   onChange,
+  counts,
 }: {
   label: string;
   options: PickerOption[];
   value: string[];
   onChange: (v: string[]) => void;
+  /** 每个选项当前命中的任务数（服务端 issues/facets：其它条件生效、本维度除外）；没取到不显示 */
+  counts?: Record<string, number> | null;
 }) {
+  const tv = useTranslation('teamIssueViews').t;
   return (
     <OptionsPicker
       multiple
       side="right"
       ariaLabel={label}
-      options={options}
+      options={counts ? options.map((o) => ({ ...o, trailing: <FacetCount n={counts[o.value] ?? 0} title={tv('filter.issueCount', { count: counts[o.value] ?? 0 })} /> })) : options}
       selected={value}
       onSelect={(v) => onChange(value.includes(v) ? value.filter((x) => x !== v) : [...value, v])}
       trigger={
@@ -332,6 +345,9 @@ export function IssuesView({
   const peekClick = useIssuePeekClick(peek);
   useScrollRestore(`issues:${viewKey}:${activeId ?? ''}:${config.mode}`, body, !loading);
   const workingRuns = useWorkingRuns(spaceId);
+  // 筛选菜单打开时才去取每项的任务数
+  const [filterOpen, setFilterOpen] = useState(false);
+  const facets = useIssueFacets(spaceId, effective, scope, filterOpen);
   const failedRuns = useFailedRuns(spaceId);
 
   // Esc 清掉多选（照 Multica）；弹窗 / 浮层开着时 Esc 先归它们
@@ -473,7 +489,14 @@ export function IssuesView({
       )
     : undefined;
   const manual = effectiveSort(config).sort === 'position';
-  const marks = { working: workingRuns.byIssue, failed: failedRuns, onOpenRun: openRun, selected, highlightId };
+  const blockedFor = (issue: TeamIssue, status: string) => flow.blockedFor(issue.project_id, status);
+  const sortField = effectiveSort(config).sort;
+  const orderedBy = manual
+    ? undefined
+    : sortField.startsWith('property:')
+      ? (catalog.properties.find((p) => `property:${p.id}` === sortField)?.name ?? '')
+      : t(`sort.${sortField}`);
+  const marks = { working: workingRuns.byIssue, activity: workingRuns.activityByIssue, failed: failedRuns, onOpenRun: openRun, selected, highlightId };
   const hideStatus = (key: string) => patch({ hidden_statuses: toggleIn(config.hidden_statuses, key) });
   const clearFilters = () => {
     setSearch('');
@@ -502,6 +525,8 @@ export function IssuesView({
             firstTask={!loading && base.length === 0 && !hasFilters}
             paging={groupPaging}
             columnExtra={columnHandoff}
+            orderedBy={orderedBy}
+            blockedFor={blockedFor}
           />
         );
       case 'table':
@@ -542,6 +567,9 @@ export function IssuesView({
             onSelect={onSelect}
             onCreate={onCreate}
             paging={groupPaging}
+            onMove={(i, st, pos) => void move(i, st, pos)}
+            onPatch={(i, p) => void edit(i, p)}
+            blockedFor={blockedFor}
           />
         );
     }
@@ -555,6 +583,7 @@ export function IssuesView({
         label={t('field.status')}
         value={filters.status ?? []}
         onChange={(v) => setFilter('status', v)}
+        counts={facets?.status}
         // 按分类排好序，但不加分类小标题：「进行中」「已完成」既是分类又是状态名，加了像列了两遍
         options={groupStatuses(catalog.statuses).flatMap((g) =>
           g.statuses.map((s) => ({ value: s.key, label: statusLabel(s), icon: <StatusIcon status={s} /> })),
@@ -564,19 +593,21 @@ export function IssuesView({
         label={t('field.priority')}
         value={filters.priority ?? []}
         onChange={(v) => setFilter('priority', v)}
+        counts={facets?.priority}
         options={PRIORITIES.map((p) => ({ value: p, label: t(`priority.${p}`), icon: <PriorityIcon priority={p} /> }))}
       />
       {scope !== 'assigned' && !fixed?.assignee && (
-        <MultiFilter label={t('field.assignee')} value={filters.assignee ?? []} onChange={(v) => setFilter('assignee', v)} options={actorOptions(true)} />
+        <MultiFilter label={t('field.assignee')} value={filters.assignee ?? []} onChange={(v) => setFilter('assignee', v)} options={actorOptions(true)} counts={facets?.assignee} />
       )}
       {scope !== 'created' && !fixed?.creator && (
-        <MultiFilter label={t('field.creator')} value={filters.creator ?? []} onChange={(v) => setFilter('creator', v)} options={actorOptions(false)} />
+        <MultiFilter label={t('field.creator')} value={filters.creator ?? []} onChange={(v) => setFilter('creator', v)} options={actorOptions(false)} counts={facets?.creator} />
       )}
       {!fixed?.project && (
         <MultiFilter
           label={t('field.project')}
           value={filters.project ?? []}
           onChange={(v) => setFilter('project', v)}
+          counts={facets?.project}
           options={[{ value: 'none', label: t('project.none') }, ...catalog.projects.map((p) => ({ value: p.id, label: p.title }))]}
         />
       )}
@@ -584,6 +615,7 @@ export function IssuesView({
         label={t('field.labels')}
         value={filters.label ?? []}
         onChange={(v) => setFilter('label', v)}
+        counts={facets?.label}
         options={catalog.labels.map((l) => ({ value: l.id, label: l.name, icon: <LabelDot color={l.color} /> }))}
       />
       <DateFilterMenu value={filters.date} onChange={(v) => setFilter('date', v)} />
@@ -679,7 +711,7 @@ export function IssuesView({
             <ProjectWorkflowMenu spaceId={spaceId} data={flow.data} workflow={flow.workflow} project={flow.project}
               isAdmin={isAdmin} canManage={canManageProject} compact={compact} />
           )}
-          <Popover>
+          <Popover open={filterOpen} onOpenChange={setFilterOpen}>
             <PopoverTrigger asChild>
               <button
                 type="button"

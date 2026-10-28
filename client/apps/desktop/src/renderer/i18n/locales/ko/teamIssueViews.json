@@ -148,7 +148,8 @@
     "runsFailedSection": "Run failed",
     "runsOnly": "Only these",
     "runsLog": "Transcript",
-    "runsElapsed": "Running for {{time}}"
+    "runsElapsed": "Running for {{time}}",
+    "issueCount_other": "이슈 {{count}}개"
   },
   "batch": {
     "label": "Bulk actions",
@@ -197,5 +198,20 @@
   "paging": {
     "loading": "Loading…",
     "noMore": "No more"
+  },
+  "board": {
+    "emptyColumn": "이슈 없음",
+    "orderedBy": "{{field}} 기준으로 정렬된 보드",
+    "manualReorderHint": "열 안의 순서를 바꾸려면 정렬을 '수동'으로 전환하세요."
+  },
+  "workflow": {
+    "dropBlocked": "{{status}}은(는) {{name}} 워크플로에 없습니다"
+  },
+  "activity": {
+    "headerRuns_other": "진행 중인 실행 {{count}}개",
+    "headerQueued_other": "대기 중인 실행 {{count}}개",
+    "running": "작업 중",
+    "queued": "대기 중",
+    "queuedWho": "{{names}} 대기 중"
   }
 }

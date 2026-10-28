@@ -835,7 +835,7 @@ export function DateField({
   );
 }
 
-function openCalendar(input: HTMLInputElement | null) {
+export function openCalendar(input: HTMLInputElement | null) {
   try {
     input?.showPicker();
   } catch {

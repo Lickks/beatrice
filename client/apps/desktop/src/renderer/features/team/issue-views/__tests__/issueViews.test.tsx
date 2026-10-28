@@ -596,7 +596,7 @@ describe('IssueBoardView cards', () => {
     );
     const card = document.querySelector('[data-issue-id="a"]') as HTMLElement;
     const badge = card.querySelector('[data-testid="working-badge"]') as HTMLElement;
-    expect(badge.getAttribute('title')).toBe('working.who');
+    expect(badge.getAttribute('aria-label')).toBe('working.who');
     expect(badge.textContent).toBe('working.badge');
     expect(badge.querySelector('svg')).not.toBeNull(); // 数字员工头像是机器人，不是首字母
     expect(badge.className).toContain('warning-accent');
@@ -1310,7 +1310,7 @@ describe('IssuesView list groups and empty state', () => {
 
   it('the runs chip only counts issues in the current list: a run on an issue filtered out is not counted', async () => {
     get.mockImplementation(async (path: string) => {
-      if (path.includes('/runs?status=running'))
+      if (path.includes('/runs?status=active'))
         return [
           { issue_id: 'a', employee_id: 'e1', employee_name: 'Bot', started_at: '2026-01-02T00:00:00Z' },
           { issue_id: 'z', employee_id: 'e2', employee_name: 'Other' },

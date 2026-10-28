@@ -8,6 +8,7 @@
  * - `isAllowed(key)`：命名工作流只收它列的状态；Default 什么都收（已在旧状态上的任务照旧）
  * - `handlerLabel(key)` / `handlerActor(key)`：进入该状态会交给谁；没项目、不交接或项目负责人没设时为空
  * - `handlerLabelFor(projectId, key)`：同上，但给任意项目（跨项目的看板逐张卡用）
+ * - `blockedFor(projectId, key)`：任意项目里的任务进不了 key 时是那个工作流的名字（拖放遮罩 / 提示用），能进为 null
  * - `data`：底下的工作流数据（看板列头的交接、工作流菜单直接用，不再各取一份）
  */
 import { useCallback, useMemo } from 'react';
@@ -55,6 +56,15 @@ export function useIssueStatuses(spaceId: string, projectId: string | null | und
     },
     [data, t],
   );
+  /** 任意项目里的任务不能进入 key（命名工作流里没有这个状态）时，返回那个工作流的名字；能进入为 null。 */
+  const blockedFor = useCallback(
+    (pid: string | null | undefined, key: string): string | null => {
+      const proj = pid ? data.projects.find((p) => p.id === pid) ?? null : null;
+      const wf = projectWorkflow(data.workflows, proj);
+      return wf && !wf.is_default && !wf.steps.some((s) => s.status_key === key) ? wf.name : null;
+    },
+    [data],
+  );
   const handlerLabel = useCallback((key: string) => handlerLabelFor(projectId, key), [handlerLabelFor, projectId]);
 
   return {
@@ -69,5 +79,6 @@ export function useIssueStatuses(spaceId: string, projectId: string | null | und
     handlerActor,
     handlerLabel,
     handlerLabelFor,
+    blockedFor,
   };
 }

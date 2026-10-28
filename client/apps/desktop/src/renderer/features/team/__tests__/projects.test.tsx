@@ -150,7 +150,7 @@ describe('ProjectsPage', () => {
           { id: 'i2', project_id: 'p1' },
         ],
       },
-      '/team/v1/spaces/s1/runs?status=running&limit=500': [{ issue_id: 'i2', employee_id: 'e1', employee_name: 'Eve' }],
+      '/team/v1/spaces/s1/runs?status=active&limit=500': [{ issue_id: 'i2', employee_id: 'e1', employee_name: 'Eve' }],
     });
     renderAt('/team/s1/projects');
     // i1 最近一次运行失败，i2 有 Eve 在跑

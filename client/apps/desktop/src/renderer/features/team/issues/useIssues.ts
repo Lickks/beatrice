@@ -90,6 +90,38 @@ export function issueQuery(filters: IssueFilters, scope?: MyIssuesScope): string
   return base + props.join('');
 }
 
+/** 筛选菜单每项的任务数：维度 → 选项值 → 条数（没有条数的选项不在里面，按 0 算） */
+export type IssueFacets = Record<'status' | 'priority' | 'assignee' | 'creator' | 'project' | 'label', Record<string, number>>;
+
+/**
+ * 筛选菜单每项的任务数（服务端 `issues/facets`：每一维去掉自己的条件，其余条件照常）。
+ * `enabled` 为 false（菜单没打开）时不请求；打开后任务有变化会重取。
+ */
+export function useIssueFacets(spaceId: string, filters: IssueFilters, scope: MyIssuesScope | undefined, enabled: boolean): IssueFacets | null {
+  const [facets, setFacets] = useState<IssueFacets | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seq = useRef(0);
+  const path = `/team/v1/spaces/${spaceId}/issues/facets${issueQuery({ ...filters, sort: undefined, direction: undefined, offset: undefined }, scope)}`;
+  const load = useCallback(() => {
+    if (!spaceId || !enabled) return;
+    const mine = ++seq.current;
+    teamApi
+      .get<{ facets: IssueFacets }>(path)
+      .then((r) => mine === seq.current && setFacets(r.facets))
+      .catch(() => mine === seq.current && setFacets(null));
+  }, [path, spaceId, enabled]);
+  useEffect(load, [load]);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+  useTeamEvents((e) => {
+    if (!enabled || (e.space_id && e.space_id !== spaceId) || !REFRESH(e.type)) return;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(load, 300);
+  });
+  return enabled ? facets : null;
+}
+
 const REFRESH = (type: string) => type === 'reset' || type.startsWith('issue:') || type === 'issue_labels:changed';
 
 /** 按组分页时每组每页几条（照 Multica 的 50） */
@@ -277,23 +309,37 @@ export function useIssues(
   };
 }
 
-/** 正在干活的数字员工：任务 id → 在跑的员工名字 / 在跑的运行，外加在跑的员工（去重）。 */
+/**
+ * 正在干活的数字员工：任务 id → 在跑的员工名字 / 在跑的运行，外加在跑的员工（去重）。
+ * `activityByIssue` 是每条任务上在跑 + 排队的运行（在跑的在前），给「工作中」悬停卡和排队徽标用；
+ * 「工作中」筛选 / 计数只看 `byIssue` / `runsByIssue` / `employees`，不含排队的。
+ */
 export interface WorkingRuns {
   byIssue: Map<string, string[]>;
   runsByIssue: Map<string, RunningRun[]>;
+  activityByIssue: Map<string, RunningRun[]>;
   employees: { id: string; name: string }[];
 }
 
 export interface RunningRun {
+  id?: string;
   issue_id: string | null;
   employee_id: string;
   employee_name: string;
+  status?: string;
+  created_at?: string;
   started_at?: string | null;
 }
 
+/** 悬停卡里的两种状态：在跑 = 正在工作，排队 / 已派发 = 排队中（延后重试 / 等本地目录的不列） */
+export function activityState(run: Pick<RunningRun, 'status'>): 'running' | 'queued' | null {
+  if (run.status === undefined || run.status === 'running') return 'running';
+  return run.status === 'queued' || run.status === 'dispatched' ? 'queued' : null;
+}
+
 /**
- * 团队空间里 status=running 的运行（照 Multica：只算 running，排队 / 已派发不算，和 `working=true` 筛选同口径）。
- * 收到 `run:*` / `reset` 时重取（300ms 内合并）。
+ * 团队空间里在跑 / 排队的运行（`status=active`）：`byIssue` 等只算 running（照 Multica，排队 / 已派发不算，
+ * 和 `working=true` 筛选同口径），排队的另放 `activityByIssue`。收到 `run:*` / `reset` 时重取（300ms 内合并）。
  */
 export function useWorkingRuns(spaceId: string): WorkingRuns {
   const [runs, setRuns] = useState<RunningRun[]>([]);
@@ -301,7 +347,7 @@ export function useWorkingRuns(spaceId: string): WorkingRuns {
   const load = useCallback(() => {
     if (!spaceId) return;
     teamApi
-      .get<RunningRun[]>(`/team/v1/spaces/${spaceId}/runs?status=running&limit=500`)
+      .get<RunningRun[]>(`/team/v1/spaces/${spaceId}/runs?status=active&limit=500`)
       .then((r) => setRuns(Array.isArray(r) ? r : []))
       .catch(() => setRuns([]));
   }, [spaceId]);
@@ -318,16 +364,22 @@ export function useWorkingRuns(spaceId: string): WorkingRuns {
   return useMemo(() => {
     const byIssue = new Map<string, string[]>();
     const runsByIssue = new Map<string, RunningRun[]>();
+    const activityByIssue = new Map<string, RunningRun[]>();
     const employees = new Map<string, string>();
-    for (const r of runs) {
-      employees.set(r.employee_id, r.employee_name);
+    const shown = [...runs].sort((a, b) => Number(activityState(a) === 'queued') - Number(activityState(b) === 'queued'));
+    for (const r of shown) {
+      const state = activityState(r);
+      if (!state) continue;
+      if (state === 'running') employees.set(r.employee_id, r.employee_name);
       if (!r.issue_id) continue;
+      activityByIssue.set(r.issue_id, [...(activityByIssue.get(r.issue_id) ?? []), r]);
+      if (state !== 'running') continue;
       const names = byIssue.get(r.issue_id) ?? [];
       if (!names.includes(r.employee_name)) names.push(r.employee_name);
       byIssue.set(r.issue_id, names);
       runsByIssue.set(r.issue_id, [...(runsByIssue.get(r.issue_id) ?? []), r]);
     }
-    return { byIssue, runsByIssue, employees: [...employees].map(([id, name]) => ({ id, name })) };
+    return { byIssue, runsByIssue, activityByIssue, employees: [...employees].map(([id, name]) => ({ id, name })) };
   }, [runs]);
 }
 

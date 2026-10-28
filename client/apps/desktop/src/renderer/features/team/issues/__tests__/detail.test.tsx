@@ -836,7 +836,7 @@ describe('SubIssues', () => {
 
   it('shows how many employees work on the children, and the display switches hide row properties and persist', async () => {
     get.mockImplementation(async (path: string) =>
-      path.includes('/runs?status=running')
+      path.includes('/runs?status=active')
         ? [run({ id: 'r1', issue_id: 'c1', employee_id: 'e1', employee_name: 'Eve' }), run({ id: 'r2', issue_id: 'other', employee_id: 'e2', employee_name: 'Zed' })]
         : [],
     );
