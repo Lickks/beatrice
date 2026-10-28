@@ -1,4 +1,4 @@
-// Team · 数字员工：D-207 手动新建 + 登记 SSH 主机；D-208 AI 起草后修改保存；D-209 Access 指定成员；D-210 转交所有者；
+// Team · 数字员工：D-207 手动新建 + 登记 SSH 主机；D-208 AI 起草后修改保存；D-1090 起草后继续和 AI 对话改；D-1091 没建完的 AI 草稿接着做、丢弃；D-209 Access 指定成员；D-210 转交所有者；
 // D-307 顶栏「对话 / 分配任务 / ⋯」；D-308 概览「进行中 / 最近完成」与「运行」页签；D-314 新建起点页与表单默认值；
 // D-315 指令页签直接改、保留换行；D-331「运行」页签的任务 / 对话链接；D-332 未保存提醒与「已保存」；
 // D-333 新建时定好头像、勾 Skills；D-334 详情标题区；D-340 名称重名（新建、改名）；D-344 设置页一个吸底保存、MCP 在「Skills 与 MCP」；
@@ -195,6 +195,72 @@ test(acc.case('D-208', '让 AI 起草数字员工配置，改完再保存'), asy
   assert.equal(emp.engine, 'codex');
   await waitFor(async () => (await heading().innerText()).includes(name), '详情页没有显示改过的名称');
   await seen(page.getByRole('complementary').getByText('Codex', { exact: true }), '属性栏引擎不是 Codex');
+});
+
+async function startAiDraft(idea) {
+  await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
+  await press(page.getByText('让 AI 起草', { exact: true }));
+  await page.getByLabel('这名数字员工要做什么？', { exact: true }).fill(idea);
+  await press(page.getByRole('button', { name: '生成草稿', exact: true }));
+  const nameInput = page.getByLabel('名称', { exact: true });
+  await nameInput.waitFor({ timeout: 120_000 });
+  await page.getByRole('complementary', { name: '继续和 AI 调整' }).waitFor({ timeout: 5_000 });
+  return nameInput;
+}
+
+test(acc.case('D-1090', '起草后在对话栏继续和 AI 调整，手改的内容不被覆盖'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const name = accName('emp');
+
+  await openEmployees(space);
+  const nameInput = await startAiDraft('审查前端合并请求，只在评论里给结论，不改代码');
+  const chat = page.getByRole('complementary', { name: '继续和 AI 调整' });
+  await nameInput.fill(name);
+  const oldInstructions = await page.getByLabel('指令', { exact: true }).inputValue();
+  await chat.getByLabel('对 AI 说', { exact: true }).fill('指令里再加一条：每次评论都先写一句话总结');
+  await press(chat.getByRole('button', { name: '发送', exact: true }));
+  await waitFor(async () => (await page.getByLabel('指令', { exact: true }).inputValue()) !== oldInstructions, '对话后指令框内容没变', 120_000);
+  assert.equal(await nameInput.inputValue(), name, 'AI 把我手改的名称覆盖了');
+  assert.ok((await chat.innerText()).includes('每次评论都先写一句话总结'), '对话栏里没有我说的话');
+
+  await press(page.getByRole('button', { name: '创建', exact: true }));
+  const id = await employeeIdFromHash(space);
+  const emp = await must('GET', `/team/v1/employees/${id}`, { token: me.token });
+  aiUsers.push(emp.username);
+  assert.equal(emp.name, name);
+  await waitFor(async () => (await heading().innerText()).includes(name), '详情页没有显示改过的名称');
+  assert.deepEqual(await must('GET', `/team/v1/spaces/${space.id}/employees/draft-sessions`, { token: me.token }), [], '建好后草稿还留着');
+});
+
+test(acc.case('D-1091', '没建完的 AI 草稿能从入口接着做，也能丢弃'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const name = accName('emp');
+
+  await openEmployees(space);
+  const nameInput = await startAiDraft('整理每周站会纪要并发到任务评论里');
+  await nameInput.fill(name);
+  // 等自动存盘落到 Server，再离开页面
+  await waitFor(async () => {
+    const list = await must('GET', `/team/v1/spaces/${space.id}/employees/draft-sessions`, { token: me.token });
+    return list.length === 1 && list[0].name === name;
+  }, '手改的名称没有自动存进草稿');
+  await openEmployees(space);
+
+  await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
+  await press(page.getByRole('button', { name: /你有 1 份没建完的 AI 草稿/ }));
+  const resumed = page.getByLabel('名称', { exact: true });
+  await resumed.waitFor({ timeout: 15_000 });
+  assert.equal(await resumed.inputValue(), name, '接着做时名称不是我手改的');
+  const chat = page.getByRole('complementary', { name: '继续和 AI 调整' });
+  assert.ok((await chat.innerText()).includes('整理每周站会纪要并发到任务评论里'), '对话栏里没有之前的对话');
+
+  await press(chat.getByRole('button', { name: '丢弃草稿', exact: true }));
+  await press(page.getByRole('dialog').getByRole('button', { name: '丢弃草稿', exact: true }));
+  await page.getByText('你想怎么开始？', { exact: true }).waitFor({ timeout: 10_000 });
+  assert.equal(await page.getByRole('button', { name: /没建完的 AI 草稿/ }).count(), 0, '丢弃后入口还有草稿提示');
+  assert.deepEqual(await must('GET', `/team/v1/spaces/${space.id}/employees/draft-sessions`, { token: me.token }), []);
 });
 
 test(acc.case('D-209', 'Access 设为指定成员后，名单里的成员能看到并调用'), async () => {

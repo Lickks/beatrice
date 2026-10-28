@@ -1,5 +1,5 @@
 """Team · 数字员工：W-05 ~ W-09、W-161（删除后节点上的 Linux 用户和个人目录清掉）、W-300（没有自定义参数）、
-W-304（停止某员工的全部运行）、W-305（按现任负责人重跑）。只经控制面 /team/v1、管理端 RPC；节点上的结果 docker exec 进节点容器独立核对。
+W-304（停止某员工的全部运行）、W-305（按现任负责人重跑）、W-640 / W-641（AI 多轮起草、未建完草稿的续接与私有）。只经控制面 /team/v1、管理端 RPC；节点上的结果 docker exec 进节点容器独立核对。
 
 W-05、W-08、W-161 要 docker exec，只在测试机上跑。
 """
@@ -302,3 +302,61 @@ def test_rerun_issue_with_current_assignee(cp: Cp, me: Node, tmp_account) -> Non
         must(team("PATCH", f"/issues/{issue['id']}", me, {"assignee_type": None, "assignee_id": None}), "清空负责人")
         r = team("POST", f"/issues/{issue['id']}/rerun", me)
         assert (r.status, r.code) == (409, "team_rerun_no_employee"), f"{r.status} {r.body!r:.300}"
+
+
+def draft_turn(owner: Node, sid: str, engine: str, message: str, **extra: Any) -> dict[str, Any]:
+    return must(team("POST", f"/spaces/{sid}/employees/draft", owner, {"message": message, "engine": engine, **extra}), "AI 起草")
+
+
+@pytest.mark.case("W-640")
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_draft_chat_keeps_hand_edits_and_changes_what_was_asked(cp: Cp, me: Node, engine: str) -> None:
+    with space_with_employees(cp, me) as (sid, _made):
+        first = draft_turn(me, sid, engine, "审查前端合并请求，只在评论里给结论，不改代码")
+        assert first["session_id"] and first["reply"].strip(), first
+        assert first["patch"].get("name") and first["patch"].get("instructions"), f"第一轮没有起草出名称和指令: {first!r:.400}"
+        assert [m["role"] for m in first["messages"]] == ["user", "assistant"], first["messages"]
+
+        mine = {**first["patch"], "name": acc_name("hand")}
+        second = draft_turn(me, sid, engine, "指令里再加一条：每次评论都先写一句话总结", session_id=first["session_id"], draft=mine)
+        assert second["session_id"] == first["session_id"], "第二轮开了新的草稿"
+        assert [m["role"] for m in second["messages"]] == ["user", "assistant", "user", "assistant"], second["messages"]
+        assert second["patch"].get("instructions"), f"没有按要求改指令: {second!r:.400}"
+        # 只回改动的字段：没让它改名，就不该把我手改的名称改掉
+        assert second["patch"].get("name", mine["name"]) == mine["name"], second["patch"]
+
+        saved = must(team("GET", f"/employee-draft-sessions/{first['session_id']}", me), "读草稿")
+        assert saved["engine"] == engine and len(saved["messages"]) == 4
+        assert saved["draft"]["name"] == mine["name"], "手改的名称没有存进草稿"
+        assert saved["draft"]["instructions"] == second["patch"]["instructions"]
+
+
+@pytest.mark.case("W-641")
+def test_unfinished_draft_resumes_and_stays_private(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    other = acct.login()
+    with space_with_employees(cp, me) as (sid, _made):
+        add_member(me, sid, acct.user_id)
+        turn = draft_turn(me, sid, "claude", "整理每周站会纪要并发到任务评论里")
+        did = turn["session_id"]
+        assert [d["id"] for d in must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "列未完成草稿")] == [did]
+
+        edited = {**turn["patch"], "name": acc_name("keep")}
+        must(team("PUT", f"/employee-draft-sessions/{did}/draft", me, {"draft": edited}), "存草稿")
+        listed = must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "再列")
+        assert listed[0]["name"] == edited["name"] and listed[0]["last_message"].strip(), listed
+        got = must(team("GET", f"/employee-draft-sessions/{did}", me), "读草稿")
+        assert got["draft"]["name"] == edited["name"] and len(got["messages"]) == 2
+
+        # 草稿是个人的：同空间的其他成员看不到、读不到、改不了、删不掉
+        assert must(team("GET", f"/spaces/{sid}/employees/draft-sessions", other), "他人列草稿") == []
+        for method, path, body in [("GET", f"/employee-draft-sessions/{did}", None),
+                                   ("PUT", f"/employee-draft-sessions/{did}/draft", {"draft": {"name": "x"}}),
+                                   ("DELETE", f"/employee-draft-sessions/{did}", None)]:
+            r = team(method, path, other, body)
+            assert r.status == 404, f"{method} 他人的草稿应该 404: {r.status} {r.body!r:.200}"
+        assert must(team("GET", f"/employee-draft-sessions/{did}", me), "他人删除后我的草稿还在")["draft"]["name"] == edited["name"]
+
+        must(team("DELETE", f"/employee-draft-sessions/{did}", me), "丢弃草稿")
+        assert must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "丢弃后列") == []
+        assert team("GET", f"/employee-draft-sessions/{did}", me).status == 404
