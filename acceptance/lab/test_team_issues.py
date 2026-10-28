@@ -1,4 +1,4 @@
-"""Team · 任务与评论：W-14 ~ W-19、W-91、W-610（多行文本 / 多个链接属性）。只经控制面 /team/v1 对外接口。"""
+"""Team · 任务与评论：W-14 ~ W-19、W-91、W-610（多行文本 / 多个链接属性）、W-700（筛选项任务数）。只经控制面 /team/v1 对外接口。"""
 
 from __future__ import annotations
 
@@ -143,6 +143,35 @@ def test_list_property_types(me: Node) -> None:
         assert found(f"property={notes['id']}:a") == {a["id"]}
         assert found(f"property={notes['id']}:a&property={notes['id']}:z") == {a["id"], b["id"]}
         assert found(f"property={links['id']}:__none__") == {b["id"]}
+
+
+@pytest.mark.case("W-700")
+def test_issue_facets_drop_own_dimension(me: Node, tmp_account) -> None:
+    outsider = tmp_account().login()
+    with new_space(me) as space:
+        sid = space["id"]
+        mine = owner_id(me, sid)
+        a = new_issue(me, sid, title="acc-a", priority="urgent", status="todo", assignee_type="member", assignee_id=mine)
+        new_issue(me, sid, title="acc-b", priority="urgent", status="in_progress")
+        new_issue(me, sid, title="acc-c", priority="low", status="in_progress")
+
+        def facets(query: str = "") -> dict:
+            return must(team("GET", f"/spaces/{sid}/issues/facets{query}", me))
+
+        got = facets()
+        assert got["total"] == 3
+        assert got["facets"]["status"] == {"todo": 1, "in_progress": 2}
+        assert got["facets"]["priority"] == {"urgent": 2, "low": 1}
+        assert got["facets"]["assignee"] == {f"member:{mine}": 1, "none": 2}
+        # 已选优先级=紧急：优先级这一维不收窄（低仍是 1），其它维度只算紧急的 2 条
+        got = facets("?priority=urgent")
+        assert got["total"] == 2 and got["facets"]["priority"] == {"urgent": 2, "low": 1}
+        assert sum(got["facets"]["status"].values()) == 2
+        # 数字和列表同口径：同样的条件，列表返回的条数 = 各项数字之和
+        listed = must(team("GET", f"/spaces/{sid}/issues?priority=urgent&status=todo", me))["issues"]
+        assert [i["id"] for i in listed] == [a["id"]]
+        assert facets("?priority=urgent")["facets"]["status"]["todo"] == len(listed)
+        assert team("GET", f"/spaces/{sid}/issues/facets", outsider).status == 404
 
 
 @pytest.mark.case("W-18")
