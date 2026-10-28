@@ -540,7 +540,7 @@ Teammate's new message:
 #: 起草对话：一句话最长、对话最多留多少条、塞进提示词的历史最多多少字（节点提示词上限 24000）
 MAX_DRAFT_MESSAGES = 60
 DRAFT_HISTORY_CHARS = 8000
-MAX_DRAFT_BYTES = 256 * 1024
+MAX_DRAFT_BYTES = 1024 * 1024
 #: 草稿里 AI 会改的几项，别的（头像、模型、Access……）它碰不到
 DRAFT_AI_FIELDS = ("name", "description", "instructions", "starters", "skill_ids")
 
@@ -596,7 +596,7 @@ def _draft_session(session: Session, session_id: str, user_id: str) -> tm.TeamEm
 
 def _draft_blob(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict) or len(json.dumps(raw, ensure_ascii=False)) > MAX_DRAFT_BYTES:
-        raise TeamError("draft must be an object of at most 256KB", "team_employee_invalid")
+        raise TeamError("draft must be an object of at most 1MB", "team_employee_invalid")
     return raw
 
 
