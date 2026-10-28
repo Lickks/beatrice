@@ -121,7 +121,7 @@ export function IssueGanttView({
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         {bars.length > 0 && (
-          <div className="relative" style={{ width: width + 260 }}>
+          <div className="relative" style={{ width: `calc(${width + 260}px + var(--issue-peek-reserve, 0px))` }}>
             <div className="sticky top-0 z-[2] flex h-7 border-b border-[var(--border-default)] bg-[var(--surface)] text-xs text-[var(--text-tertiary)]">
               <div className="sticky left-0 z-[3] w-[260px] shrink-0 bg-[var(--surface)] px-4 leading-7">
                 {t('gantt.issue')}

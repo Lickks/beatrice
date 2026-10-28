@@ -166,16 +166,17 @@ describe('IssuePeekHost reserves room for the panel', () => {
     } as unknown as typeof ResizeObserver;
   }
 
-  it('pads the view by the panel width when the host is wide enough, and not before a peek is open', async () => {
+  it('sets the reserve variable to the panel width when the host is wide enough, and not before a peek is open', async () => {
     withHostWidth(1200);
     renderList();
     const root = screen.getByText('open a').closest('[class*="relative"]') as HTMLElement;
-    expect(root.style.paddingRight).toBe('');
+    expect(root.style.getPropertyValue('--issue-peek-reserve')).toBe('');
     fireEvent.click(screen.getByText('open a'), { shiftKey: true });
     await peeked('a');
-    expect(root.style.paddingRight).toBe('536px');
+    expect(root.style.getPropertyValue('--issue-peek-reserve')).toBe('536px');
+    expect(root.hasAttribute('data-peek-reserve')).toBe(true);
     fireEvent.keyDown(document, { key: 'Escape' });
-    await waitFor(() => expect(root.style.paddingRight).toBe(''));
+    await waitFor(() => expect(root.style.getPropertyValue('--issue-peek-reserve')).toBe(''));
   });
 
   it('keeps the panel floating over the view when the host is too narrow', async () => {
@@ -184,6 +185,7 @@ describe('IssuePeekHost reserves room for the panel', () => {
     const root = screen.getByText('open a').closest('[class*="relative"]') as HTMLElement;
     fireEvent.click(screen.getByText('open a'), { shiftKey: true });
     await peeked('a');
-    expect(root.style.paddingRight).toBe('');
+    expect(root.style.getPropertyValue('--issue-peek-reserve')).toBe('');
+    expect(root.hasAttribute('data-peek-reserve')).toBe(false);
   });
 });
