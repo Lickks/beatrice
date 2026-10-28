@@ -179,7 +179,7 @@ describe('ChatPage', () => {
     const starter = await screen.findByRole('button', { name: 'starters.capabilities.label' });
     fireEvent.click(starter);
     const input = screen.getByRole('textbox', { name: 'input.label' }) as Box;
-    expect(document.activeElement).toBe(input); // 点开场建议后光标已在输入框里
+    await waitFor(() => expect(document.activeElement).toBe(input)); // 点开场建议后光标落进输入框（编辑器的聚焦是异步的）
     expect(boxText(input)).toBe('starters.capabilities.prompt');
     expect(api.post).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'input.send' }));
@@ -762,6 +762,8 @@ describe('ChatPage', () => {
     renderAt('/team/s1/chat?employee=e1');
     const pill = await screen.findByRole('button', { name: 'input.switchEmployee' });
     const textbox = () => screen.getByRole('textbox', { name: 'input.label' }) as Box;
+    // 输入框是富文本编辑器，挂上后会自动聚焦；等它聚焦完再打字、开选择器，否则焦点被抢走、浮层被收起
+    await waitFor(() => expect(document.activeElement).toBe(textbox()));
     typeIn(textbox(), 'keep me');
     fireEvent.click(pill);
     fireEvent.click(within(await screen.findByRole('listbox', { name: 'input.switchEmployee' })).getByRole('option', { name: /Max/ }));
@@ -1025,6 +1027,9 @@ describe('chat next-prompt prediction & quick employee bar', () => {
     });
     fireEvent.click(within(bar).getByRole('button', { name: 'Max' }));
     await waitFor(() => expect(location).toContain('employee=e2'));
+    // 新对话的输入框是富文本编辑器，挂上后会自动聚焦；等它聚焦完再开选择器，否则焦点被抢走、浮层被收起
+    const box = await screen.findByRole('textbox', { name: 'input.label' });
+    await waitFor(() => expect(document.activeElement).toBe(box));
     fireEvent.click(within(bar).getByRole('button', { name: 'list.addPinned' }));
     fireEvent.click(within(await screen.findByRole('listbox', { name: 'list.addPinned' })).getByRole('option', { name: /Eve/ }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/chat-pinned-employees', { employee_id: 'e1' }));
