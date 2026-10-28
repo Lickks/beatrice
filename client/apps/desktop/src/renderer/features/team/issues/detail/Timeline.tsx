@@ -25,7 +25,7 @@ import {
   Star,
   Tag,
 } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -58,6 +58,8 @@ import { useFindHit } from './IssueFind';
 import { retryPath, useRunAction } from './ExecutionLog';
 import { InlineRunBlock, inlineRunsOf } from './InlineRunBlock';
 import { EmojiPicker, Reactions } from './Reactions';
+import { forgetResolvedExpanded, setThreadRoots, useResolvedExpanded, useThreadFold } from './threadFold';
+import { applyResolution, resolutionOf, type Resolution } from './timelineEdits';
 
 type CommentEntry = Extract<TimelineEntry, { type: 'comment' }>;
 
@@ -464,6 +466,20 @@ const SUPPLEMENT_TONE: Record<TeamSupplement['status'], string> = {
   failed: 'text-[var(--error-fg)]',
 };
 
+/** 发评论 / 编辑 / 设为结论直接改时间线；没接的地方（预览、测试）退回整条重取 */
+interface TimelineEdits {
+  upsert?: (c: TeamComment) => void;
+  update?: (fn: (entries: TimelineEntry[]) => TimelineEntry[]) => void;
+}
+const TimelineEditsContext = createContext<TimelineEdits>({});
+
+/** 整串收起时挂在串首评论头部的控制：预览 + 回复数 + 展开收起箭头 */
+interface ThreadFold {
+  folded: boolean;
+  replyCount: number;
+  onToggle: () => void;
+}
+
 function CommentCard({
   comment,
   root,
@@ -472,6 +488,7 @@ function CommentCard({
   supplement,
   working,
   repeat,
+  fold,
   onReply,
   onChanged,
 }: {
@@ -484,11 +501,14 @@ function CommentCard({
   repeat?: number;
   /** 作者是数字员工、且正在这个任务上运行（头像加绿点） */
   working?: boolean;
+  /** 只有讨论首条带：整串收起 */
+  fold?: ThreadFold;
   onReply?: () => void;
   onChanged: () => void;
 }) {
   const { t, i18n } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
+  const edits = useContext(TimelineEditsContext);
   const dialog = useOptionalConfirmDialog();
   const timeLabel = useTimeLabel();
   const [editing, setEditing] = useState(false);
@@ -530,6 +550,24 @@ function CommentCard({
       setError(decodeTeamError(e).message);
     }
   };
+  /** 设为结论 / 重新打开：先改本地，失败再回滚并提示（照 Multica useResolveComment） */
+  const resolve = async (next: Resolution | null, call: () => Promise<unknown>) => {
+    if (!edits.update) return act(call);
+    const before = resolutionOf(root);
+    edits.update((es) => applyResolution(es, root.id, next));
+    try {
+      await call();
+    } catch (e) {
+      edits.update((es) => applyResolution(es, root.id, before));
+      toast.error(decodeTeamError(e).message);
+    }
+  };
+  const resolved = (conclusionId: string | null): Resolution => ({
+    resolved_at: new Date().toISOString(),
+    resolved_by_type: 'member',
+    resolved_by_id: me?.user_id ?? null,
+    conclusion_comment_id: conclusionId,
+  });
   const removal = useAttachmentRemoval(onChanged, setError);
   const react = (emoji: string, mine: boolean) =>
     act(() =>
@@ -542,17 +580,17 @@ function CommentCard({
     <>
       {isRoot ? (
         root.resolved_at ? (
-          <DropdownMenuItem onSelect={() => void act(() => teamApi.del(`/team/v1/comments/${root.id}/resolve`))}>
+          <DropdownMenuItem onSelect={() => void resolve(null, () => teamApi.del(`/team/v1/comments/${root.id}/resolve`))}>
             {t('comment.reopen')}
           </DropdownMenuItem>
         ) : (
-          <DropdownMenuItem onSelect={() => void act(() => teamApi.post(`/team/v1/comments/${root.id}/resolve`))}>
+          <DropdownMenuItem onSelect={() => void resolve(resolved(null), () => teamApi.post(`/team/v1/comments/${root.id}/resolve`))}>
             {t('comment.resolve')}
           </DropdownMenuItem>
         )
       ) : (
         !isConclusion && (
-          <DropdownMenuItem onSelect={() => void act(() => teamApi.post(`/team/v1/comments/${comment.id}/resolve`))}>
+          <DropdownMenuItem onSelect={() => void resolve(resolved(comment.id), () => teamApi.post(`/team/v1/comments/${comment.id}/resolve`))}>
             {t('comment.markConclusion')}
           </DropdownMenuItem>
         )
@@ -602,8 +640,15 @@ function CommentCard({
       onContextMenu={ctx.onContextMenu}
     >
       {ctx.menu(menuItems, { className: 'z-[10001]' })}
-      {/* 头部照 Multica：头像 + 作者 + 时间，右边「…」常驻，回复 / 表情悬停出现 */}
-      <div className="flex min-w-0 items-center gap-2 text-xs">
+      {/* 头部照 Multica：头像 + 作者 + 时间，右边「…」常驻，回复 / 表情悬停出现；正文长时头部吸顶，读到底还看得见是谁说的 */}
+      <div
+        className={cn(
+          'flex min-w-0 items-center gap-2 text-xs',
+          !fold?.folded && 'sticky top-0 z-10 bg-[var(--msg-user-bg)]',
+          !fold?.folded && highlight && 'bg-[color-mix(in_srgb,var(--accent-cta-bg)_10%,var(--msg-user-bg))]',
+        )}
+        data-comment-header
+      >
         {long && (
           <button
             type="button"
@@ -643,8 +688,37 @@ function CommentCard({
         {comment.updated_at !== comment.created_at && comment.revision > 1 && (
           <span className="shrink-0 text-[var(--text-secondary)]">{t('comment.edited')}</span>
         )}
-        <span className="flex-1" />
+        {fold?.folded ? (
+          <>
+            <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]" data-thread-preview>
+              {previewText(comment.content)}
+            </span>
+            {fold.replyCount > 0 && (
+              <span className="shrink-0 text-[var(--text-secondary)]" data-thread-replies>
+                {t('comment.replyCount', { count: fold.replyCount })}
+              </span>
+            )}
+          </>
+        ) : (
+          <span className="flex-1" />
+        )}
         <span className="flex shrink-0 items-center gap-0.5 text-[var(--text-secondary)]">
+          {fold && (
+            <Tip text={fold.folded ? t('comment.expandThread') : t('comment.collapseThread')}>
+              <button
+                type="button"
+                aria-expanded={!fold.folded}
+                aria-label={fold.folded ? t('comment.expandThread') : t('comment.collapseThread')}
+                className="rounded p-1 hover:bg-[var(--surface-hover)]"
+                data-thread-fold
+                onClick={fold.onToggle}
+              >
+                <ChevronRight className={cn('h-4 w-4 transition-transform', !fold.folded && 'rotate-90')} />
+              </button>
+            </Tip>
+          )}
+          {!fold?.folded && (
+          <>
           <span className="flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
             {onReply && (
               <button type="button" aria-label={t('comment.reply')} title={t('comment.reply')} className="rounded p-1 hover:bg-[var(--surface-hover)]" onClick={onReply}>
@@ -670,8 +744,11 @@ function CommentCard({
               {menuItems}
             </DropdownMenuContent>
           </DropdownMenu>
+          </>
+          )}
         </span>
       </div>
+      {!fold?.folded && (
       <div className="pl-8">
         {editing ? (
           <div className="mt-1">
@@ -680,9 +757,10 @@ function CommentCard({
               runs={runs}
               editing={comment}
               autoFocus
-              onSent={() => {
+              onSent={(c) => {
                 setEditing(false);
-                onChanged();
+                if (edits.upsert) edits.upsert(c);
+                else onChanged();
               }}
               onCancel={() => setEditing(false)}
             />
@@ -752,6 +830,7 @@ function CommentCard({
         )}
         {error && <div className="mt-1 text-xs text-[var(--error-fg)]">{error}</div>}
       </div>
+      )}
     </div>
   );
 }
@@ -784,7 +863,9 @@ function Thread({
   const catalog = useIssueCatalog();
   const draftKey = draftKeys.reply(issue.space_id, issue.id, root.id);
   const draft = useCommentDraft(draftKey);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useResolvedExpanded(issue.id, root.id);
+  const edits = useContext(TimelineEditsContext);
+  const [threadFolded, toggleThread] = useThreadFold(issue.id, root.id);
   const { target } = useCommentFocus();
   // 要定位的回复收在已解决的讨论里：展开
   useEffect(() => {
@@ -805,6 +886,8 @@ function Thread({
   const conclusion = replies.find((r) => r.id === root.conclusion_comment_id);
   // 查找词在收起的回复里时整条讨论展开
   const found = useFindHit(() => replies.filter((r) => !r.deleted_at).map((r) => displayMentions(r.content)));
+  // 要定位的评论 / 查找词在收起的串里：先按展开画（不改记住的状态）
+  const folded = threadFolded && !found && !(target && (target === root.id || replies.some((r) => r.id === target)));
   const shown = resolved && !expanded && !found ? (conclusion ? [conclusion] : []) : replies;
   const hidden = replies.length - shown.length;
   const card = (c: TeamComment) =>
@@ -822,6 +905,7 @@ function Thread({
         supplement={supplements[c.id]}
         working={c.author_type === 'employee' && working.has(c.author_id)}
         repeat={c.id === root.id ? repeat : undefined}
+        fold={c.id === root.id ? { folded, replyCount: replies.length, onToggle: toggleThread } : undefined}
         onReply={() => setReplying(true)}
         onChanged={onChanged}
       />
@@ -845,6 +929,8 @@ function Thread({
         </div>
       )}
       {card(root)}
+      {!folded && (
+        <>
       {/* 回复缩进到正文起点，条与条之间一道分隔线 */}
       {shown.length > 0 && (
         <div className="ml-8 divide-y divide-[var(--border-default)] border-t border-[var(--border-default)]">{shown.map(card)}</div>
@@ -876,9 +962,10 @@ function Thread({
             parentId={root.id}
             autoFocus
             canReplyTo={canReplyTo}
-            onSent={() => {
+            onSent={(c) => {
               setReplying(false);
-              onChanged();
+              if (edits.upsert) edits.upsert(c);
+              else onChanged();
             }}
             onCancel={() => setReplying(false)}
           />
@@ -893,6 +980,8 @@ function Thread({
             {t('comment.replyPlaceholder')}
           </button>
         )
+      )}
+        </>
       )}
       {annotate.popup}
     </article>
@@ -927,13 +1016,20 @@ export function Timeline({
   runs,
   supplements,
   onChanged,
+  onComment,
+  onUpdate,
 }: {
   issue: TeamIssue;
   entries: TimelineEntry[];
   runs: TeamRun[];
   supplements: Record<string, TeamSupplement>;
   onChanged: () => void;
+  /** 发出 / 编辑后的评论直接并进时间线；不传就整条重取 */
+  onComment?: (c: TeamComment) => void;
+  /** 乐观改时间线（设为结论 / 重新打开）；不传就等重取 */
+  onUpdate?: (fn: (entries: TimelineEntry[]) => TimelineEntry[]) => void;
 }) {
+  const edits = useMemo(() => ({ upsert: onComment, update: onUpdate }), [onComment, onUpdate]);
   /** 用户点过的动态段：id → 展开 / 收起（没点过的按默认：最后一段展开，其余收起） */
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const replies = new Map<string, TeamComment[]>();
@@ -944,6 +1040,17 @@ export function Timeline({
   const merged = useMemo(() => mergeRepeatedRunErrors(entries), [entries]);
   const blocks = useMemo(() => timelineBlocks(merged.entries), [merged]);
   const lastActivities = blocks.findLast((b) => b.kind === 'activities')?.id;
+  // 命令面板的「收起全部评论」要知道当前有哪些串
+  useEffect(() => {
+    const threads = blocks.flatMap((b) => (b.kind === 'thread' ? [b.root] : []));
+    setThreadRoots(
+      issue.id,
+      threads.map((r) => r.id),
+      threads.filter((r) => r.resolved_at).map((r) => r.id),
+    );
+    return () => setThreadRoots(issue.id, []);
+  }, [issue.id, blocks]);
+  useEffect(() => () => forgetResolvedExpanded(issue.id), [issue.id]);
   const working = useMemo(() => new Set(runs.filter((r) => r.status === 'running').map((r) => r.employee_id)), [runs]);
   // 运行块按触发它的评论落到那一串；没有触发评论（指派、唤醒、定时）或那条评论不在时间线里的，放在时间线末尾
   const { byThread, loose } = useMemo(() => {
@@ -965,6 +1072,7 @@ export function Timeline({
     return { byThread, loose };
   }, [entries, runs, blocks]);
   return (
+    <TimelineEditsContext.Provider value={edits}>
     <div role="feed">
       {blocks.map((b) => {
         if (b.kind === 'activities') {
@@ -1002,5 +1110,6 @@ export function Timeline({
         </div>
       )}
     </div>
+    </TimelineEditsContext.Provider>
   );
 }

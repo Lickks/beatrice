@@ -83,6 +83,8 @@
       "newIssue": "New issue",
       "newProject": "New project",
       "copyIdentifier": "Copy identifier ({{identifier}})",
+      "foldAllComments": "모든 댓글 접기",
+      "unfoldAllComments": "모든 댓글 펼치기",
       "light": "Switch to light theme",
       "dark": "Switch to dark theme",
       "system": "Use system theme",

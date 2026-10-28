@@ -7,7 +7,7 @@
  * ↑↓ 选择、回车执行、Esc 关闭。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { Bot, Check, Clock, Copy, FileText, FolderKanban, MessageSquare, Monitor, Moon, Plus, Search, Sun, Users, type LucideIcon } from 'lucide-react';
+import { Bot, Check, ChevronsDownUp, ChevronsUpDown, Clock, Copy, FileText, FolderKanban, MessageSquare, Monitor, Moon, Plus, Search, Sun, Users, type LucideIcon } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -24,6 +24,7 @@ import { employeeApi, type SpaceMember } from '../employees/types';
 import { CreateIssueDialog } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
 import { IssueCatalogProvider } from '../issues/catalog';
+import { foldAllThreads, unfoldAllThreads } from '../issues/detail/threadFold';
 import { StatusIcon } from '../issues/icons';
 import type { StatusCategory } from '../issues/types';
 import { MemberFace } from '../members/MemberBits';
@@ -324,6 +325,14 @@ export function TeamSearch({
                 .then(() => toast.success(t('search.copied', { identifier: current.identifier })))
                 .catch(() => {}),
           }]
+        : []),
+      ...(issueId
+        ? [
+            { key: 'fold-all-comments', label: t('search.commands.foldAllComments'), keywords: ['fold', 'collapse', 'comments', '收起', '折叠', '评论'],
+              icon: <ChevronsDownUp className={ICON} />, run: () => foldAllThreads(decodeURIComponent(issueId)) },
+            { key: 'unfold-all-comments', label: t('search.commands.unfoldAllComments'), keywords: ['unfold', 'expand', 'comments', '展开', '评论'],
+              icon: <ChevronsUpDown className={ICON} />, run: () => unfoldAllThreads(decodeURIComponent(issueId)) },
+          ]
         : []),
       themeItem('light', t('search.commands.light'), Sun, ['light', 'theme', 'appearance', 'mode', 'bright', '浅色', '主题']),
       themeItem('dark', t('search.commands.dark'), Moon, ['dark', 'theme', 'appearance', 'mode', 'night', '深色', '主题']),

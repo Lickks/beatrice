@@ -572,6 +572,8 @@ export function IssueDetailBody({
                     runs={detail.runs}
                     supplements={detail.supplements}
                     onChanged={detail.loadTimeline}
+                    onComment={detail.addComment}
+                    onUpdate={detail.setEntries}
                   />
                 ) : (
                   <TimelineSkeleton />
@@ -599,7 +601,7 @@ export function IssueDetailBody({
               data-sticky={composerPrefs.sticky || undefined}
               data-find-ignore
             >
-              <CommentComposer issue={issue} runs={detail.runs} onSent={detail.loadTimeline} />
+              <CommentComposer issue={issue} runs={detail.runs} onSent={detail.addComment} />
             </div>
           </div>
         </div>

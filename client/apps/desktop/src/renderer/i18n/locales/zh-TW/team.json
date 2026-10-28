@@ -83,6 +83,8 @@
       "newIssue": "新增任務",
       "newProject": "新增專案",
       "copyIdentifier": "複製編號（{{identifier}}）",
+      "foldAllComments": "收起全部評論",
+      "unfoldAllComments": "展開全部評論",
       "light": "切換到淺色主題",
       "dark": "切換到深色主題",
       "system": "跟隨系統主題",

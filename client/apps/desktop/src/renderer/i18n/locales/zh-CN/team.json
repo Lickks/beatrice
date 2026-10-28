@@ -83,6 +83,8 @@
       "newIssue": "新建任务",
       "newProject": "新建项目",
       "copyIdentifier": "复制编号（{{identifier}}）",
+      "foldAllComments": "收起全部评论",
+      "unfoldAllComments": "展开全部评论",
       "light": "切换到浅色主题",
       "dark": "切换到深色主题",
       "system": "跟随系统主题",

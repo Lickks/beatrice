@@ -83,6 +83,8 @@
       "newIssue": "New issue",
       "newProject": "New project",
       "copyIdentifier": "Copy identifier ({{identifier}})",
+      "foldAllComments": "Fold All Comments",
+      "unfoldAllComments": "Unfold All Comments",
       "light": "Switch to light theme",
       "dark": "Switch to dark theme",
       "system": "Use system theme",

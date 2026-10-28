@@ -7,7 +7,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { decodeTeamError, teamApi } from '../../api';
 import { useTeamEvents } from '../../events';
-import type { TeamIssue, TeamRun, TeamSupplement, TimelineEntry } from '../types';
+import type { TeamComment, TeamIssue, TeamRun, TeamSupplement, TimelineEntry } from '../types';
+import { reuseEntries, upsertComment } from './timelineEdits';
 
 interface TimelineResult {
   entries: TimelineEntry[];
@@ -48,10 +49,12 @@ export function useIssueDetail(issueId: string) {
   const loadTimeline = useCallback(() => {
     teamApi
       .get<TimelineResult>(`/team/v1/issues/${issueId}/timeline`)
-      .then((v) => setEntries(v.entries ?? []))
+      .then((v) => setEntries((prev) => reuseEntries(prev, v.entries ?? [])))
       .catch(() => {})
       .finally(() => setTimelineLoaded(true));
   }, [issueId]);
+  /** 发出 / 编辑后返回的评论直接并进时间线，不整条重取（实时事件随后的重取只做对账） */
+  const addComment = useCallback((c: TeamComment) => setEntries((prev) => upsertComment(prev, c)), []);
   const loadRuns = useCallback(() => {
     teamApi
       .get<TeamRun[]>(`/team/v1/issues/${issueId}/runs`)
@@ -142,6 +145,8 @@ export function useIssueDetail(issueId: string) {
     notFound,
     loadFailed,
     entries,
+    setEntries,
+    addComment,
     timelineLoaded,
     runs,
     children,
