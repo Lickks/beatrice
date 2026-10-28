@@ -947,3 +947,47 @@ test(acc.case('D-600', '员工概览「进行中」每行能停一次运行，�
   assert.ok(!items.includes('停止全部运行'), `没有运行了菜单里还有「停止全部运行」：${items.join(' / ')}`);
   await page.keyboard.press('Escape');
 });
+
+test(acc.case('D-1110', '空间所有者在数字员工设置页打开「允许管理员工」并保存，详情属性栏跟着写「开」'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const emp = await createEmployee(me.token, space.id);
+  assert.equal(emp.allow_manage_employees, false, '新建的数字员工默认应关着');
+
+  await openDetail(space, emp);
+  await press(page.getByRole('tab', { name: '设置', exact: true }));
+  const sw = page.getByRole('switch', { name: '允许管理员工', exact: true });
+  await sw.waitFor();
+  assert.equal(await sw.isDisabled(), false, '空间所有者改不了「允许管理员工」');
+  assert.equal(await sw.getAttribute('aria-checked'), 'false', '开关一开始应关着');
+  await press(sw);
+  await seen(page.getByText('有 1 项改动未保存', { exact: true }), '页底没有写「有 1 项改动未保存」');
+  await press(page.getByRole('button', { name: '保存', exact: true }));
+  await seen(page.getByRole('status').getByText('已保存', { exact: true }), '保存后没有「已保存」');
+  const saved = await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token });
+  assert.equal(saved.allow_manage_employees, true, '开关没有保存到服务端');
+
+  await press(page.getByRole('tab', { name: '概览', exact: true }));
+  await seen(page.getByText('允许管理员工', { exact: true }), '详情属性栏没有「允许管理员工」');
+});
+
+test(acc.case('D-1111', '不是空间管理员的人，在自己那名数字员工的设置页看到「允许管理员工」是灰的'), async () => {
+  const me = await login(USER, PASSWORD);
+  const boss = await tmpAccount();
+  const space = await createSpace(boss.token);
+  await addMember(boss.token, space.id, me.userId);
+  const emp = await createEmployee(me.token, space.id);
+
+  await openDetail(space, emp);
+  await press(page.getByRole('tab', { name: '设置', exact: true }));
+  const sw = page.getByRole('switch', { name: '允许管理员工', exact: true });
+  await sw.waitFor();
+  assert.equal(await sw.isDisabled(), true, '普通成员能改「允许管理员工」');
+  await seen(page.getByText('只有团队空间的 owner / admin 能改这个开关。', { exact: true }), '没写只有 owner / admin 能改');
+  // 改别的字段保存，开关值不动
+  await page.getByLabel('名称', { exact: true }).fill(accName('emp'));
+  await press(page.getByRole('button', { name: '保存', exact: true }));
+  await seen(page.getByRole('status').getByText('已保存', { exact: true }), '保存后没有「已保存」');
+  const saved = await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token });
+  assert.equal(saved.allow_manage_employees, false, '普通成员的保存改动了开关');
+});
