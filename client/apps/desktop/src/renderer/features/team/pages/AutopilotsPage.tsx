@@ -9,16 +9,20 @@
  * 页头「新建自动化」一直在；没有自动化时再给 6 个模板和「从空白开始」。收到 `autopilot:*` / `reset` 重取。「唤醒」页签是 `wakeups/WorkspaceWakeups`，
  * 页头「共 N 条」跟着当前页签走。
  * 工具条照 Multica autopilot-list-toolbar：「全部 / 启用 / 已暂停」范围，按执行者 / 创建者 / 模式 / 触发器类型筛选，「显示」里排序和列开关，表头也能点着排；
+ * 加载中画表格骨架；加载失败是红字原因 + 「重试」（不再误报「还没有自动化」）；只有成功返回 0 条才是空状态。
+ * 每行末尾悬停出现「⋯」（菜单开着时常亮），右键行弹同一份菜单：暂停 / 恢复、删除（二次确认），没写权限的行没有；
+ * 照 Multica autopilot-list-actions，它的「在新标签页打开」没做（Team 没有标签页，见 ADR-0025）。
  * 名称格最前面是勾选框（不单占一列），勾选后底部浮条照 Multica autopilot-list-actions「暂停」「恢复」「删除」，逐条调单条接口，没写权限的跳过。
  */
-import { Pause, Play, Plus, Trash2, Zap } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { MoreHorizontal, Pause, Play, Plus, Trash2, Zap } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
@@ -53,6 +57,8 @@ import {
   useSelection,
   type ListView,
 } from '../components/ListToolbar';
+import { useContextMenu } from '../components/contextMenu';
+import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { ActorAvatar } from '../issues/pickers';
@@ -73,6 +79,8 @@ const ALL_COLS: Col[] = ['name', 'assignee', 'trigger', 'mode', 'status', 'lastR
 /** 窄窗口：名称（第二行写执行者 · 时间表）占大半，状态只留开关 */
 const NARROW_COLS: Col[] = ['name', 'status', 'nextRun'];
 const NARROW_WIDTH: Partial<Record<Col, number>> = { status: 64 };
+/** 最后一格右端留给悬停的「⋯」 */
+const MENU_WIDTH = 32;
 
 type Scope = 'all' | 'active' | 'paused';
 type SortField = 'name' | 'lastRun' | 'nextRun' | 'created';
@@ -105,6 +113,12 @@ export function AutopilotsPage() {
   const employees = useEmployees(spaceId);
   const pickers = usePickerData(spaceId, employees, members, space?.name);
   const [rows, setRows] = useState<Autopilot[] | null>(null);
+  /** 第一次加载失败的原因（已经有列表时重取失败只 toast，不换掉列表） */
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadedRef = useRef(false);
+  // 行上右键弹「⋯」那份菜单：整张表一份，记住右键的是哪一条
+  const ctx = useContextMenu();
+  const [menuId, setMenuId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ template: Template | null } | null>(null);
   const [wakeupCount, setWakeupCount] = useState<number | null>(null);
   const narrow = useNarrowWindow();
@@ -155,10 +169,14 @@ export function AutopilotsPage() {
   const load = useCallback(() => {
     teamApi
       .get<Autopilot[]>(autopilotsPath(spaceId))
-      .then((list) => setRows(Array.isArray(list) ? list : []))
+      .then((list) => {
+        loadedRef.current = true;
+        setLoadError(null);
+        setRows(Array.isArray(list) ? list : []);
+      })
       .catch((error) => {
-        setRows([]);
-        toast.error(autopilotErrorText(t, error));
+        if (loadedRef.current) toast.error(autopilotErrorText(t, error));
+        else setLoadError(autopilotErrorText(t, error));
       });
   }, [spaceId, t]);
   useEffect(load, [load]);
@@ -235,6 +253,43 @@ export function AutopilotsPage() {
     sel.clear();
     load();
   };
+  /** 行菜单的「删除」：和详情页同一句确认 */
+  const removeOne = async (a: Autopilot) => {
+    const ok = await confirm({
+      title: t('detail.deleteTitle'),
+      description: t('detail.deleteDescription', { title: a.title }),
+      confirmText: t('detail.deleteConfirm'),
+      confirmVariant: 'destructive',
+    });
+    if (!ok) return;
+    try {
+      await teamApi.del(autopilotPath(a.id));
+      toast.success(t('detail.deleted'));
+      sel.clear();
+    } catch (error) {
+      toast.error(autopilotErrorText(t, error));
+    }
+    load();
+  };
+  /** 行菜单（悬停的「⋯」和右键共用）：暂停 / 恢复、删除；归档的只能删 */
+  const rowItems = (a: Autopilot) => (
+    <>
+      {a.status === 'active' && (
+        <DropdownMenuItem onSelect={() => void setStatus(a, false)}>
+          <Pause size={14} />{t('batch.pause')}
+        </DropdownMenuItem>
+      )}
+      {a.status === 'paused' && (
+        <DropdownMenuItem onSelect={() => void setStatus(a, true)}>
+          <Play size={14} />{t('batch.resume')}
+        </DropdownMenuItem>
+      )}
+      {(a.status === 'active' || a.status === 'paused') && <DropdownMenuSeparator />}
+      <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void removeOne(a)}>
+        <Trash2 size={14} />{t('batch.delete')}
+      </DropdownMenuItem>
+    </>
+  );
   const triggerParts = (a: Autopilot) => {
     const kinds = [...new Set(a.triggers.map((tr) => t(`triggerKind.${tr.kind}`)))].join(' · ');
     const schedule = a.triggers.find((tr) => tr.kind === 'schedule');
@@ -258,11 +313,13 @@ export function AutopilotsPage() {
   };
 
   const empty = rows !== null && rows.length === 0;
+  const loading = rows === null;
   const cols = (narrow ? NARROW_COLS : ALL_COLS).filter((c) => c === 'name' || c === 'status' || list.visible(c));
   const sortable = (c: Col): c is SortField => (SORTS as string[]).includes(c);
   const filtered = Object.values(view.filters).some((v) => v.length > 0);
   const colWidth = (c: Exclude<Col, 'name'>) => (narrow ? NARROW_WIDTH[c] : undefined) ?? COL_WIDTH[c];
-  const minWidth = cols.reduce((sum, c) => sum + (c === 'name' ? (narrow ? 220 : 160) : colWidth(c)), 0);
+  const minWidth = cols.reduce((sum, c) => sum + (c === 'name' ? (narrow ? 220 : 160) : colWidth(c)), MENU_WIDTH);
+  const lastCol = cols[cols.length - 1];
   const assigneeText = (a: Autopilot) => (
     <>
       {a.assignee_name}
@@ -301,6 +358,10 @@ export function AutopilotsPage() {
             <p className="text-12 text-muted-foreground">{t('page.wakeupsHint')}</p>
             <WorkspaceWakeups onTotal={setWakeupCount} />
           </>
+        ) : loading ? (
+          loadError
+            ? <LoadFailed message={loadError} onRetry={() => { setLoadError(null); load(); }} />
+            : <SkeletonRows rows={6} />
         ) : empty ? (
           <div className="flex flex-col items-center px-5 py-12">
             <Zap className="mb-3 h-10 w-10 text-muted-foreground" />
@@ -347,7 +408,7 @@ export function AutopilotsPage() {
               <div className={cn(SETTINGS_CARD_CLASS, 'overflow-x-auto')}>
                 <table className="w-full table-fixed" style={{ minWidth }}>
                   <colgroup>
-                    {cols.map((c) => <col key={c} style={c === 'name' ? undefined : { width: colWidth(c) }} />)}
+                    {cols.map((c) => <col key={c} style={c === 'name' ? undefined : { width: colWidth(c) + (c === lastCol ? MENU_WIDTH : 0) }} />)}
                   </colgroup>
                   <thead>
                     <tr className="group border-b border-[var(--settings-theme-card-border)] text-left text-12 text-muted-foreground">
@@ -424,11 +485,30 @@ export function AutopilotsPage() {
                       };
                       return (
                         <tr key={a.id} onClick={() => open(a.id)}
+                          onContextMenu={a.can_write !== false ? (e) => {
+                            setMenuId(a.id);
+                            ctx.onContextMenu(e);
+                          } : undefined}
                           className="group cursor-pointer border-b border-[var(--settings-theme-card-border)] text-13 last:border-b-0 hover:bg-[var(--surface-hover)]">
                           {cols.map((c) => (
                             <td key={c} className={cn(td, ['lastRun', 'nextRun', 'created'].includes(c) && 'text-12 text-muted-foreground',
-                              ['mode', 'creator'].includes(c) && 'text-12')}>
+                              ['mode', 'creator'].includes(c) && 'text-12', c === lastCol && 'relative')}
+                              style={c === lastCol ? { paddingRight: MENU_WIDTH } : undefined}>
                               {cell[c]}
+                              {c === lastCol && a.can_write !== false && (
+                                // 菜单按钮叠在最后一格的右端，不单占一列
+                                <span className="absolute right-1.5 top-1/2 -translate-y-1/2" onClick={(e) => e.stopPropagation()}>
+                                  <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                      <button type="button" aria-label={t('page.rowMenu', { title: a.title })}
+                                        className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-[var(--surface-hover)] group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:bg-[var(--surface-hover)] data-[state=open]:opacity-100">
+                                        <MoreHorizontal size={16} />
+                                      </button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="end" className="min-w-40">{rowItems(a)}</DropdownMenuContent>
+                                  </DropdownMenu>
+                                </span>
+                              )}
                             </td>
                           ))}
                         </tr>
@@ -462,6 +542,10 @@ export function AutopilotsPage() {
           </ListBatchBar>
         )}
       </div>
+      {(() => {
+        const row = rows?.find((a) => a.id === menuId);
+        return row && ctx.menu(rowItems(row));
+      })()}
       <AutopilotDialog
         open={dialog !== null}
         onOpenChange={(next) => !next && setDialog(null)}
