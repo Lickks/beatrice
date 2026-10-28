@@ -37,7 +37,7 @@ import { SkillDetailPage } from '../pages/SkillDetailPage';
 import { SkillsPage } from '../pages/SkillsPage';
 import { CreateSkillDialog } from '../skills/CreateSkillDialog';
 import { EmployeeSkillsTab } from '../skills/EmployeeSkillsTab';
-import { placeholderKey, skillLinkTarget } from '../skills/skills';
+import { originSourceUrl, placeholderKey, skillLinkTarget } from '../skills/skills';
 
 class ResizeObserverStub {
   observe() {}
@@ -157,6 +157,49 @@ describe('SkillsPage', () => {
     await waitFor(() => expect(api.del).toHaveBeenCalledTimes(2));
     expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'batch.deleteTitle', confirmVariant: 'destructive' }));
     expect(api.del.mock.calls.map((c) => c[0]).sort()).toEqual(['/team/v1/skills/sk1', '/team/v1/skills/sk2']);
+  });
+
+  it('来源名是外链：点它在系统浏览器打开、不触发整行跳转；不合格的地址只显示文字', async () => {
+    const openExternal = vi.fn();
+    Object.assign(window, { electronAPI: { openExternal } });
+    api.get.mockImplementation(async (path: string) => (path.endsWith('/employees')
+      ? []
+      : [{ ...SKILL, origin: { type: 'github', source_url: 'https://github.com/a/b' } },
+         { ...SKILL, id: 'sk2', name: 'lint', origin: { type: 'github', source_url: 'https://evil.example/github.com' } }]));
+    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    await screen.findByText('review');
+    const links = screen.getAllByRole('link', { name: 'origin.github' });
+    expect(links).toHaveLength(1);
+    expect(links[0].getAttribute('title')).toBe('https://github.com/a/b');
+    fireEvent.click(links[0]);
+    expect(openExternal).toHaveBeenCalledWith('https://github.com/a/b');
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('originSourceUrl 只认主机和来源类型对得上的 http(s) 地址', () => {
+    expect(originSourceUrl({ type: 'github', source_url: 'https://github.com/a/b' })).toBe('https://github.com/a/b');
+    expect(originSourceUrl({ type: 'skills_sh', source_url: 'https://skills.sh/x' })).toBe('https://skills.sh/x');
+    expect(originSourceUrl({ type: 'clawhub', source_url: 'https://clawhub.ai/x' })).toBe('https://clawhub.ai/x');
+    expect(originSourceUrl({ type: 'github', source_url: 'https://skills.sh/x' })).toBeNull();
+    expect(originSourceUrl({ type: 'github', source_url: 'javascript:alert(1)' })).toBeNull();
+    expect(originSourceUrl({ type: 'github', source_url: 'not a url' })).toBeNull();
+    expect(originSourceUrl({ type: 'manual', source_url: 'https://github.com/a/b' })).toBeNull();
+    expect(originSourceUrl(null)).toBeNull();
+  });
+
+  it('取失败：显示失败页和重试，不写空状态；重试成功后列出', async () => {
+    let fail = true;
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/employees')) return [];
+      if (fail) throw new TeamApiError('node busy', 'x', 500);
+      return [SKILL];
+    });
+    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    expect(await screen.findByText('loadFailedTitle')).toBeTruthy();
+    expect(screen.queryByText('empty.title')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'state.retry' }));
+    expect(await screen.findByText('review')).toBeTruthy();
   });
 
   it('shows the empty state with a create button', async () => {

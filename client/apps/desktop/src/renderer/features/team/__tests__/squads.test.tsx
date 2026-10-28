@@ -23,6 +23,7 @@ vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
+import { TeamApiError } from '../api';
 import { CreateSquadDialog } from '../squads/CreateSquadDialog';
 import { SquadDetailPage } from '../pages/SquadDetailPage';
 import { SquadsPage } from '../pages/SquadsPage';
@@ -150,6 +151,23 @@ describe('SquadsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'page.new' }));
     expect(await screen.findByRole('dialog')).toBeTruthy();
   });
+
+  it('取失败：显示失败页和重试，不写「还没有小队」；重试成功后列出', async () => {
+    let fail = true;
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1') return { id: 's1', name: 'Chip', role: 'member' };
+      if (path === '/team/v1/spaces/s1/members') return [member('alice', 'owner'), member('bob', 'member')];
+      if (path === '/team/v1/spaces/s1/employees') return [];
+      if (fail) throw new TeamApiError('node busy', 'x', 500);
+      return [squad('q1', 'Core', 'u-bob')];
+    });
+    render(<MemoryRouter><SquadsPage /></MemoryRouter>);
+    expect(await screen.findByText('page.loadFailedTitle')).toBeTruthy();
+    expect(screen.queryByText('page.emptyHint')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'state.retry' }));
+    expect(await screen.findByText('Core')).toBeTruthy();
+  });
 });
 
 describe('CreateSquadDialog', () => {
@@ -205,6 +223,30 @@ describe('SquadDetailPage', () => {
       <Routes><Route path="/team/:spaceId/squads/:squadId" element={<SquadDetailPage />} /></Routes>
     </MemoryRouter>,
   );
+
+  it('详情页：404 显示「未找到」页并能回列表；其他失败显示原因和重试', async () => {
+    const at = () => render(
+      <MemoryRouter initialEntries={['/team/s1/squads/q1']}>
+        <Routes><Route path="/team/:spaceId/squads/:squadId" element={<SquadDetailPage />} /></Routes>
+      </MemoryRouter>,
+    );
+    let status = 404;
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1') return { id: 's1', name: 'Chip', role: 'member' };
+      if (path === '/team/v1/spaces/s1/members') return [member('alice', 'owner'), member('bob', 'member')];
+      if (path === '/team/v1/squads/q1') throw new TeamApiError('squad not found', 'team_squad_not_found', status);
+      return [];
+    });
+    at();
+    expect(await screen.findByText('detail.notFoundTitle')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'detail.backToList' }));
+    expect(navigate).toHaveBeenCalledWith('/team/s1/squads');
+    cleanup();
+    status = 500;
+    at();
+    expect(await screen.findByText('detail.loadFailedTitle')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'state.retry' })).toBeTruthy();
+  });
 
   it('shows leader chip, live status and edits members', async () => {
     serve('member', routes());

@@ -98,11 +98,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function openMenu(trigger: HTMLElement) {
-  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
-  if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.keyDown(trigger, { key: 'Enter' });
-}
-
 /** 详情页用 useBlocker 拦「有没保存的修改就离开」，要数据路由 */
 function at(path: string) {
   const router = createMemoryRouter(
