@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Textarea } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
@@ -213,7 +214,6 @@ export function ProjectDetailPage() {
   const [created, setCreated] = useState<string | null>(null);
   const [editingDescription, setEditingDescription] = useState(false);
   const [description, setDescription] = useState('');
-  const [error, setError] = useState('');
   const [missing, setMissing] = useState(false);
   /** 没拿到项目、又不是 404（断网 / 服务端出错）：给「重试」 */
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -295,14 +295,22 @@ export function ProjectDetailPage() {
     }
   });
 
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  /** 先显示新值，失败只退回这次改的字段并 toast（照 Multica useUpdateProject 的乐观更新）；返回是否成功 */
   const update = useCallback(
     async (patch: Record<string, unknown>) => {
+      const before = projectRef.current;
+      setProject((cur) => (cur ? { ...cur, ...patch } : cur));
       try {
         const next = await teamApi.patch<TeamProject>(`/team/v1/projects/${projectId}`, patch);
         setProject(next);
-        setError('');
+        return true;
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        const back = Object.fromEntries(Object.keys(patch).map((k) => [k, before?.[k as keyof TeamProject]]));
+        setProject((cur) => (cur ? { ...cur, ...back } : cur));
+        toast.error(e instanceof Error ? e.message : String(e));
+        return false;
       }
     },
     [projectId],
@@ -323,7 +331,7 @@ export function ProjectDetailPage() {
       await teamApi.del(`/team/v1/projects/${projectId}`);
       navigate(teamPath(spaceId, 'projects'));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      toast.error(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -447,7 +455,7 @@ export function ProjectDetailPage() {
             loadResources();
             loadProject();
           }}
-          onError={setError}
+          onError={toast.error}
         />
       </Card>
     </div>
@@ -467,7 +475,7 @@ export function ProjectDetailPage() {
               aria-label={isPinned ? t('action.unpin') : t('action.pin')}
               title={isPinned ? t('action.unpin') : t('action.pin')}
               aria-pressed={isPinned}
-              onClick={() => void toggle(project.id).catch((e: Error) => setError(e.message))}
+              onClick={() => void toggle(project.id).catch((e: Error) => toast.error(e.message))}
             >
               <Pin size={14} fill={isPinned ? 'currentColor' : 'none'} />
             </Button>
@@ -475,7 +483,7 @@ export function ProjectDetailPage() {
               className="flex h-7 w-7 items-center justify-center"
               pinned={isPinned}
               onRename={() => setTitleDraft(project.title)}
-              onTogglePin={() => void toggle(project.id).catch((e: Error) => setError(e.message))}
+              onTogglePin={() => void toggle(project.id).catch((e: Error) => toast.error(e.message))}
               onDelete={canDeleteProject(role) ? () => void remove() : undefined}
             />
           </>
@@ -510,7 +518,6 @@ export function ProjectDetailPage() {
               />
             </div>
           </WhenAsideHidden>
-          {error && <p className="px-5 pb-1 text-sm text-[var(--error-fg)]">{error}</p>}
           <div className="min-h-0 flex-1">
             <IssuesView
               key={projectId}

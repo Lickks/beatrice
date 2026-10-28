@@ -71,17 +71,20 @@ export function useRunConfirm(): (agentName: string, mode?: RunConfirmMode, coun
 /**
  * 改任务的统一入口：需要时先弹确认窗，再 PATCH（带 suppress_run）。
  * `handoff`：用户已在工作流交接确认窗里确认过（负责人由交接决定），不再弹这个确认窗，带上 stop_previous_assignee_runs。
+ * `onSend`：确认窗过了、真要发请求的那一刻调一次（调用方在这里先把新值显示出来，用户取消时不动）。
  * 返回服务端的新任务；用户取消返回 null。错误照常抛出（TeamApiError）。
  */
 export function useIssueWriter(): (
   issue: TeamIssue,
   patch: Record<string, unknown>,
   handoff?: { stopPreviousRuns: boolean },
+  onSend?: () => void,
 ) => Promise<TeamIssue | null> {
   const catalog = useIssueCatalog();
   const ask = useRunConfirm();
-  return async (issue, patch, handoff) => {
+  return async (issue, patch, handoff, onSend) => {
     if (handoff) {
+      onSend?.();
       return teamApi.patch<TeamIssue>(`/team/v1/issues/${issue.id}`, {
         ...patch,
         stop_previous_assignee_runs: handoff.stopPreviousRuns,
@@ -99,6 +102,7 @@ export function useIssueWriter(): (
       if (!choice) return null;
       suppress = choice === 'suppress';
     }
+    onSend?.();
     return teamApi.patch<TeamIssue>(`/team/v1/issues/${issue.id}`, {
       ...patch,
       ...(suppress ? { suppress_run: true } : {}),

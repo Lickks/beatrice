@@ -28,6 +28,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
@@ -266,7 +267,6 @@ export function IssuesView({
   const [failedOnly, setFailedOnly] = useState(false);
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [error, setError] = useState<string | null>(null);
   const [managing, setManaging] = useState(false);
   const [savingView, setSavingView] = useState(false);
   const [pendingMove, setPendingMove] = useState<{ issue: TeamIssue; status: string; position: number | undefined } | null>(null);
@@ -413,9 +413,8 @@ export function IssuesView({
     try {
       const savedIssue = await write(issue, p, handoff);
       if (!savedIssue) refresh();
-      setError(null);
     } catch (e) {
-      setError(decodeTeamError(e).message);
+      toast.error(decodeTeamError(e).message);
       refresh();
     }
   };
@@ -753,7 +752,6 @@ export function IssuesView({
         onFailed={setFailedOnly}
         onClearAll={clearFilters}
       />
-      {error && <p className="px-4 py-1 text-xs text-[var(--error-fg)]">{error}</p>}
       {/* 有选中项时底部留出批量操作条的高度，最后一行不被它压住 */}
       <IssuePeekHost peek={peek}>
       <div ref={setBody} className={cn('min-h-0 flex-1 overflow-auto', selected.size > 0 && 'pb-16')} data-testid="issues-body">
@@ -811,6 +809,7 @@ export function IssuesView({
         issues={issues}
         onClear={() => setSelected(new Set())}
         onDone={refresh}
+        onLocal={(ids, p) => ids.forEach((id) => patchLocal(id, p))}
         className={hiddenFooter ? 'bottom-11' : undefined}
       />
       {savedViews && (

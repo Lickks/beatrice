@@ -14,6 +14,7 @@ import { useNavigate } from 'react-router-dom';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
+import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../../api';
@@ -136,7 +137,6 @@ export function SubIssues({ issue, data, onChanged }: { issue: TeamIssue; data: 
   const [display, setDisplay] = useSubIssueDisplay();
   const [collapsed, setCollapsed] = useState(() => collapsedIssues.has(issue.id));
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [error, setError] = useState<string | null>(null);
   /** 刚在行上改的字段先显示出来，服务端的新数据回来（data 变了）就以它为准 */
   const [local, setLocal] = useState<Map<string, Partial<TeamIssue>>>(new Map());
   const working = useWorkingRuns(issue.space_id);
@@ -160,10 +160,9 @@ export function SubIssues({ issue, data, onChanged }: { issue: TeamIssue; data: 
     setLocal((m) => new Map(m).set(child.id, { ...m.get(child.id), ...(patch as Partial<TeamIssue>) }));
     try {
       const saved = await write(child, patch, handoff);
-      setError(null);
       if (!saved) setLocal(new Map());
     } catch (e) {
-      setError(decodeTeamError(e).message);
+      toast.error(decodeTeamError(e).message);
       setLocal(new Map());
     }
     onChanged?.();
@@ -250,9 +249,9 @@ export function SubIssues({ issue, data, onChanged }: { issue: TeamIssue; data: 
           className="mb-2"
           onClear={() => setSelected(new Set())}
           onDone={() => onChanged?.()}
+          onLocal={(ids, p) => setLocal((m) => new Map([...m, ...ids.map((id) => [id, { ...m.get(id), ...p }] as const)]))}
         />
       )}
-      {error && <p className="pb-1 text-xs text-[var(--error-fg)]">{error}</p>}
       {!collapsed &&
         data.groups.map((g) => (
         <div key={g.stage ?? 'none'} className="mb-2">

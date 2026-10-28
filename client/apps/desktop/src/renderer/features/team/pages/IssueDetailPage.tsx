@@ -77,6 +77,9 @@ const HEADER_TIGHT_WIDTH = 720;
 /** 标题框的字体、行高；查找时底下垫的镜像要一模一样 */
 const TITLE_CLASS = 'text-xl font-semibold';
 
+/** 确认后先显示新值、失败再退回的简单字段（label / goal / 自定义属性等需要服务端解析的不在内） */
+const OPTIMISTIC_KEYS = new Set(['status', 'priority', 'assignee_type', 'assignee_id', 'project_id', 'start_date', 'due_date', 'stage']);
+
 /**
  * 「问员工」怎么摆：外层（任务详情 + 对话）放得下「任务详情 480 + 对话 420」就并排停靠，对话最宽到给任务详情留够 480；
  * 放不下就浮成抽屉。任务详情本身窄于 720 时头部收紧。
@@ -153,7 +156,6 @@ export function IssueDetailBody({
   const [titleConflict, setTitleConflict] = useState<string | null>(null);
   /** 开始改标题时服务端的标题；改着的时候实时推来的新标题不覆盖输入框 */
   const titleBase = useRef<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   /** 正在填「等谁 / 做什么」：改成受阻的那次改动（只改等谁时是空改动） */
   const [blocking, setBlocking] = useState<{ patch: Record<string, unknown>; handoff?: HandoffChoice } | null>(null);
@@ -218,16 +220,38 @@ export function IssueDetailBody({
     );
   }
 
-  /** 改属性：确认窗 → PATCH；冲突 / 失败提示并重取 */
+  /** 改属性：确认窗 → PATCH。简单字段确认后先显示新值，失败回滚并 toast（照 Multica useUpdateIssue 的乐观更新）；冲突 / 失败也重取对账 */
   const change = async (patch: Record<string, unknown>, handoff?: HandoffChoice) => {
+    const keys = Object.keys(patch);
+    const optimistic = keys.every((k) => OPTIMISTIC_KEYS.has(k));
+    const before = issue;
+    const showNew = () =>
+      setIssue((cur) => {
+        if (!cur || cur.id !== before.id) return cur;
+        const next = { ...patch } as Partial<TeamIssue>;
+        if (typeof patch.status === 'string') {
+          const st = catalog.status(patch.status);
+          next.status_category = st?.category ?? cur.status_category;
+          next.status_name = st?.name ?? cur.status_name;
+        }
+        return { ...cur, ...next };
+      });
+    /** 只退回这次改的字段，不动期间别处合进来的新数据 */
+    const rollback = () =>
+      setIssue((cur) => {
+        if (!cur || cur.id !== before.id) return cur;
+        const back = Object.fromEntries(keys.map((k) => [k, before[k as keyof TeamIssue]])) as Partial<TeamIssue>;
+        if ('status' in patch) Object.assign(back, { status_category: before.status_category, status_name: before.status_name });
+        return { ...cur, ...back };
+      });
     try {
-      const saved = await write(issue, patch, handoff);
-      if (saved) setIssue({ ...issue, ...saved });
-      setNotice(null);
+      const saved = await write(before, patch, handoff, optimistic ? showNew : undefined);
+      if (saved) setIssue((cur) => ({ ...(cur ?? before), ...saved }));
       return saved;
     } catch (e) {
+      if (optimistic) rollback();
       const err = decodeTeamError(e);
-      setNotice(err.code === 'team_issue_revision_conflict' ? t('detail.conflict') : err.message);
+      toast.error(err.code === 'team_issue_revision_conflict' ? t('detail.conflict') : err.message);
       detail.loadIssue();
       return null;
     }
@@ -245,13 +269,12 @@ export function IssueDetailBody({
     try {
       const r = await saveTextField(issue, 'title', next, base);
       mergeIssue(r.issue);
-      setNotice(null);
       if (r.conflict) return setTitleConflict(next);
       titleBase.current = null;
       setTitleConflict(null);
       setTitle(r.issue.title);
     } catch (e) {
-      setNotice(decodeTeamError(e).message);
+      toast.error(decodeTeamError(e).message);
     }
   };
   const blurTitle = () => {
@@ -306,7 +329,7 @@ export function IssueDetailBody({
     </span>
   );
 
-  const pinAction = () => void togglePin().catch((e) => setNotice(decodeTeamError(e).message));
+  const pinAction = () => void togglePin().catch((e) => toast.error(decodeTeamError(e).message));
   const remove = async () => {
     const ok = dialog
       ? await dialog.confirm({
@@ -323,7 +346,7 @@ export function IssueDetailBody({
       toast.success(t('detail.deleted', { id: issue.identifier }));
       navigate(teamPath(spaceId, 'issues'));
     } catch (e) {
-      setNotice(decodeTeamError(e).message);
+      toast.error(decodeTeamError(e).message);
     }
   };
 
@@ -485,7 +508,6 @@ export function IssueDetailBody({
       <FindQueryProvider find={find}>
         <div ref={setFindRoot} className="min-h-full">
           <div className="mx-auto max-w-3xl px-6 py-4">
-            {notice && <p className="mb-2 text-xs text-[var(--error-fg)]">{notice}</p>}
             {/* 标题随内容自动增高、整段换行（Enter 保存，不插换行）；查找时底下垫一层镜像画高亮 */}
             <div className="relative">
               <FindMirror text={title} className={TITLE_CLASS} />
@@ -531,7 +553,7 @@ export function IssueDetailBody({
             {issue.source_context && <SourceContextBadge context={issue.source_context} parent={parent} />}
             <BlockedOnLine issue={issue} />
             <FailedRunBanner runs={detail.runs} onChanged={detail.loadRuns} />
-            <IssueDescription issue={issue} onIssue={mergeIssue} onReload={detail.loadIssue} onError={setNotice} />
+            <IssueDescription issue={issue} onIssue={mergeIssue} onReload={detail.loadIssue} onError={(m) => m && toast.error(m)} />
             <SubIssues issue={issue} data={detail.children} onChanged={detail.loadChildren} />
             <section className="mt-8" aria-label={t('detail.activity')}>
               <h2 className="mb-2 text-sm font-medium">{t('detail.activity')}</h2>

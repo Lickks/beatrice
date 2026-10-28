@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 批量操作条：选中的任务取值一致时，下拉里把这个值预先打勾（照 Multica commonIssueFields）。
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }), initReactI18next: { type: '3rdParty', init: () => {} } }));
@@ -97,5 +97,32 @@ describe('BatchToolbar pre-selects the common value', () => {
   it('can be embedded: inline placement is not absolutely positioned', () => {
     render(<BatchToolbar spaceId="s1" selected={['a']} placement="inline" onClear={() => {}} onDone={() => {}} />);
     expect(screen.getByRole('toolbar').className).not.toContain('absolute');
+  });
+});
+
+describe('BatchToolbar optimistic update', () => {
+  it('shows the new value on the selected issues before the server answers, and does not lock the toolbar', async () => {
+    const { teamApi } = await import('../../api');
+    let done: (v: { updated: number }) => void = () => {};
+    vi.mocked(teamApi.post).mockReturnValue(new Promise((resolve) => (done = resolve)));
+    const onLocal = vi.fn();
+    render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={[issue('a', {}), issue('b', {})]} onClear={() => {}} onDone={() => {}} onLocal={onLocal} />);
+    fireEvent.click(screen.getByText('batch.status'));
+    fireEvent.click((await screen.findAllByRole('option')).find((o) => o.textContent === 'statusName.in_progress')!);
+    expect(onLocal).toHaveBeenCalledWith(['a', 'b'], { status: 'in_progress', status_category: 'started', status_name: 'In Progress' });
+    expect(screen.getByText('batch.priority').closest('button')!.hasAttribute('disabled')).toBe(false);
+    done({ updated: 2 });
+  });
+
+  it('toasts and reloads the list when the batch write fails', async () => {
+    const { teamApi } = await import('../../api');
+    const { toast } = await import('@/lib/toast');
+    vi.mocked(teamApi.post).mockRejectedValue(new Error('nope'));
+    const onDone = vi.fn();
+    render(<BatchToolbar spaceId="s1" selected={['a']} issues={[issue('a', {})]} onClear={() => {}} onDone={onDone} onLocal={() => {}} />);
+    fireEvent.click(screen.getByText('batch.priority'));
+    fireEvent.click((await screen.findAllByRole('option')).find((o) => o.textContent === 'priority.urgent')!);
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(onDone).toHaveBeenCalled();
   });
 });

@@ -1,0 +1,97 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const { get, patch, toastError } = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), toastError: vi.fn() }));
+vi.mock('@/lib/toast', () => ({ toast: { error: toastError, success: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
+
+vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => {} },
+  useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
+}));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { get, post: vi.fn(), del: vi.fn(), patch } }));
+vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
+// 页面的其余部分和这条用例无关：这里只看改属性时详情页先变后同步、失败回滚
+vi.mock('../detail/CommentComposer', () => ({ CommentComposer: () => null }));
+vi.mock('../detail/Timeline', () => ({ Timeline: () => <div data-testid="timeline" />, mergeRepeatedRunErrors: (e: unknown[]) => ({ entries: e }) }));
+vi.mock('../detail/IssueDescription', () => ({ IssueDescription: () => null }));
+vi.mock('../detail/IssueProperties', () => ({
+  IssueProperties: ({ issue, onChange }: { issue: { priority: string; status: string }; onChange: (p: Record<string, unknown>) => void }) => (
+    <div>
+      <span data-testid="priority">{issue.priority}</span>
+      <button onClick={() => onChange({ priority: 'urgent' })}>set-urgent</button>
+    </div>
+  ),
+  PropertyStrip: () => null,
+}));
+vi.mock('../detail/SubIssues', () => ({ SubIssues: () => null }));
+vi.mock('../detail/ExecutionLog', async (orig) => ({ ...((await orig()) as object), ExecutionLog: () => null, FailedRunBanner: () => null }));
+vi.mock('../../vcs/PullRequestsSection', () => ({ PullRequestsSection: () => null }));
+vi.mock('../../quick-actions/QuickActionsSection', () => ({ QuickActionsSection: () => null }));
+vi.mock('../../wakeups/WakeupsSection', () => ({ WAKEUPS_SECTION_ID: 'w', WakeupsSection: () => null }));
+vi.mock('../../wakeups/WakeupHeaderChip', () => ({ WakeupHeaderChip: () => null }));
+vi.mock('../../inbox/SubscribeButton', () => ({ SubscribeButton: () => null }));
+vi.mock('../detail/DeliverablesSection', () => ({ DeliverablesSection: () => null }));
+vi.mock('../detail/DuplicatesSection', () => ({ DuplicatesSection: () => null }));
+vi.mock('../../chat/IssueChatDock', () => ({ DOCK_WIDTH: 420, IssueChatDock: () => null }));
+vi.mock('../CreateIssueDialog', () => ({ CreateIssueDialog: () => null }));
+vi.mock('../IssueActionsMenu', () => ({ IssueActionsMenu: () => null, useIssuePin: () => ({ pinned: false, toggle: vi.fn() }) }));
+vi.mock('../catalog', async (orig) => ({
+  ...((await orig()) as object),
+  useIssueCatalog: () => ({
+    spaceId: 's1', statuses: [], labels: [], properties: [], members: [], employees: [], squads: [], projects: [], loaded: true,
+    me: null, refresh: () => {}, status: () => undefined, actorName: () => '',
+  }),
+}));
+
+import { TeamApiError } from '../../api';
+import { IssueDetailBody } from '../../pages/IssueDetailPage';
+
+const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1', title: 'Hello', status: 'todo', status_category: 'unstarted', priority: 'low', revision: 1 };
+
+function mount() {
+  get.mockImplementation((path: string) => {
+    if (path === '/team/v1/issues/i1') return Promise.resolve(ISSUE);
+    if (path.endsWith('/timeline')) return Promise.resolve({ entries: [] });
+    return Promise.resolve([]);
+  });
+  return render(
+    <MemoryRouter>
+      <IssueDetailBody issueId="i1" />
+    </MemoryRouter>,
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  get.mockReset();
+  patch.mockReset();
+  toastError.mockReset();
+});
+
+describe('任务详情改属性先变后同步', () => {
+  it('点完属性值立刻变，服务端返回后以返回为准', async () => {
+    let done: (v: unknown) => void = () => {};
+    patch.mockReturnValue(new Promise((r) => (done = r)));
+    mount();
+    await waitFor(() => expect(screen.getByTestId('priority').textContent).toBe('low'));
+    fireEvent.click(screen.getByText('set-urgent'));
+    await waitFor(() => expect(screen.getByTestId('priority').textContent).toBe('urgent'));
+    expect(patch).toHaveBeenCalledWith('/team/v1/issues/i1', expect.objectContaining({ priority: 'urgent' }));
+    done({ ...ISSUE, priority: 'urgent', revision: 2 });
+    await waitFor(() => expect(screen.getByTestId('priority').textContent).toBe('urgent'));
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it('保存失败：值退回、弹 toast，页面里不留红字', async () => {
+    patch.mockRejectedValue(new TeamApiError('没有权限', 'forbidden', 403));
+    mount();
+    await waitFor(() => expect(screen.getByTestId('priority').textContent).toBe('low'));
+    fireEvent.click(screen.getByText('set-urgent'));
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('没有权限'));
+    expect(screen.getByTestId('priority').textContent).toBe('low');
+    expect(screen.queryByText('没有权限')).toBeNull();
+  });
+});

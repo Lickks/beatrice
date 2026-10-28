@@ -20,6 +20,8 @@ type TeamEvent = { type: string; payload?: unknown };
 /** 订阅了 Team 事件的回调（每次渲染一份，全记下来一起发；每条用例前清空） */
 const teamEvents = vi.hoisted(() => new Set<(e: { type: string; payload?: unknown }) => void>());
 vi.mock('../events', () => ({ useTeamEvents: (h: (e: TeamEvent) => void) => { teamEvents.add(h); } }));
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/toast', () => ({ toast: { error: toastError, success: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 const confirmFn = vi.hoisted(() => vi.fn(async () => true));
@@ -421,6 +423,21 @@ describe('ProjectDetailPage', () => {
     fireEvent.click(screen.getAllByLabelText('field.status')[0]);
     fireEvent.click(await screen.findByRole('option', { name: 'status.paused' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/projects/p1', { status: 'paused' }));
+  });
+
+  it('a property change shows at once; when the PATCH fails it goes back and a toast says why', async () => {
+    respond('owner');
+    let fail: (e: Error) => void = () => {};
+    api.patch.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    renderAt('/team/s1/projects/p1');
+    const status = (await screen.findAllByLabelText('field.status'))[0];
+    const before = status.textContent;
+    fireEvent.click(status);
+    fireEvent.click(await screen.findByRole('option', { name: 'status.paused' }));
+    await waitFor(() => expect(screen.getAllByLabelText('field.status')[0].textContent).not.toBe(before));
+    fail(new Error('boom'));
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('boom'));
+    expect(screen.getAllByLabelText('field.status')[0].textContent).toBe(before);
   });
 
   it('「rename project」 in the header menu edits the title in place', async () => {

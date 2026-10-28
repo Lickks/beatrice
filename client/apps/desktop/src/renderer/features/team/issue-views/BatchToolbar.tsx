@@ -59,6 +59,7 @@ export function BatchToolbar({
   placement = 'floating',
   onClear,
   onDone,
+  onLocal,
   className,
 }: {
   spaceId: string;
@@ -68,8 +69,10 @@ export function BatchToolbar({
   /** floating：浮在页面底部（列表 / 看板）；inline：嵌在所属区块里（子任务头部） */
   placement?: 'floating' | 'inline';
   onClear: () => void;
-  /** 写完（成功或部分成功）后：重取列表 */
+  /** 写完（成功、部分成功或失败）后：重取列表，失败时借此退回先显示的新值 */
   onDone: () => void;
+  /** 确认后、发请求前：先把新值显示在选中的任务上（照 Multica 批量改立刻变），不给就等服务端返回 */
+  onLocal?: (ids: string[], patch: Partial<TeamIssue>) => void;
   /** 页面底部有提示栏时往上让（IssuesView 给 bottom-11），不压住「取消隐藏」 */
   className?: string;
 }) {
@@ -93,7 +96,12 @@ export function BatchToolbar({
       if (!choice) return;
       suppress = choice === 'suppress';
     }
-    setBusy(true);
+    const local = { ...fields } as Partial<TeamIssue>;
+    if (typeof fields.status === 'string') {
+      const st = catalog.status(fields.status);
+      if (st) Object.assign(local, { status_category: st.category, status_name: st.name });
+    }
+    onLocal?.(selected, local);
     try {
       const { updated } = await teamApi.post<{ updated: number }>(
         `/team/v1/spaces/${spaceId}/issues/batch`,
@@ -104,8 +112,7 @@ export function BatchToolbar({
       onDone();
     } catch (e) {
       toast.error(decodeTeamError(e).message);
-    } finally {
-      setBusy(false);
+      onDone();
     }
   };
 

@@ -68,7 +68,6 @@ export function SubscribeButton({
   const [subscribers, setSubscribers] = useState<IssueSubscriber[] | null>(null);
   const [employees, setEmployees] = useState<EmployeeLite[]>([]);
   const [hasChildren, setHasChildren] = useState<boolean | null>(null);
-  const [pending, setPending] = useState(false);
   const [search, setSearch] = useState('');
 
   const issuePath = `/team/v1/issues/${encodeURIComponent(issueId)}`;
@@ -98,15 +97,38 @@ export function SubscribeButton({
 
   const isSubscribed = !!myId && !!subscribers?.some((s) => s.user_id === myId);
 
+  /** 照 Multica useToggleIssueSubscriber：先把订阅者列表改成点完的样子，失败退回并 toast，结束都重取对账 */
   const call = async (action: 'subscribe' | 'unsubscribe' | 'unsubscribe/subtree', userId?: string) => {
-    setPending(true);
+    const who = userId ?? myId;
+    const before = subscribers;
+    if (who && before) {
+      const bot = employees.find((e) => e.id === who);
+      const human = members.find((m) => m.user_id === who);
+      setSubscribers(
+        action !== 'subscribe'
+          ? before.filter((s) => s.user_id !== who)
+          : before.some((s) => s.user_id === who)
+            ? before
+            : [
+                ...before,
+                {
+                  issue_id: issueId,
+                  user_id: who,
+                  user_type: bot ? 'employee' : 'member',
+                  name: bot?.name ?? (human?.display_name || human?.username) ?? '',
+                  reason: 'manual',
+                  created_at: new Date().toISOString(),
+                },
+              ],
+      );
+    }
     try {
       await teamApi.post(`${issuePath}/${action}`, userId ? { user_id: userId } : {});
       if (action === 'unsubscribe/subtree') toast.success(t('subscribe.unsubscribe_subtree_succeeded'));
     } catch {
+      setSubscribers(before);
       toast.error(t('subscribe.failed'));
     } finally {
-      setPending(false);
       refresh();
     }
   };
@@ -124,7 +146,7 @@ export function SubscribeButton({
         type="button"
         role="menuitemcheckbox"
         aria-checked={on}
-        disabled={pending || subscribers === null}
+        disabled={subscribers === null}
         onClick={() => void call(on ? 'unsubscribe' : 'subscribe', id)}
         className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-13 hover:bg-sidebar-item-hover disabled:opacity-50"
       >
@@ -149,7 +171,7 @@ export function SubscribeButton({
           <button
             type="button"
             className={cn(ACTION_CLASS, compact && 'px-1.5')}
-            disabled={pending || !myId}
+            disabled={!myId}
             aria-label={isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')}
             title={isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')}
             onClick={() => void call(isSubscribed ? 'unsubscribe' : 'subscribe')}
@@ -166,7 +188,7 @@ export function SubscribeButton({
               <button
                 type="button"
                 className={cn(ACTION_CLASS, compact && 'px-1.5')}
-                disabled={pending || !myId}
+                disabled={!myId}
                 aria-label={t('subscribe.unsubscribe')}
                 title={t('subscribe.unsubscribe')}
               >

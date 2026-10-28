@@ -561,6 +561,18 @@ describe('SubscribeButton', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/subscribe', { user_id: 'e1' }));
   });
 
+  it('flips to 取消订阅 before the server answers, and flips back with a toast when it fails', async () => {
+    serve([]);
+    let fail: (e: Error) => void = () => {};
+    api.post.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    render(<SubscribeButton issueId="i1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'subscribe.subscribe' }));
+    expect(await screen.findByRole('button', { name: 'subscribe.unsubscribe' })).toBeTruthy();
+    fail(new Error('boom'));
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith('subscribe.failed'));
+    expect(await screen.findByRole('button', { name: 'subscribe.subscribe' })).toBeTruthy();
+  });
+
   it('offers unsubscribing the subtree when the issue has children', async () => {
     serve([{ issue_id: 'i1', user_id: 'u-alice', user_type: 'member', name: 'Alice', reason: 'creator', created_at: '' }], [{}]);
     render(<SubscribeButton issueId="i1" />);
