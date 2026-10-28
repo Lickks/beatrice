@@ -203,6 +203,35 @@ def test_stop_restores_unstarted_input_and_stopped_reply_when_output_exists() ->
     assert [(m["role"], m["content"]) for m in msgs] == [("user", "work"), ("assistant", "Stopped.")]
 
 
+def test_draft_restore_is_durable_until_consumed() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x)
+    run_id = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "late draft"})["run_id"]
+    api(h, "POST", f"/v1/runs/{run_id}/cancel", x.alice)
+    done = [p for _, _, p in events(h, type_="chat:done") if p["run_id"] == run_id][0]
+    rid = done["restored"][0]["id"]
+    # 桌面没来得及放进输入框：重新打开对话还能取到，取多少次都在
+    for _ in range(2):
+        got = api(h, "GET", f"/v1/chats/{chat['id']}/draft-restores", x.alice)["restores"]
+        assert [(r["id"], r["content"], r["run_id"]) for r in got] == [(rid, "late draft", run_id)]
+    # 别人的对话看不到
+    api(h, "GET", f"/v1/chats/{chat['id']}/draft-restores", x.bob, status=404)
+    # 放进输入框后消费掉，重复消费不报错
+    api(h, "DELETE", f"/v1/chats/{chat['id']}/draft-restores/{rid}", x.alice)
+    api(h, "DELETE", f"/v1/chats/{chat['id']}/draft-restores/{rid}", x.alice)
+    assert api(h, "GET", f"/v1/chats/{chat['id']}/draft-restores", x.alice)["restores"] == []
+    # 已有执行记录的取消不产生待恢复输入；排队中取消的内容已随响应返回，也不留记录
+    run2 = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "work"})["run_id"]
+    poll(h)
+    node(h, f"runs/{run2}/start", {})
+    node(h, f"runs/{run2}/messages", {"messages": [{"seq": 1, "type": "tool_use", "tool": "Read"}]})
+    queued = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "queued"})["run_id"]
+    api(h, "DELETE", f"/v1/chats/{chat['id']}/queued?run_id={queued}", x.alice)
+    api(h, "POST", f"/v1/runs/{run2}/cancel", x.alice)
+    assert api(h, "GET", f"/v1/chats/{chat['id']}/draft-restores", x.alice)["restores"] == []
+
+
 def test_cancel_queued_returns_contents_for_restore() -> None:
     h = TeamHarness()
     x = setup(h)

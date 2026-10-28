@@ -157,6 +157,16 @@ CREATE TABLE IF NOT EXISTS team_blobs (
 	KEY idx_team_blobs_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_chat_draft_restores (
+	id VARCHAR(64) NOT NULL, 
+	chat_id VARCHAR(64) NOT NULL, 
+	run_id VARCHAR(64) NOT NULL, 
+	content TEXT NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_chat_draft_restores_chat (chat_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_chat_messages (
 	id VARCHAR(64) NOT NULL, 
 	chat_id VARCHAR(64) NOT NULL, 

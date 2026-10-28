@@ -915,6 +915,20 @@ class TeamChatMessage(ControlBase):
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
+class TeamChatDraftRestore(ControlBase):
+    """被取消的那轮还没产出内容时，退回输入框的那条输入（照 Multica 的 chat draft restore）：
+    桌面应用到输入框后删除；离线 / 切走对话时先留在这，下次打开对话再还。"""
+
+    __tablename__ = "team_chat_draft_restores"
+    __table_args__ = (Index("idx_team_chat_draft_restores_chat", "chat_id", "created_at"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    chat_id: Mapped[str] = _id()
+    run_id: Mapped[str] = _id()
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
 class TeamChatPinnedEmployee(ControlBase):
     """对话页顶部的「常用员工」（照 Multica chat_pinned_agent）：每人每个团队空间一组，最多 5 个，点一下开新对话。"""
 

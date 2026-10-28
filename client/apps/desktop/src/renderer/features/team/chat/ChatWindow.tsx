@@ -4,7 +4,8 @@
  * → 输入框（ChatComposer：附件、项目上下文、发送 / 停止；不能发送的原因写在占位里）。发送时输入框立刻清空、先放上自己的气泡。
  * 还没发过消息时照 Solo 新会话：头像和说明、居中的输入框、下面一列开场建议，点了只填进输入框；能改这个员工的人
  * 在建议下面多一个「自定义开场建议」，点了到员工「设置」页签的开场建议（照 Multica chat-empty-state）。
- * 停止一轮还没产出内容的运行，那条消息回到输入框（Multica draft restore）。
+ * 取消一轮还没产出内容的运行（点停止、别处取消、排队时被取消），那条消息回到输入框（Multica draft restore）：服务端留着待恢复记录，
+ * 打开对话、收到 chat:done、点停止时取回，放进输入框后再删掉记录，所以切走或断线期间被取消的也不会丢。
  * 第一条消息前输入框右下的员工 pill 能换员工；带着任务问员工时第一条消息开头带上任务引用，气泡里画成任务 chip。
  * 失败的一轮是和任务页同一张失败卡片（RunFailureNotice）：原因人话 + 处理建议，报错原文收在「错误详情」里；最后一条失败时带「重试」，
  * 额度 / 模型这类重试没用的错误主按钮换成「换模型分组」（能改这个员工时）或「复制给管理员」。
@@ -196,6 +197,28 @@ export function ChatWindow({
 
   useEffect(reload, [reload]);
 
+  /** 已放进输入框的待恢复记录（放之前先记，事件和停止同时取到也只放一次） */
+  const appliedRestores = useRef(new Set<string>());
+  const [restoreTick, setRestoreTick] = useState(0);
+  useEffect(() => {
+    if (!chatId) return;
+    let alive = true;
+    chatApi
+      .draftRestores(chatId)
+      .then(async (res) => {
+        for (const r of Array.isArray(res?.restores) ? res.restores : []) {
+          if (!alive || appliedRestores.current.has(r.id)) continue;
+          appliedRestores.current.add(r.id);
+          setInput((prev) => (prev.trim() ? `${r.content}\n\n${prev}` : r.content));
+          await chatApi.consumeDraftRestore(chatId, r.id).catch(() => {});
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [chatId, restoreTick]);
+
   useEffect(() => {
     if (chatId && chat?.has_unread) void chatApi.read(chatId).catch(() => {});
   }, [chatId, chat?.has_unread]);
@@ -224,14 +247,17 @@ export function ChatWindow({
   useTeamEvents((e) => {
     if (!chatId) return;
     const p = (e.payload ?? {}) as Record<string, unknown>;
-    if (e.type === 'reset') reload();
-    else if (e.type.startsWith('chat:') && p.chat_id === chatId) {
+    if (e.type === 'reset') {
+      reload();
+      setRestoreTick((n) => n + 1);
+    } else if (e.type.startsWith('chat:') && p.chat_id === chatId) {
       if (e.type === 'chat:quick_actions') {
         const id = String(p.message_id ?? '');
         const actions = (p.quick_actions as ChatQuickAction[] | undefined) ?? [];
         setMessages((list) => list.map((m) => (m.id === id ? { ...m, quick_actions: actions } : m)));
       }
       if (e.type === 'chat:message' || e.type === 'chat:done') reload();
+      if (e.type === 'chat:done') setRestoreTick((n) => n + 1);
     } else if (e.type === 'run:message' && p.run_id === headRun) {
       const m = p as unknown as TeamRunMessage;
       setRunMessages((list) => (list.some((x) => x.seq === m.seq) ? list : [...list, m]));
@@ -296,12 +322,11 @@ export function ChatWindow({
 
   const stop = async () => {
     if (!headRun) return;
-    const mine = messages.filter((m) => m.role === 'user' && m.run_id === headRun);
     try {
       await chatApi.stop(headRun);
-      const after = await loadMessages();
+      await loadMessages();
       loadPending();
-      restore(mine.filter((m) => !after.some((x) => x.id === m.id)).map((m) => m.content));
+      setRestoreTick((n) => n + 1);
     } catch (e) {
       setError(decodeTeamError(e).message);
     }

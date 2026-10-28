@@ -16,6 +16,8 @@
 - ``GET    /team/v1/chats/{id}/messages?before&limit``  分页（旧→新），``{messages, has_more, next_cursor}``
 - ``POST   /team/v1/chats/{id}/read``                   标已读
 - ``GET    /team/v1/chats/{id}/pending``                当前一轮 + 排在后面的消息
+- ``GET    /team/v1/chats/{id}/draft-restores``         被取消、要退回输入框的输入 ``[{id, run_id, content}]``（一天后丢弃）
+- ``DELETE /team/v1/chats/{id}/draft-restores/{rid}``   桌面放进输入框后删掉这条记录
 - ``DELETE /team/v1/chats/{id}/queued?run_id=``         取消排在后面的消息（不给 run_id 就全部），返回被取消的消息内容
 - ``POST   /team/v1/chats/{id}/quick-actions/regenerate`` ``{message_id}`` → 202 ``{message_id}``，重新预测最后一条回复后的下一句
 - ``GET    /team/v1/spaces/{id}/chat-pinned-employees``  我在这个空间置顶的常用员工 ``[{employee_id, position}]``
@@ -28,7 +30,8 @@
 生成失败也推一次（空列表）让桌面收起占位，手动重新生成失败时带 ``failed``。
 
 停止走 ``POST /team/v1/runs/{id}/cancel``：发起人停掉一轮还没产出任何执行记录的运行时，那条用户消息
-删掉、内容由桌面放回输入框（Multica draft restore）；已经产出过内容的写一条「Stopped.」回复。
+删掉、内容记进 ``team_chat_draft_restores`` 并随 ``chat:done.restored`` 推给桌面；桌面放进输入框后再 DELETE 那条记录，
+没来得及放（切走了对话、离线、从别处取消）就留着，下次打开这段对话再还（Multica draft restore）。已经产出过内容的写一条「Stopped.」回复。
 
 在任务页「问员工」发起的对话，第一条消息开头是任务引用 ``[UX-16 标题](mention://issue/<id>)``，
 对话视图据此给出 ``issue_id``（桌面列表标任务图标、任务页接着这段对话），标题直接用引用文字「UX-16 标题」；
@@ -82,6 +85,7 @@ MAX_CONTENT = 100_000
 PAGE_DEFAULT = 50
 PAGE_MAX = 200
 STOPPED = "Stopped."
+DRAFT_RESTORE_TTL_S = 24 * 3600
 
 #: Multica chatTitleSystemPrompt，加了「沿用原句关键词、只做必要缩短」两条（「只回复 OK」不能变成「回复 OK」）
 TITLE_PROMPT = """You write a very short title that summarizes the topic of a chat conversation, given the user's opening message.
@@ -665,7 +669,10 @@ class ChatService:
         elif self._restorable(session, run, chat):
             # 发起人停掉一轮还没产出内容的：输入还给输入框（Multica draft restore）
             for msg in _user_messages_of(session, run.id):
-                restored.append({"message_id": msg.id, "content": msg.content})
+                row = tm.TeamChatDraftRestore(id=new_id("tcdr"), chat_id=chat.id, run_id=run.id,
+                                              content=msg.content, created_at=iso())
+                session.add(row)
+                restored.append({"id": row.id, "message_id": msg.id, "content": msg.content})
                 for att in session.scalars(select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id == msg.id)):
                     session.delete(att)
                 session.delete(msg)
@@ -734,6 +741,9 @@ class ChatService:
                     "content": "\n\n".join(m.content for m in msgs)}
             if runs is not None and runs.cancel(session, run.id, actor_type=ACTOR_MEMBER, actor_id=user_id):
                 out.append(item)
+                # 内容已随这次响应还给调用方，不再留待恢复的记录
+                for row in session.scalars(select(tm.TeamChatDraftRestore).where(tm.TeamChatDraftRestore.run_id == run.id)):
+                    session.delete(row)
         return out
 
     def delete(self, session: Session, chat: tm.TeamChat, user_id: str) -> None:
@@ -741,6 +751,8 @@ class ChatService:
         alive = chat_runs(session, chat.id, PENDING + ACTIVE)
         user = chat.user_id
         message_ids = list(session.scalars(select(tm.TeamChatMessage.id).where(tm.TeamChatMessage.chat_id == chat.id)))
+        for row in session.scalars(select(tm.TeamChatDraftRestore).where(tm.TeamChatDraftRestore.chat_id == chat.id)):
+            session.delete(row)
         if message_ids:
             for att in session.scalars(select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id.in_(message_ids))):
                 session.delete(att)
@@ -1025,6 +1037,31 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def get_pending(chat_id: str, user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
             return ok(pending_view(session, own_chat(session, chat_id, user["id"])))
+
+    @router.get("/v1/chats/{chat_id}/draft-restores")
+    def list_draft_restores(chat_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            own_chat(session, chat_id, user["id"])
+            rows = list(session.scalars(select(tm.TeamChatDraftRestore).where(tm.TeamChatDraftRestore.chat_id == chat_id)
+                                        .order_by(tm.TeamChatDraftRestore.created_at, tm.TeamChatDraftRestore.id)))
+            now = parse_iso(iso())
+            fresh = []
+            for row in rows:  # 超过一天没人认领的丢掉，免得隔很久突然冒出一句
+                made = parse_iso(row.created_at)
+                if made and now and (now - made).total_seconds() > DRAFT_RESTORE_TTL_S:
+                    session.delete(row)
+                else:
+                    fresh.append({"id": row.id, "run_id": row.run_id, "content": row.content, "created_at": row.created_at})
+            return ok({"restores": fresh})
+
+    @router.delete("/v1/chats/{chat_id}/draft-restores/{restore_id}")
+    def consume_draft_restore(chat_id: str, restore_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            own_chat(session, chat_id, user["id"])
+            row = session.get(tm.TeamChatDraftRestore, restore_id)
+            if row is not None and row.chat_id == chat_id:
+                session.delete(row)
+            return ok({"id": restore_id})
 
     @router.delete("/v1/chats/{chat_id}/queued")
     def clear_queued(chat_id: str, run_id: str = Query(default=""), user: dict = Depends(current_user)) -> Any:
