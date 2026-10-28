@@ -305,12 +305,14 @@ export function PreviewSequenceProvider({ items, children }: { items: SequenceFi
     return true;
   }, []);
   const current = open?.list[open.index];
-  const sequence: PreviewSequence | undefined = open && {
-    index: open.index,
-    total: open.list.length,
-    onPrev: open.index > 0 ? () => setOpen({ ...open, index: open.index - 1 }) : undefined,
-    onNext: open.index < open.list.length - 1 ? () => setOpen({ ...open, index: open.index + 1 }) : undefined,
-  };
+  const sequence: PreviewSequence | undefined = open
+    ? {
+        index: open.index,
+        total: open.list.length,
+        onPrev: open.index > 0 ? () => setOpen({ ...open, index: open.index - 1 }) : undefined,
+        onNext: open.index < open.list.length - 1 ? () => setOpen({ ...open, index: open.index + 1 }) : undefined,
+      }
+    : undefined;
   return (
     <OpenAtContext.Provider value={openAt}>
       {children}
