@@ -228,43 +228,51 @@ test(acc.case('D-994', '首次引导欢迎页跳过：回到 Solo，记下走过
   assert.ok((await api('GET', '/team/v1/me')).onboarded_at, '跳过后服务端没记 onboarded_at');
 });
 
-test(acc.case('D-997', '预览打开时看板、列表让到预览左边，不被预览盖住；关预览后恢复'), async () => {
+test(acc.case('D-997', '预览打开时看板、列表、表格都能露出被预览盖住的内容：卡片滚到预览左边，行右端和最后一列不被盖'), async () => {
   const space = await createSpace();
-  const issues = [await createIssue(space), await createIssue(space), await createIssue(space)];
-  await openBoard(space, 3);
-  const body = page.getByTestId('issues-body');
-  const rect = (locator) => locator.evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    return { left: r.left, right: r.right };
-  });
+  const todo = await createIssue(space);
+  const done = await createIssue(space, { status: 'done' });
+  await openBoard(space, 2);
+  const right = (locator) => locator.evaluate((el) => el.getBoundingClientRect().right);
+  const panelLeft = () => preview().evaluate((el) => el.getBoundingClientRect().left);
+  const clear = async (locator, label) => {
+    const [panel, edge] = [await panelLeft(), await right(locator)];
+    assert.ok(edge <= panel + 1, `${label}被预览盖住：右边缘 ${edge} > 预览左边缘 ${panel}`);
+  };
   const chooseMode = async (name) => {
     await page.getByRole('button', { name: /^视图：/ }).click();
     await press(page.getByRole('menuitemradio', { name, exact: true }));
   };
-  const clear = async (el, label) => {
-    const panel = await rect(preview());
-    const box = await rect(el);
-    assert.ok(box.right <= panel.left + 1, `${label}被预览盖住：右边缘 ${box.right} > 预览左边缘 ${panel.left}`);
-  };
-
-  const full = (await rect(body)).right;
-  await card(issues[0]).click({ modifiers: ['Shift'] });
-  await previewing(issues[0]);
-  await until(async () => (await rect(body)).right < full, '预览打开后看板没有让位');
-  await clear(body, '看板');
-  await clear(card(issues[0]), '被点的卡');
-  await blur();
-  await page.keyboard.press('Escape');
-  await until(async () => (await preview().count()) === 0, '按 Esc 预览没关');
-  await until(async () => (await rect(body)).right === full, '关预览后看板没恢复到占满任务页');
+  const rowOf = (issue) => page.getByRole('main').locator(`[data-issue-id="${issue.id}"]`).first();
 
   try {
+    await card(done).click({ modifiers: ['Shift'] });
+    await previewing(done, 'Shift+点击「已完成」列的卡没有浮出预览');
+    // 看板是平滑滚动，等它停下来
+    await until(async () => (await right(card(done))) <= (await panelLeft()) + 1, '看板没有把「已完成」列的卡滚到预览左边');
+    await blur();
+    await page.keyboard.press('Escape');
+    await until(async () => (await preview().count()) === 0, '按 Esc 预览没关');
+
     await chooseMode('列表');
-    const row = page.getByRole('main').locator(`[data-issue-id="${issues[1].id}"]`).first();
-    await seen(row, '切到列表后没看到这条任务');
-    await row.click({ modifiers: ['Shift'] });
-    await previewing(issues[1]);
-    await clear(row, '列表行');
+    await seen(rowOf(todo), '切到列表后没看到这条任务');
+    await rowOf(todo).click({ modifiers: ['Shift'] });
+    await previewing(todo);
+    await clear(rowOf(todo), '列表行');
+    await blur();
+    await page.keyboard.press('Escape');
+    await until(async () => (await preview().count()) === 0, '列表里按 Esc 预览没关');
+
+    await chooseMode('表格');
+    await seen(rowOf(todo), '切到表格后没看到这条任务');
+    await rowOf(todo).click({ modifiers: ['Shift'] });
+    await previewing(todo);
+    const table = page.getByRole('table', { name: '表格', exact: true });
+    await table.evaluate((el) => {
+      const scroller = el.closest('.overflow-auto');
+      scroller.scrollLeft = scroller.scrollWidth;
+    });
+    await clear(table.locator('thead th[data-column]').last(), '表格最后一列');
   } finally {
     await chooseMode('看板');
   }

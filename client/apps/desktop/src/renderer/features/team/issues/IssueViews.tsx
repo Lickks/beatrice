@@ -210,7 +210,7 @@ export function IssueListView({
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const runColumn = issues.some((i) => marks.working?.has(i.id) || marks.failed?.has(i.id));
   return (
-    <div role="list" className="pb-6">
+    <div role="list" className="pb-6 pr-[var(--issue-peek-reserve,0px)]">
       {columns.map((col) => {
         const rows = issues.filter(col.has);
         const count = paging?.total(col.key) ?? rows.length;
@@ -818,7 +818,13 @@ export function IssueBoardView({
     <div className="relative h-full">
       <div
         ref={boardRef}
-        className={cn('flex h-full gap-3 overflow-x-auto p-3', SCROLLBAR_CLASS)}
+        data-board-scroller=""
+        className={cn(
+          'flex h-full gap-3 overflow-x-auto p-3',
+          // 任务预览打开时末尾留出面板那么宽的空位（IssuePeekHost），每一列都能滚到面板左边
+          "group-data-[peek-reserve]/peek:after:w-[var(--issue-peek-reserve)] group-data-[peek-reserve]/peek:after:shrink-0 group-data-[peek-reserve]/peek:after:content-['']",
+          SCROLLBAR_CLASS,
+        )}
         style={edges.style}
         aria-label={t('view.board')}
       >

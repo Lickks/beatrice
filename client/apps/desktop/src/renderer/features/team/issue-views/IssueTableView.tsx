@@ -395,7 +395,7 @@ export function IssueTableView({
       <div ref={scrollRef} className="h-full overflow-auto" style={edges.style}>
         <table
           className="min-w-full table-fixed border-collapse text-sm"
-          style={{ width: 32 + columns.reduce((sum, c) => sum + widthOf(c), 0) }}
+          style={{ width: `calc(${32 + columns.reduce((sum, c) => sum + widthOf(c), 0)}px + var(--issue-peek-reserve, 0px))` }}
           aria-label={t('mode.table')}
         >
           <colgroup>
