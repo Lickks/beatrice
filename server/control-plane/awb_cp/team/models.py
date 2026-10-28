@@ -726,6 +726,24 @@ class TeamSkillLabel(ControlBase):
     label_id: Mapped[str] = _id(primary=True)
 
 
+class TeamEmployeeDraftSession(ControlBase):
+    """AI 起草数字员工的一段对话和草稿（照 Multica agent_builder_draft）：发起人自己的，建好或丢弃就删。"""
+
+    __tablename__ = "team_employee_draft_sessions"
+    __table_args__ = (Index("idx_team_employee_draft_sessions_user", "space_id", "user_id"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    user_id: Mapped[str] = _id()
+    engine: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: ``[{role: user|assistant, text, at}]``
+    messages_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    #: 表单里的整份草稿，服务端不认字段（桌面自动保存，AI 回复时合并它改的那几项）
+    draft_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
 class TeamEmployeeSkill(ControlBase):
     __tablename__ = "team_employee_skills"
     __table_args__ = (Index("idx_team_employee_skills_skill", "skill_id"), {**_TABLE_ARGS})

@@ -341,6 +341,19 @@ CREATE TABLE IF NOT EXISTS team_comments (
 	KEY idx_team_comments_parent (parent_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_employee_draft_sessions (
+	id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	user_id VARCHAR(64) NOT NULL, 
+	engine VARCHAR(16) NOT NULL, 
+	messages_json JSON NOT NULL, 
+	draft_json JSON NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_employee_draft_sessions_user (space_id, user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_employee_mcp_servers (
 	employee_id VARCHAR(64) NOT NULL, 
 	server_id VARCHAR(64) NOT NULL, 

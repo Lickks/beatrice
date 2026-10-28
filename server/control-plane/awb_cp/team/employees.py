@@ -5,7 +5,11 @@ Linux 用户和工位）+ ``team_employees`` 档案。``id`` 就是它的 ``user
 
 - ``GET    /team/v1/spaces/{id}/employees?include_archived=``  我看得见的数字员工
 - ``POST   /team/v1/spaces/{id}/employees``                    新建（任何成员）
-- ``POST   /team/v1/spaces/{id}/employees/draft``              AI 按一句话起草 ``{description, engine}``
+- ``POST   /team/v1/spaces/{id}/employees/draft``              AI 多轮起草 ``{message, engine, session_id?, draft?}``：
+  一句话开头、之后每句都带着当前表单草稿；回 ``{session_id, reply, patch, messages}``
+- ``GET    /team/v1/spaces/{id}/employees/draft-sessions``     我没建完的起草（新的在前）
+- ``GET|DELETE /team/v1/employee-draft-sessions/{id}``         接着起草 ``{engine, messages, draft}`` / 丢弃
+- ``PUT    /team/v1/employee-draft-sessions/{id}/draft``       自动保存表单里的整份草稿 ``{draft}``
 - ``GET    /team/v1/spaces/{id}/models?engine=&employee_id=``  可选模型（Server 模型目录，按模型分组）
 - ``GET    /team/v1/employees/{id}``                           详情
 - ``PATCH  /team/v1/employees/{id}``                           改配置（所有者 / 空间 owner/admin；Access 只有所有者）
@@ -29,7 +33,7 @@ import sys
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query
-from sqlalchemy import event, select
+from sqlalchemy import delete, event, select
 from sqlalchemy.orm import Session
 
 from awb_common.credentials import hash_password
@@ -54,6 +58,7 @@ from awb_cp.team.core import (
     display_name,
     iso,
     member_role,
+    new_id,
     ok,
     publish,
     record_activity,
@@ -502,22 +507,46 @@ def update_employee(
 DRAFT_PROMPT = """You are helping a team set up a "digital employee": an AI coding agent that teammates assign tasks to, \
 @mention in issue comments, or chat with. It runs {engine} on its own Linux account and reports back in the team space.
 
-Draft its configuration from the description below. Reply with ONLY one JSON object and nothing else:
-{{"name": "...", "description": "...", "instructions": "...", "starters": [{{"label": "...", "prompt": "..."}}]}}
+You talk with a teammate over several turns and keep their draft up to date. Reply with ONLY one JSON object and nothing else:
+{{"reply": "...", "name": "...", "description": "...", "instructions": "...", \
+"starters": [{{"label": "...", "prompt": "..."}}], "skill_ids": ["..."]}}
 
 Rules:
-- Write every value in the same language as the description.
+- Write every value in the same language as the teammate's messages.
+- reply: one to three short sentences saying what you set or changed. Ask at most two questions, and only ones that \
+change how the employee behaves; make a reasonable draft first rather than asking up front.
+- Include a draft field only when you set or change it; leave the others out. The teammate may have edited the current \
+draft by hand, so keep what is already good unless asked to change it.
 - name: a short role name, at most 40 characters.
 - description: one sentence telling teammates what it is good at, at most 100 characters.
 - instructions: what it is responsible for and what not, what to check first when it gets work, what it may change, \
 how to deliver results, when to ask a teammate. At most 500 characters.
 - starters: up to 3 example requests a teammate could send it; label at most 30 characters, prompt one sentence.
+- skill_ids: only ids listed under Available skills, and only skills that clearly fit.
+- Never put secrets, tokens or passwords in the draft.
 
-Description:
-{description}"""
+Current draft:
+{draft}
+
+Available skills:
+{skills}
+
+Conversation so far:
+{history}
+
+Teammate's new message:
+{message}"""
+
+#: 起草对话：一句话最长、对话最多留多少条、塞进提示词的历史最多多少字（节点提示词上限 24000）
+MAX_DRAFT_MESSAGES = 60
+DRAFT_HISTORY_CHARS = 8000
+MAX_DRAFT_BYTES = 256 * 1024
+#: 草稿里 AI 会改的几项，别的（头像、模型、Access……）它碰不到
+DRAFT_AI_FIELDS = ("name", "description", "instructions", "starters", "skill_ids")
 
 
-def _parse_draft(text: str) -> dict[str, Any]:
+def _parse_draft(text: str, valid_skills: set[str]) -> dict[str, Any]:
+    """读 AI 的回复：``reply`` 加上它这次给出的那几项（没给的不在 ``patch`` 里）。"""
     start, end = text.find("{"), text.rfind("}")
     try:
         data = json.loads(text[start:end + 1]) if 0 <= start < end else None
@@ -526,17 +555,49 @@ def _parse_draft(text: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise TeamError("the AI draft could not be read; try again or fill in the form yourself",
                         "team_employee_draft_invalid", status=502)
-    starters = []
-    for item in data.get("starters") or []:
-        if isinstance(item, dict) and str(item.get("label") or "").strip() and str(item.get("prompt") or "").strip():
-            starters.append({"label": str(item["label"]).strip()[:MAX_STARTER_LABEL],
-                             "prompt": str(item["prompt"]).strip()[:MAX_STARTER_PROMPT]})
-    return {
-        "name": str(data.get("name") or "").strip()[:MAX_NAME],
-        "description": str(data.get("description") or "").strip()[:MAX_DESCRIPTION],
-        "instructions": str(data.get("instructions") or "").strip(),
-        "starters": starters[:MAX_STARTERS],
-    }
+    patch: dict[str, Any] = {}
+    for key, limit in (("name", MAX_NAME), ("description", MAX_DESCRIPTION), ("instructions", None)):
+        if isinstance(data.get(key), str):
+            patch[key] = data[key].strip()[:limit]
+    if isinstance(data.get("starters"), list):
+        patch["starters"] = [
+            {"label": str(i["label"]).strip()[:MAX_STARTER_LABEL], "prompt": str(i["prompt"]).strip()[:MAX_STARTER_PROMPT]}
+            for i in data["starters"]
+            if isinstance(i, dict) and str(i.get("label") or "").strip() and str(i.get("prompt") or "").strip()
+        ][:MAX_STARTERS]
+    if isinstance(data.get("skill_ids"), list):
+        patch["skill_ids"] = [s for s in dict.fromkeys(str(s) for s in data["skill_ids"]) if s in valid_skills]
+    if not patch and not str(data.get("reply") or "").strip():
+        raise TeamError("the AI draft could not be read; try again or fill in the form yourself",
+                        "team_employee_draft_invalid", status=502)
+    return {"reply": str(data.get("reply") or "").strip(), "patch": patch}
+
+
+def _draft_history(messages: list[dict[str, Any]]) -> str:
+    """最近的几句，从后往前装到字数用完为止。"""
+    lines: list[str] = []
+    used = 0
+    for m in reversed(messages):
+        line = f"{'Teammate' if m['role'] == 'user' else 'You'}: {m['text']}"
+        if used + len(line) > DRAFT_HISTORY_CHARS:
+            break
+        lines.append(line)
+        used += len(line)
+    return "\n".join(reversed(lines)) or "(none yet)"
+
+
+def _draft_session(session: Session, session_id: str, user_id: str) -> tm.TeamEmployeeDraftSession:
+    """别人的、不存在的、我已不在空间里的一律 404。"""
+    row = session.get(tm.TeamEmployeeDraftSession, session_id)
+    if row is None or row.user_id != user_id or member_role(session, row.space_id, user_id) is None:
+        raise TeamNotFound("draft not found", "team_employee_draft_not_found")
+    return row
+
+
+def _draft_blob(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict) or len(json.dumps(raw, ensure_ascii=False)) > MAX_DRAFT_BYTES:
+        raise TeamError("draft must be an object of at most 256KB", "team_employee_invalid")
+    return raw
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
@@ -594,15 +655,77 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.post("/v1/spaces/{space_id}/employees/draft")
     def draft_employee(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
                        user: dict = Depends(current_user)):
-        description = _text(body.get("description"), "description", MAX_DRAFT_INPUT, required=True)
+        message = _text(body.get("message"), "message", MAX_DRAFT_INPUT, required=True)
         engine = _engine(body.get("engine"))
+        session_id = _text(body.get("session_id"), "session_id", 64)
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
+            history, saved = [], {}
+            if session_id:
+                row = _draft_session(session, session_id, user["id"])
+                if row.space_id != space_id:
+                    raise TeamNotFound("draft not found", "team_employee_draft_not_found")
+                history, saved = list(row.messages_json or []), dict(row.draft_json or {})
+            skills = [{"id": s.id, "name": s.name, "description": (s.description or "")[:100]}
+                      for s in session.scalars(select(tm.TeamSkill).where(tm.TeamSkill.space_id == space_id)
+                                               .order_by(tm.TeamSkill.name).limit(50))]
+        draft = _draft_blob(body["draft"]) if isinstance(body.get("draft"), dict) else saved
+        shown = {k: draft.get(k) for k in DRAFT_AI_FIELDS if k != "skill_ids" and draft.get(k)}
+        shown["skill_ids"] = draft.get("skill_ids") or []
+        prompt = DRAFT_PROMPT.format(
+            engine=engine, draft=json.dumps(shown, ensure_ascii=False), skills=json.dumps(skills, ensure_ascii=False),
+            history=_draft_history(history), message=message)
         # 以创建者身份跑一次辅助模型：用量记在他名下，按他的模型分组选模型
-        result = _node(ctx, user["id"], "team_oneshot",
-                       {"engine": engine, "prompt": DRAFT_PROMPT.format(engine=engine, description=description)},
-                       timeout=120)
-        return ok(_parse_draft(str((result or {}).get("text") or "")))
+        result = _node(ctx, user["id"], "team_oneshot", {"engine": engine, "prompt": prompt}, timeout=120)
+        out = _parse_draft(str((result or {}).get("text") or ""), {s["id"] for s in skills})
+        now = iso()
+        history += [{"role": "user", "text": message, "at": now}, {"role": "assistant", "text": out["reply"], "at": now}]
+        with ctx.session() as session:
+            # 模型回来之前对话可能已被丢弃：当作新的一段重建，不让这一轮白费
+            row = session.get(tm.TeamEmployeeDraftSession, session_id) if session_id else None
+            if row is None:
+                row = tm.TeamEmployeeDraftSession(id=new_id("tds"), space_id=space_id, user_id=user["id"],
+                                                  engine=engine, created_at=now)
+                session.add(row)
+            row.engine, row.updated_at = engine, now
+            row.messages_json = history[-MAX_DRAFT_MESSAGES:]
+            row.draft_json = {**draft, **out["patch"]}
+            return ok({"session_id": row.id, "reply": out["reply"], "patch": out["patch"], "messages": row.messages_json})
+
+    @router.get("/v1/spaces/{space_id}/employees/draft-sessions")
+    def list_draft_sessions(space_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            rows = session.scalars(select(tm.TeamEmployeeDraftSession).where(
+                tm.TeamEmployeeDraftSession.space_id == space_id, tm.TeamEmployeeDraftSession.user_id == user["id"])
+                .order_by(tm.TeamEmployeeDraftSession.updated_at.desc()))
+            return ok([{
+                "id": r.id, "engine": r.engine, "name": str((r.draft_json or {}).get("name") or ""),
+                "last_message": (r.messages_json or [{}])[-1].get("text", ""), "updated_at": r.updated_at,
+            } for r in rows])
+
+    @router.get("/v1/employee-draft-sessions/{session_id}")
+    def get_draft_session(session_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = _draft_session(session, session_id, user["id"])
+            return ok({"id": row.id, "space_id": row.space_id, "engine": row.engine,
+                       "messages": row.messages_json or [], "draft": row.draft_json or {}})
+
+    @router.put("/v1/employee-draft-sessions/{session_id}/draft")
+    def save_draft_session(session_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                           user: dict = Depends(current_user)):
+        draft = _draft_blob(body.get("draft"))
+        with ctx.session() as session:
+            row = _draft_session(session, session_id, user["id"])
+            row.draft_json, row.updated_at = draft, iso()
+        return ok({"saved": True})
+
+    @router.delete("/v1/employee-draft-sessions/{session_id}")
+    def discard_draft_session(session_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            session.execute(delete(tm.TeamEmployeeDraftSession).where(
+                tm.TeamEmployeeDraftSession.id == session_id, tm.TeamEmployeeDraftSession.user_id == user["id"]))
+        return ok({"deleted": True})
 
     @router.get("/v1/spaces/{space_id}/models")
     def list_models(space_id: str, engine: str = Query(default=""), employee_id: str = Query(default=""),
