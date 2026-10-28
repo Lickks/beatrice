@@ -11,7 +11,7 @@ import "../styles/nodes.css";
 
 type Tab = "engines" | "images";
 
-/** 升级与引擎：引擎版本（节点 × 引擎矩阵）与节点镜像（上传、升级向导）分开两个页签。 */
+/** 引擎与升级：引擎版本（节点 × 引擎矩阵）与节点镜像（上传、升级向导）分开两个页签。 */
 export default function NodeUpgradePage() {
   const { token } = useAuth();
   const [params, setParams] = useSearchParams();
@@ -34,7 +34,7 @@ export default function NodeUpgradePage() {
 
   return <>
     <PageHeader
-      title="升级与引擎"
+      title="引擎与升级"
       desc="引擎（Claude Code / Codex）版本更新，以及执行节点镜像升级"
       actions={<button type="button" className="secondary" title="刷新" onClick={refresh}><IconRefresh />刷新</button>}
     />

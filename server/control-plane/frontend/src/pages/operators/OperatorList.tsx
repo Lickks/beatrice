@@ -201,7 +201,7 @@ export default function OperatorList({
   return (
     <aside className="acc-list">
       <div className="acc-list-head">
-        <h2>账号 <small>{shown.length === rows.length ? rows.length : `${shown.length} / ${rows.length}`}</small></h2>
+        <span className="acc-list-count">{shown.length === rows.length ? `共 ${rows.length} 个` : `筛出 ${shown.length} / ${rows.length}`}</span>
         <button type="button" className="quiet sm" title="导出当前筛选结果为 CSV" disabled={!shown.length} onClick={exportCsv}>
           <IconDownload />导出 CSV
         </button>

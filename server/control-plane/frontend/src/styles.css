@@ -665,7 +665,7 @@ button.op-card:hover:not(:disabled) { background: var(--hover-soft); border-colo
 .inline-select-value { display: inline-flex; align-items: center; gap: 6px; height: 28px; max-width: 100%; padding: 0 8px; margin: 0 -8px; border-radius: 8px; background: none; border: 0; color: var(--t1); font-size: 13px; font-weight: 400; cursor: pointer; }
 .inline-select-value:hover:not(:disabled) { background: var(--hover); }
 .inline-select-value:disabled { cursor: default; opacity: 1; }
-.inline-select-value > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inline-select-value > span:first-child { flex: none; white-space: nowrap; }
 .inline-select-chev { font-size: 10px; color: var(--t4); opacity: 0; transition: opacity .15s; }
 .inline-select-value:hover .inline-select-chev { opacity: 1; }
 .inline-select-menu { position: absolute; top: calc(100% + 4px); left: -8px; z-index: 40; min-width: 220px; max-height: 320px; overflow: auto; padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-menu, 0 4px 16px rgb(0 0 0 / .15)); }
