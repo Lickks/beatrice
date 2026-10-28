@@ -107,9 +107,11 @@
     "empty": {
       "assigned": "Nothing is assigned to you yet",
       "created": "You haven't created any issues yet",
-      "involved": "Your agents and squads have no issues yet"
+      "involved": "Your agents and squads have no issues yet",
+      "all": "No issues involve you yet"
     },
-    "emptyHint": "Create an issue and assign it to yourself or an agent."
+    "emptyHint": "Create an issue and assign it to yourself or an agent.",
+    "all": "All"
   },
   "scope": {
     "all": "All",

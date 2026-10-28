@@ -424,4 +424,19 @@ describe('MyIssuesPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'create.button' }));
     expect(await screen.findByRole('dialog')).toBeTruthy();
   });
+
+  it('has an 「all」 tab that asks the my-issues API for scope=all', async () => {
+    render(
+      <MemoryRouter initialEntries={['/team/s1/my-issues?scope=all']}>
+        <Routes>
+          <Route path="/team/:spaceId/my-issues" element={<MyIssuesPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getAllByRole('tab').map((el) => el.textContent)).toEqual(['my.all', 'my.assigned', 'my.created', 'my.involved']);
+    expect(screen.getByRole('tab', { name: 'my.all' }).getAttribute('aria-selected')).toBe('true');
+    await waitFor(() =>
+      expect(get.mock.calls.some(([url]) => String(url).includes('/my-issues?') && String(url).includes('scope=all'))).toBe(true),
+    );
+  });
 });

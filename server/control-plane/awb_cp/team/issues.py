@@ -6,7 +6,7 @@
 任务：
 
 - ``GET    /team/v1/spaces/{id}/issues``         列表（筛选、排序、分页，见 :func:`query_issues`）→ ``{issues, total}``
-- ``GET    /team/v1/spaces/{id}/my-issues?scope=assigned|created|involved`` 同上，限定「我的」
+- ``GET    /team/v1/spaces/{id}/my-issues?scope=all|assigned|created|involved`` 同上，限定「我的」
 - ``GET    /team/v1/spaces/{id}/issues/facets``  筛选菜单每项的任务数（筛选参数同列表，可带 ``scope``），见 :func:`facet_counts`
 - ``POST   /team/v1/spaces/{id}/issues``         新建 → issue 视图 + ``trigger_outcomes``
 - ``POST   /team/v1/spaces/{id}/issues/quick-create`` 用数字员工创建 ``{prompt, employee_id | squad_id, priority?,
@@ -1226,8 +1226,12 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
         conds += [I.creator_type == ACTOR_MEMBER, I.creator_id == user_id]
     elif scope == "involved":
         conds.append(_involved(space_id, user_id or ""))
+    elif scope == "all":  # 分给我的、我创建的、我的数字员工和小队负责的，三者任一
+        conds.append(or_((I.assignee_type == ACTOR_MEMBER) & (I.assignee_id == user_id),
+                         (I.creator_type == ACTOR_MEMBER) & (I.creator_id == user_id),
+                         _involved(space_id, user_id or "")))
     elif scope is not None:
-        raise _bad("scope must be assigned, created or involved")
+        raise _bad("scope must be all, assigned, created or involved")
     if "status" not in skip:
         if v := _csv(params.get("status")):
             conds.append(I.status.in_(v))

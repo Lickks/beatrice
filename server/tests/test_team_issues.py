@@ -116,6 +116,10 @@ def test_filters_sort_pagination_and_my_issues() -> None:
     assert set(ids("scope=created", "my-issues")) == {"ACM-1", "ACM-2"}
     assert ids("scope=involved", "my-issues") == ["ACM-3"]
     assert ids("scope=assigned", "my-issues") == []
+    assert set(ids("scope=all", "my-issues")) == {"ACM-1", "ACM-2", "ACM-3"}  # 三类的并集
+    bob_all = e.req("GET", f"/spaces/{e.space}/my-issues?scope=all", e.bob).json()["result"]["issues"]
+    assert {i["identifier"] for i in bob_all} == {"ACM-1", "ACM-3"}  # 分给 bob 的 1 + bob 创建的 3
+    assert e.req("GET", f"/spaces/{e.space}/my-issues?scope=bogus").status_code == 400
     bob_assigned = e.req("GET", f"/spaces/{e.space}/my-issues?scope=assigned", e.bob).json()["result"]["issues"]
     assert [i["id"] for i in bob_assigned] == [i1["id"]]
     assert i2 and i3

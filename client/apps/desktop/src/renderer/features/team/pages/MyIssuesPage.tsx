@@ -1,5 +1,5 @@
 /**
- * 我的任务：分配给我 / 我创建的 / 我的数字员工和小队（我的数字员工或我所在小队负责的，对应 Multica「我的智能体和小队」）。
+ * 我的任务：全部（下面三类的并集，对应 Multica「全部」）/ 分配给我 / 我创建的 / 我的数字员工和小队（我的数字员工或我所在小队负责的，对应 Multica「我的智能体和小队」）。
  * 标题旁是任务数和 Solo 同款分段页签，选中的页签在地址 `?scope=` 上（从任务详情返回时还在原页签）。
  * 一个任务都没有时居中空状态 + 「新建任务」，看板列 / 列表组头的「+」预填那一组的状态（在「分配给我」里新建默认分给自己）。
  */
@@ -22,7 +22,7 @@ import type { MyIssuesScope } from '../issues/useIssues';
 import { useTeamSpaceId } from '../nav';
 import { useTeamMe } from '../useTeamMe';
 
-const SCOPES: MyIssuesScope[] = ['assigned', 'created', 'involved'];
+const SCOPES: MyIssuesScope[] = ['all', 'assigned', 'created', 'involved'];
 
 export function MyIssuesPage() {
   const { t } = useTranslation('teamIssues');

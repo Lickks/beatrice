@@ -1,6 +1,6 @@
 /**
  * 任务列表数据：`useIssues(spaceId, filters)`，收到 `issue:*` / `issue_labels:changed` / `reset` 时重取。
- * `scope` 给了就走「我的任务」接口（assigned / created / involved）。不分组时一次最多 500 条；
+ * `scope` 给了就走「我的任务」接口（all / assigned / created / involved）。不分组时一次最多 500 条；
  * 给了 `groupBy` 就按组分页（看板每列、列表每组各自滚到底加载更多，组的条数按服务端全量算）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -56,7 +56,7 @@ export type IssueSort =
   | 'status'
   | `property:${string}`;
 
-export type MyIssuesScope = 'assigned' | 'created' | 'involved';
+export type MyIssuesScope = 'all' | 'assigned' | 'created' | 'involved';
 
 export function issueQuery(filters: IssueFilters, scope?: MyIssuesScope): string {
   const join = (v?: string[]) => (v && v.length ? v.join(',') : undefined);
