@@ -3,6 +3,8 @@
  * 走 `POST /issues/batch`、`/issues/batch-delete`，服务端只回改成的条数；少于选中数就显示「已更新 n/m 条」。
  * 结果用 Solo 同一套提示条（lib/toast，和「已创建 UX-n · 查看」同一个位置和样子）；Esc 清除选择由 IssuesView 处理。
  * 派给数字员工 / 小队时照常问「确认指派 / 暂不开始」，选暂不开始整批带 suppress_run。
+ * 选中的任务在状态 / 优先级 / 负责人上取值一致时，对应下拉里把这个值预先打勾（照 Multica commonIssueFields）；
+ * 不一致、或有选中的任务不在 `issues` 里（别处加载的）就不打勾。
  */
 import { Trash2, X } from 'lucide-react';
 import { useState } from 'react';
@@ -16,19 +18,55 @@ import { decodeTeamError, teamApi } from '../api';
 import { isAgentAssignee, useIssueCatalog } from '../issues/catalog';
 import { AssigneePicker, PriorityPicker, StatusPicker } from '../issues/pickers';
 import { useRunConfirm } from '../issues/runConfirm';
+import type { ActorType, IssuePriority, TeamIssue } from '../issues/types';
 
 const BTN =
   'flex h-7 items-center gap-1 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)] disabled:opacity-50';
 
+export interface CommonIssueFields {
+  status: string | null;
+  priority: IssuePriority | null;
+  /** `none` = 全都没人负责；null = 不一致 */
+  assignee: { type: ActorType; id: string } | 'none' | null;
+  projectId: string | null;
+}
+
+/** 选中的任务里取值都一样的字段（照 Multica commonIssueFields）；有选中项不在 issues 里就当作不一致 */
+export function commonIssueFields(selected: string[], issues: TeamIssue[]): CommonIssueFields {
+  const byId = new Map(issues.map((i) => [i.id, i]));
+  const rows = selected.map((id) => byId.get(id));
+  const out: CommonIssueFields = { status: null, priority: null, assignee: null, projectId: null };
+  if (!rows.length || rows.some((r) => !r)) return out;
+  const all = rows as TeamIssue[];
+  const same = <T,>(pick: (i: TeamIssue) => T): T | null => (all.every((i) => pick(i) === pick(all[0])) ? pick(all[0]) : null);
+  const who = (i: TeamIssue) => (i.assignee_type && i.assignee_id ? `${i.assignee_type}:${i.assignee_id}` : '');
+  const a = same(who);
+  return {
+    status: same((i) => i.status),
+    priority: same((i) => i.priority),
+    assignee: a === null ? null : a === '' ? 'none' : { type: all[0].assignee_type as ActorType, id: all[0].assignee_id as string },
+    projectId: same((i) => i.project_id ?? ''),
+  };
+}
+
+/** 没有一致值时传给下拉的占位：不等于任何选项，所以一项都不打勾 */
+const NO_PICK = '__mixed__';
+
 export function BatchToolbar({
   spaceId,
   selected,
+  issues,
+  placement = 'floating',
   onClear,
   onDone,
   className,
 }: {
   spaceId: string;
   selected: string[];
+  /** 选中项所在的任务列表，用来算「共同的」状态 / 优先级 / 负责人；不给就都不预选 */
+  issues?: TeamIssue[];
+  /** floating：浮在页面底部（列表 / 看板）；inline：嵌在所属区块里（子任务头部） */
+  placement?: 'floating' | 'inline';
   onClear: () => void;
   /** 写完（成功或部分成功）后：重取列表 */
   onDone: () => void;
@@ -42,6 +80,7 @@ export function BatchToolbar({
   const [busy, setBusy] = useState(false);
   if (!selected.length) return null;
   const count = selected.length;
+  const common = commonIssueFields(selected, issues ?? []);
 
   const update = async (fields: Record<string, unknown>) => {
     let suppress = false;
@@ -102,7 +141,10 @@ export function BatchToolbar({
       role="toolbar"
       aria-label={t('batch.label')}
       className={cn(
-        'absolute bottom-4 left-1/2 z-[5] flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1 shadow-lg',
+        'flex items-center gap-1 whitespace-nowrap',
+        placement === 'floating'
+          ? 'absolute bottom-4 left-1/2 z-[5] -translate-x-1/2 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1 shadow-lg'
+          : 'flex-wrap',
         className,
       )}
     >
@@ -114,7 +156,8 @@ export function BatchToolbar({
       </button>
       <span className="mx-1 h-4 w-px bg-[var(--border-default)]" />
       <StatusPicker
-        value=""
+        value={common.status ?? ''}
+        projectId={common.projectId || undefined}
         onChange={(status) => void update({ status })}
         trigger={
           <button type="button" className={BTN} disabled={busy}>
@@ -123,7 +166,7 @@ export function BatchToolbar({
         }
       />
       <PriorityPicker
-        value="none"
+        value={common.priority ?? (NO_PICK as IssuePriority)}
         onChange={(priority) => void update({ priority })}
         trigger={
           <button type="button" className={BTN} disabled={busy}>
@@ -132,8 +175,8 @@ export function BatchToolbar({
         }
       />
       <AssigneePicker
-        type={null}
-        id={null}
+        type={common.assignee === 'none' ? null : common.assignee ? common.assignee.type : 'member'}
+        id={common.assignee === 'none' ? null : common.assignee ? common.assignee.id : NO_PICK}
         onChange={(type, id) => void update({ assignee_type: type, assignee_id: id })}
         trigger={
           <button type="button" className={BTN} disabled={busy}>

@@ -776,6 +776,7 @@ export function IssuesView({
       <BatchToolbar
         spaceId={spaceId}
         selected={[...selected]}
+        issues={issues}
         onClear={() => setSelected(new Set())}
         onDone={refresh}
         className={hiddenFooter ? 'bottom-11' : undefined}

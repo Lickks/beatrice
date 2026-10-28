@@ -1,0 +1,101 @@
+// @vitest-environment jsdom
+// 批量操作条：选中的任务取值一致时，下拉里把这个值预先打勾（照 Multica commonIssueFields）。
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }), initReactI18next: { type: '3rdParty', init: () => {} } }));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post: vi.fn(), get: vi.fn(), patch: vi.fn(), del: vi.fn() } }));
+vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirm: vi.fn(), confirmThree: vi.fn() }) }));
+vi.mock('../../workflows/useIssueStatuses', () => ({
+  useIssueStatuses: () => ({ loaded: false, statuses: [], workflow: null, handlerLabel: () => '', handlerLabelFor: () => '' }),
+}));
+
+const STATUSES = [
+  { id: '1', key: 'todo', name: 'Todo', category: 'unstarted', color: '#999', position: 1, is_system: true, archived_at: null },
+  { id: '2', key: 'in_progress', name: 'In Progress', category: 'started', color: '#f90', position: 2, is_system: true, archived_at: null },
+];
+vi.mock('../../issues/catalog', async (orig) => ({
+  ...((await orig()) as object),
+  useIssueCatalog: () => ({
+    spaceId: 's1',
+    statuses: STATUSES,
+    labels: [],
+    properties: [],
+    members: [
+      { user_id: 'u1', role: 'owner', username: 'alice', display_name: 'Alice' },
+      { user_id: 'u2', role: 'member', username: 'bob', display_name: 'Bob' },
+    ],
+    employees: [],
+    squads: [],
+    projects: [],
+    loaded: true,
+    me: { user_id: 'u1', role: 'owner', username: 'alice', display_name: 'Alice' },
+    refresh: () => {},
+    status: (k: string) => STATUSES.find((s) => s.key === k),
+    actorName: (t: string, id: string) => (t === 'member' ? ({ u1: 'Alice', u2: 'Bob' } as Record<string, string>)[id] ?? '' : ''),
+  }),
+}));
+
+import type { TeamIssue } from '../../issues/types';
+import { BatchToolbar, commonIssueFields } from '../BatchToolbar';
+
+const issue = (id: string, over: Partial<TeamIssue>): TeamIssue =>
+  ({ id, status: 'todo', priority: 'high', assignee_type: null, assignee_id: null, project_id: null, ...over }) as TeamIssue;
+
+afterEach(cleanup);
+
+describe('commonIssueFields', () => {
+  it('keeps the value only when every selected issue agrees', () => {
+    const rows = [issue('a', { assignee_type: 'member', assignee_id: 'u1' }), issue('b', { status: 'in_progress', assignee_type: 'member', assignee_id: 'u1' })];
+    expect(commonIssueFields(['a', 'b'], rows)).toMatchObject({ status: null, priority: 'high', assignee: { type: 'member', id: 'u1' } });
+  });
+
+  it('reports "none" when all are unassigned, and treats different assignees as mixed', () => {
+    expect(commonIssueFields(['a', 'b'], [issue('a', {}), issue('b', {})]).assignee).toBe('none');
+    expect(commonIssueFields(['a', 'b'], [issue('a', {}), issue('b', { assignee_type: 'member', assignee_id: 'u2' })]).assignee).toBeNull();
+  });
+
+  it('gives up on everything when a selected issue is not in the loaded list', () => {
+    expect(commonIssueFields(['a', 'zz'], [issue('a', {})])).toEqual({ status: null, priority: null, assignee: null, projectId: null });
+  });
+});
+
+describe('BatchToolbar pre-selects the common value', () => {
+  const selectedOptions = () => screen.getAllByRole('option').filter((o) => o.getAttribute('aria-selected') === 'true').map((o) => o.textContent);
+
+  it('ticks the shared priority and status', async () => {
+    render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={[issue('a', {}), issue('b', {})]} onClear={() => {}} onDone={() => {}} />);
+    fireEvent.click(screen.getByText('batch.priority'));
+    await screen.findAllByRole('option');
+    expect(selectedOptions()).toEqual(['priority.high']);
+    cleanup();
+
+    render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={[issue('a', {}), issue('b', {})]} onClear={() => {}} onDone={() => {}} />);
+    fireEvent.click(screen.getByText('batch.status'));
+    await screen.findAllByRole('option');
+    expect(selectedOptions()).toEqual(['statusName.todo']);
+  });
+
+  it('ticks nothing when the values differ, and ticks the shared assignee', async () => {
+    const rows = [issue('a', { priority: 'low', assignee_type: 'member', assignee_id: 'u2' }), issue('b', { assignee_type: 'member', assignee_id: 'u2' })];
+    render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={rows} onClear={() => {}} onDone={() => {}} />);
+    fireEvent.click(screen.getByText('batch.priority'));
+    await screen.findAllByRole('option');
+    expect(selectedOptions()).toEqual([]);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    cleanup();
+
+    render(<BatchToolbar spaceId="s1" selected={['a', 'b']} issues={rows} onClear={() => {}} onDone={() => {}} />);
+    fireEvent.click(screen.getByText('batch.assignee'));
+    await screen.findAllByRole('option');
+    expect(selectedOptions().join()).toContain('Bob');
+  });
+
+  it('can be embedded: inline placement is not absolutely positioned', () => {
+    render(<BatchToolbar spaceId="s1" selected={['a']} placement="inline" onClear={() => {}} onDone={() => {}} />);
+    expect(screen.getByRole('toolbar').className).not.toContain('absolute');
+  });
+});
