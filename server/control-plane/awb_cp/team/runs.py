@@ -1167,7 +1167,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         include_chats: bool = Query(default=False),
         user: dict = Depends(current_user),
     ) -> Any:
-        """空间里的运行。私聊运行默认不列；``include_chats`` 时带上当前用户自己发起的私聊运行（附 ``chat_title``），别人的私聊照旧不露。"""
+        """空间里的运行，每行附 ``issue_identifier`` / ``issue_title``（任务已删或没有任务时为 null）。私聊运行默认不列；``include_chats`` 时带上当前用户自己发起的私聊运行（附 ``chat_title``），别人的私聊照旧不露。"""
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             q = select(tm.TeamRun).where(tm.TeamRun.space_id == space_id)
@@ -1184,6 +1184,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 q = q.where(tm.TeamRun.status == status)
             rows = session.scalars(q.order_by(tm.TeamRun.created_at.desc()).limit(limit)).all()
             views = [run_view(session, r) for r in rows]
+            # 每行带上任务编号和标题，客户端不用再逐个取任务（照 Multica 运行列表一次出齐）
+            space = session.get(tm.TeamSpace, space_id)
+            issues = {i.id: i for i in session.scalars(
+                select(tm.TeamIssue).where(tm.TeamIssue.id.in_({r.issue_id for r in rows if r.issue_id})))}
+            for v in views:
+                issue = issues.get(v["issue_id"]) if v["issue_id"] else None
+                v["issue_identifier"] = f"{space.issue_prefix if space else ''}-{issue.number}" if issue else None
+                v["issue_title"] = issue.title if issue else None
             if include_chats:
                 titles = {c.id: c.title for c in session.scalars(
                     select(tm.TeamChat).where(tm.TeamChat.id.in_({r.chat_id for r in rows if r.chat_id})))}

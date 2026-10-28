@@ -71,6 +71,9 @@ export interface SpaceMember {
 export type EmployeeRun = TeamRun & {
   chat_id?: string | null;
   chat_title?: string;
+  /** 运行列表接口随行带回；任务已删或没有任务时是 null */
+  issue_identifier?: string | null;
+  issue_title?: string | null;
   usage?: { input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_creation_tokens: number };
 };
 

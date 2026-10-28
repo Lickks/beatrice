@@ -492,12 +492,12 @@ describe('EmployeeDetailPage', () => {
 
 describe('EmployeeDetailPage · runs and actions', () => {
   const RUNS = [
-    { id: 'r-run', employee_id: 'e1', employee_name: 'Reviewer', issue_id: 'i1', kind: 'issue', status: 'running', trigger_source: 'mention',
+    { id: 'r-run', employee_id: 'e1', employee_name: 'Reviewer', issue_id: 'i1', issue_identifier: 'UX-9', issue_title: '演示 sleep', kind: 'issue', status: 'running', trigger_source: 'mention',
       trigger_summary: null, created_at: '2026-10-25T09:00:00Z', started_at: '2026-10-25T09:00:00Z', completed_at: null },
     { id: 'r-fail', employee_id: 'e1', employee_name: 'Reviewer', issue_id: null, kind: 'issue', status: 'failed', trigger_source: 'assign',
       trigger_summary: '[@Reviewer](mention://employee/e1) 看一下\n登录页', created_at: '2026-10-25T08:00:00Z',
       started_at: '2026-10-25T08:00:00Z', completed_at: '2026-10-25T08:15:11Z', usage: { input_tokens: 1000, output_tokens: 500, cache_read_tokens: 0, cache_creation_tokens: 0 } },
-    { id: 'r-done', employee_id: 'e1', employee_name: 'Reviewer', issue_id: 'i1', kind: 'issue', status: 'completed', trigger_source: 'assign',
+    { id: 'r-done', employee_id: 'e1', employee_name: 'Reviewer', issue_id: 'i1', issue_identifier: 'UX-9', issue_title: '演示 sleep', kind: 'issue', status: 'completed', trigger_source: 'assign',
       trigger_summary: null, created_at: '2026-10-25T07:00:00Z', started_at: '2026-10-25T07:00:00Z', completed_at: '2026-10-25T07:01:00Z' },
   ];
 
@@ -506,13 +506,14 @@ describe('EmployeeDetailPage · runs and actions', () => {
       '/team/v1/employees/e1': emp({}),
       '/team/v1/spaces/s1/runs': RUNS,
       '/team/v1/spaces/s1/members': MEMBERS,
-      '/team/v1/issues/i1': { id: 'i1', identifier: 'UX-9', title: '演示 sleep' },
       '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
     });
     at('/team/s1/employees/e1');
     const now = await screen.findByRole('region', { name: 'runs.now' });
     expect(await within(now).findByText('UX-9')).toBeTruthy();
     expect(within(now).getByText('演示 sleep')).toBeTruthy();
+    // 编号和标题随运行列表一起来，不逐个取任务
+    expect(api.get.mock.calls.some(([p]) => String(p).startsWith('/team/v1/issues/'))).toBe(false);
     // 标题旁是带底色的「运行中 n / 并发上限」
     expect(screen.getByText('workload.runningOf').getAttribute('data-workload')).toBe('working');
     const recent = screen.getByRole('region', { name: 'runs.recent' });
@@ -530,7 +531,6 @@ describe('EmployeeDetailPage · runs and actions', () => {
       '/team/v1/employees/e1': emp({}),
       '/team/v1/spaces/s1/runs': [...RUNS, queued],
       '/team/v1/spaces/s1/members': MEMBERS,
-      '/team/v1/issues/i1': { id: 'i1', identifier: 'UX-9', title: '演示 sleep' },
       '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
     });
     const confirm = vi.fn(async () => true);
@@ -562,7 +562,6 @@ describe('EmployeeDetailPage · runs and actions', () => {
       '/team/v1/employees/e1': emp({ can_manage: false, is_owner: false }),
       '/team/v1/spaces/s1/runs': RUNS,
       '/team/v1/spaces/s1/members': MEMBERS,
-      '/team/v1/issues/i1': { id: 'i1', identifier: 'UX-9', title: '演示 sleep' },
       '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
     });
     at('/team/s1/employees/e1');
@@ -577,7 +576,6 @@ describe('EmployeeDetailPage · runs and actions', () => {
       '/team/v1/employees/e1': emp({}),
       '/team/v1/spaces/s1/runs': RUNS,
       '/team/v1/spaces/s1/members': MEMBERS,
-      '/team/v1/issues/i1': { id: 'i1', identifier: 'UX-9', title: '演示 sleep' },
       '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
     });
     at('/team/s1/employees/e1');
@@ -598,7 +596,6 @@ describe('EmployeeDetailPage · runs and actions', () => {
       '/team/v1/employees/e1': emp({}),
       '/team/v1/spaces/s1/runs': [chatRun, ...RUNS],
       '/team/v1/spaces/s1/members': MEMBERS,
-      '/team/v1/issues/i1': { id: 'i1', identifier: 'UX-9', title: '演示 sleep' },
       '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
     });
     const router = at('/team/s1/employees/e1');
@@ -623,6 +620,21 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect((await screen.findByRole('dialog', { name: 'transcript' })).textContent).toBe('r-done');
     fireEvent.click(within(done).getByText('演示 sleep'));
     await waitFor(() => expect(router.state.location.pathname).toBe('/team/s1/issues/i1'));
+  });
+
+  it('a row in the 「运行」 tab takes focus and Enter opens its transcript', async () => {
+    routes({
+      '/team/v1/employees/e1': emp({}),
+      '/team/v1/spaces/s1/runs': RUNS,
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.runs' }));
+    const row = document.querySelector('tr[data-run-id="r-done"]') as HTMLElement;
+    expect(row.tabIndex).toBe(0);
+    fireEvent.keyDown(row, { key: 'Enter' });
+    expect((await screen.findByRole('dialog', { name: 'transcript' })).textContent).toBe('r-done');
   });
 
   it('assign work opens a new issue with this employee as assignee; edit jumps to settings', async () => {

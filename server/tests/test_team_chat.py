@@ -425,6 +425,25 @@ def test_space_runs_include_only_own_chat_runs_when_asked() -> None:
     assert api(h, "GET", f"{base}&include_chats=true", x.carol) == []
 
 
+def test_space_runs_carry_issue_identifier_and_title() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    with h.ctx.session() as s:
+        s.add(tm.TeamIssue(id="tis7", space_id="tsp", number=7, title="修登录", status="todo", priority="none",
+                           creator_type="member", creator_id=x.alice["id"], properties_json={},
+                           last_activity_at=iso(), created_at=iso(), updated_at=iso()))
+        for rid, issue_id in (("trun-issue", "tis7"), ("trun-gone", "tis-deleted"), ("trun-none", None)):
+            s.add(tm.TeamRun(id=rid, space_id="tsp", employee_id=x.emp, kind="issue" if issue_id else "quick",
+                             issue_id=issue_id, status="completed", trigger_source="assign",
+                             coalesced_comment_ids_json=[], delivered_comment_ids_json=[], context_json={},
+                             issue_snapshot_json={}, engine="claude", model="m", created_at=iso()))
+    rows = {r["id"]: r for r in api(h, "GET", f"/v1/spaces/tsp/runs?employee_id={x.emp}", x.alice)}
+    # 运行列表一次带齐任务编号和标题，客户端不用逐个取任务；任务已删或没有任务时是 null
+    assert (rows["trun-issue"]["issue_identifier"], rows["trun-issue"]["issue_title"]) == ("S-7", "修登录")
+    assert (rows["trun-gone"]["issue_identifier"], rows["trun-gone"]["issue_title"]) == (None, None)
+    assert (rows["trun-none"]["issue_identifier"], rows["trun-none"]["issue_title"]) == (None, None)
+
+
 def _join_quick_actions() -> None:
     import threading
     for t in threading.enumerate():

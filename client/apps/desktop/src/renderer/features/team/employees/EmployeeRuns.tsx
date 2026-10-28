@@ -2,12 +2,12 @@
  * 数字员工在干什么、干过什么（照 Multica agent 详情的 Now / Recent work + Work 页签）：
  * 概览顶上「进行中」「最近完成」两张卡片；「运行」页签列出全部运行，可按状态筛。
  * 「进行中」每行行尾一个停止按钮（照 Multica activity 页签 cancel_task；任何成员都能停，ADR-0007）。
- * 每行：任务编号 + 标题（私聊运行用对话标题；都拿不到时用触发摘要，提及换成名字）、状态标签、触发方式、耗时、时间；
+ * 每行：任务编号 + 标题（运行列表接口直接带 issue_identifier / issue_title；私聊运行用对话标题；都拿不到时用触发摘要，提及换成名字）、状态标签、触发方式、耗时、时间；
  * 整行点开是这次运行的执行记录（复用任务详情的执行记录弹窗）；标题本身是链接，去任务页或那段对话。
  * 私聊运行只列当前用户自己的（接口 include_chats）。
  */
 import { ArrowUpRight, ScrollText, X } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useNavigate } from 'react-router-dom';
@@ -18,7 +18,7 @@ import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-import { decodeTeamError, teamApi } from '../api';
+import { decodeTeamError } from '../api';
 import { MENTION_RE, mentionText } from '../issues/mentions';
 import { ACTIVE_RUN_STATUSES } from '../issues/types';
 import { teamPath } from '../nav';
@@ -48,34 +48,8 @@ export function plainSummary(text: string): string {
     .trim();
 }
 
-interface IssueBrief {
-  identifier: string;
-  title: string;
-}
-
-/** 运行涉及的任务编号和标题（逐个取，取过的不再取；看不到的任务就不显示编号） */
-function useIssueBriefs(runs: EmployeeRun[]): Map<string, IssueBrief> {
-  const [briefs, setBriefs] = useState<Map<string, IssueBrief>>(new Map());
-  const ids = useMemo(() => [...new Set(runs.map((r) => r.issue_id).filter((id): id is string => Boolean(id)))], [runs]);
-  useEffect(() => {
-    let alive = true;
-    // ponytail: 一个任务一次 GET，运行列表最多 100 条；要更快时让 runs 接口直接带上任务编号和标题
-    for (const id of ids) {
-      if (briefs.has(id)) continue;
-      teamApi
-        .get<IssueBrief>(`/team/v1/issues/${encodeURIComponent(id)}`)
-        .then((issue) => alive && setBriefs((m) => new Map(m).set(id, { identifier: issue.identifier, title: issue.title })))
-        .catch(() => {});
-    }
-    return () => {
-      alive = false;
-    };
-  }, [ids]); // 只在任务集合变化时补取，briefs 不进依赖
-  return briefs;
-}
-
-function runTitle(run: EmployeeRun, issue: IssueBrief | undefined, t: TFunction): string {
-  if (issue) return issue.title;
+function runTitle(run: EmployeeRun, t: TFunction): string {
+  if (run.issue_title) return run.issue_title;
   if (run.chat_title) return run.chat_title;
   const summary = plainSummary(run.trigger_summary ?? '');
   return summary || t(`runKind.${run.kind}`, { defaultValue: run.kind });
@@ -189,20 +163,18 @@ function StopRunButton({ run }: { run: EmployeeRun }) {
 
 function RunListRow({
   run,
-  issue,
   spaceId,
   onOpen,
   stoppable = false,
 }: {
   run: EmployeeRun;
-  issue: IssueBrief | undefined;
   spaceId: string;
   onOpen: (run: EmployeeRun) => void;
   stoppable?: boolean;
 }) {
   const { t } = useTranslation('teamEmployees');
   const fmt = useRunFormat();
-  const title = runTitle(run, issue, t);
+  const title = runTitle(run, t);
   return (
     <li className="group flex items-center gap-2 px-4 hover:bg-[var(--surface-hover)]" data-run-id={run.id}>
       <button
@@ -212,7 +184,7 @@ function RunListRow({
         className="flex min-w-0 flex-1 flex-col gap-1 py-2.5 text-left"
       >
         <span className="flex min-w-0 items-center gap-2 text-13">
-          {issue && <span className="shrink-0 font-mono text-12 text-[var(--text-secondary)]">{issue.identifier}</span>}
+          {run.issue_identifier && <span className="shrink-0 font-mono text-12 text-[var(--text-secondary)]">{run.issue_identifier}</span>}
           <span className="truncate text-[var(--text-primary)]" title={title}>
             {title}
           </span>
@@ -265,14 +237,12 @@ export function RunsOverview({
   const { t } = useTranslation('teamEmployees');
   const { active, done } = useMemo(() => splitRuns(runs), [runs]);
   const recent = done.slice(0, RECENT_LIMIT);
-  const briefs = useIssueBriefs(useMemo(() => [...active, ...recent], [active, recent]));
   const list = (items: EmployeeRun[], stoppable = false) => (
     <ul className="divide-y divide-[var(--settings-theme-card-border)] border-t border-[var(--settings-theme-card-border)]">
       {items.map((run) => (
         <RunListRow
           key={run.id}
           run={run}
-          issue={run.issue_id ? briefs.get(run.issue_id) : undefined}
           spaceId={spaceId}
           onOpen={onOpen}
           stoppable={stoppable}
@@ -316,6 +286,13 @@ const FILTERS: Record<RunFilter, (run: EmployeeRun) => boolean> = {
   completed: (run) => run.status === 'completed',
 };
 
+/** 行本身聚焦时回车 / 空格打开（行内的链接和按钮自己处理，不重复触发） */
+function openOnKey(e: KeyboardEvent, open: () => void) {
+  if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+  e.preventDefault();
+  open();
+}
+
 /** 窗口窄于这个宽度时，「触发方式」「Tokens」两列收到任务标题下面一行（和概览两行写法一样） */
 const WIDE = 'min-[1100px]:table-cell';
 
@@ -338,7 +315,6 @@ export function RunsTab({
   const fmt = useRunFormat();
   const [filter, setFilter] = useState<RunFilter>('all');
   const shown = useMemo(() => runs.filter(FILTERS[filter]), [runs, filter]);
-  const briefs = useIssueBriefs(shown);
   const th = 'whitespace-nowrap px-3 py-2 text-left font-normal';
   const td = 'whitespace-nowrap px-3 py-2.5';
   const tokens = (run: EmployeeRun) => (run.usage ? fmtTokens(totalTokens(run.usage)) : '—');
@@ -376,20 +352,21 @@ export function RunsTab({
             </thead>
             <tbody>
               {shown.map((run) => {
-                const issue = run.issue_id ? briefs.get(run.issue_id) : undefined;
-                const title = runTitle(run, issue, t);
+                const title = runTitle(run, t);
                 const target = runTarget(run, spaceId);
                 return (
                   <tr
                     key={run.id}
                     data-run-id={run.id}
                     onClick={() => onOpen(run)}
+                    onKeyDown={(e) => openOnKey(e, () => onOpen(run))}
+                    tabIndex={0}
                     title={t('runs.openTranscript')}
-                    className="group cursor-pointer border-b border-[var(--settings-theme-card-border)] last:border-b-0 hover:bg-[var(--surface-hover)]"
+                    className="group cursor-pointer border-b border-[var(--settings-theme-card-border)] last:border-b-0 hover:bg-[var(--surface-hover)] focus-visible:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--border-focus,var(--text-tertiary))]"
                   >
                     <td className="w-full min-w-[220px] py-2.5 pl-4 pr-3">
                       <span className="flex min-w-0 items-start gap-2">
-                        {issue && <span className="shrink-0 pt-px font-mono text-12 text-[var(--text-secondary)]">{issue.identifier}</span>}
+                        {run.issue_identifier && <span className="shrink-0 pt-px font-mono text-12 text-[var(--text-secondary)]">{run.issue_identifier}</span>}
                         {target ? (
                           <a
                             href={`#${target}`}
