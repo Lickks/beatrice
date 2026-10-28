@@ -40,6 +40,8 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError, teamApi } from '../api';
 import { CreateHandoffHint } from '../workflows/CreateHandoffHint';
 import { AttachmentDraft, FileDropOverlay, useFileDropZone, useUploads, type UploadedBlob } from './attachments';
+import { resolveIssueRef } from './detail/CommentComposer';
+import { useMentionPicker } from './detail/useMentionPicker';
 import { SourceContextPreviewCard, useSourceContextFailure } from './detail/SourceContext';
 import { isAgentAssignee, useIssueCatalog } from './catalog';
 import { MANUAL_CREATE_FIELDS, QUICK_CREATE_FIELDS, useCreateFields, type ManualCreateField } from './createFields';
@@ -266,8 +268,18 @@ export function CreateIssueDialog({
   const [files, setFiles] = useState<UploadedBlob[]>([]);
   // 选、拖进弹窗、在描述里粘贴的文件都传成附件，随任务一起提交
   const uploads = useUploads(spaceId);
-  const attach = (picked: File[]) => void uploads.upload(picked).then((blobs) => blobs.length && setFiles((cur) => [...cur, ...blobs]));
-  const drop = useFileDropZone(attach, open);
+  const attach = async (picked: File[]) => {
+    const blobs = await uploads.upload(picked);
+    if (blobs.length) setFiles((cur) => [...cur, ...blobs]);
+    return blobs;
+  };
+  // 描述里的 @ 弹层和任务编号自动链接（和评论、详情页描述一样）
+  const picker = useMentionPicker({ spaceId, placement: 'below' });
+  // 粘贴 / 拖进描述编辑器的图片就地显示；其他文件仍是底部的附件小条
+  const attachInline = async (picked: File[]) => {
+    for (const blob of await attach(picked)) if (blob.content_type.startsWith('image/')) picker.editor.current?.insertAttachment(blob);
+  };
+  const drop = useFileDropZone((picked) => void attach(picked), open);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -700,7 +712,7 @@ export function CreateIssueDialog({
                   onChange={editPrompt}
                   onTrigger={() => {}}
                   onKeyDown={() => false}
-                  onFiles={attach}
+                  onFiles={(picked) => void attach(picked)}
                 />
               </Suspense>
             </div>
@@ -721,18 +733,21 @@ export function CreateIssueDialog({
               <Suspense fallback={<div className={expanded ? 'min-h-[320px]' : 'min-h-[120px]'} />}>
                 <CommentEditor
                   key={editorKey}
+                  ref={picker.editor}
                   lists
                   initial={draft.description}
                   label={t('create.descriptionPlaceholder')}
                   className={expanded ? 'min-h-[320px]' : 'min-h-[120px]'}
                   onChange={(md) => set('description', md)}
-                  onTrigger={() => {}}
-                  onKeyDown={() => false}
-                  onFiles={attach}
+                  onTrigger={picker.onTrigger}
+                  onKeyDown={(e) => picker.onKeyDown(e)}
+                  onFiles={(picked) => void attachInline(picked)}
+                  resolveIssueRef={(ref) => resolveIssueRef(spaceId, ref)}
                 />
               </Suspense>
             </div>
           )}
+          {!agent && <div className="relative h-0">{picker.popup}</div>}
           {anchorCommentId && <SourceContextPreviewCard {...source} onRetry={loadSource} />}
           {!agent &&
             (draft.assignee_id ? (
@@ -790,7 +805,13 @@ export function CreateIssueDialog({
             </div>
           )}
           <div className="flex shrink-0 items-center gap-2 px-5 pb-4 pt-2">
-            <AttachmentDraft value={files} onChange={setFiles} uploads={uploads} onPick={attach} />
+            <AttachmentDraft
+              // 已经在描述里显示的图片不再在这里列一遍；描述里删掉图片后它会重新出现在这里
+              value={files.filter((f) => !draft.description.includes(`attachment://${f.id}`))}
+              onChange={(kept) => setFiles((cur) => [...cur.filter((f) => draft.description.includes(`attachment://${f.id}`)), ...kept])}
+              uploads={uploads}
+              onPick={(picked) => void attach(picked)}
+            />
             <span className="flex-1" />
             {error && <span className="text-xs text-[var(--error-fg)]">{error}</span>}
             <button
