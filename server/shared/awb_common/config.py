@@ -41,6 +41,13 @@ class Settings:
     mysql_ssl_cert: str | None = None
     mysql_ssl_key: str | None = None
     mysql_ssl_verify_identity: bool = False
+    # 对象存储（MinIO / S3 兼容）。只有控制面用：附件、客户端安装包、节点升级包、头像都存这里。
+    object_store_endpoint: str | None = None
+    object_store_access_key: str | None = None
+    object_store_secret_key: str | None = None
+    object_store_bucket: str = "beatrice"
+    object_store_secure: bool = True
+    object_store_region: str | None = None
     # Multi-node Control Plane
     role: str = "control-plane"  # control-plane | execution-node
     control_mysql_database: str = "awb_control"
@@ -453,6 +460,27 @@ def load_settings(
             s.isolation_gateway_proxy_port = int(raw_port)
         except (TypeError, ValueError):
             pass
+
+    s.object_store_endpoint = (
+        os.environ.get("AWB_OBJECT_STORE_ENDPOINT") or cfg.get("object_store_endpoint") or ""
+    ).strip() or None
+    s.object_store_access_key = (
+        os.environ.get("AWB_OBJECT_STORE_ACCESS_KEY") or cfg.get("object_store_access_key") or ""
+    ).strip() or None
+    s.object_store_secret_key = (
+        os.environ.get("AWB_OBJECT_STORE_SECRET_KEY") or cfg.get("object_store_secret_key") or ""
+    ).strip() or None
+    s.object_store_bucket = str(
+        os.environ.get("AWB_OBJECT_STORE_BUCKET") or cfg.get("object_store_bucket") or s.object_store_bucket
+    ).strip()
+    s.object_store_secure = parse_bool_opt(
+        os.environ.get("AWB_OBJECT_STORE_SECURE") or cfg.get("object_store_secure"),
+        name="AWB_OBJECT_STORE_SECURE/object_store_secure",
+        default=s.object_store_secure,
+    )
+    s.object_store_region = (
+        os.environ.get("AWB_OBJECT_STORE_REGION") or cfg.get("object_store_region") or ""
+    ).strip() or None
 
     # Personal workspace quota bootstrap (MySQL platform settings override this).
     s.workspace_quota_enabled = parse_bool_opt(

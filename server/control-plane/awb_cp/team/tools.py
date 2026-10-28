@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
 from awb_cp.team import models as tm
-from awb_cp.team.blobs import blob_path, blob_view, save_blob
+from awb_cp.team.blobs import blob_view, read_blob, save_blob
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
@@ -1415,7 +1415,7 @@ def attachment_download(session: Session, ctx: TeamContext, ident: RunIdentity, 
         raise TeamNotFound("attachment not found", "team_attachment_not_found")
     if int(blob.size_bytes) > MAX_TOOL_BYTES:
         raise TeamError(f"attachment is larger than {MAX_TOOL_BYTES // (1024 * 1024)} MiB", "TOO_LARGE")
-    data = blob_path(ctx, blob.id).read_bytes()
+    data = read_blob(ctx, blob.id)
     return {"attachment_id": att.id if att else None, "blob_id": blob.id,
             "filename": att.filename if att else blob.filename, "content_type": blob.content_type,
             "size_bytes": len(data), "content_base64": base64.b64encode(data).decode("ascii")}

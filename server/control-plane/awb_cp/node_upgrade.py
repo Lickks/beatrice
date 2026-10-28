@@ -21,6 +21,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
+from awb_common.objectstore import ObjectNotFound
 from awb_cp.client_release import semver_key
 from awb_cp.control_store import iso_utc
 
@@ -31,7 +32,6 @@ MAX_IMAGE_BYTES = 8 * 1024 * 1024 * 1024
 KEEP_JOBS = 20
 ACTIVE = ("queued", "running")
 _NODE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
-_WRITE_BATCH = 4 * 1024 * 1024
 
 
 class NodeUpgradeError(Exception):
@@ -73,15 +73,44 @@ def _version(value: Any) -> str:
     return version
 
 
+class _ChunkReader:
+    """把异步分块迭代喂给同步的 ``put_stream``：在 worker 线程里读，每块回事件循环取，边读边算 sha256。"""
+
+    def __init__(self, chunks: AsyncIterator[bytes], loop: asyncio.AbstractEventLoop):
+        self._iterator, self._loop = chunks.__aiter__(), loop
+        self.digest, self.size = hashlib.sha256(), 0
+        self._rest = b""
+
+    async def _next(self) -> bytes | None:
+        try:
+            return await self._iterator.__anext__()
+        except StopAsyncIteration:
+            return None
+
+    def read(self, n: int = -1) -> bytes:
+        while not self._rest:
+            chunk = asyncio.run_coroutine_threadsafe(self._next(), self._loop).result()
+            if chunk is None:
+                if not self.size:
+                    raise NodeUpgradeError("empty image", "invalid_file")
+                return b""
+            self.size += len(chunk)
+            if self.size > MAX_IMAGE_BYTES:
+                raise NodeUpgradeError("file exceeds upload size limit", "file_too_large", 413)
+            self.digest.update(chunk)
+            self._rest = chunk
+        take = len(self._rest) if n < 0 else n
+        out, self._rest = self._rest[:take], self._rest[take:]
+        return out
+
+
 class NodeUpgradeService:
-    def __init__(self, store: Any, data_dir: Path, public_key_path: str | Path | None = None):
+    def __init__(self, store: Any, objects: Any, public_key_path: str | Path | None = None):
         self.store = store
-        self.root = Path(data_dir).resolve() / "node-images"
-        self.logs = self.root / "jobs"
+        self.objects = objects
         self.public_key_path = public_key_path
         self._lock = threading.RLock()
         self.upgrader_seen_at: str | None = None
-        self.logs.mkdir(parents=True, exist_ok=True)
 
     # ---- 状态 ----------------------------------------------------------------
 
@@ -98,13 +127,21 @@ class NodeUpgradeService:
     def _persist(self, state: dict[str, Any]) -> None:
         self.store.set_platform_setting(SETTINGS_KEY, state, updated_by="admin")
 
-    def image_path(self, version: str) -> Path:
-        return self.root / f"{IMAGE_REPO}-{_version(version)}.tar"
+    @staticmethod
+    def image_key(version: str) -> str:
+        return f"node-images/{IMAGE_REPO}-{_version(version)}.tar"
 
-    def _log_path(self, job_id: str) -> Path:
+    def image_object(self, version: Any) -> str | None:
+        version = _version(version)
+        with self._lock:
+            image = next((item for item in self._load()["images"] if item["version"] == version), None)
+        return None if image is None else image.get("object") or self.image_key(version)
+
+    @staticmethod
+    def job_log_key(job_id: str) -> str:
         if not re.fullmatch(r"[0-9a-f]{16}", job_id):
             raise NodeUpgradeError("job not found", "not_found", 404)
-        return self.logs / f"{job_id}.log"
+        return f"node-images/jobs/{job_id}.log"
 
     @staticmethod
     def _job(state: dict[str, Any], job_id: str) -> dict[str, Any]:
@@ -130,46 +167,37 @@ class NodeUpgradeService:
     async def upload(self, version: Any, signature: str, chunks: AsyncIterator[bytes]) -> dict[str, Any]:
         version = _version(version)
         key = load_public_key(self.public_key_path)
-        target = self.image_path(version)
         with self._lock:
             if any(item["version"] == version for item in self._load()["images"]):
                 raise NodeUpgradeError("该版本已上传；要重传请先删除", "image_exists", 409)
-        temporary = target.with_name(f".{target.name}.{secrets.token_hex(4)}.tmp")
-        digest, size, buffer = hashlib.sha256(), 0, bytearray()
+        object_key = f"{self.image_key(version).removesuffix('.tar')}-{secrets.token_hex(4)}.tar"
+        reader = _ChunkReader(chunks, asyncio.get_running_loop())
+        committed = False
         try:
-            with temporary.open("xb") as output:
-                async for chunk in chunks:
-                    size += len(chunk)
-                    if size > MAX_IMAGE_BYTES:
-                        raise NodeUpgradeError("file exceeds upload size limit", "file_too_large", 413)
-                    digest.update(chunk)
-                    buffer += chunk
-                    if len(buffer) >= _WRITE_BATCH:
-                        await asyncio.to_thread(output.write, bytes(buffer))
-                        buffer.clear()
-                await asyncio.to_thread(output.write, bytes(buffer))
-                await asyncio.to_thread(os.fsync, output.fileno())
-            if not size:
-                raise NodeUpgradeError("empty image", "invalid_file")
-            sha256 = digest.hexdigest()
+            await asyncio.to_thread(
+                self.objects.put_stream, object_key, reader, content_type="application/x-tar"
+            )
+            sha256 = reader.digest.hexdigest()
             verify_signature(key, version, sha256, signature)
             image = {
                 "version": version,
                 "sha256": sha256,
-                "size": size,
+                "size": reader.size,
                 "signature": signature.strip(),
                 "uploaded_at": iso_utc(),
+                "object": object_key,
             }
             with self._lock:
                 state = self._load()
                 if any(item["version"] == version for item in state["images"]):
                     raise NodeUpgradeError("该版本已上传；要重传请先删除", "image_exists", 409)
-                os.replace(temporary, target)
                 state["images"].append(image)
                 self._persist(state)
+                committed = True
             return image
         finally:
-            temporary.unlink(missing_ok=True)
+            if not committed:
+                await asyncio.to_thread(self.objects.delete, object_key)
 
     def delete_image(self, version: Any) -> dict[str, Any]:
         version = _version(version)
@@ -177,9 +205,10 @@ class NodeUpgradeService:
             state = self._load()
             if any(job["version"] == version and job["status"] in ACTIVE for job in state["jobs"]):
                 raise NodeUpgradeError("有升级任务正在使用这个版本", "image_in_use", 409)
+            image = next((item for item in state["images"] if item["version"] == version), None)
             state["images"] = [item for item in state["images"] if item["version"] != version]
             self._persist(state)
-            self.image_path(version).unlink(missing_ok=True)
+            self.objects.delete((image or {}).get("object") or self.image_key(version))
         return self.overview()
 
     # ---- 任务 ----------------------------------------------------------------
@@ -210,21 +239,26 @@ class NodeUpgradeService:
             }
             state["jobs"].append(job)
             for old in state["jobs"][:-KEEP_JOBS]:
-                self._log_path(old["id"]).unlink(missing_ok=True)
+                self.objects.delete(self.job_log_key(old["id"]))
             state["jobs"] = state["jobs"][-KEEP_JOBS:]
             self._persist(state)
-            self._log_path(job["id"]).touch()
+            self.objects.put_bytes(self.job_log_key(job["id"]), b"", "text/plain")
         return job
 
     def log(self, job_id: Any, offset: Any = 0) -> dict[str, Any]:
         job_id = str(job_id or "")
         with self._lock:
             job = self._job(self._load(), job_id)
-        path = self._log_path(job_id)
+        key = self.job_log_key(job_id)
         start = max(0, int(offset or 0))
-        with path.open("rb") as stream:
-            stream.seek(start)
-            data = stream.read(512 * 1024)
+        try:
+            data = (
+                b"".join(self.objects.iter_bytes(key, offset=start, length=512 * 1024))
+                if start < self.objects.stat(key).size
+                else b""
+            )
+        except ObjectNotFound:
+            data = b""
         return {"job": job, "text": data.decode("utf-8", "replace"), "offset": start + len(data)}
 
     # ---- 执行器侧 ------------------------------------------------------------
@@ -254,8 +288,13 @@ class NodeUpgradeService:
         with self._lock:
             if self._job(self._load(), job_id)["status"] != "running":
                 raise NodeUpgradeError("job is not running", "job_not_running", 409)
-            with self._log_path(job_id).open("a", encoding="utf-8") as stream:
-                stream.write(text)
+            key = self.job_log_key(job_id)
+            try:
+                old = self.objects.get_bytes(key)
+            except ObjectNotFound:
+                old = b""
+            # ponytail: 对象不能追加，整段读出再写回；日志按任务算，几百 KB 内无感，真大了改成分段对象
+            self.objects.put_bytes(key, old + text.encode("utf-8"), "text/plain")
 
     def finish(self, job_id: str, status: Any, results: Any, error: Any) -> dict[str, Any]:
         if status not in ("succeeded", "failed"):

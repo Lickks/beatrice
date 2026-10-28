@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from io import BytesIO
-from pathlib import Path
 
 import pytest
 
@@ -35,8 +34,8 @@ class AsyncFile:
         return self.stream.read(size)
 
 
-def release_service(tmp_path: Path, *, limit: int = 1024) -> ClientReleaseService:
-    return ClientReleaseService(MemoryStore(), tmp_path, limit)
+def release_service(object_store, *, limit: int = 1024) -> ClientReleaseService:
+    return ClientReleaseService(MemoryStore(), object_store, limit)
 
 
 def upload(service: ClientReleaseService, version: str, content: bytes = b"zip-data") -> dict:
@@ -77,8 +76,8 @@ def test_strict_semver_and_precedence() -> None:
             semver_key(invalid)
 
 
-def test_release_contract_publish_notice_and_withdraw(tmp_path: Path) -> None:
-    service = release_service(tmp_path)
+def test_release_contract_publish_notice_and_withdraw(object_store) -> None:
+    service = release_service(object_store)
     asset = upload(service, "1.0.0")
     saved = service.save(release_payload("1.0.0", asset))
     assert saved["version"] == "1.0.0"
@@ -105,8 +104,8 @@ def test_release_contract_publish_notice_and_withdraw(tmp_path: Path) -> None:
     assert service.list()["current_version"] is None
 
 
-def test_publish_rejects_empty_localized_topics(tmp_path: Path) -> None:
-    service = release_service(tmp_path)
+def test_publish_rejects_empty_localized_topics(object_store) -> None:
+    service = release_service(object_store)
     asset = upload(service, "1.0.0")
     service.save(release_payload("1.0.0", asset, valid_notice=False))
     with pytest.raises(ClientReleaseError) as error:
@@ -114,8 +113,8 @@ def test_publish_rejects_empty_localized_topics(tmp_path: Path) -> None:
     assert error.value.code == "invalid_notice"
 
 
-def test_publish_requires_both_notice_locales(tmp_path: Path) -> None:
-    service = release_service(tmp_path)
+def test_publish_requires_both_notice_locales(object_store) -> None:
+    service = release_service(object_store)
     asset = upload(service, "1.0.0")
     payload = release_payload("1.0.0", asset)
     del payload["contentByLocale"]["en"]
@@ -126,8 +125,8 @@ def test_publish_requires_both_notice_locales(tmp_path: Path) -> None:
     assert "contentByLocale.en" in error.value.message
 
 
-def test_publish_rejects_blank_title_topic(tmp_path: Path) -> None:
-    service = release_service(tmp_path)
+def test_publish_rejects_blank_title_topic(object_store) -> None:
+    service = release_service(object_store)
     asset = upload(service, "1.0.0")
     payload = release_payload("1.0.0", asset)
     payload["contentByLocale"]["en"]["topics"].append({"title": " ", "category": "fix"})
@@ -137,18 +136,18 @@ def test_publish_rejects_blank_title_topic(tmp_path: Path) -> None:
     assert error.value.code == "invalid_notice"
 
 
-def test_publish_accepts_title_only_topic(tmp_path: Path) -> None:
+def test_publish_accepts_title_only_topic(object_store) -> None:
     """The categorized-list style carries the whole message in the title; an
     absent body must not block a publish."""
-    service = release_service(tmp_path)
+    service = release_service(object_store)
     asset = upload(service, "1.0.0")
     service.save(release_payload("1.0.0", asset))
     published = service.publish("1.0.0")
     assert published["status"] == "published"
 
 
-def test_publish_rejects_unknown_topic_category(tmp_path: Path) -> None:
-    service = release_service(tmp_path)
+def test_publish_rejects_unknown_topic_category(object_store) -> None:
+    service = release_service(object_store)
     asset = upload(service, "1.0.0")
     payload = release_payload("1.0.0", asset)
     payload["contentByLocale"]["en"]["topics"][0]["category"] = "chore"
@@ -158,8 +157,8 @@ def test_publish_rejects_unknown_topic_category(tmp_path: Path) -> None:
     assert error.value.code == "invalid_notice"
 
 
-def test_publish_rejects_stable_downgrade(tmp_path: Path) -> None:
-    service = release_service(tmp_path)
+def test_publish_rejects_stable_downgrade(object_store) -> None:
+    service = release_service(object_store)
     high_asset = upload(service, "2.0.0")
     service.save(release_payload("2.0.0", high_asset))
     service.publish("2.0.0")
@@ -171,21 +170,23 @@ def test_publish_rejects_stable_downgrade(tmp_path: Path) -> None:
     assert error.value.code == "release_downgrade"
 
 
-def test_upload_limit_digest_atomic_target_and_path_safety(tmp_path: Path) -> None:
-    service = release_service(tmp_path, limit=8)
+def test_upload_limit_digest_and_path_safety(object_store) -> None:
+    service = release_service(object_store, limit=8)
     asset = upload(service, "1.0.0", b"12345678")
-    target = service.resolve_file(asset["file"].removeprefix("files/"))
-    assert target.read_bytes() == b"12345678"
-    assert not list(target.parent.glob("*.tmp"))
+    key = service.asset_key(asset["file"])
+    assert key == "client-releases/files/win32-x64/1.0.0/Beatrice.zip"
+    assert object_store.get_bytes(key) == b"12345678"
+    assert object_store.get_bytes(service.digest_key(asset["file"])).decode() == asset["sha256"]
 
     with pytest.raises(ClientReleaseError) as error:
         upload(service, "1.0.1", b"123456789")
     assert error.value.code == "file_too_large"
-    assert not list((service.root / "files" / "win32-x64" / "1.0.1").glob("*.tmp"))
+    assert list(object_store.list_keys("client-releases/files/win32-x64/1.0.1")) == []
 
-    with pytest.raises(ClientReleaseError) as error:
-        service.resolve_file("../secret.zip")
-    assert error.value.code == "not_found"
+    for bad in ("files/../secret.zip", "files/win32-x64//a.zip", "files/./a.zip", "../files/a.zip", ""):
+        with pytest.raises(ClientReleaseError) as error:
+            service.asset_key(bad)
+        assert error.value.code == "not_found"
 
 
 def test_single_range_parsing() -> None:
@@ -196,3 +197,45 @@ def test_single_range_parsing() -> None:
         with pytest.raises(ClientReleaseError) as error:
             parse_single_range(invalid, 10)
         assert error.value.status == 416
+
+
+def test_save_rejects_asset_whose_digest_or_size_differs_from_upload(object_store) -> None:
+    service = release_service(object_store)
+    asset = upload(service, "1.0.0")
+    for field, value in (("sha256", "0" * 64), ("size", asset["size"] + 1)):
+        payload = release_payload("1.0.0", {**asset, field: value})
+        with pytest.raises(ClientReleaseError) as error:
+            service.save(payload)
+        assert error.value.code == "invalid_asset"
+
+
+def test_save_rejects_asset_without_uploaded_object(object_store) -> None:
+    service = release_service(object_store)
+    asset = upload(service, "1.0.0")
+    object_store.delete(service.asset_key(asset["file"]))
+    with pytest.raises(ClientReleaseError) as error:
+        service.save(release_payload("1.0.0", asset))
+    assert error.value.code == "not_found"
+
+
+def test_save_does_not_reread_the_package(object_store, monkeypatch) -> None:
+    service = release_service(object_store)
+    asset = upload(service, "1.0.0")
+    key = service.asset_key(asset["file"])
+    real = object_store.iter_bytes
+
+    def guarded(name, *args, **kwargs):
+        assert name != key, "保存/发布不得重读整包算哈希"
+        return real(name, *args, **kwargs)
+
+    monkeypatch.setattr(object_store, "iter_bytes", guarded)
+    service.save(release_payload("1.0.0", asset))
+    service.publish("1.0.0")
+
+
+def test_empty_upload_is_rejected_and_stores_nothing(object_store) -> None:
+    service = release_service(object_store)
+    with pytest.raises(ClientReleaseError) as error:
+        upload(service, "1.0.0", b"")
+    assert error.value.code == "invalid_file"
+    assert list(object_store.list_keys("client-releases/")) == []

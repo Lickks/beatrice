@@ -67,6 +67,22 @@ def _reset_secret_filter_cache():
 
 
 @pytest.fixture(autouse=True)
+def object_store(monkeypatch):
+    """每个用例一个内存对象存储：``objectstore.connect`` 返回它，也是进程默认连接。
+
+    要验 ``connect`` 自身的用例（test_objectstore）自己 ``monkeypatch`` 回真函数。
+    """
+    from awb_common import objectstore
+    from fake_objectstore import FakeObjectStore
+
+    store = FakeObjectStore()
+    monkeypatch.setattr(objectstore, "connect", lambda settings: store)
+    objectstore.set_default(store)
+    yield store
+    objectstore.set_default(None)
+
+
+@pytest.fixture(autouse=True)
 def _windows_has_no_chown(monkeypatch):
     """Windows 的 ``os`` 模块**没有** ``chown``：``os.chown(...)`` 抛的是
     ``AttributeError``，不是 ``OSError``——产品代码里 ``except OSError`` 兜不住，

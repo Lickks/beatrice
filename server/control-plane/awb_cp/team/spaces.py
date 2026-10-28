@@ -46,7 +46,7 @@ from sqlalchemy.orm import Session
 from awb_cp import models as cm
 from awb_cp.control_store import iso_utc
 from awb_cp.team import models as tm
-from awb_cp.team.blobs import blob_path
+from awb_cp.team.blobs import delete_blob_object
 from awb_cp.team.core import (
     ACTOR_MEMBER,
     ROLE_ADMIN,
@@ -382,7 +382,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 publish(session, "space:deleted", {"space_id": space_id}, space_id=space_id, user_id=member_id,
                         actor_type=ACTOR_MEMBER, actor_id=user["id"])
         for blob_id in blob_ids:
-            blob_path(ctx, blob_id).unlink(missing_ok=True)
+            delete_blob_object(ctx, blob_id)
         return ok({"deleted": True})
 
     @router.post("/v1/spaces/{space_id}/leave")

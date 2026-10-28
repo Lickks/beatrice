@@ -48,6 +48,7 @@
 ## 硬约束
 
 - 客户端安装包只走 `client/` 的 `bun run release:package`，产物不对就修 Forge 配置
+- 控制面新增「整个文件存、整个文件取」的内容（附件、安装包、头像这类），走对象存储 `awb_common/objectstore.py`，不往 `data_dir` 落盘；agent 工作区、凭证、socket 这类要 POSIX 语义的除外，见 [ADR-0027](docs/adr/0027-整文件存储统一走MinIO.md)
 - 改 `awb_cp/control_store.py` / `awb_common/store.py` 表结构，同步改 `deploy/production/sql/init-schema-*.sql` 和对应 ALTER
 - 动 `server/**` 目录结构后，在 `client/` 里 grep `awb_server`、`awb_cp`、`awb_node`、`awb_common`、`admin-ui`、`server/cli`、`python -m awb`（文档、注释、集成测试会引用，客户端测试发现不了）
 - Server 写入 `/data/operators/<user>/`、operator `HOME`、workspace、`state`、`~/.ssh` 时，显式设置 operator 的 UID/GID 和 mode；补一条「root 写入后 operator 可读写」测试，在容器里用 `stat` 验，Claude/cc-mgr 要读的文件从 operator 身份实际读一次

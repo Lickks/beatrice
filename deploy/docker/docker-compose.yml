@@ -19,6 +19,15 @@ x-mysql-env: &mysql-env
   AWB_MYSQL_PASSWORD: ${AWB_MYSQL_PASSWORD:-awbpass}
   AWB_MYSQL_CREATE_DATABASE: "true"
 
+# lab 的对象存储：控制面的附件、安装包、节点升级包、头像都存这里。
+# 生产用运维现有的 MinIO，只填这几项连接信息（见 docs/ops/部署手册-生产-CP.md）。
+x-object-store-env: &object-store-env
+  AWB_OBJECT_STORE_ENDPOINT: minio:9000
+  AWB_OBJECT_STORE_ACCESS_KEY: ${AWB_OBJECT_STORE_ACCESS_KEY:-beatrice-lab}
+  AWB_OBJECT_STORE_SECRET_KEY: ${AWB_OBJECT_STORE_SECRET_KEY:-beatrice-lab-secret}
+  AWB_OBJECT_STORE_BUCKET: ${AWB_OBJECT_STORE_BUCKET:-beatrice-lab}
+  AWB_OBJECT_STORE_SECURE: "false"
+
 x-node-env: &node-env
   <<: *mysql-env
   AWB_ROLE: execution-node
@@ -61,6 +70,24 @@ services:
     ports:
       - "3306:3306"
 
+  # 只给控制面用，不对外发布端口；桶由控制面首次启动时自己建。
+  minio:
+    image: ${AWB_LAB_MINIO_IMAGE:-minio/minio:RELEASE.2025-04-22T22-12-26Z}
+    container_name: beatrice-minio
+    logging: *default-logging
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: ${AWB_OBJECT_STORE_ACCESS_KEY:-beatrice-lab}
+      MINIO_ROOT_PASSWORD: ${AWB_OBJECT_STORE_SECRET_KEY:-beatrice-lab-secret}
+    volumes:
+      - beatrice-minio:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 18
+      start_period: 10s
+
   control-plane:
     build:
       context: ../..
@@ -76,8 +103,10 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      minio:
+        condition: service_healthy
     environment:
-      <<: *mysql-env
+      <<: [*mysql-env, *object-store-env]
       AWB_ROLE: control-plane
       AWB_MYSQL_DATABASE: beatrice_control
       AWB_CONTROL_MYSQL_DATABASE: beatrice_control
@@ -235,3 +264,4 @@ volumes:
   beatrice-node-b-data:
   beatrice-signing-keys:
   beatrice-mysql:
+  beatrice-minio:

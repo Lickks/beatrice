@@ -33,6 +33,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
 from sqlalchemy.orm import Mapped, mapped_column
 
+from awb_cp.avatar_store import AvatarText
 from awb_cp.models import _TABLE_ARGS, ControlBase
 
 ID = String(64)
@@ -100,7 +101,7 @@ class TeamEmployee(ControlBase):
     space_id: Mapped[str] = _id()
     owner_id: Mapped[str] = _id()
     name: Mapped[str] = mapped_column(String(128), nullable=False)
-    avatar: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    avatar: Mapped[str] = mapped_column(AvatarText(), nullable=False, default="")
     #: 只展示，不进提示词
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: 每次执行都带上
@@ -187,7 +188,7 @@ class TeamProjectResource(ControlBase):
 
 
 class TeamBlob(ControlBase):
-    """控制面数据卷里的文件（附件、上传的项目 zip）。内容在 ``<data_dir>/team-blobs/<id>``。"""
+    """附件、上传的项目 zip 的元数据。内容在对象存储 ``team-blobs/<id>``。"""
 
     __tablename__ = "team_blobs"
     __table_args__ = (Index("idx_team_blobs_space", "space_id"), {**_TABLE_ARGS})
@@ -800,7 +801,7 @@ class TeamSquad(ControlBase):
     #: leader 必须是数字员工
     leader_id: Mapped[str] = _id()
     instructions: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    avatar: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    avatar: Mapped[str] = mapped_column(AvatarText(), nullable=False, default="")
     creator_id: Mapped[str] = _id()
     archived_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     archived_by: Mapped[str | None] = _id(nullable=True)

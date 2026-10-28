@@ -194,7 +194,7 @@ def test_remove_member_emits_bus_and_events() -> None:
         [bob["id"], carol["id"]]
 
 
-def test_delete_space_removes_rows_and_notifies() -> None:
+def test_delete_space_removes_rows_and_notifies(object_store) -> None:
     h = TeamHarness()
     alice, bob = h.add_user("alice"), h.add_user("bob")
     sid = _new(h, alice)["id"]
@@ -215,7 +215,7 @@ def test_delete_space_removes_rows_and_notifies() -> None:
         assert session.get(tm.TeamSpace, sid) is None
         assert session.scalar(select(func.count()).select_from(tm.TeamStatus)
                               .where(tm.TeamStatus.space_id == keep)) == 7
-    assert not (h.data_dir / "team-blobs" / blob["id"]).exists()
+    assert f"team-blobs/{blob['id']}" not in object_store.objects
     assert "space:deleted" in [e["type"] for e in _events(h, bob)]
     assert h.client.get("/team/v1/spaces", headers=bob["headers"]).json()["result"] == []
 

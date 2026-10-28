@@ -50,7 +50,7 @@ from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
 from awb_cp.team import revisions
-from awb_cp.team.blobs import blob_path
+from awb_cp.team.blobs import read_blob
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
@@ -1107,7 +1107,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                                     status=413)
                 filename = blob.filename
         # 读包、外网请求都在事务外
-        bundle = parse_archive(blob_path(ctx, blob_id).read_bytes(), filename) if blob_id else fetch_url(url)
+        bundle = parse_archive(read_blob(ctx, blob_id), filename) if blob_id else fetch_url(url)
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             return ok(import_bundle(session, space_id=space_id, user_id=user["id"], bundle=bundle,

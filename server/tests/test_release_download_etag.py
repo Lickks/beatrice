@@ -1,13 +1,13 @@
 """C2：下载端点的 ETag 必须来自发布元数据，绝不现场 hash 全文件。
 
-审计问题 C2（perf-20260920）：``client_release.file_etag`` 每个下载请求把几百 MB
-安装包全文件读一遍算 SHA-256 当 ETag，而上传时哈希已经算好存库；Range 分 N 段
-断点续传就是 N 倍放大。冻结决策：已发布元数据是唯一 ETag 权威（固定 SHA-256
-派生）；文件缺失或大小与元数据不符拒绝发送，绝不现场 hash 兜底。
+审计问题 C2（perf-20260920）：每个下载请求把几百 MB 安装包全文件读一遍算 SHA-256
+当 ETag，而上传时哈希已经算好存库；Range 分 N 段断点续传就是 N 倍放大。冻结决策：
+已发布元数据是唯一 ETag 权威（固定 SHA-256 派生）；对象缺失或大小与元数据不符拒绝
+发送，绝不现场 hash 兜底。
 
-机械判据（mutation）：把 ``file_etag`` 的读文件函数换成抛错的哨兵后，下载
-端点仍可用——旧实现直接炸，元数据实现零读盘。另钉住：ETag 与元数据哈希
-一致、304 命中、Range 返回 206、未登记 404。
+机械判据（mutation）：把存储的 ``get_bytes``（读旁路 sha256 / 整包）换成抛错的哨兵后，
+下载端点仍可用——现场 hash 的实现直接炸。另钉住：ETag 与元数据哈希一致、304 命中、
+Range 返回 206、未登记 404。
 """
 
 from __future__ import annotations
@@ -98,20 +98,18 @@ def _download(client: TestClient, path: str, headers: dict | None = None):
 
 
 def test_download_etag_comes_from_metadata_not_ondisk_hash(
-    release_app, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    release_app, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, object_store
 ) -> None:
     app, _store = release_app
     content = b"installer-payload-" * 1024  # ~17KB，够单请求也够 Range
     _publish_release(app, app.state.control_store, tmp_path, content)
     client = TestClient(app)
 
-    # 哨兵：file_etag 一旦被调用（现场 hash）就炸。元数据实现不该碰它。
-    import awb_cp.client_release as cr
+    # 哨兵：get_bytes 一旦被调用（现场读全文 / 校验摘要）就炸。元数据实现不该碰它。
+    def _sentinel(key: str) -> bytes:
+        raise AssertionError("下载端点不得现场 hash 文件（get_bytes 被调用）")
 
-    def _sentinel(path: Path) -> str:
-        raise AssertionError("下载端点不得现场 hash 文件（file_etag 被调用）")
-
-    monkeypatch.setattr(cr, "file_etag", _sentinel)
+    monkeypatch.setattr(object_store, "get_bytes", _sentinel)
 
     first = _download(client, "win32-x64/1.0.0/Beatrice.zip")
     assert first.status_code == 200, first.text
@@ -145,7 +143,7 @@ def test_download_etag_comes_from_metadata_not_ondisk_hash(
 
 
 def test_download_rejects_when_file_size_mismatches_metadata(
-    release_app, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    release_app, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, object_store
 ) -> None:
     """文件被外部改坏（大小与元数据不符）→ 拒绝发送，绝不现场 hash 兜底。"""
     app, _store = release_app
@@ -153,36 +151,30 @@ def test_download_rejects_when_file_size_mismatches_metadata(
     _publish_release(app, app.state.control_store, tmp_path, content)
     client = TestClient(app)
 
-    target = (
-        app.state.client_releases.root / "files" / "win32-x64" / "1.0.0" / "Beatrice.zip"
-    )
+    key = app.state.client_releases.asset_key("files/win32-x64/1.0.0/Beatrice.zip")
     # 外部篡改：换内容、变大小。
-    target.write_bytes(b"tampered")
+    object_store.put_bytes(key, b"tampered")
 
-    import awb_cp.client_release as cr
+    def _sentinel(name: str) -> bytes:
+        raise AssertionError("尺寸不符也不得现场 hash 兜底（get_bytes 被调用）")
 
-    def _sentinel(path: Path) -> str:
-        raise AssertionError("尺寸不符也不得现场 hash 兜底（file_etag 被调用）")
-
-    monkeypatch.setattr(cr, "file_etag", _sentinel)
+    monkeypatch.setattr(object_store, "get_bytes", _sentinel)
 
     response = _download(client, "win32-x64/1.0.0/Beatrice.zip")
     assert response.status_code in (404, 410), response.text
     assert response.json()["code"] in ("not_found", "gone")
 
 
-def test_download_unregistered_file_is_404(release_app, tmp_path: Path) -> None:
+def test_download_unregistered_file_is_404(release_app, tmp_path: Path, object_store) -> None:
     """没登记的文件（哪怕物理存在）明确 404，不猜 ETag 也不发送。"""
     app, _store = release_app
     content = b"payload-" * 1024
     _publish_release(app, app.state.control_store, tmp_path, content)
     client = TestClient(app)
 
-    # 物理存在但未登记：旧实现（resolve_file 直接发盘上文件）会发 200，
+    # 存储里有对象但未登记：直接按键发对象会发 200，
     # 元数据实现必须 404——这是 mutation 能变红的关键。
-    stray_dir = app.state.client_releases.root / "files" / "darwin-arm64" / "1.0.0"
-    stray_dir.mkdir(parents=True, exist_ok=True)
-    (stray_dir / "Beatrice.zip").write_bytes(content)
+    object_store.put_bytes("client-releases/files/darwin-arm64/1.0.0/Beatrice.zip", content)
 
     # 未登记路径：版本存在但 platform 资产不存在。
     missing = _download(client, "darwin-arm64/1.0.0/Beatrice.zip")
@@ -232,3 +224,99 @@ def test_download_draft_release_is_404(release_app, tmp_path: Path) -> None:
     response = _download(client, "win32-x64/2.0.0/Beatrice.zip")
     assert response.status_code == 404
     assert response.json()["code"] == "not_found"
+
+
+def test_release_package_full_chain_over_http(release_app, tmp_path: Path, object_store) -> None:
+    """上传 → 登记 → 发布 → manifest → 整包 / Range / 304 下载；摘要不一致的登记被拒。"""
+    import asyncio
+    import io
+
+    app, _store = release_app
+    service = app.state.client_releases
+    content = bytes(range(256)) * 400
+    sha256 = hashlib.sha256(content).hexdigest()
+
+    class AsyncFile:
+        def __init__(self, payload: bytes) -> None:
+            self.stream = io.BytesIO(payload)
+
+        async def read(self, size: int) -> bytes:
+            return self.stream.read(size)
+
+    asset = asyncio.run(service.upload("1.0.0", "win32-x64", "Beatrice.zip", AsyncFile(content)))
+    key = "client-releases/files/win32-x64/1.0.0/Beatrice.zip"
+    assert asset == {"platform": "win32-x64", "file": "files/win32-x64/1.0.0/Beatrice.zip", "sha256": sha256, "size": len(content)}
+    assert object_store.get_bytes(key) == content
+
+    notice = {
+        "zh-CN": {"topics": [{"title": "发布", "category": "fix"}]},
+        "en": {"topics": [{"title": "Release", "category": "fix"}]},
+    }
+    from awb_cp.client_release import ClientReleaseError
+
+    with pytest.raises(ClientReleaseError) as error:
+        service.save({"version": "1.0.0", "assets": {"win32-x64": {**asset, "sha256": "f" * 64}}, "contentByLocale": notice})
+    assert error.value.code == "invalid_asset"
+
+    service.save({"version": "1.0.0", "assets": {"win32-x64": asset}, "contentByLocale": notice})
+    service.publish("1.0.0")
+    client = TestClient(app)
+
+    manifest = client.get("/client-updates/manifest-win32-x64.json")
+    assert manifest.status_code == 200, manifest.text
+    assert manifest.json()["app"]["installer"]["sha256"] == sha256
+
+    full = _download(client, "win32-x64/1.0.0/Beatrice.zip")
+    assert full.status_code == 200 and full.content == content
+    assert full.headers["content-length"] == str(len(content))
+    assert full.headers["content-type"] == "application/zip"
+    assert "Beatrice.zip" in full.headers["content-disposition"]
+
+    ranged = _download(client, "win32-x64/1.0.0/Beatrice.zip", {"Range": "bytes=100-299"})
+    assert ranged.status_code == 206 and ranged.content == content[100:300]
+    assert ranged.headers["content-range"] == f"bytes 100-299/{len(content)}"
+    tail = _download(client, "win32-x64/1.0.0/Beatrice.zip", {"Range": "bytes=-10"})
+    assert tail.status_code == 206 and tail.content == content[-10:]
+
+    cached = _download(client, "win32-x64/1.0.0/Beatrice.zip", {"If-None-Match": f'"{sha256}"'})
+    assert cached.status_code == 304
+
+
+def test_node_image_upload_and_upgrader_download_over_http(
+    release_app, tmp_path: Path, object_store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import base64
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    from awb_cp.node_upgrade import signed_message
+
+    app, _store = release_app
+    private = Ed25519PrivateKey.generate()
+    pub = tmp_path / "release.pub"
+    pub.write_bytes(private.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+    monkeypatch.setenv("AWB_RELEASE_SIGNING_PUBLIC_KEY", str(pub))
+    monkeypatch.setenv("AWB_UPGRADER_TOKEN", "upgrader-test")
+    image = b"docker-save-output-" * 5000
+    signature = base64.b64encode(
+        private.sign(signed_message("1.5.0", hashlib.sha256(image).hexdigest()))
+    ).decode()
+    client = TestClient(app)
+    admin = {"Authorization": "Bearer admin-test"}
+    upgrader = {"Authorization": "Bearer upgrader-test"}
+
+    bad = client.put("/admin/node-images/1.5.0", content=image, headers={**admin, "X-Release-Signature": signature[::-1]})
+    assert bad.status_code == 400 and bad.json()["code"] == "signature_invalid"
+    assert list(object_store.list_keys("node-images/")) == []
+
+    ok = client.put("/admin/node-images/1.5.0", content=image, headers={**admin, "X-Release-Signature": signature})
+    assert ok.status_code == 200, ok.text
+    key = ok.json()["result"]["object"]
+    assert object_store.get_bytes(key) == image
+
+    assert client.get("/upgrader/node-images/1.5.0").status_code == 401
+    downloaded = client.get("/upgrader/node-images/1.5.0", headers=upgrader)
+    assert downloaded.status_code == 200 and downloaded.content == image
+    assert downloaded.headers["content-length"] == str(len(image))
+    assert client.get("/upgrader/node-images/1.6.0", headers=upgrader).status_code == 404

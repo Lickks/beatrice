@@ -1,15 +1,14 @@
-"""B1b-CP：发版上传的写盘与 fsync 必须移出事件循环。
+"""B1b-CP：发版上传写对象存储必须移出事件循环。
 
 审计问题 B1b（perf-20260920）：``client_release.ClientReleaseService.upload``
-在 async 路由里逐 chunk 同步 ``write`` + ``fsync``——传包那几秒 CP 事件循环被卡，
+在 async 路由里逐 chunk 同步写存储——传包那几秒 CP 事件循环被卡，
 所有在线用户的流式输出、登录、心跳排队。
 
-机械判据：慢写盘时 event-loop ticker 持续推进。把 ``Path.open`` 拦下来的写句柄
-包一层「每次 write 睡 50ms」的慢速包装，上传 6 个 chunk 期间用
+机械判据：慢存储时 event-loop ticker 持续推进。把对象存储换成「每读一块睡 50ms」的慢速版，
+上传 6 个 chunk 期间用
 ``asyncio.sleep(0.001)`` 的 ticker 计数：同步实现把循环卡死（ticker ≈ 0），
 有界 worker 实现 ticker 至少推进几十次。backpressure 节奏
-（``await stream.read(CHUNK_SIZE)``）与落盘语义（sha256、.tmp 命名、
-``os.replace`` 原子落位、失败清理）保持不变，一并钉住。
+（``await stream.read(CHUNK_SIZE)``）与写入语义（sha256、size 上限、失败不留对象）一并钉住。
 """
 
 from __future__ import annotations
@@ -18,11 +17,11 @@ import asyncio
 import hashlib
 import io
 import time
-from pathlib import Path
 
 import pytest
 
 from awb_cp.client_release import ClientReleaseService
+from fake_objectstore import FakeObjectStore
 
 
 CHUNK_BYTES = 64 * 1024
@@ -50,56 +49,32 @@ class AsyncFile:
         return self.stream.read(size)
 
 
-class _SlowWriter:
-    """把真实句柄包一层：每次 write 睡固定时长，其余委托。"""
+class _SlowObjectStore(FakeObjectStore):
+    """慢存储：put_stream 每读一块睡固定时长，模拟慢盘 / 慢网络。"""
 
-    def __init__(self, handle: io.BufferedWriter, delay: float) -> None:
-        self._handle = handle
-        self._delay = delay
+    def put_stream(self, key, reader, content_type="application/octet-stream", metadata=None):
+        class Slow:
+            def read(self_inner, n):
+                time.sleep(WRITE_DELAY_SEC)
+                return reader.read(n)
 
-    def write(self, data: bytes) -> int:
-        time.sleep(self._delay)
-        return self._handle.write(data)
-
-    def flush(self) -> None:
-        self._handle.flush()
-
-    def fsync(self, fd: int) -> None:  # pragma: no cover - 仅防误用
-        raise AssertionError("fsync 应走 os.fsync(fd)")
-
-    def fileno(self) -> int:
-        return self._handle.fileno()
-
-    def __enter__(self) -> "_SlowWriter":
-        return self
-
-    def __exit__(self, *_exc) -> None:
-        self._handle.close()
+        super().put_stream(key, Slow(), content_type, metadata)
 
 
 @pytest.fixture()
-def slow_disk(monkeypatch: pytest.MonkeyPatch):
-    """拦截 ``Path.open`` 的独占写句柄并加写延迟；顺带把 CHUNK_SIZE 调小提速。"""
+def slow_store(monkeypatch: pytest.MonkeyPatch) -> _SlowObjectStore:
     import awb_cp.client_release as cr
 
-    real_open = Path.open
-
-    def slow_open(self, mode="r", *args, **kwargs):
-        handle = real_open(self, mode, *args, **kwargs)
-        if "x" in mode and "b" in mode:
-            return _SlowWriter(handle, WRITE_DELAY_SEC)
-        return handle
-
-    monkeypatch.setattr(Path, "open", slow_open)
     monkeypatch.setattr(cr, "CHUNK_SIZE", CHUNK_BYTES)
+    return _SlowObjectStore()
 
 
-def _service(tmp_path: Path) -> ClientReleaseService:
-    return ClientReleaseService(MemoryStore(), tmp_path, max_upload_bytes=64 * 1024 * 1024)
+def _service(store) -> ClientReleaseService:
+    return ClientReleaseService(MemoryStore(), store, max_upload_bytes=64 * 1024 * 1024)
 
 
-def test_upload_write_does_not_block_event_loop(tmp_path: Path, slow_disk) -> None:
-    service = _service(tmp_path)
+def test_upload_write_does_not_block_event_loop(slow_store) -> None:
+    service = _service(slow_store)
     content = b"x" * (CHUNK_BYTES * CHUNK_COUNT)
 
     async def run() -> tuple[dict, int]:
@@ -125,26 +100,24 @@ def test_upload_write_does_not_block_event_loop(tmp_path: Path, slow_disk) -> No
 
     asset, ticks = asyncio.run(run())
 
-    # 功能语义不变：内容、摘要、原子落位、无 tmp 残留。
-    target = service.resolve_file(asset["file"].removeprefix("files/"))
-    assert target.read_bytes() == content
+    # 功能语义不变：内容、摘要、大小。
+    assert slow_store.get_bytes(service.asset_key(asset["file"])) == content
     assert asset["sha256"] == hashlib.sha256(content).hexdigest()
     assert asset["size"] == len(content)
-    assert not list((service.root / "files" / "win32-x64" / "1.0.0").glob("*.tmp"))
 
-    # 机械判据：慢写盘期间 ticker 持续推进（同步实现 ≈ 0，直接红）。
+    # 机械判据：慢存储期间 ticker 持续推进（同步实现 ≈ 0，直接红）。
     assert ticks >= MIN_TICKS, (
         f"写 {CHUNK_COUNT} 个 chunk 期间 event-loop ticker 只推进了 {ticks} 次"
-        f"（阈值 {MIN_TICKS}）——写盘仍阻塞事件循环"
+        f"（阈值 {MIN_TICKS}）——写存储仍阻塞事件循环"
     )
 
 
-def test_upload_failure_cleanup_and_limit_preserved(tmp_path: Path, slow_disk) -> None:
+def test_upload_failure_cleanup_and_limit_preserved(slow_store) -> None:
     """worker 化后 size 上限与失败清理保持原语义。"""
     from awb_cp.client_release import ClientReleaseError
 
     small = ClientReleaseService(
-        MemoryStore(), tmp_path, max_upload_bytes=CHUNK_BYTES + 1
+        MemoryStore(), slow_store, max_upload_bytes=CHUNK_BYTES + 1
     )
     with pytest.raises(ClientReleaseError) as error:
         asyncio.run(
@@ -157,4 +130,4 @@ def test_upload_failure_cleanup_and_limit_preserved(tmp_path: Path, slow_disk) -
         )
     assert error.value.code == "file_too_large"
     assert error.value.status == 413
-    assert not list((small.root / "files" / "win32-x64" / "1.0.0").glob("*.tmp"))
+    assert list(slow_store.list_keys("client-releases/")) == []

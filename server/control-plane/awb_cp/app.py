@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from threading import RLock
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -90,7 +90,7 @@ def _bearer(authorization: str | None) -> str:
 
 
 def _control_plane_readiness(
-    service: Any, key_path: Path, public_key_path: Path | None
+    service: Any, key_path: Path, public_key_path: Path | None, objects: Any = None
 ) -> tuple[bool, dict[str, bool]]:
     dependencies = {
         "database": False,
@@ -101,6 +101,12 @@ def _control_plane_readiness(
         dependencies["database"] = bool(service.ping())
     except Exception:
         pass
+    if objects is not None:
+        try:
+            objects.exists(".probe/ready")
+            dependencies["object_store"] = True
+        except Exception:
+            dependencies["object_store"] = False
     return all(dependencies.values()), dependencies
 
 
@@ -191,7 +197,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         ClientReleaseError,
         ClientReleaseService,
         content_type,
-        iter_file,
         json_etag,
         parse_single_range,
     )
@@ -200,6 +205,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     key_path = getattr(settings, "control_signing_key_path", None)
     if key_path is None:
         raise RuntimeError("control_signing_key_path is required")
+    from awb_common import objectstore
+
+    objects = objectstore.connect(settings)
+    objectstore.set_default(objects)
     store = ControlStore(settings.control_mysql_config())
     signer = NodeTokenSigner(load_or_create_private_key(key_path))
     public_key_path = getattr(settings, "control_signing_public_key_path", None)
@@ -244,10 +253,13 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             raise RuntimeError(f"invalid AWB_BOOTSTRAP_NODES_JSON: {exc}") from exc
     client_releases = ClientReleaseService(
         store,
-        settings.data_dir,
+        objects,
         max_upload_bytes=500 * 1024 * 1024,
     )
-    node_upgrades = NodeUpgradeService(store, settings.data_dir)
+    node_upgrades = NodeUpgradeService(store, objects)
+    from awb_cp import legacy_migration
+
+    legacy_migration.run(settings.data_dir, store, objects, client_releases, node_upgrades)
     app = FastAPI(title="Beatrice Control Plane", version="0.1.0")
     app.state.role = "control-plane"
     app.state.settings = settings
@@ -286,7 +298,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     @app.get("/ready")
     def ready() -> Response:
         ready_now, dependencies = _control_plane_readiness(
-            service, Path(key_path), public_key_path
+            service, Path(key_path), public_key_path, objects
         )
         return JSONResponse(
             status_code=200 if ready_now else 503,
@@ -1578,12 +1590,17 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     def upgrader_image(version: str, authorization: str | None = Header(default=None)) -> Any:
         _require_upgrader(authorization)
         try:
-            path = node_upgrades.image_path(version)
+            key = node_upgrades.image_object(version)
+            size = objects.stat(key).size if key else None
         except NodeUpgradeError as exc:
             return JSONResponse(status_code=exc.status, content={"error": exc.message, "code": exc.code})
-        if not path.is_file():
+        except objectstore.ObjectNotFound:
+            size = None
+        if size is None:
             return JSONResponse(status_code=404, content={"error": "image not found", "code": "not_found"})
-        return FileResponse(path, media_type="application/x-tar")
+        return StreamingResponse(
+            objects.iter_bytes(key), media_type="application/x-tar", headers={"Content-Length": str(size)}
+        )
 
     @app.post("/upgrader/jobs/{job_id}/log")
     def upgrader_log(job_id: str, payload: dict[str, Any], authorization: str | None = Header(default=None)) -> Any:
@@ -1629,14 +1646,14 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             # C2：ETag 只从发布元数据取（上传时已算好的 sha256），下载路径
             # 零读盘算哈希；未登记/已撤回/大小与元数据不符的资源在这里直接
             # 404，绝不现场 hash 兜底。
-            asset, target = client_releases.asset_for_download(path)
+            asset, key = client_releases.asset_for_download(path)
             size = int(asset["size"])
             etag = f'"{asset["sha256"]}"'
             headers = {
                 "ETag": etag,
                 "Accept-Ranges": "bytes",
                 "Cache-Control": "public, max-age=31536000, immutable",
-                "Content-Disposition": f'attachment; filename="{quote(target.name)}"',
+                "Content-Disposition": f'attachment; filename="{quote(PurePosixPath(key).name)}"',
             }
             if_none_match = request.headers.get("if-none-match")
             range_header = request.headers.get("range")
@@ -1648,7 +1665,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 if if_none_match is not None and if_none_match.strip() == etag:
                     return Response(status_code=304, headers=headers)
                 headers["Content-Length"] = str(size)
-                return StreamingResponse(iter_file(target), media_type=content_type(target), headers=headers)
+                return StreamingResponse(
+                    objects.iter_bytes(key),
+                    media_type=content_type(PurePosixPath(key).name),
+                    headers=headers,
+                )
             start, end = parse_single_range(range_header, size)
             headers.update(
                 {
@@ -1657,9 +1678,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 }
             )
             return StreamingResponse(
-                iter_file(target, start, end),
+                objects.iter_bytes(key, start, end - start + 1),
                 status_code=206,
-                media_type=content_type(target),
+                media_type=content_type(PurePosixPath(key).name),
                 headers=headers,
             )
         except ClientReleaseError as exc:

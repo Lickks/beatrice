@@ -341,6 +341,13 @@ class TeamContext:
     def data_dir(self) -> Any:
         return self.settings.data_dir
 
+    @property
+    def objects(self) -> Any:
+        """对象存储连接（附件、上传的项目 zip、Skill 导入包的内容都在这里）。"""
+        from awb_common import objectstore
+
+        return objectstore.default()
+
     @contextmanager
     def session(self) -> Iterator[Session]:
         """开一个事务；期间 publish 过事件，提交后唤醒实时推送。"""
