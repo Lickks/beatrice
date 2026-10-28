@@ -1,9 +1,9 @@
 /**
  * 数字员工详情页各页签：概览（开场建议）、指令、MCP 配置、环境变量、SSH 主机、设置（「运行」在 EmployeeRuns，Skills 在 skills/EmployeeSkillsTab）。
  * 都放在 Solo 设置页那种卡片里，卡片头放标题、说明和「添加」，「保存」在卡片底部右侧；没改动时按不了，存好后按钮旁写 2 秒「已保存」。
- * 设置页签整页一个吸底保存条；「Skills 与 MCP」页签里按条管 MCP 的在 mcp/EmployeeMcpTab，McpCard 是它下面整段 JSON 的高级入口。
+ * 设置页签没有保存按钮，改完自动存（见 SettingsTab）；「Skills 与 MCP」页签里按条管 MCP 的在 mcp/EmployeeMcpTab，McpCard 是它下面整段 JSON 的高级入口。
  * 报错只显示中文，服务端原文放 title。
- * 指令、MCP、设置有没保存的修改时通过 `onDirtyChange` 告诉详情页，离开前由详情页问「放弃修改 / 继续编辑」。
+ * 指令、MCP 有没保存的修改，以及设置页签里存不了的修改，通过 `onDirtyChange` 告诉详情页，离开前由详情页问「放弃修改 / 继续编辑」。
  */
 import { Check, Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -40,6 +40,7 @@ import {
   type SpaceMember,
   type TeamEmployee,
 } from './types';
+import { useAutoSave } from './useAutoSave';
 import { sameName, useNameTaken } from './useEmployees';
 
 export type DetailTab = 'overview' | 'work' | 'runs' | 'instructions' | 'skills' | 'env' | 'ssh' | 'settings' | 'history';
@@ -390,20 +391,22 @@ export function McpCard({
   );
 }
 
-/** 「谁能用」算一项（指定成员以外的档不看名单） */
-const accessKey = (d: EmployeeDraft) => JSON.stringify([d.access, d.access === 'members' ? [...d.access_members].sort() : []]);
-/** 设置页签里除「谁能用」以外各算一项的字段 */
-const SETTING_FIELDS = ['name', 'avatar', 'description', 'starters', 'engine', 'model', 'effort', 'max_concurrent', 'memory_enabled', 'allow_manage_employees'] as const;
-
-/** 改了几项：每个字段算一项，「谁能用」（档 + 名单）合起来算一项 */
-function changedCount(draft: EmployeeDraft, base: EmployeeDraft, withAccess: boolean): number {
-  const n = SETTING_FIELDS.filter((k) => JSON.stringify(draft[k]) !== JSON.stringify(base[k])).length;
-  return n + (withAccess && accessKey(draft) !== accessKey(base) ? 1 : 0);
+/** 设置页要存的字段：除指令（在「指令」页签单独存）外的整张表单；谁能用只有所有者能改，允许管理员工只有空间管理员能改 */
+function settingsBody(draft: EmployeeDraft, accessEditable: boolean, manageEditable: boolean): string {
+  const body = draftPayload(draft);
+  delete body.instructions;
+  if (!accessEditable) {
+    delete body.access;
+    delete body.access_members;
+  }
+  if (!manageEditable) delete body.allow_manage_employees;
+  return JSON.stringify(body);
 }
 
 /**
- * 设置：身份、运行（引擎 / 模型 / 思考强度 / 并发 / 记忆）、谁能用。整页只有一个保存：有改动时页底吸着一条
- * 「有 N 项改动未保存 · 保存」，一次存下全部改动（谁能用只有所有者能改，别人存时不带它）。改名重名时名称框标红、按不了保存。
+ * 设置：身份、运行（引擎 / 模型 / 思考强度 / 并发 / 记忆）、谁能用。没有保存按钮，照 Multica 改完停手 0.65 秒自动存整张表单，
+ * 离开输入框立刻存；页顶一行状态：保存中… / 已保存 / 报错。名称为空或重名时不存，名称框标红；这时离开页面或存失败时，
+ * 由详情页问「放弃修改 / 继续编辑」，其余情况离开前会先把没存的补存。
  */
 export function SettingsTab({
   employee,
@@ -421,7 +424,6 @@ export function SettingsTab({
   const accessEditable = editable && Boolean(employee.is_owner);
   const manageEditable = editable && Boolean(employee.is_space_admin);
   const [draft, setDraft] = useState<EmployeeDraft>(() => draftOf(employee));
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<EmployeeError | null>(null);
   const [serverTaken, setServerTaken] = useState('');
   const nameRef = useRef<HTMLInputElement>(null);
@@ -449,43 +451,60 @@ export function SettingsTab({
     });
   }, [employee]);
 
-  const patch = (p: Partial<EmployeeDraft>) => setDraft((d) => ({ ...d, ...p }));
-  const changed = editable ? changedCount(draft, draftOf(employee), accessEditable) : 0;
-  const dirty = changed > 0;
-  const [saved, markSaved] = useJustSaved();
-  useReportDirty(dirty, onDirtyChange);
-
-  const save = async () => {
+  const patch = (p: Partial<EmployeeDraft>) => {
     setError(null);
-    if (!draft.name.trim()) return setError({ text: t('create.needName'), raw: '' });
-    const body = draftPayload(draft);
-    delete body.instructions; // 指令在「指令」页签单独保存
-    if (!accessEditable) {
-      delete body.access;
-      delete body.access_members;
-    }
-    if (!manageEditable) delete body.allow_manage_employees;
-    setBusy(true);
-    try {
-      const next = await employeeApi.update(employee.id, body);
-      setDraft(draftOf(next));
-      onSaved(next);
-      markSaved();
-    } catch (e) {
-      if (!isNameTaken(e)) {
-        setError(employeeError(t, e));
-      } else {
-        setServerTaken(draft.name.trim());
-        nameRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        nameRef.current?.focus({ preventScroll: true });
-      }
-    } finally {
-      setBusy(false);
-    }
+    setDraft((d) => ({ ...d, ...p }));
   };
+  const body = settingsBody(draft, accessEditable, manageEditable);
+  const dirty = editable && body !== settingsBody(draftOf(employee), accessEditable, manageEditable);
+  const valid = Boolean(draft.name.trim()) && !nameTaken;
+
+  const { status, flush } = useAutoSave({
+    value: body,
+    savedValue: settingsBody(draftOf(employee), accessEditable, manageEditable),
+    enabled: editable && valid,
+    onSave: async (json) => {
+      setError(null);
+      try {
+        onSaved(await employeeApi.update(employee.id, JSON.parse(json)));
+      } catch (e) {
+        if (!isNameTaken(e)) {
+          setError(employeeError(t, e));
+        } else {
+          setServerTaken(draft.name.trim());
+          nameRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          nameRef.current?.focus({ preventScroll: true });
+        }
+        throw e;
+      }
+    },
+  });
+  // 名称不合格或存失败时，没存的修改交给详情页的离开确认；其余情况离开页签时补存
+  useReportDirty(dirty && (!valid || status === 'error'), onDirtyChange);
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+  useEffect(() => () => flushRef.current(), []);
 
   return (
-    <div className={TAB_BODY}>
+    <div className={TAB_BODY} onBlur={flush}>
+      {editable && (
+        <div className="flex min-h-5 items-center justify-end text-12 text-[var(--text-secondary)]" aria-live="polite">
+          {error ? (
+            <p role="alert" className="text-[var(--error-fg)]" title={error.raw || undefined}>
+              {error.text}
+            </p>
+          ) : dirty && !valid ? (
+            <span className="text-[var(--error-fg)]">{nameTaken ? t('settings.nameTaken') : t('settings.needName')}</span>
+          ) : status === 'saving' ? (
+            <span role="status">{t('common.saving')}</span>
+          ) : status === 'saved' ? (
+            <span role="status" className="flex items-center gap-1">
+              <Check size={13} />
+              {t('common.saved')}
+            </span>
+          ) : null}
+        </div>
+      )}
       <FormSection title={t('form.sectionIdentity')}>
         <IdentityFields value={draft} disabled={!editable} nameTaken={editable && nameTaken} nameRef={nameRef} onChange={patch} />
         <div ref={startersRef}>
@@ -524,24 +543,6 @@ export function SettingsTab({
           onChange={patch}
         />
       </FormSection>
-      {editable && (dirty || saved || error) && (
-        <div className="sticky bottom-3 z-10 rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] px-4 py-2.5 shadow-lg">
-          <SaveBar
-            dirty={dirty && !nameTaken}
-            busy={busy}
-            saved={saved}
-            error={error}
-            note={
-              nameTaken ? (
-                <span className="text-[var(--error-fg)]">{t('settings.nameTaken')}</span>
-              ) : dirty ? (
-                t('settings.unsavedCount', { count: changed })
-              ) : undefined
-            }
-            onSave={() => void save()}
-          />
-        </div>
-      )}
     </div>
   );
 }

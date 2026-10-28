@@ -253,8 +253,8 @@
     "mcpHint": "Advanced: edit this employee’s own MCP servers as one JSON document (the same data as the list above). May contain tokens; only the owner and team space owners/admins can see it.",
     "mcpRedacted": "Configured (visible to the owner and team space owners/admins only).",
     "mcpInvalid": "MCP configuration must be a JSON object.",
-    "nameTaken": "名前が重複しています。変更すると保存できます",
-    "unsavedCount": "未保存の変更が {{count}} 件あります"
+    "nameTaken": "名前が重複しています。変更すると自動で保存されます",
+    "needName": "名前は空にできません。入力すると自動で保存されます"
   },
   "transfer": {
     "title": "Transfer {{name}}",
@@ -267,6 +267,7 @@
   "common": {
     "cancel": "Cancel",
     "save": "Save",
+    "saving": "保存中…",
     "saved": "Saved",
     "loading": "Loading…",
     "on": "On",

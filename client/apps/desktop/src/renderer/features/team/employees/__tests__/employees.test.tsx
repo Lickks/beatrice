@@ -705,7 +705,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect((await screen.findByRole('status')).textContent).toBe('common.saved');
   });
 
-  it('settings saves everything, 谁能用 included, from one sticky bar that counts the changes', async () => {
+  it('settings 没有保存按钮：改完停手自动存整张表单（谁能用也在内），页顶显示保存中 / 已保存', async () => {
     routes({
       '/team/v1/employees/e1': emp({}),
       '/team/v1/spaces/s1/runs': [],
@@ -721,11 +721,10 @@ describe('EmployeeDetailPage · runs and actions', () => {
     fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Renamed' } });
     fireEvent.click(within(access).getByRole('radio', { name: 'access.space' }));
     expect(within(access).queryByRole('button', { name: 'common.save' })).toBeNull();
-    expect(screen.getByText('settings.unsavedCount')).toBeTruthy();
-    const save = screen.getByRole('button', { name: 'common.save' });
-    await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(save);
-    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('status').textContent).toBe('common.saving');
+    expect(api.patch).not.toHaveBeenCalled();
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(screen.queryByRole('button', { name: 'common.save' })).toBeNull();
     const body = api.patch.mock.calls[0][1];
     expect(body).toMatchObject({ name: 'Renamed', access: 'space', access_members: [] });
     expect(body).not.toHaveProperty('instructions');
@@ -745,12 +744,56 @@ describe('EmployeeDetailPage · runs and actions', () => {
     at('/team/s1/employees/e1');
     fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
     fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Renamed' } });
-    const save = screen.getByRole('button', { name: 'common.save' });
-    await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(save);
-    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1), { timeout: 3000 });
     expect(api.patch.mock.calls[0][1]).not.toHaveProperty('access');
     expect(api.patch.mock.calls[0][1]).not.toHaveProperty('access_members');
+  });
+
+  it('settings 自动存：离开输入框立刻存；名称为空不存并提示；存失败显示报错且不自动重试', async () => {
+    routes({
+      '/team/v1/employees/e1': emp({}),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/spaces/s1/employees': [emp({})],
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    api.patch.mockImplementation(async (_path: string, body: Partial<TeamEmployee>) => emp({ ...body }));
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
+    const name = screen.getByLabelText('form.name');
+    fireEvent.change(name, { target: { value: '' } });
+    expect(screen.getByText('settings.needName')).toBeTruthy();
+    fireEvent.blur(name);
+    await new Promise((r) => setTimeout(r, 800));
+    expect(api.patch).not.toHaveBeenCalled();
+    // 失焦不等防抖，马上存
+    fireEvent.change(name, { target: { value: 'Quick' } });
+    fireEvent.blur(name);
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1), { timeout: 300 });
+    expect((await screen.findByRole('status')).textContent).toBe('common.saved');
+    // 存失败：报错，不自己重试
+    api.patch.mockRejectedValue(new Error('boom'));
+    fireEvent.change(name, { target: { value: 'Quick2' } });
+    expect(await screen.findByRole('alert', {}, { timeout: 3000 })).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 900));
+    expect(api.patch).toHaveBeenCalledTimes(2);
+  });
+
+  it('settings 自动存：刚改完就切到别的页签，没等到防抖也会补存，不弹放弃修改', async () => {
+    routes({
+      '/team/v1/employees/e1': emp({}),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/spaces/s1/employees': [emp({})],
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    api.patch.mockImplementation(async (_path: string, body: Partial<TeamEmployee>) => emp({ ...body }));
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
+    fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Leaving' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.overview' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    expect(api.patch.mock.calls[0][1]).toMatchObject({ name: 'Leaving' });
   });
 
   it('空间 owner / admin 能打开「允许管理员工」，保存时带上它', async () => {
@@ -770,10 +813,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
     const sw = await open({ is_space_admin: true });
     expect(sw.disabled).toBe(false);
     fireEvent.click(sw);
-    const save = screen.getByRole('button', { name: 'common.save' });
-    await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(save);
-    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1), { timeout: 3000 });
     expect(api.patch.mock.calls[0][1]).toMatchObject({ allow_manage_employees: true });
   });
 
@@ -792,10 +832,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect(sw.disabled).toBe(true);
     expect(sw.getAttribute('aria-checked')).toBe('true');
     fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Renamed' } });
-    const save = screen.getByRole('button', { name: 'common.save' });
-    await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(save);
-    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1), { timeout: 3000 });
     expect(api.patch.mock.calls[0][1]).not.toHaveProperty('allow_manage_employees');
   });
 
@@ -881,12 +918,14 @@ describe('EmployeeDetailPage · runs and actions', () => {
     fireEvent.change(name, { target: { value: 'Other' } });
     expect(await screen.findByText('form.nameTaken')).toBeTruthy();
     expect(screen.getByText('settings.nameTaken')).toBeTruthy();
-    const pageSave = screen.getByRole('button', { name: 'common.save' }) as HTMLButtonElement;
-    expect(pageSave.disabled).toBe(true);
+    // 重名不存，哪怕等过了防抖时间
+    await new Promise((r) => setTimeout(r, 800));
+    expect(api.patch).not.toHaveBeenCalled();
     // 只差大小写、首尾空格也算重名，和服务端一样
     fireEvent.change(name, { target: { value: ' other ' } });
     await waitFor(() => expect(screen.getByText('form.nameTaken')).toBeTruthy());
-    expect(pageSave.disabled).toBe(true);
+    await new Promise((r) => setTimeout(r, 800));
+    expect(api.patch).not.toHaveBeenCalled();
     // 改回自己的名字不算重名
     fireEvent.change(name, { target: { value: 'Reviewer' } });
     await waitFor(() => expect(screen.queryByText('form.nameTaken')).toBeNull());

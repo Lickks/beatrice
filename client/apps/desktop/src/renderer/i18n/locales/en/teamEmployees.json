@@ -253,8 +253,8 @@
     "mcpHint": "Advanced: edit this employee’s own MCP servers as one JSON document (the same data as the list above). May contain tokens; only the owner and team space owners/admins can see it.",
     "mcpRedacted": "Configured (visible to the owner and team space owners/admins only).",
     "mcpInvalid": "MCP configuration must be a JSON object.",
-    "nameTaken": "Name already taken — change it to save",
-    "unsavedCount": "Unsaved changes: {{count}}"
+    "nameTaken": "Name is taken; changes save once you pick another",
+    "needName": "Name can't be empty; changes save automatically once it's filled in"
   },
   "transfer": {
     "title": "Transfer {{name}}",
@@ -267,6 +267,7 @@
   "common": {
     "cancel": "Cancel",
     "save": "Save",
+    "saving": "Saving…",
     "saved": "Saved",
     "loading": "Loading…",
     "on": "On",

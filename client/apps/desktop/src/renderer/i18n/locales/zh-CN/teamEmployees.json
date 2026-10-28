@@ -253,8 +253,8 @@
     "mcpHint": "高级：直接编辑它自己的 MCP 的整段 JSON（上面按条改的就是这一份）。可能含令牌，只有所有者和团队空间 owner / admin 能看到。",
     "mcpRedacted": "已配置（仅所有者和团队空间 owner / admin 可见）。",
     "mcpInvalid": "MCP 配置必须是 JSON 对象。",
-    "nameTaken": "名称重复，改一下才能保存",
-    "unsavedCount": "有 {{count}} 项改动未保存"
+    "nameTaken": "名称重复，改一下才会保存",
+    "needName": "名称不能为空，填好后自动保存"
   },
   "transfer": {
     "title": "转交 {{name}}",
@@ -267,6 +267,7 @@
   "common": {
     "cancel": "取消",
     "save": "保存",
+    "saving": "保存中…",
     "saved": "已保存",
     "loading": "加载中…",
     "on": "开",
