@@ -1,5 +1,5 @@
 // Team · 任务侧边预览与首次引导（补齐 Multica）：D-990 Shift+点击浮出预览、上下切换、在预览里改属性和评论；
-// D-991 空格预览、看板左右换列、打开完整页面；D-992 偏好设置改成悬浮预览；D-993 首次引导走一遍；D-994 欢迎页跳过。
+// D-991 空格预览、看板左右换列、打开完整页面；D-997 预览打开时视图让到预览左边、不被盖住；D-992 偏好设置改成悬浮预览；D-993 首次引导走一遍；D-994 欢迎页跳过。
 // 团队空间、任务经控制面 /team/v1 对外接口准备，收尾删掉；引导里建出来的数字员工连 AI 账号一起删；改过的「关于你」、偏好放回原值。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -226,4 +226,46 @@ test(acc.case('D-994', '首次引导欢迎页跳过：回到 Solo，记下走过
   await press(page.getByRole('button', { name: '跳过，回到个人模式', exact: true }));
   await until(async () => (await hash()).startsWith('#/cc-agent'), '跳过后没回到 Solo 会话区');
   assert.ok((await api('GET', '/team/v1/me')).onboarded_at, '跳过后服务端没记 onboarded_at');
+});
+
+test(acc.case('D-997', '预览打开时看板、列表让到预览左边，不被预览盖住；关预览后恢复'), async () => {
+  const space = await createSpace();
+  const issues = [await createIssue(space), await createIssue(space), await createIssue(space)];
+  await openBoard(space, 3);
+  const body = page.getByTestId('issues-body');
+  const rect = (locator) => locator.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { left: r.left, right: r.right };
+  });
+  const chooseMode = async (name) => {
+    await page.getByRole('button', { name: /^视图：/ }).click();
+    await press(page.getByRole('menuitemradio', { name, exact: true }));
+  };
+  const clear = async (el, label) => {
+    const panel = await rect(preview());
+    const box = await rect(el);
+    assert.ok(box.right <= panel.left + 1, `${label}被预览盖住：右边缘 ${box.right} > 预览左边缘 ${panel.left}`);
+  };
+
+  const full = (await rect(body)).right;
+  await card(issues[0]).click({ modifiers: ['Shift'] });
+  await previewing(issues[0]);
+  await until(async () => (await rect(body)).right < full, '预览打开后看板没有让位');
+  await clear(body, '看板');
+  await clear(card(issues[0]), '被点的卡');
+  await blur();
+  await page.keyboard.press('Escape');
+  await until(async () => (await preview().count()) === 0, '按 Esc 预览没关');
+  await until(async () => (await rect(body)).right === full, '关预览后看板没恢复到占满任务页');
+
+  try {
+    await chooseMode('列表');
+    const row = page.getByRole('main').locator(`[data-issue-id="${issues[1].id}"]`).first();
+    await seen(row, '切到列表后没看到这条任务');
+    await row.click({ modifiers: ['Shift'] });
+    await previewing(issues[1]);
+    await clear(row, '列表行');
+  } finally {
+    await chooseMode('看板');
+  }
 });

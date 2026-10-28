@@ -148,3 +148,42 @@ describe('IssuePeekHost', () => {
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/b');
   });
 });
+
+describe('IssuePeekHost reserves room for the panel', () => {
+  const originalRO = globalThis.ResizeObserver;
+  const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get');
+
+  afterEach(() => {
+    globalThis.ResizeObserver = originalRO;
+    clientWidth.mockReset();
+  });
+
+  function withHostWidth(width: number) {
+    clientWidth.mockReturnValue(width);
+    globalThis.ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  }
+
+  it('pads the view by the panel width when the host is wide enough, and not before a peek is open', async () => {
+    withHostWidth(1200);
+    renderList();
+    const root = screen.getByText('open a').closest('[class*="relative"]') as HTMLElement;
+    expect(root.style.paddingRight).toBe('');
+    fireEvent.click(screen.getByText('open a'), { shiftKey: true });
+    await peeked('a');
+    expect(root.style.paddingRight).toBe('536px');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(root.style.paddingRight).toBe(''));
+  });
+
+  it('keeps the panel floating over the view when the host is too narrow', async () => {
+    withHostWidth(800);
+    renderList();
+    const root = screen.getByText('open a').closest('[class*="relative"]') as HTMLElement;
+    fireEvent.click(screen.getByText('open a'), { shiftKey: true });
+    await peeked('a');
+    expect(root.style.paddingRight).toBe('');
+  });
+});

@@ -5,6 +5,8 @@
  * - Esc 关；J / K 或 ↑ / ↓ 换到视图里上一条 / 下一条，H / L 或 ← / → 换到看板左右列同一行；最近一次点在面板里时方向键留给面板滚动
  * - 视图顺序直接按页面上的任务元素（`data-issue-id`）排：看板每列（`data-peek-column`）一列，其他视图整页一列。
  *   Multica 由每个视图把顺序发布给宿主，这里读 DOM，显示的是什么顺序就是什么顺序
+ * - 宿主够宽（≥ 900px）时，面板打开会给视图右侧让出面板的宽度，视图并排显示、不被盖住；太窄就仍浮在视图上（Multica 只在看板 / 泳道末尾留位，
+ *   列表 / 表格 / 甘特仍被盖住，这里统一让位）
  * - 预览里照 Multica：属性栏换成标题下一排属性（状态、优先级、负责人、项目、日期、标签），不出讨论小地图、不恢复滚动位置；查找（Ctrl/⌘+F）照常
  *
  *   const peek = useIssuePeek();
@@ -61,6 +63,10 @@ export function resolveIssueClick(
   if (!e.shiftKey) return mode;
   return mode === 'peek' ? 'page' : 'peek';
 }
+
+const PANEL_WIDTH = 520;
+// 宿主宽度到这个值才给面板让位：再窄让完视图只剩几列，不如让面板浮在上面
+const MIN_HOST_WIDTH_TO_RESERVE = 900;
 
 /** 页面上代表一条任务的元素；预览面板里的（子任务行）不算 */
 const TARGET = '[data-issue-id]';
@@ -183,6 +189,17 @@ export function IssuePeekHost({ peek, children }: { peek: IssuePeek; children: R
   const { peekId, toggle } = peek;
   const hostRef = useRef<HTMLDivElement>(null);
   const hovered = useRef<string | null>(null);
+  // 宿主宽度只看 clientWidth（含 padding），让位后它不变，不会来回抖
+  const [wide, setWide] = useState(true);
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || typeof ResizeObserver === 'undefined') return;
+    const update = () => setWide(host.clientWidth >= MIN_HOST_WIDTH_TO_RESERVE);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(host);
+    return () => ro.disconnect();
+  }, []);
 
   // 空格：聚焦在任务的打开按钮上就预览它，否则预览鼠标下的那条（照 Multica，不用先 Tab 过去）
   useEffect(() => {
@@ -205,6 +222,7 @@ export function IssuePeekHost({ peek, children }: { peek: IssuePeek; children: R
       ref={hostRef}
       className="relative flex min-h-0 flex-1 flex-col"
       data-peek-open={peekId ? '' : undefined}
+      style={peekId && wide ? { paddingRight: PANEL_WIDTH + 16 } : undefined}
       onPointerOver={(e) => {
         const el = (e.target as Element).closest<HTMLElement>(TARGET);
         hovered.current = el && !el.closest(PANEL) ? (el.dataset.issueId ?? null) : null;
