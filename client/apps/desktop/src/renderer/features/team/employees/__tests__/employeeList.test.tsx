@@ -48,8 +48,13 @@ vi.mock('../../issues/CreateIssueDialog', () => ({
   ),
 }));
 vi.mock('../../issues/IssuesView', () => ({
-  IssuesView: (p: { fixed: unknown; listOnly?: boolean; empty: unknown }) => (
-    <div data-testid="issues-view">{JSON.stringify({ fixed: p.fixed, listOnly: p.listOnly })}</div>
+  IssuesView: (p: { fixed: unknown; listOnly?: boolean; empty: unknown; onCreate?: (d: Record<string, unknown>) => void }) => (
+    <>
+      <div data-testid="issues-view">{JSON.stringify({ fixed: p.fixed, listOnly: p.listOnly })}</div>
+      <button type="button" onClick={() => p.onCreate?.({ status: 'in_progress' })}>
+        group-plus
+      </button>
+    </>
   ),
 }));
 vi.mock('../../issues/detail/ExecutionLog', () => ({
@@ -322,6 +327,16 @@ describe('EmployeeDetailPage · work tab and starters preview', () => {
     expect(JSON.parse(screen.getByTestId('issues-view').textContent ?? '')).toEqual({ fixed: { assignee: ['employee:e1'] }, listOnly: true });
     fireEvent.click(screen.getByRole('tab', { name: 'work.created' }));
     expect(JSON.parse(screen.getByTestId('issues-view').textContent ?? '').fixed).toEqual({ creator: ['employee:e1'] });
+  });
+
+  it('「工作」 list group "+" opens the create dialog with that group status preset', async () => {
+    detailRoutes();
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.work' }));
+    const presets = () => screen.queryAllByRole('dialog', { name: 'create-issue' }).filter((d) => d.textContent?.includes('"status":"in_progress"'));
+    expect(presets()).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'group-plus' }));
+    await waitFor(() => expect(presets()).toHaveLength(1));
   });
 
   it('settings previews the new-chat starters: defaults when none, the written ones once complete', async () => {

@@ -22,7 +22,17 @@ vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'light', setTheme: vi.fn() }) }));
 vi.mock('../issues/IssuesView', () => ({
-  IssuesView: ({ fixed }: { fixed: unknown }) => <div data-testid="issues" data-fixed={JSON.stringify(fixed)} />,
+  IssuesView: ({ fixed, onCreate }: { fixed: unknown; onCreate?: (d: Record<string, unknown>) => void }) => (
+    <div data-testid="issues" data-fixed={JSON.stringify(fixed)}>
+      <button type="button" onClick={() => onCreate?.({ status: 'in_progress' })}>
+        group-plus
+      </button>
+    </div>
+  ),
+}));
+vi.mock('../issues/CreateIssueDialog', () => ({
+  CreateIssueDialog: ({ open, defaults }: { open: boolean; defaults?: Record<string, unknown> }) =>
+    open ? <div role="dialog" aria-label="create-issue">{JSON.stringify(defaults)}</div> : null,
 }));
 
 import { IssueCatalogProvider } from '../issues/catalog';
@@ -142,6 +152,14 @@ describe('成员详情页', () => {
     expect(JSON.parse(screen.getByTestId('issues').dataset.fixed!)).toEqual({ assignee: ['member:u1'] });
     fireEvent.click(screen.getByRole('tab', { name: 'member.work.created' }));
     await waitFor(() => expect(JSON.parse(screen.getByTestId('issues').dataset.fixed!)).toEqual({ creator: ['member:u1'] }));
+  });
+
+  it('任务列表组头的「+」打开新建任务，状态已按那一组预填', async () => {
+    page('u1');
+    await screen.findByTestId('member-detail');
+    expect(screen.queryByRole('dialog', { name: 'create-issue' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'group-plus' }));
+    expect((await screen.findByRole('dialog', { name: 'create-issue' })).textContent).toContain('"status":"in_progress"');
   });
 
   it('名册没回来前画骨架（不闪「未找到」），回来后换成资料', async () => {
