@@ -102,7 +102,7 @@ export const archiveFilters = (f: InboxFilters): InboxFilters => (f.idleOnly ? {
 export function filterItems(
   items: InboxItem[],
   f: InboxFilters,
-  { activeIssueIds, pinnedIdleKey }: { activeIssueIds?: ReadonlySet<string>; pinnedIdleKey?: string | null } = {},
+  { activeIssueIds, pinnedIdleKey }: { activeIssueIds?: { has(id: string): boolean }; pinnedIdleKey?: string | null } = {},
 ): InboxItem[] {
   return items.filter(
     (i) =>

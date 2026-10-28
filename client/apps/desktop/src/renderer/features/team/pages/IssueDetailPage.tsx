@@ -19,7 +19,7 @@
  * - `IssueDetailBody` 的 `peek` 版是任务列表里的侧边预览（issues/peek）：照 Multica variant="peek"，没有属性栏（标题下一排属性代替）、
  *   小地图、滚动恢复和「问员工」，置顶 / 删除只在「…」里，头部左边是预览的上下切换、右边是「打开完整页面」和关闭
  */
-import { AppWindow, ChevronLeft, MessageCircle, MoreHorizontal, Pin, PinOff, Trash2 } from 'lucide-react';
+import { AppWindow, Archive, Check, ChevronLeft, MessageCircle, MoreHorizontal, Pin, PinOff, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -121,12 +121,15 @@ export interface IssuePeekChrome {
 export function IssueDetailBody({
   issueId,
   extraActions,
+  onDone,
   back,
   highlightCommentId,
   peek,
 }: {
   issueId: string;
   extraActions?: ReactNode;
+  /** 收件箱嵌入时给：头部「标记为已完成」（没完成时先改成已完成）/「归档」（已完成时），点完调它把这条通知归档 */
+  onDone?: () => void;
   back?: BackLink;
   highlightCommentId?: string;
   peek?: IssuePeekChrome;
@@ -259,6 +262,7 @@ export function IssueDetailBody({
   const { docked: chatDocked, dockMaxWidth, tight: narrowHeader } = issueChatLayout(widths.box, widths.page);
   const tight = narrowHeader || Boolean(peek);
   const category = catalog.status(issue.status)?.category ?? issue.status_category;
+  const doneKey = catalog.statuses.find((s) => s.category === 'done')?.key;
 
   const breadcrumb = (
     <span className="flex min-w-0 items-center gap-1">
@@ -442,6 +446,31 @@ export function IssueDetailBody({
               </button>
             }
           />
+          {onDone &&
+            (category === 'done' || category === 'closed' ? (
+              <button
+                type="button"
+                aria-label={t('detail.archiveNotification')}
+                title={t('detail.archiveNotification')}
+                className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+                onClick={onDone}
+              >
+                <Archive className="h-4 w-4" />
+              </button>
+            ) : (
+              doneKey && (
+                <button
+                  type="button"
+                  aria-label={t('detail.markDone')}
+                  title={t('detail.markDone')}
+                  className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+                  // 改失败 / 在确认窗里取消时（change 返回 null）不归档
+                  onClick={() => void change({ status: doneKey }).then((saved) => saved && onDone())}
+                >
+                  <Check className="h-4 w-4" />
+                </button>
+              )
+            ))}
           {extraActions}
           {peek?.trailing}
         </>
@@ -577,19 +606,20 @@ export function IssueDetailBody({
 }
 
 /**
- * 嵌在别处（收件箱）时：`extraActions` 追加到头部右侧；`back` 在面包屑最前放一个返回（窄窗口回到通知列表）；
+ * 嵌在别处（收件箱）时：`extraActions` 追加到头部右侧；`onDone` 给了头部出「标记为已完成」/「归档」；`back` 在面包屑最前放一个返回（窄窗口回到通知列表）；
  * `highlightCommentId` 是这条通知的评论，打开后滚过去高亮。
  */
 export function IssueDetailPage({
   extraActions,
+  onDone,
   back,
   highlightCommentId,
-}: { extraActions?: ReactNode; back?: BackLink; highlightCommentId?: string } = {}) {
+}: { extraActions?: ReactNode; onDone?: () => void; back?: BackLink; highlightCommentId?: string } = {}) {
   const spaceId = useTeamSpaceId();
   const { issueId = '' } = useParams<{ issueId: string }>();
   return (
     <IssueCatalogProvider spaceId={spaceId}>
-      <IssueDetailBody key={issueId} issueId={issueId} extraActions={extraActions} back={back} highlightCommentId={highlightCommentId} />
+      <IssueDetailBody key={issueId} issueId={issueId} extraActions={extraActions} onDone={onDone} back={back} highlightCommentId={highlightCommentId} />
     </IssueCatalogProvider>
   );
 }

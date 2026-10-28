@@ -47,7 +47,9 @@
     "unread": "읽지 않음",
     "load_more": "더 불러오기",
     "loading_more": "불러오는 중…",
-    "retry": "다시 시도"
+    "retry": "다시 시도",
+    "activity_running": "작업 중",
+    "activity_queued": "대기 중"
   },
   "detail": {
     "select_prompt": "알림을 선택하면 자세히 볼 수 있습니다",

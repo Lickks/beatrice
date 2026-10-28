@@ -47,7 +47,9 @@
     "unread": "未读",
     "load_more": "加载更多",
     "loading_more": "加载中…",
-    "retry": "重试"
+    "retry": "重试",
+    "activity_running": "正在工作",
+    "activity_queued": "排队中"
   },
   "detail": {
     "select_prompt": "选择一条通知查看详情",

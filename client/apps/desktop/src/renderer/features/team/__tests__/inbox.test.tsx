@@ -5,7 +5,11 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
-const events = vi.hoisted(() => ({ handler: null as null | ((e: { type: string; space_id?: string; payload?: unknown }) => void) }));
+type TeamEvent = { type: string; space_id?: string; payload?: unknown };
+const events = vi.hoisted(() => {
+  const hs = new Set<(e: TeamEvent) => void>();
+  return { hs, handler: ((e: TeamEvent) => hs.forEach((h) => h(e))) as (e: TeamEvent) => void };
+});
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
 const resize = vi.hoisted(() => ({ width: 1600 }));
 
@@ -24,19 +28,26 @@ vi.mock('../issues/catalog', () => ({
         : key === 'in_review' ? { key, name: '待验收', category: 'started', color: '#0a0', is_system: false } : undefined,
   }),
 }));
-vi.mock('../events', () => ({
-  useTeamEvents: (h: (e: { type: string }) => void) => {
-    events.handler = h;
-  },
-}));
+vi.mock('../events', async () => {
+  const { useEffect } = await import('react');
+  return {
+    useTeamEvents: (h: (e: TeamEvent) => void) => {
+      useEffect(() => {
+        events.hs.add(h);
+        return () => void events.hs.delete(h);
+      }, [h]);
+    },
+  };
+});
 vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1', teamPath: (s: string, p = 'inbox') => `/team/${s}/${p}` }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 vi.mock('../pages/IssueDetailPage', () => ({
-  IssueDetailPage: ({ back, extraActions }: { back?: { label: string; onClick: () => void }; extraActions?: ReactNode }) => {
+  IssueDetailPage: ({ back, extraActions, onDone }: { back?: { label: string; onClick: () => void }; extraActions?: ReactNode; onDone?: () => void }) => {
     const { issueId, spaceId } = useParams();
     return (
       <div>
         <div data-testid="issue-detail">{`${spaceId}/${issueId}`}</div>
+        {onDone && <button onClick={onDone}>detail-done</button>}
         {back && <button onClick={back.onClick}>{`back:${back.label}`}</button>}
         {extraActions}
       </div>
@@ -325,6 +336,62 @@ describe('InboxPage idle filter', () => {
     await waitFor(() => expect(screen.queryByText('Busy')).toBeNull());
     expect(screen.getByText('Quiet')).toBeTruthy();
     expect(api.get).toHaveBeenCalledWith(expect.stringContaining('/spaces/s1/runs?status=active'));
+  });
+});
+
+describe('InboxPage activity badge & detail done', () => {
+  const renderAt = (url = '/team/s1/inbox') =>
+    render(
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+  it('shows 正在工作 / 排队中 beside the time, and run messages do not refetch the active runs', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.includes('/runs?status=active'))
+        return [{ issue_id: 'i1', status: 'queued' }, { issue_id: 'i1', status: 'running' }, { issue_id: 'i2', status: 'dispatched' }];
+      return [item({ id: 'n1', issue_id: 'i1', issue_title: 'Busy' }), item({ id: 'n2', issue_id: 'i2', issue_title: 'Waiting' }), item({ id: 'n3', issue_id: 'i3', issue_title: 'Quiet' })];
+    });
+    renderAt();
+    await screen.findByText('Busy');
+    const badge = (title: string) => within(screen.getByText(title).closest('[data-testid="inbox-row"]') as HTMLElement).queryByTestId('inbox-activity-badge');
+    await waitFor(() => expect(badge('Busy')?.textContent).toBe('list.activity_running'));
+    expect(badge('Waiting')?.textContent).toBe('list.activity_queued');
+    expect(badge('Quiet')).toBeNull();
+    const calls = () => api.get.mock.calls.filter(([p]) => String(p).includes('/runs?status=active')).length;
+    const before = calls();
+    events.handler?.({ type: 'run:message', space_id: 's1' });
+    expect(calls()).toBe(before);
+    events.handler?.({ type: 'run:completed', space_id: 's1' });
+    await waitFor(() => expect(calls()).toBe(before + 1));
+  });
+
+  it('the detail header done button archives the selected row and moves selection to the next', async () => {
+    api.get.mockResolvedValue([item({ id: 'n1', issue_id: 'i1', read: true }), item({ id: 'n2', issue_id: 'i2', issue_title: 'Other', read: true })]);
+    renderAt('/team/s1/inbox?issue=i1');
+    await screen.findByText('detail-done');
+    fireEvent.click(screen.getByText('detail-done'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/inbox/n1/archive'));
+    await waitFor(() => expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i2'));
+  });
+
+  it('the archived view has no done button (it would unarchive)', async () => {
+    api.get.mockImplementation(async (path: string) =>
+      path.includes('/archived/page')
+        ? { items: [item({ id: 'old', archived: true, read: true })], next_cursor: null, has_more: false }
+        : path.includes('/archived/facets')
+          ? { statuses: {}, priorities: {}, actors: {}, actor_names: {}, unread_count: 0 }
+          : [item({ id: 'n1', read: true })],
+    );
+    renderAt('/team/s1/inbox?issue=i1');
+    await screen.findByText('detail-done'); // 收件箱里选中了任务
+    fireEvent.click(screen.getByText('list.archived_title'));
+    fireEvent.click(await screen.findByTestId('inbox-row'));
+    await screen.findByTestId('issue-detail');
+    expect(screen.queryByText('detail-done')).toBeNull();
   });
 });
 

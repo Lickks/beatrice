@@ -218,7 +218,9 @@
     "doneEditing": "Done",
     "reactIssue": "React to issue",
     "subIssueDisplay": "Sub-issue row properties",
-    "openInWindow": "Open in new window"
+    "openInWindow": "Open in new window",
+    "markDone": "Mark as done",
+    "archiveNotification": "Archive"
   },
   "activity": {
     "system": "System",

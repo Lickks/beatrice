@@ -218,7 +218,9 @@
     "doneEditing": "완료",
     "reactIssue": "이슈에 반응 추가",
     "subIssueDisplay": "하위 작업 행에 표시할 속성",
-    "openInWindow": "새 창에서 열기"
+    "openInWindow": "새 창에서 열기",
+    "markDone": "완료로 표시",
+    "archiveNotification": "보관"
   },
   "activity": {
     "system": "System",

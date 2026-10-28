@@ -218,7 +218,9 @@
     "doneEditing": "完成",
     "reactIssue": "給任務加表情",
     "subIssueDisplay": "子任務列顯示的屬性",
-    "openInWindow": "在新視窗開啟"
+    "openInWindow": "在新視窗開啟",
+    "markDone": "標記為已完成",
+    "archiveNotification": "歸檔"
   },
   "activity": {
     "system": "系統",

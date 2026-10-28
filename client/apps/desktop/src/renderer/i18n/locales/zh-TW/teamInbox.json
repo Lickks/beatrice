@@ -47,7 +47,9 @@
     "unread": "未讀",
     "load_more": "載入更多",
     "loading_more": "載入中…",
-    "retry": "重試"
+    "retry": "重試",
+    "activity_running": "正在工作",
+    "activity_queued": "排隊中"
   },
   "detail": {
     "select_prompt": "選擇一條通知查看詳情",

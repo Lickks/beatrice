@@ -64,7 +64,7 @@ import {
   type InboxView,
 } from '../inbox/inboxModel';
 import { GoalDetailEmbed, IssueDetailEmbed } from '../inbox/IssueDetailEmbed';
-import { useActiveIssueIds } from '../inbox/useActiveIssueIds';
+import { useActiveIssueIds, type IssueActivity } from '../inbox/useActiveIssueIds';
 import { GoalStatusIcon } from '../goals/GoalBits';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
@@ -219,12 +219,15 @@ function InboxRow({
   onSelect,
   onContextMenu,
   actions,
+  activity,
   t,
   lang,
 }: {
   item: InboxItem;
   view: InboxView;
   selected: boolean;
+  /** 这条任务上数字员工的状态；时间旁出「正在工作 / 排队中」（只给徽标，不弹悬停卡，照 Multica） */
+  activity?: IssueActivity;
   onSelect: () => void;
   onContextMenu: (e: MouseEvent) => void;
   actions: RowActions;
@@ -335,7 +338,15 @@ function InboxRow({
               {item.failed ? failureLabel(t, item.failure_text, lang) : detailLabel(t, item, statusName, lang)}
             </span>
           </p>
-          <span className={cn('shrink-0 text-12', meta)}>{timeAgo(item.created_at)}</span>
+          <div className={cn('flex shrink-0 items-center gap-2 text-12', meta)}>
+            {activity && (
+              <span data-testid="inbox-activity-badge" data-activity={activity} className="flex items-center gap-1">
+                {activity === 'running' && <span className="size-1.5 animate-pulse rounded-full bg-[var(--accent-cta-bg)]" aria-hidden />}
+                {t(activity === 'running' ? 'list.activity_running' : 'list.activity_queued')}
+              </span>
+            )}
+            <span>{timeAgo(item.created_at)}</span>
+          </div>
         </div>
       </div>
       {/* 未读：行尾状态点，同 Solo 会话列表（失败红、其余绿；选中行反白） */}
@@ -384,7 +395,7 @@ function FilterMenu({
 }: {
   items: InboxItem[];
   /** 有数字员工在跑的任务（「没有数字员工在工作」的计数用；已归档视图没有这一项） */
-  activeIssueIds: ReadonlySet<string>;
+  activeIssueIds: { has(id: string): boolean };
   /** 已归档视图：选项和计数取服务端（列表是分页的） */
   facets?: ArchivedFacets | null;
   filters: InboxFilters;
@@ -905,6 +916,7 @@ function InboxBody() {
                   setMenu({ item, x: e.clientX, y: e.clientY });
                 }}
                 actions={actions}
+                activity={item.issue_id ? activeIssueIds.get(item.issue_id) : undefined}
                 t={t}
                 lang={i18n?.language ?? 'en'}
               />
@@ -944,6 +956,7 @@ function InboxBody() {
             commentId={selected.details?.comment_id ? String(selected.details.comment_id) : undefined}
             returnTo={returnTo}
             onBack={detailOnly ? () => setSelectedKey('') : undefined}
+            onDone={view === 'inbox' ? () => actions.onToggleArchive(selected) : undefined}
           />
         ) : selected?.goal_id ? (
           <GoalDetailEmbed

@@ -47,7 +47,9 @@
     "unread": "Unread",
     "load_more": "Load more",
     "loading_more": "Loading…",
-    "retry": "Retry"
+    "retry": "Retry",
+    "activity_running": "Working",
+    "activity_queued": "Queued"
   },
   "detail": {
     "select_prompt": "Select a notification to view details",
