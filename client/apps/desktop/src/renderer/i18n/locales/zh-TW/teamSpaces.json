@@ -85,12 +85,7 @@
     "descriptionHint": "給成員看的一句話簡介，只顯示在這裡，不會發給數位員工；要讓數位員工知道的寫進下面的「上下文」。",
     "copySlug": "複製 URL",
     "slugCopied": "已複製 URL",
-    "copyFailed": "複製失敗",
-    "save": "保存",
-    "discard": "放棄",
-    "keepEditing": "繼續編輯",
-    "unsavedTitle": "有未儲存的修改",
-    "unsavedBody": "「空間資訊」裡的修改還沒儲存。儲存後再走，還是放棄這些修改？"
+    "copyFailed": "複製失敗"
   },
   "members": {
     "title": "成員（{{count}}）",

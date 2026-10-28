@@ -85,12 +85,7 @@
     "descriptionHint": "A one-line summary for members, shown only here and not sent to AI employees. Put what they should know in Context below.",
     "copySlug": "Copy URL",
     "slugCopied": "URL copied",
-    "copyFailed": "Copy failed",
-    "save": "Save",
-    "discard": "Discard",
-    "keepEditing": "Keep editing",
-    "unsavedTitle": "You have unsaved changes",
-    "unsavedBody": "Changes to the workspace details aren't saved yet. Save them first, or discard them?"
+    "copyFailed": "Copy failed"
   },
   "members": {
     "title": "Members ({{count}})",

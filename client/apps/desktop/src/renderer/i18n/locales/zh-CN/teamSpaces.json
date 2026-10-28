@@ -85,12 +85,7 @@
     "descriptionHint": "给成员看的一句话简介，只显示在这里，不会发给数字员工；要让数字员工知道的写进下面的「上下文」。",
     "copySlug": "复制 URL",
     "slugCopied": "已复制 URL",
-    "copyFailed": "复制失败",
-    "save": "保存",
-    "discard": "放弃",
-    "keepEditing": "继续编辑",
-    "unsavedTitle": "有未保存的修改",
-    "unsavedBody": "「空间信息」里的修改还没保存。保存后再走，还是放弃这些修改？"
+    "copyFailed": "复制失败"
   },
   "members": {
     "title": "成员（{{count}}）",

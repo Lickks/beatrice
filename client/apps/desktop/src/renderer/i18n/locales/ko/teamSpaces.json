@@ -85,12 +85,7 @@
     "descriptionHint": "멤버를 위한 한 줄 소개로 여기에만 표시되고 AI 직원에게는 보내지지 않습니다. AI 직원이 알아야 할 내용은 아래 '컨텍스트'에 쓰세요.",
     "copySlug": "URL 복사",
     "slugCopied": "URL을 복사했습니다",
-    "copyFailed": "복사하지 못했습니다",
-    "save": "Save",
-    "discard": "버리기",
-    "keepEditing": "계속 편집",
-    "unsavedTitle": "저장하지 않은 변경 사항이 있습니다",
-    "unsavedBody": "'공간 정보'의 변경 사항이 아직 저장되지 않았습니다. 저장하고 이동할까요, 아니면 버릴까요?"
+    "copyFailed": "복사하지 못했습니다"
   },
   "members": {
     "title": "Members ({{count}})",

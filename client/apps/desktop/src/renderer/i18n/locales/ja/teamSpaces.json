@@ -85,12 +85,7 @@
     "descriptionHint": "メンバー向けの一行紹介で、ここにだけ表示され AI 社員には送られません。AI 社員に伝えたいことは下の「コンテキスト」に。",
     "copySlug": "URL をコピー",
     "slugCopied": "URL をコピーしました",
-    "copyFailed": "コピーできませんでした",
-    "save": "Save",
-    "discard": "破棄",
-    "keepEditing": "編集を続ける",
-    "unsavedTitle": "保存していない変更があります",
-    "unsavedBody": "「スペース情報」の変更はまだ保存されていません。保存してから移動しますか、それとも破棄しますか？"
+    "copyFailed": "コピーできませんでした"
   },
   "members": {
     "title": "Members ({{count}})",

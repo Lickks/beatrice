@@ -1,6 +1,6 @@
 // Team · 团队空间与成员：D-204 新建团队空间后切进去；D-205 设置·成员；D-206 设置·通用改名称和任务前缀；
 // D-289 中文名称自动转拼音生成 URL、转不了的字符提示手动确认；D-369 设置·标签；D-1545 标签使用数、删除确认写影响数量、取色器；D-370 设置·属性；D-464 设置·属性删除；D-371 设置导航分组（个人在最上、组头带头像名字）、900 宽仍竖排；
-// D-379 通用页圆形图标与未保存提示；D-380 窄于 768 时导航是分组下拉；D-389 900 宽直接打开后面的分区时它在竖排导航里露出并高亮。
+// D-379 通用页圆形图标与改完自动存；D-380 窄于 768 时导航是分组下拉；D-389 900 宽直接打开后面的分区时它在竖排导航里露出并高亮。
 // 临时号、任务经控制面对外接口准备，团队空间收尾经接口删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -170,7 +170,7 @@ test(acc.case('D-206', '设置·通用改名称、在弹窗里确认改任务前
 
   const newName = `${space.name}-x`;
   await page.getByLabel('名称', { exact: true }).fill(newName);
-  await press(page.getByRole('button', { name: '保存', exact: true }));
+  await page.getByLabel('名称', { exact: true }).press('Enter');
   await until(async () => (await switcher().innerText()).includes(newName), '左上角切换器没有显示新名称');
 
   await press(page.getByRole('button', { name: '修改前缀…', exact: true }));
@@ -331,33 +331,33 @@ test(acc.case('D-371', '设置导航按组分（个人在最上、组头带头�
   });
 });
 
-test(acc.case('D-379', '设置·通用：点圆形图标选表情保存；有未保存的修改时切页签先问保存 / 放弃'), async () => {
+test(acc.case('D-379', '设置·通用：改完自动存，没有「保存」按钮：点圆形图标选表情就存；描述、名称离开输入框就存；名称清空会恢复'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const remote = () => api('GET', `/team/v1/spaces/${space.id}`, { token: me.token });
   await openSettings(space, 'general');
   await seen(page.getByText(/不会发给数字员工/), '「描述」下面没有说明它显示在哪');
+  assert.equal(await page.getByRole('button', { name: '保存', exact: true }).count(), 0, '通用页还留着「保存」按钮');
 
   await press(page.getByRole('button', { name: '更换图标', exact: true }));
   await press(page.getByRole('option', { name: '🚀', exact: true }));
-  await press(page.getByRole('button', { name: '保存', exact: true }));
-  await until(async () => (await remote()).icon === '🚀', '选的图标没有保存到服务端');
+  await until(async () => (await remote()).icon === '🚀', '选的图标没有自动保存到服务端');
 
   const nav = page.getByRole('navigation', { name: '设置', exact: true });
   const desc = page.getByLabel('描述', { exact: true });
-  await desc.fill('acc-没保存的描述');
+  await desc.fill('acc-自动存的描述');
   await press(nav.getByRole('button', { name: '成员', exact: true }));
-  const ask = page.getByRole('alertdialog');
-  await seen(ask.getByText('有未保存的修改', { exact: true }), '有未保存的修改时切页签没有提示');
-  await press(ask.getByRole('button', { name: '继续编辑', exact: true }));
-  await ask.waitFor({ state: 'detached' });
-  assert.equal(await desc.inputValue(), 'acc-没保存的描述', '选「继续编辑」后改动没了');
-  assert.equal(await page.getByRole('heading', { level: 2, name: '通用', exact: true }).count(), 1, '选「继续编辑」后不在「通用」了');
+  await seen(page.getByRole('heading', { name: '成员', exact: true }), '改了描述后切页签被拦住了');
+  assert.equal(await page.getByRole('alertdialog').count(), 0, '切页签时还弹出了「未保存」提示');
+  await until(async () => (await remote()).description === 'acc-自动存的描述', '离开输入框后描述没有自动保存到服务端');
 
-  await press(nav.getByRole('button', { name: '成员', exact: true }));
-  await press(page.getByRole('alertdialog').getByRole('button', { name: '放弃', exact: true }));
-  await seen(page.getByRole('heading', { name: '成员', exact: true }), '选「放弃」后没有到「成员」');
-  assert.equal((await remote()).description, '', '放弃的描述被存到了服务端');
+  await press(nav.getByRole('button', { name: '通用', exact: true }));
+  const name = page.getByLabel('名称', { exact: true });
+  const original = await name.inputValue();
+  await name.fill('');
+  await desc.focus();
+  await until(async () => (await name.inputValue()) === original, '名称清空后没有恢复成原来的名称');
+  assert.equal((await remote()).name, original, '空名称被存到了服务端');
 });
 
 test(acc.case('D-380', '窄于 768 的设置页：导航换成按分组排的下拉，选一项就切过去'), async () => {

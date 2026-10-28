@@ -4,7 +4,6 @@
  * 「团队空间」组头是空间头像和名字；每项带 Solo 设置导航同款线性图标；顶部有搜索框（settings/SettingsSearch），
  * 选中结果切到对应分区，分区里带 `data-settings-anchor` 的那一行滚进视野并闪一下。
  * 只有所有者 / 管理员能改的分区（ADMIN_ONLY_TABS），普通成员在左栏看到锁，页内顶部是「你只能查看此页」提示卡（ReadOnlyNotice）。
- * 切页签前先问当前分区能不能走（「通用」有没保存的修改时问保存 / 放弃，见 settings/leaveGuard）。
  * 断点照 Multica settings-page：窗口 ≥768 一直是左侧竖排导航（带分组小标题，当前项滚进可视区），
  * 窄于 768 时导航换成搜索框下面一个按分组排的下拉（SETTINGS_GROUPS 的顺序）。所有分区共用一个居中的内容宽度，顶部是分区大标题，
  * 分区内的小节标题用 Solo 设置的分区标题样式（SETTINGS_SECTION_TITLE_CLASS）。
@@ -56,7 +55,6 @@ import { ReadOnlyNotice } from './settings/ReadOnlyNotice';
 import { SettingsSearch } from './settings/SettingsSearch';
 import { TemplatesSettings } from './settings/TemplatesSettings';
 import { WakeupsSettings } from './settings/WakeupsSettings';
-import { SettingsLeaveGuardContext, type LeaveGuard } from './settings/leaveGuard';
 import { WorkflowsSettings } from './settings/WorkflowsSettings';
 import type { SettingsSearchDoc } from './settings/searchIndex';
 
@@ -130,17 +128,12 @@ export function SettingsPage() {
   // 搜索选中某一行：n 保证连选同一行也再闪一次
   const [jump, setJump] = useState<{ anchor: string; n: number } | null>(null);
   const active = SETTINGS_TABS.find((tab) => tab.id === params.get('tab')) ?? SETTINGS_TABS[0];
-  // 分区有没保存的修改时先问（「通用」登记的 leave guard），选了继续编辑就不切
-  const guard = useRef<LeaveGuard | null>(null);
-  const select = async (id: string) => {
-    if (id !== active.id) {
-      if (guard.current && !(await guard.current())) return false;
-      setParams({ tab: id }, { replace: true });
-    }
-    return true;
+  const select = (id: string) => {
+    if (id !== active.id) setParams({ tab: id }, { replace: true });
   };
-  const selectResult = async (doc: SettingsSearchDoc) => {
-    if (await select(doc.tab)) setJump(doc.anchor ? { anchor: doc.anchor, n: Date.now() } : null);
+  const selectResult = (doc: SettingsSearchDoc) => {
+    select(doc.tab);
+    setJump(doc.anchor ? { anchor: doc.anchor, n: Date.now() } : null);
   };
   // 目标分区刚切过来时行还没渲染（要等数据），最多等 1.5 秒；找到后滚到视野中间，闪 1.6 秒
   useEffect(() => {
@@ -179,7 +172,7 @@ export function SettingsPage() {
         type="button"
         aria-current={selected ? 'page' : undefined}
         title={readOnly && ADMIN_ONLY_TABS.has(tab.id) ? t('settings.adminOnly') : undefined}
-        onClick={() => void select(tab.id)}
+        onClick={() => select(tab.id)}
         className={cn(
           // 和左侧主导航同一种行与选中态（选中项悬停不变浅，白字不会看不见）
           NAV_ROW_CLASS,
@@ -210,7 +203,7 @@ export function SettingsPage() {
     <select
       aria-label={t('nav.settings')}
       value={active.id}
-      onChange={(e) => void select(e.target.value)}
+      onChange={(e) => select(e.target.value)}
       className="h-9 w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 text-14 text-[var(--text-primary)]"
     >
       {SETTINGS_GROUPS.map((group) => (
@@ -230,14 +223,14 @@ export function SettingsPage() {
       <div className={cn('flex h-full', narrow && 'flex-col')}>
         {narrow ? (
           <div className="shrink-0 border-b border-[var(--border-default)] px-4 py-3">
-            <SettingsSearch tabIds={TAB_IDS} onSelect={(doc) => void selectResult(doc)}>
+            <SettingsSearch tabIds={TAB_IDS} onSelect={selectResult}>
               {picker}
             </SettingsSearch>
           </div>
         ) : (
           <nav ref={navRef} aria-label={t('nav.settings')}
             className="w-52 shrink-0 overflow-y-auto border-r border-[var(--border-default)] p-2">
-            <SettingsSearch tabIds={TAB_IDS} onSelect={(doc) => void selectResult(doc)}>
+            <SettingsSearch tabIds={TAB_IDS} onSelect={selectResult}>
               {NAV_GROUPS.map((group) => (
                 <div key={group.id} role="group" aria-label={t(`settings.groups.${group.id}`)} className="mb-3 last:mb-0">
                   <div className="flex items-center gap-2 px-3 pb-1 pt-2 text-12 font-medium text-[var(--text-tertiary)]">
@@ -256,9 +249,7 @@ export function SettingsPage() {
               {t(`settings.${active.id}`)}
             </h2>
             {readOnly && ADMIN_ONLY_TABS.has(active.id) && <ReadOnlyNotice names={admins} />}
-            <SettingsLeaveGuardContext.Provider value={guard}>
-              <active.Component />
-            </SettingsLeaveGuardContext.Provider>
+            <active.Component />
           </div>
         </div>
       </div>
