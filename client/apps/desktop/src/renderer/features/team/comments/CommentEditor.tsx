@@ -157,7 +157,7 @@ function triggerAt(view: EditorView): ComposerTrigger | null {
 }
 
 const LIST_LINE = /^\s*([-+*]|\d+[.)])\s/;
-const FENCE_LINE = /^ {0,3}(```|~~~)/;
+const FENCE_LINE = /^ {0,3}(```|~~~|\$\$\s*$)/;
 const TABLE_LINE = /^\s*\|/;
 const QUOTE_LINE = /^\s*>/;
 /** 粘贴的纯文本里有 Markdown 结构（列表、围栏、行内代码、标题、引用、加粗、链接、图片、表格）时按 Markdown 插入 */

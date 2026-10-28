@@ -549,6 +549,16 @@
     "copied": "Copied",
     "failed": "Couldn't load the preview"
   },
+  "codeBlock": {
+    "language": "Language",
+    "showPreview": "Show preview",
+    "showSource": "Show source"
+  },
+  "math": {
+    "source": "LaTeX formula",
+    "edit": "Edit formula",
+    "empty": "Empty formula"
+  },
   "threadNav": {
     "label": "Thread navigation",
     "replyLabel": "Reply from {{author}}: {{title}}",

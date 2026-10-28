@@ -544,6 +544,16 @@
     "copied": "コピーしました",
     "failed": "プレビューを読み込めませんでした"
   },
+  "codeBlock": {
+    "language": "言語",
+    "showPreview": "プレビューを表示",
+    "showSource": "ソースを表示"
+  },
+  "math": {
+    "source": "LaTeX 数式",
+    "edit": "数式を編集",
+    "empty": "空の数式"
+  },
   "threadNav": {
     "label": "スレッドナビゲーション",
     "replyLabel": "{{author}} の返信：{{title}}",

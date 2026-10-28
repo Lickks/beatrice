@@ -544,6 +544,16 @@
     "copied": "복사됨",
     "failed": "미리보기를 불러오지 못했습니다"
   },
+  "codeBlock": {
+    "language": "언어",
+    "showPreview": "미리보기 표시",
+    "showSource": "소스 표시"
+  },
+  "math": {
+    "source": "LaTeX 수식",
+    "edit": "수식 편집",
+    "empty": "빈 수식"
+  },
   "threadNav": {
     "label": "토론 탐색",
     "replyLabel": "{{author}}의 답글: {{title}}",

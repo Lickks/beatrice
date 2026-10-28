@@ -544,6 +544,16 @@
     "copied": "已複製",
     "failed": "預覽載入失敗"
   },
+  "codeBlock": {
+    "language": "語言",
+    "showPreview": "顯示預覽",
+    "showSource": "顯示原始碼"
+  },
+  "math": {
+    "source": "LaTeX 公式",
+    "edit": "編輯公式",
+    "empty": "空公式"
+  },
   "threadNav": {
     "label": "討論導覽",
     "replyLabel": "{{author}} 的回覆：{{title}}",

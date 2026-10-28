@@ -544,6 +544,16 @@
     "copied": "已复制",
     "failed": "预览加载失败"
   },
+  "codeBlock": {
+    "language": "语言",
+    "showPreview": "显示预览",
+    "showSource": "显示源码"
+  },
+  "math": {
+    "source": "LaTeX 公式",
+    "edit": "编辑公式",
+    "empty": "空公式"
+  },
   "threadNav": {
     "label": "讨论导航",
     "replyLabel": "{{author}} 的回复：{{title}}",

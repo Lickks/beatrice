@@ -1,0 +1,218 @@
+// @vitest-environment jsdom
+import { getSchema } from '@tiptap/core';
+import Document from '@tiptap/extension-document';
+import HardBreak from '@tiptap/extension-hard-break';
+import Paragraph from '@tiptap/extension-paragraph';
+import Text from '@tiptap/extension-text';
+import type { EditorView } from '@tiptap/pm/view';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { mountHtml, unmountHtml } = vi.hoisted(() => ({ mountHtml: vi.fn(), unmountHtml: vi.fn() }));
+
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { mountHtml, unmountHtml } }));
+vi.mock('@/components/chat/MarkdownMermaidBlock', () => ({
+  MarkdownMermaidBlock: ({ raw }: { raw: string }) => <div data-testid="mermaid">{raw}</div>,
+}));
+
+import { ComposerBulletList, ComposerListItem, ComposerOrderedList } from '@/components/new-chat/ComposerListNodes';
+
+import { CommentEditor, markdownToDoc, TeamMention } from '../CommentEditor';
+import { fenceLanguage, highlightSpans } from '../richCode';
+import { RICH_EXTENSIONS, richToMarkdown } from '../richMarkdown';
+
+const schema = getSchema([Document, Paragraph, Text, HardBreak, TeamMention, ComposerListItem, ComposerBulletList, ComposerOrderedList, ...RICH_EXTENSIONS]);
+const rt = (md: string) => richToMarkdown(schema.nodeFromJSON(markdownToDoc(md, true)).content);
+const types = (md: string) => markdownToDoc(md, true).content?.map((n) => n.type);
+
+beforeEach(() => {
+  mountHtml.mockReset();
+  unmountHtml.mockReset();
+  mountHtml.mockResolvedValue('cindy-mcp-app://00000000-0000-0000-0000-000000000000-view/resource');
+  unmountHtml.mockResolvedValue(true);
+});
+afterEach(cleanup);
+
+type Dom = HTMLElement & { editor: { view: EditorView; getJSON: () => { content?: { type: string }[] } } };
+
+async function mount(initial = '') {
+  let md = initial;
+  const { container } = render(<CommentEditor lists initial={initial} label="desc" onChange={(v) => (md = v)} onTrigger={() => {}} onKeyDown={() => false} />);
+  const dom = await waitFor(() => {
+    const el = container.querySelector('[aria-label="desc"]') as Dom | null;
+    if (!el?.editor) throw new Error('editor not ready');
+    return el;
+  });
+  return { dom, md: () => md };
+}
+
+function type(view: EditorView, keys: string) {
+  for (const ch of keys) {
+    if (ch === '\n') {
+      const ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      if (!view.someProp('handleKeyDown', (f) => f(view, ev))) throw new Error('Enter not handled');
+      continue;
+    }
+    const { from, to } = view.state.selection;
+    if (!view.someProp('handleTextInput', (f) => f(view, from, to, ch, () => view.state.tr.insertText(ch, from, to)))) {
+      view.dispatch(view.state.tr.insertText(ch, from, to));
+    }
+  }
+}
+
+describe('highlightSpans', () => {
+  it('returns offsets into the code text, entities counted as one character', () => {
+    const code = 'const a = "x" < 1;';
+    const spans = highlightSpans(code, 'js');
+    expect(spans.length).toBeGreaterThan(0);
+    const byClass = (cls: string) => spans.filter((s) => s[2].includes(cls)).map(([f, t]) => code.slice(f, t));
+    expect(byClass('hljs-keyword')).toContain('const');
+    expect(byClass('hljs-string')).toContain('"x"');
+    expect(byClass('hljs-number')).toContain('1');
+  });
+
+  it('is empty for unknown languages, empty code, and oversized code', () => {
+    expect(highlightSpans('x', 'nope-lang')).toEqual([]);
+    expect(highlightSpans('x', null)).toEqual([]);
+    expect(highlightSpans('', 'js')).toEqual([]);
+    expect(highlightSpans('a'.repeat(20_001), 'js')).toEqual([]);
+  });
+
+  it('takes the first word of the fence info as the language', () => {
+    expect(fenceLanguage('HTML title="x"')).toBe('html');
+    expect(fenceLanguage(null)).toBe('');
+  });
+});
+
+describe('公式的 Markdown 往返', () => {
+  it.each(['$x^2$', '勾股：$a^2+b^2=c^2$，对吧', '$$\nE = mc^2\n$$', '$$x+y$$', '$$\n\\frac{a}{b}\n$$\n\n后一段'])('往返不变：%s', (md) => {
+    expect(rt(md)).toBe(md);
+  });
+
+  it('reads $..$ as inline math and $$ as a block, but leaves currency alone', () => {
+    expect(types('$$\nx\n$$')).toEqual(['blockMath']);
+    expect(markdownToDoc('a $x$ b', true).content?.[0].content?.map((n) => n.type)).toEqual(['text', 'inlineMath', 'text']);
+    expect(markdownToDoc('$5 和 $10', true).content?.[0].content?.map((n) => n.type)).toEqual(['text']);
+    expect(rt('$5 和 $10')).toBe('$5 和 $10');
+  });
+
+  it('keeps code fences containing $$ as code', () => {
+    expect(types('```\n$$\nx\n$$\n```')).toEqual(['codeBlock']);
+    expect(rt('```\n$$\nx\n$$\n```')).toBe('```\n$$\nx\n$$\n```');
+  });
+});
+
+describe('编辑器里的公式', () => {
+  it('typing $x^2$ turns into an inline formula, saved back as $..$', async () => {
+    const { dom, md } = await mount();
+    act(() => type(dom.editor.view, '勾股 $x^2$'));
+    await waitFor(() => expect(dom.querySelector('[data-math="inline"] .katex')).toBeTruthy());
+    expect(md()).toBe('勾股 $x^2$');
+  });
+
+  it('click opens the source; Enter commits the change; emptying deletes it', async () => {
+    const { dom, md } = await mount('$a$');
+    const view = await waitFor(() => {
+      const el = dom.querySelector('[data-math="inline"] [role="button"]') as HTMLElement | null;
+      if (!el) throw new Error('math not mounted');
+      return el;
+    });
+    fireEvent.click(view);
+    const input = dom.querySelector('[data-math="inline"] input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'b+c' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(md()).toBe('$b+c$'));
+
+    fireEvent.click(dom.querySelector('[data-math="inline"] [role="button"]')!);
+    const again = dom.querySelector('[data-math="inline"] input') as HTMLInputElement;
+    fireEvent.change(again, { target: { value: '  ' } });
+    fireEvent.keyDown(again, { key: 'Enter' });
+    await waitFor(() => expect(dom.querySelector('[data-math]')).toBeNull());
+  });
+
+  it('$$ + Enter makes a block formula; Ctrl+Enter commits the source', async () => {
+    const { dom, md } = await mount();
+    act(() => type(dom.editor.view, '$$\n'));
+    const area = await waitFor(() => {
+      const el = dom.querySelector('[data-math="block"] textarea') as HTMLTextAreaElement | null;
+      if (!el) throw new Error('block math not editing');
+      return el;
+    });
+    fireEvent.change(area, { target: { value: '\\frac{a}{b}' } });
+    fireEvent.keyDown(area, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(dom.querySelector('[data-math="block"] .katex-display')).toBeTruthy());
+    expect(md()).toBe('$$\n\\frac{a}{b}\n$$');
+  });
+});
+
+describe('编辑器里的代码块', () => {
+  it('shows the language, highlights it, and edits it from the header', async () => {
+    const { dom, md } = await mount('```js\nconst a = 1;\n```');
+    const input = await waitFor(() => {
+      const el = dom.querySelector('input[aria-label="codeBlock.language"]') as HTMLInputElement | null;
+      if (!el) throw new Error('header not mounted');
+      return el;
+    });
+    expect(input.value).toBe('js');
+    expect(dom.querySelector('pre code .hljs-keyword')?.textContent).toBe('const');
+
+    fireEvent.change(input, { target: { value: 'python' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(md()).toBe('```python\nconst a = 1;\n```'));
+
+    const next = dom.querySelector('input[aria-label="codeBlock.language"]') as HTMLInputElement;
+    next.value = '';
+    fireEvent.blur(next);
+    await waitFor(() => expect(md()).toBe('```\nconst a = 1;\n```'));
+  });
+
+  it('only recomputes highlighting for the block that changed', async () => {
+    const { dom } = await mount('```js\nlet a = 1;\n```\n\n```js\nlet b = 2;\n```');
+    await waitFor(() => expect(dom.querySelectorAll('pre code .hljs-keyword').length).toBe(2));
+    const second = dom.querySelectorAll('pre code .hljs-keyword')[1];
+    const view = dom.editor.view;
+    // 在第一个块末尾打字；第二个块的高亮 DOM 不重建
+    let pos = 0;
+    view.state.doc.descendants((n, p) => {
+      if (n.type.name === 'codeBlock' && !pos) pos = p + n.nodeSize - 1;
+    });
+    act(() => view.dispatch(view.state.tr.insertText('0', pos)));
+    await waitFor(() => expect(dom.textContent).toContain('let a = 1;0'));
+    expect(dom.querySelectorAll('pre code .hljs-keyword')[1]).toBe(second);
+  });
+
+  it('mermaid: preview above the source, toggle hides it', async () => {
+    const { dom } = await mount('```mermaid\ngraph TD; A-->B\n```');
+    const preview = await waitFor(() => {
+      const el = dom.querySelector('[data-code-preview="mermaid"]');
+      if (!el) throw new Error('no preview');
+      return el;
+    });
+    expect(preview.textContent).toContain('graph TD; A-->B');
+    expect(dom.querySelector('pre code')?.textContent).toBe('graph TD; A-->B');
+    fireEvent.click(dom.querySelector('button[aria-pressed="true"]')!);
+    expect(dom.querySelector('[data-code-preview]')).toBeNull();
+  });
+
+  it('html: preview runs in the sandboxed cindy-mcp-app frame, source stays in the doc, toggle shows it', async () => {
+    const { dom, md } = await mount('```html\n<p id="x">hi</p>\n```');
+    const frame = await waitFor(() => {
+      const f = dom.querySelector('[data-code-preview="html"] iframe');
+      if (!f) throw new Error('no frame');
+      return f as HTMLIFrameElement;
+    });
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(frame.getAttribute('src')).toMatch(/^cindy-mcp-app:\/\//);
+    expect(mountHtml).toHaveBeenCalledWith(expect.stringContaining('<p id="x">hi</p>'));
+    expect(dom.querySelector('pre')?.className).toContain('sr-only');
+    expect(md()).toBe('```html\n<p id="x">hi</p>\n```');
+
+    fireEvent.click(dom.querySelector('button[aria-pressed="true"]')!);
+    expect(dom.querySelector('[data-code-preview]')).toBeNull();
+    expect(dom.querySelector('pre')?.className).not.toContain('sr-only');
+  });
+});
