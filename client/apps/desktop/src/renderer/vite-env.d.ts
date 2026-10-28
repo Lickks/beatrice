@@ -1182,6 +1182,8 @@ interface ElectronAPI {
     /** 本机文件夹打成 zip 传成 blob（项目资源「从本机文件夹上传」），返回 blob 视图 */
     uploadFolder: (spaceId: string, folderPath: string) => Promise<unknown>;
     openBlob: (blobId: string, filename: string) => Promise<{ path: string }>;
+    /** 弹「另存为」把文件存到用户选的位置；用户取消返回 canceled: true */
+    saveBlob: (blobId: string, filename: string) => Promise<{ canceled: boolean; path?: string }>;
     /** 文件字节，应用内预览附件用（超过 30 MB 报 413） */
     readBlob: (blobId: string) => Promise<Uint8Array>;
     /** 把 HTML 交给隔离页托管，返回 iframe 地址（cindy-mcp-app:，自带 CSP）；用完 unmountHtmlPreview */

@@ -1121,6 +1121,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('team:uploadFolder', spaceId, folderPath),
     openBlob: (blobId: string, filename: string): Promise<{ path: string }> =>
       ipcRenderer.invoke('team:openBlob', blobId, filename),
+    saveBlob: (blobId: string, filename: string): Promise<{ canceled: boolean; path?: string }> =>
+      ipcRenderer.invoke('team:saveBlob', blobId, filename),
     readBlob: (blobId: string): Promise<Uint8Array> => ipcRenderer.invoke('team:readBlob', blobId),
     mountHtmlPreview: (html: string): Promise<string> => ipcRenderer.invoke('team:htmlPreview:mount', html),
     unmountHtmlPreview: (url: string): Promise<boolean> => ipcRenderer.invoke('team:htmlPreview:unmount', url),

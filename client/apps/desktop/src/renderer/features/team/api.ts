@@ -68,6 +68,14 @@ export const teamApi = {
       throw decodeTeamError(error);
     }
   },
+  /** 附件「下载」：弹另存为；用户取消返回 false */
+  saveBlob: async (blobId: string, filename: string): Promise<boolean> => {
+    try {
+      return !(await window.electronAPI.team.saveBlob(blobId, filename)).canceled;
+    } catch (error) {
+      throw decodeTeamError(error);
+    }
+  },
   /** 应用内预览：文件字节（超过 30 MB 报 413 team_preview_too_large） */
   readBlob: async (blobId: string): Promise<Uint8Array> => {
     try {
