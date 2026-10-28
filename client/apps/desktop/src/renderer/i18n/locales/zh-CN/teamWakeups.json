@@ -185,7 +185,10 @@
     "missing_events": "请至少选择一个事件。",
     "instruction_invalid": "请输入指令，最多 12,000 个 UTF-8 字节。",
     "future_time": "请选择未来的时间。",
-    "until_future": "截止日需晚于今天。"
+    "until_future": "截止日需晚于今天。",
+    "shortcut": "Ctrl/⌘ + Enter 创建",
+    "pick_issue": "选择要添加唤醒的任务",
+    "pick_issue_hint": "唤醒属于该任务，并随任务结束而停止。"
   },
   "system": {
     "badge": "系统",
@@ -244,7 +247,14 @@
     "batch_success": "已关闭 {{count}} 条唤醒",
     "results": "第 {{page}} 页 · 共 {{count}} 项",
     "previous": "上一页",
-    "next_page": "下一页"
+    "next_page": "下一页",
+    "source_all": "来源：全部",
+    "all_triggers": "所有触发方式",
+    "all_agents": "所有数字员工",
+    "search": "搜索任务或数字员工",
+    "empty_filtered": "没有匹配的唤醒",
+    "clear_filters": "清除筛选",
+    "actions": "操作"
   },
   "settings": {
     "title": "唤醒",

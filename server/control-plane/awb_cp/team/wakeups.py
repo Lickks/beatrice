@@ -1596,7 +1596,7 @@ class WakeupService:
 
     def inventory(self, session: Session, space_id: str, *, scope: str, kind: str = "all", source: str = "",
                   employee_id: str = "", search: str = "", offset: int = 0, limit: int = 50) -> dict[str, Any]:
-        """全空间的规则（不含指令），按 进行中 / 已暂停 / 已结束 分组计数、分页。"""
+        """全空间的规则（不含指令），按 进行中 / 已暂停 / 已结束 分组计数、分页。search 匹配任务编号 / 标题 / 被唤醒的数字员工名。"""
         # ponytail: 全空间读进内存再分组（启用上限 1000 条），历史规则多到拖慢时改成 SQL 分页
         rules = list(session.scalars(select(tm.TeamWakeup).where(tm.TeamWakeup.space_id == space_id)))
         issues = {i.id: i for i in session.scalars(select(tm.TeamIssue).where(
@@ -1642,7 +1642,7 @@ class WakeupService:
             if employee_id and target != employee_id:
                 continue
             ident = f"{prefix}-{issue.number}"
-            if needle and needle not in f"{ident} {issue.title}".lower():
+            if needle and needle not in f"{ident} {issue.title} {_employee_name(session, target) if target else ''}".lower():
                 continue
             counts[group] += 1
             if group != scope:

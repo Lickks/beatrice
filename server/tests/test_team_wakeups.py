@@ -437,6 +437,9 @@ def test_space_inventory_scopes() -> None:
     assert [x["id"] for x in out["employees"]] == [e.emp]
     none = e.req("GET", f"/spaces/{e.space}/wakeups?scope=active&search=nothing-matches")
     assert none["wakeups"] == [] and [x["id"] for x in none["employees"]] == [e.emp]
+    # 搜索也匹配被唤醒的数字员工名
+    by_name = e.req("GET", f"/spaces/{e.space}/wakeups?scope=active&search={out['employees'][0]['name']}")
+    assert [r["id"] for r in by_name["wakeups"]] == [active["id"]]
 
 
 def test_system_child_done_override() -> None:

@@ -185,7 +185,10 @@
     "missing_events": "Choose at least one event.",
     "instruction_invalid": "Enter an instruction of at most 12,000 UTF-8 bytes.",
     "future_time": "Choose a future time.",
-    "until_future": "The end date must be after today."
+    "until_future": "The end date must be after today.",
+    "shortcut": "Ctrl/⌘ + Enter で作成",
+    "pick_issue": "ウェイクアップを追加する Issue を選択",
+    "pick_issue_hint": "ウェイクアップは Issue に属し、Issue の終了とともに停止します。"
   },
   "system": {
     "badge": "System",
@@ -244,7 +247,14 @@
     "batch_success": "Turned off {{count}} wakeups",
     "results": "Page {{page}} · {{count}} total",
     "previous": "Previous",
-    "next_page": "Next"
+    "next_page": "Next",
+    "source_all": "ソース: すべて",
+    "all_triggers": "すべてのトリガー",
+    "all_agents": "すべてのデジタル従業員",
+    "search": "Issue またはデジタル従業員を検索",
+    "empty_filtered": "一致するウェイクアップがありません",
+    "clear_filters": "フィルターをクリア",
+    "actions": "操作"
   },
   "settings": {
     "title": "Wakeups",

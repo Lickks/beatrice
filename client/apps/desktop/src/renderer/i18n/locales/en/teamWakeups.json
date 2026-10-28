@@ -185,7 +185,10 @@
     "missing_events": "Choose at least one event.",
     "instruction_invalid": "Enter an instruction of at most 12,000 UTF-8 bytes.",
     "future_time": "Choose a future time.",
-    "until_future": "The end date must be after today."
+    "until_future": "The end date must be after today.",
+    "shortcut": "Ctrl/⌘ + Enter to create",
+    "pick_issue": "Pick the issue to add a wakeup to",
+    "pick_issue_hint": "A wakeup belongs to its issue and stops when the issue ends."
   },
   "system": {
     "badge": "System",
@@ -244,7 +247,14 @@
     "batch_success": "Turned off {{count}} wakeups",
     "results": "Page {{page}} · {{count}} total",
     "previous": "Previous",
-    "next_page": "Next"
+    "next_page": "Next",
+    "source_all": "Source: all",
+    "all_triggers": "All triggers",
+    "all_agents": "All digital employees",
+    "search": "Search issues or digital employees",
+    "empty_filtered": "No matching wakeups",
+    "clear_filters": "Clear filters",
+    "actions": "Actions"
   },
   "settings": {
     "title": "Wakeups",

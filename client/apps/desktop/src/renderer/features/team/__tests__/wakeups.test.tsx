@@ -21,6 +21,7 @@ vi.mock('../spaces/useSpace', () => ({
   useSpace: () => ({ space: { id: 's1', role: 'owner', settings: {} }, refresh: vi.fn() }),
 }));
 vi.mock('../issues/catalog', () => ({
+  IssueCatalogProvider: ({ children }: { children: unknown }) => children,
   useIssueCatalog: () => ({
     employees: [{ id: 'e1', name: 'Emacs', avatar: '', owner_id: 'u1', archived_at: null, can_invoke: true }],
     members: [{ user_id: 'u-bob', username: 'bob', display_name: 'Bob', role: 'member' }],
@@ -155,6 +156,21 @@ describe('WakeupsSection', () => {
       })),
     );
   });
+
+  it('creates with Ctrl+Enter from the instruction box and closes the side popover', async () => {
+    api.get.mockImplementation(async (path: string) => (path.endsWith('child_done') ? Promise.reject(new Error('x')) : []));
+    render(<WakeupsSection issueId="i1" defaultEmployeeId="e1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'create.open' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('create.when'), { target: { value: 'run_end' } });
+    const box = within(dialog).getByLabelText('instruction_title');
+    fireEvent.change(box, { target: { value: 'review it' } });
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups', expect.objectContaining({ instruction: 'review it' })),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
 });
 
 describe('WorkspaceWakeups', () => {
@@ -175,6 +191,47 @@ describe('WorkspaceWakeups', () => {
     expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups/w2/disable');
     fireEvent.click(screen.getByRole('tab', { name: /inventory.scopes.paused/ }));
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/wakeups?scope=paused&offset=0&limit=50'));
+  });
+});
+
+describe('WorkspaceWakeups row controls and filters', () => {
+  const row = (id: string, over: Record<string, unknown> = {}) => ({ ...rule({ id }), issue_identifier: 'S-1', issue_title: 'Sim',
+    issue_status: 'todo', issue_open: true, group: 'active', run_status: null, run_id: null, runs_7d: 0, ...over });
+  const inventory = (rows: unknown[]) => ({ wakeups: rows, total: rows.length, counts: { active: rows.length, paused: 0, ended: 0 },
+    employees: [{ id: 'e1', name: 'Emacs' }], offset: 0, limit: 50 });
+
+  it('switches a rule off in the row and sends search / agent filters with the request', async () => {
+    api.get.mockResolvedValue(inventory([row('w1')]));
+    render(<MemoryRouter><WorkspaceWakeups /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('switch', { name: 'toggle(Emacs)' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups/w1/disable'));
+    fireEvent.change(screen.getByLabelText('inventory.search'), { target: { value: 'sim' } });
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/wakeups?scope=active&offset=0&limit=50&search=sim'));
+    fireEvent.click(screen.getByRole('button', { name: 'inventory.target' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Emacs' }));
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/wakeups?scope=active&offset=0&limit=50&employee_id=e1&search=sim'),
+    );
+  });
+
+  it('edits the instruction in place from the pencil', async () => {
+    api.get.mockImplementation(async (path: string) => (path.endsWith('/wakeups') && path.includes('/issues/') ? [rule()] : inventory([row('w1')])));
+    render(<MemoryRouter><WorkspaceWakeups /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'edit_instruction' }));
+    const box = await screen.findByLabelText('instruction_title');
+    fireEvent.change(box, { target: { value: 'new text' } });
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups/w1/instruction',
+        { instruction: 'new text', expected_instruction: 'check it', revision: 1 }),
+    );
+  });
+
+  it('turns the system rule on and off from its row', async () => {
+    api.get.mockResolvedValue(inventory([row('w9', { system_rule: 'child_done' })]));
+    render(<MemoryRouter><WorkspaceWakeups /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('switch', { name: 'S-1 · system.toggle' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/issues/i1/system-wakeups/child_done', { enabled: false }));
   });
 });
 

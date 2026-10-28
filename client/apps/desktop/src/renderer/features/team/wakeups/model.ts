@@ -90,6 +90,8 @@ export interface Inventory {
   wakeups: InventoryRow[];
   total: number;
   counts: Record<WakeupScope, number>;
+  /** 清单里出现过的被唤醒数字员工（筛选下拉用，不受其它筛选影响） */
+  employees?: { id: string; name: string }[];
   offset: number;
   limit: number;
 }

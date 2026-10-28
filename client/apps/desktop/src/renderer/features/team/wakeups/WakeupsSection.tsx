@@ -54,9 +54,20 @@ function conditionIcon(w: Wakeup) {
 }
 
 /** 指令编辑：带上看到的旧指令与修订，别人改过就 409，草稿留着。 */
-function InstructionEditor({ wakeup, onSaved }: { wakeup: Wakeup; onSaved: () => void }) {
+export function InstructionEditor({
+  wakeup,
+  onSaved,
+  startEditing = false,
+}: {
+  wakeup: Wakeup;
+  onSaved: () => void;
+  /** 一打开就在编辑态（清单行的铅笔直接进来改） */
+  startEditing?: boolean;
+}) {
   const { t } = useTranslation('teamWakeups');
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(
+    startEditing ? (wakeup.instruction ?? '') : null,
+  );
   const [busy, setBusy] = useState(false);
   if (draft === null) {
     return (
@@ -90,10 +101,26 @@ function InstructionEditor({ wakeup, onSaved }: { wakeup: Wakeup; onSaved: () =>
   return (
     <div className="flex flex-col gap-1.5">
       <p className="text-12 font-medium">{t('instruction_title')}</p>
-      <Textarea aria-label={t('instruction_title')} rows={4} value={draft} onChange={setDraft} />
+      <Textarea
+        aria-label={t('instruction_title')}
+        rows={4}
+        value={draft}
+        onChange={setDraft}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && draft.trim() && !busy) {
+            e.preventDefault();
+            void save();
+          }
+        }}
+      />
       <p className="text-11 text-[var(--text-tertiary)]">{t('instruction_effect')}</p>
       <div className="flex justify-end gap-1">
-        <Button size="xxs" variant="secondary" onClick={() => setDraft(null)} disabled={busy}>
+        <Button
+          size="xxs"
+          variant="secondary"
+          onClick={() => (startEditing ? onSaved() : setDraft(null))}
+          disabled={busy}
+        >
           {t('instruction_cancel')}
         </Button>
         <Button size="xxs" variant="primary" onClick={() => void save()} loading={busy} disabled={!draft.trim()}>
@@ -141,7 +168,7 @@ function History({ wakeup }: { wakeup: Wakeup }) {
   );
 }
 
-function Control({
+export function Control({
   wakeup,
   closed,
   busy,
@@ -216,17 +243,11 @@ function Control({
   );
 }
 
-function WakeupRow({ wakeup, closed, onChanged }: { wakeup: Wakeup; closed: boolean; onChanged: () => void }) {
+/** 一条规则的停用 / 启用 / 其它写操作：忙碌态、失败 toast、成功后通知外面刷新（任务侧栏与空间清单共用）。 */
+export function useWakeupActions(wakeup: Wakeup, onChanged: () => void) {
   const { t } = useTranslation('teamWakeups');
-  const catalog = useIssueCatalog();
-  const { confirm } = useConfirmDialog();
   const [busy, setBusy] = useState(false);
-  const Icon = conditionIcon(wakeup);
-  const trigger = describeTrigger(t, wakeup, catalog.actorName);
-  const state = wakeupState(wakeup, closed);
-  const run = wakeup.last_run_status;
   const path = wakeupPath(wakeup.issue_id, wakeup.id);
-
   const act = async (fn: () => Promise<unknown>, fallback: string, done?: string) => {
     setBusy(true);
     try {
@@ -241,7 +262,30 @@ function WakeupRow({ wakeup, closed, onChanged }: { wakeup: Wakeup; closed: bool
   };
   const disable = () => void act(() => teamApi.post(`${path}/disable`), t('disable_error'));
   const enable = (input: { at?: string; rearm?: boolean } = {}) =>
-    void act(() => teamApi.post(`${path}/enable`, { revision: wakeup.revision, ...input }), t('enable_error'));
+    void act(
+      () => teamApi.post(`${path}/enable`, { revision: wakeup.revision, ...input }),
+      t('enable_error'),
+    );
+  return { busy, act, path, disable, enable };
+}
+
+function WakeupRow({
+  wakeup,
+  closed,
+  onChanged,
+}: {
+  wakeup: Wakeup;
+  closed: boolean;
+  onChanged: () => void;
+}) {
+  const { t } = useTranslation('teamWakeups');
+  const catalog = useIssueCatalog();
+  const { confirm } = useConfirmDialog();
+  const { busy, act, path, disable, enable } = useWakeupActions(wakeup, onChanged);
+  const Icon = conditionIcon(wakeup);
+  const trigger = describeTrigger(t, wakeup, catalog.actorName);
+  const state = wakeupState(wakeup, closed);
+  const run = wakeup.last_run_status;
   const remove = async () => {
     const ok = await confirm({
       title: t('detail.delete_title'),

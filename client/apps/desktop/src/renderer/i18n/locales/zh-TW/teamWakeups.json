@@ -185,7 +185,10 @@
     "missing_events": "請至少選擇一個事件。",
     "instruction_invalid": "請輸入指令，最多 12,000 個 UTF-8 位元組。",
     "future_time": "請選擇未來的時間。",
-    "until_future": "截止日需晚於今天。"
+    "until_future": "截止日需晚於今天。",
+    "shortcut": "Ctrl/⌘ + Enter 建立",
+    "pick_issue": "選擇要新增喚醒的任務",
+    "pick_issue_hint": "喚醒屬於該任務，並隨任務結束而停止。"
   },
   "system": {
     "badge": "系統",
@@ -244,7 +247,14 @@
     "batch_success": "已關閉 {{count}} 條喚醒",
     "results": "第 {{page}} 頁 · 共 {{count}} 項",
     "previous": "上一頁",
-    "next_page": "下一頁"
+    "next_page": "下一頁",
+    "source_all": "來源：全部",
+    "all_triggers": "所有觸發方式",
+    "all_agents": "所有數位員工",
+    "search": "搜尋任務或數位員工",
+    "empty_filtered": "沒有符合的喚醒",
+    "clear_filters": "清除篩選",
+    "actions": "操作"
   },
   "settings": {
     "title": "喚醒",

@@ -185,7 +185,10 @@
     "missing_events": "Choose at least one event.",
     "instruction_invalid": "Enter an instruction of at most 12,000 UTF-8 bytes.",
     "future_time": "Choose a future time.",
-    "until_future": "The end date must be after today."
+    "until_future": "The end date must be after today.",
+    "shortcut": "Ctrl/⌘ + Enter로 생성",
+    "pick_issue": "웨이크업을 추가할 이슈 선택",
+    "pick_issue_hint": "웨이크업은 해당 이슈에 속하며 이슈가 끝나면 중지됩니다."
   },
   "system": {
     "badge": "System",
@@ -244,7 +247,14 @@
     "batch_success": "Turned off {{count}} wakeups",
     "results": "Page {{page}} · {{count}} total",
     "previous": "Previous",
-    "next_page": "Next"
+    "next_page": "Next",
+    "source_all": "출처: 전체",
+    "all_triggers": "모든 트리거",
+    "all_agents": "모든 디지털 직원",
+    "search": "이슈 또는 디지털 직원 검색",
+    "empty_filtered": "일치하는 웨이크업이 없습니다",
+    "clear_filters": "필터 지우기",
+    "actions": "작업"
   },
   "settings": {
     "title": "Wakeups",
