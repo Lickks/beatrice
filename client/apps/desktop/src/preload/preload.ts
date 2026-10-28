@@ -1122,6 +1122,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     mountHtmlPreview: (html: string): Promise<string> => ipcRenderer.invoke('team:htmlPreview:mount', html),
     unmountHtmlPreview: (url: string): Promise<boolean> => ipcRenderer.invoke('team:htmlPreview:unmount', url),
     startEvents: (): Promise<boolean> => ipcRenderer.invoke('team:events:start'),
+    openIssueWindow: (spaceId: string, issueId: string): Promise<boolean> =>
+      ipcRenderer.invoke('team:openIssueWindow', spaceId, issueId),
     onEvent: fanOutTeamEvent,
     notify: (payload: { title: string; body: string; route: string }): Promise<boolean> =>
       ipcRenderer.invoke('team:notify', payload),

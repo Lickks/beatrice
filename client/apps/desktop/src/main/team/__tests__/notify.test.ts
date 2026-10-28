@@ -28,6 +28,7 @@ vi.mock('electron', () => {
   };
 });
 vi.mock('../../security/trustedAppRenderer.js', () => ({ assertTrustedAppRendererEvent: vi.fn() }));
+vi.mock('../../secondary-windows.js', () => ({ openTeamIssueInNewWindow: vi.fn() }));
 vi.mock('../teamEvents.js', () => ({ teamEventStream: { start: vi.fn() } }));
 vi.mock('../../awb/folderZip.js', () => ({}));
 vi.mock('../../awb/importLocalFolder.js', () => ({ describeTooLarge: () => '' }));

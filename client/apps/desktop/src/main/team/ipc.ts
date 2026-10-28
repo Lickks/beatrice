@@ -10,6 +10,7 @@
  *   （主窗口 CSP 不许内联脚本，srcdoc iframe 会继承它，图表脚本跑不起来）；`team:htmlPreview:unmount`(url) 收回
  * - `team:events:start`()               → 开实时流，之后收 `team:event`
  * - `team:notify`({title, body, route})  → 系统通知横幅；点击把发起的窗口拉到前台并推 `team:navigate`(route)
+ * - `team:openIssueWindow`(spaceId, issueId) → 新开一个只显示该任务详情的窗口（secondary-windows.ts）
  */
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
@@ -27,6 +28,7 @@ import {
 import { describeTooLarge } from '../awb/importLocalFolder.js';
 import { assertMcpAppDocumentCaller, removeMcpAppDocument, supplyMcpAppDocument } from '../mcp-apps/sandboxProtocol.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
+import { openTeamIssueInNewWindow } from '../secondary-windows.js';
 import { teamEventStream } from './teamEvents.js';
 import {
   TEAM_METHODS,
@@ -118,6 +120,12 @@ export function parseTeamNotify(raw: unknown): { title: string; body: string; ro
   const route = typeof p.route === 'string' ? p.route : '';
   if (!title || !/^\/team\/[^/?#\s]+\/[\w\-/%.]*(\?issue=[\w\-%.]+)?$/.test(route)) return null;
   return { title, body, route };
+}
+
+/** 空间 / 任务 id 来自渲染进程，只收字母数字和 `_-`，拼进窗口地址前先过这一关。 */
+export function parseTeamIssueTarget(spaceId: unknown, issueId: unknown): { spaceId: string; issueId: string } | null {
+  const ok = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,128}$/.test(v);
+  return ok(spaceId) && ok(issueId) ? { spaceId, issueId } : null;
 }
 
 /** IPC 错误带 code/status 回到渲染进程（Electron 只透传 message，这里编码进去）。 */
@@ -241,6 +249,14 @@ export function registerTeamIpc(): void {
       sender.send('team:navigate', payload.route);
     });
     notification.show();
+    return true;
+  });
+
+  ipcMain.handle('team:openIssueWindow', (event, spaceId: unknown, issueId: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    const target = parseTeamIssueTarget(spaceId, issueId);
+    if (!target) return false;
+    openTeamIssueInNewWindow(target.spaceId, target.issueId, BrowserWindow.fromWebContents(event.sender));
     return true;
   });
 

@@ -10,6 +10,7 @@
  *   成「任务详情 + 对话」两栏；放不下「任务详情 480 + 对话 420」时对话改成浮在右侧的抽屉，任务详情不被挤
  * - 头部最右是「…」，和列表行右键同一份任务菜单（IssueActionsMenu）；放不下时（页面窄于 720）置顶 / 删除两个按钮只留在「…」里、
  *   订阅收成铃铛图标，任务编号和「问员工」一直看得见
+ * - 「…」左边的「在新窗口打开」图标把这条任务弹成独立窗口（地址带 teamIssueWindow=1，TeamIssueWindowLayout 只留这一页）；预览和弹出窗口里不显示
  * - 照 Multica：Ctrl/Cmd+F 在正文栏里查找（issues/detail/IssueFind）；正文栏右缘讨论导航小地图（ThreadMinimap）；
  *   离开再回到这个任务时滚回上次的位置（components/scrollRestore）；右栏左缘可拖宽，宽度记在本机
  * - 从评论创建的子任务：标题下一行来源条（issues/detail/SourceContext），点开看来源快照
@@ -18,13 +19,14 @@
  * - `IssueDetailBody` 的 `peek` 版是任务列表里的侧边预览（issues/peek）：照 Multica variant="peek"，没有属性栏（标题下一排属性代替）、
  *   小地图、滚动恢复和「问员工」，置顶 / 删除只在「…」里，头部左边是预览的上下切换、右边是「打开完整页面」和关闭
  */
-import { ChevronLeft, MessageCircle, MoreHorizontal, Pin, PinOff, Trash2 } from 'lucide-react';
+import { AppWindow, ChevronLeft, MessageCircle, MoreHorizontal, Pin, PinOff, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -412,6 +414,18 @@ export function IssueDetailBody({
                 <Trash2 className="h-4 w-4" />
               </button>
             </>
+          )}
+          {/* 在新窗口打开（对应 Multica 标签页右键的「Open as new window」）；预览里不出，弹出窗本身里再开没有意义 */}
+          {!peek && !isTeamIssueWindow() && (
+            <button
+              type="button"
+              aria-label={t('detail.openInWindow')}
+              title={t('detail.openInWindow')}
+              className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+              onClick={() => void window.electronAPI.team.openIssueWindow(issue.space_id, issue.id).catch((e) => toast.error(decodeTeamError(e).message))}
+            >
+              <AppWindow className="h-4 w-4" />
+            </button>
           )}
           {/* 和列表行右键同一份菜单（照 Multica）；窄了置顶 / 删除只在这里面 */}
           <IssueActionsMenu

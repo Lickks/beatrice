@@ -7,6 +7,7 @@ import { Navigate, useNavigate, type RouteObject } from 'react-router-dom';
 
 import { RouteErrorFallback } from '@/components/error/RouteErrorFallback';
 import { useAuth } from '@/contexts/AuthContext';
+import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 
 import { loadMode, modeHomePath, resolveModePath } from './modeStore';
 import { ONBOARDING_PATH } from './onboarding/OnboardingStrip';
@@ -31,11 +32,13 @@ import { SkillsPage } from './pages/SkillsPage';
 import { SquadDetailPage } from './pages/SquadDetailPage';
 import { SquadsPage } from './pages/SquadsPage';
 import { UsagePage } from './pages/UsagePage';
+import { TeamIssueWindowLayout } from './TeamIssueWindowLayout';
 import { TeamLayout } from './TeamLayout';
 
 export const teamRoute: RouteObject = {
   path: 'team/:spaceId',
-  element: <TeamLayout />,
+  // 任务详情弹出窗（?teamIssueWindow=1）只渲染任务详情，没有导航栏
+  element: isTeamIssueWindow() ? <TeamIssueWindowLayout /> : <TeamLayout />,
   children: [
     {
       // 页面崩溃只占中间区域，左侧导航还能用

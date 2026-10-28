@@ -217,7 +217,8 @@
     "more": "更多操作",
     "doneEditing": "完成",
     "reactIssue": "给任务加表情",
-    "subIssueDisplay": "子任务行显示的属性"
+    "subIssueDisplay": "子任务行显示的属性",
+    "openInWindow": "在新窗口打开"
   },
   "activity": {
     "system": "系统",
@@ -545,5 +546,8 @@
     "manual": "手动创建",
     "quick": "数字员工创建",
     "unsupported": "数字员工创建不支持这个字段"
+  },
+  "window": {
+    "mainOnly": "弹出窗口只显示任务详情，其他页面请在主窗口打开"
   }
 }

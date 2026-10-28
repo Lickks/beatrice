@@ -217,7 +217,8 @@
     "more": "その他の操作",
     "doneEditing": "完了",
     "reactIssue": "Issue にリアクション",
-    "subIssueDisplay": "サブ Issue の行に表示するプロパティ"
+    "subIssueDisplay": "サブ Issue の行に表示するプロパティ",
+    "openInWindow": "新しいウィンドウで開く"
   },
   "activity": {
     "system": "System",
@@ -545,5 +546,8 @@
     "manual": "手動作成",
     "quick": "デジタル社員で作成",
     "unsupported": "デジタル社員での作成ではこのフィールドは使えません"
+  },
+  "window": {
+    "mainOnly": "このウィンドウには Issue の詳細だけが表示されます。ほかのページはメインウィンドウで開いてください。"
   }
 }

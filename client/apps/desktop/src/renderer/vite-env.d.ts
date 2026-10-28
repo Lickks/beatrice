@@ -1186,6 +1186,8 @@ interface ElectronAPI {
     mountHtmlPreview: (html: string) => Promise<string>;
     unmountHtmlPreview: (url: string) => Promise<boolean>;
     startEvents: () => Promise<boolean>;
+    /** 新开一个只显示该任务详情的窗口；id 不合法时返回 false */
+    openIssueWindow: (spaceId: string, issueId: string) => Promise<boolean>;
     onEvent: (callback: (frame: unknown) => void) => () => void;
     /** 系统通知横幅；点击后主窗口前台并收到 onNavigate(route)。系统不支持时返回 false */
     notify: (payload: { title: string; body: string; route: string }) => Promise<boolean>;

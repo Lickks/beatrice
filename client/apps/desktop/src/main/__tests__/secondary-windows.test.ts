@@ -34,7 +34,7 @@ vi.mock('../mainWindowFullscreenStartup.js', () => ({
 }));
 vi.mock('../window-theme-mode-store.js', () => ({ readWindowThemeSnapshot: () => null }));
 
-import { openSessionInNewWindow } from '../secondary-windows';
+import { openSessionInNewWindow, openTeamIssueInNewWindow } from '../secondary-windows';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -70,6 +70,27 @@ describe('session window link targets', () => {
     expect(mocks.loadFile.mock.calls[1]![1].query).toEqual({
       secondaryWindow: '1',
       bootSession: 'local-task',
+    });
+  });
+});
+
+describe('team issue window', () => {
+  it('opens a secondary window whose hash is the issue detail route', () => {
+    vi.stubGlobal('MAIN_WINDOW_VITE_DEV_SERVER_URL', 'http://localhost:5173/');
+    openTeamIssueInNewWindow('space-1', 'issue-1', null);
+    const url = new URL(mocks.loadURL.mock.calls[0]![0]);
+    expect(url.hash).toBe('#/team/space-1/issues/issue-1');
+    expect(url.searchParams.get('secondaryWindow')).toBe('1');
+    expect(url.searchParams.get('teamIssueWindow')).toBe('1');
+    expect(url.searchParams.get('bootSession')).toBeNull();
+  });
+
+  it('passes the same target to packaged windows', () => {
+    vi.stubGlobal('MAIN_WINDOW_VITE_DEV_SERVER_URL', undefined);
+    openTeamIssueInNewWindow('space-1', 'issue-1', null);
+    expect(mocks.loadFile.mock.calls[0]![1]).toEqual({
+      query: { secondaryWindow: '1', teamIssueWindow: '1' },
+      hash: '/team/space-1/issues/issue-1',
     });
   });
 });

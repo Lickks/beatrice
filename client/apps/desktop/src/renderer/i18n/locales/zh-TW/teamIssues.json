@@ -217,7 +217,8 @@
     "more": "更多操作",
     "doneEditing": "完成",
     "reactIssue": "給任務加表情",
-    "subIssueDisplay": "子任務列顯示的屬性"
+    "subIssueDisplay": "子任務列顯示的屬性",
+    "openInWindow": "在新視窗開啟"
   },
   "activity": {
     "system": "系統",
@@ -545,5 +546,8 @@
     "manual": "手動建立",
     "quick": "數位員工建立",
     "unsupported": "數位員工建立不支援這個欄位"
+  },
+  "window": {
+    "mainOnly": "彈出視窗只顯示任務詳情，其他頁面請在主視窗開啟"
   }
 }

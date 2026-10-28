@@ -217,7 +217,8 @@
     "more": "더 보기",
     "doneEditing": "완료",
     "reactIssue": "이슈에 반응 추가",
-    "subIssueDisplay": "하위 작업 행에 표시할 속성"
+    "subIssueDisplay": "하위 작업 행에 표시할 속성",
+    "openInWindow": "새 창에서 열기"
   },
   "activity": {
     "system": "System",
@@ -545,5 +546,8 @@
     "manual": "직접 만들기",
     "quick": "디지털 직원으로 만들기",
     "unsupported": "디지털 직원으로 만들 때는 지원하지 않는 필드입니다"
+  },
+  "window": {
+    "mainOnly": "이 창에는 작업 상세만 표시됩니다. 다른 페이지는 메인 창에서 여세요."
   }
 }

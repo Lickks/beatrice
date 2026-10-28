@@ -94,6 +94,56 @@ export function openSessionInNewWindow(
   anchorPoint?: ScreenPoint,
   messageClientId?: string | null,
 ): void {
+  // 副窗启动参数:
+  //   ?secondaryWindow=1   —— renderer 据此默认折叠侧栏 + 关闭只关本窗
+  //   ?bootSession=<id>    —— 要定位到的 sessionId
+  //   ?bootDevice=<id>     —— device-link 远程任务的归属设备(可选)
+  // hash 固定落到中性的 /cc-agent/boot 网关路由(SecondaryWindowBootGate):由它
+  // 在 renderer 侧调 resolveSessionRoute 解析出 canonical route(普通 / Orca lead /
+  // worker)再 navigate。main 端**不**写死 /cc-agent/<id> —— 否则 Orca lead/worker
+  // 会退化成单栏(main 不该复刻角色查询,角色路由解析单一来源留在 renderer)。
+  openSecondaryWindow(
+    mainWindow,
+    {
+      secondaryWindow: '1',
+      bootSession: sessionId,
+      ...(deviceId ? { bootDevice: deviceId } : {}),
+      ...(messageClientId ? { bootMessage: messageClientId } : {}),
+    },
+    '/cc-agent/boot',
+    anchorPoint,
+    { sessionId },
+  );
+  log.info('opened session in new window', { sessionId });
+}
+
+/**
+ * Team 任务详情「在新窗口打开」:新开一个只渲染该任务详情的窗口(照 Multica 的 issue window)。
+ * 同一个任务可以开多个窗口,每次都是新的。登录态 / Team 数据与主窗共用(同一 renderer、同一 main 进程的事件流)。
+ * `?teamIssueWindow=1` 让 renderer 的 Team 路由换成无导航栏的 TeamIssueWindowLayout。
+ */
+export function openTeamIssueInNewWindow(
+  spaceId: string,
+  issueId: string,
+  mainWindow: BrowserWindow | null,
+): void {
+  openSecondaryWindow(
+    mainWindow,
+    { secondaryWindow: '1', teamIssueWindow: '1' },
+    `/team/${encodeURIComponent(spaceId)}/issues/${encodeURIComponent(issueId)}`,
+    undefined,
+    { spaceId, issueId },
+  );
+  log.info('opened team issue in new window', { spaceId, issueId });
+}
+
+function openSecondaryWindow(
+  mainWindow: BrowserWindow | null,
+  query: Record<string, string>,
+  hash: string,
+  anchorPoint: ScreenPoint | undefined,
+  logMeta: Record<string, string>,
+): void {
   const createdAt = performance.now();
   // frame 配置复刻主窗(bootstrap-electron.ts createWindow): Mac 隐藏标题栏留红绿灯,
   // Windows 无边框 + 自绘标题栏。
@@ -166,7 +216,7 @@ export function openSessionInNewWindow(
     shown = true;
     win.show();
     log.info('secondary window visible', {
-      sessionId,
+      ...logMeta,
       trigger,
       elapsedMs: Math.round(performance.now() - createdAt),
     });
@@ -178,37 +228,15 @@ export function openSessionInNewWindow(
   win.webContents.once('did-finish-load', () => showWindow('did-finish-load'));
   win.once('ready-to-show', () => showWindow('ready-to-show'));
 
-  // 副窗启动参数:
-  //   ?secondaryWindow=1   —— renderer 据此默认折叠侧栏 + 关闭只关本窗
-  //   ?bootSession=<id>    —— 要定位到的 sessionId
-  //   ?bootDevice=<id>     —— device-link 远程任务的归属设备(可选)
-  // hash 固定落到中性的 /cc-agent/boot 网关路由(SecondaryWindowBootGate):由它
-  // 在 renderer 侧调 resolveSessionRoute 解析出 canonical route(普通 / Orca lead /
-  // worker)再 navigate。main 端**不**写死 /cc-agent/<id> —— 否则 Orca lead/worker
-  // 会退化成单栏(main 不该复刻角色查询,角色路由解析单一来源留在 renderer)。
-  const hash = '/cc-agent/boot';
   const secondaryViteDevServerUrl = !app.isPackaged && MAIN_WINDOW_VITE_DEV_SERVER_URL ? MAIN_WINDOW_VITE_DEV_SERVER_URL : null;
   if (secondaryViteDevServerUrl) {
     const url = new URL(secondaryViteDevServerUrl);
-    url.searchParams.set('secondaryWindow', '1');
-    url.searchParams.set('bootSession', sessionId);
-    if (deviceId) url.searchParams.set('bootDevice', deviceId);
-    if (messageClientId) url.searchParams.set('bootMessage', messageClientId);
+    for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
     url.hash = hash;
     void win.loadURL(url.toString());
   } else {
-    void win.loadFile(path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`), {
-      query: {
-        secondaryWindow: '1',
-        bootSession: sessionId,
-        ...(deviceId ? { bootDevice: deviceId } : {}),
-        ...(messageClientId ? { bootMessage: messageClientId } : {}),
-      },
-      hash,
-    });
+    void win.loadFile(path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`), { query, hash });
   }
-
-  log.info('opened session in new window', { sessionId });
 }
 
 /**

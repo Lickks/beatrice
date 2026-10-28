@@ -217,7 +217,8 @@
     "more": "More actions",
     "doneEditing": "Done",
     "reactIssue": "React to issue",
-    "subIssueDisplay": "Sub-issue row properties"
+    "subIssueDisplay": "Sub-issue row properties",
+    "openInWindow": "Open in new window"
   },
   "activity": {
     "system": "System",
@@ -546,5 +547,8 @@
     "manual": "Manual",
     "quick": "Digital employee",
     "unsupported": "Not supported when a digital employee creates the issue"
+  },
+  "window": {
+    "mainOnly": "This window only shows the issue. Open other pages in the main window."
   }
 }
