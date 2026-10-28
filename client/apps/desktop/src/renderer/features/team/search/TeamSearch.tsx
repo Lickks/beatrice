@@ -3,10 +3,11 @@
  * 组的顺序：页面、命令、成员、团队空间（切换）、项目、任务、已取消；空查询时只有「新建任务」和最近看过的任务。
  * 页面、命令、成员、团队空间在本地匹配（显示名包含，或别名前缀命中；成员照 Multica matchesMember，选中进成员详情）；
  * 项目和任务搜 `GET /team/v1/spaces/{id}/search?q=`。
+ * 结果里命中词标黄（照 Multica HighlightText）；任务行尾带负责人头像，命中描述 / 评论的片段前带文档 / 评论图标。
  * ↑↓ 选择、回车执行、Esc 关闭。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { Check, Clock, Copy, FolderKanban, Monitor, Moon, Plus, Search, Sun, Users, type LucideIcon } from 'lucide-react';
+import { Bot, Check, Clock, Copy, FileText, FolderKanban, MessageSquare, Monitor, Moon, Plus, Search, Sun, Users, type LucideIcon } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -46,6 +47,8 @@ interface IssueHit {
   identifier: string;
   title: string;
   status_category?: string | null;
+  assignee_type?: string | null;
+  assignee_id?: string | null;
   matched_description_snippet?: string;
   matched_comment_snippet?: string;
 }
@@ -67,7 +70,8 @@ interface Item {
   group: string;
   label: string;
   hint?: string;
-  snippet?: string;
+  /** 命中描述 / 评论的片段，前面带各自的图标 */
+  snippets?: { kind: 'description' | 'comment'; text: string }[];
   icon?: ReactNode;
   trailing?: ReactNode;
   /** 上一次查询留下的结果：照画但不能选，免得回车跳到已经打过去的结果 */
@@ -113,6 +117,52 @@ export function filterMembers(members: SpaceMember[], query: string): SpaceMembe
 /** 照 Multica matchesRow：显示名任意位置包含，别名只认前缀。 */
 export function matchesRow(label: string, keywords: string[], q: string): boolean {
   return label.toLowerCase().includes(q) || keywords.some((k) => k.startsWith(q));
+}
+
+/** 照 Multica HighlightText：整串查询命中标黄，多个词时每个词也各自标黄；大小写不敏感。 */
+export function splitHighlight(text: string, query: string): { text: string; hit: boolean }[] {
+  const q = query.trim();
+  if (!q) return [{ text, hit: false }];
+  const escape = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const patterns = [escape(q)];
+  const terms = q.split(/\s+/).filter(Boolean);
+  if (terms.length > 1) for (const term of terms) if (!patterns.includes(escape(term))) patterns.push(escape(term));
+  const regex = new RegExp(`(${patterns.join('|')})`, 'gi');
+  const parts: { text: string; hit: boolean }[] = [];
+  let last = 0;
+  for (const m of text.matchAll(regex)) {
+    if (m.index > last) parts.push({ text: text.slice(last, m.index), hit: false });
+    parts.push({ text: m[0], hit: true });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) parts.push({ text: text.slice(last), hit: false });
+  return parts.length ? parts : [{ text, hit: false }];
+}
+
+function Highlight({ text, query }: { text: string; query: string }) {
+  return (
+    <>
+      {splitHighlight(text, query).map((part, i) =>
+        part.hit ? (
+          <mark key={i} className="rounded-sm bg-yellow-200 text-inherit dark:bg-yellow-900/60">
+            {part.text}
+          </mark>
+        ) : (
+          part.text
+        ),
+      )}
+    </>
+  );
+}
+
+/** 负责人头像：成员取名册里的头像 / 首字，数字员工机器人，小队多人图标（搜索面板在任务目录之外，名字不额外取） */
+function AssigneeFace({ type, id, members }: { type?: string | null; id?: string | null; members: SpaceMember[] }) {
+  if (!type || !id) return null;
+  const box = 'flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--text-secondary)]';
+  if (type === 'employee') return <span aria-hidden className={box}><Bot size={10} strokeWidth={1.8} /></span>;
+  if (type === 'squad') return <span aria-hidden className={box}><Users size={10} strokeWidth={1.8} /></span>;
+  const m = members.find((x) => x.user_id === id);
+  return <MemberFace avatar={m?.avatar} name={m?.display_name || m?.username || ''} className="h-4 w-4 text-[9px]" />;
 }
 
 const isCancelled = (category?: string | null) => category === 'closed';
@@ -236,8 +286,12 @@ export function TeamSearch({
       group,
       label: i.title,
       hint: i.identifier,
-      snippet: (i as IssueHit).matched_description_snippet ?? (i as IssueHit).matched_comment_snippet,
+      snippets: [
+        ...((i as IssueHit).matched_description_snippet ? [{ kind: 'description' as const, text: (i as IssueHit).matched_description_snippet! }] : []),
+        ...((i as IssueHit).matched_comment_snippet ? [{ kind: 'comment' as const, text: (i as IssueHit).matched_comment_snippet! }] : []),
+      ],
       icon: <StatusIcon category={(i.status_category ?? undefined) as StatusCategory | undefined} />,
+      trailing: <AssigneeFace type={(i as IssueHit).assignee_type} id={(i as IssueHit).assignee_id} members={members} />,
       disabled,
       run: go(`issues/${i.id}`),
     });
@@ -245,7 +299,7 @@ export function TeamSearch({
       key: `${group}:project:${p.id}`,
       group,
       label: p.title,
-      snippet: p.matched_snippet,
+      snippets: p.matched_snippet ? [{ kind: 'description' as const, text: p.matched_snippet }] : [],
       icon: <FolderKanban className={ICON} />,
       disabled,
       run: go(`projects/${p.id}`),
@@ -383,10 +437,19 @@ export function TeamSearch({
                     <div className="flex min-w-0 items-center gap-2">
                       {item.icon}
                       {item.hint && <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{item.hint}</span>}
-                      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                      <span className="min-w-0 flex-1 truncate">
+                        <Highlight text={item.label} query={query} />
+                      </span>
                       {item.trailing}
                     </div>
-                    {item.snippet && <div className="truncate pl-6 text-xs text-[var(--text-tertiary)]">{item.snippet}</div>}
+                    {item.snippets?.map((sn) => (
+                      <div key={sn.kind} className="flex items-start gap-2 pl-6 text-xs text-[var(--text-tertiary)]">
+                        {sn.kind === 'comment' ? <MessageSquare className="mt-0.5 h-3 w-3 shrink-0" /> : <FileText className="mt-0.5 h-3 w-3 shrink-0" />}
+                        <span className="truncate">
+                          <Highlight text={sn.text} query={query} />
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 </div>
               ))}
