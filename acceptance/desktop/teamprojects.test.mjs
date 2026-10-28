@@ -1,5 +1,5 @@
 // Team · 项目与资源：D-211 新建项目并挂 Git 资源；D-212 本机文件夹上传成 AWB 资源；D-213 挂 SSH 资源、显示原地模式；
-// D-299 项目详情顶栏面包屑「项目 › 项目名」、任务区是看板、列里新建归本项目；D-300 运行失败在项目层面露出；D-301 移除资源先确认；
+// D-299 项目详情顶栏面包屑「项目 › 项目名」、任务区是看板、列里新建归本项目；D-300 运行失败在项目层面露出；D-301 移除资源直接移除、弹提示；
 // D-302 行菜单与 Solo 同说法、就地重命名；D-303 工作流下拉只有一个 Default（中文界面叫「默认工作流」）；
 // D-304 拉取失败标在资源卡上、失败浮层写具体原因；D-305 属性栏收起给看板让宽度；D-306 没填名称的资源用仓库名当标题；
 // D-325 看板空列默认展开、「显示」里可折叠成竖条；D-326 空项目「待办」列引导新建第一条任务；D-327 详情页头「置顶 + ⋮」菜单与列表行同一份；
@@ -213,7 +213,7 @@ test(acc.case('D-300', '任务运行失败后，项目详情进度下写「1 条
   await page.waitForFunction((id) => location.hash.endsWith(`/issues/${id}`), issue.id);
 });
 
-test(acc.case('D-301', '移除资源先确认：取消后资源还在，确认后消失'), async () => {
+test(acc.case('D-301', '移除资源不再确认：点「移除资源」→ 资源当场消失、弹「已移除资源」，不出确认框'), async () => {
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   await api('POST', `/team/v1/projects/${project.id}/resources`, {
     body: { kind: 'awb', ref: { source: 'git', git_url: 'https://gitlab.example.com/acc/keep.git' } },
@@ -221,17 +221,10 @@ test(acc.case('D-301', '移除资源先确认：取消后资源还在，确认�
   await openProject(project);
   const card = resourceCard('https://gitlab.example.com/acc/keep.git');
   await press(card.getByRole('button', { name: '移除资源', exact: true }));
-  const confirm = page.getByRole('alertdialog');
-  await confirm.getByText(/^移除资源「.*」？$/).waitFor();
-  await press(confirm.getByRole('button', { name: '取消', exact: true }));
-  await confirm.waitFor({ state: 'detached' });
-  assert.equal((await api('GET', `/team/v1/projects/${project.id}/resources`)).length, 1, '点了取消资源却被删了');
-  await card.waitFor();
-
-  await press(card.getByRole('button', { name: '移除资源', exact: true }));
-  await press(page.getByRole('alertdialog').getByRole('button', { name: '移除', exact: true }));
   await card.waitFor({ state: 'detached' });
-  assert.equal((await api('GET', `/team/v1/projects/${project.id}/resources`)).length, 0);
+  assert.equal(await page.getByRole('alertdialog').count(), 0, '移除资源不该再弹确认框');
+  await page.getByText('已移除资源', { exact: true }).first().waitFor();
+  assert.equal((await api('GET', `/team/v1/projects/${project.id}/resources`)).length, 0, '服务端资源还在');
 });
 
 test(acc.case('D-302', '项目行菜单是「重命名项目 / 置顶项目 / 删除项目」，重命名就地改名'), async () => {
