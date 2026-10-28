@@ -389,6 +389,8 @@ export function CommentComposer({
         return true;
       }
     }
+    // 在列表 / 代码块 / 引用 / 表格里，回车是编辑器的续项和换行；这时只有 Ctrl/Cmd+Enter 发送
+    if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && editor.current?.inBlock()) return false;
     const intent = resolveComposerEnterIntent(e, getComposerSendShortcutPreference(), { turnRunning: false, platform });
     if (intent === 'queue' || intent === 'steer') {
       void send();
@@ -497,6 +499,7 @@ export function CommentComposer({
       <ReplyAnnotations draftKey={draftKey} annotations={annotations} disabled={busy} />
       <CommentEditor
         ref={editor}
+        lists
         initial={initial}
         label={
           editing

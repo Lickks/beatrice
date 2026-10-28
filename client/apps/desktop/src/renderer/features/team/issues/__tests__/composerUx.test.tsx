@@ -72,6 +72,42 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+describe('rich text in the comment box', () => {
+  type Ed = HTMLElement & { editor: { commands: { insertContent: (t: unknown) => void; focus: (at: string) => void }; getJSON: () => { content: { type: string; content?: unknown[] }[] } } };
+  const list = (text: string) => ({
+    type: 'bulletList',
+    content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] }],
+  });
+
+  it('Enter inside a list continues the list instead of sending; Enter on a plain line sends', async () => {
+    post.mockImplementation(async (path: string) => (path.endsWith('/trigger-preview') ? PREVIEW : { id: 'c1' }));
+    render(<CommentComposer issue={ISSUE} runs={[]} />);
+    const box = screen.getByLabelText('comment.placeholder|Enter') as Ed;
+    act(() => {
+      box.editor.commands.focus('end');
+      box.editor.commands.insertContent(list('first'));
+    });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    const bullets = box.editor.getJSON().content.find((n) => n.type === 'bulletList');
+    expect(bullets?.content).toHaveLength(2);
+    expect(post.mock.calls.some(([p]) => String(p).endsWith('/comments'))).toBe(false);
+  });
+
+  it('sends the typed list as Markdown', async () => {
+    post.mockImplementation(async (path: string) => (path.endsWith('/trigger-preview') ? PREVIEW : { id: 'c1' }));
+    render(<CommentComposer issue={ISSUE} runs={[]} />);
+    const box = screen.getByLabelText('comment.placeholder|Enter') as Ed;
+    act(() => {
+      box.editor.commands.focus('end');
+      box.editor.commands.insertContent(list('first'));
+    });
+    await act(async () => {
+      fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    });
+    await waitFor(() => expect(post.mock.calls.find(([p]) => p === '/team/v1/issues/i1/comments')?.[1]).toMatchObject({ content: '- first' }));
+  });
+});
+
 describe('project mentions', () => {
   it('are structured links without @ and render as project chips', () => {
     const md = mentionMarkdown('project', 'p1', 'Apollo');

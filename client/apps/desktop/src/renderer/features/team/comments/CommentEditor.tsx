@@ -65,6 +65,8 @@ export interface CommentEditorHandle {
   focus(): void;
   /** 在光标处放上传好的文件：图片嵌进正文原位，其余文件是光标所在段落后面的一张文件卡片（见 richNodes） */
   insertAttachment(blob: { id: string; filename: string; content_type: string }): void;
+  /** 光标在列表项、代码块、引用、表格里：回车是编辑器自己的换行 / 续项，发送框不要把它当发送键 */
+  inBlock(): boolean;
 }
 
 function MentionView({ node }: NodeViewProps) {
@@ -314,6 +316,12 @@ export const CommentEditor = forwardRef<
       },
       focus() {
         editor?.commands.focus('end');
+      },
+      inBlock() {
+        if (!editor) return false;
+        const { $from } = editor.state.selection;
+        for (let d = $from.depth; d > 0; d--) if (['listItem', 'codeBlock', 'rawBlock', 'blockquote', 'tableCell', 'tableHeader'].includes($from.node(d).type.name)) return true;
+        return false;
       },
       insertAttachment(blob) {
         if (!editor) return;
