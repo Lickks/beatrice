@@ -5,11 +5,12 @@
  * - 任务清单：列表项的 `checked`（null 是普通项），左边的复选框是装饰，点一下就勾 / 取消
  * - 原样保留：编辑器不认识的块（HTML、引用式链接定义……）和行内片段，显示成等宽原文，保存时一字不差写回
  * - 表格列对齐（`:---:`）
+ * - 列表项里 Tab 缩进、Shift-Tab 退一级
  */
 import { Extension, InputRule, Node } from '@tiptap/core';
 import Image from '@tiptap/extension-image';
-import { splitListItem } from '@tiptap/pm/schema-list';
-import { Plugin } from '@tiptap/pm/state';
+import { liftListItem, sinkListItem, splitListItem } from '@tiptap/pm/schema-list';
+import { Plugin, TextSelection, type Command } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react';
 import { Paperclip } from 'lucide-react';
@@ -22,11 +23,11 @@ import { AttachmentImage, previewFile } from './attachmentImage';
 
 // ---------------------------------------------------------------- 附件引用
 
-function ImageView({ node, selected }: NodeViewProps) {
+function ImageView({ node, selected, editor, deleteNode }: NodeViewProps) {
   const { src, alt } = node.attrs as { src: string; alt: string | null };
   return (
     <NodeViewWrapper as="span" className="inline-block max-w-full align-bottom" contentEditable={false}>
-      <AttachmentImage src={src} alt={alt ?? ''} selected={selected} />
+      <AttachmentImage src={src} alt={alt ?? ''} selected={selected} onDelete={editor.isEditable ? deleteNode : undefined} />
     </NodeViewWrapper>
   );
 }
@@ -183,6 +184,51 @@ export function taskItemEnter(view: EditorView): boolean {
   return false;
 }
 
+// ---------------------------------------------------------------- 列表缩进
+
+/**
+ * Tab 缩进：选区从第一项起选了多项时，stock sinkListItem 因「第一项前面没有可挂靠的」直接放弃；
+ * 照 Multica extensions/list-item.ts，把第一项留作锚点，剩下的缩进到它下面（在选区缩到第二项起的派生状态上跑，仍是一次撤销）。
+ */
+const sinkListItemRange: Command = (state, dispatch) => {
+  const itemType = state.schema.nodes.listItem;
+  if (sinkListItem(itemType)(state, dispatch)) return true;
+  const { $from, $to } = state.selection;
+  const range = $from.blockRange($to, (node) => node.childCount > 0 && node.firstChild?.type === itemType);
+  if (!range || range.startIndex !== 0 || range.endIndex - range.startIndex < 2) return false;
+  const secondItemStart = range.start + range.parent.child(0).nodeSize + 2;
+  const narrowed = state.apply(state.tr.setSelection(TextSelection.between(state.doc.resolve(secondItemStart), $to)));
+  return sinkListItem(itemType)(narrowed, dispatch);
+};
+
+/**
+ * 列表项里 Tab 缩进、Shift-Tab 退一级 / 退出列表（含待办项，照 Multica）。光标在列表项里时 Tab 一律吞掉，
+ * 缩不动（第一项、已到最深）也不让焦点跳出编辑器。只在团队编辑器里挂，Solo 输入框的 Tab / Shift-Tab（推荐填入、权限轮切）不受影响。
+ */
+const ListTab = Extension.create({
+  name: 'teamListTab',
+  addKeyboardShortcuts() {
+    const inItem = () => {
+      const { $from } = this.editor.state.selection;
+      // 表格单元格在列表项里时 Tab 归表格（跳下一格）
+      for (let d = $from.depth; d > 0; d--) {
+        const name = $from.node(d).type.name;
+        if (name === 'tableCell' || name === 'tableHeader') return false;
+        if (name === 'listItem') return true;
+      }
+      return false;
+    };
+    return {
+      Tab: () => {
+        if (!inItem()) return false;
+        sinkListItemRange(this.editor.state, this.editor.view.dispatch);
+        return true;
+      },
+      'Shift-Tab': () => inItem() && liftListItem(this.editor.state.schema.nodes.listItem)(this.editor.state, this.editor.view.dispatch),
+    };
+  },
+});
+
 // ---------------------------------------------------------------- 表格
 
 /** 表格单元格的列对齐：left / center / right（Markdown 的 `:---` `:---:` `---:`） */
@@ -202,4 +248,4 @@ const TableAlign = Extension.create({
   ],
 });
 
-export const RICH_NODE_EXTENSIONS = [RichImage, FileCard, RawBlock, RawInline, TaskItems, TableAlign];
+export const RICH_NODE_EXTENSIONS = [RichImage, FileCard, RawBlock, RawInline, TaskItems, ListTab, TableAlign];

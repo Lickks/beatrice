@@ -549,6 +549,17 @@
     "replyLabel": "{{author}}의 답글: {{title}}",
     "resolvedLabel": "해결됨: {{title}}"
   },
+  "image": {
+    "view": "이미지 보기",
+    "download": "다운로드",
+    "copyLink": "링크 복사",
+    "copyImage": "이미지 복사",
+    "delete": "삭제",
+    "linkCopied": "링크를 복사했습니다",
+    "copyLinkFailed": "링크를 복사하지 못했습니다",
+    "imageCopied": "이미지를 복사했습니다",
+    "copyImageFailed": "이미지를 복사하지 못했습니다"
+  },
   "hoverCard": {
     "notFound": "Not found, or you don’t have access",
     "unassigned": "Unassigned",

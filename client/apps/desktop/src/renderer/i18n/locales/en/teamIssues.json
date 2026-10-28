@@ -554,6 +554,17 @@
     "replyLabel": "Reply from {{author}}: {{title}}",
     "resolvedLabel": "Resolved: {{title}}"
   },
+  "image": {
+    "view": "View image",
+    "download": "Download",
+    "copyLink": "Copy link",
+    "copyImage": "Copy image",
+    "delete": "Delete",
+    "linkCopied": "Link copied",
+    "copyLinkFailed": "Failed to copy link",
+    "imageCopied": "Image copied",
+    "copyImageFailed": "Could not copy image"
+  },
   "hoverCard": {
     "notFound": "Not found, or you don’t have access",
     "unassigned": "Unassigned",

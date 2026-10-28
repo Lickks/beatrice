@@ -549,6 +549,17 @@
     "replyLabel": "{{author}} の返信：{{title}}",
     "resolvedLabel": "解決済み：{{title}}"
   },
+  "image": {
+    "view": "画像を表示",
+    "download": "ダウンロード",
+    "copyLink": "リンクをコピー",
+    "copyImage": "画像をコピー",
+    "delete": "削除",
+    "linkCopied": "リンクをコピーしました",
+    "copyLinkFailed": "リンクをコピーできませんでした",
+    "imageCopied": "画像をコピーしました",
+    "copyImageFailed": "画像をコピーできませんでした"
+  },
   "hoverCard": {
     "notFound": "Not found, or you don’t have access",
     "unassigned": "Unassigned",

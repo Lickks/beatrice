@@ -549,6 +549,17 @@
     "replyLabel": "{{author}} 的回复：{{title}}",
     "resolvedLabel": "已解决：{{title}}"
   },
+  "image": {
+    "view": "查看图片",
+    "download": "下载",
+    "copyLink": "复制链接",
+    "copyImage": "复制图片",
+    "delete": "删除",
+    "linkCopied": "已复制链接",
+    "copyLinkFailed": "复制链接失败",
+    "imageCopied": "已复制图片",
+    "copyImageFailed": "无法复制图片"
+  },
   "hoverCard": {
     "notFound": "找不到，或者你没有权限查看",
     "unassigned": "未分配",

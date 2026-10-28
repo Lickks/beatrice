@@ -11,7 +11,7 @@
  * `lists` 打开后（任务描述、评论、新建任务用）：所见即所得，和详情页渲染同一套 Markdown 规则（见 richMarkdown / richNodes）：
  * 标题、加粗、斜体、删除线、链接、引用、列表（复用 Solo 输入框的列表节点，Enter 续下一项、空项 Enter / 退格退出）、任务清单、
  * ``` 代码块、`行内代码`、表格、图片，段落之间空一行；Cmd/Ctrl+B / I / Shift+S / E 加粗 / 斜体 / 删除线 / 代码，Cmd/Ctrl+K 加链接，
- * 选中文字出浮动工具栏（RichBubbleMenu）；Cmd/Ctrl 点链接在系统浏览器打开。
+ * 选中文字出浮动工具栏（RichBubbleMenu）；Cmd/Ctrl 点链接在系统浏览器打开，鼠标停在链接上出地址卡片（复制 / 打开，见 useLinkHoverCard）。
  *
  *   <CommentEditor ref={editor} initial={md} label="写评论…" onChange={setMd} onTrigger={setTrigger} onKeyDown={keys} />
  *   editor.current?.replace(trigger.from, trigger.to, '[@Eve](mention://employee/e1) ');
@@ -43,6 +43,7 @@ import { MENTION_RE, mentionMarkdown, mentionText, type MentionKind } from '../i
 import { detectSlash } from '../quick-actions/useQuickActionSlash';
 import { issueAutolink, type IssueRefResolver } from './issueAutolink';
 import { MentionChip } from './MentionChip';
+import { useLinkHoverCard } from './MentionHoverCard';
 import { RICH_EDITOR_CLASS, RICH_EXTENSIONS, richKeyDown, richMarkdownToDoc, richToMarkdown } from './richMarkdown';
 import { attachmentRef } from './attachmentImage';
 import { taskItemEnter } from './richNodes';
@@ -192,7 +193,9 @@ function insertMarkdown(view: EditorView, from: number, to: number, md: string, 
   view.dispatch(tr.scrollIntoView());
 }
 
-const LIST_EXTENSIONS = [ComposerListItem, ComposerBulletList, ComposerOrderedList, ...RICH_EXTENSIONS];
+// 列表项不进 block 组：否则 content 里的 `block*` 把 listItem 当成合法子块，Shift-Tab 退出嵌套列表时 liftTarget 会把子项直接放进上一项，而不是并入外层列表
+const TeamListItem = ComposerListItem.extend({ group: '' });
+const LIST_EXTENSIONS = [TeamListItem, ComposerBulletList, ComposerOrderedList, ...RICH_EXTENSIONS];
 
 export const CommentEditor = forwardRef<
   CommentEditorHandle,
@@ -220,6 +223,8 @@ export const CommentEditor = forwardRef<
   const resolver = useRef(resolveIssueRef);
   resolver.current = resolveIssueRef;
   const [linkOpen, setLinkOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const linkCard = useLinkHoverCard(box);
   const [autolink] = useState(() => (resolveIssueRef ? [issueAutolink(MENTION_NODE, resolver)] : []));
 
   const editor = useEditor({
@@ -339,9 +344,11 @@ export const CommentEditor = forwardRef<
   );
 
   return (
-    <>
+    // contents：只为挂悬停监听，不占布局
+    <div ref={box} className="contents">
+      {linkCard}
       <EditorContent editor={editor} />
       {lists && editor && <RichBubbleMenu editor={editor} linkOpen={linkOpen} onLinkOpenChange={setLinkOpen} />}
-    </>
+    </div>
   );
 });
