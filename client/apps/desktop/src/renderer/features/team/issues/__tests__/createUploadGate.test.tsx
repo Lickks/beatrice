@@ -42,6 +42,13 @@ vi.mock('../catalog', async (orig) => ({
 import { CreateIssueDialog } from '../CreateIssueDialog';
 import { resetCreateFieldsForTest } from '../createFields';
 
+// 编辑器聚焦会量光标位置，jsdom 没有布局
+const rect = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) };
+for (const proto of [Range.prototype, Element.prototype] as unknown as Record<string, unknown>[]) {
+  proto.getClientRects ??= () => [];
+  proto.getBoundingClientRect ??= () => rect;
+}
+
 beforeEach(() => {
   post.mockReset();
   get.mockReset();
@@ -60,6 +67,11 @@ const paste = (target: Element, files: File[]) => {
   act(() => {
     target.dispatchEvent(event);
   });
+};
+const typeInto = (label: string, text: string) => {
+  const el = screen.getByLabelText(label) as HTMLElement & { editor: { commands: { insertContent: (t: string) => void } } };
+  act(() => el.editor.commands.insertContent(text));
+  return el;
 };
 const submit = () => screen.getByRole('button', { name: 'create.submit' }) as HTMLButtonElement;
 
@@ -105,5 +117,71 @@ describe('new issue dialog: pasted files in the description', () => {
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith('/team/v1/spaces/s1/issues', expect.objectContaining({ attachment_ids: ['b2'], inline_attachment_ids: [] })),
     );
+  });
+});
+
+describe('create with a digital employee: the prompt box is the same rich editor', () => {
+  it('pasting an image puts a placeholder, blocks sending until it is uploaded, then sends it as an inline attachment', async () => {
+    let finish: (b: unknown) => void = () => {};
+    upload.mockReturnValue(new Promise((r) => (finish = r)));
+    post.mockResolvedValue({ run_id: 'r1' });
+    render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
+    fireEvent.click(screen.getByText('quick.toAgent'));
+    const ed = (await screen.findByLabelText('quick.placeholder')) as Ed;
+    typeInto('quick.placeholder', 'look ');
+    paste(ed, [new File(['x'], 'shot.png', { type: 'image/png' })]);
+    await waitFor(() => expect(document.querySelector('[data-upload-placeholder]')).toBeTruthy());
+    const send = () => screen.getByRole('button', { name: 'quick.submit' }) as HTMLButtonElement;
+    expect(send().disabled).toBe(true);
+    await act(async () => finish({ id: 'b1', filename: 'shot.png', size_bytes: 1, content_type: 'image/png' }));
+    await waitFor(() => expect(send().disabled).toBe(false));
+    // 图在那段话里，不进待提交附件小条
+    expect(document.querySelector('[data-draft-attachment="shot.png"]')).toBeNull();
+    fireEvent.click(send());
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    const [path, body] = post.mock.calls[0];
+    expect(path).toBe('/team/v1/spaces/s1/issues/quick-create');
+    expect(body).toMatchObject({ employee_id: 'e1', prompt: expect.stringContaining('attachment://b1'), inline_attachment_ids: ['b1'] });
+    expect(body.attachment_ids).toBeUndefined();
+  });
+
+  it('an image deleted from the prompt is not sent', async () => {
+    upload.mockResolvedValueOnce({ id: 'b1', filename: 'shot.png', size_bytes: 1, content_type: 'image/png' });
+    post.mockResolvedValue({ run_id: 'r1' });
+    render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
+    fireEvent.click(screen.getByText('quick.toAgent'));
+    const ed = (await screen.findByLabelText('quick.placeholder')) as Ed;
+    paste(ed, [new File(['x'], 'shot.png', { type: 'image/png' })]);
+    await waitFor(() => expect(JSON.stringify((ed as unknown as { editor: { getJSON: () => unknown } }).editor.getJSON())).toContain('attachment://b1'));
+    act(() => ed.editor.commands.clearContent());
+    typeInto('quick.placeholder', 'just words');
+    fireEvent.click(await screen.findByRole('button', { name: 'quick.submit' }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(post.mock.calls[0][1].inline_attachment_ids).toBeUndefined();
+  });
+
+  it('@ opens the candidate list and picks a structured mention into the prompt', async () => {
+    post.mockResolvedValue({ run_id: 'r1' });
+    render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
+    fireEvent.click(screen.getByText('quick.toAgent'));
+    await screen.findByLabelText('quick.placeholder');
+    typeInto('quick.placeholder', '@ev');
+    const option = await screen.findByRole('option', { name: /Eve/ });
+    fireEvent.mouseDown(option);
+    await waitFor(() => expect(document.querySelector('[data-mention="employee"]')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'quick.submit' }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(post.mock.calls[0][1].prompt).toContain('(mention://employee/e1)');
+  });
+
+  it('a finished task identifier turns into an issue mention', async () => {
+    get.mockImplementation(async (path: string) =>
+      path.startsWith('/team/v1/spaces/s1/issues?q=ACM-5') ? { issues: [{ id: 'i5', identifier: 'ACM-5' }] } : { issues: [], total: 0 },
+    );
+    render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
+    fireEvent.click(screen.getByText('quick.toAgent'));
+    const ed = await screen.findByLabelText('quick.placeholder');
+    typeInto('quick.placeholder', 'follow up on ACM-5 ');
+    await waitFor(() => expect(ed.querySelector('[data-mention="issue"]')).toBeTruthy());
   });
 });

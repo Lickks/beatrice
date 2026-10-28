@@ -15,7 +15,7 @@
  * 只留负责人（和打开时的预填），状态回到「待办」、其余属性清空。
  *
  * 底部可切到「用数字员工创建」（Multica Create with agent）：一个大输入框写要做什么、选数字员工或小队，
- * 提交给 `issues/quick-create`，由它起标题、填属性；结果进收件箱。默认手动，记住上次切到的模式；
+ * 提交给 `issues/quick-create`，由它起标题、填属性；结果进收件箱。大输入框和描述一样能 @、打任务编号变提及、粘贴图片原位（数字员工建任务时才挂到新任务上）。默认手动，记住上次切到的模式；
  * 两种模式互切时带过去已写的内容、项目、优先级、截止日期；手动选的负责人带去当「由谁创建」，反过来不带：手动模式的负责人
  * 只能是手动选的（默认无负责人），不会因为在数字员工模式里转了一圈就悄悄派给数字员工。从看板某列打开（预填了状态）总是手动。
  *
@@ -273,9 +273,9 @@ export function CreateIssueDialog({
     if (blobs.length) setFiles((cur) => [...cur, ...blobs]);
     return blobs;
   };
-  // 描述里的 @ 弹层和任务编号自动链接（和评论、详情页描述一样）
+  // 描述、数字员工创建那段话里的 @ 弹层和任务编号自动链接（和评论、详情页描述一样；两种模式的编辑器不同时存在，共用一个）
   const picker = useMentionPicker({ spaceId, placement: 'below' });
-  /** 描述里有还没传完（或传失败还没移除）的粘贴文件：挡住创建 */
+  /** 描述 / 那段话里有还没传完（或传失败还没移除）的粘贴文件：挡住创建 */
   const [uploadingInline, setUploadingInline] = useState(false);
   /**
    * 粘贴 / 拖进描述编辑器的单个文件：编辑器先放上传占位，传完图片原位换成图片（标成「从正文嵌入」，创建时按 inline_attachment_ids 提交、不进附件小条）；
@@ -292,10 +292,10 @@ export function CreateIssueDialog({
     setFiles((cur) => [...cur, image ? { ...blob, embedded: true } : blob]);
     return image ? blob : null;
   };
-  /** 提交的附件：小条里的 + 描述里还引用着的嵌入图片（嵌入后又从描述删掉的不带） */
-  const attachmentIds = () => ({
+  /** 提交的附件：小条里的 + 正文（手动的描述、数字员工创建的那段话）里还引用着的嵌入图片（嵌入后又从正文删掉的不带） */
+  const attachmentIds = (text: string) => ({
     attachment_ids: files.filter((f) => !f.embedded).map((f) => f.id),
-    inline_attachment_ids: files.filter((f) => f.embedded && draft.description.includes(`attachment://${f.id}`)).map((f) => f.id),
+    inline_attachment_ids: files.filter((f) => f.embedded && text.includes(`attachment://${f.id}`)).map((f) => f.id),
   });
   const drop = useFileDropZone((picked) => void attach(picked), open);
   const [busy, setBusy] = useState(false);
@@ -514,15 +514,21 @@ export function CreateIssueDialog({
 
   const submitQuick = async () => {
     if (!prompt.trim() || !actorUsable(actor) || busy || uploads.busy) return;
+    if (uploadingInline || picker.editor.current?.hasActiveUploads()) {
+      setError(t('upload.blocked'));
+      return;
+    }
     setBusy(true);
     try {
+      const tray = attachmentIds(prompt);
       const quick = {
         [actor.type === 'employee' ? 'employee_id' : 'squad_id']: actor.id,
         prompt: prompt.trim(),
         project_id: draft.project_id ?? undefined,
         priority: draft.priority !== 'none' ? draft.priority : undefined,
         due_date: draft.due_date ?? undefined,
-        attachment_ids: files.some((f) => !f.embedded) ? files.filter((f) => !f.embedded).map((f) => f.id) : undefined,
+        attachment_ids: tray.attachment_ids.length ? tray.attachment_ids : undefined,
+        inline_attachment_ids: tray.inline_attachment_ids.length ? tray.inline_attachment_ids : undefined,
       };
       if (anchorCommentId) {
         if (!(await postSubIssue({ mode: 'agent', quick_create: quick }))) return;
@@ -568,7 +574,7 @@ export function CreateIssueDialog({
         ...draft,
         title: draft.title.trim(),
         stage: draft.parent_id ? draft.stage : null,
-        ...attachmentIds(),
+        ...attachmentIds(draft.description),
       };
       const issue = anchorCommentId
         ? await postSubIssue({ mode: 'manual', issue: body })
@@ -728,15 +734,18 @@ export function CreateIssueDialog({
               <Suspense fallback={<div className={expanded ? 'min-h-[360px]' : 'min-h-[80px]'} />}>
                 <CommentEditor
                   key={`agent-${editorKey}`}
+                  ref={picker.editor}
                   lists
                   autoFocus
                   initial={prompt}
                   label={t('quick.placeholder')}
                   className={expanded ? 'min-h-[360px]' : 'min-h-[80px]'}
                   onChange={editPrompt}
-                  onTrigger={() => {}}
-                  onKeyDown={() => false}
-                  onFiles={(picked) => void attach(picked)}
+                  onTrigger={picker.onTrigger}
+                  onKeyDown={(e) => picker.onKeyDown(e)}
+                  onUploadFile={embedFile}
+                  onUploadingChange={setUploadingInline}
+                  resolveIssueRef={(ref) => resolveIssueRef(spaceId, ref)}
                 />
               </Suspense>
             </div>
@@ -772,7 +781,7 @@ export function CreateIssueDialog({
               </Suspense>
             </div>
           )}
-          {!agent && <div className="relative h-0">{picker.popup}</div>}
+          <div className="relative h-0">{picker.popup}</div>
           {anchorCommentId && <SourceContextPreviewCard {...source} onRetry={loadSource} />}
           {!agent &&
             (draft.assignee_id ? (
@@ -838,7 +847,7 @@ export function CreateIssueDialog({
               onPick={(picked) => void attach(picked)}
             />
             <span className="flex-1" />
-            {!agent && uploadingInline && <span className="text-xs text-[var(--text-tertiary)]">{t('upload.blocked')}</span>}
+            {uploadingInline && <span className="text-xs text-[var(--text-tertiary)]">{t('upload.blocked')}</span>}
             {error && <span className="text-xs text-[var(--error-fg)]">{error}</span>}
             <button
               type="button"
@@ -860,7 +869,7 @@ export function CreateIssueDialog({
                 aria-label={agent ? t('quick.submit') : t('create.submit')}
                 // 缺标题时用 aria-disabled：按钮仍可悬停出提示，点一下把焦点送回标题框（照 Multica）；submit() 自己也会判空
                 aria-disabled={titleMissing || undefined}
-                disabled={uploads.busy || (!agent && uploadingInline) || (!!anchorCommentId && !source.preview) || (agent && (!prompt.trim() || !actorUsable(actor)))}
+                disabled={uploads.busy || uploadingInline || (!!anchorCommentId && !source.preview) || (agent && (!prompt.trim() || !actorUsable(actor)))}
                 className={cn(titleMissing && 'cursor-not-allowed opacity-60')}
                 loading={busy}
                 onClick={() => (titleMissing ? titleRef.current?.focus() : void submit())}
