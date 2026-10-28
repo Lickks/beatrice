@@ -39,6 +39,9 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
+import { resolveIssueRef } from '../issues/detail/CommentComposer';
+import { IssueCatalogProvider } from '../issues/catalog';
+import { useMentionPicker } from '../issues/detail/useMentionPicker';
 import { DIALOG_ICON_BUTTON } from '../issues/DialogHeader';
 import { ActorAvatar, OptionsPicker } from '../issues/pickers';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
@@ -60,6 +63,23 @@ import {
 import { FieldButton, GroupLabel, ScheduleEditor, type ScheduleValue } from './ScheduleEditor';
 
 const CommentEditor = lazy(() => import('../comments/CommentEditor').then((m) => ({ default: m.CommentEditor })));
+
+/**
+ * Runbook 编辑器：@ 弹层和任务编号自动链接和评论、任务描述一样（照 Multica autopilot-dialog 的 ContentEditor）。
+ * 输入框那层滚动区自己不是定位容器，弹层按外层 `relative` 容器定位、出现在输入框上方，不会被滚动区裁掉。
+ */
+function RunbookEditor({ spaceId, initial, onChange }: { spaceId: string; initial: string; onChange: (md: string) => void }) {
+  const { t } = useTranslation('teamAutopilots');
+  const picker = useMentionPicker({ spaceId });
+  return (
+    <>
+      <CommentEditor ref={picker.editor} lists initial={initial} label={t('dialog.runbookPlaceholder')} className="min-h-[180px]"
+        onChange={onChange} onTrigger={picker.onTrigger} onKeyDown={(e) => picker.onKeyDown(e)}
+        resolveIssueRef={(ref) => resolveIssueRef(spaceId, ref)} />
+      {picker.popup}
+    </>
+  );
+}
 
 export const TEMPLATE_ICONS: Record<TemplateId, LucideIcon> = {
   daily_news: Newspaper,
@@ -391,12 +411,13 @@ export function AutopilotDialog({
                 <div className="shrink-0 px-6">
                   <GroupLabel hint={t('dialog.runbookHint')}>{t('dialog.runbook')}</GroupLabel>
                 </div>
-                <div className="flex min-h-[220px] flex-1 flex-col px-6 pb-6">
+                <div className="relative flex min-h-[220px] flex-1 flex-col px-6 pb-6">
                   <div role="group" aria-label={t('dialog.runbook')}
                     className="min-h-0 flex-1 overflow-y-auto rounded-xl border border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] px-4 py-3 focus-within:border-[var(--settings-source-meta)]">
                     <Suspense fallback={<div className="min-h-[180px]" />}>
-                      <CommentEditor key={editorKey} lists initial={form.runbook} label={t('dialog.runbookPlaceholder')}
-                        className="min-h-[180px]" onChange={(md) => set('runbook', md)} onTrigger={() => {}} onKeyDown={() => false} />
+                      <IssueCatalogProvider spaceId={spaceId}>
+                        <RunbookEditor key={editorKey} spaceId={spaceId} initial={form.runbook} onChange={(md) => set('runbook', md)} />
+                      </IssueCatalogProvider>
                     </Suspense>
                   </div>
                 </div>
