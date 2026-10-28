@@ -122,7 +122,11 @@
     "discardDescription": "關掉後，這次填寫的名稱、Runbook 和設定都不會儲存。",
     "discardConfirm": "放棄",
     "discardCreateTitle": "放棄這條自動化？",
-    "keepEditing": "繼續編輯"
+    "keepEditing": "繼續編輯",
+    "scheduleMultiple": "該自動化有 {{count}} 條時間表。關閉此視窗，在下方「觸發器」中逐條編輯。",
+    "scheduleEmpty": "還沒有時間表——這個自動化只在手動觸發時執行。",
+    "scheduleAdd": "新增時間表",
+    "webhookEditHint": "該自動化由 Webhook 觸發。請在詳情頁複製或重新產生 URL。"
   },
   "common": {
     "cancel": "取消",

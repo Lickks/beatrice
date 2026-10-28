@@ -122,7 +122,11 @@
     "discardDescription": "关掉后，这次填写的名称、Runbook 和设置都不会保存。",
     "discardConfirm": "放弃",
     "discardCreateTitle": "放弃这条自动化？",
-    "keepEditing": "继续编辑"
+    "keepEditing": "继续编辑",
+    "scheduleMultiple": "该自动化有 {{count}} 条时间表。关闭此弹窗，在下方「触发器」中逐条编辑。",
+    "scheduleEmpty": "还没有时间表——这个自动化只在手动触发时运行。",
+    "scheduleAdd": "添加时间表",
+    "webhookEditHint": "该自动化由 Webhook 触发。请在详情页复制或重新生成 URL。"
   },
   "common": {
     "cancel": "取消",

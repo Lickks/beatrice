@@ -2,7 +2,7 @@
 // D-361 新建弹窗里选模板、每年的时间表和人话预览、改过后 Esc 先确认、「添加 Webhook」先配置再生成；D-367 面包屑、暂停态、
 // 规则版本的暂停 / 恢复、默认时区和时区常用组、远期运行的「约 N 个月 / 年后」；D-754 Webhook 投递详情弹窗、在弹窗里重放、
 // 运行历史里 Webhook 运行的事件预览；D-1340 列表行「⋯」菜单和右键菜单；D-1341 仅运行的运行记录「查看执行日志」；
-// D-1342 运行历史里「已跳过」折叠成一行；D-1540 立即运行被跳过弹黄色中文提醒；D-1541 间隔加时间窗口；D-1542 数字框 ↑↓ 步进和边界。
+// D-1342 运行历史里「已跳过」折叠成一行；D-1540 立即运行被跳过弹黄色中文提醒；D-1541 间隔加时间窗口；D-1542 数字框 ↑↓ 步进和边界；D-1543 编辑自动化弹窗里直接改时间表。
 // 团队空间、数字员工、临时号经控制面对外接口准备；自动化触发出来的运行立刻经接口停掉，收尾删空间、删 AI 账号和临时号。
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
@@ -1005,4 +1005,35 @@ async function box_fill(box, value) {
   await box.fill(value);
   await page.waitForTimeout(100);
 }
+
+test(acc.case('D-1543', '编辑自动化弹窗右栏有时间表：恰好一条就地改并随「保存」一起生效；有两条时写明去详情页逐条编辑'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const ap = await plainAutopilot(me.token, space, emp, {
+    triggers: [{ kind: 'schedule', cron_expression: '0 9 * * *', timezone: 'Asia/Shanghai' }],
+  });
+  await go(page, `#/team/${space.id}/autopilots/${ap.id}`);
+  await press(page.getByRole('button', { name: '编辑', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '编辑自动化' });
+  await seen(dialog.getByRole('button', { name: '编辑 cron', exact: true }).getByText('0 9 * * *'), '编辑弹窗右栏没有显示当前时间表 0 9 * * *');
+  await dialog.getByLabel('时间', { exact: true }).fill('18:30');
+  await seen(dialog.getByRole('button', { name: '编辑 cron', exact: true }).getByText('30 18 * * *'), '改时间后预览的 cron 没变');
+  await press(dialog.getByRole('button', { name: '保存', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+  await until(async () => {
+    const saved = await api('GET', `/team/v1/autopilots/${ap.id}`, { token: me.token });
+    return saved.triggers.length === 1 && saved.triggers[0].cron_expression === '30 18 * * *';
+  }, '保存后时间表没有变成 30 18 * * *');
+  await page.getByRole('region', { name: '触发器' }).getByText(/18:30/).first().waitFor();
+
+  // 再加一条时间表：弹窗里不再能改，说明去详情页逐条编辑
+  await api('POST', `/team/v1/autopilots/${ap.id}/triggers`, { token: me.token, body: { kind: 'schedule', cron_expression: '0 10 * * *', timezone: 'Asia/Shanghai' } });
+  await go(page, `#/team/${space.id}/autopilots/${ap.id}`);
+  await press(page.getByRole('button', { name: '编辑', exact: true }));
+  const two = page.getByRole('dialog', { name: '编辑自动化' });
+  await seen(two.getByText('该自动化有 2 条时间表。关闭此弹窗，在下方「触发器」中逐条编辑。'), '两条时间表时没有提示去详情页编辑');
+  assert.equal(await two.getByLabel('时间', { exact: true }).count(), 0, '两条时间表时弹窗里还能改时间');
+  await press(two.getByRole('button', { name: '关闭', exact: true }));
+  await two.waitFor({ state: 'detached' });
+});
 

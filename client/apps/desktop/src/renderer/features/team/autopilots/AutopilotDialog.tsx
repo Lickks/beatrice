@@ -7,7 +7,9 @@
  * 底栏固定：「⚡ 保存后会自动运行，直到暂停」+ 取消 / 创建。改过表单后点「取消」、×、Esc、点遮罩都先问
  * （新建「放弃这条自动化？」、编辑「放弃未保存的修改？」，次按钮「继续编辑」）。
  * 编辑时传 focus='project'（详情页「去关联项目」）打开后直接展开「关联项目」下拉。
- * 从模板进入时，空间里只有一个能用的数字员工就直接选上。触发器的后续增删改在详情页。
+ * 从模板进入时，空间里只有一个能用的数字员工就直接选上。
+ * 编辑时右栏也有时间表（照 Multica）：恰好一条时间表就地改、保存时一起写；没有就写「还没有时间表」加「添加时间表」；
+ * 两条以上请去详情页「触发器」逐条改。Webhook 触发器的增删改在详情页。
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import {
@@ -51,6 +53,7 @@ import {
   rememberTokens,
   TEMPLATES,
   type Autopilot,
+  type AutopilotTrigger,
   type ExecutionMode,
   type TemplateId,
 } from './autopilotData';
@@ -184,8 +187,16 @@ export function AutopilotDialog({
   const [error, setError] = useState('');
   const [showErrors, setShowErrors] = useState(false);
   const initial = useRef('');
+  /** 编辑时「还没有时间表」点了「添加时间表」：保存时新建一条 */
+  const [scheduleAdded, setScheduleAdded] = useState(false);
   const projectRef = useRef<HTMLButtonElement>(null);
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((f) => ({ ...f, [key]: value }));
+
+  // 编辑时时间表面板代表的是它的时间表触发器（不是 triggers[0]：Webhook 自动化的第一条不是时间表）
+  const schedules: AutopilotTrigger[] = editing?.triggers.filter((tr) => tr.kind === 'schedule') ?? [];
+  const existingSchedule = schedules.length === 1 ? schedules[0] : null;
+  const scheduleLocked = schedules.length >= 2;
+  const editingSchedule = !editing || existingSchedule !== null || scheduleAdded;
 
   const invocable = data.employees.filter((e) => e.can_invoke !== false);
   const fromTemplate = (tpl: Template, base: Form): Form => ({
@@ -201,6 +212,7 @@ export function AutopilotDialog({
     setError('');
     setShowErrors(false);
     setView('blank');
+    setScheduleAdded(false);
     let next: Form;
     if (editing) {
       next = {
@@ -213,6 +225,10 @@ export function AutopilotDialog({
         titleTemplate: editing.issue_title_template ?? '',
         subscribers: editing.subscribers.map((s) => s.user_id),
       };
+      const only = editing.triggers.filter((tr) => tr.kind === 'schedule');
+      if (only.length === 1 && only[0].cron_expression) {
+        next.schedule = { cron: only[0].cron_expression, timezone: only[0].timezone || localTimezone() };
+      }
     } else {
       next = template ? fromTemplate(template, blank()) : blank();
     }
@@ -232,7 +248,7 @@ export function AutopilotDialog({
     return () => cancelAnimationFrame(h);
   }, [open, focus]);
 
-  const dirty = JSON.stringify(form) !== initial.current;
+  const dirty = JSON.stringify(form) !== initial.current || scheduleAdded;
   const close = async () => {
     if (busy) return;
     if (dirty && !(await confirm({
@@ -254,7 +270,11 @@ export function AutopilotDialog({
 
   const titleMissing = form.title.trim() === '';
   const assigneeMissing = form.assignee === '';
-  const scheduleMissing = !editing && form.kind === 'schedule' && !form.schedule.cron.trim();
+  const scheduleMissing = editingSchedule && form.kind === 'schedule' && !form.schedule.cron.trim();
+  const scheduleBody = { cron_expression: form.schedule.cron.trim(), timezone: form.schedule.timezone.trim() };
+  const scheduleChanged = existingSchedule !== null
+    ? form.schedule.cron.trim() !== (existingSchedule.cron_expression ?? '') || form.schedule.timezone.trim() !== (existingSchedule.timezone ?? '')
+    : scheduleAdded;
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -274,10 +294,16 @@ export function AutopilotDialog({
     try {
       let saved: Autopilot;
       if (editing) {
+        // 时间表先写：cron 或时区不合法时整次保存都不落，不会只存了一半
+        if (scheduleChanged) {
+          const triggers = `${autopilotPath(editing.id)}/triggers`;
+          if (existingSchedule) await teamApi.patch(`${triggers}/${existingSchedule.id}`, scheduleBody);
+          else await teamApi.post(triggers, { kind: 'schedule', ...scheduleBody });
+        }
         saved = await teamApi.patch<Autopilot>(autopilotPath(editing.id), body);
       } else {
         body.triggers = [form.kind === 'schedule'
-          ? { kind: form.kind, cron_expression: form.schedule.cron.trim(), timezone: form.schedule.timezone.trim() }
+          ? { kind: form.kind, ...scheduleBody }
           : { kind: form.kind }];
         saved = await teamApi.post<Autopilot>(autopilotsPath(spaceId), body);
         rememberTokens(saved.triggers);
@@ -469,13 +495,37 @@ export function AutopilotDialog({
                     ) : <p className="rounded-xl bg-[var(--surface-elevated)] px-3 py-2 text-13 text-muted-foreground">{t('dialog.webhookHint')}</p>}
                   </div>
                 )}
+
+                {editing && (
+                  <div>
+                    <GroupLabel sticky>{t('triggerKind.schedule')}</GroupLabel>
+                    {scheduleLocked ? (
+                      <p className="rounded-xl bg-[var(--surface-elevated)] px-3 py-2 text-13 text-muted-foreground">
+                        {t('dialog.scheduleMultiple', { count: schedules.length })}
+                      </p>
+                    ) : editingSchedule ? (
+                      <ScheduleEditor spaceId={spaceId} value={form.schedule} onChange={(v) => set('schedule', v)} />
+                    ) : (
+                      <div className="flex flex-col items-start gap-2 rounded-xl bg-[var(--surface-elevated)] px-3 py-2.5">
+                        <p className="text-13 text-muted-foreground">
+                          {editing.triggers.length > 0 ? t('dialog.webhookEditHint') : t('dialog.scheduleEmpty')}
+                        </p>
+                        {editing.triggers.length === 0 && (
+                          <Button type="button" variant="secondary" size="sm" onClick={() => setScheduleAdded(true)}>
+                            <Plus size={13} />{t('dialog.scheduleAdd')}
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </aside>
             </form>
           )}
 
           <footer className="flex shrink-0 items-center gap-2 border-t border-[var(--border-default)] px-5 py-3">
             <div className="flex min-w-0 flex-1 items-center gap-1.5 text-12 text-muted-foreground">
-              {!editing && form.kind === 'schedule' && (
+              {(editing ? editingSchedule && !scheduleLocked : form.kind === 'schedule') && (
                 <>
                   <Zap size={13} className="shrink-0 text-[var(--warning-fg)]" />
                   <span className="truncate">{t('dialog.autoRunHint')}</span>

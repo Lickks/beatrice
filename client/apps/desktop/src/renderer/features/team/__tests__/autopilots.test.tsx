@@ -566,6 +566,29 @@ describe('AutopilotDetailPage repair entry and links', () => {
     expect(await screen.findByRole('option', { name: 'dialog.noProject' })).toBeTruthy();
   });
 
+  it('edit dialog edits the only schedule in place and writes it before the autopilot; two schedules are left to the detail page', async () => {
+    serve({ '/team/v1/autopilots/a1': autopilot(), '/team/v1/autopilots/a1/runs': [] });
+    api.patch.mockImplementation(async () => autopilot());
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button', { name: 'detail.edit' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('button', { name: 'schedule.editCron' }).textContent).toBe('0 9 * * *');
+    fireEvent.change(within(dialog).getByLabelText('schedule.time'), { target: { value: '18:30' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
+    await waitFor(() => expect(api.patch.mock.calls.map(([p]) => p)).toEqual([
+      '/team/v1/autopilots/a1/triggers/tr1', '/team/v1/autopilots/a1',
+    ]));
+    expect(api.patch.mock.calls[0][1]).toEqual({ cron_expression: '30 18 * * *', timezone: 'Asia/Shanghai' });
+    cleanup();
+
+    serve({ '/team/v1/autopilots/a1': autopilot({ triggers: [trigger({}), trigger({ id: 'tr2' })] }), '/team/v1/autopilots/a1/runs': [] });
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button', { name: 'detail.edit' }));
+    const two = await screen.findByRole('dialog');
+    expect(within(two).getByText(/dialog\.scheduleMultiple/)).toBeTruthy();
+    expect(within(two).queryByLabelText('schedule.time')).toBeNull();
+  });
+
   it('offers no repair for other failures, and says running for an attempt still queued', async () => {
     const attempt = (n: number, status: string) => ({ run_id: `x${n}`, status, at: `2026-10-24T0${n}:00:00Z`,
       completed_at: null, failure_code: null, failure_reason: null });

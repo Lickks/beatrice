@@ -122,7 +122,11 @@
     "discardDescription": "The name, runbook and settings you entered won't be saved.",
     "discardConfirm": "Discard",
     "discardCreateTitle": "Discard this autopilot?",
-    "keepEditing": "Keep editing"
+    "keepEditing": "Keep editing",
+    "scheduleMultiple": "This autopilot has {{count}} schedules. Close this dialog and edit them one by one under \"Triggers\" below.",
+    "scheduleEmpty": "No schedule yet — this autopilot only runs when triggered manually.",
+    "scheduleAdd": "Add schedule",
+    "webhookEditHint": "This autopilot is triggered by a webhook. Copy or regenerate the URL on the detail page."
   },
   "common": {
     "cancel": "Cancel",

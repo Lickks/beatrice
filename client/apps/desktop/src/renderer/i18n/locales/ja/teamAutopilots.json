@@ -122,7 +122,11 @@
     "discardDescription": "The name, runbook and settings you entered won't be saved.",
     "discardConfirm": "Discard",
     "discardCreateTitle": "Discard this autopilot?",
-    "keepEditing": "Keep editing"
+    "keepEditing": "Keep editing",
+    "scheduleMultiple": "この自動化には {{count}} 件のスケジュールがあります。このダイアログを閉じて、下の「トリガー」で 1 件ずつ編集してください。",
+    "scheduleEmpty": "スケジュールがまだありません。この自動化は手動で実行したときだけ動きます。",
+    "scheduleAdd": "スケジュールを追加",
+    "webhookEditHint": "この自動化は Webhook で起動します。URL のコピーや再生成は詳細ページで行ってください。"
   },
   "common": {
     "cancel": "Cancel",
