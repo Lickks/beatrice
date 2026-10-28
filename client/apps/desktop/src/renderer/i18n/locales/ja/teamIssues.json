@@ -184,6 +184,14 @@
   "parent": {
     "none": "No parent"
   },
+  "upload": {
+    "failed": "{{filename}} のアップロードに失敗しました：{{reason}}",
+    "inProgress": "アップロード中…",
+    "uploadingLabel": "{{filename}} をアップロード中…",
+    "failedLabel": "{{filename}} のアップロードに失敗しました",
+    "remove": "削除",
+    "blocked": "アップロードが終わっていないファイルがあります。完了するまで（失敗したものは削除して）送信できません"
+  },
   "attachment": {
     "add": "Attach files",
     "uploading": "Uploading…",

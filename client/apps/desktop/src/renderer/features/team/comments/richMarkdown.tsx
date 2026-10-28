@@ -422,6 +422,8 @@ function leaf(child: PMNode, lineStart: boolean, br: string): string {
     return `![${String(child.attrs.alt ?? '').replace(/[[\]]/g, '')}](${escapeHref(child.attrs.src ?? '')})`;
   if (name === 'rawInline') return child.attrs.raw;
   if (name === 'inlineMath') return child.attrs.expression ? `$${child.attrs.expression}$` : '';
+  // 上传占位（uploadPlaceholder）还没有附件，不写进 Markdown
+  if (name === 'uploadPlaceholder') return '';
   const text = child.text ?? '';
   if (child.marks.some((m) => m.type.name === 'code')) {
     const ticks = '`'.repeat(longestRun(text) + 1);

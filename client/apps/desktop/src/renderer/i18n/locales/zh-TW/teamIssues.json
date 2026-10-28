@@ -184,6 +184,14 @@
   "parent": {
     "none": "無父任務"
   },
+  "upload": {
+    "failed": "{{filename}} 上傳失敗：{{reason}}",
+    "inProgress": "上傳中…",
+    "uploadingLabel": "正在上傳 {{filename}}…",
+    "failedLabel": "{{filename}} 上傳失敗",
+    "remove": "移除",
+    "blocked": "有檔案還沒傳完，傳完（或移除傳失敗的）才能傳送"
+  },
   "attachment": {
     "add": "添加附件",
     "uploading": "上傳中…",

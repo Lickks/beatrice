@@ -5,6 +5,11 @@
  * `[@名字](mention://…)`，粘贴 / 插入带结构化提及的 Markdown 时变成 chip。
  *
  * `onFiles` 给了时（评论、任务描述）：粘贴 / 拖进来的文件交给它上传（照 Multica extensions/file-upload 的 handlePaste / handleDrop）。
+ * `lists` 时再给 `onUploadFile`：粘贴 / 拖进来的文件当场在原位放占位（文件名 + 转圈），传完原位换成图片 / 文件卡片，失败占位变红可移除
+ * （见 uploadPlaceholder）；有占位时 `hasActiveUploads()` 为真，宿主据此挡住发送 / 创建（照 Multica use-upload-gate）。
+ *
+ * 粘贴（`lists`）先分类（见 richPaste，照 Multica markdown-paste）：带语义的网页 / Word HTML 按文档结构解析，代码块里 / JSON / 超长文本原样插入，
+ * 其余（含 VS Code、终端复制来的）按 Markdown。
  *
  * `resolveIssueRef` 给了时（评论框）：打完任务编号再敲空格 / 标点、或粘贴进编号，就地换成任务 chip（见 issueAutolink）。
  *
@@ -29,6 +34,7 @@ import { TextSelection } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type NodeViewProps } from '@tiptap/react';
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import {
   ComposerBulletList,
@@ -37,6 +43,7 @@ import {
   handleStructuredListBackspace,
   handleStructuredListBreak,
 } from '@/components/new-chat/ComposerListNodes';
+import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { dedupFiles } from '../issues/attachments';
@@ -49,6 +56,18 @@ import { RICH_EDITOR_CLASS, RICH_EXTENSIONS, richKeyDown, richMarkdownToDoc, ric
 import { attachmentRef } from './attachmentImage';
 import { taskItemEnter } from './richNodes';
 import { RichBubbleMenu, type CreatedSubIssue } from './RichBubbleMenu';
+import { classifyPaste, insertLiteral, pasteNative } from './richPaste';
+import {
+  docHasUploads,
+  failPlaceholder,
+  insertPlaceholder,
+  newUploadId,
+  PLACEHOLDER_META,
+  removePlaceholder,
+  settlePlaceholder,
+  UploadPlaceholder,
+  type UploadedFile,
+} from './uploadPlaceholder';
 
 const MENTION_NODE = 'teamMention';
 
@@ -69,6 +88,8 @@ export interface CommentEditorHandle {
   insertAttachment(blob: { id: string; filename: string; content_type: string }): void;
   /** 光标在列表项、代码块、引用、表格里：回车是编辑器自己的换行 / 续项，发送框不要把它当发送键 */
   inBlock(): boolean;
+  /** 有还在传的或传失败还没移除的上传占位（提交时现读，按钮的禁用态会慢一帧；见 uploadPlaceholder） */
+  hasActiveUploads(): boolean;
 }
 
 function MentionView({ node }: NodeViewProps) {
@@ -189,6 +210,12 @@ function insertMarkdown(view: EditorView, from: number, to: number, md: string, 
   const { content } = view.state.schema.nodeFromJSON(markdownToDoc(md, lists));
   // 首尾是段落就接进光标所在的段落；列表、代码块整块插入
   const open = (n: PMNode | null) => (n?.type.name === 'paragraph' ? 1 : 0);
+  // 光标在空段落、粘进来的是整块（标题、列表、代码块）：整块顶替这个空段落，不在前面留一行空白
+  const $from = view.state.doc.resolve(from);
+  if (from === to && $from.parent.type.name === 'paragraph' && !$from.parent.content.size && !open(content.firstChild) && !open(content.lastChild)) {
+    from = $from.before();
+    to = $from.after();
+  }
   const tr = view.state.tr.replace(from, to, new Slice(content, open(content.firstChild), open(content.lastChild)));
   tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(to)));
   view.dispatch(tr.scrollIntoView());
@@ -196,7 +223,7 @@ function insertMarkdown(view: EditorView, from: number, to: number, md: string, 
 
 // 列表项不进 block 组：否则 content 里的 `block*` 把 listItem 当成合法子块，Shift-Tab 退出嵌套列表时 liftTarget 会把子项直接放进上一项，而不是并入外层列表
 const TeamListItem = ComposerListItem.extend({ group: '' });
-const LIST_EXTENSIONS = [TeamListItem, ComposerBulletList, ComposerOrderedList, ...RICH_EXTENSIONS];
+const LIST_EXTENSIONS = [TeamListItem, ComposerBulletList, ComposerOrderedList, ...RICH_EXTENSIONS, UploadPlaceholder];
 
 export const CommentEditor = forwardRef<
   CommentEditorHandle,
@@ -215,20 +242,49 @@ export const CommentEditor = forwardRef<
     className?: string;
     /** 粘贴 / 拖进来的文件（见文件头）；不给时文件粘贴、拖放走浏览器默认 */
     onFiles?: (files: File[]) => void;
+    /**
+     * `lists` 时粘贴 / 拖进来的文件在原位放占位并交给它上传（见文件头）：返回传好的文件，原位换成图片 / 文件卡片；
+     * 返回 null 表示这个文件不放进正文（占位去掉）；抛错是上传失败（占位变红，错误信息进提示）
+     */
+    onUploadFile?: (file: File) => Promise<UploadedFile | null>;
+    /** 有没有上传占位变了（评论发送 / 创建任务的按钮靠它禁用） */
+    onUploadingChange?: (uploading: boolean) => void;
     /** 边打边把任务编号转成 chip（见文件头）；挂载时给了才启用 */
     resolveIssueRef?: IssueRefResolver;
     /** 在某个任务的描述 / 评论里才给：选中文字的浮条上出「用选中内容创建子任务」（见 RichBubbleMenu）；`lists` 时才有浮条 */
     onCreateSubIssue?: (title: string) => Promise<CreatedSubIssue>;
   }
->(function CommentEditor({ initial, label, autoFocus, onChange, onTrigger, onKeyDown, lists = false, className, onFiles, resolveIssueRef, onCreateSubIssue }, ref) {
-  const handlers = useRef({ onChange, onTrigger, onKeyDown, onFiles });
-  handlers.current = { onChange, onTrigger, onKeyDown, onFiles };
+>(function CommentEditor({ initial, label, autoFocus, onChange, onTrigger, onKeyDown, lists = false, className, onFiles, onUploadFile, onUploadingChange, resolveIssueRef, onCreateSubIssue }, ref) {
+  const { t } = useTranslation('teamIssues');
+  const handlers = useRef({ onChange, onTrigger, onKeyDown, onFiles, onUploadFile, onUploadingChange, t });
+  handlers.current = { onChange, onTrigger, onKeyDown, onFiles, onUploadFile, onUploadingChange, t };
+  const uploading = useRef(false);
   const resolver = useRef(resolveIssueRef);
   resolver.current = resolveIssueRef;
   const [linkOpen, setLinkOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const linkCard = useLinkHoverCard(box);
   const [autolink] = useState(() => (resolveIssueRef ? [issueAutolink(MENTION_NODE, resolver)] : []));
+
+  /** 每个文件当场在光标处放占位，传完原位换掉（照 Multica uploadAndInsertFile） */
+  const startUploads = (view: EditorView, files: File[]) => {
+    const upload = handlers.current.onUploadFile;
+    if (!upload) return;
+    for (const file of files) {
+      const id = newUploadId();
+      insertPlaceholder(view, id, file.name);
+      upload(file).then(
+        (blob) => {
+          if (blob) settlePlaceholder(view, id, blob);
+          else removePlaceholder(view, id);
+        },
+        (e) => {
+          failPlaceholder(view, id);
+          toast.error(handlers.current.t('upload.failed', { filename: file.name, reason: e instanceof Error ? e.message : String(e) }));
+        },
+      );
+    }
+  };
 
   const editor = useEditor({
     autofocus: autoFocus ? 'end' : false,
@@ -269,19 +325,37 @@ export const CommentEditor = forwardRef<
         return false;
       },
       clipboardTextSerializer: (slice) => (lists ? richToMarkdown(slice.content) : fragmentToMarkdown(slice.content)),
-      handlePaste: (view, event) => {
+      handlePaste: (view, event, slice) => {
         const files = event.clipboardData?.files;
+        if (files?.length && lists && handlers.current.onUploadFile) {
+          startUploads(view, dedupFiles(files));
+          return true;
+        }
         if (files?.length && handlers.current.onFiles) {
           handlers.current.onFiles(dedupFiles(files));
           return true;
         }
         const text = event.clipboardData?.getData('text/plain') ?? '';
-        // 带结构化提及的、或（lists 时）带列表行 / 代码的文本按 Markdown 插入；其余交给默认粘贴
-        // 多行纯文本（lists 时）也按段落插入，见 paragraphize
-        const markdown = lists && (text.includes('\n') || MARKDOWN_HINT.test(text));
-        if (!markdown && !new RegExp(MENTION_RE.source).test(text)) return false;
+        if (lists) {
+          const mode = classifyPaste({
+            text,
+            html: event.clipboardData?.getData('text/html') ?? '',
+            insideCode: view.state.selection.$from.parent.type.spec.code === true,
+          });
+          if (mode === 'native') return pasteNative(view, slice);
+          if (mode === 'literal' || !(text.includes('\n') || MARKDOWN_HINT.test(text) || new RegExp(MENTION_RE.source).test(text))) {
+            // 单行没有 Markdown 结构的（含 VS Code 的 <pre><span> 外壳）按纯文字插，不让 ProseMirror 按 html 变成代码块
+            view.dispatch(insertLiteral(view.state, text));
+            return true;
+          }
+          const { from, to } = view.state.selection;
+          insertMarkdown(view, from, to, paragraphize(text), true);
+          return true;
+        }
+        // 带结构化提及的文本按提及插入；其余交给默认粘贴
+        if (!new RegExp(MENTION_RE.source).test(text)) return false;
         const { from, to } = view.state.selection;
-        insertMarkdown(view, from, to, lists ? paragraphize(text) : text, lists);
+        insertMarkdown(view, from, to, text);
         return true;
       },
       handleClick: (_view, _pos, event) => {
@@ -293,17 +367,26 @@ export const CommentEditor = forwardRef<
       },
       handleDrop: (view, event) => {
         const files = (event as DragEvent).dataTransfer?.files;
-        if (!files?.length || !handlers.current.onFiles) return false;
+        const inline = lists && Boolean(handlers.current.onUploadFile);
+        if (!files?.length || !(inline || handlers.current.onFiles)) return false;
         // 图片落在鼠标放开的位置
         const at = lists ? view.posAtCoords({ left: (event as DragEvent).clientX, top: (event as DragEvent).clientY }) : null;
         if (at) view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(at.pos))));
         // 标记已处理，外层输入框的投放区（useFileDropZone）不再传一遍
         event.preventDefault();
-        handlers.current.onFiles(dedupFiles(files));
+        if (inline) startUploads(view, dedupFiles(files));
+        else handlers.current.onFiles?.(dedupFiles(files));
         return true;
       },
     },
-    onUpdate: ({ editor: e }) => {
+    onUpdate: ({ editor: e, transaction }) => {
+      const active = docHasUploads(e.state.doc);
+      if (active !== uploading.current) {
+        uploading.current = active;
+        handlers.current.onUploadingChange?.(active);
+      }
+      // 只动了上传占位：正文 Markdown 没变，不触发 onChange（描述不会白存一次）
+      if (transaction.getMeta(PLACEHOLDER_META)) return;
       handlers.current.onChange(lists ? richToMarkdown(e.state.doc.content) : fragmentToMarkdown(e.state.doc.content));
       handlers.current.onTrigger(triggerAt(e.view));
     },
@@ -330,6 +413,9 @@ export const CommentEditor = forwardRef<
         const { $from } = editor.state.selection;
         for (let d = $from.depth; d > 0; d--) if (['listItem', 'codeBlock', 'rawBlock', 'blockquote', 'tableCell', 'tableHeader'].includes($from.node(d).type.name)) return true;
         return false;
+      },
+      hasActiveUploads() {
+        return Boolean(editor && docHasUploads(editor.state.doc));
       },
       insertAttachment(blob) {
         if (!editor) return;

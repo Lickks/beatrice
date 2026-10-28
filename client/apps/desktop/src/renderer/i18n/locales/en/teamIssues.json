@@ -184,6 +184,14 @@
   "parent": {
     "none": "No parent"
   },
+  "upload": {
+    "failed": "{{filename}} failed to upload: {{reason}}",
+    "inProgress": "Uploading…",
+    "uploadingLabel": "Uploading {{filename}}…",
+    "failedLabel": "{{filename}} failed to upload",
+    "remove": "Remove",
+    "blocked": "A file is still uploading. Wait for it to finish (or remove the failed one) before sending"
+  },
   "attachment": {
     "add": "Attach files",
     "uploading": "Uploading…",

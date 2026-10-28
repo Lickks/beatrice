@@ -184,6 +184,14 @@
   "parent": {
     "none": "No parent"
   },
+  "upload": {
+    "failed": "{{filename}} 업로드 실패: {{reason}}",
+    "inProgress": "업로드 중…",
+    "uploadingLabel": "{{filename}} 업로드 중…",
+    "failedLabel": "{{filename}} 업로드 실패",
+    "remove": "제거",
+    "blocked": "아직 업로드 중인 파일이 있습니다. 완료될 때까지(실패한 파일은 제거하고) 보낼 수 없습니다"
+  },
   "attachment": {
     "add": "Attach files",
     "uploading": "Uploading…",
