@@ -148,11 +148,11 @@ describe('comment draft attachments', () => {
 });
 
 describe('chat composer paste', () => {
-  const renderChat = (onAttachments: (v: UploadedBlob[]) => void, onChange = vi.fn()) =>
+  const renderChat = (onAttachments: (v: UploadedBlob[]) => void, onChange = vi.fn(), value = '') =>
     render(
       <ChatComposer
         spaceId="s1"
-        value=""
+        value={value}
         onChange={onChange}
         attachments={[]}
         onAttachments={onAttachments}
@@ -179,6 +179,7 @@ describe('chat composer paste', () => {
     const input = screen.getByRole('textbox', { name: 'input.label' });
     fireEvent.paste(input, { clipboardData: { files: [], getData: () => 'short' } });
     expect(upload).not.toHaveBeenCalled();
+    onChange.mockClear(); // 短文本进了编辑器
     fireEvent.paste(input, { clipboardData: { files: [], getData: () => 'x'.repeat(4001) } });
     await waitFor(() => expect(onAttachments).toHaveBeenCalledWith([blob('t1', 'pasted-text.txt')]));
     expect(upload).toHaveBeenCalledWith('s1', expect.objectContaining({ filename: 'pasted-text.txt', contentType: 'text/plain' }));
@@ -193,7 +194,7 @@ describe('chat composer paste', () => {
     await waitFor(() => expect(onChange).toHaveBeenCalledWith('y'.repeat(4001)));
   });
 
-  it('uploads pasted files', async () => {
+  it('uploads pasted files into the tray (not the body)', async () => {
     upload.mockResolvedValue(blob('p1', 'shot.png'));
     const onAttachments = vi.fn();
     renderChat(onAttachments);
@@ -201,5 +202,20 @@ describe('chat composer paste', () => {
       clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })], getData: () => '' },
     });
     await waitFor(() => expect(onAttachments).toHaveBeenCalledWith([blob('p1', 'shot.png')]));
+  });
+
+  it('keeps send disabled while a pasted file is still uploading, then enables it', async () => {
+    let done: (b: UploadedBlob[] | UploadedBlob) => void = () => {};
+    upload.mockImplementation(() => new Promise((r) => (done = r)));
+    renderChat(vi.fn(), vi.fn(), 'hello');
+    const send = () => screen.getByRole('button', { name: 'input.send' }) as HTMLButtonElement;
+    expect(send().disabled).toBe(false);
+    fireEvent.paste(screen.getByRole('textbox', { name: 'input.label' }), {
+      clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })], getData: () => '' },
+    });
+    await waitFor(() => expect(send().disabled).toBe(true));
+    await waitFor(() => expect(upload).toHaveBeenCalled()); // 文件读完才开始传
+    await act(async () => done(blob('p1', 'shot.png')));
+    await waitFor(() => expect(send().disabled).toBe(false));
   });
 });

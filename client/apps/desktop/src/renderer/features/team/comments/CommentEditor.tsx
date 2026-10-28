@@ -33,7 +33,7 @@ import { Slice, type Fragment, type Node as PMNode } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type NodeViewProps } from '@tiptap/react';
-import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -83,9 +83,11 @@ export interface CommentEditorHandle {
   /** 把 [from, to) 换成一段 Markdown，光标落到它后面 */
   replace(from: number, to: number, markdown: string): void;
   clear(): void;
-  focus(): void;
-  /** 在光标处放一段纯文本（不当 Markdown 解析） */
+  /** 整篇换成一段 Markdown（外部改了值，如发送后清空、填入预测的下一句）；不触发 onChange */
+  setContent(markdown: string): void;
+  /** 在光标处插入纯文字（不按 Markdown 解析） */
   insertText(text: string): void;
+  focus(): void;
   /** 在光标处放上传好的文件：图片嵌进正文原位，其余文件是光标所在段落后面的一张文件卡片（见 richNodes） */
   insertAttachment(blob: { id: string; filename: string; content_type: string }): void;
   /** 点回形针 / 拖到输入框外圈的文件：和粘贴、拖进正文一个效果，在光标处放上传占位并上传；编辑器没聚焦过就接在末尾（需要 `lists` + `onUploadFile`） */
@@ -235,8 +237,10 @@ export const CommentEditor = forwardRef<
     initial: string;
     /** 无障碍名称兼占位文字 */
     label: string;
-    /** 占位文字和无障碍名称不同时才给 */
+    /** 占位文字和 `placeholder` 属性，不给就是 `label`（占位要随状态变而无障碍名称不变时给，如对话输入框） */
     placeholder?: string;
+    /** 只读：不能编辑，`aria-disabled`（归档、没权限的对话输入框） */
+    disabled?: boolean;
     autoFocus?: boolean;
     onChange: (markdown: string) => void;
     onTrigger: (trigger: ComposerTrigger | null) => void;
@@ -255,15 +259,19 @@ export const CommentEditor = forwardRef<
     onUploadFile?: (file: File) => Promise<UploadedFile | null>;
     /** 有没有上传占位变了（评论发送 / 创建任务的按钮靠它禁用） */
     onUploadingChange?: (uploading: boolean) => void;
+    /** 粘贴纯文本时先问宿主：返回 true 表示它接管了（如超长文本转成文件），编辑器不再插入 */
+    onPasteText?: (text: string) => boolean;
     /** 边打边把任务编号转成 chip（见文件头）；挂载时给了才启用 */
     resolveIssueRef?: IssueRefResolver;
     /** 在某个任务的描述 / 评论里才给：选中文字的浮条上出「用选中内容创建子任务」（见 RichBubbleMenu）；`lists` 时才有浮条 */
     onCreateSubIssue?: (title: string) => Promise<CreatedSubIssue>;
   }
->(function CommentEditor({ initial, label, placeholder, autoFocus, onChange, onTrigger, onKeyDown, lists = false, className, onFiles, onUploadFile, onUploadingChange, resolveIssueRef, onCreateSubIssue }, ref) {
+>(function CommentEditor({ initial, label, placeholder, disabled, autoFocus, onChange, onTrigger, onKeyDown, lists = false, className, onFiles, onUploadFile, onUploadingChange, onPasteText, resolveIssueRef, onCreateSubIssue }, ref) {
   const { t } = useTranslation('teamIssues');
-  const handlers = useRef({ onChange, onTrigger, onKeyDown, onFiles, onUploadFile, onUploadingChange, t });
-  handlers.current = { onChange, onTrigger, onKeyDown, onFiles, onUploadFile, onUploadingChange, t };
+  const handlers = useRef({ onChange, onTrigger, onKeyDown, onFiles, onUploadFile, onUploadingChange, onPasteText, t });
+  handlers.current = { onChange, onTrigger, onKeyDown, onFiles, onUploadFile, onUploadingChange, onPasteText, t };
+  const shownPlaceholder = useRef(placeholder ?? label);
+  shownPlaceholder.current = placeholder ?? label;
   const uploading = useRef(false);
   /** 编辑器聚焦过：光标是用户放的，回形针 / 外圈拖入的文件落在那里；没聚焦过接在末尾 */
   const touched = useRef(false);
@@ -302,7 +310,7 @@ export const CommentEditor = forwardRef<
       Text,
       HardBreak,
       History,
-      Placeholder.configure({ placeholder: placeholder ?? label }),
+      Placeholder.configure({ placeholder: () => shownPlaceholder.current }),
       TeamMention,
       ...autolink,
       ...(lists ? LIST_EXTENSIONS : []),
@@ -313,6 +321,7 @@ export const CommentEditor = forwardRef<
         role: 'textbox',
         'aria-multiline': 'true',
         'aria-label': label,
+        placeholder: shownPlaceholder.current,
         class: cn(
           'w-full whitespace-pre-wrap break-words text-sm outline-none',
           lists && RICH_EDITOR_CLASS,
@@ -344,6 +353,7 @@ export const CommentEditor = forwardRef<
           return true;
         }
         const text = event.clipboardData?.getData('text/plain') ?? '';
+        if (text && handlers.current.onPasteText?.(text)) return true;
         if (lists) {
           const mode = classifyPaste({
             text,
@@ -416,11 +426,14 @@ export const CommentEditor = forwardRef<
       clear() {
         editor?.commands.clearContent(true);
       },
-      focus() {
-        editor?.commands.focus('end');
+      setContent(md) {
+        editor?.commands.setContent(markdownToDoc(md, lists), { emitUpdate: false });
       },
       insertText(text) {
-        editor?.chain().focus('end').insertContent(text).run();
+        if (editor) editor.view.dispatch(insertLiteral(editor.state, text));
+      },
+      focus() {
+        editor?.commands.focus('end');
       },
       inBlock() {
         if (!editor) return false;
@@ -457,6 +470,24 @@ export const CommentEditor = forwardRef<
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [editor],
   );
+
+  // 占位文字、只读态随宿主变：DOM 上的 placeholder / aria-disabled 同步，空文档重画一次占位装饰
+  useEffect(() => {
+    if (!editor) return;
+    const apply = () => {
+      editor.setEditable(!disabled, false);
+      editor.view.dom.setAttribute('placeholder', shownPlaceholder.current);
+      if (disabled) editor.view.dom.setAttribute('aria-disabled', 'true');
+      else editor.view.dom.removeAttribute('aria-disabled');
+      editor.view.dispatch(editor.state.tr);
+    };
+    // 视图还没挂上（编辑器刚建、EditorContent 还没接）就等 create 事件
+    if (editor.isInitialized) apply();
+    else editor.on('create', apply);
+    return () => {
+      editor.off('create', apply);
+    };
+  }, [editor, disabled, placeholder ?? label]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     // contents：只为挂悬停监听，不占布局

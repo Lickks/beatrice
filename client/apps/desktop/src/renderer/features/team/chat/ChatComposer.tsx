@@ -6,7 +6,9 @@
  * 第一条消息前点开换员工，之后置灰、tooltip 写「对话已绑定此员工」；
  * 任务页分栏里（compact）名字最宽 160px，不被任务引用 chip 挤没；
  * 再右边是同一个圆形发送钮（SendButton），运行中且输入框空着时原位变停止。
- * 文件可以拖到框上或直接粘贴；粘贴超过 4000 字的纯文本变成 pasted-text.txt 附件（照 Multica chat-input 的 pasteAsFileThreshold），
+ * 输入框是富文本编辑器（CommentEditor，照 Multica chat-input 的 ContentEditor）：`@` 选人 / 员工 / 小队 / 项目 / 任务，`/` 选这个员工启用着的技能，
+ * 发送键跟随应用设置，Shift+Enter 换行。
+ * 文件可以拖到框上或直接粘贴（粘贴 / 拖进编辑器的也一样），都进输入框上方的待发条（缩略图，照 Solo 输入框），不嵌进正文；粘贴超过 4000 字的纯文本变成 pasted-text.txt 附件（照 Multica chat-input 的 pasteAsFileThreshold），
  * 上传失败时这段字放回输入框。
  * 空输入框里可以显示一句预测的下一句话（灰字 + 右侧「Tab」徽标，照 Solo 的输入框推荐）：按 Tab 或点徽标填进输入框，不自动发送。
  * 不能发送时（归档、没权限…）原因写在输入框占位里，能解开的（取消归档）按钮放在右下角发送钮的位置。
@@ -26,16 +28,15 @@ import { useTranslation } from 'react-i18next';
 
 import { SendButton } from '@/components/new-chat/SendButton';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { useAutoResize } from '@/hooks/useAutoResize';
 import { getComposerSendShortcutPreference, resolveComposerEnterIntent } from '@/hooks/useComposerSendShortcutPreference';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { CommentEditor, type CommentEditorHandle } from '../comments/CommentEditor';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
 import {
   AttachmentPreviewLayer,
-  dedupFiles,
   FileDropOverlay,
   PASTE_AS_FILE_THRESHOLD,
   pastedTextFile,
@@ -48,8 +49,11 @@ import { ImageThumb } from '../issues/attachmentThumb';
 import { useIssueCatalog } from '../issues/catalog';
 import { isThumbnailable, type PreviewFile } from '../issues/previewKind';
 import { StatusIcon } from '../issues/icons';
+import { isImeComposing } from '../issues/detail/mentionOptions';
+import { useMentionPicker } from '../issues/detail/useMentionPicker';
 import { closeSubmenu, OptionsPicker } from '../issues/pickers';
 import type { ChatProject, IssueRef } from './model';
+import { useSkillSlash } from './useSkillSlash';
 
 /** 底栏的胶囊按钮：静息无框，悬停浮出外框（同 Solo composer 的「+」和模型选择） */
 const PILL =
@@ -175,19 +179,27 @@ export function ChatComposer({
 }) {
   const { t } = useTranslation('teamChat');
   const catalog = useIssueCatalog();
-  const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const composing = useRef(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  useAutoResize(textarea, value, 240);
+  const picker = useMentionPicker({ spaceId, placement: menuSide === 'bottom' ? 'below' : 'above' });
+  const editor = picker.editor;
+  const slash = useSkillSlash({
+    editor,
+    skills: employees.find((e) => e.id === employeeId)?.skills ?? [],
+    placement: menuSide === 'bottom' ? 'below' : 'above',
+  });
+  // 编辑器自己管内容（非受控）：外部改了 value（发送后清空、填入预测 / 开场建议 / 退回的消息、换对话）时灌进去；编辑器自己吐出来的不回灌
+  const emitted = useRef(value);
   useEffect(() => {
-    const el = textarea.current;
-    if (!focusRequest || !el) return;
-    el.focus();
-    el.setSelectionRange(el.value.length, el.value.length);
-  }, [focusRequest]);
+    if (value === emitted.current) return;
+    emitted.current = value;
+    editor.current?.setContent(value);
+  }, [value, editor]);
+  useEffect(() => {
+    if (focusRequest) editor.current?.focus();
+  }, [focusRequest, editor]);
 
   const project = projects.find((p) => p.id === projectId);
   const shortName = name.slice(0, NAME_MAX);
@@ -198,7 +210,7 @@ export function ChatComposer({
   const acceptPrediction = () => {
     if (!shownPrediction) return;
     onChange(shownPrediction);
-    textarea.current?.focus();
+    editor.current?.focus();
   };
   const tabLabel = t('newChat.chatInput.recommendationShortcut', { ns: 'common' });
   const shownError = error ?? uploadError;
@@ -221,6 +233,34 @@ export function ChatComposer({
       setUploading(false);
     }
   };
+  /** 超长纯文本变成 pasted-text.txt 附件；返回 true 表示接管了这次粘贴 */
+  const pasteText = (text: string): boolean => {
+    if (text.length <= PASTE_AS_FILE_THRESHOLD) return false;
+    void pickFiles([pastedTextFile(text)]).then((ok) => {
+      // 这段字别处没有副本，传不上去就放回输入框（照 Multica pastedTextSource）
+      if (!ok) editor.current?.insertText(text);
+    });
+    return true;
+  };
+  const onKeyDown = (e: KeyboardEvent): boolean => {
+    // 输入法正在组词：回车上屏拼音、方向键选字，都是输入法的
+    if (isImeComposing(e)) return false;
+    if (picker.onKeyDown(e) || slash.onKeyDown(e)) return true;
+    if (e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && shownPrediction) {
+      acceptPrediction();
+      return true;
+    }
+    // 在列表 / 代码块 / 引用 / 表格里，回车是编辑器的续项和换行；这时只有 Ctrl/Cmd+Enter 发送
+    if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && editor.current?.inBlock()) return false;
+    // 发送键跟随「应用设置」的发送快捷键（Enter 或 Ctrl/Cmd+Enter），和 Solo 输入框一致
+    const intent = resolveComposerEnterIntent(e, getComposerSendShortcutPreference(), {
+      turnRunning: false,
+      platform: window.electronAPI?.platform,
+    });
+    if (intent !== 'queue' && intent !== 'steer' && intent !== 'ignore') return false;
+    if (intent !== 'ignore' && !empty && !uploading && !sending) onSend();
+    return true;
+  };
   const drop = useFileDropZone((files) => void pickFiles(files), !disabled);
 
   return (
@@ -241,50 +281,29 @@ export function ChatComposer({
         </div>
       )}
       <div className="relative flex w-full flex-1 flex-col">
-        <textarea
-          ref={textarea}
-          rows={1}
-          autoFocus={autoFocus}
-          aria-label={t('input.label')}
-          className="block min-h-[22px] w-full flex-1 resize-none bg-transparent text-15 leading-[1.467] text-[var(--chat-input-text)] outline-none placeholder:text-[var(--chat-input-placeholder)] disabled:cursor-not-allowed"
+        <CommentEditor
+          ref={editor}
+          lists
+          initial={value}
+          label={t('input.label')}
           placeholder={shownPrediction ? '' : disabled ? (disabledText ?? t('input.disabled')) : t('input.placeholder', { name: shortName })}
           disabled={disabled}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onPaste={(e) => {
-            const files = e.clipboardData?.files;
-            if (files?.length) {
-              e.preventDefault();
-              void pickFiles(dedupFiles(files));
-              return;
-            }
-            const text = e.clipboardData?.getData('text/plain') ?? '';
-            if (text.length <= PASTE_AS_FILE_THRESHOLD) return;
-            e.preventDefault();
-            void pickFiles([pastedTextFile(text)]).then((ok) => {
-              // 这段字别处没有副本，传不上去就放回输入框（照 Multica pastedTextSource）
-              if (!ok) onChange(latest.current.value + text);
-            });
+          autoFocus={autoFocus}
+          className="max-h-[240px] min-h-[22px] overflow-y-auto py-0 text-15 leading-[1.467] text-[var(--chat-input-text)]"
+          onChange={(md) => {
+            emitted.current = md;
+            onChange(md);
           }}
-          onCompositionStart={() => (composing.current = true)}
-          onCompositionEnd={() => (composing.current = false)}
-          onKeyDown={(e) => {
-            // 发送键跟随「应用设置」的发送快捷键（Enter 或 Ctrl/Cmd+Enter），和 Solo 输入框一致
-            if (composing.current) return;
-            if (e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && shownPrediction) {
-              e.preventDefault();
-              acceptPrediction();
-              return;
-            }
-            const intent = resolveComposerEnterIntent(e.nativeEvent, getComposerSendShortcutPreference(), {
-              turnRunning: false,
-              platform: window.electronAPI?.platform,
-            });
-            if (intent !== 'queue' && intent !== 'steer' && intent !== 'ignore') return;
-            e.preventDefault();
-            if (intent !== 'ignore' && !empty) onSend();
+          onTrigger={(next) => {
+            picker.onTrigger(next);
+            slash.onTrigger(next);
           }}
+          onKeyDown={onKeyDown}
+          onFiles={(files) => void pickFiles(files)}
+          onPasteText={pasteText}
         />
+        {picker.popup}
+        {slash.popup}
         {shownPrediction && (
           <div
             className="pointer-events-none absolute left-0 top-0 inline-flex max-w-full min-w-0 items-center py-[3px] text-15 leading-[1.467] font-normal text-[var(--chat-input-placeholder-subtle)]"

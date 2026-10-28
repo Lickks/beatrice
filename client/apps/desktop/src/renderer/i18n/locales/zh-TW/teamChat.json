@@ -123,6 +123,10 @@
     "steerWaiting": "目前回覆開始後才能引導",
     "steerFailed": "暫時無法引導，正在重新整理佇列。"
   },
+  "slash": {
+    "label": "選擇技能",
+    "group": "技能"
+  },
   "input": {
     "label": "消息",
     "placeholder": "給 {{name}} 發消息…",

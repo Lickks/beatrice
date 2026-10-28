@@ -21,7 +21,7 @@ import Typography from '@tiptap/extension-typography';
 import StarterKit from '@tiptap/starter-kit';
 import { Marked, type Token, type TokenizerAndRendererExtension, type Tokens } from 'marked';
 
-import { MENTION_RE, mentionMarkdown } from '../issues/mentions';
+import { MENTION_RE, mentionMarkdown, SLASH_SKILL_RE } from '../issues/mentions';
 import { attachmentIdOf, attachmentRef } from './attachmentImage';
 import { matchHighlightAt } from './highlightMatch';
 import { CodeBlock } from './richCode';
@@ -30,6 +30,7 @@ import { RICH_NODE_EXTENSIONS } from './richNodes';
 
 const MENTION_NODE = 'teamMention';
 const FULL_MENTION = new RegExp(`^${MENTION_RE.source}$`);
+const FULL_SLASH_SKILL = new RegExp(`^${SLASH_SKILL_RE.source}$`);
 
 // ---------------------------------------------------------------- 节点
 
@@ -244,11 +245,13 @@ function inline(tokens: Token[], marks: Mk[] = []): JSONContent[] {
     });
   for (const tok of tokens) {
     const mention = tok.type === 'link' ? FULL_MENTION.exec(tok.raw) : null;
+    const skill = tok.type === 'link' ? FULL_SLASH_SKILL.exec(tok.raw) : null;
     if (mention)
       out.push({
         type: MENTION_NODE,
         attrs: { kind: mention[2], id: mention[3], label: mention[1].replace(/^@/, '') },
       });
+    else if (skill) out.push({ type: MENTION_NODE, attrs: { kind: 'skill', id: skill[2], label: skill[1] } });
     else if (tok.type === 'inlineMath')
       out.push({
         type: 'inlineMath',

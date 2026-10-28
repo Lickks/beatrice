@@ -123,6 +123,10 @@
     "steerWaiting": "当前回复开始后才能引导",
     "steerFailed": "暂时无法引导，正在刷新队列。"
   },
+  "slash": {
+    "label": "选择技能",
+    "group": "技能"
+  },
   "input": {
     "label": "消息",
     "placeholder": "给 {{name}} 发消息…",

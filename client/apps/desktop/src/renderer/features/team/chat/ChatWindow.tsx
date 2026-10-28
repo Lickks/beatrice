@@ -1,7 +1,8 @@
 /**
  * 对话窗（照 Multica chat-window）：头部两行（第一行标题，点一下原地改名；第二行「数字员工 · 简介」）+「···」→ 消息列表（切到 / 打开一个对话先铺骨架，历史回来才画内容；滚到顶自动补更早的消息；回复上方「已工作 Ns ›」就地展开步骤、
  * 回复下方「回复用时 Ns」+ 复制；运行中是工作组实时预览 + 阶段（「查看详情」跑完后在「已工作」里），用户没往上翻就一直贴底）→ 排在后面的消息
- * → 输入框（ChatComposer：附件、项目上下文、发送 / 停止；不能发送的原因写在占位里）。发送时输入框立刻清空、先放上自己的气泡。
+ * → 输入框（ChatComposer：富文本编辑器，@ 提及、/ 选技能，粘贴 / 拖入 /「+」的文件都进输入框上方的待发条，另有项目上下文、发送 / 停止；不能发送的原因写在占位里）。
+ * 发送时输入框立刻清空、先放上自己的气泡（气泡按 Markdown 渲染：提及 / 技能是 chip；图片成一组、文件成一组，在气泡上方靠右，照 Solo 的用户消息）。
  * 输入框的文字和附件按对话各存一份草稿（comments/drafts.ts，本机 localStorage），切走再回来还在，发出后清掉；服务端退回的文字另外拼在草稿前面。
  * 排在后面的消息每行有「引导」：服务端把它提到队首，再取消当前这一轮，下一个领取的就是它（两个引擎同一条路，不往运行中的一轮里注入）。
  * 还没发过消息时照 Solo 新会话：头像和说明、居中的输入框、下面一列开场建议，点了只填进输入框；能改这个员工的人
@@ -35,6 +36,7 @@ import { useTeamEvents } from '../events';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import type { TeamEmployee } from '../employees/types';
 import { AttachmentCards, PreviewSequenceProvider, type UploadedBlob } from '../issues/attachments';
+import { isThumbnailable } from '../issues/previewKind';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { RunFailureNotice, useFailure } from '../issues/detail/RunFailureNotice';
 import type { TeamRun, TeamRunMessage } from '../issues/types';
@@ -47,6 +49,7 @@ import { StarterList, useShownStarters } from './StarterList';
 import {
   chatApi,
   splitIssueRef,
+  toPreview,
   withIssueRef,
   type ChatMessage,
   type ChatPending,
@@ -75,6 +78,8 @@ function MessageBubble({
   if (m.role === 'user') {
     // Solo 的用户气泡：实底卡片、细边框、12px 圆角、15px 正文；开头的任务引用画成气泡上方的任务 chip
     const { ref, text } = splitIssueRef(m.content);
+    const images = m.attachments.filter(isThumbnailable);
+    const files = m.attachments.filter((a) => !isThumbnailable(a));
     return (
       <div className="flex justify-end" data-message-id={m.id} data-role="user">
         <div className="flex max-w-[min(488px,85%)] flex-col items-end gap-2">
@@ -83,10 +88,20 @@ function MessageBubble({
               <MentionChip kind="issue" id={ref.id} label={ref.label} />
             </span>
           )}
-          <div className="min-w-0 max-w-full whitespace-pre-wrap rounded-xl border border-[var(--msg-user-border)] bg-[var(--msg-user-bg)] px-4 py-3 text-15 leading-[1.6] text-[var(--msg-user-text)] [overflow-wrap:anywhere]">
-            {text}
+          {/* 照 Solo 的用户消息：图片成一组、文件成一组，都在文字气泡上方靠右（AttachmentCards 自带的上边距和左对齐在这里去掉） */}
+          {images.length > 0 && (
+            <div className="max-w-full [&>div]:mt-0 [&>div]:justify-end" data-user-images>
+              <AttachmentCards attachments={images} />
+            </div>
+          )}
+          {files.length > 0 && (
+            <div className="max-w-full [&>div]:mt-0 [&>div]:justify-end" data-user-files>
+              <AttachmentCards attachments={files} />
+            </div>
+          )}
+          <div className="min-w-0 max-w-full rounded-xl border border-[var(--msg-user-border)] bg-[var(--msg-user-bg)] px-4 py-3 text-15 leading-[1.6] text-[var(--msg-user-text)] [overflow-wrap:anywhere]">
+            <ReplyMarkdown content={text} />
           </div>
-          <AttachmentCards attachments={m.attachments} />
         </div>
       </div>
     );
@@ -783,7 +798,7 @@ export function ChatWindow({
                       className="flex items-center gap-2 border-t border-[var(--border-default)] px-3 py-1.5 text-sm"
                       data-queued-run={q.run_id}
                     >
-                      <span className="min-w-0 flex-1 truncate">{q.content}</span>
+                      <span className="min-w-0 flex-1 truncate">{toPreview(q.content)}</span>
                       <button
                         type="button"
                         className="shrink-0 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"

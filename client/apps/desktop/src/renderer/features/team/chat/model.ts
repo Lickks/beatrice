@@ -1,6 +1,6 @@
 /** 对话（第 17 项）的接口形状与纯逻辑。接口见 server/control-plane/awb_cp/team/chat.py。 */
 import { qs, teamApi } from '../api';
-import { MENTION_RE, mentionMarkdown } from '../issues/mentions';
+import { MENTION_RE, mentionMarkdown, SLASH_SKILL_RE } from '../issues/mentions';
 import type { StatusCategory, TeamAttachment, TeamRun, TeamRunMessage } from '../issues/types';
 
 export interface TeamChat {
@@ -163,6 +163,7 @@ export function splitIssueRef(content: string): { ref: { id: string; label: stri
 export function toPreview(content: string): string {
   return content
     .replace(MENTION_RE, '$1')
+    .replace(SLASH_SKILL_RE, '/$1')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/[#*`>~]/g, '')

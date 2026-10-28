@@ -36,6 +36,21 @@ import { IssueChatDock } from '../IssueChatDock';
 import { parseRawError } from '../../issues/detail/RunFailureNotice';
 import { formatChatTime, groupChats, pickStage, splitIssueRef, toPreview, withIssueRef, type TeamChat } from '../model';
 
+/** 对话输入框是富文本编辑器（contenteditable），Tiptap 把 editor 挂在 DOM 节点上：测试经它读写 */
+type Box = HTMLElement & { editor: { getText: () => string; commands: { clearContent: (emit?: boolean) => void; insertContent: (t: string) => void } } };
+const boxText = (el: Box) => el.editor.getText();
+const typeIn = (el: Box, text: string) =>
+  act(() => {
+    el.editor.commands.clearContent(true);
+    if (text) el.editor.commands.insertContent(text);
+  });
+// 编辑器量选区位置，jsdom 没有布局
+const rect = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) };
+for (const proto of [Range.prototype, Element.prototype] as unknown as Record<string, unknown>[]) {
+  proto.getClientRects ??= () => [];
+  proto.getBoundingClientRect ??= () => rect;
+}
+
 class ResizeObserverStub {
   observe() {}
   unobserve() {}
@@ -163,9 +178,9 @@ describe('ChatPage', () => {
     renderAt('/team/s1/chat?employee=e1');
     const starter = await screen.findByRole('button', { name: 'starters.capabilities.label' });
     fireEvent.click(starter);
-    const input = screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement;
+    const input = screen.getByRole('textbox', { name: 'input.label' }) as Box;
     expect(document.activeElement).toBe(input); // 点开场建议后光标已在输入框里
-    expect(input.value).toBe('starters.capabilities.prompt');
+    expect(boxText(input)).toBe('starters.capabilities.prompt');
     expect(api.post).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'input.send' }));
     await waitFor(() =>
@@ -176,6 +191,30 @@ describe('ChatPage', () => {
     );
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/chats', { employee_id: 'e1', project_id: null });
     await waitFor(() => expect(location).toBe('/team/s1/chat?session=c9&employee=e1'));
+  });
+
+  it('the input is a rich editor: `/` lists only the employee\'s enabled skills and a pick is sent as a slash://skill link', async () => {
+    serve({
+      '/team/v1/spaces/s1/employees?include_archived=true': [
+        { ...emp, skills: [{ id: 'k1', name: 'review', description: 'Review code', enabled: true }, { id: 'k2', name: 'rebase', description: '', enabled: false }] },
+      ],
+    });
+    api.post.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1/chats') return chat('c9', { title: '' });
+      if (path === '/team/v1/chats/c9/messages') return { message: msg('m1', 'user', 'x', 'r1'), run_id: 'r1', queued: false };
+      throw new Error(`unexpected post ${path}`);
+    });
+    renderAt('/team/s1/chat?employee=e1');
+    const box = (await screen.findByRole('textbox', { name: 'input.label' })) as Box;
+    typeIn(box, '/re');
+    const list = await screen.findByRole('listbox', { name: 'slash.label' });
+    expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual(['/reviewReview code']); // 没启用的 rebase 不列
+    fireEvent.mouseDown(within(list).getByRole('option'));
+    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'slash.label' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'input.send' }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c9/messages', { content: '[/review](slash://skill/k1)', attachment_ids: [] }),
+    );
   });
 
   it('shows only fully written starters; people who can edit the employee get 「自定义开场建议」 to its settings', async () => {
@@ -221,7 +260,7 @@ describe('ChatPage', () => {
     const status = screen.getByRole('status', { name: 'status.label' });
     expect(within(status).getByText('stage.queued')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'input.stop' }));
-    await waitFor(() => expect((screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement).value).toBe('please do it'));
+    await waitFor(() => expect(boxText(screen.getByRole('textbox', { name: 'input.label' }) as Box)).toBe('please do it'));
     expect(api.post).toHaveBeenCalledWith('/team/v1/runs/r1/cancel');
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/chats/c1/draft-restores/d1'));
   });
@@ -235,19 +274,19 @@ describe('ChatPage', () => {
     });
     api.del.mockRejectedValueOnce(new Error('offline')); // 消费失败：下次再取到同一条也不能重复放
     renderAt('/team/s1/chat?session=c1');
-    const box = () => screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement;
-    await waitFor(() => expect(box().value).toBe('late one'));
+    const box = () => screen.getByRole('textbox', { name: 'input.label' }) as Box;
+    await waitFor(() => expect(boxText(box())).toBe('late one'));
     expect(api.del).toHaveBeenCalledWith('/team/v1/chats/c1/draft-restores/d1');
 
     routes['/team/v1/chats/c1/draft-restores'] = { restores: [{ id: 'd1', content: 'late one' }, { id: 'd2', content: 'later one' }] };
     emit('chat:done', { chat_id: 'c1', run_id: 'r9', status: 'cancelled', restored: [] });
-    await waitFor(() => expect(box().value).toBe('later one\n\nlate one'));
+    await waitFor(() => expect(boxText(box())).toBe('later one\n\nlate one'));
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/chats/c1/draft-restores/d2'));
 
     emit('chat:done', { chat_id: 'c2', run_id: 'r9', status: 'cancelled', restored: [] }); // 别的对话的事件不取
     emit('chat:done', { chat_id: 'c1', run_id: 'r10', status: 'completed', restored: [] });
     await new Promise((r) => setTimeout(r, 30));
-    expect(box().value).toBe('later one\n\nlate one');
+    expect(boxText(box())).toBe('later one\n\nlate one');
   });
 
   it('an archived chat says so in the disabled input, with unarchive in the send button spot', async () => {
@@ -258,9 +297,9 @@ describe('ChatPage', () => {
     });
     api.patch.mockResolvedValue(chat('c1'));
     renderAt('/team/s1/chat?session=c1');
-    const input = (await screen.findByRole('textbox', { name: 'input.label' })) as HTMLTextAreaElement;
-    await waitFor(() => expect(input.placeholder).toBe('blocked.archived'));
-    expect(input.disabled).toBe(true);
+    const input = (await screen.findByRole('textbox', { name: 'input.label' })) as Box;
+    await waitFor(() => expect(input.getAttribute('placeholder')).toBe('blocked.archived'));
+    expect(input.getAttribute('aria-disabled')).toBe('true');
     expect(screen.queryByRole('button', { name: 'input.send' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'menu.unarchive' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/chats/c1/archive', { archived: false }));
@@ -334,10 +373,10 @@ describe('ChatPage', () => {
     api.post.mockImplementation(() => new Promise((r) => (answer = r)));
     const { container } = renderAt('/team/s1/chat?session=c1');
     await screen.findByText('earlier');
-    const input = screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement;
-    fireEvent.change(input, { target: { value: 'right now' } });
+    const input = screen.getByRole('textbox', { name: 'input.label' }) as Box;
+    typeIn(input, 'right now');
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(input.value).toBe('');
+    expect(boxText(input)).toBe('');
     expect(within(container.querySelector('[aria-label="window.messages"]') as HTMLElement).getByText('right now')).toBeTruthy();
     routes['/team/v1/chats/c1/messages?limit=50'] = {
       messages: [msg('m0', 'user', 'earlier', null), msg('m1', 'user', 'right now', 'r1')],
@@ -358,10 +397,10 @@ describe('ChatPage', () => {
     api.post.mockRejectedValue(new Error('boom'));
     const { container } = renderAt('/team/s1/chat?session=c1');
     await screen.findByText('earlier');
-    const input = screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement;
-    fireEvent.change(input, { target: { value: 'oops' } });
+    const input = screen.getByRole('textbox', { name: 'input.label' }) as Box;
+    typeIn(input, 'oops');
     fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() => expect(input.value).toBe('oops'));
+    await waitFor(() => expect(boxText(input)).toBe('oops'));
     expect(container.querySelector('[data-message-id="optimistic"]')).toBeNull();
   });
 
@@ -376,8 +415,48 @@ describe('ChatPage', () => {
     api.del.mockResolvedValue({ cancelled: [{ run_id: 'r2', content: 'second' }] });
     renderAt('/team/s1/chat?session=c1');
     fireEvent.click(await screen.findByRole('button', { name: 'queue.edit' }));
-    await waitFor(() => expect((screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement).value).toBe('second'));
+    await waitFor(() => expect(boxText(screen.getByRole('textbox', { name: 'input.label' }) as Box)).toBe('second'));
     expect(api.del).toHaveBeenCalledWith('/team/v1/chats/c1/queued?run_id=r2');
+  });
+
+  it('a sent message shows its images as one group and its files as another, above the text bubble (like Solo)', async () => {
+    const att = (id: string, filename: string, content_type: string) => ({
+      id, blob_id: `b-${id}`, issue_id: null, comment_id: null, filename, content_type, size_bytes: 10,
+      uploader_type: 'member', uploader_id: 'u1', embedded: false, created_at: '',
+    });
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': {
+        messages: [
+          msg('m1', 'user', 'see these', 'r1', {
+            attachments: [att('a1', 'one.png', 'image/png'), att('a2', 'spec.pdf', 'application/pdf'), att('a3', 'two.png', 'image/png')],
+          }),
+        ],
+        has_more: false,
+        next_cursor: null,
+      },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    const { container } = renderAt('/team/s1/chat?session=c1');
+    const bubble = await screen.findByText('see these');
+    const images = container.querySelector('[data-user-images]') as HTMLElement;
+    const files = container.querySelector('[data-user-files]') as HTMLElement;
+    expect([...images.querySelectorAll('[data-attachment-id]')].map((e) => e.getAttribute('data-attachment-id'))).toEqual(['a1', 'a3']);
+    expect([...files.querySelectorAll('[data-attachment-id]')].map((e) => e.getAttribute('data-attachment-id'))).toEqual(['a2']);
+    // 附件组在文字气泡上方
+    expect(images.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(files.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('a message without attachments has no attachment groups', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'plain', 'r1')], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    const { container } = renderAt('/team/s1/chat?session=c1');
+    await screen.findByText('plain');
+    expect(container.querySelector('[data-user-images], [data-user-files]')).toBeNull();
   });
 
   it('sends with Enter in an existing chat', async () => {
@@ -390,8 +469,8 @@ describe('ChatPage', () => {
     renderAt('/team/s1/chat?session=c1');
     await screen.findByRole('textbox', { name: 'input.label' });
     await waitFor(() => expect(document.querySelector('[data-skeleton]')).toBeNull()); // 历史回来后空对话换成开场页，输入框跟着换
-    const input = screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement;
-    fireEvent.change(input, { target: { value: 'hi' } });
+    const input = screen.getByRole('textbox', { name: 'input.label' }) as Box;
+    typeIn(input, 'hi');
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: 'hi', attachment_ids: [] }));
     expect(location).toBe('/team/s1/chat?session=c1');
@@ -478,15 +557,15 @@ describe('ChatPage', () => {
     });
     const { container } = renderAt('/team/s1/chat?session=c1');
     await screen.findByText('one');
-    const box = () => screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement;
-    fireEvent.change(box(), { target: { value: 'half-written' } });
+    const box = () => screen.getByRole('textbox', { name: 'input.label' }) as Box;
+    typeIn(box(), 'half-written');
     fireEvent.click(container.querySelector('[data-chat-id="c2"]') as HTMLElement);
     await screen.findByText('two');
-    expect(box().value).toBe('');
-    fireEvent.change(box(), { target: { value: 'other draft' } });
+    expect(boxText(box())).toBe('');
+    typeIn(box(), 'other draft');
     fireEvent.click(container.querySelector('[data-chat-id="c1"]') as HTMLElement);
     await screen.findByText('one');
-    expect(box().value).toBe('half-written');
+    expect(boxText(box())).toBe('half-written');
     expect(commentDrafts.get(draftKeys.chat('s1', 'c2')).content).toBe('other draft');
 
     api.post.mockResolvedValue({ message: msg('m3', 'user', 'half-written', 'r1'), run_id: 'r1', queued: false });
@@ -647,7 +726,7 @@ describe('ChatPage', () => {
     renderAt('/team/s1/chat?session=c1');
     expect(await screen.findByRole('button', { name: 'input.stop' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'input.send' })).toBeNull();
-    fireEvent.change(screen.getByRole('textbox', { name: 'input.label' }), { target: { value: 'more' } });
+    typeIn(screen.getByRole('textbox', { name: 'input.label' }) as Box, 'more');
     expect(screen.getByRole('button', { name: 'input.send' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'input.stop' })).toBeNull();
   });
@@ -682,12 +761,12 @@ describe('ChatPage', () => {
     serve({ '/team/v1/spaces/s1/employees?include_archived=true': [emp, emp2] });
     renderAt('/team/s1/chat?employee=e1');
     const pill = await screen.findByRole('button', { name: 'input.switchEmployee' });
-    const textbox = () => screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement;
-    fireEvent.change(textbox(), { target: { value: 'keep me' } });
+    const textbox = () => screen.getByRole('textbox', { name: 'input.label' }) as Box;
+    typeIn(textbox(), 'keep me');
     fireEvent.click(pill);
     fireEvent.click(within(await screen.findByRole('listbox', { name: 'input.switchEmployee' })).getByRole('option', { name: /Max/ }));
     await waitFor(() => expect(location).toBe('/team/s1/chat?employee=e2'));
-    expect(textbox().value).toBe('keep me');
+    expect(boxText(textbox())).toBe('keep me');
     expect(document.querySelector('[data-chat-identity]')?.textContent).toBe('Max');
   });
 
@@ -783,7 +862,7 @@ describe('ChatPage', () => {
 
   it('a quota failure without rights to the employee offers "copy for admin" first and demotes retry; details lead with a plain cause', async () => {
     const writeText = vi.fn(async (_text: string) => {});
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     const { toast } = await import('@/lib/toast');
     serveQuota({ ...emp, can_manage: false });
     renderAt('/team/s1/chat?session=c1');
@@ -912,15 +991,15 @@ describe('chat next-prompt prediction & quick employee bar', () => {
     await waitFor(() => expect(container.querySelector('[data-chat-prediction]')?.textContent).toContain('把超时改成 60 秒'));
     // 回复下面不再有「后续提问」胶囊行
     expect(container.querySelector('[data-chat-quick-actions]')).toBeNull();
-    const box = screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement;
+    const box = screen.getByRole('textbox', { name: 'input.label' }) as Box;
     fireEvent.keyDown(box, { key: 'Tab' });
-    expect(box.value).toBe('把超时改成 60 秒');
+    expect(boxText(box)).toBe('把超时改成 60 秒');
     expect(api.post).not.toHaveBeenCalled();
     expect(container.querySelector('[data-chat-prediction]')).toBeNull();
     // 清空后又出现；点右侧徽标同样填入
-    fireEvent.change(box, { target: { value: '' } });
+    typeIn(box, '');
     fireEvent.click(await screen.findByRole('button', { name: /把超时改成 60 秒/ }));
-    expect(box.value).toBe('把超时改成 60 秒');
+    expect(boxText(box)).toBe('把超时改成 60 秒');
   });
 
   it('no prediction while a turn is running', async () => {
@@ -980,7 +1059,7 @@ describe('IssueChatDock', () => {
       throw new Error(`unexpected post ${path}`);
     });
     const { container } = renderDock();
-    const input = (await screen.findByRole('textbox', { name: 'input.label' })) as HTMLTextAreaElement;
+    const input = (await screen.findByRole('textbox', { name: 'input.label' })) as Box;
     // 分栏里名字最宽 160px、pill 不被任务引用挤没
     expect(container.querySelector('[data-chat-identity]')?.textContent).toBe('Max');
     expect((container.querySelector('[data-chat-employee-pill]') as HTMLElement).className).toContain('shrink-0');
@@ -1001,7 +1080,7 @@ describe('IssueChatDock', () => {
     expect(chip.textContent).toBe('UX-16'); // 只放状态图标 + 编号，标题在悬停提示里
     expect(chip.getAttribute('title')).toBe('UX-16 Demo');
     expect(container.querySelector('[data-issue-chat-dock]')?.className).toContain('bg-[var(--surface)]');
-    fireEvent.change(input, { target: { value: 'sum it up' } });
+    typeIn(input, 'sum it up');
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c9/messages', {

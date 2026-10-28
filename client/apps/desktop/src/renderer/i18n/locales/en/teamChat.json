@@ -123,6 +123,10 @@
     "steerWaiting": "Steer is available after the current reply starts",
     "steerFailed": "Steer is unavailable. Refreshing the queue."
   },
+  "slash": {
+    "label": "Choose a skill",
+    "group": "Skills"
+  },
   "input": {
     "label": "Message",
     "placeholder": "Message {{name}}…",

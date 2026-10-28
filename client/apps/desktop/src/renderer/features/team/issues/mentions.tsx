@@ -2,6 +2,8 @@
  * 结构化提及：`[@名字](mention://<member|employee|squad|all>/<id>)`，任务 / 项目不带 @：`[ABC-12](mention://issue/<id>)`、
  * `[项目名](mention://project/<id>)`（服务端 mentions.py 同一格式）。
  * 纯文本 `@名字` 不算提及；TeamMarkdown 把提及渲染成可点的 chip（comments/MentionChip）。
+ * 对话输入框里 `/` 选的技能是 `[/名字](slash://skill/<id>)`（照 Multica slash-command-extension），不是提及，服务端不会据此触发任何人，
+ * 只在编辑器里当一个 `skill` 种类的 chip、在消息气泡里画成 `/名字`。
  */
 import { memo, useRef, useState, type ReactNode } from 'react';
 
@@ -16,18 +18,23 @@ import { AttachmentImage, attachmentRef, previewFile } from '../comments/attachm
 import { AttachmentPreviewLayer } from './attachments';
 import { useIssueIdentifierLinks } from './issueRefs';
 
-export type MentionKind = 'member' | 'employee' | 'squad' | 'issue' | 'project' | 'autopilot' | 'all';
+export type MentionKind = 'member' | 'employee' | 'squad' | 'issue' | 'project' | 'autopilot' | 'all' | 'skill';
 
 export const MENTION_RE = /\[@?(.+?)\]\(mention:\/\/(member|employee|squad|issue|project|autopilot|all)\/([0-9A-Za-z_-]+)\)/g;
 
 /** 任务、项目、自动化是东西不是人，显示时不加 @ */
 export const isThingMention = (kind: string) => kind === 'issue' || kind === 'project' || kind === 'autopilot';
 
-/** 提及显示成的文字：人加 @，东西不加 */
-export const mentionText = (kind: string, label: string) => (isThingMention(kind) ? label : `@${label.replace(/^@/, '')}`);
+/** 提及显示成的文字：人加 @，东西不加，技能加 / */
+export const mentionText = (kind: string, label: string) =>
+  kind === 'skill' ? `/${label.replace(/^\//, '')}` : isThingMention(kind) ? label : `@${label.replace(/^@/, '')}`;
+
+/** 对话输入框里选的技能：`[/名字](slash://skill/<id>)` */
+export const SLASH_SKILL_RE = /\[\/((?:[^\]\\]|\\.)+)\]\(slash:\/\/skill\/([0-9A-Za-z_-]+)\)/g;
 
 export function mentionMarkdown(kind: MentionKind, id: string, label: string): string {
   const safe = label.replace(/[[\]]/g, '');
+  if (kind === 'skill') return `[/${safe.replace(/^\//, '').replace(/\\/g, '')}](slash://skill/${id})`;
   return isThingMention(kind) ? `[${safe}](mention://${kind}/${id})` : `[@${safe}](mention://${kind}/${id})`;
 }
 
@@ -54,13 +61,12 @@ export function isNote(content: string): boolean {
 
 /** 提及换成这个前缀的 https 链接（mention:// 过不了 urlTransform），再由 renderLink 画成 chip。 */
 const CHIP_HREF = 'https://mention.beatrice.invalid/';
-const CHIP_HREF_RE = /^https:\/\/mention\.beatrice\.invalid\/(member|employee|squad|issue|project|autopilot|all)\/([0-9A-Za-z_-]+)$/;
+const CHIP_HREF_RE = /^https:\/\/mention\.beatrice\.invalid\/(member|employee|squad|issue|project|autopilot|all|skill)\/([0-9A-Za-z_-]+)$/;
 
 export function chipMentions(content: string): string {
-  return content.replace(
-    MENTION_RE,
-    (_all, label: string, kind: string, id: string) => `[${mentionText(kind, label)}](${CHIP_HREF}${kind}/${id})`,
-  );
+  return content
+    .replace(MENTION_RE, (_all, label: string, kind: string, id: string) => `[${mentionText(kind, label)}](${CHIP_HREF}${kind}/${id})`)
+    .replace(SLASH_SKILL_RE, (_all, label: string, id: string) => `[/${label}](${CHIP_HREF}skill/${id})`);
 }
 
 /** 描述 / 评论里的 `attachment://<blob_id>`（图片、文件）：过不了 urlTransform，先换成这个前缀的 https 地址，再由 renderLink / renderImage 画出来。 */
