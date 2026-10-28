@@ -211,6 +211,7 @@ export function CommentComposer({
   autoFocus,
   focusToken,
   typed,
+  pickedFiles,
   onSent,
   onCancel,
   canReplyTo,
@@ -226,6 +227,8 @@ export function CommentComposer({
   focusToken?: number;
   /** 静态壳上敲的第一个字符（见 LazyReplyComposer），挂好后放进编辑器 */
   typed?: string;
+  /** 静态壳的回形针上选好的文件，挂好后照常上传进草稿 */
+  pickedFiles?: File[];
   onSent?: (comment: TeamComment) => void;
   onCancel?: () => void;
   canReplyTo?: (commentId: string) => boolean;
@@ -265,6 +268,9 @@ export function CommentComposer({
     const generation = commentDrafts.generation(key);
     void uploads.upload(picked).then((blobs) => commentDrafts.addAttachments(key, blobs, generation));
   };
+  useEffect(() => {
+    if (pickedFiles?.length) attach(pickedFiles);
+  }, []);
   /** 粘贴 / 拖进编辑器的单个文件：传上去，进草稿并标成「从正文嵌入」，编辑器把占位原位换成图片 / 文件卡片 */
   const embedFile = async (file: File) => {
     const key = draftKey;

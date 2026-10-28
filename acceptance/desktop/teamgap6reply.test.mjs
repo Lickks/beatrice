@@ -1,8 +1,11 @@
 // Team · 体验对齐 Multica 第六轮 · 评论回复框常驻（桌面）：回复框先画静态壳（外观一样、没有「发送」按钮），点进去才挂编辑器、光标直接落进去。
 // D-1640 点一下壳就能打字发送、连续回复；D-1641 点评论上的「回复」图标光标进回复框、未发的回复刷新还在；D-1642 已删除的首条下没有回复框；
-// D-1643 收件箱里的任务详情同样如此；D-1644 在壳上敲的第一个字不丢。
+// D-1643 收件箱里的任务详情同样如此；D-1644 在壳上敲的第一个字不丢；D-1645 壳里的回形针点一下直接弹出选文件。
 // 团队空间、任务、评论经控制面 /team/v1 对外接口准备，收尾删团队空间。
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
 
 let page;
@@ -174,4 +177,28 @@ test(acc.case('D-1644', '用键盘聚焦到讨论底部的回复框外壳后，�
   await seen(replyBox(root), '敲字后回复框没挂出来');
   await until(async () => ((await replyBox(root).innerText()) || '').trim() === 'abc', `首字丢了，回复框里是：${await replyBox(root).innerText().catch(() => '')}`);
   await until(() => focused(replyBox(root)), '敲字后光标不在回复框里');
+});
+
+test(acc.case('D-1645', '讨论底部的回复框外壳上点回形针 → 不用先点回复框，直接弹出选文件；选一个文件 → 回复框挂出来、文件进待发附件条，发送 → 回复带着这个附件'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space);
+  const root = await postComment(issue, '/note acc-讨论首条');
+  await openIssue(space, issue);
+
+  const dir = await mkdtemp(path.join(tmpdir(), 'acc-reply-'));
+  cleanups.push(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'acc-reply.txt');
+  await writeFile(file, 'acc reply attachment');
+
+  await seen(replyShell(root), '讨论底部没有回复框');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10_000 }), thread(root).getByRole('button', { name: '添加附件', exact: true }).click()]);
+  assert.equal(await replyBox(root).count(), 0, '选文件之前就把回复框挂出来了');
+  await chooser.setFiles(file);
+  await seen(replyBox(root), '选完文件回复框没挂出来');
+  await seen(thread(root).locator('[data-draft-attachment="acc-reply.txt"]'), '选的文件没进待发附件条');
+  await replyBox(root).fill('/note acc-带附件的回复');
+  await press(sendButtons(root));
+  const reply = await until(async () => (await getComments(issue)).find((c) => c.parent_id === root.id), '回复没发出去');
+  assert.equal(reply.attachments?.length, 1, `回复没带上附件：${JSON.stringify(reply.attachments)}`);
+  assert.equal(reply.attachments[0].filename, 'acc-reply.txt');
 });

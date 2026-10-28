@@ -3,8 +3,9 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@t
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { post, get, put, events } = vi.hoisted(() => ({
+const { post, get, put, upload, events } = vi.hoisted(() => ({
   post: vi.fn(),
+  upload: vi.fn(),
   get: vi.fn(),
   put: vi.fn(),
   events: { handler: null as null | ((e: Record<string, unknown>) => void) },
@@ -17,7 +18,7 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'en' },
   }),
 }));
-vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, put, del: vi.fn(), patch: vi.fn() } }));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, put, upload, del: vi.fn(), patch: vi.fn() } }));
 vi.mock('../../events', () => ({
   useTeamEvents: (h: (e: Record<string, unknown>) => void) => {
     events.handler = h;
@@ -98,6 +99,10 @@ function selectText(el: Element, word: string) {
   fireEvent.pointerUp(el);
 }
 
+// jsdom 的 Range 没有量尺寸的方法，ProseMirror 在插入文字后滚动到光标时会调它
+Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+
 beforeEach(() => {
   localStorage.clear();
   resetCommentDraftsForTest();
@@ -111,6 +116,7 @@ afterEach(cleanup);
 
 describe('thread reply box', () => {
   const shell = () => document.querySelector('[data-reply-shell]') as HTMLElement | null;
+  const placeholder = () => shell()!.querySelector('[role="button"]') as HTMLElement;
   const editorOf = (box: HTMLElement) => box as HTMLElement & { editor: { getText: () => string } };
 
   it('starts as a static shell that looks like the box but exposes no editor and no send button', () => {
@@ -133,10 +139,25 @@ describe('thread reply box', () => {
 
   it('keeps the first character typed on the shell', async () => {
     render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
-    fireEvent.keyDown(shell()!, { key: 'h' });
+    fireEvent.keyDown(placeholder(), { key: 'h' });
     const box = screen.getByRole('textbox', { name: 'comment.replyPlaceholder' });
     expect(editorOf(box).editor.getText()).toBe('h');
     await waitFor(() => expect(document.activeElement).toBe(box));
+  });
+
+  it('the paperclip on the shell opens the file picker right away and the picked file lands in the draft', async () => {
+    upload.mockResolvedValue({ id: 'b1', filename: 'a.txt', size_bytes: 1, content_type: 'text/plain' });
+    const opened = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+    render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'attachment.add' }));
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect((opened.mock.contexts[0] as HTMLInputElement).type).toBe('file');
+    expect(shell()).toBeTruthy(); // 选文件之前不挂编辑器
+    opened.mockRestore();
+    fireEvent.change(shell()!.querySelector('input[type="file"]')!, { target: { files: [new File(['x'], 'a.txt', { type: 'text/plain' })] } });
+    expect(shell()).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'comment.replyPlaceholder' })).toBeTruthy();
+    await waitFor(() => expect(commentDrafts.get(draftKeys.reply('s1', 'i1', 'c1')).attachments.map((a) => a.id)).toEqual(['b1']));
   });
 
   it('wakes on an unsent draft without taking the focus', () => {
