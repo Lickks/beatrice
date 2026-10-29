@@ -21,6 +21,7 @@ vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()),
 vi.mock('../issues/mentions', () => ({ TeamMarkdown: ({ content }: { content: string }) => <div data-testid="md">{content}</div> }));
 
 import { TeamApiError } from '../api';
+import { teamQueryClient } from '../query/client';
 import { QuickActionsSettings } from '../pages/settings/QuickActionsSettings';
 import { QuickActionCommentCard, splitQuickActionContent } from '../quick-actions/QuickActionCommentCard';
 import { QuickActionsSection } from '../quick-actions/QuickActionsSection';
@@ -46,16 +47,17 @@ function serve(role: string, actions: unknown[]) {
       { user_id: 'u-alice', username: 'alice', role: 'owner' }, { user_id: 'u-bob', username: 'bob', role },
     ];
     if (path.startsWith('/team/v1/spaces/s1/quick-actions')) return actions;
-    if (path === '/team/v1/spaces/s1/employees') return [
+    if (path.startsWith('/team/v1/spaces/s1/employees')) return [
       { id: 'e1', name: 'Reviewer', access: 'space', can_invoke: true, archived_at: null },
       { id: 'e2', name: 'Mine', access: 'private', can_invoke: true, archived_at: null },
     ];
-    if (path === '/team/v1/spaces/s1/squads') return [];
+    if (path.startsWith('/team/v1/spaces/s1/squads')) return [];
     throw new Error(`unexpected ${path}`);
   });
 }
 
 beforeEach(() => {
+  teamQueryClient.clear();
   Element.prototype.scrollIntoView ??= () => {};
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   for (const fn of [...Object.values(api), ...Object.values(toast), confirm]) fn.mockReset();
@@ -110,6 +112,7 @@ describe('QuickActionsSection', () => {
     expect(await screen.findByText('section.blockedTitle')).toBeTruthy();
     expect(toast.error).not.toHaveBeenCalled();
     cleanup();
+    teamQueryClient.clear();
     serve('member', []);
     const { container } = render(<QuickActionsSection spaceId="s1" issueId="i1" />);
     await waitFor(() => expect(api.get).toHaveBeenCalled());

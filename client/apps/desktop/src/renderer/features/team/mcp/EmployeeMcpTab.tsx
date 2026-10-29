@@ -29,7 +29,8 @@ import { toast } from '@/lib/toast';
 import { employeeError } from '../employees/EmployeeForm';
 import { employeeApi, type TeamEmployee } from '../employees/types';
 import { CardHead } from '../skills/EmployeeSkillsTab';
-import { useTeamResource } from '../skills/skills';
+import { mcpAssignedOptions, mcpLibraryOptions, mcpLocalOptions } from '../query/pageQueries';
+import { useTeamQuery } from '../query/useTeamQuery';
 import { McpServerDialog } from './McpServerDialog';
 import {
   MCP_NAME_RE,
@@ -136,8 +137,7 @@ export function RowActions({ name, configureLabel, onRename, onConfigure, onRemo
 export function EmployeeMcpTab({ employee, onSaved }: { employee: TeamEmployee; onSaved: (e: TeamEmployee) => void }) {
   const editable = Boolean(employee.can_manage) && !employee.archived_at;
   const own = useMemo(() => listOwnMcpServers(employee.mcp_config), [employee.mcp_config]);
-  const assigned = useTeamResource<LibraryMcpServer[]>(`/team/v1/employees/${encodeURIComponent(employee.id)}/mcp-servers`, [],
-    () => false);
+  const assigned = useTeamQuery<LibraryMcpServer[]>(mcpAssignedOptions(employee.space_id, employee.id), []);
   const assignedRows = Array.isArray(assigned.data) ? assigned.data : [];
   // 运行时实际拿到的名字：自己的 + 启用的空间条目，盖掉工位里同名的
   const effective = useMemo(() => new Set([...own.map((s) => s.name),
@@ -147,7 +147,7 @@ export function EmployeeMcpTab({ employee, onSaved }: { employee: TeamEmployee; 
       <OwnServers employee={employee} servers={own} editable={editable} onSaved={onSaved} />
       <SpaceServers employee={employee} rows={assignedRows} editable={editable} ownNames={new Set(own.map((s) => s.name))}
         loading={assigned.loading} error={assigned.error} setRows={assigned.setData} refresh={assigned.refresh} />
-      <LocalServers employeeId={employee.id} effective={effective} />
+      <LocalServers spaceId={employee.space_id} employeeId={employee.id} effective={effective} />
     </div>
   );
 }
@@ -241,8 +241,7 @@ function SpaceServers({ employee, rows, editable, ownNames, loading, error, setR
   refresh: () => void;
 }) {
   const { t } = useTranslation('teamEmployees');
-  const library = useTeamResource<LibraryMcpServer[]>(`/team/v1/spaces/${encodeURIComponent(employee.space_id)}/mcp-servers`, [],
-    () => false);
+  const library = useTeamQuery<LibraryMcpServer[]>(mcpLibraryOptions(employee.space_id), []);
   const all = Array.isArray(library.data) ? library.data : [];
   const ids = new Set(rows.map((r) => r.id));
   const available = all.filter((s) => !ids.has(s.id));
@@ -307,10 +306,9 @@ function SpaceServers({ employee, rows, editable, ownNames, loading, error, setR
   );
 }
 
-function LocalServers({ employeeId, effective }: { employeeId: string; effective: Set<string> }) {
+function LocalServers({ spaceId, employeeId, effective }: { spaceId: string; employeeId: string; effective: Set<string> }) {
   const { t } = useTranslation('teamEmployees');
-  const { data, error, loading, refresh } = useTeamResource<LocalMcpServer[]>(
-    `/team/v1/employees/${encodeURIComponent(employeeId)}/local-mcp-servers`, [], () => false);
+  const { data, error, loading, refresh } = useTeamQuery<LocalMcpServer[]>(mcpLocalOptions(spaceId, employeeId), []);
   const rows = Array.isArray(data) ? data : [];
   return (
     <section className={SETTINGS_CARD_CLASS} aria-label={t('mcp.local.title')}>

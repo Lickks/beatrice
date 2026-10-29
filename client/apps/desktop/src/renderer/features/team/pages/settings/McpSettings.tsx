@@ -19,7 +19,9 @@ import { McpRow, RenameInput, RowActions } from '../../mcp/EmployeeMcpTab';
 import { McpServerDialog } from '../../mcp/McpServerDialog';
 import { mcpApi, type LibraryMcpServer } from '../../mcp/mcp';
 import { useTeamSpaceId } from '../../nav';
-import { useTeamResource } from '../../skills/skills';
+import { mcpKeys, mcpLibraryOptions } from '../../query/pageQueries';
+import { teamQueryClient } from '../../query/client';
+import { useTeamQuery } from '../../query/useTeamQuery';
 import { useSpace } from '../../spaces/useSpace';
 
 export function McpSettings() {
@@ -28,8 +30,8 @@ export function McpSettings() {
   const spaceId = useTeamSpaceId();
   const { space } = useSpace(spaceId);
   const canManage = space?.role === 'owner' || space?.role === 'admin';
-  const { data, loading, refresh } = useTeamResource<LibraryMcpServer[]>(
-    `/team/v1/spaces/${encodeURIComponent(spaceId)}/mcp-servers`, [], () => false);
+  const { data, loading } = useTeamQuery<LibraryMcpServer[]>(mcpLibraryOptions(spaceId), []);
+  const refresh = () => void teamQueryClient.invalidateQueries({ queryKey: mcpKeys.all(spaceId) });
   const servers = Array.isArray(data) ? data : [];
   const names = useMemo(() => new Set(servers.map((s) => s.name)), [servers]);
   const [dialog, setDialog] = useState<{ server: LibraryMcpServer | null } | null>(null);

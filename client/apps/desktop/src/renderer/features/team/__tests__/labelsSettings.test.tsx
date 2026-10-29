@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn(async () => true));
@@ -20,11 +20,14 @@ vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm }) }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1' }));
-vi.mock('../skills/skills', () => ({
-  useTeamResource: (path: string) => ({ data: path.includes('resource_type=issue') ? labels : [], loading: false, refresh: vi.fn() }),
-}));
 
 import { LabelsSettings } from '../pages/settings/LabelsSettings';
+import { teamQueryClient } from '../query/client';
+
+beforeEach(() => {
+  teamQueryClient.clear();
+  api.get.mockImplementation(async (path: string) => (path.includes('resource_type=issue') ? labels : []));
+});
 
 afterEach(() => {
   cleanup();
@@ -34,7 +37,7 @@ afterEach(() => {
 describe('设置·标签', () => {
   it('每行显示使用数；删除确认写明会从几个任务上摘掉', async () => {
     render(<LabelsSettings />);
-    const row = screen.getByText('bug').closest('tr') as HTMLElement;
+    const row = (await screen.findByText('bug')).closest('tr') as HTMLElement;
     expect(within(row).getByText('labels.usageIssue(3)')).toBeTruthy();
     expect(within(screen.getByText('idle').closest('tr') as HTMLElement).getByText('labels.usageIssue(0)')).toBeTruthy();
 
@@ -48,6 +51,7 @@ describe('设置·标签', () => {
   it('新建标签弹窗有取色器，选的色值随创建一起提交', async () => {
     api.post.mockResolvedValue({});
     render(<LabelsSettings />);
+    await screen.findByText('bug');
     fireEvent.click(screen.getByRole('button', { name: /labels\.new/ }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('labels.name'), { target: { value: 'acc-x' } });

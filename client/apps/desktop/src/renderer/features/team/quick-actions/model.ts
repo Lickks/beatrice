@@ -2,11 +2,13 @@
  * 快捷操作（第 16 项）的接口形状与共用数据。接口见 server/control-plane/awb_cp/team/quick_actions.py。
  */
 import type { TFunction } from 'i18next';
-import { useCallback, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useCallback } from 'react';
 
-import { decodeTeamError, qs, teamApi } from '../api';
-import { useTeamEvents } from '../events';
+import { decodeTeamError } from '../api';
 import type { TeamComment, TriggerOutcome } from '../issues/types';
+import { teamQueryClient } from '../query/client';
+import { quickActionKeys, quickActionListOptions } from '../query/pageQueries';
 
 export type QuickActionTargetType = '' | 'employee' | 'squad';
 export type QuickActionVisibility = 'private' | 'public';
@@ -45,23 +47,16 @@ export const quickActionPath = (id: string) => `/team/v1/quick-actions/${encodeU
 export const runPath = (issueId: string, id: string, op: 'run' | 'render') =>
   `/team/v1/issues/${encodeURIComponent(issueId)}/quick-actions/${encodeURIComponent(id)}/${op}`;
 
-/** 本空间的快捷操作（服务端已按 use_count 降序），收到 `quick_action:*` / `reset` 时重取。 */
+const NO_ACTIONS: QuickAction[] = [];
+
+/** 本空间的快捷操作（服务端已按 use_count 降序）；`quick_action:*` / `reset` 由实时同步失效。 */
 export function useQuickActions(spaceId: string, includeArchived = false) {
-  const [actions, setActions] = useState<QuickAction[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const refresh = useCallback(() => {
-    if (!spaceId) return;
-    teamApi
-      .get<QuickAction[]>(`${quickActionsPath(spaceId)}${qs({ include_archived: includeArchived || undefined })}`)
-      .then((rows) => setActions(Array.isArray(rows) ? rows : []))
-      .catch(() => setActions([]))
-      .finally(() => setLoaded(true));
-  }, [spaceId, includeArchived]);
-  useEffect(refresh, [refresh]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset' || (e.type.startsWith('quick_action:') && e.space_id === spaceId)) refresh();
-  });
-  return { actions, loaded, refresh };
+  const query = useQuery(quickActionListOptions(spaceId, includeArchived), teamQueryClient);
+  const refresh = useCallback(
+    () => void teamQueryClient.invalidateQueries({ queryKey: quickActionKeys.all(spaceId) }),
+    [spaceId],
+  );
+  return { actions: query.data ?? NO_ACTIONS, loaded: !query.isPending, refresh };
 }
 
 /** 提示词里的 `{{…}}`：服务端会拒，表单先提示。 */

@@ -3,7 +3,8 @@
  * 快照、预览、安装结果的字段以契约描述为准，读的时候一律容错：缺字段不崩、复数 / 单数的 kind 都认。
  */
 import { teamApi } from '../api';
-import { useTeamResource } from '../skills/skills';
+import { templateListOptions } from '../query/pageQueries';
+import { useTeamQuery } from '../query/useTeamQuery';
 
 export const TEMPLATE_KINDS = ['employee', 'skill', 'squad', 'project', 'autopilot', 'goal'] as const;
 export type TemplateKind = (typeof TEMPLATE_KINDS)[number];
@@ -63,10 +64,10 @@ export const templatesApi = {
     teamApi.post<{ created?: unknown }>(`/team/v1/templates/${encodeURIComponent(id)}/install`, body),
 };
 
-/** 全公司已发布的模板；`template:published|withdrawn`（和 reset）时重取 */
+/** 全公司已发布的模板；`template:` 事件（和 reset）由 `pageRealtime.ts` 失效 */
 export function useTemplates() {
-  const res = useTeamResource<TeamTemplate[]>('/team/v1/templates', [], (type) => type.startsWith('template:'));
-  return { ...res, templates: Array.isArray(res.data) ? res.data : [] };
+  const res = useTeamQuery<TeamTemplate[]>(templateListOptions(), []);
+  return { ...res, templates: res.data };
 }
 
 /** `employees` / `Employee` → `employee`；认不出来的返回 null */

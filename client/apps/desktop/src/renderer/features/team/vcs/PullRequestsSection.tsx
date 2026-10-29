@@ -4,8 +4,8 @@
  * 行上 ⋯ 移除关联（之后不再自动关联回来）：移除后提示「已移除 !N」带「撤销」（重新关联）；若因此其余 MR 都已合并、任务被改了状态，提示改成说明新状态、不给撤销（照 Multica）。空间设置·代码里关了「MR 侧栏」（vcs_pr_sidebar）整块不显示。收到本任务相关的 `pull_request:*`、本任务的 `issue:updated` 或
  * `reset` 时由实时层失效重取（数据在 `issueDetailKeys.pullRequests` 缓存里）。
  */
-import { CircleSlash, MoreHorizontal, Plus, RotateCcw, Settings, Unlink } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
+import { CircleSlash, MoreHorizontal, Plus, RotateCcw, Settings, Unlink } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -89,7 +89,7 @@ export function PullRequestsSection({ issueId, identifier }: { issueId: string; 
     act(() => teamApi.put<IssuePullRequests>(`${base}/pr-auto-complete`, { disabled }), t('pr.updateFailed'));
 
   // 空间设置·代码里关了「MR 侧栏」就整块不显示（关联和合并后改状态不受影响）；设置还没取到时先显示
-  const { space } = useSpace(useTeamSpaceId());
+  const { space } = useSpace(spaceId);
   if (space?.settings?.vcs_pr_sidebar === false) return null;
 
   const prs = data?.pull_requests ?? [];

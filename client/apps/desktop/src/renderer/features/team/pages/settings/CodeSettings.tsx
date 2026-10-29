@@ -9,7 +9,8 @@
  */
 import type { TFunction } from 'i18next';
 import { Copy, KeyRound, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -22,10 +23,11 @@ import { SETTINGS_CARD_CLASS, SETTINGS_SECTION_TITLE_CLASS } from '@/components/
 import { cn } from '@/lib/utils';
 
 import { TeamApiError, teamApi } from '../../api';
-import { useTeamEvents } from '../../events';
 import { useStatusLabel } from '../../issues/pickers';
-import type { TeamStatus } from '../../issues/types';
 import { useTeamSpaceId } from '../../nav';
+import { teamQueryClient } from '../../query/client';
+import { vcsConnectionsOptions, vcsKeys } from '../../query/pageQueries';
+import { statusListOptions } from '../../query/queries';
 import { useSpace } from '../../spaces/useSpace';
 import type { VcsConnection } from '../../vcs/types';
 import { SelectField } from '@/components/ui/select';
@@ -99,6 +101,9 @@ async function copy(text: string, ok: string, failed: string) {
   }
 }
 
+const NO_CONNECTIONS: VcsConnection[] = [];
+const NO_STATUSES: never[] = [];
+
 export function CodeSettings() {
   const { t } = useTranslation('teamVcs');
   const { confirm } = useConfirmDialog();
@@ -106,27 +111,14 @@ export function CodeSettings() {
   const spaceId = useTeamSpaceId();
   const { space, refresh } = useSpace(spaceId);
   const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
-  const [connections, setConnections] = useState<VcsConnection[]>([]);
-  const [statuses, setStatuses] = useState<TeamStatus[]>([]);
+  const connections = useQuery(vcsConnectionsOptions(spaceId), teamQueryClient).data ?? NO_CONNECTIONS;
+  const statuses = useQuery(statusListOptions(spaceId), teamQueryClient).data ?? NO_STATUSES;
   const [revealed, setRevealed] = useState<VcsConnection | null>(null);
   const [form, setForm] = useState({ instance_url: '', access_token: '' });
   const [connectError, setConnectError] = useState<ConnectError | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const load = useCallback(() => {
-    teamApi
-      .get<VcsConnection[]>(`${base}/vcs/connections`)
-      .then((list) => setConnections(Array.isArray(list) ? list : []))
-      .catch(() => setConnections([]));
-    teamApi
-      .get<TeamStatus[]>(`${base}/statuses`)
-      .then((list) => setStatuses(Array.isArray(list) ? list : []))
-      .catch(() => setStatuses([]));
-  }, [base]);
-  useEffect(load, [load]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset' || (e.space_id === spaceId && (e.type.startsWith('pull_request:') || e.type.startsWith('status:')))) load();
-  });
+  const load = () => void teamQueryClient.invalidateQueries({ queryKey: vcsKeys.all(spaceId) });
 
   if (!space) return null;
   const canManage = space.role === 'owner' || space.role === 'admin';

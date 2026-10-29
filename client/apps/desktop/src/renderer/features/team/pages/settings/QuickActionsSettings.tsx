@@ -16,7 +16,8 @@ import {
   TriangleAlert,
   Zap,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -36,8 +37,9 @@ import { cn } from '@/lib/utils';
 import { teamApi } from '../../api';
 import { useContextMenu } from '../../components/contextMenu';
 import { matchesPinyin } from '../../employees/activity';
-import { useTeamEvents } from '../../events';
 import { useTeamSpaceId } from '../../nav';
+import { teamQueryClient } from '../../query/client';
+import { employeeListOptions, squadListOptions } from '../../query/queries';
 import {
   QuickActionDialog,
   type QuickActionForm,
@@ -53,20 +55,14 @@ import {
 } from '../../quick-actions/model';
 import { useSquadViewer } from '../../squads/squadData';
 
-/** 执行者目录：数字员工（含 access、can_invoke）与小队，收到相关事件时重取。 */
+/** 执行者目录：数字员工（含 access、can_invoke）与小队，和别处共用同一份缓存。 */
 function useTargets(spaceId: string) {
-  const [employees, setEmployees] = useState<TargetEmployee[]>([]);
-  const [squads, setSquads] = useState<TargetSquad[]>([]);
-  const load = useCallback(() => {
-    const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
-    teamApi.get<TargetEmployee[]>(`${base}/employees`).then((r) => setEmployees(Array.isArray(r) ? r : [])).catch(() => setEmployees([]));
-    teamApi.get<TargetSquad[]>(`${base}/squads`).then((r) => setSquads(Array.isArray(r) ? r : [])).catch(() => setSquads([]));
-  }, [spaceId]);
-  useEffect(load, [load]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset' || e.type.startsWith('employee:') || e.type.startsWith('squad:')) load();
-  });
-  return { employees, squads };
+  const employees = useQuery(employeeListOptions(spaceId), teamQueryClient).data;
+  const squads = useQuery(squadListOptions(spaceId), teamQueryClient).data;
+  return {
+    employees: useMemo(() => (employees ?? []).filter((e) => !e.archived_at) as unknown as TargetEmployee[], [employees]),
+    squads: useMemo(() => (squads ?? []).filter((q) => !q.archived_at) as unknown as TargetSquad[], [squads]),
+  };
 }
 
 function TargetLine({ action }: { action: QuickAction }) {

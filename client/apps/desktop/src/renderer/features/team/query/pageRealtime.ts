@@ -6,7 +6,9 @@
 import type { QueryKey } from '@tanstack/react-query';
 
 import type { Rule } from './realtime';
-import { skillKeys, templateKeys } from './pageQueries';
+import { quickActionKeys, skillKeys, templateKeys, vcsKeys } from './pageQueries';
+
+const payloadOf = (event: { payload?: unknown }) => (event.payload ?? {}) as Record<string, unknown>;
 
 const inSpace = (spaceId: string | null, ...keys: Array<(s: string) => QueryKey>): QueryKey[] =>
   spaceId ? keys.map((k) => k(spaceId)) : [];
@@ -20,4 +22,25 @@ export const PAGE_RULES: Rule[] = [
     keys: (s) => inSpace(s, skillKeys.list, skillKeys.detailAll, skillKeys.employeeAll),
   },
   { prefix: 'template:', keys: () => [templateKeys.all()] },
+  { prefix: 'quick_action:', keys: (s) => inSpace(s, quickActionKeys.all) },
+  // 合并请求事件带着关联的任务 id：只刷这几个任务的；没带就整类失效
+  {
+    prefix: 'pull_request:',
+    keys: (s, e) => {
+      if (!s) return [];
+      const p = payloadOf(e) as { issue_id?: string; linked_issue_ids?: string[] };
+      if (!p.linked_issue_ids) return [vcsKeys.pullRequestsAll(s)];
+      const ids = [...p.linked_issue_ids, ...(p.issue_id ? [p.issue_id] : [])];
+      return ids.map((id) => vcsKeys.pullRequests(s, id));
+    },
+  },
+  { prefix: 'pull_request:', keys: (s) => inSpace(s, vcsKeys.connections) },
+  // 任务自己改了（合并后状态变了）：它的合并请求区跟着变
+  {
+    prefix: 'issue:updated',
+    keys: (s, e) => {
+      const id = (payloadOf(e) as { issue?: { id?: string } }).issue?.id;
+      return s && id ? [vcsKeys.pullRequests(s, id)] : [];
+    },
+  },
 ];

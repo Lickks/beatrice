@@ -3,7 +3,7 @@
  * 按团队空间、按人保存。关掉的组仍记在任务动态里，只是不进收件箱；表情、子任务全部结束等少数类型始终投递。
  * 系统通知只控制横幅，不改变收件箱本身。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
 import { Switch } from '@/components/ui/switch';
@@ -12,6 +12,8 @@ import { SETTINGS_CARD_CLASS, SETTINGS_SECTION_TITLE_CLASS } from '@/components/
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
+import { teamQueryClient } from '../../query/client';
+import { notificationPrefsOptions } from '../../query/pageQueries';
 import { useTeamSpaceId } from '../../nav';
 
 export const NOTIFICATION_GROUPS = [
@@ -30,15 +32,12 @@ export function NotificationsSettings() {
   const { t } = useTranslation('teamInbox');
   const spaceId = useTeamSpaceId();
   const path = `/team/v1/spaces/${encodeURIComponent(spaceId)}/notification-preferences`;
-  const [prefs, setPrefs] = useState<Prefs | null>(null);
-
-  const load = useCallback(() => {
-    teamApi
-      .get<{ preferences?: Prefs }>(path)
-      .then((res) => setPrefs(res?.preferences ?? {}))
-      .catch(() => setPrefs({}));
-  }, [path]);
-  useEffect(load, [load]);
+  const options = notificationPrefsOptions(spaceId);
+  const query = useQuery(options, teamQueryClient);
+  // 取失败当作全开（和没设置过一样）
+  const prefs: Prefs | null = query.data ?? (query.isError ? {} : null);
+  const setPrefs = (next: Prefs) => teamQueryClient.setQueryData(options.queryKey, next);
+  const load = () => void teamQueryClient.invalidateQueries({ queryKey: options.queryKey });
 
   const toggle = async (key: PrefKey, enabled: boolean) => {
     if (!prefs) return;

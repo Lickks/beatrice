@@ -7,10 +7,12 @@
  */
 import { queryOptions } from '@tanstack/react-query';
 
-import { teamApi } from '../api';
-import type { LibraryMcpServer, LocalMcpServer } from '../mcp/mcp';
+import { qs, teamApi } from '../api';
+import { mcpApi } from '../mcp/mcp';
 import type { EmployeeSkill, LocalSkill, SkillVersion, SkillVersionDetail, TeamSkill, TeamSkillDetail } from '../skills/skills';
+import type { QuickAction } from '../quick-actions/model';
 import type { TeamTemplate } from '../templates/model';
+import type { IssuePullRequests, VcsConnection } from '../vcs/types';
 import type { TeamProperty } from '../issues/types';
 
 const base = (spaceId: string) => `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
@@ -79,29 +81,30 @@ export const localSkillsOptions = (spaceId: string, employeeId: string) =>
 // ---------------------------------------------------------------------------
 
 export const mcpKeys = {
-  library: (spaceId: string) => ['workspaces', spaceId, 'mcp-servers'] as const,
-  assigned: (employeeId: string) => ['employee-mcp', employeeId, 'assigned'] as const,
-  local: (employeeId: string) => ['employee-mcp', employeeId, 'local'] as const,
+  all: (spaceId: string) => ['workspaces', spaceId, 'mcp-servers'] as const,
+  library: (spaceId: string) => ['workspaces', spaceId, 'mcp-servers', 'list'] as const,
+  assigned: (spaceId: string, employeeId: string) => ['workspaces', spaceId, 'mcp-servers', 'assigned', employeeId] as const,
+  local: (spaceId: string, employeeId: string) => ['workspaces', spaceId, 'mcp-servers', 'local', employeeId] as const,
 };
-// ponytail: MCP 库和员工挂载没有对应的实时事件，进来时重取；要做到别人改了立刻变，需要服务端发 mcp 事件
+// ponytail: MCP 库和员工挂载服务端没发实时事件，所以 staleTime 0——进页面先显示缓存、同时重取；别人改了要等下次进页才看到
 export const mcpLibraryOptions = (spaceId: string) =>
   queryOptions({
     queryKey: mcpKeys.library(spaceId),
-    queryFn: async () => array(await teamApi.get<LibraryMcpServer[]>(`${base(spaceId)}/mcp-servers`)),
+    queryFn: async () => array(await mcpApi.library(spaceId)),
     enabled: !!spaceId,
     staleTime: 0,
   });
-export const mcpAssignedOptions = (employeeId: string) =>
+export const mcpAssignedOptions = (spaceId: string, employeeId: string) =>
   queryOptions({
-    queryKey: mcpKeys.assigned(employeeId),
-    queryFn: async () => array(await teamApi.get<LibraryMcpServer[]>(`/team/v1/employees/${encodeURIComponent(employeeId)}/mcp-servers`)),
+    queryKey: mcpKeys.assigned(spaceId, employeeId),
+    queryFn: async () => array(await mcpApi.assigned(employeeId)),
     enabled: !!employeeId,
     staleTime: 0,
   });
-export const mcpLocalOptions = (employeeId: string) =>
+export const mcpLocalOptions = (spaceId: string, employeeId: string) =>
   queryOptions({
-    queryKey: mcpKeys.local(employeeId),
-    queryFn: async () => array(await teamApi.get<LocalMcpServer[]>(`/team/v1/employees/${encodeURIComponent(employeeId)}/local-mcp-servers`)),
+    queryKey: mcpKeys.local(spaceId, employeeId),
+    queryFn: async () => array(await mcpApi.local(employeeId)),
     enabled: !!employeeId,
     staleTime: 0,
   });
@@ -147,5 +150,54 @@ export const notificationPrefsOptions = (spaceId: string) =>
   queryOptions({
     queryKey: ['workspaces', spaceId, 'notification-preferences'] as const,
     queryFn: async () => (await teamApi.get<{ preferences?: NotificationPrefs }>(`${base(spaceId)}/notification-preferences`))?.preferences ?? {},
+    enabled: !!spaceId,
+  });
+
+export const memberCandidateOptions = (spaceId: string, q: string) =>
+  queryOptions({
+    queryKey: ['workspaces', spaceId, 'members', 'candidates', q] as const,
+    queryFn: async () => array(await teamApi.get<Candidate[]>(`${base(spaceId)}/candidates?q=${encodeURIComponent(q)}`)),
+    enabled: !!spaceId,
+    staleTime: 0,
+  });
+export interface Candidate {
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar?: string;
+}
+
+// ---------------------------------------------------------------------------
+// 代码托管（GitLab 连接、任务上的合并请求）、快捷操作
+// ---------------------------------------------------------------------------
+
+export const vcsKeys = {
+  all: (spaceId: string) => ['workspaces', spaceId, 'vcs'] as const,
+  connections: (spaceId: string) => ['workspaces', spaceId, 'vcs', 'connections'] as const,
+  pullRequests: (spaceId: string, issueId: string) => ['workspaces', spaceId, 'vcs', 'pull-requests', issueId] as const,
+  pullRequestsAll: (spaceId: string) => ['workspaces', spaceId, 'vcs', 'pull-requests'] as const,
+};
+export const vcsConnectionsOptions = (spaceId: string) =>
+  queryOptions({
+    queryKey: vcsKeys.connections(spaceId),
+    queryFn: async () => array(await teamApi.get<VcsConnection[]>(`${base(spaceId)}/vcs/connections`)),
+    enabled: !!spaceId,
+  });
+export const issuePullRequestsOptions = (spaceId: string, issueId: string) =>
+  queryOptions({
+    queryKey: vcsKeys.pullRequests(spaceId, issueId),
+    queryFn: () => teamApi.get<IssuePullRequests>(`/team/v1/issues/${encodeURIComponent(issueId)}/pull-requests`),
+    enabled: !!spaceId && !!issueId,
+  });
+
+export const quickActionKeys = {
+  all: (spaceId: string) => ['workspaces', spaceId, 'quick-actions'] as const,
+  list: (spaceId: string, includeArchived: boolean) => ['workspaces', spaceId, 'quick-actions', 'list', includeArchived] as const,
+};
+export const quickActionListOptions = (spaceId: string, includeArchived: boolean) =>
+  queryOptions({
+    queryKey: quickActionKeys.list(spaceId, includeArchived),
+    queryFn: async () =>
+      array(await teamApi.get<QuickAction[]>(`${base(spaceId)}/quick-actions${qs({ include_archived: includeArchived || undefined })}`)),
     enabled: !!spaceId,
   });

@@ -32,6 +32,7 @@ vi.mock('../employees/EmployeeForm', () => ({
 }));
 
 import { TemplatesSettings } from '../pages/settings/TemplatesSettings';
+import { teamQueryClient } from '../query/client';
 import { InstallDialog } from '../templates/InstallDialog';
 import {
   addMissing,
@@ -51,6 +52,7 @@ const item = (over: Partial<PreviewItem>): PreviewItem => ({
 });
 
 beforeEach(() => {
+  teamQueryClient.clear();
   for (const fn of Object.values(api)) fn.mockReset();
   api.get.mockResolvedValue([]);
   api.post.mockResolvedValue({});

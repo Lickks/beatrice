@@ -2,12 +2,17 @@
  * 把 `useQuery` 包成「data / error / loading / refresh / setData」的形状，页面里原来的 state + 重拉写法
  * 换成缓存读写时不用重写调用处：`refresh` 重取、`setData` 乐观写进缓存（和别处共享同一份）。
  */
-import { useQuery, type QueryKey, type UseQueryOptions } from '@tanstack/react-query';
+import { useQuery, type UseQueryOptions } from '@tanstack/react-query';
 import { useCallback, useRef, type Dispatch, type SetStateAction } from 'react';
 
 import { teamQueryClient } from './client';
 
-export function useTeamQuery<T>(options: UseQueryOptions<T, Error, T, QueryKey>, initial: T) {
+// S 是缓存里实际存的类型；T 是页面看到的类型（可以多出初始的 null）。key 带 DataTag 品牌，这里放宽成 any。
+export function useTeamQuery<T, S extends T = T>(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  options: UseQueryOptions<S, Error, S, any>,
+  initial: T,
+) {
   const fallback = useRef(initial).current;
   const query = useQuery(options, teamQueryClient);
   const { refetch } = query;
@@ -16,8 +21,8 @@ export function useTeamQuery<T>(options: UseQueryOptions<T, Error, T, QueryKey>,
   const refresh = useCallback(() => void refetch(), [refetch]);
   const setData: Dispatch<SetStateAction<T>> = useCallback(
     (value) =>
-      void teamQueryClient.setQueryData<T>(key, (old) =>
-        typeof value === 'function' ? (value as (prev: T) => T)(old ?? fallback) : value),
+      void teamQueryClient.setQueryData<S | T>(key, (old) =>
+        typeof value === 'function' ? (value as (prev: T) => T)(old ?? fallback) : value) as S,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- key 内容变了才换函数
     [keyId],
   );

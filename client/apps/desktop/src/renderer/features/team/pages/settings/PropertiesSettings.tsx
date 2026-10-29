@@ -31,7 +31,10 @@ import { DialogHeader } from '../../issues/DialogHeader';
 import { LABEL_COLORS, LabelDot } from '../../issues/pickers';
 import type { PropertyOption, PropertyType, TeamProperty } from '../../issues/types';
 import { useTeamSpaceId } from '../../nav';
-import { useTeamResource } from '../../skills/skills';
+import { teamQueryClient } from '../../query/client';
+import { propertyAllOptions } from '../../query/pageQueries';
+import { propertyKeys } from '../../query/queries';
+import { useTeamQuery } from '../../query/useTeamQuery';
 import { spaceErrorText } from '../../spaces/spaceForm';
 import { useSpace } from '../../spaces/useSpace';
 import { SelectField } from '@/components/ui/select';
@@ -200,9 +203,9 @@ export function PropertiesSettings() {
       </DropdownMenuItem>
     </>
   );
-  const res = useTeamResource<TeamProperty[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/properties?include_archived=true`, [],
-    (type) => type.startsWith('property:'));
-  const all = Array.isArray(res.data) ? res.data : [];
+  const res = useTeamQuery<TeamProperty[]>(propertyAllOptions(spaceId), []);
+  const all = res.data;
+  const refreshProperties = () => void teamQueryClient.invalidateQueries({ queryKey: propertyKeys.all(spaceId) });
   const active = all.filter((p) => !p.archived_at).length;
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -220,7 +223,7 @@ export function PropertiesSettings() {
       if (dialog?.property) await teamApi.patch(`/team/v1/properties/${encodeURIComponent(dialog.property.id)}`, body);
       else await teamApi.post(`/team/v1/spaces/${encodeURIComponent(spaceId)}/properties`, { ...body, type: draft.type });
       toast.success(dialog?.property ? t('properties.saved') : t('properties.created', { name: draft.name }));
-      res.refresh();
+      refreshProperties();
       return true;
     } catch (error) {
       toast.error(spaceErrorText(t, error));
@@ -240,7 +243,7 @@ export function PropertiesSettings() {
     try {
       await teamApi.patch(`/team/v1/properties/${encodeURIComponent(p.id)}`, { archived });
       toast.success(archived ? t('properties.archived') : t('properties.restored'));
-      res.refresh();
+      refreshProperties();
     } catch (error) {
       toast.error(spaceErrorText(t, error));
     }
@@ -257,7 +260,7 @@ export function PropertiesSettings() {
     try {
       await teamApi.del(`/team/v1/properties/${encodeURIComponent(p.id)}`);
       toast.success(t('properties.deleted'));
-      res.refresh();
+      refreshProperties();
     } catch (error) {
       toast.error(spaceErrorText(t, error));
     }

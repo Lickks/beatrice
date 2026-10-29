@@ -32,7 +32,10 @@ import { ColorPicker } from '../../components/ColorPicker';
 import { useContextMenu } from '../../components/contextMenu';
 import { DialogHeader } from '../../issues/DialogHeader';
 import { useTeamSpaceId } from '../../nav';
-import { useTeamResource } from '../../skills/skills';
+import { teamQueryClient } from '../../query/client';
+import { typedLabelListOptions } from '../../query/pageQueries';
+import { labelKeys } from '../../query/queries';
+import { useTeamQuery } from '../../query/useTeamQuery';
 import { spaceErrorText } from '../../spaces/spaceForm';
 
 type Scope = 'issue' | 'skill';
@@ -170,24 +173,23 @@ export function LabelsSettings() {
       </DropdownMenuItem>
     </>
   );
-  const issue = useTeamResource<Label[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/labels?resource_type=issue`, [],
-    (type) => type.startsWith('label:'));
-  const skill = useTeamResource<Label[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/labels?resource_type=skill`, [],
-    (type) => type.startsWith('label:'));
+  const issue = useTeamQuery<Label[]>(typedLabelListOptions(spaceId, 'issue'), []);
+  const skill = useTeamQuery<Label[]>(typedLabelListOptions(spaceId, 'skill'), []);
   const current = scope === 'issue' ? issue : skill;
-  const labels = Array.isArray(current.data) ? current.data : [];
+  const labels = current.data;
+  const refreshLabels = () => void teamQueryClient.invalidateQueries({ queryKey: labelKeys.all(spaceId) });
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? labels.filter((l) => l.name.toLowerCase().includes(q) || matchesPinyin(l.name, q) || (l.description ?? '').toLowerCase().includes(q)) : labels;
   }, [labels, query]);
-  const count = (r: { data: Label[] }) => (Array.isArray(r.data) ? r.data.length : 0);
+  const count = (r: { data: Label[] }) => r.data.length;
 
   const save = async (draft: Draft): Promise<boolean> => {
     try {
       if (dialog?.label) await teamApi.patch(`/team/v1/labels/${encodeURIComponent(dialog.label.id)}`, draft);
       else await teamApi.post(`/team/v1/spaces/${encodeURIComponent(spaceId)}/labels`, { ...draft, resource_type: scope });
       toast.success(dialog?.label ? t('labels.saved') : t('labels.created', { name: draft.name }));
-      current.refresh();
+      refreshLabels();
       return true;
     } catch (error) {
       toast.error(spaceErrorText(t, error));
@@ -206,7 +208,7 @@ export function LabelsSettings() {
     try {
       await teamApi.del(`/team/v1/labels/${encodeURIComponent(label.id)}`);
       toast.success(t('labels.deleted'));
-      current.refresh();
+      refreshLabels();
     } catch (error) {
       toast.error(spaceErrorText(t, error));
     }

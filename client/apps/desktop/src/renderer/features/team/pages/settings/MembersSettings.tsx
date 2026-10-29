@@ -4,6 +4,7 @@
  * 改角色、移除；涉及 owner 的操作只有 owner 能做，自己那行不给菜单。
  * 没有邮件邀请：Beatrice 的用户都由管理员建好。
  */
+import { useQuery } from '@tanstack/react-query';
 import { Check, MoreHorizontal, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -32,16 +33,11 @@ import { matchesPinyin } from '../../employees/activity';
 import { ActorAvatar } from '../../inbox/ActorAvatar';
 import { ROLE_ICON, RoleBadge } from '../../members/MemberBits';
 import { useTeamSpaceId } from '../../nav';
+import { teamQueryClient } from '../../query/client';
+import { memberCandidateOptions, type Candidate } from '../../query/pageQueries';
 import { spaceErrorText } from '../../spaces/spaceForm';
 import { useSpace, type SpaceMember, type SpaceRole } from '../../spaces/useSpace';
 import { SelectField } from '@/components/ui/select';
-
-interface Candidate {
-  user_id: string;
-  username: string;
-  display_name: string;
-  avatar?: string;
-}
 
 const ROLES: SpaceRole[] = ['owner', 'admin', 'member'];
 
@@ -49,29 +45,23 @@ function AddMember({ spaceId, onAdded }: { spaceId: string; onAdded: () => void 
   const { t } = useTranslation('teamSpaces');
   const [q, setQ] = useState('');
   const [role, setRole] = useState<'admin' | 'member'>('member');
-  const [found, setFound] = useState<Candidate[]>([]);
+  const [typed, setTyped] = useState('');
   const [adding, setAdding] = useState<string | null>(null);
 
+  // 打字停 200ms 才去查
   useEffect(() => {
-    let live = true;
-    const timer = setTimeout(() => {
-      teamApi
-        .get<Candidate[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/candidates?q=${encodeURIComponent(q.trim())}`)
-        .then((list) => live && setFound(Array.isArray(list) ? list : []))
-        .catch(() => live && setFound([]));
-    }, 200);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [spaceId, q]);
+    const timer = setTimeout(() => setTyped(q.trim()), 200);
+    return () => clearTimeout(timer);
+  }, [q]);
+  const candidatesKey = memberCandidateOptions(spaceId, typed).queryKey;
+  const found = useQuery(memberCandidateOptions(spaceId, typed), teamQueryClient).data ?? [];
 
   const add = async (c: Candidate) => {
     setAdding(c.user_id);
     try {
       await teamApi.post(`/team/v1/spaces/${encodeURIComponent(spaceId)}/members`, { user_id: c.user_id, role });
       toast.success(t('members.added', { name: c.display_name }));
-      setFound((list) => list.filter((x) => x.user_id !== c.user_id));
+      teamQueryClient.setQueryData<Candidate[]>(candidatesKey, (list) => (list ?? []).filter((x) => x.user_id !== c.user_id));
       onAdded();
     } catch (error) {
       toast.error(spaceErrorText(t, error));
