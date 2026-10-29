@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -48,6 +48,8 @@ vi.mock('../catalog', async (orig) => ({
 }));
 
 import { IssueDetailBody } from '../../pages/IssueDetailPage';
+import { teamQueryClient } from '../../query/client';
+import { createRealtimeSync } from '../../query/realtime';
 
 const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1', title: 'Hello', status: 'todo', status_category: 'unstarted', priority: 'low', revision: 1 };
 
@@ -66,13 +68,7 @@ function mount() {
 
 afterEach(() => {
   cleanup();
-  get.mockReset();
-  patch.mockReset();
-  toastError.mockReset();
-});
-
-afterEach(() => {
-  cleanup();
+  teamQueryClient.clear();
   get.mockReset();
   patch.mockReset();
   toastError.mockReset();
@@ -92,5 +88,37 @@ describe('任务详情标题输入', () => {
     expect(patch).not.toHaveBeenCalled();
     fireEvent.blur(box);
     await waitFor(() => expect(patch).toHaveBeenCalledWith('/team/v1/issues/i1', expect.objectContaining({ title: 'Hello world' })));
+  });
+
+  it('清空后失焦不保存，框回到服务端标题', async () => {
+    mount();
+    const box = (await screen.findByLabelText('field.title')) as HTMLTextAreaElement;
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: '   ' } });
+    fireEvent.blur(box);
+    await waitFor(() => expect((screen.getByLabelText('field.title') as HTMLTextAreaElement).value).toBe('Hello'));
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it('没在改的时候，服务端推来新标题，框跟着换', async () => {
+    mount();
+    await screen.findByLabelText('field.title');
+    await waitFor(() => expect(screen.getByTestId('timeline')).toBeTruthy());
+    await act(async () => {
+      createRealtimeSync(teamQueryClient).handle({ type: 'issue:updated', space_id: 's1', payload: { issue: { id: 'i1', title: 'Renamed', revision: 2 } } } as never);
+    });
+    await waitFor(() => expect((screen.getByLabelText('field.title') as HTMLTextAreaElement).value).toBe('Renamed'));
+  });
+
+  it('正在改的时候，服务端推来新标题不覆盖输入框', async () => {
+    mount();
+    const box = (await screen.findByLabelText('field.title')) as HTMLTextAreaElement;
+    await waitFor(() => expect(screen.getByTestId('timeline')).toBeTruthy());
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: 'Mine' } });
+    await act(async () => {
+      createRealtimeSync(teamQueryClient).handle({ type: 'issue:updated', space_id: 's1', payload: { issue: { id: 'i1', title: 'Theirs', revision: 2 } } } as never);
+    });
+    expect((screen.getByLabelText('field.title') as HTMLTextAreaElement).value).toBe('Mine');
   });
 });

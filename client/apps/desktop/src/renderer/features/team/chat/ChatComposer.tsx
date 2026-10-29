@@ -32,7 +32,7 @@ import { getComposerSendShortcutPreference, resolveComposerEnterIntent } from '@
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
-import { CommentEditor, type CommentEditorHandle } from '../comments/CommentEditor';
+import { CommentEditor, EDITOR_DEBOUNCE_MS, type CommentEditorHandle } from '../comments/CommentEditor';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
 import {
@@ -284,6 +284,7 @@ export function ChatComposer({
         <CommentEditor
           ref={editor}
           lists
+          debounceMs={EDITOR_DEBOUNCE_MS}
           initial={value}
           label={t('input.label')}
           placeholder={shownPrediction ? '' : disabled ? (disabledText ?? t('input.disabled')) : t('input.placeholder', { name: shortName })}
@@ -435,7 +436,15 @@ export function ChatComposer({
             isStreaming={stopMode}
             ariaLabel={stopMode ? t('input.stop') : t('input.send')}
             disabled={stopMode ? false : empty || sending || uploading || disabled}
-            onClick={stopMode ? onStop : onSend}
+            onClick={
+              stopMode
+                ? onStop
+                : () => {
+                    // 停笔不到 100ms 就点发送：先把编辑器里还没回调的内容补发进草稿，发出去的是最新内容
+                    editor.current?.flush();
+                    onSend();
+                  }
+            }
           />
         )}
       </div>

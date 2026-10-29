@@ -223,6 +223,7 @@ describe('ChatPage', () => {
     expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual(['/reviewReview code']); // 没启用的 rebase 不列
     fireEvent.mouseDown(within(list).getByRole('option'));
     await waitFor(() => expect(screen.queryByRole('listbox', { name: 'slash.label' })).toBeNull());
+    await waitFor(() => expect((screen.getByRole('button', { name: 'input.send' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'input.send' }));
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c9/messages', { content: '[/review](slash://skill/k1)', attachment_ids: [] }),
@@ -764,7 +765,7 @@ describe('ChatPage', () => {
     expect(await screen.findByRole('button', { name: 'input.stop' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'input.send' })).toBeNull();
     typeIn(screen.getByRole('textbox', { name: 'input.label' }) as Box, 'more');
-    expect(screen.getByRole('button', { name: 'input.send' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'input.send' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'input.stop' })).toBeNull();
   });
 

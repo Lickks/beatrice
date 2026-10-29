@@ -1,53 +1,48 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { commentDrafts, draftKeys, flushCommentDrafts, resetCommentDraftsForTest } from '../drafts';
+import { commentDrafts, draftKeys, resetCommentDraftsForTest } from '../drafts';
 
 const STORAGE_KEY = 'beatrice.team.commentDrafts.v1';
 const stored = () => JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Record<string, { content: string }>;
 
 describe('comment drafts persistence', () => {
   beforeEach(() => {
-    vi.useFakeTimers();
     localStorage.clear();
     resetCommentDraftsForTest();
   });
-  afterEach(() => vi.useRealTimers());
 
-  it('updates memory and listeners per keystroke but writes localStorage once per window', () => {
+  it('writes localStorage synchronously on every change (debouncing typing is the editor’s job)', () => {
     const key = draftKeys.new('s1', 'i1');
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
-    for (const text of ['h', 'he', 'hel', 'hell', 'hello']) {
+    for (const text of ['h', 'he', 'hello']) {
       commentDrafts.setContent(key, text);
-      expect(commentDrafts.get(key).content).toBe(text);
+      expect(stored()[key].content).toBe(text);
     }
-    expect(setItem).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(500);
-    expect(setItem).toHaveBeenCalledTimes(1);
-    expect(stored()[key].content).toBe('hello');
+    expect(setItem).toHaveBeenCalledTimes(3);
     setItem.mockRestore();
   });
 
-  it('flushes immediately on pagehide / beforeunload so a typed draft is never lost', () => {
-    const key = draftKeys.new('s1', 'i2');
-    commentDrafts.setContent(key, 'unsent');
-    expect(stored()[key]).toBeUndefined();
-    window.dispatchEvent(new Event('pagehide'));
-    expect(stored()[key].content).toBe('unsent');
-
-    commentDrafts.setContent(key, 'unsent 2');
-    window.dispatchEvent(new Event('beforeunload'));
-    expect(stored()[key].content).toBe('unsent 2');
+  it('does not write when the content did not change', () => {
+    const key = draftKeys.new('s1', 'i1');
+    commentDrafts.setContent(key, 'same');
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    commentDrafts.setContent(key, 'same');
+    expect(setItem).not.toHaveBeenCalled();
+    setItem.mockRestore();
   });
 
-  it('clear / discard writes at once and a pending timer does not resurrect the draft', () => {
+  it('survives a reload: a fresh read sees the typed draft', () => {
+    const key = draftKeys.new('s1', 'i2');
+    commentDrafts.setContent(key, 'unsent');
+    resetCommentDraftsForTest();
+    expect(commentDrafts.get(key).content).toBe('unsent');
+  });
+
+  it('clear removes the draft from storage at once', () => {
     const key = draftKeys.new('s1', 'i3');
     commentDrafts.setContent(key, 'to send');
-    flushCommentDrafts();
-    commentDrafts.setContent(key, 'to send!');
     commentDrafts.clear(key);
-    expect(stored()[key]).toBeUndefined();
-    vi.advanceTimersByTime(1000);
     expect(stored()[key]).toBeUndefined();
   });
 

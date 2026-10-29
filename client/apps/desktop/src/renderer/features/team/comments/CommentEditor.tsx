@@ -95,6 +95,8 @@ export interface CommentEditorHandle {
   uploadFiles(files: File[]): void;
   /** 光标在列表项、代码块、引用、表格里：回车是编辑器自己的换行 / 续项，发送框不要把它当发送键 */
   inBlock(): boolean;
+  /** 马上把还没回调的变更发出去（发送 / 保存前调，宿主读到的永远是最新内容） */
+  flush(): void;
   /** 有还在传的或传失败还没移除的上传占位（提交时现读，按钮的禁用态会慢一帧；见 uploadPlaceholder） */
   hasActiveUploads(): boolean;
 }
@@ -232,9 +234,8 @@ function insertMarkdown(view: EditorView, from: number, to: number, md: string, 
 const TeamListItem = ComposerListItem.extend({ group: '' });
 const LIST_EXTENSIONS = [TeamListItem, ComposerBulletList, ComposerOrderedList, ...RICH_EXTENSIONS, UploadPlaceholder];
 
-/** 文档超过这个大小（ProseMirror 位置数）才合并 onChange */
-const LARGE_DOC_SIZE = 3000;
-const LARGE_DOC_DELAY_MS = 150;
+/** 评论 / 回复 / 对话输入框的 onChange 防抖（照 Multica ContentEditor）；任务描述用 1500ms，见 IssueDescription */
+export const EDITOR_DEBOUNCE_MS = 100;
 
 export const CommentEditor = forwardRef<
   CommentEditorHandle,
@@ -247,6 +248,12 @@ export const CommentEditor = forwardRef<
     /** 只读：不能编辑，`aria-disabled`（归档、没权限的对话输入框） */
     disabled?: boolean;
     autoFocus?: boolean;
+    /**
+     * 停笔多久后回调 onChange（照 Multica ContentEditor：每次编辑重置计时，到点才序列化 Markdown；和上次回调相同就不回调）。
+     * 失焦、按键处理前、`flush()`、卸载时补发；评论 / 回复 / 对话传 EDITOR_DEBOUNCE_MS，描述 1500ms；
+     * 不传（0）= 每次编辑马上回调（新建任务、指令等打字不热的编辑器）
+     */
+    debounceMs?: number;
     onChange: (markdown: string) => void;
     onTrigger: (trigger: ComposerTrigger | null) => void;
     /** 返回 true 表示处理掉了（弹层选择、发送等） */
@@ -271,17 +278,25 @@ export const CommentEditor = forwardRef<
     /** 在某个任务的描述 / 评论里才给：选中文字的浮条上出「用选中内容创建子任务」（见 RichBubbleMenu）；`lists` 时才有浮条 */
     onCreateSubIssue?: (title: string) => Promise<CreatedSubIssue>;
   }
->(function CommentEditor({ initial, label, placeholder, disabled, autoFocus, onChange, onTrigger, onKeyDown, lists = false, className, onFiles, onUploadFile, onUploadingChange, onPasteText, resolveIssueRef, onCreateSubIssue }, ref) {
+>(function CommentEditor({ initial, label, placeholder, disabled, autoFocus, debounceMs = 0, onChange, onTrigger, onKeyDown, lists = false, className, onFiles, onUploadFile, onUploadingChange, onPasteText, resolveIssueRef, onCreateSubIssue }, ref) {
   const { t } = useTranslation('teamIssues');
   const handlers = useRef({ onChange, onTrigger, onKeyDown, onFiles, onUploadFile, onUploadingChange, onPasteText, t });
   handlers.current = { onChange, onTrigger, onKeyDown, onFiles, onUploadFile, onUploadingChange, onPasteText, t };
   const shownPlaceholder = useRef(placeholder ?? label);
   shownPlaceholder.current = placeholder ?? label;
   const uploading = useRef(false);
-  /** 长文档里打字：整篇转 Markdown 每个按键都做太贵，合并成每 LARGE_DOC_DELAY_MS 一次；失焦 / 按键处理前 / 卸载时补发，发送读到的永远是最新内容 */
+  const delay = useRef(debounceMs);
+  delay.current = debounceMs;
+  /** 打字时整篇转 Markdown 每个按键都做太贵：每次编辑重置计时，停笔 `debounceMs` 后才序列化；失焦 / 按键处理前 / flush / 卸载时补发，发送读到的永远是最新内容 */
   const pendingChange = useRef<{ timer: ReturnType<typeof setTimeout>; doc: PMNode } | null>(null);
-  const emitChange = (doc: PMNode) =>
-    handlers.current.onChange(lists ? richToMarkdown(doc.content) : fragmentToMarkdown(doc.content));
+  /** 上一次回调给宿主的 Markdown；相同就不再回调（null = 宿主那边的值不是编辑器发的，下一次一定回调） */
+  const lastEmitted = useRef<string | null>(null);
+  const emitChange = (doc: PMNode) => {
+    const md = lists ? richToMarkdown(doc.content) : fragmentToMarkdown(doc.content);
+    if (md === lastEmitted.current) return;
+    lastEmitted.current = md;
+    handlers.current.onChange(md);
+  };
   const flushChange = () => {
     const p = pendingChange.current;
     if (!p) return;
@@ -430,13 +445,11 @@ export const CommentEditor = forwardRef<
       }
       // 只动了上传占位：正文 Markdown 没变，不触发 onChange（描述不会白存一次）
       if (transaction.getMeta(PLACEHOLDER_META)) return;
-      if (e.state.doc.content.size < LARGE_DOC_SIZE) {
-        dropChange();
+      if (pendingChange.current) clearTimeout(pendingChange.current.timer);
+      if (!delay.current) {
+        pendingChange.current = null;
         emitChange(e.state.doc);
-      } else {
-        const doc = e.state.doc;
-        pendingChange.current = { timer: pendingChange.current?.timer ?? setTimeout(flushChange, LARGE_DOC_DELAY_MS), doc };
-      }
+      } else pendingChange.current = { timer: setTimeout(flushChange, delay.current), doc: e.state.doc };
       handlers.current.onTrigger(triggerAt(e.view));
     },
     onSelectionUpdate: ({ editor: e }) => handlers.current.onTrigger(triggerAt(e.view)),
@@ -457,11 +470,14 @@ export const CommentEditor = forwardRef<
         insertMarkdown(editor.view, from, to, md, lists);
         editor.view.focus();
       },
+      flush: () => flushRef.current(),
       clear() {
+        lastEmitted.current = null;
         editor?.commands.clearContent(true);
       },
       setContent(md) {
         dropChange();
+        lastEmitted.current = null;
         editor?.commands.setContent(markdownToDoc(md, lists), { emitUpdate: false });
       },
       insertText(text) {

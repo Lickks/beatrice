@@ -36,7 +36,7 @@ import { movePicker } from '../../components/pickerKeys';
 import { composeAnnotatedReply, hasReplyIntent } from '../../comments/annotations';
 import { useComposerPrefs } from '../../comments/composerPrefs';
 import { commentDrafts, draftKeys, useCommentDraft } from '../../comments/drafts';
-import { CommentEditor, type CommentEditorHandle, type ComposerTrigger } from '../../comments/CommentEditor';
+import { CommentEditor, EDITOR_DEBOUNCE_MS, type CommentEditorHandle, type ComposerTrigger } from '../../comments/CommentEditor';
 import { ReplyAnnotations } from '../../comments/ReplyAnnotations';
 import { useQuickActionSlash } from '../../quick-actions/useQuickActionSlash';
 import { recentIssues } from '../../search/recentIssues';
@@ -255,6 +255,8 @@ export function CommentComposer({
   }, []);
   const [initial] = useState(() => commentDrafts.get(draftKey).content || editing?.content || '');
   const [markdown, setMarkdown] = useState(initial);
+  /** 编辑器防抖里还没回调的内容，发送前补发一次再读（render 里的 markdown 可能落后一个防抖） */
+  const latestMd = useRef(initial);
   const annotations = draft.annotations;
   const replyParent = draft.replyTarget?.commentId ?? parentId;
   const targetGone = Boolean(draft.replyTarget && canReplyTo && !canReplyTo(draft.replyTarget.commentId));
@@ -484,6 +486,8 @@ export function CommentComposer({
       setError(t('upload.blocked'));
       return;
     }
+    editor.current?.flush();
+    const markdown = latestMd.current;
     setBusy(true);
     try {
       const linked = await linkIssueRefs(markdown, prefix, issue.space_id);
@@ -517,6 +521,7 @@ export function CommentComposer({
       });
       commentDrafts.clear(draftKey);
       editor.current?.clear();
+      latestMd.current = '';
       setMarkdown('');
       setTrigger(null);
       setPreview(null);
@@ -554,6 +559,7 @@ export function CommentComposer({
       <CommentEditor
         ref={editor}
         lists
+        debounceMs={EDITOR_DEBOUNCE_MS}
         initial={initial}
         label={
           editing
@@ -564,8 +570,11 @@ export function CommentComposer({
         }
         autoFocus={autoFocus}
         onChange={(md) => {
+          latestMd.current = md;
           setMarkdown(md);
           setOutcomes(null);
+          // 卸载时补发的最后一次变更也要进草稿（上面的 effect 此时已不在了）
+          commentDrafts.setContent(draftKey, editing && md === editing.content ? '' : md);
         }}
         onTrigger={onTrigger}
         onKeyDown={onKeyDown}

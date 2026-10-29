@@ -66,7 +66,6 @@ export function IssueDescription({
     base: issue.description ?? '',
     dirty: null as string | null,
     conflict: false,
-    timer: undefined as ReturnType<typeof setTimeout> | undefined,
     chain: Promise.resolve(true),
   });
   const cb = useRef({ onIssue, onError });
@@ -75,7 +74,6 @@ export function IssueDescription({
   /** 存掉还没存的本地版本；返回是否已经没有待存的（冲突、出错时为 false） */
   const flush = () => {
     const st = s.current;
-    clearTimeout(st.timer);
     st.chain = st.chain.then(async () => {
       const value = st.dirty;
       if (value === null) return true;
@@ -103,7 +101,10 @@ export function IssueDescription({
 
   // 离开页面（切任务、切页面）和关窗前补存
   useEffect(() => {
-    const onHide = () => void flush();
+    const onHide = () => {
+      editor.current?.flush();
+      void flush();
+    };
     window.addEventListener('pagehide', onHide);
     return () => {
       window.removeEventListener('pagehide', onHide);
@@ -115,6 +116,8 @@ export function IssueDescription({
   const serverDescription = issue.description ?? '';
   useEffect(() => {
     const st = s.current;
+    // 编辑器里停笔不足 1.5 秒、还没回调的改动也算未存改动：先补发，免得被服务端版本盖掉
+    editor.current?.flush();
     if (st.dirty !== null || st.conflict || serverDescription === st.base) return;
     st.base = serverDescription;
     setDraft(serverDescription);
@@ -125,8 +128,8 @@ export function IssueDescription({
     const st = s.current;
     setDraft(md);
     st.dirty = md;
-    clearTimeout(st.timer);
-    st.timer = setTimeout(() => void flush(), DESCRIPTION_AUTOSAVE_MS);
+    // 编辑器已按 DESCRIPTION_AUTOSAVE_MS 停笔防抖（卸载时补发），这里直接存
+    void flush();
   };
   const adoptServer = () => {
     const st = s.current;
@@ -198,6 +201,7 @@ export function IssueDescription({
                 initial={draft}
                 label={t('create.descriptionPlaceholder')}
                 className="min-h-[72px] p-1"
+                debounceMs={DESCRIPTION_AUTOSAVE_MS}
                 onChange={onChange}
                 onUploadFile={embedFile}
                 onTrigger={picker.onTrigger}

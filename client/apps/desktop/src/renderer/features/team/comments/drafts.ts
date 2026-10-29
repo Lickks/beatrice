@@ -1,5 +1,5 @@
 /**
- * 评论和对话输入框草稿（照 Multica comment-draft-store / chat-input）：正文 + 批注 + 回复目标 + 已传好的附件（照 Multica draft-upload），只存在本机 localStorage（打字时内存立即更新，隔 500ms 合并写一次；发送 / 清空 / 关窗口前立即写），
+ * 评论和对话输入框草稿（照 Multica comment-draft-store / chat-input）：正文 + 批注 + 回复目标 + 已传好的附件（照 Multica draft-upload），只存在本机 localStorage（每次改动同步写；打字的防抖在编辑器层，见 CommentEditor），
  * 按「团队空间 + 任务 + 回复目标 / 正在编辑的评论」分键，30 天没动的丢掉。退出登录清掉全部；团队空间删了、我被移出 / 离开时清掉那个空间的。
  *
  *   const key = draftKeys.reply(spaceId, issueId, rootId);
@@ -66,51 +66,28 @@ const all = () => (drafts ??= load());
 /** 每清空（发出 / 丢弃）一次加一：清空前开始的上传传完后不再落进新草稿（照 Multica upload-coordinator 的代次校验） */
 const generations = new Map<string, number>();
 
-/** 打字时的落盘间隔：内存和输入框立刻更新，localStorage 最多隔这么久写一次 */
-const PERSIST_DELAY_MS = 500;
-let persistTimer: ReturnType<typeof setTimeout> | undefined;
-let dirty = false;
-
-/** 把内存里的草稿写进 localStorage（有改动才写）；发送 / 清空 / 关窗口时立即调 */
-export function flushCommentDrafts() {
-  clearTimeout(persistTimer);
-  persistTimer = undefined;
-  if (!dirty || !drafts) return;
-  dirty = false;
+function save(map: Record<string, CommentDraft>) {
+  drafts = map;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(drafts));
   } catch {
     // 存不下就只留在内存
   }
-}
-
-if (typeof window !== 'undefined') {
-  window.addEventListener('beforeunload', flushCommentDrafts);
-  window.addEventListener('pagehide', flushCommentDrafts);
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flushCommentDrafts());
-}
-
-/** `defer`：打字这种高频写入，监听者立刻通知，落盘延后合并 */
-function save(map: Record<string, CommentDraft>, defer = false) {
-  drafts = map;
-  dirty = true;
-  if (!defer) flushCommentDrafts();
-  else persistTimer ??= setTimeout(flushCommentDrafts, PERSIST_DELAY_MS);
   listeners.forEach((l) => l());
 }
 
-function write(key: string, next: Omit<CommentDraft, 'updatedAt'>, defer = false) {
+function write(key: string, next: Omit<CommentDraft, 'updatedAt'>) {
   const map = { ...all() };
   if (isEmpty(next)) delete map[key];
   else map[key] = { ...next, replyTarget: next.annotations.length ? next.replyTarget : undefined, updatedAt: Date.now() };
-  save(map, defer);
+  save(map);
 }
 
 export const commentDrafts = {
   get: (key: string): CommentDraft => all()[key] ?? EMPTY,
   setContent(key: string, content: string) {
     const cur = this.get(key);
-    if (cur.content !== content) write(key, { ...cur, content }, true);
+    if (cur.content !== content) write(key, { ...cur, content });
   },
   /** 超过 20 条返回 false；同一处引用再加一次就是改意见 */
   addAnnotation(key: string, annotation: ReplyAnnotation): boolean {
@@ -189,10 +166,7 @@ export function editAnnotationAtSource(key: string, id: string): boolean {
   return editors.get(key)?.(id) ?? false;
 }
 
-/** 测试用：丢掉内存缓存（含还没落盘的改动），下次从 localStorage 重读。要模拟「关窗口再打开」先调 flushCommentDrafts。 */
+/** 测试用：丢掉内存缓存，下次从 localStorage 重读（模拟「关窗口再打开」） */
 export function resetCommentDraftsForTest() {
-  clearTimeout(persistTimer);
-  persistTimer = undefined;
-  dirty = false;
   drafts = null;
 }

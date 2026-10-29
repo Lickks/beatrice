@@ -122,17 +122,25 @@ function useWidths() {
   return { ref: setBox, ...widths };
 }
 
-/** 标题输入框：输入态放在这里，每个按键只重渲染它自己，不带着下面的整条时间线 */
+/**
+ * 标题输入框（照 Multica TitleEditor）：非受控的 textarea，打字不走 React 状态，失焦才保存；
+ * 要把框里的字换成别的（服务端新标题、放弃本地改动）时换 key 重建。
+ */
 function IssueTitleField({ issue, onMerge }: { issue: TeamIssue; onMerge: (next: TeamIssue) => void }) {
   const { t } = useTranslation('teamIssues');
-  const [title, setTitle] = useState(issue.title);
+  const input = useRef<HTMLTextAreaElement>(null);
+  /** 框里的初始文字；gen 变了框重建 */
+  const [view, setView] = useState({ text: issue.title, gen: 0 });
   /** 标题冲突时留住的本地版本（对比视图开着） */
   const [titleConflict, setTitleConflict] = useState<string | null>(null);
   /** 开始改标题时服务端的标题；改着的时候实时推来的新标题不覆盖输入框 */
   const titleBase = useRef<string | null>(null);
+  /** 框里显示成 `text`：已经是这段字就不重建 */
+  const show = (text: string) =>
+    setView((v) => (input.current && input.current.value === text ? { ...v, text } : { text, gen: v.gen + 1 }));
   useEffect(() => {
-    if (titleBase.current === null && titleConflict === null) setTitle(issue.title);
-  }, [issue.title, issue.revision, titleConflict]);
+    if (titleBase.current === null && titleConflict === null) show(issue.title);
+  }, [issue.title, issue.revision, titleConflict]); // eslint-disable-line react-hooks/exhaustive-deps
   /** 存标题：`base` 是开始改时的服务端标题；别人这期间改过标题就留住本地版本出对比（base 留着，再失焦仍按它判） */
   const saveTitle = async (next: string, base: string) => {
     try {
@@ -141,30 +149,35 @@ function IssueTitleField({ issue, onMerge }: { issue: TeamIssue; onMerge: (next:
       if (r.conflict) return setTitleConflict(next);
       titleBase.current = null;
       setTitleConflict(null);
-      setTitle(r.issue.title);
+      show(r.issue.title);
     } catch (e) {
       toast.error(decodeTeamError(e).message);
     }
   };
   const blurTitle = () => {
     const base = titleBase.current ?? issue.title;
-    const next = title.trim();
+    const next = (input.current?.value ?? '').trim();
     if (next && (next !== base || titleConflict !== null)) return void saveTitle(next, base);
     // 没改（或清空了）：回到服务端最新标题，对比开着时回到本地版本
     if (titleConflict === null) titleBase.current = null;
-    setTitle(titleConflict ?? issue.title);
+    show(titleConflict ?? issue.title);
   };
   return (
     <>
       {/* 标题随内容自动增高、整段换行（Enter 保存，不插换行）；查找时底下垫一层镜像画高亮 */}
       <div className="relative">
-        <FindMirror text={title} className={TITLE_CLASS} />
+        <FindMirror text={titleConflict ?? view.text} className={TITLE_CLASS} />
         <textarea
+          key={view.gen}
+          ref={input}
           aria-label={t('field.title')}
           rows={1}
           className={cn('relative w-full resize-none bg-transparent outline-none [field-sizing:content]', TITLE_CLASS)}
-          value={title}
-          onChange={(e) => setTitle(e.target.value.replace(/\n/g, ' '))}
+          defaultValue={view.text}
+          onInput={(e) => {
+            const el = e.currentTarget;
+            if (el.value.includes('\n')) el.value = el.value.replace(/\n/g, ' ');
+          }}
           onFocus={() => {
             titleBase.current ??= issue.title;
           }}
@@ -186,7 +199,7 @@ function IssueTitleField({ issue, onMerge }: { issue: TeamIssue; onMerge: (next:
           onUseServer={() => {
             titleBase.current = null;
             setTitleConflict(null);
-            setTitle(issue.title);
+            show(issue.title);
           }}
           onKeepLocal={() => void saveTitle(titleConflict, issue.title)}
         />
