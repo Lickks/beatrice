@@ -321,9 +321,7 @@ class NodeOperations:
         # 没挂组的账号落到哪个分组；空 = 不兜底 = 全放行。
         "default_model_group_id",
         "gitlab_base_url", "gitlab_project_path", "gitlab_token", "clear_gitlab_token",
-        # 会话策略:引擎中立的空闲时长,Claude 与 Codex 共用,由节点定时回收。旧键
-        # 仍在 RUNTIME_CONFIG_KEYS 里被接受一段时间(旧控制面推的老 wire),
-        # 但 apply_patch 只认新键。
+        # 会话策略:引擎中立的空闲时长,Claude 与 Codex 共用,由节点定时回收。
         "sessions_idle_ms",
         "upload_max_bytes",
         # ssh:// 项目的文件树能不能往远端机器写文件；默认关。
@@ -339,25 +337,6 @@ class NodeOperations:
         # runtime_config_apply 里被 pop 出来交给 engine_auth_set(engine=codex)。
         "codex_auth_mode",
         "public_base_url",
-        # 退役的会话策略键。滚动升级期旧控制面仍会推它们,收下后在
-        # runtime_config_apply 里翻译(ccmgr_session_idle_ms → sessions_idle_ms)或
-        # 丢弃(条数上限、回收间隔已删),避免当未知字段报警。新控制面不再发这些键。
-        "ccmgr_max_live_sessions",
-        "sessions_max_live",
-        "ccmgr_session_idle_ms",
-        "ccmgr_idle_reap_interval_ms",
-    }
-
-    #: 旧会话策略键 → 新的引擎中立键。滚动升级期翻译用。
-    _LEGACY_SESSION_KEYS = {
-        "ccmgr_session_idle_ms": "sessions_idle_ms",
-    }
-    #: 已删除的策略键：旧控制面仍在推的话，收下但不落库。
-    _RETIRED_SESSION_KEYS = {
-        "ccmgr_max_live_sessions",
-        "sessions_max_live",
-        "ccmgr_idle_reap_interval_ms",
-        "sessions_reap_interval_ms",
     }
 
     @classmethod
@@ -903,13 +882,6 @@ class NodeOperations:
         # Codex 的认证模式是独立一维：Claude 走订阅、Codex 走网关要能同时成立。
         # `auth_mode` 仍是 Claude 那一份（老 wire 只有它，旧节点照旧只改 Claude）。
         codex_auth_mode = values.pop("codex_auth_mode", None)
-        # 旧控制面的会话策略键名 → 引擎中立新键。新键优先(同一次 patch 里两者都在
-        # 时以新键为准)。已删除的条数上限、回收间隔键直接丢弃。
-        for retired in self._RETIRED_SESSION_KEYS:
-            values.pop(retired, None)
-        for legacy, current in self._LEGACY_SESSION_KEYS.items():
-            if legacy in values:
-                values.setdefault(current, values.pop(legacy))
         tombstones: list[str] = []
         if values.get("gateway_base_url") is None:
             values.pop("gateway_base_url", None)

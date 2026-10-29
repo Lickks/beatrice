@@ -46,14 +46,18 @@ MODEL_FIELD_COLUMNS = {
 DEFAULT_MODEL_ENGINE = DEFAULT_ENGINE
 
 
-def _migrate_session_policy_keys(settings: dict[str, Any]) -> dict[str, Any]:
-    """把存量 runtime.config 里的会话策略键迁到现行的 ``sessions_idle_ms``。
+def _upgrade_stored_runtime_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    """把存量 runtime.config 的 settings 改成现行格式。
 
-    旧的 ``ccmgr_session_idle_ms`` 改名过来（新键已存在时以新键为准）；条数上限、
-    回收间隔两项策略已删，键直接丢弃。存量配置里一个空闲键都没有时补默认值，
-    否则管理端显示为空、校验也过不去。
+    - 会话策略键：旧的 ``ccmgr_session_idle_ms`` 改名为 ``sessions_idle_ms``（新键已存在
+      时以新键为准）；条数上限、回收间隔两项策略已删，键直接丢弃。一个空闲键都没有时
+      补默认值，否则管理端显示为空、校验也过不去。
+    - ``model_groups`` 旧格式 ``{gid: [model_id]}`` 补成按引擎分的结构。
     """
-    from awb_common.admin.platform_settings import SESSIONS_IDLE_MS_DEFAULT
+    from awb_common.admin.platform_settings import (
+        SESSIONS_IDLE_MS_DEFAULT,
+        upgrade_legacy_model_groups,
+    )
 
     legacy = {
         "ccmgr_session_idle_ms": "sessions_idle_ms",
@@ -73,6 +77,8 @@ def _migrate_session_policy_keys(settings: dict[str, Any]) -> dict[str, Any]:
             out.setdefault(new, value)
     if out.get("sessions_idle_ms") is None:
         out["sessions_idle_ms"] = SESSIONS_IDLE_MS_DEFAULT
+    if isinstance(out.get("model_groups"), dict):
+        out["model_groups"] = upgrade_legacy_model_groups(out["model_groups"])
     return out
 
 
@@ -625,6 +631,19 @@ class ControlPlaneService:
 
     # ---- runtime config -------------------------------------------------
 
+    def migrate_stored_runtime_config(self) -> bool:
+        """控制面启动时把库里存量的 runtime.config 改成现行格式（旧键名、旧分组结构），幂等。"""
+        saved = self.store.get_platform_setting("runtime.config")
+        if not (isinstance(saved, dict) and isinstance(saved.get("settings"), dict)):
+            return False
+        upgraded = _upgrade_stored_runtime_settings(dict(saved["settings"]))
+        if upgraded == saved["settings"]:
+            return False
+        self.store.set_platform_setting(
+            "runtime.config", {**saved, "settings": upgraded}, updated_by="migrate"
+        )
+        return True
+
     def runtime_config(self) -> dict[str, Any]:
         """当前要下发给节点的运行时配置；库里还没有就按进程环境写一份初始值。
 
@@ -637,8 +656,6 @@ class ControlPlaneService:
         saved = self.store.get_platform_setting("runtime.config")
         if isinstance(saved, dict) and isinstance(saved.get("settings"), dict):
             filtered = NodeOperations.filter_runtime_settings(dict(saved["settings"]))
-            # 会话策略键迁移：旧键改名或丢弃、缺了补默认值，迁完与 filtered 一起回写。
-            filtered = _migrate_session_policy_keys(filtered)
             if filtered != saved["settings"]:
                 saved = {**saved, "settings": filtered}
                 self.store.set_platform_setting("runtime.config", saved, updated_by="sanitize")
@@ -646,12 +663,8 @@ class ControlPlaneService:
         settings_payload = {
             "public_base_url": str(self.settings.public_base_url or "").rstrip("/"),
             "auth_mode": os.environ.get("AWB_ENGINE_AUTH_MODE") or "gateway",
-            # Codex 的认证模式单独一维；缺省与 Claude 同源（旧部署只有一个开关）。
-            "codex_auth_mode": (
-                os.environ.get("AWB_CODEX_AUTH_MODE")
-                or os.environ.get("AWB_ENGINE_AUTH_MODE")
-                or "gateway"
-            ),
+            # Codex 的认证模式单独一维。
+            "codex_auth_mode": os.environ.get("AWB_CODEX_AUTH_MODE") or "gateway",
             "gateway_base_url": (os.environ.get("ANTHROPIC_BASE_URL") or "").rstrip("/") or None,
             "gateway_api_key": os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN") or None,
             "model_overrides": {},
@@ -750,12 +763,6 @@ class ControlPlaneService:
             raise ControlPlaneError("model_groups must be an object")
         normalized_groups: dict[str, dict[str, list[str]]] = {}
         for group_id, per_engine in groups.items():
-            if isinstance(per_engine, list):
-                # 升级前写进去的旧形状 {gid: [model_id]}：那时两个引擎共享同一份
-                # 分组，就地补成两个引擎都有，别让它把这次写入整个挡下来。
-                ids = [m for m in per_engine if isinstance(m, str)]
-                normalized_groups[str(group_id)] = {eng: list(ids) for eng in VALID_ENGINES}
-                continue
             if not isinstance(per_engine, dict):
                 raise ControlPlaneError(f"model group {group_id} must map to {{engine: [model ids]}}")
             per_engine_out: dict[str, list[str]] = {}
@@ -977,9 +984,6 @@ class ControlPlaneService:
             # 快照），所以「没探过」会以 available=false 出现。那种「不知道」必须留成 null，
             # 不能塌成 0 —— 否则管理端会把「没采集」显示成「一个会话都没有」，看起来像
             # 这条业务指标真的是零。
-            #
-            # 只有显式 false 才算不知道：老节点的快照里可能根本没有 available 这个键，
-            # 那条路径要按原来「缺失即计 0」处理，不能因为升级控制面就把它们打成未知。
             engine_live = [
                 (resource_user.get(engine) or {}).get("live_sessions")
                 for engine in ("claude", "codex")
@@ -988,7 +992,7 @@ class ControlPlaneService:
             known_counts = [
                 int(row.get("count") or 0)
                 for row in engine_live
-                if isinstance(row, dict) and row.get("available") is not False
+                if isinstance(row, dict) and row.get("available")
             ]
             live_sessions = sum(known_counts) if known_counts else None
             group_id = user.get("model_group_id") or None

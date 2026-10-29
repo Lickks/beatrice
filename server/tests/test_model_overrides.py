@@ -1158,15 +1158,15 @@ def test_legacy_flat_override_payload_is_read_as_claude() -> None:
     assert ps.model_overrides("codex") == {}
 
 
-def test_legacy_flat_group_payload_applies_to_both_engines() -> None:
-    """旧格式分组（{gid: [id]}）对两个引擎都生效。
+def test_legacy_flat_group_rows_are_upgraded_at_startup() -> None:
+    """旧格式分组（{gid: [id]}）在节点启动迁移时补成两个引擎都有。
 
-    旧格式时期两套目录共享同一份 id 清单与同一套分组；只归 claude 会让 Codex
-    用户在下推完成前拿到空清单（滚动升级期间的供断）。
+    旧格式时期两套目录共享同一份 id 清单与同一套分组，所以补成两个引擎等价于升级前的语义。
     """
     from awb_common.admin import platform_settings as ps
 
     ps._write(ps.KEY_MODEL_GROUPS, {"mgrp_x": ["gw-opus"]}, actor="test")
+    assert ps.migrate_stored_rows() == [ps.KEY_MODEL_GROUPS]
     groups = ps.model_groups()
     assert groups["mgrp_x"]["claude"] == ["gw-opus"]
     assert groups["mgrp_x"]["codex"] == ["gw-opus"]

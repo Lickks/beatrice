@@ -42,9 +42,8 @@ VALID_MODES = (MODE_GATEWAY, MODE_SUBSCRIPTION)
 
 # 认证模式按引擎各存一份：Claude 与 Codex 可以一个走订阅、一个走网关。
 #
-# 旧 key ``engine_auth.mode`` 继续承担 **Claude** 那一份（不迁走）：滚动升级期间
-# 旧 CP / 旧节点只认这个 key，把它当「平台级那个值」用，改 key 会让它们读到空、
-# 退回 gateway。Codex 那份用新 key。
+# ``engine_auth.mode`` 是 **Claude** 那一份，库里存量就是这个键名，不改名；
+# Codex 那份用 ``engine_auth.mode.codex``。
 SETTING_MODE_KEY = "engine_auth.mode"
 SETTING_CODEX_MODE_KEY = "engine_auth.mode.codex"
 

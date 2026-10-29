@@ -1802,7 +1802,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                         "operators": [{
                             "claude": {
                                 "process_count": 3,
-                                "live_sessions": {"count": 2, "sessions": [{"id": "a"}, {"id": "b"}]},
+                                "live_sessions": {"available": True, "count": 2, "sessions": [{"id": "a"}, {"id": "b"}]},
                             }
                         }],
                     },

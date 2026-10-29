@@ -88,16 +88,6 @@ class NodeClientLogBody(BaseModel):
     params: dict[str, Any]
 
 
-class NodeClientLogImportBody(BaseModel):
-    node_id: str
-    day: str
-    code: str
-    meta: dict[str, Any]
-    text: str
-    seq: int
-    last: bool
-
-
 def _bearer(authorization: str | None) -> str:
     if not authorization:
         return ""
@@ -245,6 +235,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         node_admin_ttl_seconds=settings.node_admin_token_ttl_sec,
         migration_transport=None,  # 下面 _HttpMigrationTransport 建好后回填
     )
+    service.migrate_stored_runtime_config()
     service.runtime_config()
     interrupted = store.recover_interrupted_migrations()
     if interrupted:
@@ -416,21 +407,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             return {"uploadCode": stored.upload_code, "records": stored.records, "day": stored.day}
 
         return _result(store_one)
-
-    @app.post("/node/client-logs/import")
-    def node_client_logs_import(
-        body: NodeClientLogImportBody, authorization: str | None = Header(default=None)
-    ) -> Any:
-        """执行节点把升级前落在自己磁盘上的客户端日志上报搬进对象存储（下个版本随节点侧搬迁一起删）。"""
-
-        def import_one() -> dict[str, Any]:
-            service._require_node_credential(body.node_id, _bearer(authorization))
-            wanted = client_logs.import_chunk(
-                objects, day=body.day, code=body.code, meta=body.meta, text=body.text, seq=body.seq, last=body.last
-            )
-            return {"needed": wanted}
-
-        return _result(import_one)
 
     def _push_user_projection(
         node_id: str, user: dict[str, Any], *, timeout: float = 45
@@ -1299,7 +1275,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     # 一轮更新从发起起超过这个时长仍未到终态，就按失败显示，回滚和重试随之可用。
     # 节点自己的最坏耗时：每个引擎下载 ≤10 分钟 + npm install ≤10 分钟 + 校验与接管
     # 约 1 分钟，两个引擎在节点上串行，合计约 45 分钟；取 60 分钟，只兜节点挂死、
-    # 下线不回或旧版本节点这类自己报不出失败的情况，不抢正常慢的更新。
+    # 下线不回这类自己报不出失败的情况，不抢正常慢的更新。
     ENGINE_UPDATE_TIMEOUT_SEC = 60 * 60
     ENGINE_UPDATE_RUNNING = frozenset({"pending", "downloading", "takeover"})
 

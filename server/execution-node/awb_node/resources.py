@@ -288,7 +288,7 @@ class ResourceSnapshotService:
         except OSError as e:
             disk_info = {"available": False, "path": str(self.settings.data_dir), "error": str(e)}
 
-        # 只报本节点在册的账号。迁走、（旧版）删号的账号节点库里留着 active=0 的行，全报上去快照
+        # 只报本节点在册的账号。迁走、删号的账号节点库里留着 active=0 的行，全报上去快照
         # 会越积越大（它整份存进控制面 nodes 表，超过 MySQL 排序缓冲就连节点列表都查不了）。
         # 停用 / 归档的账号同样 active=0，但 lifecycle 不是 active，仍在册，照常报。
         operators = [op for op in self.store.list_operators() if op.active or op.lifecycle != "active"]

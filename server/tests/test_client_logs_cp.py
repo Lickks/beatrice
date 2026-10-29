@@ -2,7 +2,6 @@
 
 import io
 import zipfile
-from pathlib import Path
 from unittest.mock import patch
 
 from awb_common.config import Settings
@@ -74,13 +73,3 @@ def test_invalid_upload_is_a_400_with_code(tmp_path, object_store):
         headers={"Authorization": f"Bearer {credential}"},
     )
     assert response.status_code == 400 and response.json()["code"] == "client_log_invalid"
-
-
-def test_import_needs_node_credential(tmp_path, object_store):
-    client, node_id, credential = _app(tmp_path)
-    payload = {"node_id": node_id, "day": "2026-09-01", "code": "AB23-CD45", "meta": {"operator": "u-1"},
-               "text": "x\n", "seq": 0, "last": True}
-    assert client.post("/node/client-logs/import", json=payload, headers={"Authorization": "Bearer nope"}).status_code == 401
-    ok = client.post("/node/client-logs/import", json=payload, headers={"Authorization": f"Bearer {credential}"})
-    assert ok.json()["result"] == {"needed": True}
-    assert any(k.endswith("AB23-CD45/meta.json") for k in object_store.objects)

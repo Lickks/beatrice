@@ -280,15 +280,13 @@ def test_group_binding_rejects_unknown_engine() -> None:
         store.set_model_group_models(group["id"], {"claud": ["gw-opus"]})
 
 
-def test_legacy_group_wire_shape_is_normalized_on_write() -> None:
+def test_legacy_group_shape_is_migrated_at_startup() -> None:
     """升级前写进 runtime.config 的分组是旧形状 {gid: [id]}。
 
-    节点或 CP 只要跑一次写操作（改任何运行设置都会重算这份配置），旧形状不能把
-    写入整个挡下来 —— 就地补成两个引擎都有，等价于升级前的语义。
+    控制面启动时迁一次：补成两个引擎都有，等价于升级前的语义；迁完再迁是空操作。
     """
     from pathlib import Path
     from awb_common.config import Settings
-    from awb_cp.control_store import ControlStore
     from awb_cp.service import ControlPlaneService
     from test_control_plane import sqlite_control_store
     import tempfile
@@ -299,18 +297,20 @@ def test_legacy_group_wire_shape_is_normalized_on_write() -> None:
         service = ControlPlaneService(store=store, signer=None, settings=settings)  # type: ignore[arg-type]
         # 先走真实 bootstrap 生成一份完整配置，再把分组改成升级前的旧形状
         current = service.runtime_config()
-        current["settings"]["model_groups"] = {"g1": ["gw-opus"]}
+        current["settings"]["model_groups"] = {"g1": ["gw-opus"], "g2": {"codex": ["gw-5"]}}
         store.set_platform_setting("runtime.config", current, updated_by="bootstrap")
-        service.update_runtime_settings({"sessions_idle_ms": 600_000})
+        assert service.migrate_stored_runtime_config() is True
+        assert service.migrate_stored_runtime_config() is False
 
     settings_out = store.get_platform_setting("runtime.config")["settings"]
     assert settings_out["model_groups"] == {
-        "g1": {"claude": ["gw-opus"], "codex": ["gw-opus"]}
+        "g1": {"claude": ["gw-opus"], "codex": ["gw-opus"]},
+        "g2": {"codex": ["gw-5"]},
     }
 
 
 def test_legacy_session_policy_keys_migrate_to_idle_ms(tmp_path: Path) -> None:
-    """存量 runtime.config 里的会话策略键要迁到 sessions_idle_ms。
+    """存量 runtime.config 里的会话策略键在控制面启动时迁到 sessions_idle_ms。
 
     ccmgr_session_idle_ms 改名过来；条数上限（ccmgr_max_live_sessions /
     sessions_max_live）和回收间隔已删，直接丢弃。这是升级路径，必须验。
@@ -331,6 +331,7 @@ def test_legacy_session_policy_keys_migrate_to_idle_ms(tmp_path: Path) -> None:
     current["settings"]["ccmgr_idle_reap_interval_ms"] = 30_000
     store.set_platform_setting("runtime.config", current, updated_by="bootstrap")
 
+    assert service.migrate_stored_runtime_config() is True
     out = service.runtime_config()["settings"]
     assert out["sessions_idle_ms"] == 900_000
     for stale in (
@@ -347,7 +348,7 @@ def test_legacy_session_policy_keys_migrate_to_idle_ms(tmp_path: Path) -> None:
 
 
 def test_runtime_config_without_idle_key_gets_default(tmp_path: Path) -> None:
-    """9 月之后的存量配置里只有 sessions_max_live、没有空闲键：补 30 分钟默认值，
+    """9 月之后的存量配置里只有 sessions_max_live、没有空闲键：启动迁移补 30 分钟默认值，
     否则管理端显示为空、保存时过不了校验。"""
     from awb_common.config import Settings
     from awb_cp.service import ControlPlaneService
@@ -362,6 +363,7 @@ def test_runtime_config_without_idle_key_gets_default(tmp_path: Path) -> None:
     current["settings"]["sessions_max_live"] = 8
     store.set_platform_setting("runtime.config", current, updated_by="bootstrap")
 
+    service.migrate_stored_runtime_config()
     out = service.runtime_config()["settings"]
     assert out["sessions_idle_ms"] == 1_800_000
     assert "sessions_max_live" not in out

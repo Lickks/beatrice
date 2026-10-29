@@ -24,10 +24,9 @@ KEY_GATEWAY_BASE = "gateway.base_url"
 KEY_GATEWAY_KEY = "gateway.api_key"
 # 会话策略是**引擎中立**的一份:Claude 与 Codex 共用同一个空闲时长,由节点统一
 # 定时回收(两个引擎的会话内存都在节点上的 daemon 里,只有节点能同时看到两边)。
-# 它取代了早先只给 cc-mgr 用的 ``ccmgr.session_idle_ms``;旧键只做读取兜底(DB 里
-# 存的是旧键时仍读得到)。
+# 它取代了早先只给 cc-mgr 用的 ``ccmgr.session_idle_ms``;存量旧键由
+# :func:`migrate_stored_rows` 在进程启动时改名。
 KEY_SESSIONS_IDLE = "sessions.idle_ms"
-# 旧键名,仅用于升级迁移的读取兜底,不再写入。
 _LEGACY_CCMGR_IDLE = "ccmgr.session_idle_ms"
 SESSIONS_IDLE_MS_MIN = 60_000
 SESSIONS_IDLE_MS_MAX = 86_400_000
@@ -235,19 +234,6 @@ def oneshot_model(engine: str = DEFAULT_ENGINE) -> str:
     return ""
 
 
-def _read_sessions_policy(new_key: str, legacy_key: str) -> Any:
-    """Read an engine-neutral ``sessions.*`` policy, falling back to the legacy ``ccmgr.*`` row.
-
-    Upgrade path: DB rows written before this change live under the ``ccmgr.*`` keys.
-    Read the new key first; only if it is absent do we consult the legacy row, so an
-    existing per-platform setting survives the upgrade without a data migration.
-    """
-    raw = _unwrap(_read(new_key))
-    if raw is None:
-        raw = _unwrap(_read(legacy_key))
-    return raw
-
-
 def sessions_idle_ms() -> int:
     """Idle time (ms) after which a live session is reclaimed, **both** engines.
 
@@ -256,7 +242,7 @@ def sessions_idle_ms() -> int:
     There is no live-session count cap. A reclaimed session resumes on the next
     message.
     """
-    raw = _read_sessions_policy(KEY_SESSIONS_IDLE, _LEGACY_CCMGR_IDLE)
+    raw = _unwrap(_read(KEY_SESSIONS_IDLE))
     if raw is not None:
         try:
             return max(SESSIONS_IDLE_MS_MIN, min(SESSIONS_IDLE_MS_MAX, int(raw)))
@@ -472,13 +458,7 @@ def default_model_group() -> str:
 
 
 def model_groups() -> dict[str, dict[str, list[str]]]:
-    """CP 推下来的模型分组：``{分组 id: {engine: [模型 id]}}``。
-
-    也吃旧格式 ``{分组 id: [模型 id]}``（engine 维度上线前推的）。旧格式对**两个
-    引擎都生效**：那时两套目录本就共享同一份 id 清单与同一套分组，只归 claude 会
-    让 Codex 用户在下推完成前拿到空清单。CP 与节点滚动升级期间节点可能先读到这份
-    旧副本。
-    """
+    """CP 推下来的模型分组：``{分组 id: {engine: [模型 id]}}``。"""
     raw = _unwrap(_read(KEY_MODEL_GROUPS))
     if not isinstance(raw, dict):
         return {}
@@ -486,10 +466,6 @@ def model_groups() -> dict[str, dict[str, list[str]]]:
     for gid, value in raw.items():
         gid = str(gid or "").strip()
         if not gid:
-            continue
-        if isinstance(value, list):
-            ids = [mid for mid in (str(m).strip() for m in value) if mid]
-            out[gid] = {engine: list(ids) for engine in VALID_ENGINES}
             continue
         if not isinstance(value, dict):
             continue
@@ -501,6 +477,42 @@ def model_groups() -> dict[str, dict[str, list[str]]]:
             per_engine[eng] = [mid for mid in (str(m).strip() for m in model_ids) if mid]
         out[gid] = per_engine
     return out
+
+
+def upgrade_legacy_model_groups(raw: dict[str, Any]) -> dict[str, Any]:
+    """旧格式分组 ``{分组 id: [模型 id]}`` 补成 ``{分组 id: {engine: [模型 id]}}``。
+
+    engine 维度上线前两个引擎共享同一份 id 清单与同一套分组，所以旧格式对**两个
+    引擎都生效**；已是新格式的条目原样保留。
+    """
+    out: dict[str, Any] = {}
+    for gid, value in raw.items():
+        if isinstance(value, list):
+            ids = [mid for mid in (str(m).strip() for m in value) if mid]
+            out[gid] = {engine: list(ids) for engine in VALID_ENGINES}
+        else:
+            out[gid] = value
+    return out
+
+
+def migrate_stored_rows(*, actor: str = "migrate") -> list[str]:
+    """进程启动时把本库里旧格式的平台设置行改成现行格式，幂等；返回改过的键。
+
+    - ``ccmgr.session_idle_ms`` → ``sessions.idle_ms``（新键已有值以新键为准），旧键删除
+    - ``models.groups`` 里旧格式 ``{分组 id: [模型 id]}`` 补成按引擎分的结构
+    """
+    changed: list[str] = []
+    legacy_idle = _unwrap(_read(_LEGACY_CCMGR_IDLE))
+    if legacy_idle is not None:
+        if _unwrap(_read(KEY_SESSIONS_IDLE)) is None:
+            _write(KEY_SESSIONS_IDLE, legacy_idle, actor=actor)
+        _delete(_LEGACY_CCMGR_IDLE)
+        changed.append(_LEGACY_CCMGR_IDLE)
+    groups = _unwrap(_read(KEY_MODEL_GROUPS))
+    if isinstance(groups, dict) and any(isinstance(v, list) for v in groups.values()):
+        _write(KEY_MODEL_GROUPS, upgrade_legacy_model_groups(groups), actor=actor)
+        changed.append(KEY_MODEL_GROUPS)
+    return changed
 
 
 def model_overrides(engine: str = DEFAULT_ENGINE) -> dict[str, dict[str, Any]]:
@@ -862,11 +874,7 @@ def snapshot() -> dict[str, Any]:
             ),
             "gateway_base_url": _source(KEY_GATEWAY_BASE, bool(_env_str("ANTHROPIC_BASE_URL"))),
             "gateway_api_key": "db" if key_in_db else ("env" if key_in_env else "missing"),
-            "sessions_idle_ms": _source(
-                KEY_SESSIONS_IDLE,
-                bool(_env_str("AWB_SESSION_IDLE_MS"))
-                or _unwrap(_read(_LEGACY_CCMGR_IDLE)) is not None,
-            ),
+            "sessions_idle_ms": _source(KEY_SESSIONS_IDLE, bool(_env_str("AWB_SESSION_IDLE_MS"))),
             "upload_max_bytes": _source(
                 KEY_UPLOAD_MAX,
                 bool(_settings_attr("upload_max_bytes") or _env_str("AWB_UPLOAD_MAX_BYTES")),
@@ -1076,11 +1084,6 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
         for gid, value in raw.items():
             gid = str(gid or "").strip()
             if not gid:
-                continue
-            if isinstance(value, list):
-                # 旧格式 {group_id: [model_id]}，当 claude。
-                ids = [mid for mid in (str(m).strip() for m in value) if mid]
-                groups[gid] = {DEFAULT_ENGINE: ids}
                 continue
             if not isinstance(value, dict):
                 continue

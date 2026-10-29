@@ -2,7 +2,6 @@
 
 import base64
 import json
-import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -282,91 +281,3 @@ def test_control_plane_down_is_a_retryable_503(router, monkeypatch):
 
 
 # --- 旧数据搬迁（节点盘上 -> 对象存储）---
-
-
-def _legacy_dir(root, day, code, op, lines):
-    d = root / "client-logs" / day / code
-    d.mkdir(parents=True)
-    (d / "meta.json").write_text(json.dumps({"uploadCode": code, "operator": op, "receivedAt": 1_000, "appVersion": "1"}))
-    (d / "logs.jsonl").write_text("".join('{"msg":"%s"}\n' % m for m in lines))
-    return d
-
-
-def test_legacy_dirs_move_to_object_store_once(tmp_path, object_store, monkeypatch):
-    from awb_common.config import Settings
-    from awb_node import legacy_client_logs
-
-    monkeypatch.setattr(legacy_client_logs, "CHUNK_BYTES", 30)  # 逼出多块，验证按序拼回
-    d = _legacy_dir(tmp_path, "2026-09-01", "AB23-CD45", "alice", [f"line{i}" for i in range(6)])
-    calls = []
-
-    def post(url, payload, credential, *, timeout=10.0):
-        calls.append(payload["seq"])
-        wanted = client_logs.import_chunk(
-            object_store, day=payload["day"], code=payload["code"], meta=payload["meta"],
-            text=payload["text"], seq=payload["seq"], last=payload["last"],
-        )
-        return {"result": {"needed": wanted}}
-
-    monkeypatch.setattr(legacy_client_logs, "post_json", post)
-    settings = Settings(data_dir=tmp_path, control_plane_url="https://cp", node_id="n1", node_credential="c")
-    assert legacy_client_logs.run(settings) == {"moved": 1, "failed": 0}
-    assert len(calls) > 1
-    assert (d / legacy_client_logs.MARKER).exists() and (d / "logs.jsonl").exists()  # 原文件不删
-
-    item = client_logs.day_files(object_store, date="2026-09-01")[0]
-    assert client_logs.read_body(object_store, "2026-09-01", item).decode() == (d / "logs.jsonl").read_text()
-    listed = client_logs.list_uploads(object_store)[0]
-    assert (listed["operator"], listed["receivedAt"], listed["appVersion"]) == ("alice", 1000, "1")
-
-    calls.clear()
-    assert legacy_client_logs.run(settings) == {"moved": 0, "failed": 0}  # 有标记就不再碰
-    assert calls == []
-
-
-def test_legacy_move_skips_what_is_already_stored_and_retries_failures(tmp_path, object_store, monkeypatch):
-    from awb_common.config import Settings
-    from awb_node import agent as agentmod
-    from awb_node import legacy_client_logs
-
-    ok = _legacy_dir(tmp_path, "2026-09-01", "AB23-CD45", "alice", ["a"])
-    bad = _legacy_dir(tmp_path, "2026-09-01", "EF67-GH89", "alice", ["b"])
-    object_store.put_bytes("client-logs/2026-09-01/AB23-CD45/meta.json", b"{}")  # 已在库里
-    object_store.put_bytes("client-logs/2026-09-01/AB23-CD45/logs-0000000000001-aaaaaaaa.jsonl", b"keep\n")
-    down = {"on": True}
-
-    def post(url, payload, credential, *, timeout=10.0):
-        if payload["code"] == "EF67-GH89" and down["on"]:
-            raise agentmod.NodeAgentError("control plane unavailable")
-        wanted = client_logs.import_chunk(
-            object_store, day=payload["day"], code=payload["code"], meta=payload["meta"],
-            text=payload["text"], seq=payload["seq"], last=payload["last"],
-        )
-        return {"result": {"needed": wanted}}
-
-    monkeypatch.setattr(legacy_client_logs, "post_json", post)
-    settings = Settings(data_dir=tmp_path, control_plane_url="https://cp", node_id="n1", node_credential="c")
-    assert legacy_client_logs.run(settings) == {"moved": 1, "failed": 1}
-    assert (ok / legacy_client_logs.MARKER).exists() and not (bad / legacy_client_logs.MARKER).exists()
-    assert object_store.get_bytes("client-logs/2026-09-01/AB23-CD45/logs-0000000000001-aaaaaaaa.jsonl") == b"keep\n"
-    assert not any("EF67-GH89" in k for k in object_store.objects)
-
-    down["on"] = False
-    assert legacy_client_logs.run(settings) == {"moved": 1, "failed": 0}
-    assert any(k.endswith("EF67-GH89/meta.json") for k in object_store.objects)
-
-
-def test_interrupted_import_leaves_no_meta_so_it_restarts_clean(object_store):
-    # meta.json 最后才写：半截搬迁不会被当成「已搬完」，重来时先清掉残留。
-    client_logs.import_chunk(object_store, day="2026-09-01", code="AB23-CD45", meta={"receivedAt": 5}, text="x\n", seq=0, last=False)
-    assert not any(k.endswith("meta.json") for k in object_store.objects)
-    assert client_logs.import_chunk(object_store, day="2026-09-01", code="AB23-CD45", meta={"receivedAt": 5}, text="y\n", seq=0, last=True)
-    assert len([k for k in object_store.objects if "logs-" in k]) == 1
-    assert any(k.endswith("meta.json") for k in object_store.objects)
-
-
-def test_import_rejects_bad_names(object_store):
-    with pytest.raises(client_logs.ClientLogError):
-        client_logs.import_chunk(object_store, day="../x", code="AB23-CD45", meta={}, text="", seq=0, last=True)
-    with pytest.raises(client_logs.ClientLogError):
-        client_logs.import_chunk(object_store, day="2026-09-01", code="../../x", meta={}, text="", seq=0, last=True)

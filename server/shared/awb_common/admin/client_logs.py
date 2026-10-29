@@ -232,43 +232,6 @@ def store_batch(
     )
 
 
-def import_chunk(
-    objects: ObjectStore,
-    *,
-    day: str,
-    code: str,
-    meta: dict[str, Any],
-    text: str,
-    seq: int,
-    last: bool,
-) -> bool:
-    """搬迁升级前落在节点磁盘上的上报：节点按序一块块送来。返回 False = 这个编号早已在库里，不必再送。
-
-    第一块（``seq == 0``）先看 meta.json：已有就跳过，没有就清掉半截残留重来；meta.json 在
-    最后一块之后才写，所以「有 meta」就等于「搬完了」。
-    """
-    if not _DAY_RE.match(day or "") or not _UPLOAD_CODE_RE.match(code or ""):
-        raise ClientLogError("bad day or uploadCode")
-    prefix = _prefix(day, code)
-    if seq == 0:
-        existing = list(objects.list_keys(prefix))
-        if prefix + "meta.json" in existing:
-            return False
-        for key in existing:
-            objects.delete(key)
-    received = int(meta.get("receivedAt") or 0)
-    if text:
-        objects.put_bytes(
-            f"{prefix}logs-{received + seq:013d}-{uuid.uuid4().hex[:8]}.jsonl",
-            text.encode("utf-8"),
-            "application/x-ndjson",
-        )
-    if last:
-        record = {**_clean_meta(meta), "uploadCode": code, "operator": str(meta.get("operator") or ""), "receivedAt": received}
-        objects.put_bytes(prefix + "meta.json", (json.dumps(record, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), "application/json")
-    return True
-
-
 #: 一次 list 最多扫多少个上传。管理端按时间倒序看最近的，扫全量没有意义。
 MAX_LIST_SCAN = 2000
 

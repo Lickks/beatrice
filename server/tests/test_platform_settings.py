@@ -216,13 +216,32 @@ class PlatformSettingsTests(unittest.TestCase):
         # 否则升级前配的死模型会一直跟着每个 Claude 子进程走。
         self.assertNotIn("ANTHROPIC_MODEL", os.environ)
 
-    def test_sessions_idle_ms_patch_default_and_legacy(self) -> None:
+    def test_migrate_stored_rows_renames_idle_key_and_upgrades_groups(self) -> None:
+        os.environ.pop("AWB_SESSION_IDLE_MS", None)
+        self.db["ccmgr.session_idle_ms"] = {"value": 600_000}
+        self.db["models.groups"] = {"value": {"g1": ["m1"], "g2": {"codex": ["m2"]}}}
+        # 迁移前旧键不再被读
+        self.assertEqual(ps.sessions_idle_ms(), 1_800_000)
+        changed = ps.migrate_stored_rows()
+        self.assertEqual(sorted(changed), ["ccmgr.session_idle_ms", "models.groups"])
+        self.assertNotIn("ccmgr.session_idle_ms", self.db)
+        self.assertEqual(ps.sessions_idle_ms(), 600_000)
+        self.assertEqual(
+            ps.model_groups(),
+            {"g1": {"claude": ["m1"], "codex": ["m1"]}, "g2": {"codex": ["m2"]}},
+        )
+        self.assertEqual(ps.migrate_stored_rows(), [])
+
+    def test_migrate_stored_rows_prefers_existing_new_idle_key(self) -> None:
+        self.db["ccmgr.session_idle_ms"] = {"value": 600_000}
+        self.db["sessions.idle_ms"] = {"value": 120_000}
+        ps.migrate_stored_rows()
+        self.assertNotIn("ccmgr.session_idle_ms", self.db)
+        self.assertEqual(ps.sessions_idle_ms(), 120_000)
+
+    def test_sessions_idle_ms_patch_and_default(self) -> None:
         os.environ.pop("AWB_SESSION_IDLE_MS", None)
         self.assertEqual(ps.sessions_idle_ms(), 1_800_000)
-        # 旧部署 DB 里只有 ccmgr.* 旧键时照样读得到。
-        self.db["ccmgr.session_idle_ms"] = {"value": 600_000}
-        ps._cache_clear("ccmgr.session_idle_ms")
-        self.assertEqual(ps.sessions_idle_ms(), 600_000)
         ps.apply_patch({"sessions_idle_ms": 120_000}, actor="admin")
         self.assertEqual(ps.sessions_idle_ms(), 120_000)
         self.assertEqual(ps.snapshot()["session_policy"]["idle_ms"], 120_000)
