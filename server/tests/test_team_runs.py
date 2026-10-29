@@ -398,3 +398,19 @@ def test_resume_invalid_failure_retries_fresh_and_never_reuses_the_dead_session(
     node(h, f"runs/{retry_id}/complete", {"output": "ok", "session_id": "sdk-2"})
     enqueue(h, x, trigger_source="mention", trigger_comment_id=add_comment(h, x.alice["id"]))
     assert poll(h)[0]["run"]["resume"]["session_id"] == "sdk-2"
+
+
+def test_dispatch_carries_a_fresh_prompt_for_when_the_node_cannot_resume() -> None:
+    """有可续接的会话时同时下发不带续接的完整提示词（含「上下文没带过来」的说明），节点在目录对不上时改用它；没有会话时两份一样。"""
+    h = TeamHarness()
+    x = setup(h)
+    hand_back_to_human(h)
+    first = enqueue(h, x)["run_id"]
+    cmd = poll(h)[0]["run"]
+    assert cmd["fresh_prompt"] == cmd["prompt"]
+    node(h, f"runs/{first}/start", {"work_dir": "/w"})
+    node(h, f"runs/{first}/complete", {"output": "ok", "session_id": "sdk-1"})
+    enqueue(h, x, trigger_source="mention", trigger_comment_id=add_comment(h, x.alice["id"]))
+    cmd = poll(h)[0]["run"]
+    assert cmd["resume"]["session_id"] == "sdk-1"
+    assert cmd["fresh_prompt"] and cmd["fresh_prompt"] != cmd["prompt"]

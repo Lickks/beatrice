@@ -627,6 +627,11 @@ class RunService:
                     issue.first_executed_at = iso()
         prompts = self.ctx.services.get("prompts")
         built = prompts.build(session, run, resume=resume) if prompts is not None else self._default_prompt(session, run)
+        # 节点发现上次的会话在这次的目录里续不上时（Claude 的转录按目录存）改用这份：完整提示词，带「上下文没带过来」的说明
+        fresh_built = (
+            prompts.build(session, run, resume=None)
+            if prompts is not None and (resume or {}).get("session_id") else built
+        )
         delivered = [c for c in [run.trigger_comment_id, *(run.coalesced_comment_ids_json or [])] if c]
         run.delivered_comment_ids_json = list(dict.fromkeys([*(run.delivered_comment_ids_json or []), *delivered]))
         run.lock_key = spec.get("lock")
@@ -652,6 +657,7 @@ class RunService:
             "resume": resume,
             "brief": built.get("brief", ""),
             "prompt": built.get("prompt", ""),
+            "fresh_prompt": fresh_built.get("prompt", ""),
             "env": dict(employee.custom_env_json or {}),
             "run_token": token,
             "skills": skill_payload,

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import threading
@@ -619,15 +620,24 @@ class TeamRunner:
                 "directory)."
             )
         resume = payload.get("resume") or {}
+        resume_id = resume.get("session_id") or None
+        prompt = str(payload.get("prompt") or "")
+        # Claude 的转录按工作目录存：任务换了项目、目录变了，旧会话在新目录里找不到。运行前就丢掉它，
+        # 用完整提示词开新会话（Multica 在目录对不上时同样先丢会话、不先失败再重试）。Codex 的会话按线程号存，不看目录。
+        prior_dir = resume.get("work_dir")
+        if resume_id and engine == "claude" and prior_dir and os.path.realpath(prior_dir) != os.path.realpath(cwd):
+            log.info("team run %s: dropping claude session %s, work dir moved %s -> %s",
+                     payload.get("run_id"), resume_id, prior_dir, cwd)
+            resume_id, prompt = None, str(payload["fresh_prompt"])
         return TurnRequest(
             session_key=f"team-{payload['run_id']}",
             cwd=cwd,
             model=self.resolve_model(op, engine, str(payload.get("model") or "")),
-            prompt=str(payload.get("prompt") or ""),
+            prompt=prompt,
             brief="\n\n".join(p for p in brief_parts if p.strip()),
             env=env,
             mcp_servers=mcp,
-            resume_id=resume.get("session_id") or None,
+            resume_id=resume_id,
             effort=str(payload.get("effort") or ""),
             extra_options=self._claude_options() if engine == "claude" else {},
         )
