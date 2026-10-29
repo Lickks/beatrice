@@ -47,17 +47,6 @@ function asKind(raw: unknown): GitDecorationKind | null {
     : null;
 }
 
-function isUnknownMethod(err: unknown): boolean {
-  const code =
-    err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code ?? '') : '';
-  const message = err instanceof Error ? err.message : String(err ?? '');
-  return (
-    code === 'method_not_found' ||
-    code === 'unknown_method' ||
-    /unknown method|method not found/i.test(message)
-  );
-}
-
 export async function awbGitStatus(workdir: string): Promise<AwbGitStatusResult> {
   if (!readAwbSessionCredentials()) return EMPTY;
   const scope = parseAwbWorkdirParts(workdir);
@@ -116,9 +105,7 @@ export async function awbGitCheckIgnore(
     }
     return { paths: out, truncated: Boolean(res?.truncated) };
   } catch (err) {
-    if (!isUnknownMethod(err)) {
-      log.warn('git_check_ignore failed', { workdir, error: String(err) });
-    }
+    log.warn('git_check_ignore failed', { workdir, error: String(err) });
     return EMPTY_IGNORE;
   }
 }

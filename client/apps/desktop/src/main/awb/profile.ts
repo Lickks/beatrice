@@ -72,13 +72,13 @@ function fromServer(user: string, server: ServerProfile): AwbLocalProfile {
 const same = (a: AwbLocalProfile | null, b: AwbLocalProfile) =>
   a !== null && a.displayName === b.displayName && a.avatar === b.avatar && a.pending === b.pending;
 
-/** Server 拒收（参数不对）才算保存失败；连不上、超时、5xx、旧版 Server 没有这个接口都算「先存本机」。 */
+/** Server 拒收（参数不对）才算保存失败；连不上、超时、5xx 都算「先存本机」。 */
 function rejectedByServer(error: unknown): boolean {
   return (
     error instanceof TeamHttpError &&
     error.status >= 400 &&
     error.status < 500 &&
-    ![401, 404, 408, 429].includes(error.status)
+    ![401, 408, 429].includes(error.status)
   );
 }
 

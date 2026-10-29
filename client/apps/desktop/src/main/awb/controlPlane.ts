@@ -100,7 +100,7 @@ export async function loginAwb(
 
 let refreshFlight: Promise<AwbSessionCredentials> | null = null;
 
-/** 控制面换票 401 的码 → 给用户看的原因。旧版控制面只回 `auth_invalid`，按过期说。 */
+/** 控制面换票 401 的码 → 给用户看的原因；`auth_invalid` 等其余码都是票过期。 */
 export function signedOutReasonForCode(code: string | undefined): AwbSignedOutReason {
   if (code === 'auth_user_disabled') return 'account-unavailable';
   if (code === 'auth_session_revoked') return 'session-revoked';

@@ -80,9 +80,8 @@ export async function resolveAwbSessionIdForReport(
   return readAwbSessionIdBinding(desktopSessionId, known);
 }
 
-/** 本进程里已经登记过的 `sess_* + 引擎会话号`;节点不支持时整体关掉,不反复试。 */
+/** 本进程里已经登记过的 `sess_* + 引擎会话号`,不反复登记。 */
 const boundEngineSessions = new Set<string>();
-let usageBindUnsupported = false;
 
 async function ensureUsageBound(
   desktopSessionId: string,
@@ -90,7 +89,7 @@ async function ensureUsageBound(
   engineSessionId: string,
 ): Promise<void> {
   const key = `${awbSessionId}\0${engineSessionId}`;
-  if (usageBindUnsupported || boundEngineSessions.has(key)) return;
+  if (boundEngineSessions.has(key)) return;
   try {
     await createAwbNodeClient().rpc('usage_bind', {
       session_id: awbSessionId,
@@ -100,7 +99,6 @@ async function ensureUsageBound(
     log.info('awb usage_bind ok', { sessionId: desktopSessionId, awbSessionId, engineSessionId });
   } catch (err) {
     const code = (err as { code?: unknown } | null)?.code;
-    if (code === 'unknown_method') usageBindUnsupported = true;
     log.warn('awb usage_bind failed', {
       sessionId: desktopSessionId,
       awbSessionId,
@@ -115,11 +113,10 @@ async function ensureUsageBound(
  *
  * 登记过的会话由 Server 从引擎自己的调用记录记账:桌面关着、重启、断网,goal 这类
  * 一跑几小时的长轮,用量都照样按调用入账;这条会话的 `usage_report` 只同步 resume
- * 标识、不再计 token。旧节点没有 `usage_bind`,报错后本进程不再试,记账照旧靠
- * `usage_report`。两个引擎同一个入口。Fire-and-forget,不抛。
+ * 标识、不再计 token。两个引擎同一个入口。Fire-and-forget,不抛。
  */
 export function bindAwbUsageSession(desktopSessionId: string, engineSessionId: unknown): void {
-  if (usageBindUnsupported || !isReportableClaudeSessionId(engineSessionId)) return;
+  if (!isReportableClaudeSessionId(engineSessionId)) return;
   const esid = engineSessionId.trim();
   void (async () => {
     try {

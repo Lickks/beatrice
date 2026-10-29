@@ -89,7 +89,7 @@ export interface QuotaAutoResumeDeps {
   sendContinue(sessionId: string): Promise<void>;
   /** 重发被拒的那条原文;已没有可重发的(用户已处理 / 重启丢了)返回 false。 */
   resendRejected(sessionId: string): Promise<boolean>;
-  /** 节点 quota_status;旧节点抛 code = 'unknown_method' 之类的错。 */
+  /** 节点 quota_status。 */
   fetchQuotaStatus(): Promise<AwbQuotaStatus>;
   /** 有没有「因 Beatrice 额度」挂起的 goal。 */
   hasAwbQuotaGoals(): Promise<boolean>;
@@ -104,8 +104,6 @@ export class QuotaAutoResume {
   private polling = false;
   /** 有「因 Beatrice 额度」挂起的 goal,轮询要替它们盯着。 */
   private watchGoals = false;
-  /** 旧节点没有 quota_status:本进程不再轮询,只按重置时刻续。 */
-  private pollUnsupported = false;
   private disposed = false;
   private readonly now: () => number;
   private readonly random: () => number;
@@ -204,12 +202,7 @@ export class QuotaAutoResume {
     try {
       exceeded = (await this.deps.fetchQuotaStatus()).exceeded;
     } catch (err) {
-      // 旧节点没有 quota_status:只能按重置时刻续。
-      if (!this.markPollUnsupported(err)) {
-        this.deps.logger.warn('awb quota status check failed at reset time', { sessionId, error: String(err) });
-      } else {
-        exceeded = false;
-      }
+      this.deps.logger.warn('awb quota status check failed at reset time', { sessionId, error: String(err) });
     }
     if (this.disposed || this.pending.get(sessionId) !== entry) return;
     if (!exceeded) {
@@ -217,17 +210,6 @@ export class QuotaAutoResume {
       return;
     }
     await this.schedule(sessionId, { resumeAt: AWB_QUOTA_RESUME_WHEN_RECOVERED, mode: entry.mode });
-  }
-
-  private markPollUnsupported(err: unknown): boolean {
-    const code = (err as { code?: unknown } | null)?.code;
-    if (code !== 'unknown_method' && code !== 'method_not_found') return false;
-    if (!this.pollUnsupported) {
-      this.pollUnsupported = true;
-      this.deps.logger.info('awb quota_status unsupported; resume by reset time only');
-      this.syncPoll();
-    }
-    return true;
   }
 
   private async fire(sessionId: string): Promise<void> {
@@ -256,8 +238,7 @@ export class QuotaAutoResume {
   }
 
   private syncPoll(): void {
-    const needed =
-      !this.disposed && !this.pollUnsupported && (this.pending.size > 0 || this.watchGoals);
+    const needed = !this.disposed && (this.pending.size > 0 || this.watchGoals);
     if (needed && !this.pollTimer) {
       this.pollTimer = setInterval(() => void this.poll(), QUOTA_POLL_INTERVAL_MS);
       (this.pollTimer as { unref?: () => void }).unref?.();
@@ -275,8 +256,7 @@ export class QuotaAutoResume {
       let status: AwbQuotaStatus;
       try {
         status = await this.deps.fetchQuotaStatus();
-      } catch (err) {
-        this.markPollUnsupported(err);
+      } catch {
         return;
       }
       if (this.disposed || !isAwbQuotaRecovered(status)) return;

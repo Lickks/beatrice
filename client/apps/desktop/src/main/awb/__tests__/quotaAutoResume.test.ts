@@ -212,21 +212,6 @@ describe('只 Beatrice 额度用完', () => {
     expect(deps.sendContinue).toHaveBeenCalledWith('s1');
     q.dispose();
   });
-
-  it('旧节点没有 quota_status → 停止轮询,仍按重置时刻续', async () => {
-    const { deps } = makeDeps({
-      fetchQuotaStatus: vi.fn(async () => {
-        throw Object.assign(new Error('unknown method'), { code: 'unknown_method' });
-      }),
-    });
-    const q = new QuotaAutoResume(deps);
-    await q.onQuotaStop('s1', NOW + 3 * QUOTA_POLL_INTERVAL_MS);
-    await vi.advanceTimersByTimeAsync(QUOTA_POLL_INTERVAL_MS * 2);
-    expect(deps.fetchQuotaStatus).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(QUOTA_POLL_INTERVAL_MS);
-    expect(deps.sendContinue).toHaveBeenCalledWith('s1');
-    q.dispose();
-  });
 });
 
 describe('发送时被拒', () => {
