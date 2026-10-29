@@ -289,8 +289,6 @@ export default function UsagePage() {
     return [...by.entries()].sort((a, b) => b[1] - a[1]).map(([e, t]) => `${engineLabel(e)} ${fmt(t)}`).join(" · ");
   }, [view]);
 
-  const span = start === end ? start : `${start || "最早"} ~ ${end}`;
-  const fname = (what: string) => `usage-${what}-${span.replace(/ ~ /g, "_")}`;
 
   // 按小时 / 按日：后端只在单日范围给小时数据
   const setGranularity = (g: "day" | "hour") => {
@@ -391,11 +389,6 @@ export default function UsagePage() {
                 rowKey={(r) => r.operator}
                 empty={selectedNode ? "该节点暂无账号用量" : "暂无账号用量"}
                 defaultSort={{ key: "tok", dir: "desc" }}
-                csv={{
-                  filename: fname("accounts"),
-                  header: ["账号", "输入", "输出", "缓存命中", "缓存写入", "总 Token", "费用（美元）", "轮次", "节点数"],
-                  row: (r) => [r.operator, r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_creation_tokens, r.total_tokens, r.total_cost_usd, r.turns, r.node_count],
-                }}
               />
             )}
             {tab === "node" && (
@@ -408,11 +401,6 @@ export default function UsagePage() {
                 empty="尚未注册 Execution Node"
                 defaultSort={{ key: "tok", dir: "desc" }}
                 spanRest={{ from: 2, when: (n) => (n.error ? <span title={n.error}>{n.error}</span> : null) }}
-                csv={{
-                  filename: fname("nodes"),
-                  header: ["节点", "状态", "错误", "总 Token", "费用（美元）", "轮次", "账号数"],
-                  row: (n) => [n.name, nodeStatusLabel(n.status), n.error, n.shown.totals.total_tokens, n.shown.totals.total_cost_usd, n.shown.totals.turns, n.shown.totals.operators],
-                }}
               />
             )}
             {tab === "model" && (
@@ -425,11 +413,6 @@ export default function UsagePage() {
                 rowKey={(r) => `${r.engine}:${r.model}`}
                 empty="暂无模型用量"
                 defaultSort={{ key: "tok", dir: "desc" }}
-                csv={{
-                  filename: fname("models"),
-                  header: ["模型", "引擎", "总 Token", "费用（美元）", "轮次"],
-                  row: (r) => [r.model, engineLabel(r.engine), r.total_tokens, r.total_cost_usd, r.turns],
-                }}
               />
             )}
           </>

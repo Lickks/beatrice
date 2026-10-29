@@ -1,7 +1,7 @@
-// 可排序、可导出 CSV 的网格表。用量三张表、合规两张表、日志文件表、概览节点表共用。
+// 可排序的网格表。用量三张表、合规两张表、日志文件表、概览节点表共用。
 import { KeyboardEvent, ReactNode, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { downloadCsv, EmptyState, Section } from "../../components/ui";
+import { EmptyState, Section } from "../../components/ui";
 
 export type Col<T> = {
   key: string;
@@ -14,8 +14,6 @@ export type Col<T> = {
   render: (row: T) => ReactNode;
 };
 
-type Cell = string | number | null | undefined;
-
 export function DataGrid<T>({
   title,
   desc,
@@ -26,7 +24,6 @@ export function DataGrid<T>({
   empty,
   loading,
   defaultSort,
-  csv,
   rowTo,
   onRowClick,
   rowClass,
@@ -38,7 +35,7 @@ export function DataGrid<T>({
   title?: ReactNode;
   /** 标题下一行灰字说明 */
   desc?: ReactNode;
-  /** 标题右侧的操作（导出 CSV 自动排在它后面） */
+  /** 标题右侧的操作 */
   actions?: ReactNode;
   cols: Col<T>[];
   rows: T[];
@@ -46,7 +43,6 @@ export function DataGrid<T>({
   empty: ReactNode;
   loading?: boolean;
   defaultSort?: { key: string; dir: "asc" | "desc" };
-  csv?: { filename: string; header: string[]; row: (row: T) => Cell[] };
   rowTo?: (row: T) => string;
   onRowClick?: (row: T) => void;
   rowClass?: (row: T) => string;
@@ -147,19 +143,8 @@ export function DataGrid<T>({
   );
   const table = <div className="grid ins-grid">{body}</div>;
   if (bare) return table;
-  const tools =
-    actions || (csv && rows.length > 0) ? (
-      <>
-        {actions}
-        {csv && rows.length > 0 && (
-          <button type="button" className="quiet sm" onClick={() => downloadCsv(csv.filename, csv.header, sorted.map(csv.row))}>
-            导出 CSV
-          </button>
-        )}
-      </>
-    ) : undefined;
   return (
-    <Section title={title} desc={desc} actions={tools} flush>
+    <Section title={title} desc={desc} actions={actions} flush>
       {table}
     </Section>
   );

@@ -3,8 +3,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { listTokenQuotas, setOperatorNodeTokenQuota, type TokenQuotaList, type TokenQuotaRow } from "../api";
 import { useAuth } from "../auth";
-import { EmptyState, ErrorBar, Meter, PageBody, PageHeader, Section, Segmented, toast, downloadCsv } from "../components/ui";
-import { IconDownload, IconRefresh, IconSearch } from "../icons";
+import { EmptyState, ErrorBar, Meter, PageBody, PageHeader, Section, Segmented, toast } from "../components/ui";
+import { IconRefresh, IconSearch } from "../icons";
 import { errorMessage, notifyErr, saveSettings, tokens, useControlSettings } from "./models/common";
 import QuotaLimitCell, { toTokens } from "./models/QuotaLimitCell";
 
@@ -144,16 +144,6 @@ export default function QuotasPage() {
       return next;
     });
 
-  const exportCsv = () =>
-    downloadCsv("账号额度.csv", ["账号", "状态", "本档已用", "生效上限", "占比%", "上限来源"], shown.map((r) => [
-      r.username,
-      r.lifecycle === "archived" ? "已归档" : r.lifecycle && r.lifecycle !== "active" ? "已停用" : "启用",
-      r.node_missing ? "" : r.token_quota_used,
-      r.node_missing ? "" : r.token_quota_limit || "不限",
-      ratioOf(r) == null ? "" : Math.round(ratioOf(r)!),
-      sourceOf(r),
-    ]));
-
   const resetNote = resetText(resetsAt);
   const bulkValid = Number(bulkM) > 0;
 
@@ -212,7 +202,6 @@ export default function QuotasPage() {
                 <option value="asc">占用从低到高</option>
                 <option value="name">按账号名</option>
               </select>
-              <button type="button" className="secondary" disabled={!shown.length} onClick={exportCsv}><IconDownload />导出 CSV</button>
             </div>
           }
         >

@@ -89,5 +89,3 @@ export function sessionCountTotal(rows: OperatorRow[]): string {
   if (counts.some((value) => value === null)) return "-";
   return String(counts.reduce((sum: number, value) => sum + (value ?? 0), 0));
 }
-
-export const unixLabel = (row: OperatorRow) => (row.unix_user ? `${row.unix_user}(${row.unix_uid ?? "?"})` : "未 provision");

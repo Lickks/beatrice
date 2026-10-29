@@ -3,20 +3,18 @@ import { MouseEvent, ReactNode, useEffect, useMemo, useRef, useState } from "rea
 import type { ControlPlaneNode, ModelGroup } from "../../api";
 import { useAuth } from "../../auth";
 import { nodeStatus } from "../../components/NodeSelect";
-import { downloadCsv, EmptyState, RelTime, Segmented, StatusDot, usePersistedState } from "../../components/ui";
-import { IconDownload, IconPlus, IconSearch } from "../../icons";
+import { EmptyState, RelTime, Segmented, StatusDot, usePersistedState } from "../../components/ui";
+import { IconPlus, IconSearch } from "../../icons";
 import {
   isAi,
   lifecycleLabel,
   lifecycleOf,
   QUOTA_TIGHT_PERCENT,
   sessionCountOf,
-  unixLabel,
-  workspaceCount,
   type OperatorRow,
 } from "../operatorShared";
 import BulkBar from "./BulkBar";
-import { dotTone, fmtTime } from "./data";
+import { dotTone } from "./data";
 
 type View = "node" | "group" | "flat";
 type KindFilter = "all" | "human" | "ai";
@@ -169,25 +167,6 @@ export default function OperatorList({
     onSelect(next.id, true);
   };
 
-  const exportCsv = () =>
-    downloadCsv(
-      `accounts-${new Date().toISOString().slice(0, 10)}`,
-      ["账号", "类型", "状态", "归属节点", "模型分组", "Unix 身份", "工作区", "会话", "5 小时额度已用 %", "最近登录", "创建时间"],
-      shown.map((row) => [
-        row.username,
-        isAi(row) ? "数字员工" : "真人",
-        lifecycleLabel(lifecycleOf(row)),
-        row.home_node_id ? nodeName(row) : "未分配",
-        row.model_group_name || "未挂组",
-        unixLabel(row),
-        workspaceCount(row),
-        sessionCountOf(row) ?? "",
-        quotaPct[row.id] ?? "",
-        fmtTime(row.last_login_at),
-        fmtTime(row.created_at),
-      ]),
-    );
-
   const sub = (row: OperatorRow, aiNote: boolean) => {
     const parts: ReactNode[] = [];
     if (aiNote) parts.push("数字员工");
@@ -203,9 +182,6 @@ export default function OperatorList({
     <aside className="acc-list">
       <div className="acc-list-head">
         <span className="acc-list-count">{shown.length === rows.length ? `共 ${rows.length} 个` : `筛出 ${shown.length} / ${rows.length}`}</span>
-        <button type="button" className="quiet sm" title="导出当前筛选结果为 CSV" disabled={!shown.length} onClick={exportCsv}>
-          <IconDownload />导出 CSV
-        </button>
         <button type="button" className="sm" onClick={onCreate}><IconPlus />新建账号</button>
       </div>
       <div className="acc-list-tools">

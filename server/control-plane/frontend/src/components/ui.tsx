@@ -1,5 +1,5 @@
 // 管理端公用小组件：页面骨架、卡片、状态点、仪表条、分段控件、开关、设置行、右侧属性栏、toast、
-// 就地编辑、复制、相对时间、CSV 导出、记住筛选。
+// 就地编辑、复制、相对时间、记住筛选。
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { IconClose } from "../icons";
 import { copyText } from "../copyText";
@@ -368,21 +368,6 @@ export function relTime(d: Date, now = new Date()): string {
   if (days === 1) return `昨天 ${hm}`;
   if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, "0")} ${hm}`;
   return d.toLocaleDateString("zh-CN");
-}
-
-/** 把表格导成 CSV（带 BOM，Excel 直接打开不乱码）。 */
-export function downloadCsv(filename: string, header: string[], rows: (string | number | null | undefined)[][]) {
-  const cell = (v: string | number | null | undefined) => {
-    const t = v === null || v === undefined ? "" : String(v);
-    return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
-  };
-  const body = [header, ...rows].map((r) => r.map(cell).join(",")).join("\r\n");
-  const url = URL.createObjectURL(new Blob(["\ufeff" + body], { type: "text/csv;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename.endsWith(".csv") ? filename : `${filename}.csv`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** 记住页面上的筛选、视图选择（localStorage，按 key 区分）。 */

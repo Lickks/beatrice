@@ -122,7 +122,7 @@ export default function NodeDetail({
       </button>)}
     </nav>
 
-    {tab === "accounts" && <AccountsTab users={users} nodeName={node.name} collecting={collecting} onCollect={() => void collect()} />}
+    {tab === "accounts" && <AccountsTab users={users} collecting={collecting} onCollect={() => void collect()} />}
     {tab === "sessions" && <SessionsTab nodeId={node.id} operators={operators} users={users} reloadKey={reloadKey} />}
     {tab === "engines" && <EnginesTab nodeId={node.id} installed={versions[node.id]} latest={latest} reloadKey={reloadKey}
       onUpgrade={(engine) => navigate(`/upgrades?node=${encodeURIComponent(node.id)}&engine=${engine}`)} />}

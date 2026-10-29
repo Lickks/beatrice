@@ -1,9 +1,9 @@
-// 账号归属：每个账号挂在哪个分组、能用多少模型。分组就地改（带撤销），可搜索 / 按组筛选 / 导出 CSV。
+// 账号归属：每个账号挂在哪个分组、能用多少模型。分组就地改（带撤销），可搜索 / 按组筛选。
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { MODEL_ENGINE_LABELS, MODEL_ENGINES, type ControlPlaneOperator, type ModelGroup } from "../../api";
-import { EmptyState, InlineSelect, Section, downloadCsv } from "../../components/ui";
-import { IconDownload, IconSearch } from "../../icons";
+import { EmptyState, InlineSelect, Section } from "../../components/ui";
+import { IconSearch } from "../../icons";
 
 const NONE = "__none__";
 
@@ -40,15 +40,6 @@ export default function AccountGroups({
     });
   }, [operators, query, filter]);
 
-  const exportCsv = () =>
-    downloadCsv("账号模型分组.csv", ["账号", "类型", "状态", "模型分组", "实际可用模型"], shown.map((op) => [
-      op.username,
-      typeOf(op),
-      op.active ? "启用" : "已停用",
-      op.model_group_name || (defaultGroup ? `未挂组（按默认：${defaultGroup.name}）` : "未挂组"),
-      countsOf(op),
-    ]));
-
   const options = [
     { value: "", label: defaultGroup ? `未挂组 · 按默认（${defaultGroup.name}）` : "未挂组 · 全部模型" },
     ...groups.map((g) => ({ value: g.id, label: g.name, hint: g.id === defaultGroupId ? "默认" : undefined })),
@@ -71,7 +62,6 @@ export default function AccountGroups({
             <IconSearch />
             <input aria-label="搜索账号" placeholder="搜索账号" value={query} onChange={(event) => setQuery(event.target.value)} />
           </label>
-          <button type="button" className="secondary" disabled={!shown.length} onClick={exportCsv}><IconDownload />导出 CSV</button>
         </div>
       }
     >

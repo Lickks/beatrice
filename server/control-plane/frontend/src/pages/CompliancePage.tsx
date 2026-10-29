@@ -50,11 +50,6 @@ const localDay = (iso: string) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
-const fullTime = (v: string) => {
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? v : d.toLocaleString("zh-CN", { hour12: false });
-};
-
 export default function CompliancePage() {
   const { token } = useAuth();
   const [sp, patch] = useUrlParams();
@@ -144,7 +139,6 @@ export default function CompliancePage() {
   ];
 
   const hasFilter = !!(engine || account);
-  const fname = (what: string) => `compliance-${what}-${rangeState.range === "all" ? "all" : `${start}_${end}`}`;
 
   return (
     <>
@@ -205,11 +199,6 @@ export default function CompliancePage() {
           loading={loading && !data}
           empty="这段时间没有人触发官方分类器。"
           defaultSort={{ key: "recent", dir: "desc" }}
-          csv={{
-            filename: fname("summary"),
-            header: ["账号", rangeHead, "累计", "最近命中分类", "最近一次命中"],
-            row: (r) => [r.operator, r.recent_hits, engine ? "" : r.total_hits, latestCategory(r.operator), fullTime(r.last_hit_at)],
-          }}
         />
 
         <DataGrid
@@ -222,11 +211,6 @@ export default function CompliancePage() {
           empty="这段时间内没有明细。"
           defaultSort={{ key: "t", dir: "desc" }}
           minWidth={1080}
-          csv={{
-            filename: fname("hits"),
-            header: ["时间", "账号", "节点", "引擎", "模型", "会话 ID", "分类", "拒答说明"],
-            row: (h) => [fullTime(h.created_at), h.operator, h.node, engineLabel(h.engine), h.model, h.session_id, h.category, h.explanation],
-          }}
         />
       </PageBody>
     </>

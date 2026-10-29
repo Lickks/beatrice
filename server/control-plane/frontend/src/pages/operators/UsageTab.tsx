@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getOperatorNodeUsage, type AdminData } from "../../api";
-import { barLabelStep, downloadCsv, EmptyState, Field, Fields, Section, Stat, Stats } from "../../components/ui";
-import { IconDownload, IconRefresh } from "../../icons";
+import { barLabelStep, EmptyState, Field, Fields, Section, Stat, Stats } from "../../components/ui";
+import { IconRefresh } from "../../icons";
 import { enumLabel } from "../../labels";
 import { message } from "../operatorShared";
 import { fmtTime, obj, pick, rowsOf, tokens } from "./data";
@@ -33,12 +33,6 @@ export default function UsageTab({ ctx }: { ctx: DetailCtx }) {
   const daily = rowsOf(usage, "daily");
   const turns = rowsOf(usage, "recent_turns");
   const maxDay = Math.max(1, ...daily.map((d) => Number(d.total_tokens || 0)));
-  const exportDaily = () =>
-    downloadCsv(`usage-${operator.username}-${days}d`, ["日期", "total_tokens", "input", "output", "缓存命中", "缓存写入", "cost_usd", "turns"],
-      daily.map((d) => [d.day || d.date, d.total_tokens, d.input_tokens, d.output_tokens, d.cache_read_tokens, d.cache_creation_tokens, d.total_cost_usd, d.turns]));
-  const exportTurns = () =>
-    downloadCsv(`turns-${operator.username}`, ["时间", "状态", "模型", "input", "output", "缓存命中", "缓存写入", "cost_usd"],
-      turns.map((r) => [fmtTime(r.created_at), r.status, r.model, r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_creation_tokens, r.total_cost_usd]));
 
   return (
     <div className="acc-pane">
@@ -53,8 +47,6 @@ export default function UsageTab({ ctx }: { ctx: DetailCtx }) {
               <option value={90}>近 90 天</option>
             </select>
             <button type="button" className="secondary sm" disabled={loading} onClick={() => void load()}><IconRefresh />刷新用量</button>
-            <button type="button" className="secondary sm" disabled={!daily.length} onClick={exportDaily}><IconDownload />导出按日 CSV</button>
-            <button type="button" className="secondary sm" disabled={!turns.length} onClick={exportTurns}><IconDownload />导出 turns CSV</button>
           </>
         }
       >
