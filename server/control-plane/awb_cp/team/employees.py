@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import re
 import secrets
 import sys
@@ -451,7 +452,7 @@ def create_from_body(ctx: TeamContext, session: Session, *, space_id: str, owner
         "instructions": _text(body.get("instructions"), "instructions"),
         "starters_json": _starters(body.get("starters")),
         "engine": _engine(body.get("engine")),
-        "model": _text(body.get("model"), "model", 256),
+        "model": _text(body.get("model"), "model", 256, required=True),
         "effort": _text(body.get("effort"), "effort", 32),
         "access": access,
         "access_members_json": (_access_members(session, space_id, body.get("access_members"))
@@ -526,6 +527,32 @@ def copy_row(ctx: TeamContext, session: Session, src: tm.TeamEmployee, *, owner_
     return _create(ctx, session, space_id=src.space_id, owner_id=owner_id, fields=fields, skill_ids=skill_ids)
 
 
+BACKFILL_BATCH = 5
+
+
+def backfill_models(ctx: TeamContext) -> None:
+    """旧版本建的员工模型可能是空（当时叫「引擎默认」）：照 Solo 的口径补成它所有者目录里的第一个模型和这个模型的推荐档。
+    节点连不上就留到下一轮；每轮最多 5 个，免得挂着的节点把共用的任务线程拖住。"""
+    with ctx.session() as session:
+        todo = [(r.user_id, r.engine) for r in session.scalars(
+            select(tm.TeamEmployee).where(tm.TeamEmployee.deleted_at.is_(None), tm.TeamEmployee.model == ""))]
+    random.shuffle(todo)
+    for user_id, engine in todo[:BACKFILL_BATCH]:
+        try:
+            models = (_node(ctx, user_id, "team_models", {"engine": engine}, timeout=10) or {}).get("models") or []
+        except TeamError:
+            continue
+        if not models:
+            continue
+        with ctx.session() as session:
+            row = session.get(tm.TeamEmployee, user_id)
+            if row is None or row.model or row.engine != engine:
+                continue
+            row.model, row.effort = models[0]["id"], row.effort or models[0].get("default_effort") or ""
+            row.updated_at = iso()
+            _publish(session, "employee:updated", row, row.owner_id)
+
+
 #: PATCH 能改的配置（Access 另行处理，只有所有者能改；环境变量走 /env）
 EDITABLE_FIELDS = ("name", "avatar", "description", "instructions", "starters", "engine", "model", "effort",
                    "memory_enabled", "max_concurrent", "allow_manage_employees", "mcp_config")
@@ -548,14 +575,16 @@ def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]
     if "engine" in fields:
         engine = _engine(fields["engine"])
         if engine != row.engine:
-            # 模型是按引擎分桶的，换引擎就清掉没重选的模型
-            row.engine, row.model, row.effort = engine, "", ""
+            # 模型、思考强度都按引擎分桶：换引擎必须同一请求里带上新引擎的模型，强度不带就清空
+            if "model" not in fields:
+                raise TeamError("model is required when the engine changes", "team_employee_invalid")
+            row.engine, row.effort = engine, ""
     parsers = {
         "avatar": lambda v: _text(v, "avatar"),
         "description": lambda v: _text(v, "description", MAX_DESCRIPTION),
         "instructions": lambda v: _text(v, "instructions"),
         "starters": _starters,
-        "model": lambda v: _text(v, "model", 256),
+        "model": lambda v: _text(v, "model", 256, required=True),
         "effort": lambda v: _text(v, "effort", 32),
         "memory_enabled": lambda v: _bool(v, "memory_enabled"),
         "max_concurrent": lambda v: _concurrency(v if v is not None else row.max_concurrent),
@@ -706,6 +735,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     current_user = user_dependency(ctx)
     # 跨项服务：update_employee、employee_view（第 7 项 MCP 工具用）
     ctx.services["employees"] = sys.modules[__name__]
+    ctx.jobs.add("team-employee-model-backfill", 60.0, lambda: backfill_models(ctx))
 
     # ------------------------------------------------------------------ 列表、新建
 

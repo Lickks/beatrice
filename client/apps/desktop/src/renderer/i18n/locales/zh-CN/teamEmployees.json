@@ -113,6 +113,7 @@
     "recommended": "推荐",
     "continue": "继续",
     "needName": "填写名称后才能创建",
+    "needModel": "选好模型后才能创建",
     "nameTaken": "名称重复，改一下才能创建",
     "chat": {
       "title": "继续和 AI 调整",
@@ -168,9 +169,7 @@
     "starterRemove": "删除开场建议",
     "engine": "引擎",
     "model": "模型",
-    "modelDefault": "引擎默认",
     "effort": "思考强度",
-    "effortDefault": "默认",
     "access": "谁能用",
     "memory": "记忆",
     "concurrency": "并发上限",
@@ -182,7 +181,6 @@
     "sectionRuntime": "运行",
     "modelHint": "和 Solo 新建会话同一份模型目录。",
     "modelLoadFailed": "模型目录读取失败，稍后再试。",
-    "effortNeedsModel": "先选模型。",
     "skills": "Skills",
     "skillsHint": "从团队空间里挑它要用的 Skill，建好后也能在「Skill 与 MCP」页签里改。",
     "skillsEmpty": "团队空间里还没有 Skill，建好后可以在「Skill 与 MCP」页签添加。",
@@ -254,7 +252,8 @@
     "mcpRedacted": "已配置（仅所有者和团队空间 owner / admin 可见）。",
     "mcpInvalid": "MCP 配置必须是 JSON 对象。",
     "nameTaken": "名称重复，改一下才会保存",
-    "needName": "名称不能为空，填好后自动保存"
+    "needName": "名称不能为空，填好后自动保存",
+    "needModel": "选好模型后自动保存"
   },
   "transfer": {
     "title": "转交 {{name}}",

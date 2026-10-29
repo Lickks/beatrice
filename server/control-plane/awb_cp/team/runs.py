@@ -367,7 +367,7 @@ class RunService:
             skill_versions_json={},
             force_fresh_session=bool(force_fresh_session),
             engine=employee.engine,
-            model=employee.model or "",
+            model=employee.model,
             workflow_step=workflow_step,
             issue_snapshot_json={},
             result_output="",
@@ -597,6 +597,9 @@ class RunService:
                                          wait_reason="another run is using this project directory")
                     continue
                 if why:
+                    continue
+                if not run.model:
+                    self.fail(session, run, "model_missing", "digital employee has no model; pick one in its settings")
                     continue
                 payload = self._dispatch(session, run, node_id, spec)
                 claimed.append(payload)

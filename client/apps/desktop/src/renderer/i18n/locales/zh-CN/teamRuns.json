@@ -48,6 +48,7 @@
     "resume_invalid": "会话续接失效",
     "idle_watchdog": "长时间没有输出被停下",
     "queued_expired": "排队过期",
+    "model_missing": "没有选模型",
     "iteration_limit": "轮次上限",
     "provider_rejected": "模型服务报错",
     "agent_error": {
@@ -116,6 +117,7 @@
     "resume_invalid": "原来的会话找不到了（换过引擎或项目）；会自动用完整上下文新开会话重试。",
     "idle_watchdog": "长时间没有新输出被停下；多半卡在某个命令上，看执行日志最后一步再重试。",
     "queued_expired": "排队太久没轮到，重试即可。",
+    "model_missing": "这个数字员工没有设置模型；到它的设置里选一个模型后重试。",
     "iteration_limit": "轮次用完了，把任务拆小或补充说明后重试。",
     "provider_rejected": "模型服务拒绝了请求，稍后重试。",
     "quota": {

@@ -33,7 +33,7 @@ class Env:
                  name: str = "Bot") -> str:
         ai = self.h.store.create_user(username=f"emp_{uuid.uuid4().hex[:8]}", password="x", kind="ai")
         with self.h.ctx.session() as s:
-            s.add(tm.TeamEmployee(user_id=ai["id"], space_id=self.space, owner_id=(owner or self.alice)["id"],
+            s.add(tm.TeamEmployee(model="m", user_id=ai["id"], space_id=self.space, owner_id=(owner or self.alice)["id"],
                                   name=name, avatar="", engine="claude", access=access,
                                   access_members_json=members or [], starters_json=[], custom_env_json={},
                                   mcp_config_json={}, created_at=iso(), updated_at=iso()))

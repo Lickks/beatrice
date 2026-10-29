@@ -113,6 +113,7 @@
     "recommended": "Recommended",
     "continue": "Continue",
     "needName": "Enter a name to create it",
+    "needModel": "モデルを選ぶと作成できます",
     "nameTaken": "名前が重複しています。変更すると作成できます",
     "chat": {
       "title": "Keep refining with AI",
@@ -168,9 +169,7 @@
     "starterRemove": "Remove starter",
     "engine": "Engine",
     "model": "Model",
-    "modelDefault": "Engine default",
     "effort": "Thinking effort",
-    "effortDefault": "Default",
     "access": "Access",
     "memory": "Memory",
     "concurrency": "Max concurrent runs",
@@ -182,7 +181,6 @@
     "sectionRuntime": "Runtime",
     "modelHint": "Same model catalog as a new Solo session.",
     "modelLoadFailed": "Couldn't load the model catalog. Try again later.",
-    "effortNeedsModel": "Pick a model first.",
     "skills": "Skills",
     "skillsHint": "Pick team space skills for it. You can change them later on the Skills & MCP tab.",
     "skillsEmpty": "No skills in this team space yet. You can add them on the Skills & MCP tab later.",
@@ -254,7 +252,8 @@
     "mcpRedacted": "Configured (visible to the owner and team space owners/admins only).",
     "mcpInvalid": "MCP configuration must be a JSON object.",
     "nameTaken": "名前が重複しています。変更すると自動で保存されます",
-    "needName": "名前は空にできません。入力すると自動で保存されます"
+    "needName": "名前は空にできません。入力すると自動で保存されます",
+    "needModel": "モデルを選ぶと自動で保存されます"
   },
   "transfer": {
     "title": "Transfer {{name}}",

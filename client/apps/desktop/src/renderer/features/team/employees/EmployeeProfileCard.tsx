@@ -90,7 +90,7 @@ export function EmployeeProfileCard({ employeeId }: { employeeId: string }) {
       )}
       <div className="flex flex-col gap-1.5">
         <Meta label={t('profileCard.engineModel')}>
-          {ENGINE_LABEL[emp.engine] ?? emp.engine} · {emp.model || t('form.modelDefault')}
+          {ENGINE_LABEL[emp.engine] ?? emp.engine} · {emp.model}
         </Meta>
         {skills.length > 0 && <Meta label={t('profileCard.skills')}>{skills.join('、')}</Meta>}
         {emp.owner_name && <Meta label={t('profileCard.owner')}>{emp.owner_name}</Meta>}

@@ -1,6 +1,6 @@
 // Team · 追加 · 团队模板：D-430 设置里发布模板（勾员工时提示挂的 Skill、写明不进模板的东西），库里出现；
 // D-431 从库里装进另一个团队空间：预览撞名改名 → 选引擎 → 安装 → 结果页跳到新员工；D-432 撤回（页内确认）后库里消失；
-// D-433 新建团队空间时勾「建好后从模板安装」直接进入安装流程。
+// D-433 新建团队空间时勾「建好后从模板安装」直接进入安装流程；D-1806 安装弹窗里模型和思考强度是具体值。
 // 团队空间、数字员工、Skill、自动化、模板经控制面对外接口准备；收尾撤回模板、删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -234,4 +234,37 @@ test(acc.case('D-433', '新建团队空间时勾「建好后从模板安装」�
   const dialog = page.getByRole('dialog', { name: `安装「${tpl.name}」` });
   await seen(dialog.getByText(emp.name, { exact: true }), '选了模板后预览里没有它的数字员工', 15_000);
   await seen(dialog.getByRole('radio', { name: 'Codex', exact: true }), '安装弹窗里没有引擎选择');
+});
+
+test(acc.case('D-1806', '装模板的弹窗里模型和思考强度已经是具体值，装出来的员工用的就是它们'), async () => {
+  const me = await login(USER, PASSWORD);
+  const source = await createSpace(me.token);
+  const emp = await api('POST', `/team/v1/spaces/${source.id}/employees`, {
+    token: me.token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
+  });
+  const tpl = await publish(me.token, source.id, { employee_ids: [emp.id] });
+  const target = await createSpace(me.token);
+  const newName = accName('emp-new');
+
+  await go(page, `#/team/${target.id}/settings?tab=templates`);
+  await press(card(tpl.name).getByRole('button', { name: '安装', exact: true }));
+  const dialog = page.getByRole('dialog', { name: `安装「${tpl.name}」` });
+  const rename = dialog.getByLabel(`「${emp.name}」改名为`, { exact: true });
+  await seen(rename, '员工没有改名框', 15_000);
+  await rename.fill(newName);
+  const effort = dialog.getByRole('radiogroup', { name: '思考强度', exact: true });
+  await seen(effort, '安装弹窗里没有思考强度');
+  assert.doesNotMatch(await dialog.getByRole('button', { name: /^模型[:：]/ }).innerText(), /引擎默认/, '安装弹窗的模型还写着「引擎默认」');
+  assert.equal(await effort.locator('[role="radio"][aria-checked="true"]').count(), 1, '安装弹窗的思考强度没有选中推荐档');
+  await press(dialog.getByRole('button', { name: '安装', exact: true }));
+  const done = page.getByRole('dialog', { name: '安装完成' });
+  await seen(done, '安装后没有显示结果', 30_000);
+  await press(done.getByRole('button', { name: `打开「${newName}」`, exact: true }));
+  const hash = await until(async () => {
+    const h = await page.evaluate(() => location.hash);
+    return /#\/team\/[^/]+\/employees\/[^/?]+/.test(h) && h;
+  }, '点「打开」没进到新员工详情');
+  const created = await api('GET', `/team/v1/employees/${decodeURIComponent(hash.split('/')[4])}`, { token: me.token });
+  assert.ok(created.model, '装出来的员工模型是空的');
+  assert.ok(created.effort, '装出来的员工思考强度是空的');
 });

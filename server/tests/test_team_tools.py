@@ -28,7 +28,7 @@ class Env:
         ai = self.h.store.create_user(username=f"emp_{uuid.uuid4().hex[:8]}", password="x", kind="ai")
         self.h.store.assign_user(ai["id"], self.h.default_node["id"])
         with self.h.ctx.session() as s:
-            s.add(tm.TeamEmployee(user_id=ai["id"], space_id=space, owner_id=self.alice["id"], name=name,
+            s.add(tm.TeamEmployee(model="m", user_id=ai["id"], space_id=space, owner_id=self.alice["id"], name=name,
                                   engine="claude", access="space", access_members_json=[], starters_json=[],
                                   custom_env_json={"SECRET": "x"}, mcp_config_json={},
                                   created_at=iso(), updated_at=iso()))

@@ -7,7 +7,7 @@
 // D-693 批量归档 / 恢复；D-694 概览成功率、平均耗时；D-695 开场建议预览与对话里的「自定义开场建议」；D-600 停一次运行、停止全部运行。
 // D-1525 手填的新建表单离开再回来还在；D-1526 头像上传先裁剪；D-1527 选 Skill 的两处列表可搜索；D-1528 运行列表行自带任务编号和标题、可键盘打开；
 // D-1529 执行记录搜索与类型过滤多选并记住；D-1530 设置页自动存。
-// D-1675 新建时「指令」是富文本编辑器、Markdown 原样存。
+// D-1675 新建时「指令」是富文本编辑器、Markdown 原样存；D-1805 模型和思考强度一开始就是具体值，没有「引擎默认」。
 // 团队空间、临时账号经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
@@ -549,7 +549,7 @@ test(acc.case('D-334', '详情标题区写状态、引擎和模型、谁能用�
   await openDetail(space, emp);
   const head = page.locator('header', { has: page.getByRole('heading', { name: emp.name, level: 2 }) });
   await seen(head.getByText('空闲', { exact: true }), '名字旁没有「空闲」');
-  for (const text of ['Claude Code · 引擎默认', '仅自己', `所有者：${emp.owner_name}`]) {
+  for (const text of [`Claude Code · ${TEAM_MODEL}`, '仅自己', `所有者：${emp.owner_name}`]) {
     await seen(head.getByText(text, { exact: true }), `标题区没有「${text}」`);
   }
   await seen(head.getByText(/^更新于 /), '标题区没有更新时间');
@@ -795,7 +795,7 @@ test(acc.case('D-692', '员工列表搜索认拼音首字母，模型筛选带�
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const a = await createEmployee(me.token, space.id, { description: '代码审查员' });
-  const b = await createEmployee(me.token, space.id, { model: '' });
+  const b = await createEmployee(me.token, space.id, { model: 'acc-other-model' });
 
   await openEmployees(space);
   await seen(rowOf(b.name), '列表里没有 B');
@@ -1380,4 +1380,35 @@ test(acc.case('D-1675', '新建数字员工的「指令」是富文本编辑器�
   const emp = await must('GET', `/team/v1/employees/${id}`, { token: me.token });
   aiUsers.push(emp.username);
   assert.equal(emp.instructions, '**acc 加粗**', '创建后服务端的指令不是输入的 Markdown');
+});
+
+test(acc.case('D-1805', '新建数字员工时模型和思考强度一开始就是具体值，没有「引擎默认」「默认」，换引擎后重新取新引擎目录里的'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const name = accName('emp');
+
+  await openEmployees(space);
+  await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
+  await press(page.getByText('从空白开始', { exact: true }));
+  const modelButton = page.getByRole('button', { name: /^模型[:：]/ });
+  const effort = page.getByRole('radiogroup', { name: '思考强度', exact: true });
+  await seen(effort, '模型目录取回来后思考强度没有出现');
+  assert.doesNotMatch(await modelButton.innerText(), /引擎默认/, '模型一栏还写着「引擎默认」');
+  assert.equal(await effort.getByRole('radio', { name: '默认', exact: true }).count(), 0, '思考强度里还有「默认」');
+  assert.equal(await effort.locator('[role="radio"][aria-checked="true"]').count(), 1, '思考强度没有选中推荐档');
+  await press(modelButton);
+  assert.equal(await page.getByText('引擎默认', { exact: true }).count(), 0, '模型下拉里还有「引擎默认」');
+  await page.keyboard.press('Escape');
+
+  await press(page.getByRole('radio', { name: 'Codex', exact: true }));
+  await seen(effort, '换成 Codex 后思考强度没有出现');
+  assert.equal(await effort.locator('[role="radio"][aria-checked="true"]').count(), 1, '换成 Codex 后思考强度没有选中推荐档');
+  await page.getByLabel('名称', { exact: true }).fill(name);
+  await press(page.getByRole('button', { name: '创建', exact: true }));
+  const id = await employeeIdFromHash(space);
+  const emp = await must('GET', `/team/v1/employees/${id}`, { token: me.token });
+  aiUsers.push(emp.username);
+  assert.equal(emp.engine, 'codex');
+  assert.ok(emp.model, '创建后服务端的模型是空的');
+  assert.ok(emp.effort, '创建后服务端的思考强度是空的');
 });

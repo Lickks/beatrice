@@ -41,7 +41,7 @@ class Env:
 
     def employee(self, owner: dict, name: str = "Eve", **body: Any) -> dict:
         return self.ok("POST", f"/team/v1/spaces/{self.space}/employees", owner,
-                       {"name": name, "engine": "claude", "access": "space", **body})
+                       {"name": name, "engine": "claude", "model": "m1", "access": "space", **body})
 
     def upload(self, user: dict, data: bytes, filename: str = "x.skill") -> str:
         r = self.h.client.post(f"/team/v1/spaces/{self.space}/blobs", content=data,

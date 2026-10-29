@@ -6,8 +6,9 @@ import { EMPTY_DRAFT, type EmployeeDraft } from './types';
 
 const key = (spaceId: string, ownerId: string) => `team.employeeDraft.${spaceId}.${encodeURIComponent(ownerId)}`;
 
-/** 除了随机头像以外一个字都没填 */
-const isBlank = (d: EmployeeDraft) => JSON.stringify({ ...d, avatar: '' }) === JSON.stringify({ ...EMPTY_DRAFT, avatar: '' });
+/** 除了随机头像和自动填上的模型、思考强度以外一个字都没填 */
+const BLANK_OVERRIDE = { avatar: '', model: '', effort: '' };
+const isBlank = (d: EmployeeDraft) => JSON.stringify({ ...d, ...BLANK_OVERRIDE }) === JSON.stringify({ ...EMPTY_DRAFT, ...BLANK_OVERRIDE });
 
 export function loadManualDraft(spaceId: string, ownerId: string): EmployeeDraft | null {
   try {

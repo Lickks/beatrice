@@ -239,11 +239,11 @@ def test_solo_employee_management_follows_ui_permissions() -> None:
     e = SoloEnv()
     token, bob = e.solo_token(), _member(e, e.bob)
     # 新建：空间成员都行；所有者是用户本人，私有
-    made = e.ok(bob, "employee_create", {"name": "Helper", "engine": "claude", "instructions": "do it"})
+    made = e.ok(bob, "employee_create", {"name": "Helper", "engine": "claude", "model": "m1", "instructions": "do it"})
     assert (made["owner_id"], made["access"]) == (e.bob["id"], "private")
     assert e.h.pushed
     # 别人的私有员工：看不见（列表里没有、get 当不存在）
-    secret = _api(e, "post", f"/spaces/{e.space}/employees", json={"name": "Secret", "engine": "claude"})
+    secret = _api(e, "post", f"/spaces/{e.space}/employees", json={"name": "Secret", "engine": "claude", "model": "m1"})
     assert secret["access"] == "private"
     assert "Secret" not in {x["name"] for x in e.ok(bob, "employee_list")["employees"]}
     assert "Secret" in {x["name"] for x in e.ok(token, "employee_list")["employees"]}
@@ -305,7 +305,7 @@ def test_solo_squads_follow_ui_permissions() -> None:
     assert e.ok(token, "squad_member_remove", {"squad_id": squad["id"], "member_id": e.bob["id"], "type": "member"}) \
         == {"removed": True}
     # 普通成员只能拿自己调得动的员工当 leader；自己建的小队自己管
-    private = _api(e, "post", f"/spaces/{e.space}/employees", json={"name": "Secret", "engine": "claude"})
+    private = _api(e, "post", f"/spaces/{e.space}/employees", json={"name": "Secret", "engine": "claude", "model": "m1"})
     assert _code(e.call(bob, "squad_create", {"name": "S", "leader": private["id"]})) \
         == (403, "team_squad_employee_forbidden")
     own = e.ok(bob, "squad_create", {"name": "Mine", "leader": "Eve"})
@@ -367,6 +367,6 @@ def test_solo_autopilots_follow_ui_permissions() -> None:
     assert e.ok(token, "autopilot_update", {"autopilot_id": own["id"], "title": "renamed"})["title"] == "renamed"
     assert e.ok(token, "autopilot_delete", {"autopilot_id": ap["id"]})["status"] == "archived"
     # 员工执行者得是这个用户调得动的
-    private = _api(e, "post", f"/spaces/{e.space}/employees", json={"name": "Secret", "engine": "claude"})
+    private = _api(e, "post", f"/spaces/{e.space}/employees", json={"name": "Secret", "engine": "claude", "model": "m1"})
     denied = e.call(bob, "autopilot_create", {"title": "p", "mode": "run_only", "employee": private["id"]})
     assert denied.status_code in (403, 404), denied.text

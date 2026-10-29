@@ -5,7 +5,7 @@
 - ``GET  /team/v1/templates/{id}``           详情（快照内容）
 - ``POST /team/v1/templates/{id}/withdraw``  发布人或来源团队空间 owner / admin
 - ``POST /team/v1/templates/{id}/preview``   ``{space_id}`` → 要新建什么、撞名给建议名「名称 (2)」
-- ``POST /team/v1/templates/{id}/install``   ``{space_id, engine, model, renames}`` → 一个事务里全部新建
+- ``POST /team/v1/templates/{id}/install``   ``{space_id, engine, model, effort, renames}`` → 一个事务里全部新建
 
 快照按白名单抄字段，对象之间用模板内 key（``e1`` / ``s1`` / ``q1`` / ``p1`` / ``a1`` / ``g1`` / ``w1``）互相引用。
 绝不进模板：环境变量值（只留键名）、MCP 配置、自定义启动参数、GitLab 令牌 / VCS 连接、SSH 主机、项目资源、记忆、
@@ -332,7 +332,7 @@ def plan(session: Session, space_id: str, content: dict[str, Any], renames: dict
 
 
 def install(ctx: TeamContext, session: Session, tpl: tm.TeamTemplate, *, space_id: str, user_id: str, engine: str,
-            model: str, renames: dict[str, Any]) -> dict[str, Any]:
+            model: str, effort: str, renames: dict[str, Any]) -> dict[str, Any]:
     """一个事务里全部新建；任何一步失败整笔回滚。所有者 / 创建者 / 提出人都是安装人。"""
     content = tpl.content_json or {}
     names = {item["key"]: item["new_name"] for item in plan(session, space_id, content, renames)}
@@ -355,8 +355,7 @@ def install(ctx: TeamContext, session: Session, tpl: tm.TeamTemplate, *, space_i
             "name": names[e["key"]], "avatar": e["avatar"], "description": e["description"],
             "instructions": e["instructions"], "starters_json": list(e.get("starters") or []), "engine": engine,
             "model": model,
-            # 思考档按引擎分，换了引擎就不带
-            "effort": e["effort"] if e.get("engine") == engine else "",
+            "effort": effort,
             "access": e["access"], "access_members_json": [], "memory_enabled": bool(e.get("memory_enabled", True)),
             "max_concurrent": int(e["max_concurrent"]),
             "custom_env_json": {k: "" for k in e.get("env_keys") or []},
@@ -554,7 +553,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                          user: dict = Depends(current_user)):
         space_id = _text(body.get("space_id"), "space_id", required=True)
         engine = employees._engine(body.get("engine"))
-        model = employees._text(body.get("model"), "model", 256)
+        model = employees._text(body.get("model"), "model", 256, required=True)
+        effort = employees._text(body.get("effort"), "effort", 32)
         renames = body.get("renames") or {}
         if not isinstance(renames, dict):
             raise TeamError("renames must be an object of {key: name}", "template_invalid")
@@ -562,7 +562,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             row = _published(session, template_id, user["id"])
             require_admin(session, space_id, user["id"])
             result = install(ctx, session, row, space_id=space_id, user_id=user["id"], engine=engine, model=model,
-                             renames=renames)
+                             effort=effort, renames=renames)
         # 提交后再把新 AI 用户推给归属节点（节点据此建 Linux 用户、工位）
         result["warnings"] = sorted(set(employees._push_projections(
             ctx, [c["id"] for c in result["created"]["employees"]])))

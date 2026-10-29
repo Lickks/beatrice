@@ -23,7 +23,7 @@ def _add(h: TeamHarness, actor: dict, space: str, user: dict, role: str = "membe
 
 
 def _create(h: TeamHarness, actor: dict, space: str, **body: Any) -> Any:
-    return h.client.post(f"/team/v1/spaces/{space}/employees", json={"name": "Reviewer", "engine": "claude", **body},
+    return h.client.post(f"/team/v1/spaces/{space}/employees", json={"name": "Reviewer", "engine": "claude", "model": "m1", **body},
                          headers=actor["headers"])
 
 
@@ -74,6 +74,8 @@ def test_create_validation() -> None:
         return r.status_code, r.json().get("code", "")
 
     assert code(engine=None) == (400, "team_employee_engine_invalid")
+    assert code(model="") == (400, "team_employee_invalid")
+    assert code(model=None) == (400, "team_employee_invalid")
     assert code(engine="claude-code") == (400, "team_employee_engine_invalid")
     assert code(name=" ") == (400, "team_employee_invalid")
     assert code(starters=[{"label": "a", "prompt": "b"}] * 4) == (400, "team_employee_invalid")
@@ -147,9 +149,10 @@ def test_only_owner_changes_access_admin_can_edit_rest() -> None:
     # 原样重交不算改
     assert h.client.patch(url, json={"access": "private", "instructions": "do x"},
                           headers=owner["headers"]).status_code == 200
-    r = h.client.patch(url, json={"name": "Renamed", "engine": "codex", "max_concurrent": 3},
+    r = h.client.patch(url, json={"name": "Renamed", "engine": "codex", "model": "gpt-x", "max_concurrent": 3},
                        headers=owner["headers"]).json()["result"]
-    assert (r["name"], r["engine"], r["max_concurrent"], r["instructions"]) == ("Renamed", "codex", 3, "do x")
+    assert (r["name"], r["engine"], r["model"], r["max_concurrent"], r["instructions"]) == (
+        "Renamed", "codex", "gpt-x", 3, "do x")
     assert h.store.get_user(emp["id"])["display_name"] == "Renamed"
     assert h.pushed[-1][1]["display_name"] == "Renamed"
 
@@ -546,3 +549,54 @@ def test_update_employee_service_for_tools() -> None:
     assert (view["name"], view["instructions"], view["max_concurrent"], view["access"]) == ("Renamed", "x", 2, "private")
     assert h.store.get_user(emp["id"])["display_name"] == "Renamed"
     assert [u["display_name"] for _n, u in h.pushed] == ["Renamed"]  # 提交后推投影
+
+
+def test_model_is_required_on_update_and_engine_switch() -> None:
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    sid = _space(h, alice)
+    emp = _emp(h, alice, sid, effort="high")
+    url = f"/team/v1/employees/{emp['id']}"
+
+    def patch(**body: Any) -> Any:
+        return h.client.patch(url, json=body, headers=alice["headers"])
+
+    assert patch(model="").status_code == 400
+    r = patch(engine="codex")
+    assert r.status_code == 400 and r.json()["code"] == "team_employee_invalid"
+    after = patch(engine="codex", model="gpt-x", effort="low").json()["result"]
+    assert (after["engine"], after["model"], after["effort"]) == ("codex", "gpt-x", "low")
+    after = patch(engine="claude", model="m2").json()["result"]
+    assert (after["engine"], after["model"], after["effort"]) == ("claude", "m2", "")
+
+
+def test_backfill_fills_empty_models_from_owner_catalog_and_retries_offline_nodes() -> None:
+    catalog = {"models": [{"id": "glm-x", "default_effort": "medium"}, {"id": "other", "default_effort": "high"}]}
+    state = {"online": False}
+
+    def handler(node_id: str, method: str, params: dict) -> Any:
+        if method == "team_models":
+            if not state["online"]:
+                raise RuntimeError("node offline")
+            return catalog
+        return {"ok": True}
+
+    h = TeamHarness(node_handler=handler)
+    alice = h.add_user("alice")
+    sid = _space(h, alice)
+    legacy, fresh = _emp(h, alice, sid, name="legacy"), _emp(h, alice, sid, name="fresh", model="keep")
+    with h.ctx.session() as session:
+        session.get(tm.TeamEmployee, legacy["id"]).model = ""
+    h.run_jobs()
+    assert _get(h, alice, legacy["id"])["model"] == ""
+    state["online"] = True
+    h.run_jobs()
+    row = _get(h, alice, legacy["id"])
+    assert (row["model"], row["effort"]) == ("glm-x", "medium")
+    assert _get(h, alice, fresh["id"])["model"] == "keep"
+
+
+def _get(h: TeamHarness, actor: dict, employee_id: str) -> dict:
+    r = h.client.get(f"/team/v1/employees/{employee_id}", headers=actor["headers"])
+    assert r.status_code == 200, r.text
+    return r.json()["result"]

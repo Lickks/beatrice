@@ -45,7 +45,7 @@ class Env:
             "custom_env": {"GITLAB_TOKEN": SECRETS[0]},
             "mcp_config": {"srv": {"command": "x", "env": {"API_KEY": SECRETS[1]}}}})["id"]
         dev = self.req("POST", f"/spaces/{sid}/employees", json={"name": "Dev", "engine": "claude",
-                                                                 "access": "space"})["id"]
+                                                                 "model": "m1", "access": "space"})["id"]
         squad = self.req("POST", f"/spaces/{sid}/squads", json={"name": "Core", "leader_id": lead})["id"]
         self.req("POST", f"/squads/{squad}/members", json={"member_type": "employee", "member_id": dev,
                                                            "role": "builder"})
@@ -112,7 +112,7 @@ def test_publish_list_withdraw_permissions(env: Env) -> None:
     assert env.call("GET", f"/templates/{tpl['id']}", user=env.dave).status_code == 404
     assert [t["id"] for t in env.req("GET", "/templates?mine=1")] == [tpl["id"]]
     assert env.call("POST", f"/templates/{tpl['id']}/install", user=env.carol,
-                    json={"space_id": env.dst, "engine": "claude"}).status_code == 404
+                    json={"space_id": env.dst, "engine": "claude", "model": "m1"}).status_code == 404
 
 
 def test_snapshot_never_carries_credentials(env: Env) -> None:
@@ -147,7 +147,7 @@ def test_incomplete_references(env: Env) -> None:
 def test_preview_suggests_names_on_conflict(env: Env) -> None:
     ids = env.build()
     tpl = env.publish(ids).json()["result"]
-    env.req("POST", f"/spaces/{env.dst}/employees", json={"name": "Lead", "engine": "claude"})
+    env.req("POST", f"/spaces/{env.dst}/employees", json={"name": "Lead", "engine": "claude", "model": "m1"})
     env.req("POST", f"/spaces/{env.dst}/skills", json={"name": "review"})
     assert env.call("POST", f"/templates/{tpl['id']}/preview", user=env.dave,
                     json={"space_id": env.dst}).status_code == 404
@@ -162,16 +162,18 @@ def test_preview_suggests_names_on_conflict(env: Env) -> None:
 def test_install_creates_everything_owned_by_installer(env: Env) -> None:
     ids = env.build()
     tpl = env.publish(ids).json()["result"]
-    body = {"space_id": env.dst, "engine": "codex", "model": "gpt-x", "renames": {"q1": "Core team"}}
+    body = {"space_id": env.dst, "engine": "codex", "model": "gpt-x", "effort": "low", "renames": {"q1": "Core team"}}
     assert env.call("POST", f"/templates/{tpl['id']}/install", user=env.bob, json=body).status_code == 403
     assert env.call("POST", f"/templates/{tpl['id']}/install", user=env.dave, json=body).status_code == 404
     bad = env.call("POST", f"/templates/{tpl['id']}/install", user=env.carol, json={**body, "engine": "gpt"})
     assert bad.status_code == 400
+    no_model = {k: v for k, v in body.items() if k != "model"}
+    assert env.call("POST", f"/templates/{tpl['id']}/install", user=env.carol, json=no_model).status_code == 400
     out = env.req("POST", f"/templates/{tpl['id']}/install", env.carol, json=body)
     made = {kind: {c["key"]: c["id"] for c in rows} for kind, rows in out["created"].items()}
     lead_id, dev_id = made["employees"]["e1"], made["employees"]["e2"]
     lead = env.req("GET", f"/employees/{lead_id}", env.carol)
-    assert (lead["owner_id"], lead["engine"], lead["model"], lead["effort"]) == (env.carol["id"], "codex", "gpt-x", "")
+    assert (lead["owner_id"], lead["engine"], lead["model"], lead["effort"]) == (env.carol["id"], "codex", "gpt-x", "low")
     assert lead["access_members"] == [] and lead["mcp_config"] == {} and "custom_args" not in lead
     assert [sk["id"] for sk in lead["skills"]] == [made["skills"]["s1"]]
     assert env.req("GET", f"/employees/{lead_id}/env", env.carol)["env"] == {"GITLAB_TOKEN": ""}

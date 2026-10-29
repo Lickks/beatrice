@@ -8,7 +8,7 @@
  */
 import type { TFunction } from 'i18next';
 import { Plus, Trash2, Upload } from 'lucide-react';
-import { useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ModelSelector } from '@/components/new-chat/ModelSelector';
@@ -42,7 +42,7 @@ import {
 
 /** 上传头像的上限：存成 data URL 放在配置里，别太大 */
 
-/** 模型面板（6 行列表 + 搜索、默认项）约 340px，再加新建页底栏约 64px */
+/** 模型面板（6 行列表 + 搜索）约 340px，再加新建页底栏约 64px */
 const MODEL_PANEL_ROOM = 420;
 
 /** 单行、多行输入同一种 8px 圆角和半透明底，压在卡片上不发白 */
@@ -243,30 +243,57 @@ export function EngineSwitch({
 
 /**
  * 引擎 + 模型 + 思考强度。模型目录是 Beatrice Server 给当前账号的那份（和 Solo 新建会话同一份，新建、编辑都一样）；
- * 换引擎清掉模型和强度（模型按引擎分桶），换模型清掉强度。`withEffort={false}` 只要引擎和模型（团队模板安装）。
+ * 模型、思考强度都是具体值：模型为空时自动取目录第一个，换模型时强度取新模型的推荐档，和 Solo 新建会话一致。
+ * 换引擎清掉模型和强度（模型按引擎分桶），由新引擎的目录重新填。
  */
 export function EngineModelFields({
   engine,
   model,
   effort,
   disabled,
-  withEffort = true,
   onChange,
 }: {
   engine: Engine;
   model: string;
   effort: string;
   disabled?: boolean;
-  withEffort?: boolean;
   onChange: (patch: { engine?: Engine; model?: string; effort?: string }) => void;
+}) {
+  const { t } = useTranslation('teamEmployees');
+  return (
+    <>
+      <Field label={t('form.engine')}>
+        <EngineSwitch value={engine} disabled={disabled} onChange={(e) => e !== engine && onChange({ engine: e, model: '', effort: '' })} />
+      </Field>
+      {/* 按引擎重挂：目录 hook 的状态跟着引擎走，不会拿上一个引擎的目录去填新引擎 */}
+      <ModelEffortFields key={engine} engine={engine} model={model} effort={effort} disabled={disabled} onChange={onChange} />
+    </>
+  );
+}
+
+function ModelEffortFields({
+  engine,
+  model,
+  effort,
+  disabled,
+  onChange,
+}: {
+  engine: Engine;
+  model: string;
+  effort: string;
+  disabled?: boolean;
+  onChange: (patch: { model?: string; effort?: string }) => void;
 }) {
   const { t } = useTranslation('teamEmployees');
   const { t: tc } = useTranslation();
   const catalog = useAwbRemoteCatalog(undefined, engine === 'codex' ? 'codex' : 'claude-code');
-  const efforts = useMemo(
-    () => catalog.capabilities?.availableModels.find((m) => m.id === model)?.efforts ?? [],
-    [catalog.capabilities, model],
-  );
+  const models = catalog.capabilities?.availableModels;
+  const efforts = useMemo(() => models?.find((m) => m.id === model)?.efforts ?? [], [models, model]);
+  const pick = (id: string) => onChange({ model: id, effort: models?.find((m) => m.id === id)?.defaultEffort ?? '' });
+  useEffect(() => {
+    if (!model && !disabled && !catalog.loading && catalog.startModel) pick(catalog.startModel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model, disabled, catalog.loading, catalog.startModel]);
   // 下面放不下面板（还要让出底栏）就往上弹，不盖住「创建」/「保存」；列表限 6 行，多了在里面滚
   const [side, setSide] = useState<'top' | 'bottom'>('bottom');
   const pickSide = (el: HTMLElement) => {
@@ -274,18 +301,12 @@ export function EngineModelFields({
     const below = window.innerHeight - bottom;
     setSide(below < MODEL_PANEL_ROOM && top > below ? 'top' : 'bottom');
   };
-  const effortOptions = [
-    { value: '', label: t('form.effortDefault') },
-    ...(effort && !efforts.includes(effort) ? [effort] : []).concat(efforts).map((e) => ({
-      value: e,
-      label: tc(`effortLevels.${e}`, { defaultValue: e }),
-    })),
-  ];
+  const effortOptions = (effort && !efforts.includes(effort) ? [effort] : []).concat(efforts).map((e) => ({
+    value: e,
+    label: tc(`effortLevels.${e}`, { defaultValue: e }),
+  }));
   return (
     <>
-      <Field label={t('form.engine')}>
-        <EngineSwitch value={engine} disabled={disabled} onChange={(e) => e !== engine && onChange({ engine: e, model: '', effort: '' })} />
-      </Field>
       <Field label={t('form.model')} hint={catalog.error ? t('form.modelLoadFailed') : t('form.modelHint')}>
         <div
           className="max-w-[420px]"
@@ -304,27 +325,22 @@ export function EngineModelFields({
             disabled={disabled || catalog.loading}
             ariaContext={t('form.model')}
             unknownModelLabel={(id) => id}
-            fallbackOption={{
-              active: !model,
-              label: t('form.modelDefault'),
-              onSelect: () => onChange({ model: '', effort: '' }),
-            }}
             onModelChange={(id) => {
-              if (id !== model) onChange({ model: id, effort: '' });
+              if (id !== model) pick(id);
             }}
             onEffortChange={() => undefined}
             onProviderChange={(_provider, id) => {
-              if (id && id !== model) onChange({ model: id, effort: '' });
+              if (id && id !== model) pick(id);
             }}
           />
         </div>
       </Field>
-      {withEffort && (
-        <Field label={t('form.effort')} hint={model ? undefined : t('form.effortNeedsModel')}>
+      {effortOptions.length > 0 && (
+        <Field label={t('form.effort')}>
           <SegmentedControl<string>
             aria-label={t('form.effort')}
             value={effort}
-            disabled={disabled || !model}
+            disabled={disabled}
             options={effortOptions}
             onValueChange={(e) => onChange({ effort: e })}
           />

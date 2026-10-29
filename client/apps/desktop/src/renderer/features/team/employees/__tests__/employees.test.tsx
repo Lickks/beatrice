@@ -27,7 +27,8 @@ vi.mock('@/components/ui/confirm-dialog-provider', () => ({
 vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
   useAwbRemoteCatalog: (_host: unknown, agent: string) => ({
     providers: [],
-    capabilities: { availableModels: [{ id: `${agent}-m`, efforts: ['medium', 'high'] }] },
+    capabilities: { availableModels: [{ id: `${agent}-m`, efforts: ['medium', 'high'], defaultEffort: 'medium' }] },
+    startModel: `${agent}-m`,
     loading: false,
     error: null,
   }),
@@ -85,7 +86,7 @@ class ResizeObserverStub {
 function emp(over: Partial<TeamEmployee>): TeamEmployee {
   return {
     id: 'e1', space_id: 's1', username: 'emp-a', owner_id: 'u1', owner_name: 'Alice', name: 'Reviewer',
-    avatar: '', description: '', instructions: '', starters: [], engine: 'claude', model: '', effort: '',
+    avatar: '', description: '', instructions: '', starters: [], engine: 'claude', model: 'claude-code-m', effort: 'medium',
     access: 'private', access_members: [], memory_enabled: true, max_concurrent: 6,
     custom_env_count: 0, mcp_config: {}, mcp_config_redacted: false, skills: [], archived_at: null,
     archived_by: null, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z',
@@ -371,6 +372,31 @@ describe('EmployeesPage', () => {
     const body = api.post.mock.calls[0][1];
     expect(body.avatar).toBe(`icon:${picked[0].getAttribute('aria-label')}`);
     expect(body.skill_ids).toEqual(['sk1']);
+    // 模型、思考强度一开始就是目录第一个模型和它的推荐档，没有「默认」
+    expect(body).toMatchObject({ engine: 'claude', model: 'claude-code-m', effort: 'medium' });
+  });
+
+  it('新建表单：模型自动取目录第一个，换引擎后重新取，思考强度没有「默认」项', async () => {
+    routes({
+      '/team/v1/spaces/s1/employees': [],
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/spaces/s1/skills': [],
+    });
+    api.post.mockImplementation(async (_path: string, body: Record<string, unknown>) => emp({ ...(body as Partial<TeamEmployee>), id: 'e9' }));
+    at('/team/s1/employees?new');
+    fireEvent.click(await screen.findByText('create.blank'));
+    const submit = screen.getByRole('button', { name: 'create.submit' }) as HTMLButtonElement;
+    fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Bot' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'form.model' }).textContent).toBe('claude-code-m'));
+    expect(screen.getByRole('radio', { name: 'effortLevels.medium' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('radio', { name: 'form.effortDefault' })).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'Codex' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'form.model' }).textContent).toBe('codex-m'));
+    expect(submit.disabled).toBe(false);
+    fireEvent.click(submit);
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    expect(api.post.mock.calls[0][1]).toMatchObject({ engine: 'codex', model: 'codex-m', effort: 'medium' });
   });
 
   it('手填的表单切走再回来还在，创建成功后清掉；空白表单不留草稿', async () => {

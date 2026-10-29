@@ -48,6 +48,7 @@
     "resume_invalid": "セッションを再開できません",
     "idle_watchdog": "出力がなく停止",
     "queued_expired": "expired in queue",
+    "model_missing": "モデル未設定",
     "iteration_limit": "iteration limit",
     "provider_rejected": "model provider error",
     "agent_error": {
@@ -116,6 +117,7 @@
     "resume_invalid": "以前のセッションが見つかりません（エンジンやプロジェクトを変更した場合など）。完全なコンテキストで新しいセッションを自動的に再試行します。",
     "idle_watchdog": "長時間新しい出力がなかったため停止しました。多くはコマンドで止まっています。実行ログの最後のステップを確認してから再試行してください。",
     "queued_expired": "It waited too long in the queue; just retry.",
+    "model_missing": "このデジタル社員にはモデルが設定されていません。設定でモデルを選んでから再試行してください。",
     "iteration_limit": "Out of turns; split the issue or add details, then retry.",
     "provider_rejected": "The model provider rejected the request; retry later.",
     "quota": {

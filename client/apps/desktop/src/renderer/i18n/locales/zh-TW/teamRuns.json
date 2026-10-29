@@ -48,6 +48,7 @@
     "resume_invalid": "會話續接失效",
     "idle_watchdog": "長時間沒有輸出被停下",
     "queued_expired": "排隊過期",
+    "model_missing": "沒有選模型",
     "iteration_limit": "輪次上限",
     "provider_rejected": "模型服務報錯",
     "agent_error": {
@@ -116,6 +117,7 @@
     "resume_invalid": "原本的會話找不到了（換過引擎或專案）；會自動用完整上下文開新會話重試。",
     "idle_watchdog": "長時間沒有新輸出被停下；多半卡在某個命令上，看執行日誌最後一步再重試。",
     "queued_expired": "排隊太久沒輪到，重試即可。",
+    "model_missing": "這個數位員工沒有設定模型；到它的設定裡選一個模型後重試。",
     "iteration_limit": "輪次用完了，把任務拆小或補充說明後重試。",
     "provider_rejected": "模型服務拒絕了請求，稍後重試。",
     "quota": {

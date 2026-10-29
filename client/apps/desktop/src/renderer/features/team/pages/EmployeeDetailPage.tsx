@@ -221,7 +221,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
               <span className="inline-flex min-w-0 items-center gap-1">
                 <Bot size={13} className="shrink-0" aria-hidden />
                 <span className="truncate">
-                  {ENGINE_LABEL[employee.engine]} · {employee.model || t('form.modelDefault')}
+                  {ENGINE_LABEL[employee.engine]} · {employee.model}
                 </span>
               </span>
               <AccessBadge access={employee.access} />
@@ -416,7 +416,7 @@ function Properties({ employee, onOpenSkills }: { employee: TeamEmployee; onOpen
         <h2 className="pb-1 text-14 font-medium text-[var(--settings-section-title)]">{t('detail.properties')}</h2>
         <Prop label={t('form.engine')}>{ENGINE_LABEL[employee.engine]}</Prop>
         <Prop label={t('form.effort')}>
-          {employee.effort ? tc(`effortLevels.${employee.effort}`, { defaultValue: employee.effort }) : t('form.effortDefault')}
+          {employee.effort ? tc(`effortLevels.${employee.effort}`, { defaultValue: employee.effort }) : '—'}
         </Prop>
         <Prop label={t('form.concurrency')}>{employee.max_concurrent}</Prop>
         <Prop label={t('form.memory')}>{employee.memory_enabled ? t('common.on') : t('common.off')}</Prop>

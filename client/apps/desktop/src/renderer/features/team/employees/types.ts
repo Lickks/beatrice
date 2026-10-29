@@ -114,7 +114,7 @@ export interface EmployeeDraft {
   skill_ids?: string[];
 }
 
-/** 新建默认 Claude Code，模型、思考强度跟引擎默认 */
+/** 新建默认 Claude Code；模型、思考强度留空，表单拿到引擎目录后自动填成目录第一个模型和它的推荐档 */
 export const EMPTY_DRAFT: EmployeeDraft = {
   name: '',
   avatar: '',

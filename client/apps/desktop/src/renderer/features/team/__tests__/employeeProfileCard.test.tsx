@@ -134,8 +134,8 @@ describe('数字员工头像', () => {
     expect(nav).toHaveBeenCalledWith('/team/s1/employees/e1');
   });
 
-  it('没指定模型写「引擎默认」；已归档的写已归档、没有「详情 →」', async () => {
-    employee = { ...EMP, engine: 'claude', model: '', archived_at: '2026-01-01' };
+  it('已归档的写已归档、没有「详情 →」', async () => {
+    employee = { ...EMP, engine: 'claude', model: 'm1', archived_at: '2026-01-01' };
     inSpace(<ActorAvatar name="Zed" type="employee" id="e1" hoverCard />);
     await hover();
     const card = await waitFor(() => {
@@ -143,7 +143,7 @@ describe('数字员工头像', () => {
       expect(el.textContent).toContain('Claude Code');
       return el;
     });
-    expect(card.textContent).toContain('form.modelDefault');
+    expect(card.textContent).toContain('Claude Code · m1');
     expect(card.textContent).toContain('profileCard.archived');
     expect(screen.queryByRole('button', { name: 'profileCard.detailLink' })).toBeNull();
   });

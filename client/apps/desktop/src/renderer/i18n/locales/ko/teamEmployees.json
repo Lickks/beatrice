@@ -113,6 +113,7 @@
     "recommended": "Recommended",
     "continue": "Continue",
     "needName": "Enter a name to create it",
+    "needModel": "모델을 선택해야 만들 수 있습니다",
     "nameTaken": "이름이 중복됩니다. 바꿔야 만들 수 있습니다",
     "chat": {
       "title": "Keep refining with AI",
@@ -168,9 +169,7 @@
     "starterRemove": "Remove starter",
     "engine": "Engine",
     "model": "Model",
-    "modelDefault": "Engine default",
     "effort": "Thinking effort",
-    "effortDefault": "Default",
     "access": "Access",
     "memory": "Memory",
     "concurrency": "Max concurrent runs",
@@ -182,7 +181,6 @@
     "sectionRuntime": "Runtime",
     "modelHint": "Same model catalog as a new Solo session.",
     "modelLoadFailed": "Couldn't load the model catalog. Try again later.",
-    "effortNeedsModel": "Pick a model first.",
     "skills": "Skills",
     "skillsHint": "Pick team space skills for it. You can change them later on the Skills & MCP tab.",
     "skillsEmpty": "No skills in this team space yet. You can add them on the Skills & MCP tab later.",
@@ -254,7 +252,8 @@
     "mcpRedacted": "Configured (visible to the owner and team space owners/admins only).",
     "mcpInvalid": "MCP configuration must be a JSON object.",
     "nameTaken": "이름이 중복되었습니다. 바꾸면 자동 저장됩니다",
-    "needName": "이름을 비울 수 없습니다. 입력하면 자동 저장됩니다"
+    "needName": "이름을 비울 수 없습니다. 입력하면 자동 저장됩니다",
+    "needModel": "모델을 선택하면 자동 저장됩니다"
   },
   "transfer": {
     "title": "Transfer {{name}}",

@@ -119,7 +119,7 @@ def test_member_cannot_publish_or_install(cp: Cp, me: Node, tmp_account) -> None
             # 成员能在库里看到、能预览，但装不进自己只是成员的团队空间
             assert tpl["id"] in library(member)
             must(team("POST", f"/templates/{tpl['id']}/preview", member, {"space_id": dst}), "成员预览")
-            r = team("POST", f"/templates/{tpl['id']}/install", member, {"space_id": dst, "engine": "claude"})
+            r = team("POST", f"/templates/{tpl['id']}/install", member, {"space_id": dst, "engine": "claude", "model": "m"})
             assert (r.status, r.code) == (403, "team_admin_required"), r.body
             projects = must(team("GET", f"/spaces/{dst}/projects", me), "列项目")
             assert not [p for p in projects if p["title"] == tpl["content"]["projects"][0]["title"]]

@@ -48,6 +48,7 @@
     "resume_invalid": "세션 재개 불가",
     "idle_watchdog": "출력이 없어 중지됨",
     "queued_expired": "expired in queue",
+    "model_missing": "모델 미설정",
     "iteration_limit": "iteration limit",
     "provider_rejected": "model provider error",
     "agent_error": {
@@ -116,6 +117,7 @@
     "resume_invalid": "이전 세션을 찾을 수 없습니다(엔진이나 프로젝트를 바꾼 경우 등). 전체 컨텍스트로 새 세션을 자동 재시도합니다.",
     "idle_watchdog": "오랫동안 새 출력이 없어 중지되었습니다. 대개 명령에서 멈춘 것입니다. 실행 로그의 마지막 단계를 확인한 뒤 다시 시도하세요.",
     "queued_expired": "It waited too long in the queue; just retry.",
+    "model_missing": "이 디지털 직원에는 모델이 설정되어 있지 않습니다. 설정에서 모델을 선택한 뒤 다시 시도하세요.",
     "iteration_limit": "Out of turns; split the issue or add details, then retry.",
     "provider_rejected": "The model provider rejected the request; retry later.",
     "quota": {

@@ -669,8 +669,7 @@ class CodexTurn:
             "config": config,
             "developerInstructions": self.req.brief,
         }
-        if self.req.model:
-            params["model"] = self.req.model
+        params["model"] = self.req.model
         return params
 
     def _run_turn(self) -> None:

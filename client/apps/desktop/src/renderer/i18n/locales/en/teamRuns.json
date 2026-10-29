@@ -48,6 +48,7 @@
     "resume_invalid": "Session could not be resumed",
     "idle_watchdog": "stopped after no output",
     "queued_expired": "expired in queue",
+    "model_missing": "no model set",
     "iteration_limit": "iteration limit",
     "provider_rejected": "model provider error",
     "agent_error": {
@@ -116,6 +117,7 @@
     "resume_invalid": "The previous session is gone (the engine or project changed); retries automatically in a fresh session with full context.",
     "idle_watchdog": "Stopped after a long stretch without new output, usually stuck on a command; check the last step in the execution log, then retry.",
     "queued_expired": "It waited too long in the queue; just retry.",
+    "model_missing": "This digital employee has no model; pick one in its settings and retry.",
     "iteration_limit": "Out of turns; split the issue or add details, then retry.",
     "provider_rejected": "The model provider rejected the request; retry later.",
     "quota": {

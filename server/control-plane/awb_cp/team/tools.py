@@ -1582,11 +1582,11 @@ _CREATE_NOTE = (" It takes disk and quota on the execution node, so it only exis
            "instructions": _p("string", "Instructions included in every run"),
            "conversation_starters": _p("array", "Up to 3 chat starters", items={"type": "object"}),
            "engine": _p("string", "claude or codex", enum=["claude", "codex"]),
-           "model": _p("string", "Model id (empty = engine default)"),
+           "model": _p("string", "Model id from the engine's model catalog"),
            "thinking_level": _p("string", "Reasoning effort"),
            "max_concurrent_tasks": _p("integer", "Max concurrent runs", minimum=1),
            "skill_ids": _p("array", "Space skill ids to bind", items={"type": "string"}),
-       }, required=("name", "engine"), visible=_may_manage_employees)
+       }, required=("name", "engine", "model"), visible=_may_manage_employees)
 def employee_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     from awb_cp.team.employees import employee_view
 

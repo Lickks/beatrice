@@ -27,7 +27,8 @@ vi.mock('@/components/ui/confirm-dialog-provider', () => ({
 vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
   useAwbRemoteCatalog: (_host: unknown, agent: string) => ({
     providers: [],
-    capabilities: { availableModels: [{ id: `${agent}-m`, efforts: ['medium', 'high'] }] },
+    capabilities: { availableModels: [{ id: `${agent}-m`, efforts: ['medium', 'high'], defaultEffort: 'medium' }] },
+    startModel: `${agent}-m`,
     loading: false,
     error: null,
   }),
@@ -73,7 +74,7 @@ class ResizeObserverStub {
 function emp(over: Partial<TeamEmployee>): TeamEmployee {
   return {
     id: 'e1', space_id: 's1', username: 'emp-a', owner_id: 'u1', owner_name: 'Alice', name: 'Reviewer',
-    avatar: '', description: '', instructions: '', starters: [], engine: 'claude', model: '', effort: '',
+    avatar: '', description: '', instructions: '', starters: [], engine: 'claude', model: 'claude-code-m', effort: 'medium',
     access: 'private', access_members: [], memory_enabled: true, max_concurrent: 6,
     custom_env_count: 0, mcp_config: {}, mcp_config_redacted: false, skills: [], archived_at: null,
     archived_by: null, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z',

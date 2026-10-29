@@ -54,6 +54,7 @@ export function InstallDialog({
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [engine, setEngine] = useState<Engine>('claude');
   const [model, setModel] = useState('');
+  const [effort, setEffort] = useState('');
   const [created, setCreated] = useState<CreatedItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -93,6 +94,7 @@ export function InstallDialog({
     setCreated([]);
     setEngine('claude');
     setModel('');
+    setEffort('');
     setError('');
     onOpenChange(false);
   };
@@ -106,7 +108,7 @@ export function InstallDialog({
     setError('');
     const renames = buildRenames(items, edits);
     try {
-      const res = await templatesApi.install(tpl.id, { space_id: spaceId, engine, model, renames });
+      const res = await templatesApi.install(tpl.id, { space_id: spaceId, engine, model, effort, renames });
       const list = normalizeCreated(res?.created, items, renames);
       // 服务端没回 created 也算装好：结果页至少列出预览里的东西（没法跳）
       setCreated(list.length ? list : items.map((i) => ({ kind: i.kind, id: '', name: finalName(i, edits) })));
@@ -154,12 +156,12 @@ export function InstallDialog({
             <EngineModelFields
               engine={engine}
               model={model}
-              effort=""
-              withEffort={false}
+              effort={effort}
               disabled={busy}
               onChange={(p) => {
                 if (p.engine) setEngine(p.engine);
                 if (p.model !== undefined) setModel(p.model);
+                if (p.effort !== undefined) setEffort(p.effort);
               }}
             />
           </FormSection>
@@ -174,7 +176,7 @@ export function InstallDialog({
             <Button variant="secondary" onClick={close} disabled={busy}>
               {t('cancel')}
             </Button>
-            <Button variant="cta" onClick={() => void install()} disabled={!items?.length || hasProblems || busy} loading={busy}>
+            <Button variant="cta" onClick={() => void install()} disabled={!items?.length || hasProblems || !model || busy} loading={busy}>
               {t('install.submit')}
             </Button>
           </div>

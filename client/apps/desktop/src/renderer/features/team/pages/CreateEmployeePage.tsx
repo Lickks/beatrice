@@ -330,7 +330,8 @@ export function CreateEmployeePage() {
   const elapsed = useElapsedSeconds(busy && step === 'ai');
   const duplicating = !!duplicateId;
   const missingName = !draft.name.trim();
-  const blocked = step === 'form' && (missingName || nameTaken);
+  const missingModel = !draft.model;
+  const blocked = step === 'form' && (missingName || nameTaken || missingModel);
 
   const pageTitle = (
     <span className="flex min-w-0 items-center gap-2">
@@ -462,7 +463,7 @@ export function CreateEmployeePage() {
             )}
             {!error && blocked && (
               <span className={cn('text-12', nameTaken && !missingName ? 'text-[var(--error-fg)]' : 'text-[var(--text-secondary)]')}>
-                {missingName ? t('create.needName') : t('create.nameTaken')}
+                {missingName ? t('create.needName') : nameTaken ? t('create.nameTaken') : t('create.needModel')}
               </span>
             )}
             <Button variant="secondary" size="md" compact onClick={back} disabled={busy}>

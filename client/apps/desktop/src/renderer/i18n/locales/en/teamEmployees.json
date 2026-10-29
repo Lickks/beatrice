@@ -113,6 +113,7 @@
     "recommended": "Recommended",
     "continue": "Continue",
     "needName": "Enter a name to create it",
+    "needModel": "Pick a model to create it",
     "nameTaken": "Name already taken — change it to create",
     "chat": {
       "title": "Keep refining with AI",
@@ -168,9 +169,7 @@
     "starterRemove": "Remove starter",
     "engine": "Engine",
     "model": "Model",
-    "modelDefault": "Engine default",
     "effort": "Thinking effort",
-    "effortDefault": "Default",
     "access": "Access",
     "memory": "Memory",
     "concurrency": "Max concurrent runs",
@@ -182,7 +181,6 @@
     "sectionRuntime": "Runtime",
     "modelHint": "Same model catalog as a new Solo session.",
     "modelLoadFailed": "Couldn't load the model catalog. Try again later.",
-    "effortNeedsModel": "Pick a model first.",
     "skills": "Skills",
     "skillsHint": "Pick team space skills for it. You can change them later on the Skills & MCP tab.",
     "skillsEmpty": "No skills in this team space yet. You can add them on the Skills & MCP tab later.",
@@ -254,7 +252,8 @@
     "mcpRedacted": "Configured (visible to the owner and team space owners/admins only).",
     "mcpInvalid": "MCP configuration must be a JSON object.",
     "nameTaken": "Name is taken; changes save once you pick another",
-    "needName": "Name can't be empty; changes save automatically once it's filled in"
+    "needName": "Name can't be empty; changes save automatically once it's filled in",
+    "needModel": "Pick a model; changes save automatically"
   },
   "transfer": {
     "title": "Transfer {{name}}",

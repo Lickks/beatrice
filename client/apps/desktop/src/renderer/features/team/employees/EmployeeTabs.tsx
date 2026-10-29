@@ -468,7 +468,7 @@ export function SettingsTab({
   };
   const body = settingsBody(draft, accessEditable, manageEditable);
   const dirty = editable && body !== settingsBody(draftOf(employee), accessEditable, manageEditable);
-  const valid = Boolean(draft.name.trim()) && !nameTaken;
+  const valid = Boolean(draft.name.trim()) && !nameTaken && Boolean(draft.model);
 
   const { status, flush } = useAutoSave({
     value: body,
@@ -505,7 +505,7 @@ export function SettingsTab({
               {error.text}
             </p>
           ) : dirty && !valid ? (
-            <span className="text-[var(--error-fg)]">{nameTaken ? t('settings.nameTaken') : t('settings.needName')}</span>
+            <span className="text-[var(--error-fg)]">{nameTaken ? t('settings.nameTaken') : !draft.name.trim() ? t('settings.needName') : t('settings.needModel')}</span>
           ) : status === 'saving' ? (
             <span role="status">{t('common.saving')}</span>
           ) : status === 'saved' ? (

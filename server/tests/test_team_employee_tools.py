@@ -12,7 +12,7 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
 
 def _api_employee(e: Env, actor: dict, name: str, **body: Any) -> str:
-    r = e.h.client.post(f"/team/v1/spaces/{e.space}/employees", json={"name": name, "engine": "claude", **body},
+    r = e.h.client.post(f"/team/v1/spaces/{e.space}/employees", json={"name": name, "engine": "claude", "model": "m1", **body},
                         headers=actor["headers"])
     assert r.status_code == 200, r.text
     return r.json()["result"]["id"]
@@ -40,7 +40,7 @@ def test_create_and_copy_hidden_until_switch_is_on() -> None:
     token, _ = e.token()
     assert {"employee_archive", "employee_restore", "employee_avatar"} <= _names(e, token)
     assert not {"employee_create", "employee_copy"} & _names(e, token)
-    for name, args in (("employee_create", {"name": "N", "engine": "claude"}), ("employee_copy", {"employee_id": e.emp})):
+    for name, args in (("employee_create", {"name": "N", "engine": "claude", "model": "m1"}), ("employee_copy", {"employee_id": e.emp})):
         r = e.call(token, name, args)
         assert r.status_code == 404 and r.json()["code"] == "UNKNOWN_TOOL", r.text
         assert name not in r.json()["data"]["available"]
@@ -75,7 +75,7 @@ def test_create_tool_makes_private_employee_owned_by_my_owner() -> None:
     assert _allow(e, e.emp).status_code == 200
     token, _ = e.token()
     before = len(e.h.pushed)
-    made = e.ok(token, "employee_create", {"name": "Helper", "engine": "codex", "instructions": "do it",
+    made = e.ok(token, "employee_create", {"name": "Helper", "engine": "codex", "model": "gpt-x", "instructions": "do it",
                                            "conversation_starters": [{"label": "a", "prompt": "b"}],
                                            "max_concurrent_tasks": 2})
     assert (made["owner_id"], made["access"], made["engine"], made["max_concurrent"]) == (e.alice["id"], "private",
@@ -83,11 +83,11 @@ def test_create_tool_makes_private_employee_owned_by_my_owner() -> None:
     assert made["allow_manage_employees"] is False and made["instructions"] == "do it"
     assert len(e.h.pushed) == before + 1 and e.h.pushed[-1][1]["id"] == made["id"]
     assert e.h.store.get_user(made["id"])["kind"] == "ai"
-    assert e.call(token, "employee_create", {"name": "Helper", "engine": "claude"}).json()["code"] == \
+    assert e.call(token, "employee_create", {"name": "Helper", "engine": "claude", "model": "m1"}).json()["code"] == \
         "team_employee_name_taken"
     # 环境变量、MCP、Access 留给人
     for extra in ({"custom_env": {"A": "b"}}, {"mcp_config": {}}, {"access": "space"}):
-        assert e.call(token, "employee_create", {"name": "X", "engine": "claude", **extra}).status_code == 400
+        assert e.call(token, "employee_create", {"name": "X", "engine": "claude", "model": "m1", **extra}).status_code == 400
     # 新员工自己没开关，看不到新建
     t2, _ = e.token(employee=made["id"])
     assert "employee_create" not in _names(e, t2)

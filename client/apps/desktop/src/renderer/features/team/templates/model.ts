@@ -59,7 +59,7 @@ export const templatesApi = {
   withdraw: (id: string) => teamApi.post(`/team/v1/templates/${encodeURIComponent(id)}/withdraw`, {}),
   preview: (id: string, spaceId: string) =>
     teamApi.post<{ items?: unknown[] }>(`/team/v1/templates/${encodeURIComponent(id)}/preview`, { space_id: spaceId }),
-  install: (id: string, body: { space_id: string; engine: string; model: string; renames: Record<string, string> }) =>
+  install: (id: string, body: { space_id: string; engine: string; model: string; effort: string; renames: Record<string, string> }) =>
     teamApi.post<{ created?: unknown }>(`/team/v1/templates/${encodeURIComponent(id)}/install`, body),
 };
 

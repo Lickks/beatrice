@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from lab import Cp, Node, acc_name
-from test_team_employees import add_member, new_employee, space_with_employees
+from test_team_employees import add_member, lab_model, new_employee, space_with_employees
 from test_team_tools import (
     ENGINES,
     by_employee,
@@ -90,7 +90,7 @@ def test_tools_follow_switch_and_manage_permission(cp: Cp, me: Node, engine: str
             "for it to finish. Then stop; do nothing else."))
         token = run_token(node_id, emp["username"])
         # 开关关着：新建、复制不在工具里，直接调也是 unknown tool
-        for name, args in (("employee_create", {"name": acc_name("t"), "engine": "claude"}),
+        for name, args in (("employee_create", {"name": acc_name("t"), "engine": "claude", "model": lab_model(me, sid, "claude")}),
                            ("employee_copy", {"employee_id": target["id"]})):
             status, body = tool_via_node(node_id, token, name, args)
             assert status == 404, f"开关关着 {name} 还能调: {status} {body!r:.300}"
@@ -111,7 +111,7 @@ def test_tools_follow_switch_and_manage_permission(cp: Cp, me: Node, engine: str
         # 空间 owner 打开开关：马上能建、能复制；新员工归我、私有、开关关着
         must(team("PATCH", f"/employees/{emp['id']}", me, {SWITCH: True}), "打开开关")
         name = acc_name("tool")
-        status, body = tool_via_node(node_id, token, "employee_create", {"name": name, "engine": "codex"})
+        status, body = tool_via_node(node_id, token, "employee_create", {"name": name, "engine": "codex", "model": lab_model(me, sid, "codex")})
         assert status == 200, f"{status} {body!r:.300}"
         created = body["result"]
         assert (created["name"], created["engine"], created["access"], created[SWITCH]) == (name, "codex", "private", False)
@@ -122,7 +122,7 @@ def test_tools_follow_switch_and_manage_permission(cp: Cp, me: Node, engine: str
         adopt(me, sid, made)
         # 关回去又不见了
         must(team("PATCH", f"/employees/{emp['id']}", me, {SWITCH: False}), "关掉开关")
-        status, _ = tool_via_node(node_id, token, "employee_create", {"name": acc_name("t"), "engine": "claude"})
+        status, _ = tool_via_node(node_id, token, "employee_create", {"name": acc_name("t"), "engine": "claude", "model": lab_model(me, sid, "claude")})
         assert status == 404, "关掉开关后 employee_create 还在"
         wait_run(me, issue["id"])
 

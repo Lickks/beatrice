@@ -216,6 +216,18 @@ def test_tool_call_identity_from_token() -> None:
     assert {"name": "test", "tool_count": 1} in cats["categories"]
 
 
+def test_run_of_employee_without_model_fails_instead_of_dispatching() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    with h.ctx.session() as s:
+        s.get(tm.TeamEmployee, x.emp).model = ""
+    run_id = enqueue(h, x)["run_id"]
+    assert poll(h) == []
+    with h.ctx.session() as s:
+        run = s.get(tm.TeamRun, run_id)
+        assert (run.status, run.failure_reason) == ("failed", "model_missing")
+
+
 def test_claim_payload_carries_disabled_runtime_skills() -> None:
     h = TeamHarness()
     x = setup(h)

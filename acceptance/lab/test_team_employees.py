@@ -419,3 +419,19 @@ def test_missing_or_foreign_employee_and_squad_are_404(cp: Cp, me: Node, tmp_acc
             r = team("GET", path, other)
             assert r.status == 404, f"非成员读 {path} 应 404: {r.status} {r.body!r:.200}"
             assert team("GET", path, me).ok
+
+
+@pytest.mark.case("W-957")
+def test_model_is_required_when_creating_updating_and_switching_engine(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        for body in ({}, {"model": ""}):
+            r = team("POST", f"/spaces/{sid}/employees", me, {"name": acc_name("emp"), "engine": "claude", **body})
+            assert (r.status, r.code) == (400, "team_employee_invalid"), f"没带模型也建出来了: {r.status} {r.body!r:.300}"
+        emp = new_employee(me, sid, made, effort="")
+        url = f"/employees/{emp['id']}"
+        assert team("PATCH", url, me, {"model": ""}).status == 400, "模型改成空也收了"
+        r = team("PATCH", url, me, {"engine": "codex"})
+        assert (r.status, r.code) == (400, "team_employee_invalid"), f"换引擎没带模型也收了: {r.status} {r.body!r:.300}"
+        model = lab_model(me, sid, "codex")
+        after = must(team("PATCH", url, me, {"engine": "codex", "model": model}), "换引擎并带上模型")
+        assert (after["engine"], after["model"], after["effort"]) == ("codex", model, "")

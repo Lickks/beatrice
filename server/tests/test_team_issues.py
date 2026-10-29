@@ -44,7 +44,7 @@ class Env:
     def employee(self, owner: dict, *, access: str = "private", archived: bool = False) -> str:
         ai = self.h.store.create_user(username=f"emp_{uuid.uuid4().hex[:8]}", password="x", kind="ai")
         with self.h.ctx.session() as s:
-            s.add(tm.TeamEmployee(user_id=ai["id"], space_id=self.space, owner_id=owner["id"], name="Bot",
+            s.add(tm.TeamEmployee(model="m", user_id=ai["id"], space_id=self.space, owner_id=owner["id"], name="Bot",
                                   engine="claude", access=access, access_members_json=[], starters_json=[],
                                   custom_env_json={}, mcp_config_json={},
                                   archived_at=iso() if archived else None, created_at=iso(), updated_at=iso()))
