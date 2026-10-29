@@ -1946,8 +1946,8 @@ describe('ClaudeCodeAgent runtime settings during rewind window', () => {
     expect(secondQuery.setModel).toHaveBeenCalledWith('claude-opus-4-6[1m]');
     expect(secondQuery.applyFlagSettings).toHaveBeenCalledWith({ effortLevel: 'xhigh' });
     expect(secondQuery.applyFlagSettings).toHaveBeenCalledWith({ fastMode: true });
-    // Cindy 档 'auto' 映射到 SDK 'default'(见 toSdkPermissionMode)。
-    expect(secondQuery.setPermissionMode).toHaveBeenCalledWith('default');
+    // Cindy 档 'auto' 映射到 SDK 'default'(见 toSdkPermissionMode),并把宿主档位作为第二参数传下去。
+    expect(secondQuery.setPermissionMode).toHaveBeenCalledWith('default', 'auto');
 
     await handle.close();
   });
