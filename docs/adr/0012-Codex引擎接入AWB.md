@@ -159,8 +159,7 @@ Server 侧代理 codex 是**完全不同的两条路径，命名极易混淆**�
 原决策 3 写「两种模式共用现有的全局开关 `engine_auth.mode`（不按引擎分开存）」。
 实际需要支持 **Claude 走订阅、Codex 走网关** 共存，所以改成：
 
-- Claude 的模式存 `engine_auth.mode`（沿用旧 key，滚动升级期间旧节点/旧 CP 读它仍
-  拿到正确值）；Codex 的模式存 `engine_auth.mode.codex`。
+- Claude 的模式存 `engine_auth.mode`（库里已存配置的键名，不改名）；Codex 的模式存 `engine_auth.mode.codex`。
 - `engine_auth.get_mode(engine)` / `set_mode(mode, engine=...)` / `status(engine)`
   全部按引擎取值，缺省 claude 保持既有调用方行为。
 - `build_child_env` 按 `engine` 取自己的模式，并把 engine 传给 `finalize_child_env`
