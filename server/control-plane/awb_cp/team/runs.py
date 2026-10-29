@@ -73,6 +73,7 @@ RETRYABLE = {
     "codex_semantic_inactivity",
     "agent_error.provider_network",
     "skill_bundle_unavailable",
+    "resume_invalid",
 }
 #: Beatrice 账号额度用完。Multica 把额度失败交给人手动重试（要去充值）；Beatrice 的额度
 #: 到点自己重置，不用人处理，所以排到重置时刻自动重跑，也不占重试次数（ADR-0024 第 24 条）。
@@ -81,6 +82,7 @@ QUOTA_EXHAUSTED = "quota.window_exhausted"
 QUOTA_RETRY_FALLBACK_SEC = 15 * 60
 #: 会污染会话、不能再续接的失败（Multica ResumeUnsafeFailure）
 RESUME_UNSAFE = {
+    "resume_invalid",
     "iteration_limit",
     "agent_fallback_message",
     "api_invalid_request",
@@ -658,20 +660,22 @@ class RunService:
         }
 
     def _prior_session(self, session: Session, run: tm.TeamRun) -> dict[str, Any] | None:
-        """续接键：同一数字员工同一任务（或对话）最近一次有会话 id 的结束运行（Multica GetLastTaskSession）。"""
+        """续接键：同一数字员工同一任务（或对话）最近一次有会话 id 的结束运行（Multica GetLastTaskSession）。
+        会话号只在同一引擎里有意义：员工换过引擎后，旧引擎的会话号交给新引擎只会报 No conversation found。"""
         if run.rerun_of_run_id:
             src = session.get(tm.TeamRun, run.rerun_of_run_id)
             if src is None:
                 return None
-            sid = None if (src.failure_reason in RESUME_UNSAFE) else src.session_id
+            sid = None if (src.failure_reason in RESUME_UNSAFE or src.engine != run.engine) else src.session_id
             return {"session_id": sid, "work_dir": src.work_dir} if (sid or src.work_dir) else None
         if run.retry_of_run_id:
             parent = session.get(tm.TeamRun, run.retry_of_run_id)
             if parent is not None and (parent.session_id or parent.work_dir):
-                sid = None if parent.failure_reason in RESUME_UNSAFE else parent.session_id
+                sid = None if (parent.failure_reason in RESUME_UNSAFE or parent.engine != run.engine) else parent.session_id
                 return {"session_id": sid, "work_dir": parent.work_dir}
         q = select(tm.TeamRun).where(
             tm.TeamRun.employee_id == run.employee_id,
+            tm.TeamRun.engine == run.engine,
             tm.TeamRun.status.in_(TERMINAL),
             tm.TeamRun.session_id.is_not(None),
             tm.TeamRun.id != run.id,

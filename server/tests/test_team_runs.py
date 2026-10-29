@@ -307,3 +307,82 @@ def test_retry_same_run_twice_returns_the_first_retry_until_it_finishes() -> Non
         s.get(tm.TeamRun, one["run_id"]).status = "failed"  # 这次重试也失败了：可以再重试一次
     three = h.client.post(path, headers=x.alice["headers"]).json()["result"]
     assert three["run_id"] != one["run_id"] and three["status"] == "queued"
+
+
+def switch_engine(h: TeamHarness, x: SimpleNamespace, engine: str) -> None:
+    with h.ctx.session() as s:
+        s.get(tm.TeamEmployee, x.emp).engine = engine
+
+
+def hand_back_to_human(h: TeamHarness) -> None:
+    """任务停在 in_review：运行结束后不会再排一次「下一步谁推」的纠偏运行，插进来抢队首。"""
+    with h.ctx.session() as s:
+        s.get(tm.TeamIssue, "tis").status = "in_review"
+
+
+def finish(h: TeamHarness, run_id: str, session_id: str) -> None:
+    poll(h)
+    node(h, f"runs/{run_id}/start", {"work_dir": "/w"})
+    node(h, f"runs/{run_id}/complete", {"output": "ok", "session_id": session_id})
+
+
+def test_resume_only_picks_sessions_of_the_same_engine() -> None:
+    """员工换过引擎：旧引擎的会话号不能交给新引擎（Claude 会报 No conversation found）；换回去后原来的会话仍可续接。"""
+    h = TeamHarness()
+    x = setup(h)
+    hand_back_to_human(h)
+    first = enqueue(h, x)["run_id"]
+    finish(h, first, "sdk-claude")
+
+    switch_engine(h, x, "codex")
+    second = enqueue(h, x, trigger_source="mention", trigger_comment_id=add_comment(h, x.alice["id"]))["run_id"]
+    assert poll(h)[0]["run"]["resume"] is None
+    node(h, f"runs/{second}/start", {"work_dir": "/w"})
+    node(h, f"runs/{second}/complete", {"output": "ok", "session_id": "th-codex"})
+
+    third = enqueue(h, x, trigger_source="mention", trigger_comment_id=add_comment(h, x.alice["id"]))["run_id"]
+    assert poll(h)[0]["run"]["resume"] == {"session_id": "th-codex", "work_dir": "/w"}
+    node(h, f"runs/{third}/start", {"work_dir": "/w"})
+    node(h, f"runs/{third}/complete", {"output": "ok", "session_id": "th-codex"})
+
+    switch_engine(h, x, "claude")
+    enqueue(h, x, trigger_source="mention", trigger_comment_id=add_comment(h, x.alice["id"]))
+    assert poll(h)[0]["run"]["resume"] == {"session_id": "sdk-claude", "work_dir": "/w"}
+
+
+def test_retrying_a_failed_run_does_not_resume_another_engines_session() -> None:
+    """失败的运行是旧引擎的：员工换引擎后点「重试这次运行」，不带旧会话号，工作目录照留。"""
+    h = TeamHarness()
+    x = setup(h)
+    first = enqueue(h, x)["run_id"]
+    poll(h)
+    node(h, f"runs/{first}/start", {"work_dir": "/w"})
+    node(h, f"runs/{first}/fail", {"failure_reason": "agent_error.unknown", "error": "boom", "session_id": "sdk-claude"})
+    switch_engine(h, x, "codex")
+    again = h.client.post(f"/team/v1/runs/{first}/retry", headers=x.alice["headers"]).json()["result"]
+    cmd = poll(h)[0]["run"]
+    assert cmd["run_id"] == again["run_id"] and cmd["engine"] == "codex"
+    assert cmd["resume"] == {"session_id": None, "work_dir": "/w"}
+
+
+def test_resume_invalid_failure_retries_fresh_and_never_reuses_the_dead_session() -> None:
+    """续接号在引擎那边不存在（换项目换了目录、节点丢了转录）：这次失败自动重试一次，重试不带会话号，之后的运行也不再续接它。"""
+    h = TeamHarness()
+    x = setup(h)
+    hand_back_to_human(h)
+    finish(h, enqueue(h, x)["run_id"], "sdk-1")
+    second = enqueue(h, x, trigger_source="mention", trigger_comment_id=add_comment(h, x.alice["id"]))["run_id"]
+    assert poll(h)[0]["run"]["resume"]["session_id"] == "sdk-1"
+    node(h, f"runs/{second}/start", {"work_dir": "/w"})
+    node(h, f"runs/{second}/fail", {"failure_reason": "resume_invalid", "session_id": "sdk-1",
+                                    "error": '["No conversation found with session ID: sdk-1"]'})
+    with h.ctx.session() as s:
+        retry = s.query(tm.TeamRun).filter(tm.TeamRun.retry_of_run_id == second).one()
+        assert retry.status == "queued" and retry.attempt == 2
+        retry_id = retry.id
+    cmd = poll(h)[0]["run"]
+    assert cmd["run_id"] == retry_id and cmd["resume"]["session_id"] is None
+    node(h, f"runs/{retry_id}/start", {"work_dir": "/w"})
+    node(h, f"runs/{retry_id}/complete", {"output": "ok", "session_id": "sdk-2"})
+    enqueue(h, x, trigger_source="mention", trigger_comment_id=add_comment(h, x.alice["id"]))
+    assert poll(h)[0]["run"]["resume"]["session_id"] == "sdk-2"

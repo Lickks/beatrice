@@ -173,6 +173,7 @@ describe('UsagePage failure mix and offender sort', () => {
     expect(failureClassOf('quota.window_exhausted')).toBe('rate_limit');
     expect(failureClassOf('environment_prepare_failed')).toBe('runtime');
     expect(failureClassOf('agent_error.context_overflow')).toBe('agent');
+    expect(failureClassOf('resume_invalid')).toBe('agent');
     expect(failureClassOf('something_new')).toBe('other');
     expect(failureMix([['timeout', 1], ['agent_error.provider_network', 2], ['agent_error.provider_server_error', 2]]))
       .toEqual([['provider', 4], ['timeout', 1]]);

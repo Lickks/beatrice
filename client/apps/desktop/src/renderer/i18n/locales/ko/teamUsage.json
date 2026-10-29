@@ -155,6 +155,7 @@
     "queued_expired": "Expired in queue",
     "timeout": "Timed out",
     "codex_semantic_inactivity": "오랫동안 출력 없음",
+    "resume_invalid": "세션 재개 불가",
     "idle_watchdog": "응답 없어 중지됨",
     "runtime_offline": "Node offline",
     "runtime_recovery": "Interrupted by node restart",

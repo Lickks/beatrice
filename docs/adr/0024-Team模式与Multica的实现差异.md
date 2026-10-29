@@ -166,6 +166,7 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
     链接只认 http / https 开头、每项不超过 2048 字符（Multica 前端只检查是 URL）。
 36. **数字员工「运行」页签的任务编号和标题随运行列表一起返回。** Multica 员工的运行列表前端对每条任务运行再取一次任务详情（N+1）；这里 `GET /spaces/{id}/runs` 的每一行直接带 `issue_identifier` / `issue_title`（一次批量查询），客户端不再逐行请求。其余字段与行为不变。
 37. **技能文件重命名在服务端做，「我的任务」多一个「全部」页签（第六轮 gap6-more）。** Multica 重命名文件是客户端改整张文件列表再整体保存；我们加了 `PATCH /v1/skills/{id}/files/{file_id}`（`path` + `expected_version`），文件 id 和内容不变、产生新版本，重名返回 409 `team_skill_file_exists`，SKILL.md 保留名返回 400，版本过期返回 409，这样版本史里能看到是改名而不是删一个建一个。空间唤醒清单接口多返回 `employees`（筛选下拉的选项，不受当前筛选影响），搜索同时匹配数字员工名。「我的任务」的「我的数字员工和小队」页签（`involved`）就是 Multica 的「我的智能体和小队」，叫法不同；多的「全部」页签（`my-issues?scope=all`）是分给我、我创建、我的数字员工和小队三者的并集，默认页签仍是「分配给我」。仍与 Multica 不同：没有存视图 / 视图栏，没有「只看运行中的智能体」开关。
+38. **续接只认同引擎的会话，续接号失效自动用完整提示词重来。** Beatrice 的数字员工可以改引擎，旧引擎的会话号交给新引擎会报 `No conversation found`。续接选择（`runs.py` 的 `_prior_session`）只取和这次运行同引擎的运行；仍然续接不上（任务换项目换了目录、节点丢了转录）时，节点报 `resume_invalid`（Claude 的「No conversation found」，Codex 的 `thread/resume` 失败），控制面按可续接失败自动重试一次，重试不带会话号、提示词按完整版生成，并且之后的运行不再续接这条失败记录的会话号。
 
 ### 五、额度
 

@@ -36,7 +36,8 @@ def req(**kw) -> TurnRequest:  # noqa: ANN003
 class FakeCcMgr:
     """最小 cc-mgr：hello / query/start / query/send / query/close，回放一轮 SDK 事件。"""
 
-    def __init__(self, *, steer_followup: bool = False) -> None:
+    def __init__(self, *, steer_followup: bool = False, resume_error: bool = False) -> None:
+        self.resume_error = resume_error
         self.tmp = tempfile.mkdtemp()
         self.path = Path(self.tmp) / "cc.sock"
         self.received: list[dict] = []
@@ -77,6 +78,11 @@ class FakeCcMgr:
                     event({"type": "system", "subtype": "init", "session_id": "sdk-123"})
                 if msg["method"] == "query/send":
                     sends += 1
+                    if self.resume_error:
+                        event({"type": "result", "subtype": "error_during_execution", "is_error": True,
+                               "errors": ["No conversation found with session ID: 01a177d4-4030-7950-b231-cc2f8b226025"],
+                               "session_id": "sdk-phantom", "usage": {}})
+                        continue
                     if sends == 1:
                         send({"type": "request", "id": 900, "method": "approval/request",
                               "params": {"sessionId": "team-run1", "kind": "permission", "toolName": "Bash"}})
@@ -144,9 +150,6 @@ def test_codex_turn_drives_app_server() -> None:
             if "method" not in msg:
                 continue
             method = msg["method"]
-            if method == "thread/resume":
-                ws.send(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "error": {"message": "no rollout found"}}))
-                continue
             result: dict = {}
             if method == "thread/start":
                 result = {"thread": {"id": "th-1"}}
@@ -169,7 +172,7 @@ def test_codex_turn_drives_app_server() -> None:
     codex = SimpleNamespace(ensure_daemon=lambda op: None, control_socket=lambda op_id: Path(path),
                             _refreshed_tokens=lambda op_id: {"accessToken": "x"})
     sink = Sink()
-    result = CodexTurn(codex=codex, operator=SimpleNamespace(id="op"), req=req(resume_id="th-old"), sink=sink,
+    result = CodexTurn(codex=codex, operator=SimpleNamespace(id="op"), req=req(), sink=sink,
                        shell_env={"PATH": "/bin", "GITLAB_TOKEN": "g"}).run()
     server.shutdown()
     assert result.failure_reason is None and result.output == "codex done" and result.session_id == "th-1"
@@ -185,7 +188,41 @@ def test_codex_turn_drives_app_server() -> None:
     assert [m["type"] for m in sink.messages] == ["tool_use", "tool_result", "text"]
 
 
+def test_claude_resume_miss_is_resume_invalid() -> None:
+    """续接号在 Claude 那边不存在：报 resume_invalid，让控制面作废它、用完整提示词重来；会话号里带 403 之类数字也不能被当成认证失败。"""
+    fake = FakeCcMgr(resume_error=True)
+    result = ClaudeTurn(ccmgr=fake, operator=SimpleNamespace(id="op"), req=req(resume_id="th-codex"), sink=Sink()).run()
+    assert result.failure_reason == "resume_invalid" and "No conversation found" in result.error
+
+
+def test_codex_resume_miss_is_resume_invalid_not_silent_fresh() -> None:
+    from websockets.sync.server import unix_serve
+
+    path = os.path.join(tempfile.mkdtemp(), "codex.sock")
+    received: list[dict] = []
+
+    def handler(ws):  # noqa: ANN001
+        for raw in ws:
+            msg = json.loads(raw)
+            received.append(msg)
+            if "method" in msg:
+                reply = ({"error": {"message": "no rollout found for thread id th-old"}}
+                         if msg["method"] == "thread/resume" else {"result": {}})
+                ws.send(json.dumps({"jsonrpc": "2.0", "id": msg["id"], **reply}))
+
+    server = unix_serve(handler, path, compression=None)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    codex = SimpleNamespace(ensure_daemon=lambda op: None, control_socket=lambda op_id: Path(path))
+    result = CodexTurn(codex=codex, operator=SimpleNamespace(id="op"), req=req(resume_id="th-old"), sink=Sink(),
+                       shell_env={}).run()
+    server.shutdown()
+    assert result.failure_reason == "resume_invalid"
+    assert not any(m.get("method") in ("thread/start", "turn/start") for m in received)
+
+
 def test_classify_error() -> None:
+    assert classify_error("No conversation found with session ID: 01a177d4-4030-7950-b231-cc2f8b226025") == "resume_invalid"
+    assert classify_error('["No conversation found with session ID: x-502-y"]') == "resume_invalid"
     assert classify_error("API Error: 529 overloaded") == "agent_error.provider_capacity_or_rate_limit"
     assert classify_error("socket hang up") == "agent_error.provider_network"
     assert classify_error("weird") == "agent_error.unknown"

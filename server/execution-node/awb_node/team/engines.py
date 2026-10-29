@@ -96,6 +96,9 @@ def window_exhausted_error(message: str, resets_at: int | None) -> str:
 def classify_error(text: str) -> str:
     """把引擎报错归到 Multica 的 agent_error.* 原因码（决定能不能自动重试）。"""
     low = (text or "").lower()
+    # 会话号里的数字串（如 …-4030-…）会撞上下面的状态码关键字，先认
+    if "no conversation found" in low:
+        return "resume_invalid"
     # 余额 / 额度不足常带着 403 回来（「403 Insufficient account balance」），先认额度，免得让人去查凭证
     if any(k in low for k in ("quota", "402", "account balance", "insufficient balance", "credit balance", "余额", "额度")):
         return "agent_error.provider_quota_limit"
@@ -187,7 +190,10 @@ class ClaudeTurn:
             raise EngineError(f"cc-mgr {method} timed out", "timeout")
         error = box.get("error")
         if error:
-            raise EngineError(str(error.get("message") or method), str(error.get("code") or "agent_error.process_failure"))
+            message = str(error.get("message") or method)
+            reason = "resume_invalid" if classify_error(message) == "resume_invalid" else str(
+                error.get("code") or "agent_error.process_failure")
+            raise EngineError(message, reason)
         return box.get("result")
 
     def _reader(self) -> None:
@@ -676,7 +682,10 @@ class CodexTurn:
             try:
                 thread = self._call("thread/resume", {"threadId": self.req.resume_id, **params}, 120)
             except EngineError as error:
-                log.info("codex resume failed, starting fresh: %s", error)
+                # 续接不上就让控制面作废这个会话号、用完整提示词重来；这里静默新开会拿着「已续接」的提示词失忆
+                if error.reason in ("agent_error.unknown", "agent_error.process_failure"):
+                    raise EngineError(str(error), "resume_invalid") from error
+                raise
         if thread is None:
             thread = self._call("thread/start", params, 120)
         self._thread_id = str(((thread or {}).get("thread") or {}).get("id") or self.req.resume_id or "")

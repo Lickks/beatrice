@@ -204,6 +204,7 @@ const REASON_CLASS: Record<string, FailureClass> = {
   environment_prepare_failed: 'runtime',
   'agent_error.process_failure': 'agent',
   codex_resume_oversized: 'agent',
+  resume_invalid: 'agent',
   'agent_error.empty_or_unparseable_output': 'agent',
   'agent_error.context_overflow': 'agent',
   iteration_limit: 'agent',
