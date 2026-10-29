@@ -1,5 +1,5 @@
-// Team · 提交后页面跟着新内容走（桌面）：D-1804 任务详情发评论、D-1805 讨论里回复、D-1807 点快捷操作、D-1808 添加环境变量。
-// 目标详情发评论的 D-1806 在 teamgoals.test.mjs。
+// Team · 提交后页面跟着新内容走（桌面）：D-1810 任务详情发评论、D-1811 讨论里回复、D-1813 点快捷操作、D-1814 添加环境变量。
+// 目标详情发评论的 D-1812 在 teamgoals.test.mjs。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾停掉触发的运行，删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -108,7 +108,7 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-test(acc.case('D-1804', '任务详情里发评论：时间线很长、停在最上面，发完页面滚到新评论，它不被评论框盖住'), async () => {
+test(acc.case('D-1810', '任务详情里发评论：时间线很长、停在最上面，发完页面滚到新评论，它不被评论框盖住'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space);
   await fillTimeline(issue);
@@ -123,7 +123,7 @@ test(acc.case('D-1804', '任务详情里发评论：时间线很长、停在最�
   await until(() => bottomVisible(mine), '发完评论后新评论还在视口外或被评论框盖住');
 });
 
-test(acc.case('D-1805', '讨论里回复：这条讨论的底边贴着评论框上沿时发出回复，页面跟着滚，新回复不被评论框盖住'), async () => {
+test(acc.case('D-1811', '讨论里回复：这条讨论的底边贴着评论框上沿时发出回复，页面跟着滚，新回复不被评论框盖住'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space);
   const ids = await fillTimeline(issue, 12);
@@ -148,7 +148,7 @@ test(acc.case('D-1805', '讨论里回复：这条讨论的底边贴着评论框�
   await until(() => bottomVisible(thread), '发完回复后这条讨论的底边还在评论框下面');
 });
 
-test(acc.case('D-1807', '任务侧栏点快捷操作：时间线很长、停在最上面，提示已开始后页面滚到新出现的折叠卡片'), async () => {
+test(acc.case('D-1813', '任务侧栏点快捷操作：时间线很长、停在最上面，提示已开始后页面滚到新出现的折叠卡片'), async () => {
   const space = await createSpace();
   const emp = await createEmployee(space);
   const qa = await api('POST', `/team/v1/spaces/${space.id}/quick-actions`, {
@@ -165,7 +165,7 @@ test(acc.case('D-1807', '任务侧栏点快捷操作：时间线很长、停在�
   await until(() => bottomVisible(card), '点完快捷操作后新卡片还在视口外');
 });
 
-test(acc.case('D-1808', '数字员工的环境变量页签：连点「添加变量」，光标落进最新一行的名称，且这一行在视口里'), async () => {
+test(acc.case('D-1814', '数字员工的环境变量页签：连点「添加变量」，光标落进最新一行的名称，且这一行在视口里'), async () => {
   const space = await createSpace();
   const emp = await createEmployee(space);
   await go(page, `#/team/${space.id}/employees/${emp.id}`);

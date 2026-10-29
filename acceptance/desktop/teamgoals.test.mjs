@@ -277,7 +277,7 @@ test(acc.case('D-453', '收件箱里的目标通知写目标标题和类型，�
   await until(async () => (await row.getAttribute('aria-current')) === 'true', '回到收件箱后没有选中原来那条通知');
 });
 
-test(acc.case('D-1806', '目标详情页发留言：动态已经很长、页面停在最下面的留言框，发完页面跟着滚，新留言和留言框都留在视口里'), async () => {
+test(acc.case('D-1812', '目标详情页发留言：动态已经很长、页面停在最下面的留言框，发完页面跟着滚，新留言和留言框都留在视口里'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const goal = await newGoal(me.token, space.id, emp);
