@@ -4,7 +4,6 @@
 同一任务的多条通知由客户端合并成一行；归档是任务级的（同组一起归档 / 恢复）。
 
 - ``GET  /team/v1/spaces/{id}/inbox``                    未归档通知（新在前）
-- ``GET  /team/v1/spaces/{id}/inbox/archived``           已归档最近 500 条（旧客户端用；该任务还有未归档通知的整组不出现）
 - ``GET  /team/v1/spaces/{id}/inbox/archived/page``      已归档按组游标分页 + 服务端筛选 → ``{items, next_cursor, has_more}``
 - ``GET  /team/v1/spaces/{id}/inbox/archived/facets``    已归档筛选计数 → ``{statuses, priorities, actors, unread_count}``
 - ``GET  /team/v1/inbox/unread-summary``                 ``{space_id: 未读任务组数}``（切换器、侧栏）
@@ -78,7 +77,6 @@ PARENT_BUBBLE = {"status_changed"}
 #: 「代理人」订阅（数字员工替某人建的任务）只收这几类 + 进入交接状态的状态变化
 DELEGATED_ALWAYS = {"mentioned", "task_failed", "agent_blocked"}
 LIST_BODY_PREVIEW = 200
-ARCHIVED_LIMIT = 500
 
 
 # ---------------------------------------------------------------------------
@@ -845,17 +843,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             return ok(item_views(session, _active_rows(session, user["id"], [space_id]), preview=True))
-
-    @router.get("/v1/spaces/{space_id}/inbox/archived")
-    def list_archived(space_id: str, user: dict = Depends(current_user)):
-        with ctx.session() as session:
-            require_member(session, space_id, user["id"])
-            active_groups = {_group(r) for r in _active_rows(session, user["id"], [space_id])}
-            rows = [r for r in session.scalars(select(tm.TeamInboxItem).where(
-                tm.TeamInboxItem.recipient_id == user["id"], tm.TeamInboxItem.space_id == space_id,
-                tm.TeamInboxItem.archived.is_(True)).order_by(tm.TeamInboxItem.created_at.desc())
-                .limit(ARCHIVED_LIMIT)) if _group(r) not in active_groups]
-            return ok(item_views(session, rows, preview=True))
 
     @router.get("/v1/spaces/{space_id}/inbox/archived/page")
     def list_archived_page(space_id: str, request: Request, user: dict = Depends(current_user)):

@@ -248,7 +248,7 @@ def test_read_archive_bulk_and_unread_summary() -> None:
     # 归档已读：A 整组归档
     assert e.req("POST", f"/spaces/{e.space}/inbox/archive-all-read", e.bob)["count"] == 2
     assert {i["issue_id"] for i in e.inbox(e.bob)} == {b["id"], c["id"]}
-    archived = e.req("GET", f"/spaces/{e.space}/inbox/archived", e.bob)
+    archived = e.req("GET", f"/spaces/{e.space}/inbox/archived/page", e.bob)["items"]
     assert {i["issue_id"] for i in archived} == {a["id"]}
     # 恢复整组
     e.req("POST", f"/inbox/{archived[0]['id']}/unarchive", e.bob)

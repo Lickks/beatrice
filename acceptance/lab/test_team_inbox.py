@@ -88,7 +88,7 @@ def test_read_unread_archive_and_bulk(me: Node, tmp_account) -> None:
         # 归档已读：a 整组进已归档，b、c 还在
         assert must(team("POST", f"/spaces/{sid}/inbox/archive-all-read", other), "归档已读")["count"] == 2
         assert {i["issue_id"] for i in inbox(other, sid)} == {b["id"], c["id"]}
-        archived = must(team("GET", f"/spaces/{sid}/inbox/archived", other), "已归档")
+        archived = must(team("GET", f"/spaces/{sid}/inbox/archived/page", other), "已归档")["items"]
         assert {i["issue_id"] for i in archived} == {a["id"]}
         must(team("POST", f"/inbox/{archived[0]['id']}/unarchive", other), "取消归档")
         assert a["id"] in {i["issue_id"] for i in inbox(other, sid)}
