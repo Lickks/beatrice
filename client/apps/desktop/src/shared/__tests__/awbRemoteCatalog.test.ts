@@ -41,6 +41,15 @@ describe('awbRemoteCatalog', () => {
     expect(cat.authMode).toBeNull();
   });
 
+  it('does not invent a context window when the Server omits it', () => {
+    const cat = parseAwbRemoteCatalog({
+      models: [{ id: 'no-window-model' }],
+      default_model: 'no-window-model',
+      source: 'gateway',
+    }, 'claude-code');
+    expect(cat.capabilities.availableModels[0]?.contextWindow).toBe(0);
+  });
+
   it('keeps auth_mode from agent_capabilities and model_list', () => {
     const caps = parseAwbRemoteCatalog({
       availableModels: [

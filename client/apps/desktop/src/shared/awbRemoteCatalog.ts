@@ -103,8 +103,9 @@ function modelDisplayName(m: AwbModelWire): string {
 }
 
 function modelContextWindow(m: AwbModelWire): number {
-  const n = Number(m.context_window ?? m.contextWindow ?? 128_000);
-  return Number.isFinite(n) && n > 0 ? n : 128_000;
+  // Server 目录恒带窗口;缺失按「未知」(0)处理,下游一律把 ≤0 当未知,不编数字。
+  const n = Number(m.context_window ?? m.contextWindow);
+  return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
 /**

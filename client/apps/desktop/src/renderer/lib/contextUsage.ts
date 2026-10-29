@@ -15,6 +15,18 @@ export interface AwbCatalogModel {
   contextWindow: number;
 }
 
+function findAwbModelWindow(
+  model: string,
+  awbModels?: ReadonlyArray<AwbCatalogModel> | null,
+): number | undefined {
+  if (!awbModels || awbModels.length === 0) return undefined;
+  const bare = model.endsWith('[1m]') ? model.slice(0, -'[1m]'.length) : model;
+  const hit =
+    awbModels.find((m) => m.id === bare || m.id === model) ??
+    awbModels.find((m) => m.id.endsWith(`/${bare}`));
+  return hit && hit.contextWindow > 0 ? hit.contextWindow : undefined;
+}
+
 /**
  * 从 device capabilities 缓存 / AWB Server catalog 查模型声明的 contextWindow。
  * 拿不到时返回 undefined，由 resolveDisplayContextWindow 兜底到 200K。
@@ -29,13 +41,9 @@ export function getModelContextWindow(
   deviceId?: string,
   awbModels?: ReadonlyArray<AwbCatalogModel> | null,
 ): number | undefined {
+  const serverWindow = findAwbModelWindow(model, awbModels);
+  if (serverWindow) return serverWindow;
   const bare = model.endsWith('[1m]') ? model.slice(0, -'[1m]'.length) : model;
-  if (awbModels && awbModels.length > 0) {
-    const hit =
-      awbModels.find((m) => m.id === bare || m.id === model) ??
-      awbModels.find((m) => m.id.endsWith(`/${bare}`));
-    if (hit && hit.contextWindow > 0) return hit.contextWindow;
-  }
   const list = getModelsForVendor(vendorKey, deviceId);
   const found =
     list.find((m) => m.id === bare || m.id === model) ??
@@ -81,6 +89,8 @@ export function resolveSessionContextUsage({
     sdkContextWindow,
     verifiedContextWindow,
     modelContextWindow: getModelContextWindow(model, vendorKey, deviceId, awbModels),
+    // Server 目录命中 = 该窗口是权威值:SDK 对它报默认 200K 时,更小的 Server 窗口也要生效。
+    serverAuthoritative: findAwbModelWindow(model, awbModels) !== undefined,
   });
   return { contextWindow, percentage: contextUsagePercent(contextTokens, contextWindow) };
 }

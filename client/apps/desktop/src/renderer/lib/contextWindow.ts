@@ -4,6 +4,8 @@ interface ResolveDisplayContextWindowOptions {
   sdkContextWindow: number;
   modelContextWindow?: number;
   verifiedContextWindow?: number | null;
+  /** modelContextWindow 来自 AWB Server 目录:SDK 回默认 200K 时,以它为准(含更小的窗口)。 */
+  serverAuthoritative?: boolean;
 }
 
 /**
@@ -16,6 +18,7 @@ export function resolveDisplayContextWindow({
   sdkContextWindow,
   modelContextWindow,
   verifiedContextWindow,
+  serverAuthoritative,
 }: ResolveDisplayContextWindowOptions): number {
   const configured =
     Number.isFinite(modelContextWindow) && (modelContextWindow ?? 0) > 0
@@ -27,7 +30,9 @@ export function resolveDisplayContextWindow({
       : (configured ?? DEFAULT_CONTEXT_WINDOW);
   }
   const sdk = Math.floor(sdkContextWindow);
-  return configured && sdk <= DEFAULT_CONTEXT_WINDOW && configured > sdk ? configured : sdk;
+  return configured && sdk <= DEFAULT_CONTEXT_WINDOW && (configured > sdk || serverAuthoritative)
+    ? configured
+    : sdk;
 }
 
 /**

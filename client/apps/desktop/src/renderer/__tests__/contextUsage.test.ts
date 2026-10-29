@@ -56,4 +56,15 @@ describe('resolveSessionContextUsage verified route window', () => {
       verifiedContextWindow,
     })).toEqual({ contextWindow: 1_048_576, percentage: 50 });
   });
+
+  it('AWB Server window smaller than the SDK default 200K: the Server window wins', () => {
+    expect(resolveSessionContextUsage({
+      contextTokens: 64_000,
+      sdkContextWindow: 200_000,
+      model: 'small-model',
+      vendorKey: 'cc',
+      awbModels: [{ id: 'small-model', contextWindow: 128_000 }],
+      verifiedContextWindow: null,
+    })).toEqual({ contextWindow: 128_000, percentage: 50 });
+  });
 });
