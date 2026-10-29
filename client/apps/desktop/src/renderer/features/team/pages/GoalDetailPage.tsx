@@ -1,9 +1,9 @@
 /**
  * 目标详情：顶栏「目标」（点回列表）+ 按状态和身份出现的操作（确认计划 / 确认达成 / 退回 / 取消 / 解除停滞）+「属性」开关。
- * 主栏：停滞警示（发生了什么、要你定方向、留言或解除停滞）→ 标题与描述 → 规划中时负责人起草的计划和「确认计划」→
- * 关键结果卡片（当前值 / 目标值、是否达标、走势小图）→ 任务树（谁建的、谁在做、状态）→ 子目标 → 进展时间线和留言框。
- * 右栏：属性（状态、负责人、提出人、截止、上级目标、复盘、停滞阈值、开工前确认计划）和已花额度。
- * 收到 `goal:*`、`goal_update:created`、`goal_kr:changed`、`issue:*` 或 reset 重取；本目标被删回列表。
+ * 主栏：暂停横幅（原因、继续、回答员工提问）→ 停滞警示 → 标题与描述 → 规划中时负责人起草的计划和「确认计划」→
+ * 完成条件（关键结果卡片 + 检查清单）→ 委托单（范围、约束、停止条件、版本）→ 合并请求 → 任务树 → 子目标 → 进展时间线和留言框。
+ * 右栏：属性（状态、负责人、提出人、截止、上级目标、复盘、停滞阈值、自主程度）和已花额度。
+ * 收到 `goal:*`、`goal_update:created`、`goal_kr:changed`、`goal_check:updated`、`issue:*` 或 reset 重取；本目标被删回列表。
  */
 import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Target } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
@@ -23,8 +23,13 @@ import { decodeTeamError, teamApi } from '../api';
 import { useBackLink, type BackLink } from '../components/backLink';
 import { revealBottom } from '../components/scrollFollow';
 import { TeamPage } from '../components/TeamPage';
+import { ContractCard } from '../goals/ContractCard';
 import { CreateGoalDialog } from '../goals/CreateGoalDialog';
+import { DoneConditions } from '../goals/DoneConditions';
 import { GoalStalledTag, GoalStatusIcon, Sparkline } from '../goals/GoalBits';
+import { useGoalErrorText } from '../goals/GoalActionBits';
+import { MergeRequests } from '../goals/MergeRequests';
+import { PauseBanner } from '../goals/PauseBanner';
 import {
   buildIssueTree,
   COMPARATOR_SIGN,
@@ -33,12 +38,14 @@ import {
   type GoalIssue,
   type GoalKeyResult,
   type GoalUpdate,
+  autonomyOf,
   type IssueNode,
   GOAL_STATUS_LOOK,
   goalActions,
   goalProgress,
   krSeries,
   type KrChange,
+  usageTokens,
 } from '../goals/model';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
@@ -103,6 +110,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   const [creatingSub, setCreatingSub] = useState(false);
   const commentRef = useRef<HTMLDivElement>(null);
   const backLink = useBackLink(back);
+  const errorText = useGoalErrorText();
 
   /** 改完让这个目标的详情和列表一起重取 */
   const load = useCallback(() => teamQueryClient.invalidateQueries({ queryKey: goalKeys.all(spaceId) }), [spaceId]);
@@ -120,7 +128,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
       await load();
       return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
       return false;
     } finally {
       setBusy(false);
@@ -227,9 +235,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   );
 
   const usage = goal.usage;
-  const tokens = usage
-    ? (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0) + (usage.cache_read_tokens ?? 0) + (usage.cache_creation_tokens ?? 0)
-    : 0;
+  const tokens = usageTokens(usage);
   const parent = goal.parent_id ? { id: goal.parent_id } : null;
   const aside = (
     <div className="space-y-3 p-3">
@@ -263,7 +269,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
         <PropRow label={t('field.reviewInterval')}>{t(`interval.${goal.review_interval_seconds ?? 'off'}`, { defaultValue: `${goal.review_interval_seconds}s` })}</PropRow>
         {goal.review_interval_seconds != null && goal.next_review_at && <PropRow label={t('field.nextReview')}>{fmtTime(goal.next_review_at)}</PropRow>}
         <PropRow label={t('field.stallThreshold')}>{t('detail.stallCount', { n: goal.unchanged_reviews, threshold: goal.stall_threshold })}</PropRow>
-        <PropRow label={t('field.requirePlanConfirm')}>{goal.require_plan_confirm ? t('detail.yes') : t('detail.no')}</PropRow>
+        <PropRow label={t('field.autonomy')}>{t(`autonomy.${autonomyOf(goal)}`)}</PropRow>
       </Card>
       <Card title={t('detail.usage')}>
         {usage && (usage.run_count ?? 0) > 0 ? (
@@ -282,6 +288,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   return (
     <TeamPage title={crumb} actions={actions} aside={aside}>
       <div className="mx-auto max-w-4xl px-6 pb-10 pt-4">
+        <PauseBanner goal={goal} spaceId={spaceId} canResume={can.resume} />
         {goal.stalled && (
           <div role="alert" className="mb-4 rounded-xl border border-[var(--error-fg)]/30 bg-[var(--error-bg)] px-4 py-3" data-testid="goal-stalled-banner">
             <div className="flex items-center gap-2 text-sm font-medium text-[var(--error-fg)]">
@@ -313,7 +320,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
             {t(`status.${goal.status}`)}
           </span>
           <span>·</span>
-          <span>{t('detail.krMet', { met, total })}</span>
+          <span>{t('detail.doneMet', { met, total })}</span>
           {goal.stalled && <GoalStalledTag />}
         </div>
         {goal.description && (
@@ -342,11 +349,19 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
           </Card>
         )}
 
-        <Section title={t('detail.keyResults')} extra={<span className="text-xs text-[var(--text-tertiary)]">{t('detail.krMet', { met, total })}</span>}>
+        <DoneConditions goal={goal} spaceId={spaceId} canManage={can.manage} canRunChecks={can.runChecks}>
           <div className="grid gap-2 sm:grid-cols-2">
             {goal.key_results.map((kr) => <KrCard key={kr.id} kr={kr} />)}
           </div>
-        </Section>
+        </DoneConditions>
+
+        <ContractCard goal={goal} spaceId={spaceId} canManage={can.manage} usedTokens={tokens} />
+
+        {goal.merge_requests.length > 0 && (
+          <Section title={t('merge.title')} extra={<span className="text-xs text-[var(--text-tertiary)]">{goal.merge_requests.length}</span>}>
+            <MergeRequests items={goal.merge_requests} spaceId={spaceId} canManage={can.manage} />
+          </Section>
+        )}
 
         <Section title={t('detail.issues')} extra={<span className="text-xs text-[var(--text-tertiary)]">{goal.issues.length}</span>}>
           {goal.issues.length ? (
@@ -605,6 +620,7 @@ function UpdateItem({ update: u }: { update: GoalUpdate }) {
         {block(t('timeline.achievements'), u.achievements)}
         {block(t('timeline.nextSteps'), u.next_steps)}
         {block(t('timeline.risks'), u.risks)}
+        {block(t('timeline.abandoned'), u.abandoned ?? '')}
         {decisions.length > 0 && (
           <div className="rounded-lg bg-[var(--warning-bg-soft)] px-3 py-2">
             <div className="text-xs font-medium text-[var(--warning-fg)]">{t('timeline.decisions')}</div>

@@ -157,6 +157,10 @@ describe('inbox model', () => {
     expect(detailLabel(t, item({ type: 'children_done', details: { total: 1 } }), name)).toBe('labels.children_done_total(1)');
     expect(detailLabel(t, item({ type: 'unblock_request', details: { ask: '给密码' } }), name)).toBe('labels.unblock_request(给密码)');
     expect(detailLabel(t, item({ type: 'children_done', details: { stage: 2, total: 3 } }), name)).toBe('labels.children_done_stage_total(2,3)');
+    expect(detailLabel(t, item({ type: 'goal_paused', issue_id: null, details: { goal_id: 'g', reason: 'budget' } }), name)).toBe('labels.goal_paused.budget');
+    expect(detailLabel(t, item({ type: 'goal_question', issue_id: null, body: 'use\nA or B?', details: { goal_id: 'g' } }), name)).toBe('use A or B?');
+    expect(detailLabel(t, item({ type: 'goal_checks_failed', issue_id: null, details: { goal_id: 'g', failed: ['unit', 'lint'] } }), name)).toBe('labels.goal_checks_failed(unit、lint)');
+    expect(detailLabel(t, item({ type: 'merge_approval', issue_id: null, details: { goal_id: 'g', merge_request_id: 'm' } }), name)).toBe('merge_approval');
   });
 
   it('marks a group whose latest run failed and keeps the error report for the summary', () => {

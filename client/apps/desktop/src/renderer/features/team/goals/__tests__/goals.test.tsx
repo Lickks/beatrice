@@ -17,15 +17,34 @@ vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDi
 
 import { GoalDetailPage } from '../../pages/GoalDetailPage';
 import { GoalsPage } from '../../pages/GoalsPage';
-import { krDraftsValid } from '../CreateGoalDialog';
-import { buildIssueTree, COMPARATOR_SIGN, goalActions, groupGoals, krSeries, sparkPoints, type TeamGoal } from '../model';
+import {
+  autonomyFlags,
+  autonomyOf,
+  buildIssueTree,
+  COMPARATOR_SIGN,
+  contractDraftOf,
+  contractFields,
+  contractPatch,
+  doneConditionIssue,
+  emptyCheck,
+  emptyKr,
+  goalActions,
+  goalProgress,
+  groupGoals,
+  krSeries,
+  sparkPoints,
+  type TeamGoal,
+} from '../model';
 
 const goal = (over: Partial<TeamGoal>): TeamGoal => ({
   id: 'g1', space_id: 's1', parent_id: null, title: 'Sign-off', description: '', status: 'active',
   owner_type: 'employee', owner_id: 'e1', owner_name: 'Eve', proposer_id: 'u1', proposer_name: 'Alice',
   due_date: null, review_interval_seconds: 86400, stall_threshold: 3, require_plan_confirm: true, plan: '',
   plan_submitted_at: null, plan_confirmed_at: null, stalled: false, stalled_at: null, unchanged_reviews: 0,
-  next_review_at: null, last_review_at: null, key_results: [], progress: { met: 0, total: 1 }, issue_count: 0,
+  next_review_at: null, last_review_at: null, key_results: [], progress: { met: 0, total: 1 }, done_progress: { met: 0, total: 1 }, issue_count: 0,
+  scope: '', scope_project_ids: [], scope_projects: [], constraints: '', protected_paths: [], token_budget: null, fail_limit: 3,
+  stop_when: '', ssh_hosts: null, require_merge_approval: true, paused: false, paused_at: null, pause_reason: null,
+  pause_detail: null, consecutive_failures: 0, contract_version: 1, checks_running: false,
   created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', ...over,
 });
 
@@ -61,10 +80,10 @@ describe('goal model', () => {
     expect(goalActions(planning, 'u1', 'member')).toMatchObject({ confirmPlan: true, achieve: false, cancel: true });
     // admin 不能替提出人确认计划
     expect(goalActions(planning, 'u9', 'admin')).toMatchObject({ confirmPlan: false, cancel: true });
-    expect(goalActions(planning, 'u9', 'member')).toEqual({ confirmPlan: false, achieve: false, reopen: false, cancel: false, unstall: false });
+    expect(goalActions(planning, 'u9', 'member')).toEqual({ confirmPlan: false, achieve: false, reopen: false, cancel: false, unstall: false, manage: false, runChecks: false, resume: false });
     expect(goalActions(goal({ status: 'in_review' }), 'u1', 'member')).toMatchObject({ achieve: true, reopen: true });
     expect(goalActions(goal({ status: 'active', stalled: true }), 'u9', 'owner')).toMatchObject({ achieve: true, reopen: false, unstall: true });
-    expect(goalActions(goal({ status: 'achieved', stalled: true }), 'u1', 'owner')).toEqual({ confirmPlan: false, achieve: false, reopen: false, cancel: false, unstall: false });
+    expect(goalActions(goal({ status: 'achieved', stalled: true }), 'u1', 'owner')).toEqual({ confirmPlan: false, achieve: false, reopen: false, cancel: false, unstall: false, manage: false, runChecks: false, resume: false });
   });
 
   it('builds the issue tree; orphans whose parent is outside the goal become roots', () => {
@@ -76,13 +95,37 @@ describe('goal model', () => {
     expect(tree[0].children[0].children[0].issue.id).toBe('c');
   });
 
-  it('key result drafts need a name and a numeric target', () => {
-    const kr = { name: 'cov', comparator: 'gte' as const, target: '95', current: '', unit: '%' };
-    expect(krDraftsValid([kr])).toBe(true);
-    expect(krDraftsValid([])).toBe(false);
-    expect(krDraftsValid([{ ...kr, target: '' }])).toBe(false);
-    expect(krDraftsValid([{ ...kr, name: ' ' }])).toBe(false);
-    expect(krDraftsValid([{ ...kr, current: 'x' }])).toBe(false);
+  it('autonomy level is the pair of plan / merge flags; confirm_plan forces merge approval', () => {
+    expect(autonomyOf({ require_plan_confirm: true, require_merge_approval: true })).toBe('confirm_plan');
+    expect(autonomyOf({ require_plan_confirm: true, require_merge_approval: false })).toBe('confirm_plan');
+    expect(autonomyOf({ require_plan_confirm: false, require_merge_approval: true })).toBe('confirm_merge');
+    expect(autonomyOf({ require_plan_confirm: false, require_merge_approval: false })).toBe('full');
+    expect(autonomyFlags('confirm_plan')).toEqual({ require_plan_confirm: true, require_merge_approval: true });
+    expect(autonomyFlags('confirm_merge')).toEqual({ require_plan_confirm: false, require_merge_approval: true });
+    expect(autonomyFlags('full')).toEqual({ require_plan_confirm: false, require_merge_approval: false });
+  });
+
+  it('progress is done_progress (key results + checks), not the key-result-only count', () => {
+    expect(goalProgress(goal({ progress: { met: 1, total: 1 }, done_progress: { met: 2, total: 4 } }))).toEqual({ met: 2, total: 4 });
+  });
+
+  it('done conditions: only the confirm_plan level may be empty; half-written rows block', () => {
+    const kr = { ...emptyKr(), name: 'cov', target: '95' };
+    const cmd = { ...emptyCheck(), name: 'unit', command: 'pytest', projectId: 'p1' };
+    expect(doneConditionIssue('confirm_plan', [emptyKr()], [])).toBeNull();
+    expect(doneConditionIssue('confirm_merge', [emptyKr()], [])).toBe('required');
+    expect(doneConditionIssue('full', [emptyKr()], [cmd])).toBeNull();
+    expect(doneConditionIssue('full', [kr], [])).toBeNull();
+    expect(doneConditionIssue('full', [{ ...kr, target: '' }], [])).toBe('invalid');
+    expect(doneConditionIssue('confirm_plan', [emptyKr()], [{ ...cmd, projectId: '' }])).toBe('invalid');
+    expect(doneConditionIssue('full', [emptyKr()], [{ ...emptyCheck('manual'), name: 'ui ok' }])).toBeNull();
+  });
+
+  it('contract patch keeps only changed fields; empty budget / unlimited ssh map to null', () => {
+    const g = goal({ scope: 'api', token_budget: 1000, ssh_hosts: null });
+    const draft = contractDraftOf(g);
+    expect(contractPatch(g, contractFields(draft))).toEqual({});
+    expect(contractPatch(g, contractFields({ ...draft, tokenBudget: '', limitSsh: true, sshHosts: [] }))).toEqual({ token_budget: null, ssh_hosts: [] });
   });
 });
 
@@ -125,7 +168,7 @@ describe('GoalsPage', () => {
   it('lists goals grouped by status with owner, progress, stalled tag and due date; row opens detail', async () => {
     respond({
       '/team/v1/spaces/s1/goals': [
-        goal({ id: 'g1', title: 'Coverage', stalled: true, progress: { met: 1, total: 2 }, due_date: '2026-12-01' }),
+        goal({ id: 'g1', title: 'Coverage', stalled: true, done_progress: { met: 1, total: 2 }, due_date: '2026-12-01' }),
         goal({ id: 'g2', title: 'Plan me', status: 'planning' }),
       ],
     });
@@ -159,6 +202,7 @@ describe('GoalsPage', () => {
     await screen.findByText('page.empty');
     fireEvent.click(screen.getByRole('button', { name: /page.new/ }));
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Ship A' } });
+    fireEvent.click(screen.getByRole('button', { name: /create.moreFields/ }));
     fireEvent.click(screen.getByRole('button', { name: /create.addKr/ }));
     const names = screen.getAllByLabelText('kr.name');
     const targets = screen.getAllByLabelText('kr.target');
@@ -183,8 +227,11 @@ describe('GoalsPage', () => {
           { name: 'coverage', comparator: 'gte', target_value: 95, current_value: 0, unit: '' },
           { name: 'bugs', comparator: 'lte', target_value: 0, current_value: 7, unit: '' },
         ],
+        checks: [],
+        scope: '', scope_project_ids: [], constraints: '', protected_paths: [], token_budget: null, fail_limit: 3, stop_when: '', ssh_hosts: null,
+        require_plan_confirm: true, require_merge_approval: true,
         owner_type: 'employee', owner_id: 'e1', due_date: null, parent_id: null,
-        review_interval_seconds: 86400, stall_threshold: 3, require_plan_confirm: true,
+        review_interval_seconds: 86400, stall_threshold: 3,
       },
     ]);
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/team/s1/goals/g9'));
@@ -200,6 +247,9 @@ describe('GoalDetailPage', () => {
       { id: 'k2', name: 'bugs', comparator: 'lte', target_value: 0, current_value: 0, start_value: 7, unit: '', met: true, history: [] },
     ],
     progress: { met: 1, total: 2 },
+    done_progress: { met: 1, total: 2 },
+    checks: [],
+    merge_requests: [],
     issues: [
       { id: 'i1', identifier: 'S-1', title: 'RTL', status: 'in_progress', parent_id: null, creator_type: 'employee', creator_id: 'e1', assignee_type: 'employee', assignee_id: 'e1' },
       { id: 'i2', identifier: 'S-2', title: 'Lint', status: 'todo', parent_id: 'i1', creator_type: 'member', creator_id: 'u1', assignee_type: null, assignee_id: null },
@@ -217,7 +267,7 @@ describe('GoalDetailPage', () => {
   it('shows key result cards with trend, the issue tree, sub-goals and the timeline', async () => {
     respond({ '/team/v1/goals/g1': detail() });
     renderAt('/team/s1/goals/g1');
-    const krs = await screen.findByRole('region', { name: 'detail.keyResults' });
+    const krs = await screen.findByRole('region', { name: 'detail.doneConditions' });
     expect(within(krs).getByText('60%')).toBeTruthy();
     expect(within(krs).getAllByTestId('kr-sparkline')).toHaveLength(2);
     expect(within(krs).getByText('kr.met')).toBeTruthy();

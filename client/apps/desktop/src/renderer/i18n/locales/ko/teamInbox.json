@@ -88,7 +88,11 @@
     "goal_plan_submitted": "목표 계획 확인 대기",
     "goal_submitted": "목표 달성 제출됨",
     "goal_due_soon": "목표 마감 임박",
-    "handoff_stalled": "인계 후에도 진행되지 않음"
+    "handoff_stalled": "인계 후에도 진행되지 않음",
+    "goal_paused": "목표 일시 중지",
+    "goal_question": "AI 직원의 질문",
+    "merge_approval": "병합 요청 승인 대기",
+    "goal_checks_failed": "목표 재검사 실패"
   },
   "labels": {
     "set_status_to": "상태 변경:",
@@ -108,7 +112,15 @@
     "quota_warning": "{{pct}}% of the Beatrice 5-hour quota used, resets at {{time}}",
     "quota_warning_soon": "{{pct}}% of the Beatrice 5-hour quota used",
     "quota_exhausted": "Beatrice 5-hour quota used up, resets at {{time}}",
-    "quota_exhausted_soon": "Beatrice 5-hour quota used up, resets soon"
+    "quota_exhausted_soon": "Beatrice 5-hour quota used up, resets soon",
+    "goal_paused": {
+      "budget": "토큰 한도 소진",
+      "failures": "연속 실패",
+      "deadline": "마감일 경과",
+      "protected_paths": "수정 금지 파일 변경",
+      "question": "AI 직원 질문"
+    },
+    "goal_checks_failed": "실패: {{names}}"
   },
   "priorities": {
     "urgent": "긴급",
@@ -194,5 +206,9 @@
     "generic": "실행 실패, 작업 활동에서 자세히 보기",
     "window": "Beatrice 5-hour quota used up, resets at {{time}}",
     "window_soon": "Beatrice 5-hour quota used up, resets soon"
+  },
+  "actions": {
+    "reply": "답장",
+    "replyPlaceholder": "질문에 답하면 목표가 자동으로 계속됩니다"
   }
 }

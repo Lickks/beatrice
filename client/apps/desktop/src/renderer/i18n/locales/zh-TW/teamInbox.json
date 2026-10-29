@@ -88,7 +88,11 @@
     "goal_plan_submitted": "目標計畫待確認",
     "goal_submitted": "目標已提交達成，待確認",
     "goal_due_soon": "目標快到期了",
-    "handoff_stalled": "交接後仍沒人推進"
+    "handoff_stalled": "交接後仍沒人推進",
+    "goal_paused": "目標已暫停",
+    "goal_question": "數位員工有問題問你",
+    "merge_approval": "合併請求待批准",
+    "goal_checks_failed": "目標複核沒通過"
   },
   "labels": {
     "set_status_to": "狀態設為",
@@ -108,7 +112,15 @@
     "quota_warning": "Beatrice 5 小時額度已用 {{pct}}%，{{time}} 恢復",
     "quota_warning_soon": "Beatrice 5 小時額度已用 {{pct}}%",
     "quota_exhausted": "Beatrice 5 小時額度已用完，{{time}} 恢復",
-    "quota_exhausted_soon": "Beatrice 5 小時額度已用完，稍後恢復"
+    "quota_exhausted_soon": "Beatrice 5 小時額度已用完，稍後恢復",
+    "goal_paused": {
+      "budget": "額度用完",
+      "failures": "連續失敗",
+      "deadline": "已過截止日期",
+      "protected_paths": "改到了不許改的檔案",
+      "question": "數位員工提問"
+    },
+    "goal_checks_failed": "沒過：{{names}}"
   },
   "priorities": {
     "urgent": "緊急",
@@ -194,5 +206,9 @@
     "generic": "執行失敗，詳情見任務動態",
     "window": "Beatrice 5 小時額度已用完，{{time}} 恢復",
     "window_soon": "Beatrice 5 小時額度已用完，稍後恢復"
+  },
+  "actions": {
+    "reply": "回覆",
+    "replyPlaceholder": "回覆數位員工的問題，回覆後目標自動繼續"
   }
 }

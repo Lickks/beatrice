@@ -9,7 +9,7 @@ import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 
 import { decodeTeamError, qs, teamApi } from '../api';
 import type { Autopilot, AutopilotDelivery, AutopilotRun } from '../autopilots/autopilotData';
-import type { GoalDetail, TeamGoal } from '../goals/model';
+import type { ContractVersion, GoalDetail, MergeProtection, TeamGoal } from '../goals/model';
 import type { SavedView } from '../issue-views/SavedViews';
 import type { WakeupSummary } from '../wakeups/WakeupCardCue';
 import { childDonePath, wakeupPath, wakeupsPath, type Inventory, type SystemChildDone, type Wakeup, type WakeupRunRow, type WakeupScope } from '../wakeups/model';
@@ -299,7 +299,23 @@ export const goalKeys = {
   list: (spaceId: string, query: string) => ['workspaces', spaceId, 'goals', 'list', query] as const,
   detail: (spaceId: string, id: string) => ['workspaces', spaceId, 'goals', 'detail', id] as const,
   detailAll: (spaceId: string) => ['workspaces', spaceId, 'goals', 'detail'] as const,
+  versions: (spaceId: string, id: string) => ['workspaces', spaceId, 'goals', 'versions', id] as const,
+  /** 现查 GitLab，慢：不挂在 goalKeys.all 下，目标事件不会触发重查 */
+  mergeProtection: (spaceId: string, id: string) => ['workspaces', spaceId, 'goal-merge-protection', id] as const,
 };
+export const goalVersionsOptions = (spaceId: string, id: string, enabled: boolean) =>
+  queryOptions({
+    queryKey: goalKeys.versions(spaceId, id),
+    queryFn: async () => array(await teamApi.get<ContractVersion[]>(`/team/v1/goals/${encodeURIComponent(id)}/contract-versions`)),
+    enabled: enabled && !!spaceId && !!id,
+  });
+export const goalMergeProtectionOptions = (spaceId: string, id: string, enabled: boolean) =>
+  queryOptions({
+    queryKey: goalKeys.mergeProtection(spaceId, id),
+    queryFn: async () => array(await teamApi.get<MergeProtection[]>(`/team/v1/goals/${encodeURIComponent(id)}/merge-protection`)),
+    enabled: enabled && !!spaceId && !!id,
+    staleTime: 5 * 60_000,
+  });
 export const goalListOptions = (spaceId: string, query: string) =>
   queryOptions({
     queryKey: goalKeys.list(spaceId, query),

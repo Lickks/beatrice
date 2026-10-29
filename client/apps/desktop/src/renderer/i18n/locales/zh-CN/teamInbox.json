@@ -88,7 +88,11 @@
     "goal_plan_submitted": "目标计划待确认",
     "goal_submitted": "目标已提交达成，待确认",
     "goal_due_soon": "目标快到期了",
-    "handoff_stalled": "交接后仍没人推进"
+    "handoff_stalled": "交接后仍没人推进",
+    "goal_paused": "目标已暂停",
+    "goal_question": "数字员工有问题问你",
+    "merge_approval": "合并请求待批准",
+    "goal_checks_failed": "目标复核没通过"
   },
   "labels": {
     "set_status_to": "状态设为",
@@ -108,7 +112,15 @@
     "quota_warning": "Beatrice 5 小时额度已用 {{pct}}%，{{time}} 恢复",
     "quota_warning_soon": "Beatrice 5 小时额度已用 {{pct}}%",
     "quota_exhausted": "Beatrice 5 小时额度已用完，{{time}} 恢复",
-    "quota_exhausted_soon": "Beatrice 5 小时额度已用完，稍后恢复"
+    "quota_exhausted_soon": "Beatrice 5 小时额度已用完，稍后恢复",
+    "goal_paused": {
+      "budget": "额度用完",
+      "failures": "连续失败",
+      "deadline": "过了截止日期",
+      "protected_paths": "改到了不许改的文件",
+      "question": "数字员工提问"
+    },
+    "goal_checks_failed": "没过：{{names}}"
   },
   "priorities": {
     "urgent": "紧急",
@@ -194,5 +206,9 @@
     "generic": "运行失败，详情见任务动态",
     "window": "Beatrice 5 小时额度已用完，{{time}} 恢复",
     "window_soon": "Beatrice 5 小时额度已用完，稍后恢复"
+  },
+  "actions": {
+    "reply": "回复",
+    "replyPlaceholder": "回复数字员工的问题，回复后目标自动继续"
   }
 }

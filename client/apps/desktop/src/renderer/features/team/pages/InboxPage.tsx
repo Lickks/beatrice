@@ -62,12 +62,15 @@ import {
   filterCount,
   filterItems,
   groupByIssue,
+  GOAL_CONTRACT_TYPES,
+  goalIdOf,
   groupKey,
   toggle,
   type InboxFilters,
   type InboxItem,
   type InboxView,
 } from '../inbox/inboxModel';
+import { InboxGoalActions } from '../inbox/InboxGoalActions';
 import { GoalDetailEmbed, IssueDetailEmbed } from '../inbox/IssueDetailEmbed';
 import { useActiveIssueIds, type IssueActivity } from '../inbox/useActiveIssueIds';
 import { useInboxList, type ArchivedFacets } from '../inbox/useInboxList';
@@ -157,6 +160,16 @@ export function detailLabel(t: T, item: InboxItem, statusName: StatusName, lang 
       return d.emoji
         ? t(d.comment_id ? 'labels.reacted_to_comment' : 'labels.reacted_to_issue', { emoji: String(d.emoji) })
         : t('types.reaction_added');
+    case 'goal_paused': {
+      const reason = d.reason != null ? String(d.reason) : '';
+      return reason ? t(`labels.goal_paused.${reason}`) : t('types.goal_paused');
+    }
+    case 'goal_question':
+      return item.body ? item.body.replace(/\s+/g, ' ').trim() : t('types.goal_question');
+    case 'goal_checks_failed': {
+      const names = Array.isArray(d.failed) ? d.failed.join('、') : '';
+      return names ? t('labels.goal_checks_failed', { names }) : t('types.goal_checks_failed');
+    }
     case 'unblock_request':
       return d.ask ? t('labels.unblock_request', { ask: String(d.ask) }) : t('types.unblock_request');
     case 'children_done': {
@@ -656,7 +669,7 @@ function InboxBody() {
   const blank = loaded && grouped.length === 0;
   const statusName = useStatusName();
   const selectedLabel = selected ? detailLabel(t, selected, statusName, i18n?.language) : '';
-  const detailOnly = narrow && !!(selected?.issue_id || selected?.goal_id);
+  const detailOnly = narrow && !!(selected && (selected.issue_id || goalIdOf(selected)));
   // 切到别的页再回来，列表回到离开时的位置（Virtuoso 用的是这个外层滚动容器，直接滚它）
   useScrollRestore(`inbox:${spaceId}:${view}`, listEl, loaded);
 
@@ -943,6 +956,18 @@ function InboxBody() {
             <div className="p-6">
               <Skeleton className="h-6 w-48" />
               <Skeleton className="mt-4 h-4 w-32" />
+            </div>
+          </div>
+        ) : shown && GOAL_CONTRACT_TYPES.has(shown.type) && goalIdOf(shown) ? (
+          <div className="flex min-w-0 flex-1 flex-col">
+            <InboxGoalActions key={shown.id} item={shown} spaceId={spaceId} />
+            <div className="flex min-h-0 min-w-0 flex-1">
+              <GoalDetailEmbed
+                key={goalIdOf(shown)}
+                goalId={goalIdOf(shown) as string}
+                returnTo={returnTo}
+                onBack={detailOnly ? () => setSelectedKey('') : undefined}
+              />
             </div>
           </div>
         ) : shown?.issue_id ? (

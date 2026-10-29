@@ -88,7 +88,11 @@
     "goal_plan_submitted": "目標の計画が確認待ちです",
     "goal_submitted": "目標が達成として提出されました",
     "goal_due_soon": "目標の期限が近づいています",
-    "handoff_stalled": "引き継ぎ後も進んでいません"
+    "handoff_stalled": "引き継ぎ後も進んでいません",
+    "goal_paused": "目標が一時停止",
+    "goal_question": "AI 社員から質問",
+    "merge_approval": "マージリクエストが承認待ち",
+    "goal_checks_failed": "目標の再チェック失敗"
   },
   "labels": {
     "set_status_to": "ステータスを変更:",
@@ -108,7 +112,15 @@
     "quota_warning": "{{pct}}% of the Beatrice 5-hour quota used, resets at {{time}}",
     "quota_warning_soon": "{{pct}}% of the Beatrice 5-hour quota used",
     "quota_exhausted": "Beatrice 5-hour quota used up, resets at {{time}}",
-    "quota_exhausted_soon": "Beatrice 5-hour quota used up, resets soon"
+    "quota_exhausted_soon": "Beatrice 5-hour quota used up, resets soon",
+    "goal_paused": {
+      "budget": "トークン上限に到達",
+      "failures": "連続失敗",
+      "deadline": "期限超過",
+      "protected_paths": "変更禁止ファイルを変更",
+      "question": "AI 社員の質問"
+    },
+    "goal_checks_failed": "失敗：{{names}}"
   },
   "priorities": {
     "urgent": "緊急",
@@ -194,5 +206,9 @@
     "generic": "実行に失敗しました。詳細はタスクのアクティビティへ",
     "window": "Beatrice 5-hour quota used up, resets at {{time}}",
     "window_soon": "Beatrice 5-hour quota used up, resets soon"
+  },
+  "actions": {
+    "reply": "返信",
+    "replyPlaceholder": "質問に答えると目標は自動で再開します"
   }
 }

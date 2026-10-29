@@ -19,7 +19,7 @@ export interface InboxItem {
   actor_type: string | null;
   actor_id: string | null;
   actor_name: string;
-  details: Record<string, string | number>;
+  details: Record<string, string | number | string[]>;
   issue_identifier: string | null;
   issue_title: string | null;
   issue_status: string | null;
@@ -37,7 +37,16 @@ export interface InboxItem {
 
 export type InboxView = 'inbox' | 'archived';
 
-export const groupKey = (item: InboxItem): string => item.issue_id ?? item.id;
+/** 目标委托单带来的、要人当场处理的通知：各占一行，右侧嵌目标详情（即使 details 里也带着任务） */
+export const GOAL_CONTRACT_TYPES = new Set(['goal_paused', 'goal_question', 'merge_approval', 'goal_checks_failed']);
+
+export const goalIdOf = (item: InboxItem): string | null => {
+  if (item.goal_id) return item.goal_id;
+  const id = GOAL_CONTRACT_TYPES.has(item.type) ? item.details?.goal_id : null;
+  return typeof id === 'string' && id ? id : null;
+};
+
+export const groupKey = (item: InboxItem): string => (GOAL_CONTRACT_TYPES.has(item.type) ? item.id : (item.issue_id ?? item.id));
 
 const newestFirst = (a: InboxItem, b: InboxItem) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0);
 

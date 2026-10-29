@@ -88,7 +88,11 @@
     "goal_plan_submitted": "Goal plan awaiting confirmation",
     "goal_submitted": "Goal submitted as achieved",
     "goal_due_soon": "Goal due soon",
-    "handoff_stalled": "Still stuck after handoff"
+    "handoff_stalled": "Still stuck after handoff",
+    "goal_paused": "Goal paused",
+    "goal_question": "The employee has a question",
+    "merge_approval": "Merge request awaiting approval",
+    "goal_checks_failed": "Goal re-check failed"
   },
   "labels": {
     "set_status_to": "Set status to",
@@ -108,7 +112,15 @@
     "quota_warning": "{{pct}}% of the Beatrice 5-hour quota used, resets at {{time}}",
     "quota_warning_soon": "{{pct}}% of the Beatrice 5-hour quota used",
     "quota_exhausted": "Beatrice 5-hour quota used up, resets at {{time}}",
-    "quota_exhausted_soon": "Beatrice 5-hour quota used up, resets soon"
+    "quota_exhausted_soon": "Beatrice 5-hour quota used up, resets soon",
+    "goal_paused": {
+      "budget": "Budget used up",
+      "failures": "Consecutive failures",
+      "deadline": "Past the due date",
+      "protected_paths": "Protected files changed",
+      "question": "Employee question"
+    },
+    "goal_checks_failed": "Failed: {{names}}"
   },
   "priorities": {
     "urgent": "Urgent",
@@ -194,5 +206,9 @@
     "generic": "Run failed, see issue activity",
     "window": "Beatrice 5-hour quota used up, resets at {{time}}",
     "window_soon": "Beatrice 5-hour quota used up, resets soon"
+  },
+  "actions": {
+    "reply": "Reply",
+    "replyPlaceholder": "Answer the question; the goal continues automatically"
   }
 }
