@@ -187,6 +187,26 @@ describe('chat list helpers', () => {
 });
 
 describe('ChatPage', () => {
+  it('拖会话列表右缘的分隔条改宽度、记在本机、重新挂载仍是拖过的宽度，双击还原', async () => {
+    serve({});
+    const pane = () => screen.getByTestId('chat-list-pane');
+    renderAt('/team/s1/chat');
+    await screen.findByRole('separator');
+    expect(pane().style.width).toBe('280px');
+    fireEvent.pointerDown(screen.getByRole('separator'), { button: 0, clientX: 300, pointerId: 1 });
+    fireEvent.pointerMove(document, { clientX: 380, pointerId: 1 });
+    fireEvent.pointerUp(document, { pointerId: 1 });
+    expect(pane().style.width).toBe('360px');
+    expect(localStorage.getItem('team.chat.listWidth')).toBe('360');
+    cleanup();
+    renderAt('/team/s1/chat');
+    await screen.findByRole('separator');
+    expect(pane().style.width).toBe('360px');
+    fireEvent.doubleClick(screen.getByRole('separator'));
+    expect(pane().style.width).toBe('280px');
+    expect(localStorage.getItem('team.chat.listWidth')).toBe('280');
+  });
+
   it('starts a new chat lazily: starters only fill the input, the first send creates the chat then sends', async () => {
     serve({});
     api.post.mockImplementation(async (path: string) => {

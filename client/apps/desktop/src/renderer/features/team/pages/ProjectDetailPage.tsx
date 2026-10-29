@@ -24,6 +24,7 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError, teamApi } from '../api';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
+import { TeamTip } from '../components/TeamTip';
 import { ProjectGoals } from '../goals/ProjectGoals';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
@@ -393,18 +394,19 @@ export function ProjectDetailPage() {
         title={breadcrumb}
         actions={
           <>
-            <Button
-              variant="secondary"
-              tone="quiet"
-              size="sm"
-              compact
-              aria-label={isPinned ? t('action.unpin') : t('action.pin')}
-              title={isPinned ? t('action.unpin') : t('action.pin')}
-              aria-pressed={isPinned}
-              onClick={() => void toggle(project.id).catch((e: Error) => toast.error(e.message))}
-            >
-              <Pin size={14} fill={isPinned ? 'currentColor' : 'none'} />
-            </Button>
+            <TeamTip text={isPinned ? t('action.unpin') : t('action.pin')}>
+              <Button
+                variant="secondary"
+                tone="quiet"
+                size="sm"
+                compact
+                aria-label={isPinned ? t('action.unpin') : t('action.pin')}
+                aria-pressed={isPinned}
+                onClick={() => void toggle(project.id).catch((e: Error) => toast.error(e.message))}
+              >
+                <Pin size={14} fill={isPinned ? 'currentColor' : 'none'} />
+              </Button>
+            </TeamTip>
             <ProjectMenu
               className="flex h-7 w-7 items-center justify-center"
               pinned={isPinned}
@@ -416,6 +418,7 @@ export function ProjectDetailPage() {
         }
         aside={aside}
         asideCollapseKey={ASIDE_HIDDEN_KEY}
+        asideResizeKey="team.projectAsideWidth"
         asideMinPage={ASIDE_MIN_PAGE}
         asideWidePage={ASIDE_WIDE_PAGE}
         asideNarrowWidth={288}

@@ -498,7 +498,7 @@ describe('InboxPage layout & recovery', () => {
     await screen.findByText('list.archived_empty');
     expect(screen.queryByText('list.empty')).toBeNull();
     // 空状态还在左边的列表栏里（列表栏不消失、不铺满整页）
-    expect(screen.getByText('list.archived_empty').closest('[class~="w-[360px]"]')).not.toBeNull();
+    expect(screen.getByText('list.archived_empty').closest('[data-testid="inbox-list-pane"]')).not.toBeNull();
   });
 
   it('names statuses the way the status library does and puts the unread dot at the row end', async () => {
@@ -554,6 +554,60 @@ describe('InboxPage layout & recovery', () => {
       expect(screen.getAllByTestId('inbox-row').find((r) => r.getAttribute('aria-current'))?.textContent).toContain('Other'),
     );
     expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i2');
+  });
+});
+
+describe('InboxPage 列表栏宽度与滚动位置', () => {
+  const KEY = 'team.inbox.listWidth';
+  const renderAt = () =>
+    render(
+      <MemoryRouter initialEntries={['/team/s1/inbox']}>
+        <Routes>
+          <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  const pane = () => screen.getByTestId('inbox-list-pane');
+  const drag = (dx: number) => {
+    fireEvent.pointerDown(screen.getByRole('separator'), { button: 0, clientX: 400, pointerId: 1 });
+    fireEvent.pointerMove(document, { clientX: 400 + dx, pointerId: 1 });
+    fireEvent.pointerUp(document, { pointerId: 1 });
+  };
+  beforeEach(() => localStorage.removeItem(KEY));
+  afterEach(() => localStorage.removeItem(KEY));
+
+  it('拖分隔条改列表宽度、记在本机、重新挂载仍是拖过的宽度，双击还原', async () => {
+    api.get.mockResolvedValue([item({ id: 'n1' })]);
+    renderAt();
+    await screen.findByText('Fix it');
+    expect(pane().style.width).toBe('360px');
+    drag(100);
+    expect(pane().style.width).toBe('460px');
+    expect(localStorage.getItem(KEY)).toBe('460');
+    // 拖过头钳在上限
+    drag(900);
+    expect(pane().style.width).toBe('520px');
+    drag(-100);
+    cleanup();
+    renderAt();
+    await screen.findByText('Fix it');
+    expect(pane().style.width).toBe('420px');
+    fireEvent.doubleClick(screen.getByRole('separator'));
+    expect(pane().style.width).toBe('360px');
+    expect(localStorage.getItem(KEY)).toBe('360');
+  });
+
+  it('列表滚动位置：切走再回来（重新挂载）回到离开时的位置', async () => {
+    api.get.mockResolvedValue(Array.from({ length: 30 }, (_, n) => item({ id: `n${n}`, issue_id: `i${n}`, issue_title: `Issue ${n}` })));
+    const first = renderAt();
+    await screen.findByText('Issue 0');
+    const list = () => screen.getByTestId('inbox-list-pane').querySelector<HTMLElement>('[tabindex="-1"]')!;
+    list().scrollTop = 777;
+    fireEvent.scroll(list());
+    first.unmount();
+    renderAt();
+    await screen.findByText('Issue 0');
+    await waitFor(() => expect(list().scrollTop).toBe(777));
   });
 });
 

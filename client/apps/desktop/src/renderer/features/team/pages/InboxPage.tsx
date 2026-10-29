@@ -41,6 +41,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useHorizontalResize } from '@/hooks/useHorizontalResize';
 import { getAppShortcutCombos } from '@/lib/appShortcutStore';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -48,6 +49,8 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError, teamApi } from '../api';
 import { Skeleton } from '../components/LoadStates';
 import { useReportNavigating } from '../components/motion';
+import { useScrollRestore } from '../components/scrollRestore';
+import { TeamTip } from '../components/TeamTip';
 import { formatResetsAt, parseQuotaResetsAt } from '../employees/EmployeeQuota';
 import { ActorAvatar } from '../inbox/ActorAvatar';
 import { EmptyState } from '../inbox/EmptyState';
@@ -92,6 +95,9 @@ const INBOX_ROW_HEIGHT = 60;
 
 /** 页面比这窄就放不下「列表 360 + 正文 + 属性栏 320」：选中后只显示详情 */
 const NARROW_WIDTH = 1000;
+
+/** 列表栏宽度：可拖，记在本机，双击拖柄还原（Multica 是 240~400；我们默认 360 比它宽，上下限同比放宽） */
+const LIST_WIDTH = { storageKey: 'team.inbox.listWidth', defaultWidth: 360, minWidth: 280, maxWidth: 520 };
 
 function priorityLabel(t: T, key: string): string {
   const label = t(`priorities.${key}`);
@@ -281,18 +287,19 @@ function InboxRow({
             <span className={cn('truncate text-13', unread ? 'font-medium' : !selected && 'text-muted-foreground')}>{title}</span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              title={actionLabel}
-              aria-label={actionLabel}
-              onClick={(e) => {
-                e.stopPropagation();
-                actions.onToggleArchive(item);
-              }}
-              className={cn('hidden rounded p-0.5 group-focus-within:inline-flex group-hover:inline-flex', iconButton)}
-            >
-              <ActionIcon size={14} />
-            </button>
+            <TeamTip text={actionLabel}>
+              <button
+                type="button"
+                aria-label={actionLabel}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  actions.onToggleArchive(item);
+                }}
+                className={cn('hidden rounded p-0.5 group-focus-within:inline-flex group-hover:inline-flex', iconButton)}
+              >
+                <ActionIcon size={14} />
+              </button>
+            </TeamTip>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
@@ -312,13 +319,15 @@ function InboxRow({
               </DropdownMenuContent>
             </DropdownMenu>
             {item.issue_status && (
-              <span title={statusName(item.issue_status)} className="flex shrink-0">
-                <StatusIcon
-                  status={catalog.status(item.issue_status)}
-                  category={item.issue_status_category as StatusCategory | null}
-                  className={cn(!catalog.status(item.issue_status) && 'text-muted-foreground')}
-                />
-              </span>
+              <TeamTip text={statusName(item.issue_status)}>
+                <span className="flex shrink-0">
+                  <StatusIcon
+                    status={catalog.status(item.issue_status)}
+                    category={item.issue_status_category as StatusCategory | null}
+                    className={cn(!catalog.status(item.issue_status) && 'text-muted-foreground')}
+                  />
+                </span>
+              </TeamTip>
             )}
             {item.goal_status && (
               <span className="flex shrink-0">
@@ -359,20 +368,21 @@ function InboxRow({
       {/* 未读：行尾状态点，同 Solo 会话列表（失败红、其余绿；选中行反白） */}
       <span className="flex size-4 shrink-0 items-center justify-center">
         {unread && (
-          <span
-            data-testid="inbox-unread-dot"
-            role="img"
-            aria-label={t('list.unread')}
-            title={t('list.unread')}
-            className="size-2 rounded-full"
-            style={{
-              backgroundColor: selected
-                ? 'var(--sidebar-item-active-foreground)'
-                : item.failed
-                  ? 'var(--card-status-error)'
-                  : 'var(--card-status-done)',
-            }}
-          />
+          <TeamTip text={t('list.unread')}>
+            <span
+              data-testid="inbox-unread-dot"
+              role="img"
+              aria-label={t('list.unread')}
+              className="size-2 rounded-full"
+              style={{
+                backgroundColor: selected
+                  ? 'var(--sidebar-item-active-foreground)'
+                  : item.failed
+                    ? 'var(--card-status-error)'
+                    : 'var(--card-status-done)',
+              }}
+            />
+          </TeamTip>
         )}
       </span>
     </div>
@@ -426,20 +436,21 @@ function FilterMenu({
   const actorCount = (key: string) => (facets ? facets.actors[key] ?? 0 : countOf((x) => actorKey(x) === key));
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={t('filters.tooltip')}
-          title={t('filters.tooltip')}
-          className={cn(
-            'flex h-7 items-center gap-1 rounded-md px-1.5 text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground',
-            count > 0 && 'text-foreground',
-          )}
-        >
-          <Filter size={15} strokeWidth={1.8} />
-          {count > 0 && <span className="text-12 tabular-nums">{count}</span>}
-        </button>
-      </DropdownMenuTrigger>
+      <TeamTip text={t('filters.tooltip')}>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={t('filters.tooltip')}
+            className={cn(
+              'flex h-7 items-center gap-1 rounded-md px-1.5 text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground',
+              count > 0 && 'text-foreground',
+            )}
+          >
+            <Filter size={15} strokeWidth={1.8} />
+            {count > 0 && <span className="text-12 tabular-nums">{count}</span>}
+          </button>
+        </DropdownMenuTrigger>
+      </TeamTip>
       <DropdownMenuContent align="end" className="w-56">
         <DropdownMenuCheckboxItem
           checked={filters.unreadOnly}
@@ -562,6 +573,7 @@ const inboxKey = (_: number, item: InboxItem) => item.id;
 function InboxBody() {
   const { t: rawT, i18n } = useTranslation('teamInbox');
   const loadingLabel = useTranslation('team').t('state.loading');
+  const resizeLabel = useTranslation('teamChat').t('dock.resize');
   const t = rawT as unknown as T;
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
@@ -589,6 +601,7 @@ function InboxBody() {
     listRef.current = el;
     setListEl(el);
   };
+  const listResize = useHorizontalResize(LIST_WIDTH);
   const [narrow, setNarrow] = useState(false);
   useEffect(() => {
     const el = rootRef.current;
@@ -644,6 +657,8 @@ function InboxBody() {
   const statusName = useStatusName();
   const selectedLabel = selected ? detailLabel(t, selected, statusName, i18n?.language) : '';
   const detailOnly = narrow && !!(selected?.issue_id || selected?.goal_id);
+  // 切到别的页再回来，列表回到离开时的位置（Virtuoso 用的是这个外层滚动容器，直接滚它）
+  useScrollRestore(`inbox:${spaceId}:${view}`, listEl, loaded);
 
   // 选中项滚进可见区（从任务页返回、横幅点开、上下键时）；行还没画出来（在窗口外）就让 Virtuoso 滚到它
   const selectedIndex = selected ? visible.findIndex((i) => groupKey(i) === selectedKey) : -1;
@@ -791,14 +806,24 @@ function InboxBody() {
     );
 
   return (
-    <div ref={rootRef} className="flex h-full min-w-0 flex-1">
+    <div ref={rootRef} className={cn('flex h-full min-w-0 flex-1', listResize.isDragging && 'cursor-col-resize select-none')}>
       <div
-        className={cn(
-          'flex flex-col',
-          'w-[360px] shrink-0 border-r border-[var(--border-default)]',
-          detailOnly && 'hidden',
-        )}
+        data-testid="inbox-list-pane"
+        className={cn('relative flex flex-col', 'shrink-0 border-r border-[var(--border-default)]', detailOnly && 'hidden')}
+        style={{ width: listResize.width }}
       >
+        {/* 拖右缘改宽度，双击还原；只在两栏并排时有（窄窗口选中后只剩详情，列表不显示） */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={resizeLabel}
+          data-testid="inbox-list-resize"
+          className="group/handle absolute -right-[3px] top-0 z-10 h-full w-[4px] cursor-col-resize"
+          onPointerDown={listResize.handleDragStart}
+          onDoubleClick={listResize.resetWidth}
+        >
+          <div className="h-full w-px bg-transparent transition-colors group-hover/handle:bg-[var(--settings-section-desc)]" />
+        </div>
         <header
           className="flex h-[46px] shrink-0 items-center gap-1 border-b border-[var(--border-default)] pr-2"
           // 团队导航收起时左上角浮着侧栏 / 菜单按钮，标题给它们让位

@@ -570,6 +570,39 @@ describe('ProjectDetailPage', () => {
     }
   });
 
+  it('拖属性栏左缘改宽度、记在本机、重新挂载仍是拖过的宽度，双击还原', async () => {
+    const g = globalThis as unknown as { ResizeObserver: unknown };
+    const saved = g.ResizeObserver;
+    g.ResizeObserver = class {
+      constructor(private cb: (e: Array<{ contentRect: { width: number } }>) => void) {}
+      observe() {
+        this.cb([{ contentRect: { width: 1400 } }]);
+      }
+      disconnect() {}
+    };
+    try {
+      respond('member');
+      localStorage.removeItem('team.project.asideHidden');
+      localStorage.removeItem('team.projectAsideWidth');
+      const asideWidth = async () => (await screen.findAllByTestId('project-resource'))[0].closest('aside')!.style.width;
+      const first = renderAt('/team/s1/projects/p1');
+      expect(await asideWidth()).toBe('320px');
+      fireEvent.pointerDown(screen.getByTestId('aside-resize'), { button: 0, clientX: 1000, pointerId: 1 });
+      fireEvent.pointerMove(document, { clientX: 940, pointerId: 1 });
+      fireEvent.pointerUp(document, { pointerId: 1 });
+      expect(await asideWidth()).toBe('380px');
+      expect(localStorage.getItem('team.projectAsideWidth')).toBe('380');
+      first.unmount();
+      renderAt('/team/s1/projects/p1');
+      expect(await asideWidth()).toBe('380px');
+      fireEvent.doubleClick(screen.getByTestId('aside-resize'));
+      expect(localStorage.getItem('team.projectAsideWidth')).toBe('320');
+    } finally {
+      localStorage.removeItem('team.projectAsideWidth');
+      g.ResizeObserver = saved;
+    }
+  });
+
   it('folded sidebar: red dot on 「properties」; clicking the failed runs reopens it at the failing resource card', async () => {
     respond('member');
     localStorage.setItem('team.project.asideHidden', '1');

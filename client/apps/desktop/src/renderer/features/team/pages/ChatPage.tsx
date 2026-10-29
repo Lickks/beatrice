@@ -12,6 +12,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
+import { useHorizontalResize } from '@/hooks/useHorizontalResize';
 import { cn } from '@/lib/utils';
 
 import { commentDrafts, draftKeys } from '../comments/drafts';
@@ -22,6 +23,9 @@ import { lastEmployee, rememberEmployee, usableEmployees, useChatData } from '..
 import { teamPath, useTeamSpaceId } from '../nav';
 import { useNarrowWindow } from '../useNarrowWindow';
 
+/** 对话列表栏宽度：可拖，记在本机，双击拖柄还原（Multica 默认 260，240~480） */
+const LIST_WIDTH = { storageKey: 'team.chat.listWidth', defaultWidth: 280, minWidth: 240, maxWidth: 480 };
+
 export function ChatPage() {
   const { t } = useTranslation('teamChat');
   const spaceId = useTeamSpaceId();
@@ -31,6 +35,7 @@ export function ChatPage() {
   const employeeParam = params.get('employee');
   const { chats, setChats, employees, employeesLoaded, running, projects, loaded, loadChats } = useChatData(spaceId);
   const narrow = useNarrowWindow();
+  const listResize = useHorizontalResize(LIST_WIDTH);
   // 新对话发出第一条后换成真对话时沿用新对话的 key，对话窗不重挂（不闪回开场页、乐观气泡留着）；
   // 每次新开一个新对话换一代 key
   const [draftGen, setDraftGen] = useState(0);
@@ -78,13 +83,29 @@ export function ChatPage() {
   const noEmployees = employeesLoaded && !usable.length;
 
   return (
-    <div className="flex h-full min-w-0 flex-1">
+    <div className={cn('flex h-full min-w-0 flex-1', listResize.isDragging && 'cursor-col-resize select-none')}>
       <aside
+        data-testid="chat-list-pane"
         className={cn(
-          'flex shrink-0 flex-col border-r border-[var(--border-default)]',
-          narrow ? (showWindow ? 'hidden' : 'min-w-0 flex-1 border-r-0') : 'w-[280px]',
+          'relative flex shrink-0 flex-col border-r border-[var(--border-default)]',
+          narrow && (showWindow ? 'hidden' : 'min-w-0 flex-1 border-r-0'),
         )}
+        style={narrow ? undefined : { width: listResize.width }}
       >
+        {/* 拖右缘改宽度，双击还原；窄窗口只放一栏，没有 */}
+        {!narrow && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t('dock.resize')}
+            data-testid="chat-list-resize"
+            className="group/handle absolute -right-[3px] top-0 z-10 h-full w-[4px] cursor-col-resize"
+            onPointerDown={listResize.handleDragStart}
+            onDoubleClick={listResize.resetWidth}
+          >
+            <div className="h-full w-px bg-transparent transition-colors group-hover/handle:bg-[var(--settings-section-desc)]" />
+          </div>
+        )}
         {/* 导航收起时左上角按钮浮在这里，拖拽条加高到标题行高度让位 */}
         <div className="h-[max(6px,min(46px,var(--team-chrome-inset,0px)))] shrink-0" style={WINDOW_DRAG_STYLE} />
         <ChatThreadList
