@@ -8,6 +8,7 @@
 export type SshErrorCode =
   | 'HOST_NOT_FOUND'
   | 'AMBIGUOUS_HOST'
+  | 'HOST_NOT_ALLOWED'
   | 'SSH_AUTH_FAILED'
   | 'SSH_KEY_FILE_NOT_FOUND'
   | 'SSH_SECRET_NOT_FOUND'
@@ -103,6 +104,8 @@ export interface ToolContext {
   home: string;
   sessionId: string | null;
   target(): import('../target.js').SshSessionTarget | null;
+  /** The goal's SSH allowlist (re-read per call), or null = every configured host. */
+  allowedHosts(): string[] | null;
   /**
    * Connection pool for this MCP process.
    *

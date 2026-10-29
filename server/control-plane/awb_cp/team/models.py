@@ -584,6 +584,8 @@ class TeamRun(ControlBase):
     retired_session_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
     work_dir: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     branch_name: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    #: 节点上报的任务分支相对基点改了哪些文件（核对目标的不许改的文件）
+    changed_files_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     #: in_place 资源的串行锁 key（同 key 同时只有一个 dispatched/running）
     lock_key: Mapped[str | None] = mapped_column(String(256), nullable=True)
     wait_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)
@@ -1395,6 +1397,111 @@ class TeamGoal(ControlBase):
     cancelled_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     cancelled_by: Mapped[str | None] = _id(nullable=True)
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("1"))
+    # ---- 委托单（存量行这几列可能是 NULL，读的时候按空值处理） ----
+    scope: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    scope_project_ids_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    #: 只提醒、平台查不了的约束
+    constraints: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: 平台强制：不许改的路径 glob（相对仓库根，``/`` 结尾 = 整个目录）
+    protected_paths_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    #: 平台强制：本目标及子目标累计 token 上限；NULL = 不限
+    token_budget: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    #: 目标下运行连续最终失败几次就暂停；NULL = 不判
+    fail_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: 员工自报的停止条件
+    stop_when: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: 平台强制：这个目标下员工只能连的 SSH 主机 id；NULL = 不限
+    ssh_hosts_json: Mapped[Any] = mapped_column(JSON, nullable=True)
+    require_merge_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("1"))
+    contract_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    #: 平台叫停：budget / failures / deadline / protected_paths / question
+    paused_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    pause_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    pause_detail_json: Mapped[Any] = mapped_column(JSON, nullable=True)
+    #: 等平台跑命令型检查；purpose = submit（负责人申请达成）/ manual
+    checks_requested_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    checks_purpose: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamGoalCheck(ControlBase):
+    """完成条件里的检查：command（平台在节点上跑命令看退出码）/ manual（人确认）。"""
+
+    __tablename__ = "team_goal_checks"
+    __table_args__ = (Index("idx_team_goal_checks_goal", "goal_id"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    goal_id: Mapped[str] = _id()
+    space_id: Mapped[str] = _id()
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    name: Mapped[str] = mapped_column(String(256), nullable=False)
+    command: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    project_id: Mapped[str | None] = _id(nullable=True)
+    timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("600"))
+    position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    #: pending / running / passed / failed / error
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    ref: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    checked_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    confirmed_by: Mapped[str | None] = _id(nullable=True)
+    confirmed_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamGoalContractVersion(ControlBase):
+    """委托单每改一次存一份完整快照。"""
+
+    __tablename__ = "team_goal_contract_versions"
+    __table_args__ = (Index("idx_team_goal_contract_versions_goal", "goal_id", "version"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    goal_id: Mapped[str] = _id()
+    space_id: Mapped[str] = _id()
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    snapshot_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    changed_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    author_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    author_id: Mapped[str] = mapped_column(ID, nullable=False, default="")
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamMergeRequest(ControlBase):
+    """数字员工申请把任务分支合进主分支：平台在 GitLab 开 MR，按目标要求等提出人批准后由平台合并。"""
+
+    __tablename__ = "team_merge_requests"
+    __table_args__ = (
+        Index("idx_team_merge_requests_goal", "goal_id"),
+        Index("idx_team_merge_requests_issue", "issue_id"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    goal_id: Mapped[str | None] = _id(nullable=True)
+    issue_id: Mapped[str | None] = _id(nullable=True)
+    project_id: Mapped[str] = _id()
+    employee_id: Mapped[str] = _id()
+    run_id: Mapped[str | None] = _id(nullable=True)
+    connection_id: Mapped[str] = _id()
+    #: path_with_namespace
+    repo: Mapped[str] = mapped_column(String(512), nullable=False)
+    source_branch: Mapped[str] = mapped_column(String(256), nullable=False)
+    target_branch: Mapped[str] = mapped_column(String(256), nullable=False)
+    title: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    mr_iid: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    mr_url: Mapped[str] = mapped_column(String(2048), nullable=False, default="")
+    #: pending / merging / merged / rejected / failed / open
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    decided_by: Mapped[str | None] = _id(nullable=True)
+    decided_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 
@@ -1468,7 +1575,10 @@ class TeamGoalUpdate(ControlBase):
     decisions_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
     #: report：上次汇报以来的关键结果变化 [{key_result_id, name, prev_value, value, evidence}]（服务端算）
     kr_changes_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    #: report：试过、放弃的方案（下次复盘先读，不靠会话记忆）
+    abandoned: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: system：stalled / unstalled / plan_submitted / plan_confirmed / submitted / achieved / reopened /
-    #: cancelled / due_soon
+    #: cancelled / due_soon / contract_updated / paused / resumed / checks_passed / checks_failed / question /
+    #: merge_requested / merge_approved / merge_rejected / merged / merge_failed
     event: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     created_at: Mapped[str] = mapped_column(TS, nullable=False)

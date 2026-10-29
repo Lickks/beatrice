@@ -51,6 +51,8 @@ MODULES = (
     "revisions",
     "goals",
     "goal_reviews",
+    "goal_checks",
+    "merge_requests",
     "templates",
     "quota",
 )

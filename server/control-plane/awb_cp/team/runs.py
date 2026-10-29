@@ -546,6 +546,11 @@ class RunService:
         employee = session.get(tm.TeamEmployee, run.employee_id)
         if employee is None or employee.archived_at:
             return "archived"
+        if run.goal_id:
+            from awb_cp.team.goals import paused_goal_for
+
+            if paused_goal_for(session, run.goal_id) is not None:
+                return "goal_paused"
         active = list(
             session.scalars(
                 select(tm.TeamRun).where(tm.TeamRun.employee_id == run.employee_id, tm.TeamRun.status.in_(ACTIVE))
@@ -643,7 +648,12 @@ class RunService:
         skills = self.ctx.services.get("skills")
         skill_payload = skills.employee_skills_payload(session, employee.user_id) if skills is not None else []
         run.skill_versions_json = {s["skill_id"]: s["version"] for s in skill_payload if s.get("skill_id")}
+        from awb_cp.team.goals import effective_ssh_hosts
+
+        ssh_hosts = effective_ssh_hosts(session, run.goal_id)
         return {
+            # 目标委托单限定的 SSH 主机名单（节点写进 ssh target，beatrice_ssh 只认这些主机）；不限时不带
+            **({"ssh_allowed_hosts": ssh_hosts} if ssh_hosts is not None else {}),
             "run_id": run.id,
             "space_id": run.space_id,
             "kind": run.kind,
@@ -832,6 +842,16 @@ class RunService:
             return {"status": run.status, "cancel": run.status == "cancelled"}
 
     @staticmethod
+    def _apply_report(run: tm.TeamRun, body: dict[str, Any]) -> None:
+        """complete / fail 共用：用量、会话、改动文件。"""
+        RunService._apply_usage(run, body.get("usage"))
+        if body.get("session_id"):
+            run.session_id = str(body["session_id"])
+        files = body.get("changed_files")
+        if isinstance(files, list):
+            run.changed_files_json = [str(f) for f in files[:500]]
+
+    @staticmethod
     def _apply_usage(run: tm.TeamRun, usage: dict[str, Any] | None) -> None:
         if not usage:
             return
@@ -843,9 +863,7 @@ class RunService:
     def report_complete(self, node_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
         with self.ctx.session() as session:
             run = self._node_run(session, node_id, run_id)
-            self._apply_usage(run, body.get("usage"))
-            if body.get("session_id"):
-                run.session_id = str(body["session_id"])
+            self._apply_report(run, body)
             if body.get("work_dir"):
                 run.work_dir = str(body["work_dir"])
             if body.get("branch_name") is not None:
@@ -862,9 +880,7 @@ class RunService:
     def report_fail(self, node_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
         with self.ctx.session() as session:
             run = self._node_run(session, node_id, run_id)
-            self._apply_usage(run, body.get("usage"))
-            if body.get("session_id"):
-                run.session_id = str(body["session_id"])
+            self._apply_report(run, body)
             if run.status in TERMINAL:
                 return {"status": run.status}
             self.fail(session, run, str(body.get("failure_reason") or "agent_error.unknown"), str(body.get("error") or ""))

@@ -41,7 +41,7 @@ export function registerUploadTool(registry: ToolRegistry, ctx: ToolContext): vo
     },
     handler: async ({ host, serverPath, remotePath, overwrite }) => {
       const hosts = readHosts(home);
-      const resolved = resolveHostOrTarget(hosts, host as string | undefined, ctx.target());
+      const resolved = resolveHostOrTarget(hosts, host as string | undefined, ctx.target(), ctx.allowedHosts());
       if (!resolved.ok) return resolved.result;
       const entry = resolved.entry;
       try {

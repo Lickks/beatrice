@@ -26,23 +26,19 @@ ONESHOT_MAX_TOKENS = 1024
 _SSH_METHODS = ("list", "add", "update", "remove", "test")
 
 
+def node_router(node_ops: Any) -> Any:
+    """节点上的 ``RpcRouter``。数字员工不登录桌面，它的 SSH helper 只由团队管理操作拉起：
+    没有现成的就自建一份挂在 ``node_ops.rpc_router``，各模块共用同一份（helper 的拉起锁在 router 里）。"""
+    router = getattr(node_ops, "rpc_router", None)
+    if router is None:
+        from awb_node.rpc import RpcRouter
+
+        router = RpcRouter(node_ops.store, ccmgr=node_ops.ccmgr, codex=node_ops.codex, settings=node_ops.settings)
+        node_ops.rpc_router = router
+    return router
+
+
 def admin_handlers(node_ops: Any) -> dict[str, Callable[[dict[str, Any]], Any]]:
-    router_box: list[Any] = []
-
-    def router() -> Any:
-        # ponytail: 自建一份 RpcRouter（各带一个 SshHelperHost）；数字员工不登录桌面，
-        # 它的 helper 只由这里拉起。要和桌面那份共用时让 app.py 把 router 挂到 node_ops.rpc_router
-        shared = getattr(node_ops, "rpc_router", None)
-        if shared is not None:
-            return shared
-        if not router_box:
-            from awb_node.rpc import RpcRouter
-
-            router_box.append(
-                RpcRouter(node_ops.store, ccmgr=node_ops.ccmgr, codex=node_ops.codex, settings=node_ops.settings)
-            )
-        return router_box[0]
-
     def operator(params: dict[str, Any]) -> Any:
         if not str(params.get("user_id") or "").strip():
             raise NodeOpsError("user_id required", "bad_params")
@@ -121,7 +117,7 @@ def admin_handlers(node_ops: Any) -> dict[str, Callable[[dict[str, Any]], Any]]:
                 chown_path_to_operator(ssh_dir, uid=op.unix_uid, gid=op.unix_gid, mode=0o700)
             rpc_params = {k: v for k, v in params.items() if k != "user_id"}
             try:
-                return getattr(router(), f"ssh_host_{name}")(AuthContext(kind="operator", operator=op), rpc_params)
+                return getattr(node_router(node_ops), f"ssh_host_{name}")(AuthContext(kind="operator", operator=op), rpc_params)
             except RpcError as error:
                 raise NodeOpsError(error.message, error.code) from error
 

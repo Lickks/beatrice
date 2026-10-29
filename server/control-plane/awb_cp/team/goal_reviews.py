@@ -41,7 +41,8 @@ log = logging.getLogger("awb.cp.team.goal_reviews")
 
 OPEN = ("planning", "active")
 #: 人发起的唤醒：停滞、已提交待确认时也要叫醒负责人
-HUMAN_REASONS = ("created", "plan_confirmed", "comment", "reopened", "unstalled")
+HUMAN_REASONS = ("created", "plan_confirmed", "comment", "reopened", "unstalled", "resumed", "contract_changed",
+                 "merge_rejected")
 #: ponytail: 每个目标每小时最多自动唤醒这么多次（事件风暴兜底）；人发起的不受限
 AUTO_WAKES_PER_HOUR = 6
 DUE_SOON_DAYS = 3
@@ -58,6 +59,11 @@ REASON_TEXT = {
     "issue_blocked": "An issue under this goal is blocked.",
     "issue_failed": "A run on an issue under this goal failed for good.",
     "sub_goal": "One of this goal's sub-goals changed state.",
+    "resumed": "A human resumed the goal after the platform paused it (or answered your question).",
+    "contract_changed": "A human changed the goal's contract.",
+    "checks_failed": "You submitted the goal, but the platform's checks did not all pass. The goal stays active.",
+    "merge_rejected": "The proposer rejected a merge request you opened.",
+    "merge_failed": "The platform could not merge an approved merge request.",
 }
 
 
@@ -115,7 +121,7 @@ def owner_name(session: Session, goal: tm.TeamGoal) -> str:
     return emp.name if emp else ""
 
 
-def _owner_owners(session: Session, goal: tm.TeamGoal) -> list[str]:
+def owner_owners(session: Session, goal: tm.TeamGoal) -> list[str]:
     """负责人所有者：数字员工的所有者；小队是 leader 的所有者。"""
     target = owner_target(session, goal)
     emp = session.get(tm.TeamEmployee, target[0]) if target else None
@@ -165,6 +171,9 @@ class GoalReviewService:
         if goal.status not in OPEN and not (goal.status == "in_review" and reason in ("comment", "reopened")):
             return None
         if goal.stalled_at and reason not in HUMAN_REASONS:
+            return None
+        # 平台叫停期间只有「继续」能叫醒；其余的等继续时一并处理
+        if goal.paused_at and reason != "resumed":
             return None
         target = owner_target(session, goal)
         if target is None:
@@ -242,7 +251,7 @@ class GoalReviewService:
         _system_update(session, goal, "stalled",
                        f"Stalled: {names} did not move in the last {n} reviews. The owner will not be woken and "
                        "cannot create new issues for this goal until someone leaves a message or lifts the stall.")
-        self._notify(session, goal, [goal.proposer_id, *_owner_owners(session, goal)], type="goal_stalled",
+        self._notify(session, goal, [goal.proposer_id, *owner_owners(session, goal)], type="goal_stalled",
                      severity="action_required", title=f"Goal \"{goal.title}\" has stalled",
                      body=f"{names} did not move in {n} reviews in a row. Give direction or lift the stall.",
                      details={"goal_id": goal.id, "key_result_ids": [kr.id for kr in krs]})
@@ -268,6 +277,10 @@ class GoalReviewService:
     def on_run_status_changed(self, session: Session, run: tm.TeamRun, prev_status: str | None, **_: Any) -> None:
         if prev_status == run.status:
             return
+        if run.goal_id and run.status in ("completed", "failed", "cancelled"):
+            from awb_cp.team.goals import enforce_after_run
+
+            enforce_after_run(session, self.ctx, run)
         if run.kind == "goal" and run.goal_id and run.status == "completed":
             self._fallback_report(session, run)
             return
@@ -357,10 +370,18 @@ class GoalReviewService:
     # ---------------- 后台：复盘间隔、截止提醒 ----------------
 
     def tick(self) -> None:
+        from awb_cp.team.goals import overdue, pause_goal
+
         with self.ctx.session() as session:
             now = now_dt()
+            for goal in session.scalars(select(tm.TeamGoal).where(tm.TeamGoal.status.in_(OPEN),
+                                                                  tm.TeamGoal.paused_at.is_(None),
+                                                                  tm.TeamGoal.due_date.is_not(None))).all():
+                if overdue(goal):
+                    pause_goal(session, self.ctx, goal, "deadline", {"due_date": goal.due_date})
             for goal in session.scalars(select(tm.TeamGoal).where(tm.TeamGoal.status == "active",
-                                                                  tm.TeamGoal.stalled_at.is_(None))).all():
+                                                                  tm.TeamGoal.stalled_at.is_(None),
+                                                                  tm.TeamGoal.paused_at.is_(None))).all():
                 if not goal.review_interval_seconds:
                     continue
                 due = parse_iso(goal.next_review_at)
@@ -425,8 +446,58 @@ GOAL_WORKFLOW = (
     "- When every key result is met, call `goal_submit`. You cannot confirm achievement, change the proposer, the "
     "owner, or the stall threshold.\n"
     "- If the key results do not move for several reviews in a row, the goal is marked stalled and handed to humans: "
-    "you will not be woken and cannot create new issues for it until someone responds.\n\n"
+    "you will not be woken and cannot create new issues for it until someone responds.\n"
+    "- The goal's **contract** (below) is binding for you and for every run under the goal: stay in its scope, follow "
+    "its constraints, and never change its protected files. The platform pauses the goal when the token budget is "
+    "used up, when runs keep failing, when the due date passes, or when protected files change.\n"
+    "- When one of the contract's stop conditions happens, or you are unsure about direction, or before anything you "
+    "cannot undo: call `goal_question_ask` and end the run. The goal waits for the proposer's answer.\n"
+    "- Never merge into or push to a project's default branch yourself. When a branch is ready, call "
+    "`merge_request_create`; the platform opens the merge request and merges it (after the proposer approves, if "
+    "the contract requires approval).\n\n"
 )
+
+
+def contract_lines(session: Session, goal: tm.TeamGoal) -> str:
+    """委托单给数字员工看的那几行（目标运行和目标下的每次运行都带）。"""
+    from awb_cp.team.goals import checks_of, goal_chain, project_names
+
+    chain = goal_chain(session, goal)
+    out = [f"Contract v{int(goal.contract_version or 1)}:"]
+    if (goal.scope or "").strip() or goal.scope_project_ids_json:
+        names = project_names(session, list(goal.scope_project_ids_json or []))
+        projects = ", ".join(names.get(p, p) for p in goal.scope_project_ids_json or [])
+        out.append("- Scope: " + " ".join(x for x in ((goal.scope or "").strip(),
+                                                     f"(projects: {projects})" if projects else "") if x))
+    protected = [p for g in chain for p in (g.protected_paths_json or [])]
+    if protected:
+        out.append("- Protected files (enforced; changing them pauses the goal): " + ", ".join(protected))
+    if (goal.constraints or "").strip():
+        out.append(f"- Constraints (follow them; the platform cannot check them): {goal.constraints.strip()}")
+    hosts = next((g.ssh_hosts_json for g in chain if g.ssh_hosts_json is not None), None)
+    if hosts is not None:
+        out.append("- SSH hosts allowed (enforced): " + (", ".join(hosts) if hosts else "none"))
+    out.append("- Merging into a default branch: "
+               + ("needs the proposer's approval; use merge_request_create" if goal.require_merge_approval is not False
+                  else "use merge_request_create; the platform merges it"))
+    budgets = [f"{int(g.token_budget)} tokens" + ("" if g is goal else f" (parent goal {g.title!r})")
+               for g in chain if g.token_budget]
+    stops = [f"token budget {', '.join(budgets)} used up" if budgets else "",
+             f"{int(goal.fail_limit)} failed runs in a row" if goal.fail_limit else "",
+             f"past the due date {goal.due_date}" if goal.due_date else "", "protected files changed" if protected else ""]
+    if any(stops):
+        out.append("- The platform pauses the goal when: " + "; ".join(s for s in stops if s))
+    if (goal.stop_when or "").strip():
+        out.append(f"- Stop and ask (goal_question_ask) when: {goal.stop_when.strip()}")
+    checks = checks_of(session, [goal.id])[goal.id]
+    if checks:
+        out.append("- Checks (done conditions besides the key results):")
+        for c in checks:
+            what = f"`{c.command}` must exit 0 (run by the platform)" if c.kind == "command" else "confirmed by a human"
+            out.append(f"  - {c.name}: {what}; now {c.state}")
+    if goal.paused_at:
+        out.append(f"- PAUSED ({goal.pause_reason}): do not continue the work until a human resumes the goal.")
+    return "\n".join(out)
 
 GOAL_OUTPUT = (
     "## Output\n\n"
@@ -451,8 +522,18 @@ def goal_prompt(session: Session, run: tm.TeamRun) -> str:
     if goal.description.strip():
         out += f"Description:\n{goal.description.strip()}\n\n"
     out += f"Key results:\n{kr_lines(session, goal.id)}\n\n"
+    out += contract_lines(session, goal) + "\n\n"
     if goal.plan.strip():
         out += f"Current plan{' (confirmed)' if goal.plan_confirmed_at else ''}:\n{goal.plan.strip()}\n\n"
+    reports = list(session.scalars(select(tm.TeamGoalUpdate).where(tm.TeamGoalUpdate.goal_id == goal.id,
+                                                                   tm.TeamGoalUpdate.kind == "report")
+                                   .order_by(tm.TeamGoalUpdate.created_at.desc()).limit(3)))
+    if reports:
+        out += "Your latest progress reports (newest first; do not retry what you already dropped):\n" + "\n".join(
+            f"- {r.created_at[:10]}: done: {(r.achievements or r.content or '').strip()[:600]}; next: "
+            f"{(r.next_steps or '').strip()[:400]}"
+            + (f"; tried and dropped: {r.abandoned.strip()[:600]}" if (r.abandoned or "").strip() else "")
+            for r in reports) + "\n\n"
     issues = _open_issues(session, goal)
     if issues:
         out += "Issues under this goal (newest first):\n" + "\n".join(
@@ -470,9 +551,12 @@ def goal_prompt(session: Session, run: tm.TeamRun) -> str:
         out += "Latest messages from humans (newest first):\n" + "\n".join(
             f"- {display_name(session, c.author_id)}: {c.content.strip()[:1500]}" for c in recent) + "\n\n"
     if goal.status == "planning":
-        out += ("Draft the plan now: how you will reach the key results, the first batch of issues or sub-goals, and "
-                "any key result you think should be defined differently. Submit it with `goal_plan_submit` "
-                f"(goal_id `{goal.id}`, `plan`, optional `key_results` to replace them). "
+        out += ("Read the projects in scope first, then draft the plan and the contract: how you will reach the "
+                "result, the first batch of issues or sub-goals, the done conditions (key results with numbers, and "
+                "checks: a command the platform can run in a clean copy of a project, or something a human confirms), "
+                "the scope, the files that must not change, constraints, and when you must stop and ask. The goal "
+                "needs at least one done condition. Submit it with `goal_plan_submit` "
+                f"(goal_id `{goal.id}`, `plan`, and the contract fields). "
                 + ("Do not create issues until the proposer confirms the plan." if goal.require_plan_confirm else "")
                 + "\n")
     elif goal.status == "in_review":
@@ -497,6 +581,7 @@ def goal_context_extension(session: Session, run: tm.TeamRun) -> str | None:
     if goal.description.strip():
         out += goal.description.strip()[:1500] + "\n"
     out += f"Key results now:\n{kr_lines(session, goal.id)}\n"
+    out += contract_lines(session, goal) + "\n"
     if goal.stalled_at:
         out += "The goal is stalled: do not create new issues for it until a human responds.\n"
     return out

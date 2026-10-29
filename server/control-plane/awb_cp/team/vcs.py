@@ -114,6 +114,59 @@ def gitlab_user(instance_url: str, token: str) -> str:
     return username
 
 
+class GitLabHTTPError(TeamError):
+    """GitLab 回了非 2xx；``http_status`` 是 GitLab 的状态码。"""
+
+    def __init__(self, message: str, http_status: int) -> None:
+        super().__init__(message, "team_vcs_gitlab_error", status=502)
+        self.http_status = http_status
+
+
+def gitlab_request(instance_url: str, token: str, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+    """调 GitLab REST（``/api/v4`` + path）。测试里替换这个函数。"""
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {"PRIVATE-TOKEN": token, "Accept": "application/json"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(instance_url + "/api/v4" + path, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=PROBE_TIMEOUT) as resp:  # noqa: S310 - 只允许 http(s)
+            raw = resp.read()
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode("utf-8", errors="replace")[:500] if error.fp else ""
+        if error.code in (401, 403):
+            message = "GitLab rejected the team space's connection token for this (it needs the api scope and " \
+                      "maintainer access to merge)"
+        else:
+            message = f"GitLab returned HTTP {error.code} for {method} {path}: {detail}"
+        raise GitLabHTTPError(message, error.code) from error
+    except (urllib.error.URLError, OSError) as error:
+        reason = getattr(error, "reason", error)
+        raise TeamError(f"cannot reach GitLab at {instance_url}: {reason}", "team_vcs_unreachable",
+                        status=502) from error
+    try:
+        return json.loads(raw) if raw else None
+    except ValueError as error:
+        raise TeamError(f"GitLab returned invalid JSON for {method} {path}", "team_vcs_unreachable",
+                        status=502) from error
+
+
+def git_url_project(git_url: str) -> tuple[str, str] | None:
+    """仓库地址 → (主机名, path_with_namespace)；https / ssh:// / scp 写法都认。"""
+    raw = (git_url or "").strip()
+    if not raw:
+        return None
+    if "://" in raw:
+        parsed = urlparse(raw)
+        host, path = parsed.hostname or "", parsed.path
+    elif "@" in raw and ":" in raw.split("@", 1)[1]:
+        host, path = raw.split("@", 1)[1].split(":", 1)
+    else:
+        return None
+    path = path.strip("/").removesuffix(".git")
+    return (host.lower(), path) if host and path else None
+
+
 def normalize_instance_url(raw: Any) -> str:
     text = str(raw or "").strip()
     if text and "://" not in text:

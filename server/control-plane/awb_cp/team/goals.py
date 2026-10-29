@@ -10,13 +10,24 @@
 - ``POST   /team/v1/goals/{id}/key-results``、``PATCH|DELETE /team/v1/key-results/{id}`` 同上；人改当前值可不带证据
 - ``POST   /team/v1/goals/{id}/confirm-plan`` 只有提出人：planning → active
 - ``POST   /team/v1/goals/{id}/achieve|reopen|cancel|unstall``、``DELETE /team/v1/goals/{id}`` 提出人 / owner / admin
-- ``POST   /team/v1/goals/{id}/comments`` ``{content}`` 任何成员：时间线留言，解除停滞并唤醒负责人
+- ``POST   /team/v1/goals/{id}/comments`` ``{content}`` 任何成员：时间线留言，解除停滞并唤醒负责人；目标因员工提问暂停时，
+  这条留言就是回复，解除暂停
+- ``POST   /team/v1/goals/{id}/checks``、``PATCH|DELETE /team/v1/goal-checks/{id}`` 管理者：完成条件里的检查；人工型
+  ``PATCH {confirmed}`` 确认
+- ``POST   /team/v1/goals/{id}/run-checks`` 管理者：请平台立即复核命令型检查（goal_checks.py 在节点上跑）
+- ``GET    /team/v1/goals/{id}/contract-versions`` 成员：委托单历次版本
+- ``POST   /team/v1/goals/{id}/resume`` ``{content?}`` 管理者：解除平台叫停的暂停
+
+委托单 = 目标上的范围、约束（不许改的文件、额度上限、合并审批、SSH 主机名单是平台强制的，constraints 只提醒）、完成条件
+（关键结果 + 检查）、停止条件（平台判断的额度 / 连续失败 / 截止 / 不许改的文件 + 员工自报的 stop_when）。改了就出一个新
+版本；平台按停止条件暂停目标，暂停期间目标（含子目标）下的运行不派发（runs._claimable）。
 
 唤醒负责人一律交给 ``ctx.services["goal_reviews"].wake``（复盘、停滞结算、截止提醒都在 goal_reviews.py）。
 """
 
 from __future__ import annotations
 
+import fnmatch
 import math
 import sys
 from collections import defaultdict
@@ -34,6 +45,7 @@ from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
     ACTOR_SQUAD,
+    ACTOR_SYSTEM,
     ROLE_ADMIN,
     ROLE_OWNER,
     RunIdentity,
@@ -46,6 +58,7 @@ from awb_cp.team.core import (
     display_name,
     iso,
     new_id,
+    now_dt,
     ok,
     publish,
     require_member,
@@ -57,9 +70,25 @@ CLOSED = ("achieved", "cancelled")
 COMPARATORS = ("gte", "lte", "eq")
 DEFAULT_REVIEW_INTERVAL = 86400
 DEFAULT_STALL_THRESHOLD = 3
+DEFAULT_FAIL_LIMIT = 3
 MIN_REVIEW_INTERVAL = 600
+#: 委托单字段：接口里的名字 → 列名
+CONTRACT_COLUMNS = {
+    "scope": "scope", "scope_project_ids": "scope_project_ids_json", "constraints": "constraints",
+    "protected_paths": "protected_paths_json", "token_budget": "token_budget", "fail_limit": "fail_limit",
+    "stop_when": "stop_when", "ssh_hosts": "ssh_hosts_json", "require_merge_approval": "require_merge_approval",
+}
+#: 这些列变了就出一个新的委托单版本（另有关键结果、检查的定义）
+VERSIONED_COLUMNS = {"title": "title", "description": "description", "due_date": "due_date", **CONTRACT_COLUMNS}
 PATCHABLE = ("title", "description", "due_date", "review_interval_seconds", "stall_threshold", "owner_type",
-             "owner_id", "require_plan_confirm")
+             "owner_id", "require_plan_confirm", *CONTRACT_COLUMNS)
+#: 负责人起草计划时能填的委托单字段；额度、连续失败上限、合并审批、SSH 主机名单是人给的边界
+DRAFTABLE = ("scope", "scope_project_ids", "constraints", "protected_paths", "stop_when")
+CHECK_KINDS = ("command", "manual")
+CHECK_TIMEOUT_DEFAULT = 600
+CHECK_TIMEOUT_RANGE = (10, 3600)
+PAUSE_REASONS = ("budget", "failures", "deadline", "protected_paths", "question")
+MAX_LIST_ITEMS = 100
 
 
 def _bad(message: str, code: str = "team_goal_invalid") -> TeamError:
@@ -84,6 +113,35 @@ def kr_view(kr: tm.TeamGoalKeyResult) -> dict[str, Any]:
             "current_value": kr.current_value, "start_value": kr.start_value, "unit": kr.unit, "met": met(kr)}
 
 
+def project_names(session: Session, ids: list[str]) -> dict[str, str]:
+    if not ids:
+        return {}
+    return dict(session.execute(select(tm.TeamProject.id, tm.TeamProject.title)
+                                .where(tm.TeamProject.id.in_(ids))).tuples().all())
+
+
+def checks_of(session: Session, goal_ids: list[str]) -> dict[str, list[tm.TeamGoalCheck]]:
+    out: dict[str, list[tm.TeamGoalCheck]] = defaultdict(list)
+    if goal_ids:
+        for c in session.scalars(select(tm.TeamGoalCheck).where(tm.TeamGoalCheck.goal_id.in_(goal_ids))
+                                 .order_by(tm.TeamGoalCheck.position, tm.TeamGoalCheck.created_at)):
+            out[c.goal_id].append(c)
+    return out
+
+
+def check_view(session: Session, c: tm.TeamGoalCheck, names: dict[str, str] | None = None) -> dict[str, Any]:
+    if names is None:
+        names = project_names(session, [c.project_id] if c.project_id else [])
+    return {"id": c.id, "goal_id": c.goal_id, "kind": c.kind, "name": c.name, "command": c.command or "",
+            "project_id": c.project_id, "project_name": names.get(c.project_id or "", ""),
+            "timeout_seconds": int(c.timeout_seconds or CHECK_TIMEOUT_DEFAULT), "state": c.state,
+            "exit_code": c.exit_code, "output": c.output or "", "ref": c.ref or "", "checked_at": c.checked_at,
+            "confirmed_by": c.confirmed_by,
+            "confirmed_by_name": display_name(session, c.confirmed_by) if c.confirmed_by else "",
+            "confirmed_at": c.confirmed_at, "position": c.position, "created_at": c.created_at,
+            "updated_at": c.updated_at}
+
+
 def goal_views(session: Session, goals: list[tm.TeamGoal]) -> list[dict[str, Any]]:
     if not goals:
         return []
@@ -92,11 +150,15 @@ def goal_views(session: Session, goals: list[tm.TeamGoal]) -> list[dict[str, Any
     for kr in session.scalars(select(tm.TeamGoalKeyResult).where(tm.TeamGoalKeyResult.goal_id.in_(ids))
                               .order_by(tm.TeamGoalKeyResult.position, tm.TeamGoalKeyResult.created_at)):
         krs[kr.goal_id].append(kr)
+    checks = checks_of(session, ids)
     counts = dict(session.execute(select(tm.TeamIssue.goal_id, func.count()).where(tm.TeamIssue.goal_id.in_(ids))
                                   .group_by(tm.TeamIssue.goal_id)).tuples().all())
+    names = project_names(session, sorted({p for g in goals for p in (g.scope_project_ids_json or [])}))
     out = []
     for g in goals:
         items = [kr_view(k) for k in krs[g.id]]
+        met_krs = sum(1 for k in items if k["met"])
+        scope_ids = list(g.scope_project_ids_json or [])
         out.append({
             "id": g.id, "space_id": g.space_id, "parent_id": g.parent_id, "title": g.title,
             "description": g.description, "status": g.status, "owner_type": g.owner_type, "owner_id": g.owner_id,
@@ -107,8 +169,19 @@ def goal_views(session: Session, goals: list[tm.TeamGoal]) -> list[dict[str, Any
             "plan": g.plan, "plan_submitted_at": g.plan_submitted_at, "plan_confirmed_at": g.plan_confirmed_at,
             "stalled": bool(g.stalled_at), "stalled_at": g.stalled_at, "unchanged_reviews": int(g.unchanged_reviews),
             "next_review_at": g.next_review_at, "last_review_at": g.last_review_at, "key_results": items,
-            "progress": {"met": sum(1 for k in items if k["met"]), "total": len(items)},
+            "progress": {"met": met_krs, "total": len(items)},
             "issue_count": int(counts.get(g.id, 0)), "created_at": g.created_at, "updated_at": g.updated_at,
+            "scope": g.scope or "", "scope_project_ids": scope_ids,
+            "scope_projects": [{"id": p, "name": names.get(p, "")} for p in scope_ids],
+            "constraints": g.constraints or "", "protected_paths": list(g.protected_paths_json or []),
+            "token_budget": g.token_budget, "fail_limit": g.fail_limit, "stop_when": g.stop_when or "",
+            "ssh_hosts": None if g.ssh_hosts_json is None else list(g.ssh_hosts_json),
+            "require_merge_approval": g.require_merge_approval is not False,
+            "paused": bool(g.paused_at), "paused_at": g.paused_at, "pause_reason": g.pause_reason,
+            "pause_detail": g.pause_detail_json, "consecutive_failures": int(g.consecutive_failures or 0),
+            "contract_version": int(g.contract_version or 1), "checks_running": bool(g.checks_requested_at),
+            "done_progress": {"met": met_krs + sum(1 for c in checks[g.id] if c.state == "passed"),
+                              "total": len(items) + len(checks[g.id])},
         })
     return out
 
@@ -129,8 +202,9 @@ def update_view(session: Session, row: tm.TeamGoalUpdate) -> dict[str, Any]:
             "author_type": row.author_type, "author_id": row.author_id,
             "author_name": tl._actor_name(session, row.author_type, row.author_id),  # noqa: SLF001
             "run_id": row.run_id, "content": row.content, "achievements": row.achievements,
-            "next_steps": row.next_steps, "risks": row.risks, "decisions": row.decisions_json or [],
-            "kr_changes": row.kr_changes_json or [], "created_at": row.created_at}
+            "next_steps": row.next_steps, "risks": row.risks, "abandoned": row.abandoned or "",
+            "decisions": row.decisions_json or [], "kr_changes": row.kr_changes_json or [],
+            "created_at": row.created_at}
 
 
 def goal_tree_ids(session: Session, goal: tm.TeamGoal) -> list[str]:
@@ -168,16 +242,51 @@ def issue_tree(session: Session, goal: tm.TeamGoal) -> list[dict[str, Any]]:
 
 def goal_usage(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
     """已花额度：goal_id 是本目标或其子目标的运行，加上挂在这些目标上的任务里 goal_id 为空的旧运行。"""
-    from awb_cp.team.usage import totals, unpriced_models
+    from awb_cp.team.usage import TOKEN_FIELDS, totals, unpriced_models
 
     ids = goal_tree_ids(session, goal)
     issue_ids = select(tm.TeamIssue.id).where(tm.TeamIssue.goal_id.in_(ids))
     runs = list(session.scalars(select(tm.TeamRun).where(or_(
         tm.TeamRun.goal_id.in_(ids), and_(tm.TeamRun.goal_id.is_(None), tm.TeamRun.issue_id.in_(issue_ids))))))
-    return {**totals(runs), "unpriced_models": unpriced_models(runs)}
+    out = {**totals(runs), "unpriced_models": unpriced_models(runs)}
+    out["total_tokens"] = sum(int(out.get(f) or 0) for f in TOKEN_FIELDS)
+    return out
+
+
+def goal_chain(session: Session, goal: tm.TeamGoal) -> list[tm.TeamGoal]:
+    """这个目标和它的各级上级目标（近的在前）。"""
+    chain, seen = [goal], {goal.id}
+    while chain[-1].parent_id and chain[-1].parent_id not in seen:
+        parent = session.get(tm.TeamGoal, chain[-1].parent_id)
+        if parent is None:
+            break
+        chain.append(parent)
+        seen.add(parent.id)
+    return chain
+
+
+def paused_goal_for(session: Session, goal_id: str | None) -> tm.TeamGoal | None:
+    """运行所属目标或它的上级被暂停了就返回那个被暂停的目标（runs._claimable 用）。"""
+    goal = session.get(tm.TeamGoal, goal_id) if goal_id else None
+    if goal is None:
+        return None
+    return next((g for g in goal_chain(session, goal) if g.paused_at and g.status not in CLOSED), None)
+
+
+def effective_ssh_hosts(session: Session, goal_id: str | None) -> list[str] | None:
+    """离运行最近的设了 SSH 主机名单的目标；都没设返回 None（不限）。"""
+    goal = session.get(tm.TeamGoal, goal_id) if goal_id else None
+    if goal is None:
+        return None
+    for g in goal_chain(session, goal):
+        if g.ssh_hosts_json is not None:
+            return [str(h) for h in g.ssh_hosts_json]
+    return None
 
 
 def goal_detail(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
+    from awb_cp.team.merge_requests import goal_merge_requests
+
     view = goal_view(session, goal)
     history: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in session.scalars(select(tm.TeamGoalKeyResultChange).where(tm.TeamGoalKeyResultChange.goal_id == goal.id)
@@ -191,6 +300,10 @@ def goal_detail(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
     view["updates"] = [update_view(session, u) for u in session.scalars(
         select(tm.TeamGoalUpdate).where(tm.TeamGoalUpdate.goal_id == goal.id).order_by(tm.TeamGoalUpdate.created_at))]
     view["usage"] = goal_usage(session, goal)
+    rows = checks_of(session, [goal.id])[goal.id]
+    names = project_names(session, sorted({c.project_id for c in rows if c.project_id}))
+    view["checks"] = [check_view(session, c, names) for c in rows]
+    view["merge_requests"] = goal_merge_requests(session, goal.id)
     return view
 
 
@@ -323,6 +436,344 @@ def _settings(body: dict[str, Any], *, create: bool) -> dict[str, Any]:
     return out
 
 
+def _str_list(value: Any, field: str, *, size: int = 512) -> list[str]:
+    if not isinstance(value, list) or len(value) > MAX_LIST_ITEMS:
+        raise _bad(f"{field} must be a list of at most {MAX_LIST_ITEMS} strings")
+    out = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise _bad(f"{field} items must be non-empty strings")
+        out.append(item.strip()[:size])
+    return list(dict.fromkeys(out))
+
+
+def _opt_positive(value: Any, field: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise _bad(f"{field} must be null or an integer >= 1")
+    return value
+
+
+def _contract(session: Session, space_id: str, body: dict[str, Any], *, create: bool,
+              only: tuple[str, ...] = tuple(CONTRACT_COLUMNS)) -> dict[str, Any]:
+    """委托单字段 → 列值（只取 ``only`` 里的；新建时没给的填默认）。"""
+    def given(key: str) -> bool:
+        return key in only and key in body
+
+    out: dict[str, Any] = {}
+    for key in ("scope", "constraints", "stop_when"):
+        if given(key) or create:
+            out[key] = str(body.get(key) or "")
+    if given("scope_project_ids") or create:
+        ids = _str_list(body.get("scope_project_ids") or [], "scope_project_ids", size=64)
+        for pid in ids:
+            project = session.get(tm.TeamProject, pid)
+            if project is None or project.space_id != space_id:
+                raise _bad(f"project {pid} is not in this team space", "team_goal_project_invalid")
+        out["scope_project_ids_json"] = ids
+    if given("protected_paths") or create:
+        out["protected_paths_json"] = [p.removeprefix("./") for p in
+                                       _str_list(body.get("protected_paths") or [], "protected_paths")]
+    if given("token_budget"):
+        out["token_budget"] = _opt_positive(body["token_budget"], "token_budget")
+    elif create:
+        out["token_budget"] = None
+    if given("fail_limit"):
+        out["fail_limit"] = _opt_positive(body["fail_limit"], "fail_limit")
+    elif create:
+        out["fail_limit"] = DEFAULT_FAIL_LIMIT
+    if given("ssh_hosts"):
+        hosts = body["ssh_hosts"]
+        out["ssh_hosts_json"] = None if hosts is None else _str_list(hosts, "ssh_hosts", size=256)
+    elif create:
+        out["ssh_hosts_json"] = None
+    if given("require_merge_approval"):
+        if not isinstance(body["require_merge_approval"], bool):
+            raise _bad("require_merge_approval must be a boolean")
+        out["require_merge_approval"] = body["require_merge_approval"]
+    elif create:
+        out["require_merge_approval"] = True
+    return out
+
+
+def _check_fields(session: Session, space_id: str, raw: Any, *, kind: str | None = None) -> dict[str, Any]:
+    """一条检查的字段。``kind`` 给了表示改已有的那条（部分字段）。"""
+    if not isinstance(raw, dict):
+        raise _bad("each check must be an object", "team_goal_check_invalid")
+    partial = kind is not None
+    out: dict[str, Any] = {}
+    if not partial:
+        kind = raw.get("kind")
+        if kind not in CHECK_KINDS:
+            raise _bad("check kind must be 'command' or 'manual'", "team_goal_check_invalid")
+        out["kind"] = kind
+    if "name" in raw or not partial:
+        name = str(raw.get("name") or "").strip()
+        if not name:
+            raise _bad("check name is required", "team_goal_check_invalid")
+        out["name"] = name[:256]
+    if kind != "command":
+        return out
+    if "command" in raw or not partial:
+        command = str(raw.get("command") or "").strip()
+        if not command:
+            raise _bad("a command check needs a command", "team_goal_check_invalid")
+        out["command"] = command
+    if "project_id" in raw or not partial:
+        pid = str(raw.get("project_id") or "")
+        project = session.get(tm.TeamProject, pid) if pid else None
+        if project is None or project.space_id != space_id:
+            raise _bad("a command check needs a project of this team space", "team_goal_check_invalid")
+        out["project_id"] = pid
+    if "timeout_seconds" in raw:
+        value, (low, high) = raw["timeout_seconds"], CHECK_TIMEOUT_RANGE
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise _bad(f"timeout_seconds must be an integer between {low} and {high}", "team_goal_check_invalid")
+        out["timeout_seconds"] = value
+    return out
+
+
+def _parse_checks(session: Session, space_id: str, raw: Any) -> list[dict[str, Any]]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise _bad("checks must be a list", "team_goal_check_invalid")
+    return [_check_fields(session, space_id, item) for item in raw]
+
+
+def _add_checks(session: Session, goal: tm.TeamGoal, items: list[dict[str, Any]]) -> None:
+    now = iso()
+    base = session.scalar(select(func.max(tm.TeamGoalCheck.position)).where(tm.TeamGoalCheck.goal_id == goal.id)) or 0
+    for i, item in enumerate(items, start=1):
+        session.add(tm.TeamGoalCheck(
+            id=new_id("tgck"), goal_id=goal.id, space_id=goal.space_id, kind=item["kind"], name=item["name"],
+            command=item.get("command", ""), project_id=item.get("project_id"),
+            timeout_seconds=item.get("timeout_seconds", CHECK_TIMEOUT_DEFAULT), position=float(base) + i,
+            state="pending", output="", ref="", created_at=now, updated_at=now))
+    session.flush()
+
+
+def _drop_checks(session: Session, goal_id: str) -> None:
+    session.execute(delete(tm.TeamGoalCheck).where(tm.TeamGoalCheck.goal_id == goal_id))
+
+
+def done_condition_count(session: Session, goal_id: str) -> int:
+    krs = session.scalar(select(func.count()).select_from(tm.TeamGoalKeyResult)
+                         .where(tm.TeamGoalKeyResult.goal_id == goal_id)) or 0
+    checks = session.scalar(select(func.count()).select_from(tm.TeamGoalCheck)
+                            .where(tm.TeamGoalCheck.goal_id == goal_id)) or 0
+    return int(krs) + int(checks)
+
+
+def _require_done_condition(session: Session, goal_id: str) -> None:
+    if not done_condition_count(session, goal_id):
+        raise _bad("define at least one done condition: a key result or a check",
+                   "team_goal_done_condition_required")
+
+
+# ---------------------------------------------------------------------------
+# 委托单版本
+# ---------------------------------------------------------------------------
+
+
+def contract_snapshot(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
+    view = goal_view(session, goal)
+    snap = {key: view[key] for key in VERSIONED_COLUMNS}
+    snap["key_results"] = [{k: kr[k] for k in ("name", "comparator", "target_value", "unit")}
+                           for kr in view["key_results"]]
+    snap["checks"] = [{"kind": c.kind, "name": c.name, "command": c.command or "", "project_id": c.project_id,
+                       "timeout_seconds": int(c.timeout_seconds or CHECK_TIMEOUT_DEFAULT)}
+                      for c in checks_of(session, [goal.id])[goal.id]]
+    return snap
+
+
+def _record_contract(session: Session, goal: tm.TeamGoal, changed: list[str], *, actor_type: str,
+                     actor_id: str) -> None:
+    session.add(tm.TeamGoalContractVersion(
+        id=new_id("tgcv"), goal_id=goal.id, space_id=goal.space_id, version=int(goal.contract_version or 1),
+        snapshot_json=contract_snapshot(session, goal), changed_json=sorted(changed), author_type=actor_type,
+        author_id=actor_id or "", created_at=iso()))
+    session.flush()
+
+
+def contract_changed(session: Session, ctx: TeamContext, goal: tm.TeamGoal, changed: set[str], *,
+                     actor_type: str, actor_id: str) -> None:
+    """委托单变了：版本 +1、存快照、记时间线；人改的、目标在推进中就唤醒负责人按新版干活。调用方负责 ``_save``。"""
+    if not changed:
+        return
+    goal.contract_version = int(goal.contract_version or 1) + 1
+    _record_contract(session, goal, sorted(changed), actor_type=actor_type, actor_id=actor_id)
+    fields = ", ".join(sorted(changed))
+    add_timeline(session, goal, kind="system", author_type=actor_type, author_id=actor_id,
+                 event="contract_updated", content=f"v{goal.contract_version}: {fields}")
+    if actor_type == ACTOR_MEMBER and goal.status == "active":
+        _wake(session, ctx, goal, "contract_changed", actor_type=actor_type, actor_id=actor_id,
+              note=f"The goal's contract is now v{goal.contract_version}; changed: {fields}. Follow the new version.")
+
+
+def contract_versions(session: Session, goal: tm.TeamGoal) -> list[dict[str, Any]]:
+    rows = session.scalars(select(tm.TeamGoalContractVersion).where(tm.TeamGoalContractVersion.goal_id == goal.id)
+                           .order_by(tm.TeamGoalContractVersion.version.desc(),
+                                     tm.TeamGoalContractVersion.created_at.desc()))
+    return [{"id": r.id, "version": int(r.version), "snapshot": r.snapshot_json or {}, "changed": r.changed_json or [],
+             "author_type": r.author_type, "author_id": r.author_id,
+             "author_name": tl._actor_name(session, r.author_type, r.author_id),  # noqa: SLF001
+             "created_at": r.created_at} for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# 平台叫停（停止条件）
+# ---------------------------------------------------------------------------
+
+
+def tokens_used(session: Session, goal: tm.TeamGoal) -> int:
+    return int(goal_usage(session, goal)["total_tokens"])
+
+
+def overdue(goal: tm.TeamGoal) -> bool:
+    try:
+        return bool(goal.due_date) and date.fromisoformat(goal.due_date or "") < now_dt().date()
+    except ValueError:
+        return False
+
+
+def protected_hits(patterns: list[str], files: list[str]) -> list[str]:
+    """改动文件里命中「不许改」的；``dir/`` 结尾的模式管整个目录，其余按 glob（``*`` 跨目录）。"""
+    hits = []
+    for path in files:
+        name = str(path).removeprefix("./")
+        for pattern in patterns:
+            if (pattern.endswith("/") and name.startswith(pattern)) or name == pattern or \
+                    fnmatch.fnmatchcase(name, pattern):
+                hits.append(name)
+                break
+    return hits
+
+
+def pause_text(reason: str, detail: dict[str, Any]) -> str:
+    if reason == "budget":
+        return f"Paused: token budget used up ({detail.get('used')} of {detail.get('budget')} tokens)."
+    if reason == "failures":
+        return (f"Paused: {detail.get('count')} runs in a row failed for good (limit {detail.get('limit')}); "
+                f"last failure: {detail.get('last_failure') or 'unknown'}.")
+    if reason == "deadline":
+        return f"Paused: past the due date {detail.get('due_date')}."
+    if reason == "protected_paths":
+        files = ", ".join(detail.get("files") or [])
+        where = f" in {detail['issue_identifier']}" if detail.get("issue_identifier") else ""
+        return f"Paused: protected files were changed{where}: {files}."
+    if reason == "question":
+        return f"The owner stopped to ask: {detail.get('question') or ''}"
+    return f"Paused: {reason}."
+
+
+def pause_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, reason: str, detail: dict[str, Any], *,
+               actor_type: str = ACTOR_SYSTEM, actor_id: str = "") -> bool:
+    """平台叫停：记时间线、作废排队中的复盘、推提出人（和负责人所有者）收件箱。已暂停或已关闭时不动，返回 False。"""
+    from awb_cp.team.goal_reviews import owner_owners
+
+    if goal.paused_at or goal.status in CLOSED:
+        return False
+    prev = _snapshot(goal)
+    changes = _assign(goal, {"paused_at": iso(), "pause_reason": reason, "pause_detail_json": detail})
+    text = pause_text(reason, detail)
+    add_timeline(session, goal, kind="system", author_type=actor_type, author_id=actor_id,
+                 event="question" if reason == "question" else "paused", content=text)
+    runs = ctx.services.get("runs")
+    if runs is not None:
+        for run in list(session.scalars(select(tm.TeamRun).where(
+                tm.TeamRun.goal_id == goal.id, tm.TeamRun.kind == "goal", tm.TeamRun.status.in_(("queued", "deferred"))))):
+            runs.cancel(session, run.id, actor_type=ACTOR_SYSTEM, actor_id="")
+    inbox = ctx.services.get("inbox")
+    if inbox is not None:
+        if reason == "question":
+            recipients, kind, title = [goal.proposer_id], "goal_question", f"Goal \"{goal.title}\": the owner has a question"
+            body = str(detail.get("question") or "")
+        else:
+            recipients = [goal.proposer_id, *owner_owners(session, goal)]
+            kind, title, body = "goal_paused", f"Goal \"{goal.title}\" was paused", text
+        for user_id in dict.fromkeys(r for r in recipients if r):
+            inbox.notify(session, space_id=goal.space_id, recipient_id=user_id, type=kind, severity="action_required",
+                         title=title, body=body, actor_type=actor_type, actor_id=actor_id or None,
+                         details={"goal_id": goal.id, "reason": reason, "detail": detail,
+                                  **({"question": detail.get("question")} if reason == "question" else {})})
+    _save(session, ctx, goal, prev, changes, actor_type=actor_type, actor_id=actor_id)
+    return True
+
+
+def _unpause(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_id: str, content: str) -> None:
+    reason = goal.pause_reason
+    prev = _snapshot(goal)
+    values: dict[str, Any] = {"paused_at": None, "pause_reason": None, "pause_detail_json": None}
+    if reason == "failures":
+        values["consecutive_failures"] = 0
+    changes = _assign(goal, values)
+    add_timeline(session, goal, kind="system", author_type=ACTOR_MEMBER, author_id=actor_id, event="resumed",
+                 content=content)
+    _save(session, ctx, goal, prev, changes, actor_type=ACTOR_MEMBER, actor_id=actor_id)
+    if goal.status not in CLOSED:
+        _wake(session, ctx, goal, "resumed", actor_type=ACTOR_MEMBER, actor_id=actor_id, note=content)
+
+
+def resume_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_id: str, content: str = "") -> None:
+    if not goal.paused_at:
+        raise TeamConflict("goal is not paused", "team_goal_not_paused")
+    if goal.pause_reason == "budget" and goal.token_budget and tokens_used(session, goal) >= goal.token_budget:
+        raise TeamConflict("the goal is still over its token budget: raise token_budget first",
+                           "team_goal_budget_exceeded")
+    if goal.pause_reason == "deadline" and overdue(goal):
+        raise TeamConflict("the goal is still past its due date: change due_date first", "team_goal_overdue")
+    _unpause(session, ctx, goal, actor_id=actor_id, content=content)
+
+
+def enforce_after_run(session: Session, ctx: TeamContext, run: tm.TeamRun) -> None:
+    """一次运行结束后按停止条件判：改了不许改的文件、连续最终失败、额度用完（本目标或上级的上限）。"""
+    from awb_cp.team.runs import will_retry
+
+    goal = session.get(tm.TeamGoal, run.goal_id) if run.goal_id else None
+    if goal is None or goal.status in CLOSED:
+        return
+    chain = goal_chain(session, goal)
+    patterns = [p for g in chain for p in (g.protected_paths_json or [])]
+    hits = protected_hits(patterns, list(run.changed_files_json or [])) if patterns else []
+    if hits:
+        issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
+        space = session.get(tm.TeamSpace, goal.space_id)
+        ident = f"{space.issue_prefix}-{issue.number}" if issue is not None and space is not None else ""
+        pause_goal(session, ctx, goal, "protected_paths",
+                   {"files": hits[:50], "issue_id": run.issue_id, "issue_identifier": ident, "run_id": run.id})
+    if run.status == "failed" and not will_retry(run):
+        count = int(goal.consecutive_failures or 0) + 1
+        prev = _snapshot(goal)
+        _save(session, ctx, goal, prev, _assign(goal, {"consecutive_failures": count}), actor_type=ACTOR_SYSTEM,
+              actor_id="")
+        if goal.fail_limit and count >= int(goal.fail_limit):
+            pause_goal(session, ctx, goal, "failures",
+                       {"count": count, "limit": int(goal.fail_limit), "last_failure": run.failure_reason or ""})
+    elif run.status == "completed" and goal.consecutive_failures:
+        prev = _snapshot(goal)
+        _save(session, ctx, goal, prev, _assign(goal, {"consecutive_failures": 0}), actor_type=ACTOR_SYSTEM,
+              actor_id="")
+    for g in chain:
+        if g.token_budget and g.status not in CLOSED and not g.paused_at:
+            used = tokens_used(session, g)
+            if used >= int(g.token_budget):
+                pause_goal(session, ctx, g, "budget", {"used": used, "budget": int(g.token_budget)})
+
+
+def request_checks(session: Session, ctx: TeamContext, goal: tm.TeamGoal, purpose: str, *, actor_type: str,
+                   actor_id: str) -> bool:
+    """请平台跑一遍命令型检查（goal_checks.py 异步跑）。没有命令型检查返回 False；已在排队时把用途升级成 submit。"""
+    if not any(c.kind == "command" for c in checks_of(session, [goal.id])[goal.id]):
+        return False
+    prev = _snapshot(goal)
+    purpose = "submit" if "submit" in (purpose, goal.checks_purpose) else purpose
+    changes = _assign(goal, {"checks_requested_at": goal.checks_requested_at or iso(), "checks_purpose": purpose})
+    _save(session, ctx, goal, prev, changes, actor_type=actor_type, actor_id=actor_id)
+    return True
+
+
 # ---------------------------------------------------------------------------
 # 写入（服务函数）
 # ---------------------------------------------------------------------------
@@ -375,23 +826,33 @@ def add_timeline(session: Session, goal: tm.TeamGoal, *, kind: str, author_type:
 
 def create_goal(session: Session, ctx: TeamContext, *, space_id: str, actor_type: str, actor_id: str,
                 proposer_id: str, body: dict[str, Any], status: str | None = None) -> tm.TeamGoal:
-    """新建目标（人、负责人拆子目标、模板安装共用）。``status`` 不给时按 ``require_plan_confirm`` 定 planning / active。"""
+    """新建目标（人、负责人拆子目标、模板安装共用）。``status`` 不给时按 ``require_plan_confirm`` 定 planning / active。
+
+    以 planning 开始的目标可以先不给完成条件（负责人起草计划时补）；直接开工的至少要一条关键结果或检查。"""
     fields = _settings(body, create=True)
+    fields.update(_contract(session, space_id, body, create=True))
     owner_type, owner_id = body.get("owner_type"), body.get("owner_id")
     _check_owner(session, space_id, owner_type, owner_id, proposer_id)
     parent_id = body.get("parent_id") or None
     if parent_id:
         get_goal(session, str(parent_id), space_id)
-    krs = _parse_krs(body.get("key_results"))
+    status = status or ("planning" if fields["require_plan_confirm"] else "active")
+    krs = _parse_krs(body["key_results"]) if body.get("key_results") else []
+    checks = _parse_checks(session, space_id, body.get("checks"))
+    if status != "planning" and not krs and not checks:
+        raise _bad("define at least one done condition: a key result or a check",
+                   "team_goal_done_condition_required")
     now = iso()
     goal = tm.TeamGoal(
         id=new_id("tgoal"), space_id=space_id, parent_id=parent_id, owner_type=owner_type, owner_id=owner_id,
-        proposer_id=proposer_id, created_by_type=actor_type, created_by_id=actor_id,
-        status=status or ("planning" if fields["require_plan_confirm"] else "active"), plan="", unchanged_reviews=0,
-        revision=1, created_at=now, updated_at=now, **fields)
+        proposer_id=proposer_id, created_by_type=actor_type, created_by_id=actor_id, status=status, plan="",
+        unchanged_reviews=0, revision=1, contract_version=1, consecutive_failures=0, created_at=now, updated_at=now,
+        **fields)
     session.add(goal)
     session.flush()
     _add_krs(session, goal, krs)
+    _add_checks(session, goal, checks)
+    _record_contract(session, goal, [], actor_type=actor_type, actor_id=actor_id)
     publish(session, "goal:created", {"goal": goal_view(session, goal)}, space_id=space_id, actor_type=actor_type,
             actor_id=actor_id)
     ctx.bus.emit(session, "goal.created", goal=goal, actor_type=actor_type, actor_id=actor_id)
@@ -404,13 +865,19 @@ def update_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, body: dic
     if unknown:
         raise _bad(f"unknown fields: {', '.join(sorted(unknown))}")
     values = _settings(body, create=False)
+    values.update(_contract(session, goal.space_id, body, create=False))
     if "owner_type" in body or "owner_id" in body:
         owner = (body.get("owner_type", goal.owner_type), body.get("owner_id", goal.owner_id))
         if owner != (goal.owner_type, goal.owner_id):
             _check_owner(session, goal.space_id, owner[0], owner[1], goal.proposer_id)
         values["owner_type"], values["owner_id"] = owner
     prev = _snapshot(goal)
-    _save(session, ctx, goal, prev, _assign(goal, values), actor_type=ACTOR_MEMBER, actor_id=actor_id)
+    changes = _assign(goal, values)
+    contract_changed(session, ctx, goal, {k for k, col in VERSIONED_COLUMNS.items() if col in changes},
+                     actor_type=ACTOR_MEMBER, actor_id=actor_id)
+    if goal.contract_version != prev["contract_version"]:
+        changes.add("contract_version")
+    _save(session, ctx, goal, prev, changes, actor_type=ACTOR_MEMBER, actor_id=actor_id)
 
 
 def transition(session: Session, ctx: TeamContext, goal: tm.TeamGoal, status: str, *, allowed: tuple[str, ...],
@@ -450,6 +917,10 @@ def add_comment(session: Session, ctx: TeamContext, goal: tm.TeamGoal, content: 
     # 只在已经停滞时解除；平时留言不清复盘计数——停滞数的是复盘次数，不管是谁叫醒的
     if goal.stalled_at:
         clear_stall(session, ctx, goal, actor_type=ACTOR_MEMBER, actor_id=user_id)
+    if goal.paused_at and goal.pause_reason == "question":
+        # 员工停下来问的，这条留言就是回答
+        _unpause(session, ctx, goal, actor_id=user_id, content=text)
+        return row
     if goal.status not in CLOSED:
         _wake(session, ctx, goal, "comment", actor_type=ACTOR_MEMBER, actor_id=user_id, note=text)
     return row
@@ -478,9 +949,12 @@ def set_kr_value(session: Session, ctx: TeamContext, kr: tm.TeamGoalKeyResult, v
     return change
 
 
-def _krs_changed(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_type: str, actor_id: str) -> None:
-    """关键结果定义变了（增删改名、目标值）：当作目标字段 ``key_results`` 变了。"""
-    _save(session, ctx, goal, _snapshot(goal), {"key_results"}, actor_type=actor_type, actor_id=actor_id)
+def _krs_changed(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_type: str, actor_id: str,
+                 field: str = "key_results") -> None:
+    """完成条件的定义变了（关键结果 / 检查的增删改）：当作目标字段 ``field`` 变了，委托单出新版本。"""
+    prev = _snapshot(goal)
+    contract_changed(session, ctx, goal, {field}, actor_type=actor_type, actor_id=actor_id)
+    _save(session, ctx, goal, prev, {field, "contract_version"}, actor_type=actor_type, actor_id=actor_id)
 
 
 def _drop_krs(session: Session, goal_id: str, kr_ids: list[str] | None = None) -> None:
@@ -506,7 +980,11 @@ def delete_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_
                                            "changes": ["goal_id"]},
                 space_id=issue.space_id, actor_type=actor_type, actor_id=actor_id)
     _drop_krs(session, goal.id)
+    _drop_checks(session, goal.id)
     session.execute(delete(tm.TeamGoalUpdate).where(tm.TeamGoalUpdate.goal_id == goal.id))
+    session.execute(delete(tm.TeamGoalContractVersion).where(tm.TeamGoalContractVersion.goal_id == goal.id))
+    for mr in session.scalars(select(tm.TeamMergeRequest).where(tm.TeamMergeRequest.goal_id == goal.id)):
+        mr.goal_id = None
     space_id, goal_id = goal.space_id, goal.id
     session.delete(goal)
     publish(session, "goal:deleted", {"goal_id": goal_id}, space_id=space_id, actor_type=actor_type,
@@ -674,10 +1152,27 @@ def register_tools(ctx: TeamContext) -> None:
     def goal_get(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         return goal_detail(session, _tool_goal(session, ident, args.get("goal_id"), owner_only=False))
 
-    @tool("goal_plan_submit", "While the goal is planning: submit your plan (Markdown) for the proposer to confirm; "
-          "optionally replace the whole set of key results. Work starts once the proposer confirms.", {
+    _CHECK_ITEM = {"type": "object", "properties": {
+        "kind": {"type": "string", "enum": list(CHECK_KINDS)}, "name": {"type": "string"},
+        "command": {"type": "string", "description": "command checks: run with sh -c in a clean copy of the project"},
+        "project_id": {"type": "string", "description": "command checks: the project to run it in"},
+        "timeout_seconds": {"type": "integer"}}, "required": ["kind", "name"], "additionalProperties": False}
+
+    @tool("goal_plan_submit", "While the goal is planning: submit your plan (Markdown) and draft the goal's contract "
+          "for the proposer to confirm. Done conditions are key results and/or checks; the goal needs at least one. "
+          "Fields you leave out keep their current value. Work starts once the proposer confirms.", {
               "goal_id": goal_ref, "plan": p("string", "The plan, Markdown"),
-              "key_results": p("array", "Replaces all key results when given (at least one)", items=_KR_ITEM)},
+              "key_results": p("array", "Replaces all key results when given", items=_KR_ITEM),
+              "checks": p("array", "Replaces all checks when given. command = the platform runs it in a clean copy "
+                                   "of the project and needs exit code 0; manual = a human confirms it",
+                          items=_CHECK_ITEM),
+              "scope": p("string", "What is in scope (and what is not)"),
+              "scope_project_ids": p("array", "Projects in scope", items={"type": "string"}),
+              "constraints": p("string", "Rules to follow that the platform cannot check"),
+              "protected_paths": p("array", "Files that must not change (globs relative to the repo root; a trailing "
+                                            "/ covers a directory). The platform pauses the goal if they change",
+                                   items={"type": "string"}),
+              "stop_when": p("string", "When you must stop and ask the proposer instead of going on")},
           ("plan",))
     def goal_plan_submit(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=True)
@@ -687,14 +1182,26 @@ def register_tools(ctx: TeamContext) -> None:
         plan = str(args["plan"]).strip()
         if not plan:
             raise TeamError("plan is required", "INVALID_ARGS")
+        prev = _snapshot(goal)
+        changed: set[str] = set()
         if "key_results" in args:
-            krs = _parse_krs(args["key_results"])
+            krs = [_kr_fields(item) for item in args["key_results"]]
             _drop_krs(session, goal.id)
             _add_krs(session, goal, krs)
-        prev = _snapshot(goal)
-        changes = _assign(goal, {"plan": plan, "plan_submitted_at": iso()})
-        if "key_results" in args:
-            changes.add("key_results")
+            changed.add("key_results")
+        if "checks" in args:
+            checks = _parse_checks(session, goal.space_id, args["checks"])
+            _drop_checks(session, goal.id)
+            _add_checks(session, goal, checks)
+            changed.add("checks")
+        _require_done_condition(session, goal.id)
+        values = _contract(session, goal.space_id, args, create=False, only=DRAFTABLE)
+        changes = _assign(goal, {**values, "plan": plan, "plan_submitted_at": iso()})
+        changed |= {k for k, col in CONTRACT_COLUMNS.items() if col in changes}
+        if changed:
+            goal.contract_version = int(goal.contract_version or 1) + 1
+            _record_contract(session, goal, sorted(changed), **me(ident))
+            changes |= changed | {"contract_version"}
         add_timeline(session, goal, kind="system", author_type=ACTOR_EMPLOYEE, author_id=ident.employee_id,
                      event="plan_submitted", content=plan, run_id=ident.run_id)
         _save(session, ctx_, goal, prev, changes, **me(ident))
@@ -705,20 +1212,53 @@ def register_tools(ctx: TeamContext) -> None:
               "goal_id": goal_ref, "summary": p("string", "Short summary"),
               "achievements": p("string", "What this round achieved"), "next_steps": p("string", "What comes next"),
               "risks": p("string", "Risks; write 'none' if there are none"),
+              "abandoned": p("string", "Approaches you tried and dropped, and why, so later reviews do not retry "
+                                       "them; write 'none' if there are none"),
               "decisions": p("array", "Things the proposer must decide; [] if none", items={"type": "string"})},
           ("achievements", "next_steps", "risks", "decisions"))
     def goal_report_create(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=False)
         if goal.status in CLOSED:
             raise TeamConflict(f"goal is {goal.status}", "team_goal_status_invalid", data={"status": goal.status})
+        abandoned = str(args.get("abandoned") or "").strip()
         row = add_timeline(
             session, goal, kind="report", author_type=ACTOR_EMPLOYEE, author_id=ident.employee_id,
             run_id=ident.run_id, content=str(args.get("summary") or ""), achievements=args["achievements"],
             next_steps=args["next_steps"], risks=args["risks"],
             decisions=[str(d).strip() for d in args["decisions"] if str(d).strip()],
             kr_changes=report_kr_changes(session, goal))
+        if abandoned and abandoned.lower() != "none":
+            row.abandoned = abandoned
         ctx_.bus.emit(session, "goal.reported", goal=goal, update=row, run_id=ident.run_id, **me(ident))
         return update_view(session, row)
+
+    @tool("goal_question_ask", "Stop and ask the goal's proposer. Use it when a stop condition of the goal's contract "
+          "is hit, when you are unsure about direction, or before anything you cannot undo. The goal is paused: no "
+          "more runs start for it until the proposer answers. End your run right after calling this.", {
+              "goal_id": goal_ref, "question": p("string", "The question, with the options you see")},
+          ("question",))
+    def goal_question_ask(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=False)
+        question = str(args["question"]).strip()
+        if not question:
+            raise TeamError("question is required", "INVALID_ARGS")
+        if goal.status in CLOSED:
+            raise TeamConflict(f"goal is {goal.status}", "team_goal_status_invalid", data={"status": goal.status})
+        employee = session.get(tm.TeamEmployee, ident.employee_id)
+        paused = pause_goal(session, ctx_, goal, "question",
+                            {"question": question[:4000], "run_id": ident.run_id, "employee_id": ident.employee_id,
+                             "employee_name": employee.name if employee else ""}, **me(ident))
+        if not paused:
+            return {"paused": bool(goal.paused_at),
+                    "message": "The goal is already paused; your question was not sent. Stop now and wait."}
+        return {"paused": True, "message": "Question sent to the proposer and the goal is paused. Stop working now; "
+                                           "you will be woken with the answer."}
+
+    @tool("goal_checks_run", "Ask the platform to run the goal's command checks now (each in a clean copy of its "
+          "project). Results arrive in a while; read them with goal_get.", {"goal_id": goal_ref})
+    def goal_checks_run(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=False)
+        return {"requested": request_checks(session, ctx_, goal, "manual", **me(ident))}
 
     @tool("goal_key_result_update", "Set a key result's current value. Evidence is required: an attachment id "
           "(attachment_upload), a comment id, or a CI link.", {
@@ -766,12 +1306,24 @@ def register_tools(ctx: TeamContext) -> None:
                            **me(ident))
         return goal_view(session, goal)
 
-    @tool("goal_submit", "Submit an active goal you own for the proposer's review when every key result is met. "
-          "Only a human can mark it achieved.", {"goal_id": goal_ref, "content": p("string", "Why it is done")})
+    @tool("goal_submit", "Submit an active goal you own for the proposer's review when every done condition is met. "
+          "If the goal has command checks, the platform runs them first: the goal goes to review only if they all "
+          "pass, otherwise you are woken with the failures. Only a human can mark it achieved.",
+          {"goal_id": goal_ref, "content": p("string", "Why it is done")})
     def goal_submit(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=True)
-        transition(session, ctx_, goal, "in_review", allowed=("active",), event="submitted",
-                   content=str(args.get("content") or ""), run_id=ident.run_id, submitted_at=iso(), **me(ident))
+        if goal.status != "active":
+            raise TeamConflict(f"goal is {goal.status}; this needs it to be active", "team_goal_status_invalid",
+                               data={"status": goal.status})
+        content = str(args.get("content") or "")
+        if any(c.kind == "command" for c in checks_of(session, [goal.id])[goal.id]):
+            add_timeline(session, goal, kind="system", author_type=ACTOR_EMPLOYEE, author_id=ident.employee_id,
+                         event="submitted", content=content, run_id=ident.run_id)
+            request_checks(session, ctx_, goal, "submit", **me(ident))
+            return {**goal_view(session, goal), "message": "The platform is running the goal's checks now. The goal "
+                    "goes to the proposer's review only if they all pass; otherwise you will be woken."}
+        transition(session, ctx_, goal, "in_review", allowed=("active",), event="submitted", content=content,
+                   run_id=ident.run_id, submitted_at=iso(), **me(ident))
         return goal_view(session, goal)
 
 
@@ -885,10 +1437,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def delete_kr_route(kr_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             kr, goal = managed_kr(session, kr_id, user)
-            left = session.scalar(select(func.count()).select_from(tm.TeamGoalKeyResult)
-                                  .where(tm.TeamGoalKeyResult.goal_id == goal.id))
-            if int(left or 0) <= 1:
-                raise _bad("a goal needs at least one key result", "team_goal_key_result_required")
+            if goal.status != "planning" and done_condition_count(session, goal.id) <= 1:
+                raise _bad("a goal needs at least one done condition: a key result or a check",
+                           "team_goal_done_condition_required")
             _drop_krs(session, goal.id, [kr.id])
             _krs_changed(session, ctx, goal, actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok(goal_view(session, goal))
@@ -901,6 +1452,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             goal, _ = load_goal_for_user(session, goal_id, user["id"])
             if user["id"] != goal.proposer_id:
                 raise TeamForbidden("only the proposer can confirm the plan", "team_goal_forbidden")
+            _require_done_condition(session, goal.id)
             transition(session, ctx, goal, "active", allowed=("planning",), event="plan_confirmed",
                        actor_type=ACTOR_MEMBER, actor_id=user["id"], plan_confirmed_at=iso(),
                        plan_confirmed_by=user["id"])
@@ -950,6 +1502,82 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if goal.status not in CLOSED:
                 _wake(session, ctx, goal, "unstalled", actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok(goal_view(session, goal))
+
+    @router.post("/v1/goals/{goal_id}/resume")
+    def resume_route(goal_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            goal = managed(session, goal_id, user)
+            resume_goal(session, ctx, goal, actor_id=user["id"], content=str(body.get("content") or "").strip())
+            return ok(goal_view(session, goal))
+
+    # ---- 委托单：检查、版本 ----
+
+    def managed_check(session: Session, check_id: str, user: dict) -> tuple[tm.TeamGoalCheck, tm.TeamGoal]:
+        check = session.get(tm.TeamGoalCheck, check_id)
+        if check is None:
+            raise TeamNotFound("check not found", "team_goal_check_not_found")
+        return check, managed(session, check.goal_id, user)
+
+    @router.post("/v1/goals/{goal_id}/checks")
+    def add_check_route(goal_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                        user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            goal = managed(session, goal_id, user)
+            _add_checks(session, goal, [_check_fields(session, goal.space_id, body)])
+            _krs_changed(session, ctx, goal, actor_type=ACTOR_MEMBER, actor_id=user["id"], field="checks")
+            return ok(goal_detail(session, goal))
+
+    @router.patch("/v1/goal-checks/{check_id}")
+    def update_check_route(check_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                           user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            check, goal = managed_check(session, check_id, user)
+            confirmed = body.pop("confirmed", None)
+            fields = _check_fields(session, goal.space_id, body, kind=check.kind) if body else {}
+            if any(getattr(check, k) != v for k, v in fields.items()):
+                for k, v in fields.items():
+                    setattr(check, k, v)
+                check.state, check.exit_code, check.output, check.ref, check.checked_at = "pending", None, "", "", None
+                check.updated_at = iso()
+                _krs_changed(session, ctx, goal, actor_type=ACTOR_MEMBER, actor_id=user["id"], field="checks")
+            if confirmed is not None:
+                if check.kind != "manual" or not isinstance(confirmed, bool):
+                    raise _bad("only manual checks can be confirmed, with confirmed: true|false",
+                               "team_goal_check_invalid")
+                check.state = "passed" if confirmed else "pending"
+                check.confirmed_by, check.confirmed_at = (user["id"], iso()) if confirmed else (None, None)
+                check.updated_at = iso()
+                publish(session, "goal_check:updated", {"goal_id": goal.id, "check": check_view(session, check)},
+                        space_id=goal.space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
+                _save(session, ctx, goal, _snapshot(goal), {"checks"}, actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok(check_view(session, check))
+
+    @router.delete("/v1/goal-checks/{check_id}")
+    def delete_check_route(check_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            check, goal = managed_check(session, check_id, user)
+            if goal.status != "planning" and done_condition_count(session, goal.id) <= 1:
+                raise _bad("a goal needs at least one done condition: a key result or a check",
+                           "team_goal_done_condition_required")
+            session.delete(check)
+            session.flush()
+            _krs_changed(session, ctx, goal, actor_type=ACTOR_MEMBER, actor_id=user["id"], field="checks")
+            return ok(goal_detail(session, goal))
+
+    @router.post("/v1/goals/{goal_id}/run-checks")
+    def run_checks_route(goal_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            goal = managed(session, goal_id, user)
+            if not request_checks(session, ctx, goal, "manual", actor_type=ACTOR_MEMBER, actor_id=user["id"]):
+                raise _bad("this goal has no command checks", "team_goal_no_command_checks")
+            return ok(goal_view(session, goal))
+
+    @router.get("/v1/goals/{goal_id}/contract-versions")
+    def contract_versions_route(goal_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            goal, _ = load_goal_for_user(session, goal_id, user["id"])
+            return ok(contract_versions(session, goal))
 
     @router.post("/v1/goals/{goal_id}/comments")
     def comment_route(goal_id: str, body: dict[str, Any] = Body(default_factory=dict),

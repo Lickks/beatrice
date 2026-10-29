@@ -27,7 +27,7 @@ export function registerHostStatusTool(registry: ToolRegistry, ctx: ToolContext)
     },
     handler: async ({ host }) => {
       const hosts = readHosts(home);
-      const resolved = resolveHostOrTarget(hosts, host as string | undefined, ctx.target());
+      const resolved = resolveHostOrTarget(hosts, host as string | undefined, ctx.target(), ctx.allowedHosts());
       if (!resolved.ok) return resolved.result;
       const entry = resolved.entry;
       try {

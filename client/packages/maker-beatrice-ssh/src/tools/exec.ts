@@ -66,7 +66,7 @@ export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void
     handler: async ({ host, command, cwd, timeoutMs, input }) => {
       const hosts = readHosts(home);
       const target = ctx.target();
-      const resolved = resolveHostOrTarget(hosts, host as string | undefined, target);
+      const resolved = resolveHostOrTarget(hosts, host as string | undefined, target, ctx.allowedHosts());
       if (!resolved.ok) return resolved.result;
       const entry = resolved.entry;
       // Only inherit the session's directory when the session's host is the

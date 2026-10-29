@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
-import { readSessionTarget, targetFilePath, withWorkingDir } from '../src/target.js';
+import { readAllowedHosts, readSessionTarget, targetFilePath, withWorkingDir } from '../src/target.js';
 import { resolveHostOrTarget } from '../src/tools/resolve.js';
 import type { HostEntry } from '../src/hoststore.js';
 
@@ -128,6 +128,7 @@ describe('ssh_exec working directory', () => {
       home,
       sessionId: 's1',
       target: () => ({ host: 'web-1', cwd: '/srv/app' }),
+      allowedHosts: () => null,
       pool,
     });
 
@@ -137,5 +138,62 @@ describe('ssh_exec working directory', () => {
     // Explicitly targeting another host must not carry web-1's directory over.
     await registry.call('ssh_exec', { host: 'db-2', command: 'ls' });
     expect(calls[1]).toEqual({ host: 'db-2', command: 'ls', cwd: undefined });
+  });
+});
+
+describe('goal SSH allowlist', () => {
+  it('reads allowedHosts even when the target has no host', () => {
+    const root = makeOperatorRoot();
+    const home = writeTarget(root, 's1', { allowedHosts: ['web-1', ' '] });
+    expect(readAllowedHosts(home, 's1')).toEqual(['web-1']);
+    expect(readSessionTarget(home, 's1')).toBeNull();
+  });
+
+  it('is null without the field, an empty list stays empty', () => {
+    const root = makeOperatorRoot();
+    const home = writeTarget(root, 's1', { host: 'web-1' });
+    expect(readAllowedHosts(home, 's1')).toBeNull();
+    expect(readAllowedHosts(home, 'missing')).toBeNull();
+    writeTarget(root, 's2', { allowedHosts: [] });
+    expect(readAllowedHosts(home, 's2')).toEqual([]);
+  });
+
+  it('refuses hosts outside the list, explicit or bound', () => {
+    const denied = resolveHostOrTarget(HOSTS, 'db-2', { host: 'web-1' }, ['web-1']);
+    expect(denied.ok).toBe(false);
+    if (!denied.ok) {
+      const text = (denied.result.content[0] as { text: string }).text;
+      expect(text).toContain('Host \\"db-2\\" is not allowed for this goal. Allowed hosts: web-1.');
+    }
+    expect(resolveHostOrTarget(HOSTS, undefined, { host: 'db-2' }, ['web-1']).ok).toBe(false);
+    expect(resolveHostOrTarget(HOSTS, 'web-1', null, ['web-1']).ok).toBe(true);
+    // a hostname alias is checked by the id it resolves to
+    expect(resolveHostOrTarget(HOSTS, '10.0.0.2', null, ['web-1']).ok).toBe(false);
+    expect(resolveHostOrTarget(HOSTS, 'web-1', null, []).ok).toBe(false);
+    expect(resolveHostOrTarget(HOSTS, 'db-2', null, null).ok).toBe(true);
+  });
+
+  it('ssh_list_hosts only lists allowed hosts', async () => {
+    const { registerListHostsTool } = await import('../src/tools/list_hosts.js');
+    const { ToolRegistry } = await import('../src/tools/registry.js');
+    const root = makeOperatorRoot();
+    const home = path.join(root, 'home');
+    fs.mkdirSync(path.join(home, '.ssh'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.ssh', 'hosts.json'), JSON.stringify(HOSTS));
+    const list = async (allowed: string[] | null) => {
+      const registry = new ToolRegistry();
+      registerListHostsTool(registry, {
+        home,
+        sessionId: 's1',
+        target: () => null,
+        allowedHosts: () => allowed,
+        pool: {} as never,
+      });
+      const res = await registry.call('ssh_list_hosts', {});
+      return (JSON.parse((res.content[0] as { text: string }).text).hosts as { id: string }[]).map((h) => h.id);
+    };
+    expect(await list(null)).toEqual(['web-1', 'db-2']);
+    expect(await list(['db-2'])).toEqual(['db-2']);
+    expect(await list([])).toEqual([]);
   });
 });

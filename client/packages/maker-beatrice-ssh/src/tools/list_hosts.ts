@@ -18,7 +18,10 @@ export function registerListHostsTool(registry: ToolRegistry, ctx: ToolContext):
       '用户要求 ssh 到某台机器时，先用本工具确认目标主机是否已配置。',
     inputShape: {},
     handler: async () => {
-      const hosts = readHosts(home).map(hostBrief);
+      const allowed = ctx.allowedHosts();
+      const hosts = readHosts(home)
+        .filter((h) => !allowed || allowed.includes(h.id))
+        .map(hostBrief);
       return okPayload({
         hosts,
         ...(hosts.length === 0

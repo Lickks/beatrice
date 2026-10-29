@@ -313,6 +313,43 @@ CREATE TABLE IF NOT EXISTS team_employees (
 	KEY idx_team_employees_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_goal_checks (
+	id VARCHAR(64) NOT NULL, 
+	goal_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	kind VARCHAR(16) NOT NULL, 
+	name VARCHAR(256) NOT NULL, 
+	command TEXT NOT NULL, 
+	project_id VARCHAR(64), 
+	timeout_seconds INTEGER NOT NULL DEFAULT 600, 
+	position FLOAT NOT NULL DEFAULT 0, 
+	state VARCHAR(16) NOT NULL, 
+	exit_code INTEGER, 
+	output TEXT NOT NULL, 
+	ref VARCHAR(256) NOT NULL, 
+	checked_at VARCHAR(40), 
+	confirmed_by VARCHAR(64), 
+	confirmed_at VARCHAR(40), 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_goal_checks_goal (goal_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_goal_contract_versions (
+	id VARCHAR(64) NOT NULL, 
+	goal_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	version INTEGER NOT NULL, 
+	snapshot_json JSON NOT NULL, 
+	changed_json JSON NOT NULL, 
+	author_type VARCHAR(16) NOT NULL, 
+	author_id VARCHAR(64) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_goal_contract_versions_goal (goal_id, version)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_goal_key_results (
 	id VARCHAR(64) NOT NULL, 
 	goal_id VARCHAR(64) NOT NULL, 
@@ -362,6 +399,7 @@ CREATE TABLE IF NOT EXISTS team_goal_updates (
 	risks TEXT NOT NULL, 
 	decisions_json JSON NOT NULL, 
 	kr_changes_json JSON NOT NULL, 
+	abandoned TEXT NOT NULL, 
 	event VARCHAR(32) NOT NULL, 
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
@@ -399,6 +437,22 @@ CREATE TABLE IF NOT EXISTS team_goals (
 	cancelled_at VARCHAR(40), 
 	cancelled_by VARCHAR(64), 
 	revision BIGINT NOT NULL DEFAULT 1, 
+	scope TEXT NOT NULL, 
+	scope_project_ids_json JSON NOT NULL, 
+	constraints TEXT NOT NULL, 
+	protected_paths_json JSON NOT NULL, 
+	token_budget BIGINT, 
+	fail_limit INTEGER, 
+	stop_when TEXT NOT NULL, 
+	ssh_hosts_json JSON, 
+	require_merge_approval BOOL NOT NULL DEFAULT 1, 
+	contract_version INTEGER NOT NULL DEFAULT 1, 
+	consecutive_failures INTEGER NOT NULL DEFAULT 0, 
+	paused_at VARCHAR(40), 
+	pause_reason VARCHAR(32), 
+	pause_detail_json JSON, 
+	checks_requested_at VARCHAR(40), 
+	checks_purpose VARCHAR(16), 
 	created_at VARCHAR(40) NOT NULL, 
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
@@ -550,6 +604,34 @@ CREATE TABLE IF NOT EXISTS team_members (
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (space_id, user_id), 
 	KEY idx_team_members_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_merge_requests (
+	id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	goal_id VARCHAR(64), 
+	issue_id VARCHAR(64), 
+	project_id VARCHAR(64) NOT NULL, 
+	employee_id VARCHAR(64) NOT NULL, 
+	run_id VARCHAR(64), 
+	connection_id VARCHAR(64) NOT NULL, 
+	repo VARCHAR(512) NOT NULL, 
+	source_branch VARCHAR(256) NOT NULL, 
+	target_branch VARCHAR(256) NOT NULL, 
+	title VARCHAR(512) NOT NULL, 
+	description TEXT NOT NULL, 
+	mr_iid INTEGER, 
+	mr_url VARCHAR(2048) NOT NULL, 
+	state VARCHAR(16) NOT NULL, 
+	error TEXT NOT NULL, 
+	reason TEXT NOT NULL, 
+	decided_by VARCHAR(64), 
+	decided_at VARCHAR(40), 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_merge_requests_goal (goal_id), 
+	KEY idx_team_merge_requests_issue (issue_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS team_notification_prefs (
@@ -761,6 +843,7 @@ CREATE TABLE IF NOT EXISTS team_runs (
 	retired_session_id VARCHAR(256), 
 	work_dir VARCHAR(1024), 
 	branch_name VARCHAR(256), 
+	changed_files_json JSON, 
 	lock_key VARCHAR(256), 
 	wait_reason VARCHAR(256), 
 	workflow_step VARCHAR(32), 

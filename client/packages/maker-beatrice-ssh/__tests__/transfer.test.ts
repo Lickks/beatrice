@@ -71,7 +71,7 @@ function ctxWith(home: string, sftp?: import('ssh2').SFTPWrapper): ToolContext {
   const pool = sftp
     ? ({ withSftp: (_e: unknown, fn: (s: typeof sftp) => unknown) => fn(sftp) } as unknown as SshPool)
     : new SshPool({ home });
-  return { home, sessionId: null, target: () => readSessionTarget(home, null), pool };
+  return { home, sessionId: null, target: () => readSessionTarget(home, null), allowedHosts: () => null, pool };
 }
 
 const text = (res: { content: unknown[] }) => (res.content[0] as { text: string }).text;

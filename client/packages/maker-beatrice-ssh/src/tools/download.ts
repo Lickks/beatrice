@@ -42,7 +42,7 @@ export function registerDownloadTool(registry: ToolRegistry, ctx: ToolContext): 
     },
     handler: async ({ host, remotePath, serverPath, overwrite }) => {
       const hosts = readHosts(home);
-      const resolved = resolveHostOrTarget(hosts, host as string | undefined, ctx.target());
+      const resolved = resolveHostOrTarget(hosts, host as string | undefined, ctx.target(), ctx.allowedHosts());
       if (!resolved.ok) return resolved.result;
       const entry = resolved.entry;
       let tmp: string | undefined;

@@ -12,7 +12,11 @@
  *
  * Layout (mirrors sshhelper.py's socket, one directory over):
  *   <operator root>/state/ssh/targets/<sessionId>.json
- *   { "host": "web-1", "cwd": "/srv/app" }
+ *   { "host": "web-1", "cwd": "/srv/app", "allowedHosts": ["web-1", "db-2"] }
+ *
+ * `allowedHosts` (optional) is the goal's SSH allowlist set by the Server: when
+ * present, every tool refuses hosts outside it (empty list = none allowed). The
+ * file may carry only this field, without `host`.
  */
 
 import fs from 'node:fs';
@@ -48,6 +52,20 @@ export function readSessionTarget(home: string, sessionId: string | null): SshSe
     if (!host) return null;
     const cwd = String(parsed?.cwd ?? '').trim();
     return cwd ? { host, cwd } : { host };
+  } catch {
+    return null;
+  }
+}
+
+/** The goal's SSH allowlist for this session, or null when none applies (every host allowed). */
+export function readAllowedHosts(home: string, sessionId: string | null): string[] | null {
+  if (!sessionId) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(targetFilePath(home, sessionId), 'utf8')) as {
+      allowedHosts?: unknown;
+    } | null;
+    if (!Array.isArray(parsed?.allowedHosts)) return null;
+    return parsed.allowedHosts.map((h) => String(h).trim()).filter(Boolean);
   } catch {
     return null;
   }

@@ -17,7 +17,7 @@ from awb_common.config import Settings
 from awb_common.isolation import IsolationError, operator_identity, spawn_as_operator
 from awb_common.store.types import Operator
 from awb_node.session.operator_path import resolve_operator_path
-from awb_node.session.proc_io import kill_process, read_pipes_bounded
+from awb_node.session.proc_io import kill_process, read_pipes_bounded, read_tail_bounded
 from awb_node.session.term import (
     build_term_env,
     discover_term_hide_paths,
@@ -103,8 +103,13 @@ def run_workspace_command(
     *,
     rel_cwd: str = "",
     syntax_only: bool = False,
+    timeout: float | None = None,
+    tail_bytes: int | None = None,
 ) -> dict[str, Any]:
     """Run one shell command in the operator workspace. Never raises for spawn/timeout.
+
+    ``tail_bytes``: stderr 并进 stdout，只留输出末尾这么多字节（检查类命令要看最后的报错）；
+    不给就是 stdout / stderr 各自保头、64KB 封顶。
 
     ``syntax_only``: 只让 shell 解析命令（``-n``），不执行；语法错误时退出码非 0、
     报错在 stderr。定时任务前置检查保存前和运行前用它把写错的命令拦下，否则 shell
@@ -158,7 +163,7 @@ def run_workspace_command(
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.STDOUT if tail_bytes else subprocess.PIPE,
             include_agent_tools=False,
             hide_paths=discover_term_hide_paths(operator),
             new_session=False,
@@ -181,15 +186,21 @@ def run_workspace_command(
         )
 
     # 边读边限：超出上限的输出直接丢弃，命令照常跑完，节点内存不随输出增长。
-    deadline = time.monotonic() + CMD_TIMEOUT_SEC
-    (out_b, err_b), stop = read_pipes_bounded(
-        proc,
-        (proc.stdout, proc.stderr),
-        deadline=deadline,
-        max_bytes=2 * MAX_OUTPUT_BYTES + 1,
-        stop_on_overflow=False,
-    )
-    timed_out = stop == "timeout"
+    deadline = time.monotonic() + (CMD_TIMEOUT_SEC if timeout is None else timeout)
+    if tail_bytes:
+        out_b, timed_out = read_tail_bounded(proc, proc.stdout, deadline=deadline, tail_bytes=tail_bytes)
+        stdout, stderr = decode_output_buffer(out_b), ""
+    else:
+        (out_b, err_b), stop = read_pipes_bounded(
+            proc,
+            (proc.stdout, proc.stderr),
+            deadline=deadline,
+            max_bytes=2 * MAX_OUTPUT_BYTES + 1,
+            stop_on_overflow=False,
+        )
+        timed_out = stop == "timeout"
+        stdout, _ = clip_output(out_b or b"")
+        stderr, _ = clip_output(err_b or b"")
     if not timed_out:
         try:
             proc.wait(timeout=max(0.0, deadline - time.monotonic()))
@@ -197,8 +208,6 @@ def run_workspace_command(
             kill_process(proc)
             timed_out = True
 
-    stdout, _ = clip_output(out_b or b"")
-    stderr, _ = clip_output(err_b or b"")
     code = proc.returncode
     if code is None:
         code = -1

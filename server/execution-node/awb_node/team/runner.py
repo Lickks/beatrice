@@ -30,6 +30,8 @@ POLL_WAIT_SEC = 25
 MESSAGE_FLUSH_SEC = 0.5
 MCP_TEAM_SCRIPT = "/opt/awb/libexec/awb-team-mcp.py"
 MCP_SSH_BUNDLE = "/opt/awb/cc-mgr/beatrice-ssh.cjs"
+#: 上报给控制面的改动文件条数上限
+CHANGED_FILES_LIMIT = 500
 MCP_MEMORY_BUNDLE = "/opt/awb/cc-mgr/beatrice-memory.cjs"
 #: 自定义环境变量不得覆盖的键（凭证由平台注入，PATH/HOME 由隔离层定）
 _ENV_DENY_PREFIX = ("ANTHROPIC_", "CLAUDE_", "CODEX_", "OPENAI_", "AWB_", "XDT_")
@@ -298,6 +300,8 @@ class RunExecution(threading.Thread):
         if gc_dir is not None:
             self.runner.gc.leave(op, self.payload, gc_dir)
         body = {"session_id": result.session_id, "work_dir": cwd, "usage": result.usage, "branch_name": branch}
+        if branch and cwd and op is not None:
+            body.update(self.runner.changed_files(op, cwd, base_ref=prepared.get("base_ref")))
         try:
             if self.cancelled.is_set() or result.interrupted:
                 self.runner.cp.post(f"/node/v1/runs/{self.run_id}/complete", {**body, "output": result.output})
@@ -658,8 +662,11 @@ class TeamRunner:
                 kind = str(cfg.get("type") or "").strip().lower()
                 mcp[str(name)] = {"type": "sse" if kind == "sse" else "http", "url": str(cfg["url"]),
                                   "headers": {str(k): str(v) for k, v in headers.items()} if isinstance(headers, dict) else {}}
+        # 目标限定了可连的 SSH 主机时，非 SSH 项目的会话也要写 target 文件，名单才到得了 beatrice_ssh
+        allowed_hosts = payload.get("ssh_allowed_hosts")
+        allowed_hosts = [str(h) for h in allowed_hosts] if isinstance(allowed_hosts, list) else None
         if ssh and ssh.get("host_id"):
-            self._bind_ssh_target(op, node_session_id, str(ssh["host_id"]), str(ssh.get("dir") or ""))
+            self._bind_ssh_target(op, node_session_id, str(ssh["host_id"]), str(ssh.get("dir") or ""), allowed_hosts)
             brief_parts.append(
                 "## SSH Project\n\n"
                 f"This project lives on the remote machine `{ssh['host_id']}` in `{ssh.get('dir') or '~'}`. "
@@ -667,6 +674,8 @@ class TeamRunner:
                 "machine through the `beatrice_ssh` MCP tools (its default target is already set to this host and "
                 "directory)."
             )
+        elif allowed_hosts is not None:
+            self._bind_ssh_target(op, node_session_id, "", "", allowed_hosts)
         resume = payload.get("resume") or {}
         resume_id = resume.get("session_id") or None
         prompt = str(payload.get("prompt") or "")
@@ -735,12 +744,15 @@ class TeamRunner:
             return str(result.get("index") or result.get("content") or "")
         return str(result or "")
 
-    def _bind_ssh_target(self, op: Any, session_id: str, host: str, cwd: str) -> None:
+    def _bind_ssh_target(self, op: Any, session_id: str, host: str, cwd: str,
+                         allowed_hosts: list[str] | None = None) -> None:
         from awb_common.ownership import chown_path_to_operator
 
         target = Path(op.home_dir).parent / "state" / "ssh" / "targets" / f"{session_id}.json"
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps({"host": host, **({"cwd": cwd} if cwd.startswith("/") else {})}), encoding="utf-8")
+        data = {**({"host": host} if host else {}), **({"cwd": cwd} if cwd.startswith("/") else {}),
+                **({"allowedHosts": allowed_hosts} if allowed_hosts is not None else {})}
+        target.write_text(json.dumps(data), encoding="utf-8")
         target.parent.chmod(0o700)
         target.chmod(0o600)
         chown_path_to_operator(target.parent, uid=op.unix_uid, gid=op.unix_gid)
@@ -773,6 +785,27 @@ class TeamRunner:
             record(op, self.store, tokens=tokens, window_start=current_window()[0])
         except Exception:  # noqa: BLE001 - 记账失败不影响回报
             log.exception("team run %s: usage record failed", payload.get("run_id"))
+
+    def changed_files(self, op: Any, cwd: str, *, base_ref: str | None) -> dict[str, Any]:
+        """任务分支相对基点 merge-base 的改动文件（改名按两边各算一条）。算不出就返回空字典，不挡上报。"""
+        try:
+            from awb_node.team import repos
+
+            for base in ([base_ref] if base_ref else []) + ["origin/HEAD", "origin/main", "origin/master"]:
+                code, out = repos._git(self.settings, op, Path(cwd), "merge-base", base, "HEAD", check=False)  # noqa: SLF001
+                if code == 0 and out.strip():
+                    break
+            else:
+                return {}
+            _, diff = repos._git(self.settings, op, Path(cwd), "diff", "--name-only", "--no-renames", "-z",  # noqa: SLF001
+                                 out.strip(), "HEAD")
+            files = [f for f in diff.split("\0") if f]
+            if len(files) > CHANGED_FILES_LIMIT:
+                return {"changed_files": files[:CHANGED_FILES_LIMIT], "changed_files_truncated": True}
+            return {"changed_files": files}
+        except Exception:  # noqa: BLE001
+            log.exception("team changed files failed in %s", cwd)
+            return {}
 
     def commit_leftovers(self, op: Any, cwd: str, payload: dict[str, Any], *, repo: str | None, branch: str,
                          base_ref: str | None) -> None:

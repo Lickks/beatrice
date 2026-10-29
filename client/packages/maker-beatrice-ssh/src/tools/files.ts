@@ -87,7 +87,7 @@ interface Resolved {
  */
 function resolveCall(ctx: ToolContext, host: unknown): Resolved | ToolResult {
   const target = ctx.target();
-  const resolved = resolveHostOrTarget(readHosts(ctx.home), host as string | undefined, target);
+  const resolved = resolveHostOrTarget(readHosts(ctx.home), host as string | undefined, target, ctx.allowedHosts());
   if (!resolved.ok) return resolved.result;
   const explicitHost = String(host ?? '').trim();
   // Another machine's directory is meaningless, so only inherit the session

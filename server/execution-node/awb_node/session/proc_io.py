@@ -69,3 +69,22 @@ def read_pipes_bounded(
             bufs[index[fd]] += chunk
             kept += len(chunk)
     return [bytes(b) for b in bufs], None
+
+
+def read_tail_bounded(
+    proc: subprocess.Popen[bytes], stream: BinaryIO, *, deadline: float, tail_bytes: int
+) -> tuple[bytes, bool]:
+    """Read one stream to EOF keeping only its last ``tail_bytes``; the bool is "timed out" (process killed)."""
+    buf = bytearray()
+    fd = stream.fileno()
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+            kill_process(proc)
+            return bytes(buf[-tail_bytes:]), True
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            return bytes(buf[-tail_bytes:]), False
+        buf += chunk
+        if len(buf) > 2 * tail_bytes:
+            del buf[:-tail_bytes]

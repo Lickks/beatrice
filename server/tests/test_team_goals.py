@@ -163,8 +163,8 @@ def test_status_flow_and_permissions() -> None:
     assert detail["kind"] == "comment" and e.reviews.calls[-1][1] != "comment"
     timeline = e.req("GET", f"/goals/{gid}").json()["result"]["updates"]
     assert [(u["kind"], u["event"]) for u in timeline] == [
-        ("system", "plan_confirmed"), ("system", "submitted"), ("system", "reopened"), ("comment", ""),
-        ("system", "submitted"), ("system", "achieved"), ("comment", "")]
+        ("system", "plan_confirmed"), ("system", "contract_updated"), ("system", "submitted"), ("system", "reopened"),
+        ("comment", ""), ("system", "submitted"), ("system", "achieved"), ("comment", "")]
     with e.h.ctx.session() as s:
         row = s.get(tm.TeamGoal, gid)
         assert row.achieved_by == e.carol["id"] and row.plan_confirmed_by == e.alice["id"]
@@ -192,8 +192,11 @@ def test_key_results_crud_and_human_value_change() -> None:
                                                  "evidence": [{"type": "ci", "url": "ftp://x"}]}).status_code == 400
     for k in detail["key_results"][1:]:
         e.req("DELETE", f"/key-results/{k['id']}")
-    r = e.req("DELETE", f"/key-results/{kr}")
-    assert (r.status_code, r.json()["code"]) == (400, "team_goal_key_result_required")
+    # 起草中的目标可以先一条完成条件都没有；开工的至少留一条
+    assert e.req("DELETE", f"/key-results/{kr}").status_code == 200
+    active = e.goal(require_plan_confirm=False, key_results=[{"name": "only", "target_value": 1}])
+    r = e.req("DELETE", f"/key-results/{active['key_results'][0]['id']}")
+    assert (r.status_code, r.json()["code"]) == (400, "team_goal_done_condition_required")
 
 
 def test_comment_and_unstall_clear_stall_and_wake() -> None:
@@ -241,7 +244,7 @@ def test_tools_are_limited_and_need_evidence() -> None:
     e = Env()
     names = {t.name for t in e.h.ctx.tools.all() if t.category == "goal"}
     assert names == {"goal_list", "goal_get", "goal_plan_submit", "goal_report_create", "goal_key_result_update",
-                     "goal_create", "goal_submit"}
+                     "goal_create", "goal_submit", "goal_question_ask", "goal_checks_run", "merge_request_create"}
     g = e.goal(require_plan_confirm=False)
     kr = g["key_results"][0]["id"]
     token, run_id = e.token()
