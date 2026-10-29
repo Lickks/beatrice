@@ -50,7 +50,7 @@ vi.mock('../pickers', async (orig) => ({
   ProjectPicker: () => <button>project-picker</button>,
 }));
 
-import { IssueProperties } from '../detail/IssueProperties';
+import { IssueProperties, ParentSection } from '../detail/IssueProperties';
 import type { TeamIssue } from '../types';
 
 afterEach(cleanup);
@@ -78,7 +78,7 @@ const issue = (over: Partial<TeamIssue> = {}): TeamIssue =>
 function mount(i: TeamIssue, onChange = vi.fn()) {
   const view = (x: TeamIssue) => (
     <MemoryRouter>
-      <IssueProperties issue={x} parent={null} onChange={onChange} />
+      <IssueProperties issue={x} onChange={onChange} />
     </MemoryRouter>
   );
   const r = render(view(i));
@@ -161,5 +161,33 @@ describe('IssueProperties progressive disclosure', () => {
     expect(head.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(head);
     expect(screen.getByText('field.status')).toBeTruthy();
+  });
+});
+
+describe('ParentSection', () => {
+  it('shows the parent as its own section and unlinks it with the hover button', () => {
+    const onChange = vi.fn();
+    const parent = issue({ id: 'p0', identifier: 'ACM-0', title: 'Epic' });
+    render(
+      <MemoryRouter>
+        <ParentSection issue={issue({ parent_id: 'p0' })} parent={parent} onChange={onChange} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('ACM-0')).toBeTruthy();
+    expect(screen.getByText('Epic')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'menu.removeParent' }));
+    expect(onChange).toHaveBeenCalledWith({ parent_id: null });
+    // 头可折叠
+    fireEvent.click(screen.getByRole('button', { name: 'field.parent' }));
+    expect(screen.queryByText('Epic')).toBeNull();
+  });
+
+  it('renders nothing without a parent', () => {
+    const { container } = render(
+      <MemoryRouter>
+        <ParentSection issue={issue()} parent={null} onChange={vi.fn()} />
+      </MemoryRouter>,
+    );
+    expect(container.textContent).toBe('');
   });
 });

@@ -243,6 +243,7 @@
     "subIssueFailed": "建立子任務失敗"
   },
   "detail": {
+    "details": "詳情",
     "properties": "屬性",
     "addField": "新增欄位",
     "subIssues": "子任務",

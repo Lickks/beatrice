@@ -24,6 +24,7 @@ import { useTeamSpaceId } from '../nav';
 import { childDoneOptions, issueWakeupsOptions, wakeupKeys, wakeupRunsOptions } from '../query/pageQueries';
 import { teamQueryClient } from '../query/client';
 import { revealTimelineEnd } from '../issues/detail/reveal';
+import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { useConditionNames } from './useConditionNames';
 import {
   childDonePath,
@@ -541,19 +542,14 @@ export function WakeupsSection({
   const showSystem = !closed && system && system.observed.total > 0;
 
   return (
-    <section id={WAKEUPS_SECTION_ID} className="border-t border-[var(--border-default)] px-2 py-2" aria-label={t('title')}>
-      <div className="flex items-center gap-1">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-          className="flex flex-1 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-        >
-          {t('title')} <span className="tabular-nums text-[var(--text-tertiary)]">{current.length + (showSystem ? 1 : 0)}</span>
-          <ChevronRight size={12} className={open ? 'rotate-90' : ''} aria-hidden />
-        </button>
-        {!closed && <WakeupCreate issueId={issueId} defaultEmployeeId={defaultEmployeeId} onCreated={load} />}
-      </div>
+    <section id={WAKEUPS_SECTION_ID} aria-label={t('title')}>
+      <SidebarSectionHeader
+        title={t('title')}
+        count={current.length + (showSystem ? 1 : 0)}
+        open={open}
+        onToggle={() => setOpen(!open)}
+        actions={!closed && <WakeupCreate issueId={issueId} defaultEmployeeId={defaultEmployeeId} onCreated={load} />}
+      />
       {open && (
         <div>
           {failed && (

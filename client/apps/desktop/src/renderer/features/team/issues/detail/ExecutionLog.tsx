@@ -12,7 +12,7 @@
  * 文字走 TeamMarkdown。失败运行顶部只放一个错误块（原因、处理建议、重试），事件里同一段报错不再重复。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { AlertCircle, ArrowDownUp, Ban, Check, ChevronDown, ChevronRight, Clock, Copy, FolderOpen, ListFilter, Loader2, RotateCcw, ScrollText, Search, Square, X } from 'lucide-react';
+import { AlertCircle, ArrowDownUp, Ban, Check, Clock, Copy, FolderOpen, ListFilter, Loader2, RotateCcw, ScrollText, Search, Square, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { forwardRef, memo, useCallback, useMemo, useRef, useState, type HTMLAttributes } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -50,6 +50,7 @@ import { RunSkillVersions } from '../../skills/RunSkillVersions';
 import { fmtCost, fmtTokens } from '../../usage/model';
 import { RunFailureNotice, useFailure } from './RunFailureNotice';
 import { RunCostBars } from './RunCostBars';
+import { SidebarSectionHeader } from './SidebarSectionHeader';
 import { RunsDialog } from './RunsDialog';
 import { revealRetry } from './reveal';
 import { useRunMessages } from './runMessages';
@@ -293,44 +294,37 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
   const latest = ended.slice(0, LATEST_PAST_RUNS);
   const more = ended.length - latest.length;
   const summary = [t('summaryRuns', { count: runs.length }), timeline.pricedCount > 0 && fmtCost(timeline.totalCost)].filter(Boolean).join(' · ');
+  if (runs.length === 0) return null;
   return (
-    <section id={EXECUTION_LOG_ID} className="border-t border-[var(--border-default)] px-4 py-3" aria-label={t('title')}>
-      <div className="mb-1 flex items-center gap-2">
-        <h2 className="min-w-0 text-xs font-medium text-[var(--text-secondary)]">
+    <section id={EXECUTION_LOG_ID} aria-label={t('title')}>
+      <SidebarSectionHeader
+        title={t('title')}
+        open={!collapsed}
+        onToggle={() => setCollapsed((v) => !v)}
+        trailing={
+          active.length > 0 && (
+            <span className="flex items-center gap-1 text-xs tabular-nums text-[var(--info-700)]" aria-label={t('summaryActive', { count: active.length })} data-active-count>
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--info-700)]" aria-hidden />
+              {active.length}
+            </span>
+          )
+        }
+        actions={
+          <TeamTip text={t('usageTotalTooltip')}>
           <button
             type="button"
-            aria-expanded={!collapsed}
-            className="flex items-center gap-1 hover:text-[var(--text-primary)]"
-            onClick={() => setCollapsed((v) => !v)}
+            data-runs-total
+            aria-label={`${summary} · ${t('usageTotalTooltip')}`}
+            className="shrink-0 truncate rounded px-1 text-xs tabular-nums text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            onClick={() => setRunsOpen(true)}
           >
-            {t('title')}
-            {collapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            {summary}
           </button>
-        </h2>
-        {active.length > 0 && (
-          <span className="flex items-center gap-1 text-xs tabular-nums text-[var(--text-secondary)]" aria-label={t('summaryActive', { count: active.length })} data-active-count>
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--info-700)]" aria-hidden />
-            {active.length}
-          </span>
-        )}
-        <span className="flex-1" />
-        {runs.length > 0 && (
-          <TeamTip text={t('usageTotalTooltip')}>
-            <button
-              type="button"
-              data-runs-total
-              aria-label={`${summary} · ${t('usageTotalTooltip')}`}
-              className="truncate rounded px-1 text-xs tabular-nums text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-              onClick={() => setRunsOpen(true)}
-            >
-              {summary}
-            </button>
           </TeamTip>
-        )}
-      </div>
+        }
+      />
       {!collapsed && (
-        <>
-          {runs.length === 0 && <p className="text-xs text-[var(--text-secondary)]">{t('empty')}</p>}
+        <div className="pl-2">
           {active.map((r) => (
             <RunRow key={r.id} run={r} onTranscript={setTranscript} actions={actions} />
           ))}
@@ -358,7 +352,7 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
               )}
             </>
           )}
-        </>
+        </div>
       )}
       <RunsDialog open={runsOpen} runs={runs} onClose={() => setRunsOpen(false)} onTranscript={setTranscript} />
       <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} onChanged={onChanged} />

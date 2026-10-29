@@ -5,7 +5,7 @@
  * - 主栏：标题（多行自动增高）、属性栏收起时的紧凑属性条（状态、优先级、负责人、最近一次运行）、
  *   最近一次运行失败的红条、描述（issues/detail/IssueDescription：自动保存、冲突对比、表情回应、附件）、子任务（按阶段）、
  *   时间线、吸在底部的评论框。标题照 Multica 失焦保存，别人同时改了标题时出「服务端版本 / 我的版本」对比（RevisionConflict）
- * - 右栏（Multica 顺序）：属性、快捷操作、唤醒、重复、合并请求、交付物、执行日志（含费用合计与运行记录弹窗）、创建者与时间
+ * - 右栏（Multica 顺序，分区间留白不画线，头统一用 SidebarSectionHeader）：属性、快捷操作、唤醒、父任务、重复、合并请求、交付物、执行日志（含费用合计与运行记录弹窗）、详情（创建者与时间）
  * - 「问员工」打开后，最右边再停靠一栏和数字员工的私下对话（chat/IssueChatDock），属性栏收进头部「属性」按钮，
  *   成「任务详情 + 对话」两栏；放不下「任务详情 480 + 对话 420」时对话改成浮在右侧的抽屉，任务详情不被挤
  * - 头部最右是「…」，和列表行右键同一份任务菜单（IssueActionsMenu）；放不下时（页面窄于 720）置顶 / 删除两个按钮只留在「…」里、
@@ -28,6 +28,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { isTeamIssueWindow } from '@/lib/secondaryWindow';
+import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -51,6 +52,7 @@ import { CommentFocusContext, commentLandingTarget, useCommentLanding } from '..
 import { revealThread } from '../issues/detail/reveal';
 import { DeliverablesSection } from '../issues/detail/DeliverablesSection';
 import { DuplicatesSection } from '../issues/detail/DuplicatesSection';
+import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { AgentActivityChip } from '../issues/detail/AgentActivityChip';
 import { ExecutionLog, FailedRunBanner, latestFailedRun } from '../issues/detail/ExecutionLog';
 import { BlockedOnLine, UnblockDialog } from '../issues/detail/BlockedOn';
@@ -58,14 +60,14 @@ import { ParentLine } from '../issues/detail/ParentLine';
 import { IssueAsideSkeleton, IssueBodySkeleton, TimelineSkeleton } from '../issues/detail/IssueDetailSkeleton';
 import { IssueDescription } from '../issues/detail/IssueDescription';
 import { FindMirror, FindQueryProvider, IssueFindBar, useIssueFind } from '../issues/detail/IssueFind';
-import { IssueProperties, PropertyStrip } from '../issues/detail/IssueProperties';
+import { IssueProperties, ParentSection, PropertyStrip } from '../issues/detail/IssueProperties';
 import { RevisionConflictCompare, saveTextField } from '../issues/detail/RevisionConflict';
 import { SourceContextBadge } from '../issues/detail/SourceContext';
 import { SubIssues } from '../issues/detail/SubIssues';
 import { ThreadMinimap, type MinimapThread } from '../issues/detail/ThreadMinimap';
 import { mergeRepeatedRunErrors, Timeline } from '../issues/detail/Timeline';
 import { useIssueDetail } from '../issues/detail/useIssueDetail';
-import type { HandoffChoice } from '../issues/pickers';
+import { ActorAvatar, type HandoffChoice } from '../issues/pickers';
 import { IssueActionsMenu, useIssuePin } from '../issues/IssueActionsMenu';
 import { useIssueWriter } from '../issues/runConfirm';
 import type { TeamComment, TeamIssue } from '../issues/types';
@@ -76,6 +78,50 @@ import { rememberIssue } from '../search/recentIssues';
 import { PullRequestsSection } from '../vcs/PullRequestsSection';
 import { WakeupHeaderChip } from '../wakeups/WakeupHeaderChip';
 import { WAKEUPS_SECTION_ID, WakeupsSection } from '../wakeups/WakeupsSection';
+
+/** 短日期（月 日，不是今年的带年）；完整时间放在悬停浮层里 */
+function shortDate(iso: string, locale: string): string {
+  const d = new Date(iso);
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleDateString(locale, { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
+}
+
+/** 右栏「详情」区（照 Multica）：创建者（头像 + 名字）、创建时间、更新时间；可折叠 */
+function DetailsSection({ issue, locale }: { issue: TeamIssue; locale: string }) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const [open, setOpen] = useState(true);
+  const creator = catalog.actorName(issue.creator_type, issue.creator_id) || '—';
+  const when = (iso: string) => (
+    <Tip text={new Date(iso).toLocaleString(locale)}>
+      <span className="text-[var(--text-secondary)]">{shortDate(iso, locale)}</span>
+    </Tip>
+  );
+  const row = (label: string, value: ReactNode) => (
+    <div className="col-span-2 -mx-2 grid min-h-8 grid-cols-subgrid items-center rounded-md px-2">
+      <span className="min-w-0 text-xs text-[var(--text-secondary)]">{label}</span>
+      <div className="flex min-w-0 items-center gap-1.5 truncate text-xs">{value}</div>
+    </div>
+  );
+  return (
+    <section aria-label={t('detail.details')} data-testid="issue-details">
+      <SidebarSectionHeader title={t('detail.details')} open={open} onToggle={() => setOpen((v) => !v)} />
+      {open && (
+        <div className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 pl-2">
+          {row(
+            t('field.creator'),
+            <>
+              <ActorAvatar name={creator} type={issue.creator_type} id={issue.creator_id} hoverCard />
+              <span className="truncate">{creator}</span>
+            </>,
+          )}
+          {row(t('field.createdAt'), when(issue.created_at))}
+          {row(t('field.updatedAt'), when(issue.updated_at))}
+        </div>
+      )}
+    </section>
+  );
+}
 
 /** 任务详情最少留多宽，才和「问员工」并排停靠；不够就让对话浮成抽屉 */
 const DETAIL_MIN_WIDTH = 480;
@@ -353,7 +399,6 @@ export function IssueDetailBody({
   const mergeIssue = (next: TeamIssue) => setIssue((cur) => (cur ? { ...cur, ...next } : next));
 
   const project = catalog.projects.find((p) => p.id === issue.project_id);
-  const date = (iso: string) => new Date(iso).toLocaleString(i18n.language);
   const { docked: chatDocked, dockMaxWidth, tight: narrowHeader } = issueChatLayout(widths.box, widths.page);
   const tight = narrowHeader || Boolean(peek);
   const category = catalog.status(issue.status)?.category ?? issue.status_category;
@@ -417,10 +462,9 @@ export function IssueDetailBody({
   };
 
   const aside = (
-    <div>
+    <div className="space-y-5 px-3 py-4">
       <IssueProperties
         issue={issue}
-        parent={parent}
         runFailed={Boolean(latestFailedRun(detail.runs))}
         working={workingIds}
         onChange={changeProps}
@@ -432,21 +476,12 @@ export function IssueDetailBody({
         closed={category === 'done' || category === 'closed'}
         defaultEmployeeId={issue.assignee_type === 'employee' ? (issue.assignee_id ?? undefined) : undefined}
       />
+      <ParentSection issue={issue} parent={parent} onChange={changeProps} />
       <DuplicatesSection issue={issue} onChange={change} />
       <PullRequestsSection issueId={issue.id} identifier={issue.identifier} />
       <DeliverablesSection issueId={issue.id} />
       <ExecutionLog runs={detail.runs} onChanged={detail.loadRuns} />
-      <section className="border-t border-[var(--border-default)] px-4 py-3 text-xs text-[var(--text-secondary)]">
-        <div>
-          {t('field.creator')}：{catalog.actorName(issue.creator_type, issue.creator_id) || '—'}
-        </div>
-        <div>
-          {t('field.createdAt')}：{date(issue.created_at)}
-        </div>
-        <div>
-          {t('field.updatedAt')}：{date(issue.updated_at)}
-        </div>
-      </section>
+      <DetailsSection issue={issue} locale={i18n.language} />
     </div>
   );
 

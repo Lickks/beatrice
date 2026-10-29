@@ -247,6 +247,7 @@
     "subIssueFailed": "Failed to create sub-issue"
   },
   "detail": {
+    "details": "Details",
     "properties": "Properties",
     "addField": "Add property",
     "subIssues": "Sub-issues",

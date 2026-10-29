@@ -26,6 +26,7 @@ import { TeamApiError, teamApi } from '../api';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { issueDetailKeys, issuePullRequestsOptions } from '../query/issueDetail';
+import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { useSpace } from '../spaces/useSpace';
 import type { AutoComplete, CiState, IssuePullRequests, PullRequestState, TeamPullRequest } from './types';
 
@@ -43,7 +44,7 @@ const CI_CLASS: Record<Exclude<CiState, ''>, string> = {
 };
 
 const iconButton =
-  'flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-sidebar-item-hover hover:text-[var(--text-primary)]';
+  'flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]';
 
 /** 合并后这个任务已经没有可改的了：移除 MR 让这两种状态出现，就说明任务被改成了目标状态 */
 const SETTLED = new Set(['terminal', 'at_target']);
@@ -55,6 +56,7 @@ function openExternal(url: string) {
 export function PullRequestsSection({ issueId, identifier }: { issueId: string; identifier: string }) {
   const { t } = useTranslation('teamVcs');
   const { data = null } = useQuery(issuePullRequestsOptions(issueId), teamQueryClient);
+  const [open, setOpen] = useState(true);
   const base = `/team/v1/issues/${encodeURIComponent(issueId)}`;
   const setData = (next: IssuePullRequests) => teamQueryClient.setQueryData<IssuePullRequests>(issueDetailKeys.pullRequests(issueId), next);
 
@@ -96,25 +98,33 @@ export function PullRequestsSection({ issueId, identifier }: { issueId: string; 
   const showRepo = new Set(prs.map((p) => p.repo)).size > 1;
 
   return (
-    <section className="border-t border-[var(--border-default)] px-4 py-3" aria-label={t('pr.title')}>
-      <div className="mb-1 flex items-center gap-1">
-        <h2 className="flex-1 text-xs font-medium text-[var(--text-secondary)]">
-          {t('pr.title')}
-          {prs.length > 0 && <span className="ml-1 text-[var(--text-tertiary)]">{prs.length}</span>}
-        </h2>
-        <LinkPopover base={base} identifier={identifier} onLinked={setData} />
-        <SectionMenu autoComplete={data?.auto_complete} onToggle={setDisabled} />
-      </div>
-      {prs.length === 0 ? (
-        <p className="text-xs text-[var(--text-tertiary)]">{t('pr.empty')}</p>
-      ) : (
-        <ul className="flex flex-col gap-1">
-          {prs.map((pr) => (
-            <PullRequestRow key={pr.id} pr={pr} identifier={identifier} showRepo={showRepo} onUnlink={() => void unlink(pr)} />
-          ))}
-        </ul>
+    <section aria-label={t('pr.title')}>
+      <SidebarSectionHeader
+        title={t('pr.title')}
+        count={prs.length > 0 ? prs.length : undefined}
+        open={open}
+        onToggle={() => setOpen((v) => !v)}
+        actions={
+          <>
+            <LinkPopover base={base} identifier={identifier} onLinked={setData} />
+            <SectionMenu autoComplete={data?.auto_complete} onToggle={setDisabled} />
+          </>
+        }
+      />
+      {open && (
+        <div className="pl-2">
+          {prs.length === 0 ? (
+            <p className="text-xs text-[var(--text-secondary)]">{t('pr.empty')}</p>
+          ) : (
+            <ul className="flex flex-col gap-0.5">
+              {prs.map((pr) => (
+                <PullRequestRow key={pr.id} pr={pr} identifier={identifier} showRepo={showRepo} onUnlink={() => void unlink(pr)} />
+              ))}
+            </ul>
+          )}
+          {data && <AutoCompleteLine autoComplete={data.auto_complete} onEnable={() => void setDisabled(false)} />}
+        </div>
       )}
-      {data && <AutoCompleteLine autoComplete={data.auto_complete} onEnable={() => void setDisabled(false)} />}
     </section>
   );
 }
@@ -132,9 +142,9 @@ function PullRequestRow({
 }) {
   const { t } = useTranslation('teamVcs');
   return (
-    <li className="group relative rounded-md px-1 py-1 hover:bg-sidebar-item-hover" data-testid="pr-row">
+    <li className="group relative -mx-2 rounded-md px-2 py-1 transition-colors hover:bg-[var(--surface-hover)]" data-testid="pr-row">
       <button type="button" className="block w-full min-w-0 pr-6 text-left" title={`${pr.repo}!${pr.number}`} onClick={() => openExternal(pr.html_url)}>
-        <div className="truncate text-13 text-[var(--text-primary)]">{pr.title}</div>
+        <div className="truncate text-xs text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]">{pr.title}</div>
         <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--text-tertiary)]">
           <span className="shrink-0 tabular-nums">
             {showRepo ? `${pr.repo_name}!${pr.number}` : `!${pr.number}`}
@@ -161,7 +171,7 @@ function PullRequestRow({
           <button
             type="button"
             aria-label={t('pr.rowMenu')}
-            className={cn(iconButton, 'absolute right-0 top-0.5 opacity-0 focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100')}
+            className={cn(iconButton, 'absolute right-1 top-0.5 opacity-0 focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100')}
           >
             <MoreHorizontal className="h-3.5 w-3.5" />
           </button>

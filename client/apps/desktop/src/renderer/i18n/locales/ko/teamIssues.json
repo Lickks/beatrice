@@ -243,6 +243,7 @@
     "subIssueFailed": "하위 작업을 만들지 못했습니다"
   },
   "detail": {
+    "details": "세부 정보",
     "properties": "Properties",
     "addField": "속성 추가",
     "subIssues": "Sub-issues",

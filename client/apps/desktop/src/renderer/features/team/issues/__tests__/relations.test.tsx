@@ -125,4 +125,13 @@ describe('DeliverablesSection', () => {
     expect(screen.getByText('agent/eve/ACM-1')).toBeTruthy();
     expect(screen.getByText('Eve')).toBeTruthy();
   });
+
+  it('folds from its header', async () => {
+    const att = { id: 'a1', blob_id: 'b-a1', filename: 'a.zip', size_bytes: 10, content_type: 'application/zip', created_at: '' };
+    api.get.mockResolvedValue({ files: [{ key: 'k', latest: att, versions: [att] }], branches: [] });
+    wrap(<DeliverablesSection issueId="i1" />);
+    expect(await screen.findByText('a.zip')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /deliverables.title/ }));
+    expect(screen.queryByText('a.zip')).toBeNull();
+  });
 });

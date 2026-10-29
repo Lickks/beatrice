@@ -6,11 +6,12 @@
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { cn } from '@/lib/utils';
 
 import { teamPath } from '../../nav';
 import { teamQueryClient } from '../../query/client';
@@ -20,6 +21,7 @@ import { StatusIcon } from '../icons';
 import { ActorAvatar } from '../pickers';
 import type { TeamIssue } from '../types';
 import { IssueSearchList } from './IssueSearchList';
+import { SidebarSectionHeader } from './SidebarSectionHeader';
 
 const EMPTY: IssueDuplicates = { duplicate_of: null, duplicates: [] };
 
@@ -35,46 +37,56 @@ export function DuplicatesSection({
   const navigate = useNavigate();
   const catalog = useIssueCatalog();
   const { data = EMPTY } = useQuery(issueDuplicatesOptions(issue.id), teamQueryClient);
+  const [open, setOpen] = useState(true);
 
   const go = (id: string) => navigate(teamPath(issue.space_id, `issues/${id}`));
-  const row = (other: TeamIssue, lead: ReactNode) => (
+  const row = (other: TeamIssue, lead: ReactNode, bleed = true) => (
     <button
       key={other.id}
       type="button"
-      className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1 py-1 text-left text-13 hover:bg-sidebar-item-hover"
+      className={cn(
+        'group flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--surface-hover)]',
+        bleed ? '-mx-2 w-[calc(100%+1rem)]' : 'w-full',
+      )}
       onClick={() => go(other.id)}
     >
       {lead}
-      <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{other.identifier}</span>
-      <span className="min-w-0 truncate">{other.title}</span>
+      <span className="shrink-0 text-[var(--text-secondary)]">{other.identifier}</span>
+      <span className="min-w-0 truncate group-hover:text-[var(--text-primary)]">{other.title}</span>
     </button>
   );
 
   const { duplicate_of: original, duplicates } = data;
   if (!original && duplicates.length === 0) return null;
   return (
-    <section className="border-t border-[var(--border-default)] px-4 py-3" aria-label={t('relations.duplicates')}>
-      <h2 className="mb-1 text-xs font-medium text-[var(--text-secondary)]">
-        {t('relations.duplicates')}
-        {duplicates.length > 0 && <span className="ml-1 text-[var(--text-tertiary)]">{duplicates.length}</span>}
-      </h2>
-      {original && (
-        <div className="flex items-center gap-1" data-testid="duplicate-of">
-          <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{t('relations.duplicateOf')}</span>
-          <div className="min-w-0 flex-1">
-            {row(original, <StatusIcon status={catalog.status(original.status)} category={original.status_category} />)}
-          </div>
-          <button
-            type="button"
-            className="h-6 shrink-0 rounded-md px-1.5 text-xs text-[var(--text-tertiary)] hover:bg-sidebar-item-hover hover:text-[var(--text-primary)]"
-            onClick={() => void onChange({ status: 'todo' })}
-          >
-            {t('relations.unmark')}
-          </button>
+    <section aria-label={t('relations.duplicates')}>
+      <SidebarSectionHeader
+        title={t('relations.duplicates')}
+        count={duplicates.length > 0 ? duplicates.length : undefined}
+        open={open}
+        onToggle={() => setOpen((v) => !v)}
+      />
+      {open && (
+        <div className="pl-2">
+          {original && (
+            <div className="flex items-center gap-1" data-testid="duplicate-of">
+              <span className="shrink-0 text-xs text-[var(--text-secondary)]">{t('relations.duplicateOf')}</span>
+              <div className="min-w-0 flex-1">
+                {row(original, <StatusIcon status={catalog.status(original.status)} category={original.status_category} />, false)}
+              </div>
+              <button
+                type="button"
+                className="h-6 shrink-0 rounded-md px-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                onClick={() => void onChange({ status: 'todo' })}
+              >
+                {t('relations.unmark')}
+              </button>
+            </div>
+          )}
+          {duplicates.map((d) =>
+            row(d, <ActorAvatar name={catalog.actorName(d.creator_type, d.creator_id) || '?'} type={d.creator_type} id={d.creator_id} hoverCard />),
+          )}
         </div>
-      )}
-      {duplicates.map((d) =>
-        row(d, <ActorAvatar name={catalog.actorName(d.creator_type, d.creator_id) || '?'} type={d.creator_type} id={d.creator_id} hoverCard />),
       )}
     </section>
   );

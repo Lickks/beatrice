@@ -243,6 +243,7 @@
     "subIssueFailed": "创建子任务失败"
   },
   "detail": {
+    "details": "详情",
     "properties": "属性",
     "addField": "添加字段",
     "subIssues": "子任务",

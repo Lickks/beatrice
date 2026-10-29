@@ -243,6 +243,7 @@
     "subIssueFailed": "子 Issue を作成できませんでした"
   },
   "detail": {
+    "details": "詳細",
     "properties": "Properties",
     "addField": "プロパティを追加",
     "subIssues": "Sub-issues",

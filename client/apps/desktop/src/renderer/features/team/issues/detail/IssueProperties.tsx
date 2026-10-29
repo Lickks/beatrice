@@ -1,17 +1,17 @@
 /**
  * 任务详情右侧「属性」区：核心行常显（状态、负责人、项目、工作流、所属目标），可选行（优先级、阶段、开始 / 截止日期、标签、自定义属性）
- * 有值或刚从「添加字段」点出来才显示，其余收进「添加字段」菜单（照 Multica）；最后是父任务。
+ * 有值或刚从「添加字段」点出来才显示，其余收进「添加字段」菜单（照 Multica）。父任务是右栏独立分区（ParentSection）。
  * 属性栏收起（窄窗口）时，标题下方改放一条紧凑属性条（PropertyStrip）：状态、优先级、负责人，最右是最近一次运行。
  * 侧边预览里（`full`）照 Multica IssuePropertyPills 再多项目、开始日期（有才出）、截止日期、标签。
  */
 import {
   CalendarClock,
   CalendarDays,
-  ChevronRight,
   Milestone,
   Plus,
   SlidersHorizontal,
   Tag,
+  Unlink,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -31,7 +31,7 @@ import { teamPath } from '../../nav';
 import { IssueFlowCard } from '../../workflows/IssueFlowCard';
 import { useIssueCatalog } from '../catalog';
 import { isOverdue } from '../DatePicker';
-import { PriorityIcon } from '../icons';
+import { PriorityIcon, StatusIcon } from '../icons';
 import {
   ActorAvatar,
   AssigneePicker,
@@ -52,6 +52,7 @@ import { isBlocked } from '../unblock';
 import { BlockedOnField } from './BlockedOn';
 import { MarkDuplicateDialog } from './DuplicatesSection';
 import { LatestRunChip } from './ExecutionLog';
+import { SidebarSectionHeader } from './SidebarSectionHeader';
 
 /** 可选属性（自定义属性的 key 是 `prop:<id>`） */
 const OPTIONAL_KEYS = ['priority', 'stage', 'start_date', 'due_date', 'labels'] as const;
@@ -78,14 +79,21 @@ function isSet(issue: TeamIssue, key: string): boolean {
 
 const NO_KEYS: ReadonlySet<string> = new Set();
 
+/**
+ * 属性一行（照 Multica PropRow）：用 subgrid 接父级 `grid-cols-[auto_1fr]` 的两列，标签列按最长标签撑开；整行悬停高亮。
+ * 值区里的按钮 / 输入统一 text-xs（选择器各自带 text-sm，这里压一档）。
+ */
 function Row({ label, children, top }: { label: string; children: ReactNode; top?: boolean }) {
   return (
     // 值会换成多行时（标签）字段名和第一行对齐，不悬在中间
-    <div className={cn('flex min-h-8 gap-2', top ? 'items-start' : 'items-center')}>
-      <span className={cn('w-20 shrink-0 text-xs text-[var(--text-secondary)]', top && 'pt-2')}>
-        {label}
-      </span>
-      <div className="flex min-w-0 flex-1 items-center">{children}</div>
+    <div
+      className={cn(
+        '-mx-2 col-span-2 grid min-h-8 grid-cols-subgrid rounded-md px-2 transition-colors hover:bg-[var(--surface-hover)]',
+        top ? 'items-start' : 'items-center',
+      )}
+    >
+      <span className={cn('min-w-0 text-xs text-[var(--text-secondary)]', top && 'pt-2')}>{label}</span>
+      <div className="flex min-w-0 items-center text-xs [&_button]:text-xs [&_input]:text-xs">{children}</div>
     </div>
   );
 }
@@ -280,14 +288,12 @@ export function PropertyStrip({
 
 export function IssueProperties({
   issue,
-  parent,
   runFailed,
   working,
   onChange,
   onEditUnblock,
 }: {
   issue: TeamIssue;
-  parent: TeamIssue | null;
   /** 受阻时点「在等」一行：改等谁 / 做什么 */
   onEditUnblock?: () => void;
   /** 正在这个任务上运行的数字员工 id（负责人头像加绿点） */
@@ -302,7 +308,6 @@ export function IssueProperties({
   const { t: tg } = useTranslation('teamGoals');
   const { t: tw } = useTranslation('teamWorkflows');
   const catalog = useIssueCatalog();
-  const navigate = useNavigate();
   const properties = catalog.properties.filter((p) => !p.archived_at);
   const [markingDuplicate, setMarkingDuplicate] = useState(false);
   const [folded, setFolded] = useState(false);
@@ -338,21 +343,10 @@ export function IssueProperties({
     labels: <Tag className="h-3.5 w-3.5" />,
   };
   return (
-    <section className="flex flex-col gap-0.5 px-4 py-3" aria-label={t('detail.properties')}>
-      <button
-        type="button"
-        aria-expanded={!folded}
-        className="-ml-1 mb-1 flex w-fit items-center gap-1 rounded-md px-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-        onClick={() => setFolded((v) => !v)}
-      >
-        {t('detail.properties')}
-        <ChevronRight
-          className={cn('h-3 w-3 transition-transform', !folded && 'rotate-90')}
-          aria-hidden
-        />
-      </button>
+    <section aria-label={t('detail.properties')}>
+      <SidebarSectionHeader title={t('detail.properties')} open={!folded} onToggle={() => setFolded((v) => !v)} />
       {!folded && (
-        <>
+        <div className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 pl-2">
           <Row label={t('field.status')}>
             <StatusPicker
               value={issue.status}
@@ -465,7 +459,7 @@ export function IssueProperties({
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className="mt-1 flex w-fit items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                  className="col-span-2 mt-1 flex w-fit items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                 >
                   <Plus className="h-3 w-3 shrink-0" />
                   {t('detail.addField')}
@@ -489,15 +483,58 @@ export function IssueProperties({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          {issue.parent_id && (
-            <Row label={t('field.parent')}>
-              <PropertyButton
-                label={parent ? `${parent.identifier} ${parent.title}` : issue.parent_id}
-                onClick={() => navigate(teamPath(issue.space_id, `issues/${issue.parent_id}`))}
-              />
-            </Row>
-          )}
-        </>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * 右栏「父任务」独立分区（照 Multica）：状态图标 + 编号 + 标题，点了进父任务；悬停出现「移除父任务」。
+ * 没有父任务时整区不显示（设置父任务在任务「…」菜单里）。
+ */
+export function ParentSection({
+  issue,
+  parent,
+  onChange,
+}: {
+  issue: TeamIssue;
+  parent: TeamIssue | null;
+  onChange: (patch: Record<string, unknown>) => void;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(true);
+  if (!issue.parent_id) return null;
+  return (
+    <section aria-label={t('field.parent')} data-testid="parent-section">
+      <SidebarSectionHeader title={t('field.parent')} open={open} onToggle={() => setOpen((v) => !v)} />
+      {open && (
+        <div className="pl-2">
+          <div className="group -mx-2 flex items-center gap-0.5 rounded-md px-2 transition-colors hover:bg-[var(--surface-hover)]">
+            <button
+              type="button"
+              className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left text-xs"
+              onClick={() => navigate(teamPath(issue.space_id, `issues/${issue.parent_id}`))}
+            >
+              {parent && (
+                <StatusIcon status={catalog.status(parent.status)} category={parent.status_category} className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span className="shrink-0 text-[var(--text-secondary)]">{parent?.identifier ?? ''}</span>
+              <span className="truncate group-hover:text-[var(--text-primary)]">{parent?.title ?? issue.parent_id}</span>
+            </button>
+            <button
+              type="button"
+              title={t('menu.removeParent')}
+              aria-label={t('menu.removeParent')}
+              className="shrink-0 rounded p-1 text-[var(--text-secondary)] opacity-0 transition-opacity hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100"
+              onClick={() => onChange({ parent_id: null })}
+            >
+              <Unlink className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
       )}
     </section>
   );

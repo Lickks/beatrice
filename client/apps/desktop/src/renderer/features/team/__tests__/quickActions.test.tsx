@@ -104,6 +104,15 @@ describe('QuickActionsSection', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('run.queued:Reviewer'));
   });
 
+  it('only the running row is disabled; other actions stay clickable', async () => {
+    serve('member', [qa('q1', 'Review'), qa('q2', 'Summary')]);
+    api.post.mockReturnValue(new Promise(() => {}));
+    render(<QuickActionsSection spaceId="s1" issueId="i1" />);
+    fireEvent.click(await screen.findByText('Review'));
+    await waitFor(() => expect((screen.getByText('Review').closest('button') as HTMLButtonElement).disabled).toBe(true));
+    expect((screen.getByText('Summary').closest('button') as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('explains a refusal and hides itself when there is nothing to run', async () => {
     serve('member', [qa('q1', 'Review')]);
     api.post.mockRejectedValue(new TeamApiError('no', 'invocation_not_allowed', 403));

@@ -16,7 +16,7 @@ vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('../detail/CommentComposer', () => ({ CommentComposer: () => null }));
 vi.mock('../detail/Timeline', () => ({ Timeline: () => <div data-testid="timeline" />, mergeRepeatedRunErrors: (e: unknown[]) => ({ entries: e }) }));
 vi.mock('../detail/IssueDescription', () => ({ IssueDescription: () => null }));
-vi.mock('../detail/IssueProperties', () => ({ IssueProperties: () => null, PropertyStrip: () => null }));
+vi.mock('../detail/IssueProperties', () => ({ IssueProperties: () => null, PropertyStrip: () => null, ParentSection: () => null }));
 vi.mock('../detail/SubIssues', () => ({ SubIssues: () => null }));
 vi.mock('../detail/ExecutionLog', async (orig) => ({ ...((await orig()) as object), ExecutionLog: () => null, FailedRunBanner: () => null }));
 vi.mock('../../vcs/PullRequestsSection', () => ({ PullRequestsSection: () => null }));
