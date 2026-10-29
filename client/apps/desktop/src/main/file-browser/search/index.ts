@@ -21,9 +21,9 @@ import { RipgrepSearcher, type SearchEvent } from '@cindy/file-browser-core';
 import { createLogger } from '../../logger.js';
 import { getRipgrepBinaryPath } from '../../maker-host/runtime-configs.js';
 import { awbGrep, isAwbRemoteHostId } from '../../awb/fsBridge.js';
-import { isSshWorkdir, parseSshWorkdir, resolveSshWorkdir, sshGrep } from '../../awb/sshFsBridge.js';
+import { isSshWorkdir, parseSshWorkdir, resolveSshWorkdir } from '../../awb/sshFsBridge.js';
 import { getRemoteFileBrowser } from '../remote-deps.js';
-import { SshFsUnavailableError, sshFsStreamRegistry } from '../ssh-watch.js';
+import { sshFsStreamRegistry } from '../ssh-watch.js';
 
 const log = createLogger('file-browser/search');
 
@@ -102,51 +102,6 @@ function getOrCreate(wc: WebContents): PerWindow {
   return entry;
 }
 
-/**
- * One-shot SSH search via `ssh_fs_grep`, used only when the node has no
- * `/ssh-fs` bridge (Server older than this client). Same `replay` shape the
- * AWB branch returns, so the renderer needs no special case.
- */
-async function oneShotSshSearch(
-  sshWorkdir: string,
-  args: StartArgs,
-  maxMatches: number,
-): Promise<
-  { ok: true; searchId: string; replay: SearchEvent[] } | { ok: false; message: string; code?: string }
-> {
-  const searchId = randomUUID();
-  try {
-    const found = await sshGrep(sshWorkdir, args.query, {
-      caseSensitive: args.caseSensitive,
-      maxMatches,
-    });
-    const replay: SearchEvent[] = found.matches.map((m) => ({
-      type: 'match' as const,
-      searchId,
-      ...m,
-    }));
-    replay.push({
-      type: 'end',
-      searchId,
-      truncated: found.truncated,
-      totalMatches: found.matches.length,
-      totalFiles: new Set(found.matches.map((m) => m.relPath)).size,
-    });
-    return { ok: true, searchId, replay };
-  } catch (err) {
-    log.warn('ssh one-shot search failed', { workdir: sshWorkdir, error: String(err) });
-    const serverCode =
-      err && typeof err === 'object' && 'code' in err
-        ? String((err as { code?: unknown }).code ?? '')
-        : '';
-    return {
-      ok: false,
-      message: String(err),
-      ...(serverCode === 'fs_grep_unavailable' ? { code: 'RG_UNAVAILABLE' } : {}),
-    };
-  }
-}
-
 export function registerSearchIpc(): void {
   ipcMain.handle(SEARCH_INVOKE.START, async (event, args: StartArgs) => {
     if (!args || typeof args.query !== 'string' || args.query.length === 0) {
@@ -157,8 +112,7 @@ export function registerSearchIpc(): void {
     }
     // SSH projects stream from the remote file service through the Server's
     // /ssh-fs bridge: matches arrive as they are found and can be cancelled
-    // mid-flight. A node without the bridge route falls back to the one-shot
-    // `ssh_fs_grep` so search keeps working across a client/server rollout.
+    // mid-flight.
     const sshWorkdir =
       resolveSshWorkdir(args.workdir, args.remoteHostId) ??
       (isSshWorkdir(args.workdir) ? args.workdir : null);
@@ -190,12 +144,6 @@ export function registerSearchIpc(): void {
           // Remote host has no ripgrep: streaming search is rg-only, and the
           // panel maps this code to its friendly copy.
           return { ok: false as const, message: String(err), code };
-        }
-        if (err instanceof SshFsUnavailableError) {
-          log.info('ssh fs bridge missing on node; falling back to one-shot grep', {
-            status: err.statusCode,
-          });
-          return await oneShotSshSearch(sshWorkdir, args, maxMatches);
         }
         log.warn('ssh search start failed', { workdir: sshWorkdir, error: String(err) });
         return { ok: false as const, message: String(err) };

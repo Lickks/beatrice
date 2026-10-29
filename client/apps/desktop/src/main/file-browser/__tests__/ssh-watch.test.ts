@@ -235,24 +235,6 @@ describe('SshFsStreamRegistry watch', () => {
       expect.objectContaining({ type: 'watch_open', path: '/srv/app' }),
     );
   });
-
-  it('rejects the watch without retrying when the node has no /ssh-fs bridge', async () => {
-    const sockets: FakeSocket[] = [];
-    const factory = async (): Promise<SshFsSocket> => {
-      const socket = new FakeSocket();
-      sockets.push(socket);
-      setTimeout(() => socket.emit('unexpected-response', {}, { statusCode: 404 }), 0);
-      return socket;
-    };
-    const registry = new SshFsStreamRegistry(factory);
-    const { window } = makeWindow();
-
-    await expect(registry.startWatch(window, 'ssh://web-1/srv/app', () => {})).rejects.toMatchObject({
-      name: 'SshFsUnavailableError',
-    });
-    await new Promise((r) => setTimeout(r, 700));
-    expect(sockets).toHaveLength(1);
-  });
 });
 
 describe('SshFsStreamRegistry search', () => {

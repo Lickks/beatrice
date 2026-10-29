@@ -57,20 +57,6 @@ export type SshFsSocketFactory = (
   headers: Record<string, string>,
 ) => Promise<SshFsSocket>;
 
-/**
- * The node has no `/ssh-fs` route — a Server older than this client feature.
- * Callers fall back to the one-shot `ssh_fs_grep` RPC so SSH search keeps
- * working across a client/server rollout instead of breaking until the node
- * updates. Statuses match Starlette's "no such WebSocket route" (403) and the
- * 404/405 a reverse proxy may return instead.
- */
-export class SshFsUnavailableError extends Error {
-  constructor(readonly statusCode: number) {
-    super(`ssh fs bridge unavailable (${statusCode})`);
-    this.name = 'SshFsUnavailableError';
-  }
-}
-
 async function defaultSocketFactory(
   url: string,
   headers: Record<string, string>,
@@ -125,8 +111,7 @@ export class SshFsStreamRegistry {
   constructor(private readonly socketFactory: SshFsSocketFactory = defaultSocketFactory) {}
 
   /**
-   * Start (or join) a watch on an `ssh://host/dir` workdir. Throws only
-   * SshFsUnavailableError (the node has no bridge); any other first-dial
+   * Start (or join) a watch on an `ssh://host/dir` workdir. A first-dial
    * failure keeps the subscription and reconnects in the background.
    */
   async startWatch(
@@ -150,10 +135,6 @@ export class SshFsStreamRegistry {
     try {
       await this.ensureConnected(conn);
     } catch (err) {
-      if (err instanceof SshFsUnavailableError) {
-        this.removeSubscribers(conn, workdir, (k) => k === key);
-        throw err;
-      }
       log.warn('ssh fs watch initial connect failed; retrying in background', {
         host: conn.host,
         error: String(err),
@@ -326,11 +307,7 @@ export class SshFsStreamRegistry {
         clearTimeout(timer);
         ws.terminate();
         const status = response.statusCode ?? 0;
-        reject(
-          [403, 404, 405].includes(status)
-            ? new SshFsUnavailableError(status)
-            : new Error(`ssh fs stream rejected (${status})`),
-        );
+        reject(new Error(`ssh fs stream rejected (${status})`));
       });
       ws.on('error', (error) => {
         if (settled) return;

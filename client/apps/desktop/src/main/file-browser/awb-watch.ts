@@ -2,9 +2,7 @@
  * Push-based AWB workspace watcher.
  *
  * `/fs/watch` is the only channel: one Server subscription is shared by every
- * window watching the same logical workdir. Nodes without the route are not
- * polled any more — start() rejects with the stable `UNSUPPORTED` code and the
- * renderer keeps the initial tree + manual refresh (no periodic RPC anywhere).
+ * window watching the same logical workdir. No periodic RPC anywhere.
  */
 
 import { BrowserWindow } from 'electron';
@@ -16,32 +14,6 @@ import { createLogger } from '../logger.js';
 import type { FileTreeEvent } from './watcher.js';
 
 const log = createLogger('file-browser/awb-watch');
-
-/**
- * Watch 能力缺失的稳定错误码:服务器没有 /fs/watch 路由(旧节点握手被
- * 403/404/405 拒绝)。useFileTree 按此码渲染「手动刷新」占位,不进入任何轮询。
- */
-export const AWB_WATCH_UNSUPPORTED = 'UNSUPPORTED';
-
-/** start() 因服务器缺少 /fs/watch 能力而失败时抛出;`code` 恒为 UNSUPPORTED。 */
-export class AwbWatchUnsupportedError extends Error {
-  readonly code = AWB_WATCH_UNSUPPORTED;
-
-  constructor(statusCode: number | null) {
-    super(
-      statusCode === null
-        ? 'AWB /fs/watch is not supported by this server'
-        : `AWB /fs/watch is not supported by this server (rejected with ${statusCode})`,
-    );
-    this.name = 'AwbWatchUnsupportedError';
-  }
-}
-
-/** 跨 IPC 边界识别能力缺失错误(结构判定,message 不参与)。 */
-export function isAwbWatchUnsupportedError(err: unknown): boolean {
-  return err instanceof AwbWatchUnsupportedError
-    || (typeof err === 'object' && err !== null && (err as { code?: unknown }).code === AWB_WATCH_UNSUPPORTED);
-}
 
 interface AwbWebSocketWatchSubscriber {
   windowId: number;
@@ -132,13 +104,7 @@ export class AwbWebSocketWatchRegistry {
     try {
       await this.connect(entry);
     } catch (error) {
-      if (isAwbWatchUnsupportedError(error)) {
-        // 能力缺失是稳定事实:立刻拆entry并上抛,renderer 走手动刷新占位。
-        if (this.entries.get(key) === entry) this.entries.delete(key);
-        entry.stopped = true;
-        throw error;
-      }
-      // 瞬态失败(网络/5xx/超时):保留 entry,按既有退避在后台重连。
+      // 失败(网络/握手被拒/5xx/超时):保留 entry,按既有退避在后台重连。
       log.warn('AWB fs watch initial connect failed; retrying in background', {
         workdir: entry.workdir,
         error: String(error),
@@ -232,18 +198,8 @@ export class AwbWebSocketWatchRegistry {
         if (!settled) {
           settled = true;
           clearTimeout(timer);
-          // 服务器没有 /fs/watch 能力:Starlette 对不存在的 WebSocket 路由返回
-          // 403(区别于 HTTP 路径的 404),Nginx 反代未放行时可能 404/405 ——
-          // 三者都按「能力缺失」判定,报稳定 UNSUPPORTED,绝不重连、绝不轮询。
-          // 其余码(5xx/网络错误)是瞬态,走既有重连退避。
-          const statusCode = response.statusCode;
-          if (statusCode !== undefined && [403, 404, 405].includes(statusCode)) {
-            ws.terminate();
-            reject(new AwbWatchUnsupportedError(statusCode));
-            return;
-          }
           ws.terminate();
-          reject(new Error(`AWB fs watch rejected (${statusCode})`));
+          reject(new Error(`AWB fs watch rejected (${response.statusCode})`));
         }
       });
       ws.on('error', (error) => {

@@ -45,13 +45,11 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { createLogger } from '@/lib/logger';
 import {
-  AWB_WATCH_UNSUPPORTED_CODE,
   fileBrowserApiFor,
   isDeviceTooOldError,
   onFileTreeEventFor,
   startWatchFor,
   stopWatchFor,
-  type WatchStartResult,
 } from '@/lib/fileBrowserTransport';
 import { loadExpandedSet, saveExpandedSet } from '../lib/expandedStore';
 
@@ -101,13 +99,6 @@ export interface UseFileTreeReturn {
   initialLoading: boolean;
   /** root 加载失败标记(device-too-old = 对方设备版本过旧);见 store 注释。 */
   loadError: 'device-too-old' | 'load-failed' | null;
-  /**
-   * watch 能力缺失(服务器没有 /fs/watch 路由,start-watch 报稳定 UNSUPPORTED)。
-   * true 时 UI 渲染「不支持自动刷新」占位:初始树保留,手动刷新可用,不存在
-   * 任何轮询兜底。useFileTree 恒返回该字段(boolean);可选仅为兼容既有测试
-   * fixture 的对象字面量。
-   */
-  watchUnsupported?: boolean;
 
   /** 当前 store 的稳定标识(workdir + 显示模式 + host/device)。需要区分"换 store"
    *  与"同一 store 刷新"的地方用它,而不是靠对象引用。 */
@@ -141,20 +132,6 @@ const ROOT_KEY = '';
  * 目录数)。单文件操作也只多等这一个窗口,预览区热更新不走这里。
  */
 export const EVENT_REFRESH_COALESCE_MS = 50;
-
-/**
- * startWatch 的失败是不是「服务器没有 watch 能力」:main 的 start-watch 对旧
- * 节点(无 /fs/watch 路由)返回 `{ok:false, code:'UNSUPPORTED'}`。handler 层
- * 把 reject 的 Error 也按同一结构归一(reject 时 code 挂在 error 上),调用方
- * 一个判定覆盖两条路。
- */
-function isWatchUnsupportedResult(err: unknown): boolean {
-  if (err instanceof Error) {
-    return (err as Error & { code?: unknown }).code === AWB_WATCH_UNSUPPORTED_CODE;
-  }
-  const result = err as WatchStartResult | undefined;
-  return result?.ok === false && result?.code === AWB_WATCH_UNSUPPORTED_CODE;
-}
 
 /**
  * 结构等价判定 —— name/type/relPath 完全相同(顺序也相同, listDir 是稳定排序),
@@ -211,8 +188,6 @@ interface FileTreeStore {
      * FileBrowserBody 渲染错误占位而不是永远空树。
      */
     loadError: 'device-too-old' | 'load-failed' | null;
-    /** 服务器没有 /fs/watch 能力(start-watch 报稳定 UNSUPPORTED)。 */
-    watchUnsupported: boolean;
   };
   /** 同一 relPath 的并发 listDir,latest 赢:每次开 listDir 前 bump,resolve
    *  时比对 —— 不一致就丢结果。 */
@@ -279,7 +254,6 @@ function getOrCreateStore(opts: Required<UseFileTreeOptions>): FileTreeStore {
       loadingPaths: new Set(),
       initialLoading: true,
       loadError: null,
-      watchUnsupported: false,
     },
     tokens: new Map(),
     inFlight: new Map(),
@@ -452,21 +426,7 @@ async function initStore(store: FileTreeStore): Promise<void> {
       hideMetaFiles: store.hideMetaFiles,
       subscriptionId: store.key,
     })
-      .then((result) => {
-        // 服务器没有 /fs/watch(AWB 旧节点)→ start-watch 返回稳定 UNSUPPORTED。
-        // 点亮可观察状态,UI 渲染手动刷新占位;初始树由下方 root fetch 建立,
-        // 这里不存在也不需要任何轮询兜底。
-        if (result?.ok === false && result?.code === AWB_WATCH_UNSUPPORTED_CODE) {
-          store.snapshot = { ...store.snapshot, watchUnsupported: true };
-          emit(store);
-        }
-      })
       .catch((err) => {
-        if (isWatchUnsupportedResult(err)) {
-          store.snapshot = { ...store.snapshot, watchUnsupported: true };
-          emit(store);
-          return;
-        }
         log.warn('startWatch failed', err);
       });
 
@@ -629,7 +589,6 @@ export function useFileTree({
       loadingPaths: snapshot.loadingPaths,
       initialLoading: snapshot.initialLoading,
       loadError: snapshot.loadError,
-      watchUnsupported: snapshot.watchUnsupported,
       storeKey: store.key,
       treeIdentityKey: treeIdentityKey(store.workdir, store.remoteHostId, store.deviceId),
       toggleFolder: toggleFolderCb,

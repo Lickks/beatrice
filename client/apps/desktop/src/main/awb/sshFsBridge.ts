@@ -25,8 +25,6 @@ import {
   type AwbDirEntry,
   type AwbFileReadResult,
   type AwbWorkspaceScanResult,
-  type WorkspaceGrepMatch,
-  type WorkspaceGrepResult,
 } from './fsBridge.js';
 
 export interface SshWorkdirScope {
@@ -371,124 +369,6 @@ export async function sshScanTree(
     if (items.length >= cap) break;
   }
   return { items, truncated: !!res.truncated || items.length >= cap };
-}
-
-/**
- * Case-insensitive search without an `-i` flag: the helper's grep command has
- * none, so fold each ASCII letter into a `[aA]` class, which both `rg` and
- * POSIX `grep` read the same way. Everything else goes through untouched —
- * matching semantics stay the remote tool's, like upstream's remote search.
- *
- * ponytail: breaks a user-typed regex whose letters are escapes (`\d` → `\[dD]`)
- * while the Aa toggle is off; add `case_sensitive` to the helper's fs_grep if
- * regex search over SSH ever matters.
- */
-function foldCaseForRemoteGrep(query: string, caseSensitive: boolean): string {
-  if (caseSensitive) return query;
-  return query.replace(/[a-zA-Z]/g, (c) => `[${c.toLowerCase()}${c.toUpperCase()}]`);
-}
-
-/**
- * `./src/app.ts:12:const x = 1` → its three parts (text may contain colons).
- *
- * The remote `rg`/`grep -n` this reads is plain "path:line:text" text, no
- * structured framing — a path itself may legally contain colons (a
- * timestamp-named log/backup file, say), which can put a colon-digits-colon
- * run in the path before the real line-number delimiter. Trying only the
- * first colon pair would mis-split those on a segment that isn't actually
- * numeric (e.g. a zero-padded `:00:` from "T10:00:00.log") and drop the
- * match outright. So this tries each colon pair left to right and takes the
- * first one whose middle segment is a plausible positive line number,
- * falling through past ones that aren't — for the ordinary case (no colons
- * before the real delimiter) that is still the first pair, unchanged.
- *
- * This is a best-effort heuristic, not a real parse: a path whose embedded
- * colon happens to be followed by digits (e.g. a file literally named
- * `notes:5:draft.txt`) still gets misread as path="notes" line=5, same as
- * before — no purely textual rule can tell those apart from the read
- * "path:line:" without the remote side framing paths unambiguously (e.g.
- * NUL-terminated), which this narrow, rare case doesn't warrant.
- */
-export function parseGrepLine(line: string): { relPath: string; lineNumber: number; text: string } | null {
-  let first = line.indexOf(':');
-  while (first > 0) {
-    const second = line.indexOf(':', first + 1);
-    if (second < 0) return null;
-    const lineNumber = Number(line.slice(first + 1, second));
-    if (Number.isInteger(lineNumber) && lineNumber > 0) {
-      const relPath = line.slice(0, first).replace(/\\/g, '/').replace(/^\.\//, '');
-      if (!relPath) return null;
-      return { relPath, lineNumber, text: line.slice(second + 1) };
-    }
-    first = second;
-  }
-  return null;
-}
-
-/**
- * Highlight spans for a hit line, as UTF-8 byte offsets.
- *
- * The remote tool reports which lines matched, not where in them, so locate the
- * query literally. A regex query finds nothing here and the line simply renders
- * without highlight — the match itself is still real.
- */
-function literalSpansUtf8(
-  text: string,
-  query: string,
-  caseSensitive: boolean,
-): Array<{ start: number; end: number }> {
-  if (!query) return [];
-  const haystack = caseSensitive ? text : text.toLowerCase();
-  const needle = caseSensitive ? query : query.toLowerCase();
-  const encoder = new TextEncoder();
-  const spans: Array<{ start: number; end: number }> = [];
-  let from = 0;
-  for (;;) {
-    const at = haystack.indexOf(needle, from);
-    if (at < 0) break;
-    const start = encoder.encode(text.slice(0, at)).length;
-    spans.push({ start, end: start + encoder.encode(text.slice(at, at + needle.length)).length });
-    from = at + needle.length;
-    if (spans.length >= 100) break;
-  }
-  return spans;
-}
-
-/**
- * Content search across an `ssh://host/dir` project.
- *
- * The Server already has this: `ssh_fs_grep` runs the remote host's `rg`, or
- * `grep -rnI` when it has none. Returns whole lines, so spans are located here.
- */
-export async function sshGrep(
-  workdir: string,
-  query: string,
-  opts: { caseSensitive: boolean; maxMatches: number },
-): Promise<WorkspaceGrepResult> {
-  const scope = parseSshWorkdir(workdir);
-  const res = await getAwbClientOrThrow().rpc<{ matches?: string[]; truncated?: boolean }>(
-    'ssh_fs_grep',
-    {
-      host: scope.host,
-      path: scope.root,
-      pattern: foldCaseForRemoteGrep(query, opts.caseSensitive),
-      max_matches: opts.maxMatches,
-    },
-    { timeoutMs: SSH_HEAVY_RPC_TIMEOUT_MS },
-  );
-  const matches: WorkspaceGrepMatch[] = [];
-  for (const line of Array.isArray(res.matches) ? res.matches : []) {
-    const parsed = parseGrepLine(String(line ?? ''));
-    if (!parsed) continue;
-    matches.push({
-      relPath: parsed.relPath,
-      lineNumber: parsed.lineNumber,
-      lineText: parsed.text,
-      submatches: literalSpansUtf8(parsed.text, query, opts.caseSensitive),
-    });
-    if (matches.length >= opts.maxMatches) break;
-  }
-  return { matches, truncated: !!res.truncated || matches.length >= opts.maxMatches };
 }
 
 /**

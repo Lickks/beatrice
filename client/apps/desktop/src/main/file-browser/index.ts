@@ -64,12 +64,8 @@ import {
 } from './chat-file.js';
 import { isTransientDeviceExportStatusError } from './device-export-status-error.js';
 import { makeSshChunkExecutor } from './ssh-media.js';
-import {
-  AWB_WATCH_UNSUPPORTED,
-  awbWebSocketWatchRegistry,
-  isAwbWatchUnsupportedError,
-} from './awb-watch.js';
-import { SshFsUnavailableError, sshFsStreamRegistry } from './ssh-watch.js';
+import { awbWebSocketWatchRegistry } from './awb-watch.js';
+import { sshFsStreamRegistry } from './ssh-watch.js';
 import { getRemoteFileBrowser } from './remote-deps.js';
 import { getRemoteWatchRegistry } from './remote-watch.js';
 import { throwRemoteFsIpcError } from './remote.js';
@@ -134,8 +130,7 @@ function errorText(err: unknown): string {
 }
 
 /**
- * SSH 写操作的两种「不是用户的错」翻译成人话:管理端关着开关,以及执行节点
- * 还是旧版本(没有 fs_write_chunk)。其余原样透出。
+ * SSH 写操作的「不是用户的错」翻译成人话:管理端关着开关。其余原样透出。
  *
  * 上传和新建/改名/删除共用同一道闸——管理端的开关字面就叫「允许上传到 SSH
  * 项目」,所以文案照它的名字写,用户才知道去哪儿开。
@@ -144,9 +139,6 @@ function describeSshRemoteWriteError(err: unknown): string {
   const text = errorText(err);
   if (/ssh_upload_disabled|disabled by the platform admin/i.test(text)) {
     return '平台管理员未开启「允许上传到 SSH 项目」,无法写入远程机器';
-  }
-  if (/unknown method|unknown op/i.test(text)) {
-    return '当前 Beatrice Server 版本还不支持写入 SSH 项目,请让管理员升级服务端';
   }
   return text;
 }
@@ -1828,18 +1820,12 @@ export function registerFileBrowserIpc(): void {
           args.subscriptionId,
         );
       } catch (err) {
-        if (err instanceof SshFsUnavailableError) {
-          log.info('ssh fs bridge unsupported by server', { workdir: sshDir });
-          return { ok: false, code: AWB_WATCH_UNSUPPORTED };
-        }
         log.warn('ssh start-watch failed', { workdir: sshDir, error: String(err) });
       }
       return { ok: true };
     }
     if (isAwbRemoteHostId(args.remoteHostId)) {
-      // /fs/watch 是 AWB 文件树的唯一推送通道。服务器没有该路由(旧节点握手
-      // 403/404/405)时把稳定错误码透传给 renderer:它渲染「不支持自动刷新」
-      // 占位并保留初始树 + 手动刷新,main 侧不存在任何轮询兜底。
+      // /fs/watch 是 AWB 文件树的唯一推送通道,main 侧不存在任何轮询兜底。
       try {
         await awbWebSocketWatchRegistry.start(
           window,
@@ -1860,10 +1846,6 @@ export function registerFileBrowserIpc(): void {
           },
         );
       } catch (err) {
-        if (isAwbWatchUnsupportedError(err)) {
-          log.info('AWB watch unsupported by server', { workdir: args.workdir });
-          return { ok: false, code: AWB_WATCH_UNSUPPORTED };
-        }
         log.warn('AWB start-watch failed', { workdir: args.workdir, error: String(err) });
       }
       return { ok: true };

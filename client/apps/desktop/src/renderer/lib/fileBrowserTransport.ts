@@ -202,13 +202,6 @@ export function deviceSearchCollect(
   return invokeOp(deviceId, 'searchCollect', q);
 }
 
-/**
- * AWB 旧节点的稳定能力缺失码:main 的 start-watch 发现服务器没有 /fs/watch
- * 路由(握手 403/404/405)时返回 `{ok:false, code}`。与 main 侧
- * awb-watch.ts 的 AWB_WATCH_UNSUPPORTED 是同一个 wire 值。
- */
-export const AWB_WATCH_UNSUPPORTED_CODE = 'UNSUPPORTED';
-
 export interface WatchStartResult {
   ok: boolean;
   code?: string;
@@ -217,8 +210,7 @@ export interface WatchStartResult {
 /**
  * watch 启停:本地/SSH 走 fileBrowser IPC;device 走 fs-watch topic 订阅
  * (经 main 的 subscriptionRefcount,多窗口引用计数 + 断链 replay)。
- * 返回 main 的结构化结果:`{ok:false, code:'UNSUPPORTED'}` = 服务器没有
- * /fs/watch 能力,调用方保留初始树 + 手动刷新,不进入任何轮询。
+ * 返回 main 的结构化结果。
  */
 export async function startWatchFor(
   deviceId: string | null | undefined,
