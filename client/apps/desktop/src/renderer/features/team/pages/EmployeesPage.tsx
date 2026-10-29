@@ -7,6 +7,7 @@
  * 勾选后底部浮出批量归档 / 恢复。页头个数跟当前范围走。
  * 一个都没有时是图标 + 一句话 + 「新建数字员工」。`?new` 时是新建页（CreateEmployeePage）。
  */
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, Bot, Plus, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -53,6 +54,8 @@ const WIDE_TABLE = 760;
 /** 各列宽度（照 Multica COLUMN_WIDTHS）；名称列至少 200px、和引擎列分剩下的，放不下时卡片里横向滚动 */
 const COLUMN_PX: Record<ColumnKey, number> = { workload: 104, owner: 120, engine: 140, access: 100, lastActive: 88, runs: 64, activity: 72, created: 96 };
 const track = (k: ColumnKey) => (k === 'engine' ? `minmax(${COLUMN_PX[k]}px,1fr)` : `${COLUMN_PX[k]}px`);
+/** 行高固定（名称 + 描述两行），只渲染可视区附近的行 */
+const ROW_HEIGHT = 56;
 const NARROW_COLUMNS: ColumnKey[] = ['workload', 'engine'];
 const EMPTY_WEEK = Array.from({ length: 7 }, () => ({ total: 0, failed: 0, completed: 0, cancelled: 0 }));
 const SORTABLE: Partial<Record<ColumnKey | 'name', SortField>> = { name: 'name', lastActive: 'lastActive', runs: 'runs', created: 'created' };
@@ -157,6 +160,17 @@ function EmployeeList() {
     });
     return sortRows(list, view.sortField, view.sortDirection);
   }, [scoped, filters, search, activity, runCounts, view.sortField, view.sortDirection]);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const virtual = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 10,
+  });
+  const virtualRows = virtual.getVirtualItems();
+  const padTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
+  const padBottom = virtualRows.length > 0 ? virtual.getTotalSize() - virtualRows[virtualRows.length - 1].end : 0;
 
   const open = (id: string) => navigate(teamPath(spaceId, `employees/${id}`));
   const create = () => navigate(`${teamPath(spaceId, 'employees')}?new=1`);
@@ -318,11 +332,11 @@ function EmployeeList() {
               </div>
             </div>
 
-            <div role="table" aria-label={t('title')} className={cn(SETTINGS_CARD_CLASS, 'overflow-x-auto')}>
+            <div ref={scrollRef} role="table" aria-label={t('title')} className={cn(SETTINGS_CARD_CLASS, 'min-h-0 overflow-auto')}>
               <div
                 role="row"
                 style={grid}
-                className="group/header grid items-center gap-3 border-b border-[var(--settings-theme-card-border)] px-4 py-2 text-xs text-[var(--text-secondary)]"
+                className="group/header sticky top-0 z-10 grid items-center gap-3 border-b bg-inherit border-[var(--settings-theme-card-border)] px-4 py-2 text-xs text-[var(--text-secondary)]"
               >
                 {wide && (
                   <span role="columnheader" className="flex">
@@ -344,7 +358,9 @@ function EmployeeList() {
               ) : (
                 !loaded && <SkeletonRows rows={5} />
               )}
-              {rows.map((row) => {
+              {padTop > 0 && <div aria-hidden style={{ height: padTop }} />}
+              {virtualRows.map((v) => {
+                const row = rows[v.index];
                 const e = row.employee;
                 const on = selected.has(e.id);
                 return (
@@ -352,7 +368,7 @@ function EmployeeList() {
                     key={e.id}
                     role="row"
                     tabIndex={0}
-                    style={grid}
+                    style={{ ...grid, height: ROW_HEIGHT }}
                     onClick={() => open(e.id)}
                     onKeyDown={(ev) => ev.key === 'Enter' && open(e.id)}
                     onContextMenu={(ev) => {
@@ -360,7 +376,7 @@ function EmployeeList() {
                       ctx.onContextMenu(ev);
                     }}
                     className={cn(
-                      'group grid cursor-pointer items-center gap-3 border-b border-[var(--settings-theme-card-border)] px-4 py-2.5 last:border-b-0 hover:bg-[var(--surface-hover)]',
+                      'group grid cursor-pointer items-center gap-3 border-b border-[var(--settings-theme-card-border)] px-4 hover:bg-[var(--surface-hover)]',
                       on && 'bg-[var(--surface-hover)]',
                     )}
                   >
@@ -406,6 +422,7 @@ function EmployeeList() {
                   </div>
                 );
               })}
+              {padBottom > 0 && <div aria-hidden style={{ height: padBottom }} />}
               {loaded && !failed && rows.length === 0 && (
                 <div className="flex flex-col items-center gap-1 px-4 py-10 text-center text-sm text-[var(--text-secondary)]">
                   <span className="font-medium text-[var(--text-primary)]">{t('noMatches.title')}</span>

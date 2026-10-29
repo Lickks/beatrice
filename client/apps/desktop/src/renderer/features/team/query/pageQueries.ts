@@ -5,12 +5,15 @@
  *
  * 没有事件可依赖的（员工工位上的本地 Skill / 本地 MCP、成员候选）`staleTime: 0`：挂载时先显示缓存、同时重取。
  */
-import { queryOptions } from '@tanstack/react-query';
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 
 import { decodeTeamError, qs, teamApi } from '../api';
 import type { Autopilot, AutopilotDelivery, AutopilotRun } from '../autopilots/autopilotData';
 import type { GoalDetail, TeamGoal } from '../goals/model';
+import type { ActivityRow } from '../employees/activity';
 import type { EmployeeQuota } from '../employees/EmployeeQuota';
+import { revisionApi } from '../employees/revisions';
+import { employeeApi, type EmployeeRun, type TeamEmployee } from '../employees/types';
 import type { DailyUsage, EmployeeUsage, EmployeeUsageDetail, FailedRunsPage, FailureByEmployee, FailureDaily } from '../usage/model';
 import { viewerTz } from '../usage/model';
 import type { Squad, SquadMember, SquadMemberStatus } from '../squads/squadData';
@@ -379,4 +382,58 @@ export const employeeQuotaOptions = (spaceId: string, employeeId: string) =>
     // 取不到写「未知」，绝不当成 0
     queryFn: () => teamApi.get<EmployeeQuota>(`/team/v1/employees/${encodeURIComponent(employeeId)}/quota`).catch(() => UNKNOWN_QUOTA),
     enabled: !!employeeId,
+  });
+
+// ---------------------------------------------------------------------------
+// 员工详情 / 运行 / 修改记录 / 列表统计
+// ---------------------------------------------------------------------------
+
+export const employeeKeys = {
+  /** 挂在 `workspaceKeys.employees` 之下：员工 / 运行事件的前缀失效连带刷新 */
+  detail: (spaceId: string, id: string) => ['workspaces', spaceId, 'employees', 'detail', id] as const,
+  detailAll: (spaceId: string) => ['workspaces', spaceId, 'employees', 'detail'] as const,
+  /** 这名员工最近的运行；挂在 `runKeys.all` 之下，运行事件连带刷新 */
+  runs: (spaceId: string, id: string) => ['runs', spaceId, 'employee', id] as const,
+  /** 修改记录单独一族：员工状态翻来翻去不该重拉它 */
+  revisions: (spaceId: string, id: string) => ['workspaces', spaceId, 'employee-revisions', id] as const,
+  revisionsAll: (spaceId: string) => ['workspaces', spaceId, 'employee-revisions'] as const,
+  statsAll: (spaceId: string) => ['workspaces', spaceId, 'employee-stats'] as const,
+  activity: (spaceId: string, days: number) => ['workspaces', spaceId, 'employee-stats', 'activity', days] as const,
+  runCounts: (spaceId: string) => ['workspaces', spaceId, 'employee-stats', 'run-counts'] as const,
+};
+
+export const employeeDetailOptions = (spaceId: string, id: string) =>
+  queryOptions({
+    queryKey: employeeKeys.detail(spaceId, id),
+    queryFn: () => employeeApi.get(id) as Promise<TeamEmployee>,
+    enabled: !!id,
+    retry: retryUnlessGone,
+  });
+export const employeeRunsOptions = (spaceId: string, id: string) =>
+  queryOptions({
+    queryKey: employeeKeys.runs(spaceId, id),
+    queryFn: async () => array(await employeeApi.runs(spaceId, id)) as EmployeeRun[],
+    enabled: !!spaceId && !!id,
+  });
+export const employeeRevisionsOptions = (spaceId: string, id: string) =>
+  infiniteQueryOptions({
+    queryKey: employeeKeys.revisions(spaceId, id),
+    queryFn: ({ pageParam }) => revisionApi.list(id, pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor,
+    enabled: !!id,
+  });
+export const EMPLOYEE_ACTIVITY_DAYS = 30;
+export const employeeActivityOptions = (spaceId: string) =>
+  queryOptions({
+    queryKey: employeeKeys.activity(spaceId, EMPLOYEE_ACTIVITY_DAYS),
+    queryFn: async () =>
+      array(await teamApi.get<ActivityRow[]>(`${base(spaceId)}/usage/employee-activity${qs({ days: EMPLOYEE_ACTIVITY_DAYS, tz: viewerTz() })}`)),
+    enabled: !!spaceId,
+  });
+export const employeeRunCountsOptions = (spaceId: string) =>
+  queryOptions({
+    queryKey: employeeKeys.runCounts(spaceId),
+    queryFn: async () => array(await teamApi.get<{ employee_id: string; run_count: number }[]>(`${base(spaceId)}/usage/employee-run-counts`)),
+    enabled: !!spaceId,
   });

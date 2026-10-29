@@ -6,7 +6,7 @@
 import type { QueryKey } from '@tanstack/react-query';
 
 import type { Rule } from './realtime';
-import { autopilotKeys, goalKeys, quickActionKeys, squadKeys, skillKeys, templateKeys, usageKeys, vcsKeys } from './pageQueries';
+import { autopilotKeys, employeeKeys, goalKeys, quickActionKeys, squadKeys, skillKeys, templateKeys, usageKeys, vcsKeys } from './pageQueries';
 
 const payloadOf = (event: { payload?: unknown }) => (event.payload ?? {}) as Record<string, unknown>;
 
@@ -63,5 +63,20 @@ export const PAGE_RULES: Rule[] = [
         return [usageKeys.pageAll(s), ...(employeeId ? [usageKeys.employeeAll(s, employeeId), usageKeys.quota(s, employeeId)] : [])];
       },
     }),
+  ),
+  // 员工详情上的 Skill 数、所有者名：Skill / 成员变了跟着变（员工、运行事件已由外壳按 employees 前缀刷新）
+  { prefix: 'skill:', keys: (s) => inSpace(s, employeeKeys.detailAll) },
+  { prefix: 'member:', keys: (s) => inSpace(s, employeeKeys.detailAll) },
+  // 修改记录：只刷出事的那名员工的
+  {
+    prefix: 'employee_revision:created',
+    keys: (s, e) => {
+      const id = (payloadOf(e) as { revision?: { employee_id?: string } }).revision?.employee_id;
+      return s && id ? [employeeKeys.revisions(s, id)] : [];
+    },
+  },
+  // 列表上的「近 30 天运行数 / 走势」：运行入队（数要变）或结束（活动要变）时重取
+  ...(['run:queued', 'run:completed', 'run:failed', 'run:cancelled'] as const).map(
+    (prefix): Rule => ({ prefix, state: true, keys: (s) => inSpace(s, employeeKeys.statsAll) }),
   ),
 ];

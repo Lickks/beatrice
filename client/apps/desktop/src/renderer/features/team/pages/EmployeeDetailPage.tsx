@@ -8,6 +8,7 @@
  * 指令、MCP、设置有没保存的修改时，切页签或离开页面先问：主按钮（Ctrl+Enter）是「继续编辑」，「放弃修改」是次要按钮。按 can_manage 控制可编辑。
  */
 import * as Dialog from '@radix-ui/react-dialog';
+import { useQuery } from '@tanstack/react-query';
 import { Archive, Bot, Clock3, ListTodo, MessageSquare, Plus, UserRound } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -25,15 +26,15 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError } from '../api';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
-import { useTeamEvents } from '../events';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { AccessBadge, EmployeeMenu, WorkloadBadge, useEmployeeActions } from '../employees/EmployeeBits';
 import { RevisionsTab } from '../employees/EmployeeRevisions';
 import { RunsOverview, RunsTab } from '../employees/EmployeeRuns';
 import { EnvTab, InstructionsTab, McpCard, SettingsTab, SshTab, StartersCard, TAB_BODY, type DetailTab } from '../employees/EmployeeTabs';
 import { ENGINE_LABEL, employeeApi, workloadOf, type EmployeeRun, type SpaceMember, type TeamEmployee } from '../employees/types';
-import { isEmployeeEvent, useSpaceMembers } from '../employees/useEmployees';
-import { isSkillOrEmployeeEvent } from '../skills/skills';
+import { useSpaceMembers } from '../employees/useEmployees';
+import { teamQueryClient } from '../query/client';
+import { employeeDetailOptions, employeeKeys, employeeRunsOptions } from '../query/pageQueries';
 import { EmptyState } from '../inbox/EmptyState';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
@@ -87,17 +88,26 @@ function useDiscardGuard(dirty: boolean) {
   return ask;
 }
 
+const NO_RUNS: EmployeeRun[] = [];
+
 function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const { t, i18n } = useTranslation('teamEmployees');
   const { employeeId = '' } = useParams<{ employeeId: string }>();
   const navigate = useNavigate();
   const members = useSpaceMembers(spaceId);
-  const [employee, setEmployee] = useState<TeamEmployee | null>(null);
-  const [runs, setRuns] = useState<EmployeeRun[]>([]);
-  const [runsLoaded, setRunsLoaded] = useState(false);
-  const [missing, setMissing] = useState(false);
-  /** 非 404 的失败原因；已经有数据时（事件触发的重取失败）不换页，只在首次取不到时整页提示 */
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const detail = useQuery(employeeDetailOptions(spaceId, employeeId), teamQueryClient);
+  const runsQuery = useQuery(employeeRunsOptions(spaceId, employeeId), teamQueryClient);
+  const employee = detail.data ?? null;
+  const runs = runsQuery.data ?? NO_RUNS;
+  const runsLoaded = !runsQuery.isPending;
+  // 已经有数据时（事件触发的重取失败）不换页，只在首次取不到时整页提示；404 无论有没有旧数据都是「不存在」
+  const failure = detail.error ? decodeTeamError(detail.error) : null;
+  const missing = failure?.status === 404;
+  const loadError = failure && !missing && !employee ? failure.message : null;
+  const setEmployee = useCallback(
+    (e: TeamEmployee) => teamQueryClient.setQueryData(employeeKeys.detail(spaceId, employeeId), e),
+    [spaceId, employeeId],
+  );
   // `?tab=settings`：失败卡片「换模型分组」直接打开设置页签
   const [params] = useSearchParams();
   const landingTab: DetailTab = params.get('tab') === 'settings' ? 'settings' : 'overview';
@@ -108,30 +118,12 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const [transcript, setTranscript] = useState<EmployeeRun | null>(null);
   const askDiscard = useDiscardGuard(dirty);
 
+  // 员工 / 运行 / Skill / 成员事件由缓存规则失效；这里是自己操作后的立即重取
   const load = useCallback(() => {
-    employeeApi
-      .get(employeeId)
-      .then((e) => {
-        setEmployee(e);
-        setMissing(false);
-        setLoadError(null);
-      })
-      .catch((e) => {
-        const err = decodeTeamError(e);
-        if (err.status === 404) setMissing(true);
-        else setLoadError(err.message);
-      });
-    employeeApi
-      .runs(spaceId, employeeId)
-      .then((list) => setRuns(Array.isArray(list) ? list : []))
-      .catch(() => setRuns([]))
-      .finally(() => setRunsLoaded(true));
+    void teamQueryClient.invalidateQueries({ queryKey: employeeKeys.detail(spaceId, employeeId) });
+    void teamQueryClient.invalidateQueries({ queryKey: employeeKeys.runs(spaceId, employeeId) });
   }, [employeeId, spaceId]);
-  useEffect(load, [load]);
   useEffect(() => setTab(landingTab), [employeeId, landingTab]);
-  useTeamEvents((e) => {
-    if (isEmployeeEvent(e.type) || isSkillOrEmployeeEvent(e.type)) load();
-  });
   const actions = useEmployeeActions(spaceId, load);
   const back = () => navigate(teamPath(spaceId, 'employees'));
   const switchTab = (next: DetailTab) => {
@@ -160,10 +152,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
           <LoadFailed
             title={t('detail.loadFailedTitle')}
             message={loadError || t('detail.loadFailedDefault')}
-            onRetry={() => {
-              setLoadError(null);
-              load();
-            }}
+            onRetry={load}
           >
             {backToList}
           </LoadFailed>

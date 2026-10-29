@@ -4,6 +4,7 @@ import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../../query/client';
+import { mockViewport } from '../../__tests__/virtualViewport';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const dialog = vi.hoisted(() => ({
   confirm: null as null | ((o: { confirmText?: string }) => Promise<boolean>),
@@ -115,6 +116,7 @@ function listRoutes(employees: TeamEmployee[], extra: Record<string, unknown> = 
 
 beforeEach(() => {
   teamQueryClient.clear();
+  mockViewport();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
@@ -126,6 +128,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 function openMenu(trigger: HTMLElement) {
@@ -214,6 +217,17 @@ describe('EmployeesPage · stats, sort, columns', () => {
     fireEvent.click(await screen.findByRole('switch', { name: 'columns.created' }));
     expect(headers()).toContain('columns.created');
     expect(JSON.parse(localStorage.getItem('team.employees.view.s1') ?? '{}').hidden).toEqual([]);
+  });
+
+  it('long lists only render the rows near the viewport, with spacers keeping the scroll height', async () => {
+    listRoutes(Array.from({ length: 300 }, (_, i) => emp({ id: `e${i}`, name: `Emp ${String(i).padStart(3, '0')}` })));
+    at('/team/s1/employees');
+    await screen.findByText('Emp 000');
+    const rows = screen.getAllByRole('row').length;
+    expect(rows).toBeGreaterThan(5);
+    expect(rows).toBeLessThan(80);
+    expect(screen.queryByText('Emp 299')).toBeNull();
+    expect(document.querySelector('[role="table"] > div[aria-hidden]')).toBeTruthy();
   });
 
   it('header click sorts by name, a second click flips it', async () => {

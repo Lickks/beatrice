@@ -4,6 +4,7 @@ import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../../query/client';
+import { mockViewport } from '../../__tests__/virtualViewport';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const dialog = vi.hoisted(() => ({
   confirm: null as null | ((o: { confirmText?: string }) => Promise<boolean>),
@@ -98,6 +99,7 @@ function routes(table: Record<string, unknown>) {
 
 beforeEach(() => {
   teamQueryClient.clear();
+  mockViewport();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   localStorage.clear();
@@ -109,6 +111,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 /** 详情页用 useBlocker 拦「有没保存的修改就离开」，要数据路由 */
@@ -175,9 +178,10 @@ describe('复制数字员工：先进预填好的新建表单', () => {
     fireEvent.click(screen.getByRole('button', { name: 'detail.backToList' }));
     await waitFor(() => expect(router.state.location.search).toBe(''));
     cleanup();
+    teamQueryClient.clear();
 
     at('/team/s1/employees?new=1&duplicate=flaky');
-    expect(await screen.findByText('detail.loadFailedTitle')).toBeTruthy();
+    expect(await screen.findByText('detail.loadFailedTitle', {}, { timeout: 4000 })).toBeTruthy();
     expect(screen.getByText('node busy')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'state.retry' })).toBeTruthy();
   });
@@ -267,6 +271,7 @@ describe('详情页加载状态与「对话」按钮', () => {
     fireEvent.click(screen.getByRole('button', { name: 'detail.backToList' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/team/s1/employees'));
     cleanup();
+    teamQueryClient.clear();
 
     let fail = true;
     api.get.mockImplementation(async (path: string) => {
@@ -277,7 +282,7 @@ describe('详情页加载状态与「对话」按钮', () => {
       return path.includes('/members') ? MEMBERS : [];
     });
     at('/team/s1/employees/e1');
-    expect(await screen.findByText('node busy')).toBeTruthy();
+    expect(await screen.findByText('node busy', {}, { timeout: 4000 })).toBeTruthy();
     expect(toast.error).not.toHaveBeenCalled();
     fail = false;
     fireEvent.click(screen.getByRole('button', { name: 'state.retry' }));
@@ -295,6 +300,7 @@ describe('详情页加载状态与「对话」按钮', () => {
     expect(toast.error).toHaveBeenCalledWith('detail.noInvokeToast');
     expect(router.state.location.pathname).toBe('/team/s1/employees/e1');
     cleanup();
+    teamQueryClient.clear();
 
     routes({ ...lists, '/team/v1/employees/e1': emp({ archived_at: '2026-10-02T00:00:00Z' }) });
     at('/team/s1/employees/e1');

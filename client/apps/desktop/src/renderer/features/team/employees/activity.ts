@@ -3,16 +3,13 @@
  * 近 30 天运行数（usage/employee-run-counts），以及列表的排序、筛选、拼音搜索和显示配置（按团队空间存 localStorage）。
  */
 import { pinyin } from 'pinyin-pro';
-import { useCallback, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
 
-import { qs, teamApi } from '../api';
-import { useTeamEvents } from '../events';
-import { dayKeys, viewerTz } from '../usage/model';
+import { teamQueryClient } from '../query/client';
+import { EMPLOYEE_ACTIVITY_DAYS as DAYS, employeeActivityOptions, employeeRunCountsOptions } from '../query/pageQueries';
+import { dayKeys } from '../usage/model';
 import type { Access, Engine, TeamEmployee } from './types';
-
-const DAYS = 30;
-/** 新建出运行（运行数要变）或运行结束（活动要变）时重取 */
-const REFETCH = new Set(['reset', 'run:queued', 'run:completed', 'run:failed', 'run:cancelled']);
 
 export interface ActivityRow {
   employee_id: string;
@@ -177,23 +174,14 @@ export function sortRows(rows: ListRow[], field: SortField, direction: SortDirec
   });
 }
 
-/** 团队空间里各员工的活动和运行数 */
+const NO_ACTIVITY_ROWS: ActivityRow[] = [];
+const NO_COUNT_ROWS: { employee_id: string; run_count: number }[] = [];
+
+/** 团队空间里各员工的活动和运行数；运行入队 / 结束时由缓存规则失效重取 */
 export function useEmployeeStats(spaceId: string) {
-  const [activity, setActivity] = useState<Map<string, EmployeeActivity>>(new Map());
-  const [runCounts, setRunCounts] = useState<Map<string, number>>(new Map());
-  const load = useCallback(() => {
-    teamApi
-      .get<ActivityRow[]>(`/team/v1/spaces/${spaceId}/usage/employee-activity${qs({ days: DAYS, tz: viewerTz() })}`)
-      .then((rows) => setActivity(buildActivity(Array.isArray(rows) ? rows : [])))
-      .catch(() => setActivity(new Map()));
-    teamApi
-      .get<{ employee_id: string; run_count: number }[]>(`/team/v1/spaces/${spaceId}/usage/employee-run-counts`)
-      .then((rows) => setRunCounts(new Map((Array.isArray(rows) ? rows : []).map((r) => [r.employee_id, r.run_count]))))
-      .catch(() => setRunCounts(new Map()));
-  }, [spaceId]);
-  useEffect(load, [load]);
-  useTeamEvents((e) => {
-    if (REFETCH.has(e.type)) load();
-  });
+  const activityRows = useQuery(employeeActivityOptions(spaceId), teamQueryClient).data ?? NO_ACTIVITY_ROWS;
+  const countRows = useQuery(employeeRunCountsOptions(spaceId), teamQueryClient).data ?? NO_COUNT_ROWS;
+  const activity = useMemo(() => buildActivity(activityRows), [activityRows]);
+  const runCounts = useMemo(() => new Map(countRows.map((r) => [r.employee_id, r.run_count])), [countRows]);
   return { activity, runCounts };
 }

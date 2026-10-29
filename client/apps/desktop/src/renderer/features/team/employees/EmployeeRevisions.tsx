@@ -4,7 +4,8 @@
  * 环境变量、MCP 只显示键名和加了 / 删了 / 改了；读取环境变量的值单独一种图标。
  */
 import { ArrowUpRight, Bot, ChevronDown, ChevronRight, KeyRound, PencilLine, ScrollText } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -13,44 +14,28 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
-import { useTeamEvents } from '../events';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import type { TeamRun } from '../issues/types';
 import { teamPath } from '../nav';
+import { teamQueryClient } from '../query/client';
+import { employeeRevisionsOptions } from '../query/pageQueries';
 import { TAB_BODY } from './EmployeeTabs';
-import { formatValue, isLongText, keyChanges, lineDiff, revisionApi, type EmployeeRevision } from './revisions';
+import { formatValue, isLongText, keyChanges, lineDiff, type EmployeeRevision } from './revisions';
 
 export function RevisionsTab({ employeeId, spaceId }: { employeeId: string; spaceId: string }) {
   const { t } = useTranslation('teamEmployees');
-  const [rows, setRows] = useState<EmployeeRevision[] | null>(null);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [error, setError] = useState('');
+  const query = useInfiniteQuery(employeeRevisionsOptions(spaceId, employeeId), teamQueryClient);
+  const [openError, setOpenError] = useState('');
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
-
-  const load = useCallback(
-    (before: string | null = null) => {
-      revisionApi
-        .list(employeeId, before)
-        .then((page) => {
-          setRows((prev) => (before ? [...(prev ?? []), ...page.revisions] : page.revisions));
-          setCursor(page.next_cursor);
-          setError('');
-        })
-        .catch((e) => setError(decodeTeamError(e).message));
-    },
-    [employeeId],
-  );
-  useEffect(() => load(), [load]);
-  useTeamEvents((e) => {
-    const rev = (e.payload as { revision?: EmployeeRevision } | undefined)?.revision;
-    if (e.type === 'reset' || (e.type === 'employee_revision:created' && rev?.employee_id === employeeId)) load();
-  });
+  // 新记录事件到来时缓存规则失效，已翻开的几页一起重取
+  const rows = useMemo<EmployeeRevision[] | null>(() => query.data?.pages.flatMap((p) => p.revisions) ?? null, [query.data]);
+  const error = openError || (query.error ? decodeTeamError(query.error).message : '');
 
   const openRun = (runId: string) => {
     teamApi
       .get<TeamRun>(`/team/v1/runs/${encodeURIComponent(runId)}`)
       .then(setTranscript)
-      .catch((e) => setError(decodeTeamError(e).message));
+      .catch((e) => setOpenError(decodeTeamError(e).message));
   };
 
   return (
@@ -70,8 +55,8 @@ export function RevisionsTab({ employeeId, spaceId }: { employeeId: string; spac
             ))}
           </ol>
         )}
-        {cursor && (
-          <Button variant="secondary" size="sm" compact className="mt-2 self-start" onClick={() => load(cursor)}>
+        {query.hasNextPage && (
+          <Button variant="secondary" size="sm" compact className="mt-2 self-start" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
             {t('revisions.loadMore')}
           </Button>
         )}
