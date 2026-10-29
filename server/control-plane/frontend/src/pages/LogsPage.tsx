@@ -24,7 +24,7 @@ import {
   type LogOptions,
 } from "../api";
 import { useAuth } from "../auth";
-import { Card, Copyable, ErrorBar, PageBody, PageHeader, usePersistedState } from "../components/ui";
+import { Copyable, ErrorBar, Field, Fields, PageBody, PageHeader, Section, usePersistedState } from "../components/ui";
 import { IconDownload, IconRefresh } from "../icons";
 import "../styles/insights.css";
 import { DataGrid, type Col } from "./insights/DataGrid";
@@ -205,11 +205,11 @@ export default function LogsPage() {
   };
 
   const cols: Col<LogFileEntry>[] = [
-    { key: "name", label: "文件", w: "2.2fr", sort: (f) => f.name, render: (f) => <span className="c mono" title={f.name}>{f.name}</span> },
-    { key: "kind", label: "类别", w: "110px", sort: (f) => f.kind, render: (f) => <span className="c">{KIND_LABELS[f.kind] || f.group}</span> },
-    { key: "owner", label: "归属", w: "1.2fr", sort: (f) => (f.kind === "service" ? f.node_name || f.node_id : f.owner), render: (f) => <span className="c v">{f.kind === "service" ? f.node_name || f.node_id : f.owner}</span> },
+    { key: "name", label: "文件", w: "2.2fr", sort: (f) => f.name, render: (f) => <span className="c fname" title={f.name}>{f.name}</span> },
+    { key: "kind", label: "类别", w: "110px", sort: (f) => f.kind, render: (f) => <span className="c t2">{KIND_LABELS[f.kind] || f.group}</span> },
+    { key: "owner", label: "归属", w: "1.2fr", sort: (f) => (f.kind === "service" ? f.node_name || f.node_id : f.owner), render: (f) => <span className="c t2">{f.kind === "service" ? f.node_name || f.node_id : f.owner}</span> },
     { key: "size", label: "大小", w: "90px", align: "r", sort: (f) => Number(f.bytes || 0), render: (f) => <span className="c r num">{bytes(f.bytes)}</span> },
-    { key: "mtime", label: "更新时间（北京时间）", w: "190px", sort: (f) => Number(f.mtimeMs || 0), render: (f) => <span className="c num">{time(f.mtimeMs)}</span> },
+    { key: "mtime", label: "更新时间（北京时间）", w: "190px", align: "r", sort: (f) => Number(f.mtimeMs || 0), render: (f) => <span className="c r num">{time(f.mtimeMs)}</span> },
     {
       key: "dl",
       label: "",
@@ -217,7 +217,7 @@ export default function LogsPage() {
       align: "r",
       render: (f) => (
         <span className="c r">
-          <button className="btn sm secondary" disabled={busy} onClick={() => void downloadFile(f)} type="button">
+          <button className="quiet sm" disabled={busy} onClick={() => void downloadFile(f)} type="button">
             <IconDownload />下载
           </button>
         </span>
@@ -231,7 +231,6 @@ export default function LogsPage() {
     <>
       <PageHeader
         title="日志"
-        desc={`${shown.length} 个文件 · 共 ${bytes(totalBytes)}`}
         busy={busy}
         actions={
           <>
@@ -334,33 +333,37 @@ export default function LogsPage() {
         {errors.map((item) => <p className="resource-warning" key={item}>{item}</p>)}
 
         {matches && matches.length > 0 && (
-          <div className="report-cards">
+          <>
             {matches.map((row) => (
-              <Card key={`${row.node_id}/${row.day}/${row.uploadCode}`} className="report-card">
-                <div className="report-head">
-                  <span className="report-code"><Copyable text={row.uploadCode}>{row.uploadCode}</Copyable></span>
-                  <span className="ins-sub">客户端上报</span>
-                  <span className="r">
+              <Section
+                key={`${row.node_id}/${row.day}/${row.uploadCode}`}
+                title={<Copyable text={row.uploadCode}>{row.uploadCode}</Copyable>}
+                desc="客户端上报"
+                actions={
+                  <>
                     <button className="quiet sm" type="button" onClick={() => focusUpload(row)}>看这天的日志</button>
                     <button className="quiet sm" type="button" onClick={() => setMatches(null)}>收起</button>
-                  </span>
-                </div>
-                <dl className="report-grid">
-                  <div><dt>账号</dt><dd>{ownerOf(row) || row.operator || "-"}</dd></div>
-                  <div><dt>平台</dt><dd>{[row.platform, row.arch].filter(Boolean).join(" ") || "-"}</dd></div>
-                  <div><dt>应用版本</dt><dd>{row.appVersion || "-"}</dd></div>
-                  <div><dt>系统</dt><dd>{row.osVersion || "-"}</dd></div>
-                  <div><dt>原因</dt><dd>{row.reason || "-"}</dd></div>
-                  <div><dt>上传时间（北京时间）</dt><dd>{time(row.receivedAt)}</dd></div>
-                  <div><dt>日期</dt><dd>{row.day}</dd></div>
-                  <div><dt>节点</dt><dd>{row.node_name || row.node_id}</dd></div>
-                </dl>
-              </Card>
+                  </>
+                }
+              >
+                <Fields>
+                  <Field label="账号">{ownerOf(row) || row.operator || "-"}</Field>
+                  <Field label="平台">{[row.platform, row.arch].filter(Boolean).join(" ") || "-"}</Field>
+                  <Field label="应用版本">{row.appVersion || "-"}</Field>
+                  <Field label="系统">{row.osVersion || "-"}</Field>
+                  <Field label="原因">{row.reason || "-"}</Field>
+                  <Field label="上传时间（北京时间）">{time(row.receivedAt)}</Field>
+                  <Field label="日期">{row.day}</Field>
+                  <Field label="节点">{row.node_name || row.node_id}</Field>
+                </Fields>
+              </Section>
             ))}
-          </div>
+          </>
         )}
 
         <DataGrid
+          title="文件"
+          desc={`${shown.length} 个文件 · 共 ${bytes(totalBytes)}`}
           cols={cols}
           rows={shown}
           rowKey={(f) => `${f.node_id}-${f.rel}`}

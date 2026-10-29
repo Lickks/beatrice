@@ -101,9 +101,11 @@ export default function ClientReleasesPage() {
                   className={`rel-item${r.version === selected ? " active" : ""}`}
                   onClick={() => go({ v: r.version })}
                 >
-                  <span className="mono">v{r.version}</span>
+                  <span className="rel-ver">
+                    <span className="mono">v{r.version}</span>
+                    <span className="rel-date">{r.date}</span>
+                  </span>
                   <StatusDot tone={st.tone}>{st.label}</StatusDot>
-                  <span className="rel-date">{r.date}</span>
                 </button>
               );
             })}

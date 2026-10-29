@@ -1,6 +1,6 @@
 // 概览和用量共用的小图件：日趋势柱、行内趋势线、Token 横条。
 import { ReactNode } from "react";
-import { barLabelStep, Card, EmptyState, Meter } from "../../components/ui";
+import { barLabelStep, EmptyState, Meter, Section } from "../../components/ui";
 import { fmt, fmtExact } from "./format";
 
 export type DailyRow = {
@@ -9,16 +9,6 @@ export type DailyRow = {
   total_cost_usd?: number;
   turns?: number;
 };
-
-export function SecTitle({ children, sub, right }: { children: ReactNode; sub?: ReactNode; right?: ReactNode }) {
-  return (
-    <div className="sec-t">
-      {children}
-      {sub && <span className="ins-sub">{sub}</span>}
-      {right && <span className="r">{right}</span>}
-    </div>
-  );
-}
 
 /** 一行柱状趋势；hour 时标签显示「N时」。 */
 export function TrendBars({ daily, granularity = "day" }: { daily: DailyRow[]; granularity?: "day" | "hour" }) {
@@ -45,26 +35,23 @@ export function TrendBars({ daily, granularity = "day" }: { daily: DailyRow[]; g
 
 export function TrendCard({
   title,
-  sub,
-  right,
+  desc,
+  actions,
   daily,
   granularity,
   loading,
   error,
 }: {
   title: ReactNode;
-  sub?: ReactNode;
-  right?: ReactNode;
+  desc?: ReactNode;
+  actions?: ReactNode;
   daily: DailyRow[];
   granularity?: "day" | "hour";
   loading?: boolean;
   error?: string;
 }) {
   return (
-    <Card pad={false}>
-      <SecTitle sub={sub} right={right}>
-        {title}
-      </SecTitle>
+    <Section title={title} desc={desc} actions={actions} flush className="ins-trend">
       {error ? (
         <EmptyState>读取失败：{error}</EmptyState>
       ) : loading ? (
@@ -74,7 +61,7 @@ export function TrendCard({
       ) : (
         <EmptyState>暂无趋势</EmptyState>
       )}
-    </Card>
+    </Section>
   );
 }
 

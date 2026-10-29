@@ -1,13 +1,12 @@
-// 右侧编辑页：版本信息、平台安装包、更新公告、分发；顶部是状态和主操作。
+// 右侧编辑页：顶部是版本号、状态和主操作，下面依次是发布前检查、版本信息、平台安装包、更新公告。
 import { useEffect, useMemo, useState } from "react";
 import { rpc } from "../../api";
 import ConfirmDialog from "../../components/ConfirmDialog";
-import { Card, EmptyState, ErrorBar, StatusDot, toast } from "../../components/ui";
+import { Card, EmptyState, ErrorBar, Field, Fields, Section, StatusDot, toast } from "../../components/ui";
 import { todayISO, errText } from "../insights/format";
 import AssetsEditor from "./AssetsEditor";
 import NoticeEditor from "./NoticeEditor";
 import {
-  PLATFORMS,
   editableAll,
   emptyContent,
   publishChecks,
@@ -133,18 +132,14 @@ export default function ReleaseEditor({
   if (loadErr) return <ErrorBar>{loadErr}</ErrorBar>;
   if (!loaded) return <Card><EmptyState loading>加载中…</EmptyState></Card>;
 
-  const publishReason = !existing
-    ? "先保存草稿，再发布"
-    : modified
-      ? "有未保存的修改，先保存草稿"
-      : blocked.length
-        ? `发布前检查未通过：${blocked.map((c) => c.label).join("；")}`
-        : "";
+  // 按钮灰掉但检查清单里看不出原因的两种情况；其余原因就是清单里没过的那几项
+  const saveFirst = !existing ? "先保存草稿，再发布" : modified ? "有未保存的修改，先保存草稿" : "";
+  const publishReason = saveFirst || (blocked.length ? `发布前检查未通过：${blocked.map((c) => c.label).join("；")}` : "");
 
   const distribution = readOnly
     ? isCurrent
-      ? "本版本是当前分发版本，符合平台的客户端可检测并下载。"
-      : "历史版本：已被更新的版本取代，不再作为分发目标。"
+      ? "本版本是当前分发版本，符合平台的客户端可检测并下载。已发布的版本不能再修改；要改内容请先撤回，或发布新版本。"
+      : "历史版本：已被更新的版本取代，不再作为分发目标。已发布的版本不能再修改。"
     : status === "withdrawn"
       ? "已撤回：停止继续分发，已安装的客户端不会降级。修改后可重新保存草稿并发布。"
       : "草稿：发布后，符合平台的客户端才可检测并下载该版本。";
@@ -152,10 +147,13 @@ export default function ReleaseEditor({
   return (
     <div className="rel-editor">
       <div className="rel-head">
-        <div className="rel-title">
-          <h2>{existing ? `v${existing}` : "新建发版"}</h2>
-          {existing && <StatusDot tone={stat.tone}>{stat.label}</StatusDot>}
-          {modified && existing && <span className="rel-dirty">有未保存的修改</span>}
+        <div>
+          <div className="rel-title">
+            <h2>{existing ? `v${existing}` : "新建发版"}</h2>
+            {existing && <StatusDot tone={stat.tone}>{stat.label}</StatusDot>}
+            {modified && existing && <span className="rel-dirty">有未保存的修改</span>}
+          </div>
+          {existing && <p className="rel-note">{distribution}</p>}
         </div>
         <div className="rel-actions">
           {!readOnly && (
@@ -176,11 +174,9 @@ export default function ReleaseEditor({
         </div>
       </div>
       {err && <ErrorBar>{err}</ErrorBar>}
-      {readOnly && <p className="muted rel-note">已发布的版本不能再修改；要改内容请先撤回，或发布新版本。</p>}
 
       {!readOnly && (
-        <Card className="rel-checks">
-          <div className="sec-t">发布前检查</div>
+        <Section title="发布前检查" desc={saveFirst ? `发布按钮不可用：${saveFirst}` : undefined} className="rel-checks">
           <ul>
             {checks.map((c) => (
               <li key={c.key} className={c.ok ? "ok" : c.blocking ? "bad" : "warn"}>
@@ -192,15 +188,15 @@ export default function ReleaseEditor({
               </li>
             ))}
           </ul>
-          {publishReason && <p className="muted">发布按钮不可用：{publishReason}</p>}
-        </Card>
+        </Section>
       )}
 
-      <Card className="rel-sec">
-        <div className="sec-t">版本信息</div>
-        <div className="rel-form">
-          <label>
-            版本
+      <Section title="版本信息">
+        <Fields min={220}>
+          <Field
+            label="版本"
+            hint={!existing && Object.keys(assets).length > 0 ? "已上传安装包，改版本号需重新新建" : undefined}
+          >
             <input
               value={version}
               onChange={(e) => setVersion(e.target.value)}
@@ -208,38 +204,20 @@ export default function ReleaseEditor({
               aria-label="版本"
               disabled={Boolean(existing) || Object.keys(assets).length > 0}
             />
-            {!existing && Object.keys(assets).length > 0 && <small className="muted">已上传安装包，改版本号需重新新建</small>}
-          </label>
-          <label>
-            发布日期
+          </Field>
+          <Field label="发布日期">
             <input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="发布日期" disabled={readOnly} />
-          </label>
-        </div>
-      </Card>
+          </Field>
+        </Fields>
+      </Section>
 
-      <Card className="rel-sec">
-        <div className="sec-t">
-          平台安装包<span className="ins-sub">只支持 ZIP；{version.trim() ? "单个文件过大会被拒绝" : "先填写版本号再上传"}</span>
-        </div>
+      <Section title="平台安装包" desc={`只支持 ZIP；${version.trim() ? "单个文件过大会被拒绝" : "先填写版本号再上传"}`}>
         <AssetsEditor token={token} version={version} assets={assets} onAssets={(fn) => setAssets(fn)} onBusy={setUploading} readOnly={readOnly} />
-      </Card>
+      </Section>
 
-      <Card className="rel-sec">
-        <div className="sec-t">更新公告</div>
+      <Section title="更新公告">
         <NoticeEditor version={version} date={date} content={content} onChange={setContent} readOnly={readOnly} />
-      </Card>
-
-      <Card className="rel-sec">
-        <div className="sec-t">分发</div>
-        <dl className="rel-dist">
-          <dt>本版本</dt>
-          <dd>{distribution}</dd>
-          <dt>当前分发版本</dt>
-          <dd>{currentVersion ? `v${currentVersion}` : "尚无已发布版本"}</dd>
-          <dt>覆盖平台</dt>
-          <dd>{PLATFORMS.filter((p) => assets[p]).join("、") || "未上传安装包"}</dd>
-        </dl>
-      </Card>
+      </Section>
 
       <ConfirmDialog
         open={confirm !== null}

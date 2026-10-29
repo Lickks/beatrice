@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
-import { Card, EmptyState, ErrorBar, PageBody, PageHeader, Segmented, StatusDot, type Tone } from "../components/ui";
+import { EmptyState, ErrorBar, PageBody, PageHeader, Section, Segmented, Stat, Stats, StatusDot, type Tone } from "../components/ui";
 import { IconRefresh } from "../icons";
 import "../styles/insights.css";
 import { DataGrid, type Col } from "./insights/DataGrid";
@@ -79,7 +79,8 @@ function nodeStatusTone(status?: string, error?: string): Tone {
   return error ? "bad" : status === "online" ? "ok" : status === "degraded" ? "warn" : "off";
 }
 
-function StatCards({ totals }: { totals: Totals }) {
+/** 顶部关键数字，加下面单独一块「Token 构成」。 */
+function Summary({ totals }: { totals: Totals }) {
   const turns = totals.turns || 0;
   const tokens = fmtParts(totals.total_tokens || 0);
   const parts = [
@@ -90,30 +91,21 @@ function StatCards({ totals }: { totals: Totals }) {
   ];
   const sum = parts.reduce((acc, p) => acc + p.value, 0);
   return (
-    <Card pad={false}>
-      <div className="stat-grid">
-        <div className="stat-cell">
-          <div className="l">费用（美元）</div>
-          <div className="v">{fmtCost(totals.total_cost_usd || 0)}</div>
-        </div>
-        <div className="stat-cell">
-          <div className="l">总 Token</div>
-          <div className="v" title={fmtExact(totals.total_tokens || 0)}>
-            {tokens.num}
-            <small>{tokens.unit}</small>
-          </div>
-          <div className="s">{turns} 轮{turns > 0 ? ` · 平均每轮 ${fmt((totals.total_tokens || 0) / turns)}` : ""}</div>
-        </div>
-        <div className="stat-cell">
-          <div className="l">活跃账号</div>
-          <div className="v">{totals.operators || 0}</div>
-        </div>
-        <div className="stat-cell">
-          <div className="l">缓存命中率</div>
-          <div className="v">{fmtCacheHitRate(totals)}</div>
-        </div>
-      </div>
-      <div className="ins-split">
+    <>
+      <Section>
+        <Stats>
+          <Stat label="费用（美元）" value={fmtCost(totals.total_cost_usd || 0)} />
+          <Stat
+            label="总 Token"
+            value={<span title={fmtExact(totals.total_tokens || 0)}>{tokens.num}</span>}
+            unit={tokens.unit}
+            sub={`${turns} 轮${turns > 0 ? ` · 平均每轮 ${fmt((totals.total_tokens || 0) / turns)}` : ""}`}
+          />
+          <Stat label="活跃账号" value={totals.operators || 0} />
+          <Stat label="缓存命中率" value={fmtCacheHitRate(totals)} />
+        </Stats>
+      </Section>
+      <Section title="Token 构成">
         <div className="ins-split-bar">
           {parts.map((p) => (
             <div key={p.key} style={{ width: sum > 0 ? `${(p.value / sum) * 100}%` : "0%", background: p.shade }} title={`${p.label} ${fmtExact(p.value)}`} />
@@ -123,14 +115,14 @@ function StatCards({ totals }: { totals: Totals }) {
           {parts.map((p) => (
             <span key={p.key} className="it" title={fmtExact(p.value)}>
               <i style={{ background: p.shade }} />
-              {p.label}
+              <span className="k">{p.label}</span>
               <b>{fmt(p.value)}</b>
               <em>{sum > 0 ? `${((p.value / sum) * 100).toFixed(1)}%` : "—"}</em>
             </span>
           ))}
         </div>
-      </div>
-    </Card>
+      </Section>
+    </>
   );
 }
 
@@ -307,6 +299,8 @@ export default function UsagePage() {
     else setRange({ range: "7", from: "", to: "" });
   };
 
+  const tabSwitch = tabs.length > 1 ? <Segmented value={tab} onChange={(k) => patch({ tab: k })} options={tabs.map((t) => ({ value: t.key, label: t.label }))} /> : undefined;
+
   const accOptions = (selectedNode ? selectedNode.per_operator : data?.per_operator || []).map((r) => ({
     value: r.operator,
     label: r.operator,
@@ -364,19 +358,19 @@ export default function UsagePage() {
         )}
 
         {!data || !view ? (
-          err ? null : <Card pad={false}><EmptyState loading /></Card>
+          err ? null : <Section><EmptyState loading /></Section>
         ) : selectedNode?.error ? (
-          <Card pad={false}><EmptyState>该节点用量不可用：{selectedNode.error}</EmptyState></Card>
+          <Section><EmptyState>该节点用量不可用：{selectedNode.error}</EmptyState></Section>
         ) : (
           <>
-            <StatCards totals={view.totals} />
+            <Summary totals={view.totals} />
             {view.opMissing ? (
-              <Card pad={false}><EmptyState>所选范围内{selectedNode ? "该节点上" : ""}账号「{op}」没有用量</EmptyState></Card>
+              <Section title="趋势"><EmptyState>所选范围内{selectedNode ? "该节点上" : ""}账号「{op}」没有用量</EmptyState></Section>
             ) : (
               <TrendCard
                 title={granularity === "hour" ? "按小时趋势" : "按日趋势"}
-                sub={granularity === "hour" ? `${data.start_date} 每小时` : `${data.start_date} 至 ${data.end_date}`}
-                right={
+                desc={granularity === "hour" ? `${data.start_date} 每小时` : `${data.start_date} 至 ${data.end_date}`}
+                actions={
                   <Segmented
                     value={granularity}
                     onChange={setGranularity}
@@ -388,15 +382,10 @@ export default function UsagePage() {
               />
             )}
 
-            <div className="tabs flush">
-              {tabs.map((t) => (
-                <button key={t.key} type="button" className={`tab${t.key === tab ? " active" : ""}`} onClick={() => patch({ tab: t.key })}>
-                  {t.label}
-                </button>
-              ))}
-            </div>
             {tab === "account" && (
               <DataGrid
+                title="明细"
+                actions={tabSwitch}
                 cols={accountCols}
                 rows={view.accounts}
                 rowKey={(r) => r.operator}
@@ -411,6 +400,8 @@ export default function UsagePage() {
             )}
             {tab === "node" && (
               <DataGrid
+                title="明细"
+                actions={tabSwitch}
                 cols={nodeCols}
                 rows={nodeRows}
                 rowKey={(n) => n.node_id}
@@ -426,9 +417,11 @@ export default function UsagePage() {
             )}
             {tab === "model" && (
               <DataGrid
+                title="明细"
+                actions={tabSwitch}
                 cols={modelCols}
                 rows={view.models}
-                sub={engineSummary}
+                desc={engineSummary}
                 rowKey={(r) => `${r.engine}:${r.model}`}
                 empty="暂无模型用量"
                 defaultSort={{ key: "tok", dir: "desc" }}

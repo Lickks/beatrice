@@ -196,7 +196,7 @@ export default function CompliancePage() {
 
         <DataGrid
           title="按账号汇总"
-          sub="点一行只看该账号的明细，再点取消"
+          desc="点一行只看该账号的明细，再点取消"
           cols={sumCols}
           rows={rows}
           rowKey={(r) => r.operator}
@@ -214,7 +214,7 @@ export default function CompliancePage() {
 
         <DataGrid
           title="命中明细"
-          sub={`${detail.length} 条${account ? ` · 只看 ${account}` : ""} · 每个节点最多取最近 200 条`}
+          desc={`${detail.length} 条${account ? ` · 只看 ${account}` : ""} · 每个节点最多取最近 200 条`}
           cols={hitCols}
           rows={detail}
           rowKey={(h) => h.id}

@@ -5,17 +5,17 @@
  * 时间范围只影响 Token 相关的块（Token 总量、趋势、Top 账号、模型占比）。
  * 只用只读 RPC：admin_node_list / admin_operator_list / admin_usage_overview / admin_node_runtime_snapshot（不带 refresh）。
  */
-import { ReactNode, useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { getNodeRuntimeSnapshot, listNodes, listOperators, rpc, type ControlPlaneNode } from "../api";
 import { useAuth } from "../auth";
 import { list, normalizeUser } from "../components/nodeResources";
-import { Card, EmptyState, Meter, PageBody, PageHeader, RelTime, Segmented, StatusDot, usePersistedState, type Tone } from "../components/ui";
+import { EmptyState, Meter, PageBody, PageHeader, RelTime, Section, Segmented, Stat, Stats, StatusDot, usePersistedState, type Tone } from "../components/ui";
 import { IconRefresh } from "../icons";
 import "../styles/insights.css";
 import { DataGrid, type Col } from "./insights/DataGrid";
 import { addDaysISO, engineLabel, errText, fmt, fmtExact, fmtParts, todayISO } from "./insights/format";
-import { SecTitle, TrendCard, type DailyRow } from "./insights/parts";
+import { TrendCard, type DailyRow } from "./insights/parts";
 
 // UsagePage 曾经导出这些，保持从概览入口也能拿到。
 export { addDaysISO, fmt, fmtExact, fmtParts, todayISO } from "./insights/format";
@@ -59,16 +59,6 @@ const RANGE_QUERY: Record<string, string> = { "1": "today", "7": "7", "30": "30"
 const nodeTone = (s: string): Tone => (s === "online" ? "ok" : s === "offline" ? "bad" : "off");
 const nodeLabel = (s: string) => (s === "online" ? "在线" : s === "offline" ? "离线" : s === "disabled" ? "已停用" : s);
 
-function Cell({ label, to, children, sub }: { label: string; to: string; children: ReactNode; sub?: ReactNode }) {
-  return (
-    <Link className="stat-cell stat-link" to={to}>
-      <div className="l">{label}</div>
-      <div className="v">{children}</div>
-      {sub !== undefined && <div className="s">{sub}</div>}
-    </Link>
-  );
-}
-
 /** 块没数据时的占位：读取失败显示原因，否则加载中。 */
 function blockState<T>(b: Block<T>) {
   return b.data ? null : b.err ? <EmptyState>读取失败：{b.err}</EmptyState> : <EmptyState loading />;
@@ -82,6 +72,7 @@ function ResMeter({ v }: { v?: number | null }) {
 
 export default function OverviewPage() {
   const { token } = useAuth();
+  const navigate = useNavigate();
   const t = token || "";
   const [days, setDays] = usePersistedState("overview.days", "7");
   const [tick, setTick] = useState(0);
@@ -152,6 +143,7 @@ export default function OverviewPage() {
 
   const top = useMemo(() => [...(usage.data?.per_operator || [])].sort((a, b) => (b.total_tokens || 0) - (a.total_tokens || 0)).slice(0, 8), [usage.data]);
   const maxTop = Math.max(1, ...top.map((r) => r.total_tokens || 0));
+  const usageTo = (tab: string) => `/usage?range=${RANGE_QUERY[days] || "7"}&tab=${tab}`;
 
   // 模型占比：同名模型合并（跨引擎），前 8 个 + 其他
   const modelShare = useMemo(() => {
@@ -192,7 +184,7 @@ export default function OverviewPage() {
     <>
       <PageHeader
         title="概览"
-        desc={lastAt ? `${ago} 秒前更新 · 每分钟自动刷新` : undefined}
+        desc={lastAt ? `${ago} 秒前更新` : undefined}
         busy={blocks.some((b) => b.loading) && lastAt > 0}
         actions={
           <>
@@ -204,46 +196,31 @@ export default function OverviewPage() {
         }
       />
       <PageBody>
-        <Card pad={false}>
-          <div className="stat-grid">
-            <Cell
+        <Section>
+          <Stats>
+            <Stat
               label="在线节点"
-              to="/nodes"
+              value={nodes.data ? onlineCount : "—"}
+              unit={nodes.data ? `/ ${nodeList.length}` : undefined}
               sub={nodes.data ? (offlineCount ? `${offlineCount} 台离线` : "全部在线") : nodes.err ? "读取失败" : "加载中"}
-            >
-              {nodes.data ? (
-                <>
-                  {onlineCount}
-                  <small>/ {nodeList.length}</small>
-                </>
-              ) : (
-                "—"
-              )}
-            </Cell>
-            <Cell
+              onClick={() => navigate("/nodes")}
+            />
+            <Stat
               label="活跃账号"
-              to="/operators"
+              value={operators.data ? activeOps.length : "—"}
               sub={operators.data ? `${activeOps.length - aiOps} 真人 · ${aiOps} 数字员工` : operators.err ? "读取失败" : "加载中"}
-            >
-              {operators.data ? activeOps.length : "—"}
-            </Cell>
-            <Cell
-              label={`Token（${rangeLabel}）`}
-              to={`/usage?range=${RANGE_QUERY[days] || "7"}`}
+              onClick={() => navigate("/operators")}
+            />
+            <Stat
+              label={`Token · ${rangeLabel}`}
+              value={usage.data ? tokenTotal.num : "—"}
+              unit={usage.data ? tokenTotal.unit : undefined}
               sub={usage.data ? fmtExact(usage.data.totals?.total_tokens || 0) : usage.err ? "读取失败" : "加载中"}
-            >
-              {usage.data ? (
-                <>
-                  {tokenTotal.num}
-                  <small>{tokenTotal.unit}</small>
-                </>
-              ) : (
-                "—"
-              )}
-            </Cell>
-            <Cell
+              onClick={() => navigate(`/usage?range=${RANGE_QUERY[days] || "7"}`)}
+            />
+            <Stat
               label="运行中会话"
-              to="/nodes"
+              value={sessions.data ? sessions.data.claude + sessions.data.codex : "—"}
               sub={
                 sessions.data
                   ? `Claude ${sessions.data.claude} · Codex ${sessions.data.codexKnown ? sessions.data.codex : "不可用"}${sessions.data.failed ? ` · ${sessions.data.failed} 台节点读不到` : ""}`
@@ -251,15 +228,14 @@ export default function OverviewPage() {
                     ? "读取失败"
                     : "加载中"
               }
-            >
-              {sessions.data ? sessions.data.claude + sessions.data.codex : "—"}
-            </Cell>
-          </div>
-        </Card>
+              onClick={() => navigate("/nodes")}
+            />
+          </Stats>
+        </Section>
 
         <TrendCard
           title="Token 趋势"
-          sub={`按日 · ${start} 至 ${end}`}
+          desc={`按日 · ${start} 至 ${end}`}
           daily={usage.data?.daily || []}
           loading={!usage.data && !usage.err}
           error={!usage.data ? usage.err : undefined}
@@ -277,44 +253,41 @@ export default function OverviewPage() {
           minWidth={760}
         />
 
-        <div className="cols">
-          <Card pad={false} className="grid ins-grid">
-            <SecTitle right={<Link className="link" to={`/usage?range=${RANGE_QUERY[days] || "7"}&tab=account`}>全部用量</Link>}>
-              消耗 Top 账号
-            </SecTitle>
+        <div className="ins-pair">
+          <Section title="消耗最多的账号" actions={<Link className="link" to={usageTo("account")}>全部用量</Link>}>
             {blockState(usage) ||
               (top.length ? (
-                top.map((r) => {
-                  const body = (
-                    <>
-                      <div className="name"><div className="t"><b>{r.operator}</b></div></div>
-                      <span title={`${fmtExact(r.total_tokens)} Token`}>
-                        <Meter value={Math.max(2, Math.round((r.total_tokens / maxTop) * 100))} label={fmt(r.total_tokens)} warnAt={101} badAt={101} />
-                      </span>
-                    </>
-                  );
-                  return r.operator_id ? (
-                    <Link key={r.operator} className="gr g-top5 clickable" to={`/operators/${encodeURIComponent(r.operator_id)}`}>
-                      {body}
-                    </Link>
-                  ) : (
-                    <div key={r.operator} className="gr g-top5">{body}</div>
-                  );
-                })
+                <div className="ins-rank">
+                  {top.map((r) => {
+                    const body = (
+                      <>
+                        <span className="n">{r.operator}</span>
+                        <span className="track"><i style={{ width: `${Math.max(2, (r.total_tokens / maxTop) * 100)}%` }} /></span>
+                        <span className="v" title={`${fmtExact(r.total_tokens)} Token`}>{fmt(r.total_tokens)}</span>
+                      </>
+                    );
+                    return r.operator_id ? (
+                      <Link key={r.operator} className="ins-row" to={`/operators/${encodeURIComponent(r.operator_id)}`}>
+                        {body}
+                      </Link>
+                    ) : (
+                      <div key={r.operator} className="ins-row">{body}</div>
+                    );
+                  })}
+                </div>
               ) : (
                 <EmptyState>所选范围内暂无用量</EmptyState>
               ))}
-          </Card>
+          </Section>
 
-          <Card pad={false}>
-            <SecTitle right={<Link className="link" to={`/usage?range=${RANGE_QUERY[days] || "7"}&tab=model`}>模型明细</Link>}>模型占比</SecTitle>
+          <Section title="模型占比" actions={<Link className="link" to={usageTo("model")}>模型明细</Link>}>
             {blockState(usage) ||
               (modelShare.total > 0 ? (
-                <div className="ins-hbars">
+                <div className="ins-rank">
                   {modelShare.rows.map((m) => {
                     const pct = (m.tokens / modelShare.total) * 100;
                     return (
-                      <div className="ins-hbar" key={m.name} title={`${fmtExact(m.tokens)} Token`}>
+                      <div className="ins-row" key={m.name} title={`${fmtExact(m.tokens)} Token`}>
                         <span className="n">
                           {m.name}
                           {m.engine && <em>{engineLabel(m.engine)}</em>}
@@ -328,7 +301,7 @@ export default function OverviewPage() {
               ) : (
                 <EmptyState>所选范围内暂无用量</EmptyState>
               ))}
-          </Card>
+          </Section>
         </div>
       </PageBody>
     </>

@@ -1,7 +1,7 @@
 // 可排序、可导出 CSV 的网格表。用量三张表、合规两张表、日志文件表、概览节点表共用。
 import { KeyboardEvent, ReactNode, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Card, downloadCsv, EmptyState } from "../../components/ui";
+import { downloadCsv, EmptyState, Section } from "../../components/ui";
 
 export type Col<T> = {
   key: string;
@@ -18,7 +18,7 @@ type Cell = string | number | null | undefined;
 
 export function DataGrid<T>({
   title,
-  sub,
+  desc,
   actions,
   cols,
   rows,
@@ -36,7 +36,9 @@ export function DataGrid<T>({
   pageSize = 100,
 }: {
   title?: ReactNode;
-  sub?: ReactNode;
+  /** 标题下一行灰字说明 */
+  desc?: ReactNode;
+  /** 标题右侧的操作（导出 CSV 自动排在它后面） */
   actions?: ReactNode;
   cols: Col<T>[];
   rows: T[];
@@ -50,7 +52,7 @@ export function DataGrid<T>({
   rowClass?: (row: T) => string;
   /** 某行只想显示前 from 格 + 一整格说明（如离线节点的报错）时，when 返回说明内容 */
   spanRest?: { from: number; when: (row: T) => ReactNode | null };
-  /** 放在别的卡片 / 标签页里时不再套卡片边框 */
+  /** 放在别的区块里时不再套标题和卡片，只出表格 */
   bare?: boolean;
   minWidth?: number;
   pageSize?: number;
@@ -77,20 +79,6 @@ export function DataGrid<T>({
 
   const body = (
     <>
-      {(title || sub || actions || csv) && (
-        <div className="sec-t">
-          {title}
-          {sub && <span className="ins-sub">{sub}</span>}
-          <span className="r grid-tools">
-            {actions}
-            {csv && rows.length > 0 && (
-              <button type="button" className="secondary sm" onClick={() => downloadCsv(csv.filename, csv.header, sorted.map(csv.row))}>
-                导出 CSV
-              </button>
-            )}
-          </span>
-        </div>
-      )}
       {loading ? (
         <EmptyState loading />
       ) : rows.length === 0 ? (
@@ -157,7 +145,24 @@ export function DataGrid<T>({
       )}
     </>
   );
-  return bare ? <div className="grid ins-grid">{body}</div> : <Card pad={false} className="grid ins-grid">{body}</Card>;
+  const table = <div className="grid ins-grid">{body}</div>;
+  if (bare) return table;
+  const tools =
+    actions || (csv && rows.length > 0) ? (
+      <>
+        {actions}
+        {csv && rows.length > 0 && (
+          <button type="button" className="quiet sm" onClick={() => downloadCsv(csv.filename, csv.header, sorted.map(csv.row))}>
+            导出 CSV
+          </button>
+        )}
+      </>
+    ) : undefined;
+  return (
+    <Section title={title} desc={desc} actions={tools} flush>
+      {table}
+    </Section>
+  );
 }
 
 function Cell<T>({ col, row }: { col: Col<T>; row: T }) {
