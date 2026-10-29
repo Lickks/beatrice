@@ -231,6 +231,27 @@ def _remove(path: Path) -> None:
         path.unlink()
 
 
+def wipe_personal_files(personal_root: Path) -> list[str]:
+    """清空 ``home/``、``workspaces/`` 的内容和 ``_STATE_KEEP`` 列的用户数据，保留顶层目录。
+
+    迁移搬走的就是这些；其余 ``state/`` 是节点运行态，不属于用户数据。返回删不掉的条目
+    （相对路径加原因），空表示全部清掉。
+    """
+    targets: list[Path] = []
+    for top in ("home", "workspaces"):
+        directory = personal_root / top
+        if directory.is_dir() and not directory.is_symlink():
+            targets.extend(sorted(directory.iterdir()))
+    targets.extend(personal_root / rel for rel in _STATE_KEEP)
+    failed: list[str] = []
+    for path in targets:
+        try:
+            _remove(path)
+        except OSError as error:
+            failed.append(f"{path.relative_to(personal_root).as_posix()}: {error}")
+    return failed
+
+
 def _read_header(stream: BinaryIO) -> dict[str, Any] | None:
     line = stream.readline(_MAX_HEADER)
     if not line:

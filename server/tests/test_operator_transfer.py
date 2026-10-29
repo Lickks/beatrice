@@ -807,6 +807,69 @@ def test_clear_user_data_entry_removes_compliance_and_all_summaries(tmp_path: Pa
             assert int(s.scalar(text(f"SELECT COUNT(*) FROM {table}")) or 0) == 0
 
 
+def _ops_for(store: Store) -> "NodeOperations":
+    from awb_common.node_ops import NodeOperations
+
+    ops = NodeOperations.__new__(NodeOperations)
+    ops.store = store
+    ops.admin = MagicMock()
+    return ops
+
+
+def test_cleanup_files_scope_wipes_user_data_but_keeps_skeleton_and_runtime_state(
+    tmp_path: Path,
+) -> None:
+    """files 范围清掉迁移搬走的全部内容（含库里没登记的目录），顶层目录和节点运行态不动。"""
+    store = sqlite_node_store(tmp_path / "operators")
+    operator = _make_operator(store, "wipe")
+    root = Path(operator.personal_root)
+    _seed_tree(root)
+    (root / "workspaces" / "unregistered").mkdir(parents=True)
+    (root / "workspaces" / "unregistered" / "a.txt").write_text("x", encoding="utf-8")
+    (root / "state" / "maker-memory").mkdir(parents=True)
+    (root / "state" / "maker-memory" / "fts.db").write_text("x", encoding="utf-8")
+    (root / "state" / "ccmgr").mkdir(parents=True, exist_ok=True)
+
+    result = _ops_for(store).user_data_cleanup(
+        {"user_id": operator.id, "scopes": ["runtime", "sessions", "workspaces", "files"]}
+    )
+
+    assert result["ok"] is True
+    assert list((root / "home").iterdir()) == []
+    assert list((root / "workspaces").iterdir()) == []
+    assert not (root / "state" / "maker-memory").exists()
+    assert (root / "state" / "ccmgr").is_dir()
+
+
+def test_cleanup_files_scope_reports_entries_it_cannot_remove(tmp_path: Path, monkeypatch) -> None:
+    """删不掉的条目要报错，不能让控制面当成已清理。"""
+    import awb_common.admin.operator_transfer as transfer
+
+    store = sqlite_node_store(tmp_path / "operators")
+    operator = _make_operator(store, "stuck")
+    root = Path(operator.personal_root)
+    (root / "home").mkdir(parents=True)
+    (root / "home" / "stuck.txt").write_text("x", encoding="utf-8")
+    (root / "home" / "gone.txt").write_text("x", encoding="utf-8")
+    real_remove = transfer._remove
+
+    def fake_remove(path: Path) -> None:
+        if path.name == "stuck.txt":
+            raise PermissionError("denied")
+        real_remove(path)
+
+    monkeypatch.setattr(transfer, "_remove", fake_remove)
+
+    from awb_common.node_ops import NodeOpsError
+
+    with pytest.raises(NodeOpsError) as exc:
+        _ops_for(store).user_data_cleanup({"user_id": operator.id, "scopes": ["files"]})
+
+    assert exc.value.code == "cleanup_incomplete"
+    assert "home/stuck.txt" in str(exc.value)
+    assert not (root / "home" / "gone.txt").exists()
+
+
 def test_replace_waits_for_compaction_ledger_lock(tmp_path: Path, monkeypatch) -> None:
     """强制交错：真实 compactor 持锁时 replace 不能进入事务，释放后才能原子导入。"""
     import awb_common.store.usage_compaction as compaction

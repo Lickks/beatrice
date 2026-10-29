@@ -11,6 +11,7 @@ from typing import Any
 
 from awb_common.admin.admin_service import AdminService
 from awb_common.admin.operator_transfer import PROTOCOL_VERSION as MIGRATION_PROTOCOL
+from awb_common.admin.operator_transfer import wipe_personal_files
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_common.isolation import derive_unix_user
 from awb_common.store.base import Store
@@ -1117,15 +1118,22 @@ class NodeOperations:
         if not isinstance(scopes_raw, list):
             raise NodeOpsError("scopes must be a list", "bad_params")
         scopes = {str(scope) for scope in scopes_raw}
-        allowed = {"runtime", "sessions", "workspaces", "isolation"}
+        allowed = {"runtime", "sessions", "workspaces", "files", "isolation"}
         if not scopes or scopes - allowed:
             raise NodeOpsError("unsupported or empty cleanup scopes", "bad_params")
-        stopped = self.admin._stop_operator_runtime(operator) if "runtime" in scopes or scopes & {"sessions", "workspaces"} else {}
+        stopped = self.admin._stop_operator_runtime(operator) if "runtime" in scopes or scopes & {"sessions", "workspaces", "files"} else {}
         deleted: dict[str, Any] = {}
         if "workspaces" in scopes:
             deleted.update(self.store.clear_operator_workspaces(operator))
         elif "sessions" in scopes:
             deleted.update(self.store.clear_operator_sessions(operator))
+        if "files" in scopes:
+            failed = wipe_personal_files(Path(operator.personal_root))
+            if failed:
+                shown = "; ".join(failed[:5])
+                raise NodeOpsError(
+                    f"{len(failed)} entries could not be removed: {shown}", "cleanup_incomplete"
+                )
         isolation: dict[str, Any] | None = None
         if "isolation" in scopes:
             userdel_ok = True

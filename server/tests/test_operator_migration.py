@@ -324,6 +324,18 @@ def test_cleanup_source_refuses_while_still_assigned(tmp_path: Path) -> None:
         service.cleanup_migrated_source({"user_id": user_id, "source_node_id": ctx["nodes"]["a"]})
 
 
+def test_cleanup_source_refuses_while_user_is_migrating(tmp_path: Path) -> None:
+    transport = FakeTransport()
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    user_id = ctx["user"]["id"]
+    service.store.assign_user(user_id, ctx["nodes"]["b"])
+    service.store.create_migration(user_id, ctx["nodes"]["b"], ctx["nodes"]["a"])
+
+    with pytest.raises(ConflictError):
+        service.cleanup_migrated_source({"user_id": user_id, "source_node_id": ctx["nodes"]["a"]})
+
+
 def test_v8_database_gains_migration_table_and_restamps() -> None:
     """老库（已 stamp v8、且没有 operator_migrations / node_registrations 表）启动后自动补齐并重戳到当前版本。"""
     engine = create_engine(

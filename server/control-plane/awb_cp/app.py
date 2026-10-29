@@ -643,7 +643,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             return _node_admin_call(
                 node_id,
                 "user_data_cleanup",
-                {"user_id": user_id, "scopes": ["runtime", "sessions", "workspaces"]},
+                {"user_id": user_id, "scopes": ["runtime", "sessions", "workspaces", "files"]},
                 timeout=COMMIT_TIMEOUT,
             )
 

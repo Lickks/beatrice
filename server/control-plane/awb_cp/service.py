@@ -1225,6 +1225,7 @@ class ControlPlaneService:
             raise ControlPlaneError("source_node_id is required")
         if str(current.get("home_node_id") or "") == source_node_id:
             raise ControlPlaneError("user is still assigned to that node; refusing cleanup")
+        self.refuse_while_migrating(user_id)
         result = self.migration_transport.clear_user_data(source_node_id, user_id)
         return {"user_id": user_id, "source_node_id": source_node_id, "cleanup": result}
 
