@@ -1,7 +1,7 @@
 // 模型目录右侧详情：一个模型的显示名、窗口、档位及来源、连接状态，以及设辅助 / 测试 / 编辑 / 删除覆盖。
 import { enumLabel } from "../../labels";
 import { MODEL_EFFORT_LABELS, type GlobalCatalogModel, type GlobalModelOverride } from "../../api";
-import { Copyable } from "../../components/ui";
+import { Copyable, Field, Fields } from "../../components/ui";
 import { IconPlay } from "../../icons";
 import { displayContextWindow, effortSourceBadge } from "./common";
 
@@ -23,6 +23,7 @@ export default function ModelDetail({
   override,
   canEdit,
   catalogSource,
+  catalogNode,
   busy,
   testing,
   anyTesting,
@@ -36,6 +37,7 @@ export default function ModelDetail({
   override: GlobalModelOverride | undefined;
   canEdit: boolean;
   catalogSource?: string | null;
+  catalogNode?: string;
   busy: boolean;
   testing: boolean;
   anyTesting: boolean;
@@ -54,68 +56,64 @@ export default function ModelDetail({
     <>
       <div className="mp-dhead">
         <div className="mp-dtitle">
-          <h2>{v.name}</h2>
+          <h2>
+            {v.name}
+            {v.oneshot && <span className="tag">辅助模型</span>}
+            {v.manual && <span className="tag">手工添加</span>}
+          </h2>
           <Copyable text={model.id} />
         </div>
-        <div className="mp-flags">
-          {v.oneshot && <span className="badge strong">辅助模型</span>}
-          {v.manual && <span className="badge strong">手工添加</span>}
-          {v.overridden && <span className="badge ok">已覆盖</span>}
+        <div className="mp-dactions">
+          <button type="button" className="secondary sm" disabled={anyTesting} onClick={onTest} title="连接测试会产生少量真实 Token 消耗">
+            <IconPlay />{testing ? "测试中…" : "测试连接"}
+          </button>
+          <button type="button" className="secondary sm" disabled={busy} onClick={onToggleOneshot}>
+            {v.oneshot ? "取消辅助模型" : "设为辅助模型"}
+          </button>
+          {canEdit && <button type="button" className="secondary sm" disabled={busy} onClick={onEdit}>编辑覆盖</button>}
+          {v.overridden && <button type="button" className="danger sm" disabled={busy} onClick={onDelete}>删除覆盖</button>}
         </div>
       </div>
 
-      <div className="mp-dactions">
-        <button type="button" className="secondary" disabled={anyTesting} onClick={onTest} title="连接测试会产生少量真实 Token 消耗">
-          <IconPlay />{testing ? "测试中…" : "测试连接"}
-        </button>
-        <button type="button" className="secondary" disabled={busy} onClick={onToggleOneshot}>
-          {v.oneshot ? "取消辅助模型" : "设为辅助模型"}
-        </button>
-        {canEdit && <button type="button" className="secondary" disabled={busy} onClick={onEdit}>编辑覆盖</button>}
-        {v.overridden && <button type="button" className="danger" disabled={busy} onClick={onDelete}>删除覆盖</button>}
+      <Fields min={200}>
+        <Field label="显示名">{v.name}</Field>
+        <Field label="上下文窗口">{v.window?.toLocaleString() || "-"}</Field>
+        <Field label="推理档位">
+          {efforts.length ? (
+            <span className="mp-chips">
+              {efforts.map((effort) => (
+                <span key={effort} className={`effort-chip${effort === defaultEffort ? " on" : ""}`} title={effort === defaultEffort ? "默认档" : undefined}>
+                  {MODEL_EFFORT_LABELS[effort] || effort}
+                </span>
+              ))}
+            </span>
+          ) : (
+            "-"
+          )}
+        </Field>
+        <Field label="档位来源"><span className="mp-wrap">{effortSourceBadge(source)}</span></Field>
+        <Field label="目录来源" hint={catalogNode ? `节点 ${catalogNode}` : undefined}>
+          {v.overridden ? "手动配置" : catalogSource ? enumLabel(catalogSource) : "-"}
+        </Field>
+        <Field label="连接状态">
+          {testing ? (
+            <span className="badge warn">测试中</span>
+          ) : test ? (
+            <span className={test.ok ? "model-test-result ok" : "model-test-result err"}>
+              <span className={`badge ${test.ok ? "ok" : "danger"}`}>{test.ok ? "成功" : "失败"}</span> {test.message}
+              {test.latencyMs !== undefined && <span className="muted"> · {test.latencyMs} ms</span>}
+            </span>
+          ) : (
+            <span className="faint">未测试</span>
+          )}
+        </Field>
+      </Fields>
+
+      <div className="mp-dfoot">
+        {source?.detail && <p className="mp-hint">{source.detail}</p>}
+        <p className="mp-hint">辅助模型跑标题、摘要这类碎活，每个引擎只能设一个。连接测试和档位探测都会消耗少量 token。</p>
+        {!canEdit && <p className="mp-hint">当前引擎使用订阅认证，模型配置以官方目录为准，不能手工覆盖。</p>}
       </div>
-
-      <dl className="pl mp-facts">
-        <div className="pr"><dt>显示名</dt><dd>{v.name}</dd></div>
-        <div className="pr"><dt>上下文窗口</dt><dd className="num">{v.window?.toLocaleString() || "-"}</dd></div>
-        <div className="pr">
-          <dt>推理档位</dt>
-          <dd>
-            {efforts.length ? (
-              <span className="mp-chips">
-                {efforts.map((effort) => (
-                  <span key={effort} className={`effort-chip${effort === defaultEffort ? " on" : ""}`} title={effort === defaultEffort ? "默认档" : undefined}>
-                    {MODEL_EFFORT_LABELS[effort] || effort}
-                  </span>
-                ))}
-              </span>
-            ) : (
-              "-"
-            )}
-          </dd>
-        </div>
-        <div className="pr"><dt>档位来源</dt><dd className="mp-wrap">{effortSourceBadge(source)}</dd></div>
-        <div className="pr"><dt>目录来源</dt><dd>{v.overridden ? "手动配置" : catalogSource ? enumLabel(catalogSource) : "-"}</dd></div>
-        <div className="pr">
-          <dt>连接状态</dt>
-          <dd className="mp-wrap">
-            {testing ? (
-              <span className="badge warn">测试中</span>
-            ) : test ? (
-              <span className={test.ok ? "model-test-result ok" : "model-test-result err"}>
-                <span className={`badge ${test.ok ? "ok" : "danger"}`}>{test.ok ? "成功" : "失败"}</span> {test.message}
-                {test.latencyMs !== undefined && <span className="muted"> · {test.latencyMs} ms</span>}
-              </span>
-            ) : (
-              <span className="faint">未测试</span>
-            )}
-          </dd>
-        </div>
-      </dl>
-
-      {source?.detail && <p className="mp-hint">{source.detail}</p>}
-      <p className="mp-hint">辅助模型跑标题、摘要这类碎活，每个引擎只能设一个。连接测试和档位探测都会消耗少量 token。</p>
-      {!canEdit && <p className="mp-hint">当前引擎使用订阅认证，模型配置以官方目录为准，不能手工覆盖。</p>}
     </>
   );
 }

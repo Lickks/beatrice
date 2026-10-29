@@ -6,13 +6,12 @@ import { Link, useNavigate } from "react-router-dom";
 import { listClientReleases, MODEL_ENGINE_LABELS, MODEL_ENGINES, type ClientRelease, type ControlSettings, type ControlSettingsPatch, type ModelEngine } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { EmptyState, ErrorBar, RelTime, SettingsRow, StatusDot, Switch } from "../components/ui";
+import { EmptyState, ErrorBar, Field, Fields, RelTime, Section, SettingsRow, StatusDot, Switch } from "../components/ui";
 import { IconRefresh } from "../icons";
 import { enumLabel } from "../labels";
 import {
   AUTH_LABELS,
   Note,
-  Sec,
   SetLayout,
   engineCatalogView,
   errorMessage,
@@ -279,62 +278,65 @@ export default function SettingsPage() {
 
       {section === "overview" && (
         <>
-          <Sec
-            title="当前状态"
+          <Section
+            title="引擎"
             actions={
-              <button type="button" className="secondary" disabled={loading || dirty} title={dirty ? "有未保存的修改，先保存或放弃" : undefined} onClick={() => { void reload(); void loadRelease(); }}>
-                <IconRefresh />刷新
-              </button>
+              <>
+                <Link className="link" to="/models">模型目录</Link>
+                <button type="button" className="quiet sm" disabled={loading || dirty} title={dirty ? "有未保存的修改，先保存或放弃" : undefined} onClick={() => { void reload(); void loadRelease(); }}>
+                  <IconRefresh />刷新
+                </button>
+              </>
             }
           >
             {!settings ? (
               <EmptyState loading />
             ) : (
-              <>
-                <SettingsRow label="认证模式">
-                  <span className="srow-val">{MODEL_ENGINES.map((engine) => `${MODEL_ENGINE_LABELS[engine]} ${enumLabel(modes[engine])}`).join(" · ")}</span>
-                </SettingsRow>
-                <SettingsRow label="引擎运行状态" desc="Claude Code / Codex 引擎能否正常出模型">
+              <Fields min={260}>
+                <Field label="引擎运行状态" wide hint={settings.engine?.error || "Claude Code / Codex 引擎能否正常出模型"}>
                   <StatusDot tone={engineReady ? "ok" : engineStatus ? "warn" : "off"}>{engineReady ? "就绪" : enumLabel(engineStatus)}</StatusDot>
-                </SettingsRow>
-                {MODEL_ENGINES.map((engine) => (
-                  <SettingsRow key={`oneshot-${engine}`} label={`${MODEL_ENGINE_LABELS[engine]} 辅助模型`}>
-                    <span className="srow-val">{settings.oneshot?.[engine] || "自动（目录里最轻量的）"}</span>
-                  </SettingsRow>
-                ))}
-                {MODEL_ENGINES.map((engine) => (
-                  <SettingsRow key={`catalog-${engine}`} label={`${MODEL_ENGINE_LABELS[engine]} 目录`} desc={<Link className="link" to="/models">到模型目录查看 / 刷新</Link>}>
-                    <span className="srow-val">{catalogRow(engine)}</span>
-                  </SettingsRow>
-                ))}
-                <SettingsRow label="网关"><span className="srow-val mono">{saved.gatewayUrl || "-"}</span></SettingsRow>
-                <SettingsRow label="对外地址"><span className="srow-val mono">{saved.publicUrl || "-"}</span></SettingsRow>
-                <SettingsRow label="GitLab">
-                  <StatusDot tone={settings.gitlab?.configured ? "ok" : "off"}>{settings.gitlab?.configured ? "已就绪" : "未完整配置"}</StatusDot>
-                </SettingsRow>
-                {settings.engine?.error && <Note tone="err">{settings.engine.error}</Note>}
-              </>
+                </Field>
+                {MODEL_ENGINES.flatMap((engine) => [
+                  <Field key={`auth-${engine}`} label={`${MODEL_ENGINE_LABELS[engine]} 认证模式`}>{enumLabel(modes[engine])}</Field>,
+                  <Field key={`oneshot-${engine}`} label={`${MODEL_ENGINE_LABELS[engine]} 辅助模型`}>
+                    {settings.oneshot?.[engine] || <span className="muted">自动（目录里最轻量的）</span>}
+                  </Field>,
+                  <Field key={`catalog-${engine}`} label={`${MODEL_ENGINE_LABELS[engine]} 目录`}>{catalogRow(engine)}</Field>,
+                ])}
+              </Fields>
             )}
-          </Sec>
+          </Section>
 
-          <Sec title="当前发版" actions={<Link className="btn secondary" to="/client-releases">管理发版</Link>}>
+          {settings && (
+            <Section title="连接">
+              <Fields min={260}>
+                <Field label="模型网关"><span className="mono">{saved.gatewayUrl || "-"}</span></Field>
+                <Field label="对外地址"><span className="mono">{saved.publicUrl || "-"}</span></Field>
+                <Field label="GitLab 反馈">
+                  <StatusDot tone={settings.gitlab?.configured ? "ok" : "off"}>{settings.gitlab?.configured ? "已就绪" : "未完整配置"}</StatusDot>
+                </Field>
+              </Fields>
+            </Section>
+          )}
+
+          <Section title="当前发版" actions={<Link className="link" to="/client-releases">管理发版</Link>}>
             {releaseError && <Note tone="warn">{releaseError}</Note>}
             {release ? (
-              <>
-                <SettingsRow label="当前版本"><span className="srow-val">{release.version}</span></SettingsRow>
-                <SettingsRow label="发布日期"><span className="srow-val">{release.date || "-"}</span></SettingsRow>
-                <SettingsRow label="状态"><span className="srow-val">{enumLabel(release.status)}</span></SettingsRow>
-                <SettingsRow label="中文公告" desc={releaseTopics.map((topic) => topic.text).filter(Boolean).join("；") || "未填写"} />
-              </>
+              <Fields min={160}>
+                <Field label="版本" strong>{release.version}</Field>
+                <Field label="发布日期">{release.date || "-"}</Field>
+                <Field label="状态">{enumLabel(release.status)}</Field>
+                <Field label="中文公告" wide>{releaseTopics.map((topic) => topic.text).filter(Boolean).join("；") || <span className="muted">未填写</span>}</Field>
+              </Fields>
             ) : (
               !releaseError && <EmptyState>当前没有已发布版本</EmptyState>
             )}
-          </Sec>
+          </Section>
         </>
       )}
 
       {section === "access" && (
-        <Sec title="对外访问">
+        <Section title="对外访问" flush>
           <SettingsRow label="对外访问地址" desc="客户端登录时连接的地址，填错会导致无法登录。">
             <input className="sinput mono" aria-label="对外访问地址" value={form.publicUrl} onChange={(event) => setField("publicUrl", event.target.value)} placeholder="https://awb.example.com" />
           </SettingsRow>
@@ -352,11 +354,11 @@ export default function SettingsPage() {
               onUndoClear={() => setField("clearGatewayKey", false)}
             />
           </SettingsRow>
-        </Sec>
+        </Section>
       )}
 
       {section === "auth" && (
-        <Sec title="认证方式">
+        <Section title="认证方式" flush>
           <SettingsRow label="Claude 引擎认证" desc="网关模式走「对外访问」里的模型网关；订阅模式使用节点上登录的账号，订阅凭证在节点详情里同步。">
             <select aria-label="Claude 认证方式" value={form.authMode} onChange={(event) => setField("authMode", event.target.value)} disabled={busy}>
               {authModes.map((mode) => <option key={mode} value={mode}>{AUTH_LABELS[mode] || mode}</option>)}
@@ -374,11 +376,11 @@ export default function SettingsPage() {
           ) : (
             <Note>改认证方式后，对应引擎的模型目录要到「模型目录」刷新一次。</Note>
           )}
-        </Sec>
+        </Section>
       )}
 
       {section === "gitlab" && (
-        <Sec title="GitLab 反馈">
+        <Section title="GitLab 反馈" flush>
           <SettingsRow label="GitLab 地址" desc="用户在客户端提交的问题反馈会创建为这个 GitLab 项目里的 issue。">
             <input className="sinput mono" aria-label="GitLab 地址" value={form.gitlabUrl} onChange={(event) => setField("gitlabUrl", event.target.value)} placeholder="https://git.example.com" />
           </SettingsRow>
@@ -396,11 +398,11 @@ export default function SettingsPage() {
               onUndoClear={() => setField("clearGitlabToken", false)}
             />
           </SettingsRow>
-        </Sec>
+        </Section>
       )}
 
       {section === "session" && (
-        <Sec title="会话与工作区">
+        <Section title="会话与工作区" flush>
           <SettingsRow label="会话空闲回收" desc="闲置多久后回收（分钟）。Claude 与 Codex 会话共用；正在跑一轮的会话不会被回收，被回收的会话下次发消息时自动接上。">
             <input type="number" min="1" max="1440" aria-label="会话闲置多久后回收（分钟）" value={form.sessionIdleMinutes} onChange={(event) => setField("sessionIdleMinutes", event.target.value)} />
           </SettingsRow>
@@ -416,7 +418,7 @@ export default function SettingsPage() {
           <SettingsRow label="默认配额" desc="单位 MB，0 表示不限。">
             <input type="number" min="0" max="1048576" aria-label="默认配额（MB，0 为不限）" value={form.workspaceQuotaMb} onChange={(event) => setField("workspaceQuotaMb", event.target.value)} />
           </SettingsRow>
-        </Sec>
+        </Section>
       )}
 
       {dirty && (

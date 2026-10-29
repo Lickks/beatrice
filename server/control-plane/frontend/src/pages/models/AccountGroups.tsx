@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { MODEL_ENGINE_LABELS, MODEL_ENGINES, type ControlPlaneOperator, type ModelGroup } from "../../api";
-import { Card, EmptyState, InlineSelect, downloadCsv } from "../../components/ui";
+import { EmptyState, InlineSelect, Section, downloadCsv } from "../../components/ui";
 import { IconDownload, IconSearch } from "../../icons";
 
 const NONE = "__none__";
@@ -55,12 +55,12 @@ export default function AccountGroups({
   ];
 
   return (
-    <section className="mp-section">
-      <div className="mp-section-head">
-        <div>
-          <h2>账号归属</h2>
-          <p className="muted">点「模型分组」那一列直接改挂；没挂组的账号按默认分组算。</p>
-        </div>
+    <Section
+      title="账号归属"
+      desc="点「模型分组」那一列直接改挂；没挂组的账号按默认分组算。"
+      flush
+      className="mp-wrapHead"
+      actions={
         <div className="mp-tools">
           <select aria-label="按分组筛选" value={filter} onChange={(event) => setFilter(event.target.value)}>
             <option value="all">分组：全部</option>
@@ -73,28 +73,27 @@ export default function AccountGroups({
           </label>
           <button type="button" className="secondary" disabled={!shown.length} onClick={exportCsv}><IconDownload />导出 CSV</button>
         </div>
-      </div>
-      <Card pad={false}>
-        <table>
-          <thead><tr><th>账号</th><th>类型</th><th>模型分组</th><th>实际可用模型</th></tr></thead>
-          <tbody>
-            {shown.map((op) => (
-              <tr key={op.id}>
-                <td>
-                  <Link className="link" to={`/operators/${encodeURIComponent(op.id)}`}>{op.username}</Link>
-                  {!op.active && <span className="tag">已停用</span>}
-                </td>
-                <td className="muted">{typeOf(op)}</td>
-                <td>
-                  <InlineSelect value={op.model_group_id || ""} options={options} onChange={(v) => onAssign(op, v)} />
-                </td>
-                <td className={effectiveOf(op) ? "" : "muted"}>{countsOf(op)}</td>
-              </tr>
-            ))}
-            {!shown.length && <tr><td colSpan={4}><EmptyState loading={loading}>{operators.length ? "没有匹配的账号" : "还没有账号"}</EmptyState></td></tr>}
-          </tbody>
-        </table>
-      </Card>
-    </section>
+      }
+    >
+      <table className="mp-t">
+        <thead><tr><th>账号</th><th>类型</th><th>模型分组</th><th>实际可用模型</th></tr></thead>
+        <tbody>
+          {shown.map((op) => (
+            <tr key={op.id}>
+              <td>
+                <Link className="link" to={`/operators/${encodeURIComponent(op.id)}`}>{op.username}</Link>
+                {!op.active && <span className="tag">已停用</span>}
+              </td>
+              <td className="sub">{typeOf(op)}</td>
+              <td>
+                <InlineSelect value={op.model_group_id || ""} options={options} onChange={(v) => onAssign(op, v)} />
+              </td>
+              <td className="sub">{countsOf(op)}</td>
+            </tr>
+          ))}
+          {!shown.length && <tr><td colSpan={4}><EmptyState loading={loading}>{operators.length ? "没有匹配的账号" : "还没有账号"}</EmptyState></td></tr>}
+        </tbody>
+      </table>
+    </Section>
   );
 }

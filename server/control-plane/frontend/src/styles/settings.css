@@ -1,5 +1,5 @@
-/* 平台设置（客户端设置页同款布局）+ 模型目录 / 模型分组 / 额度页的专用件（mp- 前缀）（左分区导航 + 右内容居中）。
- * 复用 styles.css 的 .sec / .srow / .sw / .seg / .card；这里只补布局和这两页专用的件。 */
+/* 平台设置（左分区导航 + 右内容）+ 模型目录 / 模型分组 / 额度页的专用件（mp- 前缀）。
+ * 区块、字段网格用 styles.css「信息层次」段的 .section / .fields；这里只补布局和这几页专用的件。 */
 
 .set-shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); margin: 0 -24px; min-height: 100%; }
 .set-nav { position: sticky; top: 0; align-self: start; padding: 28px 16px 0 24px; }
@@ -8,7 +8,7 @@
 .set-nav .nav { height: 36px; }
 .set-nav .nav.on, .set-nav .nav.on:hover:not(:disabled) { background: var(--sel); color: var(--t1); }
 .set-c { padding: 28px 24px 120px 16px; min-width: 0; }
-.set-in { max-width: 760px; margin: 0 auto; }
+.set-in { display: flex; flex-direction: column; gap: 28px; max-width: 960px; }
 @media (max-width: 860px) {
   .set-shell { grid-template-columns: 1fr; }
   .set-nav { position: static; padding: 16px 24px 0; }
@@ -17,24 +17,15 @@
   .set-c { padding: 16px 24px 64px; }
 }
 
-/* 分区标题 + 右侧操作 */
-.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.sec-head-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.sec-err { margin: 0 0 12px; }
-.set-in > .error-bar { margin-bottom: 12px; }
-
 /* 卡片里非 srow 的内容块：行间同款 1px 线 */
-.card > .set-note, .card > .set-foot, .card > .table-wrap, .card > .set-pad { border-top: 1px solid var(--line); }
-.card > :is(.set-note, .set-foot, .table-wrap, .set-pad, .srow):first-child { border-top: 0; }
+.card > .set-note, .card > .table-wrap { border-top: 1px solid var(--line); }
+.card > :is(.set-note, .table-wrap, .srow):first-child { border-top: 0; }
 .set-note { display: flex; align-items: baseline; gap: 8px; padding: 10px 16px; font-size: 12px; line-height: 1.5; color: var(--t3); }
 .set-note .dot { flex: none; }
 .set-note.err { color: var(--bad-fg); }
-.set-pad { padding: 12px 16px; }
-.set-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 10px 16px; }
 .srow-ctl input[type='number'] { width: 120px; text-align: right; }
 .srow-ctl input.sinput { width: 300px; }
 .srow-ctl select { min-width: 200px; }
-.srow-val { font-size: 13px; color: var(--t1); text-align: right; max-width: 420px; overflow-wrap: anywhere; }
 .srow-secret { display: flex; align-items: center; gap: 8px; }
 .srow-secret input { width: 220px; }
 
@@ -42,13 +33,13 @@
 .card > .table-wrap { margin: 0; border: 0; border-radius: 0; background: none; }
 
 /* 非 srow 内容后面的 srow 也要有分隔线（srow 之间的线由 styles.css 画） */
-.card > :is(.set-note, .set-foot, .table-wrap, .set-pad) + .srow { border-top: 1px solid var(--line); }
+.card > :is(.set-note, .table-wrap) + .srow { border-top: 1px solid var(--line); }
 
 /* 左导航上的「有未保存修改」小点 */
 .set-dot { display: inline-block; width: 6px; height: 6px; margin-left: 8px; border-radius: 50%; background: var(--warn); vertical-align: middle; }
 
 /* 平台设置底部浮条 */
-.mp-dirtybar { position: sticky; bottom: 16px; z-index: 6; display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; padding: 8px 8px 8px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: var(--menu); font-size: 13px; color: var(--t2); }
+.mp-dirtybar { position: sticky; bottom: 16px; z-index: 6; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 8px 8px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: var(--menu); font-size: 13px; color: var(--t2); }
 .mp-dirtybar > span { margin-right: auto; }
 
 /* 通用小件 */
@@ -60,41 +51,40 @@
 .mp-menu > button.red { color: var(--bad-fg); }
 .mp-menu > button.div { margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; padding-top: 9px; }
 .mp-menu > button:disabled { opacity: .45; cursor: not-allowed; }
-.mp-hint { margin: 0; padding: 0; font-size: 12px; line-height: 1.5; color: var(--t3); }
-.mp-note { padding: 10px 16px; border-top: 1px solid var(--line); }
+.mp-hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--t4); }
 .mp-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 13px; }
-.mp-section { display: flex; flex-direction: column; gap: 8px; }
-.mp-section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.mp-section-head h2 { margin: 0; font-size: 15px; font-weight: 500; }
-.mp-section-head p { margin: 2px 0 0; font-size: 12px; }
 .mp-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mp-tools .input { width: 200px; }
 .mp-members-search { width: 100%; margin-bottom: 8px; }
-.mp-section .tag, .mp-qtable .tag, .mp-item .tag { margin-left: 6px; }
+.mp-wrapHead .section-head { flex-wrap: wrap; }
+/* 表格行高 ≥44，主列 14 / 次要列 13·t3 */
+.mp-t th { padding: 10px 16px; }
+.mp-t td { height: 44px; padding: 6px 16px; font-size: 14px; }
+.mp-t td.sub { font-size: 13px; color: var(--t3); }
+.mp-t .tag { margin-left: 6px; }
 
 /* 模型目录：左列表右详情 */
 .mp-split { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 12px; align-items: start; }
 .mp-list { overflow: hidden; }
-.mp-list-tools { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-bottom: 1px solid var(--line); }
+.mp-list-tools { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 4px; }
 .mp-list-tools .input { width: 100%; }
 .mp-list-tools button { width: 100%; justify-content: center; }
-.mp-items { display: flex; flex-direction: column; gap: 2px; max-height: calc(100vh - 300px); min-height: 12rem; overflow: auto; padding: 8px; }
-.mp-item { display: flex; flex-direction: column; align-items: stretch; gap: 2px; width: 100%; height: auto; min-height: 0; padding: 7px 10px; border: 0; border-radius: 8px; background: none; color: var(--t1); font-size: 13px; font-weight: 400; text-align: left; }
+.mp-items { display: flex; flex-direction: column; gap: 2px; max-height: calc(100vh - 260px); min-height: 12rem; overflow: auto; padding: 8px; }
+.mp-item { display: flex; flex-direction: column; align-items: stretch; gap: 2px; width: 100%; height: auto; min-height: 0; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: var(--t1); font-size: 14px; font-weight: 400; text-align: left; }
 .mp-item:hover:not(:disabled) { background: var(--hover); }
 .mp-item.on, .mp-item.on:hover:not(:disabled) { background: var(--sel); }
-.mp-item-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.mp-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-item-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-item.on .mp-item-name { font-weight: 500; }
-.mp-item-win { flex: none; font-size: 12px; color: var(--t3); font-variant-numeric: tabular-nums; }
 .mp-item-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--t3); }
 .mp-star { margin-right: 4px; color: var(--warn); font-size: 12px; }
 .mp-detail { min-height: 16rem; }
-.mp-dhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.mp-dtitle h2 { margin: 0 0 2px; font-size: 18px; font-weight: 500; }
-.mp-flags { display: flex; gap: 10px; flex-wrap: wrap; }
-.mp-dactions { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0 16px; }
-.mp-facts { margin-bottom: 12px; }
-.mp-facts .pr { grid-template-columns: 110px 1fr; }
+.mp-dhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
+.mp-dtitle { min-width: 0; }
+.mp-dtitle h2 { margin: 0 0 2px; font-size: 20px; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
+.mp-dtitle .tag { margin-left: 8px; font-size: 12px; font-weight: 400; vertical-align: 3px; }
+.mp-dtitle .mono { font-size: 12px; color: var(--t3); }
+.mp-dactions { display: flex; gap: 6px; flex-wrap: wrap; }
+.mp-dfoot { display: flex; flex-direction: column; gap: 4px; margin-top: 24px; }
 .mp-chips { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .mp-wrap { flex-wrap: wrap; }
 @media (max-width: 860px) {
@@ -107,24 +97,27 @@
 .mp-matrix { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; }
 .mp-matrix th, .mp-matrix td { background: var(--card); }
 .mp-matrix thead th { position: sticky; top: 0; z-index: 2; vertical-align: top; padding: 10px 12px; }
-.mp-matrix .mp-mcol-model { position: sticky; left: 0; z-index: 3; min-width: 220px; border-right: 1px solid var(--line); }
+.mp-matrix .mp-mcol-model { position: sticky; left: 0; z-index: 3; min-width: 220px; }
 .mp-matrix thead .mp-mcol-model { z-index: 4; }
 .mp-mcol { min-width: 132px; text-align: center; }
 .mp-mhead { display: flex; align-items: flex-start; justify-content: center; gap: 4px; }
-.mp-mname { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; color: var(--t1); font-size: 13px; }
-.mp-mname b { font-weight: 500; max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
-.mp-mname .muted { font-size: 11px; font-weight: 400; }
+.mp-mname { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
+.mp-mname b { max-width: 120px; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 500; color: var(--t1); }
+.mp-mname span { font-size: 12px; font-weight: 400; color: var(--t3); white-space: nowrap; }
 .mp-mcell { text-align: center; }
-.mp-mid { margin-right: 6px; }
-.mp-msub { display: block; font-size: 11px; }
+.mp-mid { font-size: 14px; }
+.mp-msub { display: block; font-size: 12px; color: var(--t3); }
+.mp-foot { margin: 0; padding: 12px 20px; }
 .mp-matrix tbody tr:hover td { background: var(--hover-soft, var(--card)); }
 
 /* 额度 */
-.mp-default { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.mp-default-text p { margin: 2px 0 0; font-size: 12px; }
+.mp-default { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap; }
+.mp-default-text { font-size: 14px; color: var(--t2); }
 .mp-default-ctl { display: flex; align-items: center; gap: 8px; }
 .mp-default-ctl input { width: 110px; text-align: right; }
-.mp-limit { height: 26px; min-height: 0; padding: 0 8px; margin: 0 -8px; border: 0; border-radius: 8px; background: none; color: var(--t1); font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.mp-default-ctl .unit { font-size: 12px; color: var(--t3); }
+
+.mp-limit { height: 26px; min-height: 0; padding: 0 8px; margin: 0 -8px; border: 0; border-radius: 8px; background: none; color: var(--t1); font-size: 14px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .mp-limit:hover:not(:disabled) { background: var(--hover); }
 .mp-limit:disabled { cursor: default; }
 .mp-limit-edit { display: inline-flex; align-items: center; gap: 6px; }

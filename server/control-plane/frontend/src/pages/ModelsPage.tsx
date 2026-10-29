@@ -6,7 +6,6 @@ import {
   deleteGlobalModelOverride,
   getGlobalControlSettings,
   listNodes,
-  MODEL_EFFORT_LABELS,
   MODEL_ENGINE_LABELS,
   MODEL_ENGINES,
   probeGlobalModelEfforts,
@@ -261,20 +260,16 @@ export default function ModelsPage() {
   };
 
   const err = refreshError[engine];
+  // 页头副信息只留一行：来源 · 获取时间；异常状态由下方横幅 / 错误条说明，不在这里重复
   const desc = pending ? (
     <StatusDot tone="warn">正在后台获取 {label} 模型目录，其他页面可继续使用</StatusDot>
-  ) : needsRefresh ? (
-    <StatusDot tone="warn">
-      {mismatch ? `需要刷新：目录是旧认证模式下取的，当前 ${label} 认证模式已变为「${enumLabel(authMode)}」` : "需要刷新：当前没有可用目录"}
-    </StatusDot>
-  ) : (
+  ) : hasCatalog && !mismatch ? (
     <>
-      <StatusDot tone={meta.stale || meta.last_error ? "warn" : "ok"}>{meta.stale ? "展示的是上一次成功的目录" : "目录已就绪"}</StatusDot>
-      {meta.node_id && <> · 来源节点 {nodeNames[meta.node_id] || meta.node_id}</>}
+      {meta.stale && "上一次成功的目录 · "}
+      {catalog?.source ? enumLabel(catalog.source) : "-"}
       {meta.fetched_at && <> · 获取于 <RelTime value={meta.fetched_at} /></>}
-      {catalog?.source && <> · {enumLabel(catalog.source)}</>}
     </>
-  );
+  ) : undefined;
 
   return (
     <>
@@ -314,7 +309,7 @@ export default function ModelsPage() {
         )}
 
         <div className="mp-split">
-          <Card pad={false} className="mp-list" >
+          <Card pad={false} className="mp-list">
             <div className="mp-list-tools">
               <div className="input">
                 <input value={filter} onChange={(e) => setFilter(e.target.value)} onKeyDown={onListKey} placeholder="搜索模型 id / 显示名" aria-label="搜索模型" />
@@ -331,21 +326,16 @@ export default function ModelsPage() {
               )}
               {visible.map((m) => {
                 const v = modelView(m, overrides[m.id], canEdit);
-                const efforts = (m.efforts || []).map((e) => MODEL_EFFORT_LABELS[e] || e).join(" / ");
                 return (
                   <button key={m.id} type="button" className={`mp-item${m.id === selected?.id ? " on" : ""}`} onClick={() => setSelectedId(m.id)}>
-                    <span className="mp-item-top">
-                      <span className="mp-item-name">
-                        {v.oneshot && <span className="mp-star" title="辅助模型">★</span>}
-                        {v.name}
-                      </span>
-                      {v.manual && <span className="tag" title="手工添加">手工</span>}
-                      {v.overridden && !v.manual && <span className="tag" title="已手动覆盖">覆盖</span>}
-                      <span className="mp-item-win">{shortWindow(v.window) || "-"}</span>
+                    <span className="mp-item-name">
+                      {v.oneshot && <span className="mp-star" title="辅助模型">★</span>}
+                      {v.name}
                     </span>
                     <span className="mp-item-sub">
                       <span className="mono">{m.id}</span>
-                      {efforts && <span> · {efforts}</span>}
+                      {v.window ? ` · ${shortWindow(v.window)}` : ""}
+                      {v.manual ? " · 手工" : v.overridden ? " · 已覆盖" : ""}
                     </span>
                   </button>
                 );
@@ -360,6 +350,7 @@ export default function ModelsPage() {
                 override={overrides[selected.id]}
                 canEdit={canEdit}
                 catalogSource={catalog?.source}
+                catalogNode={meta.node_id ? nodeNames[meta.node_id] || meta.node_id : undefined}
                 busy={busy}
                 testing={testingKey === `${engine}:${selected.id}`}
                 anyTesting={testingKey !== null}

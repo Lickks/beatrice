@@ -72,19 +72,6 @@ export function SetLayout<T extends string>({
   );
 }
 
-/** 分区：h2（可带右侧操作）+ 一张卡片。卡片里放 SettingsRow / 表格 / .set-note。 */
-export function Sec({ title, actions, children }: { title: ReactNode; actions?: ReactNode; children: ReactNode }) {
-  return (
-    <section className="sec">
-      <div className="sec-head">
-        <h2>{title}</h2>
-        {actions && <div className="sec-head-ctl">{actions}</div>}
-      </div>
-      <div className="card">{children}</div>
-    </section>
-  );
-}
-
 export function Note({ tone, children }: { tone?: "warn" | "err"; children: ReactNode }) {
   return (
     <div className={`set-note${tone === "err" ? " err" : ""}`}>

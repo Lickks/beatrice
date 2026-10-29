@@ -17,7 +17,7 @@ import {
 } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { Card, EmptyState, ErrorBar, PageBody, PageHeader, Segmented, toast, usePersistedState } from "../components/ui";
+import { EmptyState, ErrorBar, PageBody, PageHeader, Section, Segmented, toast, usePersistedState } from "../components/ui";
 import { IconPlus, IconRefresh } from "../icons";
 import AccountGroups from "./models/AccountGroups";
 import GroupFormModal, { type GroupFormValue } from "./models/GroupFormModal";
@@ -202,7 +202,7 @@ export default function ModelGroupsPage() {
     });
   };
 
-  const defaultGroup = groups.find((g) => g.id === defaultGroupId) || null;
+  const hasDefault = groups.some((g) => g.id === defaultGroupId);
 
   return (
     <>
@@ -210,8 +210,8 @@ export default function ModelGroupsPage() {
         title="模型分组"
         count={groups.length || undefined}
         desc={
-          defaultGroup ? (
-            <>没挂组的账号按默认分组 <b>{defaultGroup.name}</b> 算。勾选即保存，可撤销。</>
+          hasDefault ? (
+            <>没挂组的账号按默认分组算。勾选即保存，可撤销。</>
           ) : (
             <>没设默认分组：<b>没挂组的账号能看到目录里的全部模型</b>。想把某个模型对所有人藏掉，先设一个默认分组。</>
           )
@@ -227,16 +227,9 @@ export default function ModelGroupsPage() {
       <PageBody>
         {error && <ErrorBar onRetry={refreshAll}>{error}</ErrorBar>}
 
-        <section className="mp-section">
-          <div className="mp-section-head">
-            <div>
-              <h2>{label} 模型权限</h2>
-              <p className="muted">每一列是一个分组，勾上 = 该分组的账号能用这个模型。{rows.length ? `共 ${rows.length} 个模型。` : ""}</p>
-            </div>
-          </div>
-          <Card pad={false}>
+        <Section title="授权矩阵" desc={`${label}：每一列是一个分组，勾上 = 该分组的账号能用这个模型${rows.length ? `，共 ${rows.length} 个模型` : ""}`} flush>
             <div className="mp-matrix-wrap">
-              <table className="mp-matrix">
+              <table className="mp-matrix mp-t">
                 <thead>
                   <tr>
                     <th className="mp-mcol-model">模型</th>
@@ -245,8 +238,7 @@ export default function ModelGroupsPage() {
                         <div className="mp-mhead">
                           <div className="mp-mname" title={g.description || undefined}>
                             <b>{g.name}</b>
-                            {g.id === defaultGroupId && <span className="tag">默认</span>}
-                            <span className="muted">{g.user_count ?? 0} 人 · {(g.model_ids?.[engine] || []).length} 个模型</span>
+                            <span>{g.id === defaultGroupId && "默认 · "}{g.user_count ?? 0} 人 · {(g.model_ids?.[engine] || []).length} 个模型</span>
                           </div>
                           <MenuButton
                             label={`分组 ${g.name} 的操作`}
@@ -275,7 +267,7 @@ export default function ModelGroupsPage() {
                       <tr key={id}>
                         <td className="mp-mcol-model">
                           <span className="mp-mid">{name || id}</span>
-                          {name && name !== id && <span className="mono muted mp-msub">{id}</span>}
+                          {name && name !== id && <span className="mono mp-msub">{id}</span>}
                           {!candidateSet.has(id) && <span className="tag">{missingLabel}</span>}
                         </td>
                         {groups.map((g) => (
@@ -305,12 +297,11 @@ export default function ModelGroupsPage() {
               </table>
             </div>
             {boundOutside.length > 0 && (
-              <p className="mp-hint mp-note">
+              <p className="mp-hint mp-foot">
                 {trustworthy ? "标「已下架」的模型上游已经没有，取消勾选即可移除。" : "上游目录没读到，无法判断标「目录不可用」的模型是否已下架；它们的勾选会原样保留。"}
               </p>
             )}
-          </Card>
-        </section>
+        </Section>
 
         <AccountGroups operators={operators} groups={groups} defaultGroupId={defaultGroupId} loading={!loaded} onAssign={assign} />
       </PageBody>

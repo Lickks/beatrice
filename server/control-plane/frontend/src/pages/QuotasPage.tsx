@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { listTokenQuotas, setOperatorNodeTokenQuota, type TokenQuotaList, type TokenQuotaRow } from "../api";
 import { useAuth } from "../auth";
-import { Card, EmptyState, ErrorBar, Meter, PageBody, PageHeader, Segmented, toast, downloadCsv } from "../components/ui";
+import { EmptyState, ErrorBar, Meter, PageBody, PageHeader, Section, Segmented, toast, downloadCsv } from "../components/ui";
 import { IconDownload, IconRefresh, IconSearch } from "../icons";
 import { errorMessage, notifyErr, saveSettings, tokens, useControlSettings } from "./models/common";
 import QuotaLimitCell, { toTokens } from "./models/QuotaLimitCell";
@@ -162,7 +162,7 @@ export default function QuotasPage() {
       <PageHeader
         title="额度"
         count={rows.length || undefined}
-        desc={<>每档 5 小时的 Token 上限{resetNote ? <>，本档 {resetNote} 重置</> : ""}。</>}
+        desc={<>每档 5 小时{resetNote ? <> · 本档 {resetNote} 重置</> : ""}</>}
         busy={loading}
         actions={<button type="button" className="secondary" disabled={loading || busy} onClick={() => void load()}><IconRefresh />刷新</button>}
       />
@@ -172,51 +172,51 @@ export default function QuotasPage() {
           <ErrorBar key={item.node_id} onRetry={() => void load()}>节点 {item.node_name || item.node_id} 读取失败：{item.error}</ErrorBar>
         ))}
 
-        <Card className="mp-default">
-          <div className="mp-default-text">
-            <b>平台默认上限</b>
-            <p className="muted">未单独设置的账号都按这个值算，填 0 为不限。单位：百万 Token / 5 小时。</p>
+        <Section title="平台默认上限">
+          <div className="mp-default">
+            <span className="mp-default-text">未单独设置的账号都按这个值算，填 0 为不限。</span>
+            <div className="mp-default-ctl">
+              <input
+                type="number"
+                min="0"
+                step="0.1"
+                value={defaultM}
+                aria-label="默认额度（百万 Token / 5 小时）"
+                onChange={(event) => setDefaultM(event.target.value)}
+                onKeyDown={(event) => event.key === "Enter" && defaultDirty && void saveDefault()}
+              />
+              <span className="unit">百万 Token / 5 小时</span>
+              {defaultDirty && <button type="button" className="quiet" disabled={busy} onClick={() => setDefaultM(savedDefaultM)}>还原</button>}
+              <button type="button" disabled={busy || !defaultDirty || !defaultValid} onClick={() => void saveDefault()}>保存</button>
+            </div>
           </div>
-          <div className="mp-default-ctl">
-            <input
-              type="number"
-              min="0"
-              step="0.1"
-              value={defaultM}
-              aria-label="默认额度（百万 Token / 5 小时）"
-              onChange={(event) => setDefaultM(event.target.value)}
-              onKeyDown={(event) => event.key === "Enter" && defaultDirty && void saveDefault()}
-            />
-            <span className="muted">M</span>
-            {defaultDirty && <button type="button" className="quiet" disabled={busy} onClick={() => setDefaultM(savedDefaultM)}>还原</button>}
-            <button type="button" disabled={busy || !defaultDirty || !defaultValid} onClick={() => void saveDefault()}>保存默认额度</button>
-          </div>
-        </Card>
+        </Section>
 
-        <div className="mp-section-head">
-          <div className="mp-tools">
-            <Segmented
-              options={[{ value: "all", label: `全部 ${rows.length}` }, { value: "near", label: `接近上限 ≥80% · ${nearCount}` }]}
-              value={filter}
-              onChange={setFilter}
-            />
-            <label className="input">
-              <IconSearch />
-              <input aria-label="搜索账号" placeholder="搜索账号" value={query} onChange={(event) => setQuery(event.target.value)} />
-            </label>
-          </div>
-          <div className="mp-tools">
-            <select aria-label="排序" value={sort} onChange={(event) => setSort(event.target.value as Sort)}>
-              <option value="desc">占用从高到低</option>
-              <option value="asc">占用从低到高</option>
-              <option value="name">按账号名</option>
-            </select>
-            <button type="button" className="secondary" disabled={!shown.length} onClick={exportCsv}><IconDownload />导出 CSV</button>
-          </div>
-        </div>
-
-        <Card pad={false} className="mp-qtable">
-          <table>
+        <Section
+          title="账号用量"
+          flush
+          className="mp-wrapHead"
+          actions={
+            <div className="mp-tools">
+              <Segmented
+                options={[{ value: "all", label: `全部 ${rows.length}` }, { value: "near", label: `接近上限 ≥80% · ${nearCount}` }]}
+                value={filter}
+                onChange={setFilter}
+              />
+              <label className="input">
+                <IconSearch />
+                <input aria-label="搜索账号" placeholder="搜索账号" value={query} onChange={(event) => setQuery(event.target.value)} />
+              </label>
+              <select aria-label="排序" value={sort} onChange={(event) => setSort(event.target.value as Sort)}>
+                <option value="desc">占用从高到低</option>
+                <option value="asc">占用从低到高</option>
+                <option value="name">按账号名</option>
+              </select>
+              <button type="button" className="secondary" disabled={!shown.length} onClick={exportCsv}><IconDownload />导出 CSV</button>
+            </div>
+          }
+        >
+          <table className="mp-t">
             <thead>
               <tr>
                 <th className="w-3">
@@ -250,9 +250,9 @@ export default function QuotasPage() {
                       {row.node_missing ? (
                         <span className="muted">-</span>
                       ) : ratio == null ? (
-                        <span>{tokens(row.token_quota_used)} <span className="muted">· 不限</span></span>
+                        tokens(row.token_quota_used)
                       ) : (
-                        <Meter value={ratio} label={`${tokens(row.token_quota_used)} / ${tokens(row.token_quota_limit)} · ${Math.round(ratio)}%`} />
+                        <Meter value={ratio} label={`${tokens(row.token_quota_used)} · ${Math.round(ratio)}%`} />
                       )}
                     </td>
                     <td>
@@ -262,14 +262,14 @@ export default function QuotasPage() {
                         <QuotaLimitCell override={row.token_quota_5h} effective={row.token_quota_limit} disabled={busy} onSave={(v) => saveOne(row, v)} />
                       )}
                     </td>
-                    <td className="muted">{row.node_missing ? "" : sourceOf(row)}</td>
+                    <td className="sub">{row.node_missing ? "" : sourceOf(row)}</td>
                   </tr>
                 );
               })}
               {!shown.length && <tr><td colSpan={5}><EmptyState loading={data === null && !error}>{rows.length ? "没有符合条件的账号" : "还没有账号"}</EmptyState></td></tr>}
             </tbody>
           </table>
-        </Card>
+        </Section>
 
         {pickedRows.length > 0 && (
           <div className="bulk" role="region" aria-label="批量操作">
