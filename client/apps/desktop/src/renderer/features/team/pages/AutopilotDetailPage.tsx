@@ -341,8 +341,7 @@ export function AutopilotDetailPage() {
   const failedLabel = streak >= 2 ? t('detail.failedInARow', { count: streak }) : t('detail.lastRunFailed');
   const failedShort = t('detail.failedShort', { count: Math.max(streak, 1) });
   const retry = async (r: AutopilotRun) => {
-    // attempts 没带回来（旧控制面）就不追结果，只发重试
-    if (r.attempts) setRetrying((m) => ({ ...m, [r.id]: { at: new Date().toISOString(), attempts: r.attempts!.length } }));
+    setRetrying((m) => ({ ...m, [r.id]: { at: new Date().toISOString(), attempts: r.attempts.length } }));
     try {
       await teamApi.post(`/team/v1/runs/${encodeURIComponent(r.retry_run_id!)}/retry`);
       toast.success(t('detail.retried'));

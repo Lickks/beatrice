@@ -119,7 +119,7 @@ export interface AutopilotRun {
   triggered_at: string;
   completed_at: string | null;
   /** 各次尝试（最初那次 + 自动重试 + 手动重试），按时间先后 */
-  attempts?: RunAttempt[];
+  attempts: RunAttempt[];
   /** 最近一次尝试的时间（运行历史的时间列） */
   last_attempt_at?: string;
   /** 还在跑（含刚点了「重试」） */

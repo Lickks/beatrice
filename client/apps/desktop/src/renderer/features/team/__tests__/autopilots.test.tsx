@@ -467,7 +467,7 @@ describe('AutopilotDetailPage run history', () => {
   it('expands a failed run into a conclusion with the raw output folded, retries it and opens its issue', async () => {
     serve({
       '/team/v1/autopilots/a1': autopilot({ last_run_status: 'failed' }),
-      '/team/v1/autopilots/a1/runs': [{ ...failed, retry_run_id: 'run9' }],
+      '/team/v1/autopilots/a1/runs': [{ ...failed, retry_run_id: 'run9', attempts: [] }],
     });
     renderDetail();
     expect(await screen.findByRole('button', { name: /detail\.lastRunFailed/ })).toBeTruthy();

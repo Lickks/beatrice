@@ -769,6 +769,7 @@ export function ChatWindow({
                       elapsed_ms: null,
                       created_at: '',
                       attachments: [],
+                      quick_actions: [],
                     }}
                     onDetails={openDetails}
                   />

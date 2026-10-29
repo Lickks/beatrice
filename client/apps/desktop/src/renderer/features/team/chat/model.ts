@@ -41,11 +41,11 @@ export interface ChatMessage {
   elapsed_ms: number | null;
   created_at: string;
   attachments: TeamAttachment[];
-  /** 这条回复之后用户可能说的下一句（服务端预测，只有 1 条，`prompt` 就是那句话）；旧服务端没有这个字段 */
-  quick_actions?: ChatQuickAction[];
+  /** 这条回复之后用户可能说的下一句（服务端预测，只有 1 条，`prompt` 就是那句话）；没有预测时是空数组 */
+  quick_actions: ChatQuickAction[];
 }
 
-/** 预测的下一句：prompt 是填进输入框的整句话，label 与它同文（旧版桌面的胶囊字） */
+/** 预测的下一句：prompt 是填进输入框的整句话，label 与它同文 */
 export interface ChatQuickAction {
   label: string;
   prompt: string;
