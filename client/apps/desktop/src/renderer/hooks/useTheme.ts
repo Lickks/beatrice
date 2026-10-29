@@ -324,7 +324,20 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // 通知 main 开关 macOS vibrancy(仅 CINDY family 启用,其他恢复不透明)。覆盖
   // setFamily/storage 跨窗口同步/mount 三个场景(任一变化都重应用)。
   useEffect(() => {
-    window.electronAPI?.theme?.applyVibrancy?.(familyId, resolveIsDark(theme));
+    // 壁纸开启时压掉原生亚克力背景：渲染进程把「壁纸是否盖住」随主题一并告知主进程，
+    // 并在 data-wallpaper-active 变化时重同步，避免材质把壁纸盖住。
+    const root = document.documentElement;
+    let lastCovered: boolean | undefined;
+    const sync = () => {
+      const covered = root.dataset.wallpaperActive === 'true';
+      if (covered === lastCovered) return;
+      lastCovered = covered;
+      window.electronAPI?.theme?.applyVibrancy?.(familyId, resolveIsDark(theme), covered);
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(root, { attributes: true, attributeFilter: ['data-wallpaper-active'] });
+    return () => observer.disconnect();
   }, [familyId, theme, systemPrefersDark]);
 
   const fallbackFromType = useMemo<ThemeType | null>(() => {
