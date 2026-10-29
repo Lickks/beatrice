@@ -5,35 +5,33 @@ W-960 要数字员工在节点上真跑完（[双]）；W-962、W-963 用临时�
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 
-from lab import Cp, Node
+from lab import CP_URL, Cp, Node, http
 from test_team_employees import add_member, must, team
 from test_team_issues import new_issue
-from test_team_spaces import events, new_space
+from test_team_spaces import listen, new_space
 from test_team_usage import finished_run
-
-PREVIEW_MAX = 400
 
 
 @pytest.mark.case("W-960")
 @pytest.mark.weekly
 @pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ["claude", "codex"])
-def test_run_messages_arrive_as_batched_events(cp: Cp, me: Node, engine: str) -> None:
-    with finished_run(cp, me, engine) as (sid, _emp, issue_id, run):
+def test_run_messages_arrive_one_event_per_message(cp: Cp, me: Node, engine: str) -> None:
+    with listen(me) as tap, finished_run(cp, me, engine) as (sid, _emp, issue_id, run):
         got = must(team("GET", f"/runs/{run['id']}/messages", me), "读运行消息")
         assert got, "跑完的运行没有消息"
-        evs = [e for e in events(me) if e["space_id"] == sid and e["payload"].get("run_id") == run["id"]]
-        assert not [e for e in evs if e["type"] == "run:message"], "不该再有逐条的 run:message 事件"
-        batches = [e for e in evs if e["type"] == "run:messages"]
-        assert batches, "没有收到 run:messages 事件"
-        assert len(batches) < len(got) or len(got) == 1, "消息没有合并成批推送"
-        assert all(b["payload"]["issue_id"] == issue_id and b["payload"]["messages"] for b in batches)
-        pushed = [m["seq"] for b in batches for m in b["payload"]["messages"]]
-        assert sorted(pushed) == sorted(set(pushed)) == [m["seq"] for m in got], "事件里的消息和接口读到的不一致"
+        tap.wait(lambda e: e["type"] == "run:message" and e["payload"].get("run_id") == run["id"], "run:message")
+        evs = [e for e in tap.settle(2.0) if e["payload"].get("run_id") == run["id"]]
+        assert not [e for e in evs if e["type"] == "run:messages"], "不该有合批的 run:messages 事件"
+        pushed = [e["payload"] for e in evs if e["type"] == "run:message"]
+        assert all(p["issue_id"] == issue_id and "output_truncated" in p for p in pushed)
+        assert [p["seq"] for p in pushed] == sorted({p["seq"] for p in pushed}) == [m["seq"] for m in got], \
+            "事件里的消息和接口读到的不一致"
+        for p, m in zip(pushed, got):
+            assert (p["type"], p["content"], p["tool"], p["call_id"], p["output"], p["output_truncated"]) == \
+                (m["type"], m["content"], m["tool"], m["call_id"], m["output"], m["output_truncated"])
 
 
 @pytest.mark.case("W-962")
@@ -58,19 +56,27 @@ def test_unread_summary_matches_per_space_unread_count(me: Node, tmp_account) ->
 
 
 @pytest.mark.case("W-963")
-def test_issue_lists_carry_description_preview_only(me: Node) -> None:
-    long = "段" * 1000
+def test_reconnect_replays_nothing_and_event_poll_is_gone(me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    other = acct.login()
     with new_space(me) as space:
         sid = space["id"]
-        issue = new_issue(me, sid, title="acc-long", description=long)
-        short = new_issue(me, sid, title="acc-short", description="短描述")
-        paths = [f"/spaces/{sid}/issues", f"/spaces/{sid}/issues?group_by=status",
-                 f"/spaces/{sid}/my-issues?scope=created"]
-        for path in paths:
-            got: Any = must(team("GET", path, me), path)
-            rows = {i["id"]: i for i in got["issues"]}
-            assert {issue["id"], short["id"]} <= set(rows), path
-            assert all("description" not in r for r in rows.values()), f"{path} 列表项不该带完整描述"
-            assert rows[issue["id"]]["description_preview"] == long[:PREVIEW_MAX], path
-            assert rows[short["id"]]["description_preview"] == "短描述", path
-        assert must(team("GET", f"/issues/{issue['id']}", me), "任务详情")["description"] == long
+        add_member(me, sid, acct.user_id)
+
+        def rename(text: str) -> None:
+            must(team("PATCH", f"/spaces/{sid}", me, {"description": text}), "改团队空间描述")
+
+        def described(text: str):
+            return lambda e: e["type"] == "space:updated" and e["payload"]["space"]["description"] == text
+
+        with listen(other) as first:
+            rename("acc-online")
+            first.wait(described("acc-online"), "在线时的 space:updated")
+        rename("acc-while-offline")  # 断线期间发生的事件
+        with listen(other) as second:  # 重连：只有新连接之后的事件，之前的一条也不补发
+            assert not [e for e in second.settle(2.0) if e["type"] == "space:updated"], "重连后补发了旧事件"
+            rename("acc-after-reconnect")
+            got = second.wait(described("acc-after-reconnect"), "重连后的 space:updated")
+            assert [e["payload"]["space"]["description"] for e in got] == ["acc-after-reconnect"]
+        # 事件表和按序号补漏的接口都没了
+        assert http("GET", f"{CP_URL}/team/v1/events/poll?after=0", token=other.token).status in (404, 405)

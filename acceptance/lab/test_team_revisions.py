@@ -12,7 +12,7 @@ import pytest
 
 from lab import Cp, Node, acc_name
 from test_team_employees import add_member, must, new_employee, space_with_employees, team, view
-from test_team_spaces import events
+from test_team_spaces import listen
 from test_team_tools import ENGINES, new_issue, wait_run
 
 
@@ -26,15 +26,19 @@ def test_human_changes_are_recorded_with_old_and_new(cp: Cp, me: Node) -> None:
         emp = new_employee(me, sid, made, instructions="acc-old rules")
         assert revisions(me, emp) == [], "新建就有改动记录"
         path = f"/employees/{emp['id']}"
-        must(team("PATCH", path, me, {"instructions": "acc-new rules", "model": "acc-model-x"}), "改指令和模型")
-        must(team("PATCH", path, me, {"instructions": "acc-new rules", "model": "acc-model-x"}), "原样再存一次")
-        rows = revisions(me, emp)
+        with listen(me) as tap:
+            must(team("PATCH", path, me, {"instructions": "acc-new rules", "model": "acc-model-x"}), "改指令和模型")
+            must(team("PATCH", path, me, {"instructions": "acc-new rules", "model": "acc-model-x"}), "原样再存一次")
+            rows = revisions(me, emp)
+            tap.wait(lambda e: e["type"] == "employee_revision:created"
+                     and e["payload"]["revision"]["employee_id"] == emp["id"], "employee_revision:created")
+            pushed_events = tap.settle(1.0)  # 同一次改动的几条记录一起推，等齐
         got = {r["field"]: (r["old"], r["new"]) for r in rows}
         assert len(rows) == 2 and got == {"instructions": ("acc-old rules", "acc-new rules"),
                                           "model": (emp["model"], "acc-model-x")}, f"{rows!r:.600}"
         me_id = me.login["user"]["id"]
         assert all((r["actor_type"], r["actor_id"], r["action"]) == ("member", me_id, "update") for r in rows)
-        pushed = [e["payload"]["revision"]["id"] for e in events(me) if e["type"] == "employee_revision:created"
+        pushed = [e["payload"]["revision"]["id"] for e in pushed_events if e["type"] == "employee_revision:created"
                   and e["payload"]["revision"]["employee_id"] == emp["id"]]
         assert sorted(pushed) == sorted(r["id"] for r in rows), "实时事件和记录对不上"
 
@@ -45,23 +49,24 @@ def test_env_and_mcp_changes_keep_only_names_and_reads_are_recorded(cp: Cp, me: 
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made, custom_env={"ACC_TOKEN": secret})
         path = f"/employees/{emp['id']}"
-        must(team("PUT", f"{path}/env", me, {"env": {"ACC_TOKEN": secret + "2", "ACC_NEW": secret}}), "改环境变量")
-        must(team("PATCH", path, me, {"mcp_config": {"acc": {"command": "x", "args": ["--token", mcp_secret],
-                                                             "env": {"T": mcp_secret}}}}), "改 MCP")
-        must(view(me, emp), "读详情")  # 只看到变量个数，不算读取
-        rows = revisions(me, emp)
-        assert [r["action"] for r in rows] == ["update", "update"], f"{rows!r:.600}"
-        env = next(r for r in rows if r["field"] == "custom_env")
-        assert env["new"] == {"keys": ["ACC_NEW", "ACC_TOKEN"], "added": ["ACC_NEW"], "removed": [],
-                              "changed": ["ACC_TOKEN"]}
-        mcp = next(r for r in rows if r["field"] == "mcp_config")
-        assert mcp["new"]["added"] == ["acc"]
-        assert must(team("GET", f"{path}/env", me), "读环境变量")["env"]["ACC_NEW"] == secret
-        rows = revisions(me, emp)
-        assert (rows[0]["action"], rows[0]["field"], rows[0]["new"]) == (
-            "env_read", "custom_env", {"keys": ["ACC_NEW", "ACC_TOKEN"]}), f"{rows[0]!r:.400}"
-        dump = json.dumps(rows) + json.dumps([e for e in events(me) if e["type"] == "employee_revision:created"])
-        assert secret not in dump and mcp_secret not in dump, "改动记录里出现了环境变量或 MCP 的值"
+        with listen(me) as tap:
+            must(team("PUT", f"{path}/env", me, {"env": {"ACC_TOKEN": secret + "2", "ACC_NEW": secret}}), "改环境变量")
+            must(team("PATCH", path, me, {"mcp_config": {"acc": {"command": "x", "args": ["--token", mcp_secret],
+                                                                 "env": {"T": mcp_secret}}}}), "改 MCP")
+            must(view(me, emp), "读详情")  # 只看到变量个数，不算读取
+            rows = revisions(me, emp)
+            assert [r["action"] for r in rows] == ["update", "update"], f"{rows!r:.600}"
+            env = next(r for r in rows if r["field"] == "custom_env")
+            assert env["new"] == {"keys": ["ACC_NEW", "ACC_TOKEN"], "added": ["ACC_NEW"], "removed": [],
+                                  "changed": ["ACC_TOKEN"]}
+            mcp = next(r for r in rows if r["field"] == "mcp_config")
+            assert mcp["new"]["added"] == ["acc"]
+            assert must(team("GET", f"{path}/env", me), "读环境变量")["env"]["ACC_NEW"] == secret
+            rows = revisions(me, emp)
+            assert (rows[0]["action"], rows[0]["field"], rows[0]["new"]) == (
+                "env_read", "custom_env", {"keys": ["ACC_NEW", "ACC_TOKEN"]}), f"{rows[0]!r:.400}"
+            dump = json.dumps(rows) + json.dumps([e for e in tap.settle(1.0) if e["type"] == "employee_revision:created"])
+            assert secret not in dump and mcp_secret not in dump, "改动记录里出现了环境变量或 MCP 的值"
 
 
 @pytest.mark.case("W-122")

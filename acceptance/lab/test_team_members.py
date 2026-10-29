@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from lab import Cp, Node
-from test_team_spaces import events, new_space, team
+from test_team_spaces import listen, new_space, team
 
 #: 1×1 透明 PNG
 PNG = (
@@ -38,14 +38,15 @@ def test_member_edits_own_name_and_avatar(me: Node, tmp_account) -> None:
         sid = space["id"]
         _join(me, sid, acct.user_id)
         assert _row(me, sid, acct.user_id)["avatar"] == ""
-        r = team("PATCH", "/me/profile", bob, {"display_name": " acc 鲍勃 ", "avatar": PNG})
-        assert r.ok, r.body
-        assert (r.result["display_name"], r.result["avatar"]) == ("acc 鲍勃", PNG)
-        row = _row(me, sid, acct.user_id)
-        assert (row["display_name"], row["avatar"]) == ("acc 鲍勃", PNG)
-        pushed = [e for e in events(me) if e["type"] == "member:updated" and e["space_id"] == sid
-                  and e["payload"]["member"]["user_id"] == acct.user_id]
-        assert pushed and pushed[-1]["payload"]["member"]["avatar"] == PNG, f"没推 member:updated: {pushed!r:.300}"
+        with listen(me) as tap:
+            r = team("PATCH", "/me/profile", bob, {"display_name": " acc 鲍勃 ", "avatar": PNG})
+            assert r.ok, r.body
+            assert (r.result["display_name"], r.result["avatar"]) == ("acc 鲍勃", PNG)
+            row = _row(me, sid, acct.user_id)
+            assert (row["display_name"], row["avatar"]) == ("acc 鲍勃", PNG)
+            pushed = tap.wait(lambda e: e["type"] == "member:updated" and e["space_id"] == sid
+                              and e["payload"]["member"]["user_id"] == acct.user_id, "member:updated")
+        assert pushed[-1]["payload"]["member"]["avatar"] == PNG, f"member:updated 的头像不对: {pushed!r:.300}"
         r = team("PATCH", "/me/profile", bob, {"avatar": "https://example.com/a.png"})
         assert (r.status, r.body.get("code")) == (400, "team_avatar_invalid"), r.body
         r = team("PATCH", "/me/profile", bob, {"display_name": "  "})

@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from lab import CP_URL, Cp, Node, Resp, acc_name, delete_operator, http
-from test_team_spaces import events
+from test_team_spaces import listen
 
 
 def operators(cp: Cp) -> list[dict[str, Any]]:
@@ -161,16 +161,18 @@ def test_transfer_only_changes_owner(cp: Cp, me: Node, tmp_account) -> None:
         add_member(me, sid, acct.user_id)
         emp = new_employee(me, sid, made, custom_env={"GITLAB_TOKEN": "acc-token"})
         node_before = next(u["home_node_id"] for u in operators(cp) if u["id"] == emp["id"])
-        after = must(team("POST", f"/employees/{emp['id']}/transfer", me, {"owner_id": acct.user_id}), "转交")
-        assert after["owner_id"] == acct.user_id
-        assert (after["access"], after["access_members"], after["custom_env_count"]) == ("private", [], 1)
-        assert next(u["home_node_id"] for u in operators(cp) if u["id"] == emp["id"]) == node_before
-        assert must(view(other, emp), "新所有者读详情")["can_invoke"] is True
-        assert must(view(me, emp), "原所有者读详情")["can_invoke"] is False
-        assert must(team("GET", f"/employees/{emp['id']}/env", other), "新所有者读环境变量") == \
-            {"env": {"GITLAB_TOKEN": "acc-token"}}
-        trail = [e["payload"]["entry"]["details"] for e in events(me)
-                 if e["type"] == "activity:created" and e["payload"]["entry"]["action"] == "employee_owner_transferred"]
+        with listen(me) as tap:
+            after = must(team("POST", f"/employees/{emp['id']}/transfer", me, {"owner_id": acct.user_id}), "转交")
+            assert after["owner_id"] == acct.user_id
+            assert (after["access"], after["access_members"], after["custom_env_count"]) == ("private", [], 1)
+            assert next(u["home_node_id"] for u in operators(cp) if u["id"] == emp["id"]) == node_before
+            assert must(view(other, emp), "新所有者读详情")["can_invoke"] is True
+            assert must(view(me, emp), "原所有者读详情")["can_invoke"] is False
+            assert must(team("GET", f"/employees/{emp['id']}/env", other), "新所有者读环境变量") == \
+                {"env": {"GITLAB_TOKEN": "acc-token"}}
+            trail = [e["payload"]["entry"]["details"] for e in tap.wait(
+                lambda e: e["type"] == "activity:created" and e["payload"]["entry"]["action"] == "employee_owner_transferred",
+                "employee_owner_transferred 的 activity:created")]
         assert {"employee_id": emp["id"], "from_owner_id": me.login["user"]["id"], "to_owner_id": acct.user_id} in trail
 
 

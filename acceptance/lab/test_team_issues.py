@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from lab import CP_URL, Node, Resp, http
-from test_team_spaces import events, new_space, team
+from test_team_spaces import listen, new_space, team
 
 
 def must(r: Resp) -> Any:
@@ -104,10 +104,11 @@ def test_labels_and_custom_properties(me: Node, tmp_account) -> None:
         must(team("POST", f"/spaces/{sid}/members", me, {"user_id": acct.user_id, "role": "member"}))
         issue = new_issue(me, sid)
         label = must(team("POST", f"/spaces/{sid}/labels", other, {"name": "acc-label", "color": "#00ff00"}))
-        tagged = must(team("POST", f"/issues/{issue['id']}/labels", other, {"label_id": label["id"]}))
-        assert [x["id"] for x in tagged["labels"]] == [label["id"]]
-        changed = [e for e in events(me) if e["type"] == "issue_labels:changed"]
-        assert changed and changed[-1]["payload"]["issue_id"] == issue["id"]
+        with listen(me) as tap:
+            tagged = must(team("POST", f"/issues/{issue['id']}/labels", other, {"label_id": label["id"]}))
+            assert [x["id"] for x in tagged["labels"]] == [label["id"]]
+            changed = tap.wait(lambda e: e["type"] == "issue_labels:changed", "issue_labels:changed")
+        assert changed[-1]["payload"]["issue_id"] == issue["id"]
         body = {"name": "acc-sev", "type": "select", "config": {"options": [{"name": "S1", "color": "#ff0000"}]}}
         assert team("POST", f"/spaces/{sid}/properties", other, body).status == 403
         prop = must(team("POST", f"/spaces/{sid}/properties", me, body))

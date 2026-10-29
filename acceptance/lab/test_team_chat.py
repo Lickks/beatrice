@@ -9,7 +9,7 @@ import pytest
 
 from lab import CP_URL, Cp, Node, acc_name, http
 from test_team_employees import add_member, must, new_employee, space_with_employees, team
-from test_team_spaces import events
+from test_team_spaces import listen
 from test_team_tools import ENGINES, RUN_TIMEOUT, TERMINAL, team_space
 
 
@@ -23,20 +23,6 @@ def send(node: Node, chat_id: str, content: str) -> dict[str, Any]:
 
 def messages(node: Node, chat_id: str) -> list[dict[str, Any]]:
     return must(team("GET", f"/chats/{chat_id}/messages?limit=200", node), "读消息")["messages"]
-
-
-def head(node: Node) -> int:
-    return int(must(team("GET", "/events/poll?after=0", node), "取事件序号")["head"])
-
-
-def events_after(node: Node, after: int) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    while True:
-        page = must(team("GET", f"/events/poll?after={after}", node), "取事件")["events"]
-        if not page:
-            return out
-        out += page
-        after = page[-1]["seq"]
 
 
 def wait_reply(node: Node, chat_id: str, count: int, timeout: float = RUN_TIMEOUT) -> dict[str, Any]:
@@ -59,14 +45,15 @@ def test_chat_is_private_and_manageable(cp: Cp, me: Node, tmp_account) -> None:
         private = new_employee(me, sid, made, access="private")
         add_member(me, sid, acct.user_id, role="admin")
         project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")
-        chat = new_chat(me, sid, emp)
-        cid = chat["id"]
-        assert [c["id"] for c in must(team("GET", f"/spaces/{sid}/chats", me), "列对话")] == [cid]
-        # 管理员也看不见别人的对话
-        assert must(team("GET", f"/spaces/{sid}/chats?status=all", other), "临时号列对话") == []
-        for method, path in (("GET", f"/chats/{cid}"), ("GET", f"/chats/{cid}/messages"), ("DELETE", f"/chats/{cid}")):
-            assert team(method, path, other).status == 404, f"临时号 {method} {path} 应 404"
-        assert not [e for e in events(other) if e["type"].startswith("chat:")], "临时号收到了别人的对话事件"
+        with listen(other) as tap:  # 先连上再建对话
+            chat = new_chat(me, sid, emp)
+            cid = chat["id"]
+            assert [c["id"] for c in must(team("GET", f"/spaces/{sid}/chats", me), "列对话")] == [cid]
+            # 管理员也看不见别人的对话
+            assert must(team("GET", f"/spaces/{sid}/chats?status=all", other), "临时号列对话") == []
+            for method, path in (("GET", f"/chats/{cid}"), ("GET", f"/chats/{cid}/messages"), ("DELETE", f"/chats/{cid}")):
+                assert team(method, path, other).status == 404, f"临时号 {method} {path} 应 404"
+            assert not [e for e in tap.settle() if e["type"].startswith("chat:")], "临时号收到了别人的对话事件"
 
         assert must(team("PATCH", f"/chats/{cid}", me, {"title": "acc-改名"}), "改名")["title"] == "acc-改名"
         assert must(team("PATCH", f"/chats/{cid}", me, {"project_id": project["id"]}), "挂项目")["project_id"] == project["id"]
@@ -107,13 +94,12 @@ def test_queue_clear_and_stop_restores_draft(cp: Cp, me: Node) -> None:
         assert must(team("GET", f"/chats/{cid}/pending", me), "读排队")["queued"] == []
 
         run_id = first["run_id"]
-        seq = head(me)
-        stopped = must(team("POST", f"/runs/{run_id}/cancel", me), "停止")
-        assert stopped["status"] == "cancelled"
-        texts = [(m["role"], m["content"]) for m in messages(me, cid)]
-        done = [e["payload"] for e in events_after(me, seq)
-                if e["type"] == "chat:done" and e["payload"].get("run_id") == run_id]
-        assert done, "停止后没有 chat:done 事件"
+        with listen(me) as tap:
+            stopped = must(team("POST", f"/runs/{run_id}/cancel", me), "停止")
+            assert stopped["status"] == "cancelled"
+            texts = [(m["role"], m["content"]) for m in messages(me, cid)]
+            done = [e["payload"] for e in tap.wait(
+                lambda e: e["type"] == "chat:done" and e["payload"].get("run_id") == run_id, "停止后的 chat:done")]
         if ("user", first["message"]["content"]) in texts:
             # 这一轮已经有执行记录：保留消息，写一条 Stopped.
             assert texts[-1] == ("assistant", "Stopped."), texts
@@ -132,13 +118,13 @@ def test_cancelled_input_stays_restorable_until_consumed(cp: Cp, me: Node) -> No
         second = send(me, cid, "acc 迟到的草稿")
         assert second["queued"] is True
         try:
-            seq = head(me)
             # 不走「取消排队」，直接停掉排在后面、还没开始的这一轮（等同在别处取消）
-            assert must(team("POST", f"/runs/{second['run_id']}/cancel", me), "停掉第二条")["status"] == "cancelled"
-            assert "acc 迟到的草稿" not in [m["content"] for m in messages(me, cid)]
-            done = [e["payload"] for e in events_after(me, seq)
-                    if e["type"] == "chat:done" and e["payload"].get("run_id") == second["run_id"]]
-            assert done and [r["content"] for r in done[-1]["restored"]] == ["acc 迟到的草稿"]
+            with listen(me) as tap:
+                assert must(team("POST", f"/runs/{second['run_id']}/cancel", me), "停掉第二条")["status"] == "cancelled"
+                assert "acc 迟到的草稿" not in [m["content"] for m in messages(me, cid)]
+                done = [e["payload"] for e in tap.wait(
+                    lambda e: e["type"] == "chat:done" and e["payload"].get("run_id") == second["run_id"], "chat:done")]
+            assert [r["content"] for r in done[-1]["restored"]] == ["acc 迟到的草稿"]
             # 没来得及放进输入框：重新取，内容还在，取几次都在
             for _ in range(2):
                 got = must(team("GET", f"/chats/{cid}/draft-restores", me), "读待恢复输入")["restores"]
@@ -177,17 +163,6 @@ def test_reply_resume_and_history_tool(cp: Cp, me: Node, engine: str) -> None:
             assert must(team("GET", f"/runs/{run_id}", me), "读运行")["status"] in TERMINAL
 
 
-def wait_quick_actions(node: Node, chat_id: str, message_id: str, after: int, timeout: float = 120) -> dict[str, Any]:
-    """等这条回复的 chat:quick_actions 推送（after 之后的）。"""
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        for e in events_after(node, after):
-            if e["type"] == "chat:quick_actions" and e["payload"].get("message_id") == message_id:
-                return e["payload"]
-        time.sleep(3)
-    raise AssertionError(f"{timeout:.0f}s 内没等到回复 {message_id} 的下一句预测推送")
-
-
 @pytest.mark.case("W-401")
 @pytest.mark.weekly
 @pytest.mark.slow(900)
@@ -195,14 +170,15 @@ def wait_quick_actions(node: Node, chat_id: str, message_id: str, after: int, ti
 def test_next_prompt_prediction_after_reply(cp: Cp, me: Node, engine: str) -> None:
     with team_space(cp, me, engine) as (sid, emp):
         cid = new_chat(me, sid, emp)["id"]
-        seq = head(me)
-        send(me, cid, "我想给一个 Python 项目加单元测试，用一两句话告诉我可以先从哪几步做起。")
-        reply = wait_reply(me, cid, 1)
-        assert not reply["failure_reason"], reply
-        done = [e["payload"] for e in events_after(me, seq)
-                if e["type"] == "chat:done" and e["payload"].get("run_id") == reply["run_id"]]
-        assert done and done[-1]["quick_actions_pending"] is True, done
-        pushed = wait_quick_actions(me, cid, reply["id"], seq)
+        with listen(me) as tap:  # 事件只在内存里推，发消息之前就要连上
+            send(me, cid, "我想给一个 Python 项目加单元测试，用一两句话告诉我可以先从哪几步做起。")
+            reply = wait_reply(me, cid, 1)
+            assert not reply["failure_reason"], reply
+            done = [e["payload"] for e in tap.wait(
+                lambda e: e["type"] == "chat:done" and e["payload"].get("run_id") == reply["run_id"], "chat:done")]
+            assert done[-1]["quick_actions_pending"] is True, done
+            pushed = tap.wait(lambda e: e["type"] == "chat:quick_actions"
+                              and e["payload"].get("message_id") == reply["id"], "下一句预测推送", timeout=120)[0]["payload"]
         actions = pushed["quick_actions"]
         assert len(actions) == 1 and pushed["failed"] is False, pushed
         assert actions[0]["prompt"].strip() and len(actions[0]["prompt"]) <= 140, actions
