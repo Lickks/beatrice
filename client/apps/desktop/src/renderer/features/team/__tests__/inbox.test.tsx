@@ -41,7 +41,7 @@ vi.mock('../events', async () => {
     },
   };
 });
-vi.mock('react-virtuoso', () => import('../issues/__tests__/virtuosoMock'));
+vi.mock('react-virtuoso', () => import('../../../../test/vitest/react-virtuoso-stub'));
 vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1', teamPath: (s: string, p = 'inbox') => `/team/${s}/${p}` }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 vi.mock('../pages/IssueDetailPage', () => ({

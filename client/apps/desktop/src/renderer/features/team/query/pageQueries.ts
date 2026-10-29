@@ -26,7 +26,7 @@ import { mcpApi } from '../mcp/mcp';
 import type { EmployeeSkill, LocalSkill, SkillVersion, SkillVersionDetail, TeamSkill, TeamSkillDetail } from '../skills/skills';
 import type { QuickAction } from '../quick-actions/model';
 import type { TeamTemplate } from '../templates/model';
-import type { IssuePullRequests, VcsConnection } from '../vcs/types';
+import type { VcsConnection } from '../vcs/types';
 import type { TeamProperty } from '../issues/types';
 
 const base = (spaceId: string) => `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
@@ -182,14 +182,12 @@ export interface Candidate {
 }
 
 // ---------------------------------------------------------------------------
-// 代码托管（GitLab 连接、任务上的合并请求）、快捷操作
+// 代码托管（GitLab 连接）、快捷操作
 // ---------------------------------------------------------------------------
 
 export const vcsKeys = {
   all: (spaceId: string) => ['workspaces', spaceId, 'vcs'] as const,
   connections: (spaceId: string) => ['workspaces', spaceId, 'vcs', 'connections'] as const,
-  pullRequests: (spaceId: string, issueId: string) => ['workspaces', spaceId, 'vcs', 'pull-requests', issueId] as const,
-  pullRequestsAll: (spaceId: string) => ['workspaces', spaceId, 'vcs', 'pull-requests'] as const,
 };
 export const vcsConnectionsOptions = (spaceId: string) =>
   queryOptions({
@@ -197,13 +195,6 @@ export const vcsConnectionsOptions = (spaceId: string) =>
     queryFn: async () => array(await teamApi.get<VcsConnection[]>(`${base(spaceId)}/vcs/connections`)),
     enabled: !!spaceId,
   });
-export const issuePullRequestsOptions = (spaceId: string, issueId: string) =>
-  queryOptions({
-    queryKey: vcsKeys.pullRequests(spaceId, issueId),
-    queryFn: () => teamApi.get<IssuePullRequests>(`/team/v1/issues/${encodeURIComponent(issueId)}/pull-requests`),
-    enabled: !!spaceId && !!issueId,
-  });
-
 export const quickActionKeys = {
   all: (spaceId: string) => ['workspaces', spaceId, 'quick-actions'] as const,
   list: (spaceId: string, includeArchived: boolean) => ['workspaces', spaceId, 'quick-actions', 'list', includeArchived] as const,

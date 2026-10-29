@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { post, get, del } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), del: vi.fn() }));
 
+vi.mock('react-virtuoso', () => import('../../../../../test/vitest/react-virtuoso-stub'));
 vi.mock('react-i18next', () => ({
   // 执行记录复用 Solo 的工具行，它那条依赖链会初始化 i18n
   initReactI18next: { type: '3rdParty', init: () => {} },
@@ -273,6 +274,8 @@ describe('CommentComposer', () => {
     // 框里是整块的 chip，发出去是结构化提及
     await waitFor(() => expect(box.textContent).toBe('hey @Eve '));
     expect(box.querySelector('[data-mention="employee"]')?.textContent).toBe('@Eve');
+    // 照 Multica：编辑器停笔 100ms 才回调内容，发送按钮随之可点
+    await waitFor(() => expect((screen.getByRole('button', { name: 'comment.send' }) as HTMLButtonElement).disabled).toBe(false));
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'comment.send' }));
     });

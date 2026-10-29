@@ -39,7 +39,7 @@ describe('前缀映射', () => {
     ['property:updated', [['properties', 'S']]],
     ['squad:updated', [['workspaces', 'S', 'squads']]],
     ['inbox:new', [['inbox', 'unread-summary'], ['inbox', 'S']]],
-    ['goal:updated', [['inbox', 'S']]],
+    ['goal:updated', [['inbox', 'S'], ['workspaces', 'S', 'goals']]],
     ['chat:message', [['chat', 'S', 'sessions'], ['chat', 'S', 'pending'], ['chat', 'S', 'unread']]],
     // 事件不带任务内容，任务列表拿不准，整体失效；筛选计数跟着标过期（带内容时的原位更新见 issueRealtime.test.ts）
     ['issue:updated', [['issues', 'S', 'list'], ['issues', 'S', 'facets'], ['issues', 'S', 'project-map'], ['projects', 'S'], ['workspaces', 'S', 'assignee-frequency'], ['inbox', 'S'], ['workspaces', 'S', 'goals', 'detail']]],

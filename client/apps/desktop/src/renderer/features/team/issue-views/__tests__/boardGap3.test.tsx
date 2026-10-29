@@ -56,7 +56,7 @@ import { IssueBoardView, IssueListView, resolveDrop } from '../../issues/IssueVi
 import type { TeamIssue } from '../../issues/types';
 
 // jsdom 没有布局，真 Virtuoso 只画前几条；窗口化另在 virtualWindow.test.tsx 测
-vi.mock('react-virtuoso', () => import('../../issues/__tests__/virtuosoMock'));
+vi.mock('react-virtuoso', () => import('../../../../../test/vitest/react-virtuoso-stub'));
 
 function issue(id: string, extra: Partial<TeamIssue> = {}): TeamIssue {
   return {

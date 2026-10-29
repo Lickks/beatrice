@@ -13,6 +13,7 @@ const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 /** Markdown 渲染次数：消息气泡重渲染就会涨 */
 const mdRenders = vi.hoisted(() => ({ n: 0 }));
 
+vi.mock('react-virtuoso', () => import('../../../../../test/vitest/react-virtuoso-stub'));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
   initReactI18next: { type: '3rdParty', init: () => {} },

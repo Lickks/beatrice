@@ -1,7 +1,8 @@
 /**
- * 单测里的 react-virtuoso 替身（vitest.config 的 alias 指过来）：jsdom 没有布局，真 Virtuoso 一行都不画。
- * 这里把全部数据按顺序画出来，保留 Header / Footer / List / Item、`computeItemKey`、`data-index` 和 ref 上的滚动方法，
- * 测的是行内容和顺序；虚拟化本身（只画可见行）靠验收用例在真窗口里验。
+ * 单测里的 react-virtuoso 替身：jsdom 没有布局，真 Virtuoso 一行都不画。
+ * 用法：测试文件里 `vi.mock('react-virtuoso', () => import('<相对路径>/test/vitest/react-virtuoso-stub'))`；
+ * 窗口化本身由 `issue-views/__tests__/virtualWindow.test.tsx` 等用真 Virtuoso 单独测。
+ * 这里把全部数据按顺序画出来，保留 Header / Footer / List / Item、`computeItemKey`、`data-index` 和 ref 上的滚动方法。
  */
 import { createElement, forwardRef, useImperativeHandle, type ComponentType, type CSSProperties, type ReactNode } from 'react';
 

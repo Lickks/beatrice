@@ -62,8 +62,6 @@ export default defineConfig({
       // into renderer code can resolve '@/...' the same way the build does.
       '@': path.resolve(__dirname, 'src/renderer'),
       electron: path.resolve(__dirname, 'src/test/vitest/electron-stub.ts'),
-      // jsdom 没有布局，真 Virtuoso 一行都不画；单测用把全部数据画出来的替身
-      'react-virtuoso': path.resolve(__dirname, 'src/test/vitest/react-virtuoso-stub.tsx'),
       // original-fs is provided by Electron at runtime. Unit tests run in Node,
       // where the standard fs module has the same physical-filesystem semantics.
       'original-fs': 'node:fs',

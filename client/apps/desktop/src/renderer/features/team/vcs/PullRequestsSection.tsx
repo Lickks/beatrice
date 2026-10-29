@@ -89,7 +89,7 @@ export function PullRequestsSection({ issueId, identifier }: { issueId: string; 
     act(() => teamApi.put<IssuePullRequests>(`${base}/pr-auto-complete`, { disabled }), t('pr.updateFailed'));
 
   // 空间设置·代码里关了「MR 侧栏」就整块不显示（关联和合并后改状态不受影响）；设置还没取到时先显示
-  const { space } = useSpace(spaceId);
+  const { space } = useSpace(useTeamSpaceId());
   if (space?.settings?.vcs_pr_sidebar === false) return null;
 
   const prs = data?.pull_requests ?? [];

@@ -24,26 +24,7 @@ export const PAGE_RULES: Rule[] = [
   },
   { prefix: 'template:', keys: () => [templateKeys.all()] },
   { prefix: 'quick_action:', keys: (s) => inSpace(s, quickActionKeys.all) },
-  // 合并请求事件带着关联的任务 id：只刷这几个任务的；没带就整类失效
-  {
-    prefix: 'pull_request:',
-    keys: (s, e) => {
-      if (!s) return [];
-      const p = payloadOf(e) as { issue_id?: string; linked_issue_ids?: string[] };
-      if (!p.linked_issue_ids) return [vcsKeys.pullRequestsAll(s)];
-      const ids = [...p.linked_issue_ids, ...(p.issue_id ? [p.issue_id] : [])];
-      return ids.map((id) => vcsKeys.pullRequests(s, id));
-    },
-  },
   { prefix: 'pull_request:', keys: (s) => inSpace(s, vcsKeys.connections) },
-  // 任务自己改了（合并后状态变了）：它的合并请求区跟着变
-  {
-    prefix: 'issue:updated',
-    keys: (s, e) => {
-      const id = (payloadOf(e) as { issue?: { id?: string } }).issue?.id;
-      return s && id ? [vcsKeys.pullRequests(s, id)] : [];
-    },
-  },
   { prefix: 'autopilot:', keys: (s) => inSpace(s, autopilotKeys.all) },
   // 小队成员忙不忙：运行和员工状态变了就重取（run:message 在总入口已忽略）
   { prefix: 'run:', state: true, keys: (s) => inSpace(s, squadKeys.statusAll) },
