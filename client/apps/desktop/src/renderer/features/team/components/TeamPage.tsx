@@ -19,7 +19,7 @@
  * `embedded`：页面嵌在浮层里（任务的侧边预览），标题行不当窗口拖拽区、不给窗口按钮和收起的导航让位。
  */
 import { Loader2, PanelRight, type LucideIcon } from 'lucide-react';
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -196,6 +196,11 @@ export function TeamPage({
     : pageWidth >= asideWidePage
       ? ASIDE_WIDTH
       : asideNarrowWidth;
+  // 没拖过时显示的是按页面宽度算的 320 / 收窄宽度，拖动要从眼前这个宽度起算，不能先跳回默认值
+  const startAsideDrag = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button === 0 && asideWidth !== resize.width) resize.setWidth(asideWidth);
+    resize.handleDragStart(e);
+  };
   return (
     // 标题行横跨正文和属性栏（照 Multica），属性栏从标题行下面开始，不再顶到窗口按钮旁
     <div ref={rootRef} className="flex h-full min-w-0 flex-1 flex-col">
@@ -300,7 +305,7 @@ export function TeamPage({
                     aria-label={t('settings.resizeAside')}
                     data-testid="aside-resize"
                     className="group/handle absolute left-0 top-0 z-10 h-full w-[4px] cursor-col-resize"
-                    onPointerDown={resize.handleDragStart}
+                    onPointerDown={startAsideDrag}
                     onDoubleClick={resize.resetWidth}
                   >
                     <div className="h-full w-px bg-transparent transition-colors group-hover/handle:bg-[var(--settings-section-desc)]" />
