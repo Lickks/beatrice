@@ -1,5 +1,7 @@
 /**
- * 对话窗（照 Multica chat-window）：头部两行（第一行标题，点一下原地改名；第二行「数字员工 · 简介」）+「···」→ 消息列表（切到 / 打开一个对话先铺骨架，历史回来才画内容；滚到顶自动补更早的消息；回复上方「已工作 Ns ›」就地展开步骤、
+ * 对话窗（照 Multica chat-window）：头部两行（第一行标题，点一下原地改名；第二行「数字员工 · 简介」）+「···」→ 消息列表（虚拟滚动，只画看得见的前后一屏；
+ * 消息、在跑 / 排队、待恢复输入都是 react-query 缓存（query/chatDetail.ts），实时事件由 query/chatSync.ts 写进去；
+ * 切到 / 打开一个对话先铺骨架，历史回来才画内容；滚到顶自动补更早的消息；回复上方「已工作 Ns ›」就地展开步骤、
  * 回复下方「回复用时 Ns」+ 复制；运行中是工作组实时预览 + 阶段（「查看详情」跑完后在「已工作」里），用户没往上翻就一直贴底）→ 排在后面的消息
  * → 输入框（ChatComposer：富文本编辑器，@ 提及、/ 选技能，粘贴 / 拖入 /「+」的文件都进输入框上方的待发条，另有项目上下文、发送 / 停止；不能发送的原因写在占位里）。
  * 发送时输入框立刻清空、先放上自己的气泡（气泡按 Markdown 渲染：提及 / 技能是 chip；图片成一组、文件成一组，在气泡上方靠右，照 Solo 的用户消息）。
@@ -16,10 +18,12 @@
  * 对话页和任务页「问员工」分栏都用它。分栏（dock）里头部只有「新对话」、标题（单行省略、不能点着改名）和右侧的「在对话页打开 / 关闭」，
  * 员工只在输入框的 pill 里出现（不带引擎名）。
  */
+import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Bot, MoreHorizontal, Pencil, Settings2, X } from 'lucide-react';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import { Virtuoso } from 'react-virtuoso';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
@@ -29,7 +33,6 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
-import { useTeamEvents } from '../events';
 import { commentDrafts, draftKeys, useCommentDraft } from '../comments/drafts';
 import { MentionChip } from '../comments/MentionChip';
 import { Skeleton } from '../components/LoadStates';
@@ -43,6 +46,9 @@ import { RunFailureNotice, useFailure } from '../issues/detail/RunFailureNotice'
 import type { TeamRun } from '../issues/types';
 import { EmployeeHoverCard } from '../members/MemberBits';
 import { teamPath } from '../nav';
+import { teamQueryClient } from '../query/client';
+import { chatDetailKeys, chatMessagesOptions, chatPendingOptions, chatRestoresOptions, type ChatMessagesData } from '../query/chatDetail';
+import { appendMessage } from '../query/chatSync';
 import { ChatComposer } from './ChatComposer';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
 import { LiveStatus, LiveSteps, ReplyFooter, ReplyMarkdown, ReplySteps } from './ChatRunSteps';
@@ -54,12 +60,35 @@ import {
   withIssueRef,
   type ChatMessage,
   type ChatPending,
-  type ChatQuickAction,
   type ChatProject,
   type IssueRef,
   type TeamChat,
 } from './model';
 import { usableEmployees } from './useChatData';
+
+const NO_MESSAGES: ChatMessage[] = [];
+
+/** 滚动列表里的一行：消息、刚发出的乐观气泡、正在跑的一轮的实时步骤 */
+type Row = { kind: 'msg'; m: ChatMessage } | { kind: 'optimistic'; m: ChatMessage } | { kind: 'live'; runId: string };
+
+/**
+ * 行的 key：回复和它的实时步骤共用 `run:<runId>`——跑完时实时那一行换成落库的回复，同一个 key 留在原位，不重挂、不跳；
+ * 用户消息也带 run_id，所以只有回复按 run 算
+ */
+export const chatRowKey = (_index: number, row: Row) =>
+  row.kind === 'live' ? `run:${row.runId}` : row.kind === 'optimistic' ? 'optimistic' : row.m.role === 'assistant' && row.m.run_id ? `run:${row.m.run_id}` : `msg:${row.m.id}`;
+
+/** 滚动列表预渲染的视口外余量（照 Multica chat-message-list） */
+const VIEWPORT_EXTRA = { top: 400, bottom: 600 };
+const FIRST_ITEM_INDEX = 1_000_000;
+const followOutput = (atBottom: boolean) => (atBottom ? ('auto' as const) : false);
+
+/** 刚发出的那条先写进缓存（新对话还没有缓存时用它起一份），随后的重取会校正 */
+function appendLocal(chatId: string, message: ChatMessage) {
+  teamQueryClient.setQueryData<ChatMessagesData>(chatDetailKeys.messages(chatId), (prev) =>
+    appendMessage(prev ?? { messages: [], cursor: null }, message),
+  );
+}
 
 const MessageBubble = memo(function MessageBubble({
   m,
@@ -214,9 +243,12 @@ export function ChatWindow({
   const { t } = useTranslation('teamChat');
   const navigate = useNavigate();
   const chatId = chat?.id ?? null;
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [pending, setPending] = useState<ChatPending | null>(null);
+  const messagesQuery = useQuery(chatMessagesOptions(chatId ?? ''), teamQueryClient);
+  const pendingQuery = useQuery(chatPendingOptions(chatId ?? ''), teamQueryClient);
+  const restoresQuery = useQuery(chatRestoresOptions(chatId ?? ''), teamQueryClient);
+  const messages = messagesQuery.data?.messages ?? NO_MESSAGES;
+  const cursor = messagesQuery.data?.cursor ?? null;
+  const pending: ChatPending | null = (chatId ? pendingQuery.data : null) ?? null;
   // 输入框草稿按对话存（新对话一份、任务页分栏的新对话一份）；对话 id 在第一条消息发出时才有，所以写入始终跟着当前的 key
   const draftKey = draftKeys.chat(spaceId, chatId ?? (dock ? 'new:dock' : 'new'));
   const draftKeyRef = useRef(draftKey);
@@ -238,73 +270,58 @@ export function ChatWindow({
   /** 刚发出、服务端还没回的那条（乐观气泡） */
   const [optimistic, setOptimistic] = useState<string | null>(null);
   const [ref, setRef] = useState<IssueRef | null>(issueRef ?? null);
-  const scroller = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement | null>(null);
+  /** Virtuoso 的滚动容器（customScrollParent 要元素本身，不是 ref） */
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const setScroller = useCallback((el: HTMLDivElement | null) => {
+    scroller.current = el;
+    setScrollEl(el);
+  }, []);
   /** 用户没往上翻：内容长高（新消息、实时步骤）时贴底 */
   const stuck = useRef(true);
   const headRun = pending?.run_id ?? null;
-  /** 首次拉历史有结果（成功或失败）的对话；没回来前画骨架，别先画「新对话」的开场页 */
-  const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const olderBusy = useRef(false);
-  /** 往上补更早的消息前的 scrollHeight，补完据此把滚动位置挪回原来看的那条 */
-  const olderAnchor = useRef<number | null>(null);
-  const messagesRef = useRef<ChatMessage[]>([]);
-  messagesRef.current = messages;
 
-  const loadMessages = useCallback(async () => {
-    if (!chatId) return [];
-    try {
-      const page = await chatApi.messages(chatId);
-      // 刷新只换最新这一页；已经翻出来的更早消息和它的游标留着，不然新消息一到就跳回最近 50 条
-      const prev = messagesRef.current;
-      const at = page.messages.length ? prev.findIndex((m) => m.id === page.messages[0].id) : -1;
-      if (at > 0) setMessages([...prev.slice(0, at), ...page.messages]);
-      else {
-        setMessages(page.messages);
-        setCursor(page.has_more ? page.next_cursor : null);
-      }
-      return page.messages;
-    } finally {
-      setLoadedFor(chatId);
-    }
-  }, [chatId]);
-
+  /** 重取最新一页消息 / 这个对话在跑的和排队的；返回的 promise 在重取完成后落地 */
+  const loadMessages = useCallback(
+    () => (chatId ? teamQueryClient.invalidateQueries({ queryKey: chatDetailKeys.messages(chatId) }) : Promise.resolve()),
+    [chatId],
+  );
   const loadPending = useCallback(() => {
-    if (!chatId) return;
-    chatApi
-      .pending(chatId)
-      .then(setPending)
-      .catch(() => {});
+    if (chatId) void teamQueryClient.invalidateQueries({ queryKey: chatDetailKeys.pending(chatId) });
   }, [chatId]);
-
   const reload = useCallback(() => {
-    void loadMessages().catch((e) => setError(decodeTeamError(e).message));
+    void loadMessages();
     loadPending();
   }, [loadMessages, loadPending]);
+  const loadRestores = useCallback(() => {
+    if (chatId) void teamQueryClient.invalidateQueries({ queryKey: chatDetailKeys.restores(chatId) });
+  }, [chatId]);
 
-  useEffect(reload, [reload]);
+  const loadError = messagesQuery.error;
+  useEffect(() => {
+    if (loadError) setError(decodeTeamError(loadError).message);
+  }, [loadError]);
 
   /** 已放进输入框的待恢复记录（放之前先记，事件和停止同时取到也只放一次） */
   const appliedRestores = useRef(new Set<string>());
-  const [restoreTick, setRestoreTick] = useState(0);
+  const restores = restoresQuery.data;
   useEffect(() => {
-    if (!chatId) return;
-    let alive = true;
-    chatApi
-      .draftRestores(chatId)
-      .then(async (res) => {
-        for (const r of Array.isArray(res?.restores) ? res.restores : []) {
-          if (!alive || appliedRestores.current.has(r.id)) continue;
-          appliedRestores.current.add(r.id);
-          setInput((prev) => (prev.trim() ? `${r.content}\n\n${prev}` : r.content));
-          await chatApi.consumeDraftRestore(chatId, r.id).catch(() => {});
+    if (!chatId || !restores) return;
+    for (const r of restores) {
+      if (appliedRestores.current.has(r.id)) continue;
+      appliedRestores.current.add(r.id);
+      setInput((prev) => (prev.trim() ? `${r.content}\n\n${prev}` : r.content));
+      void (async () => {
+        try {
+          await chatApi.consumeDraftRestore(chatId, r.id);
+        } catch {
+          /* 删不掉就下次打开再取到，appliedRestores 挡着不重复放 */
         }
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [chatId, restoreTick]);
+      })();
+    }
+  }, [chatId, restores, setInput]);
 
   useEffect(() => {
     if (chatId && chat?.has_unread) void chatApi.read(chatId).catch(() => {});
@@ -313,12 +330,12 @@ export function ChatWindow({
 
   // 翻附件的顺序：对话里每条消息的附件，按消息先后
   const attachmentSequence = useMemo(() => messages.flatMap((m) => m.attachments), [messages]);
-  const showSkeleton = Boolean(chatId) && loadedFor !== chatId && messages.length === 0 && !optimistic;
+  const showSkeleton = Boolean(chatId) && messagesQuery.isPending && !optimistic;
   const empty = !showSkeleton && messages.length === 0 && !headRun && !optimistic;
   /** 任务引用只跟着第一条消息走 */
   const firstRef = empty ? ref : null;
   useEffect(() => {
-    const el = scroller.current;
+    const el = scrollEl;
     const content = el?.firstElementChild;
     if (!el || !content || typeof ResizeObserver === 'undefined') return;
     const follow = new ResizeObserver(() => {
@@ -327,51 +344,26 @@ export function ChatWindow({
     follow.observe(el);
     follow.observe(content);
     return () => follow.disconnect();
-  }, [empty]);
+  }, [scrollEl, showSkeleton]);
 
   const { messages: runMessages } = useRunMessages(headRun, true, Boolean(headRun));
-  useTeamEvents((e) => {
-    if (!chatId) return;
-    const p = (e.payload ?? {}) as Record<string, unknown>;
-    if (e.type === 'reset') {
-      reload();
-      setRestoreTick((n) => n + 1);
-    } else if (e.type.startsWith('chat:') && p.chat_id === chatId) {
-      if (e.type === 'chat:quick_actions') {
-        const id = String(p.message_id ?? '');
-        const actions = (p.quick_actions as ChatQuickAction[] | undefined) ?? [];
-        setMessages((list) => list.map((m) => (m.id === id ? { ...m, quick_actions: actions } : m)));
-      }
-      if (e.type === 'chat:message' || e.type === 'chat:done') reload();
-      if (e.type === 'chat:done') setRestoreTick((n) => n + 1);
-    } else if (e.type.startsWith('run:') && p.chat_id === chatId) loadPending();
-  });
-
   /** 滚到顶自动补更早的一页（照 Multica startReached）；同一时刻只补一页 */
   const loadOlder = async () => {
     if (!chatId || !cursor || olderBusy.current) return;
     olderBusy.current = true;
     setLoadingOlder(true);
-    olderAnchor.current = scroller.current?.scrollHeight ?? null;
     try {
       const page = await chatApi.messages(chatId, cursor);
-      setMessages((list) => [...page.messages, ...list]);
-      setCursor(page.has_more ? page.next_cursor : null);
+      teamQueryClient.setQueryData<ChatMessagesData>(chatDetailKeys.messages(chatId), (prev) =>
+        prev ? { messages: [...page.messages, ...prev.messages], cursor: page.has_more ? page.next_cursor : null } : prev,
+      );
     } catch (e) {
-      olderAnchor.current = null;
       toast.error(decodeTeamError(e).message);
     } finally {
       olderBusy.current = false;
       setLoadingOlder(false);
     }
   };
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (el && olderAnchor.current !== null) {
-      el.scrollTop += el.scrollHeight - olderAnchor.current;
-      olderAnchor.current = null;
-    }
-  }, [messages]);
   // 一页消息还撑不满窗口（不会触发滚动）时接着补，直到能滚动或补完
   useEffect(() => {
     const el = scroller.current;
@@ -420,8 +412,9 @@ export function ChatWindow({
         body,
         files.map((a) => a.id),
       );
-      if (!res.queued) setMessages((list) => (list.some((m) => m.id === res.message.id) ? list : [...list, res.message]));
-      if (chat) reload();
+      if (!res.queued) appendLocal(target.id, res.message);
+      void teamQueryClient.invalidateQueries({ queryKey: chatDetailKeys.messages(target.id) });
+      if (chat) loadPending();
       onSent(target);
     } catch (e) {
       setError(decodeTeamError(e).message);
@@ -439,7 +432,7 @@ export function ChatWindow({
       await chatApi.stop(headRun);
       await loadMessages();
       loadPending();
-      setRestoreTick((n) => n + 1);
+      loadRestores();
     } catch (e) {
       setError(decodeTeamError(e).message);
     }
@@ -464,7 +457,7 @@ export function ChatWindow({
       await chatApi.stop(active_run_id).catch(() => {}); // 那一轮刚好自己结束了也没关系，这条照样是下一个
       await loadMessages();
       loadPending();
-      setRestoreTick((n) => n + 1);
+      loadRestores();
     } catch {
       toast.error(t('queue.steerFailed'));
       reload();
@@ -524,6 +517,55 @@ export function ChatWindow({
     [empId, name, employee?.can_manage],
   );
   const title = chat ? chat.title || t('untitled') : t('window.newChat');
+
+  // 往头部补更早的消息时，Virtuoso 靠 firstItemIndex 往前减来保持看着的那条不动
+  const indexBase = useRef<{ chatId: string | null; firstId: string | null; index: number }>({ chatId: null, firstId: null, index: FIRST_ITEM_INDEX });
+  const firstItemIndex = (() => {
+    const b = indexBase.current;
+    const first = messages[0]?.id ?? null;
+    if (b.chatId !== chatId) indexBase.current = { chatId, firstId: first, index: FIRST_ITEM_INDEX };
+    else if (first !== b.firstId) {
+      const at = b.firstId ? messages.findIndex((m) => m.id === b.firstId) : -1;
+      if (at > 0) b.index -= at;
+      b.firstId = first;
+    }
+    return indexBase.current.index;
+  })();
+  const optimisticMessage = useMemo<ChatMessage | null>(
+    () =>
+      optimistic
+        ? { id: 'optimistic', chat_id: chatId ?? '', role: 'user', content: optimistic, run_id: null, failure_reason: null, elapsed_ms: null, created_at: '', attachments: [], quick_actions: [] }
+        : null,
+    [optimistic, chatId],
+  );
+  const liveRunId = pending?.run_id ?? null;
+  const rows = useMemo<Row[]>(
+    () => [
+      ...messages.map((m): Row => ({ kind: 'msg', m })),
+      ...(optimisticMessage ? [{ kind: 'optimistic', m: optimisticMessage } as Row] : []),
+      ...(liveRunId ? [{ kind: 'live', runId: liveRunId } as Row] : []),
+    ],
+    [messages, optimisticMessage, liveRunId],
+  );
+  const canRetryLast = !headRun && !blocked;
+  const renderRow = useCallback(
+    (_index: number, row: Row) => (
+      // 行与行之间的 20px 用上下内边距：Virtuoso 量不到外边距
+      <div className="py-2.5">
+        {row.kind === 'live' ? (
+          pending && <LiveSteps pending={pending} runMessages={runMessages} />
+        ) : (
+          <MessageBubble
+            m={row.m}
+            who={row.kind === 'msg' ? who : undefined}
+            onDetails={openDetails}
+            onRetry={row.kind === 'msg' && row.m === lastMessage && row.m.failure_reason && row.m.run_id && canRetryLast ? retry : undefined}
+          />
+        )}
+      </div>
+    ),
+    [pending, runMessages, who, openDetails, lastMessage, canRetryLast, retry],
+  );
 
   const composer = (
     <DraftChatComposer
@@ -738,7 +780,7 @@ export function ChatWindow({
               </div>
             )}
             <div
-              ref={scroller}
+              ref={setScroller}
               className="min-h-0 flex-1 overflow-auto px-4 py-4"
               aria-label={t('window.messages')}
               onScroll={(e) => {
@@ -748,36 +790,26 @@ export function ChatWindow({
               }}
             >
               <PreviewSequenceProvider items={attachmentSequence}>
-              <div className="mx-auto flex max-w-3xl flex-col gap-5">
-                {showSkeleton && <ChatMessageSkeleton />}
-                {messages.map((m, i) => (
-                  <MessageBubble
-                    key={m.id}
-                    m={m}
-                    who={who}
-                    onDetails={openDetails}
-                    onRetry={i === messages.length - 1 && m.failure_reason && m.run_id && !headRun && !blocked ? retry : undefined}
-                  />
-                ))}
-                {optimistic && (
-                  <MessageBubble
-                    m={{
-                      id: 'optimistic',
-                      chat_id: chatId ?? '',
-                      role: 'user',
-                      content: optimistic,
-                      run_id: null,
-                      failure_reason: null,
-                      elapsed_ms: null,
-                      created_at: '',
-                      attachments: [],
-                      quick_actions: [],
-                    }}
-                    onDetails={openDetails}
-                  />
+                {showSkeleton ? (
+                  <div className="mx-auto max-w-3xl">
+                    <ChatMessageSkeleton />
+                  </div>
+                ) : (
+                  scrollEl && (
+                    <Virtuoso
+                      key={chatId ?? 'new'}
+                      className="mx-auto w-full max-w-3xl"
+                      customScrollParent={scrollEl}
+                      data={rows}
+                      firstItemIndex={firstItemIndex}
+                      initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
+                      increaseViewportBy={VIEWPORT_EXTRA}
+                      computeItemKey={chatRowKey}
+                      followOutput={followOutput}
+                      itemContent={renderRow}
+                    />
+                  )
                 )}
-                {pending?.run_id && <LiveSteps pending={pending} runMessages={runMessages} />}
-              </div>
               </PreviewSequenceProvider>
             </div>
           </div>

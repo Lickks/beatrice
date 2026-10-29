@@ -5,7 +5,7 @@
  *   员工 / 运行状态类事件 1s 防抖，窗口内第一条事件起算（连续事件不顺延），在途时再来的事件合并成一次尾部刷新，
  *   刷新前先 cancelQueries，免得请求早于事件发出、却在事件之后落地
  * - key 里的空间取事件自己的 `space_id`：别的空间的缓存只被标成过期（没人看就不请求），切回去时才重取
- * - 任务详情页的缓存（任务、时间线、运行等）由 `issueDetailSync.ts` 增量更新
+ * - 任务详情页的缓存（任务、时间线、运行等）由 `issueDetailSync.ts` 增量更新，对话窗的缓存（消息、在跑 / 排队、待恢复输入）由 `chatSync.ts` 增量更新
  * - `reset`（main 补不齐事件）等于重连：全部缓存失效，在看的立刻重取
  * - `run:message`（流式消息，极频繁）不触发失效：交给 `runMessages.ts` 的 sink 写进「已有条目」的运行消息缓存，100ms 一并写
  */
@@ -13,6 +13,7 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query';
 
 import { useTeamEvents, type TeamEvent } from '../events';
 import { teamQueryClient } from './client';
+import { createChatSync } from './chatSync';
 import { createIssueDetailSync } from './issueDetailSync';
 import { createRunMessageSink, RUN_MESSAGE_EVENT } from './runMessages';
 import type { TeamRunMessage } from '../issues/types';
@@ -112,6 +113,7 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const runMessages = createRunMessageSink(qc);
   const issueDetail = createIssueDetailSync(qc);
+  const chatDetail = createChatSync(qc);
 
   // 每个空间一份「状态类」刷新：脏 key 累积，第一条事件起 1s 后刷一次，在途时来的事件刷完再补一次
   const state = new Map<string, { timer?: ReturnType<typeof setTimeout>; inFlight: boolean; dirty: Map<string, QueryKey> }>();
@@ -159,6 +161,7 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       if (event.type === RUN_MESSAGE_EVENT) return runMessages.push(payloadOf(event) as unknown as TeamRunMessage);
       if (IGNORED.has(event.type)) return;
       issueDetail.handle(event);
+      chatDetail.handle(event);
       const spaceId = event.space_id ?? (typeof payloadOf(event).space_id === 'string' ? (payloadOf(event).space_id as string) : null);
       for (const rule of REFRESH_MAP) {
         if (!event.type.startsWith(rule.prefix)) continue;
@@ -172,6 +175,7 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       disposed = true;
       runMessages.dispose();
       issueDetail.dispose();
+      chatDetail.dispose();
       timers.forEach(clearTimeout);
       timers.clear();
       state.forEach((s) => s.timer && clearTimeout(s.timer));

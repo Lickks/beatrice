@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../../query/client';
+import { createRealtimeSync, type RealtimeSync } from '../../query/realtime';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn(async () => true));
 /** 每次渲染注册的实时事件回调；emit 时都叫一遍（状态更新都是函数式的，旧回调也安全） */
@@ -32,7 +33,11 @@ vi.mock('../../events', () => ({
     events.handlers.add(h);
   },
 }));
-const emit = (type: string, payload: unknown) => act(() => events.handlers.forEach((h) => h({ type, payload })));
+const emit = (type: string, payload: unknown) =>
+  act(() => {
+    events.handlers.forEach((h) => h({ type, payload }));
+    sync.handle({ type, space_id: 's1', payload } as never);
+  });
 vi.mock('../../nav', async (orig) => ({ ...(await orig<typeof import('../../nav')>()), useTeamSpaceId: () => 's1' }));
 vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
 
@@ -113,8 +118,11 @@ function renderAt(url: string) {
   );
 }
 
+/** 对话缓存靠实时同步更新：emit 的事件也送给它 */
+let sync: RealtimeSync;
 beforeEach(() => {
   teamQueryClient.clear();
+  sync = createRealtimeSync(teamQueryClient);
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
@@ -128,6 +136,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  sync.dispose();
   vi.unstubAllGlobals();
 });
 
@@ -629,6 +638,41 @@ describe('ChatPage', () => {
     expect(loads).toHaveLength(1);
     fireEvent.scroll(scroller); // 补完了不再请求
     expect(api.get.mock.calls.filter((c) => String(c[0]).includes('before='))).toHaveLength(1);
+  });
+
+  it('the message list is virtual, and a pushed chat:message lands in the cache without refetching the history', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'first', null)], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    const { container } = renderAt('/team/s1/chat?session=c1');
+    await screen.findByText('first');
+    expect(container.querySelector('[aria-label="window.messages"] [data-virtuoso-stub]')).toBeTruthy();
+    emit('chat:message', { chat_id: 'c1', message: msg('m2', 'assistant', 'pushed reply', 'r1', { quick_actions: [] }) });
+    expect(await screen.findByText('pushed reply')).toBeTruthy();
+    expect(api.get.mock.calls.filter((c) => String(c[0]).startsWith('/team/v1/chats/c1/messages'))).toHaveLength(1);
+    // 同一条再推一次（自己发的消息有回声）不重复
+    emit('chat:message', { chat_id: 'c1', message: msg('m2', 'assistant', 'pushed reply', 'r1', { quick_actions: [] }) });
+    expect(screen.getAllByText('pushed reply')).toHaveLength(1);
+  });
+
+  it('switching away and back shows the cached history at once instead of the skeleton', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1'), chat('c2')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'in c1', null)], has_more: false, next_cursor: null },
+      '/team/v1/chats/c2/messages?limit=50': { messages: [msg('m2', 'user', 'in c2', null)], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+      '/team/v1/chats/c2/pending': { run_id: null, status: null, queued: [] },
+    });
+    renderAt('/team/s1/chat?session=c1');
+    await screen.findByText('in c1');
+    fireEvent.click(await screen.findByText('Chat c2'));
+    await screen.findByText('in c2');
+    fireEvent.click(await screen.findByText('Chat c1'));
+    expect(screen.getByText('in c1')).toBeTruthy();
+    expect(document.querySelector('[data-chat-skeleton]')).toBeNull();
+    expect(api.get.mock.calls.filter((c) => String(c[0]) === '/team/v1/chats/c1/messages?limit=50')).toHaveLength(1);
   });
 
   it('a running row has an inline stop: first click asks, "keep" backs out, "stop" cancels the head run', async () => {
