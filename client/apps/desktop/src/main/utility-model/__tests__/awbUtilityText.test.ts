@@ -89,7 +89,7 @@ describe('AWB 产品模式的 utility text 分流', () => {
     await requestUtilityText(maker, 'prompt', { maxTokens: 30 });
 
     const [request] = awbOneShot.mock.calls[0]!;
-    expect(request).toEqual({ prompt: 'prompt', maxTokens: 30 });
+    expect(request).toEqual({ prompt: 'prompt', agentKind: 'claude-code', maxTokens: 30 });
     expect(request).not.toHaveProperty('model');
   });
 

@@ -246,29 +246,23 @@ class RpcRouter:
         return modelsmod.list_models(operator=ctx.operator)
 
     def _resolve_oneshot_engine(self, params: dict[str, Any]) -> str:
-        """辅助调用的 agent 参数 → 平台引擎名。**兼容旧客户端**——升级前的桌面
-        从不传这个参数，而那时这条通道一律按 Claude 处理；缺省成 claude-code 只
-        在这里允许，新代码一律显式传 agent。传了就必须是已知引擎，不静默纠正。
-
-        缺省 = claude 不是「漏改」：老客户端的辅助调用本来就走 Claude，缺省复现
-        的正是它升级前的行为。反过来，若让 codex 会话也缺省落到 claude，Codex 的
-        碎活会花掉平台 Claude 凭证 —— 所以新客户端必须真的把 agent 传上来。
+        """辅助调用的 agent 参数 → 平台引擎名。agent 必填且必须是已知引擎，不静默
+        纠正：缺省成 claude 的话，Codex 会话的碎活会花掉平台 Claude 凭证。
         """
-        agent = str(params.get("agent") or params.get("agent_kind") or "").strip() or "claude-code"
+        agent = str(params.get("agent") or "").strip()
         if agent not in AGENT_KINDS:
-            raise RpcError(f"agent must be one of {AGENT_KINDS}", "bad_params")
+            raise RpcError(f"agent required, one of: {' | '.join(AGENT_KINDS)}", "bad_params")
         return ENGINE_CODEX if agent == "codex" else ENGINE_CLAUDE
 
     def model_oneshot(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """单次文本补全，给桌面的辅助功能（提交信息生成等）用。
 
-        params: prompt（必填），model / max_tokens / agent 可选。返回
+        params: prompt / agent 必填，model / max_tokens 可选。返回
         `{text, model, elapsedMs}`。不是聊天通道：无工具、无流式、无上下文，
         prompt / max_tokens / 输出长度都有上限，并走独立限流桶。
 
         ``agent`` 决定用哪个引擎的目录、辅助模型标记、凭证与 wire 协议（Claude
-        讲 Anthropic Messages，Codex 讲 Responses）；缺省 claude-code 只为兼容
-        旧客户端，见 `_resolve_oneshot_engine`。
+        讲 Anthropic Messages，Codex 讲 Responses）。
         """
         require_operator(ctx)
         assert ctx.operator is not None
@@ -280,7 +274,7 @@ class RpcRouter:
                 ctx.operator,
                 prompt=params.get("prompt"),
                 model=params.get("model"),
-                max_tokens=params.get("max_tokens") or params.get("maxTokens"),
+                max_tokens=params.get("max_tokens"),
                 engine=self._resolve_oneshot_engine(params),
             )
         except OneShotError as e:
@@ -294,7 +288,7 @@ class RpcRouter:
         模型在 codex 那边根本不存在 —— 失败发生在发第一条消息的时候，离这里很远。
         """
         require_operator(ctx)
-        agent = str(params.get("agent") or params.get("agent_kind") or "").strip()
+        agent = str(params.get("agent") or "").strip()
         if agent not in AGENT_KINDS:
             raise RpcError(
                 f"agent required, one of: {' | '.join(AGENT_KINDS)}", "bad_params"
@@ -1607,21 +1601,18 @@ class RpcRouter:
         }
 
     def _resolve_plugin_agent(self, params: dict[str, Any]) -> str:
-        """插件接口的 agent 参数。**兼容旧客户端**——升级前的桌面从不传这个
-        参数，一律按 Claude 插件处理；缺省成 claude-code 只在这里允许，新代码
-        一律显式传 agent。传了就必须是已知引擎，不静默纠正成 claude-code。
-        """
-        agent = str(params.get("agent") or "").strip() or "claude-code"
+        """插件接口的 agent 参数：必填，且必须是已知引擎，不静默纠正成 claude-code。"""
+        agent = str(params.get("agent") or "").strip()
         if agent not in AGENT_KINDS:
-            raise RpcError(f"agent must be one of {AGENT_KINDS}", "bad_params")
+            raise RpcError(f"agent required, one of: {' | '.join(AGENT_KINDS)}", "bad_params")
         return agent
 
     def _optional_plugin_marketplace(self, params: dict[str, Any]) -> str | None:
         """插件的 marketplace，用于消歧同名插件；不传就是 None。
 
-        可选而不是必填：旧客户端只会发 ``name``，而列表里同名插件来自不同
-        marketplace 是常见情况（平台 zip 装的在 ``beatrice-local``，AI 自己
-        ``codex plugin add`` 装的在它自己的 marketplace）。不传时 fs 层按列表
+        可选而不是必填：目录导入的 Claude 插件没有 marketplace，而列表里同名插件
+        来自不同 marketplace 是常见情况（平台 zip 装的在 ``beatrice-local``，AI
+        自己 ``codex plugin add`` 装的在它自己的 marketplace）。不传时 fs 层按列表
         顺序取第一个匹配，行为与用户看到的第一项一致。
         """
         raw = params.get("marketplace")
@@ -1753,7 +1744,7 @@ class RpcRouter:
         """List plugins for one engine.
 
         params:
-          - agent?: ``claude-code``(默认，兼容旧客户端) | ``codex``。
+          - agent: ``claude-code`` | ``codex``（必填）。
         """
         require_operator(ctx)
         assert ctx.operator is not None
@@ -1808,7 +1799,7 @@ class RpcRouter:
         if not name:
             raise RpcError("name required", "bad_params")
         # marketplace 用于在多个 marketplace 有同名插件时选中用户点的那个。
-        # 旧客户端不传，fs 层会退化成按列表顺序取第一个匹配。
+        # 没有 marketplace 的插件（目录导入）不传，fs 层按列表顺序取第一个匹配。
         marketplace = self._optional_plugin_marketplace(params)
         try:
             if agent == "codex":

@@ -259,8 +259,9 @@ async function requestAwbServerText(
     const { awbModelOneShot } = await import('../awb/modelOneShot.js');
     const text = await awbModelOneShot({
       prompt,
-      // 引擎决定用哪套目录/标记/协议；调用方没给就按旧行为交给 Server 兜 Claude。
-      agentKind: opts?.agentKind,
+      // 引擎决定用哪套目录/标记/协议。help 路由、会话摘要这类不绑会话引擎的辅助调用
+      // 没有 agentKind，明确按 Claude 目录走（Server 要求 agent 必填，不替我们兜底）。
+      agentKind: opts?.agentKind ?? 'claude-code',
       ...(opts?.maxTokens === undefined ? {} : { maxTokens: opts.maxTokens }),
       ...(model ? { model } : {}),
     });

@@ -33,7 +33,7 @@ export interface CommitMessageSuggestDeps {
   oneShotAwb: (request: {
     prompt: string;
     maxTokens?: number;
-    agentKind?: AgentKind;
+    agentKind: AgentKind;
   }) => Promise<string | null>;
 }
 
@@ -42,7 +42,7 @@ export interface CommitMessageSuggestDeps {
 async function defaultAwbOneShot(request: {
   prompt: string;
   maxTokens?: number;
-  agentKind?: AgentKind;
+  agentKind: AgentKind;
 }) {
   const { awbModelOneShot } = await import('../awb/modelOneShot.js');
   return awbModelOneShot(request);
