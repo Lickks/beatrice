@@ -1620,7 +1620,9 @@ class ControlPlaneService:
                 if not isinstance(row, dict):
                     continue
                 raw_name = str(row.get("operator") or "unknown")
-                name = users_by_id.get(raw_name, raw_name)
+                # 节点上没有账号记录的 id（账号迁走后留下的历史用量）显示成 ``op#<id>``。
+                owner_id = raw_name[3:] if raw_name.startswith("op#") else raw_name
+                name = users_by_id.get(owner_id, raw_name)
                 daily_rows = []
                 for daily_row in row.get("daily") or []:
                     if not isinstance(daily_row, dict):
@@ -1638,7 +1640,7 @@ class ControlPlaneService:
                 mapped.append(
                     {
                         "operator": name,
-                        "operator_id": raw_name if raw_name in users_by_id else "",
+                        "operator_id": owner_id if owner_id in users_by_id else "",
                         "input_tokens": int(row.get("input_tokens") or 0),
                         "output_tokens": int(row.get("output_tokens") or 0),
                         "cache_read_tokens": int(row.get("cache_read_tokens") or 0),

@@ -1555,6 +1555,45 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertEqual(len(requested), 2)
             self.assertTrue(all(row["params"] == {"start_date": "2026-08-18", "end_date": "2026-08-18"} for row in requested))
 
+    def test_usage_names_history_left_on_a_node_after_the_account_moved_away(self) -> None:
+        import json
+
+        class NodeResponse:
+            def __init__(self, payload): self.payload = payload
+            def __enter__(self): return self
+            def __exit__(self, *_): return None
+            def read(self): return json.dumps({"result": self.payload}).encode()
+
+        store = sqlite_control_store()
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_cp.control_store.ControlStore", return_value=store
+        ):
+            settings = Settings(role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
+                                control_signing_key_path=Path(tmp) / "signing.key")
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            service.create_node(name="node-a", public_url="https://node-a.example")
+            user = service.create_user(username="alice", password="pw-123456", display_name="Alice")["user"]
+
+            def urlopen(request, timeout=0):
+                return NodeResponse({
+                    "totals": {"total_tokens": 5, "turns": 1, "operators": 1},
+                    "daily": [{"day": "2026-08-18", "total_tokens": 5, "turns": 1, "sessions": 1}],
+                    "models": [],
+                    "per_operator": [{"operator": f"op#{user['id']}", "total_tokens": 5, "turns": 1,
+                                      "daily": [{"day": "2026-08-18", "total_tokens": 5}]}],
+                })
+
+            with patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=urlopen):
+                result = client.post("/rpc", headers={"Authorization": "Bearer admin-test"}, json={
+                    "method": "admin_usage_overview",
+                    "params": {"start_date": "2026-08-18", "end_date": "2026-08-18"},
+                }).json()["result"]
+
+            row = result["per_node"][0]["per_operator"][0]
+            self.assertEqual(row["operator"], "alice")
+            self.assertEqual(row["operator_id"], user["id"])
+
     def test_usage_keeps_failed_nodes_in_per_node(self) -> None:
         import json
         import urllib.error
