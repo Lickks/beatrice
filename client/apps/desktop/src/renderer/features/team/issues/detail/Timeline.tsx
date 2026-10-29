@@ -54,6 +54,7 @@ import { ActorAvatar, useStatusLabel } from '../pickers';
 import type { ActivityEntry, TeamComment, TeamIssue, TeamRun, TeamSupplement, TimelineEntry } from '../types';
 import { CommentComposer } from './CommentComposer';
 import { LazyReplyComposer } from './LazyReplyComposer';
+import { revealThread } from './reveal';
 import { useCommentFocus } from './commentFocus';
 import { useFindHit } from './IssueFind';
 import { retryPath, useRunAction } from './ExecutionLog';
@@ -969,6 +970,7 @@ function Thread({
               onSent={(c) => {
                 if (edits.upsert) edits.upsert(c);
                 else onChanged();
+                revealThread(root.id);
               }}
             />
           </div>

@@ -44,6 +44,7 @@ import { CreateIssueDialog } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
 import { CommentComposer } from '../issues/detail/CommentComposer';
 import { CommentFocusContext, commentLandingTarget, useCommentLanding } from '../issues/detail/commentFocus';
+import { revealThread } from '../issues/detail/reveal';
 import { DeliverablesSection } from '../issues/detail/DeliverablesSection';
 import { DuplicatesSection } from '../issues/detail/DuplicatesSection';
 import { AgentActivityChip } from '../issues/detail/AgentActivityChip';
@@ -564,7 +565,7 @@ export function IssueDetailBody({
             <PreviewSequenceProvider items={attachmentSequence}>
             <IssueDescription issue={issue} onIssue={mergeIssue} onReload={detail.loadIssue} onError={(m) => m && toast.error(m)} />
             <SubIssues issue={issue} data={detail.children} onChanged={detail.loadChildren} />
-            <section className="mt-8" aria-label={t('detail.activity')}>
+            <section className="mt-8" aria-label={t('detail.activity')} data-timeline-end>
               <h2 className="mb-2 text-sm font-medium">{t('detail.activity')}</h2>
               <CommentFocusContext.Provider value={commentFocus}>
                 {detail.timelineLoaded ? (
@@ -599,11 +600,19 @@ export function IssueDetailBody({
             />
                         {/* 评论框吸在中栏底部（照 Multica，设置「个人 · 评论」可关），长时间线里不用先滚到底再写；垫底色（开壁纸时只留一层顶部渐隐的背后模糊，不带底色，见 globals.css .team-comment-dock），下面滚过的评论不会从框底下露出来 */}
             <div
+              data-comment-dock
               className={cn('pb-4 pt-3', composerPrefs.sticky && 'team-comment-dock sticky bottom-0 z-10')}
               data-sticky={composerPrefs.sticky || undefined}
               data-find-ignore
             >
-              <CommentComposer issue={issue} runs={detail.runs} onSent={detail.addComment} />
+              <CommentComposer
+                issue={issue}
+                runs={detail.runs}
+                onSent={(c) => {
+                  detail.addComment(c);
+                  revealThread(c.thread_root_id || c.id);
+                }}
+              />
             </div>
           </div>
         </div>

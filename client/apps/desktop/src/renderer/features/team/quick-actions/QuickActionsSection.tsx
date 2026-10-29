@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { ActorAvatar } from '../inbox/ActorAvatar';
+import { revealTimelineEnd } from '../issues/detail/reveal';
 import {
   outcomeMessage,
   quickActionErrorText,
@@ -45,6 +46,7 @@ export function QuickActionsSection({ spaceId, issueId }: { spaceId: string; iss
       const name = action.target_name || t('section.targetFallback');
       const { message, kind } = outcomeMessage(t, comment.trigger_outcomes?.[0], name);
       toast[kind](message);
+      revealTimelineEnd();
     } catch (error) {
       if (decodeTeamError(error).code === 'invocation_not_allowed') setBlocked(action);
       else toast.error(quickActionErrorText(t, error));

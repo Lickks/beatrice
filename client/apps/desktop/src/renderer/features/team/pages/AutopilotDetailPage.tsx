@@ -60,6 +60,7 @@ import {
 import { DeliveryDetailDialog, WebhookPayloadPreview } from '../autopilots/DeliveryDetail';
 import { TriggersSection } from '../autopilots/TriggersSection';
 import { LoadFailed, Skeleton } from '../components/LoadStates';
+import { revealBottom } from '../components/scrollFollow';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { teamPath, useTeamSpaceId } from '../nav';
@@ -136,6 +137,9 @@ const VERSION_FIELD: Record<string, string> = {
 const CREATED_FIELDS = 6;
 
 const HISTORY_ID = 'autopilot-run-history';
+
+/** 立即运行 / 重放后新记录出现在运行历史里，长出来了就把历史带进视口 */
+const revealHistory = () => revealBottom(() => document.getElementById(HISTORY_ID), undefined, true);
 
 /** 链接样式（任务名）：常驻淡下划线，悬停加深 */
 const LINK = 'underline decoration-[var(--border-default)] underline-offset-2 hover:decoration-current';
@@ -313,6 +317,7 @@ export function AutopilotDetailPage() {
       if (run.status === 'skipped') toast.warning(skipText(t, run));
       else toast.success(t('detail.triggered'));
       load();
+      revealHistory();
     } catch (error) {
       toast.error(autopilotErrorText(t, error));
     } finally {
@@ -360,7 +365,8 @@ export function AutopilotDetailPage() {
   const openIssue = (issueId: string) => navigate(teamPath(spaceId, `issues/${issueId}`));
   const cols = narrow ? 5 : 6;
   const deliveries = runs.filter((r) => r.source === 'webhook');
-  const replay = (d: AutopilotRun) => act(() => teamApi.post(`${base}/runs/${encodeURIComponent(d.id)}/replay`), t('detail.replayed'));
+  const replay = (d: AutopilotRun) =>
+    act(() => teamApi.post(`${base}/runs/${encodeURIComponent(d.id)}/replay`), t('detail.replayed')).then((ok) => ok && revealHistory());
   const grantable = members.filter((m) => m.kind !== 'ai' && m.user_id !== ap.created_by
     && !ap.collaborators.some((c) => c.user_id === m.user_id));
 

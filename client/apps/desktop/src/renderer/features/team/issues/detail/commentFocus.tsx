@@ -6,6 +6,8 @@
  */
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 
+import { scrollParent } from '../../components/scrollFollow';
+
 export interface CommentFocus {
   /** 要定位的评论，落地后仍保留（展开过的不再收回） */
   target: string | null;
@@ -38,14 +40,6 @@ export function commentLandingTarget(
 const HIGHLIGHT_MS = 2500;
 /** 等元素出现 / 高度稳定最多这么多帧（约 0.5 秒） */
 const MAX_FRAMES = 30;
-
-function scrollParent(el: HTMLElement): HTMLElement | null {
-  for (let p = el.parentElement; p; p = p.parentElement) {
-    const { overflowY } = getComputedStyle(p);
-    if ((overflowY === 'auto' || overflowY === 'scroll') && p.scrollHeight > p.clientHeight) return p;
-  }
-  return null;
-}
 
 /**
  * 时间线加载好（`ready`）后滚到 `commentId` 并高亮，返回正在高亮的评论 id。每个 id 只落地一次。

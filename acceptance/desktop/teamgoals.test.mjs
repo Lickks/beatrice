@@ -276,3 +276,24 @@ test(acc.case('D-453', '收件箱里的目标通知写目标标题和类型，�
   await until(async () => (await hash()).includes('/inbox'), '目标页面包屑「收件箱」没回到收件箱');
   await until(async () => (await row.getAttribute('aria-current')) === 'true', '回到收件箱后没有选中原来那条通知');
 });
+
+test(acc.case('D-1806', '目标详情页发留言：动态已经很长、页面停在最下面的留言框，发完页面跟着滚，新留言和留言框都留在视口里'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const goal = await newGoal(me.token, space.id, emp);
+  for (let i = 0; i < 12; i++) {
+    await api('POST', `/team/v1/goals/${goal.id}/comments`, { token: me.token, body: { content: `acc 填充 ${i}\n\n第二行\n\n第三行` } });
+  }
+  await go(page, `#/team/${space.id}/goals/${goal.id}`);
+  const box = page.getByRole('textbox', { name: '留言', exact: true });
+  await box.waitFor();
+  await box.scrollIntoViewIfNeeded();
+  await box.fill('acc 新留言');
+  await press(page.getByRole('button', { name: '留言', exact: true }));
+
+  const mine = page.getByText('acc 新留言', { exact: true }).last();
+  await until(async () => {
+    const inView = (loc) => loc.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight && el.getBoundingClientRect().bottom > 0);
+    return (await inView(mine)) && (await inView(box));
+  }, '发完留言后，新留言或留言框掉到了视口外');
+});

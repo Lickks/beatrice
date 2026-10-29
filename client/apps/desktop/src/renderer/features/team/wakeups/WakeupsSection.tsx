@@ -20,6 +20,7 @@ import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
 import { useTeamEvents } from '../events';
+import { revealTimelineEnd } from '../issues/detail/reveal';
 import { useConditionNames } from './useConditionNames';
 import {
   childDonePath,
@@ -254,8 +255,10 @@ export function useWakeupActions(wakeup: Wakeup, onChanged: () => void) {
       await fn();
       if (done) toast.success(done);
       onChanged();
+      return true;
     } catch (e) {
       toastWakeupError(t, e, fallback);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -400,7 +403,7 @@ function WakeupRow({
                       () => teamApi.post(`${path}/trigger`),
                       t('detail.wake_now_error'),
                       t('detail.wake_now_done', { agent: wakeup.employee_name }),
-                    )
+                    ).then((ok) => ok && revealTimelineEnd())
                   }
                 >
                   <Play size={12} /> {t('detail.wake_now')}

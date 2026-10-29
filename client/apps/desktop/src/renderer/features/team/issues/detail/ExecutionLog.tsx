@@ -44,6 +44,7 @@ import { fmtCost, fmtTokens } from '../../usage/model';
 import { RunFailureNotice, useFailure } from './RunFailureNotice';
 import { RunCostBars } from './RunCostBars';
 import { RunsDialog } from './RunsDialog';
+import { revealRetry } from './reveal';
 import { buildRunTimeline } from './runTimeline';
 import { EXECUTION_LOG_ID, hasUsage, runElapsedMs, runTokens, shortModel, useNow } from './runTime';
 
@@ -64,13 +65,14 @@ export function useRunAction(onChanged: () => void) {
   const sent = useRef(new Set<string>());
   const [, rerender] = useState(0);
   const [failures, setFailures] = useState(0);
-  const call = async (path: string) => {
+  const call = async (path: string, run?: { trigger_comment_id?: string | null }) => {
     if (sent.current.has(path)) return false;
     sent.current.add(path);
     rerender((n) => n + 1);
     try {
       await teamApi.post(path);
       onChanged();
+      if (path.endsWith('/retry')) revealRetry(run?.trigger_comment_id);
       return true;
     } catch (e) {
       sent.current.delete(path);
@@ -104,7 +106,7 @@ export function useRunActions(onChanged: () => void) {
     if (ok) void call(`/team/v1/runs/${run.id}/cancel`);
     return ok;
   };
-  const retry = (run: TeamRun) => void call(retryPath(run));
+  const retry = (run: TeamRun) => void call(retryPath(run), run);
   return { failures, stop, retry, retrying: (run: TeamRun) => pending(retryPath(run)) };
 }
 
@@ -346,7 +348,7 @@ export function FailedRunBanner({ runs, onChanged }: { runs: TeamRun[]; onChange
           </Button>
         }
         retrying={pending(retryPath(run))}
-        onRetry={() => void call(retryPath(run))}
+        onRetry={() => void call(retryPath(run), run)}
       />
       <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} onChanged={onChanged} />
     </>
@@ -399,7 +401,7 @@ export function LatestRunChip({ runs, onChanged }: { runs: TeamRun[]; onChanged:
           type="button"
           className="flex shrink-0 items-center gap-0.5 rounded-full px-1 hover:underline disabled:no-underline disabled:opacity-60"
           disabled={pending(retryPath(run))}
-          onClick={() => void call(retryPath(run))}
+          onClick={() => void call(retryPath(run), run)}
         >
           · {t('retry')}
         </button>
@@ -896,7 +898,7 @@ export function RunTranscriptDialog({
                   tone="quiet"
                   disabled={pending(retryPath(view))}
                   onClick={async () => {
-                    if (await call(retryPath(view))) onClose();
+                    if (await call(retryPath(view), view)) onClose();
                   }}
                 >
                   {pending(retryPath(view)) ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <RotateCcw size={12} />}

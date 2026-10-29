@@ -5,7 +5,7 @@
  * 查看数字员工、设为队长、移出小队：鼠标停在成员行上（或焦点在行内）就出三个图标按钮，一次点击（照 Multica）；同一份操作也在行内「⋯」菜单和右键菜单里。
  */
 import { ArrowUpRight, Crown, MoreHorizontal, Plus, Trash2, UserPlus } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -20,6 +20,7 @@ import { useContextMenu } from '../components/contextMenu';
 import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
 import { ActorAvatar } from '../issues/pickers';
+import { revealBottom } from '../components/scrollFollow';
 import { teamPath } from '../nav';
 import type { SpaceMember } from '../spaces/useSpace';
 import { AddSquadMemberDialog } from './AddSquadMemberDialog';
@@ -93,6 +94,7 @@ export function SquadMembersTab({
   const navigate = useNavigate();
   const catalog = useIssueCatalog();
   const [adding, setAdding] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
   // 成员卡片上右键弹「…」那份菜单，记住右键的是哪位
   const ctx = useContextMenu();
   const [menuKey, setMenuKey] = useState('');
@@ -118,7 +120,7 @@ export function SquadMembersTab({
           </>
         )}
       </div>
-      <ul className="flex flex-col gap-2">
+      <ul ref={list} className="flex flex-col gap-2">
         {members.map((m) => {
           const isEmployee = m.member_type === 'employee';
           const isLeader = isEmployee && m.member_id === squad.leader_id;
@@ -245,7 +247,12 @@ export function SquadMembersTab({
         members={spaceMembers}
         employees={employees}
         existing={new Set(members.map((m) => `${m.member_type}:${m.member_id}`))}
-        onAdd={onAdd}
+        onAdd={(type, id, role) =>
+          onAdd(type, id, role).then((ok) => {
+            if (ok) revealBottom(() => list.current, undefined, true);
+            return ok;
+          })
+        }
       />
     </div>
   );

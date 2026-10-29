@@ -208,6 +208,14 @@ export function EnvTab({ employee }: { employee: TeamEmployee }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<EmployeeError | null>(null);
   const [justSaved, markSaved] = useJustSaved();
+  const list = useRef<HTMLDivElement>(null);
+  /** 点「添加变量」的次数：新行画出来后把光标放进它的变量名（浏览器顺带把它滚进视口） */
+  const [addedAt, setAddedAt] = useState(0);
+  useEffect(() => {
+    if (addedAt === 0) return;
+    const keys = list.current?.querySelectorAll<HTMLInputElement>('input[aria-label="' + t('env.key') + '"]');
+    keys?.[keys.length - 1]?.focus();
+  }, [addedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const toRows = (env: Record<string, string> | undefined) => Object.entries(env ?? {}).map(([key, value]) => ({ key, value, shown: false }));
   const asMap = (list: EnvRow[]) => Object.fromEntries(list.filter((r) => r.key.trim()).map((r) => [r.key.trim(), r.value]));
   useEffect(() => {
@@ -243,7 +251,10 @@ export function EnvTab({ employee }: { employee: TeamEmployee }) {
               variant="secondary"
               size="sm"
               compact
-              onClick={() => setRows((r) => [...(r ?? []), { key: '', value: '', shown: true }])}
+              onClick={() => {
+                setRows((r) => [...(r ?? []), { key: '', value: '', shown: true }]);
+                setAddedAt((n) => n + 1);
+              }}
             >
               <Plus size={14} />
               {t('env.add')}
@@ -258,7 +269,7 @@ export function EnvTab({ employee }: { employee: TeamEmployee }) {
         )}
         {rows !== null && rows.length === 0 && <p className="px-4 pb-3.5 text-13 text-[var(--text-secondary)]">{t('env.empty')}</p>}
         {rows !== null && rows.length > 0 && (
-          <div className="flex flex-col gap-2 border-t border-[var(--settings-theme-card-border)] px-4 py-3">
+          <div ref={list} className="flex flex-col gap-2 border-t border-[var(--settings-theme-card-border)] px-4 py-3">
             {rows.map((row, i) => (
               <div key={i} className="flex items-center gap-2">
                 <Input

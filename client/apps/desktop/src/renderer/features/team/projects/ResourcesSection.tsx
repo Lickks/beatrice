@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 
 import { teamApi } from '../api';
+import { revealBottom } from '../components/scrollFollow';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -41,6 +42,7 @@ export function ResourcesSection({
   const [editing, setEditing] = useState<TeamProjectResource | null>(null);
   const [adding, setAdding] = useState(false);
   const focusRef = useRef<HTMLLIElement>(null);
+  const list = useRef<HTMLUListElement>(null);
   const [flash, setFlash] = useState<string | null>(null);
   useEffect(() => {
     if (!focus) return;
@@ -60,6 +62,7 @@ export function ResourcesSection({
       if (editing) await teamApi.del(`/team/v1/project-resources/${editing.id}`);
     }
     onChanged();
+    if (!editing) revealBottom(() => list.current, undefined, true);
   };
 
   const remove = async (res: TeamProjectResource) => {
@@ -81,7 +84,7 @@ export function ResourcesSection({
         </Button>
       </div>
       {resources.length === 0 && <p className="text-xs text-[var(--text-secondary)]">{t('resource.none')}</p>}
-      <ul className="space-y-2">
+      <ul ref={list} className="space-y-2">
         {resources.map((res) => {
           const { kind, detail } = resourceSummary(res, t);
           const title = resourceTitle(res) || kind;

@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { useBackLink, type BackLink } from '../components/backLink';
+import { revealBottom } from '../components/scrollFollow';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { CreateGoalDialog } from '../goals/CreateGoalDialog';
@@ -102,7 +103,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   const backLink = useBackLink(back);
 
   const load = useCallback(() => {
-    teamApi
+    return teamApi
       .get<GoalDetail>(`/team/v1/goals/${encodeURIComponent(goalId)}`)
       .then((g) => {
         setGoal(g);
@@ -110,11 +111,13 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
       })
       .catch(() => setMissing(true));
   }, [goalId]);
-  useEffect(load, [load]);
+  useEffect(() => {
+    void load();
+  }, [load]);
   useTeamEvents((e) => {
     const p = (e.payload ?? {}) as { goal_id?: string; goal?: { id?: string } };
     if (e.type === 'goal:deleted' && (p.goal_id ?? p.goal?.id) === goalId) navigate(teamPath(spaceId, 'goals'));
-    else if (isGoalEvent(e.type) || (e.type.startsWith('issue:') && (!e.space_id || e.space_id === spaceId))) load();
+    else if (isGoalEvent(e.type) || (e.type.startsWith('issue:') && (!e.space_id || e.space_id === spaceId))) void load();
   });
 
   const act = async (path: string, body?: unknown) => {
@@ -122,7 +125,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
     try {
       await teamApi.post(`/team/v1/goals/${goalId}/${path}`, body);
       setError('');
-      load();
+      await load();
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -417,7 +420,13 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
                 size="sm"
                 compact
                 disabled={busy || !comment.trim()}
-                onClick={() => void act('comments', { content: comment.trim() }).then((ok) => ok && setComment(''))}
+                onClick={() =>
+                  void act('comments', { content: comment.trim() }).then((ok) => {
+                    if (!ok) return;
+                    setComment('');
+                    revealBottom(() => commentRef.current);
+                  })
+                }
               >
                 {t('timeline.send')}
               </Button>
