@@ -121,6 +121,17 @@ describe('SquadsPage', () => {
     expect(navigate).toHaveBeenCalledWith('/team/s1/squads/q1');
   });
 
+  it('member column adds a +N circle for the members beyond the previewed ones', async () => {
+    const preview = [sm('employee', 'e1', 'Ann'), sm('employee', 'e2', 'Ben'), sm('employee', 'e3', 'Cat')];
+    serve('owner', {
+      '/team/v1/spaces/s1/squads?include_archived=true': [squad('q1', 'Beta', 'u-bob', { member_count: 5, member_preview: preview })],
+      '/team/v1/spaces/s1/employees': [],
+    });
+    render(<MemoryRouter><SquadsPage /></MemoryRouter>);
+    await screen.findByText('Beta');
+    expect(screen.getByText('+2')).toBeTruthy();
+  });
+
   it('filters by leader / creator, sorts by name / members / created, toggles columns (Multica squads toolbar)', async () => {
     serve('owner', {
       '/team/v1/spaces/s1/squads?include_archived=true': [

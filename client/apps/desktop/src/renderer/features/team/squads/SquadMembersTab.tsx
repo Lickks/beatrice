@@ -199,42 +199,45 @@ export function SquadMembersTab({
                 )}
               </div>
               {hasMenu && (
-                <div className="flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-                  {isEmployee && (
-                    <TeamTip text={t('members.viewEmployee')}>
-                      <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('members.viewEmployeeOf', { name: m.name })}
-                        onClick={() => navigate(employeePath)}>
-                        <ArrowUpRight size={14} />
-                      </Button>
-                    </TeamTip>
-                  )}
-                  {canLead && (
-                    <TeamTip text={t('members.makeLeader')}>
-                      <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('members.makeLeaderOf', { name: m.name })}
-                        className="hover:text-[var(--warning-fg)]" onClick={() => onMakeLeader(m)}>
-                        <Crown size={14} />
-                      </Button>
-                    </TeamTip>
-                  )}
-                  {canRemove && (
-                    <TeamTip text={t('members.remove')}>
-                      <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('members.removeOf', { name: m.name })}
-                        className="hover:text-[var(--error-fg)]" onClick={() => onRemove(m)}>
-                        <Trash2 size={14} />
-                      </Button>
-                    </TeamTip>
-                  )}
+                // 「⋯」常驻在最右；悬停操作簇叠在它左边（absolute），不占位，所以行右侧不会留空
+                <div className="relative shrink-0">
+                  <div className="pointer-events-none absolute right-full top-1/2 mr-1 flex -translate-y-1/2 items-center gap-0.5 rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] p-0.5 opacity-0 shadow-sm transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
+                    {isEmployee && (
+                      <TeamTip text={t('members.viewEmployee')}>
+                        <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('members.viewEmployeeOf', { name: m.name })}
+                          onClick={() => navigate(employeePath)}>
+                          <ArrowUpRight size={14} />
+                        </Button>
+                      </TeamTip>
+                    )}
+                    {canLead && (
+                      <TeamTip text={t('members.makeLeader')}>
+                        <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('members.makeLeaderOf', { name: m.name })}
+                          className="hover:text-[var(--warning-fg)]" onClick={() => onMakeLeader(m)}>
+                          <Crown size={14} />
+                        </Button>
+                      </TeamTip>
+                    )}
+                    {canRemove && (
+                      <TeamTip text={t('members.remove')}>
+                        <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('members.removeOf', { name: m.name })}
+                          className="hover:text-[var(--error-fg)]" onClick={() => onRemove(m)}>
+                          <Trash2 size={14} />
+                        </Button>
+                      </TeamTip>
+                    )}
+                  </div>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <TeamTip text={t('members.menu', { name: m.name })}>
+                        <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('members.menu', { name: m.name })}>
+                          <MoreHorizontal size={14} />
+                        </Button>
+                      </TeamTip>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">{items}</DropdownMenuContent>
+                  </DropdownMenu>
                 </div>
-              )}
-              {hasMenu && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('members.menu', { name: m.name })}>
-                      <MoreHorizontal size={14} />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">{items}</DropdownMenuContent>
-                </DropdownMenu>
               )}
               {menuKey === key && ctx.menu(items)}
             </li>

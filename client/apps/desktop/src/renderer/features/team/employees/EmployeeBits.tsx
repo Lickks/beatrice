@@ -22,7 +22,7 @@ import { teamPath } from '../nav';
 import { formatBytes } from '../skills/skills';
 import { employeeApi, type Access, type TeamEmployee, type Workload } from './types';
 
-const WORKLOAD_DOT: Record<Workload, string> = {
+export const WORKLOAD_DOT: Record<Workload, string> = {
   working: 'bg-[var(--remote-status-ready)]',
   queued: 'bg-[var(--remote-status-progress)]',
   idle: 'bg-[var(--remote-status-disconnected)]',

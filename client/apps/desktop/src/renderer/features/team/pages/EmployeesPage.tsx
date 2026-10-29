@@ -23,7 +23,7 @@ import { useContextMenu } from '../components/contextMenu';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
-import { ACCESS_LEVELS, AccessBadge, EmployeeMenu, FilterMenu, WorkloadBadge, useEmployeeActions } from '../employees/EmployeeBits';
+import { ACCESS_LEVELS, AccessBadge, EmployeeMenu, FilterMenu, WORKLOAD_DOT, WorkloadBadge, useEmployeeActions } from '../employees/EmployeeBits';
 import {
   COLUMN_KEYS,
   EMPTY_FILTERS,
@@ -42,8 +42,9 @@ import {
 } from '../employees/activity';
 import { EmployeeBatchBar, ListDisplayMenu, MultiFilterMenu, Sparkline } from '../employees/EmployeeListControls';
 import { ENGINE_LABEL, ENGINES, workloadOf, type Access, type Engine, type TeamEmployee } from '../employees/types';
-import { useEmployees } from '../employees/useEmployees';
+import { useEmployees, useSpaceMembers } from '../employees/useEmployees';
 import { EmptyState } from '../inbox/EmptyState';
+import { EmployeeHoverCard, MemberFace } from '../members/MemberBits';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { CreateEmployeePage } from './CreateEmployeePage';
 
@@ -85,6 +86,7 @@ function EmployeeList() {
   const { employees, activeRuns, loaded, error, refresh } = useEmployees(spaceId);
   const { activity, runCounts } = useEmployeeStats(spaceId);
   const actions = useEmployeeActions(spaceId, refresh);
+  const members = useSpaceMembers(spaceId);
   // 行上右键弹「⋯」那份菜单：整张表一份，记住右键的是哪位
   const ctx = useContextMenu();
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -242,8 +244,11 @@ function EmployeeList() {
         return e.archived_at ? <span className="text-xs text-[var(--text-tertiary)]">—</span> : <WorkloadBadge {...workloadOf(activeRuns, e.id)} />;
       case 'owner':
         return (
-          <span className="truncate text-xs text-[var(--text-secondary)]" title={e.owner_name}>
-            {e.owner_name}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <MemberFace avatar={members.find((m) => m.user_id === e.owner_id)?.avatar} name={e.owner_name} className="h-4 w-4 text-10" />
+            <span className="truncate text-xs text-[var(--text-secondary)]" title={e.owner_name}>
+              {e.owner_name}
+            </span>
           </span>
         );
       case 'engine':
@@ -392,9 +397,31 @@ function EmployeeList() {
                       </span>
                     )}
                     <span role="cell" className="flex min-w-0 items-center gap-2.5">
-                      <EmployeeAvatar avatar={e.avatar} name={e.name} />
+                      <EmployeeHoverCard employeeId={e.id}>
+                        {/* 状态点在头像右下角（照 Multica showStatusDot）；已归档的头像置灰、没有状态点 */}
+                        <span className="relative inline-flex shrink-0">
+                          <span className={cn('inline-flex', e.archived_at && 'opacity-50 grayscale')}>
+                            <EmployeeAvatar avatar={e.avatar} name={e.name} />
+                          </span>
+                          {!e.archived_at && (
+                            <span
+                              aria-hidden
+                              data-avatar-status={workloadOf(activeRuns, e.id).state}
+                              className={cn(
+                                'absolute -bottom-0.5 -right-0.5 size-2 rounded-full border border-[var(--surface-elevated)]',
+                                WORKLOAD_DOT[workloadOf(activeRuns, e.id).state],
+                              )}
+                            />
+                          )}
+                        </span>
+                      </EmployeeHoverCard>
                       <span className="flex min-w-0 flex-col">
-                        <span className="flex min-w-0 items-center gap-1.5 text-sm text-[var(--text-primary)]">
+                        <span
+                          className={cn(
+                            'flex min-w-0 items-center gap-1.5 text-sm',
+                            e.archived_at ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]',
+                          )}
+                        >
                           <span className="truncate" title={e.name}>
                             {e.name}
                           </span>

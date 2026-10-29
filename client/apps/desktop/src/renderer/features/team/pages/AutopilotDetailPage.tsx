@@ -67,6 +67,8 @@ import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { autopilotDetailOptions, autopilotKeys, autopilotRunsOptions } from '../query/pageQueries';
 import { ActorAvatar, OptionsPicker } from '../issues/pickers';
+import { MemberFace } from '../members/MemberBits';
+import type { SpaceMember } from '../employees/types';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import type { TeamRun } from '../issues/types';
 import { TeamMarkdown } from '../issues/mentions';
@@ -102,6 +104,16 @@ function Prop({ label, children }: { label: string; children: ReactNode }) {
       <span className={FIELD_LABEL}>{label}</span>
       <span className="min-w-0 truncate">{children}</span>
     </div>
+  );
+}
+
+/** 头像 + 名字（头像取成员资料里的；`note` 有值时整句替换名字，数字员工代建的「X（代 Y 创建）」） */
+function PersonChip({ userId, name, members, note }: { userId: string; name: string; members: SpaceMember[]; note?: string }) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      <MemberFace avatar={members.find((m) => m.user_id === userId)?.avatar} name={name} className="h-5 w-5 text-10" />
+      <span className="truncate">{note ?? name}</span>
+    </span>
   );
 }
 
@@ -432,9 +444,10 @@ export function AutopilotDetailPage() {
               </button>
             </Prop>
             <Prop label={t('detail.creator')}>
-              {ap.created_via_employee_name
-                ? t('detail.createdVia', { employee: ap.created_via_employee_name, creator: ap.creator_name })
-                : ap.creator_name}
+              <PersonChip userId={ap.created_by} name={ap.creator_name} members={members}
+                note={ap.created_via_employee_name
+                  ? t('detail.createdVia', { employee: ap.created_via_employee_name, creator: ap.creator_name })
+                  : undefined} />
             </Prop>
             <Prop label={t('detail.outputMode')}>{t(`mode.${ap.execution_mode}`)}</Prop>
             <Prop label={t('detail.project')}>
@@ -449,7 +462,11 @@ export function AutopilotDetailPage() {
               <Prop label={t('detail.titleTemplate')}><span className="font-mono text-12">{ap.issue_title_template}</span></Prop>
             )}
             <Prop label={t('detail.subscribers')}>
-              {ap.subscribers.length ? ap.subscribers.map((s) => s.name).join('、') : t('detail.none')}
+              {ap.subscribers.length ? (
+                <span className="flex flex-wrap gap-x-3 gap-y-1">
+                  {ap.subscribers.map((s) => <PersonChip key={s.user_id} userId={s.user_id} name={s.name} members={members} />)}
+                </span>
+              ) : t('detail.none')}
             </Prop>
           </div>
         </Section>

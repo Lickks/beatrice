@@ -131,7 +131,6 @@
     "refreshDesc": "重新下载最新版本，替换名称、描述、SKILL.md 和全部支持文件。本地修改会被覆盖；已挂载的数字员工保持不变。",
     "refreshed": "已从来源更新",
     "source": "来源",
-    "createdBy": "{{name}} 创建于 {{date}}",
     "employees": "数字员工（{{count}}）",
     "attach": "挂载",
     "noEmployees": "还没有挂给任何数字员工。",
@@ -160,7 +159,10 @@
       "doc": "这份参考资料的内容……",
       "script": "脚本内容",
       "file": "文件内容"
-    }
+    },
+    "properties": "属性",
+    "creator": "创建者",
+    "createdOn": "创建于"
   },
   "employeeTab": {
     "intro": "这名数字员工使用的团队空间 Skill。暂时不用可以停用，不必卸载。",

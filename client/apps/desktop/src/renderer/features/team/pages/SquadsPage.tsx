@@ -351,7 +351,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
   );
 }
 
-/** 成员列：前三个圆形头像叠放（垫卡片底色、2px 底色描边，半透明的头像底不会透出下面那个），后面写「N 人」；悬停看全部名字。 */
+/** 成员列：前三个圆形头像叠放（垫卡片底色、2px 底色描边，半透明的头像底不会透出下面那个），人数超过三个再叠一个「+N」圆标（照 Multica），后面写「N 人」；悬停看全部名字。 */
 function MemberStack({ squad, label }: { squad: Squad; label: string }) {
   return (
     <span className="flex items-center gap-2" title={squad.member_preview.map((m) => m.name).join('、')}>
@@ -362,6 +362,11 @@ function MemberStack({ squad, label }: { squad: Squad; label: string }) {
             <ActorAvatar name={m.name} type={m.member_type} id={m.member_id} hoverCard className="h-6 w-6 rounded-full text-10" />
           </span>
         ))}
+        {squad.member_count > squad.member_preview.length && (
+          <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--surface-chip)] text-10 font-medium text-[var(--text-secondary)] ring-2 ring-[var(--settings-theme-card-bg)]">
+            +{squad.member_count - squad.member_preview.length}
+          </span>
+        )}
       </span>
       <span className="text-12 text-[var(--text-secondary)]">{label}</span>
     </span>

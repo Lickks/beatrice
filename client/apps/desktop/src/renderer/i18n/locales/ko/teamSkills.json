@@ -131,7 +131,6 @@
     "refreshDesc": "Downloads the latest version and replaces the name, description, SKILL.md and every file. Local edits are overwritten; attached digital employees stay attached.",
     "refreshed": "Updated from source",
     "source": "Source",
-    "createdBy": "Created by {{name}} on {{date}}",
     "employees": "Digital employees ({{count}})",
     "attach": "Attach",
     "noEmployees": "Not attached to any digital employee yet.",
@@ -160,7 +159,10 @@
       "doc": "Contents of this reference…",
       "script": "Script contents",
       "file": "File contents"
-    }
+    },
+    "properties": "속성",
+    "creator": "작성자",
+    "createdOn": "생성일"
   },
   "employeeTab": {
     "intro": "Team space skills this digital employee uses. Disable one to pause it without detaching.",

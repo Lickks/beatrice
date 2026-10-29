@@ -30,10 +30,13 @@ import { cn } from '@/lib/utils';
 import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import { useContextMenu } from '../components/contextMenu';
+import { DashedEmpty, PropertyGrid, PropertyRow } from '../components/PropertyRow';
 import { TeamPage } from '../components/TeamPage';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import type { Engine } from '../employees/types';
-import { OptionsPicker } from '../issues/pickers';
+import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
+import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
+import { ActorAvatar, OptionsPicker } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { skillDetailOptions } from '../query/pageQueries';
@@ -112,7 +115,12 @@ export function SkillDetailPage() {
     );
   }
   if (!skill) return <TeamPage title={t('title')} />;
-  return <SkillDetail key={skill.id} skill={skill} path={path} refresh={refresh} setData={setData} />;
+  // 侧栏的创建者 / 使用者头像、描述从空间字典取
+  return (
+    <IssueCatalogProvider spaceId={spaceId}>
+      <SkillDetail key={skill.id} skill={skill} path={path} refresh={refresh} setData={setData} />
+    </IssueCatalogProvider>
+  );
 }
 
 function SkillDetail({ skill, path, refresh, setData }: {
@@ -415,7 +423,7 @@ function SkillDetail({ skill, path, refresh, setData }: {
       asideOpenRequest={asideRequest}
       aside={(
         <SkillAside skill={skill} spaceId={spaceId} attachable={attachable} onAttach={(id) => void attach(id)}
-          onChanged={refresh} employeesRef={employeesRef} />
+          onChanged={refresh} employeesRef={employeesRef} openRequest={asideRequest} />
       )}
     >
       <div className="flex h-full min-h-0 flex-col">
@@ -692,7 +700,7 @@ function FileTree({ files, current, dirty, onOpen, manage }: {
           setMenuPath(path);
           ctx.onContextMenu(e);
         } : undefined}>
-        <button type="button" onClick={() => onOpen(path)} title={path} style={manage ? { ...row(depth), paddingRight: 28 } : row(depth)}
+        <button type="button" onClick={() => onOpen(path)} title={path} style={manage ? { ...row(depth), paddingRight: 32 } : row(depth)}
           aria-current={path === current || undefined}
           className={cn(rowClass, path === current ? 'bg-[var(--settings-btn-secondary-bg)]' : 'hover:bg-[var(--surface-hover)]')}>
           <span aria-hidden className="inline-block w-[13px] shrink-0" />
@@ -704,7 +712,7 @@ function FileTree({ files, current, dirty, onOpen, manage }: {
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button type="button" aria-label={t('tree.actions', { path })}
-                className="absolute right-1 top-1/2 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-[var(--surface-hover)] group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100">
+                className="absolute right-1 top-1/2 inline-flex size-5 -translate-y-1/2 items-center after:absolute after:-inset-1 justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-[var(--surface-hover)] group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100">
                 <MoreHorizontal size={14} />
               </button>
             </DropdownMenuTrigger>
@@ -860,16 +868,24 @@ function AttachPicker({ employees, label, trigger, onAttach }: {
   );
 }
 
-function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, employeesRef }: {
+function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, employeesRef, openRequest }: {
   skill: TeamSkillDetail;
   spaceId: string;
   attachable: EmployeeLite[];
   onAttach: (id: string) => void;
   onChanged: () => void;
   employeesRef: RefObject<HTMLElement | null>;
+  /** 每变一次就把「数字员工」分区展开（元信息里点「N 名数字员工」） */
+  openRequest: number;
 }) {
   const { t, i18n } = useTranslation('teamSkills');
   const navigate = useNavigate();
+  const catalog = useIssueCatalog();
+  const [propsOpen, setPropsOpen] = useState(true);
+  const [employeesOpen, setEmployeesOpen] = useState(true);
+  useEffect(() => {
+    if (openRequest) setEmployeesOpen(true);
+  }, [openRequest]);
   const call = async (fn: () => Promise<unknown>) => {
     try {
       await fn();
@@ -880,71 +896,94 @@ function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, employees
   };
   const emp = (id: string) => `/team/v1/employees/${encodeURIComponent(id)}/skills`;
   const origin = skill.origin;
+  // 创建者可能是数字员工（它自己建的 Skill），按字典认出来才能给对的头像
+  const creatorType = catalog.employees.some((e) => e.id === skill.created_by) ? 'employee' : 'member';
 
   return (
-    <div className="flex flex-col gap-5 p-4">
-      <section className="flex flex-col gap-1 text-12">
-        <div className="text-[var(--text-secondary)]">{t('detail.source')}</div>
-        <div className="text-13">
-          <OriginLabel origin={origin} />
-        </div>
-        {origin?.source_url &&
-          (originSourceUrl(origin) ? (
-            <ExternalLink url={origin.source_url} className="break-all font-mono text-[var(--text-secondary)] hover:underline">
-              {origin.source_url}
-            </ExternalLink>
-          ) : (
-            <div className="break-all font-mono text-[var(--text-secondary)]">{origin.source_url}</div>
-          ))}
-        {origin?.source_path && <div className="break-all font-mono text-[var(--text-secondary)]">{origin.source_path}</div>}
-        <div className="mt-2 text-[var(--text-secondary)]">
-          {t('detail.createdBy', {
-            name: skill.created_by_name, date: new Date(skill.created_at).toLocaleDateString(i18n.language),
-          })}
-        </div>
+    <div className="flex flex-col gap-3 p-3">
+      <section aria-label={t('detail.properties')}>
+        <SidebarSectionHeader title={t('detail.properties')} open={propsOpen} onToggle={() => setPropsOpen((v) => !v)} />
+        {propsOpen && (
+          <PropertyGrid>
+            <PropertyRow label={t('detail.source')} top>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5 py-2">
+                <OriginLabel origin={origin} />
+                {origin?.source_url &&
+                  (originSourceUrl(origin) ? (
+                    <ExternalLink url={origin.source_url} className="break-all font-mono text-[var(--text-secondary)] hover:underline">
+                      {origin.source_url}
+                    </ExternalLink>
+                  ) : (
+                    <div className="break-all font-mono text-[var(--text-secondary)]">{origin.source_url}</div>
+                  ))}
+                {origin?.source_path && <div className="break-all font-mono text-[var(--text-secondary)]">{origin.source_path}</div>}
+              </div>
+            </PropertyRow>
+            <PropertyRow label={t('detail.creator')}>
+              <span className="flex min-w-0 items-center gap-1.5">
+                <ActorAvatar name={skill.created_by_name} type={creatorType} id={skill.created_by} hoverCard className="h-5 w-5" />
+                <span className="truncate">{skill.created_by_name}</span>
+              </span>
+            </PropertyRow>
+            <PropertyRow label={t('detail.createdOn')}>
+              <span className="text-[var(--text-primary)]">{new Date(skill.created_at).toLocaleDateString(i18n.language)}</span>
+            </PropertyRow>
+            <SkillLabels spaceId={spaceId} skillId={skill.id} labels={skill.labels ?? []} canManage={skill.can_manage}
+              onChanged={onChanged} />
+          </PropertyGrid>
+        )}
       </section>
 
-      <SkillLabels spaceId={spaceId} skillId={skill.id} labels={skill.labels ?? []} canManage={skill.can_manage}
-        onChanged={onChanged} />
-
       <section ref={employeesRef} tabIndex={-1} aria-label={t('detail.employees', { count: skill.employees.length })}
-        className="flex flex-col gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
-        <div className="flex items-center justify-between">
-          <span className="text-13 font-medium">{t('detail.employees', { count: skill.employees.length })}</span>
-          {attachable.length > 0 && (
+        className="flex flex-col rounded-md outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
+        <SidebarSectionHeader
+          title={t('detail.employees', { count: skill.employees.length })}
+          open={employeesOpen}
+          onToggle={() => setEmployeesOpen((v) => !v)}
+          actions={attachable.length > 0 && (
             <AttachPicker employees={attachable} label={t('detail.attach')} onAttach={onAttach}
               trigger={<Button size="xs" variant="secondary">{t('detail.attach')}</Button>} />
           )}
-        </div>
-        {skill.employees.length === 0 && <p className="text-12 text-[var(--text-secondary)]">{t('detail.noEmployees')}</p>}
-        <ul className="flex flex-col gap-1">
-          {skill.employees.map((e) => (
-            <li key={e.id} className="flex items-center gap-3 text-13">
-              <button type="button" title={e.name}
-                className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left hover:underline"
-                onClick={() => navigate(teamPath(spaceId, `employees/${encodeURIComponent(e.id)}`))}>
-                <EmployeeAvatar avatar={e.avatar ?? ''} name={e.name} size={20} />
-                <span className="truncate">{e.name}</span>
-              </button>
-              {/* 开关带字，和右边的「×」（卸载）拉开，免得当成同一个东西 */}
-              <span className="flex shrink-0 items-center gap-1.5">
-                <span aria-hidden className="text-12 text-[var(--text-secondary)]">{t('detail.enabled')}</span>
-                <Switch checked={e.enabled} disabled={!e.can_manage} aria-label={t('detail.enabledFor', { name: e.name })}
-                  onCheckedChange={(enabled) => void call(() =>
-                    teamApi.put(`${emp(e.id)}/${encodeURIComponent(skill.id)}/enabled`, { enabled }))} />
-              </span>
-              {e.can_manage && (
-                <TeamTip text={t('detail.detach', { name: e.name })}>
-                  <Button size="xxs" variant="secondary" tone="quiet" compact aria-label={t('detail.detach', { name: e.name })}
-                    onClick={() => void call(() => teamApi.del(`${emp(e.id)}/${encodeURIComponent(skill.id)}`))}>
-                    <X size={13} />
-                  </Button>
-                </TeamTip>
-              )}
-            </li>
-          ))}
-        </ul>
-        <p className="text-12 text-[var(--text-secondary)]">{t('detail.nextRun')}</p>
+        />
+        {employeesOpen && (
+          <div className="flex flex-col gap-2 pl-2">
+            {skill.employees.length === 0 && <DashedEmpty>{t('detail.noEmployees')}</DashedEmpty>}
+            <ul className="flex flex-col gap-0.5">
+              {skill.employees.map((e) => {
+                const description = catalog.employees.find((x) => x.id === e.id)?.description;
+                return (
+                  <li key={e.id} className="-mx-2 flex items-center gap-2 rounded-md px-2 py-1 text-xs transition-colors hover:bg-[var(--surface-hover)]">
+                    <button type="button" title={e.name}
+                      className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left"
+                      onClick={() => navigate(teamPath(spaceId, `employees/${encodeURIComponent(e.id)}`))}>
+                      <EmployeeAvatar avatar={e.avatar ?? ''} name={e.name} size={24} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium text-[var(--text-primary)]">{e.name}</span>
+                        {description && <span className="block truncate text-[var(--text-secondary)]">{description}</span>}
+                      </span>
+                    </button>
+                    {/* 开关带字，和右边的「×」（卸载）拉开，免得当成同一个东西 */}
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <span aria-hidden className="text-[var(--text-secondary)]">{t('detail.enabled')}</span>
+                      <Switch checked={e.enabled} disabled={!e.can_manage} aria-label={t('detail.enabledFor', { name: e.name })}
+                        onCheckedChange={(enabled) => void call(() =>
+                          teamApi.put(`${emp(e.id)}/${encodeURIComponent(skill.id)}/enabled`, { enabled }))} />
+                    </span>
+                    {e.can_manage && (
+                      <TeamTip text={t('detail.detach', { name: e.name })}>
+                        <Button size="xxs" variant="secondary" tone="quiet" compact aria-label={t('detail.detach', { name: e.name })}
+                          onClick={() => void call(() => teamApi.del(`${emp(e.id)}/${encodeURIComponent(skill.id)}`))}>
+                          <X size={13} />
+                        </Button>
+                      </TeamTip>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="text-xs text-[var(--text-secondary)]">{t('detail.nextRun')}</p>
+          </div>
+        )}
       </section>
     </div>
   );

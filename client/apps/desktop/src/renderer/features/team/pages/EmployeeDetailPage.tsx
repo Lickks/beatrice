@@ -9,7 +9,7 @@
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
-import { Archive, Bot, Clock3, ListTodo, MessageSquare, Plus, UserRound } from 'lucide-react';
+import { Archive, BookOpenText, Bot, Clock3, ListTodo, MessageSquare, Plus, UserRound } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -25,6 +25,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
+import { DashedEmpty, PropertyGrid, PropertyRow } from '../components/PropertyRow';
 import { TeamPage } from '../components/TeamPage';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { AccessBadge, EmployeeMenu, WorkloadBadge, useEmployeeActions } from '../employees/EmployeeBits';
@@ -41,6 +42,7 @@ import { useIssueCreatedToast } from '../issues/createdToast';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { IssuesView } from '../issues/IssuesView';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
+import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { EmployeeMcpTab } from '../mcp/EmployeeMcpTab';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { EmployeeSkillsTab } from '../skills/EmployeeSkillsTab';
@@ -398,68 +400,71 @@ function WorkTab({ spaceId, employeeId }: { spaceId: string; employeeId: string 
   );
 }
 
-function Prop({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex items-start gap-3 py-1.5 text-13">
-      <span className="w-20 shrink-0 text-12 text-[var(--text-secondary)]">{label}</span>
-      <span className="min-w-0 flex-1 break-words text-[var(--text-primary)]">{children}</span>
-    </div>
-  );
-}
-
-/** 属性栏：标题区已经写了模型、谁能用、所有者，这里不再重复；下面一块是挂了哪些 Skill */
+/** 属性栏：标题区已经写了模型、谁能用、所有者，这里不再重复；分「属性」和「Skill」两块，都是可折叠的分区（和任务详情右栏同款） */
 function Properties({ employee, onOpenSkills }: { employee: TeamEmployee; onOpenSkills: () => void }) {
   const { t } = useTranslation('teamEmployees');
   const { t: tc } = useTranslation();
   const skills = employee.skills ?? [];
+  const [propsOpen, setPropsOpen] = useState(true);
+  const [skillsOpen, setSkillsOpen] = useState(true);
   return (
-    <div className="p-3">
-      <div className={cn(SETTINGS_CARD_CLASS, 'px-4 py-3')}>
-        <h2 className="pb-1 text-14 font-medium text-[var(--settings-section-title)]">{t('detail.properties')}</h2>
-        <Prop label={t('form.engine')}>{ENGINE_LABEL[employee.engine]}</Prop>
-        <Prop label={t('form.effort')}>
-          {employee.effort ? tc(`effortLevels.${employee.effort}`, { defaultValue: employee.effort }) : '—'}
-        </Prop>
-        <Prop label={t('form.concurrency')}>{employee.max_concurrent}</Prop>
-        <Prop label={t('form.memory')}>{employee.memory_enabled ? t('common.on') : t('common.off')}</Prop>
-        <Prop label={t('settings.manageEmployees')}>{employee.allow_manage_employees ? t('common.on') : t('common.off')}</Prop>
-        <Prop label={t('detail.account')}>
-          <span className="break-all font-mono text-12">{employee.username}</span>
-        </Prop>
-        <Prop label={t('detail.created')}>{new Date(employee.created_at).toLocaleDateString()}</Prop>
-        <section aria-label={t('form.skills')} className="mt-2 border-t border-[var(--settings-theme-card-border)] pt-3">
-          <button
-            type="button"
-            onClick={onOpenSkills}
-            className="flex w-full items-center justify-between gap-2 pb-1 text-left text-14 font-medium text-[var(--settings-section-title)] hover:underline"
-          >
-            {t('form.skills')}
-            <span className="text-12 font-normal tabular-nums text-[var(--text-secondary)]">{skills.length}</span>
-          </button>
-          {skills.length === 0 ? (
-            <p className="py-1 text-12 text-[var(--text-secondary)]">{t('detail.noSkills')}</p>
-          ) : (
-            <ul className="flex flex-col">
-              {skills.map((s) => (
-                <li key={s.id}>
-                  <button
-                    type="button"
-                    onClick={onOpenSkills}
-                    title={s.name}
-                    className={cn(
-                      'w-full truncate py-1 text-left text-13 hover:underline',
-                      s.enabled ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]',
-                    )}
-                  >
-                    {s.name}
-                    {!s.enabled && <span className="ml-1.5 text-12">{t('detail.skillOff')}</span>}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
+    <div className="flex flex-col gap-3 p-3">
+      <section aria-label={t('detail.properties')}>
+        <SidebarSectionHeader title={t('detail.properties')} open={propsOpen} onToggle={() => setPropsOpen((v) => !v)} />
+        {propsOpen && (
+          <PropertyGrid>
+            <PropertyRow label={t('form.engine')}>{ENGINE_LABEL[employee.engine]}</PropertyRow>
+            <PropertyRow label={t('form.effort')}>
+              {employee.effort ? tc(`effortLevels.${employee.effort}`, { defaultValue: employee.effort }) : '—'}
+            </PropertyRow>
+            <PropertyRow label={t('form.concurrency')}>{employee.max_concurrent}</PropertyRow>
+            <PropertyRow label={t('form.memory')}>{employee.memory_enabled ? t('common.on') : t('common.off')}</PropertyRow>
+            <PropertyRow label={t('settings.manageEmployees')}>
+              {employee.allow_manage_employees ? t('common.on') : t('common.off')}
+            </PropertyRow>
+            <PropertyRow label={t('detail.account')}>
+              <span className="min-w-0 break-all font-mono">{employee.username}</span>
+            </PropertyRow>
+            <PropertyRow label={t('detail.created')}>{new Date(employee.created_at).toLocaleDateString()}</PropertyRow>
+          </PropertyGrid>
+        )}
+      </section>
+      <section aria-label={t('form.skills')}>
+        <SidebarSectionHeader
+          title={t('form.skills')}
+          count={skills.length}
+          open={skillsOpen}
+          onToggle={() => setSkillsOpen((v) => !v)}
+        />
+        {skillsOpen && (
+          <div className="pl-2">
+            {skills.length === 0 ? (
+              <DashedEmpty>{t('detail.noSkills')}</DashedEmpty>
+            ) : (
+              <ul className="flex flex-col gap-0.5">
+                {skills.map((s) => (
+                  <li key={s.id}>
+                    <button
+                      type="button"
+                      onClick={onOpenSkills}
+                      title={s.name}
+                      className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--surface-hover)]"
+                    >
+                      <BookOpenText size={14} className="shrink-0 text-[var(--text-tertiary)]" aria-hidden />
+                      <span
+                        className={cn('min-w-0 flex-1 truncate', s.enabled ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}
+                      >
+                        {s.name}
+                      </span>
+                      {!s.enabled && <span className="shrink-0 text-[var(--text-secondary)]">{t('detail.skillOff')}</span>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

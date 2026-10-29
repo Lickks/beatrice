@@ -49,7 +49,7 @@ class ResizeObserverStub {
 
 const SKILL = {
   id: 'sk1', space_id: 's1', name: 'review', description: 'Review code', origin: null, created_by: 'u-alice',
-  created_by_name: 'Alice', created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-02T00:00:00Z',
+  created_by_name: 'Zoe', created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-02T00:00:00Z',
   employee_count: 2, can_manage: true,
 };
 const DETAIL = {

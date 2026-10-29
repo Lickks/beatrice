@@ -58,6 +58,7 @@ function MemberDetail({ spaceId }: { spaceId: string }) {
       <span className="shrink-0 text-[var(--text-tertiary)]" aria-hidden>
         /
       </span>
+      {member && <MemberFace avatar={member.avatar} name={name} className="h-5 w-5 text-10" />}
       <span className="truncate" title={name}>
         {name || t('member.breadcrumb')}
       </span>
@@ -94,7 +95,7 @@ function MemberDetail({ spaceId }: { spaceId: string }) {
   return (
     <TeamPage title={title}>
       <header className="flex min-w-0 items-start gap-4 px-6 pt-6" data-testid="member-detail">
-        <MemberFace avatar={member.avatar} name={name} className="h-[52px] w-[52px] text-18" />
+        <MemberFace avatar={member.avatar} name={name} className="h-14 w-14 text-18" />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             <h2 className="min-w-0 truncate text-20 font-semibold text-[var(--settings-section-title)]" title={name}>
