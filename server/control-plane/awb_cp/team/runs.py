@@ -57,6 +57,8 @@ from awb_cp.team.core import (
 )
 from awb_cp.team.mcp import employee_mcp_servers
 from awb_cp.team.pricing import run_cost
+from awb_cp.team import solo_tokens
+from awb_cp.team.solo_tokens import SOLO_TOKEN_PREFIX
 from awb_cp.team.statuses import PRIORITY_INT, effective_status
 
 log = logging.getLogger("awb.cp.team.runs")
@@ -1336,10 +1338,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         args = (body or {}).get("args") or {}
         if not isinstance(args, dict):
             raise TeamError("args must be an object", "INVALID_ARGS")
+        token = str((body or {}).get("token") or "")
         with ctx.session() as session:
-            ident = service.resolve_token(session, str((body or {}).get("token") or ""))
+            if token.startswith(SOLO_TOKEN_PREFIX):
+                return ok(solo_tokens.call(ctx, session, token, name, args))
+            ident = service.resolve_token(session, token)
             spec = ctx.tools.get(name)
-            if spec is None or (spec.visible and not spec.visible(session, ident)):
+            if spec is None or not ctx.tools.is_visible(spec, session, ident):
                 raise TeamNotFound(f"unknown tool: {name}", "UNKNOWN_TOOL",
                                    data={"available": [t.name for t in ctx.tools.visible_to(session, ident)]})
             return ok(spec.handler(session, ctx, ident, args))
@@ -1348,18 +1353,21 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def node_tools_list(request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
         _node(request, authorization)
         category = (body or {}).get("category")
+        token = str((body or {}).get("token") or "")
         with ctx.session() as session:
-            ident = service.resolve_token(session, str((body or {}).get("token") or ""))
-            tools = ctx.tools.visible_to(session, ident)
+            if token.startswith(SOLO_TOKEN_PREFIX):
+                tools = solo_tokens.tools(ctx, session, token)
+            else:
+                ident = service.resolve_token(session, token)
+                tools = [{"name": t.name, "category": t.category, "description": t.description,
+                          "input_schema": t.input_schema} for t in ctx.tools.visible_to(session, ident)]
         if not category:
             counts: dict[str, int] = {}
             for tool in tools:
-                counts[tool.category] = counts.get(tool.category, 0) + 1
+                counts[tool["category"]] = counts.get(tool["category"], 0) + 1
             return ok({"categories": [{"name": k, "tool_count": v} for k, v in sorted(counts.items())]})
         return ok({
             "category": category,
-            "tools": [
-                {"name": t.name, "description": t.description, "input_schema": t.input_schema}
-                for t in tools if t.category == category
-            ],
+            "tools": [{k: t[k] for k in ("name", "description", "input_schema")} for t in tools
+                      if t["category"] == category],
         })

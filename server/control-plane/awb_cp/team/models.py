@@ -687,6 +687,20 @@ class TeamRunToken(ControlBase):
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
+class TeamSoloToken(ControlBase):
+    """Solo 会话的短期令牌，绑定（用户, Solo 会话 id）：让会话里的 AI 以用户本人身份调 Team 工具。只存哈希；
+    同一会话重签、会话关闭 / 删除、用户关掉开关都是直接删行。"""
+
+    __tablename__ = "team_solo_tokens"
+    __table_args__ = (UniqueConstraint("user_id", "session_id", name="uq_team_solo_tokens_session"), {**_TABLE_ARGS})
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = _id()
+    session_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    expires_at: Mapped[str] = mapped_column(TS, nullable=False)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
 # ---------------------------------------------------------------------------
 # 12. Skills
 # ---------------------------------------------------------------------------
@@ -1171,6 +1185,8 @@ class TeamUserProfile(ControlBase):
     timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     #: 走完（或跳过）Team 首次引导的时间（照 Multica user.onboarded_at）；空 = 还没走过
     onboarded_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    #: Solo 会话里的 AI 可以以本人身份操作团队空间（默认开）；关了就不签 Solo 令牌
+    solo_team_tools: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("1"))
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 

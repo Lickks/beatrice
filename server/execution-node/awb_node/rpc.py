@@ -160,6 +160,8 @@ class RpcRouter:
             "ssh_project_remove": self.ssh_project_remove,
             "ssh_target_get": self.ssh_target_get,
             "ssh_target_set": self.ssh_target_set,
+            "team_solo_attach": self.team_solo_attach,
+            "team_solo_detach": self.team_solo_detach,
             "memory": self.memory,
             "ssh_fs_list": self.ssh_fs_list,
             "ssh_fs_tree": self.ssh_fs_tree,
@@ -2201,6 +2203,44 @@ class RpcRouter:
         fsmod.chown_path_to_operator(target_path.parent, uid=owner["uid"], gid=owner["gid"])
         fsmod.chown_path_to_operator(target_path, uid=owner["uid"], gid=owner["gid"])
         return {"target": target}
+
+    # ── Solo 会话的团队工具 ───────────────────────────────────────────────────
+
+    def _team_solo_path(self, ctx: AuthContext, session_id: str) -> Path:
+        """awb-team-mcp.py --session 每次调用读这个文件，令牌轮换 / 吊销不用重起引擎。"""
+        assert ctx.operator is not None
+        if not session_id or "/" in session_id or "\\" in session_id or session_id in (".", ".."):
+            raise RpcError("session_id required", "bad_params")
+        return Path(ctx.operator.home_dir).parent / "state" / "team" / "solo" / f"{session_id}.json"
+
+    def team_solo_attach(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """写下本会话的团队工具令牌（控制面按用户登录态签发，桌面转交）；url 是本节点回环入口。"""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        payload = _params(params)
+        path = self._team_solo_path(ctx, str(payload.get("session_id") or "").strip())
+        token = str(payload.get("token") or "").strip()
+        if not token:
+            raise RpcError("token required", "bad_params")
+        port = int(getattr(self.settings, "port", 8788) or 8788)
+        owner = self._ssh_owner(ctx)
+        for directory in (path.parent.parent, path.parent):
+            directory.mkdir(exist_ok=True)
+            directory.chmod(0o700)
+            fsmod.chown_path_to_operator(directory, uid=owner["uid"], gid=owner["gid"])
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps({"url": f"http://127.0.0.1:{port}/internal/team", "token": token}),
+                       encoding="utf-8")
+        # 权限与属主分开设：uid/gid 不明时 chown 是空操作，模式不能跟着省掉；MCP 以 operator 身份读
+        tmp.chmod(0o600)
+        fsmod.chown_path_to_operator(tmp, uid=owner["uid"], gid=owner["gid"])
+        tmp.replace(path)
+        return {"attached": True}
+
+    def team_solo_detach(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        self._team_solo_path(ctx, str(_params(params).get("session_id") or "").strip()).unlink(missing_ok=True)
+        return {"attached": False}
 
     # ── Beatrice 记忆 ─────────────────────────────────────────────────────────
 

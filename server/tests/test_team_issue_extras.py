@@ -56,7 +56,8 @@ class Env:
 def test_me() -> None:
     e = Env()
     assert e.ok("GET", "/me", e.bob) == {"id": e.bob["id"], "username": "bob", "display_name": "Bob",
-                                         "profile_description": "", "timezone": "", "onboarded_at": None}
+                                         "profile_description": "", "timezone": "", "onboarded_at": None,
+                                         "solo_team_tools": True}
     assert e.h.client.get("/team/v1/me").status_code == 401
 
 

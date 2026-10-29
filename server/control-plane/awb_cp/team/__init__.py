@@ -31,6 +31,7 @@ MODULES = (
     "runs",
     "prompts",
     "tools",
+    "solo_tokens",
     "triggers",
     "skills",
     "mcp",

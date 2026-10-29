@@ -806,13 +806,13 @@ def _register_tools(ctx: TeamContext) -> None:
 
     def add_fn(session: Session, c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = tl._issue(session, c, ident, args["issue_id"])  # noqa: SLF001
-        subscribe_explicitly(session, issue, target(session, ident, args), actor_type=ACTOR_EMPLOYEE,
+        subscribe_explicitly(session, issue, target(session, ident, args), actor_type=ident.actor_type,
                              actor_id=ident.employee_id)
         return {"subscribed": True}
 
     def remove_fn(session: Session, c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = tl._issue(session, c, ident, args["issue_id"])  # noqa: SLF001
-        unsubscribe(session, issue, target(session, ident, args), subtree=False, actor_type=ACTOR_EMPLOYEE,
+        unsubscribe(session, issue, target(session, ident, args), subtree=False, actor_type=ident.actor_type,
                     actor_id=ident.employee_id)
         return {"subscribed": False}
 

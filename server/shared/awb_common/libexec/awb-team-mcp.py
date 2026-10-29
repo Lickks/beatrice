@@ -10,6 +10,10 @@
 请求经节点回环 ``$BEATRICE_TEAM_URL/{tool,tools/list}`` 转发到控制面，身份由控制面按
 ``$BEATRICE_TEAM_TOKEN``（这次运行的短期令牌）认定。令牌不写进任何输出；日志只写 stderr。
 
+Solo 会话（用户本人的 AI）用 ``--session <会话 id>`` 起：地址和令牌每次调用从节点写的状态文件
+``<operator 根>/state/team/solo/<会话 id>.json``（``{url, token}``）读，令牌轮换、吊销都不用重起引擎；
+可用的工具由控制面按令牌身份决定，工具多带一个 ``space`` 参数。
+
 ``attachment_upload`` / ``employee_avatar`` 的 ``path`` 与 ``attachment_download`` 的落盘在这里做（相对工作目录），
 免得文件内容经模型上下文来回搬。
 """
@@ -38,8 +42,8 @@ LIST_TOOLS_DESC = (
     "category's tools with name, description and input_schema. Then run one with call_tool({name, args})."
 )
 CALL_TOOL_DESC = (
-    "Run one Beatrice team tool by name (get names from list_tools). Your identity comes from this run, never from "
-    "args. Errors return {ok:false, code, error, data}: INVALID_ARGS carries the tool's schema, UNKNOWN_TOOL carries "
+    "Run one Beatrice team tool by name (get names from list_tools). Your identity comes from this run or session, "
+    "never from args. Errors return {ok:false, code, error, data}: INVALID_ARGS carries the tool's schema, UNKNOWN_TOOL carries "
     "the available names, REPLY_PARENT_REQUIRED tells you which comment to reply under; fix the arguments and retry."
 )
 
@@ -92,9 +96,24 @@ class ToolError(Exception):
         self.data = data
 
 
+def session_credentials() -> tuple[str, str]:
+    """``--session <id>``：从状态文件读节点回环地址和会话令牌；没有文件 = 这个会话没开团队工具。"""
+    if "--session" not in sys.argv[:-1]:
+        return os.environ.get("BEATRICE_TEAM_URL", ""), os.environ.get("BEATRICE_TEAM_TOKEN", "")
+    session_id = sys.argv[sys.argv.index("--session") + 1]
+    home = os.environ.get("HOME") or os.path.expanduser("~")
+    path = os.path.join(os.path.dirname(os.path.abspath(home)), "state", "team", "solo", f"{session_id}.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return "", ""
+    return str(data.get("url") or ""), str(data.get("token") or "")
+
+
 def post(path: str, body: dict):
-    base = os.environ.get("BEATRICE_TEAM_URL", "").rstrip("/")
-    token = os.environ.get("BEATRICE_TEAM_TOKEN", "")
+    base, token = session_credentials()
+    base = base.rstrip("/")
     if not base or not token:
         raise ToolError("team tools are not configured for this session", "UNAVAILABLE")
     request = urllib.request.Request(

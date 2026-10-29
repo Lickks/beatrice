@@ -233,11 +233,34 @@ class JobRunner:
 # ---------------------------------------------------------------------------
 
 
+#: Solo 会话里用户本人能用的工具（白名单，新工具默认不开放）。员工专有的（唤醒、目标、技能、聊天、仓库、附件、
+#: 自动化、员工与小队的增删改）和空间 / 成员 / 角色管理不在其内
+USER_TOOLS = frozenset({
+    "space_list", "space_get", "space_member_list",
+    "issue_assign", "issue_cancel_task", "issue_children", "issue_create", "issue_get", "issue_list",
+    "issue_metadata_delete", "issue_metadata_list", "issue_metadata_set", "issue_pull_requests", "issue_rerun",
+    "issue_run_messages", "issue_runs", "issue_search", "issue_status", "issue_subscriber_add",
+    "issue_subscriber_list", "issue_subscriber_remove", "issue_timeline", "issue_update", "issue_usage",
+    "issue_comment_add", "issue_comment_delete", "issue_comment_list", "issue_comment_resolve",
+    "issue_comment_unresolve", "issue_comment_update",
+    "issue_label_add", "issue_label_list", "issue_label_remove", "label_create", "label_delete", "label_get",
+    "label_list", "label_update",
+    "issue_property_list", "issue_property_set", "issue_property_unset", "property_archive", "property_create",
+    "property_get", "property_list", "property_unarchive", "property_update",
+    "project_create", "project_delete", "project_get", "project_list", "project_resource_add",
+    "project_resource_list", "project_resource_remove", "project_resource_update", "project_status",
+    "project_update",
+    "employee_get", "employee_list", "squad_get", "squad_list", "squad_member_list",
+})
+
+
 @dataclass
 class RunIdentity:
     """一次工具调用的身份，由 Server 依运行令牌认定，不由调用方声明。"""
 
-    run_id: str
+    #: Solo 会话里用户本人没有运行，为 None
+    run_id: str | None
+    #: 写入动态的行为人 id：actor_type=employee 是数字员工 id，member 是用户 id
     employee_id: str
     space_id: str
     issue_id: str | None
@@ -245,6 +268,8 @@ class RunIdentity:
     originator_user_id: str | None
     #: kind=goal 的运行是被复盘的目标；任务运行是任务所属目标（第 32 项）
     goal_id: str | None = None
+    #: employee = 数字员工的一次运行；member = Solo 会话里的用户本人（令牌见 solo_tokens.py）
+    actor_type: str = ACTOR_EMPLOYEE
 
 
 @dataclass
@@ -288,8 +313,13 @@ class ToolRegistry:
     def all(self) -> list[ToolSpec]:
         return sorted(self._tools.values(), key=lambda t: (t.category, t.name))
 
+    def is_visible(self, spec: ToolSpec, session: Session, ident: RunIdentity) -> bool:
+        if ident.actor_type == ACTOR_MEMBER and spec.name not in USER_TOOLS:
+            return False
+        return spec.visible is None or spec.visible(session, ident)
+
     def visible_to(self, session: Session, ident: RunIdentity) -> list[ToolSpec]:
-        return [t for t in self.all() if t.visible is None or t.visible(session, ident)]
+        return [t for t in self.all() if self.is_visible(t, session, ident)]
 
 
 # ---------------------------------------------------------------------------

@@ -972,6 +972,16 @@ CREATE TABLE IF NOT EXISTS team_skills (
 	CONSTRAINT uq_team_skills_name UNIQUE (space_id, name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_solo_tokens (
+	token_hash VARCHAR(64) NOT NULL, 
+	user_id VARCHAR(64) NOT NULL, 
+	session_id VARCHAR(128) NOT NULL, 
+	expires_at VARCHAR(40) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (token_hash), 
+	CONSTRAINT uq_team_solo_tokens_session UNIQUE (user_id, session_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_spaces (
 	id VARCHAR(64) NOT NULL, 
 	name VARCHAR(128) NOT NULL, 
@@ -1081,6 +1091,7 @@ CREATE TABLE IF NOT EXISTS team_user_profiles (
 	profile_description TEXT NOT NULL, 
 	timezone VARCHAR(64) NOT NULL, 
 	onboarded_at VARCHAR(40), 
+	solo_team_tools BOOL NOT NULL DEFAULT 1, 
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

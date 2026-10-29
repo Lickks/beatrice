@@ -1,0 +1,159 @@
+"""Solo 会话以用户本人身份操作团队空间（ADR-0024 末尾一条）。
+
+- ``POST   /team/v1/me/solo-token``              ← ``{session_id}`` → ``{token}``；开关关了或用户没加入任何团队空间 → ``{token: null}``
+- ``DELETE /team/v1/me/solo-token/{session_id}`` 会话关闭 / 删除时吊销
+- ``DELETE /team/v1/me/solo-token``              吊销本人全部 Solo 令牌
+
+令牌绑定（用户, Solo 会话 id），只存哈希，7 天绝对过期；同一会话重签 = 删旧签新。令牌只在工具入口
+``/team/node/v1/tool``、``/tools/list`` 被认（经节点回环），身份是 ``actor=member`` 的用户本人，权限与 Team HTTP 一致。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Body, Depends
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from awb_cp import models as cm
+from awb_cp.team import models as tm
+from awb_cp.team.core import (
+    ACTOR_MEMBER,
+    RunIdentity,
+    TeamContext,
+    TeamError,
+    TeamForbidden,
+    TeamNotFound,
+    iso,
+    iso_after,
+    new_token,
+    now_dt,
+    ok,
+    parse_iso,
+    sha256_hex,
+    user_dependency,
+)
+
+SOLO_TOKEN_PREFIX = "tst_"  # 令牌形如 tst_<随机串>，工具入口据此区分运行令牌
+SOLO_TOKEN_TTL_SEC = 7 * 24 * 3600
+
+
+def solo_enabled(session: Session, user_id: str) -> bool:
+    profile = session.get(tm.TeamUserProfile, user_id)
+    return True if profile is None else bool(profile.solo_team_tools)
+
+
+def user_spaces(session: Session, user_id: str) -> list[tuple[tm.TeamSpace, str]]:
+    rows = session.execute(select(tm.TeamSpace, tm.TeamMember.role).join(
+        tm.TeamMember, tm.TeamMember.space_id == tm.TeamSpace.id)
+        .where(tm.TeamMember.user_id == user_id).order_by(tm.TeamSpace.created_at))
+    return [(space, role) for space, role in rows]
+
+
+def revoke(session: Session, user_id: str, session_id: str | None = None) -> None:
+    q = delete(tm.TeamSoloToken).where(tm.TeamSoloToken.user_id == user_id)
+    if session_id:
+        q = q.where(tm.TeamSoloToken.session_id == session_id)
+    session.execute(q)
+
+
+def issue_token(session: Session, user_id: str, session_id: str) -> str | None:
+    if not session_id or len(session_id) > 128:
+        raise TeamError("session_id required", "INVALID_ARGS")
+    revoke(session, user_id, session_id)
+    session.execute(delete(tm.TeamSoloToken).where(tm.TeamSoloToken.expires_at < iso()))
+    if not solo_enabled(session, user_id) or not user_spaces(session, user_id):
+        return None
+    token = new_token("tst")
+    session.add(tm.TeamSoloToken(token_hash=sha256_hex(token), user_id=user_id, session_id=session_id,
+                                 expires_at=iso_after(SOLO_TOKEN_TTL_SEC), created_at=iso()))
+    return token
+
+
+def resolve(session: Session, token: str) -> str:
+    """令牌 → 用户 id。用户被停用、关了开关、令牌过期或已吊销都拒绝。"""
+    row = session.get(tm.TeamSoloToken, sha256_hex(token or ""))
+    expires = parse_iso(row.expires_at) if row else None
+    user = session.get(cm.User, row.user_id) if row else None
+    if row is None or (expires and expires < now_dt()) or user is None or not user.active \
+            or not solo_enabled(session, row.user_id):
+        raise TeamForbidden("session token is not valid", "team_run_token_invalid")
+    return row.user_id
+
+
+def _space_of(session: Session, user_id: str, ref: Any) -> tm.TeamSpace:
+    spaces = user_spaces(session, user_id)
+    if not spaces:
+        raise TeamNotFound("you are not a member of any team space", "team_space_not_found")
+    ref = str(ref or "").strip()
+    if not ref:
+        if len(spaces) == 1:
+            return spaces[0][0]
+        raise TeamError("several team spaces: pass `space` (id, slug or name)", "SPACE_REQUIRED",
+                        data={"spaces": [_space_ref(s) for s, _ in spaces]})
+    low = ref.lower()
+    for test in (lambda s: s.id == ref, lambda s: s.slug.lower() == low, lambda s: s.name.lower() == low,
+                 lambda s: s.issue_prefix.lower() == low):
+        hits = [s for s, _ in spaces if test(s)]
+        if len(hits) == 1:
+            return hits[0]
+    raise TeamNotFound(f"no team space matches {ref!r}", "team_space_not_found",
+                       data={"spaces": [_space_ref(s) for s, _ in spaces]})
+
+
+def _space_ref(space: tm.TeamSpace) -> dict[str, str]:
+    return {"id": space.id, "slug": space.slug, "name": space.name}
+
+
+def identity(session: Session, user_id: str, args: dict[str, Any], *, needs_space: bool = True) -> RunIdentity:
+    space_id = _space_of(session, user_id, args.get("space")).id if needs_space else ""
+    return RunIdentity(run_id=None, employee_id=user_id, space_id=space_id, issue_id=None, chat_id=None,
+                       originator_user_id=user_id, actor_type=ACTOR_MEMBER)
+
+
+def call(ctx: TeamContext, session: Session, token: str, name: str, args: dict[str, Any]) -> Any:
+    user_id = resolve(session, token)
+    args = dict(args)
+    space = args.pop("space", None)
+    ident = identity(session, user_id, {"space": space}, needs_space=name != "space_list")
+    spec = ctx.tools.get(name)
+    if spec is None or not ctx.tools.is_visible(spec, session, ident):
+        raise TeamNotFound(f"unknown tool: {name}", "UNKNOWN_TOOL",
+                           data={"available": [t.name for t in ctx.tools.visible_to(session, ident)]})
+    return spec.handler(session, ctx, ident, args)
+
+
+def tools(ctx: TeamContext, session: Session, token: str) -> list[dict[str, Any]]:
+    """可见工具；除 space_list 外每个工具的 schema 都多一个 ``space`` 参数。"""
+    ident = identity(session, resolve(session, token), {}, needs_space=False)
+    out = []
+    for spec in ctx.tools.visible_to(session, ident):
+        schema = spec.input_schema
+        if spec.name != "space_list":
+            schema = {**schema, "properties": {**schema.get("properties", {}), "space": {
+                "type": "string", "description": "Team space id, slug or name; optional when you are in one space"}}}
+        out.append({"name": spec.name, "category": spec.category, "description": spec.description,
+                    "input_schema": schema})
+    return out
+
+
+def register(router: APIRouter, ctx: TeamContext) -> None:
+    current_user = user_dependency(ctx)
+
+    @router.post("/v1/me/solo-token")
+    def issue(body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            return ok({"token": issue_token(session, user["id"], str(body.get("session_id") or "").strip())})
+
+    @router.delete("/v1/me/solo-token/{session_id}")
+    def revoke_one(session_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            revoke(session, user["id"], session_id)
+            return ok({"revoked": True})
+
+    @router.delete("/v1/me/solo-token")
+    def revoke_all(user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            revoke(session, user["id"])
+            return ok({"revoked": True})

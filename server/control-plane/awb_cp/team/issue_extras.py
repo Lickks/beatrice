@@ -3,8 +3,8 @@
 - ``GET    /team/v1/issues/{id}/duplicates``             → ``{duplicate_of, duplicates}``（照 Multica ListIssueDuplicates）
 - ``GET    /team/v1/issues/{id}/deliverables``           → ``{files:[{key, latest, versions}], branches:[...]}``
 - ``GET    /team/v1/spaces/{id}/search?q=&limit=``       → ``{issues, projects}``（见 :func:`search`）
-- ``GET    /team/v1/me``                                 → ``{id, username, display_name, profile_description, timezone, onboarded_at}``
-- ``PATCH  /team/v1/me``                                 ← ``{profile_description?, timezone?}``（个人资料，照 Multica PATCH /api/me）
+- ``GET    /team/v1/me``                                 → ``{id, username, display_name, profile_description, timezone, onboarded_at, solo_team_tools}``
+- ``PATCH  /team/v1/me``                                 ← ``{profile_description?, timezone?, solo_team_tools?}``（个人资料，照 Multica PATCH /api/me；solo_team_tools 关掉会吊销本人全部 Solo 令牌，见 solo_tokens.py）
 - ``POST   /team/v1/me/onboarding/complete``             → 同 GET /me（走完 / 跳过首次引导，照 Multica POST /api/me/onboarding/complete，可重入；建团队空间也会记上）
 """
 
@@ -19,6 +19,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
+from awb_cp.team import solo_tokens
 from awb_cp.team.core import TeamContext, TeamError, iso, ok, require_member, user_dependency
 from awb_cp.team.cron import CronError, zone
 from awb_cp.team.issues import (
@@ -184,8 +185,8 @@ def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT) -
 MAX_PROFILE_DESCRIPTION = 2000
 
 
-def validate_profile(body: dict[str, Any]) -> dict[str, str]:
-    patch: dict[str, str] = {}
+def validate_profile(body: dict[str, Any]) -> dict[str, Any]:
+    patch: dict[str, Any] = {}
     if "profile_description" in body:
         desc = str(body.get("profile_description") or "").strip()
         if len(desc) > MAX_PROFILE_DESCRIPTION:
@@ -199,6 +200,10 @@ def validate_profile(body: dict[str, Any]) -> dict[str, str]:
             except CronError as error:
                 raise TeamError("invalid timezone", "team_invalid_timezone") from error
         patch["timezone"] = tz
+    if "solo_team_tools" in body:
+        if not isinstance(body["solo_team_tools"], bool):
+            raise TeamError("solo_team_tools must be a boolean", "team_profile_invalid")
+        patch["solo_team_tools"] = body["solo_team_tools"]
     return patch
 
 
@@ -216,7 +221,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 "display_name": user.get("display_name") or user["username"],
                 "profile_description": profile.profile_description if profile else "",
                 "timezone": profile.timezone if profile else "",
-                "onboarded_at": profile.onboarded_at if profile else None}
+                "onboarded_at": profile.onboarded_at if profile else None,
+                "solo_team_tools": True if profile is None else bool(profile.solo_team_tools)}
 
     @router.get("/v1/me")
     def me(user: dict = Depends(current_user)):
@@ -238,6 +244,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             profile = own_profile(session, user)
             for key, value in patch.items():
                 setattr(profile, key, value)
+            if patch.get("solo_team_tools") is False:
+                solo_tokens.revoke(session, user["id"])
             profile.updated_at = iso()
             session.flush()
             return ok(me_view(session, user))

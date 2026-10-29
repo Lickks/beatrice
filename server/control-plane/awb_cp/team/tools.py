@@ -144,7 +144,7 @@ def _svc(ctx: TeamContext, name: str, attr: str) -> Any:
 
 
 def _actor(ident: RunIdentity) -> dict[str, Any]:
-    return {"actor_type": ACTOR_EMPLOYEE, "actor_id": ident.employee_id}
+    return {"actor_type": ident.actor_type, "actor_id": ident.employee_id}
 
 
 def _bad(message: str) -> TeamError:
@@ -249,7 +249,9 @@ def _resolve_actor(session: Session, space_id: str, ref: Any) -> tuple[str, str]
 
 
 def _owner_role(session: Session, ident: RunIdentity) -> tuple[str, str | None]:
-    """令牌背后的人（Multica task_token.user_id = 运行时所有者）：这里是数字员工的所有者。"""
+    """令牌背后的人（Multica task_token.user_id = 运行时所有者）：这里是数字员工的所有者；Solo 会话里就是用户本人。"""
+    if ident.actor_type == ACTOR_MEMBER:
+        return ident.employee_id, member_role(session, ident.space_id, ident.employee_id)
     me = session.get(tm.TeamEmployee, ident.employee_id)
     owner = me.owner_id if me else ""
     return owner, member_role(session, ident.space_id, owner) if owner else None
@@ -434,7 +436,7 @@ def issue_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict
 def issue_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     outcomes: list[Any] = []
     fields = _issue_fields(session, ctx, ident, args)
-    run = session.get(tm.TeamRun, ident.run_id)
+    run = session.get(tm.TeamRun, ident.run_id) if ident.run_id else None
     if run is not None and run.kind == "quick_create":
         # 快速创建：打上来源，结束时据此找到建出的任务；只许建一个（Multica CLI 的 MULTICA_QUICK_CREATE_TASK_ID）
         made = session.scalars(select(tm.TeamIssue).where(
@@ -710,7 +712,7 @@ def issue_comment_list(session: Session, ctx: TeamContext, ident: RunIdentity, a
 def issue_comment_add(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     issue = _issue(session, ctx, ident, args["issue_id"])
     parent = args.get("parent") or None
-    run = session.get(tm.TeamRun, ident.run_id)
+    run = session.get(tm.TeamRun, ident.run_id) if ident.run_id else None
     # Multica agent reply guard：评论触发的运行在同一任务上只能回复触发它（或合并进来）的评论
     if run is not None and run.issue_id == issue.id and run.trigger_comment_id:
         allowed = [run.trigger_comment_id, *(run.coalesced_comment_ids_json or [])]
@@ -1150,6 +1152,16 @@ def project_resource_remove(session: Session, ctx: TeamContext, ident: RunIdenti
 # ---------------------------------------------------------------------------
 # space（multica workspace get / member list）
 # ---------------------------------------------------------------------------
+
+
+@_tool("space_list", "space", "Team spaces you are a member of: id, slug, name, issue prefix and your role. Every other "
+       "tool takes `space` (id, slug or name); it may be left out when you are in a single space.",
+       visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def space_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.solo_tokens import user_spaces
+
+    return {"spaces": [{"id": s.id, "slug": s.slug, "name": s.name, "issue_prefix": s.issue_prefix, "role": role}
+                       for s, role in user_spaces(session, ident.employee_id)]}
 
 
 @_tool("space_get", "space", "This team space: name, issue prefix, context, and the status catalog "
