@@ -9,6 +9,8 @@ const confirm = vi.hoisted(() => vi.fn(async () => true));
 /** 每次渲染注册的实时事件回调；emit 时都叫一遍（状态更新都是函数式的，旧回调也安全） */
 const events = vi.hoisted(() => ({ handlers: new Set<(e: { type: string; payload?: unknown }) => void>() }));
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+/** Markdown 渲染次数：消息气泡重渲染就会涨 */
+const mdRenders = vi.hoisted(() => ({ n: 0 }));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
@@ -19,7 +21,12 @@ vi.mock('@/components/ui/confirm-dialog-provider', () => ({
   useOptionalConfirmDialog: () => ({ confirm }),
 }));
 vi.mock('@/lib/toast', () => ({ toast: toasts }));
-vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
+vi.mock('@/components/chat/MarkdownRenderer', () => ({
+  MarkdownRenderer: ({ content }: { content: string }) => {
+    mdRenders.n += 1;
+    return <div>{content}</div>;
+  },
+}));
 vi.mock('../../events', () => ({
   useTeamEvents: (h: (e: { type: string; payload?: unknown }) => void) => {
     events.handlers.add(h);
@@ -268,6 +275,27 @@ describe('ChatPage', () => {
     await waitFor(() => expect(boxText(screen.getByRole('textbox', { name: 'input.label' }) as Box)).toBe('please do it'));
     expect(api.post).toHaveBeenCalledWith('/team/v1/runs/r1/cancel');
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/chats/c1/draft-restores/d1'));
+  });
+
+  it('typing only re-renders the input: the message bubbles stay put and the draft reaches the box', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': {
+        messages: [msg('m1', 'user', 'please do it', null), msg('m2', 'assistant', 'done, here it is', null)],
+        has_more: false,
+        next_cursor: null,
+      },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    renderAt('/team/s1/chat?session=c1');
+    expect(await screen.findByText('done, here it is')).toBeTruthy();
+    const box = (await screen.findByRole('textbox', { name: 'input.label' })) as Box;
+    await new Promise((r) => setTimeout(r, 50));
+    const before = mdRenders.n;
+    for (const text of ['h', 'he', 'hel', 'hell', 'hello'])
+      act(() => commentDrafts.setContent(draftKeys.chat('s1', 'c1'), text));
+    await waitFor(() => expect(boxText(box)).toBe('hello'));
+    expect(mdRenders.n).toBe(before);
   });
 
   it('a cancelled input the server kept (cancelled elsewhere / while away) lands in the input on open and on chat:done, once, then is consumed', async () => {
