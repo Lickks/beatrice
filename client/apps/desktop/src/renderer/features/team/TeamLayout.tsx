@@ -46,6 +46,7 @@ import { readPanelCollapsed, writePanelCollapsed } from '@/layout/collapsePrefs'
 import { cn } from '@/lib/utils';
 
 import { teamApi } from './api';
+import { NavigationProgress } from './components/motion';
 import { useChatUnread } from './chat/useChatUnread';
 import { commentDrafts } from './comments/drafts';
 import { useTeamEvents } from './events';
@@ -442,10 +443,12 @@ function TeamShell() {
 
       {/* 底色和 Solo 主区同一个 bg-content-area：Cindy 主题窗口是透明的，没底色时 Windows 上整块发黑；开壁纸时它自动透明 */}
       <main
-        className="flex min-w-0 flex-1 overflow-hidden bg-content-area"
+        className="relative flex min-w-0 flex-1 overflow-hidden bg-content-area"
         style={{ '--team-chrome-inset': collapsed ? `${chromeRight + COMPACT_SWITCHER_WIDTH}px` : '0px' } as CSSProperties}
       >
         <Outlet />
+        {/* 页内内容切换（收件箱详情等）时顶部亮 2px 进度条，见 components/motion.tsx */}
+        <NavigationProgress />
       </main>
 
       {/* 排在页面之后：它的 no-drag 才能盖过页面标题行的拖拽区（见 windowDrag.tsx） */}

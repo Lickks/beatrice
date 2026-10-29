@@ -46,6 +46,8 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
+import { Skeleton } from '../components/LoadStates';
+import { useReportNavigating } from '../components/motion';
 import { formatResetsAt, parseQuotaResetsAt } from '../employees/EmployeeQuota';
 import { ActorAvatar } from '../inbox/ActorAvatar';
 import { EmptyState } from '../inbox/EmptyState';
@@ -559,6 +561,7 @@ const inboxKey = (_: number, item: InboxItem) => item.id;
 
 function InboxBody() {
   const { t: rawT, i18n } = useTranslation('teamInbox');
+  const loadingLabel = useTranslation('team').t('state.loading');
   const t = rawT as unknown as T;
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
@@ -635,6 +638,8 @@ function InboxBody() {
   const selected = visible.find((i) => groupKey(i) === selectedKey) ?? null;
   // 右侧详情用低优先级的值：连点 / 连按上下键时列表高亮先跟上，详情等空下来再切（照 Multica inbox-page 的 useDeferredValue）
   const shown = useDeferredValue(selected);
+  // 详情还没切过去的这段，顶部进度条亮着（按 key 比：列表重取换了对象不算在切）
+  useReportNavigating((shown && groupKey(shown)) !== (selected && groupKey(selected)));
   const blank = loaded && grouped.length === 0;
   const statusName = useStatusName();
   const selectedLabel = selected ? detailLabel(t, selected, statusName, i18n?.language) : '';
@@ -848,7 +853,19 @@ function InboxBody() {
           </div>
         </header>
 
-        {blank ? (
+        {!loaded ? (
+          <div role="status" aria-label={loadingLabel} className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
+            {Array.from({ length: 5 }, (_, i) => (
+              <div key={i} className="flex items-center gap-3 px-2 py-2.5">
+                <Skeleton className="size-7 shrink-0 rounded-full" />
+                <div className="flex-1 space-y-2">
+                  <Skeleton className="h-4 w-3/4" />
+                  <Skeleton className="h-3 w-1/2" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : blank ? (
           <div className="min-h-0 flex-1 overflow-y-auto">{emptyState}</div>
         ) : (
           <div ref={setListRef} tabIndex={-1} onKeyDown={onListKeyDown} className="min-h-0 flex-1 overflow-y-auto px-2 py-1 outline-none">
@@ -895,7 +912,15 @@ function InboxBody() {
 
       {/* 列表在左边时详情不贴窗口左缘，不用给收起导航后浮着的按钮让位 */}
       <div className="flex min-w-0 flex-1" style={detailOnly ? undefined : ({ '--team-chrome-inset': '0px' } as CSSProperties)}>
-        {shown?.issue_id ? (
+        {!loaded ? (
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />
+            <div className="p-6">
+              <Skeleton className="h-6 w-48" />
+              <Skeleton className="mt-4 h-4 w-32" />
+            </div>
+          </div>
+        ) : shown?.issue_id ? (
           <IssueDetailEmbed
             key={shown.issue_id}
             issueId={shown.issue_id}

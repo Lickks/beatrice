@@ -32,6 +32,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { Skeleton } from '../components/LoadStates';
 import { useScrollRestore } from '../components/scrollRestore';
 import { EmptyState } from '../inbox/EmptyState';
 import { BatchToolbar } from '../issue-views/BatchToolbar';
@@ -216,6 +217,31 @@ function MultiFilter({
   );
 }
 
+/** 首次加载的占位（照 Multica IssueSurfaceSkeleton）：列表 4 条矮行，其余按看板 5 列各两张卡；表格自己在网格里画占位行 */
+function IssuesSkeleton({ list }: { list: boolean }) {
+  const { t } = useTranslation('team');
+  if (list) {
+    return (
+      <div role="status" aria-label={t('state.loading')} className="flex flex-col gap-1 p-2">
+        {Array.from({ length: 4 }, (_, i) => (
+          <Skeleton key={i} className="h-10 w-full rounded-lg" />
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div role="status" aria-label={t('state.loading')} className="flex h-full gap-4 overflow-x-auto p-4">
+      {Array.from({ length: 5 }, (_, i) => (
+        <div key={i} className="flex min-w-52 flex-1 flex-col gap-2">
+          <Skeleton className="h-4 w-20" />
+          <Skeleton className="h-24 w-full rounded-lg" />
+          <Skeleton className="h-24 w-full rounded-lg" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function IssuesView({
   spaceId,
   scope,
@@ -346,7 +372,7 @@ export function IssuesView({
     ? catalog.properties.find((p) => `property:${p.id}` === config.grouping && p.type === 'select')
     : undefined;
   const groupBy = config.grouping.startsWith('property:') && !groupProperty ? 'status' : config.grouping;
-  const { issues, total, loading, refresh, patchLocal, paging, hidden: serverHidden } = useIssues(spaceId, effective, {
+  const { issues, total, loading, firstLoad, refresh, patchLocal, paging, hidden: serverHidden } = useIssues(spaceId, effective, {
     scope,
     groupBy: grouped ? groupBy : undefined,
     hiddenStatuses: grouped && !statusFilter.length ? config.hidden_statuses : undefined,
@@ -568,6 +594,7 @@ export function IssuesView({
             onCreate={onCreate}
             selected={selected}
             onSelect={onSelect}
+            loading={firstLoad}
           />
         );
       case 'swimlane':
@@ -828,6 +855,8 @@ export function IssuesView({
               />
             ))
           )
+        ) : firstLoad && config.mode !== 'table' ? (
+          <IssuesSkeleton list={config.mode === 'list'} />
         ) : (
           renderView()
         )}

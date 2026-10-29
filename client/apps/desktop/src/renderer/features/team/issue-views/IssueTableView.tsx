@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
+import { Skeleton } from '../components/LoadStates';
 import { useIssueCatalog } from '../issues/catalog';
 import { groupStatuses, PriorityIcon, StatusIcon } from '../issues/icons';
 import { SELECTED, useScrollEdges } from '../issues/IssueViews';
@@ -290,6 +291,7 @@ export function IssueTableView({
   onCreate,
   selected,
   onSelect,
+  loading = false,
 }: {
   issues: TeamIssue[];
   config: ViewConfig;
@@ -300,6 +302,8 @@ export function IssueTableView({
   onCreate?: (defaults: Record<string, unknown>) => void;
   selected: Set<string>;
   onSelect: (ids: string[], on: boolean) => void;
+  /** 首次加载：表头照常，表体画占位行（照 Multica，列宽、表头先到位，数据来了不跳） */
+  loading?: boolean;
 }) {
   const { t } = useTranslation('teamIssueViews');
   const catalog = useIssueCatalog();
@@ -678,7 +682,19 @@ export function IssueTableView({
               <th aria-hidden />
             </tr>
           </thead>
-          <tbody data-peek-ids={virtual ? visibleIds.join(',') : undefined}>
+          <tbody data-peek-ids={virtual ? visibleIds.join(',') : undefined} aria-busy={loading || undefined}>
+            {loading &&
+              Array.from({ length: 6 }, (_, i) => (
+                <tr key={`sk:${i}`} aria-hidden className="h-9 border-b border-[var(--border-default)]">
+                  <td className="px-2" />
+                  {columns.map((col) => (
+                    <td key={col} className="px-2">
+                      <Skeleton className="h-3.5" style={{ width: col === 'title' ? `${55 + ((i * 13) % 35)}%` : '60%' }} />
+                    </td>
+                  ))}
+                  <td />
+                </tr>
+              ))}
             {padTop > 0 && (
               <tr aria-hidden>
                 <td colSpan={columns.length + 2} style={{ height: padTop, padding: 0 }} />

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,6 +42,12 @@ vi.mock('../events', async () => {
   };
 });
 vi.mock('react-virtuoso', () => import('../../../../test/vitest/react-virtuoso-stub'));
+// 包一层记下 useReportNavigating 每次收到的值（jsdom 里 act 会把「详情还没切」的那一帧吞掉，看不到进度条本身亮灭）
+const navigating = vi.hoisted(() => ({ calls: [] as boolean[] }));
+vi.mock('../components/motion', async (orig) => {
+  const m = await orig<typeof import('../components/motion')>();
+  return { ...m, useReportNavigating: (busy: boolean) => (navigating.calls.push(busy), m.useReportNavigating(busy)) };
+});
 vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1', teamPath: (s: string, p = 'inbox') => `/team/${s}/${p}` }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 vi.mock('../pages/IssueDetailPage', () => ({
@@ -100,6 +106,7 @@ beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
   for (const fn of Object.values(toasts)) fn.mockReset();
   resize.width = 1600;
+  navigating.calls = [];
   api.post.mockResolvedValue({});
   api.put.mockResolvedValue({});
 });
@@ -229,6 +236,30 @@ describe('InboxPage', () => {
     fireEvent.click(rows[1]);
     expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i2');
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('draws a skeleton list and detail on first load instead of the empty state or the select prompt', async () => {
+    let release: (v: unknown) => void = () => {};
+    api.get.mockImplementation(() => new Promise((r) => (release = r)));
+    const { container } = renderPage();
+    await waitFor(() => expect(container.querySelectorAll('[data-skeleton]').length).toBeGreaterThanOrEqual(17));
+    expect(screen.queryByText('list.empty')).toBeNull();
+    expect(screen.queryByText('detail.select_prompt')).toBeNull();
+    await act(async () => release([]));
+    await screen.findByText('list.empty');
+    expect(container.querySelector('[data-skeleton]')).toBeNull();
+  });
+
+  it('reports navigating while the detail swap is pending, and stops once it caught up', async () => {
+    api.get.mockResolvedValue([item({ id: 'n1', read: true }), item({ id: 'n3', issue_id: 'i2', issue_title: 'Other', read: true })]);
+    renderPage();
+    const rows = await screen.findAllByTestId('inbox-row');
+    // 还没选中任何一条：不报
+    expect(navigating.calls).not.toContain(true);
+    fireEvent.click(rows[0]);
+    await screen.findByTestId('issue-detail');
+    expect(navigating.calls).toContain(true);
+    expect(navigating.calls.at(-1)).toBe(false);
   });
 
   it('selects the row named by ?issue= (system notification banner click)', async () => {

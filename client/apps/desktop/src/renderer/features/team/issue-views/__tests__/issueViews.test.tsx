@@ -1307,6 +1307,50 @@ describe('IssuesView list groups and empty state', () => {
     expect(screen.getByTestId('from').textContent).toBe('/team/s1/my-issues?scope=created');
   });
 
+  /** 任务列表的请求先挂着，返回一把放行的钥匙；别的请求（状态、标签…）照常返回空 */
+  function deferIssueList() {
+    let release: (v: unknown) => void = () => {};
+    const pending = new Promise((r) => (release = r));
+    get.mockImplementation((path: string) => (String(path).includes('/issues?') ? pending : Promise.resolve({ issues: [], total: 0 })));
+    return (v: unknown) => release(v);
+  }
+
+  it.each([
+    ['list', 4],
+    ['board', 10],
+  ])('first load in %s mode draws the skeleton, not the empty state; empty shows once loaded', async (mode, bars) => {
+    const space = `s-sk-${mode}`;
+    localStorage.setItem(`team.issues.view.${space}`, JSON.stringify({ mode }));
+    const release = deferIssueList();
+    const { container } = render(
+      <MemoryRouter>
+        <IssuesView spaceId={space} />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(container.querySelectorAll('[data-skeleton]').length).toBeGreaterThanOrEqual(bars));
+    expect(screen.queryByText('list.empty')).toBeNull();
+    await act(async () => release({ issues: [], total: 0 }));
+    if (mode === 'list') await screen.findByText('list.empty');
+    await waitFor(() => expect(container.querySelector('[data-skeleton]')).toBeNull());
+  });
+
+  it('first load in table mode keeps the header and draws placeholder rows inside the table', async () => {
+    localStorage.setItem('team.issues.view.s-sk-table', JSON.stringify({ mode: 'table' }));
+    const release = deferIssueList();
+    render(
+      <MemoryRouter>
+        <IssuesView spaceId="s-sk-table" />
+      </MemoryRouter>,
+    );
+    const table = await screen.findByRole('table');
+    expect(table.querySelectorAll('tbody tr [data-skeleton]').length).toBeGreaterThan(0);
+    expect(table.querySelector('thead th[data-column="title"]')).not.toBeNull();
+    expect(screen.queryByText('list.empty')).toBeNull();
+    await act(async () => release({ issues: [issue('a')], total: 1 }));
+    await screen.findByText('title a');
+    expect(table.querySelector('[data-skeleton]')).toBeNull();
+  });
+
   it('Esc clears the selection', async () => {
     get.mockResolvedValue({ issues: [issue('a')], total: 1 });
     renderView();

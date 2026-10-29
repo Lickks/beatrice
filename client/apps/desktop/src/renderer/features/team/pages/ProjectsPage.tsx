@@ -34,6 +34,7 @@ import {
   useSelection,
   type ListView,
 } from '../components/ListToolbar';
+import { Skeleton } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { matchesPinyin } from '../employees/activity';
 import { teamQueryClient } from '../query/client';
@@ -155,6 +156,36 @@ function RenameInput({ initial, label, onDone }: { initial: string; label: strin
 }
 
 const NO_PROJECTS: TeamProject[] = [];
+
+/** 首次加载的占位（照 Multica projects-page LoadingState）：表格模式 6 条矮行，卡片模式 8 张卡 */
+function ProjectsSkeleton({ cards }: { cards: boolean }) {
+  const { t } = useTranslation('team');
+  if (!cards) {
+    return (
+      <div role="status" aria-label={t('state.loading')} className="flex flex-col gap-2">
+        {Array.from({ length: 6 }, (_, i) => (
+          <Skeleton key={i} className="h-11 w-full" />
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div role="status" aria-label={t('state.loading')} className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3">
+      {Array.from({ length: 8 }, (_, i) => (
+        <div key={i} className="flex flex-col gap-2 rounded-xl border border-[var(--settings-theme-card-border)] p-3">
+          <div className="flex items-center gap-2">
+            <Skeleton className="h-8 w-8" />
+            <Skeleton className="h-4 w-3/4" />
+          </div>
+          <div className="flex gap-1.5">
+            <Skeleton className="h-5 w-16" />
+            <Skeleton className="h-5 w-20" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function ProjectsPage() {
   const { t } = useTranslation('teamProjects');
@@ -462,7 +493,9 @@ export function ProjectsPage() {
               </div>
             </div>
             {error && <p className="mb-2 text-sm text-[var(--error-fg)]">{error}</p>}
-            {loaded && rows.length === 0 ? (
+            {!loaded ? (
+              <ProjectsSkeleton cards={cards} />
+            ) : rows.length === 0 ? (
               <p className="py-12 text-center text-sm text-[var(--text-secondary)]">{t('page.noMatch')}</p>
             ) : cards ? (
               <div className="grid min-h-0 grid-cols-[repeat(auto-fill,minmax(240px,1fr))] content-start gap-3 overflow-auto pb-4">

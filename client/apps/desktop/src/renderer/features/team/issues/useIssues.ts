@@ -203,6 +203,8 @@ export function useIssues(
   issues: TeamIssue[];
   total: number;
   loading: boolean;
+  /** 缓存里还没有这份数据、正在首次取（换筛选时留着上一份的不算）：画骨架，别先出空状态 */
+  firstLoad: boolean;
   error: string | null;
   /** 作废并重取（批量写完、出错退回时用） */
   refresh: () => void;
@@ -288,6 +290,7 @@ export function useIssues(
     issues: data?.issues ?? NO_ISSUES,
     total: data?.total ?? 0,
     loading: query.isPending || query.isPlaceholderData,
+    firstLoad: query.isLoading,
     error: query.error ? (query.error instanceof Error ? query.error.message : String(query.error)) : null,
     refresh,
     patchLocal,

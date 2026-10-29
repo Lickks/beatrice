@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -139,6 +139,17 @@ describe('GoalsPage', () => {
     expect(within(screen.getByRole('region', { name: 'status.planning' })).getByText('Plan me')).toBeTruthy();
     fireEvent.click(within(active).getByText('Coverage'));
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/goals/g1');
+  });
+
+  it('draws a skeleton on first load instead of the empty state, then the empty state once loaded and truly empty', async () => {
+    let release: (v: unknown) => void = () => {};
+    respond({ '/team/v1/spaces/s1/goals': new Promise((r) => (release = r)) });
+    const { container } = renderAt('/team/s1/goals');
+    await waitFor(() => expect(container.querySelectorAll('[data-skeleton]').length).toBeGreaterThan(0));
+    expect(screen.queryByText('page.empty')).toBeNull();
+    await act(async () => release([]));
+    await screen.findByText('page.empty');
+    expect(container.querySelector('[data-skeleton]')).toBeNull();
   });
 
   it('creates a goal with two key results and the defaults', async () => {

@@ -148,6 +148,22 @@ describe('ProjectsPage', () => {
     expect(api.get).not.toHaveBeenCalledWith(expect.stringContaining('?q='));
   });
 
+  it.each([
+    ['table', 6],
+    ['cards', 8],
+  ])('first load in %s mode draws the skeleton, not the empty state; empty shows once loaded', async (mode, rows) => {
+    localStorage.setItem('team.projects.view.s1', JSON.stringify({ mode }));
+    let release: (v: unknown) => void = () => {};
+    respond('owner', { '/team/v1/spaces/s1/projects': new Promise((r) => (release = r)) });
+    const { container } = renderAt('/team/s1/projects');
+    await waitFor(() => expect(container.querySelectorAll('[data-skeleton]').length).toBeGreaterThanOrEqual(rows));
+    expect(screen.queryByText('page.empty')).toBeNull();
+    expect(screen.queryByText('page.noMatch')).toBeNull();
+    await act(async () => release([]));
+    await screen.findByText('page.empty');
+    expect(container.querySelector('[data-skeleton]')).toBeNull();
+  });
+
   it('marks rows with failed runs and digital employees at work', async () => {
     respond('owner', {
       '/team/v1/spaces/s1/issues?sort=updated_at&direction=desc&limit=500': {
