@@ -2,6 +2,7 @@
  * Skill 详情侧栏的标签（照 Multica skill 的 resource labels）：已挂的标签 + 选择 / 新建 skill 标签。
  * 标签是 `resource_type=skill` 的，和任务标签分开；能不能改看 `canManage`（skill 创建者、空间 owner/admin）。
  */
+import { useQuery } from '@tanstack/react-query';
 import { Plus, Tag, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -9,7 +10,9 @@ import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
 import { LABEL_COLORS, LabelDot, OptionsPicker } from '../issues/pickers';
-import { skillErrorText, useTeamResource, type SkillLabel } from './skills';
+import { teamQueryClient } from '../query/client';
+import { typedLabelListOptions } from '../query/pageQueries';
+import { skillErrorText, type SkillLabel } from './skills';
 
 export function SkillLabels({ spaceId, skillId, labels, canManage, onChanged }: {
   spaceId: string;
@@ -19,9 +22,8 @@ export function SkillLabels({ spaceId, skillId, labels, canManage, onChanged }: 
   onChanged: () => void;
 }) {
   const { t } = useTranslation('teamSkills');
-  const all = useTeamResource<SkillLabel[]>(
-    `/team/v1/spaces/${encodeURIComponent(spaceId)}/labels?resource_type=skill`, [], (type) => type.startsWith('label:'));
-  const options = Array.isArray(all.data) ? all.data : [];
+  const all = useQuery(typedLabelListOptions(spaceId, 'skill'), teamQueryClient);
+  const options = all.data ?? [];
   const base = `/team/v1/skills/${encodeURIComponent(skillId)}/labels`;
   const run = async (fn: () => Promise<unknown>) => {
     try {
@@ -58,7 +60,7 @@ export function SkillLabels({ spaceId, skillId, labels, canManage, onChanged }: 
                     const label = await teamApi.post<SkillLabel>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/labels`, {
                       name, color: LABEL_COLORS[options.length % LABEL_COLORS.length], resource_type: 'skill',
                     });
-                    all.refresh();
+                    await teamQueryClient.invalidateQueries({ queryKey: typedLabelListOptions(spaceId, 'skill').queryKey });
                     await teamApi.post(base, { label_id: label.id });
                   })}
                 >

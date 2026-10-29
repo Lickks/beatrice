@@ -8,8 +8,10 @@
  * 每行右端悬停出「⋯」（右键同一份菜单，照 Multica SkillRowActions）：挂到数字员工 ▸ 员工、从来源更新（能更新才有）、删除（能管才有），
  * 跟浮条是同一套逻辑，只是对象换成这一行。
  */
+import { useQuery } from '@tanstack/react-query';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { BookOpenText, MoreHorizontal, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -48,9 +50,12 @@ import type { Engine } from '../employees/types';
 import { EmptyState } from '../inbox/EmptyState';
 import { LabelChips, OptionsPicker } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { skillKeys, skillListOptions } from '../query/pageQueries';
+import { teamQueryClient } from '../query/client';
+import { employeeListOptions, workspaceKeys } from '../query/queries';
 import { CreateSkillDialog } from '../skills/CreateSkillDialog';
 import { OriginLabel } from '../skills/OriginLabel';
-import { REFRESHABLE, skillErrorText, useTeamResource, type TeamSkill } from '../skills/skills';
+import { REFRESHABLE, skillErrorText, type TeamSkill } from '../skills/skills';
 
 interface SkillEmployeeLite {
   id: string;
@@ -68,6 +73,8 @@ type Column = 'usedBy' | 'source' | 'createdBy' | 'updated' | 'created';
 const SORT_DIR = { name: 'asc', usedBy: 'desc', updated: 'desc', created: 'desc' } as const;
 const DEFAULT_VIEW: ListView<SortField, Column> = { sort: 'updated', dir: 'desc', hidden: ['created'], filters: {} };
 const COLUMNS: Column[] = ['usedBy', 'source', 'createdBy', 'updated', 'created'];
+/** 表格一行的高度：名称 + 描述两行 */
+const ROW_HEIGHT = 56;
 const ORIGINS = ['manual', 'github', 'skills_sh', 'clawhub', 'runtime_local'];
 
 const sortValue = (field: SortField) => (s: TeamSkill): string | number =>
@@ -113,16 +120,18 @@ export function SkillsPage() {
   const [q, setQ] = useState('');
   const [updating, setUpdating] = useState(false);
   const { confirm } = useConfirmDialog();
-  const { data, error, loading, refresh } = useTeamResource<TeamSkill[]>(
-    `/team/v1/spaces/${encodeURIComponent(spaceId)}/skills`, [],
-    (type) => type.startsWith('skill:') || type === 'employee:updated' || type === 'employee:archived',
+  const skillsQuery = useQuery(skillListOptions(spaceId), teamQueryClient);
+  const { data, error, isPending: loading } = skillsQuery;
+  const refresh = () => void skillsQuery.refetch();
+  const invalidateSkills = () => void teamQueryClient.invalidateQueries({ queryKey: skillKeys.all(spaceId) });
+  // 「数字员工」列要头像和名字：员工列表里带着各自挂的 skill，反过来按 skill 归组（员工列表和别的页共用一份缓存）
+  const employeesQuery = useQuery(employeeListOptions(spaceId), teamQueryClient);
+  const invalidateEmployees = () => void teamQueryClient.invalidateQueries({ queryKey: workspaceKeys.employees(spaceId) });
+  const employees = employeesQuery.data;
+  const staff = useMemo(
+    () => (Array.isArray(employees) ? (employees as SkillEmployeeLite[]).filter((e) => !e.archived_at) : []),
+    [employees],
   );
-  // 「数字员工」列要头像和名字：员工列表里带着各自挂的 skill，反过来按 skill 归组
-  const { data: employees, refresh: refreshEmployees } = useTeamResource<SkillEmployeeLite[]>(
-    `/team/v1/spaces/${encodeURIComponent(spaceId)}/employees`, [],
-    (type) => type.startsWith('employee:') || type.startsWith('skill:'),
-  );
-  const staff = useMemo(() => (Array.isArray(employees) ? employees : []), [employees]);
   const usedBy = useMemo(() => {
     const map = new Map<string, SkillEmployeeLite[]>();
     for (const e of staff) {
@@ -181,6 +190,18 @@ export function SkillsPage() {
       },
     ].filter((d) => d.options.length > 0);
   }, [skills, staff, dims, t]);
+  // 行高固定，只渲染可视区附近的行（Skill 多到几百个时不卡）
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const virtual = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 10,
+  });
+  const virtualRows = virtual.getVirtualItems();
+  const padTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
+  const padBottom = virtualRows.length > 0 ? virtual.getTotalSize() - virtualRows[virtualRows.length - 1].end : 0;
+  const colSpan = 3 + COLUMNS.filter((c) => list.visible(c)).length;
   const sel = useSelection(rows.map((s) => s.id));
   const picked = rows.filter((s) => sel.selected.has(s.id));
   const open = (id: string) => navigate(teamPath(spaceId, `skills/${encodeURIComponent(id)}`));
@@ -205,7 +226,7 @@ export function SkillsPage() {
       }
     }
     setUpdating(false);
-    refresh();
+    invalidateSkills();
     if (failed === 0) {
       toast.success(t('batch.updated', { count: targets.length }));
       if (chosen === picked) sel.clear();
@@ -224,8 +245,8 @@ export function SkillsPage() {
     try {
       await teamApi.post(`/team/v1/employees/${encodeURIComponent(id)}/skills/add`, { skill_ids: missing });
       toast.success(t('batch.attached', { name: emp.name }));
-      refresh();
-      refreshEmployees();
+      invalidateSkills();
+      invalidateEmployees();
     } catch (e) {
       toast.error(skillErrorText(t, e));
     }
@@ -247,7 +268,7 @@ export function SkillsPage() {
     if (failed) toast.error(t('batch.deletePartial', { count: count - failed, failed }));
     else toast.success(t('batch.deleted', { count }));
     if (chosen === picked) sel.clear();
-    refresh();
+    invalidateSkills();
   };
 
   /** 行菜单（悬停的「⋯」和右键共用）：和浮条同一套逻辑，对象是这一行 */
@@ -351,7 +372,7 @@ export function SkillsPage() {
             {rows.length === 0 ? (
               <p className="py-12 text-center text-sm text-[var(--text-secondary)]">{t('noMatch')}</p>
             ) : (
-              <div className="min-h-0 overflow-auto rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
+              <div ref={scrollRef} className="min-h-0 overflow-auto rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
                 <table className="w-full text-left text-sm">
                   <thead>
                     <tr className="group border-b border-[var(--border-default)] text-xs text-[var(--text-secondary)]">
@@ -369,8 +390,11 @@ export function SkillsPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map((s) => (
-                      <tr key={s.id} tabIndex={0} onClick={() => open(s.id)}
+                    {padTop > 0 && <tr aria-hidden style={{ height: padTop }}><td colSpan={colSpan} /></tr>}
+                    {virtualRows.map((v) => {
+                      const s = rows[v.index];
+                      return (
+                      <tr key={s.id} tabIndex={0} style={{ height: ROW_HEIGHT }} onClick={() => open(s.id)}
                         onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && open(s.id)}
                         onContextMenu={(e) => {
                           setMenuId(s.id);
@@ -421,7 +445,9 @@ export function SkillsPage() {
                           </DropdownMenu>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
+                    {padBottom > 0 && <tr aria-hidden style={{ height: padBottom }}><td colSpan={colSpan} /></tr>}
                   </tbody>
                 </table>
               </div>

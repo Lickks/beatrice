@@ -4,6 +4,7 @@
  * 能管这个 Skill 的人可以「恢复为新版本」：页面内再确认一次，旧版本的内容存成新的一版，当前内容仍留在历史里。
  */
 import * as Dialog from '@radix-ui/react-dialog';
+import { useQuery } from '@tanstack/react-query';
 import { History, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -15,11 +16,13 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
+import { teamQueryClient } from '../query/client';
+import { skillKeys, skillVersionDetailOptions, skillVersionsOptions } from '../query/pageQueries';
+import { useTeamQuery } from '../query/useTeamQuery';
 import {
   formatBytes,
   skillErrorText,
   snapshotChanges,
-  useTeamResource,
   type SkillVersion,
   type SkillVersionDetail,
   type TeamSkillDetail,
@@ -32,26 +35,18 @@ export function SkillHistoryDialog({ skill, open, onOpenChange, onRestored }: {
   onRestored: (skill: TeamSkillDetail) => void;
 }) {
   const { t, i18n } = useTranslation('teamSkills');
-  const base = `/team/v1/skills/${encodeURIComponent(skill.id)}/versions`;
-  const { data: versions, refresh } = useTeamResource<SkillVersion[]>(open ? base : null, [],
-    (type) => type === 'skill:updated');
+  const spaceId = skill.space_id;
+  const { data: versions } = useTeamQuery<SkillVersion[]>(skillVersionsOptions(spaceId, skill.id, open), []);
   const [selected, setSelected] = useState<number | null>(null);
-  const [detail, setDetail] = useState<SkillVersionDetail | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [restoring, setRestoring] = useState(false);
   // 默认选上一版（和当前比才有东西看）；只有一版就选它
   const shown = selected ?? versions.find((v) => v.version !== skill.version)?.version ?? versions[0]?.version ?? null;
+  const detail = useQuery({ ...skillVersionDetailOptions(spaceId, skill.id, shown), enabled: open && shown !== null }, teamQueryClient).data ?? null;
 
   useEffect(() => {
-    setDetail(null);
     setConfirming(false);
-    if (!open || shown === null) return;
-    let live = true;
-    teamApi.get<SkillVersionDetail>(`${base}/${shown}`).then((d) => live && setDetail(d)).catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [base, open, shown]);
+  }, [open, shown]);
 
   const changes = useMemo(() => detail && snapshotChanges(detail, skill), [detail, skill]);
   const when = (iso: string) => {
@@ -66,11 +61,11 @@ export function SkillHistoryDialog({ skill, open, onOpenChange, onRestored }: {
     if (shown === null) return;
     setRestoring(true);
     try {
-      const next = await teamApi.post<TeamSkillDetail>(`${base}/${shown}/restore`, { expected_version: skill.version });
+      const next = await teamApi.post<TeamSkillDetail>(`/team/v1/skills/${encodeURIComponent(skill.id)}/versions/${shown}/restore`, { expected_version: skill.version });
       onRestored(next);
       toast.success(t('history.restored', { from: shown, version: next.version }));
       setSelected(null);
-      refresh();
+      void teamQueryClient.invalidateQueries({ queryKey: skillKeys.versions(spaceId, skill.id) });
     } catch (e) {
       toast.error(skillErrorText(t, e));
     } finally {

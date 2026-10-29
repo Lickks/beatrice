@@ -33,6 +33,8 @@ vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()),
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
 import { TeamApiError } from '../api';
+import { teamQueryClient } from '../query/client';
+import { mockViewport } from './virtualViewport';
 import { SkillDetailPage } from '../pages/SkillDetailPage';
 import { SkillsPage } from '../pages/SkillsPage';
 import { CreateSkillDialog } from '../skills/CreateSkillDialog';
@@ -57,6 +59,8 @@ const DETAIL = {
 };
 
 beforeEach(() => {
+  teamQueryClient.clear();
+  mockViewport();
   Element.prototype.scrollIntoView ??= () => {};
   localStorage.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
@@ -69,12 +73,13 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 describe('SkillsPage', () => {
   it('lists skills with source and attached count, filters, and opens a row', async () => {
-    api.get.mockImplementation(async (path: string) => (path.endsWith('/employees')
+    api.get.mockImplementation(async (path: string) => (path.includes('/employees')
       ? [{ id: 'e1', name: 'Eve', avatar: '', skills: [{ id: 'sk1' }] }, { id: 'e2', name: 'Bob', avatar: '', skills: [] }]
       : [SKILL, { ...SKILL, id: 'sk2', name: 'lint', description: '', employee_count: 0, origin: { type: 'runtime_local' } }]));
     render(<MemoryRouter><SkillsPage /></MemoryRouter>);
@@ -101,7 +106,7 @@ describe('SkillsPage', () => {
     { id: 'e3', name: 'Zoe', avatar: '', engine: 'codex', can_manage: false, archived_at: null, skills: [] },
   ];
   const serveList = (skills: unknown[] = LIST) =>
-    api.get.mockImplementation(async (path: string) => (path.endsWith('/employees') ? STAFF : skills));
+    api.get.mockImplementation(async (path: string) => (path.includes('/employees') ? STAFF : skills));
   const names = () => screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[1].querySelector('span')?.textContent);
 
   it('filters by usage / source / employee / label and sorts (Multica skill-list-toolbar)', async () => {
@@ -183,7 +188,7 @@ describe('SkillsPage', () => {
   it('来源名是外链：点它在系统浏览器打开、不触发整行跳转；不合格的地址只显示文字', async () => {
     const openExternal = vi.fn();
     Object.assign(window, { electronAPI: { openExternal } });
-    api.get.mockImplementation(async (path: string) => (path.endsWith('/employees')
+    api.get.mockImplementation(async (path: string) => (path.includes('/employees')
       ? []
       : [{ ...SKILL, origin: { type: 'github', source_url: 'https://github.com/a/b' } },
          { ...SKILL, id: 'sk2', name: 'lint', origin: { type: 'github', source_url: 'https://evil.example/github.com' } }]));
@@ -211,16 +216,26 @@ describe('SkillsPage', () => {
   it('取失败：显示失败页和重试，不写空状态；重试成功后列出', async () => {
     let fail = true;
     api.get.mockImplementation(async (path: string) => {
-      if (path.endsWith('/employees')) return [];
+      if (path.includes('/employees')) return [];
       if (fail) throw new TeamApiError('node busy', 'x', 500);
       return [SKILL];
     });
     render(<MemoryRouter><SkillsPage /></MemoryRouter>);
-    expect(await screen.findByText('loadFailedTitle')).toBeTruthy();
+    expect(await screen.findByText('loadFailedTitle', {}, { timeout: 4000 })).toBeTruthy();
     expect(screen.queryByText('empty.title')).toBeNull();
     fail = false;
     fireEvent.click(screen.getByRole('button', { name: 'state.retry' }));
     expect(await screen.findByText('review')).toBeTruthy();
+  });
+
+  it('Skill 很多时只渲染可视区附近的行，列表高度仍按全部算', async () => {
+    const many = Array.from({ length: 300 }, (_, i) => ({ ...SKILL, id: `sk${i}`, name: `skill-${String(i).padStart(3, '0')}` }));
+    api.get.mockImplementation(async (path: string) => (path.includes('/employees') ? [] : many));
+    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    await screen.findByText('skill-000');
+    const rendered = screen.getAllByRole('row').length;
+    expect(rendered).toBeGreaterThan(5);
+    expect(rendered).toBeLessThan(60);  // 300 行里只渲染一小截
   });
 
   it('shows the empty state with a create button', async () => {
@@ -363,7 +378,7 @@ describe('CreateSkillDialog', () => {
     api.get.mockImplementation(async (path: string) => {
       if (path === '/team/v1/spaces/s1') return { id: 's1', role: 'member' };
       if (path === '/team/v1/spaces/s1/members') return [{ user_id: 'u-alice', username: 'alice' }];
-      if (path === '/team/v1/spaces/s1/employees') return [
+      if (path === '/team/v1/spaces/s1/employees?include_archived=true') return [
         { id: 'e1', name: 'Mine', owner_id: 'u-alice' }, { id: 'e2', name: 'Theirs', owner_id: 'u-bob' }];
       if (path === '/team/v1/employees/e1/local-skills') return [
         { name: 'notes', description: 'N', provider: 'claude', path: '.claude/skills/notes' }];
@@ -548,7 +563,7 @@ describe('SkillDetailPage', () => {
   it('attaches from the header, deletes with the icon button, and jumps to the employee list from the meta line', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path === '/team/v1/skills/sk1') return DETAIL;
-      if (path === '/team/v1/spaces/s1/employees') return [
+      if (path === '/team/v1/spaces/s1/employees?include_archived=true') return [
         { id: 'e1', name: 'Eve', avatar: '', engine: 'claude', can_manage: true },
         { id: 'e2', name: 'Max', avatar: '', engine: 'codex', can_manage: true },
       ];

@@ -32,13 +32,14 @@ import {
   runKeys,
   workspaceKeys,
 } from './queries';
+import { PAGE_RULES } from './pageRealtime';
 
 export const DEBOUNCE_MS = 100;
 export const STATE_DEBOUNCE_MS = 1000;
 
-type KeysFor = (spaceId: string | null, event: TeamEvent, qc: QueryClient) => QueryKey[];
+export type KeysFor = (spaceId: string | null, event: TeamEvent, qc: QueryClient) => QueryKey[];
 
-interface Rule {
+export interface Rule {
   prefix: string;
   keys: KeysFor;
   /** 员工 / 运行状态类：1s 防抖合并 */
@@ -103,6 +104,9 @@ export const REFRESH_MAP: Rule[] = [
       inSpace(s, workspaceKeys.employees, runKeys.all, ...(payloadOf(e).chat_id ? [chatKeys.pending] : [])),
   },
 ];
+
+/** 外壳的规则 + 各页面自己的规则（`pageRealtime.ts`） */
+const ALL_RULES: Rule[] = [...REFRESH_MAP, ...PAGE_RULES];
 
 /** 不触发失效的事件 */
 const IGNORED = new Set(['connection']);
@@ -178,13 +182,14 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       // 任务事件：列表缓存原位改，拿不准的才失效（见 issueUpdaters.ts）
       const staleIssueKeys = applyIssueEvent(qc, spaceId, event);
       if (staleIssueKeys.length) debounced(`issue-lists|${spaceId ?? ''}`, staleIssueKeys);
-      for (const rule of REFRESH_MAP) {
-        if (!event.type.startsWith(rule.prefix)) continue;
+      ALL_RULES.forEach((rule, index) => {
+        if (!event.type.startsWith(rule.prefix)) return;
         const keys = rule.keys(spaceId, event, qc);
-        if (!keys.length) continue;
+        if (!keys.length) return;
         if (rule.state) scheduleState(spaceId ?? '', keys);
-        else debounced(`${rule.prefix}|${spaceId ?? ''}`, keys);
-      }
+        // 序号进防抖键：同一个前缀可以有几条规则，各自的 key 不能互相顶掉
+        else debounced(`${index}|${rule.prefix}|${spaceId ?? ''}`, keys);
+      });
     },
     dispose() {
       disposed = true;

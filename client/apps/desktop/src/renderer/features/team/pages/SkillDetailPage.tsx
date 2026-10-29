@@ -10,6 +10,7 @@
  * 编辑区上方提示「别人刚改过，已是第 N 版」，可以重新载入。
  */
 import { BookOpenText, Check, ChevronDown, ChevronRight, FilePlus, FileText, Folder, FolderOpen, History, MoreHorizontal, Pencil, RefreshCw, TextCursorInput, Trash2, UserPlus, X } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useBlocker, useNavigate, useParams } from 'react-router-dom';
@@ -33,6 +34,10 @@ import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import type { Engine } from '../employees/types';
 import { OptionsPicker } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { teamQueryClient } from '../query/client';
+import { skillDetailOptions } from '../query/pageQueries';
+import { employeeListOptions } from '../query/queries';
+import { useTeamQuery } from '../query/useTeamQuery';
 import { ExternalLink, OriginLabel } from '../skills/OriginLabel';
 import {
   REFRESHABLE,
@@ -41,7 +46,6 @@ import {
   placeholderKey,
   skillErrorText,
   skillLinkTarget,
-  useTeamResource,
   versionConflictOf,
   type TeamSkillDetail,
 } from '../skills/skills';
@@ -95,9 +99,9 @@ function SavedMark() {
 export function SkillDetailPage() {
   const { t } = useTranslation('teamSkills');
   const { skillId = '' } = useParams<{ skillId: string }>();
+  const spaceId = useTeamSpaceId();
   const path = `/team/v1/skills/${encodeURIComponent(skillId)}`;
-  const { data: skill, error, refresh, setData } = useTeamResource<TeamSkillDetail | null>(
-    path, null, (type) => type.startsWith('skill:') || type.startsWith('employee:'));
+  const { data: skill, error, refresh, setData } = useTeamQuery<TeamSkillDetail | null>(skillDetailOptions(spaceId, skillId), null);
 
   if (error) {
     return (
@@ -346,13 +350,11 @@ function SkillDetail({ skill, path, refresh, setData }: {
   };
 
   // 页头「挂到数字员工」和属性栏「挂载」共用一份员工列表
-  const [employees, setEmployees] = useState<EmployeeLite[]>([]);
-  useEffect(() => {
-    teamApi
-      .get<EmployeeLite[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/employees`)
-      .then((list) => setEmployees(Array.isArray(list) ? list : []))
-      .catch(() => setEmployees([]));
-  }, [spaceId, skill.employees.length]);
+  const allEmployees = useQuery(employeeListOptions(spaceId), teamQueryClient).data;
+  const employees = useMemo(
+    () => (allEmployees ?? []).filter((e) => !e.archived_at) as EmployeeLite[],
+    [allEmployees],
+  );
   const attached = new Set(skill.employees.map((e) => e.id));
   const attachable = employees.filter((e) => e.can_manage && !attached.has(e.id));
   const attach = async (id: string) => {

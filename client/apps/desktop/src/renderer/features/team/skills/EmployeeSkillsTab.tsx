@@ -9,6 +9,7 @@
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { Plus, X } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -22,15 +23,15 @@ import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
 import { teamPath } from '../nav';
+import { teamQueryClient } from '../query/client';
+import { employeeSkillsOptions, localSkillsOptions, skillListOptions } from '../query/pageQueries';
+import { useTeamQuery } from '../query/useTeamQuery';
 import {
   filterSkills,
-  isSkillOrEmployeeEvent,
   originKey,
   skillErrorText,
-  useTeamResource,
   type EmployeeSkill,
   type LocalSkill,
-  type TeamSkill,
 } from './skills';
 
 export function EmployeeSkillsTab({ spaceId, employeeId, canManage }: {
@@ -41,7 +42,7 @@ export function EmployeeSkillsTab({ spaceId, employeeId, canManage }: {
   const { t } = useTranslation('teamSkills');
   const navigate = useNavigate();
   const base = `/team/v1/employees/${encodeURIComponent(employeeId)}/skills`;
-  const { data, error, refresh, setData } = useTeamResource<EmployeeSkill[]>(base, [], isSkillOrEmployeeEvent);
+  const { data, error, refresh, setData } = useTeamQuery<EmployeeSkill[]>(employeeSkillsOptions(spaceId, employeeId), []);
   const [adding, setAdding] = useState(false);
   const skills = Array.isArray(data) ? data : [];
 
@@ -93,7 +94,7 @@ export function EmployeeSkillsTab({ spaceId, employeeId, canManage }: {
           <p className="border-t border-[var(--settings-theme-card-border)] px-4 py-2 text-12 text-[var(--text-secondary)]">{t('detail.nextRun')}</p>
         )}
       </section>
-      <LocalSkills employeeId={employeeId} canManage={canManage} />
+      <LocalSkills spaceId={spaceId} employeeId={employeeId} canManage={canManage} />
       {adding && (
         <AddSkillsDialog spaceId={spaceId} attached={new Set(skills.map((s) => s.id))} onClose={() => setAdding(false)}
           onAdd={(ids) => call(() => teamApi.post<EmployeeSkill[]>(`${base}/add`, { skill_ids: ids }))} />
@@ -117,11 +118,10 @@ export function CardHead({ title, hint, children }: { title: string; hint: strin
 }
 
 /** Multica agent skills-tab 的 runtime local skills：停用名单存在数字员工上，从下一次运行生效。 */
-function LocalSkills({ employeeId, canManage }: { employeeId: string; canManage: boolean }) {
+function LocalSkills({ spaceId, employeeId, canManage }: { spaceId: string; employeeId: string; canManage: boolean }) {
   const { t } = useTranslation('teamSkills');
   const id = encodeURIComponent(employeeId);
-  const { data, error, loading, refresh, setData } = useTeamResource<LocalSkill[]>(
-    `/team/v1/employees/${id}/local-skills`, [], () => false);
+  const { data, error, loading, refresh, setData } = useTeamQuery<LocalSkill[]>(localSkillsOptions(spaceId, employeeId), []);
   const rows = Array.isArray(data) ? data : [];
   const setEnabled = async (skill: LocalSkill, enabled: boolean) => {
     setData(rows.map((r) => (r.name === skill.name ? { ...r, disabled: !enabled } : r)));
@@ -164,8 +164,7 @@ function AddSkillsDialog({ spaceId, attached, onClose, onAdd }: {
   onAdd: (ids: string[]) => Promise<void>;
 }) {
   const { t } = useTranslation('teamSkills');
-  const { data } = useTeamResource<TeamSkill[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/skills`, [],
-    (type) => type.startsWith('skill:'));
+  const { data } = useQuery(skillListOptions(spaceId), teamQueryClient);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState('');

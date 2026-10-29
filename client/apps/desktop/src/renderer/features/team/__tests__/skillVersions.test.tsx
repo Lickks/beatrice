@@ -27,6 +27,7 @@ vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()),
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
 import { TeamApiError } from '../api';
+import { teamQueryClient } from '../query/client';
 import { SkillDetailPage } from '../pages/SkillDetailPage';
 import { RunSkillVersions } from '../skills/RunSkillVersions';
 import { formatBytes, snapshotChanges, versionConflictOf } from '../skills/skills';
@@ -55,6 +56,7 @@ class ResizeObserverStub {
 }
 
 beforeEach(() => {
+  teamQueryClient.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   for (const fn of Object.values(api)) fn.mockReset();
 });

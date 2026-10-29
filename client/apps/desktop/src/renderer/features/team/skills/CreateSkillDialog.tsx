@@ -5,6 +5,7 @@
  * 字号三级：标题 18px、选项名 15px 中粗、说明 13px。
  */
 import * as Dialog from '@radix-ui/react-dialog';
+import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronRight, Download, FolderOpen, HardDrive, Laptop, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -17,6 +18,8 @@ import { SelectField } from '@/components/ui/select';
 import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
+import { teamQueryClient } from '../query/client';
+import { employeeListOptions } from '../query/queries';
 import { useSpace } from '../spaces/useSpace';
 import {
   conflictOf,
@@ -556,17 +559,10 @@ function MachineForm({ spaceId, onDone, onCancel }: FormProps) {
 function EmployeeForm({ spaceId, onDone, onCancel }: FormProps) {
   const { t } = useTranslation('teamSkills');
   const { myId } = useSpace(spaceId);
-  const [employees, setEmployees] = useState<EmployeeLite[]>([]);
+  const employees = (useQuery(employeeListOptions(spaceId), teamQueryClient).data ?? []).filter((e) => !e.archived_at) as EmployeeLite[];
   const [employeeId, setEmployeeId] = useState('');
   const [local, setLocal] = useState<LocalSkill[] | null>(null);
   const [listError, setListError] = useState<unknown>(null);
-
-  useEffect(() => {
-    teamApi
-      .get<EmployeeLite[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/employees`)
-      .then((list) => setEmployees(Array.isArray(list) ? list : []))
-      .catch(() => setEmployees([]));
-  }, [spaceId]);
 
   useEffect(() => {
     setLocal(null);

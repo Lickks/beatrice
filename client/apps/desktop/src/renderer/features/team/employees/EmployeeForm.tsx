@@ -6,6 +6,7 @@
  * 模型直接用 Solo 新建会话的模型选择器（Beatrice Server 目录，和 Solo 同一份），思考强度用 Solo 同一套档位名。
  * 没有权限档：数字员工执行一律放行。
  */
+import { useQuery } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { Plus, Trash2, Upload } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
@@ -23,7 +24,9 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError } from '../api';
 import { InstructionsEditor } from '../components/InstructionsEditor';
 import { StarterList, useShownStarters } from '../chat/StarterList';
-import { filterSkills, useTeamResource, type TeamSkill } from '../skills/skills';
+import { teamQueryClient } from '../query/client';
+import { skillListOptions } from '../query/pageQueries';
+import { filterSkills, type TeamSkill } from '../skills/skills';
 import { ACCESS_ICON, ACCESS_LEVELS } from './EmployeeBits';
 import { AvatarCropDialog } from './AvatarCropDialog';
 import { AVATAR_ICONS, EmployeeAvatar } from './EmployeeAvatar';
@@ -567,11 +570,9 @@ export function SkillChecklist({
   onChange: (ids: string[]) => void;
 }) {
   const { t } = useTranslation('teamEmployees');
-  const { data, loading } = useTeamResource<TeamSkill[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/skills`, [], (type) =>
-    type.startsWith('skill:'),
-  );
+  const { data, isPending: loading } = useQuery(skillListOptions(spaceId), teamQueryClient);
   const [query, setQuery] = useState('');
-  const skills = Array.isArray(data) ? data : [];
+  const skills = data ?? [];
   if (!loading && skills.length === 0) return <p className="text-13 text-[var(--text-secondary)]">{t('form.skillsEmpty')}</p>;
   const toggle = (id: string) => onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
   const shown = filterSkills(skills, query);

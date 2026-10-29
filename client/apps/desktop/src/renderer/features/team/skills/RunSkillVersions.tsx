@@ -2,28 +2,19 @@
  * 运行详情里的「用了哪些 Skill 的第几版」（第 29 项）：运行领取时记下的 {skill_id: version}，名字从团队空间的 Skill 列表取，
  * 已删除的 Skill 写「已删除的 Skill」。要看那一版的内容去 Skill 详情页的「历史版本」。
  */
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { teamApi } from '../api';
-import type { TeamSkill } from './skills';
+import { teamQueryClient } from '../query/client';
+import { skillListOptions } from '../query/pageQueries';
 
 export function RunSkillVersions({ spaceId, versions }: { spaceId: string; versions?: Record<string, number> | null }) {
   const { t } = useTranslation('teamSkills');
   const entries = Object.entries(versions ?? {});
-  const [names, setNames] = useState<Record<string, string>>({});
   const has = entries.length > 0;
-
-  useEffect(() => {
-    if (!has) return;
-    let live = true;
-    teamApi.get<TeamSkill[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/skills`)
-      .then((list) => live && setNames(Object.fromEntries((Array.isArray(list) ? list : []).map((s) => [s.id, s.name]))))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [spaceId, has]);
+  const list = useQuery({ ...skillListOptions(spaceId), enabled: has && !!spaceId }, teamQueryClient).data;
+  const names = useMemo(() => Object.fromEntries((list ?? []).map((s) => [s.id, s.name])) as Record<string, string>, [list]);
 
   if (!has) return null;
   return (
