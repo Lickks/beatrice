@@ -678,7 +678,7 @@ import {
   reconstructSshProjectWorkingDir,
 } from '../../shared/awbProfile.js';
 import { AWB_PROVIDER_ID, toAwbCatalogAgent } from '../../shared/awbRemoteCatalog.js';
-import { fetchAwbAgentModels } from '../awb/serverAgentModels.js';
+import { ensureAwbModelCatalogSnapshot, fetchAwbAgentModels } from '../awb/serverAgentModels.js';
 import {
   MODEL_UNAVAILABLE_REASON,
   resolveModelUnavailableReason,
@@ -7855,6 +7855,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             : null)) === 'codex'
           ? 'codex'
           : 'claude';
+      await ensureAwbModelCatalogSnapshot(engineForAttach === 'codex' ? 'codex' : 'claude-code');
       let workingDirForAttach: string | null | undefined;
       if (createOpts && typeof createOpts === 'object') {
         const mutableCreateOpts = createOpts as {
