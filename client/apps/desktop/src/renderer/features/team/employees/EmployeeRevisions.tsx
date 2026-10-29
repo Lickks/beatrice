@@ -27,7 +27,8 @@ function workspaceText(rev: EmployeeRevision, t: (key: string, opts?: Record<str
   if (rev.action === 'workspace_open') return t('revisions.workspaceOpen');
   const where = (rev.new ?? {}) as { title?: string; workspace?: string; host?: string; dir?: string };
   const location = where.host ? `${where.host}:${where.dir ?? ''}` : (where.workspace ?? '');
-  const target = where.title && where.title !== location ? `${where.title} · ${location}` : location;
+  // SSH 主机那条的名字就是主机名，位置里已经有了
+  const target = where.title && where.title !== location && where.title !== where.host ? `${where.title} · ${location}` : location;
   return t(rev.action === 'workspace_dir' ? 'revisions.workspaceDir' : 'revisions.workspaceTerminal', { target });
 }
 
