@@ -8,6 +8,7 @@
  * 失败是某个资源拉不下来时，点「N 条任务运行失败」直接打开属性栏、滚到那张标红的资源卡（能看到原因和「编辑」）。
  * 项目数据没回来前画标题 + 正文 + 属性栏骨架；请求失败（不是 404）是红字 + 「重试」，404 才写「未找到该项目」。
  */
+import { useQuery } from '@tanstack/react-query';
 import { AlertCircle, ChevronRight, Pin } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -23,15 +24,16 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError, teamApi } from '../api';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
-import { useTeamEvents } from '../events';
 import { ProjectGoals } from '../goals/ProjectGoals';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { IssuesView } from '../issues/IssuesView';
 import { DateField } from '../issues/pickers';
 import { useFailedRuns } from '../issues/useIssues';
-import type { TeamIssue, TeamRun } from '../issues/types';
+import type { TeamRun } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { teamQueryClient } from '../query/client';
+import { projectDetailKeys, projectDetailOptions, projectIssuesOptions, projectResourcesOptions, type ProjectIssue } from '../query/pageQueries';
 import { ProgressBar, PropRow } from '../projects/controls';
 import {
   type TeamProject,
@@ -51,7 +53,8 @@ import { ProjectMenu } from '../projects/ProjectMenu';
 import { ResourcesSection } from '../projects/ResourcesSection';
 import { ProjectWorkflowRow } from '../workflows/ProjectWorkflowRow';
 
-type ProjectIssue = Pick<TeamIssue, 'id' | 'identifier' | 'title'>;
+const NO_RESOURCES: TeamProjectResource[] = [];
+const NO_ISSUES: ProjectIssue[] = [];
 
 /** 手动收起属性栏（所有项目共用一个偏好，照 Multica 记在本机） */
 const ASIDE_HIDDEN_KEY = 'team.project.asideHidden';
@@ -206,14 +209,26 @@ export function ProjectDetailPage() {
   const { actors, role } = useSpaceActors(spaceId);
   const { pinned, toggle } = usePinnedProjects(spaceId);
   const failedRuns = useFailedRuns(spaceId);
-  const [project, setProject] = useState<TeamProject | null>(null);
-  const [resources, setResources] = useState<TeamProjectResource[]>([]);
-  const [issues, setIssues] = useState<ProjectIssue[]>([]);
+  const detail = useQuery(projectDetailOptions(spaceId, projectId), teamQueryClient);
+  const project = detail.data ?? null;
+  const resources = useQuery(projectResourcesOptions(spaceId, projectId), teamQueryClient).data ?? NO_RESOURCES;
+  const issues = useQuery(projectIssuesOptions(spaceId, projectId), teamQueryClient).data ?? NO_ISSUES;
+  const failure = detail.error ? decodeTeamError(detail.error) : null;
+  const missing = failure?.status === 404 || failure?.status === 403;
+  /** 没拿到项目、又不是 404（断网 / 服务端出错）：给「重试」 */
+  const loadError = failure && !missing && !project ? failure.message : null;
+  const setProject = useCallback(
+    (next: TeamProject | ((cur: TeamProject | undefined) => TeamProject | undefined)) =>
+      teamQueryClient.setQueryData<TeamProject>(projectDetailKeys.detail(spaceId, projectId), (cur) =>
+        typeof next === 'function' ? next(cur) : next,
+      ),
+    [spaceId, projectId],
+  );
+  const reload = useCallback(() => {
+    for (const queryKey of projectDetailKeys.allOf(spaceId, projectId)) void teamQueryClient.invalidateQueries({ queryKey });
+  }, [spaceId, projectId]);
   const [creating, setCreating] = useState<Partial<IssueDraft> | null>(null);
   const [created, setCreated] = useState<string | null>(null);
-  const [missing, setMissing] = useState(false);
-  /** 没拿到项目、又不是 404（断网 / 服务端出错）：给「重试」 */
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const fixed = useMemo(() => ({ project: [projectId] }), [projectId]);
   const projectFailed = useMemo(() => issues.flatMap((i) => failedRuns.get(i.id) ?? []), [issues, failedRuns]);
@@ -232,65 +247,18 @@ export function ProjectDetailPage() {
     setFocusResource((f) => ({ id: target.id, n: (f?.n ?? 0) + 1, edit: true }));
   }, [location.key, location.search, resources, failingResource]);
 
-  const loadProject = useCallback(() => {
-    teamApi
-      .get<TeamProject>(`/team/v1/projects/${projectId}`)
-      .then((p) => {
-        setProject(p);
-        setMissing(false);
-        setLoadError(null);
-      })
-      .catch((error) => {
-        const e = decodeTeamError(error);
-        if (e.status === 404 || e.status === 403) setMissing(true);
-        else setLoadError(e.message);
-      });
-  }, [projectId]);
-  const loadResources = useCallback(() => {
-    teamApi
-      .get<TeamProjectResource[]>(`/team/v1/projects/${projectId}/resources`)
-      .then((list) => setResources(Array.isArray(list) ? list : []))
-      .catch(() => setResources([]));
-  }, [projectId]);
-  // 只给「N 条任务运行失败」用（编号、标题）；任务区自己取数
-  const loadIssues = useCallback(() => {
-    if (!spaceId) return;
-    teamApi
-      .get<{ issues: ProjectIssue[] }>(`/team/v1/spaces/${spaceId}/issues?project=${encodeURIComponent(projectId)}`)
-      .then((r) => setIssues(Array.isArray(r?.issues) ? r.issues : []))
-      .catch(() => setIssues([]));
-  }, [spaceId, projectId]);
-
+  // 打开着的项目被删：回项目列表（有旧数据的重取遇 404 / 403 才是被删，首次就取不到走「未找到」）
+  const hadProject = useRef(false);
   useEffect(() => {
-    loadProject();
-    loadResources();
-    loadIssues();
-  }, [loadProject, loadResources, loadIssues]);
+    if (project) hadProject.current = true;
+    else if (missing && hadProject.current) navigate(teamPath(spaceId, 'projects'));
+  }, [project, missing, spaceId, navigate]);
 
   useEffect(() => {
     if (!created) return;
     const h = setTimeout(() => setCreated(null), 2000);
     return () => clearTimeout(h);
   }, [created]);
-
-  useTeamEvents((e) => {
-    const payload = (e.payload ?? {}) as { project_id?: string; project?: { id?: string } };
-    if (e.type === 'reset') {
-      loadProject();
-      loadResources();
-      loadIssues();
-    } else if (e.type === 'project:deleted' && payload.project_id === projectId) {
-      navigate(teamPath(spaceId, 'projects'));
-    } else if (e.type.startsWith('project:') && payload.project?.id === projectId) {
-      loadProject();
-    } else if (e.type.startsWith('project_resource:') && payload.project_id === projectId) {
-      loadResources();
-      loadProject();
-    } else if (e.type.startsWith('issue:')) {
-      loadIssues();
-      loadProject();
-    }
-  });
 
   const projectRef = useRef(project);
   projectRef.current = project;
@@ -310,7 +278,7 @@ export function ProjectDetailPage() {
         return false;
       }
     },
-    [projectId],
+    [projectId, setProject],
   );
 
   const remove = async () => {
@@ -360,7 +328,7 @@ export function ProjectDetailPage() {
   if (!project) {
     return (
       <TeamPage title={breadcrumb}>
-        {loadError ? <LoadFailed message={loadError} onRetry={() => { setLoadError(null); loadProject(); }} /> : <SkeletonDetail aside />}
+        {loadError ? <LoadFailed message={loadError} onRetry={reload} /> : <SkeletonDetail aside />}
       </TeamPage>
     );
   }
@@ -412,10 +380,7 @@ export function ProjectDetailPage() {
           resources={resources}
           failedRuns={projectFailed}
           focus={focusResource}
-          onChanged={() => {
-            loadResources();
-            loadProject();
-          }}
+          onChanged={reload}
           onError={toast.error}
         />
       </Card>

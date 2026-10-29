@@ -10,6 +10,7 @@
  * 输入框里按回车 = 点保存；地址框里贴浏览器地址栏的 `…/tree/分支`（GitLab 是 `…/-/tree/分支`）、或敲完离开输入框时，会自动拆成仓库地址和 ref
  * （手敲过程中不拆，免得敲到 `/tree/m` 就被截断）。
  */
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -17,17 +18,15 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 
-import { teamApi } from '../api';
 import type { TeamRun } from '../issues/types';
+import { teamQueryClient } from '../query/client';
+import { sshHostCandidatesOptions, type HostCandidate } from '../query/pageQueries';
 import { Field, ProjectDialog } from './controls';
 import { type ResourceInput, type TeamProjectResource, gitUrlProblem, resourceMode, runErrorDetail, splitGitUrlRef } from './model';
 
 type Choice = 'git' | 'upload' | 'empty' | 'ssh';
 
-interface HostCandidate {
-  id: string;
-  label: string;
-}
+const NO_HOSTS: HostCandidate[] = [];
 
 function initialChoice(res?: ResourceInput): Choice {
   if (!res) return 'git';
@@ -38,20 +37,6 @@ function initialChoice(res?: ResourceInput): Choice {
 function str(ref: unknown, key: string): string {
   const value = (ref as Record<string, unknown> | undefined)?.[key];
   return typeof value === 'string' ? value : '';
-}
-
-async function loadHostCandidates(spaceId: string): Promise<HostCandidate[]> {
-  const employees = await teamApi.get<Array<{ id: string; name: string }>>(`/team/v1/spaces/${spaceId}/employees`).catch(() => []);
-  const lists = await Promise.all(
-    employees.map((e) =>
-      teamApi
-        .get<Array<{ id: string; host: string; user?: string; port?: number }>>(`/team/v1/employees/${e.id}/ssh-hosts`)
-        .then((hosts) => (Array.isArray(hosts) ? hosts : []).map((h) => ({ id: h.id, label: `${e.name} · ${h.user ? `${h.user}@` : ''}${h.host}` })))
-        .catch(() => [] as HostCandidate[]),
-    ),
-  );
-  const seen = new Set<string>();
-  return lists.flat().filter((h) => (seen.has(h.id) ? false : (seen.add(h.id), true)));
 }
 
 export function ResourceDialog({
@@ -116,13 +101,9 @@ export function ResourceForm({
   const [hostId, setHostId] = useState(str(ref, 'host_id'));
   const [dir, setDir] = useState(str(ref, 'dir'));
   const [label, setLabel] = useState(initial?.label ?? '');
-  const [hosts, setHosts] = useState<HostCandidate[]>([]);
+  const hosts = useQuery(sshHostCandidatesOptions(spaceId, choice === 'ssh'), teamQueryClient).data ?? NO_HOSTS;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (choice === 'ssh') void loadHostCandidates(spaceId).then(setHosts);
-  }, [choice, spaceId]);
 
   const pickFolder = async () => {
     setError('');

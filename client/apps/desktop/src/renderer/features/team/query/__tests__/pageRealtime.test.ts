@@ -42,3 +42,9 @@ describe('页面规则：员工详情 / 修改记录 / 列表统计', () => {
     expect(keysOf('member:added')).toContainEqual(employeeKeys.detailAll('S'));
   });
 });
+
+describe('页面规则：项目详情', () => {
+  it('项目资源变了刷 projects 前缀（详情、资源、失败任务）', () => {
+    expect(keysOf('project_resource:updated', { project_id: 'p1' })).toEqual([['projects', 'S']]);
+  });
+});

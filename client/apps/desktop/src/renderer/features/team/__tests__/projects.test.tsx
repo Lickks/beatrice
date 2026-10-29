@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../query/client';
+import { projectKeys } from '../query/queries';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
@@ -336,6 +337,7 @@ describe('ProjectDetailPage', () => {
     answer(PROJECT);
     expect(await screen.findByTestId('issues-view')).toBeTruthy();
     cleanup();
+    teamQueryClient.clear();
 
     api.get.mockImplementation(async (path: string) => {
       if (path === '/team/v1/projects/p1') throw new TeamApiError('nf', 'not_found', 404);
@@ -344,6 +346,7 @@ describe('ProjectDetailPage', () => {
     renderAt('/team/s1/projects/p1');
     expect(await screen.findByText('detail.notFound')).toBeTruthy();
     cleanup();
+    teamQueryClient.clear();
 
     let fail = true;
     api.get.mockImplementation(async (path: string) => {
@@ -351,7 +354,7 @@ describe('ProjectDetailPage', () => {
       return base(path);
     });
     renderAt('/team/s1/projects/p1');
-    const retry = await screen.findByRole('button', { name: 'state.retry' });
+    const retry = await screen.findByRole('button', { name: 'state.retry' }, { timeout: 4000 });
     expect(screen.queryByText('detail.notFound')).toBeNull();
     fail = false;
     fireEvent.click(retry);
@@ -593,7 +596,8 @@ describe('ProjectDetailPage', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     const loads = () => api.get.mock.calls.filter(([path]) => path === '/team/v1/projects/p1/resources').length;
     const before = loads();
-    act(() => { for (const h of [...teamEvents]) h({ type: 'project_resource:updated', payload: { project_id: 'p1' } }); });
+    // `project_resource:*` 事件由缓存规则失效 projects 前缀（pageRealtime.test 覆盖映射）
+    await act(async () => { await teamQueryClient.invalidateQueries({ queryKey: projectKeys.all('s1') }); });
     await waitFor(() => expect(loads()).toBeGreaterThan(before));
     await act(async () => {});
     expect(screen.queryByRole('dialog')).toBeNull();

@@ -6,6 +6,7 @@
 import type { QueryKey } from '@tanstack/react-query';
 
 import type { Rule } from './realtime';
+import { projectKeys } from './queries';
 import { autopilotKeys, employeeKeys, goalKeys, quickActionKeys, squadKeys, skillKeys, templateKeys, usageKeys, vcsKeys } from './pageQueries';
 
 const payloadOf = (event: { payload?: unknown }) => (event.payload ?? {}) as Record<string, unknown>;
@@ -79,4 +80,6 @@ export const PAGE_RULES: Rule[] = [
   ...(['run:queued', 'run:completed', 'run:failed', 'run:cancelled'] as const).map(
     (prefix): Rule => ({ prefix, state: true, keys: (s) => inSpace(s, employeeKeys.statsAll) }),
   ),
+  // 项目资源（仓库地址等）变了：项目详情及其资源 / 失败任务一并刷（项目、任务事件已由外壳按 projects 前缀刷新）
+  { prefix: 'project_resource:', keys: (s) => inSpace(s, projectKeys.all) },
 ];

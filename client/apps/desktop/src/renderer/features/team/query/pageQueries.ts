@@ -10,6 +10,8 @@ import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import { decodeTeamError, qs, teamApi } from '../api';
 import type { Autopilot, AutopilotDelivery, AutopilotRun } from '../autopilots/autopilotData';
 import type { GoalDetail, TeamGoal } from '../goals/model';
+import type { TeamProject, TeamProjectResource } from '../projects/model';
+import type { TeamIssue } from '../issues/types';
 import type { ActivityRow } from '../employees/activity';
 import type { EmployeeQuota } from '../employees/EmployeeQuota';
 import { revisionApi } from '../employees/revisions';
@@ -436,4 +438,67 @@ export const employeeRunCountsOptions = (spaceId: string) =>
     queryKey: employeeKeys.runCounts(spaceId),
     queryFn: async () => array(await teamApi.get<{ employee_id: string; run_count: number }[]>(`${base(spaceId)}/usage/employee-run-counts`)),
     enabled: !!spaceId,
+  });
+
+// ---------------------------------------------------------------------------
+// 项目详情
+// ---------------------------------------------------------------------------
+
+export type ProjectIssue = Pick<TeamIssue, 'id' | 'identifier' | 'title'>;
+export interface HostCandidate {
+  id: string;
+  label: string;
+}
+
+/** 挂在 `projectKeys.all` 之下：`project:` / `issue:` 事件的前缀失效连带刷新 */
+export const projectDetailKeys = {
+  detail: (spaceId: string, id: string) => ['projects', spaceId, 'detail', id] as const,
+  resources: (spaceId: string, id: string) => ['projects', spaceId, 'resources', id] as const,
+  issues: (spaceId: string, id: string) => ['projects', spaceId, 'issues', id] as const,
+  /** 项目的三份数据一起 */
+  allOf: (spaceId: string, id: string) =>
+    [projectDetailKeys.detail(spaceId, id), projectDetailKeys.resources(spaceId, id), projectDetailKeys.issues(spaceId, id)] as const,
+  sshHosts: (spaceId: string) => ['workspaces', spaceId, 'ssh-host-candidates'] as const,
+};
+export const projectDetailOptions = (spaceId: string, id: string) =>
+  queryOptions({
+    queryKey: projectDetailKeys.detail(spaceId, id),
+    queryFn: () => teamApi.get<TeamProject>(`/team/v1/projects/${encodeURIComponent(id)}`),
+    enabled: !!spaceId && !!id,
+    retry: retryUnlessGone,
+  });
+export const projectResourcesOptions = (spaceId: string, id: string) =>
+  queryOptions({
+    queryKey: projectDetailKeys.resources(spaceId, id),
+    queryFn: async () => array(await teamApi.get<TeamProjectResource[]>(`/team/v1/projects/${encodeURIComponent(id)}/resources`)),
+    enabled: !!spaceId && !!id,
+  });
+/** 只给「N 条任务运行失败」用（编号、标题）；任务区自己取数 */
+export const projectIssuesOptions = (spaceId: string, id: string) =>
+  queryOptions({
+    queryKey: projectDetailKeys.issues(spaceId, id),
+    queryFn: async () =>
+      array((await teamApi.get<{ issues: ProjectIssue[] }>(`${base(spaceId)}/issues?project=${encodeURIComponent(id)}`))?.issues),
+    enabled: !!spaceId && !!id,
+  });
+
+/** SSH 资源可选的主机：各员工工位上配的 SSH 主机。没有事件，每次打开对话框先显示缓存同时重取 */
+export const sshHostCandidatesOptions = (spaceId: string, enabled: boolean) =>
+  queryOptions({
+    queryKey: projectDetailKeys.sshHosts(spaceId),
+    queryFn: async (): Promise<HostCandidate[]> => {
+      const employees = await teamApi.get<Array<{ id: string; name: string }>>(`${base(spaceId)}/employees`).catch(() => []);
+      const lists = await Promise.all(
+        employees.map((e) =>
+          teamApi
+            .get<Array<{ id: string; host: string; user?: string; port?: number }>>(`/team/v1/employees/${e.id}/ssh-hosts`)
+            .then((hosts) => array(hosts).map((h) => ({ id: h.id, label: `${e.name} · ${h.user ? `${h.user}@` : ''}${h.host}` })))
+            .catch(() => [] as HostCandidate[]),
+        ),
+      );
+      const seen = new Set<string>();
+      return lists.flat().filter((h) => (seen.has(h.id) ? false : (seen.add(h.id), true)));
+    },
+    enabled: enabled && !!spaceId,
+    staleTime: 0,
   });
