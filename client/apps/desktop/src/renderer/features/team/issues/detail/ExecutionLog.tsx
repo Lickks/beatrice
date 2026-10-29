@@ -58,8 +58,9 @@ export { isActiveRun, latestFailedRun };
 
 export { useFailure };
 
-/** 停止 / 重试这类一次性动作：点下去路径就锁住（照 Multica retrying / isSuccess，成功后也不放开，免得新运行出现前又点一次），
- *  失败才放开并 toast；`failures` 每失败一次加一，给要在失败时复位自己状态的调用方（停止中的转圈）用。 */
+/** 停止 / 重试这类一次性动作：点下去路径就锁住，请求在飞时按钮转圈。
+ *  停止成功后不放开（运行随即变成已取消，按钮会消失）；重试不管成败返回就放开（失败卡片一直在，不放开就是永久转圈；
+ *  连点由服务端并成同一个新运行）。失败时 toast；`failures` 每失败一次加一，给要在失败时复位自己状态的调用方（停止中的转圈）用。 */
 export function useRunAction(onChanged: () => void) {
   const { t } = useTranslation('teamRuns');
   const sent = useRef(new Set<string>());
@@ -69,10 +70,15 @@ export function useRunAction(onChanged: () => void) {
     if (sent.current.has(path)) return false;
     sent.current.add(path);
     rerender((n) => n + 1);
+    const isRetry = path.endsWith('/retry');
     try {
       await teamApi.post(path);
+      if (isRetry) {
+        sent.current.delete(path);
+        rerender((n) => n + 1);
+      }
       onChanged();
-      if (path.endsWith('/retry')) revealRetry(run?.trigger_comment_id);
+      if (isRetry) revealRetry(run?.trigger_comment_id);
       return true;
     } catch (e) {
       sent.current.delete(path);

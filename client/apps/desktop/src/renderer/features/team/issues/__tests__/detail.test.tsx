@@ -715,6 +715,30 @@ describe('label activity, run chip and system comments', () => {
     expect(post).toHaveBeenCalledWith('/team/v1/runs/r9/retry');
   });
 
+  it('releases the retry button once the request returns, so the failed card does not spin forever', async () => {
+    post.mockClear();
+    post.mockResolvedValue({});
+    render(
+      <Timeline
+        issue={ISSUE}
+        entries={[comment({ id: 'k2', thread_root_id: 'k2', author_type: 'employee', author_id: 'e1', type: 'system', content: 'fatal: x', source_run_id: 'r8' })]}
+        runs={[]}
+        supplements={{}}
+        onChanged={() => {}}
+      />,
+    );
+    const btn = () => screen.getByRole('button', { name: 'comment.retryRun' }) as HTMLButtonElement;
+    await act(async () => {
+      fireEvent.click(btn());
+    });
+    expect(btn().disabled).toBe(false);
+    expect(btn().querySelector('.animate-spin')).toBeNull();
+    await act(async () => {
+      fireEvent.click(btn());
+    });
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
   it('merges identical run errors into the latest one marked ×N and folds the raw log', () => {
     const err = (id: string, at: string, run: string, content = 'fatal: unable to access') =>
       comment({ id, thread_root_id: id, author_type: 'employee', author_id: 'e1', type: 'system', content, source_run_id: run, created_at: at });
