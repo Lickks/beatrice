@@ -93,7 +93,7 @@ function ConfirmRow({
   );
 }
 
-/** 悬停时出现在行尾的图标钮（Tip 提示，不用原生 title） */
+/** 悬停时出现在行尾的图标钮（TeamTip 提示，不用原生 title） */
 function RowIcon({
   label,
   onClick,
@@ -234,11 +234,10 @@ export function QuickEmployeeBar({ employees, onStart }: { employees: TeamEmploy
   return (
     <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-3 pb-1.5" aria-label={t('list.quickBar')} data-chat-quick-bar>
       {shown.map((e) => (
+        <TeamTip key={e.id} text={e.name}>
         <button
-          key={e.id}
           type="button"
           aria-label={e.name}
-          title={e.name}
           className="flex size-[34px] shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-1 focus-visible:ring-ring"
           onClick={() => onStart(e.id)}
           onContextMenu={(ev) => {
@@ -249,6 +248,7 @@ export function QuickEmployeeBar({ employees, onStart }: { employees: TeamEmploy
         >
           <EmployeeHoverCard employeeId={e.id}><EmployeeAvatar avatar={e.avatar} name={e.name} size={32} /></EmployeeHoverCard>
         </button>
+        </TeamTip>
       ))}
       {canAdd && (
         <OptionsPicker
@@ -419,14 +419,14 @@ export function ChatThreadList({
             {chat.pinned && !archived && <Pin size={11} className="shrink-0 text-[var(--text-tertiary)]" aria-label={t('list.pinned')} />}
             {typing ? (
               <span
-                className="flex shrink-0 items-center gap-1 text-11 text-[var(--diff-add-fg)] group-focus-within:invisible group-hover:invisible group-has-[[aria-expanded=true]]:invisible"
+                className="flex shrink-0 items-center gap-1 text-11 text-[var(--diff-add-fg)]"
                 data-chat-typing
               >
                 <Spinner size={11} />
                 {t('list.typing')}
               </span>
             ) : (
-              <span className="shrink-0 text-11 text-[var(--text-tertiary)] group-focus-within:invisible group-hover:invisible group-has-[[aria-expanded=true]]:invisible">
+              <span className="shrink-0 text-11 text-[var(--text-tertiary)]">
                 {formatChatTime(last?.created_at ?? chat.updated_at, i18n.language)}
               </span>
             )}
@@ -454,11 +454,24 @@ export function ChatThreadList({
             ) : (
               <div className="min-w-0 flex-1">{preview}</div>
             )}
-            {unread && <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-cta-bg)]" aria-label={t('list.unread')} />}
+            {unread && (
+              <span
+                className={cn(
+                  'inline-flex shrink-0 items-center justify-center rounded-full bg-[var(--accent-cta-bg)]',
+                  chat.unread_count > 0
+                    ? 'h-[18px] min-w-[18px] px-1 text-11 font-semibold text-[var(--accent-cta-text)]'
+                    : 'h-2 w-2',
+                )}
+                aria-label={t('list.unread')}
+                data-chat-unread-count={chat.unread_count > 0 ? chat.unread_count : undefined}
+              >
+                {chat.unread_count > 99 ? '99+' : chat.unread_count > 0 ? chat.unread_count : null}
+              </span>
+            )}
           </div>
         </div>
         {!stopping && !deleteAsk && (
-          <div className="absolute right-8 top-1.5 flex items-center rounded bg-inherit opacity-0 focus-within:opacity-100 group-hover:opacity-100">
+          <div className="absolute bottom-1 right-9 flex items-center rounded bg-inherit pl-1 opacity-0 focus-within:opacity-100 group-hover:opacity-100">
             {archived ? (
               <>
                 <RowIcon label={t('menu.unarchive')} onClick={() => archive(chat, false)}>
@@ -503,7 +516,7 @@ export function ChatThreadList({
             <button
               type="button"
               aria-label={t('list.menu', { title })}
-              className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded opacity-0 hover:bg-[var(--surface-hover)] focus:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100"
+              className="flex h-6 w-6 shrink-0 items-center justify-center self-start rounded opacity-0 hover:bg-[var(--surface-hover)] focus:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100"
               onClick={(e) => e.stopPropagation()}
             >
               <MoreHorizontal size={14} />

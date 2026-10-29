@@ -561,6 +561,22 @@ describe('ChatPage', () => {
     expect(within(row('c3')).getByText('list.failed')).toBeTruthy();
   });
 
+  it('list rows show the unread count as a badge (99+ capped), and a dot when the server gives no count', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [
+        chat('c1', { has_unread: true, unread_count: 3 }),
+        chat('c2', { has_unread: true, unread_count: 120 }),
+        chat('c3', { has_unread: true, unread_count: 0 }),
+      ],
+    });
+    const { container } = renderAt('/team/s1/chat');
+    const badge = (id: string) => container.querySelector(`[data-chat-id="${id}"] [aria-label="list.unread"]`) as HTMLElement;
+    await waitFor(() => expect(badge('c1')).toBeTruthy());
+    expect(badge('c1').textContent).toBe('3');
+    expect(badge('c2').textContent).toBe('99+');
+    expect(badge('c3').textContent).toBe('');
+  });
+
   it('opening a chat paints a skeleton until its history arrives, not the empty starter page', async () => {
     let release: (v: unknown) => void = () => {};
     serve({

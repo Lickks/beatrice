@@ -656,16 +656,27 @@ export function ChatWindow({
                     }}
                   />
                 ) : chat ? (
-                  <button
-                    type="button"
-                    title={`${title}\n${t('window.renameHint')}`}
-                    style={WINDOW_NO_DRAG_STYLE}
-                    className="min-w-0 max-w-full self-start truncate rounded text-left text-sm font-medium hover:bg-[var(--surface-hover)]"
-                    onClick={() => setRenaming(true)}
-                    data-chat-title
+                  <TeamTip
+                    text={
+                      <>
+                        {title}
+                        <br />
+                        {t('window.renameHint')}
+                      </>
+                    }
+                    side="bottom"
+                    align="start"
                   >
-                    {title}
-                  </button>
+                    <button
+                      type="button"
+                      style={WINDOW_NO_DRAG_STYLE}
+                      className="min-w-0 max-w-full self-start truncate rounded text-left text-sm font-medium hover:bg-[var(--surface-hover)]"
+                      onClick={() => setRenaming(true)}
+                      data-chat-title
+                    >
+                      {title}
+                    </button>
+                  </TeamTip>
                 ) : (
                   <span className="min-w-0 truncate text-sm font-medium" title={title} data-chat-title>
                     {title}

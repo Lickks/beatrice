@@ -778,13 +778,15 @@ function FailedRuns({ title, runs, hidden, onClose }: {
             return (
               <li key={r.id} data-run-id={r.id}
                 className="flex items-center gap-3 border-b border-[var(--border-default)] py-2 text-13 last:border-0">
-                <button type="button" disabled={!to} onClick={() => to && navigate(to)} title={to ? t(r.issue_title ? 'errors.openRun' : 'errors.openChat') : undefined}
+                <TeamTip text={to ? t(r.issue_title ? 'errors.openRun' : 'errors.openChat') : undefined}>
+                <button type="button" disabled={!to} onClick={() => to && navigate(to)}
                   className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left enabled:hover:underline">
                   {r.issue_identifier && (
                     <span className="shrink-0 font-mono text-12 text-[var(--text-secondary)]">{r.issue_identifier}</span>
                   )}
                   <span className={cn('min-w-0 truncate', !r.issue_title && 'text-[var(--text-secondary)]')} title={text}>{text}</span>
                 </button>
+                </TeamTip>
                 <span className="hidden max-w-[160px] shrink-0 truncate text-12 text-[var(--text-secondary)] sm:block" title={r.employee_name}>
                   {r.employee_name}
                 </span>
