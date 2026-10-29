@@ -1,6 +1,7 @@
+import { useEffect, useState } from "react";
 import { type ControlPlaneNode } from "../../api";
 import { number, time } from "../../components/nodeResources";
-import { Copyable, Field, Fields, RelTime, Section, StatusDot } from "../../components/ui";
+import { Copyable, Field, Fields, RelTime, Section, SettingsRow, StatusDot, toast } from "../../components/ui";
 import { Note } from "./widgets";
 
 /**
@@ -15,11 +16,45 @@ export function configSyncWarning(node: ControlPlaneNode): string | null {
   return null;
 }
 
-/** 名称和公开地址在页头就地改；这里是只读信息、配置同步状态和危险操作。 */
-export default function ConfigTab({ node, deleteBlock, onAskDelete }: { node: ControlPlaneNode; deleteBlock: string; onAskDelete: () => void }) {
+/** 节点配置：名称和公开地址的编辑、只读信息、配置同步状态和危险操作。 */
+export default function ConfigTab({ node, deleteBlock, onAskDelete, onSave }: {
+  node: ControlPlaneNode;
+  deleteBlock: string;
+  onAskDelete: () => void;
+  onSave: (patch: { name?: string; public_url?: string }) => Promise<void>;
+}) {
   const warning = configSyncWarning(node);
   const desired = number(node.desired_config_revision), applied = number(node.applied_config_revision);
+  const [name, setName] = useState(node.name);
+  const [publicUrl, setPublicUrl] = useState(node.public_url || "");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { setName(node.name); setPublicUrl(node.public_url || ""); }, [node.id, node.name, node.public_url]);
+  const patch: { name?: string; public_url?: string } = {};
+  if (name.trim() !== node.name) patch.name = name.trim();
+  if (publicUrl.trim() !== (node.public_url || "")) patch.public_url = publicUrl.trim();
+  const dirty = Object.keys(patch).length > 0;
+  const save = async () => {
+    if (!name.trim()) { toast("节点名称不能为空"); return; }
+    setSaving(true);
+    try { await onSave(patch); toast("已保存节点配置"); }
+    catch (err) { toast(err instanceof Error ? err.message : String(err), { ms: 8000 }); }
+    finally { setSaving(false); }
+  };
   return <div className="nw-tab narrow">
+    <Section title="基本信息" flush actions={dirty ? <>
+      <button type="button" className="quiet" disabled={saving} onClick={() => { setName(node.name); setPublicUrl(node.public_url || ""); }}>放弃</button>
+      <button type="button" className="cta" disabled={saving} onClick={() => void save()}>{saving ? "保存中…" : "保存"}</button>
+    </> : undefined}>
+      <form onSubmit={(e) => { e.preventDefault(); if (dirty) void save(); }}>
+        <SettingsRow label="节点名称" desc="管理端和账号归属里显示的名字。">
+          <input className="nw-cfg-in" value={name} onChange={(e) => setName(e.target.value)} required />
+        </SettingsRow>
+        <SettingsRow label="公开地址" desc="客户端直连节点用这个地址，填错会导致能登录但发不出消息。留空表示未配置。">
+          <input className="nw-cfg-in mono" value={publicUrl} placeholder="http://节点地址:端口" onChange={(e) => setPublicUrl(e.target.value)} />
+        </SettingsRow>
+      </form>
+    </Section>
+
     <Section title="节点信息">
       <Fields min={220}>
         <Field label="节点 ID"><Copyable text={node.id} /></Field>

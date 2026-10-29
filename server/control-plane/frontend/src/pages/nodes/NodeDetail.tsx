@@ -12,7 +12,7 @@ import ConfigTab, { configSyncWarning } from "./ConfigTab";
 import EnginesTab from "./EnginesTab";
 import SessionsTab from "./SessionsTab";
 import { cpuOf, message, ratio, snapshotStale, system, type NodeRow, type Versions } from "./shared";
-import { InlineText, MoreMenu, Note } from "./widgets";
+import { MoreMenu, Note } from "./widgets";
 
 export type Tab = "accounts" | "sessions" | "engines" | "config";
 export const TABS: Array<{ id: Tab; label: string }> = [
@@ -77,17 +77,12 @@ export default function NodeDetail({
       <div className="nw-dh-main">
         <Link className="link nw-back" to="/nodes"><IconBack /><span>全部节点</span></Link>
         <h2 className="nw-name">
-          <InlineText label="节点名称" value={node.name} onSave={(next) => rename({ name: next })} />
+          <span>{node.name}</span>
           <StatusDot tone={dotTone(status.tone)}>{status.label}</StatusDot>
           {stale && <span className="nw-sub" title="超过 30 秒没更新，点「立即采集」重新拉取">快照已过期</span>}
         </h2>
         <div className="nw-addr">
-          <InlineText
-            label="公开地址" mono required={false} value={node.public_url || ""} placeholder="未配置公开地址"
-            display={node.public_url ? <Copyable text={node.public_url} /> : <span className="faint">未配置公开地址</span>}
-            hint="客户端直连节点用这个地址，填错会导致能登录但发不出消息。"
-            onSave={(next) => rename({ public_url: next })}
-          />
+          {node.public_url ? <Copyable text={node.public_url} /> : <span className="faint">未配置公开地址 · 在「配置」页签填写</span>}
           <span>心跳 <RelTime value={node.last_heartbeat_at} /></span>
         </div>
       </div>
@@ -126,7 +121,7 @@ export default function NodeDetail({
     {tab === "sessions" && <SessionsTab nodeId={node.id} operators={operators} users={users} reloadKey={reloadKey} />}
     {tab === "engines" && <EnginesTab nodeId={node.id} installed={versions[node.id]} latest={latest} reloadKey={reloadKey}
       onUpgrade={(engine) => navigate(`/upgrades?node=${encodeURIComponent(node.id)}&engine=${engine}`)} />}
-    {tab === "config" && <ConfigTab node={node} deleteBlock={deleteBlock || (busy ? "处理中…" : "")} onAskDelete={() => setConfirmDelete(true)} />}
+    {tab === "config" && <ConfigTab node={node} deleteBlock={deleteBlock || (busy ? "处理中…" : "")} onAskDelete={() => setConfirmDelete(true)} onSave={rename} />}
 
     <ConfirmDialog
       open={confirmDelete}

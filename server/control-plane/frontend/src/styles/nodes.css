@@ -18,14 +18,6 @@
 .nd-cred-note { margin: 8px 0 12px; font-size: 13px; }
 
 /* 就地编辑 */
-.nw-inline { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
-.nw-pen { width: 22px; height: 22px; min-height: 0; padding: 0; border-radius: 6px; opacity: 0; transition: opacity 0.15s; }
-.nw-pen svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.nw-inline:hover .nw-pen, .nw-pen:focus-visible { opacity: 1; }
-.nw-inline-edit { display: inline-flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; }
-.nw-inline-row { display: flex; align-items: center; gap: 6px; }
-.nw-inline-row input { width: min(320px, 60vw); height: 28px; font-size: 13px; }
-.nw-inline-note { font-size: 12px; color: var(--t3); }
 
 /* ⋯ 菜单 */
 .nw-more { position: relative; }
@@ -44,10 +36,7 @@
 .nw-list { display: flex; flex-direction: column; gap: 20px; }
 .nw-search { width: 100%; }
 .nw-list h3 { margin: 0 0 8px 12px; font-size: 12px; font-weight: 500; color: var(--t3); }
-.nw-pending { padding: 12px; }
-.nw-pending h3 { margin-left: 0; }
 .nw-reg { display: flex; flex-direction: column; gap: 6px; padding-top: 16px; }
-.nw-pending h3 + .nw-reg { padding-top: 0; }
 .nw-reg-name { display: flex; align-items: center; gap: 8px; }
 .nw-reg-name input { height: 28px; flex: 1; min-width: 0; }
 .nw-reg-meta { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--t3); overflow-wrap: anywhere; }
@@ -206,3 +195,4 @@
   .nw-shell.has-sel .nw-list-pane { display: none; }
   .nw-shell:not(.has-sel) .nw-main { display: none; }
 }
+.nw-cfg-in { width: 320px; max-width: 100%; height: 34px; }
