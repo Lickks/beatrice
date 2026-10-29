@@ -1623,6 +1623,7 @@ describe('paging by group (load more)', () => {
       total: (key: string) => ({ todo: 120, in_progress: 70 })[key as 'todo'],
       hasMore: (key: string) => key === 'todo',
       loading: () => false,
+      failed: () => false,
       loadMore,
     };
     render(<IssueBoardView issues={[issue('a'), issue('b', { status: 'in_progress' })]} onOpen={() => {}} onMove={() => {}}

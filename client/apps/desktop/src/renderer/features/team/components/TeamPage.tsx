@@ -15,9 +15,10 @@
  * 没拖过（或双击还原）时仍按页面宽度 320 / 收窄。`overlay` 浮在正文滚动区上（不随正文滚动，如查找条、讨论小地图），`scrollRef` 拿到正文滚动区。
  * 有属性栏时 Ctrl/⌘/ 开关它（同「属性」开关）。常驻的属性栏开合有 220ms 宽度过渡（照 Multica AnimatedRightSidebar）：外层变宽变窄，里层定宽只被裁切、淡出，不重排；
  * 只有点开关 / 快捷键的那一下才过渡，拖宽、改窗口大小时不过渡；减弱动效时当场完成。
+ * `refreshing`：有数据、正在后台重取时标题图标换成转圈（照 Multica RefreshablePageIcon）：持续 300ms 才换，快的重取不闪；首次加载画骨架，不要传 true。
  * `embedded`：页面嵌在浮层里（任务的侧边预览），标题行不当窗口拖拽区、不给窗口按钮和收起的导航让位。
  */
-import { PanelRight, type LucideIcon } from 'lucide-react';
+import { Loader2, PanelRight, type LucideIcon } from 'lucide-react';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -33,6 +34,28 @@ const ASIDE_WIDTH = 320;
 
 const AsideDockedContext = createContext(true);
 
+const ICON_CLASS = 'shrink-0 text-[var(--settings-section-desc)]';
+const REFRESH_ICON_DELAY = 300;
+
+/** 标题图标：refreshing 持续满 300ms 才换成转圈，占位不变；每次刷新重新挂一份计时，刷新完（或没满 300ms）直接是原图标 */
+function PageIcon({ icon: Icon, refreshing }: { icon: LucideIcon; refreshing: boolean }) {
+  return refreshing ? <PendingPageIcon icon={Icon} /> : <Icon size={18} strokeWidth={1.75} className={ICON_CLASS} />;
+}
+
+function PendingPageIcon({ icon: Icon }: { icon: LucideIcon }) {
+  const { t } = useTranslation('team');
+  const [spin, setSpin] = useState(false);
+  useEffect(() => {
+    const h = setTimeout(() => setSpin(true), REFRESH_ICON_DELAY);
+    return () => clearTimeout(h);
+  }, []);
+  return spin ? (
+    <Loader2 size={18} strokeWidth={1.75} aria-label={t('state.loading')} role="status" className={cn(ICON_CLASS, 'animate-spin motion-reduce:animate-none')} />
+  ) : (
+    <Icon size={18} strokeWidth={1.75} className={ICON_CLASS} />
+  );
+}
+
 /** 属性栏收起（没常驻在右侧）时才渲染 children，比如任务详情标题下的紧凑属性条 */
 export function WhenAsideHidden({ children }: { children: ReactNode }) {
   return useContext(AsideDockedContext) ? null : <>{children}</>;
@@ -42,6 +65,7 @@ export function TeamPage({
   title,
   icon: Icon,
   count,
+  refreshing = false,
   actions,
   aside,
   asideCollapseKey,
@@ -60,6 +84,8 @@ export function TeamPage({
   title: ReactNode;
   icon?: LucideIcon;
   count?: ReactNode;
+  /** 有数据、正在后台重取：标题图标 300ms 后换成转圈（只对 icon 页头有效） */
+  refreshing?: boolean;
   actions?: ReactNode;
   aside?: ReactNode;
   /** 给了就在宽窗口也常驻「属性」开关，手动收起的状态按这个键记在本机 */
@@ -188,7 +214,7 @@ export function TeamPage({
       >
         {Icon ? (
           <div className="flex min-w-0 flex-1 items-center gap-3">
-            <Icon size={18} strokeWidth={1.75} className="shrink-0 text-[var(--settings-section-desc)]" />
+            <PageIcon icon={Icon} refreshing={refreshing} />
             <div className="flex min-w-0 items-baseline gap-2.5">
               <h1 className="truncate text-lg font-medium leading-none text-[var(--msg-assistant-text)]">{title}</h1>
               {count != null && (

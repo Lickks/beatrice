@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils';
 import { useContextMenu } from '../components/contextMenu';
 import { HoverCard } from '../components/HoverCard';
 import { ShimmerText } from '../components/motion';
+import { TeamTip } from '../components/TeamTip';
 import { ChildProgress, PropertyValue } from '../issue-views/display';
 import { WakeupCardCue } from '../wakeups/WakeupCardCue';
 import { useIssueCatalog } from './catalog';
@@ -301,9 +302,11 @@ export function CardDate({
         value={value}
         onChange={onChange}
         trigger={
-          <CardAction aria-label={label} title={label} className="inline-flex min-w-0 rounded hover:bg-[var(--surface-hover)]">
-            <DueDate value={value} start={start} overdue={overdue} className="shrink" />
-          </CardAction>
+          <TeamTip text={label}>
+            <CardAction aria-label={label} className="inline-flex min-w-0 rounded hover:bg-[var(--surface-hover)]">
+              <DueDate value={value} start={start} overdue={overdue} className="shrink" />
+            </CardAction>
+          </TeamTip>
         }
       />
     </span>
@@ -499,15 +502,16 @@ export function IssueListView({
               </button>
               {hint && <DropHint hint={hint} className="py-0.5" />}
               {onCreate && defaults && (
-                <button
-                  type="button"
-                  aria-label={t('group.add', { name: col.name })}
-                  title={t('group.add', { name: col.name })}
-                  className="flex h-6 w-6 items-center justify-center rounded-md opacity-0 hover:bg-[var(--surface-hover)] focus:opacity-100 group-hover/header:opacity-100"
-                  onClick={() => onCreate(defaults)}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
+                <TeamTip text={t('group.add', { name: col.name })}>
+                  <button
+                    type="button"
+                    aria-label={t('group.add', { name: col.name })}
+                    className="flex h-6 w-6 items-center justify-center rounded-md opacity-0 hover:bg-[var(--surface-hover)] focus:opacity-100 group-hover/header:opacity-100"
+                    onClick={() => onCreate(defaults)}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </TeamTip>
               )}
             </header>
             <SortableContext items={dnd.idsOf(g)} strategy={shiftStrategy(reorderable && col.status !== undefined)}>
@@ -1037,10 +1041,10 @@ export function useScrollEdges(
           : tv('group.scrollRight');
     const Icon = side === 'left' ? ChevronLeft : ChevronRight;
     return (
+      <TeamTip text={label}>
       <button
         type="button"
         aria-label={label}
-        title={label}
         data-testid={side === 'left' ? 'scroll-left' : 'board-more'}
         className={cn(
           'absolute top-1/2 z-[2] flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] shadow-sm',
@@ -1051,6 +1055,7 @@ export function useScrollEdges(
       >
         <Icon className="h-4 w-4" aria-hidden />
       </button>
+      </TeamTip>
     );
   };
   return {
@@ -1067,23 +1072,36 @@ export function useScrollEdges(
 /**
  * 一组 / 一列的尾巴（照 Multica ListLoadMoreFooter + InfiniteScrollSentinel）：还有没加载的就放一个哨兵，滚到它
  * （提前 100px）自动加载下一页，加载中写「加载中…」；翻过页的组到底写「没有更多了」；一页就装下的什么都不放。
- * 一页加载完哨兵还露着（列很高）时接着加载。
+ * 一页加载完哨兵还露着（列很高）时接着加载。翻页失败写「加载更多失败——重试」，点了重新加载那一页（失败后不再自动翻）。
  */
 function LoadMoreFooter({ paging, groupKey }: { paging?: GroupPaging | null; groupKey: string }) {
   const tv = useTranslation('teamIssueViews').t;
   const ref = useRef<HTMLDivElement>(null);
   const more = !!paging?.hasMore(groupKey);
   const busy = !!paging?.loading(groupKey);
+  const failed = !!paging?.failed(groupKey);
   const load = useRef(() => {});
   load.current = () => paging?.loadMore(groupKey);
   useEffect(() => {
     const el = ref.current;
-    if (!el || !more || busy || typeof IntersectionObserver === 'undefined') return;
+    if (!el || !more || busy || failed || typeof IntersectionObserver === 'undefined') return;
     const io = new IntersectionObserver(([entry]) => entry?.isIntersecting && load.current(), { rootMargin: '100px' });
     io.observe(el);
     return () => io.disconnect();
-  }, [more, busy]);
+  }, [more, busy, failed]);
   if (!paging) return null;
+  if (more && failed && !busy) {
+    return (
+      <button
+        type="button"
+        data-testid="load-more-retry"
+        className="w-full py-2 text-xs text-[var(--error-fg)] hover:underline"
+        onClick={() => load.current()}
+      >
+        {tv('paging.loadMoreFailed')}
+      </button>
+    );
+  }
   if (more) {
     return (
       <div ref={ref} data-testid="load-more" className="flex min-h-8 items-center justify-center gap-1.5 py-2 text-xs text-[var(--text-tertiary)]">
@@ -1299,15 +1317,16 @@ export function IssueBoardView({
                   </DropdownMenu>
                 )}
                 {onCreate && defaults && (
-                  <button
-                    type="button"
-                    aria-label={tv('group.add', { name: col.name })}
-                    title={tv('group.add', { name: col.name })}
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
-                    onClick={() => onCreate(defaults)}
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                  </button>
+                  <TeamTip text={tv('group.add', { name: col.name })}>
+                    <button
+                      type="button"
+                      aria-label={tv('group.add', { name: col.name })}
+                      className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
+                      onClick={() => onCreate(defaults)}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </TeamTip>
                 )}
               </header>
               {/* 侧边预览按列上下切换（issues/peek） */}

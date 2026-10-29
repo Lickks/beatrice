@@ -36,6 +36,7 @@ export function MyIssuesPage() {
   const onCreated = useIssueCreatedToast(spaceId);
   const [total, setTotal] = useState<number | null>(null);
   const onTotal = useCallback((n: number) => setTotal(n), []);
+  const [refreshing, setRefreshing] = useState(false);
   const setScope = (s: MyIssuesScope) =>
     setParams(
       (p) => {
@@ -66,7 +67,7 @@ export function MyIssuesPage() {
   );
   return (
     <IssueCatalogProvider spaceId={spaceId}>
-      <TeamPage title={title}>
+      <TeamPage title={title} refreshing={refreshing}>
         <div className="h-full">
           <IssuesView
             key={`${spaceId}.${scope}`}
@@ -75,6 +76,7 @@ export function MyIssuesPage() {
             storageKey={`team.issues.view.${spaceId}.my`}
             defaultMode="board"
             onTotal={onTotal}
+            onRefreshing={setRefreshing}
             onCreate={(defaults) => setCreating({ ...mine, ...(defaults as Partial<IssueDraft>) })}
             empty={
               <EmptyState

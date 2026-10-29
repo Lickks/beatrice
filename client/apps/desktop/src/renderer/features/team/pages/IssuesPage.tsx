@@ -42,6 +42,7 @@ export function IssuesPage() {
     return () => clearTimeout(h);
   }, [created]);
   const onTotal = useCallback((n: number) => setTotal(n), []);
+  const [refreshing, setRefreshing] = useState(false);
   const endOnboarding = () =>
     setParams((p) => (p.delete(ONBOARDING_PARAM), p.delete('assignee'), p), { replace: true });
   const onCreated = (issue: TeamIssue) => {
@@ -60,6 +61,7 @@ export function IssuesPage() {
       defaultMode="board"
       onCreate={(defaults) => setCreating(defaults as Partial<IssueDraft>)}
       onTotal={onTotal}
+      onRefreshing={setRefreshing}
       empty={<EmptyState icon={ListTodo} title={t('list.empty')} hint={t('list.emptyHint')} />}
       highlightId={created}
     />
@@ -70,6 +72,7 @@ export function IssuesPage() {
         title={t('page.issues')}
         icon={ListTodo}
         count={total !== null ? t('list.count', { count: total }) : undefined}
+        refreshing={refreshing}
         actions={
           <Button variant="cta" size="md" compact onClick={() => setCreating({})}>
             <Plus className="h-3.5 w-3.5" />

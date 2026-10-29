@@ -198,6 +198,7 @@
   "manageMenu": "管理視圖…",
   "paging": {
     "loading": "載入中…",
+    "loadMoreFailed": "載入更多失敗——重試",
     "noMore": "沒有更多了"
   },
   "board": {

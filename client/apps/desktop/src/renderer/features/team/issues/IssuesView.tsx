@@ -32,8 +32,9 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
-import { Skeleton } from '../components/LoadStates';
+import { LoadFailed, Skeleton } from '../components/LoadStates';
 import { useScrollRestore } from '../components/scrollRestore';
+import { TeamTip } from '../components/TeamTip';
 import { EmptyState } from '../inbox/EmptyState';
 import { BatchToolbar } from '../issue-views/BatchToolbar';
 import { DisplayMenu } from '../issue-views/DisplayMenu';
@@ -116,16 +117,17 @@ function ViewMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={name}
-          title={compact || saved?.active ? text : undefined}
-          className="flex h-7 min-w-0 shrink-0 items-center gap-1 rounded-md border border-[var(--border-default)] px-2 text-xs hover:bg-[var(--surface-hover)]"
-        >
-          <Icon className="h-3.5 w-3.5 shrink-0" />
-          {!compact && <span className="max-w-48 truncate">{text}</span>}
-          <ChevronDown className="h-3 w-3 text-[var(--text-tertiary)]" />
-        </button>
+        <TeamTip text={compact || saved?.active ? text : undefined}>
+          <button
+            type="button"
+            aria-label={name}
+            className="flex h-7 min-w-0 shrink-0 items-center gap-1 rounded-md border border-[var(--border-default)] px-2 text-xs hover:bg-[var(--surface-hover)]"
+          >
+            <Icon className="h-3.5 w-3.5 shrink-0" />
+            {!compact && <span className="max-w-48 truncate">{text}</span>}
+            <ChevronDown className="h-3 w-3 text-[var(--text-tertiary)]" />
+          </button>
+        </TeamTip>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="z-[10001] w-56">
         <DropdownMenuRadioGroup value={mode} onValueChange={(v) => onMode(v as ViewMode)}>
@@ -251,6 +253,7 @@ export function IssuesView({
   empty,
   onCreate,
   onTotal,
+  onRefreshing,
   highlightId,
   storageKey,
   defaultMode,
@@ -266,6 +269,8 @@ export function IssuesView({
   onCreate?: (defaults: Record<string, unknown>) => void;
   /** 给了就把条数交给页面显示在标题旁（工具栏不再显示）：是当前视图实际显示的条数，不含被隐藏的状态 */
   onTotal?: (shown: number) => void;
+  /** 给了就把「有数据、正在后台重取」交给页面：标题图标转圈用（首次加载画骨架，不算） */
+  onRefreshing?: (refreshing: boolean) => void;
   /** 刚建好的任务：滚到它并短暂高亮 */
   highlightId?: string | null;
   /** 开视图条（保存的视图）；选中的视图 id 在地址的 `?view=` 上（侧栏置顶的视图也走它） */
@@ -372,11 +377,15 @@ export function IssuesView({
     ? catalog.properties.find((p) => `property:${p.id}` === config.grouping && p.type === 'select')
     : undefined;
   const groupBy = config.grouping.startsWith('property:') && !groupProperty ? 'status' : config.grouping;
-  const { issues, total, loading, firstLoad, refresh, patchLocal, paging, hidden: serverHidden } = useIssues(spaceId, effective, {
+  const { issues, total, loading, firstLoad, refreshing, error, refresh, patchLocal, paging, hidden: serverHidden } = useIssues(spaceId, effective, {
     scope,
     groupBy: grouped ? groupBy : undefined,
     hiddenStatuses: grouped && !statusFilter.length ? config.hidden_statuses : undefined,
   });
+  useEffect(() => {
+    onRefreshing?.(refreshing);
+    return () => onRefreshing?.(false);
+  }, [refreshing, onRefreshing]);
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const peek = useIssuePeek();
   const peekClick = useIssuePeekClick(peek);
@@ -694,14 +703,15 @@ export function IssuesView({
   );
 
   // 看板没有任务时也留着空列（能看出有哪些状态、能在列里新建）
-  const showEmpty = !loading && base.length === 0 && config.mode !== 'board';
+  // 取数失败（手上没数据）时不算空：body 里画「加载失败 + 重试」，标题旁也不报 0 条
+  const showEmpty = !error && !loading && base.length === 0 && config.mode !== 'board';
   /** 底部「已隐藏 N 条…取消隐藏」；有它时批量操作条往上让 */
   const hiddenFooter = hiddenIssues > 0 && !showEmpty;
   // 显示的条数：不含被隐藏的状态（按组分页时服务端的 total 已经不含）；只看运行失败时按本地筛出来的算
   const shownTotal = failedOn ? base.length - localHidden : grouped ? total : total - hiddenIssues;
   useEffect(() => {
-    if (!loading) onTotal?.(shownTotal);
-  }, [loading, shownTotal, onTotal]);
+    if (!loading && !error) onTotal?.(shownTotal);
+  }, [loading, error, shownTotal, onTotal]);
 
   return (
     <div className="relative flex h-full flex-col">
@@ -727,15 +737,16 @@ export function IssuesView({
             </div>
           )}
           {!searchOpen && !search ? (
-            <button
-              type="button"
-              aria-label={t('filter.search')}
-              title={`${t('filter.search')}（/）`}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
-              onClick={() => setSearchOpen(true)}
-            >
-              <Search className="h-3.5 w-3.5" />
-            </button>
+            <TeamTip text={t('filter.search')} keys="/">
+              <button
+                type="button"
+                aria-label={t('filter.search')}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
+                onClick={() => setSearchOpen(true)}
+              >
+                <Search className="h-3.5 w-3.5" />
+              </button>
+            </TeamTip>
           ) : (
             <label className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-[var(--border-default)] px-2">
               <Search className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
@@ -783,19 +794,20 @@ export function IssuesView({
           )}
           <Popover open={filterOpen} onOpenChange={setFilterOpen}>
             <PopoverTrigger asChild>
-              <button
-                type="button"
-                aria-label={tv('filter.label')}
-                title={compact ? tv('filter.label') : undefined}
-                className={cn(
-                  'flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)]',
-                  filterCount > 0 && 'bg-[var(--surface-chip)] font-medium',
-                )}
-              >
-                <Filter className="h-3.5 w-3.5" />
-                {!compact && tv('filter.label')}
-                {filterCount > 0 && <span className="tabular-nums">{filterCount}</span>}
-              </button>
+              <TeamTip text={compact ? tv('filter.label') : undefined}>
+                <button
+                  type="button"
+                  aria-label={tv('filter.label')}
+                  className={cn(
+                    'flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)]',
+                    filterCount > 0 && 'bg-[var(--surface-chip)] font-medium',
+                  )}
+                >
+                  <Filter className="h-3.5 w-3.5" />
+                  {!compact && tv('filter.label')}
+                  {filterCount > 0 && <span className="tabular-nums">{filterCount}</span>}
+                </button>
+              </TeamTip>
             </PopoverTrigger>
             <PopoverContent align="end" className="z-[10001] flex w-56 flex-col p-1" aria-label={tv('filter.label')}>
               {filterMenu}
@@ -827,7 +839,9 @@ export function IssuesView({
       <IssuePeekHost peek={peek}>
       <IssueScrollParentContext.Provider value={body}>
       <div ref={setBody} className={cn('min-h-0 flex-1 overflow-auto', selected.size > 0 && 'pb-16')} data-testid="issues-body">
-        {showEmpty ? (
+        {error ? (
+          <LoadFailed message={t('list.loadFailed')} onRetry={refresh} />
+        ) : showEmpty ? (
           hasFilters ? (
             <EmptyState
               icon={SearchX}

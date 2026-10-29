@@ -123,6 +123,7 @@
     "reset": "Clear filters"
   },
   "list": {
+    "loadFailed": "タスクを読み込めませんでした",
     "total": "{{count}} issues",
     "empty": "No issues yet",
     "noMatch": "No issues match the current filters.",

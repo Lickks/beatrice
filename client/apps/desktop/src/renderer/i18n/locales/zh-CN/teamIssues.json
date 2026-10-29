@@ -123,6 +123,7 @@
     "reset": "清除筛选"
   },
   "list": {
+    "loadFailed": "加载任务失败",
     "total": "共 {{count}} 个任务",
     "empty": "还没有任务",
     "noMatch": "没有符合筛选条件的任务。",

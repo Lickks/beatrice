@@ -123,6 +123,7 @@
     "reset": "Clear filters"
   },
   "list": {
+    "loadFailed": "작업을 불러오지 못했습니다",
     "total": "{{count}} issues",
     "empty": "No issues yet",
     "noMatch": "No issues match the current filters.",

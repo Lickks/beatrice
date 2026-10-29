@@ -135,6 +135,9 @@ export interface GroupPaging {
   total: (key: string) => number | undefined;
   hasMore: (key: string) => boolean;
   loading: (key: string) => boolean;
+  /** 这一组上一次翻页失败了（底部显示重试，不再自动翻） */
+  failed: (key: string) => boolean;
+  /** 翻下一页；失败后再调就是重试 */
   loadMore: (key: string) => void;
 }
 
@@ -205,6 +208,9 @@ export function useIssues(
   loading: boolean;
   /** 缓存里还没有这份数据、正在首次取（换筛选时留着上一份的不算）：画骨架，别先出空状态 */
   firstLoad: boolean;
+  /** 有数据、正在后台重取（含换筛选时留着上一份的）：标题图标转圈用；首次加载不算 */
+  refreshing: boolean;
+  /** 取数失败且手上没有可显示的数据：画「加载失败 + 重试」，别当成「没有任务」。后台重取失败但还有数据时为 null，照常显示已有数据 */
   error: string | null;
   /** 作废并重取（批量写完、出错退回时用） */
   refresh: () => void;
@@ -222,6 +228,9 @@ export function useIssues(
   const query = useQuery(queryOpts, teamQueryClient);
   const data = query.data;
   const [loadingGroups, setLoadingGroups] = useState<Set<string>>(() => new Set());
+  // 翻页失败的组：键里带上缓存键，换了筛选 / 分组自然作废
+  const [failedGroups, setFailedGroups] = useState<Set<string>>(() => new Set());
+  const failedId = (key: string) => `${JSON.stringify(queryKey)}\0${key}`;
   const keyRef = useRef(queryKey);
   keyRef.current = queryKey;
 
@@ -239,6 +248,12 @@ export function useIssues(
       const offset = cur?.loaded[key] ?? 0;
       if (!cur || !groupBy || loadingGroups.has(key) || offset >= (cur.totals[key] ?? 0)) return;
       setLoadingGroups((s) => new Set(s).add(key));
+      setFailedGroups((s) => {
+        if (!s.has(failedId(key))) return s;
+        const next = new Set(s);
+        next.delete(failedId(key));
+        return next;
+      });
       const base = `/team/v1/spaces/${spaceId}/${scope ? 'my-issues' : 'issues'}`;
       const url = `${base}${issueQuery({ ...filters, limit: GROUP_PAGE, offset }, scope)}${groupQuery}&${qs({ group: key }).slice(1)}`;
       teamApi
@@ -259,7 +274,7 @@ export function useIssues(
             };
           });
         })
-        .catch(() => {})
+        .catch(() => setFailedGroups((s) => new Set(s).add(failedId(key))))
         .finally(() => {
           setLoadingGroups((s) => {
             const next = new Set(s);
@@ -280,10 +295,13 @@ export function useIssues(
             total: (key) => data.totals[key],
             hasMore: (key) => (data.loaded[key] ?? 0) < (data.totals[key] ?? 0),
             loading: (key) => loadingGroups.has(key),
+            failed: (key) => failedGroups.has(failedId(key)),
             loadMore,
           }
         : null,
-    [groupBy, data, loadingGroups, loadMore],
+    // failedId 只读 queryKey，queryKey 变了 loadMore 也跟着变
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [groupBy, data, loadingGroups, failedGroups, loadMore],
   );
 
   return {
@@ -291,7 +309,8 @@ export function useIssues(
     total: data?.total ?? 0,
     loading: query.isPending || query.isPlaceholderData,
     firstLoad: query.isLoading,
-    error: query.error ? (query.error instanceof Error ? query.error.message : String(query.error)) : null,
+    refreshing: query.isFetching && data !== undefined,
+    error: query.error && data === undefined ? (query.error instanceof Error ? query.error.message : String(query.error)) : null,
     refresh,
     patchLocal,
     paging,

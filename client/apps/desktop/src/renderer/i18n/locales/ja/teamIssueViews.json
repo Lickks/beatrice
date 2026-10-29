@@ -204,6 +204,7 @@
   "manageMenu": "Manage views…",
   "paging": {
     "loading": "Loading…",
+    "loadMoreFailed": "続きの読み込みに失敗しました — 再試行",
     "noMore": "No more"
   },
   "board": {
