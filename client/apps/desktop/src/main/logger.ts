@@ -488,7 +488,16 @@ export function resolveSessionCcDebugFile(sessionId?: string): string | undefine
   if (!logRootDir || !sessionId) return undefined;
   const dir = path.join(logRootDir, SESSIONS_DIR, sessionId);
   try { fs.mkdirSync(dir, { recursive: true }); } catch { /* best effort */ }
-  return path.join(dir, 'cc-debug.raw.log');
+  const file = path.join(dir, 'cc-debug.raw.log');
+  sessionCcDebugFiles.set(file, sessionId);
+  return file;
+}
+
+// 本次运行里交给 cc 子进程写 raw 的 per-session 文件 (路径 → sessionId)。tailer 只轮询这里,
+// 不扫 sessions/ 下成千上万个历史目录 (每 2s 一轮同步 stat 会占住主进程事件循环)。
+const sessionCcDebugFiles = new Map<string, string>();
+export function listSessionCcDebugFiles(): ReadonlyMap<string, string> {
+  return sessionCcDebugFiles;
 }
 
 function shouldLog(level: LogLevel): boolean {

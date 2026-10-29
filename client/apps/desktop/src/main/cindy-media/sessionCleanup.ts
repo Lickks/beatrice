@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 
 import { sessions } from '../localDb/schema.js';
 import { createLogger } from '../logger.js';
@@ -44,7 +44,19 @@ export async function reconcileSessionMediaRefsForDeletedSessions(
     rows = await options.db
       .select({ id: sessions.id })
       .from(sessions)
-      .where(eq(sessions.status, 'deleted'))
+      .where(
+        and(
+          eq(sessions.status, 'deleted'),
+          // 只取名下还挂着引用的墓碑：已删会话可达数千条，逐条加锁 + 查询 + 删除会占住启动期。
+          // 引用归属口径与 ledger.ts sessionOwnedRefCondition 一致。
+          sql`${sessions.id} IN (
+            SELECT ref_id FROM media_refs WHERE ref_kind IN ('session-attachment', 'import')
+            UNION
+            SELECT origin_session_id FROM media_refs
+              WHERE origin_session_id IS NOT NULL AND ref_kind IN ('session-attachment', 'message')
+          )`,
+        ),
+      )
       .all();
   } catch (error) {
     log.warn('deleted task media reconcile query failed', {
