@@ -115,8 +115,8 @@ def test_create_goal_detail_fields_and_outsiders_get_404() -> None:
 def test_create_validation_and_access() -> None:
     e = Env()
     r = e.req("POST", f"/spaces/{e.space}/goals", {"title": "x", "owner_type": "employee", "owner_id": e.emp,
-                                                   "key_results": []})
-    assert (r.status_code, r.json()["code"]) == (400, "team_goal_key_result_required")
+                                                   "key_results": [], "require_plan_confirm": False})
+    assert (r.status_code, r.json()["code"]) == (400, "team_goal_done_condition_required")
     r = e.req("POST", f"/spaces/{e.space}/goals", {"title": "x", "owner_type": "member", "owner_id": e.bob["id"],
                                                    "key_results": [{"name": "k", "target_value": 1}]})
     assert (r.status_code, r.json()["code"]) == (400, "team_goal_owner_invalid")
