@@ -26,6 +26,7 @@ vi.mock('../detail/IssueProperties', () => ({
     </div>
   ),
   PropertyStrip: () => null,
+  ParentSection: () => null,
 }));
 vi.mock('../detail/SubIssues', () => ({ SubIssues: () => null }));
 vi.mock('../detail/ExecutionLog', async (orig) => ({ ...((await orig()) as object), ExecutionLog: () => null, FailedRunBanner: () => null }));
