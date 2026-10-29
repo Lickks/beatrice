@@ -27,7 +27,7 @@ def _role(h: TeamHarness, actor: dict, space: str, user: dict, role: str) -> Any
 
 
 def _events(h: TeamHarness, user: dict) -> list[dict]:
-    return h.client.get("/team/v1/events/poll?after=0", headers=user["headers"]).json()["result"]["events"]
+    return h.events_for(user)
 
 
 def test_create_space_owner_statuses_and_validation() -> None:

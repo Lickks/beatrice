@@ -8,7 +8,7 @@
   ``team_employees.user_id`` 即它的身份；所有 actor 三元组里的取值是
   ``member`` / ``employee`` / ``squad`` / ``system``
 - Multica 的 runtime 不存在：运行固定落在数字员工的归属节点
-- 实时事件多了序号（``team_events.seq``），供桌面断线补漏
+- 实时事件只在内存里推，不落库（见 ``events.py``）
 
 共用控制面的 :class:`ControlBase`，新表由 ``create_all`` 自动建出；MySQL 生产库的
 DDL 由 ``deploy/production/sql`` 里的脚本同步（``tests/test_team_schema_sql.py`` 校验）。
@@ -508,32 +508,6 @@ class TeamPin(ControlBase):
     item_type: Mapped[str] = mapped_column(String(16), nullable=False)
     item_id: Mapped[str] = _id()
     position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
-    created_at: Mapped[str] = mapped_column(TS, nullable=False)
-
-
-# ---------------------------------------------------------------------------
-# 5. 实时事件（带序号，供补漏）
-# ---------------------------------------------------------------------------
-
-
-class TeamEvent(ControlBase):
-    __tablename__ = "team_events"
-    __table_args__ = (
-        Index("idx_team_events_space", "space_id", "seq"),
-        Index("idx_team_events_user", "user_id", "seq"),
-        {**_TABLE_ARGS},
-    )
-
-    seq: Mapped[int] = mapped_column(
-        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
-    )
-    #: 空间事件按成员资格分发；个人事件（收件箱、对话）只发给 user_id
-    space_id: Mapped[str | None] = _id(nullable=True)
-    user_id: Mapped[str | None] = _id(nullable=True)
-    type: Mapped[str] = mapped_column(String(64), nullable=False)
-    payload_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
-    actor_type: Mapped[str] = mapped_column(String(16), nullable=False, default="system")
-    actor_id: Mapped[str] = mapped_column(ID, nullable=False, default="")
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 

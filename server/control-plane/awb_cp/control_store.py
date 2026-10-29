@@ -39,6 +39,8 @@ _NO_SYNC = {"synchronize_session": False}
 
 #: 已从 team_* ORM 删掉、启动时从旧库上删掉的列（表名, 列名, 一并删掉的改动记录字段）
 _RETIRED_TEAM_COLUMNS = (("team_employees", "custom_args_json", "custom_args"),)
+#: 已从 team_* ORM 删掉、启动时从旧库上删掉的整张表（实时事件改为只在内存里推送）
+_RETIRED_TEAM_TABLES = ("team_events",)
 
 
 def utc_now() -> datetime:
@@ -365,6 +367,9 @@ class ControlStore:
                     session.execute(text(f"ALTER TABLE {table_name} DROP COLUMN {column_name}"))
                     session.execute(text("DELETE FROM team_employee_revisions WHERE field = :f"),
                                     {"f": revision_field})
+            for table_name in _RETIRED_TEAM_TABLES:
+                if table_name in tables:
+                    session.execute(text(f"DROP TABLE {table_name}"))
 
     def _upgrade_migration_progress(self, columns: set[str]) -> None:
         """v12→v13：迁移作业表换成按轮进度。只按实际列判断，可重入。

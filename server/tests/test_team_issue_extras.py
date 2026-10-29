@@ -41,7 +41,7 @@ class Env:
         return [(e["action"], e["details"]) for e in entries if e["type"] == "activity"]
 
     def events(self) -> list[dict]:
-        return self.ok("GET", "/events/poll?after=0")["events"]
+        return self.h.events_for(self.alice)
 
     def employee(self, name: str = "Eve") -> str:
         ai = self.h.store.create_user(username=f"emp_{uuid.uuid4().hex[:8]}", password="x", kind="ai")

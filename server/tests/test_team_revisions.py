@@ -173,7 +173,7 @@ def test_secrets_never_reach_storage_or_events() -> None:
         rows = s.query(tm.TeamEmployeeRevision).all()
         assert len(rows) == 4
         stored = json.dumps([(r.old_json, r.new_json) for r in rows])
-    events = e.h.client.get("/team/v1/events/poll?after=0", headers=e.alice["headers"]).json()["result"]["events"]
+    events = e.h.events_for(e.alice)
     revs = [ev for ev in events if ev["type"] == "employee_revision:created"]
     assert len(revs) == 4
     for blob in (stored, json.dumps(revs), json.dumps(e.revs())):

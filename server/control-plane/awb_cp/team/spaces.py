@@ -427,9 +427,7 @@ def delete_space_flow(ctx: TeamContext, space_id: str, *, actor_type: str, actor
             parent_ids = select(getattr(parent, parent_key)).where(parent.space_id == space_id)
             session.execute(delete(child).where(getattr(child, column).in_(parent_ids)))
         for table in tm.TeamSpace.metadata.sorted_tables:
-            # team_events 不删：删掉最老的那批会让所有在线桌面误收 reset；它们 3 天后自然清理，
-            # 而成员资格已没了，谁也收不到
-            if table.name.startswith("team_") and table.name != "team_events" and "space_id" in table.c:
+            if table.name.startswith("team_") and "space_id" in table.c:
                 session.execute(delete(table).where(table.c.space_id == space_id))
         session.execute(delete(tm.TeamSpace).where(tm.TeamSpace.id == space_id))
         for member_id in members:

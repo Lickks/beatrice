@@ -54,12 +54,8 @@ class Env:
     def subs(self, issue_id: str) -> dict[str, str]:
         return {s["user_id"]: s["reason"] for s in self.req("GET", f"/issues/{issue_id}/subscribers")}
 
-    def events(self, user_id: str, prefix: str = "inbox:") -> list[tm.TeamEvent]:
-        with self.h.ctx.session() as s:
-            rows = list(s.scalars(select(tm.TeamEvent).where(tm.TeamEvent.user_id == user_id,
-                                                             tm.TeamEvent.type.like(prefix + "%"))))
-            s.expunge_all()
-            return rows
+    def events(self, user_id: str, prefix: str = "inbox:") -> list[dict]:
+        return [ev for ev in self.h.delivered if ev["user_id"] == user_id and ev["type"].startswith(prefix)]
 
 
 def m(kind: str, ident: str) -> str:
@@ -77,7 +73,7 @@ def test_create_assign_and_mentions_subscribe_and_notify() -> None:
     assert assigned["issue_identifier"].endswith("-1") and assigned["issue_status"] == "todo"
     assert e.types(e.carol) == ["mentioned"]
     assert e.inbox(e.alice) == []  # 自己的动作不通知自己
-    assert [ev.type for ev in e.events(e.bob["id"])] == ["inbox:new"]
+    assert [ev["type"] for ev in e.events(e.bob["id"])] == ["inbox:new"]
 
     # 换人：新负责人 issue_assigned、旧负责人 unassigned、其余订阅者 assignee_changed；数字员工不收
     e.patch(issue["id"], assignee_type="member", assignee_id=e.carol["id"])
@@ -226,7 +222,7 @@ def test_run_failed_notifies_and_handoff_auto_archives() -> None:
     assert any(i["type"] == "task_failed" for i in e.inbox(e.alice))
     e.patch(issue["id"], status="in_review")
     assert not any(i["type"] == "task_failed" for i in e.inbox(e.alice))
-    assert any(ev.payload_json.get("reason") == "issue_status_terminal" for ev in e.events(e.alice["id"], "inbox:batch"))
+    assert any(ev["payload"].get("reason") == "issue_status_terminal" for ev in e.events(e.alice["id"], "inbox:batch"))
 
 
 def test_read_archive_bulk_and_unread_summary() -> None:
@@ -267,7 +263,7 @@ def test_read_archive_bulk_and_unread_summary() -> None:
     assert e.inbox(e.bob) == []
     # 别人的通知 404
     e.req("POST", f"/inbox/{one['id']}/read", e.carol, status=404)
-    types = {ev.type for ev in e.events(e.bob["id"])}
+    types = {ev["type"] for ev in e.events(e.bob["id"])}
     assert {"inbox:new", "inbox:read", "inbox:unread", "inbox:archived", "inbox:batch"} <= types
 
 

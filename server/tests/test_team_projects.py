@@ -34,7 +34,7 @@ def call(x, method, path, user, body=None, status=200):
 
 
 def events(x, user) -> list[str]:
-    return [e["type"] for e in x.h.client.get("/team/v1/events/poll?after=0", headers=user["headers"]).json()["result"]["events"]]
+    return [e["type"] for e in x.h.events_for(user)]
 
 
 def add_issue(x, number: int, status: str, project_id: str | None) -> None:
@@ -225,7 +225,7 @@ def test_service_functions_for_tools_use_employee_owner_role() -> None:
         s.get(tm.TeamEmployee, x.emp).owner_id = x.alice["id"]
     with x.h.ctx.session() as s:
         svc.delete_project(s, x.h.ctx, project_id, actor_type="employee", actor_id=x.emp)
-    evs = x.h.client.get("/team/v1/events/poll?after=0", headers=x.alice["headers"]).json()["result"]["events"]
+    evs = x.h.events_for(x.alice)
     proj = [e for e in evs if e["type"].startswith("project")]
     assert {e["actor_type"] for e in proj} == {"employee"}
     assert [e["type"] for e in proj][-1] == "project:deleted"

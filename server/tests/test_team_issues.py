@@ -51,7 +51,7 @@ class Env:
         return ai["id"]
 
     def events(self, user: dict | None = None) -> list[dict]:
-        return self.req("GET", "/events/poll?after=0", user).json()["result"]["events"]
+        return self.h.events_for(user or self.alice)
 
 
 def test_numbering_prefix_defaults_and_status_validation() -> None:

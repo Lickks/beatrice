@@ -93,12 +93,8 @@ class Env:
             cid = c.id
         return cid, outcomes
 
-    def events(self, prefix: str) -> list[tm.TeamEvent]:
-        with self.h.ctx.session() as s:
-            rows = list(s.scalars(select(tm.TeamEvent).where(tm.TeamEvent.type.like(prefix + "%"))
-                                  .order_by(tm.TeamEvent.seq)))
-            s.expunge_all()
-            return rows
+    def events(self, prefix: str) -> list[dict]:
+        return [ev for ev in self.h.delivered if ev["type"].startswith(prefix)]
 
 
 def m(kind: str, ident: str, label: str = "x") -> str:
@@ -115,7 +111,7 @@ def test_create_permissions_and_leader_membership() -> None:
     assert sq["member_preview"][0] | {"created_at": None} == {
         "squad_id": sq["id"], "member_type": "employee", "member_id": open_, "role": "leader", "name": "Lead",
         "avatar": "", "created_at": None}
-    assert [x.type for x in e.events("squad:")] == ["squad:created"]
+    assert [x["type"] for x in e.events("squad:")] == ["squad:created"]
     # 普通成员不能用自己调用不了的员工当 leader；owner/admin 可以（Multica memberCanWireAgent）
     r = e.raw("POST", f"/spaces/{e.space}/squads", e.bob, json={"name": "X", "leader_id": private_carol})
     assert r.status_code == 403 and r.json()["code"] == "team_squad_employee_forbidden"
@@ -159,7 +155,7 @@ def test_manage_members_and_leader_rules() -> None:
     assert [(x["member_id"], x["role"]) for x in members][:1] == [(third, "leader")]
     assert e.call("DELETE", f"/squads/{sq}/members/employee/{lead}", e.bob) == {"removed": True}
     assert e.raw("DELETE", f"/squads/{sq}/members/employee/{lead}", e.bob).status_code == 404
-    assert {x.type for x in e.events("squad:")} == {"squad:created", "squad:updated"}
+    assert {x["type"] for x in e.events("squad:")} == {"squad:created", "squad:updated"}
 
 
 def test_archive_transfers_issues_and_autopilots_to_leader() -> None:
@@ -187,7 +183,7 @@ def test_archive_transfers_issues_and_autopilots_to_leader() -> None:
     assert e.raw("PATCH", f"/squads/{sq}", e.bob, json={"name": "x"}).json()["code"] == "team_squad_archived"
     assert e.raw("POST", f"/spaces/{e.space}/issues", json={"title": "x", "assignee_type": "squad",
                                                             "assignee_id": sq}).status_code == 400
-    assert "squad:deleted" in [x.type for x in e.events("squad:")]
+    assert "squad:deleted" in [x["type"] for x in e.events("squad:")]
 
 
 def test_permanent_delete_hides_squad_even_from_archived_list() -> None:

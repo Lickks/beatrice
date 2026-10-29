@@ -65,7 +65,7 @@ class Env:
                                   headers=self.h.default_node["headers"])
 
     def events(self, user: dict, kind: str) -> list[dict]:
-        events = self.h.client.get("/team/v1/events/poll?after=0", headers=user["headers"]).json()["result"]["events"]
+        events = self.h.events_for(user)
         return [e for e in events if e["type"] == kind]
 
 

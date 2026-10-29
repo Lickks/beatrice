@@ -66,12 +66,8 @@ class Env:
             s.expunge_all()
             return rows
 
-    def events(self, prefix: str) -> list[tm.TeamEvent]:
-        with self.h.ctx.session() as s:
-            rows = list(s.scalars(select(tm.TeamEvent).where(tm.TeamEvent.type.like(prefix + "%"))
-                                  .order_by(tm.TeamEvent.seq)))
-            s.expunge_all()
-            return rows
+    def events(self, prefix: str) -> list[dict]:
+        return [ev for ev in self.h.delivered if ev["type"].startswith(prefix)]
 
 
 def test_create_validates_fields_and_prompt() -> None:
@@ -166,8 +162,8 @@ def test_run_posts_comment_and_triggers() -> None:
     (run,) = e.runs_of(issue["id"])
     assert (run.employee_id, run.trigger_comment_id, run.originator_user_id) == (emp, res["id"], e.bob["id"])
     # 评论事件里带 quick_action_id（时间线据此折叠成卡片）
-    created = [ev for ev in e.events("comment:created") if ev.payload_json["comment"]["id"] == res["id"]]
-    assert created[0].payload_json["comment"]["quick_action_id"] == qa["id"]
+    created = [ev for ev in e.events("comment:created") if ev["payload"]["comment"]["id"] == res["id"]]
+    assert created[0]["payload"]["comment"]["quick_action_id"] == qa["id"]
     # 小队目标：提及写小队，leader 跑
     leader = e.employee(name="Lead")
     sq = e.squad(leader, name="Squad A")
@@ -225,12 +221,12 @@ def test_realtime_events_scope() -> None:
     team = e.qa(name="Team")
     mine = e.qa(e.bob, name="Mine", visibility="private")
     evs = e.events("quick_action:created")
-    by_id = {ev.payload_json["quick_action"]["id"]: ev for ev in evs}
-    assert by_id[team["id"]].user_id is None and by_id[team["id"]].space_id == e.space
-    assert by_id[mine["id"]].user_id == e.bob["id"]
+    by_id = {ev["payload"]["quick_action"]["id"]: ev for ev in evs}
+    assert by_id[team["id"]]["user_id"] is None and by_id[team["id"]]["space_id"] == e.space
+    assert by_id[mine["id"]]["user_id"] == e.bob["id"]
     # 团队 → 私有：全空间收到 deleted
     e.call("PATCH", f"/quick-actions/{team['id']}", json={"visibility": "private"})
     deleted = e.events("quick_action:deleted")
-    assert [(ev.payload_json["quick_action_id"], ev.user_id) for ev in deleted] == [(team["id"], None)]
+    assert [(ev["payload"]["quick_action_id"], ev["user_id"]) for ev in deleted] == [(team["id"], None)]
     e.call("DELETE", f"/quick-actions/{mine['id']}", e.bob)
-    assert e.events("quick_action:deleted")[-1].user_id == e.bob["id"]
+    assert e.events("quick_action:deleted")[-1]["user_id"] == e.bob["id"]

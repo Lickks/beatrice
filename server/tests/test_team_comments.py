@@ -46,7 +46,7 @@ class Env:
         return self.req("GET", f"/issues/{self.issue['id']}").json()["result"]["revision"]
 
     def events(self) -> list[dict]:
-        return self.req("GET", "/events/poll?after=0").json()["result"]["events"]
+        return self.h.events_for(self.alice)
 
 
 def test_thread_structure_validation_and_bus() -> None:

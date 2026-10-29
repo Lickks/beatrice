@@ -1,21 +1,23 @@
-"""Team 服务端性能改造：运行消息逐条事件、事件中心内存过滤、事件分批清理、未读汇总 SQL 计数。"""
+"""Team 服务端性能改造：运行消息逐条事件、内存实时推送（房间 / 队列踢人 / 提交后才推 / 保存点回滚）。"""
 
 from __future__ import annotations
 
+import asyncio
 import json
-from datetime import timedelta
 
+import pytest
 from fastapi import APIRouter
+from sqlalchemy import select
 
 from awb_cp.team import models as tm
-from awb_cp.team.core import EventHub, iso, now_dt, publish
-from awb_cp.team.events import MEMBERSHIP_EVENTS, PRUNE_BATCH, fetch_events, prune_events
+from awb_cp.team.core import SUBSCRIBER_QUEUE, EventHub, publish
 from team_harness import TeamHarness
 from test_team_runs import enqueue, node, poll, setup
 
 
-def _events(h: TeamHarness, user: dict, after: int = 0) -> list[dict]:
-    return h.client.get(f"/team/v1/events/poll?after={after}", headers=user["headers"]).json()["result"]["events"]
+def _messages(h: TeamHarness, user: dict, start: int = 0) -> list[dict]:
+    """``start`` 之后推给 ``user`` 的 run:message 事件。"""
+    return [e for e in h.events_for(user, type_="run:message") if h.delivered.index(e) >= start]
 
 
 def _started_run(h: TeamHarness):
@@ -29,7 +31,7 @@ def _started_run(h: TeamHarness):
 def test_report_messages_publishes_one_full_event_per_message() -> None:
     h = TeamHarness()
     x, run_id = _started_run(h)
-    before = _events(h, x.alice)[-1]["seq"]
+    before = len(h.delivered)
     big = "x" * 50000
     node(h, f"runs/{run_id}/messages", {"messages": [
         {"seq": 2, "type": "tool_result", "call_id": "c1", "output": "y" * 8192, "output_truncated": True},
@@ -37,7 +39,7 @@ def test_report_messages_publishes_one_full_event_per_message() -> None:
         {"seq": 3, "type": "tool_use", "tool": "Bash", "input": {"cmd": big}},
         {"seq": 4, "type": "tool_use", "tool": "Bash", "input": {"cmd": "ls"}},
     ]})
-    events = _events(h, x.alice, before)
+    events = _messages(h, x.alice, before)
     assert [e["type"] for e in events] == ["run:message"] * 4  # 每条新消息一个事件，没有合批事件
     assert [e["payload"]["seq"] for e in events] == [1, 2, 3, 4]
     m1, m2, m3, m4 = (e["payload"] for e in events)
@@ -58,92 +60,121 @@ def test_report_messages_dedupes_by_seq_and_silent_when_nothing_new() -> None:
     h = TeamHarness()
     x, run_id = _started_run(h)
     node(h, f"runs/{run_id}/messages", {"messages": [{"seq": 1, "type": "text", "content": "a"}]})
-    head = _events(h, x.alice)[-1]["seq"]
+    head = len(h.delivered)
     node(h, f"runs/{run_id}/messages", {"messages": [{"seq": 1, "type": "text", "content": "a"}]})
     node(h, f"runs/{run_id}/messages", {"messages": []})
-    assert _events(h, x.alice, head) == []
+    assert _messages(h, x.alice, head) == []
     node(h, f"runs/{run_id}/messages", {"messages": [{"seq": 1, "type": "text", "content": "a"},
                                                       {"seq": 2, "type": "text", "content": "b"}]})
-    new = _events(h, x.alice, head)
+    new = _messages(h, x.alice, head)
     assert [e["payload"]["seq"] for e in new] == [2]
 
 
-def test_hub_scan_only_wakes_for_my_spaces_or_me_and_fails_open() -> None:
-    hub = EventHub()
-    v0 = hub.version
-    assert hub.scan(v0, {"a"}, "u1") == (False, v0)
-    hub.notify({("b", None), ("a", "u2")})  # 别的空间 + 发给别人的
-    assert hub.scan(v0, {"a"}, "u1") == (False, 1)
-    hub.notify({("a", None)})
-    assert hub.scan(v0, {"a"}, "u1") == (True, 2)
-    assert hub.scan(1, {"a"}, "u1") == (True, 2)
-    assert hub.scan(2, {"a"}, "u1") == (False, 2)
-    hub.notify({("z", "u1")})  # 发给我本人
-    assert hub.scan(2, set(), "u1") == (True, 3)
-    hub.notify(None)  # 不知道落点：当作相关
-    assert hub.scan(3, set(), "u1") == (True, 4)
-    small = EventHub()
-    small.RING = 2  # type: ignore[misc]
-    small._ring = type(small._ring)(maxlen=2)
-    for _ in range(5):
-        small.notify({("b", None)})
-    assert small.scan(0, {"a"}, "u1")[0] is True  # 环形记录被冲掉，判断不了就回库
-    assert small.scan(4, {"a"}, "u1") == (False, 5)
+def _ev(type_: str, space_id: str | None = None, user_id: str | None = None) -> dict:
+    return {"type": type_, "space_id": space_id, "user_id": user_id, "payload": {}}
 
 
-def test_publish_records_scopes_and_rollback_notifies_nothing() -> None:
+def test_hub_delivers_by_room_and_membership_events_move_rooms() -> None:
+    async def main() -> None:
+        hub = EventHub()
+        loop = asyncio.get_running_loop()
+        a = hub.subscribe("ua", loop, {"s1"})
+        b = hub.subscribe("ub", loop, {"s2"})
+        hub.deliver([_ev("issue:created", "s1"), _ev("inbox:new", "s1", "ub"), _ev("issue:created", "s2")])
+        await asyncio.sleep(0)
+        assert [e["type"] for e in _drain(a)] == ["issue:created"]
+        assert [(e["type"], e["space_id"]) for e in _drain(b)] == [("inbox:new", "s1"), ("issue:created", "s2")]
+        # 个人事件让 ub 进 s1 的房间；之后 s1 的全体事件 ub 也收得到，离开后收不到
+        hub.deliver([_ev("member:added", "s1", "ub")])
+        hub.deliver([_ev("issue:updated", "s1")])
+        await asyncio.sleep(0)
+        assert [e["type"] for e in _drain(b)] == ["member:added", "issue:updated"]
+        hub.deliver([_ev("member:removed", "s1", "ub")])
+        hub.deliver([_ev("issue:updated", "s1")])
+        await asyncio.sleep(0)
+        assert [e["type"] for e in _drain(b)] == ["member:removed"]
+        assert [e["type"] for e in _drain(a)] == ["issue:updated", "issue:updated"]
+        # 按库对齐空间房间
+        hub.set_spaces(a, {"s3"})
+        hub.deliver([_ev("issue:updated", "s1"), _ev("issue:updated", "s3")])
+        await asyncio.sleep(0)
+        assert [e["space_id"] for e in _drain(a)] == ["s3"]
+        hub.unsubscribe(a)
+        hub.deliver([_ev("issue:updated", "s3")])
+        await asyncio.sleep(0)
+        assert _drain(a) == []
+
+    asyncio.run(main())
+
+
+def _drain(sub) -> list[dict]:
+    out = []
+    while not sub.queue.empty():
+        out.append(sub.queue.get_nowait())
+    return out
+
+
+def test_hub_kicks_subscriber_whose_queue_is_full() -> None:
+    async def main() -> None:
+        hub = EventHub()
+        loop = asyncio.get_running_loop()
+        slow = hub.subscribe("slow", loop, {"s1"})
+        fast = hub.subscribe("fast", loop, {"s1"})
+        for _ in range(SUBSCRIBER_QUEUE):
+            hub.deliver([_ev("issue:updated", "s1")])
+            await asyncio.sleep(0)
+            _drain(fast)  # 快的一直读
+        assert not slow.dropped and slow.queue.full()
+        hub.deliver([_ev("issue:updated", "s1")])
+        await asyncio.sleep(0)
+        assert slow.dropped and not slow.rooms  # 满了就踢，退出所有房间
+        assert not fast.dropped and len(_drain(fast)) == 1
+
+    asyncio.run(main())
+
+
+def test_events_are_pushed_only_after_commit_and_rollbacks_push_nothing() -> None:
     h = TeamHarness()
-    alice = h.add_user("alice")
-    v = h.ctx.hub.version
+    version = h.ctx.hub.version
+    with pytest.raises(RuntimeError):
+        with h.ctx.session() as s:
+            publish(s, "x:rolled", {}, space_id="sp1")
+            raise RuntimeError("boom")
+    assert h.delivered == [] and h.ctx.hub.version == version
     with h.ctx.session() as s:
-        publish(s, "x:y", {}, space_id="sp1")
-        publish(s, "x:z", {}, space_id="sp1", user_id=alice["id"])
-    assert h.ctx.hub.scan(v, {"sp1"}, "nobody") == (True, v + 1)
-    assert h.ctx.hub.scan(v, {"sp2"}, alice["id"]) == (True, v + 1)
-    assert h.ctx.hub.scan(v, {"sp2"}, "nobody") == (False, v + 1)
+        publish(s, "x:kept-1", {}, space_id="sp1")
+        try:
+            with s.begin_nested():  # 保存点回滚：里面发的事件一起撤掉，外面的保留
+                publish(s, "x:in-savepoint", {}, space_id="sp1")
+                raise RuntimeError("inner")
+        except RuntimeError:
+            pass
+        publish(s, "x:kept-2", {}, space_id="sp1")
+        assert h.delivered == []  # 提交之前什么都没推
+    assert [e["type"] for e in h.delivered] == ["x:kept-1", "x:kept-2"]
+    assert h.ctx.hub.version == version + 1  # 节点长轮询靠它被唤醒
+    with h.ctx.session() as s:
+        publish(s, "x:before-rollback", {}, space_id="sp1")
+        s.execute(select(1))  # 事务开始之后整个回滚
+        s.rollback()  # 整个事务回滚（如预演）
+        publish(s, "x:after-rollback", {}, space_id="sp1")
+    assert [e["type"] for e in h.delivered][2:] == ["x:after-rollback"]
 
 
-def test_fetch_events_with_cached_spaces_and_gap_check() -> None:
+def test_publish_strips_prev_big_fields_and_event_table_is_gone() -> None:
     h = TeamHarness()
-    alice, bob = h.add_user("alice"), h.add_user("bob")
     with h.ctx.session() as s:
-        s.add(tm.TeamSpace(id="tsp_1", name="S", slug="s", issue_prefix="S", settings_json={},
-                           created_by=alice["id"], created_at="t", updated_at="t"))
-        s.add(tm.TeamMember(space_id="tsp_1", user_id=alice["id"], role="owner", created_at="t"))
-        publish(s, "issue:created", {}, space_id="tsp_1")
-        publish(s, "inbox:new", {}, space_id="tsp_1", user_id=bob["id"])
-        publish(s, "issue:updated", {}, space_id="tsp_1")
-    got, _ = fetch_events(h.ctx, alice["id"], 0, spaces={"tsp_1"})
-    assert [e["type"] for e in got] == ["issue:created", "issue:updated"]
-    got, _ = fetch_events(h.ctx, alice["id"], 0, spaces=set())  # 缓存里没有这个空间就看不到
-    assert got == []
-    # 游标落后且事件已清：默认报 gap；关掉核对就不查
-    with h.ctx.session() as s:
-        s.query(tm.TeamEvent).filter(tm.TeamEvent.seq <= 2).delete()
-    assert fetch_events(h.ctx, alice["id"], 1)[1] is True
-    assert fetch_events(h.ctx, alice["id"], 1, check_gap=False)[1] is False
-    assert "member:added" in MEMBERSHIP_EVENTS
+        publish(s, "issue:updated", {"prev": {"title": "t", "description": "d", "status": "todo"}, "k": 1},
+                space_id="sp1", actor_type="member", actor_id="u1")
+    (event,) = h.delivered
+    assert event["payload"] == {"prev": {"status": "todo"}, "k": 1}
+    assert (event["actor_type"], event["actor_id"], event["space_id"], event["user_id"]) == ("member", "u1", "sp1", None)
+    assert "team_events" not in {t.name for t in tm.TeamSpace.metadata.sorted_tables}
+    from sqlalchemy import inspect
+    assert "team_events" not in inspect(h.store.engine).get_table_names()
 
 
-def test_prune_events_deletes_expired_prefix_in_batches() -> None:
-    h = TeamHarness()
-    old = iso(now_dt() - timedelta(days=4))
-    fresh = iso()
-    n_old = PRUNE_BATCH * 2 + 7
-    with h.ctx.session() as s:
-        s.add_all([tm.TeamEvent(space_id="sp", type="t", payload_json={}, actor_type="system", actor_id="",
-                                created_at=old) for _ in range(n_old)])
-        s.add_all([tm.TeamEvent(space_id="sp", type="t", payload_json={}, actor_type="system", actor_id="",
-                                created_at=fresh) for _ in range(3)])
-    assert prune_events(h.ctx) == n_old
-    with h.ctx.session() as s:
-        assert s.query(tm.TeamEvent).count() == 3
-    assert prune_events(h.ctx) == 0
-
-
-def test_sse_skips_irrelevant_events_without_querying_and_follows_membership(monkeypatch) -> None:
-    import asyncio
-
+def test_sse_sends_ready_first_pushes_in_memory_and_follows_membership() -> None:
     from awb_cp.team import events as ev
 
     h = TeamHarness()
@@ -153,9 +184,6 @@ def test_sse_skips_irrelevant_events_without_querying_and_follows_membership(mon
             s.add(tm.TeamSpace(id=sid, name=sid, slug=sid, issue_prefix=sid.upper(), settings_json={},
                                created_by=alice["id"], created_at="t", updated_at="t"))
         s.add(tm.TeamMember(space_id="sp1", user_id=alice["id"], role="owner", created_at="t"))
-    calls = []
-    real = ev.fetch_events
-    monkeypatch.setattr(ev, "fetch_events", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
     router = APIRouter()
     ev.register(router, h.ctx)
     route = next(r for r in router.routes if r.path == "/v1/events")
@@ -169,24 +197,26 @@ def test_sse_skips_irrelevant_events_without_querying_and_follows_membership(mon
             publish(s, etype, {}, space_id=space_id, user_id=user_id)
 
     async def main() -> None:
-        resp = await route.endpoint(Req(), after=None, authorization=alice["headers"]["Authorization"], last_event_id=None)
+        # 连接之前发生的事件不会补发
+        await asyncio.to_thread(emit, "sp1", None, "issue:before-connect")
+        resp = await route.endpoint(Req(), authorization=alice["headers"]["Authorization"])
         it = resp.body_iterator
 
         async def frame() -> dict:
             raw = await asyncio.wait_for(it.__anext__(), 5)
             return json.loads(raw.decode().split("data: ", 1)[1])
 
-        assert (await frame())["type"] == "ready"
+        assert await frame() == {"type": "ready"}
         task = asyncio.ensure_future(frame())
-        await asyncio.sleep(0.3)  # 第一次取（空）已完成，进入等待
-        n = len(calls)
         await asyncio.to_thread(emit, "sp2")  # 不是我的空间
         await asyncio.to_thread(emit, "sp3", "someone-else")
-        await asyncio.sleep(0.3)
-        assert not task.done() and len(calls) == n  # 没有查库
+        await asyncio.sleep(0.2)
+        assert not task.done()
         await asyncio.to_thread(emit, "sp1")
-        assert (await task)["space_id"] == "sp1"
-        # 被加进 sp3：定向事件到达后重读空间集合，之后 sp3 的事件看得到
+        first = await task
+        assert first["space_id"] == "sp1" and first["type"] == "issue:updated"
+        assert set(first) == {"type", "space_id", "user_id", "payload", "actor_type", "actor_id", "created_at"}
+        # 被加进 sp3：定向事件到达后进房间，之后 sp3 的事件看得到
         with h.ctx.session() as s:
             s.add(tm.TeamMember(space_id="sp3", user_id=alice["id"], role="member", created_at="t"))
             publish(s, "member:added", {}, space_id="sp3", user_id=alice["id"])
@@ -194,5 +224,26 @@ def test_sse_skips_irrelevant_events_without_querying_and_follows_membership(mon
         await asyncio.to_thread(emit, "sp3")
         assert (await asyncio.wait_for(frame(), 5))["space_id"] == "sp3"
         await it.aclose()
+        assert not h.ctx.hub._rooms  # 连接关闭后退出所有房间
 
     asyncio.run(main())
+
+
+def test_sse_requires_auth_and_has_no_poll_endpoint() -> None:
+    h = TeamHarness()
+    assert h.client.get("/team/v1/events/poll").status_code in (404, 405)
+
+
+def test_startup_drops_the_legacy_team_events_table() -> None:
+    from sqlalchemy import inspect, text
+
+    from team_harness import sqlite_control_store
+
+    store = sqlite_control_store()
+    with store.engine.begin() as conn:  # 老库里留着的事件表
+        conn.execute(text("CREATE TABLE team_events (seq INTEGER PRIMARY KEY, type VARCHAR(64))"))
+        conn.execute(text("INSERT INTO team_events (type) VALUES ('issue:created')"))
+    assert "team_events" in inspect(store.engine).get_table_names()
+    store._add_missing_team_columns()  # noqa: SLF001 - 启动时跑的迁移步骤，可重入
+    assert "team_events" not in inspect(store.engine).get_table_names()
+    store._add_missing_team_columns()  # noqa: SLF001

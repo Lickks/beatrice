@@ -7,13 +7,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import secrets
 import threading
 import time
 import uuid
-from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -21,7 +21,7 @@ from typing import Any, Callable, Iterator
 
 from fastapi import Header, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
@@ -123,77 +123,119 @@ def ok(value: Any) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# 实时事件中枢（单进程 uvicorn：进程内唤醒即可）
+# 实时事件中枢（单进程 uvicorn：只在内存里推，不落库；照 Multica realtime hub）
 # ---------------------------------------------------------------------------
+
+#: 每个 SSE 连接的待发队列容量；满了说明这条连接读不过来，直接踢掉，客户端重连后全量刷新
+SUBSCRIBER_QUEUE = 256
+#: 发给本人、会改变「我属于哪些团队空间」的事件：加入 / 离开对应的空间房间
+_JOIN_EVENTS = frozenset({"space:created", "member:added"})
+_LEAVE_EVENTS = frozenset({"space:deleted", "member:removed"})
+
+
+class Subscriber:
+    """一条 SSE 连接：有界队列 + 所在房间。``push`` 只在连接自己的事件循环线程里跑。"""
+
+    def __init__(self, hub: "EventHub", user_id: str, loop: Any) -> None:
+        self.hub = hub
+        self.user_id = user_id
+        self.loop = loop
+        self.queue: Any = asyncio.Queue(SUBSCRIBER_QUEUE)
+        self.dropped = False
+        self.rooms: set[tuple[str, str]] = set()
+
+    def push(self, events: list[dict[str, Any]]) -> None:
+        for event in events:
+            if self.dropped:
+                return
+            try:
+                self.queue.put_nowait(event)
+            except asyncio.QueueFull:
+                self.dropped = True
+                self.hub.unsubscribe(self)
+                return
 
 
 class EventHub:
-    """``team_events`` 写入提交后唤醒所有等待者；等待者自己按 seq 去库里取。
+    """房间：团队空间房间 ``("space", id)``、用户房间 ``("user", id)``。连接建立时进自己的用户房间和所在空间的房间，
+    :meth:`deliver` 按事件的落点投给房间里的连接，不查库；队列满了踢掉该连接。
 
-    同步线程（节点长轮询）用 :meth:`wait`；SSE 协程用 :meth:`wait_async`，不占线程池。
+    另给节点长轮询一个 :meth:`wait`：事务里发过事件、提交后 :meth:`notify` 唤醒它们重查命令。
     """
-
-    #: 内存里保留最近多少次提交的 (version, 事件落点)；SSE 靠它不查库就判断「有没有和我相关的事件」
-    RING = 4096
 
     def __init__(self) -> None:
         self._cond = threading.Condition()
         self._version = 0
-        self._async_waiters: set[tuple[Any, Any]] = set()
-        #: (version, scopes)；scopes 是 {(space_id, user_id)}，None 表示不知道落在哪
-        self._ring: deque[tuple[int, frozenset[tuple[str | None, str | None]] | None]] = deque(maxlen=self.RING)
+        self._lock = threading.Lock()
+        self._rooms: dict[tuple[str, str], set[Subscriber]] = {}
 
-    def notify(self, scopes: Any = None) -> None:
+    # -- 连接与房间 --
+
+    def subscribe(self, user_id: str, loop: Any, space_ids: Any = ()) -> Subscriber:
+        sub = Subscriber(self, user_id, loop)
+        with self._lock:
+            self._join(sub, ("user", user_id))
+            for space_id in space_ids:
+                self._join(sub, ("space", space_id))
+        return sub
+
+    def unsubscribe(self, sub: Subscriber) -> None:
+        with self._lock:
+            for room in list(sub.rooms):
+                self._leave(sub, room)
+
+    def set_spaces(self, sub: Subscriber, space_ids: Any) -> None:
+        """按库里的成员关系对齐这条连接的空间房间（兜底没发定向事件的成员变动）。"""
+        want = {("space", sid) for sid in space_ids}
+        with self._lock:
+            if sub.dropped:
+                return
+            for room in {r for r in sub.rooms if r[0] == "space"} - want:
+                self._leave(sub, room)
+            for room in want:
+                self._join(sub, room)
+
+    def _join(self, sub: Subscriber, room: tuple[str, str]) -> None:
+        self._rooms.setdefault(room, set()).add(sub)
+        sub.rooms.add(room)
+
+    def _leave(self, sub: Subscriber, room: tuple[str, str]) -> None:
+        members = self._rooms.get(room)
+        if members is not None:
+            members.discard(sub)
+            if not members:
+                del self._rooms[room]
+        sub.rooms.discard(room)
+
+    # -- 投递 --
+
+    def deliver(self, events: list[dict[str, Any]]) -> None:
+        """事务提交之后调用，一条一条按序投递；``user_id`` 有值只给那个人，否则给空间全体。"""
+        targets: dict[Subscriber, list[dict[str, Any]]] = {}
+        with self._lock:
+            for event in events:
+                user_id, space_id = event.get("user_id"), event.get("space_id")
+                subs = list(self._rooms.get(("user", user_id) if user_id else ("space", space_id), ()))
+                for sub in subs:
+                    targets.setdefault(sub, []).append(event)
+                if user_id and space_id:
+                    for sub in subs:
+                        if event["type"] in _JOIN_EVENTS:
+                            self._join(sub, ("space", space_id))
+                        elif event["type"] in _LEAVE_EVENTS:
+                            self._leave(sub, ("space", space_id))
+        for sub, batch in targets.items():
+            try:
+                sub.loop.call_soon_threadsafe(sub.push, batch)
+            except RuntimeError:  # 连接所在的 loop 已关
+                self.unsubscribe(sub)
+
+    # -- 节点长轮询 --
+
+    def notify(self) -> None:
         with self._cond:
             self._version += 1
-            self._ring.append((self._version, frozenset(scopes) if scopes is not None else None))
             self._cond.notify_all()
-            waiters = list(self._async_waiters)
-        for loop, event in waiters:
-            try:
-                loop.call_soon_threadsafe(event.set)
-            except RuntimeError:  # loop 已关
-                pass
-
-    def scan(self, since: int, spaces: Any, user_id: str) -> tuple[bool, int]:
-        """``since`` 之后有没有「发给 ``spaces`` 全体或 ``user_id`` 本人」的事件；返回 (有, 扫到的最新 version)。
-
-        环形记录已经冲掉 ``since`` 之后的部分、或某次提交不知道落点时，一律答「有」，由调用方回库核对，绝不漏。"""
-        with self._cond:
-            latest = self._version
-            if latest == since:
-                return False, latest
-            if not self._ring or self._ring[0][0] > since + 1:
-                return True, latest
-            for version, scopes in reversed(self._ring):
-                if version <= since:
-                    break
-                if scopes is None:
-                    return True, latest
-                for space_id, uid in scopes:
-                    if uid == user_id or (uid is None and space_id in spaces):
-                        return True, latest
-            return False, latest
-
-    async def wait_async(self, seen_version: int, timeout: float) -> int:
-        import asyncio
-
-        if self._version != seen_version:
-            return self._version
-        event = asyncio.Event()
-        key = (asyncio.get_running_loop(), event)
-        with self._cond:
-            self._async_waiters.add(key)
-        try:
-            if self._version == seen_version:
-                try:
-                    await asyncio.wait_for(event.wait(), timeout)
-                except asyncio.TimeoutError:
-                    pass
-        finally:
-            with self._cond:
-                self._async_waiters.discard(key)
-        return self._version
 
     @property
     def version(self) -> int:
@@ -424,14 +466,29 @@ class TeamContext:
 
     @contextmanager
     def session(self) -> Iterator[Session]:
-        """开一个事务；期间 publish 过事件，提交后唤醒实时推送。"""
+        """开一个事务；期间 publish 的事件攒在会话里，提交成功之后才投给在线连接（回滚的不推）。"""
         with self.store._session() as session:  # noqa: SLF001 - 同包内共用会话工厂
-            session.info["team_events"] = 0
-            session.info["team_event_scopes"] = set()
+            session.info[_PENDING] = []
             yield session
-            published = session.info.get("team_events", 0)
-        if published:
-            self.hub.notify(session.info.get("team_event_scopes"))
+        pending = [event for event, _ in session.info[_PENDING]]
+        if pending:
+            self.hub.deliver(pending)
+            self.hub.notify()
+
+
+#: 会话里攒着、等提交后才推送的事件：[(事件, 发出时所处的事务链)]
+_PENDING = "team_pending_events"
+
+
+@event.listens_for(Session, "after_soft_rollback")
+def _drop_rolled_back(session: Session, previous_transaction: Any) -> None:
+    """保存点（或整个事务）回滚后，撤掉在里面发出的事件：它们对应的改动已经没了。"""
+    pending = session.info.get(_PENDING)
+    if pending:
+        # 发事件时会话还没开始事务（chain 为空）的，只随整个事务回滚而撤掉
+        root = previous_transaction.parent is None
+        session.info[_PENDING] = [(e, chain) for e, chain in pending
+                                  if not (previous_transaction in chain or (root and not chain))]
 
 
 #: 广播前从 ``payload["prev"]`` 剔除的大字段（Multica internalOnlyPayloadKeys：prev_title / prev_description）；
@@ -449,23 +506,18 @@ def publish(
     actor_type: str = ACTOR_SYSTEM,
     actor_id: str = "",
 ) -> None:
-    """记一条实时事件。``space_id`` 给团队空间全体成员；``user_id`` 只给那一个人。"""
+    """记一条实时事件，事务提交后才推到内存里的在线连接。``space_id`` 给团队空间全体成员；``user_id`` 只给那一个人。"""
     prev = payload.get("prev")
     if isinstance(prev, dict) and any(k in prev for k in INTERNAL_ONLY_PREV_KEYS):
         payload = {**payload, "prev": {k: v for k, v in prev.items() if k not in INTERNAL_ONLY_PREV_KEYS}}
-    session.add(
-        tm.TeamEvent(
-            space_id=space_id,
-            user_id=user_id,
-            type=event_type,
-            payload_json=payload,
-            actor_type=actor_type,
-            actor_id=actor_id or "",
-            created_at=iso(),
-        )
-    )
-    session.info["team_events"] = session.info.get("team_events", 0) + 1
-    session.info.setdefault("team_event_scopes", set()).add((space_id, user_id))
+    event = {"type": event_type, "space_id": space_id, "user_id": user_id, "payload": payload,
+             "actor_type": actor_type, "actor_id": actor_id or "", "created_at": iso()}
+    # 记下发出时所处的保存点链：保存点回滚时（见 _drop_rolled_back）连带撤掉这里发的事件
+    chain, tx = [], session.get_nested_transaction() or session.get_transaction()
+    while tx is not None:
+        chain.append(tx)
+        tx = tx.parent
+    session.info.setdefault(_PENDING, []).append((event, chain))
 
 
 def record_activity(
