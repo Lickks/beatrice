@@ -933,6 +933,115 @@ body.resizing-pane [data-ghost-webview] {
   }
 }
 
+/* Team 动效（照 Multica packages/ui/styles/base.css 与 issue-peek / batch-action-toolbar 的 motion 参数）。
+   时长走 --motion-* token，减弱动效时归零；退场类带 forwards，usePresence 等 animationend 再卸载。 */
+
+/* 单行活动文字的扫光：字不动，只有一道高光扫过（ShimmerText） */
+@keyframes shimmer-text-window {
+  from {
+    transform: translateX(-66.6666666667%);
+  }
+  to {
+    transform: translateX(0%);
+  }
+}
+@keyframes shimmer-text-copy {
+  from {
+    transform: translateX(400%);
+  }
+  to {
+    transform: translateX(0%);
+  }
+}
+.shimmer-text {
+  display: inline-block;
+  position: relative;
+  max-width: 100%;
+  overflow: hidden;
+  vertical-align: bottom;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.shimmer-text-window {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 600%;
+  height: 100%;
+  pointer-events: none;
+  user-select: none;
+  mask-image: linear-gradient(90deg, transparent 35%, black 50%, transparent 65%);
+  mask-size: calc(100% / 3) 100%;
+  mask-repeat: repeat-x;
+  animation: shimmer-text-window 2.5s linear infinite;
+}
+.shimmer-text-copy {
+  display: block;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(100% / 6);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+  animation: shimmer-text-copy 2.5s linear infinite;
+}
+
+/* 内容区顶部 2px 的进度扫光（NavigationProgress） */
+@keyframes team-nav-progress-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+.team-nav-progress-sweep {
+  animation: team-nav-progress-sweep 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* 从右边滑进来的浮层（任务预览）：进 16px / --motion-base，退 8px / --motion-fast */
+@keyframes team-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+@keyframes team-slide-out-right {
+  to {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+.team-slide-right[data-state='open'] {
+  animation: team-slide-in-right var(--motion-base) var(--motion-ease-out);
+}
+.team-slide-right[data-state='closed'] {
+  pointer-events: none;
+  animation: team-slide-out-right var(--motion-fast) var(--motion-ease-out) forwards;
+}
+
+/* 从下面升起来的操作条（批量操作）：进 8px / --motion-fast，退 8px / --motion-instant */
+@keyframes team-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes team-rise-out {
+  to {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.team-rise[data-state='open'] {
+  animation: team-rise-in var(--motion-fast) var(--motion-ease-out);
+}
+.team-rise[data-state='closed'] {
+  pointer-events: none;
+  animation: team-rise-out var(--motion-instant) var(--motion-ease-out) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-voice-mic-active='true'] [data-voice-mic-bar],
   .status-bar-shimmer,
@@ -945,9 +1054,17 @@ body.resizing-pane [data-ghost-webview] {
   .thinking-dot,
   .stream-word,
   [data-stream-marker]::marker,
-  .card-col-fade {
+  .card-col-fade,
+  .team-nav-progress-sweep,
+  [class*='animate-pulse'] {
     animation: none !important;
     will-change: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* 扫光停下来时那道高光会定在半截，干脆不画 */
+  .shimmer-text-window {
+    display: none;
   }
 }
 
@@ -986,6 +1103,9 @@ body.resizing-pane [data-ghost-webview] {
 [data-app-hidden='true'] .session-running-dot,
 [data-app-hidden='true'] .thinking-dot,
 [data-app-hidden='true'] .ghost-card-sweep,
+[data-app-hidden='true'] .shimmer-text-window,
+[data-app-hidden='true'] .shimmer-text-copy,
+[data-app-hidden='true'] .team-nav-progress-sweep,
 [data-app-hidden='true'] .brand-loading-mark-sheen::before,
 [data-app-hidden='true'] .ghost-bubble-face,
 [data-app-hidden='true'] [class*='animate-spinner'],
