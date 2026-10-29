@@ -22,8 +22,10 @@ Linux 用户和工位）+ ``team_employees`` 档案。``id`` 就是它的 ``user
 - ``GET|POST /team/v1/employees/{id}/ssh-hosts``、``POST .../ssh-hosts/test``、
   ``PUT|DELETE .../ssh-hosts/{host_id}``                       它自己 ``~/.ssh/`` 下的主机（所有者 / 空间 owner/admin）
 - ``POST   /team/v1/employees/{id}/workspace-access``          打开它的工位 ``{run_id?}``（所有者 / 空间 owner/admin，
-  ADR-0028）：回它归属节点的地址、一张只够文件和终端的短票、还在的工作目录清单，带 ``run_id`` 时多回
-  ``focus`` 指到那次运行的目录
+  ADR-0028）：回它归属节点的地址、一张只够文件和终端的短票、工作目录清单（还在的目录 + 能连的 SSH 项目）、
+  它登记的 SSH 主机，带 ``run_id`` 时多回 ``focus`` 指到那次运行的目录
+- ``POST   /team/v1/employees/{id}/workspace-events``          在工位里进了目录 / 开了终端
+  ``{action: dir|terminal, workspace | ssh: {host, dir}, title?}``，记进改动记录（同上权限）
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ import re
 import secrets
 import sys
 import time
+from datetime import timedelta
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query
@@ -48,6 +51,7 @@ from awb_cp.team import models as tm
 from awb_cp.team import revisions
 from awb_cp.team.core import (
     iso_after,
+    parse_iso,
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
     ACTOR_SYSTEM,
@@ -385,22 +389,35 @@ def _node(ctx: TeamContext, user_id: str, method: str, params: dict[str, Any], t
 # 工位（ADR-0028）
 # ---------------------------------------------------------------------------
 
-#: 同一个人一小时内反复打开（含票到期续签）只在历史里记一条
+#: 同一个人一小时内反复打开（含票到期续签）只在历史里记一条；进同一个目录、在同一个目录开终端也一样
 WORKSPACE_OPEN_DEDUP_SECONDS = 3600
+#: 节点回收工位的默认口径（``awb_node/team/gc.py`` ``DEFAULT_TTL``）：任务 / 目标关闭、对话归档后 24 小时
+WORKSPACE_GC_TTL_SECONDS = 24 * 3600
+#: 每个员工都有、团队运行从不往里写的默认工作区，清单里不列
+DEFAULT_WORKSPACE = "default"
+WORKSPACE_EVENTS = {"dir": "workspace_dir", "terminal": "workspace_terminal"}
 _ACTIVE_RUN = ("dispatched", "running")
 
 
-def _run_title(session: Session, run: tm.TeamRun) -> tuple[str, str, str | None]:
-    """(kind, title, identifier)"""
+def _cleanup_at(updated_at: str | None) -> str | None:
+    at = parse_iso(updated_at)
+    return iso(at + timedelta(seconds=WORKSPACE_GC_TTL_SECONDS)) if at else None
+
+
+def _run_subject(session: Session, run: tm.TeamRun) -> tuple[str, str, str | None, str | None]:
+    """(kind, title, identifier, cleanup_at)：cleanup_at 是节点预计回收这个目录的时间，不会回收的为 None。"""
+    from awb_cp.team.goals import CLOSED as GOAL_CLOSED
     from awb_cp.team.issues import identifier
+    from awb_cp.team.statuses import effective_status
 
     if run.issue_id and (issue := session.get(tm.TeamIssue, run.issue_id)) is not None:
-        return "issue", issue.title, identifier(session, issue)
+        closed = effective_status(session, issue.space_id, issue.status) in ("done", "cancelled")
+        return "issue", issue.title, identifier(session, issue), _cleanup_at(issue.updated_at) if closed else None
     if run.chat_id and (chat := session.get(tm.TeamChat, run.chat_id)) is not None:
-        return "chat", chat.title, None
+        return "chat", chat.title, None, _cleanup_at(chat.updated_at) if chat.status == "archived" else None
     if run.goal_id and (goal := session.get(tm.TeamGoal, run.goal_id)) is not None:
-        return "goal", goal.title, None
-    return "other", "", None
+        return "goal", goal.title, None, _cleanup_at(goal.updated_at) if goal.status in GOAL_CLOSED else None
+    return "other", "", None, None
 
 
 def _under(path: str, root: str) -> str | None:
@@ -411,28 +428,38 @@ def _under(path: str, root: str) -> str | None:
     return path[len(root) + 1:] if path.startswith(root + "/") else None
 
 
+def _entry(name: str, **kw: Any) -> dict[str, Any]:
+    return {"name": name, "kind": "other", "title": "", "identifier": None, "running": False, "last_run_at": None,
+            "cleanup_at": None, "ssh": None, "scratch": True, **kw}
+
+
 def workspace_entries(session: Session, row: tm.TeamEmployee, node_rows: list[dict[str, Any]],
-                      focus_run_id: str | None) -> tuple[list[dict[str, Any]], dict[str, str] | None]:
-    """节点上还在的工作目录 → 人看得懂的清单：挂项目的叫项目名，其余按最近一次在里面跑的任务 / 对话 / 目标起名。"""
+                      ssh_host_ids: set[str], focus_run_id: str | None
+                      ) -> tuple[list[dict[str, Any]], dict[str, str] | None]:
+    """员工手里的工作目录 → 人看得懂的清单。
+
+    节点上还在的目录：挂项目的叫项目名，其余按最近一次在里面跑的任务 / 对话 / 目标起名；
+    SSH 项目只要员工登记了那台主机就列（远程目录本来就在），Server 侧还没有临时目录的 ``scratch=False``。
+    """
     from awb_cp.team.projects import resource_workspace
 
     rows = [r for r in node_rows if r.get("exists") and r.get("name") and r.get("path")]
-    entries: dict[str, dict[str, Any]] = {
-        str(r["name"]): {"name": str(r["name"]), "kind": "other", "title": "", "identifier": None,
-                         "running": False, "last_run_at": None, "ssh": None}
-        for r in rows
-    }
+    entries = {str(r["name"]): _entry(str(r["name"])) for r in rows}
     for resource, project in session.execute(
             select(tm.TeamProjectResource, tm.TeamProject)
             .join(tm.TeamProject, tm.TeamProject.id == tm.TeamProjectResource.project_id)
             .where(tm.TeamProjectResource.space_id == row.space_id)).all():
-        entry = entries.get(resource_workspace(resource))
+        name = resource_workspace(resource)
+        ref = dict(resource.ref_json or {})
+        host = str(ref.get("host_id") or "")
+        entry = entries.get(name)
         if entry is None:
-            continue
+            if resource.kind != "ssh" or host not in ssh_host_ids:
+                continue
+            entry = entries[name] = _entry(name, scratch=False)
         entry.update(kind="project", title=project.title)
         if resource.kind == "ssh":
-            ref = dict(resource.ref_json or {})
-            entry["ssh"] = {"host": str(ref.get("host_id") or ""), "dir": str(ref.get("dir") or "")}
+            entry["ssh"] = {"host": host, "dir": str(ref.get("dir") or "")}
     focus = None
     runs = session.scalars(select(tm.TeamRun)
                            .where(tm.TeamRun.employee_id == row.user_id, tm.TeamRun.work_dir.is_not(None))
@@ -448,12 +475,15 @@ def workspace_entries(session: Session, row: tm.TeamEmployee, node_rows: list[di
             if entry["last_run_at"] is None:
                 entry["last_run_at"] = run.started_at or run.created_at
                 if entry["kind"] == "other":
-                    entry["kind"], entry["title"], entry["identifier"] = _run_title(session, run)
+                    entry["kind"], entry["title"], entry["identifier"], entry["cleanup_at"] = _run_subject(session, run)
             if run.id == focus_run_id:
                 focus = {"workspace": entry["name"], "path": rel}
             break
+    items = [e for e in entries.values() if not (e["kind"] == "other" and e["name"] == DEFAULT_WORKSPACE)]
+    for e in items:
+        if e["running"]:
+            e["cleanup_at"] = None
     # 运行中的在前，其余按最近运行新→旧，没跑过的按名字垫底
-    items = list(entries.values())
     ordered = ([e for e in items if e["running"]]
                + sorted([e for e in items if not e["running"] and e["last_run_at"]],
                         key=lambda e: e["last_run_at"], reverse=True)
@@ -461,15 +491,46 @@ def workspace_entries(session: Session, row: tm.TeamEmployee, node_rows: list[di
     return ordered, focus
 
 
-def record_workspace_open(session: Session, row: tm.TeamEmployee, actor_id: str) -> None:
-    recent = session.scalar(select(tm.TeamEmployeeRevision.id).where(
+def _recently_recorded(session: Session, row: tm.TeamEmployee, actor_id: str, action: str,
+                       new: dict[str, Any] | None) -> bool:
+    recent = session.scalars(select(tm.TeamEmployeeRevision).where(
         tm.TeamEmployeeRevision.employee_id == row.user_id,
-        tm.TeamEmployeeRevision.action == "workspace_open",
+        tm.TeamEmployeeRevision.action == action,
         tm.TeamEmployeeRevision.actor_id == actor_id,
-        tm.TeamEmployeeRevision.created_at >= iso_after(-WORKSPACE_OPEN_DEDUP_SECONDS)).limit(1))
-    if recent is None:
+        tm.TeamEmployeeRevision.created_at >= iso_after(-WORKSPACE_OPEN_DEDUP_SECONDS)))
+    where = None if new is None else {k: v for k, v in new.items() if k != "title"}
+    return any(where is None or {k: v for k, v in dict(r.new_json or {}).items() if k != "title"} == where
+               for r in recent)
+
+
+def record_workspace_open(session: Session, row: tm.TeamEmployee, actor_id: str) -> None:
+    if not _recently_recorded(session, row, actor_id, "workspace_open", None):
         revisions._add(session, row, actor_type=ACTOR_MEMBER, actor_id=actor_id, run_id=None,  # noqa: SLF001
                        action="workspace_open", field="workspace", old=None, new=None)
+
+
+def record_workspace_event(session: Session, row: tm.TeamEmployee, actor_id: str, body: dict[str, Any]) -> None:
+    """桌面在「工位」里进了一个目录 / 开了终端时报上来：谁、哪个目录（SSH 的是主机:目录）。
+
+    写文件是桌面直连节点，控制面看不到，不记；``title`` 只是桌面当时显示的名字，定位以目录为准。
+    """
+    action = WORKSPACE_EVENTS.get(str(body.get("action") or ""))
+    if action is None:
+        raise TeamError("action must be dir or terminal", "team_invalid")
+    title = body.get("title") or ""
+    workspace, ssh = body.get("workspace"), body.get("ssh")
+    if not isinstance(title, str) or len(title) > 200:
+        raise TeamError("title must be a short string", "team_invalid")
+    if isinstance(ssh, dict) and isinstance(ssh.get("host"), str) and isinstance(ssh.get("dir"), str) \
+            and ssh["host"] and ssh["dir"].startswith("/") and workspace is None:
+        new: dict[str, Any] = {"title": title, "host": ssh["host"], "dir": ssh["dir"]}
+    elif isinstance(workspace, str) and workspace and "/" not in workspace and ssh is None:
+        new = {"title": title, "workspace": workspace}
+    else:
+        raise TeamError("either workspace or ssh {host, dir} is required", "team_invalid")
+    if not _recently_recorded(session, row, actor_id, action, new):
+        revisions._add(session, row, actor_type=ACTOR_MEMBER, actor_id=actor_id, run_id=None,  # noqa: SLF001
+                       action=action, field="workspace", old=None, new=new)
 
 
 def issue_workspace_access(ctx: TeamContext, employee_id: str, actor_id: str) -> dict[str, Any]:
@@ -1176,12 +1237,23 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             _managed(session, employee_id, user["id"])
         listed = _node(ctx, employee_id, "user_workspace_list", {}, timeout=15)
+        hosts = [{"id": str(h["id"]), "user": str(h.get("user") or ""), "host": str(h.get("host") or "")}
+                 for h in (_node(ctx, employee_id, "team_ssh_host_list", {}, timeout=15) or {}).get("hosts") or []
+                 if h.get("id")]
         access = issue_workspace_access(ctx, employee_id, user["id"])
         with ctx.session() as session:
             row = _managed(session, employee_id, user["id"])
-            entries, focus = workspace_entries(session, row, list((listed or {}).get("workspaces") or []), run_id)
+            entries, focus = workspace_entries(session, row, list((listed or {}).get("workspaces") or []),
+                                               {h["id"] for h in hosts}, run_id)
             record_workspace_open(session, row, user["id"])
-        return ok({**access, "workspaces": entries, "focus": focus})
+        return ok({**access, "workspaces": entries, "ssh_hosts": hosts, "focus": focus})
+
+    @router.post("/v1/employees/{employee_id}/workspace-events")
+    def workspace_event(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                        user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            record_workspace_event(session, _managed(session, employee_id, user["id"]), user["id"], body)
+        return ok({"recorded": True})
 
     # ------------------------------------------------------------------ 总线
 

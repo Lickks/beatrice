@@ -115,6 +115,8 @@ ROOT = "/data/operators/emp/workspaces"
 
 #: 节点上的工作目录（SSH 项目那一行的名字由 _ssh_project 补进来）
 LISTED: list[dict[str, Any]] = []
+#: 员工 ~/.ssh 里登记的主机
+HOSTS: list[dict[str, Any]] = []
 
 
 def _harness() -> TeamHarness:
@@ -123,25 +125,33 @@ def _harness() -> TeamHarness:
         {"name": "team-acme-9", "path": f"{ROOT}/team-acme-9", "exists": False},
         {"name": "default", "path": f"{ROOT}/default", "exists": True},
     ]
+    HOSTS[:] = [{"id": "lab-02", "host": "10.0.0.2", "user": "deploy", "auth": "key", "projects": []}]
 
     def node(_node_id: str, method: str, params: dict) -> Any:
-        return {"workspaces": LISTED} if method == "user_workspace_list" else {"ok": True}
+        if method == "user_workspace_list":
+            return {"workspaces": LISTED}
+        if method == "team_ssh_host_list":
+            return {"hosts": HOSTS}
+        return {"ok": True}
 
     return TeamHarness(node_handler=node)
 
 
-def _ssh_project(h: TeamHarness, space: str, owner: dict) -> str:
+def _ssh_project(h: TeamHarness, space: str, owner: dict, *, title: str = "板卡验证", host: str = "lab-02",
+                 directory: str = "/srv/board", scratch: bool = True) -> str:
+    """建一个挂 SSH 资源的项目；``scratch`` 时节点上已有它的 Server 侧临时目录（员工在上面跑过）。"""
     from awb_cp.team.projects import resource_workspace
 
     with h.ctx.session() as s:
-        project = tm.TeamProject(id=f"tproj_{uuid.uuid4().hex[:12]}", space_id=space, title="板卡验证",
+        project = tm.TeamProject(id=f"tproj_{uuid.uuid4().hex[:12]}", space_id=space, title=title,
                                  created_by=owner["id"], created_at=iso(), updated_at=iso())
         resource = tm.TeamProjectResource(id=f"tres_{uuid.uuid4().hex[:12]}", project_id=project.id, space_id=space,
-                                          kind="ssh", ref_json={"host_id": "lab-02", "dir": "/srv/board"},
+                                          kind="ssh", ref_json={"host_id": host, "dir": directory},
                                           created_by=owner["id"], created_at=iso())
         s.add_all([project, resource])
         name = resource_workspace(resource)
-    LISTED.append({"name": name, "path": f"{ROOT}/{name}", "exists": True})
+    if scratch:
+        LISTED.append({"name": name, "path": f"{ROOT}/{name}", "exists": True})
     return name
 
 
@@ -175,14 +185,54 @@ def test_manager_gets_ticket_and_readable_workspace_list() -> None:
     claims = h.signer.verifier.verify_workspace_token(body["token"], node_id=body["node"]["id"])
     assert claims["sub"] == emp and claims["actor"] == alice["id"]
     names = [w["name"] for w in body["workspaces"]]
-    # 目录已被回收的不列；运行中的在前，没跑过的垫底
-    assert names == ["team-acme-1", ssh_ws, "default"]
-    first, ssh, default = body["workspaces"]
+    # 目录已被回收的不列，空的 default 不列；运行中的在前
+    assert names == ["team-acme-1", ssh_ws]
+    first, ssh = body["workspaces"]
     assert (first["kind"], first["title"], first["identifier"], first["running"]) == ("issue", "修登录", "ACME-1", True)
-    assert ssh["kind"] == "project" and ssh["title"] == "板卡验证"
+    assert first["cleanup_at"] is None
+    assert ssh["kind"] == "project" and ssh["title"] == "板卡验证" and ssh["scratch"] is True
     assert ssh["ssh"] == {"host": "lab-02", "dir": "/srv/board"}
-    assert default["kind"] == "other" and default["ssh"] is None
+    assert body["ssh_hosts"] == [{"id": "lab-02", "user": "deploy", "host": "10.0.0.2"}]
     assert body["focus"] == {"workspace": "team-acme-1", "path": "src"}
+
+
+def test_ssh_projects_are_listed_before_any_run_when_the_host_is_registered() -> None:
+    h = _harness()
+    alice = h.add_user("alice")
+    space = _space(h, alice)
+    emp = _employee(h, alice, space)
+    fresh = _ssh_project(h, space, alice, title="支付服务", directory="/srv/pay", scratch=False)
+    _ssh_project(h, space, alice, title="别的机器", host="not-mine", directory="/srv/x", scratch=False)
+
+    body = h.client.post(f"/team/v1/employees/{emp}/workspace-access", json={},
+                         headers=alice["headers"]).json()["result"]
+    by_name = {w["name"]: w for w in body["workspaces"]}
+    # 员工没登记的主机连不上，不列；登记了的不用先跑任务
+    assert set(by_name) == {"team-acme-1", fresh}
+    assert by_name[fresh]["kind"] == "project" and by_name[fresh]["title"] == "支付服务"
+    assert by_name[fresh]["ssh"] == {"host": "lab-02", "dir": "/srv/pay"}
+    assert by_name[fresh]["scratch"] is False
+
+
+def test_closed_tasks_show_when_their_directory_will_be_cleaned_up() -> None:
+    h = _harness()
+    alice = h.add_user("alice")
+    space = _space(h, alice)
+    emp = _employee(h, alice, space)
+    issue = h.client.post(f"/team/v1/spaces/{space}/issues", json={"title": "修登录"}, headers=alice["headers"])
+    issue_id = issue.json()["result"]["id"]
+    _run(h, space, emp, work_dir=f"{ROOT}/team-acme-1", issue_id=issue_id)
+
+    def entry() -> dict[str, Any]:
+        body = h.client.post(f"/team/v1/employees/{emp}/workspace-access", json={},
+                             headers=alice["headers"]).json()["result"]
+        return next(w for w in body["workspaces"] if w["name"] == "team-acme-1")
+
+    assert entry()["cleanup_at"] is None
+    with h.ctx.session() as s:
+        row = s.get(tm.TeamIssue, issue_id)
+        row.status, row.updated_at = "done", "2026-10-29T08:00:00Z"
+    assert entry()["cleanup_at"] == "2026-10-30T08:00:00Z"
 
 
 def test_only_managers_can_open_and_each_open_is_recorded_once_an_hour() -> None:
@@ -213,3 +263,37 @@ def test_run_id_must_be_a_string() -> None:
     emp = _employee(h, alice, space)
     r = h.client.post(f"/team/v1/employees/{emp}/workspace-access", json={"run_id": 3}, headers=alice["headers"])
     assert r.status_code == 400, r.text
+
+
+def _event(h: TeamHarness, emp: str, user: dict, **body: Any):
+    return h.client.post(f"/team/v1/employees/{emp}/workspace-events", json=body, headers=user["headers"])
+
+
+def test_entering_a_directory_or_opening_a_terminal_is_recorded_with_where() -> None:
+    h = _harness()
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    space = _space(h, alice)
+    _member(h, alice, space, bob)
+    emp = _employee(h, alice, space, access="space")
+
+    ssh = {"host": "lab-02", "dir": "/srv/pay"}
+    for body in ({"action": "dir", "workspace": "team-acme-1", "title": "ACME-1 修登录"},
+                 {"action": "dir", "workspace": "team-acme-1", "title": "改了名也算同一个目录"},
+                 {"action": "dir", "ssh": ssh, "title": "支付服务"},
+                 {"action": "terminal", "ssh": ssh, "title": "支付服务"},
+                 {"action": "terminal", "ssh": ssh, "title": "支付服务"}):
+        r = _event(h, emp, alice, **body)
+        assert r.status_code == 200, r.text
+    revs = h.client.get(f"/team/v1/employees/{emp}/revisions", headers=alice["headers"]).json()["result"]["revisions"]
+    got = sorted((r["action"], r["new"].get("workspace") or f"{r['new']['host']}:{r['new']['dir']}")
+                 for r in revs if r["action"] in ("workspace_dir", "workspace_terminal"))
+    # 同一个人在同一个目录做同一种操作，一小时内只记一条
+    assert got == [("workspace_dir", "lab-02:/srv/pay"), ("workspace_dir", "team-acme-1"),
+                   ("workspace_terminal", "lab-02:/srv/pay")]
+    assert all(r["actor_id"] == alice["id"] for r in revs if r["action"].startswith("workspace_"))
+
+    assert _event(h, emp, bob, action="dir", workspace="team-acme-1").status_code == 403
+    for bad in ({"action": "write", "workspace": "x"}, {"action": "dir"}, {"action": "dir", "workspace": "../x"},
+                {"action": "dir", "ssh": {"host": "lab-02", "dir": "relative"}},
+                {"action": "dir", "workspace": "x", "ssh": ssh}):
+        assert _event(h, emp, alice, **bad).status_code == 400, bad
