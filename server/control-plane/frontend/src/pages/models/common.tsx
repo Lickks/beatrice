@@ -53,7 +53,7 @@ export function SetLayout<T extends string>({
   children: ReactNode;
 }) {
   return (
-    <div className="set">
+    <div className="set-shell">
       <nav className="set-nav" aria-label={title}>
         <h1>{title}</h1>
         <div className="grp">

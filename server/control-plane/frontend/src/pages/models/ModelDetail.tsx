@@ -1,4 +1,5 @@
 // 模型目录右侧详情：一个模型的显示名、窗口、档位及来源、连接状态，以及设辅助 / 测试 / 编辑 / 删除覆盖。
+import { enumLabel } from "../../labels";
 import { MODEL_EFFORT_LABELS, type GlobalCatalogModel, type GlobalModelOverride } from "../../api";
 import { Copyable } from "../../components/ui";
 import { IconPlay } from "../../icons";
@@ -64,7 +65,7 @@ export default function ModelDetail({
       </div>
 
       <div className="mp-dactions">
-        <button type="button" className="secondary" disabled={anyTesting} onClick={onTest} title="连接测试会产生少量真实 token 消耗">
+        <button type="button" className="secondary" disabled={anyTesting} onClick={onTest} title="连接测试会产生少量真实 Token 消耗">
           <IconPlay />{testing ? "测试中…" : "测试连接"}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onToggleOneshot}>
@@ -94,7 +95,7 @@ export default function ModelDetail({
           </dd>
         </div>
         <div className="pr"><dt>档位来源</dt><dd className="mp-wrap">{effortSourceBadge(source)}</dd></div>
-        <div className="pr"><dt>目录来源</dt><dd>{v.overridden ? "手动配置" : catalogSource || "-"}</dd></div>
+        <div className="pr"><dt>目录来源</dt><dd>{v.overridden ? "手动配置" : catalogSource ? enumLabel(catalogSource) : "-"}</dd></div>
         <div className="pr">
           <dt>连接状态</dt>
           <dd className="mp-wrap">

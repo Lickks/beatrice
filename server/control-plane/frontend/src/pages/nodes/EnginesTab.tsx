@@ -9,6 +9,7 @@ import ConfirmDialog from "../../components/ConfirmDialog";
 import { number, obj, pick, time } from "../../components/nodeResources";
 import { Card, EmptyState, Meter, Segmented, SettingsRow, SettingsSection, StatusDot, toast, usePersistedState } from "../../components/ui";
 import { IconRefresh } from "../../icons";
+import { enumLabel } from "../../labels";
 import { message, type Versions } from "./shared";
 import { Note, Val } from "./widgets";
 
@@ -181,7 +182,7 @@ export default function EnginesTab({
 
     <section className="sec">
       <div className="nd-sec-head">
-        <div><h2>{label} 模型目录</h2><p>来源 {bucket.source || "还没探过"} · {bucket.count ?? "不可用"} 个模型</p></div>
+        <div><h2>{label} 模型目录</h2><p>来源 {bucket.source ? enumLabel(bucket.source) : "还没探过"} · {bucket.count ?? "不可用"} 个模型</p></div>
         <button type="button" className="secondary" disabled={busy} onClick={() => void action(() => refreshNodeModelCatalog(token!, nodeId), "模型目录已重新探测")}><IconRefresh />重新探测目录</button>
       </div>
       <Card pad={false} className="grid nd-models">

@@ -18,7 +18,7 @@ export default function WorkspaceTab({ ctx }: { ctx: DetailCtx }) {
           </div>
           <div className="acc-edit-row"><span className="muted">账号配额</span><QuotaCell ctx={ctx} kind="workspace" /></div>
         </Block>
-        <Block title="token 额度（每档 5 小时）">
+        <Block title="Token 额度（每档 5 小时）">
           <div className="acc-quota">
             {ctx.nodeError ? <span className="muted">不可用</span> : q.tokenPct === null
               ? <span>本档已用 {tokens(q.tokenUsed)} · 不限</span>

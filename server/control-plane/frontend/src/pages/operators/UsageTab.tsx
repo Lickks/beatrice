@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getOperatorNodeUsage, type AdminData } from "../../api";
 import { barLabelStep, Card, downloadCsv, EmptyState } from "../../components/ui";
 import { IconDownload, IconRefresh } from "../../icons";
+import { enumLabel } from "../../labels";
 import { message } from "../operatorShared";
 import { fmtTime, obj, pick, rowsOf, tokens } from "./data";
 import type { DetailCtx } from "./types";
@@ -33,12 +34,12 @@ export default function UsageTab({ ctx }: { ctx: DetailCtx }) {
   const turns = rowsOf(usage, "recent_turns");
   const maxDay = Math.max(1, ...daily.map((d) => Number(d.total_tokens || 0)));
   const stats: Array<[string, string]> = [
-    ["总 tokens", tokens(totals.total_tokens)],
+    ["总 Token", tokens(totals.total_tokens)],
     ["input", tokens(totals.input_tokens)],
     ["output", tokens(totals.output_tokens)],
     ["缓存命中", tokens(totals.cache_read_tokens)],
     ["缓存写入", tokens(totals.cache_creation_tokens)],
-    ["cost (USD)", `$${Number(totals.total_cost_usd || 0).toFixed(4)}`],
+    ["费用（美元）", `$${Number(totals.total_cost_usd || 0).toFixed(4)}`],
     ["turns", String(totals.turns || 0)],
     ["有用量记录", String(totals.turns_with_usage || 0)],
   ];
@@ -60,7 +61,7 @@ export default function UsageTab({ ctx }: { ctx: DetailCtx }) {
             <option value={90}>近 90 天</option>
           </select>
         </label>
-        <span className="grow" />
+        <span className="acc-grow" />
         <button type="button" className="secondary sm" disabled={loading} onClick={() => void load()}><IconRefresh />刷新用量</button>
         <button type="button" className="secondary sm" disabled={!daily.length} onClick={exportDaily}><IconDownload />导出按日 CSV</button>
         <button type="button" className="secondary sm" disabled={!turns.length} onClick={exportTurns}><IconDownload />导出 turns CSV</button>
@@ -83,7 +84,7 @@ export default function UsageTab({ ctx }: { ctx: DetailCtx }) {
               const n = Number(item.total_tokens || 0);
               const day = String(item.day || item.date || index);
               return (
-                <div className="bar-col" key={day} title={`${day}: ${tokens(n)} tokens`}>
+                <div className="bar-col" key={day} title={`${day}: ${tokens(n)} Token`}>
                   <div className="bar-plot"><div className="bar-fill" style={{ height: `${Math.max(Math.round((n / maxDay) * 100), n ? 2 : 0)}%` }} /></div>
                   <div className="bar-label">{index % barLabelStep(daily.length) === 0 && <span>{day.length >= 5 ? day.slice(5) : day}</span>}</div>
                 </div>
@@ -102,7 +103,7 @@ export default function UsageTab({ ctx }: { ctx: DetailCtx }) {
             <tbody>
               {turns.map((r, i) => (
                 <tr key={String(r.id || i)}>
-                  <td>{fmtTime(r.created_at)}</td><td>{r.status || "-"}</td><td className="mono">{r.model || "-"}</td>
+                  <td>{fmtTime(r.created_at)}</td><td>{enumLabel(r.status, "-")}</td><td className="mono">{r.model || "-"}</td>
                   <td>{r.input_tokens ?? "-"}</td><td>{r.output_tokens ?? "-"}</td><td>{r.cache_read_tokens ?? "-"}</td><td>{r.cache_creation_tokens ?? "-"}</td><td>{usd(r.total_cost_usd)}</td>
                 </tr>
               ))}

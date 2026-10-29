@@ -1,7 +1,7 @@
 /* 平台设置（客户端设置页同款布局）+ 模型目录 / 模型分组 / 额度页的专用件（mp- 前缀）（左分区导航 + 右内容居中）。
  * 复用 styles.css 的 .sec / .srow / .sw / .seg / .card；这里只补布局和这两页专用的件。 */
 
-.set { display: grid; grid-template-columns: 240px minmax(0, 1fr); margin: 0 -24px; min-height: 100%; }
+.set-shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); margin: 0 -24px; min-height: 100%; }
 .set-nav { position: sticky; top: 0; align-self: start; padding: 28px 16px 0 24px; }
 .set-nav h1 { font-size: 24px; font-weight: 500; line-height: 1.1; margin: 0 0 18px; padding: 0 12px; }
 .set-nav .grp { margin-bottom: 0; }
@@ -10,7 +10,7 @@
 .set-c { padding: 28px 24px 120px 16px; min-width: 0; }
 .set-in { max-width: 760px; margin: 0 auto; }
 @media (max-width: 860px) {
-  .set { grid-template-columns: 1fr; }
+  .set-shell { grid-template-columns: 1fr; }
   .set-nav { position: static; padding: 16px 24px 0; }
   .set-nav .grp { flex-direction: row; flex-wrap: wrap; }
   .set-nav .nav { width: auto; }
@@ -25,7 +25,7 @@
 
 /* 卡片里非 srow 的内容块：行间同款 1px 线 */
 .card > .set-note, .card > .set-foot, .card > .table-wrap, .card > .set-pad { border-top: 1px solid var(--line); }
-.card > :first-child { border-top: 0; }
+.card > :is(.set-note, .set-foot, .table-wrap, .set-pad, .srow):first-child { border-top: 0; }
 .set-note { display: flex; align-items: baseline; gap: 8px; padding: 10px 16px; font-size: 12px; line-height: 1.5; color: var(--t3); }
 .set-note .dot { flex: none; }
 .set-note.err { color: var(--bad-fg); }
@@ -42,7 +42,7 @@
 .card > .table-wrap { margin: 0; border: 0; border-radius: 0; background: none; }
 
 /* 非 srow 内容后面的 srow 也要有分隔线（srow 之间的线由 styles.css 画） */
-.card > :not(.srow) + .srow { border-top: 1px solid var(--line); }
+.card > :is(.set-note, .set-foot, .table-wrap, .set-pad) + .srow { border-top: 1px solid var(--line); }
 
 /* 左导航上的「有未保存修改」小点 */
 .set-dot { display: inline-block; width: 6px; height: 6px; margin-left: 8px; border-radius: 50%; background: var(--warn); vertical-align: middle; }

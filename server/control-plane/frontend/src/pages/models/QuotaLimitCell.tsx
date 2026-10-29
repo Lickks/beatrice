@@ -56,8 +56,8 @@ export default function QuotaLimitCell({
         min="0.1"
         step="0.1"
         value={text}
-        placeholder="百万 token"
-        aria-label="每档上限（百万 token）"
+        placeholder="百万 Token"
+        aria-label="每档上限（百万 Token）"
         disabled={busy}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {

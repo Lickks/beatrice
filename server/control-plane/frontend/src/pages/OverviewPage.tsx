@@ -288,7 +288,7 @@ export default function OverviewPage() {
                   const body = (
                     <>
                       <div className="name"><div className="t"><b>{r.operator}</b></div></div>
-                      <span title={`${fmtExact(r.total_tokens)} tokens`}>
+                      <span title={`${fmtExact(r.total_tokens)} Token`}>
                         <Meter value={Math.max(2, Math.round((r.total_tokens / maxTop) * 100))} label={fmt(r.total_tokens)} warnAt={101} badAt={101} />
                       </span>
                     </>
@@ -310,11 +310,11 @@ export default function OverviewPage() {
             <SecTitle right={<Link className="link" to={`/usage?range=${RANGE_QUERY[days] || "7"}&tab=model`}>模型明细</Link>}>模型占比</SecTitle>
             {blockState(usage) ||
               (modelShare.total > 0 ? (
-                <div className="hbars">
+                <div className="ins-hbars">
                   {modelShare.rows.map((m) => {
                     const pct = (m.tokens / modelShare.total) * 100;
                     return (
-                      <div className="hbar" key={m.name} title={`${fmtExact(m.tokens)} tokens`}>
+                      <div className="ins-hbar" key={m.name} title={`${fmtExact(m.tokens)} Token`}>
                         <span className="n">
                           {m.name}
                           {m.engine && <em>{engineLabel(m.engine)}</em>}

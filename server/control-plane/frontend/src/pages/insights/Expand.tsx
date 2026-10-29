@@ -6,7 +6,7 @@ export function Expand({ text, limit = 36, className = "c" }: { text: string; li
   const long = text.length > limit;
   return (
     <span
-      className={`${className} exp${open ? " open" : ""}${long ? " long" : ""}`}
+      className={`${className} ins-exp${open ? " open" : ""}${long ? " long" : ""}`}
       title={long && !open ? "点击展开" : undefined}
       onClick={long ? () => setOpen((o) => !o) : undefined}
     >

@@ -83,26 +83,26 @@ function StatCards({ totals }: { totals: Totals }) {
   const turns = totals.turns || 0;
   const tokens = fmtParts(totals.total_tokens || 0);
   const parts = [
-    { key: "input", label: "input", value: totals.input_tokens || 0, shade: "var(--t1)" },
+    { key: "input", label: "输入", value: totals.input_tokens || 0, shade: "var(--t1)" },
     { key: "cache_read", label: "缓存命中", value: totals.cache_read_tokens || 0, shade: "color-mix(in srgb, var(--t1) 58%, transparent)" },
     { key: "cache_creation", label: "缓存写入", value: totals.cache_creation_tokens || 0, shade: "color-mix(in srgb, var(--t1) 34%, transparent)" },
-    { key: "output", label: "output", value: totals.output_tokens || 0, shade: "color-mix(in srgb, var(--t1) 18%, transparent)" },
+    { key: "output", label: "输出", value: totals.output_tokens || 0, shade: "color-mix(in srgb, var(--t1) 18%, transparent)" },
   ];
   const sum = parts.reduce((acc, p) => acc + p.value, 0);
   return (
     <Card pad={false}>
       <div className="stat-grid">
         <div className="stat-cell">
-          <div className="l">cost (USD)</div>
+          <div className="l">费用（美元）</div>
           <div className="v">{fmtCost(totals.total_cost_usd || 0)}</div>
         </div>
         <div className="stat-cell">
-          <div className="l">总 tokens</div>
+          <div className="l">总 Token</div>
           <div className="v" title={fmtExact(totals.total_tokens || 0)}>
             {tokens.num}
             <small>{tokens.unit}</small>
           </div>
-          <div className="s">{turns} turns{turns > 0 ? ` · 平均 ${fmt((totals.total_tokens || 0) / turns)}/turn` : ""}</div>
+          <div className="s">{turns} 轮{turns > 0 ? ` · 平均每轮 ${fmt((totals.total_tokens || 0) / turns)}` : ""}</div>
         </div>
         <div className="stat-cell">
           <div className="l">活跃账号</div>
@@ -220,7 +220,7 @@ export default function UsagePage() {
     <div className="name">
       <div className="t">
         {row.operator_id ? (
-          <Link className="lk" to={`/operators/${encodeURIComponent(row.operator_id)}`} onClick={(e) => e.stopPropagation()}>
+          <Link className="link" to={`/operators/${encodeURIComponent(row.operator_id)}`} onClick={(e) => e.stopPropagation()}>
             <b>{row.operator}</b>
           </Link>
         ) : (
@@ -234,7 +234,7 @@ export default function UsagePage() {
     { key: "op", label: "账号", w: "1.4fr", sort: (r) => r.operator, render: opLink },
     { key: "tok", label: "Token", w: "2fr", sort: (r) => r.total_tokens || 0, render: (r) => <TokenMeter value={r.total_tokens} max={maxAcc} /> },
     { key: "cost", label: "费用", w: "100px", align: "r", sort: (r) => r.total_cost_usd || 0, render: (r) => <span className="c r num">{fmtCost(r.total_cost_usd)}</span> },
-    { key: "turns", label: "turns", w: "80px", align: "r", sort: (r) => r.turns || 0, render: (r) => <span className="c r num">{r.turns || 0}</span> },
+    { key: "turns", label: "轮次", w: "80px", align: "r", sort: (r) => r.turns || 0, render: (r) => <span className="c r num">{r.turns || 0}</span> },
     ...(selectedNode
       ? []
       : [{ key: "nc", label: "节点数", w: "80px", align: "r" as const, sort: (r: OpRow) => r.node_count || 0, render: (r: OpRow) => <span className="c r num">{r.node_count || 0}</span> }]),
@@ -259,14 +259,14 @@ export default function UsagePage() {
       w: "1.4fr",
       sort: (n) => n.name,
       render: (n) => (
-        <div className="name"><div className="t"><Link className="lk" to={`/nodes/${encodeURIComponent(n.node_id)}`}><b>{n.name}</b></Link></div></div>
+        <div className="name"><div className="t"><Link className="link" to={`/nodes/${encodeURIComponent(n.node_id)}`}><b>{n.name}</b></Link></div></div>
       ),
     },
     { key: "st", label: "状态", w: "90px", render: (n) => <StatusDot tone={nodeStatusTone(n.status, n.error)}>{n.error ? "失败" : nodeStatusLabel(n.status)}</StatusDot> },
     { key: "tok", label: "Token", w: "2fr", sort: (n) => n.shown.totals.total_tokens || 0, render: (n) => <TokenMeter value={n.shown.totals.total_tokens || 0} max={maxNode} /> },
     { key: "trend", label: "趋势", w: "120px", render: (n) => <MiniTrend daily={n.shown.daily} granularity={granularity} /> },
     { key: "cost", label: "费用", w: "100px", align: "r", sort: (n) => n.shown.totals.total_cost_usd || 0, render: (n) => <span className="c r num">{fmtCost(n.shown.totals.total_cost_usd || 0)}</span> },
-    { key: "turns", label: "turns", w: "80px", align: "r", sort: (n) => n.shown.totals.turns || 0, render: (n) => <span className="c r num">{n.shown.totals.turns || 0}</span> },
+    { key: "turns", label: "轮次", w: "80px", align: "r", sort: (n) => n.shown.totals.turns || 0, render: (n) => <span className="c r num">{n.shown.totals.turns || 0}</span> },
     ...(op ? [] : [{ key: "ops", label: "账号", w: "70px", align: "r" as const, sort: (n: NodeShown) => n.shown.totals.operators || 0, render: (n: NodeShown) => <span className="c r num">{n.shown.totals.operators || 0}</span> }]),
     {
       key: "only",
@@ -287,7 +287,7 @@ export default function UsagePage() {
     { key: "e", label: "引擎", w: "90px", sort: (r) => r.engine, render: (r) => <span className="c">{engineLabel(r.engine)}</span> },
     { key: "tok", label: "Token", w: "2fr", sort: (r) => r.total_tokens || 0, render: (r) => <TokenMeter value={r.total_tokens} max={maxModel} /> },
     { key: "cost", label: "费用", w: "100px", align: "r", sort: (r) => r.total_cost_usd || 0, render: (r) => <span className="c r num">{fmtCost(r.total_cost_usd)}</span> },
-    { key: "turns", label: "turns", w: "80px", align: "r", sort: (r) => r.turns || 0, render: (r) => <span className="c r num">{r.turns || 0}</span> },
+    { key: "turns", label: "轮次", w: "80px", align: "r", sort: (r) => r.turns || 0, render: (r) => <span className="c r num">{r.turns || 0}</span> },
   ];
 
   // 「这笔钱烧在哪个引擎上」：按引擎汇总模型行
@@ -404,7 +404,7 @@ export default function UsagePage() {
                 defaultSort={{ key: "tok", dir: "desc" }}
                 csv={{
                   filename: fname("accounts"),
-                  header: ["账号", "input", "output", "缓存命中", "缓存写入", "总 tokens", "费用 USD", "turns", "节点数"],
+                  header: ["账号", "输入", "输出", "缓存命中", "缓存写入", "总 Token", "费用（美元）", "轮次", "节点数"],
                   row: (r) => [r.operator, r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_creation_tokens, r.total_tokens, r.total_cost_usd, r.turns, r.node_count],
                 }}
               />
@@ -419,7 +419,7 @@ export default function UsagePage() {
                 spanRest={{ from: 2, when: (n) => (n.error ? <span title={n.error}>{n.error}</span> : null) }}
                 csv={{
                   filename: fname("nodes"),
-                  header: ["节点", "状态", "错误", "总 tokens", "费用 USD", "turns", "账号数"],
+                  header: ["节点", "状态", "错误", "总 Token", "费用（美元）", "轮次", "账号数"],
                   row: (n) => [n.name, nodeStatusLabel(n.status), n.error, n.shown.totals.total_tokens, n.shown.totals.total_cost_usd, n.shown.totals.turns, n.shown.totals.operators],
                 }}
               />
@@ -434,7 +434,7 @@ export default function UsagePage() {
                 defaultSort={{ key: "tok", dir: "desc" }}
                 csv={{
                   filename: fname("models"),
-                  header: ["模型", "引擎", "总 tokens", "费用 USD", "turns"],
+                  header: ["模型", "引擎", "总 Token", "费用（美元）", "轮次"],
                   row: (r) => [r.model, engineLabel(r.engine), r.total_tokens, r.total_cost_usd, r.turns],
                 }}
               />

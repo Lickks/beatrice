@@ -29,9 +29,9 @@ export function TrendBars({ daily, granularity = "day" }: { daily: DailyRow[]; g
       {daily.map((row, i) => {
         const h = Math.round(((row.total_tokens || 0) / max) * 100);
         const cost = row.total_cost_usd !== undefined ? ` · $${Number(row.total_cost_usd).toFixed(4)}` : "";
-        const turns = row.turns !== undefined ? ` · ${row.turns} turns` : "";
+        const turns = row.turns !== undefined ? ` · ${row.turns} 轮` : "";
         return (
-          <div className="bar-col" key={row.day} title={`${row.day}${granularity === "hour" ? "时" : ""}：${fmtExact(row.total_tokens || 0)} tokens${cost}${turns}`}>
+          <div className="bar-col" key={row.day} title={`${row.day}${granularity === "hour" ? "时" : ""}：${fmtExact(row.total_tokens || 0)} Token${cost}${turns}`}>
             <div className="bar-plot">
               <div className="bar-fill" style={{ height: `${Math.max(h, row.total_tokens ? 2 : 0)}%` }} />
             </div>
@@ -88,7 +88,7 @@ export function MiniTrend({ daily, granularity = "day" }: { daily: DailyRow[]; g
       {daily.length > 0 && <polyline points={points} />}
       {daily.map((r, i) => (
         <rect key={r.day} x={Math.max(0, (daily.length > 1 ? i * step : 50) - step / 2)} y="0" width={Math.max(step, 4)} height="24">
-          <title>{`${r.day}${granularity === "hour" ? "时" : ""}：${fmtExact(r.total_tokens || 0)} tokens`}</title>
+          <title>{`${r.day}${granularity === "hour" ? "时" : ""}：${fmtExact(r.total_tokens || 0)} Token`}</title>
         </rect>
       ))}
     </svg>
@@ -98,7 +98,7 @@ export function MiniTrend({ daily, granularity = "day" }: { daily: DailyRow[]; g
 export function TokenMeter({ value, max }: { value: number; max: number }) {
   const pct = max > 0 ? Math.max(2, Math.round((value / max) * 100)) : 0;
   return (
-    <span title={`${fmtExact(value)} tokens`} className="num">
+    <span title={`${fmtExact(value)} Token`} className="num">
       <Meter value={pct} label={fmt(value)} warnAt={101} badAt={101} />
     </span>
   );

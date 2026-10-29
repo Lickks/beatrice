@@ -92,7 +92,7 @@ export default function OperatorsPage() {
         count={loaded ? rows.length : undefined}
         busy={busy && loaded}
         actions={
-          <button type="button" className="secondary" disabled={busy} onClick={() => void load()}>
+          <button type="button" className="secondary" disabled={busy} onClick={() => { void load(); setRev((n) => n + 1); }}>
             <IconRefresh />刷新
           </button>
         }

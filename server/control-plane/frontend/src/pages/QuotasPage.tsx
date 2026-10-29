@@ -1,4 +1,4 @@
-// 额度：平台默认的 5 小时 token 上限 + 逐账号用量与上限（就地改 / 批量改 / 恢复跟随默认）。
+// 额度：平台默认的 5 小时 Token 上限 + 逐账号用量与上限（就地改 / 批量改 / 恢复跟随默认）。
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { listTokenQuotas, setOperatorNodeTokenQuota, type TokenQuotaList, type TokenQuotaRow } from "../api";
@@ -86,7 +86,7 @@ export default function QuotasPage() {
   const saveDefault = async () => {
     if (!token || !defaultValid) return;
     setBusy(true);
-    const result = await saveSettings(token, { token_quota_5h: toTokens(defaultM) }, "默认 token 额度已保存");
+    const result = await saveSettings(token, { token_quota_5h: toTokens(defaultM) }, "默认 Token 额度已保存");
     if (result) {
       setSettings(result);
       await load();
@@ -162,7 +162,7 @@ export default function QuotasPage() {
       <PageHeader
         title="额度"
         count={rows.length || undefined}
-        desc={<>每档 5 小时的 token 上限{resetNote ? <>，本档 {resetNote} 重置</> : ""}。</>}
+        desc={<>每档 5 小时的 Token 上限{resetNote ? <>，本档 {resetNote} 重置</> : ""}。</>}
         busy={loading}
         actions={<button type="button" className="secondary" disabled={loading || busy} onClick={() => void load()}><IconRefresh />刷新</button>}
       />
@@ -175,7 +175,7 @@ export default function QuotasPage() {
         <Card className="mp-default">
           <div className="mp-default-text">
             <b>平台默认上限</b>
-            <p className="muted">未单独设置的账号都按这个值算，填 0 为不限。单位：百万 token / 5 小时。</p>
+            <p className="muted">未单独设置的账号都按这个值算，填 0 为不限。单位：百万 Token / 5 小时。</p>
           </div>
           <div className="mp-default-ctl">
             <input
@@ -183,7 +183,7 @@ export default function QuotasPage() {
               min="0"
               step="0.1"
               value={defaultM}
-              aria-label="默认额度（百万 token / 5 小时）"
+              aria-label="默认额度（百万 Token / 5 小时）"
               onChange={(event) => setDefaultM(event.target.value)}
               onKeyDown={(event) => event.key === "Enter" && defaultDirty && void saveDefault()}
             />
@@ -279,8 +279,8 @@ export default function QuotasPage() {
               type="number"
               min="0.1"
               step="0.1"
-              placeholder="百万 token"
-              aria-label="批量上限（百万 token）"
+              placeholder="百万 Token"
+              aria-label="批量上限（百万 Token）"
               value={bulkM}
               onChange={(event) => setBulkM(event.target.value)}
             />

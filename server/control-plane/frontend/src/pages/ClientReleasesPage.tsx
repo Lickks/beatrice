@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
@@ -22,6 +22,12 @@ export default function ClientReleasesPage() {
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState<{ v?: string; isNew?: boolean } | null>(null);
 
+  // 草稿在前,然后是当前分发版本,其余按日期倒序
+  const sorted = useMemo(() => {
+    const rank = (r: Release) => (r.status === "draft" ? 0 : r.version === currentVersion ? 1 : 2);
+    return [...rows].sort((a, b) => rank(a) - rank(b) || (b.date || "").localeCompare(a.date || "") || b.version.localeCompare(a.version, undefined, { numeric: true }));
+  }, [rows, currentVersion]);
+
   const creating = params.get("new") === "1";
   const selected = creating ? null : params.get("v");
 
@@ -44,12 +50,12 @@ export default function ClientReleasesPage() {
     void load();
   }, [load]);
 
-  // 没选版本时默认落在当前分发版本(没有就第一条)
+  // 没选版本时默认落在当前分发版本(没有就列表第一条)
   useEffect(() => {
     if (!loaded || creating || selected || !rows.length) return;
-    const first = rows.find((r) => r.version === currentVersion) ?? rows[0];
+    const first = rows.find((r) => r.version === currentVersion) ?? sorted[0];
     setParams({ v: first.version }, { replace: true });
-  }, [loaded, creating, selected, rows, currentVersion, setParams]);
+  }, [loaded, creating, selected, rows, sorted, currentVersion, setParams]);
 
   const go = (target: { v?: string; isNew?: boolean }) => {
     if (dirty) return setPending(target);
@@ -86,7 +92,7 @@ export default function ClientReleasesPage() {
                 新建发版
               </button>
             </div>
-            {rows.map((r) => {
+            {sorted.map((r) => {
               const st = statusOf(r, r.version === currentVersion);
               return (
                 <button

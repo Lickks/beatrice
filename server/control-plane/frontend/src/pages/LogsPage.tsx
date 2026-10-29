@@ -31,7 +31,7 @@ import { DataGrid, type Col } from "./insights/DataGrid";
 import { addDaysISO, errText } from "./insights/format";
 import { Chip, OptionList, QueryBar, useUrlParams } from "./insights/query";
 
-const KIND_LABELS: Record<string, string> = { service: "进程日志", daemon: "daemon", client: "客户端上报" };
+const KIND_LABELS: Record<string, string> = { service: "进程日志", daemon: "守护进程", client: "客户端上报" };
 
 /** 服务端日志按北京时间分天，页面上的日期和时间都按它显示，跟浏览器所在时区无关。 */
 const LOG_TIME_ZONE = "Asia/Shanghai";

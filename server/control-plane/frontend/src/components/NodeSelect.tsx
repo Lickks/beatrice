@@ -1,4 +1,5 @@
 import type { ControlPlaneNode } from "../api";
+import { enumLabel } from "../labels";
 
 export function nodeStatus(node: ControlPlaneNode): { label: string; tone: string; warning: string } {
   const status = String(node.status || "offline").toLowerCase();
@@ -11,7 +12,7 @@ export function nodeStatus(node: ControlPlaneNode): { label: string; tone: strin
   if (status === "offline") {
     return { label: "离线", tone: "danger", warning: "该节点当前离线，分配后用户将暂时无法连接。" };
   }
-  return { label: node.status || "未知", tone: "neutral", warning: "该节点状态未知，分配前请确认运行情况。" };
+  return { label: enumLabel(node.status), tone: "neutral", warning: "该节点状态未知，分配前请确认运行情况。" };
 }
 
 export default function NodeSelect({

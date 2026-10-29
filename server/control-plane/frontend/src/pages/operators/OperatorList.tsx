@@ -225,12 +225,12 @@ export default function OperatorList({
             onChange={setView}
             options={[{ value: "node", label: "按节点" }, { value: "group", label: "按分组" }, { value: "flat", label: "平铺" }]}
           />
-          <select aria-label="账号类型" className={`fsel${kind !== "all" ? " on" : ""}`} value={kind} onChange={(e) => setKind(e.target.value as KindFilter)}>
+          <select aria-label="账号类型" className={`acc-fsel${kind !== "all" ? " on" : ""}`} value={kind} onChange={(e) => setKind(e.target.value as KindFilter)}>
             <option value="all">全部类型</option>
             <option value="human">真人</option>
             <option value="ai">数字员工</option>
           </select>
-          <select aria-label="账号状态" className={`fsel${status !== "all" ? " on" : ""}`} value={status} onChange={(e) => setStatus(e.target.value as StatusFilter)}>
+          <select aria-label="账号状态" className={`acc-fsel${status !== "all" ? " on" : ""}`} value={status} onChange={(e) => setStatus(e.target.value as StatusFilter)}>
             <option value="all">全部状态</option>
             <option value="active">启用</option>
             <option value="suspended">已停用</option>
@@ -307,7 +307,7 @@ export default function OperatorList({
                     </div>
                     <span className="acc-row-end">
                       {pct !== undefined && pct >= QUOTA_TIGHT_PERCENT && (
-                        <span title={`5 小时 token 额度已用 ${pct}%`}><i className="dot warn" />{pct}%</span>
+                        <span title={`5 小时 Token 额度已用 ${pct}%`}><i className="dot warn" />{pct}%</span>
                       )}
                       {running ? <span title={`${running} 个会话运行中`}><i className="dot ok" />{running}</span> : null}
                     </span>

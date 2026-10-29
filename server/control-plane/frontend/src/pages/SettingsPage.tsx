@@ -8,6 +8,7 @@ import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { EmptyState, ErrorBar, RelTime, SettingsRow, StatusDot, Switch } from "../components/ui";
 import { IconRefresh } from "../icons";
+import { enumLabel } from "../labels";
 import {
   AUTH_LABELS,
   Note,
@@ -263,12 +264,13 @@ export default function SettingsPage() {
     if (!view.hasCatalog) return <StatusDot tone="warn">需要刷新 · 还没有目录</StatusDot>;
     return (
       <StatusDot tone={meta?.stale || meta?.last_error ? "warn" : "ok"}>
-        {source || "-"} · {view.models.length} 个{meta?.fetched_at && <> · <RelTime value={meta.fetched_at} /></>}
+        {enumLabel(source, "-")} · {view.models.length} 个{meta?.fetched_at && <> · <RelTime value={meta.fetched_at} /></>}
       </StatusDot>
     );
   };
   const releaseTopics = release ? (release.contentByLocale || release.content_by_locale)?.["zh-CN"]?.topics || [] : [];
   const engineReady = Boolean(settings?.engine?.ready);
+  const engineStatus = settings?.engine?.status;
   const authChanged = (engine: ModelEngine) => (engine === "codex" ? form.codexAuthMode !== saved.codexAuthMode : form.authMode !== saved.authMode);
 
   return (
@@ -290,10 +292,10 @@ export default function SettingsPage() {
             ) : (
               <>
                 <SettingsRow label="认证模式">
-                  <span className="srow-val">{MODEL_ENGINES.map((engine) => `${MODEL_ENGINE_LABELS[engine]} ${modes[engine]}`).join(" · ")}</span>
+                  <span className="srow-val">{MODEL_ENGINES.map((engine) => `${MODEL_ENGINE_LABELS[engine]} ${enumLabel(modes[engine])}`).join(" · ")}</span>
                 </SettingsRow>
-                <SettingsRow label="运行状态">
-                  <StatusDot tone={engineReady ? "ok" : "warn"}>{engineReady ? "ready" : settings.engine?.status || "-"}</StatusDot>
+                <SettingsRow label="引擎运行状态" desc="Claude Code / Codex 引擎能否正常出模型">
+                  <StatusDot tone={engineReady ? "ok" : engineStatus ? "warn" : "off"}>{engineReady ? "就绪" : enumLabel(engineStatus)}</StatusDot>
                 </SettingsRow>
                 {MODEL_ENGINES.map((engine) => (
                   <SettingsRow key={`oneshot-${engine}`} label={`${MODEL_ENGINE_LABELS[engine]} 辅助模型`}>
@@ -321,7 +323,7 @@ export default function SettingsPage() {
               <>
                 <SettingsRow label="当前版本"><span className="srow-val">{release.version}</span></SettingsRow>
                 <SettingsRow label="发布日期"><span className="srow-val">{release.date || "-"}</span></SettingsRow>
-                <SettingsRow label="状态"><span className="srow-val">{release.status || "-"}</span></SettingsRow>
+                <SettingsRow label="状态"><span className="srow-val">{enumLabel(release.status)}</span></SettingsRow>
                 <SettingsRow label="中文公告" desc={releaseTopics.map((topic) => topic.text).filter(Boolean).join("；") || "未填写"} />
               </>
             ) : (

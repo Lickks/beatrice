@@ -126,7 +126,7 @@ export function Chip({
   }, [open]);
   const set = value !== undefined && value !== null && value !== "";
   return (
-    <div className={`qchip${set ? " set" : ""}`} ref={ref}>
+    <div className={`qchip${set ? " is-set" : ""}`} ref={ref}>
       <button type="button" className="qchip-btn" onClick={() => setOpen((o) => !o)}>
         {set ? (
           <>

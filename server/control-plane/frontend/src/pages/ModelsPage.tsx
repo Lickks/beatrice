@@ -23,6 +23,7 @@ import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { Card, EmptyState, ErrorBar, PageBody, PageHeader, RelTime, Segmented, StatusDot, usePersistedState } from "../components/ui";
 import { IconPlus, IconRefresh } from "../icons";
+import { enumLabel } from "../labels";
 import ModelDetail, { modelView, type ModelTestView } from "./models/ModelDetail";
 import ModelFormModal, { type ModelDraft } from "./models/ModelFormModal";
 import {
@@ -264,14 +265,14 @@ export default function ModelsPage() {
     <StatusDot tone="warn">正在后台获取 {label} 模型目录，其他页面可继续使用</StatusDot>
   ) : needsRefresh ? (
     <StatusDot tone="warn">
-      {mismatch ? `需要刷新：目录是旧认证模式下取的，当前 ${label} 认证模式已变为 ${authMode}` : "需要刷新：当前没有可用目录"}
+      {mismatch ? `需要刷新：目录是旧认证模式下取的，当前 ${label} 认证模式已变为「${enumLabel(authMode)}」` : "需要刷新：当前没有可用目录"}
     </StatusDot>
   ) : (
     <>
       <StatusDot tone={meta.stale || meta.last_error ? "warn" : "ok"}>{meta.stale ? "展示的是上一次成功的目录" : "目录已就绪"}</StatusDot>
       {meta.node_id && <> · 来源节点 {nodeNames[meta.node_id] || meta.node_id}</>}
       {meta.fetched_at && <> · 获取于 <RelTime value={meta.fetched_at} /></>}
-      {catalog?.source && <> · {catalog.source}</>}
+      {catalog?.source && <> · {enumLabel(catalog.source)}</>}
     </>
   );
 
@@ -290,7 +291,7 @@ export default function ModelsPage() {
               type="button"
               className="secondary"
               disabled={probing || isSubscription || !hasCatalog}
-              title={isSubscription ? "订阅模式的档位来自官方目录，无需探测" : "对目录里每个模型真打一次上游，会产生少量 token 消耗"}
+              title={isSubscription ? "订阅模式的档位来自官方目录，无需探测" : "对目录里每个模型真打一次上游，会产生少量 Token 消耗"}
               onClick={() => setConfirmProbe(true)}
             >
               {probing ? "探测中…" : "探测档位"}
@@ -389,7 +390,7 @@ export default function ModelsPage() {
       <ConfirmDialog
         open={confirmProbe}
         title={`探测 ${label} 的推理档位？`}
-        body={<p className="muted">会对 {label} 目录里的每个模型真实请求一次上游，产生少量 token 消耗；探不出的模型保留原值。</p>}
+        body={<p className="muted">会对 {label} 目录里的每个模型真实请求一次上游，产生少量 Token 消耗；探不出的模型保留原值。</p>}
         confirmLabel="开始探测"
         onConfirm={() => void probeEfforts()}
         onCancel={() => setConfirmProbe(false)}

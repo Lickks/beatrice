@@ -143,7 +143,7 @@ export default function NodesWorkbench() {
       <button type="button" className="icon-btn" title="立即采集全部节点" aria-label="立即采集全部节点" disabled={loading} onClick={collectAll}><IconRefresh /></button>
       <button type="button" onClick={() => setCreateOpen(true)}><IconPlus />新建节点</button>
     </>} />
-    <div className={`nw${nodeId ? " has-sel" : ""}`}>
+    <div className={`nw-shell${nodeId ? " has-sel" : ""}`}>
       <aside className="nw-list-pane">
         <NodeList rows={rows} registrations={registrations} selectedId={nodeId} loading={loading && !loaded} busyId={busyId} latest={latest} versions={versions}
           filter={filter} onFilter={setFilter} onSelect={select} onDecide={(entry, approve, nameValue) => void onDecide(entry, approve, nameValue)} />

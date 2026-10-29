@@ -1,11 +1,11 @@
-// 详情头下面一排点一下就能改的属性格：状态、归属节点、模型分组、两种额度、最近登录。
+// 详情头下面一排点一下就能改的属性格：状态、归属节点、模型分组、两种额度。
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { setOperatorModelGroup, setOperatorNodeTokenQuota, setOperatorNodeWorkspaceQuota, type ModelGroup } from "../../api";
 import { nodeStatus } from "../../components/NodeSelect";
-import { InlineSelect, RelTime, StatusDot } from "../../components/ui";
-import { LIFECYCLE_DONE, isAi, lifecycleLabel, lifecycleOf, lifecycleTone, setOperatorLifecycle, type LifecycleTarget } from "../operatorShared";
-import { bytes, dotTone, pick, quotaInfo, quotaRaw, tokens } from "./data";
+import { InlineSelect, StatusDot } from "../../components/ui";
+import { LIFECYCLE_DONE, lifecycleLabel, lifecycleOf, lifecycleTone, setOperatorLifecycle, type LifecycleTarget } from "../operatorShared";
+import { bytes, dotTone, quotaInfo, quotaRaw, tokens } from "./data";
 import type { DetailCtx, QuotaKind } from "./types";
 
 function Cell({ label, extra, children }: { label: string; extra?: ReactNode; children: ReactNode }) {
@@ -42,7 +42,7 @@ export function QuotaCell({ ctx, kind }: { ctx: DetailCtx; kind: QuotaKind }) {
   const toRaw = (m: string): number | null => (m === "unlimited" ? 0 : null);
   const prevRaw = quotaRaw(kind, q);
   const save = (raw: number | null) => saveQuota(ctx, kind, raw);
-  const name = token ? "token 额度" : "工作区配额";
+  const name = token ? "Token 额度" : "工作区配额";
 
   return (
     <InlineSelect
@@ -75,7 +75,6 @@ export default function Attrs({ ctx }: { ctx: DetailCtx }) {
   const homeState = home ? nodeStatus(home) : null;
   const groupId = operator.model_group_id || "";
   const group = groups.find((item) => item.id === groupId);
-  const lastLogin = operator.last_login_at ?? pick(operator as Record<string, any>, "login.last_login_at");
 
   const setLife = (target: LifecycleTarget) =>
     ctx.run(() => setOperatorLifecycle(token, operator.id, target), LIFECYCLE_DONE[target], {
@@ -139,11 +138,8 @@ export default function Attrs({ ctx }: { ctx: DetailCtx }) {
         />
       </Cell>
 
-      <Cell label="5 小时 token 额度"><QuotaCell ctx={ctx} kind="token" /></Cell>
+      <Cell label="5 小时 Token 额度"><QuotaCell ctx={ctx} kind="token" /></Cell>
       <Cell label="工作区配额"><QuotaCell ctx={ctx} kind="workspace" /></Cell>
-      <Cell label="最近登录">
-        {isAi(operator) ? <span className="faint">数字员工不登录</span> : <RelTime value={lastLogin} empty="从未登录" />}
-      </Cell>
     </div>
   );
 }

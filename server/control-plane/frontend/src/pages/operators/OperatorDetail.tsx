@@ -17,7 +17,7 @@ import ConfirmDialog from "../../components/ConfirmDialog";
 import Modal from "../../components/Modal";
 import PasswordModal from "../../components/PasswordModal";
 import { Copyable, ErrorBar, InlineSelect, RelTime, StatusDot, toast } from "../../components/ui";
-import { IconBack, IconRefresh } from "../../icons";
+import { IconBack } from "../../icons";
 import {
   CONFIRM_BODY,
   isAi,
@@ -32,7 +32,7 @@ import {
 } from "../operatorShared";
 import Attrs, { saveQuota } from "./Attrs";
 import DangerTab from "./DangerTab";
-import { quotaInfo, quotaRaw } from "./data";
+import { pick, quotaInfo, quotaRaw } from "./data";
 import { MIGRATION_PHASES, nodeLabelOf } from "./migrationParts";
 import MigrationTab from "./MigrationTab";
 import OverviewTab from "./OverviewTab";
@@ -83,6 +83,7 @@ export default function OperatorDetail({
   const life = lifecycleOf(operator);
   const ai = isAi(operator);
   const assigned = !!operator.home_node_id;
+  const lastLogin = operator.last_login_at ?? pick(operator as Record<string, any>, "login.last_login_at");
 
   const loadNode = useCallback(async () => {
     if (!assigned) {
@@ -169,7 +170,7 @@ export default function OperatorDetail({
   };
 
   const q = quotaInfo(detail);
-  const quotaName = quotaKind === "token" ? "token 额度" : "工作区配额";
+  const quotaName = quotaKind === "token" ? "Token 额度" : "工作区配额";
   const nodeName = operator.home_node_name || nodeLabelOf(nodes, operator.home_node_id || "") || "未分配节点";
 
   return (
@@ -193,13 +194,13 @@ export default function OperatorDetail({
               </span>
               <span>ID <Copyable text={operator.id}>{operator.id.length > 12 ? `${operator.id.slice(0, 8)}…` : operator.id}</Copyable></span>
               <span>创建于 <RelTime value={operator.created_at} /></span>
+              <span>最近登录 {ai ? <span className="faint">数字员工不登录</span> : <RelTime value={lastLogin} empty="从未登录" />}</span>
             </div>
           </div>
         </div>
         <div className="acc-head-act">
           {!ai && <button type="button" className="secondary" disabled={busy} onClick={() => setConfirm("reset")}>重置密码</button>}
           <Link className="btn secondary" to={`/logs?operator=${encodeURIComponent(operator.username)}`}>查看日志</Link>
-          <button type="button" className="iconb" title="刷新" aria-label="刷新" disabled={busy} onClick={() => void reloadAll()}><IconRefresh /></button>
           <div className="acc-more">
             <InlineSelect
               value=""

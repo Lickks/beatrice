@@ -53,7 +53,7 @@
 .nw-menu-item small { font-size: 11px; color: var(--t4); }
 
 /* ── 主从布局 ── */
-.nw { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; align-items: start; }
+.nw-shell { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; align-items: start; }
 .nw-list-pane { position: sticky; top: 80px; max-height: calc(100vh - 96px); overflow: auto; }
 .nw-main { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .nw-list { display: flex; flex-direction: column; gap: 12px; }
@@ -91,12 +91,16 @@
 .nw-stats b small { font-size: 12px; color: var(--t3); font-weight: 400; }
 .nw-stats b.sm { font-size: 14px; line-height: 28px; }
 .nw-table-wrap, .nw-tw { overflow-x: auto; }
-.nw-table { min-width: 720px; }
+.nw-table { min-width: 780px; }
+.nw-table th, .nw-table td { padding-left: 10px; padding-right: 10px; }
 .nw-table th.r, .nw-table td.r { text-align: right; }
 .nw-table tr.clickable { cursor: pointer; }
 .nw-table tr.off { opacity: 0.65; }
-.nw-table td { white-space: normal; vertical-align: middle; }
-.nw-table .meter { min-width: 96px; }
+.nw-table th, .nw-table td { white-space: nowrap; vertical-align: middle; }
+.nw-table td:first-child { min-width: 150px; max-width: 220px; }
+.nw-table td:first-child > * { display: block; overflow: hidden; text-overflow: ellipsis; }
+.nw-table td .nw-sub { max-width: 240px; white-space: normal; }
+.nw-table .meter { min-width: 0; width: 76px; }
 .nw-tname { font-weight: 500; }
 .nw-taddr { font-size: 11px; color: var(--t3); }
 .nw-table th button.sortb, .nw-acc .gr.th button.sortb { min-height: 0; height: 20px; padding: 0; border: 0; background: none; color: inherit; font-size: inherit; font-weight: 400; gap: 2px; justify-content: flex-start; }
@@ -198,9 +202,9 @@ button.nw-tile:hover:not(:disabled) { background: var(--hover); border-color: va
   .nw-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 900px) {
-  .nw { grid-template-columns: minmax(0, 1fr); }
+  .nw-shell { grid-template-columns: minmax(0, 1fr); }
   .nw-list-pane { position: static; max-height: none; }
-  .nw.has-sel .nw-list-pane { display: none; }
-  .nw:not(.has-sel) .nw-main { display: none; }
+  .nw-shell.has-sel .nw-list-pane { display: none; }
+  .nw-shell:not(.has-sel) .nw-main { display: none; }
   .nw-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

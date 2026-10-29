@@ -39,7 +39,7 @@ export default function OverviewTab({ ctx }: { ctx: DetailCtx }) {
     <div className="acc-cards">
       <Block title="额度">
         <div className="acc-quota">
-          <div className="acc-quota-l">5 小时 token 额度</div>
+          <div className="acc-quota-l">5 小时 Token 额度</div>
           {nodeError ? unavailable : q.tokenPct === null ? (
             <span>本档已用 {tokens(q.tokenUsed)} · 不限</span>
           ) : (
@@ -91,14 +91,14 @@ export default function OverviewTab({ ctx }: { ctx: DetailCtx }) {
                 const n = Number(d.total_tokens || 0);
                 const day = String(d.day || d.date || i);
                 return (
-                  <div className="acc-mini-col" key={day} title={`${day}: ${tokens(n)} tokens`}>
+                  <div className="acc-mini-col" key={day} title={`${day}: ${tokens(n)} Token`}>
                     <i style={{ height: `${Math.max(Math.round((n / maxDay) * 100), n ? 4 : 0)}%` }} />
                     <span>{day.slice(-2)}</span>
                   </div>
                 );
               })}
             </div>
-            <div className="muted">合计 {tokens(weekTokens)} tokens</div>
+            <div className="muted">合计 {tokens(weekTokens)} Token</div>
           </>
         ) : (
           <p className="muted acc-empty">节点没有返回近 7 天用量。</p>
