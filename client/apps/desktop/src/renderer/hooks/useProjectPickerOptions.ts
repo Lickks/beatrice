@@ -1,7 +1,14 @@
 import { useMemo } from 'react';
 
 import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
-import { extractDisplayName } from '@/features/cc-agent/lib/projectGrouping';
+import {
+  extractDisplayName,
+  normalizeProjectAliases,
+  projectIdentityKey,
+  projectIdentityKeyForSession,
+  projectKeyComparisonKey,
+} from '@/features/cc-agent/lib/projectGrouping';
+import { useProjectAliases } from '@/features/cc-agent/hooks/useProjectAliases';
 import { useKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
 import { useRecentWorkdirs } from '@/hooks/useRecentWorkdirs';
 import { isAwbDefaultWorkdir } from '../../shared/awbProfile';
@@ -38,8 +45,22 @@ export function useProjectPickerOptions(): FolderPickerOption[] {
   const productMode = awbRequireRemoteWorkspace();
   const { entries } = useRecentWorkdirs();
   const knownAwbProjects = useKnownAwbProjects();
+  const { aliases } = useProjectAliases();
+  const localPlatform = window.electronAPI.platform;
 
   return useMemo<FolderPickerOption[]>(() => {
+    const projectAliases = normalizeProjectAliases(aliases, localPlatform);
+    // AWB / SSH 项目的改名按侧栏同一套项目身份键取:产品模式下 picker 不出本机路径,
+    // 本机 workingDir 那套键匹配不到 AWB 工作区与 SSH 项目。
+    const aliasFor = (workingDir: string, remoteHostId: string | null): string | null => {
+      const projectKey = projectIdentityKeyForSession({
+        workingDir,
+        remoteHostId,
+        deviceLinkDeviceId: null,
+      });
+      if (!projectKey) return null;
+      return projectAliases.get(projectKeyComparisonKey(projectKey, localPlatform) ?? projectKey) ?? null;
+    };
     if (productMode) {
       const workspaces = knownAwbProjects
         .filter((project) => !project.host)
@@ -47,7 +68,7 @@ export function useProjectPickerOptions(): FolderPickerOption[] {
         .map<FolderPickerOption>((project) => ({
           key: `awb:${project.name}`,
           path: `awb://${project.name}`,
-          name: project.name,
+          name: aliasFor(project.workingDir, 'awb') ?? project.name,
           description: `awb://${project.name}`,
           awbWorkspace: true,
         }));
@@ -56,7 +77,7 @@ export function useProjectPickerOptions(): FolderPickerOption[] {
         .map<FolderPickerOption>((project) => ({
           key: `ssh:${project.workingDir}`,
           path: project.workingDir,
-          name: project.name,
+          name: aliasFor(project.workingDir, project.host) ?? project.name,
           description: project.hostLabel ?? project.host ?? '',
           sshProject: true,
         }));
@@ -66,14 +87,16 @@ export function useProjectPickerOptions(): FolderPickerOption[] {
     return entries.map((entry, idx) => {
       const posix = posixAll[idx];
       const { name } = extractDisplayName(posix, posixAll);
+      const projectKey = projectIdentityKey('local', entry.path, null);
+      const alias = projectAliases.get(projectKeyComparisonKey(projectKey, localPlatform) ?? projectKey);
       return {
         path: entry.path,
-        name,
+        name: alias ?? name,
         description: posix,
         missing: entry.exists === false,
       };
     });
-  }, [productMode, knownAwbProjects, entries]);
+  }, [productMode, knownAwbProjects, entries, aliases, localPlatform]);
 }
 
 export function getProjectPickerDisplayName(
