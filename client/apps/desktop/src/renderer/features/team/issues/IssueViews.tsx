@@ -8,7 +8,7 @@
  */
 import { AlertTriangle, CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, FolderKanban, MoreHorizontal, Plus } from 'lucide-react';
 import { SortableContext } from '@dnd-kit/sortable';
-import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ElementType, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject, type ComponentProps } from 'react';
+import { forwardRef, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ElementType, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject, type ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -33,7 +33,6 @@ import {
   positionAt,
   resolveDrop,
   shiftStrategy,
-  SortableItem,
   useDragBinding,
   useIssueDnd,
   type BoardColumn,
@@ -427,10 +426,14 @@ export function IssueListView({
   const { columns, effective } = useGroups(issues, grouping, ordered);
   // 用户点过的组按点的来；没点过的：有任务展开、空组收起
   const [open, setGroupOpen] = useGroupOpen(openKey);
-  const groups: DndGroup[] = columns.map((col) => {
-    const items = issues.filter(col.has);
-    return { key: col.key, col, items, fixed: !(open[col.key] ?? (paging?.total(col.key) ?? items.length) > 0) };
-  });
+  const groups: DndGroup[] = useMemo(
+    () =>
+      columns.map((col) => {
+        const items = issues.filter(col.has);
+        return { key: col.key, col, items, fixed: !(open[col.key] ?? (paging?.total(col.key) ?? items.length) > 0) };
+      }),
+    [columns, issues, open, paging],
+  );
   const dnd = useIssueDnd({ groups, reorderable, blockedFor, onMove, onPatch, tv: t });
   const draggable = !!(onMove || onPatch);
   const dragged = dnd.active;
@@ -514,7 +517,7 @@ export function IssueListView({
                     selected={marks.selected?.has(issue.id)}
                     selecting={selecting}
                     highlight={marks.highlightId === issue.id}
-                    onSelect={onSelect && ((on) => onSelect([issue.id], on))}
+                    onSelectIds={onSelect}
                     activity={marks.activity?.get(issue.id)}
                   />
                 ))}
@@ -529,10 +532,22 @@ export function IssueListView({
 }
 
 /** 列表里的一行：可拖、让位 */
-function SortableRow({ groupKey, disabled, ...props }: ComponentProps<typeof IssueRow> & { groupKey: string; disabled: boolean }) {
+const SortableRow = memo(function SortableRow({
+  groupKey,
+  disabled,
+  onSelectIds,
+  ...props
+}: Omit<ComponentProps<typeof IssueRow>, 'onSelect' | 'drag'> & {
+  groupKey: string;
+  disabled: boolean;
+  /** 勾选这一行：和整组共用同一个回调，行自己带上 id，行的 props 才稳定 */
+  onSelectIds?: (ids: string[], on: boolean) => void;
+}) {
   const drag = useDragBinding(props.issue.id, groupKey, disabled);
-  return <IssueRow {...props} drag={drag} />;
-}
+  const id = props.issue.id;
+  const onSelect = useMemo(() => onSelectIds && ((on: boolean) => onSelectIds([id], on)), [onSelectIds, id]);
+  return <IssueRow {...props} onSelect={onSelect} drag={drag} />;
+});
 
 /** 拖着走的那一行（DragOverlay）：编号 + 标题的小条 */
 function RowOverlay({ issue }: { issue: TeamIssue }) {
@@ -551,7 +566,7 @@ function RowOverlay({ issue }: { issue: TeamIssue }) {
  * 标题至少留 120px、单行省略、悬停看全文；项目最宽 200px，窗口窄于 1100px 只留图标和前几个字，再窄就不显示；
  * 标题右边的元信息各占一列固定宽度、靠右，这一行没有就留空位，上下行对得齐。运行状态那一列只在列表里有任务在工作 / 运行失败时留（`runColumn`）。
  */
-export function IssueRow({
+export const IssueRow = memo(function IssueRow({
   issue,
   onOpen,
   display = DEFAULT_DISPLAY,
@@ -695,7 +710,7 @@ export function IssueRow({
       <IssueActionsMenu issue={issue} ctx={ctx} />
     </div>
   );
-}
+});
 
 // ---------------------------------------------------------------------------
 // 看板
@@ -825,31 +840,37 @@ function useGroups(
     ? catalog.properties.find((p) => `property:${p.id}` === grouping && p.type === 'select')
     : undefined;
   const effective: BoardGrouping = grouping.startsWith('property:') && !property ? 'status' : grouping;
-  const columns: BoardColumn[] =
-    effective === 'status'
-      ? columnsFor(catalog.statuses, issues, ordered).map((s) => ({
-          key: s.key,
-          name: label(s),
-          status: s.key,
-          tint: s.color || undefined,
-          header: (
-            <>
-              <StatusIcon status={s} />
-              {label(s)}
-            </>
-          ),
-          has: (x) => x.status === s.key,
-        }))
-      : groupColumns(issues, effective, {
-          actorName: catalog.actorName,
-          projectTitle: (id) => catalog.projects.find((p) => p.id === id)?.title,
-          property,
-          labels: {
-            noAssignee: t('assignee.none'),
-            noProject: t('project.none'),
-            noValue: tv('filter.noValue'),
-          },
-        });
+  // 列带着 JSX 和过滤函数：每次渲染重建会让下游的分组 / 行全部重算，输入没变就沿用上一份
+  const columns: BoardColumn[] = useMemo(
+    () =>
+      effective === 'status'
+        ? columnsFor(catalog.statuses, issues, ordered).map((s) => ({
+            key: s.key,
+            name: label(s),
+            status: s.key,
+            tint: s.color || undefined,
+            header: (
+              <>
+                <StatusIcon status={s} />
+                {label(s)}
+              </>
+            ),
+            has: (x) => x.status === s.key,
+          }))
+        : groupColumns(issues, effective, {
+            actorName: catalog.actorName,
+            projectTitle: (id) => catalog.projects.find((p) => p.id === id)?.title,
+            property,
+            labels: {
+              noAssignee: t('assignee.none'),
+              noProject: t('project.none'),
+              noValue: tv('filter.noValue'),
+            },
+          }),
+    // label 每次渲染都是新函数，它只随 t（语言）变
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [issues, ordered, effective, property, catalog.statuses, catalog.projects, catalog.actorName, t, tv],
+  );
   return { columns, effective };
 }
 
@@ -1079,18 +1100,23 @@ export function IssueBoardView({
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const { columns, effective } = useGroups(issues, grouping, ordered);
   const firstKey = firstTask && onCreate ? (columns.find((c) => c.key === 'todo') ?? columns.find((c) => createDefaults(c)))?.key : undefined;
-  const collapsed = new Set(
-    collapseEmpty ? columns.filter((c) => c.key !== firstKey && !expanded.has(c.key) && !issues.some(c.has)).map((c) => c.key) : [],
+  const collapsed = useMemo(
+    () => new Set(collapseEmpty ? columns.filter((c) => c.key !== firstKey && !expanded.has(c.key) && !issues.some(c.has)).map((c) => c.key) : []),
+    [collapseEmpty, columns, firstKey, expanded, issues],
   );
   const expand = (key: string) => setExpanded((s) => new Set(s).add(key));
   const boardRef = useRef<HTMLDivElement>(null);
   const edges = useScrollEdges(boardRef, columns.map((c) => c.name), ':scope > *');
   const pan = useBoardDragPan(boardRef);
-  const groups: DndGroup[] = columns.map((col) => {
-    const items = issues.filter(col.has);
-    if (col.status !== undefined) items.sort((a, b) => a.position - b.position);
-    return { key: col.key, col, items, fixed: collapsed.has(col.key) };
-  });
+  const groups: DndGroup[] = useMemo(
+    () =>
+      columns.map((col) => {
+        const items = issues.filter(col.has);
+        if (col.status !== undefined) items.sort((a, b) => a.position - b.position);
+        return { key: col.key, col, items, fixed: collapsed.has(col.key) };
+      }),
+    [columns, issues, collapsed],
+  );
   const dnd = useIssueDnd({
     groups,
     reorderable,
@@ -1236,25 +1262,22 @@ export function IssueBoardView({
                 )}
                 <SortableContext items={dnd.idsOf(g)} strategy={shiftStrategy(reorderable && col.status !== undefined)}>
                   {shown.map((issue) => (
-                    <SortableItem key={issue.id} id={issue.id} groupKey={key} disabled={false}>
-                      {(dragging) => (
-                        <IssueCard
-                          issue={issue}
-                          display={display}
-                          showProject={effective !== 'project'}
-                          showAssignee={effective !== 'assignee'}
-                          working={marks.working?.get(issue.id)}
-                          activity={marks.activity?.get(issue.id)}
-                          failed={marks.failed?.get(issue.id)}
-                          onOpenRun={marks.onOpenRun}
-                          selected={marks.selected?.has(issue.id)}
-                          highlight={marks.highlightId === issue.id}
-                          dragging={dragging}
-                          onOpen={onOpen}
-                          onEdit={onPatch}
-                        />
-                      )}
-                    </SortableItem>
+                    <SortableCard
+                      key={issue.id}
+                      groupKey={key}
+                      issue={issue}
+                      display={display}
+                      showProject={effective !== 'project'}
+                      showAssignee={effective !== 'assignee'}
+                      working={marks.working?.get(issue.id)}
+                      activity={marks.activity?.get(issue.id)}
+                      failed={marks.failed?.get(issue.id)}
+                      onOpenRun={marks.onOpenRun}
+                      selected={marks.selected?.has(issue.id)}
+                      highlight={marks.highlightId === issue.id}
+                      onOpen={onOpen}
+                      onEdit={onPatch}
+                    />
                   ))}
                 </SortableContext>
                 <LoadMoreFooter paging={paging} groupKey={key} />
@@ -1305,7 +1328,17 @@ function AssigneeSlot({ issue, onEdit, children }: { issue: TeamIssue; onEdit?: 
  * 底栏只有一行：左边负责人头像 + 名字（占满剩下的宽度，放不下 4 个字就只留头像、名字在悬停提示里），右边更新时间（悬停看具体时间）。
  * 最近一次运行失败的：左边 2px 红边，底栏右边换成「⚠ 运行失败」标签（点它看执行记录）。
  */
-function IssueCard({
+/** 看板列里一张卡的外壳：可拖、让位（`data-board-card` 让「按住空白处平移」不抢它的按下）。memo 过：别的卡变了它不重画 */
+const SortableCard = memo(function SortableCard({ groupKey, ...props }: Omit<ComponentProps<typeof IssueCard>, 'dragging' | 'overlay'> & { groupKey: string }) {
+  const drag = useDragBinding(props.issue.id, groupKey, false);
+  return (
+    <div ref={drag.ref} style={drag.style} data-board-card="" {...drag.listeners}>
+      <IssueCard {...props} dragging={drag.dragging} />
+    </div>
+  );
+});
+
+const IssueCard = memo(function IssueCard({
   issue,
   display = DEFAULT_DISPLAY,
   showProject,
@@ -1455,4 +1488,4 @@ function IssueCard({
     {!overlay && <IssueActionsMenu issue={issue} ctx={ctx} />}
     </>
   );
-}
+});
