@@ -244,8 +244,12 @@ export function IssuePeekHost({ peek, children }: { peek: IssuePeek; children: R
       {children}
       {peekId && (
         <>
-          {/* 正在预览的那行 / 卡片：浅品牌色底 + 左边一道竖线（照 Multica PEEKED_ROW_CLASS）；按 id 选，不用每行订阅 */}
-          <style>{`[data-issue-id=${JSON.stringify(peekId)}]:not([data-issue-peek] *){background-color:color-mix(in srgb,var(--accent-cta-bg) 8%,var(--surface));box-shadow:inset 2px 0 0 var(--accent-cta-bg)}`}</style>
+          {/* 正在预览的那行 / 卡片：浅品牌色底；行（非 button）左边加一道竖线，看板卡片（button）改成整圈品牌色描边；按 id 选，不用每行订阅 */}
+          <style>{(() => {
+            const sel = `[data-issue-id=${JSON.stringify(peekId)}]`;
+            const out = ':not([data-issue-peek] *)';
+            return `${sel}${out}{background-color:color-mix(in srgb,var(--accent-cta-bg) 8%,var(--surface))}${sel}:not(button)${out}{box-shadow:inset 2px 0 0 var(--accent-cta-bg)}button${sel}${out}{border-color:var(--accent-cta-bg)}`;
+          })()}</style>
           <IssuePeekPanel key="peek" issueId={peekId} peek={peek} host={hostRef} />
         </>
       )}
