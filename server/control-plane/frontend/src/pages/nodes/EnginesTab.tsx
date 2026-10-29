@@ -182,7 +182,7 @@ export default function EnginesTab({
             return <tr key={id}>
               <td className="main"><code>{id}</code></td><td>{model.display_name || model.name || "-"}</td>
               <td className="r">{number(model.context_window)?.toLocaleString("zh-CN") || "不可用"}</td><td>{model.default_effort || "-"}</td>
-              <td className="nw-acts"><button type="button" className="secondary sm" disabled={busy || !id} onClick={() => void action(async () => { const result = await testNodeModelConnection(token!, nodeId, id); if (!result?.ok) throw new Error(String(result?.detail || result?.code || `${id} 连接测试失败`)); }, `${id} 连接测试通过`)}>连接测试</button></td>
+              <td className="nw-acts"><button type="button" className="secondary sm" disabled={busy || !id} onClick={() => void action(async () => { const result = await testNodeModelConnection(token!, nodeId, engine, id); if (!result?.ok) throw new Error(String(result?.detail || result?.code || `${id} 连接测试失败`)); }, `${id} 连接测试通过`)}>连接测试</button></td>
             </tr>;
           })}</tbody>
         </table></div>}

@@ -456,10 +456,10 @@ export function refreshNodeModelCatalog(token: string, nodeId: string) {
   return rpc<AdminData>(token, "admin_node_model_catalog_refresh", nodeParams(nodeId));
 }
 
-export function testNodeModelConnection(token: string, nodeId: string, modelId?: string) {
+export function testNodeModelConnection(token: string, nodeId: string, engine: ModelEngine, modelId: string) {
   return rpc<AdminData>(token, "admin_node_model_connection_test", nodeParams(
     nodeId,
-    modelId ? { model_id: modelId } : {}
+    { engine, model_id: modelId }
   ));
 }
 
