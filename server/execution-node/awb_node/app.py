@@ -440,15 +440,12 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             gateway_proxy = None
         set_gateway_proxy(gateway_proxy)
 
-    from awb_node.engine_update import EngineRuntimeManager
+    from awb_node.engine_update import EngineRuntimeManager, explicit_engine_binaries as explicit_engine_binaries_from_env
     engine_updates = EngineRuntimeManager(Path(settings.data_dir))
-    explicit_engine_binaries = {
-        engine for engine, env_name in ((ENGINE_CLAUDE, "AWB_CLAUDE_BIN"), (ENGINE_CODEX, "AWB_CODEX_BIN"))
-        if os.environ.get(env_name)
-    }
-    if not os.environ.get("AWB_CLAUDE_BIN"):
+    explicit_engine_binaries = explicit_engine_binaries_from_env(os.environ)
+    if ENGINE_CLAUDE not in explicit_engine_binaries:
         os.environ["AWB_CLAUDE_BIN"] = str(engine_updates.root / "claude" / "current" / "node_modules" / ".bin" / "claude") if engine_updates.binary_path("claude") else "claude"
-    if not os.environ.get("AWB_CODEX_BIN"):
+    if ENGINE_CODEX not in explicit_engine_binaries:
         os.environ["AWB_CODEX_BIN"] = str(engine_updates.root / "codex" / "current" / "codex") if engine_updates.binary_path("codex") else "/opt/awb/codex/packages/standalone/current/codex"
     ccmgr = CcMgrHost(settings)
     codex_host = CodexHost(settings)

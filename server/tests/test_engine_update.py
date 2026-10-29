@@ -824,3 +824,119 @@ def test_control_plane_rolls_back_only_chosen_nodes(tmp_path: Path) -> None:
         assert [url for url in calls if "node-b" in url], calls
         with pytest.raises(AssertionError, match="unknown node"):
             rpc("admin_engine_update_rollback", {"engine": "claude", "node_ids": ["node-nope"]})
+
+
+def _claude_manager(tmp_path: Path, *, unreachable: tuple[str, ...] = ()):  # noqa: ANN202
+    """npm 源按前缀可达/不可达；返回 (manager, 访问过的 url, npm install 的参数)。"""
+    import base64
+    import hashlib
+
+    tarball = b"placeholder"
+    digest = "sha512-" + base64.b64encode(hashlib.sha512(tarball).digest()).decode()
+    requests: list[str] = []
+    installs: list[list[str]] = []
+
+    class Body:
+        def __init__(self, data: bytes) -> None:
+            self.data = data
+
+        def __enter__(self) -> "Body":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self, size: int = -1) -> bytes:
+            chunk, self.data = (self.data, b"") if size < 0 else (self.data[:size], self.data[size:])
+            return chunk
+
+    def urlopen(request, timeout=None):  # noqa: ANN001
+        url = request if isinstance(request, str) else request.full_url
+        requests.append(url)
+        if url.startswith(unreachable):
+            raise TimeoutError("The read operation timed out")
+        if url.endswith(".tgz"):
+            return Body(tarball)
+        host = url.split("/@")[0]
+        return Body(json.dumps({"dist": {"tarball": f"{host}/x.tgz", "integrity": digest}}).encode())
+
+    def run(args, **kwargs):  # noqa: ANN001, ANN003
+        if args[:2] == ["npm", "install"]:
+            installs.append(list(args))
+            raise subprocess.TimeoutExpired(cmd=args, timeout=1)
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    return EngineRuntimeManager(tmp_path, urlopen=urlopen, command_runner=run), requests, installs
+
+
+def test_npm_falls_back_to_mirror_when_official_registry_unreachable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("AWB_ENGINE_NPM_REGISTRY", raising=False)
+    manager, requests, installs = _claude_manager(tmp_path, unreachable=("https://registry.npmjs.org",))
+    with pytest.raises(EngineUpdateError) as excinfo:
+        manager.apply("claude", "2.1.280")
+    assert excinfo.value.code == "install_timeout", "元数据和 tgz 都从镜像取到了，只是桩里的 npm install 超时"
+    assert requests[0].startswith("https://registry.npmjs.org/") and requests[1].startswith("https://registry.npmmirror.com/")
+    assert installs[0][installs[0].index("--registry") + 1] == "https://registry.npmmirror.com", "npm 拉依赖要走取到元数据的同一个源"
+
+
+def test_configured_registry_is_used_alone_and_passed_to_npm_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AWB_ENGINE_NPM_REGISTRY", "http://npm.internal:4873/")
+    manager, requests, installs = _claude_manager(tmp_path)
+    with pytest.raises(EngineUpdateError):
+        manager.apply("claude", "2.1.280")
+    assert all(url.startswith("http://npm.internal:4873/") for url in requests)
+    assert installs[0][installs[0].index("--registry") + 1] == "http://npm.internal:4873"
+
+    manager, requests, _ = _claude_manager(tmp_path / "down", unreachable=("http://npm.internal:4873",))
+    with pytest.raises(EngineUpdateError, match="metadata unavailable") as excinfo:
+        manager.apply("claude", "2.1.280")
+    assert excinfo.value.code == "resolve_failed"
+    assert len(requests) == 1, "管理员指定了源就不偷偷换别的源"
+
+
+def test_all_registries_unreachable_reports_every_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("AWB_ENGINE_NPM_REGISTRY", raising=False)
+    manager, _, _ = _claude_manager(tmp_path, unreachable=("https://",))
+    with pytest.raises(EngineUpdateError) as excinfo:
+        manager.apply("claude", "2.1.280")
+    assert "registry.npmjs.org" in str(excinfo.value) and "registry.npmmirror.com" in str(excinfo.value)
+
+
+def test_default_engine_binary_names_are_not_explicit_overrides() -> None:
+    from awb_node.engine_update import explicit_engine_binaries
+
+    assert explicit_engine_binaries({}) == set()
+    assert explicit_engine_binaries({"AWB_CLAUDE_BIN": "claude", "AWB_CODEX_BIN": "/opt/awb/codex/packages/standalone/current/codex"}) == set()
+    assert explicit_engine_binaries({"AWB_CLAUDE_BIN": "/usr/local/bin/claude-pinned"}) == {"claude"}
+    assert explicit_engine_binaries({"AWB_CODEX_BIN": "/srv/codex"}) == {"codex"}
+
+
+def test_network_failure_is_retried_later_but_override_failure_is_not(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from awb_node import agent as agent_module
+    from awb_node.agent import NodeAgent
+
+    monkeypatch.setattr(agent_module, "_ENGINE_UPDATE_RETRY_SEC", 0.05)
+    attempts: list[str] = []
+
+    def apply(payload: dict) -> None:
+        attempts.append(payload["engine"])
+        if payload["engine"] == "claude":
+            raise NodeOpsError("engine binary is explicitly managed on this node", "engine_binary_overridden")
+        raise NodeOpsError("metadata unavailable", "resolve_failed")
+
+    desired = {"result": {"node": {"id": "n"}, "engine_update": {"generation": 3, "targets": {"claude": "2.1.4", "codex": "0.9.1"}}}}
+    settings = SimpleNamespace(node_id="n", node_name="n", node_public_url="https://n.example", control_plane_url="https://cp.example", node_credential="c")
+
+    async def run() -> None:
+        agent = NodeAgent(settings, snapshot=lambda: {}, apply_engine_update=apply, transport=lambda url, payload, credential: desired)
+        await agent.register_once()
+        await asyncio.sleep(0.2)
+        await agent.heartbeat_once()
+        await asyncio.sleep(0.2)
+
+    asyncio.run(run())
+    assert attempts.count("claude") == 1, "手工指定二进制重试也不会好，同一轮只试一次"
+    assert attempts.count("codex") >= 2, "下载 / 解析失败过一阵要自动再试"

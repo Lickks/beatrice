@@ -12,6 +12,9 @@ from awb_node.node_credential import resolve_credential
 
 log = logging.getLogger("awb.node-agent")
 
+_ENGINE_UPDATE_RETRYABLE = frozenset({"resolve_failed", "download_failed", "download_timeout", "integrity_failed", "install_timeout", "install_failed"})
+_ENGINE_UPDATE_RETRY_SEC = 5 * 60
+
 
 class NodeAgentError(RuntimeError):
     """``status`` / ``code`` / ``detail`` 在控制面回了 HTTP 错误时才有，调用方据此转述原因。"""
@@ -178,7 +181,9 @@ class NodeAgent:
                             continue
                         self._engine_reconcile_keys.add(key)
                         asyncio.create_task(
-                            self._run_engine_update({"engine": engine, "version": str(version), "task_id": f"{generation}:{engine}"}),
+                            self._run_engine_update(
+                                {"engine": engine, "version": str(version), "task_id": f"{generation}:{engine}"}, key,
+                            ),
                             name=f"engine-update-{engine}-{generation}",
                         )
         desired = payload.get("runtime_config") if isinstance(payload, dict) else None
@@ -200,13 +205,21 @@ class NodeAgent:
         payload = response.get("result") if isinstance(response.get("result"), dict) else response
         return payload if isinstance(payload, dict) else {}
 
-    async def _run_engine_update(self, payload: dict[str, Any]) -> None:
+    async def _run_engine_update(self, payload: dict[str, Any], key: str) -> None:
         if self.apply_engine_update is None:
             return
         try:
             await asyncio.to_thread(self.apply_engine_update, payload)
         except Exception as error:  # noqa: BLE001
-            log.warning("engine update reconcile failed engine=%s: %s", payload.get("engine"), error)
+            code = getattr(error, "code", None)
+            retry = code in _ENGINE_UPDATE_RETRYABLE
+            log.warning(
+                "engine update reconcile failed engine=%s code=%s: %s%s", payload.get("engine"), code, error,
+                f" (retry in {_ENGINE_UPDATE_RETRY_SEC // 60} min)" if retry else "",
+            )
+            if retry:
+                # 网络类失败过一会儿自动再试同一轮目标；其余（手工指定二进制、版本非法等）重试也不会好。
+                asyncio.get_running_loop().call_later(_ENGINE_UPDATE_RETRY_SEC, self._engine_reconcile_keys.discard, key)
 
     async def register_once(self) -> dict[str, Any]:
         response = await asyncio.to_thread(

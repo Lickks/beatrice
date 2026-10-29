@@ -31,6 +31,10 @@ _CODEX_NPM_PLATFORMS = {"x86_64": ("linux-x64", "x86_64-unknown-linux-musl"), "a
 # 节点会一直停在 downloading。Codex 包约 160MB，正常链路不到一分钟；10 分钟相当于
 # 要求不低于约 270KB/s，再慢就判失败交给管理员重试。
 _DOWNLOAD_DEADLINE_SEC = 10 * 60
+# 没配 AWB_ENGINE_NPM_REGISTRY 时按顺序试：官方源不通（国内常见）就退到镜像。
+_DEFAULT_NPM_REGISTRIES = ("https://registry.npmjs.org", "https://registry.npmmirror.com")
+# 镜像里的默认引擎路径。环境变量等于它们不算管理员手工指定，节点照常自己更新。
+_DEFAULT_ENGINE_BINARIES = {ENGINE_CLAUDE: "claude", ENGINE_CODEX: "/opt/awb/codex/packages/standalone/current/codex"}
 
 
 class EngineUpdateError(RuntimeError):
@@ -44,6 +48,20 @@ def _version(value: Any) -> str:
     if not _VERSION_RE.fullmatch(result):
         raise EngineUpdateError(f"invalid engine version: {result}", "invalid_version")
     return result
+
+
+def explicit_engine_binaries(environ: Any) -> set[str]:
+    """管理员用 AWB_CLAUDE_BIN / AWB_CODEX_BIN 指到默认值以外的路径的引擎，更新器不碰。"""
+    return {
+        engine
+        for engine, env_name in ((ENGINE_CLAUDE, "AWB_CLAUDE_BIN"), (ENGINE_CODEX, "AWB_CODEX_BIN"))
+        if (environ.get(env_name) or "").strip() not in {"", _DEFAULT_ENGINE_BINARIES[engine]}
+    }
+
+
+def _npm_registries() -> list[str]:
+    configured = os.environ.get("AWB_ENGINE_NPM_REGISTRY")
+    return [configured.rstrip("/")] if configured else list(_DEFAULT_NPM_REGISTRIES)
 
 
 def _hash_file(path: Path, algorithm: str = "sha256") -> str:
@@ -176,37 +194,43 @@ class EngineRuntimeManager:
         except (OSError, urllib.error.URLError) as error:
             raise EngineUpdateError(f"download failed: {url}: {error}", "download_failed") from error
 
-    def _npm_metadata(self, package: str, version: str) -> dict[str, Any]:
-        registry = os.environ.get("AWB_ENGINE_NPM_REGISTRY") or "https://registry.npmjs.org"
-        url = f"{registry.rstrip('/')}/{package.replace('/', '%2f')}/{version}"
-        try:
-            with self._urlopen(url, timeout=30) as response:
-                value = json.loads(response.read())
-        except Exception as error:  # noqa: BLE001
-            raise EngineUpdateError(f"{package} package metadata unavailable: {error}", "resolve_failed") from error
-        if not isinstance(value, dict) or not isinstance(value.get("dist"), dict):
-            raise EngineUpdateError(f"{package} package metadata is invalid", "resolve_failed")
-        return value
+    def _npm_metadata(self, package: str, version: str) -> tuple[dict[str, Any], str]:
+        """返回 (元数据, 取到它的 registry)。"""
+        failures: list[str] = []
+        for registry in _npm_registries():
+            url = f"{registry}/{package.replace('/', '%2f')}/{version}"
+            try:
+                with self._urlopen(url, timeout=30) as response:
+                    value = json.loads(response.read())
+            except Exception as error:  # noqa: BLE001
+                failures.append(f"{registry}: {error}")
+                continue
+            if not isinstance(value, dict) or not isinstance(value.get("dist"), dict):
+                failures.append(f"{registry}: invalid metadata")
+                continue
+            return value, registry
+        raise EngineUpdateError(f"{package} package metadata unavailable: {'; '.join(failures)}", "resolve_failed")
 
-    def _download_npm(self, package: str, version: str, archive: Path) -> str:
-        dist = self._npm_metadata(package, version)["dist"]
+    def _download_npm(self, package: str, version: str, archive: Path) -> tuple[str, str]:
+        metadata, registry = self._npm_metadata(package, version)
+        dist = metadata["dist"]
         expected_algorithm, expected = _integrity_hash(str(dist.get("integrity") or ""))
         self._download(str(dist.get("tarball") or ""), archive)
         actual = _hash_file(archive, expected_algorithm)
         if actual != expected:
             raise EngineUpdateError(f"{package} package integrity mismatch", "integrity_failed")
-        return actual
+        return actual, registry
 
     def _install_claude(self, version: str, staging: Path) -> str:
         archive = staging / "claude.tgz"
-        actual = self._download_npm("@anthropic-ai/claude-code", version, archive)
+        actual, registry = self._download_npm("@anthropic-ai/claude-code", version, archive)
         prefix = staging / "release"
         prefix.mkdir(mode=0o755)
         package = staging / "claude-package.tgz"
         shutil.copy2(archive, package)
         try:
             completed = self._run(
-                ["npm", "install", "--no-audit", "--no-fund", "--prefix", str(prefix), str(package)],
+                ["npm", "install", "--no-audit", "--no-fund", "--registry", registry, "--prefix", str(prefix), str(package)],
                 check=False,
                 capture_output=True,
                 text=True,
@@ -232,7 +256,7 @@ class EngineRuntimeManager:
             raise EngineUpdateError(f"unsupported Codex platform: {machine}", "unsupported_platform")
         suffix, triple = target_platform
         archive = staging / "codex.tgz"
-        actual = self._download_npm("@openai/codex", f"{version}-{suffix}", archive)
+        actual, _ = self._download_npm("@openai/codex", f"{version}-{suffix}", archive)
         target = staging / "release"
         target.mkdir(mode=0o755)
         # 包里还有语音、zsh 等附带资源（解开近 400MB），只取 bin/ 下的可执行文件。

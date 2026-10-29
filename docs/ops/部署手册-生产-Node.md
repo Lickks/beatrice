@@ -118,7 +118,7 @@ AWB_CC_MGR_ENABLED=true
 
 `AWB_NODE_CREDENTIAL` 不再是必填项，通常整行不写（凭证由节点自己在 `$AWB_DATA_DIR` 里生成保管，见 [1.3](#13-节点身份不用提前建)）。只有两类情况需要显式写它：沿用旧部署里已经写死的那一枚；或者你要主动换一枚。写了就以它为准，本地那份文件被忽略。
 
-管理后台「引擎更新」默认从 `registry.npmjs.org` 下载 Claude Code / Codex 的 npm 包（Codex 一个包约 160MB，10 分钟没下完判失败）。节点访问外网慢时，加一行 `AWB_ENGINE_NPM_REGISTRY=<内网 npm 镜像地址>` 指到内网镜像。
+管理后台「引擎更新」默认从 `registry.npmjs.org` 下载 Claude Code / Codex 的 npm 包（Codex 一个包约 160MB，10 分钟没下完判失败）。节点访问外网慢时，加一行 `AWB_ENGINE_NPM_REGISTRY=<内网 npm 镜像地址>` 指到内网镜像；配了就只用它（元数据、下载和 Claude Code 的 `npm install` 依赖都走它），不再回退别的源。
 
 节点会自动回收 Team 数字员工用完的工作目录：任务完成或取消满 24 小时删任务 worktree，运行结束满 12 小时删 `node_modules`、`.next`、`.turbo` 这类构建产物，没有记录的残留目录 72 小时后删；项目主检出和 SSH 项目目录不动。默认开启，一般不用配。要改用这些可选环境变量（时长写 `30s`、`2h`、`3d` 或秒数）：
 
@@ -304,7 +304,7 @@ curl -s -X POST http://127.0.0.1:8788/rpc \
 
 管理端「引擎与升级」页的「引擎版本」页签可以让所有 Node 自己从官方源下载最新版，不需要管理员上传包或进入容器执行更新。Control Plane 先锁定一次 Claude Code 与 Codex 的确切版本，在线 Node 立即领取，离线 Node 恢复心跳后自动领取。
 
-使用前确认每个 Node 容器和 Control Plane 容器能访问 `registry.npmjs.org`：两个引擎都从 npm 官方源下载，Codex 取对应平台包（如 `@openai/codex@<版本>-linux-x64`）里的二进制。
+使用前确认每个 Node 容器和 Control Plane 容器能访问 `registry.npmjs.org`：两个引擎都从 npm 下载，Codex 取对应平台包（如 `@openai/codex@<版本>-linux-x64`）里的二进制。Node 访问官方源失败时自动改用 `registry.npmmirror.com`；网络两个都不通就按下文配内网镜像。网络类失败（取不到版本信息、下载超时、`npm install` 失败）节点每 5 分钟自动重试同一轮目标，也可在管理端手动重试。`AWB_CLAUDE_BIN` / `AWB_CODEX_BIN` 指到默认值以外的路径时，节点视为手工管理该引擎，更新和回滚会被拒；不设，或设成默认值（`claude`、镜像内 codex 路径），节点自己管理。
 
 操作路径：点击「检查更新」确认两个版本，再点击「全部更新」并确认；只更新部分节点或引擎时，在节点 × 引擎矩阵里勾选格子 / 整行 / 整列后点「更新所选」。节点会下载到 `/data/engine-runtimes/`，校验官方 npm integrity 后保存版本；已是目标版本的引擎直接跳过，不中断任务；失败会保留原版本并在页签里显示原因。单个包下载超过 10 分钟按失败处理；发起后 60 分钟仍没到终态的节点（卡死、断联后没再上报），页签直接显示失败，可以重试或回滚（每格各有按钮）。更新进行中不能回滚。`current` 和 `previous` 只在 Linux Node 上用原子链接切换，Windows 开发机不能模拟这一步。
 
