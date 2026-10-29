@@ -347,6 +347,9 @@ def test_revision_bus_events_activity_and_outcomes() -> None:
         <= set(actions)
     upd = [ev for ev in e.events() if ev["type"] == "issue:updated"][-1]
     assert upd["payload"]["issue_revision"] == 2 and upd["payload"]["issue"]["title"] == "T2"
+    # 广播的 prev 不带标题 / 描述原文（进程内 bus 的 prev 仍是全量，上面已断言），客户端读的字段都在
+    assert "title" not in upd["payload"]["prev"] and "description" not in upd["payload"]["prev"]
+    assert upd["payload"]["prev"]["status"] == "todo" and upd["payload"]["prev"]["assignee_id"] is None
     # 数字员工经服务函数写入
     emp = e.employee(e.alice, access="space")
     with e.h.ctx.session() as s:

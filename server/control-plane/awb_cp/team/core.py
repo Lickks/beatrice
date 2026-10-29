@@ -434,6 +434,11 @@ class TeamContext:
             self.hub.notify(session.info.get("team_event_scopes"))
 
 
+#: 广播前从 ``payload["prev"]`` 剔除的大字段（Multica internalOnlyPayloadKeys：prev_title / prev_description）；
+#: 客户端只读 prev 里的状态、负责人、父任务、重复标记，进程内的 ``ctx.bus`` 事件不受影响
+INTERNAL_ONLY_PREV_KEYS = ("title", "description")
+
+
 def publish(
     session: Session,
     event_type: str,
@@ -445,6 +450,9 @@ def publish(
     actor_id: str = "",
 ) -> None:
     """记一条实时事件。``space_id`` 给团队空间全体成员；``user_id`` 只给那一个人。"""
+    prev = payload.get("prev")
+    if isinstance(prev, dict) and any(k in prev for k in INTERNAL_ONLY_PREV_KEYS):
+        payload = {**payload, "prev": {k: v for k, v in prev.items() if k not in INTERNAL_ONLY_PREV_KEYS}}
     session.add(
         tm.TeamEvent(
             space_id=space_id,
