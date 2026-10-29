@@ -596,6 +596,7 @@ export function IssueDetailBody({
                     issue={issue}
                     entries={detail.entries}
                     runs={detail.runs}
+                    runsLoaded={detail.runsLoaded}
                     supplements={detail.supplements}
                     onChanged={detail.loadTimeline}
                     onComment={detail.addComment}

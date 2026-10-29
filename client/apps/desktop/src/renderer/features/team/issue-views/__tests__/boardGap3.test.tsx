@@ -187,6 +187,34 @@ describe('看板拖放提示', () => {
     expect(onMove).not.toHaveBeenCalled();
   });
 
+  it('拖着卡片经过的列底色换成高亮，别的列不变；落下 / 取消后恢复（走排序提示的列、被工作流挡住的列不换底色）', () => {
+    const highlighted = (status: string) => el(`section[data-status="${status}"]`).className.includes('_12%,var(--surface-hover-soft)');
+    const { rerender } = render(<IssueBoardView {...props} reorderable issues={[issue('a')]} />);
+    expect(highlighted('in_progress')).toBe(false);
+    drag.start('a');
+    drag.over('a', 'in_progress');
+    expect(highlighted('in_progress')).toBe(true);
+    expect(highlighted('todo')).toBe(false);
+    expect(el('section[data-status="in_progress"]').className).toContain('transition-colors');
+    drag.over('a', 'todo');
+    expect(highlighted('in_progress')).toBe(false);
+    expect(highlighted('todo')).toBe(true);
+    drag.end('a', 'todo', 'a');
+    expect(highlighted('todo')).toBe(false);
+
+    rerender(<IssueBoardView {...props} orderedBy="创建时间" issues={[issue('a')]} />);
+    drag.start('a');
+    drag.over('a', 'in_progress');
+    expect(screen.getByTestId('ordered-by')).toBeTruthy();
+    expect(highlighted('in_progress')).toBe(false);
+    drag.end('a', 'in_progress');
+
+    rerender(<IssueBoardView {...props} reorderable blockedFor={(_i, s) => (s === 'done' ? 'Dev flow' : null)} issues={[issue('a')]} />);
+    drag.start('a');
+    drag.over('a', 'done');
+    expect(highlighted('done')).toBe(false);
+  });
+
   it('目标状态不在任务的工作流里：那一列盖斜纹，落下提示且不改', () => {
     const blockedFor = (_i: TeamIssue, status: string) => (status === 'done' ? 'Dev flow' : null);
     render(<IssueBoardView {...props} reorderable blockedFor={blockedFor} issues={[issue('a')]} />);

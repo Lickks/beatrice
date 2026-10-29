@@ -20,6 +20,7 @@ import { isActiveRun, type TeamRun } from '../types';
 import { RunTranscriptDialog, TranscriptRow, useRunActions, useTranscriptItems, type TranscriptItem } from './ExecutionLog';
 import { useFailure } from './RunFailureNotice';
 import { useRunMessages } from './runMessages';
+import { useRunCardMotion } from './runMotion';
 import { runElapsedMs, useNow } from './runTime';
 
 const STEP_PAGE = 12;
@@ -73,6 +74,7 @@ export function InlineRunBlock({ run, onChanged }: { run: TeamRun; onChanged: ()
   const [logOpen, setLogOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [limit, setLimit] = useState(STEP_PAGE);
+  const motionRef = useRunCardMotion(run.id, run.status);
   // 运行中、展开或开着完整日志才拉；进行中的运行之后靠 run:message 推进缓存
   const { messages, load, reload: fetchMessages } = useRunMessages(run.id, run.status === 'running' || expanded || logOpen, run.status === 'running');
   useEffect(() => {
@@ -96,6 +98,7 @@ export function InlineRunBlock({ run, onChanged }: { run: TeamRun; onChanged: ()
     'flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] disabled:opacity-50';
   return (
     <section
+      ref={motionRef}
       aria-label={t('inline.label', { name: run.employee_name })}
       className="ml-8 mb-2 mt-1 rounded-lg border border-[var(--border-default)] px-3 py-1.5"
       data-inline-run={run.id}
@@ -107,6 +110,7 @@ export function InlineRunBlock({ run, onChanged }: { run: TeamRun; onChanged: ()
         <span
           role="status"
           data-inline-summary
+          data-run-status
           className={cn('flex min-w-0 flex-1 items-center gap-1.5', failed ? 'text-[var(--error-fg)]' : 'text-[var(--text-secondary)]')}
         >
           {failed ? (

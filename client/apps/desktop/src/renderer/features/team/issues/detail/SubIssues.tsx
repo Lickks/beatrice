@@ -18,6 +18,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../../api';
+import { ShimmerText } from '../../components/motion';
 import { BatchToolbar } from '../../issue-views/BatchToolbar';
 import { Check } from '../../issue-views/DisplayMenu';
 import { ProgressRing } from '../../issue-views/display';
@@ -123,7 +124,7 @@ function WorkingChip({ employees }: { employees: { id: string; name: string }[] 
         ))}
       </span>
       <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
-      {t('filter.workingCount', { count: employees.length })}
+      <ShimmerText>{t('filter.workingCount', { count: employees.length })}</ShimmerText>
     </span>
   );
 }

@@ -33,6 +33,7 @@ export function useIssueDetail(issueId: string) {
   /** 时间线第一次取回来了（恢复滚动位置要等它） */
   const timelineLoaded = timelineQ.status !== 'pending';
   const runs = runsQ.data ?? [];
+  const runsLoaded = runsQ.isSuccess;
   const children = childrenQ.data ?? NO_CHILDREN;
   /** comment_id → 插话回执，从各运行里带的回执汇总（supplement:updated 实时补进运行） */
   const supplements = useMemo(() => {
@@ -80,6 +81,7 @@ export function useIssueDetail(issueId: string) {
     addComment,
     timelineLoaded,
     runs,
+    runsLoaded,
     children,
     supplements,
     refresh,

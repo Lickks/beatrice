@@ -281,7 +281,7 @@ describe('ChatPage', () => {
     expect(screen.queryByText('Chat c3')).toBeNull(); // 已归档收在底部入口
     expect(screen.getByRole('button', { name: /list.archived/ })).toBeTruthy();
     const status = screen.getByRole('status', { name: 'status.label' });
-    expect(within(status).getByText('stage.queued')).toBeTruthy();
+    expect(within(status).getAllByText('stage.queued').length).toBeGreaterThan(0); // 扫光文字带一份高光副本
     fireEvent.click(screen.getByRole('button', { name: 'input.stop' }));
     await waitFor(() => expect(boxText(screen.getByRole('textbox', { name: 'input.label' }) as Box)).toBe('please do it'));
     expect(api.post).toHaveBeenCalledWith('/team/v1/runs/r1/cancel');

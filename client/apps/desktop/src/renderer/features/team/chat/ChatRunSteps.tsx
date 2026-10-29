@@ -16,6 +16,7 @@ import type { ChatMessage as MakerMessage } from '@/lib/makerChatStore';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
+import { ShimmerText } from '../components/motion';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { buildTranscript, summarizeTeamResult, type TranscriptItem } from '../issues/detail/ExecutionLog';
 import { useRunMessages } from '../issues/detail/runMessages';
@@ -186,9 +187,9 @@ export function LiveStatus({
         )}
         <Spinner size={14} className="shrink-0 text-[var(--text-secondary)]" />
         <span data-stage={stage} className="shrink-0">
-          {tc(`stage.${stage}`)}
-          {tool ? ` · ${tc(`tool.${tool}`, { name: toolName })}` : ''}
-          {stage === 'waiting' && pending.wait_reason ? ` · ${pending.wait_reason}` : ''}
+          <ShimmerText active={stage !== 'waiting'}>
+            {tc(`stage.${stage}`) + (tool ? ` · ${tc(`tool.${tool}`, { name: toolName })}` : '') + (stage === 'waiting' && pending.wait_reason ? ` · ${pending.wait_reason}` : '')}
+          </ShimmerText>
         </span>
         <span className="shrink-0 tabular-nums" data-waited>
           · {waited}s

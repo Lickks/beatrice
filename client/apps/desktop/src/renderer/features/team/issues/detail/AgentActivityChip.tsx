@@ -11,6 +11,7 @@ import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
 import { HoverCard } from '../../components/HoverCard';
+import { ShimmerText } from '../../components/motion';
 import { ActorAvatar } from '../pickers';
 import { isActiveRun, type TeamRun } from '../types';
 import { EXECUTION_LOG_ID, runElapsedMs, useNow } from './runTime';
@@ -93,7 +94,7 @@ export function AgentActivityChip({ runs }: { runs: readonly TeamRun[] }) {
             <ActorAvatar key={p.id} name={p.name} type="employee" id={p.id} working={p.working} />
           ))}
         </span>
-        <span className="min-w-0 truncate">{label}</span>
+        <ShimmerText active={working} className="min-w-0 truncate">{label}</ShimmerText>
       </button>
     </HoverCard>
   );

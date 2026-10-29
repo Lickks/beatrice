@@ -65,6 +65,7 @@ import { useCommentFocus } from './commentFocus';
 import { useFindHit } from './IssueFind';
 import { retryPath, RunTranscriptDialog, useRunAction } from './ExecutionLog';
 import { InlineRunBlock, inlineRunsOf } from './InlineRunBlock';
+import { NewRunIdsContext, useNewRunIds } from './runMotion';
 import { EmojiPicker, Reactions } from './Reactions';
 import { forgetResolvedExpanded, setThreadRoots, useResolvedExpanded, useThreadFold } from './threadFold';
 import { applyResolution, resolutionOf, type Resolution } from './timelineEdits';
@@ -1065,6 +1066,7 @@ export const Timeline = memo(function Timeline({
   onUpdate,
   scroller,
   flat = false,
+  runsLoaded = true,
 }: {
   issue: TeamIssue;
   entries: TimelineEntry[];
@@ -1082,7 +1084,10 @@ export const Timeline = memo(function Timeline({
   scroller?: HTMLElement | null;
   /** 要定位评论或页内查找开着：平铺全部（真实高度 + 全部在 DOM 里），照 Multica 的两种渲染模式 */
   flat?: boolean;
+  /** 运行列表第一次取回来了：没取回来时不记「已知运行」，免得首批当成新到 */
+  runsLoaded?: boolean;
 }) {
+  const newRunIds = useNewRunIds(issue.id, runsLoaded ? runs : undefined);
   const edits = useMemo(() => ({ upsert: onComment, update: onUpdate }), [onComment, onUpdate]);
   /** 用户点过的动态段：id → 展开 / 收起（没点过的按默认：最后一段展开，其余收起） */
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
@@ -1204,27 +1209,29 @@ export const Timeline = memo(function Timeline({
   }, [virtual, scroller, entries, items, issue.id]);
   return (
     <TimelineEditsContext.Provider value={edits}>
-      {scroller === null ? (
-        <TimelineSkeleton />
-      ) : virtual ? (
-        <Virtuoso
-          key={issue.id}
-          ref={virtuoso}
-          customScrollParent={scroller!}
-          data={items}
-          increaseViewportBy={VIEWPORT_EXTRA}
-          computeItemKey={itemKey}
-          skipAnimationFrameInResizeObserver
-          components={TIMELINE_COMPONENTS}
-          itemContent={renderItem}
-        />
-      ) : (
-        <div role="feed">
-          {items.map((b, i) => (
-            <Fragment key={itemKey(i, b)}>{renderItem(i, b)}</Fragment>
-          ))}
-        </div>
-      )}
+      <NewRunIdsContext.Provider value={newRunIds}>
+        {scroller === null ? (
+          <TimelineSkeleton />
+        ) : virtual ? (
+          <Virtuoso
+            key={issue.id}
+            ref={virtuoso}
+            customScrollParent={scroller!}
+            data={items}
+            increaseViewportBy={VIEWPORT_EXTRA}
+            computeItemKey={itemKey}
+            skipAnimationFrameInResizeObserver
+            components={TIMELINE_COMPONENTS}
+            itemContent={renderItem}
+          />
+        ) : (
+          <div role="feed">
+            {items.map((b, i) => (
+              <Fragment key={itemKey(i, b)}>{renderItem(i, b)}</Fragment>
+            ))}
+          </div>
+        )}
+      </NewRunIdsContext.Provider>
     </TimelineEditsContext.Provider>
   );
 });

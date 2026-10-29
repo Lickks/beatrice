@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils';
 
 import { useContextMenu } from '../components/contextMenu';
 import { HoverCard } from '../components/HoverCard';
+import { ShimmerText } from '../components/motion';
 import { ChildProgress, PropertyValue } from '../issue-views/display';
 import { WakeupCardCue } from '../wakeups/WakeupCardCue';
 import { useIssueCatalog } from './catalog';
@@ -214,7 +215,7 @@ export function WorkingBadge({ names, runs }: { names?: string[]; runs?: Running
           ))}
         </span>
         {working && <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />}
-        {label}
+        <ShimmerText active={working}>{label}</ShimmerText>
       </span>
     </HoverCard>
   );
@@ -1256,11 +1257,14 @@ export function IssueBoardView({
               // 照 Multica：中性底上铺一层极淡的状态色（浅色 4%、深色 2%），一眼分出状态又不成色块；深色下加一圈细边
               style={col.tint ? ({ '--col-tint': col.tint } as CSSProperties) : undefined}
               className={cn(
-                'relative flex flex-col rounded-lg border border-transparent dark:border-[var(--border-default)]',
+                'relative flex flex-col rounded-lg border border-transparent transition-colors dark:border-[var(--border-default)]',
                 COLUMN_CLASS,
-                col.tint
-                  ? 'bg-[color-mix(in_srgb,var(--col-tint)_4%,var(--surface-hover-soft))] dark:bg-[color-mix(in_srgb,var(--col-tint)_2%,var(--surface-hover-soft))]'
-                  : 'bg-[var(--surface-hover-soft)]',
+                // 拖着卡片经过：底色换成高亮（照 Multica board-column 的 bg-accent/60）；排序提示那条路径（sorted）有自己的遮罩，底色不动
+                over && !sorted && !blocked
+                  ? 'bg-[color-mix(in_srgb,var(--text-primary)_12%,var(--surface-hover-soft))]'
+                  : col.tint
+                    ? 'bg-[color-mix(in_srgb,var(--col-tint)_4%,var(--surface-hover-soft))] dark:bg-[color-mix(in_srgb,var(--col-tint)_2%,var(--surface-hover-soft))]'
+                    : 'bg-[var(--surface-hover-soft)]',
                 over && 'ring-1 ring-[var(--border-default)]',
               )}
             >
