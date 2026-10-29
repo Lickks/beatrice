@@ -271,6 +271,10 @@ describe('WakeupsSection', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
+  const choose = async (dialog: ReturnType<typeof within>, label: string, option: string | RegExp) => {
+    pick(dialog.getByRole('combobox', { name: label }));
+    fireEvent.click(await screen.findByRole('option', { name: option }));
+  };
   const openForm = async () => {
     render(<WakeupsSection issueId="i1" defaultEmployeeId="e1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'create.open' }));
@@ -288,13 +292,13 @@ describe('WakeupsSection', () => {
       return path.endsWith('child_done') ? Promise.reject(new Error('x')) : [];
     });
     const dialog = await openForm();
-    fireEvent.change(dialog.getByLabelText('create.when'), { target: { value: 'other_issue' } });
+    await choose(dialog, 'create.when', 'create.cond_issue');
     submitWith(dialog, 'start');
     await waitFor(() => expect(dialog.getByText('create.missing_issue')).toBeTruthy());
     expect(api.post).not.toHaveBeenCalled();
     fireEvent.click(dialog.getByRole('button', { name: 'create.choose_issue' }));
     fireEvent.click(await dialog.findByRole('option', { name: /S-2/ }));
-    fireEvent.change(dialog.getByLabelText('create.other_state'), { target: { value: 'ended' } });
+    await choose(dialog, 'create.other_state', 'create.other_ended');
     fireEvent.click(dialog.getByRole('button', { name: 'create.submit' }));
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups', expect.objectContaining({
@@ -310,10 +314,12 @@ describe('WakeupsSection', () => {
       return path.endsWith('child_done') ? Promise.reject(new Error('x')) : [];
     });
     const dialog = await openForm();
-    fireEvent.change(dialog.getByLabelText('create.when'), { target: { value: 'children' } });
-    const scope = dialog.getByLabelText('create.children_scope') as HTMLSelectElement;
-    await waitFor(() => expect(Array.from(scope.options).map((o) => o.value)).toEqual(['all', '1', '2']));
-    fireEvent.change(scope, { target: { value: '2' } });
+    await choose(dialog, 'create.when', 'create.cond_children');
+    pick(dialog.getByRole('combobox', { name: 'create.children_scope' }));
+    await waitFor(() =>
+      expect((screen.getAllByRole('option') as HTMLElement[]).map((o) => o.getAttribute('data-value'))).toEqual(['all', '1', '2']),
+    );
+    fireEvent.click(screen.getByRole('option', { name: 'create.children_stage(2)' }));
     submitWith(dialog, 'next stage');
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups', expect.objectContaining({
@@ -325,8 +331,8 @@ describe('WakeupsSection', () => {
   it('waits for a linked PR, and for an issue field to take a value', async () => {
     api.get.mockImplementation(async (path: string) => (path.endsWith('child_done') ? Promise.reject(new Error('x')) : []));
     let dialog = await openForm();
-    fireEvent.change(dialog.getByLabelText('create.when'), { target: { value: 'pull_request' } });
-    fireEvent.change(dialog.getByLabelText('create.cond_pr'), { target: { value: 'merged' } });
+    await choose(dialog, 'create.when', 'create.cond_pr');
+    await choose(dialog, 'create.cond_pr', 'create.pr_merged');
     submitWith(dialog, 'ship it');
     await waitFor(() =>
       expect(api.post).toHaveBeenLastCalledWith('/team/v1/issues/i1/wakeups', expect.objectContaining({
@@ -336,12 +342,12 @@ describe('WakeupsSection', () => {
     cleanup();
 
     dialog = await openForm();
-    fireEvent.change(dialog.getByLabelText('create.when'), { target: { value: 'field' } });
-    fireEvent.change(dialog.getByLabelText('create.field_kind'), { target: { value: 'property' } });
-    const properties = dialog.getByLabelText('create.choose_property') as HTMLSelectElement;
-    expect(Array.from(properties.options).map((o) => o.value)).toEqual(['', 'p1', 'p3']);
-    fireEvent.change(properties, { target: { value: 'p1' } });
-    fireEvent.change(dialog.getByLabelText('Severity'), { target: { value: 'o1' } });
+    await choose(dialog, 'create.when', 'create.cond_field');
+    await choose(dialog, 'create.field_kind', 'create.field_property');
+    pick(dialog.getByRole('combobox', { name: 'create.choose_property' }));
+    expect((screen.getAllByRole('option') as HTMLElement[]).map((o) => o.getAttribute('data-value'))).toEqual(['p1', 'p3']);
+    fireEvent.click(screen.getByRole('option', { name: 'Severity' }));
+    await choose(dialog, 'Severity', 'High');
     submitWith(dialog, 'triage');
     await waitFor(() =>
       expect(api.post).toHaveBeenLastCalledWith('/team/v1/issues/i1/wakeups', expect.objectContaining({
@@ -354,7 +360,7 @@ describe('WakeupsSection', () => {
     api.get.mockImplementation(async (path: string) => (path.endsWith('child_done') ? Promise.reject(new Error('x')) : []));
     const dialog = await openForm();
     expect(dialog.queryByText(/create.assignee_comment_hint/)).toBeNull();
-    fireEvent.change(dialog.getByLabelText('create.when'), { target: { value: 'reply' } });
+    await choose(dialog, 'create.when', 'create.cond_reply');
     expect(dialog.getByText(/create.assignee_comment_hint/)).toBeTruthy();
   });
 });

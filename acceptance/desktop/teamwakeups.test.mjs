@@ -157,7 +157,7 @@ async function teamWithEmployee() {
 async function openCreateWakeup(section, emp) {
   await press(section.getByRole('button', { name: '新建唤醒', exact: true }));
   const dialog = page.getByRole('dialog', { name: '新建唤醒' });
-  await dialog.getByLabel('唤醒', { exact: true }).selectOption(emp.id);
+  await pickOption(dialog.getByLabel('唤醒', { exact: true }), { value: emp.id });
   return dialog;
 }
 
@@ -175,14 +175,14 @@ test(acc.case('D-1802', '新建唤醒选「其他任务的状态变化」：没�
   const section = page.getByRole('region', { name: '唤醒', exact: true });
   await section.waitFor();
   const dialog = await openCreateWakeup(section, emp);
-  await dialog.getByLabel('当', { exact: true }).selectOption('other_issue');
+  await pickOption(dialog.getByLabel('当', { exact: true }), { value: 'other_issue' });
   await submitWakeup(dialog);
   await dialog.getByText('请选择一个任务。').waitFor();
   assert.equal((await api('GET', `/team/v1/issues/${second.id}/wakeups`, { token: me.token })).length, 0, '没选任务却建出了唤醒');
 
   await press(dialog.getByRole('button', { name: '选择任务', exact: true }));
   await press(dialog.getByRole('option', { name: new RegExp(first.title) }));
-  await dialog.getByLabel('状态', { exact: true }).selectOption('ended');
+  await pickOption(dialog.getByLabel('状态', { exact: true }), { value: 'ended' });
   await press(dialog.getByRole('button', { name: '创建', exact: true }));
   await dialog.waitFor({ state: 'detached' });
 
@@ -214,24 +214,26 @@ test(acc.case('D-1803', '新建唤醒的「子任务完成 / 关联 PR / 任务�
   const rows = section.getByTestId('wakeup-row');
 
   let dialog = await openCreateWakeup(section, emp);
-  await dialog.getByLabel('当', { exact: true }).selectOption('children');
+  await pickOption(dialog.getByLabel('当', { exact: true }), { value: 'children' });
   const scope = dialog.getByLabel('范围', { exact: true });
-  await until(async () => (await scope.locator('option').allInnerTexts()).join('|') === '全部子任务|第 1 阶段|第 2 阶段', '范围里没列出子任务用到的阶段');
-  await scope.selectOption({ label: '第 2 阶段' });
+  await press(scope);
+  await until(async () => (await page.getByRole('option').allInnerTexts()).join('|') === '全部子任务|第 1 阶段|第 2 阶段', '范围里没列出子任务用到的阶段');
+  await page.keyboard.press('Escape');
+  await pickOption(scope, { label: '第 2 阶段' });
   await submitWakeup(dialog);
   await dialog.waitFor({ state: 'detached' });
   await until(async () => (await rows.count()) === 1, '没出现「等第 2 阶段完成」这条');
 
   dialog = await openCreateWakeup(section, emp);
-  await dialog.getByLabel('当', { exact: true }).selectOption('pull_request');
-  await dialog.getByLabel('关联 PR 的检查结束', { exact: true }).selectOption('merged');
+  await pickOption(dialog.getByLabel('当', { exact: true }), { value: 'pull_request' });
+  await pickOption(dialog.getByLabel('关联 PR 的检查结束', { exact: true }), { value: 'merged' });
   await submitWakeup(dialog);
   await dialog.waitFor({ state: 'detached' });
   await until(async () => (await rows.count()) === 2, '没出现「等 PR 合并」这条');
 
   dialog = await openCreateWakeup(section, emp);
-  await dialog.getByLabel('当', { exact: true }).selectOption('field');
-  await dialog.getByLabel('选择状态', { exact: true }).selectOption('in_review');
+  await pickOption(dialog.getByLabel('当', { exact: true }), { value: 'field' });
+  await pickOption(dialog.getByLabel('选择状态', { exact: true }), { value: 'in_review' });
   await submitWakeup(dialog);
   await dialog.waitFor({ state: 'detached' });
   await until(async () => (await rows.count()) === 3, '没出现「等状态变为…」这条');
