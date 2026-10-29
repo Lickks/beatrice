@@ -1,9 +1,22 @@
-/* 团队空间页：在 accounts.css 的左列表 / 右详情之上补几处。 */
-.acc-orphans { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
-.acc-orphans-hint { padding: 0 8px 4px; }
-.acc-risks { display: flex; flex-direction: column; gap: 2px; }
-.acc-risk-box { display: flex; flex-direction: column; gap: 8px; }
-.acc-inline-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-.acc-inline-form select { min-width: 280px; max-width: 100%; }
-.acc-cell-act { display: flex; align-items: center; gap: 4px; }
-.acc-cell-act select { height: 28px; font-size: 12px; }
+/* 团队空间页：列表页的风险列，详情页的页头、风险条、行内表单、危险操作。 */
+.team-failed { color: var(--bad-fg); }
+.team-risks { display: flex; flex-direction: column; gap: 2px; }
+.team-head { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.team-head .ava.lg { width: 48px; height: 48px; font-size: 20px; }
+.team-head-id { min-width: 0; }
+.team-title { margin: 0; font-size: 26px; font-weight: 600; line-height: 34px; color: var(--t1); overflow-wrap: anywhere; }
+.team-meta { display: flex; flex-wrap: wrap; margin-top: 4px; font-size: 13px; color: var(--t3); }
+.team-meta > span + span::before { content: "·"; margin: 0 8px; color: var(--t4); }
+.team-risk-box { display: flex; flex-direction: column; gap: 8px; }
+.team-banner { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card-soft); font-size: 13px; }
+.team-inline-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.team-inline-form select { min-width: 280px; max-width: 100%; }
+.team-cell-act { display: flex; align-items: center; gap: 4px; }
+.team-cell-act select { height: 28px; font-size: 12px; }
+.team-danger-list { display: flex; flex-direction: column; gap: 28px; }
+.team-danger-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; }
+.team-danger-text { min-width: 0; }
+.team-danger-title { font-size: 14px; font-weight: 500; color: var(--t1); }
+.team-danger-title.err { color: var(--bad-fg); }
+.team-danger-text p { margin: 2px 0 0; font-size: 12px; color: var(--t3); }
+.team-danger-row > button { flex: none; }

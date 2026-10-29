@@ -7,11 +7,10 @@ import {
 import { useAuth } from "../../auth";
 import Modal from "../../components/Modal";
 import NodeCredentialModal from "../../components/NodeCredentialModal";
-import { EmptyState, ErrorBar, PageHeader, toast } from "../../components/ui";
+import { BackLink, DetailPage, EmptyState, ErrorBar, PageBody, PageHeader, toast } from "../../components/ui";
 import { IconPause, IconPlay, IconPlus, IconRefresh } from "../../icons";
 import "../../styles/nodes.css";
 import NodeDetail, { parseTab, type Tab } from "./NodeDetail";
-import NodeList from "./NodeList";
 import NodeOverview from "./NodeOverview";
 import { message, useEngineVersions, type NodeRow } from "./shared";
 
@@ -19,7 +18,7 @@ import { message, useEngineVersions, type NodeRow } from "./shared";
 // 不产生任何节点 probe；首帧与手动「立即采集」才直打节点完整 probe。
 const POLL_MS = 60000;
 
-/** /nodes 与 /nodes/:nodeId 共用：左侧列表常驻，右侧是总览或选中节点的详情。 */
+/** /nodes（列表页）与 /nodes/:nodeId（详情页）共用：同一份加载、轮询与注册审批状态，按有没有 :nodeId 渲染两种视图。 */
 export default function NodesWorkbench() {
   const { token } = useAuth();
   const navigate = useNavigate();
@@ -36,7 +35,6 @@ export default function NodesWorkbench() {
   const [paused, setPaused] = useState(false);
   const [updated, setUpdated] = useState<Date | null>(null);
   const [collecting, setCollecting] = useState(false);
-  const [filter, setFilter] = useState("");
   const [busyId, setBusyId] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [createBusy, setCreateBusy] = useState(false);
@@ -122,28 +120,34 @@ export default function NodesWorkbench() {
   };
 
   const missing = !!nodeId && loaded && !selected;
+  const refreshState = <>
+    <span className="resource-update-state">{paused ? "已暂停" : loading ? "更新中" : "自动更新"}{updated ? ` · ${updated.toLocaleTimeString("zh-CN", { hour12: false })}` : ""}</span>
+    <button type="button" className="icon-btn" title={paused ? "继续自动更新" : "暂停自动更新"} aria-label={paused ? "继续自动更新" : "暂停自动更新"} onClick={() => setPaused((value) => !value)}>{paused ? <IconPlay /> : <IconPause />}</button>
+    <button type="button" className="icon-btn" title="立即采集全部节点" aria-label="立即采集全部节点" disabled={loading} onClick={collectAll}><IconRefresh /></button>
+  </>;
+  const errorBar = error && <ErrorBar onRetry={collectAll}>资源更新失败：{error}</ErrorBar>;
   return <>
-    <PageHeader title="节点" busy={checking && !loading} actions={<>
-      <span className="resource-update-state">{paused ? "已暂停" : loading ? "更新中" : "自动更新"}{updated ? ` · ${updated.toLocaleTimeString("zh-CN", { hour12: false })}` : ""}</span>
-      <button type="button" className="icon-btn" title={paused ? "继续自动更新" : "暂停自动更新"} aria-label={paused ? "继续自动更新" : "暂停自动更新"} onClick={() => setPaused((value) => !value)}>{paused ? <IconPlay /> : <IconPause />}</button>
-      <button type="button" className="icon-btn" title="立即采集全部节点" aria-label="立即采集全部节点" disabled={loading} onClick={collectAll}><IconRefresh /></button>
-      <button type="button" onClick={() => setCreateOpen(true)}><IconPlus />新建节点</button>
-    </>} />
-    <div className={`nw-shell${nodeId ? " has-sel" : ""}`}>
-      <aside className="nw-list-pane">
-        <NodeList rows={rows} registrations={registrations} selectedId={nodeId} loading={loading && !loaded} busyId={busyId} latest={latest} versions={versions}
-          filter={filter} onFilter={setFilter} onSelect={select} onDecide={(entry, approve, nameValue) => void onDecide(entry, approve, nameValue)} />
-      </aside>
-      <section className="nw-main">
-        {error && <ErrorBar onRetry={collectAll}>资源更新失败：{error}</ErrorBar>}
-        {selected ? <NodeDetail
-          key={selected.node.id} row={selected} latest={latest} versions={versions} collecting={collecting} tab={tab} onTab={setTab}
-          onCollect={() => collectOne(selected.node.id)} onReload={() => load()} onDeleted={() => { toast("节点已删除"); navigate("/nodes"); void load(true); }}
-        /> : missing ? <div className="card"><EmptyState>没有找到这个节点，可能已被删除。<button type="button" className="secondary sm" onClick={() => navigate("/nodes")}>回到全部节点</button></EmptyState></div>
-          : nodeId ? <div className="card"><EmptyState loading /></div>
-          : <NodeOverview rows={rows} latest={latest} versions={versions} loading={loading && !loaded} onSelect={select} onCreate={() => setCreateOpen(true)} />}
-      </section>
-    </div>
+    {nodeId ? <DetailPage>
+      <div className="nw-backrow">
+        <BackLink to="/nodes">节点</BackLink>
+        <div className="nw-backrow-acts">{refreshState}</div>
+      </div>
+      {errorBar}
+      {selected ? <NodeDetail
+        key={selected.node.id} row={selected} latest={latest} versions={versions} collecting={collecting} tab={tab} onTab={setTab}
+        onCollect={() => collectOne(selected.node.id)} onReload={() => load()} onDeleted={() => { toast("节点已删除"); navigate("/nodes"); void load(true); }}
+      /> : <EmptyState loading={!missing}>没有找到这个节点，可能已被删除。</EmptyState>}
+    </DetailPage> : <>
+      <PageHeader title="节点" count={loaded ? rows.length : undefined} busy={checking && !loading} actions={<>
+        {refreshState}
+        <button type="button" onClick={() => setCreateOpen(true)}><IconPlus />新建节点</button>
+      </>} />
+      <PageBody>
+        {errorBar}
+        <NodeOverview rows={rows} registrations={registrations} latest={latest} versions={versions} loading={loading && !loaded} busyId={busyId}
+          onSelect={select} onCreate={() => setCreateOpen(true)} onDecide={(entry, approve, nameValue) => void onDecide(entry, approve, nameValue)} />
+      </PageBody>
+    </>}
     <Modal open={createOpen} title="新建节点" onClose={() => setCreateOpen(false)} footer={<>
       <button type="button" className="secondary" onClick={() => setCreateOpen(false)} disabled={createBusy}>取消</button>
       <button type="submit" form="create-node-form" disabled={createBusy || !name.trim() || !publicUrl.trim()}>{createBusy ? "创建中…" : "创建节点"}</button>

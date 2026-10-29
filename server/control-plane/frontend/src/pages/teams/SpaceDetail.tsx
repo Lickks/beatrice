@@ -1,4 +1,4 @@
-// 右侧团队空间详情：统计、风险处理、成员、数字员工、删除空间。只有元数据，不含任务 / 评论 / 指令正文。
+// 团队空间详情页正文：统计、风险处理、成员、数字员工、删除空间。只有元数据，不含任务 / 评论 / 指令正文。
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -14,7 +14,6 @@ import {
 } from "../../api";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { RelTime, Section, Stat, Stats, StatusDot, toast } from "../../components/ui";
-import { IconBack } from "../../icons";
 import { engineLabel, fmt, fmtCost } from "../insights/format";
 import { lifecycleLabel, lifecycleTone, message } from "../operatorShared";
 import { ACCESS_LABEL, ROLE_LABEL } from "./teamShared";
@@ -29,7 +28,6 @@ export default function SpaceDetail({
   detail,
   humans,
   onChanged,
-  onBack,
   onDeleted,
 }: {
   token: string;
@@ -37,7 +35,6 @@ export default function SpaceDetail({
   /** 站点内启用中的真人账号，用来指定 owner */
   humans: ControlPlaneOperator[];
   onChanged: () => void;
-  onBack: () => void;
   onDeleted: () => void;
 }) {
   const { space, members, employees } = detail;
@@ -66,18 +63,15 @@ export default function SpaceDetail({
   const risky = space.no_active_owner || space.stuck_employee_count > 0;
 
   return (
-    <div className="acc-detail-inner">
-      <button type="button" className="secondary sm acc-back" onClick={onBack}><IconBack />团队空间列表</button>
-      <div className="acc-head">
-        <div className="acc-head-main">
-          <span className="ava lg">{space.name.slice(0, 1).toUpperCase()}</span>
-          <div className="acc-head-id">
-            <h2>{space.name}</h2>
-            <div className="acc-head-meta">
-              <span>{space.slug}</span>
-              <span>创建于 <RelTime value={space.created_at} /></span>
-              <span>owner：{space.owners.length ? space.owners.map((o) => (o.active ? o.name : `${o.name}（已停用）`)).join("、") : "无"}</span>
-            </div>
+    <>
+      <div className="team-head">
+        <span className="ava lg">{space.name.slice(0, 1).toUpperCase()}</span>
+        <div className="team-head-id">
+          <h1 className="team-title">{space.name}</h1>
+          <div className="team-meta">
+            <span>{space.slug}</span>
+            <span>创建于 <RelTime value={space.created_at} /></span>
+            <span>owner：{space.owners.length ? space.owners.map((o) => (o.active ? o.name : `${o.name}（已停用）`)).join("、") : "无"}</span>
           </div>
         </div>
       </div>
@@ -94,15 +88,15 @@ export default function SpaceDetail({
       </Section>
 
       {risky && (
-        <div className="acc-risk-box">
+        <div className="team-risk-box">
           {space.no_active_owner && (
-            <div className="acc-banner">
+            <div className="team-banner">
               <StatusDot tone="bad">没有可用的 owner</StatusDot>
               <span className="muted">下方「指定 owner」选一位启用中的真人账号。</span>
             </div>
           )}
           {space.stuck_employee_count > 0 && (
-            <div className="acc-banner">
+            <div className="team-banner">
               <StatusDot tone="warn">{space.stuck_employee_count} 个员工无人能唤醒</StatusDot>
               <span className="muted">它们的所有者已停用或不再是成员；在员工表里标「所有者已停用」的行点「转交」。</span>
             </div>
@@ -139,7 +133,7 @@ export default function SpaceDetail({
             </tbody>
           </table>
         </div>
-        <div className="acc-inline-form">
+        <div className="team-inline-form">
           <select aria-label="指定 owner" value={newOwner} disabled={busy} onChange={(e) => setNewOwner(e.target.value)}>
             <option value="">指定 owner：选一个启用中的真人账号…</option>
             {ownerCandidates.map((h) => (
@@ -183,7 +177,7 @@ export default function SpaceDetail({
                     <td className="muted">{e.runs_30d}</td>
                     <td className="muted">{e.active_runs}</td>
                     <td>
-                      <div className="acc-cell-act">
+                      <div className="team-cell-act">
                         <select
                           aria-label={`转交 ${e.name}`}
                           value=""
@@ -217,11 +211,11 @@ export default function SpaceDetail({
       </Section>
 
       <Section title="危险操作">
-        <div className="acc-danger-list">
-          <div className="acc-danger-row">
-            <div className="acc-danger-text">
-              <div className="acc-danger-title err">删除团队空间</div>
-              <p>空间里的任务、项目、对话等全部删除，不可恢复。数字员工的 Linux 用户和工位保留，会出现在列表顶部的「已删空间遗留的数字员工」里等待清理。</p>
+        <div className="team-danger-list">
+          <div className="team-danger-row">
+            <div className="team-danger-text">
+              <div className="team-danger-title err">删除团队空间</div>
+              <p>空间里的任务、项目、对话等全部删除，不可恢复。数字员工的 Linux 用户和工位保留，会出现在团队空间列表页下方的「已删空间遗留的数字员工」里等待清理。</p>
             </div>
             <button type="button" className="danger" disabled={busy} onClick={() => setPending({ kind: "space" })}>删除团队空间</button>
           </div>
@@ -266,6 +260,6 @@ export default function SpaceDetail({
         onConfirm={() => void act(() => deleteTeamSpace(token, space.id), "团队空间已删除", onDeleted)}
         onCancel={() => setPending(null)}
       />
-    </div>
+    </>
   );
 }

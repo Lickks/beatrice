@@ -1,18 +1,17 @@
-// 账号：左边列表，右边选中账号的完整详情。/operators/:name 与 /operators 是同一个页面，只是选中项不同。
+// 账号：/operators 是列表页（关键数字 + 满宽账号表格），/operators/:name 是账号详情页。两者共用同一份数据加载与轮询。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { listModelGroups, listNodes, listOperators, listTokenQuotas, type ControlPlaneNode, type ModelGroup } from "../api";
 import { useAuth } from "../auth";
 import PasswordModal from "../components/PasswordModal";
-import { EmptyState, PageHeader } from "../components/ui";
-import { IconRefresh } from "../icons";
+import { BackLink, DetailPage, EmptyState, ErrorBar, PageBody, PageHeader } from "../components/ui";
+import { IconPlus, IconRefresh } from "../icons";
 import "../styles/accounts.css";
 import { message, operatorPath, type OperatorRow } from "./operatorShared";
 import CreateOperatorModal from "./operators/CreateOperatorModal";
 import NodeChangeDialog from "./operators/NodeChangeDialog";
 import OperatorDetail from "./operators/OperatorDetail";
-import OperatorList from "./operators/OperatorList";
-import Summary from "./operators/Summary";
+import OperatorListView from "./operators/OperatorListView";
 import { parseTab } from "./operators/types";
 
 const REFRESH_MS = 30000;
@@ -77,42 +76,18 @@ export default function OperatorsPage() {
   }, [load]);
 
   const selected = useMemo(() => rows.find((row) => row.id === selectedId), [rows, selectedId]);
-  const go = useCallback(
-    (id: string, replace = false) => navigate(operatorPath(id, tab === "overview" || tab === "danger" ? undefined : tab), { replace }),
-    [navigate, tab],
-  );
   const onTab = (next: string) => navigate(operatorPath(selectedId, next === "overview" ? undefined : next), { replace: true });
-
-  const missing = !!selectedId && loaded && !selected;
+  const retry = (
+    <ErrorBar onRetry={() => void load()}>
+      <span className="acc-err-lines">{error}</span>
+    </ErrorBar>
+  );
 
   return (
     <>
-      <PageHeader
-        title="账号"
-        count={loaded ? rows.length : undefined}
-        busy={busy && loaded}
-        actions={
-          <button type="button" className="secondary" disabled={busy} onClick={() => { void load(); setRev((n) => n + 1); }}>
-            <IconRefresh />刷新
-          </button>
-        }
-      />
-      <div className={`acc-shell${selectedId ? " has-sel" : ""}`}>
-        <OperatorList
-          rows={rows}
-          nodes={nodes}
-          groups={groups}
-          quotaPct={quotaPct}
-          selectedId={selectedId}
-          loaded={loaded}
-          error={error}
-          onSelect={go}
-          onCreate={() => setCreating(true)}
-          onReload={load}
-          onError={setError}
-          onDropNode={(operator, targetId) => setNodeChange({ operator, targetId })}
-        />
-        <section className="acc-detail">
+      {selectedId ? (
+        <DetailPage>
+          <BackLink to="/operators">账号</BackLink>
           {selected && token ? (
             <OperatorDetail
               key={selected.id}
@@ -124,24 +99,51 @@ export default function OperatorsPage() {
               rev={rev}
               onTab={onTab}
               onChanged={() => void load()}
-              onBack={() => navigate("/operators")}
               onDeleted={() => { navigate("/operators", { replace: true }); void load(); }}
               onRequestNodeChange={(targetId) => setNodeChange({ operator: selected, targetId })}
             />
-          ) : missing ? (
-            <div className="acc-pane">
-              <EmptyState>未找到账号（user_id: {selectedId}）。可能已被删除，或链接不对。</EmptyState>
-              <button type="button" className="secondary" onClick={() => navigate("/operators")}>回到账号列表</button>
-            </div>
-          ) : selectedId ? (
+          ) : !loaded ? (
             <EmptyState loading />
-          ) : loaded ? (
-            <Summary rows={rows} quotaPct={quotaPct} onSelect={go} />
+          ) : error ? (
+            retry
           ) : (
-            <EmptyState loading />
+            <EmptyState>未找到账号（user_id: {selectedId}）。可能已被删除，或链接不对。</EmptyState>
           )}
-        </section>
-      </div>
+        </DetailPage>
+      ) : (
+        <>
+          <PageHeader
+            title="账号"
+            count={loaded ? rows.length : undefined}
+            busy={busy && loaded}
+            actions={
+              <>
+                <button type="button" className="secondary" disabled={busy} onClick={() => { void load(); setRev((n) => n + 1); }}>
+                  <IconRefresh />刷新
+                </button>
+                <button type="button" onClick={() => setCreating(true)}><IconPlus />新建账号</button>
+              </>
+            }
+          />
+          <PageBody>
+            {error && retry}
+            {!loaded ? (
+              <EmptyState loading />
+            ) : (
+              <OperatorListView
+                rows={rows}
+                nodes={nodes}
+                groups={groups}
+                quotaPct={quotaPct}
+                onOpen={(id) => navigate(operatorPath(id))}
+                onReload={load}
+                onError={setError}
+                onDropNode={(operator, targetId) => setNodeChange({ operator, targetId })}
+              />
+            )}
+          </PageBody>
+        </>
+      )}
 
       {creating && token && (
         <CreateOperatorModal

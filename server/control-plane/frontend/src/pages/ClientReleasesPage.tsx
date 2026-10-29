@@ -3,14 +3,14 @@ import { useSearchParams } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { Card, EmptyState, ErrorBar, PageBody, PageHeader, StatusDot } from "../components/ui";
+import { BackLink, Card, DetailPage, EmptyState, ErrorBar, PageBody, PageHeader, Stat, Stats, StatusDot } from "../components/ui";
 import { IconPlus, IconRefresh } from "../icons";
 import "../styles/insights.css";
 import { errText } from "./insights/format";
 import ReleaseEditor from "./releases/ReleaseEditor";
-import { releaseList, statusOf, type Release } from "./releases/model";
+import { PLATFORMS, releaseList, statusOf, type Release } from "./releases/model";
 
-/** 左边版本列表，右边编辑页；`?v=<版本>` 选中版本，`?new=1` 新建。 */
+/** 列表页 → 详情页：没有查询参数是版本列表，`?v=<版本>` 进版本详情，`?new=1` 新建。 */
 export default function ClientReleasesPage() {
   const { token } = useAuth();
   const [params, setParams] = useSearchParams();
@@ -20,7 +20,7 @@ export default function ClientReleasesPage() {
   const [loaded, setLoaded] = useState(false);
   const [err, setErr] = useState("");
   const [dirty, setDirty] = useState(false);
-  const [pending, setPending] = useState<{ v?: string; isNew?: boolean } | null>(null);
+  const [pending, setPending] = useState<{ v?: string; isNew?: boolean; back?: boolean } | null>(null);
 
   // 草稿在前,然后是当前分发版本,其余按日期倒序
   const sorted = useMemo(() => {
@@ -50,76 +50,106 @@ export default function ClientReleasesPage() {
     void load();
   }, [load]);
 
-  // 没选版本时默认落在当前分发版本(没有就列表第一条)
-  useEffect(() => {
-    if (!loaded || creating || selected || !rows.length) return;
-    const first = rows.find((r) => r.version === currentVersion) ?? sorted[0];
-    setParams({ v: first.version }, { replace: true });
-  }, [loaded, creating, selected, rows, sorted, currentVersion, setParams]);
-
-  const go = (target: { v?: string; isNew?: boolean }) => {
+  const nav = (t: { v?: string; isNew?: boolean; back?: boolean }) => setParams(t.isNew ? { new: "1" } : t.back ? {} : { v: t.v ?? "" });
+  const go = (target: { v?: string; isNew?: boolean; back?: boolean }) => {
     if (dirty) return setPending(target);
     setDirty(false);
-    setParams(target.isNew ? { new: "1" } : { v: target.v ?? "" });
+    nav(target);
   };
   const confirmLeave = () => {
-    if (pending) setParams(pending.isNew ? { new: "1" } : { v: pending.v ?? "" });
+    if (pending) nav(pending);
     setDirty(false);
     setPending(null);
+  };
+  // 返回链接是普通 Link：有未保存修改时先拦下来问
+  const guardBack = (event: React.MouseEvent) => {
+    if (!dirty) return;
+    event.preventDefault();
+    setPending({ back: true });
   };
 
   const release = selected ? rows.find((r) => r.version === selected) ?? null : null;
   const missing = Boolean(selected) && loaded && !loading && !release;
 
+  const refreshBtn = (
+    <button className="icon-btn" onClick={() => void load()} disabled={loading} title="刷新" type="button">
+      <IconRefresh />
+    </button>
+  );
+  const detail = creating || selected;
+  const count = (status: Release["status"]) => rows.filter((r) => r.status === status).length;
+
   return (
     <>
-      <PageHeader
-        title="客户端发版"
-        busy={loading && rows.length > 0}
-        actions={
-          <button className="icon-btn" onClick={() => void load()} disabled={loading} title="刷新" type="button">
-            <IconRefresh />
-          </button>
-        }
-      />
-      <PageBody>
-        {err && <ErrorBar onRetry={() => void load()}>{err}</ErrorBar>}
-        <div className="rel-layout">
-          <Card pad={false} className="rel-list">
-            <div className="rel-list-head">
-              <button type="button" onClick={() => go({ isNew: true })}>
-                <IconPlus />
-                新建发版
-              </button>
+      {detail ? (
+        <PageBody>
+          <DetailPage>
+            <div onClickCapture={guardBack}>
+              <BackLink to="/client-releases">客户端发版</BackLink>
             </div>
-            {sorted.map((r) => {
-              const st = statusOf(r, r.version === currentVersion);
-              return (
-                <button
-                  type="button"
-                  key={r.version}
-                  className={`rel-item${r.version === selected ? " active" : ""}`}
-                  onClick={() => go({ v: r.version })}
-                >
-                  <span className="rel-ver">
-                    <span className="mono">v{r.version}</span>
-                    <span className="rel-date">{r.date}</span>
-                  </span>
-                  <StatusDot tone={st.tone}>{st.label}</StatusDot>
-                </button>
-              );
-            })}
-            {!rows.length && <EmptyState loading={loading}>暂无发版记录。</EmptyState>}
-          </Card>
-
-          <div className="rel-main">
+            {err && <ErrorBar onRetry={() => void load()}>{err}</ErrorBar>}
             {token && creating && <ReleaseEditor key="new" token={token} release={null} currentVersion={currentVersion} onSaved={(v) => { setDirty(false); void load(); setParams({ v }); }} onChanged={() => void load()} onDirty={setDirty} />}
             {token && release && <ReleaseEditor key={release.version} token={token} release={release} currentVersion={currentVersion} onSaved={() => void load()} onChanged={() => void load()} onDirty={setDirty} />}
+            {selected && !release && !missing && <Card><EmptyState loading>加载中…</EmptyState></Card>}
             {missing && <Card><EmptyState>没有找到版本 {selected}。</EmptyState></Card>}
-            {!creating && !selected && loaded && !rows.length && <Card><EmptyState>还没有版本，点左上角「新建发版」。</EmptyState></Card>}
-          </div>
-        </div>
-      </PageBody>
+          </DetailPage>
+        </PageBody>
+      ) : (
+        <>
+          <PageHeader
+            title="客户端发版"
+            count={loaded ? rows.length : undefined}
+            busy={loading && rows.length > 0}
+            actions={
+              <>
+                {refreshBtn}
+                <button type="button" onClick={() => go({ isNew: true })}>
+                  <IconPlus />
+                  新建发版
+                </button>
+              </>
+            }
+          />
+          <PageBody>
+            {err && <ErrorBar onRetry={() => void load()}>{err}</ErrorBar>}
+            <Stats>
+              <Stat label="当前版本" value={currentVersion ? `v${currentVersion}` : "—"} />
+              <Stat label="草稿" value={count("draft")} />
+              <Stat label="已撤回" value={count("withdrawn")} />
+              <Stat label="版本总数" value={rows.length} />
+            </Stats>
+            {rows.length ? (
+              <div className="ltable">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>版本</th>
+                      <th>状态</th>
+                      <th>发布日期</th>
+                      <th>已上传平台</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sorted.map((r) => {
+                      const st = statusOf(r, r.version === currentVersion);
+                      return (
+                        <tr key={r.version} className="clickable" onClick={() => go({ v: r.version })}>
+                          <td><div className="cell-main"><b className="mono">v{r.version}</b></div></td>
+                          <td><StatusDot tone={st.tone}>{st.label}</StatusDot></td>
+                          <td>{r.date || "—"}</td>
+                          <td>{Object.keys(r.assets ?? {}).length} / {PLATFORMS.length}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <EmptyState loading={loading}>{loaded ? "还没有版本，点右上角「新建发版」。" : undefined}</EmptyState>
+            )}
+          </PageBody>
+        </>
+      )}
 
       <ConfirmDialog
         open={pending !== null}

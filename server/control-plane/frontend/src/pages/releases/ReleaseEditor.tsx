@@ -1,4 +1,4 @@
-// 右侧编辑页：顶部是版本号、状态和主操作，下面依次是发布前检查、版本信息、平台安装包、更新公告。
+// 发版详情页 / 新建页的编辑区：顶部是版本号、状态和主操作，下面依次是发布前检查、版本信息、平台安装包、更新公告。
 import { useEffect, useMemo, useState } from "react";
 import { rpc } from "../../api";
 import ConfirmDialog from "../../components/ConfirmDialog";

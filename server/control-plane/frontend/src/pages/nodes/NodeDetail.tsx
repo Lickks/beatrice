@@ -1,12 +1,12 @@
 import { ReactNode, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { deleteNode, updateNode } from "../../api";
 import { useAuth } from "../../auth";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { bytes, count, dotTone, list, normalizeUser, pick, sum } from "../../components/nodeResources";
 import { nodeStatus } from "../../components/NodeSelect";
 import { Copyable, ErrorBar, Meter, RelTime, Stat, Stats, StatusDot } from "../../components/ui";
-import { IconBack, IconRefresh } from "../../icons";
+import { IconRefresh } from "../../icons";
 import AccountsTab from "./AccountsTab";
 import ConfigTab, { configSyncWarning } from "./ConfigTab";
 import EnginesTab from "./EnginesTab";
@@ -72,10 +72,9 @@ export default function NodeDetail({
   const usage = (value: number | null, used?: ReactNode) => value === null ? "不可用" : <><Meter value={value} label="" />{used}</>;
   const collectedAt = pick(row.snapshot, "cached_at", "collected_at");
 
-  return <div className="nw-detail">
+  return <>
     <header className="nw-dh">
       <div className="nw-dh-main">
-        <Link className="link nw-back" to="/nodes"><IconBack /><span>全部节点</span></Link>
         <h2 className="nw-name">
           <span>{node.name}</span>
           <StatusDot tone={dotTone(status.tone)}>{status.label}</StatusDot>
@@ -135,5 +134,5 @@ export default function NodeDetail({
       onConfirm={() => void onDelete()}
       onCancel={() => setConfirmDelete(false)}
     />
-  </div>;
+  </>;
 }

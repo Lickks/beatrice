@@ -1,4 +1,4 @@
-// 模型目录右侧详情：一个模型的显示名、窗口、档位及来源、连接状态，以及设辅助 / 测试 / 编辑 / 删除覆盖。
+// 模型目录详情页主体：一个模型的显示名、窗口、档位及来源、连接状态，以及设辅助 / 测试 / 编辑 / 删除覆盖。
 import { enumLabel } from "../../labels";
 import { MODEL_EFFORT_LABELS, type GlobalCatalogModel, type GlobalModelOverride } from "../../api";
 import { Copyable, Field, Fields } from "../../components/ui";

@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { listTokenQuotas, setOperatorNodeTokenQuota, type TokenQuotaList, type TokenQuotaRow } from "../api";
 import { useAuth } from "../auth";
 import { AccountLabel, accountName, accountSearchText, useAccountIndex } from "../components/AccountLabel";
-import { EmptyState, ErrorBar, Meter, PageBody, PageHeader, Section, Segmented, toast } from "../components/ui";
+import { EmptyState, ErrorBar, Meter, PageBody, PageHeader, Section, Segmented, Stat, Stats, toast, Toolbar } from "../components/ui";
 import { IconRefresh, IconSearch } from "../icons";
 import { errorMessage, notifyErr, saveSettings, tokens, useControlSettings } from "./models/common";
 import QuotaLimitCell, { toTokens } from "./models/QuotaLimitCell";
@@ -83,6 +83,8 @@ export default function QuotasPage() {
   }, [rows, query, filter, sort, accounts]);
 
   const nearCount = rows.filter((r) => (ratioOf(r) ?? -1) >= 80).length;
+  const customCount = rows.filter((r) => !r.node_missing && r.token_quota_5h != null).length;
+  const usedTotal = rows.reduce((sum, r) => sum + (r.node_missing ? 0 : r.token_quota_used || 0), 0);
   const selectable = shown.filter((r) => !r.node_missing);
   const pickedRows = rows.filter((r) => picked.has(r.user_id));
   const allPicked = selectable.length > 0 && selectable.every((r) => picked.has(r.user_id));
@@ -166,6 +168,14 @@ export default function QuotasPage() {
           <ErrorBar key={item.node_id} onRetry={() => void load()}>节点 {item.node_name || item.node_id} 读取失败：{item.error}</ErrorBar>
         ))}
 
+        <Stats>
+          <Stat label="账号" value={rows.length} />
+          <Stat label="接近上限" value={nearCount} sub="本档已用 ≥ 80%" onClick={nearCount ? () => setFilter("near") : undefined} />
+          <Stat label="单独设置" value={customCount} sub={`其余 ${Math.max(0, rows.length - customCount)} 个跟随默认`} />
+          <Stat label="本档已用" value={tokens(usedTotal)} sub="全部账号合计 Token" />
+          <Stat label="默认上限" value={savedDefaultM === "0" ? "不限" : savedDefaultM} unit={savedDefaultM === "0" ? undefined : "M / 5 小时"} />
+        </Stats>
+
         <Section title="平台默认上限">
           <div className="mp-default">
             <span className="mp-default-text">未单独设置的账号都按这个值算，填 0 为不限。</span>
@@ -186,12 +196,8 @@ export default function QuotasPage() {
           </div>
         </Section>
 
-        <Section
-          title="账号用量"
-          flush
-          className="mp-wrapHead"
-          actions={
-            <div className="mp-tools">
+        <Section title="账号用量" plain>
+          <Toolbar end={<span className="toolbar-count">{shown.length === rows.length ? `共 ${rows.length} 个` : `筛出 ${shown.length} / ${rows.length}`}</span>}>
               <Segmented
                 options={[{ value: "all", label: `全部 ${rows.length}` }, { value: "near", label: `接近上限 ≥80% · ${nearCount}` }]}
                 value={filter}
@@ -206,9 +212,8 @@ export default function QuotasPage() {
                 <option value="asc">占用从低到高</option>
                 <option value="name">按账号名</option>
               </select>
-            </div>
-          }
-        >
+          </Toolbar>
+          <div className="ltable">
           <table className="mp-t">
             <thead>
               <tr>
@@ -245,7 +250,7 @@ export default function QuotasPage() {
                       ) : ratio == null ? (
                         tokens(row.token_quota_used)
                       ) : (
-                        <Meter value={ratio} label={`${tokens(row.token_quota_used)} · ${Math.round(ratio)}%`} />
+                        <span className="mp-used"><Meter value={ratio} fill warnAt={79} badAt={99} /><span>{tokens(row.token_quota_used)}</span></span>
                       )}
                     </td>
                     <td>
@@ -262,6 +267,7 @@ export default function QuotasPage() {
               {!shown.length && <tr><td colSpan={5}><EmptyState loading={data === null && !error}>{rows.length ? "没有符合条件的账号" : "还没有账号"}</EmptyState></td></tr>}
             </tbody>
           </table>
+          </div>
         </Section>
 
         {pickedRows.length > 0 && (

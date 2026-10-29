@@ -1,71 +1,47 @@
-/* 账号区域：左列表 + 右详情。全局 class 见 ../styles.css。 */
-
-/* ── 外壳：铺满页头以下的整块区域，列表和详情各自滚动 */
-.acc-shell { margin: -8px -40px -56px; height: calc(100vh - 86px); display: grid; grid-template-columns: 320px minmax(0, 1fr); border-top: 1px solid var(--line); }
-.acc-detail { min-width: 0; overflow: auto; padding: 24px 40px 56px; }
-.acc-detail > .empty-state { margin-top: 40px; }
-.acc-detail-inner { display: flex; flex-direction: column; gap: 24px; max-width: 960px; }
-.acc-back { display: none; align-self: flex-start; }
+/* 账号区域：/operators 列表页（.acc-listing 内的工具栏 + .ltable）与 /operators/:id 详情页（.acc-op）。
+ * 页面骨架 class（.ltable / .toolbar / .detail-page 等）见 ../styles.css。 */
 
 /* ── 左列 */
-.acc-list { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--card-soft); border-right: 1px solid var(--line); }
-.acc-list-head { display: flex; align-items: center; gap: 6px; padding: 12px 12px 8px; justify-content: flex-end; }
-.acc-list-count { margin-right: auto; color: var(--t3); font-size: 12px; }
-.acc-list-tools { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 8px; }
-.acc-list-tools .input { flex-direction: row; font-weight: 400; width: 100%; }
-.acc-list-filters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.acc-fsel { height: 30px; padding: 0 10px; font-size: 13px; color: var(--t2); background: var(--card); cursor: pointer; min-width: 0; }
-.acc-fsel.on { background: var(--sel); color: var(--t1); }
 .acc-hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--t4); }
-.acc-list-err { margin: 0; padding: 0 12px 8px; font-size: 12px; }
-.acc-list-body { flex: 1; min-height: 0; overflow: auto; padding: 0 6px 12px; outline: none; }
 
-.acc-sec { border-radius: 10px; border: 1px solid transparent; margin-bottom: 4px; }
-.acc-sec.can-drop { border-color: var(--line); border-style: dashed; }
-.acc-sec.over { border-color: var(--t3); background: var(--hover); }
-.acc-sec-head { display: flex; align-items: center; gap: 6px; width: 100%; height: 32px; margin-top: 8px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--t3); font-size: 12px; font-weight: 500; text-align: left; cursor: pointer; }
-.acc-sec-head:hover:not(:disabled) { background: var(--hover-soft); color: var(--t1); }
 .acc-caret { display: inline-block; width: 10px; font-size: 10px; transition: transform .12s; }
 .acc-caret.closed { transform: rotate(-90deg); }
-.acc-sec-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.acc-sec-count { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--t4); font-weight: 400; }
-.acc-sec-empty { padding: 8px 10px 10px; font-size: 12px; color: var(--t4); }
-.acc-sec.over .acc-sec-empty { color: var(--t1); }
 
-.acc-row { position: relative; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px; border-radius: 8px; cursor: pointer; user-select: none; }
-.acc-row:hover { background: var(--hover-soft); }
-.acc-row.on { background: var(--sel); }
-.acc-row.picked { background: var(--hover); }
-.acc-row.dim .acc-row-name, .acc-row.dim .ava { opacity: .6; }
-.acc-row.dragging { opacity: .4; }
-.acc-row .ava { width: 32px; height: 32px; }
-.acc-ck { position: absolute; left: 14px; top: 50%; width: 16px; height: 16px; margin-top: -8px; border: 1px solid var(--t5); border-radius: 4px; background: var(--card); opacity: 0; display: grid; place-items: center; font-size: 11px; line-height: 1; color: var(--cta-fg); cursor: pointer; }
-.acc-row:hover .acc-ck, .acc-ck.any, .acc-ck.on { opacity: 1; }
-.acc-ck.on { background: var(--cta); border-color: var(--cta); }
-.acc-ck.on::after { content: ""; width: 8px; height: 4px; margin-top: -2px; border: solid var(--cta-fg); border-width: 0 0 2px 2px; transform: rotate(-45deg); }
-.acc-row:hover .acc-ck:not(.on) + .ava, .acc-ck.any:not(.on) + .ava { visibility: hidden; }
-.acc-ck.on + .ava { visibility: hidden; }
-.acc-row-main { flex: 1; min-width: 0; }
-.acc-row-name b { font-weight: 500; }
-.acc-row-name { display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 1.4; color: var(--t1); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.acc-row-sub { margin-top: 1px; font-size: 12px; line-height: 1.4; color: var(--t3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.acc-sep { margin: 0 4px; }
-.acc-row-end { display: inline-flex; align-items: center; gap: 8px; flex: none; font-size: 12px; color: var(--t3); font-variant-numeric: tabular-nums; }
-.acc-row-end > span { display: inline-flex; align-items: center; gap: 4px; }
-.acc-row-end .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; background: var(--t5); }
-.acc-row-end .dot.ok { background: var(--ok); }
-.acc-row-end .dot.warn { background: var(--warn); }
+/* ── 账号列表页 */
+.acc-listing { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.acc-listing .acc-hint { margin: -4px 0 0; }
+.acc-fsel { height: 34px; padding: 0 10px; font-size: 13px; color: var(--t2); background: var(--card); cursor: pointer; min-width: 0; }
+.acc-fsel.on { background: var(--sel); color: var(--t1); }
+.acc-err-lines { white-space: pre-line; }
+.ltable { outline: none; }
+.ltable:focus-visible { box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 50%, transparent); border-radius: var(--r-sm); }
+.ltable th.ck-col, .ltable td.ck-col { width: 28px; padding-right: 0; }
+.ltable td.ck-col { cursor: pointer; }
+.ltable tr:hover .ck, .ltable .ck.any { opacity: 1; }
+.ltable tbody tr.picked { background: var(--hover); }
+.ltable tbody tr.dragging { opacity: .4; }
+.ltable tbody tr.dim .ava { opacity: .6; }
+.ltable tbody tr[draggable="true"] { user-select: none; }
+.ltable .cell-main .ava { flex: none; width: 32px; height: 32px; }
+.acc-cell-id { min-width: 0; }
+.acc-cell-name { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.ltable tr.group-row.can-drop td { border-bottom: 1px dashed var(--t4); }
+.ltable tr.group-row.over td { background: var(--hover); }
+.acc-drop-tip { margin-left: 12px; font-size: 12px; font-weight: 400; color: var(--t3); }
+.ltable tr.group-row .acc-caret { margin-right: 6px; }
 
-/* 批量条：贴在列表底部 */
-.acc-bulk { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 10px 12px; background: var(--card); box-shadow: 0 -6px 16px rgba(0, 0, 0, .06); }
+/* 批量条：贴在页面底部 */
+.acc-bulk { position: sticky; bottom: 12px; z-index: 5; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: 0 -6px 16px rgba(0, 0, 0, .06); }
 .acc-bulk > span:first-child { margin-right: auto; font-size: 12px; color: var(--t2); }
 
-/* ── 右侧：无选中时的概览 */
-.acc-summary { display: flex; flex-direction: column; gap: 28px; max-width: 960px; }
+/* ── 需要关注 */
 .acc-todo-group + .acc-todo-group { margin-top: 20px; }
 .acc-todo-group .sub-title { margin: 0 0 10px; font-size: 12px; font-weight: 500; color: var(--t3); }
 .acc-todo { display: flex; flex-wrap: wrap; gap: 8px; }
-.acc-pick-hint { margin: 0; font-size: 13px; color: var(--t4); }
+
+/* ── 详情页：账号名是页面级大标题 */
+.acc-op { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.acc-op .acc-head-id h2 { font-size: 26px; font-weight: 600; line-height: 34px; }
 
 /* ── 详情头 */
 .acc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
@@ -142,15 +118,7 @@
 .pw-v { flex: 1; min-width: 0; font-size: 14px; user-select: all; word-break: break-all; }
 .pw-box { margin: 12px 0 0; padding: 12px 16px; border-radius: 8px; background: var(--chip); font-size: 13px; letter-spacing: 0.3px; user-select: all; word-break: break-all; white-space: pre-wrap; color: var(--t3); }
 
-/* ── 窄屏：列表与详情二选一 */
-@media (max-width: 999px) {
-  .acc-shell { grid-template-columns: minmax(0, 1fr); }
-  .acc-shell.has-sel .acc-list { display: none; }
-  .acc-shell:not(.has-sel) .acc-detail { display: none; }
-  .acc-back { display: inline-flex; }
-}
 @media (max-width: 760px) {
-  .acc-detail { padding: 16px 14px 40px; }
   .acc-danger-row { flex-direction: column; gap: 12px; }
 }
 

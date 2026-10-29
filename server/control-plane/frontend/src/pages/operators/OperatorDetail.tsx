@@ -1,4 +1,4 @@
-// 右侧账号详情：头部（身份 + 操作）、可编辑字段、页签内容，以及这个账号相关的所有确认框。
+// 账号详情页主体：头部（身份 + 操作）、可编辑字段、页签内容，以及这个账号相关的所有确认框。
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -18,7 +18,6 @@ import ConfirmDialog from "../../components/ConfirmDialog";
 import Modal from "../../components/Modal";
 import PasswordModal from "../../components/PasswordModal";
 import { Copyable, ErrorBar, InlineSelect, RelTime, StatusDot, toast } from "../../components/ui";
-import { IconBack } from "../../icons";
 import {
   AI_CONFIRM_BODY,
   CONFIRM_BODY,
@@ -54,7 +53,6 @@ export default function OperatorDetail({
   rev,
   onTab,
   onChanged,
-  onBack,
   onDeleted,
   onRequestNodeChange,
 }: {
@@ -67,7 +65,6 @@ export default function OperatorDetail({
   rev: number;
   onTab: (tab: Tab) => void;
   onChanged: () => void;
-  onBack: () => void;
   onDeleted: () => void;
   onRequestNodeChange: (nodeId: string) => void;
 }) {
@@ -180,9 +177,8 @@ export default function OperatorDetail({
   const nodeName = operator.home_node_name || nodeLabelOf(nodes, operator.home_node_id || "") || "未分配节点";
 
   return (
-    <div className="acc-detail-inner">
+    <div className="acc-op">
       <header className="acc-head">
-        <button type="button" className="quiet sm acc-back" onClick={onBack}><IconBack />账号列表</button>
         <div className="acc-head-main">
           <span className={`ava lg${ai ? " ai" : ""}`}>{title.slice(0, 1).toUpperCase()}</span>
           <div className="acc-head-id">

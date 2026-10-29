@@ -1,11 +1,13 @@
-// 模型目录：Claude / Codex 两个引擎对等，各自一份目录与覆盖。左列表右详情。
+// 模型目录：Claude / Codex 两个引擎对等，各自一份目录与覆盖。列表页 → 详情页：`?engine=` 当前引擎，`?model=<id>` 进详情。
 // 刷新目录 RPC 立即返回 pending，探节点 + 收敛在 CP 后台跑；前端轮询 admin_platform_settings_get 等终态。
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   clearGlobalEffortProbe,
   deleteGlobalModelOverride,
   getGlobalControlSettings,
   listNodes,
+  MODEL_EFFORT_LABELS,
   MODEL_ENGINE_LABELS,
   MODEL_ENGINES,
   probeGlobalModelEfforts,
@@ -20,13 +22,14 @@ import {
 } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { Card, EmptyState, ErrorBar, PageBody, PageHeader, RelTime, Segmented, StatusDot, usePersistedState } from "../components/ui";
-import { IconPlus, IconRefresh } from "../icons";
+import { BackLink, DetailPage, EmptyState, ErrorBar, PageBody, PageHeader, RelTime, Segmented, StatusDot, Toolbar, usePersistedState } from "../components/ui";
+import { IconPlus, IconRefresh, IconSearch } from "../icons";
 import { enumLabel } from "../labels";
 import ModelDetail, { modelView, type ModelTestView } from "./models/ModelDetail";
 import ModelFormModal, { type ModelDraft } from "./models/ModelFormModal";
 import {
   displayContextWindow,
+  effortSourceBadge,
   engineCatalogMeta,
   engineCatalogView,
   engineHasCatalog,
@@ -34,7 +37,6 @@ import {
   errorMessage,
   notifyErr,
   notifyOk,
-  shortWindow,
   testFailure,
   useControlSettings,
 } from "./models/common";
@@ -50,13 +52,23 @@ const CATALOG_KEYS = {
 export default function ModelsPage() {
   const { token } = useAuth();
   const { settings, setSettings, loadError, loading, reload } = useControlSettings(token);
-  const [savedEngine, setEngine] = usePersistedState<ModelEngine>("models-engine", "claude");
-  const engine: ModelEngine = MODEL_ENGINES.includes(savedEngine) ? savedEngine : "claude";
+  const [params, setParams] = useSearchParams();
+  const [savedEngine, saveEngine] = usePersistedState<ModelEngine>("models-engine", "claude");
+  const paramEngine = params.get("engine") as ModelEngine | null;
+  const engine: ModelEngine = paramEngine && MODEL_ENGINES.includes(paramEngine) ? paramEngine : MODEL_ENGINES.includes(savedEngine) ? savedEngine : "claude";
+  const selectedId = params.get("model");
+  const openModel = (id: string) => setParams({ engine, model: id });
+  const switchEngine = (e: ModelEngine) => {
+    saveEngine(e);
+    setFilter("");
+    setHighlightId(null);
+    setParams({ engine: e });
+  };
   const label = MODEL_ENGINE_LABELS[engine];
 
   const [nodeNames, setNodeNames] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(perEngine(false));
   const [refreshError, setRefreshError] = useState(perEngine(""));
@@ -114,8 +126,7 @@ export default function ModelsPage() {
     if (!k) return models;
     return models.filter((m) => `${m.id} ${m.display_name || ""} ${m.name || ""} ${overrides[m.id]?.display_name || ""}`.toLowerCase().includes(k));
   }, [models, filter, overrides]);
-  // 刷新目录、切认证模式后原来那个 id 可能没了，退回第一个。
-  const selected = visible.find((m) => m.id === selectedId) || visible[0];
+  const selected = selectedId ? models.find((m) => m.id === selectedId) : undefined;
 
   const refreshCatalog = async () => {
     const target = engine;
@@ -229,7 +240,7 @@ export default function ModelsPage() {
       "模型覆盖保存失败：admin_global_model_override_set",
       () => {
         setDraft(null);
-        setSelectedId(id);
+        openModel(id);
       },
     );
   const toggleOneshot = (id: string, on: boolean) =>
@@ -247,16 +258,22 @@ export default function ModelsPage() {
     );
   };
 
-  // ↑ ↓ 在列表里切换选中项
+  // 列表里 ↑ ↓ 移动高亮、Enter 打开高亮行（焦点在搜索框或行上时生效）
+  const tableRef = useRef<HTMLDivElement>(null);
   const onListKey = (event: React.KeyboardEvent) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    if ((event.target as HTMLElement).tagName === "INPUT" && event.key === "ArrowUp") return;
-    const i = visible.findIndex((m) => m.id === selected?.id);
-    const next = visible[Math.max(0, Math.min(visible.length - 1, i + (event.key === "ArrowDown" ? 1 : -1)))];
-    if (next) {
-      event.preventDefault();
-      setSelectedId(next.id);
+    const tag = (event.target as HTMLElement).tagName;
+    if (tag !== "INPUT" && tag !== "TR") return;
+    if (event.key === "Enter") {
+      if (highlightId && visible.some((m) => m.id === highlightId)) openModel(highlightId);
+      return;
     }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const i = visible.findIndex((m) => m.id === highlightId);
+    const next = visible[Math.max(0, Math.min(visible.length - 1, i < 0 ? 0 : i + (event.key === "ArrowDown" ? 1 : -1)))];
+    if (!next) return;
+    event.preventDefault();
+    setHighlightId(next.id);
+    tableRef.current?.querySelector(`tr[data-id="${CSS.escape(next.id)}"]`)?.scrollIntoView({ block: "nearest" });
   };
 
   const err = refreshError[engine];
@@ -271,86 +288,35 @@ export default function ModelsPage() {
     </>
   ) : undefined;
 
+  const banners = (
+    <>
+      {loadError && <ErrorBar onRetry={() => void reload()}>{loadError}</ErrorBar>}
+      {err && <ErrorBar onRetry={() => void refreshCatalog()}>{err}</ErrorBar>}
+      {!err && meta.last_error && !pending && <ErrorBar onRetry={() => void refreshCatalog()}>最近一次刷新失败：{meta.last_error}</ErrorBar>}
+      {needsRefresh && !pending && !err && !meta.last_error && settings && (
+        <div className="mp-banner">
+          <StatusDot tone="warn">{mismatch ? "目录与当前认证模式不一致，等节点应用新配置后再刷新。" : "还没有目录。"}</StatusDot>
+          <button type="button" className="secondary sm" disabled={refreshing[engine]} onClick={() => void refreshCatalog()}>刷新目录</button>
+        </div>
+      )}
+    </>
+  );
+  const catalogNode = meta.node_id ? nodeNames[meta.node_id] || meta.node_id : undefined;
+
   return (
     <>
-      <PageHeader
-        title="模型目录"
-        count={hasCatalog ? models.length : undefined}
-        desc={desc}
-        busy={loading}
-        actions={
-          <>
-            <Segmented options={MODEL_ENGINES.map((e) => ({ value: e, label: MODEL_ENGINE_LABELS[e] }))} value={engine} onChange={(e) => { setEngine(e); setSelectedId(null); setFilter(""); }} />
-            <button type="button" className="quiet" disabled={probing || !hasCatalog} onClick={clearProbe} hidden={isSubscription}>清除探测结果</button>
-            <button
-              type="button"
-              className="secondary"
-              disabled={probing || isSubscription || !hasCatalog}
-              title={isSubscription ? "订阅模式的档位来自官方目录，无需探测" : "对目录里每个模型真打一次上游，会产生少量 Token 消耗"}
-              onClick={() => setConfirmProbe(true)}
-            >
-              {probing ? "探测中…" : "探测档位"}
-            </button>
-            <button type="button" className="secondary" disabled={refreshing[engine]} onClick={() => void refreshCatalog()}>
-              <IconRefresh />{refreshing[engine] ? "刷新中…" : "刷新目录"}
-            </button>
-          </>
-        }
-      />
-      <PageBody>
-        {loadError && <ErrorBar onRetry={() => void reload()}>{loadError}</ErrorBar>}
-        {err && <ErrorBar onRetry={() => void refreshCatalog()}>{err}</ErrorBar>}
-        {!err && meta.last_error && !pending && <ErrorBar onRetry={() => void refreshCatalog()}>最近一次刷新失败：{meta.last_error}</ErrorBar>}
-        {needsRefresh && !pending && !err && !meta.last_error && settings && (
-          <div className="mp-banner">
-            <StatusDot tone="warn">{mismatch ? "目录与当前认证模式不一致，等节点应用新配置后再刷新。" : "还没有目录。"}</StatusDot>
-            <button type="button" className="secondary sm" disabled={refreshing[engine]} onClick={() => void refreshCatalog()}>刷新目录</button>
-          </div>
-        )}
-
-        <div className="mp-split">
-          <Card pad={false} className="mp-list">
-            <div className="mp-list-tools">
-              <div className="input">
-                <input value={filter} onChange={(e) => setFilter(e.target.value)} onKeyDown={onListKey} placeholder="搜索模型 id / 显示名" aria-label="搜索模型" />
-              </div>
-              <button type="button" className="secondary" disabled={!canEdit} title={canEdit ? undefined : "订阅认证下模型配置以官方目录为准，不能手工添加"} onClick={openAdd}>
-                <IconPlus />添加 / 覆盖
-              </button>
-            </div>
-            <div className="mp-items" onKeyDown={onListKey}>
-              {visible.length === 0 && (
-                <EmptyState loading={settings === null}>
-                  {mismatch ? "目录与当前认证模式不一致，请刷新" : pending ? "正在获取目录…" : models.length ? "没有匹配的模型" : "目录为空"}
-                </EmptyState>
-              )}
-              {visible.map((m) => {
-                const v = modelView(m, overrides[m.id], canEdit);
-                return (
-                  <button key={m.id} type="button" className={`mp-item${m.id === selected?.id ? " on" : ""}`} onClick={() => setSelectedId(m.id)}>
-                    <span className="mp-item-name">
-                      {v.oneshot && <span className="mp-star" title="辅助模型">★</span>}
-                      {v.name}
-                    </span>
-                    <span className="mp-item-sub">
-                      <span className="mono">{m.id}</span>
-                      {v.window ? ` · ${shortWindow(v.window)}` : ""}
-                      {v.manual ? " · 手工" : v.overridden ? " · 已覆盖" : ""}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </Card>
-
-          <Card className="mp-detail">
+      {selectedId ? (
+        <PageBody>
+          <DetailPage>
+            <BackLink to={`/models?engine=${engine}`}>模型目录</BackLink>
+            {banners}
             {selected ? (
               <ModelDetail
                 model={selected}
                 override={overrides[selected.id]}
                 canEdit={canEdit}
                 catalogSource={catalog?.source}
-                catalogNode={meta.node_id ? nodeNames[meta.node_id] || meta.node_id : undefined}
+                catalogNode={catalogNode}
                 busy={busy}
                 testing={testingKey === `${engine}:${selected.id}`}
                 anyTesting={testingKey !== null}
@@ -361,11 +327,108 @@ export default function ModelsPage() {
                 onDelete={() => setConfirmDelete(selected.id)}
               />
             ) : (
-              <EmptyState>{models.length ? "左边选一个模型查看详情" : "目录里还没有模型"}</EmptyState>
+              <EmptyState loading={settings === null}>{pending ? "正在获取目录…" : `没有找到模型 ${selectedId}。`}</EmptyState>
             )}
-          </Card>
-        </div>
-      </PageBody>
+          </DetailPage>
+        </PageBody>
+      ) : (
+        <>
+          <PageHeader
+            title="模型目录"
+            count={hasCatalog ? models.length : undefined}
+            desc={desc}
+            busy={loading}
+            actions={
+              <>
+                <Segmented options={MODEL_ENGINES.map((e) => ({ value: e, label: MODEL_ENGINE_LABELS[e] }))} value={engine} onChange={switchEngine} />
+                <button type="button" className="quiet" disabled={probing || !hasCatalog} onClick={clearProbe} hidden={isSubscription}>清除探测结果</button>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={probing || isSubscription || !hasCatalog}
+                  title={isSubscription ? "订阅模式的档位来自官方目录，无需探测" : "对目录里每个模型真打一次上游，会产生少量 Token 消耗"}
+                  onClick={() => setConfirmProbe(true)}
+                >
+                  {probing ? "探测中…" : "探测档位"}
+                </button>
+                <button type="button" className="secondary" disabled={refreshing[engine]} onClick={() => void refreshCatalog()}>
+                  <IconRefresh />{refreshing[engine] ? "刷新中…" : "刷新目录"}
+                </button>
+              </>
+            }
+          />
+          <PageBody>
+            {banners}
+            <div onKeyDown={onListKey} className="mp-list-wrap">
+              <Toolbar end={<span className="toolbar-count">共 {visible.length} 个</span>}>
+                <label className="input">
+                  <IconSearch />
+                  <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="搜索模型 id / 显示名" aria-label="搜索模型" />
+                </label>
+                <button type="button" className="secondary" disabled={!canEdit} title={canEdit ? undefined : "订阅认证下模型配置以官方目录为准，不能手工添加"} onClick={openAdd}>
+                  <IconPlus />添加 / 覆盖
+                </button>
+              </Toolbar>
+              {visible.length === 0 ? (
+                <EmptyState loading={settings === null}>
+                  {mismatch ? "目录与当前认证模式不一致，请刷新" : pending ? "正在获取目录…" : models.length ? "没有匹配的模型" : "目录为空"}
+                </EmptyState>
+              ) : (
+                <div className="ltable" ref={tableRef}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>模型</th>
+                        <th>上下文窗口</th>
+                        <th>推理档位</th>
+                        <th>档位来源</th>
+                        <th>目录来源</th>
+                        <th>覆盖</th>
+                        <th>连接状态</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visible.map((m) => {
+                        const v = modelView(m, overrides[m.id], canEdit);
+                        const efforts = m.efforts || [];
+                        const test = tests[`${engine}:${m.id}`];
+                        return (
+                          <tr key={m.id} data-id={m.id} tabIndex={0} className={`clickable${m.id === highlightId ? " on" : ""}`} onClick={() => openModel(m.id)}>
+                            <td>
+                              <div className="cell-main"><b>{v.oneshot && <span className="mp-star" title="辅助模型">★</span>}{v.name}</b></div>
+                              <div className="cell-sub mono">{m.id}</div>
+                            </td>
+                            <td>{v.window?.toLocaleString() || "-"}</td>
+                            <td>
+                              {efforts.length ? efforts.map((effort) => (
+                                <span key={effort} className={`effort-chip${effort === m.default_effort ? " on" : ""}`}>{MODEL_EFFORT_LABELS[effort] || effort}</span>
+                              )) : "-"}
+                            </td>
+                            <td>{effortSourceBadge(m.effort_source)}</td>
+                            <td>{v.overridden ? "手动配置" : catalog?.source ? enumLabel(catalog.source) : "-"}</td>
+                            <td>{v.manual ? "手工添加" : v.overridden ? "已覆盖" : "—"}</td>
+                            <td>
+                              {testingKey === `${engine}:${m.id}` ? (
+                                <span className="badge warn">测试中</span>
+                              ) : test ? (
+                                <span className={`badge ${test.ok ? "ok" : "danger"}`} title={test.message}>
+                                  {test.ok ? "成功" : "失败"}{test.latencyMs !== undefined && ` · ${test.latencyMs} ms`}
+                                </span>
+                              ) : (
+                                <span className="faint">未测试</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </PageBody>
+        </>
+      )}
 
       {draft && <ModelFormModal key={`${engine}:${draft.id}:${draft.editing}`} engine={engine} draft={draft} busy={busy} onSave={(id, o) => void saveOverride(id, o)} onClose={() => setDraft(null)} />}
       <ConfirmDialog

@@ -329,7 +329,10 @@ fieldset.effort-picker legend { padding: 0 0 4px; font-size: 12px; color: var(--
 .panel h3 { margin: 0 0 8px; font-size: 14px; font-weight: 500; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin: 16px 0 20px; }
 
-.table-wrap { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-card); overflow: auto; margin: 12px 0; }
+.table-wrap { overflow: auto; margin: 12px 0; }
+.table-wrap th:first-child, .table-wrap td:first-child { padding-left: 4px; }
+.table-wrap th:last-child, .table-wrap td:last-child { padding-right: 4px; }
+.table-wrap tbody tr:last-child td { border-bottom: 1px solid var(--line-soft); }
 table { width: 100%; border-collapse: collapse; background: transparent; }
 th, td { text-align: left; padding: 12px 16px; border-bottom: 1px solid var(--line-soft); font-size: 13px; white-space: nowrap; }
 th { color: var(--t3); font-weight: 500; font-size: 12px; padding: 10px 16px; border-bottom-color: var(--line); }
@@ -716,6 +719,11 @@ button.stat-btn:hover .stat-v { text-decoration: underline; text-decoration-colo
 .stat-s { margin-top: 4px; font-size: 12px; color: var(--t3); }
 .section-card.flush table th:first-child, .section-card.flush table td:first-child, .section-card.flush .gr { padding-left: 20px; }
 .section-card.flush table th:last-child, .section-card.flush table td:last-child, .section-card.flush .gr { padding-right: 20px; }
+/* 放表格的区块不套卡片框：表格直接铺在画布上，只留表头线和行线 */
+.section-card.flush:has(table, .gr) { border: 0; border-radius: 0; background: none; overflow-x: auto; }
+.section-card.flush:has(table, .gr) table th:first-child, .section-card.flush:has(table, .gr) table td:first-child, .section-card.flush:has(table, .gr) .gr { padding-left: 4px; }
+.section-card.flush:has(table, .gr) table th:last-child, .section-card.flush:has(table, .gr) table td:last-child, .section-card.flush:has(table, .gr) .gr { padding-right: 4px; }
+.section-card.flush:has(table, .gr) tbody tr:last-child td, .section-card.flush:has(table, .gr) .gr:last-child { border-bottom: 1px solid var(--line-soft); }
 
 /* 区块标题右侧的操作统一成安静按钮：灰字、悬停浅底；危险操作保留红字 */
 .section-actions > button:not(.danger):not(.cta), .section-actions > a, .section-actions > .btn:not(.danger):not(.cta) { min-height: 28px; padding: 0 10px; border-color: transparent; background: none; color: var(--t2); font-size: 13px; font-weight: 400; text-decoration: none; }
@@ -749,4 +757,4 @@ button.stat-btn:hover .stat-v { text-decoration: underline; text-decoration-colo
 .back-link { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; font-size: 13px; color: var(--t3); }
 .back-link:hover { color: var(--t1); }
 .back-link svg { width: 14px; height: 14px; }
-.detail-page { display: flex; flex-direction: column; gap: 28px; max-width: 1120px; min-width: 0; }
+.detail-page { display: flex; flex-direction: column; gap: 28px; max-width: 1120px; min-width: 0; padding-top: 24px; }

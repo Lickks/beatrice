@@ -1,17 +1,14 @@
-// 团队空间：左边空间列表，右边选中空间的成员 / 数字员工 / 兜底操作。/teams/:spaceId 与 /teams 是同一个页面。
+// 团队空间：/teams 是空间列表页，/teams/:spaceId 是详情页（成员 / 数字员工 / 兜底操作）。两个视图共用同一份数据加载与刷新。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { getTeamSpace, listOperators, listTeamSpaces, type ControlPlaneOperator, type TeamSpaceDetail, type TeamSpaceSummary } from "../api";
 import { useAuth } from "../auth";
-import { EmptyState, PageHeader, Section, Stat, Stats } from "../components/ui";
+import { BackLink, DetailPage, EmptyState, ErrorBar, PageBody, PageHeader } from "../components/ui";
 import { IconRefresh } from "../icons";
-import "../styles/accounts.css";
 import "../styles/teams.css";
-import { fmt, fmtCost } from "./insights/format";
 import { message } from "./operatorShared";
 import SpaceDetail from "./teams/SpaceDetail";
 import SpaceList from "./teams/SpaceList";
-import { hasRisk, spacePath } from "./teams/teamShared";
 
 const REFRESH_MS = 30000;
 
@@ -81,17 +78,28 @@ export default function TeamSpacesPage() {
 
   const orphans = useMemo(() => operators.filter((o) => o.kind === "ai" && o.employee === null), [operators]);
   const humans = useMemo(() => operators.filter((o) => o.kind !== "ai" && o.active), [operators]);
-  const totals = useMemo(
-    () => ({
-      employees: spaces.reduce((a, s) => a + s.employee_count, 0),
-      runs: spaces.reduce((a, s) => a + s.runs_7d, 0),
-      failed: spaces.reduce((a, s) => a + s.failed_runs_7d, 0),
-      tokens: spaces.reduce((a, s) => a + s.tokens_7d, 0),
-      cost: spaces.reduce((a, s) => a + s.cost_7d, 0),
-      risky: spaces.filter(hasRisk).length,
-    }),
-    [spaces],
-  );
+
+  if (selectedId) {
+    return (
+      <DetailPage>
+        <BackLink to="/teams">团队空间</BackLink>
+        {!token ? null : detail ? (
+          <SpaceDetail
+            key={detail.space.id}
+            token={token}
+            detail={detail}
+            humans={humans}
+            onChanged={reload}
+            onDeleted={() => { navigate("/teams", { replace: true }); void load(); }}
+          />
+        ) : detailErr ? (
+          <EmptyState>读取团队空间失败：{detailErr}。可能已被删除，或链接不对。</EmptyState>
+        ) : (
+          <EmptyState loading />
+        )}
+      </DetailPage>
+    );
+  }
 
   return (
     <>
@@ -101,58 +109,10 @@ export default function TeamSpacesPage() {
         busy={busy && loaded}
         actions={<button type="button" className="secondary" disabled={busy} onClick={reload}><IconRefresh />刷新</button>}
       />
-      <div className={`acc-shell${selectedId ? " has-sel" : ""}`}>
-        {token && (
-          <SpaceList
-            token={token}
-            spaces={spaces}
-            orphans={orphans}
-            selectedId={selectedId}
-            loaded={loaded}
-            error={error}
-            onSelect={(id) => navigate(spacePath(id))}
-            onChanged={reload}
-          />
-        )}
-        <section className="acc-detail">
-          {selectedId && token ? (
-            detail ? (
-              <SpaceDetail
-                key={detail.space.id}
-                token={token}
-                detail={detail}
-                humans={humans}
-                onChanged={reload}
-                onBack={() => navigate("/teams")}
-                onDeleted={() => { navigate("/teams", { replace: true }); void load(); }}
-              />
-            ) : detailErr ? (
-              <div className="acc-pane">
-                <EmptyState>读取团队空间失败：{detailErr}。可能已被删除，或链接不对。</EmptyState>
-                <button type="button" className="secondary" onClick={() => navigate("/teams")}>回到团队空间列表</button>
-              </div>
-            ) : (
-              <EmptyState loading />
-            )
-          ) : loaded ? (
-            <div className="acc-summary">
-              <Section>
-                <Stats>
-                  <Stat label="团队空间" value={spaces.length} sub={totals.risky ? `${totals.risky} 个有风险` : "没有风险"} />
-                  <Stat label="数字员工" value={totals.employees} />
-                  <Stat label="近 7 天运行" value={totals.runs} sub={totals.failed ? `${totals.failed} 次失败` : undefined} />
-                  <Stat label="近 7 天 Token" value={fmt(totals.tokens)} />
-                  <Stat label="近 7 天费用（美元）" value={fmtCost(totals.cost)} />
-                  <Stat label="遗留员工" value={orphans.length} sub={orphans.length ? "在左侧列表顶部清理" : undefined} />
-                </Stats>
-              </Section>
-              <p className="acc-pick-hint">← 从左侧选一个团队空间</p>
-            </div>
-          ) : (
-            <EmptyState loading />
-          )}
-        </section>
-      </div>
+      <PageBody>
+        {error && <ErrorBar onRetry={reload}>{error}</ErrorBar>}
+        {token && !(error && !spaces.length) && <SpaceList token={token} spaces={spaces} orphans={orphans} loaded={loaded} onChanged={reload} />}
+      </PageBody>
     </>
   );
 }
