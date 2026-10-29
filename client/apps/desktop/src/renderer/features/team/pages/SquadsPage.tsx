@@ -7,6 +7,7 @@
  * 收到 `squad:*` / `reset` 重取。
  */
 import { Archive, MoreHorizontal, Plus, Users } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -32,7 +33,8 @@ import {
   type ListView,
 } from '../components/ListToolbar';
 import { TeamPage } from '../components/TeamPage';
-import { useTeamEvents } from '../events';
+import { teamQueryClient } from '../query/client';
+import { squadKeys, squadWithArchivedOptions } from '../query/pageQueries';
 import { EmptyState } from '../inbox/EmptyState';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { ActorAvatar } from '../issues/pickers';
@@ -43,7 +45,6 @@ import {
   formatDate,
   squadErrorText,
   squadPath,
-  squadsPath,
   SQUAD_CARD,
   useEmployees,
   useSquadViewer,
@@ -81,25 +82,14 @@ function SquadsList({ spaceId }: { spaceId: string }) {
   const navigate = useNavigate();
   const { myId, isAdmin, members } = useSquadViewer(spaceId);
   const employees = useEmployees(spaceId);
-  const [squads, setSquads] = useState<Squad[] | null>(null);
+  const query = useQuery(squadWithArchivedOptions(spaceId), teamQueryClient);
   /** 取失败时 squads 保持 null（不冒充「还没有小队」），页面显示失败态和「重试」 */
-  const [loadError, setLoadError] = useState<{ error: unknown } | null>(null);
+  const squads: Squad[] | null = query.data ?? null;
+  const loadError = squads === null && query.error ? { error: query.error } : null;
   const [scope, setScope] = useState<Scope>('all');
   const [creating, setCreating] = useState(false);
 
-  const load = useCallback(() => {
-    teamApi
-      .get<Squad[]>(`${squadsPath(spaceId)}?include_archived=true`)
-      .then((rows) => {
-        setSquads(Array.isArray(rows) ? rows : []);
-        setLoadError(null);
-      })
-      .catch((error) => setLoadError({ error }));
-  }, [spaceId]);
-  useEffect(load, [load]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset' || (e.type.startsWith('squad:') && e.space_id === spaceId)) load();
-  });
+  const load = useCallback(() => void teamQueryClient.invalidateQueries({ queryKey: squadKeys.all(spaceId) }), [spaceId]);
 
   const lists = useMemo(() => {
     const all = (squads ?? []).filter((s) => !s.archived_at);
@@ -331,10 +321,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
                     <LoadFailed
                       title={t('page.loadFailedTitle')}
                       message={squadErrorText(t, loadError.error)}
-                      onRetry={() => {
-                        setLoadError(null);
-                        load();
-                      }}
+                      onRetry={() => void query.refetch()}
                     />
                   ) : (
                     <SkeletonRows rows={5} />

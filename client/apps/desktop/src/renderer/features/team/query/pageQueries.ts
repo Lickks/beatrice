@@ -9,6 +9,7 @@ import { queryOptions } from '@tanstack/react-query';
 
 import { decodeTeamError, qs, teamApi } from '../api';
 import type { Autopilot, AutopilotDelivery, AutopilotRun } from '../autopilots/autopilotData';
+import type { Squad, SquadMember, SquadMemberStatus } from '../squads/squadData';
 import { mcpApi } from '../mcp/mcp';
 import type { EmployeeSkill, LocalSkill, SkillVersion, SkillVersionDetail, TeamSkill, TeamSkillDetail } from '../skills/skills';
 import type { QuickAction } from '../quick-actions/model';
@@ -243,4 +244,44 @@ export const autopilotDeliveryOptions = (spaceId: string, id: string, runId: str
     queryKey: autopilotKeys.delivery(spaceId, id, runId),
     queryFn: () => teamApi.get<AutopilotDelivery>(`/team/v1/autopilots/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}`),
     enabled: !!spaceId && !!id && !!runId,
+  });
+
+// ---------------------------------------------------------------------------
+// 小队（挂在外壳的 `workspaceKeys.squads` 之下，`squad:` 事件一起失效）
+// ---------------------------------------------------------------------------
+
+export const squadKeys = {
+  all: (spaceId: string) => ['workspaces', spaceId, 'squads'] as const,
+  /** 含归档的整张小队表（外壳共用的 `workspaceKeys.squads` 同前缀，只有未归档的） */
+  list: (spaceId: string) => ['workspaces', spaceId, 'squads', 'list', 'with-archived'] as const,
+  detail: (spaceId: string, id: string) => ['workspaces', spaceId, 'squads', 'detail', id] as const,
+  members: (spaceId: string, id: string) => ['workspaces', spaceId, 'squads', 'members', id] as const,
+  /** 成员此刻忙不忙：跟着 run / employee 事件变 */
+  status: (spaceId: string, id: string) => ['workspaces', spaceId, 'squads', 'status', id] as const,
+  statusAll: (spaceId: string) => ['workspaces', spaceId, 'squads', 'status'] as const,
+};
+export const squadWithArchivedOptions = (spaceId: string) =>
+  queryOptions({
+    queryKey: squadKeys.list(spaceId),
+    queryFn: async () => array(await teamApi.get<Squad[]>(`${base(spaceId)}/squads?include_archived=true`)),
+    enabled: !!spaceId,
+  });
+export const squadDetailOptions = (spaceId: string, id: string) =>
+  queryOptions({
+    queryKey: squadKeys.detail(spaceId, id),
+    queryFn: () => teamApi.get<Squad>(`/team/v1/squads/${encodeURIComponent(id)}`),
+    enabled: !!spaceId && !!id,
+    retry: retryUnlessGone,
+  });
+export const squadMembersOptions = (spaceId: string, id: string) =>
+  queryOptions({
+    queryKey: squadKeys.members(spaceId, id),
+    queryFn: async () => array(await teamApi.get<SquadMember[]>(`/team/v1/squads/${encodeURIComponent(id)}/members`)),
+    enabled: !!spaceId && !!id,
+  });
+export const squadStatusOptions = (spaceId: string, id: string) =>
+  queryOptions({
+    queryKey: squadKeys.status(spaceId, id),
+    queryFn: async () => array(await teamApi.get<SquadMemberStatus[]>(`/team/v1/squads/${encodeURIComponent(id)}/members/status`)),
+    enabled: !!spaceId && !!id,
   });

@@ -6,7 +6,8 @@
  * 收到本小队的 `squad:*`、`run:*`、`employee:*` 或 `reset` 重取。
  */
 import { ChevronRight, MoreHorizontal, Users } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 
@@ -22,10 +23,11 @@ import { decodeTeamError, teamApi } from '../api';
 import { InstructionsEditor } from '../components/InstructionsEditor';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
-import { useTeamEvents } from '../events';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { ActorAvatar } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { teamQueryClient } from '../query/client';
+import { squadDetailOptions, squadKeys, squadMembersOptions, squadStatusOptions } from '../query/pageQueries';
 import { readAvatarFile, SquadAvatar } from '../squads/SquadAvatar';
 import { SquadMembersTab } from '../squads/SquadMembersTab';
 import {
@@ -60,7 +62,7 @@ function InlineName({ value, editable, label, onSave }: {
   label: string;
   onSave: (name: string) => void;
 }) {
-  const [draft, setDraft] = useState<{ error: unknown } | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
   const text = 'text-lg font-semibold leading-tight text-[var(--msg-assistant-text)]';
   if (!editable || draft === null) {
     return editable ? (
@@ -83,6 +85,9 @@ function InlineName({ value, editable, label, onSave }: {
   );
 }
 
+const NO_MEMBERS: SquadMember[] = [];
+const NO_STATUSES: SquadMemberStatus[] = [];
+
 export function SquadDetailPage() {
   const spaceId = useTeamSpaceId();
   return (
@@ -99,43 +104,21 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
   const squadId = useParams<{ squadId: string }>().squadId ?? '';
   const { isAdmin, members: spaceMembers } = useSquadViewer(spaceId);
   const employees = useEmployees(spaceId);
-  const [squad, setSquad] = useState<Squad | null>(null);
-  const [missing, setMissing] = useState(false);
+  const query = useQuery(squadDetailOptions(spaceId, squadId), teamQueryClient);
+  const squad: Squad | null = query.data ?? null;
+  const missing = query.error ? decodeTeamError(query.error).status === 404 : false;
   /** 非 404 的失败（断网、500）：首次取不到时整页提示并可重试，不再冒充「不存在」 */
-  const [loadError, setLoadError] = useState<{ error: unknown } | null>(null);
-  const [members, setMembers] = useState<SquadMember[]>([]);
-  const [statuses, setStatuses] = useState<SquadMemberStatus[]>([]);
+  const loadError = query.error && !missing ? { error: query.error } : null;
+  const members = useQuery(squadMembersOptions(spaceId, squadId), teamQueryClient).data ?? NO_MEMBERS;
+  const statuses = useQuery(squadStatusOptions(spaceId, squadId), teamQueryClient).data ?? NO_STATUSES;
   const [tab, setTab] = useState<Tab>('members');
   const [descDraft, setDescDraft] = useState<string | null>(null);
   const [instructions, setInstructions] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const base = squadPath(squadId);
-  const loadStatus = useCallback(() => {
-    teamApi.get<SquadMemberStatus[]>(`${base}/members/status`).then(setStatuses).catch(() => setStatuses([]));
-  }, [base]);
-  const load = useCallback(() => {
-    teamApi
-      .get<Squad>(base)
-      .then((value) => {
-        setSquad(value);
-        setMissing(false);
-        setLoadError(null);
-      })
-      .catch((error) => {
-        const e = decodeTeamError(error);
-        if (e.status === 404) setMissing(true);
-        else setLoadError({ error });
-      });
-    teamApi.get<SquadMember[]>(`${base}/members`).then(setMembers).catch(() => setMembers([]));
-    loadStatus();
-  }, [base, loadStatus]);
-  useEffect(load, [load]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset') load();
-    else if (e.type.startsWith('squad:') && (e.payload as { squad?: { id?: string } })?.squad?.id === squadId) load();
-    else if ((e.type.startsWith('run:') || e.type.startsWith('employee:')) && e.space_id === spaceId) loadStatus();
-  });
+  /** 改完让这个小队的详情、成员、状态和列表一起重取 */
+  const load = useCallback(() => void teamQueryClient.invalidateQueries({ queryKey: squadKeys.all(spaceId) }), [spaceId]);
 
   const crumb = (leaf?: ReactNode) => (
     <span className="flex min-w-0 items-center gap-1.5">
@@ -164,10 +147,7 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
           <LoadFailed
             title={t('detail.loadFailedTitle')}
             message={squadErrorText(t, loadError.error)}
-            onRetry={() => {
-              setLoadError(null);
-              load();
-            }}
+            onRetry={() => void query.refetch()}
           >
             {backToList}
           </LoadFailed>

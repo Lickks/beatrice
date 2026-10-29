@@ -172,7 +172,7 @@ describe('SquadsPage', () => {
       return [squad('q1', 'Core', 'u-bob')];
     });
     render(<MemoryRouter><SquadsPage /></MemoryRouter>);
-    expect(await screen.findByText('page.loadFailedTitle')).toBeTruthy();
+    expect(await screen.findByText('page.loadFailedTitle', {}, { timeout: 4000 })).toBeTruthy();
     expect(screen.queryByText('page.emptyHint')).toBeNull();
     fail = false;
     fireEvent.click(screen.getByRole('button', { name: 'state.retry' }));
@@ -252,9 +252,10 @@ describe('SquadDetailPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'detail.backToList' }));
     expect(navigate).toHaveBeenCalledWith('/team/s1/squads');
     cleanup();
+    teamQueryClient.clear();
     status = 500;
     at();
-    expect(await screen.findByText('detail.loadFailedTitle')).toBeTruthy();
+    expect(await screen.findByText('detail.loadFailedTitle', {}, { timeout: 4000 })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'state.retry' })).toBeTruthy();
   });
 
