@@ -423,8 +423,10 @@ import {
   ackSessionTurnEndedDurable,
   hasAssistantProgressAfterMessage,
   getRecoveryContextSnapshot,
+  isSessionTurnEndPending,
   markSessionTurnEnded,
   markSessionTurnEndedAfterBarrier,
+  markSessionTurnEndPending,
   markSessionTurnStarted,
 } from '../localDb/sessionActiveTurn.js';
 import {
@@ -2948,6 +2950,7 @@ export async function preserveScheduledModelPreferencesUnderLock(sessionId: stri
 }
 let gitSnapshotCoordinator: GitSnapshotCoordinator | null = null;
 const sessionTurnActivityTracker = new SessionTurnActivityTracker();
+sessionTurnActivityTracker.setSessionTurnEndedListener(markSessionTurnEndPending);
 const reviewRunOwner: ReviewRunOwner = { instanceId: randomUUID(), processId: process.pid };
 const sessionTurnLeaseTracker = new SessionTurnLeaseTracker({
   getDbClient,
@@ -12304,8 +12307,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   // renderer 的运行态抑制依赖 status(isRunning) 事件,而消息流与状态流是两条通道,
   // 事件可能缺失/迟到(协同 worker 视图实测复现)。这里把 main 侧权威运行态暴露
   // 给 renderer 做一次真值回填:tracker 由 status/done/终止型 error 事件维护,
-  // 再叠加 live runtime 的 isTurnRunning 兜底。进程内存态重启后自然清空,
-  // 不会把「真中断」误报成在飞。
+  // 再叠加 live runtime 的 isTurnRunning 兜底,以及「turn 已结束、ended 还没落库」
+  // 的待落库标记(数据库忙时这段空窗可达数秒,不覆盖会把刚结束的任务当成中断)。
+  // 进程内存态重启后自然清空,不会把「真中断」误报成在飞。
   ipcMain.handle(
     MAKER_INVOKE.SESSION_TURN_ACTIVE,
     (event, sessionId: unknown): { inTurn: boolean } => {
@@ -12317,7 +12321,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       return {
         inTurn:
           sessionTurnActivityTracker.isSessionInTurn(sessionId) ||
-          live?.isTurnRunning() === true,
+          live?.isTurnRunning() === true ||
+          isSessionTurnEndPending(sessionId),
       };
     },
   );

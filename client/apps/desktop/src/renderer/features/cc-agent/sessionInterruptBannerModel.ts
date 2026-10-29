@@ -12,8 +12,8 @@
  * 双时间戳候选便在整轮期间误渲染「任务执行到一半时应用退出,已被中断」。
  *
  * 修复原则:**未确认 ≠ 已确认空闲**。新增 main 真值回填(main 侧
- * SessionTurnActivityTracker + live isTurnRunning,进程内存态重启后自然清空,
- * 不会把真中断误报成在飞):mainTurnActive 为 null(查询在途/失败/不适用)时
+ * SessionTurnActivityTracker + live isTurnRunning + ended 待落库标记,进程内存态
+ * 重启后自然清空,不会把真中断误报成在飞):mainTurnActive 为 null(查询在途/失败/不适用)时
  * 不把候选当中断证据,只有 main 明确回答「不在 turn 中」才允许渲染横幅。
  * 真中断场景不受影响:重启后 main 无在飞 turn,回填返回 false,横幅照常出现。
  */
