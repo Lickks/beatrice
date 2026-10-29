@@ -1129,14 +1129,18 @@ class NodeOperations:
         return {"ok": not failed, "removed": removed, "failed": failed}
 
     def user_data_cleanup(self, params: dict[str, Any]) -> dict[str, Any]:
-        operator = self._operator(params)
         scopes_raw = params.get("scopes")
         if not isinstance(scopes_raw, list):
             raise NodeOpsError("scopes must be a list", "bad_params")
         scopes = {str(scope) for scope in scopes_raw}
-        allowed = {"runtime", "sessions", "workspaces", "files", "isolation"}
+        allowed = {"runtime", "sessions", "workspaces", "files", "isolation", "account"}
         if not scopes or scopes - allowed:
             raise NodeOpsError("unsupported or empty cleanup scopes", "bad_params")
+        if "account" in scopes:
+            if len(scopes) > 1:
+                raise NodeOpsError("account scope cannot be combined", "bad_params")
+            return self._remove_account_keep_history(params)
+        operator = self._operator(params)
         stopped = self.admin._stop_operator_runtime(operator) if "runtime" in scopes or scopes & {"sessions", "workspaces", "files"} else {}
         deleted: dict[str, Any] = {}
         if "workspaces" in scopes:
@@ -1177,6 +1181,24 @@ class NodeOperations:
             "deleted": deleted,
             "isolation": isolation,
         }
+
+    def _remove_account_keep_history(self, params: dict[str, Any]) -> dict[str, Any]:
+        """账号迁走后清源节点：整个删账号，只留本节点的历史用量。已经删过就当成功。"""
+        try:
+            operator = self._operator(params)
+        except NodeOpsError as error:
+            if error.code != "not_found":
+                raise
+            return {"ok": True, "removed": False}
+        result = self.admin.delete_operator(operator.id, keep_history=True)
+        if not result.get("ok"):
+            raise NodeOpsError(str(result.get("error") or "user delete failed"), "node_operation_failed")
+        if result.get("personal_root_error"):
+            raise NodeOpsError(
+                f"personal root could not be removed: {result['personal_root_error']}",
+                "cleanup_incomplete",
+            )
+        return {**result, "removed": True}
 
     def _transfer(self) -> Any:
         from awb_common.admin.operator_transfer import OperatorTransfer

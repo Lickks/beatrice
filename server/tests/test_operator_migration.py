@@ -64,10 +64,6 @@ class FakeTransport:
             "sessions": 2,
             "turns": 3,
             "compliance_hits": 4,
-            "usage_daily": 5,
-            "usage_turn_group_days": 6,
-            "usage_session_days": 7,
-            "compliance_daily": 8,
         }
         self.free_bytes: int | None = 100 * 1024**3
         self.user_bytes = 1024**3
@@ -125,6 +121,10 @@ class FakeTransport:
         self.calls.append(f"clear:{node_id}")
         return {"ok": True}
 
+    def remove_user(self, node_id: str, user_id: str) -> Any:
+        self.calls.append(f"remove:{node_id}")
+        return {"ok": True}
+
 
 def _seed(service: ControlPlaneService) -> dict[str, Any]:
     """两个节点 + 一个归属在 node-a 的用户。节点置为在线且配置已应用。"""
@@ -145,10 +145,6 @@ def test_verify_counts_covers_all_migrated_ledger_tables() -> None:
         "sessions": 2,
         "turns": 3,
         "compliance_hits": 4,
-        "usage_daily": 5,
-        "usage_turn_group_days": 6,
-        "usage_session_days": 7,
-        "compliance_daily": 8,
     }
     _verify_counts(counts, dict(counts))
 
@@ -322,6 +318,18 @@ def test_cleanup_source_refuses_while_still_assigned(tmp_path: Path) -> None:
     # 用户仍归属 node-a，拒绝清理 node-a
     with pytest.raises(ControlPlaneError):
         service.cleanup_migrated_source({"user_id": user_id, "source_node_id": ctx["nodes"]["a"]})
+
+
+def test_cleanup_source_removes_the_account_on_the_source_node(tmp_path: Path) -> None:
+    transport = FakeTransport()
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    user_id = ctx["user"]["id"]
+    service.store.assign_user(user_id, ctx["nodes"]["b"])
+
+    service.cleanup_migrated_source({"user_id": user_id, "source_node_id": ctx["nodes"]["a"]})
+
+    assert transport.calls == [f"remove:{ctx['nodes']['a']}"]
 
 
 def test_cleanup_source_refuses_while_user_is_migrating(tmp_path: Path) -> None:

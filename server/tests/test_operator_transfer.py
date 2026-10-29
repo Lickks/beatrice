@@ -582,18 +582,17 @@ def test_replace_rows_preserves_turn_ids_and_rolls_back_on_late_failure(tmp_path
     assert refreshed is not None and refreshed.token_quota_5h == 123456
 
 
-def test_replace_rows_clears_stale_daily_summaries(tmp_path: Path) -> None:
-    """替换语义必须连历史汇总一起清：导入行与目标残留同键行并存时，报表按
-    (day, model) SUM 会把 token 与费用双计。"""
+def test_replace_rows_leaves_local_history_summaries_alone(tmp_path: Path) -> None:
+    """历史汇总按节点各存各的：导入既不带汇总，也不清本节点已有的（迁回曾待过的节点时，
+    那里留着的历史还在）。"""
     from awb_common.store.models import UsageDailyRow, UsageSessionDayRow
 
     store = sqlite_node_store(tmp_path / "operators")
     operator = _make_operator(store, "judy")
-    # 目标节点上先有一条同 (day, model) 的残留汇总（例如上一轮迁移留下的）。
     with store._session() as s:
         s.add(
             UsageDailyRow(
-                id="uday_stale",
+                id="uday_old",
                 day="2026-01-01",
                 operator_id=operator.id,
                 engine="claude",
@@ -609,7 +608,7 @@ def test_replace_rows_clears_stale_daily_summaries(tmp_path: Path) -> None:
         )
         s.add(
             UsageSessionDayRow(
-                id="usd_stale",
+                id="usd_old",
                 day="2026-01-01",
                 operator_id=operator.id,
                 session_id="sess_old",
@@ -623,25 +622,6 @@ def test_replace_rows_clears_stale_daily_summaries(tmp_path: Path) -> None:
         "sessions": [],
         "turns": [],
         "compliance_hits": [],
-        "usage_daily": [
-            {
-                "id": "uday_in",
-                "day": "2026-01-01",
-                "operator_id": operator.id,
-                "engine": "claude",
-                "model": "claude-x",
-                "input_tokens": 10,
-                "output_tokens": 1,
-                "cache_read_tokens": 0,
-                "cache_creation_tokens": 0,
-                "total_cost_usd": 0.1,
-                "turns": 1,
-                "created_at": "2026-01-01T00:00:00+08:00",
-            }
-        ],
-        "usage_turn_group_days": [],
-        "usage_session_days": [],
-        "compliance_daily": [],
     }
     store.replace_operator_rows(
         operator, rows, source_root=str(tmp_path), target_root=operator.personal_root
@@ -654,9 +634,38 @@ def test_replace_rows_clears_stale_daily_summaries(tmp_path: Path) -> None:
         sess = s.scalars(
             select(UsageSessionDayRow).where(UsageSessionDayRow.operator_id == operator.id)
         ).all()
-    assert [r.id for r in daily] == ["uday_in"], "残留汇总行必须被清掉，不能与导入行并存"
-    assert [r.id for r in sess] == [], "残留 session 存在行同样要清"
-    assert daily[0].input_tokens == 10, "报表口径是导入值，不是 999+10"
+    assert [r.id for r in daily] == ["uday_old"]
+    assert [r.id for r in sess] == ["usd_old"]
+
+
+def test_export_rows_carry_no_history_summaries(tmp_path: Path) -> None:
+    from awb_common.store.models import UsageDailyRow
+
+    store = sqlite_node_store(tmp_path / "operators")
+    operator = _make_operator(store, "export")
+    with store._session() as s:
+        s.add(
+            UsageDailyRow(
+                id="uday_x",
+                day="2026-01-01",
+                operator_id=operator.id,
+                engine="claude",
+                model="m",
+                input_tokens=1,
+                output_tokens=1,
+                cache_read_tokens=0,
+                cache_creation_tokens=0,
+                total_cost_usd=0.1,
+                turns=1,
+                created_at="2026-01-01T00:00:00+08:00",
+            )
+        )
+
+    exported = store.export_operator_rows(operator)
+
+    assert set(exported) == {
+        "operator", "workspaces", "sessions", "turns", "compliance_hits"
+    }
 
 
 def _ledger_rows(operator: Operator) -> dict[str, object]:
@@ -679,76 +688,16 @@ def _ledger_rows(operator: Operator) -> dict[str, object]:
                 "created_at": at,
             }
         ],
-        "usage_daily": [
-            {
-                "id": "uday_import",
-                "day": day,
-                "operator_id": operator.id,
-                "engine": "claude",
-                "model": "m",
-                "input_tokens": 10,
-                "output_tokens": 1,
-                "cache_read_tokens": 0,
-                "cache_creation_tokens": 0,
-                "total_cost_usd": 0.1,
-                "turns": 1,
-                "created_at": at,
-            }
-        ],
-        "usage_turn_group_days": [
-            {
-                "id": "utgd_import",
-                "day": day,
-                "operator_id": operator.id,
-                "turn_group": "g1",
-                "with_usage": True,
-                "created_at": at,
-            }
-        ],
-        "usage_session_days": [
-            {
-                "id": "usd_import",
-                "day": day,
-                "operator_id": operator.id,
-                "session_id": "sess_import",
-                "created_at": at,
-            }
-        ],
-        "compliance_daily": [
-            {
-                "id": "cday_import",
-                "day": day,
-                "operator_id": operator.id,
-                "engine": "claude",
-                "category": "cyber",
-                "hits": 1,
-                "last_hit_at": at,
-                "created_at": at,
-            }
-        ],
     }
 
 
-def test_replace_rows_is_repeatable_and_clears_all_ledger_residue(tmp_path: Path) -> None:
-    """同一归档重复导入仍只留一份，且 raw compliance / 四张汇总都被替换。"""
-    from awb_common.store.models import (
-        ComplianceDailyRow,
-        ComplianceHitRow,
-        UsageDailyRow,
-        UsageSessionDayRow,
-        UsageTurnGroupDayRow,
-    )
+def test_replace_rows_is_repeatable_and_replaces_raw_compliance(tmp_path: Path) -> None:
+    """同一归档重复导入仍只留一份 raw compliance。"""
+    from awb_common.store.models import ComplianceHitRow
 
     store = sqlite_node_store(tmp_path / "operators")
     operator = _make_operator(store, "repeat")
     rows = _ledger_rows(operator)
-    models = (
-        ComplianceHitRow,
-        UsageDailyRow,
-        UsageTurnGroupDayRow,
-        UsageSessionDayRow,
-        ComplianceDailyRow,
-    )
 
     first = store.replace_operator_rows(
         operator, rows, source_root=str(tmp_path), target_root=operator.personal_root
@@ -759,27 +708,41 @@ def test_replace_rows_is_repeatable_and_clears_all_ledger_residue(tmp_path: Path
 
     assert first["replaced"]["compliance_hits"] == 0
     assert second["replaced"]["compliance_hits"] == 1
-    assert second["replaced"]["summaries"] == 4
     with store._session() as s:
-        assert [len(s.scalars(select(model).where(model.operator_id == operator.id)).all())
-                for model in models] == [1, 1, 1, 1, 1]
+        assert len(s.scalars(select(ComplianceHitRow)).all()) == 1
 
 
-def test_clear_user_data_entry_removes_compliance_and_all_summaries(tmp_path: Path) -> None:
-    """控制面回滚所走的 user_data_cleanup scopes 不得留下会叠加的账本行。"""
+def test_clear_user_data_entry_removes_compliance_but_keeps_history_summaries(
+    tmp_path: Path,
+) -> None:
+    """控制面回滚所走的 user_data_cleanup scopes 清 raw 明细，不动本节点的历史汇总。"""
     from sqlalchemy import text
 
-    from awb_common.node_ops import NodeOperations
+    from awb_common.store.models import UsageDailyRow
 
     store = sqlite_node_store(tmp_path / "operators")
     operator = _make_operator(store, "rollback")
-    rows = _ledger_rows(operator)
     store.replace_operator_rows(
-        operator, rows, source_root=str(tmp_path), target_root=operator.personal_root
+        operator, _ledger_rows(operator), source_root=str(tmp_path), target_root=operator.personal_root
     )
-    ops = NodeOperations.__new__(NodeOperations)
-    ops.store = store
-    ops.admin = MagicMock()
+    with store._session() as s:
+        s.add(
+            UsageDailyRow(
+                id="uday_keep",
+                day="2026-01-01",
+                operator_id=operator.id,
+                engine="claude",
+                model="m",
+                input_tokens=1,
+                output_tokens=1,
+                cache_read_tokens=0,
+                cache_creation_tokens=0,
+                total_cost_usd=0.1,
+                turns=1,
+                created_at="2026-01-01T00:00:00+08:00",
+            )
+        )
+    ops = _ops_for(store)
 
     result = ops.user_data_cleanup(
         {
@@ -792,19 +755,59 @@ def test_clear_user_data_entry_removes_compliance_and_all_summaries(tmp_path: Pa
         "turns": 0,
         "compliance_hits": 1,
         "sessions": 0,
-        "summaries": 4,
         "workspaces": 0,
     }
     ops.admin._stop_operator_runtime.assert_called_once_with(operator)
     with store._session() as s:
-        for table in (
-            "compliance_hits",
-            "usage_daily",
-            "usage_turn_group_days",
-            "usage_session_days",
-            "compliance_daily",
-        ):
-            assert int(s.scalar(text(f"SELECT COUNT(*) FROM {table}")) or 0) == 0
+        assert int(s.scalar(text("SELECT COUNT(*) FROM compliance_hits")) or 0) == 0
+        assert int(s.scalar(text("SELECT COUNT(*) FROM usage_daily")) or 0) == 1
+
+
+def test_account_scope_deletes_account_but_keeps_history_summaries(tmp_path: Path) -> None:
+    """账号迁走后清源节点：账号、会话、目录都没了，本节点的历史汇总还在；再清一次当成功。"""
+    from awb_common.admin.admin_service import AdminService
+    from awb_common.store.models import UsageDailyRow
+
+    store = sqlite_node_store(tmp_path / "operators")
+    operator = _make_operator(store, "leaver")
+    root = Path(operator.personal_root)
+    _seed_tree(root)
+    store.replace_operator_rows(
+        operator, _ledger_rows(operator), source_root=str(tmp_path), target_root=operator.personal_root
+    )
+    with store._session() as s:
+        s.add(
+            UsageDailyRow(
+                id="uday_hist",
+                day="2026-01-01",
+                operator_id=operator.id,
+                engine="claude",
+                model="m",
+                input_tokens=1,
+                output_tokens=1,
+                cache_read_tokens=0,
+                cache_creation_tokens=0,
+                total_cost_usd=0.1,
+                turns=1,
+                created_at="2026-01-01T00:00:00+08:00",
+            )
+        )
+    ops = _ops_for(store)
+    admin = AdminService.__new__(AdminService)
+    admin.store = store
+    admin._stop_operator_runtime = MagicMock(return_value={})
+    ops.admin = admin
+
+    result = ops.user_data_cleanup({"user_id": operator.id, "scopes": ["account"]})
+
+    assert result["removed"] is True
+    assert store.get_operator(operator.id) is None
+    assert not root.exists()
+    with store._session() as s:
+        assert [r.id for r in s.scalars(select(UsageDailyRow)).all()] == ["uday_hist"]
+        assert s.scalars(select(WorkspaceRow)).all() == []
+    again = ops.user_data_cleanup({"user_id": operator.id, "scopes": ["account"]})
+    assert again == {"ok": True, "removed": False}
 
 
 def _ops_for(store: Store) -> "NodeOperations":

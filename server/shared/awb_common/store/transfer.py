@@ -3,8 +3,10 @@
 文件树那半边在 ``admin/operator_transfer.py``；这一层只管 MySQL 行。
 
 导入是「替换」语义：先清掉目标节点上该 operator 的 workspaces/sessions/turns、
-compliance_hits 与四张历史汇总，再按外键顺序把源行插进去，id 原样保留（session/workspace 的 id 被 turns/会话映射
-引用，重新生成 id 会断链）。``operators`` 行不重建——它由控制面投影在目标节点
+compliance_hits，再按外键顺序把源行插进去，id 原样保留（session/workspace 的 id 被 turns/会话映射
+引用，重新生成 id 会断链）。四张历史汇总（usage_daily / usage_turn_group_days /
+usage_session_days / compliance_daily）按节点各存各的，不导出、不导入、不清理：
+管理端把各节点用量相加，搬一份过去就双计了。``operators`` 行不重建——它由控制面投影在目标节点
 先建好，这里只覆盖业务字段，绝不碰 ``unix_user/unix_uid/unix_gid``：那是目标节点
 自己 useradd 出来的身份，覆盖成源 uid 会让目录属主和 passwd 对不上。
 """
@@ -17,14 +19,10 @@ from typing import Any
 from sqlalchemy import delete, select, update
 
 from awb_common.store.models import (
-    ComplianceDailyRow,
     ComplianceHitRow,
     OperatorRow,
     SessionRow,
     TurnRow,
-    UsageDailyRow,
-    UsageSessionDayRow,
-    UsageTurnGroupDayRow,
     WorkspaceRow,
     _row_dict,
 )
@@ -120,48 +118,12 @@ class TransferMixin:
                     .order_by(ComplianceHitRow.created_at)
                 ).all()
             ]
-            usage_daily = [
-                _row_dict(r)
-                for r in s.scalars(
-                    select(UsageDailyRow)
-                    .where(UsageDailyRow.operator_id == operator.id)
-                    .order_by(UsageDailyRow.day)
-                ).all()
-            ]
-            turn_group_days = [
-                _row_dict(r)
-                for r in s.scalars(
-                    select(UsageTurnGroupDayRow)
-                    .where(UsageTurnGroupDayRow.operator_id == operator.id)
-                    .order_by(UsageTurnGroupDayRow.day)
-                ).all()
-            ]
-            compliance_daily = [
-                _row_dict(r)
-                for r in s.scalars(
-                    select(ComplianceDailyRow)
-                    .where(ComplianceDailyRow.operator_id == operator.id)
-                    .order_by(ComplianceDailyRow.day)
-                ).all()
-            ]
-            usage_session_days = [
-                _row_dict(r)
-                for r in s.scalars(
-                    select(UsageSessionDayRow)
-                    .where(UsageSessionDayRow.operator_id == operator.id)
-                    .order_by(UsageSessionDayRow.day)
-                ).all()
-            ]
         return {
             "operator": operator_row,
             "workspaces": workspaces,
             "sessions": sessions,
             "turns": turns,
             "compliance_hits": hits,
-            "usage_daily": usage_daily,
-            "usage_turn_group_days": turn_group_days,
-            "compliance_daily": compliance_daily,
-            "usage_session_days": usage_session_days,
         }
 
     def replace_operator_rows(
@@ -184,10 +146,6 @@ class TransferMixin:
         sessions_in = list(rows.get("sessions") or [])
         turns_in = list(rows.get("turns") or [])
         hits_in = list(rows.get("compliance_hits") or [])
-        usage_daily_in = list(rows.get("usage_daily") or [])
-        turn_group_days_in = list(rows.get("usage_turn_group_days") or [])
-        compliance_daily_in = list(rows.get("compliance_daily") or [])
-        usage_session_days_in = list(rows.get("usage_session_days") or [])
 
         workspace_ids = {str(r.get("id") or "") for r in workspaces_in}
         session_ids = {str(r.get("id") or "") for r in sessions_in}
@@ -209,7 +167,6 @@ class TransferMixin:
             "compliance_hits": 0,
             "sessions": 0,
             "workspaces": 0,
-            "summaries": 0,
         }
         with LEDGER_MAINTENANCE_LOCK, self._session() as s:
             deleted["turns"] = s.execute(
@@ -224,19 +181,6 @@ class TransferMixin:
             deleted["workspaces"] = s.execute(
                 delete(WorkspaceRow).where(WorkspaceRow.operator_id == operator.id)
             ).rowcount
-            # 历史汇总同属「该 operator 的旧数据」，必须与明细一起清干净：导入的
-            # 汇总行与目标残留的同键行并存时，报表按 (day, model) SUM 会把 token
-            # 与费用双计（tgd/session 靠 DISTINCT 侥幸不翻倍，但 daily 会）。
-            for summary_model in (
-                UsageDailyRow,
-                UsageTurnGroupDayRow,
-                UsageSessionDayRow,
-                ComplianceDailyRow,
-            ):
-                deleted["summaries"] += s.execute(
-                    delete(summary_model).where(summary_model.operator_id == operator.id)
-                ).rowcount
-
             operator_row = dict(rows.get("operator") or {})
             fields: dict[str, Any] = {}
             for name in OPERATOR_REQUIRED_FIELDS:
@@ -284,33 +228,11 @@ class TransferMixin:
                 values = dict(row)
                 values["operator_id"] = operator.id
                 s.add(ComplianceHitRow(**values))
-            # 历史汇总一并搬运：封闭日的累计口径跟着账号走，落到新节点后
-            # 报表（互斥读取）与迁移前逐字段一致。
-            for row in usage_daily_in:
-                values = dict(row)
-                values["operator_id"] = operator.id
-                s.add(UsageDailyRow(**values))
-            for row in turn_group_days_in:
-                values = dict(row)
-                values["operator_id"] = operator.id
-                s.add(UsageTurnGroupDayRow(**values))
-            for row in compliance_daily_in:
-                values = dict(row)
-                values["operator_id"] = operator.id
-                s.add(ComplianceDailyRow(**values))
-            for row in usage_session_days_in:
-                values = dict(row)
-                values["operator_id"] = operator.id
-                s.add(UsageSessionDayRow(**values))
 
         return {
             "workspaces": len(workspaces_in),
             "sessions": len(sessions_in),
             "turns": len(turns_in),
             "compliance_hits": len(hits_in),
-            "usage_daily": len(usage_daily_in),
-            "usage_turn_group_days": len(turn_group_days_in),
-            "compliance_daily": len(compliance_daily_in),
-            "usage_session_days": len(usage_session_days_in),
             "replaced": deleted,
         }

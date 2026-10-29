@@ -115,6 +115,8 @@ class MigrationTransport(Protocol):
 
     def clear_user_data(self, node_id: str, user_id: str) -> Any: ...
 
+    def remove_user(self, node_id: str, user_id: str) -> Any: ...
+
 
 def build_plan(service: Any, params: dict[str, Any]) -> dict[str, Any]:
     """预检：只读校验，不落任何改动。返回带 ``warnings`` / ``blockers`` 的计划。
@@ -359,10 +361,6 @@ def _verify_counts(expected: dict[str, Any], actual: dict[str, Any]) -> None:
         "sessions",
         "turns",
         "compliance_hits",
-        "usage_daily",
-        "usage_turn_group_days",
-        "usage_session_days",
-        "compliance_daily",
     ):
         want = expected.get(key)
         if want is None:

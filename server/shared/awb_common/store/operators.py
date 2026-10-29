@@ -205,8 +205,11 @@ class OperatorMixin:
             )
         return self.get_operator(op.id)
 
-    def delete_operator(self, name_or_id: str) -> Operator | None:
+    def delete_operator(self, name_or_id: str, *, keep_history: bool = False) -> Operator | None:
         """物理删除一个 operator 的业务数据行。
+
+        ``keep_history`` 留下四张历史汇总：账号迁走后，它在本节点的历史用量仍属于本节点，
+        管理端把各节点相加才得到全历史。
 
         调用方负责先停 runtime、再删 Linux 用户与 personal_root 目录。
         返回删除前的 Operator 行；不存在返回 None。
@@ -225,13 +228,14 @@ class OperatorMixin:
             s.execute(delete(UsageBindingRow).where(UsageBindingRow.operator_id == op.id))
             s.execute(delete(SessionRow).where(SessionRow.operator_id == op.id))
             s.execute(delete(WorkspaceRow).where(WorkspaceRow.operator_id == op.id))
-            for summary_model in (
-                UsageDailyRow,
-                UsageTurnGroupDayRow,
-                UsageSessionDayRow,
-                ComplianceDailyRow,
-            ):
-                s.execute(delete(summary_model).where(summary_model.operator_id == op.id))
+            if not keep_history:
+                for summary_model in (
+                    UsageDailyRow,
+                    UsageTurnGroupDayRow,
+                    UsageSessionDayRow,
+                    ComplianceDailyRow,
+                ):
+                    s.execute(delete(summary_model).where(summary_model.operator_id == op.id))
             s.execute(delete(OperatorRow).where(OperatorRow.id == op.id))
         return op
 

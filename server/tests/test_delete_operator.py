@@ -52,7 +52,7 @@ def test_admin_delete_operator_removes_tree_and_calls_store(tmp_path: Path) -> N
     assert res["removed_personal_root"] is True
     assert res["userdel_ok"] is False  # unix_user=None → 不删系统用户
     assert not root.exists()
-    store.delete_operator.assert_called_once_with(op.id)
+    store.delete_operator.assert_called_once_with(op.id, keep_history=False)
 
 
 def test_admin_delete_operator_not_found(tmp_path: Path) -> None:

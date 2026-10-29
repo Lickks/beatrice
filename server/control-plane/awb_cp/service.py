@@ -1200,7 +1200,7 @@ class ControlPlaneService:
         }
 
     def cleanup_migrated_source(self, params: dict[str, Any]) -> dict[str, Any]:
-        """清掉源节点上某用户的数据（迁移成功后的显式收尾，给回滚窗口留够再说）。
+        """删掉源节点上某用户的账号和数据，只留本节点的历史用量（迁移成功后的显式收尾）。
 
         只在「该用户当前已不在这个节点上」时允许，避免误删正在用的数据。
         """
@@ -1226,7 +1226,7 @@ class ControlPlaneService:
         if str(current.get("home_node_id") or "") == source_node_id:
             raise ControlPlaneError("user is still assigned to that node; refusing cleanup")
         self.refuse_while_migrating(user_id)
-        result = self.migration_transport.clear_user_data(source_node_id, user_id)
+        result = self.migration_transport.remove_user(source_node_id, user_id)
         return {"user_id": user_id, "source_node_id": source_node_id, "cleanup": result}
 
     def set_operator_lifecycle(        self,

@@ -433,8 +433,10 @@ class AdminService:
             "stopped": stopped,
         }
 
-    def delete_operator(self, name_or_id: str) -> dict[str, Any]:
+    def delete_operator(self, name_or_id: str, *, keep_history: bool = False) -> dict[str, Any]:
         """物理删除账号：停 runtime → 删 DB 行（含 usage）→ 删 personal_root → userdel。
+
+        ``keep_history`` 为真时历史用量 / 合规汇总留在本节点（账号迁走后清源节点用）。
 
         不可恢复。Web 端必须先二次确认并展示后果（工作区文件、会话与用量
         记录全部永久删除）。删除前先归档/导出需要保留的数据。
@@ -443,7 +445,7 @@ class AdminService:
         if not op:
             return {"ok": False, "code": "not_found", "error": "operator not found"}
         stopped = self._stop_operator_runtime(op)
-        deleted = self.store.delete_operator(op.id)
+        deleted = self.store.delete_operator(op.id, keep_history=keep_history)
         # 磁盘树：失败不抛（DB 已删），结果里报告，管理员可手动清理。
         root = Path(op.personal_root).resolve()
         removed_root = False

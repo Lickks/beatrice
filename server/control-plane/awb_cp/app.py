@@ -647,6 +647,14 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 timeout=COMMIT_TIMEOUT,
             )
 
+        def remove_user(self, node_id: str, user_id: str) -> Any:
+            return _node_admin_call(
+                node_id,
+                "user_data_cleanup",
+                {"user_id": user_id, "scopes": ["account"]},
+                timeout=COMMIT_TIMEOUT,
+            )
+
     # 迁移编排只认 MigrationTransport 协议；HTTP 实现建好即回填，测试可换成假的。
     service.migration_transport = _HttpMigrationTransport()
 

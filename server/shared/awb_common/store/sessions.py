@@ -8,15 +8,11 @@ from sqlalchemy import delete, func, or_, select, update
 
 from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
 from awb_common.store.models import (
-    ComplianceDailyRow,
     ComplianceHitRow,
     OperatorRow,
     SessionRow,
     TurnRow,
     UsageBindingRow,
-    UsageDailyRow,
-    UsageSessionDayRow,
-    UsageTurnGroupDayRow,
     WorkspaceRow,
     _row_dict,
 )
@@ -210,8 +206,8 @@ class SessionMixin:
     def clear_operator_sessions(self, operator: Operator) -> dict[str, int]:
         """Delete one operator's session ledger, preserving workspaces.
 
-        迁移失败回滚走这条路径；raw compliance 与四张历史汇总也必须清掉，避免下次
-        重试把目标残留与源快照叠加。整段与 compactor 串行并在一个事务内提交。
+        迁移失败回滚走这条路径；raw compliance 也要清掉。四张历史汇总不碰：它们按
+        节点各存各的，不随迁移搬运。整段与 compactor 串行并在一个事务内提交。
         """
         with LEDGER_MAINTENANCE_LOCK, self._session() as s:
             session_ids = s.scalars(
@@ -227,19 +223,8 @@ class SessionMixin:
                 sessions = s.execute(
                     delete(SessionRow).where(SessionRow.id.in_(session_ids))
                 ).rowcount
-            summaries = 0
-            for summary_model in (
-                UsageDailyRow,
-                UsageTurnGroupDayRow,
-                UsageSessionDayRow,
-                ComplianceDailyRow,
-            ):
-                summaries += s.execute(
-                    delete(summary_model).where(summary_model.operator_id == operator.id)
-                ).rowcount
         return {
             "turns": int(turns or 0),
             "compliance_hits": int(hits or 0),
             "sessions": int(sessions or 0),
-            "summaries": int(summaries or 0),
         }
