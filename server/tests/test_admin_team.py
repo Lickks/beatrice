@@ -48,6 +48,15 @@ class Cp:
         self.client = TestClient(create_control_plane_app(settings))
         self.service = self.client.app.state.control_plane
         self.ctx = self.client.app.state.team
+        #: 事务提交后投递给事件中枢的全部事件（按提交顺序）
+        self.delivered: list[dict[str, Any]] = []
+        deliver = self.ctx.hub.deliver
+
+        def record_and_deliver(events: list[dict[str, Any]]) -> None:
+            self.delivered.extend(events)
+            deliver(events)
+
+        self.ctx.hub.deliver = record_and_deliver  # type: ignore[method-assign]
         self.node_id = self.service.create_node(name="node-a", public_url="https://node-a.example")["node"]["id"]
         self.admin = {"Authorization": "Bearer admin-test"}
 
@@ -203,8 +212,8 @@ def test_ai_suspend_archive_resume_follow_team_state(cp: Cp) -> None:
     with cp.ctx.session() as s:
         row = s.get(tm.TeamEmployee, emp)
         assert row.archived_by is None
-        events = list(s.scalars(select(tm.TeamEvent).where(tm.TeamEvent.type == "employee:archived")))
-    assert events and all(e.actor_type == "system" and e.actor_id == "" for e in events)
+    events = [e for e in cp.delivered if e["type"] == "employee:archived"]
+    assert events and all(e["actor_type"] == "system" and e["actor_id"] == "" for e in events)
 
 
 def test_ai_resume_reactivates_legacy_inactive_user(cp: Cp) -> None:
@@ -338,9 +347,9 @@ def test_transfer_and_archive_restore_delete_record_system_actor(cp: Cp) -> None
     cp.ok("admin_team_employee_delete", employee_id=emp)
     with cp.ctx.session() as s:
         acts = list(s.scalars(select(tm.TeamActivity).where(tm.TeamActivity.action == "employee_owner_transferred")))
-        events = list(s.scalars(select(tm.TeamEvent).where(tm.TeamEvent.type.in_(("employee:updated", "employee:deleted")))))
+    events = [e for e in cp.delivered if e["type"] in ("employee:updated", "employee:deleted")]
     assert acts and all((a.actor_type, a.actor_id) == ("system", "") for a in acts)
-    assert any(e.type == "employee:deleted" and (e.actor_type, e.actor_id) == ("system", "") for e in events)
+    assert any(e["type"] == "employee:deleted" and (e["actor_type"], e["actor_id"]) == ("system", "") for e in events)
 
 
 def test_delete_employee_flow_errors_are_coded(cp: Cp) -> None:
