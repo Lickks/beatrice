@@ -15,6 +15,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
+import { usePresence } from '../components/motion';
 import { isAgentAssignee, useIssueCatalog } from '../issues/catalog';
 import { AssigneePicker, PriorityPicker, StatusPicker } from '../issues/pickers';
 import { useRunConfirm } from '../issues/runConfirm';
@@ -81,8 +82,10 @@ export function BatchToolbar({
   const ask = useRunConfirm();
   const dialog = useOptionalConfirmDialog();
   const [busy, setBusy] = useState(false);
-  if (!selected.length) return null;
-  const count = selected.length;
+  // 取消选择后条先播完退场动画再卸，退场期间「已选 N 条」停在最后一次的数（照 Multica AnimatePresence）
+  const presence = usePresence(selected.length || null);
+  if (!presence.value) return null;
+  const count = presence.value;
   const common = commonIssueFields(selected, issues ?? []);
 
   const update = async (fields: Record<string, unknown>) => {
@@ -143,16 +146,18 @@ export function BatchToolbar({
     }
   };
 
-  return (
+  const bar = (
     <div
       role="toolbar"
       aria-label={t('batch.label')}
+      ref={presence.ref}
+      data-state={presence.state}
+      onAnimationEnd={presence.onAnimationEnd}
       className={cn(
-        'flex items-center gap-1 whitespace-nowrap',
+        'team-rise flex items-center gap-1 whitespace-nowrap',
         placement === 'floating'
-          ? 'absolute bottom-4 left-1/2 z-[5] -translate-x-1/2 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1 shadow-lg'
-          : 'flex-wrap',
-        className,
+          ? 'rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1 shadow-lg'
+          : cn('flex-wrap', className),
       )}
     >
       <span className="px-1 text-xs font-medium">
@@ -203,4 +208,6 @@ export function BatchToolbar({
       </button>
     </div>
   );
+  // 浮动条的居中位移放在外层：动画的 transform 会盖掉元素自己的 translate
+  return placement === 'floating' ? <div className={cn('absolute bottom-4 left-1/2 z-[5] -translate-x-1/2', className)}>{bar}</div> : bar;
 }

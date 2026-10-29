@@ -223,3 +223,45 @@ describe('IssuePeekHost reserves room for the panel', () => {
     expect(root.hasAttribute('data-peek-reserve')).toBe(false);
   });
 });
+
+describe('IssuePeekHost 进退场', () => {
+  // jsdom 没有 CSS：挂一条退场动画，让面板像真环境一样先进入 closed 态
+  const style = document.createElement('style');
+  beforeEach(() => {
+    style.textContent = '.team-slide-right[data-state=closed]{animation-name:x}';
+    document.head.append(style);
+  });
+  afterEach(() => style.remove());
+
+  const panel = () => document.querySelector<HTMLElement>('[data-issue-peek]');
+  const highlight = () => [...document.querySelectorAll('style')].some((s) => s.textContent?.includes('data-issue-id='));
+
+  it('Esc 后面板先进入 closed 态（高亮已撤），animationend 才卸载', async () => {
+    renderList();
+    fireEvent.click(screen.getByText('open a'), { shiftKey: true });
+    await peeked('a');
+    expect(panel()?.dataset.state).toBe('open');
+    expect(panel()?.className).toContain('team-slide-right');
+    expect(highlight()).toBe(true);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(panel()?.dataset.state).toBe('closed');
+    expect(body()).toBe('a'); // 退场期间还是原来那条
+    expect(highlight()).toBe(false);
+    fireEvent(panel()!, new Event('webkitAnimationEnd', { bubbles: true }));
+    expect(panel()).toBeNull();
+  });
+
+  it('退场期间面板不再接按键：J/K 不换任务；再开另一条就回到 open 态', async () => {
+    renderList();
+    fireEvent.click(screen.getByText('open a'), { shiftKey: true });
+    await peeked('a');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.keyDown(document, { key: 'j' });
+    expect(body()).toBe('a');
+    expect(panel()?.dataset.state).toBe('closed');
+    fireEvent.click(screen.getByText('open b'), { shiftKey: true });
+    await peeked('b');
+    expect(panel()?.dataset.state).toBe('open');
+  });
+});

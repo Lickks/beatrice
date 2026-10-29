@@ -17,6 +17,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { usePresence } from '../components/motion';
 import { COLUMN_KEYS, SORT_DEFAULT, SORT_FIELDS, type DayBucket, type ListView } from './activity';
 import { employeeApi, type TeamEmployee } from './types';
 
@@ -175,10 +176,13 @@ export function EmployeeBatchBar({
   const { t } = useTranslation('teamEmployees');
   const confirm = useOptionalConfirmDialog();
   const [busy, setBusy] = useState(false);
-  if (!selected.length) return null;
-  const manageable = selected.every((e) => e.can_manage);
-  const active = selected.filter((e) => !e.archived_at);
-  const archived = selected.filter((e) => e.archived_at);
+  // 取消勾选后条先播完退场动画再卸，退场期间「已选 N 项」和按钮按最后一次的选择画（点不了）
+  const presence = usePresence(selected.length ? selected : null);
+  if (!presence.value) return null;
+  const picked = presence.value;
+  const manageable = picked.every((e) => e.can_manage);
+  const active = picked.filter((e) => !e.archived_at);
+  const archived = picked.filter((e) => e.archived_at);
 
   const run = async (targets: TeamEmployee[], fn: (id: string) => Promise<unknown>, done: string) => {
     setBusy(true);
@@ -203,28 +207,34 @@ export function EmployeeBatchBar({
   };
   const BTN = 'flex h-7 items-center gap-1 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)] disabled:opacity-50';
   return (
-    <div
-      role="toolbar"
-      aria-label={t('batch.label')}
-      className="absolute bottom-4 left-1/2 z-[5] flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1 shadow-lg"
-    >
-      <span className="px-1 text-xs font-medium">{t('batch.selected', { count: selected.length })}</span>
-      <button type="button" aria-label={t('batch.clear')} className={BTN} onClick={onClear}>
-        <X className="h-3.5 w-3.5" />
-      </button>
-      <span className="mx-1 h-4 w-px bg-[var(--border-default)]" />
-      {archived.length > 0 && (
-        <button type="button" className={BTN} disabled={!manageable || busy} onClick={() => void run(archived, employeeApi.restore, t('actions.restored'))}>
-          <ArchiveRestore className="h-3.5 w-3.5" />
-          {t('actions.restore')}
+    // 居中位移放在外层：动画的 transform 会盖掉元素自己的 translate
+    <div className="absolute bottom-4 left-1/2 z-[5] -translate-x-1/2">
+      <div
+        role="toolbar"
+        aria-label={t('batch.label')}
+        ref={presence.ref}
+        data-state={presence.state}
+        onAnimationEnd={presence.onAnimationEnd}
+        className="team-rise flex items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1 shadow-lg"
+      >
+        <span className="px-1 text-xs font-medium">{t('batch.selected', { count: picked.length })}</span>
+        <button type="button" aria-label={t('batch.clear')} className={BTN} onClick={onClear}>
+          <X className="h-3.5 w-3.5" />
         </button>
-      )}
-      {active.length > 0 && (
-        <button type="button" className={`${BTN} text-[var(--error-fg)]`} disabled={!manageable || busy} onClick={() => void archive()}>
-          <Archive className="h-3.5 w-3.5" />
-          {t('actions.archive')}
-        </button>
-      )}
+        <span className="mx-1 h-4 w-px bg-[var(--border-default)]" />
+        {archived.length > 0 && (
+          <button type="button" className={BTN} disabled={!manageable || busy} onClick={() => void run(archived, employeeApi.restore, t('actions.restored'))}>
+            <ArchiveRestore className="h-3.5 w-3.5" />
+            {t('actions.restore')}
+          </button>
+        )}
+        {active.length > 0 && (
+          <button type="button" className={`${BTN} text-[var(--error-fg)]`} disabled={!manageable || busy} onClick={() => void archive()}>
+            <Archive className="h-3.5 w-3.5" />
+            {t('actions.archive')}
+          </button>
+        )}
+      </div>
     </div>
   );
 }

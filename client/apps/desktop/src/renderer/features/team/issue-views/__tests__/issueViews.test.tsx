@@ -1407,10 +1407,11 @@ describe('IssuesView list groups and empty state', () => {
     );
     await screen.findByText('title a');
     fireEvent.click(screen.getByLabelText('selectIssue'));
-    expect((await screen.findByRole('toolbar', { name: 'batch.label' })).className).toContain('bottom-11');
+    // 定位在条外层的包裹上（里层的动画 transform 会盖掉居中的 translate）
+    expect((await screen.findByRole('toolbar', { name: 'batch.label' })).parentElement?.className).toContain('bottom-11');
     fireEvent.click(screen.getByText('hidden.show'));
     await screen.findByText('title c');
-    expect(screen.getByRole('toolbar', { name: 'batch.label' }).className).toContain('bottom-4');
+    expect(screen.getByRole('toolbar', { name: 'batch.label' }).parentElement?.className).toContain('bottom-4');
     // 有选中项时列表底部留出批量条的高度
     expect(screen.getByTestId('issues-body').className).toContain('pb-16');
     fireEvent.click(screen.getByLabelText('selectIssue', { selector: '[data-issue-id="a"] input' }));

@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { teamPath, useTeamSpaceId } from '../nav';
+import { usePresence } from '../components/motion';
 import { shortcutBlocked } from '../useTeamShortcut';
 
 // 任务详情连带执行记录（Solo 的消息组件），开预览时才加载
@@ -197,6 +198,8 @@ const ARROW_STEPS: Record<string, keyof PeekPosition> = { ArrowUp: 'prevId', Arr
  */
 export function IssuePeekHost({ peek, children }: { peek: IssuePeek; children: ReactNode }) {
   const { peekId, toggle } = peek;
+  // 关掉时面板先播完退场动画再卸（照 Multica AnimatePresence）；让位和高亮跟 peekId 走，关的瞬间就松手
+  const presence = usePresence(peekId);
   const hostRef = useRef<HTMLDivElement>(null);
   const hovered = useRef<string | null>(null);
   // 宿主宽度只看 clientWidth（含 padding），让位后它不变，不会来回抖
@@ -248,31 +251,31 @@ export function IssuePeekHost({ peek, children }: { peek: IssuePeek; children: R
       }}
     >
       {children}
+      {/* 正在预览的那行 / 卡片：浅品牌色底；行（非 button）左边加一道竖线，看板卡片（button）改成整圈品牌色描边；按 id 选，不用每行订阅。只在 peekId 有值时画，退场期间高亮已撤 */}
       {peekId && (
-        <>
-          {/* 正在预览的那行 / 卡片：浅品牌色底；行（非 button）左边加一道竖线，看板卡片（button）改成整圈品牌色描边；按 id 选，不用每行订阅 */}
-          <style>{(() => {
-            const sel = `[data-issue-id=${JSON.stringify(peekId)}]`;
-            const out = ':not([data-issue-peek] *)';
-            return `${sel}${out}{background-color:color-mix(in srgb,var(--accent-cta-bg) 8%,var(--surface))}${sel}:not(button)${out}{box-shadow:inset 2px 0 0 var(--accent-cta-bg)}button${sel}${out}{border-color:var(--accent-cta-bg)}`;
-          })()}</style>
-          <IssuePeekPanel key="peek" issueId={peekId} peek={peek} host={hostRef} />
-        </>
+        <style>{(() => {
+          const sel = `[data-issue-id=${JSON.stringify(peekId)}]`;
+          const out = ':not([data-issue-peek] *)';
+          return `${sel}${out}{background-color:color-mix(in srgb,var(--accent-cta-bg) 8%,var(--surface))}${sel}:not(button)${out}{box-shadow:inset 2px 0 0 var(--accent-cta-bg)}button${sel}${out}{border-color:var(--accent-cta-bg)}`;
+        })()}</style>
       )}
+      {presence.value && <IssuePeekPanel key="peek" issueId={presence.value} presence={presence} peek={peek} host={hostRef} />}
     </div>
   );
 }
 
-function IssuePeekPanel({ issueId, peek, host }: { issueId: string; peek: IssuePeek; host: RefObject<HTMLDivElement | null> }) {
+function IssuePeekPanel({ issueId, presence, peek, host }: { issueId: string; presence: ReturnType<typeof usePresence<string>>; peek: IssuePeek; host: RefObject<HTMLDivElement | null> }) {
   const { t } = useTranslation('teamIssues');
   const { open, close } = peek;
   const navigate = useNavigate();
   const spaceId = useTeamSpaceId();
   const location = useLocation();
-  const panelRef = useRef<HTMLElement>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
   const [position, setPosition] = useState<PeekPosition | null>(null);
   const positionRef = useRef(position);
   positionRef.current = position;
+  // 退场动画期间面板不再接按键（点击由 .team-slide-right 的 pointer-events:none 挡掉），照 Multica isPresent
+  const present = presence.state === 'open';
 
   // 视图顺序跟着页面走：换任务、列表增删 / 重排（实时推送、加载更多）都重算
   useEffect(() => {
@@ -305,6 +308,7 @@ function IssuePeekPanel({ issueId, peek, host }: { issueId: string; peek: IssueP
 
   // Esc 关、J/K/H/L 和方向键换任务。捕获阶段先拿到 Esc，免得同一下还清掉了列表的多选
   useEffect(() => {
+    if (!present) return;
     let readingPanel = false;
     const onPointerDown = (e: PointerEvent) => {
       readingPanel = Boolean(panelRef.current?.contains(e.target as Node));
@@ -334,7 +338,7 @@ function IssuePeekPanel({ issueId, peek, host }: { issueId: string; peek: IssueP
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [open, close]);
+  }, [open, close, present]);
 
   const iconButton = 'flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:hover:bg-transparent';
   const nav = (
@@ -364,10 +368,15 @@ function IssuePeekPanel({ issueId, peek, host }: { issueId: string; peek: IssueP
 
   return (
     <aside
-      ref={panelRef}
+      ref={(el) => {
+        panelRef.current = el;
+        presence.ref(el);
+      }}
       aria-label={t('peek.panel')}
       data-issue-peek=""
-      className="absolute bottom-2 right-2 top-2 z-30 flex w-[min(520px,calc(100%-1rem))] flex-col overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--surface)] shadow-xl"
+      data-state={presence.state}
+      onAnimationEnd={presence.onAnimationEnd}
+      className="team-slide-right absolute bottom-2 right-2 top-2 z-30 flex w-[min(520px,calc(100%-1rem))] flex-col overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--surface)] shadow-xl"
     >
       <Suspense fallback={null}>
         <IssueDetailBody key={issueId} issueId={issueId} peek={{ leading: nav, trailing, onDeleted: close }} />

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -150,6 +150,102 @@ describe('TeamPage 拖宽属性栏', () => {
     localStorage.setItem('acc.asideWidth', '400');
     render(<TeamPage title="t" asideResizeKey="acc.asideWidth" aside={<div>props</div>}>body</TeamPage>);
     expect(screen.getByText('props').closest('aside')?.style.width).toBe('390px');
+  });
+});
+
+describe('TeamPage 属性栏开合过渡', () => {
+  // jsdom 没有 CSS：挂一条过渡时长，让外层像真环境一样「有过渡」
+  const style = document.createElement('style');
+  afterEach(() => {
+    style.remove();
+    vi.useRealTimers();
+  });
+  const withTransition = () => {
+    style.textContent = '[data-testid=aside-dock]{transition-duration:220ms}';
+    document.head.append(style);
+  };
+  const dock = () => screen.getByTestId('aside-dock');
+  const toggle = () => fireEvent.click(screen.getByRole('button', { name: 'settings.properties' }));
+  const widthEnd = (el: Element) => {
+    const e = new Event('transitionend', { bubbles: true });
+    Object.assign(e, { propertyName: 'width' });
+    fireEvent(el, e);
+  };
+  const mount = () => {
+    localStorage.removeItem('acc.aside');
+    localStorage.removeItem('acc.asideWidth');
+    return render(
+      <TeamPage title="t" asideCollapseKey="acc.aside" asideResizeKey="acc.asideWidth" aside={<div>props</div>}>
+        body
+      </TeamPage>,
+    );
+  };
+
+  it('平时外层没有宽度过渡（窗口改大小要跟手）；点开关那一下才挂上 transition-[width]，之后撤掉', () => {
+    observeWidth(1400);
+    vi.useFakeTimers();
+    mount();
+    expect(dock().className).not.toContain('transition-[width]');
+    toggle();
+    expect(dock().className).toContain('transition-[width]');
+    expect(dock().className).toContain('motion-reduce:duration-0');
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(dock().className).not.toContain('transition-[width]');
+  });
+
+  it('收起时宽度先落到 0、内容留着播淡出，宽度过渡结束才卸；再按展开回原宽', () => {
+    observeWidth(1400);
+    withTransition();
+    mount();
+    expect(dock().style.width).toBe('320px');
+    toggle();
+    expect(dock().style.width).toBe('0px');
+    expect(screen.getByText('props')).toBeTruthy();
+    expect(screen.queryByTestId('aside-resize')).toBeNull();
+    widthEnd(dock());
+    expect(screen.queryByText('props')).toBeNull();
+    expect(dock().style.width).toBe('0px');
+    toggle();
+    expect(dock().style.width).toBe('320px');
+    expect(screen.getByText('props')).toBeTruthy();
+  });
+
+  it('过渡没发 transitionend 也不会一直留着：320ms 后卸掉', () => {
+    observeWidth(1400);
+    withTransition();
+    vi.useFakeTimers();
+    mount();
+    toggle();
+    expect(screen.getByText('props')).toBeTruthy();
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(screen.queryByText('props')).toBeNull();
+  });
+
+  it('拖动属性栏左缘时没有过渡', () => {
+    observeWidth(1400);
+    vi.useFakeTimers();
+    mount();
+    toggle();
+    toggle();
+    expect(dock().className).toContain('transition-[width]');
+    fireEvent.pointerDown(screen.getByTestId('aside-resize'), { clientX: 1000, pointerId: 1 });
+    expect(dock().className).not.toContain('transition-[width]');
+  });
+
+  it('窄页面浮层路径不受影响：开关一下就浮出 / 收回，没有外层', () => {
+    observeWidth(700);
+    withTransition();
+    render(<TeamPage title="t" aside={<div>props</div>}>body</TeamPage>);
+    expect(screen.queryByTestId('aside-dock')).toBeNull();
+    toggle();
+    expect(screen.getByText('props')).toBeTruthy();
+    expect(screen.queryByTestId('aside-dock')).toBeNull();
+    fireEvent.click(screen.getByTestId('aside-scrim'));
+    expect(screen.queryByText('props')).toBeNull();
   });
 });
 

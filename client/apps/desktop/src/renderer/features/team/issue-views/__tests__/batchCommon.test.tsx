@@ -126,3 +126,39 @@ describe('BatchToolbar optimistic update', () => {
     expect(onDone).toHaveBeenCalled();
   });
 });
+
+describe('BatchToolbar 进退场', () => {
+  // jsdom 没有 CSS：挂一条退场动画，让条像真环境一样先进入 closed 态
+  const style = document.createElement('style');
+  afterEach(() => style.remove());
+  const bar = () => screen.queryByRole('toolbar', { name: 'batch.label' });
+  const mount = (selected: string[], placement?: 'inline') => (
+    <BatchToolbar spaceId="s1" selected={selected} placement={placement} onClear={() => {}} onDone={() => {}} />
+  );
+
+  it('取消选择后条先进入 closed 态、数字停在最后一次，animationend 才卸载', () => {
+    style.textContent = '.team-rise[data-state=closed]{animation-name:x}';
+    document.head.append(style);
+    const { rerender } = render(mount(['a', 'b']));
+    expect(bar()?.dataset.state).toBe('open');
+    expect(bar()?.className).toContain('team-rise');
+    rerender(mount([]));
+    expect(bar()?.dataset.state).toBe('closed');
+    expect(screen.getByText('batch.selected')).toBeTruthy();
+    fireEvent(bar()!, new Event('webkitAnimationEnd', { bubbles: true }));
+    expect(bar()).toBeNull();
+  });
+
+  it('没有退场动画就当场卸载；inline 的条也带 team-rise', () => {
+    const { rerender } = render(mount(['a'], 'inline'));
+    expect(bar()?.className).toContain('team-rise');
+    rerender(mount([], 'inline'));
+    expect(bar()).toBeNull();
+  });
+
+  it('浮动条的居中位移在外层包裹上，动画的 transform 不会把它盖掉', () => {
+    render(mount(['a']));
+    expect(bar()?.className).not.toContain('-translate-x-1/2');
+    expect(bar()?.parentElement?.className).toContain('-translate-x-1/2');
+  });
+});

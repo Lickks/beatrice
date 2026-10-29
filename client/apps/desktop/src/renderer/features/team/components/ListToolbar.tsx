@@ -16,6 +16,7 @@ import { Check, Section } from '../issue-views/DisplayMenu';
 import { FilterButton } from '../issue-views/FilterExtras';
 import { toggleIn } from '../issue-views/viewConfig';
 import { OptionsPicker, type PickerOption } from '../issues/pickers';
+import { usePresence } from './motion';
 
 export type SortDir = 'asc' | 'desc';
 
@@ -343,15 +344,20 @@ export function useSelection(visibleIds: string[]) {
 /** 多选后浮在列表底部的操作条：「已选 N 项 ×」+ 页面给的按钮 */
 export function ListBatchBar({ count, onClear, children }: { count: number; onClear: () => void; children: ReactNode }) {
   const { t } = useTranslation('team');
-  if (count === 0) return null;
+  // 取消勾选后条先播完退场动画再卸，退场期间「已选 N 项」停在最后一次的数
+  const presence = usePresence(count || null);
+  if (!presence.value) return null;
   return (
     <div
       role="toolbar"
-      aria-label={t('list.selected', { count })}
-      className="sticky bottom-4 z-50 mx-auto flex w-fit items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1.5 shadow-lg"
+      aria-label={t('list.selected', { count: presence.value })}
+      ref={presence.ref}
+      data-state={presence.state}
+      onAnimationEnd={presence.onAnimationEnd}
+      className="team-rise sticky bottom-4 z-50 mx-auto flex w-fit items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1.5 shadow-lg"
     >
       <span className="flex items-center gap-1.5 border-r border-[var(--border-default)] pl-1 pr-2 text-13 font-medium">
-        {t('list.selected', { count })}
+        {t('list.selected', { count: presence.value })}
         <button type="button" aria-label={t('list.clearSelection')} onClick={onClear} className="rounded p-0.5 hover:bg-[var(--surface-hover)]">
           <X size={13} className="text-muted-foreground" />
         </button>

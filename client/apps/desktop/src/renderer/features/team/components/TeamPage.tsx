@@ -13,11 +13,12 @@
  * 页面右边还停靠着别的栏（任务页「问员工」）时传 `windowInset={false}`：标题行右缘不在窗口按钮底下，不用给它让位。
  * `asideResizeKey` 给了，常驻的属性栏左缘可拖宽（照 Multica 任务详情 260~420，正文至少留一半），宽度按这个键记在本机，双击拖柄回到默认；
  * 没拖过（或双击还原）时仍按页面宽度 320 / 收窄。`overlay` 浮在正文滚动区上（不随正文滚动，如查找条、讨论小地图），`scrollRef` 拿到正文滚动区。
- * 有属性栏时 Ctrl/⌘/ 开关它（同「属性」开关）。
+ * 有属性栏时 Ctrl/⌘/ 开关它（同「属性」开关）。常驻的属性栏开合有 220ms 宽度过渡（照 Multica AnimatedRightSidebar）：外层变宽变窄，里层定宽只被裁切、淡出，不重排；
+ * 只有点开关 / 快捷键的那一下才过渡，拖宽、改窗口大小时不过渡；减弱动效时当场完成。
  * `embedded`：页面嵌在浮层里（任务的侧边预览），标题行不当窗口拖拽区、不给窗口按钮和收起的导航让位。
  */
 import { PanelRight, type LucideIcon } from 'lucide-react';
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -105,10 +106,22 @@ export function TeamPage({
   });
   const fits = Boolean(aside) && pageWidth >= asideMinPage;
   const docked = fits && !hidden;
+  // 开合过渡：外层 transition-[width] 只在开关那一下的 320ms 内挂上（拖宽、改窗口大小要跟手，不能带过渡）；
+  // 关上时内容留到宽度收完才卸，免得收到一半内容先没了。没有过渡（减弱动效、没挂样式）就当场卸
+  const [motion, setMotion] = useState(false);
+  const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const beginMotion = () => {
+    if (!fits) return;
+    setMotion(true);
+    clearTimeout(settle.current);
+    settle.current = setTimeout(() => setMotion(false), 320);
+  };
+  useEffect(() => () => clearTimeout(settle.current), []);
   // 用 Ctrl/⌘/ 收起的（没有 asideCollapseKey 的页面）也给开关，好点回来
   const showToggle = Boolean(aside) && (!fits || Boolean(asideCollapseKey) || hidden);
   const toggleAside = () => {
     if (!fits) return setAsideOpen((v) => !v);
+    beginMotion();
     setHidden((v) => {
       try {
         if (asideCollapseKey) localStorage.setItem(asideCollapseKey, v ? '0' : '1');
@@ -123,6 +136,7 @@ export function TeamPage({
   useEffect(() => {
     if (!asideOpenRequest) return;
     if (!fits) return setAsideOpen(true);
+    beginMotion();
     setHidden(false);
     try {
       if (asideCollapseKey) localStorage.setItem(asideCollapseKey, '0');
@@ -131,6 +145,17 @@ export function TeamPage({
     }
   }, [asideOpenRequest]); // eslint-disable-line react-hooks/exhaustive-deps
   const asideShown = fits ? docked : asideOpen;
+  const [mounted, setMounted] = useState(docked);
+  if (docked && !mounted) setMounted(true);
+  const dockRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (docked || !mounted) return;
+    const duration = dockRef.current ? parseFloat(getComputedStyle(dockRef.current).transitionDuration) : 0;
+    if (!(duration > 0)) setMounted(false);
+  }, [docked, mounted]);
+  useEffect(() => {
+    if (!docked && !motion) setMounted(false);
+  }, [docked, motion]);
   const resize = useHorizontalResize({
     storageKey: asideResizeKey ?? 'team.asideWidth',
     defaultWidth: ASIDE_WIDTH,
@@ -221,24 +246,45 @@ export function TeamPage({
             {aside}
           </aside>
         )}
-        {docked && (
-          <div className="relative flex shrink-0">
-            {asideResizeKey && (
+        {aside && fits && (
+          <div
+            ref={dockRef}
+            data-testid="aside-dock"
+            className={cn(
+              'relative flex shrink-0 overflow-hidden',
+              motion && !resize.isDragging && 'transition-[width] duration-[220ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:duration-0',
+            )}
+            style={{ width: docked ? asideWidth : 0 }}
+            onTransitionEnd={(e) => {
+              if (!docked && e.target === e.currentTarget && e.propertyName === 'width') setMounted(false);
+            }}
+          >
+            {(docked || mounted) && (
               <div
-                role="separator"
-                aria-orientation="vertical"
-                aria-label={t('settings.resizeAside')}
-                data-testid="aside-resize"
-                className="group/handle absolute left-0 top-0 z-10 h-full w-[4px] cursor-col-resize"
-                onPointerDown={resize.handleDragStart}
-                onDoubleClick={resize.resetWidth}
+                className={cn(
+                  'relative flex shrink-0 transition-opacity duration-200 motion-reduce:duration-0',
+                  docked ? 'opacity-100' : 'pointer-events-none opacity-0',
+                )}
+                style={{ width: asideWidth }}
               >
-                <div className="h-full w-px bg-transparent transition-colors group-hover/handle:bg-[var(--settings-section-desc)]" />
+                {docked && asideResizeKey && (
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label={t('settings.resizeAside')}
+                    data-testid="aside-resize"
+                    className="group/handle absolute left-0 top-0 z-10 h-full w-[4px] cursor-col-resize"
+                    onPointerDown={resize.handleDragStart}
+                    onDoubleClick={resize.resetWidth}
+                  >
+                    <div className="h-full w-px bg-transparent transition-colors group-hover/handle:bg-[var(--settings-section-desc)]" />
+                  </div>
+                )}
+                <aside className="flex flex-col overflow-auto border-l border-[var(--border-default)]" style={{ width: asideWidth }}>
+                  {aside}
+                </aside>
               </div>
             )}
-            <aside className="flex flex-col overflow-auto border-l border-[var(--border-default)]" style={{ width: asideWidth }}>
-              {aside}
-            </aside>
           </div>
         )}
       </div>
