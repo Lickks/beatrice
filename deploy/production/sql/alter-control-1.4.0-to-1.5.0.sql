@@ -702,6 +702,7 @@ CREATE TABLE IF NOT EXISTS team_run_messages (
 	content TEXT NOT NULL, 
 	input_json JSON, 
 	output TEXT NOT NULL, 
+	output_truncated BOOL NOT NULL DEFAULT 0, 
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (run_id, seq)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -1,4 +1,4 @@
-"""Team 服务端性能改造：运行消息事件合批截断、事件中心内存过滤、事件分批清理、未读汇总 SQL 计数。"""
+"""Team 服务端性能改造：运行消息逐条事件、事件中心内存过滤、事件分批清理、未读汇总 SQL 计数。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from fastapi import APIRouter
 from awb_cp.team import models as tm
 from awb_cp.team.core import EventHub, iso, now_dt, publish
 from awb_cp.team.events import MEMBERSHIP_EVENTS, PRUNE_BATCH, fetch_events, prune_events
-from awb_cp.team.runs import EVENT_FIELD_MAX
 from team_harness import TeamHarness
 from test_team_runs import enqueue, node, poll, setup
 
@@ -27,30 +26,30 @@ def _started_run(h: TeamHarness):
     return x, run_id
 
 
-def test_report_messages_publishes_one_batched_event_with_truncation() -> None:
+def test_report_messages_publishes_one_full_event_per_message() -> None:
     h = TeamHarness()
     x, run_id = _started_run(h)
     before = _events(h, x.alice)[-1]["seq"]
-    big = "x" * (EVENT_FIELD_MAX + 5)
+    big = "x" * 50000
     node(h, f"runs/{run_id}/messages", {"messages": [
-        {"seq": 2, "type": "tool_result", "content": "short", "output": big},
+        {"seq": 2, "type": "tool_result", "call_id": "c1", "output": "y" * 8192, "output_truncated": True},
         {"seq": 1, "type": "text", "content": big},
         {"seq": 3, "type": "tool_use", "tool": "Bash", "input": {"cmd": big}},
         {"seq": 4, "type": "tool_use", "tool": "Bash", "input": {"cmd": "ls"}},
     ]})
     events = _events(h, x.alice, before)
-    assert [e["type"] for e in events] == ["run:messages"]  # 一次调用只一个事件，没有 run:message
-    p = events[0]["payload"]
-    assert p["run_id"] == run_id and p["issue_id"] == "tis" and p["chat_id"] is None
-    assert [m["seq"] for m in p["messages"]] == [1, 2, 3, 4]
-    m1, m2, m3, m4 = p["messages"]
-    assert len(m1["content"]) == EVENT_FIELD_MAX and m1["truncated"] is True
-    assert len(m2["output"]) == EVENT_FIELD_MAX and m2["content"] == "short" and m2["truncated"] is True
-    assert m3["input"] is None and m3["truncated"] is True
-    assert m4["input"] == {"cmd": "ls"} and "truncated" not in m4
-    # 库里和 GET messages（seq > after）仍是全文
+    assert [e["type"] for e in events] == ["run:message"] * 4  # 每条新消息一个事件，没有合批事件
+    assert [e["payload"]["seq"] for e in events] == [1, 2, 3, 4]
+    m1, m2, m3, m4 = (e["payload"] for e in events)
+    assert m1["run_id"] == run_id and m1["issue_id"] == "tis" and m1["chat_id"] is None
+    assert m1["content"] == big and m3["input"] == {"cmd": big}  # 服务端不再截断
+    assert m2["output_truncated"] is True and len(m2["output"]) == 8192 and m2["call_id"] == "c1"
+    assert m1["output_truncated"] is False and m4["output_truncated"] is False
+    assert set(m1) == {"run_id", "seq", "type", "tool", "call_id", "content", "input", "output",
+                       "output_truncated", "created_at", "issue_id", "chat_id"}
+    # GET messages 同样带 output_truncated
     r = h.client.get(f"/team/v1/runs/{run_id}/messages?after=0", headers=x.alice["headers"]).json()["result"]
-    assert [m["seq"] for m in r] == [1, 2, 3, 4] and r[0]["content"] == big and r[2]["input"] == {"cmd": big}
+    assert [m["seq"] for m in r] == [1, 2, 3, 4] and [m["output_truncated"] for m in r] == [False, True, False, False]
     assert [m["seq"] for m in h.client.get(f"/team/v1/runs/{run_id}/messages?after=3",
                                            headers=x.alice["headers"]).json()["result"]] == [4]
 
@@ -66,7 +65,7 @@ def test_report_messages_dedupes_by_seq_and_silent_when_nothing_new() -> None:
     node(h, f"runs/{run_id}/messages", {"messages": [{"seq": 1, "type": "text", "content": "a"},
                                                       {"seq": 2, "type": "text", "content": "b"}]})
     new = _events(h, x.alice, head)
-    assert [m["seq"] for m in new[0]["payload"]["messages"]] == [2]
+    assert [e["payload"]["seq"] for e in new] == [2]
 
 
 def test_hub_scan_only_wakes_for_my_spaces_or_me_and_fails_open() -> None:

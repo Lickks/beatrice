@@ -201,28 +201,9 @@ def message_view(row: tm.TeamRunMessage) -> dict[str, Any]:
         "content": row.content,
         "input": row.input_json,
         "output": row.output,
+        "output_truncated": bool(row.output_truncated),
         "created_at": row.created_at,
     }
-
-
-#: 事件里单个文本字段 / input 序列化后的长度上限；库里和 GET /runs/{id}/messages 返回的仍是全文
-EVENT_FIELD_MAX = 8000
-
-
-def message_event_view(row: tm.TeamRunMessage) -> dict[str, Any]:
-    """实时事件里的消息：超长的 content / output 截断，超长的 input 置空，并标 ``truncated``。"""
-    view = message_view(row)
-    truncated = False
-    for key in ("content", "output"):
-        if len(view[key]) > EVENT_FIELD_MAX:
-            view[key] = view[key][:EVENT_FIELD_MAX]
-            truncated = True
-    if view["input"] is not None and len(json.dumps(view["input"], ensure_ascii=False)) > EVENT_FIELD_MAX:
-        view["input"] = None
-        truncated = True
-    if truncated:
-        view["truncated"] = True
-    return view
 
 
 def supplement_view(row: tm.TeamRunSupplement) -> dict[str, Any]:
@@ -829,15 +810,15 @@ class RunService:
                     run_id=run_id, seq=seq, type=str(msg.get("type") or "text")[:32],
                     tool=str(msg.get("tool") or "")[:256], call_id=str(msg.get("call_id") or "")[:256],
                     content=str(msg.get("content") or ""), input_json=msg.get("input"),
-                    output=str(msg.get("output") or ""), created_at=msg.get("created_at") or iso(),
+                    output=str(msg.get("output") or ""), output_truncated=bool(msg.get("output_truncated")),
+                    created_at=msg.get("created_at") or iso(),
                 )
                 session.add(row)
                 fresh.append(row)
-            if fresh:
-                fresh.sort(key=lambda r: r.seq)
-                _publish_run(session, "run:messages",
-                             {"run_id": run_id, "issue_id": run.issue_id, "chat_id": run.chat_id,
-                              "messages": [message_event_view(r) for r in fresh]}, run)
+            # 照 Multica task:message：整批一次入库，每条新消息一个事件，payload 带全文，不在服务端再截断
+            for row in sorted(fresh, key=lambda r: r.seq):
+                _publish_run(session, "run:message",
+                             {**message_view(row), "issue_id": run.issue_id, "chat_id": run.chat_id}, run)
             return {"status": run.status, "cancel": run.status == "cancelled"}
 
     def report_session(self, node_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:

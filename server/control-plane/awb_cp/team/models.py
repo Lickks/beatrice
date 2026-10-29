@@ -648,6 +648,8 @@ class TeamRunMessage(ControlBase):
     content: Mapped[str] = mapped_column(Text, nullable=False, default="")
     input_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     output: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: output 只是节点回报的前 8192 字节预览，后面的没有上传（Multica output_truncated）
+    output_truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("0"))
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
