@@ -288,6 +288,24 @@ class EngineAuthTests(unittest.TestCase):
         self.assertEqual(ids, ["claude-opus-4-8"])
         self.assertEqual(mapped[0]["display_name"], "Claude Opus 4.8")
 
+    def test_map_official_models_unreported_window_uses_known_table(self) -> None:
+        """官方目录没上报窗口时:5.x 走 1M 已知表,4.5 系列仍是 200k,未知 id 兜底 200k。"""
+        mapped = {
+            m["id"]: m["context_window"]
+            for m in engine_auth._map_official_models(
+                [
+                    {"id": "claude-sonnet-5-5", "type": "model"},
+                    {"id": "claude-opus-5-5", "type": "model"},
+                    {"id": "claude-haiku-4-5", "type": "model"},
+                    {"id": "claude-unknown-9", "type": "model"},
+                ]
+            )
+        }
+        self.assertEqual(mapped["claude-sonnet-5-5"], 1_000_000)
+        self.assertEqual(mapped["claude-opus-5-5"], 1_000_000)
+        self.assertEqual(mapped["claude-haiku-4-5"], 200_000)
+        self.assertEqual(mapped["claude-unknown-9"], 200_000)
+
     def test_official_catalog_used_when_probe_works(self) -> None:
         engine_auth.save_oauth({"accessToken": "at-live", "refreshToken": "rt"})
         engine_auth._catalog_cache = None  # type: ignore[attr-defined]

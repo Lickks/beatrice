@@ -550,6 +550,18 @@ def _newest_of_family(ids: list[str], family: str) -> str | None:
 KNOWN_CONTEXT_WINDOWS: dict[str, int] = {
     "deepseek-v4-flash": 1_000_000,
     "claude-opus-4-6": 200_000,
+    # 5.x 与 4.7 / 4.8 官方目录没上报窗口时(订阅模式),不能按 200k 兜底:
+    # 这些模型都是 1M 档,与桌面内置模型表一致。
+    "claude-opus-4-7": 1_000_000,
+    "claude-opus-4-8": 1_000_000,
+    "claude-fable-5": 1_000_000,
+    "claude-fable-5-1": 1_000_000,
+    "claude-mythos-5": 1_000_000,
+    "claude-opus-5": 1_000_000,
+    "claude-opus-5-5": 1_000_000,
+    "claude-sonnet-5": 1_000_000,
+    "claude-sonnet-5-5": 1_000_000,
+    "claude-haiku-5-5": 1_000_000,
     "claude-sonnet-4-6": 200_000,
     "claude-sonnet-4-5": 200_000,
     "claude-haiku-4-5": 200_000,
