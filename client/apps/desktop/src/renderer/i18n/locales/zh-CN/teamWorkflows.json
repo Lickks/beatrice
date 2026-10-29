@@ -74,7 +74,7 @@
     "unusedNote": "暂无项目使用。在项目属性里选择它即可使用。",
     "duplicate": "复制为新工作流",
     "copyName": "{{name}} 副本",
-    "stepsHint": "拖动调整中间列的顺序。Backlog 和 Blocked 可以关闭。新建的状态会在保存时创建。",
+    "stepsHint": "拖动调整中间列的顺序。「待规划」和「受阻」可以关闭。新建的状态会在保存时创建。",
     "reorder": "调整「{{name}}」的顺序",
     "cardHandTo": "交给",
     "cardThen": "完成后 → {{status}}",

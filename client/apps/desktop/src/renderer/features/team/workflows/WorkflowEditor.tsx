@@ -305,7 +305,6 @@ export function WorkflowEditor({
           <span className="flex h-5 items-center gap-2">
             {key ? <StatusDot status={statusOf.get(key)} /> : <Plus aria-hidden size={14} className="text-muted-foreground" />}
             <span className="min-w-0 truncate text-13 font-medium">{labelOf(c)}</span>
-            {key && <code className="shrink-0 font-mono text-11 text-muted-foreground">{key}</code>}
             {key === 'todo' && <Badge>{t('editor.start')}</Badge>}
             {!key && <Badge>{t('editor.newBadge')}</Badge>}
           </span>
@@ -547,7 +546,7 @@ function StepDetail({
       <header className="flex items-center gap-2 border-b border-[var(--border-default)] px-5 py-3.5">
         {key ? <StatusDot status={statusOf.get(key)} /> : <Plus aria-hidden size={14} className="text-muted-foreground" />}
         <h3 className="min-w-0 truncate text-13 font-medium">{label}</h3>
-        {key ? <code className="truncate text-12 text-muted-foreground">{key}</code> : <Badge>{t('editor.newBadge')}</Badge>}
+        {!key && <Badge>{t('editor.newBadge')}</Badge>}
         {onRemove && (
           <Button size="xs" variant="secondary" tone="quiet" compact className="ml-auto" aria-label={t('editor.remove')}
             onClick={onRemove}>
