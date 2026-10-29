@@ -223,15 +223,3 @@ def test_assignee_frequency_counts_assignments_and_created_issues() -> None:
     assert rows[0] == {"assignee_type": "employee", "assignee_id": bot, "frequency": 3}
     assert {(x["assignee_id"], x["frequency"]) for x in rows[1:]} == {(e.bob["id"], 1), (e.alice["id"], 1)}
     assert e.req("GET", f"/spaces/{e.space}/assignee-frequency", e.carol).status_code == 404
-
-
-def test_list_items_carry_description_preview_not_full_description() -> None:
-    e = Env()
-    text = "段" * 450
-    a = e.create(title="a", description=text)
-    for listing in (e.list()["issues"], e.list("group_by=status")["issues"],
-                    e.req("GET", f"/spaces/{e.space}/my-issues?scope=all").json()["result"]["issues"]):
-        row = next(i for i in listing if i["id"] == a["id"])
-        assert row["description_preview"] == text[:400] and "description" not in row
-    detail = e.req("GET", f"/issues/{a['id']}").json()["result"]
-    assert detail["description"] == text and "description_preview" not in detail

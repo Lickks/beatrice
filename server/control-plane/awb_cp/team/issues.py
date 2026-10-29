@@ -1397,17 +1397,11 @@ def facet_counts(session: Session, space_id: str, params: Any, *, user_id: str |
     return {"total": int(total), "facets": {d: {k: int(n) for k, n in v.items()} for d, v in facets.items()}}
 
 
-#: 列表项 ``description_preview`` 取描述原文的前多少字符
-DESCRIPTION_PREVIEW_MAX = 400
-
-
 def _list_views(session: Session, rows: list[tm.TeamIssue]) -> list[dict[str, Any]]:
     views = issue_views(session, rows)
     progress = _child_progress(session, rows)
     for view in views:
         view["child_progress"] = progress.get(view["id"], {"total": 0, "done": 0})
-        # 列表不带描述全文（详情 GET /issues/{id} 才有），卡片摘要只要开头一段
-        view["description_preview"] = (view.pop("description") or "")[:DESCRIPTION_PREVIEW_MAX]
     return views
 
 
