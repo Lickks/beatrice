@@ -236,3 +236,15 @@ export const issueListKeys = {
   facets: (spaceId: string, shape: string) => ['issues', spaceId, 'facets', shape] as const,
   facetsAll: (spaceId: string) => ['issues', spaceId, 'facets'] as const,
 };
+
+/**
+ * 收件箱列表的 key。都挂在 `all(spaceId)` 之下：收件箱主列表、已归档分页（按服务端筛选串分份）、已归档筛选计数、
+ * 深链接单查的一组。`inbox:` / `issue:` / `goal:` 事件整个前缀失效（见 `realtime.ts`），本地改完（已读、归档）也失效它。
+ */
+export const inboxListKeys = {
+  all: (spaceId: string) => ['inbox', spaceId] as const,
+  main: (spaceId: string) => ['inbox', spaceId, 'main'] as const,
+  archived: (spaceId: string, query: string) => ['inbox', spaceId, 'archived', query] as const,
+  facets: (spaceId: string, query: string) => ['inbox', spaceId, 'facets', query] as const,
+  group: (spaceId: string, groupKey: string) => ['inbox', spaceId, 'group', groupKey] as const,
+};

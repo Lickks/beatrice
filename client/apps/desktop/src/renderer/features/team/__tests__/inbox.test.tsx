@@ -41,6 +41,7 @@ vi.mock('../events', async () => {
     },
   };
 });
+vi.mock('react-virtuoso', () => import('../issues/__tests__/virtuosoMock'));
 vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1', teamPath: (s: string, p = 'inbox') => `/team/${s}/${p}` }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 vi.mock('../pages/IssueDetailPage', () => ({
@@ -190,13 +191,16 @@ describe('inbox model', () => {
 });
 
 describe('InboxPage', () => {
+  // 实时事件由外壳上的 TeamQueryProvider 接到缓存失效，页面自己不订阅
   const renderPage = () =>
     render(
-      <MemoryRouter initialEntries={['/team/s1/inbox']}>
-        <Routes>
-          <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />
-        </Routes>
-      </MemoryRouter>,
+      <TeamQueryProvider>
+        <MemoryRouter initialEntries={['/team/s1/inbox']}>
+          <Routes>
+            <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />
+          </Routes>
+        </MemoryRouter>
+      </TeamQueryProvider>,
     );
 
   it('groups by issue, marks read on select and embeds the issue detail', async () => {

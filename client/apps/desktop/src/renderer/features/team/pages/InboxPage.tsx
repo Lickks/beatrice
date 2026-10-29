@@ -22,9 +22,10 @@ import {
   MoreHorizontal,
   Settings,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
 import { matchesKeyboardEvent } from '../../../../shared/appShortcuts';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -45,7 +46,6 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
-import { useTeamEvents } from '../events';
 import { formatResetsAt, parseQuotaResetsAt } from '../employees/EmployeeQuota';
 import { ActorAvatar } from '../inbox/ActorAvatar';
 import { EmptyState } from '../inbox/EmptyState';
@@ -65,9 +65,11 @@ import {
 } from '../inbox/inboxModel';
 import { GoalDetailEmbed, IssueDetailEmbed } from '../inbox/IssueDetailEmbed';
 import { useActiveIssueIds, type IssueActivity } from '../inbox/useActiveIssueIds';
+import { useInboxList, type ArchivedFacets } from '../inbox/useInboxList';
 import { GoalStatusIcon } from '../goals/GoalBits';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
+import { EMPTY_VIRTUOSO_COMPONENTS, VIRTUOSO_SEED_COUNT, VirtuosoSeed } from '../issues/virtual';
 import { useStatusLabel } from '../issues/pickers';
 import type { StatusCategory } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
@@ -82,6 +84,9 @@ function useStatusName(): StatusName {
   const label = useStatusLabel();
   return (key) => label(catalog.status(key), key);
 }
+
+/** 列表一行的估高（py-2.5 + 两行文字）：Virtuoso 量到真实高度前用它估滚动条长度 */
+const INBOX_ROW_HEIGHT = 60;
 
 /** 页面比这窄就放不下「列表 360 + 正文 + 属性栏 320」：选中后只显示详情 */
 const NARROW_WIDTH = 1000;
@@ -376,15 +381,6 @@ function InboxRow({
 // 筛选
 // ---------------------------------------------------------------------------
 
-/** 已归档的筛选计数（照 Multica archived/facets）：覆盖全部归档，不只已翻到的页 */
-interface ArchivedFacets {
-  statuses: Record<string, number>;
-  priorities: Record<string, number>;
-  actors: Record<string, number>;
-  actor_names: Record<string, string>;
-  unread_count: number;
-}
-
 function FilterMenu({
   items,
   facets,
@@ -531,12 +527,6 @@ function FilterMenu({
 // 页面
 // ---------------------------------------------------------------------------
 
-interface ArchivedPage {
-  items: InboxItem[];
-  next_cursor: string | null;
-  has_more: boolean;
-}
-
 const ARCHIVED_PAGE_SIZE = 50;
 
 function archivedFilterQuery(f: InboxFilters): string {
@@ -565,20 +555,14 @@ export function InboxPage() {
   );
 }
 
+const inboxKey = (_: number, item: InboxItem) => item.id;
+
 function InboxBody() {
   const { t: rawT, i18n } = useTranslation('teamInbox');
   const t = rawT as unknown as T;
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
   const [view, setView] = useState<InboxView>('inbox');
-  const [raw, setRaw] = useState<InboxItem[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  /** 已归档：下一页游标（null = 翻完了）、已翻页数（实时事件重取时按这个页数重翻）、加载更多中 / 失败 */
-  const [cursor, setCursor] = useState<string | null>(null);
-  const pagesRef = useRef(1);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [loadMoreError, setLoadMoreError] = useState(false);
-  const [facets, setFacets] = useState<ArchivedFacets | null>(null);
   const [selectedKey, setSelectedKey] = useState('');
   const [filters, setFilters] = useState<InboxFilters>(EMPTY_FILTERS);
   const [menu, setMenu] = useState<{ item: InboxItem; x: number; y: number } | null>(null);
@@ -594,7 +578,14 @@ function InboxBody() {
   }, [urlIssue, urlView, navKey]);
 
   const rootRef = useRef<HTMLDivElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  // 滚动容器放 state：Virtuoso 的 customScrollParent 要等它挂上才有
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
+  const virtuosoRef = useRef<VirtuosoHandle>(null);
+  const setListRef = (el: HTMLDivElement | null) => {
+    listRef.current = el;
+    setListEl(el);
+  };
   const [narrow, setNarrow] = useState(false);
   useEffect(() => {
     const el = rootRef.current;
@@ -609,57 +600,13 @@ function InboxBody() {
   const archivedQuery = view === 'archived' ? archivedFilterQuery(filters) : '';
   const effectiveFilters = useMemo(() => (view === 'archived' ? archiveFilters(filters) : filters), [view, filters]);
   const activeIssueIds = useActiveIssueIds(spaceId, view !== 'archived');
-  const fetchPage = useCallback(
-    (after: string | null) =>
-      teamApi.get<ArchivedPage>(
-        `${base}/archived/page?${archivedQuery}${after ? `&cursor=${encodeURIComponent(after)}` : ''}`,
-      ),
-    [base, archivedQuery],
+  const { raw, loaded, hasMore: cursor, loadingMore, loadMoreError, facets, loadMore, retry, refresh, patch, resetExtra } = useInboxList(
+    spaceId,
+    view,
+    archivedQuery,
+    selectedKey,
+    groupKey,
   );
-  const refresh = useCallback(() => {
-    if (view === 'archived') {
-      // 重取已经翻过的那几页，免得实时事件一来列表缩回第一页
-      void (async () => {
-        const items: InboxItem[] = [];
-        let next: string | null = null;
-        for (let n = 0; n < pagesRef.current; n += 1) {
-          const page: ArchivedPage = await fetchPage(next);
-          items.push(...(page.items ?? []));
-          next = page.next_cursor ?? null;
-          if (!next) break;
-        }
-        setRaw(items);
-        setCursor(next);
-      })()
-        .catch(() => setLoadMoreError(true))
-        .finally(() => setLoaded(true));
-      teamApi
-        .get<ArchivedFacets>(`${base}/archived/facets?${archivedQuery}`)
-        .then((f) => setFacets(f?.statuses ? f : null), () => setFacets(null));
-      return;
-    }
-    teamApi
-      .get<InboxItem[]>(base)
-      .then((list) => {
-        setRaw(Array.isArray(list) ? list : []);
-        setLoaded(true);
-      })
-      .catch(() => setLoaded(true));
-  }, [base, view, fetchPage, archivedQuery]);
-  useEffect(refresh, [refresh]);
-  const loadMore = useCallback(() => {
-    if (!cursor || loadingMore) return;
-    setLoadingMore(true);
-    setLoadMoreError(false);
-    fetchPage(cursor)
-      .then((page) => {
-        pagesRef.current += 1;
-        setRaw((list) => [...list, ...(page.items ?? [])]);
-        setCursor(page.next_cursor ?? null);
-      })
-      .catch(() => setLoadMoreError(true))
-      .finally(() => setLoadingMore(false));
-  }, [cursor, loadingMore, fetchPage]);
   // 滚到底自动翻下一页（失败后不自动重试，等点「重试」）
   const sentinelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -669,20 +616,6 @@ function InboxBody() {
     observer.observe(el);
     return () => observer.disconnect();
   }, [cursor, loadMoreError, loadMore]);
-  // 深链接到还没翻到的那组（横幅、从任务页返回）：单独查这一组并进列表
-  useEffect(() => {
-    if (view !== 'archived' || !loaded || !selectedKey || raw.some((i) => groupKey(i) === selectedKey)) return;
-    teamApi
-      .get<ArchivedPage>(`${base}/archived/page?group_id=${encodeURIComponent(selectedKey)}`)
-      .then((page) => page.items?.length && setRaw((list) => [...list, ...page.items]))
-      .catch(() => undefined);
-  }, [view, loaded, selectedKey, raw, base]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset') refresh();
-    else if ((e.type.startsWith('inbox:') || e.type.startsWith('issue:') || e.type.startsWith('goal:')) && (!e.space_id || e.space_id === spaceId)) {
-      refresh();
-    }
-  });
 
   const grouped = useMemo(() => groupByIssue(raw), [raw]);
   // 在「没人在跑」下打开的那组：在详情里回复会让数字员工跑起来，不能让它从眼前消失；筛选刚打开时已经在跑的仍然筛掉
@@ -700,16 +633,22 @@ function InboxBody() {
     else if (visible.some((i) => groupKey(i) === selectedKey)) pinnedIdleRef.current = selectedKey;
   }, [effectiveFilters.idleOnly, selectedKey, visible]);
   const selected = visible.find((i) => groupKey(i) === selectedKey) ?? null;
+  // 右侧详情用低优先级的值：连点 / 连按上下键时列表高亮先跟上，详情等空下来再切（照 Multica inbox-page 的 useDeferredValue）
+  const shown = useDeferredValue(selected);
   const blank = loaded && grouped.length === 0;
   const statusName = useStatusName();
   const selectedLabel = selected ? detailLabel(t, selected, statusName, i18n?.language) : '';
   const detailOnly = narrow && !!(selected?.issue_id || selected?.goal_id);
 
-  // 选中项滚进可见区（从任务页返回、横幅点开、上下键时）
+  // 选中项滚进可见区（从任务页返回、横幅点开、上下键时）；行还没画出来（在窗口外）就让 Virtuoso 滚到它
+  const selectedIndex = selected ? visible.findIndex((i) => groupKey(i) === selectedKey) : -1;
   useEffect(() => {
     if (!selectedKey || !loaded) return;
-    listRef.current?.querySelector('[data-testid="inbox-row"][aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
-  }, [selectedKey, loaded, detailOnly]);
+    const row = listRef.current?.querySelector('[data-testid="inbox-row"][aria-current="true"]');
+    if (row) row.scrollIntoView({ block: 'nearest' });
+    else if (selectedIndex >= 0) virtuosoRef.current?.scrollToIndex({ index: selectedIndex, align: 'center' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在选中 / 加载好 / 版式变化时滚，行序变动不重滚
+  }, [selectedKey, loaded, detailOnly, selectedIndex >= 0]);
 
   const run = async (path: string, errorKey: string) => {
     try {
@@ -720,8 +659,8 @@ function InboxBody() {
     refresh();
   };
 
-  const patchLocal = (item: InboxItem, patch: Partial<InboxItem>) =>
-    setRaw((list) => list.map((i) => (i.id === item.id ? { ...i, ...patch } : i)));
+  const patchLocal = (item: InboxItem, change: Partial<InboxItem>) =>
+    patch((list) => list.map((i) => (i.id === item.id ? { ...i, ...change } : i)));
 
   const select = (item: InboxItem) => {
     setSelectedKey(groupKey(item));
@@ -749,7 +688,7 @@ function InboxBody() {
         const next = visible[idx + 1] ?? visible[idx - 1];
         setSelectedKey(next ? groupKey(next) : '');
       }
-      setRaw((list) => list.filter((i) => groupKey(i) !== key));
+      patch((list) => list.filter((i) => groupKey(i) !== key));
       const id = encodeURIComponent(item.id);
       if (view === 'archived') {
         void run(`/team/v1/inbox/${id}/unarchive`, 'errors.unarchive_failed');
@@ -783,13 +722,8 @@ function InboxBody() {
 
   const switchView = (next: InboxView) => {
     setView(next);
-    setRaw([]);
-    setLoaded(false);
     setSelectedKey('');
-    setCursor(null);
-    setFacets(null);
-    setLoadMoreError(false);
-    pagesRef.current = 1;
+    resetExtra();
   };
 
   /** 能恢复当前选中的收件箱地址（「在任务页打开」后返回用） */
@@ -809,6 +743,23 @@ function InboxBody() {
       <span className="min-w-0 flex-1 truncate font-medium">{t('list.archived_title')}</span>
       <ChevronRight size={16} className="shrink-0" />
     </button>
+  );
+
+  const renderRow = (_: number, item: InboxItem) => (
+    <InboxRow
+      item={item}
+      view={view}
+      selected={groupKey(item) === selectedKey}
+      onSelect={() => select(item)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setMenu({ item, x: e.clientX, y: e.clientY });
+      }}
+      actions={actions}
+      activity={item.issue_id ? activeIssueIds.get(item.issue_id) : undefined}
+      t={t}
+      lang={i18n?.language ?? 'en'}
+    />
   );
 
   const emptyState =
@@ -867,10 +818,7 @@ function InboxBody() {
               facets={view === 'archived' ? facets : undefined}
               filters={filters}
               activeIssueIds={activeIssueIds}
-              setFilters={(f) => {
-                pagesRef.current = 1;
-                setFilters(f);
-              }}
+              setFilters={setFilters}
               t={t}
             />
             {view === 'inbox' && (
@@ -903,24 +851,22 @@ function InboxBody() {
         {blank ? (
           <div className="min-h-0 flex-1 overflow-y-auto">{emptyState}</div>
         ) : (
-          <div ref={listRef} tabIndex={-1} onKeyDown={onListKeyDown} className="min-h-0 flex-1 overflow-y-auto px-2 py-1 outline-none">
-            {visible.map((item) => (
-              <InboxRow
-                key={item.id}
-                item={item}
-                view={view}
-                selected={groupKey(item) === selectedKey}
-                onSelect={() => select(item)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  setMenu({ item, x: e.clientX, y: e.clientY });
-                }}
-                actions={actions}
-                activity={item.issue_id ? activeIssueIds.get(item.issue_id) : undefined}
-                t={t}
-                lang={i18n?.language ?? 'en'}
+          <div ref={setListRef} tabIndex={-1} onKeyDown={onListKeyDown} className="min-h-0 flex-1 overflow-y-auto px-2 py-1 outline-none">
+            {listEl ? (
+              <Virtuoso
+                ref={virtuosoRef}
+                customScrollParent={listEl}
+                data={visible}
+                computeItemKey={inboxKey}
+                initialItemCount={Math.min(visible.length, VIRTUOSO_SEED_COUNT)}
+                defaultItemHeight={INBOX_ROW_HEIGHT}
+                increaseViewportBy={{ top: 400, bottom: 400 }}
+                components={EMPTY_VIRTUOSO_COMPONENTS}
+                itemContent={renderRow}
               />
-            ))}
+            ) : (
+              <VirtuosoSeed data={visible} itemContent={renderRow} computeItemKey={inboxKey} estimatedItemHeight={INBOX_ROW_HEIGHT} />
+            )}
             {loaded && visible.length === 0 && (
               <div className="flex flex-col items-center justify-center gap-3 py-16 text-muted-foreground">
                 <Filter size={28} strokeWidth={1.5} className="opacity-60" />
@@ -937,7 +883,7 @@ function InboxBody() {
                     {t('errors.archived_load_failed')}
                   </p>
                 )}
-                <Button variant="secondary" size="sm" compact disabled={loadingMore} onClick={cursor ? loadMore : refresh}>
+                <Button variant="secondary" size="sm" compact disabled={loadingMore} onClick={retry}>
                   {loadingMore ? t('list.loading_more') : loadMoreError ? t('list.retry') : t('list.load_more')}
                 </Button>
               </div>
@@ -949,19 +895,19 @@ function InboxBody() {
 
       {/* 列表在左边时详情不贴窗口左缘，不用给收起导航后浮着的按钮让位 */}
       <div className="flex min-w-0 flex-1" style={detailOnly ? undefined : ({ '--team-chrome-inset': '0px' } as CSSProperties)}>
-        {selected?.issue_id ? (
+        {shown?.issue_id ? (
           <IssueDetailEmbed
-            key={selected.issue_id}
-            issueId={selected.issue_id}
-            commentId={selected.details?.comment_id ? String(selected.details.comment_id) : undefined}
+            key={shown.issue_id}
+            issueId={shown.issue_id}
+            commentId={shown.details?.comment_id ? String(shown.details.comment_id) : undefined}
             returnTo={returnTo}
             onBack={detailOnly ? () => setSelectedKey('') : undefined}
-            onDone={view === 'inbox' ? () => actions.onToggleArchive(selected) : undefined}
+            onDone={view === 'inbox' ? () => actions.onToggleArchive(shown) : undefined}
           />
-        ) : selected?.goal_id ? (
+        ) : shown?.goal_id ? (
           <GoalDetailEmbed
-            key={selected.goal_id}
-            goalId={selected.goal_id}
+            key={shown.goal_id}
+            goalId={shown.goal_id}
             returnTo={returnTo}
             onBack={detailOnly ? () => setSelectedKey('') : undefined}
           />

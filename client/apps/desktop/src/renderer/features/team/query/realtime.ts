@@ -21,6 +21,7 @@ import { applyIssueEvent } from './issueUpdaters';
 import {
   chatKeys,
   inboxKeys,
+  inboxListKeys,
   issueKeys,
   issueStatusKeys,
   issueWorkflowKeys,
@@ -89,6 +90,10 @@ export const REFRESH_MAP: Rule[] = [
   },
   { prefix: 'chat:', keys: (s) => inSpace(s, chatKeys.sessions, chatKeys.pending, chatKeys.unread) },
   { prefix: 'inbox:', keys: () => [inboxKeys.unreadSummary()] },
+  // 收件箱列表：通知本身变了，任务 / 目标变了（行上的标题、状态、归纳都从它们来）都重取在看的那几份
+  { prefix: 'inbox:', keys: (s) => inSpace(s, inboxListKeys.all) },
+  { prefix: 'issue:', keys: (s) => inSpace(s, inboxListKeys.all) },
+  { prefix: 'goal:', keys: (s) => inSpace(s, inboxListKeys.all) },
   // 员工 / 运行状态：员工行的负载、任务上的「正在运行」、对话行的「回复中」都从这几份派生
   { prefix: 'employee:', state: true, keys: (s) => inSpace(s, workspaceKeys.employees, runKeys.all, chatKeys.sessions) },
   {
