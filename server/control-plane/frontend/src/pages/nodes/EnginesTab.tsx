@@ -157,8 +157,8 @@ export default function EnginesTab({
           <Field label="版本" hint={stale ? `最新 ${newest}，更新时该引擎正在跑的任务会中断` : newest && version ? "已是最新" : undefined}>
             <span className="mono">{version || "版本未知"}</span>{stale && <span className="nw-upd">可更新</span>}
           </Field>
-          <Field label="认证模式">{mode || "不可用"}</Field>
-          <Field label="状态"><StatusDot tone={tone(engine)}>{pick(state, "status") || "不可用"}</StatusDot></Field>
+          <Field label="认证模式">{enumLabel(mode, "不可用")}</Field>
+          <Field label="状态"><StatusDot tone={tone(engine)}>{enumLabel(pick(state, "status"), "不可用")}</StatusDot></Field>
           <Field label="凭据">{pick(sub, "configured") === true ? (mode === "gateway" ? "已同步，当前未使用" : "已配置") : mode === "gateway" && pick(state, "ready") ? "网关凭据就绪" : "未配置"}</Field>
           {engine === "claude"
             ? <Field label="订阅类型">{pick(sub, "subscription_type") || "不可用"}</Field>
@@ -176,7 +176,7 @@ export default function EnginesTab({
         actions={<button type="button" className="secondary sm" disabled={busy} onClick={() => void action(() => refreshNodeModelCatalog(token!, nodeId), "模型目录已重新探测")}>重新探测目录</button>}>
         {bucket.error && <Note pad value={String(bucket.error)} />}
         {bucket.models.length > 0 && <div className="nw-tw"><table className="nw-table">
-          <thead><tr><th>模型</th><th>显示名</th><th className="r">上下文</th><th>默认 effort</th><th /></tr></thead>
+          <thead><tr><th>模型</th><th>显示名</th><th className="r">上下文</th><th>默认推理档位</th><th /></tr></thead>
           <tbody>{bucket.models.map((model) => {
             const id = String(model.id || model.name || "");
             return <tr key={id}>

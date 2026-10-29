@@ -92,7 +92,7 @@ export default function ModelDetail({
           )}
         </Field>
         <Field label="档位来源"><span className="mp-wrap">{effortSourceBadge(source)}</span></Field>
-        <Field label="目录来源" hint={catalogNode ? `节点 ${catalogNode}` : undefined}>
+        <Field label="目录来源" hint={catalogNode ? `来自 ${catalogNode}` : undefined}>
           {v.overridden ? "手动配置" : catalogSource ? enumLabel(catalogSource) : "-"}
         </Field>
         <Field label="连接状态">

@@ -65,7 +65,7 @@ export default function Attrs({ ctx }: { ctx: DetailCtx }) {
   const group = groups.find((item) => item.id === groupId);
 
   return (
-    <Fields min={200}>
+    <Fields min={150}>
       <Field label="归属节点" hint={home && <Link className="acc-link" to={`/nodes/${encodeURIComponent(home.id)}`}>节点详情</Link>}>
         <InlineSelect
           value={operator.home_node_id || ""}

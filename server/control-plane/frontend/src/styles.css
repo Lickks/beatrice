@@ -660,7 +660,7 @@ button.op-card:hover:not(:disabled) { background: var(--hover-soft); border-colo
 
 /* ── 就地编辑 / 复制 ── */
 .inline-select { position: relative; display: inline-flex; max-width: 100%; }
-.inline-select-value { display: inline-flex; align-items: center; gap: 6px; height: 28px; max-width: 100%; padding: 0 8px; margin: 0 -8px; border-radius: 8px; background: none; border: 0; color: var(--t1); font-size: 13px; font-weight: 400; cursor: pointer; }
+.inline-select-value { display: inline-flex; align-items: center; justify-content: flex-start; gap: 6px; flex: none; height: 28px; max-width: 100%; padding: 0 8px; margin: 0 -8px; border-radius: 8px; background: none; border: 0; color: var(--t1); font-size: 13px; font-weight: 400; cursor: pointer; }
 .inline-select-value:hover:not(:disabled) { background: var(--hover); }
 .inline-select-value:disabled { cursor: default; opacity: 1; }
 .inline-select-value > span:first-child { flex: none; white-space: nowrap; }
@@ -699,7 +699,7 @@ button.op-card:hover:not(:disabled) { background: var(--hover-soft); border-colo
 .field dd.strong { font-size: 15px; font-weight: 500; }
 .field dd.field-hint { margin-top: 2px; font-size: 12px; color: var(--t4); }
 .field .inline-select-value { font-size: 14px; }
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 24px 32px; padding: 4px 0; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 24px 28px; padding: 4px 0; align-items: start; }
 .stat { min-width: 0; text-align: left; }
 button.stat-btn { display: block; height: auto; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font-weight: 400; white-space: normal; }
 button.stat-btn:hover:not(:disabled) { background: none; }
@@ -710,3 +710,8 @@ button.stat-btn:hover .stat-v { text-decoration: underline; text-decoration-colo
 .stat-s { margin-top: 4px; font-size: 12px; color: var(--t3); }
 .section-card.flush table th:first-child, .section-card.flush table td:first-child, .section-card.flush .gr { padding-left: 20px; }
 .section-card.flush table th:last-child, .section-card.flush table td:last-child, .section-card.flush .gr { padding-right: 20px; }
+
+/* 区块标题右侧的操作统一成安静按钮：灰字、悬停浅底；危险操作保留红字 */
+.section-actions > button:not(.danger):not(.cta), .section-actions > a, .section-actions > .btn:not(.danger):not(.cta) { min-height: 28px; padding: 0 10px; border-color: transparent; background: none; color: var(--t2); font-size: 13px; font-weight: 400; text-decoration: none; }
+.section-actions > button:not(.danger):not(.cta):hover:not(:disabled), .section-actions > a:hover, .section-actions > .btn:not(.danger):not(.cta):hover:not(:disabled) { background: var(--hover); color: var(--t1); }
+.section-actions > a { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; }

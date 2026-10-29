@@ -5,7 +5,7 @@ import { Card, EmptyState, RelTime, downloadCsv, usePersistedState } from "../..
 import { IconChevron, IconDownload, IconSearch } from "../../icons";
 
 type SortKey = "name" | "cpu" | "memory" | "processes" | "sessions" | "disk" | "daemon" | "activity";
-const SORT_LABEL: Array<[SortKey, string]> = [["name", "账号"], ["daemon", "daemon"], ["cpu", "CPU"], ["memory", "内存（PSS）"], ["processes", "进程"], ["sessions", "会话"], ["disk", "磁盘 / 配额"], ["activity", "最近活动"]];
+const SORT_LABEL: Array<[SortKey, string]> = [["name", "账号"], ["daemon", "守护进程"], ["cpu", "CPU"], ["memory", "内存（PSS）"], ["processes", "进程"], ["sessions", "会话"], ["disk", "磁盘 / 配额"], ["activity", "最近活动"]];
 
 function sortValue(user: UserResource, key: SortKey): string | number {
   switch (key) {
@@ -62,7 +62,7 @@ export default function AccountsTab({ users, nodeName, collecting, onCollect }: 
         return [
           <div className="gr" key={user.id}>
             <span className="name"><Link className="link" to={`/operators/${encodeURIComponent(user.id)}`}>{user.name}</Link></span>
-            <span className="dm">{user.engines.map((item) => <span className={`badge ${daemonTone(item.daemon)}`} key={item.key} title={`${item.label} daemon ${item.daemon}`}>{item.label} {item.daemon}</span>)}</span>
+            <span className="dm">{user.engines.map((item) => <span className={`badge ${daemonTone(item.daemon)}`} key={item.key} title={`${item.label} 守护进程${item.daemon}`}>{item.label} {item.daemon}</span>)}</span>
             <span className="c" title={engineSplit(user, (item) => item.cpu, percent)}>{percent(user.cpu)}</span>
             <span className="c" title={engineSplit(user, (item) => item.memory, bytes)}>{bytes(user.memory)}</span>
             <span className="c" title={engineSplit(user, (item) => item.processes, count)}>{count(user.processes)}</span>
