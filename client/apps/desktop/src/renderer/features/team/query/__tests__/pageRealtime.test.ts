@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { PAGE_RULES } from '../pageRealtime';
-import { employeeKeys, usageKeys, wakeupKeys } from '../pageQueries';
+import { employeeKeys, savedViewKeys, usageKeys, wakeupKeys } from '../pageQueries';
 
 const rule = (type: string) => PAGE_RULES.filter((r) => type.startsWith(r.prefix));
 const keysOf = (type: string, payload?: unknown) =>
@@ -66,5 +66,11 @@ describe('页面规则：唤醒', () => {
       expect(keys).toContainEqual(wakeupKeys.issue('S', id));
       expect(keys).toContainEqual(wakeupKeys.childDone('S', id));
     }
+  });
+});
+
+describe('页面规则：保存的视图', () => {
+  it('issue_view 事件刷视图列表', () => {
+    expect(keysOf('issue_view:updated')).toContainEqual(savedViewKeys.all('S'));
   });
 });

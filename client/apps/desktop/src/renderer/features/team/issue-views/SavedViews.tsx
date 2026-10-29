@@ -1,7 +1,7 @@
 /**
  * 保存的视图（照 Multica view-bar / save-view-dialog / manage-views-dialog）：
  * 视图下拉里的视图列表（全部任务 + 个人视图 + 团队视图）、保存 / 保存当前视图、管理（拖抓手排序、改名、共享、置顶、删除）。
- * 个人视图只有自己看得见；共享视图成员都看得见，创建者或 owner/admin 能改。收到 `issue_view:*` / `pin:*` 重取。
+ * 个人视图只有自己看得见；共享视图成员都看得见，创建者或 owner/admin 能改。收到 `issue_view:*` / `pin:*` 由 realtime 规则失效重取。
  * 改视图带上读到的 `revision`（照 Multica）：别人先改了服务端回 409，提示重新打开再改。
  */
 import { closestCenter, DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
@@ -9,6 +9,7 @@ import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } 
 import { CSS } from '@dnd-kit/utilities';
 import * as Dialog from '@radix-ui/react-dialog';
 import { GripVertical, Pin, PinOff, Trash2, Users } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -20,7 +21,8 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
-import { useTeamEvents } from '../events';
+import { teamQueryClient } from '../query/client';
+import { ISSUES_VIEW_SCOPE, savedViewKeys, savedViewsOptions } from '../query/pageQueries';
 import { usePinList } from '../query/pins';
 import { useIssueCatalog } from '../issues/catalog';
 import { DialogHeader } from '../issues/DialogHeader';
@@ -45,31 +47,20 @@ interface PinRow {
 }
 
 /** 保存的视图所属的页面：任务页的视图 config.scope = 'issues'。 */
-export const ISSUES_SCOPE = 'issues';
+export const ISSUES_SCOPE = ISSUES_VIEW_SCOPE;
+
+const EMPTY_VIEWS: SavedView[] = [];
 
 export function useSavedViews(spaceId: string) {
-  const [views, setViews] = useState<SavedView[]>([]);
-  const [loaded, setLoaded] = useState(false);
   // 置顶在共享缓存里（侧栏、任务菜单也用）；这里只取视图
   const pins = usePinList(spaceId).data;
+  const query = useQuery(savedViewsOptions(spaceId), teamQueryClient);
+  const views = query.data ?? EMPTY_VIEWS;
+  const loaded = !query.isPending || !spaceId;
+  // 增删改之后让列表重取；别处改了由 `issue_view:` 事件规则失效
   const refresh = useCallback(() => {
-    if (!spaceId) return;
-    void teamApi
-      .get<SavedView[]>(`/team/v1/spaces/${spaceId}/issue-views`)
-      .catch(() => [] as SavedView[])
-      .then((v) => {
-        setViews(
-          (Array.isArray(v) ? v : []).filter(
-            (x) => (x.config?.scope ?? ISSUES_SCOPE) === ISSUES_SCOPE,
-          ),
-        );
-        setLoaded(true);
-      });
+    if (spaceId) void teamQueryClient.invalidateQueries({ queryKey: savedViewKeys.all(spaceId) });
   }, [spaceId]);
-  useEffect(refresh, [refresh]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset' || e.type.startsWith('issue_view:')) refresh();
-  });
   const pinOf = (viewId: string) =>
     pins?.find((p) => p.item_type === 'view' && p.item_id === viewId);
   return { views, loaded, refresh, pinOf };

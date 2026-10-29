@@ -10,6 +10,7 @@ import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import { decodeTeamError, qs, teamApi } from '../api';
 import type { Autopilot, AutopilotDelivery, AutopilotRun } from '../autopilots/autopilotData';
 import type { GoalDetail, TeamGoal } from '../goals/model';
+import type { SavedView } from '../issue-views/SavedViews';
 import type { WakeupSummary } from '../wakeups/WakeupCardCue';
 import { childDonePath, wakeupPath, wakeupsPath, type Inventory, type SystemChildDone, type Wakeup, type WakeupRunRow, type WakeupScope } from '../wakeups/model';
 import type { TeamProject, TeamProjectResource } from '../projects/model';
@@ -585,4 +586,23 @@ export const wakeupRunsOptions = (spaceId: string, issueId: string, wakeupId: st
     queryKey: wakeupKeys.runs(spaceId, issueId, wakeupId, lastRunId),
     queryFn: async () => array(await teamApi.get<WakeupRunRow[]>(`${wakeupPath(issueId, wakeupId)}/runs`)),
     enabled: !!issueId && !!wakeupId,
+  });
+
+// ---------------------------------------------------------------------------
+// 保存的视图
+// ---------------------------------------------------------------------------
+
+/** 保存的视图所属的页面：任务页的视图 config.scope = 'issues'（`SavedViews.tsx` 的 `ISSUES_SCOPE` 即此值） */
+export const ISSUES_VIEW_SCOPE = 'issues';
+export const savedViewKeys = {
+  all: (spaceId: string) => ['workspaces', spaceId, 'issue-views'] as const,
+};
+export const savedViewsOptions = (spaceId: string) =>
+  queryOptions({
+    queryKey: savedViewKeys.all(spaceId),
+    queryFn: async () =>
+      array(await teamApi.get<SavedView[]>(`${base(spaceId)}/issue-views`)).filter(
+        (v) => (v.config?.scope ?? ISSUES_VIEW_SCOPE) === ISSUES_VIEW_SCOPE,
+      ),
+    enabled: !!spaceId,
   });
