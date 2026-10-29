@@ -32,7 +32,7 @@ function isOlder(version: string, than: string | null | undefined) {
 type Wizard = { step: 1 | 2 | 3; version: string; nodeIds: Set<string>; ack: boolean };
 const STEPS = ["选版本", "选节点", "核对并确认"];
 
-/** 节点镜像：执行器状态、镜像列表与上传、三步升级向导、最近任务进度与日志。 */
+/** 节点镜像：各节点当前版本、执行器状态、镜像列表与上传、三步升级向导、最近任务进度与日志。 */
 export default function NodeImages({
   nodes, preselect, onError,
 }: {
@@ -159,7 +159,40 @@ export default function NodeImages({
     ? "控制面没有配置执行器令牌（AWB_UPGRADER_TOKEN），升级任务不会被执行。按 CP 部署手册部署 Node 升级执行器后再用。"
     : overview?.upgrader.configured && !executorOnline ? `执行器${seen ? "已失联" : "还没连上控制面"}，发起的升级会一直排队，直到它上线。` : "";
 
+  const latest = images[0]?.version;
+  const versionKinds = new Set(nodes.map((node) => node.server_version || "")).size;
+
   return <>
+    <Section
+      title="节点版本"
+      desc={nodes.length ? (versionKinds > 1
+        ? <span className="nw-sub bad">{nodes.length} 台节点跑着 {versionKinds} 个版本；控制面和节点要同版本，请统一升级</span>
+        : `${nodes.length} 台节点版本一致`) : undefined}
+      flush
+    >
+      <div className="nw-tw"><table className="nw-table">
+        <thead><tr><th>节点</th><th>状态</th><th>当前版本</th><th>最后心跳</th><th /></tr></thead>
+        <tbody>
+          {nodes.map((node) => {
+            const status = nodeStatus(node);
+            return <tr key={node.id}>
+              <td className="main">{node.name}</td>
+              <td><StatusDot tone={dotTone(status.tone)}>{status.label}</StatusDot></td>
+              <td>
+                <span className="mono">{node.server_version || <span className="faint">未知</span>}</span>
+                {latest && isOlder(node.server_version || "", latest) && <span className="nw-sub"> · 可升级到 <span className="mono">{latest}</span></span>}
+              </td>
+              <td>{node.last_heartbeat_at ? <RelTime value={node.last_heartbeat_at} /> : <span className="faint">—</span>}</td>
+              <td className="nw-acts">
+                <button type="button" className="secondary sm" disabled={!images.length || anyActive} title={anyActive ? "有升级任务在进行" : !images.length ? "先上传节点镜像" : undefined} onClick={() => openWizard(undefined, [node.id])}>升级…</button>
+              </td>
+            </tr>;
+          })}
+        </tbody>
+      </table></div>
+      {!nodes.length && <EmptyState>还没有节点</EmptyState>}
+    </Section>
+
     <Section
       title="节点镜像"
       desc={<span className="nw-desc-row">
