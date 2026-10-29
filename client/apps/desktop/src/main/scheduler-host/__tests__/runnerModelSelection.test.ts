@@ -219,6 +219,7 @@ function createRunnerHarness(
       typeof MakerScheduleRunner
     >[0]['resolveDefaultModelRoute'];
     resolveAwbStartModel?: MakerScheduleRunnerDeps['resolveAwbStartModel'];
+    resolveAwbModelEfforts?: MakerScheduleRunnerDeps['resolveAwbModelEfforts'];
   } = {},
 ): RunnerHarness {
   const createSession = vi.fn(async () => h.session);
@@ -250,6 +251,7 @@ function createRunnerHarness(
     resolveRouteCopyCapabilities: opts.resolveRouteCopyCapabilities,
     resolveDefaultModelRoute: opts.resolveDefaultModelRoute,
     resolveAwbStartModel: opts.resolveAwbStartModel,
+    resolveAwbModelEfforts: opts.resolveAwbModelEfforts,
   });
   return { runner, createSession, closeSession };
 }
@@ -443,6 +445,24 @@ describe('MakerScheduleRunner model selection', () => {
         baseSchedule({ agentKind: 'codex', model: 'gpt-5.5', effort: 'max' }),
       );
       expect(opts.effort).toBe('xhigh');
+    });
+
+    it.each([
+      ['awb:// 工作区', 'awb://default', 'xhigh'],
+      ['ssh:// 项目', 'ssh://box/home/me/repo', 'xhigh'],
+      ['本机目录', '/work', 'high'],
+    ] as const)('%s:档位取 Server 目录(本地目录只到 high),本机仍取本地目录', async (_label, workingDir, expected) => {
+      const h = createSessionHarness();
+      const harness = createRunnerHarness(h, null, {
+        availableModels: [{ id: 'claude-sonnet-5-5', efforts: ['low', 'medium', 'high'], defaultEffort: 'high' }],
+        resolveAwbModelEfforts: () => ['low', 'medium', 'high', 'xhigh'],
+      });
+      const opts = await fireToCompletion(
+        harness,
+        h,
+        baseSchedule({ agentKind: 'claude-code', model: 'claude-sonnet-5-5', effort: 'xhigh', workingDir }),
+      );
+      expect(opts.effort).toBe(expected);
     });
 
     it('R27:隐式改道后按落地拷贝 reconcile —— effort clamp 到拷贝档、Fast 不支持即清', async () => {

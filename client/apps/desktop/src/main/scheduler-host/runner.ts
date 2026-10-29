@@ -91,6 +91,7 @@ import {
 import { ensureDialogueWorkspaceDir } from '../localDb/dialogueWorkspace';
 import {
   deriveRemoteHostIdForWorkingDir,
+  isAwbBackedSession,
   isAwbBackedWorkdir,
 } from '../../shared/awbProfile.js';
 import { AWB_PROVIDER_ID, toAwbCatalogAgent } from '../../shared/awbRemoteCatalog.js';
@@ -342,6 +343,8 @@ export interface MakerScheduleRunnerDeps {
    * 读不到目录时抛错,本次运行判失败。
    */
   resolveAwbStartModel?: (agent: AgentKind) => Promise<string>;
+  /** AWB-backed 任务的模型档位以 Server 目录为准;读不到(冷启动 / 该项没带)返回 null。 */
+  resolveAwbModelEfforts?: (agent: AgentKind, model: string) => readonly string[] | null;
 }
 
 /**
@@ -1135,6 +1138,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     if (resolvedSelection && createProviderId !== resolvedSelection.providerId) {
       throw new Error('Scheduled model route changed after selection; retry with the current catalog');
     }
+    const awbBackedWorkdir = isAwbBackedWorkdir(typeof workingDir === 'string' ? workingDir : undefined);
     let reconciledEffort = resolvedSelection
       ? resolvedSelection.effort ?? undefined
       : this.reconcileEffortForModel(
@@ -1142,6 +1146,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
           model,
           schedule.effort,
           schedule.id,
+          awbBackedWorkdir,
         );
     // 隐式改道后的来源级 reconcile(PR #744 review 第二十七轮):上面的 clamp 用的是
     // merged capability,分辨不出来源差异 —— 改道后的落地拷贝 effort 支持可能更窄、
@@ -1346,6 +1351,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
             runtimeModel,
             desiredEffort,
             schedule.id,
+            awbBackedWorkdir,
           );
     // heartbeatEffort 为对比基线:仅当 clamp 结果与会话当前档不同才 setEffort(follow-effort 且模型
     // 支持当前档 → 相等 → 不动;换到 capped 模型 → clamp 出更低档 → 触发同步)。
@@ -1843,13 +1849,16 @@ export class MakerScheduleRunner implements ScheduleRunner {
     model: string,
     effort: string | null | undefined,
     scheduleId: string,
+    awbBacked: boolean,
   ): Effort | undefined {
     let reconciled = (effort ?? undefined) as Effort | undefined;
     try {
-      const descriptor = this.deps.maker
-        .getCapabilities(agentKind)
-        .availableModels.find((m) => m.id === model);
-      reconciled = (clampEffortToSupported(effort, descriptor?.efforts) ?? undefined) as
+      const efforts =
+        (awbBacked ? this.deps.resolveAwbModelEfforts?.(agentKind, model) : null) ??
+        this.deps.maker
+          .getCapabilities(agentKind)
+          .availableModels.find((m) => m.id === model)?.efforts;
+      reconciled = (clampEffortToSupported(effort, efforts) ?? undefined) as
         Effort | undefined;
       if (effort && reconciled !== effort) {
         this.deps.logger.info?.('[runner] effort reconciled to model capability', {
@@ -2542,6 +2551,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
           runtimeModel,
           schedule.effort,
           schedule.id,
+          isAwbBackedSession(schedule.workingDir, live.remoteHostId),
         );
     // 显式 effort 存在即下发,不靠 `!== baseline.effort` 判断:baseline.effort 是 enqueue 时刻快照,
     // 且上一次 fire 可能已把它 backfill 成 clamp 后的值 —— 若据此判"未变"而 skip,当用户在排队期间

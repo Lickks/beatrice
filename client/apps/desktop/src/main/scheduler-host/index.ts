@@ -27,6 +27,7 @@ import { sessions } from '../localDb/schema.js';
 import { isReviewSessionSource } from '../../shared/sessionSource.js';
 import { dbToMakerAgentKind } from '../../shared/agentKindConversion.js';
 import { assertScheduledHarnessSupported } from '../maker-ipc/scheduledModelSelection.js';
+import { getAwbModelEfforts } from '../awb/modelCatalogSnapshot.js';
 import { resolveAwbScheduleStartModel } from '../awb/scheduleModelCheck.js';
 import {
   resolveDefaultScheduleRoute,
@@ -131,6 +132,7 @@ async function startSchedulerInternal(deps: StartSchedulerDeps): Promise<Schedul
     resolveRouteCopyCapabilities,
     resolveDefaultModelRoute: resolveDefaultScheduleRoute,
     resolveAwbStartModel: resolveAwbScheduleStartModel,
+    resolveAwbModelEfforts: (agent, model) => getAwbModelEfforts(agent, model),
     // 心跳撞忙排队桥:实现挂在 maker-ipc/register.ts 的 coordinator 装配处
     // 先恢复快照再判忙闲；holder 未就绪时恢复返回 false，由 runner 顺延。
     schedulerQueue: {
