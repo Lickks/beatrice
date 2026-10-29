@@ -439,7 +439,7 @@ test(acc.case('D-292', '新建任务：在「用数字员工创建」里转一�
   }
 });
 
-test(acc.case('D-293', '没有保存的视图时不出「全部任务」，没人干活时在工作写 0；表格也隐藏「已取消」，条数和列表一致'), async () => {
+test(acc.case('D-293', '没有保存的视图时不出「全部任务」，没人干活时工具栏没有「数字员工工作中」；表格也隐藏「已取消」，条数和列表一致'), async () => {
   const space = await createSpace();
   const todo = await createIssue(space, { status: 'todo' });
   const cancelled = await createIssue(space, { status: 'cancelled' });
@@ -447,7 +447,7 @@ test(acc.case('D-293', '没有保存的视图时不出「全部任务」，没�
   await page.locator(`[data-issue-id="${todo.id}"]`).waitFor();
   const main = page.getByRole('main');
   assert.equal(await page.getByRole('tab', { name: '全部任务', exact: true }).count(), 0, '没有保存的视图也出了「全部任务」');
-  await main.getByRole('button', { name: /只看有数字员工在工作的任务/ }).getByText('数字员工工作中 0', { exact: true }).waitFor();
+  assert.equal(await main.getByText(/数字员工工作中/).count(), 0, '没人干活也出了「数字员工工作中」');
 
   await chooseMode('表格');
   const table = page.getByRole('table', { name: '表格' });

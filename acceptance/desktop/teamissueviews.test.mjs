@@ -86,7 +86,7 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-test(acc.case('D-239', '表格：选列、表头排序、列内改状态、批量改优先级与删除；泳道、甘特、在工作筛选'), async () => {
+test(acc.case('D-239', '表格：选列、表头排序、列内改状态、批量改优先级与删除；泳道、甘特'), async () => {
   const space = await createSpace();
   const a = await createIssue(space, { title: 'acc-a', start_date: '2026-01-05', due_date: '2026-01-09' });
   const b = await createIssue(space, { title: 'acc-b' });
@@ -132,11 +132,6 @@ test(acc.case('D-239', '表格：选列、表头排序、列内改状态、批�
   await page.getByRole('button', { name: `${a.identifier} 2026-01-05 → 2026-01-09` }).waitFor();
   await page.getByRole('list', { name: '没有日期' }).locator(`[data-issue-id="${b.id}"]`).waitFor();
 
-  await press(page.getByRole('button', { name: '有数字员工在工作' }));
-  const chip = page.locator('[data-filter-chip="working"]');
-  await chip.waitFor();
-  await press(chip.getByRole('button'));
-  await chip.waitFor({ state: 'detached' });
   await chooseMode('列表');
 });
 

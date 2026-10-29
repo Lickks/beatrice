@@ -586,10 +586,13 @@ describe('RunsChip', () => {
     expect(onFailed).toHaveBeenCalledWith(true);
   });
 
-  it('nothing running or failed: falls back to the greyed 「0」 toggle; not narrowed: no 「current filter」 note', () => {
+  it('nothing running or failed: hidden, unless the working filter is still on (then the greyed 「0」 toggle turns it off); not narrowed: no 「current filter」 note', () => {
     const props = { working: false, onWorking: () => {}, failed: false, onFailed: () => {}, onOpenIssue: () => {}, onOpenRun: () => {} };
     const { rerender } = render(<RunsChip workingRows={[]} failedRows={[]} {...props} />);
+    expect(screen.queryByRole('button')).toBeNull();
+    rerender(<RunsChip workingRows={[]} failedRows={[]} {...props} working />);
     expect(screen.getByRole('button').textContent).toBe('filter.workingIdle');
+    rerender(<RunsChip workingRows={[]} failedRows={[]} {...props} />);
     rerender(<RunsChip workingRows={[{ issue: issue('a'), employees: [emp(1)], startedAt: null }]} failedRows={[]} {...props} />);
     expect(screen.getByRole('button').getAttribute('aria-label')).toBe('filter.runsWorking');
     expect(screen.getByRole('button').textContent).not.toContain('filter.runsScopeNote');
@@ -1488,8 +1491,8 @@ describe('IssuesView list groups and empty state', () => {
     );
     await screen.findByText('title a');
     expect(screen.queryByRole('textbox', { name: 'filter.search' })).toBeNull();
-    // 没人工作、也没失败：还是那个置灰的「数字员工工作中 0」
-    expect(screen.getByRole('button', { name: /filter\.workingHint/ }).textContent).toBe('filter.workingIdle');
+    // 没人工作、也没失败：不显示「数字员工工作中 0」
+    expect(screen.queryByRole('button', { name: /filter\.workingHint/ })).toBeNull();
     fireEvent.keyDown(document.body, { key: '/', code: 'Slash' });
     const input = await screen.findByRole('textbox', { name: 'filter.search' });
     fireEvent.change(input, { target: { value: 'abc' } });

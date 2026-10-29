@@ -327,7 +327,7 @@ export function DateFilterMenu({
 /**
  * 「有数字员工在工作」快捷筛选（照 Multica workspace-agent-working-chip）：有员工正在跑时是浅橙底胶囊 +
  * 叠放头像 +「N 个数字员工在工作」，和卡片上的「工作中」同一种颜色；没人时置灰写「数字员工工作中 0」，仍可点来筛。
- * 任务页工具栏只在没人工作、也没有运行失败时用它（见 RunsChip）。
+ * 任务页工具栏只在「在工作」筛选开着、人却都跑完了时用它，免得筛出空列表后找不到关掉的入口（见 RunsChip）。
  */
 export function WorkingToggle({
   on,
@@ -395,7 +395,7 @@ export interface FailedRow {
  * 头像叠最多 3 个、再多写「+N」。两个数都只算当前列表里的任务（照 Multica：跟着页签和筛选走），筛选过时胶囊上注明「当前筛选」。
  * 有人在工作时点开是两段列表：「工作中」每行员工 + 任务 + 已运行多久，「运行失败」每行任务 + 失败原因 + 执行记录，
  * 点行进任务详情；每段右边「只看这些」切换只看这一类。只有失败一类时点胶囊直接切换「只看运行失败」。
- * 都没有时退回置灰的「数字员工工作中 0」，点了直接筛。
+ * 都没有时整个胶囊不显示；只有「在工作」筛选还开着时退回置灰的「数字员工工作中 0」，点了关掉筛选。
  */
 export function RunsChip({
   workingRows,
@@ -428,7 +428,7 @@ export function RunsChip({
   const tp = useTranslation('teamProjects').t;
   const employees = [...new Map(workingRows.flatMap((r) => r.employees).map((e) => [e.id, e])).values()];
   const failedCount = failedRows.length;
-  if (!employees.length && !failedCount) return <WorkingToggle on={working} onChange={onWorking} />;
+  if (!employees.length && !failedCount) return working ? <WorkingToggle on onChange={onWorking} /> : null;
   const parts = [
     employees.length > 0 && t('filter.runsWorking', { count: employees.length }),
     failedCount > 0 && t('filter.runsFailed', { count: failedCount }),
