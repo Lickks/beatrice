@@ -1,0 +1,101 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { post, get } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
+
+vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => {} },
+  useTranslation: () => ({
+    t: (k: string, o?: Record<string, unknown>) => (o ? `${k}|${Object.values(o).filter((v) => typeof v !== 'object').join('|')}` : k),
+    i18n: { language: 'en' },
+  }),
+}));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, del: vi.fn(), patch: vi.fn() } }));
+vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => null }));
+vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
+vi.mock('../catalog', async (orig) => ({
+  ...((await orig()) as object),
+  useIssueCatalog: () => ({
+    spaceId: 's1',
+    statuses: [],
+    labels: [],
+    properties: [],
+    members: [{ user_id: 'u1', role: 'member', username: 'alice', display_name: 'Alice' }],
+    employees: [{ id: 'e1', name: 'Eve', avatar: '', owner_id: 'u1', archived_at: null, can_invoke: true }],
+    squads: [],
+    projects: [],
+    loaded: true,
+    me: { user_id: 'u1', role: 'member', username: 'alice', display_name: 'Alice' },
+    refresh: () => {},
+    status: () => undefined,
+    actorName: () => 'Alice',
+  }),
+}));
+
+import { Timeline } from '../detail/Timeline';
+import { jumpToTimelineComment, registerTimelineNav } from '../detail/timelineNav';
+import type { TeamComment, TeamIssue, TimelineEntry } from '../types';
+
+const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1' } as TeamIssue;
+
+function comment(id: string): TimelineEntry {
+  const base: TeamComment = {
+    id, issue_id: 'i1', space_id: 's1', author_type: 'member', author_id: 'u1', content: `body ${id}`, type: 'comment',
+    parent_id: null, thread_root_id: id, resolved_at: null, resolved_by_type: null, resolved_by_id: null, conclusion_comment_id: null,
+    source_run_id: null, revision: 1, deleted_at: null, created_at: '2026-10-24T10:00:00Z', updated_at: '2026-10-24T10:00:00Z',
+    reactions: [], attachments: [], quick_action_id: null,
+  } as TeamComment;
+  return { ...base, type: 'comment', comment_type: 'comment' } as TimelineEntry;
+}
+
+const entries = [comment('a'), comment('b'), comment('c')];
+const props = { issue: ISSUE, entries, runs: [], supplements: {}, onChanged: () => {} };
+
+beforeEach(() => {
+  post.mockReset().mockResolvedValue({});
+  get.mockReset().mockResolvedValue([]);
+});
+afterEach(cleanup);
+
+describe('Timeline render modes', () => {
+  it('renders through Virtuoso (role=feed list, one item per thread) once the scroll container is known', () => {
+    const scroller = document.createElement('div');
+    render(<Timeline {...props} scroller={scroller} />);
+    expect(document.querySelector('[data-virtuoso-stub]')).toBeTruthy();
+    expect(document.querySelector('[role="feed"]')).toBeTruthy();
+    expect([...document.querySelectorAll('[data-thread]')].map((e) => (e as HTMLElement).dataset.thread)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('renders every thread flat while locating a comment or finding in page', () => {
+    const scroller = document.createElement('div');
+    render(<Timeline {...props} scroller={scroller} flat />);
+    expect(document.querySelector('[data-virtuoso-stub]')).toBeNull();
+    expect(document.querySelector('[role="feed"]')).toBeTruthy();
+    expect(document.querySelectorAll('[data-thread]')).toHaveLength(3);
+  });
+
+  it('shows a skeleton until the scroll container exists, and renders flat without one', () => {
+    const { unmount } = render(<Timeline {...props} scroller={null} />);
+    expect(document.querySelector('[data-thread]')).toBeNull();
+    unmount();
+    render(<Timeline {...props} />);
+    expect(document.querySelectorAll('[data-thread]')).toHaveLength(3);
+  });
+});
+
+describe('timelineNav', () => {
+  it('routes a minimap jump to the Timeline registered for that issue, and drops it on cleanup', () => {
+    const jump = vi.fn();
+    const off = registerTimelineNav('i1', jump);
+    jumpToTimelineComment('i1', 'c');
+    jumpToTimelineComment('other', 'c');
+    expect(jump).toHaveBeenCalledTimes(1);
+    expect(jump).toHaveBeenCalledWith('c');
+    off();
+    jumpToTimelineComment('i1', 'c');
+    expect(jump).toHaveBeenCalledTimes(1);
+  });
+});

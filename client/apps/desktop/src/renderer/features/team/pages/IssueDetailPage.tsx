@@ -587,6 +587,8 @@ export function IssueDetailBody({
                     onChanged={detail.loadTimeline}
                     onComment={detail.addComment}
                     onUpdate={detail.setEntries}
+                    scroller={scroller}
+                    flat={Boolean(focusTarget) || find.open}
                   />
                 ) : (
                   <TimelineSkeleton />

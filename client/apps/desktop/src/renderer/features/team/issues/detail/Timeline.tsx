@@ -7,7 +7,8 @@
  * 内容相同的「运行报错」（同一个失败重试几次各留一条）只留最新那条、标「×N」，报错原文默认收在「查看日志」里。
  * 评论文字可选中批注（comments/useCommentAnnotations），批注进这条讨论的回复草稿。
  * 评论菜单有「从这条评论创建子任务」；从通知 / 来源快照定位到某条评论时展开它所在的折叠、高亮它（commentFocus）。
- * 时间线一次全取（照 Multica 不分页）。
+ * 时间线一次全取（照 Multica 不分页），用 Virtuoso 虚拟滚动（customScrollParent = 正文栏，视口上下各多画 800px）；
+ * 要定位评论或页内查找开着时平铺全部（真实高度、全部在 DOM 里）。段（动态段 / 讨论）是列表项，key 取段 id，Thread / CommentCard 都是 memo。
  * 任务内查找（IssueFind）开着时，收起的长评论、已解决讨论里的回复、折起来的动态、运行报错原文里有查找词的跟着展开。
  */
 import {
@@ -25,8 +26,9 @@ import {
   Star,
   Tag,
 } from 'lucide-react';
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, forwardRef, Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Virtuoso, type Components, type VirtuosoHandle } from 'react-virtuoso';
 
 import {
   DropdownMenu,
@@ -55,6 +57,8 @@ import type { ActivityEntry, TeamComment, TeamIssue, TeamRun, TeamSupplement, Ti
 import { CommentComposer } from './CommentComposer';
 import { LazyReplyComposer } from './LazyReplyComposer';
 import { revealThread } from './reveal';
+import { registerTimelineNav } from './timelineNav';
+import { TimelineSkeleton } from './IssueDetailSkeleton';
 import { useCommentFocus } from './commentFocus';
 import { useFindHit } from './IssueFind';
 import { retryPath, useRunAction } from './ExecutionLog';
@@ -397,17 +401,20 @@ const LAST_BLOCK_VISIBLE = 8;
  * 两条评论之间的一段动态（照 Multica ActivityBlock）：两行以上时默认折成一行「› N 条动态」，
  * 最后一段默认展开（回答「刚刚发生了什么」）。
  */
-function ActivityBlock({
+const ActivityBlock = memo(function ActivityBlock({
+  id,
   rows,
   expanded,
-  onToggle,
+  onToggle: toggle,
   trailing,
 }: {
+  id: string;
   rows: ActivityRow[];
   expanded: boolean;
-  onToggle: () => void;
+  onToggle: (id: string) => void;
   trailing: boolean;
 }) {
+  const onToggle = () => toggle(id);
   const { t } = useTranslation('teamIssues');
   const sentence = useActivitySentence();
   const [showOlder, setShowOlder] = useState(false);
@@ -441,7 +448,7 @@ function ActivityBlock({
       ))}
     </div>
   );
-}
+});
 
 // ---------------------------------------------------------------------------
 // 评论
@@ -922,7 +929,6 @@ const Thread = memo(function Thread({
       ref={annotate.cardRef}
       {...annotate.captureProps}
       className={cn(
-        'my-3',
         // 和 Solo 用户气泡同一个不透明表面（开壁纸也读得清）；快捷操作卡片自带边框
         !root.quick_action_id && 'rounded-xl border border-[var(--msg-user-border)] bg-[var(--msg-user-bg)] px-4 py-1',
       )}
@@ -988,6 +994,7 @@ const Thread = memo(function Thread({
 });
 
 type Block = { kind: 'activities'; id: string; rows: ActivityRow[] } | { kind: 'thread'; root: CommentEntry };
+type Item = Block | { kind: 'loose' };
 
 /** 时间线 → 段：评论线程各自一段，两条评论之间的动态合成一段（回复在线程里，不打断动态段） */
 export function timelineBlocks(entries: TimelineEntry[]): Block[] {
@@ -1010,6 +1017,15 @@ export function timelineBlocks(entries: TimelineEntry[]): Block[] {
 }
 
 const NO_COMMENTS: TeamComment[] = [];
+
+/** 视口上下各多画 800px（照 Multica）：快速滚动时不见空白 */
+const VIEWPORT_EXTRA = { top: 800, bottom: 800 };
+const itemKey = (_i: number, b: Item) => (b.kind === 'thread' ? `thread:${b.root.id}` : b.kind === 'activities' ? `activities:${b.id}` : 'loose');
+/** Virtuoso 的列表容器：保留 role="feed"（模块级，引用稳定） */
+const FeedList = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(function FeedList(props, ref) {
+  return <div {...props} ref={ref} role="feed" />;
+});
+const TIMELINE_COMPONENTS: Components<Item> = { List: FeedList };
 const NO_RUNS: TeamRun[] = [];
 
 /** 每串的数组：内容和上一份逐项相同就沿用上一份，让 memo 的 Thread 在别的串变化时不重画 */
@@ -1029,6 +1045,8 @@ export const Timeline = memo(function Timeline({
   onChanged,
   onComment,
   onUpdate,
+  scroller,
+  flat = false,
 }: {
   issue: TeamIssue;
   entries: TimelineEntry[];
@@ -1039,6 +1057,13 @@ export const Timeline = memo(function Timeline({
   onComment?: (c: TeamComment) => void;
   /** 乐观改时间线（设为结论 / 重新打开）；不传就等重取 */
   onUpdate?: (fn: (entries: TimelineEntry[]) => TimelineEntry[]) => void;
+  /**
+   * 正文栏的滚动容器，Virtuoso 的 customScrollParent（照 Multica）：null = 还没拿到，画骨架；
+   * 不传（单测 / 没有滚动容器的地方）= 平铺全部
+   */
+  scroller?: HTMLElement | null;
+  /** 要定位评论或页内查找开着：平铺全部（真实高度 + 全部在 DOM 里），照 Multica 的两种渲染模式 */
+  flat?: boolean;
 }) {
   const edits = useMemo(() => ({ upsert: onComment, update: onUpdate }), [onComment, onUpdate]);
   /** 用户点过的动态段：id → 展开 / 收起（没点过的按默认：最后一段展开，其余收起） */
@@ -1092,25 +1117,36 @@ export const Timeline = memo(function Timeline({
     }
     return { byThread: (byThreadCache.current = reuseGroups(byThreadCache.current, byThread)), loose };
   }, [entries, runs, blocks]);
-  return (
-    <TimelineEditsContext.Provider value={edits}>
-    <div role="feed">
-      {blocks.map((b) => {
-        if (b.kind === 'activities') {
-          const expanded = toggled[b.id] ?? b.id === lastActivities;
-          return (
-            <ActivityBlock
-              key={b.id}
-              rows={b.rows}
-              expanded={expanded}
-              trailing={b.id === lastActivities}
-              onToggle={() => setToggled((m) => ({ ...m, [b.id]: !expanded }))}
-            />
-          );
-        }
+  const toggleActivity = useCallback(
+    (id: string) => setToggled((m) => ({ ...m, [id]: !(m[id] ?? id === lastActivities) })),
+    [lastActivities],
+  );
+  const items = useMemo<Item[]>(() => (loose.length ? [...blocks, { kind: 'loose' as const }] : blocks), [blocks, loose.length]);
+  const renderItem = useCallback(
+    (_index: number, b: Item) => {
+      if (b.kind === 'activities') {
         return (
+          <ActivityBlock
+            id={b.id}
+            rows={b.rows}
+            expanded={toggled[b.id] ?? b.id === lastActivities}
+            trailing={b.id === lastActivities}
+            onToggle={toggleActivity}
+          />
+        );
+      }
+      if (b.kind === 'loose') {
+        return (
+          <div className="my-3" data-inline-runs-loose>
+            {loose.map((r) => (
+              <InlineRunBlock key={r.id} run={r} onChanged={onChanged} />
+            ))}
+          </div>
+        );
+      }
+      return (
+        <div className="py-1.5">
           <Thread
-            key={b.root.id}
             root={b.root}
             replies={replies.get(b.root.id) ?? NO_COMMENTS}
             issue={issue}
@@ -1121,16 +1157,56 @@ export const Timeline = memo(function Timeline({
             liveRuns={byThread.get(b.root.id) ?? NO_RUNS}
             onChanged={onChanged}
           />
-        );
-      })}
-      {loose.length > 0 && (
-        <div className="my-3" data-inline-runs-loose>
-          {loose.map((r) => (
-            <InlineRunBlock key={r.id} run={r} onChanged={onChanged} />
+        </div>
+      );
+    },
+    [toggled, lastActivities, toggleActivity, loose, onChanged, replies, issue, runs, working, supplements, merged, byThread],
+  );
+  const virtuoso = useRef<VirtuosoHandle>(null);
+  const virtual = Boolean(scroller) && !flat;
+  // 小地图跳到没挂在 DOM 里的评论：按索引让 Virtuoso 滚过去；回复要等它所在的讨论画出来再对齐到它自己
+  useEffect(() => {
+    if (!virtual || !scroller) return;
+    const rootOf = new Map<string, string>();
+    for (const e of entries) if (e.type === 'comment') rootOf.set(e.id, e.thread_root_id);
+    return registerTimelineNav(issue.id, (commentId) => {
+      const rootId = rootOf.get(commentId) ?? commentId;
+      const index = items.findIndex((it) => it.kind === 'thread' && it.root.id === rootId);
+      if (index < 0) return;
+      virtuoso.current?.scrollToIndex({ index, align: 'start', offset: -16 });
+      if (commentId === rootId) return;
+      let frames = 0;
+      const settle = () => {
+        const el = [...scroller.querySelectorAll<HTMLElement>('[data-comment-id]')].find((x) => x.dataset.commentId === commentId);
+        if (el) scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16;
+        else if (++frames < 30) requestAnimationFrame(settle);
+      };
+      requestAnimationFrame(settle);
+    });
+  }, [virtual, scroller, entries, items, issue.id]);
+  return (
+    <TimelineEditsContext.Provider value={edits}>
+      {scroller === null ? (
+        <TimelineSkeleton />
+      ) : virtual ? (
+        <Virtuoso
+          key={issue.id}
+          ref={virtuoso}
+          customScrollParent={scroller!}
+          data={items}
+          increaseViewportBy={VIEWPORT_EXTRA}
+          computeItemKey={itemKey}
+          skipAnimationFrameInResizeObserver
+          components={TIMELINE_COMPONENTS}
+          itemContent={renderItem}
+        />
+      ) : (
+        <div role="feed">
+          {items.map((b, i) => (
+            <Fragment key={itemKey(i, b)}>{renderItem(i, b)}</Fragment>
           ))}
         </div>
       )}
-    </div>
     </TimelineEditsContext.Provider>
   );
 });

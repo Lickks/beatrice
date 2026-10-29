@@ -2,6 +2,7 @@
  * 讨论导航小地图（照 Multica thread-minimap）：正文栏右缘一列刻度，每条讨论一道长刻度、每条回复一道短刻度，
  * 讨论长的地方刻度就密；正在屏幕上的刻度颜色深。悬停 / 聚焦刻度浮出整份讨论提纲（首行文字、参与人、已解决打勾，
  * 回复列在讨论下面），点刻度或提纲行跳过去。少于 2 条讨论不显示；超过 80 道刻度时只画讨论、不画回复（提纲照样全列）。
+ * 时间线是虚拟列表：「在屏幕上」只看已画出来的元素，跳转目标没画出来时交给 Timeline 按索引滚过去。
  * 已解决的讨论在刻度和提纲里都只留首条（Multica 能在提纲里展开，这里不做）；没做 Multica 刻度跟着指针放大的波浪效果。
  */
 import { CheckCircle2 } from 'lucide-react';
@@ -13,6 +14,7 @@ import { cn } from '@/lib/utils';
 import { useIssueCatalog } from '../catalog';
 import { ActorAvatar } from '../pickers';
 import type { TeamComment } from '../types';
+import { jumpToTimelineComment } from './timelineNav';
 
 const MIN_THREADS = 2;
 export const MAX_RAIL_TICKS = 80;
@@ -120,8 +122,10 @@ export function ThreadMinimap({ threads, scroller }: { threads: MinimapThread[];
     if (timer.current) clearTimeout(timer.current);
   };
   const jump = (item: Item) => {
-    const el = scroller && anchor(scroller, item);
-    if (!scroller || !el) return;
+    if (!scroller) return;
+    const el = anchor(scroller, item);
+    // 时间线虚拟化：目标没挂在 DOM 里时让 Timeline 按索引滚过去
+    if (!el) return jumpToTimelineComment(item.comment.issue_id, item.comment.id);
     scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16;
   };
   const name = (c: TeamComment) => catalog.actorName(c.author_type, c.author_id) || t('activity.someone');

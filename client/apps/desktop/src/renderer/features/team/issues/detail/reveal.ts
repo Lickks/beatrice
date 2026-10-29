@@ -14,9 +14,14 @@ function run(find: () => HTMLElement | null, afterGrowth: boolean) {
   cancel = revealBottom(find, dockInset, afterGrowth);
 }
 
-/** 新发出的评论 / 回复已并进时间线：把它所在的讨论带进视口 */
+/** 新发出的评论 / 回复已并进时间线：把它所在的讨论带进视口；时间线是虚拟列表，讨论还没画出来时先带到时间线末尾，画出来后逐帧对齐 */
 export const revealThread = (rootId: string) =>
-  run(() => [...document.querySelectorAll<HTMLElement>('[data-thread]')].find((x) => x.dataset.thread === rootId) ?? null, false);
+  run(
+    () =>
+      [...document.querySelectorAll<HTMLElement>('[data-thread]')].find((x) => x.dataset.thread === rootId) ??
+      document.querySelector<HTMLElement>('[data-timeline-end]'),
+    false,
+  );
 
 /** 动作的结果（新运行、新评论卡）要等服务端事件才出现在时间线末尾：长出来了再带进视口 */
 export const revealTimelineEnd = () => run(() => document.querySelector<HTMLElement>('[data-timeline-end]'), true);
