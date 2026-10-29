@@ -238,6 +238,7 @@ test(acc.case('D-1803', '新建唤醒的「子任务完成 / 关联 PR / 任务�
 
   const text = (await rows.allInnerTexts()).join('\n');
   for (const expected of ['等第 2 阶段完成', '等 PR 合并', '等状态变为']) assert.ok(text.includes(expected), `侧栏没写「${expected}」：${text}`);
+  assert.ok(text.includes('待验收') && !text.includes('in_review'), `状态应读成名字「待验收」而不是 key：${text}`);
   const saved = await api('GET', `/team/v1/issues/${parent.id}/wakeups`, { token: me.token });
   const conditions = saved.map((w) => w.condition).sort((a, b) => a.type.localeCompare(b.type));
   assert.deepEqual(conditions.map((c) => c.type), ['children_done', 'issue_field', 'pull_request']);

@@ -211,19 +211,77 @@ export function formatTime(value: string, locale?: string): string {
   }).format(date);
 }
 
+/** 一次未被回应的等待还剩多久；已过时返回 null（Multica wakeup-presentation remaining）。 */
+export function remainingText(t: TFunction, value: string, now = Date.now()): string | null {
+  const ms = Date.parse(value) - now;
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  const minute = 60_000;
+  const hour = 60 * minute;
+  const day = 24 * hour;
+  const days = Math.floor(ms / day);
+  const hours = Math.floor((ms % day) / hour);
+  if (days >= 3) return t('remaining_days', { days });
+  if (days >= 1) return t('remaining_days_hours', { days, hours });
+  if (hours >= 1) return t('remaining_hours', { hours });
+  return t('remaining_minutes', { minutes: Math.max(1, Math.ceil(ms / minute)) });
+}
+
+/** 行摘要里的「何时结束」：相对等待读成剩余时间，周期规则的截止日读成「至 日期」。 */
+function endingText(t: TFunction, w: Wakeup): string | null {
+  if (!w.enabled || !w.expires_at) return null;
+  if (w.kind === 'event' || w.expiry_seconds) return remainingText(t, w.expires_at);
+  const date = new Intl.DateTimeFormat(undefined, { timeZone: teamTimezone(), month: 'short', day: 'numeric' }).format(
+    new Date(w.expires_at),
+  );
+  return t('until_date', { date });
+}
+
+/** 行的第二行：叫醒谁、一次还是持续（定时规则读成状态 / 下次时间）、还剩多久。 */
+export function rowSummary(t: TFunction, w: Wakeup, closed: boolean): string {
+  const key = wakeupState(w, closed);
+  const state = key === 'scheduled' && w.next_fire_at ? t('next_at', { time: formatTime(w.next_fire_at) }) : t(`rule_states.${key}`);
+  const eventLike = w.kind === 'event' || w.kind === 'at';
+  return [
+    t('wake_agent', { agent: w.employee_name }),
+    eventLike ? t(w.mode === 'once' ? 'once' : 'continuous') : state,
+    !w.enabled && eventLike ? state : null,
+    closed ? null : endingText(t, w),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 type Names = (type: string | null | undefined, id: string | null | undefined) => string;
 
+/** 条件里的状态 key、标签 / 属性 id、负责人 id 读成名字；查不到时原样显示。 */
+export interface ConditionNames {
+  actor?: Names;
+  status?: (key: string) => string;
+  label?: (id: string) => string | undefined;
+  property?: (id: string, value: unknown) => { name: string; value: string } | undefined;
+}
+
+type FieldCondition = Extract<WakeupCondition, { type: 'issue_field' }>;
+
+/** 「任务字段」条件的翻译参数与键后缀；describeTrigger / waitingText 共用。 */
+function fieldCondition(c: FieldCondition, names: ConditionNames): [string, Record<string, string>] {
+  if (c.field === 'status') return ['status', { status: names.status?.(c.value) || c.value }];
+  if (c.field === 'assignee')
+    return ['assignee', { name: names.actor?.(c.assignee_type, c.assignee_id) || c.assignee_id }];
+  if (c.field === 'label') return ['label', { label: names.label?.(c.label_id) || c.label_id }];
+  const p = names.property?.(c.property_id, c.value);
+  return ['property', { property: p?.name || c.property_id, value: p?.value ?? String(c.value) }];
+}
+
 /** 规则的触发条件读成一句话（「当……时」）。 */
-export function describeTrigger(t: TFunction, w: Wakeup, names: Names = () => ''): string {
+export function describeTrigger(t: TFunction, w: Wakeup, names: ConditionNames = {}): string {
   const c = w.condition;
   if (c) {
     switch (c.type) {
-      case 'issue_field':
-        if (c.field === 'status') return t('cond.status', { status: c.value });
-        if (c.field === 'assignee')
-          return t('cond.assignee', { name: names(c.assignee_type, c.assignee_id) || c.assignee_id });
-        if (c.field === 'label') return t('cond.label', { label: c.label_id });
-        return t('cond.property', { property: c.property_id, value: String(c.value) });
+      case 'issue_field': {
+        const [key, args] = fieldCondition(c, names);
+        return t(`cond.${key}`, args);
+      }
       case 'children_done':
         return c.stage ? t('cond.children_stage', { stage: c.stage }) : t('cond.children_all');
       case 'pull_request':
@@ -258,16 +316,14 @@ export function describeTrigger(t: TFunction, w: Wakeup, names: Names = () => ''
 }
 
 /** 一句话说任务在等什么（卡片小标、标题 chip；Multica wakeup-presentation 的 waiting）。 */
-export function waitingText(t: TFunction, w: Wakeup, names: Names = () => ''): string {
+export function waitingText(t: TFunction, w: Wakeup, names: ConditionNames = {}): string {
   const c = w.condition;
   if (c) {
     switch (c.type) {
-      case 'issue_field':
-        if (c.field === 'status') return t('wait.status', { status: c.value });
-        if (c.field === 'assignee')
-          return t('wait.assignee', { name: names(c.assignee_type, c.assignee_id) || c.assignee_id });
-        if (c.field === 'label') return t('wait.label', { label: c.label_id });
-        return t('wait.property', { property: c.property_id, value: String(c.value) });
+      case 'issue_field': {
+        const [key, args] = fieldCondition(c, names);
+        return t(`wait.${key}`, args);
+      }
       case 'children_done':
         return c.stage ? t('wait.children_stage', { stage: c.stage }) : t('wait.children_all');
       case 'pull_request':
@@ -284,7 +340,7 @@ export function waitingText(t: TFunction, w: Wakeup, names: Names = () => ''): s
   const events = w.event_types ?? [];
   if (events.length === 1 && events[0] === 'comment.created') {
     return w.filter_actor_type
-      ? t('wait.reply_from', { name: w.filter_actor_name || names(w.filter_actor_type, w.filter_actor_id) })
+      ? t('wait.reply_from', { name: w.filter_actor_name || names.actor?.(w.filter_actor_type, w.filter_actor_id) })
       : t('wait.reply_any');
   }
   if (events.length > 0 && events.every((e) => RUN_END_EVENTS.includes(e))) {
@@ -294,7 +350,7 @@ export function waitingText(t: TFunction, w: Wakeup, names: Names = () => ''): s
 }
 
 /** 标题里的整句：「<数字员工> 在等……」；定时规则本身已带名字。 */
-export function wakeupHeadline(t: TFunction, w: Wakeup, names: Names = () => ''): string {
+export function wakeupHeadline(t: TFunction, w: Wakeup, names: ConditionNames = {}): string {
   return w.kind !== 'event' && w.next_fire_at
     ? waitingText(t, w, names)
     : t('wait.header', { agent: w.employee_name, what: waitingText(t, w, names) });

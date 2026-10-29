@@ -322,5 +322,11 @@
     "paused": "喚醒已自動暫停",
     "open": "查看喚醒",
     "upcoming": "已開啟 {{count}} 條喚醒規則"
-  }
+  },
+  "remaining_days": "還剩 {{days}} 天",
+  "remaining_days_hours": "還剩 {{days}} 天 {{hours}} 小時",
+  "remaining_hours": "還剩 {{hours}} 小時",
+  "remaining_minutes": "還剩 {{minutes}} 分鐘",
+  "until_date": "至 {{date}}",
+  "stopped_running": "後續喚醒已關閉 · 仍有執行未結束"
 }

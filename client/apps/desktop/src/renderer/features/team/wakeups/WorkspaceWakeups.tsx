@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils';
 import { qs, teamApi } from '../api';
 import { useTeamEvents } from '../events';
 import { IssueCatalogProvider } from '../issues/catalog';
+import { useConditionNames } from './useConditionNames';
 import { IssueSearchList } from '../issues/detail/IssueSearchList';
 import { OptionsPicker } from '../issues/pickers';
 import type { TeamIssue } from '../issues/types';
@@ -240,11 +241,21 @@ function WorkspaceWakeupCreate({ spaceId, onCreated }: { spaceId: string; onCrea
 }
 
 /** onTotal：当前范围共几条（自动化页页头「共 N 条」跟着它走） */
-export function WorkspaceWakeups({ onTotal }: { onTotal?: (total: number) => void } = {}) {
+export function WorkspaceWakeups(props: { onTotal?: (total: number) => void } = {}) {
+  const spaceId = useTeamSpaceId();
+  return (
+    <IssueCatalogProvider spaceId={spaceId}>
+      <WorkspaceWakeupsList {...props} />
+    </IssueCatalogProvider>
+  );
+}
+
+function WorkspaceWakeupsList({ onTotal }: { onTotal?: (total: number) => void }) {
   const { t } = useTranslation('teamWakeups');
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
   const { confirm } = useConfirmDialog();
+  const names = useConditionNames();
   const [scope, setScope] = useState<WakeupScope>('active');
   const [offset, setOffset] = useState(0);
   const [kind, setKind] = useState<(typeof KINDS)[number]>('all');
@@ -510,7 +521,7 @@ export function WorkspaceWakeups({ onTotal }: { onTotal?: (total: number) => voi
                   </td>
                   <td className="max-w-[240px] px-3 py-2.5">
                     <span className="line-clamp-2">
-                      {row.system_rule ? t('system.title_all') : describeTrigger(t, row)}
+                      {row.system_rule ? t('system.title_all') : describeTrigger(t, row, names)}
                     </span>
                   </td>
                   <td className="max-w-[220px] px-3 py-2.5">

@@ -14,6 +14,7 @@ import { Tip } from '@/components/ui/tooltip';
 
 import { teamApi } from '../api';
 import { useTeamEvents } from '../events';
+import { useConditionNames } from './useConditionNames';
 import { describeTrigger, waitingText, type Wakeup } from './model';
 
 export interface WakeupSummary {
@@ -90,6 +91,7 @@ export function useWakeupCues(spaceId: string): Cues {
 
 export function WakeupCardCue({ issue }: { issue: { id: string; space_id: string } }) {
   const { t } = useTranslation('teamWakeups');
+  const names = useConditionNames();
   const { summaries, paused } = useWakeupCues(issue.space_id);
   const summary = summaries[issue.id];
   const first = summary?.previews[0];
@@ -107,7 +109,7 @@ export function WakeupCardCue({ issue }: { issue: { id: string; space_id: string
       <p className="font-medium">{t('wait.upcoming', { count: summary.active_count })}</p>
       {summary.previews.map((w) => (
         <p key={w.id}>
-          {describeTrigger(t, w)} · {t('wake_agent', { agent: w.employee_name })}
+          {describeTrigger(t, w, names)} · {t('wake_agent', { agent: w.employee_name })}
         </p>
       ))}
     </div>
@@ -119,7 +121,7 @@ export function WakeupCardCue({ issue }: { issue: { id: string; space_id: string
         data-testid="wakeup-cue"
       >
         <Bell className="h-3 w-3 shrink-0" aria-hidden />
-        <span className="max-w-36 truncate">{waitingText(t, first)}</span>
+        <span className="max-w-36 truncate">{waitingText(t, first, names)}</span>
         {summary.active_count > 1 && <span className="shrink-0 tabular-nums">+{summary.active_count - 1}</span>}
       </span>
     </Tip>

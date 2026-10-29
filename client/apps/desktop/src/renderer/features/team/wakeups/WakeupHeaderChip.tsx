@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { useTeamEvents } from '../events';
-import { useIssueCatalog } from '../issues/catalog';
+import { useConditionNames } from './useConditionNames';
 import { childDonePath, describeTrigger, wakeupHeadline, wakeupsPath, type SystemChildDone, type Wakeup } from './model';
 
 /** 系统规则此刻会不会唤醒人：开着、有数字员工 / 小队负责人、还有没结束的子任务（Multica 的 enabled && !blocked && target）。 */
@@ -48,7 +48,7 @@ export function primaryWakeup(rules: readonly Wakeup[], system: SystemChildDone 
 
 export function WakeupHeaderChip({ issueId, onOpen }: { issueId: string; onOpen: () => void }) {
   const { t } = useTranslation('teamWakeups');
-  const catalog = useIssueCatalog();
+  const names = useConditionNames();
   const [rules, setRules] = useState<Wakeup[]>([]);
   const [system, setSystem] = useState<SystemChildDone | null>(null);
   const load = useCallback(() => {
@@ -76,8 +76,6 @@ export function WakeupHeaderChip({ issueId, onOpen }: { issueId: string; onOpen:
 
   const primary = primaryWakeup(rules, system);
   if (!primary) return null;
-  const names = (type: string | null | undefined, id: string | null | undefined) =>
-    type && id ? catalog.actorName(type, id) : '';
   const label = primary.paused
     ? t('wait.paused')
     : primary.rule

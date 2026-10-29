@@ -20,18 +20,18 @@ import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
 import { useTeamEvents } from '../events';
-import { useIssueCatalog } from '../issues/catalog';
+import { useConditionNames } from './useConditionNames';
 import {
   childDonePath,
   controlKind,
   describeTrigger,
+  rowSummary,
   eventLabel,
   formatTime,
   isActiveRun,
   isCurrentWakeup,
   wakeupPath,
   wakeupsPath,
-  wakeupState,
   type SystemChildDone,
   type Wakeup,
   type WakeupRunRow,
@@ -279,12 +279,11 @@ function WakeupRow({
   onChanged: () => void;
 }) {
   const { t } = useTranslation('teamWakeups');
-  const catalog = useIssueCatalog();
+  const names = useConditionNames();
   const { confirm } = useConfirmDialog();
   const { busy, act, path, disable, enable } = useWakeupActions(wakeup, onChanged);
   const Icon = conditionIcon(wakeup);
-  const trigger = describeTrigger(t, wakeup, catalog.actorName);
-  const state = wakeupState(wakeup, closed);
+  const trigger = describeTrigger(t, wakeup, names);
   const run = wakeup.last_run_status;
   const remove = async () => {
     const ok = await confirm({
@@ -310,7 +309,7 @@ function WakeupRow({
               <span className="line-clamp-2 min-w-0 break-words font-medium">{trigger}</span>
             </span>
             <span className="pl-[22px] text-[var(--text-tertiary)]">
-              {t('wake_agent', { agent: wakeup.employee_name })} · {t(`rule_states.${state}`)}
+              {rowSummary(t, wakeup, closed)}
             </span>
             {run && (
               <span className="pl-[22px] text-[var(--text-tertiary)]">
@@ -318,6 +317,9 @@ function WakeupRow({
                   state: t(`run_states.${run}`),
                 })}
               </span>
+            )}
+            {(wakeup.disabled_at || closed) && isActiveRun(run) && (
+              <span className="pl-[22px] text-[var(--text-tertiary)]">{t('stopped_running')}</span>
             )}
             {paused && <span className="pl-[22px] text-[var(--warning-fg)]">{paused}</span>}
             {wakeup.last_error && <span className="pl-[22px] text-[var(--error-fg)]">{t('needs_attention')}</span>}

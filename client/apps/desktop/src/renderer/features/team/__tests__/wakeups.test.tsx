@@ -56,7 +56,7 @@ import {
 import { WakeupsSection } from '../wakeups/WakeupsSection';
 import { WakeupCardCue } from '../wakeups/WakeupCardCue';
 import { primaryWakeup, WakeupHeaderChip } from '../wakeups/WakeupHeaderChip';
-import { waitingText, wakeupHeadline } from '../wakeups/model';
+import { remainingText, rowSummary, waitingText, wakeupHeadline } from '../wakeups/model';
 import { WorkspaceWakeups } from '../wakeups/WorkspaceWakeups';
 import { WakeupsSettings } from '../pages/settings/WakeupsSettings';
 
@@ -160,6 +160,33 @@ describe('wakeup model', () => {
     expect(wakesAssigneeOnComments({ ...d, condition: 'custom', events: ['issue.updated'] }, 'e1')).toBe(false);
     expect(wakesAssigneeOnComments({ ...d, condition: 'reply' }, 'e2')).toBe(false);
     expect(wakesAssigneeOnComments({ ...d, condition: 'reply' }, '')).toBe(false);
+  });
+
+  it('reads condition ids as names and summarises the row with time left', () => {
+    const names = {
+      status: (k: string) => `S:${k}`,
+      label: (id: string) => `L:${id}`,
+      property: (id: string, v: unknown) => ({ name: `P:${id}`, value: `V:${String(v)}` }),
+    };
+    expect(describeTrigger(t, rule({ condition: { type: 'issue_field', field: 'status', value: 'in_review' } }), names))
+      .toBe('cond.status(S:in_review)');
+    expect(waitingText(t, rule({ condition: { type: 'issue_field', field: 'label', label_id: 'l1' } }), names))
+      .toBe('wait.label(L:l1)');
+    expect(describeTrigger(t, rule({ condition: { type: 'issue_field', field: 'property', property_id: 'p1', value: 'o1' } }), names))
+      .toBe('cond.property(P:p1,V:o1)');
+    // 查不到名字时原样显示
+    expect(describeTrigger(t, rule({ condition: { type: 'issue_field', field: 'status', value: 'in_review' } })))
+      .toBe('cond.status(in_review)');
+
+    const now = Date.parse('2026-10-29T00:00:00Z');
+    expect(remainingText(t, '2026-11-05T00:00:00Z', now)).toBe('remaining_days(7)');
+    expect(remainingText(t, '2026-10-30T05:00:00Z', now)).toBe('remaining_days_hours(1,5)');
+    expect(remainingText(t, '2026-10-29T03:00:00Z', now)).toBe('remaining_hours(3)');
+    expect(remainingText(t, '2026-10-29T00:00:10Z', now)).toBe('remaining_minutes(1)');
+    expect(remainingText(t, '2026-10-28T00:00:00Z', now)).toBeNull();
+    const soon = new Date(Date.now() + 2 * 3600_000 + 60_000).toISOString();
+    expect(rowSummary(t, rule({ expires_at: soon }), false)).toMatch(/^wake_agent\(Emacs\) · once · remaining_hours\(2\)$/);
+    expect(rowSummary(t, rule({ expires_at: soon, enabled: false }), true)).toBe('wake_agent(Emacs) · once · rule_states.issue_closed');
   });
 
   it('describes triggers and rule states', () => {

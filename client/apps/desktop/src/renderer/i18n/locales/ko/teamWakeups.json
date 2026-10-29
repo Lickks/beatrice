@@ -322,5 +322,11 @@
     "paused": "Wakeup paused automatically",
     "open": "View wakeups",
     "upcoming": "{{count}} enabled wakeup rules"
-  }
+  },
+  "remaining_days": "{{days}} days left",
+  "remaining_days_hours": "{{days}}d {{hours}}h left",
+  "remaining_hours": "{{hours}}h left",
+  "remaining_minutes": "{{minutes}} min left",
+  "until_date": "Until {{date}}",
+  "stopped_running": "Further wakeups are off · a run is still in progress"
 }
