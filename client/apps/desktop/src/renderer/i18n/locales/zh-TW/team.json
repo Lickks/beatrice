@@ -62,6 +62,16 @@
       "description": "只有所有者和管理員可以修改這些設置。",
       "contact": "只有所有者和管理員可以修改這些設置。如需修改，請聯絡 {{names}}。",
       "separator": "、"
+    },
+    "scope": {
+      "account": "帳號",
+      "device": "僅這台電腦",
+      "space": "團隊空間「{{name}}」"
+    },
+    "saveState": {
+      "saving": "儲存中…",
+      "saved": "已儲存",
+      "error": "儲存失敗"
     }
   },
   "search": {

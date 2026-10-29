@@ -37,6 +37,7 @@ import { typedLabelListOptions } from '../../query/pageQueries';
 import { labelKeys } from '../../query/queries';
 import { useTeamQuery } from '../../query/useTeamQuery';
 import { spaceErrorText } from '../../spaces/spaceForm';
+import { SettingsTab } from './SettingsLayout';
 
 type Scope = 'issue' | 'skill';
 
@@ -215,8 +216,7 @@ export function LabelsSettings() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <p className="-mt-2 text-13 text-[var(--text-secondary)]">{t('labels.intro')}</p>
+    <SettingsTab description={t('labels.intro')}>
       {/* 两套目录是两页内容，用和用量页「用量 / 错误」、员工详情同一种下划线页签 */}
       <div role="tablist" aria-label={t('labels.scope')} className="flex gap-1 border-b border-[var(--border-default)]">
         {(['issue', 'skill'] as const).map((s) => (
@@ -310,6 +310,6 @@ export function LabelsSettings() {
         onOpenChange={(open) => !open && setDialog(null)}
         onSubmit={save}
       />
-    </div>
+    </SettingsTab>
   );
 }

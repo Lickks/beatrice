@@ -298,7 +298,9 @@
     "instruction_placeholder": "Leave empty to use the built-in instruction",
     "save": "Save",
     "save_error": "Couldn't save the wakeup settings.",
-    "cancel": "キャンセル"
+    "cancel": "キャンセル",
+    "enabled": "有効",
+    "instruction_hint": "オーナーを起こすときに付けるデフォルトの指示。空なら組み込みのものを使います。タスクごとの変更は影響を受けません。"
   },
   "wait": {
     "reply_from": "waiting for {{name}} to reply",

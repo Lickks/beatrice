@@ -59,7 +59,8 @@
     "usedBy_other": "Used by {{count}} projects: {{names}}",
     "usedByDefault_one": "Used by {{count}} project: {{names}}, and issues without a project",
     "usedByDefault_other": "Used by {{count}} projects: {{names}}, and issues without a project",
-    "usedByDefaultNone": "Used by issues without a project"
+    "usedByDefaultNone": "Used by issues without a project",
+    "description": "プロジェクトのタスクのステータスと自動引き継ぎを定義します。"
   },
   "editor": {
     "createTitle": "New workflow",

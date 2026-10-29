@@ -298,7 +298,9 @@
     "instruction_placeholder": "Leave empty to use the built-in instruction",
     "save": "Save",
     "save_error": "Couldn't save the wakeup settings.",
-    "cancel": "취소"
+    "cancel": "취소",
+    "enabled": "사용",
+    "instruction_hint": "담당자를 깨울 때 함께 보내는 기본 지시. 비워 두면 내장 지시를 사용합니다. 작업별로 바꾼 값은 영향받지 않습니다."
   },
   "wait": {
     "reply_from": "waiting for {{name}} to reply",

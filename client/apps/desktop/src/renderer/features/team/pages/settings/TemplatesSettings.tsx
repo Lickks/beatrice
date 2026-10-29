@@ -9,11 +9,9 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 
-import { SETTINGS_SECTION_TITLE_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { toast } from '@/lib/toast';
-import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../../api';
 import { useTeamSpaceId } from '../../nav';
@@ -21,6 +19,7 @@ import { useSpace } from '../../spaces/useSpace';
 import { InstallDialog } from '../../templates/InstallDialog';
 import { canManageSpace, canWithdraw, templatesApi, useTemplates, type TeamTemplate } from '../../templates/model';
 import { PublishDialog } from '../../templates/PublishDialog';
+import { SettingsSection, SettingsTab } from './SettingsLayout';
 import { TemplateCard } from '../../templates/TemplateCard';
 
 export function TemplatesSettings() {
@@ -59,24 +58,21 @@ export function TemplatesSettings() {
   };
 
   return (
-    <div className="flex flex-col gap-6">
-      <p className="-mt-2 text-13 text-[var(--text-secondary)]">{t('settings.description')}</p>
-
+    <SettingsTab description={t('settings.description')}>
       {canManage && (
-        <section className="flex flex-col gap-3">
-          <div className="flex min-h-8 items-center gap-2">
-            <h3 className={cn(SETTINGS_SECTION_TITLE_CLASS, 'flex-1')}>{t('publish.section')}</h3>
+        <SettingsSection
+          title={t('publish.section')}
+          description={t('publish.sectionHint')}
+          action={
             <Button size="sm" variant="cta" onClick={() => setPublishOpen(true)}>
               <Upload size={13} aria-hidden />
               {t('publish.open')}
             </Button>
-          </div>
-          <p className="text-13 text-[var(--text-secondary)]">{t('publish.sectionHint')}</p>
-        </section>
+          }
+        />
       )}
 
-      <section className="flex flex-col gap-3" aria-label={t('library.title')}>
-        <h3 className={SETTINGS_SECTION_TITLE_CLASS}>{t('library.title')}</h3>
+      <SettingsSection title={t('library.title')} description={t('library.description')}>
         {loading ? (
           <p className="text-13 text-[var(--text-secondary)]">{t('loading')}</p>
         ) : templates.length === 0 ? (
@@ -105,7 +101,7 @@ export function TemplatesSettings() {
             ))}
           </div>
         )}
-      </section>
+      </SettingsSection>
 
       {canManage && (
         <>
@@ -122,6 +118,6 @@ export function TemplatesSettings() {
           />
         </>
       )}
-    </div>
+    </SettingsTab>
   );
 }

@@ -19,7 +19,7 @@ import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
-import { SETTINGS_CARD_CLASS, SETTINGS_SECTION_TITLE_CLASS } from '@/components/settings/settingsRowClasses';
+import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { cn } from '@/lib/utils';
 
 import { TeamApiError, teamApi } from '../../api';
@@ -30,6 +30,7 @@ import { vcsConnectionsOptions, vcsKeys } from '../../query/pageQueries';
 import { statusListOptions } from '../../query/queries';
 import { useSpace } from '../../spaces/useSpace';
 import type { VcsConnection } from '../../vcs/types';
+import { SettingsSection, SettingsTab } from './SettingsLayout';
 import { SelectField } from '@/components/ui/select';
 
 /** 合并能改到的分类与其内置状态；blocked 不算（合并不会把任务阻塞）。 */
@@ -78,18 +79,6 @@ export function connectErrorText(t: TFunction, error: unknown, url: string): Con
                 ? 'http'
                 : 'unreachable';
   return { field: 'url', message: t(`code.connectError.${kind}`, { url, code: http?.[1] }), detail };
-}
-
-function Section({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
-  return (
-    <section className="flex flex-col gap-3">
-      <div>
-        <h3 className={SETTINGS_SECTION_TITLE_CLASS}>{title}</h3>
-        {description && <p className="mt-1 text-13 text-muted-foreground">{description}</p>}
-      </div>
-      {children}
-    </section>
-  );
 }
 
 async function copy(text: string, ok: string, failed: string) {
@@ -204,8 +193,8 @@ export function CodeSettings() {
   const mergeValue = offered || statuses.length === 0 ? stored : 'none';
 
   return (
-    <div className="flex flex-col gap-8">
-      <Section title={t('code.hostingTitle')} description={t('code.hostingDesc')}>
+    <SettingsTab>
+      <SettingsSection title={t('code.hostingTitle')} description={t('code.hostingDesc')}>
         {connections.length > 0 && (
           <ul className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
             {connections.map((conn) => (
@@ -282,9 +271,9 @@ export function CodeSettings() {
           </div>
         )}
         <p className="text-12 text-muted-foreground">{t('code.agentCredentials')}</p>
-      </Section>
+      </SettingsSection>
 
-      <Section title={t('code.linkingTitle')}>
+      <SettingsSection title={t('code.linkingTitle')} description={t('code.linkingDesc')}>
         <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
           <div className="flex items-center gap-4 px-4 py-3">
             <div className="min-w-0 flex-1">
@@ -347,8 +336,8 @@ export function CodeSettings() {
             />
           </div>
         </div>
-      </Section>
-    </div>
+      </SettingsSection>
+    </SettingsTab>
   );
 }
 

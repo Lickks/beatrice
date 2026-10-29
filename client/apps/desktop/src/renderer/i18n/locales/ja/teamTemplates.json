@@ -64,7 +64,8 @@
     "withdraw": "Withdraw",
     "withdrawTitle": "Withdraw \"{{name}}\"?",
     "withdrawDesc": "It disappears from the library and can no longer be installed. Existing installs are not affected.",
-    "withdrawn": "Withdrew \"{{name}}\""
+    "withdrawn": "Withdrew \"{{name}}\"",
+    "description": "メンバーが公開したテンプレート。オーナー/管理者がこのスペースにインストールできます。"
   },
   "install": {
     "title": "Install \"{{name}}\"",

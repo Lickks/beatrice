@@ -55,7 +55,8 @@
     "handoffs_other": "{{count}} 步自动交接",
     "usedBy_other": "用于 {{count}} 个项目：{{names}}",
     "usedByDefault_other": "用于 {{count}} 个项目：{{names}}，以及没有项目的任务",
-    "usedByDefaultNone": "用于没有项目的任务"
+    "usedByDefaultNone": "用于没有项目的任务",
+    "description": "定义项目任务的状态和自动交接。"
   },
   "editor": {
     "createTitle": "新建工作流",

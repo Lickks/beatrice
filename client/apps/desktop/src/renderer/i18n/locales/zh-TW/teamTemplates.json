@@ -57,7 +57,8 @@
     "withdraw": "撤回",
     "withdrawTitle": "撤回「{{name}}」？",
     "withdrawDesc": "撤回後它從模板庫消失，別人不能再安裝；已經裝好的不受影響。",
-    "withdrawn": "已撤回「{{name}}」"
+    "withdrawn": "已撤回「{{name}}」",
+    "description": "成員發布的範本，擁有者 / 管理員可以安裝到目前團隊空間。"
   },
   "install": {
     "title": "安裝「{{name}}」",

@@ -62,6 +62,16 @@
       "description": "Only owners and admins can change these settings.",
       "contact": "Only owners and admins can change these settings. Ask {{names}}.",
       "separator": ", "
+    },
+    "scope": {
+      "account": "Account",
+      "device": "This device",
+      "space": "Space \"{{name}}\""
+    },
+    "saveState": {
+      "saving": "Saving…",
+      "saved": "Saved",
+      "error": "Save failed"
     }
   },
   "search": {

@@ -298,7 +298,9 @@
     "instruction_placeholder": "Leave empty to use the built-in instruction",
     "save": "Save",
     "save_error": "Couldn't save the wakeup settings.",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "enabled": "Enabled",
+    "instruction_hint": "Default instruction sent when waking the owner; empty uses the built-in one. Per-issue overrides are unaffected."
   },
   "wait": {
     "reply_from": "waiting for {{name}} to reply",

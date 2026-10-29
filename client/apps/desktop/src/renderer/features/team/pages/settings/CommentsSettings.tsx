@@ -4,12 +4,13 @@
  */
 import { useTranslation } from 'react-i18next';
 
-import { SETTINGS_CARD_CLASS, SETTINGS_SECTION_TITLE_CLASS } from '@/components/settings/settingsRowClasses';
+import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 
 import { setComposerPrefs, useComposerPrefs, type RunningReply } from '../../comments/composerPrefs';
 import { SelectField } from '@/components/ui/select';
+import { SettingsSection, SettingsTab } from './SettingsLayout';
 
 export function CommentsSettings() {
   const { t } = useTranslation('teamIssues');
@@ -19,27 +20,28 @@ export function CommentsSettings() {
     { value: 'after_run', label: t('prefs.runningReply.after_run') },
   ];
   return (
-    <div className="flex flex-col gap-4">
-      <h3 className={SETTINGS_SECTION_TITLE_CLASS}>{t('prefs.title')}</h3>
-      <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
-        <div className="flex items-center gap-4 px-4 py-3">
-          <div className="min-w-0 flex-1 text-13 font-medium">{t('prefs.sticky')}</div>
-          <Switch checked={prefs.sticky} aria-label={t('prefs.sticky')} onCheckedChange={(sticky) => setComposerPrefs({ sticky })} />
-        </div>
-        <div className="flex items-center gap-4 px-4 py-3">
-          <div className="min-w-0 flex-1">
-            <div className="text-13 font-medium">{t('prefs.runningReply.title')}</div>
-            <div className="mt-0.5 text-12 text-muted-foreground">{t('prefs.runningReply.hint')}</div>
+    <SettingsTab>
+      <SettingsSection title={t('prefs.title')} description={t('prefs.description')}>
+        <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
+          <div className="flex items-center gap-4 px-4 py-3">
+            <div className="min-w-0 flex-1 text-13 font-medium">{t('prefs.sticky')}</div>
+            <Switch checked={prefs.sticky} aria-label={t('prefs.sticky')} onCheckedChange={(sticky) => setComposerPrefs({ sticky })} />
           </div>
-          <SelectField
-            value={prefs.runningReply}
-            options={options}
-            ariaLabel={t('prefs.runningReply.title')}
-            onValueChange={(runningReply) => setComposerPrefs({ runningReply })}
-            className="w-44"
-          />
+          <div className="flex items-center gap-4 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-13 font-medium">{t('prefs.runningReply.title')}</div>
+              <div className="mt-0.5 text-12 text-muted-foreground">{t('prefs.runningReply.hint')}</div>
+            </div>
+            <SelectField
+              value={prefs.runningReply}
+              options={options}
+              ariaLabel={t('prefs.runningReply.title')}
+              onValueChange={(runningReply) => setComposerPrefs({ runningReply })}
+              className="w-44"
+            />
+          </div>
         </div>
-      </div>
-    </div>
+      </SettingsSection>
+    </SettingsTab>
   );
 }

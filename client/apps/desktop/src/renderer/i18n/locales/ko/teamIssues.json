@@ -605,7 +605,8 @@
       "steer": "Weave into the current turn",
       "after_run": "Start after this turn",
       "hint": "Only sets the default; you can still change it for each comment before sending."
-    }
+    },
+    "description": "입력창 위치와 실행 중인 에이전트에 답할 때의 기본 방식. 이 기기에만 저장됩니다."
   },
   "peek": {
     "panel": "이슈 미리보기",

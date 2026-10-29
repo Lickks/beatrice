@@ -59,7 +59,8 @@
     "usedBy_other": "Used by {{count}} projects: {{names}}",
     "usedByDefault_one": "Used by {{count}} project: {{names}}, and issues without a project",
     "usedByDefault_other": "Used by {{count}} projects: {{names}}, and issues without a project",
-    "usedByDefaultNone": "Used by issues without a project"
+    "usedByDefaultNone": "Used by issues without a project",
+    "description": "프로젝트 작업의 상태와 자동 인계를 정의합니다."
   },
   "editor": {
     "createTitle": "New workflow",

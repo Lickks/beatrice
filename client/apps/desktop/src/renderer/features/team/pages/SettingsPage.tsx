@@ -5,7 +5,7 @@
  * 选中结果切到对应分区，分区里带 `data-settings-anchor` 的那一行滚进视野并闪一下。
  * 只有所有者 / 管理员能改的分区（ADMIN_ONLY_TABS），普通成员在左栏看到锁，页内顶部是「你只能查看此页」提示卡（ReadOnlyNotice）。
  * 断点照 Multica settings-page：窗口 ≥768 一直是左侧竖排导航（带分组小标题，当前项滚进可视区），
- * 窄于 768 时导航换成搜索框下面一个按分组排的下拉（SETTINGS_GROUPS 的顺序）。所有分区共用一个居中的内容宽度，顶部是分区大标题，
+ * 窄于 768 时导航换成搜索框下面一个按分组排的下拉（SETTINGS_GROUPS 的顺序）。所有分区共用一个居中的内容宽度，顶部是分区大标题 + 范围徽标，描述和小节由 settings/SettingsLayout 统一，
  * 分区内的小节标题用 Solo 设置的分区标题样式（SETTINGS_SECTION_TITLE_CLASS）。
  */
 import {
@@ -54,6 +54,7 @@ import { ProfileSettings } from './settings/ProfileSettings';
 import { PropertiesSettings } from './settings/PropertiesSettings';
 import { QuickActionsSettings } from './settings/QuickActionsSettings';
 import { ReadOnlyNotice } from './settings/ReadOnlyNotice';
+import { SettingsScopeBadge, type SettingsScope } from './settings/SettingsLayout';
 import { SettingsSearch } from './settings/SettingsSearch';
 import { TemplatesSettings } from './settings/TemplatesSettings';
 import { WakeupsSettings } from './settings/WakeupsSettings';
@@ -112,6 +113,10 @@ const NAV_GROUPS = NAV_ORDER.map((id) => SETTINGS_GROUPS.find((g) => g.id === id
 
 /** 只有所有者 / 管理员能改的分区：普通成员左栏打锁、页内顶部给「只读」提示卡 */
 const ADMIN_ONLY_TABS = new Set(['general', 'members', 'templates', 'properties', 'code', 'mcp']);
+
+/** 每个分区的设置存在哪：账号 / 这台电脑 / 当前团队空间（页头徽标） */
+const TAB_SCOPE: Record<string, SettingsScope> = { profile: 'account', preferences: 'device', comments: 'device' };
+const scopeOf = (id: string): SettingsScope => TAB_SCOPE[id] ?? 'space';
 
 export function SettingsPage() {
   const { t } = useTranslation('team');
@@ -241,9 +246,12 @@ export function SettingsPage() {
         <div className="min-h-0 min-w-0 flex-1 overflow-auto">
           <div key={active.id} ref={contentRef}
             className="mx-auto w-full max-w-[880px] animate-fade-in px-6 pb-16 pt-6 [&_[data-settings-anchor]]:transition-colors [&_[data-settings-anchor]]:duration-500 [&_[data-flash=true]]:bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)]">
-            <h2 className="mb-5 text-20 font-semibold leading-[1.2] text-[var(--text-primary)]">
-              {t(`settings.${active.id}`)}
-            </h2>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+              <h2 className="text-20 font-semibold leading-[1.2] text-[var(--text-primary)]">
+                {t(`settings.${active.id}`)}
+              </h2>
+              <SettingsScopeBadge scope={scopeOf(active.id)} />
+            </div>
             {readOnly && ADMIN_ONLY_TABS.has(active.id) && <ReadOnlyNotice names={admins} />}
             <active.Component />
           </div>

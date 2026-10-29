@@ -57,7 +57,8 @@
     "withdraw": "撤回",
     "withdrawTitle": "撤回「{{name}}」？",
     "withdrawDesc": "撤回后它从模板库消失，别人不能再安装；已经装好的不受影响。",
-    "withdrawn": "已撤回「{{name}}」"
+    "withdrawn": "已撤回「{{name}}」",
+    "description": "成员发布的模板，所有者 / 管理员可以安装到当前团队空间。"
   },
   "install": {
     "title": "安装「{{name}}」",

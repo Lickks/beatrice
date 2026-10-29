@@ -610,7 +610,8 @@
       "steer": "Weave into the current turn",
       "after_run": "Start after this turn",
       "hint": "Only sets the default; you can still change it for each comment before sending."
-    }
+    },
+    "description": "Composer position and the default way to reply to a running agent. Stored on this device only."
   },
   "peek": {
     "panel": "Issue preview",

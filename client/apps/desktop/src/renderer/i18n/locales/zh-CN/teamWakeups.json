@@ -298,7 +298,9 @@
     "instruction_placeholder": "留空则使用内置指令",
     "save": "保存",
     "save_error": "无法保存唤醒设置。",
-    "cancel": "取消"
+    "cancel": "取消",
+    "enabled": "启用",
+    "instruction_hint": "唤醒负责人时附带的默认指令；留空使用内置指令。任务上单独改过的不受影响。"
   },
   "wait": {
     "reply_from": "等 {{name}} 回复",

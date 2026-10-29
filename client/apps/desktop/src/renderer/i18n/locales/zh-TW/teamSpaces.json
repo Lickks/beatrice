@@ -85,7 +85,9 @@
     "descriptionHint": "給成員看的一句話簡介，只顯示在這裡，不會發給數位員工；要讓數位員工知道的寫進下面的「上下文」。",
     "copySlug": "複製 URL",
     "slugCopied": "已複製 URL",
-    "copyFailed": "複製失敗"
+    "copyFailed": "複製失敗",
+    "detailsDescription": "團隊空間的名稱、圖示、描述、情境和任務前綴。",
+    "dangerDescription": "離開或刪除此團隊空間。"
   },
   "members": {
     "title": "成員（{{count}}）",
@@ -102,9 +104,6 @@
     "removeConfirmDesc": "{{name}} 將立即失去存取權限，建立的任務和評論會保留。對方擁有的數位員工照常工作，可以轉交給別人；對方在其他數位員工存取範圍裡的授權會被清除。",
     "removed": "已移除成員",
     "roleUpdated": "角色已更新",
-    "colName": "名字",
-    "colRole": "角色",
-    "colJoined": "加入時間",
     "roleLabel": "角色",
     "filterPlaceholder": "依名字搜尋成員",
     "noMatches": "沒有符合的成員。",
@@ -113,7 +112,11 @@
       "owner": "完整存取權限，可管理所有設置",
       "admin": "管理成員與設置",
       "member": "建立並處理任務"
-    }
+    },
+    "addDescription": "從現有的 Beatrice 使用者中搜尋並加入此團隊空間。",
+    "description": "空間裡的所有成員及其角色。",
+    "pageDescription": "管理誰能進入此團隊空間，以及各自的角色。",
+    "joined": "加入於 {{date}}"
   },
   "labels": {
     "intro": "給任務和 Skill 分類用的標籤。兩套標籤分開管理，刪除後會從用到它的任務或 Skill 上摘掉。",
@@ -231,11 +234,12 @@
     "timezone": "時區",
     "timezoneHint": "用於 Team 裡的喚醒時間、用量按天統計，以及新建自動化和喚醒的預設時區。",
     "timezoneSystem": "跟隨系統（{{city}}）",
-    "saved": "已儲存",
     "failed": "儲存失敗，請重試。",
     "identity": "名字和頭像",
     "identityHint": "團隊空間裡的人看到的就是這個，和「應用程式設定 → 通用」頂部的資料卡是同一份。",
-    "changeAvatar": "點擊更換頭像"
+    "changeAvatar": "點擊更換頭像",
+    "section": "資料",
+    "sectionHint": "名稱、頭像、關於你和時區，修改後自動儲存。"
   },
   "member": {
     "breadcrumb": "成員",

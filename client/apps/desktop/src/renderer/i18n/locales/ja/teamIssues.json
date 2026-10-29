@@ -605,7 +605,8 @@
       "steer": "Weave into the current turn",
       "after_run": "Start after this turn",
       "hint": "Only sets the default; you can still change it for each comment before sending."
-    }
+    },
+    "description": "入力欄の位置と、実行中のエージェントへの返信の既定動作。このデバイスにのみ保存されます。"
   },
   "peek": {
     "panel": "Issue のプレビュー",

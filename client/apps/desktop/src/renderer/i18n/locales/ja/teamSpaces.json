@@ -85,7 +85,9 @@
     "descriptionHint": "メンバー向けの一行紹介で、ここにだけ表示され AI 社員には送られません。AI 社員に伝えたいことは下の「コンテキスト」に。",
     "copySlug": "URL をコピー",
     "slugCopied": "URL をコピーしました",
-    "copyFailed": "コピーできませんでした"
+    "copyFailed": "コピーできませんでした",
+    "detailsDescription": "スペースの名前、アイコン、説明、コンテキスト、タスクの接頭辞。",
+    "dangerDescription": "このスペースから退出または削除します。"
   },
   "members": {
     "title": "Members ({{count}})",
@@ -102,9 +104,6 @@
     "removeConfirmDesc": "{{name}} loses access immediately. Their issues and comments stay. Digital employees they own keep running and can be transferred to someone else; their grants in other digital employees' access lists are removed.",
     "removed": "Member removed",
     "roleUpdated": "Role updated",
-    "colName": "Name",
-    "colRole": "Role",
-    "colJoined": "Joined",
     "roleLabel": "Role",
     "filterPlaceholder": "名前でメンバーを検索",
     "noMatches": "一致するメンバーはいません。",
@@ -113,7 +112,11 @@
       "owner": "フルアクセス、すべての設定を管理",
       "admin": "メンバーと設定を管理",
       "member": "Issue を作成して対応"
-    }
+    },
+    "addDescription": "既存の Beatrice ユーザーを検索してこのスペースに追加します。",
+    "description": "このスペースのメンバーとロール。",
+    "pageDescription": "このスペースに入れる人とそのロールを管理します。",
+    "joined": "{{date}} に参加"
   },
   "labels": {
     "intro": "Labels categorize issues and skills. The two lists are managed separately; deleting a label removes it from everything that uses it.",
@@ -231,11 +234,12 @@
     "timezone": "タイムゾーン",
     "timezoneHint": "Team のウェイクアップ時刻と日別使用量、新しいオートパイロットとウェイクアップの既定タイムゾーンに使います。",
     "timezoneSystem": "システムに従う（{{city}}）",
-    "saved": "保存済み",
     "failed": "保存できませんでした。もう一度お試しください。",
     "identity": "名前とアバター",
     "identityHint": "チームスペースのメンバーに表示されます。「設定 → 一般」上部のプロフィールカードと同じものです。",
-    "changeAvatar": "クリックしてアイコンを変更"
+    "changeAvatar": "クリックしてアイコンを変更",
+    "section": "プロフィール",
+    "sectionHint": "名前、アイコン、自己紹介、タイムゾーン。変更は自動で保存されます。"
   },
   "member": {
     "breadcrumb": "メンバー",

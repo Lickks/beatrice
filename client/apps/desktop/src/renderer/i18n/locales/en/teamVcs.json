@@ -100,6 +100,7 @@
       "invalidUrl": "Enter an address like https://gitlab.example.com.",
       "detail": "Details"
     },
-    "notConnected": "GitLab isn't connected; this takes effect once it is"
+    "notConnected": "GitLab isn't connected; this takes effect once it is",
+    "linkingDesc": "Control how merge requests link to issues."
   }
 }

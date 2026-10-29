@@ -85,7 +85,9 @@
     "descriptionHint": "A one-line summary for members, shown only here and not sent to AI employees. Put what they should know in Context below.",
     "copySlug": "Copy URL",
     "slugCopied": "URL copied",
-    "copyFailed": "Copy failed"
+    "copyFailed": "Copy failed",
+    "detailsDescription": "Space name, icon, description, context and issue prefix.",
+    "dangerDescription": "Leave or delete this space."
   },
   "members": {
     "title": "Members ({{count}})",
@@ -102,9 +104,6 @@
     "removeConfirmDesc": "{{name}} loses access immediately. Their issues and comments stay. Digital employees they own keep running and can be transferred to someone else; their grants in other digital employees' access lists are removed.",
     "removed": "Member removed",
     "roleUpdated": "Role updated",
-    "colName": "Name",
-    "colRole": "Role",
-    "colJoined": "Joined",
     "roleLabel": "Role",
     "filterPlaceholder": "Search members by name",
     "noMatches": "No members match this search.",
@@ -113,7 +112,11 @@
       "owner": "Full access, manage all settings",
       "admin": "Manage members and settings",
       "member": "Create and work on issues"
-    }
+    },
+    "addDescription": "Search existing Beatrice users and add them to this space.",
+    "description": "Everyone in this space and their roles.",
+    "pageDescription": "Manage who can access this space and their roles.",
+    "joined": "Joined {{date}}"
   },
   "labels": {
     "intro": "Labels categorize issues and skills. The two lists are managed separately; deleting a label removes it from everything that uses it.",
@@ -235,11 +238,12 @@
     "timezone": "Time zone",
     "timezoneHint": "Used for wakeup times and daily usage in Team, and as the default time zone for new autopilots and wakeups.",
     "timezoneSystem": "System ({{city}})",
-    "saved": "Saved",
     "failed": "Failed to save. Please try again.",
     "identity": "Name and avatar",
     "identityHint": "This is what people in your team spaces see. Same as the profile card at the top of App settings → General.",
-    "changeAvatar": "Click to change avatar"
+    "changeAvatar": "Click to change avatar",
+    "section": "Profile",
+    "sectionHint": "Name, avatar, about you and timezone; changes save automatically."
   },
   "member": {
     "breadcrumb": "Members",

@@ -62,6 +62,16 @@
       "description": "소유자와 관리자만 이 설정을 변경할 수 있습니다.",
       "contact": "소유자와 관리자만 이 설정을 변경할 수 있습니다. 변경이 필요하면 {{names}}에게 문의하세요.",
       "separator": ", "
+    },
+    "scope": {
+      "account": "계정",
+      "device": "이 기기에만",
+      "space": "스페이스 \"{{name}}\""
+    },
+    "saveState": {
+      "saving": "저장 중…",
+      "saved": "저장됨",
+      "error": "저장 실패"
     }
   },
   "search": {

@@ -88,7 +88,7 @@ describe('ProfileSettings', () => {
     fireEvent.blur(name);
     await waitFor(() => expect(profileUpdate).toHaveBeenCalledWith({ name: 'Bobby', avatar: { type: 'keep' } }));
     expect(profileUpdate).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('profile.saved'));
+    await screen.findByText('settings.saveState.saved');
 
     fireEvent.click(screen.getByRole('button', { name: 'profile.changeAvatar' }));
     await waitFor(() => expect(profileUpdate).toHaveBeenLastCalledWith({ name: null, avatar: { type: 'set', filePath: '/tmp/a.png' } }));

@@ -9,7 +9,7 @@ export function ReadOnlyNotice({ names }: { names: string[] }) {
   const { t } = useTranslation('team');
   return (
     <div role="note" aria-label={t('settings.readOnly.title')}
-      className="mb-5 flex items-start gap-3 rounded-lg border border-[var(--border-default)] bg-[var(--surface-chip)] px-4 py-3">
+      className="mt-4 flex items-start gap-3 rounded-lg border border-[var(--border-default)] bg-[var(--surface-chip)] px-4 py-3">
       <Lock size={16} strokeWidth={1.8} aria-hidden className="mt-0.5 shrink-0 text-[var(--text-secondary)]" />
       <div className="min-w-0 text-13">
         <p className="font-medium text-[var(--text-primary)]">{t('settings.readOnly.title')}</p>

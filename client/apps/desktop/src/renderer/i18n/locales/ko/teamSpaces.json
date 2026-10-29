@@ -85,7 +85,9 @@
     "descriptionHint": "멤버를 위한 한 줄 소개로 여기에만 표시되고 AI 직원에게는 보내지지 않습니다. AI 직원이 알아야 할 내용은 아래 '컨텍스트'에 쓰세요.",
     "copySlug": "URL 복사",
     "slugCopied": "URL을 복사했습니다",
-    "copyFailed": "복사하지 못했습니다"
+    "copyFailed": "복사하지 못했습니다",
+    "detailsDescription": "스페이스 이름, 아이콘, 설명, 컨텍스트, 작업 접두사.",
+    "dangerDescription": "이 스페이스를 나가거나 삭제합니다."
   },
   "members": {
     "title": "Members ({{count}})",
@@ -102,9 +104,6 @@
     "removeConfirmDesc": "{{name}} loses access immediately. Their issues and comments stay. Digital employees they own keep running and can be transferred to someone else; their grants in other digital employees' access lists are removed.",
     "removed": "Member removed",
     "roleUpdated": "Role updated",
-    "colName": "Name",
-    "colRole": "Role",
-    "colJoined": "Joined",
     "roleLabel": "Role",
     "filterPlaceholder": "이름으로 멤버 검색",
     "noMatches": "일치하는 멤버가 없습니다.",
@@ -113,7 +112,11 @@
       "owner": "전체 액세스, 모든 설정 관리",
       "admin": "멤버 및 설정 관리",
       "member": "Issue 생성 및 처리"
-    }
+    },
+    "addDescription": "기존 Beatrice 사용자를 검색해 이 스페이스에 추가합니다.",
+    "description": "이 스페이스의 모든 구성원과 역할.",
+    "pageDescription": "이 스페이스에 접근할 수 있는 사람과 역할을 관리합니다.",
+    "joined": "{{date}}에 참여"
   },
   "labels": {
     "intro": "Labels categorize issues and skills. The two lists are managed separately; deleting a label removes it from everything that uses it.",
@@ -231,11 +234,12 @@
     "timezone": "시간대",
     "timezoneHint": "Team의 웨이크업 시간과 일별 사용량, 새 오토파일럿과 웨이크업의 기본 시간대에 사용됩니다.",
     "timezoneSystem": "시스템 따름({{city}})",
-    "saved": "저장됨",
     "failed": "저장하지 못했습니다. 다시 시도하세요.",
     "identity": "이름과 아바타",
     "identityHint": "팀 스페이스 사람들에게 보이는 정보입니다. 「설정 → 일반」 상단의 프로필 카드와 같습니다.",
-    "changeAvatar": "클릭하여 아바타 변경"
+    "changeAvatar": "클릭하여 아바타 변경",
+    "section": "프로필",
+    "sectionHint": "이름, 아바타, 소개, 시간대. 변경 사항은 자동으로 저장됩니다."
   },
   "member": {
     "breadcrumb": "멤버",

@@ -54,6 +54,7 @@ import {
   type QuickAction,
 } from '../../quick-actions/model';
 import { useSquadViewer } from '../../squads/squadData';
+import { SettingsTab } from './SettingsLayout';
 
 /** 执行者目录：数字员工（含 access、can_invoke）与小队，和别处共用同一份缓存。 */
 function useTargets(spaceId: string) {
@@ -161,8 +162,7 @@ export function QuickActionsSettings() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <p className="-mt-2 text-13 text-[var(--text-secondary)]">{t('page.description')}</p>
+    <SettingsTab description={t('page.description')}>
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-1">
           <Search size={14} className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-[var(--text-tertiary)]" />
@@ -255,6 +255,6 @@ export function QuickActionsSettings() {
         squads={squads}
         onSubmit={save}
       />
-    </div>
+    </SettingsTab>
   );
 }

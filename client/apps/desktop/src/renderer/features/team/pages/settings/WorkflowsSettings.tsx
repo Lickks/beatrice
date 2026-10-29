@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
-import { SETTINGS_CARD_CLASS, SETTINGS_SECTION_TITLE_CLASS } from '@/components/settings/settingsRowClasses';
+import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { cn } from '@/lib/utils';
 import {
   DropdownMenu,
@@ -27,6 +27,7 @@ import { StatusDot } from '../../workflows/parts';
 import { StatusLibrary } from '../../workflows/StatusLibrary';
 import { useWorkflowData, type WorkflowData } from '../../workflows/useWorkflowData';
 import { WorkflowEditor } from '../../workflows/WorkflowEditor';
+import { SettingsSection, SettingsTab } from './SettingsLayout';
 
 const NEW = 'new';
 
@@ -101,10 +102,11 @@ export function WorkflowsSettings() {
   const separator = t('listSeparator');
   const rows = [...data.workflows].sort((a, b) => Number(b.is_default) - Number(a.is_default));
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex items-center gap-2">
-        <h3 className={cn(SETTINGS_SECTION_TITLE_CLASS, 'flex-1')}>{t('settings.title')}</h3>
-        {canEdit && (
+    <SettingsTab>
+      <SettingsSection
+        title={t('settings.title')}
+        description={t('settings.description')}
+        action={canEdit && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button size="sm" variant="cta">
@@ -132,34 +134,34 @@ export function WorkflowsSettings() {
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-      </div>
-
-      <div className={cn(SETTINGS_CARD_CLASS, 'overflow-hidden')}>
-        {rows.map((w) => {
-          const used = data.projects.filter((p) => w.project_ids.includes(p.id));
-          const names = used.map((p) => p.title).join(separator);
-          const usedText = w.is_default
-            ? (used.length ? t('settings.usedByDefault', { count: used.length, names }) : t('settings.usedByDefaultNone'))
-            : (used.length ? t('settings.usedBy', { count: used.length, names }) : t('settings.noProjects'));
-          return (
-            <button key={w.id} type="button" onClick={() => go({ workflow: w.id, from: null, template: null })}
-              className="flex w-full items-center gap-4 border-b border-[var(--border-default)] px-4 py-3.5 text-left transition-colors last:border-0 hover:bg-[var(--surface-hover)]">
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-13 font-medium">{w.is_default ? t('defaultName') : w.name}</span>
-                  {w.description && <span className="truncate text-12 text-muted-foreground">{w.description}</span>}
+      >
+        <div className={cn(SETTINGS_CARD_CLASS, 'overflow-hidden')}>
+          {rows.map((w) => {
+            const used = data.projects.filter((p) => w.project_ids.includes(p.id));
+            const names = used.map((p) => p.title).join(separator);
+            const usedText = w.is_default
+              ? (used.length ? t('settings.usedByDefault', { count: used.length, names }) : t('settings.usedByDefaultNone'))
+              : (used.length ? t('settings.usedBy', { count: used.length, names }) : t('settings.noProjects'));
+            return (
+              <button key={w.id} type="button" onClick={() => go({ workflow: w.id, from: null, template: null })}
+                className="flex w-full items-center gap-4 border-b border-[var(--border-default)] px-4 py-3.5 text-left transition-colors last:border-0 hover:bg-[var(--surface-hover)]">
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-13 font-medium">{w.is_default ? t('defaultName') : w.name}</span>
+                    {w.description && <span className="truncate text-12 text-muted-foreground">{w.description}</span>}
+                  </div>
+                  <StepChain workflow={w} data={data} />
+                  {/* 「用于 3 个项目：…」一行截断，长项目名不把卡片撑高；悬停看全部 */}
+                  <p className="truncate text-12 text-muted-foreground" title={usedText}>{usedText}</p>
                 </div>
-                <StepChain workflow={w} data={data} />
-                {/* 「用于 3 个项目：…」一行截断，长项目名不把卡片撑高；悬停看全部 */}
-                <p className="truncate text-12 text-muted-foreground" title={usedText}>{usedText}</p>
-              </div>
-              <ChevronRight aria-hidden size={16} className="shrink-0 text-muted-foreground" />
-            </button>
-          );
-        })}
-      </div>
+                <ChevronRight aria-hidden size={16} className="shrink-0 text-muted-foreground" />
+              </button>
+            );
+          })}
+        </div>
+      </SettingsSection>
 
       <StatusLibrary spaceId={spaceId} statuses={data.statuses} workflows={data.workflows} canEdit={canEdit} />
-    </div>
+    </SettingsTab>
   );
 }

@@ -100,6 +100,7 @@
       "invalidUrl": "https://gitlab.example.com のようなアドレスを入力してください",
       "detail": "詳細"
     },
-    "notConnected": "GitLab 未接続。接続後に有効になります"
+    "notConnected": "GitLab 未接続。接続後に有効になります",
+    "linkingDesc": "マージリクエストとタスクの連携方法を設定します。"
   }
 }

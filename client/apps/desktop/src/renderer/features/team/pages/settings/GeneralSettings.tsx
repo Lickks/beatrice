@@ -19,7 +19,6 @@ import {
   SETTINGS_ROW_DIVIDER_CLASS,
   SETTINGS_ROW_HINT_CLASS,
   SETTINGS_ROW_LABEL_CLASS,
-  SETTINGS_SECTION_TITLE_CLASS,
 } from '@/components/settings/settingsRowClasses';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
@@ -38,6 +37,7 @@ import { spaceColor } from '../../NavBits';
 import { useTeamSpaceId } from '../../nav';
 import { normalizePrefix, spaceErrorText } from '../../spaces/spaceForm';
 import { useSpace, type SpaceDetail } from '../../spaces/useSpace';
+import { SettingsSection, SettingsTab } from './SettingsLayout';
 
 type Draft = Pick<SpaceDetail, 'icon' | 'name' | 'description' | 'context'>;
 
@@ -336,11 +336,8 @@ export function GeneralSettings() {
   };
 
   return (
-    <div className="flex flex-col gap-6">
-      <section className="flex flex-col gap-3" aria-label={t('general.details')}>
-        <div className="flex min-h-8 items-center gap-2">
-          <h3 className={cn(SETTINGS_SECTION_TITLE_CLASS, 'flex-1')}>{t('general.details')}</h3>
-        </div>
+    <SettingsTab>
+      <SettingsSection title={t('general.details')} description={t('general.detailsDescription')}>
         <div className={SETTINGS_CARD_CLASS}>
           <Row anchor="icon" label={t('general.icon')} hint={canManage ? t('general.iconHint') : undefined} align="end">
             {(control) => (
@@ -403,13 +400,17 @@ export function GeneralSettings() {
           </Row>
         </div>
         <PrefixDialog open={prefixOpen} current={space.issue_prefix} onOpenChange={setPrefixOpen} onSubmit={savePrefix} />
-      </section>
+      </SettingsSection>
 
-      <section className="flex flex-col gap-3" aria-label={t('general.dangerZone')}>
-        <h3 className={cn(SETTINGS_SECTION_TITLE_CLASS, 'flex items-center gap-2')}>
-          <LogOut size={15} strokeWidth={1.8} aria-hidden className="text-[var(--text-secondary)]" />
-          {t('general.dangerZone')}
-        </h3>
+      <SettingsSection
+        title={(
+          <span className="flex items-center gap-2">
+            <LogOut size={15} strokeWidth={1.8} aria-hidden className="text-[var(--text-secondary)]" />
+            {t('general.dangerZone')}
+          </span>
+        )}
+        description={t('general.dangerDescription')}
+      >
         <div className={SETTINGS_CARD_CLASS}>
           <div className={SETTINGS_ROW_CLASS}>
             <div className="min-w-0 flex-1">
@@ -447,7 +448,7 @@ export function GeneralSettings() {
             </>
           )}
         </div>
-      </section>
-    </div>
+      </SettingsSection>
+    </SettingsTab>
   );
 }

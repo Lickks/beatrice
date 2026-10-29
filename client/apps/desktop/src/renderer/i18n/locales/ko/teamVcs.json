@@ -100,6 +100,7 @@
       "invalidUrl": "https://gitlab.example.com 같은 주소를 입력하세요",
       "detail": "자세히"
     },
-    "notConnected": "GitLab이 연결되지 않았습니다. 연결 후 적용됩니다"
+    "notConnected": "GitLab이 연결되지 않았습니다. 연결 후 적용됩니다",
+    "linkingDesc": "병합 요청이 작업과 연결되는 방식을 제어합니다."
   }
 }

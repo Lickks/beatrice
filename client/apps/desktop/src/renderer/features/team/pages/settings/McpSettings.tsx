@@ -23,6 +23,7 @@ import { mcpKeys, mcpLibraryOptions } from '../../query/pageQueries';
 import { teamQueryClient } from '../../query/client';
 import { useTeamQuery } from '../../query/useTeamQuery';
 import { useSpace } from '../../spaces/useSpace';
+import { SettingsTab } from './SettingsLayout';
 
 export function McpSettings() {
   const { t } = useTranslation('teamEmployees');
@@ -74,8 +75,7 @@ export function McpSettings() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <p className="-mt-2 text-13 text-[var(--text-secondary)]">{t('mcp.library.intro')}</p>
+    <SettingsTab description={t('mcp.library.intro')}>
       <div className="flex items-start justify-between gap-3">
         <p className="text-12 leading-[1.4] text-[var(--text-secondary)]">{t('mcp.library.writeOnly')}</p>
         {canManage && (
@@ -120,6 +120,6 @@ export function McpSettings() {
         onOpenChange={(open) => !open && setDialog(null)}
         onSave={save}
       />
-    </div>
+    </SettingsTab>
   );
 }
