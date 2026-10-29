@@ -13,19 +13,24 @@
  */
 import {
   AlarmClock,
+  Bell,
   Calendar,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Copy,
+  MessageSquarePlus,
   MoreHorizontal,
   Loader2,
+  Pencil,
   RotateCcw,
   ScrollText,
   SmilePlus,
   Star,
   Tag,
+  Trash2,
 } from 'lucide-react';
 import { createContext, forwardRef, Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -35,9 +40,11 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { MENU_ITEM_CLASS } from '@/features/cc-agent/sidebar/menuStyles';
 import { formatRelative } from '@/hooks/useRelativeTime';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -61,6 +68,7 @@ import { registerTimelineNav } from './timelineNav';
 import { TimelineSkeleton } from './IssueDetailSkeleton';
 import { useCommentFocus } from './commentFocus';
 import { useFindHit } from './IssueFind';
+import { ResolvedThreadBar } from './ResolvedThreadBar';
 import { retryPath, RunTranscriptDialog, useRunAction } from './ExecutionLog';
 import { InlineRunBlock, inlineRunsOf } from './InlineRunBlock';
 import { NewRunIdsContext, useNewRunIds } from './runMotion';
@@ -71,7 +79,7 @@ import { TeamTip } from '../../components/TeamTip';
 
 type CommentEntry = Extract<TimelineEntry, { type: 'comment' }>;
 
-/** 当天的写相对时间（「5 分钟前」，和 Solo 侧栏一样），更早的写「10月25日 14:52」；悬停看完整时间由调用方给 title */
+/** 当天的写相对时间（「5 分钟前」，和 Solo 侧栏一样），更早的写「10月25日 14:52」；悬停看完整时间由调用方包 TeamTip */
 function useTimeLabel(): (iso: string) => string {
   const { t, i18n } = useTranslation();
   return (iso) => {
@@ -366,6 +374,19 @@ function activityIcon(entry: ActivityEntry, catalog: ReturnType<typeof useIssueC
   }
 }
 
+/** 动态那句话里的操作人加粗（句子是整条翻译文案，按名字在句中的第一处切开） */
+function BoldActor({ text, name }: { text: string; name: string }) {
+  const i = name ? text.indexOf(name) : -1;
+  if (i < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, i)}
+      <span className="font-medium text-[var(--text-primary)]">{name}</span>
+      {text.slice(i + name.length)}
+    </>
+  );
+}
+
 function ActivityLine({ row }: { row: ActivityRow }) {
   const { t, i18n } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
@@ -376,21 +397,23 @@ function ActivityLine({ row }: { row: ActivityRow }) {
   const reverted = !!entry.details.reverted;
   return (
     <div
-      className={cn('flex items-center gap-2 py-1 text-13', reverted ? 'text-[var(--text-tertiary)]' : 'text-[var(--text-secondary)]')}
+      className={cn('flex items-center gap-3 py-1 text-13', reverted ? 'text-[var(--text-tertiary)]' : 'text-[var(--text-secondary)]')}
       data-activity={entry.action}
       data-reverted={reverted || undefined}
     >
       <span className="flex w-4 shrink-0 justify-center">
         {activityIcon(entry, catalog) ?? <ActorAvatar type={entry.actor_type} id={entry.actor_id} name={name} hoverCard />}
       </span>
-      <span className="min-w-0 flex-1">{sentence(entry)}</span>
+      <span className="min-w-0 flex-1">
+        <BoldActor text={sentence(entry)} name={name} />
+      </span>
       {count > 1 && (
         <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1.5 text-xs font-medium tabular-nums" data-coalesced={count}>
           {t('activity.coalesced', { count })}
         </span>
       )}
       <TeamTip text={new Date(entry.created_at).toLocaleString(i18n.language)}>
-        <span className="shrink-0">{timeLabel(entry.created_at)}</span>
+        <span className="shrink-0 cursor-default text-12">{timeLabel(entry.created_at)}</span>
       </TeamTip>
     </div>
   );
@@ -588,51 +611,80 @@ const CommentCard = memo(function CommentCard({
         : teamApi.post(`/team/v1/comments/${comment.id}/reactions`, { emoji }),
     );
 
+  // 分组照 Multica：解决 / 编辑 | 复制 / 创建子任务 | 删除（单独一组）
+  const toggleItem = isRoot ? (
+    root.resolved_at ? (
+      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => void resolve(null, () => teamApi.del(`/team/v1/comments/${root.id}/resolve`))}>
+        <RotateCcw className="h-3.5 w-3.5" />
+        {t('comment.reopen')}
+      </DropdownMenuItem>
+    ) : (
+      <DropdownMenuItem
+        className={MENU_ITEM_CLASS}
+        onSelect={() => void resolve(resolved(null), () => teamApi.post(`/team/v1/comments/${root.id}/resolve`))}
+      >
+        <CheckCircle2 className="h-3.5 w-3.5" />
+        {t('comment.resolve')}
+      </DropdownMenuItem>
+    )
+  ) : (
+    !isConclusion && (
+      <DropdownMenuItem
+        className={MENU_ITEM_CLASS}
+        onSelect={() => void resolve(resolved(comment.id), () => teamApi.post(`/team/v1/comments/${comment.id}/resolve`))}
+      >
+        <CheckCircle2 className="h-3.5 w-3.5" />
+        {t('comment.markConclusion')}
+      </DropdownMenuItem>
+    )
+  );
+  const hasReplies = isRoot && (fold?.replyCount ?? 0) > 0;
   const menuItems = (
     <>
-      {isRoot ? (
-        root.resolved_at ? (
-          <DropdownMenuItem onSelect={() => void resolve(null, () => teamApi.del(`/team/v1/comments/${root.id}/resolve`))}>
-            {t('comment.reopen')}
-          </DropdownMenuItem>
-        ) : (
-          <DropdownMenuItem onSelect={() => void resolve(resolved(null), () => teamApi.post(`/team/v1/comments/${root.id}/resolve`))}>
-            {t('comment.resolve')}
-          </DropdownMenuItem>
-        )
-      ) : (
-        !isConclusion && (
-          <DropdownMenuItem onSelect={() => void resolve(resolved(comment.id), () => teamApi.post(`/team/v1/comments/${comment.id}/resolve`))}>
-            {t('comment.markConclusion')}
-          </DropdownMenuItem>
-        )
-      )}
+      {toggleItem}
       {canEdit && (
-        <DropdownMenuItem onSelect={() => setEditing(true)}>{t('action.edit')}</DropdownMenuItem>
+        <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => setEditing(true)}>
+          <Pencil className="h-3.5 w-3.5" />
+          {t('action.edit')}
+        </DropdownMenuItem>
       )}
+      {(canEdit || toggleItem) && <DropdownMenuSeparator />}
       {/* 照 Multica 每条评论都能复制原文（Markdown）；复制链接没有：桌面端没有网页地址（ADR-0024 第 17 条） */}
       <DropdownMenuItem
+        className={MENU_ITEM_CLASS}
         onSelect={() => void navigator.clipboard.writeText(comment.content).then(() => toast.success(t('comment.copied')))}
       >
+        <Copy className="h-3.5 w-3.5" />
         {t('comment.copy')}
       </DropdownMenuItem>
-      {subIssue && <DropdownMenuItem onSelect={() => subIssue(comment.id)}>{t('sourceContext.createAction')}</DropdownMenuItem>}
-      {canDelete && (
-        <DropdownMenuItem
-          onSelect={async () => {
-            const ok = dialog
-              ? await dialog.confirm({
-                  title: t('comment.deleteTitle'),
-                  description: t('comment.deleteDescription'),
-                  confirmText: t('action.delete'),
-                  confirmVariant: 'destructive',
-                })
-              : true;
-            if (ok) void act(() => teamApi.del(`/team/v1/comments/${comment.id}`));
-          }}
-        >
-          {t('action.delete')}
+      {subIssue && (
+        <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => subIssue(comment.id)}>
+          <MessageSquarePlus className="h-3.5 w-3.5" />
+          {t('sourceContext.createAction')}
         </DropdownMenuItem>
+      )}
+      {canDelete && (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            variant="danger"
+            className={MENU_ITEM_CLASS}
+            onSelect={async () => {
+              const ok = dialog
+                ? await dialog.confirm({
+                    title: t('comment.deleteTitle'),
+                    description: t(hasReplies ? 'comment.deleteDescription' : 'comment.deleteDescriptionNoReplies'),
+                    confirmText: t('action.delete'),
+                    confirmVariant: 'destructive',
+                  })
+                : true;
+              if (ok) void act(() => teamApi.del(`/team/v1/comments/${comment.id}`));
+            }}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {t('action.delete')}
+          </DropdownMenuItem>
+        </>
       )}
     </>
   );
@@ -662,7 +714,7 @@ const CommentCard = memo(function CommentCard({
         data-comment-header
       >
         <ActorAvatar type={comment.author_type} id={comment.author_id} name={name} working={working} hoverCard className="h-6 w-6 text-xs" />
-        <span className="min-w-0 truncate text-sm font-medium text-[var(--text-primary)]">{name}</span>
+        <span className="min-w-0 truncate text-14 font-medium text-[var(--text-primary)]">{name}</span>
         {kind === 'progress_update' && (
           <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1 text-[var(--text-secondary)]">{t('comment.progress')}</span>
         )}
@@ -677,16 +729,25 @@ const CommentCard = memo(function CommentCard({
           </TeamTip>
         )}
         {isConclusion && (
-          <span className="flex shrink-0 items-center gap-0.5 text-[var(--text-secondary)]">
+          <span className="flex shrink-0 items-center gap-0.5 text-12 font-medium text-[var(--success-fg)]">
             <Star className="h-3 w-3" />
             {t('comment.conclusion')}
           </span>
         )}
         <TeamTip text={new Date(comment.created_at).toLocaleString(i18n.language)}>
-          <span className="shrink-0 text-[var(--text-secondary)]">{timeLabel(comment.created_at)}</span>
+          <span className="shrink-0 cursor-default text-12 text-[var(--text-secondary)]">{timeLabel(comment.created_at)}</span>
         </TeamTip>
         {comment.updated_at !== comment.created_at && comment.revision > 1 && (
           <span className="shrink-0 text-[var(--text-secondary)]">{t('comment.edited')}</span>
+        )}
+        {kind !== 'system' && comment.author_type === 'employee' && sourceRun?.trigger_source === 'wakeup' && (
+          <span
+            className="inline-flex min-w-0 max-w-64 shrink items-center gap-1 rounded-sm bg-[var(--surface-chip)] px-1.5 py-0.5 text-11 text-[var(--text-secondary)]"
+            data-wakeup-source
+          >
+            <Bell className="h-3 w-3 shrink-0" aria-hidden />
+            <span className="truncate">{t('comment.wakeupSource')}</span>
+          </span>
         )}
         {sourceRun && (
           <TeamTip text={tr('inline.fullLog')}>
@@ -887,8 +948,8 @@ const Thread = memo(function Thread({
   const { target } = useCommentFocus();
   // 要定位的回复收在已解决的讨论里：展开
   useEffect(() => {
-    if (root.resolved_at && target && replies.some((r) => r.id === target)) setExpanded(true);
-  }, [root.resolved_at, target, replies]);
+    if (root.resolved_at && target && (replies.some((r) => r.id === target) || (target === root.id && !root.conclusion_comment_id))) setExpanded(true);
+  }, [root.resolved_at, root.id, root.conclusion_comment_id, target, replies]);
   // 回复框常驻但懒挂载（LazyReplyComposer）；点「回复」图标、加批注时唤醒并把光标送进去
   const [focusToken, setFocusToken] = useState(0);
   const focusReply = useCallback(() => setFocusToken((n) => n + 1), []);
@@ -906,7 +967,10 @@ const Thread = memo(function Thread({
   // 查找词在收起的回复里时整条讨论展开
   const found = useFindHit(() => replies.filter((r) => !r.deleted_at).map((r) => displayMentions(r.content)));
   // 要定位的评论 / 查找词在收起的串里：先按展开画（不改记住的状态）
-  const folded = threadFolded && !found && !(target && (target === root.id || replies.some((r) => r.id === target)));
+  const targeted = Boolean(target && (target === root.id || replies.some((r) => r.id === target)));
+  const folded = threadFolded && !found && !targeted;
+  // 已解决且没指定结论：整串收成一张卡片；指定了结论：串首 + 结论露出，其余回复收在后面
+  const barFolded = resolved && !conclusion && !expanded && !found && !targeted && !root.quick_action_id;
   const shown = resolved && !expanded && !found ? (conclusion ? [conclusion] : []) : replies;
   const hidden = replies.length - shown.length;
   const rootFold = useMemo(
@@ -932,68 +996,104 @@ const Thread = memo(function Thread({
         onChanged={onChanged}
       />
     );
+  // 快捷操作卡片自带边框，不再加内边距；其余讨论的内边距落在每一行里，分隔线才能通栏
+  const pad = root.quick_action_id ? '' : 'px-4';
+  const who = (type: string | null, id: string | null) => (type === 'system' ? t('activity.system') : catalog.actorName(type, id) || t('activity.someone'));
   return (
     <article
       ref={annotate.cardRef}
       {...annotate.captureProps}
       className={cn(
         // 和 Solo 用户气泡同一个不透明表面（开壁纸也读得清）；快捷操作卡片自带边框
-        !root.quick_action_id && 'rounded-xl border border-[var(--msg-user-border)] bg-[var(--msg-user-bg)] px-4 py-1',
+        !root.quick_action_id && 'rounded-xl border border-[var(--msg-user-border)] bg-[var(--msg-user-bg)] py-1',
       )}
       data-thread={root.id}
       data-resolved={resolved || undefined}
     >
-      {resolved && (
-        <div className="flex items-center gap-1 pt-1 text-xs text-[var(--text-secondary)]">
-          <CheckCircle2 className="h-3.5 w-3.5" />
-          {t('comment.resolvedBy', { who: catalog.actorName(root.resolved_by_type, root.resolved_by_id) || t('activity.someone') })}
-        </div>
-      )}
-      {card(root)}
-      {!folded && (
+      {barFolded ? (
+        <ResolvedThreadBar
+          author={root.deleted_at ? t('comment.deleted') : who(root.author_type, root.author_id)}
+          preview={root.deleted_at ? '' : previewText(root.content)}
+          resolvedBy={who(root.resolved_by_type, root.resolved_by_id)}
+          replyCount={replies.filter((r) => !r.deleted_at).length}
+          onExpand={() => setExpanded(true)}
+        />
+      ) : (
         <>
-      {/* 回复缩进到正文起点，条与条之间一道分隔线 */}
-      {shown.length > 0 && (
-        <div className="ml-8 divide-y divide-[var(--border-default)] border-t border-[var(--border-default)]">{shown.map(card)}</div>
-      )}
-      {hidden > 0 && (
-        <button
-          type="button"
-          className="ml-8 flex items-center gap-1 py-1 text-xs text-[var(--text-secondary)] hover:underline"
-          onClick={() => setExpanded(true)}
-        >
-          <ChevronRight className="h-3 w-3" />
-          {t('comment.showReplies', { count: hidden })}
-        </button>
-      )}
-      {resolved && expanded && (
-        <button type="button" className="ml-8 flex items-center gap-1 py-1 text-xs text-[var(--text-secondary)] hover:underline" onClick={() => setExpanded(false)}>
-          <ChevronDown className="h-3 w-3" />
-          {t('comment.collapse')}
-        </button>
-      )}
-      {liveRuns.map((r) => (
-        <InlineRunBlock key={r.id} run={r} onChanged={onChanged} />
-      ))}
-      {!root.deleted_at && (
-        <div className="flex items-start gap-2 pb-2">
-          <ActorAvatar type="member" id={catalog.me?.user_id} name={catalog.me?.display_name || catalog.me?.username || ''} hoverCard className="mt-1 h-6 w-6 text-xs" />
-          <div className="min-w-0 flex-1">
-            <LazyReplyComposer
-              issue={issue}
-              runs={runs}
-              parentId={root.id}
-              focusToken={focusToken}
-              canReplyTo={canReplyTo}
-              onSent={(c) => {
-                if (edits.upsert) edits.upsert(c);
-                else onChanged();
-                revealThread(root.id);
-              }}
-            />
-          </div>
-        </div>
-      )}
+          {resolved && (
+            <div className={cn('flex items-center gap-1 pt-1 text-xs text-[var(--text-secondary)]', pad)}>
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              {t('comment.resolvedBy', { who: who(root.resolved_by_type, root.resolved_by_id) })}
+            </div>
+          )}
+          <div className={pad}>{card(root)}</div>
+          {!folded && (
+            <>
+              {/* 回复和串首同宽，条与条之间一道通栏分隔线 */}
+              {shown.length > 0 && (
+                <div className="divide-y divide-[var(--border-default)] border-t border-[var(--border-default)]">
+                  {shown.map((c) => (
+                    <div key={c.id} className={pad}>
+                      {card(c)}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {hidden > 0 && (
+                <button
+                  type="button"
+                  className={cn('flex w-full items-center gap-1 py-1 text-xs text-[var(--text-secondary)] hover:underline', pad)}
+                  onClick={() => setExpanded(true)}
+                >
+                  <ChevronRight className="h-3 w-3" />
+                  {t('comment.showReplies', { count: hidden })}
+                </button>
+              )}
+              {resolved && expanded && (
+                <button
+                  type="button"
+                  className={cn('flex w-full items-center gap-1 py-1 text-xs text-[var(--text-secondary)] hover:underline', pad)}
+                  onClick={() => setExpanded(false)}
+                >
+                  <ChevronDown className="h-3 w-3" />
+                  {t('comment.collapse')}
+                </button>
+              )}
+              {liveRuns.length > 0 && (
+                <div className={pad}>
+                  {liveRuns.map((r) => (
+                    <InlineRunBlock key={r.id} run={r} onChanged={onChanged} />
+                  ))}
+                </div>
+              )}
+              {!root.deleted_at && (
+                // 回复框没有外框：头像 + 一行占位字，上沿一道通栏分隔线
+                <div className={cn('flex items-start gap-2 border-t border-[var(--border-default)] py-1.5', pad)}>
+                  <ActorAvatar
+                    type="member"
+                    id={catalog.me?.user_id}
+                    name={catalog.me?.display_name || catalog.me?.username || ''}
+                    hoverCard
+                    className="mt-1 h-6 w-6 text-xs"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <LazyReplyComposer
+                      issue={issue}
+                      runs={runs}
+                      parentId={root.id}
+                      focusToken={focusToken}
+                      canReplyTo={canReplyTo}
+                      onSent={(c) => {
+                        if (edits.upsert) edits.upsert(c);
+                        else onChanged();
+                        revealThread(root.id);
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </>
+          )}
         </>
       )}
       {annotate.popup}

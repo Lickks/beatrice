@@ -344,6 +344,8 @@
     "markConclusion": "Mark as conclusion",
     "deleteTitle": "Delete this comment?",
     "deleteDescription": "This cannot be undone. If it has replies, the replies stay and this spot shows “Comment deleted”.",
+    "deleteDescriptionNoReplies": "되돌릴 수 없습니다.",
+    "wakeupSource": "깨우기로 실행됨",
     "resolvedBy": "Resolved by {{who}}",
     "showReplies": "Show {{count}} more replies",
     "collapseThread": "토론 접기",

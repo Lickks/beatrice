@@ -166,7 +166,7 @@ describe('Timeline', () => {
       comment({ id: 'gone', thread_root_id: 'gone', content: '', deleted_at: '2026-10-24T12:00:00Z' }),
     ];
     render(<Timeline issue={ISSUE} entries={entries} runs={[]} supplements={{}} onChanged={() => {}} />);
-    expect(screen.getByText('activity.runCancelled|Alice|Eve')).toBeTruthy();
+    expect(activitySentence('activity.runCancelled|Alice|Eve')).toBeTruthy();
     expect(screen.getByText('the answer')).toBeTruthy();
     expect(screen.queryByText('first answer')).toBeNull();
     fireEvent.click(screen.getByText('comment.showReplies|1'));
@@ -194,6 +194,40 @@ describe('Timeline', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'comment.resolve' }));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/team/v1/comments/c1/resolve'));
   });
+
+  it('groups the 「…」 menu like Multica: resolve / edit | copy | delete alone', async () => {
+    render(<Timeline issue={ISSUE} entries={[comment({ id: 'c1', thread_root_id: 'c1', content: 'hello' })]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    fireEvent.contextMenu(screen.getByText('hello'), { clientX: 5, clientY: 5 });
+    await screen.findAllByRole('menuitem');
+    const rows = screen.getAllByRole('menu')[0].querySelectorAll('[role="menuitem"], [role="separator"]');
+    expect([...rows].map((r) => (r.getAttribute('role') === 'separator' ? '|' : r.textContent))).toEqual([
+      'comment.resolve',
+      'action.edit',
+      '|',
+      'comment.copy',
+      '|',
+      'action.delete',
+    ]);
+  });
+
+  it('folds a resolved thread without a conclusion into one bar and expands / collapses it on click', () => {
+    const entries = [
+      comment({ id: 'root', thread_root_id: 'root', content: 'question', resolved_at: '2026-10-24T11:00:00Z', resolved_by_type: 'member', resolved_by_id: 'u1' }),
+      comment({ id: 'r1', thread_root_id: 'root', parent_id: 'root', content: 'first answer' }),
+    ];
+    render(<Timeline issue={ISSUE} entries={entries} runs={[]} supplements={{}} onChanged={() => {}} />);
+    const bar = document.querySelector('[data-resolved-bar]')!;
+    expect(bar.textContent).toContain('question');
+    expect(bar.textContent).toContain('comment.replyCount|1');
+    expect(document.querySelector('[data-comment-id]')).toBeNull();
+    expect(document.querySelector('[data-reply-shell]')).toBeNull();
+    fireEvent.click(bar);
+    expect(document.querySelector('[data-resolved-bar]')).toBeNull();
+    expect(document.querySelector('[data-comment-id="root"]')).toBeTruthy();
+    expect(document.querySelector('[data-comment-id="r1"]')).toBeTruthy();
+    fireEvent.click(screen.getByText('comment.collapse'));
+    expect(document.querySelector('[data-resolved-bar]')).toBeTruthy();
+  });
 });
 
 describe('Timeline workflow & quick actions', () => {
@@ -212,7 +246,7 @@ describe('Timeline workflow & quick actions', () => {
     ];
     expect(mergeHandoffs(entries).map((e) => e.id)).toEqual(['h', 'later']);
     render(<Timeline issue={ISSUE} entries={entries} runs={[]} supplements={{}} onChanged={() => {}} />);
-    expect(screen.getByText('activity.workflowHandoff|Alice|statusName.in_review|in_review|Eve')).toBeTruthy();
+    expect(activitySentence('activity.workflowHandoff|Alice|statusName.in_review|in_review|Eve')).toBeTruthy();
     expect(document.querySelectorAll('[data-activity]').length).toBe(2);
   });
 
@@ -230,7 +264,7 @@ describe('Timeline workflow & quick actions', () => {
       />,
     );
     expect(screen.getByText('activity.prAutoCompleted|!12|statusName.done|done')).toBeTruthy();
-    expect(screen.getByText('activity.squadEvaluatedReason|Eve|activity.someone|activity.evalOutcome.no_action|already done')).toBeTruthy();
+    expect(activitySentence('activity.squadEvaluatedReason|Eve|activity.someone|activity.evalOutcome.no_action|already done')).toBeTruthy();
   });
 
   it('describes the sub-issue wakeup rule with the progress at the time it fired', () => {
@@ -447,6 +481,10 @@ const DICT: Record<string, string> = {
 const ft = ((k: string, o?: Record<string, string>) =>
   (DICT[k] ?? o?.defaultValue ?? k).replace(/{{(\w+)}}/g, (_: string, n: string) => o?.[n] ?? '')) as unknown as TFunction;
 const msg = (over: Partial<TeamRunMessage>): TeamRunMessage => ({ run_id: 'r', seq: 1, type: 'text', tool: null, call_id: null, content: null, input: null, output: null, ...over });
+
+/** 动态那句话里操作人名字单独包了一层加粗，整句文字要按行的 textContent 找 */
+const activitySentence = (text: string) =>
+  screen.getByText((_, el) => el?.parentElement?.hasAttribute('data-activity') === true && el.textContent === text);
 
 describe('run transcript', () => {
   it('pairs tool calls with results and turns team call_tool into a readable action', () => {
@@ -677,7 +715,7 @@ describe('label activity, run chip and system comments', () => {
         onChanged={() => {}}
       />,
     );
-    expect(screen.getByText('activity.labelsAdded|Alice|bug、ui')).toBeTruthy();
+    expect(activitySentence('activity.labelsAdded|Alice|bug、ui')).toBeTruthy();
     cleanup();
     render(
       <Timeline

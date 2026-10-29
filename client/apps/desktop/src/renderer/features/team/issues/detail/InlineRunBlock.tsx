@@ -2,13 +2,14 @@
  * 评论串里的实时运行块（照 Multica inline-comment-run）：
  * 数字员工被某条评论叫起来之后，在那一串的回复框上方显示它这次运行的进度——头像 + 名字、当前在做什么
  * （排队 / 准备 / 最新一步）、每秒走的用时、停止；点「查看执行过程 · N 个步骤」展开步骤列表，
- * 底部「打开完整日志」打开执行记录弹窗。运行失败且时间线里没有对应的「运行报错」系统评论时给「重试」
- * （有系统评论的由它给重试入口，这里不重复）。
+ * 底部「打开完整日志」打开执行记录弹窗。运行失败且时间线里没有对应的「运行报错」系统评论时，行下面给失败卡片
+ * （原因、处理建议、重试 / 换模型分组；有系统评论的由它给入口，这里不重复）。
+ * 运行结束没留评论时的最终输出不在这里画：服务端在运行完成时已把它补成一条评论（`_fallback_comment`），运行列表里也没有输出字段。
  *
  * 步骤只在运行中、展开或打开完整日志时才拉（`/runs/{id}/messages?after=0`），之后读 `["run-messages", runId]` 缓存，
  * 实时的 `run:message` 由 realtime 层并进缓存（见 runMessages.ts）。只画最后 12 步，「显示更早」每次多 12 步。
  */
-import { AlertCircle, ChevronRight, Clock, ExternalLink, Loader2, RotateCcw, Square } from 'lucide-react';
+import { AlertCircle, ChevronRight, Clock, ExternalLink, Loader2, Square } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -19,7 +20,7 @@ import { TeamTip } from '../../components/TeamTip';
 import { ActorAvatar } from '../pickers';
 import { isActiveRun, type TeamRun } from '../types';
 import { RunTranscriptDialog, TranscriptRow, useRunActions, useTranscriptItems, type TranscriptItem } from './ExecutionLog';
-import { useFailure } from './RunFailureNotice';
+import { RunFailureNotice, useFailure } from './RunFailureNotice';
 import { useRunMessages } from './runMessages';
 import { useRunCardMotion } from './runMotion';
 import { runElapsedMs, useNow } from './runTime';
@@ -84,8 +85,9 @@ export function InlineRunBlock({ run, onChanged }: { run: TeamRun; onChanged: ()
 
   const items = useTranscriptItems(messages, run, t);
   const failed = run.status === 'failed' ? failure(run.failure_reason, run.error) : null;
+  // 失败的具体原因、处理建议和「重试 / 换模型分组」在下面的失败卡片里；这一行只说出错了
   const headline = failed
-    ? failed.label
+    ? t('inline.error')
     : run.status === 'queued'
       ? t('inline.queued')
       : run.status === 'dispatched'
@@ -101,7 +103,7 @@ export function InlineRunBlock({ run, onChanged }: { run: TeamRun; onChanged: ()
     <section
       ref={motionRef}
       aria-label={t('inline.label', { name: run.employee_name })}
-      className="ml-8 mb-2 mt-1 rounded-lg border border-[var(--border-default)] px-3 py-1.5"
+      className="mb-2 mt-1 rounded-lg border border-[var(--border-default)] px-3 py-1.5"
       data-inline-run={run.id}
       data-inline-status={run.status}
     >
@@ -141,13 +143,18 @@ export function InlineRunBlock({ run, onChanged }: { run: TeamRun; onChanged: ()
             </span>
           </TeamTip>
         )}
-        {run.status === 'failed' && (
-          <button type="button" className={iconButton} disabled={actions.retrying(run)} onClick={() => actions.retry(run)}>
-            {actions.retrying(run) ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" /> : <RotateCcw className="h-3.5 w-3.5" />}
-            {t('retry')}
-          </button>
-        )}
       </div>
+      {run.status === 'failed' && (
+        <RunFailureNotice
+          className="mt-1.5"
+          reason={run.failure_reason}
+          raw={run.error}
+          runId={run.id}
+          employee={{ id: run.employee_id, name: run.employee_name }}
+          retrying={actions.retrying(run)}
+          onRetry={() => actions.retry(run)}
+        />
+      )}
       <button
         type="button"
         className="mt-0.5 flex items-center gap-1 py-0.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"

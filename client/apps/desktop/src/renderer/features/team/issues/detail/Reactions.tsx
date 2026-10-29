@@ -17,7 +17,7 @@ export function Reactions({
   reactions,
   meId,
   onToggle,
-  className = 'mt-1',
+  className = 'mt-1.5',
 }: {
   reactions: TeamReaction[];
   meId?: string;
@@ -29,7 +29,7 @@ export function Reactions({
   for (const r of reactions) groups.set(r.emoji, [...(groups.get(r.emoji) ?? []), r]);
   if (!groups.size) return null;
   return (
-    <div className={cn('flex flex-wrap gap-1', className)}>
+    <div className={cn('flex flex-wrap items-center gap-1.5', className)}>
       {[...groups].map(([emoji, list]) => {
         const mine = list.some((r) => r.actor_type === 'member' && r.actor_id === meId);
         return (
@@ -38,8 +38,10 @@ export function Reactions({
               type="button"
               aria-pressed={mine}
               className={cn(
-                'flex h-6 items-center gap-1 rounded-full border px-2 text-xs',
-                mine ? 'border-[var(--accent-cta-bg)] bg-[var(--surface-chip)]' : 'border-[var(--border-default)]',
+                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-12 transition-colors hover:bg-[color-mix(in_srgb,var(--accent-cta-bg)_15%,transparent)]',
+                mine
+                  ? 'border-[color-mix(in_srgb,var(--accent-cta-bg)_30%,transparent)] bg-[color-mix(in_srgb,var(--accent-cta-bg)_8%,transparent)] text-[var(--accent-cta-bg)]'
+                  : 'border-[color-mix(in_srgb,var(--accent-cta-bg)_10%,transparent)] bg-[color-mix(in_srgb,var(--accent-cta-bg)_4%,transparent)] text-[var(--text-secondary)]',
               )}
               onClick={() => onToggle(emoji, mine)}
             >

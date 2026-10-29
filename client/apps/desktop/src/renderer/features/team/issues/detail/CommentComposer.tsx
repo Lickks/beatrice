@@ -549,8 +549,14 @@ export function CommentComposer({
 
   return (
     <div
-      // 和 Solo 输入框同一个容器：不透明底、12px 圆角、聚焦描边（开壁纸也不发灰，不像禁用）
-      className="relative rounded-[12px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] transition-colors focus-within:border-[var(--chat-input-border-focus)]"
+      // 新评论 / 编辑：和 Solo 输入框同一个容器（不透明底、12px 圆角、聚焦描边，开壁纸也不发灰）；
+      // 讨论里的回复框不画外框（照 Multica ReplyInput），上沿那条分隔线由讨论画
+      className={cn(
+        'relative transition-colors',
+        reply
+          ? 'rounded-md'
+          : 'rounded-[12px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] focus-within:border-[var(--chat-input-border-focus)]',
+      )}
       data-comment-draft={draftKey}
       {...drop.dropZoneProps}
     >
@@ -578,7 +584,7 @@ export function CommentComposer({
         }}
         onTrigger={onTrigger}
         onKeyDown={onKeyDown}
-        className={reply ? 'max-h-[40vh] overflow-y-auto py-2 pl-3 pr-20' : undefined}
+        className={reply ? 'max-h-[40vh] overflow-y-auto py-1 pr-20' : undefined}
         onUploadFile={embedFile}
         onUploadingChange={setUploadingInline}
         resolveIssueRef={(ref) => (ref.startsWith(`${prefix}-`) ? resolveIssueRef(issue.space_id, ref) : Promise.resolve(null))}
@@ -697,7 +703,7 @@ export function CommentComposer({
         </div>
       )}
       {attachmentsBlockSteer && <p className="px-3 pb-1 text-xs text-[var(--text-tertiary)]">{t('steer.attachmentNotice')}</p>}
-      <div className={cn('flex items-center gap-2 px-2 pb-2', oneLine && 'absolute bottom-1.5 right-0 pb-0')}>
+      <div className={cn('flex items-center gap-2 pb-2', reply ? 'px-0' : 'px-2', oneLine && 'absolute bottom-0.5 right-0 pb-0')}>
         <FileUploadButton onSelect={attach} />
         <LegacyDraftAttachments
           value={files}

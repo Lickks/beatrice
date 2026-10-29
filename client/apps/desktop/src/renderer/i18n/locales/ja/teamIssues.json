@@ -344,6 +344,8 @@
     "markConclusion": "Mark as conclusion",
     "deleteTitle": "Delete this comment?",
     "deleteDescription": "This cannot be undone. If it has replies, the replies stay and this spot shows “Comment deleted”.",
+    "deleteDescriptionNoReplies": "この操作は元に戻せません。",
+    "wakeupSource": "ウェイクアップで起動",
     "resolvedBy": "Resolved by {{who}}",
     "showReplies": "Show {{count}} more replies",
     "collapseThread": "スレッドを折りたたむ",

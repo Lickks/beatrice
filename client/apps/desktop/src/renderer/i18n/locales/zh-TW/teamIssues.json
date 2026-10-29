@@ -344,6 +344,8 @@
     "markConclusion": "設為結論",
     "deleteTitle": "刪除這條評論？",
     "deleteDescription": "刪除後無法恢復。有回復時回復會保留，這裡顯示「評論已刪除」。",
+    "deleteDescriptionNoReplies": "刪除後無法恢復。",
+    "wakeupSource": "由喚醒觸發",
     "resolvedBy": "{{who}} 已解決",
     "showReplies": "展開其餘 {{count}} 條回復",
     "collapseThread": "收起討論",

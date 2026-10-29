@@ -348,6 +348,8 @@
     "markConclusion": "Mark as conclusion",
     "deleteTitle": "Delete this comment?",
     "deleteDescription": "This cannot be undone. If it has replies, the replies stay and this spot shows “Comment deleted”.",
+    "deleteDescriptionNoReplies": "This can't be undone.",
+    "wakeupSource": "Triggered by wakeup",
     "resolvedBy": "Resolved by {{who}}",
     "showReplies": "Show {{count}} more replies",
     "collapseThread": "Collapse thread",

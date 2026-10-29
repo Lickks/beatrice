@@ -1,6 +1,6 @@
 /**
  * 讨论底部的回复框（照 Multica ReplyInput + useLazyEditor）：回复框常驻，但没人碰它时只画一个外观一样的静态壳
- * （占位字 + 回形针 + 发送的样子），点进去 / 聚焦敲字 / 点评论上的「回复」图标 / 加批注 / 已有草稿时才挂真正的评论框。
+ * （头像旁一行占位字 + 回形针 + 发送的样子，不画外框），点进去 / 聚焦敲字 / 点评论上的「回复」图标 / 加批注 / 已有草稿时才挂真正的评论框。
  * 长讨论里每条串都挂一个编辑器开销大；壳里的发送只是摆样子（aria-hidden + inert），不暴露成名叫「发送」的按钮。
  * 在壳上直接敲字：这一个字符带进挂好的评论框，不丢。壳里的回形针是真的：点它直接弹出选文件，选完挂上评论框，文件在评论框光标处放占位上传、传完嵌进正文。
  */
@@ -70,15 +70,15 @@ function Shell({
   return (
     <div
       data-reply-shell
-      className="relative cursor-text rounded-[12px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] transition-colors focus-within:border-[var(--chat-input-border-focus)]"
+      className="relative cursor-text rounded-md"
       onClick={() => wake({ focus: true })}
     >
       <div
         role="button"
         tabIndex={0}
         aria-label={label}
-        // 和挂上后的空回复框同高：一行字（15px / 1.6）加上下 8px，按钮贴在这一行右边
-        className="py-2 pl-3 pr-20 text-15 leading-[1.6] text-[var(--text-tertiary)] focus-visible:outline-none"
+        // 和挂上后的空回复框同高：一行字（15px / 1.6）加上下 4px，没有外框，按钮贴在这一行右边
+        className="py-1 pr-20 text-15 leading-[1.6] text-[var(--text-tertiary)] focus-visible:outline-none"
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
@@ -91,7 +91,7 @@ function Shell({
       >
         {label}
       </div>
-      <div className="absolute bottom-1.5 right-0 flex items-center gap-2 px-2">
+      <div className="absolute bottom-0.5 right-0 flex items-center gap-2 px-2">
         <input
           ref={input}
           type="file"
