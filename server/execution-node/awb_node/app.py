@@ -155,6 +155,17 @@ class _BodySizeLimit:
         await self.app(scope, limited_receive, send)
 
 
+#: 工位票（管理者代数字员工操作，ADR-0028）在 /rpc 上只能调这些：工作区里的文件，
+#: 和它登记过的 SSH 主机上的文件。建会话、管主机、读 HOME 一律不行。
+WORKSPACE_TICKET_RPC_METHODS = frozenset({
+    "workspace_get",
+    "fs_list", "fs_tree", "fs_grep", "fs_read", "fs_write", "fs_write_bytes",
+    "fs_mkdir", "fs_rename", "fs_delete", "fs_extract_archive",
+    "ssh_fs_list", "ssh_fs_tree", "ssh_fs_stat", "ssh_fs_read", "ssh_fs_read_chunk",
+    "ssh_fs_write", "ssh_fs_write_chunk", "ssh_fs_mkdir", "ssh_fs_rename", "ssh_fs_delete",
+})
+
+
 def _is_ssh_rpc_method(method: str) -> bool:
     """True for every helper-backed method.
 
@@ -526,7 +537,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     )
     app.state.slow_rpc_executor = slow_rpc_executor
 
-    def _execution_auth(authorization: str | None) -> AuthContext:
+    def _execution_auth(authorization: str | None, *, allow_workspace: bool = False) -> AuthContext:
         if verifier is None or not node_id:
             raise HTTPException(status_code=503, detail={"error": "node token verifier is not configured", "code": "auth_node_unconfigured"})
         return authenticate(
@@ -534,6 +545,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             "",
             authorization,
             allow_admin=False,
+            allow_workspace=allow_workspace,
             node_id=node_id,
             node_token_verifier=verifier,
             projection_revision=projections.revision,
@@ -542,6 +554,10 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
     def execution_auth(authorization: str | None = Header(default=None)) -> AuthContext:
         return _execution_auth(authorization)
+
+    def workspace_auth(authorization: str | None = Header(default=None)) -> AuthContext:
+        """文件与终端接口：本人的票，或管理者代数字员工操作的工位票（ADR-0028）。"""
+        return _execution_auth(authorization, allow_workspace=True)
 
     def _admin_auth(request: Request, authorization: str | None) -> dict[str, Any]:
         token = extract_bearer(authorization) or ""
@@ -788,7 +804,9 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         )
 
     @app.post("/rpc")
-    async def rpc(request: Request, payload: RpcBody, ctx: AuthContext = Depends(execution_auth)) -> Any:
+    async def rpc(request: Request, payload: RpcBody, ctx: AuthContext = Depends(workspace_auth)) -> Any:
+        if ctx.actor_id and payload.method not in WORKSPACE_TICKET_RPC_METHODS:
+            return _error(RpcError("this method is not available with a workspace ticket", "auth_workspace_scope", 403))
         try:
             result = await _dispatch_rpc(
                 router,
@@ -812,7 +830,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         workspace: str = Form(...),
         path: str = Form(...),
         file: UploadFile = File(...),
-        ctx: AuthContext = Depends(execution_auth),
+        ctx: AuthContext = Depends(workspace_auth),
     ) -> Any:
         try:
             root = await asyncio.to_thread(router._workspace_root, ctx, {"workspace": workspace})
@@ -847,11 +865,14 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         request: Request,
         path: str = Query(...),
         workspace: str | None = Query(None),
-        ctx: AuthContext = Depends(execution_auth),
+        ctx: AuthContext = Depends(workspace_auth),
     ) -> Any:
         try:
             if not path or path in (".", "/"):
                 raise fsmod.FsError("path required", "fs_path_invalid")
+            if ctx.actor_id and not workspace:
+                # 工位票只够得着工作区，HOME（~/.ssh、凭证）不给
+                raise RpcError("workspace required with a workspace ticket", "auth_workspace_scope", 403)
             if workspace:
                 root = router._workspace_root(ctx, {"workspace": workspace})
                 target = fsmod.resolve_under(root, path)
@@ -949,11 +970,11 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         except operator_fs.OperatorFsError as e:
             return JSONResponse(status_code=e.http_status, content={"error": e.message, "code": e.code})
 
-    async def _ws_auth(websocket: WebSocket) -> AuthContext | None:
+    async def _ws_auth(websocket: WebSocket, *, allow_workspace: bool = False) -> AuthContext | None:
         header = websocket.headers.get("authorization") or (f"Bearer {websocket.query_params.get('token')}" if websocket.query_params.get("token") else None)
         try:
             # 鉴权要查库：放进线程，库一慢不至于卡住节点上所有人的会话流。
-            return await asyncio.to_thread(_execution_auth, header)
+            return await asyncio.to_thread(_execution_auth, header, allow_workspace=allow_workspace)
         except HTTPException:
             await websocket.accept()
             await websocket.send_json({"error": "unauthorized", "code": "auth_required"})
@@ -962,7 +983,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
     @app.websocket("/fs/watch")
     async def fs_watch(websocket: WebSocket) -> None:
-        ctx = await _ws_auth(websocket)
+        ctx = await _ws_auth(websocket, allow_workspace=True)
         if ctx is None or ctx.operator is None:
             return
         workspace = str(websocket.query_params.get("workspace") or "").strip()
@@ -1130,7 +1151,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
     @app.websocket("/ssh-term")
     async def ssh_term(websocket: WebSocket) -> None:
-        ctx = await _ws_auth(websocket)
+        ctx = await _ws_auth(websocket, allow_workspace=True)
         if ctx is None or ctx.operator is None:
             return
         host = str(websocket.query_params.get("host") or "").strip()
@@ -1172,7 +1193,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         changes and search hits reach it. The operator comes from the auth
         context, so one operator can never observe another's events.
         """
-        ctx = await _ws_auth(websocket)
+        ctx = await _ws_auth(websocket, allow_workspace=True)
         if ctx is None or ctx.operator is None:
             return
         from awb_node.tools.sshhelper import SshHelperError, SshHelperHost, bridge_ssh_fs_websocket
@@ -1192,7 +1213,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
     @app.websocket("/term")
     async def term(websocket: WebSocket) -> None:
-        ctx = await _ws_auth(websocket)
+        ctx = await _ws_auth(websocket, allow_workspace=True)
         if ctx is None or ctx.operator is None:
             return
         workspace = str(websocket.query_params.get("workspace") or "").strip()

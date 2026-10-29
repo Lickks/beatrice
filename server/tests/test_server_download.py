@@ -142,6 +142,10 @@ class DownloadTests(unittest.TestCase):
             user_id="bob", node_id="node-test", assignment_revision=1, ttl_seconds=300
         )
         self.node_admin_token, _ = signer.issue_admin_token(node_id="node-test", ttl_seconds=300)
+        self.alice_workspace_ticket, _ = signer.issue_workspace_token(
+            user_id="alice", actor_id="bob", node_id="node-test", assignment_revision=1, session_epoch=1,
+            ttl_seconds=300,
+        )
         self.client = TestClient(self.app)
         self.client.__enter__()
         alice_workspace = self._rpc(self.alice_token, "workspace_create", {"name": "proj"})
@@ -491,6 +495,26 @@ class DownloadTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn("listed.bin", {entry["name"] for entry in response.json()["result"]["entries"]})
+
+    def test_workspace_ticket_reaches_workspace_files_only(self) -> None:
+        ticket = self.alice_workspace_ticket
+        self.assertEqual(self._upload(ticket, "by-manager.txt", b"hi").status_code, 200)
+        listed = self._rpc(ticket, "fs_list", {"workspace": "proj", "path": ""})
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertIn("by-manager.txt", {e["name"] for e in listed.json()["result"]["entries"]})
+        self.assertEqual(self._download(ticket, "by-manager.txt").content, b"hi")
+        alice = self.store.get_operator_by_name("alice")
+        # HOME（~/.ssh、凭证）够不着：无 workspace 的下载、personal_stat、/fs/operator/* 都拒
+        home_file = f"{alice.personal_root}/home/.profile"
+        Path(home_file).write_text("x")
+        denied = self.client.get("/fs/download", headers=self._headers(ticket), params={"path": home_file})
+        self.assertEqual(denied.status_code, 403, denied.text)
+        stat = self._rpc(ticket, "personal_stat", {"path": home_file})
+        self.assertEqual(stat.json()["code"], "auth_workspace_scope", stat.text)
+        self.assertEqual(self._op_get(ticket, home_file).status_code, 401)
+        # 建会话、跑命令、管主机都不行
+        for method in ("workspace_exec", "workspace_create", "ssh_host_list"):
+            self.assertEqual(self._rpc(ticket, method, {}).json()["code"], "auth_workspace_scope", method)
 
 
 if __name__ == "__main__":

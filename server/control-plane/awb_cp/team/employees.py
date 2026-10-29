@@ -21,6 +21,9 @@ Linux 用户和工位）+ ``team_employees`` 档案。``id`` 就是它的 ``user
 - ``GET|PUT /team/v1/employees/{id}/env``                      环境变量（所有者 / 空间 owner/admin）
 - ``GET|POST /team/v1/employees/{id}/ssh-hosts``、``POST .../ssh-hosts/test``、
   ``PUT|DELETE .../ssh-hosts/{host_id}``                       它自己 ``~/.ssh/`` 下的主机（所有者 / 空间 owner/admin）
+- ``POST   /team/v1/employees/{id}/workspace-access``          打开它的工位 ``{run_id?}``（所有者 / 空间 owner/admin，
+  ADR-0028）：回它归属节点的地址、一张只够文件和终端的短票、还在的工作目录清单，带 ``run_id`` 时多回
+  ``focus`` 指到那次运行的目录
 """
 
 from __future__ import annotations
@@ -44,6 +47,7 @@ from awb_cp.control_store import iso_utc, new_id as cp_new_id
 from awb_cp.team import models as tm
 from awb_cp.team import revisions
 from awb_cp.team.core import (
+    iso_after,
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
     ACTOR_SYSTEM,
@@ -374,6 +378,115 @@ def _node(ctx: TeamContext, user_id: str, method: str, params: dict[str, Any], t
         raise
     except Exception as error:  # noqa: BLE001 - 节点错误转成可读的 4xx/5xx
         raise TeamError(str(error) or "execution node call failed", "team_node_error", status=502) from error
+
+
+# ---------------------------------------------------------------------------
+# 工位（ADR-0028）
+# ---------------------------------------------------------------------------
+
+#: 同一个人一小时内反复打开（含票到期续签）只在历史里记一条
+WORKSPACE_OPEN_DEDUP_SECONDS = 3600
+_ACTIVE_RUN = ("dispatched", "running")
+
+
+def _run_title(session: Session, run: tm.TeamRun) -> tuple[str, str, str | None]:
+    """(kind, title, identifier)"""
+    from awb_cp.team.issues import identifier
+
+    if run.issue_id and (issue := session.get(tm.TeamIssue, run.issue_id)) is not None:
+        return "issue", issue.title, identifier(session, issue)
+    if run.chat_id and (chat := session.get(tm.TeamChat, run.chat_id)) is not None:
+        return "chat", chat.title, None
+    if run.goal_id and (goal := session.get(tm.TeamGoal, run.goal_id)) is not None:
+        return "goal", goal.title, None
+    return "other", "", None
+
+
+def _under(path: str, root: str) -> str | None:
+    """``path`` 在 ``root`` 下时回相对路径（根本身回 ''），否则 None。"""
+    root = root.rstrip("/")
+    if path == root:
+        return ""
+    return path[len(root) + 1:] if path.startswith(root + "/") else None
+
+
+def workspace_entries(session: Session, row: tm.TeamEmployee, node_rows: list[dict[str, Any]],
+                      focus_run_id: str | None) -> tuple[list[dict[str, Any]], dict[str, str] | None]:
+    """节点上还在的工作目录 → 人看得懂的清单：挂项目的叫项目名，其余按最近一次在里面跑的任务 / 对话 / 目标起名。"""
+    from awb_cp.team.projects import resource_workspace
+
+    rows = [r for r in node_rows if r.get("exists") and r.get("name") and r.get("path")]
+    entries: dict[str, dict[str, Any]] = {
+        str(r["name"]): {"name": str(r["name"]), "kind": "other", "title": "", "identifier": None,
+                         "running": False, "last_run_at": None, "ssh": None}
+        for r in rows
+    }
+    for resource, project in session.execute(
+            select(tm.TeamProjectResource, tm.TeamProject)
+            .join(tm.TeamProject, tm.TeamProject.id == tm.TeamProjectResource.project_id)
+            .where(tm.TeamProjectResource.space_id == row.space_id)).all():
+        entry = entries.get(resource_workspace(resource))
+        if entry is None:
+            continue
+        entry.update(kind="project", title=project.title)
+        if resource.kind == "ssh":
+            ref = dict(resource.ref_json or {})
+            entry["ssh"] = {"host": str(ref.get("host_id") or ""), "dir": str(ref.get("dir") or "")}
+    focus = None
+    runs = session.scalars(select(tm.TeamRun)
+                           .where(tm.TeamRun.employee_id == row.user_id, tm.TeamRun.work_dir.is_not(None))
+                           .order_by(tm.TeamRun.created_at.desc()).limit(1000))
+    for run in runs:
+        for r in rows:
+            rel = _under(str(run.work_dir), str(r["path"]))
+            if rel is None:
+                continue
+            entry = entries[str(r["name"])]
+            if run.status in _ACTIVE_RUN:
+                entry["running"] = True
+            if entry["last_run_at"] is None:
+                entry["last_run_at"] = run.started_at or run.created_at
+                if entry["kind"] == "other":
+                    entry["kind"], entry["title"], entry["identifier"] = _run_title(session, run)
+            if run.id == focus_run_id:
+                focus = {"workspace": entry["name"], "path": rel}
+            break
+    # 运行中的在前，其余按最近运行新→旧，没跑过的按名字垫底
+    items = list(entries.values())
+    ordered = ([e for e in items if e["running"]]
+               + sorted([e for e in items if not e["running"] and e["last_run_at"]],
+                        key=lambda e: e["last_run_at"], reverse=True)
+               + sorted([e for e in items if not e["running"] and not e["last_run_at"]], key=lambda e: e["name"]))
+    return ordered, focus
+
+
+def record_workspace_open(session: Session, row: tm.TeamEmployee, actor_id: str) -> None:
+    recent = session.scalar(select(tm.TeamEmployeeRevision.id).where(
+        tm.TeamEmployeeRevision.employee_id == row.user_id,
+        tm.TeamEmployeeRevision.action == "workspace_open",
+        tm.TeamEmployeeRevision.actor_id == actor_id,
+        tm.TeamEmployeeRevision.created_at >= iso_after(-WORKSPACE_OPEN_DEDUP_SECONDS)).limit(1))
+    if recent is None:
+        revisions._add(session, row, actor_type=ACTOR_MEMBER, actor_id=actor_id, run_id=None,  # noqa: SLF001
+                       action="workspace_open", field="workspace", old=None, new=None)
+
+
+def issue_workspace_access(ctx: TeamContext, employee_id: str, actor_id: str) -> dict[str, Any]:
+    """给管理者签一张只够这个数字员工工位文件和终端的票（节点只在文件 / 终端接口上认它）。"""
+    user, assignment = ctx.store.get_user(employee_id), ctx.store.get_user_assignment(employee_id)
+    if user is None or assignment is None:
+        raise TeamError("no home execution node", "team_no_home_node")
+    node = ctx.store.get_node(str(assignment["node_id"]))
+    if node is None or not node.get("public_url"):
+        raise TeamError("the employee's execution node is unavailable", "team_node_error", status=502)
+    token, expires_at = ctx.signer.issue_workspace_token(
+        user_id=employee_id, actor_id=actor_id, node_id=str(node["id"]),
+        ttl_seconds=int(ctx.service.node_access_ttl_seconds),
+        assignment_revision=int(assignment["revision"]),
+        session_epoch=int(user.get("session_epoch") or 1),
+    )
+    return {"node": {"id": node["id"], "url": node["public_url"]}, "token": token,
+            "expires_at": ctx.service._timestamp(expires_at)}  # noqa: SLF001
 
 
 # ---------------------------------------------------------------------------
@@ -1039,6 +1152,24 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.delete("/v1/employees/{employee_id}/ssh-hosts/{host_id}")
     def remove_ssh_host(employee_id: str, host_id: str, user: dict = Depends(current_user)):
         return ok(_ssh(employee_id, user, "team_ssh_host_remove", {"id": host_id}))
+
+    # ------------------------------------------------------------------ 工位（ADR-0028）
+
+    @router.post("/v1/employees/{employee_id}/workspace-access")
+    def workspace_access(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                         user: dict = Depends(current_user)):
+        run_id = body.get("run_id")
+        if run_id is not None and not isinstance(run_id, str):
+            raise TeamError("run_id must be a string", "team_invalid")
+        with ctx.session() as session:
+            _managed(session, employee_id, user["id"])
+        listed = _node(ctx, employee_id, "user_workspace_list", {}, timeout=15)
+        access = issue_workspace_access(ctx, employee_id, user["id"])
+        with ctx.session() as session:
+            row = _managed(session, employee_id, user["id"])
+            entries, focus = workspace_entries(session, row, list((listed or {}).get("workspaces") or []), run_id)
+            record_workspace_open(session, row, user["id"])
+        return ok({**access, "workspaces": entries, "focus": focus})
 
     # ------------------------------------------------------------------ 总线
 

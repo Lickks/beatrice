@@ -14,6 +14,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 NODE_ACCESS_AUDIENCE = "node-access"
 NODE_ADMIN_AUDIENCE = "node-admin"
+#: 管理者代数字员工操作工位的票：只认文件和终端接口，见 ADR-0028。单独一个 audience，
+#: 换票、登出和其它节点接口按 node-access 验票，天然不认它。
+NODE_WORKSPACE_AUDIENCE = "node-workspace"
 TOKEN_ISSUER = "beatrice-control-plane"
 TOKEN_VERSION = 1
 
@@ -116,6 +119,37 @@ class NodeTokenSigner:
             now=now,
         )
 
+    def issue_workspace_token(
+        self,
+        *,
+        user_id: str,
+        actor_id: str,
+        node_id: str,
+        ttl_seconds: int,
+        assignment_revision: int,
+        session_epoch: int,
+        now: int | None = None,
+    ) -> tuple[str, int]:
+        """``user_id`` 是数字员工，``actor_id`` 是拿着这张票操作它工位的人。"""
+        if not actor_id:
+            raise ValueError("actor_id required")
+        if assignment_revision < 1:
+            raise ValueError("assignment_revision must be positive")
+        if session_epoch < 1:
+            raise ValueError("session_epoch must be positive")
+        return self._issue(
+            audience=NODE_WORKSPACE_AUDIENCE,
+            subject=user_id,
+            node_id=node_id,
+            extra_claims={
+                "actor": actor_id,
+                "assignment_revision": assignment_revision,
+                "session_epoch": session_epoch,
+            },
+            ttl_seconds=ttl_seconds,
+            now=now,
+        )
+
     def issue_admin_token(self, *, node_id: str, ttl_seconds: int, now: int | None = None) -> tuple[str, int]:
         return self._issue(
             audience=NODE_ADMIN_AUDIENCE,
@@ -177,6 +211,13 @@ class NodeTokenVerifier:
         """节点侧验票：额外钉住 ``node_id``——票只对签发时绑的那台节点有效。"""
         claims = self._verify(token, audience=NODE_ACCESS_AUDIENCE, node_id=node_id, now=now)
         self._require_access_claims(claims)
+        return claims
+
+    def verify_workspace_token(self, token: str, *, node_id: str, now: int | None = None) -> dict[str, Any]:
+        claims = self._verify(token, audience=NODE_WORKSPACE_AUDIENCE, node_id=node_id, now=now)
+        self._require_access_claims(claims)
+        if not isinstance(claims.get("actor"), str) or not claims["actor"]:
+            raise NodeTokenError("workspace token has no actor")
         return claims
 
     def verify_user_token(

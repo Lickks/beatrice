@@ -94,3 +94,5 @@ class Workspace:
 class AuthContext:
     kind: str  # "admin" | "operator"
     operator: Operator | None = None
+    #: 拿工位票代数字员工操作的人；空 = operator 本人的票
+    actor_id: str = ""

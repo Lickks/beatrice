@@ -1045,7 +1045,11 @@ class NodeOperations:
 
     def user_workspace_list(self, params: dict[str, Any]) -> dict[str, Any]:
         operator = self._operator(params)
-        return {"workspaces": self.store.list_workspaces_all(operator.name)}
+        # 数字员工的工位目录会被 TeamGC 回收、账本行还在：带上目录在不在，调用方好过滤
+        return {"workspaces": [
+            {**row, "exists": Path(str(row.get("path") or "")).is_dir()}
+            for row in self.store.list_workspaces_all(operator.name)
+        ]}
 
     def user_workspace_create(self, params: dict[str, Any]) -> dict[str, Any]:
         operator = self._operator(params)
