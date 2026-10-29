@@ -103,6 +103,7 @@
     }
   },
   "settings": {
+    "newChatDefaults": { "title": "新しいタスクのデフォルト権限" },
     "title": "設定",
     "search": {
       "ariaLabel": "設定を検索",

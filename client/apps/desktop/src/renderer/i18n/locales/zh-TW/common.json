@@ -549,6 +549,7 @@
     "refreshFromSource": "從來源更新"
   },
   "settings": {
+    "newChatDefaults": { "title": "新任務預設權限" },
     "mcp": {
       "dialog": {
         "editTitle": "編輯 MCP 伺服器",

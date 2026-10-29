@@ -103,6 +103,7 @@
     }
   },
   "settings": {
+    "newChatDefaults": { "title": "새 작업의 기본 권한" },
     "title": "설정",
     "search": {
       "ariaLabel": "설정 검색",

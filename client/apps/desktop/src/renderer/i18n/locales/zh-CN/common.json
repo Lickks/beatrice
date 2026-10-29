@@ -103,6 +103,7 @@
     }
   },
   "settings": {
+    "newChatDefaults": { "title": "新任务默认权限" },
     "title": "应用设置",
     "search": {
       "ariaLabel": "搜索设置",
