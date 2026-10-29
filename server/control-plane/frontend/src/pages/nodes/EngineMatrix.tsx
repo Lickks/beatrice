@@ -7,13 +7,14 @@ import ConfirmDialog from "../../components/ConfirmDialog";
 import { dotTone } from "../../components/nodeResources";
 import { nodeStatus } from "../../components/NodeSelect";
 import { EmptyState, Section, StatusDot, toast, type Tone } from "../../components/ui";
+import { elapsedText, failureText, progressOf, type Progress } from "./engineProgress";
 import { ENGINE_KEYS, engineLabel, message, type Versions } from "./shared";
 
 /** 一轮更新已结束的状态；其余状态显示更新进度。 */
 const SETTLED = new Set(["applied", "rolled_back"]);
 const BUSY = new Set(["pending", "downloading", "takeover"]);
 const STATE_LABEL: Record<string, string> = {
-  pending: "等待更新", downloading: "下载校验中", takeover: "正在接管", applied: "已接管", failed: "更新失败", offline: "离线，等待上线", rolled_back: "已回滚",
+  failed: "更新失败", offline: "离线，等待上线", applied: "已接管", rolled_back: "已回滚",
 };
 const key = (nodeId: string, engine: EngineKey) => `${nodeId}:${engine}`;
 
@@ -21,6 +22,7 @@ type Cell = {
   installed: string; target: string; state: string; error: string; probeError: string;
   phase: "latest" | "outdated" | "busy" | "failed" | "unknown";
   tone: Tone; text: string;
+  progress: Progress | null; elapsed: string; hint: string; retry: string;
 };
 
 /**
@@ -60,10 +62,29 @@ export default function EngineMatrix({
   }, [loadStatus]);
 
   const updating = Object.values(update?.nodes || {}).some((per) => Object.values(per || {}).some((item) => !!item?.state && BUSY.has(item.state)));
+  const roundStats = useMemo(() => {
+    const entries = Object.values(update?.nodes || {}).flatMap((per) => Object.values(per || {}));
+    return {
+      total: entries.length,
+      done: entries.filter((item) => item?.state === "applied").length,
+      failed: entries.filter((item) => item?.state === "failed").length,
+    };
+  }, [update]);
+  const stats = useRef(roundStats);
+  stats.current = roundStats;
   useEffect(() => {
-    if (wasUpdating.current && !updating) void onReloadVersions();
+    if (wasUpdating.current && !updating) {
+      void onReloadVersions();
+      const { done, failed } = stats.current;
+      toast(failed ? `引擎更新结束：${done} 项成功，${failed} 项失败（失败原因见表格）` : `引擎更新完成：${done} 项成功`, { ms: 8000 });
+    }
     wasUpdating.current = updating;
   }, [updating, onReloadVersions]);
+  const busyEngines = useMemo(() => new Set(ENGINE_KEYS.filter((engine) => Object.values(update?.nodes || {}).some((per) => {
+    const state = per?.[engine]?.state;
+    return !!state && BUSY.has(state);
+  }))), [update]);
+  const locked = updating ? "有更新正在进行，结束后才能再发起" : "";
 
   // 从节点页「引擎」入口过来：把那台节点（或那台的某个引擎）勾上。
   useEffect(() => {
@@ -82,10 +103,18 @@ export default function EngineMatrix({
     const probeError = versions[nodeId]?.error || "";
     const error = status.error || "";
     const inProgress = !!state && !SETTLED.has(state) && !(installed && installed === target);
-    const base = { installed, target, state, error, probeError };
+    const base = { installed, target, state, error, probeError, progress: null, elapsed: "", hint: "", retry: "" };
     if (inProgress) {
       const failed = state === "failed";
-      return { ...base, phase: failed ? "failed" : "busy", tone: failed ? "bad" : "warn", text: `${STATE_LABEL[state] || state}${target ? ` → ${target}` : ""}` };
+      const running = BUSY.has(state);
+      const progress = running ? progressOf(status) : null;
+      const to = target ? ` → ${target}` : "";
+      return {
+        ...base, phase: failed ? "failed" : "busy", tone: failed ? "bad" : "warn",
+        text: progress ? `${progress.label}${to}` : `${STATE_LABEL[state] || state}${to}`,
+        progress, elapsed: running && state !== "pending" ? elapsedText(status) : "",
+        ...(failed ? failureText(status) : {}),
+      };
     }
     if (!installed) return { ...base, phase: "unknown", tone: "off", text: "版本未知" };
     if (latest[engine] && installed !== latest[engine]) return { ...base, phase: "outdated", tone: "warn", text: `可更新到 ${latest[engine]}` };
@@ -145,15 +174,16 @@ export default function EngineMatrix({
       title="引擎版本"
       desc={<span className="nw-desc-row">
         {summary}
-        {updating && <StatusDot tone="warn">更新进行中，页面自动刷新进度</StatusDot>}
+        {updating && <StatusDot tone="warn">更新进行中（{roundStats.done + roundStats.failed}/{roundStats.total} 项已结束{roundStats.failed ? `，${roundStats.failed} 项失败` : ""}），进度自动刷新</StatusDot>}
+        {!updating && roundStats.total > 0 && roundStats.failed > 0 && <StatusDot tone="bad">上一轮 {roundStats.failed} 项失败，可在表格里重试</StatusDot>}
       </span>}
       flush
       actions={<>
         {outdated.length > 0 && <button type="button" className="quiet sm" onClick={() => toggle(outdated.map((item) => key(item.nodeId, item.engine)), true)}>勾选全部可更新</button>}
         {picked.size > 0 && <button type="button" className="quiet sm" onClick={() => setPicked(new Set())}>清除选择</button>}
         <button type="button" className="secondary" disabled={checking} onClick={onCheck}>{checking ? "检查中…" : "检查更新"}</button>
-        <button type="button" className="secondary" disabled={!!busy || !cells.length || upToDate} onClick={() => ask(null)}>全部更新</button>
-        <button type="button" disabled={!!busy || !picked.size} onClick={() => ask(pickedItems)}>{busy === "start" ? "下发中…" : `更新所选${picked.size ? `（${picked.size}）` : ""}`}</button>
+        <button type="button" className="secondary" title={locked || undefined} disabled={!!busy || updating || !cells.length || upToDate} onClick={() => ask(null)}>全部更新</button>
+        <button type="button" title={locked || undefined} disabled={!!busy || updating || !picked.size} onClick={() => ask(pickedItems)}>{busy === "start" ? "下发中…" : `更新所选${picked.size ? `（${picked.size}）` : ""}`}</button>
       </>}
     >
       <div className="nw-mx-wrap">
@@ -164,7 +194,7 @@ export default function EngineMatrix({
             {check(colIds(engine), `选择 ${engineLabel(engine)} 整列`)}
             <b>{engineLabel(engine)}</b>
             <span className="nw-sub">最新 <span className="mono">{latest[engine] || (checking ? "检查中…" : "未检查")}</span></span>
-            {update?.nodes && <button type="button" className="quiet sm" title={`回滚所有节点的 ${engineLabel(engine)}`} disabled={!!busy} onClick={() => void rollback(engine)}>全部回滚</button>}
+            {update?.nodes && <button type="button" className="quiet sm" title={`回滚所有节点的 ${engineLabel(engine)}`} disabled={!!busy || busyEngines.has(engine)} onClick={() => void rollback(engine)}>全部回滚</button>}
           </span>)}
         </div>
         {nodes.map((node) => {
@@ -183,12 +213,19 @@ export default function EngineMatrix({
                 <span className="nw-mx-body">
                   <span className="nw-mx-ver mono">{item.installed || "—"}</span>
                   <StatusDot tone={item.tone}>{item.text}</StatusDot>
-                  {item.error && item.phase === "failed" && <span className="nw-sub bad">{item.error}</span>}
+                  {item.progress && <>
+                    <span className="nw-track"><i className={item.progress.percent === null ? "ind" : undefined} style={item.progress.percent === null ? undefined : { width: `${item.progress.percent}%` }} /></span>
+                    <span className="nw-sub">{[item.progress.percent !== null && `${item.progress.percent}%`, item.progress.meta, item.elapsed].filter(Boolean).join(" · ")}</span>
+                  </>}
+                  {item.phase === "failed" && <>
+                    {item.hint && <span className="nw-sub bad">{item.hint}</span>}
+                    {item.retry && <span className="nw-sub">{item.retry}</span>}
+                  </>}
                 </span>
                 <span className="nw-mx-acts">
-                  {item.phase === "outdated" && <button type="button" className="secondary sm" disabled={!!busy} onClick={() => ask([{ nodeId: node.id, engine }])}>更新</button>}
-                  {item.phase === "failed" && <button type="button" className="secondary sm" disabled={!!busy} onClick={() => ask([{ nodeId: node.id, engine }])}>重试</button>}
-                  {!!item.state && item.phase !== "busy" && <button type="button" className="quiet sm" title={`回滚 ${node.name} 的 ${engineLabel(engine)}`} disabled={!!busy} onClick={() => void rollback(engine, node.id)}>回滚</button>}
+                  {item.phase === "outdated" && <button type="button" className="secondary sm" title={locked || undefined} disabled={!!busy || updating} onClick={() => ask([{ nodeId: node.id, engine }])}>更新</button>}
+                  {item.phase === "failed" && <button type="button" className="secondary sm" title={locked || undefined} disabled={!!busy || updating} onClick={() => ask([{ nodeId: node.id, engine }])}>重试</button>}
+                  {!!item.state && item.phase !== "busy" && <button type="button" className="quiet sm" title={`回滚 ${node.name} 的 ${engineLabel(engine)}`} disabled={!!busy || busyEngines.has(engine)} onClick={() => void rollback(engine, node.id)}>回滚</button>}
                 </span>
               </span>;
             })}

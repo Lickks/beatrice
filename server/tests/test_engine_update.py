@@ -576,16 +576,23 @@ def test_node_reports_update_progress_through_takeover(monkeypatch: pytest.Monke
     seen: list[str] = []
 
     class Updates:
-        def apply(self, engine: str, version: str, *, task_id: str, takeover, activate) -> dict:  # noqa: ANN001
+        def apply(self, engine: str, version: str, *, task_id: str, takeover, activate, progress) -> dict:  # noqa: ANN001
             seen.append(ops.engine_update_progress()[engine]["state"])
+            progress(stage="downloading", downloaded_bytes=5, total_bytes=10, registry="https://r.example")
+            seen.append(ops.engine_update_progress()[engine]["downloaded_bytes"])
             takeover(engine)
             seen.append(ops.engine_update_progress()[engine]["state"])
             return {"ok": True, "state": "applied"}
 
     ops = _progress_ops(monkeypatch, Updates())
     ops.engine_update_apply({"engine": "codex", "version": "0.9.1", "task_id": "3:codex"})
-    assert seen == ["downloading", "takeover"]
-    assert ops.engine_update_progress()["codex"] == {"task_id": "3:codex", "target_version": "0.9.1", "state": "applied", "error": None}
+    assert seen == ["downloading", 5, "takeover"]
+    done = ops.engine_update_progress()["codex"]
+    assert {key: done[key] for key in ("task_id", "target_version", "state", "error", "stage", "total_bytes", "registry")} == {
+        "task_id": "3:codex", "target_version": "0.9.1", "state": "applied", "error": None,
+        "stage": "done", "total_bytes": 10, "registry": "https://r.example",
+    }
+    assert done["started_at"] <= done["updated_at"]
 
 
 def test_node_reports_update_failure_reason(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -599,6 +606,17 @@ def test_node_reports_update_failure_reason(monkeypatch: pytest.MonkeyPatch) -> 
     progress = ops.engine_update_progress()["claude"]
     assert progress["state"] == "failed"
     assert progress["error"] == "download failed: timed out"
+    assert progress["error_code"] == "download_failed"
+    assert progress["retry_at"] - progress["updated_at"] == 5 * 60, "网络类失败告诉管理端节点多久后自动重试"
+
+
+def test_override_failure_has_no_retry_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    ops = _progress_ops(monkeypatch, object())
+    ops.explicit_engine_binaries = {"claude"}
+    with pytest.raises(NodeOpsError):
+        ops.engine_update_apply({"engine": "claude", "version": "2.1.4", "task_id": "3:claude"})
+    progress = ops.engine_update_progress()["claude"]
+    assert progress["error_code"] == "engine_binary_overridden" and "retry_at" not in progress
 
 
 def test_heartbeat_carries_engine_update_progress() -> None:
@@ -915,10 +933,10 @@ def test_network_failure_is_retried_later_but_override_failure_is_not(monkeypatc
     import asyncio
     from types import SimpleNamespace
 
-    from awb_node import agent as agent_module
+    from awb_common import node_ops
     from awb_node.agent import NodeAgent
 
-    monkeypatch.setattr(agent_module, "_ENGINE_UPDATE_RETRY_SEC", 0.05)
+    monkeypatch.setattr(node_ops, "ENGINE_UPDATE_RETRY_SEC", 0.05)
     attempts: list[str] = []
 
     def apply(payload: dict) -> None:
@@ -940,3 +958,16 @@ def test_network_failure_is_retried_later_but_override_failure_is_not(monkeypatc
     asyncio.run(run())
     assert attempts.count("claude") == 1, "手工指定二进制重试也不会好，同一轮只试一次"
     assert attempts.count("codex") >= 2, "下载 / 解析失败过一阵要自动再试"
+
+
+def test_manager_reports_stages_and_download_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tarball = _codex_npm_tarball(tmp_path, "package/vendor/x86_64-unknown-linux-musl/bin/codex")
+    manager, _ = _npm_manager(tmp_path, monkeypatch, tarball)
+    seen: list[dict] = []
+    manager.apply("codex", "0.9.1", progress=lambda **fields: seen.append(fields))
+    stages = [item["stage"] for item in seen if "stage" in item]
+    assert stages[0] == "queued"
+    assert stages[1:5] == ["resolving", "resolving", "downloading", "extracting"], stages
+    assert "verifying" in stages
+    assert any(item.get("downloaded_bytes") == len(tarball) for item in seen)
+    assert any(item.get("registry") == "https://registry.npmjs.org" for item in seen)

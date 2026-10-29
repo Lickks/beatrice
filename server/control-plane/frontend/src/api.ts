@@ -28,15 +28,26 @@ export type EngineUpdateState = {
   targets?: Record<string, string>;
   checked_at?: string | null;
   started_at?: string | null;
-  nodes?: Record<string, Record<string, {
-    state?: string;
-    target_version?: string;
-    current_version?: string;
-    version?: string;
-    error?: string | null;
-    sha256?: string | null;
-  }>>;
+  nodes?: Record<string, Record<string, EngineUpdateEntry>>;
   [key: string]: unknown;
+};
+
+/** 节点随心跳上报的某个引擎的更新进度；时间戳是节点本机时钟的秒。 */
+export type EngineUpdateEntry = {
+  state?: string;
+  stage?: string;
+  target_version?: string;
+  current_version?: string;
+  version?: string;
+  error?: string | null;
+  error_code?: string | null;
+  sha256?: string | null;
+  registry?: string | null;
+  downloaded_bytes?: number | null;
+  total_bytes?: number | null;
+  started_at?: number;
+  updated_at?: number;
+  retry_at?: number;
 };
 
 export function checkEngineUpdates(token: string) {

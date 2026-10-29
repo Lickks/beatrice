@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import os
 import shutil
 from contextlib import contextmanager
@@ -23,6 +24,10 @@ except ImportError:  # shared package is also imported by the control plane
     EngineRuntimeManager = Any  # type: ignore[misc,assignment]
 
 log = logging.getLogger("awb.node-ops")
+
+# 这几类失败是网络 / 下载 / 安装环境问题，过一阵再试可能就好；节点据此自动重试同一轮目标。
+ENGINE_UPDATE_RETRYABLE = frozenset({"resolve_failed", "download_failed", "download_timeout", "integrity_failed", "install_timeout", "install_failed"})
+ENGINE_UPDATE_RETRY_SEC = 5 * 60
 
 
 def _free_bytes(path: str | Path) -> int | None:
@@ -492,11 +497,18 @@ class NodeOperations:
         task_id = str(params.get("task_id") or "").strip() or None
         if engine not in (ENGINE_CLAUDE, ENGINE_CODEX) or not version:
             raise NodeOpsError("engine and version are required", "bad_params")
-        entry: dict[str, Any] = {"task_id": task_id, "target_version": version, "state": "downloading", "error": None}
+        now = time.time()
+        entry: dict[str, Any] = {
+            "task_id": task_id, "target_version": version, "state": "downloading", "error": None,
+            "stage": "queued", "started_at": now, "updated_at": now,
+        }
         self._engine_progress[engine] = entry
 
+        def progress(**fields: Any) -> None:
+            entry.update(fields, updated_at=time.time())
+
         def takeover(name: str) -> dict[str, Any]:
-            entry["state"] = "takeover"
+            progress(state="takeover", stage="takeover")
             return self._stop_engine_for_update(name)
 
         try:
@@ -508,13 +520,17 @@ class NodeOperations:
             else:
                 result = self.engine_updates.apply(
                     engine, version, task_id=task_id, takeover=takeover, activate=self._activate_engine_binary,
+                    progress=progress,
                 )
         except Exception as error:  # noqa: BLE001
-            entry.update(state="failed", error=str(error)[:2000])
+            code = getattr(error, "code", "engine_update_failed")
+            progress(state="failed", error=str(error)[:2000], error_code=code)
+            if code in ENGINE_UPDATE_RETRYABLE:
+                entry["retry_at"] = entry["updated_at"] + ENGINE_UPDATE_RETRY_SEC
             if isinstance(error, NodeOpsError):
                 raise
             raise self._engine_update_error(error) from error
-        entry["state"] = "applied"
+        progress(state="applied", stage="done")
         return result
 
     def engine_update_rollback(self, params: dict[str, Any]) -> dict[str, Any]:

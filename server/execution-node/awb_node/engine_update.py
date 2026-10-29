@@ -108,10 +108,15 @@ class EngineRuntimeManager:
         self._lock = Lock()
         self._update_lock = Lock()
         self._draining: set[str] = set()
+        self._on_progress: Callable[..., None] | None = None
         self._state_path = self.root / "state.json"
         self._state = self._load_state()
         # 进程刚起还没有更新在跑，staging 里只可能是上个进程中途被停留下的半截下载。
         shutil.rmtree(self.root / "staging", ignore_errors=True)
+
+    def _report(self, **fields: Any) -> None:
+        if self._on_progress is not None:
+            self._on_progress(**fields)
 
     def _load_state(self) -> dict[str, Any]:
         try:
@@ -183,9 +188,18 @@ class EngineRuntimeManager:
             with self._urlopen(urllib.request.Request(url, headers={"User-Agent": "beatrice-engine-updater"}), timeout=120) as response:
                 # read1 每次至多一次 socket 读就返回，到点能立刻放弃；read(n) 会一直攒满 n 字节。
                 read = getattr(response, "read1", response.read)
+                headers = getattr(response, "headers", None)
+                try:
+                    total = int(headers.get("Content-Length") or 0) if headers is not None else 0
+                except (TypeError, ValueError):
+                    total = 0
+                done = 0
+                self._report(stage="downloading", downloaded_bytes=0, total_bytes=total or None)
                 with destination.open("wb") as handle:
                     while chunk := read(1024 * 1024):
                         handle.write(chunk)
+                        done += len(chunk)
+                        self._report(downloaded_bytes=done)
                         if time.monotonic() > deadline:
                             raise EngineUpdateError(
                                 f"download too slow: not finished within {_DOWNLOAD_DEADLINE_SEC // 60} minutes: {url}",
@@ -197,6 +211,7 @@ class EngineRuntimeManager:
     def _npm_metadata(self, package: str, version: str) -> tuple[dict[str, Any], str]:
         """返回 (元数据, 取到它的 registry)。"""
         failures: list[str] = []
+        self._report(stage="resolving")
         for registry in _npm_registries():
             url = f"{registry}/{package.replace('/', '%2f')}/{version}"
             try:
@@ -208,6 +223,7 @@ class EngineRuntimeManager:
             if not isinstance(value, dict) or not isinstance(value.get("dist"), dict):
                 failures.append(f"{registry}: invalid metadata")
                 continue
+            self._report(registry=registry)
             return value, registry
         raise EngineUpdateError(f"{package} package metadata unavailable: {'; '.join(failures)}", "resolve_failed")
 
@@ -228,6 +244,7 @@ class EngineRuntimeManager:
         prefix.mkdir(mode=0o755)
         package = staging / "claude-package.tgz"
         shutil.copy2(archive, package)
+        self._report(stage="installing")
         try:
             completed = self._run(
                 ["npm", "install", "--no-audit", "--no-fund", "--registry", registry, "--prefix", str(prefix), str(package)],
@@ -259,6 +276,7 @@ class EngineRuntimeManager:
         actual, _ = self._download_npm("@openai/codex", f"{version}-{suffix}", archive)
         target = staging / "release"
         target.mkdir(mode=0o755)
+        self._report(stage="extracting")
         # 包里还有语音、zsh 等附带资源（解开近 400MB），只取 bin/ 下的可执行文件。
         # codex-code-mode-host 必须和 codex 同目录：code mode 下的工具调用都由它执行。
         with tarfile.open(archive, "r:gz") as bundle:
@@ -278,6 +296,7 @@ class EngineRuntimeManager:
         return actual
 
     def _verify_binary(self, binary: Path, version: str) -> None:
+        self._report(stage="verifying")
         result = self._run([str(binary), "--version"], check=False, capture_output=True, text=True, timeout=30)
         output = f"{getattr(result, 'stdout', '')} {getattr(result, 'stderr', '')}"
         if getattr(result, "returncode", 1) != 0 or version not in output:
@@ -287,21 +306,29 @@ class EngineRuntimeManager:
         self, engine: str, version: str, *, task_id: str | None = None,
         takeover: Callable[[str], dict[str, Any]] | None = None,
         activate: Callable[[str, Path], None] | None = None,
+        progress: Callable[..., None] | None = None,
     ) -> dict[str, Any]:
         version = _version(version)
+        if progress is not None:
+            progress(stage="queued")
         with self._update_lock:
-            # 下载、校验放在排空之前：下载可能要好几分钟，这段时间新会话照常能开；
-            # 只有停旧守护进程、切版本那一下才拒新会话。
-            staged = None if self._up_to_date(engine, version) else self._stage(engine, version)
-            self.begin_drain(engine)
+            self._on_progress = progress
+            self._report(stage="resolving", registry=None, downloaded_bytes=None, total_bytes=None)
             try:
-                return self._apply_drained(
-                    engine, version, staged=staged, task_id=task_id, takeover=takeover, activate=activate
-                )
+                # 下载、校验放在排空之前：下载可能要好几分钟，这段时间新会话照常能开；
+                # 只有停旧守护进程、切版本那一下才拒新会话。
+                staged = None if self._up_to_date(engine, version) else self._stage(engine, version)
+                self.begin_drain(engine)
+                try:
+                    return self._apply_drained(
+                        engine, version, staged=staged, task_id=task_id, takeover=takeover, activate=activate
+                    )
+                finally:
+                    self.end_drain(engine)
+                    if staged is not None:
+                        shutil.rmtree(staged[0], ignore_errors=True)
             finally:
-                self.end_drain(engine)
-                if staged is not None:
-                    shutil.rmtree(staged[0], ignore_errors=True)
+                self._on_progress = None
 
     def _up_to_date(self, engine: str, version: str) -> bool:
         current = self.status()["engines"].get(engine, {}).get("current_version")

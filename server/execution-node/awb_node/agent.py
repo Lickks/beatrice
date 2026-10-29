@@ -8,12 +8,10 @@ import urllib.error
 import urllib.request
 from typing import Any, Callable
 
+from awb_common import node_ops
 from awb_node.node_credential import resolve_credential
 
 log = logging.getLogger("awb.node-agent")
-
-_ENGINE_UPDATE_RETRYABLE = frozenset({"resolve_failed", "download_failed", "download_timeout", "integrity_failed", "install_timeout", "install_failed"})
-_ENGINE_UPDATE_RETRY_SEC = 5 * 60
 
 
 class NodeAgentError(RuntimeError):
@@ -212,14 +210,14 @@ class NodeAgent:
             await asyncio.to_thread(self.apply_engine_update, payload)
         except Exception as error:  # noqa: BLE001
             code = getattr(error, "code", None)
-            retry = code in _ENGINE_UPDATE_RETRYABLE
+            retry = code in node_ops.ENGINE_UPDATE_RETRYABLE
             log.warning(
                 "engine update reconcile failed engine=%s code=%s: %s%s", payload.get("engine"), code, error,
-                f" (retry in {_ENGINE_UPDATE_RETRY_SEC // 60} min)" if retry else "",
+                f" (retry in {node_ops.ENGINE_UPDATE_RETRY_SEC // 60} min)" if retry else "",
             )
             if retry:
                 # 网络类失败过一会儿自动再试同一轮目标；其余（手工指定二进制、版本非法等）重试也不会好。
-                asyncio.get_running_loop().call_later(_ENGINE_UPDATE_RETRY_SEC, self._engine_reconcile_keys.discard, key)
+                asyncio.get_running_loop().call_later(node_ops.ENGINE_UPDATE_RETRY_SEC, self._engine_reconcile_keys.discard, key)
 
     async def register_once(self) -> dict[str, Any]:
         response = await asyncio.to_thread(
