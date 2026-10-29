@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, engine_auth
+from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, engine_auth, subscription_pool
 from awb_common.admin import platform_settings as platset
 
 TIMEOUT_SEC = 10.0
@@ -166,7 +166,9 @@ def test_model_connection(model_id: str) -> dict[str, Any]:
 
     if mode == engine_auth.MODE_SUBSCRIPTION:
         try:
-            oauth = engine_auth.load_oauth(refresh_if_needed=True)
+            oauth = engine_auth.load_oauth(
+                refresh_if_needed=True, account=subscription_pool.first_usable(ENGINE_CLAUDE)
+            )
         except Exception as exc:  # noqa: BLE001
             return _result(
                 ok=False,

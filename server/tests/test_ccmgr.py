@@ -442,7 +442,8 @@ def test_daemon_env_drops_server_secrets() -> None:
             assert "AWB_MYSQL_USER" not in env
             # operator identity stamped
             assert env["USER"] == "awb_alice"
-            assert env["AWB_OAUTH_REFRESH_URL"].endswith("/internal/claude/oauth/refresh")
+            # 带上 operator：节点按这个用户分到的池账号续 token
+            assert env["AWB_OAUTH_REFRESH_URL"].endswith(f"/internal/claude/oauth/refresh/{op.id}")
             assert env["AWB_OAUTH_REFRESH_SECRET"]
             # 会话回收由节点按空闲时长统一做，daemon 不收任何会话策略 env。
             assert "CC_MGR_MAX_LIVE_SESSIONS" not in env

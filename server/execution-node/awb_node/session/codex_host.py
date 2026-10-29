@@ -60,7 +60,7 @@ from typing import TYPE_CHECKING, Any
 
 from awb_common import daemon_probe
 from awb_common.config import Settings
-from awb_common.engine import codex_auth
+from awb_common.engine import ENGINE_CODEX, codex_auth, subscription_pool
 from awb_common.engine import codex_smart_subagent as smart_subagent
 from awb_common.engine.gateway_proxy import (
     ensure_codex_proxy_for_operator,
@@ -756,7 +756,7 @@ class CodexHost:
         login: dict[str, Any] | None = None
         if self._is_subscription_mode():
             try:
-                login = codex_auth.current_login()
+                login = codex_auth.current_login(subscription_pool.account_for(ENGINE_CODEX, operator_id))
             except codex_auth.CodexAuthError as e:
                 log_handle.close()
                 raise CodexError(e.message, e.code) from e
@@ -879,7 +879,12 @@ class CodexHost:
         """Answer a daemon's ``account/chatgptAuthTokens/refresh`` (it got a 401)."""
         if not self._is_subscription_mode():
             raise CodexError("codex is not in subscription mode", "codex_not_subscription")
-        login = codex_auth.refresh(stale_access_token=self._issued_tokens.get(operator_id))
+        # 用户刚被挪到别的号时，旧 token 不是新号的，refresh 直接给新号的 token——
+        # daemon 拿去就换了号。
+        login = codex_auth.refresh(
+            stale_access_token=self._issued_tokens.get(operator_id),
+            account=subscription_pool.account_for(ENGINE_CODEX, operator_id),
+        )
         if login is None:
             raise CodexError("平台 Codex 订阅登录续期失败，请管理员在节点上重新 codex login", "codex_refresh_failed")
         self._issued_tokens[operator_id] = login["accessToken"]
@@ -951,6 +956,26 @@ class CodexHost:
             if self.stop_daemon(operator_id):
                 stopped += 1
         return stopped
+
+    def switch_account(self, operator_id: str) -> bool:
+        """这个用户被挪到了别的订阅账号：把新号的 token 交给活着的 daemon。
+
+        登录是进程级的（``_hosted_login``），再登一次就换了号，不用重起、不打断别的
+        thread。交不进去就停掉 daemon，下次连上来按新号起。没在跑就什么都不用做。
+        """
+        with self._spawn_locks.lock(operator_id):
+            with self._lock:
+                op = self._op_refs.get(operator_id)
+            control = self.control_socket(operator_id)
+            if op is None or control is None or not self._daemon_running(operator_id, op):
+                return False
+            try:
+                login = codex_auth.current_login(subscription_pool.account_for(ENGINE_CODEX, operator_id))
+                self._hosted_login(operator_id, control, login)
+                return True
+            except (CodexError, codex_auth.CodexAuthError) as e:
+                log.warning("codex account switch failed, restarting daemon operator=%s: %s", operator_id, e)
+                return self.stop_daemon(operator_id)
 
     def stop_for_update(self, operators: list[Operator]) -> int:
         # 同 ccmgr:拿齐所有 operator 的锁,等在途 spawn 落定再停。

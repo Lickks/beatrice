@@ -430,8 +430,12 @@ def build_child_env(
     extra: dict[str, str] | None = None,
     source: dict[str, str] | None = None,
     engine: str = "claude",
+    subscription_account: str | None = None,
 ) -> dict[str, str]:
     """Build the env for a cc-mgr/Claude child from an allowlist.
+
+    ``subscription_account``: Claude 订阅模式下注入哪个池账号的 token（见
+    ``subscription_pool``）；只有 cc-mgr daemon 给，别的子进程不拿 token。
 
     Only keys on ``settings.isolation_env_allowlist`` plus optional
     ``ANTHROPIC_*`` gateway credentials (when enabled) pass through. Anything
@@ -540,7 +544,7 @@ def build_child_env(
     try:
         from awb_common.engine import engine_auth
 
-        out = engine_auth.finalize_child_env(out, engine)
+        out = engine_auth.finalize_child_env(out, engine, account=subscription_account)
     except Exception:
         # Gateway: never block child spawn on optional overlay.
         # Subscription: fail closed — do not leave lab ANTHROPIC_* on the child.

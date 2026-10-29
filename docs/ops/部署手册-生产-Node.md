@@ -54,6 +54,24 @@ Codex 走 ChatGPT 订阅，凭据来源与 Claude 同一个做法：物理机登
 
 在平台里同步、验证这份登录并切到订阅模式，要等容器就绪之后做，见 [1.10](#110-codex-chatgpt-订阅认证启用-codex-时必经)。出网要求见[附录 C](#附录-c-codex-订阅与出网)。
 
+#### 订阅账号池（可选，一台 Node 挂多个订阅账号）
+
+一个订阅账号的 5 小时额度不够用时，可以再挂几个账号。上面挂的 `/root/.claude`、`/codex-login` 就是池里的 `default` 账号，不用改；额外的账号放在池目录里。
+
+节点按用户分号：用户的 Claude / Codex 进程起来时，分到当前 5 小时用量最低的号，之后一直用它。这个号的 5 小时或每周额度用满后，节点在几分钟内把分在它上面的用户挪到别的号：Claude 会重起该用户的 Claude 进程（用户下一次发消息时按新号起来，会话内容不丢），Codex 直接换 token。所有号都用满时不挪，等重置。
+
+1. 在物理机建池目录（下文按 `/home/devops/beatrice-subscription-pool` 举例），下面分 `claude/`、`codex/` 两个子目录，一个账号一个子目录。子目录名只用字母、数字、`.`、`_`、`-`，不能叫 `default`。
+2. **【人工】** 逐个账号登录，由账号持有人完成：
+   - Claude：`CLAUDE_CONFIG_DIR=/home/devops/beatrice-subscription-pool/claude/<名字> claude auth login`
+   - Codex：`CODEX_HOME=/home/devops/beatrice-subscription-pool/codex/<名字> codex login --device-auth`
+3. 起容器时把池目录整个读写挂到 `/subscription-pool`（见 1.6）。容器内路径要换时用环境变量 `AWB_SUBSCRIPTION_POOL_DIR` 指定。
+4. 加号、删号：在物理机上建、删子目录即可，不用重启容器。删掉的号上的用户在下一轮检查时挪走。
+5. 每个账号目录同样只给一台 Node 用，原因同上。
+
+在管理端「节点 → 引擎」页，每个引擎下的「订阅账号池」表列出每个号的登录状态、5 小时用量、是否用满、分到几个用户。挂了账号池的引擎没有统一的 5 小时重置时刻，每人 5 小时 token 额度（管理端「用量额度」）改按最近 5 小时滚动计算。
+
+多人共用订阅账号、用多个账号绕开订阅额度，可能违反 Anthropic / OpenAI 的使用条款并导致封号，启用前由现场自行评估。
+
 ### 1.3 节点身份（不用提前建）
 
 **不需要先在管理端建节点。** 节点首次启动时自己生成一枚接入凭证并留在本机数据目录，起来直接向 CP 报到；CP 没见过这台节点，就在管理端「节点」页左侧列表顶部的「待审批」分组里挂一条，你批准即完成接入（见 [1.7](#17-批准节点)）。
@@ -152,6 +170,7 @@ docker run -d \
   -v /etc/beatrice/node-token.pub:/keys/node-token.pub:ro \
   -v /home/devops/.claude:/root/.claude \
   -v /home/devops/.codex:/codex-login \
+  -v /home/devops/beatrice-subscription-pool:/subscription-pool \
   beatrice-execution-node:<版本>
 ```
 
@@ -167,6 +186,7 @@ docker run -d \
 | `-v .../node-token.pub:ro` | 永远不就绪（`token_verifier` 为 false） |
 | `-v /home/devops/.claude:/root/.claude` | **不要加 `:ro`**。节点刷新订阅时要写回同一份凭据并创建 `.oauth_refresh.lock`，只读会让续期失败 |
 | `-v /home/devops/.codex:/codex-login` | 启用 Codex 时必加，不启用可以省略。挂整个目录、**不要加 `:ro`**：节点续期时由 codex 把新凭据写回 `auth.json`，只读会让续期失败。多个 Node 不要挂同一份登录目录。容器内路径要换时用环境变量 `AWB_CODEX_LOGIN_DIR` 指定 |
+| `-v /home/devops/beatrice-subscription-pool:/subscription-pool` | 只在用订阅账号池时加（见 1.2「订阅账号池」），不用可以省略。**不要加 `:ro`**，原因同上 |
 
 `--restart` 按现场规范可改。宿主 AppArmor 那两个开关见 1.1，容器内 `apparmor=unconfined` 不够。
 

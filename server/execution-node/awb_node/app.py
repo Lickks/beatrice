@@ -654,6 +654,29 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
         asyncio.create_task(codex_login_renew_loop())
 
+        def switch_exhausted_accounts() -> None:
+            """账号池：拉各账号余量，把分在用满账号上的用户挪走，让他们的 daemon 换号。"""
+            from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, engine_auth, subscription_pool
+
+            for engine, host in ((ENGINE_CLAUDE, ccmgr), (ENGINE_CODEX, codex_host)):
+                if engine_auth.get_mode(engine) != engine_auth.MODE_SUBSCRIPTION or not subscription_pool.pooled(engine):
+                    continue
+                subscription_pool.refresh_usage(engine)
+                for operator_id, _old, _new in subscription_pool.rebalance(engine):
+                    host.switch_account(operator_id)
+
+        async def subscription_pool_loop() -> None:
+            log = logging.getLogger("awb.subscription_pool")
+            while True:
+                # 与订阅余量缓存的有效期（180 秒）一致；Claude 的余量端点打得再勤会被限流。
+                await asyncio.sleep(180)
+                try:
+                    await asyncio.to_thread(switch_exhausted_accounts)
+                except Exception:  # noqa: BLE001 — 一轮失败不该拖垮节点
+                    log.exception("subscription pool pass failed")
+
+        asyncio.create_task(subscription_pool_loop())
+
         from awb_node.session.codex_host import codex_home_dir
         from awb_node.session.reclaim import live_operator_ids
         from awb_node.usage_meter import SCAN_INTERVAL_SEC, UsageMeter
@@ -751,13 +774,17 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             return JSONResponse(status_code=error.status or 502,
                                 content={"error": str(error), "code": error.code, "data": error.data})
 
-    @app.post("/internal/claude/oauth/refresh")
+    @app.post("/internal/claude/oauth/refresh/{operator_id}")
     async def claude_oauth_refresh(
+        operator_id: str,
         request: Request,
         payload: OAuthRefreshBody = Body(default_factory=OAuthRefreshBody),
         authorization: str | None = Header(default=None),
     ) -> Any:
-        """Loopback-only 401 callback for AWB-hosted cc-mgr. Never returns refreshToken."""
+        """Loopback-only 401 callback for AWB-hosted cc-mgr. Never returns refreshToken.
+
+        按这个用户分到的池账号续；用户刚被挪到别的号时给的就是新号的 token。
+        """
         if not _loopback_client(request):
             raise HTTPException(
                 status_code=403,
@@ -775,7 +802,10 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             stale = raw.strip()
         # 平台共享凭证过期时所有会话同时来等同一次刷新（最坏约 30s）：在线程里等，
         # 不占 anyio 池（同步路由和每个请求的鉴权都从那里取名额）。
-        token = await asyncio.to_thread(engine_auth.get_fresh_access_token, stale)
+        from awb_common.engine import subscription_pool
+
+        account = await asyncio.to_thread(subscription_pool.account_for, ENGINE_CLAUDE, operator_id)
+        token = await asyncio.to_thread(engine_auth.get_fresh_access_token, stale, account=account)
         if not token:
             return JSONResponse(
                 status_code=401,

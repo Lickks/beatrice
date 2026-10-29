@@ -143,7 +143,7 @@ CP `admin_*` RPC 分组：
 | `usage_report` | `session_id` 等会话标识、`model`、`usage`、`total_cost_usd?` | 客户端上报一轮产品对话的模型用量（cc-mgr / 桌面路径）。来源固定记成用户对话，客户端不能自选——来源决定要不要扣额度。会话已经 `usage_bind` 过时只同步 resume 标识、不计 token（返回 `reason: server_metered`），用量由节点从引擎调用记录入账 |
 | `usage_bind` | `session_id`, `engine_session_id` | 把引擎会话号（Claude CLI session uuid / Codex 根 threadId）绑到会话行；绑定后节点自己记这条会话的用量 |
 | `operator_usage` | `days?`（缺省 30）、`slim?` | 登录 operator 只读自己的用量。`slim` 是桌面用量页口径：只回 `daily` / `daily_by_model`（收窄到 30 天）/ `hourly` / `hourly_by_model`，跳过 totals、models、recent_turns 三条扫满 `days` 的聚合。管理员口径是 CP 的 `admin_operator_usage` |
-| `claude_subscription_usage` | `refresh?` / `force?` | 节点共享 Claude 订阅余量（5h / 周限）；token 不出节点 |
+| `claude_subscription_usage` | `refresh?` / `force?` | 这个用户分到的 Claude 订阅账号的余量（5h / 周限）；token 不出节点 |
 | `codex_subscription_usage` | `refresh?` / `force?` | 节点代查 Codex 订阅余量，返回形状与上游 `wham/usage` 一致（`rate_limit.primary_window` / `secondary_window` + `plan_type` + `credits`）；桌面不持票。口径是 OpenAI 的限流百分比窗口，不是 Claude 的 5 小时账单窗口。网关模式下没有订阅余量对象，返回不适用。另带 `myQuota`（与 `claude_subscription_usage` 同形）：那是平台自己的 5 小时额度闸，两个引擎烧同一份预算，与有没有 ChatGPT 订阅快照无关 |
 
 ### 客户端日志上报
@@ -194,7 +194,7 @@ CP `admin_*` RPC 分组：
 | `WebSocket /codex-app-server` | Node access token | Codex 对话与流式结果；审批封装在 app-server 协议里，无反向 RPC |
 | `WebSocket /term` | Node access token | 当前用户工作区终端；query 为 `workspace`、`cols?`、`rows?` |
 | `WebSocket /ssh-term` | Node access token | 已登记 SSH 主机的交互终端；query 为 `host`、`cwd?`、`cols?`、`rows?` |
-| `POST /internal/claude/oauth/refresh` | 仅 loopback + 内部 secret | cc-mgr 撞 401 时的换票回调，只返回 access token，永不返回 refresh token |
+| `POST /internal/claude/oauth/refresh/{operator_id}` | 仅 loopback + 内部 secret | cc-mgr 撞 401 时的换票回调，按这个用户分到的订阅账号续，只返回 access token，永不返回 refresh token |
 | `POST /internal/admin/sessions/{id}/stop` | Node credential 或 Node admin token | 停会话 |
 | `POST /internal/admin` | Node credential 或 Node admin token | 节点管理 RPC 总入口（CP 代理走这里；节点容器内的本机脚本用本机凭证） |
 | `GET /internal/admin/transfer/manifest` | Node admin token | 账号迁移（源）：流式吐出账号文件清单（路径、类型、大小、修改时间、权限、软链目标） |

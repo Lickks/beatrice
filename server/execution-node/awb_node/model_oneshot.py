@@ -40,7 +40,7 @@ import urllib.request
 from typing import Any
 
 from awb_common.engine import DEFAULT_ENGINE, ENGINE_CODEX, VALID_ENGINES, engine_auth
-from awb_common.engine import codex_auth
+from awb_common.engine import codex_auth, subscription_pool
 from awb_common.engine import models as modelsmod
 from awb_common.admin import platform_settings as platset
 from awb_common.store.base import Store
@@ -172,17 +172,18 @@ def resolve_model_candidates(
     return ordered
 
 
-def _oneshot_target(engine: str) -> tuple[str, dict[str, str], str]:
+def _oneshot_target(engine: str, account: str) -> tuple[str, dict[str, str], str]:
     """该引擎当前认证模式下的 Endpoint + headers + wire。
 
     Claude:订阅模式直连 Anthropic 官方;网关模式走平台网关,两者都是 Messages 协议。
     Codex:网关模式走平台网关的 Responses 协议(与 Claude 同一个 base/key,只换路径与
-    协议);订阅模式用节点挂载的平台 ChatGPT 登录直连 chatgpt.com。
+    协议);订阅模式用节点挂载的平台 ChatGPT 登录直连 chatgpt.com。订阅模式用的是
+    ``account``——这个用户分到的池账号,与他的会话烧同一个号。
     """
     if engine == ENGINE_CODEX:
         if engine_auth.get_mode(ENGINE_CODEX) == engine_auth.MODE_SUBSCRIPTION:
             try:
-                login = codex_auth.current_login()
+                login = codex_auth.current_login(account)
             except Exception as exc:  # noqa: BLE001 —— 凭证读取失败一律当作不可用
                 raise OneShotError(f"codex subscription auth unavailable: {exc}", "auth_invalid", 503) from exc
             return _chatgpt_target(login)
@@ -207,7 +208,7 @@ def _oneshot_target(engine: str) -> tuple[str, dict[str, str], str]:
     mode = engine_auth.get_mode(engine)
     if mode == engine_auth.MODE_SUBSCRIPTION:
         try:
-            oauth = engine_auth.load_oauth(refresh_if_needed=True)
+            oauth = engine_auth.load_oauth(refresh_if_needed=True, account=account)
         except Exception as exc:  # noqa: BLE001 —— 凭证读取失败一律当作不可用
             raise OneShotError(f"subscription auth unavailable: {exc}", "auth_invalid", 503) from exc
         token = str((oauth or {}).get("accessToken") or "").strip()
@@ -474,7 +475,8 @@ def run_oneshot(
     candidates = resolve_model_candidates(
         None if model is None else str(model), engine
     )[:MAX_MODEL_ATTEMPTS]
-    url, headers, wire = _oneshot_target(engine)
+    account = subscription_pool.account_for(engine, operator.id)
+    url, headers, wire = _oneshot_target(engine, account)
     efforts = _lowest_efforts(engine) if wire == WIRE_CHATGPT else {}
     started = time.monotonic()
 
@@ -490,7 +492,7 @@ def run_oneshot(
                 # 平台登录被宿主机 CLI 换代或吊销:让 codex 续期一次再试同一个模型,
                 # 与 daemon 遇 401 找 Server 要新 token 同口径。
                 renewed = codex_auth.refresh(
-                    stale_access_token=headers["Authorization"].removeprefix("Bearer ")
+                    stale_access_token=headers["Authorization"].removeprefix("Bearer "), account=account
                 )
                 if renewed is None:
                     raise

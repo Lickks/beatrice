@@ -9,8 +9,9 @@ token」（A3，Node 唯一 quota tracker）。
 用量增量在记账提交后由 ``record()`` 一次性并入；冷加载（桶不存在、窗口翻转、
 额度被改）才各做一次窗口 SUM。窗口跟共享订阅的 5 小时档对齐：先看 Claude 订阅
 快照的 ``fiveHour.resetsAt``，没有就看 Codex 订阅余量里 5 小时那一档的
-``reset_at``。订阅档是整档清零的：重置点一过、节点还没拿到下一档（缓存还没刷新，
-或者新一档要等有人发消息才开始），新一档就从最近那个重置点起算。连重置点都不知道
+``reset_at``。引擎挂了账号池（``subscription_pool``，多个订阅账号各有各的档）时
+这个引擎没有可对齐的档。订阅档是整档清零的：重置点一过、节点还没拿到下一档（缓存
+还没刷新，或者新一档要等有人发消息才开始），新一档就从最近那个重置点起算。连重置点都不知道
 （网关模式、节点刚起还没拉过订阅余量）才退化成最近 5 小时滚动窗口，起点按 10 分钟
 取整，桶在 10 分钟里保持有效。两个引擎共用一个桶，所以都在订阅模式时只能跟 Claude
 那一档对齐。订阅余量由节点自己按需刷新（见 ``awb_node.quota_stop.WindowRefresher``）。
@@ -194,6 +195,10 @@ def reset_passed() -> bool:
 
 
 def _snapshot_resets_at(snapshot: dict[str, Any] | None) -> int | None:
+    from awb_common.engine import ENGINE_CLAUDE, subscription_pool
+
+    if subscription_pool.pooled(ENGINE_CLAUDE):
+        return None  # 多个订阅账号各有各的 5 小时档，没有一个能代表全节点
     if snapshot is None:
         try:
             from awb_common.engine import engine_auth
@@ -217,8 +222,10 @@ def _snapshot_resets_at(snapshot: dict[str, Any] | None) -> int | None:
 def _codex_resets_at() -> int | None:
     """Codex 订阅余量缓存里 5 小时那一档的重置时刻；网关模式下缓存在切模式时已清空。"""
     try:
-        from awb_common.engine import codex_auth
+        from awb_common.engine import ENGINE_CODEX, codex_auth, subscription_pool
 
+        if subscription_pool.pooled(ENGINE_CODEX):
+            return None
         usage = codex_auth.cached_usage_snapshot()
     except Exception:
         return None

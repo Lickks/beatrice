@@ -67,15 +67,17 @@ def collect_secret_values(extra: dict[str, str] | None = None) -> tuple[str, ...
     for key in SECRET_ENV_KEYS:
         _add(found, src.get(key) or os.environ.get(key))
     try:
-        from awb_common.engine import engine_auth
+        from awb_common.engine import ENGINE_CLAUDE, engine_auth, subscription_pool
 
-        oauth = engine_auth.load_oauth(refresh_if_needed=False)
         _add(found, engine_auth.oauth_refresh_secret())
+        # 账号池里每个号的 token 都收：别人分到的号同样不能从输出里漏出去。
+        for account in subscription_pool.accounts(ENGINE_CLAUDE):
+            oauth = engine_auth.load_oauth(refresh_if_needed=False, account=account)
+            if isinstance(oauth, dict):
+                _add(found, oauth.get("accessToken"))
+                _add(found, oauth.get("refreshToken"))
     except Exception:  # noqa: BLE001
-        oauth = None
-    if isinstance(oauth, dict):
-        _add(found, oauth.get("accessToken"))
-        _add(found, oauth.get("refreshToken"))
+        pass
     # Codex 的平台 ChatGPT 登录与 Claude 那份同等敏感：节点挂载的宿主 auth.json 里
     # access / refresh / id token 都收（account_id 从 id_token 解得出来）。
     try:

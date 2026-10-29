@@ -244,7 +244,7 @@ def test_build_child_env_subscription_skips_proxy() -> None:
             "ANTHROPIC_MODEL": "claude-sonnet-4-5",
         }
         out = build_child_env(
-            settings, unix_user="awb_alice", home_dir=home, source=source
+            settings, unix_user="awb_alice", home_dir=home, source=source, subscription_account="default"
         )
         assert out.get("CLAUDE_CODE_OAUTH_TOKEN") == "at-live"
         assert "ANTHROPIC_API_KEY" not in out
@@ -1891,7 +1891,8 @@ def test_build_child_env_per_engine_modes_coexist() -> None:
         }
 
         claude_env = build_child_env(
-            settings, unix_user="awb_alice", home_dir=home, source=source, engine="claude"
+            settings, unix_user="awb_alice", home_dir=home, source=source, engine="claude",
+            subscription_account="default",
         )
         codex_env = build_child_env(
             settings, unix_user="awb_alice", home_dir=home, source=source, engine="codex"

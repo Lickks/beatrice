@@ -339,18 +339,21 @@ class RpcRouter:
         return data
 
     def claude_subscription_usage(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """节点共享 Claude 订阅余量（5h / 周限）+ 本账号在当前 5h 档的 token 额度。
+        """这个用户分到的 Claude 订阅账号的余量（5h / 周限）+ 本账号在当前 5h 档的 token 额度。
 
-        订阅那份是全节点共用的，``myQuota`` 是登录账号自己的。两者共用同一个
-        5 小时档，桌面卡片里并排两条进度条同起同落。token 不出节点。
+        订阅那份是这个订阅账号上所有人共用的（节点挂了账号池时按用户分号，见
+        ``subscription_pool``），``myQuota`` 是登录账号自己的。只有一个订阅账号时两者
+        共用同一个 5 小时档，桌面卡片里并排两条进度条同起同落。token 不出节点。
         """
         require_operator(ctx)
         assert ctx.operator is not None
-        from awb_common.engine import ENGINE_CODEX, engine_auth
+        from awb_common.engine import ENGINE_CLAUDE, engine_auth, subscription_pool
         from awb_common.quota import token as token_quota
 
         force = bool(params.get("force") or params.get("refresh"))
-        snapshot = engine_auth.subscription_usage_snapshot(force=force)
+        snapshot = engine_auth.subscription_usage_snapshot(
+            force=force, account=subscription_pool.current(ENGINE_CLAUDE, ctx.operator.id)
+        )
         status = token_quota.status(ctx.operator, self.store, snapshot=snapshot)
         my_quota = (
             {
@@ -371,8 +374,8 @@ class RpcRouter:
         ``chatgpt.com/backend-api/wham/usage``:``rate_limit.primary_window`` /
         ``secondary_window`` + ``plan_type`` + ``credits``。桌面侧解析与渲染读这个形状。
 
-        数据来自节点挂载的平台 codex 登录(``codex_auth.usage_snapshot``,180 s 缓存),
-        不经 operator 的 daemon。网关模式下没有订阅对象,取不到时如实报不可用,不伪造 0 值。
+        数据来自这个用户分到的那份平台 codex 登录(``codex_auth.usage_snapshot``,180 s
+        缓存;账号池见 ``subscription_pool``),不经 operator 的 daemon。网关模式下没有订阅对象,取不到时如实报不可用,不伪造 0 值。
 
         ``myQuota``(本账号在当前 5 小时档的 token 额度)是平台自己的额度闸,按
         operator 汇总 ``turns`` 表用量,两个引擎烧的是同一个每人 5 小时预算(见
@@ -380,7 +383,7 @@ class RpcRouter:
         """
         require_operator(ctx)
         assert ctx.operator is not None
-        from awb_common.engine import ENGINE_CODEX, codex_auth, engine_auth
+        from awb_common.engine import ENGINE_CODEX, codex_auth, engine_auth, subscription_pool
         from awb_common.quota import token as token_quota
 
         status = token_quota.status(ctx.operator, self.store)
@@ -408,7 +411,7 @@ class RpcRouter:
             # 网关模式下取不到订阅快照是预期稳态，客户端会周期轮询，不留日志。
             unavailable["reason"] = "gateway_mode_no_subscription"
             return unavailable
-        usage = codex_auth.usage_snapshot()
+        usage = codex_auth.usage_snapshot(subscription_pool.current(ENGINE_CODEX, ctx.operator.id))
         if usage is None:
             unavailable["reason"] = "codex_usage_unavailable"
             return unavailable

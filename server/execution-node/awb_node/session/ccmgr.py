@@ -96,13 +96,18 @@ _WORKDIR_ERROR_CODE = "INVALID_PARAMS"
 _WORKDIR_FIELDS = frozenset({"cwd", "additionalDirectories"})
 
 
-def _oauth_refresh_child_env(port: int) -> dict[str, str]:
-    """Loopback refresh URL + daemon secret. URL is not a credential."""
+def _oauth_refresh_child_env(port: int, operator_id: str) -> dict[str, str]:
+    """Loopback refresh URL + daemon secret. URL is not a credential.
+
+    URL 带上 operator：续 token 时节点按这个用户分到的池账号去续（见 ``subscription_pool``）。
+    """
+    from urllib.parse import quote
+
     from awb_common.engine import engine_auth
 
     return {
         "AWB_OAUTH_REFRESH_URL": (
-            f"http://127.0.0.1:{int(port)}/internal/claude/oauth/refresh"
+            f"http://127.0.0.1:{int(port)}/internal/claude/oauth/refresh/{quote(operator_id, safe='')}"
         ),
         "AWB_OAUTH_REFRESH_SECRET": engine_auth.oauth_refresh_secret(),
     }
@@ -381,12 +386,20 @@ class CcMgrHost:
         cc_mgr_log_level = (os.environ.get("AWB_CC_MGR_LOG_LEVEL") or "").strip()
         if cc_mgr_log_level:
             extra["CC_MGR_LOG_LEVEL"] = cc_mgr_log_level
-        extra.update(_oauth_refresh_child_env(self._settings.port))
+        extra.update(_oauth_refresh_child_env(self._settings.port, op_id))
+        from awb_common.engine import ENGINE_CLAUDE, engine_auth, subscription_pool
+
+        account = (
+            subscription_pool.account_for(ENGINE_CLAUDE, op_id)
+            if engine_auth.get_mode(ENGINE_CLAUDE) == engine_auth.MODE_SUBSCRIPTION
+            else None
+        )
         child_env = build_child_env(
             self._settings,
             unix_user=(op.unix_user if op else self._settings.isolation_user_prefix + "op"),
             home_dir=Path(op.home_dir) if (op and op.home_dir) else self._settings.cc_mgr_dir,
             extra=extra,
+            subscription_account=account,
         )
         if "AWB_OAUTH_REFRESH_URL" not in child_env:
             child_env["AWB_OAUTH_REFRESH_URL"] = extra["AWB_OAUTH_REFRESH_URL"]
@@ -646,6 +659,15 @@ class CcMgrHost:
             if self.stop_daemon(operator_id):
                 stopped += 1
         return stopped
+
+    def switch_account(self, operator_id: str) -> bool:
+        """这个用户被挪到了别的订阅账号：停掉 daemon，下次连上来按新号起。
+
+        token 是 daemon 起来时放进 env 的，各会话的 claude 进程都继承这一份，换号只能
+        重起。只在旧号用满时挪，那时这个用户的会话在旧号上本来也跑不动了。
+        """
+        with self._spawn_locks.lock(operator_id):
+            return self.stop_daemon(operator_id)
 
     def stop_for_update(self, operators: list[Operator]) -> int:
         # 拿齐所有 operator 的锁：等在途的 spawn 落定再停，之后的 ensure_daemon

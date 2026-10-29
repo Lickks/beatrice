@@ -38,7 +38,7 @@ def _patch_target(
 ) -> None:
     """把 endpoint 解析短路成一个假的网关地址 —— 单测不碰真凭证/真网络。"""
     monkeypatch.setattr(
-        model_oneshot, "_oneshot_target", lambda engine: (url, {}, wire)
+        model_oneshot, "_oneshot_target", lambda engine, account: (url, {}, wire)
     )
 
 
@@ -464,7 +464,7 @@ def _codex_subscription(monkeypatch: pytest.MonkeyPatch, logins: list[dict[str, 
         "get_mode",
         lambda engine="claude": "claude_subscription" if engine == "codex" else "gateway",
     )
-    monkeypatch.setattr(model_oneshot.codex_auth, "current_login", lambda: logins[0])
+    monkeypatch.setattr(model_oneshot.codex_auth, "current_login", lambda account="default": logins[0])
     monkeypatch.setattr(
         model_oneshot.modelsmod,
         "list_models",
@@ -548,7 +548,7 @@ def test_codex_subscription_renews_the_login_once_on_401(monkeypatch: pytest.Mon
     monkeypatch.setattr(
         model_oneshot.codex_auth,
         "refresh",
-        lambda *, stale_access_token: stale.append(stale_access_token) or renewed,
+        lambda *, stale_access_token, account: stale.append(stale_access_token) or renewed,
     )
     tokens: list[str] = []
 
@@ -624,7 +624,7 @@ def test_codex_subscription_without_a_login_never_uses_claude(monkeypatch: pytes
     """节点没挂平台 ChatGPT 登录:如实报认证不可用,不许悄悄改用 Claude 或网关凭证。"""
     _codex_subscription(monkeypatch, [_SUB_LOGIN])
 
-    def _no_login() -> Any:
+    def _no_login(account: str = "default") -> Any:
         raise model_oneshot.codex_auth.CodexAuthError("missing", "codex_subscription_not_configured")
 
     monkeypatch.setattr(model_oneshot.codex_auth, "current_login", _no_login)

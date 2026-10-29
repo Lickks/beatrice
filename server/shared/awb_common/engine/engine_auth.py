@@ -11,6 +11,12 @@ Gateway children talk to the lab key via the local gateway proxy.
 Subscription children receive CLAUDE_CODE_OAUTH_* access env (never the
 refresh token) and talk to api.anthropic.com directly — no local/lab proxy.
 
+Several logins can share one node (``subscription_pool``): ``default`` is the
+mounted ``~/.claude`` / platform copy above, every other account is a pool dir
+``<pool>/claude/<name>/.credentials.json``. Everything that touches one login
+(read, write-back, refresh lock, proactive renewal, usage cache) takes an
+``account``; the defaults mean ``default``.
+
 Access-token lifetime is owned here, matching Cindy's host refresher:
 spawn injects the current access token without waiting; mid-turn 401s call
 ``refresh_access_token(stale_token=...)`` on loopback and retry the same turn.
@@ -32,7 +38,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
+from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, subscription_pool
+from awb_common.engine.subscription_pool import PRIMARY
 
 log = logging.getLogger("awb.engine_auth")
 
@@ -138,17 +145,16 @@ _catalog_cache_at: float = 0.0
 _catalog_cache_source: str = "static"
 _catalog_last_source: str = "static"
 _catalog_last_error: str | None = None
-_proactive_timer: threading.Timer | None = None
-_refresh_inflight = False
+_proactive_timers: dict[str, threading.Timer] = {}
+_refresh_inflight: set[str] = set()
 _refresh_cond = threading.Condition(_lock)
 _refresh_secret: str | None = None
 # 同一枚 refresh token 连续被上游拒绝后的冷却(生产实测 token 端点可按来源
 # 整段拒绝、回裸 403;无冷却会在故障窗口内对同一枚 token 空砸数千次)。
 REFRESH_FAIL_BACKOFF_BASE_SEC = 5.0
 REFRESH_FAIL_BACKOFF_MAX_SEC = 300.0
-_refresh_fail_token: str | None = None
-_refresh_fail_count = 0
-_refresh_fail_until = 0.0  # time.monotonic()
+# refresh token → (连续失败次数, 冷却到 time.monotonic())
+_refresh_fail: dict[str, tuple[int, float]] = {}
 # refresh token 被上游撤销(invalid_grant)= 登录已掉,重试没有意义:冷却一整天。
 # 冷却只锁这一枚 token,重新登录换了 refresh token 就立即恢复。
 REFRESH_REVOKED_BACKOFF_SEC = 24 * 3600.0
@@ -156,15 +162,24 @@ REFRESH_REVOKED_BACKOFF_SEC = 24 * 3600.0
 # 键 = (端点, token 指纹),值 = 失效时刻;token 换代(重新登录 / 刷新成功)自然不命中。
 REJECTED_TOKEN_TTL_SEC = 3600.0
 _rejected_tokens: dict[tuple[str, str], float] = {}
-_last_write_error: str | None = None
-_usage_cache: dict[str, Any] | None = None
-_usage_cache_at: float = 0.0
-_usage_cache_fingerprint: str | None = None
-_usage_in_flight = False
-_usage_backoff_until: float = 0.0
-_usage_backoff_sec: float = USAGE_BACKOFF_INITIAL_SEC
+_last_write_error: dict[str, str] = {}
 _claude_code_version: str | None = None
 _claude_code_version_probed = False
+
+
+@dataclass
+class _UsageState:
+    """一个账号的订阅余量缓存（未文档化端点，按账号各自限流退避）。"""
+
+    cache: dict[str, Any] | None = None
+    at: float = 0.0
+    fingerprint: str | None = None
+    in_flight: bool = False
+    backoff_until: float = 0.0
+    backoff_sec: float = USAGE_BACKOFF_INITIAL_SEC
+
+
+_usage: dict[str, _UsageState] = {}
 
 
 @dataclass
@@ -175,6 +190,8 @@ class EngineAuthStatus:
     gateway_base: str | None = None
     subscription: dict[str, Any] = field(default_factory=dict)
     error: str | None = None
+    #: 账号池（``subscription_pool.overview``）；池里没有额外账号时为空。
+    pool: list[dict[str, Any]] = field(default_factory=list)
 
     def to_public(self) -> dict[str, Any]:
         return {
@@ -185,6 +202,7 @@ class EngineAuthStatus:
             "subscription": self.subscription,
             "error": self.error,
             "modes": list(VALID_MODES),
+            "pool": self.pool,
         }
 
 
@@ -357,13 +375,13 @@ def _try_acquire_lock_once(lock_dir: Path) -> bool:
         return False
 
 
-def _acquire_oauth_lock() -> _OAuthLockHandle | None:
+def _acquire_oauth_lock(account: str) -> _OAuthLockHandle | None:
     """Lock the authoritative credential store against concurrent refreshers.
 
     Lock dir is the same directory as the authoritative credential file, so the
     host Claude Code and this Node share one lock (proper-lockfile semantics).
     """
-    lock_dir = _authority_path().parent
+    lock_dir = _authority_path(account).parent
     try:
         lock_dir.mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -578,8 +596,26 @@ def _host_credential_blob_path() -> Path | None:
     return None
 
 
-def _authority_path() -> Path:
-    """Authoritative credential file: mounted host ~/.claude blob or platform copy."""
+def _pool_blob(account: str) -> Path:
+    return subscription_pool.account_dir(ENGINE_CLAUDE, account) / ".credentials.json"
+
+
+def _account_blob_path(account: str) -> Path | None:
+    """这个账号已有的登录文件；``default`` 走挂载扫描，池账号就是它目录里那份。"""
+    if account == PRIMARY:
+        return _host_credential_blob_path()
+    path = _pool_blob(account)
+    try:
+        return path if path.is_file() else None
+    except OSError:
+        return None
+
+
+def _authority_path(account: str = PRIMARY) -> Path:
+    """Authoritative credential file: mounted host ~/.claude blob or platform copy
+    for ``default``; the pool dir's own blob for every other account."""
+    if account != PRIMARY:
+        return _pool_blob(account)
     host_path = _host_credential_blob_path()
     if host_path is not None:
         return host_path
@@ -597,14 +633,17 @@ def _classify_store_error(exc: OSError) -> str:
     return f"宿主 Claude 登录目录写回失败: {exc}"
 
 
-def _set_last_write_error(message: str | None) -> None:
-    global _last_write_error
-    _last_write_error = message
+def _set_last_write_error(message: str | None, account: str) -> None:
+    with _lock:
+        if message:
+            _last_write_error[account] = message
+        else:
+            _last_write_error.pop(account, None)
 
 
-def _probe_authority_store() -> dict[str, Any]:
+def _probe_authority_store(account: str = PRIMARY) -> dict[str, Any]:
     """Non-destructive probe of the authoritative credential store."""
-    host_path = _host_credential_blob_path()
+    host_path = _account_blob_path(account)
     if host_path is None:
         return {
             "mounted": False,
@@ -657,10 +696,10 @@ def _log_authority_probe() -> None:
     log.error("host Claude login store not writable at %s: %s", probe["path"], probe["reason"])
 
 
-def _write_authority_blob(oauth: dict[str, Any], *, actor: str) -> None:
+def _write_authority_blob(oauth: dict[str, Any], *, actor: str, account: str) -> None:
     """Write oauth into the authoritative credential file, keeping other blob
     fields (mcpOAuth etc.) intact — same store Claude Code shares on the host."""
-    path = _authority_path()
+    path = _authority_path(account)
     blob: dict[str, Any] = {}
     orig_uid: int | None = None
     orig_gid: int | None = None
@@ -707,13 +746,22 @@ def _write_authority_blob(oauth: dict[str, Any], *, actor: str) -> None:
         except OSError:
             pass
         message = _classify_store_error(e)
-        _set_last_write_error(message)
+        _set_last_write_error(message, account)
         log.error("%s", message)
         raise OSError(message) from e
-    _set_last_write_error(None)
+    _set_last_write_error(None, account)
 
 
-def load_oauth(*, refresh_if_needed: bool = True) -> dict[str, Any] | None:
+def account_configured(account: str) -> bool:
+    """这个账号有可用的登录（只读文件，不刷新）。"""
+    try:
+        oauth = _load_oauth_raw(account)
+    except RuntimeError:  # 还没 configure：平台副本无处可读，等于没有登录
+        return False
+    return bool(oauth and oauth.get("accessToken"))
+
+
+def load_oauth(*, refresh_if_needed: bool = True, account: str = PRIMARY) -> dict[str, Any] | None:
     """Load platform subscription oauth.
 
     Resolution order:
@@ -724,15 +772,15 @@ def load_oauth(*, refresh_if_needed: bool = True) -> dict[str, Any] | None:
     endpoint. An already-expired access token is still returned so the caller
     can start; mid-turn 401 uses ``refresh_access_token(force=True)``.
     """
-    oauth = _load_oauth_raw()
+    oauth = _load_oauth_raw(account)
     if oauth is None:
         return None
     if refresh_if_needed:
-        oauth = _maybe_refresh(oauth, block=False)
+        oauth = _maybe_refresh(oauth, block=False, account=account)
     return oauth
 
 
-def _load_oauth_raw() -> dict[str, Any] | None:
+def _load_oauth_raw(account: str = PRIMARY) -> dict[str, Any] | None:
     """Read the current secret without talking to Anthropic.
 
     Authoritative source is the mounted host ``~/.claude`` credential blob when
@@ -741,7 +789,7 @@ def _load_oauth_raw() -> dict[str, Any] | None:
     copy it into the platform store — a second refresh token copy is exactly
     the two-consumer conflict this module avoids.
     """
-    blob_path = _host_credential_blob_path()
+    blob_path = _account_blob_path(account)
     if blob_path is not None:
         try:
             text = blob_path.read_text(encoding="utf-8").strip()
@@ -753,6 +801,8 @@ def _load_oauth_raw() -> dict[str, Any] | None:
         except (OSError, json.JSONDecodeError, ValueError) as e:
             log.warning("host subscription secret unreadable %s: %s", blob_path, e)
             return None
+    if account != PRIMARY:
+        return None
     global _oauth_cache
     with _lock:
         if _oauth_cache is not None:
@@ -771,12 +821,12 @@ def _load_oauth_raw() -> dict[str, Any] | None:
         return dict(oauth) if oauth else None
 
 
-def save_oauth(raw: Any, *, actor: str = "admin") -> dict[str, Any]:
+def save_oauth(raw: Any, *, actor: str = "admin", account: str = PRIMARY) -> dict[str, Any]:
     global _oauth_cache, _catalog_cache, _catalog_cache_at, _catalog_last_error
     oauth = _normalize_oauth(raw)
-    if _host_credential_blob_path() is not None:
+    if account != PRIMARY or _host_credential_blob_path() is not None:
         # 权威是宿主挂载文件:写回宿主 blob,保留 mcpOAuth 等其它字段。
-        _write_authority_blob(oauth, actor=actor)
+        _write_authority_blob(oauth, actor=actor, account=account)
     else:
         path = secrets_path()
         payload = {
@@ -796,16 +846,18 @@ def save_oauth(raw: Any, *, actor: str = "admin") -> dict[str, Any]:
         except OSError:
             pass
     with _lock:
-        _oauth_cache = dict(oauth)
+        if account == PRIMARY:
+            _oauth_cache = dict(oauth)
         _catalog_cache = None
         _catalog_cache_at = 0.0
         _catalog_last_error = None
-    _clear_usage_cache()
-    _schedule_proactive_renewal(oauth)
+    _clear_usage_cache(account)
+    _schedule_proactive_renewal(oauth, account)
     return public_subscription_meta(oauth)
 
 
 def clear_oauth(*, actor: str = "admin") -> None:
+    """清掉 ``default`` 账号的登录（管理端「清除凭据」）；池账号在物理机上删目录。"""
     global _oauth_cache, _catalog_cache, _catalog_cache_at, _catalog_last_error
     host_path = _host_credential_blob_path()
     if host_path is not None:
@@ -851,10 +903,10 @@ def clear_oauth(*, actor: str = "admin") -> None:
             except OSError:
                 pass
             message = _classify_store_error(e)
-            _set_last_write_error(message)
+            _set_last_write_error(message, PRIMARY)
             log.error("%s", message)
             raise OSError(message) from e
-        _set_last_write_error(None)
+        _set_last_write_error(None, PRIMARY)
     else:
         path = secrets_path()
         try:
@@ -867,15 +919,17 @@ def clear_oauth(*, actor: str = "admin") -> None:
         _catalog_cache = None
         _catalog_cache_at = 0.0
         _catalog_last_error = None
-    _clear_usage_cache()
-    _cancel_proactive_renewal()
+    _clear_usage_cache(PRIMARY)
+    _cancel_proactive_renewal(PRIMARY)
 
 
 def _attach_host_store_meta(meta: dict[str, Any]) -> dict[str, Any]:
     probe = _probe_authority_store()
     meta["host_store"] = probe
-    if _last_write_error:
-        meta["last_write_error"] = _last_write_error
+    with _lock:
+        write_error = _last_write_error.get(PRIMARY)
+    if write_error:
+        meta["last_write_error"] = write_error
     return meta
 
 
@@ -940,15 +994,15 @@ def _expiring_soon(oauth: dict[str, Any], *, now_ms: int | None = None) -> bool:
     return expires_at - now_ms <= REFRESH_SKEW_MS
 
 
-def _maybe_refresh(oauth: dict[str, Any], *, block: bool) -> dict[str, Any]:
+def _maybe_refresh(oauth: dict[str, Any], *, block: bool, account: str) -> dict[str, Any]:
     """Spawn-path refresh: never return None; background-refresh when not blocking."""
     if not _expiring_soon(oauth) or not oauth.get("refreshToken"):
-        _schedule_proactive_renewal(oauth)
+        _schedule_proactive_renewal(oauth, account)
         return oauth
     if not block:
-        _kick_background_refresh()
+        _kick_background_refresh(account)
         return oauth
-    refreshed = refresh_access_token(force=False)
+    refreshed = refresh_access_token(force=False, account=account)
     return refreshed or oauth
 
 
@@ -956,7 +1010,8 @@ def _refresh_backoff_active(refresh_token: Any) -> bool:
     if not refresh_token:
         return False
     with _lock:
-        return _refresh_fail_token == refresh_token and time.monotonic() < _refresh_fail_until
+        entry = _refresh_fail.get(refresh_token)
+    return entry is not None and time.monotonic() < entry[1]
 
 
 def _note_refresh_result(refresh_token: Any, *, ok: bool, revoked: bool = False) -> None:
@@ -967,34 +1022,29 @@ def _note_refresh_result(refresh_token: Any, *, ok: bool, revoked: bool = False)
     冷却只锁这一枚 token——宿主/别的实例把凭证文件换代后,新 token 不受
     影响,下一次调用立即恢复正常刷新。
     """
-    global _refresh_fail_token, _refresh_fail_count, _refresh_fail_until
+    if not refresh_token:
+        return
     with _lock:
-        if ok or not refresh_token:
-            _refresh_fail_token = None
-            _refresh_fail_count = 0
-            _refresh_fail_until = 0.0
+        if ok:
+            _refresh_fail.pop(refresh_token, None)
             return
         if revoked:
-            _refresh_fail_token = refresh_token
-            _refresh_fail_count = 1
-            _refresh_fail_until = time.monotonic() + REFRESH_REVOKED_BACKOFF_SEC
+            _refresh_fail[refresh_token] = (1, time.monotonic() + REFRESH_REVOKED_BACKOFF_SEC)
             return
-        if _refresh_fail_token != refresh_token:
-            _refresh_fail_token = refresh_token
-            _refresh_fail_count = 0
-        _refresh_fail_count += 1
+        count = _refresh_fail.get(refresh_token, (0, 0.0))[0] + 1
         # 指数封顶：失败上千次后 2**n 转 float 会溢出，冷却就再也设不上。
         delay = min(
-            REFRESH_FAIL_BACKOFF_BASE_SEC * (2 ** min(_refresh_fail_count - 1, 16)),
+            REFRESH_FAIL_BACKOFF_BASE_SEC * (2 ** min(count - 1, 16)),
             REFRESH_FAIL_BACKOFF_MAX_SEC,
         )
-        _refresh_fail_until = time.monotonic() + delay
+        _refresh_fail[refresh_token] = (count, time.monotonic() + delay)
 
 
 def refresh_access_token(
     *,
     stale_token: str | None = None,
     force: bool = False,
+    account: str = PRIMARY,
 ) -> dict[str, Any] | None:
     """Cindy-aligned getValidOAuth, serialized against every other refresher.
 
@@ -1008,14 +1058,13 @@ def refresh_access_token(
     ``force=True`` is the 401 path: still verifies the store has not already
     rotated before refreshing. Failure returns None — never the known-bad token.
     """
-    global _refresh_inflight
-    current = _load_oauth_raw()
+    current = _load_oauth_raw(account)
     if not current or not current.get("accessToken"):
         return None
     if stale_token and current.get("accessToken") != stale_token:
         return current
     if not force and not _expiring_soon(current):
-        _schedule_proactive_renewal(current)
+        _schedule_proactive_renewal(current, account)
         return current
     if not current.get("refreshToken"):
         return None if force else current
@@ -1024,9 +1073,9 @@ def refresh_access_token(
 
     owned = False
     with _refresh_cond:
-        while _refresh_inflight:
+        while account in _refresh_inflight:
             _refresh_cond.wait()
-        latest = _load_oauth_raw()
+        latest = _load_oauth_raw(account)
         if not latest or not latest.get("accessToken"):
             return None
         if stale_token and latest.get("accessToken") != stale_token:
@@ -1035,7 +1084,7 @@ def refresh_access_token(
             return latest
         if not latest.get("refreshToken"):
             return None if force else latest
-        _refresh_inflight = True
+        _refresh_inflight.add(account)
         owned = True
 
     lock = None
@@ -1044,21 +1093,21 @@ def refresh_access_token(
         # .oauth_refresh.lock,我们先持锁就会把它锁死。_refresh_inflight 已经挡住
         # 本进程的并发刷新,跨进程互斥由 CLI 自己遵守。
         if _refresh_via_cli_enabled():
-            via_cli = _refresh_via_cli(latest)
+            via_cli = _refresh_via_cli(latest, account)
             if via_cli is not None:
                 _note_refresh_result(latest.get("refreshToken"), ok=True)
                 # CLI 自己写回凭证文件、不经 save_oauth,下一轮预续期要在这里排。
-                _schedule_proactive_renewal(via_cli)
+                _schedule_proactive_renewal(via_cli, account)
                 return via_cli
 
-        lock = _acquire_oauth_lock()
+        lock = _acquire_oauth_lock(account)
         if lock is None:
             # Everyone is refreshing now (host or another instance holds the
             # lock). Poll the store for their write-back instead of burning a
             # second rotation — the winner usually lands within a second or two.
             for _ in range(LOCK_LOSER_POLL_ATTEMPTS + 1):
                 time.sleep(LOCK_LOSER_POLL_INTERVAL_MS)
-                polled = _load_oauth_raw()
+                polled = _load_oauth_raw(account)
                 if not polled or not polled.get("accessToken"):
                     continue
                 if stale_token and polled.get("accessToken") != stale_token:
@@ -1069,7 +1118,7 @@ def refresh_access_token(
         if lock.is_compromised():
             return None if force else latest
         # 锁内重读:别人若已换代,直接用,不再消耗一次轮换。
-        latest = _load_oauth_raw()
+        latest = _load_oauth_raw(account)
         if not latest or not latest.get("accessToken"):
             return None
         if stale_token and latest.get("accessToken") != stale_token:
@@ -1085,7 +1134,7 @@ def refresh_access_token(
         _note_refresh_result(
             latest.get("refreshToken"), ok=next_oauth is not None, revoked=invalid_grant
         )
-        post = _load_oauth_raw()
+        post = _load_oauth_raw(account)
         if (
             post
             and (
@@ -1099,7 +1148,7 @@ def refresh_access_token(
                 log.error("claude oauth refresh token revoked by server (invalid_grant)")
             return None if force else latest
         try:
-            save_oauth(next_oauth, actor="system-refresh")
+            save_oauth(next_oauth, actor="system-refresh", account=account)
         except Exception as e:  # noqa: BLE001
             log.error("persist refreshed oauth failed: %s", e)
             return None if force else latest
@@ -1109,13 +1158,17 @@ def refresh_access_token(
             lock.release()
         if owned:
             with _refresh_cond:
-                _refresh_inflight = False
+                _refresh_inflight.discard(account)
                 _refresh_cond.notify_all()
 
 
-def get_fresh_access_token(stale_token: str | None = None) -> str | None:
-    """401 callback helper: force-refresh and return only the access token."""
-    oauth = refresh_access_token(stale_token=stale_token, force=True)
+def get_fresh_access_token(stale_token: str | None = None, *, account: str = PRIMARY) -> str | None:
+    """401 callback helper: force-refresh and return only the access token.
+
+    ``stale_token`` 不是这个账号的（用户刚被挪到别的号）时，直接给这个账号的当前
+    token——那正是换号要的效果。
+    """
+    oauth = refresh_access_token(stale_token=stale_token, force=True, account=account)
     token = oauth.get("accessToken") if oauth else None
     if not isinstance(token, str) or not token.strip():
         return None
@@ -1131,36 +1184,36 @@ def oauth_refresh_secret() -> str:
         return _refresh_secret
 
 
-def _kick_background_refresh() -> None:
+def _kick_background_refresh(account: str) -> None:
     with _lock:
-        if _refresh_inflight:
+        if account in _refresh_inflight:
             return
     thread = threading.Thread(
         target=_background_refresh_worker,
+        args=(account,),
         name="awb-oauth-refresh",
         daemon=True,
     )
     thread.start()
 
 
-def _background_refresh_worker() -> None:
+def _background_refresh_worker(account: str) -> None:
     try:
-        refresh_access_token(force=False)
+        refresh_access_token(force=False, account=account)
     except Exception as e:  # noqa: BLE001
-        log.warning("background oauth refresh failed: %s", e)
+        log.warning("background oauth refresh failed (account=%s): %s", account, e)
 
 
-def _cancel_proactive_renewal() -> None:
-    global _proactive_timer
+def _cancel_proactive_renewal(account: str | None = None) -> None:
+    """取消一个账号的预续期；不给账号就全取消。"""
     with _lock:
-        timer = _proactive_timer
-        _proactive_timer = None
-    if timer is not None:
+        keys = list(_proactive_timers) if account is None else [account]
+        timers = [_proactive_timers.pop(k) for k in keys if k in _proactive_timers]
+    for timer in timers:
         timer.cancel()
 
 
-def _schedule_proactive_renewal(oauth: dict[str, Any] | None) -> None:
-    global _proactive_timer
+def _schedule_proactive_renewal(oauth: dict[str, Any] | None, account: str) -> None:
     if not oauth or not oauth.get("refreshToken"):
         return
     expires_at = oauth.get("expiresAt")
@@ -1170,11 +1223,11 @@ def _schedule_proactive_renewal(oauth: dict[str, Any] | None) -> None:
         (expires_at - int(time.time() * 1000) - REFRESH_SKEW_MS) / 1000.0,
         PROACTIVE_MIN_DELAY_SEC,
     )
-    _cancel_proactive_renewal()
-    timer = threading.Timer(delay_sec, _kick_background_refresh)
+    _cancel_proactive_renewal(account)
+    timer = threading.Timer(delay_sec, _kick_background_refresh, args=(account,))
     timer.daemon = True
     with _lock:
-        _proactive_timer = timer
+        _proactive_timers[account] = timer
     timer.start()
 
 
@@ -1190,7 +1243,7 @@ def _claude_binary() -> str | None:
     return shutil.which(name)
 
 
-def _refresh_via_cli(current: dict[str, Any]) -> dict[str, Any] | None:
+def _refresh_via_cli(current: dict[str, Any], account: str) -> dict[str, Any] | None:
     """让官方 CLI 自己刷,再从共享凭证文件读结果。
 
     不解析 CLI 输出——它只是触发器。判据是 access token 换没换:CLI 与本进程写的是
@@ -1213,7 +1266,7 @@ def _refresh_via_cli(current: dict[str, Any]) -> dict[str, Any] | None:
         "ANTHROPIC_BASE_URL",
     ):
         env.pop(key, None)
-    config_dir = _authority_path().parent
+    config_dir = _authority_path(account).parent
     env["HOME"] = str(config_dir.parent)
     env["CLAUDE_CONFIG_DIR"] = str(config_dir)
     try:
@@ -1228,7 +1281,7 @@ def _refresh_via_cli(current: dict[str, Any]) -> dict[str, Any] | None:
     except (OSError, subprocess.SubprocessError) as e:
         log.warning("claude oauth refresh via cli failed: %s", e)
         return None
-    after = _load_oauth_raw()
+    after = _load_oauth_raw(account)
     if not after or not after.get("accessToken"):
         return None
     # 只认 access token 换代。不能拿 expiresAt 变大当判据:_normalize_oauth 会把
@@ -1308,6 +1361,13 @@ def status(engine: str = ENGINE_CLAUDE) -> EngineAuthStatus:
     网关分支两个引擎一样（网关 base/key 是平台共享的一份）；订阅分支两侧都读宿主
     登录：Claude 是挂进来的 `~/.claude`，Codex 是挂进来的 `~/.codex`。
     """
+    st = _status(engine)
+    if subscription_pool.pooled(engine):
+        st.pool = subscription_pool.overview(engine)
+    return st
+
+
+def _status(engine: str) -> EngineAuthStatus:
     from awb_common.admin import platform_settings as ps
 
     mode = get_mode(engine)
@@ -1366,7 +1426,7 @@ def status(engine: str = ENGINE_CLAUDE) -> EngineAuthStatus:
         meta["source"] = None
     meta["host_candidates"] = [str(p) for p in host_credentials_candidates()[:6]]
     _attach_host_store_meta(meta)
-    if not meta["configured"]:
+    if not meta["configured"] and not subscription_pool.usable(ENGINE_CLAUDE):
         return EngineAuthStatus(
             mode=mode,
             ready=False,
@@ -1381,7 +1441,7 @@ def status(engine: str = ENGINE_CLAUDE) -> EngineAuthStatus:
             ),
         )
     host_store = meta.get("host_store") or {}
-    if host_store.get("mounted") and not host_store.get("writable"):
+    if meta["configured"] and host_store.get("mounted") and not host_store.get("writable"):
         return EngineAuthStatus(
             mode=mode,
             ready=False,
@@ -1415,6 +1475,8 @@ def _codex_subscription_status(mode: str) -> EngineAuthStatus:
             subscription={},
             error=str(e),
         )
+    if not meta.get("configured") and subscription_pool.usable(ENGINE_CODEX):
+        return EngineAuthStatus(mode=mode, ready=True, status="ready", gateway_base=None, subscription=meta)
     if not meta.get("configured"):
         return EngineAuthStatus(
             mode=mode,
@@ -1446,12 +1508,16 @@ def _codex_subscription_status(mode: str) -> EngineAuthStatus:
     )
 
 
-def finalize_child_env(env: dict[str, str], engine: str = ENGINE_CLAUDE) -> dict[str, str]:
+def finalize_child_env(
+    env: dict[str, str], engine: str = ENGINE_CLAUDE, *, account: str | None = None
+) -> dict[str, str]:
     """Adjust child env for the given engine's auth mode.
 
     Gateway: leave ANTHROPIC_* (possibly proxy-rewritten) alone.
-    Subscription: inject CLAUDE_CODE_OAUTH_* and strip gateway secrets so Claude
-    Code does not dual-auth against a lab gateway or local auth proxy.
+    Subscription: inject CLAUDE_CODE_OAUTH_* of ``account`` and strip gateway
+    secrets so Claude Code does not dual-auth against a lab gateway or local
+    auth proxy. ``account`` 是这个用户分到的号（``subscription_pool.account_for``），
+    只有真要跑 Claude 的 cc-mgr daemon 才给；不给就不注入 token。
 
     ``engine`` 必传对：``build_child_env`` 的 claude 与 codex 分支模式可能不同，
     在函数里再读一次平台级单值会让两边读到对方的档。
@@ -1471,7 +1537,7 @@ def finalize_child_env(env: dict[str, str], engine: str = ENGINE_CLAUDE) -> dict
             env.pop(k, None)
         return env
 
-    oauth = load_oauth(refresh_if_needed=True)
+    oauth = load_oauth(refresh_if_needed=True, account=account) if account else None
     # Drop gateway credentials / proxy rewrites; subscription talks to Anthropic
     # via Claude Code's native OAuth path (no ANTHROPIC_BASE_URL).
     # ANTHROPIC_DEFAULT_* 是按网关清单算的别名路由，先清掉；再按订阅目录重新钉死
@@ -1637,7 +1703,7 @@ def subscription_model_catalog(*, force_refresh: bool = False) -> list[dict[str,
             models = [dict(m) for m in _catalog_cache]
             source = _catalog_cache_source
     if models is None:
-        oauth = load_oauth(refresh_if_needed=True)
+        oauth = load_oauth(refresh_if_needed=True, account=subscription_pool.first_usable(ENGINE_CLAUDE))
         err: str | None = "missing_oauth"
         live: list[dict[str, Any]] = []
         token = str((oauth or {}).get("accessToken") or "")
@@ -1703,15 +1769,21 @@ def subscription_catalog_meta(*, force_refresh: bool = False) -> dict[str, Any]:
     }
 
 
-def _clear_usage_cache() -> None:
-    global _usage_cache, _usage_cache_at, _usage_cache_fingerprint
-    global _usage_backoff_until, _usage_backoff_sec
+def _clear_usage_cache(account: str | None = None) -> None:
+    """清一个账号的余量缓存；不给账号就全清。"""
     with _lock:
-        _usage_cache = None
-        _usage_cache_at = 0.0
-        _usage_cache_fingerprint = None
-        _usage_backoff_until = 0.0
-        _usage_backoff_sec = USAGE_BACKOFF_INITIAL_SEC
+        if account is None:
+            _usage.clear()
+        else:
+            _usage.pop(account, None)
+
+
+def _usage_state(account: str) -> _UsageState:
+    """调用方持 ``_lock``。"""
+    state = _usage.get(account)
+    if state is None:
+        state = _usage[account] = _UsageState()
+    return state
 
 
 def _to_finite_number(value: Any) -> float | None:
@@ -1976,32 +2048,31 @@ def _fetch_oauth_usage(oauth: dict[str, Any]) -> tuple[dict[str, Any] | None | s
     return snapshot, None
 
 
-def cached_subscription_usage_snapshot() -> dict[str, Any] | None:
+def cached_subscription_usage_snapshot(*, account: str = PRIMARY) -> dict[str, Any] | None:
     """已缓存的订阅余量，绝不发网络请求；没有缓存就返回 None。
 
-    token 额度判定要知道当前 5 小时档的边界，但它在发消息的热路径上，
-    不能为了一个未文档化的外部端点去等一次 HTTP。缓存由桌面每 3 分钟
-    拉一次的 ``subscription_usage_snapshot`` 填，这里只搭便车。
+    token 额度判定和账号池选号都要看余量，但都在热路径上，不能为了一个未文档化
+    的外部端点去等一次 HTTP。缓存由桌面每 3 分钟拉一次的
+    ``subscription_usage_snapshot`` 和节点的定时刷新填，这里只搭便车。
     """
     with _lock:
-        cached = dict(_usage_cache) if _usage_cache else None
+        state = _usage.get(account)
+        cached = dict(state.cache) if state is not None and state.cache else None
     if not cached:
         return None
     return _public_usage_snapshot(cached, subscription_type=None)
 
 
-def subscription_usage_snapshot(*, force: bool = False) -> dict[str, Any]:
-    """Node-shared Claude subscription windows. Never returns the OAuth token."""
-    global _usage_cache, _usage_cache_at, _usage_cache_fingerprint
-    global _usage_in_flight, _usage_backoff_until, _usage_backoff_sec
+def subscription_usage_snapshot(*, force: bool = False, account: str = PRIMARY) -> dict[str, Any]:
+    """One Claude subscription's windows. Never returns the OAuth token."""
     if get_mode() != MODE_SUBSCRIPTION:
         return _unavailable("gateway")
-    oauth = load_oauth(refresh_if_needed=True)
+    oauth = load_oauth(refresh_if_needed=True, account=account)
     if not oauth or not oauth.get("accessToken"):
-        _clear_usage_cache()
+        _clear_usage_cache(account)
         return _unavailable("missing_credentials")
     if _is_rejected("usage", str(oauth["accessToken"])):
-        _clear_usage_cache()
+        _clear_usage_cache(account)
         return _unavailable("unauthorized")
     fingerprint = _fingerprint(str(oauth["accessToken"]))
     subscription_type = (
@@ -2009,50 +2080,43 @@ def subscription_usage_snapshot(*, force: bool = False) -> dict[str, Any]:
     )
     now = time.monotonic()
     with _lock:
-        if _usage_cache_fingerprint and _usage_cache_fingerprint != fingerprint:
-            _usage_cache = None
-            _usage_cache_at = 0.0
-            _usage_cache_fingerprint = None
-            _usage_backoff_until = 0.0
-            _usage_backoff_sec = USAGE_BACKOFF_INITIAL_SEC
-        cached = dict(_usage_cache) if _usage_cache else None
-        cached_at = _usage_cache_at
-        backoff_until = _usage_backoff_until
-        in_flight = _usage_in_flight
-        fresh = cached is not None and (now - cached_at) < USAGE_CACHE_TTL_SEC
-        if cached and not force and (fresh or in_flight):
+        state = _usage_state(account)
+        if state.fingerprint and state.fingerprint != fingerprint:
+            state = _usage[account] = _UsageState()
+        cached = dict(state.cache) if state.cache else None
+        fresh = cached is not None and (now - state.at) < USAGE_CACHE_TTL_SEC
+        if cached and not force and (fresh or state.in_flight):
             return _public_usage_snapshot(cached, subscription_type=subscription_type)
-        if not force and now < backoff_until:
+        if not force and now < state.backoff_until:
             if cached:
                 return _public_usage_snapshot(cached, subscription_type=subscription_type)
             return _unavailable("rate_limited")
-        if in_flight and cached:
+        if state.in_flight and cached:
             return _public_usage_snapshot(cached, subscription_type=subscription_type)
-        _usage_in_flight = True
+        state.in_flight = True
     try:
         snapshot, reason = _fetch_oauth_usage(oauth)
         if snapshot == "empty":
-            _clear_usage_cache()
+            _clear_usage_cache(account)
             return _unavailable("empty")
         if isinstance(snapshot, dict):
             with _lock:
-                _usage_cache = dict(snapshot)
-                _usage_cache_at = time.monotonic()
-                _usage_cache_fingerprint = fingerprint
-                _usage_backoff_until = 0.0
-                _usage_backoff_sec = USAGE_BACKOFF_INITIAL_SEC
+                _usage[account] = _UsageState(
+                    cache=dict(snapshot), at=time.monotonic(), fingerprint=fingerprint
+                )
             return _public_usage_snapshot(
                 snapshot,
                 subscription_type=subscription_type,
             )
         if reason == "unauthorized":
-            _clear_usage_cache()
+            _clear_usage_cache(account)
             return _unavailable("unauthorized")
         if reason == "rate_limited":
             with _lock:
-                delay = _usage_backoff_sec
-                _usage_backoff_until = time.monotonic() + delay
-                _usage_backoff_sec = min(delay * 2.0, USAGE_BACKOFF_MAX_SEC)
+                state = _usage_state(account)
+                delay = state.backoff_sec
+                state.backoff_until = time.monotonic() + delay
+                state.backoff_sec = min(delay * 2.0, USAGE_BACKOFF_MAX_SEC)
             if cached:
                 return _public_usage_snapshot(cached, subscription_type=subscription_type)
             return _unavailable("rate_limited")
@@ -2061,6 +2125,6 @@ def subscription_usage_snapshot(*, force: bool = False) -> dict[str, Any]:
         return _unavailable(reason or "error")
     finally:
         with _lock:
-            _usage_in_flight = False
-
-
+            state = _usage.get(account)
+            if state is not None:
+                state.in_flight = False

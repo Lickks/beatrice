@@ -69,14 +69,11 @@ class EngineAuthTests(unittest.TestCase):
                 os.environ[k] = v
         engine_auth._cancel_proactive_renewal()  # type: ignore[attr-defined]
         engine_auth._oauth_cache = None  # type: ignore[attr-defined]
-        engine_auth._refresh_inflight = False  # type: ignore[attr-defined]
-        engine_auth._last_write_error = None  # type: ignore[attr-defined]
+        engine_auth._refresh_inflight.clear()  # type: ignore[attr-defined]
+        engine_auth._last_write_error.clear()  # type: ignore[attr-defined]
         engine_auth._clear_usage_cache()  # type: ignore[attr-defined]
-        engine_auth._usage_in_flight = False  # type: ignore[attr-defined]
         engine_auth._claude_code_version = None  # type: ignore[attr-defined]
-        engine_auth._refresh_fail_token = None  # type: ignore[attr-defined]
-        engine_auth._refresh_fail_count = 0  # type: ignore[attr-defined]
-        engine_auth._refresh_fail_until = 0.0  # type: ignore[attr-defined]
+        engine_auth._refresh_fail.clear()  # type: ignore[attr-defined]
         engine_auth._rejected_tokens.clear()  # type: ignore[attr-defined]
         self._tmpdir.cleanup()
 
@@ -168,7 +165,7 @@ class EngineAuthTests(unittest.TestCase):
             "ANTHROPIC_MODEL": "deepseek-v4-flash",
             "PATH": "/usr/bin",
         }
-        out = engine_auth.finalize_child_env(dict(env))
+        out = engine_auth.finalize_child_env(dict(env), account="default")
         self.assertEqual(out.get("CLAUDE_CODE_OAUTH_TOKEN"), "at-live")
         self.assertEqual(out.get("CLAUDE_CODE_ENTRYPOINT"), "claude-vscode")
         self.assertNotIn("ANTHROPIC_API_KEY", out)
@@ -176,6 +173,16 @@ class EngineAuthTests(unittest.TestCase):
         # model routing may remain / be defaulted
         self.assertTrue(out.get("ANTHROPIC_MODEL"))
         self.assertNotIn("rt", json.dumps(out))
+
+    def test_finalize_child_env_subscription_without_account_injects_no_token(self) -> None:
+        """不跑 Claude 的子进程（终端、探活）不拿订阅 token。"""
+        self.store.get_platform_setting.return_value = {"mode": engine_auth.MODE_SUBSCRIPTION}
+        engine_auth.save_oauth({"accessToken": "at-live", "refreshToken": "rt"})
+        out = engine_auth.finalize_child_env(
+            {"ANTHROPIC_API_KEY": "sk-lab", "CLAUDE_CODE_OAUTH_TOKEN": "stale", "PATH": "/usr/bin"}
+        )
+        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", out)
+        self.assertNotIn("ANTHROPIC_API_KEY", out)
 
     def test_finalize_child_env_subscription_ignores_leftover_proxy(self) -> None:
         """Even if a leftover proxy is registered, subscription must not use it."""
@@ -226,7 +233,7 @@ class EngineAuthTests(unittest.TestCase):
                 )
             ]
             with patch.object(engine_auth, "subscription_model_catalog", return_value=catalog):
-                out = engine_auth.finalize_child_env(dict(env))
+                out = engine_auth.finalize_child_env(dict(env), account="default")
             self.assertEqual(out.get("CLAUDE_CODE_OAUTH_TOKEN"), "at-live")
             self.assertNotIn("ANTHROPIC_API_KEY", out)
             self.assertNotIn("ANTHROPIC_AUTH_TOKEN", out)
@@ -478,7 +485,7 @@ class EngineAuthTests(unittest.TestCase):
         )
         kicked = {"n": 0}
         orig_kick = engine_auth._kick_background_refresh
-        engine_auth._kick_background_refresh = lambda: kicked.__setitem__("n", kicked["n"] + 1)  # type: ignore[assignment]
+        engine_auth._kick_background_refresh = lambda _account: kicked.__setitem__("n", kicked["n"] + 1)  # type: ignore[assignment]
         try:
             loaded = engine_auth.load_oauth(refresh_if_needed=True)
         finally:
@@ -563,7 +570,7 @@ class EngineAuthTests(unittest.TestCase):
             self.assertIsNone(engine_auth.refresh_access_token(stale_token="at-old", force=True))
             self.assertIsNone(engine_auth.refresh_access_token(stale_token="at-old", force=True))
             self.assertEqual(calls["n"], 1)
-            remaining = engine_auth._refresh_fail_until - time.monotonic()  # type: ignore[attr-defined]
+            remaining = engine_auth._refresh_fail["rt-revoked"][1] - time.monotonic()  # type: ignore[attr-defined]
             self.assertGreater(remaining, engine_auth.REFRESH_FAIL_BACKOFF_MAX_SEC * 10)
             engine_auth.save_oauth({"accessToken": "at-new", "refreshToken": "rt-relogin", "expiresAt": 1})
             engine_auth.refresh_access_token(force=True)
@@ -595,11 +602,10 @@ class EngineAuthTests(unittest.TestCase):
 
     def test_refresh_backoff_stays_capped_after_thousands_of_failures(self) -> None:
         # 生产 Node 02 失败到第 1024 次左右时 2**n 转 float 溢出，冷却失效后每几秒砸一次 token 端点。
-        engine_auth._refresh_fail_token = "rt-dead"  # type: ignore[attr-defined]
-        engine_auth._refresh_fail_count = 5000  # type: ignore[attr-defined]
+        engine_auth._refresh_fail["rt-dead"] = (5000, 0.0)  # type: ignore[attr-defined]
         engine_auth._note_refresh_result("rt-dead", ok=False)
         self.assertTrue(engine_auth._refresh_backoff_active("rt-dead"))
-        remaining = engine_auth._refresh_fail_until - time.monotonic()  # type: ignore[attr-defined]
+        remaining = engine_auth._refresh_fail["rt-dead"][1] - time.monotonic()  # type: ignore[attr-defined]
         self.assertLessEqual(remaining, engine_auth.REFRESH_FAIL_BACKOFF_MAX_SEC)
         self.assertGreater(remaining, engine_auth.REFRESH_FAIL_BACKOFF_MAX_SEC - 5)
 
@@ -652,7 +658,7 @@ class EngineAuthTests(unittest.TestCase):
         with patch("awb_common.engine.engine_auth._claude_binary", return_value="/usr/bin/claude"):
             # CLI 跑完但没换 token
             with patch("subprocess.run", return_value=MagicMock(returncode=0)):
-                out = engine_auth._refresh_via_cli(second)  # type: ignore[attr-defined]
+                out = engine_auth._refresh_via_cli(second, "default")  # type: ignore[attr-defined]
         self.assertIsNone(out)
 
     def test_refresh_via_cli_used_when_it_advances_expiry(self) -> None:
@@ -707,7 +713,7 @@ class EngineAuthTests(unittest.TestCase):
         scheduled: list[dict] = []
         with patch.object(engine_auth, "_refresh_via_cli", return_value=fresh):
             with patch.object(
-                engine_auth, "_schedule_proactive_renewal", side_effect=scheduled.append
+                engine_auth, "_schedule_proactive_renewal", side_effect=lambda oauth, _account: scheduled.append(oauth)
             ):
                 out = engine_auth.refresh_access_token(stale_token="at-old", force=True)
         self.assertEqual(out, fresh)
@@ -758,7 +764,7 @@ class EngineAuthTests(unittest.TestCase):
             with patch("awb_common.engine.engine_auth._claude_binary", return_value="/usr/bin/claude"):
                 with patch("subprocess.run", side_effect=fake_run):
                     engine_auth._refresh_via_cli(  # type: ignore[attr-defined]
-                        {"accessToken": "at", "refreshToken": "rt", "expiresAt": 1}
+                        {"accessToken": "at", "refreshToken": "rt", "expiresAt": 1}, "default"
                     )
         finally:
             os.environ.pop("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST", None)
@@ -803,19 +809,19 @@ class EngineAuthTests(unittest.TestCase):
 
     def test_oauth_lock_mutual_exclusion(self) -> None:
         self._write_host_cred("lock_home", {"accessToken": "at", "refreshToken": "rt"})
-        lock1 = engine_auth._acquire_oauth_lock()
+        lock1 = engine_auth._acquire_oauth_lock("default")
         self.assertIsNotNone(lock1)
         assert lock1 is not None
         # 锁被健康持有者占着,第二次拿不到(不重试,立即失败)。
         saved_retry = engine_auth.LOCK_RETRY_MAX
         engine_auth.LOCK_RETRY_MAX = 0
         try:
-            lock2 = engine_auth._acquire_oauth_lock()
+            lock2 = engine_auth._acquire_oauth_lock("default")
         finally:
             engine_auth.LOCK_RETRY_MAX = saved_retry
         self.assertIsNone(lock2)
         lock1.release()
-        lock3 = engine_auth._acquire_oauth_lock()
+        lock3 = engine_auth._acquire_oauth_lock("default")
         self.assertIsNotNone(lock3)
         assert lock3 is not None
         lock3.release()
@@ -1097,9 +1103,9 @@ class EngineAuthTests(unittest.TestCase):
             "source": "oauth-endpoint",
             "updatedAt": 1,
         }
-        engine_auth._usage_cache = cached  # type: ignore[attr-defined]
-        engine_auth._usage_cache_at = 0.0  # type: ignore[attr-defined]
-        engine_auth._usage_cache_fingerprint = engine_auth._fingerprint("at-1")  # type: ignore[attr-defined]
+        engine_auth._usage["default"] = engine_auth._UsageState(  # type: ignore[attr-defined]
+            cache=cached, at=0.0, fingerprint=engine_auth._fingerprint("at-1")
+        )
 
         def boom(*_a, **_k):
             raise urllib.error.HTTPError(

@@ -16,6 +16,9 @@ Subscription mode, end to end (方案 ``docs/plans/Codex订阅模式接入待办
    and writes the file back. Success is judged only by the access token
    changing. Running as the owner (not root) keeps every file codex touches in
    that dir readable by the host CLI.
+   Pool accounts (``subscription_pool``) are more login dirs of the same shape,
+   ``<pool>/codex/<name>/``; every function that touches one login takes an
+   ``account`` (default ``default`` = the mount above).
 3. **Hand-off.** Operator daemons never see this dir. They get the access token
    over JSON-RPC (``account/login/start {type: "chatgptAuthTokens"}``) and come
    back via ``account/chatgptAuthTokens/refresh`` on a 401 — see ``codex_host``.
@@ -38,7 +41,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from awb_common.engine import ENGINE_CODEX, engine_auth
+from awb_common.engine import ENGINE_CODEX, engine_auth, subscription_pool
+from awb_common.engine.subscription_pool import PRIMARY
 
 log = logging.getLogger("awb.codex_auth")
 
@@ -147,10 +151,12 @@ def provider_config_overrides(
 # ── The mounted host login ────────────────────────────────────────────────
 
 
-def login_dir() -> Path:
+def login_dir(account: str = PRIMARY) -> Path:
     """Where the platform's codex login lives: ``$AWB_CODEX_LOGIN_DIR``, else the
     ``/codex-login`` mount, else (no mount) the node-local dir an upgrade migrated
-    the old manually-imported credential into."""
+    the old manually-imported credential into. Pool accounts live in the pool dir."""
+    if account != PRIMARY:
+        return subscription_pool.account_dir(ENGINE_CODEX, account)
     configured = (os.environ.get(LOGIN_DIR_ENV) or "").strip()
     if configured:
         return Path(configured)
@@ -206,8 +212,8 @@ def _migrated_login_dir() -> Path:
     return target
 
 
-def auth_json_path() -> Path:
-    return login_dir() / "auth.json"
+def auth_json_path(account: str = PRIMARY) -> Path:
+    return login_dir(account) / "auth.json"
 
 
 def _fingerprint(token: str) -> str:
@@ -227,11 +233,11 @@ def _jwt_claims(token: str | None) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def read_login() -> dict[str, Any] | None:
+def read_login(account: str = PRIMARY) -> dict[str, Any] | None:
     """The mounted login as ``{accessToken, accountId, planType, expiresAt}``
     (``expiresAt`` in epoch ms), or None when absent / unusable."""
     try:
-        data = json.loads(auth_json_path().read_text(encoding="utf-8"))
+        data = json.loads(auth_json_path(account).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
     tokens = data.get("tokens") if isinstance(data, dict) else None
@@ -254,15 +260,17 @@ def read_login() -> dict[str, Any] | None:
 
 
 def secret_values() -> list[str]:
-    """Every token string in the mounted auth.json, for output redaction."""
-    try:
-        data = json.loads(auth_json_path().read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return []
-    tokens = data.get("tokens") if isinstance(data, dict) else None
-    if not isinstance(tokens, dict):
-        return []
-    return [str(tokens[k]) for k in ("access_token", "refresh_token", "id_token") if tokens.get(k)]
+    """Every token string in every pool account's auth.json, for output redaction."""
+    out: list[str] = []
+    for account in subscription_pool.accounts(ENGINE_CODEX):
+        try:
+            data = json.loads(auth_json_path(account).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        tokens = data.get("tokens") if isinstance(data, dict) else None
+        if isinstance(tokens, dict):
+            out += [str(tokens[k]) for k in ("access_token", "refresh_token", "id_token") if tokens.get(k)]
+    return out
 
 
 def hosted_tokens(login: dict[str, Any]) -> dict[str, Any]:
@@ -279,52 +287,60 @@ def _expiring(login: dict[str, Any], min_valid_sec: float) -> bool:
     return isinstance(exp, int) and exp - time.time() * 1000 < min_valid_sec * 1000
 
 
-def current_login() -> dict[str, Any]:
+def current_login(account: str = PRIMARY) -> dict[str, Any]:
     """Login good for at least ``MIN_VALID_SEC``; renews first when it is not.
 
     Raises when there is no login at all — a daemon must never come up
     without an identity (fail closed)."""
-    login = read_login()
+    login = read_login(account)
     if login is None:
         raise CodexAuthError(
-            f"Codex 订阅模式已启用，但节点上没有可用的 ChatGPT 登录（{auth_json_path()}）",
+            f"Codex 订阅模式已启用，但节点上没有可用的 ChatGPT 登录（{auth_json_path(account)}）",
             "codex_subscription_not_configured",
         )
     if _expiring(login, MIN_VALID_SEC):
-        return refresh(stale_access_token=login["accessToken"]) or login
+        return refresh(stale_access_token=login["accessToken"], account=account) or login
     return login
 
 
-_refresh_lock = threading.Lock()
+_refresh_locks: dict[str, threading.Lock] = {}
+_refresh_locks_guard = threading.Lock()
 
 
-def refresh(*, stale_access_token: str | None) -> dict[str, Any] | None:
+def _refresh_lock(account: str) -> threading.Lock:
+    with _refresh_locks_guard:
+        return _refresh_locks.setdefault(account, threading.Lock())
+
+
+def refresh(*, stale_access_token: str | None, account: str = PRIMARY) -> dict[str, Any] | None:
     """Renew the mounted login via codex itself; None when that failed.
 
     ``stale_access_token`` is the token the caller knows to be bad. If the file
-    already holds a different one (someone renewed while we waited), that one is
-    returned without another round trip."""
-    with _refresh_lock:
-        before = read_login()
+    already holds a different one (someone renewed while we waited, or the caller
+    was just moved to this account), that one is returned without another round
+    trip."""
+    with _refresh_lock(account):
+        before = read_login(account)
         if before is None:
             return None
         if stale_access_token and before["accessToken"] != stale_access_token:
             return before
         try:
-            run_login_app_server([("account/read", {"refreshToken": True})])
+            run_login_app_server([("account/read", {"refreshToken": True})], account=account)
         except CodexAuthError as e:
             # Lost the rotation to the host CLI? Its new login is in the file anyway.
-            log.error("codex login refresh failed: %s", e)
-        after = read_login()
+            log.error("codex login refresh failed (account=%s): %s", account, e)
+        after = read_login(account)
         if after is None or after["accessToken"] == before["accessToken"]:
             log.error("codex login refresh did not rotate the access token")
             return None
         log.info(
-            "codex login refreshed (%s -> %s)",
+            "codex login refreshed (account=%s, %s -> %s)",
+            account,
             _fingerprint(before["accessToken"]),
             _fingerprint(after["accessToken"]),
         )
-        clear_usage_cache()
+        clear_usage_cache(account)
         return after
 
 
@@ -337,10 +353,11 @@ def renew_if_expiring() -> None:
     ``auth.json`` first; with the node always rotating ~an hour earlier, the host
     CLI finds a fresh token and never spends the refresh token itself, so the two
     never race one rotation (codex honors no cross-process lock to make them take
-    turns, unlike Claude's ``.oauth_refresh.lock``)."""
-    login = read_login()
-    if login is not None and _expiring(login, MIN_VALID_SEC):
-        refresh(stale_access_token=login["accessToken"])
+    turns, unlike Claude's ``.oauth_refresh.lock``). Every pool account."""
+    for account in subscription_pool.accounts(ENGINE_CODEX):
+        login = read_login(account)
+        if login is not None and _expiring(login, MIN_VALID_SEC):
+            refresh(stale_access_token=login["accessToken"], account=account)
 
 
 def _codex_bin() -> str:
@@ -348,14 +365,14 @@ def _codex_bin() -> str:
 
 
 def run_login_app_server(
-    calls: list[tuple[str, Any]], *, timeout: float = CLI_TIMEOUT_SEC
+    calls: list[tuple[str, Any]], *, timeout: float = CLI_TIMEOUT_SEC, account: str = PRIMARY
 ) -> list[Any]:
     """Run one short-lived ``codex app-server`` (stdio) on the mounted login dir
     and return each call's ``result``. Raises ``CodexAuthError`` on any error.
 
     Runs as the owner of the login dir so files codex writes there stay usable by
     the host CLI. Egress is pinned like an operator daemon's."""
-    home = login_dir()
+    home = login_dir(account)
     try:
         st = home.stat()
     except OSError as e:
@@ -417,8 +434,8 @@ def run_login_app_server(
 # ── Admin-facing status / verify / clear ─────────────────────────────────
 
 
-def _probe_login_dir() -> dict[str, Any]:
-    home = login_dir()
+def _probe_login_dir(account: str = PRIMARY) -> dict[str, Any]:
+    home = login_dir(account)
     if not home.is_dir():
         return {"mounted": False, "path": str(home), "writable": False, "reason": None}
     try:
@@ -467,16 +484,19 @@ def status() -> dict[str, Any]:
 
 
 def verify() -> dict[str, Any]:
-    """Real probe: ask codex for the account and its rate limits."""
-    if read_login() is None:
-        return {"ok": False, "kind": "subscription", "detail": f"no login at {auth_json_path()}"}
+    """Real probe: ask codex for the account and its rate limits (first usable pool account)."""
+    pool_account = subscription_pool.first_usable(ENGINE_CODEX)
+    if read_login(pool_account) is None:
+        return {"ok": False, "kind": "subscription", "detail": f"no login at {auth_json_path(pool_account)}"}
     try:
-        account, limits = run_login_app_server([("account/read", {}), ("account/rateLimits/read", None)])
+        account, limits = run_login_app_server(
+            [("account/read", {}), ("account/rateLimits/read", None)], account=pool_account
+        )
     except CodexAuthError as e:
         return {"ok": False, "kind": "subscription", "detail": e.message}
     acct = account.get("account") if isinstance(account, dict) else None
     plan = acct.get("planType") if isinstance(acct, dict) else None
-    _store_usage(limits)
+    _store_usage(limits, pool_account)
     return {
         "ok": isinstance(acct, dict) and acct.get("type") == "chatgpt",
         "kind": "subscription",
@@ -487,26 +507,31 @@ def verify() -> dict[str, Any]:
 
 
 def clear() -> None:
-    """Remove the mounted login (``auth.json``); the node then has no identity."""
+    """Remove the ``default`` login (``auth.json``); pool accounts are removed on the host."""
     try:
         auth_json_path().unlink()
     except FileNotFoundError:
         pass
-    clear_usage_cache()
+    clear_usage_cache(PRIMARY)
 
 
 # ── Subscription usage (rate limits) ─────────────────────────────────────
 
 _usage_lock = threading.Lock()
-_usage_cache: tuple[float, dict[str, Any]] | None = None
-_usage_fail_until = 0.0
+#: account → (存入时刻 monotonic, 余量)
+_usage_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_usage_fail_until: dict[str, float] = {}
 
 
-def clear_usage_cache() -> None:
-    global _usage_cache, _usage_fail_until
+def clear_usage_cache(account: str | None = None) -> None:
+    """清一个账号的余量缓存；不给账号就全清。"""
     with _usage_lock:
-        _usage_cache = None
-        _usage_fail_until = 0.0
+        if account is None:
+            _usage_cache.clear()
+            _usage_fail_until.clear()
+        else:
+            _usage_cache.pop(account, None)
+            _usage_fail_until.pop(account, None)
 
 
 def usage_from_rate_limits(raw: Any) -> dict[str, Any] | None:
@@ -543,12 +568,11 @@ def usage_from_rate_limits(raw: Any) -> dict[str, Any] | None:
     }
 
 
-def _store_usage(raw: Any) -> None:
-    global _usage_cache
+def _store_usage(raw: Any, account: str = PRIMARY) -> None:
     usage = usage_from_rate_limits(raw)
     if usage is not None:
         with _usage_lock:
-            _usage_cache = (time.monotonic(), usage)
+            _usage_cache[account] = (time.monotonic(), usage)
 
 
 def _window_reset_passed(usage: dict[str, Any]) -> bool:
@@ -563,43 +587,44 @@ def _window_reset_passed(usage: dict[str, Any]) -> bool:
     )
 
 
-def cached_usage_snapshot() -> dict[str, Any] | None:
+def cached_usage_snapshot(account: str = PRIMARY) -> dict[str, Any] | None:
     """Cached subscription usage only — never spawns codex; None when nothing is cached.
 
-    The token quota gate sits on the send hot path and only rides on the cache the
-    desktop's periodic ``codex_subscription_usage`` poll fills.
+    The token quota gate and the pool's account choice sit on hot paths and only
+    ride on the cache the desktop's periodic poll and the node's pool refresh fill.
     """
     with _usage_lock:
-        return _usage_cache[1] if _usage_cache is not None else None
+        entry = _usage_cache.get(account)
+    return entry[1] if entry is not None else None
 
 
-def usage_snapshot() -> dict[str, Any] | None:
+def usage_snapshot(account: str = PRIMARY) -> dict[str, Any] | None:
     """Cached subscription usage (180 s, or until a window resets); None while unavailable."""
-    global _usage_fail_until
     with _usage_lock:
-        age = time.monotonic() - _usage_cache[0] if _usage_cache is not None else None
-        if age is not None and age < USAGE_CACHE_TTL_SEC and (
-            age < USAGE_RESET_RECHECK_SEC or not _window_reset_passed(_usage_cache[1])
+        entry = _usage_cache.get(account)
+        age = time.monotonic() - entry[0] if entry is not None else None
+        if entry is not None and age is not None and age < USAGE_CACHE_TTL_SEC and (
+            age < USAGE_RESET_RECHECK_SEC or not _window_reset_passed(entry[1])
         ):
-            return _usage_cache[1]
-        if time.monotonic() < _usage_fail_until:
-            return _usage_cache[1] if _usage_cache else None
-    if read_login() is None:
+            return entry[1]
+        if time.monotonic() < _usage_fail_until.get(account, 0.0):
+            return entry[1] if entry else None
+    if read_login(account) is None:
         return None
     try:
-        (raw,) = run_login_app_server([("account/rateLimits/read", None)])
+        (raw,) = run_login_app_server([("account/rateLimits/read", None)], account=account)
     except CodexAuthError as e:
-        log.warning("codex usage read failed: %s", e)
+        log.warning("codex usage read failed (account=%s): %s", account, e)
         with _usage_lock:
-            _usage_fail_until = time.monotonic() + USAGE_FAIL_BACKOFF_SEC
-            return _usage_cache[1] if _usage_cache else None
-    _store_usage(raw)
-    with _usage_lock:
-        return _usage_cache[1] if _usage_cache else None
+            _usage_fail_until[account] = time.monotonic() + USAGE_FAIL_BACKOFF_SEC
+            entry = _usage_cache.get(account)
+        return entry[1] if entry else None
+    _store_usage(raw, account)
+    return cached_usage_snapshot(account)
 
 
 def model_list() -> list[dict[str, Any]]:
     """Official subscription model catalog (``model/list``), visible entries only."""
-    (raw,) = run_login_app_server([("model/list", {})])
+    (raw,) = run_login_app_server([("model/list", {})], account=subscription_pool.first_usable(ENGINE_CODEX))
     data = raw.get("data") if isinstance(raw, dict) else None
     return [m for m in data if isinstance(m, dict) and not m.get("hidden")] if isinstance(data, list) else []
