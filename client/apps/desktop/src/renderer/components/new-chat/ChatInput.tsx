@@ -5639,7 +5639,14 @@ export function ChatInput({
       // device-link 远程会话: 目标模型窗口必须查被控端能力缓存(模型 id 跨设备不唯一)。
       // 优先复用操作开始时捕获的 device scope，relay origin 暂失时不能退回本机目录。
       const remoteDeviceId = sourceRemoteDeviceId ?? getSessionDeviceId(sessionId) ?? undefined;
-      const targetContextWindow = getModelById(newModelId, remoteDeviceId)?.contextWindow;
+      // AWB / ssh:// 会话的模型窗口权威在 Server 目录,本地目录往往没有该模型 → 读不到窗口就放行。
+      const targetContextWindow = isAwbSession
+        ? currentModelAgentKind
+          ? deriveModelsFromProviders(awbCatalogProviders, currentModelAgentKind).find(
+              (m) => m.id === newModelId,
+            )?.contextWindow
+          : undefined
+        : getModelById(newModelId, remoteDeviceId)?.contextWindow;
       let autoCompactThresholdPct: number | undefined;
       try {
         autoCompactThresholdPct = (await window.electronAPI.maker.compactionGetState()).pct;
@@ -5676,7 +5683,7 @@ export function ChatInput({
         cancelText: t('newChat.chatInput.modelSwitchContextGuard.cancelSwitch'),
       });
     },
-    [sessionId, confirmDialog, t, currentModelAgentKind],
+    [sessionId, confirmDialog, t, currentModelAgentKind, isAwbSession, awbCatalogProviders],
   );
 
   // session-agent-switch 意图制:选中「只属于另一家引擎」的模型 → 只向 main 登记

@@ -1251,6 +1251,10 @@ export class ClaudeCodeAgent extends BaseAgent {
       : undefined;
     const resolveSubagentModelContextWindow = (model: string): number | undefined => {
       const normalized = normalizeClaudeSubagentModel(model);
+      if (awbBacked) {
+        const serverWindow = this.deps.resolveModelContextLimit?.(opts.providerId, normalized);
+        if (typeof serverWindow === 'number' && serverWindow > 0) return serverWindow;
+      }
       const resolveVerified = this.deps.resolveVerifiedContextWindow;
       if (resolveVerified) {
         try {
