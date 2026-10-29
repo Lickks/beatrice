@@ -161,6 +161,7 @@
       "composer": "Message input",
       "linkOpen": "Link open behavior",
       "streamFade": "Streaming motion",
+      "soloTeamTools": "Solo sessions in team spaces",
       "compatMode": "Tips",
       "voiceInput": "Voice input",
       "import": "Session Import",
@@ -2560,6 +2561,13 @@
       "label": "Fade in streamed text",
       "hint": "While a reply streams, new words fade in one after another. Turn on to enable the effect; content shows instantly when off. Always off when the system reduce-motion setting is on.",
       "toggleAria": "Toggle streaming fade-in motion"
+    },
+    "soloTeamTools": {
+      "title": "Solo sessions in team spaces",
+      "label": "Let Solo sessions operate team spaces",
+      "hint": "When on, the AI in a Solo session can create issues, comment and look up issues in your team spaces as you, with exactly your permissions, and activity is recorded under your name. When off, new or re-attached sessions get no team tools and any grant already issued stops working immediately.",
+      "toggleAria": "Turn Solo sessions operating team spaces on or off",
+      "saveFailed": "Couldn't save. Please try again."
     },
     "chatEmbedding": {
       "cell": {

@@ -14,6 +14,7 @@ import { SettingsSearchNavigationContext } from './SettingsSearchNavigation';
 import type { SettingsSearchContext } from './settingsSearchTypes';
 import { useSettingsSectionTarget } from './useSettingsSectionTarget';
 import { useSettingsEscape } from './useSettingsEscape';
+import { SoloTeamToolsSection } from './SoloTeamToolsSection';
 import { UserProfileCard } from './UserProfileCard';
 import { VoiceInputSection } from './VoiceInputSection';
 import { AppearanceSection } from './AppearanceSection';
@@ -439,6 +440,11 @@ export function SettingsView() {
                 <section id="settings-search-target-personalization-memory" className="pb-[18px]" aria-label={t('settings.sections.memory')}>
                   <MemorySection />
                 </section>
+                {isAwbProductModeEnabled() && (
+                  <section id="settings-search-target-personalization-solo-team-tools" className="pb-[18px]" aria-label={t('settings.sections.soloTeamTools')}>
+                    <SoloTeamToolsSection />
+                  </section>
+                )}
                 <section id="settings-search-target-personalization-subagents" className="pb-[18px]" aria-label={t('settings.sections.subagentModels')}>
                   <SubagentModelSection key={`subagent-models:${mode}:${dataOwnerId ?? 'none'}`} />
                 </section>

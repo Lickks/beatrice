@@ -161,6 +161,7 @@
       "composer": "訊息輸入",
       "linkOpen": "連結開啟方式",
       "streamFade": "串流動態效果",
+      "soloTeamTools": "Solo 會話操作團隊空間",
       "compatMode": "小技巧",
       "voiceInput": "語音輸入",
       "import": "任務匯入",
@@ -2539,6 +2540,13 @@
       "label": "輸出文字淡入顯示",
       "hint": "回覆串流輸出時，新文字會逐詞淡入顯示；開啟後套用效果，關閉時內容會立即顯示。系統開啟「減少動態效果」時，此效果一律關閉。",
       "toggleAria": "開啟或關閉串流輸出淡入效果"
+    },
+    "soloTeamTools": {
+      "title": "Solo 會話操作團隊空間",
+      "label": "Solo 會話可以操作團隊空間",
+      "hint": "開啟後，Solo 會話裡的 AI 能以你本人身分在你所在的團隊空間裡建立任務、留言、查詢任務，權限和你自己操作一樣，動態裡記在你名下；關閉後新開或接回的會話不再帶團隊工具，已發出的授權立即失效。",
+      "toggleAria": "開啟或關閉 Solo 會話操作團隊空間",
+      "saveFailed": "儲存失敗，請稍後再試"
     },
     "personalization": {
       "title": "個性化",

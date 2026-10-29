@@ -161,6 +161,7 @@
       "composer": "消息输入",
       "linkOpen": "链接打开方式",
       "streamFade": "流式动效",
+      "soloTeamTools": "Solo 会话操作团队空间",
       "compatMode": "小技巧",
       "voiceInput": "语音输入",
       "import": "任务导入",
@@ -2524,6 +2525,13 @@
       "label": "输出文字淡入浮现",
       "hint": "回复流式输出时，新文字逐词淡入浮现；开启后生效，关闭时内容直接显示。系统开启「减弱动态效果」时此动效始终关闭。",
       "toggleAria": "开启或关闭流式输出淡入动效"
+    },
+    "soloTeamTools": {
+      "title": "Solo 会话操作团队空间",
+      "label": "Solo 会话可以操作团队空间",
+      "hint": "开启后，Solo 会话里的 AI 能以你本人身份在你所在的团队空间里建任务、评论、查任务，权限和你自己操作一样，动态里记在你名下；关闭后新开或接回的会话不再带团队工具，已发出的授权立即失效。",
+      "toggleAria": "开启或关闭 Solo 会话操作团队空间",
+      "saveFailed": "保存失败，请稍后再试"
     },
     "personalization": {
       "title": "个性化",
