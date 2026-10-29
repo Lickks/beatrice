@@ -2565,7 +2565,7 @@
     "soloTeamTools": {
       "title": "Solo sessions in team spaces",
       "label": "Let Solo sessions operate team spaces",
-      "hint": "When on, the AI in a Solo session can create issues, comment and look up issues in your team spaces as you, with exactly your permissions, and activity is recorded under your name. When off, new or re-attached sessions get no team tools and any grant already issued stops working immediately.",
+      "hint": "When on, the AI in a Solo session can manage issues, attachments, digital employees, squads, skills and autopilots in your team spaces as you, with exactly your permissions, and activity is recorded under your name. When off, new or re-attached sessions get no team tools and any grant already issued stops working immediately.",
       "toggleAria": "Turn Solo sessions operating team spaces on or off",
       "saveFailed": "Couldn't save. Please try again."
     },
