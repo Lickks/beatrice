@@ -14,7 +14,8 @@
 - ``GET    /team/v1/employees/{id}/local-mcp-servers``          工位用户级配置里自带的 MCP（Multica「从运行时继承」），
   经归属节点读，只有名称、连接方式、是否启用
 
-分配的写入都回分配后的完整列表。数字员工没有对应工具（ADR-0024 第 10 条），这些都只给人。
+分配的写入都回分配后的完整列表。``beatrice_team`` 工具（``space_mcp_*`` / ``employee_mcp_*``，在 tools.py）：库和分配的
+读数字员工与用户都能用，写只给 Solo 里的用户本人；数字员工拒绝写（ADR-0024 第 10 条、第 40 条）。
 派发时 :func:`employee_mcp_servers` 把分配且启用的条目合进数字员工自己的 MCP 配置，同名以它自己的为准。
 """
 
@@ -138,8 +139,114 @@ def _assigned(session: Session, employee_id: str) -> list[dict[str, Any]]:
     return [server_view(row, enabled=bool(enabled)) for row, enabled in rows]
 
 
+def resolve_server(session: Session, space_id: str, ref: Any) -> tm.TeamMcpServer:
+    """库条目：id 或名称。"""
+    ref = str(ref or "").strip()
+    row = session.get(tm.TeamMcpServer, ref) if ref else None
+    if row is None and ref:
+        row = session.scalar(select(tm.TeamMcpServer).where(tm.TeamMcpServer.space_id == space_id,
+                                                            tm.TeamMcpServer.name == ref))
+    if row is None or row.space_id != space_id:
+        raise TeamNotFound("MCP server not found", "team_mcp_not_found")
+    return row
+
+
+def list_library(session: Session, space_id: str, user_id: str) -> list[dict[str, Any]]:
+    require_member(session, space_id, user_id)
+    rows = list(session.scalars(select(tm.TeamMcpServer).where(tm.TeamMcpServer.space_id == space_id)
+                                .order_by(tm.TeamMcpServer.name)))
+    # 已归档、已删除的数字员工收不到，不计数（Multica CountWorkspaceMcpServerAgents）
+    counts = dict(session.execute(
+        select(tm.TeamEmployeeMcpServer.server_id, func.count())
+        .join(tm.TeamEmployee, tm.TeamEmployee.user_id == tm.TeamEmployeeMcpServer.employee_id)
+        .where(tm.TeamEmployeeMcpServer.server_id.in_([r.id for r in rows]),
+               tm.TeamEmployee.archived_at.is_(None), tm.TeamEmployee.deleted_at.is_(None))
+        .group_by(tm.TeamEmployeeMcpServer.server_id)
+    ).all()) if rows else {}
+    return [server_view(r, employee_count=int(counts.get(r.id, 0))) for r in rows]
+
+
+def create_library(session: Session, space_id: str, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    require_admin(session, space_id, user_id)
+    name, config = _name(body.get("name")), _config(body.get("config"))
+    _name_free(session, space_id, name)
+    now = iso()
+    row = tm.TeamMcpServer(id=new_id("tmcp"), space_id=space_id, name=name, config_json=config,
+                           created_by=user_id, created_at=now, updated_at=now)
+    session.add(row)
+    session.flush()
+    return server_view(row)
+
+
+def update_library(session: Session, space_id: str, user_id: str, server_ref: str,
+                   body: dict[str, Any]) -> dict[str, Any]:
+    """改名不影响分配（分配按 id）；配置整条替换。"""
+    require_admin(session, space_id, user_id)
+    row = resolve_server(session, space_id, server_ref)
+    if str(body.get("name") or "").strip():
+        name = _name(body["name"])
+        _name_free(session, space_id, name, exclude=row.id)
+        row.name = name
+    if body.get("config") is not None:
+        row.config_json = _config(body["config"])
+    row.updated_at = iso()
+    return server_view(row)
+
+
+def delete_library(session: Session, space_id: str, user_id: str, server_ref: str) -> dict[str, Any]:
+    require_admin(session, space_id, user_id)
+    row = resolve_server(session, space_id, server_ref)
+    session.execute(delete(tm.TeamEmployeeMcpServer).where(tm.TeamEmployeeMcpServer.server_id == row.id))
+    session.delete(row)
+    return {"deleted": True}
+
+
+def list_assigned(session: Session, employee_id: str, user_id: str) -> list[dict[str, Any]]:
+    from awb_cp.team.employees import _visible as visible_employee
+
+    visible_employee(session, employee_id, user_id)
+    return _assigned(session, employee_id)
+
+
+def assign(session: Session, employee_id: str, user_id: str, server_ref: str) -> list[dict[str, Any]]:
+    from awb_cp.team.employees import _managed as managed_employee
+
+    emp = managed_employee(session, employee_id, user_id)
+    # 只认本空间的库条目，别的空间的 id 一律当不存在
+    server = resolve_server(session, emp.space_id, server_ref)
+    if session.get(tm.TeamEmployeeMcpServer, (emp.user_id, server.id)) is None:
+        session.add(tm.TeamEmployeeMcpServer(employee_id=emp.user_id, server_id=server.id, enabled=True,
+                                              created_at=iso()))
+        session.flush()
+    return _assigned(session, emp.user_id)
+
+
+def _binding(session: Session, employee_id: str, server_ref: str, user_id: str) -> tm.TeamEmployeeMcpServer:
+    from awb_cp.team.employees import _managed as managed_employee
+
+    emp = managed_employee(session, employee_id, user_id)
+    link = session.get(tm.TeamEmployeeMcpServer, (emp.user_id, resolve_server(session, emp.space_id, server_ref).id))
+    if link is None:
+        raise TeamNotFound("this MCP server is not assigned to the digital employee", "team_mcp_not_assigned")
+    return link
+
+
+def set_assignment_enabled(session: Session, employee_id: str, user_id: str, server_ref: str,
+                           enabled: bool) -> list[dict[str, Any]]:
+    link = _binding(session, employee_id, server_ref, user_id)
+    link.enabled = enabled
+    session.flush()
+    return _assigned(session, employee_id)
+
+
+def unassign(session: Session, employee_id: str, user_id: str, server_ref: str) -> list[dict[str, Any]]:
+    session.delete(_binding(session, employee_id, server_ref, user_id))
+    session.flush()
+    return _assigned(session, employee_id)
+
+
 def register(router: APIRouter, ctx: TeamContext) -> None:
-    from awb_cp.team.employees import _managed as managed_employee, _node, _visible as visible_employee
+    from awb_cp.team.employees import _node, _visible as visible_employee
 
     current_user = user_dependency(ctx)
 
@@ -148,84 +255,37 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.get("/v1/spaces/{space_id}/mcp-servers")
     def list_servers(space_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
-            require_member(session, space_id, user["id"])
-            rows = list(session.scalars(select(tm.TeamMcpServer).where(tm.TeamMcpServer.space_id == space_id)
-                                        .order_by(tm.TeamMcpServer.name)))
-            # 已归档、已删除的数字员工收不到，不计数（Multica CountWorkspaceMcpServerAgents）
-            counts = dict(session.execute(
-                select(tm.TeamEmployeeMcpServer.server_id, func.count())
-                .join(tm.TeamEmployee, tm.TeamEmployee.user_id == tm.TeamEmployeeMcpServer.employee_id)
-                .where(tm.TeamEmployeeMcpServer.server_id.in_([r.id for r in rows]),
-                       tm.TeamEmployee.archived_at.is_(None), tm.TeamEmployee.deleted_at.is_(None))
-                .group_by(tm.TeamEmployeeMcpServer.server_id)
-            ).all()) if rows else {}
-            return ok([server_view(r, employee_count=int(counts.get(r.id, 0))) for r in rows])
+            return ok(list_library(session, space_id, user["id"]))
 
     @router.post("/v1/spaces/{space_id}/mcp-servers")
     def create_server(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
                       user: dict = Depends(current_user)):
         with ctx.session() as session:
-            require_admin(session, space_id, user["id"])
-            name, config = _name(body.get("name")), _config(body.get("config"))
-            _name_free(session, space_id, name)
-            now = iso()
-            row = tm.TeamMcpServer(id=new_id("tmcp"), space_id=space_id, name=name, config_json=config,
-                                   created_by=user["id"], created_at=now, updated_at=now)
-            session.add(row)
-            session.flush()
-            return ok(server_view(row))
+            return ok(create_library(session, space_id, user["id"], body))
 
     @router.put("/v1/spaces/{space_id}/mcp-servers/{server_id}")
     def update_server(space_id: str, server_id: str, body: dict[str, Any] = Body(default_factory=dict),
                       user: dict = Depends(current_user)):
-        """改名不影响分配（分配按 id）；配置整条替换。"""
         with ctx.session() as session:
-            require_admin(session, space_id, user["id"])
-            row = _server(session, space_id, server_id)
-            if str(body.get("name") or "").strip():
-                name = _name(body["name"])
-                _name_free(session, space_id, name, exclude=row.id)
-                row.name = name
-            if body.get("config") is not None:
-                row.config_json = _config(body["config"])
-            row.updated_at = iso()
-            return ok(server_view(row))
+            return ok(update_library(session, space_id, user["id"], server_id, body))
 
     @router.delete("/v1/spaces/{space_id}/mcp-servers/{server_id}")
     def delete_server(space_id: str, server_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
-            require_admin(session, space_id, user["id"])
-            row = _server(session, space_id, server_id)
-            session.execute(delete(tm.TeamEmployeeMcpServer).where(tm.TeamEmployeeMcpServer.server_id == row.id))
-            session.delete(row)
-            return ok({"deleted": True})
+            return ok(delete_library(session, space_id, user["id"], server_id))
 
     # ------------------------------------------------------------------ 按数字员工分配
 
     @router.get("/v1/employees/{employee_id}/mcp-servers")
-    def list_assigned(employee_id: str, user: dict = Depends(current_user)):
+    def list_assigned_servers(employee_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
-            visible_employee(session, employee_id, user["id"])
-            return ok(_assigned(session, employee_id))
+            return ok(list_assigned(session, employee_id, user["id"]))
 
     @router.post("/v1/employees/{employee_id}/mcp-servers")
-    def assign(employee_id: str, body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
+    def assign_server(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                      user: dict = Depends(current_user)):
         with ctx.session() as session:
-            emp = managed_employee(session, employee_id, user["id"])
-            # 只认本空间的库条目，别的空间的 id 一律当不存在
-            server = _server(session, emp.space_id, str(body.get("server_id") or "").strip())
-            if session.get(tm.TeamEmployeeMcpServer, (emp.user_id, server.id)) is None:
-                session.add(tm.TeamEmployeeMcpServer(employee_id=emp.user_id, server_id=server.id, enabled=True,
-                                                      created_at=iso()))
-                session.flush()
-            return ok(_assigned(session, emp.user_id))
-
-    def _binding(session: Session, employee_id: str, server_id: str, user_id: str) -> tm.TeamEmployeeMcpServer:
-        emp = managed_employee(session, employee_id, user_id)
-        link = session.get(tm.TeamEmployeeMcpServer, (emp.user_id, server_id))
-        if link is None:
-            raise TeamNotFound("this MCP server is not assigned to the digital employee", "team_mcp_not_assigned")
-        return link
+            return ok(assign(session, employee_id, user["id"], str(body.get("server_id") or "")))
 
     @router.put("/v1/employees/{employee_id}/mcp-servers/{server_id}/enabled")
     def set_enabled(employee_id: str, server_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -233,17 +293,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         if not isinstance(body.get("enabled"), bool):
             raise TeamError("enabled is required", "team_mcp_invalid")
         with ctx.session() as session:
-            link = _binding(session, employee_id, server_id, user["id"])
-            link.enabled = body["enabled"]
-            session.flush()
-            return ok(_assigned(session, employee_id))
+            return ok(set_assignment_enabled(session, employee_id, user["id"], server_id, body["enabled"]))
 
     @router.delete("/v1/employees/{employee_id}/mcp-servers/{server_id}")
-    def unassign(employee_id: str, server_id: str, user: dict = Depends(current_user)):
+    def unassign_server(employee_id: str, server_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
-            session.delete(_binding(session, employee_id, server_id, user["id"]))
-            session.flush()
-            return ok(_assigned(session, employee_id))
+            return ok(unassign(session, employee_id, user["id"], server_id))
 
     @router.get("/v1/employees/{employee_id}/local-mcp-servers")
     def local_servers(employee_id: str, user: dict = Depends(current_user)):

@@ -207,6 +207,37 @@ def validate_profile(body: dict[str, Any]) -> dict[str, Any]:
     return patch
 
 
+def me_view(session: Session, user: dict) -> dict[str, Any]:
+    profile = session.get(tm.TeamUserProfile, user["id"])
+    return {"id": user["id"], "username": user["username"],
+            "display_name": user.get("display_name") or user["username"],
+            "profile_description": profile.profile_description if profile else "",
+            "timezone": profile.timezone if profile else "",
+            "onboarded_at": profile.onboarded_at if profile else None,
+            "solo_team_tools": True if profile is None else bool(profile.solo_team_tools)}
+
+
+def own_profile(session: Session, user: dict) -> tm.TeamUserProfile:
+    profile = session.get(tm.TeamUserProfile, user["id"])
+    if profile is None:
+        profile = tm.TeamUserProfile(user_id=user["id"], profile_description="", timezone="")
+        session.add(profile)
+    return profile
+
+
+def update_me(session: Session, user: dict, body: dict[str, Any]) -> dict[str, Any]:
+    """照 Multica PATCH /api/me：只改传来的键；timezone 传空串 = 跟随系统。HTTP 与 ``user_profile_update`` 工具共用。"""
+    patch = validate_profile(body)
+    profile = own_profile(session, user)
+    for key, value in patch.items():
+        setattr(profile, key, value)
+    if patch.get("solo_team_tools") is False:
+        solo_tokens.revoke(session, user["id"])
+    profile.updated_at = iso()
+    session.flush()
+    return me_view(session, user)
+
+
 # ---------------------------------------------------------------------------
 # 路由
 # ---------------------------------------------------------------------------
@@ -215,40 +246,15 @@ def validate_profile(body: dict[str, Any]) -> dict[str, Any]:
 def register(router: APIRouter, ctx: TeamContext) -> None:
     current_user = user_dependency(ctx)
 
-    def me_view(session: Session, user: dict) -> dict[str, Any]:
-        profile = session.get(tm.TeamUserProfile, user["id"])
-        return {"id": user["id"], "username": user["username"],
-                "display_name": user.get("display_name") or user["username"],
-                "profile_description": profile.profile_description if profile else "",
-                "timezone": profile.timezone if profile else "",
-                "onboarded_at": profile.onboarded_at if profile else None,
-                "solo_team_tools": True if profile is None else bool(profile.solo_team_tools)}
-
     @router.get("/v1/me")
     def me(user: dict = Depends(current_user)):
         with ctx.session() as session:
             return ok(me_view(session, user))
 
-    def own_profile(session: Session, user: dict) -> tm.TeamUserProfile:
-        profile = session.get(tm.TeamUserProfile, user["id"])
-        if profile is None:
-            profile = tm.TeamUserProfile(user_id=user["id"], profile_description="", timezone="")
-            session.add(profile)
-        return profile
-
     @router.patch("/v1/me")
-    def update_me(body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
-        """照 Multica PATCH /api/me：只改传来的键；timezone 传空串 = 跟随系统。"""
-        patch = validate_profile(body)
+    def patch_me(body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
         with ctx.session() as session:
-            profile = own_profile(session, user)
-            for key, value in patch.items():
-                setattr(profile, key, value)
-            if patch.get("solo_team_tools") is False:
-                solo_tokens.revoke(session, user["id"])
-            profile.updated_at = iso()
-            session.flush()
-            return ok(me_view(session, user))
+            return ok(update_me(session, user, body))
 
     @router.post("/v1/me/onboarding/complete")
     def complete_onboarding(user: dict = Depends(current_user)):

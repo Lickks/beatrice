@@ -290,6 +290,106 @@ def _remove_member(ctx: TeamContext, session: Session, target: tm.TeamMember, ac
             actor_type=ACTOR_MEMBER, actor_id=actor_id)
 
 
+def update_profile_row(session: Session, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """改本人显示名 / 头像。HTTP 与 ``user_profile_update`` 工具共用。"""
+    patch = _profile_patch(body)
+    row = session.get(cm.User, user_id)
+    if row is None:
+        raise TeamNotFound("user not found", "team_user_not_found")
+    changed = {k: v for k, v in patch.items() if getattr(row, k) != v}
+    if changed:
+        for key, value in changed.items():
+            setattr(row, key, value)
+        row.updated_at = iso_utc()
+        # 照 Multica 成员资料变化：我所在的每个团队空间都推一条，名册、头像跟着刷新
+        for member in session.scalars(select(tm.TeamMember).where(tm.TeamMember.user_id == row.id)):
+            publish(session, "member:updated", {"member": member_view(member, row)}, space_id=member.space_id,
+                    actor_type=ACTOR_MEMBER, actor_id=row.id)
+    return profile_view(row)
+
+
+def create_space_row(session: Session, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """建团队空间，创建者成为 owner。HTTP 与 ``space_create`` 工具共用。"""
+    name = _name(body.get("name"))
+    slug = str(body.get("slug") or "").strip().lower()
+    if not slug:
+        raise TeamError("slug is required", "team_slug_required")
+    if len(slug) > MAX_SLUG or not SLUG_RE.match(slug):
+        raise TeamError("slug must contain only lowercase letters, numbers, and hyphens", "team_slug_invalid")
+    if slug in RESERVED_SLUGS:
+        raise TeamError("slug is reserved", "team_slug_reserved")
+    prefix = _prefix(body.get("issue_prefix")) or default_prefix(slug)
+    now = iso()
+    if session.scalar(select(tm.TeamSpace.id).where(tm.TeamSpace.slug == slug)):
+        raise TeamConflict("team space slug already exists", "team_slug_taken")
+    space = tm.TeamSpace(
+        id=new_id("tsp"), name=name, slug=slug, issue_prefix=prefix,
+        description=str(body.get("description") or ""), context=str(body.get("context") or ""),
+        icon=_icon(body.get("icon")), settings_json={}, created_by=user_id,
+        created_at=now, updated_at=now,
+    )
+    session.add(space)
+    try:
+        session.flush()
+    except IntegrityError as error:  # 并发抢同一个 slug
+        raise TeamConflict("team space slug already exists", "team_slug_taken") from error
+    session.add(tm.TeamMember(space_id=space.id, user_id=user_id, role=ROLE_OWNER, created_at=now))
+    seed_builtin_statuses(session, space.id)
+    mark_onboarded(session, user_id, now)
+    # 创建者别的设备上的切换器也要出现它
+    publish(session, "space:created", {"space": space_view(space, ROLE_OWNER)}, space_id=space.id,
+            user_id=user_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
+    return space_view(space, ROLE_OWNER)
+
+
+def update_space_row(session: Session, space_id: str, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """改团队空间设置（owner/admin）。HTTP 与 ``space_update`` 工具共用。"""
+    role = require_admin(session, space_id, user_id)
+    space = session.get(tm.TeamSpace, space_id)
+    if "name" in body:
+        space.name = _name(body["name"])
+    if "icon" in body:
+        space.icon = _icon(body["icon"])
+    for key in ("description", "context"):
+        if key in body:
+            setattr(space, key, str(body[key] or ""))
+    if "issue_prefix" in body:
+        space.issue_prefix = _prefix(body["issue_prefix"]) or space.issue_prefix
+    if "settings" in body:
+        if not isinstance(body["settings"], dict):
+            raise TeamError("settings must be an object", "team_settings_invalid")
+        # 浅合并：只改传来的开关，值为 null 表示删掉这个开关
+        merged = {**(space.settings_json or {}), **body["settings"]}
+        space.settings_json = {k: v for k, v in merged.items() if v is not None}
+    space.updated_at = iso()
+    publish(session, "space:updated", {"space": space_view(space)}, space_id=space_id,
+            actor_type=ACTOR_MEMBER, actor_id=user_id)
+    return space_view(space, role)
+
+
+def add_member_row(session: Session, space_id: str, actor_id: str, user_id: str, role: str) -> dict[str, Any]:
+    """加真人成员（owner/admin）。HTTP 与 ``space_member_invite`` 工具共用。"""
+    require_admin(session, space_id, actor_id)
+    if role not in (ROLE_ADMIN, ROLE_MEMBER):
+        # 照 Multica 邀请：只能给 admin/member，owner 要加入后再由 owner 提升
+        raise TeamError("role must be admin or member", "team_role_invalid")
+    target = session.get(cm.User, user_id) if user_id else None
+    if target is None or target.kind != USER_KIND_HUMAN or not target.active:
+        raise TeamNotFound("user not found", "team_user_not_found")
+    if session.get(tm.TeamMember, (space_id, user_id)) is not None:
+        raise TeamConflict("user is already a member", "team_already_member")
+    member = tm.TeamMember(space_id=space_id, user_id=user_id, role=role, created_at=iso())
+    session.add(member)
+    view = member_view(member, target)
+    publish(session, "member:added", {"member": view}, space_id=space_id,
+            actor_type=ACTOR_MEMBER, actor_id=actor_id)
+    # 单发给被加的人，让他的切换器出现这个团队空间
+    space = space_view(session.get(tm.TeamSpace, space_id), role)
+    publish(session, "member:added", {"member": view, "space": space}, space_id=space_id, user_id=user_id,
+            actor_type=ACTOR_MEMBER, actor_id=actor_id)
+    return view
+
+
 def register(router: APIRouter, ctx: TeamContext) -> None:
     current_user = user_dependency(ctx)
 
@@ -297,37 +397,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     @router.post("/v1/spaces")
     def create_space(body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
-        name = _name(body.get("name"))
-        slug = str(body.get("slug") or "").strip().lower()
-        if not slug:
-            raise TeamError("slug is required", "team_slug_required")
-        if len(slug) > MAX_SLUG or not SLUG_RE.match(slug):
-            raise TeamError("slug must contain only lowercase letters, numbers, and hyphens", "team_slug_invalid")
-        if slug in RESERVED_SLUGS:
-            raise TeamError("slug is reserved", "team_slug_reserved")
-        prefix = _prefix(body.get("issue_prefix")) or default_prefix(slug)
-        now = iso()
         with ctx.session() as session:
-            if session.scalar(select(tm.TeamSpace.id).where(tm.TeamSpace.slug == slug)):
-                raise TeamConflict("team space slug already exists", "team_slug_taken")
-            space = tm.TeamSpace(
-                id=new_id("tsp"), name=name, slug=slug, issue_prefix=prefix,
-                description=str(body.get("description") or ""), context=str(body.get("context") or ""),
-                icon=_icon(body.get("icon")), settings_json={}, created_by=user["id"],
-                created_at=now, updated_at=now,
-            )
-            session.add(space)
-            try:
-                session.flush()
-            except IntegrityError as error:  # 并发抢同一个 slug
-                raise TeamConflict("team space slug already exists", "team_slug_taken") from error
-            session.add(tm.TeamMember(space_id=space.id, user_id=user["id"], role=ROLE_OWNER, created_at=now))
-            seed_builtin_statuses(session, space.id)
-            mark_onboarded(session, user["id"], now)
-            # 创建者别的设备上的切换器也要出现它
-            publish(session, "space:created", {"space": space_view(space, ROLE_OWNER)}, space_id=space.id,
-                    user_id=user["id"], actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            return ok(space_view(space, ROLE_OWNER))
+            return ok(create_space_row(session, user["id"], body))
 
     @router.get("/v1/spaces")
     def list_spaces(user: dict = Depends(current_user)):
@@ -350,27 +421,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def update_space(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
                      user: dict = Depends(current_user)):
         with ctx.session() as session:
-            role = require_admin(session, space_id, user["id"])
-            space = session.get(tm.TeamSpace, space_id)
-            if "name" in body:
-                space.name = _name(body["name"])
-            if "icon" in body:
-                space.icon = _icon(body["icon"])
-            for key in ("description", "context"):
-                if key in body:
-                    setattr(space, key, str(body[key] or ""))
-            if "issue_prefix" in body:
-                space.issue_prefix = _prefix(body["issue_prefix"]) or space.issue_prefix
-            if "settings" in body:
-                if not isinstance(body["settings"], dict):
-                    raise TeamError("settings must be an object", "team_settings_invalid")
-                # 浅合并：只改传来的开关，值为 null 表示删掉这个开关
-                merged = {**(space.settings_json or {}), **body["settings"]}
-                space.settings_json = {k: v for k, v in merged.items() if v is not None}
-            space.updated_at = iso()
-            publish(session, "space:updated", {"space": space_view(space)}, space_id=space_id,
-                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            return ok(space_view(space, role))
+            return ok(update_space_row(session, space_id, user["id"], body))
 
     @router.delete("/v1/spaces/{space_id}")
     def delete_space(space_id: str, user: dict = Depends(current_user)):
@@ -439,27 +490,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.post("/v1/spaces/{space_id}/members")
     def add_member(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
                    user: dict = Depends(current_user)):
-        role, user_id = str(body.get("role") or ROLE_MEMBER), str(body.get("user_id") or "")
         with ctx.session() as session:
-            require_admin(session, space_id, user["id"])
-            if role not in (ROLE_ADMIN, ROLE_MEMBER):
-                # 照 Multica 邀请：只能给 admin/member，owner 要加入后再由 owner 提升
-                raise TeamError("role must be admin or member", "team_role_invalid")
-            target = session.get(cm.User, user_id) if user_id else None
-            if target is None or target.kind != USER_KIND_HUMAN or not target.active:
-                raise TeamNotFound("user not found", "team_user_not_found")
-            if session.get(tm.TeamMember, (space_id, user_id)) is not None:
-                raise TeamConflict("user is already a member", "team_already_member")
-            member = tm.TeamMember(space_id=space_id, user_id=user_id, role=role, created_at=iso())
-            session.add(member)
-            view = member_view(member, target)
-            publish(session, "member:added", {"member": view}, space_id=space_id,
-                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            # 单发给被加的人，让他的切换器出现这个团队空间
-            space = space_view(session.get(tm.TeamSpace, space_id), role)
-            publish(session, "member:added", {"member": view, "space": space}, space_id=space_id, user_id=user_id,
-                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            return ok(view)
+            return ok(add_member_row(session, space_id, user["id"], str(body.get("user_id") or ""),
+                                     str(body.get("role") or ROLE_MEMBER)))
 
     @router.patch("/v1/spaces/{space_id}/members/{user_id}")
     def update_member(space_id: str, user_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -503,21 +536,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     @router.patch("/v1/me/profile")
     def update_profile(body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
-        patch = _profile_patch(body)
         with ctx.session() as session:
-            row = session.get(cm.User, user["id"])
-            if row is None:
-                raise TeamNotFound("user not found", "team_user_not_found")
-            changed = {k: v for k, v in patch.items() if getattr(row, k) != v}
-            if changed:
-                for key, value in changed.items():
-                    setattr(row, key, value)
-                row.updated_at = iso_utc()
-                # 照 Multica 成员资料变化：我所在的每个团队空间都推一条，名册、头像跟着刷新
-                for member in session.scalars(select(tm.TeamMember).where(tm.TeamMember.user_id == row.id)):
-                    publish(session, "member:updated", {"member": member_view(member, row)}, space_id=member.space_id,
-                            actor_type=ACTOR_MEMBER, actor_id=row.id)
-            return ok(profile_view(row))
+            return ok(update_profile_row(session, user["id"], body))
 
     # ------------------------------------------------------------------ 置顶（个人）
 
