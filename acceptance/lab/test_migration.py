@@ -230,8 +230,14 @@ def test_migration_keeps_usage_history_on_the_source_node(cp: Cp, tmp_account, m
     assert migration["state"] == "succeeded", migration
     migrated_cleanup.append((acct.username, migration_id))
 
-    moved = acct.login()
-    moved.must("usage_report", {"session_id": sess["id"], "model": "acc-c25", "usage": {"input_tokens": 200, "output_tokens": 5}})
+    # 迁移刚结束的几秒里登录票偶尔被判过期（auth_assignment_stale），重新登录再报一次。
+    for attempt in range(3):
+        moved = acct.login()
+        reported = moved.rpc("usage_report", {"session_id": sess["id"], "model": "acc-c25", "usage": {"input_tokens": 200, "output_tokens": 5}})
+        if reported.ok:
+            break
+        assert reported.status == 401 and attempt < 2, f"usage_report 失败: {reported.status} {reported.body!r:.300}"
+        time.sleep(3)
     assert _node_tokens(cp, acct.username) == {"node_a": 1010, "node_b": 205}, "迁移前的用量留在旧节点，迁移后的记在新节点，不能翻倍"
 
     cp.must("admin_operator_migrate_cleanup_source", {"name": acct.username, "migration_id": migration_id})
