@@ -89,19 +89,22 @@ describe('SettingsPage 导航（照 Multica 768 断点）', () => {
     expect(search).toBe('?tab=members');
   });
 
-  it('窄于 768 时导航换成按分组排的下拉，当前分区是选中值', () => {
+  it('窄于 768 时导航换成按分组排的下拉，当前分区是选中值', async () => {
+    Element.prototype.scrollIntoView ??= () => {};
     windowWidth(700);
     renderAt('quick-actions');
     expect(screen.queryByRole('navigation', { name: 'nav.settings' })).toBeNull();
-    const picker = screen.getByRole('combobox', { name: 'nav.settings' }) as HTMLSelectElement;
-    expect(picker.value).toBe('quick-actions');
-    expect([...picker.querySelectorAll('optgroup')].map((g) => g.label)).toEqual([
+    const picker = screen.getByRole('combobox', { name: 'nav.settings' });
+    expect(picker.getAttribute('data-value')).toBe('quick-actions');
+    fireEvent.keyDown(picker, { key: 'ArrowDown', code: 'ArrowDown' });
+    const groups = await screen.findAllByRole('group');
+    expect(groups.map((g) => g.firstElementChild?.textContent)).toEqual([
       'settings.groups.workspace',
       'settings.groups.issues',
       'settings.groups.personal',
       'settings.groups.connections',
     ]);
-    fireEvent.change(picker, { target: { value: 'code' } });
+    fireEvent.click(await screen.findByRole('option', { name: 'settings.code' }));
     expect(search).toBe('?tab=code');
   });
 });

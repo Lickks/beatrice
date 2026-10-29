@@ -7,6 +7,7 @@ import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Sparkles } from 'lucide-react';
 
+import { SelectField } from '@/components/ui/select';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import {
@@ -14,7 +15,7 @@ import {
   type OneshotPinOption,
 } from '@/beatrice-brain/OneshotModelPinPicker';
 
-/** 跟随默认在 select 里的哨兵值(覆盖表里"没有这项"= 跟随默认)。 */
+/** 跟随默认在下拉里的哨兵值(覆盖表里"没有这项"= 跟随默认)。 */
 const FOLLOW_DEFAULT_VALUE = '__default__';
 
 /**
@@ -113,7 +114,7 @@ export function BeatriceCapabilityPrefs({
         const selectValue = current && current !== defaultModel?.id ? current : FOLLOW_DEFAULT_VALUE;
         if (isText) {
           // 快问快答:目录全量文本模型的富列表选择器(图标/折扣与订阅徽标/分组/
-          // 搜索,对齐新建对话的模型选择器);image/video 仍是原生 select。
+          // 搜索,对齐新建对话的模型选择器);image/video 仍是平铺下拉。
           const textOptions: readonly OneshotPinOption[] = prefs.text?.options ?? [];
           // 存量轻量档位钉(目录扩展前钉下的合法值)回显友好名,不当 stale 露 id。
           const legacyPinLabel = current
@@ -156,7 +157,7 @@ export function BeatriceCapabilityPrefs({
             </div>
           );
         }
-        // image/video 类目:原生 select(options 无分组信息,平铺)。
+        // image/video 类目:下拉(options 无分组信息,平铺)。
         const options: { id: string; label: string; group?: string }[] = kind.options;
         const selectable = options.filter((o) => o.id !== defaultModel?.id);
         const groupNames: string[] = [];
@@ -192,41 +193,28 @@ export function BeatriceCapabilityPrefs({
                 {t('settings.ghosts.detail.cindyPrefs.noModels')}
               </span>
             ) : (
-              <select
+              <SelectField
                 value={selectValue}
-                onChange={(event) => void handleChange(capability, event.target.value)}
-                aria-label={t(`settings.ghosts.detail.cindyPrefs.cap.${capability}`)}
+                onValueChange={(value) => void handleChange(capability, value)}
+                ariaLabel={t(`settings.ghosts.detail.cindyPrefs.cap.${capability}`)}
+                size={appearance === 'plugin' ? 'md' : 'sm'}
                 className={cn(
-                  'cindy-capability-select h-8 w-[300px] max-w-[60%] min-w-0 shrink appearance-none rounded-full border border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] py-0 pl-3 pr-8 text-[var(--settings-input-text)] outline-none focus:ring-2 focus:ring-[var(--focus-ring-soft)]',
-                  appearance === 'plugin' ? 'text-13 leading-5' : 'text-12',
+                  'cindy-capability-select w-[300px] max-w-[60%] min-w-0 shrink',
+                  appearance === 'plugin' ? 'text-13' : 'text-12',
                 )}
-              >
-                <option value={FOLLOW_DEFAULT_VALUE}>
-                  {t('settings.ghosts.detail.cindyPrefs.defaultOption', { model: defaultModel.label })}
-                </option>
-                {groupNames.map((groupName) =>
-                  groupName === '' ? (
+                options={[
+                  {
+                    value: FOLLOW_DEFAULT_VALUE,
+                    label: t('settings.ghosts.detail.cindyPrefs.defaultOption', { model: defaultModel.label }),
+                  },
+                  ...groupNames.flatMap((groupName) =>
                     selectable
-                      .filter((o) => (o.group ?? '') === '')
-                      .map((o) => (
-                        <option key={o.id} value={o.id}>
-                          {o.label}
-                        </option>
-                      ))
-                  ) : (
-                    <optgroup key={groupName} label={groupName}>
-                      {selectable
-                        .filter((o) => o.group === groupName)
-                        .map((o) => (
-                          <option key={o.id} value={o.id}>
-                            {o.label}
-                          </option>
-                        ))}
-                    </optgroup>
+                      .filter((o) => (o.group ?? '') === groupName)
+                      .map((o) => ({ value: o.id, label: o.label, group: groupName || undefined })),
                   ),
-                )}
-                {staleOverride ? <option value={staleOverride}>{staleOverride}</option> : null}
-              </select>
+                  ...(staleOverride ? [{ value: staleOverride, label: staleOverride }] : []),
+                ]}
+              />
             )}
           </div>
         );

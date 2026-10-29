@@ -144,6 +144,16 @@ export async function press(locator, { retries = 3 } = {}) {
   throw lastError;
 }
 
+/** 自绘下拉（SelectField）：点开触发器，再点选项。pick 用 { value } 按选项值选，或 { label } 按显示文案选。 */
+export async function pickOption(trigger, pick) {
+  await press(trigger);
+  const page = trigger.page();
+  const option = 'value' in pick
+    ? page.locator(`[role="option"][data-value="${pick.value}"]`)
+    : page.getByRole('option', { name: pick.label, exact: true });
+  await press(option);
+}
+
 /** 断言元素在 timeout 内出现：切页签、开弹窗、刷新列表都是异步渲染，立即判 isVisible() 会抢在渲染前。 */
 export async function seen(locator, message, timeout = 5_000) {
   const ok = await locator.waitFor({ state: 'visible', timeout }).then(() => true, () => false);
@@ -483,7 +493,7 @@ export async function addSshProject(page, dir) {
   await press(page.locator('button[aria-label="新建项目"]').first());
   // 菜单可能弹在可视区外，click() 会一直等滚动；按事件派发。
   await press(page.locator('[role^="menuitem"]').filter({ hasText: /^远程连接$/ }).first());
-  await page.locator('select').first().selectOption(SSH_HOST);
+  await pickOption(page.getByRole('dialog').getByRole('combobox').first(), { value: SSH_HOST });
   // 弹窗是个远端目录浏览器：填路径后要点「转到」进到目标目录，「添加为项目」加的是当前所在目录。
   const dialog = page.getByRole('dialog');
   const pathInput = dialog.locator('input[placeholder^="/home/"]').last();

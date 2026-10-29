@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import type { AgentKind, ProviderView } from '@cindy/model-providers';
 
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SelectField } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
 
@@ -262,22 +263,13 @@ export function ModelPriceOverrideDialog({ provider, row, open, onOpenChange }: 
                 <span className="text-12 font-medium text-[var(--text-secondary)]">
                   {t('settings.providers.models.priceOverride.currency')}
                 </span>
-                <select
+                <SelectField
                   value={form.currency}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      currency: event.target.value as 'USD' | 'CNY',
-                    }))
-                  }
-                  className={fieldClass}
-                >
-                  {(view?.allowedCurrencies ?? ['USD']).map((currency) => (
-                    <option key={currency} value={currency}>
-                      {currency}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={(currency) => setForm((current) => ({ ...current, currency }))}
+                  ariaLabel={t('settings.providers.models.priceOverride.currency')}
+                  className="w-full"
+                  options={(view?.allowedCurrencies ?? ['USD']).map((currency) => ({ value: currency, label: currency }))}
+                />
               </label>
               {(
                 [

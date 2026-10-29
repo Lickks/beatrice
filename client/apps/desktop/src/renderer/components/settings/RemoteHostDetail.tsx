@@ -22,6 +22,7 @@ import { CheckCircle2, AlertCircle, Play, Upload, Sparkles, Waypoints } from 'lu
 import { toast } from '@/lib/toast';
 import { mapIpcErrorToI18nKey } from '@/utils/ipcError';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { SelectField } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import * as sessionService from '@/lib/sessionService';
 import { buildCodexSyncWarning } from '@/utils/codexAuthSync';
@@ -680,20 +681,14 @@ function QuickTestPanel({ hostId, availableKinds }: QuickTestPanelProps) {
         style={{ border: '1px solid var(--settings-theme-card-border)' }}
       >
         <div className="flex items-center gap-2">
-          <select
+          <SelectField
             value={pickedKind}
-            onChange={(e) => setPickedKind(e.target.value as AgentKind)}
+            onValueChange={setPickedKind}
             disabled={running}
-            className="h-8 rounded-lg border bg-transparent px-2 text-13 outline-none"
-            style={{
-              borderColor: 'var(--settings-theme-card-border)',
-              color: 'var(--settings-section-title)',
-            }}
-          >
-            {availableKinds.map((k) => (
-              <option key={k} value={k}>{agentDisplayName(k, t)}</option>
-            ))}
-          </select>
+            ariaLabel={t('settings.remote.detail.quickTestTitle')}
+            className="h-8"
+            options={availableKinds.map((k) => ({ value: k, label: agentDisplayName(k, t) }))}
+          />
           <input
             type="text"
             value={prompt}

@@ -34,7 +34,7 @@ import { ROLE_ICON, RoleBadge } from '../../members/MemberBits';
 import { useTeamSpaceId } from '../../nav';
 import { spaceErrorText } from '../../spaces/spaceForm';
 import { useSpace, type SpaceMember, type SpaceRole } from '../../spaces/useSpace';
-import { TeamSelect } from './TeamSelect';
+import { SelectField } from '@/components/ui/select';
 
 interface Candidate {
   user_id: string;
@@ -90,7 +90,7 @@ function AddMember({ spaceId, onAdded }: { spaceId: string; onAdded: () => void 
           <Input className="w-full" inputClassName="pl-8" value={q} onChange={setQ}
             placeholder={t('members.searchPlaceholder')} ariaLabel={t('members.searchPlaceholder')} />
         </div>
-        <TeamSelect
+        <SelectField
           ariaLabel={t('members.roleLabel')}
           className="w-[120px]"
           value={role}

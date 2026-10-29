@@ -13,6 +13,7 @@ import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { FormField } from '@/components/ui/form-field';
 import { Input, Textarea } from '@/components/ui/input';
+import { SelectField } from '@/components/ui/select';
 import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
@@ -593,12 +594,18 @@ function EmployeeForm({ spaceId, onDone, onCancel }: FormProps) {
     <>
       <p className="text-13 text-muted-foreground">{t('create.employee.body')}</p>
       <FormField label={t('create.employee.employee')}>
-        {({ error: _error, ...control }) => (
-          <select {...control} value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}
-            className="mt-1 h-9 w-full rounded-full border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 text-13">
-            <option value="">{t('create.employee.pick')}</option>
-            {mine.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
-          </select>
+        {(control) => (
+          <SelectField
+            id={control.id}
+            ariaLabel={t('create.employee.employee')}
+            className="mt-1 w-full"
+            value={employeeId}
+            onValueChange={setEmployeeId}
+            options={[
+              { value: '', label: t('create.employee.pick') },
+              ...mine.map((e) => ({ value: e.id, label: e.name })),
+            ]}
+          />
         )}
       </FormField>
       {mine.length === 0 && <p className="mt-2 text-12 text-muted-foreground">{t('create.employee.noneOwned')}</p>}

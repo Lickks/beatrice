@@ -10,7 +10,7 @@
  */
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AwbSshBrowseDialog } from '../AwbSshBrowseDialog';
 
@@ -50,6 +50,17 @@ function listCalls(rpc: ReturnType<typeof installRpc>) {
 }
 
 const noop = () => {};
+
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+  Element.prototype.scrollIntoView ??= () => {};
+});
 
 afterEach(() => {
   cleanup();
@@ -111,7 +122,8 @@ describe('AwbSshBrowseDialog 打开即列目录', () => {
     expect(listCalls(rpc)).toEqual([]);
     expect(screen.getByText('settings.remoteControl.awbHosts.browseDialog.pickHostFirst')).toBeTruthy();
 
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'web-2' } });
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: 'web-2' }));
 
     await waitFor(() => expect(listCalls(rpc)).toEqual([{ host: 'web-2', path: '~' }]));
     expect(await screen.findByText('projects')).toBeTruthy();

@@ -34,7 +34,7 @@ import { useTeamSpaceId } from '../../nav';
 import { useTeamResource } from '../../skills/skills';
 import { spaceErrorText } from '../../spaces/spaceForm';
 import { useSpace } from '../../spaces/useSpace';
-import { TeamSelect } from './TeamSelect';
+import { SelectField } from '@/components/ui/select';
 
 const TYPES: PropertyType[] = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url', 'actor', 'multi_actor', 'multi_text', 'multi_url'];
 const MAX_ACTIVE = 20;
@@ -111,7 +111,7 @@ function PropertyDialog({
             </FormField>
             <FormField label={t('properties.type')} hint={property ? t('properties.typeLocked') : undefined}>
               {(control) => (
-                <TeamSelect
+                <SelectField
                   id={control.id}
                   ariaLabel={t('properties.type')}
                   className="w-full"

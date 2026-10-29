@@ -57,6 +57,7 @@ const DETAIL = {
 };
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView ??= () => {};
   localStorage.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
@@ -371,10 +372,11 @@ describe('CreateSkillDialog', () => {
     api.post.mockResolvedValue({ status: 'created', skill: DETAIL });
     render(<CreateSkillDialog open onOpenChange={() => {}} spaceId="s1" onCreated={onCreated} />);
     fireEvent.click(screen.getByText('create.employee.title'));
-    const select = await screen.findByLabelText('create.employee.employee');
-    await waitFor(() => expect(screen.getByText('Mine')).toBeTruthy());
-    expect(screen.queryByText('Theirs')).toBeNull();
-    fireEvent.change(select, { target: { value: 'e1' } });
+    const select = await screen.findByRole('combobox', { name: 'create.employee.employee' });
+    fireEvent.keyDown(select, { key: 'ArrowDown', code: 'ArrowDown' });
+    const mine = await screen.findByRole('option', { name: 'Mine' });
+    expect(screen.queryByRole('option', { name: 'Theirs' })).toBeNull();
+    fireEvent.click(mine);
     await screen.findByText('notes');
     fireEvent.click(screen.getByText('notes'));
     fireEvent.click(screen.getByText('create.employee.submit'));

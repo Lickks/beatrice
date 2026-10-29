@@ -1,7 +1,7 @@
 // Team · 事件唤醒：D-236 任务侧栏「唤醒」区新建、关闭、历史；设置·唤醒的默认开关。D-258 标题旁 chip 显示子任务完成的系统规则。
 // 团队空间、数字员工、任务经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, pickOption, press, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -70,9 +70,9 @@ test(acc.case('D-236', '任务侧栏「唤醒」：新建 1 小时后唤醒、�
   await section.waitFor();
   await press(section.getByRole('button', { name: '新建唤醒', exact: true }));
   const dialog = page.getByRole('dialog', { name: '新建唤醒' });
-  await dialog.getByLabel('当', { exact: true }).selectOption('at');
-  await dialog.getByLabel('时间', { exact: true }).selectOption('1h');
-  await dialog.getByLabel('唤醒', { exact: true }).selectOption(emp.id);
+  await pickOption(dialog.getByLabel('当', { exact: true }), { value: 'at' });
+  await pickOption(dialog.getByLabel('时间', { exact: true }), { value: '1h' });
+  await pickOption(dialog.getByLabel('唤醒', { exact: true }), { value: emp.id });
   await dialog.getByLabel('唤醒后要做什么', { exact: true }).fill('acc-看看仿真跑完没有');
   await dialog.getByText('唤醒后的运行将代表你执行').waitFor();
   await press(dialog.getByRole('button', { name: '创建', exact: true }));

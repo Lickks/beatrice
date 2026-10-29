@@ -53,6 +53,7 @@ import {
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { SelectField } from '@/components/ui/select';
 import { Slider } from '@/components/ui/slider';
 import { useSessionQuickSend } from './SessionQuickSendContext';
 import './rich-answer.css';
@@ -358,20 +359,13 @@ function RichAnswerDocument({
         return (
           <label className="rich-answer-control">
             {label}
-            <select
-              className="rich-answer-select"
+            <SelectField
+              ariaLabel={label}
               value={String(values[bind] ?? '')}
-              onChange={(event) => change(bind, event.target.value)}
-            >
-              <option value="" disabled>
-                {richString(node, 'placeholder', label)}
-              </option>
-              {richOptions(node).map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+              onValueChange={(value) => change(bind, value)}
+              placeholder={richString(node, 'placeholder', label)}
+              options={richOptions(node)}
+            />
           </label>
         );
       case 'button':

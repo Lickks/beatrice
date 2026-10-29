@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(
@@ -16,11 +16,16 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/sessionService', () => ({ list: mocks.list }));
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
 import { ThreadPickerInline } from '../ScheduleChips';
+
+beforeEach(() => {
+  Element.prototype.scrollIntoView ??= () => {};
+});
 
 afterEach(() => {
   cleanup();
@@ -36,6 +41,7 @@ describe('ThreadPickerInline 会话引用状态', () => {
 
     render(<ThreadPickerInline value="" onSelect={vi.fn()} />);
 
+    fireEvent.keyDown(await screen.findByRole('combobox', { name: 'scheduler.editor.thread.label' }), { key: 'ArrowDown', code: 'ArrowDown' });
     expect(await screen.findByRole('option', { name: 'Desktop task · Codex' })).toBeDefined();
     expect(screen.queryByRole('option', { name: 'Review task · Codex' })).toBeNull();
   });
@@ -55,10 +61,8 @@ describe('ThreadPickerInline 会话引用状态', () => {
       />,
     );
 
-    await screen.findByRole('option', {
-      name: 'scheduler.editor.thread.deletedBinding',
-      selected: true,
-    });
+    const picker = await screen.findByRole('combobox', { name: 'scheduler.editor.thread.label' });
+    expect(picker.textContent).toContain('scheduler.editor.thread.deletedBinding');
 
     expect(mocks.list).toHaveBeenCalledTimes(1);
     expect(

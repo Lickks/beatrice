@@ -8,11 +8,12 @@ import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
+import { SelectField } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 
 import { teamApi } from '../api';
 import { DateChip } from '../issues/pickers';
-import { Field, NativeSelect, ProjectDialog } from '../projects/controls';
+import { Field, ProjectDialog } from '../projects/controls';
 import { OwnerPicker } from './GoalBits';
 import { COMPARATOR_SIGN, COMPARATORS, type Comparator, DEFAULT_REVIEW_INTERVAL, REVIEW_INTERVALS, type TeamGoal } from './model';
 
@@ -150,10 +151,9 @@ export function CreateGoalDialog({
             <li key={i} className="flex items-center gap-1.5" aria-label={t('create.krRow', { n: i + 1 })}>
               <input className={`${cell} min-w-0 flex-1`} aria-label={t('kr.name')} placeholder={t('create.krNamePlaceholder')}
                 value={k.name} onChange={(e) => setKr(i, { name: e.target.value })} />
-              <select className={`${cell} w-14`} aria-label={t('kr.comparator')} value={k.comparator}
-                onChange={(e) => setKr(i, { comparator: e.target.value as Comparator })}>
-                {COMPARATORS.map((c) => <option key={c} value={c}>{COMPARATOR_SIGN[c]}</option>)}
-              </select>
+              <SelectField size="sm" className="w-[72px]" ariaLabel={t('kr.comparator')} value={k.comparator}
+                onValueChange={(v) => setKr(i, { comparator: v })}
+                options={COMPARATORS.map((c) => ({ value: c, label: COMPARATOR_SIGN[c] }))} />
               <input className={`${cell} w-20`} type="number" aria-label={t('kr.target')} placeholder={t('kr.target')}
                 value={k.target} onChange={(e) => setKr(i, { target: e.target.value })} />
               <input className={`${cell} w-20`} type="number" aria-label={t('kr.current')} placeholder={t('kr.current')}
@@ -180,18 +180,19 @@ export function CreateGoalDialog({
       </div>
 
       <Field label={t('field.parent')}>
-        <NativeSelect aria-label={t('field.parent')} value={parentId} onChange={(e) => setParentId(e.target.value)}>
-          <option value="">{t('field.parentNone')}</option>
-          {goals
-            .filter((g) => g.status !== 'achieved' && g.status !== 'cancelled')
-            .map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
-        </NativeSelect>
+        <SelectField ariaLabel={t('field.parent')} className="w-full" value={parentId} onValueChange={setParentId}
+          options={[
+            { value: '', label: t('field.parentNone') },
+            ...goals
+              .filter((g) => g.status !== 'achieved' && g.status !== 'cancelled')
+              .map((g) => ({ value: g.id, label: g.title })),
+          ]} />
       </Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label={t('field.reviewInterval')} hint={t('create.reviewHint')}>
-          <NativeSelect aria-label={t('field.reviewInterval')} value={String(interval)} onChange={(e) => setInterval(e.target.value === 'null' ? null : Number(e.target.value))}>
-            {REVIEW_INTERVALS.map((s) => <option key={String(s)} value={String(s)}>{t(`interval.${s ?? 'off'}`)}</option>)}
-          </NativeSelect>
+          <SelectField ariaLabel={t('field.reviewInterval')} className="w-full" value={String(interval)}
+            onValueChange={(v) => setInterval(v === 'null' ? null : Number(v))}
+            options={REVIEW_INTERVALS.map((s) => ({ value: String(s), label: t(`interval.${s ?? 'off'}`) }))} />
         </Field>
         <Field label={t('field.stallThreshold')} hint={t('create.stallHint')}>
           <Input value={threshold} onChange={setThreshold} size="sm" type="number" min={1} ariaLabel={t('field.stallThreshold')} />

@@ -1,7 +1,8 @@
 /**
- * Team 用量 / 设置里的下拉：照 Solo 设置「显示语言」那套 Radix Select 写法（胶囊触发器、圆角浮层、勾选标记），
- * 不用原生 <select>。浮层宽取 max(触发器宽, 240px)、最多 360px；选项和触发器里的已选项都单行截断，悬停看全称。
+ * 全局下拉：Radix Select（胶囊触发器、圆角浮层、勾选标记），不用原生 <select>（原生弹层由系统绘制，样式管不到）。
+ * 浮层宽取 max(触发器宽, 240px)、最多 360px；选项和触发器里的已选项都单行截断，悬停看全称。
  * Radix 的 ItemText 会吞掉 className，截断要套在外层 span 上。
+ * Radix 不允许选项值为空串：空串选项内部换成 EMPTY 占位值，对外仍是 ''；没有空串选项且 value 为 '' 时显示 placeholder。
  */
 import * as Select from '@radix-ui/react-select';
 import { Check, ChevronDown } from 'lucide-react';
@@ -9,7 +10,9 @@ import type { ReactNode } from 'react';
 
 import { cn } from '@/lib/utils';
 
-export function TeamSelect<V extends string>({
+const EMPTY = '__empty__';
+
+export function SelectField<V extends string>({
   id,
   value,
   onValueChange,
@@ -18,27 +21,31 @@ export function TeamSelect<V extends string>({
   disabled,
   className,
   size = 'md',
+  placeholder,
 }: {
   id?: string;
   value: V;
   onValueChange: (value: V) => void;
   /** 给了 group 的按出现顺序分组，组名做小标题（替原生 optgroup） */
-  options: { value: V; label: string; group?: string; icon?: ReactNode; description?: string }[];
+  options: { value: V; label: string; group?: string; icon?: ReactNode; description?: string; disabled?: boolean }[];
   ariaLabel: string;
   disabled?: boolean;
   className?: string;
   /** sm 跟 28px 高的分段控件并排用 */
   size?: 'sm' | 'md';
+  /** value 不在选项里（含 ''）时触发器显示的灰字 */
+  placeholder?: string;
 }) {
-  const item = (o: { value: V; label: string; icon?: ReactNode; description?: string }) => (
+  const item = (o: { value: V; label: string; icon?: ReactNode; description?: string; disabled?: boolean }) => (
     <Select.Item
       key={o.value}
-      value={o.value}
+      value={o.value === '' ? EMPTY : o.value}
+      disabled={o.disabled}
       title={o.label}
       data-value={o.value}
       className={cn(
         'flex min-h-9 w-full cursor-pointer select-none items-center justify-between gap-3 rounded-[8px] px-3 text-left text-13 outline-none transition-colors',
-        'text-[var(--settings-input-text)] data-[highlighted]:bg-[var(--settings-menu-bg-hover)]',
+        'text-[var(--settings-input-text)] data-[highlighted]:bg-[var(--settings-menu-bg-hover)] data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50',
         'data-[state=checked]:bg-[var(--settings-menu-bg-selected)] data-[state=checked]:text-[var(--settings-menu-text-selected)]',
       )}
     >
@@ -58,7 +65,11 @@ export function TeamSelect<V extends string>({
     </Select.Item>
   );
   return (
-    <Select.Root value={value} onValueChange={(v) => onValueChange(v as V)} disabled={disabled}>
+    <Select.Root
+      value={value === '' && !options.some((o) => o.value === '') ? '' : value === '' ? EMPTY : value}
+      onValueChange={(v) => onValueChange((v === EMPTY ? '' : v) as V)}
+      disabled={disabled}
+    >
       <Select.Trigger
         id={id}
         aria-label={ariaLabel}
@@ -67,12 +78,12 @@ export function TeamSelect<V extends string>({
           'flex max-w-full shrink-0 items-center justify-between gap-2 rounded-full border px-3 text-13 outline-none transition-colors',
           size === 'sm' ? 'h-7' : 'h-9',
           'border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] text-[var(--settings-input-text)]',
-          'enabled:hover:bg-[var(--settings-menu-bg-hover)] focus:ring-2 focus:ring-[var(--focus-ring-soft)] disabled:opacity-60',
+          'data-[placeholder]:text-[var(--text-tertiary)] enabled:hover:bg-[var(--settings-menu-bg-hover)] focus:ring-2 focus:ring-[var(--focus-ring-soft)] disabled:opacity-60',
           className,
         )}
       >
         <span className="min-w-0 flex-1 truncate text-left">
-          <Select.Value />
+          <Select.Value placeholder={placeholder} />
         </span>
         <Select.Icon asChild>
           <ChevronDown size={14} className="shrink-0 text-[var(--settings-eye-icon)]" aria-hidden="true" />

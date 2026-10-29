@@ -30,6 +30,7 @@ import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 
+import { SelectField } from '@/components/ui/select';
 import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
 
@@ -200,22 +201,15 @@ export function SettingsPage() {
   };
 
   const picker = (
-    <select
-      aria-label={t('nav.settings')}
+    <SelectField
+      ariaLabel={t('nav.settings')}
       value={active.id}
-      onChange={(e) => select(e.target.value)}
-      className="h-9 w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 text-14 text-[var(--text-primary)]"
-    >
-      {SETTINGS_GROUPS.map((group) => (
-        <optgroup key={group.id} label={t(`settings.groups.${group.id}`)}>
-          {group.tabs.map((tab) => (
-            <option key={tab.id} value={tab.id}>
-              {t(`settings.${tab.id}`)}
-            </option>
-          ))}
-        </optgroup>
-      ))}
-    </select>
+      onValueChange={select}
+      className="w-full"
+      options={SETTINGS_GROUPS.flatMap((group) =>
+        group.tabs.map((tab) => ({ value: tab.id, label: t(`settings.${tab.id}`), group: t(`settings.groups.${group.id}`) })),
+      )}
+    />
   );
 
   return (

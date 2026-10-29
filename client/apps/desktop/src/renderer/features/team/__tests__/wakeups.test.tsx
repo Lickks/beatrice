@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn(async () => true));
 
+const pick = (trigger: HTMLElement) => fireEvent.keyDown(trigger, { key: 'ArrowDown', code: 'ArrowDown' });
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (k: string, o?: Record<string, unknown>) => (o ? `${k}(${Object.values(o).join(',')})` : k),
@@ -57,6 +59,7 @@ class ResizeObserverStub {
 }
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView ??= () => {};
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   for (const fn of Object.values(api)) fn.mockReset();
   api.post.mockResolvedValue({});
@@ -145,8 +148,11 @@ describe('WakeupsSection', () => {
     render(<WakeupsSection issueId="i1" defaultEmployeeId="e1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'create.open' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('create.when'), { target: { value: 'reply' } });
-    fireEvent.change(within(dialog).getByLabelText('create.from'), { target: { value: 'member:u-bob' } });
+    pick(within(dialog).getByRole('combobox', { name: 'create.when' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'create.cond_reply' }));
+    pick(within(dialog).getByRole('combobox', { name: 'create.from' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Bob' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
     fireEvent.change(within(dialog).getByLabelText('instruction_title'), { target: { value: 'answer Bob' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'create.submit' }));
     await waitFor(() =>
@@ -162,7 +168,8 @@ describe('WakeupsSection', () => {
     render(<WakeupsSection issueId="i1" defaultEmployeeId="e1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'create.open' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('create.when'), { target: { value: 'run_end' } });
+    pick(within(dialog).getByRole('combobox', { name: 'create.when' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'create.cond_run_end' }));
     const box = within(dialog).getByLabelText('instruction_title');
     fireEvent.change(box, { target: { value: 'review it' } });
     fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });

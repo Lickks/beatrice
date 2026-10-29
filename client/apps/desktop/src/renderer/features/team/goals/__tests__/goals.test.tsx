@@ -23,7 +23,7 @@ vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDi
 import { GoalDetailPage } from '../../pages/GoalDetailPage';
 import { GoalsPage } from '../../pages/GoalsPage';
 import { krDraftsValid } from '../CreateGoalDialog';
-import { buildIssueTree, goalActions, groupGoals, krSeries, sparkPoints, type TeamGoal } from '../model';
+import { buildIssueTree, COMPARATOR_SIGN, goalActions, groupGoals, krSeries, sparkPoints, type TeamGoal } from '../model';
 
 const goal = (over: Partial<TeamGoal>): TeamGoal => ({
   id: 'g1', space_id: 's1', parent_id: null, title: 'Sign-off', description: '', status: 'active',
@@ -120,6 +120,7 @@ function renderAt(path: string) {
 }
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
 });
 afterEach(cleanup);
@@ -157,7 +158,8 @@ describe('GoalsPage', () => {
     fireEvent.change(names[0], { target: { value: 'coverage' } });
     fireEvent.change(targets[0], { target: { value: '95' } });
     fireEvent.change(names[1], { target: { value: 'bugs' } });
-    fireEvent.change(screen.getAllByLabelText('kr.comparator')[1], { target: { value: 'lte' } });
+    fireEvent.keyDown(screen.getAllByRole('combobox', { name: 'kr.comparator' })[1], { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: COMPARATOR_SIGN.lte }));
     fireEvent.change(targets[1], { target: { value: '0' } });
     fireEvent.change(screen.getAllByLabelText('kr.current')[1], { target: { value: '7' } });
     const create = screen.getByRole('button', { name: 'action.create' });

@@ -23,6 +23,7 @@ import { X, Folder, FolderSymlink, ChevronLeft, RotateCw } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import type { MakerVendor } from '@/lib/ccAgent.types';
+import { SelectField } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/lib/toast';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
@@ -46,6 +47,9 @@ import { awbHideDeviceLinkEntry } from '../../../shared/awbProductMode';
 export type RemoteProjectTarget =
   | { kind: 'ssh'; hostId: string; path: string }
   | { kind: 'device-link'; deviceId: string; deviceName: string; path: string };
+
+/** 目标选择器的 id,打开弹窗时把焦点交给它(DESIGN §14.2),不落在关闭 X 上。 */
+const TARGET_SELECT_ID = 'add-remote-project-target';
 
 /** 下拉里的一个可选远程目标(SSH 主机 / 被控设备)。 */
 type RemoteTarget =
@@ -82,8 +86,6 @@ export function AddRemoteProjectDialog({
 }: Props) {
   const { t } = useTranslation();
   const { confirm } = useConfirmDialog();
-  // 打开时把焦点交给主输入(目标选择器),不落在关闭 X 上(DESIGN §14.2)。
-  const targetSelectRef = useRef<HTMLSelectElement>(null);
 
   // 可控设备走 live hook;SSH ready hosts 在打开时拉一次。
   const devices = useControllableDevices();
@@ -352,9 +354,10 @@ export function AddRemoteProjectDialog({
           onOpenAutoFocus={(e) => {
             // Radix 默认聚焦内容区首个可聚焦元素(这里是关闭 X)。覆盖成聚焦目标选择器,
             // 让焦点落在主输入上;无目标(select 未渲染)时保留默认行为。
-            if (targetSelectRef.current) {
+            const targetSelect = document.getElementById(TARGET_SELECT_ID);
+            if (targetSelect) {
               e.preventDefault();
-              targetSelectRef.current.focus();
+              targetSelect.focus();
             }
           }}
         >
@@ -397,7 +400,7 @@ export function AddRemoteProjectDialog({
               </div>
             ) : (
               <>
-                {/* Target selector — optgroup 区分 SSH 主机 / 我的设备 */}
+                {/* Target selector — 分组区分 SSH 主机 / 我的设备 */}
                 <label className="flex flex-col gap-1">
                   <span
                     className="text-12 font-medium"
@@ -405,46 +408,28 @@ export function AddRemoteProjectDialog({
                   >
                     {t('newChat.addRemoteProject.host')}
                   </span>
-                  <select
-                    ref={targetSelectRef}
+                  {/* 未选中(selectedKey 为 null,「指名设备离线时不静默回落到别的目标」带来的空态)时显示占位。 */}
+                  <SelectField
+                    id={TARGET_SELECT_ID}
+                    ariaLabel={t('newChat.addRemoteProject.host')}
                     value={selectedKey ?? ''}
-                    onChange={(e) => setSelectedKey(e.target.value || null)}
+                    onValueChange={(v) => setSelectedKey(v || null)}
                     disabled={busy}
-                    className="h-9 rounded-lg border bg-transparent px-2 text-13 outline-none"
-                    style={{
-                      borderColor: 'var(--border-default)',
-                      color: 'var(--text-primary)',
-                    }}
-                  >
-                    {/* 未选中时必须有一个 value="" 的项供受控 select 显示(Codex review P1)。
-                        缺了它,浏览器会去显示第一个真实 option,而 selectedTarget 仍是 null ——
-                        「添加」保持 disabled;若只有一个备选目标,点那个已显示的项也不产生 change
-                        事件,弹窗就此卡死。disabled 让它只能被显示、不能被重新选回。
-                        这个空态是上一轮「指名设备离线时不静默回落到别的目标」带来的,得配一个占位。 */}
-                    {selectedKey === null && (
-                      <option value="" disabled>
-                        {t('newChat.addRemoteProject.selectTargetPlaceholder')}
-                      </option>
-                    )}
-                    {sshTargets.length > 0 && (
-                      <optgroup label={t('newChat.addRemoteProject.sourceGroupSsh')}>
-                        {sshTargets.map((tg) => (
-                          <option key={tg.key} value={tg.key}>
-                            {tg.label}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {deviceTargets.length > 0 && (
-                      <optgroup label={t('newChat.addRemoteProject.sourceGroupDevice')}>
-                        {deviceTargets.map((tg) => (
-                          <option key={tg.key} value={tg.key}>
-                            {tg.label}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </select>
+                    placeholder={t('newChat.addRemoteProject.selectTargetPlaceholder')}
+                    className="w-full"
+                    options={[
+                      ...sshTargets.map((tg) => ({
+                        value: tg.key,
+                        label: tg.label,
+                        group: t('newChat.addRemoteProject.sourceGroupSsh'),
+                      })),
+                      ...deviceTargets.map((tg) => ({
+                        value: tg.key,
+                        label: tg.label,
+                        group: t('newChat.addRemoteProject.sourceGroupDevice'),
+                      })),
+                    ]}
+                  />
                   {/* 指名的设备不在可选目标里(离线 / 撤销被控)→ 说明原因,否则用户只看到一个
                       未选中的下拉,不知道为什么要自己重选。 */}
                   {selectedKey === null && requestedDeviceUnavailable && (

@@ -33,7 +33,7 @@ import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { ProjectIcon } from '../projects/pickers';
 import { BarChart } from '../usage/BarChart';
-import { TeamSelect } from './settings/TeamSelect';
+import { SelectField } from '@/components/ui/select';
 import {
   bucketize,
   dayKeys,
@@ -247,7 +247,7 @@ export function UsagePage() {
             optionHeight={24}
           />
           <div className="flex items-center gap-1">
-            <TeamSelect
+            <SelectField
               size="sm"
               className="w-[180px]"
               ariaLabel={t('page.project')}

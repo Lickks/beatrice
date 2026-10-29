@@ -9,7 +9,7 @@ import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 
 import { setComposerPrefs, useComposerPrefs, type RunningReply } from '../../comments/composerPrefs';
-import { TeamSelect } from './TeamSelect';
+import { SelectField } from '@/components/ui/select';
 
 export function CommentsSettings() {
   const { t } = useTranslation('teamIssues');
@@ -31,7 +31,7 @@ export function CommentsSettings() {
             <div className="text-13 font-medium">{t('prefs.runningReply.title')}</div>
             <div className="mt-0.5 text-12 text-muted-foreground">{t('prefs.runningReply.hint')}</div>
           </div>
-          <TeamSelect
+          <SelectField
             value={prefs.runningReply}
             options={options}
             ariaLabel={t('prefs.runningReply.title')}

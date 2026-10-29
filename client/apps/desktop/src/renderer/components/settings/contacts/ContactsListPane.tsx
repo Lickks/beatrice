@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { Building2, Plus, Search, User } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
+import { SelectField } from '@/components/ui/select';
 import type { ContactGroupWithCount, ContactSummary } from '@/lib/contactsService';
 
 export type ContactsFilter = 'all' | 'person' | 'org' | 'pending';
@@ -152,22 +153,17 @@ export function ContactsListPane(props: Props) {
           </button>
         ))}
         {props.groups.length > 0 && (
-          <select
+          <SelectField
+            size="sm"
             value={props.groupFilter ?? ''}
-            onChange={(e) => props.onGroupFilterChange(e.target.value || null)}
-            aria-label={t('settings.contacts.list.groupFilterAria')}
-            className={cn(
-              'h-6 max-w-[120px] rounded-full bg-[var(--settings-input-bg)] px-2 text-12 outline-none',
-              'text-[var(--settings-section-desc)]',
-            )}
-          >
-            <option value="">{t('settings.contacts.list.groupFilterAll')}</option>
-            {props.groups.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name} ({g.memberCount})
-              </option>
-            ))}
-          </select>
+            onValueChange={(v) => props.onGroupFilterChange(v || null)}
+            ariaLabel={t('settings.contacts.list.groupFilterAria')}
+            className="max-w-[120px]"
+            options={[
+              { value: '', label: t('settings.contacts.list.groupFilterAll') },
+              ...props.groups.map((g) => ({ value: g.id, label: `${g.name} (${g.memberCount})` })),
+            ]}
+          />
         )}
       </div>
 

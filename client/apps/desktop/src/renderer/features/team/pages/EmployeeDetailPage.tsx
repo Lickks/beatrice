@@ -17,6 +17,7 @@ import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { SelectField } from '@/components/ui/select';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -509,19 +510,15 @@ export function TransferDialog({
         >
           <Dialog.Title className="text-base font-medium">{t('transfer.title', { name: employee.name })}</Dialog.Title>
           <Dialog.Description className="text-sm text-[var(--text-secondary)]">{t('transfer.body')}</Dialog.Description>
-          <select
-            aria-label={t('transfer.to')}
-            className="h-9 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 text-13 text-[var(--text-primary)] outline-none disabled:opacity-60"
+          <SelectField
+            ariaLabel={t('transfer.to')}
             value={target}
-            onChange={(e) => setTarget(e.target.value)}
-          >
-            <option value="">{t('transfer.pick')}</option>
-            {candidates.map((m) => (
-              <option key={m.user_id} value={m.user_id}>
-                {m.display_name || m.username}
-              </option>
-            ))}
-          </select>
+            onValueChange={setTarget}
+            options={[
+              { value: '', label: t('transfer.pick') },
+              ...candidates.map((m) => ({ value: m.user_id, label: m.display_name || m.username })),
+            ]}
+          />
           {error && <p className="text-sm text-[var(--error-fg)]">{error}</p>}
           <div className="flex justify-end gap-2">
             <Button variant="secondary" size="md" compact onClick={() => onOpenChange(false)} disabled={busy}>

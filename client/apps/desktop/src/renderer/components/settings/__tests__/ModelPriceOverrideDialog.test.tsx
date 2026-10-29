@@ -143,7 +143,7 @@ describe('ModelPriceOverrideDialog', () => {
     );
 
     await waitFor(() => expect(getModelPriceOverride).toHaveBeenCalledOnce());
-    const controls = Array.from(document.querySelectorAll('select, input[type="number"]'));
+    const controls = Array.from(document.querySelectorAll('[role="combobox"], input[type="number"]'));
     expect(controls).toHaveLength(5);
     for (const control of controls) {
       expect(control.classList.contains('rounded-full')).toBe(true);

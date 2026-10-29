@@ -5,7 +5,7 @@
 // D-1766 命令面板「复制任务链接」，粘贴进评论变任务卡片；D-1767「我的任务」有「全部」页签。
 // 团队空间、数字员工、任务、技能经控制面对外接口准备，收尾经接口删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, pickOption, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 let me;
@@ -135,9 +135,9 @@ test(acc.case('D-1761', 'acc- 空间唤醒清单点「新建唤醒」→ 侧边�
   await pop.waitFor();
   assert.equal(await page.locator('[role="dialog"][aria-modal="true"]').count(), 0, '新建唤醒不该是带遮罩的整屏模态');
   await press(pop.getByRole('button', { name: new RegExp(issue.title) }));
-  await pop.getByLabel('当', { exact: true }).selectOption('at');
-  await pop.getByLabel('时间', { exact: true }).selectOption('1h');
-  await pop.getByLabel('唤醒', { exact: true }).selectOption(emp.id);
+  await pickOption(pop.getByLabel('当', { exact: true }), { value: 'at' });
+  await pickOption(pop.getByLabel('时间', { exact: true }), { value: '1h' });
+  await pickOption(pop.getByLabel('唤醒', { exact: true }), { value: emp.id });
   const text = pop.getByLabel('唤醒后要做什么', { exact: true });
   await text.fill('acc-清单里新建');
   await text.press('Control+Enter');

@@ -16,6 +16,7 @@ import { ArrowLeft, ArrowRight, Building2, Check, GitMerge, Plus, Trash2, User, 
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { SelectField } from '@/components/ui/select';
 import { createLogger } from '@/lib/logger';
 import {
   contactsService,
@@ -560,19 +561,17 @@ export function ContactDetailPane({ profile, groups, onChanged, onDelete }: Prop
               placeholder={t('settings.contacts.detail.relationVerbPlaceholder')}
               className={cn(inputCls, 'h-7 w-[76px] shrink-0 text-12')}
             />
-            <select
+            <SelectField
+              size="sm"
               value={relTargetId}
-              onChange={(e) => setRelTargetId(e.target.value)}
-              aria-label={t('settings.contacts.detail.relationTargetAria')}
-              className={cn(inputCls, 'h-7 min-w-0 flex-1 text-12')}
-            >
-              <option value="">{t('settings.contacts.detail.relationTargetPlaceholder')}</option>
-              {relCandidates.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.displayName}
-                </option>
-              ))}
-            </select>
+              onValueChange={setRelTargetId}
+              ariaLabel={t('settings.contacts.detail.relationTargetAria')}
+              className="min-w-0 flex-1"
+              options={[
+                { value: '', label: t('settings.contacts.detail.relationTargetPlaceholder') },
+                ...relCandidates.map((c) => ({ value: c.id, label: c.displayName })),
+              ]}
+            />
             <input
               value={relNote}
               onChange={(e) => setRelNote(e.target.value)}
@@ -725,26 +724,22 @@ export function ContactDetailPane({ profile, groups, onChanged, onDelete }: Prop
             </span>
           ))}
           {addableGroups.length > 0 && (
-            <select
+            <SelectField
+              size="sm"
               value=""
-              onChange={(e) => {
-                const gid = e.target.value;
+              onValueChange={(gid) => {
                 if (!gid) return;
                 void run(
                   () => contactsService.groupsSetMembers(gid, { add: [profile.id] }),
                   'settings.contacts.toast.groupAddFailed',
                 );
               }}
-              aria-label={t('settings.contacts.detail.groupAddAria')}
-              className="h-6 rounded-full bg-[var(--settings-input-bg)] px-2 text-12 text-[var(--settings-section-desc)] outline-none"
-            >
-              <option value="">{t('settings.contacts.detail.groupAddPlaceholder')}</option>
-              {addableGroups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-            </select>
+              ariaLabel={t('settings.contacts.detail.groupAddAria')}
+              options={[
+                { value: '', label: t('settings.contacts.detail.groupAddPlaceholder') },
+                ...addableGroups.map((g) => ({ value: g.id, label: g.name })),
+              ]}
+            />
           )}
         </div>
       </Section>

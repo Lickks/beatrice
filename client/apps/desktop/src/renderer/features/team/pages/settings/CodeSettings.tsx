@@ -28,7 +28,7 @@ import type { TeamStatus } from '../../issues/types';
 import { useTeamSpaceId } from '../../nav';
 import { useSpace } from '../../spaces/useSpace';
 import type { VcsConnection } from '../../vcs/types';
-import { TeamSelect } from './TeamSelect';
+import { SelectField } from '@/components/ui/select';
 
 /** 合并能改到的分类与其内置状态；blocked 不算（合并不会把任务阻塞）。 */
 const TARGET_CATEGORIES = [
@@ -342,7 +342,7 @@ export function CodeSettings() {
               <div className="text-13 font-medium">{t('code.mergeStatus')}</div>
               <div className="mt-0.5 text-12 text-muted-foreground">{t('code.mergeStatusDesc')}</div>
             </div>
-            <TeamSelect
+            <SelectField
               className="w-44"
               ariaLabel={t('code.mergeStatus')}
               value={mergeValue}

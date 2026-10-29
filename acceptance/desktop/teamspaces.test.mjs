@@ -3,7 +3,7 @@
 // D-379 通用页圆形图标与改完自动存；D-380 窄于 768 时导航是分组下拉；D-389 900 宽直接打开后面的分区时它在竖排导航里露出并高亮。
 // 临时号、任务经控制面对外接口准备，团队空间收尾经接口删掉。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, pickOption, press, seen, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -368,11 +368,14 @@ test(acc.case('D-380', '窄于 768 的设置页：导航换成按分组排的下
     const picker = page.getByRole('combobox', { name: '设置', exact: true });
     await picker.waitFor();
     assert.equal(await page.getByRole('navigation', { name: '设置', exact: true }).count(), 0, '窄于 768 时还留着竖排导航');
-    assert.equal(await picker.inputValue(), 'general', '下拉的选中值不是当前分区「通用」');
-    assert.deepEqual(await picker.locator('optgroup').evaluateAll((gs) => gs.map((g) => g.label)), GROUPS, '下拉没有按四个分组排');
-    await picker.selectOption({ label: '代码' });
+    assert.equal(await picker.getAttribute('data-value'), 'general', '下拉的选中值不是当前分区「通用」');
+    await press(picker);
+    const groupNames = await page.getByRole('listbox').getByRole('group').evaluateAll((gs) => gs.map((g) => document.getElementById(g.getAttribute('aria-labelledby') ?? '')?.textContent ?? ''));
+    assert.deepEqual(groupNames, GROUPS, '下拉没有按四个分组排');
+    await page.keyboard.press('Escape');
+    await pickOption(picker, { label: '代码' });
     await seen(page.getByRole('heading', { name: '代码', exact: true }), '下拉选「代码」后内容区大标题不是「代码」');
-    await until(async () => (await picker.inputValue()) === 'code', '切到「代码」后下拉的选中值没跟着变');
+    await until(async () => (await picker.getAttribute('data-value')) === 'code', '切到「代码」后下拉的选中值没跟着变');
   });
 });
 

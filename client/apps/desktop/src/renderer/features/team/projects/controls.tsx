@@ -1,9 +1,8 @@
 /**
  * 项目页面共用的小控件：模态框、带标签的字段、进度条、属性行、长地址按「/」换行（选择器在 ./pickers）。
- * NativeSelect 只给团队设置页的代码设置用。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { Fragment, type ReactNode, type SelectHTMLAttributes } from 'react';
+import { Fragment, type ReactNode } from 'react';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { cn } from '@/lib/utils';
@@ -50,18 +49,6 @@ export function Field({ label, hint, error, children }: { label: ReactNode; hint
       {error && <span className="mt-1 block text-xs text-[var(--error-fg)]">{error}</span>}
       {hint && <span className="mt-1 block text-xs text-muted-foreground">{hint}</span>}
     </label>
-  );
-}
-
-export function NativeSelect({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
-  return (
-    <select
-      {...props}
-      className={cn(
-        'h-8 w-full rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 text-sm',
-        className,
-      )}
-    />
   );
 }
 

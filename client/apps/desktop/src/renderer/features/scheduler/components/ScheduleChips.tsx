@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ExternalLink, Folder, MessageCircle, Timer, SlidersHorizontal } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
+import { SelectField } from '@/components/ui/select';
 import { Tip } from '@/components/ui/tooltip';
 import { agentKindToVendor } from '@/components/sidebar/VendorIcon';
 import { AgentSelect } from '@/components/new-chat/AgentSelect';
@@ -547,7 +548,6 @@ function ScheduleConfigPanel({
               <IntervalMinutesInput
                 value={panelConfig.intervalMinutes}
                 label={t('scheduler.chips.scheduleField.intervalMinutesAria')}
-                onFocus={commit}
                 onChange={(intervalMinutes) => onUpdate({ mode: 'intervalMinutes', intervalMinutes })}
               />
               <span className="text-13 text-[var(--cmd-palette-item-meta)] dark:text-[var(--settings-section-desc)]">{t('scheduler.chips.scheduleField.minutesSuffix')}</span>
@@ -645,12 +645,10 @@ function IntervalHoursInput({
 function IntervalMinutesInput({
   value,
   label,
-  onFocus,
   onChange,
 }: {
   value: number;
   label: string;
-  onFocus: () => void;
   onChange: (value: number) => void;
 }) {
   const valueString = String(value);
@@ -658,24 +656,16 @@ function IntervalMinutesInput({
     value as (typeof SUPPORTED_INTERVAL_MINUTES)[number],
   );
   return (
-    <select
-      aria-label={label}
+    <SelectField
+      ariaLabel={label}
       value={valueString}
-      onFocus={onFocus}
-      onChange={(e) => onChange(Number(e.target.value))}
-      className={inputPillClass('w-[88px] px-2 text-center text-13')}
-    >
-      {!isSupported && (
-        <option value={valueString} disabled>
-          {value}*
-        </option>
-      )}
-      {SUPPORTED_INTERVAL_MINUTES.map((minutes) => (
-        <option key={minutes} value={minutes}>
-          {minutes}
-        </option>
-      ))}
-    </select>
+      onValueChange={(next) => onChange(Number(next))}
+      className="w-[88px]"
+      options={[
+        ...(isSupported ? [] : [{ value: valueString, label: `${value}*`, disabled: true }]),
+        ...SUPPORTED_INTERVAL_MINUTES.map((minutes) => ({ value: String(minutes), label: String(minutes) })),
+      ]}
+    />
   );
 }
 
@@ -1365,37 +1355,41 @@ export function ThreadPickerInline({ value, onSelect, onOpen, reference }: {
         <p className="px-1 text-xs text-[var(--cmd-palette-item-meta)]">{t('scheduler.editor.thread.empty')}</p>
       ) : (
         <>
-          <select
-            aria-label={t('scheduler.editor.thread.label')}
-            // '__pending__' 占位映射为空选;真实 id 直接选中(含下方合成 option)
+          <SelectField
+            ariaLabel={t('scheduler.editor.thread.label')}
+            // '__pending__' 占位映射为空选;真实 id 直接选中(含下方合成选项)
             value={value === PENDING_SESSION_ID ? '' : value}
-            onChange={(e) => {
-              const picked = sessions.find((s) => s.id === e.target.value) ?? null;
+            onValueChange={(next) => {
+              const picked = sessions.find((s) => s.id === next) ?? null;
               // 选回占位项 → onSelect(null),调用方写回 '__pending__'(绝不能写 '',
               // 会被 deriveRunMode 判成 fresh 导致三态选择器跳态)
               onSelect(picked);
             }}
-            className={cn(selectClass, 'min-w-0 flex-1')}
-          >
-            <option value="">{t('scheduler.editor.thread.selectPlaceholder')}</option>
-            {/* 编辑时绑定会话可能已归档(不在 active 列表):插入 disabled 合成
-                option 保住 select 显示,避免空白;disabled 防止 find 失败误写占位 */}
-            {hasRealValue && !sessions.some((s) => s.id === value) && (
-              <option value={value} disabled>
-                {referenceUnavailable
-                  ? t('scheduler.editor.thread.deletedBinding')
-                  : reference?.title?.trim() ||
-                    t('scheduler.editor.runSession.card.fallbackTitle', {
-                      id: value.slice(0, 8),
-                    })}
-              </option>
-            )}
-            {sessions.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.title} · {s.agentKind === 'cc' ? 'Claude Code' : 'Codex'}
-              </option>
-            ))}
-          </select>
+            className="min-w-0 flex-1"
+            options={[
+              { value: '', label: t('scheduler.editor.thread.selectPlaceholder') },
+              // 编辑时绑定会话可能已归档(不在 active 列表):插入 disabled 合成
+              // 选项保住显示,避免空白;disabled 防止 find 失败误写占位
+              ...(hasRealValue && !sessions.some((s) => s.id === value)
+                ? [
+                    {
+                      value,
+                      label: referenceUnavailable
+                        ? t('scheduler.editor.thread.deletedBinding')
+                        : reference?.title?.trim() ||
+                          t('scheduler.editor.runSession.card.fallbackTitle', {
+                            id: value.slice(0, 8),
+                          }),
+                      disabled: true,
+                    },
+                  ]
+                : []),
+              ...sessions.map((s) => ({
+                value: s.id,
+                label: `${s.title} · ${s.agentKind === 'cc' ? 'Claude Code' : 'Codex'}`,
+              })),
+            ]}
+          />
           {onOpen && hasRealValue && !referenceUnavailable && (
             <button
               type="button"
@@ -1416,13 +1410,6 @@ export function ThreadPickerInline({ value, onSelect, onOpen, reference }: {
     </div>
   );
 }
-
-const selectClass = cn(
-  'w-full rounded-lg border px-2 py-1.5 text-sm',
-  'border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] text-[var(--settings-input-text)]',
-  'dark:border-[var(--settings-input-border)] dark:bg-[var(--settings-input-bg)] dark:text-[var(--settings-input-text)]',
-  'focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring-soft)] focus:border-transparent',
-);
 
 function pad(n: number): string {
   return String(n).padStart(2, '0');

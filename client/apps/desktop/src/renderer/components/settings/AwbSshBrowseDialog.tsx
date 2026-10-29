@@ -14,6 +14,7 @@ import { Folder, FolderSymlink, Loader2, RotateCw, X } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
+import { SelectField } from '@/components/ui/select';
 
 import {
   alreadyAdded,
@@ -36,6 +37,8 @@ interface Props {
   onProjectAdded?: (hostId: string, dir: string) => void | Promise<void>;
 }
 
+const HOST_SELECT_ID = 'awb-ssh-browse-host';
+
 async function rpc(method: string, params?: Record<string, unknown>): Promise<unknown> {
   const res = await window.electronAPI.awb.rpc(method, params);
   return (res as { result?: unknown }).result;
@@ -55,7 +58,6 @@ export function AwbSshBrowseDialog({
 }: Props) {
   const { t } = useTranslation();
   const pathInputRef = useRef<HTMLInputElement>(null);
-  const hostSelectRef = useRef<HTMLSelectElement>(null);
   const requestSeqRef = useRef(0);
 
   const [path, setPath] = useState('');
@@ -198,9 +200,10 @@ export function AwbSshBrowseDialog({
           onEscapeKeyDown={busy ? (e) => e.preventDefault() : undefined}
           onInteractOutside={(e) => e.preventDefault()}
           onOpenAutoFocus={(e) => {
-            if (hostSelectRef.current) {
+            const hostSelect = document.getElementById(HOST_SELECT_ID);
+            if (hostSelect) {
               e.preventDefault();
-              hostSelectRef.current.focus();
+              hostSelect.focus();
             } else if (pathInputRef.current) {
               e.preventDefault();
               pathInputRef.current.focus();
@@ -247,30 +250,20 @@ export function AwbSshBrowseDialog({
                 >
                   {t('newChat.addRemoteProject.host')}
                 </span>
-                <select
-                  ref={hostSelectRef}
+                <SelectField
+                  id={HOST_SELECT_ID}
                   value={activeHost?.id ?? ''}
-                  onChange={(e) => handleHostChange(e.target.value)}
+                  onValueChange={handleHostChange}
                   disabled={busy}
-                  className="h-9 rounded-lg border bg-transparent px-2 text-13 outline-none"
-                  style={{
-                    borderColor: 'var(--border-default)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  {!activeHost && (
-                    <option value="" disabled>
-                      {t('newChat.addRemoteProject.selectTargetPlaceholder')}
-                    </option>
-                  )}
-                  <optgroup label={t('newChat.addRemoteProject.sourceGroupSsh')}>
-                    {hostList.map((h) => (
-                      <option key={h.id} value={h.id}>
-                        {h.id}
-                      </option>
-                    ))}
-                  </optgroup>
-                </select>
+                  ariaLabel={t('newChat.addRemoteProject.host')}
+                  placeholder={t('newChat.addRemoteProject.selectTargetPlaceholder')}
+                  className="w-full"
+                  options={hostList.map((h) => ({
+                    value: h.id,
+                    label: h.id,
+                    group: t('newChat.addRemoteProject.sourceGroupSsh'),
+                  }))}
+                />
               </label>
             ) : hostLabel ? (
               <p className="text-12" style={{ color: 'var(--text-tertiary)' }}>

@@ -4,7 +4,7 @@
 // D-453 收件箱里的目标通知（目标标题、类型文案、右边嵌目标详情、在目标页打开再回来）。
 // 团队空间、数字员工、目标、任务经控制面对外接口准备，收尾先停运行，再删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, pickOption, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -112,7 +112,7 @@ test(acc.case('D-440', '从导航进目标页，新建带两条关键结果的�
   await dialog.getByLabel('单位', { exact: true }).nth(0).fill('%');
   await press(dialog.getByRole('button', { name: '添加关键结果', exact: true }));
   await dialog.getByLabel('名称', { exact: true }).nth(1).fill('acc-缺陷数');
-  await dialog.getByLabel('比较方式', { exact: true }).nth(1).selectOption('lte');
+  await pickOption(dialog.getByLabel('比较方式', { exact: true }).nth(1), { value: 'lte' });
   await dialog.getByLabel('目标值', { exact: true }).nth(1).fill('0');
   await dialog.getByLabel('当前值', { exact: true }).nth(1).fill('7');
   await press(dialog.getByRole('button', { name: '负责人', exact: true }));

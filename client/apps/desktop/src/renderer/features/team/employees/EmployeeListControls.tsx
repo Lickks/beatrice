@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { SelectField } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { MENU_ITEM_CLASS } from '@/features/cc-agent/sidebar/menuStyles';
 import { toast } from '@/lib/toast';
@@ -87,21 +88,14 @@ export function ListDisplayMenu({ view, onChange }: { view: ListView; onChange: 
       <PopoverContent align="end" className="w-64 p-2">
         <div className="px-2 pb-1 text-12 font-medium text-[var(--text-secondary)]">{t('display.sortBy')}</div>
         <div className="flex items-center gap-1 px-2 pb-2">
-          <select
-            aria-label={t('display.sortBy')}
-            className="h-7 min-w-0 flex-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 text-13 text-[var(--text-primary)] outline-none"
+          <SelectField
+            ariaLabel={t('display.sortBy')}
+            size="sm"
+            className="min-w-0 flex-1"
             value={view.sortField}
-            onChange={(e) => {
-              const field = e.target.value as ListView['sortField'];
-              onChange({ ...view, sortField: field, sortDirection: SORT_DEFAULT[field] });
-            }}
-          >
-            {SORT_FIELDS.map((f) => (
-              <option key={f} value={f}>
-                {t(`sort.${f}`)}
-              </option>
-            ))}
-          </select>
+            onValueChange={(field) => onChange({ ...view, sortField: field, sortDirection: SORT_DEFAULT[field] })}
+            options={SORT_FIELDS.map((f) => ({ value: f, label: t(`sort.${f}`) }))}
+          />
           <Button
             variant="secondary"
             size="sm"

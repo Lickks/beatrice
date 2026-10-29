@@ -1,7 +1,7 @@
 // Team · 快捷操作（桌面）：D-228 设置·快捷操作的新建、归档、删除；D-229 任务侧栏点快捷操作、时间线卡片、评论框 / 菜单。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾停掉触发的运行，删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, pickOption, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 let me;
@@ -92,7 +92,7 @@ test(acc.case('D-228', '设置·快捷操作：新建团队操作出现在表格
   await dialog.getByLabel('名称', { exact: true }).fill(name);
   await press(dialog.getByRole('radio', { name: '团队', exact: true }));
   await press(dialog.getByRole('radio', { name: '数字员工', exact: true }));
-  await dialog.getByLabel('目标', { exact: true }).selectOption({ label: emp.name });
+  await pickOption(dialog.getByLabel('目标', { exact: true }), { label: emp.name });
   const prompt = dialog.getByLabel('提示词', { exact: true });
   await prompt.fill('总结 {{issue.title}}');
   await dialog.getByText('请删除 {{issue.title}}：暂不支持模板变量。').waitFor();

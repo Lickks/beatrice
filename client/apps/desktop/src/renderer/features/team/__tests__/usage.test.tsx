@@ -20,7 +20,7 @@ vi.mock('../issues/detail/ExecutionLog', () => ({
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
 import { UsagePage } from '../pages/UsagePage';
-import { TeamSelect } from '../pages/settings/TeamSelect';
+import { SelectField } from '@/components/ui/select';
 import { EmployeeUsageCard } from '../usage/EmployeeUsageCard';
 import { bucketize, dayKeys, durationScale, failureClassOf, failureMix, fmtDuration, niceScale, RESTRICTED, sortFailures } from '../usage/model';
 
@@ -90,11 +90,11 @@ describe('usage formats', () => {
   });
 });
 
-describe('TeamSelect', () => {
+describe('SelectField', () => {
   it('keeps a very long option on one line and the panel at least 240px wide', async () => {
     const long = 'acc-ux-超长项目名用来检查项目列表、侧栏、任务详情里的项目选择器怎么截断 A very long project title for truncation checks';
     render(
-      <TeamSelect size="sm" className="w-[180px]" ariaLabel="pick" value="a" onValueChange={() => {}}
+      <SelectField size="sm" className="w-[180px]" ariaLabel="pick" value="a" onValueChange={() => {}}
         options={[{ value: 'a', label: '全部' }, { value: 'long', label: long }]} />,
     );
     fireEvent.keyDown(screen.getByRole('combobox', { name: 'pick' }), { key: 'ArrowDown', code: 'ArrowDown' });

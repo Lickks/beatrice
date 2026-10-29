@@ -338,6 +338,21 @@ it('submits visible edited values only on a click and survives remount', async (
   expect((screen.getByLabelText('Destination') as HTMLInputElement).value).toBe('Museum');
 });
 
+it('drives a select control through the shared dropdown and keeps its placeholder until chosen', async () => {
+  const source = [
+    { id: 'city', kind: 'select', props: { label: 'City', placeholder: 'Pick a city', options: [{ label: 'Paris', value: 'paris' }, { label: 'Rome', value: 'rome' }] } },
+    { id: 'echo', kind: 'stat', props: { value: { ref: 'city' } } },
+  ].map((op, i) => line(i + 1, { op: 'create', ...op })).join('');
+  Element.prototype.scrollIntoView ??= () => {};
+  render(<RichAnswer stateKey="select-control" source={source} complete renderMarkdown={(text) => <span>{text}</span>} />);
+  const trigger = screen.getByRole('combobox', { name: 'City' });
+  expect(trigger.textContent).toContain('Pick a city');
+  fireEvent.keyDown(trigger, { key: 'ArrowDown', code: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name: 'Rome' }));
+  expect(screen.getByRole('combobox', { name: 'City' }).textContent).toContain('Rome');
+  expect(screen.getByText('rome')).toBeTruthy();
+});
+
 it('disables message actions outside a writable conversation while local buttons still work', () => {
   const source = [
     { id: 'form', kind: 'form', props: { label: 'Send form', send: 'My answer' } },

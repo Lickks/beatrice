@@ -56,6 +56,7 @@ function serve(role: string, actions: unknown[]) {
 }
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView ??= () => {};
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   for (const fn of [...Object.values(api), ...Object.values(toast), confirm]) fn.mockReset();
   confirm.mockResolvedValue(true);
@@ -78,7 +79,8 @@ describe('QuickActionsSettings', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /page.new/ }));
     fireEvent.change(await screen.findByLabelText('dialog.name'), { target: { value: 'Mine' } });
-    fireEvent.change(screen.getByLabelText('dialog.target'), { target: { value: 'e2' } });
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'dialog.target' }), { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Mine' }));
     fireEvent.change(screen.getByLabelText('dialog.prompt'), { target: { value: 'Use {{issue.title}}' } });
     expect(screen.getByText('dialog.templateToken')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('dialog.prompt'), { target: { value: 'Summarise progress.' } });

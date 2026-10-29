@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { FormField } from '@/components/ui/form-field';
 import { Input, Textarea } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SelectField } from '@/components/ui/select';
 
 import {
   findTemplateToken,
@@ -121,9 +122,6 @@ export function QuickActionDialog({
     }
   };
 
-  const selectClass =
-    'h-9 w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 text-13';
-
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -180,11 +178,17 @@ export function QuickActionDialog({
                     ]}
                   />
                   {executor !== 'none' && (
-                    <select id={control.id} aria-label={t('dialog.target')} value={targetId}
-                      onChange={(e) => setTargetId(e.target.value)} className={selectClass}>
-                      <option value="">{options.length ? t('dialog.targetPlaceholder') : t('dialog.noTargets')}</option>
-                      {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-                    </select>
+                    <SelectField
+                      id={control.id}
+                      ariaLabel={t('dialog.target')}
+                      className="w-full"
+                      value={targetId}
+                      onValueChange={setTargetId}
+                      options={[
+                        { value: '', label: options.length ? t('dialog.targetPlaceholder') : t('dialog.noTargets') },
+                        ...options.map((o) => ({ value: o.id, label: o.name })),
+                      ]}
+                    />
                   )}
                   {executor === 'none' && <p className="text-12 text-muted-foreground">{t('dialog.noneHint')}</p>}
                 </div>

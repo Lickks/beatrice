@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { SelectField } from '@/components/ui/select';
 import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 
@@ -29,7 +30,7 @@ import {
   type WakeupDraft,
 } from './model';
 
-const SELECT = 'h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 text-13';
+const DATE_INPUT = 'h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 text-13';
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -99,45 +100,41 @@ export function WakeupCreateForm({
         }}
       >
         <Row label={t('create.when')}>
-          <select
-            aria-label={t('create.when')}
-            className={SELECT}
+          <SelectField
+            ariaLabel={t('create.when')}
+            className="w-full"
             value={draft.condition ?? ''}
-            onChange={(e) => set({ condition: (e.target.value || null) as DraftCondition | null })}
-          >
-            <option value="">{t('create.choose_condition')}</option>
-            <optgroup label={t('create.group_time')}>
-              <option value="at">{t('create.cond_at')}</option>
-              <option value="recurring">{t('create.cond_recurring')}</option>
-            </optgroup>
-            <optgroup label={t('create.group_collaboration')}>
-              <option value="reply">{t('create.cond_reply')}</option>
-            </optgroup>
-            <optgroup label={t('create.group_runs')}>
-              <option value="run_end">{t('create.cond_run_end')}</option>
-            </optgroup>
-            <option value="custom">{t('create.cond_custom')}</option>
-          </select>
+            onValueChange={(v) => set({ condition: (v || null) as DraftCondition | null })}
+            options={[
+              { value: '', label: t('create.choose_condition') },
+              { value: 'at', label: t('create.cond_at'), group: t('create.group_time') },
+              { value: 'recurring', label: t('create.cond_recurring'), group: t('create.group_time') },
+              { value: 'reply', label: t('create.cond_reply'), group: t('create.group_collaboration') },
+              { value: 'run_end', label: t('create.cond_run_end'), group: t('create.group_runs') },
+              { value: 'custom', label: t('create.cond_custom') },
+            ]}
+          />
         </Row>
 
         {draft.condition === 'at' && (
           <Row label={t('create.time')}>
-            <select
-              aria-label={t('create.time')}
-              className={SELECT}
+            <SelectField
+              ariaLabel={t('create.time')}
+              className="w-full"
               value={draft.atPreset}
-              onChange={(e) => set({ atPreset: e.target.value as WakeupDraft['atPreset'] })}
-            >
-              <option value="10m">{t('create.at_10m')}</option>
-              <option value="1h">{t('create.at_1h')}</option>
-              <option value="tomorrow">{t('create.at_tomorrow')}</option>
-              <option value="custom">{t('create.at_custom')}</option>
-            </select>
+              onValueChange={(v) => set({ atPreset: v as WakeupDraft['atPreset'] })}
+              options={[
+                { value: '10m', label: t('create.at_10m') },
+                { value: '1h', label: t('create.at_1h') },
+                { value: 'tomorrow', label: t('create.at_tomorrow') },
+                { value: 'custom', label: t('create.at_custom') },
+              ]}
+            />
             {draft.atPreset === 'custom' && (
               <input
                 type="datetime-local"
                 aria-label={t('create.at_custom')}
-                className={SELECT}
+                className={DATE_INPUT}
                 value={draft.atCustom}
                 onChange={(e) => set({ atCustom: e.target.value })}
               />
@@ -148,22 +145,23 @@ export function WakeupCreateForm({
         {draft.condition === 'recurring' && (
           <>
             <Row label={t('create.frequency')}>
-              <select
-                aria-label={t('create.frequency')}
-                className={SELECT}
+              <SelectField
+                ariaLabel={t('create.frequency')}
+                className="w-full"
                 value={draft.recurrence}
-                onChange={(e) => set({ recurrence: e.target.value as WakeupDraft['recurrence'] })}
-              >
-                <option value="hourly">{t('create.hourly')}</option>
-                <option value="daily">{t('create.daily')}</option>
-                <option value="weekdays">{t('create.weekdays')}</option>
-              </select>
+                onValueChange={(v) => set({ recurrence: v as WakeupDraft['recurrence'] })}
+                options={[
+                  { value: 'hourly', label: t('create.hourly') },
+                  { value: 'daily', label: t('create.daily') },
+                  { value: 'weekdays', label: t('create.weekdays') },
+                ]}
+              />
             </Row>
             <Row label={t('create.until')}>
               <input
                 type="date"
                 aria-label={t('create.until')}
-                className={SELECT}
+                className={DATE_INPUT}
                 value={draft.until}
                 onChange={(e) => set({ until: e.target.value })}
               />
@@ -173,53 +171,41 @@ export function WakeupCreateForm({
 
         {draft.condition === 'reply' && (
           <Row label={t('create.from')}>
-            <select
-              aria-label={t('create.from')}
-              className={SELECT}
+            <SelectField
+              ariaLabel={t('create.from')}
+              className="w-full"
               value={replyValue}
-              onChange={(e) => {
-                const [type, id] = e.target.value.split(':');
+              onValueChange={(v) => {
+                const [type, id] = v.split(':');
                 set({ replyActor: id ? { type: type as 'member' | 'employee', id } : null });
               }}
-            >
-              <option value="">{t('create.anyone')}</option>
-              <optgroup label={t('create.members')}>
-                {catalog.members.map((m) => (
-                  <option key={m.user_id} value={`member:${m.user_id}`}>
-                    {m.display_name || m.username}
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label={t('create.agents')}>
-                {catalog.employees
+              options={[
+                { value: '', label: t('create.anyone') },
+                ...catalog.members.map((m) => ({
+                  value: `member:${m.user_id}`,
+                  label: m.display_name || m.username,
+                  group: t('create.members'),
+                })),
+                ...catalog.employees
                   .filter((e) => !e.archived_at)
-                  .map((e) => (
-                    <option key={e.id} value={`employee:${e.id}`}>
-                      {e.name}
-                    </option>
-                  ))}
-              </optgroup>
-            </select>
+                  .map((e) => ({ value: `employee:${e.id}`, label: e.name, group: t('create.agents') })),
+              ]}
+            />
           </Row>
         )}
 
         {draft.condition === 'run_end' && (
           <Row label={t('create.whose_run')}>
-            <select
-              aria-label={t('create.whose_run')}
-              className={SELECT}
+            <SelectField
+              ariaLabel={t('create.whose_run')}
+              className="w-full"
               value={draft.runEmployeeId}
-              onChange={(e) => set({ runEmployeeId: e.target.value })}
-            >
-              <option value="">{t('create.any_agent')}</option>
-              {catalog.employees
-                .filter((e) => !e.archived_at)
-                .map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.name}
-                  </option>
-                ))}
-            </select>
+              onValueChange={(v) => set({ runEmployeeId: v })}
+              options={[
+                { value: '', label: t('create.any_agent') },
+                ...catalog.employees.filter((e) => !e.archived_at).map((e) => ({ value: e.id, label: e.name })),
+              ]}
+            />
           </Row>
         )}
 
@@ -252,19 +238,16 @@ export function WakeupCreateForm({
         )}
 
         <Row label={t('create.wake')}>
-          <select
-            aria-label={t('create.wake')}
-            className={SELECT}
+          <SelectField
+            ariaLabel={t('create.wake')}
+            className="w-full"
             value={draft.employeeId}
-            onChange={(e) => set({ employeeId: e.target.value })}
-          >
-            <option value="">{t('create.choose_agent')}</option>
-            {employees.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.name}
-              </option>
-            ))}
-          </select>
+            onValueChange={(v) => set({ employeeId: v })}
+            options={[
+              { value: '', label: t('create.choose_agent') },
+              ...employees.map((e) => ({ value: e.id, label: e.name })),
+            ]}
+          />
         </Row>
 
         <Textarea
@@ -278,54 +261,46 @@ export function WakeupCreateForm({
         {isEventCondition(draft.condition) && (
           <>
             <Row label={t('create.trigger_count')}>
-              <select
-                aria-label={t('create.trigger_count')}
-                className={SELECT}
+              <SelectField
+                ariaLabel={t('create.trigger_count')}
+                className="w-full"
                 value={draft.mode}
-                onChange={(e) => set({ mode: e.target.value as WakeupDraft['mode'] })}
-              >
-                <option value="once">{t('once')}</option>
-                <option value="continuous">{t('continuous')}</option>
-              </select>
+                onValueChange={(v) => set({ mode: v as WakeupDraft['mode'] })}
+                options={[
+                  { value: 'once', label: t('once') },
+                  { value: 'continuous', label: t('continuous') },
+                ]}
+              />
               {draft.mode === 'continuous' && (
-                <select
-                  aria-label={t('create.max_fires')}
-                  className={SELECT}
-                  value={draft.maxFires}
-                  onChange={(e) => set({ maxFires: Number(e.target.value) })}
-                >
-                  {MAX_FIRES.map((n) => (
-                    <option key={n} value={n}>
-                      {t('create.max_fires_times', { count: n })}
-                    </option>
-                  ))}
-                </select>
+                <SelectField
+                  ariaLabel={t('create.max_fires')}
+                  className="w-full"
+                  value={String(draft.maxFires)}
+                  onValueChange={(v) => set({ maxFires: Number(v) })}
+                  options={MAX_FIRES.map((n) => ({ value: String(n), label: t('create.max_fires_times', { count: n }) }))}
+                />
               )}
             </Row>
             <Row label={t('create.max_wait')}>
-              <select
-                aria-label={t('create.max_wait')}
-                className={SELECT}
-                value={draft.waitDays}
-                onChange={(e) => set({ waitDays: Number(e.target.value) })}
-              >
-                {WAIT_DAYS.map((n) => (
-                  <option key={n} value={n}>
-                    {t('create.wait_days', { count: n })}
-                  </option>
-                ))}
-              </select>
+              <SelectField
+                ariaLabel={t('create.max_wait')}
+                className="w-full"
+                value={String(draft.waitDays)}
+                onValueChange={(v) => set({ waitDays: Number(v) })}
+                options={WAIT_DAYS.map((n) => ({ value: String(n), label: t('create.wait_days', { count: n }) }))}
+              />
             </Row>
             <Row label={t('create.on_timeout')}>
-              <select
-                aria-label={t('create.on_timeout')}
-                className={SELECT}
+              <SelectField
+                ariaLabel={t('create.on_timeout')}
+                className="w-full"
                 value={draft.onTimeout}
-                onChange={(e) => set({ onTimeout: e.target.value as WakeupDraft['onTimeout'] })}
-              >
-                <option value="wake">{t('create.timeout_wake', { agent: agentName })}</option>
-                <option value="end">{t('create.timeout_end')}</option>
-              </select>
+                onValueChange={(v) => set({ onTimeout: v as WakeupDraft['onTimeout'] })}
+                options={[
+                  { value: 'wake', label: t('create.timeout_wake', { agent: agentName }) },
+                  { value: 'end', label: t('create.timeout_end') },
+                ]}
+              />
             </Row>
           </>
         )}

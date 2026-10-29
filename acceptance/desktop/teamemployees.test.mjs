@@ -11,7 +11,7 @@
 // 团队空间、临时账号经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, pickOption, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -301,7 +301,7 @@ test(acc.case('D-210', '转交所有者只改所有者'), async () => {
   await press(page.getByRole('button', { name: '更多操作', exact: true }));
   await press(page.getByRole('menuitem', { name: '转交所有者', exact: true }));
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('新所有者', { exact: true }).selectOption(next.userId);
+  await pickOption(dialog.getByLabel('新所有者', { exact: true }), { value: next.userId });
   await press(dialog.getByRole('button', { name: '确认转交', exact: true }));
   await page.getByText(`所有者：${next.username}`, { exact: true }).waitFor();
 
