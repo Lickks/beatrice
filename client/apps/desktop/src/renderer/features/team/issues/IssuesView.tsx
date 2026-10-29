@@ -13,7 +13,7 @@
  * Shift+点击任务或在任务上按空格：右侧浮出任务预览（issues/peek，照 Multica side peek）；设置里选了「悬浮预览」时普通点击也是预览。
  */
 import { ChartGantt, ChevronDown, Filter, KanbanSquare, List, ListTodo, Plus, Rows3, Search, SearchX, Table2 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -82,6 +82,13 @@ const MODE_ICONS: Record<ViewMode, typeof List> = { board: KanbanSquare, list: L
  * 视图下拉（照 Multica 的「Board ▾」）：按钮写着当前视图（选中保存的视图时是「视图名 · 看板」），点开选列表 / 看板 / 表格 / 泳道 / 甘特；
  * 任务页下面再列保存的视图（有才出），最底下始终有「保存当前视图…」，有保存的视图时再加「管理视图…」。
  */
+/** 引用永远不变、调用时总走最新一次渲染的函数：往 memo 过的行 / 卡片里传，它们才不会因为父组件重渲染而重画 */
+function useStable<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+  const ref = useRef(fn);
+  ref.current = fn;
+  return useCallback((...args: A) => ref.current(...args), []);
+}
+
 function ViewMenu({
   mode,
   onMode,
@@ -375,20 +382,20 @@ export function IssuesView({
   }, [issues]);
 
   // 分组和排序分开存：改分组不动排序，实际按什么排见 effectiveSort
-  const patch = (p: Partial<ViewConfig>) => setConfig((c) => ({ ...c, ...p }));
+  const patch = useStable((p: Partial<ViewConfig>) => setConfig((c) => ({ ...c, ...p })));
   const setFilters = (f: ViewFilters) => setConfig((c) => ({ ...c, filters: f }));
   const setFilter = <K extends keyof ViewFilters>(key: K, value: ViewFilters[K]) =>
     setConfig((c) => ({ ...c, filters: { ...c.filters, [key]: value } }));
   // 带上来处：任务详情面包屑前出「我的任务」可点回（地址里带着页签）；该开预览时交给预览
-  const open = (issue: TeamIssue, e?: MouseEvent) =>
-    peekClick(issue.id, e) || navigate(teamPath(spaceId, `issues/${issue.id}`), { state: { from: location.pathname + location.search } });
+  const open = useStable((issue: TeamIssue, e?: MouseEvent) =>
+    peekClick(issue.id, e) || navigate(teamPath(spaceId, `issues/${issue.id}`), { state: { from: location.pathname + location.search } }));
   // 「运行失败」标签：打开那次运行的执行记录；弹窗加载不了（离线取不到分包）就进任务详情看执行日志
-  const openRun = (run: TeamRun) =>
+  const openRun = useStable((run: TeamRun) =>
     void import('./detail/ExecutionLog').then(
       () => setTranscript(run),
       () => run.issue_id && navigate(teamPath(spaceId, `issues/${run.issue_id}`), { state: { from: location.pathname + location.search } }),
-    );
-  const onSelect = (ids: string[], on: boolean) =>
+    ));
+  const onSelect = useStable((ids: string[], on: boolean) =>
     setSelected((s) => {
       const next = new Set(s);
       for (const id of ids) {
@@ -396,10 +403,10 @@ export function IssuesView({
         else next.delete(id);
       }
       return next;
-    });
+    }));
 
   /** 拖到会交接的列：先弹交接确认（照 Multica board-view），确认后带 handoff 再写 */
-  const move = async (issue: TeamIssue, status: string, position: number | undefined, handoff?: HandoffChoice) => {
+  const move = useStable(async (issue: TeamIssue, status: string, position: number | undefined, handoff?: HandoffChoice) => {
     if (!handoff && status !== issue.status && flow.handlerLabelFor(issue.project_id, status)) {
       setPendingMove({ issue, status, position });
       return;
@@ -408,8 +415,8 @@ export function IssuesView({
     if (status !== issue.status) p.status = status;
     if (position !== undefined) p.position = position;
     await edit(issue, p, handoff);
-  };
-  const edit = async (issue: TeamIssue, p: Record<string, unknown>, handoff?: HandoffChoice) => {
+  });
+  const edit = useStable(async (issue: TeamIssue, p: Record<string, unknown>, handoff?: HandoffChoice) => {
     // properties 是合并补丁：本地也合并，别把其它属性冲掉
     const local: Record<string, unknown> = p.properties ? { ...p, properties: { ...issue.properties, ...(p.properties as object) } } : { ...p };
     // 表格里直接改标签：标签 chip 跟着 label_ids 立刻变
@@ -424,7 +431,7 @@ export function IssuesView({
       toast.error(decodeTeamError(e).message);
       refresh();
     }
-  };
+  });
 
   const actorOptions = (withNone: boolean): PickerOption[] => [
     ...(withNone ? [{ value: 'none', label: t('assignee.none') }] : []),
@@ -450,7 +457,7 @@ export function IssuesView({
       : []),
   ];
 
-  const hidden = new Set(config.hidden_statuses);
+  const hidden = useMemo(() => new Set(config.hidden_statuses), [config.hidden_statuses]);
   // 运行状态胶囊只数当前列表里看得到的任务（照 Multica：跟着页签、筛选、搜索走），看到「1 工作中」就能在列表里找到那条
   const listed = statusFilter.length ? issues : issues.filter((i) => !hidden.has(i.status));
   const workingRows = listed.flatMap((issue) => {
@@ -471,14 +478,25 @@ export function IssuesView({
   const narrowed = activeDimensions(filters).length > 0 || !!q || config.tab !== 'all';
   const collapseEmpty = !!config.collapse_empty;
   // 「运行失败」只看最近一次运行失败的（本地筛，没有失败的了就自动不筛）
-  const base = failedOn ? issues.filter((i) => failedRuns.has(i.id)) : issues;
+  const base = useMemo(() => (failedOn ? issues.filter((i) => failedRuns.has(i.id)) : issues), [failedOn, issues, failedRuns]);
   // 看板 / 列表 / 泳道的状态列：工作流的列（没有就按状态库分类），去掉隐藏的列及其任务
-  const allColumns = ordered ?? groupStatuses(catalog.statuses).flatMap((g) => g.statuses);
-  const shownColumns = allColumns.filter((s) => (statusFilter.length ? statusFilter.includes(s.key) : !hidden.has(s.key)));
-  const shownIssues = statusFilter.length ? base : base.filter((i) => !hidden.has(i.status));
+  const allColumns = useMemo(() => ordered ?? groupStatuses(catalog.statuses).flatMap((g) => g.statuses), [ordered, catalog.statuses]);
+  const shownColumns = useMemo(
+    () => allColumns.filter((s) => (statusFilter.length ? statusFilter.includes(s.key) : !hidden.has(s.key))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allColumns, filters.status, hidden],
+  );
+  const shownIssues = useMemo(
+    () => (statusFilter.length ? base : base.filter((i) => !hidden.has(i.status))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [base, filters.status, hidden],
+  );
   // 搜索时只列命中的状态（不留一串「待规划 0」把结果夹在中间）；一条都没搜到时列表出「没有匹配」，看板照常留空列
-  const viewColumns = q && shownIssues.length ? shownColumns.filter((s) => shownIssues.some((i) => i.status === s.key)) : shownColumns;
-  const display = { card: config.card, propertyIds: config.card_property_ids };
+  const viewColumns = useMemo(
+    () => (q && shownIssues.length ? shownColumns.filter((s) => shownIssues.some((i) => i.status === s.key)) : shownColumns),
+    [q, shownIssues, shownColumns],
+  );
+  const display = useMemo(() => ({ card: config.card, propertyIds: config.card_property_ids }), [config.card, config.card_property_ids]);
   // 列表 / 看板 / 泳道 / 表格不显示被隐藏状态的任务（列表和表格条数一致）：计数和底部提示都按这个算
   const hidesStatuses = config.mode !== 'gantt';
   // 按组分页时隐藏的状态由服务端只计数（列表里本来就没有它们）
@@ -495,15 +513,20 @@ export function IssuesView({
       )
     : undefined;
   const manual = effectiveSort(config).sort === 'position';
-  const blockedFor = (issue: TeamIssue, status: string) => flow.blockedFor(issue.project_id, status);
-  const handoffFor = (issue: TeamIssue, status: string) => flow.handoffFor(issue.project_id, status);
+  const blockedFor = useStable((issue: TeamIssue, status: string) => flow.blockedFor(issue.project_id, status));
+  const handoffFor = useStable((issue: TeamIssue, status: string) => flow.handoffFor(issue.project_id, status));
+  const onMove = useStable((i: TeamIssue, st: string, pos: number | undefined) => void move(i, st, pos));
+  const onPatch = useStable((i: TeamIssue, p: Record<string, unknown>) => void edit(i, p));
   const sortField = effectiveSort(config).sort;
   const orderedBy = manual
     ? undefined
     : sortField.startsWith('property:')
       ? (catalog.properties.find((p) => `property:${p.id}` === sortField)?.name ?? '')
       : t(`sort.${sortField}`);
-  const marks = { working: workingRuns.byIssue, activity: workingRuns.activityByIssue, failed: failedRuns, onOpenRun: openRun, selected, highlightId };
+  const marks = useMemo(
+    () => ({ working: workingRuns.byIssue, activity: workingRuns.activityByIssue, failed: failedRuns, onOpenRun: openRun, selected, highlightId }),
+    [workingRuns.byIssue, workingRuns.activityByIssue, failedRuns, openRun, selected, highlightId],
+  );
   const hideStatus = (key: string) => patch({ hidden_statuses: toggleIn(config.hidden_statuses, key) });
   const clearFilters = () => {
     setSearch('');
@@ -519,8 +542,8 @@ export function IssuesView({
           <IssueBoardView
             issues={shownIssues}
             onOpen={open}
-            onMove={(i, st, pos) => void move(i, st, pos)}
-            onPatch={(i, p) => void edit(i, p)}
+            onMove={onMove}
+            onPatch={onPatch}
             grouping={config.grouping}
             reorderable={manual}
             ordered={viewColumns}
@@ -544,7 +567,7 @@ export function IssuesView({
             config={config}
             onConfig={patch}
             onOpen={open}
-            onEdit={(i, p, h) => void edit(i, p, h)}
+            onEdit={edit}
             onCreate={onCreate}
             selected={selected}
             onSelect={onSelect}
@@ -557,7 +580,7 @@ export function IssuesView({
             allIssues={base}
             by={config.swimlane}
             onOpen={open}
-            onMove={(i, st, pos) => void move(i, st, pos)}
+            onMove={onMove}
             ordered={viewColumns}
             display={display}
             order={config.swimlane_order?.[config.swimlane]}
@@ -579,8 +602,8 @@ export function IssuesView({
             onCreate={onCreate}
             openKey={`${viewKey}.list_open`}
             paging={groupPaging}
-            onMove={(i, st, pos) => void move(i, st, pos)}
-            onPatch={(i, p) => void edit(i, p)}
+            onMove={onMove}
+            onPatch={onPatch}
             blockedFor={blockedFor}
             reorderable={manual && config.grouping === 'status'}
             handoffFor={handoffFor}

@@ -543,7 +543,24 @@ const SortableRow = memo(function SortableRow({
   /** 勾选这一行：和整组共用同一个回调，行自己带上 id，行的 props 才稳定 */
   onSelectIds?: (ids: string[], on: boolean) => void;
 }) {
-  const drag = useDragBinding(props.issue.id, groupKey, disabled);
+  const bound = useDragBinding(props.issue.id, groupKey, disabled);
+  // useDragBinding 每次返回新对象、监听器每次是新函数：按内容沿用（监听器转调最新一份），行才不会跟着重画
+  const { ref, style, listeners, dragging } = bound;
+  const latest = useRef(listeners);
+  latest.current = listeners;
+  const events = Object.keys(listeners ?? {}).join();
+  const stableListeners = useMemo(
+    () =>
+      events
+        ? (Object.fromEntries(events.split(',').map((k) => [k, (e: unknown) => latest.current?.[k]?.(e)])) as unknown as typeof listeners)
+        : undefined,
+    [events],
+  );
+  const drag = useMemo(
+    () => ({ ref, style, listeners: stableListeners, dragging }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ref, style.transform, style.transition, stableListeners, dragging],
+  );
   const id = props.issue.id;
   const onSelect = useMemo(() => onSelectIds && ((on: boolean) => onSelectIds([id], on)), [onSelectIds, id]);
   return <IssueRow {...props} onSelect={onSelect} drag={drag} />;
