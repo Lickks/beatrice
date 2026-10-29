@@ -860,6 +860,35 @@ describe('IssueTableView', () => {
     expect(onConfig).toHaveBeenCalledWith({ columns: ['title', 'priority', 'status'] });
   });
 
+  it('resizing a column redraws once per frame and still saves the last width on release', () => {
+    const onConfig = vi.fn();
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+    const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    try {
+      render(
+        <IssueTableView
+          issues={[issue('a')]}
+          config={{ ...DEFAULT_CONFIG, columns: ['title', 'status', 'priority'] }}
+          onConfig={onConfig}
+          onOpen={() => {}}
+          onEdit={() => {}}
+          selected={new Set()}
+          onSelect={() => {}}
+        />,
+      );
+      fireEvent.pointerDown(screen.getAllByRole('separator')[1], { clientX: 100 });
+      for (const x of [110, 120, 130, 140]) fireEvent.pointerMove(window, { clientX: x });
+      expect(raf).toHaveBeenCalledTimes(1);
+      fireEvent.pointerUp(window);
+      expect(cancel).toHaveBeenCalled();
+      expect(onConfig).toHaveBeenCalledWith({ column_widths: { status: 190 } });
+    } finally {
+      raf.mockRestore();
+      cancel.mockRestore();
+    }
+  });
+
   it('keeps the checkbox and title columns stuck on the left; off-screen columns get the board\'s fade and 「›」', () => {
     const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500);
     const sw = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(900);

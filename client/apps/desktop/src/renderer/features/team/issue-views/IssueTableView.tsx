@@ -335,13 +335,19 @@ export function IssueTableView({
     const x0 = e.clientX;
     const w0 = widthOf(col);
     let width = w0;
+    // 整张表每次都重画，一帧里只画最后一次位置
+    let frame = 0;
     const move = (ev: PointerEvent) => {
       width = clampWidth(col, w0 + ev.clientX - x0);
-      setLive({ col, width });
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        setLive({ col, width });
+      });
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      cancelAnimationFrame(frame);
       setLive(null);
       if (width !== w0) onConfig({ column_widths: { ...config.column_widths, [col]: width } });
     };
