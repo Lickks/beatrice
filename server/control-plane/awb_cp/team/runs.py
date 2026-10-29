@@ -1143,8 +1143,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def on_issue_deleted(session: Session, issue: Any, actor_type: str, actor_id: str, **_: Any) -> None:
         service.cancel_for(session, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id)
 
-    def on_employee_archived(session: Session, employee: Any, actor_id: str = "", **_: Any) -> None:
-        service.cancel_for(session, employee_id=employee.user_id, actor_type=ACTOR_MEMBER, actor_id=actor_id)
+    def on_employee_archived(session: Session, employee: Any, actor_id: str = "", actor_type: str = ACTOR_MEMBER,
+                             **_: Any) -> None:
+        service.cancel_for(session, employee_id=employee.user_id, actor_type=actor_type, actor_id=actor_id)
 
     def on_comment_deleted(session: Session, comment: Any, actor_type: str = ACTOR_SYSTEM, actor_id: str = "", **_: Any) -> None:
         service.cancel_for(session, trigger_comment_id=comment.id, actor_type=actor_type, actor_id=actor_id)

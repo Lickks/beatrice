@@ -185,8 +185,8 @@ def test_remove_member_emits_bus_and_events() -> None:
     h.ctx.bus.on("member.removed", lambda session, **kw: seen.append(kw))
     assert h.client.delete(f"/team/v1/spaces/{sid}/members/{bob['id']}", headers=alice["headers"]).status_code == 200
     h.client.post(f"/team/v1/spaces/{sid}/leave", headers=carol["headers"])
-    assert seen == [{"space_id": sid, "user_id": bob["id"], "actor_id": alice["id"]},
-                    {"space_id": sid, "user_id": carol["id"], "actor_id": carol["id"]}]
+    assert seen == [{"space_id": sid, "user_id": bob["id"], "actor_id": alice["id"], "actor_type": "member"},
+                    {"space_id": sid, "user_id": carol["id"], "actor_id": carol["id"], "actor_type": "member"}]
     assert h.client.get(f"/team/v1/spaces/{sid}", headers=bob["headers"]).status_code == 404
     removed = [e for e in _events(h, bob) if e["type"] == "member:removed"]
     assert removed and removed[0]["payload"]["user_id"] == bob["id"]

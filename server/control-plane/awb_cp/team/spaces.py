@@ -256,13 +256,18 @@ def _pin_view(row: tm.TeamPin) -> dict[str, Any]:
     }
 
 
-def _owner_count(session: Session, space_id: str) -> int:
-    return int(
-        session.scalar(
-            select(func.count()).where(tm.TeamMember.space_id == space_id, tm.TeamMember.role == ROLE_OWNER)
-        )
-        or 0
+def _owner_count(session: Session, space_id: str, exclude: str | None = None) -> int:
+    """启用中的真人 owner 数：停用 / 归档的 owner 谁也指望不上，不算「还留着一个」。"""
+    stmt = (
+        select(func.count())
+        .select_from(tm.TeamMember)
+        .join(cm.User, cm.User.id == tm.TeamMember.user_id)
+        .where(tm.TeamMember.space_id == space_id, tm.TeamMember.role == ROLE_OWNER,
+               cm.User.active.is_(True), cm.User.kind == USER_KIND_HUMAN)
     )
+    if exclude:
+        stmt = stmt.where(tm.TeamMember.user_id != exclude)
+    return int(session.scalar(stmt) or 0)
 
 
 def _target(session: Session, space_id: str, user_id: str) -> tm.TeamMember:
@@ -273,21 +278,23 @@ def _target(session: Session, space_id: str, user_id: str) -> tm.TeamMember:
 
 
 def _keep_an_owner(session: Session, target: tm.TeamMember) -> None:
-    if target.role == ROLE_OWNER and _owner_count(session, target.space_id) <= 1:
-        raise TeamError("team space must have at least one owner", "team_last_owner")
+    if target.role == ROLE_OWNER and _owner_count(session, target.space_id, exclude=target.user_id) < 1:
+        raise TeamError("team space must have at least one active owner", "team_last_owner")
 
 
-def _remove_member(ctx: TeamContext, session: Session, target: tm.TeamMember, actor_id: str) -> None:
+def _remove_member(ctx: TeamContext, session: Session, target: tm.TeamMember, actor_id: str,
+                   actor_type: str = ACTOR_MEMBER) -> None:
     """移除 / 离开共用：删成员行，通知第 2 项收尾，告诉剩下的人和被移除的人。"""
     space_id, user_id = target.space_id, target.user_id
     session.delete(target)
     session.flush()
-    ctx.bus.emit(session, "member.removed", space_id=space_id, user_id=user_id, actor_id=actor_id)
+    ctx.bus.emit(session, "member.removed", space_id=space_id, user_id=user_id, actor_id=actor_id,
+                 actor_type=actor_type)
     payload = {"space_id": space_id, "user_id": user_id}
-    publish(session, "member:removed", payload, space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=actor_id)
+    publish(session, "member:removed", payload, space_id=space_id, actor_type=actor_type, actor_id=actor_id)
     # 他已不是成员，收不到上面那条；单发一条让他的切换器去掉这个团队空间
     publish(session, "member:removed", payload, space_id=space_id, user_id=user_id,
-            actor_type=ACTOR_MEMBER, actor_id=actor_id)
+            actor_type=actor_type, actor_id=actor_id)
 
 
 def update_profile_row(session: Session, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -367,6 +374,20 @@ def update_space_row(session: Session, space_id: str, user_id: str, body: dict[s
     return space_view(space, role)
 
 
+def insert_member(session: Session, space_id: str, target: cm.User, role: str, *, actor_type: str,
+                  actor_id: str) -> dict[str, Any]:
+    """成员行 + 通知。调用方已判过权限和目标。"""
+    member = tm.TeamMember(space_id=space_id, user_id=target.id, role=role, created_at=iso())
+    session.add(member)
+    view = member_view(member, target)
+    publish(session, "member:added", {"member": view}, space_id=space_id, actor_type=actor_type, actor_id=actor_id)
+    # 单发给被加的人，让他的切换器出现这个团队空间
+    space = space_view(session.get(tm.TeamSpace, space_id), role)
+    publish(session, "member:added", {"member": view, "space": space}, space_id=space_id, user_id=target.id,
+            actor_type=actor_type, actor_id=actor_id)
+    return view
+
+
 def add_member_row(session: Session, space_id: str, actor_id: str, user_id: str, role: str) -> dict[str, Any]:
     """加真人成员（owner/admin）。HTTP 与 ``space_member_invite`` 工具共用。"""
     require_admin(session, space_id, actor_id)
@@ -378,16 +399,44 @@ def add_member_row(session: Session, space_id: str, actor_id: str, user_id: str,
         raise TeamNotFound("user not found", "team_user_not_found")
     if session.get(tm.TeamMember, (space_id, user_id)) is not None:
         raise TeamConflict("user is already a member", "team_already_member")
-    member = tm.TeamMember(space_id=space_id, user_id=user_id, role=role, created_at=iso())
-    session.add(member)
-    view = member_view(member, target)
-    publish(session, "member:added", {"member": view}, space_id=space_id,
-            actor_type=ACTOR_MEMBER, actor_id=actor_id)
-    # 单发给被加的人，让他的切换器出现这个团队空间
-    space = space_view(session.get(tm.TeamSpace, space_id), role)
-    publish(session, "member:added", {"member": view, "space": space}, space_id=space_id, user_id=user_id,
-            actor_type=ACTOR_MEMBER, actor_id=actor_id)
+    return insert_member(session, space_id, target, role, actor_type=ACTOR_MEMBER, actor_id=actor_id)
+
+
+def set_member_role(session: Session, space_id: str, target: tm.TeamMember, role: str, *, actor_type: str,
+                    actor_id: str) -> dict[str, Any]:
+    """改角色。降级 owner 时至少还留一个启用中的 owner。调用方已判过权限。"""
+    if role != ROLE_OWNER:
+        _keep_an_owner(session, target)
+    target.role = role
+    view = member_view(target, session.get(cm.User, target.user_id))
+    publish(session, "member:updated", {"member": view}, space_id=space_id, actor_type=actor_type,
+            actor_id=actor_id)
     return view
+
+
+def delete_space_flow(ctx: TeamContext, space_id: str, *, actor_type: str, actor_id: str) -> None:
+    """删团队空间：团队侧 owner 和管理端共用。权限由调用方判。"""
+    with ctx.session() as session:
+        if session.get(tm.TeamSpace, space_id) is None:
+            raise TeamNotFound("team space not found", "team_space_not_found")
+        members = space_member_ids(session, space_id)
+        # 别的项先收尾（如数字员工的 AI 用户、节点上的工位）；未订阅时无事发生
+        ctx.bus.emit(session, "space.deleted", space_id=space_id, actor_id=actor_id, actor_type=actor_type)
+        blob_ids = list(session.scalars(select(tm.TeamBlob.id).where(tm.TeamBlob.space_id == space_id)))
+        for child, column, parent, parent_key in _CHILD_TABLES:
+            parent_ids = select(getattr(parent, parent_key)).where(parent.space_id == space_id)
+            session.execute(delete(child).where(getattr(child, column).in_(parent_ids)))
+        for table in tm.TeamSpace.metadata.sorted_tables:
+            # team_events 不删：删掉最老的那批会让所有在线桌面误收 reset；它们 3 天后自然清理，
+            # 而成员资格已没了，谁也收不到
+            if table.name.startswith("team_") and table.name != "team_events" and "space_id" in table.c:
+                session.execute(delete(table).where(table.c.space_id == space_id))
+        session.execute(delete(tm.TeamSpace).where(tm.TeamSpace.id == space_id))
+        for member_id in members:
+            publish(session, "space:deleted", {"space_id": space_id}, space_id=space_id, user_id=member_id,
+                    actor_type=actor_type, actor_id=actor_id)
+    for blob_id in blob_ids:
+        delete_blob_object(ctx, blob_id)
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
@@ -428,24 +477,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             if require_member(session, space_id, user["id"]) != ROLE_OWNER:
                 raise TeamForbidden("only an owner can delete the team space", "team_owner_required")
-            members = space_member_ids(session, space_id)
-            # 别的项先收尾（如数字员工的 AI 用户、节点上的工位）；未订阅时无事发生
-            ctx.bus.emit(session, "space.deleted", space_id=space_id, actor_id=user["id"])
-            blob_ids = list(session.scalars(select(tm.TeamBlob.id).where(tm.TeamBlob.space_id == space_id)))
-            for child, column, parent, parent_key in _CHILD_TABLES:
-                parent_ids = select(getattr(parent, parent_key)).where(parent.space_id == space_id)
-                session.execute(delete(child).where(getattr(child, column).in_(parent_ids)))
-            for table in tm.TeamSpace.metadata.sorted_tables:
-                # team_events 不删：删掉最老的那批会让所有在线桌面误收 reset；它们 3 天后自然清理，
-                # 而成员资格已没了，谁也收不到
-                if table.name.startswith("team_") and table.name != "team_events" and "space_id" in table.c:
-                    session.execute(delete(table).where(table.c.space_id == space_id))
-            session.execute(delete(tm.TeamSpace).where(tm.TeamSpace.id == space_id))
-            for member_id in members:
-                publish(session, "space:deleted", {"space_id": space_id}, space_id=space_id, user_id=member_id,
-                        actor_type=ACTOR_MEMBER, actor_id=user["id"])
-        for blob_id in blob_ids:
-            delete_blob_object(ctx, blob_id)
+        delete_space_flow(ctx, space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
         return ok({"deleted": True})
 
     @router.post("/v1/spaces/{space_id}/leave")
@@ -505,13 +537,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 raise TeamError("invalid member role", "team_role_invalid")
             if ROLE_OWNER in (target.role, role) and my_role != ROLE_OWNER:
                 raise TeamForbidden("only an owner can change owner roles", "team_owner_required")
-            if role != ROLE_OWNER:
-                _keep_an_owner(session, target)
-            target.role = role
-            view = member_view(target, session.get(cm.User, user_id))
-            publish(session, "member:updated", {"member": view}, space_id=space_id,
-                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            return ok(view)
+            return ok(set_member_role(session, space_id, target, role, actor_type=ACTOR_MEMBER,
+                                      actor_id=user["id"]))
 
     @router.delete("/v1/spaces/{space_id}/members/{user_id}")
     def remove_member(space_id: str, user_id: str, user: dict = Depends(current_user)):
