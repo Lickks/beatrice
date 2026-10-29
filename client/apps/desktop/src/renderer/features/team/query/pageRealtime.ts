@@ -7,7 +7,7 @@ import type { QueryKey } from '@tanstack/react-query';
 
 import type { Rule } from './realtime';
 import { projectKeys } from './queries';
-import { autopilotKeys, employeeKeys, goalKeys, quickActionKeys, squadKeys, skillKeys, templateKeys, usageKeys, vcsKeys } from './pageQueries';
+import { autopilotKeys, employeeKeys, goalKeys, quickActionKeys, squadKeys, skillKeys, templateKeys, usageKeys, vcsKeys, wakeupKeys } from './pageQueries';
 
 const payloadOf = (event: { payload?: unknown }) => (event.payload ?? {}) as Record<string, unknown>;
 
@@ -82,4 +82,23 @@ export const PAGE_RULES: Rule[] = [
   ),
   // 项目资源（仓库地址等）变了：项目详情及其资源 / 失败任务一并刷（项目、任务事件已由外壳按 projects 前缀刷新）
   { prefix: 'project_resource:', keys: (s) => inSpace(s, projectKeys.all) },
+  // 唤醒：清单、卡片上的小标、任务上的规则 / 触发记录一起刷
+  { prefix: 'wakeup:', keys: (s) => inSpace(s, wakeupKeys.all) },
+  // 任务上的规则：这次运行属于该任务 / 任务自己或其父任务变了（子任务开关、挂摘、换负责人都会改系统规则在等什么）
+  {
+    prefix: 'run:',
+    state: true,
+    keys: (s, e) => {
+      const id = (payloadOf(e) as { issue_id?: string }).issue_id;
+      return s && id ? [wakeupKeys.issue(s, id), wakeupKeys.childDone(s, id)] : [];
+    },
+  },
+  {
+    prefix: 'issue:',
+    keys: (s, e) => {
+      const p = payloadOf(e) as { issue_id?: string; issue?: { id?: string; parent_id?: string | null }; prev?: { parent_id?: string | null } };
+      const ids = new Set([p.issue_id, p.issue?.id, p.issue?.parent_id, p.prev?.parent_id].filter((x): x is string => !!x));
+      return s ? [...ids].flatMap((id) => [wakeupKeys.issue(s, id), wakeupKeys.childDone(s, id)]) : [];
+    },
+  },
 ];

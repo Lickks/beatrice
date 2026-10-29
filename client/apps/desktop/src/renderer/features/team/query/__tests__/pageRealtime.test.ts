@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { PAGE_RULES } from '../pageRealtime';
-import { employeeKeys, usageKeys } from '../pageQueries';
+import { employeeKeys, usageKeys, wakeupKeys } from '../pageQueries';
 
 const rule = (type: string) => PAGE_RULES.filter((r) => type.startsWith(r.prefix));
 const keysOf = (type: string, payload?: unknown) =>
@@ -46,5 +46,25 @@ describe('页面规则：员工详情 / 修改记录 / 列表统计', () => {
 describe('页面规则：项目详情', () => {
   it('项目资源变了刷 projects 前缀（详情、资源、失败任务）', () => {
     expect(keysOf('project_resource:updated', { project_id: 'p1' })).toEqual([['projects', 'S']]);
+  });
+});
+
+describe('页面规则：唤醒', () => {
+  it('wakeup 事件刷整个唤醒前缀（清单、卡片小标、任务上的规则）', () => {
+    expect(keysOf('wakeup:updated')).toEqual([wakeupKeys.all('S')]);
+  });
+
+  it('运行属于哪条任务就刷那条任务的规则，且走 1s 合并；没带任务 id 不刷', () => {
+    expect(rule('run:completed').some((r) => r.state)).toBe(true);
+    expect(keysOf('run:started', { issue_id: 'i1' })).toEqual(expect.arrayContaining([wakeupKeys.issue('S', 'i1'), wakeupKeys.childDone('S', 'i1')]));
+    expect(keysOf('run:started', {})).not.toContainEqual(wakeupKeys.issue('S', 'i1'));
+  });
+
+  it('任务变了刷它自己和新旧父任务上的规则', () => {
+    const keys = keysOf('issue:updated', { issue: { id: 'c1', parent_id: 'p2' }, prev: { parent_id: 'p1' } });
+    for (const id of ['c1', 'p1', 'p2']) {
+      expect(keys).toContainEqual(wakeupKeys.issue('S', id));
+      expect(keys).toContainEqual(wakeupKeys.childDone('S', id));
+    }
   });
 });

@@ -4,16 +4,16 @@
  *
  *   <WakeupCardCue issue={issue} />
  *
- * 一个团队空间共用一份数据：首次挂载时取 `wakeup-summaries` 与 `wakeups/paused`，收到 `wakeup:*` / `reset` 再取（300ms 内合并）。
+ * 一个团队空间共用一份数据：`wakeup-summaries` 与 `wakeups/paused`，收到 `wakeup:*` 再取（realtime 规则）。
  */
 import { Bell, TriangleAlert } from 'lucide-react';
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
 import { Tip } from '@/components/ui/tooltip';
 
-import { teamApi } from '../api';
-import { useTeamEvents } from '../events';
+import { wakeupCuesOptions, type WakeupCues } from '../query/pageQueries';
+import { teamQueryClient } from '../query/client';
 import { useConditionNames } from './useConditionNames';
 import { describeTrigger, waitingText, type Wakeup } from './model';
 
@@ -22,71 +22,11 @@ export interface WakeupSummary {
   event_count: number;
   previews: Wakeup[];
 }
-interface Cues {
-  summaries: Record<string, WakeupSummary>;
-  paused: Set<string>;
-}
-interface Entry {
-  data: Cues;
-  listeners: Set<() => void>;
-  loaded: boolean;
-  timer?: ReturnType<typeof setTimeout>;
-}
+const EMPTY: WakeupCues = { summaries: {}, paused: new Set() };
 
-const EMPTY: Cues = { summaries: {}, paused: new Set() };
-const entries = new Map<string, Entry>();
-
-function entryOf(spaceId: string): Entry {
-  let entry = entries.get(spaceId);
-  if (!entry) {
-    entry = { data: EMPTY, listeners: new Set(), loaded: false };
-    entries.set(spaceId, entry);
-  }
-  return entry;
-}
-
-async function load(spaceId: string): Promise<void> {
-  const entry = entryOf(spaceId);
-  entry.loaded = true;
-  const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
-  const [summaries, paused] = await Promise.all([
-    teamApi.get<Record<string, WakeupSummary>>(`${base}/wakeup-summaries`).catch(() => null),
-    teamApi.get<{ issue_id: string }[]>(`${base}/wakeups/paused`).catch(() => []),
-  ]);
-  entry.data = {
-    summaries: summaries ?? {},
-    paused: new Set((Array.isArray(paused) ? paused : []).map((p) => p.issue_id)),
-  };
-  entry.listeners.forEach((fn) => fn());
-}
-
-function subscribe(spaceId: string, fn: () => void): () => void {
-  const entry = entryOf(spaceId);
-  entry.listeners.add(fn);
-  return () => {
-    entry.listeners.delete(fn);
-    // 没人看了：数据留着，下次挂载先显示旧的再重取
-    if (entry.listeners.size === 0) entry.loaded = false;
-  };
-}
-
-/** 每张卡都收事件（preload 一路扇出，代价很小），同一空间 300ms 内只重取一次 */
-function scheduleLoad(spaceId: string): void {
-  const entry = entryOf(spaceId);
-  clearTimeout(entry.timer);
-  entry.timer = setTimeout(() => void load(spaceId), 300);
-}
-
-export function useWakeupCues(spaceId: string): Cues {
-  const sub = useCallback((fn: () => void) => (spaceId ? subscribe(spaceId, fn) : () => {}), [spaceId]);
-  const data = useSyncExternalStore(sub, () => (spaceId ? entryOf(spaceId).data : EMPTY));
-  useEffect(() => {
-    if (spaceId && !entryOf(spaceId).loaded) void load(spaceId);
-  }, [spaceId]);
-  useTeamEvents((e) => {
-    if (spaceId && (e.type === 'reset' || e.type.startsWith('wakeup:'))) scheduleLoad(spaceId);
-  });
-  return data;
+/** 一个团队空间共用一份数据（同一个 query）；收到 `wakeup:*` 由 realtime 规则失效 */
+export function useWakeupCues(spaceId: string): WakeupCues {
+  return useQuery(wakeupCuesOptions(spaceId), teamQueryClient).data ?? EMPTY;
 }
 
 export function WakeupCardCue({ issue }: { issue: { id: string; space_id: string } }) {

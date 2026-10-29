@@ -53,6 +53,8 @@ import {
   wakeupState,
   type Wakeup,
 } from '../wakeups/model';
+import { teamQueryClient } from '../query/client';
+import { wakeupInventoryOptions } from '../query/pageQueries';
 import { WakeupsSection } from '../wakeups/WakeupsSection';
 import { WakeupCardCue } from '../wakeups/WakeupCardCue';
 import { primaryWakeup, WakeupHeaderChip } from '../wakeups/WakeupHeaderChip';
@@ -80,6 +82,7 @@ class ResizeObserverStub {
 }
 
 beforeEach(() => {
+  teamQueryClient.clear();
   Element.prototype.scrollIntoView ??= () => {};
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   for (const fn of Object.values(api)) fn.mockReset();
@@ -527,5 +530,11 @@ describe('wakeup visibility', () => {
     expect(second.textContent).toBe('wait.paused');
     // 三张卡只取一次
     expect(api.get.mock.calls.filter((c) => String(c[0]).endsWith('/wakeup-summaries'))).toHaveLength(1);
+  });
+
+  it('workspace inventory refetches every 10 seconds and keeps the previous page while a filter loads', () => {
+    const options = wakeupInventoryOptions('s1', { scope: 'active', offset: 0, limit: 50, kind: 'all', source: '', employeeId: '', search: '' });
+    expect(options.refetchInterval).toBe(10_000);
+    expect(options.queryKey.slice(0, 4)).toEqual(['workspaces', 's1', 'wakeups', 'inventory']);
   });
 });

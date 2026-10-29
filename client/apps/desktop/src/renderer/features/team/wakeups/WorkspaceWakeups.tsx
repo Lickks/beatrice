@@ -3,10 +3,11 @@
  * 范围 进行中 / 已暂停 / 已结束；来源 / 触发 / 唤醒对象筛选 + 搜索（任务编号、标题、数字员工）；
  * 列 规则 / 任务 / 触发 / 目标 / 来源 / 状态 / 运行状态 / 近 7 天运行；
  * 每行悬停出铅笔（原地改指令），行尾直接是开关 / 取消本次执行 / 再次启用 / 重新设置时间，系统规则也能开关；
- * 页头「新建唤醒」先挑任务、再填同一份表单；也能批量停用勾选的规则（逐条调停用接口，失败的保留勾选可重试）。每 10 秒轮询一次。
+ * 页头「新建唤醒」先挑任务、再填同一份表单；也能批量停用勾选的规则（逐条调停用接口，失败的保留勾选可重试）。每 10 秒再取一次（照 Multica，下次触发时间、剩余时间靠它走）。
  * 范围是表格上方的筛选 chip（和任务列表同款），表格和「自动化」页签是同一种卡片表格。
  */
 import { ChevronDown, ChevronLeft, Pencil, Plus, Search } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -20,23 +21,21 @@ import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-import { qs, teamApi } from '../api';
-import { useTeamEvents } from '../events';
+import { teamApi } from '../api';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { useConditionNames } from './useConditionNames';
 import { IssueSearchList } from '../issues/detail/IssueSearchList';
 import { OptionsPicker } from '../issues/pickers';
 import type { TeamIssue } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { teamQueryClient } from '../query/client';
+import { issueWakeupsOptions, wakeupInventoryOptions, wakeupKeys } from '../query/pageQueries';
 import {
   childDonePath,
   describeTrigger,
   wakeupPath,
-  wakeupsPath,
   wakeupState,
-  type Inventory,
   type InventoryRow,
-  type Wakeup,
   type WakeupScope,
 } from './model';
 import { WakeupCreateForm } from './WakeupCreate';
@@ -44,7 +43,6 @@ import { Control, InstructionEditor, useWakeupActions } from './WakeupsSection';
 
 const SCOPES: WakeupScope[] = ['active', 'paused', 'ended'];
 const PAGE = 50;
-const POLL_MS = 10_000;
 
 function kindLabel(t: (k: string) => string, row: InventoryRow): string {
   if (row.kind === 'every' || row.kind === 'cron') return t('inventory.recurring');
@@ -99,21 +97,11 @@ function InstructionPencil({
 }) {
   const { t } = useTranslation('teamWakeups');
   const [open, setOpen] = useState(false);
-  const [rule, setRule] = useState<Wakeup | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    setRule(null);
-    setFailed(false);
-    teamApi
-      .get<Wakeup[]>(wakeupsPath(row.issue_id))
-      .then((rows) => {
-        const found = (Array.isArray(rows) ? rows : []).find((w) => w.id === row.id);
-        if (found) setRule(found);
-        else setFailed(true);
-      })
-      .catch(() => setFailed(true));
-  }, [open, row.issue_id, row.id]);
+  const spaceId = useTeamSpaceId();
+  // 改指令要带着最新修订：每次打开都重取这条任务的规则
+  const query = useQuery({ ...issueWakeupsOptions(spaceId, row.issue_id, open), staleTime: 0 }, teamQueryClient);
+  const rule = query.data?.find((w) => w.id === row.id) ?? null;
+  const failed = query.isError || (query.isSuccess && !query.isFetching && !rule);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Tip text={t('edit_instruction')}>
@@ -264,35 +252,19 @@ function WorkspaceWakeupsList({ onTotal }: { onTotal?: (total: number) => void }
   const [searchText, setSearchText] = useState('');
   /** 停止打字 300ms 后才带进请求 */
   const [search, setSearch] = useState('');
-  const [data, setData] = useState<Inventory | null>(null);
-  const [failed, setFailed] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
 
+  const inventory = useQuery(
+    wakeupInventoryOptions(spaceId, { scope, offset, limit: PAGE, kind, source, employeeId, search }),
+    teamQueryClient,
+  );
+  const data = inventory.data ?? null;
+  const failed = inventory.isError;
+  // 写操作之后：清单、卡片小标、任务上的规则一起刷（事件也会刷，这里让自己的操作立刻见效）
   const load = useCallback(() => {
-    teamApi
-      .get<Inventory>(
-        `/team/v1/spaces/${encodeURIComponent(spaceId)}/wakeups${qs({
-          scope,
-          offset,
-          limit: PAGE,
-          kind: kind === 'all' ? '' : kind,
-          source,
-          employee_id: employeeId,
-          search,
-        })}`,
-      )
-      .then((value) => {
-        setData(value);
-        setFailed(false);
-      })
-      .catch(() => setFailed(true));
-  }, [spaceId, scope, offset, kind, source, employeeId, search]);
-  useEffect(() => {
-    load();
-    const timer = window.setInterval(load, POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [load]);
+    void teamQueryClient.invalidateQueries({ queryKey: wakeupKeys.all(spaceId) });
+  }, [spaceId]);
   useEffect(() => {
     if (searchText.trim() === search) return;
     const timer = window.setTimeout(() => {
@@ -310,9 +282,6 @@ function WorkspaceWakeupsList({ onTotal }: { onTotal?: (total: number) => void }
       setOffset(0);
       setSelected(new Set());
     };
-  useTeamEvents((e) => {
-    if (e.type === 'reset' || e.type.startsWith('wakeup:')) load();
-  });
   useEffect(() => {
     if (data) onTotal?.(data.total);
   }, [data, onTotal]);

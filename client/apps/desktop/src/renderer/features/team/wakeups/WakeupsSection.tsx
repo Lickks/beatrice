@@ -8,7 +8,8 @@
  * 要放在 <IssueCatalogProvider> 里（新建表单从字典取数字员工与成员）。
  */
 import { Bell, ChevronRight, CircleDot, Clock3, GitPullRequest, Link2, ListChecks, Play } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -19,7 +20,9 @@ import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
-import { useTeamEvents } from '../events';
+import { useTeamSpaceId } from '../nav';
+import { childDoneOptions, issueWakeupsOptions, wakeupKeys, wakeupRunsOptions } from '../query/pageQueries';
+import { teamQueryClient } from '../query/client';
 import { revealTimelineEnd } from '../issues/detail/reveal';
 import { useConditionNames } from './useConditionNames';
 import {
@@ -32,10 +35,8 @@ import {
   isActiveRun,
   isCurrentWakeup,
   wakeupPath,
-  wakeupsPath,
   type SystemChildDone,
   type Wakeup,
-  type WakeupRunRow,
 } from './model';
 import { toastWakeupError, WakeupCreate } from './WakeupCreate';
 
@@ -134,14 +135,10 @@ export function InstructionEditor({
 
 function History({ wakeup }: { wakeup: Wakeup }) {
   const { t } = useTranslation('teamWakeups');
-  const [runs, setRuns] = useState<WakeupRunRow[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    teamApi
-      .get<WakeupRunRow[]>(`${wakeupPath(wakeup.issue_id, wakeup.id)}/runs`)
-      .then((rows) => setRuns(Array.isArray(rows) ? rows : []))
-      .catch(() => setFailed(true));
-  }, [wakeup.issue_id, wakeup.id, wakeup.last_run_id]);
+  const spaceId = useTeamSpaceId();
+  const query = useQuery(wakeupRunsOptions(spaceId, wakeup.issue_id, wakeup.id, wakeup.last_run_id ?? null), teamQueryClient);
+  const runs = query.data ?? null;
+  const failed = query.isError;
   return (
     <div className="space-y-1">
       <p className="text-12 font-medium">{t('detail.history_title')}</p>
@@ -525,30 +522,18 @@ export function WakeupsSection({
   defaultEmployeeId?: string;
 }) {
   const { t } = useTranslation('teamWakeups');
-  const [rules, setRules] = useState<Wakeup[]>([]);
-  const [system, setSystem] = useState<SystemChildDone | null>(null);
-  const [failed, setFailed] = useState(false);
+  const spaceId = useTeamSpaceId();
   const [open, setOpen] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(false);
 
+  const rulesQuery = useQuery(issueWakeupsOptions(spaceId, issueId), teamQueryClient);
+  const rules = rulesQuery.data ?? [];
+  const failed = rulesQuery.isError;
+  const system = useQuery(childDoneOptions(spaceId, issueId), teamQueryClient).data ?? null;
+  // 写操作之后：这条任务上的规则、系统规则、卡片小标和空间清单一起刷
   const load = useCallback(() => {
-    teamApi
-      .get<Wakeup[]>(wakeupsPath(issueId))
-      .then((rows) => {
-        setRules(Array.isArray(rows) ? rows : []);
-        setFailed(false);
-      })
-      .catch(() => setFailed(true));
-    teamApi
-      .get<SystemChildDone>(childDonePath(issueId))
-      .then(setSystem)
-      .catch(() => setSystem(null));
-  }, [issueId]);
-  useEffect(load, [load]);
-  useTeamEvents((e) => {
-    const p = (e.payload ?? {}) as { issue_id?: string };
-    if (e.type === 'reset' || ((e.type.startsWith('wakeup:') || e.type.startsWith('run:')) && p.issue_id === issueId)) load();
-  });
+    void teamQueryClient.invalidateQueries({ queryKey: wakeupKeys.all(spaceId) });
+  }, [spaceId]);
 
   if (closed && rules.length === 0 && !failed) return null;
   const current = rules.filter(isCurrentWakeup);

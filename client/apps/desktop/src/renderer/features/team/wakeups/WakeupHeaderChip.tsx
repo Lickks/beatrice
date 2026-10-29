@@ -6,17 +6,18 @@
  *   <WakeupHeaderChip issueId={issue.id} onOpen={() => scrollToWakeups()} />
  */
 import { Bell, TriangleAlert } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 
 import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
-import { teamApi } from '../api';
-import { useTeamEvents } from '../events';
+import { useTeamSpaceId } from '../nav';
+import { childDoneOptions, issueWakeupsOptions } from '../query/pageQueries';
+import { teamQueryClient } from '../query/client';
 import { useConditionNames } from './useConditionNames';
-import { childDonePath, describeTrigger, wakeupHeadline, wakeupsPath, type SystemChildDone, type Wakeup } from './model';
+import { describeTrigger, wakeupHeadline, type SystemChildDone, type Wakeup } from './model';
 
 /** 系统规则此刻会不会唤醒人：开着、有数字员工 / 小队负责人、还有没结束的子任务（Multica 的 enabled && !blocked && target）。 */
 function liveSystemRule(system: SystemChildDone | null | undefined): SystemChildDone | null {
@@ -49,30 +50,9 @@ export function primaryWakeup(rules: readonly Wakeup[], system: SystemChildDone 
 export function WakeupHeaderChip({ issueId, onOpen }: { issueId: string; onOpen: () => void }) {
   const { t } = useTranslation('teamWakeups');
   const names = useConditionNames();
-  const [rules, setRules] = useState<Wakeup[]>([]);
-  const [system, setSystem] = useState<SystemChildDone | null>(null);
-  const load = useCallback(() => {
-    teamApi
-      .get<Wakeup[]>(wakeupsPath(issueId))
-      .then((rows) => setRules(Array.isArray(rows) ? rows : []))
-      .catch(() => setRules([]));
-    teamApi
-      .get<SystemChildDone>(childDonePath(issueId))
-      .then(setSystem)
-      .catch(() => setSystem(null));
-  }, [issueId]);
-  useEffect(load, [load]);
-  useTeamEvents((e) => {
-    const p = (e.payload ?? {}) as {
-      issue_id?: string;
-      issue?: { id?: string; parent_id?: string | null };
-      prev?: { parent_id?: string | null };
-    };
-    // 子任务开关 / 挂摘、本任务换负责人都会改系统规则在等什么
-    const touches =
-      p.issue_id === issueId || p.issue?.id === issueId || p.issue?.parent_id === issueId || p.prev?.parent_id === issueId;
-    if (e.type === 'reset' || ((e.type.startsWith('wakeup:') || e.type.startsWith('issue:')) && touches)) load();
-  });
+  const spaceId = useTeamSpaceId();
+  const rules = useQuery(issueWakeupsOptions(spaceId, issueId), teamQueryClient).data ?? [];
+  const system = useQuery(childDoneOptions(spaceId, issueId), teamQueryClient).data ?? null;
 
   const primary = primaryWakeup(rules, system);
   if (!primary) return null;

@@ -10,6 +10,8 @@ import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import { decodeTeamError, qs, teamApi } from '../api';
 import type { Autopilot, AutopilotDelivery, AutopilotRun } from '../autopilots/autopilotData';
 import type { GoalDetail, TeamGoal } from '../goals/model';
+import type { WakeupSummary } from '../wakeups/WakeupCardCue';
+import { childDonePath, wakeupPath, wakeupsPath, type Inventory, type SystemChildDone, type Wakeup, type WakeupRunRow, type WakeupScope } from '../wakeups/model';
 import type { TeamProject, TeamProjectResource } from '../projects/model';
 import type { TeamIssue } from '../issues/types';
 import type { ActivityRow } from '../employees/activity';
@@ -501,4 +503,86 @@ export const sshHostCandidatesOptions = (spaceId: string, enabled: boolean) =>
     },
     enabled: enabled && !!spaceId,
     staleTime: 0,
+  });
+
+// ---------------------------------------------------------------------------
+// 唤醒
+// ---------------------------------------------------------------------------
+
+export interface WakeupInventoryParams {
+  scope: WakeupScope;
+  offset: number;
+  limit: number;
+  kind: string;
+  source: string;
+  employeeId: string;
+  search: string;
+}
+export interface WakeupCues {
+  summaries: Record<string, WakeupSummary>;
+  paused: Set<string>;
+}
+export const wakeupKeys = {
+  all: (spaceId: string) => ['workspaces', spaceId, 'wakeups'] as const,
+  inventory: (spaceId: string, params: WakeupInventoryParams) => ['workspaces', spaceId, 'wakeups', 'inventory', params] as const,
+  cues: (spaceId: string) => ['workspaces', spaceId, 'wakeups', 'cues'] as const,
+  issue: (spaceId: string, issueId: string) => ['workspaces', spaceId, 'wakeups', 'issue', issueId] as const,
+  childDone: (spaceId: string, issueId: string) => ['workspaces', spaceId, 'wakeups', 'child-done', issueId] as const,
+  runs: (spaceId: string, issueId: string, wakeupId: string, lastRunId: string | null) =>
+    ['workspaces', spaceId, 'wakeups', 'runs', issueId, wakeupId, lastRunId] as const,
+};
+
+/** 空间唤醒清单：照 Multica 每 10 秒再取一次（下次触发时间、剩余时间靠它走），事件来了立刻刷 */
+export const WAKEUP_INVENTORY_POLL_MS = 10_000;
+export const wakeupInventoryOptions = (spaceId: string, params: WakeupInventoryParams) =>
+  queryOptions({
+    queryKey: wakeupKeys.inventory(spaceId, params),
+    queryFn: () =>
+      teamApi.get<Inventory>(
+        `${base(spaceId)}/wakeups${qs({
+          scope: params.scope,
+          offset: params.offset,
+          limit: params.limit,
+          kind: params.kind === 'all' ? '' : params.kind,
+          source: params.source,
+          employee_id: params.employeeId,
+          search: params.search,
+        })}`,
+      ),
+    enabled: !!spaceId,
+    refetchInterval: WAKEUP_INVENTORY_POLL_MS,
+    // 翻页 / 换筛选时先留着上一份
+    placeholderData: (prev) => prev,
+  });
+export const wakeupCuesOptions = (spaceId: string) =>
+  queryOptions({
+    queryKey: wakeupKeys.cues(spaceId),
+    queryFn: async (): Promise<WakeupCues> => {
+      const [summaries, paused] = await Promise.all([
+        teamApi.get<Record<string, WakeupSummary>>(`${base(spaceId)}/wakeup-summaries`).catch(() => null),
+        teamApi.get<{ issue_id: string }[]>(`${base(spaceId)}/wakeups/paused`).catch(() => []),
+      ]);
+      return { summaries: summaries ?? {}, paused: new Set(array(paused).map((p) => p.issue_id)) };
+    },
+    enabled: !!spaceId,
+  });
+export const issueWakeupsOptions = (spaceId: string, issueId: string, enabled = true) =>
+  queryOptions({
+    queryKey: wakeupKeys.issue(spaceId, issueId),
+    queryFn: async () => array(await teamApi.get<Wakeup[]>(wakeupsPath(issueId))),
+    enabled: enabled && !!issueId,
+  });
+export const childDoneOptions = (spaceId: string, issueId: string) =>
+  queryOptions({
+    queryKey: wakeupKeys.childDone(spaceId, issueId),
+    // 没有系统规则（接口报错）就当没有
+    queryFn: () => teamApi.get<SystemChildDone>(childDonePath(issueId)).catch(() => null),
+    enabled: !!issueId,
+  });
+/** 某条规则的触发记录；上次运行变了（key 里带 lastRunId）就是新的一份 */
+export const wakeupRunsOptions = (spaceId: string, issueId: string, wakeupId: string, lastRunId: string | null) =>
+  queryOptions({
+    queryKey: wakeupKeys.runs(spaceId, issueId, wakeupId, lastRunId),
+    queryFn: async () => array(await teamApi.get<WakeupRunRow[]>(`${wakeupPath(issueId, wakeupId)}/runs`)),
+    enabled: !!issueId && !!wakeupId,
   });
