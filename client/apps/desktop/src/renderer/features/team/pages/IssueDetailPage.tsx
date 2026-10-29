@@ -119,6 +119,79 @@ function useWidths() {
   return { ref: setBox, ...widths };
 }
 
+/** 标题输入框：输入态放在这里，每个按键只重渲染它自己，不带着下面的整条时间线 */
+function IssueTitleField({ issue, onMerge }: { issue: TeamIssue; onMerge: (next: TeamIssue) => void }) {
+  const { t } = useTranslation('teamIssues');
+  const [title, setTitle] = useState(issue.title);
+  /** 标题冲突时留住的本地版本（对比视图开着） */
+  const [titleConflict, setTitleConflict] = useState<string | null>(null);
+  /** 开始改标题时服务端的标题；改着的时候实时推来的新标题不覆盖输入框 */
+  const titleBase = useRef<string | null>(null);
+  useEffect(() => {
+    if (titleBase.current === null && titleConflict === null) setTitle(issue.title);
+  }, [issue.title, issue.revision, titleConflict]);
+  /** 存标题：`base` 是开始改时的服务端标题；别人这期间改过标题就留住本地版本出对比（base 留着，再失焦仍按它判） */
+  const saveTitle = async (next: string, base: string) => {
+    try {
+      const r = await saveTextField(issue, 'title', next, base);
+      onMerge(r.issue);
+      if (r.conflict) return setTitleConflict(next);
+      titleBase.current = null;
+      setTitleConflict(null);
+      setTitle(r.issue.title);
+    } catch (e) {
+      toast.error(decodeTeamError(e).message);
+    }
+  };
+  const blurTitle = () => {
+    const base = titleBase.current ?? issue.title;
+    const next = title.trim();
+    if (next && (next !== base || titleConflict !== null)) return void saveTitle(next, base);
+    // 没改（或清空了）：回到服务端最新标题，对比开着时回到本地版本
+    if (titleConflict === null) titleBase.current = null;
+    setTitle(titleConflict ?? issue.title);
+  };
+  return (
+    <>
+      {/* 标题随内容自动增高、整段换行（Enter 保存，不插换行）；查找时底下垫一层镜像画高亮 */}
+      <div className="relative">
+        <FindMirror text={title} className={TITLE_CLASS} />
+        <textarea
+          aria-label={t('field.title')}
+          rows={1}
+          className={cn('relative w-full resize-none bg-transparent outline-none [field-sizing:content]', TITLE_CLASS)}
+          value={title}
+          onChange={(e) => setTitle(e.target.value.replace(/\n/g, ' '))}
+          onFocus={() => {
+            titleBase.current ??= issue.title;
+          }}
+          onBlur={blurTitle}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              (e.target as HTMLTextAreaElement).blur();
+            }
+          }}
+        />
+      </div>
+      {titleConflict !== null && (
+        <RevisionConflictCompare
+          className="mt-2"
+          field="title"
+          serverValue={issue.title}
+          localValue={titleConflict}
+          onUseServer={() => {
+            titleBase.current = null;
+            setTitleConflict(null);
+            setTitle(issue.title);
+          }}
+          onKeepLocal={() => void saveTitle(titleConflict, issue.title)}
+        />
+      )}
+    </>
+  );
+}
+
 /** 侧边预览里用：`leading` 放在面包屑前（上一条 / 下一条），`trailing` 放在头部最右（打开完整页面、关闭），删掉任务后调 `onDeleted` */
 export interface IssuePeekChrome {
   leading: ReactNode;
@@ -154,11 +227,6 @@ export function IssueDetailBody({
   const { issue, setIssue } = detail;
   const { pinned, toggle: togglePin } = useIssuePin(spaceId, issueId);
   const [parent, setParent] = useState<TeamIssue | null>(null);
-  const [title, setTitle] = useState('');
-  /** 标题冲突时留住的本地版本（对比视图开着） */
-  const [titleConflict, setTitleConflict] = useState<string | null>(null);
-  /** 开始改标题时服务端的标题；改着的时候实时推来的新标题不覆盖输入框 */
-  const titleBase = useRef<string | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   /** 正在填「等谁 / 做什么」：改成受阻的那次改动（只改等谁时是空改动） */
   const [blocking, setBlocking] = useState<{ patch: Record<string, unknown>; handoff?: HandoffChoice } | null>(null);
@@ -202,9 +270,6 @@ export function IssueDetailBody({
     [issue?.attachments, detail.entries],
   );
 
-  useEffect(() => {
-    if (issue && titleBase.current === null && titleConflict === null) setTitle(issue.title);
-  }, [issue?.title, issue?.revision, titleConflict]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (issue) rememberIssue(spaceId, issue);
   }, [spaceId, issue?.id, issue?.title, issue?.status_category]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -272,27 +337,6 @@ export function IssueDetailBody({
   };
 
   const mergeIssue = (next: TeamIssue) => setIssue((cur) => (cur ? { ...cur, ...next } : next));
-  /** 存标题：`base` 是开始改时的服务端标题；别人这期间改过标题就留住本地版本出对比（base 留着，再失焦仍按它判） */
-  const saveTitle = async (next: string, base: string) => {
-    try {
-      const r = await saveTextField(issue, 'title', next, base);
-      mergeIssue(r.issue);
-      if (r.conflict) return setTitleConflict(next);
-      titleBase.current = null;
-      setTitleConflict(null);
-      setTitle(r.issue.title);
-    } catch (e) {
-      toast.error(decodeTeamError(e).message);
-    }
-  };
-  const blurTitle = () => {
-    const base = titleBase.current ?? issue.title;
-    const next = title.trim();
-    if (next && (next !== base || titleConflict !== null)) return void saveTitle(next, base);
-    // 没改（或清空了）：回到服务端最新标题，对比开着时回到本地版本
-    if (titleConflict === null) titleBase.current = null;
-    setTitle(titleConflict ?? issue.title);
-  };
 
   const project = catalog.projects.find((p) => p.id === issue.project_id);
   const date = (iso: string) => new Date(iso).toLocaleString(i18n.language);
@@ -516,41 +560,7 @@ export function IssueDetailBody({
       <FindQueryProvider find={find}>
         <div ref={setFindRoot} className="min-h-full">
           <div className="mx-auto max-w-3xl px-6 py-4">
-            {/* 标题随内容自动增高、整段换行（Enter 保存，不插换行）；查找时底下垫一层镜像画高亮 */}
-            <div className="relative">
-              <FindMirror text={title} className={TITLE_CLASS} />
-              <textarea
-                aria-label={t('field.title')}
-                rows={1}
-                className={cn('relative w-full resize-none bg-transparent outline-none [field-sizing:content]', TITLE_CLASS)}
-                value={title}
-                onChange={(e) => setTitle(e.target.value.replace(/\n/g, ' '))}
-                onFocus={() => {
-                  titleBase.current ??= issue.title;
-                }}
-                onBlur={blurTitle}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    (e.target as HTMLTextAreaElement).blur();
-                  }
-                }}
-              />
-            </div>
-            {titleConflict !== null && (
-              <RevisionConflictCompare
-                className="mt-2"
-                field="title"
-                serverValue={issue.title}
-                localValue={titleConflict}
-                onUseServer={() => {
-                  titleBase.current = null;
-                  setTitleConflict(null);
-                  setTitle(issue.title);
-                }}
-                onKeepLocal={() => void saveTitle(titleConflict, issue.title)}
-              />
-            )}
+            <IssueTitleField issue={issue} onMerge={mergeIssue} />
             {peek ? (
               <PropertyStrip issue={issue} runs={detail.runs} onChange={changeProps} onRunsChanged={detail.loadRuns} full />
             ) : (

@@ -25,7 +25,7 @@ import {
   Star,
   Tag,
 } from 'lucide-react';
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -482,7 +482,7 @@ interface ThreadFold {
   onToggle: () => void;
 }
 
-function CommentCard({
+const CommentCard = memo(function CommentCard({
   comment,
   root,
   issue,
@@ -836,9 +836,9 @@ function CommentCard({
       )}
     </div>
   );
-}
+});
 
-function Thread({
+const Thread = memo(function Thread({
   root,
   replies,
   issue,
@@ -875,7 +875,7 @@ function Thread({
   }, [root.resolved_at, target, replies]);
   // 回复框常驻但懒挂载（LazyReplyComposer）；点「回复」图标、加批注时唤醒并把光标送进去
   const [focusToken, setFocusToken] = useState(0);
-  const focusReply = () => setFocusToken((n) => n + 1);
+  const focusReply = useCallback(() => setFocusToken((n) => n + 1), []);
   const sources = useMemo(
     () =>
       [root, ...replies]
@@ -893,6 +893,10 @@ function Thread({
   const folded = threadFolded && !found && !(target && (target === root.id || replies.some((r) => r.id === target)));
   const shown = resolved && !expanded && !found ? (conclusion ? [conclusion] : []) : replies;
   const hidden = replies.length - shown.length;
+  const rootFold = useMemo(
+    () => ({ folded, replyCount: replies.length, onToggle: toggleThread }),
+    [folded, replies.length, toggleThread],
+  );
   const card = (c: TeamComment) =>
     c.quick_action_id && !c.deleted_at ? (
       <div key={c.id} className="py-1.5" data-comment-id={c.id} data-quick-action={c.quick_action_id}>
@@ -908,7 +912,7 @@ function Thread({
         supplement={supplements[c.id]}
         working={c.author_type === 'employee' && working.has(c.author_id)}
         repeat={c.id === root.id ? repeat : undefined}
-        fold={c.id === root.id ? { folded, replyCount: replies.length, onToggle: toggleThread } : undefined}
+        fold={c.id === root.id ? rootFold : undefined}
         onReply={focusReply}
         onChanged={onChanged}
       />
@@ -981,7 +985,7 @@ function Thread({
       {annotate.popup}
     </article>
   );
-}
+});
 
 type Block = { kind: 'activities'; id: string; rows: ActivityRow[] } | { kind: 'thread'; root: CommentEntry };
 
@@ -1005,7 +1009,19 @@ export function timelineBlocks(entries: TimelineEntry[]): Block[] {
   return blocks;
 }
 
-export function Timeline({
+const NO_COMMENTS: TeamComment[] = [];
+const NO_RUNS: TeamRun[] = [];
+
+/** 每串的数组：内容和上一份逐项相同就沿用上一份，让 memo 的 Thread 在别的串变化时不重画 */
+function reuseGroups<T>(prev: Map<string, T[]>, next: Map<string, T[]>): Map<string, T[]> {
+  for (const [k, v] of next) {
+    const p = prev.get(k);
+    if (p && p.length === v.length && p.every((x, i) => x === v[i])) next.set(k, p);
+  }
+  return next;
+}
+
+export const Timeline = memo(function Timeline({
   issue,
   entries,
   runs,
@@ -1027,11 +1043,15 @@ export function Timeline({
   const edits = useMemo(() => ({ upsert: onComment, update: onUpdate }), [onComment, onUpdate]);
   /** 用户点过的动态段：id → 展开 / 收起（没点过的按默认：最后一段展开，其余收起） */
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
-  const replies = new Map<string, TeamComment[]>();
-  for (const c of entries) {
-    // 删掉的回复不画（照 Multica：只有讨论首条留「已删除」占位），它的子回复平铺在原处
-    if (c.type === 'comment' && c.id !== c.thread_root_id && !c.deleted_at) replies.set(c.thread_root_id, [...(replies.get(c.thread_root_id) ?? []), c]);
-  }
+  const repliesCache = useRef(new Map<string, TeamComment[]>());
+  const replies = useMemo(() => {
+    const next = new Map<string, TeamComment[]>();
+    for (const c of entries) {
+      // 删掉的回复不画（照 Multica：只有讨论首条留「已删除」占位），它的子回复平铺在原处
+      if (c.type === 'comment' && c.id !== c.thread_root_id && !c.deleted_at) next.set(c.thread_root_id, [...(next.get(c.thread_root_id) ?? []), c]);
+    }
+    return (repliesCache.current = reuseGroups(repliesCache.current, next));
+  }, [entries]);
   const merged = useMemo(() => mergeRepeatedRunErrors(entries), [entries]);
   const blocks = useMemo(() => timelineBlocks(merged.entries), [merged]);
   const lastActivities = blocks.findLast((b) => b.kind === 'activities')?.id;
@@ -1046,7 +1066,13 @@ export function Timeline({
     return () => setThreadRoots(issue.id, []);
   }, [issue.id, blocks]);
   useEffect(() => () => forgetResolvedExpanded(issue.id), [issue.id]);
-  const working = useMemo(() => new Set(runs.filter((r) => r.status === 'running').map((r) => r.employee_id)), [runs]);
+  const workingCache = useRef(new Set<string>());
+  const working = useMemo(() => {
+    const next = new Set(runs.filter((r) => r.status === 'running').map((r) => r.employee_id));
+    const prev = workingCache.current;
+    return (workingCache.current = next.size === prev.size && [...next].every((id) => prev.has(id)) ? prev : next);
+  }, [runs]);
+  const byThreadCache = useRef(new Map<string, TeamRun[]>());
   // 运行块按触发它的评论落到那一串；没有触发评论（指派、唤醒、定时）或那条评论不在时间线里的，放在时间线末尾
   const { byThread, loose } = useMemo(() => {
     const roots = new Set(blocks.flatMap((b) => (b.kind === 'thread' ? [b.root.id] : [])));
@@ -1064,7 +1090,7 @@ export function Timeline({
       if (root && roots.has(root)) byThread.set(root, [...(byThread.get(root) ?? []), r]);
       else loose.push(r);
     }
-    return { byThread, loose };
+    return { byThread: (byThreadCache.current = reuseGroups(byThreadCache.current, byThread)), loose };
   }, [entries, runs, blocks]);
   return (
     <TimelineEditsContext.Provider value={edits}>
@@ -1086,13 +1112,13 @@ export function Timeline({
           <Thread
             key={b.root.id}
             root={b.root}
-            replies={replies.get(b.root.id) ?? []}
+            replies={replies.get(b.root.id) ?? NO_COMMENTS}
             issue={issue}
             runs={runs}
             working={working}
             supplements={supplements}
             repeat={merged.repeats.get(b.root.id)}
-            liveRuns={byThread.get(b.root.id) ?? []}
+            liveRuns={byThread.get(b.root.id) ?? NO_RUNS}
             onChanged={onChanged}
           />
         );
@@ -1107,4 +1133,4 @@ export function Timeline({
     </div>
     </TimelineEditsContext.Provider>
   );
-}
+});
