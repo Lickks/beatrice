@@ -13,6 +13,7 @@
   "oldestFirst": "Oldest first",
   "close": "Close",
   "noMessages": "No messages yet",
+  "outputTruncated": "Output was too long — only the beginning was kept.",
   "cancelledBy": "stopped by {{name}}",
   "status": {
     "deferred": "Deferred",

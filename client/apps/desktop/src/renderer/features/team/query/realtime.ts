@@ -6,12 +6,14 @@
  *   刷新前先 cancelQueries，免得请求早于事件发出、却在事件之后落地
  * - key 里的空间取事件自己的 `space_id`：别的空间的缓存只被标成过期（没人看就不请求），切回去时才重取
  * - `reset`（main 补不齐事件）等于重连：全部缓存失效，在看的立刻重取
- * - `run:message`（流式消息，极频繁）不触发任何失效；它归下一阶段的运行消息缓存
+ * - `run:message`（流式消息，极频繁）不触发失效：交给 `runMessages.ts` 的 sink 写进「已有条目」的运行消息缓存，100ms 一并写
  */
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 
 import { useTeamEvents, type TeamEvent } from '../events';
 import { teamQueryClient } from './client';
+import { createRunMessageSink, RUN_MESSAGE_EVENT } from './runMessages';
+import type { TeamRunMessage } from '../issues/types';
 import {
   chatKeys,
   inboxKeys,
@@ -94,7 +96,7 @@ export const REFRESH_MAP: Rule[] = [
 ];
 
 /** 不触发失效的事件 */
-const IGNORED = new Set(['run:message', 'connection']);
+const IGNORED = new Set(['connection']);
 
 const keyId = (key: QueryKey) => JSON.stringify(key);
 
@@ -106,6 +108,7 @@ export interface RealtimeSync {
 export function createRealtimeSync(qc: QueryClient): RealtimeSync {
   let disposed = false;
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const runMessages = createRunMessageSink(qc);
 
   // 每个空间一份「状态类」刷新：脏 key 累积，第一条事件起 1s 后刷一次，在途时来的事件刷完再补一次
   const state = new Map<string, { timer?: ReturnType<typeof setTimeout>; inFlight: boolean; dirty: Map<string, QueryKey> }>();
@@ -150,6 +153,7 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
         void qc.invalidateQueries();
         return;
       }
+      if (event.type === RUN_MESSAGE_EVENT) return runMessages.push(payloadOf(event) as unknown as TeamRunMessage);
       if (IGNORED.has(event.type)) return;
       const spaceId = event.space_id ?? (typeof payloadOf(event).space_id === 'string' ? (payloadOf(event).space_id as string) : null);
       for (const rule of REFRESH_MAP) {
@@ -162,6 +166,7 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
     },
     dispose() {
       disposed = true;
+      runMessages.dispose();
       timers.forEach(clearTimeout);
       timers.clear();
       state.forEach((s) => s.timer && clearTimeout(s.timer));

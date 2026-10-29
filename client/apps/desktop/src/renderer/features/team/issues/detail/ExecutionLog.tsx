@@ -13,9 +13,11 @@
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { AlertCircle, ArrowDownUp, Ban, Check, ChevronDown, ChevronRight, Clock, Copy, ListFilter, Loader2, RotateCcw, ScrollText, Search, Square, X } from 'lucide-react';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { forwardRef, memo, useCallback, useMemo, useRef, useState, type HTMLAttributes } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
+import { Virtuoso, type Components, type VirtuosoHandle } from 'react-virtuoso';
 
 import { AgentActionRow } from '@/components/chat/AgentActionRow';
 import { ThinkingCard } from '@/components/chat/ThinkingCard';
@@ -37,6 +39,8 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError, teamApi } from '../../api';
 import { TeamMarkdown } from '../mentions';
 import { ActorAvatar } from '../pickers';
+import { teamQueryClient } from '../../query/client';
+import { runDetailOptions } from '../../query/issueDetail';
 import { isActiveRun, latestFailedRun, type TeamRun, type TeamRunMessage } from '../types';
 import { RunSkillVersions } from '../../skills/RunSkillVersions';
 import { fmtCost, fmtTokens } from '../../usage/model';
@@ -437,6 +441,8 @@ export interface TranscriptItem {
   content?: string;
   /** 团队工具：结果显示人话摘要，原始数据收在「查看原始数据」 */
   team?: boolean;
+  /** 工具输出超过服务端上限，只存了开头一段 */
+  outputTruncated?: boolean;
 }
 
 const TEAM_CALL_TOOL = new Set(['mcp__beatrice_team__call_tool', 'mcp:beatrice_team:call_tool']);
@@ -543,8 +549,12 @@ export function buildTranscript(messages: TeamRunMessage[], run: TeamRun | null,
       out.push(item);
     } else if (m.type === 'tool_result') {
       const owner = m.call_id ? byCall.get(m.call_id) : undefined;
-      if (owner) owner.output = m.output ?? '';
-      else out.push({ seq: m.seq, kind: 'tool', at, toolName: m.tool || 'tool_result', input: null, output: m.output ?? '' });
+      if (owner) {
+        owner.output = m.output ?? '';
+        owner.outputTruncated = m.output_truncated || undefined;
+      } else {
+        out.push({ seq: m.seq, kind: 'tool', at, toolName: m.tool || 'tool_result', input: null, output: m.output ?? '', outputTruncated: m.output_truncated || undefined });
+      }
     } else if (m.type === 'error') {
       const text = norm(m.content);
       if (!text || text === runError || shownErrors.has(text)) continue;
@@ -564,7 +574,7 @@ export function buildTranscript(messages: TeamRunMessage[], run: TeamRun | null,
 }
 
 const sameItem = (a: TranscriptItem, b: TranscriptItem) =>
-  a.seq === b.seq && a.kind === b.kind && a.at === b.at && a.toolName === b.toolName && a.input === b.input && a.output === b.output && a.content === b.content && a.team === b.team;
+  a.seq === b.seq && a.kind === b.kind && a.at === b.at && a.toolName === b.toolName && a.input === b.input && a.output === b.output && a.content === b.content && a.team === b.team && a.outputTruncated === b.outputTruncated;
 
 /** 重建事件列表后，内容没变的条目沿用上一次的对象，TranscriptRow 的 memo 才挡得住（一批新消息只重画新增和变了的几行） */
 export function reuseItems(prev: readonly TranscriptItem[], next: TranscriptItem[]): TranscriptItem[] {
@@ -670,6 +680,11 @@ export const TranscriptRow = memo(function TranscriptRow({
           }}
         >
           <AgentActionRow message={message} toolResult={result} showRawCommand status={item.output == null && active ? 'running' : 'done'} />
+          {item.outputTruncated && (
+            <p className="mx-2 mb-1 text-xs text-[var(--text-tertiary)]" data-truncated>
+              {t('outputTruncated')}
+            </p>
+          )}
           {item.team && open && (
             <details className="mx-2 mb-1 text-xs text-[var(--text-secondary)]" data-raw>
               <summary className="cursor-pointer select-none py-0.5 hover:text-[var(--text-primary)]">{t('rawData')}</summary>
@@ -701,7 +716,7 @@ export const TranscriptRow = memo(function TranscriptRow({
   })();
   const tip = [t('eventIndex', { n: index }), start != null && new Date(start).toLocaleTimeString(i18n.language)].filter(Boolean).join(' · ');
   return (
-    <li className="flex items-start gap-2 py-0.5" data-seq={item.seq} data-type={item.kind}>
+    <div role="listitem" className="flex items-start gap-2 pb-1.5 pt-0.5" data-seq={item.seq} data-type={item.kind}>
       {/* 类型徽标（照 Multica task-transcript）；第几个事件、时间放悬停提示 */}
       <span
         className={cn('mt-[3px] w-10 shrink-0 rounded px-1 py-px text-center text-[11px] font-medium leading-4', KIND_BADGE[item.kind])}
@@ -710,7 +725,7 @@ export const TranscriptRow = memo(function TranscriptRow({
         {t(`kind.${item.kind}`)}
       </span>
       <div className="min-w-0 flex-1">{body}</div>
-    </li>
+    </div>
   );
 });
 
@@ -751,6 +766,15 @@ const TranscriptTimeline = memo(function TranscriptTimeline({
   );
 });
 
+/** 进行中的运行、最旧在前、滚动条停在底部时，新步骤来了窗口跟到底；往上翻或最新在前都不跟 */
+export const shouldFollowTranscript = (live: boolean, newestFirst: boolean, atBottom: boolean) => live && !newestFirst && atBottom;
+
+// Virtuoso 把行当作 List 的直接子节点挂出来；组件在模块层定义，写成内联对象每次渲染都会重建列表
+const TranscriptList = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement> & { context?: string }>(function TranscriptList({ context, ...props }, ref) {
+  return <div ref={ref} {...props} role="list" aria-label={context} />;
+});
+const TRANSCRIPT_COMPONENTS: Components<{ item: TranscriptItem; index: number }, string> = { List: TranscriptList };
+
 export function RunTranscriptDialog({
   run,
   onClose,
@@ -764,35 +788,19 @@ export function RunTranscriptDialog({
   const { t, i18n } = useTranslation('teamRuns');
   const { t: tc } = useTranslation();
   const failure = useFailure();
-  const [detail, setDetail] = useState<TeamRun | null>(null);
   const [prefs, setPrefs] = useState(loadPrefs);
   const { kinds, newestFirst } = prefs;
   const [query, setQuery] = useState('');
-  /** 滚动条在底部时，新步骤来了窗口跟着滚到底；用户往上翻就不再跟 */
-  const stick = useRef(true);
   const { call, pending } = useRunAction(() => onChanged?.());
-  const listRef = useRef<HTMLUListElement>(null);
+  const listRef = useRef<VirtuosoHandle>(null);
   const runId = run?.id;
   /** 每次打开换一个前缀：思考块、工具行的展开状态不跨打开保留，一律从折叠开始 */
   const blockKey = useMemo(() => `team-run:${runId}:${Date.now()}`, [runId]);
 
-  const loadDetail = useCallback(() => {
-    if (!runId) return;
-    teamApi.get<TeamRun>(`/team/v1/runs/${runId}`).then(setDetail).catch(() => {});
-  }, [runId]);
-
-  useEffect(() => {
-    setDetail(null);
-    setQuery('');
-    stick.current = true;
-    if (runId) loadDetail();
-  }, [runId, loadDetail]);
-  const { messages } = useRunMessages(runId, true, (e) => {
-    const p = (e.payload ?? {}) as Record<string, unknown>;
-    if (runId && e.type.startsWith('run:') && p.id === runId) loadDetail();
-  });
-
+  // 运行详情（比列表多结果、补充说明）：run:* 事件让这份缓存过期，realtime 层负责刷新
+  const detail = useQuery({ ...runDetailOptions(runId ?? ''), enabled: Boolean(runId) }, teamQueryClient).data ?? null;
   const view = detail ?? run;
+  const { messages } = useRunMessages(runId, true, view ? isActiveRun(view) : false);
   const items = useTranscriptItems(messages, view, t);
   /** 过滤 / 排序后要画的行，连同它在完整事件列表里的位置（编号、下一个事件的时间都按完整列表算） */
   const shown = useMemo(() => {
@@ -804,10 +812,9 @@ export function RunTranscriptDialog({
     return newestFirst ? list.reverse() : list;
   }, [items, kinds, query, newestFirst]);
   const live = view ? isActiveRun(view) : false;
-  useLayoutEffect(() => {
-    const el = listRef.current;
-    if (el && live && !newestFirst && stick.current) el.scrollTop = el.scrollHeight;
-  }, [shown, live, newestFirst]);
+  const transcriptLabel = t('transcript');
+  const latest = useRef({ items, newestFirst });
+  latest.current = { items, newestFirst };
   const updatePrefs = useCallback(
     (next: Partial<TranscriptPrefs>) =>
       setPrefs((p) => {
@@ -826,7 +833,10 @@ export function RunTranscriptDialog({
     (seq: number) => {
       updatePrefs({ kinds: [] });
       setQuery('');
-      requestAnimationFrame(() => listRef.current?.querySelector(`[data-seq="${seq}"]`)?.scrollIntoView({ block: 'center' }));
+      const { items: all, newestFirst: reversed } = latest.current;
+      const at = all.findIndex((i) => i.seq === seq);
+      if (at < 0) return;
+      requestAnimationFrame(() => listRef.current?.scrollToIndex({ index: reversed ? all.length - 1 - at : at, align: 'center' }));
     },
     [updatePrefs],
   );
@@ -860,8 +870,11 @@ export function RunTranscriptDialog({
       <Dialog.Portal>
         <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
         <Dialog.Content
-          // 高度跟着内容（事件少、没有事件时不留大片空白），最多 80vh
-          className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[80vh] w-[860px] max-w-[calc(100vw-32px)] flex-col gap-2 p-4"
+          // 没有事件时高度跟着内容（不留大片空白）；有事件时定高 80vh，虚拟列表需要确定的高度
+          className={cn(
+            'modal-panel fixed inset-0 z-[10000] m-auto flex max-h-[80vh] w-[860px] max-w-[calc(100vw-32px)] flex-col gap-2 p-4',
+            items.length > 0 ? 'h-[80vh]' : 'h-fit',
+          )}
           style={WINDOW_NO_DRAG_STYLE}
           aria-describedby={undefined}
         >
@@ -962,30 +975,37 @@ export function RunTranscriptDialog({
               )}
             </ErrorNotice>
           )}
-          <ul
-            ref={listRef}
-            onScroll={(e) => {
-              const el = e.currentTarget;
-              stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-            }}
-            className="flex min-h-0 flex-1 flex-col gap-1 overflow-auto empty:hidden"
-            aria-label={t('transcript')}
-          >
-            {shown.map(({ item, index }) => (
-              <TranscriptRow
-                key={item.seq}
-                item={item}
-                index={index + 1}
-                blockKey={blockKey}
-                active={active}
-                nextAt={items[index + 1]?.at ?? view.completed_at ?? undefined}
+          {shown.length > 0 && (
+            <div className="min-h-0 flex-1">
+              <Virtuoso
+                // 换运行 / 换排序重建，让「进行中从最新一条开始」「最新在前从顶开始」重新生效
+                key={`${runId}:${newestFirst}`}
+                ref={listRef}
+                style={{ height: '100%' }}
+                data={shown}
+                initialTopMostItemIndex={live && !newestFirst ? { index: 'LAST', align: 'end' } : 0}
+                // 滚动条在底部时，新步骤来了窗口跟着到底；用户往上翻就不再跟
+                followOutput={(atBottom) => (shouldFollowTranscript(live, newestFirst, atBottom) ? 'auto' : false)}
+                atBottomThreshold={24}
+                computeItemKey={(_, row) => row.item.seq}
+                components={TRANSCRIPT_COMPONENTS}
+                context={transcriptLabel}
+                itemContent={(_, { item, index }) => (
+                  <TranscriptRow
+                    item={item}
+                    index={index + 1}
+                    blockKey={blockKey}
+                    active={active}
+                    nextAt={items[index + 1]?.at ?? view.completed_at ?? undefined}
+                  />
+                )}
               />
-            ))}
-            {items.length === 0 && !failed && (
-              <li className="py-4 text-xs text-[var(--text-secondary)]">{active ? t('waiting') : t('noMessages')}</li>
-            )}
-            {items.length > 0 && shown.length === 0 && <li className="py-4 text-xs text-[var(--text-secondary)]">{t('filter.empty')}</li>}
-          </ul>
+            </div>
+          )}
+          {items.length === 0 && !failed && (
+            <p className="py-4 text-xs text-[var(--text-secondary)]">{active ? t('waiting') : t('noMessages')}</p>
+          )}
+          {items.length > 0 && shown.length === 0 && <p className="py-4 text-xs text-[var(--text-secondary)]">{t('filter.empty')}</p>}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

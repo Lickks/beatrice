@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { post, get, events } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), events: { handler: null as null | ((e: { type: string; payload: unknown }) => void) } }));
+const { post, get } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => {} },
@@ -12,11 +12,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, del: vi.fn(), patch: vi.fn() } }));
-vi.mock('../../events', () => ({
-  useTeamEvents: (h: (e: { type: string; payload: unknown }) => void) => {
-    events.handler = h;
-  },
-}));
+vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => null }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
@@ -39,6 +35,8 @@ vi.mock('../catalog', async (orig) => ({
   }),
 }));
 
+import { teamQueryClient } from '../../query/client';
+import { createRealtimeSync } from '../../query/realtime';
 import { InlineRunBlock, inlineRunsOf } from '../detail/InlineRunBlock';
 import { Timeline } from '../detail/Timeline';
 import type { TeamComment, TeamIssue, TeamRunMessage, TimelineEntry } from '../types';
@@ -56,7 +54,9 @@ function comment(over: Partial<TeamComment>): TimelineEntry {
   return { ...base, type: 'comment', comment_type: base.type } as TimelineEntry;
 }
 
-const batch = (run_id: string, ...messages: TeamRunMessage[]) => ({ run_id, issue_id: 'i1', chat_id: null, messages });
+const sync = createRealtimeSync(teamQueryClient);
+/** 服务端每条消息一个 run:message 事件 */
+const pushMessage = (m: TeamRunMessage) => act(() => sync.handle({ type: 'run:message', space_id: 's1', payload: { ...m, issue_id: 'i1', chat_id: null } } as never));
 const msg = (seq: number, over: Partial<TeamRunMessage>): TeamRunMessage => ({
   run_id: 'r1', seq, type: 'text', tool: null, call_id: null, content: null, input: null, output: null, ...over,
 });
@@ -64,7 +64,7 @@ const msg = (seq: number, over: Partial<TeamRunMessage>): TeamRunMessage => ({
 beforeEach(() => {
   post.mockReset().mockResolvedValue({});
   get.mockReset().mockResolvedValue([]);
-  events.handler = null;
+  teamQueryClient.clear();
 });
 afterEach(cleanup);
 
@@ -135,17 +135,17 @@ describe('InlineRunBlock', () => {
     expect(get).not.toHaveBeenCalled();
   });
 
-  it('follows the latest step from run:messages, dedupes by seq, and expands the step list', async () => {
+  it('follows the latest step from run:message, dedupes by seq, and expands the step list', async () => {
     get.mockResolvedValue([msg(1, { type: 'thinking', content: 'plan the work' })]);
     render(<InlineRunBlock run={makeRun({ id: 'r1', status: 'running', started_at: '2026-10-24T10:00:00Z' })} onChanged={() => {}} />);
     await waitFor(() => expect(get).toHaveBeenCalledWith('/team/v1/runs/r1/messages?after=0'));
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe('plan the work'));
     expect(document.querySelector('[data-inline-timer]')).toBeTruthy();
 
-    act(() => events.handler?.({ type: 'run:messages', payload: batch('r1', msg(2, { type: 'text', content: 'writing the patch' })) }));
-    act(() => events.handler?.({ type: 'run:messages', payload: batch('r1', msg(2, { type: 'text', content: 'writing the patch' })) }));
-    act(() => events.handler?.({ type: 'run:messages', payload: batch('other', msg(9, { run_id: 'other', content: 'not mine' })) }));
-    expect(screen.getByRole('status').textContent).toBe('writing the patch');
+    pushMessage(msg(2, { type: 'text', content: 'writing the patch' }));
+    pushMessage(msg(2, { type: 'text', content: 'writing the patch' }));
+    pushMessage(msg(9, { run_id: 'other', content: 'not mine' }));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('writing the patch'));
 
     const toggle = screen.getByRole('button', { name: /inline.viewActivity/ });
     expect(toggle.textContent).toContain('inline.steps|2');

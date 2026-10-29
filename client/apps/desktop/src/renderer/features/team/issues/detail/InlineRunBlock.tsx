@@ -5,8 +5,8 @@
  * 底部「打开完整日志」打开执行记录弹窗。运行失败且时间线里没有对应的「运行报错」系统评论时给「重试」
  * （有系统评论的由它给重试入口，这里不重复）。
  *
- * 步骤只在运行中或展开时才拉（`/runs/{id}/messages?after=0`），之后自己订阅 `run:messages` 按 seq 合并（见 runMessages.ts）；
- * `useIssueDetail` 的 handler 故意忽略 `run:messages`，所以不在那里接。
+ * 步骤只在运行中、展开或打开完整日志时才拉（`/runs/{id}/messages?after=0`），之后读 `["run-messages", runId]` 缓存，
+ * 实时的 `run:message` 由 realtime 层并进缓存（见 runMessages.ts）。只画最后 12 步，「显示更早」每次多 12 步。
  */
 import { AlertCircle, ChevronRight, Clock, ExternalLink, Loader2, RotateCcw, Square } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -73,8 +73,8 @@ export function InlineRunBlock({ run, onChanged }: { run: TeamRun; onChanged: ()
   const [logOpen, setLogOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [limit, setLimit] = useState(STEP_PAGE);
-  // 运行中或展开才拉；进行中的运行之后靠 run:messages 推
-  const { messages, load, reload: fetchMessages } = useRunMessages(run.id, run.status === 'running' || expanded);
+  // 运行中、展开或开着完整日志才拉；进行中的运行之后靠 run:message 推进缓存
+  const { messages, load, reload: fetchMessages } = useRunMessages(run.id, run.status === 'running' || expanded || logOpen, run.status === 'running');
   useEffect(() => {
     if (actions.failures) setStopping(false);
   }, [actions.failures]);
@@ -167,7 +167,7 @@ export function InlineRunBlock({ run, onChanged }: { run: TeamRun; onChanged: ()
               {t('inline.showEarlier', { count: items.length - limit })}
             </button>
           )}
-          <ul>
+          <div role="list">
             {shown.map((item, i) => (
               <TranscriptRow
                 key={item.seq}
@@ -178,7 +178,7 @@ export function InlineRunBlock({ run, onChanged }: { run: TeamRun; onChanged: ()
                 nextAt={shown[i + 1]?.at}
               />
             ))}
-          </ul>
+          </div>
           <button
             type="button"
             className="flex items-center gap-1 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"

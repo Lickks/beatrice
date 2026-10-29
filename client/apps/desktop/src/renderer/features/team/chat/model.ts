@@ -118,7 +118,6 @@ export const chatApi = {
   stop: (runId: string) => teamApi.post<TeamRun>(`/team/v1/runs/${runId}/cancel`),
   /** 重跑失败的一轮（同任务页的「重试」）：同一个员工、同一条消息 */
   retry: (runId: string) => teamApi.post(`/team/v1/runs/${runId}/retry`),
-  runMessages: (runId: string) => teamApi.get<TeamRunMessage[]>(`/team/v1/runs/${runId}/messages?after=0`),
   pinnedEmployees: (spaceId: string) => teamApi.get<ChatPinnedEmployee[]>(`/team/v1/spaces/${spaceId}/chat-pinned-employees`),
   pinEmployee: (spaceId: string, employeeId: string) =>
     teamApi.post<ChatPinnedEmployee>(`/team/v1/spaces/${spaceId}/chat-pinned-employees`, { employee_id: employeeId }),

@@ -4,8 +4,6 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { post, get, del } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), del: vi.fn() }));
-/** 最近一次渲染注册的实时事件回调 */
-const live = vi.hoisted(() => ({ handler: (_e: { type: string; payload?: unknown }) => {} }));
 
 vi.mock('react-i18next', () => ({
   // 执行记录复用 Solo 的工具行，它那条依赖链会初始化 i18n
@@ -16,11 +14,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, del, patch: vi.fn() } }));
-vi.mock('../../events', () => ({
-  useTeamEvents: (h: (e: { type: string; payload?: unknown }) => void) => {
-    live.handler = h;
-  },
-}));
+vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => null }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
@@ -47,6 +41,8 @@ import { _resetComposerSendShortcutPreferenceForTests } from '@/hooks/useCompose
 import { TeamApiError } from '../../api';
 import { resetCommentDraftsForTest } from '../../comments/drafts';
 import { mentionQueryAt } from '../../comments/CommentEditor';
+import { teamQueryClient } from '../../query/client';
+import { createRealtimeSync } from '../../query/realtime';
 import { CommentComposer, linkIssueRefs } from '../detail/CommentComposer';
 import {
   buildTranscript,
@@ -55,6 +51,7 @@ import {
   LatestRunChip,
   latestFailedRun,
   RunTranscriptDialog,
+  shouldFollowTranscript,
   summarizeTeamResult,
 } from '../detail/ExecutionLog';
 import { collectTextMatches, FindQueryProvider, type IssueFind } from '../detail/IssueFind';
@@ -129,6 +126,7 @@ function run(over: Partial<TeamRun>): TeamRun {
 
 beforeEach(() => {
   localStorage.clear();
+  teamQueryClient.clear();
   resetCommentDraftsForTest();
   post.mockReset();
   get.mockReset();
@@ -521,28 +519,34 @@ describe('run transcript', () => {
     await waitFor(() => expect(document.querySelectorAll('[data-seq]').length).toBe(2));
   });
 
-  it('follows new steps to the bottom of a live run only while the list is scrolled to the bottom', async () => {
+  it('appends new steps of a live run in seq order and follows them only while pinned to the bottom of an oldest-first list', async () => {
     const running = run({ id: 'l1', status: 'running', started_at: '2026-10-24T10:00:00Z' });
     get.mockImplementation(async (path: string) => (path.endsWith('/messages?after=0') ? [msg({ seq: 1, type: 'text', content: 'a' })] : running));
     render(<RunTranscriptDialog run={running} onClose={() => {}} />);
-    const list = (await screen.findByRole('list', { name: 'transcript' })) as HTMLElement;
+    const list = await screen.findByRole('list', { name: 'transcript' });
     await waitFor(() => expect(list.querySelectorAll('[data-seq]').length).toBe(1));
-    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 1000 });
-    Object.defineProperty(list, 'clientHeight', { configurable: true, value: 200 });
-    const push = (seq: number) =>
-      act(() =>
-        live.handler({ type: 'run:messages', payload: { run_id: 'l1', issue_id: 'i1', chat_id: null, messages: [{ ...msg({ seq, type: 'text', content: `m${seq}` }), run_id: 'l1' }] } }),
-      );
-    // 停在底部：新步骤来了跟到底
-    list.scrollTop = 800;
-    fireEvent.scroll(list);
-    push(2);
-    expect(list.scrollTop).toBe(1000);
-    // 往上翻：不再跟
-    list.scrollTop = 100;
-    fireEvent.scroll(list);
-    push(3);
-    expect(list.scrollTop).toBe(100);
+    const sync = createRealtimeSync(teamQueryClient);
+    for (const seq of [3, 2, 4]) {
+      act(() => sync.handle({ type: 'run:message', space_id: 's1', payload: { ...msg({ seq, type: 'text', content: `m${seq}` }), run_id: 'l1', issue_id: 'i1', chat_id: null } } as never));
+    }
+    await waitFor(() => expect([...list.querySelectorAll('[data-seq]')].map((r) => r.getAttribute('data-seq'))).toEqual(['1', '2', '3', '4']));
+    // 跟随策略：只在进行中、最旧在前、停在底部时跟
+    expect(shouldFollowTranscript(true, false, true)).toBe(true);
+    expect(shouldFollowTranscript(true, false, false)).toBe(false);
+    expect(shouldFollowTranscript(true, true, true)).toBe(false);
+    expect(shouldFollowTranscript(false, false, true)).toBe(false);
+  });
+
+  it('says so when a tool output was cut by the server and never asks for the full text', async () => {
+    const done = run({ id: 'tr', status: 'completed' });
+    get.mockImplementation(async (path: string) =>
+      path.endsWith('/messages?after=0')
+        ? [msg({ seq: 1, type: 'tool_use', tool: 'Bash', call_id: 'c1', input: { command: 'cat big' } }), msg({ seq: 2, type: 'tool_result', call_id: 'c1', output: 'head', output_truncated: true })]
+        : done,
+    );
+    render(<RunTranscriptDialog run={done} onClose={() => {}} />);
+    await waitFor(() => expect(document.querySelector('[data-truncated]')?.textContent).toBe('outputTruncated'));
+    expect(get.mock.calls.filter((c) => String(c[0]).includes('/messages'))).toHaveLength(1);
   });
 
   it('flags the latest failed run under the title and opens the history in the execution log', () => {

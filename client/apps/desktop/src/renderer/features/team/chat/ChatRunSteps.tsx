@@ -5,7 +5,7 @@
  * 「查看详情」只在跑完后出现（展开「已工作」最下面），打开执行记录弹窗（筛选、时间轴、复制全部）；运行中照 Multica 状态行不放入口。
  */
 import { Check, Copy } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 
@@ -18,9 +18,10 @@ import { cn } from '@/lib/utils';
 
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { buildTranscript, summarizeTeamResult, type TranscriptItem } from '../issues/detail/ExecutionLog';
+import { useRunMessages } from '../issues/detail/runMessages';
 import { TeamMarkdown } from '../issues/mentions';
 import type { TeamRunMessage } from '../issues/types';
-import { chatApi, pickStage, type ChatPending } from './model';
+import { pickStage, type ChatPending } from './model';
 
 const blockId = (runId: string) => `team-chat-run:${runId}`;
 const norm = (s: string | null | undefined) => (s ?? '').trim();
@@ -90,19 +91,15 @@ export function ReplySteps({
 }) {
   const { t } = useTranslation('teamRuns');
   const { t: tc } = useTranslation('teamChat');
-  const [items, setItems] = useState<TranscriptItem[] | null>(null);
-  const [load] = useState(() => () => {
-    chatApi
-      .runMessages(runId)
-      .then((list) =>
-        setItems(
-          buildTranscript(Array.isArray(list) ? list : [], null, t).filter(
-            (i) => !(i.kind === 'text' && norm(i.content) === norm(reply)) && !(failed && i.kind === 'error'),
-          ),
-        ),
-      )
-      .catch(() => setItems([]));
-  });
+  // 展开（「加载中」那行挂上）时才取这一轮的消息，和任务页、执行记录弹窗读同一份缓存
+  const [wanted, setWanted] = useState(false);
+  const { messages, load: state } = useRunMessages(runId, wanted);
+  const load = useCallback(() => setWanted(true), []);
+  const items = useMemo<TranscriptItem[] | null>(() => {
+    if (state === 'error') return [];
+    if (state !== 'done') return null;
+    return buildTranscript(messages, null, t).filter((i) => !(i.kind === 'text' && norm(i.content) === norm(reply)) && !(failed && i.kind === 'error'));
+  }, [state, messages, t, reply, failed]);
   const children = useMemo<WorkGroupChild[]>(() => {
     if (items === null) {
       return [{ kind: 'rendered', key: 'loading', renderNode: () => <Note onMount={load}><Spinner size={12} />{tc('steps.loading')}</Note> }];

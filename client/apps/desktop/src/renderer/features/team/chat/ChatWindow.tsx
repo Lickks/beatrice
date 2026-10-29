@@ -29,6 +29,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { useTeamEvents } from '../events';
 import { commentDrafts, draftKeys, useCommentDraft } from '../comments/drafts';
 import { MentionChip } from '../comments/MentionChip';
 import { Skeleton } from '../components/LoadStates';
@@ -328,7 +329,8 @@ export function ChatWindow({
     return () => follow.disconnect();
   }, [empty]);
 
-  const { messages: runMessages } = useRunMessages(headRun, true, (e) => {
+  const { messages: runMessages } = useRunMessages(headRun, true, Boolean(headRun));
+  useTeamEvents((e) => {
     if (!chatId) return;
     const p = (e.payload ?? {}) as Record<string, unknown>;
     if (e.type === 'reset') {

@@ -340,8 +340,8 @@ export interface TeamRunMessage {
   input: unknown;
   output: string | null;
   created_at?: string;
-  /** 实时事件里这条的 content / output 被服务端截断（或 input 被丢掉）；全文用 `?after=` 补拉 */
-  truncated?: boolean;
+  /** 工具输出超过服务端上限，只存了开头一段预览 */
+  output_truncated?: boolean;
 }
 
 export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = [
@@ -365,4 +365,10 @@ export function latestFailedRun(runs: TeamRun[]): TeamRun | null {
   // 没有时间的（老数据 / 测试桩）保持接口给的顺序（新的在前）
   const latest = [...runs].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))[0];
   return latest?.status === 'failed' ? latest : null;
+}
+
+/** 任务的子任务和按阶段的完成数（`GET /issues/{id}/children`） */
+export interface ChildrenResult {
+  issues: TeamIssue[];
+  groups: { stage: number | null; issue_ids: string[]; total: number; closed: number }[];
 }
