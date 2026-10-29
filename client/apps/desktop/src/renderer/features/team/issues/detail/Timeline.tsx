@@ -19,7 +19,6 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  MessageSquareReply,
   MoreHorizontal,
   Loader2,
   RotateCcw,
@@ -501,7 +500,6 @@ const CommentCard = memo(function CommentCard({
   working,
   repeat,
   fold,
-  onReply,
   onChanged,
 }: {
   comment: TeamComment;
@@ -515,7 +513,6 @@ const CommentCard = memo(function CommentCard({
   working?: boolean;
   /** 只有讨论首条带：整串收起 */
   fold?: ThreadFold;
-  onReply?: () => void;
   onChanged: () => void;
 }) {
   const { t, i18n } = useTranslation('teamIssues');
@@ -735,23 +732,14 @@ const CommentCard = memo(function CommentCard({
           )}
           {!fold?.folded && (
           <>
-          <span className="flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-            {onReply && (
-              <TeamTip text={t('comment.reply')}>
-                <button type="button" aria-label={t('comment.reply')} className="rounded p-1 hover:bg-[var(--surface-hover)]" onClick={onReply}>
-                  <MessageSquareReply className="h-3.5 w-3.5" />
-                </button>
-              </TeamTip>
-            )}
-            <EmojiPicker
-              onPick={(e) => void react(e, comment.reactions.some((r) => r.emoji === e && r.actor_id === me?.user_id))}
-              trigger={
-                <button type="button" aria-label={t('comment.react')} className="rounded p-1 hover:bg-[var(--surface-hover)]">
-                  <SmilePlus className="h-3.5 w-3.5" />
-                </button>
-              }
-            />
-          </span>
+          <EmojiPicker
+            onPick={(e) => void react(e, comment.reactions.some((r) => r.emoji === e && r.actor_id === me?.user_id))}
+            trigger={
+              <button type="button" aria-label={t('comment.react')} className="rounded p-1 hover:bg-[var(--surface-hover)]">
+                <SmilePlus className="h-3.5 w-3.5" />
+              </button>
+            }
+          />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button type="button" aria-label={t('comment.more')} className="rounded p-1 hover:bg-[var(--surface-hover)]">
@@ -941,7 +929,6 @@ const Thread = memo(function Thread({
         working={c.author_type === 'employee' && working.has(c.author_id)}
         repeat={c.id === root.id ? repeat : undefined}
         fold={c.id === root.id ? rootFold : undefined}
-        onReply={focusReply}
         onChanged={onChanged}
       />
     );

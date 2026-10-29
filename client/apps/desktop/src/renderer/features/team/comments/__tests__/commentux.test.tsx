@@ -174,10 +174,11 @@ describe('thread reply box', () => {
     expect(screen.queryByLabelText('comment.replyPlaceholder')).toBeNull();
   });
 
-  it('the reply icon on a comment wakes the box and moves the caret into it', async () => {
+  it('header actions are always visible: react + more, no reply icon', () => {
     render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
-    fireEvent.click(screen.getByRole('button', { name: 'comment.reply' }));
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'comment.replyPlaceholder' })));
+    expect(screen.queryByRole('button', { name: 'comment.reply' })).toBeNull();
+    const react = screen.getByRole('button', { name: 'comment.react' });
+    expect(react.closest('[class*="opacity-0"]')).toBeNull();
   });
 });
 
