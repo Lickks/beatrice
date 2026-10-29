@@ -19,6 +19,7 @@
  * watcherManager;远程 watch 桥接见 remote-watch.ts。
  */
 
+import { withEmployeeScopeArgs } from '../awb/nodeScope.js';
 import { ipcMain, BrowserWindow, type WebContents } from 'electron';
 import {
   createFile,
@@ -612,6 +613,12 @@ function beginChatTransfer(wc: WebContents, requestId: unknown) {
  * watcherManager singleton.
  */
 export function registerFileBrowserIpc(): void {
+  // 员工工位（ADR-0028）：remoteHostId=awb-employee:<id> 的调用换回 'awb'，并切到员工那张工位票
+  const handle: typeof ipcMain.handle = (channel, listener) =>
+    ipcMain.handle(channel, (event, args, ...rest) =>
+      withEmployeeScopeArgs(args, (scoped) => listener(event, scoped, ...rest)),
+    );
+
   // file-browser-core 是宿主无关的共享包(也跑在远端 file-service daemon 里),
   // 日志设施由宿主注入——desktop 侧接统一 logger(规则 12),scope 与抽包前一致。
   setFileBrowserCoreLoggerFactory(createLogger);
@@ -623,7 +630,7 @@ export function registerFileBrowserIpc(): void {
   // ssh backend = daemon readFileChunk 分片循环(bytes 走 SSH 直连);
   // device backend = 被控端 exportFile 上 OSS → 本端流式直下(bytes 不经 relay)。
   // 进度经 FILE_BROWSER_PUSH.TRANSFER 发回发起窗口(~10Hz 节流)。
-  ipcMain.handle(
+  handle(
     FILE_BROWSER_INVOKE.FETCH_REMOTE,
     async (
       event,
@@ -719,7 +726,7 @@ export function registerFileBrowserIpc(): void {
     fetchToCache: fetchRemoteFileToCache,
     findStale: findStaleCached,
   };
-  ipcMain.handle(FILE_BROWSER_INVOKE.CHAT_FILE_FETCH, async (event, args: ChatFileFetchArgs) => {
+  handle(FILE_BROWSER_INVOKE.CHAT_FILE_FETCH, async (event, args: ChatFileFetchArgs) => {
     const wc = event.sender;
     const onProgress = createFileTransferProgressReporter(
       { workdir: args?.workdir ?? '', relPath: args?.absPath ?? '', requestId: args?.requestId },
@@ -741,7 +748,7 @@ export function registerFileBrowserIpc(): void {
     return result;
   });
 
-  ipcMain.handle(FILE_BROWSER_INVOKE.CHAT_FILE_CANCEL, (event, requestId: unknown) => {
+  handle(FILE_BROWSER_INVOKE.CHAT_FILE_CANCEL, (event, requestId: unknown) => {
     // 会中止主进程里的传输:只接受 Beatrice 自有页面发起。
     assertTrustedAppRendererEvent(event);
     const key = chatTransferKey(event.sender, requestId);
@@ -750,7 +757,7 @@ export function registerFileBrowserIpc(): void {
 
   // chip 点亮预检:远端精确 stat,verdict 见 statChatFile 注释。查询型接口,
   // 任何异常都折叠进 verdict(unknown),不 throw。
-  ipcMain.handle(FILE_BROWSER_INVOKE.CHAT_FILE_STAT, async (_event, args: ChatFileFetchArgs) => {
+  handle(FILE_BROWSER_INVOKE.CHAT_FILE_STAT, async (_event, args: ChatFileFetchArgs) => {
     try {
       return { verdict: await statChatFile(args, chatFileDeps) };
     } catch (err) {
@@ -760,7 +767,7 @@ export function registerFileBrowserIpc(): void {
   });
 
   // 远程小文件写穿:fire-and-forget,内容上限 2.5MB(inline 路径本身 ≤2MiB)。
-  ipcMain.handle(
+  handle(
     FILE_BROWSER_INVOKE.CACHE_PUT,
     async (
       _event,
@@ -799,7 +806,7 @@ export function registerFileBrowserIpc(): void {
   );
 
   // 读缓存副本内容(cached 态的应用内文本预览)。路径必须在缓存目录内。
-  ipcMain.handle(FILE_BROWSER_INVOKE.READ_CACHED, async (_event, args: { cachePath: string }) => {
+  handle(FILE_BROWSER_INVOKE.READ_CACHED, async (_event, args: { cachePath: string }) => {
     if (!args?.cachePath || !isInsideCacheDir(args.cachePath)) {
       return { ok: false as const, message: 'path outside cache dir' };
     }
@@ -834,7 +841,7 @@ export function registerFileBrowserIpc(): void {
     }
   });
 
-  ipcMain.handle(FILE_BROWSER_INVOKE.LIST_DIR, async (_event, args: ListDirArgs) => {
+  handle(FILE_BROWSER_INVOKE.LIST_DIR, async (_event, args: ListDirArgs) => {
     // The workdir scheme, not remoteHostId, picks the backend: an AWB session
     // browsing an SSH host keeps remoteHostId='awb' and only swaps its root.
     const sshWorkdir = resolveSshWorkdir(args.workdir, args.remoteHostId) ?? (isSshWorkdir(args.workdir) ? args.workdir : null);
@@ -878,7 +885,7 @@ export function registerFileBrowserIpc(): void {
     });
   });
 
-  ipcMain.handle(
+  handle(
     FILE_BROWSER_INVOKE.LIST_ALL,
     async (_event, args: { workdir: string; cap?: number } & RemoteRoutedArgs) => {
       // AWB has no remote rg daemon; BFS via fs_list instead of SSH file-service.
@@ -950,7 +957,7 @@ export function registerFileBrowserIpc(): void {
     },
   );
 
-  ipcMain.handle(FILE_BROWSER_INVOKE.READ_FILE, async (_event, args: ReadFileArgs) => {
+  handle(FILE_BROWSER_INVOKE.READ_FILE, async (_event, args: ReadFileArgs) => {
     try {
       const sshWorkdir = resolveSshWorkdir(args.workdir, args.remoteHostId) ?? (isSshWorkdir(args.workdir) ? args.workdir : null);
       if (sshWorkdir) {
@@ -986,7 +993,7 @@ export function registerFileBrowserIpc(): void {
     }
   });
 
-  ipcMain.handle(FILE_BROWSER_INVOKE.STAT, async (_event, args: StatArgs) => {
+  handle(FILE_BROWSER_INVOKE.STAT, async (_event, args: StatArgs) => {
     const sshWorkdir = resolveSshWorkdir(args.workdir, args.remoteHostId) ?? (isSshWorkdir(args.workdir) ? args.workdir : null);
     if (sshWorkdir) {
       try {
@@ -1015,7 +1022,7 @@ export function registerFileBrowserIpc(): void {
     return statEntry(args.workdir, args.relPath);
   });
 
-  ipcMain.handle(FILE_BROWSER_INVOKE.WRITE_FILE, async (_event, args: WriteFileArgs) => {
+  handle(FILE_BROWSER_INVOKE.WRITE_FILE, async (_event, args: WriteFileArgs) => {
     try {
       const sshWorkdir = resolveSshWorkdir(args.workdir, args.remoteHostId) ?? (isSshWorkdir(args.workdir) ? args.workdir : null);
       if (sshWorkdir) {
@@ -1040,7 +1047,7 @@ export function registerFileBrowserIpc(): void {
     }
   });
 
-  ipcMain.handle(FILE_BROWSER_INVOKE.CREATE_FILE, async (_event, args: MutateEntryArgs) => {
+  handle(FILE_BROWSER_INVOKE.CREATE_FILE, async (_event, args: MutateEntryArgs) => {
     try {
       const sshWorkdir = sshProjectWorkdir(args.workdir, args.remoteHostId);
       if (sshWorkdir) {
@@ -1070,7 +1077,7 @@ export function registerFileBrowserIpc(): void {
     }
   });
 
-  ipcMain.handle(FILE_BROWSER_INVOKE.CREATE_FOLDER, async (_event, args: MutateEntryArgs) => {
+  handle(FILE_BROWSER_INVOKE.CREATE_FOLDER, async (_event, args: MutateEntryArgs) => {
     try {
       const sshWorkdir = sshProjectWorkdir(args.workdir, args.remoteHostId);
       if (sshWorkdir) {
@@ -1099,7 +1106,7 @@ export function registerFileBrowserIpc(): void {
     }
   });
 
-  ipcMain.handle(FILE_BROWSER_INVOKE.RENAME_ENTRY, async (_event, args: RenameEntryArgs) => {
+  handle(FILE_BROWSER_INVOKE.RENAME_ENTRY, async (_event, args: RenameEntryArgs) => {
     try {
       const sshWorkdir = sshProjectWorkdir(args.workdir, args.remoteHostId);
       if (sshWorkdir) {
@@ -1128,7 +1135,7 @@ export function registerFileBrowserIpc(): void {
     }
   });
 
-  ipcMain.handle(FILE_BROWSER_INVOKE.DELETE_ENTRY, async (_event, args: MutateEntryArgs) => {
+  handle(FILE_BROWSER_INVOKE.DELETE_ENTRY, async (_event, args: MutateEntryArgs) => {
     try {
       const sshWorkdir = sshProjectWorkdir(args.workdir, args.remoteHostId);
       if (sshWorkdir) {
@@ -1154,7 +1161,7 @@ export function registerFileBrowserIpc(): void {
     }
   });
 
-  ipcMain.handle(
+  handle(
     FILE_BROWSER_INVOKE.DOWNLOAD,
     async (
       event,
@@ -1334,7 +1341,7 @@ export function registerFileBrowserIpc(): void {
     },
   );
 
-  ipcMain.handle(FILE_BROWSER_INVOKE.UPLOAD_LOCAL, async (event, args: UploadLocalArgs) => {
+  handle(FILE_BROWSER_INVOKE.UPLOAD_LOCAL, async (event, args: UploadLocalArgs) => {
     const emitProgress = (payload: Record<string, unknown>): void => {
       if (!args?.uploadId || event.sender.isDestroyed()) return;
       event.sender.send(FILE_BROWSER_PUSH.UPLOAD_PROGRESS, {
@@ -1800,7 +1807,7 @@ export function registerFileBrowserIpc(): void {
     }
   });
 
-  ipcMain.handle(FILE_BROWSER_INVOKE.START_WATCH, async (event, args: WatchArgs) => {
+  handle(FILE_BROWSER_INVOKE.START_WATCH, async (event, args: WatchArgs) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window) throw new Error('no window for sender');
     const sshDir = sshProjectWorkdir(args.workdir, args.remoteHostId);
@@ -1882,7 +1889,7 @@ export function registerFileBrowserIpc(): void {
     return { ok: true };
   });
 
-  ipcMain.handle(FILE_BROWSER_INVOKE.STOP_WATCH, async (event, args: WatchArgs) => {
+  handle(FILE_BROWSER_INVOKE.STOP_WATCH, async (event, args: WatchArgs) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window) return { ok: true };
     const sshDir = sshProjectWorkdir(args.workdir, args.remoteHostId);
@@ -1906,7 +1913,7 @@ export function registerFileBrowserIpc(): void {
     return { ok: true };
   });
 
-  ipcMain.handle(FILE_BROWSER_INVOKE.GIT_STATUS, async (_event, args: GitStatusArgs) => {
+  handle(FILE_BROWSER_INVOKE.GIT_STATUS, async (_event, args: GitStatusArgs) => {
     if (!args?.workdir) {
       return { isGitRepo: false, files: [], truncated: false };
     }
@@ -1916,7 +1923,7 @@ export function registerFileBrowserIpc(): void {
     return { isGitRepo: false, files: [], truncated: false };
   });
 
-  ipcMain.handle(FILE_BROWSER_INVOKE.GIT_CHECK_IGNORE, async (_event, args: GitCheckIgnoreArgs) => {
+  handle(FILE_BROWSER_INVOKE.GIT_CHECK_IGNORE, async (_event, args: GitCheckIgnoreArgs) => {
     if (!args?.workdir) {
       return { paths: [], truncated: false };
     }

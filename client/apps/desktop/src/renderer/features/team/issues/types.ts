@@ -256,6 +256,8 @@ export interface TeamEmployeeLite {
   owner_id: string;
   archived_at: string | null;
   can_invoke?: boolean;
+  /** 所有者 / 空间 owner/admin：运行记录上给「打开工位」 */
+  can_manage?: boolean;
 }
 
 export interface TeamSquadLite {

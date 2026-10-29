@@ -1,5 +1,6 @@
 import type { AwbSignedOutReason } from '../../shared/awbProfile.js';
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
+import { scopedEmployeeTicket } from './nodeScope.js';
 import { bakedInAwbControlPlaneUrl, normalizeAwbControlPlaneUrl } from './controlPlaneUrl.js';
 import {
   readAwbSessionCredentials,
@@ -146,6 +147,9 @@ export async function logoutAwbSession(credentials: AwbSessionCredentials): Prom
 }
 
 export function createAwbNodeClient(): AwbHttpClient {
+  // 员工工位作用域里（ADR-0028）连员工归属节点、带那张工位票
+  const scoped = scopedEmployeeTicket();
+  if (scoped) return new AwbHttpClient(() => scoped.ticket().endpoint, () => scoped.ticket().refresh());
   const credentials = readAwbSessionCredentials();
   if (!credentials) throw new AwbHttpError('AWB session not configured', 'not_configured');
   return new AwbHttpClient(() => {

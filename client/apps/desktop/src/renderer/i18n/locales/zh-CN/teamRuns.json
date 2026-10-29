@@ -8,6 +8,7 @@
   "retryFailed": "重试运行失败",
   "stopFailed": "取消运行失败",
   "transcript": "查看记录",
+  "openWorkspace": "打开工位",
   "transcriptTitle": "{{name}} · 执行记录",
   "newestFirst": "最新在前",
   "oldestFirst": "最早在前",

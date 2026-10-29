@@ -8,6 +8,7 @@
   "retryFailed": "実行の再試行に失敗しました",
   "stopFailed": "実行のキャンセルに失敗しました",
   "transcript": "View log",
+  "openWorkspace": "Open workspace",
   "transcriptTitle": "{{name}} · run log",
   "newestFirst": "Newest first",
   "oldestFirst": "Oldest first",

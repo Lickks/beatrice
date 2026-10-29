@@ -194,6 +194,7 @@
     "overview": "概览",
     "instructions": "指令",
     "skills": "Skill 与 MCP",
+    "workspace": "工位",
     "env": "环境变量",
     "ssh": "SSH 主机",
     "settings": "设置",
@@ -372,7 +373,8 @@
       "skills": "Skills",
       "runtime_skills": "停用的工位 Skill"
     },
-    "unset": "（未设置）"
+    "unset": "（未设置）",
+    "workspaceOpen": "以数字员工的身份打开了它的工位"
   },
   "quota": {
     "unknown": "未知",
@@ -531,5 +533,24 @@
   "list": {
     "loadFailedTitle": "无法加载数字员工列表",
     "loadFailedDefault": "获取数字员工列表时出错。"
+  },
+  "workspace": {
+    "hint": "以数字员工的身份查看和修改它的工作目录、开终端，SSH 项目看的是远程机器上的项目目录。每次打开都会记进它的「历史」。任务完成一天后目录会被自动清理，这里只列还在的。",
+    "loading": "正在打开工位…",
+    "loadFailed": "打不开工位",
+    "refresh": "刷新",
+    "empty": "它还没有工作目录。分配任务或和它对话后，这里会出现它干活的目录。",
+    "listLabel": "工作目录",
+    "running": "运行中",
+    "runningWarning": "它正在这个目录里干活，你的改动可能和它冲突。",
+    "chatTitle": "对话：{{title}}",
+    "goalTitle": "目标：{{title}}",
+    "untitled": "未命名",
+    "sideLabel": "看哪边",
+    "remote": "远程目录",
+    "scratch": "Server 侧临时目录",
+    "terminal": "终端",
+    "openTerminal": "打开终端",
+    "closeTerminal": "关闭终端"
   }
 }

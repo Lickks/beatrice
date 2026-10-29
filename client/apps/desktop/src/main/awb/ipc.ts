@@ -39,6 +39,7 @@ import {
   clearAwbScanResultCache,
 } from './fsBridge.js';
 import { disposeRemoteTerminalSessions } from '../maker-ipc/terminal-handlers.js';
+import { dropEmployeeTickets } from './nodeScope.js';
 import { deleteRemoteWorkspaceTerminalTabs } from '../localDb/ipc/workspaceTerminalTabs.js';
 import { isDbClientNotReadyError } from '../localDb/client/current.js';
 import { createLogger } from '../logger.js';
@@ -124,6 +125,7 @@ async function clearLocalAwbSession(
   const snap = clearAwbSessionCredentials(signedOutReason);
   // 这个账号的 /term、/ssh-term WS 是用它自己的票建的,服务端不会因为客户端登出就主动断线。
   disposeRemoteTerminalSessions();
+  dropEmployeeTickets();
   bumpAwbCredentialsGeneration();
   clearAwbScanResultCache();
   resetAwbModelCatalogSnapshot();
@@ -212,6 +214,8 @@ export function registerAwbIpc(): void {
         // 时 previous 就是 null，不用管：要关的终端登出那一步已经关过了。
         if (previous && (previousUrl !== controlPlaneUrl || previous.operator !== credentials.operator)) {
           disposeRemoteTerminalSessions();
+          // 员工工位票是上一个账号的管理权限签出来的
+          dropEmployeeTickets();
         }
         bumpAwbCredentialsGeneration();
         clearAwbScanResultCache();

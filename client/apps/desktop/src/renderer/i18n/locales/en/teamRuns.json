@@ -8,6 +8,7 @@
   "retryFailed": "Failed to retry the run",
   "stopFailed": "Failed to cancel the run",
   "transcript": "View log",
+  "openWorkspace": "Open workspace",
   "transcriptTitle": "{{name}} · run log",
   "newestFirst": "Newest first",
   "oldestFirst": "Oldest first",

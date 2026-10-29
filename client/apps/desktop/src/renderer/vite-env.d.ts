@@ -1181,6 +1181,11 @@ interface ElectronAPI {
     ) => Promise<unknown>;
     /** 本机文件夹打成 zip 传成 blob（项目资源「从本机文件夹上传」），返回 blob 视图 */
     uploadFolder: (spaceId: string, folderPath: string) => Promise<unknown>;
+    /** 打开数字员工的工位（ADR-0028）：票留在 main，回 remoteHostId + 工作目录清单 */
+    openEmployeeWorkspace: (
+      employeeId: string,
+      runId?: string | null,
+    ) => Promise<import('../shared/awbProfile').EmployeeWorkspaceOpenResult>;
     openBlob: (blobId: string, filename: string) => Promise<{ path: string }>;
     /** 弹「另存为」把文件存到用户选的位置；用户取消返回 canceled: true */
     saveBlob: (blobId: string, filename: string) => Promise<{ canceled: boolean; path?: string }>;

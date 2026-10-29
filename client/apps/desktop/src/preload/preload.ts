@@ -1119,6 +1119,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ): Promise<unknown> => ipcRenderer.invoke('team:upload', spaceId, file),
     uploadFolder: (spaceId: string, folderPath: string): Promise<unknown> =>
       ipcRenderer.invoke('team:uploadFolder', spaceId, folderPath),
+    /** 打开数字员工的工位（ADR-0028）：票留在 main，回 remoteHostId + 工作目录清单 */
+    openEmployeeWorkspace: (
+      employeeId: string,
+      runId?: string | null,
+    ): Promise<import('../shared/awbProfile').EmployeeWorkspaceOpenResult> =>
+      ipcRenderer.invoke('team:openEmployeeWorkspace', employeeId, runId ?? null),
     openBlob: (blobId: string, filename: string): Promise<{ path: string }> =>
       ipcRenderer.invoke('team:openBlob', blobId, filename),
     saveBlob: (blobId: string, filename: string): Promise<{ canceled: boolean; path?: string }> =>
