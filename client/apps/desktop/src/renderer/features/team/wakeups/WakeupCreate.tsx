@@ -229,7 +229,11 @@ export function WakeupCreateForm({
               {t('create.events_selected', { count: draft.events.length })}
             </legend>
             {EVENT_TYPES.map((ev) => (
-              <label key={ev} className="flex items-center gap-1.5" title={ev}>
+              <label
+                key={ev}
+                className="flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 hover:bg-[var(--surface-hover)]"
+                title={eventLabel(t, ev)}
+              >
                 <input
                   type="checkbox"
                   checked={draft.events.includes(ev)}
