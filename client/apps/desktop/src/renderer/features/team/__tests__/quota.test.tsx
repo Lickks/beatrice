@@ -12,9 +12,9 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'en' },
   }),
 }));
-vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
+import { teamQueryClient } from '../query/client';
 import { EmployeeQuotaText, formatResetsAt, parseQuotaResetsAt } from '../employees/EmployeeQuota';
 import { RunFailureNotice } from '../issues/detail/RunFailureNotice';
 
@@ -25,6 +25,7 @@ const EMP = { id: 'e1', name: 'Eve' };
 
 beforeEach(() => {
   api.get.mockReset();
+  teamQueryClient.clear();
 });
 afterEach(cleanup);
 

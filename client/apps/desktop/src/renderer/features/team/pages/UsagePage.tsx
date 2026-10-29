@@ -14,7 +14,7 @@
  * 第一次取数前画骨架块（不画 0 值 KPI 和空状态），取数失败给「加载失败 + 重试」，不把失败当成「没有用量」。
  */
 import { ArrowDown, ArrowUp, BarChart3, ChevronRight, Lock, RefreshCw, ScrollText, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -22,15 +22,17 @@ import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 
-import { qs, teamApi } from '../api';
+import { useQuery } from '@tanstack/react-query';
 import { timezoneOffset } from '../autopilots/autopilotData';
 import { LoadFailed, Skeleton } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
-import { useTeamEvents } from '../events';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { EmployeeQuotaText } from '../employees/EmployeeQuota';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { teamQueryClient } from '../query/client';
+import { usagePageOptions, type UsagePageData } from '../query/pageQueries';
+import { projectListOptions } from '../query/queries';
 import { ProjectIcon } from '../projects/pickers';
 import { BarChart } from '../usage/BarChart';
 import { SelectField } from '@/components/ui/select';
@@ -67,17 +69,8 @@ type Tab = 'usage' | 'errors';
 type Metric = 'cost' | 'tokens' | 'time' | 'runs';
 type Grain = 'daily' | 'weekly';
 
-interface Data {
-  daily: DailyUsage[];
-  byEmployee: EmployeeUsage[];
-  failuresDaily: FailureDaily[];
-  failuresByEmployee: FailureByEmployee[];
-  failedRuns: FailedRunsPage;
-}
-
 const NO_RUNS: FailedRunsPage = { runs: [], hidden: [] };
-const EMPTY: Data = { daily: [], byEmployee: [], failuresDaily: [], failuresByEmployee: [], failedRuns: NO_RUNS };
-const REFRESH_EVENTS = new Set(['run:completed', 'run:failed', 'run:cancelled']);
+const EMPTY: UsagePageData = { daily: [], byEmployee: [], failuresDaily: [], failuresByEmployee: [], failedRuns: NO_RUNS };
 
 function grainsFor(days: TimeRange): Grain[] {
   if (days <= 7) return ['daily'];
@@ -86,54 +79,22 @@ function grainsFor(days: TimeRange): Grain[] {
 }
 
 function useUsageData(spaceId: string, days: TimeRange, projectId: string) {
-  const [data, setData] = useState<Data>(EMPTY);
-  const [loading, setLoading] = useState(true);
-  // 取过一次数才算「有数据」：之前画骨架；失败了给重试，不当成没有用量
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
-  const load = useCallback(() => {
-    const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}/usage`;
-    const q = qs({ days, project_id: projectId || undefined, tz: viewerTz() });
-    const get = <T,>(p: string) => teamApi.get<T[]>(`${base}/${p}${q}`).then((r) => (Array.isArray(r) ? r : []));
-    setLoading(true);
-    void Promise.all([
-      get<DailyUsage>('daily'),
-      get<EmployeeUsage>('by-employee'),
-      get<FailureDaily>('failures/daily'),
-      get<FailureByEmployee>('failures/by-employee'),
-      teamApi
-        .get<FailedRunsPage>(`${base}/failures/runs${q}`)
-        .then((r) => (r && Array.isArray(r.runs) ? { runs: r.runs, hidden: Array.isArray(r.hidden) ? r.hidden : [] } : NO_RUNS))
-        // 失败运行明细是附带的列表，取不到只当没有，不拖垮整页
-        .catch(() => NO_RUNS),
-    ])
-      .then(([daily, byEmployee, failuresDaily, failuresByEmployee, failedRuns]) => {
-        setData({ daily, byEmployee, failuresDaily, failuresByEmployee, failedRuns });
-        setFailed(false);
-        setLoaded(true);
-        setUpdatedAt(new Date());
-      })
-      .catch(() => setFailed(true))
-      .finally(() => setLoading(false));
-  }, [spaceId, days, projectId]);
-  useEffect(load, [load]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset' || (REFRESH_EVENTS.has(e.type) && e.space_id === spaceId)) load();
-  });
-  return { data, loading, loaded, failed, updatedAt, reload: load };
+  const q = useQuery(usagePageOptions(spaceId, days, projectId), teamQueryClient);
+  return {
+    data: q.data ?? EMPTY,
+    loading: q.isFetching,
+    // 取过一次数才算「有数据」：之前画骨架；失败了给重试，不当成没有用量
+    loaded: q.data !== undefined,
+    failed: q.isError,
+    updatedAt: q.dataUpdatedAt ? new Date(q.dataUpdatedAt) : null,
+    reload: () => void q.refetch(),
+  };
 }
 
 function useProjects(spaceId: string) {
-  const [projects, setProjects] = useState<{ id: string; title: string; icon: string }[]>([]);
-  useEffect(() => {
-    teamApi
-      .get<{ id: string; title: string; icon: string }[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/projects`)
-      .then((r) => setProjects(Array.isArray(r) ? r : []))
-      .catch(() => setProjects([]));
-  }, [spaceId]);
-  return projects;
+  return useQuery(projectListOptions(spaceId), teamQueryClient).data ?? NO_PROJECTS;
 }
+const NO_PROJECTS: { id: string; title: string; icon: string }[] = [];
 
 /** KPI 小块：照 Solo 用量历史「概览」的灰底小块（数值在上、说明在下）。 */
 function Kpi({ label, value, hint, muted }: { label: string; value: ReactNode; hint?: string; muted?: boolean }) {

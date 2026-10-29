@@ -6,7 +6,7 @@
 import type { QueryKey } from '@tanstack/react-query';
 
 import type { Rule } from './realtime';
-import { autopilotKeys, goalKeys, quickActionKeys, squadKeys, skillKeys, templateKeys, vcsKeys } from './pageQueries';
+import { autopilotKeys, goalKeys, quickActionKeys, squadKeys, skillKeys, templateKeys, usageKeys, vcsKeys } from './pageQueries';
 
 const payloadOf = (event: { payload?: unknown }) => (event.payload ?? {}) as Record<string, unknown>;
 
@@ -52,4 +52,16 @@ export const PAGE_RULES: Rule[] = [
   { prefix: 'goal_kr:', keys: (s) => inSpace(s, goalKeys.all) },
   // 目标详情里挂着任务的进度，任务变了详情跟着变（列表不带任务，不动）
   { prefix: 'issue:', keys: (s) => inSpace(s, goalKeys.detailAll) },
+  // 运行结束：空间用量页整体失效；员工的用量卡和额度只刷这名员工的
+  ...(['run:completed', 'run:failed', 'run:cancelled'] as const).map(
+    (prefix): Rule => ({
+      prefix,
+      state: true,
+      keys: (s, e) => {
+        if (!s) return [];
+        const employeeId = (payloadOf(e) as { employee_id?: string }).employee_id;
+        return [usageKeys.pageAll(s), ...(employeeId ? [usageKeys.employeeAll(s, employeeId), usageKeys.quota(s, employeeId)] : [])];
+      },
+    }),
+  ),
 ];

@@ -5,14 +5,15 @@
  *   <EmployeeQuotaText employeeId={id} />            // 「已用 85% · 15:00 恢复」
  *   parseQuotaResetsAt(run.error)                     // 额度用尽报错里的恢复时间（ISO）
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
 import { formatQuotaResetAt } from '@/components/status/usageCardModel';
 import { cn } from '@/lib/utils';
 
-import { teamApi } from '../api';
-import { useTeamEvents } from '../events';
+import { useTeamSpaceId } from '../nav';
+import { teamQueryClient } from '../query/client';
+import { employeeQuotaOptions } from '../query/pageQueries';
 
 export const WINDOW_EXHAUSTED = 'quota.window_exhausted';
 
@@ -40,22 +41,10 @@ export function formatResetsAt(iso: string | null | undefined, lang?: string): s
   return Number.isFinite(ms) ? formatQuotaResetAt(ms / 1000, Date.now(), lang) : null;
 }
 
-const ENDED = new Set(['run:completed', 'run:failed', 'run:cancelled']);
-
-/** 取额度；这名员工的运行结束时重取。null = 还在取 */
+/** 取额度；这名员工的运行结束时缓存规则失效重取。null = 还在取 */
 export function useEmployeeQuota(employeeId: string): EmployeeQuota | null {
-  const [quota, setQuota] = useState<EmployeeQuota | null>(null);
-  const load = useCallback(() => {
-    teamApi
-      .get<EmployeeQuota>(`/team/v1/employees/${encodeURIComponent(employeeId)}/quota`)
-      .then(setQuota)
-      .catch(() => setQuota({ used_pct: null, window_start: null, resets_at: null, state: 'unknown' }));
-  }, [employeeId]);
-  useEffect(load, [load]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset' || (ENDED.has(e.type) && (e.payload as { employee_id?: string } | undefined)?.employee_id === employeeId)) load();
-  });
-  return quota;
+  const spaceId = useTeamSpaceId();
+  return useQuery(employeeQuotaOptions(spaceId, employeeId), teamQueryClient).data ?? null;
 }
 
 export function EmployeeQuotaText({ employeeId, className }: { employeeId: string; className?: string }) {

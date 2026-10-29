@@ -11,7 +11,6 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'en' },
   }),
 }));
-vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('../projects/pickers', () => ({ ProjectIcon: ({ value }: { value: string }) => <span data-testid="project-icon">{value}</span> }));
 vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
 vi.mock('../issues/detail/ExecutionLog', () => ({
@@ -19,6 +18,7 @@ vi.mock('../issues/detail/ExecutionLog', () => ({
 }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
+import { teamQueryClient } from '../query/client';
 import { UsagePage } from '../pages/UsagePage';
 import { SelectField } from '@/components/ui/select';
 import { EmployeeUsageCard } from '../usage/EmployeeUsageCard';
@@ -40,6 +40,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   api.get.mockReset();
+  teamQueryClient.clear();
 });
 
 afterEach(() => {
@@ -286,7 +287,7 @@ describe('UsagePage 加载态', () => {
       return [];
     });
     render(<MemoryRouter><UsagePage /></MemoryRouter>);
-    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(await screen.findByRole('alert', {}, { timeout: 4000 })).toBeTruthy();
     expect(screen.queryByText('page.timezoneUpdated', { exact: false })).toBeNull();
     fail = false;
     fireEvent.click(screen.getByRole('button', { name: 'state.retry' }));

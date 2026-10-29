@@ -10,6 +10,9 @@ import { queryOptions } from '@tanstack/react-query';
 import { decodeTeamError, qs, teamApi } from '../api';
 import type { Autopilot, AutopilotDelivery, AutopilotRun } from '../autopilots/autopilotData';
 import type { GoalDetail, TeamGoal } from '../goals/model';
+import type { EmployeeQuota } from '../employees/EmployeeQuota';
+import type { DailyUsage, EmployeeUsage, EmployeeUsageDetail, FailedRunsPage, FailureByEmployee, FailureDaily } from '../usage/model';
+import { viewerTz } from '../usage/model';
 import type { Squad, SquadMember, SquadMemberStatus } from '../squads/squadData';
 import { mcpApi } from '../mcp/mcp';
 import type { EmployeeSkill, LocalSkill, SkillVersion, SkillVersionDetail, TeamSkill, TeamSkillDetail } from '../skills/skills';
@@ -310,4 +313,70 @@ export const goalDetailOptions = (spaceId: string, id: string) =>
     queryFn: () => teamApi.get<GoalDetail>(`/team/v1/goals/${encodeURIComponent(id)}`),
     enabled: !!spaceId && !!id,
     retry: retryUnlessGone,
+  });
+
+// ---------------------------------------------------------------------------
+// 用量 / 额度
+// ---------------------------------------------------------------------------
+
+export const usageKeys = {
+  /** 空间用量页，days / projectId 在 key 里 */
+  page: (spaceId: string, days: number, projectId: string) => ['workspaces', spaceId, 'usage', 'page', days, projectId] as const,
+  pageAll: (spaceId: string) => ['workspaces', spaceId, 'usage', 'page'] as const,
+  employee: (spaceId: string, employeeId: string, days: string) => ['workspaces', spaceId, 'usage', 'employee', employeeId, days] as const,
+  /** 某名员工名下的全部窗口（运行结束时整体失效） */
+  employeeAll: (spaceId: string, employeeId: string) => ['workspaces', spaceId, 'usage', 'employee', employeeId] as const,
+  quota: (spaceId: string, employeeId: string) => ['workspaces', spaceId, 'usage', 'quota', employeeId] as const,
+};
+
+export interface UsagePageData {
+  daily: DailyUsage[];
+  byEmployee: EmployeeUsage[];
+  failuresDaily: FailureDaily[];
+  failuresByEmployee: FailureByEmployee[];
+  failedRuns: FailedRunsPage;
+}
+const NO_RUNS: FailedRunsPage = { runs: [], hidden: [] };
+
+export const usagePageOptions = (spaceId: string, days: number, projectId: string) =>
+  queryOptions({
+    queryKey: usageKeys.page(spaceId, days, projectId),
+    queryFn: async (): Promise<UsagePageData> => {
+      const root = `${base(spaceId)}/usage`;
+      const q = qs({ days, project_id: projectId || undefined, tz: viewerTz() });
+      const get = <T>(p: string) => teamApi.get<T[]>(`${root}/${p}${q}`).then(array);
+      const [daily, byEmployee, failuresDaily, failuresByEmployee, failedRuns] = await Promise.all([
+        get<DailyUsage>('daily'),
+        get<EmployeeUsage>('by-employee'),
+        get<FailureDaily>('failures/daily'),
+        get<FailureByEmployee>('failures/by-employee'),
+        teamApi
+          .get<FailedRunsPage>(`${root}/failures/runs${q}`)
+          .then((r) => (r && Array.isArray(r.runs) ? { runs: r.runs, hidden: array(r.hidden) } : NO_RUNS))
+          // 失败运行明细是附带的列表，取不到只当没有，不拖垮整页
+          .catch(() => NO_RUNS),
+      ]);
+      return { daily, byEmployee, failuresDaily, failuresByEmployee, failedRuns };
+    },
+    enabled: !!spaceId,
+    // 用量按项目 / 员工名聚合，改名等不发运行事件：每次进来先显示缓存、同时重取
+    staleTime: 0,
+    // 切时间范围 / 项目时先留着上一份，不闪骨架
+    placeholderData: (prev) => prev,
+  });
+
+export const employeeUsageOptions = (spaceId: string, employeeId: string, days: string) =>
+  queryOptions({
+    queryKey: usageKeys.employee(spaceId, employeeId, days),
+    queryFn: () => teamApi.get<EmployeeUsageDetail>(`/team/v1/employees/${encodeURIComponent(employeeId)}/usage${qs({ days, tz: viewerTz() })}`),
+    enabled: !!employeeId,
+  });
+
+const UNKNOWN_QUOTA: EmployeeQuota = { used_pct: null, window_start: null, resets_at: null, state: 'unknown' };
+export const employeeQuotaOptions = (spaceId: string, employeeId: string) =>
+  queryOptions({
+    queryKey: usageKeys.quota(spaceId, employeeId),
+    // 取不到写「未知」，绝不当成 0
+    queryFn: () => teamApi.get<EmployeeQuota>(`/team/v1/employees/${encodeURIComponent(employeeId)}/quota`).catch(() => UNKNOWN_QUOTA),
+    enabled: !!employeeId,
   });

@@ -2,11 +2,12 @@
  * 数字员工详情的用量卡（Solo 设置页卡片底）：近 7 / 30 / 90 天的费用、tokens、运行数、运行时长，
  * 照 Multica 概览「近 30 天」再加成功率（成功 / (成功 + 失败)，已停止的不算）和平均耗时（只除真跑过的），
  * 加按天运行次数柱状图；这段时间一次都没跑过就只留数字。顶上一行是本窗口的 Beatrice 5 小时额度。
- * 这个数字员工的运行结束时重取。
+ * 这个数字员工的运行结束时由缓存规则失效重取。
  *
  *   <EmployeeUsageCard employeeId={employee.id} />
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
@@ -14,33 +15,24 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
-import { qs, teamApi } from '../api';
 import { successRate } from '../employees/activity';
 import { EmployeeQuotaText } from '../employees/EmployeeQuota';
-import { useTeamEvents } from '../events';
+import { useTeamSpaceId } from '../nav';
+import { employeeUsageOptions } from '../query/pageQueries';
+import { teamQueryClient } from '../query/client';
 import { BarChart } from './BarChart';
-import { bucketize, dayKeys, fmtCost, fmtDuration, fmtTokens, totalTokens, viewerTz, type EmployeeUsageDetail } from './model';
+import { bucketize, dayKeys, fmtCost, fmtDuration, fmtTokens, totalTokens } from './model';
 
 const RANGES = ['7', '30', '90'] as const;
-const ENDED = new Set(['run:completed', 'run:failed', 'run:cancelled']);
 
 export function EmployeeUsageCard({ employeeId }: { employeeId: string }) {
   const { t } = useTranslation('teamUsage');
   const { t: te } = useTranslation('teamEmployees');
   const { t: tc } = useTranslation();
   const [days, setDays] = useState<(typeof RANGES)[number]>('30');
-  const [usage, setUsage] = useState<EmployeeUsageDetail | null>(null);
-
-  const load = useCallback(() => {
-    teamApi
-      .get<EmployeeUsageDetail>(`/team/v1/employees/${encodeURIComponent(employeeId)}/usage${qs({ days, tz: viewerTz() })}`)
-      .then(setUsage)
-      .catch(() => setUsage(null));
-  }, [employeeId, days]);
-  useEffect(load, [load]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset' || (ENDED.has(e.type) && (e.payload as { employee_id?: string } | undefined)?.employee_id === employeeId)) load();
-  });
+  const spaceId = useTeamSpaceId();
+  // 取不到只不画数字（保留上一份）；这名员工的运行结束时缓存规则失效重取
+  const usage = useQuery(employeeUsageOptions(spaceId, employeeId, days), teamQueryClient).data ?? null;
 
   const keys = useMemo(() => dayKeys(Number(days)), [days]);
   const byDate = useMemo(() => new Map((usage?.daily ?? []).map((d) => [d.date, d.run_count])), [usage]);
