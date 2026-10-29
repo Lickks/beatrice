@@ -25,13 +25,34 @@ vi.mock('../spaces/useSpace', () => ({
 vi.mock('../issues/catalog', () => ({
   IssueCatalogProvider: ({ children }: { children: unknown }) => children,
   useIssueCatalog: () => ({
+    spaceId: 's1',
     employees: [{ id: 'e1', name: 'Emacs', avatar: '', owner_id: 'u1', archived_at: null, can_invoke: true }],
     members: [{ user_id: 'u-bob', username: 'bob', display_name: 'Bob', role: 'member' }],
+    squads: [{ id: 'sq1', name: 'Core', archived_at: null }],
+    statuses: [
+      { id: 'st1', key: 'in_review', name: 'In Review', is_system: true, archived_at: null },
+      { id: 'st2', key: 'done', name: 'Done', is_system: true, archived_at: null },
+    ],
+    labels: [{ id: 'l1', name: 'bug' }],
+    properties: [
+      { id: 'p1', name: 'Severity', type: 'select', archived_at: null, config: { options: [{ id: 'o1', name: 'High' }] } },
+      { id: 'p2', name: 'Tags', type: 'multi_select', archived_at: null, config: { options: [{ id: 'o2', name: 'X' }] } },
+      { id: 'p3', name: 'Ready', type: 'checkbox', archived_at: null, config: {} },
+    ],
+    status: () => undefined,
     actorName: () => '',
   }),
 }));
 
-import { buildWakeupInput, controlKind, describeTrigger, emptyDraft, wakeupState, type Wakeup } from '../wakeups/model';
+import {
+  buildWakeupInput,
+  controlKind,
+  describeTrigger,
+  emptyDraft,
+  wakesAssigneeOnComments,
+  wakeupState,
+  type Wakeup,
+} from '../wakeups/model';
 import { WakeupsSection } from '../wakeups/WakeupsSection';
 import { WakeupCardCue } from '../wakeups/WakeupCardCue';
 import { primaryWakeup, WakeupHeaderChip } from '../wakeups/WakeupHeaderChip';
@@ -95,6 +116,50 @@ describe('wakeup model', () => {
       input: { event_types: ['task.completed', 'task.failed', 'task.cancelled'], filter_employee_id: 'e2', max_fires: 5 },
     });
     expect(buildWakeupInput({ ...base, condition: 'custom' }, now)).toEqual({ error: 'missing_events' });
+  });
+
+  it('maps the platform-checked conditions onto a condition object', () => {
+    const base = { ...emptyDraft('e1', 'UTC', now), instruction: 'go' };
+    const wait = { expires_in_seconds: 7 * 86400, on_timeout: 'wake' };
+    const cond = (draft: Partial<ReturnType<typeof emptyDraft>>, propertyType?: string) =>
+      buildWakeupInput({ ...base, ...draft }, now, propertyType);
+    expect(cond({ condition: 'field', field: 'status' })).toEqual({ error: 'missing_value' });
+    expect(cond({ condition: 'field', field: 'status', fieldTarget: 'in_review' })).toEqual({
+      input: { employee_id: 'e1', instruction: 'go', kind: 'event', mode: 'once', ...wait, condition: { type: 'issue_field', field: 'status', value: 'in_review' } },
+    });
+    expect(cond({ condition: 'field', field: 'assignee' })).toEqual({ error: 'missing_value' });
+    expect(cond({ condition: 'field', field: 'assignee', assignee: { type: 'squad', id: 'sq1' } })).toMatchObject({
+      input: { condition: { type: 'issue_field', field: 'assignee', assignee_type: 'squad', assignee_id: 'sq1' } },
+    });
+    expect(cond({ condition: 'field', field: 'label', fieldTarget: 'l1' })).toMatchObject({
+      input: { condition: { type: 'issue_field', field: 'label', label_id: 'l1' } },
+    });
+    expect(cond({ condition: 'field', field: 'property', fieldTarget: 'p3' })).toEqual({ error: 'missing_value' });
+    expect(cond({ condition: 'field', field: 'property', fieldTarget: 'p3', fieldValue: 'true' }, 'checkbox')).toMatchObject({
+      input: { condition: { type: 'issue_field', field: 'property', property_id: 'p3', value: true } },
+    });
+    expect(cond({ condition: 'children' })).toMatchObject({ input: { condition: { type: 'children_done' } } });
+    expect(cond({ condition: 'children', stage: 2 })).toMatchObject({ input: { condition: { type: 'children_done', stage: 2 } } });
+    expect(cond({ condition: 'pull_request', prEvent: 'merged' })).toMatchObject({
+      input: { condition: { type: 'pull_request', event: 'merged' } },
+    });
+    expect(cond({ condition: 'other_issue' })).toEqual({ error: 'missing_issue' });
+    expect(cond({ condition: 'other_issue', otherIssue: { id: 'i2', identifier: 'S-2' }, otherState: 'ended' })).toMatchObject({
+      input: { condition: { type: 'other_issue', issue_id: 'i2', state: 'ended' } },
+    });
+    const withCondition = cond({ condition: 'children', mode: 'continuous', maxFires: 5 });
+    expect(withCondition).toMatchObject({ input: { mode: 'continuous', max_fires: 5 } });
+    expect('input' in withCondition && 'event_types' in withCondition.input).toBe(false);
+  });
+
+  it('only hints when the woken employee is the assignee and waits for a member comment', () => {
+    const d = { ...emptyDraft('e1', 'UTC', now), employeeId: 'e1' };
+    expect(wakesAssigneeOnComments({ ...d, condition: 'reply' }, 'e1')).toBe(true);
+    expect(wakesAssigneeOnComments({ ...d, condition: 'reply', replyActor: { type: 'employee', id: 'e2' } }, 'e1')).toBe(false);
+    expect(wakesAssigneeOnComments({ ...d, condition: 'custom', events: ['comment.created'] }, 'e1')).toBe(true);
+    expect(wakesAssigneeOnComments({ ...d, condition: 'custom', events: ['issue.updated'] }, 'e1')).toBe(false);
+    expect(wakesAssigneeOnComments({ ...d, condition: 'reply' }, 'e2')).toBe(false);
+    expect(wakesAssigneeOnComments({ ...d, condition: 'reply' }, '')).toBe(false);
   });
 
   it('describes triggers and rule states', () => {
@@ -177,6 +242,93 @@ describe('WakeupsSection', () => {
       expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups', expect.objectContaining({ instruction: 'review it' })),
     );
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  const openForm = async () => {
+    render(<WakeupsSection issueId="i1" defaultEmployeeId="e1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'create.open' }));
+    return within(await screen.findByRole('dialog'));
+  };
+  const submitWith = (dialog: ReturnType<typeof within>, instruction: string) => {
+    fireEvent.change(dialog.getByLabelText('instruction_title'), { target: { value: instruction } });
+    fireEvent.click(dialog.getByRole('button', { name: 'create.submit' }));
+  };
+
+  it('waits for another issue: pick it, choose the state, and send the condition', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.includes('/spaces/s1/issues'))
+        return { issues: [{ id: 'i2', identifier: 'S-2', title: 'Build it', status: 'todo', status_category: 'unstarted' }] };
+      return path.endsWith('child_done') ? Promise.reject(new Error('x')) : [];
+    });
+    const dialog = await openForm();
+    fireEvent.change(dialog.getByLabelText('create.when'), { target: { value: 'other_issue' } });
+    submitWith(dialog, 'start');
+    await waitFor(() => expect(dialog.getByText('create.missing_issue')).toBeTruthy());
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.click(dialog.getByRole('button', { name: 'create.choose_issue' }));
+    fireEvent.click(await dialog.findByRole('option', { name: /S-2/ }));
+    fireEvent.change(dialog.getByLabelText('create.other_state'), { target: { value: 'ended' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'create.submit' }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups', expect.objectContaining({
+        kind: 'event', instruction: 'start', condition: { type: 'other_issue', issue_id: 'i2', state: 'ended' },
+      })),
+    );
+  });
+
+  it('waits for sub-issues of one stage, offering the stages the sub-issues use', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/issues/i1/children'))
+        return { issues: [], groups: [{ stage: 1, issue_ids: [], total: 1, closed: 0 }, { stage: 2, issue_ids: [], total: 1, closed: 0 }, { stage: null, issue_ids: [], total: 1, closed: 0 }] };
+      return path.endsWith('child_done') ? Promise.reject(new Error('x')) : [];
+    });
+    const dialog = await openForm();
+    fireEvent.change(dialog.getByLabelText('create.when'), { target: { value: 'children' } });
+    const scope = dialog.getByLabelText('create.children_scope') as HTMLSelectElement;
+    await waitFor(() => expect(Array.from(scope.options).map((o) => o.value)).toEqual(['all', '1', '2']));
+    fireEvent.change(scope, { target: { value: '2' } });
+    submitWith(dialog, 'next stage');
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups', expect.objectContaining({
+        condition: { type: 'children_done', stage: 2 },
+      })),
+    );
+  });
+
+  it('waits for a linked PR, and for an issue field to take a value', async () => {
+    api.get.mockImplementation(async (path: string) => (path.endsWith('child_done') ? Promise.reject(new Error('x')) : []));
+    let dialog = await openForm();
+    fireEvent.change(dialog.getByLabelText('create.when'), { target: { value: 'pull_request' } });
+    fireEvent.change(dialog.getByLabelText('create.cond_pr'), { target: { value: 'merged' } });
+    submitWith(dialog, 'ship it');
+    await waitFor(() =>
+      expect(api.post).toHaveBeenLastCalledWith('/team/v1/issues/i1/wakeups', expect.objectContaining({
+        condition: { type: 'pull_request', event: 'merged' },
+      })),
+    );
+    cleanup();
+
+    dialog = await openForm();
+    fireEvent.change(dialog.getByLabelText('create.when'), { target: { value: 'field' } });
+    fireEvent.change(dialog.getByLabelText('create.field_kind'), { target: { value: 'property' } });
+    const properties = dialog.getByLabelText('create.choose_property') as HTMLSelectElement;
+    expect(Array.from(properties.options).map((o) => o.value)).toEqual(['', 'p1', 'p3']);
+    fireEvent.change(properties, { target: { value: 'p1' } });
+    fireEvent.change(dialog.getByLabelText('Severity'), { target: { value: 'o1' } });
+    submitWith(dialog, 'triage');
+    await waitFor(() =>
+      expect(api.post).toHaveBeenLastCalledWith('/team/v1/issues/i1/wakeups', expect.objectContaining({
+        condition: { type: 'issue_field', field: 'property', property_id: 'p1', value: 'o1' },
+      })),
+    );
+  });
+
+  it('tells the assignee it already runs on member comments', async () => {
+    api.get.mockImplementation(async (path: string) => (path.endsWith('child_done') ? Promise.reject(new Error('x')) : []));
+    const dialog = await openForm();
+    expect(dialog.queryByText(/create.assignee_comment_hint/)).toBeNull();
+    fireEvent.change(dialog.getByLabelText('create.when'), { target: { value: 'reply' } });
+    expect(dialog.getByText(/create.assignee_comment_hint/)).toBeTruthy();
   });
 });
 

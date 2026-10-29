@@ -1,4 +1,5 @@
 // Team · 事件唤醒：D-236 任务侧栏「唤醒」区新建、关闭、历史；设置·唤醒的默认开关。D-258 标题旁 chip 显示子任务完成的系统规则。
+// D-1802 / D-1803 新建唤醒的条件：其他任务、子任务阶段、关联 PR、任务字段。
 // 团队空间、数字员工、任务经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, pickOption, press, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -132,4 +133,115 @@ test(acc.case('D-258', '父任务标题旁写着负责人在等第几阶段完�
 
   await api('PUT', `/team/v1/issues/${parent.id}/system-wakeups/child_done`, { token: me.token, body: { enabled: false } });
   await until(async () => (await chip.count()) === 0, '关掉系统规则后标题旁的 chip 还在');
+});
+
+async function teamWithEmployee() {
+  const me = await login(USER, PASSWORD);
+  const name = accName('team');
+  const space = await api('POST', '/team/v1/spaces', { token: me.token, body: { name, slug: name } });
+  const emps = [];
+  cleanups.push(async () => {
+    await api('DELETE', `/team/v1/spaces/${space.id}`, { token: me.token });
+    for (const e of emps) {
+      await admin('admin_operator_node_data_cleanup', { name: e.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+      await admin('admin_operator_delete', { name: e.username });
+    }
+  });
+  const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+    token: me.token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
+  });
+  emps.push(emp);
+  return { me, space, emp, issues: `/team/v1/spaces/${space.id}/issues` };
+}
+
+async function openCreateWakeup(section, emp) {
+  await press(section.getByRole('button', { name: '新建唤醒', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '新建唤醒' });
+  await dialog.getByLabel('唤醒', { exact: true }).selectOption(emp.id);
+  return dialog;
+}
+
+async function submitWakeup(dialog) {
+  await dialog.getByLabel('唤醒后要做什么', { exact: true }).fill('acc-按条件唤醒');
+  await press(dialog.getByRole('button', { name: '创建', exact: true }));
+}
+
+test(acc.case('D-1802', '新建唤醒选「其他任务的状态变化」：没选任务不让创建，选了任务和状态后侧栏写「等 <编号> 结束」'), async () => {
+  const { me, space, emp, issues } = await teamWithEmployee();
+  const first = await api('POST', issues, { token: me.token, body: { title: accName('first') } });
+  const second = await api('POST', issues, { token: me.token, body: { title: accName('second') } });
+
+  await go(page, `#/team/${space.id}/issues/${second.id}`);
+  const section = page.getByRole('region', { name: '唤醒', exact: true });
+  await section.waitFor();
+  const dialog = await openCreateWakeup(section, emp);
+  await dialog.getByLabel('当', { exact: true }).selectOption('other_issue');
+  await submitWakeup(dialog);
+  await dialog.getByText('请选择一个任务。').waitFor();
+  assert.equal((await api('GET', `/team/v1/issues/${second.id}/wakeups`, { token: me.token })).length, 0, '没选任务却建出了唤醒');
+
+  await press(dialog.getByRole('button', { name: '选择任务', exact: true }));
+  await press(dialog.getByRole('option', { name: new RegExp(first.title) }));
+  await dialog.getByLabel('状态', { exact: true }).selectOption('ended');
+  await press(dialog.getByRole('button', { name: '创建', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+
+  const rows = section.getByTestId('wakeup-row');
+  await until(async () => (await rows.count()) === 1, '新建后侧栏没有出现这条唤醒');
+  const text = await rows.first().innerText();
+  assert.ok(text.includes(`等 ${first.identifier} 结束`), `行上没写在等哪个任务：${text}`);
+  const saved = await api('GET', `/team/v1/issues/${second.id}/wakeups`, { token: me.token });
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].kind, 'event');
+  assert.deepEqual(
+    { type: saved[0].condition.type, issue_id: saved[0].condition.issue_id, state: saved[0].condition.state },
+    { type: 'other_issue', issue_id: first.id, state: 'ended' },
+  );
+});
+
+test(acc.case('D-1803', '新建唤醒的「子任务完成 / 关联 PR / 任务字段」三类条件：可选第几阶段、PR 合并、状态值，侧栏写出在等什么'), async () => {
+  const { me, space, emp, issues } = await teamWithEmployee();
+  const parent = await api('POST', issues, {
+    token: me.token, body: { title: accName('parent'), assignee_type: 'employee', assignee_id: emp.id, suppress_run: true },
+  });
+  for (const stage of [1, 2]) {
+    await api('POST', issues, { token: me.token, body: { title: accName(`child-${stage}`), parent_id: parent.id, stage } });
+  }
+
+  await go(page, `#/team/${space.id}/issues/${parent.id}`);
+  const section = page.getByRole('region', { name: '唤醒', exact: true });
+  await section.waitFor();
+  const rows = section.getByTestId('wakeup-row');
+
+  let dialog = await openCreateWakeup(section, emp);
+  await dialog.getByLabel('当', { exact: true }).selectOption('children');
+  const scope = dialog.getByLabel('范围', { exact: true });
+  await until(async () => (await scope.locator('option').allInnerTexts()).join('|') === '全部子任务|第 1 阶段|第 2 阶段', '范围里没列出子任务用到的阶段');
+  await scope.selectOption({ label: '第 2 阶段' });
+  await submitWakeup(dialog);
+  await dialog.waitFor({ state: 'detached' });
+  await until(async () => (await rows.count()) === 1, '没出现「等第 2 阶段完成」这条');
+
+  dialog = await openCreateWakeup(section, emp);
+  await dialog.getByLabel('当', { exact: true }).selectOption('pull_request');
+  await dialog.getByLabel('关联 PR 的检查结束', { exact: true }).selectOption('merged');
+  await submitWakeup(dialog);
+  await dialog.waitFor({ state: 'detached' });
+  await until(async () => (await rows.count()) === 2, '没出现「等 PR 合并」这条');
+
+  dialog = await openCreateWakeup(section, emp);
+  await dialog.getByLabel('当', { exact: true }).selectOption('field');
+  await dialog.getByLabel('选择状态', { exact: true }).selectOption('in_review');
+  await submitWakeup(dialog);
+  await dialog.waitFor({ state: 'detached' });
+  await until(async () => (await rows.count()) === 3, '没出现「等状态变为…」这条');
+
+  const text = (await rows.allInnerTexts()).join('\n');
+  for (const expected of ['等第 2 阶段完成', '等 PR 合并', '等状态变为']) assert.ok(text.includes(expected), `侧栏没写「${expected}」：${text}`);
+  const saved = await api('GET', `/team/v1/issues/${parent.id}/wakeups`, { token: me.token });
+  const conditions = saved.map((w) => w.condition).sort((a, b) => a.type.localeCompare(b.type));
+  assert.deepEqual(conditions.map((c) => c.type), ['children_done', 'issue_field', 'pull_request']);
+  assert.equal(conditions[0].stage, 2);
+  assert.deepEqual({ field: conditions[1].field, value: conditions[1].value }, { field: 'status', value: 'in_review' });
+  assert.equal(conditions[2].event, 'merged');
 });

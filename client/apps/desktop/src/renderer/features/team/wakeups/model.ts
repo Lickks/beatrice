@@ -308,12 +308,25 @@ export function eventLabel(t: TFunction, event: string, agent?: string): string 
 }
 
 // ---------------------------------------------------------------------------
-// 新建表单（Multica wakeup-draft.ts 的子集：时间 / 定期检查 / 有人回复 / 运行结束 / 自定义事件）
+// 新建表单（照 Multica wakeup-draft.ts）
 // ---------------------------------------------------------------------------
 
-export type DraftCondition = 'at' | 'recurring' | 'reply' | 'run_end' | 'custom';
+export type DraftCondition =
+  | 'at'
+  | 'recurring'
+  | 'reply'
+  | 'field'
+  | 'run_end'
+  | 'children'
+  | 'pull_request'
+  | 'other_issue'
+  | 'custom';
+export type DraftField = 'status' | 'assignee' | 'label' | 'property';
+export type OtherIssueState = 'done' | 'ended' | 'in_review';
 export const WAIT_DAYS = [1, 3, 7, 30] as const;
 export const MAX_FIRES = [5, 10, 20, 50] as const;
+/** 属性条件按值全等比较，只有存标量值的类型才可能命中 */
+export const PROPERTY_CONDITION_TYPES = ['text', 'number', 'select', 'checkbox', 'date', 'url'] as const;
 
 export interface WakeupDraft {
   condition: DraftCondition | null;
@@ -328,6 +341,17 @@ export interface WakeupDraft {
   /** '' = 任意数字员工 */
   runEmployeeId: string;
   events: string[];
+  field: DraftField;
+  /** 状态 key、标签 id 或属性 id，看 field */
+  fieldTarget: string;
+  /** 属性的值；单选属性存选项 id */
+  fieldValue: string;
+  assignee: { type: 'member' | 'employee' | 'squad'; id: string } | null;
+  /** null = 全部子任务 */
+  stage: number | null;
+  prEvent: 'checks_finished' | 'merged';
+  otherIssue: { id: string; identifier: string } | null;
+  otherState: OtherIssueState;
   employeeId: string;
   instruction: string;
   mode: 'once' | 'continuous';
@@ -337,7 +361,15 @@ export interface WakeupDraft {
   timezone: string;
 }
 
-export type DraftError = 'missing_condition' | 'missing_agent' | 'missing_events' | 'instruction_invalid' | 'future_time' | 'until_future';
+export type DraftError =
+  | 'missing_condition'
+  | 'missing_value'
+  | 'missing_issue'
+  | 'missing_agent'
+  | 'missing_events'
+  | 'instruction_invalid'
+  | 'future_time'
+  | 'until_future';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 export const localDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -354,6 +386,14 @@ export function emptyDraft(employeeId: string, timezone: string, now = new Date(
     replyActor: null,
     runEmployeeId: '',
     events: [],
+    field: 'status',
+    fieldTarget: '',
+    fieldValue: '',
+    assignee: null,
+    stage: null,
+    prEvent: 'checks_finished',
+    otherIssue: null,
+    otherState: 'done',
     employeeId,
     instruction: '',
     mode: 'once',
@@ -366,8 +406,63 @@ export function emptyDraft(employeeId: string, timezone: string, now = new Date(
 
 export const isEventCondition = (c: DraftCondition | null) => !!c && c !== 'at' && c !== 'recurring';
 
+/** 唤醒的就是任务负责人、又在等成员的评论：成员评论本来就会起运行，这条规则只会并进那一次。 */
+export function wakesAssigneeOnComments(d: Pick<WakeupDraft, 'condition' | 'replyActor' | 'events' | 'employeeId'>, assigneeEmployeeId: string): boolean {
+  if (!assigneeEmployeeId || d.employeeId !== assigneeEmployeeId) return false;
+  if (d.condition === 'reply') return d.replyActor?.type !== 'employee';
+  return d.condition === 'custom' && d.events.includes('comment.created');
+}
+
+/** 属性值按属性类型转成存储形态：勾选框是布尔，数字是数字，其余是字符串 */
+export function propertyConditionValue(type: string | undefined, raw: string): unknown {
+  if (type === 'checkbox') return raw === 'true';
+  if (type === 'number') {
+    const n = Number(raw);
+    return raw.trim() !== '' && Number.isFinite(n) ? n : raw;
+  }
+  return raw;
+}
+
+/** 由服务端按任务当前状态判断的条件（`condition` 字段）；不是这类条件时返回 null。 */
+function platformCondition(d: WakeupDraft, propertyType?: string): { condition: WakeupCondition } | { error: DraftError } | null {
+  switch (d.condition) {
+    case 'field':
+      if (d.field === 'assignee') {
+        return d.assignee
+          ? { condition: { type: 'issue_field', field: 'assignee', assignee_type: d.assignee.type, assignee_id: d.assignee.id } }
+          : { error: 'missing_value' };
+      }
+      if (!d.fieldTarget) return { error: 'missing_value' };
+      if (d.field === 'status') return { condition: { type: 'issue_field', field: 'status', value: d.fieldTarget } };
+      if (d.field === 'label') return { condition: { type: 'issue_field', field: 'label', label_id: d.fieldTarget } };
+      if (!d.fieldValue.trim()) return { error: 'missing_value' };
+      return {
+        condition: {
+          type: 'issue_field',
+          field: 'property',
+          property_id: d.fieldTarget,
+          value: propertyConditionValue(propertyType, d.fieldValue.trim()),
+        },
+      };
+    case 'children':
+      return { condition: d.stage ? { type: 'children_done', stage: d.stage } : { type: 'children_done' } };
+    case 'pull_request':
+      return { condition: { type: 'pull_request', event: d.prEvent } };
+    case 'other_issue':
+      return d.otherIssue
+        ? { condition: { type: 'other_issue', issue_id: d.otherIssue.id, state: d.otherState } }
+        : { error: 'missing_issue' };
+    default:
+      return null;
+  }
+}
+
 /** 把表单选择映射成创建接口的请求体；服务端会再校验一遍。 */
-export function buildWakeupInput(d: WakeupDraft, now = new Date()): { input: Record<string, unknown> } | { error: DraftError } {
+export function buildWakeupInput(
+  d: WakeupDraft,
+  now = new Date(),
+  propertyType?: string,
+): { input: Record<string, unknown> } | { error: DraftError } {
   if (!d.condition) return { error: 'missing_condition' };
   if (!d.employeeId) return { error: 'missing_agent' };
   const instruction = d.instruction.trim();
@@ -402,7 +497,11 @@ export function buildWakeupInput(d: WakeupDraft, now = new Date()): { input: Rec
     on_timeout: d.onTimeout,
   };
   if (d.mode === 'continuous') input.max_fires = d.maxFires;
-  if (d.condition === 'reply') {
+  const platform = platformCondition(d, propertyType);
+  if (platform && 'error' in platform) return { error: platform.error };
+  if (platform) {
+    input.condition = platform.condition;
+  } else if (d.condition === 'reply') {
     input.event_types = ['comment.created'];
     if (d.replyActor) {
       input.filter_actor_type = d.replyActor.type;

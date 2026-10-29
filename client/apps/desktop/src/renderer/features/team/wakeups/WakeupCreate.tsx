@@ -4,7 +4,7 @@
  * 任务侧栏里是挂在「+」旁边的侧边浮层（Ctrl/⌘+Enter 创建），不盖住任务；表单本体 WakeupCreateForm 也给空间清单的新建用。
  */
 import { Plus } from 'lucide-react';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -26,20 +26,13 @@ import {
   MAX_FIRES,
   WAIT_DAYS,
   wakeupsPath,
+  wakesAssigneeOnComments,
   type DraftCondition,
   type WakeupDraft,
 } from './model';
+import { ConditionParams, Row } from './ConditionParams';
 
 const DATE_INPUT = 'h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 text-13';
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="grid grid-cols-[88px_minmax(0,1fr)] items-center gap-2 text-13">
-      <span className="text-[var(--text-secondary)]">{label}</span>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">{children}</div>
-    </label>
-  );
-}
 
 export function WakeupCreateForm({
   issueId,
@@ -65,7 +58,9 @@ export function WakeupCreateForm({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const built = buildWakeupInput(draft);
+    const propertyType =
+      draft.field === 'property' ? catalog.properties.find((p) => p.id === draft.fieldTarget)?.type : undefined;
+    const built = buildWakeupInput(draft, new Date(), propertyType);
     if ('error' in built) {
       setError(t(`create.${built.error}`));
       return;
@@ -110,11 +105,17 @@ export function WakeupCreateForm({
               { value: 'at', label: t('create.cond_at'), group: t('create.group_time') },
               { value: 'recurring', label: t('create.cond_recurring'), group: t('create.group_time') },
               { value: 'reply', label: t('create.cond_reply'), group: t('create.group_collaboration') },
+              { value: 'field', label: t('create.cond_field'), group: t('create.group_collaboration') },
               { value: 'run_end', label: t('create.cond_run_end'), group: t('create.group_runs') },
+              { value: 'children', label: t('create.cond_children'), group: t('create.group_runs') },
+              { value: 'pull_request', label: t('create.cond_pr'), group: t('create.group_linked') },
+              { value: 'other_issue', label: t('create.cond_issue'), group: t('create.group_linked') },
               { value: 'custom', label: t('create.cond_custom') },
             ]}
           />
         </Row>
+
+        <ConditionParams issueId={issueId} draft={draft} set={set} />
 
         {draft.condition === 'at' && (
           <Row label={t('create.time')}>
@@ -249,6 +250,12 @@ export function WakeupCreateForm({
             ]}
           />
         </Row>
+
+        {wakesAssigneeOnComments(draft, defaultEmployeeId) && (
+          <p className="rounded-lg bg-[var(--surface-hover)] px-2.5 py-2 text-12 text-[var(--text-secondary)]">
+            {t('create.assignee_comment_hint', { name: agentName })}
+          </p>
+        )}
 
         <Textarea
           aria-label={t('instruction_title')}
