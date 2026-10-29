@@ -134,6 +134,29 @@ export default function EnginesTab({
     </>;
   };
 
+  /** 账号池：池目录里挂了额外账号时才有。用户按账号分，号用满了节点自动把人挪走。 */
+  const pool = (engine: EngineKey) => {
+    const rows = rowsOf(stateOf(engine), "pool");
+    if (!rows.length) return null;
+    return <>
+      <h3 className="sub-title">订阅账号池</h3>
+      <div className="nw-tw"><table className="nw-table">
+        <thead><tr><th>账号</th><th>登录</th><th className="r">5 小时用量</th><th>状态</th><th className="r">分到的用户</th></tr></thead>
+        <tbody>{rows.map((row) => {
+          const used = number(row.five_hour);
+          const until = number(row.exhausted_until);
+          return <tr key={String(row.account)}>
+            <td className="main"><code>{String(row.account)}</code></td>
+            <td>{row.configured === true ? "已登录" : "未登录"}</td>
+            <td className="r">{used === null ? "未知" : `${used.toFixed(0)}%`}</td>
+            <td>{row.configured !== true ? "不可用" : until ? <StatusDot tone="bad">用满，{time(until * 1000)} 重置</StatusDot> : <StatusDot tone="ok">可用</StatusDot>}</td>
+            <td className="r">{number(row.operators) ?? 0}</td>
+          </tr>;
+        })}</tbody>
+      </table></div>
+    </>;
+  };
+
   const engineBlock = (engine: EngineKey) => {
     const state = stateOf(engine);
     const bucket = catalogOf(engine);
@@ -170,6 +193,7 @@ export default function EnginesTab({
         {mode === "gateway" && pick(sub, "configured") === true && <Note value={`${label} 订阅已同步，但当前是网关认证。到「设置 → 模型与认证」切换后才会使用。`} />}
         {pick(sub, "host_store.mounted") === true && pick(sub, "host_store.writable") !== true && <Note value={String(pick(sub, "host_store.reason") || `宿主 ${label} 登录目录不可写，请以读写方式挂载 ${cred.dir}。`)} />}
         {quota(engine)}
+        {pool(engine)}
       </Section>
 
       <Section title={`${label} 模型目录`} desc={`来源 ${bucket.source ? enumLabel(bucket.source) : "还没探过"} · ${bucket.count ?? "不可用"} 个模型`} flush
