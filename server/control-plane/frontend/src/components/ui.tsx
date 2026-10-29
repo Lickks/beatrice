@@ -406,3 +406,83 @@ export function usePersistedState<T>(key: string, initial: T): [T, (v: T) => voi
   };
   return [v, set];
 }
+
+// ── 信息层次：区块（标题在卡片外）、字段网格（标签在上值在下）、关键数字
+/** 页面里的一块：L2 标题在卡片外，卡片内没有标题栏。plain=true 时不包卡片（内容自己是表格卡片或网格）。 */
+export function Section({
+  title,
+  desc,
+  actions,
+  children,
+  plain,
+  flush,
+  className = "",
+}: {
+  title?: ReactNode;
+  desc?: ReactNode;
+  actions?: ReactNode;
+  children: ReactNode;
+  plain?: boolean;
+  /** 卡片无内边距（里面直接放表格 / 列表） */
+  flush?: boolean;
+  className?: string;
+}) {
+  return (
+    <section className={`section ${className}`}>
+      {(title || actions) && (
+        <header className="section-head">
+          <div className="section-title">
+            {title && <h2>{title}</h2>}
+            {desc && <p>{desc}</p>}
+          </div>
+          {actions && <div className="section-actions">{actions}</div>}
+        </header>
+      )}
+      {plain ? children : <div className={`card section-card${flush ? " flush" : ""}`}>{children}</div>}
+    </section>
+  );
+}
+
+/** 字段网格：每个 Field 标签在上、值在下，自动排列，不画线。 */
+export function Fields({ children, min = 160 }: { children: ReactNode; min?: number }) {
+  return (
+    <dl className="fields" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${min}px, 1fr))` }}>
+      {children}
+    </dl>
+  );
+}
+
+export function Field({ label, children, hint, strong, wide }: { label: ReactNode; children: ReactNode; hint?: ReactNode; strong?: boolean; wide?: boolean }) {
+  return (
+    <div className={`field${wide ? " wide" : ""}`}>
+      <dt>{label}</dt>
+      <dd className={strong ? "strong" : undefined}>{children}</dd>
+      {hint && <dd className="field-hint">{hint}</dd>}
+    </div>
+  );
+}
+
+/** 关键数字组：一页一组，放最上面。 */
+export function Stats({ children }: { children: ReactNode }) {
+  return <div className="stats">{children}</div>;
+}
+
+export function Stat({ label, value, unit, sub, onClick }: { label: ReactNode; value: ReactNode; unit?: ReactNode; sub?: ReactNode; onClick?: () => void }) {
+  const body = (
+    <>
+      <div className="stat-l">{label}</div>
+      <div className="stat-v">
+        {value}
+        {unit && <small>{unit}</small>}
+      </div>
+      {sub && <div className="stat-s">{sub}</div>}
+    </>
+  );
+  return onClick ? (
+    <button type="button" className="stat stat-btn" onClick={onClick}>
+      {body}
+    </button>
+  ) : (
+    <div className="stat">{body}</div>
+  );
+}

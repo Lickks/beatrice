@@ -676,3 +676,37 @@ button.op-card:hover:not(:disabled) { background: var(--hover-soft); border-colo
 .copyable { display: inline; padding: 0; margin: 0; height: auto; border: 0; background: none; color: inherit; font: inherit; font-weight: inherit; cursor: copy; text-align: left; }
 .copyable.mono { font-family: var(--mono); font-size: 12px; }
 .copyable:hover { color: var(--t1); text-decoration: underline dotted; text-underline-offset: 3px; }
+
+/* ═══════════════════════ 信息层次（见层次规范）═══════════════════════ */
+.page-title { font-size: 20px; }
+.page-count, .page-desc { font-size: 13px; }
+.page-body { gap: 28px; }
+.section { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; min-height: 28px; }
+.section-title { min-width: 0; }
+.section-title h2 { margin: 0; font-size: 15px; font-weight: 500; line-height: 1.4; color: var(--t1); }
+.section-title p { margin: 2px 0 0; font-size: 12px; line-height: 1.5; color: var(--t3); }
+.section-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.section-card { padding: 20px; }
+.section-card.flush { padding: 0; overflow: hidden; }
+.section-card > .sub-title { margin: 0 0 12px; font-size: 12px; font-weight: 500; color: var(--t3); }
+.section-card > * + .sub-title { margin-top: 24px; }
+.fields { display: grid; gap: 20px 32px; margin: 0; }
+.field { min-width: 0; }
+.field.wide { grid-column: 1 / -1; }
+.field dt { margin: 0 0 4px; font-size: 12px; line-height: 1.4; color: var(--t3); }
+.field dd { margin: 0; font-size: 14px; line-height: 1.5; color: var(--t1); overflow-wrap: anywhere; }
+.field dd.strong { font-size: 15px; font-weight: 500; }
+.field dd.field-hint { margin-top: 2px; font-size: 12px; color: var(--t4); }
+.field .inline-select-value { font-size: 14px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 24px 32px; padding: 4px 0; }
+.stat { min-width: 0; text-align: left; }
+button.stat-btn { display: block; height: auto; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font-weight: 400; white-space: normal; }
+button.stat-btn:hover:not(:disabled) { background: none; }
+button.stat-btn:hover .stat-v { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 4px; }
+.stat-l { font-size: 12px; color: var(--t3); }
+.stat-v { margin-top: 6px; font-size: 26px; font-weight: 500; line-height: 1.2; color: var(--t1); font-variant-numeric: tabular-nums; }
+.stat-v small { margin-left: 4px; font-size: 13px; font-weight: 400; color: var(--t3); }
+.stat-s { margin-top: 4px; font-size: 12px; color: var(--t3); }
+.section-card.flush table th:first-child, .section-card.flush table td:first-child, .section-card.flush .gr { padding-left: 20px; }
+.section-card.flush table th:last-child, .section-card.flush table td:last-child, .section-card.flush .gr { padding-right: 20px; }
