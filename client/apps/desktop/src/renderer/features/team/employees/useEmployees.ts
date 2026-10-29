@@ -14,12 +14,6 @@ const NO_MEMBERS: SpaceMember[] = [];
 const NO_EMPLOYEES: TeamEmployee[] = [];
 const NO_RUNS: EmployeeRun[] = [];
 
-const REFRESH_PREFIXES = ['employee:', 'run:', 'member:'];
-
-export function isEmployeeEvent(type: string): boolean {
-  return type === 'reset' || REFRESH_PREFIXES.some((p) => type.startsWith(p));
-}
-
 export function useSpaceMembers(spaceId: string): SpaceMember[] {
   return useQuery(memberListOptions(spaceId), teamQueryClient).data ?? NO_MEMBERS;
 }

@@ -2,11 +2,9 @@
  * Team Skills 的类型与小工具（控制面接口见 server/control-plane/awb_cp/team/skills.py）。
  */
 import type { TFunction } from 'i18next';
-import { useCallback, useEffect, useState } from 'react';
 
 import { matchesPinyin } from '../employees/activity';
-import { decodeTeamError, teamApi } from '../api';
-import { useTeamEvents } from '../events';
+import { decodeTeamError } from '../api';
 
 export type SkillOriginType = 'github' | 'skills_sh' | 'clawhub' | 'runtime_local';
 
@@ -259,30 +257,3 @@ export function readFileBase64(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
-
-/** 取数据并在相关实时事件（skill:* / employee:* / reset）后重取。 */
-export function useTeamResource<T>(path: string | null, initial: T, refetchOn: (type: string) => boolean) {
-  const [data, setData] = useState<T>(initial);
-  const [error, setError] = useState<unknown>(null);
-  const [loading, setLoading] = useState(true);
-
-  const refresh = useCallback(() => {
-    if (!path) return;
-    teamApi
-      .get<T>(path)
-      .then((value) => {
-        setData(value);
-        setError(null);
-      })
-      .catch(setError)
-      .finally(() => setLoading(false));
-  }, [path]);
-
-  useEffect(refresh, [refresh]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset' || refetchOn(e.type)) refresh();
-  });
-  return { data, error, loading, refresh, setData };
-}
-
-export const isSkillOrEmployeeEvent = (type: string) => type.startsWith('skill:') || type.startsWith('employee:');
