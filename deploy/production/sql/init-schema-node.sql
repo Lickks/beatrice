@@ -87,9 +87,7 @@ CREATE TABLE IF NOT EXISTS turns (
     KEY idx_turn_sess (session_id),
     KEY idx_turn_op (operator_id),
     KEY idx_turn_op_created (operator_id, created_at),
-    KEY idx_turn_created (created_at),
-    CONSTRAINT fk_turn_sess FOREIGN KEY (session_id) REFERENCES sessions(id),
-    CONSTRAINT fk_turn_op FOREIGN KEY (operator_id) REFERENCES operators(id)
+    KEY idx_turn_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='按轮用量与费用；按人按日汇总走 idx_turn_op_created，全局按时间窗口的报表走 idx_turn_created';
 
 CREATE TABLE IF NOT EXISTS compliance_hits (

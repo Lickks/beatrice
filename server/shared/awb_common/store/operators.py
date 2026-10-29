@@ -208,8 +208,8 @@ class OperatorMixin:
     def delete_operator(self, name_or_id: str, *, keep_history: bool = False) -> Operator | None:
         """物理删除一个 operator 的业务数据行。
 
-        ``keep_history`` 留下四张历史汇总：账号迁走后，它在本节点的历史用量仍属于本节点，
-        管理端把各节点相加才得到全历史。
+        ``keep_history`` 留下用量明细（turns / compliance_hits）和四张历史汇总：账号迁走后，
+        它在本节点的历史用量仍属于本节点，管理端把各节点相加才得到全历史。
 
         调用方负责先停 runtime、再删 Linux 用户与 personal_root 目录。
         返回删除前的 Operator 行；不存在返回 None。
@@ -223,8 +223,9 @@ class OperatorMixin:
         if not op:
             return None
         with LEDGER_MAINTENANCE_LOCK, self._session() as s:
-            s.execute(delete(TurnRow).where(TurnRow.operator_id == op.id))
-            s.execute(delete(ComplianceHitRow).where(ComplianceHitRow.operator_id == op.id))
+            if not keep_history:
+                s.execute(delete(TurnRow).where(TurnRow.operator_id == op.id))
+                s.execute(delete(ComplianceHitRow).where(ComplianceHitRow.operator_id == op.id))
             s.execute(delete(UsageBindingRow).where(UsageBindingRow.operator_id == op.id))
             s.execute(delete(SessionRow).where(SessionRow.operator_id == op.id))
             s.execute(delete(WorkspaceRow).where(WorkspaceRow.operator_id == op.id))
@@ -238,6 +239,29 @@ class OperatorMixin:
                     s.execute(delete(summary_model).where(summary_model.operator_id == op.id))
             s.execute(delete(OperatorRow).where(OperatorRow.id == op.id))
         return op
+
+    def purge_orphan_usage_history(self, known_ids: set[str]) -> int:
+        """删掉账号已不在本节点、控制面也已删除的账号留下的用量明细与汇总，返回删掉的行数。
+
+        账号迁走后源节点留着它的历史用量；控制面删号之后这些行就没有主了，由孤儿清理收走。
+        """
+        with LEDGER_MAINTENANCE_LOCK, self._session() as s:
+            keep = set(known_ids) | set(s.scalars(select(OperatorRow.id)).all())
+            removed = 0
+            for model in (
+                TurnRow,
+                ComplianceHitRow,
+                UsageDailyRow,
+                UsageTurnGroupDayRow,
+                UsageSessionDayRow,
+                ComplianceDailyRow,
+            ):
+                orphans = set(s.scalars(select(model.operator_id).distinct()).all()) - keep
+                if orphans:
+                    removed += s.execute(
+                        delete(model).where(model.operator_id.in_(orphans))
+                    ).rowcount
+        return int(removed)
 
     def set_operator_os_binding(
         self,

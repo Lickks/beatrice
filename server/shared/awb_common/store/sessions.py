@@ -8,11 +8,15 @@ from sqlalchemy import delete, func, or_, select, update
 
 from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
 from awb_common.store.models import (
+    ComplianceDailyRow,
     ComplianceHitRow,
     OperatorRow,
     SessionRow,
     TurnRow,
     UsageBindingRow,
+    UsageDailyRow,
+    UsageSessionDayRow,
+    UsageTurnGroupDayRow,
     WorkspaceRow,
     _row_dict,
 )
@@ -203,11 +207,26 @@ class SessionMixin:
         with self._session() as s:
             s.execute(stmt)
 
+    def clear_operator_session_rows(self, operator: Operator) -> dict[str, int]:
+        """只删该账号的会话、工作区登记和记账绑定，用量明细与汇总一律不碰。
+
+        迁移失败回滚清目标节点走这条：用量历史属于本节点，不能跟着回滚一起删。
+        """
+        with LEDGER_MAINTENANCE_LOCK, self._session() as s:
+            s.execute(delete(UsageBindingRow).where(UsageBindingRow.operator_id == operator.id))
+            sessions = s.execute(
+                delete(SessionRow).where(SessionRow.operator_id == operator.id)
+            ).rowcount
+            workspaces = s.execute(
+                delete(WorkspaceRow).where(WorkspaceRow.operator_id == operator.id)
+            ).rowcount
+        return {"sessions": int(sessions or 0), "workspaces": int(workspaces or 0)}
+
     def clear_operator_sessions(self, operator: Operator) -> dict[str, int]:
         """Delete one operator's session ledger, preserving workspaces.
 
-        迁移失败回滚走这条路径；raw compliance 也要清掉。四张历史汇总不碰：它们按
-        节点各存各的，不随迁移搬运。整段与 compactor 串行并在一个事务内提交。
+        管理端「清理节点数据」选会话范围走这条：用量明细、raw compliance 与四张历史汇总
+        一并清掉。整段与 compactor 串行并在一个事务内提交。
         """
         with LEDGER_MAINTENANCE_LOCK, self._session() as s:
             session_ids = s.scalars(
@@ -223,8 +242,19 @@ class SessionMixin:
                 sessions = s.execute(
                     delete(SessionRow).where(SessionRow.id.in_(session_ids))
                 ).rowcount
+            summaries = 0
+            for summary_model in (
+                UsageDailyRow,
+                UsageTurnGroupDayRow,
+                UsageSessionDayRow,
+                ComplianceDailyRow,
+            ):
+                summaries += s.execute(
+                    delete(summary_model).where(summary_model.operator_id == operator.id)
+                ).rowcount
         return {
             "turns": int(turns or 0),
             "compliance_hits": int(hits or 0),
             "sessions": int(sessions or 0),
+            "summaries": int(summaries or 0),
         }

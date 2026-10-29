@@ -1112,6 +1112,7 @@ class NodeOperations:
 
         只动两个条件同时满足的：本节点已不把它当在册账号（active=0），且控制面给的在册账号清单
         （id 和用户名）里没有它。迁到别的节点的账号在控制面仍在册，不会被误删。
+        账号迁走后本节点留着它的历史用量；控制面删号之后这些用量没有主了，也在这里清掉。
         """
         known = {str(item) for item in params.get("known") or [] if str(item).strip()}
         if not known:
@@ -1126,14 +1127,15 @@ class NodeOperations:
                 removed.append(operator.name)
             else:
                 failed.append({"name": operator.name, "error": str(result.get("error") or "")})
-        return {"ok": not failed, "removed": removed, "failed": failed}
+        history_rows = self.store.purge_orphan_usage_history(known)
+        return {"ok": not failed, "removed": removed, "failed": failed, "history_rows": history_rows}
 
     def user_data_cleanup(self, params: dict[str, Any]) -> dict[str, Any]:
         scopes_raw = params.get("scopes")
         if not isinstance(scopes_raw, list):
             raise NodeOpsError("scopes must be a list", "bad_params")
         scopes = {str(scope) for scope in scopes_raw}
-        allowed = {"runtime", "sessions", "workspaces", "files", "isolation", "account"}
+        allowed = {"runtime", "sessions", "workspaces", "ledger", "files", "isolation", "account"}
         if not scopes or scopes - allowed:
             raise NodeOpsError("unsupported or empty cleanup scopes", "bad_params")
         if "account" in scopes:
@@ -1141,12 +1143,14 @@ class NodeOperations:
                 raise NodeOpsError("account scope cannot be combined", "bad_params")
             return self._remove_account_keep_history(params)
         operator = self._operator(params)
-        stopped = self.admin._stop_operator_runtime(operator) if "runtime" in scopes or scopes & {"sessions", "workspaces", "files"} else {}
+        stopped = self.admin._stop_operator_runtime(operator) if "runtime" in scopes or scopes & {"sessions", "workspaces", "ledger", "files"} else {}
         deleted: dict[str, Any] = {}
         if "workspaces" in scopes:
             deleted.update(self.store.clear_operator_workspaces(operator))
         elif "sessions" in scopes:
             deleted.update(self.store.clear_operator_sessions(operator))
+        elif "ledger" in scopes:
+            deleted.update(self.store.clear_operator_session_rows(operator))
         if "files" in scopes:
             failed = wipe_personal_files(Path(operator.personal_root))
             if failed:

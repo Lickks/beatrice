@@ -25,6 +25,7 @@ class SchemaMixin:
         self._migrate_workspace_quota_column()
         self._migrate_compliance_engine_column()
         self._migrate_turns_created_index()
+        self._drop_turns_foreign_keys()
         self._migrate_usage_lifecycle_tables()
         self._restore_missing_indexes()
         self._drop_operator_control_plane_columns()
@@ -116,6 +117,22 @@ class SchemaMixin:
             for column in ("output_text", "error"):
                 if column in existing:
                     s.execute(text(f"ALTER TABLE turns DROP COLUMN {column}"))
+
+    def _drop_turns_foreign_keys(self) -> None:
+        """turns 不再外键到 sessions / operators。
+
+        账号迁走后源节点删掉会话和账号，明细作为本节点的历史用量留着，外键会挡住这一步。
+        索引不动。SQLite 只在测试里用，建表时已经没有外键。
+        """
+        if self.engine.dialect.name != "mysql":
+            return
+        names = {fk["name"] for fk in inspect(self.engine).get_foreign_keys("turns")}
+        stale = [name for name in ("fk_turn_sess", "fk_turn_op") if name in names]
+        if not stale:
+            return
+        drops = ", ".join(f"DROP FOREIGN KEY {name}" for name in stale)
+        with self._session() as s:
+            s.execute(text(f"ALTER TABLE turns {drops}"))
 
     def _migrate_workspace_quota_column(self) -> None:
         """Add per-operator quota override columns on DBs created before quotas."""

@@ -359,8 +359,6 @@ def _verify_counts(expected: dict[str, Any], actual: dict[str, Any]) -> None:
     for key in (
         "workspaces",
         "sessions",
-        "turns",
-        "compliance_hits",
     ):
         want = expected.get(key)
         if want is None:

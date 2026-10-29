@@ -114,9 +114,7 @@ CREATE TABLE `turns` (
   KEY `idx_turn_created` (`created_at`),
   KEY `idx_turn_op` (`operator_id`),
   KEY `idx_turn_op_created` (`operator_id`,`created_at`),
-  KEY `idx_turn_sess` (`session_id`),
-  CONSTRAINT `fk_turn_op` FOREIGN KEY (`operator_id`) REFERENCES `operators` (`id`),
-  CONSTRAINT `fk_turn_sess` FOREIGN KEY (`session_id`) REFERENCES `sessions` (`id`)
+  KEY `idx_turn_sess` (`session_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;

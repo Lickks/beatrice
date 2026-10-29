@@ -62,8 +62,6 @@ class FakeTransport:
         self.rows = {
             "workspaces": 1,
             "sessions": 2,
-            "turns": 3,
-            "compliance_hits": 4,
         }
         self.free_bytes: int | None = 100 * 1024**3
         self.user_bytes = 1024**3
@@ -143,8 +141,6 @@ def test_verify_counts_covers_all_migrated_ledger_tables() -> None:
     counts = {
         "workspaces": 1,
         "sessions": 2,
-        "turns": 3,
-        "compliance_hits": 4,
     }
     _verify_counts(counts, dict(counts))
 
@@ -157,7 +153,7 @@ def test_verify_counts_covers_all_migrated_ledger_tables() -> None:
         assert key in str(exc.value)
 
     # 旧版归档没有新增表计数时仍可迁移；兼容只看源端是否声明了该键。
-    _verify_counts({"workspaces": 1, "sessions": 2, "turns": 3}, counts)
+    _verify_counts({"workspaces": 1}, counts)
 
 
 def test_build_plan_blocks_same_node_and_offline(tmp_path: Path) -> None:

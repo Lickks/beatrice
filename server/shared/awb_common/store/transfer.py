@@ -2,11 +2,12 @@
 
 文件树那半边在 ``admin/operator_transfer.py``；这一层只管 MySQL 行。
 
-导入是「替换」语义：先清掉目标节点上该 operator 的 workspaces/sessions/turns、
-compliance_hits，再按外键顺序把源行插进去，id 原样保留（session/workspace 的 id 被 turns/会话映射
-引用，重新生成 id 会断链）。四张历史汇总（usage_daily / usage_turn_group_days /
-usage_session_days / compliance_daily）按节点各存各的，不导出、不导入、不清理：
-管理端把各节点用量相加，搬一份过去就双计了。``operators`` 行不重建——它由控制面投影在目标节点
+导入是「替换」语义：先清掉目标节点上该 operator 的 workspaces/sessions，再按外键顺序把源行
+插进去，id 原样保留（session 的 id 被引擎会话映射引用，重新生成 id 会断链）。
+
+用量明细（turns / compliance_hits）和四张历史汇总（usage_daily / usage_turn_group_days /
+usage_session_days / compliance_daily）按节点各存各的：不导出、不导入、不清理。历史用量属于
+它发生时所在的节点，管理端把各节点用量相加，搬一份过去就双计了。``operators`` 行不重建——它由控制面投影在目标节点
 先建好，这里只覆盖业务字段，绝不碰 ``unix_user/unix_uid/unix_gid``：那是目标节点
 自己 useradd 出来的身份，覆盖成源 uid 会让目录属主和 passwd 对不上。
 """
@@ -19,10 +20,8 @@ from typing import Any
 from sqlalchemy import delete, select, update
 
 from awb_common.store.models import (
-    ComplianceHitRow,
     OperatorRow,
     SessionRow,
-    TurnRow,
     WorkspaceRow,
     _row_dict,
 )
@@ -102,28 +101,10 @@ class TransferMixin:
                     .order_by(SessionRow.created_at)
                 ).all()
             ]
-            turns = [
-                _row_dict(r)
-                for r in s.scalars(
-                    select(TurnRow)
-                    .where(TurnRow.operator_id == operator.id)
-                    .order_by(TurnRow.created_at)
-                ).all()
-            ]
-            hits = [
-                _row_dict(r)
-                for r in s.scalars(
-                    select(ComplianceHitRow)
-                    .where(ComplianceHitRow.operator_id == operator.id)
-                    .order_by(ComplianceHitRow.created_at)
-                ).all()
-            ]
         return {
             "operator": operator_row,
             "workspaces": workspaces,
             "sessions": sessions,
-            "turns": turns,
-            "compliance_hits": hits,
         }
 
     def replace_operator_rows(
@@ -144,37 +125,17 @@ class TransferMixin:
 
         workspaces_in = list(rows.get("workspaces") or [])
         sessions_in = list(rows.get("sessions") or [])
-        turns_in = list(rows.get("turns") or [])
-        hits_in = list(rows.get("compliance_hits") or [])
 
         workspace_ids = {str(r.get("id") or "") for r in workspaces_in}
-        session_ids = {str(r.get("id") or "") for r in sessions_in}
         for sess in sessions_in:
             if str(sess.get("workspace_id") or "") not in workspace_ids:
                 raise TransferError(
                     f"session {sess.get('id')} references unknown workspace",
                     "transfer_orphan_session",
                 )
-        for turn in turns_in:
-            if str(turn.get("session_id") or "") not in session_ids:
-                raise TransferError(
-                    f"turn {turn.get('id')} references unknown session",
-                    "transfer_orphan_turn",
-                )
 
-        deleted = {
-            "turns": 0,
-            "compliance_hits": 0,
-            "sessions": 0,
-            "workspaces": 0,
-        }
+        deleted = {"sessions": 0, "workspaces": 0}
         with LEDGER_MAINTENANCE_LOCK, self._session() as s:
-            deleted["turns"] = s.execute(
-                delete(TurnRow).where(TurnRow.operator_id == operator.id)
-            ).rowcount
-            deleted["compliance_hits"] = s.execute(
-                delete(ComplianceHitRow).where(ComplianceHitRow.operator_id == operator.id)
-            ).rowcount
             deleted["sessions"] = s.execute(
                 delete(SessionRow).where(SessionRow.operator_id == operator.id)
             ).rowcount
@@ -218,21 +179,9 @@ class TransferMixin:
                 if str(values.get("status") or "") == "running":
                     values["status"] = "idle"
                 s.add(SessionRow(**values))
-            s.flush()
-            for row in turns_in:
-                values = dict(row)
-                values["operator_id"] = operator.id
-                s.add(TurnRow(**values))
-            s.flush()
-            for row in hits_in:
-                values = dict(row)
-                values["operator_id"] = operator.id
-                s.add(ComplianceHitRow(**values))
 
         return {
             "workspaces": len(workspaces_in),
             "sessions": len(sessions_in),
-            "turns": len(turns_in),
-            "compliance_hits": len(hits_in),
             "replaced": deleted,
         }

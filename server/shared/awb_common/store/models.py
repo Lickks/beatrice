@@ -203,12 +203,9 @@ class TurnRow(NodeBase):
     __table_args__ = _MYSQL_TABLE_ARGS
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    session_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("sessions.id", name="fk_turn_sess"), nullable=False
-    )
-    operator_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("operators.id", name="fk_turn_op"), nullable=False
-    )
+    # 不设外键：账号迁走后源节点删掉会话和账号，明细作为本节点的历史用量留着。
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    operator_id: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[str] = mapped_column(String(32), nullable=False)

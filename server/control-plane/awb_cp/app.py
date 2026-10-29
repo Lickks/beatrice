@@ -643,7 +643,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             return _node_admin_call(
                 node_id,
                 "user_data_cleanup",
-                {"user_id": user_id, "scopes": ["runtime", "sessions", "workspaces", "files"]},
+                {"user_id": user_id, "scopes": ["runtime", "ledger", "files"]},
                 timeout=COMMIT_TIMEOUT,
             )
 
@@ -886,7 +886,13 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         node_id = str(current.get("home_node_id") or "")
         if node_id:
             _node_admin_call(node_id, "user_delete", {"user_id": current["id"]}, timeout=TREE_DELETE_TIMEOUT)
-        return service.delete_operator(current["id"])
+        result = service.delete_operator(current["id"])
+        try:
+            # 账号迁走过的节点还留着它的历史用量，控制面一删号就没有主了，顺手收走。
+            _node_orphan_cleanup({})
+        except Exception:  # noqa: BLE001 —— 账号已删，清不掉的留给下次孤儿清理
+            log.warning("orphan usage cleanup after deleting %s failed", current["id"], exc_info=True)
+        return result
 
     def _node_orphan_cleanup(params: dict[str, Any]) -> dict[str, Any]:
         """清旧版删号留在节点上的账号残留。不给 node_id 就逐个在线节点清。"""

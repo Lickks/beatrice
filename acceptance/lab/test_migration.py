@@ -201,3 +201,38 @@ def test_cancel_during_precopy_leaves_account_untouched(cp: Cp, tmp_account, mig
     # 取消干净：再迁一次照常成功
     _migrate(cp, acct.username, migrated_cleanup)
     assert acct.login().login["node"]["id"] == _TARGET
+
+
+def _node_tokens(cp: Cp, username: str) -> dict[str, int]:
+    """管理端用量总览里，这个账号在各节点上各有多少 token。"""
+    usage = cp.must("admin_usage_overview", {"days": 2})
+    found: dict[str, int] = {}
+    for node in usage.get("per_node") or []:
+        for row in node.get("per_operator") or []:
+            if row.get("operator") == username:
+                found[str(node["node_id"])] = int(row["total_tokens"])
+    return found
+
+
+@pytest.mark.case("C-25")
+@pytest.mark.weekly
+def test_migration_keeps_usage_history_on_the_source_node(cp: Cp, tmp_account, migrated_cleanup) -> None:
+    acct = tmp_account("node_a")
+    node = acct.login()
+    ws = acc_name("ws")
+    node.must("workspace_create", {"name": ws})
+    sess = node.must("session_create", {"workspace": ws, "title": acc_name("c25"), "engine": "claude"})
+    node.must("usage_report", {"session_id": sess["id"], "model": "acc-c25", "usage": {"input_tokens": 1000, "output_tokens": 10}})
+    assert _node_tokens(cp, acct.username) == {"node_a": 1010}
+
+    migration_id = _start(cp, acct.username)
+    migration = _wait(cp, migration_id)
+    assert migration["state"] == "succeeded", migration
+    migrated_cleanup.append((acct.username, migration_id))
+
+    moved = acct.login()
+    moved.must("usage_report", {"session_id": sess["id"], "model": "acc-c25", "usage": {"input_tokens": 200, "output_tokens": 5}})
+    assert _node_tokens(cp, acct.username) == {"node_a": 1010, "node_b": 205}, "迁移前的用量留在旧节点，迁移后的记在新节点，不能翻倍"
+
+    cp.must("admin_operator_migrate_cleanup_source", {"name": acct.username, "migration_id": migration_id})
+    assert _node_tokens(cp, acct.username) == {"node_a": 1010, "node_b": 205}, "清理源节点数据不能带走旧节点的历史用量"
