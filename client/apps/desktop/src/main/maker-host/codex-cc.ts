@@ -146,7 +146,7 @@ export function buildAwbCodexMcpServersConfig(opts: {
   callbackEnv: Record<string, string> | null;
   /** 记忆分区键;null = 本会话不开记忆。与提示词侧拼 MEMORY.md 索引用的是同一个键。 */
   memoryScopeKey: string | null;
-  /** Solo 团队工具令牌已就绪(attachSoloTeamTools);false = 开关关了或没有团队空间,不挂。 */
+  /** Solo 团队工具令牌已就绪(attachSoloTeamTools);false = 开关关了,不挂。 */
   soloTeam: boolean;
 }): Record<string, unknown> {
   const config: Record<string, unknown> = {

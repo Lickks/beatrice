@@ -544,8 +544,8 @@ export async function openAwbCcQueryFactory(opts: {
     };
     log.info('awb beatrice_memory MCP injected', { sessionId, args: memoryArgs });
   }
-  // beatrice_team:Solo 会话以用户本人身份操作团队空间。开关关了或用户没有团队空间
-  // 时控制面不签令牌，整个不挂。条目静态（--session 现读令牌文件），令牌换新不用重起。
+  // beatrice_team:Solo 会话以用户本人身份操作团队空间。开关关了时控制面不签令牌，
+  // 整个不挂（没有团队空间也照挂）。条目静态（--session 现读令牌文件），令牌换新不用重起。
   const soloTeamMounted = await attachSoloTeamTools(sessionId);
   if (soloTeamMounted) {
     incomingMcp[BEATRICE_TEAM_MCP_SERVER] = {

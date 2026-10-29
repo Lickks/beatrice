@@ -3,8 +3,8 @@
  *
  * 引擎起（或接回）时向控制面要一枚绑定（用户, 会话）的短期令牌，经节点 RPC 写进
  * operator 的 `state/team/solo/<会话>.json`；MCP 条目是静态的（`--session <会话>`，每次
- * 调用现读该文件），所以接回旧进程、令牌换新都不用重起引擎。开关关了或用户没加入任何
- * 团队空间时控制面回 null，不挂 MCP。令牌不进日志。
+ * 调用现读该文件），所以接回旧进程、令牌换新都不用重起引擎。只有开关关了控制面才回 null、
+ * 不挂 MCP；用户还没加入团队空间也照挂（工具自己报「先 space_create」，建完同一会话直接可用）。令牌不进日志。
  *
  * 引擎中立：Claude（awb-cc.ts）与 Codex（codex-cc.ts）共用这里。
  */
@@ -37,7 +37,7 @@ function serialize<T>(sessionId: string, task: () => Promise<T>): Promise<T> {
 
 /**
  * 签令牌并写到节点。返回是否该挂 `beatrice_team`。
- * 开关关了 / 没有团队空间：清掉可能残留的令牌文件，返回 false。
+ * 开关关了：清掉可能残留的令牌文件，返回 false。
  * 控制面或节点出错：会话照常可用，只是这次不挂（返回 false）。
  */
 export function attachSoloTeamTools(sessionId: string): Promise<boolean> {

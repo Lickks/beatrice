@@ -1,6 +1,6 @@
 """Solo 会话以用户本人身份操作团队空间（ADR-0024 末尾一条）。
 
-- ``POST   /team/v1/me/solo-token``              ← ``{session_id}`` → ``{token}``；开关关了或用户没加入任何团队空间 → ``{token: null}``
+- ``POST   /team/v1/me/solo-token``              ← ``{session_id}`` → ``{token}``；开关关了 → ``{token: null}``（没加入任何团队空间也照签，用户可以靠 ``space_create`` 建第一个）
 - ``DELETE /team/v1/me/solo-token/{session_id}`` 会话关闭 / 删除时吊销
 - ``DELETE /team/v1/me/solo-token``              吊销本人全部 Solo 令牌
 
@@ -65,7 +65,7 @@ def issue_token(session: Session, user_id: str, session_id: str) -> str | None:
         raise TeamError("session_id required", "INVALID_ARGS")
     revoke(session, user_id, session_id)
     session.execute(delete(tm.TeamSoloToken).where(tm.TeamSoloToken.expires_at < iso()))
-    if not solo_enabled(session, user_id) or not user_spaces(session, user_id):
+    if not solo_enabled(session, user_id):
         return None
     token = new_token("tst")
     session.add(tm.TeamSoloToken(token_hash=sha256_hex(token), user_id=user_id, session_id=session_id,
@@ -87,7 +87,8 @@ def resolve(session: Session, token: str) -> str:
 def _space_of(session: Session, user_id: str, ref: Any) -> tm.TeamSpace:
     spaces = user_spaces(session, user_id)
     if not spaces:
-        raise TeamNotFound("you are not a member of any team space", "team_space_not_found")
+        raise TeamNotFound("you are not in any team space yet; create one first with space_create",
+                           "team_space_not_found")
     ref = str(ref or "").strip()
     if not ref:
         if len(spaces) == 1:

@@ -60,10 +60,26 @@ def test_space_selection_and_listing() -> None:
     assert e.call(token, "issue_list", {"space": "nope"}).status_code == 404
 
 
+def test_user_without_a_space_can_create_the_first_one_in_the_same_session() -> None:
+    e = SoloEnv()
+    token = e.solo_token(e.bob)  # bob 不在任何团队空间：照样签
+    assert token
+    assert e.ok(token, "space_list")["spaces"] == []
+    names = _all_names(e, token)
+    assert {"space_list", "space_create", "user_profile_get", "user_profile_update"} <= names
+    needs_space = e.call(token, "issue_list")
+    assert needs_space.status_code == 404 and needs_space.json()["code"] == "team_space_not_found"
+    assert "space_create" in needs_space.json()["error"]
+    assert e.ok(token, "user_profile_get")["id"] == e.bob["id"]
+    made = e.ok(token, "space_create", {"name": "Mine", "slug": "mine"})
+    # 同一枚令牌、不重起：建完马上能用别的工具（每次调用现查所在空间）
+    issue = e.ok(token, "issue_create", {"title": "first"})
+    assert issue["space_id"] == made["id"]
+
+
 def test_other_users_spaces_are_invisible() -> None:
     e = SoloEnv()
     token = e.solo_token(e.bob)
-    assert token is None  # bob 不在任何团队空间：不签
     r = e.h.client.post(f"/team/v1/spaces/{e.space}/members", json={"user_id": e.bob["id"], "role": "member"},
                         headers=e.alice["headers"])
     assert r.status_code in (200, 201), r.text

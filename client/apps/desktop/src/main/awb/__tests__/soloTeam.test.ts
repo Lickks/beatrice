@@ -33,7 +33,7 @@ describe('soloTeam', () => {
     expect(rpc).toHaveBeenCalledWith('team_solo_attach', { session_id: 's1', token: 'tst_x' });
   });
 
-  it('开关关了 / 没有空间(token=null): 清掉节点文件, 返回 false', async () => {
+  it('开关关了(token=null): 清掉节点文件, 返回 false', async () => {
     teamRequest.mockResolvedValue({ token: null });
     expect(await attachSoloTeamTools('s1')).toBe(false);
     expect(rpc).toHaveBeenCalledWith('team_solo_detach', { session_id: 's1' });
