@@ -616,6 +616,15 @@ export interface AgentDeps {
   ) => number | null;
 
   /**
+   * 该路由的模型所支持的推理强度档位(AWB 为 Server 模型目录的 efforts)。
+   * 返回 null / 缺省不注入 = 不覆盖,沿用 capabilities.availableModels 里的本地目录。
+   */
+  resolveModelEfforts?: (
+    providerId: string | null | undefined,
+    modelId: string,
+  ) => readonly Effort[] | null;
+
+  /**
    * Agent 起 session 时追加到 system prompt 末尾的字符串（host 注入）。
    * **本轮一阶段不消费**，仅占位。后续接通后 desktop 可以传项目级 prompt。
    */

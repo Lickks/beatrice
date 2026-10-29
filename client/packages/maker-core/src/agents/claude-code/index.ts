@@ -816,16 +816,23 @@ export class ClaudeCodeAgent extends BaseAgent {
     this.capabilities = this.buildCapabilities(CAPABILITIES);
   }
 
-  private sdkEffortForModel(model: string, effort: Effort): ClaudeSdkEffort | undefined {
-    const descriptor = this.capabilities.availableModels.find((m) => m.id === model);
-    if (descriptor && descriptor.efforts.length === 0) return undefined;
+  private sdkEffortForModel(
+    model: string,
+    effort: Effort,
+    serverEfforts?: readonly Effort[] | null,
+  ): ClaudeSdkEffort | undefined {
+    const supported = serverEfforts ?? this.capabilities.availableModels.find((m) => m.id === model)?.efforts;
+    if (supported && supported.length === 0) return undefined;
     return clampEffortForClaude(effort);
   }
 
-  private sdkMaxEffortFallbackForModel(model: string): Exclude<ClaudeSdkEffort, 'max'> {
-    const descriptor = this.capabilities.availableModels.find((m) => m.id === model);
-    if (!descriptor) return 'xhigh';
-    const supported = new Set(descriptor.efforts.map(clampEffortForClaude));
+  private sdkMaxEffortFallbackForModel(
+    model: string,
+    serverEfforts?: readonly Effort[] | null,
+  ): Exclude<ClaudeSdkEffort, 'max'> {
+    const efforts = serverEfforts ?? this.capabilities.availableModels.find((m) => m.id === model)?.efforts;
+    if (!efforts) return 'xhigh';
+    const supported = new Set(efforts.map(clampEffortForClaude));
     for (const candidate of ['xhigh', 'high', 'medium', 'low'] as const) {
       if (supported.has(candidate)) return candidate;
     }
@@ -834,9 +841,13 @@ export class ClaudeCodeAgent extends BaseAgent {
 
   /**
    * catalog id → SDK wire 串,[1m] 由目录 contextWindow 驱动(见 toSdkModelString)。
+   * serverWindow(AWB / ssh:// 会话的 Server 目录窗口)优先于本地目录;
    * 模型不在 capabilities(目录外/host 未注入)时窗口传 undefined → 走 legacy 兜底链。
    */
-  private sdkModelFor(model: string): string {
+  private sdkModelFor(model: string, serverWindow?: number | null): string {
+    if (typeof serverWindow === 'number' && serverWindow > 0) {
+      return toSdkModelString(model, serverWindow);
+    }
     const descriptor = this.capabilities.availableModels.find((m) => m.id === model);
     const window =
       descriptor && Number.isFinite(descriptor.contextWindow) && descriptor.contextWindow > 0
@@ -1123,11 +1134,21 @@ export class ClaudeCodeAgent extends BaseAgent {
 
     // 箭头别名捕获 this —— 下方 replayRuntimeDrift(普通 function)与 handle 对象
     // 字面量方法里没有类实例 this,统一经它取 wire 串。
-    const sdkModelFor = (model: string): string => this.sdkModelFor(model);
+    // AWB / ssh:// 会话的窗口与档位权威在 Server 目录(本地目录常缺该模型或不一致)。
+    const serverWindowFor = (model: string): number | null =>
+      awbBacked ? (this.deps.resolveModelContextLimit?.(opts.providerId, model) ?? null) : null;
+    const serverEffortsFor = (model: string): readonly Effort[] | null =>
+      awbBacked ? (this.deps.resolveModelEfforts?.(opts.providerId, model) ?? null) : null;
+    const sdkModelFor = (model: string): string =>
+      this.sdkModelFor(model, serverWindowFor(model));
     const resolveRemoteClaudeRoute = this.deps.resolveRemoteClaudeRoute?.bind(this.deps);
     const getAuthEnv = this.deps.auth.getAuthEnv.bind(this.deps.auth);
     const sdkModel = sdkModelFor(opts.model);
-    const initialSdkEffort = this.sdkEffortForModel(opts.model, opts.effort ?? 'high');
+    const initialSdkEffort = this.sdkEffortForModel(
+      opts.model,
+      opts.effort ?? 'high',
+      serverEffortsFor(opts.model),
+    );
     const binaryPath = this.deps.binaryPath;
     const providerRoutedModels = this.capabilities.availableModels.filter((model) =>
       isProviderRoutedModel(model.id),
@@ -2332,9 +2353,9 @@ export class ClaudeCodeAgent extends BaseAgent {
     // 否则 SDK rewindFiles() 报 "no checkpoint"。
     const enableFileCheckpointing = this.capabilities.rewind.supported;
     const getSdkEffortForModel = (model: string, effort: Effort) =>
-      this.sdkEffortForModel(model, effort);
+      this.sdkEffortForModel(model, effort, serverEffortsFor(model));
     const getSdkMaxEffortFallbackForModel = (model: string) =>
-      this.sdkMaxEffortFallbackForModel(model);
+      this.sdkMaxEffortFallbackForModel(model, serverEffortsFor(model));
 
     // memoryOverride 闭包以前抽过 getter, buildSettings 接管后直接读 this.memoryOverride。
 

@@ -17,7 +17,7 @@
  * 判死。
  */
 
-import type { AgentKind } from '@cindy/maker-core';
+import type { AgentKind, Effort } from '@cindy/maker-core';
 
 import { createLogger } from '../logger.js';
 
@@ -35,6 +35,27 @@ const modelIdsByAgent = new Map<AgentKind, string[]>();
  * 会照小窗口画、auto-compact 也按错的天花板触发。
  */
 const contextWindowsByAgent = new Map<AgentKind, Map<string, number>>();
+/** 同一份目录里 Server 下发的各模型推理强度档位,按 agent 分桶;与窗口同载荷同覆盖。 */
+const effortsByAgent = new Map<AgentKind, Map<string, Effort[]>>();
+
+function extractAwbEfforts(payload: unknown): Map<string, Effort[]> {
+  const out = new Map<string, Effort[]>();
+  if (!payload || typeof payload !== 'object') return out;
+  const body = payload as { models?: unknown; availableModels?: unknown };
+  const list = Array.isArray(body.models)
+    ? body.models
+    : Array.isArray(body.availableModels)
+      ? body.availableModels
+      : [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue;
+    const row = entry as { id?: unknown; efforts?: unknown };
+    const id = String(row.id ?? '').trim();
+    if (!id || !Array.isArray(row.efforts)) continue;
+    out.set(id, row.efforts.filter((e): e is Effort => typeof e === 'string'));
+  }
+  return out;
+}
 
 /** 从一份 model_list / agent_capabilities 结果里取出 `id → context_window`(只收正整数)。 */
 function extractAwbContextWindows(payload: unknown): Map<string, number> {
@@ -97,6 +118,7 @@ export function recordAwbModelCatalog(payload: unknown, agent: AgentKind = 'clau
   // 窗口与 id 同一份载荷、同一次覆盖:agent_capabilities 这类不带窗口的回包会写入
   // 一张空表,读侧据此如实返回「不知道」,而不是留着上一次 model_list 的旧窗口。
   contextWindowsByAgent.set(agent, extractAwbContextWindows(payload));
+  effortsByAgent.set(agent, extractAwbEfforts(payload));
   if (changed) log.debug('awb model catalog snapshot updated', { agent, count: ids.length });
 }
 
@@ -124,8 +146,21 @@ export function getAwbModelContextWindow(
   return windows.get(trimmed) ?? windows.get(bare) ?? null;
 }
 
+/** Server 目录下发的该模型推理强度档位;没读到目录或该项没带 efforts → null(= 不知道)。 */
+export function getAwbModelEfforts(
+  agent: AgentKind,
+  modelId: string | null | undefined,
+): Effort[] | null {
+  const efforts = effortsByAgent.get(agent);
+  const trimmed = (modelId ?? '').trim();
+  if (!efforts || !trimmed) return null;
+  const bare = trimmed.endsWith('[1m]') ? trimmed.slice(0, -'[1m]'.length) : trimmed;
+  return efforts.get(trimmed) ?? efforts.get(bare) ?? null;
+}
+
 /** 换账号 / 切认证模式后作废,避免拿上一个租户的目录去对账。 */
 export function resetAwbModelCatalogSnapshot(): void {
   modelIdsByAgent.clear();
   contextWindowsByAgent.clear();
+  effortsByAgent.clear();
 }

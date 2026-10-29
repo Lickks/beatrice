@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   extractAwbModelIds,
   getAwbModelContextWindow,
+  getAwbModelEfforts,
   getAwbModelIdsSnapshot,
   recordAwbModelCatalog,
   resetAwbModelCatalogSnapshot,
@@ -105,6 +106,18 @@ describe('modelCatalogSnapshot', () => {
     recordAwbModelCatalog({ availableModels: [{ id: 'a' }] }, 'codex');
     expect(getAwbModelIdsSnapshot('codex')).toEqual(['a']);
     expect(getAwbModelContextWindow('codex', 'a')).toBeNull();
+  });
+
+  it('records Server efforts per agent; missing efforts read as unknown', () => {
+    recordAwbModelCatalog(
+      { models: [{ id: 'a', efforts: ['low', 'high'] }, { id: 'b' }, { id: 'c', efforts: [] }] },
+      'claude-code',
+    );
+    expect(getAwbModelEfforts('claude-code', 'a')).toEqual(['low', 'high']);
+    expect(getAwbModelEfforts('claude-code', 'a[1m]')).toEqual(['low', 'high']);
+    expect(getAwbModelEfforts('claude-code', 'b')).toBeNull();
+    expect(getAwbModelEfforts('claude-code', 'c')).toEqual([]);
+    expect(getAwbModelEfforts('codex', 'a')).toBeNull();
   });
 
   it('resetAwbModelCatalogSnapshot clears every agent', () => {

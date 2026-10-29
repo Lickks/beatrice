@@ -47,7 +47,10 @@ function createNoopLogger(): Logger {
   return logger;
 }
 
-function createDeps(serverWindow: (modelId: string) => number | null): AgentDeps {
+function createDeps(
+  serverWindow: (modelId: string) => number | null,
+  serverEfforts: (modelId: string) => string[] | null = () => null,
+): AgentDeps {
   const auth: AuthAdapter = {
     async getState() {
       return { authenticated: true, authSource: 'api-key' } as never;
@@ -67,6 +70,8 @@ function createDeps(serverWindow: (modelId: string) => number | null): AgentDeps
     logger: createNoopLogger(),
     resolveModelContextLimit: (_providerId: string | null | undefined, modelId: string) =>
       serverWindow(modelId),
+    resolveModelEfforts: (_providerId: string | null | undefined, modelId: string) =>
+      serverEfforts(modelId),
   } as unknown as AgentDeps;
 }
 
@@ -182,5 +187,53 @@ describe('ClaudeCodeAgent · AWB 会话上下文窗口取 Server 目录', () => 
   it('本机会话不读 Server 目录:钩子的值不生效', async () => {
     const window = await contextWindowAfterResult(() => 1_000_000, {});
     expect(window).toBe(200_000);
+  });
+});
+
+/** 起 AWB 会话,返回 SDK query 收到的 options.model / options.effort。 */
+async function startAwbAndReadQueryOptions(
+  model: string,
+  deps: AgentDeps,
+): Promise<{ model?: string; effort?: string }> {
+  process.env.CLAUDE_CONFIG_DIR = await makeTempDir();
+  process.env.XDT_CC_SSE_IDLE_TIMEOUT_MS = '0';
+  sdkMock.query.mockReturnValue(createFakeQuery());
+  const agent = new ClaudeCodeAgent(deps);
+  const handle = await agent.startSession({
+    sessionId: 'session-awb-wire',
+    model,
+    effort: 'medium',
+    workingDir: 'awb://default',
+    remoteHostId: 'awb',
+    permissionMode: 'acceptEdits',
+  });
+  void handle.send({ type: 'user', content: 'hi' });
+  await vi.waitFor(() => expect(sdkMock.query).toHaveBeenCalled());
+  const options = sdkMock.query.mock.calls[0][0].options as { model?: string; effort?: string };
+  await handle.close();
+  return options;
+}
+
+describe('ClaudeCodeAgent · AWB 会话的 wire 模型串与 effort 取 Server 目录', () => {
+  it('Server 窗口 1M → wire 模型带 [1m];Server 窗口 200k → 不带', async () => {
+    const big = await startAwbAndReadQueryOptions(MODEL, createDeps(() => 1_000_000));
+    expect(big.model).toBe(`${MODEL}[1m]`);
+    sdkMock.query.mockReset();
+    const small = await startAwbAndReadQueryOptions(MODEL, createDeps(() => 200_000));
+    expect(small.model).toBe(MODEL);
+  });
+
+  it('Server 目录给了档位 → 本地目录没档位的模型也传 effort;Server 给空档位 → 不传', async () => {
+    const withEfforts = await startAwbAndReadQueryOptions(
+      'claude-haiku-4-5',
+      createDeps(() => null, () => ['low', 'medium', 'high']),
+    );
+    expect(withEfforts.effort).toBe('medium');
+    sdkMock.query.mockReset();
+    const none = await startAwbAndReadQueryOptions(
+      MODEL,
+      createDeps(() => null, () => []),
+    );
+    expect(none.effort).toBeUndefined();
   });
 });

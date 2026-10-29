@@ -98,7 +98,7 @@ import {
   refreshCatalogDerivedModels,
 } from './catalog-to-descriptors.js';
 import { resolveVerifiedContextWindow } from '../../shared/sessionContextWindow.js';
-import { getAwbModelContextWindow } from '../awb/modelCatalogSnapshot.js';
+import { getAwbModelContextWindow, getAwbModelEfforts } from '../awb/modelCatalogSnapshot.js';
 import { clearChatgptBridgeCredentialCache } from './anthropic-responses-bridge-host.js';
 import {
   getDesktopSelectableCatalog,
@@ -1089,6 +1089,7 @@ export function getMaker(): Maker {
       // 非 AWB 会话 maker-core 不调这个钩子,行为不变。
       resolveModelContextLimit: (_providerId, modelId) =>
         getAwbModelContextWindow('claude-code', modelId),
+      resolveModelEfforts: (_providerId, modelId) => getAwbModelEfforts('claude-code', modelId),
       // SDK PreToolUse / PostToolUse 等 in-process hook 注入点。host 自己定义 hook
       // 实现 (./claude-hooks/*.ts), maker-core 不感知具体逻辑。
       //
