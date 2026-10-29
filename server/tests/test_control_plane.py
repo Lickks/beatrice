@@ -1022,7 +1022,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 marked = client.post(
                     "/rpc", headers=headers,
                     json={"method": "admin_global_model_override_set",
-                          "params": {"model_id": mid, "oneshot": True}},
+                          "params": {"engine": "claude", "model_id": mid, "oneshot": True}},
                 ).json()["result"]
             self.assertEqual(marked["oneshot"]["claude"], "model-b")
             self.assertFalse(marked["model_overrides"]["claude"].get("model-a", {}).get("oneshot"))

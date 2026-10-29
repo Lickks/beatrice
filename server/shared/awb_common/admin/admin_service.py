@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from awb_common.config import Settings
-from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
+from awb_common.engine import VALID_ENGINES
 from awb_common.isolation import (
     allocate_unix_uid,
     doctor_operator,
@@ -31,10 +31,10 @@ OPERATOR_STOP_HOOKS: list[Callable[[Operator], None]] = []
 
 
 def _engine_from_params(params: dict[str, Any]) -> str:
-    """从 RPC 参数取引擎；没传按 claude（既有调用方行为），传错直接报错。"""
+    """从 RPC 参数取引擎；必填，缺了或传错直接报错。"""
     raw = params.get("engine")
     if raw is None or str(raw).strip() == "":
-        return DEFAULT_ENGINE
+        raise ValueError("engine required")
     engine = str(raw).strip().lower()
     if engine not in VALID_ENGINES:
         raise ValueError(f"unknown engine: {raw}")
@@ -822,7 +822,7 @@ class AdminService:
         out["engines"] = engines
         return out
 
-    def engine_auth_set(self, mode: str, *, engine: str = "claude") -> dict[str, Any]:
+    def engine_auth_set(self, mode: str, *, engine: str) -> dict[str, Any]:
         """切一个引擎的认证模式。
 
         只动这个引擎：Claude 走订阅、Codex 走网关要能同时成立，所以停哪个引擎的
@@ -832,7 +832,9 @@ class AdminService:
         from awb_common.engine import gateway_proxy as gp
         from awb_common.isolation import get_gateway_proxy, set_gateway_proxy
 
-        target = engine if engine in (ENGINE_CLAUDE, ENGINE_CODEX) else ENGINE_CLAUDE
+        if engine not in (ENGINE_CLAUDE, ENGINE_CODEX):
+            raise ValueError(f"unknown engine: {engine}")
+        target = engine
         prev = engine_auth.get_mode(target)
         new_mode = engine_auth.set_mode(mode, engine=target, actor="admin")
         if prev != new_mode:

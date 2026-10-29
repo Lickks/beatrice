@@ -1198,9 +1198,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         探测要真打上游，只有执行节点有网关出口，所以借其中一台跑；结果落控制面，
         保证多节点看到的档位一致（节点各探各的会漂）。失败不覆盖已有结果。
         """
-        engine = str(params.get("engine") or ENGINE_CLAUDE).strip().lower()
+        engine = str(params.get("engine") or "").strip().lower()
         if engine not in VALID_ENGINES:
-            raise ControlPlaneError(f"unknown engine: {engine}")
+            raise ControlPlaneError(f"engine required: {' | '.join(sorted(VALID_ENGINES))}")
         # 订阅模式的档位权威数据是官方目录，探测打的是网关、会拿错的答案盖掉它；
         # 在控制面就挡掉，省得白跑一趟节点。
         if _engine_auth_mode(engine) == "claude_subscription":
@@ -1230,9 +1230,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     def _global_effort_probe_clear(params: dict[str, Any]) -> dict[str, Any]:
         """清掉某引擎的探测结果并下发；档位回落到网关上报 / 启发式。"""
-        engine = str(params.get("engine") or ENGINE_CLAUDE).strip().lower()
+        engine = str(params.get("engine") or "").strip().lower()
         if engine not in VALID_ENGINES:
-            raise ControlPlaneError(f"unknown engine: {engine}")
+            raise ControlPlaneError(f"engine required: {' | '.join(sorted(VALID_ENGINES))}")
         current = service.runtime_config()["settings"]
         probes = dict(current.get("effort_probes") or {})
         probes.pop(engine, None)
@@ -1528,8 +1528,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "model_connection_test",
             {
                 "model_id": str(p.get("model_id") or ""),
-                # 两个引擎说不同协议，探测必须按引擎走各自的端点。
-                "engine": str(p.get("engine") or ENGINE_CLAUDE),
+                # 两个引擎说不同协议，探测必须按引擎走各自的端点；缺参数由节点报错。
+                "engine": str(p.get("engine") or ""),
             },
         ),
         "admin_global_effort_probe": _global_effort_probe,

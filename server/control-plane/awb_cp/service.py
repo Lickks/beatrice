@@ -94,14 +94,14 @@ def _custom_efforts(raw: Any, engine: str) -> list[str] | None:
 
 
 def _model_engine(params: dict[str, Any]) -> str:
-    """从管理端参数里取引擎；没传按 claude（既有调用方行为）。
+    """从管理端参数里取引擎；必填。
 
-    传了不认识的值直接报错，不静默落回 claude —— 那会让管理端拼错引擎名时把 Codex
-    的配置写进 Claude，页面上还显示保存成功。
+    缺了或不认识都直接报错，不静默落回 claude —— 那会让管理端漏传 / 拼错引擎名时把
+    Codex 的配置写进 Claude，页面上还显示保存成功。
     """
     raw = params.get("engine")
     if raw is None or str(raw).strip() == "":
-        return DEFAULT_MODEL_ENGINE
+        raise ControlPlaneError("engine is required")
     engine = str(raw).strip().lower()
     if engine not in VALID_ENGINES:
         raise ControlPlaneError(f"unknown engine: {raw}")

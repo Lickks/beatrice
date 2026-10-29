@@ -587,7 +587,7 @@ def test_engine_auth_set_invalidates_both_catalogs(monkeypatch) -> None:
         )(),
     )
 
-    result = service.engine_auth_set(engine_auth.MODE_GATEWAY)
+    result = service.engine_auth_set(engine_auth.MODE_GATEWAY, engine="claude")
 
     assert events == ["invalidate"]
     assert result["mode"] == engine_auth.MODE_GATEWAY
@@ -646,7 +646,7 @@ def test_node_admin_override_set_accepts_efforts(monkeypatch) -> None:
     """节点本地管理 RPC 带 efforts 写入（此前把已删的参数传下去，一调就 TypeError）。"""
     service = AdminService(_FakeStore())  # type: ignore[arg-type]
     monkeypatch.setattr(service, "platform_settings_get", lambda: {})
-    out = service.model_override_set({"model_id": "gw-flash", "efforts": ["low", "medium"]})
+    out = service.model_override_set({"engine": "claude", "model_id": "gw-flash", "efforts": ["low", "medium"]})
     assert out["model_overrides"]["claude"]["gw-flash"] == {"efforts": ["low", "medium"]}
 
 

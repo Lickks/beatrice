@@ -783,17 +783,13 @@ class NodeOperations:
         账号的 daemon 只跑在归属节点上。客户端上报不在节点上（在对象存储里，由控制面直接列）。
         """
         scope = str(params.get("scope") or "").strip().lower()
-        if not scope:
-            # 兼容旧调用方：给了 user_id 就是账号范围，否则服务范围。
-            if params.get("user_id") or params.get("operator") or params.get("name"):
-                scope = "operator"
-            else:
-                scope = "service"
         if scope == "operator":
             return False, [self._operator(params)]
         if scope == "all":
             return True, list(self.store.list_operators())
-        return True, []
+        if scope == "service":
+            return True, []
+        raise NodeOpsError("scope required: service | all | operator", "bad_params")
 
     def log_export_day(self, params: dict[str, Any]) -> dict[str, Any]:
         """收集本节点某一天的原始日志文件（base64），供控制面打包成 zip 下载。
@@ -970,16 +966,16 @@ class NodeOperations:
     def model_connection_test(self, params: dict[str, Any]) -> dict[str, Any]:
         allowed = {"model_id", "engine"}
         if set(params) - allowed or not isinstance(params.get("model_id"), str):
-            raise NodeOpsError("params must contain string model_id (engine optional)", "bad_params")
+            raise NodeOpsError("params must contain string model_id and engine", "bad_params")
         from awb_common.admin import platform_settings as platset
 
         try:
             model_id = platset._normalize_model(params["model_id"], field="model_id")
         except ValueError as error:
             raise NodeOpsError(str(error), "bad_params") from error
-        engine = str(params.get("engine") or ENGINE_CLAUDE).strip().lower()
+        engine = str(params.get("engine") or "").strip().lower()
         if engine not in (ENGINE_CLAUDE, ENGINE_CODEX):
-            raise NodeOpsError(f"unknown engine: {engine}", "bad_params")
+            raise NodeOpsError(f"engine required: {ENGINE_CLAUDE} | {ENGINE_CODEX}", "bad_params")
         return self.admin.model_connection_test(model_id, engine=engine)
 
     def effort_probe(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -993,18 +989,18 @@ class NodeOperations:
             if not isinstance(raw_models, list) or any(not isinstance(m, str) for m in raw_models):
                 raise NodeOpsError("models must be a list of model ids", "bad_params")
             models = [m.strip() for m in raw_models if m.strip()]
-        engine = str(params.get("engine") or ENGINE_CLAUDE).strip().lower()
+        engine = str(params.get("engine") or "").strip().lower()
         if engine not in (ENGINE_CLAUDE, ENGINE_CODEX):
-            raise NodeOpsError(f"unknown engine: {engine}", "bad_params")
+            raise NodeOpsError(f"engine required: {ENGINE_CLAUDE} | {ENGINE_CODEX}", "bad_params")
         return self.admin.effort_probe(models, engine=engine)
 
     def effort_probe_clear(self, params: dict[str, Any]) -> dict[str, Any]:
         """清掉某引擎的档位探测结果，回落到网关上报 / 启发式。"""
         if set(params) - {"engine"}:
             raise NodeOpsError("effort_probe_clear accepts only engine", "bad_params")
-        engine = str(params.get("engine") or ENGINE_CLAUDE).strip().lower()
+        engine = str(params.get("engine") or "").strip().lower()
         if engine not in (ENGINE_CLAUDE, ENGINE_CODEX):
-            raise NodeOpsError(f"unknown engine: {engine}", "bad_params")
+            raise NodeOpsError(f"engine required: {ENGINE_CLAUDE} | {ENGINE_CODEX}", "bad_params")
         return self.admin.effort_probe_clear(engine=engine)
 
     def claude_usage(self, params: dict[str, Any]) -> dict[str, Any]:
