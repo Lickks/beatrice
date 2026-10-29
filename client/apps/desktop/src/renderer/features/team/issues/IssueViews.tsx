@@ -1346,7 +1346,7 @@ function IssueCard({
     ? { type: issue.assignee_type, id: issue.assignee_id, name: catalog.actorName(issue.assignee_type, issue.assignee_id) }
     : null;
   const unassigned = card.assignee && showAssignee && !assignee;
-  const preview = card.description && issue.description ? descriptionPreview(issue.description) : '';
+  const preview = card.description && issue.description_preview ? descriptionPreview(issue.description_preview) : '';
   const progress = card.childProgress && (issue.child_progress?.total ?? 0) > 0;
   const start = card.startDate && issue.start_date;
   const due = card.dueDate && issue.due_date;

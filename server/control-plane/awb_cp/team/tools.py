@@ -433,7 +433,7 @@ def issue_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dic
     if str(args.get("sort") or "").startswith("property:"):
         params["sort"] = "property:" + _property(session, ident, args["sort"].removeprefix("property:")).id
     result = _svc(ctx, "issues", "query_issues")(session, ident.space_id, params)
-    return {"issues": [{k: v for k, v in i.items() if k != "description"} for i in result["issues"]],
+    return {"issues": [{k: v for k, v in i.items() if k != "description_preview"} for i in result["issues"]],
             "total": result["total"]}
 
 

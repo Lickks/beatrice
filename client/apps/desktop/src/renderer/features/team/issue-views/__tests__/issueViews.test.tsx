@@ -766,7 +766,7 @@ describe('IssueBoardView cards', () => {
     render(
       <IssueBoardView
         issues={[
-          issue('a', { description: '**先** 看 [@Eve](mention://employee/e1) 的 `日志`\n- 第二行', updated_at: '2026-01-02T00:00:00Z' }),
+          issue('a', { description_preview: '**先** 看 [@Eve](mention://employee/e1) 的 `日志`\n- 第二行', updated_at: '2026-01-02T00:00:00Z' }),
           issue('b', { updated_at: '2026-01-02T00:00:00Z' }),
         ]}
         onOpen={onOpen}

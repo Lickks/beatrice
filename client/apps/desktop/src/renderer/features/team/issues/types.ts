@@ -88,6 +88,8 @@ export interface TeamIssue {
   identifier: string;
   title: string;
   description: string;
+  /** 只有列表接口（含分组、我的任务）的项带：描述前 400 字符，且此时没有 `description` 全文；详情接口反过来 */
+  description_preview?: string;
   status: string;
   status_category: StatusCategory | null;
   status_name: string;
