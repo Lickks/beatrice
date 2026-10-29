@@ -37,6 +37,8 @@ from awb_cp.team.core import (
 
 SOLO_TOKEN_PREFIX = "tst_"  # 令牌形如 tst_<随机串>，工具入口据此区分运行令牌
 SOLO_TOKEN_TTL_SEC = 7 * 24 * 3600
+#: 不针对某个团队空间的工具：不要 ``space`` 参数，也不用先选空间
+SPACELESS_TOOLS = frozenset({"space_list", "space_create", "user_profile_get", "user_profile_update"})
 
 
 def solo_enabled(session: Session, user_id: str) -> bool:
@@ -116,7 +118,7 @@ def call(ctx: TeamContext, session: Session, token: str, name: str, args: dict[s
     user_id = resolve(session, token)
     args = dict(args)
     space = args.pop("space", None)
-    ident = identity(session, user_id, {"space": space}, needs_space=name != "space_list")
+    ident = identity(session, user_id, {"space": space}, needs_space=name not in SPACELESS_TOOLS)
     spec = ctx.tools.get(name)
     if spec is None or not ctx.tools.is_visible(spec, session, ident):
         raise TeamNotFound(f"unknown tool: {name}", "UNKNOWN_TOOL",
@@ -125,12 +127,12 @@ def call(ctx: TeamContext, session: Session, token: str, name: str, args: dict[s
 
 
 def tools(ctx: TeamContext, session: Session, token: str) -> list[dict[str, Any]]:
-    """可见工具；除 space_list 外每个工具的 schema 都多一个 ``space`` 参数。"""
+    """可见工具；除不针对某个空间的工具（:data:`SPACELESS_TOOLS`）外，每个工具的 schema 都多一个 ``space`` 参数。"""
     ident = identity(session, resolve(session, token), {}, needs_space=False)
     out = []
     for spec in ctx.tools.visible_to(session, ident):
         schema = spec.input_schema
-        if spec.name != "space_list":
+        if spec.name not in SPACELESS_TOOLS:
             schema = {**schema, "properties": {**schema.get("properties", {}), "space": {
                 "type": "string", "description": "Team space id, slug or name; optional when you are in one space"}}}
         out.append({"name": spec.name, "category": spec.category, "description": spec.description,

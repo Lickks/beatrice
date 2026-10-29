@@ -1286,6 +1286,8 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
         conds.append(or_(*ors))
     if prop_filters := _property_filters(params):
         conds.append(I.id.in_(_property_matches(session, space_id, prop_filters) or [""]))
+    if md_filters := _metadata_filters(params):
+        conds.append(I.id.in_(_metadata_matches(session, space_id, md_filters) or [""]))
     for field in ("created", "updated"):
         col = getattr(I, f"{field}_at")
         if v := _date(params.get(f"{field}_from"), f"{field}_from"):
@@ -1313,6 +1315,7 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     - ``property``：可重复，``<属性 id>:<值>``；同一属性多值 OR、不同属性 AND；值 ``__none__`` = 没填
       （照 Multica：select 比 option id，multi_select 含任一即算，checkbox 比 ``true``/``false``，数字按数值比）
     - ``property_op``：可重复，``<属性 id>:<运算符>:<值>``，和同一属性的 ``property`` 一起 OR（见 :data:`PROPERTY_OPS`）
+    - ``metadata``：可重复，``key=value``，全部相等才命中（值按 JSON 解析，见 :func:`_metadata_filters`）
     - ``created_from`` / ``created_to`` / ``updated_from`` / ``updated_to``：``YYYY-MM-DD``（UTC 日期，含两端）
     - ``working=true``：只要有数字员工正在运行的（照 Multica：只算 running，排队 / 已派发不算）
 
@@ -1490,6 +1493,29 @@ def assignee_frequency(session: Session, space_id: str, user_id: str) -> list[di
 def _param_list(params: Any, name: str) -> list[str]:
     raw = params.getlist(name) if hasattr(params, "getlist") else params.get(name)
     return [raw] if isinstance(raw, str) else [str(x) for x in raw or []]
+
+
+def _metadata_filters(params: Any) -> dict[str, Any]:
+    """``metadata``：可重复，``key=value``（值按 JSON 解析：true/false → 布尔、数字 → 数，其余当字符串；
+    ``"42"`` 强制字符串），全部相等才命中（Multica ``metadata @>``）。"""
+    out: dict[str, Any] = {}
+    for item in _param_list(params, "metadata"):
+        key, sep, raw = item.partition("=")
+        if not sep or not key.strip():
+            raise _bad("metadata filters must look like key=value")
+        try:
+            out[key.strip()] = json.loads(raw)
+        except ValueError:
+            out[key.strip()] = raw
+    return out
+
+
+def _metadata_matches(session: Session, space_id: str, filters: dict[str, Any]) -> list[str]:
+    # ponytail: 在 Python 里筛有 metadata 的任务（metadata 每条最多 50 键 / 8KB），库太大时改 JSON 列上的 SQL 过滤
+    rows = session.execute(select(tm.TeamIssue.id, tm.TeamIssue.metadata_json).where(
+        tm.TeamIssue.space_id == space_id))
+    return [i for i, md in rows if isinstance(md, dict)
+            and all(k in md and type(md[k]) is type(v) and md[k] == v for k, v in filters.items())]
 
 
 def _property_filters(params: Any) -> dict[str, list[Any]]:

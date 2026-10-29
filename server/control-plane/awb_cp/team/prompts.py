@@ -249,7 +249,7 @@ def _available_commands(f: _Facts) -> str:
     out = _COMMANDS_INTRO + (
         "The default brief lists only the core agent loop and common issue create/update tasks; for everything else "
         "run `list_tools` (optionally `{\"category\": \"<category>\"}` — issue, comment, project, label, property, "
-        "space, employee, skill, squad, autopilot, wakeup, attachment, chat, repo, goal).\n\n"
+        "space, employee, skill, squad, autopilot, wakeup, attachment, chat, repo, mcp, user, goal).\n\n"
         "### Core\n"
         "- `issue_get {issue_id}` — full issue.\n"
         "- `issue_comment_list {issue_id, [roots_only], [summary], [thread [, tail] | recent], [since]}` — thread-aware "

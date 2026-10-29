@@ -524,6 +524,41 @@ def fetch_plugin_url(url: str, agent: str) -> tuple[str, bytes]:
     return name or posixpath.basename(plugin_dir) or repo, buf.getvalue()
 
 
+#: 照 Multica clawHubSearchStatsLimit：只给前几条补安装数，别把一次搜索变成几十次请求
+SEARCH_STATS_LIMIT = 10
+
+
+def search_clawhub(query: str) -> list[dict[str, Any]]:
+    """照 Multica ``skill search``：查 ClawHub，回 ``{name, url, source, description, install_count?}``。"""
+    query = str(query or "").strip()
+    if not query:
+        raise TeamError("query is required", "team_skill_search_invalid")
+    f = _Fetcher()
+    found = (f.json(f"{CLAWHUB_API}/search?q={urllib.parse.quote(query)}") or {}).get("results") or []
+    out = []
+    for i, hit in enumerate(r for r in found if r.get("slug")):
+        slug, owner = hit["slug"], hit.get("ownerHandle") or ""
+        item = {"name": hit.get("displayName") or slug, "source": "clawhub.ai", "description": hit.get("summary") or "",
+                "url": "https://clawhub.ai/" + (f"{urllib.parse.quote(owner)}/" if owner else "") + urllib.parse.quote(slug)}
+        if i < SEARCH_STATS_LIMIT:
+            try:
+                stats = (f.json(f"{CLAWHUB_API}/skills/{urllib.parse.quote(slug)}").get("skill") or {}).get("stats") or {}
+                item["install_count"] = stats.get("installsAllTime") or stats.get("installsCurrent") or 0
+            except TeamError:
+                pass  # 安装数拿不到不影响搜索结果
+        out.append(item)
+    return out
+
+
+def refresh_source(row: tm.TeamSkill) -> str:
+    """可从来源更新的技能返回来源地址，其余报错（HTTP 与 ``skill_refresh`` 共用）。"""
+    origin = (row.config_json or {}).get("origin") or {}
+    if origin.get("type") not in REFRESHABLE or not origin.get("source_url"):
+        raise TeamError("only skills imported from GitHub, Skills.sh or ClawHub can be updated from source; "
+                        "re-import this one instead", "team_skill_not_refreshable")
+    return str(origin["source_url"])
+
+
 def fetch_url(url: str) -> Bundle:
     normalized, host, parts = _split_url(url)
     raw = str(url or "").strip()
@@ -1239,11 +1274,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def refresh(skill_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed(session, skill_id, user["id"])
-            origin = (row.config_json or {}).get("origin") or {}
-            if origin.get("type") not in REFRESHABLE or not origin.get("source_url"):
-                raise TeamError("only skills imported from GitHub, Skills.sh or ClawHub can be updated from source; "
-                                "re-import this one instead", "team_skill_not_refreshable")
-            url = str(origin["source_url"])
+            url = refresh_source(row)
         bundle = fetch_url(url)
         with ctx.session() as session:
             row = _managed(session, skill_id, user["id"])
@@ -1522,6 +1553,24 @@ def _register_tools(ctx: TeamContext) -> None:
         bundle = fetch_url(args["url"])
         return import_bundle(session, space_id=ident.space_id, user_id=user_id, bundle=bundle,
                              on_conflict=on_conflict)
+
+    @tool("skill_search", "skill", "Search ClawHub for skills to import (multica skill search). Each hit has a url "
+          "that skill_import accepts.", {"query": _p("string", "Search words")}, ("query",))
+    def skill_search(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        session.commit()  # 外网查询不占着事务
+        return {"skills": search_clawhub(args["query"])}
+
+    @tool("skill_refresh", "skill", "Re-fetch a skill imported from GitHub, Skills.sh or ClawHub from its source and "
+          "overwrite it as a new version. Creator or team-space owner/admin only.", {"skill_id": skill_ref},
+          ("skill_id",))
+    def skill_refresh(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        row = manageable(session, ident, args["skill_id"])
+        url, skill_id = refresh_source(row), row.id
+        session.commit()
+        bundle = fetch_url(url)
+        row = manageable(session, ident, skill_id)
+        _overwrite(session, row, bundle, rename=True, **_actor(ident))
+        return full(session, row, True)
 
     def skill_label(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamLabel:
         return _by_id_or_name(session, tm.TeamLabel, ident, ref, "label", tm.TeamLabel.name, None,

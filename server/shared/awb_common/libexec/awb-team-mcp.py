@@ -34,7 +34,7 @@ DEFAULT_PROTOCOL = "2025-06-18"
 TIMEOUT_SEC = 120
 MAX_FILE_BYTES = 20 * 1024 * 1024
 CATEGORIES = ["issue", "comment", "project", "label", "property", "space", "employee", "skill", "squad",
-              "autopilot", "wakeup", "attachment", "chat", "repo"]
+              "autopilot", "wakeup", "attachment", "chat", "repo", "goal", "mcp", "user"]
 
 LIST_TOOLS_DESC = (
     "Discover Beatrice team tools (issues, comments, projects, labels, properties, team space, digital employees, "

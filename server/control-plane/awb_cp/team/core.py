@@ -234,15 +234,18 @@ class JobRunner:
 
 
 #: Solo 会话里用户本人能用的工具（白名单，新工具默认不开放）。权限 = 用户在 Team 界面上的权限：
-#: 每个工具都按这个用户在该空间的角色判，和 Team HTTP 对同一用户的检查一致。
-#: 不开放的：只对员工有意义或依赖「本次运行」上下文的（唤醒、目标、聊天、仓库、squad_activity），
-#: 以及删空间、空间成员与空间角色管理
+#: 每个工具都按这个用户在该空间的角色判，和 Team HTTP 对同一用户的检查一致。范围对齐 Multica CLI；
+#: 不开放的：Multica CLI 没有的（删空间、移除成员、改成员角色、离开空间），以及只对员工有意义或依赖
+#: 「本次运行」上下文的（唤醒、目标、聊天、squad_activity）
 USER_TOOLS = frozenset({
-    "space_list", "space_get", "space_member_list",
+    "space_list", "space_get", "space_member_list", "space_create", "space_update", "space_member_invite",
+    "user_profile_get", "user_profile_update",
+    "space_mcp_add", "space_mcp_list", "space_mcp_remove", "space_mcp_update",
+    "employee_mcp_add", "employee_mcp_disable", "employee_mcp_enable", "employee_mcp_list", "employee_mcp_remove",
     "issue_assign", "issue_cancel_task", "issue_children", "issue_create", "issue_get", "issue_list",
-    "issue_metadata_delete", "issue_metadata_list", "issue_metadata_set", "issue_pull_requests", "issue_rerun",
-    "issue_run_messages", "issue_runs", "issue_search", "issue_status", "issue_subscriber_add",
-    "issue_subscriber_list", "issue_subscriber_remove", "issue_timeline", "issue_update", "issue_usage",
+    "issue_metadata_delete", "issue_metadata_get", "issue_metadata_list", "issue_metadata_set",
+    "issue_pull_requests", "issue_reorder", "issue_rerun", "issue_run_messages", "issue_runs", "issue_search",
+    "issue_status", "issue_subscriber_add", "issue_subscriber_list", "issue_subscriber_remove", "issue_timeline", "issue_update", "issue_usage",
     "issue_comment_add", "issue_comment_delete", "issue_comment_list", "issue_comment_resolve",
     "issue_comment_unresolve", "issue_comment_update",
     "issue_label_add", "issue_label_list", "issue_label_remove", "label_create", "label_delete", "label_get",
@@ -259,7 +262,8 @@ USER_TOOLS = frozenset({
     "squad_create", "squad_delete", "squad_get", "squad_list", "squad_member_add", "squad_member_list",
     "squad_member_remove", "squad_member_set_role", "squad_update",
     "skill_create", "skill_delete", "skill_files_delete", "skill_files_list", "skill_files_upsert", "skill_get",
-    "skill_import", "skill_label_add", "skill_label_list", "skill_label_remove", "skill_list", "skill_update",
+    "skill_import", "skill_label_add", "skill_label_list", "skill_label_remove", "skill_list", "skill_refresh",
+    "skill_search", "skill_update",
     "autopilot_create", "autopilot_delete", "autopilot_get", "autopilot_list", "autopilot_runs",
     "autopilot_trigger", "autopilot_trigger_add", "autopilot_trigger_delete", "autopilot_trigger_rotate_url",
     "autopilot_trigger_update", "autopilot_update",

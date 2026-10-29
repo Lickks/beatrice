@@ -32,6 +32,7 @@ from awb_cp.team.core import (
     ROLE_ADMIN,
     ROLE_OWNER,
     RunIdentity,
+    USER_KIND_HUMAN,
     TeamConflict,
     TeamContext,
     TeamError,
@@ -210,9 +211,9 @@ def _project(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamProject:
     return _by_id_or_name(session, tm.TeamProject, ident, ref, "project", tm.TeamProject.title)
 
 
-def _label(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamLabel:
+def _label(session: Session, ident: RunIdentity, ref: Any, resource_type: str = "issue") -> tm.TeamLabel:
     return _by_id_or_name(session, tm.TeamLabel, ident, ref, "label", tm.TeamLabel.name, None,
-                          tm.TeamLabel.resource_type == "issue")
+                          tm.TeamLabel.resource_type == resource_type)
 
 
 def _property(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamProperty:
@@ -368,6 +369,30 @@ def _update(session: Session, ctx: TeamContext, ident: RunIdentity, issue: tm.Te
     return _issue_result(session, ctx, issue, outcomes)
 
 
+def _property_filter(session: Session, ident: RunIdentity, item: str) -> str:
+    """``Name=Value`` → 服务层的 ``<属性 id>:<值>``：选项名换成选项 id，成员名换成 ``member:<id>``。"""
+    name, sep, raw = item.partition("=")
+    if not sep or not name.strip():
+        raise _bad('property filters must look like "Name=Value"')
+    prop, value = _property(session, ident, name.strip()), raw.strip()
+    if value == "__none__":
+        return f"{prop.id}:{value}"
+    if prop.type in ("select", "multi_select"):
+        options = (prop.config_json or {}).get("options", [])
+        hit = next((o["id"] for o in options if value in (o["id"], o["name"]) or o["name"].lower() == value.lower()),
+                   None)
+        if hit is None:
+            raise _bad(f"property {prop.name} has no option {value!r}; options: "
+                       + ", ".join(o["name"] for o in options))
+        value = hit
+    elif prop.type in ("actor", "multi_actor"):
+        kind, actor_id = _resolve_actor(session, ident.space_id, value)
+        if kind != ACTOR_MEMBER:
+            raise _bad(f"property {prop.name} holds team members, {value!r} is a {kind}")
+        value = f"{kind}:{actor_id}"
+    return f"{prop.id}:{value}"
+
+
 @_tool("issue_list", "issue", "List issues in this team space (multica issue list). Filters are comma-separated; "
        "descriptions are omitted, use issue_get for the full issue.", {
            "status": _p("string", "Status keys, comma-separated"),
@@ -377,8 +402,14 @@ def _update(session: Session, ctx: TeamContext, ident: RunIdentity, issue: tm.Te
            "label": _p("string", "Label name or id"),
            "parent": _p("string", "Parent issue (S-12 or id); 'none' for top-level issues only"),
            "q": _p("string", "Title words or issue number"),
-           "sort": _p("string", "Sort field", enum=["position", "priority", "created_at", "updated_at", "due_date",
-                                                    "start_date", "title", "status"]),
+           "metadata": _p("array", "Metadata filters \"key=value\" (all must match; value is JSON-parsed: true / 42 "
+                                   "/ text, wrap as '\"42\"' to force a string)", items={"type": "string"}),
+           "property": _p("array", "Custom property filters \"Name=Value\" (a property name or id; select value is an "
+                                   "option name or id, actor value a member name / username / id, checkbox true / "
+                                   "false; __none__ = unset). Repeating a property matches ANY of its values; "
+                                   "different properties must ALL match", items={"type": "string"}),
+           "sort": _p("string", "Sort field: position, priority, created_at, updated_at, due_date, start_date, title, "
+                                "status, or property:<name or id> to sort by a custom property"),
            "direction": _p("string", "asc or desc", enum=["asc", "desc"]),
            "limit": _p("integer", "Page size (default 100, max 500)", minimum=1),
            "offset": _p("integer", "Offset", minimum=0),
@@ -395,9 +426,55 @@ def issue_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dic
         params["label"] = _label(session, ident, args["label"]).id
     if args.get("parent"):
         params["parent_id"] = "none" if args["parent"] == "none" else _issue(session, ctx, ident, args["parent"]).id
+    if args.get("metadata"):
+        params["metadata"] = args["metadata"]
+    if args.get("property"):
+        params["property"] = [_property_filter(session, ident, item) for item in args["property"]]
+    if str(args.get("sort") or "").startswith("property:"):
+        params["sort"] = "property:" + _property(session, ident, args["sort"].removeprefix("property:")).id
     result = _svc(ctx, "issues", "query_issues")(session, ident.space_id, params)
     return {"issues": [{k: v for k, v in i.items() if k != "description"} for i in result["issues"]],
             "total": result["total"]}
+
+
+@_tool("issue_reorder", "issue", "Move an issue inside its current status column (multica issue reorder): give "
+       "exactly one of before / after (another issue of the same column), top or bottom. To change column use "
+       "issue_status, which lands the issue on top of the new column.", {
+           "issue_id": _ISSUE_REF,
+           "before": _p("string", "Place it directly above this issue (same column)"),
+           "after": _p("string", "Place it directly below this issue (same column)"),
+           "top": _p("boolean", "Move it to the top of its column"),
+           "bottom": _p("boolean", "Move it to the bottom of its column")}, required=("issue_id",))
+def issue_reorder(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    issue = _issue(session, ctx, ident, args["issue_id"])
+    picked = [k for k in ("before", "after", "top", "bottom") if args.get(k)]
+    if len(picked) != 1:
+        raise _bad("give exactly one of before, after, top, bottom")
+    other = _issue(session, ctx, ident, args[picked[0]]) if picked[0] in ("before", "after") else None
+    if other is not None and other.id == issue.id:
+        raise _bad("cannot reorder an issue relative to itself")
+    column = select(tm.TeamIssue).where(tm.TeamIssue.space_id == ident.space_id, tm.TeamIssue.status == issue.status)
+    if issue.project_id:  # 同 Multica：有项目就只看这个项目的列
+        column = column.where(tm.TeamIssue.project_id == issue.project_id)
+    rows = list(session.scalars(column.order_by(tm.TeamIssue.position, tm.TeamIssue.created_at.desc(),
+                                                tm.TeamIssue.id.desc())))
+    ordered = [r for r in rows if r.id != issue.id]
+    if other is not None and other.id not in {r.id for r in ordered}:
+        raise _bad(f"{args[picked[0]]} is not in the {issue.status} column of {args['issue_id']}")
+    if not ordered:
+        return _issue_result(session, ctx, issue, [])
+    index = {"top": 0, "bottom": len(ordered)}.get(picked[0])
+    if index is None:
+        index = next(i for i, r in enumerate(ordered) if r.id == other.id) + (picked[0] == "after")
+    if index == 0:
+        position = ordered[0].position - 1
+    elif index == len(ordered):
+        position = ordered[-1].position + 1
+    else:
+        position = (ordered[index - 1].position + ordered[index].position) / 2
+    if position == issue.position:
+        return _issue_result(session, ctx, issue, [])
+    return _update(session, ctx, ident, issue, {"position": position})
 
 
 @_tool("issue_search", "issue", "Search issues by title words or number (multica issue search).", {
@@ -411,6 +488,22 @@ def issue_search(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
         params["status_category"] = "unstarted,started"
     result = _svc(ctx, "issues", "query_issues")(session, ident.space_id, params)
     return {"issues": [_compact_issue(i) for i in result["issues"]], "total": result["total"]}
+
+
+def _property_display(session: Session, prop: tm.TeamProperty | None, value: Any) -> Any:
+    """``--resolve-properties``：存的 id 旁边附上选项名 / 成员名，其余类型原样。"""
+    if prop is None:
+        return value
+    if prop.type in ("select", "multi_select"):
+        names = {o["id"]: o["name"] for o in (prop.config_json or {}).get("options", [])}
+        return [names.get(v, v) for v in value] if isinstance(value, list) else names.get(value, value)
+    if prop.type in ("actor", "multi_actor"):
+        def name(ref: Any) -> Any:
+            user = session.get(cm.User, str(ref).partition(":")[2]) if isinstance(ref, str) else None
+            return (user.display_name or user.username) if user else ref
+
+        return [name(v) for v in value] if isinstance(value, list) else name(value)
+    return value
 
 
 @_tool("issue_get", "issue", "Full issue: status, assignee, labels, custom properties (with names), parent, "
@@ -435,7 +528,8 @@ def issue_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict
         tm.TeamProperty.space_id == ident.space_id))}
     view["properties_resolved"] = [
         {"id": pid, "name": props[pid].name if pid in props else "", "type": props[pid].type if pid in props else "",
-         "value": value} for pid, value in (issue.properties_json or {}).items()]
+         "value": value, "display": _property_display(session, props.get(pid), value)}
+        for pid, value in (issue.properties_json or {}).items()]
     return view
 
 
@@ -787,7 +881,8 @@ def issue_comment_unresolve(session: Session, ctx: TeamContext, ident: RunIdenti
 
 
 def _label_view(row: tm.TeamLabel) -> dict[str, Any]:
-    return {"id": row.id, "name": row.name, "color": row.color, "description": row.description}
+    return {"id": row.id, "name": row.name, "color": row.color, "description": row.description,
+            "resource_type": row.resource_type or "issue"}
 
 
 def _property_view(row: tm.TeamProperty) -> dict[str, Any]:
@@ -795,10 +890,14 @@ def _property_view(row: tm.TeamProperty) -> dict[str, Any]:
             "config": row.config_json or {}, "archived_at": row.archived_at}
 
 
-@_tool("label_list", "label", "Labels of this team space (multica label list).")
+_LABEL_RESOURCE = _p("string", "What the label is for: issue (default) or skill (multica --resource-type)",
+                     enum=["issue", "skill"])
+
+
+@_tool("label_list", "label", "Labels of this team space (multica label list).", {"resource_type": _LABEL_RESOURCE})
 def label_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     rows = session.scalars(select(tm.TeamLabel).where(tm.TeamLabel.space_id == ident.space_id,
-                                                      tm.TeamLabel.resource_type == "issue")
+                                                      tm.TeamLabel.resource_type == args.get("resource_type", "issue"))
                            .order_by(tm.TeamLabel.name))
     return {"labels": [_label_view(r) for r in rows]}
 
@@ -806,17 +905,19 @@ def label_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dic
 _LABEL_REF = _p("string", "Label name or id")
 
 
-@_tool("label_get", "label", "One label (multica label get).", {"label_id": _LABEL_REF}, required=("label_id",))
+@_tool("label_get", "label", "One label (multica label get).", {"label_id": _LABEL_REF,
+                                                                  "resource_type": _LABEL_RESOURCE},
+       required=("label_id",))
 def label_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    return _label_view(_label(session, ident, args["label_id"]))
+    return _label_view(_label(session, ident, args["label_id"], args.get("resource_type", "issue")))
 
 
 _LABEL_PROPS = {"name": _p("string", "Label name (at most 64 characters)"), "color": _p("string", "#rrggbb"),
                 "description": _p("string", "Description")}
 
 
-@_tool("label_create", "label", "Create a team-space label (multica label create).", dict(_LABEL_PROPS),
-       required=("name", "color"))
+@_tool("label_create", "label", "Create a team-space label (multica label create).",
+       {**_LABEL_PROPS, "resource_type": _LABEL_RESOURCE}, required=("name", "color"))
 def label_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     row = _svc(ctx, "issues", "create_label")(session, ctx, space_id=ident.space_id, fields=dict(args),
                                               **_actor(ident))
@@ -824,17 +925,17 @@ def label_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
 
 
 @_tool("label_update", "label", "Rename or recolor a label (multica label update).",
-       {"label_id": _LABEL_REF, **_LABEL_PROPS}, required=("label_id",))
+       {"label_id": _LABEL_REF, "resource_type": _LABEL_RESOURCE, **_LABEL_PROPS}, required=("label_id",))
 def label_update(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    label = _label(session, ident, args["label_id"])
-    fields = {k: v for k, v in args.items() if k != "label_id"}
+    label = _label(session, ident, args["label_id"], args.get("resource_type", "issue"))
+    fields = {k: v for k, v in args.items() if k not in ("label_id", "resource_type")}
     return _label_view(_svc(ctx, "issues", "update_label")(session, ctx, label.id, fields=fields, **_actor(ident)))
 
 
 @_tool("label_delete", "label", "Delete a label and remove it from every issue (multica label delete).",
-       {"label_id": _LABEL_REF}, required=("label_id",))
+       {"label_id": _LABEL_REF, "resource_type": _LABEL_RESOURCE}, required=("label_id",))
 def label_delete(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    label = _label(session, ident, args["label_id"])
+    label = _label(session, ident, args["label_id"], args.get("resource_type", "issue"))
     _svc(ctx, "issues", "delete_label")(session, ctx, label.id, **_actor(ident))
     return {"deleted": True}
 
@@ -886,6 +987,14 @@ def _metadata(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict
        "number or waiting_on (multica issue metadata list).", {"issue_id": _ISSUE_REF}, required=("issue_id",))
 def issue_metadata_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     return _metadata(session, ctx, ident, args)
+
+
+@_tool("issue_metadata_get", "issue", "Read one metadata key (multica issue metadata get); value is null when the key "
+       "is not set.", {"issue_id": _ISSUE_REF, "key": _METADATA_KEY}, required=("issue_id", "key"))
+def issue_metadata_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    issue = _issue(session, ctx, ident, args["issue_id"])
+    metadata = issue.metadata_json or {}
+    return {"issue_id": issue.id, "key": args["key"], "value": metadata.get(args["key"]), "found": args["key"] in metadata}
 
 
 @_tool("issue_metadata_set", "issue", "Set one metadata key (multica issue metadata set). Values are a string, "
@@ -1196,6 +1305,96 @@ def space_member_list(session: Session, ctx: TeamContext, ident: RunIdentity, ar
     rows = session.execute(select(tm.TeamMember, cm.User).outerjoin(cm.User, cm.User.id == tm.TeamMember.user_id)
                            .where(tm.TeamMember.space_id == ident.space_id).order_by(tm.TeamMember.created_at))
     return {"members": [member_view(m, u) for m, u in rows]}
+
+
+_SPACE_PROPS = {
+    "name": _p("string", "Team space name"),
+    "description": _p("string", "Short description"),
+    "context": _p("string", "Shared context every digital employee reads"),
+    "issue_prefix": _p("string", "Issue identifier prefix, e.g. ENG"),
+    "icon": _p("string", "Icon (emoji)"),
+}
+
+
+def _owner(session: Session, ident: RunIdentity) -> str:
+    """写操作算在谁头上：令牌背后的人（员工 = 它的所有者，Solo = 用户本人）。"""
+    owner = _owner_role(session, ident)[0]
+    if not owner:
+        raise TeamForbidden("this digital employee has no owner", "team_forbidden")
+    return owner
+
+
+@_tool("space_create", "space", "Create a team space; you become its owner (multica workspace create). For a "
+       "digital employee the owner is its owner. The new space is not the one this session is working in.",
+       {**_SPACE_PROPS, "slug": _p("string", "URL slug: lowercase letters, numbers and hyphens")},
+       required=("name", "slug"))
+def space_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.spaces import create_space_row
+
+    return create_space_row(session, _owner(session, ident), args)
+
+
+@_tool("space_update", "space", "Change this team space's name, description, context, issue prefix or icon "
+       "(multica workspace update). Owner or admin only.", _SPACE_PROPS)
+def space_update(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.spaces import update_space_row
+
+    return update_space_row(session, ident.space_id, _owner(session, ident), args)
+
+
+@_tool("space_member_invite", "space", "Add a person to this team space (multica workspace member invite). Beatrice "
+       "has no invitation step: the person is added at once. Find them by account name or user id; role is member "
+       "(default) or admin. Owner or admin only.", {
+           "user": _p("string", "Account name (username) or user id"),
+           "role": _p("string", "member or admin", enum=["member", "admin"])}, required=("user",))
+def space_member_invite(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.spaces import add_member_row
+
+    ref = str(args["user"]).strip()
+    target = session.get(cm.User, ref) or session.scalar(
+        select(cm.User).where(func.lower(cm.User.username) == ref.lower(), cm.User.kind == USER_KIND_HUMAN))
+    if target is None:
+        raise TeamNotFound(f"user {ref!r} not found; use their account name or user id", "team_user_not_found")
+    return add_member_row(session, ident.space_id, _owner(session, ident), target.id, args.get("role") or "member")
+
+
+# ---------------------------------------------------------------------------
+# user（multica user profile）
+# ---------------------------------------------------------------------------
+
+
+def _owner_user(session: Session, ident: RunIdentity) -> dict[str, Any]:
+    user = session.get(cm.User, _owner(session, ident))
+    if user is None:
+        raise TeamNotFound("user not found", "team_user_not_found")
+    return {"id": user.id, "username": user.username, "display_name": user.display_name}
+
+
+@_tool("user_profile_get", "user", "The profile of the person behind this session (multica user profile get): "
+       "display name, profile description, timezone. For a digital employee that is its owner.")
+def user_profile_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.issue_extras import me_view
+
+    view = me_view(session, _owner_user(session, ident))
+    return {k: v for k, v in view.items() if k not in ("solo_team_tools", "onboarded_at")}
+
+
+@_tool("user_profile_update", "user", "Change display name, profile description or timezone of the person behind "
+       "this session (multica user profile update). Timezone is an IANA name; empty = follow the system.", {
+           "display_name": _p("string", "Display name"),
+           "profile_description": _p("string", "Short self description"),
+           "timezone": _p("string", "IANA timezone, e.g. Asia/Shanghai; empty = follow the system")})
+def user_profile_update(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.issue_extras import update_me
+    from awb_cp.team.spaces import update_profile_row
+
+    user = _owner_user(session, ident)
+    if not args:
+        raise _bad("give at least one of display_name, profile_description, timezone")
+    if "display_name" in args:
+        user["display_name"] = update_profile_row(session, user["id"], {"display_name": args["display_name"]})["display_name"]
+    view = update_me(session, user, {k: v for k, v in args.items() if k != "display_name"})
+    return {k: v for k, v in view.items() if k not in ("solo_team_tools", "onboarded_at")}
 
 
 # ---------------------------------------------------------------------------
@@ -1533,13 +1732,57 @@ def repo_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict
     return {"repos": _git_resources(session, ident)}
 
 
-@_tool("repo_checkout", "repo", "How to get a repository's code (multica repo checkout). Beatrice does not check "
-       "out for you: the issue's project repository is already cloned into your working directory; clone any "
-       "other repository yourself with git.", {
-           "url": _p("string", "Git URL"), "ref": _p("string", "Branch, tag or commit")}, required=("url",))
+def _repo_writer(session: Session, ident: RunIdentity) -> None:
+    if _owner_role(session, ident)[1] not in (ROLE_OWNER, ROLE_ADMIN):
+        raise TeamForbidden("only team-space owners or admins can add or remove repositories", "team_admin_required")
+
+
+@_tool("repo_add", "repo", "Register a git repository on a project (multica repo add). Beatrice keeps repositories "
+       "per project: they are the project's git resources. Owner or admin only.", {
+           "project_id": _PROJECT_REF, "url": _p("string", "http(s) or ssh git URL, no embedded password"),
+           "ref": _p("string", "Branch, tag or commit to check out"), "label": _p("string", "Display label")},
+       required=("project_id", "url"))
+def repo_add(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    _repo_writer(session, ident)
+    ref = {"source": "git", "git_url": args["url"], **({"ref": args["ref"]} if args.get("ref") else {})}
+    fields = {"kind": "awb", "ref": ref, **({"label": args["label"]} if args.get("label") else {})}
+    res = _svc(ctx, "projects", "add_resource")(session, ctx, _project(session, ident, args["project_id"]).id,
+                                                fields=fields, **_actor(ident))
+    return _svc(ctx, "projects", "resource_view")(res)
+
+
+@_tool("repo_remove", "repo", "Unregister a git repository from its project (multica repo remove). Give the "
+       "resource_id from repo_list, or the url (every project carrying it loses it). Owner or admin only.", {
+           "resource_id": _RESOURCE_ID, "url": _p("string", "Git URL as shown by repo_list")})
+def repo_remove(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    _repo_writer(session, ident)
+    if bool(args.get("resource_id")) == bool(args.get("url")):
+        raise _bad("give exactly one of resource_id, url")
+    repos = [r for r in _git_resources(session, ident)
+             if r["resource_id"] == args.get("resource_id") or r["url"].rstrip("/") == str(args.get("url")).rstrip("/")]
+    if not repos:
+        raise TeamNotFound("repository not found; see repo_list", "team_resource_not_found")
+    for repo in repos:
+        _svc(ctx, "projects", "remove_resource")(session, ctx, repo["resource_id"], **_actor(ident))
+    return {"deleted": len(repos)}
+
+
+@_tool("repo_checkout", "repo", "Get a registered repository's code (multica repo checkout). In a team-space run "
+       "the issue's project repository is already cloned into your working directory and other repositories are "
+       "cloned with git by you; in your own session the repository is cloned into the current directory for you.",
+       {"url": _p("string", "Git URL as shown by repo_list"), "ref": _p("string", "Branch, tag or commit"),
+        "dir": _p("string", "Own session only: directory name to clone into (default: the repository name)")},
+       required=("url",))
 def repo_checkout(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     url, ref = args["url"], args.get("ref") or ""
     match = next((r for r in _git_resources(session, ident) if r["url"].rstrip("/") == url.rstrip("/")), None)
+    if ident.actor_type == ACTOR_MEMBER:
+        # 脚本拿到 checkout 后在会话工作目录里 git clone（awb:// 与 ssh:// 项目的 agent 都跑在节点工作区）
+        if match is None:
+            raise TeamNotFound("repository is not registered in this team space; add it with repo_add first",
+                               "team_resource_not_found")
+        return {"url": match["url"], "ref": ref or match["ref"], "project_resource": match,
+                "checkout": {"url": match["url"], "ref": ref or match["ref"]}}
     branch = ""
     if ident.issue_id:
         issue = session.get(tm.TeamIssue, ident.issue_id)
@@ -1556,3 +1799,115 @@ def repo_checkout(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
                          "already checked out in your working directory on the issue branch. " if match else "")
         + "Otherwise clone it inside your working directory: " + "; ".join(s for s in steps if s),
     }
+
+
+# ---------------------------------------------------------------------------
+# mcp（multica workspace mcp / agent mcp）：读两种身份都能用，写只给用户本人
+# ---------------------------------------------------------------------------
+
+
+def _mcp_writer(_session: Session, ident: RunIdentity) -> bool:
+    # Multica requireWorkspaceMcpWriter / requireAgentMcpWriter 拒绝智能体令牌；ADR-0024 第 10 条同口径
+    return ident.actor_type == ACTOR_MEMBER
+
+
+def _mcp_write_guard(ident: RunIdentity) -> None:
+    if ident.actor_type != ACTOR_MEMBER:
+        raise TeamForbidden("MCP configuration can only be changed by a person, not by a digital employee",
+                            "team_mcp_agent_forbidden")
+
+
+_MCP_SERVER_REF = _p("string", "MCP library entry id or name")
+
+
+@_tool("space_mcp_list", "mcp", "MCP servers in this team space's library with how many employees use each "
+       "(multica workspace mcp list). Connection details are never returned.")
+def space_mcp_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.mcp import list_library
+
+    return {"servers": list_library(session, ident.space_id, _owner(session, ident))}
+
+
+@_tool("space_mcp_add", "mcp", "Add an MCP server to the team-space library (multica workspace mcp add). Owner or "
+       "admin only. The config is write-only: it is never shown again. Assign it with employee_mcp_add.", {
+           "name": _p("string", "Letters, numbers, - and _"),
+           "config": _p("object", "stdio {command, args?, env?} or remote {url, headers?, type?}")},
+       required=("name", "config"), visible=_mcp_writer)
+def space_mcp_add(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.mcp import create_library
+
+    _mcp_write_guard(ident)
+    return create_library(session, ident.space_id, _owner(session, ident), args)
+
+
+@_tool("space_mcp_update", "mcp", "Rename a library MCP server or replace its config as a whole (multica workspace "
+       "mcp update). Owner or admin only.", {
+           "server": _MCP_SERVER_REF, "name": _p("string", "New name"),
+           "config": _p("object", "Complete new config (replaces the old one)")},
+       required=("server",), visible=_mcp_writer)
+def space_mcp_update(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.mcp import update_library
+
+    _mcp_write_guard(ident)
+    return update_library(session, ident.space_id, _owner(session, ident), args["server"], args)
+
+
+@_tool("space_mcp_remove", "mcp", "Delete a library MCP server together with every assignment (multica workspace "
+       "mcp remove). Owner or admin only.", {"server": _MCP_SERVER_REF}, required=("server",), visible=_mcp_writer)
+def space_mcp_remove(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.mcp import delete_library
+
+    _mcp_write_guard(ident)
+    return delete_library(session, ident.space_id, _owner(session, ident), args["server"])
+
+
+_MCP_EMPLOYEE_REF = {"employee": _EMPLOYEE_REF}
+
+
+@_tool("employee_mcp_list", "mcp", "Library MCP servers assigned to a digital employee and whether each is enabled "
+       "(multica agent mcp list).", _MCP_EMPLOYEE_REF, required=("employee",))
+def employee_mcp_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.mcp import list_assigned
+
+    emp = _employee(session, ident, args["employee"])
+    return {"servers": list_assigned(session, emp.user_id, _owner(session, ident))}
+
+
+@_tool("employee_mcp_add", "mcp", "Assign a library MCP server to a digital employee, enabled (multica agent mcp "
+       "add). You must be allowed to manage that employee.", {**_MCP_EMPLOYEE_REF, "server": _MCP_SERVER_REF},
+       required=("employee", "server"), visible=_mcp_writer)
+def employee_mcp_add(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.mcp import assign
+
+    _mcp_write_guard(ident)
+    emp = _employee(session, ident, args["employee"])
+    return {"servers": assign(session, emp.user_id, _owner(session, ident), args["server"])}
+
+
+def _mcp_switch(enabled: bool) -> Handler:
+    def handler(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        from awb_cp.team.mcp import set_assignment_enabled
+
+        _mcp_write_guard(ident)
+        emp = _employee(session, ident, args["employee"])
+        return {"servers": set_assignment_enabled(session, emp.user_id, _owner(session, ident), args["server"], enabled)}
+
+    return handler
+
+
+for _verb, _on, _what in (("enable", True, "Turn an assigned MCP server on"),
+                          ("disable", False, "Turn an assigned MCP server off (keeps the assignment)")):
+    _tool(f"employee_mcp_{_verb}", "mcp", f"{_what} for a digital employee (multica agent mcp {_verb}).",
+          {**_MCP_EMPLOYEE_REF, "server": _MCP_SERVER_REF}, required=("employee", "server"),
+          visible=_mcp_writer)(_mcp_switch(_on))
+
+
+@_tool("employee_mcp_remove", "mcp", "Take an MCP server away from a digital employee; the library entry stays "
+       "(multica agent mcp remove).", {**_MCP_EMPLOYEE_REF, "server": _MCP_SERVER_REF},
+       required=("employee", "server"), visible=_mcp_writer)
+def employee_mcp_remove(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.mcp import unassign
+
+    _mcp_write_guard(ident)
+    emp = _employee(session, ident, args["employee"])
+    return {"servers": unassign(session, emp.user_id, _owner(session, ident), args["server"])}
