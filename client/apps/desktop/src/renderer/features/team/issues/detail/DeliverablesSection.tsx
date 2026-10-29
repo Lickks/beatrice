@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 
 import { toast } from '@/lib/toast';
 
+import { TeamTip } from '../../components/TeamTip';
 import { teamQueryClient } from '../../query/client';
 import { issueDeliverablesOptions } from '../../query/issueDetail';
 import { AttachmentPreviewLayer } from '../attachments';
@@ -76,22 +77,22 @@ export function DeliverablesSection({ issueId }: { issueId: string }) {
         </button>
       ))}
       {branches.map((b) => (
-        <button
-          key={b.branch_name}
-          type="button"
-          title={t('deliverables.copyBranch')}
-          className="flex w-full items-center gap-2 rounded-md px-1 py-1 text-left text-13 hover:bg-sidebar-item-hover"
-          onClick={() =>
-            void navigator.clipboard
-              ?.writeText(b.branch_name)
-              .then(() => toast.success(t('deliverables.branchCopied')))
-              .catch(() => {})
-          }
-        >
-          <GitBranch className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />
-          <span className="min-w-0 truncate font-mono text-xs">{b.branch_name}</span>
-          <span className="ml-auto shrink-0 pl-2 text-xs text-[var(--text-tertiary)]">{b.employee_name}</span>
-        </button>
+        <TeamTip key={b.branch_name} text={t('deliverables.copyBranch')}>
+          <button
+            type="button"
+            className="flex w-full items-center gap-2 rounded-md px-1 py-1 text-left text-13 hover:bg-sidebar-item-hover"
+            onClick={() =>
+              void navigator.clipboard
+                ?.writeText(b.branch_name)
+                .then(() => toast.success(t('deliverables.branchCopied')))
+                .catch(() => {})
+            }
+          >
+            <GitBranch className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />
+            <span className="min-w-0 truncate font-mono text-xs">{b.branch_name}</span>
+            <span className="ml-auto shrink-0 pl-2 text-xs text-[var(--text-tertiary)]">{b.employee_name}</span>
+          </button>
+        </TeamTip>
       ))}
       {preview && <AttachmentPreviewLayer file={preview} onClose={() => setPreview(null)} />}
     </section>

@@ -16,6 +16,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { decodeTeamError, teamApi } from '../../api';
+import { TeamTip } from '../../components/TeamTip';
 import { AnnotatableDescription } from '../../comments/AnnotatableDescription';
 import { AttachmentCards, FileDropOverlay, FileUploadButton, uploadFiles, useAttachmentRemoval, useFileDropZone } from '../attachments';
 import { useIssueCatalog } from '../catalog';
@@ -236,14 +237,15 @@ export function IssueDescription({
         <EmojiPicker
           onPick={(e) => void react(e, reactions.some((r) => r.emoji === e && r.actor_type === 'member' && r.actor_id === meId))}
           trigger={
-            <button
-              type="button"
-              aria-label={t('detail.reactIssue')}
-              title={t('detail.reactIssue')}
-              className="rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-            >
-              <SmilePlus className="h-4 w-4" />
-            </button>
+            <TeamTip text={t('detail.reactIssue')}>
+              <button
+                type="button"
+                aria-label={t('detail.reactIssue')}
+                className="rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+              >
+                <SmilePlus className="h-4 w-4" />
+              </button>
+            </TeamTip>
           }
         />
         <FileUploadButton

@@ -13,8 +13,8 @@ import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@/lib/toast';
 
-import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { TeamTip } from '../components/TeamTip';
 
 const BTN = 'flex h-7 w-7 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]';
 
@@ -140,7 +140,7 @@ export function RichBubbleMenu({
     onLinkOpenChange(false);
   };
   const btn = (label: string, active: boolean, run: () => void, icon: ReactNode, shortcut?: string) => (
-    <Tip
+    <TeamTip
       text={
         shortcut ? (
           <>
@@ -163,7 +163,7 @@ export function RichBubbleMenu({
       >
         {icon}
       </button>
-    </Tip>
+    </TeamTip>
   );
   const chain = () => editor.chain().focus();
   const sep = <span className="mx-0.5 h-4 w-px bg-[var(--border-default)]" />;

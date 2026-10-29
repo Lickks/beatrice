@@ -21,6 +21,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
+import { TeamTip } from '../components/TeamTip';
 import { TeamMarkdown } from './mentions';
 import { HtmlFrame, PreviewDialog } from './preview';
 import { PREVIEW_MAX_BYTES, previewKind, structuredKind, TEXT_PREVIEW_MAX_BYTES, type PreviewFile, type PreviewKind } from './previewKind';
@@ -48,14 +49,18 @@ const NAV_BUTTON = 'flex h-7 w-7 shrink-0 items-center justify-center rounded-md
 function SequenceNav({ sequence, floating }: { sequence: PreviewSequence; floating?: boolean }) {
   const { t } = useTranslation('teamIssues');
   const prev = (
-    <button type="button" aria-label={t('attachment.previous')} title={t('attachment.previous')} disabled={!sequence.onPrev} className={floating ? FLOAT_BUTTON : NAV_BUTTON} onClick={sequence.onPrev}>
-      <ChevronLeft className="h-4 w-4" />
-    </button>
+    <TeamTip text={t('attachment.previous')}>
+      <button type="button" aria-label={t('attachment.previous')} disabled={!sequence.onPrev} className={floating ? FLOAT_BUTTON : NAV_BUTTON} onClick={sequence.onPrev}>
+        <ChevronLeft className="h-4 w-4" />
+      </button>
+    </TeamTip>
   );
   const next = (
-    <button type="button" aria-label={t('attachment.next')} title={t('attachment.next')} disabled={!sequence.onNext} className={floating ? FLOAT_BUTTON : NAV_BUTTON} onClick={sequence.onNext}>
-      <ChevronRight className="h-4 w-4" />
-    </button>
+    <TeamTip text={t('attachment.next')}>
+      <button type="button" aria-label={t('attachment.next')} disabled={!sequence.onNext} className={floating ? FLOAT_BUTTON : NAV_BUTTON} onClick={sequence.onNext}>
+        <ChevronRight className="h-4 w-4" />
+      </button>
+    </TeamTip>
   );
   const position = (
     <span className={floating ? 'rounded-full bg-black/60 px-3 py-1 text-xs text-white' : 'shrink-0 px-1 text-xs tabular-nums text-[var(--text-tertiary)]'} data-preview-position>

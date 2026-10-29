@@ -32,7 +32,6 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Spinner } from '@/components/ui/spinner';
-import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -46,6 +45,7 @@ import { OptionsPicker } from '../issues/pickers';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
 import { chatApi, formatChatTime, groupChats, MAX_PINNED_EMPLOYEES, toPreview, type ChatPinnedEmployee, type TeamChat } from './model';
 import { usableEmployees } from './useChatData';
+import { TeamTip } from '../components/TeamTip';
 
 /** 行内确认条（照 Multica ConfirmRow）：替换预览那一行，不遮挡别的行；停止和删除共用 */
 function ConfirmRow({
@@ -108,7 +108,7 @@ function RowIcon({
   [attr: `data-${string}`]: boolean | undefined;
 }) {
   return (
-    <Tip text={label}>
+    <TeamTip text={label}>
       <button
         type="button"
         aria-label={label}
@@ -127,7 +127,7 @@ function RowIcon({
       >
         {children}
       </button>
-    </Tip>
+    </TeamTip>
   );
 }
 
@@ -163,17 +163,18 @@ export function NewChatButton({
   const usable = usableEmployees(employees);
   const none = loaded && !usable.length;
   const button = trigger ?? (
-    <button
-      type="button"
-      aria-label={t('list.new')}
-      title={none ? t('list.needEmployee') : t('list.new')}
-      className={cn(
-        'flex h-7 w-7 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]',
-        none ? 'text-[var(--text-tertiary)] opacity-60' : 'text-[var(--text-secondary)]',
-      )}
-    >
-      <Plus size={15} strokeWidth={1.8} />
-    </button>
+    <TeamTip text={none ? t('list.needEmployee') : t('list.new')}>
+      <button
+        type="button"
+        aria-label={t('list.new')}
+        className={cn(
+          'flex h-7 w-7 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]',
+          none ? 'text-[var(--text-tertiary)] opacity-60' : 'text-[var(--text-secondary)]',
+        )}
+      >
+        <Plus size={15} strokeWidth={1.8} />
+      </button>
+    </TeamTip>
   );
   if (none) {
     return (
@@ -262,14 +263,15 @@ export function QuickEmployeeBar({ employees, onStart }: { employees: TeamEmploy
           onSelect={(id) => void change(() => chatApi.pinEmployee(spaceId, id))}
           width="w-72"
           trigger={
-            <button
-              type="button"
-              aria-label={t('list.addPinned')}
-              title={t('list.addPinned')}
-              className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-[var(--surface-hover)] text-[var(--text-tertiary)] shadow-[inset_0_0_0_1px_var(--border-default)] hover:text-[var(--text-primary)]"
-            >
-              <Plus size={15} />
-            </button>
+            <TeamTip text={t('list.addPinned')}>
+              <button
+                type="button"
+                aria-label={t('list.addPinned')}
+                className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-[var(--surface-hover)] text-[var(--text-tertiary)] shadow-[inset_0_0_0_1px_var(--border-default)] hover:text-[var(--text-primary)]"
+              >
+                <Plus size={15} />
+              </button>
+            </TeamTip>
           }
         />
       )}

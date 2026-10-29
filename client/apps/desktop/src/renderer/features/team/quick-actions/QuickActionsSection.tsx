@@ -10,7 +10,6 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -26,6 +25,7 @@ import {
   type QuickAction,
   type QuickActionComment,
 } from './model';
+import { TeamTip } from '../components/TeamTip';
 
 export function QuickActionsSection({ spaceId, issueId }: { spaceId: string; issueId: string }) {
   const { t } = useTranslation('teamQuickActions');
@@ -69,7 +69,7 @@ export function QuickActionsSection({ spaceId, issueId }: { spaceId: string; iss
       {open && (
         <div className="flex flex-col gap-0.5">
           {visible.map((action) => (
-            <Tip key={action.id} side="left" text={<ActionTip action={action} />}>
+            <TeamTip key={action.id} side="left" text={<ActionTip action={action} />}>
               <button
                 type="button"
                 disabled={running !== null}
@@ -86,7 +86,7 @@ export function QuickActionsSection({ spaceId, issueId }: { spaceId: string; iss
                   <ActorAvatar size="sm" type={action.target_type} name={action.target_name} />
                 )}
               </button>
-            </Tip>
+            </TeamTip>
           ))}
           {hidden > 0 && (
             <button

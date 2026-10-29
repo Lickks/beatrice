@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../../components/TeamTip';
 import { GoalPicker } from '../../goals/GoalBits';
 import { teamPath } from '../../nav';
 import { IssueFlowCard } from '../../workflows/IssueFlowCard';
@@ -194,16 +195,17 @@ function LabelsField({
         }
       />
       {clip && (
-        <button
-          type="button"
-          aria-expanded={all}
-          className="ml-1 rounded px-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-          title={all ? undefined : issue.labels.map((l) => l.name).join('、')}
-          data-labels-more={clip.hidden}
-          onClick={() => setAll((v) => !v)}
-        >
-          {all ? t('label.showLess') : `+${clip.hidden}`}
-        </button>
+        <TeamTip text={all ? undefined : issue.labels.map((l) => l.name).join('、')}>
+          <button
+            type="button"
+            aria-expanded={all}
+            className="ml-1 rounded px-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            data-labels-more={clip.hidden}
+            onClick={() => setAll((v) => !v)}
+          >
+            {all ? t('label.showLess') : `+${clip.hidden}`}
+          </button>
+        </TeamTip>
       )}
     </div>
   );

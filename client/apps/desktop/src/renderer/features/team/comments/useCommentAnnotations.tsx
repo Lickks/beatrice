@@ -22,6 +22,7 @@ import {
   type CapturedSelection,
   type ReplyAnnotation,
 } from './annotations';
+import { TeamTip } from '../components/TeamTip';
 import { commentDrafts, registerAnnotationEditor, useCommentDraft } from './drafts';
 import { SelectionFloat } from './SelectionFloat';
 
@@ -281,18 +282,19 @@ export function useCommentAnnotations({
                 />
                 <div className="flex items-center justify-end gap-1 px-1 pb-1">
                   {editor?.existing && (
-                    <button
-                      type="button"
-                      aria-label={t('annotation.remove', { number: number(editing.id) })}
-                      title={t('annotation.remove', { number: number(editing.id) })}
-                      className="mr-auto rounded p-1 text-[var(--text-tertiary)] hover:text-[var(--error-fg)]"
-                      onClick={() => {
-                        commentDrafts.removeAnnotation(draftKey, editing.id);
-                        close();
-                      }}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    <TeamTip text={t('annotation.remove', { number: number(editing.id) })}>
+                      <button
+                        type="button"
+                        aria-label={t('annotation.remove', { number: number(editing.id) })}
+                        className="mr-auto rounded p-1 text-[var(--text-tertiary)] hover:text-[var(--error-fg)]"
+                        onClick={() => {
+                          commentDrafts.removeAnnotation(draftKey, editing.id);
+                          close();
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </TeamTip>
                   )}
                   <button
                     type="button"

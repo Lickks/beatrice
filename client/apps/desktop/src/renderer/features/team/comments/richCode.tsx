@@ -27,10 +27,10 @@ import {
   CHAT_CODE_SURFACE_CLASS,
   CHAT_ICON_BUTTON_CLASS,
 } from '@/components/chat/chatChrome';
-import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
 import { HtmlFrame, PreviewDialog } from '../issues/preview';
+import { TeamTip } from '../components/TeamTip';
 
 // ---------------------------------------------------------------- 语法高亮
 
@@ -212,7 +212,7 @@ function CodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
             ))}
           </datalist>
           {kind && (
-            <Tip text={toggleLabel}>
+            <TeamTip text={toggleLabel}>
               <button
                 type="button"
                 aria-label={toggleLabel}
@@ -222,10 +222,10 @@ function CodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
               >
                 {preview ? <Code2 className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
               </button>
-            </Tip>
+            </TeamTip>
           )}
           {kind === 'html' && (
-            <Tip text={t('htmlBlock.fullscreen')}>
+            <TeamTip text={t('htmlBlock.fullscreen')}>
               <button
                 type="button"
                 aria-label={t('htmlBlock.fullscreen')}
@@ -234,9 +234,9 @@ function CodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
               >
                 <Maximize2 className="h-3.5 w-3.5" />
               </button>
-            </Tip>
+            </TeamTip>
           )}
-          <Tip text={copyLabel}>
+          <TeamTip text={copyLabel}>
             <button
               type="button"
               aria-label={copyLabel}
@@ -250,7 +250,7 @@ function CodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
             >
               {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
             </button>
-          </Tip>
+          </TeamTip>
         </div>
         {/* 源码收起时只是看不见：<pre> 必须留在文档里，ProseMirror 才接得住光标和输入 */}
         <pre

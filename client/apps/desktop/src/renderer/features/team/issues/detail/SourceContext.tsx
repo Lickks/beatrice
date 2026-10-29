@@ -14,6 +14,7 @@ import { useNavigate } from 'react-router-dom';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../../components/TeamTip';
 import { decodeTeamError } from '../../api';
 import { teamPath, useTeamSpaceId } from '../../nav';
 import { AttachmentCards } from '../attachments';
@@ -297,29 +298,31 @@ export function SourceContextBadge({ context, parent }: { context: IssueSourceCo
               subtitle={`${t('sourceContext.agentReceived')} · ${new Date(context.captured_at).toLocaleString(i18n.language)}`}
               extra={
                 <>
-                  <button
-                    type="button"
-                    aria-label={wide ? t('sourceContext.viewerRestore') : t('sourceContext.viewerExpand')}
-                    title={wide ? t('sourceContext.viewerRestore') : t('sourceContext.viewerExpand')}
-                    aria-pressed={wide}
-                    className={DIALOG_ICON_BUTTON}
-                    onClick={() => setWide((v) => !v)}
-                  >
-                    {wide ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-                  </button>
-                  {canOpen && (
+                  <TeamTip text={wide ? t('sourceContext.viewerRestore') : t('sourceContext.viewerExpand')}>
                     <button
                       type="button"
-                      aria-label={t('sourceContext.openCurrent')}
-                      title={t('sourceContext.openCurrent')}
+                      aria-label={wide ? t('sourceContext.viewerRestore') : t('sourceContext.viewerExpand')}
+                      aria-pressed={wide}
                       className={DIALOG_ICON_BUTTON}
-                      onClick={() => {
-                        setOpen(false);
-                        navigate(teamPath(spaceId, `issues/${current.issue_id}?comment=${encodeURIComponent(current.anchor_comment_id)}`));
-                      }}
+                      onClick={() => setWide((v) => !v)}
                     >
-                      <LocateFixed size={15} />
+                      {wide ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
                     </button>
+                  </TeamTip>
+                  {canOpen && (
+                    <TeamTip text={t('sourceContext.openCurrent')}>
+                      <button
+                        type="button"
+                        aria-label={t('sourceContext.openCurrent')}
+                        className={DIALOG_ICON_BUTTON}
+                        onClick={() => {
+                          setOpen(false);
+                          navigate(teamPath(spaceId, `issues/${current.issue_id}?comment=${encodeURIComponent(current.anchor_comment_id)}`));
+                        }}
+                      >
+                        <LocateFixed size={15} />
+                      </button>
+                    </TeamTip>
                   )}
                 </>
               }

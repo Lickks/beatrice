@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { toast } from '@/lib/toast';
 
+import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import { useHoverOpen } from '../components/HoverCard';
 import {
@@ -281,29 +282,31 @@ export function useLinkHoverCard(container: RefObject<HTMLElement | null>): Reac
         <span className="min-w-0 truncate text-[var(--text-secondary)]" title={href}>
           {href}
         </span>
-        <button
-          type="button"
-          aria-label={t('hoverCard.copyLink')}
-          title={t('hoverCard.copyLink')}
-          className="shrink-0 rounded p-1 hover:bg-[var(--surface-hover)]"
-          onClick={() =>
-            void navigator.clipboard
-              ?.writeText(href)
-              .then(() => toast.success(t('hoverCard.linkCopied')))
-              .catch(() => {})
-          }
-        >
-          <Copy className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          aria-label={t('hoverCard.openLink')}
-          title={t('hoverCard.openLink')}
-          className="shrink-0 rounded p-1 hover:bg-[var(--surface-hover)]"
-          onClick={() => void window.electronAPI?.openExternal(href)}
-        >
-          <ExternalLink className="h-3.5 w-3.5" />
-        </button>
+        <TeamTip text={t('hoverCard.copyLink')}>
+          <button
+            type="button"
+            aria-label={t('hoverCard.copyLink')}
+            className="shrink-0 rounded p-1 hover:bg-[var(--surface-hover)]"
+            onClick={() =>
+              void navigator.clipboard
+                ?.writeText(href)
+                .then(() => toast.success(t('hoverCard.linkCopied')))
+                .catch(() => {})
+            }
+          >
+            <Copy className="h-3.5 w-3.5" />
+          </button>
+        </TeamTip>
+        <TeamTip text={t('hoverCard.openLink')}>
+          <button
+            type="button"
+            aria-label={t('hoverCard.openLink')}
+            className="shrink-0 rounded p-1 hover:bg-[var(--surface-hover)]"
+            onClick={() => void window.electronAPI?.openExternal(href)}
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+          </button>
+        </TeamTip>
       </PopoverContent>
     </Popover>
   );

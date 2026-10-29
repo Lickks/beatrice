@@ -17,6 +17,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../../components/TeamTip';
 import { decodeTeamError } from '../../api';
 import { ShimmerText } from '../../components/motion';
 import { BatchToolbar } from '../../issue-views/BatchToolbar';
@@ -72,14 +73,15 @@ function DisplayPopover({ display, onChange }: { display: Required<CardDisplay>;
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={t('detail.subIssueDisplay')}
-          title={t('detail.subIssueDisplay')}
-          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-        </button>
+        <TeamTip text={t('detail.subIssueDisplay')}>
+          <button
+            type="button"
+            aria-label={t('detail.subIssueDisplay')}
+            className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+          </button>
+        </TeamTip>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-56 p-1">
         {SUB_ISSUE_PROPS.map((k) => (

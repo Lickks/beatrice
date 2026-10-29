@@ -26,6 +26,7 @@ import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provide
 import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
+import { TeamTip } from '../components/TeamTip';
 import type { PreviewSequence } from './AttachmentPreview';
 import { rememberLocalBlob, useImageThumb } from './attachmentMedia';
 import { ImageThumb } from './attachmentThumb';
@@ -156,15 +157,16 @@ export function FileUploadButton({ onSelect, className, iconClass }: { onSelect:
           if (files.length) onSelect(files);
         }}
       />
-      <button
-        type="button"
-        aria-label={t('attachment.add')}
-        title={t('attachment.add')}
-        className={className ?? 'flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]'}
-        onClick={() => input.current?.click()}
-      >
-        <Paperclip className={iconClass ?? 'h-3.5 w-3.5'} />
-      </button>
+      <TeamTip text={t('attachment.add')}>
+        <button
+          type="button"
+          aria-label={t('attachment.add')}
+          className={className ?? 'flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]'}
+          onClick={() => input.current?.click()}
+        >
+          <Paperclip className={iconClass ?? 'h-3.5 w-3.5'} />
+        </button>
+      </TeamTip>
     </>
   );
 }
@@ -320,13 +322,17 @@ function AttachmentItem({
   const { ref, thumb } = useImageThumb(a.blob_id, a.content_type, image);
   const buttons = (
     <>
-      <button type="button" aria-label={t('attachment.download')} title={t('attachment.download')} className={CARD_ICON_BUTTON} onClick={() => download(a)}>
-        <Download className="h-3 w-3" />
-      </button>
-      {canDelete && onDelete && (
-        <button type="button" aria-label={t('attachment.delete', { name: a.filename })} title={t('attachment.delete', { name: a.filename })} className={CARD_ICON_BUTTON} onClick={() => onDelete(a)}>
-          <X className="h-3 w-3" />
+      <TeamTip text={t('attachment.download')}>
+        <button type="button" aria-label={t('attachment.download')} className={CARD_ICON_BUTTON} onClick={() => download(a)}>
+          <Download className="h-3 w-3" />
         </button>
+      </TeamTip>
+      {canDelete && onDelete && (
+        <TeamTip text={t('attachment.delete', { name: a.filename })}>
+          <button type="button" aria-label={t('attachment.delete', { name: a.filename })} className={CARD_ICON_BUTTON} onClick={() => onDelete(a)}>
+            <X className="h-3 w-3" />
+          </button>
+        </TeamTip>
       )}
     </>
   );

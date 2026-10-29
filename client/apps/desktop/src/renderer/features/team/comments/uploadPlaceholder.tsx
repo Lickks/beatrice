@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { attachmentRef } from './attachmentImage';
 
 export const UPLOAD_PLACEHOLDER = 'uploadPlaceholder';
@@ -46,16 +47,17 @@ function PlaceholderView({ node, editor }: NodeViewProps) {
         {failed ? <AlertCircle className="h-3.5 w-3.5 shrink-0" /> : <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />}
         <span className="truncate">{t(failed ? 'upload.failedLabel' : 'upload.uploadingLabel', { filename: name })}</span>
         {failed && (
-          <button
-            type="button"
-            aria-label={t('upload.remove')}
-            title={t('upload.remove')}
-            className="shrink-0 rounded p-0.5 hover:bg-[var(--surface-hover)]"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => removePlaceholder(editor.view, node.attrs.uploadId)}
-          >
-            <X className="h-3 w-3" />
-          </button>
+          <TeamTip text={t('upload.remove')}>
+            <button
+              type="button"
+              aria-label={t('upload.remove')}
+              className="shrink-0 rounded p-0.5 hover:bg-[var(--surface-hover)]"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => removePlaceholder(editor.view, node.attrs.uploadId)}
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </TeamTip>
         )}
       </span>
     </NodeViewWrapper>

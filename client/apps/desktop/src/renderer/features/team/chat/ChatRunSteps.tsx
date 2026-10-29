@@ -16,6 +16,7 @@ import type { ChatMessage as MakerMessage } from '@/lib/makerChatStore';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { ShimmerText } from '../components/motion';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { buildTranscript, summarizeTeamResult, type TranscriptItem } from '../issues/detail/ExecutionLog';
@@ -214,24 +215,25 @@ export function ReplyFooter({ elapsedMs, text }: { elapsedMs: number | null; tex
     <div className="flex h-6 items-center gap-0.5 text-12 text-[var(--settings-section-desc)]">
       {elapsedMs != null && <span className="mr-1">{t('message.replied', { duration: formatSessionDuration(elapsedMs, common) })}</span>}
       {text && (
-        <button
-          type="button"
-          aria-label={copied ? t('message.copied') : t('message.copy')}
-          title={copied ? t('message.copied') : t('message.copy')}
-          className={cn(
-            CHAT_ICON_BUTTON_CLASS,
-            'group/copy h-6 w-6 transition-opacity enabled:hover:bg-[var(--cmd-palette-item-hover)]',
-            copied ? 'opacity-100' : 'opacity-0 focus-visible:opacity-100 group-hover/reply:opacity-100',
-          )}
-          onClick={() =>
-            void navigator.clipboard
-              ?.writeText(text)
-              .then(() => setCopied(true))
-              .catch(() => {})
-          }
-        >
-          <Icon size={14} strokeWidth={2} className="text-[var(--cmd-palette-item-meta)] group-hover/copy:text-[var(--msg-assistant-text)]" />
-        </button>
+        <TeamTip text={copied ? t('message.copied') : t('message.copy')}>
+          <button
+            type="button"
+            aria-label={copied ? t('message.copied') : t('message.copy')}
+            className={cn(
+              CHAT_ICON_BUTTON_CLASS,
+              'group/copy h-6 w-6 transition-opacity enabled:hover:bg-[var(--cmd-palette-item-hover)]',
+              copied ? 'opacity-100' : 'opacity-0 focus-visible:opacity-100 group-hover/reply:opacity-100',
+            )}
+            onClick={() =>
+              void navigator.clipboard
+                ?.writeText(text)
+                .then(() => setCopied(true))
+                .catch(() => {})
+            }
+          >
+            <Icon size={14} strokeWidth={2} className="text-[var(--cmd-palette-item-meta)] group-hover/copy:text-[var(--msg-assistant-text)]" />
+          </button>
+        </TeamTip>
       )}
     </div>
   );

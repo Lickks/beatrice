@@ -6,13 +6,13 @@ import { Download, ImageIcon, Link2, Maximize2, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { AttachmentPreviewLayer } from '../issues/attachments';
 import type { PreviewFile } from '../issues/AttachmentPreview';
+import { TeamTip } from '../components/TeamTip';
 
 const ATTACHMENT_SRC = /^attachment:\/\/([0-9A-Za-z_-]+)$/;
 
@@ -94,11 +94,11 @@ export function AttachmentImage({ src, alt, selected, onDelete }: { src: string;
   const img = useRef<HTMLImageElement>(null);
   const url = blobId ? loaded : src;
   const tool = (label: string, icon: ReactNode, run: () => void) => (
-    <Tip text={label}>
+    <TeamTip text={label}>
       <button type="button" aria-label={label} className={TOOL_BTN} onClick={run}>
         {icon}
       </button>
-    </Tip>
+    </TeamTip>
   );
   const copy = (text: string) =>
     navigator.clipboard.writeText(text).then(

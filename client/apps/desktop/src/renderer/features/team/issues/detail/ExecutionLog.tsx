@@ -37,6 +37,7 @@ import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../../components/TeamTip';
 import { decodeTeamError, teamApi } from '../../api';
 import { teamPath } from '../../nav';
 import { useIssueCatalog } from '../catalog';
@@ -155,17 +156,18 @@ function OpenWorkspaceButton({ run }: { run: TeamRun }) {
   const { t } = useTranslation('teamRuns');
   const navigate = useNavigate();
   return (
-    <button
-      type="button"
-      aria-label={t('openWorkspace')}
-      title={t('openWorkspace')}
-      className={ICON_BUTTON}
-      onClick={() =>
-        navigate(teamPath(run.space_id, `employees/${encodeURIComponent(run.employee_id)}?tab=workspace&run=${encodeURIComponent(run.id)}`))
-      }
-    >
-      <FolderOpen className="h-3.5 w-3.5" />
-    </button>
+    <TeamTip text={t('openWorkspace')}>
+      <button
+        type="button"
+        aria-label={t('openWorkspace')}
+        className={ICON_BUTTON}
+        onClick={() =>
+          navigate(teamPath(run.space_id, `employees/${encodeURIComponent(run.employee_id)}?tab=workspace&run=${encodeURIComponent(run.id)}`))
+        }
+      >
+        <FolderOpen className="h-3.5 w-3.5" />
+      </button>
+    </TeamTip>
   );
 }
 
@@ -218,26 +220,33 @@ function RunRow({
             )}
           </span>
           <span className="absolute inset-y-0 right-0 flex items-center gap-0.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
-            <button type="button" aria-label={t('transcript')} title={t('transcript')} className={ICON_BUTTON} onClick={() => onTranscript(run)}>
-              <ScrollText className="h-3.5 w-3.5" />
-            </button>
+            <TeamTip text={t('transcript')}>
+              <button type="button" aria-label={t('transcript')} className={ICON_BUTTON} onClick={() => onTranscript(run)}>
+                <ScrollText className="h-3.5 w-3.5" />
+              </button>
+            </TeamTip>
             {canOpenWorkspace && <OpenWorkspaceButton run={run} />}
             {active && (
-              <button type="button" aria-label={t('stop')} title={t('stop')} className={ICON_BUTTON} onClick={() => void actions.stop(run)}>
-                <Square className="h-3.5 w-3.5" />
-              </button>
+              <TeamTip text={t('stop')}>
+                <button type="button" aria-label={t('stop')} className={ICON_BUTTON} onClick={() => void actions.stop(run)}>
+                  <Square className="h-3.5 w-3.5" />
+                </button>
+              </TeamTip>
             )}
             {retryable && (
-              <button
-                type="button"
-                aria-label={t('retry')}
-                title={t('retry')}
-                className={cn(ICON_BUTTON, 'disabled:opacity-60')}
-                disabled={actions.retrying(run)}
-                onClick={() => actions.retry(run)}
-              >
-                {actions.retrying(run) ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" /> : <RotateCcw className="h-3.5 w-3.5" />}
-              </button>
+              <TeamTip text={t('retry')}>
+                <span className="inline-flex">
+                  <button
+                    type="button"
+                    aria-label={t('retry')}
+                    className={cn(ICON_BUTTON, 'disabled:opacity-60')}
+                    disabled={actions.retrying(run)}
+                    onClick={() => actions.retry(run)}
+                  >
+                    {actions.retrying(run) ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                  </button>
+                </span>
+              </TeamTip>
             )}
           </span>
         </span>
@@ -306,16 +315,17 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
         )}
         <span className="flex-1" />
         {runs.length > 0 && (
-          <button
-            type="button"
-            data-runs-total
-            aria-label={`${summary} · ${t('usageTotalTooltip')}`}
-            title={t('usageTotalTooltip')}
-            className="truncate rounded px-1 text-xs tabular-nums text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-            onClick={() => setRunsOpen(true)}
-          >
-            {summary}
-          </button>
+          <TeamTip text={t('usageTotalTooltip')}>
+            <button
+              type="button"
+              data-runs-total
+              aria-label={`${summary} · ${t('usageTotalTooltip')}`}
+              className="truncate rounded px-1 text-xs tabular-nums text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              onClick={() => setRunsOpen(true)}
+            >
+              {summary}
+            </button>
+          </TeamTip>
         )}
       </div>
       {!collapsed && (

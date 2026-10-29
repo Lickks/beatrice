@@ -26,6 +26,7 @@ import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
 import { DeferredPopup } from '../components/DeferredPopup';
+import { TeamTip } from '../components/TeamTip';
 import { movePicker } from '../components/pickerKeys';
 import { matchesPinyin } from '../employees/activity';
 import { AVATAR_ICONS, avatarFallback } from '../employees/EmployeeAvatar';
@@ -994,15 +995,16 @@ export function DateChip({
 }) {
   const Icon = start ? CalendarPlus : CalendarDays;
   const trigger = (
-    <PropertyButton
-      aria-label={label}
-      title={label}
-      icon={<Icon className={cn('h-3.5 w-3.5', overdue ? 'text-[var(--error-fg)]' : 'text-[var(--text-tertiary)]')} />}
-      label={value ?? undefined}
-      placeholder={placeholder ?? label}
-      data-overdue={overdue || undefined}
-      className={overdue ? 'text-[var(--error-fg)]' : undefined}
-    />
+    <TeamTip text={label}>
+      <PropertyButton
+        aria-label={label}
+        icon={<Icon className={cn('h-3.5 w-3.5', overdue ? 'text-[var(--error-fg)]' : 'text-[var(--text-tertiary)]')} />}
+        label={value ?? undefined}
+        placeholder={placeholder ?? label}
+        data-overdue={overdue || undefined}
+        className={overdue ? 'text-[var(--error-fg)]' : undefined}
+      />
+    </TeamTip>
   );
   return (
     <DeferredPopup trigger={trigger} ariaLabel={label} eager={defaultOpen}>

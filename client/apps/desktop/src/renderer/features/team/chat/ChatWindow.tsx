@@ -32,6 +32,7 @@ import { usePromptRecommendationPreference } from '@/hooks/usePromptRecommendati
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError } from '../api';
 import { commentDrafts, draftKeys, useCommentDraft } from '../comments/drafts';
 import { MentionChip } from '../comments/MentionChip';
@@ -616,16 +617,17 @@ export function ChatWindow({
         style={WINDOW_DRAG_STYLE}
       >
         {onBack && (
-          <button
-            type="button"
-            aria-label={t('list.back')}
-            title={t('list.back')}
-            style={WINDOW_NO_DRAG_STYLE}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-            onClick={onBack}
-          >
-            <ArrowLeft size={15} />
-          </button>
+          <TeamTip text={t('list.back')}>
+            <button
+              type="button"
+              aria-label={t('list.back')}
+              style={WINDOW_NO_DRAG_STYLE}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+              onClick={onBack}
+            >
+              <ArrowLeft size={15} />
+            </button>
+          </TeamTip>
         )}
         {dock ? (
           <>
@@ -834,31 +836,28 @@ export function ChatWindow({
                       data-queued-run={q.run_id}
                     >
                       <span className="min-w-0 flex-1 truncate">{toPreview(q.content)}</span>
-                      <button
-                        type="button"
-                        className="shrink-0 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
-                        disabled={pending.status !== 'running'}
-                        title={pending.status === 'running' ? t('queue.steerHint') : t('queue.steerWaiting')}
-                        onClick={() => void steer(q.run_id)}
-                      >
-                        {t('queue.steer')}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={t('queue.edit')}
-                        title={t('queue.edit')}
-                        onClick={() => void unqueue(q.run_id, true)}
-                      >
-                        <Pencil size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={t('queue.remove')}
-                        title={t('queue.remove')}
-                        onClick={() => void unqueue(q.run_id, false)}
-                      >
-                        <X size={13} />
-                      </button>
+                      <TeamTip text={pending.status === 'running' ? t('queue.steerHint') : t('queue.steerWaiting')}>
+                        <span className="inline-flex shrink-0">
+                          <button
+                            type="button"
+                            className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                            disabled={pending.status !== 'running'}
+                            onClick={() => void steer(q.run_id)}
+                          >
+                            {t('queue.steer')}
+                          </button>
+                        </span>
+                      </TeamTip>
+                      <TeamTip text={t('queue.edit')}>
+                        <button type="button" aria-label={t('queue.edit')} onClick={() => void unqueue(q.run_id, true)}>
+                          <Pencil size={13} />
+                        </button>
+                      </TeamTip>
+                      <TeamTip text={t('queue.remove')}>
+                        <button type="button" aria-label={t('queue.remove')} onClick={() => void unqueue(q.run_id, false)}>
+                          <X size={13} />
+                        </button>
+                      </TeamTip>
                     </div>
                   ))}
                 </div>

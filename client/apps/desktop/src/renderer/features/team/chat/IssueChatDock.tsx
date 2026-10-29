@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { useHorizontalResize } from '@/hooks/useHorizontalResize';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { commentDrafts, draftKeys } from '../comments/drafts';
 import type { TeamIssue } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
@@ -93,9 +94,11 @@ export function IssueChatDock({
     setDraftGen((g) => g + 1);
   };
   const close = (
-    <button type="button" aria-label={t('dock.close')} title={t('dock.close')} className={ICON_BUTTON} onClick={onClose}>
-      <X size={15} />
-    </button>
+    <TeamTip text={t('dock.close')}>
+      <button type="button" aria-label={t('dock.close')} className={ICON_BUTTON} onClick={onClose}>
+        <X size={15} />
+      </button>
+    </TeamTip>
   );
 
   let body = null;
@@ -142,23 +145,26 @@ export function IssueChatDock({
           onOpenEmployee={(id) => navigate(teamPath(spaceId, `employees/${id}`))}
           dock
           headerStart={
-            <button type="button" aria-label={t('dock.new')} title={t('dock.new')} className={ICON_BUTTON} onClick={startNew}>
-              <SquarePen size={15} />
-            </button>
+            <TeamTip text={t('dock.new')}>
+              <button type="button" aria-label={t('dock.new')} className={ICON_BUTTON} onClick={startNew}>
+                <SquarePen size={15} />
+              </button>
+            </TeamTip>
           }
           headerActions={
             <>
-              <button
-                type="button"
-                aria-label={t('dock.expand')}
-                title={t('dock.expand')}
-                className={ICON_BUTTON}
-                onClick={() =>
-                  navigate(`${teamPath(spaceId, 'chat')}?${chat ? `session=${chat.id}` : `employee=${employeeId ?? ''}`}`)
-                }
-              >
-                <Maximize2 size={14} />
-              </button>
+              <TeamTip text={t('dock.expand')}>
+                <button
+                  type="button"
+                  aria-label={t('dock.expand')}
+                  className={ICON_BUTTON}
+                  onClick={() =>
+                    navigate(`${teamPath(spaceId, 'chat')}?${chat ? `session=${chat.id}` : `employee=${employeeId ?? ''}`}`)
+                  }
+                >
+                  <Maximize2 size={14} />
+                </button>
+              </TeamTip>
               {close}
             </>
           }

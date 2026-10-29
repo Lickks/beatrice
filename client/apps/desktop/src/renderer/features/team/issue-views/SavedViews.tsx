@@ -20,6 +20,7 @@ import { DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, Dropd
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError, teamApi } from '../api';
 import { teamQueryClient } from '../query/client';
 import { ISSUES_VIEW_SCOPE, savedViewKeys, savedViewsOptions } from '../query/pageQueries';
@@ -416,50 +417,54 @@ export function ManageViewsDialog({
                 />
                 {t('shared')}
               </label>
-              <button
-                type="button"
-                aria-label={pin ? t('unpin') : t('pin')}
-                title={pin ? t('unpin') : t('pin')}
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-[var(--surface-chip)]"
-                onClick={() =>
-                  void run(() =>
-                    pin
-                      ? teamApi.del(`/team/v1/pins/${pin.id}`)
-                      : teamApi.post(`/team/v1/spaces/${spaceId}/pins`, {
-                          item_type: 'view',
-                          item_id: v.id,
-                        }),
-                  )
-                }
-              >
-                {pin ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
-              </button>
-              <button
-                type="button"
-                aria-label={t('delete')}
-                title={t('delete')}
-                disabled={!editable}
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--error-fg)] hover:bg-[var(--surface-chip)] disabled:opacity-40"
-                onClick={async () => {
-                  const okToDelete = dialog
-                    ? await dialog.confirm({
-                        title: t('deleteTitle'),
-                        // 只有自己看得到的视图不吓人说「对所有人删除」
-                        description: t(v.shared ? 'deleteDescription' : 'deletePersonalDescription', { name: v.name }),
-                        confirmText: t('delete'),
-                        cancelText: t('cancel'),
-                        confirmVariant: 'destructive',
-                      })
-                    : true;
-                  if (!okToDelete) return;
-                  await run(async () => {
-                    await teamApi.del(`/team/v1/issue-views/${v.id}`);
-                    onDeleted(v.id);
-                  });
-                }}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
+              <TeamTip text={pin ? t('unpin') : t('pin')}>
+                <button
+                  type="button"
+                  aria-label={pin ? t('unpin') : t('pin')}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-[var(--surface-chip)]"
+                  onClick={() =>
+                    void run(() =>
+                      pin
+                        ? teamApi.del(`/team/v1/pins/${pin.id}`)
+                        : teamApi.post(`/team/v1/spaces/${spaceId}/pins`, {
+                            item_type: 'view',
+                            item_id: v.id,
+                          }),
+                    )
+                  }
+                >
+                  {pin ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+                </button>
+              </TeamTip>
+              <TeamTip text={t('delete')}>
+                <span className="inline-flex">
+                  <button
+                    type="button"
+                    aria-label={t('delete')}
+                    disabled={!editable}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--error-fg)] hover:bg-[var(--surface-chip)] disabled:opacity-40"
+                    onClick={async () => {
+                      const okToDelete = dialog
+                        ? await dialog.confirm({
+                            title: t('deleteTitle'),
+                            // 只有自己看得到的视图不吓人说「对所有人删除」
+                            description: t(v.shared ? 'deleteDescription' : 'deletePersonalDescription', { name: v.name }),
+                            confirmText: t('delete'),
+                            cancelText: t('cancel'),
+                            confirmVariant: 'destructive',
+                          })
+                        : true;
+                      if (!okToDelete) return;
+                      await run(async () => {
+                        await teamApi.del(`/team/v1/issue-views/${v.id}`);
+                        onDeleted(v.id);
+                      });
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </span>
+              </TeamTip>
             </ViewRow>
           );
         })}

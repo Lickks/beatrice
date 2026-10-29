@@ -3,12 +3,12 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
 import { useIssueCatalog } from '../catalog';
 import type { TeamReaction } from '../types';
 import { EMOJI_BY_GROUP, searchEmoji } from './emojiData';
+import { TeamTip } from '../../components/TeamTip';
 
 /** 照 Multica quick-emoji-picker 的 8 个常用表情 */
 export const QUICK_EMOJI = ['👍', '👌', '❤️', '✅', '🎉', '😕', '🚀', '👀'];
@@ -33,7 +33,7 @@ export function Reactions({
       {[...groups].map(([emoji, list]) => {
         const mine = list.some((r) => r.actor_type === 'member' && r.actor_id === meId);
         return (
-          <Tip key={emoji} text={list.map((r) => catalog.actorName(r.actor_type, r.actor_id)).join(', ')}>
+          <TeamTip key={emoji} text={list.map((r) => catalog.actorName(r.actor_type, r.actor_id)).join(', ')}>
             <button
               type="button"
               aria-pressed={mine}
@@ -46,7 +46,7 @@ export function Reactions({
               <span>{emoji}</span>
               <span>{list.length}</span>
             </button>
-          </Tip>
+          </TeamTip>
         );
       })}
     </div>

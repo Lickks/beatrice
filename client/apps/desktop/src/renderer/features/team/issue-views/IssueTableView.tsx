@@ -10,7 +10,6 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
 import { Skeleton } from '../components/LoadStates';
@@ -36,6 +35,7 @@ import type { ActorType, TeamIssue, TeamProperty, TeamStatus } from '../issues/t
 import { ChildProgress } from './display';
 import { sortForColumn, type TableColumn, type TableGrouping, type ViewConfig } from './viewConfig';
 import { useNarrowWindow } from '../useNarrowWindow';
+import { TeamTip } from '../components/TeamTip';
 
 export type IssueEdit = (
   issue: TeamIssue,
@@ -240,7 +240,7 @@ function InlineTitle({
       >
         {issue.title}
       </button>
-      <Tip text={t('table.rename')}>
+      <TeamTip text={t('table.rename')}>
         <button
           type="button"
           aria-label={t('table.rename')}
@@ -252,13 +252,13 @@ function InlineTitle({
         >
           <Pencil className="h-3.5 w-3.5" />
         </button>
-      </Tip>
+      </TeamTip>
       {onAddChild && (
-        <Tip text={t('table.addSubIssue')}>
+        <TeamTip text={t('table.addSubIssue')}>
           <button type="button" aria-label={t('table.addSubIssue')} className={hover} onClick={onAddChild}>
             <Plus className="h-3.5 w-3.5" />
           </button>
-        </Tip>
+        </TeamTip>
       )}
     </>
   );

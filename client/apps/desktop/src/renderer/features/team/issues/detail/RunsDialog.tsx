@@ -17,6 +17,7 @@ import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
+import { TeamTip } from '../../components/TeamTip';
 import { fmtCost, fmtTokens, viewerTz, type IssueUsage } from '../../usage/model';
 import { isActiveRun, type TeamRun } from '../types';
 import { barSummary } from './RunCostBars';
@@ -49,16 +50,16 @@ function PerRunChart({ timeline, onPick }: { timeline: RunTimeline; onPick: (run
     <div className="overflow-x-auto" data-view-panel="runs">
       <div className="flex h-28 items-end gap-0.5" style={{ minWidth: timeline.runs.length * 10 }}>
         {timeline.runs.map((r) => (
-          <button
-            key={r.run.id}
-            type="button"
-            data-bar-status={r.run.status}
-            aria-label={`${barSummary(r, t, tc)} · ${t('transcript')}`}
-            title={barSummary(r, t, tc)}
-            className={cn('min-w-[6px] flex-1 rounded-[2px] hover:opacity-100', barTone(r))}
-            style={{ height: `${Math.max(4, barRatio(r, timeline.maxRunCost) * 100)}%` }}
-            onClick={() => onPick(r.run)}
-          />
+          <TeamTip key={r.run.id} text={barSummary(r, t, tc)}>
+            <button
+              type="button"
+              data-bar-status={r.run.status}
+              aria-label={`${barSummary(r, t, tc)} · ${t('transcript')}`}
+              className={cn('min-w-[6px] flex-1 rounded-[2px] hover:opacity-100', barTone(r))}
+              style={{ height: `${Math.max(4, barRatio(r, timeline.maxRunCost) * 100)}%` }}
+              onClick={() => onPick(r.run)}
+            />
+          </TeamTip>
         ))}
       </div>
       <p className="mt-1 text-[11px] text-[var(--text-tertiary)]">{t('legendRun')}</p>
@@ -257,15 +258,16 @@ export function RunsDialog({
                         </span>
                       </span>
                       <span className="w-14 shrink-0 text-right tabular-nums">{r.priced ? fmtCost(r.cost) : '—'}</span>
-                      <button
-                        type="button"
-                        aria-label={`${t('transcript')} · ${r.run.employee_name}`}
-                        title={t('transcript')}
-                        className="shrink-0 rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-                        onClick={() => onTranscript(r.run)}
-                      >
-                        <ScrollText className="h-3.5 w-3.5" />
-                      </button>
+                      <TeamTip text={t('transcript')}>
+                        <button
+                          type="button"
+                          aria-label={`${t('transcript')} · ${r.run.employee_name}`}
+                          className="shrink-0 rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+                          onClick={() => onTranscript(r.run)}
+                        >
+                          <ScrollText className="h-3.5 w-3.5" />
+                        </button>
+                      </TeamTip>
                     </li>
                   ))}
                 </ul>

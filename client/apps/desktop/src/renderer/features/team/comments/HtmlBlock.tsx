@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { HtmlFrame, PreviewDialog } from '../issues/preview';
 
 /** 围栏 info 串里语言后面的 `title="…"`（也认单引号和不带引号的一个词） */
@@ -56,12 +57,16 @@ export function HtmlBlock({ html, title }: { html: string; title: string | null 
             {t('htmlBlock.source')}
           </button>
         </div>
-        <button type="button" className={ICON} title={t('htmlBlock.fullscreen')} aria-label={t('htmlBlock.fullscreen')} onClick={() => setFullscreen(true)}>
-          <Maximize2 className="h-3.5 w-3.5" />
-        </button>
-        <button type="button" className={ICON} title={copied ? t('htmlBlock.copied') : t('htmlBlock.copy')} aria-label={copied ? t('htmlBlock.copied') : t('htmlBlock.copy')} onClick={copy}>
-          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-        </button>
+        <TeamTip text={t('htmlBlock.fullscreen')}>
+          <button type="button" className={ICON} aria-label={t('htmlBlock.fullscreen')} onClick={() => setFullscreen(true)}>
+            <Maximize2 className="h-3.5 w-3.5" />
+          </button>
+        </TeamTip>
+        <TeamTip text={copied ? t('htmlBlock.copied') : t('htmlBlock.copy')}>
+          <button type="button" className={ICON} aria-label={copied ? t('htmlBlock.copied') : t('htmlBlock.copy')} onClick={copy}>
+            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+          </button>
+        </TeamTip>
       </div>
       {/* 看源码时预览留着不卸载，切回来不用重跑 */}
       <div hidden={source}>

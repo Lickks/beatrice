@@ -34,7 +34,6 @@ import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Switch } from '@/components/ui/switch';
-import { Tip } from '@/components/ui/tooltip';
 import { formatAbsolute, formatRelative } from '@/hooks/useRelativeTime';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -47,6 +46,7 @@ import { useMentionPicker } from './detail/useMentionPicker';
 import { SourceContextPreviewCard, useSourceContextFailure } from './detail/SourceContext';
 import { isAgentAssignee, useIssueCatalog } from './catalog';
 import { MANUAL_CREATE_FIELDS, QUICK_CREATE_FIELDS, useCreateFields, type ManualCreateField } from './createFields';
+import { TeamTip } from '../components/TeamTip';
 import { DIALOG_ICON_BUTTON, DialogHeader } from './DialogHeader';
 import { hasWords, issueDrafts, manualWords, type SpaceDraft } from './draftStore';
 import { PriorityIcon, StatusIcon } from './icons';
@@ -633,14 +633,15 @@ export function CreateIssueDialog({
   const moreFields = hiddenFields.length > 0 && (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={t('create.moreFields')}
-          title={t('create.moreFields')}
-          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
-        >
-          <MoreHorizontal className="h-3.5 w-3.5" />
-        </button>
+        <TeamTip text={t('create.moreFields')}>
+          <button
+            type="button"
+            aria-label={t('create.moreFields')}
+            className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
+          >
+            <MoreHorizontal className="h-3.5 w-3.5" />
+          </button>
+        </TeamTip>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="z-[10001] min-w-40" onCloseAutoFocus={(e) => e.preventDefault()}>
         {hiddenFields.map((f) => (
@@ -687,15 +688,16 @@ export function CreateIssueDialog({
             title={agent ? t('quick.title') : t('create.title')}
             subtitle={agent ? t('quick.subtitle') : t('create.subtitle')}
             extra={
-              <button
-                type="button"
-                aria-label={expanded ? t('create.collapse') : t('create.expand')}
-                title={expanded ? t('create.collapse') : t('create.expand')}
-                className={DIALOG_ICON_BUTTON}
-                onClick={() => setExpanded((v) => !v)}
-              >
-                {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-              </button>
+              <TeamTip text={expanded ? t('create.collapse') : t('create.expand')}>
+                <button
+                  type="button"
+                  aria-label={expanded ? t('create.collapse') : t('create.expand')}
+                  className={DIALOG_ICON_BUTTON}
+                  onClick={() => setExpanded((v) => !v)}
+                >
+                  {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                </button>
+              </TeamTip>
             }
           />
           {pendingAt !== null ? (
@@ -705,9 +707,11 @@ export function CreateIssueDialog({
               data-testid="pending-draft"
             >
               <History className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" aria-hidden />
-              <span className="min-w-0 flex-1 truncate" title={formatAbsolute(new Date(pendingAt).toISOString())}>
-                {t('create.pending', { time: formatRelative(pendingAt, Date.now(), common) })}
-              </span>
+              <TeamTip text={formatAbsolute(new Date(pendingAt).toISOString())}>
+                <span className="min-w-0 flex-1 truncate">
+                  {t('create.pending', { time: formatRelative(pendingAt, Date.now(), common) })}
+                </span>
+              </TeamTip>
               <Button variant="secondary" size="xs" compact onClick={restorePending}>
                 {t('create.restoreDraft')}
               </Button>
@@ -719,9 +723,11 @@ export function CreateIssueDialog({
             <div className="flex shrink-0 items-center gap-1.5 px-6 pb-1 text-xs text-[var(--text-secondary)]" role="status">
               <History className="h-3.5 w-3.5 shrink-0" aria-hidden />
               <span>{t('create.restored')}</span>
-              <span className="text-[var(--text-tertiary)]" title={formatAbsolute(new Date(restoredAt).toISOString())}>
-                {t('create.restoredAt', { time: formatRelative(restoredAt, Date.now(), common) })}
-              </span>
+              <TeamTip text={formatAbsolute(new Date(restoredAt).toISOString())}>
+                <span className="text-[var(--text-tertiary)]">
+                  {t('create.restoredAt', { time: formatRelative(restoredAt, Date.now(), common) })}
+                </span>
+              </TeamTip>
               <button
                 type="button"
                 className="h-6 shrink-0 rounded-full px-2 text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
@@ -852,20 +858,21 @@ export function CreateIssueDialog({
             <span className="flex-1" />
             {uploadingInline && <span className="text-xs text-[var(--text-tertiary)]">{t('upload.blocked')}</span>}
             {error && <span className="text-xs text-[var(--error-fg)]">{error}</span>}
-            <button
-              type="button"
-              title={agent ? t('quick.toManualHint') : t('quick.toAgentHint')}
-              className="flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-              onClick={() => switchMode(agent ? 'manual' : 'agent')}
-            >
-              <ArrowLeftRight className="h-3.5 w-3.5" />
-              {agent ? t('quick.toManual') : t('quick.toAgent')}
-            </button>
+            <TeamTip text={agent ? t('quick.toManualHint') : t('quick.toAgentHint')}>
+              <button
+                type="button"
+                className="flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                onClick={() => switchMode(agent ? 'manual' : 'agent')}
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" />
+                {agent ? t('quick.toManual') : t('quick.toAgent')}
+              </button>
+            </TeamTip>
             <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
               <Switch checked={another} onCheckedChange={setAnother} aria-label={t('create.another')} />
               {t('create.another')}
             </label>
-            <Tip text={titleMissing ? t('create.titleRequired') : null} delay={200}>
+            <TeamTip text={titleMissing ? t('create.titleRequired') : null}>
               <Button
                 variant="cta"
                 size="md"
@@ -882,7 +889,7 @@ export function CreateIssueDialog({
                   {SUBMIT_KEYS}
                 </kbd>
               </Button>
-            </Tip>
+            </TeamTip>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

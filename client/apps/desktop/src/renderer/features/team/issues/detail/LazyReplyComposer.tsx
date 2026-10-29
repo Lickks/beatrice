@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 
 import { SendButton } from '@/components/new-chat/SendButton';
 
+import { TeamTip } from '../../components/TeamTip';
 import { draftKeys, useCommentDraft } from '../../comments/drafts';
 import type { TeamComment, TeamIssue, TeamRun } from '../types';
 import { CommentComposer } from './CommentComposer';
@@ -103,18 +104,19 @@ function Shell({
             if (files.length) wake({ focus: true, files });
           }}
         />
-        <button
-          type="button"
-          aria-label={attachLabel}
-          title={attachLabel}
-          className="flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-          onClick={(e) => {
-            e.stopPropagation();
-            input.current?.click();
-          }}
-        >
-          <Paperclip className="h-3.5 w-3.5" />
-        </button>
+        <TeamTip text={attachLabel}>
+          <button
+            type="button"
+            aria-label={attachLabel}
+            className="flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+            onClick={(e) => {
+              e.stopPropagation();
+              input.current?.click();
+            }}
+          >
+            <Paperclip className="h-3.5 w-3.5" />
+          </button>
+        </TeamTip>
         <span className="flex-1" />
         <div aria-hidden inert>
           <SendButton disabled onClick={noop} />

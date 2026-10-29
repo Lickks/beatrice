@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../../components/TeamTip';
 import { ActorAvatar } from '../pickers';
 import { isActiveRun, type TeamRun } from '../types';
 import { RunTranscriptDialog, TranscriptRow, useRunActions, useTranscriptItems, type TranscriptItem } from './ExecutionLog';
@@ -126,16 +127,19 @@ export function InlineRunBlock({ run, onChanged }: { run: TeamRun; onChanged: ()
         </span>
         <InlineTimer run={run} />
         {active && (
-          <button
-            type="button"
-            className={iconButton}
-            aria-label={stopping ? t('inline.stopping') : t('stop')}
-            title={stopping ? t('inline.stopping') : t('stop')}
-            disabled={stopping}
-            onClick={() => void actions.stop(run).then((ok) => ok && setStopping(true))}
-          >
-            {stopping ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" /> : <Square className="h-3.5 w-3.5" />}
-          </button>
+          <TeamTip text={stopping ? t('inline.stopping') : t('stop')}>
+            <span className="inline-flex">
+              <button
+                type="button"
+                className={iconButton}
+                aria-label={stopping ? t('inline.stopping') : t('stop')}
+                disabled={stopping}
+                onClick={() => void actions.stop(run).then((ok) => ok && setStopping(true))}
+              >
+                {stopping ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" /> : <Square className="h-3.5 w-3.5" />}
+              </button>
+            </span>
+          </TeamTip>
         )}
         {run.status === 'failed' && (
           <button type="button" className={iconButton} disabled={actions.retrying(run)} onClick={() => actions.retry(run)}>

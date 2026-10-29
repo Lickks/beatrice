@@ -11,6 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { useIssueCatalog } from '../issues/catalog';
 import { ActorAvatar, useStatusLabel, useSubmenu } from '../issues/pickers';
 import type { PropertyType, TeamIssue, TeamProperty, TeamRun } from '../issues/types';
@@ -342,38 +343,39 @@ export function WorkingToggle({
   const busy = employees.length > 0;
   const text = busy ? t('filter.workingCount', { count: employees.length }) : t('filter.workingIdle');
   return (
-    <button
-      type="button"
-      aria-pressed={on}
-      aria-label={`${text}，${t('filter.workingHint')}`}
-      title={busy ? employees.map((e) => e.name).join('、') : t('filter.workingHint')}
-      onClick={() => onChange(!on)}
-    >
-      {/* 有人在跑：Solo「运行中」的橙色和呼吸点；没人时置灰，仍可点来筛 */}
-      <span
-        className={cn(
-          chipClass(on),
-          busy &&
-            !on &&
-            'border-transparent bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)] font-medium text-[var(--warning-accent)]',
-          !busy && !on && 'border-transparent text-[var(--text-tertiary)]',
-        )}
+    <TeamTip text={busy ? employees.map((e) => e.name).join('、') : t('filter.workingHint')}>
+      <button
+        type="button"
+        aria-pressed={on}
+        aria-label={`${text}，${t('filter.workingHint')}`}
+        onClick={() => onChange(!on)}
       >
-        {busy ? (
-          <>
-            <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
-            <span className="flex -space-x-1" aria-hidden>
-              {employees.slice(0, 3).map((e) => (
-                <ActorAvatar key={e.id} name={e.name} type="employee" className="ring-1 ring-[var(--surface-elevated)]" />
-              ))}
-            </span>
-          </>
-        ) : (
-          <Bot className="h-3 w-3" />
-        )}
-        {text}
-      </span>
-    </button>
+        {/* 有人在跑：Solo「运行中」的橙色和呼吸点；没人时置灰，仍可点来筛 */}
+        <span
+          className={cn(
+            chipClass(on),
+            busy &&
+              !on &&
+              'border-transparent bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)] font-medium text-[var(--warning-accent)]',
+            !busy && !on && 'border-transparent text-[var(--text-tertiary)]',
+          )}
+        >
+          {busy ? (
+            <>
+              <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
+              <span className="flex -space-x-1" aria-hidden>
+                {employees.slice(0, 3).map((e) => (
+                  <ActorAvatar key={e.id} name={e.name} type="employee" className="ring-1 ring-[var(--surface-elevated)]" />
+                ))}
+              </span>
+            </>
+          ) : (
+            <Bot className="h-3 w-3" />
+          )}
+          {text}
+        </span>
+      </button>
+    </TeamTip>
   );
 }
 
@@ -437,41 +439,42 @@ export function RunsChip({
   const on = working || failed;
   const onlyFailed = !employees.length;
   const chip = (
-    <button
-      type="button"
-      aria-pressed={onlyFailed ? failed : undefined}
-      onClick={onlyFailed ? () => onFailed(!failed) : undefined}
-      aria-label={[...parts, note].filter(Boolean).join(' · ')}
-      title={employees.length ? employees.map((e) => e.name).join('、') : t('filter.failedHint')}
-      className={cn(chipClass(on), !on && 'border-transparent bg-[var(--surface-chip)]', 'font-medium')}
-    >
-      {employees.length > 0 && (
-        <span className="inline-flex items-center gap-1 text-[var(--warning-accent)]">
-          <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
-          {!compact && (
-            <span className="flex items-center -space-x-1" aria-hidden data-testid="runs-avatars">
-              {employees.slice(0, 3).map((e) => (
-                <ActorAvatar key={e.id} name={e.name} type="employee" id={e.id} className="ring-1 ring-[var(--surface-elevated)]" />
-              ))}
-              {employees.length > 3 && (
-                <span className="relative inline-flex h-4 min-w-4 items-center justify-center rounded-md bg-[var(--surface-chip)] px-0.5 text-[10px] tabular-nums text-[var(--text-secondary)] ring-1 ring-[var(--surface-elevated)]">
-                  +{employees.length - 3}
-                </span>
-              )}
-            </span>
-          )}
-          {parts[0]}
-        </span>
-      )}
-      {employees.length > 0 && failedCount > 0 && <span className="text-[var(--text-tertiary)]">·</span>}
-      {failedCount > 0 && (
-        <span className="inline-flex items-center gap-1 text-[var(--error-fg)]">
-          <AlertTriangle className="h-3 w-3" aria-hidden />
-          {parts[parts.length - 1]}
-        </span>
-      )}
-      {note && !compact && <span className="font-normal text-[var(--text-tertiary)]">· {note}</span>}
-    </button>
+    <TeamTip text={employees.length ? employees.map((e) => e.name).join('、') : t('filter.failedHint')}>
+      <button
+        type="button"
+        aria-pressed={onlyFailed ? failed : undefined}
+        onClick={onlyFailed ? () => onFailed(!failed) : undefined}
+        aria-label={[...parts, note].filter(Boolean).join(' · ')}
+        className={cn(chipClass(on), !on && 'border-transparent bg-[var(--surface-chip)]', 'font-medium')}
+      >
+        {employees.length > 0 && (
+          <span className="inline-flex items-center gap-1 text-[var(--warning-accent)]">
+            <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
+            {!compact && (
+              <span className="flex items-center -space-x-1" aria-hidden data-testid="runs-avatars">
+                {employees.slice(0, 3).map((e) => (
+                  <ActorAvatar key={e.id} name={e.name} type="employee" id={e.id} className="ring-1 ring-[var(--surface-elevated)]" />
+                ))}
+                {employees.length > 3 && (
+                  <span className="relative inline-flex h-4 min-w-4 items-center justify-center rounded-md bg-[var(--surface-chip)] px-0.5 text-[10px] tabular-nums text-[var(--text-secondary)] ring-1 ring-[var(--surface-elevated)]">
+                    +{employees.length - 3}
+                  </span>
+                )}
+              </span>
+            )}
+            {parts[0]}
+          </span>
+        )}
+        {employees.length > 0 && failedCount > 0 && <span className="text-[var(--text-tertiary)]">·</span>}
+        {failedCount > 0 && (
+          <span className="inline-flex items-center gap-1 text-[var(--error-fg)]">
+            <AlertTriangle className="h-3 w-3" aria-hidden />
+            {parts[parts.length - 1]}
+          </span>
+        )}
+        {note && !compact && <span className="font-normal text-[var(--text-tertiary)]">· {note}</span>}
+      </button>
+    </TeamTip>
   );
   if (onlyFailed) return chip;
 

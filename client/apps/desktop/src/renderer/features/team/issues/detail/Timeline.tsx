@@ -39,7 +39,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import { Tip } from '@/components/ui/tooltip';
 import { formatRelative } from '@/hooks/useRelativeTime';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -69,6 +68,7 @@ import { NewRunIdsContext, useNewRunIds } from './runMotion';
 import { EmojiPicker, Reactions } from './Reactions';
 import { forgetResolvedExpanded, setThreadRoots, useResolvedExpanded, useThreadFold } from './threadFold';
 import { applyResolution, resolutionOf, type Resolution } from './timelineEdits';
+import { TeamTip } from '../../components/TeamTip';
 
 type CommentEntry = Extract<TimelineEntry, { type: 'comment' }>;
 
@@ -390,9 +390,9 @@ function ActivityLine({ row }: { row: ActivityRow }) {
           {t('activity.coalesced', { count })}
         </span>
       )}
-      <span className="shrink-0" title={new Date(entry.created_at).toLocaleString(i18n.language)}>
-        {timeLabel(entry.created_at)}
-      </span>
+      <TeamTip text={new Date(entry.created_at).toLocaleString(i18n.language)}>
+        <span className="shrink-0">{timeLabel(entry.created_at)}</span>
+      </TeamTip>
     </div>
   );
 }
@@ -675,9 +675,9 @@ const CommentCard = memo(function CommentCard({
           </span>
         )}
         {system && repeat && repeat > 1 && (
-          <Tip text={t('comment.repeated', { count: repeat })}>
+          <TeamTip text={t('comment.repeated', { count: repeat })}>
             <span className="shrink-0 font-medium text-[var(--error-fg)]" data-repeat={repeat}>×{repeat}</span>
-          </Tip>
+          </TeamTip>
         )}
         {isConclusion && (
           <span className="flex shrink-0 items-center gap-0.5 text-[var(--text-secondary)]">
@@ -685,14 +685,14 @@ const CommentCard = memo(function CommentCard({
             {t('comment.conclusion')}
           </span>
         )}
-        <span className="shrink-0 text-[var(--text-secondary)]" title={new Date(comment.created_at).toLocaleString(i18n.language)}>
-          {timeLabel(comment.created_at)}
-        </span>
+        <TeamTip text={new Date(comment.created_at).toLocaleString(i18n.language)}>
+          <span className="shrink-0 text-[var(--text-secondary)]">{timeLabel(comment.created_at)}</span>
+        </TeamTip>
         {comment.updated_at !== comment.created_at && comment.revision > 1 && (
           <span className="shrink-0 text-[var(--text-secondary)]">{t('comment.edited')}</span>
         )}
         {sourceRun && (
-          <Tip text={tr('inline.fullLog')}>
+          <TeamTip text={tr('inline.fullLog')}>
             <button
               type="button"
               aria-label={tr('inline.fullLog')}
@@ -702,7 +702,7 @@ const CommentCard = memo(function CommentCard({
             >
               <ScrollText className="h-3.5 w-3.5" />
             </button>
-          </Tip>
+          </TeamTip>
         )}
         {fold?.folded ? (
           <>
@@ -720,7 +720,7 @@ const CommentCard = memo(function CommentCard({
         )}
         <span className="flex shrink-0 items-center gap-0.5 text-[var(--text-secondary)]">
           {fold && (
-            <Tip text={fold.folded ? t('comment.expandThread') : t('comment.collapseThread')}>
+            <TeamTip text={fold.folded ? t('comment.expandThread') : t('comment.collapseThread')}>
               <button
                 type="button"
                 aria-expanded={!fold.folded}
@@ -731,15 +731,17 @@ const CommentCard = memo(function CommentCard({
               >
                 <ChevronRight className={cn('h-4 w-4 transition-transform', !fold.folded && 'rotate-90')} />
               </button>
-            </Tip>
+            </TeamTip>
           )}
           {!fold?.folded && (
           <>
           <span className="flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
             {onReply && (
-              <button type="button" aria-label={t('comment.reply')} title={t('comment.reply')} className="rounded p-1 hover:bg-[var(--surface-hover)]" onClick={onReply}>
-                <MessageSquareReply className="h-3.5 w-3.5" />
-              </button>
+              <TeamTip text={t('comment.reply')}>
+                <button type="button" aria-label={t('comment.reply')} className="rounded p-1 hover:bg-[var(--surface-hover)]" onClick={onReply}>
+                  <MessageSquareReply className="h-3.5 w-3.5" />
+                </button>
+              </TeamTip>
             )}
             <EmojiPicker
               onPick={(e) => void react(e, comment.reactions.some((r) => r.emoji === e && r.actor_id === me?.user_id))}

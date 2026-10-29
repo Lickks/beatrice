@@ -31,6 +31,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { getComposerSendShortcutPreference, resolveComposerEnterIntent } from '@/hooks/useComposerSendShortcutPreference';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError } from '../api';
 import { CommentEditor, EDITOR_DEBOUNCE_MS, type CommentEditorHandle } from '../comments/CommentEditor';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
@@ -339,15 +340,16 @@ export function ChatComposer({
         />
         <Popover open={menuOpen} onOpenChange={setMenuOpen}>
           <PopoverTrigger asChild>
-            <button
-              type="button"
-              disabled={disabled}
-              aria-label={t('input.add')}
-              title={t('input.add')}
-              className={cn(PILL, 'w-[30px] justify-center', menuOpen && 'border-[var(--border-default)] bg-[var(--composer-pill-bg,#FCFCFC)] dark:bg-[var(--composer-pill-bg,#393838)]')}
-            >
-              <Plus size={14} />
-            </button>
+            <TeamTip text={t('input.add')}>
+              <button
+                type="button"
+                disabled={disabled}
+                aria-label={t('input.add')}
+                className={cn(PILL, 'w-[30px] justify-center', menuOpen && 'border-[var(--border-default)] bg-[var(--composer-pill-bg,#FCFCFC)] dark:bg-[var(--composer-pill-bg,#393838)]')}
+              >
+                <Plus size={14} />
+              </button>
+            </TeamTip>
           </PopoverTrigger>
           <PopoverContent side={menuSide} align="start" className="z-[10001] w-56 p-1">
             <button
@@ -392,15 +394,16 @@ export function ChatComposer({
             )}
             <span className="shrink-0">{issueRef.identifier}</span>
             {onRemoveIssueRef && (
-              <button
-                type="button"
-                aria-label={t('input.removeIssueRef')}
-                title={t('input.removeIssueRef')}
-                className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-hover)]"
-                onClick={onRemoveIssueRef}
-              >
-                <X size={11} />
-              </button>
+              <TeamTip text={t('input.removeIssueRef')}>
+                <button
+                  type="button"
+                  aria-label={t('input.removeIssueRef')}
+                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-hover)]"
+                  onClick={onRemoveIssueRef}
+                >
+                  <X size={11} />
+                </button>
+              </TeamTip>
             )}
           </span>
         )}
@@ -413,15 +416,16 @@ export function ChatComposer({
             <FolderKanban size={12} className="shrink-0 text-[var(--chat-input-chip-icon)]" />
             <span className="min-w-0 truncate">{project.title}</span>
             {!disabled && (
-              <button
-                type="button"
-                aria-label={t('input.removeProject')}
-                title={t('input.removeProject')}
-                className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-hover)]"
-                onClick={() => onProject(null)}
-              >
-                <X size={11} />
-              </button>
+              <TeamTip text={t('input.removeProject')}>
+                <button
+                  type="button"
+                  aria-label={t('input.removeProject')}
+                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-hover)]"
+                  onClick={() => onProject(null)}
+                >
+                  <X size={11} />
+                </button>
+              </TeamTip>
             )}
           </span>
         )}
@@ -504,14 +508,15 @@ function EmployeePill({
       selected={employeeId ? [employeeId] : []}
       onSelect={onPickEmployee}
       trigger={
-        <button
-          type="button"
-          title={t('input.switchEmployee')}
-          className={cn(pill, 'transition-colors hover:bg-[var(--surface-hover)]')}
-          data-chat-employee-pill="open"
-        >
-          {body}
-        </button>
+        <TeamTip text={t('input.switchEmployee')}>
+          <button
+            type="button"
+            className={cn(pill, 'transition-colors hover:bg-[var(--surface-hover)]')}
+            data-chat-employee-pill="open"
+          >
+            {body}
+          </button>
+        </TeamTip>
       }
     />
   );

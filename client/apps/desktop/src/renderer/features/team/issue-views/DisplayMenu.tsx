@@ -11,6 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
 import { OptionsPicker, useStatusLabel } from '../issues/pickers';
@@ -128,15 +129,16 @@ export function DisplayMenu({
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={t('display.label')}
-          title={compact ? t('display.label') : undefined}
-          className="flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)]"
-        >
-          <SlidersVertical className="h-3.5 w-3.5" />
-          {!compact && t('display.label')}
-        </button>
+        <TeamTip text={compact ? t('display.label') : undefined}>
+          <button
+            type="button"
+            aria-label={t('display.label')}
+            className="flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)]"
+          >
+            <SlidersVertical className="h-3.5 w-3.5" />
+            {!compact && t('display.label')}
+          </button>
+        </TeamTip>
       </PopoverTrigger>
       <PopoverContent
         align="end"

@@ -22,6 +22,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 
 import { teamPath, useTeamSpaceId } from '../nav';
 import { usePresence } from '../components/motion';
+import { TeamTip } from '../components/TeamTip';
 import { shortcutBlocked } from '../useTeamShortcut';
 
 // 任务详情连带执行记录（Solo 的消息组件），开预览时才加载
@@ -343,26 +344,34 @@ function IssuePeekPanel({ issueId, presence, peek, host }: { issueId: string; pr
   const iconButton = 'flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:hover:bg-transparent';
   const nav = (
     <span className="flex shrink-0 items-center">
-      <button type="button" className={iconButton} aria-label={t('peek.previous')} title={`${t('peek.previous')}（K）`}
-        disabled={!position?.prevId} onClick={() => position?.prevId && open(position.prevId)}>
-        <ChevronUp className="h-4 w-4" />
-      </button>
-      <button type="button" className={iconButton} aria-label={t('peek.next')} title={`${t('peek.next')}（J）`}
-        disabled={!position?.nextId} onClick={() => position?.nextId && open(position.nextId)}>
-        <ChevronDown className="h-4 w-4" />
-      </button>
+      <TeamTip text={t('peek.previous')} keys="K">
+        <button type="button" className={iconButton} aria-label={t('peek.previous')}
+          disabled={!position?.prevId} onClick={() => position?.prevId && open(position.prevId)}>
+          <ChevronUp className="h-4 w-4" />
+        </button>
+      </TeamTip>
+      <TeamTip text={t('peek.next')} keys="J">
+        <button type="button" className={iconButton} aria-label={t('peek.next')}
+          disabled={!position?.nextId} onClick={() => position?.nextId && open(position.nextId)}>
+          <ChevronDown className="h-4 w-4" />
+        </button>
+      </TeamTip>
       {position && <span className="ml-1 mr-1 text-xs tabular-nums text-[var(--text-tertiary)]">{`${position.index} / ${position.total}`}</span>}
     </span>
   );
   const trailing = (
     <>
-      <button type="button" className={iconButton} aria-label={t('peek.openFullPage')} title={t('peek.openFullPage')}
-        onClick={() => navigate(teamPath(spaceId, `issues/${issueId}`), { state: { from: location.pathname + location.search } })}>
-        <Maximize2 className="h-3.5 w-3.5" />
-      </button>
-      <button type="button" className={iconButton} aria-label={t('peek.close')} title={`${t('peek.close')}（Esc）`} onClick={close}>
-        <X className="h-4 w-4" />
-      </button>
+      <TeamTip text={t('peek.openFullPage')}>
+        <button type="button" className={iconButton} aria-label={t('peek.openFullPage')}
+          onClick={() => navigate(teamPath(spaceId, `issues/${issueId}`), { state: { from: location.pathname + location.search } })}>
+          <Maximize2 className="h-3.5 w-3.5" />
+        </button>
+      </TeamTip>
+      <TeamTip text={t('peek.close')} keys="Esc">
+        <button type="button" className={iconButton} aria-label={t('peek.close')} onClick={close}>
+          <X className="h-4 w-4" />
+        </button>
+      </TeamTip>
     </>
   );
 

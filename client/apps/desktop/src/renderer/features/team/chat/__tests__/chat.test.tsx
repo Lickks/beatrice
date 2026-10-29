@@ -757,7 +757,9 @@ describe('ChatPage', () => {
     serve({ '/team/v1/spaces/s1/employees?include_archived=true': [] });
     const { container } = renderAt('/team/s1/chat');
     // 列表只写「还没有对话」，去创建的按钮只在主区；「+」置灰并说明要先创建员工
-    await waitFor(() => expect(screen.getByRole('button', { name: 'list.new' }).getAttribute('title')).toBe('list.needEmployee'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'list.new' })).toBeTruthy());
+    act(() => screen.getByRole('button', { name: 'list.new' }).focus());
+    expect((await screen.findByRole('tooltip')).textContent).toBe('list.needEmployee');
     const list = container.querySelector('[data-chat-list-empty]') as HTMLElement;
     expect(list.textContent).toBe('list.empty');
     expect(screen.getAllByRole('button', { name: 'list.createEmployee' })).toHaveLength(1);
