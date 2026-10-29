@@ -19,7 +19,6 @@
 - ``GET    /team/v1/chats/{id}/draft-restores``         被取消、要退回输入框的输入 ``[{id, run_id, content}]``（一天后丢弃）
 - ``DELETE /team/v1/chats/{id}/draft-restores/{rid}``   桌面放进输入框后删掉这条记录
 - ``DELETE /team/v1/chats/{id}/queued?run_id=``         取消排在后面的消息（不给 run_id 就全部），返回被取消的消息内容
-- ``POST   /team/v1/chats/{id}/quick-actions/regenerate`` ``{message_id}`` → 202 ``{message_id}``，重新预测最后一条回复后的下一句
 - ``GET    /team/v1/spaces/{id}/chat-pinned-employees``  我在这个空间置顶的常用员工 ``[{employee_id, position}]``
 - ``POST   /team/v1/spaces/{id}/chat-pinned-employees``  ``{employee_id}`` 置顶（追加到末尾，最多 5 个，重复置顶幂等）
 - ``DELETE /team/v1/spaces/{id}/chat-pinned-employees/{employee_id}`` 取消置顶
@@ -539,11 +538,7 @@ class ChatService:
 
     # ---------------- 下一句预测 ----------------
 
-    def quick_actions_busy(self, chat_id: str) -> bool:
-        with self._qa_lock:
-            return chat_id in self._qa_chats
-
-    def generate_quick_actions(self, message_id: str, *, refresh: bool = False) -> bool:
+    def generate_quick_actions(self, message_id: str) -> bool:
         """给一条回复预测用户的下一句（Multica GenerateChatQuickActionsForTask 的流程）。成败都推 ``chat:quick_actions``。"""
         with self.ctx.session() as session:
             target = session.get(tm.TeamChatMessage, message_id)
@@ -571,11 +566,8 @@ class ChatService:
                 prompt = QUICK_ACTIONS_PROMPT + "\n\n" + render_quick_actions_context(msgs, previous[:QA_PREVIOUS_MAX])
             engine = employee.engine if employee else ""
         actions: list[dict[str, Any]] = []
-        failed = prompt is None and refresh
         assignment = self.ctx.store.get_user_assignment(employee_id) if prompt else None
-        if prompt and assignment is None:
-            failed = refresh
-        elif prompt:
+        if prompt and assignment is not None:
             try:
                 result = self.ctx.node_call(str(assignment["node_id"]), "team_oneshot",
                                             {"engine": engine, "prompt": prompt, "user_id": employee_id},
@@ -583,7 +575,6 @@ class ChatService:
                 actions = parse_quick_actions(str((result or {}).get("text") or ""))
             except Exception as error:  # noqa: BLE001 - 建议是锦上添花，失败只收起占位
                 log.info("chat quick actions failed for %s: %s", message_id, error)
-                failed = refresh
         with self.ctx.session() as session:
             target = session.get(tm.TeamChatMessage, message_id)
             chat = session.get(tm.TeamChat, target.chat_id) if target else None
@@ -593,10 +584,10 @@ class ChatService:
                 target.quick_actions_json = actions
             _publish_chat(session, chat, "chat:quick_actions", {
                 "chat_id": chat.id, "run_id": target.run_id, "message_id": target.id,
-                "quick_actions": target.quick_actions_json or [], "failed": failed})
+                "quick_actions": target.quick_actions_json or [], "failed": False})
         return bool(actions)
 
-    def generate_quick_actions_async(self, chat_id: str, message_id: str, *, refresh: bool = False) -> bool:
+    def generate_quick_actions_async(self, chat_id: str, message_id: str) -> bool:
         """后台生成；同一对话已有一次在跑、或全进程并发已满就不起（并收起占位）。"""
         with self._qa_lock:
             admitted = chat_id not in self._qa_chats and len(self._qa_chats) < QA_MAX_CONCURRENT
@@ -608,7 +599,7 @@ class ChatService:
 
         def run() -> None:
             try:
-                self.generate_quick_actions(message_id, refresh=refresh)
+                self.generate_quick_actions(message_id)
             except Exception:  # noqa: BLE001
                 log.exception("chat quick actions crashed for %s", message_id)
             finally:
@@ -617,26 +608,6 @@ class ChatService:
 
         threading.Thread(target=run, name="team-chat-quick-actions", daemon=True).start()
         return True
-
-    def regenerate_quick_actions(self, session: Session, chat: tm.TeamChat, user_id: str, message_id: str) -> str:
-        """Multica RegenerateChatQuickActions：只能刷新最后一条回复，在跑 / 正在生成时 409（桌面已不再调用，旧版桌面还在用）。"""
-        if chat.status != "active":
-            raise TeamError("chat is archived", "team_chat_archived")
-        employee = session.get(tm.TeamEmployee, chat.employee_id)
-        if employee is None or employee.archived_at:
-            raise TeamConflict("this digital employee is archived", "team_chat_employee_archived")
-        if not can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER, actor_id=user_id):
-            raise TeamForbidden("you cannot invoke this digital employee", "invocation_not_allowed")
-        latest = session.scalars(select(tm.TeamChatMessage).where(
-            tm.TeamChatMessage.chat_id == chat.id, tm.TeamChatMessage.role == "assistant")
-            .order_by(tm.TeamChatMessage.created_at.desc(), tm.TeamChatMessage.id.desc())).first()
-        if not _is_plain_reply(latest):
-            raise TeamConflict("no assistant reply to refresh yet", "team_chat_quick_actions_no_turn")
-        if latest.id != message_id:
-            raise TeamConflict("a newer reply arrived — refresh it instead", "team_chat_quick_actions_stale")
-        if chat_runs(session, chat.id, PENDING + ACTIVE) or self.quick_actions_busy(chat.id):
-            raise TeamConflict("still working — try refreshing in a moment", "team_chat_quick_actions_busy")
-        return latest.id
 
     # ---------------- 运行结束 → 回复 ----------------
 
@@ -1027,17 +998,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             chat.last_read_at = iso()
             _publish_chat(session, chat, "chat:session_updated")
             return ok(chat_view(session, chat))
-
-    @router.post("/v1/chats/{chat_id}/quick-actions/regenerate", status_code=202)
-    def regenerate_quick_actions(chat_id: str, body: dict[str, Any] = Body(default_factory=dict),
-                                 user: dict = Depends(current_user)) -> Any:
-        message_id = _str(body.get("message_id"), "message_id", 64, required=True)
-        with ctx.session() as session:
-            chat = own_chat(session, chat_id, user["id"])
-            target = service.regenerate_quick_actions(session, chat, user["id"], message_id)
-        if not service.generate_quick_actions_async(chat_id, target, refresh=True):
-            raise TeamConflict("still working — try refreshing in a moment", "team_chat_quick_actions_busy")
-        return ok({"message_id": target})
 
     @router.get("/v1/spaces/{space_id}/chat-pinned-employees")
     def list_pinned_employees(space_id: str, user: dict = Depends(current_user)) -> Any:

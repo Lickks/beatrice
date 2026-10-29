@@ -208,13 +208,6 @@ def test_next_prompt_prediction_after_reply(cp: Cp, me: Node, engine: str) -> No
         assert actions[0]["prompt"].strip() and len(actions[0]["prompt"]) <= 140, actions
         # 存在这条回复上，重开对话还在
         assert messages(me, cid)[-1]["quick_actions"] == actions
-        # 重新预测（旧版桌面还在用的接口）：只能对最后一条回复，结果再推一次
-        assert team("POST", f"/chats/{cid}/quick-actions/regenerate", me, {"message_id": "nope"}).status == 409
-        seq = head(me)
-        r = team("POST", f"/chats/{cid}/quick-actions/regenerate", me, {"message_id": reply["id"]})
-        assert r.status == 202, f"{r.status} {r.body!r:.300}"
-        again = wait_quick_actions(me, cid, reply["id"], seq)
-        assert again["failed"] is False and len(again["quick_actions"]) == 1, again
 
 
 @pytest.mark.case("W-402")

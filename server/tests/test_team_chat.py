@@ -470,14 +470,13 @@ def _answer(h, x, chat, content="q", output="answer"):
     return run_id
 
 
-def test_next_prompt_prediction_after_reply_and_regenerate() -> None:
+def test_next_prompt_prediction_after_reply() -> None:
     from awb_cp.team.chat import parse_quick_actions
 
     replies = iter([
         "```json\n" '{"actions":[{"label":"看测试","prompt":"帮我看看 test_x 为什么失败"},'
         '{"label":"看测试","prompt":"重复"},{"label":"  改   配置 ","prompt":"","primary":true},'
         '{"label":"再来","prompt":"p"},{"label":"第四个","prompt":"p"}]}' "\n```",
-        RuntimeError("node down"),
     ])
     prompts: list[str] = []
 
@@ -505,21 +504,6 @@ def test_next_prompt_prediction_after_reply_and_regenerate() -> None:
     assert "[user]: 登录老是失败" in prompts[0] and "[agent]: 看了一下" in prompts[0] and "LANGUAGE RULE" in prompts[0]
     call = [c for c in h.node_calls if "predict what the user will type next" in str(c[2].get("prompt"))][0]
     assert call[1] == "team_oneshot" and call[2]["user_id"] == x.emp and call[2]["engine"] == "claude"
-    # 重新生成：只能是最后一条回复；生成失败时原建议不变、推 failed=true；上次的建议进「ALREADY SUGGESTED」
-    api(h, "POST", f"/v1/chats/{chat['id']}/quick-actions/regenerate", x.alice, {"message_id": "nope"}, status=409)
-    r = h.client.post(f"/team/v1/chats/{chat['id']}/quick-actions/regenerate", json={"message_id": reply["id"]},
-                      headers=x.alice["headers"])
-    assert r.status_code == 202 and r.json()["result"] == {"message_id": reply["id"]}
-    _join_quick_actions()
-    assert "- 看测试" in prompts[1]
-    last = [p for _, _, p in events(h, type_="chat:quick_actions")][-1]
-    assert last["failed"] is True and last["quick_actions"] == reply["quick_actions"]
-    # 别人的对话 404；在跑时 409
-    api(h, "POST", f"/v1/chats/{chat['id']}/quick-actions/regenerate", x.bob, {"message_id": reply["id"]}, status=404)
-    api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "next"})
-    body = api(h, "POST", f"/v1/chats/{chat['id']}/quick-actions/regenerate", x.alice, {"message_id": reply["id"]},
-               status=409)
-    assert body["code"] == "team_chat_quick_actions_busy"
     # 解析宽松：裸数组、前面有话的方括号
     assert [a["label"] for a in parse_quick_actions('好的：[{"label":"A"}]')] == ["A"]
     assert parse_quick_actions("") == [] and parse_quick_actions("{}") == []
@@ -542,8 +526,6 @@ def test_failed_reply_gets_no_quick_actions() -> None:
     assert not [c for c in h.node_calls if "predict what the user will type next" in str(c[2].get("prompt"))]
     reply = api(h, "GET", f"/v1/chats/{chat['id']}/messages", x.alice)["messages"][-1]
     assert reply["failure_reason"] == "timeout" and reply["quick_actions"] == []
-    api(h, "POST", f"/v1/chats/{chat['id']}/quick-actions/regenerate", x.alice, {"message_id": reply["id"]},
-        status=409)
 
 
 def test_pinned_employees_per_user_and_space() -> None:

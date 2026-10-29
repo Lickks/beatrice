@@ -104,7 +104,7 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
     - 删附件：描述和评论的附件卡片上直接删（上传者本人或 owner / admin，照 Multica DeleteAttachment），先确认再删；Multica 只在编辑评论时从保留列表里去掉、保存时生效。
 25. **对话的下一句预测（替代 Multica 的追问建议）**：每轮正常回复后服务端照 Multica 追问建议的流程（`chat:done` 带 `quick_actions_pending`、后台生成、存在这条回复上、经 `chat:quick_actions` 推送）预测用户的下一句话，但只出 1 条，桌面不画回复下面的胶囊行，而是照 Solo 的输入框推荐：空输入框里显示灰字，按 Tab 或点「Tab」徽标填入，不自动发送。差别：
     - Multica 出 3 个胶囊、点了直接发；我们出 1 句、点了只填进输入框，开关共用 Solo 设置里的「输入框推荐提示词」。关闭开关只是桌面不显示，服务端照常生成。
-    - 事件、库字段和接口名沿用 `quick_actions`，库里 `quick_actions_json` 只存这 1 条（`prompt` 是那句话，`label` 与它同文），重新预测接口还在，旧版桌面还会调。
+    - 事件、库字段和接口名沿用 `quick_actions`，库里 `quick_actions_json` 只存这 1 条（`prompt` 是那句话，`label` 与它同文）。
     - 生成走数字员工归属节点的辅助模型（`team_oneshot`，和对话起标题同一条路，用它自己的引擎和认证、用量记在它名下）；Multica 直连部署配置的 LLM API。所以单次上限 60 秒（Multica 8 秒），系统提示词和对话上下文拼成一段发。
     - 不出 Multica 入门引导对话的开场卡片（我们的首次引导不开对话，见第 30 条）；对话开场建议仍是数字员工配置里的那几条。
 26. **个人资料**：「关于你」和时区照 Multica 按人存、所有团队空间共用，入口在 Team 设置「个人 → 个人资料」（Multica 在账号设置 / 偏好设置）。「关于你」拼进运行上下文的 `## Requesting User`，取数字员工所有者的（Multica 取运行时所有者，Beatrice 没有运行时）。时区偏好用于唤醒时间、用量按天统计和新建自动化 / 唤醒的默认时区，和 Multica 的 useViewingTimezone 覆盖面一致；没选时新建自动化仍按 ADR-0025 第 16 条默认上海。
