@@ -76,16 +76,16 @@ export async function persistSessionListPreview(
     conds.push(
       sql`NOT EXISTS (
         SELECT 1 FROM messages m
-        WHERE m.session_id = ${sessions.id}
+        WHERE m.session_id = sessions.id
           AND ${sql.raw(LATEST_VISIBLE_PREVIEW_FILTER_SQL)}
-          AND (${sessions.clearedAt} IS NULL OR m.created_at > ${sessions.clearedAt})
+          AND (sessions.cleared_at IS NULL OR m.created_at > sessions.cleared_at)
           AND (
             m.created_at > ${createdAt}
             OR (
               m.created_at = ${createdAt}
               AND m.rowid > (
                 SELECT m2.rowid FROM messages m2
-                WHERE m2.session_id = ${sessions.id} AND m2.client_id = ${clientId}
+                WHERE m2.session_id = sessions.id AND m2.client_id = ${clientId}
                 LIMIT 1
               )
             )
