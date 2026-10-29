@@ -1,6 +1,6 @@
 // Team · 体验对齐 Multica 第六轮 · 评论回复框常驻（桌面）：回复框先画静态壳（外观一样、没有「发送」按钮），点进去才挂编辑器、光标直接落进去。
 // D-1640 点一下壳就能打字发送、连续回复；D-1641 点评论上的「回复」图标光标进回复框、未发的回复刷新还在；D-1642 已删除的首条下没有回复框；
-// D-1643 收件箱里的任务详情同样如此；D-1644 在壳上敲的第一个字不丢；D-1645 壳里的回形针点一下直接弹出选文件。
+// D-1643 收件箱里的任务详情同样如此；D-1644 在壳上敲的第一个字不丢；D-1645 壳里的回形针点一下直接弹出选文件；D-1646 空回复框只有一行高。
 // 团队空间、任务、评论经控制面 /team/v1 对外接口准备，收尾删团队空间。
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -206,4 +206,36 @@ test(acc.case('D-1645', '讨论底部的回复框外壳上点回形针 → 不�
   assert.equal(reply.attachments[0].filename, 'acc-reply.txt');
   assert.equal(reply.attachments[0].embedded, true, '回复里的文件没有标成嵌入');
   assert.match(reply.content, /\[acc-reply\.txt\]\(attachment:\/\/[^)]+\)/, '回复正文里没有文件链接');
+});
+
+test(acc.case('D-1646', '讨论底部的回复框空着时只有一行高（不超过 48px），占位「回复…」、回形针在同一行；点进去挂上编辑器后，空框高度和点之前一样（差不超过 4px）；按 Shift+Enter 打出三行字 → 框随内容长高'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space);
+  const root = await postComment(issue, '/note acc-讨论首条');
+  await openIssue(space, issue);
+
+  const shell = thread(root).locator('[data-reply-shell]');
+  await seen(shell, '讨论底部没有回复框');
+  const before = await shell.boundingBox();
+  assert.ok(before.height <= 48, `空回复框太高：${before.height}px`);
+  const clip = await thread(root).getByRole('button', { name: '添加附件' }).boundingBox();
+  const hint = await replyShell(root).boundingBox();
+  assert.ok(clip.y < hint.y + hint.height && hint.y < clip.y + clip.height, '回形针和占位字不在同一行');
+
+  await press(replyShell(root));
+  await until(() => focused(replyBox(root)), '点进去后光标没落进回复框');
+  const box = thread(root).locator('[data-comment-draft]');
+  const woken = await box.boundingBox();
+  assert.ok(Math.abs(woken.height - before.height) <= 4, `挂上编辑器后高度变了：${before.height}px → ${woken.height}px`);
+
+  await page.keyboard.type('acc-第一行');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('acc-第二行');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('acc-第三行');
+  const grown = await until(async () => {
+    const b = await box.boundingBox();
+    return b.height > woken.height + 30 ? b : null;
+  }, '打了三行字回复框没长高');
+  assert.ok(grown.height > woken.height);
 });

@@ -76,7 +76,8 @@ function Shell({
         role="button"
         tabIndex={0}
         aria-label={label}
-        className="min-h-[72px] p-3 text-sm text-[var(--text-tertiary)] focus-visible:outline-none"
+        // 和挂上后的空回复框同高：一行字（15px / 1.6）加上下 8px，按钮贴在这一行右边
+        className="py-2 pl-3 pr-20 text-15 leading-[1.6] text-[var(--text-tertiary)] focus-visible:outline-none"
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
@@ -89,7 +90,7 @@ function Shell({
       >
         {label}
       </div>
-      <div className="flex items-center gap-2 px-2 pb-2">
+      <div className="absolute bottom-1.5 right-0 flex items-center gap-2 px-2">
         <input
           ref={input}
           type="file"

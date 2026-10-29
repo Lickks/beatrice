@@ -456,6 +456,10 @@ export function CommentComposer({
     ? undefined
     : runs.find((r) => (r.status === 'running' || r.status === 'dispatched') && triggered.some((e) => e.id === r.employee_id));
   const canSteer = activeRun?.status === 'running' && !attachedCount;
+  // 回复框照 Multica ReplyInput：空着时只有一行，回形针和发送贴在这一行右边；打了字再随内容长高、按钮落到下面一行
+  const reply = Boolean(parentId) && !editing;
+  const oneLine =
+    reply && !activeRun && !markdown.trim() && !annotations.length && !files.length && !uploadingInline && !targetGone && !error && !outcomes;
   const steerHere = activeRun
     ? parentId
       ? Boolean(activeRun.trigger_comment_id && (activeRun.trigger_comment_id === parentId || canReplyTo?.(activeRun.trigger_comment_id)))
@@ -565,6 +569,7 @@ export function CommentComposer({
         }}
         onTrigger={onTrigger}
         onKeyDown={onKeyDown}
+        className={reply ? 'max-h-[40vh] overflow-y-auto py-2 pl-3 pr-20' : undefined}
         onUploadFile={embedFile}
         onUploadingChange={setUploadingInline}
         resolveIssueRef={(ref) => (ref.startsWith(`${prefix}-`) ? resolveIssueRef(issue.space_id, ref) : Promise.resolve(null))}
@@ -683,7 +688,7 @@ export function CommentComposer({
         </div>
       )}
       {attachmentsBlockSteer && <p className="px-3 pb-1 text-xs text-[var(--text-tertiary)]">{t('steer.attachmentNotice')}</p>}
-      <div className="flex items-center gap-2 px-2 pb-2">
+      <div className={cn('flex items-center gap-2 px-2 pb-2', oneLine && 'absolute bottom-1.5 right-0 pb-0')}>
         <FileUploadButton onSelect={attach} />
         <LegacyDraftAttachments
           value={files}
