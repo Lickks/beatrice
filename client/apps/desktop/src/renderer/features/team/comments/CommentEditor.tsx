@@ -34,6 +34,7 @@ import { TextSelection } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type NodeViewProps } from '@tiptap/react';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -231,6 +232,10 @@ function insertMarkdown(view: EditorView, from: number, to: number, md: string, 
 const TeamListItem = ComposerListItem.extend({ group: '' });
 const LIST_EXTENSIONS = [TeamListItem, ComposerBulletList, ComposerOrderedList, ...RICH_EXTENSIONS, UploadPlaceholder];
 
+/** 文档超过这个大小（ProseMirror 位置数）才合并 onChange */
+const LARGE_DOC_SIZE = 3000;
+const LARGE_DOC_DELAY_MS = 150;
+
 export const CommentEditor = forwardRef<
   CommentEditorHandle,
   {
@@ -273,6 +278,24 @@ export const CommentEditor = forwardRef<
   const shownPlaceholder = useRef(placeholder ?? label);
   shownPlaceholder.current = placeholder ?? label;
   const uploading = useRef(false);
+  /** 长文档里打字：整篇转 Markdown 每个按键都做太贵，合并成每 LARGE_DOC_DELAY_MS 一次；失焦 / 按键处理前 / 卸载时补发，发送读到的永远是最新内容 */
+  const pendingChange = useRef<{ timer: ReturnType<typeof setTimeout>; doc: PMNode } | null>(null);
+  const emitChange = (doc: PMNode) =>
+    handlers.current.onChange(lists ? richToMarkdown(doc.content) : fragmentToMarkdown(doc.content));
+  const flushChange = () => {
+    const p = pendingChange.current;
+    if (!p) return;
+    clearTimeout(p.timer);
+    pendingChange.current = null;
+    emitChange(p.doc);
+  };
+  const dropChange = () => {
+    if (pendingChange.current) clearTimeout(pendingChange.current.timer);
+    pendingChange.current = null;
+  };
+  const flushRef = useRef(flushChange);
+  flushRef.current = flushChange;
+  useEffect(() => () => flushRef.current(), []);
   /** 编辑器聚焦过：光标是用户放的，回形针 / 外圈拖入的文件落在那里；没聚焦过接在末尾 */
   const touched = useRef(false);
   const resolver = useRef(resolveIssueRef);
@@ -329,6 +352,8 @@ export const CommentEditor = forwardRef<
         ),
       },
       handleKeyDown: (view, event) => {
+        // 回车发送这类按键处理读的是父组件的最新内容：先把还没发出去的变更同步落进去
+        if (pendingChange.current) flushSync(flushChange);
         if (handlers.current.onKeyDown(event)) return true;
         if (lists && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
           event.preventDefault();
@@ -405,14 +430,23 @@ export const CommentEditor = forwardRef<
       }
       // 只动了上传占位：正文 Markdown 没变，不触发 onChange（描述不会白存一次）
       if (transaction.getMeta(PLACEHOLDER_META)) return;
-      handlers.current.onChange(lists ? richToMarkdown(e.state.doc.content) : fragmentToMarkdown(e.state.doc.content));
+      if (e.state.doc.content.size < LARGE_DOC_SIZE) {
+        dropChange();
+        emitChange(e.state.doc);
+      } else {
+        const doc = e.state.doc;
+        pendingChange.current = { timer: pendingChange.current?.timer ?? setTimeout(flushChange, LARGE_DOC_DELAY_MS), doc };
+      }
       handlers.current.onTrigger(triggerAt(e.view));
     },
     onSelectionUpdate: ({ editor: e }) => handlers.current.onTrigger(triggerAt(e.view)),
     onFocus: () => {
       touched.current = true;
     },
-    onBlur: () => handlers.current.onTrigger(null),
+    onBlur: () => {
+      flushChange();
+      handlers.current.onTrigger(null);
+    },
   });
 
   useImperativeHandle(
@@ -427,6 +461,7 @@ export const CommentEditor = forwardRef<
         editor?.commands.clearContent(true);
       },
       setContent(md) {
+        dropChange();
         editor?.commands.setContent(markdownToDoc(md, lists), { emitUpdate: false });
       },
       insertText(text) {
