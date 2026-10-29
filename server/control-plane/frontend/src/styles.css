@@ -721,3 +721,32 @@ button.stat-btn:hover .stat-v { text-decoration: underline; text-decoration-colo
 .section-actions > button:not(.danger):not(.cta), .section-actions > a, .section-actions > .btn:not(.danger):not(.cta) { min-height: 28px; padding: 0 10px; border-color: transparent; background: none; color: var(--t2); font-size: 13px; font-weight: 400; text-decoration: none; }
 .section-actions > button:not(.danger):not(.cta):hover:not(:disabled), .section-actions > a:hover, .section-actions > .btn:not(.danger):not(.cta):hover:not(:disabled) { background: var(--hover); color: var(--t1); }
 .section-actions > a { display: inline-flex; align-items: center; gap: 6px; border-radius: var(--r-sm); }
+
+/* ═══════════════════════ 列表页 / 详情页骨架 ═══════════════════════
+ * 列表页：页头 → 关键数字带 → 工具栏 → 满宽列表表格（.ltable），点一行进详情页。
+ * 详情页：返回链接 → 对象页头 → 关键数字 / 属性 → 标签页，单列限宽。 */
+.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 34px; }
+.toolbar .input { width: 280px; }
+.toolbar-sp { flex: 1; }
+.toolbar-count { font-size: 13px; color: var(--t3); font-variant-numeric: tabular-nums; }
+.ltable { overflow-x: auto; }
+.ltable table { min-width: 100%; }
+.ltable th { position: sticky; top: 0; z-index: 1; background: var(--bg); }
+.ltable th:first-child, .ltable td:first-child { padding-left: 4px; }
+.ltable th:last-child, .ltable td:last-child { padding-right: 4px; }
+.ltable th.r, .ltable td.r { text-align: right; font-variant-numeric: tabular-nums; }
+.ltable td.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.ltable tbody tr.clickable { cursor: pointer; }
+.ltable tbody tr.on { background: var(--sel); }
+.ltable tbody tr.dim td { color: var(--t4); }
+.ltable tbody tr:last-child td { border-bottom: 1px solid var(--line-soft); }
+.ltable tr.group-row td { padding: 18px 4px 8px; border-bottom-color: var(--line); background: none; font-size: 13px; font-weight: 500; color: var(--t2); }
+.ltable tr.group-row:hover { background: none; }
+.ltable tr.group-row .n { margin-left: 6px; font-weight: 400; color: var(--t4); }
+.ltable .cell-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ltable .cell-main b { font-weight: 500; font-size: 14px; color: var(--t1); }
+.ltable .cell-sub { margin-top: 2px; font-size: 12px; color: var(--t4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.back-link { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; font-size: 13px; color: var(--t3); }
+.back-link:hover { color: var(--t1); }
+.back-link svg { width: 14px; height: 14px; }
+.detail-page { display: flex; flex-direction: column; gap: 28px; max-width: 1120px; min-width: 0; }

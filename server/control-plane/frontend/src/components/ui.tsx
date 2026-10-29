@@ -1,7 +1,8 @@
 // 管理端公用小组件：页面骨架、卡片、状态点、仪表条、分段控件、开关、设置行、右侧属性栏、toast、
-// 就地编辑、复制、相对时间、记住筛选。
+// 就地编辑、复制、相对时间、记住筛选；列表页工具栏、详情页返回链接与容器。
 import { ReactNode, useEffect, useRef, useState } from "react";
-import { IconClose } from "../icons";
+import { Link } from "react-router-dom";
+import { IconBack, IconClose } from "../icons";
 import { copyText } from "../copyText";
 
 export function PageHeader({
@@ -473,4 +474,30 @@ export function Stat({ label, value, unit, sub, onClick }: { label: ReactNode; v
   ) : (
     <div className="stat">{body}</div>
   );
+}
+
+/** 列表页的工具栏：左边搜索和筛选，右边计数或批量入口。 */
+export function Toolbar({ children, end }: { children: ReactNode; end?: ReactNode }) {
+  return (
+    <div className="toolbar">
+      {children}
+      <span className="toolbar-sp" />
+      {end}
+    </div>
+  );
+}
+
+/** 详情页顶部的返回链接，指回所属列表页。 */
+export function BackLink({ to, children }: { to: string; children: ReactNode }) {
+  return (
+    <Link className="back-link" to={to}>
+      <IconBack />
+      <span>{children}</span>
+    </Link>
+  );
+}
+
+/** 详情页的内容容器：单列、限宽，区块之间统一间距。 */
+export function DetailPage({ children }: { children: ReactNode }) {
+  return <div className="detail-page">{children}</div>;
 }
