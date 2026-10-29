@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import threading
@@ -99,16 +100,35 @@ class CPError(RuntimeError):
         self.data = data
 
 
+#: 工具输出预览的字节上限（Multica toolOutputPreviewBudget）；超出只回报这一段并标 output_truncated
+TOOL_OUTPUT_PREVIEW_BYTES = 8192
+#: 连续同类型的这两种消息在节点端拼成一条再封 seq
+_MERGEABLE = ("text", "thinking")
+
+
+def tool_output_preview(raw: str) -> tuple[str, bool]:
+    """前 ``TOOL_OUTPUT_PREVIEW_BYTES`` 字节内最长的完整字符前缀，及是否丢了内容（Multica toolOutputPreview）。"""
+    data = raw.encode("utf-8", "replace")
+    if len(data) <= TOOL_OUTPUT_PREVIEW_BYTES:
+        return raw, False
+    return data[:TOOL_OUTPUT_PREVIEW_BYTES].decode("utf-8", "ignore"), True
+
+
 class MessageSink:
-    """执行日志批量回报（约每 0.5 秒一批）；会话 id 一拿到就回报（停在半路也能续接）。"""
+    """执行日志批量回报，照 Multica daemon：约每 0.5 秒一批，第一条消息立即发；连续的 text / thinking
+    先拼成一条，类型切换或 flush 时才封 seq；工具输出超 8192 字节只回报预览。会话 id 一拿到就回报（停在半路也能续接）。"""
 
     def __init__(self, cp: CPClient, run_id: str) -> None:
         self.cp = cp
         self.run_id = run_id
         self._buf: list[dict[str, Any]] = []
+        #: 还没封 seq 的连续 text / thinking：[type, 已拼内容]
+        self._pending: list[str] | None = None
         self._lock = threading.Lock()
         self._seq = 0
         self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._first_visible = False
         self.session_id: str | None = None
         self.work_dir: str | None = None
         #: 拿到引擎会话号时回调（绑到 Server 会话，节点按调用记账）。
@@ -116,12 +136,36 @@ class MessageSink:
         self._thread = threading.Thread(target=self._loop, name=f"team-msgs-{run_id[-8:]}", daemon=True)
         self._thread.start()
 
+    def _seal_pending(self) -> None:
+        """调用方持锁。"""
+        if self._pending is None:
+            return
+        self._seq += 1
+        self._buf.append({"seq": self._seq, "type": self._pending[0], "tool": "", "call_id": "",
+                          "content": self._pending[1], "input": None, "output": "", "output_truncated": False})
+        self._pending = None
+
     def message(self, type: str, *, tool: str = "", call_id: str = "", content: str = "",
                 input: Any = None, output: str = "") -> None:
         with self._lock:
-            self._seq += 1
-            self._buf.append({"seq": self._seq, "type": type, "tool": tool, "call_id": call_id,
-                              "content": content, "input": input, "output": output})
+            if type in _MERGEABLE:
+                if not content:
+                    return
+                if self._pending is not None and self._pending[0] == type:
+                    self._pending[1] += "\n\n" + content  # 引擎给的是整块文字，不是增量，块间补空行
+                else:
+                    self._seal_pending()
+                    self._pending = [type, content]
+            else:
+                self._seal_pending()
+                self._seq += 1
+                output, truncated = tool_output_preview(output)
+                self._buf.append({"seq": self._seq, "type": type, "tool": tool, "call_id": call_id,
+                                  "content": content, "input": input, "output": output,
+                                  "output_truncated": truncated})
+            if not self._first_visible:
+                self._first_visible = True
+                self._wake.set()
 
     def session(self, session_id: str) -> None:
         self.session_id = session_id
@@ -137,6 +181,7 @@ class MessageSink:
 
     def flush(self) -> None:
         with self._lock:
+            self._seal_pending()
             batch, self._buf = self._buf, []
         if not batch:
             return
@@ -147,11 +192,15 @@ class MessageSink:
                 self._buf = batch + self._buf
 
     def _loop(self) -> None:
-        while not self._stop.wait(MESSAGE_FLUSH_SEC):
-            self.flush()
+        while not self._stop.is_set():
+            self._wake.wait(MESSAGE_FLUSH_SEC)
+            self._wake.clear()
+            if not self._stop.is_set():
+                self.flush()
 
     def close(self) -> None:
         self._stop.set()
+        self._wake.set()
         self.flush()
 
 
@@ -619,15 +668,24 @@ class TeamRunner:
                 "directory)."
             )
         resume = payload.get("resume") or {}
+        resume_id = resume.get("session_id") or None
+        prompt = str(payload.get("prompt") or "")
+        # Claude 的转录按工作目录存：任务换了项目、目录变了，旧会话在新目录里找不到。运行前就丢掉它，
+        # 用完整提示词开新会话（Multica 在目录对不上时同样先丢会话、不先失败再重试）。Codex 的会话按线程号存，不看目录。
+        prior_dir = resume.get("work_dir")
+        if resume_id and engine == "claude" and prior_dir and os.path.realpath(prior_dir) != os.path.realpath(cwd):
+            log.info("team run %s: dropping claude session %s, work dir moved %s -> %s",
+                     payload.get("run_id"), resume_id, prior_dir, cwd)
+            resume_id, prompt = None, str(payload["fresh_prompt"])
         return TurnRequest(
             session_key=f"team-{payload['run_id']}",
             cwd=cwd,
             model=self.resolve_model(op, engine, str(payload.get("model") or "")),
-            prompt=str(payload.get("prompt") or ""),
+            prompt=prompt,
             brief="\n\n".join(p for p in brief_parts if p.strip()),
             env=env,
             mcp_servers=mcp,
-            resume_id=resume.get("session_id") or None,
+            resume_id=resume_id,
             effort=str(payload.get("effort") or ""),
             extra_options=self._claude_options() if engine == "claude" else {},
         )

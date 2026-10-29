@@ -349,7 +349,6 @@
     "expandThread": "展開討論",
     "replyCount": "{{count}} 則回覆",
     "collapse": "收起",
-    "expandComment": "展開評論",
     "collapseComment": "收起評論",
     "expandFull": "展開全文",
     "systemTag": "執行報錯",

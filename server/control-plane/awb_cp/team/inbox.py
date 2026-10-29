@@ -29,8 +29,8 @@ import sys
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Request
-from sqlalchemy import and_, delete, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, delete, exists, func, or_, select
+from sqlalchemy.orm import Session, aliased
 
 from awb_cp import models as cm
 from awb_cp.team import models as tm
@@ -106,6 +106,7 @@ def item_views(session: Session, rows: list[tm.TeamInboxItem], *, preview: bool 
         if goal_ids else {}
     prefixes: dict[str, str] = {}
     names: dict[tuple[str | None, str | None], str] = {}
+    categories: dict[tuple[str, str], str | None] = {}
     out = []
     for r in rows:
         issue = issues.get(r.issue_id or "")
@@ -113,6 +114,8 @@ def item_views(session: Session, rows: list[tm.TeamInboxItem], *, preview: bool 
         if issue is not None and issue.space_id not in prefixes:
             space = session.get(tm.TeamSpace, issue.space_id)
             prefixes[issue.space_id] = space.issue_prefix if space else ""
+        if issue is not None and (issue.space_id, issue.status) not in categories:
+            categories[(issue.space_id, issue.status)] = status_category(session, issue.space_id, issue.status)
         key = (r.actor_type, r.actor_id)
         if key not in names:
             names[key] = _actor_name(session, r.actor_type, r.actor_id)
@@ -128,7 +131,7 @@ def item_views(session: Session, rows: list[tm.TeamInboxItem], *, preview: bool 
             "issue_identifier": f"{prefixes[issue.space_id]}-{issue.number}" if issue else None,
             "issue_title": issue.title if issue else None,
             "issue_status": issue.status if issue else None,
-            "issue_status_category": status_category(session, issue.space_id, issue.status) if issue else None,
+            "issue_status_category": categories[(issue.space_id, issue.status)] if issue else None,
             "issue_priority": issue.priority if issue else None,
             "goal_id": goal.id if goal else None,
             "goal_title": goal.title if goal else None,
@@ -599,12 +602,20 @@ def _active_rows(session: Session, user_id: str, space_ids: list[str]) -> list[t
 
 
 def unread_summary(session: Session, user_id: str) -> dict[str, int]:
-    """按任务分组、只看每组最新一条是否未读（与列表看到的一致），只算仍是成员的团队空间。"""
-    counts: dict[str, int] = {}
-    for (space_id, _), row in _newest_per_group(_active_rows(session, user_id, user_space_ids(session, user_id))).items():
-        if not row.read:
-            counts[space_id] = counts.get(space_id, 0) + 1
-    return counts
+    """按任务分组、只看每组最新一条是否未读（与列表看到的一致），只算仍是成员的团队空间。
+
+    SQL 里数：未读的未归档通知，且同任务同空间没有更新的未归档通知（无任务的通知各自成组）。"""
+    T, newer = tm.TeamInboxItem, aliased(tm.TeamInboxItem)
+    has_newer = exists().where(
+        newer.recipient_id == T.recipient_id, newer.space_id == T.space_id, newer.issue_id == T.issue_id,
+        newer.archived.is_(False),
+        or_(newer.created_at > T.created_at, and_(newer.created_at == T.created_at, newer.id > T.id)))
+    rows = session.execute(
+        select(T.space_id, func.count()).where(
+            T.recipient_id == user_id, T.archived.is_(False), T.read.is_(False),
+            T.space_id.in_(select(tm.TeamMember.space_id).where(tm.TeamMember.user_id == user_id)),
+            ~has_newer).group_by(T.space_id)).all()
+    return {space_id: int(n) for space_id, n in rows}
 
 
 def _load_item(session: Session, item_id: str, user_id: str) -> tm.TeamInboxItem:
@@ -748,9 +759,13 @@ def _bulk(session: Session, space_id: str, user_id: str, action: str) -> int:
             hit = [r for r in rows if _group(r) in read_groups]
         else:  # archive-completed：任务在 done / closed 分类
             issue_ids = {r.issue_id for r in rows if r.issue_id}
-            done = {i.id for i in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.id.in_(issue_ids)))
-                    if status_category(session, i.space_id, i.status) in (CATEGORY_DONE, CATEGORY_CLOSED)} \
-                if issue_ids else set()
+            categories: dict[tuple[str, str], str | None] = {}
+            done = set()
+            for i in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.id.in_(issue_ids))) if issue_ids else ():
+                if (i.space_id, i.status) not in categories:
+                    categories[(i.space_id, i.status)] = status_category(session, i.space_id, i.status)
+                if categories[(i.space_id, i.status)] in (CATEGORY_DONE, CATEGORY_CLOSED):
+                    done.add(i.id)
             hit = [r for r in rows if r.issue_id in done]
         for r in hit:
             r.archived = True

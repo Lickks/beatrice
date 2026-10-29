@@ -1,11 +1,12 @@
 // 列表底部的批量操作条：分配节点（只对未分配的）、改模型分组、停用、恢复。逐个执行，汇总成功 / 失败。
 import { useState } from "react";
 import { assignOperatorNode, setOperatorModelGroup, type ControlPlaneNode, type ModelGroup } from "../../api";
+import { accountName } from "../../components/AccountLabel";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import Modal from "../../components/Modal";
 import NodeSelect from "../../components/NodeSelect";
 import { toast } from "../../components/ui";
-import { CONFIRM_BODY, lifecycleOf, message, setOperatorLifecycle, type OperatorRow } from "../operatorShared";
+import { CONFIRM_BODY, isAi, lifecycleOf, message, setOperatorLifecycle, type OperatorRow } from "../operatorShared";
 
 type Dialog = null | "assign" | "group" | "suspend";
 
@@ -32,7 +33,7 @@ export default function BulkBar({
   const [groupId, setGroupId] = useState("");
 
   const unassigned = picked.filter((row) => !row.home_node_id);
-  const suspendable = picked.filter((row) => lifecycleOf(row) !== "suspended");
+  const suspendable = picked.filter((row) => lifecycleOf(row) !== (isAi(row) ? "archived" : "suspended"));
   const resumable = picked.filter((row) => lifecycleOf(row) !== "active");
 
   const runBatch = async (verb: string, targets: OperatorRow[], fn: (row: OperatorRow) => Promise<unknown>) => {
@@ -45,7 +46,7 @@ export default function BulkBar({
         await fn(row);
         ok += 1;
       } catch (e) {
-        failed.push(`${row.username}：${message(e)}`);
+        failed.push(`${accountName(row)}：${message(e)}`);
       }
     }
     if (failed.length) onError(`${verb}失败 ${failed.length} 个：\n${failed.join("\n")}`);
@@ -125,7 +126,7 @@ export default function BulkBar({
       <ConfirmDialog
         open={dialog === "suspend"}
         title={`停用 ${suspendable.length} 个账号？`}
-        body={CONFIRM_BODY.suspend}
+        body={suspendable.some(isAi) ? `${CONFIRM_BODY.suspend}其中的数字员工会被归档，并取消它们在团队里排队和进行中的运行。` : CONFIRM_BODY.suspend}
         confirmLabel="确认停用"
         danger
         busy={busy}

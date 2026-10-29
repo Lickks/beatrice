@@ -57,6 +57,39 @@ describe('SessionTurnActivityTracker.isSessionInTurn', () => {
   });
 });
 
+describe('SessionTurnActivityTracker.setSessionTurnEndedListener', () => {
+  it('turn 由在转不在的那一刻回调：落下、terminal 广播、status 广播都触发，没在 turn 里就落下不触发', () => {
+    const t = new SessionTurnActivityTracker();
+    const ended: string[] = [];
+    t.setSessionTurnEndedListener((id) => ended.push(id));
+
+    t.setSessionInTurn('a', false);
+    expect(ended).toEqual([]);
+
+    t.setSessionInTurn('a', true);
+    t.setSessionInTurn('a', false);
+    expect(ended).toEqual(['a']);
+
+    t.setSessionInTurn('b', true);
+    t.scheduleIdleAfterTerminalBroadcast('b');
+    t.setSessionInTurn('c', true);
+    t.scheduleIdleAfterStatusBroadcast('c');
+    expect(ended).toEqual(['a', 'b', 'c']);
+  });
+
+  it('回调在 isSessionInTurn 翻 false 之前触发（同一 tick 内不留「不在 turn 也没标记」的空窗）', () => {
+    const t = new SessionTurnActivityTracker();
+    let inTurnAtCallback: boolean | null = null;
+    t.setSessionTurnEndedListener((id) => {
+      inTurnAtCallback = t.isSessionInTurn(id);
+    });
+    t.setSessionInTurn('s', true);
+    t.scheduleIdleAfterTerminalBroadcast('s');
+    expect(inTurnAtCallback).toBe(true);
+    expect(t.isSessionInTurn('s')).toBe(false);
+  });
+});
+
 describe('isSessionTurnDispatchBoundaryBusy', () => {
   it('keeps coordinator dispatch busy while maker-core live state is running before tracker starts', () => {
     const t = new SessionTurnActivityTracker();

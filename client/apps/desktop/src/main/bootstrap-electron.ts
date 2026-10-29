@@ -848,7 +848,7 @@ import { startLearnHost, getLearnController, resetLearnController } from './lear
 import { fetchHubSkillReference } from './learn-host/hubReference.js';
 import { registerLearnIpc, broadcastLearnEvent } from './learn-host/registerIpc.js';
 import { registerGoalHandlers, broadcastGoalStatus } from './maker-ipc/goal.js';
-import { createLogger as createSchedulerLogger } from './logger.js';
+import { createLogger as createSchedulerLogger, listSessionCcDebugFiles } from './logger.js';
 import { copyFileToClipboardWindowsWithRetry } from './mediaClipboardWindows.js';
 
 let makerProviderRefreshConfigured = false;
@@ -4046,9 +4046,9 @@ const registerIpcHandlers = () => {
   // - 跨读保留尾部不完整行, 跟下一段拼起来再切, 不切坏 multi-line 信息
   // - timer.unref() 防止进程关闭时被卡住
   // per-file tail 状态: filePath → { offset, leftover }。同时 tail 全局 fallback raw
-  // (无 sessionId 的 cc, 罕见) + 各 sessions/<id>/cc-debug.raw.log; sessionId 从路径
-  // 提取后传给 writeCcDebugLine, 让 cc 网络 debug 归到对应 session 的 <date>.ndjson。
-  const ccLogRootDir = path.dirname(ccDebugLogPath);
+  // (无 sessionId 的 cc, 罕见) + 本次运行登记过的 sessions/<id>/cc-debug.raw.log
+  // (listSessionCcDebugFiles); sessionId 传给 writeCcDebugLine, 让 cc 网络 debug 归到对应
+  // session 的 <date>.ndjson。
   const ccTailState = new Map<string, { offset: number; leftover: string }>();
 
   function tailOneCcFile(filePath: string, sessionId: string): void {
@@ -4098,17 +4098,7 @@ const registerIpcHandlers = () => {
 
   function tailCcDebugOnce(): void {
     tailOneCcFile(ccDebugLogPath, ''); // 全局 fallback (无 sessionId 的 cc)
-    const sessionsBase = path.join(ccLogRootDir, 'sessions');
-    let dirs: fs.Dirent[];
-    try {
-      dirs = fs.readdirSync(sessionsBase, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const d of dirs) {
-      if (!d.isDirectory()) continue;
-      tailOneCcFile(path.join(sessionsBase, d.name, 'cc-debug.raw.log'), d.name);
-    }
+    for (const [file, sessionId] of listSessionCcDebugFiles()) tailOneCcFile(file, sessionId);
   }
   setInterval(tailCcDebugOnce, 2000).unref();
 
@@ -7131,7 +7121,7 @@ app.on('ready', async () => {
   registerLocalDbIpc({
     withSessionLock: withSendToSessionLock,
     isOwnerCurrent: (userId) =>
-      isLocalDbOwnerCurrent(authManager.getAuthState(), userId, isAppSessionBoundaryPending()),
+      isLocalDbOwnerCurrent(getActiveAppSession(), userId, isAppSessionBoundaryPending()),
     discardStaleOwner: (userId) =>
       lifecycleDbClientManager.dispose(`stale-owner-after-ready:${userId}`),
     beforeEnsureReady: async (userId) => {
@@ -7434,7 +7424,7 @@ app.on('ready', async () => {
           startAccountIntegrationsAfterOwnerDbReady(userId, {
             isOwnerCurrent: (ownerId) =>
               isLocalDbOwnerCurrent(
-                authManager.getAuthState(),
+                getActiveAppSession(),
                 ownerId,
                 isAppSessionBoundaryPending(),
               ),
@@ -7452,7 +7442,7 @@ app.on('ready', async () => {
         startAccountIntegrationsAfterOwnerDbReady(ownerId, {
           isOwnerCurrent: (id) =>
             isLocalDbOwnerCurrent(
-              authManager.getAuthState(),
+              getActiveAppSession(),
               id,
               isAppSessionBoundaryPending(),
             ),

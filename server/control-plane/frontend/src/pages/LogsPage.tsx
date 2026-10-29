@@ -24,6 +24,7 @@ import {
   type LogOptions,
 } from "../api";
 import { useAuth } from "../auth";
+import { accountText, useAccountIndex } from "../components/AccountLabel";
 import { Copyable, ErrorBar, Field, Fields, PageBody, PageHeader, Section, usePersistedState } from "../components/ui";
 import { IconDownload, IconRefresh } from "../icons";
 import "../styles/insights.css";
@@ -72,6 +73,8 @@ function saveBlob(blob: Blob, filename: string) {
 
 export default function LogsPage() {
   const { token } = useAuth();
+  const accounts = useAccountIndex();
+  const textOf = (name: string) => { const op = accounts.get(name); return op ? accountText(op) : name; };
   const [sp, patch] = useUrlParams();
   const [savedScope, setSavedScope] = usePersistedState("logs.scope", "");
   const [savedKind, setSavedKind] = usePersistedState("logs.kind", "");
@@ -200,14 +203,14 @@ export default function LogsPage() {
   const scopeLabel = (s: string) => {
     if (s === "service") return "控制面";
     if (s.startsWith("node:")) return options.nodes.find((n) => `node:${n.id}` === s)?.name || s.slice(5);
-    if (s.startsWith("operator:")) return s.slice(9);
+    if (s.startsWith("operator:")) return textOf(s.slice(9));
     return s;
   };
 
   const cols: Col<LogFileEntry>[] = [
     { key: "name", label: "文件", w: "2.2fr", sort: (f) => f.name, render: (f) => <span className="c fname" title={f.name}>{f.name}</span> },
     { key: "kind", label: "类别", w: "110px", sort: (f) => f.kind, render: (f) => <span className="c t2">{KIND_LABELS[f.kind] || f.group}</span> },
-    { key: "owner", label: "归属", w: "1.2fr", sort: (f) => (f.kind === "service" ? f.node_name || f.node_id : f.owner), render: (f) => <span className="c t2">{f.kind === "service" ? f.node_name || f.node_id : f.owner}</span> },
+    { key: "owner", label: "归属", w: "1.2fr", sort: (f) => (f.kind === "service" ? f.node_name || f.node_id : f.owner), render: (f) => <span className="c t2">{f.kind === "service" ? f.node_name || f.node_id : textOf(f.owner)}</span> },
     { key: "size", label: "大小", w: "90px", align: "r", sort: (f) => Number(f.bytes || 0), render: (f) => <span className="c r num">{bytes(f.bytes)}</span> },
     { key: "mtime", label: "更新时间（北京时间）", w: "190px", align: "r", sort: (f) => Number(f.mtimeMs || 0), render: (f) => <span className="c r num">{time(f.mtimeMs)}</span> },
     {
@@ -302,7 +305,7 @@ export default function LogsPage() {
                   ...options.nodes.map((n) => ({ value: `node:${n.id}`, label: n.name, group: "节点" })),
                   ...options.operators.map((o) => ({
                     value: `operator:${o.username}`,
-                    label: o.username,
+                    label: textOf(o.username),
                     hint: o.home_node_name || o.home_node_id,
                     group: "账号",
                   })),
@@ -347,7 +350,7 @@ export default function LogsPage() {
                 }
               >
                 <Fields>
-                  <Field label="账号">{ownerOf(row) || row.operator || "-"}</Field>
+                  <Field label="账号">{ownerOf(row) ? textOf(ownerOf(row)!) : row.operator || "-"}</Field>
                   <Field label="平台">{[row.platform, row.arch].filter(Boolean).join(" ") || "-"}</Field>
                   <Field label="应用版本">{row.appVersion || "-"}</Field>
                   <Field label="系统">{row.osVersion || "-"}</Field>

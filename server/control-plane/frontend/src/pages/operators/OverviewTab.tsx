@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { doctorOperatorNode, getOperatorNodeUsage, listOperatorNodeSessions, provisionOperatorNode, type AdminData } from "../../api";
 import { Field, Fields, Meter, RelTime, Section, StatusDot } from "../../components/ui";
 import { engineName } from "../../components/SessionTable";
+import { isAiAccount } from "../../components/AccountLabel";
+import { EmployeeCard } from "./teamParts";
 import { bytes, obj, pick, quotaInfo, rowsOf, tokens } from "./data";
 import type { DetailCtx } from "./types";
 
@@ -34,6 +36,7 @@ export default function OverviewTab({ ctx }: { ctx: DetailCtx }) {
 
   return (
     <div className="acc-pane">
+      {isAiAccount(operator) && <EmployeeCard operator={operator} />}
       <Section title="用量" actions={<button type="button" className="quiet sm" onClick={() => ctx.goTab("usage")}>详细用量 →</button>}>
         <Fields min={260}>
           <Field

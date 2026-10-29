@@ -151,3 +151,34 @@ describe('AwbWebSocketWatchRegistry watch errors', () => {
     expect(factory.mock.calls.length).toBe(callsAtStop);
   });
 });
+
+describe('AwbWebSocketWatchRegistry employee workspaces (ADR-0028)', () => {
+  it('watches an employee workspace on its own node with its ticket, separate from the same-named own one', async () => {
+    const { employeeRemoteHostId } = await import('../../../shared/awbProfile.js');
+    const { dropEmployeeTickets, setEmployeeTicket, withEmployeeScope } = await import('../../awb/nodeScope.js');
+    setEmployeeTicket('emp1', { endpoint: { baseUrl: 'http://emp-node:8788', accessToken: 'ws-ticket' }, refresh: vi.fn() });
+    const sockets: FakeSocket[] = [];
+    const factory = wsFactory(sockets);
+    const registry = new AwbWebSocketWatchRegistry(factory as never);
+    const { window } = makeWindow(21);
+
+    const own = registry.start(window, 'awb://demo', {}, vi.fn());
+    const employee = withEmployeeScope(employeeRemoteHostId('emp1'), () =>
+      registry.start(window, 'awb://demo', {}, vi.fn()),
+    );
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    for (const socket of sockets) socket.emit('open');
+    await Promise.all([own, employee]);
+
+    expect(factory).toHaveBeenCalledTimes(2);
+    const calls = factory.mock.calls.map(([url, headers]) => [new URL(url).host, headers.Authorization]);
+    expect(calls).toContainEqual(['node.example:8788', 'Bearer tok']);
+    expect(calls).toContainEqual(['emp-node:8788', 'Bearer ws-ticket']);
+
+    // 只停员工那一条，自己的照旧
+    withEmployeeScope(employeeRemoteHostId('emp1'), () => registry.stop(21, 'awb://demo'));
+    expect(sockets.filter((s) => s.terminate.mock.calls.length > 0)).toHaveLength(1);
+    registry.stopAll();
+    dropEmployeeTickets();
+  });
+});

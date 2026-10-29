@@ -740,4 +740,58 @@ describe('sessionActiveTurn', () => {
     );
     expect(await listErrorTailPendingSessionIds()).toEqual(['s-error-tail']);
   });
+  describe('turn 逻辑结束到 ended 落库之间', () => {
+    it('标记后视为仍在 turn 中，ended 落库即清除；落库前的新 turn 重新标记不被旧收尾清掉', async () => {
+      const client = createTestDbClient();
+      await seedSession(client, 's1', { startedAt: 1000 });
+      const {
+        ackSessionTurnEndedDurable,
+        isSessionTurnEndPending,
+        markSessionTurnEndPending,
+      } = await import('../sessionActiveTurn.js');
+
+      expect(isSessionTurnEndPending('s1')).toBe(false);
+      markSessionTurnEndPending('s1');
+      expect(isSessionTurnEndPending('s1')).toBe(true);
+
+      await ackSessionTurnEndedDurable('s1');
+      expect(isSessionTurnEndPending('s1')).toBe(false);
+
+      // 新一轮的标记晚于旧收尾的定格时刻：旧收尾落库不能把它清掉。
+      const endedAt = Date.now() - 5;
+      markSessionTurnEndPending('s1');
+      await ackSessionTurnEndedDurable('s1', endedAt);
+      expect(isSessionTurnEndPending('s1')).toBe(true);
+    });
+
+    it('新 turn 启动清除标记；超过 TTL 自动失效；退出冻结后不再标记', async () => {
+      const client = createTestDbClient();
+      await seedSession(client, 's2', { startedAt: 1000 });
+      const {
+        freezeSessionActiveTurnMarkers,
+        isSessionTurnEndPending,
+        markSessionTurnEndPending,
+        markSessionTurnStarted,
+      } = await import('../sessionActiveTurn.js');
+
+      markSessionTurnEndPending('s2');
+      markSessionTurnStarted('s2');
+      expect(isSessionTurnEndPending('s2')).toBe(false);
+
+      vi.useFakeTimers();
+      try {
+        markSessionTurnEndPending('s2');
+        vi.advanceTimersByTime(59_000);
+        expect(isSessionTurnEndPending('s2')).toBe(true);
+        vi.advanceTimersByTime(2_000);
+        expect(isSessionTurnEndPending('s2')).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      freezeSessionActiveTurnMarkers();
+      markSessionTurnEndPending('s2');
+      expect(isSessionTurnEndPending('s2')).toBe(false);
+    });
+  });
 });

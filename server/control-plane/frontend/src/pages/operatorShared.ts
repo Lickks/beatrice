@@ -4,8 +4,11 @@ import type { Tone } from "../components/ui";
 
 export type LifecycleTarget = "active" | "suspended" | "archived";
 
+/** 数字员工的状态以团队侧为准：员工归档或账号非启用都算「已归档」；档案已删的遗留账号按账号自身状态。 */
 export function lifecycleOf(operator: ControlPlaneOperator): string {
-  return String((operator as { lifecycle?: unknown }).lifecycle || (operator.active ? "active" : "suspended"));
+  const own = String((operator as { lifecycle?: unknown }).lifecycle || (operator.active ? "active" : "suspended"));
+  if (operator.kind === "ai" && operator.employee) return operator.employee.state === "archived" || own !== "active" ? "archived" : "active";
+  return own;
 }
 
 export function lifecycleLabel(lifecycle: string): string {
@@ -38,8 +41,34 @@ export const CONFIRM_BODY = {
   archive: "归档后禁止登录，磁盘数据保留。",
 } as const;
 
+/** 数字员工没有登录，管理端的停用 / 归档都等于团队里的「归档员工」。 */
+export const AI_CONFIRM_BODY = {
+  archive: "员工归档后，团队里排队和进行中的运行会被取消，谁也唤醒不了它；工位和数据保留，可随时恢复。",
+  stop: "会同时取消它在团队里排队和进行中的运行，再停掉节点上的运行时进程，不删任何数据。",
+  delete: "会清掉它的工位和节点上的 Linux 用户；它作为负责人的未完成任务会清空负责人，它负责的自动化会暂停；历史记录里它的名字保留。不可恢复。",
+} as const;
+
+export const AI_LIFECYCLE_DONE = { active: "员工已恢复", suspended: "员工已归档", archived: "员工已归档" } as const;
+
+export const lifecycleDone = (target: LifecycleTarget, ai: boolean) => (ai ? AI_LIFECYCLE_DONE : LIFECYCLE_DONE)[target];
+
+const ERROR_TEXT: Record<string, string> = {
+  operator_is_ai: "数字员工不能登录，没有密码和自建工作区",
+  team_employee_orphan: "它所在的团队空间已删除，只能删除清理",
+  team_employee_busy: "它还有运行在排队或进行中，先在团队里停掉再迁移",
+  team_sole_owner: "他是某个团队空间唯一的 owner，先在「团队空间」页指定新 owner",
+  team_owns_employees: "他名下还有数字员工，先在「团队空间」页转交",
+  team_last_owner: "团队空间至少要保留一个启用中的 owner",
+  team_employee_owner_invalid: "新所有者必须是这个空间里启用中的真人成员",
+  team_employee_leads_squad: "它是某个小队的队长，先在团队里换队长或删小队",
+  team_employee_node_cleanup_failed: "节点清理失败，员工已归档，节点恢复后再删一次",
+};
+
+/** rpc 把错误拼成「文案 (code)」；认得的错误码换成中文，其余原样。 */
 export function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  const text = error instanceof Error ? error.message : String(error);
+  const code = Object.keys(ERROR_TEXT).find((key) => text.includes(key));
+  return code ? ERROR_TEXT[code] : text;
 }
 
 export function operatorPath(id: string, tab?: string): string {

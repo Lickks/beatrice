@@ -8,6 +8,7 @@
   "retryFailed": "실행 재시도에 실패했습니다",
   "stopFailed": "실행 취소에 실패했습니다",
   "transcript": "View log",
+  "openWorkspace": "Open workspace",
   "transcriptTitle": "{{name}} · run log",
   "newestFirst": "Newest first",
   "oldestFirst": "Oldest first",

@@ -3,7 +3,7 @@
  * 数字员工经工具改的标「数字员工经工具修改」，带去那个任务、看那次执行记录；指令这类长文本点开看逐行差异；
  * 环境变量、MCP 只显示键名和加了 / 删了 / 改了；读取环境变量的值单独一种图标。
  */
-import { ArrowUpRight, Bot, ChevronDown, ChevronRight, KeyRound, PencilLine, ScrollText } from 'lucide-react';
+import { ArrowUpRight, Bot, ChevronDown, ChevronRight, FolderOpen, KeyRound, PencilLine, ScrollText } from 'lucide-react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -77,16 +77,18 @@ function RevisionRow({ rev, spaceId, onOpenRun }: { rev: EmployeeRevision; space
     return t(key === 'on' || key === 'off' ? `common.${key}` : `revisions.${key}`);
   };
   const envRead = rev.action === 'env_read';
+  // 打开工位（ADR-0028）：只是一条「谁进来过」，没有新旧值
+  const workspaceOpen = rev.action === 'workspace_open';
   const byEmployee = rev.actor_type === 'employee';
   const keys = keyChanges(rev);
-  const long = !keys && !envRead && isLongText(rev);
+  const long = !keys && !envRead && !workspaceOpen && isLongText(rev);
   const when = new Date(rev.created_at).toLocaleString(i18n.language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  const Icon = envRead ? KeyRound : byEmployee ? Bot : PencilLine;
+  const Icon = envRead ? KeyRound : workspaceOpen ? FolderOpen : byEmployee ? Bot : PencilLine;
   const issue = rev.run?.issue_id;
 
   return (
     <li className="flex gap-3 py-2.5 text-13" data-revision-field={rev.field} data-revision-action={rev.action}>
-      <Icon size={15} strokeWidth={1.8} className={cn('mt-0.5 shrink-0', envRead ? 'text-[var(--warning-fg)]' : 'text-[var(--text-secondary)]')} aria-hidden />
+      <Icon size={15} strokeWidth={1.8} className={cn('mt-0.5 shrink-0', envRead || workspaceOpen ? 'text-[var(--warning-fg)]' : 'text-[var(--text-secondary)]')} aria-hidden />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="font-medium text-[var(--text-primary)]">{rev.actor_name || t('revisions.system')}</span>
@@ -94,7 +96,11 @@ function RevisionRow({ rev, spaceId, onOpenRun }: { rev: EmployeeRevision; space
             <span className="rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-11 text-[var(--text-secondary)]">{t('revisions.byEmployee')}</span>
           )}
           <span className="text-[var(--text-secondary)]">
-            {envRead ? t('revisions.envRead') : t('revisions.changed', { field: t(`revisions.fields.${rev.field}`, { defaultValue: rev.field }) })}
+            {envRead
+              ? t('revisions.envRead')
+              : workspaceOpen
+                ? t('revisions.workspaceOpen')
+                : t('revisions.changed', { field: t(`revisions.fields.${rev.field}`, { defaultValue: rev.field }) })}
           </span>
           <span className="ml-auto shrink-0 text-12 text-[var(--text-tertiary)]">{when}</span>
         </div>
@@ -106,7 +112,7 @@ function RevisionRow({ rev, spaceId, onOpenRun }: { rev: EmployeeRevision; space
             <KeyList label={t('revisions.modified')} keys={keys.changed} />
           </div>
         )}
-        {!envRead && !keys && !long && (
+        {!envRead && !workspaceOpen && !keys && !long && (
           <p className="break-words text-[var(--text-primary)]">
             <span className="text-[var(--text-secondary)] line-through">{formatValue(rev, rev.old, label)}</span>
             <span className="mx-1.5 text-[var(--text-tertiary)]">→</span>

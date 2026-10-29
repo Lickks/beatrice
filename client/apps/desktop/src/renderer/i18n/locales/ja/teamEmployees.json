@@ -194,6 +194,7 @@
     "overview": "Overview",
     "instructions": "Instructions",
     "skills": "Skills と MCP",
+    "workspace": "Workspace",
     "env": "Environment",
     "ssh": "SSH hosts",
     "settings": "Settings",
@@ -372,7 +373,8 @@
       "skills": "Skills",
       "runtime_skills": "Disabled workspace skills"
     },
-    "unset": "(not set)"
+    "unset": "(not set)",
+    "workspaceOpen": "opened the workspace as the employee"
   },
   "quota": {
     "unknown": "Unknown",
@@ -532,5 +534,24 @@
   "list": {
     "loadFailedTitle": "デジタル社員一覧を読み込めません",
     "loadFailedDefault": "デジタル社員一覧の取得中にエラーが発生しました。"
+  },
+  "workspace": {
+    "hint": "Browse and edit this digital employee's working directories and open a terminal as the employee. For SSH projects you see the project directory on the remote machine. Each visit is recorded in its History. Directories are cleaned up a day after a task is done; only the ones still there are listed.",
+    "loading": "Opening workspace…",
+    "loadFailed": "Couldn't open the workspace",
+    "refresh": "Refresh",
+    "empty": "No working directories yet. They appear here once the employee works on a task or a chat.",
+    "listLabel": "Working directories",
+    "running": "Running",
+    "runningWarning": "The employee is working in this directory right now; your changes may conflict with it.",
+    "chatTitle": "Chat: {{title}}",
+    "goalTitle": "Goal: {{title}}",
+    "untitled": "Untitled",
+    "sideLabel": "Which side",
+    "remote": "Remote directory",
+    "scratch": "Server scratch directory",
+    "terminal": "Terminal",
+    "openTerminal": "Open terminal",
+    "closeTerminal": "Close terminal"
   }
 }

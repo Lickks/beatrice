@@ -10,6 +10,7 @@
     node = h.add_node("node-a")             # {"id", "credential", "headers"}
     h.node_calls                            # 记录的 CP→节点调用 [(node_id, method, params)]
     h.run_jobs()                            # 立即跑一轮后台任务
+    h.events_for(alice, "issue:")           # 事务提交后推给在线连接的事件（内存推送，没有事件表）
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from awb_common.node_tokens import NodeTokenSigner
 from awb_cp.control_store import ControlStore
 from awb_cp.service import ControlPlaneService
 from awb_cp.team import mount_team
-from awb_cp.team.core import TeamContext
+from awb_cp.team.core import TeamContext, user_space_ids
 
 
 def sqlite_control_store() -> ControlStore:
@@ -66,6 +67,15 @@ class TeamHarness:
             node_call=self._node_call,
             push_projection=lambda node_id, user: self.pushed.append((node_id, user)) or {"ok": True},
         )
+        #: 事务提交后投递给事件中枢的全部事件（按提交顺序）；回滚的事务不会出现在这里
+        self.delivered: list[dict[str, Any]] = []
+        deliver = self.ctx.hub.deliver
+
+        def record_and_deliver(events: list[dict[str, Any]]) -> None:
+            self.delivered.extend(events)
+            deliver(events)
+
+        self.ctx.hub.deliver = record_and_deliver  # type: ignore[method-assign]
         self.app = FastAPI()
         mount_team(self.app, self.ctx, start_jobs=False)
         self.client = TestClient(self.app)
@@ -106,6 +116,16 @@ class TeamHarness:
             session_epoch=int(user.get("session_epoch") or 1),
         )
         return token
+
+    def events_for(self, user: dict[str, Any], prefix: str = "", *, type_: str | None = None) -> list[dict[str, Any]]:
+        """``user`` 此刻会收到的事件：发给本人的，加上 ``user`` 现在所在团队空间的全体事件。"""
+        with self.ctx.session() as session:
+            spaces = set(user_space_ids(session, user["id"]))
+        return [
+            e for e in self.delivered
+            if (e["user_id"] == user["id"] or (not e["user_id"] and e["space_id"] in spaces))
+            and e["type"].startswith(prefix) and (type_ is None or e["type"] == type_)
+        ]
 
     def run_jobs(self) -> None:
         self.ctx.jobs.run_due(force=True)

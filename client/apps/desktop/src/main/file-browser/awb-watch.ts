@@ -8,8 +8,8 @@
 import { BrowserWindow } from 'electron';
 
 import { awbWorkdirScope } from '../awb/fsBridge.js';
-import { refreshAwbSession } from '../awb/controlPlane.js';
-import { readAwbSessionCredentials, onAwbSessionCredentialsChanged } from '../awb/store.js';
+import { currentNodeConnection, type NodeConnection } from '../awb/nodeConnection.js';
+import { onAwbSessionCredentialsChanged } from '../awb/store.js';
 import { createLogger } from '../logger.js';
 import type { FileTreeEvent } from './watcher.js';
 
@@ -48,6 +48,9 @@ async function defaultSocketFactory(
 }
 
 interface AwbWebSocketWatchEntry {
+  /** 连接键 + workdir：员工工位（ADR-0028）和自己同名的工作区不能共用一条订阅 */
+  key: string;
+  node: NodeConnection;
   workdir: string;
   callbacks: Map<string, AwbWebSocketWatchSubscriber>;
   ws: AwbWatchSocket | null;
@@ -73,7 +76,8 @@ export class AwbWebSocketWatchRegistry {
     opts: { hideMetaFiles?: boolean; subscriptionId?: string },
     onEvent: (event: FileTreeEvent) => void,
   ): Promise<void> {
-    const key = workdir.trim();
+    const node = currentNodeConnection();
+    const key = `${node.key}|${workdir.trim()}`;
     const callbackKey = `${window.id}::${opts.subscriptionId ?? 'default'}`;
     const existing = this.entries.get(key);
     if (existing) {
@@ -86,7 +90,9 @@ export class AwbWebSocketWatchRegistry {
       return;
     }
     const entry: AwbWebSocketWatchEntry = {
-      workdir: key,
+      key,
+      node,
+      workdir: workdir.trim(),
       callbacks: new Map([
         [
           callbackKey,
@@ -114,7 +120,10 @@ export class AwbWebSocketWatchRegistry {
   }
 
   stop(windowId: number, workdir: string, subscriptionId = 'default'): void {
-    const key = workdir.trim();
+    this.stopKey(windowId, `${currentNodeConnection().key}|${workdir.trim()}`, subscriptionId);
+  }
+
+  private stopKey(windowId: number, key: string, subscriptionId = 'default'): void {
     const entry = this.entries.get(key);
     if (!entry) return;
     entry.callbacks.delete(`${windowId}::${subscriptionId}`);
@@ -145,20 +154,19 @@ export class AwbWebSocketWatchRegistry {
       for (const callbackKey of [...entry.callbacks.keys()]) {
         if (callbackKey.startsWith(prefix)) entry.callbacks.delete(callbackKey);
       }
-      if (entry.callbacks.size === 0) this.stop(windowId, entry.workdir);
+      if (entry.callbacks.size === 0) this.stopKey(windowId, entry.key);
     }
   }
 
   private async connect(entry: AwbWebSocketWatchEntry): Promise<void> {
-    const credentials = readAwbSessionCredentials();
-    if (!credentials) throw new Error('AWB session not configured');
+    const endpoint = entry.node.endpoint();
     const scope = awbWorkdirScope(entry.workdir);
-    const url = new URL(credentials.nodeUrl.replace(/^http/, 'ws') + '/fs/watch');
+    const url = new URL(endpoint.baseUrl.replace(/^http/, 'ws') + '/fs/watch');
     url.searchParams.set('workspace', scope.workspace);
     url.searchParams.set('path', scope.rel);
     url.searchParams.set('hide_meta_files', '0');
     const ws = await this.socketFactory(url.toString(), {
-      Authorization: `Bearer ${credentials.nodeAccessToken}`,
+      Authorization: `Bearer ${endpoint.accessToken}`,
     });
     entry.ws = ws;
     ws.on('message', (raw) => this.handleMessage(entry, raw));
@@ -167,7 +175,8 @@ export class AwbWebSocketWatchRegistry {
       entry.ws = null;
       if (code === 4401 && !entry.refreshingAuth) {
         entry.refreshingAuth = true;
-        void refreshAwbSession()
+        void entry.node
+          .refresh()
           .then(() => this.scheduleReconnect(entry, true))
           .catch(() => this.scheduleReconnect(entry, false))
           .finally(() => {

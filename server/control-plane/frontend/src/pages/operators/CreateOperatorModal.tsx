@@ -53,6 +53,7 @@ export default function CreateOperatorModal({
       }
     >
       <form id="create-operator-form" onSubmit={submit}>
+        <p className="muted">这里建的是真人账号。数字员工在团队空间里由成员创建，不在这里建。</p>
         <div className="form-section">
           <div className="form-section-title">账号信息</div>
           <label>

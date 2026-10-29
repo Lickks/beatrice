@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listNodeSessions, type AdminData } from "../../api";
 import { useAuth } from "../../auth";
+import { accountText, useAccountIndex } from "../../components/AccountLabel";
 import SessionTable, { fromNodeSession } from "../../components/SessionTable";
 import { number, obj, operatorSessionKeys, pick, type UserResource } from "../../components/nodeResources";
 import { ErrorBar, Switch, usePersistedState } from "../../components/ui";
@@ -47,7 +48,9 @@ export default function SessionsTab({ nodeId, operators, users, reloadKey }: { n
     }
     return map;
   }, [users, operators]);
-  const label = (session: AdminData) => String(session.operator_name || names.get(String(session.operator || "")) || session.operator || "-");
+  const accounts = useAccountIndex();
+  const label = (session: AdminData) => { const op = accounts.get(String(session.operator || "")) ?? accounts.get(String(session.operator_name || "")); return op ? accountText(op) : plainLabel(session); };
+  const plainLabel = (session: AdminData) => String(session.operator_name || names.get(String(session.operator || "")) || session.operator || "-");
   const visible = liveOnly ? sessions.filter(isLive) : sessions;
   const page = Math.floor(offset / PAGE_SIZE) + 1;
 

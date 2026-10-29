@@ -7,6 +7,39 @@ export function isAwbRemoteHostId(id: string | null | undefined): boolean {
   return typeof id === 'string' && id.trim() === AWB_REMOTE_HOST_ID;
 }
 
+/**
+ * 管理者打开数字员工工位（ADR-0028）时文件浏览和终端用的传输标识：走员工归属节点和那张
+ * 工位票。main 在 IPC 入口把它换回 `'awb'`（见 `main/awb/nodeScope.ts`），会话里不会出现。
+ */
+export const EMPLOYEE_REMOTE_HOST_PREFIX = 'awb-employee:';
+
+export function employeeRemoteHostId(employeeId: string): string {
+  return `${EMPLOYEE_REMOTE_HOST_PREFIX}${employeeId}`;
+}
+
+/** 打开员工工位时控制面回的一条工作目录（`kind=project` 时 `title` 是项目名，SSH 项目带 `ssh`）。 */
+export interface EmployeeWorkspaceEntry {
+  name: string;
+  kind: 'issue' | 'chat' | 'goal' | 'project' | 'other';
+  title: string;
+  identifier: string | null;
+  running: boolean;
+  last_run_at: string | null;
+  ssh: { host: string; dir: string } | null;
+}
+
+export interface EmployeeWorkspaceOpenResult {
+  remoteHostId: string;
+  workspaces: EmployeeWorkspaceEntry[];
+  /** 从某次运行打开时，那次运行所在的工作区和子目录 */
+  focus: { workspace: string; path: string } | null;
+}
+
+export function parseEmployeeRemoteHostId(id: string | null | undefined): string | null {
+  if (typeof id !== 'string' || !id.startsWith(EMPLOYEE_REMOTE_HOST_PREFIX)) return null;
+  return id.slice(EMPLOYEE_REMOTE_HOST_PREFIX.length) || null;
+}
+
 export const SSH_WORKDIR_SCHEME = 'ssh://';
 
 /** `ssh://web-1/srv/app` → `{ host: 'web-1', dir: '/srv/app' }`; otherwise null. */

@@ -8,7 +8,7 @@ import pytest
 
 from lab import Node
 from test_team_employees import add_member, must, team
-from test_team_spaces import events, new_space
+from test_team_spaces import listen, new_space
 
 
 def m(kind: str, ident: str) -> str:
@@ -76,37 +76,38 @@ def test_read_unread_archive_and_bulk(me: Node, tmp_account) -> None:
     with new_space(me) as space:
         sid = space["id"]
         add_member(me, sid, acct.user_id)
-        a = new_issue(me, sid, title="acc-a", assignee_type="member", assignee_id=acct.user_id)
-        b = new_issue(me, sid, title="acc-b", assignee_type="member", assignee_id=acct.user_id)
-        c = new_issue(me, sid, title="acc-c", assignee_type="member", assignee_id=acct.user_id)
-        comment(me, a["id"], "acc 1")
-        newest_a = next(i for i in inbox(other, sid) if i["issue_id"] == a["id"] and i["type"] == "new_comment")
-        assert must(team("POST", f"/inbox/{newest_a['id']}/read", other), "标已读")["read"] is True
-        assert must(team("GET", "/inbox/unread-summary", other), "未读汇总").get(sid) == 2
-        assert must(team("POST", f"/inbox/{newest_a['id']}/unread", other), "标未读")["read"] is False
-        must(team("POST", f"/inbox/{newest_a['id']}/read", other), "标已读")
-        # 归档已读：a 整组进已归档，b、c 还在
-        assert must(team("POST", f"/spaces/{sid}/inbox/archive-all-read", other), "归档已读")["count"] == 2
-        assert {i["issue_id"] for i in inbox(other, sid)} == {b["id"], c["id"]}
-        archived = must(team("GET", f"/spaces/{sid}/inbox/archived/page", other), "已归档")["items"]
-        assert {i["issue_id"] for i in archived} == {a["id"]}
-        must(team("POST", f"/inbox/{archived[0]['id']}/unarchive", other), "取消归档")
-        assert a["id"] in {i["issue_id"] for i in inbox(other, sid)}
-        # 归档单条 = 整个任务；归档已完成任务的通知
-        one = next(i for i in inbox(other, sid) if i["issue_id"] == b["id"])
-        must(team("POST", f"/inbox/{one['id']}/archive", other), "归档")
-        assert b["id"] not in {i["issue_id"] for i in inbox(other, sid)}
-        must(team("PATCH", f"/issues/{c['id']}", me, {"status": "done"}), "改状态")
-        must(team("POST", f"/spaces/{sid}/inbox/archive-completed", other), "归档已完成")
-        assert c["id"] not in {i["issue_id"] for i in inbox(other, sid)}
-        must(team("POST", f"/spaces/{sid}/inbox/mark-all-read", other), "全部已读")
-        assert must(team("GET", "/inbox/unread-summary", other), "未读汇总").get(sid, 0) == 0
-        must(team("POST", f"/spaces/{sid}/inbox/archive-all", other), "归档全部")
-        assert inbox(other, sid) == []
-        # 别人的通知看不到也动不了
-        assert team("POST", f"/inbox/{one['id']}/read", me).status == 404
-        got = {e["type"] for e in events(other) if e.get("space_id") == sid}
-        assert {"inbox:new", "inbox:read", "inbox:unread", "inbox:archived", "inbox:batch"} <= got
+        with listen(other) as tap:  # 事件只在内存里推，先连上再动手
+            a = new_issue(me, sid, title="acc-a", assignee_type="member", assignee_id=acct.user_id)
+            b = new_issue(me, sid, title="acc-b", assignee_type="member", assignee_id=acct.user_id)
+            c = new_issue(me, sid, title="acc-c", assignee_type="member", assignee_id=acct.user_id)
+            comment(me, a["id"], "acc 1")
+            newest_a = next(i for i in inbox(other, sid) if i["issue_id"] == a["id"] and i["type"] == "new_comment")
+            assert must(team("POST", f"/inbox/{newest_a['id']}/read", other), "标已读")["read"] is True
+            assert must(team("GET", "/inbox/unread-summary", other), "未读汇总").get(sid) == 2
+            assert must(team("POST", f"/inbox/{newest_a['id']}/unread", other), "标未读")["read"] is False
+            must(team("POST", f"/inbox/{newest_a['id']}/read", other), "标已读")
+            # 归档已读：a 整组进已归档，b、c 还在
+            assert must(team("POST", f"/spaces/{sid}/inbox/archive-all-read", other), "归档已读")["count"] == 2
+            assert {i["issue_id"] for i in inbox(other, sid)} == {b["id"], c["id"]}
+            archived = must(team("GET", f"/spaces/{sid}/inbox/archived/page", other), "已归档")["items"]
+            assert {i["issue_id"] for i in archived} == {a["id"]}
+            must(team("POST", f"/inbox/{archived[0]['id']}/unarchive", other), "取消归档")
+            assert a["id"] in {i["issue_id"] for i in inbox(other, sid)}
+            # 归档单条 = 整个任务；归档已完成任务的通知
+            one = next(i for i in inbox(other, sid) if i["issue_id"] == b["id"])
+            must(team("POST", f"/inbox/{one['id']}/archive", other), "归档")
+            assert b["id"] not in {i["issue_id"] for i in inbox(other, sid)}
+            must(team("PATCH", f"/issues/{c['id']}", me, {"status": "done"}), "改状态")
+            must(team("POST", f"/spaces/{sid}/inbox/archive-completed", other), "归档已完成")
+            assert c["id"] not in {i["issue_id"] for i in inbox(other, sid)}
+            must(team("POST", f"/spaces/{sid}/inbox/mark-all-read", other), "全部已读")
+            assert must(team("GET", "/inbox/unread-summary", other), "未读汇总").get(sid, 0) == 0
+            must(team("POST", f"/spaces/{sid}/inbox/archive-all", other), "归档全部")
+            assert inbox(other, sid) == []
+            # 别人的通知看不到也动不了
+            assert team("POST", f"/inbox/{one['id']}/read", me).status == 404
+            got = {e["type"] for e in tap.settle(1.5) if e.get("space_id") == sid}
+            assert {"inbox:new", "inbox:read", "inbox:unread", "inbox:archived", "inbox:batch"} <= got
 
 
 @pytest.mark.case("W-70")

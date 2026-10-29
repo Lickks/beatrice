@@ -353,7 +353,6 @@
     "expandThread": "Expand thread",
     "replyCount": "{{count}} replies",
     "collapse": "Collapse",
-    "expandComment": "Expand comment",
     "collapseComment": "Collapse comment",
     "expandFull": "Show all",
     "systemTag": "Run error",

@@ -99,8 +99,7 @@ def test_publish_list_withdraw_permissions(env: Env) -> None:
     assert env.publish(ids, env.dave).status_code == 404  # 团队空间外
     tpl = env.publish(ids).json()["result"]
     assert tpl["summary"] == {"skills": 1, "employees": 2, "squads": 1, "projects": 1, "autopilots": 1, "goals": 1}
-    with env.h.ctx.session() as s:
-        types = [e.type for e in s.scalars(select(tm.TeamEvent).where(tm.TeamEvent.space_id == env.src))]
+    types = [e["type"] for e in env.h.delivered if e["space_id"] == env.src]
     assert "template:published" in types
     # 任何登录的真人都看得见（dave 不在任何团队空间）
     assert [t["id"] for t in env.req("GET", "/templates", env.dave)] == [tpl["id"]]
@@ -200,7 +199,7 @@ def test_install_creates_everything_owned_by_installer(env: Env) -> None:
         record = s.scalars(select(tm.TeamTemplateInstall)).one()
         assert (record.installed_by, record.engine, record.created_json["employees"]["e1"]) == (
             env.carol["id"], "codex", lead_id)
-        types = {e.type for e in s.scalars(select(tm.TeamEvent).where(tm.TeamEvent.space_id == env.dst))}
+    types = {e["type"] for e in env.h.delivered if e["space_id"] == env.dst}
     assert {"employee:created", "skill:created", "squad:created", "project:created", "autopilot:created",
             "goal:created"} <= types
     # 新 AI 用户推给了归属节点

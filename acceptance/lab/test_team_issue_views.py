@@ -9,7 +9,7 @@ import pytest
 from lab import Cp, Node
 from test_team_employees import new_employee, space_with_employees
 from test_team_issues import must, new_issue, owner_id
-from test_team_spaces import events, new_space, team
+from test_team_spaces import listen, new_space, team
 
 
 def ids(node: Node, sid: str, query: str) -> list[str]:
@@ -69,16 +69,19 @@ def test_saved_views_visibility_and_pins(me: Node, tmp_account) -> None:
         sid = space["id"]
         assert team("POST", f"/spaces/{sid}/members", me, {"user_id": acct.user_id, "role": "member"}).ok
         base = f"/spaces/{sid}/issue-views"
-        mine = must(team("POST", base, me, {"name": "acc-mine", "config": {"scope": "issues", "mode": "table"}}))
-        shared = must(team("POST", base, me, {"name": "acc-shared", "shared": True,
-                                              "config": {"scope": "issues", "mode": "board"}}))
+        with listen(other) as tap:
+            mine = must(team("POST", base, me, {"name": "acc-mine", "config": {"scope": "issues", "mode": "table"}}))
+            shared = must(team("POST", base, me, {"name": "acc-shared", "shared": True,
+                                                  "config": {"scope": "issues", "mode": "board"}}))
+            tap.wait(lambda e: e["type"] == "issue_view:created" and e["payload"]["view"]["id"] == shared["id"],
+                     "共享视图的 issue_view:created")  # 共享的推得到，私有的推不到
+            seen = tap.settle(1.0)
         my_scope = must(team("POST", base, me, {"name": "acc-my", "shared": True, "config": {"scope": "my"}}))
         assert my_scope["shared"] is False
         assert [v["id"] for v in must(team("GET", base, other))] == [shared["id"]]
         assert team("PATCH", f"/issue-views/{shared['id']}", other, {"name": "x", "expected_revision": 1}).status == 403
         assert team("PATCH", f"/issue-views/{mine['id']}", other, {"name": "x", "expected_revision": 1}).status == 404
-        assert not any(e["type"] == "issue_view:created" and e["payload"]["view"]["id"] == mine["id"]
-                       for e in events(other))
+        assert not any(e["type"] == "issue_view:created" and e["payload"]["view"]["id"] == mine["id"] for e in seen)
 
         pin = must(team("POST", f"/spaces/{sid}/pins", me, {"item_type": "view", "item_id": shared["id"]}))
         assert pin["title"] == "acc-shared"

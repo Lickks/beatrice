@@ -32,6 +32,8 @@ from awb_common.roles import (
     normalize_role,
     route_available,
 )
+from awb_cp.team import admin as team_admin
+from awb_cp.team.core import TeamError, error_response
 
 # 控制面的应用日志入口。节点侧早就把 operator 压进 log_context，控制面这边一直是管理员
 # 操作、没有 per-operator 上下文，所以只在失败路径上补方法名（见 control_rpc）。
@@ -294,6 +296,19 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             return JSONResponse(status_code=400, content={"error": str(e), "code": e.code})
         except ControlPlaneError as e:
             return JSONResponse(status_code=400, content={"error": str(e), "code": e.code})
+        except TeamError as e:
+            return error_response(e)
+
+    def _tctx() -> Any:
+        return app.state.team  # mount_team 在 create_app 末尾挂上，请求到来时早已就绪
+
+    def _annotated(result: dict[str, Any]) -> dict[str, Any]:
+        """账号视图追加团队信息（数字员工 / 真人的空间归属）。"""
+        for key in ("operator", "user"):
+            view = result.get(key)
+            if isinstance(view, dict) and "kind" in view:
+                return {**result, key: team_admin.annotate_operators(_tctx(), [view])[0]}
+        return result
 
     def _require_admin(authorization: str | None) -> None:
         from awb_common.auth import secrets_equal
@@ -442,28 +457,80 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             active=params.get("active"),
             node_id=params.get("home_node_id") or params.get("node_id"),
         )
-        return {"operator": service.operator_view(result["user"]["id"]), "warnings": result.get("warnings", [])}
+        return _annotated(
+            {"operator": service.operator_view(result["user"]["id"]), "warnings": result.get("warnings", [])}
+        )
 
     def _reset_password(params: dict[str, Any]) -> dict[str, Any]:
         import secrets
 
         current = service.operator_view(operator_identifier(params))
+        team_admin.refuse_ai(_tctx(), current)
         password = secrets.token_urlsafe(12)
         service.update_user(current["id"], password=password)
         return {"operator": current["username"], "password": password, "initial_password": password}
 
     def _set_active(params: dict[str, Any]) -> dict[str, Any]:
         current = service.operator_view(operator_identifier(params))
+        if current.get("kind") == "ai":
+            return {**_ai_lifecycle(current, params, "active" if params.get("active") else "suspended"),
+                    "warnings": []}
         result = service.update_user(current["id"], active=bool(params.get("active")))
-        return {"operator": service.operator_view(result["user"]["id"]), "warnings": result.get("warnings", [])}
+        return _annotated(
+            {"operator": service.operator_view(result["user"]["id"]), "warnings": result.get("warnings", [])}
+        )
 
-    def _set_lifecycle(params: dict[str, Any], lifecycle: str) -> dict[str, Any]:
+    def _lifecycle(identifier: str, lifecycle: str, params: dict[str, Any]) -> dict[str, Any]:
         return service.set_operator_lifecycle(
-            operator_identifier(params),
+            identifier,
             lifecycle,
             reason=params.get("reason"),
             notify_node=lambda node_params: _operator_node_call(node_params, "user_lifecycle_set"),
         )
+
+    def _ai_lifecycle(current: dict[str, Any], params: dict[str, Any], lifecycle: str) -> dict[str, Any]:
+        """数字员工的状态以团队侧为准：停用 / 归档 = 团队归档（取消运行），恢复 = 团队恢复。"""
+        team_admin.set_ai_archived(_tctx(), current["id"], archived=lifecycle != "active")
+        if lifecycle == "active" and not current.get("active"):
+            return _annotated(_lifecycle(current["id"], "active", params))  # 旧数据里 users 行被停用过
+        return _annotated({"operator": service.operator_view(current["id"]), "node": None})
+
+    def _set_lifecycle(params: dict[str, Any], lifecycle: str) -> dict[str, Any]:
+        current = service.operator_view(operator_identifier(params))
+        if current.get("kind") == "ai":
+            return _ai_lifecycle(current, params, lifecycle)
+        return _annotated(_lifecycle(current["id"], lifecycle, params))
+
+    def _operator_get(params: dict[str, Any]) -> dict[str, Any]:
+        view = service.operator_view(operator_identifier(params))
+        shown = team_admin.annotate_operators(_tctx(), [view], hide_deleted=True)
+        if not shown:
+            raise NotFoundError(f"user not found: {view['id']}")
+        return shown[0]
+
+    def _assign(params: dict[str, Any]) -> dict[str, Any]:
+        team_admin.refuse_while_busy(_tctx(), service.operator_view(operator_identifier(params)))
+        return _annotated(
+            service.assign_operator(
+                params,
+                _push_user_projection,
+                lambda node_id, user_id: _node_admin_call(node_id, "user_runtime_stop", {"user_id": user_id}),
+            )
+        )
+
+    def _migrate(params: dict[str, Any]) -> dict[str, Any]:
+        team_admin.refuse_while_busy(_tctx(), service.operator_view(operator_identifier(params)))
+        return service.start_operator_migration(params)
+
+    def _team_rpc(fn: Any, *keys: str) -> Any:
+        def call(params: dict[str, Any]) -> Any:
+            values = [str(params.get(key) or "").strip() for key in keys]
+            missing = [key for key, value in zip(keys, values) if not value]
+            if missing:
+                raise ControlPlaneError(f"{', '.join(missing)} is required")
+            return fn(_tctx(), *values)
+
+        return call
 
     #: 报表类节点调用的超时。这几条要在节点上扫 turns 全表做多次 COUNT(DISTINCT)，
     #: 耗时随累计用量线性涨：36 万条 turns 时，拉满窗口的用量总览已经要 7 秒多。
@@ -873,6 +940,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             if key not in {"node_id", "home_node_id", "username", "operator", identifier_key}
         }
         node_params["user_id"] = current["id"]
+        if method == "user_workspace_create":
+            team_admin.refuse_ai(_tctx(), current)
+        elif method == "user_runtime_stop":
+            team_admin.cancel_runs(_tctx(), current)  # 先取消团队运行，免得停掉运行时后又被重新拉起
         return _node_admin_call(node_id, method, node_params)
 
     def _delete_operator(params: dict[str, Any]) -> dict[str, Any]:
@@ -883,10 +954,21 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         """
         current = service.operator_view(operator_identifier(params))
         service.refuse_while_migrating(current["id"])
-        node_id = str(current.get("home_node_id") or "")
-        if node_id:
-            _node_admin_call(node_id, "user_delete", {"user_id": current["id"]}, timeout=TREE_DELETE_TIMEOUT)
-        result = service.delete_operator(current["id"])
+        tctx = _tctx()
+        is_ai = current.get("kind") == "ai"
+        if not is_ai:
+            team_admin.check_human_deletable(tctx, current["id"])
+        if is_ai and team_admin.has_profile(tctx, current["id"]):
+            # 有档案的数字员工走团队删除流程（节点清理 + 清引用），没档案的遗留账号走下面的原流程
+            team_admin.delete_ai(tctx, current["id"])
+            result = {"deleted": True, "name": current["username"]}
+        else:
+            node_id = str(current.get("home_node_id") or "")
+            if node_id:
+                _node_admin_call(node_id, "user_delete", {"user_id": current["id"]}, timeout=TREE_DELETE_TIMEOUT)
+            result = service.delete_operator(current["id"])
+            if not is_ai:
+                team_admin.leave_all_spaces(tctx, current["id"])
         try:
             # 账号迁走过的节点还留着它的历史用量，控制面一删号就没有主了，顺手收走。
             _node_orphan_cleanup({})
@@ -1471,32 +1553,40 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_node_registration_refuse": lambda p: service.refuse_node_registration(
             node_id=str(p.get("node_id") or "")
         ),
-        "admin_operator_list": lambda p: {"operators": service.list_operators()},
-        "admin_operator_get": lambda p: service.operator_view(operator_identifier(p)),
-        "admin_operator_create": lambda p: service.create_operator(p, _push_user_projection),
+        "admin_operator_list": lambda p: {
+            "operators": team_admin.annotate_operators(_tctx(), service.list_operators(), hide_deleted=True)
+        },
+        "admin_operator_get": _operator_get,
+        "admin_operator_create": lambda p: _annotated(service.create_operator(p, _push_user_projection)),
         "admin_operator_update": _update_operator,
-        "admin_operator_assign": lambda p: service.assign_operator(
-            p,
-            _push_user_projection,
-            lambda node_id, user_id: _node_admin_call(
-                node_id, "user_runtime_stop", {"user_id": user_id}
-            ),
-        ),
+        "admin_operator_assign": _assign,
         "admin_operator_reset_password": _reset_password,
         "admin_operator_suspend": lambda p: _set_lifecycle(p, "suspended"),
         "admin_operator_resume": lambda p: _set_lifecycle(p, "active"),
         "admin_operator_archive": lambda p: _set_lifecycle(p, "archived"),
         "admin_operator_set_active": _set_active,
-        "admin_operator_set_model_group": lambda p: service.set_operator_model_group(
-            p, _push_user_projection
+        "admin_operator_set_model_group": lambda p: _annotated(
+            service.set_operator_model_group(p, _push_user_projection)
         ),
         "admin_operator_migration_plan": lambda p: service.operator_migration_plan(p),
-        "admin_operator_migrate": lambda p: service.start_operator_migration(p),
+        "admin_operator_migrate": _migrate,
         "admin_operator_migration_status": lambda p: service.operator_migration_status(p),
         "admin_operator_migrate_cleanup_source": lambda p: service.cleanup_migrated_source(p),
         "admin_operator_migrate_cancel": lambda p: service.cancel_operator_migration(p),
         "admin_operator_migrate_discard": lambda p: service.discard_migration_staging(p),
         "admin_operator_delete": _delete_operator,
+        "admin_team_space_list": lambda p: team_admin.space_list(_tctx()),
+        "admin_team_space_get": _team_rpc(team_admin.space_get, "space_id"),
+        "admin_team_member_set": _team_rpc(team_admin.member_set, "space_id", "user_id", "role"),
+        "admin_team_space_delete": _team_rpc(team_admin.space_delete, "space_id"),
+        "admin_team_employee_transfer": _team_rpc(team_admin.employee_transfer, "employee_id", "owner_id"),
+        "admin_team_employee_archive": _team_rpc(
+            lambda ctx, eid: team_admin.employee_set_archived(ctx, eid, archived=True), "employee_id"
+        ),
+        "admin_team_employee_restore": _team_rpc(
+            lambda ctx, eid: team_admin.employee_set_archived(ctx, eid, archived=False), "employee_id"
+        ),
+        "admin_team_employee_delete": _team_rpc(team_admin.employee_delete, "employee_id"),
         "admin_node_orphan_cleanup": _node_orphan_cleanup,
         "admin_model_group_list": lambda p: service.model_group_overview(),
         "admin_model_group_create": lambda p: service.create_model_group(p),

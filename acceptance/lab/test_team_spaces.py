@@ -2,31 +2,110 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import http.client
+import json
+import socket
+import threading
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
-from lab import CP_URL, Node, Resp, acc_name, http
+from lab import CP_URL, Node, Resp, acc_name
+from lab import http as lab_http
 
 
 def team(method: str, path: str, node: Node, body: Any = None) -> Resp:
-    return http(method, f"{CP_URL}/team/v1{path}", json_body=body, token=node.token)
+    return lab_http(method, f"{CP_URL}/team/v1{path}", json_body=body, token=node.token)
 
 
-def events(node: Node) -> list[dict[str, Any]]:
-    """这个人收得到的全部事件：翻完所有页（事件留 3 天，lab 上第一页装不下最近的）。"""
-    out: list[dict[str, Any]] = []
-    after = 0
-    while True:
-        r = team("GET", f"/events/poll?after={after}", node)
-        assert r.ok, r.body
-        page = r.result["events"]
-        if not page:
-            return out
-        out += page
-        after = page[-1]["seq"]
+class EventTap:
+    """先连上再动手：后台线程读 ``/team/v1/events``（SSE），攒下连上之后推来的事件。
+
+    服务端的实时事件只在内存里推送、不落库不回放，所以必须在动作发生之前 ``with listen(node) as tap``，
+    之后用 :meth:`wait` 等目标事件到达；要断言「没收到」时先 :meth:`settle` 让该到的都到了。
+    """
+
+    def __init__(self, node: Node) -> None:
+        self.node = node
+        self._events: list[dict[str, Any]] = []
+        self._lock = threading.Lock()
+        self._ready = threading.Event()
+        self._connected = False
+        self._error: object = None
+        self._stop = False
+        self._conn: http.client.HTTPConnection | None = None
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self) -> None:
+        url = urlsplit(CP_URL)
+        cls = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+        conn = self._conn = cls(url.hostname, url.port, timeout=60)
+        try:
+            conn.request("GET", "/team/v1/events",
+                         headers={"Authorization": f"Bearer {self.node.token}", "Accept": "text/event-stream"})
+            resp = conn.getresponse()
+            if resp.status != 200:
+                self._error = (resp.status, resp.read()[:300])
+                return
+            for raw in resp:
+                line = raw.decode("utf-8").rstrip("\n")
+                if not line.startswith("data:"):
+                    continue
+                frame = json.loads(line[5:].strip())
+                if frame["type"] == "ready":
+                    self._connected = True
+                    self._ready.set()
+                else:
+                    with self._lock:
+                        self._events.append(frame)
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            if not self._stop:
+                self._error = e
+        finally:
+            self._ready.set()
+
+    def __enter__(self) -> EventTap:
+        self._thread.start()
+        assert self._ready.wait(15) and self._connected, f"没连上事件流: {self._error!r}"
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._stop = True
+        if self._conn is not None and self._conn.sock is not None:
+            try:
+                self._conn.sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self._conn.close()
+        self._thread.join(5)
+
+    def events(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return list(self._events)
+
+    def settle(self, seconds: float = 2.0) -> list[dict[str, Any]]:
+        """等一会儿让该到的事件都到，再返回连上之后收到的全部事件。"""
+        time.sleep(seconds)
+        return self.events()
+
+    def wait(self, match: Callable[[dict[str, Any]], bool], what: str, timeout: float = 20) -> list[dict[str, Any]]:
+        """等到至少一个事件满足 ``match``，返回满足的全部事件（按到达顺序）。"""
+        deadline = time.time() + timeout
+        while True:
+            got = [e for e in self.events() if match(e)]
+            if got:
+                return got
+            assert time.time() < deadline and self._error is None, \
+                f"{timeout:.0f}s 内没收到{what}；已收到 {[e['type'] for e in self.events()]}，连接错误 {self._error!r}"
+            time.sleep(0.2)
+
+
+def listen(node: Node) -> EventTap:
+    return EventTap(node)
 
 
 @contextmanager
@@ -98,18 +177,25 @@ def test_members_roles_and_last_owner(me: Node, tmp_account) -> None:
 def test_member_gets_realtime_events(me: Node, tmp_account) -> None:
     acct = tmp_account()
     other = acct.login()
-    with new_space(me) as space:
+    with new_space(me) as space, listen(other) as tap:
         sid = space["id"]
         assert team("POST", f"/spaces/{sid}/members", me, {"user_id": acct.user_id}).ok
-        added = [e for e in events(other) if e["type"] == "member:added" and e["user_id"] == acct.user_id]
-        assert added and added[0]["payload"]["space"]["id"] == sid
+        added = tap.wait(lambda e: e["type"] == "member:added" and e["user_id"] == acct.user_id, "member:added")
+        assert added[0]["payload"]["space"]["id"] == sid
+        # 被加进来之后，该空间的全体事件也实时推给他（连接在加入之前就建好了）
         assert team("PATCH", f"/spaces/{sid}", me, {"description": "acc-changed"}).ok
-        updated = [e for e in events(other) if e["type"] == "space:updated"]
-        assert updated and updated[-1]["payload"]["space"]["description"] == "acc-changed"
+        updated = tap.wait(lambda e: e["type"] == "space:updated"
+                           and e["payload"]["space"]["description"] == "acc-changed", "space:updated")
+        assert updated[-1]["space_id"] == sid
         assert team("DELETE", f"/spaces/{sid}/members/{acct.user_id}", me).ok
-        removed = [e for e in events(other) if e["type"] == "member:removed"]
-        assert removed and removed[-1]["payload"] == {"space_id": sid, "user_id": acct.user_id}
+        removed = tap.wait(lambda e: e["type"] == "member:removed" and e["payload"].get("user_id") == acct.user_id,
+                           "member:removed")
+        assert removed[-1]["payload"] == {"space_id": sid, "user_id": acct.user_id}
         assert team("GET", f"/spaces/{sid}", other).status == 404
+        # 移出之后不再收到这个空间的事件
+        assert team("PATCH", f"/spaces/{sid}", me, {"description": "acc-after-removed"}).ok
+        assert not [e for e in tap.settle() if e["type"] == "space:updated"
+                    and e["payload"]["space"]["description"] == "acc-after-removed"]
 
 
 @pytest.mark.case("W-730")

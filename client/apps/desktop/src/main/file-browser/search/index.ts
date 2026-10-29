@@ -12,6 +12,7 @@
  *  - window 关闭时 cancelAll() 清干净所有 rg 子进程。
  */
 
+import { withEmployeeScopeArgs } from '../../awb/nodeScope.js';
 import { randomUUID } from 'node:crypto';
 
 import { ipcMain, BrowserWindow } from 'electron';
@@ -103,7 +104,13 @@ function getOrCreate(wc: WebContents): PerWindow {
 }
 
 export function registerSearchIpc(): void {
-  ipcMain.handle(SEARCH_INVOKE.START, async (event, args: StartArgs) => {
+  // 员工工位（ADR-0028）：remoteHostId=awb-employee:<id> 的调用换回 'awb'，并切到员工那张工位票
+  const handle: typeof ipcMain.handle = (channel, listener) =>
+    ipcMain.handle(channel, (event, args, ...rest) =>
+      withEmployeeScopeArgs(args, (scoped) => listener(event, scoped, ...rest)),
+    );
+
+  handle(SEARCH_INVOKE.START, async (event, args: StartArgs) => {
     if (!args || typeof args.query !== 'string' || args.query.length === 0) {
       return { ok: false as const, message: 'empty query' };
     }
@@ -276,7 +283,7 @@ export function registerSearchIpc(): void {
     return { ok: true as const, searchId };
   });
 
-  ipcMain.handle(SEARCH_INVOKE.CANCEL, async (event, args: CancelArgs) => {
+  handle(SEARCH_INVOKE.CANCEL, async (event, args: CancelArgs) => {
     if (!args?.searchId) return { ok: true as const };
     const sshWorkdir =
       resolveSshWorkdir(args.workdir, args.remoteHostId) ??

@@ -145,6 +145,34 @@ function notifyTurnEndedPersisted(sessionId: string, endedAt: number, context: u
   }
 }
 
+/**
+ * 逻辑 turn 已结束、last_turn_ended_at 还没落库的会话(会话 id → 标记时刻)。
+ *
+ * main 的「是否在 turn 中」(maker:session:turn-active)在 done / status:false 广播时就答「不在」,
+ * 而 ended 要等 persist 队列排空、再经 DB 工作线程排队才落库(数据库忙时是几秒到二十几秒)。
+ * 这段空窗里 renderer 读到 started > ended,会把刚正常结束的任务当成「应用退出中断」弹横幅。
+ * 空窗内 turn-active 继续答「在」;ended 落库、新 turn 启动或超过 TTL 即清除。
+ * 进程内存态,重启后为空,真中断(崩溃 / 强杀)不受影响。
+ */
+const END_PENDING_TTL_MS = 60_000;
+const _endPendingSince = new Map<string, number>();
+
+/** turn 逻辑结束的那一刻调用(与 tracker 置 idle 同一 tick):此后到 ended 落库前视为仍在 turn 中。 */
+export function markSessionTurnEndPending(sessionId: string): void {
+  if (isEndedWriteSuppressed()) return;
+  _endPendingSince.set(sessionId, Date.now());
+}
+
+export function isSessionTurnEndPending(sessionId: string): boolean {
+  const since = _endPendingSince.get(sessionId);
+  if (since === undefined) return false;
+  if (Date.now() - since > END_PENDING_TTL_MS) {
+    _endPendingSince.delete(sessionId);
+    return false;
+  }
+  return true;
+}
+
 /** started / ended 的 per-session 写链:只做 UPDATE 排队保序,无读改写。 */
 const _writeChains = new Map<string, Promise<void>>();
 
@@ -159,6 +187,7 @@ function chainWrite(sessionId: string, op: () => Promise<void>): Promise<void> {
 /** turn 启动:写 active_turn_started_at = now。fire-and-forget,失败只落日志。 */
 export function markSessionTurnStarted(sessionId: string): void {
   if (_quitFrozen) return;
+  _endPendingSince.delete(sessionId);
   const startedAt = Date.now();
   chainWrite(sessionId, async () => {
     try {
@@ -314,6 +343,10 @@ function enqueueEndedWrite(sessionId: string, endedAt: number, notifyContext: un
         sessionId,
         error: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      // 只清本次收尾对应的标记;更晚的新 turn 已重新标记时(since > endedAt)保留。
+      const since = _endPendingSince.get(sessionId);
+      if (since !== undefined && since <= endedAt) _endPendingSince.delete(sessionId);
     }
   });
 }
@@ -604,6 +637,7 @@ function summarizeRecoveryContent(raw: string): string {
 /** 测试专用:重置模块内存态。 */
 export function _resetSessionActiveTurnStateForTests(): void {
   _writeChains.clear();
+  _endPendingSince.clear();
   _quitFrozen = false;
   _endedWriteSuppressions = 0;
   _onTurnEndedPersisted = null;

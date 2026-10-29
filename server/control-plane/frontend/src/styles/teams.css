@@ -1,0 +1,9 @@
+/* 团队空间页：在 accounts.css 的左列表 / 右详情之上补几处。 */
+.acc-orphans { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.acc-orphans-hint { padding: 0 8px 4px; }
+.acc-risks { display: flex; flex-direction: column; gap: 2px; }
+.acc-risk-box { display: flex; flex-direction: column; gap: 8px; }
+.acc-inline-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.acc-inline-form select { min-width: 280px; max-width: 100%; }
+.acc-cell-act { display: flex; align-items: center; gap: 4px; }
+.acc-cell-act select { height: 28px; font-size: 12px; }

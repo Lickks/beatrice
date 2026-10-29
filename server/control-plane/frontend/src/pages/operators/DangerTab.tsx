@@ -1,8 +1,11 @@
 import { useState } from "react";
 import { cleanupOperatorNodeData } from "../../api";
 import ConfirmDialog from "../../components/ConfirmDialog";
+import { isAiAccount } from "../../components/AccountLabel";
 import { Section } from "../../components/ui";
+import { AI_CONFIRM_BODY } from "../operatorShared";
 import { nodeLabelOf } from "./migrationParts";
+import { humanDeleteBlock } from "./teamParts";
 import type { DetailCtx } from "./types";
 
 const SCOPES: Array<[string, string]> = [
@@ -17,6 +20,8 @@ export default function DangerTab({ ctx }: { ctx: DetailCtx }) {
   const [scopes, setScopes] = useState<string[]>([]);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const nodeName = operator.home_node_id ? operator.home_node_name || nodeLabelOf(ctx.nodes, operator.home_node_id) : "未分配节点";
+  const ai = isAiAccount(operator);
+  const deleteBlock = ai ? null : humanDeleteBlock(operator.team);
   const toggle = (scope: string) => setScopes((cur) => (cur.includes(scope) ? cur.filter((item) => item !== scope) : [...cur, scope]));
 
   return (
@@ -39,17 +44,18 @@ export default function DangerTab({ ctx }: { ctx: DetailCtx }) {
           <div className="acc-danger-row">
             <div className="acc-danger-text">
               <div className="acc-danger-title">仅停止运行时</div>
-              <p>不删数据，只停掉该账号在节点上的运行时进程，正在跑的任务会被中断。</p>
+              <p>{ai ? AI_CONFIRM_BODY.stop : "不删数据，只停掉该账号在节点上的运行时进程，正在跑的任务会被中断。"}</p>
             </div>
             <button type="button" className="secondary" disabled={ctx.busy} onClick={() => ctx.confirm("stop")}>仅停止运行时</button>
           </div>
 
           <div className="acc-danger-row">
             <div className="acc-danger-text">
-              <div className="acc-danger-title err">永久删除账号</div>
-              <p>连同归属节点上的全部数据一并删除，不可恢复。</p>
+              <div className="acc-danger-title err">{ai ? "删除员工" : "永久删除账号"}</div>
+              <p>{ai ? AI_CONFIRM_BODY.delete : "连同归属节点上的全部数据一并删除，不可恢复。"}</p>
+              {deleteBlock && <p className="err">暂时不能删除：{deleteBlock}</p>}
             </div>
-            <button type="button" className="danger" disabled={ctx.busy} onClick={() => ctx.confirm("delete")}>永久删除账号</button>
+            <button type="button" className="danger" disabled={ctx.busy || !!deleteBlock} onClick={() => ctx.confirm("delete")}>{ai ? "删除员工" : "永久删除账号"}</button>
           </div>
         </div>
       </Section>

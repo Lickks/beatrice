@@ -51,11 +51,7 @@ def node(h, path, body):
 
 
 def events(h, user_id=None, type_=None):
-    with h.ctx.session() as s:
-        q = s.query(tm.TeamEvent)
-        if type_:
-            q = q.filter(tm.TeamEvent.type == type_)
-        return [(e.user_id, e.space_id, e.payload_json) for e in q.order_by(tm.TeamEvent.seq)]
+    return [(e["user_id"], e["space_id"], e["payload"]) for e in h.delivered if not type_ or e["type"] == type_]
 
 
 def test_chat_is_private_to_creator_even_for_admins() -> None:

@@ -14,8 +14,7 @@ import type { IPty, IDisposable } from 'node-pty';
 
 import { createLogger } from '../logger.js';
 import { isAwbCcMgrUnauthorizedPayload } from './ccBridge.js';
-import { refreshAwbSession } from './controlPlane.js';
-import { readAwbSessionCredentials } from './store.js';
+import { currentNodeConnection } from './nodeConnection.js';
 
 const log = createLogger('awb/term-bridge');
 
@@ -83,8 +82,12 @@ export async function openAwbTermPty(
   opts: OpenAwbTermOptions,
   refreshed = false,
 ): Promise<AwbTermPty> {
-  const credentials = readAwbSessionCredentials();
-  if (!credentials) {
+  // 员工工位作用域里（ADR-0028）是员工归属节点和那张工位票
+  const node = currentNodeConnection();
+  let endpoint;
+  try {
+    endpoint = node.endpoint();
+  } catch {
     throw new AwbTermError('AWB session not configured', 'not_configured');
   }
   const sshHost = opts.sshHost?.trim() || '';
@@ -95,7 +98,7 @@ export async function openAwbTermPty(
 
   const cols = Math.max(1, opts.cols || 80);
   const rows = Math.max(1, opts.rows || 24);
-  const base = credentials.nodeUrl.replace(/^http/, 'ws').replace(/\/+$/, '');
+  const base = endpoint.baseUrl.replace(/^http/, 'ws').replace(/\/+$/, '');
   const qs = new URLSearchParams(
     sshHost
       ? { host: sshHost, cwd: opts.cwd ?? '', cols: String(cols), rows: String(rows) }
@@ -105,7 +108,7 @@ export async function openAwbTermPty(
 
   const { WebSocket } = await import('ws');
   const ws = new WebSocket(wsUrl, {
-    headers: { Authorization: `Bearer ${credentials.nodeAccessToken}` },
+    headers: { Authorization: `Bearer ${endpoint.accessToken}` },
   });
 
   let pid = 0;
@@ -256,7 +259,7 @@ export async function openAwbTermPty(
       /* ignore */
     }
     if (err instanceof AwbTermError && err.code === 'node_unauthorized' && !refreshed) {
-      await refreshAwbSession();
+      await node.refresh();
       return openAwbTermPty(opts, true);
     }
     throw err;

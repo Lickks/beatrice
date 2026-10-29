@@ -13,15 +13,17 @@ import {
   type ModelGroup,
   type OperatorMigration,
 } from "../../api";
+import { accountName } from "../../components/AccountLabel";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import Modal from "../../components/Modal";
 import PasswordModal from "../../components/PasswordModal";
 import { Copyable, ErrorBar, InlineSelect, RelTime, StatusDot, toast } from "../../components/ui";
 import { IconBack } from "../../icons";
 import {
+  AI_CONFIRM_BODY,
   CONFIRM_BODY,
   isAi,
-  LIFECYCLE_DONE,
+  lifecycleDone,
   lifecycleLabel,
   lifecycleOf,
   lifecycleTone,
@@ -38,6 +40,7 @@ import MigrationTab from "./MigrationTab";
 import OverviewTab from "./OverviewTab";
 import QuotaModal from "./QuotaModal";
 import SessionsTab from "./SessionsTab";
+import { HumanImpact, humanDeleteBlock } from "./teamParts";
 import { TABS, type ConfirmKind, type DetailCtx, type QuotaKind, type Tab } from "./types";
 import UsageTab from "./UsageTab";
 import WorkspaceTab from "./WorkspaceTab";
@@ -82,6 +85,9 @@ export default function OperatorDetail({
 
   const life = lifecycleOf(operator);
   const ai = isAi(operator);
+  const orphan = ai && !operator.employee;
+  const title = accountName(operator);
+  const deleteBlock = ai ? null : humanDeleteBlock(operator.team);
   const assigned = !!operator.home_node_id;
   const lastLogin = operator.last_login_at ?? pick(operator as Record<string, any>, "login.last_login_at");
 
@@ -153,7 +159,7 @@ export default function OperatorDetail({
   };
 
   const setLife = (target: LifecycleTarget, undo = true) =>
-    run(() => setOperatorLifecycle(token, operator.id, target), LIFECYCLE_DONE[target], {
+    run(() => setOperatorLifecycle(token, operator.id, target), lifecycleDone(target, ai), {
       reload: "control",
       undo: undo ? () => void setLife(life as LifecycleTarget, false) : undefined,
     });
@@ -178,14 +184,15 @@ export default function OperatorDetail({
       <header className="acc-head">
         <button type="button" className="quiet sm acc-back" onClick={onBack}><IconBack />账号列表</button>
         <div className="acc-head-main">
-          <span className="ava lg">{operator.username.slice(0, 1).toUpperCase()}</span>
+          <span className={`ava lg${ai ? " ai" : ""}`}>{title.slice(0, 1).toUpperCase()}</span>
           <div className="acc-head-id">
             <h2>
-              {operator.username}
+              {title}
               <StatusDot tone={lifecycleTone(life)}>{lifecycleLabel(life)}</StatusDot>
             </h2>
             <div className="acc-head-meta">
               <span>{ai ? "数字员工" : "真人"}</span>
+              {ai && <span>登录名 <Copyable text={operator.username} /></span>}
               <span>
                 {operator.unix_user
                   ? <>Unix 用户 <Copyable text={operator.unix_user} /> · UID <Copyable text={String(operator.unix_uid ?? "")}>{operator.unix_uid ?? "?"}</Copyable></>
@@ -206,10 +213,17 @@ export default function OperatorDetail({
               display="更多"
               options={[
                 { value: "migrate", label: "迁移到其它节点…" },
-                { value: "active", label: "恢复启用", disabled: life === "active" },
-                { value: "suspended", label: "停用账号", disabled: life === "suspended" },
-                { value: "archived", label: "归档账号", disabled: life === "archived" },
-                { value: "delete", label: <span className="err">永久删除…</span> },
+                ...(orphan ? [] : ai
+                  ? [
+                      { value: "active", label: "恢复员工", disabled: life === "active" },
+                      { value: "archived", label: "归档员工", disabled: life === "archived" },
+                    ]
+                  : [
+                      { value: "active", label: "恢复启用", disabled: life === "active" },
+                      { value: "suspended", label: "停用账号", disabled: life === "suspended" },
+                      { value: "archived", label: "归档账号", disabled: life === "archived" },
+                    ]),
+                { value: "delete", label: <span className="err">{ai ? "删除员工…" : "永久删除…"}</span>, disabled: !!deleteBlock, hint: deleteBlock ? "先处理团队空间" : undefined },
               ]}
               onChange={(next) => {
                 if (next === "migrate") onTab("migration");
@@ -308,7 +322,7 @@ export default function OperatorDetail({
       <ConfirmDialog
         open={confirm === "suspend"}
         title={`停用 ${operator.username}？`}
-        body={CONFIRM_BODY.suspend}
+        body={<>{CONFIRM_BODY.suspend}<HumanImpact team={operator.team} /></>}
         confirmLabel="确认停用"
         danger
         busy={busy}
@@ -317,9 +331,9 @@ export default function OperatorDetail({
       />
       <ConfirmDialog
         open={confirm === "archive"}
-        title={`归档 ${operator.username}？`}
-        body={CONFIRM_BODY.archive}
-        confirmLabel="确认归档"
+        title={ai ? `归档员工 ${title}？` : `归档 ${operator.username}？`}
+        body={ai ? AI_CONFIRM_BODY.archive : <>{CONFIRM_BODY.archive}<HumanImpact team={operator.team} /></>}
+        confirmLabel={ai ? "确认归档员工" : "确认归档"}
         danger
         busy={busy}
         onConfirm={() => { setConfirm(null); void setLife("archived"); }}
@@ -328,7 +342,7 @@ export default function OperatorDetail({
       <ConfirmDialog
         open={confirm === "stop"}
         title={`停止 ${operator.username} 的运行时？`}
-        body={`会停掉该账号在 ${nodeName} 上的全部运行时进程，正在跑的任务会被中断，不删任何数据。`}
+        body={ai ? AI_CONFIRM_BODY.stop : `会停掉该账号在 ${nodeName} 上的全部运行时进程，正在跑的任务会被中断，不删任何数据。`}
         confirmLabel="确认停止"
         danger
         busy={busy}
@@ -337,16 +351,18 @@ export default function OperatorDetail({
       />
       <ConfirmDialog
         open={confirm === "delete"}
-        title="永久删除账号"
-        body="账号连同归属节点上的全部数据（工作区文件、会话记录、Linux 用户）一并永久删除，不可恢复。归属节点离线时删不掉，等节点恢复后再删。"
-        confirmLabel="永久删除"
+        title={ai ? `删除员工 ${title}` : "永久删除账号"}
+        body={ai
+          ? (orphan ? "所在团队空间已删除，只清理节点上的 Linux 用户和工位，不可恢复。归属节点离线时删不掉，等节点恢复后再删。" : `${AI_CONFIRM_BODY.delete}归属节点离线时删不掉，等节点恢复后再删。`)
+          : "账号连同归属节点上的全部数据（工作区文件、会话记录、Linux 用户）一并永久删除，不可恢复。归属节点离线时删不掉，等节点恢复后再删。"}
+        confirmLabel={ai ? "删除员工" : "永久删除"}
         danger
         busy={busy}
-        requiredInput={operator.username}
-        inputLabel={`输入账号 ${operator.username} 以确认`}
+        requiredInput={title}
+        inputLabel={`输入${ai ? "员工名" : "账号"} ${title} 以确认`}
         onConfirm={() => {
           setConfirm(null);
-          void run(async () => { await deleteOperator(token, operator.id); }, "账号已删除", { reload: "none" }).then((ok) => ok && onDeleted());
+          void run(async () => { await deleteOperator(token, operator.id); }, ai ? "员工已删除" : "账号已删除", { reload: "none" }).then((ok) => ok && onDeleted());
         }}
         onCancel={() => setConfirm(null)}
       />

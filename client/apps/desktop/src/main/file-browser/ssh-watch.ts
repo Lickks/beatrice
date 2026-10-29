@@ -29,9 +29,8 @@
 
 import { BrowserWindow } from 'electron';
 
-import { refreshAwbSession } from '../awb/controlPlane.js';
+import { currentNodeConnection, type NodeConnection } from '../awb/nodeConnection.js';
 import { parseSshWorkdir } from '../awb/sshFsBridge.js';
-import { readAwbSessionCredentials } from '../awb/store.js';
 import { createLogger } from '../logger.js';
 import type { FileTreeEvent } from './watcher.js';
 
@@ -92,6 +91,9 @@ interface SearchState {
 }
 
 interface HostConnection {
+  /** 连接键 + host：员工工位（ADR-0028）连的是员工那张票，和自己的同名主机分开 */
+  key: string;
+  node: NodeConnection;
   host: string;
   ws: SshFsSocket | null;
   watches: Map<string, WatchState>;
@@ -103,6 +105,10 @@ interface HostConnection {
   reconnectDelayMs: number;
   stopped: boolean;
   connecting: Promise<void> | null;
+}
+
+function hostKey(node: NodeConnection, host: string): string {
+  return `${node.key}|${host}`;
 }
 
 export class SshFsStreamRegistry {
@@ -210,7 +216,7 @@ export class SshFsStreamRegistry {
   }
 
   cancelSearch(host: string, searchId: string): void {
-    const conn = this.hosts.get(host);
+    const conn = this.hosts.get(hostKey(currentNodeConnection(), host));
     if (!conn) return;
     const state = conn.searches.get(searchId);
     if (!state) return;
@@ -227,7 +233,7 @@ export class SshFsStreamRegistry {
 
   private hostFor(workdir: string): HostConnection | undefined {
     try {
-      return this.hosts.get(parseSshWorkdir(workdir).host);
+      return this.hosts.get(hostKey(currentNodeConnection(), parseSshWorkdir(workdir).host));
     } catch {
       return undefined;
     }
@@ -250,9 +256,13 @@ export class SshFsStreamRegistry {
   }
 
   private ensureHost(host: string): HostConnection {
-    let conn = this.hosts.get(host);
+    const node = currentNodeConnection();
+    const key = hostKey(node, host);
+    let conn = this.hosts.get(key);
     if (!conn) {
       conn = {
+        key,
+        node,
         host,
         ws: null,
         watches: new Map(),
@@ -263,7 +273,7 @@ export class SshFsStreamRegistry {
         stopped: false,
         connecting: null,
       };
-      this.hosts.set(host, conn);
+      this.hosts.set(key, conn);
     }
     return conn;
   }
@@ -280,11 +290,10 @@ export class SshFsStreamRegistry {
 
   private async connect(conn: HostConnection): Promise<void> {
     if (conn.stopped) throw new Error('ssh fs stream stopped');
-    const credentials = readAwbSessionCredentials();
-    if (!credentials) throw new Error('AWB session not configured');
-    const url = credentials.nodeUrl.replace(/^http/, 'ws').replace(/\/+$/, '') + '/ssh-fs';
+    const endpoint = conn.node.endpoint();
+    const url = endpoint.baseUrl.replace(/^http/, 'ws').replace(/\/+$/, '') + '/ssh-fs';
     const ws = await this.socketFactory(url, {
-      Authorization: `Bearer ${credentials.nodeAccessToken}`,
+      Authorization: `Bearer ${endpoint.accessToken}`,
     });
 
     await new Promise<void>((resolve, reject) => {
@@ -331,7 +340,8 @@ export class SshFsStreamRegistry {
       // or end frame will ever come; only watches are replayed on reconnect.
       this.failSearches(conn);
       if (code === 4401) {
-        void refreshAwbSession()
+        void conn.node
+          .refresh()
           .then(() => this.scheduleReconnect(conn, true))
           .catch(() => this.scheduleReconnect(conn, false));
         return;
@@ -465,7 +475,7 @@ export class SshFsStreamRegistry {
     conn.reconnectTimer = null;
     conn.ws?.terminate();
     conn.ws = null;
-    this.hosts.delete(conn.host);
+    this.hosts.delete(conn.key);
   }
 
   private scheduleReconnect(conn: HostConnection, immediate: boolean): void {

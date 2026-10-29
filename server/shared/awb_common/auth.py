@@ -33,6 +33,7 @@ def authenticate(
     authorization: str | None,
     *,
     allow_admin: bool = True,
+    allow_workspace: bool = False,
     node_id: str | None = None,
     node_token_verifier: NodeTokenVerifier | None = None,
     projection_revision: Callable[[str], int | None] | None = None,
@@ -46,10 +47,17 @@ def authenticate(
         return AuthContext(kind="admin")
 
     if node_id and node_token_verifier is not None:
+        actor_id = ""
         try:
             claims = node_token_verifier.verify_access_token(token, node_id=node_id)
         except NodeTokenError:
             claims = None
+        if claims is None and allow_workspace:
+            try:
+                claims = node_token_verifier.verify_workspace_token(token, node_id=node_id)
+                actor_id = str(claims["actor"])
+            except NodeTokenError:
+                claims = None
         if claims is not None:
             user_id = str(claims["sub"])
             if projection_revision is not None:
@@ -78,7 +86,7 @@ def authenticate(
                     status_code=401,
                     detail={"error": "user projection unavailable", "code": "auth_user_unavailable"},
                 )
-            return AuthContext(kind="operator", operator=operator)
+            return AuthContext(kind="operator", operator=operator, actor_id=actor_id)
 
     raise HTTPException(
         status_code=401,

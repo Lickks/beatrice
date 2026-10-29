@@ -430,20 +430,6 @@ CREATE TABLE IF NOT EXISTS team_employees (
 	KEY idx_team_employees_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-CREATE TABLE IF NOT EXISTS team_events (
-	seq BIGINT NOT NULL AUTO_INCREMENT, 
-	space_id VARCHAR(64), 
-	user_id VARCHAR(64), 
-	type VARCHAR(64) NOT NULL, 
-	payload_json JSON NOT NULL, 
-	actor_type VARCHAR(16) NOT NULL, 
-	actor_id VARCHAR(64) NOT NULL, 
-	created_at VARCHAR(40) NOT NULL, 
-	PRIMARY KEY (seq), 
-	KEY idx_team_events_space (space_id, seq), 
-	KEY idx_team_events_user (user_id, seq)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
 CREATE TABLE IF NOT EXISTS team_goal_key_results (
 	id VARCHAR(64) NOT NULL, 
 	goal_id VARCHAR(64) NOT NULL, 
@@ -819,6 +805,7 @@ CREATE TABLE IF NOT EXISTS team_run_messages (
 	content TEXT NOT NULL, 
 	input_json JSON, 
 	output TEXT NOT NULL, 
+	output_truncated BOOL NOT NULL DEFAULT 0, 
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (run_id, seq)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

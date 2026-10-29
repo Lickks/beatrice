@@ -21,6 +21,9 @@ Linux 用户和工位）+ ``team_employees`` 档案。``id`` 就是它的 ``user
 - ``GET|PUT /team/v1/employees/{id}/env``                      环境变量（所有者 / 空间 owner/admin）
 - ``GET|POST /team/v1/employees/{id}/ssh-hosts``、``POST .../ssh-hosts/test``、
   ``PUT|DELETE .../ssh-hosts/{host_id}``                       它自己 ``~/.ssh/`` 下的主机（所有者 / 空间 owner/admin）
+- ``POST   /team/v1/employees/{id}/workspace-access``          打开它的工位 ``{run_id?}``（所有者 / 空间 owner/admin，
+  ADR-0028）：回它归属节点的地址、一张只够文件和终端的短票、还在的工作目录清单，带 ``run_id`` 时多回
+  ``focus`` 指到那次运行的目录
 """
 
 from __future__ import annotations
@@ -44,6 +47,7 @@ from awb_cp.control_store import iso_utc, new_id as cp_new_id
 from awb_cp.team import models as tm
 from awb_cp.team import revisions
 from awb_cp.team.core import (
+    iso_after,
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
     ACTOR_SYSTEM,
@@ -285,9 +289,10 @@ def employee_view(
     return view
 
 
-def _publish(session: Session, event_type: str, row: tm.TeamEmployee, actor_id: str) -> None:
+def _publish(session: Session, event_type: str, row: tm.TeamEmployee, actor_id: str,
+             actor_type: str = ACTOR_MEMBER) -> None:
     publish(session, event_type, {"employee": employee_view(session, row)}, space_id=row.space_id,
-            actor_type=ACTOR_MEMBER, actor_id=actor_id)
+            actor_type=actor_type, actor_id=actor_id)
 
 
 # ---------------------------------------------------------------------------
@@ -377,11 +382,121 @@ def _node(ctx: TeamContext, user_id: str, method: str, params: dict[str, Any], t
 
 
 # ---------------------------------------------------------------------------
+# 工位（ADR-0028）
+# ---------------------------------------------------------------------------
+
+#: 同一个人一小时内反复打开（含票到期续签）只在历史里记一条
+WORKSPACE_OPEN_DEDUP_SECONDS = 3600
+_ACTIVE_RUN = ("dispatched", "running")
+
+
+def _run_title(session: Session, run: tm.TeamRun) -> tuple[str, str, str | None]:
+    """(kind, title, identifier)"""
+    from awb_cp.team.issues import identifier
+
+    if run.issue_id and (issue := session.get(tm.TeamIssue, run.issue_id)) is not None:
+        return "issue", issue.title, identifier(session, issue)
+    if run.chat_id and (chat := session.get(tm.TeamChat, run.chat_id)) is not None:
+        return "chat", chat.title, None
+    if run.goal_id and (goal := session.get(tm.TeamGoal, run.goal_id)) is not None:
+        return "goal", goal.title, None
+    return "other", "", None
+
+
+def _under(path: str, root: str) -> str | None:
+    """``path`` 在 ``root`` 下时回相对路径（根本身回 ''），否则 None。"""
+    root = root.rstrip("/")
+    if path == root:
+        return ""
+    return path[len(root) + 1:] if path.startswith(root + "/") else None
+
+
+def workspace_entries(session: Session, row: tm.TeamEmployee, node_rows: list[dict[str, Any]],
+                      focus_run_id: str | None) -> tuple[list[dict[str, Any]], dict[str, str] | None]:
+    """节点上还在的工作目录 → 人看得懂的清单：挂项目的叫项目名，其余按最近一次在里面跑的任务 / 对话 / 目标起名。"""
+    from awb_cp.team.projects import resource_workspace
+
+    rows = [r for r in node_rows if r.get("exists") and r.get("name") and r.get("path")]
+    entries: dict[str, dict[str, Any]] = {
+        str(r["name"]): {"name": str(r["name"]), "kind": "other", "title": "", "identifier": None,
+                         "running": False, "last_run_at": None, "ssh": None}
+        for r in rows
+    }
+    for resource, project in session.execute(
+            select(tm.TeamProjectResource, tm.TeamProject)
+            .join(tm.TeamProject, tm.TeamProject.id == tm.TeamProjectResource.project_id)
+            .where(tm.TeamProjectResource.space_id == row.space_id)).all():
+        entry = entries.get(resource_workspace(resource))
+        if entry is None:
+            continue
+        entry.update(kind="project", title=project.title)
+        if resource.kind == "ssh":
+            ref = dict(resource.ref_json or {})
+            entry["ssh"] = {"host": str(ref.get("host_id") or ""), "dir": str(ref.get("dir") or "")}
+    focus = None
+    runs = session.scalars(select(tm.TeamRun)
+                           .where(tm.TeamRun.employee_id == row.user_id, tm.TeamRun.work_dir.is_not(None))
+                           .order_by(tm.TeamRun.created_at.desc()).limit(1000))
+    for run in runs:
+        for r in rows:
+            rel = _under(str(run.work_dir), str(r["path"]))
+            if rel is None:
+                continue
+            entry = entries[str(r["name"])]
+            if run.status in _ACTIVE_RUN:
+                entry["running"] = True
+            if entry["last_run_at"] is None:
+                entry["last_run_at"] = run.started_at or run.created_at
+                if entry["kind"] == "other":
+                    entry["kind"], entry["title"], entry["identifier"] = _run_title(session, run)
+            if run.id == focus_run_id:
+                focus = {"workspace": entry["name"], "path": rel}
+            break
+    # 运行中的在前，其余按最近运行新→旧，没跑过的按名字垫底
+    items = list(entries.values())
+    ordered = ([e for e in items if e["running"]]
+               + sorted([e for e in items if not e["running"] and e["last_run_at"]],
+                        key=lambda e: e["last_run_at"], reverse=True)
+               + sorted([e for e in items if not e["running"] and not e["last_run_at"]], key=lambda e: e["name"]))
+    return ordered, focus
+
+
+def record_workspace_open(session: Session, row: tm.TeamEmployee, actor_id: str) -> None:
+    recent = session.scalar(select(tm.TeamEmployeeRevision.id).where(
+        tm.TeamEmployeeRevision.employee_id == row.user_id,
+        tm.TeamEmployeeRevision.action == "workspace_open",
+        tm.TeamEmployeeRevision.actor_id == actor_id,
+        tm.TeamEmployeeRevision.created_at >= iso_after(-WORKSPACE_OPEN_DEDUP_SECONDS)).limit(1))
+    if recent is None:
+        revisions._add(session, row, actor_type=ACTOR_MEMBER, actor_id=actor_id, run_id=None,  # noqa: SLF001
+                       action="workspace_open", field="workspace", old=None, new=None)
+
+
+def issue_workspace_access(ctx: TeamContext, employee_id: str, actor_id: str) -> dict[str, Any]:
+    """给管理者签一张只够这个数字员工工位文件和终端的票（节点只在文件 / 终端接口上认它）。"""
+    user, assignment = ctx.store.get_user(employee_id), ctx.store.get_user_assignment(employee_id)
+    if user is None or assignment is None:
+        raise TeamError("no home execution node", "team_no_home_node")
+    node = ctx.store.get_node(str(assignment["node_id"]))
+    if node is None or not node.get("public_url"):
+        raise TeamError("the employee's execution node is unavailable", "team_node_error", status=502)
+    token, expires_at = ctx.signer.issue_workspace_token(
+        user_id=employee_id, actor_id=actor_id, node_id=str(node["id"]),
+        ttl_seconds=int(ctx.service.node_access_ttl_seconds),
+        assignment_revision=int(assignment["revision"]),
+        session_epoch=int(user.get("session_epoch") or 1),
+    )
+    return {"node": {"id": node["id"], "url": node["public_url"]}, "token": token,
+            "expires_at": ctx.service._timestamp(expires_at)}  # noqa: SLF001
+
+
+# ---------------------------------------------------------------------------
 # 写入
 # ---------------------------------------------------------------------------
 
 
-def _delete(ctx: TeamContext, session: Session, row: tm.TeamEmployee, actor_id: str) -> None:
+def _delete(ctx: TeamContext, session: Session, row: tm.TeamEmployee, actor_id: str,
+            actor_type: str = ACTOR_MEMBER) -> None:
     """节点已清完之后：打删除标记，没做完的任务清空负责人、它负责的自动化暂停、移出小队，AI 用户停用并摘掉
     节点归属（心跳就不会再把它投影回节点）。评论、运行、用量里的历史照旧按 AI 用户的名字显示。"""
     from awb_cp.team.statuses import effective_status
@@ -401,13 +516,13 @@ def _delete(ctx: TeamContext, session: Session, row: tm.TeamEmployee, actor_id: 
             publish(session, "issue:updated", {"issue": issues_svc.issue_view(session, issue),
                                                "issue_revision": int(issue.revision),
                                                "changes": ["assignee_id", "assignee_type"], "prev": prev},
-                    space_id=issue.space_id, actor_type=ACTOR_MEMBER, actor_id=actor_id)
+                    space_id=issue.space_id, actor_type=actor_type, actor_id=actor_id)
     for autopilot in session.scalars(select(tm.TeamAutopilot).where(
             tm.TeamAutopilot.assignee_type == ACTOR_EMPLOYEE, tm.TeamAutopilot.assignee_id == row.user_id,
             tm.TeamAutopilot.status == "active")):
         autopilot.status, autopilot.updated_at = "paused", now
         publish(session, "autopilot:updated", {"autopilot_id": autopilot.id}, space_id=autopilot.space_id,
-                actor_type=ACTOR_MEMBER, actor_id=actor_id)
+                actor_type=actor_type, actor_id=actor_id)
     for member in session.scalars(select(tm.TeamSquadMember).where(
             tm.TeamSquadMember.member_type == ACTOR_EMPLOYEE, tm.TeamSquadMember.member_id == row.user_id)):
         squad = session.get(tm.TeamSquad, member.squad_id)
@@ -421,7 +536,7 @@ def _delete(ctx: TeamContext, session: Session, row: tm.TeamEmployee, actor_id: 
     if assignment is not None:
         session.delete(assignment)
     publish(session, "employee:deleted", {"employee_id": row.user_id}, space_id=row.space_id,
-            actor_type=ACTOR_MEMBER, actor_id=actor_id)
+            actor_type=actor_type, actor_id=actor_id)
 
 
 def _create(
@@ -488,23 +603,68 @@ def write_env(session: Session, row: tm.TeamEmployee, user_id: str, raw: Any) ->
     return env
 
 
-def archive_row(ctx: TeamContext, session: Session, row: tm.TeamEmployee, actor_id: str) -> None:
+def archive_row(ctx: TeamContext, session: Session, row: tm.TeamEmployee, actor_id: str,
+                actor_type: str = ACTOR_MEMBER) -> None:
     """跨项服务：归档（取消它的运行）。已归档的原样返回。"""
     if row.archived_at:
         return
     row.archived_at = row.updated_at = iso()
-    row.archived_by = actor_id
-    _publish(session, "employee:archived", row, actor_id)
-    ctx.bus.emit(session, "employee.archived", employee=row, actor_id=actor_id)
+    row.archived_by = actor_id or None
+    _publish(session, "employee:archived", row, actor_id, actor_type)
+    ctx.bus.emit(session, "employee.archived", employee=row, actor_id=actor_id, actor_type=actor_type)
 
 
-def restore_row(session: Session, row: tm.TeamEmployee, actor_id: str) -> None:
+def restore_row(session: Session, row: tm.TeamEmployee, actor_id: str, actor_type: str = ACTOR_MEMBER) -> None:
     """跨项服务：恢复归档。没归档的原样返回。"""
     if not row.archived_at:
         return
     row.archived_at = row.archived_by = None
     row.updated_at = iso()
-    _publish(session, "employee:restored", row, actor_id)
+    _publish(session, "employee:restored", row, actor_id, actor_type)
+
+
+def delete_employee_flow(ctx: TeamContext, employee_id: str, *, actor_type: str, actor_id: str) -> None:
+    """删除 = 归档（取消运行）→ 节点删 Linux 用户和个人目录 → 控制面打删除标记、清引用。权限由调用方判。
+
+    节点那步失败就停在「已归档」，磁盘没动，节点恢复后再删一次（同管理端删号的顺序）。
+    """
+    with ctx.session() as session:
+        row = session.get(tm.TeamEmployee, employee_id)
+        if row is None or row.deleted_at:
+            raise TeamNotFound("digital employee not found", "team_employee_not_found")
+        if leading := list(session.scalars(select(tm.TeamSquad.name).where(
+                tm.TeamSquad.leader_id == row.user_id, tm.TeamSquad.archived_at.is_(None)))):
+            raise TeamConflict(f"this digital employee leads squad {', '.join(leading)}; "
+                               "change the leader or delete the squad first", "team_employee_leads_squad")
+        archive_row(ctx, session, row, actor_id, actor_type)
+        assignment = session.get(cm.UserNodeAssignment, row.user_id)
+        node_id = assignment.node_id if assignment else ""
+    if node_id:
+        try:
+            ctx.node_call(node_id, "user_delete", {"user_id": employee_id}, timeout=600)
+        except Exception as error:  # noqa: BLE001 - 节点错误转成可读的 5xx
+            raise TeamError(f"could not clean up the execution node, the employee stays archived: {error}",
+                            "team_employee_node_cleanup_failed", status=502) from error
+    with ctx.session() as session:
+        _delete(ctx, session, session.get(tm.TeamEmployee, employee_id), actor_id, actor_type)
+
+
+def transfer_row(session: Session, row: tm.TeamEmployee, owner_id: str, *, actor_type: str, actor_id: str) -> None:
+    """ADR-0006：只改所有者；工位、记忆、额度、GitLab 账号、SSH 主机、Access 名单都不动。权限由调用方判。"""
+    target = session.get(cm.User, owner_id) if owner_id else None
+    if (target is None or target.kind != USER_KIND_HUMAN or not target.active
+            or member_role(session, row.space_id, owner_id) is None):
+        raise TeamError("the new owner must be an active member of this team space",
+                        "team_employee_owner_invalid")
+    if owner_id == row.owner_id:
+        return
+    previous = row.owner_id
+    row.owner_id, row.updated_at = owner_id, iso()
+    revisions.record(session, row, actor_type=actor_type, actor_id=actor_id, changes={"owner": (previous, owner_id)})
+    record_activity(session, space_id=row.space_id, issue_id=None, actor_type=actor_type, actor_id=actor_id,
+                    action="employee_owner_transferred",
+                    details={"employee_id": row.user_id, "from_owner_id": previous, "to_owner_id": owner_id})
+    _publish(session, "employee:updated", row, actor_id, actor_type)
 
 
 def copy_row(ctx: TeamContext, session: Session, src: tm.TeamEmployee, *, owner_id: str, name: str | None,
@@ -932,52 +1092,17 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     @router.delete("/v1/employees/{employee_id}")
     def delete_employee(employee_id: str, user: dict = Depends(current_user)):
-        """删除 = 归档（取消运行）→ 节点删 Linux 用户和个人目录 → 控制面打删除标记、清引用。
-
-        节点那步失败就停在「已归档」，磁盘没动，节点恢复后再删一次（同管理端删号的顺序）。
-        """
         with ctx.session() as session:
-            row = _managed(session, employee_id, user["id"])
-            if leading := list(session.scalars(select(tm.TeamSquad.name).where(
-                    tm.TeamSquad.leader_id == row.user_id, tm.TeamSquad.archived_at.is_(None)))):
-                raise TeamConflict(f"this digital employee leads squad {', '.join(leading)}; "
-                                   "change the leader or delete the squad first", "team_employee_leads_squad")
-            archive_row(ctx, session, row, user["id"])
-            assignment = session.get(cm.UserNodeAssignment, row.user_id)
-            node_id = assignment.node_id if assignment else ""
-        if node_id:
-            try:
-                ctx.node_call(node_id, "user_delete", {"user_id": employee_id}, timeout=600)
-            except Exception as error:  # noqa: BLE001 - 节点错误转成可读的 5xx
-                raise TeamError(f"could not clean up the execution node, the employee stays archived: {error}",
-                                "team_employee_node_cleanup_failed", status=502) from error
-        with ctx.session() as session:
-            row = session.get(tm.TeamEmployee, employee_id)
-            _delete(ctx, session, row, user["id"])
-            return ok({"id": employee_id, "deleted": True})
+            _managed(session, employee_id, user["id"])
+        delete_employee_flow(ctx, employee_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
+        return ok({"id": employee_id, "deleted": True})
 
     @router.post("/v1/employees/{employee_id}/transfer")
     def transfer_employee(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
                           user: dict = Depends(current_user)):
-        """ADR-0006：只改所有者；工位、记忆、额度、GitLab 账号、SSH 主机、Access 名单都不动。"""
-        owner_id = str(body.get("owner_id") or "")
         with ctx.session() as session:
             row = _managed(session, employee_id, user["id"])
-            target = session.get(cm.User, owner_id) if owner_id else None
-            if (target is None or target.kind != USER_KIND_HUMAN or not target.active
-                    or member_role(session, row.space_id, owner_id) is None):
-                raise TeamError("the new owner must be an active member of this team space",
-                                "team_employee_owner_invalid")
-            if owner_id != row.owner_id:
-                previous = row.owner_id
-                row.owner_id, row.updated_at = owner_id, iso()
-                revisions.record(session, row, actor_type=ACTOR_MEMBER, actor_id=user["id"],
-                                 changes={"owner": (previous, owner_id)})
-                record_activity(session, space_id=row.space_id, issue_id=None, actor_type=ACTOR_MEMBER,
-                                actor_id=user["id"], action="employee_owner_transferred",
-                                details={"employee_id": row.user_id, "from_owner_id": previous,
-                                         "to_owner_id": owner_id})
-                _publish(session, "employee:updated", row, user["id"])
+            transfer_row(session, row, str(body.get("owner_id") or ""), actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok(employee_view(session, row, user["id"]))
 
     @router.post("/v1/employees/{employee_id}/copy")
@@ -1040,27 +1165,47 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def remove_ssh_host(employee_id: str, host_id: str, user: dict = Depends(current_user)):
         return ok(_ssh(employee_id, user, "team_ssh_host_remove", {"id": host_id}))
 
+    # ------------------------------------------------------------------ 工位（ADR-0028）
+
+    @router.post("/v1/employees/{employee_id}/workspace-access")
+    def workspace_access(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                         user: dict = Depends(current_user)):
+        run_id = body.get("run_id")
+        if run_id is not None and not isinstance(run_id, str):
+            raise TeamError("run_id must be a string", "team_invalid")
+        with ctx.session() as session:
+            _managed(session, employee_id, user["id"])
+        listed = _node(ctx, employee_id, "user_workspace_list", {}, timeout=15)
+        access = issue_workspace_access(ctx, employee_id, user["id"])
+        with ctx.session() as session:
+            row = _managed(session, employee_id, user["id"])
+            entries, focus = workspace_entries(session, row, list((listed or {}).get("workspaces") or []), run_id)
+            record_workspace_open(session, row, user["id"])
+        return ok({**access, "workspaces": entries, "focus": focus})
+
     # ------------------------------------------------------------------ 总线
 
-    def on_member_removed(session: Session, space_id: str, user_id: str, actor_id: str = "", **_: Any) -> None:
+    def on_member_removed(session: Session, space_id: str, user_id: str, actor_id: str = "",
+                          actor_type: str = ACTOR_MEMBER, **_: Any) -> None:
         """被移除成员从所有 Access 名单里去掉（照 Multica）。他拥有的数字员工**不归档**：ADR-0006
         不采用「所有者离开即停用」，积累的项目记忆是团队资产，由团队空间 owner/admin 转交给别人。"""
         for row in session.scalars(select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id)):
             members = list(row.access_members_json or [])
             if user_id in members:
                 row.access_members_json = [m for m in members if m != user_id]
-                revisions.record(session, row, actor_type=ACTOR_MEMBER if actor_id else ACTOR_SYSTEM,
+                revisions.record(session, row, actor_type=actor_type if actor_id else ACTOR_SYSTEM,
                                  actor_id=actor_id, changes={"access_members": (sorted(members),
                                                                                 sorted(row.access_members_json))})
                 row.updated_at = iso()
-                _publish(session, "employee:updated", row, actor_id)
+                _publish(session, "employee:updated", row, actor_id, actor_type)
 
-    def on_space_deleted(session: Session, space_id: str, actor_id: str = "", **_: Any) -> None:
+    def on_space_deleted(session: Session, space_id: str, actor_id: str = "", actor_type: str = ACTOR_MEMBER,
+                         **_: Any) -> None:
         """团队空间删了：数字员工全部归档（运行随之取消），AI 用户停用并推给节点让它停。
         Linux 用户和工位不删，和真人账号一样由管理员在管理端清理。"""
         user_ids = []
         for row in session.scalars(select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id)):
-            archive_row(ctx, session, row, actor_id)
+            archive_row(ctx, session, row, actor_id, actor_type)
             ai_user = session.get(cm.User, row.user_id)
             if ai_user is not None and ai_user.kind == USER_KIND_AI:
                 ai_user.active, ai_user.lifecycle, ai_user.updated_at = False, "archived", iso_utc()

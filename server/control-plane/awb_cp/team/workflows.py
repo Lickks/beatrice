@@ -825,8 +825,7 @@ def _remap(session: Session, space_id: str, project_ids: list[str], plan: dict[s
 
 def _dry_run(session: Session, result: dict[str, Any]) -> dict[str, Any]:
     """预演不落库：撤掉这次事务里的改动（如步骤里顺带新建的状态）。"""
-    session.rollback()
-    session.info["team_events"] = 0
+    session.rollback()  # 连带撤掉这次事务里攒着、还没推送的事件
     return result
 
 

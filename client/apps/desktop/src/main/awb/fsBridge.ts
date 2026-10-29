@@ -14,6 +14,7 @@ import { createLogger } from '../logger.js';
 import { AwbHttpClient } from './httpClient.js';
 import type { AwbUploadSource } from './httpClient.js';
 import { createAwbNodeClient } from './controlPlane.js';
+import { currentNodeConnection } from './nodeConnection.js';
 import {
   captureAwbCredentialsContext,
   isAwbCredentialsContextCurrent,
@@ -666,12 +667,17 @@ function clampAwbScanCap(cap: number | undefined): number {
 
 function awbScanCacheKey(workdir: string, cap: number, query: string | undefined): string {
   // Include the full logical workdir (workspace + worktree rel) so distinct
-  // worktrees under the same workspace never share a scan cache.
-  return `${workdir.trim()}\0${cap}\0${(query ?? '').trim().toLowerCase()}`;
+  // worktrees under the same workspace never share a scan cache. 员工工位（ADR-0028）
+  // 和自己同名的工作区按连接分开。
+  return `${scanCachePrefix(workdir)}${cap}\0${(query ?? '').trim().toLowerCase()}`;
+}
+
+function scanCachePrefix(workdir: string): string {
+  return `${currentNodeConnection().key}\0${workdir.trim()}\0`;
 }
 
 export function invalidateAwbScanResultCache(workdir: string): void {
-  const prefix = `${workdir.trim()}\0`;
+  const prefix = scanCachePrefix(workdir);
   for (const key of awbScanResultCache.keys()) {
     if (key.startsWith(prefix)) awbScanResultCache.delete(key);
   }

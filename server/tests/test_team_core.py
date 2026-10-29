@@ -1,4 +1,4 @@
-"""Team 地基：鉴权、事件补漏、blob、数字员工不能登录。"""
+"""Team 地基：鉴权、事件推送、blob、数字员工不能登录。"""
 
 from __future__ import annotations
 
@@ -15,27 +15,23 @@ def _space(h: TeamHarness, owner: dict) -> str:
     return "tsp_1"
 
 
-def test_events_poll_filters_by_membership_and_personal() -> None:
+def test_pushed_events_filter_by_membership_and_personal() -> None:
     h = TeamHarness()
     alice, bob = h.add_user("alice"), h.add_user("bob")
     space = _space(h, alice)
     with h.ctx.session() as session:
         publish(session, "issue:created", {"n": 1}, space_id=space)
         publish(session, "inbox:new", {"n": 2}, space_id=space, user_id=bob["id"])
-    a = h.client.get("/team/v1/events/poll?after=0", headers=alice["headers"]).json()["result"]
-    b = h.client.get("/team/v1/events/poll?after=0", headers=bob["headers"]).json()["result"]
-    assert [e["type"] for e in a["events"]] == ["issue:created"]
-    assert [e["type"] for e in b["events"]] == ["inbox:new"]
-    after = a["events"][0]["seq"]
-    assert h.client.get(f"/team/v1/events/poll?after={after}", headers=alice["headers"]).json()["result"]["events"] == []
+    assert [e["type"] for e in h.events_for(alice)] == ["issue:created"]
+    assert [e["type"] for e in h.events_for(bob)] == ["inbox:new"]
 
 
-def test_auth_required_and_ai_user_rejected() -> None:
+def test_events_stream_auth_required_and_ai_user_rejected() -> None:
     h = TeamHarness()
-    assert h.client.get("/team/v1/events/poll").status_code == 401
+    assert h.client.get("/team/v1/events").status_code == 401
     ai = h.store.create_user(username="emp", password="x", kind="ai")
     h.store.assign_user(ai["id"], h.default_node["id"])
-    r = h.client.get("/team/v1/events/poll", headers={"Authorization": f"Bearer {h.token_for(ai['id'])}"})
+    r = h.client.get("/team/v1/events", headers={"Authorization": f"Bearer {h.token_for(ai['id'])}"})
     assert r.status_code == 401
     assert h.store.authenticate_user("emp", "x") is None
 

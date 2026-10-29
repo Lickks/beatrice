@@ -1,5 +1,5 @@
 // Team · 任务详情（桌面）：D-272 运行失败上浮（标题下红条只写中文原因、执行日志展开、执行记录只一个错误块、失败运行不算交付物）；
-// D-273 执行记录弹窗（状态胶囊、事件数、团队工具人话、只看工具）；D-274 长标题 / 多标签 / 长评论 / 评论框吸底；
+// D-273 执行记录弹窗（状态胶囊、事件数、团队工具人话、只看工具）；D-274 长标题 / 多标签 / 长评论 / 评论框吸底；D-1807 数字员工评论头部的运行日志入口；
 // D-275 @ 紧跟中文标点也弹候选、空 @ 列出最近看过的任务；D-294 标签增删记进动态；D-295 运行报错评论标成「运行报错」可重试；
 // D-1547 现建标签回车就建、连按只建一个；D-397 同样的运行报错只留一条、标 ×N，原文收在「查看日志」里。
 // 团队空间、数字员工、项目、任务、评论经控制面对外接口准备，收尾删掉。
@@ -192,7 +192,12 @@ test(acc.case('D-274', '长标题自动换行、多标签不压到别的属性�
 
   assert.equal(await page.locator(`[data-comment-content="${long.id}"]`).count(), 0, '长评论没有默认折叠');
   await page.locator(`[data-comment-preview="${long.id}"]`).getByText(/acc 长评论第 1 行/).waitFor();
-  await press(page.locator(`[data-comment-id="${long.id}"]`).getByRole('button', { name: '展开评论', exact: true }));
+  assert.equal(await page.locator(`[data-comment-id="${long.id}"]`).getByRole('button', { name: '展开评论', exact: true }).count(), 0, '作者左边不该再有展开箭头');
+  await press(page.locator(`[data-comment-id="${long.id}"]`).getByRole('button', { name: /展开全文/ }));
+  await page.locator(`[data-comment-content="${long.id}"]`).getByText('acc 长评论第 40 行').waitFor();
+  await press(page.locator(`[data-comment-collapse="${long.id}"]`));
+  await page.locator(`[data-comment-preview="${long.id}"]`).waitFor();
+  await press(page.locator(`[data-comment-id="${long.id}"]`).getByRole('button', { name: /展开全文/ }));
   await page.locator(`[data-comment-content="${long.id}"]`).getByText('acc 长评论第 40 行').waitFor();
 
   // 时间线很长时，回到页首也看得到评论框
@@ -421,4 +426,23 @@ test(acc.case('D-397', '同一个运行报错重试几次只留一条、标 ×N�
   assert.ok(!(await card.innerText()).includes(firstLine), '没点「查看日志」就露出了报错原文');
   await press(card.getByRole('button', { name: '查看日志', exact: true }));
   await card.getByText(firstLine, { exact: false }).first().waitFor();
+});
+
+test(acc.case('D-1807', '数字员工的评论头部有运行日志按钮，点开是这次运行的执行记录'), weekly, async () => {
+  const space = await createSpace();
+  const emp = await createEmployee(space, '按任务描述做，做完回复 OK。');
+  const issue = await createIssue(space, {
+    status: 'todo',
+    assignee_type: 'employee',
+    assignee_id: emp.id,
+    description: '在任务下回复 OK，最后把任务状态改成 in_review。不做别的。',
+  });
+  const run = await finishedRun(issue);
+  assert.equal(run.status, 'completed', `运行没成功：${run.failure_reason} ${run.error ?? ''}`);
+  await openIssue(space, issue);
+
+  const reply = page.locator('[data-comment-id]').filter({ has: page.locator(`[data-comment-run-log="${run.id}"]`) }).first();
+  await press(reply.getByRole('button', { name: '打开完整日志', exact: true }));
+  const dialog = page.getByRole('dialog', { name: new RegExp(`${emp.name} · 执行记录`) });
+  await dialog.locator('[data-status="completed"]').getByText('已完成').waitFor();
 });

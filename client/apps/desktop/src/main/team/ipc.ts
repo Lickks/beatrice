@@ -30,6 +30,7 @@ import { describeTooLarge } from '../awb/importLocalFolder.js';
 import { assertMcpAppDocumentCaller, removeMcpAppDocument, supplyMcpAppDocument } from '../mcp-apps/sandboxProtocol.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { openTeamIssueInNewWindow } from '../secondary-windows.js';
+import { openEmployeeWorkspace } from './employeeWorkspace.js';
 import { teamEventStream } from './teamEvents.js';
 import {
   TEAM_METHODS,
@@ -147,6 +148,18 @@ export function registerTeamIpc(): void {
     try {
       if (!TEAM_METHODS.includes(method)) throw new TeamHttpError('invalid method', 'invalid_method', 400);
       return await teamRequest(method, assertTeamPath(pathRaw), body ?? undefined);
+    } catch (error) {
+      rethrow(error);
+    }
+  });
+
+  ipcMain.handle('team:openEmployeeWorkspace', async (event, employeeIdRaw: unknown, runIdRaw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    try {
+      return await openEmployeeWorkspace(
+        typeof employeeIdRaw === 'string' ? employeeIdRaw : '',
+        typeof runIdRaw === 'string' && runIdRaw ? runIdRaw : null,
+      );
     } catch (error) {
       rethrow(error);
     }

@@ -349,7 +349,6 @@
     "expandThread": "スレッドを展開",
     "replyCount": "返信 {{count}} 件",
     "collapse": "Collapse",
-    "expandComment": "Expand comment",
     "collapseComment": "Collapse comment",
     "expandFull": "Show all",
     "systemTag": "Run error",

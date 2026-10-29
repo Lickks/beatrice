@@ -435,13 +435,16 @@ describe('reconcileSessionMediaRefsForDeletedSessions(持久重试)', () => {
         isOwnerCurrent: () => true,
         withSessionLock: async (_sessionId, task) => task(),
       }),
-    ).resolves.toMatchObject({ scanned: 1, removed: 0, failed: 0 });
+    ).resolves.toMatchObject({ scanned: 0, removed: 0, failed: 0 });
     expect(db.select().from(schema.mediaRefs).all()).toMatchObject([{ refId: 'archived-1' }]);
   });
 
   it('continues after one task fails and stops when the captured owner changes', async () => {
     await seedSession('deleted-a', 'deleted');
     await seedSession('deleted-b', 'deleted');
+    await seedBlob(HASH_A);
+    await ledger.addRef({ hash: HASH_A, refKind: 'session-attachment', refId: 'deleted-a' }, db);
+    await ledger.addRef({ hash: HASH_A, refKind: 'session-attachment', refId: 'deleted-b' }, db);
     const removeRefsIfDeleted = vi.fn(async (sessionId: string) => {
       if (sessionId === 'deleted-a') throw new Error('busy');
       return 2;
@@ -465,6 +468,26 @@ describe('reconcileSessionMediaRefsForDeletedSessions(持久重试)', () => {
         removeRefsIfDeleted,
       }),
     ).resolves.toMatchObject({ scanned: 0, removed: 0, ownerChanged: true });
+  });
+
+  it('skips deleted tasks that own no refs and picks up origin-session refs', async () => {
+    await seedSession('deleted-empty', 'deleted');
+    await seedSession('deleted-origin', 'deleted');
+    await seedBlob(HASH_A);
+    await ledger.addRef(
+      { hash: HASH_A, refKind: 'message', refId: 'msg-1', originSessionId: 'deleted-origin' },
+      db,
+    );
+    const withSessionLock = vi.fn(async (_id: string, task: () => Promise<unknown>) => task());
+
+    await expect(
+      sessionCleanup.reconcileSessionMediaRefsForDeletedSessions({
+        db,
+        isOwnerCurrent: () => true,
+        withSessionLock: withSessionLock as never,
+      }),
+    ).resolves.toMatchObject({ scanned: 1, removed: 1, failed: 0 });
+    expect(withSessionLock.mock.calls.map((c) => c[0])).toEqual(['deleted-origin']);
   });
 
   it('rechecks a deleted tombstone under the task lock before removing refs', async () => {

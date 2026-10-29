@@ -153,3 +153,7 @@
   .acc-detail { padding: 16px 14px 40px; }
   .acc-danger-row { flex-direction: column; gap: 12px; }
 }
+
+/* 数字员工：圆角方形头像与真人区分；告警小标签 */
+.ava.ai { border-radius: 8px; }
+.tag.acc-warn { background: color-mix(in srgb, var(--warn) 16%, var(--card)); color: var(--warn); }

@@ -201,6 +201,7 @@ def message_view(row: tm.TeamRunMessage) -> dict[str, Any]:
         "content": row.content,
         "input": row.input_json,
         "output": row.output,
+        "output_truncated": bool(row.output_truncated),
         "created_at": row.created_at,
     }
 
@@ -627,6 +628,11 @@ class RunService:
                     issue.first_executed_at = iso()
         prompts = self.ctx.services.get("prompts")
         built = prompts.build(session, run, resume=resume) if prompts is not None else self._default_prompt(session, run)
+        # 节点发现上次的会话在这次的目录里续不上时（Claude 的转录按目录存）改用这份：完整提示词，带「上下文没带过来」的说明
+        fresh_built = (
+            prompts.build(session, run, resume=None)
+            if prompts is not None and (resume or {}).get("session_id") else built
+        )
         delivered = [c for c in [run.trigger_comment_id, *(run.coalesced_comment_ids_json or [])] if c]
         run.delivered_comment_ids_json = list(dict.fromkeys([*(run.delivered_comment_ids_json or []), *delivered]))
         run.lock_key = spec.get("lock")
@@ -652,6 +658,7 @@ class RunService:
             "resume": resume,
             "brief": built.get("brief", ""),
             "prompt": built.get("prompt", ""),
+            "fresh_prompt": fresh_built.get("prompt", ""),
             "env": dict(employee.custom_env_json or {}),
             "run_token": token,
             "skills": skill_payload,
@@ -790,18 +797,26 @@ class RunService:
         with self.ctx.session() as session:
             run = self._node_run(session, node_id, run_id)
             run.last_seen_at = iso()
-            existing = set(session.scalars(select(tm.TeamRunMessage.seq).where(tm.TeamRunMessage.run_id == run_id)))
+            batch_seqs = {int(m.get("seq") or 0) for m in messages}
+            existing = set(session.scalars(select(tm.TeamRunMessage.seq).where(
+                tm.TeamRunMessage.run_id == run_id, tm.TeamRunMessage.seq.in_(batch_seqs)))) if batch_seqs else set()
+            fresh: list[tm.TeamRunMessage] = []
             for msg in messages:
                 seq = int(msg.get("seq") or 0)
                 if seq in existing:
                     continue
+                existing.add(seq)
                 row = tm.TeamRunMessage(
                     run_id=run_id, seq=seq, type=str(msg.get("type") or "text")[:32],
                     tool=str(msg.get("tool") or "")[:256], call_id=str(msg.get("call_id") or "")[:256],
                     content=str(msg.get("content") or ""), input_json=msg.get("input"),
-                    output=str(msg.get("output") or ""), created_at=msg.get("created_at") or iso(),
+                    output=str(msg.get("output") or ""), output_truncated=bool(msg.get("output_truncated")),
+                    created_at=msg.get("created_at") or iso(),
                 )
                 session.add(row)
+                fresh.append(row)
+            # 照 Multica task:message：整批一次入库，每条新消息一个事件，payload 带全文，不在服务端再截断
+            for row in sorted(fresh, key=lambda r: r.seq):
                 _publish_run(session, "run:message",
                              {**message_view(row), "issue_id": run.issue_id, "chat_id": run.chat_id}, run)
             return {"status": run.status, "cancel": run.status == "cancelled"}
@@ -1143,8 +1158,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def on_issue_deleted(session: Session, issue: Any, actor_type: str, actor_id: str, **_: Any) -> None:
         service.cancel_for(session, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id)
 
-    def on_employee_archived(session: Session, employee: Any, actor_id: str = "", **_: Any) -> None:
-        service.cancel_for(session, employee_id=employee.user_id, actor_type=ACTOR_MEMBER, actor_id=actor_id)
+    def on_employee_archived(session: Session, employee: Any, actor_id: str = "", actor_type: str = ACTOR_MEMBER,
+                             **_: Any) -> None:
+        service.cancel_for(session, employee_id=employee.user_id, actor_type=actor_type, actor_id=actor_id)
 
     def on_comment_deleted(session: Session, comment: Any, actor_type: str = ACTOR_SYSTEM, actor_id: str = "", **_: Any) -> None:
         service.cancel_for(session, trigger_comment_id=comment.id, actor_type=actor_type, actor_id=actor_id)

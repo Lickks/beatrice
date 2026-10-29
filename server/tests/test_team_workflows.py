@@ -61,8 +61,7 @@ class Env:
             return rows
 
     def events(self, kind: str) -> list[dict]:
-        with self.h.ctx.session() as s:
-            return [e.payload_json for e in s.scalars(select(tm.TeamEvent).where(tm.TeamEvent.type == kind))]
+        return [e["payload"] for e in self.h.delivered if e["type"] == kind]
 
     def emp_status(self, issue_id: str, emp: str, run_id: str, status: str) -> Any:
         with self.h.ctx.session() as s:

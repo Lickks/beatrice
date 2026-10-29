@@ -1,5 +1,6 @@
 import { ReactNode, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { AccountLabel, accountSearchText, useAccountIndex } from "../../components/AccountLabel";
 import { OperatorResourceDetails, bytes, count, daemonTone, diskText, engineSplit, percent, type UserResource } from "../../components/nodeResources";
 import { Card, EmptyState, RelTime, usePersistedState } from "../../components/ui";
 import { IconChevron, IconSearch } from "../../icons";
@@ -25,15 +26,16 @@ export default function AccountsTab({ users, collecting, onCollect }: { users: U
   const [sort, setSort] = usePersistedState<{ key: SortKey; dir: "asc" | "desc" }>("node-accounts:sort", { key: "cpu", dir: "desc" });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("");
+  const accounts = useAccountIndex();
   const query = filter.trim().toLowerCase();
   const sorted = useMemo(() => {
-    const base = query ? users.filter((user) => user.name.toLowerCase().includes(query) || user.id.toLowerCase().includes(query)) : users;
+    const base = query ? users.filter((user) => user.name.toLowerCase().includes(query) || user.id.toLowerCase().includes(query) || (accounts.get(user.id) && accountSearchText(accounts.get(user.id)!).includes(query))) : users;
     return [...base].sort((a, b) => {
       const left = sortValue(a, sort.key), right = sortValue(b, sort.key);
       const result = typeof left === "string" ? left.localeCompare(String(right), "zh-CN") : Number(left) - Number(right);
       return sort.dir === "asc" ? result : -result;
     });
-  }, [users, sort, query]);
+  }, [users, sort, query, accounts]);
   const toggle = (id: string) => setExpanded((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const head = (key: SortKey, label: string) => <button type="button" className="sortb" onClick={() => setSort({ key, dir: sort.key === key && sort.dir === "desc" ? "asc" : "desc" })}>{label}{sort.key === key ? (sort.dir === "asc" ? " ↑" : " ↓") : ""}</button>;
   const allOpen = sorted.length > 0 && sorted.every((user) => expanded.has(user.id));
@@ -52,7 +54,7 @@ export default function AccountsTab({ users, collecting, onCollect }: { users: U
         const open = expanded.has(user.id);
         return [
           <div className="gr" key={user.id}>
-            <span className="name"><Link className="link" to={`/operators/${encodeURIComponent(user.id)}`}>{user.name}</Link></span>
+            <span className="name"><Link className="link" to={`/operators/${encodeURIComponent(user.id)}`}><AccountLabel op={accounts.get(user.id)} fallback={user.name} /></Link></span>
             <span className="dm">{user.engines.map((item) => <span className={`badge ${daemonTone(item.daemon)}`} key={item.key} title={`${item.label} 守护进程${item.daemon}`}>{item.label} {item.daemon}</span>)}</span>
             <span className="c" title={engineSplit(user, (item) => item.cpu, percent)}>{percent(user.cpu)}</span>
             <span className="c" title={engineSplit(user, (item) => item.memory, bytes)}>{bytes(user.memory)}</span>

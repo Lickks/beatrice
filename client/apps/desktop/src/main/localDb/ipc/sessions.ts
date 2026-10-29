@@ -581,11 +581,13 @@ const MAX_LIMIT = 1000;
  * 非 NULL 即信任：绕过 createMessage 的 messages 增删必须同步投影。
  * import / treeRehydrate 置空三列；turn/review 租约、context.rebuild、createMessage 只置空计数。
  */
+// 相关子查询里必须手写 `sessions.id`：单表查询里 `${sessions.id}` 渲染成裸 "id"，子查询内会被解析成 messages.id，
+// 条件永不成立且退化成整张 messages 表扫描（sessionQueryScope.test.ts 守护）。
 const SESSION_MESSAGE_COUNT_SQL = sql<number>`(
   CASE
     WHEN ${sessions.listMessageCount} IS NOT NULL THEN ${sessions.listMessageCount}
     ELSE (
-      SELECT count(*) FROM messages m WHERE m.session_id = ${sessions.id}
+      SELECT count(*) FROM messages m WHERE m.session_id = sessions.id
     )
   END
 )`.as('message_count');
@@ -610,7 +612,7 @@ const EMPTY_DIALOGUE_GRACE_MS = 60_000;
 const NOT_EMPTY_DIALOGUE_SQL = sql`(
   NOT ${sql.raw(dialogueWorkdirSql('sessions.working_dir', 'sessions.id'))}
   OR ${sessions.source} != 'desktop'
-  OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = ${sessions.id})
+  OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = sessions.id)
   OR ${sessions.userSendAt} > (CAST(strftime('%s','now') AS INTEGER) * 1000 - ${EMPTY_DIALOGUE_GRACE_MS})
 )`;
 
@@ -624,9 +626,9 @@ const LATEST_MSG_EXTRACT_SQL = sql<string | null>`(
     WHEN ${sessions.listPreview} IS NOT NULL THEN NULL
     ELSE (
       SELECT ${sql.raw(LIST_PREVIEW_EXTRACT_SQL)} FROM messages m
-      WHERE m.session_id = ${sessions.id}
+      WHERE m.session_id = sessions.id
         AND ${sql.raw(LATEST_VISIBLE_PREVIEW_FILTER_SQL)}
-        AND (${sessions.clearedAt} IS NULL OR m.created_at > ${sessions.clearedAt})
+        AND (sessions.cleared_at IS NULL OR m.created_at > sessions.cleared_at)
       ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1
     )
   END
@@ -636,9 +638,9 @@ const LATEST_MSG_ROLE_SQL = sql<string | null>`(
     WHEN ${sessions.listPreviewRole} IS NOT NULL THEN ${sessions.listPreviewRole}
     ELSE (
       SELECT m.role FROM messages m
-      WHERE m.session_id = ${sessions.id}
+      WHERE m.session_id = sessions.id
         AND ${sql.raw(LATEST_VISIBLE_PREVIEW_FILTER_SQL)}
-        AND (${sessions.clearedAt} IS NULL OR m.created_at > ${sessions.clearedAt})
+        AND (sessions.cleared_at IS NULL OR m.created_at > sessions.cleared_at)
       ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1
     )
   END
@@ -656,7 +658,7 @@ const TASK_TAGS_JSON_SQL = sql<string>`(
     'revision', t.revision
   )), '[]')
   FROM task_tags t JOIN session_task_tags st ON st.tag_id = t.id
-  WHERE st.session_id = ${sessions.id}
+  WHERE st.session_id = sessions.id
 )`.as('tags_json');
 
 /**
@@ -2282,7 +2284,7 @@ function selectSessionListRows(
 /** 单行 SELECT + 标量 count / preview：与 list 同口径，不 JOIN 该会话全部消息。
  *  preview 子查询同步带出——get/update 路径返回的 Session 会整体替换 store 里的行，
  *  缺字段会把列表查询带回的 preview 冲掉。 */
-async function selectSessionWithCount(
+export async function selectSessionWithCount(
   db: DbClient['drizzle'],
   id: string,
 ): Promise<SessionRowWithCount | undefined> {

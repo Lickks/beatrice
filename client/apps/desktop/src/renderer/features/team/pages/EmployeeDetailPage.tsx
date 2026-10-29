@@ -10,7 +10,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
 import { Archive, Bot, Clock3, ListTodo, MessageSquare, Plus, UserRound } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
@@ -45,6 +45,11 @@ import { EmployeeMcpTab } from '../mcp/EmployeeMcpTab';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { EmployeeSkillsTab } from '../skills/EmployeeSkillsTab';
 import { EmployeeUsageCard } from '../usage/EmployeeUsageCard';
+
+// 「工位」页签带着整套文件浏览和终端，按需加载
+const EmployeeWorkspaceTab = lazy(() =>
+  import('../employees/EmployeeWorkspaceTab').then((m) => ({ default: m.EmployeeWorkspaceTab })),
+);
 
 export function EmployeeDetailPage() {
   const spaceId = useTeamSpaceId();
@@ -110,7 +115,9 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   );
   // `?tab=settings`：失败卡片「换模型分组」直接打开设置页签
   const [params] = useSearchParams();
-  const landingTab: DetailTab = params.get('tab') === 'settings' ? 'settings' : 'overview';
+  // `?tab=workspace&run=<id>`：运行记录上的「打开工位」直接定位到那次运行的目录
+  const landingTab: DetailTab = params.get('tab') === 'settings' ? 'settings' : params.get('tab') === 'workspace' ? 'workspace' : 'overview';
+  const focusRun = params.get('run');
   const [tab, setTab] = useState<DetailTab>(landingTab);
   const [dirty, setDirty] = useState(false);
   const [assigning, setAssigning] = useState(false);
@@ -166,7 +173,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const manage = Boolean(employee.can_manage);
   const archived = Boolean(employee.archived_at);
   const invocable = Boolean(employee.can_invoke) && !archived;
-  const tabs: DetailTab[] = ['overview', 'work', 'runs', 'instructions', 'skills', ...(manage ? (['env', 'ssh'] as DetailTab[]) : []), 'settings', 'history'];
+  const tabs: DetailTab[] = ['overview', 'work', 'runs', 'instructions', 'skills', ...(manage ? (['workspace', 'env', 'ssh'] as DetailTab[]) : []), 'settings', 'history'];
   const updated = new Date(employee.updated_at);
 
   return (
@@ -310,6 +317,11 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
               {/* 看不到配置的人在上面的卡片里已经看到「已配置」，整段 JSON 的高级入口不再重复一遍 */}
               {employee.mcp_config !== null && <McpCard employee={employee} onSaved={setEmployee} onDirtyChange={setDirty} />}
             </>
+          )}
+          {tab === 'workspace' && manage && (
+            <Suspense fallback={null}>
+              <EmployeeWorkspaceTab employee={employee} runId={focusRun} />
+            </Suspense>
           )}
           {tab === 'env' && manage && <EnvTab employee={employee} />}
           {tab === 'ssh' && manage && <SshTab employee={employee} />}

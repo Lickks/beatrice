@@ -19,6 +19,12 @@ export class SessionTurnActivityTracker {
   private readonly sessionTurnKeepaliveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private lastAnySessionTurnKeepalive = false;
   private onAnySessionTurnKeepaliveChange: ((isRunning: boolean) => void) | null = null;
+  private onSessionTurnEnded: ((sessionId: string) => void) | null = null;
+
+  /** 会话的逻辑 turn 由「在」转「不在」的那一刻回调(与置 idle 同一 tick)。 */
+  setSessionTurnEndedListener(listener: ((sessionId: string) => void) | null): void {
+    this.onSessionTurnEnded = listener;
+  }
 
   setTurnKeepaliveChangeListener(listener: ((isRunning: boolean) => void) | null): void {
     this.onAnySessionTurnKeepaliveChange = listener;
@@ -43,6 +49,7 @@ export class SessionTurnActivityTracker {
 
   setSessionInTurn(sessionId: string, isRunning: boolean): void {
     if (isRunning) this.clearScheduledSessionTurnKeepalive(sessionId);
+    else if (this.sessionInTurn.get(sessionId) === true) this.onSessionTurnEnded?.(sessionId);
     this.sessionInTurn.set(sessionId, isRunning);
     this.sessionTurnDispatchBoundary.set(sessionId, isRunning);
     this.sessionTurnKeepalive.set(sessionId, isRunning);
@@ -69,6 +76,7 @@ export class SessionTurnActivityTracker {
     sessionId: string,
     options: { releaseDispatchBoundary: boolean },
   ): void {
+    this.onSessionTurnEnded?.(sessionId);
     this.sessionInTurn.set(sessionId, false);
     if (options.releaseDispatchBoundary) {
       this.sessionTurnDispatchBoundary.set(sessionId, false);

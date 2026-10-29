@@ -34,7 +34,7 @@ def _emp(h: TeamHarness, actor: dict, space: str, **body: Any) -> dict:
 
 
 def _events(h: TeamHarness, user: dict, kind: str) -> list[dict]:
-    events = h.client.get("/team/v1/events/poll?after=0", headers=user["headers"]).json()["result"]["events"]
+    events = h.events_for(user)
     return [e for e in events if e["type"] == kind]
 
 
@@ -58,7 +58,7 @@ def test_create_makes_ai_user_on_creators_node_that_cannot_sign_in() -> None:
     assert emp["mcp_config"] == {"x": {"command": "y"}}
     # 不能登录：账号密码路径拒绝，节点票也进不了 Team 接口
     assert h.store.authenticate_user(user["username"], "anything") is None
-    r = h.client.get("/team/v1/events/poll", headers={"Authorization": f"Bearer {h.token_for(emp['id'])}"})
+    r = h.client.get("/team/v1/events", headers={"Authorization": f"Bearer {h.token_for(emp['id'])}"})
     assert r.status_code == 401
     assert [e["payload"]["employee"]["id"] for e in _events(h, alice, "employee:created")] == [emp["id"]]
     assert _events(h, alice, "employee:created")[0]["payload"]["employee"]["mcp_config"] is None

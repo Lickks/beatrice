@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { listTokenQuotas, setOperatorNodeTokenQuota, type TokenQuotaList, type TokenQuotaRow } from "../api";
 import { useAuth } from "../auth";
+import { AccountLabel, accountName, accountSearchText, useAccountIndex } from "../components/AccountLabel";
 import { EmptyState, ErrorBar, Meter, PageBody, PageHeader, Section, Segmented, toast } from "../components/ui";
 import { IconRefresh, IconSearch } from "../icons";
 import { errorMessage, notifyErr, saveSettings, tokens, useControlSettings } from "./models/common";
@@ -30,6 +31,9 @@ function resetText(resetsAt: number | null): string {
 export default function QuotasPage() {
   const { token } = useAuth();
   const { settings, setSettings } = useControlSettings(token);
+  const accounts = useAccountIndex();
+  const searchOf = (r: TokenQuotaRow) => { const op = accounts.get(r.user_id); return op ? accountSearchText(op) : r.username.toLowerCase(); };
+  const labelOf = (r: TokenQuotaRow) => { const op = accounts.get(r.user_id); return op ? accountName(op) : r.username; };
   const [data, setData] = useState<TokenQuotaList | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -67,8 +71,8 @@ export default function QuotasPage() {
 
   const shown = useMemo(() => {
     const k = query.trim().toLowerCase();
-    const list = rows.filter((r) => (!k || r.username.toLowerCase().includes(k)) && (filter === "all" || (ratioOf(r) ?? -1) >= 80));
-    if (sort === "name") return [...list].sort((a, b) => a.username.localeCompare(b.username));
+    const list = rows.filter((r) => (!k || searchOf(r).includes(k)) && (filter === "all" || (ratioOf(r) ?? -1) >= 80));
+    if (sort === "name") return [...list].sort((a, b) => labelOf(a).localeCompare(labelOf(b)));
     // 不限 / 未下发的排最后，不管升降序
     return [...list].sort((a, b) => {
       const ra = ratioOf(a);
@@ -76,7 +80,7 @@ export default function QuotasPage() {
       if (ra === null || rb === null) return ra === rb ? 0 : ra === null ? 1 : -1;
       return sort === "desc" ? rb - ra : ra - rb;
     });
-  }, [rows, query, filter, sort]);
+  }, [rows, query, filter, sort, accounts]);
 
   const nearCount = rows.filter((r) => (ratioOf(r) ?? -1) >= 80).length;
   const selectable = shown.filter((r) => !r.node_missing);
@@ -105,7 +109,7 @@ export default function QuotasPage() {
         await setOperatorNodeTokenQuota(token, row.user_id, value);
         done.push(row);
       } catch (e) {
-        failures.push(`${row.username}（${errorMessage(e)}）`);
+        failures.push(`${labelOf(row)}（${errorMessage(e)}）`);
       }
     }
     await load();
@@ -114,7 +118,7 @@ export default function QuotasPage() {
       toast(`${text}（${done.length} 个账号）`, {
         undo: () => {
           void (async () => {
-            for (const row of done) await setOperatorNodeTokenQuota(token, row.user_id, row.token_quota_5h ?? null).catch((e) => notifyErr(`${row.username} 撤销失败：${errorMessage(e)}`));
+            for (const row of done) await setOperatorNodeTokenQuota(token, row.user_id, row.token_quota_5h ?? null).catch((e) => notifyErr(`${labelOf(row)} 撤销失败：${errorMessage(e)}`));
             await load();
           })();
         },
@@ -128,11 +132,11 @@ export default function QuotasPage() {
     try {
       await setOperatorNodeTokenQuota(token, row.user_id, value);
     } catch (e) {
-      notifyErr(`${row.username} 额度保存失败：admin_operator_node_quota_set · ${errorMessage(e)}`);
+      notifyErr(`${labelOf(row)} 额度保存失败：admin_operator_node_quota_set · ${errorMessage(e)}`);
       throw e;
     }
     await load();
-    toast(value === null ? `${row.username} 已恢复跟随默认` : value === 0 ? `${row.username} 已设为不限` : `${row.username} 上限已设为 ${tokens(value)}`, {
+    toast(value === null ? `${labelOf(row)} 已恢复跟随默认` : value === 0 ? `${labelOf(row)} 已设为不限` : `${labelOf(row)} 上限已设为 ${tokens(value)}`, {
       undo: () => void setOperatorNodeTokenQuota(token, row.user_id, row.token_quota_5h ?? null).then(load).catch((e) => notifyErr(`撤销失败：${errorMessage(e)}`)),
     });
   };
@@ -229,10 +233,10 @@ export default function QuotasPage() {
                 return (
                   <tr key={row.user_id}>
                     <td>
-                      <input type="checkbox" aria-label={`选择 ${row.username}`} disabled={row.node_missing} checked={picked.has(row.user_id)} onChange={() => toggle(row.user_id)} />
+                      <input type="checkbox" aria-label={`选择 ${labelOf(row)}`} disabled={row.node_missing} checked={picked.has(row.user_id)} onChange={() => toggle(row.user_id)} />
                     </td>
                     <td>
-                      <Link className="link" to={`/operators/${encodeURIComponent(row.user_id)}`}>{row.username}</Link>
+                      <Link className="link" to={`/operators/${encodeURIComponent(row.user_id)}`}><AccountLabel op={accounts.get(row.user_id)} fallback={row.username} /></Link>
                       {row.lifecycle && row.lifecycle !== "active" && <span className="tag">{row.lifecycle === "archived" ? "已归档" : "已停用"}</span>}
                     </td>
                     <td>

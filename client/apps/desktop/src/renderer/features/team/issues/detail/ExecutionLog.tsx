@@ -12,10 +12,11 @@
  * 文字走 TeamMarkdown。失败运行顶部只放一个错误块（原因、处理建议、重试），事件里同一段报错不再重复。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { AlertCircle, ArrowDownUp, Ban, Check, ChevronDown, ChevronRight, Clock, Copy, ListFilter, Loader2, RotateCcw, ScrollText, Search, Square, X } from 'lucide-react';
+import { AlertCircle, ArrowDownUp, Ban, Check, ChevronDown, ChevronRight, Clock, Copy, FolderOpen, ListFilter, Loader2, RotateCcw, ScrollText, Search, Square, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { forwardRef, memo, useCallback, useMemo, useRef, useState, type HTMLAttributes } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 import type { TFunction } from 'i18next';
 import { Virtuoso, type Components, type VirtuosoHandle } from 'react-virtuoso';
 
@@ -37,6 +38,8 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../../api';
+import { teamPath } from '../../nav';
+import { useIssueCatalog } from '../catalog';
 import { TeamMarkdown } from '../mentions';
 import { ActorAvatar } from '../pickers';
 import { teamQueryClient } from '../../query/client';
@@ -148,6 +151,24 @@ function RunTimer({ run }: { run: TeamRun }) {
 
 /** 一次运行一行（照 Multica 执行日志）：第一行 数字员工 · 触发来源 + 右侧状态（进行中的是跳动的用时，结束的是状态图标 + 费用），
  *  第二行微字 时间 · 用时 · tokens · 模型 / 失败原因。悬停（或键盘聚焦）时右侧换成 查看记录 / 停止 / 重试 三个图标。 */
+function OpenWorkspaceButton({ run }: { run: TeamRun }) {
+  const { t } = useTranslation('teamRuns');
+  const navigate = useNavigate();
+  return (
+    <button
+      type="button"
+      aria-label={t('openWorkspace')}
+      title={t('openWorkspace')}
+      className={ICON_BUTTON}
+      onClick={() =>
+        navigate(teamPath(run.space_id, `employees/${encodeURIComponent(run.employee_id)}?tab=workspace&run=${encodeURIComponent(run.id)}`))
+      }
+    >
+      <FolderOpen className="h-3.5 w-3.5" />
+    </button>
+  );
+}
+
 function RunRow({
   run,
   onTranscript,
@@ -165,6 +186,8 @@ function RunRow({
   const failed = run.status === 'failed' ? failure(run.failure_reason, run.error) : null;
   const took = active ? null : runDuration(run);
   const priced = hasUsage(run);
+  // 能管这个员工的人可以直接进它这次运行的目录（ADR-0028）
+  const canOpenWorkspace = useIssueCatalog().employees.some((e) => e.id === run.employee_id && e.can_manage);
   const detail = [
     active ? t(`status.${run.status}`, { defaultValue: run.status }) : when(run, i18n.language),
     took != null && t('meta.took', { duration: formatSessionDuration(took, tc) }),
@@ -198,6 +221,7 @@ function RunRow({
             <button type="button" aria-label={t('transcript')} title={t('transcript')} className={ICON_BUTTON} onClick={() => onTranscript(run)}>
               <ScrollText className="h-3.5 w-3.5" />
             </button>
+            {canOpenWorkspace && <OpenWorkspaceButton run={run} />}
             {active && (
               <button type="button" aria-label={t('stop')} title={t('stop')} className={ICON_BUTTON} onClick={() => void actions.stop(run)}>
                 <Square className="h-3.5 w-3.5" />

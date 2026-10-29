@@ -233,7 +233,7 @@ def test_delete_goal_detaches_children_and_issues() -> None:
     assert e.req("GET", f"/issues/{issue['id']}").json()["result"]["goal"] is None
     with e.h.ctx.session() as s:
         assert s.query(tm.TeamGoalKeyResult).filter_by(goal_id=g["id"]).count() == 0
-        types = [ev.type for ev in s.query(tm.TeamEvent).all()]
+    types = [ev["type"] for ev in e.h.delivered]
     assert "goal:deleted" in types and "goal:created" in types and "goal_update:created" not in types[:1]
 
 
