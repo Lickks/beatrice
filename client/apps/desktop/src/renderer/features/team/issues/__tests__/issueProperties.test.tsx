@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 
+import { teamQueryClient } from '../../query/client';
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
   initReactI18next: { type: '3rdParty', init: () => {} },
@@ -92,6 +93,10 @@ async function openAddField() {
   });
   await screen.findAllByRole('menuitem');
 }
+
+beforeEach(() => {
+  teamQueryClient.clear();
+});
 
 describe('IssueProperties progressive disclosure', () => {
   it('an empty issue shows only the core rows; everything optional is under 添加字段', async () => {

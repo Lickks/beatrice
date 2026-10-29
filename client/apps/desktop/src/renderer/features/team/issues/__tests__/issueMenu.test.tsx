@@ -2,8 +2,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { teamQueryClient } from '../../query/client';
 const { get, patch, del, confirm } = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), del: vi.fn(), confirm: vi.fn() }));
 
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
   initReactI18next: { type: '3rdParty', init: () => {} },
@@ -53,6 +55,7 @@ function issue(over: Partial<TeamIssue> = {}): TeamIssue {
 }
 
 beforeEach(() => {
+  teamQueryClient.clear();
   get.mockReset().mockResolvedValue([]);
   patch.mockReset().mockResolvedValue({});
   del.mockReset().mockResolvedValue({});

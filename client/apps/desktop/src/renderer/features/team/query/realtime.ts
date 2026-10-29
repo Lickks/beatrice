@@ -1,0 +1,180 @@
+/**
+ * 实时事件 → 缓存失效（照 Multica packages/core/realtime/use-realtime-sync.ts）。
+ *
+ * - 每个事件前缀对应一组 query key（`REFRESH_MAP`），按「前缀 + 团队空间」100ms 防抖后 invalidate；
+ *   员工 / 运行状态类事件 1s 防抖，窗口内第一条事件起算（连续事件不顺延），在途时再来的事件合并成一次尾部刷新，
+ *   刷新前先 cancelQueries，免得请求早于事件发出、却在事件之后落地
+ * - key 里的空间取事件自己的 `space_id`：别的空间的缓存只被标成过期（没人看就不请求），切回去时才重取
+ * - `reset`（main 补不齐事件）等于重连：全部缓存失效，在看的立刻重取
+ * - `run:message`（流式消息，极频繁）不触发任何失效；它归下一阶段的运行消息缓存
+ */
+import type { QueryClient, QueryKey } from '@tanstack/react-query';
+
+import { useTeamEvents, type TeamEvent } from '../events';
+import { teamQueryClient } from './client';
+import {
+  chatKeys,
+  inboxKeys,
+  issueKeys,
+  issueStatusKeys,
+  issueWorkflowKeys,
+  labelKeys,
+  pinKeys,
+  projectKeys,
+  propertyKeys,
+  runKeys,
+  workspaceKeys,
+} from './queries';
+
+export const DEBOUNCE_MS = 100;
+export const STATE_DEBOUNCE_MS = 1000;
+
+type KeysFor = (spaceId: string | null, event: TeamEvent, qc: QueryClient) => QueryKey[];
+
+interface Rule {
+  prefix: string;
+  keys: KeysFor;
+  /** 员工 / 运行状态类：1s 防抖合并 */
+  state?: boolean;
+}
+
+/** 只有带空间的事件才能给出按空间分的 key；不分空间的 key（空间列表、未读汇总）总是给 */
+const inSpace = (spaceId: string | null, ...keys: Array<(s: string) => QueryKey>): QueryKey[] =>
+  spaceId ? keys.map((k) => k(spaceId)) : [];
+
+const payloadOf = (event: TeamEvent) => (event.payload ?? {}) as Record<string, unknown>;
+
+/** 置顶的任务 / 项目改了状态、图标，侧栏行跟着变：只在被置顶的那条变化时失效 */
+const pinnedChanged: KeysFor = (spaceId, event, qc) => {
+  if (!spaceId) return [];
+  const p = payloadOf(event) as { issue?: { id?: string }; project?: { id?: string }; id?: string };
+  const changed = p.issue?.id ?? p.project?.id ?? p.id;
+  if (!changed) return [];
+  const hit = qc.getQueriesData<Array<{ item_id: string }>>({ queryKey: pinKeys.all(spaceId) }).some(([, list]) =>
+    Array.isArray(list) && list.some((pin) => pin.item_id === changed),
+  );
+  return hit ? [pinKeys.all(spaceId)] : [];
+};
+
+export const REFRESH_MAP: Rule[] = [
+  { prefix: 'status:', keys: (s) => inSpace(s, issueStatusKeys.all, issueWorkflowKeys.all) },
+  { prefix: 'workflow:', keys: (s) => inSpace(s, issueStatusKeys.all, issueWorkflowKeys.all, projectKeys.all) },
+  { prefix: 'label:', keys: (s) => inSpace(s, labelKeys.all) },
+  { prefix: 'property:', keys: (s) => inSpace(s, propertyKeys.all) },
+  {
+    prefix: 'member:',
+    keys: (s) => [
+      ...inSpace(s, workspaceKeys.members, workspaceKeys.detail, chatKeys.sessions),
+      workspaceKeys.list(),
+      inboxKeys.unreadSummary(),
+    ],
+  },
+  { prefix: 'squad:', keys: (s) => inSpace(s, workspaceKeys.squads) },
+  { prefix: 'project:', keys: (s, e, qc) => [...inSpace(s, projectKeys.all), ...pinnedChanged(s, e, qc)] },
+  {
+    prefix: 'space:',
+    keys: (s) => [workspaceKeys.list(), inboxKeys.unreadSummary(), ...inSpace(s, workspaceKeys.detail)],
+  },
+  { prefix: 'pin:', keys: (s) => inSpace(s, pinKeys.all) },
+  { prefix: 'issue_view:', keys: (s) => inSpace(s, pinKeys.all) },
+  {
+    prefix: 'issue:',
+    keys: (s, e, qc) => [...inSpace(s, issueKeys.projectMap, projectKeys.all, workspaceKeys.assigneeFrequency), ...pinnedChanged(s, e, qc)],
+  },
+  { prefix: 'chat:', keys: (s) => inSpace(s, chatKeys.sessions, chatKeys.pending, chatKeys.unread) },
+  { prefix: 'inbox:', keys: () => [inboxKeys.unreadSummary()] },
+  // 员工 / 运行状态：员工行的负载、任务上的「正在运行」、对话行的「回复中」都从这几份派生
+  { prefix: 'employee:', state: true, keys: (s) => inSpace(s, workspaceKeys.employees, runKeys.all, chatKeys.sessions) },
+  {
+    prefix: 'run:',
+    state: true,
+    keys: (s, e) =>
+      inSpace(s, workspaceKeys.employees, runKeys.all, ...(payloadOf(e).chat_id ? [chatKeys.pending] : [])),
+  },
+];
+
+/** 不触发失效的事件 */
+const IGNORED = new Set(['run:message', 'connection']);
+
+const keyId = (key: QueryKey) => JSON.stringify(key);
+
+export interface RealtimeSync {
+  handle: (event: TeamEvent) => void;
+  dispose: () => void;
+}
+
+export function createRealtimeSync(qc: QueryClient): RealtimeSync {
+  let disposed = false;
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  // 每个空间一份「状态类」刷新：脏 key 累积，第一条事件起 1s 后刷一次，在途时来的事件刷完再补一次
+  const state = new Map<string, { timer?: ReturnType<typeof setTimeout>; inFlight: boolean; dirty: Map<string, QueryKey> }>();
+  const scheduleState = (scope: string, keys: QueryKey[]) => {
+    const entry = state.get(scope) ?? { inFlight: false, dirty: new Map<string, QueryKey>() };
+    state.set(scope, entry);
+    for (const key of keys) entry.dirty.set(keyId(key), key);
+    if (entry.timer || entry.inFlight) return;
+    entry.timer = setTimeout(async () => {
+      entry.timer = undefined;
+      const batch = [...entry.dirty.values()];
+      entry.dirty.clear();
+      entry.inFlight = true;
+      try {
+        // 先作废在路上的请求：事件前发出的请求可能带回旧结果，缓存永不过期就会一直停在旧的
+        await Promise.all(batch.map((queryKey) => qc.cancelQueries({ queryKey })));
+        await Promise.all(batch.map((queryKey) => qc.invalidateQueries({ queryKey })));
+      } finally {
+        entry.inFlight = false;
+        if (!disposed && entry.dirty.size) scheduleState(scope, []);
+      }
+    }, STATE_DEBOUNCE_MS);
+  };
+
+  const debounced = (id: string, keys: QueryKey[]) => {
+    const existing = timers.get(id);
+    if (existing) clearTimeout(existing);
+    timers.set(
+      id,
+      setTimeout(() => {
+        timers.delete(id);
+        for (const queryKey of keys) void qc.invalidateQueries({ queryKey });
+      }, DEBOUNCE_MS),
+    );
+  };
+
+  return {
+    handle(event) {
+      if (disposed) return;
+      if (event.type === 'reset') {
+        // 重连：断档期间错过的事件无从得知，全部标过期，在看的立刻重取
+        void qc.invalidateQueries();
+        return;
+      }
+      if (IGNORED.has(event.type)) return;
+      const spaceId = event.space_id ?? (typeof payloadOf(event).space_id === 'string' ? (payloadOf(event).space_id as string) : null);
+      for (const rule of REFRESH_MAP) {
+        if (!event.type.startsWith(rule.prefix)) continue;
+        const keys = rule.keys(spaceId, event, qc);
+        if (!keys.length) continue;
+        if (rule.state) scheduleState(spaceId ?? '', keys);
+        else debounced(`${rule.prefix}|${spaceId ?? ''}`, keys);
+      }
+    },
+    dispose() {
+      disposed = true;
+      timers.forEach(clearTimeout);
+      timers.clear();
+      state.forEach((s) => s.timer && clearTimeout(s.timer));
+      state.clear();
+    },
+  };
+}
+
+/** 整个渲染进程一份：Provider 重挂载不丢在途的防抖 */
+let shared: RealtimeSync | null = null;
+const sync = () => (shared ??= createRealtimeSync(teamQueryClient));
+
+/** 挂在外壳上，把 main 转来的实时事件接到缓存失效。每个窗口只挂一次。 */
+export function useTeamRealtimeSync(): void {
+  useTeamEvents((event) => sync().handle(event));
+}

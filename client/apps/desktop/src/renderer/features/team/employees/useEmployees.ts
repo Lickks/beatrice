@@ -1,12 +1,18 @@
 /**
  * 数字员工列表页 / 详情页的数据：员工、团队空间成员、活动运行（算工作负载）。
- * 收到 `employee:*` / `run:*` / `member:*` / `reset` 时重取。
+ * 来自共享缓存；`employee:*` / `run:*` / `member:*` / `reset` 由外壳上的实时同步失效（员工、运行类事件 1s 合并）。
  */
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 
 import { decodeTeamError } from '../api';
-import { useTeamEvents } from '../events';
-import { employeeApi, type EmployeeRun, type SpaceMember, type TeamEmployee } from './types';
+import { teamQueryClient } from '../query/client';
+import { activeRunsOptions, employeeListOptions, memberListOptions, runKeys, workspaceKeys } from '../query/queries';
+import type { EmployeeRun, SpaceMember, TeamEmployee } from './types';
+
+const NO_MEMBERS: SpaceMember[] = [];
+const NO_EMPLOYEES: TeamEmployee[] = [];
+const NO_RUNS: EmployeeRun[] = [];
 
 const REFRESH_PREFIXES = ['employee:', 'run:', 'member:'];
 
@@ -15,18 +21,7 @@ export function isEmployeeEvent(type: string): boolean {
 }
 
 export function useSpaceMembers(spaceId: string): SpaceMember[] {
-  const [members, setMembers] = useState<SpaceMember[]>([]);
-  const load = useCallback(() => {
-    employeeApi
-      .members(spaceId)
-      .then((list) => setMembers(Array.isArray(list) ? list : []))
-      .catch(() => setMembers([]));
-  }, [spaceId]);
-  useEffect(load, [load]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset' || e.type.startsWith('member:')) load();
-  });
-  return members;
+  return useQuery(memberListOptions(spaceId), teamQueryClient).data ?? NO_MEMBERS;
 }
 
 /** 两个名字算不算同名：和服务端一样去首尾空格、不分大小写（库的排序规则不分大小写） */
@@ -37,14 +32,8 @@ export const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.t
  * 只能比自己看得到的员工，看不到的撞名由服务端 `team_employee_name_taken` 兜底。`selfId` 是改名时的自己。
  */
 export function useNameTaken(spaceId: string, name: string, selfId?: string): boolean {
-  const [employees, setEmployees] = useState<TeamEmployee[]>([]);
+  const employees = useQuery(employeeListOptions(spaceId), teamQueryClient).data ?? NO_EMPLOYEES;
   const [settled, setSettled] = useState(name.trim());
-  useEffect(() => {
-    employeeApi
-      .list(spaceId, true)
-      .then((list) => setEmployees(Array.isArray(list) ? list : []))
-      .catch(() => setEmployees([]));
-  }, [spaceId]);
   useEffect(() => {
     const timer = setTimeout(() => setSettled(name.trim()), 300);
     return () => clearTimeout(timer);
@@ -53,29 +42,19 @@ export function useNameTaken(spaceId: string, name: string, selfId?: string): bo
 }
 
 export function useEmployees(spaceId: string) {
-  const [employees, setEmployees] = useState<TeamEmployee[]>([]);
-  const [activeRuns, setActiveRuns] = useState<EmployeeRun[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState('');
+  const employeesQuery = useQuery(employeeListOptions(spaceId), teamQueryClient);
+  const runsQuery = useQuery(activeRunsOptions(spaceId), teamQueryClient);
 
   const refresh = useCallback(() => {
-    employeeApi
-      .list(spaceId)
-      .then((list) => {
-        setEmployees(Array.isArray(list) ? list : []);
-        setError('');
-      })
-      .catch((e) => setError(decodeTeamError(e).message))
-      .finally(() => setLoaded(true));
-    employeeApi
-      .activeRuns(spaceId)
-      .then((runs) => setActiveRuns(Array.isArray(runs) ? runs : []))
-      .catch(() => setActiveRuns([]));
+    void teamQueryClient.invalidateQueries({ queryKey: workspaceKeys.employees(spaceId) });
+    void teamQueryClient.invalidateQueries({ queryKey: runKeys.active(spaceId) });
   }, [spaceId]);
 
-  useEffect(refresh, [refresh]);
-  useTeamEvents((e) => {
-    if (isEmployeeEvent(e.type)) refresh();
-  });
-  return { employees, activeRuns, loaded, error, refresh };
+  return {
+    employees: employeesQuery.data ?? NO_EMPLOYEES,
+    activeRuns: runsQuery.data ?? NO_RUNS,
+    loaded: !employeesQuery.isPending,
+    error: employeesQuery.error ? decodeTeamError(employeesQuery.error).message : '',
+    refresh,
+  };
 }

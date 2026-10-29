@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { teamQueryClient } from '../../query/client';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const dialog = vi.hoisted(() => ({
   confirm: null as null | ((o: { confirmText?: string }) => Promise<boolean>),
@@ -113,6 +114,7 @@ function listRoutes(employees: TeamEmployee[], extra: Record<string, unknown> = 
 }
 
 beforeEach(() => {
+  teamQueryClient.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();

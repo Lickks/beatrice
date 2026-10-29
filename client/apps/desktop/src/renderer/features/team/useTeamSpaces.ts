@@ -1,12 +1,13 @@
 /**
- * 我加入的团队空间 + 各空间待处理数量。调用失败当空（只剩 Solo 和「新建团队空间」）。
- * 收到 `space:*` / `member:*` / `inbox:*` / `reset` 时重取。
+ * 我加入的团队空间 + 各空间待处理数量。取数失败时当空（只剩 Solo 和「新建团队空间」）。
+ * 数据在共享缓存里（`workspaceKeys.list()`、`inboxKeys.unreadSummary()`），`space:*` / `member:*` / `inbox:*` / `reset` 由外壳上的实时同步失效。
  * 未读合计同步到任务栏 / Dock 角标（照 Multica useDesktopUnreadBadge）；没有团队空间时是 0，角标只算 Solo 会话。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useCallback, useEffect } from 'react';
 
-import { teamApi } from './api';
-import { useTeamEvents } from './events';
+import { teamQueryClient } from './query/client';
+import { inboxKeys, spaceListOptions, unreadSummaryOptions, workspaceKeys } from './query/queries';
 
 export interface TeamSpace {
   id: string;
@@ -25,36 +26,25 @@ export interface TeamSpacesState {
   refresh: () => void;
 }
 
-const REFRESH_PREFIXES = ['space:', 'member:', 'inbox:'];
+const NO_SPACES: TeamSpace[] = [];
+const NO_UNREAD: Record<string, number> = {};
 
 export function useTeamSpaces(): TeamSpacesState {
-  const [spaces, setSpaces] = useState<TeamSpace[]>([]);
-  const [unread, setUnread] = useState<Record<string, number>>({});
-  const [loaded, setLoaded] = useState(false);
+  const spacesQuery = useQuery(spaceListOptions(), teamQueryClient);
+  const unreadQuery = useQuery(unreadSummaryOptions(), teamQueryClient);
+  const unread = unreadQuery.data ?? NO_UNREAD;
 
   const refresh = useCallback(() => {
-    teamApi
-      .get<TeamSpace[]>('/team/v1/spaces')
-      .then((list) => {
-        setSpaces(Array.isArray(list) ? list : []);
-        setLoaded(true);
-      })
-      .catch(() => setSpaces([]));
-    teamApi
-      .get<Record<string, number>>('/team/v1/inbox/unread-summary')
-      .then((summary) => {
-        const next = summary && typeof summary === 'object' ? summary : {};
-        setUnread(next);
-        // 只在取到时同步（挂载时的空初值、请求失败都不动角标，免得切模式时角标先清零再闪一次）
-        void window.electronAPI?.notificationSetTeamUnread?.(Object.values(next).reduce((sum, n) => sum + n, 0))?.catch(() => undefined);
-      })
-      .catch(() => setUnread({}));
+    void teamQueryClient.invalidateQueries({ queryKey: workspaceKeys.list() });
+    void teamQueryClient.invalidateQueries({ queryKey: inboxKeys.unreadSummary() });
   }, []);
 
-  useEffect(refresh, [refresh]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset' || REFRESH_PREFIXES.some((p) => e.type.startsWith(p))) refresh();
-  });
+  // 只在取到时同步（挂载时的空初值、请求失败都不动角标，免得切模式时角标先清零再闪一次）
+  useEffect(() => {
+    if (!unreadQuery.data) return;
+    const total = Object.values(unreadQuery.data).reduce((sum, n) => sum + n, 0);
+    void window.electronAPI?.notificationSetTeamUnread?.(total)?.catch(() => undefined);
+  }, [unreadQuery.data]);
 
-  return { spaces, unread, loaded, refresh };
+  return { spaces: spacesQuery.data ?? NO_SPACES, unread, loaded: spacesQuery.data !== undefined, refresh };
 }

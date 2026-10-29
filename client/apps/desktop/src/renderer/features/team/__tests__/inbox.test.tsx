@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { teamQueryClient } from '../query/client';
+import { TeamQueryProvider } from '../query/TeamQueryProvider';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 type TeamEvent = { type: string; space_id?: string; payload?: unknown };
 const events = vi.hoisted(() => {
@@ -91,6 +93,7 @@ const item = (over: Partial<InboxItem>): InboxItem => ({
 });
 
 beforeEach(() => {
+  teamQueryClient.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
@@ -342,11 +345,13 @@ describe('InboxPage idle filter', () => {
 describe('InboxPage activity badge & detail done', () => {
   const renderAt = (url = '/team/s1/inbox') =>
     render(
-      <MemoryRouter initialEntries={[url]}>
-        <Routes>
-          <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />
-        </Routes>
-      </MemoryRouter>,
+      <TeamQueryProvider>
+        <MemoryRouter initialEntries={[url]}>
+          <Routes>
+            <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />
+          </Routes>
+        </MemoryRouter>
+      </TeamQueryProvider>,
     );
 
   it('shows 正在工作 / 排队中 beside the time, and run messages do not refetch the active runs', async () => {
@@ -366,7 +371,7 @@ describe('InboxPage activity badge & detail done', () => {
     events.handler?.({ type: 'run:message', space_id: 's1' });
     expect(calls()).toBe(before);
     events.handler?.({ type: 'run:completed', space_id: 's1' });
-    await waitFor(() => expect(calls()).toBe(before + 1));
+    await waitFor(() => expect(calls()).toBe(before + 1), { timeout: 3000 }); // 状态类事件隔 1s 合并刷新
   });
 
   it('the detail header done button archives the selected row and moves selection to the next', async () => {

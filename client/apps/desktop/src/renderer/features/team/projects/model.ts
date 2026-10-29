@@ -1,12 +1,24 @@
 /**
  * 项目与项目资源：类型、常量、共用数据钩子（接口见 server/control-plane/awb_cp/team/projects.py）。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useCallback, useMemo } from 'react';
 
 import { teamApi } from '../api';
-import { useTeamEvents } from '../events';
 import type { TeamRun } from '../issues/types';
 import { useFailedRuns, useWorkingRuns } from '../issues/useIssues';
+import { teamQueryClient } from '../query/client';
+import { refreshPins, usePinList } from '../query/pins';
+import {
+  employeeListOptions,
+  memberListOptions,
+  projectMapOptions,
+  spaceDetailOptions,
+  squadListOptions,
+  workspaceKeys,
+} from '../query/queries';
+
+const NO_PROJECT_OF: Map<string, string> = new Map();
 
 export const PROJECT_STATUSES = ['planned', 'in_progress', 'paused', 'completed', 'cancelled'] as const;
 export const PROJECT_PRIORITIES = ['urgent', 'high', 'medium', 'low', 'none'] as const;
@@ -74,32 +86,25 @@ export function parseLeadKey(key: string): { lead_type: string | null; lead_id: 
 
 /** 团队空间成员 + 数字员工（负责人候选、名字显示）+ 小队（名字显示）+ 我的角色。 */
 export function useSpaceActors(spaceId: string): { actors: Actor[]; role: string; refresh: () => void } {
-  const [actors, setActors] = useState<Actor[]>([]);
-  const [role, setRole] = useState('');
+  const members = useQuery(memberListOptions(spaceId), teamQueryClient).data;
+  const employees = useQuery(employeeListOptions(spaceId), teamQueryClient).data;
+  const squads = useQuery(squadListOptions(spaceId), teamQueryClient).data;
+  const detail = useQuery(spaceDetailOptions(spaceId), teamQueryClient).data;
+  const actors = useMemo<Actor[]>(
+    () => [
+      ...(members ?? []).filter((m) => m.kind !== 'ai').map((m) => ({ type: 'member' as const, id: m.user_id, name: m.display_name })),
+      ...(employees ?? []).filter((e) => !e.archived_at).map((e) => ({ type: 'employee' as const, id: e.id, name: e.name })),
+      ...(squads ?? []).map((s) => ({ type: 'squad' as const, id: s.id, name: s.name })),
+    ],
+    [members, employees, squads],
+  );
   const refresh = useCallback(() => {
     if (!spaceId) return;
-    const arr = <T,>(p: Promise<T[]>) => p.then((v) => (Array.isArray(v) ? v : [])).catch(() => [] as T[]);
-    void Promise.all([
-      arr(teamApi.get<Array<{ user_id: string; display_name: string; kind?: string }>>(`/team/v1/spaces/${spaceId}/members`)),
-      arr(teamApi.get<Array<{ id: string; name: string }>>(`/team/v1/spaces/${spaceId}/employees`)),
-      arr(teamApi.get<Array<{ id: string; name: string }>>(`/team/v1/spaces/${spaceId}/squads`)),
-    ]).then(([members, employees, squads]) => {
-      setActors([
-        ...members.filter((m) => m.kind !== 'ai').map((m) => ({ type: 'member' as const, id: m.user_id, name: m.display_name })),
-        ...employees.map((e) => ({ type: 'employee' as const, id: e.id, name: e.name })),
-        ...squads.map((s) => ({ type: 'squad' as const, id: s.id, name: s.name })),
-      ]);
-    });
-    teamApi
-      .get<{ role?: string }>(`/team/v1/spaces/${spaceId}`)
-      .then((s) => setRole(s?.role ?? ''))
-      .catch(() => setRole(''));
+    for (const queryKey of [workspaceKeys.members(spaceId), workspaceKeys.employees(spaceId), workspaceKeys.squads(spaceId), workspaceKeys.detail(spaceId)]) {
+      void teamQueryClient.invalidateQueries({ queryKey });
+    }
   }, [spaceId]);
-  useEffect(refresh, [refresh]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset' || ['member:', 'employee:', 'squad:'].some((p) => e.type.startsWith(p))) refresh();
-  });
-  return { actors, role, refresh };
+  return { actors, role: detail?.role ?? '', refresh };
 }
 
 export function actorName(actors: Actor[], type: string | null, id: string | null): string {
@@ -111,26 +116,19 @@ export const canDeleteProject = (role: string) => role === 'owner' || role === '
 
 /** 置顶 / 取消置顶（个人偏好，接口在第 1 项 spaces）。 */
 export function usePinnedProjects(spaceId: string): { pinned: Map<string, string>; toggle: (projectId: string) => Promise<void> } {
-  const [pinned, setPinned] = useState<Map<string, string>>(new Map());
-  const refresh = useCallback(() => {
-    if (!spaceId) return;
-    teamApi
-      .get<Array<{ id: string; item_type: string; item_id: string }>>(`/team/v1/spaces/${spaceId}/pins`)
-      .then((pins) => setPinned(new Map(pins.filter((p) => p.item_type === 'project').map((p) => [p.item_id, p.id]))))
-      .catch(() => setPinned(new Map()));
-  }, [spaceId]);
-  useEffect(refresh, [refresh]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset' || e.type.startsWith('pin:')) refresh();
-  });
+  const pins = usePinList(spaceId).data;
+  const pinned = useMemo(
+    () => new Map((pins ?? []).filter((p) => p.item_type === 'project').map((p) => [p.item_id, p.id])),
+    [pins],
+  );
   const toggle = useCallback(
     async (projectId: string) => {
       const pinId = pinned.get(projectId);
       if (pinId) await teamApi.del(`/team/v1/pins/${pinId}`);
       else await teamApi.post(`/team/v1/spaces/${spaceId}/pins`, { item_type: 'project', item_id: projectId });
-      refresh();
+      await refreshPins(spaceId);
     },
-    [pinned, refresh, spaceId],
+    [pinned, spaceId],
   );
   return { pinned, toggle };
 }
@@ -234,27 +232,7 @@ export interface ProjectRunSignal {
 export function useProjectRunSignals(spaceId: string): Map<string, ProjectRunSignal> {
   const failedRuns = useFailedRuns(spaceId);
   const working = useWorkingRuns(spaceId);
-  const [projectOf, setProjectOf] = useState<Map<string, string>>(new Map());
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const load = useCallback(() => {
-    if (!spaceId) return;
-    // ponytail: 只看最近更新的 500 条任务属于哪个项目，更早的任务算不进来；要准就让服务端按项目给计数
-    teamApi
-      .get<{ issues: Array<{ id: string; project_id: string | null }> }>(
-        `/team/v1/spaces/${spaceId}/issues?sort=updated_at&direction=desc&limit=500`,
-      )
-      .then((r) => setProjectOf(new Map((r?.issues ?? []).flatMap((i) => (i.project_id ? [[i.id, i.project_id] as const] : [])))))
-      .catch(() => setProjectOf(new Map()));
-  }, [spaceId]);
-  useEffect(load, [load]);
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
-  useTeamEvents((e) => {
-    if (e.type !== 'reset' && !e.type.startsWith('issue:')) return;
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(load, 300);
-  });
+  const projectOf = useQuery(projectMapOptions(spaceId), teamQueryClient).data ?? NO_PROJECT_OF;
   return useMemo(() => {
     const out = new Map<string, ProjectRunSignal>();
     const at = (issueId: string) => {

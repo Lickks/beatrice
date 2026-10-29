@@ -7,6 +7,7 @@
  * 表格行首勾选后底部浮条「置顶」（有没置顶的才出）和「删除」（owner/admin，和单个删除同一个权限）。视图偏好按团队空间记在本机。
  */
 import { AlertTriangle, FolderKanban, LayoutGrid, Pin, Plus, Rows3, Search, Trash2 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -35,7 +36,8 @@ import {
 } from '../components/ListToolbar';
 import { TeamPage } from '../components/TeamPage';
 import { matchesPinyin } from '../employees/activity';
-import { useTeamEvents } from '../events';
+import { teamQueryClient } from '../query/client';
+import { projectKeys, projectListOptions } from '../query/queries';
 import { EmptyState } from '../inbox/EmptyState';
 import { PriorityIcon } from '../issues/icons';
 import { ActorAvatar, OptionsPicker, PropertyButton } from '../issues/pickers';
@@ -152,6 +154,8 @@ function RenameInput({ initial, label, onDone }: { initial: string; label: strin
   );
 }
 
+const NO_PROJECTS: TeamProject[] = [];
+
 export function ProjectsPage() {
   const { t } = useTranslation('teamProjects');
   const tl = useTranslation('team').t;
@@ -161,8 +165,15 @@ export function ProjectsPage() {
   const { actors, role } = useSpaceActors(spaceId);
   const { pinned, toggle } = usePinnedProjects(spaceId);
   const signals = useProjectRunSignals(spaceId);
-  const [all, setProjects] = useState<TeamProject[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const projectsQuery = useQuery(projectListOptions(spaceId), teamQueryClient);
+  const all: TeamProject[] = projectsQuery.data ?? NO_PROJECTS;
+  const loaded = !projectsQuery.isPending;
+  /** 改名 / 改字段先在缓存里改，之后实时同步拿服务端的覆盖 */
+  const setProjects = useCallback(
+    (fn: (list: TeamProject[]) => TeamProject[]) =>
+      teamQueryClient.setQueryData<TeamProject[]>(projectListOptions(spaceId).queryKey, (prev) => fn(prev ?? NO_PROJECTS)),
+    [spaceId],
+  );
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -186,20 +197,11 @@ export function ProjectsPage() {
   }, [all, query]);
 
   const refresh = useCallback(() => {
-    if (!spaceId) return;
-    teamApi
-      .get<TeamProject[]>(`/team/v1/spaces/${spaceId}/projects`)
-      .then((list) => {
-        setProjects(Array.isArray(list) ? list : []);
-        setError('');
-      })
-      .catch((e: Error) => setError(e.message))
-      .finally(() => setLoaded(true));
+    void teamQueryClient.invalidateQueries({ queryKey: projectKeys.all(spaceId) });
   }, [spaceId]);
-  useEffect(refresh, [refresh]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset' || e.type.startsWith('project') || e.type.startsWith('issue:')) refresh();
-  });
+  useEffect(() => {
+    if (projectsQuery.error) setError((projectsQuery.error as Error).message);
+  }, [projectsQuery.error]);
 
   const dims = useMemo(
     () => ({

@@ -1,10 +1,11 @@
 /**
- * 当前团队空间的详情 + 成员，设置·通用 / 成员共用。收到本空间的 `space:*` / `member:*` 或 `reset` 时重取。
+ * 当前团队空间的详情 + 成员，设置·通用 / 成员共用。`space:*` / `member:*` / `reset` 由实时同步失效这两份缓存。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useCallback } from 'react';
 
-import { teamApi } from '../api';
-import { useTeamEvents } from '../events';
+import { teamQueryClient } from '../query/client';
+import { memberListOptions, spaceDetailOptions, workspaceKeys } from '../query/queries';
 import { useTeamMe } from '../useTeamMe';
 
 export type SpaceRole = 'owner' | 'admin' | 'member';
@@ -41,32 +42,23 @@ export interface SpaceState {
   refresh: () => void;
 }
 
+const NO_MEMBERS: SpaceMember[] = [];
+
 export function useSpace(spaceId: string): SpaceState {
   const me = useTeamMe();
-  const [space, setSpace] = useState<SpaceDetail | null>(null);
-  const [members, setMembers] = useState<SpaceMember[]>([]);
-  const [error, setError] = useState<unknown>(null);
+  const detail = useQuery(spaceDetailOptions(spaceId), teamQueryClient);
+  const membersQuery = useQuery(memberListOptions(spaceId), teamQueryClient);
 
   const refresh = useCallback(() => {
-    const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
-    teamApi
-      .get<SpaceDetail>(base)
-      .then((value) => {
-        setSpace(value);
-        setError(null);
-      })
-      .catch(setError);
-    teamApi
-      .get<SpaceMember[]>(`${base}/members`)
-      .then((list) => setMembers(Array.isArray(list) ? list : []))
-      .catch(() => setMembers([]));
+    void teamQueryClient.invalidateQueries({ queryKey: workspaceKeys.detail(spaceId) });
+    void teamQueryClient.invalidateQueries({ queryKey: workspaceKeys.members(spaceId) });
   }, [spaceId]);
 
-  useEffect(refresh, [refresh]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset') refresh();
-    else if ((e.type.startsWith('space:') || e.type.startsWith('member:')) && e.space_id === spaceId) refresh();
-  });
-
-  return { space, members, myId: me?.id ?? null, error, refresh };
+  return {
+    space: detail.data ?? null,
+    members: (membersQuery.data as SpaceMember[] | undefined) ?? NO_MEMBERS,
+    myId: me?.id ?? null,
+    error: detail.error,
+    refresh,
+  };
 }

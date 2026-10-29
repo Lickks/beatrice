@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { teamQueryClient } from '../../query/client';
 const { post, get, patch, confirm } = vi.hoisted(() => ({
   post: vi.fn(),
   get: vi.fn(),
@@ -185,6 +186,7 @@ function serveGrouped(list: TeamIssue[]) {
 }
 
 beforeEach(() => {
+  teamQueryClient.clear();
   for (const m of [post, get, patch, confirm]) m.mockReset();
   get.mockResolvedValue({ issues: [], total: 0 });
   localStorage.clear();

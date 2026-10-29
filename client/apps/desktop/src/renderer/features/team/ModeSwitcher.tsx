@@ -31,6 +31,7 @@ import { teamPath } from './nav';
 import { SpaceAvatar, UnreadBadge, UserAvatar } from './NavBits';
 import { CreateSpaceDialog } from './pages/CreateSpaceDialog';
 import { loadTeamMe } from './useTeamMe';
+import { TeamQueryProvider } from './query/TeamQueryProvider';
 import { useTeamSpaces, type TeamSpacesState } from './useTeamSpaces';
 
 /** Team 里换到另一个团队空间时停在同类页面（任务页切过去还是任务页）；详情页回到对应列表。 */
@@ -175,5 +176,14 @@ export function ModeSwitcher({
 
 /** Solo 外壳里用：自己取团队空间列表。 */
 export function SoloModeSwitcher({ compact = false }: { compact?: boolean }) {
+  // Provider 同时把实时事件接到缓存失效，Solo 侧栏的团队未读数才会跟着变
+  return (
+    <TeamQueryProvider>
+      <SoloModeSwitcherInner compact={compact} />
+    </TeamQueryProvider>
+  );
+}
+
+function SoloModeSwitcherInner({ compact }: { compact: boolean }) {
   return <ModeSwitcher current="solo" state={useTeamSpaces()} compact={compact} />;
 }

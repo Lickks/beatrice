@@ -3,10 +3,13 @@
  * `scope` 给了就走「我的任务」接口（all / assigned / created / involved）。不分组时一次最多 500 条；
  * 给了 `groupBy` 就按组分页（看板每列、列表每组各自滚到底加载更多，组的条数按服务端全量算）。
  */
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { qs, teamApi } from '../api';
 import { useTeamEvents } from '../events';
+import { teamQueryClient } from '../query/client';
+import { activeRunsOptions, recentRunsOptions } from '../query/queries';
 import { latestFailedRun, type TeamIssue, type TeamRun } from './types';
 
 /** 属性筛选的运算符（照 Multica PropertyFilterOp）：contains 比文本 / 链接，gt…lte 比数字，before / after 比日期 */
@@ -55,6 +58,9 @@ export type IssueSort =
   | 'title'
   | 'status'
   | `property:${string}`;
+
+const NO_RUNS: RunningRun[] = [];
+const NO_FAILED_SOURCE: TeamRun[] = [];
 
 export type MyIssuesScope = 'all' | 'assigned' | 'created' | 'involved';
 
@@ -347,28 +353,11 @@ export function activityState(run: Pick<RunningRun, 'status'>): 'running' | 'que
 
 /**
  * 团队空间里在跑 / 排队的运行（`status=active`）：`byIssue` 等只算 running（照 Multica，排队 / 已派发不算，
- * 和 `working=true` 筛选同口径），排队的另放 `activityByIssue`。收到 `run:*` / `reset` 时重取（300ms 内合并）。
+ * 和 `working=true` 筛选同口径），排队的另放 `activityByIssue`。
+ * 数据在共享缓存（`runKeys.active`）里，数字员工页、收件箱角标也用同一份；`run:*` / `reset` 由外壳上的实时同步（1s 合并）失效。
  */
 export function useWorkingRuns(spaceId: string): WorkingRuns {
-  const [runs, setRuns] = useState<RunningRun[]>([]);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const load = useCallback(() => {
-    if (!spaceId) return;
-    teamApi
-      .get<RunningRun[]>(`/team/v1/spaces/${spaceId}/runs?status=active&limit=500`)
-      .then((r) => setRuns(Array.isArray(r) ? r : []))
-      .catch(() => setRuns([]));
-  }, [spaceId]);
-  useEffect(load, [load]);
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
-  useTeamEvents((e) => {
-    if (e.space_id && e.space_id !== spaceId) return;
-    if (e.type !== 'reset' && !e.type.startsWith('run:')) return;
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(load, 300);
-  });
+  const runs = useQuery(activeRunsOptions(spaceId), teamQueryClient).data ?? NO_RUNS;
   return useMemo(() => {
     const byIssue = new Map<string, string[]>();
     const runsByIssue = new Map<string, RunningRun[]>();
@@ -393,23 +382,10 @@ export function useWorkingRuns(spaceId: string): WorkingRuns {
 
 /**
  * 运行失败的任务（issue_id → 最近一次失败的运行）：取团队空间最近 500 次运行按任务分组，判定和详情页红条一样（latestFailedRun）。
- * 任务页卡片 / 行的「运行失败」、工具栏「运行失败 N」、项目详情的「N 条任务运行失败」都看它。运行换状态时重拉。
+ * 任务页卡片 / 行的「运行失败」、工具栏「运行失败 N」、项目详情的「N 条任务运行失败」都看它。运行换状态时由实时同步失效（`run:message` 不算）。
  */
 export function useFailedRuns(spaceId: string): Map<string, TeamRun> {
-  const [runs, setRuns] = useState<TeamRun[]>([]);
-  const load = useCallback(() => {
-    if (!spaceId) return;
-    // ponytail: 只看最近 500 次运行，更早失败、之后没再跑过的任务会漏；要全量就让服务端按任务给最近一次运行
-    teamApi
-      .get<TeamRun[]>(`/team/v1/spaces/${spaceId}/runs?limit=500`)
-      .then((r) => setRuns(Array.isArray(r) ? r : []))
-      .catch(() => setRuns([]));
-  }, [spaceId]);
-  useEffect(load, [load]);
-  useTeamEvents((e) => {
-    // 只在运行换状态时重拉（run:message 是流式消息，太频繁）
-    if (e.type === 'reset' || (e.type.startsWith('run:') && e.type !== 'run:message')) load();
-  });
+  const runs = useQuery(recentRunsOptions(spaceId), teamQueryClient).data ?? NO_FAILED_SOURCE;
   return useMemo(() => {
     const byIssue = new Map<string, TeamRun[]>();
     for (const r of runs) if (r.issue_id) byIssue.set(r.issue_id, [...(byIssue.get(r.issue_id) ?? []), r]);

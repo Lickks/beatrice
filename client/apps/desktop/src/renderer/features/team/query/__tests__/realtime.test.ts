@@ -1,0 +1,187 @@
+/**
+ * 实时事件 → 缓存失效：前缀映射、100ms 防抖、员工 / 运行状态 1s 合并、重连全量失效、run:message 不触发。
+ */
+import { QueryClient } from '@tanstack/react-query';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { TeamEvent } from '../../events';
+import { createTeamQueryClient } from '../client';
+import { createRealtimeSync, type RealtimeSync } from '../realtime';
+
+vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
+
+let qc: QueryClient;
+let sync: RealtimeSync;
+let invalidate: ReturnType<typeof vi.spyOn>;
+let cancel: ReturnType<typeof vi.spyOn>;
+
+const ev = (type: string, space_id: string | null = 'S', payload: unknown = {}): TeamEvent =>
+  ({ type, space_id, payload }) as unknown as TeamEvent;
+const invalidated = () => invalidate.mock.calls.map((c) => JSON.stringify((c[0] as { queryKey?: unknown } | undefined)?.queryKey));
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  qc = createTeamQueryClient();
+  invalidate = vi.spyOn(qc, 'invalidateQueries');
+  cancel = vi.spyOn(qc, 'cancelQueries');
+  sync = createRealtimeSync(qc);
+});
+afterEach(() => {
+  sync.dispose();
+  vi.useRealTimers();
+});
+
+describe('前缀映射', () => {
+  it.each([
+    ['status:updated', [['issue-statuses', 'S'], ['issue-workflows', 'S']]],
+    ['workflow:updated', [['issue-statuses', 'S'], ['issue-workflows', 'S'], ['projects', 'S']]],
+    ['label:created', [['labels', 'S']]],
+    ['property:updated', [['properties', 'S']]],
+    ['squad:updated', [['workspaces', 'S', 'squads']]],
+    ['inbox:new', [['inbox', 'unread-summary']]],
+    ['chat:message', [['chat', 'S', 'sessions'], ['chat', 'S', 'pending'], ['chat', 'S', 'unread']]],
+    ['issue:updated', [['issues', 'S', 'project-map'], ['projects', 'S'], ['workspaces', 'S', 'assignee-frequency']]],
+  ])('%s 失效对应的 key', (type, keys) => {
+    sync.handle(ev(type));
+    vi.advanceTimersByTime(100);
+    expect(invalidated()).toEqual(keys.map((k) => JSON.stringify(k)));
+  });
+
+  it('成员变化连带空间列表和未读汇总（不分空间的 key）', () => {
+    sync.handle(ev('member:added'));
+    vi.advanceTimersByTime(100);
+    expect(invalidated()).toEqual(
+      expect.arrayContaining([
+        JSON.stringify(['workspaces', 'S', 'members']),
+        JSON.stringify(['workspaces', 'list']),
+        JSON.stringify(['inbox', 'unread-summary']),
+      ]),
+    );
+  });
+
+  it('key 用事件自己的空间：别的空间的事件不动当前空间', () => {
+    sync.handle(ev('label:created', 'OTHER'));
+    vi.advanceTimersByTime(100);
+    expect(invalidated()).toEqual([JSON.stringify(['labels', 'OTHER'])]);
+  });
+
+  it('没带空间的事件不失效按空间分的 key', () => {
+    sync.handle(ev('label:created', null));
+    vi.advanceTimersByTime(100);
+    expect(invalidated()).toEqual([]);
+  });
+
+  it('置顶的任务变了才失效置顶列表', () => {
+    qc.setQueryData(['pins', 'S', 'u', 'list'], [{ item_id: 'i1' }]);
+    sync.handle(ev('issue:updated', 'S', { issue: { id: 'other' } }));
+    vi.advanceTimersByTime(100);
+    expect(invalidated()).not.toContain(JSON.stringify(['pins', 'S']));
+    invalidate.mockClear();
+    sync.handle(ev('issue:updated', 'S', { issue: { id: 'i1' } }));
+    vi.advanceTimersByTime(100);
+    expect(invalidated()).toContain(JSON.stringify(['pins', 'S']));
+  });
+});
+
+describe('100ms 防抖', () => {
+  it('同前缀同空间的连续事件合成一次', () => {
+    sync.handle(ev('label:created'));
+    vi.advanceTimersByTime(60);
+    sync.handle(ev('label:updated'));
+    vi.advanceTimersByTime(60);
+    expect(invalidate).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(40);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+  });
+
+  it('不同空间各算各的', () => {
+    sync.handle(ev('label:created', 'A'));
+    sync.handle(ev('label:created', 'B'));
+    vi.advanceTimersByTime(100);
+    expect(invalidated()).toEqual([JSON.stringify(['labels', 'A']), JSON.stringify(['labels', 'B'])]);
+  });
+});
+
+describe('员工 / 运行状态 1s 合并', () => {
+  it('窗口从第一条事件起算，连续事件不顺延，到点先 cancel 再 invalidate', async () => {
+    sync.handle(ev('run:started'));
+    vi.advanceTimersByTime(600);
+    sync.handle(ev('employee:status'));
+    vi.advanceTimersByTime(399);
+    expect(cancel).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(cancel).toHaveBeenCalled();
+    expect(invalidate).toHaveBeenCalled();
+    // cancelQueries 全部发在 invalidateQueries 之前
+    const firstInvalidate = invalidate.mock.invocationCallOrder[0];
+    expect(Math.max(...cancel.mock.invocationCallOrder)).toBeLessThan(firstInvalidate);
+    expect(invalidated()).toEqual(
+      expect.arrayContaining([JSON.stringify(['workspaces', 'S', 'employees']), JSON.stringify(['runs', 'S']), JSON.stringify(['chat', 'S', 'sessions'])]),
+    );
+  });
+
+  it('1s 内一堆事件只刷一次', async () => {
+    for (let i = 0; i < 20; i++) {
+      sync.handle(ev('run:progress'));
+      vi.advanceTimersByTime(40);
+    }
+    await vi.advanceTimersByTimeAsync(1000);
+    const employeesHits = invalidated().filter((k) => k === JSON.stringify(['workspaces', 'S', 'employees']));
+    expect(employeesHits.length).toBeLessThanOrEqual(2);
+    expect(employeesHits.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('刷新在途时再来的事件合并成一次尾部刷新', async () => {
+    let release!: () => void;
+    cancel.mockImplementationOnce(() => new Promise<void>((r) => (release = r)));
+    sync.handle(ev('employee:status'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(invalidate).not.toHaveBeenCalled(); // 卡在第一次 cancel
+    sync.handle(ev('employee:status'));
+    sync.handle(ev('run:done'));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(invalidate).not.toHaveBeenCalled(); // 在途时不另起刷新
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    const first = invalidate.mock.calls.length;
+    expect(first).toBeGreaterThan(0);
+    await vi.advanceTimersByTimeAsync(1000); // 尾部补一次
+    expect(invalidate.mock.calls.length).toBeGreaterThan(first);
+    const after = invalidate.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(invalidate.mock.calls.length).toBe(after); // 之后不再有
+  });
+
+  it('run 事件带 chat_id 才失效对话的回复中状态', async () => {
+    sync.handle(ev('run:started', 'S', {}));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(invalidated()).not.toContain(JSON.stringify(['chat', 'S', 'pending']));
+    invalidate.mockClear();
+    sync.handle(ev('run:started', 'S', { chat_id: 'c1' }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(invalidated()).toContain(JSON.stringify(['chat', 'S', 'pending']));
+  });
+});
+
+describe('重连与忽略', () => {
+  it('reset 全部缓存失效，不走防抖', () => {
+    sync.handle(ev('reset', null));
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(invalidate.mock.calls[0][0]).toBeUndefined();
+  });
+
+  it('run:message 和 connection 不触发任何失效', async () => {
+    sync.handle(ev('run:message', 'S', { chat_id: 'c1' }));
+    sync.handle(ev('connection', null));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it('dispose 后丢掉未到点的防抖', () => {
+    sync.handle(ev('label:created'));
+    sync.dispose();
+    vi.advanceTimersByTime(1000);
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+});

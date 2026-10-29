@@ -1,10 +1,17 @@
-/** 对话页和任务页「问员工」分栏共用的数据：我的对话、数字员工、项目、在跑的对话，跟着实时事件刷新。 */
-import { useCallback, useEffect, useState } from 'react';
+/** 对话页和任务页「问员工」分栏共用的数据：我的对话、数字员工、项目、在跑的对话，由实时同步（query/realtime.ts）刷新。 */
+import { useQuery } from '@tanstack/react-query';
+import { useCallback, useMemo } from 'react';
 
-import { teamApi } from '../api';
-import { employeeApi, type TeamEmployee } from '../employees/types';
-import { useTeamEvents } from '../events';
-import { chatApi, type ChatProject, type TeamChat } from './model';
+import type { TeamEmployee } from '../employees/types';
+import { teamQueryClient } from '../query/client';
+import {
+  chatKeys,
+  chatListOptions,
+  chatPendingOptions,
+  employeeListOptions,
+  projectListOptions,
+} from '../query/queries';
+import type { ChatProject, TeamChat } from './model';
 
 /** 能发起对话的数字员工 */
 export const usableEmployees = (employees: TeamEmployee[]) => employees.filter((e) => !e.archived_at && e.can_invoke);
@@ -39,65 +46,37 @@ export function headRuns(list: { run_id: string; status: string; chat_id: string
   return new Map([...out].map(([chatId, v]) => [chatId, v.runId]));
 }
 
+const NO_CHATS: TeamChat[] = [];
+const NO_EMPLOYEES: TeamEmployee[] = [];
+const NO_PROJECTS: ChatProject[] = [];
+
 export function useChatData(spaceId: string) {
-  const [chats, setChats] = useState<TeamChat[]>([]);
-  const [employees, setEmployees] = useState<TeamEmployee[]>([]);
-  const [employeesLoaded, setEmployeesLoaded] = useState(false);
+  const chatsQuery = useQuery(chatListOptions(spaceId), teamQueryClient);
+  const employeesQuery = useQuery(employeeListOptions(spaceId), teamQueryClient);
+  const pendingQuery = useQuery(chatPendingOptions(spaceId), teamQueryClient);
+  const projectsQuery = useQuery(projectListOptions(spaceId), teamQueryClient);
+
   /** 有一轮没结束的对话 → 它头部那一轮的运行 id（行上的「停止」停它） */
-  const [running, setRunning] = useState<ReadonlyMap<string, string>>(new Map());
-  const [projects, setProjects] = useState<ChatProject[]>([]);
-  const [loaded, setLoaded] = useState(false);
-
+  const running = useMemo(() => headRuns(pendingQuery.data ?? []), [pendingQuery.data]);
+  /** 本地增删对话（新建 / 删除后立刻反映），之后实时同步会拿服务端的覆盖 */
+  const setChats = useCallback(
+    (fn: (list: TeamChat[]) => TeamChat[]) => {
+      teamQueryClient.setQueryData<TeamChat[]>(chatListOptions(spaceId).queryKey, (prev) => fn(prev ?? NO_CHATS));
+    },
+    [spaceId],
+  );
   const loadChats = useCallback(() => {
-    chatApi
-      .list(spaceId)
-      .then((list) => setChats(Array.isArray(list) ? list : []))
-      .catch(() => {})
-      .finally(() => setLoaded(true));
-  }, [spaceId]);
-  const loadEmployees = useCallback(() => {
-    employeeApi
-      .list(spaceId)
-      .then((list) => setEmployees(Array.isArray(list) ? list : []))
-      .catch(() => {})
-      .finally(() => setEmployeesLoaded(true));
-  }, [spaceId]);
-  const loadRunning = useCallback(() => {
-    chatApi
-      .pendingAll(spaceId)
-      .then((list) => setRunning(headRuns(Array.isArray(list) ? list : [])))
-      .catch(() => {});
-  }, [spaceId]);
-  const loadProjects = useCallback(() => {
-    teamApi
-      .get<ChatProject[]>(`/team/v1/spaces/${spaceId}/projects`)
-      .then((list) => setProjects(Array.isArray(list) ? list : []))
-      .catch(() => {});
+    void teamQueryClient.invalidateQueries({ queryKey: chatKeys.all(spaceId) });
   }, [spaceId]);
 
-  useEffect(() => {
-    loadChats();
-    loadEmployees();
-    loadProjects();
-    loadRunning();
-  }, [loadChats, loadEmployees, loadProjects, loadRunning]);
-
-  useTeamEvents((e) => {
-    const p = (e.payload ?? {}) as Record<string, unknown>;
-    if (e.type === 'reset') {
-      loadChats();
-      loadEmployees();
-      loadProjects();
-      loadRunning();
-    } else if (e.type.startsWith('chat:')) {
-      loadChats();
-      loadRunning();
-    } else if (e.type.startsWith('run:') && e.type !== 'run:message' && p.chat_id) loadRunning();
-    else if (e.type.startsWith('employee:') || e.type.startsWith('member:')) {
-      loadEmployees();
-      loadChats();
-    } else if (e.type.startsWith('project:')) loadProjects();
-  });
-
-  return { chats, setChats, employees, employeesLoaded, running, projects, loaded, loadChats };
+  return {
+    chats: chatsQuery.data ?? NO_CHATS,
+    setChats,
+    employees: employeesQuery.data ?? NO_EMPLOYEES,
+    employeesLoaded: !employeesQuery.isPending,
+    running,
+    projects: (projectsQuery.data as ChatProject[] | undefined) ?? NO_PROJECTS,
+    loaded: !chatsQuery.isPending,
+    loadChats,
+  };
 }

@@ -49,6 +49,8 @@ import { teamApi } from './api';
 import { useChatUnread } from './chat/useChatUnread';
 import { commentDrafts } from './comments/drafts';
 import { useTeamEvents } from './events';
+import { patchPins, refreshPins, usePinList } from './query/pins';
+import { TeamQueryProvider } from './query/TeamQueryProvider';
 import { useInboxBanner } from './inbox/useInboxBanner';
 import { issueDrafts, useHasIssueDraft } from './issues/draftStore';
 import { ModeSwitcher } from './ModeSwitcher';
@@ -229,40 +231,28 @@ function NavGroup({
   );
 }
 
+const NO_PINS: TeamPinItem[] = [];
+
 function useTeamPins(spaceId: string): { pins: TeamPinItem[]; reorder: (ids: string[]) => void; unpin: (id: string) => void } {
-  const [pins, setPins] = useState<TeamPinItem[]>([]);
-  const refresh = useCallback(() => {
-    teamApi
-      .get<TeamPinItem[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/pins`)
-      .then((list) => setPins(Array.isArray(list) ? list : []))
-      .catch(() => setPins([]));
-  }, [spaceId]);
-  useEffect(refresh, [refresh]);
-  useTeamEvents((e) => {
-    // 保存的视图改名 / 删除也会改置顶的标题或把它摘掉
-    if (e.type === 'reset' || ((e.type.startsWith('pin:') || e.type.startsWith('issue_view:')) && (!e.space_id || e.space_id === spaceId))) refresh();
-    // 置顶的任务改了状态、项目改了图标，行上的图标跟着变
-    const p = (e.payload ?? {}) as { issue?: { id?: string }; project?: { id?: string } };
-    const changed = e.type === 'issue:updated' ? p.issue?.id : e.type === 'project:updated' ? p.project?.id : undefined;
-    if (changed && pins.some((pin) => pin.item_id === changed)) refresh();
-  });
+  const pins = usePinList(spaceId).data ?? NO_PINS;
+  // 保存的视图改名 / 删除、置顶的任务改状态、项目改图标，都由实时同步失效这份缓存（见 query/realtime.ts）
   /** 拖完先按新顺序显示，再存（照 Multica useReorderPins：位置写成 1..n）；存不上就按服务端的重取 */
   const reorder = useCallback(
     (ids: string[]) => {
-      setPins((prev) => ids.map((id) => prev.find((p) => p.id === id)).filter((p): p is TeamPinItem => !!p));
+      patchPins(spaceId, (prev) => ids.map((id) => prev.find((p) => p.id === id)).filter((p): p is TeamPinItem => !!p));
       teamApi
         .put(`/team/v1/spaces/${encodeURIComponent(spaceId)}/pins/reorder`, { items: ids.map((id, i) => ({ id, position: i + 1 })) })
-        .catch(refresh);
+        .catch(() => void refreshPins(spaceId));
     },
-    [spaceId, refresh],
+    [spaceId],
   );
   /** 先从侧栏摘掉，再删（照 Multica useDeletePin）；删不掉就按服务端的重取 */
   const unpin = useCallback(
     (id: string) => {
-      setPins((prev) => prev.filter((p) => p.id !== id));
-      teamApi.del(`/team/v1/pins/${encodeURIComponent(id)}`).catch(refresh);
+      patchPins(spaceId, (prev) => prev.filter((p) => p.id !== id));
+      teamApi.del(`/team/v1/pins/${encodeURIComponent(id)}`).catch(() => void refreshPins(spaceId));
     },
-    [refresh],
+    [spaceId],
   );
   return { pins, reorder, unpin };
 }
@@ -282,6 +272,14 @@ function useCommentDraftCleanup() {
 }
 
 export function TeamLayout() {
+  return (
+    <TeamQueryProvider>
+      <TeamShell />
+    </TeamQueryProvider>
+  );
+}
+
+function TeamShell() {
   const { t } = useTranslation('team');
   const navigate = useNavigate();
   const { pathname, search } = useLocation();

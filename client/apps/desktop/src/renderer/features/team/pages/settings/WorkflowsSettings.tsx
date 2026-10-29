@@ -78,6 +78,8 @@ export function WorkflowsSettings() {
   const template = (WORKFLOW_TEMPLATES.find((x) => x.id === templateParam)?.id ?? null) as TemplateId | null;
 
   if (open) {
+    // 数据到齐前不开编辑器，免得先编辑的草稿被随后到的数据覆盖
+    if (!data.loaded) return null;
     const seed = open === NEW && from ? data.workflows.find((w) => w.id === from) ?? null : null;
     return (
       <WorkflowEditor

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { teamQueryClient } from '../../query/client';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const dialog = vi.hoisted(() => ({
   confirm: null as null | ((o: { confirmText?: string }) => Promise<boolean>),
@@ -96,6 +97,7 @@ function routes(table: Record<string, unknown>) {
 }
 
 beforeEach(() => {
+  teamQueryClient.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   localStorage.clear();
@@ -313,7 +315,7 @@ describe('列表的加载中、失败与无结果', () => {
       return path.includes('/members') ? MEMBERS : [];
     });
     at('/team/s1/employees');
-    expect(await screen.findByText('list.loadFailedTitle')).toBeTruthy();
+    expect(await screen.findByText('list.loadFailedTitle', {}, { timeout: 3000 })).toBeTruthy();
     expect(screen.queryByText('emptyTitle')).toBeNull();
     fail = false;
     fireEvent.click(screen.getByRole('button', { name: 'state.retry' }));

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { teamQueryClient } from '../query/client';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn(async () => true));
 const navigate = vi.hoisted(() => vi.fn());
@@ -75,6 +76,7 @@ function openMenu(name: string, scope: Pick<typeof screen, 'getByRole'> = screen
 }
 
 beforeEach(() => {
+  teamQueryClient.clear();
   localStorage.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
@@ -92,7 +94,7 @@ describe('SquadsPage', () => {
     serve('member', {
       '/team/v1/spaces/s1/squads?include_archived=true': [squad('q1', 'Mine', 'u-bob'), squad('q2', 'Theirs', 'u-alice'),
         squad('q3', 'Old', 'u-bob', { archived_at: '2026-10-02T00:00:00Z' })],
-      '/team/v1/spaces/s1/employees': [],
+      '/team/v1/spaces/s1/employees?include_archived=true': [],
     });
     api.del.mockResolvedValue({});
     render(<MemoryRouter><SquadsPage /></MemoryRouter>);
@@ -125,7 +127,7 @@ describe('SquadsPage', () => {
         squad('q1', 'Beta', 'u-bob', { member_count: 1, created_at: '2026-10-03T00:00:00Z' }),
         squad('q2', 'Alpha', 'u-alice', { member_count: 4, leader_id: 'e-2', leader_name: 'Zed', created_at: '2026-10-01T00:00:00Z' }),
       ],
-      '/team/v1/spaces/s1/employees': [],
+      '/team/v1/spaces/s1/employees?include_archived=true': [],
     });
     render(<MemoryRouter><SquadsPage /></MemoryRouter>);
     await screen.findByText('Alpha');
@@ -152,7 +154,7 @@ describe('SquadsPage', () => {
   });
 
   it('shows an explained empty state with a create button when there are no squads', async () => {
-    serve('member', { '/team/v1/spaces/s1/squads?include_archived=true': [], '/team/v1/spaces/s1/employees': [] });
+    serve('member', { '/team/v1/spaces/s1/squads?include_archived=true': [], '/team/v1/spaces/s1/employees?include_archived=true': [] });
     render(<MemoryRouter><SquadsPage /></MemoryRouter>);
     expect(await screen.findByText('page.emptyHint')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'page.new' })).toHaveLength(1);
@@ -165,7 +167,7 @@ describe('SquadsPage', () => {
     api.get.mockImplementation(async (path: string) => {
       if (path === '/team/v1/spaces/s1') return { id: 's1', name: 'Chip', role: 'member' };
       if (path === '/team/v1/spaces/s1/members') return [member('alice', 'owner'), member('bob', 'member')];
-      if (path === '/team/v1/spaces/s1/employees') return [];
+      if (path === '/team/v1/spaces/s1/employees?include_archived=true') return [];
       if (fail) throw new TeamApiError('node busy', 'x', 500);
       return [squad('q1', 'Core', 'u-bob')];
     });
@@ -222,7 +224,7 @@ describe('SquadDetailPage', () => {
       { member_type: 'employee', member_id: 'e-w', status: 'working', last_active_at: null,
         active_issues: [{ issue_id: 'i1', identifier: 'CHIP-3', title: 'Fix', issue_status: 'in_progress' }] },
     ],
-    '/team/v1/spaces/s1/employees': [emp('e-lead', 'Lead', 'u-bob'), emp('e-w', 'Worker', 'u-bob'),
+    '/team/v1/spaces/s1/employees?include_archived=true': [emp('e-lead', 'Lead', 'u-bob'), emp('e-w', 'Worker', 'u-bob'),
       emp('e-new', 'Newbie', 'u-bob'), emp('e-priv', 'Private', 'u-alice', false)],
     ...extra,
   });

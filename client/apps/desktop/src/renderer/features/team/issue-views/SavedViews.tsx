@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { useTeamEvents } from '../events';
+import { usePinList } from '../query/pins';
 import { useIssueCatalog } from '../issues/catalog';
 import { DialogHeader } from '../issues/DialogHeader';
 import { positionAt } from '../issues/issueDnd';
@@ -48,32 +49,29 @@ export const ISSUES_SCOPE = 'issues';
 
 export function useSavedViews(spaceId: string) {
   const [views, setViews] = useState<SavedView[]>([]);
-  const [pins, setPins] = useState<PinRow[]>([]);
   const [loaded, setLoaded] = useState(false);
+  // 置顶在共享缓存里（侧栏、任务菜单也用）；这里只取视图
+  const pins = usePinList(spaceId).data;
   const refresh = useCallback(() => {
     if (!spaceId) return;
-    void Promise.all([
-      teamApi
-        .get<SavedView[]>(`/team/v1/spaces/${spaceId}/issue-views`)
-        .catch(() => [] as SavedView[]),
-      teamApi.get<PinRow[]>(`/team/v1/spaces/${spaceId}/pins`).catch(() => [] as PinRow[]),
-    ]).then(([v, p]) => {
-      setViews(
-        (Array.isArray(v) ? v : []).filter(
-          (x) => (x.config?.scope ?? ISSUES_SCOPE) === ISSUES_SCOPE,
-        ),
-      );
-      setPins(Array.isArray(p) ? p : []);
-      setLoaded(true);
-    });
+    void teamApi
+      .get<SavedView[]>(`/team/v1/spaces/${spaceId}/issue-views`)
+      .catch(() => [] as SavedView[])
+      .then((v) => {
+        setViews(
+          (Array.isArray(v) ? v : []).filter(
+            (x) => (x.config?.scope ?? ISSUES_SCOPE) === ISSUES_SCOPE,
+          ),
+        );
+        setLoaded(true);
+      });
   }, [spaceId]);
   useEffect(refresh, [refresh]);
   useTeamEvents((e) => {
-    if (e.type === 'reset' || e.type.startsWith('issue_view:') || e.type.startsWith('pin:'))
-      refresh();
+    if (e.type === 'reset' || e.type.startsWith('issue_view:')) refresh();
   });
   const pinOf = (viewId: string) =>
-    pins.find((p) => p.item_type === 'view' && p.item_id === viewId);
+    pins?.find((p) => p.item_type === 'view' && p.item_id === viewId);
   return { views, loaded, refresh, pinOf };
 }
 

@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { teamQueryClient } from '../query/client';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const nav = vi.hoisted(() => vi.fn());
 
@@ -56,11 +57,12 @@ const EMPLOYEES = [
 ];
 
 beforeEach(() => {
+  teamQueryClient.clear();
   nav.mockReset();
   api.get.mockReset();
   api.get.mockImplementation(async (path: string) => {
     if (path.endsWith('/members')) return MEMBERS;
-    if (path.endsWith('/employees')) return EMPLOYEES;
+    if (path.endsWith('/employees') || path.endsWith('/employees?include_archived=true')) return EMPLOYEES;
     if (path === '/team/v1/me') return { id: 'u1', username: 'alice', display_name: 'Alice' };
     return [];
   });
@@ -109,7 +111,7 @@ describe('成员头像', () => {
         <span data-testid="face">A</span>
       </MemberHoverCard>,
     );
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/employees'));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/employees?include_archived=true'));
     await act(async () => new Promise((r) => setTimeout(r, 0)));
     vi.useFakeTimers();
     fireEvent.mouseEnter(screen.getByTestId('face').parentElement!);

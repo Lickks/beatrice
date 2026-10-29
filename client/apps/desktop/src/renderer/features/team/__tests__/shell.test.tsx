@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { teamQueryClient } from '../query/client';
 const { get, put, del, sortable, auth } = vi.hoisted(() => ({
   get: vi.fn(),
   del: vi.fn(async () => ({})),
@@ -81,6 +82,7 @@ const SPACES = [
 ];
 
 beforeEach(() => {
+  teamQueryClient.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   window.matchMedia ??= ((query: string) => ({
@@ -344,7 +346,7 @@ describe('TeamLayout', () => {
     // 置顶行是链接：不走浏览器自带的链接拖拽
     expect(screen.getByText('Wafer').closest('a')?.getAttribute('draggable')).toBe('false');
     act(() => sortable.onReorder!(['p2', 'p1']));
-    expect(pinned()).toEqual(['Wafer', 'Tape-out']);
+    await waitFor(() => expect(pinned()).toEqual(['Wafer', 'Tape-out']));
     expect(put).toHaveBeenCalledWith('/team/v1/spaces/s1/pins/reorder', { items: [{ id: 'p2', position: 1 }, { id: 'p1', position: 2 }] });
   });
 
@@ -379,6 +381,7 @@ describe('TeamLayout', () => {
     expect(titles()).toHaveLength(5);
     // 拖动只重排前 5 个时，藏起来的第 6 个接在后面，不丢
     act(() => sortable.onReorder!(['p5', 'p4', 'p3', 'p2', 'p1']));
+    await waitFor(() => expect(titles()[0]).toBe('Pin 5'));
     expect(put).toHaveBeenCalledWith('/team/v1/spaces/s1/pins/reorder', {
       items: ['p5', 'p4', 'p3', 'p2', 'p1', 'p6'].map((id, i) => ({ id, position: i + 1 })),
     });
@@ -401,6 +404,7 @@ describe('TeamLayout', () => {
     renderAt('/team/s1/chat?session=c1');
     await screen.findByRole('link', { name: 'nav.chat1' });
     cleanup();
+    teamQueryClient.clear(); // 缓存不随卸载丢：这里模拟重新进应用后拉取失败
     respond({ ...routes, '/team/v1/spaces/s1/chats/unread-count': new Error('down') });
     renderAt('/team/s1/issues');
     await screen.findByRole('link', { name: 'nav.chat' });

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { teamQueryClient } from '../../query/client';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn(async () => true));
 /** 每次渲染注册的实时事件回调；emit 时都叫一遍（状态更新都是函数式的，旧回调也安全） */
@@ -106,6 +107,7 @@ function renderAt(url: string) {
 }
 
 beforeEach(() => {
+  teamQueryClient.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
@@ -205,7 +207,10 @@ describe('ChatPage', () => {
       throw new Error(`unexpected post ${path}`);
     });
     renderAt('/team/s1/chat?employee=e1');
-    const box = (await screen.findByRole('textbox', { name: 'input.label' })) as Box;
+    // 员工到了以后输入框会从「不可用」的版面重挂成可用的，等自动聚焦落到可编辑的那个再输入
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'input.label' })));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'input.label' }).getAttribute('contenteditable')).toBe('true'));
+    const box = screen.getByRole('textbox', { name: 'input.label' }) as Box;
     typeIn(box, '/re');
     const list = await screen.findByRole('listbox', { name: 'slash.label' });
     expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual(['/reviewReview code']); // 没启用的 rebase 不列
@@ -297,9 +302,11 @@ describe('ChatPage', () => {
     });
     api.patch.mockResolvedValue(chat('c1'));
     renderAt('/team/s1/chat?session=c1');
-    const input = (await screen.findByRole('textbox', { name: 'input.label' })) as Box;
-    await waitFor(() => expect(input.getAttribute('placeholder')).toBe('blocked.archived'));
-    expect(input.getAttribute('aria-disabled')).toBe('true');
+    // 历史到了以后输入框会从「读取中」的版面搬进空对话的版面（重挂），所以每次现取
+    const input = () => screen.getByRole('textbox', { name: 'input.label' }) as Box;
+    await screen.findByRole('textbox', { name: 'input.label' });
+    await waitFor(() => expect(input().getAttribute('placeholder')).toBe('blocked.archived'));
+    await waitFor(() => expect(input().getAttribute('aria-disabled')).toBe('true'));
     expect(screen.queryByRole('button', { name: 'input.send' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'menu.unarchive' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/chats/c1/archive', { archived: false }));
@@ -686,6 +693,8 @@ describe('ChatPage', () => {
     const pill = container.querySelector('[data-chat-employee-pill]') as HTMLElement;
     expect(pill.dataset.chatEmployeePill).toBe('locked');
     expect(pill.getAttribute('title')).toBe('input.employeeLocked');
+    // 输入框的自动聚焦落定以后再操作（它晚到会把刚开的菜单 / 改名框顶掉）
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'input.label' })));
     fireEvent.click(screen.getByRole('button', { name: 'input.add' }));
     fireEvent.click(await screen.findByRole('button', { name: 'project.label' }));
     fireEvent.click(within(await screen.findByRole('listbox', { name: 'project.label' })).getByRole('option', { name: 'Chip' }));
@@ -941,6 +950,8 @@ describe('ChatPage', () => {
     const title = header.querySelector('[data-chat-title]') as HTMLElement;
     expect(title.parentElement).toBe(employee.parentElement?.parentElement);
 
+    // 输入框的自动聚焦落定以后再操作（它晚到会把刚开的菜单 / 改名框顶掉）
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'input.label' })));
     fireEvent.click(title);
     const rename = (await within(header).findByRole('textbox', { name: 'menu.rename' })) as HTMLInputElement;
     await waitFor(() => expect(document.activeElement).toBe(rename));

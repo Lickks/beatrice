@@ -3,10 +3,12 @@
  * 选择器用的数字员工 / 成员目录，以及错误文案。
  */
 import type { TFunction } from 'i18next';
-import { useCallback, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
 
-import { decodeTeamError, teamApi } from '../api';
-import { useTeamEvents } from '../events';
+import { decodeTeamError } from '../api';
+import { teamQueryClient } from '../query/client';
+import { employeeListOptions } from '../query/queries';
 import { useSpace, type SpaceMember } from '../spaces/useSpace';
 
 export type SquadMemberType = 'employee' | 'member';
@@ -74,20 +76,11 @@ export function useSquadViewer(spaceId: string): {
   return { myId: myId ?? '', isAdmin: space?.role === 'owner' || space?.role === 'admin', members };
 }
 
-/** 本空间未归档的数字员工（我看得到的），收到 `employee:*` 时重取。 */
+/** 本空间未归档的数字员工（我看得到的）；`employee:*` 由实时同步刷新。 */
+const NO_EMPLOYEES: TeamEmployeeLite[] = [];
 export function useEmployees(spaceId: string): TeamEmployeeLite[] {
-  const [list, setList] = useState<TeamEmployeeLite[]>([]);
-  const load = useCallback(() => {
-    teamApi
-      .get<TeamEmployeeLite[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/employees`)
-      .then((rows) => setList(Array.isArray(rows) ? rows.filter((e) => !e.archived_at) : []))
-      .catch(() => setList([]));
-  }, [spaceId]);
-  useEffect(load, [load]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset' || (e.type.startsWith('employee:') && e.space_id === spaceId)) load();
-  });
-  return list;
+  const all = useQuery(employeeListOptions(spaceId), teamQueryClient).data;
+  return useMemo(() => (all ? (all as TeamEmployeeLite[]).filter((e) => !e.archived_at) : NO_EMPLOYEES), [all]);
 }
 
 /** 能放进小队的数字员工：owner/admin 任意，普通成员只能选自己能调用的（与服务端一致）。 */

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { teamQueryClient } from '../query/client';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn(async () => true));
 
@@ -55,6 +56,7 @@ function openMenu(name: string) {
 }
 
 beforeEach(() => {
+  teamQueryClient.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
@@ -215,6 +217,7 @@ describe('GeneralSettings', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(api.patch).not.toHaveBeenCalled();
     cleanup();
+    teamQueryClient.clear(); // 缓存不随卸载丢：换成成员身份重新进入
     serve('member');
     renderIt();
     expect(await screen.findByText('CHIP')).toBeTruthy();

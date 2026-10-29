@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const toastInfo = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/toast', () => ({ toast: { info: toastInfo, error: vi.fn(), success: vi.fn() } }));
 vi.mock('@/components/title-bar/WindowControls', () => ({ WindowControls: () => <div>window-controls</div> }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
+vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 import { TeamIssueWindowLayout } from '../TeamIssueWindowLayout';

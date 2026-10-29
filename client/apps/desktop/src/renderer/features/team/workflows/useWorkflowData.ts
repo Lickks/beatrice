@@ -1,11 +1,22 @@
 /**
  * 设置·工作流与各处工作流组件共用的数据：状态库、工作流、项目、数字员工、成员。
- * 收到本空间的 status / workflow / project / employee / member 事件或 `reset` 时重取。
+ * 来自共享缓存（`query/queries.ts`），每个状态选择器都用它也只请求一次；事件失效由外壳上的实时同步统一发。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useCallback, useMemo } from 'react';
 
-import { teamApi } from '../api';
-import { useTeamEvents } from '../events';
+import { teamQueryClient } from '../query/client';
+import {
+  employeeListOptions,
+  issueStatusKeys,
+  issueWorkflowKeys,
+  memberListOptions,
+  projectKeys,
+  projectListOptions,
+  statusListOptions,
+  workflowListOptions,
+  workspaceKeys,
+} from '../query/queries';
 import type { TeamProjectLite, TeamStatus, Workflow } from './model';
 
 export interface EmployeeLite {
@@ -21,41 +32,37 @@ export interface MemberLite {
   kind?: string;
 }
 
-const RELEVANT = ['status:', 'workflow:', 'project:', 'employee:', 'member:'];
+const NONE: never[] = [];
 
 export function useWorkflowData(spaceId: string) {
-  const [statuses, setStatuses] = useState<TeamStatus[]>([]);
-  const [workflows, setWorkflows] = useState<Workflow[]>([]);
-  const [projects, setProjects] = useState<TeamProjectLite[]>([]);
-  const [employees, setEmployees] = useState<EmployeeLite[]>([]);
-  const [members, setMembers] = useState<MemberLite[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const statusesQ = useQuery(statusListOptions(spaceId), teamQueryClient);
+  const workflowsQ = useQuery(workflowListOptions(spaceId), teamQueryClient);
+  const projectsQ = useQuery(projectListOptions(spaceId), teamQueryClient);
+  const employeesQ = useQuery(employeeListOptions(spaceId), teamQueryClient);
+  const membersQ = useQuery(memberListOptions(spaceId), teamQueryClient);
 
+  const statuses = (statusesQ.data ?? NONE) as TeamStatus[];
+  const workflows = (workflowsQ.data ?? NONE) as Workflow[];
+  const projects = (projectsQ.data ?? NONE) as TeamProjectLite[];
+  const allEmployees = employeesQ.data;
+  const allMembers = membersQ.data;
+  const employees = useMemo(() => (allEmployees ?? NONE).filter((e) => !e.archived_at) as EmployeeLite[], [allEmployees]);
+  const members = useMemo(() => (allMembers ?? NONE).filter((x) => x.kind !== 'ai') as MemberLite[], [allMembers]);
+  const loaded = !!spaceId && [statusesQ, workflowsQ, projectsQ, employeesQ, membersQ].every((q) => !q.isPending);
+
+  /** 工作流设置页改完后手动重取（实时事件会再失效一次，请求被合并） */
   const reload = useCallback(() => {
     if (!spaceId) return;
-    const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
-    const list = <T,>(p: Promise<T[]>) => p.then((v) => (Array.isArray(v) ? v : [])).catch(() => [] as T[]);
-    void Promise.all([
-      list(teamApi.get<TeamStatus[]>(`${base}/statuses`)),
-      teamApi.get<{ workflows: Workflow[] }>(`${base}/workflows`).then((v) => v?.workflows ?? []).catch(() => []),
-      list(teamApi.get<TeamProjectLite[]>(`${base}/projects`)),
-      list(teamApi.get<EmployeeLite[]>(`${base}/employees`)),
-      list(teamApi.get<MemberLite[]>(`${base}/members`)),
-    ]).then(([s, w, p, e, m]) => {
-      setStatuses(s);
-      setWorkflows(w);
-      setProjects(p);
-      setEmployees(e);
-      setMembers(m.filter((x) => x.kind !== 'ai'));
-      setLoaded(true);
-    });
+    for (const queryKey of [
+      issueStatusKeys.list(spaceId),
+      issueWorkflowKeys.list(spaceId),
+      projectKeys.list(spaceId),
+      workspaceKeys.employees(spaceId),
+      workspaceKeys.members(spaceId),
+    ]) {
+      void teamQueryClient.invalidateQueries({ queryKey });
+    }
   }, [spaceId]);
-
-  useEffect(reload, [reload]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset') reload();
-    else if (e.space_id === spaceId && RELEVANT.some((p) => e.type.startsWith(p))) reload();
-  });
 
   const statusOf = useMemo(() => new Map(statuses.map((s) => [s.key, s])), [statuses]);
   const actorName = useCallback(

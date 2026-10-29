@@ -8,7 +8,7 @@
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowDown, ArrowUp, Calendar, CalendarClock, Check, CircleEqual, Network, Pencil, Pin, PinOff, Plus, Trash2, Unlink, UserRound } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -29,7 +29,8 @@ import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
 import { PointAnchor, type ContextMenuState, type MenuPoint } from '../components/contextMenu';
-import { useTeamEvents } from '../events';
+import { patchPins, usePinList } from '../query/pins';
+import type { TeamPinItem } from '../PinnedNav';
 import { localDate } from '../wakeups/model';
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
@@ -41,31 +42,17 @@ import { AssigneePicker, PRIORITIES, useStatusLabel, type HandoffChoice } from '
 import { useIssueWriter } from './runConfirm';
 import type { TeamIssue } from './types';
 
-interface PinRow {
-  id: string;
-  item_type: string;
-  item_id: string;
-}
-
-/** 任务置顶（个人偏好）：别处置顶 / 取消时跟着变（pin:* 事件） */
+/** 任务置顶（个人偏好）：和侧栏共用置顶缓存，别处置顶 / 取消时跟着变（pin:* 事件由实时同步失效） */
 export function useIssuePin(spaceId: string, issueId: string) {
-  const [pin, setPin] = useState<PinRow | null>(null);
-  const load = useCallback(() => {
-    teamApi
-      .get<PinRow[]>(`/team/v1/spaces/${spaceId}/pins`)
-      .then((list) => setPin((list ?? []).find((p) => p.item_type === 'issue' && p.item_id === issueId) ?? null))
-      .catch(() => setPin(null));
-  }, [spaceId, issueId]);
-  useEffect(load, [load]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset' || e.type.startsWith('pin:')) load();
-  });
+  const pins = usePinList(spaceId).data;
+  const pin = pins?.find((p) => p.item_type === 'issue' && p.item_id === issueId) ?? null;
   const toggle = async () => {
     if (pin) {
       await teamApi.del(`/team/v1/pins/${pin.id}`);
-      setPin(null);
+      patchPins(spaceId, (list) => list.filter((p) => p.id !== pin.id));
     } else {
-      setPin(await teamApi.post<PinRow>(`/team/v1/spaces/${spaceId}/pins`, { item_type: 'issue', item_id: issueId }));
+      const created = await teamApi.post<TeamPinItem>(`/team/v1/spaces/${spaceId}/pins`, { item_type: 'issue', item_id: issueId });
+      patchPins(spaceId, (list) => (list.some((p) => p.id === created.id) ? list : [...list, created]));
     }
   };
   return { pinned: Boolean(pin), toggle };

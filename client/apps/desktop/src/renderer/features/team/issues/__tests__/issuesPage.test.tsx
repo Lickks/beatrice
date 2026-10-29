@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { teamQueryClient } from '../../query/client';
 const { post, get, confirmThree } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), confirmThree: vi.fn() }));
 const dndProps = vi.hoisted(() => ({ current: {} as Record<string, (e: unknown) => void> }));
 
@@ -93,6 +94,7 @@ function issue(id: string, status: string, position: number): TeamIssue {
 }
 
 beforeEach(() => {
+  teamQueryClient.clear();
   post.mockReset();
   get.mockReset();
   confirmThree.mockReset();

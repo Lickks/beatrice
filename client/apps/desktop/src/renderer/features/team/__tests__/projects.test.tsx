@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { teamQueryClient } from '../query/client';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
@@ -69,6 +70,7 @@ function respond(role = 'owner', extra: Record<string, unknown> = {}) {
   const routes: Record<string, unknown> = {
     '/team/v1/spaces/s1': { id: 's1', role },
     '/team/v1/spaces/s1/members': [{ user_id: 'u1', display_name: 'Alice', kind: 'human' }],
+    '/team/v1/spaces/s1/employees?include_archived=true': [{ id: 'e1', name: 'Eve' }],
     '/team/v1/spaces/s1/employees': [{ id: 'e1', name: 'Eve' }],
     '/team/v1/spaces/s1/pins': [],
     '/team/v1/spaces/s1/projects': [PROJECT],
@@ -113,6 +115,7 @@ function renderAt(path: string) {
 }
 
 beforeEach(() => {
+  teamQueryClient.clear();
   localStorage.clear();
   teamEvents.clear();
   for (const fn of Object.values(api)) fn.mockReset();

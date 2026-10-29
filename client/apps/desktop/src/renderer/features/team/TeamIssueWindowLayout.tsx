@@ -14,11 +14,21 @@ import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { WindowControls } from '@/components/title-bar/WindowControls';
 import { toast } from '@/lib/toast';
 
+import { TeamQueryProvider } from './query/TeamQueryProvider';
+
 /** `/team/<空间>/issues/<任务>`，不含收件箱等嵌套 */
 const ISSUE_DETAIL_PATH = /^\/team\/[^/]+\/issues\/[^/]+\/?$/;
 const ISSUE_LIST_PATH = /^\/team\/[^/]+\/issues\/?$/;
 
 export function TeamIssueWindowLayout() {
+  return (
+    <TeamQueryProvider>
+      <IssueWindow />
+    </TeamQueryProvider>
+  );
+}
+
+function IssueWindow() {
   const { t } = useTranslation('teamIssues');
   const navigate = useNavigate();
   const { pathname, search } = useLocation();

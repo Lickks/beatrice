@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { teamQueryClient } from '../query/client';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), del: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn(async () => true));
 const navigate = vi.hoisted(() => vi.fn());
@@ -68,7 +69,7 @@ function serve(routes: Record<string, unknown>) {
   api.get.mockImplementation(async (path: string) => {
     if (path === '/team/v1/spaces/s1') return { id: 's1', name: 'Chip', role: 'member' };
     if (path === '/team/v1/spaces/s1/members') return [member('alice', 'owner'), member('bob', 'member')];
-    if (path === '/team/v1/spaces/s1/employees') return [{ id: 'e1', name: 'Bot', avatar: '', owner_id: 'u-bob', can_invoke: true, archived_at: null }];
+    if (path === '/team/v1/spaces/s1/employees?include_archived=true') return [{ id: 'e1', name: 'Bot', avatar: '', owner_id: 'u-bob', can_invoke: true, archived_at: null }];
     if (path === '/team/v1/spaces/s1/squads' || path === '/team/v1/spaces/s1/projects') return [];
     if (path in routes) return routes[path];
     throw new Error(`unexpected ${path}`);
@@ -76,6 +77,7 @@ function serve(routes: Record<string, unknown>) {
 }
 
 beforeEach(() => {
+  teamQueryClient.clear();
   localStorage.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};

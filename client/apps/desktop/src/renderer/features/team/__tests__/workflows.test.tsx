@@ -4,6 +4,7 @@ import { useId, type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { teamQueryClient } from '../query/client';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const space = vi.hoisted(() => ({ role: 'owner', myId: 'u-alice' }));
 const toastError = vi.hoisted(() => vi.fn());
@@ -92,7 +93,7 @@ function serve() {
     if (path === '/team/v1/spaces/s1/statuses') return STATUSES;
     if (path === '/team/v1/spaces/s1/workflows') return { workflows: [DEFAULT, DELIVERY], total: 2 };
     if (path === '/team/v1/spaces/s1/projects') return PROJECTS;
-    if (path === '/team/v1/spaces/s1/employees') return [{ id: 'e1', name: 'Sentinel' }];
+    if (path === '/team/v1/spaces/s1/employees?include_archived=true') return [{ id: 'e1', name: 'Sentinel' }];
     if (path === '/team/v1/spaces/s1/members') return [{ user_id: 'u-bob', username: 'bob', display_name: 'Bob' }];
     throw new Error(`unexpected ${path}`);
   });
@@ -105,6 +106,7 @@ function openMenu(name: string) {
 }
 
 beforeEach(() => {
+  teamQueryClient.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();

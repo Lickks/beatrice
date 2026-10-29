@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { teamQueryClient } from '../../query/client';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
@@ -100,7 +101,7 @@ function respond(routes: Record<string, unknown>) {
     if (path in routes) return routes[path];
     if (path === '/team/v1/me') return { id: 'u1', username: 'alice', display_name: 'Alice' };
     if (path === '/team/v1/spaces/s1/members') return [{ user_id: 'u1', role: 'member', username: 'alice', display_name: 'Alice' }];
-    if (path === '/team/v1/spaces/s1/employees') return [{ id: 'e1', name: 'Eve', avatar: '', owner_id: 'u1', archived_at: null }];
+    if (path === '/team/v1/spaces/s1/employees?include_archived=true') return [{ id: 'e1', name: 'Eve', avatar: '', owner_id: 'u1', archived_at: null }];
     if (path.startsWith('/team/v1/spaces/s1/')) return [];
     throw new Error(`unexpected ${path}`);
   });
@@ -120,6 +121,7 @@ function renderAt(path: string) {
 }
 
 beforeEach(() => {
+  teamQueryClient.clear();
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
 });
