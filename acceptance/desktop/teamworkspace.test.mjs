@@ -1,5 +1,7 @@
 // Team · 数字员工的工位（ADR-0028）：D-1817 详情页「工位」页签看它的工作目录、开终端；
-// D-1818 SSH 项目：从任务执行记录「打开工位」直达这次运行的项目，看靶机上的目录、切到 Server 侧临时目录。
+// D-1818 SSH 项目：从任务执行记录「打开工位」直达这次运行的项目，看靶机上的目录、切到 Server 侧临时目录；
+// D-1870 不派任务直接浏览它登记的 SSH 主机，改动记录写清进了哪、在哪开了终端；
+// D-1871 关闭的任务在「任务与对话」组里写着多久后清理。
 // 团队空间、数字员工、它的工作区和里面的文件都经控制面 / 节点对外接口准备；收尾删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, fileRow, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -153,4 +155,80 @@ test(acc.case('D-1818', 'SSH 项目：从执行记录「打开工位」看靶机
 
   await press(workspaceTab().getByRole('radio', { name: 'Server 侧临时目录', exact: true }));
   await until(async () => (await fileRow(page, `${secret}.txt`).count()) === 0, '切到 Server 侧临时目录后还显示靶机上的文件');
+});
+
+/** 先在靶机上登记，返回主机名和清理函数 */
+async function registerTarget(emp) {
+  const hostId = accName('sshhost');
+  await api('POST', `/team/v1/employees/${emp.id}/ssh-hosts`, {
+    body: { id: hostId, host: TARGET.host, port: 22, user: TARGET.user, auth: 'password', secret: TARGET.password },
+  });
+  return hostId;
+}
+
+async function revisionTexts() {
+  await press(page.getByRole('tab', { name: '改动记录', exact: true }));
+  const rows = page.locator('[data-revision-action^="workspace_"]');
+  await rows.first().waitFor({ timeout: 15_000 });
+  return rows.allInnerTexts();
+}
+
+test(acc.case('D-1870', '「工位」里直接浏览它登记的 SSH 主机，改动记录写清进了哪、在哪开了终端'), async () => {
+  const { space, emp } = await setup();
+  const hostId = await registerTarget(emp);
+  const home = `/home/${TARGET.user}`;
+  const note = `${accName('d1870')}.txt`;
+  const access = await api('POST', `/team/v1/employees/${emp.id}/workspace-access`, { body: {} });
+  const rpc = (method, params) =>
+    api('POST', '/rpc', { base: access.node.url, token: access.token, body: { jsonrpc: '2.0', id: 1, method, params } });
+  await rpc('ssh_fs_write', { host: hostId, path: `${home}/${note}`, content: 'acc-靶机家目录' });
+  cleanups.push(() => rpc('ssh_fs_delete', { host: hostId, path: `${home}/${note}` }));
+
+  await go(page, `#/team/${space.id}/employees/${emp.id}`);
+  await press(page.getByRole('tab', { name: '工位', exact: true }));
+  const group = workspaceTab().locator('[data-workspace-group="host"]');
+  await group.getByText('SSH 主机', { exact: true }).waitFor({ timeout: 20_000 });
+  await press(group.locator(`[data-ssh-host="${hostId}"]`));
+  await press(fileRow(page, note));
+  await page.getByText('acc-靶机家目录').first().waitFor({ timeout: 30_000 });
+  // 文件树在正文左边
+  const tree = await workspaceTab().locator('.rsb-fbody-tree-pane').boundingBox();
+  const body = await page.getByText('acc-靶机家目录').first().boundingBox();
+  assert.ok(tree && body && tree.x + tree.width <= body.x + 1, '文件树不在正文左边');
+
+  await press(page.getByTestId('employee-workspace-terminal-toggle'));
+  const who = await terminalRun('echo acc-who-$((1+1))-$(whoami)', /acc-who-2-(\S+)/);
+  assert.equal(who, TARGET.user, `远程终端不是靶机账号：${who}`);
+
+  const where = `${hostId}:${home}`;
+  const texts = await until(async () => {
+    const all = await revisionTexts();
+    return all.some((x) => x.includes(`打开了 ${where}`)) && all.some((x) => x.includes(`在 ${where} 开了终端`)) && all;
+  }, '改动记录里没有进目录和开终端这两条', 20_000);
+  assert.ok(texts.every((x) => !x.includes(emp.name)), '改动记录把操作人记成了数字员工');
+});
+
+test(acc.case('D-1871', '关闭的任务在「工位」的「任务与对话」组里写着多久后清理'), weekly, async () => {
+  const { space, emp } = await setup();
+  const secret = accName('d1871');
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    body: {
+      title: secret, status: 'todo', assignee_type: 'employee', assignee_id: emp.id,
+      description: `Write a file \`${secret}.txt\` in your current directory whose only content is \`${secret}\`. Do nothing else.`,
+    },
+  });
+  const run = await until(async () => {
+    const [latest] = [...(await api('GET', `/team/v1/issues/${issue.id}/runs`))].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return latest && ['completed', 'failed', 'cancelled'].includes(latest.status) && latest;
+  }, '运行没有结束', 480_000);
+  assert.equal(run.status, 'completed', `运行没成功：${run.failure_reason} ${run.error ?? ''}`);
+  await api('PATCH', `/team/v1/issues/${issue.id}`, { body: { status: 'done' } });
+
+  await go(page, `#/team/${space.id}/employees/${emp.id}`);
+  await press(page.getByRole('tab', { name: '工位', exact: true }));
+  const row = workspaceTab().locator('[data-workspace-group="task"] [role="option"]').filter({ hasText: secret });
+  await row.waitFor({ timeout: 20_000 });
+  await until(async () => /已关闭 · 约.*小时后清理/.test(await row.innerText()), '关闭的任务没写多久后清理');
+  await press(row);
+  await fileRow(page, `${secret}.txt`).waitFor({ timeout: 30_000 });
 });

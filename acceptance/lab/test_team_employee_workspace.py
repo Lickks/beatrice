@@ -1,5 +1,6 @@
 """Team · 数字员工的工位（ADR-0028）：W-958 管理者拿一张只够工位的票进数字员工的工作区、开终端，够不着它的 HOME
-和别的能力；W-959 SSH 项目：用同一张票看靶机上的目录、开远程终端。
+和别的能力；W-959 SSH 项目：用同一张票看靶机上的目录、开远程终端；W-965 没跑过的 SSH 项目和登记的主机也在清单里，
+进了哪个目录、在哪开了终端记进改动记录。
 
 只经控制面 /team/v1、管理端 RPC 和节点对外接口；节点上的属主 docker exec 进节点容器、靶机上的属主 ssh 上去独立核对。
 W-958 要 docker exec，只在测试机上跑。
@@ -134,6 +135,50 @@ def test_manager_sees_employee_ssh_project_on_the_target(cp: Cp, me: Node) -> No
             assert host_id in [h["id"] for h in must(team("GET", base, me), "列主机")["hosts"]]
         finally:
             target_sh(f"rm -rf {root}")
+            must(team("DELETE", f"{base}/{host_id}", me), "删 SSH 主机")
+
+
+@pytest.mark.case("W-965")
+def test_workspace_lists_ssh_projects_before_any_run_and_records_where_i_went(cp: Cp, me: Node, tmp_account) -> None:
+    host_id = acc_name("sshhost")
+    acct = tmp_account()
+    member = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, acct.user_id)
+        emp = new_employee(me, sid, made, access="space")
+        base = f"/employees/{emp['id']}/ssh-hosts"
+        must(team("POST", base, me, {"id": host_id, "host": TARGET_HOST, "port": 22, "user": TARGET_USER,
+                                     "auth": "password", "secret": TARGET_PASSWORD}), "登记 SSH 主机")
+        try:
+            title = acc_name("proj")
+            directory = f"/home/{TARGET_USER}/{acc_name('emp-proj')}"
+            project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": title}), "建项目")
+            must(team("POST", f"/projects/{project['id']}/resources", me,
+                      {"kind": "ssh", "ref": {"host_id": host_id, "dir": directory}}), "挂 SSH 资源")
+
+            access = open_workspace(me, emp)
+            rows = [w for w in access["workspaces"] if w["kind"] == "project" and w["title"] == title]
+            assert len(rows) == 1, f"没跑过的 SSH 项目不在清单里: {access['workspaces']!r:.600}"
+            assert rows[0]["ssh"] == {"host": host_id, "dir": directory} and rows[0]["scratch"] is False
+            assert host_id in [h["id"] for h in access["ssh_hosts"]], "清单里没有它登记的 SSH 主机"
+            assert "default" not in [w["name"] for w in access["workspaces"]], "空的 default 还在清单里"
+            home = ticket(access).must("ssh_fs_list", {"host": host_id, "path": "~"})["path"]
+            assert home == f"/home/{TARGET_USER}", f"靶机家目录不对: {home}"
+
+            where = {"ssh": {"host": host_id, "dir": directory}, "title": title}
+            for action in ("dir", "terminal", "terminal"):
+                must(team("POST", f"/employees/{emp['id']}/workspace-events", me, {"action": action, **where}),
+                     "记工位操作")
+            revs = must(team("GET", f"/employees/{emp['id']}/revisions", me), "改动记录")["revisions"]
+            got = sorted((x["action"], x["actor_id"], x["new"]["host"], x["new"]["dir"]) for x in revs
+                         if x["action"] in ("workspace_dir", "workspace_terminal"))
+            mine = me.login["user"]["id"]
+            assert got == [("workspace_dir", mine, host_id, directory),
+                           ("workspace_terminal", mine, host_id, directory)], f"改动记录不对: {got}"
+
+            r = team("POST", f"/employees/{emp['id']}/workspace-events", member, {"action": "dir", **where})
+            assert (r.status, r.code) == (403, "team_employee_manage_forbidden")
+        finally:
             must(team("DELETE", f"{base}/{host_id}", me), "删 SSH 主机")
 
 
