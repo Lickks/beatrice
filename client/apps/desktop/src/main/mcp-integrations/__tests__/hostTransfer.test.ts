@@ -62,11 +62,7 @@ describe('serverTarget', () => {
 });
 
 describe('createAwbServerFiles', () => {
-  it('names an old execution node instead of a bare 404', async () => {
-    fakeClient.fsOperatorGet.mockRejectedValueOnce(new AwbHttpError('fs_download failed (404)', 'fs_download', 404));
-    await expect(createAwbServerFiles(() => 'awb://proj').get('a', async () => undefined)).rejects.toThrow(
-      /版本过低/,
-    );
+  it('passes the Server error through', async () => {
     fakeClient.fsOperatorGet.mockRejectedValueOnce(new AwbHttpError('not found', 'fs_not_found', 404));
     await expect(createAwbServerFiles(() => 'awb://proj').get('a', async () => undefined)).rejects.toThrow(
       'not found',

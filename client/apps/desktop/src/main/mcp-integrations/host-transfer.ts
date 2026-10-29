@@ -15,7 +15,6 @@ import {
   captureBoundAwbFsContext,
   getAwbUploadMaxBytes,
 } from '../awb/fsBridge.js';
-import { AwbHttpError } from '../awb/httpClient.js';
 
 export interface HostServerFiles {
   maxUploadBytes(): Promise<number>;
@@ -63,14 +62,7 @@ function transferDeadline(timeoutMs: number): { signal: AbortSignal; done(): voi
   };
 }
 
-/** 新接口自己会回的 404:文件不存在、工作区不存在。 */
-const KNOWN_NOT_FOUND_CODES = new Set(['fs_not_found', 'not_found']);
-
 function explain(err: unknown): Error {
-  // 没这两个接口的旧执行节点回的是框架的 404,错误码是客户端兜底填的。
-  if (err instanceof AwbHttpError && err.status === 404 && !KNOWN_NOT_FOUND_CODES.has(err.code)) {
-    return new Error('Server 执行节点版本过低，不支持 host_upload / host_download，需要升级执行节点');
-  }
   return err instanceof Error ? err : new Error(String(err));
 }
 
