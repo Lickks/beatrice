@@ -127,7 +127,7 @@ def test_subscription_success_uses_oauth_and_catalog_model_id(monkeypatch) -> No
     monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
     load_calls: list[bool] = []
 
-    def load_oauth(*, refresh_if_needed: bool) -> dict[str, str]:
+    def load_oauth(*, refresh_if_needed: bool, account: str) -> dict[str, str]:
         load_calls.append(refresh_if_needed)
         return {"accessToken": "oauth-secret", "refreshToken": "refresh-secret"}
 
