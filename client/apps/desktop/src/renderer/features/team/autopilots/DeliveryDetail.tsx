@@ -7,8 +7,9 @@
  * 每块超过 4 KiB 只显示前面、「复制」拿全文），底部是「重放」和不能重放的原因。
  * 这个功能上线前收到的投递没有存请求内容，详情里只有元信息。
  */
+import { useQuery } from '@tanstack/react-query';
 import { Check, ChevronDown, ChevronRight, Copy, RotateCcw, Webhook } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -16,9 +17,11 @@ import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-import { teamApi } from '../api';
+import { useTeamSpaceId } from '../nav';
+import { teamQueryClient } from '../query/client';
+import { autopilotDeliveryOptions } from '../query/pageQueries';
 import { Modal } from '../workflows/parts';
-import { autopilotPath, canReplay, formatShortDateTime, type AutopilotDelivery, type AutopilotRun } from './autopilotData';
+import { canReplay, formatShortDateTime, type AutopilotDelivery, type AutopilotRun } from './autopilotData';
 
 const TRUNCATE_AT = 4096;
 const SIGNATURE_TONE: Record<string, string> = {
@@ -92,19 +95,9 @@ export function DeliveryDetailDialog({ delivery, onOpenChange, canWrite, active,
   onReplay: (d: AutopilotRun) => Promise<boolean>;
 }) {
   const { t, i18n } = useTranslation('teamAutopilots');
-  const [detail, setDetail] = useState<AutopilotDelivery | null>(null);
+  const spaceId = useTeamSpaceId();
+  const detail = useQuery(autopilotDeliveryOptions(spaceId, delivery?.autopilot_id ?? '', delivery?.id ?? ''), teamQueryClient).data ?? null;
   const [replaying, setReplaying] = useState(false);
-  useEffect(() => {
-    setDetail(null);
-    if (!delivery) return;
-    let live = true;
-    teamApi.get<AutopilotDelivery>(`${autopilotPath(delivery.autopilot_id)}/runs/${encodeURIComponent(delivery.id)}`)
-      .then((d) => live && setDetail(d))
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [delivery]);
   if (!delivery) return null;
   const full: AutopilotRun & Partial<AutopilotDelivery> = detail ?? delivery;
   const contentType = (full.trigger_payload as { request?: { contentType?: string } } | null)?.request?.contentType;

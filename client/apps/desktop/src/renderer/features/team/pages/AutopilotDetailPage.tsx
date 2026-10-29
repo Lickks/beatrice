@@ -20,6 +20,7 @@
  * Webhook 投递（行上带「重放」和收到次数，点这一行开投递详情弹窗，见 `autopilots/DeliveryDetail.tsx`）、规则版本（暂停 / 恢复分开写）、协作者、
  * 红色的危险操作（删除 = 归档）。收到本自动化的 `autopilot:*` 或 `reset` 重取。
  */
+import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, Ban, ChevronDown, ChevronRight, Pencil, Play, Plus, RotateCcw, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -62,8 +63,9 @@ import { TriggersSection } from '../autopilots/TriggersSection';
 import { LoadFailed, Skeleton } from '../components/LoadStates';
 import { revealBottom } from '../components/scrollFollow';
 import { TeamPage } from '../components/TeamPage';
-import { useTeamEvents } from '../events';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { teamQueryClient } from '../query/client';
+import { autopilotDetailOptions, autopilotKeys, autopilotRunsOptions } from '../query/pageQueries';
 import { ActorAvatar, OptionsPicker } from '../issues/pickers';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import type { TeamRun } from '../issues/types';
@@ -180,6 +182,8 @@ const STATUS_TONE: Record<string, string> = {
   ignored: 'text-muted-foreground',
 };
 
+const NO_RUNS: AutopilotRun[] = [];
+
 export function AutopilotDetailPage() {
   const { t, i18n } = useTranslation('teamAutopilots');
   const { t: tRuns } = useTranslation('teamRuns');
@@ -191,15 +195,19 @@ export function AutopilotDetailPage() {
   const { space, members } = useSpace(spaceId);
   const employees = useEmployees(spaceId);
   const pickers = usePickerData(spaceId, employees, members, space?.name);
-  const [ap, setAp] = useState<Autopilot | null>(null);
-  const [missing, setMissing] = useState(false);
+  const query = useQuery(autopilotDetailOptions(spaceId, autopilotId), teamQueryClient);
+  const runsQuery = useQuery(autopilotRunsOptions(spaceId, autopilotId), teamQueryClient);
+  const ap: Autopilot | null = query.data ?? null;
+  const runs = runsQuery.data ?? NO_RUNS;
+  const errorStatus = query.error ? decodeTeamError(query.error).status : 0;
+  /** 404 / 403：没有这条自动化或没权限 */
+  const missing = errorStatus === 404 || errorStatus === 403;
   /** 没拿到自动化、又不是 404（断网 / 服务端出错）：给「重试」 */
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadError = query.error && !missing ? autopilotErrorText(t, query.error) : null;
   /** 「仅运行」那次运行的转录弹窗 */
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
   /** 「已跳过」那一行是否展开 */
   const [skippedOpen, setSkippedOpen] = useState(false);
-  const [runs, setRuns] = useState<AutopilotRun[]>([]);
   /** 编辑弹窗；focus 给了就打开后直接展开那一项（「去关联项目」） */
   const [editing, setEditing] = useState<{ focus?: 'project' } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -215,21 +223,8 @@ export function AutopilotDetailPage() {
   const focusHistory = (useLocation().state as { focus?: string } | null)?.focus === 'history';
 
   const base = autopilotPath(autopilotId);
-  const load = useCallback(() => {
-    teamApi
-      .get<Autopilot>(base)
-      .then((value) => {
-        setAp(value);
-        setMissing(false);
-        setLoadError(null);
-      })
-      .catch((error) => {
-        const e = decodeTeamError(error);
-        if (e.status === 404 || e.status === 403) setMissing(true);
-        else setLoadError(autopilotErrorText(t, e));
-      });
-    teamApi.get<AutopilotRun[]>(`${base}/runs`).then((r) => setRuns(Array.isArray(r) ? r : [])).catch(() => setRuns([]));
-  }, [base, t]);
+  /** 改完让这条自动化的详情、运行历史和列表一起重取 */
+  const load = useCallback(() => void teamQueryClient.invalidateQueries({ queryKey: autopilotKeys.all(spaceId) }), [spaceId]);
   /** 修复入口：去项目详情改仓库地址（项目页按 `?fix=repo` 打开仓库设置），或打开编辑展开「关联项目」 */
   const openFix = (fix: RepoFix, projectId: string | null) => (fix === 'repo'
     ? navigate(`${teamPath(spaceId, `projects/${projectId}`)}?fix=repo`)
@@ -261,15 +256,10 @@ export function AutopilotDetailPage() {
     setRetrying((m) => Object.fromEntries(Object.entries(m).filter(([id]) => !done.some((r) => r.id === id))));
     // 只在运行记录变了时看；ap 取当时的就够
   }, [runs, t, tRuns]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(load, [load]);
   const loaded = ap !== null;
   useEffect(() => {
     if (focusHistory && loaded) document.getElementById(HISTORY_ID)?.scrollIntoView({ block: 'start' });
   }, [focusHistory, loaded]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset') load();
-    else if (e.type.startsWith('autopilot:') && (e.payload as { autopilot_id?: string })?.autopilot_id === autopilotId) load();
-  });
 
   /** 标题行的「自动化 ›」面包屑，点它回列表 */
   const crumb = (leaf?: ReactNode) => (
@@ -289,7 +279,7 @@ export function AutopilotDetailPage() {
   if (!ap) {
     return (
       <TeamPage title={crumb()}>
-        {loadError ? <LoadFailed message={loadError} onRetry={() => { setLoadError(null); load(); }} /> : <DetailSkeleton />}
+        {loadError ? <LoadFailed message={loadError} onRetry={() => void query.refetch()} /> : <DetailSkeleton />}
       </TeamPage>
     );
   }

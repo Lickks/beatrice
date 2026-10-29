@@ -14,8 +14,10 @@
  * 照 Multica autopilot-list-actions，它的「在新标签页打开」没做（Team 没有标签页，见 ADR-0025）。
  * 名称格最前面是勾选框（不单占一列），勾选后底部浮条照 Multica autopilot-list-actions「暂停」「恢复」「删除」，逐条调单条接口，没写权限的跳过。
  */
+import { useQuery } from '@tanstack/react-query';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { MoreHorizontal, Pause, Play, Plus, Trash2, Zap } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -35,7 +37,6 @@ import { AutopilotDialog, TemplateGrid, usePickerData, type Template } from '../
 import {
   autopilotErrorText,
   autopilotPath,
-  autopilotsPath,
   failureText,
   formatShortDateTime,
   RUN_DOT,
@@ -60,9 +61,10 @@ import {
 import { useContextMenu } from '../components/contextMenu';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
-import { useTeamEvents } from '../events';
 import { ActorAvatar } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { teamQueryClient } from '../query/client';
+import { autopilotKeys, autopilotListOptions } from '../query/pageQueries';
 import { useSpace } from '../spaces/useSpace';
 import { useNarrowWindow } from '../useNarrowWindow';
 import { useEmployees } from '../squads/squadData';
@@ -101,6 +103,9 @@ const DIMS = {
   trigger: (a: Autopilot) => [...new Set(a.triggers.map((tr) => tr.kind))],
 };
 
+/** 表格行固定高度（窄窗口名称格两行也放得下） */
+const ROW_HEIGHT = 56;
+
 export function AutopilotsPage() {
   const { t, i18n } = useTranslation('teamAutopilots');
   const { t: tRuns } = useTranslation('teamRuns');
@@ -112,10 +117,15 @@ export function AutopilotsPage() {
   const { space, members } = useSpace(spaceId);
   const employees = useEmployees(spaceId);
   const pickers = usePickerData(spaceId, employees, members, space?.name);
-  const [rows, setRows] = useState<Autopilot[] | null>(null);
-  /** 第一次加载失败的原因（已经有列表时重取失败只 toast，不换掉列表） */
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const loadedRef = useRef(false);
+  const query = useQuery(autopilotListOptions(spaceId), teamQueryClient);
+  const rows: Autopilot[] | null = query.data ?? null;
+  /** 第一次加载失败的原因（已经有列表时重取失败不换掉列表） */
+  const loadError = rows === null && query.error ? autopilotErrorText(t, query.error) : null;
+  const setRows = useCallback(
+    (update: (list: Autopilot[] | undefined) => Autopilot[] | undefined) =>
+      void teamQueryClient.setQueryData<Autopilot[]>(autopilotKeys.list(spaceId), update),
+    [spaceId],
+  );
   // 行上右键弹「⋯」那份菜单：整张表一份，记住右键的是哪一条
   const ctx = useContextMenu();
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -162,27 +172,23 @@ export function AutopilotsPage() {
       { key: 'trigger', label: t('table.trigger'), options: [...triggers].map(([k, n]) => ({ value: k, label: t(`triggerKind.${k}`), trailing: countTrailing(n) })) },
     ].filter((d) => d.options.length > 0);
   }, [scopeRows, t]);
+  // 行高固定，只渲染可视区附近的行（自动化多到几百条时不卡）
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const virtual = useVirtualizer({
+    count: shown.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 10,
+  });
+  const virtualRows = virtual.getVirtualItems();
+  const padTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
+  const padBottom = virtualRows.length > 0 ? virtual.getTotalSize() - virtualRows[virtualRows.length - 1].end : 0;
   const sel = useSelection(shown.map((a) => a.id));
   const picked = shown.filter((a) => sel.selected.has(a.id));
   const writable = picked.filter((a) => a.can_write !== false);
 
-  const load = useCallback(() => {
-    teamApi
-      .get<Autopilot[]>(autopilotsPath(spaceId))
-      .then((list) => {
-        loadedRef.current = true;
-        setLoadError(null);
-        setRows(Array.isArray(list) ? list : []);
-      })
-      .catch((error) => {
-        if (loadedRef.current) toast.error(autopilotErrorText(t, error));
-        else setLoadError(autopilotErrorText(t, error));
-      });
-  }, [spaceId, t]);
-  useEffect(load, [load]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset' || (e.type.startsWith('autopilot:') && e.space_id === spaceId)) load();
-  });
+  /** 改完让自动化列表和详情一起重取 */
+  const load = useCallback(() => void teamQueryClient.invalidateQueries({ queryKey: autopilotKeys.all(spaceId) }), [spaceId]);
 
   const open = (id: string) => navigate(teamPath(spaceId, `autopilots/${id}`));
   /** 上次运行：建了任务去任务，否则去详情并滚到运行历史 */
@@ -218,7 +224,7 @@ export function AutopilotsPage() {
     );
   };
   const setStatus = async (a: Autopilot, active: boolean) => {
-    setRows((list) => list?.map((x) => (x.id === a.id ? { ...x, status: active ? 'active' : 'paused' } : x)) ?? list);
+    setRows((list) => list?.map((x) => (x.id === a.id ? { ...x, status: active ? 'active' : 'paused' } : x)));
     try {
       await teamApi.patch(autopilotPath(a.id), { status: active ? 'active' : 'paused' });
       toast.success(active ? t('detail.resumed') : t('detail.paused'));
@@ -342,7 +348,7 @@ export function AutopilotsPage() {
       count={count != null ? t('page.count', { count }) : undefined}
       actions={newButton}
     >
-      <div className="flex flex-col gap-3 px-6 py-4">
+      <div className="flex h-full flex-col gap-3 px-6 py-4">
         <SegmentedControl
           aria-label={t('page.tabs')}
           value={tab}
@@ -360,7 +366,7 @@ export function AutopilotsPage() {
           </>
         ) : loading ? (
           loadError
-            ? <LoadFailed message={loadError} onRetry={() => { setLoadError(null); load(); }} />
+            ? <LoadFailed message={loadError} onRetry={() => void query.refetch()} />
             : <SkeletonRows rows={6} />
         ) : empty ? (
           <div className="flex flex-col items-center px-5 py-12">
@@ -405,7 +411,7 @@ export function AutopilotsPage() {
             {shown.length === 0 ? (
               <p className="py-12 text-center text-13 text-muted-foreground">{t('page.noMatch')}</p>
             ) : (
-              <div className={cn(SETTINGS_CARD_CLASS, 'overflow-x-auto')}>
+              <div ref={scrollRef} className={cn(SETTINGS_CARD_CLASS, 'min-h-0 overflow-auto')}>
                 <table className="w-full table-fixed" style={{ minWidth }}>
                   <colgroup>
                     {cols.map((c) => <col key={c} style={c === 'name' ? undefined : { width: colWidth(c) + (c === lastCol ? MENU_WIDTH : 0) }} />)}
@@ -433,7 +439,9 @@ export function AutopilotsPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {shown.map((a) => {
+                    {padTop > 0 && <tr aria-hidden style={{ height: padTop }}><td colSpan={cols.length} /></tr>}
+                    {virtualRows.map((v) => {
+                      const a = shown[v.index];
                       const box = (
                         <span className="inline-flex shrink-0" onClick={(e) => e.stopPropagation()}>
                           <SelectBox checked={sel.selected.has(a.id)} label={tl('list.select', { name: a.title })} onChange={() => sel.toggle(a.id)} />
@@ -484,7 +492,7 @@ export function AutopilotsPage() {
                         created: formatShortDateTime(a.created_at, i18n.language),
                       };
                       return (
-                        <tr key={a.id} onClick={() => open(a.id)}
+                        <tr key={a.id} style={{ height: ROW_HEIGHT }} onClick={() => open(a.id)}
                           onContextMenu={a.can_write !== false ? (e) => {
                             setMenuId(a.id);
                             ctx.onContextMenu(e);
@@ -514,6 +522,7 @@ export function AutopilotsPage() {
                         </tr>
                       );
                     })}
+                    {padBottom > 0 && <tr aria-hidden style={{ height: padBottom }}><td colSpan={cols.length} /></tr>}
                   </tbody>
                 </table>
               </div>

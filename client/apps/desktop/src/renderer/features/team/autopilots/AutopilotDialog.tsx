@@ -12,6 +12,7 @@
  * 两条以上请去详情页「触发器」逐条改。Webhook 触发器的增删改在详情页。
  */
 import * as Dialog from '@radix-ui/react-dialog';
+import { useQuery } from '@tanstack/react-query';
 import {
   BarChart3,
   Bug,
@@ -45,6 +46,8 @@ import { useMentionPicker } from '../issues/detail/useMentionPicker';
 import { DIALOG_ICON_BUTTON } from '../issues/DialogHeader';
 import { ActorAvatar, OptionsPicker } from '../issues/pickers';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
+import { teamQueryClient } from '../query/client';
+import { projectListOptions, squadListOptions } from '../query/queries';
 import type { SpaceMember } from '../spaces/useSpace';
 import type { TeamEmployeeLite } from '../squads/squadData';
 import {
@@ -141,15 +144,13 @@ export interface PickerData {
   spaceName: string;
 }
 
-/** 执行者、项目、成员目录；收到 reset 之外不需要实时。 */
+const NO_SQUADS: PickerData['squads'] = [];
+const NO_PROJECTS: PickerData['projects'] = [];
+
+/** 执行者、项目、成员目录：小队和项目读共用的列表缓存，别处改了这里自动跟着变。 */
 export function usePickerData(spaceId: string, employees: TeamEmployeeLite[], members: SpaceMember[], spaceName = ''): PickerData {
-  const [squads, setSquads] = useState<PickerData['squads']>([]);
-  const [projects, setProjects] = useState<PickerData['projects']>([]);
-  useEffect(() => {
-    const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
-    teamApi.get<PickerData['squads']>(`${base}/squads`).then((r) => setSquads(Array.isArray(r) ? r : [])).catch(() => setSquads([]));
-    teamApi.get<PickerData['projects']>(`${base}/projects`).then((r) => setProjects(Array.isArray(r) ? r : [])).catch(() => setProjects([]));
-  }, [spaceId]);
+  const squads = useQuery(squadListOptions(spaceId), teamQueryClient).data ?? NO_SQUADS;
+  const projects = useQuery(projectListOptions(spaceId), teamQueryClient).data ?? NO_PROJECTS;
   return { employees, squads, projects, members: members.filter((m) => m.kind !== 'ai'), spaceName };
 }
 

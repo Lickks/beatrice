@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../query/client';
+import { mockViewport } from './virtualViewport';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), del: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn(async () => true));
 const navigate = vi.hoisted(() => vi.fn());
@@ -78,6 +79,7 @@ function serve(routes: Record<string, unknown>) {
 
 beforeEach(() => {
   teamQueryClient.clear();
+  mockViewport();
   localStorage.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
@@ -93,6 +95,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('schedule mapping', () => {
@@ -582,6 +585,7 @@ describe('AutopilotDetailPage repair entry and links', () => {
     ]));
     expect(api.patch.mock.calls[0][1]).toEqual({ cron_expression: '30 18 * * *', timezone: 'Asia/Shanghai' });
     cleanup();
+    teamQueryClient.clear();
 
     serve({ '/team/v1/autopilots/a1': autopilot({ triggers: [trigger({}), trigger({ id: 'tr2' })] }), '/team/v1/autopilots/a1/runs': [] });
     renderDetail();
@@ -738,7 +742,7 @@ describe('AutopilotsPage load states and row menu', () => {
       return [autopilot()];
     });
     render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
-    const retry = await screen.findByRole('button', { name: 'state.retry' });
+    const retry = await screen.findByRole('button', { name: 'state.retry' }, { timeout: 4000 });
     expect(screen.queryByText('templates.daily_news.title')).toBeNull();
     fail = false;
     fireEvent.click(retry);
@@ -838,6 +842,7 @@ describe('AutopilotDetailPage load states, execution log and skipped group', () 
     renderDetail();
     expect(await screen.findByText('detail.notFound')).toBeTruthy();
     cleanup();
+    teamQueryClient.clear();
     let fail = true;
     api.get.mockImplementation(async (path: string) => {
       if (path === '/team/v1/autopilots/a1') {
@@ -847,7 +852,7 @@ describe('AutopilotDetailPage load states, execution log and skipped group', () 
       return base(path);
     });
     renderDetail();
-    const retry = await screen.findByRole('button', { name: 'state.retry' });
+    const retry = await screen.findByRole('button', { name: 'state.retry' }, { timeout: 4000 });
     expect(screen.queryByText('detail.notFound')).toBeNull();
     fail = false;
     fireEvent.click(retry);

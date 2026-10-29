@@ -6,7 +6,7 @@
 import type { QueryKey } from '@tanstack/react-query';
 
 import type { Rule } from './realtime';
-import { quickActionKeys, skillKeys, templateKeys, vcsKeys } from './pageQueries';
+import { autopilotKeys, quickActionKeys, skillKeys, templateKeys, vcsKeys } from './pageQueries';
 
 const payloadOf = (event: { payload?: unknown }) => (event.payload ?? {}) as Record<string, unknown>;
 
@@ -43,4 +43,5 @@ export const PAGE_RULES: Rule[] = [
       return s && id ? [vcsKeys.pullRequests(s, id)] : [];
     },
   },
+  { prefix: 'autopilot:', keys: (s) => inSpace(s, autopilotKeys.all) },
 ];

@@ -7,7 +7,8 @@
  */
 import { queryOptions } from '@tanstack/react-query';
 
-import { qs, teamApi } from '../api';
+import { decodeTeamError, qs, teamApi } from '../api';
+import type { Autopilot, AutopilotDelivery, AutopilotRun } from '../autopilots/autopilotData';
 import { mcpApi } from '../mcp/mcp';
 import type { EmployeeSkill, LocalSkill, SkillVersion, SkillVersionDetail, TeamSkill, TeamSkillDetail } from '../skills/skills';
 import type { QuickAction } from '../quick-actions/model';
@@ -200,4 +201,46 @@ export const quickActionListOptions = (spaceId: string, includeArchived: boolean
     queryFn: async () =>
       array(await teamApi.get<QuickAction[]>(`${base(spaceId)}/quick-actions${qs({ include_archived: includeArchived || undefined })}`)),
     enabled: !!spaceId,
+  });
+
+// ---------------------------------------------------------------------------
+// 自动化
+// ---------------------------------------------------------------------------
+
+export const autopilotKeys = {
+  all: (spaceId: string) => ['workspaces', spaceId, 'autopilots'] as const,
+  list: (spaceId: string) => ['workspaces', spaceId, 'autopilots', 'list'] as const,
+  detail: (spaceId: string, id: string) => ['workspaces', spaceId, 'autopilots', 'detail', id] as const,
+  runs: (spaceId: string, id: string) => ['workspaces', spaceId, 'autopilots', 'runs', id] as const,
+  delivery: (spaceId: string, id: string, runId: string) => ['workspaces', spaceId, 'autopilots', 'delivery', id, runId] as const,
+};
+export const autopilotListOptions = (spaceId: string) =>
+  queryOptions({
+    queryKey: autopilotKeys.list(spaceId),
+    queryFn: async () => array(await teamApi.get<Autopilot[]>(`${base(spaceId)}/autopilots`)),
+    enabled: !!spaceId,
+  });
+/** 404 / 403 是「没有或没权限」，重试没用 */
+const retryUnlessGone = (count: number, error: unknown) => {
+  const status = decodeTeamError(error).status;
+  return status !== 404 && status !== 403 && count < 1;
+};
+export const autopilotDetailOptions = (spaceId: string, id: string) =>
+  queryOptions({
+    queryKey: autopilotKeys.detail(spaceId, id),
+    queryFn: () => teamApi.get<Autopilot>(`/team/v1/autopilots/${encodeURIComponent(id)}`),
+    enabled: !!spaceId && !!id,
+    retry: retryUnlessGone,
+  });
+export const autopilotRunsOptions = (spaceId: string, id: string) =>
+  queryOptions({
+    queryKey: autopilotKeys.runs(spaceId, id),
+    queryFn: async () => array(await teamApi.get<AutopilotRun[]>(`/team/v1/autopilots/${encodeURIComponent(id)}/runs`)),
+    enabled: !!spaceId && !!id,
+  });
+export const autopilotDeliveryOptions = (spaceId: string, id: string, runId: string) =>
+  queryOptions({
+    queryKey: autopilotKeys.delivery(spaceId, id, runId),
+    queryFn: () => teamApi.get<AutopilotDelivery>(`/team/v1/autopilots/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}`),
+    enabled: !!spaceId && !!id && !!runId,
   });
