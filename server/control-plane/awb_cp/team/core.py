@@ -240,6 +240,7 @@ class JobRunner:
 USER_TOOLS = frozenset({
     "space_list", "space_get", "space_member_list", "space_create", "space_update", "space_member_invite",
     "user_profile_get", "user_profile_update",
+    "repo_list", "repo_add", "repo_remove", "repo_checkout",
     "space_mcp_add", "space_mcp_list", "space_mcp_remove", "space_mcp_update",
     "employee_mcp_add", "employee_mcp_disable", "employee_mcp_enable", "employee_mcp_list", "employee_mcp_remove",
     "issue_assign", "issue_cancel_task", "issue_children", "issue_create", "issue_get", "issue_list",

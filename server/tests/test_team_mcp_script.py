@@ -57,6 +57,8 @@ class FakeNode:
         if name == "attachment_download":
             return 200, {"result": {"filename": "../evil/report.txt", "blob_id": "b1",
                                     "content_base64": base64.b64encode(b"file body").decode()}}
+        if name == "repo_checkout":
+            return 200, {"result": {"url": args["url"], "checkout": {"url": args["url"], "ref": args.get("ref", "")}}}
         return 200, {"result": {"echo": name, "args": args}}
 
 
@@ -133,3 +135,34 @@ def test_bad_token_and_missing_config(tmp_path: Path) -> None:
     assert payload(out[1])["code"] == "team_run_token_invalid" and "trt_wrong" not in stdout
     out, _, _ = run_session([call(1, "issue_get", {})], {"BEATRICE_TEAM_URL": "", "BEATRICE_TEAM_TOKEN": ""}, tmp_path)
     assert payload(out[1])["code"] == "UNAVAILABLE"
+
+
+def test_repo_checkout_clones_into_working_directory(tmp_path: Path) -> None:
+    """Solo 会话的 repo_checkout：控制面只回 checkout，clone 在脚本这边做（相对工作目录）。"""
+    origin = tmp_path / "origin" / "app"
+    origin.mkdir(parents=True)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "init", "-q", "-b", "main"], cwd=origin, check=True)
+    (origin / "a.txt").write_text("one")
+    subprocess.run([*git, "add", "."], cwd=origin, check=True)
+    subprocess.run([*git, "commit", "-qm", "one"], cwd=origin, check=True)
+    subprocess.run([*git, "tag", "v1"], cwd=origin, check=True)
+    work = tmp_path / "work"
+    work.mkdir()
+    node = FakeNode()
+    env = {"BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": TOKEN}
+    out, _, _ = run_session([call(1, "repo_checkout", {"url": str(origin), "ref": "v1"}),
+                             call(2, "repo_checkout", {"url": str(origin), "dir": "again"}),
+                             call(4, "repo_checkout", {"url": "-oops"}),
+                             call(5, "repo_checkout", {"url": str(origin), "dir": "../escape"})], env, work)
+    # 调用是并发处理的，已有同名 git 目录的那次要等前面 clone 完再发：fetch 后切 ref
+    again, _, _ = run_session([call(3, "repo_checkout", {"url": str(origin), "ref": "v1"})], env, work)
+    out[3] = again[3]
+    first = payload(out[1])
+    assert first.get("path") == str(work / "app") and "checkout" not in first, first
+    assert (work / "app" / "a.txt").read_text() == "one"
+    assert payload(out[2]).get("path") == str(work / "again"), payload(out[2])
+    assert payload(out[3]).get("path") == str(work / "app"), payload(out[3])
+    assert payload(out[4])["code"] == "INVALID_ARGS"
+    assert payload(out[5])["path"] == str(work / "escape")  # dir 只取最后一段，出不了工作目录
+    assert not (tmp_path / "escape").exists()

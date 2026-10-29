@@ -86,13 +86,14 @@ def test_employee_only_tools_are_hidden_and_unknown() -> None:
     assert {"space_list", "issue_create"} <= names
     # 用户在界面上能做的都开放：附件、员工、小队、技能、自动化
     assert {"attachment_upload", "attachment_download", "employee_create", "employee_update", "employee_env_set",
-            "squad_create", "squad_member_set_role", "skill_create", "autopilot_create"} <= names
-    for hidden in ("issue_wakeup_create", "goal_create", "chat_history", "repo_checkout", "squad_activity",
+            "squad_create", "squad_member_set_role", "skill_create", "autopilot_create",
+            "repo_list", "repo_add", "repo_remove", "repo_checkout"} <= names
+    for hidden in ("issue_wakeup_create", "goal_create", "chat_history", "squad_activity",
                    "space_delete", "space_member_add", "space_member_set_role"):
         assert hidden not in names
         r = e.call(token, hidden)
         assert r.status_code == 404 and r.json()["code"] == "UNKNOWN_TOOL", hidden
-    assert not {n for n in names if n.startswith(("issue_wakeup", "goal_", "chat_", "repo_"))}
+    assert not {n for n in names if n.startswith(("issue_wakeup", "goal_", "chat_"))}
     issue_tool = next(t for t in e.list_tools(token, "issue")["tools"] if t["name"] == "issue_get")
     assert "space" in issue_tool["input_schema"]["properties"]
     space_list = next(t for t in e.list_tools(token, "space")["tools"] if t["name"] == "space_list")

@@ -15,7 +15,8 @@ Solo 会话（用户本人的 AI）用 ``--session <会话 id>`` 起：地址和
 可用的工具由控制面按令牌身份决定，工具多带一个 ``space`` 参数。
 
 ``attachment_upload`` / ``employee_avatar`` 的 ``path`` 与 ``attachment_download`` 的落盘在这里做（相对工作目录），
-免得文件内容经模型上下文来回搬。
+免得文件内容经模型上下文来回搬。Solo 会话的 ``repo_checkout`` 也在这里做：控制面只认出已登记的仓库并回 ``checkout``，
+``git clone`` 在会话工作目录里跑（awb:// 与 ssh:// 项目的 agent 都在节点工作区里，凭据用引擎进程自己的环境）。
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import subprocess
 import sys
 import threading
 import urllib.error
@@ -32,6 +34,7 @@ SERVER_NAME = "beatrice_team"
 SERVER_VERSION = "1.0.0"
 DEFAULT_PROTOCOL = "2025-06-18"
 TIMEOUT_SEC = 120
+GIT_TIMEOUT_SEC = 600
 MAX_FILE_BYTES = 20 * 1024 * 1024
 CATEGORIES = ["issue", "comment", "project", "label", "property", "space", "employee", "skill", "squad",
               "autopilot", "wakeup", "attachment", "chat", "repo", "goal", "mcp", "user"]
@@ -179,6 +182,39 @@ def save_download(args: dict, result):
     return {**{k: v for k, v in result.items() if k != "content_base64"}, "path": target}
 
 
+def git(*argv: str, cwd: str | None = None) -> None:
+    try:
+        done = subprocess.run(["git", *argv], cwd=cwd, capture_output=True, text=True, timeout=GIT_TIMEOUT_SEC,
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ToolError(f"git {argv[0]} failed: {error}", "INTERNAL") from None
+    if done.returncode:
+        raise ToolError(f"git {argv[0]} failed: {(done.stderr or done.stdout).strip()[-500:]}", "INTERNAL")
+
+
+def run_checkout(args: dict, result):
+    """``repo_checkout`` 的 Solo 一支：在工作目录里 clone（已有同名 git 目录就 fetch），再切到 ref。"""
+    spec = result.get("checkout") if isinstance(result, dict) else None
+    if not spec:
+        return result
+    url, ref = str(spec["url"]), str(spec.get("ref") or "")
+    if url.startswith("-") or ref.startswith("-"):
+        raise ToolError("invalid repository url or ref", "INVALID_ARGS")
+    name = os.path.basename(str(args.get("dir") or "").rstrip("/")) or os.path.basename(url.rstrip("/")).removesuffix(".git")
+    if not name or name in (".", ".."):
+        raise ToolError("cannot derive a directory name; pass dir", "INVALID_ARGS")
+    target = os.path.abspath(name)
+    if os.path.isdir(os.path.join(target, ".git")):
+        git("fetch", "--all", "--prune", cwd=target)
+    elif os.path.exists(target) and os.listdir(target):
+        raise ToolError(f"{target} exists and is not a git checkout; pass another dir", "INVALID_ARGS")
+    else:
+        git("clone", "--", url, target)
+    if ref:
+        git("checkout", ref, "--", cwd=target)
+    return {**{k: v for k, v in result.items() if k != "checkout"}, "path": target}
+
+
 def text_result(value, is_error: bool = False) -> dict:
     result = {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}]}
     if is_error:
@@ -213,6 +249,8 @@ def call_tool(arguments: dict):
     result = post("tool", {"name": name, "args": args})
     if name == "attachment_download":
         result = save_download(args, result)
+    elif name == "repo_checkout":
+        result = run_checkout(args, result)
     return result
 
 

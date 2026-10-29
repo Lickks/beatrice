@@ -216,6 +216,20 @@ def test_repo_add_remove_for_both_identities() -> None:
     assert project["title"] == "App"
 
 
+def test_member_repo_tools_and_checkout_spec() -> None:
+    e = Env()
+    token = e.solo_token()
+    e.ok(token, "project_create", {"title": "App"})
+    e.ok(token, "repo_add", {"project_id": "App", "url": URL, "ref": "dev"})
+    spec = e.ok(token, "repo_checkout", {"url": URL})
+    assert spec["checkout"] == {"url": URL, "ref": "dev"}
+    assert e.ok(token, "repo_checkout", {"url": URL, "ref": "v1"})["checkout"]["ref"] == "v1"
+    e.fail(token, "repo_checkout", {"url": "https://example.com/other.git"}, 404, "team_resource_not_found")
+    bob = e.solo_token(e.bob, "bob-session")
+    e.fail(bob, "repo_add", {"project_id": "App", "url": "https://example.com/x/y.git"}, 403, "team_admin_required")
+    assert e.ok(token, "repo_remove", {"url": URL}) == {"deleted": 1}
+
+
 def test_employee_checkout_still_returns_instructions() -> None:
     e = Env()
     token, _ = e.token()
