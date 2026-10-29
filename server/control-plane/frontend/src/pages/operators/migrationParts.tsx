@@ -113,13 +113,13 @@ export function MigrationProgress({ migration }: { migration: OperatorMigration 
   const rate = elapsed >= 2 ? (done - first.current.done) / elapsed : 0;
   const percent = Math.floor((done / total) * 100);
   return (
-    <div className="quota-row mt-8">
-      <div className="row between">
+    <div className="acc-prog">
+      <div className="acc-prog-head">
+        <strong>{percent}%</strong>
         <span>
           {bytes(done)} / {bytes(total)}
           {rate > 0 ? ` · ${bytes(rate)}/s · 约剩 ${duration((total - done) / rate)}` : ""}
         </span>
-        <strong>{percent}%</strong>
       </div>
       <progress max={100} value={percent} />
     </div>

@@ -1,5 +1,5 @@
-// 没选中账号时右侧的总览：几个计数 + 需要处理的账号。
-import { Card } from "../../components/ui";
+// 没选中账号时右侧的总览：关键数字 + 需要关注的账号。
+import { Section, Stat, Stats } from "../../components/ui";
 import { isAi, lifecycleOf, QUOTA_TIGHT_PERCENT, sessionCountTotal, workspaceCount, type OperatorRow } from "../operatorShared";
 
 export default function Summary({
@@ -14,14 +14,6 @@ export default function Summary({
   const ai = rows.filter(isAi).length;
   const unassigned = rows.filter((row) => !row.home_node_id);
   const tight = rows.filter((row) => (quotaPct[row.id] ?? 0) >= QUOTA_TIGHT_PERCENT);
-  const cells: Array<[string, string | number, string?]> = [
-    ["账号", rows.length],
-    ["真人 / 数字员工", `${rows.length - ai} / ${ai}`],
-    ["启用", rows.filter((row) => lifecycleOf(row) === "active").length],
-    ["未分配节点", unassigned.length],
-    ["工作区", rows.reduce((sum, row) => sum + workspaceCount(row), 0)],
-    ["运行中会话", sessionCountTotal(rows)],
-  ];
   const todo = [
     { title: "未分配节点", rows: unassigned, note: () => "" },
     { title: "5 小时额度紧张", rows: tight, note: (row: OperatorRow) => `${quotaPct[row.id]}%` },
@@ -29,29 +21,33 @@ export default function Summary({
 
   return (
     <div className="acc-summary">
-      <Card pad={false}>
-        <div className="acc-summary-grid">
-          {cells.map(([label, value]) => (
-            <div className="stat-cell" key={label}>
-              <div className="l">{label}</div>
-              <div className="v">{value}</div>
+      <Section>
+        <Stats>
+          <Stat label="账号" value={rows.length} />
+          <Stat label="真人 / 数字员工" value={`${rows.length - ai} / ${ai}`} />
+          <Stat label="启用" value={rows.filter((row) => lifecycleOf(row) === "active").length} />
+          <Stat label="未分配节点" value={unassigned.length} />
+          <Stat label="工作区" value={rows.reduce((sum, row) => sum + workspaceCount(row), 0)} />
+          <Stat label="运行中会话" value={sessionCountTotal(rows)} />
+        </Stats>
+      </Section>
+      {todo.length > 0 && (
+        <Section title="需要关注" desc="点一个账号直接进入详情">
+          {todo.map((group) => (
+            <div className="acc-todo-group" key={group.title}>
+              <h3 className="sub-title">{group.title} · {group.rows.length}</h3>
+              <div className="acc-todo">
+                {group.rows.slice(0, 8).map((row) => (
+                  <button key={row.id} type="button" className="secondary sm" onClick={() => onSelect(row.id)}>
+                    {row.username}{group.note(row) && <span className="muted"> {group.note(row)}</span>}
+                  </button>
+                ))}
+                {group.rows.length > 8 && <span className="muted">还有 {group.rows.length - 8} 个</span>}
+              </div>
             </div>
           ))}
-        </div>
-      </Card>
-      {todo.map((group) => (
-        <Card key={group.title}>
-          <div className="acc-todo-title">{group.title} <span className="muted">{group.rows.length}</span></div>
-          <div className="acc-todo">
-            {group.rows.slice(0, 8).map((row) => (
-              <button key={row.id} type="button" className="secondary sm" onClick={() => onSelect(row.id)}>
-                {row.username}{group.note(row) && <span className="muted"> {group.note(row)}</span>}
-              </button>
-            ))}
-            {group.rows.length > 8 && <span className="muted">还有 {group.rows.length - 8} 个</span>}
-          </div>
-        </Card>
-      ))}
+        </Section>
+      )}
       <p className="acc-pick-hint">← 从左侧选一个账号</p>
     </div>
   );

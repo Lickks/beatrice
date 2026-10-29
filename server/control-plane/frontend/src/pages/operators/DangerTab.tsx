@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { cleanupOperatorNodeData } from "../../api";
 import ConfirmDialog from "../../components/ConfirmDialog";
-import Block from "./Block";
+import { Section } from "../../components/ui";
 import { nodeLabelOf } from "./migrationParts";
 import type { DetailCtx } from "./types";
 
@@ -21,27 +21,38 @@ export default function DangerTab({ ctx }: { ctx: DetailCtx }) {
 
   return (
     <div className="acc-pane">
-      <Block title="数据清理">
-        <p className="muted">清理 {nodeName} 上勾选的范围，不可恢复，需输入账号名确认。</p>
-        <div className="cleanup-options">
-          {SCOPES.map(([scope, label]) => (
-            <label key={scope}><input type="checkbox" checked={scopes.includes(scope)} onChange={() => toggle(scope)} /><span>{label}</span></label>
-          ))}
-        </div>
-        <div className="row mt-8">
-          <button type="button" className="danger" disabled={ctx.busy || !scopes.length} onClick={() => setConfirmOpen(true)}>清理所选节点数据</button>
-        </div>
-      </Block>
+      <Section title="危险操作">
+        <div className="acc-danger-list">
+          <div className="acc-danger-row">
+            <div className="acc-danger-text">
+              <div className="acc-danger-title">清理节点数据</div>
+              <p>清理 {nodeName} 上勾选的范围，不可恢复，需输入账号名确认。</p>
+              <div className="cleanup-options">
+                {SCOPES.map(([scope, label]) => (
+                  <label key={scope}><input type="checkbox" checked={scopes.includes(scope)} onChange={() => toggle(scope)} /><span>{label}</span></label>
+                ))}
+              </div>
+            </div>
+            <button type="button" className="danger" disabled={ctx.busy || !scopes.length} onClick={() => setConfirmOpen(true)}>清理所选节点数据</button>
+          </div>
 
-      <Block title="仅停止运行时">
-        <p className="muted">不删数据，只停掉该账号在节点上的运行时进程，正在跑的任务会被中断。</p>
-        <button type="button" className="secondary" disabled={ctx.busy} onClick={() => ctx.confirm("stop")}>仅停止运行时</button>
-      </Block>
+          <div className="acc-danger-row">
+            <div className="acc-danger-text">
+              <div className="acc-danger-title">仅停止运行时</div>
+              <p>不删数据，只停掉该账号在节点上的运行时进程，正在跑的任务会被中断。</p>
+            </div>
+            <button type="button" className="secondary" disabled={ctx.busy} onClick={() => ctx.confirm("stop")}>仅停止运行时</button>
+          </div>
 
-      <Block title="永久删除账号" className="danger-block">
-        <p className="muted">连同归属节点上的全部数据一并删除，不可恢复。</p>
-        <button type="button" className="danger" disabled={ctx.busy} onClick={() => ctx.confirm("delete")}>永久删除账号</button>
-      </Block>
+          <div className="acc-danger-row">
+            <div className="acc-danger-text">
+              <div className="acc-danger-title err">永久删除账号</div>
+              <p>连同归属节点上的全部数据一并删除，不可恢复。</p>
+            </div>
+            <button type="button" className="danger" disabled={ctx.busy} onClick={() => ctx.confirm("delete")}>永久删除账号</button>
+          </div>
+        </div>
+      </Section>
 
       <ConfirmDialog
         open={confirmOpen}

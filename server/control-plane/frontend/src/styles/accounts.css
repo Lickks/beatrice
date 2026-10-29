@@ -2,13 +2,13 @@
 
 /* ── 外壳：铺满页头以下的整块区域，列表和详情各自滚动 */
 .acc-shell { margin: -16px -24px -48px; height: calc(100vh - 65px); display: grid; grid-template-columns: 320px minmax(0, 1fr); border-top: 1px solid var(--line); }
-.acc-detail { min-width: 0; overflow: auto; padding: 20px 24px 48px; }
+.acc-detail { min-width: 0; overflow: auto; padding: 24px 32px 56px; }
 .acc-detail > .empty-state { margin-top: 40px; }
-.acc-detail-inner { display: flex; flex-direction: column; gap: 14px; max-width: 1080px; }
+.acc-detail-inner { display: flex; flex-direction: column; gap: 24px; max-width: 960px; }
 .acc-back { display: none; align-self: flex-start; }
 
 /* ── 左列 */
-.acc-list { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--card-soft); }
+.acc-list { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--card-soft); }
 .acc-list-head { display: flex; align-items: center; gap: 6px; padding: 12px 12px 8px; justify-content: flex-end; }
 .acc-list-count { margin-right: auto; color: var(--t3); font-size: 12px; }
 .acc-list-tools { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 8px; }
@@ -23,7 +23,7 @@
 .acc-sec { border-radius: 10px; border: 1px solid transparent; margin-bottom: 4px; }
 .acc-sec.can-drop { border-color: var(--line); border-style: dashed; }
 .acc-sec.over { border-color: var(--t3); background: var(--hover); }
-.acc-sec-head { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--t3); font-size: 12px; font-weight: 500; text-align: left; cursor: pointer; }
+.acc-sec-head { display: flex; align-items: center; gap: 6px; width: 100%; height: 32px; margin-top: 8px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--t3); font-size: 12px; font-weight: 500; text-align: left; cursor: pointer; }
 .acc-sec-head:hover:not(:disabled) { background: var(--hover-soft); color: var(--t1); }
 .acc-caret { display: inline-block; width: 10px; font-size: 10px; transition: transform .12s; }
 .acc-caret.closed { transform: rotate(-90deg); }
@@ -32,13 +32,13 @@
 .acc-sec-empty { padding: 8px 10px 10px; font-size: 12px; color: var(--t4); }
 .acc-sec.over .acc-sec-empty { color: var(--t1); }
 
-.acc-row { position: relative; display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; cursor: pointer; user-select: none; }
+.acc-row { position: relative; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px; border-radius: 8px; cursor: pointer; user-select: none; }
 .acc-row:hover { background: var(--hover-soft); }
 .acc-row.on { background: var(--sel); }
 .acc-row.picked { background: var(--hover); }
 .acc-row.dim .acc-row-name, .acc-row.dim .ava { opacity: .6; }
 .acc-row.dragging { opacity: .4; }
-.acc-row .ava { width: 28px; height: 28px; }
+.acc-row .ava { width: 32px; height: 32px; }
 .acc-ck { position: absolute; left: 14px; top: 50%; width: 16px; height: 16px; margin-top: -8px; border: 1px solid var(--t5); border-radius: 4px; background: var(--card); opacity: 0; display: grid; place-items: center; font-size: 11px; line-height: 1; color: var(--cta-fg); cursor: pointer; }
 .acc-row:hover .acc-ck, .acc-ck.any, .acc-ck.on { opacity: 1; }
 .acc-ck.on { background: var(--cta); border-color: var(--cta); }
@@ -46,8 +46,9 @@
 .acc-row:hover .acc-ck:not(.on) + .ava, .acc-ck.any:not(.on) + .ava { visibility: hidden; }
 .acc-ck.on + .ava { visibility: hidden; }
 .acc-row-main { flex: 1; min-width: 0; }
-.acc-row-name { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--t1); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.acc-row-sub { font-size: 12px; color: var(--t4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acc-row-name b { font-weight: 500; }
+.acc-row-name { display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 1.4; color: var(--t1); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acc-row-sub { margin-top: 1px; font-size: 12px; line-height: 1.4; color: var(--t3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acc-sep { margin: 0 4px; }
 .acc-row-end { display: inline-flex; align-items: center; gap: 8px; flex: none; font-size: 12px; color: var(--t3); font-variant-numeric: tabular-nums; }
 .acc-row-end > span { display: inline-flex; align-items: center; gap: 4px; }
@@ -56,87 +57,83 @@
 .acc-row-end .dot.warn { background: var(--warn); }
 
 /* 批量条：贴在列表底部 */
-.acc-bulk { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--card); }
+.acc-bulk { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 10px 12px; background: var(--card); box-shadow: 0 -6px 16px rgba(0, 0, 0, .06); }
 .acc-bulk > span:first-child { margin-right: auto; font-size: 12px; color: var(--t2); }
 
 /* ── 右侧：无选中时的概览 */
-.acc-summary { display: flex; flex-direction: column; gap: 20px; max-width: 880px; }
-.acc-summary-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-.acc-summary-grid > * { outline: 1px solid var(--line); }
-.acc-summary-grid .stat-cell { background: var(--card); }
-.acc-todo-title { font-size: 13px; font-weight: 500; margin-bottom: 8px; }
-.acc-todo { display: flex; flex-wrap: wrap; gap: 6px; }
-.acc-pick-hint { margin: 8px 0 0; font-size: 13px; color: var(--t4); }
+.acc-summary { display: flex; flex-direction: column; gap: 28px; max-width: 960px; }
+.acc-todo-group + .acc-todo-group { margin-top: 20px; }
+.acc-todo-group .sub-title { margin: 0 0 10px; font-size: 12px; font-weight: 500; color: var(--t3); }
+.acc-todo { display: flex; flex-wrap: wrap; gap: 8px; }
+.acc-pick-hint { margin: 0; font-size: 13px; color: var(--t4); }
 
 /* ── 详情头 */
 .acc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .acc-head-main { display: flex; align-items: center; gap: 14px; min-width: 0; }
-.acc-head .ava.lg { width: 44px; height: 44px; font-size: 18px; }
+.acc-head .ava.lg { width: 48px; height: 48px; font-size: 20px; }
 .acc-head-id { min-width: 0; }
-.acc-head-id h2 { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 20px; font-weight: 600; }
+.acc-head-id h2 { margin: 0; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 20px; font-weight: 500; line-height: 1.3; }
 .acc-head-id h2 .st { font-size: 13px; font-weight: 400; }
-.acc-head-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; font-size: 12px; color: var(--t3); }
+.acc-head-meta { display: flex; flex-wrap: wrap; margin-top: 4px; font-size: 13px; color: var(--t3); }
+.acc-head-meta > span + span::before { content: "·"; margin: 0 8px; color: var(--t4); }
+.acc-head-meta .copyable.mono { font-size: 12px; }
 .acc-head-act { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .acc-head-act .btn { display: inline-flex; align-items: center; text-decoration: none; }
-.acc-more .inline-select-value { height: 32px; margin: 0; padding: 0 12px; border: 1px solid var(--line-strong); background: var(--card); color: var(--t1); }
+.acc-more .inline-select-value { height: 32px; margin: 0; padding: 0 12px; border: 1px solid var(--line-strong); background: var(--card); color: var(--t1); font-size: 13px; }
 .acc-more .inline-select-value:hover:not(:disabled) { background: var(--hover); }
 .acc-more .inline-select-chev { opacity: 1; }
 .acc-more .inline-select-menu { left: auto; right: 0; }
 .acc-banner { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card-soft); font-size: 13px; }
+.acc-link { color: var(--t4); font-size: 12px; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 2px; }
+.acc-link:hover { color: var(--t1); }
 
-/* 属性格：每格点一下就地改 */
-.acc-attrs { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
-.acc-cell { padding: 10px 14px; min-width: 0; outline: 1px solid var(--line); }
-.acc-cell-l { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 2px; font-size: 12px; color: var(--t3); }
-.acc-cell-link { font-size: 12px; color: var(--t4); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 2px; }
-.acc-cell-link:hover { color: var(--t1); }
-.acc-cell-v { font-size: 13px; color: var(--t1); min-width: 0; }
-.acc-cell-v .inline-select { max-width: 100%; }
+.acc-tabs { margin-bottom: 4px; }
 
-.acc-tabs { margin-bottom: 0; }
-
-/* ── 页签内容 */
-.acc-pane { display: flex; flex-direction: column; gap: 14px; }
-.acc-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.acc-grow { flex: 1; }
-.acc-sub { margin: 4px 0 0; font-size: 13px; font-weight: 500; }
-.acc-stats { margin: 0; }
-.acc-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
-.acc-cards > .acc-block.wide { grid-column: 1 / -1; }
-
-.acc-block { border: 1px solid var(--line); border-radius: 12px; background: var(--card); min-width: 0; }
-.acc-block-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
-.acc-block-head h3 { margin: 0; font-size: 13px; font-weight: 500; }
-.acc-block-act { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.acc-block-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
-.acc-block.danger-block { border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
-.acc-kv { display: flex; gap: 12px; font-size: 13px; min-width: 0; }
-.acc-kv-l { flex: none; width: 96px; color: var(--t3); }
-.acc-kv-v { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* ── 页签内容：区块纵向排列，间距 28 */
+.acc-pane { display: flex; flex-direction: column; gap: 28px; }
+.acc-pane .section > .table-wrap { margin: 0; }
+.acc-pane .section > .resource-warning { margin: 0; }
+.acc-stack { display: flex; flex-direction: column; gap: 24px; }
+.acc-minor .field dd { font-size: 13px; color: var(--t2); }
 .acc-empty { margin: 0; font-size: 13px; }
+.acc-pager { display: flex; justify-content: flex-end; gap: 8px; }
 
-.acc-quota { display: flex; flex-direction: column; gap: 6px; }
-.acc-quota-l { font-size: 12px; color: var(--t3); }
-.acc-quota-s { font-size: 12px; }
-.acc-edit-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
-.acc-flat { margin: 0; border: 0; border-radius: 0; background: none; }
-.acc-block-body:has(> .acc-flat) { padding: 0; }
-
-.acc-run-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
-.acc-run-list li { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.acc-mini { display: flex; align-items: stretch; gap: 4px; height: 64px; margin-bottom: 22px; }
+.acc-run-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; font-size: 14px; }
+.acc-run-list li { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.acc-run-list .st { font-size: 14px; color: var(--t1); }
+.acc-more-link { margin-top: 12px; }
+.acc-mini { display: flex; align-items: stretch; gap: 6px; height: 72px; margin-bottom: 20px; }
 .acc-mini-col { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; border-bottom: 1px solid var(--line); padding-bottom: 0; }
 .acc-mini-col i { display: block; width: 100%; max-width: 28px; min-height: 0; border-radius: 3px 3px 0 0; background: var(--t3); opacity: .7; }
-.acc-mini-col span { order: 2; font-size: 11px; color: var(--t4); line-height: 1; transform: translateY(16px); }
+.acc-mini-col span { order: 2; font-size: 12px; color: var(--t3); line-height: 1; transform: translateY(16px); font-variant-numeric: tabular-nums; }
 .acc-mini-col:hover i { opacity: 1; }
-.acc-doctor { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.acc-doctor { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.acc-doctor .st { font-size: 14px; color: var(--t1); }
+
+/* 迁移进度条 */
+.acc-prog { display: flex; flex-direction: column; gap: 6px; }
+.acc-prog-head { display: flex; align-items: baseline; gap: 12px; font-size: 12px; color: var(--t3); }
+.acc-prog-head strong { font-size: 15px; font-weight: 500; color: var(--t1); font-variant-numeric: tabular-nums; }
+.acc-prog progress { width: 100%; height: 4px; }
+.acc-flat-form { margin: 0; }
+.section-card > .node-assignment-form:last-child { margin-bottom: 0; }
+
+/* 危险操作：每项一行，左文右钮，项间靠间距 */
+.acc-danger-list { display: flex; flex-direction: column; gap: 28px; }
+.acc-danger-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; }
+.acc-danger-text { min-width: 0; }
+.acc-danger-title { font-size: 14px; font-weight: 500; color: var(--t1); }
+.acc-danger-title.err { color: var(--bad-fg); }
+.acc-danger-text p { margin: 2px 0 0; font-size: 12px; color: var(--t3); }
+.acc-danger-text .cleanup-options { margin: 12px 0 0; }
+.acc-danger-row > button { flex: none; }
 
 /* ── 迁移预检与改节点确认框 */
 .acc-route { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; font-size: 14px; }
 .acc-plan { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
-.acc-checks { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card-soft); }
+.acc-checks { display: flex; flex-direction: column; gap: 10px; }
 .acc-check { display: flex; align-items: baseline; gap: 10px; font-size: 13px; }
-.acc-check .st { flex: none; min-width: 96px; }
+.acc-check .st { flex: none; min-width: 96px; font-size: 13px; color: var(--t1); }
 
 /* ── 一次性密码弹窗 */
 .pw-rows { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
@@ -150,11 +147,9 @@
   .acc-shell { grid-template-columns: minmax(0, 1fr); }
   .acc-shell.has-sel .acc-list { display: none; }
   .acc-shell:not(.has-sel) .acc-detail { display: none; }
-  .acc-list { border-right: 0; }
   .acc-back { display: inline-flex; }
 }
 @media (max-width: 760px) {
   .acc-detail { padding: 16px 14px 40px; }
-  .acc-attrs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .acc-attrs > .acc-cell { border-radius: 0; }
+  .acc-danger-row { flex-direction: column; gap: 12px; }
 }

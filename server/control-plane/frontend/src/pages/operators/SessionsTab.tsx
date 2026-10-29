@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { listOperatorNodeSessions, type AdminData } from "../../api";
 import SessionTable, { fromNodeSession } from "../../components/SessionTable";
 import { IconRefresh } from "../../icons";
-import { Switch } from "../../components/ui";
+import { Section, Switch } from "../../components/ui";
 import { message } from "../operatorShared";
 import { pick, rowsOf } from "./data";
 import type { DetailCtx } from "./types";
@@ -34,20 +34,24 @@ export default function SessionsTab({ ctx }: { ctx: DetailCtx }) {
   const total = Number(pick(data, "total")) || rows.length;
   return (
     <div className="acc-pane">
-      <div className="acc-toolbar">
-        <span className="muted">共 {total} 条，第 {Math.floor(offset / PAGE) + 1} 页</span>
-        <span className="acc-grow" />
-        <label className="checkbox-inline">显示占位记录<Switch label="显示占位记录" checked={all} onChange={(v) => { setOffset(0); setAll(v); }} /></label>
-        <button type="button" className="secondary sm" disabled={loading} onClick={() => void load()}><IconRefresh />刷新</button>
-      </div>
-      {error && <p className="resource-warning">{error}</p>}
-      <SessionTable rows={rows.map((s) => fromNodeSession(s, operator.username))} empty={all ? "节点未返回会话" : "这个账号还没有跑过的会话"} />
-      <div className="acc-toolbar">
-        <span className="muted">每页 {PAGE} 条</span>
-        <span className="acc-grow" />
-        <button type="button" className="secondary sm" disabled={loading || offset <= 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>上一页</button>
-        <button type="button" className="secondary sm" disabled={loading || offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>下一页</button>
-      </div>
+      <Section
+        title="会话"
+        desc={`共 ${total} 条，第 ${Math.floor(offset / PAGE) + 1} 页，每页 ${PAGE} 条`}
+        plain
+        actions={
+          <>
+            <label className="checkbox-inline">显示占位记录<Switch label="显示占位记录" checked={all} onChange={(v) => { setOffset(0); setAll(v); }} /></label>
+            <button type="button" className="secondary sm" disabled={loading} onClick={() => void load()}><IconRefresh />刷新</button>
+          </>
+        }
+      >
+        {error && <p className="resource-warning">{error}</p>}
+        <SessionTable rows={rows.map((s) => fromNodeSession(s, operator.username))} empty={all ? "节点未返回会话" : "这个账号还没有跑过的会话"} />
+        <div className="acc-pager">
+          <button type="button" className="secondary sm" disabled={loading || offset <= 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>上一页</button>
+          <button type="button" className="secondary sm" disabled={loading || offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>下一页</button>
+        </div>
+      </Section>
     </div>
   );
 }

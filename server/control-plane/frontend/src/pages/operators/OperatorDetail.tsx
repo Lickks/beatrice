@@ -1,4 +1,4 @@
-// 右侧账号详情：头部（身份 + 操作）、属性格、页签内容，以及这个账号相关的所有确认框。
+// 右侧账号详情：头部（身份 + 操作）、可编辑字段、页签内容，以及这个账号相关的所有确认框。
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -182,19 +182,18 @@ export default function OperatorDetail({
           <div className="acc-head-id">
             <h2>
               {operator.username}
-              {ai && <span className="tag">数字员工</span>}
               <StatusDot tone={lifecycleTone(life)}>{lifecycleLabel(life)}</StatusDot>
             </h2>
             <div className="acc-head-meta">
               <span>{ai ? "数字员工" : "真人"}</span>
               <span>
                 {operator.unix_user
-                  ? <>Unix <Copyable text={operator.unix_user} /> · UID <Copyable text={String(operator.unix_uid ?? "")}>{operator.unix_uid ?? "?"}</Copyable></>
+                  ? <>Unix 用户 <Copyable text={operator.unix_user} /> · UID <Copyable text={String(operator.unix_uid ?? "")}>{operator.unix_uid ?? "?"}</Copyable></>
                   : "未 provision"}
               </span>
-              <span>ID <Copyable text={operator.id}>{operator.id.length > 12 ? `${operator.id.slice(0, 8)}…` : operator.id}</Copyable></span>
               <span>创建于 <RelTime value={operator.created_at} /></span>
-              <span>最近登录 {ai ? <span className="faint">数字员工不登录</span> : <RelTime value={lastLogin} empty="从未登录" />}</span>
+              {!ai && <span>最近登录 <RelTime value={lastLogin} empty="从未登录" /></span>}
+              <span>ID <Copyable text={operator.id}>{operator.id.length > 12 ? `${operator.id.slice(0, 8)}…` : operator.id}</Copyable></span>
             </div>
           </div>
         </div>

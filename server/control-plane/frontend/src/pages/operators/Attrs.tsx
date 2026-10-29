@@ -1,21 +1,10 @@
-// 详情头下面一排点一下就能改的属性格：状态、归属节点、模型分组、两种额度。
-import type { ReactNode } from "react";
+// 详情头下面一组点一下就能改的字段：归属节点、模型分组、两种额度。状态的修改在头部「更多」菜单。
 import { Link } from "react-router-dom";
 import { setOperatorModelGroup, setOperatorNodeTokenQuota, setOperatorNodeWorkspaceQuota, type ModelGroup } from "../../api";
 import { nodeStatus } from "../../components/NodeSelect";
-import { InlineSelect, StatusDot } from "../../components/ui";
-import { LIFECYCLE_DONE, lifecycleLabel, lifecycleOf, lifecycleTone, setOperatorLifecycle, type LifecycleTarget } from "../operatorShared";
+import { Field, Fields, InlineSelect, StatusDot } from "../../components/ui";
 import { bytes, dotTone, quotaInfo, quotaRaw, tokens } from "./data";
 import type { DetailCtx, QuotaKind } from "./types";
-
-function Cell({ label, extra, children }: { label: string; extra?: ReactNode; children: ReactNode }) {
-  return (
-    <div className="acc-cell">
-      <div className="acc-cell-l">{label}{extra}</div>
-      <div className="acc-cell-v">{children}</div>
-    </div>
-  );
-}
 
 const groupCount = (group: ModelGroup, engine: "claude" | "codex") => (group.model_ids?.[engine] || []).length;
 export const groupEmpty = (group: ModelGroup) => !groupCount(group, "claude") && !groupCount(group, "codex");
@@ -26,7 +15,7 @@ export const saveQuota = (ctx: DetailCtx, kind: QuotaKind, raw: number | null) =
     ? setOperatorNodeTokenQuota(ctx.token, ctx.operator.id, raw)
     : setOperatorNodeWorkspaceQuota(ctx.token, ctx.operator.id, raw);
 
-/** 额度的就地编辑：跟随默认 / 不限直接保存，自定义弹框填数。头部和工作区页签共用。 */
+/** 额度的就地编辑：跟随默认 / 不限直接保存，自定义弹框填数。 */
 export function QuotaCell({ ctx, kind }: { ctx: DetailCtx; kind: QuotaKind }) {
   const q = quotaInfo(ctx.detail);
   const token = kind === "token";
@@ -70,39 +59,14 @@ export function QuotaCell({ ctx, kind }: { ctx: DetailCtx; kind: QuotaKind }) {
 
 export default function Attrs({ ctx }: { ctx: DetailCtx }) {
   const { operator, nodes, groups, token } = ctx;
-  const life = lifecycleOf(operator);
   const home = nodes.find((node) => node.id === operator.home_node_id);
   const homeState = home ? nodeStatus(home) : null;
   const groupId = operator.model_group_id || "";
   const group = groups.find((item) => item.id === groupId);
 
-  const setLife = (target: LifecycleTarget) =>
-    ctx.run(() => setOperatorLifecycle(token, operator.id, target), LIFECYCLE_DONE[target], {
-      reload: "control",
-      rethrow: true,
-      undo: () => void ctx.run(() => setOperatorLifecycle(token, operator.id, life as LifecycleTarget), LIFECYCLE_DONE[life as LifecycleTarget], { reload: "control" }),
-    });
-
   return (
-    <div className="acc-attrs">
-      <Cell label="状态">
-        <InlineSelect
-          value={life}
-          display={<StatusDot tone={lifecycleTone(life)}>{lifecycleLabel(life)}</StatusDot>}
-          options={[
-            { value: "active", label: "启用" },
-            { value: "suspended", label: "已停用", hint: "禁止登录" },
-            { value: "archived", label: "已归档", hint: "保留数据" },
-          ]}
-          onChange={(next) => {
-            if (next === "suspended") ctx.confirm("suspend");
-            else if (next === "archived") ctx.confirm("archive");
-            else return setLife("active");
-          }}
-        />
-      </Cell>
-
-      <Cell label="归属节点" extra={home && <Link className="acc-cell-link" to={`/nodes/${encodeURIComponent(home.id)}`}>节点详情</Link>}>
+    <Fields min={200}>
+      <Field label="归属节点" hint={home && <Link className="acc-link" to={`/nodes/${encodeURIComponent(home.id)}`}>节点详情</Link>}>
         <InlineSelect
           value={operator.home_node_id || ""}
           display={
@@ -114,12 +78,21 @@ export default function Attrs({ ctx }: { ctx: DetailCtx }) {
           footer={operator.home_node_id ? "换节点属于迁移：会先预检，再确认" : "分配后用户即可在该节点上使用"}
           onChange={(next) => ctx.requestNodeChange(next)}
         />
-      </Cell>
+      </Field>
 
-      <Cell label="模型分组">
+      <Field
+        label="模型分组"
+        hint={
+          group
+            ? groupEmpty(group)
+              ? <span className="err">该分组两个引擎都是空清单，此账号没有模型可用</span>
+              : (["claude", "codex"] as const).filter((engine) => groupCount(group, engine)).map((engine) => `${engine} ${groupCount(group, engine)} 个`).join(" · ")
+            : "按平台默认分组"
+        }
+      >
         <InlineSelect
           value={groupId}
-          display={<>{operator.model_group_name || group?.name || "未挂组"}{group && groupEmpty(group) && <span title="该分组两个引擎都是空清单，此账号没有模型可用"> ⚠</span>}</>}
+          display={operator.model_group_name || group?.name || "未挂组"}
           options={[
             { value: "", label: "不挂分组", hint: "按平台默认" },
             ...groups.map((item) => ({
@@ -136,10 +109,10 @@ export default function Attrs({ ctx }: { ctx: DetailCtx }) {
             })
           }
         />
-      </Cell>
+      </Field>
 
-      <Cell label="5 小时 Token 额度"><QuotaCell ctx={ctx} kind="token" /></Cell>
-      <Cell label="工作区配额"><QuotaCell ctx={ctx} kind="workspace" /></Cell>
-    </div>
+      <Field label="5 小时 Token 额度"><QuotaCell ctx={ctx} kind="token" /></Field>
+      <Field label="工作区配额"><QuotaCell ctx={ctx} kind="workspace" /></Field>
+    </Fields>
   );
 }

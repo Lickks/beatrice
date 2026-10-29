@@ -188,8 +188,9 @@ export default function OperatorList({
       ]),
     );
 
-  const sub = (row: OperatorRow) => {
+  const sub = (row: OperatorRow, aiNote: boolean) => {
     const parts: ReactNode[] = [];
+    if (aiNote) parts.push("数字员工");
     if (view !== "node") parts.push(row.home_node_id ? nodeName(row) : "未分配节点");
     if (view !== "group") parts.push(row.model_group_name || "未挂组");
     if (!isAi(row)) parts.push(<span key="login">最近登录 <RelTime value={row.last_login_at} empty="从未" /></span>);
@@ -300,10 +301,9 @@ export default function OperatorList({
                     <div className="acc-row-main">
                       <div className="acc-row-name">
                         <b>{row.username}</b>
-                        {isAi(row) && <span className="tag">数字员工</span>}
-                        {life !== "active" && <span className="tag">{lifecycleLabel(life)}</span>}
+                        {(life !== "active" || isAi(row)) && <span className="tag">{life !== "active" ? lifecycleLabel(life) : "数字员工"}</span>}
                       </div>
-                      <div className="acc-row-sub">{sub(row)}</div>
+                      <div className="acc-row-sub">{sub(row, life !== "active" && isAi(row))}</div>
                     </div>
                     <span className="acc-row-end">
                       {pct !== undefined && pct >= QUOTA_TIGHT_PERCENT && (
