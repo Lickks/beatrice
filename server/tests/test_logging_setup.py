@@ -32,9 +32,6 @@ from awb_common.logging_setup import (
     log_file_name,
     log_file_path,
     log_owner,
-    migrate_daemon_log_layout,
-    migrate_legacy_log_file,
-    migrate_role_log_files,
     normalize_level,
     parse_daily_name,
     parse_log_line,
@@ -79,10 +76,10 @@ class NamingTests(unittest.TestCase):
 class ParseLogLineTests(unittest.TestCase):
     def test_parses_operator_and_session(self) -> None:
         row = parse_log_line(
-            "2026-09-14T12:34:56.789Z INFO  awb.rpc op=alice sess=s_9f2 hello world"
+            "2026-09-14T20:34:56.789+08:00 INFO  awb.rpc op=alice sess=s_9f2 hello world"
         )
         assert row is not None
-        self.assertEqual(row["ts"], "2026-09-14T12:34:56.789Z")
+        self.assertEqual(row["ts"], "2026-09-14T20:34:56.789+08:00")
         self.assertEqual(row["level"], "INFO")
         self.assertEqual(row["logger"], "awb.rpc")
         self.assertEqual(row["operator"], "alice")
@@ -90,7 +87,7 @@ class ParseLogLineTests(unittest.TestCase):
         self.assertEqual(row["msg"], "hello world")
 
     def test_parses_without_context(self) -> None:
-        row = parse_log_line("2026-09-14T12:34:56.789Z WARNING awb.node startup banner")
+        row = parse_log_line("2026-09-14T20:34:56.789+08:00 WARNING awb.node startup banner")
         assert row is not None
         self.assertEqual(row["operator"], "")
         self.assertEqual(row["session"], "")
@@ -276,123 +273,6 @@ class DailyRotationTests(unittest.TestCase):
         self.assertEqual(parse_daily_name("execution-node-2026-09-14.log.2"), "2026-09-14")
         self.assertIsNone(parse_daily_name("helper.log"))
         self.assertIsNone(parse_daily_name("op_42.log"))
-
-    def test_migrate_legacy_undated_file(self) -> None:
-        """旧的无日期 <role>.log 并进按天命名，不留混淆项。"""
-        import os
-
-        legacy = self.dir / "node.log"
-        legacy.write_text("old\n", encoding="utf-8")
-        os.utime(legacy, (1_700_000_000.0, 1_700_000_000.0))  # 2023-11-14 22:13 UTC = 北京 11-15
-        target = migrate_legacy_log_file(self.dir, "node")
-        assert target is not None
-        self.assertEqual(target.name, "node-2023-11-15.log")
-        self.assertEqual(target.read_text(encoding="utf-8"), "old\n")
-        self.assertFalse(legacy.exists())
-
-    def test_migrate_merges_when_same_day_exists(self) -> None:
-        import os
-
-        legacy = self.dir / "node.log"
-        legacy.write_text("second\n", encoding="utf-8")
-        os.utime(legacy, (1_700_000_000.0, 1_700_000_000.0))
-        existing = self.dir / "node-2023-11-15.log"
-        existing.write_text("first\n", encoding="utf-8")
-        migrate_legacy_log_file(self.dir, "node")
-        self.assertIn("first", existing.read_text(encoding="utf-8"))
-        self.assertIn("second", existing.read_text(encoding="utf-8"))
-
-
-class RenameMigrationTests(unittest.TestCase):
-    """升级路径：新旧命名要在同一个目录里收敛，别留两套主干并存。"""
-
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.dir = Path(self._tmp.name)
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
-
-    def _log(self, name: str, text: str = "x\n", mtime: float | None = None) -> Path:
-        p = self.dir / name
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text, encoding="utf-8")
-        if mtime is not None:
-            import os
-
-            os.utime(p, (mtime, mtime))
-        return p
-
-    def test_role_named_process_logs_renamed_to_owner(self) -> None:
-        """节点以前写 execution-node-<日期>.log；改成 node_id 命名，续卷后缀要一起带走。"""
-        self._log("execution-node-2026-09-14.log")
-        self._log("execution-node-2026-09-14.log.1")
-        self._log("control-plane-2026-09-14.log")  # 别的归属，不该动
-
-        renamed = migrate_role_log_files(self.dir, "execution-node", "node_a")
-        self.assertEqual(renamed, 2)
-        names = sorted(p.name for p in self.dir.glob("*.log*"))
-        self.assertEqual(
-            names,
-            ["control-plane-2026-09-14.log", "node_a-2026-09-14.log", "node_a-2026-09-14.log.1"],
-        )
-
-    def test_role_migration_is_noop_for_control_plane(self) -> None:
-        self._log("control-plane-2026-09-14.log")
-        self.assertEqual(migrate_role_log_files(self.dir, "control-plane", "control-plane"), 0)
-        self.assertTrue((self.dir / "control-plane-2026-09-14.log").is_file())
-
-    def test_daemon_legacy_current_merges_into_subsystem_name(self) -> None:
-        """旧当前文件 <operator_id>.log 收进 <子系统>.log（今天写的 → 并进当前文件）。"""
-        import time as _time
-
-        now = _time.time()
-        state = self.dir / "state"
-        self._log("state/ccmgr/op-1.log", "cc line\n", now)
-        result = migrate_daemon_log_layout(state, "ccmgr")
-        self.assertEqual(result["adopted"], 1)
-        self.assertFalse((state / "ccmgr" / "op-1.log").exists())
-        self.assertIn("cc line", (state / "ccmgr" / "ccmgr.log").read_text(encoding="utf-8"))
-
-    def test_daemon_legacy_current_goes_to_archive_when_stale(self) -> None:
-        """旧当前文件若是过去某天写的，直接并进那天的归档，而不是冒充今天的内容。"""
-        state = self.dir / "state"
-        self._log("state/ccmgr/op-1.log", "old\n", 1_760_000_000.0)  # 2025-10-09 UTC
-        result = migrate_daemon_log_layout(state, "ccmgr")
-        self.assertEqual(result["adopted"], 1)
-        self.assertIn(
-            "old", (state / "ccmgr" / "ccmgr-2025-10-09.log").read_text(encoding="utf-8")
-        )
-        self.assertFalse((state / "ccmgr" / "ccmgr.log").exists())
-
-    def test_daemon_migration_does_not_touch_canonical_or_archives(self) -> None:
-        """现行 ``<子系统>.log`` 与按天归档都不该被迁移动到。"""
-        state = self.dir / "state"
-        self._log("state/ccmgr/ccmgr.log", "live\n")
-        self._log("state/ccmgr/ccmgr-2026-09-14.log", "archived\n")
-        result = migrate_daemon_log_layout(state, "ccmgr")
-        self.assertEqual(result["adopted"], 0)
-        self.assertIn("live", (state / "ccmgr" / "ccmgr.log").read_text(encoding="utf-8"))
-        self.assertIn(
-            "archived", (state / "ccmgr" / "ccmgr-2026-09-14.log").read_text(encoding="utf-8")
-        )
-
-    def test_daemon_legacy_archive_stem_renamed(self) -> None:
-        """ssh helper 的旧归档主干是 helper-<日期>.log，改成 ssh-helper-<日期>.log。"""
-        state = self.dir / "state"
-        self._log("state/ssh/helper-2026-09-14.log", "h\n")
-        result = migrate_daemon_log_layout(state, "ssh-helper", legacy_archive_stem="helper")
-        self.assertEqual(result["archives"], 1)
-        self.assertTrue((state / "ssh" / "ssh-helper-2026-09-14.log").is_file())
-        self.assertFalse((state / "ssh" / "helper-2026-09-14.log").exists())
-
-    def test_daemon_migration_is_idempotent(self) -> None:
-        state = self.dir / "state"
-        self._log("state/ccmgr/op-1.log", "once\n")
-        first = migrate_daemon_log_layout(state, "ccmgr")
-        second = migrate_daemon_log_layout(state, "ccmgr")
-        self.assertEqual(first["adopted"], 1)
-        self.assertEqual(second["adopted"], 0)  # 已经迁过，不该再动
 
 
 class DaemonRotationTests(unittest.TestCase):

@@ -73,7 +73,7 @@ from awb_common.isolation import (
     platform_socket_root,
     spawn_as_operator,
 )
-from awb_common.logging_setup import daemon_current_log, migrate_daemon_log_layout
+from awb_common.logging_setup import daemon_current_log
 from awb_common.quota.token import QUOTA_EXCEEDED_CODE
 from awb_common.store.types import Operator
 from awb_node.session.operator_path import resolve_operator_path
@@ -739,9 +739,6 @@ class CodexHost:
                 sock.unlink()
         except OSError:
             pass
-        # 升级前当前日志叫 <operator_id>.log;收进 codex.log,与归档主干对齐。
-        migrate_daemon_log_layout(sock_dir.parent, "codex")
-
         # --ws-auth/--ws-token-file 不加:codex --help 把它们标为"非 loopback
         # listener 用"(给 ws://IP:PORT 这种网络暴露的绑定用的)。unix socket 的门是
         # 文件系统权限:就绪后 socket 目录收归 root(见 prepare_daemon_dir 上方注释)。

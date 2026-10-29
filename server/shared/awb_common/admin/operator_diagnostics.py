@@ -266,45 +266,27 @@ def daemon_log_paths(operator_row: Any) -> list[tuple[str, Path]]:
 
 
 def housekeep_daemon_logs(store: Any, *, retention_days: int = 30, now: Any = None) -> dict[str, int]:
-    """把命名归一化 + 跨天归档并清理所有 operator 的 daemon 日志。
+    """跨天归档并清理所有 operator 的 daemon 日志。
 
     daemon 自己持有 fd、只 append 不清空，服务端只能 copytruncate（见
     ``logging_setup.rotate_daemon_log``）。启动期跑一次，之后每天一次——容器重挂
     时启动这次会补上错过的跨天。
-
-    这里**也要**做命名迁移：daemon spawn 时那次迁移只覆盖被起过的账号，长年不用的
-    账号会一直留着升级前的 ``<operator_id>.log`` / ``helper.log``，一个目录里两种主干
-    并存。放到启动期做一次，重启即全部归一，不必等用户去触发那个 daemon。
     """
-    from awb_common.logging_setup import (
-        DAEMON_SUBSYSTEMS,
-        migrate_daemon_log_layout,
-        prune_daemon_logs,
-        rotate_daemon_log,
-    )
+    from awb_common.logging_setup import prune_daemon_logs, rotate_daemon_log
 
-    rotated = pruned = migrated = 0
+    rotated = pruned = 0
     try:
         operators = store.list_operators()
     except Exception:  # noqa: BLE001 — 日志治理失败不该拦启动
-        return {"rotated": 0, "pruned": 0, "migrated": 0}
+        return {"rotated": 0, "pruned": 0}
     for operator in operators:
-        home_dir = str(getattr(operator, "home_dir", "") or "")
-        if not home_dir:
-            continue
-        state = Path(home_dir).parent / "state"
-        for label, _subdir in DAEMON_SUBSYSTEMS:
-            result = migrate_daemon_log_layout(
-                state, label, legacy_archive_stem="helper" if label == "ssh-helper" else ""
-            )
-            migrated += result["adopted"] + result["archives"]
         for _label, path in daemon_log_paths(operator):
             if not path.is_file():
                 continue
             if rotate_daemon_log(path, retention_days=retention_days, now=now) is not None:
                 rotated += 1
             pruned += prune_daemon_logs(path.parent, retention_days=retention_days, now=now)
-    return {"rotated": rotated, "pruned": pruned, "migrated": migrated}
+    return {"rotated": rotated, "pruned": pruned}
 
 
 def _username(operator_row: Any) -> str:

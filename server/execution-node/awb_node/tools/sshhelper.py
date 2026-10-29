@@ -31,7 +31,7 @@ from typing import Any
 
 from awb_common.config import Settings
 from awb_common.isolation import Operator, ensure_os_tree, spawn_as_operator
-from awb_common.logging_setup import daemon_current_log, migrate_daemon_log_layout
+from awb_common.logging_setup import daemon_current_log
 from awb_node.session.spawn_locks import OperatorSpawnLocks
 
 log = logging.getLogger("awb.sshhelper")
@@ -127,11 +127,7 @@ class SshHelperHost:
         return Path(op.home_dir).parent / "state" / "ssh" / "helper.sock"
 
     def log_path(self, op: Operator) -> Path:
-        """Subsystem-named log under the operator's own state tree.
-
-        旧版叫 ``helper.log``——文件名与子系统目录(``state/ssh``)、归档主干都不同一个词,
-        现在统一成 ``ssh-helper.log``(与 ``ccmgr.log`` / ``codex.log`` 同形)。
-        """
+        """Subsystem-named log (``ssh-helper.log``) under the operator's own state tree."""
         return daemon_current_log(Path(op.home_dir).parent / "state", "ssh-helper")
 
     # ------------------------------------------------------------ lifecycle
@@ -194,10 +190,6 @@ class SshHelperHost:
                 sock.unlink()
         except OSError:
             pass
-        # 升级前叫 helper.log;收进 ssh-helper.log(与 `state/ssh`、归档主干统一)。
-        migrate_daemon_log_layout(
-            sock_dir.parent, "ssh-helper", legacy_archive_stem="helper"
-        )
 
     def ensure(self, op: Operator) -> Path:
         """Idempotently start this operator's helper; return the socket path."""

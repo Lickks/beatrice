@@ -28,7 +28,7 @@ daemon 日志（cc-mgr / codex / ssh-helper）由子进程自己 ``open(..., "a"
     2026-09-14T20:34:56.789+08:00 INFO  awb.rpc op=alice sess=s_9f2 message
 
 - 时间戳固定北京时间、带 ``+08:00``：运维按北京时间找日志；偏移写在行里，跟别的时区的
-  时间线也对得上。升级前的旧行是 UTC + ``Z``，:func:`parse_log_line` 两种都认。
+  时间线也对得上。
 - ``op=`` / ``sess=`` 只在上下文里有时出现，由 :mod:`awb_common.log_context` 决定。
 - 人类可读是为了 ``docker logs`` 直接看；固定前缀是为了 ``grep 'op=alice'`` 和诊断页能
   程序化过滤，不必上 JSON。
@@ -119,7 +119,7 @@ FILLER_MESSAGES = frozenset(
 
 #: 解析一行日志用的正则，与 AwbFormatter 的格式一一对应。
 _LOG_LINE_RE = re.compile(
-    r"^(?P<ts>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(?:Z|[+-]\d{2}:\d{2})) "
+    r"^(?P<ts>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2}) "
     r"(?P<level>[A-Z]+) +"
     r"(?P<logger>\S+) "
     r"(?:op=(?P<operator>\S+) )?"
@@ -355,30 +355,6 @@ def parse_log_line(line: str) -> dict[str, str] | None:
     }
 
 
-def migrate_role_log_files(directory: Path, role: str, owner: str) -> int:
-    """把按**角色名**命名的旧进程日志改成按**归属**命名。返回改名数。
-
-    节点以前写 ``execution-node-<日期>.log``：同一个角色名几台机器共用，光看文件名分不出
-    是哪台的。现在按 node_id 命名（``node_a-<日期>.log``）。卷是按节点分的，所以这个
-    目录里那份角色名文件必然是本进程的；``owner`` 与 ``role`` 相同时（控制面）不做任何事。
-    """
-    if owner == role:
-        return 0
-    renamed = 0
-    for entry in sorted(Path(directory).glob(f"{role}-*.log*")):
-        date = parse_daily_name(entry.name)
-        if date is None or not entry.is_file():
-            continue
-        # 续卷后缀（``.log.1``）要一起带走，否则名字对不上、清理也扫不到。
-        suffix = entry.name[len(f"{role}-{date}.log"):]
-        try:
-            entry.rename(Path(directory) / f"{owner}-{date}.log{suffix}")
-        except OSError:
-            continue
-        renamed += 1
-    return renamed
-
-
 def parse_daily_name(name: str) -> str | None:
     """从 ``<归属>-YYYY-MM-DD.log[.n]`` 取出日期；不是这个形状返回 None。"""
     match = _DAILY_NAME_RE.match(name)
@@ -508,95 +484,6 @@ class DailyFileHandler(logging.Handler):
             self.handleError(record)
 
 
-def _adopt_file(source: Path, target: Path, *, owner: tuple[int, int] | None = None) -> Path | None:
-    """把 ``source`` 收进 ``target``：没有同名就直接改名，有就追加合并。
-
-    改名优先（而不是读出来重写）：改名后旧进程仍持着那个 inode 照写，内容一行不丢；
-    合并只在目标已存在时发生（那时源的写者已经改到新路径了）。
-
-    ``owner`` 是目标该有的 (uid, gid)——迁移由服务端（root）执行，不 chown 的话
-    operator 事后读不了自己的日志（隔离要求 operator 对 state 下的文件可读写）。
-    """
-    try:
-        if target.exists():
-            with open(target, "ab") as dst, open(source, "rb") as src:
-                dst.write(src.read())
-            source.unlink()
-        elif source != target:
-            source.rename(target)
-    except OSError:
-        return None
-    _apply_owner(target, owner)
-    return target
-
-
-def migrate_legacy_log_file(directory: Path, role: str) -> Path | None:
-    """把旧的**无日期** ``<role>.log`` 并进按天命名，一次性。
-
-    按大小轮转时代的遗留文件叫 ``<role>.log``，不匹配 ``<role>-<日期>.log``，保留清理
-    扫不到它、``ls`` 里又一直挂着，容易和当天文件混淆。这里按它的 mtime 归到对应日期
-    （同名就追加合并），迁移后目录里只剩按天文件。
-    """
-    source = Path(directory) / f"{role}.log"
-    if not source.is_file():
-        return None
-    try:
-        content_date = log_date(source.stat().st_mtime)
-    except OSError:
-        return None
-    return _adopt_file(source, Path(directory) / f"{role}-{content_date}.log")
-
-
-def migrate_daemon_log_layout(
-    state_root: Any,
-    subsystem: str,
-    *,
-    legacy_archive_stem: str = "",
-) -> dict[str, int]:
-    """把升级前落盘的 daemon 日志收进现行命名，一次性（幂等，每次起 daemon 调）。
-
-    旧版当前文件叫 ``<operator_id>.log``（ssh helper 是 ``helper.log``），归档主干也
-    各不相同，同一个目录里两种主干并存、``ls`` 看不懂谁是谁。这里把**当前文件**并进
-    ``<子系统>.log``：内容还是今天写的就并进当前文件，已经是过去某天的就直接并进那天的
-    归档（并顺手把旧主干归档改名）。
-
-    「当前文件」靠**枚举**认：这个目录里 daemon 只写一份日志，所以除按天归档
-    （``<子系统>-<日期>.log``）和现行 ``<子系统>.log`` 之外的无日期 ``*.log`` 就是遗留的
-    当前文件。不按 ``<operator_id>.log`` 猜——历史的 operator 标识换过形状（本地 ``op_``
-    主键 vs 控制面 user_id），猜错就一份都收不到。
-
-    按 mtime 归属而不是看文件名，是因为旧文件不带日期信息，而「最后一次写入是哪天」正好
-    就是它承载日志的日期。返回 ``{"adopted": n, "archives": n}``。
-    """
-    directory = daemon_state_dir(state_root, subsystem)
-    current = daemon_current_log(state_root, subsystem)
-    owner = _dir_owner(directory)
-    adopted = archives = 0
-
-    if legacy_archive_stem and legacy_archive_stem != subsystem:
-        for entry in sorted(directory.glob(f"{legacy_archive_stem}-*.log")):
-            date = parse_daily_name(entry.name)
-            if date is None or not entry.is_file():
-                continue
-            if _adopt_file(entry, directory / f"{subsystem}-{date}.log", owner=owner) is not None:
-                archives += 1
-
-    for entry in sorted(directory.glob("*.log")) if directory.is_dir() else []:
-        if not entry.is_file() or entry == current or parse_daily_name(entry.name) is not None:
-            continue
-        try:
-            content_date = log_date(entry.stat().st_mtime)
-        except OSError:
-            continue
-        if content_date == log_date():
-            target = current
-        else:
-            target = directory / f"{subsystem}-{content_date}.log"
-        if _adopt_file(entry, target, owner=owner) is not None:
-            adopted += 1
-    return {"adopted": adopted, "archives": archives}
-
-
 def _dir_owner(directory: Path) -> tuple[int, int] | None:
     chown = getattr(os, "chown", None)
     if chown is None:
@@ -697,10 +584,6 @@ def configure_logging(settings: Any, role: str, *, force: bool = False) -> None:
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(directory, 0o700)
         owner = log_owner(settings, role)
-        # 旧的无日期文件并进按天命名，免得一直挂在目录里与当天文件混淆；
-        # 再把按角色名命名的份改成按归属命名（节点 → node_id）。
-        migrate_legacy_log_file(directory, owner)
-        migrate_role_log_files(directory, role, owner)
         file_handler = DailyFileHandler(directory, owner, retention_days=retention)
         file_handler.setFormatter(formatter)
         file_handler.addFilter(context_filter)

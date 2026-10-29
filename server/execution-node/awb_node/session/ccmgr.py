@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 from awb_common import daemon_probe
 from awb_common.config import Settings
 from awb_common.isolation import build_child_env, ensure_os_tree, operator_identity, spawn_as_operator
-from awb_common.logging_setup import daemon_current_log, migrate_daemon_log_layout
+from awb_common.logging_setup import daemon_current_log
 from awb_common.quota.token import QUOTA_EXCEEDED_CODE
 from awb_common.store.types import Operator
 from awb_node.session.ndjson_buffer import NdjsonBuffer
@@ -499,10 +499,6 @@ class CcMgrHost:
                 sock.unlink()
         except OSError:
             pass
-        # 升级前当前日志叫 <operator_id>.log；收进 <子系统>.log，免得一个目录里两种
-        # 主干并存。要在 chown(sock_dir) 之后跑，迁移后的属主要跟目录一致。
-        migrate_daemon_log_layout(sock_dir.parent, "ccmgr")
-
         cmd = [
             self.node_bin,
             str(self.bundle),
