@@ -109,7 +109,7 @@ def _oauth_refresh_child_env(port: int, operator_id: str) -> dict[str, str]:
         "AWB_OAUTH_REFRESH_URL": (
             f"http://127.0.0.1:{int(port)}/internal/claude/oauth/refresh/{quote(operator_id, safe='')}"
         ),
-        "AWB_OAUTH_REFRESH_SECRET": engine_auth.oauth_refresh_secret(),
+        "AWB_OAUTH_REFRESH_SECRET": engine_auth.oauth_refresh_secret(operator_id),
     }
 
 
@@ -660,14 +660,20 @@ class CcMgrHost:
                 stopped += 1
         return stopped
 
-    def switch_account(self, operator_id: str) -> bool:
+    def switch_account(self, op: Operator) -> bool:
         """这个用户被挪到了别的订阅账号：停掉 daemon，下次连上来按新号起。
 
         token 是 daemon 起来时放进 env 的，各会话的 claude 进程都继承这一份，换号只能
-        重起。只在旧号用满时挪，那时这个用户的会话在旧号上本来也跑不动了。
+        重起。只在旧号用满时挪，那时这个用户的会话在旧号上本来也跑不动了。节点重启后
+        接回的 daemon 不在 ``_procs`` 里，按命令行找出来停。
         """
-        with self._spawn_locks.lock(operator_id):
-            return self.stop_daemon(operator_id)
+        with self._spawn_locks.lock(op.id):
+            if self.stop_daemon(op.id):
+                return True
+            if not self._daemon_running(op.id, op):
+                return False
+            self._kill_stale_daemons(op.id, self.socket_path(op.id, op))
+            return True
 
     def stop_for_update(self, operators: list[Operator]) -> int:
         # 拿齐所有 operator 的锁：等在途的 spawn 落定再停，之后的 ensure_daemon

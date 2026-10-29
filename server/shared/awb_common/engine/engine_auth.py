@@ -29,6 +29,7 @@ import hashlib
 import json
 import logging
 import os
+import hmac
 import secrets
 import threading
 import time
@@ -149,6 +150,7 @@ _proactive_timers: dict[str, threading.Timer] = {}
 _refresh_inflight: set[str] = set()
 _refresh_cond = threading.Condition(_lock)
 _refresh_secret: str | None = None
+_issued_refresh_secrets: set[str] = set()
 # 同一枚 refresh token 连续被上游拒绝后的冷却(生产实测 token 端点可按来源
 # 整段拒绝、回裸 403;无冷却会在故障窗口内对同一枚 token 空砸数千次)。
 REFRESH_FAIL_BACKOFF_BASE_SEC = 5.0
@@ -1175,13 +1177,25 @@ def get_fresh_access_token(stale_token: str | None = None, *, account: str = PRI
     return token.strip()
 
 
-def oauth_refresh_secret() -> str:
-    """Daemon-only shared secret for the loopback refresh endpoint."""
+def oauth_refresh_secret(operator_id: str) -> str:
+    """Daemon-only secret for the loopback refresh endpoint, one per operator.
+
+    端点按 URL 里的 operator 去续这个用户分到的池账号；密钥由 operator 派生，拿着
+    自己的密钥冒充别人的 operator 续不到别人的号。
+    """
     global _refresh_secret
     with _lock:
         if not _refresh_secret:
             _refresh_secret = secrets.token_urlsafe(24)
-        return _refresh_secret
+        derived = hmac.new(_refresh_secret.encode(), operator_id.encode(), hashlib.sha256).hexdigest()
+        _issued_refresh_secrets.add(derived)
+    return derived
+
+
+def issued_refresh_secrets() -> list[str]:
+    """发出去过的刷新密钥，给输出脱敏用。"""
+    with _lock:
+        return list(_issued_refresh_secrets)
 
 
 def _kick_background_refresh(account: str) -> None:

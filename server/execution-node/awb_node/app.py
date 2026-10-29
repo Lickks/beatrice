@@ -659,21 +659,25 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, engine_auth, subscription_pool
 
             for engine, host in ((ENGINE_CLAUDE, ccmgr), (ENGINE_CODEX, codex_host)):
-                if engine_auth.get_mode(engine) != engine_auth.MODE_SUBSCRIPTION or not subscription_pool.pooled(engine):
+                if engine_auth.get_mode(engine) != engine_auth.MODE_SUBSCRIPTION:
                     continue
-                subscription_pool.refresh_usage(engine)
+                if subscription_pool.pooled(engine):
+                    subscription_pool.refresh_usage(engine)
                 for operator_id, _old, _new in subscription_pool.rebalance(engine):
-                    host.switch_account(operator_id)
+                    op = store.get_operator(operator_id)
+                    if op is not None:
+                        host.switch_account(op)
 
         async def subscription_pool_loop() -> None:
             log = logging.getLogger("awb.subscription_pool")
             while True:
-                # 与订阅余量缓存的有效期（180 秒）一致；Claude 的余量端点打得再勤会被限流。
-                await asyncio.sleep(180)
+                # 节点一起来先拉一轮余量，选号不至于在头几分钟里看不到谁用满了。
                 try:
                     await asyncio.to_thread(switch_exhausted_accounts)
                 except Exception:  # noqa: BLE001 — 一轮失败不该拖垮节点
                     log.exception("subscription pool pass failed")
+                # 与订阅余量缓存的有效期（180 秒）一致；Claude 的余量端点打得再勤会被限流。
+                await asyncio.sleep(180)
 
         asyncio.create_task(subscription_pool_loop())
 
@@ -791,7 +795,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 detail={"error": "loopback only", "code": "oauth_refresh_forbidden"},
             )
         presented = extract_bearer(authorization) or ""
-        if not secrets_equal(presented, engine_auth.oauth_refresh_secret()):
+        if not secrets_equal(presented, engine_auth.oauth_refresh_secret(operator_id)):
             raise HTTPException(
                 status_code=401,
                 detail={"error": "oauth refresh secret invalid", "code": "oauth_refresh_unauthorized"},

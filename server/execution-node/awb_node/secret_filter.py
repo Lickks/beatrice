@@ -69,7 +69,8 @@ def collect_secret_values(extra: dict[str, str] | None = None) -> tuple[str, ...
     try:
         from awb_common.engine import ENGINE_CLAUDE, engine_auth, subscription_pool
 
-        _add(found, engine_auth.oauth_refresh_secret())
+        for secret in engine_auth.issued_refresh_secrets():
+            _add(found, secret)
         # 账号池里每个号的 token 都收：别人分到的号同样不能从输出里漏出去。
         for account in subscription_pool.accounts(ENGINE_CLAUDE):
             oauth = engine_auth.load_oauth(refresh_if_needed=False, account=account)

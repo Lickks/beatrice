@@ -147,13 +147,30 @@ class CodexPoolTests(_PoolCase):
         self.assertEqual(subscription_pool.account_for(ENGINE_CODEX, "op-1"), "default")
 
     def test_removed_account_moves_its_operators(self) -> None:
+        import shutil
+
         _codex_usage("default", 50)
+        _codex_usage("b", 10)
         self.assertEqual(subscription_pool.account_for(ENGINE_CODEX, "op-1"), "b")
-        (self.pool / "codex" / "b" / "auth.json").unlink()
+        shutil.rmtree(self.pool / "codex" / "b")
         self.assertEqual(subscription_pool.rebalance(ENGINE_CODEX), [("op-1", "b", "default")])
+
+    def test_unreadable_login_does_not_interrupt_but_next_daemon_moves(self) -> None:
+        # 登录文件一时读不到：不为这个停用户的 daemon，下次起 daemon 时才换号。
+        _codex_usage("default", 50)
+        _codex_usage("b", 10)
+        self.assertEqual(subscription_pool.account_for(ENGINE_CODEX, "op-1"), "b")
+        (self.pool / "codex" / "b" / "auth.json").write_text("{", encoding="utf-8")
+        self.assertEqual(subscription_pool.rebalance(ENGINE_CODEX), [])
+        self.assertEqual(subscription_pool.account_for(ENGINE_CODEX, "op-1"), "default")
+
+    def test_account_without_usage_ranks_after_known_ones(self) -> None:
+        _codex_usage("default", 80)  # b 还没拉到用量（比如登录被撤销、余量端点拒绝）
+        self.assertEqual(subscription_pool.account_for(ENGINE_CODEX, "op-1"), "default")
 
     def test_assignment_survives_restart(self) -> None:
         _codex_usage("default", 50)
+        _codex_usage("b", 10)
         self.assertEqual(subscription_pool.account_for(ENGINE_CODEX, "op-1"), "b")
         subscription_pool._reset_for_tests()
         codex_auth.clear_usage_cache()
@@ -254,18 +271,39 @@ class ClaudePoolTests(_PoolCase):
         self.assertIsNone(token_quota._snapshot_resets_at(snapshot))  # type: ignore[attr-defined]
 
 
+class RefreshSecretTests(unittest.TestCase):
+    def test_each_operator_gets_its_own_refresh_secret_and_all_are_redacted(self) -> None:
+        from awb_node import secret_filter
+
+        mine = engine_auth.oauth_refresh_secret("op-1")
+        self.assertEqual(mine, engine_auth.oauth_refresh_secret("op-1"))
+        self.assertNotEqual(mine, engine_auth.oauth_refresh_secret("op-2"))
+        self.assertIn(mine, secret_filter.collect_secret_values(extra={}))
+
+
 class SwitchAccountTests(unittest.TestCase):
+    def test_claude_switch_also_stops_a_daemon_left_from_before_a_node_restart(self) -> None:
+        from awb_node.session.ccmgr import CcMgrHost
+        from awb_node.session.spawn_locks import OperatorSpawnLocks
+
+        host = CcMgrHost.__new__(CcMgrHost)
+        host._spawn_locks = OperatorSpawnLocks()
+        host.stop_daemon = MagicMock(return_value=False)  # 不在 _procs 里
+        host._daemon_running = MagicMock(return_value=True)
+        host.socket_path = MagicMock(return_value=Path("/tmp/sock"))
+        host._kill_stale_daemons = MagicMock()
+        op = MagicMock(id="op-1")
+        self.assertTrue(host.switch_account(op))
+        host._kill_stale_daemons.assert_called_once_with("op-1", Path("/tmp/sock"))
+
     def test_codex_switch_hands_the_new_login_to_the_live_daemon(self) -> None:
         from awb_node.session.codex_host import CodexHost
 
         host = CodexHost.__new__(CodexHost)
-        import threading
-
         from awb_node.session.spawn_locks import OperatorSpawnLocks
 
-        host._lock = threading.Lock()
         host._spawn_locks = OperatorSpawnLocks()
-        host._op_refs = {"op-1": object()}
+        op = MagicMock(id="op-1")
         host.control_socket = MagicMock(return_value=Path("/tmp/sock"))
         host._daemon_running = MagicMock(return_value=True)
         host._hosted_login = MagicMock()
@@ -273,7 +311,7 @@ class SwitchAccountTests(unittest.TestCase):
         with patch.object(subscription_pool, "account_for", return_value="b"), patch.object(
             codex_auth, "current_login", return_value={"accessToken": "tok-b", "accountId": "acct-b"}
         ) as current:
-            self.assertTrue(host.switch_account("op-1"))
+            self.assertTrue(host.switch_account(op))
         current.assert_called_once_with("b")
         host._hosted_login.assert_called_once()
         host.stop_daemon.assert_not_called()
@@ -282,7 +320,7 @@ class SwitchAccountTests(unittest.TestCase):
         with patch.object(subscription_pool, "account_for", return_value="b"), patch.object(
             codex_auth, "current_login", return_value={"accessToken": "tok-b", "accountId": "acct-b"}
         ):
-            self.assertTrue(host.switch_account("op-1"))
+            self.assertTrue(host.switch_account(op))
         host.stop_daemon.assert_called_once_with("op-1")
 
 

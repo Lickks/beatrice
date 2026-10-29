@@ -145,7 +145,7 @@ def usage(engine: str, account: str, *, now: float | None = None) -> Usage:
             windows.append((_num(w.get("used_percent")), _num(w.get("reset_at"))))
     five, five_reset = windows[five_index]
     if five_reset is not None and five_reset <= now:
-        five = None  # 这一档已经重置，缓存里的数是上一档的
+        five = 0.0  # 这一档已经重置，缓存里的数是上一档的
     until: float | None = None
     for pct, reset_at in windows:
         if reset_at is not None and reset_at <= now:
@@ -219,7 +219,11 @@ def _pick(engine: str, candidates: list[str], snapshot: dict[str, Usage], *, exc
     rows = _state()[engine]
     counts = {a: sum(1 for op, acct in rows.items() if acct == a and op != exclude_operator) for a in candidates}
     order = {a: i for i, a in enumerate(candidates)}
-    return min(candidates, key=lambda a: (snapshot[a].five_hour or 0.0, counts[a], order[a]))
+    # 拉不到用量的号（刚加、登录被撤销、余量端点拒绝）排在知道用量的号后面。
+    return min(
+        candidates,
+        key=lambda a: (snapshot[a].five_hour is None, snapshot[a].five_hour or 0.0, counts[a], order[a]),
+    )
 
 
 def _resolve(engine: str, operator_id: str, *, now: float) -> tuple[str, bool]:
@@ -260,17 +264,21 @@ def current(engine: str, operator_id: str) -> str:
 
 
 def rebalance(engine: str) -> list[tuple[str, str, str]]:
-    """把分在用满（或已移除、登录失效）账号上的用户挪到别的号。
+    """把分在用满或已移除账号上的用户挪到别的号。
 
-    返回 ``[(operator_id, 旧号, 新号)]``，调用方据此让这些用户的 daemon 换 token。
+    返回 ``[(operator_id, 旧号, 新号)]``，调用方据此让这些用户的 daemon 换 token
+    （Claude 要重起 daemon）。登录文件一时读不到（宿主刚换文件、挂载抖一下）不算，
+    免得为一次读失败打断用户；那种号下次起 daemon 时自然换掉。池里最后一个额外
+    账号被删掉之后也要跑一次，把还分在它上面的人挪回 ``default``。
     """
-    if not pooled(engine):
-        return []
     moves: list[tuple[str, str, str]] = []
     now = time.time()
+    listed = set(accounts(engine))
     with _lock:
         rows = _state()[engine]
         for operator_id, old in list(rows.items()):
+            if old in listed and usage(engine, old, now=now).exhausted_until is None:
+                continue
             new, changed = _resolve(engine, operator_id, now=now)
             if changed and new != old:
                 rows[operator_id] = new

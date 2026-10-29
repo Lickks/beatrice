@@ -957,25 +957,26 @@ class CodexHost:
                 stopped += 1
         return stopped
 
-    def switch_account(self, operator_id: str) -> bool:
+    def switch_account(self, op: Operator) -> bool:
         """这个用户被挪到了别的订阅账号：把新号的 token 交给活着的 daemon。
 
         登录是进程级的（``_hosted_login``），再登一次就换了号，不用重起、不打断别的
-        thread。交不进去就停掉 daemon，下次连上来按新号起。没在跑就什么都不用做。
+        thread。交不进去就停掉 daemon（节点重启后接回的不在 ``_procs`` 里，按命令行
+        找），下次连上来按新号起。没在跑就什么都不用做。
         """
-        with self._spawn_locks.lock(operator_id):
-            with self._lock:
-                op = self._op_refs.get(operator_id)
-            control = self.control_socket(operator_id)
-            if op is None or control is None or not self._daemon_running(operator_id, op):
+        with self._spawn_locks.lock(op.id):
+            control = self.control_socket(op.id)
+            if control is None or not self._daemon_running(op.id, op):
                 return False
             try:
-                login = codex_auth.current_login(subscription_pool.account_for(ENGINE_CODEX, operator_id))
-                self._hosted_login(operator_id, control, login)
+                login = codex_auth.current_login(subscription_pool.account_for(ENGINE_CODEX, op.id))
+                self._hosted_login(op.id, control, login)
                 return True
             except (CodexError, codex_auth.CodexAuthError) as e:
-                log.warning("codex account switch failed, restarting daemon operator=%s: %s", operator_id, e)
-                return self.stop_daemon(operator_id)
+                log.warning("codex account switch failed, restarting daemon operator=%s: %s", op.id, e)
+                if not self.stop_daemon(op.id):
+                    self._kill_stale_daemons(op.id, self.socket_path(op.id, op))
+                return True
 
     def stop_for_update(self, operators: list[Operator]) -> int:
         # 同 ccmgr:拿齐所有 operator 的锁,等在途 spawn 落定再停。
