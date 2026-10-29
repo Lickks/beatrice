@@ -54,7 +54,7 @@ import { chipMentions } from '../../issues/mentions';
 import type { TeamComment, TeamIssue, TimelineEntry } from '../../issues/types';
 import { useInboxBanner } from '../../inbox/useInboxBanner';
 import { NotificationsSettings } from '../../pages/settings/NotificationsSettings';
-import { commentDrafts, draftKeys, resetCommentDraftsForTest } from '../drafts';
+import { commentDrafts, draftKeys, flushCommentDrafts, resetCommentDraftsForTest } from '../drafts';
 import { MentionChip, resetIssueChipCacheForTest } from '../MentionChip';
 import { commentLandingTarget } from '../../issues/detail/commentFocus';
 
@@ -248,6 +248,7 @@ describe('deleted comments', () => {
 describe('comment draft', () => {
   it('restores the unsent comment after a remount (refresh)', async () => {
     commentDrafts.setContent(draftKeys.new('s1', 'i1'), 'half written [@Eve](mention://employee/e1)');
+    flushCommentDrafts(); // 模拟刷新前落盘
     resetCommentDraftsForTest();
     const first = render(<CommentComposer issue={ISSUE} runs={[]} />);
     const box = screen.getByLabelText('comment.placeholder|Enter') as HTMLElement & { editor: { commands: { focus: (at: 'end') => void; insertContent: (t: string) => void } } };
@@ -258,6 +259,7 @@ describe('comment draft', () => {
       box.editor.commands.insertContent(' more');
     });
     first.unmount();
+    flushCommentDrafts();
     resetCommentDraftsForTest();
     render(<CommentComposer issue={ISSUE} runs={[]} />);
     await waitFor(() => expect(screen.getByLabelText('comment.placeholder|Enter').textContent).toBe('half written @Eve more'));

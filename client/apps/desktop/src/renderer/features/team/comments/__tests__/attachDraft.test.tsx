@@ -38,7 +38,7 @@ import { ChatComposer } from '../../chat/ChatComposer';
 import { CommentComposer } from '../../issues/detail/CommentComposer';
 import type { UploadedBlob } from '../../issues/attachments';
 import type { TeamIssue } from '../../issues/types';
-import { commentDrafts, draftKeys, resetCommentDraftsForTest } from '../drafts';
+import { commentDrafts, draftKeys, flushCommentDrafts, resetCommentDraftsForTest } from '../drafts';
 
 const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1' } as TeamIssue;
 const KEY = draftKeys.new('s1', 'i1');
@@ -107,6 +107,7 @@ describe('comment draft attachments', () => {
     expect(document.querySelector('[data-draft-attachment="shot.png"]')).toBeNull();
 
     first.unmount();
+    flushCommentDrafts(); // 模拟关窗口前落盘
     resetCommentDraftsForTest();
     render(<CommentComposer issue={ISSUE} runs={[]} />);
     expect(commentDrafts.get(KEY).content).toContain('attachment://b9');
