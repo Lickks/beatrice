@@ -19,6 +19,7 @@ import { Textarea } from '@/components/ui/input';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError, teamApi } from '../api';
 import { InstructionsEditor } from '../components/InstructionsEditor';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
@@ -244,10 +245,12 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
           <div className="flex flex-col gap-3 border-b border-[var(--settings-theme-card-border)] p-5">
             {canManage ? (
               <>
-                <button type="button" className="self-start rounded-lg" aria-label={t('detail.changeAvatar')}
-                  title={t('detail.changeAvatar')} onClick={() => fileRef.current?.click()}>
-                  <SquadAvatar avatar={squad.avatar} name={squad.name} size={48} className="rounded-lg" />
-                </button>
+                <TeamTip text={t('detail.changeAvatar')}>
+                  <button type="button" className="self-start rounded-lg" aria-label={t('detail.changeAvatar')}
+                    onClick={() => fileRef.current?.click()}>
+                    <SquadAvatar avatar={squad.avatar} name={squad.name} size={48} className="rounded-lg" />
+                  </button>
+                </TeamTip>
                 <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => {
                   const file = e.target.files?.[0];
                   e.target.value = '';

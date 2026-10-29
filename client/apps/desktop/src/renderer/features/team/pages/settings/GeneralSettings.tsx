@@ -30,6 +30,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../../components/TeamTip';
 import { teamApi } from '../../api';
 import { commentDrafts } from '../../comments/drafts';
 import { DialogHeader } from '../../issues/DialogHeader';
@@ -118,19 +119,23 @@ function SpaceIconPicker({ id, spaceId, name, value, disabled, onChange, onCommi
   );
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild disabled={disabled}>
-        <button id={id} type="button" aria-label={t('general.iconChange')} title={disabled ? undefined : t('general.iconChange')}
-          className="rounded-full outline-none transition-[box-shadow,opacity] enabled:hover:opacity-90 enabled:hover:ring-2 enabled:hover:ring-[var(--border-default)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-soft)] disabled:cursor-default">
-          {face(value, 'lg')}
-        </button>
-      </PopoverTrigger>
+      <TeamTip text={disabled ? null : t('general.iconChange')}>
+        <PopoverTrigger asChild disabled={disabled}>
+          <button id={id} type="button" aria-label={t('general.iconChange')}
+            className="rounded-full outline-none transition-[box-shadow,opacity] enabled:hover:opacity-90 enabled:hover:ring-2 enabled:hover:ring-[var(--border-default)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-soft)] disabled:cursor-default">
+            {face(value, 'lg')}
+          </button>
+        </PopoverTrigger>
+      </TeamTip>
       <PopoverContent align="end" className="z-[10001] w-auto p-2">
         <div role="listbox" aria-label={t('general.iconChange')} className="grid grid-cols-6 gap-1">
-          <button type="button" role="option" aria-selected={!value} aria-label={t('general.iconDefault')} title={t('general.iconDefault')}
-            className={cn('flex size-9 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]', !value && 'bg-[var(--surface-chip)]')}
-            onClick={() => pick('')}>
-            {face('', 'sm')}
-          </button>
+          <TeamTip text={t('general.iconDefault')}>
+            <button type="button" role="option" aria-selected={!value} aria-label={t('general.iconDefault')}
+              className={cn('flex size-9 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]', !value && 'bg-[var(--surface-chip)]')}
+              onClick={() => pick('')}>
+              {face('', 'sm')}
+            </button>
+          </TeamTip>
           {SPACE_ICONS.map((icon) => (
             <button key={icon} type="button" role="option" aria-selected={icon === value} aria-label={icon}
               className={cn('flex size-9 items-center justify-center rounded-md text-18 hover:bg-[var(--surface-hover)]',
@@ -372,10 +377,12 @@ export function GeneralSettings() {
             {(control) => (
               <div className="flex items-center gap-1">
                 <Input {...control} className="min-w-0 flex-1" mono value={space.slug} readOnly disabled onChange={() => {}} />
-                <Button size="sm" variant="secondary" tone="quiet" compact aria-label={t('general.copySlug')} title={t('general.copySlug')}
-                  onClick={() => void copySlug(space.slug)}>
-                  <Copy size={14} aria-hidden />
-                </Button>
+                <TeamTip text={t('general.copySlug')}>
+                  <Button size="sm" variant="secondary" tone="quiet" compact aria-label={t('general.copySlug')}
+                    onClick={() => void copySlug(space.slug)}>
+                    <Copy size={14} aria-hidden />
+                  </Button>
+                </TeamTip>
               </div>
             )}
           </Row>
@@ -413,13 +420,15 @@ export function GeneralSettings() {
             </div>
             {/* 照 Multica：离开是普通次级按钮；唯一所有者不能离开时整个变成灰底灰字（默认的半透明白底看着还能点），
                 悬停写原因（禁用的按钮收不到悬停，提示挂在外层） */}
-            <span title={soleOwner ? t('general.leaveSoleOwner') : undefined} className="shrink-0">
-              <Button variant="secondary" disabled={soleOwner || busy !== null} loading={busy === 'leave'}
-                className={cn(soleOwner && 'disabled:opacity-100 [--button-face-bg:var(--surface-chip)] [--button-face-border:transparent] text-[var(--text-tertiary)]')}
-                onClick={() => void leave()}>
-                {t('general.leaveButton')}
-              </Button>
-            </span>
+            <TeamTip text={soleOwner ? t('general.leaveSoleOwner') : null}>
+              <span className="shrink-0">
+                <Button variant="secondary" disabled={soleOwner || busy !== null} loading={busy === 'leave'}
+                  className={cn(soleOwner && 'disabled:opacity-100 [--button-face-bg:var(--surface-chip)] [--button-face-border:transparent] text-[var(--text-tertiary)]')}
+                  onClick={() => void leave()}>
+                  {t('general.leaveButton')}
+                </Button>
+              </span>
+            </TeamTip>
           </div>
           {isOwner && (
             <>

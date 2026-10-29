@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { ActorAvatar } from '../issues/pickers';
 import { teamPath } from '../nav';
 import { HandoffForm, useHandlerName } from './ColumnHandoff';
@@ -61,18 +62,19 @@ export function ProjectWorkflowMenu({
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild disabled={busy}>
-          <button
-            type="button"
-            aria-label={`${t('project.label')}：${name}`}
-            title={compact ? name : undefined}
-            className="flex h-7 min-w-0 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-          >
-            <WorkflowIcon aria-hidden className="h-3.5 w-3.5 shrink-0" />
-            {!compact && <span className="max-w-40 truncate">{name}</span>}
-            <ChevronDown aria-hidden className="h-3 w-3 text-[var(--text-tertiary)]" />
-          </button>
-        </DropdownMenuTrigger>
+        <TeamTip text={compact ? name : null}>
+          <DropdownMenuTrigger asChild disabled={busy}>
+            <button
+              type="button"
+              aria-label={`${t('project.label')}：${name}`}
+              className="flex h-7 min-w-0 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+            >
+              <WorkflowIcon aria-hidden className="h-3.5 w-3.5 shrink-0" />
+              {!compact && <span className="max-w-40 truncate">{name}</span>}
+              <ChevronDown aria-hidden className="h-3 w-3 text-[var(--text-tertiary)]" />
+            </button>
+          </DropdownMenuTrigger>
+        </TeamTip>
         <DropdownMenuContent align="end" className="z-[10001] w-64">
           <DropdownMenuItem onSelect={() => setFlowOpen(true)}>
             <ListTree aria-hidden size={14} className="mr-2" />

@@ -33,6 +33,7 @@ import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError, teamApi } from '../api';
 import {
   NEVER_HANDS_OFF,
@@ -367,11 +368,15 @@ export function WorkflowEditor({
               </Button>
             )}
             {workflowId && !isDefault && (
-              <Button variant="secondary" size="sm" tone="danger" disabled={usedBy.length > 0}
-                title={usedBy.length > 0 ? t('settings.deleteInUse') : undefined} onClick={() => void remove()}>
-                <Trash2 size={14} className="mr-1" />
-                {t('settings.delete')}
-              </Button>
+              <TeamTip text={usedBy.length > 0 ? t('settings.deleteInUse') : null}>
+                <span className="inline-flex">
+                  <Button variant="secondary" size="sm" tone="danger" disabled={usedBy.length > 0}
+                    onClick={() => void remove()}>
+                    <Trash2 size={14} className="mr-1" />
+                    {t('settings.delete')}
+                  </Button>
+                </span>
+              </TeamTip>
             )}
             <Button variant="primary" size="sm" loading={pending} onClick={() => void save()}
               disabled={!dirty || pending || (!isDefault && !draft.name.trim())}>

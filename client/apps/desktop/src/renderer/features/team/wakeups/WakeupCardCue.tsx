@@ -10,8 +10,8 @@ import { Bell, TriangleAlert } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
-import { Tip } from '@/components/ui/tooltip';
 
+import { TeamTip } from '../components/TeamTip';
 import { wakeupCuesOptions, type WakeupCues } from '../query/pageQueries';
 import { teamQueryClient } from '../query/client';
 import { useConditionNames } from './useConditionNames';
@@ -55,7 +55,7 @@ export function WakeupCardCue({ issue }: { issue: { id: string; space_id: string
     </div>
   );
   return (
-    <Tip text={details} contentClassName="max-w-80">
+    <TeamTip text={details} contentClassName="max-w-80">
       <span
         className="inline-flex min-w-0 shrink items-center gap-1 text-[11px] text-[var(--text-tertiary)]"
         data-testid="wakeup-cue"
@@ -64,6 +64,6 @@ export function WakeupCardCue({ issue }: { issue: { id: string; space_id: string
         <span className="max-w-36 truncate">{waitingText(t, first, names)}</span>
         {summary.active_count > 1 && <span className="shrink-0 tabular-nums">+{summary.active_count - 1}</span>}
       </span>
-    </Tip>
+    </TeamTip>
   );
 }

@@ -24,6 +24,7 @@ import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../../components/TeamTip';
 import { teamApi } from '../../api';
 import { useContextMenu } from '../../components/contextMenu';
 import { matchesPinyin } from '../../employees/activity';
@@ -280,11 +281,14 @@ export function PropertiesSettings() {
           {t('properties.showArchived')}
         </label>
         {canManage && (
-          <Button size="sm" variant="cta" disabled={active >= MAX_ACTIVE} onClick={() => setDialog({ property: null })}
-            title={active >= MAX_ACTIVE ? t('properties.limit', { count: active, max: MAX_ACTIVE }) : undefined}>
-            <Plus size={14} className="mr-1" />
-            {t('properties.new')}
-          </Button>
+          <TeamTip text={active >= MAX_ACTIVE ? t('properties.limit', { count: active, max: MAX_ACTIVE }) : null}>
+            <span className="inline-flex">
+              <Button size="sm" variant="cta" disabled={active >= MAX_ACTIVE} onClick={() => setDialog({ property: null })}>
+                <Plus size={14} className="mr-1" />
+                {t('properties.new')}
+              </Button>
+            </span>
+          </TeamTip>
         )}
       </div>
       <div className={cn(SETTINGS_CARD_CLASS, 'overflow-hidden')}>

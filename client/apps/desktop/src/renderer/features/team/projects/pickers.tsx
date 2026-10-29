@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { DeferredPopup } from '../components/DeferredPopup';
 import { PriorityIcon, StatusIcon } from '../issues/icons';
 import { ActorAvatar, OptionsPicker, type PickerOption, PropertyButton } from '../issues/pickers';
@@ -120,17 +121,18 @@ export function ProjectIconPicker({ value, onChange, size = 'md' }: { value: str
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={t('field.icon')}
-          title={t('field.icon')}
-          className={cn(
-            'flex shrink-0 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]',
-            size === 'lg' ? 'h-9 w-9 text-2xl' : 'h-8 w-8 text-lg',
-          )}
-        >
-          <ProjectIcon value={value} size={size === 'lg' ? 22 : 18} />
-        </button>
+        <TeamTip text={t('field.icon')}>
+          <button
+            type="button"
+            aria-label={t('field.icon')}
+            className={cn(
+              'flex shrink-0 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]',
+              size === 'lg' ? 'h-9 w-9 text-2xl' : 'h-8 w-8 text-lg',
+            )}
+          >
+            <ProjectIcon value={value} size={size === 'lg' ? 22 : 18} />
+          </button>
+        </TeamTip>
       </PopoverTrigger>
       <PopoverContent align="start" className="z-[10001] w-auto p-1.5">
         <div role="listbox" aria-label={t('field.icon')} className="grid grid-cols-8 gap-0.5">

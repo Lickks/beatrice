@@ -27,6 +27,7 @@ import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import { useContextMenu } from '../components/contextMenu';
 import { TeamPage } from '../components/TeamPage';
@@ -467,10 +468,12 @@ function SkillDetail({ skill, path, refresh, setData }: {
                 )} />
             )}
             {skill.can_manage && (
-              <Button size="sm" variant="secondary" tone="quiet" compact aria-label={t('detail.delete')} title={t('detail.delete')}
-                className="hover:text-[var(--text-danger)]" onClick={() => void removeSkill()}>
-                <Trash2 size={15} />
-              </Button>
+              <TeamTip text={t('detail.delete')}>
+                <Button size="sm" variant="secondary" tone="quiet" compact aria-label={t('detail.delete')}
+                  className="hover:text-[var(--text-danger)]" onClick={() => void removeSkill()}>
+                  <Trash2 size={15} />
+                </Button>
+              </TeamTip>
             )}
           </div>
         </div>
@@ -488,10 +491,12 @@ function SkillDetail({ skill, path, refresh, setData }: {
             <div className="flex items-center justify-between px-3 py-2 text-12 text-[var(--text-secondary)]">
               {t('detail.files')}
               {skill.can_manage && (
-                <Button size="xxs" variant="secondary" tone="quiet" compact aria-label={t('detail.newFile')}
-                  title={t('detail.newFile')} onClick={() => setNewPath('')}>
-                  <FilePlus size={13} />
-                </Button>
+                <TeamTip text={t('detail.newFile')}>
+                  <Button size="xxs" variant="secondary" tone="quiet" compact aria-label={t('detail.newFile')}
+                    onClick={() => setNewPath('')}>
+                    <FilePlus size={13} />
+                  </Button>
+                </TeamTip>
               )}
             </div>
             {newPath !== null && (
@@ -539,9 +544,11 @@ function SkillDetail({ skill, path, refresh, setData }: {
               {saved && !dirty && <SavedMark />}
               {/* 只在原文里有改动时出现；预览里没东西可存 */}
               {dirty && !showPreview && (
-                <Button size="xs" variant="primary" loading={saving} title="Ctrl+S" onClick={() => void save()}>
-                  {t('detail.save')}
-                </Button>
+                <TeamTip text={t('detail.save')} keys="Ctrl+S">
+                  <Button size="xs" variant="primary" loading={saving} onClick={() => void save()}>
+                    {t('detail.save')}
+                  </Button>
+                </TeamTip>
               )}
             </div>
             <div ref={editorBox} className="min-h-0 flex-1 overflow-auto">
@@ -927,11 +934,12 @@ function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, employees
                     teamApi.put(`${emp(e.id)}/${encodeURIComponent(skill.id)}/enabled`, { enabled }))} />
               </span>
               {e.can_manage && (
-                <Button size="xxs" variant="secondary" tone="quiet" compact aria-label={t('detail.detach', { name: e.name })}
-                  title={t('detail.detach', { name: e.name })}
-                  onClick={() => void call(() => teamApi.del(`${emp(e.id)}/${encodeURIComponent(skill.id)}`))}>
-                  <X size={13} />
-                </Button>
+                <TeamTip text={t('detail.detach', { name: e.name })}>
+                  <Button size="xxs" variant="secondary" tone="quiet" compact aria-label={t('detail.detach', { name: e.name })}
+                    onClick={() => void call(() => teamApi.del(`${emp(e.id)}/${encodeURIComponent(skill.id)}`))}>
+                    <X size={13} />
+                  </Button>
+                </TeamTip>
               )}
             </li>
           ))}

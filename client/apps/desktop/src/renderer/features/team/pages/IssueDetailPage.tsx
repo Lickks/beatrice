@@ -31,6 +31,7 @@ import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError, teamApi } from '../api';
 import { DOCK_WIDTH, IssueChatDock } from '../chat/IssueChatDock';
 import { useComposerPrefs } from '../comments/composerPrefs';
@@ -470,20 +471,21 @@ export function IssueDetailBody({
         <>
           {/* Ctrl/⌘J（team-toggle-chat）点的就是它；预览里放不下对话，不出 */}
           {!peek && (
-          <button
-            type="button"
-            data-team-ask-employee
-            aria-pressed={chatOpen}
-            title={t('detail.askEmployeeHint')}
-            className={cn(
-              'flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
-              chatOpen && 'bg-[var(--surface-hover)] text-foreground',
-            )}
-            onClick={() => setChatOpen((v) => !v)}
-          >
-            <MessageCircle size={14} strokeWidth={1.8} />
-            {t('detail.askEmployee')}
-          </button>
+          <TeamTip text={t('detail.askEmployeeHint')}>
+            <button
+              type="button"
+              data-team-ask-employee
+              aria-pressed={chatOpen}
+              className={cn(
+                'flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
+                chatOpen && 'bg-[var(--surface-hover)] text-foreground',
+              )}
+              onClick={() => setChatOpen((v) => !v)}
+            >
+              <MessageCircle size={14} strokeWidth={1.8} />
+              {t('detail.askEmployee')}
+            </button>
+          </TeamTip>
           )}
           <AgentActivityChip runs={detail.runs} />
           <WakeupHeaderChip
@@ -493,76 +495,82 @@ export function IssueDetailBody({
           <SubscribeButton issueId={issue.id} working={workingIds} compact={tight} />
           {!tight && (
             <>
-              <button
-                type="button"
-                aria-label={pinned ? t('detail.unpin') : t('detail.pin')}
-                title={pinned ? t('detail.unpin') : t('detail.pin')}
-                className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
-                onClick={pinAction}
-              >
-                {pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
-              </button>
-              <button
-                type="button"
-                aria-label={t('detail.delete')}
-                title={t('detail.delete')}
-                className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
-                onClick={() => void remove()}
-              >
-                <Trash2 className="h-4 w-4" />
-              </button>
+              <TeamTip text={pinned ? t('detail.unpin') : t('detail.pin')}>
+                <button
+                  type="button"
+                  aria-label={pinned ? t('detail.unpin') : t('detail.pin')}
+                  className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+                  onClick={pinAction}
+                >
+                  {pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
+                </button>
+              </TeamTip>
+              <TeamTip text={t('detail.delete')}>
+                <button
+                  type="button"
+                  aria-label={t('detail.delete')}
+                  className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+                  onClick={() => void remove()}
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </TeamTip>
             </>
           )}
           {/* 在新窗口打开（对应 Multica 标签页右键的「Open as new window」）；预览里不出，弹出窗本身里再开没有意义 */}
           {!peek && !isTeamIssueWindow() && (
-            <button
-              type="button"
-              aria-label={t('detail.openInWindow')}
-              title={t('detail.openInWindow')}
-              className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
-              onClick={() => void window.electronAPI.team.openIssueWindow(issue.space_id, issue.id).catch((e) => toast.error(decodeTeamError(e).message))}
-            >
-              <AppWindow className="h-4 w-4" />
-            </button>
+            <TeamTip text={t('detail.openInWindow')}>
+              <button
+                type="button"
+                aria-label={t('detail.openInWindow')}
+                className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+                onClick={() => void window.electronAPI.team.openIssueWindow(issue.space_id, issue.id).catch((e) => toast.error(decodeTeamError(e).message))}
+              >
+                <AppWindow className="h-4 w-4" />
+              </button>
+            </TeamTip>
           )}
           {/* 和列表行右键同一份菜单（照 Multica）；窄了置顶 / 删除只在这里面 */}
           <IssueActionsMenu
             issue={issue}
             onDeleted={() => (peek ? peek.onDeleted() : navigate(teamPath(spaceId, 'issues')))}
             trigger={
-              <button
-                type="button"
-                aria-label={t('detail.more')}
-                title={t('detail.more')}
-                className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
-              >
-                <MoreHorizontal className="h-4 w-4" />
-              </button>
+              <TeamTip text={t('detail.more')}>
+                <button
+                  type="button"
+                  aria-label={t('detail.more')}
+                  className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
+              </TeamTip>
             }
           />
           {onDone &&
             (category === 'done' || category === 'closed' ? (
-              <button
-                type="button"
-                aria-label={t('detail.archiveNotification')}
-                title={t('detail.archiveNotification')}
-                className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
-                onClick={onDone}
-              >
-                <Archive className="h-4 w-4" />
-              </button>
-            ) : (
-              doneKey && (
+              <TeamTip text={t('detail.archiveNotification')}>
                 <button
                   type="button"
-                  aria-label={t('detail.markDone')}
-                  title={t('detail.markDone')}
+                  aria-label={t('detail.archiveNotification')}
                   className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
-                  // 改失败 / 在确认窗里取消时（change 返回 null）不归档
-                  onClick={() => void change({ status: doneKey }).then((saved) => saved && onDone())}
+                  onClick={onDone}
                 >
-                  <Check className="h-4 w-4" />
+                  <Archive className="h-4 w-4" />
                 </button>
+              </TeamTip>
+            ) : (
+              doneKey && (
+                <TeamTip text={t('detail.markDone')}>
+                  <button
+                    type="button"
+                    aria-label={t('detail.markDone')}
+                    className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+                    // 改失败 / 在确认窗里取消时（change 返回 null）不归档
+                    onClick={() => void change({ status: doneKey }).then((saved) => saved && onDone())}
+                  >
+                    <Check className="h-4 w-4" />
+                  </button>
+                </TeamTip>
               )
             ))}
           {extraActions}

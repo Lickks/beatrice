@@ -8,9 +8,9 @@ import { useTranslation } from 'react-i18next';
 import { NavLink } from 'react-router-dom';
 
 import { SortableList } from '@/components/sidebar/SortableList';
-import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from './components/TeamTip';
 import { StatusIcon } from './issues/icons';
 import type { StatusCategory } from './issues/types';
 import { teamPath } from './nav';
@@ -70,7 +70,7 @@ function PinRow({ spaceId, pin, onUnpin }: { spaceId: string; pin: TeamPinItem; 
         <span className="min-w-0 flex-1 truncate">{pin.title || pin.item_id}</span>
       </NavLink>
       {/* 放在链接外面，不进链接的可访问名；盖在行尾，data-no-drag 让它不起拖拽 */}
-      <Tip text={t('nav.unpin')} side="top" delay={200}>
+      <TeamTip text={t('nav.unpin')}>
         <button
           type="button"
           data-no-drag
@@ -80,7 +80,7 @@ function PinRow({ spaceId, pin, onUnpin }: { spaceId: string; pin: TeamPinItem; 
         >
           <X size={12} strokeWidth={2} />
         </button>
-      </Tip>
+      </TeamTip>
     </div>
   );
 }

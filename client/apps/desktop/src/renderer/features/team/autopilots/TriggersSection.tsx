@@ -18,6 +18,7 @@ import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import { DialogHeader } from '../issues/DialogHeader';
 import {
@@ -334,11 +335,13 @@ export function TriggersSection({ autopilot, spaceId, onChanged }: {
                 <div className="-mt-1 flex flex-col gap-0.5 text-12 text-muted-foreground">
                   <span className="text-14 text-[var(--text-primary)]">{scheduleSummary(t, tr.cron_expression, tr.timezone)}</span>
                   {canWrite ? (
-                    <button type="button" aria-label={t('triggers.editSchedule')} title={t('triggers.editSchedule')} onClick={() => setScheduleFor(tr)}
-                      className="group flex w-fit items-center gap-1.5 font-mono text-12 tracking-normal hover:text-[var(--text-primary)]">
-                      {tr.cron_expression}
-                      <Pencil size={11} className="opacity-60 group-hover:opacity-100" />
-                    </button>
+                    <TeamTip text={t('triggers.editSchedule')}>
+                      <button type="button" aria-label={t('triggers.editSchedule')} onClick={() => setScheduleFor(tr)}
+                        className="group flex w-fit items-center gap-1.5 font-mono text-12 tracking-normal hover:text-[var(--text-primary)]">
+                        {tr.cron_expression}
+                        <Pencil size={11} className="opacity-60 group-hover:opacity-100" />
+                      </button>
+                    </TeamTip>
                   ) : <span className="font-mono text-12 tracking-normal">{tr.cron_expression}</span>}
                   {tr.next_run_at && !paused && <span>{t('triggers.next', { date: formatDateTime(tr.next_run_at, i18n.language) })}</span>}
                 </div>

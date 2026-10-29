@@ -167,7 +167,9 @@ describe('GeneralSettings', () => {
     expect(leave).toHaveProperty('disabled', true);
     // 灰底灰字，悬停写原因
     expect(leave.className).toContain('[--button-face-bg:var(--surface-chip)]');
-    expect(leave.parentElement?.getAttribute('title')).toBe('general.leaveSoleOwner');
+    // 禁用的按钮收不到悬停，提示挂在外层的 span 上
+    fireEvent.focus(leave.parentElement!);
+    expect((await screen.findByRole('tooltip')).textContent).toBe('general.leaveSoleOwner');
   });
 
   it('the prefix is read-only and changes only after confirming in the dialog', async () => {

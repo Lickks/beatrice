@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import { OptionsPicker, type PickerOption } from '../issues/pickers';
 import {
@@ -330,11 +331,13 @@ export function ScheduleEditor({ spaceId, value, onChange }: {
               <span className="text-11 text-muted-foreground">{t('schedule.cronHint')}</span>
             </div>
           ) : (
-            <button type="button" className="group flex w-fit items-center gap-1.5 font-mono text-12 tracking-normal text-muted-foreground hover:text-[var(--text-primary)]"
-              aria-label={t('schedule.editCron')} title={t('schedule.editCron')} onClick={() => setEditCron(true)}>
-              {value.cron}
-              <Pencil size={11} className="opacity-60 group-hover:opacity-100" />
-            </button>
+            <TeamTip text={t('schedule.editCron')}>
+              <button type="button" className="group flex w-fit items-center gap-1.5 font-mono text-12 tracking-normal text-muted-foreground hover:text-[var(--text-primary)]"
+                aria-label={t('schedule.editCron')} onClick={() => setEditCron(true)}>
+                {value.cron}
+                <Pencil size={11} className="opacity-60 group-hover:opacity-100" />
+              </button>
+            </TeamTip>
           )}
           <div aria-label={t('schedule.next')} className="text-13">
             <div className={cn('mb-1', FIELD_LABEL)}>{t('schedule.next')}</div>

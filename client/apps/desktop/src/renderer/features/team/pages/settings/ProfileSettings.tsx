@@ -16,11 +16,11 @@ import {
   SETTINGS_ROW_LABEL_CLASS,
 } from '@/components/settings/settingsRowClasses';
 import { Input, Textarea } from '@/components/ui/input';
-import { Tip } from '@/components/ui/tooltip';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../../components/TeamTip';
 import { decodeTeamError } from '../../api';
 import { timezoneCity, timezoneOffset } from '../../autopilots/autopilotData';
 import { FieldButton, useTimezoneOptions } from '../../autopilots/ScheduleEditor';
@@ -98,23 +98,23 @@ export function ProfileSettings() {
           <p className={cn(SETTINGS_ROW_HINT_CLASS, 'mt-1')}>{t('profile.identityHint')}</p>
         </div>
         <div className="flex min-w-0 items-center gap-3">
-          <Tip text={t('profile.changeAvatar')}>
+          <TeamTip text={t('profile.changeAvatar')}>
             <button type="button" aria-label={t('profile.changeAvatar')} onClick={() => void chooseAvatar()}
               className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
               <MemberFace avatar={user?.avatar ?? undefined} name={name} className="h-9 w-9 text-14" />
             </button>
-          </Tip>
+          </TeamTip>
           <Input className="min-w-0 flex-1" size="sm" ariaLabel={t('profile.identity')} maxLength={40}
             value={nameDraft ?? name} onChange={setNameDraft} onBlur={saveName}
             onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
           {user?.avatar && (
-            <Tip text={tc('settings.userProfile.edit.resetAvatar')}>
+            <TeamTip text={tc('settings.userProfile.edit.resetAvatar')}>
               <button type="button" aria-label={tc('settings.userProfile.edit.resetAvatar')}
                 onClick={() => void saveIdentity({ name: null, avatar: { type: 'reset' } })}
                 className="shrink-0 rounded-full p-1 text-[var(--text-tertiary)] hover:text-[var(--text-primary)]">
                 <RotateCcw size={14} />
               </button>
-            </Tip>
+            </TeamTip>
           )}
         </div>
       </div>

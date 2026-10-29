@@ -11,9 +11,9 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { SelectField } from '@/components/ui/select';
-import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 
+import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError, teamApi } from '../api';
 import { useIssueCatalog } from '../issues/catalog';
 import { teamTimezone } from '../timezone';
@@ -348,7 +348,7 @@ export function WakeupCreate({
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <Tip text={t('create.open')}>
+      <TeamTip text={t('create.open')}>
         <PopoverTrigger asChild>
           <button
             type="button"
@@ -358,7 +358,7 @@ export function WakeupCreate({
             <Plus size={14} />
           </button>
         </PopoverTrigger>
-      </Tip>
+      </TeamTip>
       <PopoverContent
         side="left"
         align="start"

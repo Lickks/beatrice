@@ -18,6 +18,7 @@ import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError } from '../api';
 import { MENTION_RE, mentionText } from '../issues/mentions';
 import { ACTIVE_RUN_STATUSES } from '../issues/types';
@@ -120,18 +121,19 @@ function TargetArrow({ spaceId, run }: { spaceId: string; run: EmployeeRun }) {
   if (!target) return null;
   const label = run.issue_id ? t('runs.openIssue') : t('runs.openChat');
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      onClick={(e) => {
-        e.stopPropagation();
-        navigate(target);
-      }}
-      className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] opacity-0 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100"
-    >
-      <ArrowUpRight size={14} />
-    </button>
+    <TeamTip text={label}>
+      <button
+        type="button"
+        aria-label={label}
+        onClick={(e) => {
+          e.stopPropagation();
+          navigate(target);
+        }}
+        className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] opacity-0 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100"
+      >
+        <ArrowUpRight size={14} />
+      </button>
+    </TeamTip>
   );
 }
 
@@ -141,23 +143,24 @@ function StopRunButton({ run }: { run: EmployeeRun }) {
   const [stopping, setStopping] = useState(false);
   const label = stopping ? t('runs.stopping') : t('runs.stop');
   return (
-    <button
-      type="button"
-      aria-label={t('runs.stop')}
-      title={label}
-      disabled={stopping}
-      onClick={(e) => {
-        e.stopPropagation();
-        setStopping(true);
-        employeeApi.cancelRun(run.id).catch((err) => {
-          toast.error(decodeTeamError(err).message);
-          setStopping(false);
-        });
-      }}
-      className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--error-fg)] disabled:cursor-not-allowed disabled:opacity-50"
-    >
-      <X size={14} />
-    </button>
+    <TeamTip text={label}>
+      <button
+        type="button"
+        aria-label={t('runs.stop')}
+        disabled={stopping}
+        onClick={(e) => {
+          e.stopPropagation();
+          setStopping(true);
+          employeeApi.cancelRun(run.id).catch((err) => {
+            toast.error(decodeTeamError(err).message);
+            setStopping(false);
+          });
+        }}
+        className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--error-fg)] disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <X size={14} />
+      </button>
+    </TeamTip>
   );
 }
 

@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from './TeamTip';
 import { Check, Section } from '../issue-views/DisplayMenu';
 import { FilterButton } from '../issue-views/FilterExtras';
 import { toggleIn } from '../issue-views/viewConfig';
@@ -172,15 +173,16 @@ export function ListFilterMenu({
         </PopoverContent>
       </Popover>
       {active > 0 && (
-        <button
-          type="button"
-          aria-label={t('list.clearFilters')}
-          title={t('list.clearFilters')}
-          onClick={onClear}
-          className="ml-0.5 rounded-full p-1 text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-        >
-          <X size={13} />
-        </button>
+        <TeamTip text={t('list.clearFilters')}>
+          <button
+            type="button"
+            aria-label={t('list.clearFilters')}
+            onClick={onClear}
+            className="ml-0.5 rounded-full p-1 text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+          >
+            <X size={13} />
+          </button>
+        </TeamTip>
       )}
     </span>
   );
@@ -212,10 +214,12 @@ export function ListDisplayMenu<S extends string, C extends string>({
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="secondary" size="sm" compact aria-label={t('list.display')} title={t('list.display')} className="font-normal">
-          <Arrow size={13} />
-          {label}
-        </Button>
+        <TeamTip text={t('list.display')}>
+          <Button variant="secondary" size="sm" compact aria-label={t('list.display')} className="font-normal">
+            <Arrow size={13} />
+            {label}
+          </Button>
+        </TeamTip>
       </PopoverTrigger>
       <PopoverContent align="end" className="z-[10001] w-64 p-1" aria-label={t('list.display')}>
         <Section title={t('list.sortBy')}>

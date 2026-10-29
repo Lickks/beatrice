@@ -196,7 +196,9 @@ describe('SkillsPage', () => {
     await screen.findByText('review');
     const links = screen.getAllByRole('link', { name: 'origin.github' });
     expect(links).toHaveLength(1);
-    expect(links[0].getAttribute('title')).toBe('https://github.com/a/b');
+    fireEvent.focus(links[0]);
+    expect((await screen.findByRole('tooltip')).textContent).toBe('https://github.com/a/b');
+    fireEvent.blur(links[0]);
     fireEvent.click(links[0]);
     expect(openExternal).toHaveBeenCalledWith('https://github.com/a/b');
     expect(navigate).not.toHaveBeenCalled();

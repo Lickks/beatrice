@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import { useContextMenu } from '../components/contextMenu';
 import {
@@ -484,10 +485,12 @@ export function ProjectsPage() {
                   selected={[view.mode]}
                   onSelect={(m) => list.update((v) => ({ ...v, mode: m as Mode }))}
                   trigger={
-                    <Button variant="secondary" size="sm" compact className="font-normal" title={tl('list.view')}>
-                      <ViewIcon size={13} />
-                      {tl(cards ? 'list.viewCards' : 'list.viewTable')}
-                    </Button>
+                    <TeamTip text={tl('list.view')}>
+                      <Button variant="secondary" size="sm" compact className="font-normal">
+                        <ViewIcon size={13} />
+                        {tl(cards ? 'list.viewCards' : 'list.viewTable')}
+                      </Button>
+                    </TeamTip>
                   }
                 />
               </div>

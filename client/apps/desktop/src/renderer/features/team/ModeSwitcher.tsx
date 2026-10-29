@@ -21,10 +21,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Tip } from '@/components/ui/tooltip';
 import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from './components/TeamTip';
 import { modeSpaceId, resolveModePath, saveMode, saveRoute, teamMode, type AppMode } from './modeStore';
 import { needsOnboarding, ONBOARDING_PATH } from './onboarding/OnboardingStrip';
 import { teamPath } from './nav';
@@ -82,7 +82,7 @@ export function ModeSwitcher({
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Tip
+          <TeamTip
             side="bottom"
             align="start"
             text={tipLines.length ? <div className="whitespace-pre-line break-normal">{tipLines.join('\n')}</div> : null}
@@ -117,7 +117,7 @@ export function ModeSwitcher({
                 </>
               )}
             </button>
-          </Tip>
+          </TeamTip>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="min-w-56">
           <DropdownMenuItem onSelect={() => go('solo')}>

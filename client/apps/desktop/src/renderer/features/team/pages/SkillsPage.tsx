@@ -26,6 +26,7 @@ import { Input } from '@/components/ui/input';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import {
   countBy,
@@ -460,48 +461,59 @@ export function SkillsPage() {
         return menuSkill && ctx.menu(rowItems(menuSkill));
       })()}
       <ListBatchBar count={picked.length} onClear={sel.clear}>
-        <OptionsPicker
-          align="center"
-          width="w-80"
-          selected={[]}
-          ariaLabel={t('detail.attachTo')}
-          options={attachable.map((e) => {
-            const has = picked.filter((s) => (e.skills ?? []).some((x) => x.id === s.id)).length;
-            const all = has === picked.length;
-            return {
-              value: e.id,
-              label: e.name,
-              disabled: all,
-              hint: all ? t('batch.attachedAll') : undefined,
-              icon: <EmployeeAvatar avatar={e.avatar ?? ''} name={e.name} size={18} />,
-              trailing: (
-                <span className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--text-tertiary)]">
-                  {has > 0 && !all && t('batch.attachedSome', { has, total: picked.length })}
-                  {e.engine && <VendorIcon vendor={agentKindToVendor(e.engine)} size={12} />}
-                </span>
-              ),
-            };
-          })}
-          onSelect={(id) => void attachTo(id)}
-          trigger={
-            <Button size="sm" variant="secondary" tone="quiet" disabled={attachable.length === 0}
-              title={attachable.length === 0 ? t('batch.attachNone') : undefined}>
-              <Plus size={14} />
-              {t('detail.attachTo')}
+        <TeamTip text={attachable.length === 0 ? t('batch.attachNone') : null}>
+          <span className="inline-flex">
+            <OptionsPicker
+              align="center"
+              width="w-80"
+              selected={[]}
+              ariaLabel={t('detail.attachTo')}
+              options={attachable.map((e) => {
+                const has = picked.filter((s) => (e.skills ?? []).some((x) => x.id === s.id)).length;
+                const all = has === picked.length;
+                return {
+                  value: e.id,
+                  label: e.name,
+                  disabled: all,
+                  hint: all ? t('batch.attachedAll') : undefined,
+                  icon: <EmployeeAvatar avatar={e.avatar ?? ''} name={e.name} size={18} />,
+                  trailing: (
+                    <span className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--text-tertiary)]">
+                      {has > 0 && !all && t('batch.attachedSome', { has, total: picked.length })}
+                      {e.engine && <VendorIcon vendor={agentKindToVendor(e.engine)} size={12} />}
+                    </span>
+                  ),
+                };
+              })}
+              onSelect={(id) => void attachTo(id)}
+              trigger={
+                <Button size="sm" variant="secondary" tone="quiet" disabled={attachable.length === 0}>
+                  <Plus size={14} />
+                  {t('detail.attachTo')}
+                </Button>
+              }
+            />
+          </span>
+        </TeamTip>
+        <TeamTip text={picked.some(updatable) ? null : t('batch.updateNone')}>
+          <span className="inline-flex">
+            <Button size="sm" variant="secondary" tone="quiet" loading={updating}
+              disabled={!picked.some(updatable)}
+              onClick={() => void updateFromSource()}>
+              <RefreshCw size={14} />
+              {t('batch.update')}
             </Button>
-          }
-        />
-        <Button size="sm" variant="secondary" tone="quiet" loading={updating}
-          disabled={!picked.some(updatable)} title={picked.some(updatable) ? undefined : t('batch.updateNone')}
-          onClick={() => void updateFromSource()}>
-          <RefreshCw size={14} />
-          {t('batch.update')}
-        </Button>
-        <Button size="sm" variant="secondary" tone="quiet" className="text-[var(--error-fg)]" disabled={!allDeletable}
-          title={allDeletable ? undefined : t('batch.deleteNoPermission')} onClick={() => void removePicked()}>
-          <Trash2 size={14} />
-          {t('detail.delete')}
-        </Button>
+          </span>
+        </TeamTip>
+        <TeamTip text={allDeletable ? null : t('batch.deleteNoPermission')}>
+          <span className="inline-flex">
+            <Button size="sm" variant="secondary" tone="quiet" className="text-[var(--error-fg)]" disabled={!allDeletable}
+              onClick={() => void removePicked()}>
+              <Trash2 size={14} />
+              {t('detail.delete')}
+            </Button>
+          </span>
+        </TeamTip>
       </ListBatchBar>
       <CreateSkillDialog open={creating} onOpenChange={setCreating} spaceId={spaceId}
         onCreated={(skill) => open(skill.id)} />

@@ -16,6 +16,7 @@ import { MENU_ITEM_CLASS } from '@/features/cc-agent/sidebar/menuStyles';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError } from '../api';
 import { usePresence } from '../components/motion';
 import { COLUMN_KEYS, SORT_DEFAULT, SORT_FIELDS, type DayBucket, type ListView } from './activity';
@@ -97,17 +98,18 @@ export function ListDisplayMenu({ view, onChange }: { view: ListView; onChange: 
             onValueChange={(field) => onChange({ ...view, sortField: field, sortDirection: SORT_DEFAULT[field] })}
             options={SORT_FIELDS.map((f) => ({ value: f, label: t(`sort.${f}`) }))}
           />
-          <Button
-            variant="secondary"
-            size="sm"
-            compact
-            className="px-1.5"
-            aria-label={asc ? t('display.asc') : t('display.desc')}
-            title={asc ? t('display.asc') : t('display.desc')}
-            onClick={() => onChange({ ...view, sortDirection: asc ? 'desc' : 'asc' })}
-          >
-            {asc ? <ArrowUp size={13} /> : <ArrowDown size={13} />}
-          </Button>
+          <TeamTip text={asc ? t('display.asc') : t('display.desc')}>
+            <Button
+              variant="secondary"
+              size="sm"
+              compact
+              className="px-1.5"
+              aria-label={asc ? t('display.asc') : t('display.desc')}
+              onClick={() => onChange({ ...view, sortDirection: asc ? 'desc' : 'asc' })}
+            >
+              {asc ? <ArrowUp size={13} /> : <ArrowDown size={13} />}
+            </Button>
+          </TeamTip>
         </div>
         <div className="border-t border-[var(--border-default)] px-2 pb-1 pt-2 text-12 font-medium text-[var(--text-secondary)]">{t('display.columns')}</div>
         {COLUMN_KEYS.map((key) => (

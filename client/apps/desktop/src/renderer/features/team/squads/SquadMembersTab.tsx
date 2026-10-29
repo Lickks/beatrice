@@ -12,10 +12,10 @@ import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import { Tip } from '@/components/ui/tooltip';
 import { formatRelative } from '@/hooks/useRelativeTime';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { useContextMenu } from '../components/contextMenu';
 import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
@@ -201,28 +201,28 @@ export function SquadMembersTab({
               {hasMenu && (
                 <div className="flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
                   {isEmployee && (
-                    <Tip text={t('members.viewEmployee')}>
+                    <TeamTip text={t('members.viewEmployee')}>
                       <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('members.viewEmployeeOf', { name: m.name })}
                         onClick={() => navigate(employeePath)}>
                         <ArrowUpRight size={14} />
                       </Button>
-                    </Tip>
+                    </TeamTip>
                   )}
                   {canLead && (
-                    <Tip text={t('members.makeLeader')}>
+                    <TeamTip text={t('members.makeLeader')}>
                       <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('members.makeLeaderOf', { name: m.name })}
                         className="hover:text-[var(--warning-fg)]" onClick={() => onMakeLeader(m)}>
                         <Crown size={14} />
                       </Button>
-                    </Tip>
+                    </TeamTip>
                   )}
                   {canRemove && (
-                    <Tip text={t('members.remove')}>
+                    <TeamTip text={t('members.remove')}>
                       <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('members.removeOf', { name: m.name })}
                         className="hover:text-[var(--error-fg)]" onClick={() => onRemove(m)}>
                         <Trash2 size={14} />
                       </Button>
-                    </Tip>
+                    </TeamTip>
                   )}
                 </div>
               )}

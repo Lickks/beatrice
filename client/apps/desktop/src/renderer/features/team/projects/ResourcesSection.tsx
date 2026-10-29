@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 
+import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import { revealBottom } from '../components/scrollFollow';
 import { toast } from '@/lib/toast';
@@ -104,24 +105,26 @@ export function ResourcesSection({
                 <span className="min-w-0 flex-1 truncate text-sm font-medium" title={title}>
                   {title}
                 </span>
-                <button
-                  type="button"
-                  aria-label={t('resource.edit')}
-                  title={t('resource.edit')}
-                  className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-                  onClick={() => setEditing(res)}
-                >
-                  <Pencil size={12} />
-                </button>
-                <button
-                  type="button"
-                  aria-label={t('resource.remove')}
-                  title={t('resource.remove')}
-                  className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-                  onClick={() => void remove(res)}
-                >
-                  <Trash2 size={12} />
-                </button>
+                <TeamTip text={t('resource.edit')}>
+                  <button
+                    type="button"
+                    aria-label={t('resource.edit')}
+                    className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+                    onClick={() => setEditing(res)}
+                  >
+                    <Pencil size={12} />
+                  </button>
+                </TeamTip>
+                <TeamTip text={t('resource.remove')}>
+                  <button
+                    type="button"
+                    aria-label={t('resource.remove')}
+                    className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+                    onClick={() => void remove(res)}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </TeamTip>
               </div>
               {/* 首行只放名称和操作，类型、模式和地址排在第二行（地址太长就接着往下折） */}
               <div className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">

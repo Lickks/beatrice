@@ -15,6 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import { ActorAvatar, useStatusLabel } from '../issues/pickers';
 import { NEVER_HANDS_OFF, stepHandlerActor, type TeamProjectLite, type Workflow, type WorkflowStep } from './model';
@@ -200,15 +201,16 @@ export function ColumnHandoff({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         {label ? (
-          <button
-            type="button"
-            aria-label={t('handsOffTo', { name: label })}
-            title={t('handsOffTo', { name: label })}
-            className="inline-flex min-w-0 max-w-32 items-center gap-1 rounded-full border border-[var(--border-default)] py-0.5 pl-0.5 pr-2 text-11 font-normal text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-          >
-            {actor && <ActorAvatar name={data.actorName(actor.type, actor.id)} type={actor.type} id={actor.id} className="h-4 w-4 text-[10px]" />}
-            <span className="truncate">{actor ? data.actorName(actor.type, actor.id) : label}</span>
-          </button>
+          <TeamTip text={t('handsOffTo', { name: label })}>
+            <button
+              type="button"
+              aria-label={t('handsOffTo', { name: label })}
+              className="inline-flex min-w-0 max-w-32 items-center gap-1 rounded-full border border-[var(--border-default)] py-0.5 pl-0.5 pr-2 text-11 font-normal text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+            >
+              {actor && <ActorAvatar name={data.actorName(actor.type, actor.id)} type={actor.type} id={actor.id} className="h-4 w-4 text-[10px]" />}
+              <span className="truncate">{actor ? data.actorName(actor.type, actor.id) : label}</span>
+            </button>
+          </TeamTip>
         ) : (
           <button
             type="button"

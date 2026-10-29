@@ -121,14 +121,21 @@ describe('SettingsPage 组头、只读、搜索', () => {
     expect(header('connections')).toBe('settings.groups.connections');
   });
 
-  it('普通成员：只有所有者 / 管理员能改的分区左栏打锁、页内有提示卡并列出该找谁；其他分区没有', () => {
+  it('普通成员：只有所有者 / 管理员能改的分区左栏打锁、页内有提示卡并列出该找谁；其他分区没有', async () => {
     windowWidth(900);
     spaceState.value = spaceOf('member');
     renderAt('general');
     const nav = screen.getByRole('navigation', { name: 'nav.settings' });
-    const locked = (tab: string) => within(nav).getByRole('button', { name: `settings.${tab}` }).getAttribute('title');
-    for (const tab of ['general', 'members', 'templates', 'properties', 'code', 'mcp']) expect(locked(tab)).toBe('settings.adminOnly');
-    for (const tab of ['labels', 'profile', 'workflows']) expect(locked(tab)).toBeNull();
+    // 打锁的左栏项聚焦时弹提示（TeamTip），没锁的没有
+    const lockTip = async (tab: string) => {
+      const button = within(nav).getByRole('button', { name: `settings.${tab}` });
+      fireEvent.focus(button);
+      const tip = screen.queryByRole('tooltip') ?? (await screen.findByRole('tooltip', {}, { timeout: 300 }).catch(() => null));
+      fireEvent.blur(button);
+      return tip?.textContent ?? null;
+    };
+    for (const tab of ['general', 'members', 'templates', 'properties', 'code', 'mcp']) expect(await lockTip(tab)).toBe('settings.adminOnly');
+    for (const tab of ['labels', 'profile', 'workflows']) expect(await lockTip(tab)).toBeNull();
     const note = screen.getByRole('note', { name: 'settings.readOnly.title' });
     expect(note.textContent).toContain('settings.readOnly.contact:Alice' + 'settings.readOnly.separator' + 'bob');
     fireEvent.click(within(nav).getByRole('button', { name: 'settings.labels' }));

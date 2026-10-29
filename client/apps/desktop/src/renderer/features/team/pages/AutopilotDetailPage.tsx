@@ -32,10 +32,10 @@ import { ErrorNotice } from '@/components/ui/error-notice';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
-import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError, teamApi } from '../api';
 import { AutopilotDialog, usePickerData } from '../autopilots/AutopilotDialog';
 import {
@@ -389,26 +389,26 @@ export function AutopilotDetailPage() {
             {t(`status.${ap.status}`)}
           </span>
           {ap.last_run_status === 'failed' && !pendingRetry && (
-            <Tip text={narrow ? failedLabel : null}>
+            <TeamTip text={narrow ? failedLabel : null}>
               <button type="button" style={WINDOW_NO_DRAG_STYLE} onClick={showLatestFailure}
                 aria-label={narrow ? failedLabel : undefined}
                 className={cn('inline-flex shrink-0 items-center gap-1 rounded-full py-0.5 text-12 font-medium text-[var(--warning-accent)] hover:brightness-95',
                   'bg-[color-mix(in_srgb,var(--warning-accent)_16%,transparent)] px-2')}>
                 <AlertTriangle size={12} />{narrow ? failedShort : failedLabel}
               </button>
-            </Tip>
+            </TeamTip>
           )}
         </span>
       )}
       actions={canWrite ? (
         <>
           {/* 壁纸上默认描边几乎看不见，加深一档 */}
-          <Tip text={narrow ? t('detail.edit') : null}>
+          <TeamTip text={narrow ? t('detail.edit') : null}>
             <Button size="md" variant="secondary" compact onClick={() => setEditing({})} aria-label={narrow ? t('detail.edit') : undefined}
               className="[--button-face-border:var(--text-tertiary-stone)]">
               <Pencil className="h-3.5 w-3.5" />{!narrow && t('detail.edit')}
             </Button>
-          </Tip>
+          </TeamTip>
           <Button size="md" variant="cta" compact disabled={busy || ap.status !== 'active'} onClick={() => void runNow()}>
             <Play className="h-3.5 w-3.5" />{t('detail.runNow')}
           </Button>

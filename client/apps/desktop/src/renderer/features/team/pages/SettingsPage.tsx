@@ -34,6 +34,7 @@ import { SelectField } from '@/components/ui/select';
 import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, SpaceAvatar, UserAvatar } from '../NavBits';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamSpaceId } from '../nav';
@@ -168,22 +169,23 @@ export function SettingsPage() {
   const item = (tab: SettingsTab) => {
     const selected = tab.id === active.id;
     return (
-      <button
-        key={tab.id}
-        type="button"
-        aria-current={selected ? 'page' : undefined}
-        title={readOnly && ADMIN_ONLY_TABS.has(tab.id) ? t('settings.adminOnly') : undefined}
-        onClick={() => select(tab.id)}
-        className={cn(
-          // 和左侧主导航同一种行与选中态（选中项悬停不变浅，白字不会看不见）
-          NAV_ROW_CLASS,
-          selected && NAV_ROW_ACTIVE_CLASS,
-        )}
-      >
-        <tab.icon size={15} strokeWidth={1.8} aria-hidden className="shrink-0" />
-        <span className="truncate">{t(`settings.${tab.id}`)}</span>
-        {readOnly && ADMIN_ONLY_TABS.has(tab.id) && <Lock size={12} strokeWidth={1.8} aria-hidden className="ml-auto shrink-0 opacity-70" />}
-      </button>
+      <TeamTip text={readOnly && ADMIN_ONLY_TABS.has(tab.id) ? t('settings.adminOnly') : null}>
+        <button
+          key={tab.id}
+          type="button"
+          aria-current={selected ? 'page' : undefined}
+          onClick={() => select(tab.id)}
+          className={cn(
+            // 和左侧主导航同一种行与选中态（选中项悬停不变浅，白字不会看不见）
+            NAV_ROW_CLASS,
+            selected && NAV_ROW_ACTIVE_CLASS,
+          )}
+        >
+          <tab.icon size={15} strokeWidth={1.8} aria-hidden className="shrink-0" />
+          <span className="truncate">{t(`settings.${tab.id}`)}</span>
+          {readOnly && ADMIN_ONLY_TABS.has(tab.id) && <Lock size={12} strokeWidth={1.8} aria-hidden className="ml-auto shrink-0 opacity-70" />}
+        </button>
+      </TeamTip>
     );
   };
   // 「个人」「团队空间」的组头带头像和名字（名字没取到时退回组名）；aria-label 一直是组名

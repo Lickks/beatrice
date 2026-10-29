@@ -28,10 +28,10 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
-import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import { AutopilotDialog, TemplateGrid, usePickerData, type Template } from '../autopilots/AutopilotDialog';
 import {
@@ -205,7 +205,7 @@ export function AutopilotsPage() {
     const time = formatShortDateTime(a.last_run_at, i18n.language);
     const tip = a.last_run_active ? t('runStatus.running') : lastRunTip(a);
     return (
-      <Tip text={tip || null}>
+      <TeamTip text={tip || null}>
         <button type="button" aria-description={tip || undefined} data-last-run={a.last_run_status ?? ''}
           data-last-run-active={a.last_run_active || undefined}
           onClick={(e) => {
@@ -220,7 +220,7 @@ export function AutopilotsPage() {
             {lastFailed(a) ? `${t('runStatus.failed')} · ${time}` : a.last_run_active ? `${t('runStatus.running')} · ${time}` : time}
           </span>
         </button>
-      </Tip>
+      </TeamTip>
     );
   };
   const setStatus = async (a: Autopilot, active: boolean) => {
@@ -543,11 +543,15 @@ export function AutopilotsPage() {
                 {t('batch.resume')}
               </Button>
             )}
-            <Button size="sm" variant="secondary" tone="quiet" className="text-[var(--error-fg)]" disabled={writable.length === 0}
-              title={writable.length === 0 ? t('batch.noWrite') : undefined} onClick={() => void removePicked()}>
-              <Trash2 size={14} />
-              {t('batch.delete')}
-            </Button>
+            <TeamTip text={writable.length === 0 ? t('batch.noWrite') : null}>
+              <span className="inline-flex">
+                <Button size="sm" variant="secondary" tone="quiet" className="text-[var(--error-fg)]" disabled={writable.length === 0}
+                  onClick={() => void removePicked()}>
+                  <Trash2 size={14} />
+                  {t('batch.delete')}
+                </Button>
+              </span>
+            </TeamTip>
           </ListBatchBar>
         )}
       </div>

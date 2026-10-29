@@ -23,6 +23,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 
 import { useQuery } from '@tanstack/react-query';
+import { TeamTip } from '../components/TeamTip';
 import { timezoneOffset } from '../autopilots/autopilotData';
 import { LoadFailed, Skeleton } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
@@ -217,10 +218,12 @@ export function UsagePage() {
               options={[{ value: ALL_PROJECTS, label: t('page.allProjects') }, ...projects.map((p) => ({ value: p.id, label: p.title, icon: <ProjectIcon value={p.icon} size={14} /> }))]}
             />
             {projectId && (
-              <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('page.clearProject')}
-                title={t('page.clearProject')} onClick={() => setProjectId('')}>
-                <X size={14} />
-              </Button>
+              <TeamTip text={t('page.clearProject')}>
+                <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('page.clearProject')}
+                  onClick={() => setProjectId('')}>
+                  <X size={14} />
+                </Button>
+              </TeamTip>
             )}
           </div>
         </div>
@@ -756,10 +759,12 @@ function FailedRuns({ title, runs, hidden, onClose }: {
       className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4">
       <div className="mb-3 flex items-center gap-2">
         <h2 className="min-w-0 flex-1 truncate text-14 font-medium text-[var(--text-primary)]">{title}</h2>
-        <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('errors.closeRuns')} title={t('errors.closeRuns')}
-          onClick={onClose}>
-          <X size={14} />
-        </Button>
+        <TeamTip text={t('errors.closeRuns')}>
+          <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('errors.closeRuns')}
+            onClick={onClose}>
+            <X size={14} />
+          </Button>
+        </TeamTip>
       </div>
       {runs.length === 0 ? (
         <p className="text-12 text-[var(--text-tertiary)]">

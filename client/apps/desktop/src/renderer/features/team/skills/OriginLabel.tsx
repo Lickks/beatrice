@@ -5,6 +5,7 @@
 import { Download, HardDrive, Pencil } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { TeamTip } from '../components/TeamTip';
 import { originKey, originSourceUrl, type SkillOrigin } from './skills';
 
 const ICON = { manual: Pencil, runtime_local: HardDrive, github: Download, skills_sh: Download, clawhub: Download } as const;
@@ -29,19 +30,20 @@ export function OriginLabel({ origin }: { origin: SkillOrigin | null | undefined
 /** 系统浏览器打开的外链；点击、回车都不冒泡给外层可点的行 */
 export function ExternalLink({ url, className, children }: { url: string; className?: string; children: React.ReactNode }) {
   return (
-    <a
-      href={url}
-      title={url}
-      rel="noopener noreferrer"
-      className={className}
-      onClick={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        void window.electronAPI.openExternal(url);
-      }}
-      onKeyDown={(e) => e.stopPropagation()}
-    >
-      {children}
-    </a>
+    <TeamTip text={url}>
+      <a
+        href={url}
+        rel="noopener noreferrer"
+        className={className}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          void window.electronAPI.openExternal(url);
+        }}
+        onKeyDown={(e) => e.stopPropagation()}
+      >
+        {children}
+      </a>
+    </TeamTip>
   );
 }

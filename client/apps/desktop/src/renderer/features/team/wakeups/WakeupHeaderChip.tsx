@@ -10,9 +10,9 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 
-import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { useTeamSpaceId } from '../nav';
 import { childDoneOptions, issueWakeupsOptions } from '../query/pageQueries';
 import { teamQueryClient } from '../query/client';
@@ -81,7 +81,7 @@ export function WakeupHeaderChip({ issueId, onOpen }: { issueId: string; onOpen:
   );
   const Icon = primary.paused ? TriangleAlert : Bell;
   return (
-    <Tip text={details} side="bottom" contentClassName="max-w-80">
+    <TeamTip text={details} side="bottom" contentClassName="max-w-80">
       <button
         type="button"
         onClick={onOpen}
@@ -96,6 +96,6 @@ export function WakeupHeaderChip({ issueId, onOpen }: { issueId: string; onOpen:
         <span className="min-w-0 truncate">{label}</span>
         {extra > 0 && <span className="shrink-0 tabular-nums text-[var(--text-tertiary)]">+{extra}</span>}
       </button>
-    </Tip>
+    </TeamTip>
   );
 }

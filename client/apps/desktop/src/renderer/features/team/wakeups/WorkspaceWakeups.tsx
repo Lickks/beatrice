@@ -17,10 +17,10 @@ import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
-import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { useConditionNames } from './useConditionNames';
@@ -104,7 +104,7 @@ function InstructionPencil({
   const failed = query.isError || (query.isSuccess && !query.isFetching && !rule);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <Tip text={t('edit_instruction')}>
+      <TeamTip text={t('edit_instruction')}>
         <PopoverTrigger asChild>
           <button
             type="button"
@@ -115,7 +115,7 @@ function InstructionPencil({
             <Pencil size={14} />
           </button>
         </PopoverTrigger>
-      </Tip>
+      </TeamTip>
       <PopoverContent
         align="end"
         collisionPadding={8}

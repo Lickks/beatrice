@@ -12,6 +12,7 @@ import {
 import { MENU_ITEM_CLASS } from '@/features/cc-agent/sidebar/menuStyles';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import type { ContextMenuState } from '../components/contextMenu';
 
 export function ProjectMenu({
@@ -53,14 +54,15 @@ export function ProjectMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={t('page.rowMenu')}
-          title={t('page.rowMenu')}
-          className={cn('rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]', className)}
-        >
-          <EllipsisVertical size={14} strokeWidth={2} />
-        </button>
+        <TeamTip text={t('page.rowMenu')}>
+          <button
+            type="button"
+            aria-label={t('page.rowMenu')}
+            className={cn('rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]', className)}
+          >
+            <EllipsisVertical size={14} strokeWidth={2} />
+          </button>
+        </TeamTip>
       </DropdownMenuTrigger>
       {/* 关菜单不把焦点还给 ⋮，不然「重命名项目」刚出来的输入框会立刻失焦 */}
       <DropdownMenuContent align="end" className="min-w-[160px]" onCloseAutoFocus={(e) => e.preventDefault()}>

@@ -26,6 +26,7 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 
+import { TeamTip } from '../components/TeamTip';
 import { employeeError } from '../employees/EmployeeForm';
 import { employeeApi, type TeamEmployee } from '../employees/types';
 import { CardHead } from '../skills/EmployeeSkillsTab';
@@ -121,9 +122,11 @@ export function RowActions({ name, configureLabel, onRename, onConfigure, onRemo
 }) {
   const { t } = useTranslation('teamEmployees');
   const btn = (label: string, icon: ReactNode, onClick: () => void) => (
-    <Button size="xs" variant="secondary" tone="quiet" compact aria-label={`${label} ${name}`} title={label} onClick={onClick}>
-      {icon}
-    </Button>
+    <TeamTip text={label}>
+      <Button size="xs" variant="secondary" tone="quiet" compact aria-label={`${label} ${name}`} onClick={onClick}>
+        {icon}
+      </Button>
+    </TeamTip>
   );
   return (
     <div className="flex shrink-0 items-center gap-0.5">
