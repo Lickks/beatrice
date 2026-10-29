@@ -2498,6 +2498,12 @@ export class ClaudeCodeAgent extends BaseAgent {
       }
     }
     const resolveModelContextWindow = (modelId: string): number | undefined => {
+      // AWB / ssh:// 会话的模型窗口权威在 Server 目录,桌面本地目录往往没有这条 id
+      // (如 claude-sonnet-5-5),缺它时窗口只剩 SDK 回报的 200K,auto-compact 按 15 万触发。
+      if (awbBacked) {
+        const serverWindow = this.deps.resolveModelContextLimit?.(opts.providerId, modelId);
+        if (typeof serverWindow === 'number' && serverWindow > 0) return serverWindow;
+      }
       const exact = modelContextWindows.get(modelId);
       if (exact && exact > 0) return exact;
       const bare = modelId.endsWith('[1m]')

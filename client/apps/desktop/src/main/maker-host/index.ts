@@ -1085,6 +1085,10 @@ export function getMaker(): Maker {
       capabilityAdditions: {
         availableModels: deriveAvailableModels(getDesktopSelectableCatalog(), 'claude-code'),
       },
+      // AWB / ssh:// 会话的上下文窗口以 Server 目录为准(用户本机目录里没有 5.5 系列);
+      // 非 AWB 会话 maker-core 不调这个钩子,行为不变。
+      resolveModelContextLimit: (_providerId, modelId) =>
+        getAwbModelContextWindow('claude-code', modelId),
       // SDK PreToolUse / PostToolUse 等 in-process hook 注入点。host 自己定义 hook
       // 实现 (./claude-hooks/*.ts), maker-core 不感知具体逻辑。
       //
