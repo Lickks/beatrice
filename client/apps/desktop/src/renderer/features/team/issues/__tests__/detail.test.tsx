@@ -403,13 +403,36 @@ describe('ExecutionLog', () => {
 });
 
 describe('Timeline long comments', () => {
-  it('folds a long comment to a one-line preview with an expand arrow left of the author', () => {
-    const long = Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n');
-    render(<Timeline issue={ISSUE} entries={[comment({ id: 'big', thread_root_id: 'big', content: long })]} runs={[]} supplements={{}} onChanged={() => {}} />);
+  const long = Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n');
+  const tl = (over: Partial<TeamComment>) => (
+    <Timeline issue={ISSUE} entries={[comment({ id: 'big', thread_root_id: 'big', content: long, ...over })]} runs={[]} supplements={{}} onChanged={() => {}} />
+  );
+
+  it('folds a long comment to a preview, expands with the body button and collapses with the one under the body', () => {
+    render(tl({}));
     expect(document.querySelector('[data-comment-content="big"]')).toBeNull();
     expect(document.querySelector('[data-comment-preview="big"]')?.textContent).toContain('line 0 line 1');
-    fireEvent.click(screen.getByRole('button', { name: 'comment.expandComment' }));
+    expect(screen.queryByRole('button', { name: 'comment.expandComment' })).toBeNull();
+    fireEvent.click(screen.getByText('comment.expandFull'));
     expect(document.querySelector('[data-comment-content="big"]')).toBeTruthy();
+    fireEvent.click(document.querySelector('[data-comment-collapse="big"]')!);
+    expect(document.querySelector('[data-comment-content="big"]')).toBeNull();
+  });
+
+  it('shows a run-log button in the header of a comment produced by a run', () => {
+    get.mockResolvedValue([]);
+    render(
+      <Timeline
+        issue={ISSUE}
+        entries={[comment({ id: 'c1', thread_root_id: 'c1', content: 'hi', source_run_id: 'r1' }), comment({ id: 'c2', thread_root_id: 'c2', content: 'yo', source_run_id: null })]}
+        runs={[run({ id: 'r1', status: 'completed' })]}
+        supplements={{}}
+        onChanged={() => {}}
+      />,
+    );
+    expect(document.querySelectorAll('[data-comment-run-log]')).toHaveLength(1);
+    fireEvent.click(document.querySelector('[data-comment-run-log="r1"]')!);
+    expect(get).toHaveBeenCalledWith(expect.stringContaining('/team/v1/runs/r1'));
   });
 });
 

@@ -349,7 +349,6 @@
     "expandThread": "토론 펼치기",
     "replyCount": "답글 {{count}}개",
     "collapse": "Collapse",
-    "expandComment": "Expand comment",
     "collapseComment": "Collapse comment",
     "expandFull": "Show all",
     "systemTag": "Run error",

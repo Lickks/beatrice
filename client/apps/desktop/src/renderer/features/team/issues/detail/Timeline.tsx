@@ -17,10 +17,12 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   MessageSquareReply,
   MoreHorizontal,
   Loader2,
   RotateCcw,
+  ScrollText,
   SmilePlus,
   Star,
   Tag,
@@ -57,7 +59,7 @@ import { LazyReplyComposer } from './LazyReplyComposer';
 import { revealThread } from './reveal';
 import { useCommentFocus } from './commentFocus';
 import { useFindHit } from './IssueFind';
-import { retryPath, useRunAction } from './ExecutionLog';
+import { retryPath, RunTranscriptDialog, useRunAction } from './ExecutionLog';
 import { InlineRunBlock, inlineRunsOf } from './InlineRunBlock';
 import { EmojiPicker, Reactions } from './Reactions';
 import { forgetResolvedExpanded, setThreadRoots, useResolvedExpanded, useThreadFold } from './threadFold';
@@ -447,7 +449,7 @@ function ActivityBlock({
 // 评论
 // ---------------------------------------------------------------------------
 
-/** 超过这么长的评论默认折叠成一行预览（作者名左边的箭头展开） */
+/** 超过这么长的评论默认折叠成两行预览（点「展开全文」展开，正文末尾「收起评论」折回） */
 const LONG_COMMENT_CHARS = 1500;
 const LONG_COMMENT_LINES = 24;
 
@@ -509,6 +511,7 @@ function CommentCard({
   onChanged: () => void;
 }) {
   const { t, i18n } = useTranslation('teamIssues');
+  const { t: tr } = useTranslation('teamRuns');
   const catalog = useIssueCatalog();
   const edits = useContext(TimelineEditsContext);
   const dialog = useOptionalConfirmDialog();
@@ -521,6 +524,8 @@ function CommentCard({
   const long = kind !== 'system' && isLongComment(comment.content);
   const [expanded, setOpen] = useState(!long);
   const [logShown, setShowLog] = useState(false);
+  const [transcript, setTranscript] = useState<TeamRun | null>(null);
+  const sourceRun = kind !== 'system' && comment.source_run_id ? runs.find((r) => r.id === comment.source_run_id) : undefined;
   // 查找词在收起的正文 / 报错原文里时跟着展开
   const found = useFindHit(() => [displayMentions(comment.content)]);
   const open = expanded || found;
@@ -651,18 +656,6 @@ function CommentCard({
         )}
         data-comment-header
       >
-        {long && (
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-label={open ? t('comment.collapseComment') : t('comment.expandComment')}
-            title={open ? t('comment.collapseComment') : t('comment.expandComment')}
-            className="-ml-1 rounded p-0.5 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-            onClick={() => setOpen(!open)}
-          >
-            <ChevronRight className={cn('h-4 w-4 transition-transform', open && 'rotate-90')} />
-          </button>
-        )}
         <ActorAvatar type={comment.author_type} id={comment.author_id} name={name} working={working} hoverCard className="h-6 w-6 text-xs" />
         <span className="min-w-0 truncate text-sm font-medium text-[var(--text-primary)]">{name}</span>
         {kind === 'progress_update' && (
@@ -689,6 +682,19 @@ function CommentCard({
         </span>
         {comment.updated_at !== comment.created_at && comment.revision > 1 && (
           <span className="shrink-0 text-[var(--text-secondary)]">{t('comment.edited')}</span>
+        )}
+        {sourceRun && (
+          <Tip text={tr('inline.fullLog')}>
+            <button
+              type="button"
+              aria-label={tr('inline.fullLog')}
+              className="shrink-0 rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+              data-comment-run-log={sourceRun.id}
+              onClick={() => setTranscript(sourceRun)}
+            >
+              <ScrollText className="h-3.5 w-3.5" />
+            </button>
+          </Tip>
         )}
         {fold?.folded ? (
           <>
@@ -804,6 +810,17 @@ function CommentCard({
               // 正文和 Solo 消息正文同一档字号（TeamMarkdown 自带 text-sm，这里覆盖它的外层）
               <div data-comment-content={comment.id} className="mt-0.5 text-[var(--text-primary)] [&>div]:text-15 [&>div]:leading-[1.6]">
                 <TeamMarkdown content={comment.content} />
+                {long && expanded && (
+                  <button
+                    type="button"
+                    className="mt-1 inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    data-comment-collapse={comment.id}
+                    onClick={() => setOpen(false)}
+                  >
+                    {t('comment.collapseComment')}
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             ) : (
               <button
@@ -834,6 +851,7 @@ function CommentCard({
         {error && <div className="mt-1 text-xs text-[var(--error-fg)]">{error}</div>}
       </div>
       )}
+      {transcript && <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} onChanged={onChanged} />}
     </div>
   );
 }
