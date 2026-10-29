@@ -1,4 +1,4 @@
-// Team · 性能 · 取数（桌面）：D-1823 ~ D-1825、D-1870 ~ D-1872（D-1826 ~ D-1828 在清单里写明不走端到端）。
+// Team · 性能 · 取数（桌面）：D-1823 ~ D-1825、D-1884 ~ D-1886（D-1826 ~ D-1828 在清单里写明不走端到端）。
 // 共享数据（状态 / 成员 / 标签 / 空间列表…）走一份缓存，行内选择器第一次点击才挂真的，别处的改动经实时事件刷新。
 // 团队空间、任务、状态经控制面对外接口准备；收尾删团队空间（连同状态、任务）和临时号。
 import assert from 'node:assert/strict';
@@ -75,7 +75,7 @@ after(async () => {
 /** 页面上现在挂着的选项（真选择器打开后才有） */
 const optionNames = () => page.getByRole('option').allInnerTexts().then((all) => all.map((t) => t.trim()));
 
-test(acc.case('D-1870', '任务表格每行的状态按钮点之前不带菜单；点开后选项齐全，选「进行中」服务端状态当场变'), async () => {
+test(acc.case('D-1884', '任务表格每行的状态按钮点之前不带菜单；点开后选项齐全，选「进行中」服务端状态当场变'), async () => {
   const space = await createSpace();
   const rows = [await createIssue(space, { status: 'todo' }), await createIssue(space, { status: 'todo' }), await createIssue(space, { status: 'todo' })];
   await go(page, `#/team/${space.id}/issues`);
@@ -99,7 +99,7 @@ test(acc.case('D-1870', '任务表格每行的状态按钮点之前不带菜单�
   assert.ok(!page.url().includes(`/issues/${rows[0].id}`), '点状态按钮打开了任务详情');
 });
 
-test(acc.case('D-1871', '任务详情的子任务行同样：点之前没有菜单，点开选项齐全，选「已完成」服务端状态当场变'), async () => {
+test(acc.case('D-1885', '任务详情的子任务行同样：点之前没有菜单，点开选项齐全，选「已完成」服务端状态当场变'), async () => {
   const space = await createSpace();
   const parent = await createIssue(space, {});
   const kids = [];
@@ -121,7 +121,7 @@ test(acc.case('D-1871', '任务详情的子任务行同样：点之前没有菜�
   await until(async () => (await getIssue(kids[1])).status === 'done', '选「已完成」后子任务状态没变');
 });
 
-test(acc.case('D-1872', '任务页 → 项目页 → 回任务页：第一眼就有负责人名字，不先空一下再补'), async () => {
+test(acc.case('D-1886', '任务页 → 项目页 → 回任务页：第一眼就有负责人名字，不先空一下再补'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, { assignee_type: 'member', assignee_id: me.userId });
   await go(page, `#/team/${space.id}/issues`);
