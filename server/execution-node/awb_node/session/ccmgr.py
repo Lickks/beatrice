@@ -262,7 +262,7 @@ class CcMgrError(RuntimeError):
 
 def _is_unix_socket_available() -> bool:
     # Unix sockets are required for the cc-mgr daemon bridge. Windows dev
-    # (AWB_ENGINE=demo/claude process mode) doesn't need it; Docker does.
+    # doesn't need it; Docker does.
     return hasattr(os, "uname") or os.name == "posix"
 
 

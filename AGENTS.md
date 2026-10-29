@@ -8,7 +8,7 @@
 
 - schema 变更、本地 SQLite migration 必须自带旧数据迁移
 - 插件、凭证、登录态、偏好：升级后用户什么都不做也照旧可用
-- 跨端 wire protocol、device-link：新旧客户端会共存
+- 客户端发版后强制升级，控制面和执行节点同版本一起升级，Server 不保留旧版本兼容；device-link 两端版本可能不同
 - 有疑虑的破坏性改动先问
 
 ## 仓库地图
@@ -146,7 +146,7 @@ sh ../acceptance/ci/dev_lock.sh bun run restart:desktop:remote --region=global -
 - 模型来自 Server catalog，按引擎分桶；不要用本机供应商空目录挡发送 / 选模型
 - 切模型落 sessions 表（AWB 会话的渲染进程只写库、不调 `maker.setModel`）。两个引擎一样：进程常驻在 Server、模型启动时定，不热切；发送前对账表里模型与活会话的模型（`main/awb/sessionModelStale.ts`，在 `makerSendTransaction.ts`），不一致就软关本会话，本次发送落到 lazy-create 按新模型 fresh 重起并 resume。Claude 另有两道：device-link 控制端走 `maker.setModel` 时空闲就关、在跑就等 turn 结束再关（`runtimeSetModel.ts`）；桌面重启后接回旧进程前，`awb-cc.ts` 拿启动模型记录对比，不一致就强制 fresh
 - 切权限：有 live Session 走 `maker.setPermissionMode`，否则只落库。两个引擎的权限档不同
-- lab 里决定引擎认证的是 `AWB_ENGINE_AUTH_MODE`，`AWB_ENGINE` 已废弃
+- lab 里决定引擎认证的是 `AWB_ENGINE_AUTH_MODE`
 
 ### 两个引擎都要改
 

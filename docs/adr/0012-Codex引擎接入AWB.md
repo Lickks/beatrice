@@ -148,8 +148,7 @@ Server 侧代理 codex 是**完全不同的两条路径，命名极易混淆**�
 ### 发版顺序
 
 **先服务端，后客户端**。Server 先具备 codex 能力，客户端露出入口才有意义。
-两个兼容方向都要验：老客户端连新 Server（新增字段一律可选）、新客户端连老 Server
-（catalog 没有 codex 目录时 UI 按空列表正常渲染）。
+客户端发版后强制升级，Server 不为旧客户端保留兼容，新增字段不必为旧客户端留可选口。
 
 ## 修订 2026-09-10：认证模式按引擎分
 
@@ -205,7 +204,7 @@ codex unarchive ...`），必须先 `thread/unarchive`。而 0.145 的 `thread/u
 两个引擎的会话内存都在节点上的 daemon 里（Claude→cc-mgr，Codex→codex app-server），
 只有节点能同时看到两边、也只有节点在桌面崩溃后仍活着。所以回收由节点侧
 `SessionReclaimer`（`session/reclaim.py`）统一做，配置用引擎中立的平台设置
-`sessions.idle_ms`（没设时兜底读旧键 `ccmgr.session_idle_ms`），默认 30 分钟，范围
+`sessions.idle_ms`，默认 30 分钟，范围
 1 分钟 ~ 24 小时，Claude 与 Codex 共用：
 
 - **判据只有空闲时长，没有条数上限。** 距上次活动超过阈值就收，被收掉的会话下次发消息

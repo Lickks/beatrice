@@ -134,7 +134,6 @@ FROM ${NODE_BASE_IMAGE} AS node-runtime
 FROM python-base AS execution-node
 
 ENV AWB_ROLE=execution-node \
-    AWB_ENGINE=demo \
     CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1
 
 # ripgrep backs fs_grep (the file tree's search box); fd-find backs fs_tree

@@ -22,9 +22,6 @@ from test_mysql_util import settings_and_signer_for_test
 
 
 def main() -> int:
-    import os
-
-    os.environ["AWB_ENGINE"] = "demo"
     try:
         from fastapi.testclient import TestClient
     except ImportError:
