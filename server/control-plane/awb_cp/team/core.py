@@ -233,8 +233,10 @@ class JobRunner:
 # ---------------------------------------------------------------------------
 
 
-#: Solo 会话里用户本人能用的工具（白名单，新工具默认不开放）。员工专有的（唤醒、目标、技能、聊天、仓库、附件、
-#: 自动化、员工与小队的增删改）和空间 / 成员 / 角色管理不在其内
+#: Solo 会话里用户本人能用的工具（白名单，新工具默认不开放）。权限 = 用户在 Team 界面上的权限：
+#: 每个工具都按这个用户在该空间的角色判，和 Team HTTP 对同一用户的检查一致。
+#: 不开放的：只对员工有意义或依赖「本次运行」上下文的（唤醒、目标、聊天、仓库、squad_activity），
+#: 以及删空间、空间成员与空间角色管理
 USER_TOOLS = frozenset({
     "space_list", "space_get", "space_member_list",
     "issue_assign", "issue_cancel_task", "issue_children", "issue_create", "issue_get", "issue_list",
@@ -250,7 +252,17 @@ USER_TOOLS = frozenset({
     "project_create", "project_delete", "project_get", "project_list", "project_resource_add",
     "project_resource_list", "project_resource_remove", "project_resource_update", "project_status",
     "project_update",
-    "employee_get", "employee_list", "squad_get", "squad_list", "squad_member_list",
+    "attachment_download", "attachment_upload",
+    "employee_archive", "employee_avatar", "employee_copy", "employee_create", "employee_env_get",
+    "employee_env_set", "employee_get", "employee_list", "employee_restore", "employee_runs",
+    "employee_skills_add", "employee_skills_list", "employee_skills_set", "employee_update",
+    "squad_create", "squad_delete", "squad_get", "squad_list", "squad_member_add", "squad_member_list",
+    "squad_member_remove", "squad_member_set_role", "squad_update",
+    "skill_create", "skill_delete", "skill_files_delete", "skill_files_list", "skill_files_upsert", "skill_get",
+    "skill_import", "skill_label_add", "skill_label_list", "skill_label_remove", "skill_list", "skill_update",
+    "autopilot_create", "autopilot_delete", "autopilot_get", "autopilot_list", "autopilot_runs",
+    "autopilot_trigger", "autopilot_trigger_add", "autopilot_trigger_delete", "autopilot_trigger_rotate_url",
+    "autopilot_trigger_update", "autopilot_update",
 })
 
 

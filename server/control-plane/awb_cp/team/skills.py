@@ -1393,7 +1393,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
 
 def _register_tools(ctx: TeamContext) -> None:
-    from awb_cp.team.tools import _EMPLOYEE_REF, _by_id_or_name, _checked, _employee, _owner_role, _p
+    from awb_cp.team.tools import _EMPLOYEE_REF, _actor, _by_id_or_name, _checked, _employee, _owner_role, _p
 
     skill_ref = _p("string", "Skill id or name")
     files_prop = _p("array", "Supporting files [{path, content}] (SKILL.md is reserved: use content)",
@@ -1420,7 +1420,7 @@ def _register_tools(ctx: TeamContext) -> None:
     def owner(session: Session, ident: RunIdentity) -> str:
         user_id, role = _owner_role(session, ident)
         if not user_id or role is None:
-            raise TeamForbidden("this digital employee's owner is not a member of the team space",
+            raise TeamForbidden("the acting person (or this employee's owner) is not a member of the team space",
                                 "team_skill_manage_forbidden")
         return user_id
 
@@ -1458,7 +1458,7 @@ def _register_tools(ctx: TeamContext) -> None:
     def skill_create(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         row = create_skill(session, space_id=ident.space_id, creator_id=owner(session, ident), name=args["name"],
                            description=args.get("description"), content=args.get("content"),
-                           files=_file_list(args.get("files")), actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id,
+                           files=_file_list(args.get("files")), **_actor(ident),
                            run_id=ident.run_id)
         return full(session, row, True)
 
@@ -1469,8 +1469,8 @@ def _register_tools(ctx: TeamContext) -> None:
            "files": files_prop}, ("skill_id", "expected_version"))
     def skill_update(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         row = manageable(session, ident, args["skill_id"])
-        update_skill(session, row, {k: v for k, v in args.items() if k != "skill_id"}, actor_type=ACTOR_EMPLOYEE,
-                     actor_id=ident.employee_id, run_id=ident.run_id)
+        update_skill(session, row, {k: v for k, v in args.items() if k != "skill_id"}, **_actor(ident),
+                     run_id=ident.run_id)
         return full(session, row, True)
 
     @tool("skill_files_list", "skill", "Supporting files of a skill (multica skill files list).",
@@ -1486,8 +1486,8 @@ def _register_tools(ctx: TeamContext) -> None:
            "content": _p("string", "File content")}, ("skill_id", "expected_version", "path", "content"))
     def skill_files_upsert(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         row = manageable(session, ident, args["skill_id"])
-        view = file_view(upsert_file(session, row, args["path"], args["content"], actor_type=ACTOR_EMPLOYEE,
-                                     actor_id=ident.employee_id, expected_version=args["expected_version"],
+        view = file_view(upsert_file(session, row, args["path"], args["content"], **_actor(ident),
+                                     expected_version=args["expected_version"],
                                      run_id=ident.run_id))
         return {**view, "version": row.version}
 
@@ -1497,7 +1497,7 @@ def _register_tools(ctx: TeamContext) -> None:
            "file_id": _p("string", "File id (from skill_files_list)")}, ("skill_id", "expected_version", "file_id"))
     def skill_files_delete(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         row = manageable(session, ident, args["skill_id"])
-        delete_file(session, row, args["file_id"], actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id,
+        delete_file(session, row, args["file_id"], **_actor(ident),
                     expected_version=args["expected_version"])
         return {"deleted": args["file_id"], "version": row.version}
 
@@ -1506,7 +1506,7 @@ def _register_tools(ctx: TeamContext) -> None:
     def skill_delete(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         row = manageable(session, ident, args["skill_id"])
         skill_id = row.id
-        delete_skill(session, row, actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id)
+        delete_skill(session, row, **_actor(ident))
         return {"deleted": skill_id}
 
     @tool("skill_import", "skill", "Import a skill from a URL — github.com (a repo or a folder with SKILL.md), "
@@ -1539,8 +1539,7 @@ def _register_tools(ctx: TeamContext) -> None:
         def handler(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
             row = manageable(session, ident, args["skill_id"])
             label = skill_label(session, ident, args["label_id"])
-            return {"labels": set_label(session, row, label.id, attach, actor_type=ACTOR_EMPLOYEE,
-                                        actor_id=ident.employee_id)}
+            return {"labels": set_label(session, row, label.id, attach, **_actor(ident))}
 
         return handler
 
@@ -1560,7 +1559,7 @@ def _register_tools(ctx: TeamContext) -> None:
             ids = [skill_of(session, ident, ref).id for ref in args["skill_ids"]]
             before = revisions.skills_snapshot(session, emp.user_id)
             mount_skills(session, emp, ids, replace=replace, actor_id=user_id)
-            revisions.record(session, emp, actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id, run_id=ident.run_id,
+            revisions.record(session, emp, **_actor(ident), run_id=ident.run_id,
                              changes={"skills": (before, revisions.skills_snapshot(session, emp.user_id))})
             return {"skills": employee_skills(session, emp.user_id)}
 

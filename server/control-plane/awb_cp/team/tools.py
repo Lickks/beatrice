@@ -147,6 +147,11 @@ def _actor(ident: RunIdentity) -> dict[str, Any]:
     return {"actor_type": ident.actor_type, "actor_id": ident.employee_id}
 
 
+def _viewer(ident: RunIdentity) -> str | None:
+    """Solo 会话里是用户本人（按他在界面上的权限过滤）；员工运行里为 None。"""
+    return ident.employee_id if ident.actor_type == ACTOR_MEMBER else None
+
+
 def _bad(message: str) -> TeamError:
     return TeamError(message, "INVALID_ARGS")
 
@@ -193,8 +198,12 @@ def _by_id_or_name(session: Session, model: Any, ident: RunIdentity, ref: Any, w
 
 
 def _employee(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamEmployee:
-    return _by_id_or_name(session, tm.TeamEmployee, ident, ref, "employee", tm.TeamEmployee.name,
-                          tm.TeamEmployee.user_id)
+    row = _by_id_or_name(session, tm.TeamEmployee, ident, ref, "employee", tm.TeamEmployee.name,
+                         tm.TeamEmployee.user_id)
+    # 用户本人看不到的员工（私有、没分享给他）和 Team 界面一样当作不存在
+    if ident.actor_type == ACTOR_MEMBER and (row.deleted_at or not can_view_employee(session, row, ident.employee_id)):
+        raise TeamNotFound(f"employee not found: {ref}", "team_employee_not_found")
+    return row
 
 
 def _project(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamProject:
@@ -1205,7 +1214,10 @@ def employee_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
     q = select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == ident.space_id, tm.TeamEmployee.deleted_at.is_(None))
     if not args.get("include_archived"):
         q = q.where(tm.TeamEmployee.archived_at.is_(None))
-    return {"employees": [employee_view(session, r) for r in session.scalars(q.order_by(tm.TeamEmployee.created_at))]}
+    viewer = _viewer(ident)
+    rows = [r for r in session.scalars(q.order_by(tm.TeamEmployee.created_at))
+            if viewer is None or can_view_employee(session, r, viewer)]
+    return {"employees": [employee_view(session, r, viewer) for r in rows]}
 
 
 @_tool("employee_get", "employee", "One digital employee (multica agent get).", {"employee_id": _EMPLOYEE_REF},
@@ -1213,7 +1225,7 @@ def employee_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
 def employee_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     from awb_cp.team.employees import employee_view
 
-    return employee_view(session, _employee(session, ident, args["employee_id"]))
+    return employee_view(session, _employee(session, ident, args["employee_id"]), _viewer(ident))
 
 
 @_tool("employee_update", "employee", "Update a digital employee's profile (multica agent update). Allowed when "
@@ -1239,9 +1251,8 @@ def employee_update(session: Session, ctx: TeamContext, ident: RunIdentity, args
     rename = {"conversation_starters": "starters", "thinking_level": "effort", "max_concurrent_tasks": "max_concurrent"}
     fields = {rename.get(k, k): v for k, v in args.items() if k != "employee_id"}
     row = _svc(ctx, "employees", "update_employee")(session, ctx, target.user_id, actor_user_id=owner, fields=fields,
-                                                     actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id,
-                                                     run_id=ident.run_id)
-    return employee_view(session, row)
+                                                     **_actor(ident), run_id=ident.run_id)
+    return employee_view(session, row, _viewer(ident))
 
 
 @_tool("employee_runs", "employee", "Runs of a digital employee, newest first (multica agent tasks).", {
@@ -1290,7 +1301,7 @@ def employee_archive(session: Session, ctx: TeamContext, ident: RunIdentity, arg
     if target.archived_at:
         raise TeamConflict("employee is already archived", "team_employee_already_archived")
     _svc(ctx, "employees", "archive_row")(ctx, session, target, owner)
-    return employee_view(session, target)
+    return employee_view(session, target, _viewer(ident))
 
 
 @_tool("employee_restore", "employee", "Restore an archived digital employee (multica agent restore). Same permission "
@@ -1302,7 +1313,7 @@ def employee_restore(session: Session, ctx: TeamContext, ident: RunIdentity, arg
     if not target.archived_at:
         raise TeamConflict("employee is not archived", "team_employee_not_archived")
     _svc(ctx, "employees", "restore_row")(session, target, owner)
-    return employee_view(session, target)
+    return employee_view(session, target, _viewer(ident))
 
 
 #: 头像上限（和桌面上传一致）与认得的图片格式（按文件头判，不信文件名）
@@ -1340,12 +1351,14 @@ def employee_avatar(session: Session, ctx: TeamContext, ident: RunIdentity, args
     if mime is None:
         raise _bad("avatar must be a PNG, JPEG, GIF or WebP image")
     row = _svc(ctx, "employees", "update_employee")(
-        session, ctx, target.user_id, actor_user_id=owner, actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id,
+        session, ctx, target.user_id, actor_user_id=owner, **_actor(ident),
         run_id=ident.run_id, fields={"avatar": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"})
-    return employee_view(session, row)
+    return employee_view(session, row, _viewer(ident))
 
 
 def _may_manage_employees(session: Session, ident: RunIdentity) -> bool:
+    if ident.actor_type == ACTOR_MEMBER:  # 用户本人：和界面一样，空间成员都能新建 / 复制
+        return True
     me = session.get(tm.TeamEmployee, ident.employee_id)
     return bool(me and me.allow_manage_employees)
 
@@ -1383,7 +1396,7 @@ def employee_create(session: Session, ctx: TeamContext, ident: RunIdentity, args
     row = _svc(ctx, "employees", "create_from_body")(
         ctx, session, space_id=ident.space_id, owner_id=owner, body={rename.get(k, k): v for k, v in args.items()})
     _svc(ctx, "employees", "push_after_commit")(ctx, session, [row.user_id])
-    return employee_view(session, row)
+    return employee_view(session, row, _viewer(ident))
 
 
 @_tool("employee_copy", "employee", "Copy a digital employee into a new one in this team space (multica agent copy). "
@@ -1403,18 +1416,33 @@ def employee_copy(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
     row = _svc(ctx, "employees", "copy_row")(ctx, session, src, owner_id=owner, name=args.get("name"),
                                              with_skills=args.get("with_skills", True))
     _svc(ctx, "employees", "push_after_commit")(ctx, session, [row.user_id])
-    return employee_view(session, row)
+    return employee_view(session, row, _viewer(ident))
 
 
-def _env_denied(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    raise TeamForbidden("digital employees cannot read or write environment variables; ask the owner to change "
-                        "them in Beatrice", "team_employee_env_forbidden")
+def _env_denied(ident: RunIdentity) -> TeamForbidden:
+    return TeamForbidden("digital employees cannot read or write environment variables; ask the owner to change "
+                         "them in Beatrice", "team_employee_env_forbidden")
 
 
-_tool("employee_env_get", "employee", "Environment variables are owner / admin only; digital employees are always "
-      "refused (multica agent env get).", {"employee_id": _EMPLOYEE_REF})(_env_denied)
-_tool("employee_env_set", "employee", "Environment variables are owner / admin only; digital employees are always "
-      "refused (multica agent env set).", {"employee_id": _EMPLOYEE_REF, "env": _p("object", "Variables")})(_env_denied)
+@_tool("employee_env_get", "employee", "An employee's environment variables (multica agent env get). Only for a "
+       "person acting as themselves, and only for the employee's owner or a team-space owner / admin; digital "
+       "employees are always refused.", {"employee_id": _EMPLOYEE_REF}, required=("employee_id",))
+def employee_env_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    if ident.actor_type != ACTOR_MEMBER:
+        raise _env_denied(ident)
+    target, owner = _manageable(session, ctx, ident, args["employee_id"])
+    return {"env": _svc(ctx, "employees", "read_env")(session, target, owner)}
+
+
+@_tool("employee_env_set", "employee", "Replace an employee's environment variables with exactly `env` (multica "
+       "agent env set). Same permission as employee_env_get.",
+       {"employee_id": _EMPLOYEE_REF, "env": _p("object", "All variables {NAME: value}")},
+       required=("employee_id", "env"))
+def employee_env_set(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    if ident.actor_type != ACTOR_MEMBER:
+        raise _env_denied(ident)
+    target, owner = _manageable(session, ctx, ident, args["employee_id"])
+    return {"env": _svc(ctx, "employees", "write_env")(session, target, owner, args["env"])}
 
 
 # ---------------------------------------------------------------------------
@@ -1472,7 +1500,7 @@ def attachment_upload(session: Session, ctx: TeamContext, ident: RunIdentity, ar
     issue = _issue(session, ctx, ident, args["issue_id"]) if args.get("issue_id") else None
     blob = save_blob(session, ctx, space_id=ident.space_id, filename=args["filename"],
                      content_type=args.get("content_type") or ("text/plain" if "content" in args else ""),
-                     data=data, created_by_type=ACTOR_EMPLOYEE, created_by_id=ident.employee_id)
+                     data=data, created_by_type=ident.actor_type, created_by_id=ident.employee_id)
     session.flush()
     if issue is not None:
         _update(session, ctx, ident, issue, {"attachment_ids": [blob.id]})

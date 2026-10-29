@@ -636,7 +636,9 @@ def make_leader_route(ctx: TeamContext) -> Any:
 
 
 def _owner(session: Session, ident: RunIdentity) -> str:
-    """令牌背后的人 = 数字员工的所有者（同 tools._owner_role）。"""
+    """令牌背后的人 = 数字员工的所有者；Solo 会话里是用户本人（同 tools._owner_role）。"""
+    if ident.actor_type == ACTOR_MEMBER:
+        return ident.employee_id
     me = session.get(tm.TeamEmployee, ident.employee_id)
     return me.owner_id if me else ""
 
@@ -698,7 +700,7 @@ def register_tools(ctx: TeamContext) -> None:
         return {**squad_view(session, squad), "members": list_members(session, squad)}
 
     @tool("squad_create", "Create a squad led by a digital employee (multica squad create). Acts with your owner's "
-          "permissions.", {"name": _p("string", "Squad name"), "leader": _p("string", "Leader employee id or name"),
+          "permissions (a person acting as themselves: their own).", {"name": _p("string", "Squad name"), "leader": _p("string", "Leader employee id or name"),
                            "description": _p("string", "Description"), "avatar_url": _p("string", "Avatar")},
           ("name", "leader"))
     def squad_create(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:

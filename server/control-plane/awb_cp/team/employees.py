@@ -466,6 +466,27 @@ def create_from_body(ctx: TeamContext, session: Session, *, space_id: str, owner
     return row
 
 
+def read_env(session: Session, row: tm.TeamEmployee, user_id: str) -> dict[str, str]:
+    """跨项服务：读环境变量（留读取记录）。权限由调用方判（_managed / can_manage_employee）。"""
+    env = dict(row.custom_env_json or {})
+    log.info("employee %s env read by %s", row.user_id, user_id)
+    revisions.record_env_read(session, row, actor_type=ACTOR_MEMBER, actor_id=user_id, keys=env)
+    return env
+
+
+def write_env(session: Session, row: tm.TeamEmployee, user_id: str, raw: Any) -> dict[str, str]:
+    """跨项服务：整体替换环境变量。权限由调用方判。"""
+    env = _env(raw)
+    revisions.record(session, row, actor_type=ACTOR_MEMBER, actor_id=user_id,
+                     changes={"custom_env": (row.custom_env_json, env)})
+    row.custom_env_json, row.updated_at = env, iso()
+    record_activity(session, space_id=row.space_id, issue_id=None, actor_type=ACTOR_MEMBER,
+                    actor_id=user_id, action="employee_env_updated",
+                    details={"employee_id": row.user_id, "keys": sorted(env)})
+    _publish(session, "employee:updated", row, user_id)
+    return env
+
+
 def archive_row(ctx: TeamContext, session: Session, row: tm.TeamEmployee, actor_id: str) -> None:
     """跨项服务：归档（取消它的运行）。已归档的原样返回。"""
     if row.archived_at:
@@ -950,25 +971,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def get_env(employee_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed(session, employee_id, user["id"])
-            env = dict(row.custom_env_json or {})
-            log.info("employee %s env read by %s", row.user_id, user["id"])
-            revisions.record_env_read(session, row, actor_type=ACTOR_MEMBER, actor_id=user["id"], keys=env)
-            return ok({"env": env})
+            return ok({"env": read_env(session, row, user["id"])})
 
     @router.put("/v1/employees/{employee_id}/env")
     def put_env(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
                 user: dict = Depends(current_user)):
-        env = _env(body.get("env"))
         with ctx.session() as session:
             row = _managed(session, employee_id, user["id"])
-            revisions.record(session, row, actor_type=ACTOR_MEMBER, actor_id=user["id"],
-                             changes={"custom_env": (row.custom_env_json, env)})
-            row.custom_env_json, row.updated_at = env, iso()
-            record_activity(session, space_id=row.space_id, issue_id=None, actor_type=ACTOR_MEMBER,
-                            actor_id=user["id"], action="employee_env_updated",
-                            details={"employee_id": row.user_id, "keys": sorted(env)})
-            _publish(session, "employee:updated", row, user["id"])
-            return ok({"env": env})
+            return ok({"env": write_env(session, row, user["id"], body.get("env"))})
 
     # ------------------------------------------------------------------ SSH 主机（它自己的 ~/.ssh）
 

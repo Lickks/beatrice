@@ -1366,7 +1366,9 @@ class AutopilotService:
 
 
 def _owner(session: Session, ident: RunIdentity) -> str:
-    """令牌背后的人 = 数字员工的所有者（与 tools / squads 一致）。"""
+    """令牌背后的人 = 数字员工的所有者；Solo 会话里是用户本人（与 tools / squads 一致）。"""
+    if ident.actor_type == ACTOR_MEMBER:
+        return ident.employee_id
     me = session.get(tm.TeamEmployee, ident.employee_id)
     return me.owner_id if me else ""
 
@@ -1394,7 +1396,7 @@ def _member_ref(session: Session, space_id: str, ref: str) -> str:
 
 
 def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
-    from awb_cp.team.tools import _checked, _p
+    from awb_cp.team.tools import _checked, _p, _viewer
 
     ap_ref = _p("string", "Autopilot id")
     common = {
@@ -1484,12 +1486,12 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
     @tool("autopilot_list", "Autopilots of this team space (multica autopilot list).",
           {"status": _p("string", "Filter by status", enum=["active", "paused"])})
     def autopilot_list(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        return {"autopilots": svc.list(session, ident.space_id, None, args.get("status"))}
+        return {"autopilots": svc.list(session, ident.space_id, _viewer(ident), args.get("status"))}
 
     @tool("autopilot_get", "One autopilot with its triggers (multica autopilot get). Webhook URLs are never returned; "
           "triggers carry has_webhook_token / webhook_token_hint instead.", {"autopilot_id": ap_ref}, ("autopilot_id",))
     def autopilot_get(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        return autopilot_view(session, svc.get(session, args["autopilot_id"], ident.space_id))
+        return autopilot_view(session, svc.get(session, args["autopilot_id"], ident.space_id), _viewer(ident))
 
     @tool("autopilot_create", "Create an autopilot together with its triggers in ONE call (multica autopilot create + "
           "trigger-add). Use it whenever the user asks for an automation or scheduled / recurring work (自动化、定时、"
@@ -1505,7 +1507,8 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
         if "assignee_id" not in body:
             raise TeamError("employee or squad is required", "INVALID_ARGS")
         body["triggers"] = [trigger_body(t) for t in args.get("triggers") or []]
-        view = svc.create(session, ident.space_id, _owner(session, ident), body, via_employee=ident.employee_id)
+        view = svc.create(session, ident.space_id, _owner(session, ident), body,
+                          via_employee=None if ident.actor_type == ACTOR_MEMBER else ident.employee_id)
         return {**view, "for_reply": for_reply(view)}
 
     @tool("autopilot_trigger_add", "Add a schedule or webhook trigger to an existing autopilot (multica autopilot "

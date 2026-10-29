@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from typing import Any
 
 from awb_cp.team import models as tm
@@ -74,17 +75,24 @@ def test_other_users_spaces_are_invisible() -> None:
     assert e.call(token, "issue_list", {"space": "secret"}).status_code == 404
 
 
+def _all_names(e: SoloEnv, token: str) -> set[str]:
+    return {t["name"] for c in e.list_tools(token)["categories"] for t in e.list_tools(token, c["name"])["tools"]}
+
+
 def test_employee_only_tools_are_hidden_and_unknown() -> None:
     e = SoloEnv()
     token = e.solo_token()
-    names = {t["name"] for cat in [c["name"] for c in e.list_tools(token)["categories"]]
-             for t in e.list_tools(token, cat)["tools"]}
-    assert "space_list" in names and "issue_create" in names
-    for hidden in ("issue_wakeup_create", "goal_create", "chat_history", "repo_checkout", "skill_create",
-                   "employee_create", "employee_update", "attachment_upload", "autopilot_create", "squad_delete"):
+    names = _all_names(e, token)
+    assert {"space_list", "issue_create"} <= names
+    # 用户在界面上能做的都开放：附件、员工、小队、技能、自动化
+    assert {"attachment_upload", "attachment_download", "employee_create", "employee_update", "employee_env_set",
+            "squad_create", "squad_member_set_role", "skill_create", "autopilot_create"} <= names
+    for hidden in ("issue_wakeup_create", "goal_create", "chat_history", "repo_checkout", "squad_activity",
+                   "space_delete", "space_member_add", "space_member_set_role"):
         assert hidden not in names
         r = e.call(token, hidden)
         assert r.status_code == 404 and r.json()["code"] == "UNKNOWN_TOOL", hidden
+    assert not {n for n in names if n.startswith(("issue_wakeup", "goal_", "chat_", "repo_"))}
     issue_tool = next(t for t in e.list_tools(token, "issue")["tools"] if t["name"] == "issue_get")
     assert "space" in issue_tool["input_schema"]["properties"]
     space_list = next(t for t in e.list_tools(token, "space")["tools"] if t["name"] == "space_list")
@@ -162,3 +170,186 @@ def test_member_permissions_follow_team_roles() -> None:
     assert e.call(owner_token, "property_create", {"name": "Sprint", "type": "text"}).status_code == 200
     made = e.ok(token, "issue_create", {"title": "by bob"})
     assert made["creator_id"] == e.bob["id"]
+
+
+# ---------------------------------------------------------------------------
+# 权限 = 用户在 Team 界面上的权限：每类工具成功路径 + 无权限用户被拒
+# ---------------------------------------------------------------------------
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+
+
+def _member(e: SoloEnv, user: dict, role: str = "member") -> str:
+    r = e.h.client.post(f"/team/v1/spaces/{e.space}/members", json={"user_id": user["id"], "role": role},
+                        headers=e.alice["headers"])
+    assert r.status_code == 200, r.text
+    token = e.solo_token(user)
+    assert token
+    return token
+
+
+def _code(r: Any) -> tuple[int, str]:
+    return r.status_code, r.json().get("code", "")
+
+
+def _api(e: SoloEnv, method: str, path: str, user: dict | None = None, **kw: Any) -> Any:
+    r = getattr(e.h.client, method)(f"/team/v1{path}", headers=(user or e.alice)["headers"], **kw)
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_solo_attachments_roundtrip_as_the_user() -> None:
+    e = SoloEnv()
+    token, bob = e.solo_token(), _member(e, e.bob)
+    issue = e.ok(token, "issue_create", {"title": "with file"})
+    up = e.ok(token, "attachment_upload", {"content": "hello", "filename": "a.txt", "issue_id": issue["identifier"]})
+    assert up["attached_to_issue"] == issue["id"]
+    with e.h.ctx.session() as s:
+        blob = s.get(tm.TeamBlob, up["blob_id"])
+        assert (blob.created_by_type, blob.created_by_id) == ("member", e.alice["id"])
+    got = e.ok(bob, "attachment_download", {"attachment_id": up["blob_id"]})
+    assert base64.b64decode(got["content_base64"]) == b"hello" and got["filename"] == "a.txt"
+    mine = e.ok(bob, "attachment_upload", {"content_base64": base64.b64encode(b"x").decode(), "filename": "b.bin"})
+    with e.h.ctx.session() as s:
+        assert s.get(tm.TeamBlob, mine["blob_id"]).created_by_id == e.bob["id"]
+    other = e.new_space("Beta", "beta", "BET")
+    cross = e.call(token, "attachment_download", {"attachment_id": up["blob_id"], "space": other})
+    assert _code(cross) == (404, "team_attachment_not_found")
+    assert _code(e.call(token, "attachment_upload", {"path": "x.txt", "filename": "x", "space": e.space})) == (400, "INVALID_ARGS")
+
+
+def test_solo_employee_management_follows_ui_permissions() -> None:
+    e = SoloEnv()
+    token, bob = e.solo_token(), _member(e, e.bob)
+    # 新建：空间成员都行；所有者是用户本人，私有
+    made = e.ok(bob, "employee_create", {"name": "Helper", "engine": "claude", "instructions": "do it"})
+    assert (made["owner_id"], made["access"]) == (e.bob["id"], "private")
+    assert e.h.pushed
+    # 别人的私有员工：看不见（列表里没有、get 当不存在）
+    secret = _api(e, "post", f"/spaces/{e.space}/employees", json={"name": "Secret", "engine": "claude"})
+    assert secret["access"] == "private"
+    assert "Secret" not in {x["name"] for x in e.ok(bob, "employee_list")["employees"]}
+    assert "Secret" in {x["name"] for x in e.ok(token, "employee_list")["employees"]}
+    assert _code(e.call(bob, "employee_get", {"employee_id": secret["id"]})) == (404, "team_employee_not_found")
+    assert _code(e.call(bob, "employee_copy", {"employee_id": secret["id"]})) == (404, "team_employee_not_found")
+    # 空间可见但不是自己的员工：能看，不能管（改、归档、恢复、头像、环境变量都 403）
+    forbidden = (403, "team_employee_manage_forbidden")
+    assert e.ok(bob, "employee_get", {"employee_id": e.emp})["name"] == "Eve"
+    avatar = base64.b64encode(PNG).decode()
+    for name, args in (("employee_update", {"description": "x"}), ("employee_archive", {}), ("employee_restore", {}),
+                       ("employee_avatar", {"content_base64": avatar}), ("employee_env_get", {}),
+                       ("employee_env_set", {"env": {"A": "1"}}), ("employee_skills_set", {"skill_ids": []})):
+        assert _code(e.call(bob, name, {"employee_id": e.emp, **args})) == forbidden, name
+    assert e.ok(bob, "employee_runs", {"employee_id": e.emp}) == {"runs": []}
+    # 自己的员工：全能管，环境变量读写都留记录，改动记在用户名下
+    mine = made["id"]
+    assert e.ok(bob, "employee_env_set", {"employee_id": mine, "env": {"A": "1"}}) == {"env": {"A": "1"}}
+    assert e.ok(bob, "employee_env_get", {"employee_id": mine}) == {"env": {"A": "1"}}
+    assert _api(e, "get", f"/employees/{mine}/env", e.bob) == {"env": {"A": "1"}}
+    e.ok(bob, "employee_update", {"employee_id": mine, "description": "hi"})
+    e.ok(bob, "employee_avatar", {"employee_id": mine, "content_base64": avatar})
+    assert e.ok(bob, "employee_archive", {"employee_id": mine})["archived_at"]
+    assert not e.ok(bob, "employee_restore", {"employee_id": mine})["archived_at"]
+    copy = e.ok(bob, "employee_copy", {"employee_id": e.emp, "name": "Eve2"})
+    assert (copy["owner_id"], copy["name"]) == (e.bob["id"], "Eve2")
+    revs = _api(e, "get", f"/employees/{mine}/revisions", e.bob)["revisions"]
+    assert revs and {r["actor_type"] for r in revs} == {"member"} and {r["actor_id"] for r in revs} == {e.bob["id"]}
+    # 空间 owner 能管别人的员工，也能读它的环境变量
+    assert e.ok(token, "employee_env_get", {"employee_id": mine}) == {"env": {"A": "1"}}
+    assert e.ok(token, "employee_env_get", {"employee_id": e.emp}) == {"env": {"SECRET": "x"}}
+    # 环境变量保留名同界面一样被拒
+    assert _code(e.call(token, "employee_env_set", {"employee_id": mine, "env": {"PATH": "/x"}})) \
+        == (400, "team_employee_env_reserved")
+    # 数字员工自己仍然读写不了
+    emp_token, _ = e.token()
+    assert _code(e.call(emp_token, "employee_env_get", {"employee_id": e.emp})) == (403, "team_employee_env_forbidden")
+    assert _code(e.call(emp_token, "employee_env_set", {"employee_id": e.emp, "env": {}})) \
+        == (403, "team_employee_env_forbidden")
+
+
+def test_solo_squads_follow_ui_permissions() -> None:
+    e = SoloEnv()
+    token, bob = e.solo_token(), _member(e, e.bob)
+    squad = e.ok(token, "squad_create", {"name": "Core", "leader": "Eve"})
+    assert squad["creator_id"] == e.alice["id"]
+    e.ok(token, "squad_member_add", {"squad_id": squad["id"], "member_id": e.bob["id"], "type": "member",
+                                     "role": "qa"})
+    role = e.ok(token, "squad_member_set_role", {"squad_id": squad["id"], "member_id": e.bob["id"],
+                                                 "member_type": "member", "role": "reviewer"})
+    assert role["role"] == "reviewer"
+    assert e.ok(bob, "squad_get", {"squad_id": "Core"})["name"] == "Core"
+    forbidden = (403, "team_squad_manage_forbidden")
+    for name, args in (("squad_update", {"name": "X"}),
+                       ("squad_member_add", {"member_id": e.alice["id"], "type": "member"}),
+                       ("squad_member_remove", {"member_id": e.bob["id"], "type": "member"}),
+                       ("squad_member_set_role", {"member_id": e.bob["id"], "member_type": "member", "role": "x"}),
+                       ("squad_delete", {})):
+        assert _code(e.call(bob, name, {"squad_id": squad["id"], **args})) == forbidden, name
+    assert e.ok(token, "squad_member_remove", {"squad_id": squad["id"], "member_id": e.bob["id"], "type": "member"}) \
+        == {"removed": True}
+    # 普通成员只能拿自己调得动的员工当 leader；自己建的小队自己管
+    private = _api(e, "post", f"/spaces/{e.space}/employees", json={"name": "Secret", "engine": "claude"})
+    assert _code(e.call(bob, "squad_create", {"name": "S", "leader": private["id"]})) \
+        == (403, "team_squad_employee_forbidden")
+    own = e.ok(bob, "squad_create", {"name": "Mine", "leader": "Eve"})
+    assert e.ok(bob, "squad_update", {"squad_id": own["id"], "description": "d"})["description"] == "d"
+    assert e.ok(token, "squad_delete", {"squad_id": squad["id"]})["archived_at"]
+    assert _code(e.call(token, "squad_activity", {"issue_id": "ACM-1", "outcome": "no_action"})) \
+        == (404, "UNKNOWN_TOOL")
+
+
+def test_solo_skills_follow_ui_permissions() -> None:
+    e = SoloEnv()
+    token, bob = e.solo_token(), _member(e, e.bob)
+    skill = e.ok(token, "skill_create", {"name": "review", "content": "# review"})
+    assert skill["created_by"] == e.alice["id"]
+    version = e.ok(token, "skill_update", {"skill_id": "review", "expected_version": skill["version"],
+                                           "description": "d"})
+    assert version["description"] == "d"
+    e.ok(token, "skill_files_upsert", {"skill_id": "review", "expected_version": version["version"],
+                                       "path": "t.md", "content": "x"})
+    versions = _api(e, "get", f"/skills/{skill['id']}/versions")
+    assert {(v["created_by_type"], v["created_by_id"]) for v in versions} == {("member", e.alice["id"])}
+    assert e.ok(bob, "skill_get", {"skill_id": "review"})["name"] == "review"
+    forbidden = (403, "team_skill_manage_forbidden")
+    for name, args in (("skill_update", {"expected_version": 1, "description": "z"}),
+                       ("skill_files_upsert", {"expected_version": 1, "path": "a.md", "content": "x"}),
+                       ("skill_delete", {})):
+        assert _code(e.call(bob, name, {"skill_id": skill["id"], **args})) == forbidden, name
+    own = e.ok(bob, "skill_create", {"name": "mine"})
+    assert own["created_by"] == e.bob["id"]
+    e.ok(bob, "skill_update", {"skill_id": own["id"], "expected_version": own["version"], "description": "ok"})
+    # 技能挂到员工：和员工管理同一个权限
+    assert _code(e.call(bob, "employee_skills_set", {"employee_id": e.emp, "skill_ids": ["review"]})) \
+        == (403, "team_employee_manage_forbidden")
+    assert [x["name"] for x in e.ok(token, "employee_skills_add", {"employee_id": e.emp,
+                                                                   "skill_ids": ["review"]})["skills"]] == ["review"]
+    assert [x["name"] for x in e.ok(bob, "employee_skills_list", {"employee_id": e.emp})["skills"]] == ["review"]
+    assert e.ok(token, "skill_delete", {"skill_id": "mine"}) == {"deleted": own["id"]}
+
+
+def test_solo_autopilots_follow_ui_permissions() -> None:
+    e = SoloEnv()
+    token, bob = e.solo_token(), _member(e, e.bob)
+    ap = e.ok(token, "autopilot_create", {
+        "title": "daily", "mode": "run_only", "employee": "Eve",
+        "triggers": [{"kind": "schedule", "cron": "0 9 * * *"}]})
+    assert (ap["created_by"], ap["created_via_employee_name"]) == (e.alice["id"], None)
+    assert ap["can_write"] is True
+    seen = {a["id"]: a for a in e.ok(bob, "autopilot_list")["autopilots"]}[ap["id"]]
+    assert seen["can_write"] is False
+    forbidden = (403, "team_autopilot_write_forbidden")
+    for name, args in (("autopilot_update", {"title": "x"}), ("autopilot_delete", {}),
+                       ("autopilot_trigger_add", {"kind": "schedule", "cron": "0 8 * * *"}),
+                       ("autopilot_trigger", {})):
+        assert _code(e.call(bob, name, {"autopilot_id": ap["id"], **args})) == forbidden, name
+    own = e.ok(bob, "autopilot_create", {"title": "mine", "mode": "run_only", "employee": "Eve"})
+    assert own["created_by"] == e.bob["id"] and own["can_write"] is True
+    e.ok(bob, "autopilot_update", {"autopilot_id": own["id"], "status": "paused"})
+    # 空间 owner 能改别人的
+    assert e.ok(token, "autopilot_update", {"autopilot_id": own["id"], "title": "renamed"})["title"] == "renamed"
+    assert e.ok(token, "autopilot_delete", {"autopilot_id": ap["id"]})["status"] == "archived"
+    # 员工执行者得是这个用户调得动的
+    private = _api(e, "post", f"/spaces/{e.space}/employees", json={"name": "Secret", "engine": "claude"})
+    denied = e.call(bob, "autopilot_create", {"title": "p", "mode": "run_only", "employee": private["id"]})
+    assert denied.status_code in (403, 404), denied.text
