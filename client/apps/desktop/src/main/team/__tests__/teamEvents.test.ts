@@ -1,26 +1,71 @@
-import { describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
 
-vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }));
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const sent = vi.hoisted(() => [] as unknown[]);
+const requests = vi.hoisted(() => [] as Array<{ url: URL; req: unknown }>);
+
+vi.mock('electron', () => ({
+  BrowserWindow: {
+    getAllWindows: () => [{ isDestroyed: () => false, webContents: { send: (_c: string, f: unknown) => sent.push(f) } }],
+  },
+}));
 vi.mock('../../awb/controlPlane.js', () => ({ refreshAwbSession: vi.fn(), getAwbControlPlaneUrl: () => 'http://cp' }));
 vi.mock('../../awb/store.js', () => ({
   onAwbSessionCredentialsChanged: vi.fn(),
-  readAwbSessionCredentials: () => null,
+  readAwbSessionCredentials: () => ({ user: 'u1' }),
   resolveAwbControlPlaneUrl: () => 'http://cp',
 }));
+vi.mock('../teamHttp.js', () => ({ currentTeamEndpoint: () => ({ baseUrl: 'http://cp', token: 't' }) }));
+vi.mock('node:http', () => {
+  const request = (url: URL) => {
+    const req = Object.assign(new EventEmitter(), { end: vi.fn(), destroy: vi.fn() });
+    requests.push({ url, req });
+    return req;
+  };
+  return { default: { request }, request };
+});
 
-import { parseSseChunk } from '../teamEvents';
+import { parseSseChunk, teamEventStream } from '../teamEvents';
+
+function respond(index: number, ...frames: string[]): EventEmitter {
+  const res = Object.assign(new EventEmitter(), { statusCode: 200, setEncoding: vi.fn(), resume: vi.fn(), destroy: vi.fn() });
+  (requests[index].req as EventEmitter).emit('response', res);
+  for (const f of frames) res.emit('data', f);
+  return res;
+}
 
 describe('parseSseChunk', () => {
   it('parses complete frames, keeps partial tail, skips comments', () => {
-    const frames: Array<[unknown, number | null]> = [];
+    const frames: unknown[] = [];
     const rest = parseSseChunk(
-      'data: {"type":"ready","seq":3}\n\n: ping\n\nid: 4\ndata: {"type":"issue:created"}\n\nid: 5\ndata: {"ty',
-      (f, id) => frames.push([f, id]),
+      'data: {"type":"ready"}\n\n: ping\n\ndata: {"type":"issue:created"}\n\ndata: {"ty',
+      (f) => frames.push(f),
     );
-    expect(frames).toEqual([
-      [{ type: 'ready', seq: 3 }, null],
-      [{ type: 'issue:created' }, 4],
-    ]);
-    expect(rest).toBe('id: 5\ndata: {"ty');
+    expect(frames).toEqual([{ type: 'ready' }, { type: 'issue:created' }]);
+    expect(rest).toBe('data: {"ty');
+  });
+});
+
+describe('teamEventStream reconnect', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('sends reset only after a reconnect and never asks the server to replay', () => {
+    vi.useFakeTimers();
+    teamEventStream.start();
+    expect(requests).toHaveLength(1);
+    const first = respond(0, 'data: {"type":"ready"}\n\ndata: {"type":"issue:created"}\n\n');
+    // 首次连上不 reset：窗口自己拉的数据就是最新的
+    expect(sent).toEqual([{ type: 'connection', state: 'open' }, { type: 'issue:created' }]);
+    sent.length = 0;
+
+    first.emit('end'); // 断线：通知关闭，退避后重连
+    expect(sent).toEqual([{ type: 'connection', state: 'closed' }]);
+    vi.advanceTimersByTime(500);
+    expect(requests).toHaveLength(2);
+    expect(requests[1].url.search).toBe(''); // 没有 after / 游标
+    sent.length = 0;
+    respond(1, 'data: {"type":"ready"}\n\n');
+    expect(sent).toEqual([{ type: 'connection', state: 'open' }, { type: 'reset' }]);
   });
 });
