@@ -34,7 +34,7 @@ import time
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query
-from sqlalchemy import delete, event, select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from awb_common.credentials import hash_password
@@ -798,8 +798,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.delete("/v1/employee-draft-sessions/{session_id}")
     def discard_draft_session(session_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
-            session.execute(delete(tm.TeamEmployeeDraftSession).where(
-                tm.TeamEmployeeDraftSession.id == session_id, tm.TeamEmployeeDraftSession.user_id == user["id"]))
+            row = session.get(tm.TeamEmployeeDraftSession, session_id)
+            if row is None or row.user_id != user["id"]:
+                raise TeamNotFound("draft not found", "team_employee_draft_not_found")
+            session.delete(row)
         return ok({"deleted": True})
 
     @router.get("/v1/spaces/{space_id}/models")

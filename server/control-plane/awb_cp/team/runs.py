@@ -1274,7 +1274,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             employee = session.get(tm.TeamEmployee, run.employee_id)
             if employee is None or not can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER, actor_id=user["id"]):
                 raise TeamForbidden("you cannot invoke this digital employee", "invocation_not_allowed")
-            # 同一条失败运行已经重试出一条没结束的：连点 / 两个人同时点都只认第一条，不再起第二个新运行
+            # 同一条失败运行已经重试出一条没结束的：连点 / 两个人同时点都只认第一条，不再起第二个新运行。
+            # 先锁住这条失败运行的行，并发的重试排队等到前一个提交，再查就能看到它起的新运行
+            session.get(tm.TeamRun, run.id, with_for_update=True, populate_existing=True)
             pending = session.scalars(select(tm.TeamRun).where(
                 tm.TeamRun.rerun_of_run_id == run.id, tm.TeamRun.status.in_(PENDING + ACTIVE),
             ).order_by(tm.TeamRun.created_at)).first()
