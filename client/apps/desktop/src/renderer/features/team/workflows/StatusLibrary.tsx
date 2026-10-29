@@ -240,7 +240,7 @@ function StatusRow({
   onMoveDown?: () => void;
 }) {
   const { t } = useTranslation('teamWorkflows');
-  // 内置状态显示中文名（同任务页），旁边等宽小字是系统 key
+  // 内置状态显示中文名（同任务页），不露系统 key
   const statusLabel = useStatusLabel();
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: s.id, disabled: !canReorder });
   // 行上右键弹「…」那份菜单
@@ -302,7 +302,6 @@ function StatusRow({
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 text-13">
           <span className="truncate">{statusLabel(s)}</span>
-          <code className="font-mono text-11 text-muted-foreground">{s.key}</code>
           {s.is_system && (
             <span className="rounded bg-[var(--surface-chip)] px-1.5 text-11 text-muted-foreground">
               {t('statuses.builtin')}

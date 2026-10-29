@@ -2,7 +2,7 @@
 // D-900 项目看板列头改交接、只用于本项目；D-901 完整流程面板与任务详情的流程卡；D-902 新建任务「创建后交给 X」。
 // 团队空间、项目、任务经控制面对外接口准备，团队空间收尾经接口删掉（连同其中的工作流、状态、任务）。
 import assert from 'node:assert/strict';
-import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
+import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -97,7 +97,7 @@ test(acc.case('D-226', '设置·工作流：新建状态出现在状态库；从
   await library.getByText('验收中', { exact: true }).waitFor();
   const created = (await api('GET', `/team/v1/spaces/${space.id}/statuses`, { token })).find((s) => s.name === '验收中');
   assert.ok(created && created.category === 'started' && /^started_\d+$/.test(created.key), '状态没有按分类派生 key');
-  await seen(library.getByText(created.key, { exact: true }), '状态库里没有显示 key');
+  assert.equal(await library.getByText(created.key, { exact: true }).count(), 0, '状态库里不该显示 key');
 
   await press(page.getByRole('button', { name: '新建工作流' }));
   await press(page.getByRole('menuitem', { name: /研发交付/ }));

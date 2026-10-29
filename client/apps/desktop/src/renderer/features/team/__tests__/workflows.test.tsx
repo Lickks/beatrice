@@ -146,7 +146,9 @@ describe('WorkflowsSettings', () => {
     expect(screen.getByText('defaultName')).toBeTruthy();
     expect(screen.getAllByText('· Sentinel').length).toBe(1);
     expect(screen.getByText('statuses.title')).toBeTruthy();
-    expect(screen.getByText('qa')).toBeTruthy();
+    const library = document.querySelector('#status-library')!;
+    expect(library.textContent).toContain('QA');
+    expect(library.querySelector('code')).toBeNull();
   });
 
   it('creates a workflow from a template, creating its new status on save', async () => {
