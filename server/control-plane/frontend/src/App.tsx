@@ -5,7 +5,6 @@ import { useAuth } from "./auth";
 import { Toast } from "./components/ui";
 import {
   IconBox,
-  IconBrand,
   IconFile,
   IconHome,
   IconLayers,
@@ -275,8 +274,9 @@ function Shell({ children }: { children: ReactNode }) {
     <div className="app">
       <aside className="side">
         <div className="brand">
-          <IconBrand />
-          <span>Beatrice 管理端</span>
+          <span className="logo">B</span>
+          <span>Beatrice</span>
+          <span className="brand-sub">管理端</span>
         </div>
         <button type="button" className="find" title="搜索（Ctrl K）" aria-label="搜索" onClick={() => setPalette(true)}>
           <IconSearch />

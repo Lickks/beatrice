@@ -92,16 +92,19 @@ export function Meter({
   label,
   warnAt = 75,
   badAt = 90,
+  fill,
 }: {
   value: number;
   label?: ReactNode;
   warnAt?: number;
   badAt?: number;
+  /** 表格里用：格内填充条，数字压在条上 */
+  fill?: boolean;
 }) {
   const v = Math.max(0, Math.min(100, value));
   const tone = v > badAt ? "bad" : v > warnAt ? "warn" : "";
   return (
-    <span className="meter">
+    <span className={`meter${fill ? " fill" : ""}`}>
       <span className="bar">
         <i className={tone} style={{ width: `${v}%` }} />
       </span>

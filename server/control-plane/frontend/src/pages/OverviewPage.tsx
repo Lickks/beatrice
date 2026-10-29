@@ -67,7 +67,7 @@ function blockState<T>(b: Block<T>) {
 const pctOf = (v?: number | null) => (v === null || v === undefined ? null : v);
 function ResMeter({ v }: { v?: number | null }) {
   const p = pctOf(v);
-  return p === null ? <span className="faint">—</span> : <Meter value={p} />;
+  return p === null ? <span className="faint">—</span> : <Meter value={p} fill />;
 }
 
 export default function OverviewPage() {

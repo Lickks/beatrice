@@ -12,7 +12,7 @@ const COLUMNS: Array<{ key: SortKey; label: string; right?: boolean }> = [
 ];
 
 function Usage({ value, title }: { value: number | null; title?: string }) {
-  return value === null ? <span className="faint">不可用</span> : <span title={title || undefined}><Meter value={value} /></span>;
+  return value === null ? <span className="faint">不可用</span> : <span title={title || undefined}><Meter value={value} fill /></span>;
 }
 
 /** 没选节点时右侧显示：全部节点一张对比表，点行进入详情。 */

@@ -1,7 +1,6 @@
 import { FormEvent, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth";
-import { IconBrand } from "../icons";
 
 export default function LoginPage() {
   const { token, login } = useAuth();
@@ -29,8 +28,8 @@ export default function LoginPage() {
   return (
     <div className="login-stage">
       <div className="login">
-        <div className="login-brand">
-          <IconBrand />
+        <div className="login-brand brand">
+          <span className="logo">B</span>
           <span>Beatrice</span>
         </div>
         <h1>Beatrice 管理端</h1>

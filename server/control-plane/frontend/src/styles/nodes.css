@@ -22,7 +22,7 @@
 /* ⋯ 菜单 */
 .nw-more { position: relative; }
 .nw-more .icon-only { width: 32px; padding: 0; }
-.nw-menu { position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; min-width: 200px; padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--menu); }
+.nw-menu { position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; min-width: 200px; padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--menu); }
 .nw-menu-item { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-height: 0; padding: 7px 10px; border: 0; border-radius: 8px; background: none; color: var(--t2); font-size: 13px; font-weight: 400; text-align: left; }
 .nw-menu-item:hover:not(:disabled) { background: var(--hover); color: var(--t1); }
 .nw-menu-item.red { color: var(--bad-fg); }
@@ -31,7 +31,7 @@
 
 /* ── 主从布局 ── */
 .nw-shell { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 32px; align-items: start; }
-.nw-list-pane { position: sticky; top: 80px; max-height: calc(100vh - 96px); overflow: auto; }
+.nw-list-pane { position: sticky; top: 88px; max-height: calc(100vh - 104px); overflow: auto; }
 .nw-main { min-width: 0; display: flex; flex-direction: column; gap: 28px; }
 .nw-list { display: flex; flex-direction: column; gap: 20px; }
 .nw-search { width: 100%; }
@@ -95,7 +95,7 @@
 .nw-dh-main { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .nw-dh-acts { display: flex; align-items: center; gap: 8px; }
 .nw-back { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--t3); text-decoration: none; }
-.nw-name { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0; font-size: 20px; font-weight: 500; line-height: 28px; color: var(--t1); }
+.nw-name { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0; font-size: 20px; font-weight: 600; line-height: 28px; color: var(--t1); }
 .nw-name .dot { margin-right: 6px; }
 .nw-name .status { font-size: 13px; font-weight: 400; color: var(--t3); }
 .nw-addr { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--t3); }
@@ -158,7 +158,7 @@
 .nw-mx-acts { display: flex; gap: 4px; }
 
 /* 镜像 */
-.nw-drop { display: flex; align-items: center; justify-content: center; padding: 14px 16px; border: 1px dashed var(--line-strong); border-radius: 12px; font-size: 12px; color: var(--t3); text-align: center; transition: background 0.15s, border-color 0.15s; }
+.nw-drop { display: flex; align-items: center; justify-content: center; padding: 14px 16px; border: 1px dashed var(--line-strong); border-radius: var(--r-card); font-size: 12px; color: var(--t3); text-align: center; transition: background 0.15s, border-color 0.15s; }
 .nw-drop.on { background: var(--hover); border-color: var(--t3); color: var(--t1); }
 .nw-upload { display: flex; flex-direction: column; align-items: center; gap: 6px; width: min(420px, 100%); }
 .nw-track { display: block; width: 100%; height: 6px; border-radius: 3px; background: var(--chip); overflow: hidden; }

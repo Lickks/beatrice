@@ -1,13 +1,13 @@
 /* 平台设置（左分区导航 + 右内容）+ 模型目录 / 模型分组 / 额度页的专用件（mp- 前缀）。
  * 区块、字段网格用 styles.css「信息层次」段的 .section / .fields；这里只补布局和这几页专用的件。 */
 
-.set-shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); margin: 0 -24px; min-height: 100%; }
-.set-nav { position: sticky; top: 0; align-self: start; padding: 28px 16px 0 24px; }
-.set-nav h1 { font-size: 24px; font-weight: 500; line-height: 1.1; margin: 0 0 18px; padding: 0 12px; }
+.set-shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); margin: 0 -40px; min-height: 100%; }
+.set-nav { position: sticky; top: 0; align-self: start; padding: 28px 16px 0 28px; }
+.set-nav h1 { font-size: 26px; font-weight: 600; line-height: 34px; letter-spacing: -0.01em; margin: 0 0 18px; padding: 0 12px; }
 .set-nav .grp { margin-bottom: 0; }
-.set-nav .nav { height: 36px; }
+.set-nav .nav { height: 34px; }
 .set-nav .nav.on, .set-nav .nav.on:hover:not(:disabled) { background: var(--sel); color: var(--t1); }
-.set-c { padding: 28px 24px 120px 16px; min-width: 0; }
+.set-c { padding: 28px 40px 120px 16px; min-width: 0; }
 .set-in { display: flex; flex-direction: column; gap: 28px; max-width: 960px; }
 @media (max-width: 860px) {
   .set-shell { grid-template-columns: 1fr; }
@@ -39,20 +39,20 @@
 .set-dot { display: inline-block; width: 6px; height: 6px; margin-left: 8px; border-radius: 50%; background: var(--warn); vertical-align: middle; }
 
 /* 平台设置底部浮条 */
-.mp-dirtybar { position: sticky; bottom: 16px; z-index: 6; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 8px 8px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: var(--menu); font-size: 13px; color: var(--t2); }
+.mp-dirtybar { position: sticky; bottom: 16px; z-index: 6; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 8px 8px 16px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--card); box-shadow: var(--menu); font-size: 13px; color: var(--t2); }
 .mp-dirtybar > span { margin-right: auto; }
 
 /* 通用小件 */
 .mp-iconb { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--t3); font-size: 16px; line-height: 1; }
 .mp-iconb:hover:not(:disabled), .mp-iconb[aria-expanded='true'] { background: var(--hover); color: var(--t1); }
-.mp-menu { position: fixed; z-index: 60; min-width: 180px; padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-menu, 0 4px 16px rgb(0 0 0 / .15)); }
+.mp-menu { position: fixed; z-index: 60; min-width: 180px; padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--shadow-menu, 0 4px 16px rgb(0 0 0 / .15)); }
 .mp-menu > button { display: flex; width: 100%; height: auto; min-height: 0; padding: 7px 10px; border: 0; border-radius: 8px; background: none; color: var(--t2); font-size: 13px; font-weight: 400; text-align: left; }
 .mp-menu > button:hover:not(:disabled) { background: var(--hover); color: var(--t1); }
 .mp-menu > button.red { color: var(--bad-fg); }
 .mp-menu > button.div { margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; padding-top: 9px; }
 .mp-menu > button:disabled { opacity: .45; cursor: not-allowed; }
 .mp-hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--t4); }
-.mp-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 13px; }
+.mp-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--card); font-size: 13px; }
 .mp-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mp-tools .input { width: 200px; }
 .mp-members-search { width: 100%; margin-bottom: 8px; }

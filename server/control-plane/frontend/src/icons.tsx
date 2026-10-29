@@ -99,15 +99,6 @@ export function IconBack(props: P) {
   );
 }
 
-export function IconBrand(props: P) {
-  return (
-    <svg {...base(props)}>
-      <path d="M12 2.8 20 7.4v9.2L12 21.2 4 16.6V7.4L12 2.8Z" />
-      <path d="M12 8v8" />
-      <path d="M9 11.5c1.5-1.2 4.5-1.2 6 0" />
-    </svg>
-  );
-}
 
 export function IconCheck(props: P) {
   return (
