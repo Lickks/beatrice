@@ -40,7 +40,8 @@ describe('前缀映射', () => {
     ['squad:updated', [['workspaces', 'S', 'squads']]],
     ['inbox:new', [['inbox', 'unread-summary']]],
     ['chat:message', [['chat', 'S', 'sessions'], ['chat', 'S', 'pending'], ['chat', 'S', 'unread']]],
-    ['issue:updated', [['issues', 'S', 'project-map'], ['projects', 'S'], ['workspaces', 'S', 'assignee-frequency']]],
+    // 事件不带任务内容，任务列表拿不准，整体失效；筛选计数跟着标过期（带内容时的原位更新见 issueRealtime.test.ts）
+    ['issue:updated', [['issues', 'S', 'list'], ['issues', 'S', 'facets'], ['issues', 'S', 'project-map'], ['projects', 'S'], ['workspaces', 'S', 'assignee-frequency']]],
   ])('%s 失效对应的 key', (type, keys) => {
     sync.handle(ev(type));
     vi.advanceTimersByTime(100);

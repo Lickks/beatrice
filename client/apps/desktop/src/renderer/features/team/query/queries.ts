@@ -224,3 +224,15 @@ export const projectMapOptions = (spaceId: string) =>
     enabled: !!spaceId,
   });
 
+
+/**
+ * 任务列表 / 看板 / 泳道 / 表格 / 我的任务 / 筛选计数的 key（照 Multica issueKeys.list）。
+ * `shape` 是「接口路径 + 查询串 + 分组 + 隐藏的状态」拼成的串：筛选、排序、分组任一变了就是另一份缓存。
+ * 都挂在 `issueKeys.all` 之下，实时同步按这个前缀逐份原位改（见 `issueUpdaters.ts`）。
+ */
+export const issueListKeys = {
+  all: (spaceId: string) => ['issues', spaceId, 'list'] as const,
+  list: (spaceId: string, shape: string) => ['issues', spaceId, 'list', shape] as const,
+  facets: (spaceId: string, shape: string) => ['issues', spaceId, 'facets', shape] as const,
+  facetsAll: (spaceId: string) => ['issues', spaceId, 'facets'] as const,
+};

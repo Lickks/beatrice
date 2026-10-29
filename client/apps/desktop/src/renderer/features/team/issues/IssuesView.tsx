@@ -69,9 +69,9 @@ import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { IssueBoardView, IssueListView } from './IssueViews';
 import { ActorAvatar, type HandoffChoice, LabelDot, OptionsPicker, PRIORITIES, type PickerOption, useStatusLabel } from './pickers';
 import { IssuePeekHost, useIssuePeek, useIssuePeekClick } from './peek';
-import { useIssueWriter } from './runConfirm';
 import type { TeamIssue, TeamRun } from './types';
 import { type IssueFilters, type MyIssuesScope, useFailedRuns, useIssueFacets, useIssues, useWorkingRuns } from './useIssues';
+import { useUpdateIssue } from './useUpdateIssue';
 
 // 执行记录弹窗连带 Solo 的消息组件，点「运行失败」时才加载
 const RunTranscriptDialog = lazy(() => import('./detail/ExecutionLog').then((m) => ({ default: m.RunTranscriptDialog })));
@@ -257,7 +257,7 @@ export function IssuesView({
   const location = useLocation();
   const catalog = useIssueCatalog();
   const statusLabel = useStatusLabel();
-  const write = useIssueWriter();
+  const update = useUpdateIssue(spaceId);
   const viewKey = storageKey ?? `team.issues.view.${spaceId}${scope ? `.${scope}` : ''}`;
   const [config, setConfig] = useState<ViewConfig>(() => {
     const c = loadConfig(viewKey);
@@ -421,15 +421,11 @@ export function IssuesView({
     const local: Record<string, unknown> = p.properties ? { ...p, properties: { ...issue.properties, ...(p.properties as object) } } : { ...p };
     // 表格里直接改标签：标签 chip 跟着 label_ids 立刻变
     if (p.label_ids) local.labels = catalog.labels.filter((l) => (p.label_ids as string[]).includes(l.id));
-    patchLocal(issue.id, local as Partial<TeamIssue>);
     try {
-      const savedIssue = await write(issue, p, handoff);
-      if (!savedIssue) refresh();
-      // 用服务端返回的任务落定本地（位置、状态、负责人可能被工作流改过），不等重取
-      else patchLocal(issue.id, savedIssue);
+      // 先在缓存里改好再写服务端；成功用返回的任务落定（位置、状态、负责人可能被工作流改过），失败自动退回并重取
+      await update(issue, p, local as Partial<TeamIssue>, handoff);
     } catch (e) {
       toast.error(decodeTeamError(e).message);
-      refresh();
     }
   });
 

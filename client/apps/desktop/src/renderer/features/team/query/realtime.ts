@@ -17,6 +17,7 @@ import { createChatSync } from './chatSync';
 import { createIssueDetailSync } from './issueDetailSync';
 import { createRunMessageSink, RUN_MESSAGE_EVENT } from './runMessages';
 import type { TeamRunMessage } from '../issues/types';
+import { applyIssueEvent } from './issueUpdaters';
 import {
   chatKeys,
   inboxKeys,
@@ -138,14 +139,20 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
     }, STATE_DEBOUNCE_MS);
   };
 
+  // 同一个窗口里多条事件各自要失效的 key 合并起来，不只留最后一条的
+  const pending = new Map<string, Map<string, QueryKey>>();
   const debounced = (id: string, keys: QueryKey[]) => {
     const existing = timers.get(id);
     if (existing) clearTimeout(existing);
+    const merged = pending.get(id) ?? new Map<string, QueryKey>();
+    pending.set(id, merged);
+    for (const key of keys) merged.set(keyId(key), key);
     timers.set(
       id,
       setTimeout(() => {
         timers.delete(id);
-        for (const queryKey of keys) void qc.invalidateQueries({ queryKey });
+        pending.delete(id);
+        for (const queryKey of merged.values()) void qc.invalidateQueries({ queryKey });
       }, DEBOUNCE_MS),
     );
   };
@@ -163,6 +170,9 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       issueDetail.handle(event);
       chatDetail.handle(event);
       const spaceId = event.space_id ?? (typeof payloadOf(event).space_id === 'string' ? (payloadOf(event).space_id as string) : null);
+      // 任务事件：列表缓存原位改，拿不准的才失效（见 issueUpdaters.ts）
+      const staleIssueKeys = applyIssueEvent(qc, spaceId, event);
+      if (staleIssueKeys.length) debounced(`issue-lists|${spaceId ?? ''}`, staleIssueKeys);
       for (const rule of REFRESH_MAP) {
         if (!event.type.startsWith(rule.prefix)) continue;
         const keys = rule.keys(spaceId, event, qc);
@@ -178,6 +188,7 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       chatDetail.dispose();
       timers.forEach(clearTimeout);
       timers.clear();
+      pending.clear();
       state.forEach((s) => s.timer && clearTimeout(s.timer));
       state.clear();
     },

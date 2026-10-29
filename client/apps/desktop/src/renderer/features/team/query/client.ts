@@ -5,7 +5,7 @@
  * 整个渲染进程共用 `teamQueryClient` 一份；hook 都显式传它，不依赖 Provider 是否在上层，
  * Solo 外壳、任务弹出窗、对话框的 portal 里取数都是同一份缓存。
  */
-import { QueryClient } from '@tanstack/react-query';
+import { notifyManager, QueryClient } from '@tanstack/react-query';
 
 export function createTeamQueryClient(): QueryClient {
   return new QueryClient({
@@ -23,3 +23,7 @@ export function createTeamQueryClient(): QueryClient {
 }
 
 export const teamQueryClient = createTeamQueryClient();
+
+// 缓存变化默认用 setTimeout(0) 通知组件，会晚一个宏任务：拖拽松手后乐观改动要和松手同一帧显示，否则会先闪回旧位置。
+// 改成微任务，仍然批量合并，但在浏览器绘制前就送到组件。
+notifyManager.setScheduler((callback) => queueMicrotask(callback));
