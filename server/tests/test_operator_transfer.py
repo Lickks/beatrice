@@ -644,6 +644,17 @@ def _seed_history(store: Store, operator: Operator) -> None:
         )
 
 
+def _history_owner_ids(store: Store) -> set[str]:
+    from sqlalchemy import text
+
+    with store._session() as s:
+        return {
+            str(row[0])
+            for table in ("turns", "compliance_hits", "usage_daily")
+            for row in s.execute(text(f"SELECT DISTINCT operator_id FROM {table}")).all()
+        }
+
+
 def _history_counts(store: Store) -> dict[str, int]:
     from sqlalchemy import text
 
@@ -722,8 +733,34 @@ def test_account_scope_deletes_account_but_keeps_usage_history(tmp_path: Path) -
         assert s.scalars(select(SessionRow.id)).all() == []
         assert s.scalars(select(WorkspaceRow.id)).all() == []
     assert _history_counts(store) == {"turns": 1, "compliance_hits": 1, "usage_daily": 1}
+    assert _history_owner_ids(store) == {operator.name}, "历史用量改挂到账号名（控制面用户 id）下"
     again = ops.user_data_cleanup({"user_id": operator.id, "scopes": ["account"]})
     assert again == {"ok": True, "removed": False}
+
+
+def test_keep_history_delete_survives_session_day_key_collision(tmp_path: Path) -> None:
+    """来回迁移后，账号名下已有同一天同一会话的行：改挂时重复的旧行丢掉，不撞唯一键。"""
+    from awb_common.store.models import UsageSessionDayRow
+
+    store = sqlite_node_store(tmp_path / "operators")
+    operator = _make_operator(store, "boomerang")
+    with store._session() as s:
+        for owner in (operator.name, operator.id):
+            s.add(
+                UsageSessionDayRow(
+                    id=f"usd_{owner}",
+                    day="2026-01-01",
+                    operator_id=owner,
+                    session_id="sess_same",
+                    created_at="2026-01-01T00:00:00+08:00",
+                )
+            )
+
+    store.delete_operator(operator.id, keep_history=True)
+
+    with store._session() as s:
+        rows = s.scalars(select(UsageSessionDayRow)).all()
+    assert [(r.operator_id, r.session_id) for r in rows] == [(operator.name, "sess_same")]
 
 
 def test_orphan_cleanup_purges_history_only_for_accounts_the_control_plane_deleted(
@@ -737,7 +774,7 @@ def test_orphan_cleanup_purges_history_only_for_accounts_the_control_plane_delet
     alive = _make_operator(store, "alive")
     ops = _ops_for(store)
 
-    kept = ops.orphan_cleanup({"known": [gone.id, alive.id]})
+    kept = ops.orphan_cleanup({"known": [gone.name, alive.id]})
     assert kept["history_rows"] == 0
     assert _history_counts(store) == {"turns": 1, "compliance_hits": 1, "usage_daily": 1}
 

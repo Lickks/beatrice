@@ -209,7 +209,9 @@ class OperatorMixin:
         """物理删除一个 operator 的业务数据行。
 
         ``keep_history`` 留下用量明细（turns / compliance_hits）和四张历史汇总：账号迁走后，
-        它在本节点的历史用量仍属于本节点，管理端把各节点相加才得到全历史。
+        它在本节点的历史用量仍属于本节点，管理端把各节点相加才得到全历史。节点账号 id 随账号
+        记录一起没了，所以这些行的 operator_id 改写成账号名（控制面的用户 id），控制面才认得出
+        是谁，孤儿清理也才知道它还有主。
 
         调用方负责先停 runtime、再删 Linux 用户与 personal_root 目录。
         返回删除前的 Operator 行；不存在返回 None。
@@ -237,8 +239,46 @@ class OperatorMixin:
                     ComplianceDailyRow,
                 ):
                     s.execute(delete(summary_model).where(summary_model.operator_id == op.id))
+            if keep_history and op.name != op.id:
+                self._rekey_usage_history(s, old_id=op.id, new_id=op.name)
             s.execute(delete(OperatorRow).where(OperatorRow.id == op.id))
         return op
+
+    @staticmethod
+    def _rekey_usage_history(s: Any, *, old_id: str, new_id: str) -> None:
+        # usage_session_days 有 (day, operator_id, session_id) 唯一键：新 id 下已有同一天同一会话
+        # 的行（来回迁移留下的）时，旧行是重复的集合元素，直接丢；其余几张表重复行汇总时照样求和。
+        existing = set(
+            s.execute(
+                select(UsageSessionDayRow.day, UsageSessionDayRow.session_id).where(
+                    UsageSessionDayRow.operator_id == new_id
+                )
+            ).all()
+        )
+        for day, session_id in s.execute(
+            select(UsageSessionDayRow.day, UsageSessionDayRow.session_id).where(
+                UsageSessionDayRow.operator_id == old_id
+            )
+        ).all():
+            if (day, session_id) in existing:
+                s.execute(
+                    delete(UsageSessionDayRow).where(
+                        UsageSessionDayRow.operator_id == old_id,
+                        UsageSessionDayRow.day == day,
+                        UsageSessionDayRow.session_id == session_id,
+                    )
+                )
+        for model in (
+            TurnRow,
+            ComplianceHitRow,
+            UsageDailyRow,
+            UsageTurnGroupDayRow,
+            UsageSessionDayRow,
+            ComplianceDailyRow,
+        ):
+            s.execute(
+                update(model).where(model.operator_id == old_id).values(operator_id=new_id)
+            )
 
     def purge_orphan_usage_history(self, known_ids: set[str]) -> int:
         """删掉账号已不在本节点、控制面也已删除的账号留下的用量明细与汇总，返回删掉的行数。
