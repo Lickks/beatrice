@@ -82,21 +82,38 @@ def test_toggle_defaults_on_and_persists(cp: Cp, tmp_account) -> None:
 
 
 @pytest.mark.case("W-911")
-def test_token_is_issued_only_when_enabled_and_in_a_space(cp: Cp, me: Node, tmp_account) -> None:
+@pytest.mark.weekly
+def test_token_is_issued_when_enabled_even_without_a_space(cp: Cp, me: Node, tmp_account) -> None:
+    need_docker()
     acct = tmp_account()
     node = acct.login()
-    assert issue_token(node, acc_name("solo")) is None, "没加入任何团队空间却签出了令牌"
-    with new_space(me) as sp:
-        add_member(me, sp["id"], acct.user_id)
-        session_id = acc_name("solo")
-        first = issue_token(node, session_id)
-        assert first and first.startswith("tst_")
+    node_id = str(node.login["node"]["id"])
+    session_id = acc_name("solo")
+    token = issue_token(node, session_id)
+    assert token and token.startswith("tst_"), "没加入任何团队空间也该签出令牌"
+    try:
+        assert call(node_id, token, "space_list")[1]["result"]["spaces"] == []
+        status, body = call(node_id, token, "issue_list")
+        assert (status, code_of(body)) == (404, "team_space_not_found") and "space_create" in str(body), f"{body!r:.300}"
+        status, body = call(node_id, token, "user_profile_get")
+        assert status == 200 and body["result"]["id"] == acct.user_id, f"{status} {body!r:.300}"
+        # 建第一个空间；同一枚令牌不重签，马上能用别的工具（不带 space，落在这个新空间）
+        slug = acc_name("solo-first")
+        status, body = call(node_id, token, "space_create", name=slug, slug=slug)
+        assert status == 200, f"{status} {body!r:.300}"
+        sid = body["result"]["id"]
+        try:
+            status, body = call(node_id, token, "issue_create", title=acc_name("first"))
+            assert status == 200 and body["result"]["space_id"] == sid, f"{status} {body!r:.300}"
+        finally:
+            must(team("DELETE", f"/spaces/{sid}", node), "删 Solo 建的空间")
         second = issue_token(node, session_id)
-        assert second and second != first, "同一会话重签应换新令牌"
+        assert second and second != token, "同一会话重签应换新令牌"
         set_toggle(node, False)
         assert issue_token(node, acc_name("solo")) is None, "开关关了还在签令牌"
         set_toggle(node, True)
         assert issue_token(node, acc_name("solo"))
+    finally:
         assert must(team("DELETE", "/me/solo-token", node), "吊销全部")["revoked"] is True
 
 
@@ -182,13 +199,14 @@ def test_user_tools_match_the_ui_and_hide_run_context_ones(cp: Cp, me: Node) -> 
         for cat in body["result"]["categories"]:
             status, body = listing(node_id, token, cat["name"])
             names |= {t["name"] for t in body["result"]["tools"]}
-        # 用户在 Team 界面上能做的：任务、附件、员工（含环境变量）、小队、技能、自动化
+        # 用户在 Team 界面上能做的：任务、附件、员工（含环境变量）、小队、技能、自动化、仓库
         assert {"space_list", "issue_create", "issue_comment_add", "attachment_upload", "attachment_download",
                 "employee_create", "employee_update", "employee_archive", "employee_env_get", "employee_env_set",
-                "squad_create", "squad_member_set_role", "skill_create", "autopilot_create"} <= names
+                "squad_create", "squad_member_set_role", "skill_create", "autopilot_create",
+                "repo_list", "repo_add", "repo_remove", "repo_checkout"} <= names
         # 只对员工有意义、或依赖「本次运行」的：整类隐藏，调用当不存在
-        assert not {n for n in names if n.startswith(("issue_wakeup", "goal_", "chat_", "repo_"))}
-        for hidden in ("issue_wakeup_create", "goal_create", "chat_history", "repo_checkout", "squad_activity"):
+        assert not {n for n in names if n.startswith(("issue_wakeup", "goal_", "chat_"))}
+        for hidden in ("issue_wakeup_create", "goal_create", "chat_history", "squad_activity"):
             assert hidden not in names, hidden
             status, body = call(node_id, token, hidden, space=sid)
             assert status == 404 and code_of(body) == "UNKNOWN_TOOL", f"{hidden}: {status} {body!r:.300}"

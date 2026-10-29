@@ -34,7 +34,7 @@ def test_solo_creates_updates_space_and_invites_member(cp: Cp, me: Node, tmp_acc
     need_docker()
     node_id = str(me.login["node"]["id"])
     acct = tmp_account()
-    with new_space(me), solo_token(me) as token:  # 先有一个空间才签得出令牌
+    with solo_token(me) as token:
         slug = acc_name("solo-sp")
         made = ok(node_id, token, "space_create", name=slug, slug=slug)
         sid = made["id"]
@@ -67,7 +67,7 @@ def test_solo_creates_updates_space_and_invites_member(cp: Cp, me: Node, tmp_acc
 def test_user_profile_tools_read_and_update_own_profile(cp: Cp, me: Node) -> None:
     need_docker()
     node_id = str(me.login["node"]["id"])
-    with new_space(me), solo_token(me) as token:
+    with solo_token(me) as token:
         before = ok(node_id, token, "user_profile_get")
         assert before["id"] == me.login["user"]["id"] and "solo_team_tools" not in before
         try:

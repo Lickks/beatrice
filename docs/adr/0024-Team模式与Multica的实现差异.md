@@ -175,7 +175,7 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
     - 令牌是**会话级**的，不是用户登录态：引擎启动 / 接回时由桌面向控制面要一枚绑定（用户, Solo 会话）的令牌，同一会话重签就吊销旧的，会话关闭、用户在设置里关掉开关时吊销，另有 7 天绝对过期；库里只存哈希，不进日志。令牌只认 Team 工具入口（经执行节点回环 `/internal/team`），调不了别的接口。
     - 写入的 actor 是 `member`（用户本人），动态、通知、实时推送与用户在界面上操作完全一样；权限就是 Team HTTP 对这个用户的检查（成员 / 角色），看不到的空间看不到。工具带 `space` 参数（id、slug 或名字），只在一个空间时可省略；`space_list` 列出能进的空间。把任务指派给数字员工照常触发它的运行。
     - 审批沿用 Solo 现有权限档位（MCP 调用本来就走引擎审批），不另做。
-    - 应用设置里有「Solo 会话可以操作团队空间」开关（服务端 `GET/PATCH /team/v1/me` 的 `solo_team_tools`，默认开）；关了或用户没加入任何团队空间就不签令牌、不挂 MCP。
+    - 应用设置里有「Solo 会话可以操作团队空间」开关（服务端 `GET/PATCH /team/v1/me` 的 `solo_team_tools`，默认开）；关了就不签令牌、不挂 MCP。用户没加入任何团队空间也照签照挂（Multica 的 CLI 同样在没有工作区时就能 `workspace create`）：`space_list` 返回空，需要空间的工具报 404 `team_space_not_found` 并提示先 `space_create`，`space_create`、`user_profile_*` 不需要空间；每次调用现查用户所在空间，建完第一个空间后同一会话直接能用其他工具，不用重签、重起。
     - **用户身份下开放的范围 = 用户在 Team 界面上能做的**：任务、评论、标签、属性、项目，以及附件（上传 / 下载，`path` 相对 Solo 会话的工作目录，AWB 和 SSH 项目都落在 Server 的会话工作区）、数字员工（新建 / 修改 / 归档 / 恢复 / 复制 / 头像 / 运行记录 / 技能挂载 / 环境变量）、小队（增删改、成员增删、小队内角色）、技能、自动化。每个工具按这个用户在该空间的角色判权，和 Team HTTP 对同一用户的检查一致（看不到的私有员工当不存在；改别人的员工 / 小队 / 技能 / 自动化、读写别人员工的环境变量得是所有者或空间 owner / admin）；写入的 actor 是 `member`。数字员工自己仍然读写不了环境变量。
     - **用户身份下不开放**的：Multica CLI 本身没有的（删除团队空间、移除成员、改成员角色、离开空间），以及只对员工有意义或依赖「本次运行」上下文的——唤醒（`wakeup`）、目标（`goal`）、对话（`chat`，员工回复用）、`squad_activity`（小队 leader 对本次运行的评估）。这些在用户身份下 `list_tools` 不出现、`call_tool` 返回 `UNKNOWN_TOOL`。开放范围对齐 Multica CLI 的补充见第 40 条。
     - 为什么不照搬 PAT：PAT 是长期、可在任意处使用的登录凭证，交给 AI 进程等于交出整个账号；会话令牌只能走 Team 工具入口、随会话生灭，泄露的代价小得多。
@@ -186,15 +186,15 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
       改个人资料时，Beatrice 同样取员工的所有者（`owner_id`）及其在该空间的角色来判，不是员工自己。新建的空间归所有者，
       员工不是成员。所有者只是普通成员时，员工的 `space_update`、`space_member_invite` 返回 403 `team_admin_required`。
     - **`space_create` / `space_update` / `space_member_invite`**：两种身份都有。Beatrice 没有邀请这一步，也没有邮箱，
-      按账号名（不分大小写）或用户 id 直接拉进空间，角色只收 `member`（缺省）和 `admin`。用户没有任何团队空间时签不出 Solo 令牌，
-      所以这种用户在 Solo 里建不了第一个空间（要先在界面建）。
+      按账号名（不分大小写）或用户 id 直接拉进空间，角色只收 `member`（缺省）和 `admin`。没有任何团队空间的用户也签得出 Solo 令牌，
+      所以能在 Solo 里建第一个空间（见第 39 条）。
     - **`user_profile_get` / `user_profile_update`**：员工读写的是它所有者的资料。显示名、个人说明、时区可改；头像和
       `solo_team_tools` 开关不开放（开关不让 AI 关自己的入口）。
     - **MCP 配置库**：`space_mcp_*`、`employee_mcp_*` 的写入口只在用户身份下、需要 owner / admin；条目只写不回读，
       员工看不到写入口（第 10 条）。
     - **仓库**：Multica 的仓库挂在工作区上，Beatrice 的仓库是项目资源（kind=awb，ref 里记 git 地址和 ref），所以 `repo_add`
       要传 `project_id`，`repo_remove` 按 `resource_id` 或地址删掉所有匹配的项目资源，owner / admin 才能写。Solo 开放
-      `repo_list` / `repo_add` / `repo_remove` / `repo_checkout`。Solo 的 `repo_checkout` 由 `beatrice_team` 的 MCP 脚本在会话工作目录里
+      `repo_list` / `repo_add` / `repo_remove` / `repo_checkout`（第 39 条的「不开放」清单里不含仓库）。Solo 的 `repo_checkout` 由 `beatrice_team` 的 MCP 脚本在会话工作目录里
       `git clone`（已有同名 git 目录就 `fetch` 后切 ref），控制面只回要拉的地址和 ref，AWB 和 SSH 项目的 Solo 会话都落在 Server 的会话工作区；
       员工的 `repo_checkout` 仍是返回操作说明。
     - **技能**：`skill_search` 走 ClawHub 的 `/search?q=`，前 10 条再各查一次安装数（查不到不挡结果）；`skill_refresh` 按技能记录的
