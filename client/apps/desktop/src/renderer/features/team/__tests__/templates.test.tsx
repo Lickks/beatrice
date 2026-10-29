@@ -236,7 +236,7 @@ describe('InstallDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'install.submit' }));
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/install', {
-        space_id: 's1', engine: 'codex', model: 'gpt-x', renames: { e1: 'Ada Lovelace' },
+        space_id: 's1', engine: 'codex', model: 'gpt-x', effort: '', renames: { e1: 'Ada Lovelace' },
       }),
     );
     expect(await screen.findByRole('button', { name: 'install.openItem(Ada Lovelace)' })).toBeTruthy();
