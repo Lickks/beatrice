@@ -1,4 +1,5 @@
 // 没选中账号时右侧的总览：关键数字 + 需要关注的账号。
+import { AccountLabel } from "../../components/AccountLabel";
 import { Section, Stat, Stats } from "../../components/ui";
 import { isAi, lifecycleOf, QUOTA_TIGHT_PERCENT, sessionCountTotal, workspaceCount, type OperatorRow } from "../operatorShared";
 
@@ -39,7 +40,7 @@ export default function Summary({
               <div className="acc-todo">
                 {group.rows.slice(0, 8).map((row) => (
                   <button key={row.id} type="button" className="secondary sm" onClick={() => onSelect(row.id)}>
-                    {row.username}{group.note(row) && <span className="muted"> {group.note(row)}</span>}
+                    <AccountLabel op={row} />{group.note(row) && <span className="muted"> {group.note(row)}</span>}
                   </button>
                 ))}
                 {group.rows.length > 8 && <span className="muted">还有 {group.rows.length - 8} 个</span>}

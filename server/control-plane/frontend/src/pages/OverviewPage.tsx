@@ -3,11 +3,11 @@
  *
  * 每个数据块独立加载、独立失败：一块读不到只在那一块里显示原因，不连累别的块。
  * 时间范围只影响 Token 相关的块（Token 总量、趋势、Top 账号、模型占比）。
- * 只用只读 RPC：admin_node_list / admin_operator_list / admin_usage_overview / admin_node_runtime_snapshot（不带 refresh）。
+ * 只用只读 RPC：admin_node_list / admin_operator_list / admin_team_space_list / admin_usage_overview / admin_node_runtime_snapshot（不带 refresh）。
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { getNodeRuntimeSnapshot, listNodes, listOperators, rpc, type ControlPlaneNode } from "../api";
+import { getNodeRuntimeSnapshot, listNodes, listOperators, listTeamSpaces, rpc, type ControlPlaneNode } from "../api";
 import { useAuth } from "../auth";
 import { list, normalizeUser } from "../components/nodeResources";
 import { EmptyState, Meter, PageBody, PageHeader, RelTime, Section, Segmented, Stat, Stats, StatusDot, usePersistedState, type Tone } from "../components/ui";
@@ -98,6 +98,7 @@ export default function OverviewPage() {
 
   const nodes = useBlock(() => listNodes(t), [t], tick);
   const operators = useBlock(() => listOperators(t), [t], tick);
+  const teams = useBlock(() => listTeamSpaces(t), [t], tick);
   const usage = useBlock(() => rpc<UsageData>(t, "admin_usage_overview", { days: n, start_date: start, end_date: end }), [t, n], tick);
   // 运行中会话：只读各在线节点的心跳快照（不传 refresh，零节点 probe）。
   const sessions = useBlock<SessionData>(
@@ -129,7 +130,7 @@ export default function OverviewPage() {
     tick,
   );
 
-  const blocks = [nodes, operators, usage, sessions];
+  const blocks = [nodes, operators, teams, usage, sessions];
   const lastAt = Math.max(0, ...blocks.map((b) => b.at));
   const ago = lastAt ? Math.max(0, Math.round((now - lastAt) / 1000)) : 0;
   const refresh = useCallback(() => setTick((x) => x + 1), []);
@@ -137,8 +138,16 @@ export default function OverviewPage() {
   const nodeList = nodes.data || [];
   const onlineCount = nodeList.filter((x) => x.status === "online").length;
   const offlineCount = nodeList.filter((x) => x.status === "offline").length;
-  const activeOps = (operators.data || []).filter((x) => x.active);
-  const aiOps = activeOps.filter((x) => x.kind === "ai").length;
+  // 数字员工的启停以团队侧为准：users 行没停，但团队里归档了的不算活跃；档案已随空间删除的也不算。
+  const activeHumans = (operators.data || []).filter((x) => x.kind !== "ai" && x.active).length;
+  const activeAi = (operators.data || []).filter((x) => x.kind === "ai" && x.active && x.employee?.state === "active").length;
+  const spaceList = teams.data || [];
+  const spaceTotals = {
+    employees: spaceList.reduce((a, s) => a + s.employee_count, 0),
+    runs: spaceList.reduce((a, s) => a + s.runs_7d, 0),
+    failed: spaceList.reduce((a, s) => a + s.failed_runs_7d, 0),
+    risky: spaceList.filter((s) => s.no_active_owner || s.stuck_employee_count > 0).length,
+  };
   const tokenTotal = fmtParts(usage.data?.totals?.total_tokens || 0);
 
   const top = useMemo(() => [...(usage.data?.per_operator || [])].sort((a, b) => (b.total_tokens || 0) - (a.total_tokens || 0)).slice(0, 8), [usage.data]);
@@ -206,10 +215,28 @@ export default function OverviewPage() {
               onClick={() => navigate("/nodes")}
             />
             <Stat
-              label="活跃账号"
-              value={operators.data ? activeOps.length : "—"}
-              sub={operators.data ? `${activeOps.length - aiOps} 真人 · ${aiOps} 数字员工` : operators.err ? "读取失败" : "加载中"}
+              label="活跃真人"
+              value={operators.data ? activeHumans : "—"}
+              sub={operators.data ? undefined : operators.err ? "读取失败" : "加载中"}
               onClick={() => navigate("/operators")}
+            />
+            <Stat
+              label="活跃数字员工"
+              value={operators.data ? activeAi : "—"}
+              sub={operators.data ? undefined : operators.err ? "读取失败" : "加载中"}
+              onClick={() => navigate("/operators")}
+            />
+            <Stat
+              label="团队空间"
+              value={teams.data ? spaceList.length : "—"}
+              sub={
+                teams.data
+                  ? `${spaceTotals.employees} 员工 · 近 7 天运行 ${spaceTotals.runs}（失败 ${spaceTotals.failed}）${spaceTotals.risky ? ` · ${spaceTotals.risky} 个有风险` : ""}`
+                  : teams.err
+                    ? "读取失败"
+                    : "加载中"
+              }
+              onClick={() => navigate("/teams")}
             />
             <Stat
               label={`Token · ${rangeLabel}`}

@@ -149,7 +149,126 @@ export type ControlPlaneOperator = {
   model_group_name?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
+  /** kind=ai 才有；null = 档案已随团队空间删除，只剩 Linux 用户和工位待清理 */
+  employee?: OperatorEmployee | null;
+  /** kind=human 才有：所在团队空间和名下数字员工 */
+  team?: OperatorTeam;
 };
+
+/** 数字员工的团队侧状态：正常 / 已归档（团队里归档或管理端停用） */
+export type EmployeeState = "active" | "archived";
+
+export type OperatorEmployee = {
+  name: string;
+  space_id: string;
+  space_name: string;
+  owner_id: string;
+  owner_name: string;
+  /** 所有者账号仍启用且仍是该空间成员 */
+  owner_ok: boolean;
+  engine: string;
+  model: string;
+  access: "private" | "members" | "space";
+  state: EmployeeState;
+  archived_at?: string | null;
+  last_run_at?: string | null;
+  /** 排队 / 领取 / 执行中的运行数 */
+  active_runs: number;
+};
+
+export type OperatorTeam = {
+  spaces: Array<{ id: string; name: string; role: "owner" | "admin" | "member"; sole_owner: boolean }>;
+  /** 名下未删除的数字员工 */
+  employees: Array<{ id: string; name: string; space_id: string; space_name: string }>;
+};
+
+export type TeamSpaceSummary = {
+  id: string;
+  name: string;
+  slug: string;
+  created_at: string;
+  owners: Array<{ user_id: string; name: string; active: boolean }>;
+  member_count: number;
+  employee_count: number;
+  archived_employee_count: number;
+  runs_7d: number;
+  failed_runs_7d: number;
+  tokens_7d: number;
+  cost_7d: number;
+  /** 没有启用中的 owner */
+  no_active_owner: boolean;
+  /** 所有者已停用或已不是成员、因而谁也唤醒不了的未归档员工数 */
+  stuck_employee_count: number;
+};
+
+export type TeamSpaceMember = {
+  user_id: string;
+  username: string;
+  name: string;
+  role: "owner" | "admin" | "member";
+  active: boolean;
+  lifecycle: string;
+  joined_at: string;
+};
+
+export type TeamSpaceEmployee = {
+  id: string;
+  username: string;
+  name: string;
+  owner_id: string;
+  owner_name: string;
+  owner_ok: boolean;
+  access: "private" | "members" | "space";
+  engine: string;
+  model: string;
+  home_node_id: string | null;
+  home_node_name: string | null;
+  state: EmployeeState;
+  archived_at: string | null;
+  last_run_at: string | null;
+  runs_30d: number;
+  active_runs: number;
+  created_at: string;
+};
+
+export type TeamSpaceDetail = {
+  space: TeamSpaceSummary & { description: string };
+  members: TeamSpaceMember[];
+  employees: TeamSpaceEmployee[];
+};
+
+export async function listTeamSpaces(token: string): Promise<TeamSpaceSummary[]> {
+  return (await rpc<{ spaces: TeamSpaceSummary[] }>(token, "admin_team_space_list")).spaces || [];
+}
+
+export function getTeamSpace(token: string, spaceId: string): Promise<TeamSpaceDetail> {
+  return rpc<TeamSpaceDetail>(token, "admin_team_space_get", { space_id: spaceId });
+}
+
+/** 设成员角色；不是成员就加进来。站点管理员可以直接指定 owner。 */
+export function setTeamMemberRole(token: string, spaceId: string, userId: string, role: "owner" | "admin" | "member") {
+  return rpc(token, "admin_team_member_set", { space_id: spaceId, user_id: userId, role });
+}
+
+export function deleteTeamSpace(token: string, spaceId: string) {
+  return rpc(token, "admin_team_space_delete", { space_id: spaceId });
+}
+
+export function transferTeamEmployee(token: string, employeeId: string, ownerId: string) {
+  return rpc(token, "admin_team_employee_transfer", { employee_id: employeeId, owner_id: ownerId });
+}
+
+export function archiveTeamEmployee(token: string, employeeId: string) {
+  return rpc(token, "admin_team_employee_archive", { employee_id: employeeId });
+}
+
+export function restoreTeamEmployee(token: string, employeeId: string) {
+  return rpc(token, "admin_team_employee_restore", { employee_id: employeeId });
+}
+
+export function deleteTeamEmployee(token: string, employeeId: string) {
+  return rpc(token, "admin_team_employee_delete", { employee_id: employeeId });
+}
 
 export type OperatorMutationResult = {
   operator?: ControlPlaneOperator;

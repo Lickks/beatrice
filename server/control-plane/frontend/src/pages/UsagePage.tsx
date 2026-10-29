@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
+import { AccountLabel, accountName, accountSpace, isAiAccount, useAccountIndex } from "../components/AccountLabel";
 import { EmptyState, ErrorBar, PageBody, PageHeader, Section, Segmented, Stat, Stats, StatusDot, type Tone } from "../components/ui";
 import { IconRefresh } from "../icons";
 import "../styles/insights.css";
@@ -64,8 +65,10 @@ type Overview = {
   per_node: NodeRow[];
 };
 
-type Tab = "account" | "node" | "model";
+type Tab = "account" | "space" | "node" | "model";
 const RANGES: RangeKey[] = ["today", "7", "30", "90", "custom"];
+
+type SpaceRow = { key: string; spaceId?: string; name: string; accounts: number; total_tokens: number; total_cost_usd: number; turns: number };
 
 function totalsFromOp(row?: OpRow | null): Totals {
   if (!row) return {};
@@ -134,6 +137,7 @@ export default function UsagePage() {
   const op = sp.get("op") || "";
   const tabParam = sp.get("tab") as Tab | null;
 
+  const accounts = useAccountIndex();
   const { start, end, days } = resolveRange(rangeState);
   const [data, setData] = useState<Overview | null>(null);
   const [err, setErr] = useState("");
@@ -197,6 +201,32 @@ export default function UsagePage() {
       }),
     [nodes, op],
   );
+  // 账号用量按所在团队空间汇总：数字员工归各自空间，真人合成一行。口径就是上面的节点用量，不另取数。
+  const spaceRows = useMemo(() => {
+    const by = new Map<string, SpaceRow>();
+    for (const r of view?.accounts || []) {
+      const a = accounts.get(r.operator_id || r.operator);
+      const key = !a ? "__unknown" : !isAiAccount(a) ? "__human" : a.employee ? a.employee.space_id : "__orphan";
+      const cur =
+        by.get(key) ||
+        {
+          key,
+          spaceId: a?.employee?.space_id,
+          name: !a ? "未识别账号" : !isAiAccount(a) ? "真人账号" : a.employee ? a.employee.space_name : "团队空间已删除",
+          accounts: 0,
+          total_tokens: 0,
+          total_cost_usd: 0,
+          turns: 0,
+        };
+      cur.accounts += 1;
+      cur.total_tokens += r.total_tokens || 0;
+      cur.total_cost_usd += r.total_cost_usd || 0;
+      cur.turns += r.turns || 0;
+      by.set(key, cur);
+    }
+    return [...by.values()];
+  }, [view, accounts]);
+  const maxSpace = Math.max(1, ...spaceRows.map((r) => r.total_tokens));
   const maxNode = Math.max(1, ...nodeRows.map((n) => n.shown.totals.total_tokens || 0));
   const maxAcc = Math.max(1, ...(view?.accounts || []).map((r) => r.total_tokens || 0));
   const maxModel = Math.max(1, ...(view?.models || []).map((r) => r.total_tokens || 0));
@@ -204,8 +234,8 @@ export default function UsagePage() {
   const tabs: { key: Tab; label: string }[] = op
     ? [{ key: "node", label: "按节点" }]
     : selectedNode
-      ? [{ key: "account", label: "按账号" }, { key: "model", label: "按模型" }]
-      : [{ key: "account", label: "按账号" }, { key: "node", label: "按节点" }, { key: "model", label: "按模型" }];
+      ? [{ key: "account", label: "按账号" }, { key: "space", label: "按团队空间" }, { key: "model", label: "按模型" }]
+      : [{ key: "account", label: "按账号" }, { key: "space", label: "按团队空间" }, { key: "node", label: "按节点" }, { key: "model", label: "按模型" }];
   const tab = tabs.find((t) => t.key === tabParam)?.key || tabs[0].key;
 
   const opLink = (row: OpRow) => (
@@ -213,10 +243,10 @@ export default function UsagePage() {
       <div className="t">
         {row.operator_id ? (
           <Link className="link" to={`/operators/${encodeURIComponent(row.operator_id)}`} onClick={(e) => e.stopPropagation()}>
-            <b>{row.operator}</b>
+            <b><AccountLabel op={accounts.get(row.operator_id || row.operator)} fallback={row.operator} /></b>
           </Link>
         ) : (
-          <b>{row.operator}</b>
+          <b><AccountLabel op={accounts.get(row.operator)} fallback={row.operator} /></b>
         )}
       </div>
     </div>
@@ -241,6 +271,26 @@ export default function UsagePage() {
         </button>
       ),
     },
+  ];
+
+  const spaceCols: Col<SpaceRow>[] = [
+    {
+      key: "space",
+      label: "团队空间",
+      w: "1.4fr",
+      sort: (r) => r.name,
+      render: (r) => (
+        <div className="name">
+          <div className="t">
+            {r.spaceId ? <Link className="link" to={`/teams/${encodeURIComponent(r.spaceId)}`}><b>{r.name}</b></Link> : <b>{r.name}</b>}
+          </div>
+        </div>
+      ),
+    },
+    { key: "tok", label: "Token", w: "2fr", sort: (r) => r.total_tokens, render: (r) => <TokenMeter value={r.total_tokens} max={maxSpace} /> },
+    { key: "cost", label: "费用", w: "100px", align: "r", sort: (r) => r.total_cost_usd, render: (r) => <span className="c r num">{fmtCost(r.total_cost_usd)}</span> },
+    { key: "turns", label: "轮次", w: "80px", align: "r", sort: (r) => r.turns, render: (r) => <span className="c r num">{r.turns}</span> },
+    { key: "n", label: "账号", w: "70px", align: "r", sort: (r) => r.accounts, render: (r) => <span className="c r num">{r.accounts}</span> },
   ];
 
   type NodeShown = (typeof nodeRows)[number];
@@ -299,9 +349,14 @@ export default function UsagePage() {
 
   const tabSwitch = tabs.length > 1 ? <Segmented value={tab} onChange={(k) => patch({ tab: k })} options={tabs.map((t) => ({ value: t.key, label: t.label }))} /> : undefined;
 
+  const nameOf = (username: string) => {
+    const a = accounts.get(username);
+    return a && isAiAccount(a) ? `${accountName(a)} · ${accountSpace(a)}` : username;
+  };
   const accOptions = (selectedNode ? selectedNode.per_operator : data?.per_operator || []).map((r) => ({
     value: r.operator,
-    label: r.operator,
+    label: nameOf(r.operator),
+    text: nameOf(r.operator),
     hint: fmt(r.total_tokens || 0),
   }));
   const hasFilter = !!(nodeId || op);
@@ -333,7 +388,7 @@ export default function UsagePage() {
               />
             )}
           </Chip>
-          <Chip label="账号" value={op || undefined} onClear={() => patch({ op: undefined, tab: undefined })}>
+          <Chip label="账号" value={op ? nameOf(op) : undefined} onClear={() => patch({ op: undefined, tab: undefined })}>
             {(close) => (
               <OptionList
                 value={op}
@@ -363,7 +418,7 @@ export default function UsagePage() {
           <>
             <Summary totals={view.totals} />
             {view.opMissing ? (
-              <Section title="趋势"><EmptyState>所选范围内{selectedNode ? "该节点上" : ""}账号「{op}」没有用量</EmptyState></Section>
+              <Section title="趋势"><EmptyState>所选范围内{selectedNode ? "该节点上" : ""}账号「{nameOf(op)}」没有用量</EmptyState></Section>
             ) : (
               <TrendCard
                 title={granularity === "hour" ? "按小时趋势" : "按日趋势"}
@@ -388,6 +443,18 @@ export default function UsagePage() {
                 rows={view.accounts}
                 rowKey={(r) => r.operator}
                 empty={selectedNode ? "该节点暂无账号用量" : "暂无账号用量"}
+                defaultSort={{ key: "tok", dir: "desc" }}
+              />
+            )}
+            {tab === "space" && (
+              <DataGrid
+                title="明细"
+                desc="数字员工按所在团队空间汇总，真人账号合为一行"
+                actions={tabSwitch}
+                cols={spaceCols}
+                rows={spaceRows}
+                rowKey={(r) => r.key}
+                empty="暂无账号用量"
                 defaultSort={{ key: "tok", dir: "desc" }}
               />
             )}

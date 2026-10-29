@@ -23,6 +23,7 @@ export default function MigrationTab({ ctx }: { ctx: DetailCtx }) {
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignTarget, setAssignTarget] = useState("");
 
+  const aiBusy = operator.employee?.active_runs ?? 0;
   const home = nodes.find((node) => node.id === operator.home_node_id);
   const homeState = home ? nodeStatus(home) : null;
   const sameNode = !target || target === operator.home_node_id;
@@ -61,6 +62,7 @@ export default function MigrationTab({ ctx }: { ctx: DetailCtx }) {
   return (
     <div className="acc-pane">
       <Section title="迁移到其它节点">
+        {aiBusy > 0 && <p className="resource-warning">这个数字员工还有 {aiBusy} 个运行在排队或进行中，不能迁移，先在团队里停掉。</p>}
         <p className="resource-warning">
           先在后台预拷贝，这段时间用户照常可用；最后切换时账号会断开一两分钟，正在跑的任务会被停掉，请先通知用户。迁完客户端自动连到新节点。源节点数据会保留，确认无误后再清理。
         </p>
@@ -73,8 +75,8 @@ export default function MigrationTab({ ctx }: { ctx: DetailCtx }) {
         </Fields>
         <div className="node-assignment-form">
           <NodeSelect nodes={nodes} value={target} onChange={(id) => { setTarget(id); setPlan(null); }} required disabled={busy} />
-          <button type="button" className="secondary" disabled={busy || sameNode} onClick={() => void doPlan()}>预检</button>
-          <button type="button" disabled={busy || sameNode || blocked || migration?.state === "running"} onClick={() => void doStart()}>迁移到该节点</button>
+          <button type="button" className="secondary" disabled={busy || sameNode || aiBusy > 0} onClick={() => void doPlan()}>预检</button>
+          <button type="button" disabled={busy || sameNode || aiBusy > 0 || blocked || migration?.state === "running"} onClick={() => void doStart()}>迁移到该节点</button>
         </div>
         {plan && <PlanSummary plan={plan} operator={operator} />}
       </Section>
@@ -128,7 +130,7 @@ export default function MigrationTab({ ctx }: { ctx: DetailCtx }) {
             <button
               type="button"
               className="danger"
-              disabled={ctx.busy || !assignTarget || assignTarget === operator.home_node_id}
+              disabled={ctx.busy || aiBusy > 0 || !assignTarget || assignTarget === operator.home_node_id}
               onClick={() => void ctx.run(() => assignOperatorNode(token, operator.id, assignTarget), "归属节点已更新；原节点数据未迁移。", { reload: "both" })}
             >仅改归属，不搬数据</button>
           </div>

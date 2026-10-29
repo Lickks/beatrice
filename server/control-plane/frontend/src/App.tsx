@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, NavLink, Route, Routes, useNavigate, useSearchParams } from "react-router-dom";
-import { listNodeRegistrations, listNodes, listOperators, rpc } from "./api";
+import { listNodeRegistrations, listNodes, listOperators, listTeamSpaces, rpc } from "./api";
 import { useAuth } from "./auth";
 import { Toast } from "./components/ui";
 import {
@@ -36,6 +36,7 @@ import OverviewPage from "./pages/OverviewPage";
 import QuotasPage from "./pages/QuotasPage";
 import ResourcesPage from "./pages/ResourcesPage";
 import SettingsPage from "./pages/SettingsPage";
+import TeamSpacesPage from "./pages/TeamSpacesPage";
 import UsagePage from "./pages/UsagePage";
 
 /** 额度：仪表盘弧线 + 指针（icons.tsx 里没有现成的）。 */
@@ -48,6 +49,18 @@ function IconQuota() {
   );
 }
 
+/** 团队空间：四宫格。 */
+function IconTeamSpace() {
+  return (
+    <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <rect x="4" y="4" width="7" height="7" rx="1.5" />
+      <rect x="13" y="4" width="7" height="7" rx="1.5" />
+      <rect x="4" y="13" width="7" height="7" rx="1.5" />
+      <rect x="13" y="13" width="7" height="7" rx="1.5" />
+    </svg>
+  );
+}
+
 type NavItem = { to: string; label: string; icon: ReactNode; badge?: "nodes" | "compliance" };
 const NAV: { title?: string; items: NavItem[] }[] = [
   { items: [{ to: "/overview", label: "概览", icon: <IconHome /> }] },
@@ -55,6 +68,7 @@ const NAV: { title?: string; items: NavItem[] }[] = [
     title: "人员与算力",
     items: [
       { to: "/operators", label: "账号", icon: <IconUsers /> },
+      { to: "/teams", label: "团队空间", icon: <IconTeamSpace /> },
       { to: "/nodes", label: "节点", icon: <IconServer />, badge: "nodes" },
       { to: "/upgrades", label: "引擎与升级", icon: <IconUpload /> },
     ],
@@ -95,11 +109,11 @@ function Palette({ onClose }: { onClose: () => void }) {
   const [people, setPeople] = useState<Hit[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // 打开时才拉账号 / 节点；失败就只剩页面入口，不弹错。
+  // 打开时才拉账号 / 团队空间 / 节点；失败就只剩页面入口，不弹错。
   useEffect(() => {
     if (!token) return;
     let alive = true;
-    Promise.allSettled([listOperators(token), listNodes(token)]).then(([ops, nodes]) => {
+    Promise.allSettled([listOperators(token), listNodes(token), listTeamSpaces(token)]).then(([ops, nodes, spaces]) => {
       if (!alive) return;
       const out: Hit[] = [];
       if (ops.status === "fulfilled")
@@ -111,6 +125,16 @@ function Palette({ onClose }: { onClose: () => void }) {
             sub: o.display_name || undefined,
             to: `/operators/${encodeURIComponent(o.id)}`,
             icon: <IconUsers />,
+          });
+      if (spaces.status === "fulfilled")
+        for (const sp of spaces.value)
+          out.push({
+            key: `space:${sp.id}`,
+            group: "团队空间",
+            label: sp.name,
+            sub: sp.owners.map((o) => o.name).join("、") || undefined,
+            to: `/teams/${encodeURIComponent(sp.id)}`,
+            icon: <IconTeamSpace />,
           });
       if (nodes.status === "fulfilled")
         for (const n of nodes.value)
@@ -174,7 +198,7 @@ function Palette({ onClose }: { onClose: () => void }) {
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={onKey}
-          placeholder="搜索页面、账号、节点…"
+          placeholder="搜索页面、账号、团队空间、节点…"
           autoComplete="off"
           spellCheck={false}
         />
@@ -321,6 +345,8 @@ export default function App() {
       <Route path="/overview" element={page(<OverviewPage />)} />
       <Route path="/operators" element={page(<OperatorsPage />)} />
       <Route path="/operators/:name" element={page(<OperatorDetailPage />)} />
+      <Route path="/teams" element={page(<TeamSpacesPage />)} />
+      <Route path="/teams/:spaceId" element={page(<TeamSpacesPage />)} />
       <Route path="/nodes" element={page(<ResourcesPage />)} />
       <Route path="/nodes/:nodeId" element={page(<NodeDetailPage />)} />
       <Route path="/resources" element={<Navigate to="/nodes" replace />} />

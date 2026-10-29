@@ -1,4 +1,5 @@
 // 账号归属：每个账号挂在哪个分组、能用多少模型。分组就地改（带撤销），可搜索 / 按组筛选。
+import { AccountLabel, accountSearchText } from "../../components/AccountLabel";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { MODEL_ENGINE_LABELS, MODEL_ENGINES, type ControlPlaneOperator, type ModelGroup } from "../../api";
@@ -36,7 +37,7 @@ export default function AccountGroups({
     const k = query.trim().toLowerCase();
     return operators.filter((op) => {
       if (filter === NONE ? op.model_group_id : filter !== "all" && op.model_group_id !== filter) return false;
-      return !k || `${op.username} ${op.display_name || ""}`.toLowerCase().includes(k);
+      return !k || accountSearchText(op).includes(k);
     });
   }, [operators, query, filter]);
 
@@ -71,7 +72,7 @@ export default function AccountGroups({
           {shown.map((op) => (
             <tr key={op.id}>
               <td>
-                <Link className="link" to={`/operators/${encodeURIComponent(op.id)}`}>{op.username}</Link>
+                <Link className="link" to={`/operators/${encodeURIComponent(op.id)}`}><AccountLabel op={op} /></Link>
                 {!op.active && <span className="tag">已停用</span>}
               </td>
               <td className="sub">{typeOf(op)}</td>

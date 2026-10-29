@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
+import { AccountLabel, accountText, useAccountIndex } from "../components/AccountLabel";
 import { Copyable, ErrorBar, PageBody, PageHeader, RelTime } from "../components/ui";
 import { IconRefresh } from "../icons";
 import "../styles/insights.css";
@@ -52,6 +53,8 @@ const localDay = (iso: string) => {
 
 export default function CompliancePage() {
   const { token } = useAuth();
+  const accounts = useAccountIndex();
+  const textOf = (name: string) => { const op = accounts.get(name); return op ? accountText(op) : name; };
   const [sp, patch] = useUrlParams();
   const [rangeState, setRange] = useRangeQuery("compliance", "7", RANGES);
   const engine = sp.get("engine") || "";
@@ -113,7 +116,7 @@ export default function CompliancePage() {
   const toggle = (op: string) => patch({ op: account === op ? undefined : op });
 
   const sumCols: Col<Row>[] = [
-    { key: "op", label: "账号", w: "1.4fr", sort: (r) => r.operator, render: (r) => <div className="name"><div className="t"><b>{r.operator}</b></div></div> },
+    { key: "op", label: "账号", w: "1.4fr", sort: (r) => r.operator, render: (r) => <div className="name"><div className="t"><b><AccountLabel op={accounts.get(r.operator)} fallback={r.operator} /></b></div></div> },
     {
       key: "recent",
       label: rangeHead,
@@ -129,7 +132,7 @@ export default function CompliancePage() {
 
   const hitCols: Col<Hit>[] = [
     { key: "t", label: "时间", w: "130px", sort: (h) => h.created_at, render: (h) => <span className="c num"><RelTime value={h.created_at} empty="不可用" /></span> },
-    { key: "op", label: "账号", w: "110px", sort: (h) => h.operator, render: (h) => <span className="c v">{h.operator}</span> },
+    { key: "op", label: "账号", w: "110px", sort: (h) => h.operator, render: (h) => <span className="c v"><AccountLabel op={accounts.get(h.operator)} fallback={h.operator} /></span> },
     { key: "node", label: "节点", w: "110px", sort: (h) => h.node, render: (h) => <span className="c">{h.node}</span> },
     { key: "eng", label: "引擎", w: "80px", sort: (h) => h.engine, render: (h) => <span className="c">{engineLabel(h.engine)}</span> },
     { key: "model", label: "模型", w: "1.2fr", render: (h) => <span className="c">{h.model || (h.engine === "codex" ? "协议不提供" : "不可用")}</span> },
@@ -166,12 +169,12 @@ export default function CompliancePage() {
               />
             )}
           </Chip>
-          <Chip label="账号" value={account || undefined} onClear={() => patch({ op: undefined })}>
+          <Chip label="账号" value={account ? textOf(account) : undefined} onClear={() => patch({ op: undefined })}>
             {(close) => (
               <OptionList
                 value={account}
                 empty={data ? "没有账号触发过" : "加载中…"}
-                options={accountNames.map((n) => ({ value: n, label: n }))}
+                options={accountNames.map((n) => ({ value: n, label: textOf(n) }))}
                 onPick={(v) => {
                   patch({ op: v });
                   close();
@@ -203,7 +206,7 @@ export default function CompliancePage() {
 
         <DataGrid
           title="命中明细"
-          desc={`${detail.length} 条${account ? ` · 只看 ${account}` : ""} · 每个节点最多取最近 200 条`}
+          desc={`${detail.length} 条${account ? ` · 只看 ${textOf(account)}` : ""} · 每个节点最多取最近 200 条`}
           cols={hitCols}
           rows={detail}
           rowKey={(h) => h.id}

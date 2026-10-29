@@ -1,6 +1,7 @@
 // 模型分组：权限矩阵（行 = 当前引擎的模型，列 = 分组），勾一下立即保存并可撤销；
 // 下方是账号归属表。分组的模型绑定按引擎各一份，保存时两个引擎的列表一起发（整体替换）。
 import { useCallback, useEffect, useRef, useState } from "react";
+import { accountText } from "../components/AccountLabel";
 import {
   createModelGroup,
   deleteModelGroup,
@@ -197,7 +198,7 @@ export default function ModelGroupsPage() {
     await setOperatorModelGroup(token, op.id, groupId || null);
     await load();
     const name = groups.find((g) => g.id === groupId)?.name;
-    toast(groupId ? `${op.username} 已挂到 ${name}` : `${op.username} 已摘掉分组`, {
+    toast(groupId ? `${accountText(op)} 已挂到 ${name}` : `${accountText(op)} 已摘掉分组`, {
       undo: () => void setOperatorModelGroup(token, op.id, prev || null).then(load).catch((e) => notifyErr(`撤销失败：${errorMessage(e)}`)),
     });
   };

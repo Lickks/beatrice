@@ -1,4 +1,5 @@
 // 工作区页签：只列工作区。额度在头部字段里改，占用在概况的用量区块里看。
+import { isAiAccount } from "../../components/AccountLabel";
 import { bytes, fmtTime, rowsOf } from "./data";
 import { EmptyState, Section } from "../../components/ui";
 import type { DetailCtx } from "./types";
@@ -10,7 +11,7 @@ export default function WorkspaceTab({ ctx }: { ctx: DetailCtx }) {
       <Section
         title={<>工作区 <span className="muted">{workspaces.length}</span></>}
         plain
-        actions={<button type="button" className="secondary sm" disabled={!!ctx.nodeError} onClick={ctx.newWorkspace}>代建工作区</button>}
+        actions={isAiAccount(ctx.operator) ? undefined : <button type="button" className="secondary sm" disabled={!!ctx.nodeError} onClick={ctx.newWorkspace}>代建工作区</button>}
       >
         <div className="table-wrap">
           <table>

@@ -2,6 +2,7 @@
 import { MouseEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { ControlPlaneNode, ModelGroup } from "../../api";
 import { useAuth } from "../../auth";
+import { accountName, accountSearchText, accountSpace } from "../../components/AccountLabel";
 import { nodeStatus } from "../../components/NodeSelect";
 import { EmptyState, RelTime, Segmented, StatusDot, usePersistedState } from "../../components/ui";
 import { IconPlus, IconSearch } from "../../icons";
@@ -99,7 +100,7 @@ export default function OperatorList({
     return rows.filter((row) => {
       if (kind !== "all" && (kind === "ai") !== isAi(row)) return false;
       if (status !== "all" && lifecycleOf(row) !== status) return false;
-      return !q || `${row.username} ${row.display_name || ""} ${row.unix_user || ""}`.toLowerCase().includes(q);
+      return !q || accountSearchText(row).includes(q);
     });
   }, [rows, kind, status, query]);
 
@@ -167,11 +168,16 @@ export default function OperatorList({
     onSelect(next.id, true);
   };
 
-  const sub = (row: OperatorRow, aiNote: boolean) => {
+  const sub = (row: OperatorRow) => {
     const parts: ReactNode[] = [];
-    if (aiNote) parts.push("数字员工");
+    const e = row.employee;
+    if (isAi(row)) {
+      parts.push(accountSpace(row));
+      if (e) parts.push(`所有者 ${e.owner_name}`);
+      if (e && !e.owner_ok) parts.push(<span key="owner" className="tag acc-warn">所有者已停用</span>);
+    }
     if (view !== "node") parts.push(row.home_node_id ? nodeName(row) : "未分配节点");
-    if (view !== "group") parts.push(row.model_group_name || "未挂组");
+    if (view !== "group" && (row.model_group_name || !isAi(row))) parts.push(row.model_group_name || "未挂组");
     if (!isAi(row)) parts.push(<span key="login">最近登录 <RelTime value={row.last_login_at} empty="从未" /></span>);
     return parts.map((part, i) => (i ? [<span key={`s${i}`} className="acc-sep">·</span>, part] : part));
   };
@@ -190,7 +196,7 @@ export default function OperatorList({
           <input
             ref={searchRef}
             aria-label="搜索账号"
-            placeholder="搜索账号 / Unix 身份，按 / 聚焦"
+            placeholder="搜索账号 / 员工 / 空间 / Unix 身份，按 / 聚焦"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Escape") { setQuery(""); searchRef.current?.blur(); } }}
@@ -270,16 +276,18 @@ export default function OperatorList({
                       className={`acc-ck${checked ? " on" : ""}${picked.size ? " any" : ""}`}
                       role="checkbox"
                       aria-checked={checked}
-                      aria-label={`选择 ${row.username}`}
+                      aria-label={`选择 ${accountName(row)}`}
                       onClick={(e) => { e.stopPropagation(); anchor.current = row.id; toggle(row.id); }}
                     />
-                    <span className="ava">{row.username.slice(0, 1).toUpperCase()}</span>
+                    <span className={`ava${isAi(row) ? " ai" : ""}`}>{accountName(row).slice(0, 1).toUpperCase()}</span>
                     <div className="acc-row-main">
                       <div className="acc-row-name">
-                        <b>{row.username}</b>
-                        {(life !== "active" || isAi(row)) && <span className="tag">{life !== "active" ? lifecycleLabel(life) : "数字员工"}</span>}
+                        <b title={row.username}>{accountName(row)}</b>
+                        {isAi(row) && <span className="tag">数字员工</span>}
+                        {life !== "active" && <span className="tag">{lifecycleLabel(life)}</span>}
+                        {isAi(row) && !row.employee && <span className="tag">空间已删</span>}
                       </div>
-                      <div className="acc-row-sub">{sub(row, life !== "active" && isAi(row))}</div>
+                      <div className="acc-row-sub">{sub(row)}</div>
                     </div>
                     <span className="acc-row-end">
                       {pct !== undefined && pct >= QUOTA_TIGHT_PERCENT && (
