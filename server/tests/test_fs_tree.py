@@ -146,7 +146,7 @@ class FsTreeTests(unittest.TestCase):
 
     @_needs_fd
     def test_byte_budget_truncates_deep_entries_first(self) -> None:
-        """长中文路径的项目一万多条就超过旧桌面的 2 MiB 响应上限，整份清单拿不到。"""
+        """长中文路径的项目清单超过调用方给的字节额度时，按额度截断、先丢深层。"""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             deep = root / "顶层目录" / ("很长的中文子目录名" * 6)

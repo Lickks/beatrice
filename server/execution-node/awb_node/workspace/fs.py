@@ -752,11 +752,7 @@ FS_TREE_VISIBLE_DOT_DIRS = frozenset({".claude", ".codex", ".agents"})
 
 FS_TREE_MAX_ITEMS = 20000
 FS_TREE_MAX_DEPTH = 12
-#: 调用方不传 ``max_bytes`` 时的 ``items`` 字节预算。1.4.0 及更早的桌面对任何
-#: RPC 响应都按 2 MiB 硬上限断开，这里留出信封余量；长路径 / 中文路径多的
-#: 项目一两万条就会超过 2 MiB，超了整个清单拿不到，不如截断。
-FS_TREE_DEFAULT_MAX_BYTES = 1_900_000
-#: 调用方可请求的字节预算上限。
+#: ``items`` 的字节预算上限；调用方不传 ``max_bytes`` 时也按它截断。
 FS_TREE_MAX_BYTES = 16 * 1024 * 1024
 
 
@@ -842,7 +838,7 @@ def fs_tree(
     loses deep entries first, matching the old BFS truncation order.
 
     ``items`` is also cut once its JSON (as the RPC layer encodes it) would
-    exceed ``max_bytes`` (default :data:`FS_TREE_DEFAULT_MAX_BYTES`), so the
+    exceed ``max_bytes`` (default and ceiling :data:`FS_TREE_MAX_BYTES`), so the
     response always fits what the caller can read.
     """
     start = resolve_under(root, rel or "")
@@ -922,7 +918,7 @@ def fs_tree(
     truncated = len(items) > max_items
     if truncated:
         items = items[:max_items]
-    budget = max(0, min(int(max_bytes or FS_TREE_DEFAULT_MAX_BYTES), FS_TREE_MAX_BYTES))
+    budget = max(0, min(int(max_bytes or FS_TREE_MAX_BYTES), FS_TREE_MAX_BYTES))
     used = 0
     for index, item in enumerate(items):
         # Same encoding as FastAPI's JSONResponse; +1 for the separating comma.
