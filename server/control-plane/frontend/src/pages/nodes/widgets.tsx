@@ -85,7 +85,7 @@ export function MoreMenu({ items, label = "更多操作" }: { items: MenuItem[];
   </div>;
 }
 
-export function Note({ value, tone = "warn" }: { value: ReactNode; tone?: "warn" | "bad" | "bare" }) {
-  return value ? <div className={`nd-note ${tone}`}>{value}</div> : null;
+/** 一行提示：12 / t3，没有色块和分隔线；warn 稍深，bad 用危险色。 */
+export function Note({ value, tone = "warn", pad }: { value: ReactNode; tone?: "warn" | "bad" | "bare"; pad?: boolean }) {
+  return value ? <p className={`nw-note ${tone}${pad ? " pad" : ""}`}>{value}</p> : null;
 }
-export function Val({ children }: { children: ReactNode }) { return <span className="nd-val">{children}</span>; }

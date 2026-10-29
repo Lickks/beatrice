@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { bytes, dotTone } from "../../components/nodeResources";
 import { nodeStatus } from "../../components/NodeSelect";
-import { Card, EmptyState, Meter, RelTime, StatusDot, usePersistedState } from "../../components/ui";
+import { Card, EmptyState, Meter, RelTime, Section, Stat, Stats, StatusDot, usePersistedState } from "../../components/ui";
 import { IconPlus } from "../../icons";
 import { cpuOf, nodeCounts, ratio, snapshotStale, system, type NodeRow, type Versions } from "./shared";
 
@@ -49,7 +49,6 @@ export default function NodeOverview({
     online: acc.online + (item.status.tone === "ok" ? 1 : 0), users: acc.users + item.counts.users, sessions: acc.sessions + item.counts.sessions, processes: acc.processes + item.counts.processes,
     memUsed: acc.memUsed + (item.mem.used ?? 0), memTotal: acc.memTotal + (item.mem.total ?? 0),
   }), { online: 0, users: 0, sessions: 0, processes: 0, memUsed: 0, memTotal: 0 }), [data]);
-  const attention = data.filter((item) => item.status.tone !== "ok" || !!item.row.error);
   const head = (column: (typeof COLUMNS)[number]) => <button type="button" className="sortb" onClick={() => setSort({ key: column.key, dir: sort.key === column.key && sort.dir === "asc" ? "desc" : "asc" })}>
     {column.label}{sort.key === column.key ? (sort.dir === "asc" ? " ↑" : " ↓") : ""}
   </button>;
@@ -66,20 +65,20 @@ export default function NodeOverview({
     </EmptyState></Card>;
   }
   return <>
-    <Card pad={false} className="nw-stats">
-      <div><span>在线节点</span><b>{totals.online}<small> / {rows.length}</small></b></div>
-      <div><span>账号</span><b>{totals.users}</b></div>
-      <div><span>活动会话</span><b>{totals.sessions}</b></div>
-      <div><span>Agent 进程</span><b>{totals.processes}</b></div>
-      <div><span>内存合计</span><b className="sm">{totals.memTotal ? `${bytes(totals.memUsed)} / ${bytes(totals.memTotal)}` : "不可用"}</b></div>
-    </Card>
-    <Card pad={false}>
-      <div className="nw-table-wrap">
+    <Stats>
+      <Stat label="在线节点" value={totals.online} unit={`/ ${rows.length}`} />
+      <Stat label="账号" value={totals.users} />
+      <Stat label="活动会话" value={totals.sessions} />
+      <Stat label="Agent 进程" value={totals.processes} />
+      <Stat label="内存合计" value={totals.memTotal ? bytes(totals.memUsed) : "—"} sub={totals.memTotal ? `共 ${bytes(totals.memTotal)}` : "不可用"} />
+    </Stats>
+    <Section title="全部节点" desc="点表头排序，点行查看节点详情" flush>
+      <div className="nw-tw">
         <table className="nw-table">
           <thead><tr>{COLUMNS.map((column) => <th key={column.key} className={column.right ? "r" : undefined}>{head(column)}</th>)}<th>引擎版本</th></tr></thead>
           <tbody>
             {sorted.map(({ row, status, cpu, mem, disk, counts }) => <tr key={row.node.id} className={`clickable${status.tone === "ok" ? "" : " off"}`} onClick={() => onSelect(row.node.id)}>
-              <td><b className="nw-tname">{row.node.name}</b><div className="nw-taddr mono">{row.node.public_url || "未配置公开地址"}</div></td>
+              <td className="nw-first"><span className="nw-tname">{row.node.name}</span><span className="nw-taddr mono">{row.node.public_url || "未配置公开地址"}</span></td>
               <td>
                 <StatusDot tone={dotTone(status.tone)}>{status.label}</StatusDot>
                 {snapshotStale(row) && <div className="nw-sub" title="超过 30 秒没更新，点页头「立即采集」重新拉取">快照已过期</div>}
@@ -88,16 +87,14 @@ export default function NodeOverview({
               <td><Usage value={cpu} /></td>
               <td><Usage value={mem.value} title={mem.text} /></td>
               <td><Usage value={disk.value} title={disk.text} /></td>
-              <td className="r num">{counts.users}</td>
-              <td className="r num">{counts.sessions}</td>
+              <td className="r">{counts.users}</td>
+              <td className="r">{counts.sessions}</td>
               <td><RelTime value={row.node.last_heartbeat_at} /></td>
               <td>{engineCell(row.node.id, "claude", "Claude")}<br />{engineCell(row.node.id, "codex", "Codex")}</td>
             </tr>)}
           </tbody>
         </table>
       </div>
-    </Card>
-    {attention.length > 0 && <p className="nw-sub">{attention.map((item) => item.row.node.name).join("、")} 离线或采集失败，点对应行看详情。</p>}
-    <p className="nw-sub">点表头排序，点行查看节点详情。</p>
+    </Section>
   </>;
 }

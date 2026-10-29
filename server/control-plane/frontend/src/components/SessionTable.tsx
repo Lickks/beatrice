@@ -1,6 +1,7 @@
 import type { AdminData } from "../api";
 import { Link } from "react-router-dom";
 import { Copyable, EmptyState, RelTime } from "./ui";
+import "../styles/nodes.css";
 
 /**
  * 管理端所有会话列表共用的一张表：节点会话、账号会话、活动会话都按这几列显示。
@@ -44,7 +45,7 @@ export function fromNodeSession(row: AdminData, operator?: string, live = false,
 
 export default function SessionTable({ rows, empty, showOperator = false }: { rows: SessionRow[]; empty: string; showOperator?: boolean }) {
   const headers = [...(showOperator ? ["账号"] : []), "会话 ID", "引擎", "工作区", "状态", "最后更新"];
-  return <div className="table-wrap"><table><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead><tbody>
+  return <div className="table-wrap session-tbl"><table><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead><tbody>
     {rows.map((row, index) => { const [label, tone] = STATUS[row.status]; return <tr key={row.key || index}>
       {showOperator && <td>{row.operator && row.operatorHref ? <Link className="link" to={row.operatorHref}>{row.operator}</Link> : row.operator || "-"}</td>}
       <td className="mono">{row.nativeId ? <Copyable text={row.nativeId} /> : <span className="muted">未建立</span>}</td>

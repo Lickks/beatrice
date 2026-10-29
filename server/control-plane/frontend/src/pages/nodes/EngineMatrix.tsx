@@ -4,8 +4,9 @@ import {
 } from "../../api";
 import { useAuth } from "../../auth";
 import ConfirmDialog from "../../components/ConfirmDialog";
+import { dotTone } from "../../components/nodeResources";
 import { nodeStatus } from "../../components/NodeSelect";
-import { Card, EmptyState, StatusDot, toast, type Tone } from "../../components/ui";
+import { EmptyState, Section, StatusDot, toast, type Tone } from "../../components/ui";
 import { ENGINE_KEYS, engineLabel, message, type Versions } from "./shared";
 
 /** 一轮更新已结束的状态；其余状态显示更新进度。 */
@@ -138,22 +139,23 @@ export default function EngineMatrix({
 
   const confirmByEngine = ENGINE_KEYS.map((engine) => ({ engine, rows: confirmItems.filter((item) => item.engine === engine) })).filter((group) => group.rows.length);
 
+  const summary = picked.size ? `已选 ${picked.size} 项` : outdated.length ? `${outdated.length} 项可更新` : cells.length ? "全部是最新" : "";
   return <>
-    <div className="nw-toolbar">
-      <div className="nw-toolbar-l">
-        <span className="nw-sub">{picked.size ? `已选 ${picked.size} 项` : outdated.length ? `${outdated.length} 项可更新` : cells.length ? "全部是最新" : ""}</span>
+    <Section
+      title="引擎版本"
+      desc={<span className="nw-desc-row">
+        {summary}
+        {updating && <StatusDot tone="warn">更新进行中，页面自动刷新进度</StatusDot>}
+      </span>}
+      flush
+      actions={<>
         {outdated.length > 0 && <button type="button" className="quiet sm" onClick={() => toggle(outdated.map((item) => key(item.nodeId, item.engine)), true)}>勾选全部可更新</button>}
         {picked.size > 0 && <button type="button" className="quiet sm" onClick={() => setPicked(new Set())}>清除选择</button>}
-        {updating && <StatusDot tone="warn">更新进行中，页面自动刷新进度</StatusDot>}
-      </div>
-      <div className="nw-toolbar-r">
         <button type="button" className="secondary" disabled={checking} onClick={onCheck}>{checking ? "检查中…" : "检查更新"}</button>
         <button type="button" className="secondary" disabled={!!busy || !cells.length || upToDate} onClick={() => ask(null)}>全部更新</button>
         <button type="button" disabled={!!busy || !picked.size} onClick={() => ask(pickedItems)}>{busy === "start" ? "下发中…" : `更新所选${picked.size ? `（${picked.size}）` : ""}`}</button>
-      </div>
-    </div>
-
-    <Card pad={false}>
+      </>}
+    >
       <div className="nw-mx-wrap">
         <div className="nw-mx th">
           <span>{check(cells.map((item) => key(item.nodeId, item.engine)), "选择全部")}</span>
@@ -171,7 +173,7 @@ export default function EngineMatrix({
             <span>{check(rowIds(node.id), `选择 ${node.name} 整行`)}</span>
             <span className="nw-mx-node">
               <b>{node.name}</b>
-              <span className="nw-sub">{status.tone === "ok" ? "在线" : status.label}</span>
+              <StatusDot tone={dotTone(status.tone)}>{status.label}</StatusDot>
             </span>
             {ENGINE_KEYS.map((engine) => {
               const item = cell(node.id, engine);
@@ -194,7 +196,7 @@ export default function EngineMatrix({
         })}
         {!nodes.length && <EmptyState>还没有节点</EmptyState>}
       </div>
-    </Card>
+    </Section>
 
     <ConfirmDialog
       open={!!confirm}

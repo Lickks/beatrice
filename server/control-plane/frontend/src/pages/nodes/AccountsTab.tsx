@@ -48,7 +48,7 @@ export default function AccountsTab({ users, nodeName, collecting, onCollect }: 
   return <div className="nw-tab">
     <div className="nw-bar">
       <div className="input nw-bar-search"><IconSearch className="ic" /><input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="搜索账号" aria-label="搜索账号" /></div>
-      <span className="nw-sub">{query ? `${sorted.length} / ${users.length}` : users.length} 个账号 · 点表头排序</span>
+      {query && <span className="nw-sub">{sorted.length} / {users.length} 个匹配</span>}
       <span className="sp" />
       <button type="button" className="secondary sm" onClick={() => setExpanded(allOpen ? new Set() : new Set(sorted.map((user) => user.id)))} disabled={!sorted.length}>{allOpen ? "全部收起" : "全部展开"}</button>
       <button type="button" className="secondary sm" onClick={exportAccounts} disabled={!sorted.length}><IconDownload />导出账号 CSV</button>

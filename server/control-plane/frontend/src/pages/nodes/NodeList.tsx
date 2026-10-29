@@ -9,7 +9,7 @@ import { cpuOf, ratio, system, type NodeRow, type Versions } from "./shared";
 function MiniMeter({ label, value, title }: { label: string; value: number | null; title?: string }) {
   return <span className="nw-mini" title={title}>
     <em>{label}</em>
-    {value === null ? <span className="faint">—</span> : <Meter value={value} />}
+    {value === null ? <span className="faint">—</span> : <Meter value={value} label="" />}
   </span>;
 }
 
@@ -38,8 +38,8 @@ export default function NodeList({
       <input value={filter} onChange={(event) => onFilter(event.target.value)} placeholder="搜索节点名或地址" aria-label="搜索节点" />
     </div>
 
-    {registrations.length > 0 && <section className="nw-pending">
-      <h3>待审批 <span className="tag">{registrations.length}</span></h3>
+    {registrations.length > 0 && <section className="card nw-pending">
+      <h3>待审批 {registrations.length}</h3>
       {registrations.map((entry) => {
         const name = names[entry.node_id] ?? entry.name;
         const busy = busyId === entry.node_id;
@@ -63,7 +63,7 @@ export default function NodeList({
     </section>}
 
     <section className="nw-items">
-      {registrations.length > 0 && <h3>节点 <span className="tag">{rows.length}</span></h3>}
+      {registrations.length > 0 && <h3>节点 {rows.length}</h3>}
       {shown.map((row) => {
         const status = nodeStatus(row.node);
         const host = system(row);
@@ -79,12 +79,12 @@ export default function NodeList({
           onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelect(row.node.id); } }}
         >
           <div className="nw-item-top">
+            <span title={status.label}><StatusDot tone={dotTone(status.tone)} /></span>
             <b>{row.node.name}</b>
-            {outdated && <span className="nw-upd" title="有引擎可更新">可更新</span>}
-            <StatusDot tone={dotTone(status.tone)}>{status.label}</StatusDot>
           </div>
-          <div className="nw-item-addr">
+          <div className="nw-item-sub">
             {row.node.public_url ? <Copyable text={row.node.public_url}>{row.node.public_url}</Copyable> : <span className="faint">未配置公开地址</span>}
+            {status.tone !== "ok" ? <span>{status.label}</span> : outdated ? <span className="nw-upd" title="有引擎可更新">可更新</span> : null}
           </div>
           <div className="nw-item-meters">
             <MiniMeter label="CPU" value={cpuOf(host)} />

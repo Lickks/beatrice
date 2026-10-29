@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   approveNodeRegistration, createNode, getNodeRuntimeSnapshot, listNodeRegistrations, listNodes, refuseNodeRegistration,
@@ -7,15 +7,13 @@ import {
 import { useAuth } from "../../auth";
 import Modal from "../../components/Modal";
 import NodeCredentialModal from "../../components/NodeCredentialModal";
-import { bytes, number, pick } from "../../components/nodeResources";
-import { nodeStatus } from "../../components/NodeSelect";
 import { EmptyState, ErrorBar, PageHeader, toast } from "../../components/ui";
 import { IconPause, IconPlay, IconPlus, IconRefresh } from "../../icons";
 import "../../styles/nodes.css";
 import NodeDetail, { parseTab, type Tab } from "./NodeDetail";
 import NodeList from "./NodeList";
 import NodeOverview from "./NodeOverview";
-import { message, nodeCounts, system, useEngineVersions, type NodeRow } from "./shared";
+import { message, useEngineVersions, type NodeRow } from "./shared";
 
 // C5（冻结决策）：自动刷新只读 CP 已接收的心跳快照（≤30 秒陈旧 + stale 标识），
 // 不产生任何节点 probe；首帧与手动「立即采集」才直打节点完整 probe。
@@ -123,21 +121,9 @@ export default function NodesWorkbench() {
     } catch (reason) { setError(message(reason)); } finally { setCreateBusy(false); }
   };
 
-  const totals = useMemo(() => rows.reduce((acc, row) => {
-    const counts = nodeCounts(row); const host = system(row);
-    return {
-      online: acc.online + (nodeStatus(row.node).tone === "ok" ? 1 : 0), users: acc.users + counts.users, sessions: acc.sessions + counts.sessions,
-      memoryUsed: acc.memoryUsed + (number(pick(host, "memory.used_bytes", "memory_used_bytes")) || 0),
-      memoryTotal: acc.memoryTotal + (number(pick(host, "memory.total_bytes", "memory_total_bytes")) || 0),
-    };
-  }, { online: 0, users: 0, sessions: 0, memoryUsed: 0, memoryTotal: 0 }), [rows]);
-  const summary = rows.length
-    ? `在线 ${totals.online} / ${rows.length} · 账号 ${totals.users} · 活动会话 ${totals.sessions} · 总内存 ${totals.memoryTotal ? `${bytes(totals.memoryUsed)} / ${bytes(totals.memoryTotal)}` : "不可用"}`
-    : undefined;
-
   const missing = !!nodeId && loaded && !selected;
   return <>
-    <PageHeader title="节点" count={rows.length || undefined} desc={summary} busy={checking && !loading} actions={<>
+    <PageHeader title="节点" busy={checking && !loading} actions={<>
       <span className="resource-update-state">{paused ? "已暂停" : loading ? "更新中" : "自动更新"}{updated ? ` · ${updated.toLocaleTimeString("zh-CN", { hour12: false })}` : ""}</span>
       <button type="button" className="icon-btn" title={paused ? "继续自动更新" : "暂停自动更新"} aria-label={paused ? "继续自动更新" : "暂停自动更新"} onClick={() => setPaused((value) => !value)}>{paused ? <IconPlay /> : <IconPause />}</button>
       <button type="button" className="icon-btn" title="立即采集全部节点" aria-label="立即采集全部节点" disabled={loading} onClick={collectAll}><IconRefresh /></button>

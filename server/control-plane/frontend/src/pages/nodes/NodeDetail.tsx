@@ -3,15 +3,15 @@ import { Link, useNavigate } from "react-router-dom";
 import { deleteNode, updateNode } from "../../api";
 import { useAuth } from "../../auth";
 import ConfirmDialog from "../../components/ConfirmDialog";
-import { bytes, count, dotTone, list, normalizeUser, number, obj, pick, sum } from "../../components/nodeResources";
+import { bytes, count, dotTone, list, normalizeUser, pick, sum } from "../../components/nodeResources";
 import { nodeStatus } from "../../components/NodeSelect";
-import { Copyable, ErrorBar, Meter, RelTime, StatusDot } from "../../components/ui";
+import { Copyable, ErrorBar, Meter, RelTime, Stat, Stats, StatusDot } from "../../components/ui";
 import { IconBack, IconRefresh } from "../../icons";
 import AccountsTab from "./AccountsTab";
 import ConfigTab, { configSyncWarning } from "./ConfigTab";
 import EnginesTab from "./EnginesTab";
 import SessionsTab from "./SessionsTab";
-import { cpuOf, fmtPercent, message, ratio, snapshotStale, system, type NodeRow, type Versions } from "./shared";
+import { cpuOf, message, ratio, snapshotStale, system, type NodeRow, type Versions } from "./shared";
 import { InlineText, MoreMenu, Note } from "./widgets";
 
 export type Tab = "accounts" | "sessions" | "engines" | "config";
@@ -22,16 +22,6 @@ export const TABS: Array<{ id: Tab; label: string }> = [
 export function parseTab(value: string | null): Tab {
   if (value === "auth") return "engines";
   return TABS.find((item) => item.id === value)?.id ?? "accounts";
-}
-
-function Tile({ label, value, sub, meter, onClick }: { label: string; value: ReactNode; sub?: ReactNode; meter?: number | null; onClick?: () => void }) {
-  const body = <>
-    <span className="l">{label}</span>
-    <span className="v">{value}</span>
-    {meter != null ? <Meter value={meter} label="" /> : <span className="nw-tile-gap" />}
-    <span className="s">{sub}</span>
-  </>;
-  return onClick ? <button type="button" className="nw-tile click" onClick={onClick}>{body}</button> : <div className="nw-tile">{body}</div>;
 }
 
 export default function NodeDetail({
@@ -78,6 +68,10 @@ export default function NodeDetail({
     } catch (reason) { setError(message(reason)); } finally { setBusy(false); }
   };
 
+  const pct = (value: number | null) => (value === null ? "—" : value.toFixed(value >= 10 ? 0 : 1));
+  const usage = (value: number | null, used?: ReactNode) => value === null ? "不可用" : <><Meter value={value} label="" />{used}</>;
+  const collectedAt = pick(row.snapshot, "cached_at", "collected_at");
+
   return <div className="nw-detail">
     <header className="nw-dh">
       <div className="nw-dh-main">
@@ -94,11 +88,7 @@ export default function NodeDetail({
             hint="客户端直连节点用这个地址，填错会导致能登录但发不出消息。"
             onSave={(next) => rename({ public_url: next })}
           />
-          <span className="dotsep">·</span>
           <span>心跳 <RelTime value={node.last_heartbeat_at} /></span>
-          <span className="dotsep">·</span>
-          <span>{usersCount} 个账号</span>
-          {node.server_version && <><span className="dotsep">·</span><span className="mono" title="节点镜像版本">{node.server_version}</span></>}
         </div>
       </div>
       <div className="nw-dh-acts">
@@ -111,18 +101,20 @@ export default function NodeDetail({
       </div>
     </header>
 
-    {error && <ErrorBar onRetry={() => void collect()}>{error}</ErrorBar>}
-    {row.error && <ErrorBar onRetry={() => void collect()}>运行数据不可用：{row.error}</ErrorBar>}
-    {status.warning && <div className="card"><Note value={status.warning} /></div>}
-    {syncWarning && <div className="card"><Note value={<>{syncWarning} <button type="button" className="quiet sm" onClick={() => onTab("config")}>查看配置同步</button></>} /></div>}
+    {(error || row.error || status.warning || (syncWarning && tab !== "config")) && <div className="nw-notes">
+      {error && <ErrorBar onRetry={() => void collect()}>{error}</ErrorBar>}
+      {row.error && <ErrorBar onRetry={() => void collect()}>运行数据不可用：{row.error}</ErrorBar>}
+      <Note value={status.warning} />
+      {syncWarning && tab !== "config" && <Note value={<>{syncWarning} <button type="button" className="nw-link" onClick={() => onTab("config")}>查看配置同步</button></>} />}
+    </div>}
 
-    <div className="nw-metrics">
-      <Tile label="CPU" value={cpu === null ? "不可用" : fmtPercent(cpu)} meter={cpu} />
-      <Tile label="内存" value={mem.value === null ? "不可用" : fmtPercent(mem.value)} meter={mem.value} sub={mem.used !== null ? `${bytes(mem.used)} / ${bytes(mem.total)}` : undefined} />
-      <Tile label="磁盘" value={disk.value === null ? "不可用" : fmtPercent(disk.value)} meter={disk.value} sub={disk.used !== null ? `${bytes(disk.used)} / ${bytes(disk.total)}` : undefined} />
-      <Tile label="运行中会话" value={sessionCount === null ? "不可用" : count(sessionCount)} sub={`${users.length} 个账号`} onClick={() => onTab("sessions")} />
-      <Tile label="Agent 进程" value={processCount === null ? "不可用" : count(processCount)} sub={pick(row.snapshot, "cached_at", "collected_at") ? <>采集于 <RelTime value={String(pick(row.snapshot, "cached_at", "collected_at"))} /></> : undefined} onClick={() => onTab("accounts")} />
-    </div>
+    <Stats>
+      <Stat label="CPU" value={pct(cpu)} unit={cpu === null ? undefined : "%"} sub={usage(cpu)} />
+      <Stat label="内存" value={pct(mem.value)} unit={mem.value === null ? undefined : "%"} sub={usage(mem.value, mem.used !== null ? <span>{bytes(mem.used)} / {bytes(mem.total)}</span> : undefined)} />
+      <Stat label="磁盘" value={pct(disk.value)} unit={disk.value === null ? undefined : "%"} sub={usage(disk.value, disk.used !== null ? <span>{bytes(disk.used)} / {bytes(disk.total)}</span> : undefined)} />
+      <Stat label="运行中会话" value={sessionCount === null ? "—" : count(sessionCount)} sub={sessionCount === null ? "不可用" : undefined} onClick={() => onTab("sessions")} />
+      <Stat label="Agent 进程" value={processCount === null ? "—" : count(processCount)} sub={collectedAt ? <>采集于 <RelTime value={String(collectedAt)} /></> : processCount === null ? "不可用" : undefined} onClick={() => onTab("accounts")} />
+    </Stats>
 
     <nav className="tabs flush" role="tablist">
       {TABS.map((item) => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={`tab${tab === item.id ? " active" : ""}`} onClick={() => onTab(item.id)}>
@@ -134,7 +126,7 @@ export default function NodeDetail({
     {tab === "sessions" && <SessionsTab nodeId={node.id} operators={operators} users={users} reloadKey={reloadKey} />}
     {tab === "engines" && <EnginesTab nodeId={node.id} installed={versions[node.id]} latest={latest} reloadKey={reloadKey}
       onUpgrade={(engine) => navigate(`/upgrades?node=${encodeURIComponent(node.id)}&engine=${engine}`)} />}
-    {tab === "config" && <ConfigTab node={node} deleteBlock={deleteBlock || (busy ? "处理中…" : "")} onSaved={onReload} onAskDelete={() => setConfirmDelete(true)} />}
+    {tab === "config" && <ConfigTab node={node} deleteBlock={deleteBlock || (busy ? "处理中…" : "")} onAskDelete={() => setConfirmDelete(true)} />}
 
     <ConfirmDialog
       open={confirmDelete}

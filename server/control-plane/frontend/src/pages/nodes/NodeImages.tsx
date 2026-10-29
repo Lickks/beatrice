@@ -8,7 +8,7 @@ import ConfirmDialog from "../../components/ConfirmDialog";
 import Modal from "../../components/Modal";
 import { bytes, dotTone } from "../../components/nodeResources";
 import { nodeStatus } from "../../components/NodeSelect";
-import { Card, Copyable, EmptyState, RelTime, StatusDot, toast, type Tone } from "../../components/ui";
+import { Copyable, EmptyState, RelTime, Section, StatusDot, toast, type Tone } from "../../components/ui";
 import { IconUpload } from "../../icons";
 import { message } from "./shared";
 import { Note } from "./widgets";
@@ -155,42 +155,35 @@ export default function NodeImages({
   const executorOnline = Date.now() - seen < 30000;
   const canNext = !!wizard && (wizard.step === 1 ? !!wizard.version : wizard.step === 2 ? wizard.nodeIds.size > 0 : wizard.ack);
 
-  return <>
-    <Card>
-      <div className="nw-exec">
-        {overview?.upgrader.configured
-          ? <StatusDot tone={executorOnline ? "ok" : "bad"}>升级执行器 {executorOnline ? "在线" : "离线"}</StatusDot>
-          : <StatusDot tone="bad">升级执行器未配置</StatusDot>}
-        {overview?.upgrader.configured && <span className="nw-sub">{seen ? <>最后心跳 <RelTime value={overview.upgrader.last_seen_at} /></> : "还没连上控制面"}</span>}
-        <span className="nw-sub nw-exec-r">只接受发版私钥签过名的镜像包；升级时选中的节点会一起停服</span>
-      </div>
-      {overview && !overview.upgrader.configured && <Note tone="warn" value="控制面没有配置执行器令牌（AWB_UPGRADER_TOKEN），升级任务不会被执行。按 CP 部署手册部署 Node 升级执行器后再用。" />}
-      {overview?.upgrader.configured && !executorOnline && <Note tone="warn" value={`执行器${seen ? "已失联" : "还没连上控制面"}，发起的升级会一直排队，直到它上线。`} />}
-    </Card>
+  const executorNote = overview && !overview.upgrader.configured
+    ? "控制面没有配置执行器令牌（AWB_UPGRADER_TOKEN），升级任务不会被执行。按 CP 部署手册部署 Node 升级执行器后再用。"
+    : overview?.upgrader.configured && !executorOnline ? `执行器${seen ? "已失联" : "还没连上控制面"}，发起的升级会一直排队，直到它上线。` : "";
 
-    <div className="nw-toolbar">
-      <div className="nw-toolbar-l"><h2 className="nw-h2">镜像</h2><span className="nw-sub">{images.length} 个</span></div>
-      <div className="nw-toolbar-r">
+  return <>
+    <Section
+      title="节点镜像"
+      desc={<span className="nw-desc-row">
+        {overview?.upgrader.configured
+          ? <StatusDot tone={executorOnline ? "ok" : "bad"}>升级执行器 {executorOnline ? "在线" : "离线"}{seen ? <> · 最后心跳 <RelTime value={overview.upgrader.last_seen_at} /></> : ""}</StatusDot>
+          : <StatusDot tone="bad">升级执行器未配置</StatusDot>}
+        <span>只接受发版私钥签过名的镜像包；升级时选中的节点会一起停服</span>
+      </span>}
+      flush
+      actions={<>
         <button type="button" className="secondary" disabled={!images.length || anyActive} onClick={() => openWizard()}>升级节点…</button>
         <label className={`btn file-button ${upload ? "disabled" : ""}`}>
           <IconUpload />{upload ? `上传 ${upload.version} ${upload.progress}%` : "上传节点镜像"}
           <input type="file" multiple accept=".tar,.sig" disabled={!!upload} onChange={onPick} />
         </label>
-      </div>
-    </div>
-
-    <div className={`nw-drop${dragging ? " on" : ""}`} onDragOver={(event) => { event.preventDefault(); if (!upload) setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop}>
-      {upload ? <div className="nw-upload"><div className="nw-track"><i style={{ width: `${upload.progress}%` }} /></div><span>正在上传 <span className="mono">{upload.version}</span> · {upload.progress}%</span></div>
-        : <span>把发布包 <span className="mono">images/</span> 里的 <span className="mono">beatrice-execution-node-&lt;版本&gt;.tar</span> 和同名 <span className="mono">.sig</span> 一起拖到这里，或点右上角「上传节点镜像」同时选中两个文件</span>}
-    </div>
-
-    <Card pad={false}>
+      </>}
+    >
+      {executorNote && <Note pad value={executorNote} />}
       <div className="nw-tw"><table className="nw-table">
-        <thead><tr><th>版本</th><th>大小</th><th>SHA256</th><th>上传时间</th><th>在用节点</th><th /></tr></thead>
+        <thead><tr><th>版本</th><th className="r">大小</th><th>SHA256</th><th>上传时间</th><th>在用节点</th><th /></tr></thead>
         <tbody>
           {images.map((image) => <tr key={image.version}>
-            <td className="mono">{image.version}</td>
-            <td>{bytes(image.size)}</td>
+            <td className="main mono">{image.version}</td>
+            <td className="r">{bytes(image.size)}</td>
             <td><Copyable text={image.sha256}>{image.sha256.slice(0, 12)}…</Copyable></td>
             <td><RelTime value={image.uploaded_at} /></td>
             <td>{inUse(image.version) ? `${inUse(image.version)} 台` : <span className="faint">—</span>}</td>
@@ -202,30 +195,33 @@ export default function NodeImages({
         </tbody>
       </table></div>
       {!images.length && <EmptyState>还没有上传节点镜像</EmptyState>}
-    </Card>
+    </Section>
 
-    {job && <>
-      <div className="nw-toolbar"><div className="nw-toolbar-l"><h2 className="nw-h2">升级任务</h2></div>
-        {jobs.length > 1 && <div className="nw-toolbar-r"><select aria-label="选择任务" value={job.id} onChange={(event) => setJobId(event.target.value)}>
-          {jobs.map((item) => <option key={item.id} value={item.id}>{item.version} · {new Date(item.created_at).toLocaleString("zh-CN", { hour12: false })}</option>)}
-        </select></div>}
+    <div className={`nw-drop${dragging ? " on" : ""}`} onDragOver={(event) => { event.preventDefault(); if (!upload) setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop}>
+      {upload ? <div className="nw-upload"><div className="nw-track"><i style={{ width: `${upload.progress}%` }} /></div><span>正在上传 <span className="mono">{upload.version}</span> · {upload.progress}%</span></div>
+        : <span>把发布包 <span className="mono">images/</span> 里的 <span className="mono">beatrice-execution-node-&lt;版本&gt;.tar</span> 和同名 <span className="mono">.sig</span> 一起拖到这里上传</span>}
+    </div>
+
+    {job && <Section
+      title="升级任务"
+      actions={jobs.length > 1 ? <select aria-label="选择任务" value={job.id} onChange={(event) => setJobId(event.target.value)}>
+        {jobs.map((item) => <option key={item.id} value={item.id}>{item.version} · {new Date(item.created_at).toLocaleString("zh-CN", { hour12: false })}</option>)}
+      </select> : undefined}
+    >
+      <div className="nw-job">
+        <StatusDot tone={JOB_LABEL[job.status][1]}>{JOB_LABEL[job.status][0]}</StatusDot>
+        <span>升级到 <b className="mono">{job.version}</b></span>
+        <span className="nw-sub">发起于 <RelTime value={job.created_at} />{job.finished_at ? <> · 结束于 <RelTime value={job.finished_at} /></> : null}</span>
       </div>
-      <Card pad={false}>
-        <div className="nw-job">
-          <StatusDot tone={JOB_LABEL[job.status][1]}>{JOB_LABEL[job.status][0]}</StatusDot>
-          <span>升级到 <b className="mono">{job.version}</b></span>
-          <span className="nw-sub">发起于 <RelTime value={job.created_at} />{job.finished_at ? <> · 结束于 <RelTime value={job.finished_at} /></> : null}</span>
-        </div>
-        <div className="nw-job-nodes">
-          {job.node_ids.map((id) => {
-            const result = job.results[id];
-            return <StatusDot key={id} tone={result ? (result === "succeeded" ? "ok" : "bad") : "warn"}>{nameOf(id)} {result ? (result === "succeeded" ? "已升级" : "失败") : active(job) ? "进行中" : "未完成"}</StatusDot>;
-          })}
-        </div>
-        {job.error && <p className="err nw-pad">{job.error}</p>}
-        <pre className="mono nd-log">{log.jobId === job.id && log.text ? log.text : "暂无日志"}</pre>
-      </Card>
-    </>}
+      <div className="nw-job-nodes">
+        {job.node_ids.map((id) => {
+          const result = job.results[id];
+          return <StatusDot key={id} tone={result ? (result === "succeeded" ? "ok" : "bad") : "warn"}>{nameOf(id)} {result ? (result === "succeeded" ? "已升级" : "失败") : active(job) ? "进行中" : "未完成"}</StatusDot>;
+        })}
+      </div>
+      {job.error && <p className="err">{job.error}</p>}
+      <pre className="mono nw-log">{log.jobId === job.id && log.text ? log.text : "暂无日志"}</pre>
+    </Section>}
 
     <Modal open={!!wizard} title="升级节点" onClose={() => !starting && setWizard(null)} footer={wizard && <>
       <button type="button" className="secondary" disabled={starting} onClick={() => setWizard(null)}>取消</button>

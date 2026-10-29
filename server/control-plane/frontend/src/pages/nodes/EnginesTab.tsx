@@ -1,4 +1,4 @@
-import { ReactNode, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   clearNodeClaudeAuth, clearNodeCodexAuth, getNodeClaudeUsage, getNodeCodexUsage, getNodePlatformSettings, refreshNodeModelCatalog,
   syncNodeClaudeAuth, syncNodeCodexAuth, testNodeModelConnection, verifyNodeClaudeAuth, verifyNodeCodexAuth,
@@ -7,11 +7,10 @@ import {
 import { useAuth } from "../../auth";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { number, obj, pick, time } from "../../components/nodeResources";
-import { Card, EmptyState, Meter, Segmented, SettingsRow, SettingsSection, StatusDot, toast, usePersistedState } from "../../components/ui";
-import { IconRefresh } from "../../icons";
+import { EmptyState, ErrorBar, Field, Fields, Meter, Section, StatusDot, toast } from "../../components/ui";
 import { enumLabel } from "../../labels";
 import { message, type Versions } from "./shared";
-import { Note, Val } from "./widgets";
+import { Note } from "./widgets";
 
 type EngineKey = "claude" | "codex";
 const LABEL: Record<EngineKey, string> = { claude: "Claude Code", codex: "Codex" };
@@ -46,12 +45,16 @@ function codexCredits(credits: AdminData | null | undefined): string {
   if (c.has_credits === false) return "无";
   return c.balance != null ? String(c.balance) : "不可用";
 }
-/** 一条用量窗口：已用百分比 + 重置时间（epoch 秒）。窗口数据缺失时不渲染。 */
+/** 一条用量窗口：已用百分比条 + 重置时间（epoch 秒）。窗口数据缺失时不渲染。 */
 function QuotaRow({ label, window: win, usedKey = "utilization", resetKey = "resetsAt" }: { label: string; window: AdminData | null | undefined; usedKey?: string; resetKey?: string }) {
   const used = number(pick(obj(win), usedKey));
   if (used === null) return null;
   const resets = number(pick(obj(win), resetKey));
-  return <SettingsRow label={label} desc={resets ? `重置于 ${time(resets * 1000)}` : undefined}><span className="nd-meter"><Meter value={used} label={`${used.toFixed(used >= 10 ? 0 : 1)}%`} /></span></SettingsRow>;
+  return <div className="nw-q">
+    <span>{label}</span>
+    <Meter value={used} label={`${used.toFixed(used >= 10 ? 0 : 1)}%`} />
+    <span className="nw-q-r">{resets ? `重置于 ${time(resets * 1000)}` : ""}</span>
+  </div>;
 }
 
 export default function EnginesTab({
@@ -64,7 +67,6 @@ export default function EnginesTab({
   onUpgrade: (engine: EngineKey) => void;
 }) {
   const { token } = useAuth();
-  const [engine, setEngine] = usePersistedState<EngineKey>("node-engine", "claude");
   const [settings, setSettings] = useState<AdminData>({});
   const [settingsError, setSettingsError] = useState("");
   const [usage, setUsage] = useState<AdminData | null>(null);
@@ -106,99 +108,94 @@ export default function EnginesTab({
   };
   const tone = (key: EngineKey) => (Object.keys(stateOf(key)).length === 0 ? "off" : pick(stateOf(key), "ready") ? "ok" : "bad") as "ok" | "bad" | "off";
 
-  const state = stateOf(engine);
-  const bucket = catalogOf(engine);
-  const sub = obj(pick(state, "subscription"));
-  const mode = pick(state, "mode");
-  const cred = CREDENTIALS[engine];
-  const label = LABEL[engine];
-  const version = installed?.[engine] || "";
-  const newest = latest[engine] || "";
-  const stale = !!version && !!newest && version !== newest;
   const codexQuota = codexUsage?.available === true ? codexUsage : null;
+  const refreshEngine = (key: EngineKey) => { void loadSettings(true); if (key === "claude") void loadUsage(true); else void loadCodexUsage(); };
 
-  const usageBlock = (title: string, data: AdminData | null, err: string, loading: boolean, reasons: Record<string, string>, onRefresh: () => void, children: ReactNode) => {
+  /** 订阅余量：窗口条 + 重置时间；读不到时只写一句原因。 */
+  const quota = (key: EngineKey) => {
+    const data = key === "claude" ? usage : (codexUsage as AdminData | null);
+    const err = key === "claude" ? usageError : codexUsageError;
+    const loading = key === "claude" ? usageLoading : codexUsageLoading;
+    const reasons = key === "claude" ? USAGE_REASONS : CODEX_USAGE_REASONS;
     const available = pick(obj(data), "available") === true;
-    return <SettingsSection title={title}>
-      <SettingsRow label="5 小时 / 7 天窗口" desc="已用比例与重置时间"><button type="button" className="secondary" disabled={loading} onClick={onRefresh}><IconRefresh />{loading ? "刷新中..." : "刷新余量"}</button></SettingsRow>
-      <Note value={err} />
-      {!err && !available && <Note tone="bare" value={reasons[String(pick(obj(data), "reason") || "")] || (loading ? "读取中…" : "订阅余量不可用。")} />}
-      {available && children}
-    </SettingsSection>;
-  };
-
-  return <div className="nw-tab">
-    <div className="nw-bar">
-      <Segmented<EngineKey> value={engine} onChange={setEngine} options={(["claude", "codex"] as const).map((key) => ({
-        value: key, label: <span className="nw-seg-l"><i className={`dot ${tone(key)}`} />{LABEL[key]}<small className="mono">{installed?.[key] || ""}</small></span>,
-      }))} />
-      <span className="sp" />
-      <button type="button" className="secondary sm" disabled={busy} onClick={() => { void loadSettings(true); void loadUsage(); void loadCodexUsage(); }}><IconRefresh />刷新诊断</button>
-    </div>
-    {error && <div className="error-bar" role="alert"><span>{error}</span></div>}
-    {settingsError && <Card><Note value={settingsError} /></Card>}
-
-    <SettingsSection title={`${label} 状态`}>
-      <SettingsRow label="版本" desc={stale ? `最新 ${newest}，更新时该引擎正在跑的任务会中断` : newest && version ? "已是最新" : undefined}>
-        <span className="mono">{version || "版本未知"}</span>
-        {stale && <span className="nw-upd">可更新</span>}
-        {stale && <button type="button" className="secondary sm" onClick={() => onUpgrade(engine)}>更新…</button>}
-      </SettingsRow>
-      <SettingsRow label="认证模式"><span className="tag">{mode || "不可用"}</span><StatusDot tone={tone(engine)}>{pick(state, "status") || "不可用"}</StatusDot></SettingsRow>
-      <SettingsRow label="凭据"><Val>{pick(sub, "configured") === true ? (mode === "gateway" ? "已同步，当前未使用" : "已配置") : mode === "gateway" && pick(state, "ready") ? "网关凭据就绪" : "未配置"}</Val></SettingsRow>
-      {engine === "claude"
-        ? <SettingsRow label="订阅类型"><Val>{pick(sub, "subscription_type") || "不可用"}</Val></SettingsRow>
-        : <><SettingsRow label="账号"><Val><span className="mono">{pick(sub, "account_id") || "不可用"}</span></Val></SettingsRow><SettingsRow label="套餐"><Val>{pick(sub, "plan_type") || "不可用"}</Val></SettingsRow></>}
-      <SettingsRow label="凭据过期时间"><Val>{time(pick(sub, "expires_at"))}</Val></SettingsRow>
-      <SettingsRow label="宿主登录目录"><Val>{pick(sub, "host_store.mounted") === true ? (pick(sub, "host_store.writable") === true ? "已挂载，可写" : "已挂载，不可写") : "未挂载"}{engine === "codex" && pick(sub, "host_store.path") ? <><br /><span className="muted mono">{String(pick(sub, "host_store.path"))}</span></> : null}</Val></SettingsRow>
-      {pick(state, "error") && <Note value={String(pick(state, "error"))} />}
-      {mode === "gateway" && pick(sub, "configured") === true && <Note value={`${label} 订阅已同步，但当前是网关认证。到「设置 → 模型与认证」切换后才会使用。`} />}
-      {pick(sub, "host_store.mounted") === true && pick(sub, "host_store.writable") !== true && <Note value={String(pick(sub, "host_store.reason") || `宿主 ${label} 登录目录不可写，请以读写方式挂载 ${cred.dir}。`)} />}
-    </SettingsSection>
-
-    {engine === "claude"
-      ? usageBlock("Claude 订阅余量", usage, usageError, usageLoading, USAGE_REASONS, () => void loadUsage(true), <>
-        <SettingsRow label="套餐"><Val>{pick(obj(usage), "subscriptionType") || "不可用"}</Val></SettingsRow>
-        <SettingsRow label="采集时间"><Val>{time(pick(obj(usage), "updatedAt"))}</Val></SettingsRow>
+    return <>
+      <h3 className="sub-title">订阅余量</h3>
+      {err ? <Note value={err} /> : !available ? <Note tone="bare" value={reasons[String(pick(obj(data), "reason") || "")] || (loading ? "读取中…" : "订阅余量不可用。")} /> : key === "claude" ? <div className="nw-quota">
         <QuotaRow label="5 小时窗口" window={pick(obj(usage), "fiveHour")} /><QuotaRow label="本周总额" window={pick(obj(usage), "sevenDay")} />
         {rowsOf(obj(usage), "scoped").map((row, index) => <QuotaRow key={index} label={`本周 · ${pick(row, "modelDisplayName") || "未知模型"}`} window={row} />)}
         {pick(obj(usage), "extraUsage.isEnabled") === true && <QuotaRow label="额外用量（usage credits）" window={obj(pick(obj(usage), "extraUsage"))} />}
-      </>)
-      : usageBlock("Codex 订阅余量", codexUsage as AdminData | null, codexUsageError, codexUsageLoading, CODEX_USAGE_REASONS, () => void loadCodexUsage(), codexQuota && <>
-        {codexQuota.rate_limit?.limit_reached && <Note value="已触达 Codex 订阅用量上限，等窗口重置后才能继续用。" />}
-        <SettingsRow label="套餐"><Val>{codexQuota.plan_type || "不可用"}</Val></SettingsRow>
-        <SettingsRow label="额度（credits）"><Val>{codexCredits(codexQuota.credits)}</Val></SettingsRow>
+        <span className="nw-sub">采集于 {time(pick(obj(usage), "updatedAt"))}</span>
+      </div> : codexQuota && <div className="nw-quota">
+        {codexQuota.rate_limit?.limit_reached && <Note tone="bad" value="已触达 Codex 订阅用量上限，等窗口重置后才能继续用。" />}
         <QuotaRow label="5 小时窗口" window={codexQuota.rate_limit?.primary_window} usedKey="used_percent" resetKey="reset_at" />
         <QuotaRow label="7 天窗口" window={codexQuota.rate_limit?.secondary_window} usedKey="used_percent" resetKey="reset_at" />
-      </>)}
+        <div className="nw-q"><span>额度（credits）</span><span className="nw-q-t">{codexCredits(codexQuota.credits)}</span></div>
+      </div>}
+    </>;
+  };
 
-    <SettingsSection title="凭据管理">
-      <SettingsRow label="订阅凭据" desc={`节点上 ${cred.dir} 的登录凭据`}>
-        <button type="button" className="secondary" disabled={busy} onClick={() => void action(() => cred.sync(token!, nodeId), `已从节点 ${label} 登录同步凭据`)}>从节点 {label} 登录同步</button>
-        <button type="button" className="secondary" disabled={busy} onClick={() => void action(() => cred.verify(token!, nodeId), `${label} 凭据验证通过`)}>验证凭据</button>
-        <button type="button" className="danger" disabled={busy} onClick={() => setConfirmClear(engine)}>清除凭据</button>
-      </SettingsRow>
-    </SettingsSection>
+  const engineBlock = (engine: EngineKey) => {
+    const state = stateOf(engine);
+    const bucket = catalogOf(engine);
+    const sub = obj(pick(state, "subscription"));
+    const mode = pick(state, "mode");
+    const cred = CREDENTIALS[engine];
+    const label = LABEL[engine];
+    const version = installed?.[engine] || "";
+    const newest = latest[engine] || "";
+    const stale = !!version && !!newest && version !== newest;
+    const hostStore = pick(sub, "host_store.mounted") === true ? (pick(sub, "host_store.writable") === true ? "已挂载，可写" : "已挂载，不可写") : "未挂载";
+    return <>
+      <Section title={label} actions={<>
+        {stale && <button type="button" className="secondary sm" onClick={() => onUpgrade(engine)}>更新…</button>}
+        <button type="button" className="secondary sm" disabled={busy} onClick={() => void action(() => cred.sync(token!, nodeId), `已从节点 ${label} 登录同步凭据`)}>从节点 {label} 登录同步</button>
+        <button type="button" className="secondary sm" disabled={busy} onClick={() => void action(() => cred.verify(token!, nodeId), `${label} 凭据验证通过`)}>验证凭据</button>
+        <button type="button" className="danger sm" disabled={busy} onClick={() => setConfirmClear(engine)}>清除凭据</button>
+        <button type="button" className="quiet sm" disabled={busy} onClick={() => refreshEngine(engine)}>刷新</button>
+      </>}>
+        <Fields min={200}>
+          <Field label="版本" hint={stale ? `最新 ${newest}，更新时该引擎正在跑的任务会中断` : newest && version ? "已是最新" : undefined}>
+            <span className="mono">{version || "版本未知"}</span>{stale && <span className="nw-upd">可更新</span>}
+          </Field>
+          <Field label="认证模式">{mode || "不可用"}</Field>
+          <Field label="状态"><StatusDot tone={tone(engine)}>{pick(state, "status") || "不可用"}</StatusDot></Field>
+          <Field label="凭据">{pick(sub, "configured") === true ? (mode === "gateway" ? "已同步，当前未使用" : "已配置") : mode === "gateway" && pick(state, "ready") ? "网关凭据就绪" : "未配置"}</Field>
+          {engine === "claude"
+            ? <Field label="订阅类型">{pick(sub, "subscription_type") || "不可用"}</Field>
+            : <><Field label="账号"><span className="mono">{pick(sub, "account_id") || "不可用"}</span></Field><Field label="套餐">{pick(sub, "plan_type") || "不可用"}</Field></>}
+          <Field label="凭据过期时间">{time(pick(sub, "expires_at"))}</Field>
+          <Field label="宿主登录目录" hint={engine === "codex" && pick(sub, "host_store.path") ? String(pick(sub, "host_store.path")) : undefined}>{hostStore}</Field>
+        </Fields>
+        {pick(state, "error") && <Note value={String(pick(state, "error"))} />}
+        {mode === "gateway" && pick(sub, "configured") === true && <Note value={`${label} 订阅已同步，但当前是网关认证。到「设置 → 模型与认证」切换后才会使用。`} />}
+        {pick(sub, "host_store.mounted") === true && pick(sub, "host_store.writable") !== true && <Note value={String(pick(sub, "host_store.reason") || `宿主 ${label} 登录目录不可写，请以读写方式挂载 ${cred.dir}。`)} />}
+        {quota(engine)}
+      </Section>
 
-    <section className="sec">
-      <div className="nd-sec-head">
-        <div><h2>{label} 模型目录</h2><p>来源 {bucket.source ? enumLabel(bucket.source) : "还没探过"} · {bucket.count ?? "不可用"} 个模型</p></div>
-        <button type="button" className="secondary" disabled={busy} onClick={() => void action(() => refreshNodeModelCatalog(token!, nodeId), "模型目录已重新探测")}><IconRefresh />重新探测目录</button>
-      </div>
-      <Card pad={false} className="grid nd-models">
-        {bucket.error && <Note value={String(bucket.error)} />}
-        <div className="gr th"><span>模型</span><span>显示名</span><span>上下文</span><span>默认 effort</span><span>连接测试</span></div>
-        {bucket.models.map((model) => {
-          const id = String(model.id || model.name || "");
-          return <div className="gr" key={id}>
-            <span className="c"><code>{id}</code></span><span className="c">{model.display_name || model.name || "-"}</span>
-            <span className="c">{number(model.context_window)?.toLocaleString("zh-CN") || "不可用"}</span><span className="c">{model.default_effort || "-"}</span>
-            <button type="button" className="secondary sm" disabled={busy || !id} onClick={() => void action(async () => { const result = await testNodeModelConnection(token!, nodeId, id); if (!result?.ok) throw new Error(String(result?.detail || result?.code || `${id} 连接测试失败`)); }, `${id} 连接测试通过`)}>测试</button>
-          </div>;
-        })}
+      <Section title={`${label} 模型目录`} desc={`来源 ${bucket.source ? enumLabel(bucket.source) : "还没探过"} · ${bucket.count ?? "不可用"} 个模型`} flush
+        actions={<button type="button" className="secondary sm" disabled={busy} onClick={() => void action(() => refreshNodeModelCatalog(token!, nodeId), "模型目录已重新探测")}>重新探测目录</button>}>
+        {bucket.error && <Note pad value={String(bucket.error)} />}
+        {bucket.models.length > 0 && <div className="nw-tw"><table className="nw-table">
+          <thead><tr><th>模型</th><th>显示名</th><th className="r">上下文</th><th>默认 effort</th><th /></tr></thead>
+          <tbody>{bucket.models.map((model) => {
+            const id = String(model.id || model.name || "");
+            return <tr key={id}>
+              <td className="main"><code>{id}</code></td><td>{model.display_name || model.name || "-"}</td>
+              <td className="r">{number(model.context_window)?.toLocaleString("zh-CN") || "不可用"}</td><td>{model.default_effort || "-"}</td>
+              <td className="nw-acts"><button type="button" className="secondary sm" disabled={busy || !id} onClick={() => void action(async () => { const result = await testNodeModelConnection(token!, nodeId, id); if (!result?.ok) throw new Error(String(result?.detail || result?.code || `${id} 连接测试失败`)); }, `${id} 连接测试通过`)}>连接测试</button></td>
+            </tr>;
+          })}</tbody>
+        </table></div>}
         {!bucket.models.length && <EmptyState>节点未返回 {label} 模型目录</EmptyState>}
-      </Card>
-    </section>
+      </Section>
+    </>;
+  };
+
+  return <div className="nw-tab narrow">
+    {error && <ErrorBar>{error}</ErrorBar>}
+    {settingsError && <ErrorBar onRetry={() => void loadSettings(true)}>{settingsError}</ErrorBar>}
+    {engineBlock("claude")}
+    {engineBlock("codex")}
 
     <ConfirmDialog
       open={!!confirmClear}
