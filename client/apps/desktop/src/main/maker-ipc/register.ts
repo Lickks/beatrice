@@ -6009,6 +6009,14 @@ function releaseWiredSessionRegistration(registration: WiredSessionRegistration)
     cancelDirectAbortReconciliation(session.id);
     pendingFailedTurnAssistantPersistId.delete(session.id);
     wiredSessionsById.delete(session.id);
+    // Solo 会话的团队工具令牌随会话关闭吊销（Claude / Codex 同一条；下次打开重新签）。
+    if (isAwbBackedSession(session.workDir, session.remoteHostId)) {
+      void import('../awb/soloTeam.js')
+        .then(({ revokeSoloTeamTools }) => revokeSoloTeamTools(session.id))
+        .catch(() => {
+          /* revoke is best-effort; the token expires on its own */
+        });
+    }
     for (const dispose of registration.disposers) {
       try {
         dispose();

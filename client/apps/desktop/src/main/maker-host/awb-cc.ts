@@ -51,6 +51,13 @@ import { createAwbNodeClient } from '../awb/controlPlane.js';
 import { recordAwbModelCatalog } from '../awb/modelCatalogSnapshot.js';
 import { resolveDaemonModelWindow } from './awb-model-window.js';
 import { readAwbCcAppliedModel, writeAwbCcAppliedModel } from './awb-cc-applied-model.js';
+import { wasAwbCcSoloTeamMounted, writeAwbCcSoloTeamMounted } from './awb-cc-solo-team-mounted.js';
+import {
+  BEATRICE_TEAM_MCP_COMMAND,
+  BEATRICE_TEAM_MCP_SERVER,
+  attachSoloTeamTools,
+  beatriceTeamMcpArgs,
+} from '../awb/soloTeam.js';
 import {
   parseSshProjectWorkingDir,
   reconstructSshProjectWorkingDir,
@@ -537,6 +544,16 @@ export async function openAwbCcQueryFactory(opts: {
     };
     log.info('awb beatrice_memory MCP injected', { sessionId, args: memoryArgs });
   }
+  // beatrice_team:Solo 会话以用户本人身份操作团队空间。开关关了或用户没有团队空间
+  // 时控制面不签令牌，整个不挂。条目静态（--session 现读令牌文件），令牌换新不用重起。
+  const soloTeamMounted = await attachSoloTeamTools(sessionId);
+  if (soloTeamMounted) {
+    incomingMcp[BEATRICE_TEAM_MCP_SERVER] = {
+      type: 'stdio',
+      command: BEATRICE_TEAM_MCP_COMMAND,
+      args: beatriceTeamMcpArgs(sessionId),
+    };
+  }
   // 桌面能力(浏览器/电脑/本机命令/Scheduler/Helper/文档工具/自定义 MCP 管理):
   // 只在用户开着对应开关时注入。关着时整个不出现 —— 让模型看见一个只会回
   // CAPABILITY_DISABLED 的工具面毫无意义。电脑自动化默认就是关的,所以多数
@@ -624,11 +641,19 @@ export async function openAwbCcQueryFactory(opts: {
     });
   }
 
+  // 同理:旧 query 没挂 beatrice_team，attach 回去补不上，开关刚打开时要重起。
+  const soloTeamNeedsFresh = soloTeamMounted && !wasAwbCcSoloTeamMounted(sessionId);
+  if (soloTeamNeedsFresh) {
+    log.info('awb cc-mgr: beatrice_team newly enabled, forcing fresh query', { sessionId });
+  }
+
   const { remoteQuery, dispose } = await openAwbCcManagerSession({
     sessionId,
     startParams: startParamsForDaemon,
     claudeBinaryPath: claudeBin,
-    ...(opts.forceFreshQuery === true || modelDrifted ? { forceFreshQuery: true } : {}),
+    ...(opts.forceFreshQuery === true || modelDrifted || soloTeamNeedsFresh
+      ? { forceFreshQuery: true }
+      : {}),
     onApprovalRequest: onApprovalRequest as
       ((params: ApprovalRequestParams) => Promise<ApprovalRequestResult>) | undefined,
     onOAuthRefresh: onOAuthRefresh as
@@ -672,6 +697,7 @@ export async function openAwbCcQueryFactory(opts: {
   });
 
   if (modelForDaemon) writeAwbCcAppliedModel(sessionId, modelForDaemon);
+  writeAwbCcSoloTeamMounted(sessionId, soloTeamMounted);
 
   // Mirror the SSH path: transport disposer chains into remoteQuery.close.
   return Object.assign(remoteQuery, {

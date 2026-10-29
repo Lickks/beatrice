@@ -45,6 +45,12 @@ import {
   disposeCustomMcpStreamSession,
   handleDesktopMcpStream,
 } from '../mcp-integrations/customMcpStream.js';
+import {
+  BEATRICE_TEAM_MCP_COMMAND,
+  BEATRICE_TEAM_MCP_SERVER,
+  attachSoloTeamTools,
+  beatriceTeamMcpArgs,
+} from '../awb/soloTeam.js';
 import { createLogger } from '../logger.js';
 
 const log = createLogger('maker-host/codex-cc');
@@ -140,6 +146,8 @@ export function buildAwbCodexMcpServersConfig(opts: {
   callbackEnv: Record<string, string> | null;
   /** 记忆分区键;null = 本会话不开记忆。与提示词侧拼 MEMORY.md 索引用的是同一个键。 */
   memoryScopeKey: string | null;
+  /** Solo 团队工具令牌已就绪(attachSoloTeamTools);false = 开关关了或没有团队空间,不挂。 */
+  soloTeam: boolean;
 }): Record<string, unknown> {
   const config: Record<string, unknown> = {
     [`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.command`]: BEATRICE_SSH_NODE_BIN,
@@ -154,6 +162,11 @@ export function buildAwbCodexMcpServersConfig(opts: {
     config[`mcp_servers.${BEATRICE_MEMORY_MCP_SERVER}.command`] = BEATRICE_SSH_NODE_BIN;
     config[`mcp_servers.${BEATRICE_MEMORY_MCP_SERVER}.args`] = beatriceMemoryMcpArgs(opts.memoryScopeKey);
     config[`mcp_servers.${BEATRICE_MEMORY_MCP_SERVER}.tool_timeout_sec`] = AWB_CODEX_MCP_TOOL_TIMEOUT_SEC;
+  }
+  if (opts.soloTeam) {
+    config[`mcp_servers.${BEATRICE_TEAM_MCP_SERVER}.command`] = BEATRICE_TEAM_MCP_COMMAND;
+    config[`mcp_servers.${BEATRICE_TEAM_MCP_SERVER}.args`] = beatriceTeamMcpArgs(opts.sessionId);
+    config[`mcp_servers.${BEATRICE_TEAM_MCP_SERVER}.tool_timeout_sec`] = AWB_CODEX_MCP_TOOL_TIMEOUT_SEC;
   }
   const { callbackEnv } = opts;
   if (!callbackEnv) return config;
@@ -314,6 +327,7 @@ export async function openAwbCodexSession(opts: {
     workingDir: opts.workingDir,
     remoteHostId: opts.remoteHostId,
     callbackEnv,
+    soloTeam: await attachSoloTeamTools(opts.sessionId),
     // 提示词侧按 maker-core 归一后的 makerMemoryEnabled 决定注不注 rules + MEMORY.md
     // 索引, 工具面必须同源同值。
     memoryScopeKey: opts.makerMemoryEnabled

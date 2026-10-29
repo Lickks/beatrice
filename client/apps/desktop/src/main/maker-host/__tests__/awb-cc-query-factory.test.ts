@@ -8,6 +8,8 @@
  *      `awb://` 工作区两样都不做
  *   3. 桌面的鉴权 env 一个都不能过去（AWB 的网关配置在 Server 容器里）
  *   4. beatrice_ssh / beatrice_issue 两个 MCP 无条件注入
+ *   5. beatrice_team（Solo 以用户本人身份操作团队空间）只在控制面签出令牌时挂；
+ *      开关刚打开时旧 daemon query 补不上，要强制重起
  *
  * 只 mock 网络与 Electron 侧，路径解析用真实实现（同 awb-workspace-path.test.ts）。
  */
@@ -51,6 +53,19 @@ vi.mock('../../mcp-integrations/desktopMcpProxy.js', () => ({
   disposeDesktopMcpProxySession: vi.fn(),
   handleDesktopMcpProxy: vi.fn(),
   isDesktopMcpProxyEnabled: vi.fn(() => false),
+}));
+const attachSoloTeamTools = vi.fn();
+vi.mock('../../awb/soloTeam.js', () => ({
+  BEATRICE_TEAM_MCP_SERVER: 'beatrice_team',
+  BEATRICE_TEAM_MCP_COMMAND: 'python3',
+  beatriceTeamMcpArgs: (id: string) => ['/opt/awb/libexec/awb-team-mcp.py', '--session', id],
+  attachSoloTeamTools,
+}));
+const soloTeamMounted = new Set<string>();
+vi.mock('../awb-cc-solo-team-mounted.js', () => ({
+  wasAwbCcSoloTeamMounted: (id: string) => soloTeamMounted.has(id),
+  writeAwbCcSoloTeamMounted: (id: string, v: boolean) =>
+    v ? soloTeamMounted.add(id) : soloTeamMounted.delete(id),
 }));
 const appliedModels = new Map<string, string>();
 vi.mock('../awb-cc-applied-model.js', () => ({
@@ -117,6 +132,8 @@ beforeEach(() => {
   rpc.mockReset();
   openAwbCcManagerSession.mockReset();
   appliedModels.clear();
+  soloTeamMounted.clear();
+  attachSoloTeamTools.mockReset().mockResolvedValue(false);
 });
 
 describe('openAwbCcQueryFactory', () => {
@@ -169,6 +186,32 @@ describe('openAwbCcQueryFactory', () => {
     );
     expect(rpc.mock.calls.map((c) => c[0])).not.toContain('ssh_target_set');
     expect(awbHost.systemPrompt).toBe('BASE PROMPT');
+  });
+
+  it.each([
+    ['awb://myws', '/data/operators/marcus/workspaces/myws', 'awb'],
+    ['ssh://web-1/srv/app', '/data/operators/marcus/workspaces/ssh-web-1-srv-app', 'web-1'],
+  ])('%s:拿到令牌才挂 beatrice_team,条目静态 --session', async (cwd, path, host) => {
+    const off = await openSession(cwd, path, host);
+    expect(off.mcpServers).not.toHaveProperty('beatrice_team');
+
+    attachSoloTeamTools.mockResolvedValue(true);
+    const on = await openSession(cwd, path, host);
+    expect(attachSoloTeamTools).toHaveBeenLastCalledWith('sess-1');
+    expect(on.mcpServers?.beatrice_team).toEqual({
+      type: 'stdio',
+      command: 'python3',
+      args: ['/opt/awb/libexec/awb-team-mcp.py', '--session', 'sess-1'],
+    });
+  });
+
+  it('beatrice_team 开关刚打开:旧 query 补不上,强制 fresh;已挂过的接回不重起', async () => {
+    attachSoloTeamTools.mockResolvedValue(true);
+    await openSession('awb://myws', '/w/myws');
+    expect(openAwbCcManagerSession.mock.calls.at(-1)?.[0].forceFreshQuery).toBe(true);
+
+    await openSession('awb://myws', '/w/myws');
+    expect(openAwbCcManagerSession.mock.calls.at(-1)?.[0].forceFreshQuery).toBeUndefined();
   });
 
   it('两种前缀都不把桌面鉴权 env 传给 daemon,非鉴权策略保留', async () => {

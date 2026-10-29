@@ -68,6 +68,14 @@ vi.mock('../awb-cc.js', () => ({
   requireAwbClient: () => ({ rpc: rpcMock }),
 }));
 
+const attachSoloTeamToolsMock = vi.fn();
+vi.mock('../../awb/soloTeam.js', () => ({
+  BEATRICE_TEAM_MCP_SERVER: 'beatrice_team',
+  BEATRICE_TEAM_MCP_COMMAND: 'python3',
+  beatriceTeamMcpArgs: (id: string) => ['/opt/awb/libexec/awb-team-mcp.py', '--session', id],
+  attachSoloTeamTools: attachSoloTeamToolsMock,
+}));
+
 vi.mock('../../awb/ccBridge.js', () => ({
   openAwbCcCallbackBridge: openCallbackBridgeMock,
 }));
@@ -93,6 +101,8 @@ beforeEach(() => {
   isProxyEnabledMock.mockReturnValue(true);
   listCustomStdioMcpIdsMock.mockClear();
   listCustomStdioMcpIdsMock.mockReturnValue([]);
+  attachSoloTeamToolsMock.mockReset();
+  attachSoloTeamToolsMock.mockResolvedValue(false);
   openCallbackBridgeMock.mockReset();
   openCallbackBridgeMock.mockResolvedValue({
     env: CALLBACK_ENV,
@@ -129,6 +139,7 @@ describe('buildAwbCodexMcpServersConfig', () => {
     workingDir: 'awb://ws',
     remoteHostId: 'awb',
     memoryScopeKey: 'ssh:awb:awb://ws' as string | null,
+    soloTeam: false,
   };
 
   it('产出 codex 扁平点号键, beatrice_ssh 必须带 --session <sessionId>', async () => {
@@ -210,6 +221,20 @@ describe('buildAwbCodexMcpServersConfig', () => {
     const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
     const out = buildAwbCodexMcpServersConfig({ ...base, callbackEnv: null });
     expect(serversOf(out)).not.toContain('blender');
+  });
+
+  it('soloTeam 才挂 beatrice_team, 静态条目带 --session; 不依赖回连 env', async () => {
+    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
+    expect(serversOf(buildAwbCodexMcpServersConfig({ ...base, callbackEnv: null }))).not.toContain(
+      'beatrice_team',
+    );
+    const out = buildAwbCodexMcpServersConfig({ ...base, callbackEnv: null, soloTeam: true });
+    expect(out['mcp_servers.beatrice_team.command']).toBe('python3');
+    expect(out['mcp_servers.beatrice_team.args']).toEqual([
+      '/opt/awb/libexec/awb-team-mcp.py',
+      '--session',
+      's1',
+    ]);
   });
 
   it('拿不到回连 env 时只剩节点本地的 beatrice_ssh / beatrice_memory —— 不留必失败的工具', async () => {
@@ -298,6 +323,24 @@ describe('openAwbCodexSession', () => {
   // remoteHostId 是裸会话值:AWB 项目 'awb',ssh:// 项目下面各用例覆盖成真实 host id。
   // 它一路进桌面能力 MCP 的 ctx,压错值会让记忆 scope key 与提示词侧分叉。
   const base = { remoteHostId: 'awb', makerMemoryEnabled: true };
+
+  it.each([
+    ['awb://myws', 'awb'],
+    ['ssh://web-1/srv/app', 'web-1'],
+  ])('%s: 令牌签出才下发 beatrice_team', async (workingDir, remoteHostId) => {
+    const { openAwbCodexSession } = await import('../codex-cc.js');
+    const off = await openAwbCodexSession({ ...base, remoteHostId, sessionId: 'st1', workingDir });
+    expect(off.config['mcp_servers.beatrice_team.command']).toBeUndefined();
+
+    attachSoloTeamToolsMock.mockResolvedValue(true);
+    const on = await openAwbCodexSession({ ...base, remoteHostId, sessionId: 'st1', workingDir });
+    expect(attachSoloTeamToolsMock).toHaveBeenLastCalledWith('st1');
+    expect(on.config['mcp_servers.beatrice_team.args']).toEqual([
+      '/opt/awb/libexec/awb-team-mcp.py',
+      '--session',
+      'st1',
+    ]);
+  });
 
   it('awb:// 会话: 开回连桥并下发全套 MCP, 不追加 SSH 项目提示, 不发 ssh_target_set', async () => {
     const { openAwbCodexSession } = await import('../codex-cc.js');
