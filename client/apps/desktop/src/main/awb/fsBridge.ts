@@ -643,35 +643,6 @@ export async function awbEnsureWorkspaceNamed(
   return awbEnsureWorkspaceNamedWithClient(getAwbClientOrThrow(), name, options);
 }
 
-/** Match local palette-scanner / file finder ignore set for AWB BFS. */
-const AWB_SCAN_IGNORE_DIRS = new Set([
-  '.git',
-  'node_modules',
-  '.venv',
-  'venv',
-  'target',
-  'build',
-  'dist',
-  'out',
-  '.next',
-  '.turbo',
-  '.vite',
-  '__pycache__',
-  '.pytest_cache',
-  '.mypy_cache',
-  '.ruff_cache',
-  '.tox',
-  '.cache',
-  'coverage',
-]);
-
-/**
- * `@` 扫描里放行显示的 dot 目录:.claude / .codex 各自的引擎专属配置与技能目录,
- * .agents 是两者共享的 skill 目录(shared-global-skills.ts / codex-global-skills.ts /
- * skillhub/installService.ts 的 discoveryRoot 约定)。其余 dot 目录/文件一律隐藏。
- */
-const AWB_SCAN_VISIBLE_DOT_DIRS = new Set(['.claude', '.codex', '.agents']);
-
 const AWB_SCAN_MAX_ITEMS = 20_000;
 const AWB_SCAN_MAX_DEPTH = 12;
 /**
@@ -679,8 +650,6 @@ const AWB_SCAN_MAX_DEPTH = 12;
  * 作为 `max_bytes` 发给 Server,让它超了就截断而不是发一个读不完的响应。
  */
 const AWB_SCAN_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
-/** Parallel fs_list per BFS wave — sequential ~120ms/dir makes empty-@ feel multi-second. */
-const AWB_SCAN_LIST_CONCURRENCY = 8;
 /** Snapshot age after which the next read triggers a background re-walk. */
 const AWB_SCAN_CACHE_TTL_MS = 30_000;
 
@@ -715,28 +684,6 @@ export function invalidateAwbScanResultCache(workdir: string): void {
 export function clearAwbScanResultCache(): void {
   awbScanResultCache.clear();
   awbScanInflight.clear();
-}
-
-async function mapPool<T, R>(
-  items: readonly T[],
-  concurrency: number,
-  mapper: (item: T, index: number) => Promise<R>,
-): Promise<R[]> {
-  if (items.length === 0) return [];
-  const limit = Math.max(1, Math.min(concurrency, items.length));
-  const results = new Array<R>(items.length);
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: limit }, async () => {
-      for (;;) {
-        const index = next;
-        next += 1;
-        if (index >= items.length) return;
-        results[index] = await mapper(items[index]!, index);
-      }
-    }),
-  );
-  return results;
 }
 
 function normalizeAwbScanQuery(query: string | undefined): string {
@@ -797,112 +744,6 @@ export interface AwbWorkspaceScanResult {
   truncated: boolean;
 }
 
-export interface AwbWorkspaceScanDeps {
-  listDir: (workdir: string, relPath?: string) => Promise<AwbDirEntry[]>;
-  ensureWorkspaceNamed?: (name: string) => Promise<void>;
-}
-
-/**
- * Pure BFS over a listDir provider. Exported for unit tests without HTTP.
- */
-export async function awbScanWorkspaceResourcesWithDeps(
-  workdir: string,
-  cap: number | undefined,
-  opts: { query?: string } | undefined,
-  deps: AwbWorkspaceScanDeps,
-): Promise<AwbWorkspaceScanResult> {
-  const max = clampAwbScanCap(cap);
-  if (max === 0) return { items: [], truncated: true };
-
-  if (deps.ensureWorkspaceNamed) {
-    try {
-      await deps.ensureWorkspaceNamed(parseAwbWorkdir(workdir));
-    } catch {
-      // Ensure is best-effort before BFS. Existing workspaces should already
-      // be listable; do not fail the whole `@` scan on ensure races/errors.
-    }
-  }
-
-  // Path-aware query: `@src/` lists children of src; `@src/util` filters under src.
-  const { scopeDir, nameQuery: rawNameQuery } = parseAwbScanQueryScope(opts?.query);
-  const nameQuery = normalizeAwbScanQuery(rawNameQuery);
-  // When scoped with empty nameQuery (`src/`), include every non-ignored child
-  // of that directory (and still BFS deeper for nested matches).
-  const listAllInScopeRoot = !!scopeDir && !nameQuery;
-  // Full-string query (no slash) still matches against full relPath for nested hits.
-  const fullQuery = scopeDir ? nameQuery : normalizeAwbScanQuery(opts?.query);
-
-  const items: AwbScanResourceItem[] = [];
-  const startRel = scopeDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-  let frontier: Array<{ relPath: string; depth: number }> = [{ relPath: startRel, depth: 0 }];
-  let truncated = false;
-
-  // Wave-parallel BFS: list every directory in the current frontier concurrently
-  // (capped). Serial await-per-dir was ~N * RTT and made empty-`@` multi-second
-  // even on small workspaces.
-  while (frontier.length > 0 && items.length < max) {
-    const wave = frontier;
-    frontier = [];
-    const listed = await mapPool(wave, AWB_SCAN_LIST_CONCURRENCY, async (node) => {
-      try {
-        const entries = await deps.listDir(workdir, node.relPath);
-        return { node, entries, error: null as unknown };
-      } catch (error) {
-        return { node, entries: null as AwbDirEntry[] | null, error };
-      }
-    });
-
-    for (const row of listed) {
-      if (items.length >= max) {
-        truncated = true;
-        break;
-      }
-      if (row.error) {
-        if (isAwbNotFoundError(row.error)) continue;
-        throw row.error;
-      }
-      const entries = row.entries ?? [];
-      const { relPath: cur, depth } = row.node;
-
-      for (const ent of entries) {
-        if (items.length >= max) {
-          truncated = true;
-          break;
-        }
-        // Keep .claude / .codex / .agents like local scanner; hide other dot
-        // dirs/files. .agents/skills 是 Claude 与 Codex 共享的 skill 目录(见
-        // shared-global-skills.ts / codex-global-skills.ts / installService.ts
-        // 的 discoveryRoot 约定),.codex 是 Codex 自己的引擎目录 —— 只放行
-        // .claude 会让 AWB 的 `@` 扫描在 Codex 会话里看不到这两类目录。
-        if (ent.name.startsWith('.') && !AWB_SCAN_VISIBLE_DOT_DIRS.has(ent.name)) continue;
-
-        const rel = (ent.relPath || joinRel(cur, ent.name)).replace(/\\/g, '/');
-        if (ent.type === 'directory') {
-          if (AWB_SCAN_IGNORE_DIRS.has(ent.name)) continue;
-          const isScopeRootChild = listAllInScopeRoot && depth === 0;
-          if (isScopeRootChild || matchesAwbScanQuery(ent.name, rel, fullQuery)) {
-            items.push({ type: 'dir', name: ent.name, relPath: rel });
-          }
-          // Always descend (subject to depth/cap) so nested files remain findable.
-          if (depth < AWB_SCAN_MAX_DEPTH) {
-            frontier.push({ relPath: rel, depth: depth + 1 });
-          } else {
-            truncated = true;
-          }
-        } else {
-          const isScopeRootChild = listAllInScopeRoot && depth === 0;
-          if (isScopeRootChild || matchesAwbScanQuery(ent.name, rel, fullQuery)) {
-            items.push({ type: 'file', name: ent.name, relPath: rel });
-          }
-        }
-      }
-    }
-  }
-
-  if (items.length >= max && frontier.length > 0) truncated = true;
-  return { items, truncated };
-}
-
 function filterAwbScanItems(
   all: readonly AwbScanResourceItem[],
   query: string | undefined,
@@ -927,67 +768,46 @@ function filterAwbScanItems(
 }
 
 /**
- * Prefer Server `fs_tree` (one walk) when available; fall back to concurrent
- * `fs_list` BFS for older Server builds.
- *
- * Always requests the unscoped tree when possible so one RTT fills the full
- * cache; query filtering stays on the client.
+ * One Server `fs_tree` walk. Always requests the unscoped tree so one RTT
+ * fills the full cache; query filtering stays on the client.
  */
 async function awbScanWorkspaceResourcesViaTree(
   workdir: string,
   cap: number,
-): Promise<AwbWorkspaceScanResult | null> {
-  try {
-    const scope = awbWorkdirScope(workdir);
-    // No workspace_list pre-check: a missing workspace already fails fs_tree
-    // with not_found, and the extra round trip sat in front of every walk.
-    const client = getAwbClientOrThrow();
-    const res = await client.rpc<{
-      items?: Array<{ type?: string; name?: string; relPath?: string }>;
-      truncated?: boolean;
-    }>(
-      'fs_tree',
-      {
-        workspace: scope.workspace,
-        path: scope.rel,
-        cap,
-        max_depth: AWB_SCAN_MAX_DEPTH,
-        // Server 按 JSON 编码后的 items 计数,信封要再留余量。
-        max_bytes: AWB_SCAN_MAX_RESPONSE_BYTES - 64 * 1024,
-      },
-      { maxResponseBytes: AWB_SCAN_MAX_RESPONSE_BYTES },
-    );
-    const raw = Array.isArray(res.items) ? res.items : [];
-    const items: AwbScanResourceItem[] = [];
-    for (const row of raw) {
-      const name = String(row?.name ?? '').trim();
-      const relPath = awbDisplayPath(scope, String(row?.relPath ?? '').replace(/\\/g, '/'));
-      const type = row?.type === 'dir' || row?.type === 'directory' ? 'dir' : 'file';
-      if (!name || !relPath) continue;
-      items.push({ type, name, relPath });
-      if (items.length >= cap) break;
-    }
-    return {
-      items,
-      truncated: !!res.truncated || items.length >= cap,
-    };
-  } catch (error) {
-    // Older Server: method missing → fall back to fs_list BFS.
-    const code =
-      error && typeof error === 'object' && 'code' in error
-        ? String((error as { code?: unknown }).code ?? '')
-        : '';
-    const message = error instanceof Error ? error.message : String(error ?? '');
-    if (
-      code === 'method_not_found' ||
-      code === 'unknown_method' ||
-      /unknown method|method not found/i.test(message)
-    ) {
-      return null;
-    }
-    // not_found on workspace is real; rethrow so caller surfaces error.
-    throw error;
+): Promise<AwbWorkspaceScanResult> {
+  const scope = awbWorkdirScope(workdir);
+  // No workspace_list pre-check: a missing workspace already fails fs_tree
+  // with not_found, and the extra round trip sat in front of every walk.
+  const client = getAwbClientOrThrow();
+  const res = await client.rpc<{
+    items?: Array<{ type?: string; name?: string; relPath?: string }>;
+    truncated?: boolean;
+  }>(
+    'fs_tree',
+    {
+      workspace: scope.workspace,
+      path: scope.rel,
+      cap,
+      max_depth: AWB_SCAN_MAX_DEPTH,
+      // Server 按 JSON 编码后的 items 计数,信封要再留余量。
+      max_bytes: AWB_SCAN_MAX_RESPONSE_BYTES - 64 * 1024,
+    },
+    { maxResponseBytes: AWB_SCAN_MAX_RESPONSE_BYTES },
+  );
+  const raw = Array.isArray(res.items) ? res.items : [];
+  const items: AwbScanResourceItem[] = [];
+  for (const row of raw) {
+    const name = String(row?.name ?? '').trim();
+    const relPath = awbDisplayPath(scope, String(row?.relPath ?? '').replace(/\\/g, '/'));
+    const type = row?.type === 'dir' || row?.type === 'directory' ? 'dir' : 'file';
+    if (!name || !relPath) continue;
+    items.push({ type, name, relPath });
+    if (items.length >= cap) break;
   }
+  return {
+    items,
+    truncated: !!res.truncated || items.length >= cap,
+  };
 }
 
 /** In-flight full-tree fetches per cache key — keystrokes during the first walk share it. */
@@ -1066,25 +886,15 @@ export async function scanResourcesWithCache(
   return applyAwbScanQuery(tree, opts?.query, max);
 }
 
-/**
- * BFS walk AWB workspace for ChatInput `@` / `+` palette.
- * Prefers Server `fs_tree` (one RTT); falls back to concurrent `fs_list` BFS.
- */
+/** Walk the AWB workspace (Server `fs_tree`, one RTT) for the ChatInput `@` / `+` palette. */
 export async function awbScanWorkspaceResources(
   workdir: string,
   cap?: number,
   opts?: { query?: string },
 ): Promise<AwbWorkspaceScanResult> {
-  return scanResourcesWithCache(workdir, cap, opts, async (max) => {
-    const viaTree = await awbScanWorkspaceResourcesViaTree(workdir, max);
-    return (
-      viaTree ??
-      (await awbScanWorkspaceResourcesWithDeps(workdir, max, undefined, {
-        listDir: awbListDir,
-        ensureWorkspaceNamed: awbEnsureWorkspaceNamed,
-      }))
-    );
-  });
+  return scanResourcesWithCache(workdir, cap, opts, (max) =>
+    awbScanWorkspaceResourcesViaTree(workdir, max),
+  );
 }
 
 /** Background warm of `@` scan cache (session open / workingDir bind). */

@@ -3712,7 +3712,7 @@ export function ChatInput({
     (query?: string, reservedSeq?: number, forceRefresh = false) => {
       // SSH 远端会话不扫 @ 资源(无隧道)。统一面板仍可打开(动作 + 插件条目),
       // 资源区直接置空 ready,不能留 loading 骨架。
-      // AWB(remoteHostId=awb) 例外:经 maker:scan-at-resources → Server fs_list BFS。
+      // AWB(remoteHostId=awb) 例外:经 maker:scan-at-resources → Server fs_tree。
       if (isRemoteSession && !isAwbSession) {
         atScanSeqRef.current += 1;
         setAtState({ kind: 'ready', items: [], truncated: false });
