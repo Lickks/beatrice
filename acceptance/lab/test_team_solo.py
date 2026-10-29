@@ -1,4 +1,4 @@
-"""Team · Solo 会话以用户本人身份操作团队空间：W-910 ~ W-916。
+"""Team · Solo 会话以用户本人身份操作团队空间：W-910 ~ W-917。
 
 控制面这头（开关、令牌的签发和吊销）只经 /team/v1 验；工具入口只在节点回环上开放（`/internal/team`，
 令牌在请求体里），所以要调工具的用例 docker exec 进节点容器去打回环，只在测试机上跑。
@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from lab import Cp, Node, acc_name
-from test_team_employees import add_member
+from test_team_employees import add_member, lab_model, on_node, space_with_employees
 from test_team_spaces import new_space
 from test_team_tools import NODE_PORT, TERMINAL, must, need_docker, new_issue, runs, team, team_space
 
@@ -172,22 +172,59 @@ def test_other_spaces_are_invisible_and_several_spaces_need_a_name(cp: Cp, me: N
 
 @pytest.mark.case("W-915")
 @pytest.mark.weekly
-def test_employee_only_tools_are_hidden_from_the_user(cp: Cp, me: Node) -> None:
+def test_user_tools_match_the_ui_and_hide_run_context_ones(cp: Cp, me: Node) -> None:
     need_docker()
     node_id = str(me.login["node"]["id"])
-    with new_space(me) as sp, solo_token(me) as token:
-        sid = sp["id"]
+    with space_with_employees(cp, me) as (sid, made), solo_token(me) as token:
         status, body = listing(node_id, token)
         assert status == 200, f"{status} {body!r:.300}"
         names = set()
         for cat in body["result"]["categories"]:
             status, body = listing(node_id, token, cat["name"])
             names |= {t["name"] for t in body["result"]["tools"]}
-        assert {"space_list", "issue_create", "issue_comment_add"} <= names
-        assert not {n for n in names if n.startswith(("employee_create", "employee_archive", "issue_wakeup", "chat_", "squad_create"))}
-        for hidden in ("employee_create", "employee_archive", "issue_wakeup_create", "squad_create"):
+        # 用户在 Team 界面上能做的：任务、附件、员工（含环境变量）、小队、技能、自动化
+        assert {"space_list", "issue_create", "issue_comment_add", "attachment_upload", "attachment_download",
+                "employee_create", "employee_update", "employee_archive", "employee_env_get", "employee_env_set",
+                "squad_create", "squad_member_set_role", "skill_create", "autopilot_create"} <= names
+        # 只对员工有意义、或依赖「本次运行」的：整类隐藏，调用当不存在
+        assert not {n for n in names if n.startswith(("issue_wakeup", "goal_", "chat_", "repo_"))}
+        for hidden in ("issue_wakeup_create", "goal_create", "chat_history", "repo_checkout", "squad_activity"):
+            assert hidden not in names, hidden
             status, body = call(node_id, token, hidden, space=sid)
             assert status == 404 and code_of(body) == "UNKNOWN_TOOL", f"{hidden}: {status} {body!r:.300}"
+        # 开放的工具按用户本人的权限走：自己是空间 owner，建员工、读写环境变量都成立
+        status, body = call(node_id, token, "employee_create", space=sid, name=acc_name("solo-emp"), engine="claude",
+                            model=lab_model(me, sid, "claude"))
+        assert status == 200, f"{status} {body!r:.300}"
+        emp = body["result"]
+        made.append(emp)  # 收尾由 space_with_employees 删账号和节点数据
+        assert emp["owner_id"] == me.login["user"]["id"]
+        status, body = call(node_id, token, "employee_env_set", space=sid, employee_id=emp["id"], env={"ACC_X": "1"})
+        assert status == 200 and body["result"] == {"env": {"ACC_X": "1"}}, f"{status} {body!r:.300}"
+        assert must(team("GET", f"/employees/{emp['id']}/env", me), "读环境变量") == {"env": {"ACC_X": "1"}}
+
+
+@pytest.mark.case("W-917")
+@pytest.mark.weekly
+def test_attach_hands_state_file_to_the_operator(cp: Cp, me: Node) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    username = me.login["user"]["username"]
+    root, session_id = f"/data/operators/{username}", acc_name("solo")
+    state_dir = f"{root}/state/team/solo"
+    with new_space(me), solo_token(me) as token:
+        me.must("team_solo_attach", {"session_id": session_id, "token": token})
+        try:
+            owner = on_node(node_id, f"stat -c %U {root}/home")
+            assert owner and owner != "root", f"operator 的 Linux 用户异常: {owner!r}"
+            for path, mode in ((f"{root}/state/team", "700"), (state_dir, "700"), (f"{state_dir}/{session_id}.json", "600")):
+                assert on_node(node_id, f"stat -c '%U %a' {path}") == f"{owner} {mode}", f"{path}: 属主或模式不对"
+            # 以 operator 身份实际读一次：MCP 进程就是这个身份
+            assert token in on_node(node_id, f"cat {state_dir}/{session_id}.json", user=owner), "operator 读不到状态文件"
+            assert session_id in on_node(node_id, f"ls {state_dir}", user=owner), "operator 列不出状态目录"
+        finally:
+            me.must("team_solo_detach", {"session_id": session_id})
+        assert on_node(node_id, f"test -e {state_dir}/{session_id}.json && echo left || echo gone") == "gone"
 
 
 @pytest.mark.case("W-916")
