@@ -15,6 +15,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { ChevronDown, ChevronRight, FolderKanban, GripVertical } from 'lucide-react';
 import { useState, type HTMLAttributes, type MouseEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Virtuoso } from 'react-virtuoso';
 
 import { cn } from '@/lib/utils';
 
@@ -23,7 +24,11 @@ import { IssueBoardView } from '../issues/IssueViews';
 import { ActorAvatar } from '../issues/pickers';
 import type { TeamIssue, TeamStatus } from '../issues/types';
 import type { CardDisplay } from '../issues/IssueViews';
+import { EMPTY_VIRTUOSO_COMPONENTS, useIssueScrollParent, VIRTUOSO_SEED_COUNT, VirtuosoSeed } from '../issues/virtual';
 import type { SwimlaneGrouping } from './viewConfig';
+
+/** 一条泳道（标题行 + 一排看板列）的估高：Virtuoso 量到真实高度前、种子尾部占位用 */
+const LANE_ESTIMATED_HEIGHT = 340;
 
 interface Lane {
   key: string;
@@ -101,6 +106,7 @@ export function IssueSwimlaneView({
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const lanes = buildLanes(issues, by, order);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  const scrollParent = useIssueScrollParent();
   const movable = lanes.filter((l) => l.key !== 'none').map((l) => l.key);
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {
@@ -134,59 +140,81 @@ export function IssueSwimlaneView({
     return parent ? `${parent.identifier} ${parent.title}` : t('swimlane.parentUnknown');
   };
 
+  const laneId = (_: number, lane: Lane) => lane.key;
+  const renderLane = (_: number, lane: Lane) => {
+    const isCollapsed = collapsed.has(lane.key);
+    return (
+      <div className="pb-2">
+        <SortableLane id={lane.key} pinned={lane.key === 'none'}>
+          {(handle) => (
+            <>
+              <div className="flex w-full items-center gap-1 pl-1 pr-3" {...handle}>
+                {lane.key !== 'none' && (
+                  <GripVertical className="h-3.5 w-3.5 shrink-0 cursor-grab text-[var(--text-tertiary)]" aria-hidden />
+                )}
+                <button
+                  type="button"
+                  aria-expanded={!isCollapsed}
+                  className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-1 text-left text-sm font-medium"
+                  onClick={() =>
+                    setCollapsed((s) => {
+                      const next = new Set(s);
+                      if (next.has(lane.key)) next.delete(lane.key);
+                      else next.add(lane.key);
+                      return next;
+                    })
+                  }
+                >
+                  {isCollapsed ? (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                  {title(lane.key)}
+                  <span className="text-xs font-normal text-[var(--text-tertiary)]">
+                    {lane.issues.length}
+                  </span>
+                </button>
+              </div>
+              {!isCollapsed && (
+                <IssueBoardView
+                  issues={lane.issues}
+                  onOpen={onOpen}
+                  onMove={onMove}
+                  reorderable={false}
+                  ordered={ordered}
+                  display={display}
+                />
+              )}
+            </>
+          )}
+        </SortableLane>
+      </div>
+    );
+  };
+
   return (
     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
       <SortableContext items={movable} strategy={verticalListSortingStrategy}>
-        <div className="flex flex-col gap-2 p-3" aria-label={t('mode.swimlane')}>
-          {lanes.map((lane) => {
-            const isCollapsed = collapsed.has(lane.key);
-            return (
-              <SortableLane key={lane.key} id={lane.key} pinned={lane.key === 'none'}>
-                {(handle) => (
-                  <>
-                    <div className="flex w-full items-center gap-1 pl-1 pr-3" {...handle}>
-                      {lane.key !== 'none' && (
-                        <GripVertical className="h-3.5 w-3.5 shrink-0 cursor-grab text-[var(--text-tertiary)]" aria-hidden />
-                      )}
-                      <button
-                        type="button"
-                        aria-expanded={!isCollapsed}
-                        className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-1 text-left text-sm font-medium"
-                        onClick={() =>
-                          setCollapsed((s) => {
-                            const next = new Set(s);
-                            if (next.has(lane.key)) next.delete(lane.key);
-                            else next.add(lane.key);
-                            return next;
-                          })
-                        }
-                      >
-                        {isCollapsed ? (
-                          <ChevronRight className="h-3.5 w-3.5" />
-                        ) : (
-                          <ChevronDown className="h-3.5 w-3.5" />
-                        )}
-                        {title(lane.key)}
-                        <span className="text-xs font-normal text-[var(--text-tertiary)]">
-                          {lane.issues.length}
-                        </span>
-                      </button>
-                    </div>
-                    {!isCollapsed && (
-                      <IssueBoardView
-                        issues={lane.issues}
-                        onOpen={onOpen}
-                        onMove={onMove}
-                        reorderable={false}
-                        ordered={ordered}
-                        display={display}
-                      />
-                    )}
-                  </>
-                )}
-              </SortableLane>
-            );
-          })}
+        <div className="p-3" aria-label={t('mode.swimlane')}>
+          {lanes.length > 0 &&
+            (scrollParent === undefined ? (
+              <VirtuosoSeed data={lanes} itemContent={renderLane} computeItemKey={laneId} count={lanes.length} />
+            ) : scrollParent ? (
+              // 泳道一多每条里又是一排看板列：只画进视野 ± 400px 的泳道
+              <Virtuoso
+                customScrollParent={scrollParent}
+                data={lanes}
+                computeItemKey={laneId}
+                initialItemCount={Math.min(lanes.length, VIRTUOSO_SEED_COUNT)}
+                defaultItemHeight={LANE_ESTIMATED_HEIGHT}
+                increaseViewportBy={{ top: 400, bottom: 400 }}
+                components={EMPTY_VIRTUOSO_COMPONENTS}
+                itemContent={renderLane}
+              />
+            ) : (
+              <VirtuosoSeed data={lanes} itemContent={renderLane} computeItemKey={laneId} estimatedItemHeight={LANE_ESTIMATED_HEIGHT} />
+            ))}
         </div>
       </SortableContext>
     </DndContext>

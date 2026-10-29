@@ -8,8 +8,9 @@
  */
 import { AlertTriangle, CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, FolderKanban, MoreHorizontal, Plus } from 'lucide-react';
 import { SortableContext } from '@dnd-kit/sortable';
-import { forwardRef, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ElementType, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject, type ComponentProps } from 'react';
+import { forwardRef, Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ElementType, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject, type ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Virtuoso } from 'react-virtuoso';
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Spinner } from '@/components/ui/spinner';
@@ -44,6 +45,16 @@ import { ActorAvatar, AssigneePicker, LabelChips, LabelDot, PriorityPicker, useS
 import type { TeamIssue, TeamProperty, TeamRun, TeamStatus } from './types';
 import { activityState, GROUP_PAGE, type GroupPaging, type RunningRun } from './useIssues';
 import { useBoardDragPan } from './useBoardDragPan';
+import {
+  BOARD_CARD_ESTIMATED_HEIGHT,
+  BOARD_SEED_COUNT,
+  BOARD_VIRTUALIZE_THRESHOLD,
+  EMPTY_VIRTUOSO_COMPONENTS,
+  LIST_ROW_HEIGHT,
+  useIssueScrollParent,
+  VIRTUOSO_SEED_COUNT,
+  VirtuosoSeed,
+} from './virtual';
 
 export { positionAt, resolveDrop, type DropResult };
 
@@ -499,28 +510,34 @@ export function IssueListView({
               )}
             </header>
             <SortableContext items={dnd.idsOf(g)} strategy={shiftStrategy(reorderable && col.status !== undefined)}>
-              {expanded &&
-                rows.map((issue) => (
-                  <SortableRow
-                    key={issue.id}
-                    groupKey={col.key}
-                    disabled={!draggable}
-                    issue={issue}
-                    onOpen={onOpen}
-                    display={display}
-                    hideProject={effective === 'project'}
-                    hideAssignee={effective === 'assignee'}
-                    runColumn={runColumn}
-                    working={marks.working?.get(issue.id)}
-                    failed={marks.failed?.get(issue.id)}
-                    onOpenRun={marks.onOpenRun}
-                    selected={marks.selected?.has(issue.id)}
-                    selecting={selecting}
-                    highlight={marks.highlightId === issue.id}
-                    onSelectIds={onSelect}
-                    activity={marks.activity?.get(issue.id)}
+              {expanded && rows.length > 0 && (
+                <div data-peek-ids={rows.map((i) => i.id).join(',')}>
+                  <VirtualRows
+                    rows={rows}
+                    rowHeight={LIST_ROW_HEIGHT}
+                    itemContent={(_, issue) => (
+                      <SortableRow
+                        groupKey={col.key}
+                        disabled={!draggable}
+                        issue={issue}
+                        onOpen={onOpen}
+                        display={display}
+                        hideProject={effective === 'project'}
+                        hideAssignee={effective === 'assignee'}
+                        runColumn={runColumn}
+                        working={marks.working?.get(issue.id)}
+                        failed={marks.failed?.get(issue.id)}
+                        onOpenRun={marks.onOpenRun}
+                        selected={marks.selected?.has(issue.id)}
+                        selecting={selecting}
+                        highlight={marks.highlightId === issue.id}
+                        onSelectIds={onSelect}
+                        activity={marks.activity?.get(issue.id)}
+                      />
+                    )}
                   />
-                ))}
+                </div>
+              )}
             </SortableContext>
             {expanded && <LoadMoreFooter paging={paging} groupKey={col.key} />}
           </DropZone>
@@ -528,6 +545,38 @@ export function IssueListView({
       })}
     </div>
     </IssueDndContext>
+  );
+}
+
+const issueKey = (_: number, issue: TeamIssue) => issue.id;
+
+/**
+ * 一组的行：虚拟滚动到页面共用的滚动容器里（只有进视野 ± 400px 的行在 DOM 里）。
+ * 滚动容器还没就绪先画一段真实行当种子；没有 Provider（单独渲染）就整段直接画。
+ */
+function VirtualRows({
+  rows,
+  rowHeight,
+  itemContent,
+}: {
+  rows: TeamIssue[];
+  rowHeight: number;
+  itemContent: (index: number, issue: TeamIssue) => ReactNode;
+}) {
+  const parent = useIssueScrollParent();
+  if (parent === undefined) return <VirtuosoSeed data={rows} itemContent={itemContent} computeItemKey={issueKey} count={rows.length} />;
+  if (!parent) return <VirtuosoSeed data={rows} itemContent={itemContent} computeItemKey={issueKey} estimatedItemHeight={rowHeight} />;
+  return (
+    <Virtuoso
+      customScrollParent={parent}
+      data={rows}
+      computeItemKey={issueKey}
+      initialItemCount={Math.min(rows.length, VIRTUOSO_SEED_COUNT)}
+      defaultItemHeight={rowHeight}
+      increaseViewportBy={{ top: 400, bottom: 400 }}
+      components={EMPTY_VIRTUOSO_COMPONENTS}
+      itemContent={itemContent}
+    />
   );
 }
 
@@ -1258,47 +1307,51 @@ export function IssueBoardView({
                 )}
               </header>
               {/* 侧边预览按列上下切换（issues/peek） */}
-              <div className="flex min-h-[60px] flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2" data-peek-column>
-                {key === firstKey && column.length === 0 && defaults && (
-                  <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-[var(--text-secondary)]">
-                    <p>{tv('group.firstTask')}</p>
-                    <button
-                      type="button"
-                      className="flex h-7 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                      onClick={() => onCreate?.(defaults)}
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      {t('create.button')}
-                    </button>
-                  </div>
+              <ColumnBody
+                shown={shown}
+                items={dnd.idsOf(g)}
+                strategy={shiftStrategy(reorderable && col.status !== undefined)}
+                footer={<LoadMoreFooter paging={paging} groupKey={key} />}
+                before={
+                  <>
+                    {key === firstKey && column.length === 0 && defaults && (
+                      <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-[var(--text-secondary)]">
+                        <p>{tv('group.firstTask')}</p>
+                        <button
+                          type="button"
+                          className="flex h-7 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                          onClick={() => onCreate?.(defaults)}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          {t('create.button')}
+                        </button>
+                      </div>
+                    )}
+                    {shown.length === 0 && !paging?.total(key) && !(key === firstKey && defaults) && (
+                      <div className="pointer-events-none flex flex-1 items-center justify-center py-6 text-xs text-[var(--text-tertiary)]" data-testid="column-empty">
+                        {tv('board.emptyColumn')}
+                      </div>
+                    )}
+                  </>
+                }
+                card={(issue) => (
+                  <SortableCard
+                    groupKey={key}
+                    issue={issue}
+                    display={display}
+                    showProject={effective !== 'project'}
+                    showAssignee={effective !== 'assignee'}
+                    working={marks.working?.get(issue.id)}
+                    activity={marks.activity?.get(issue.id)}
+                    failed={marks.failed?.get(issue.id)}
+                    onOpenRun={marks.onOpenRun}
+                    selected={marks.selected?.has(issue.id)}
+                    highlight={marks.highlightId === issue.id}
+                    onOpen={onOpen}
+                    onEdit={onPatch}
+                  />
                 )}
-                {shown.length === 0 && !paging?.total(key) && !(key === firstKey && defaults) && (
-                  <div className="pointer-events-none flex flex-1 items-center justify-center py-6 text-xs text-[var(--text-tertiary)]" data-testid="column-empty">
-                    {tv('board.emptyColumn')}
-                  </div>
-                )}
-                <SortableContext items={dnd.idsOf(g)} strategy={shiftStrategy(reorderable && col.status !== undefined)}>
-                  {shown.map((issue) => (
-                    <SortableCard
-                      key={issue.id}
-                      groupKey={key}
-                      issue={issue}
-                      display={display}
-                      showProject={effective !== 'project'}
-                      showAssignee={effective !== 'assignee'}
-                      working={marks.working?.get(issue.id)}
-                      activity={marks.activity?.get(issue.id)}
-                      failed={marks.failed?.get(issue.id)}
-                      onOpenRun={marks.onOpenRun}
-                      selected={marks.selected?.has(issue.id)}
-                      highlight={marks.highlightId === issue.id}
-                      onOpen={onOpen}
-                      onEdit={onPatch}
-                    />
-                  ))}
-                </SortableContext>
-                <LoadMoreFooter paging={paging} groupKey={key} />
-              </div>
+              />
             </DropZone>
           );
         })}
@@ -1306,6 +1359,62 @@ export function IssueBoardView({
       {edges.overlay}
     </div>
     </IssueDndContext>
+  );
+}
+
+/**
+ * 看板一列的卡片区（列自己的竖向滚动容器，也是 Virtuoso 的 customScrollParent）：
+ * 卡片不超过 BOARD_VIRTUALIZE_THRESHOLD 张直接全画；更多的只画进视野 ± 300px 的，滚动容器没就绪的第一帧先画一段种子。
+ * 列容器（DropZone）始终挂着，跨列拖放不受窗口化影响。
+ */
+function ColumnBody({
+  shown,
+  items,
+  strategy,
+  before,
+  footer,
+  card,
+}: {
+  shown: TeamIssue[];
+  items: string[];
+  strategy: ComponentProps<typeof SortableContext>['strategy'];
+  before: ReactNode;
+  footer: ReactNode;
+  card: (issue: TeamIssue) => ReactNode;
+}) {
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const virtual = shown.length > BOARD_VIRTUALIZE_THRESHOLD;
+  const content = (index: number, issue: TeamIssue) => (virtual ? <div className={index === 0 ? undefined : 'pt-2'}>{card(issue)}</div> : card(issue));
+  return (
+    <div
+      ref={setScrollEl}
+      className="flex min-h-[60px] flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2"
+      data-peek-column
+      data-peek-ids={virtual ? shown.map((i) => i.id).join(',') : undefined}
+    >
+      {before}
+      <SortableContext items={items} strategy={strategy}>
+        {!virtual ? (
+          shown.map((issue, i) => <Fragment key={issue.id}>{content(i, issue)}</Fragment>)
+        ) : scrollEl ? (
+          <Virtuoso
+            customScrollParent={scrollEl}
+            data={shown}
+            computeItemKey={issueKey}
+            initialItemCount={Math.min(shown.length, BOARD_SEED_COUNT)}
+            defaultItemHeight={BOARD_CARD_ESTIMATED_HEIGHT}
+            increaseViewportBy={{ top: 300, bottom: 300 }}
+            components={EMPTY_VIRTUOSO_COMPONENTS}
+            itemContent={content}
+          />
+        ) : (
+          <div>
+            <VirtuosoSeed data={shown} itemContent={content} computeItemKey={issueKey} count={BOARD_SEED_COUNT} estimatedItemHeight={BOARD_CARD_ESTIMATED_HEIGHT} />
+          </div>
+        )}
+      </SortableContext>
+      {footer}
+    </div>
   );
 }
 

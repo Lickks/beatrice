@@ -68,6 +68,7 @@ import { useIssueCatalog } from './catalog';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { IssueBoardView, IssueListView } from './IssueViews';
 import { ActorAvatar, type HandoffChoice, LabelDot, OptionsPicker, PRIORITIES, type PickerOption, useStatusLabel } from './pickers';
+import { IssueScrollParentContext } from './virtual';
 import { IssuePeekHost, useIssuePeek, useIssuePeekClick } from './peek';
 import type { TeamIssue, TeamRun } from './types';
 import { type IssueFilters, type MyIssuesScope, useFailedRuns, useIssueFacets, useIssues, useWorkingRuns } from './useIssues';
@@ -797,6 +798,7 @@ export function IssuesView({
       />
       {/* 有选中项时底部留出批量操作条的高度，最后一行不被它压住 */}
       <IssuePeekHost peek={peek}>
+      <IssueScrollParentContext.Provider value={body}>
       <div ref={setBody} className={cn('min-h-0 flex-1 overflow-auto', selected.size > 0 && 'pb-16')} data-testid="issues-body">
         {showEmpty ? (
           hasFilters ? (
@@ -830,6 +832,7 @@ export function IssuesView({
           renderView()
         )}
       </div>
+      </IssueScrollParentContext.Provider>
       </IssuePeekHost>
       {hiddenFooter && (
         <p className="flex shrink-0 items-center gap-1 border-t border-[var(--border-default)] px-4 py-1.5 text-xs text-[var(--text-secondary)]">

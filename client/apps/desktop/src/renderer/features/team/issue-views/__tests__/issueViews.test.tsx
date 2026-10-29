@@ -129,6 +129,9 @@ import {
   sortForColumn,
 } from '../viewConfig';
 
+// jsdom 没有布局，真 Virtuoso 只画前几条；窗口化另在 virtualWindow.test.tsx 测
+vi.mock('react-virtuoso', () => import('../../issues/__tests__/virtuosoMock'));
+
 /** radix 下拉在 pointerdown 时打开 */
 function openMenu(trigger: HTMLElement) {
   fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });

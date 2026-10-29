@@ -80,7 +80,13 @@ function targetsIn(root: Element): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(TARGET)].filter((el) => !el.closest(PANEL));
 }
 
+/**
+ * 虚拟滚动的视图只把进视野的任务画进 DOM：它们在列容器 / 分组上用 `data-peek-ids` 发布完整顺序（逗号分隔），
+ * 这里优先读它；没发布的（小列、没虚拟化的视图）读 DOM。
+ */
 function idsIn(root: Element): string[] {
+  const published = [...(root.matches('[data-peek-ids]') ? [root] : []), ...root.querySelectorAll('[data-peek-ids]')].filter((el) => !el.closest(PANEL));
+  if (published.length) return [...new Set(published.flatMap((el) => (el.getAttribute('data-peek-ids') ?? '').split(',').filter(Boolean)))];
   return [...new Set(targetsIn(root).map((el) => el.dataset.issueId!))];
 }
 
@@ -279,7 +285,7 @@ function IssuePeekPanel({ issueId, peek, host }: { issueId: string; peek: IssueP
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(update);
     });
-    mo.observe(root, { childList: true, subtree: true });
+    mo.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-peek-ids'] });
     return () => {
       cancelAnimationFrame(raf);
       mo.disconnect();

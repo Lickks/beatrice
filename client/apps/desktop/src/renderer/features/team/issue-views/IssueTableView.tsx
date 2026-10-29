@@ -6,6 +6,7 @@
  * 勾选列和标题列横向滚动时固定在左边（窄窗口标题列收到 240，没拖过的状态、优先级列收到 96）；右边还有列时和看板一样右缘渐隐 + 圆形「›」（useScrollEdges）。
  */
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Pencil, Plus } from 'lucide-react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -15,6 +16,7 @@ import { cn } from '@/lib/utils';
 import { useIssueCatalog } from '../issues/catalog';
 import { groupStatuses, PriorityIcon, StatusIcon } from '../issues/icons';
 import { SELECTED, useScrollEdges } from '../issues/IssueViews';
+import { TABLE_VIRTUALIZE_THRESHOLD } from '../issues/virtual';
 import {
   ActorAvatar,
   AssigneePicker,
@@ -270,6 +272,12 @@ const NARROW_COMPACT = 96;
  * 滚过去的格子不会从下面透出来，悬停 / 选中时和整行同色。不用 background-image 叠：开壁纸时全局样式会把 sticky 格子的
  * background-image 换成壁纸画布，叠的那层就没了，标题格悬停时比同一行别的格子白一截。
  */
+/** 表格虚拟滚动用的行高估值：任务行 h-9、组标题行 h-8（Tailwind 的 36 / 32px） */
+const ROW_HEIGHT = 36;
+const GROUP_ROW_HEIGHT = 32;
+
+type TableEntry = { kind: 'group'; group: TableGroup } | { kind: 'row'; row: TableRow };
+
 const STICKY_CELL = 'sticky z-[1] bg-[var(--surface)] [box-shadow:inset_0_0_0_9999px_var(--row-bg)]';
 
 
@@ -388,6 +396,29 @@ export function IssueTableView({
   const visibleIds = groups.flatMap((g) =>
     g && collapsedGroups.has(g.key) ? [] : rowsOf(g ? g.issues : issues).map((r) => r.issue.id),
   );
+  // 屏幕上要画的所有行（组标题行 + 任务行）拍平成一列，超过 TABLE_VIRTUALIZE_THRESHOLD 行只画进视野的
+  const entries: TableEntry[] = groups.flatMap((group) => [
+    ...(group ? [{ kind: 'group' as const, group }] : []),
+    ...(group && collapsedGroups.has(group.key) ? [] : rowsOf(group ? group.issues : issues).map((row) => ({ kind: 'row' as const, row }))),
+  ]);
+  const virtual = entries.length > TABLE_VIRTUALIZE_THRESHOLD;
+  const virtualizer = useVirtualizer({
+    count: virtual ? entries.length : 0,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: (i) => (entries[i]?.kind === 'group' ? GROUP_ROW_HEIGHT : ROW_HEIGHT),
+    getItemKey: (i) => {
+      const e = entries[i];
+      return e ? (e.kind === 'group' ? `group:${e.group.key}` : e.row.issue.id) : i;
+    },
+    overscan: 12,
+    // 滚动容器挂上之前（第一帧）用一屏的高度，不让表体空一帧
+    initialRect: { width: 0, height: 800 },
+  });
+  const items = virtual ? virtualizer.getVirtualItems() : null;
+  const padTop = items?.length ? items[0].start : 0;
+  const padBottom = items?.length ? virtualizer.getTotalSize() - items[items.length - 1].end : 0;
+  const shownEntries = (items ? items.map((v) => ({ entry: entries[v.index], index: v.index })) : entries.map((entry, index) => ({ entry, index }))).filter((x) => x.entry);
+  const measure = virtual ? { ref: virtualizer.measureElement } : {};
   const anchor = useRef<string | null>(null);
   if (selected.size === 0) anchor.current = null;
   const pick = (id: string, on: boolean, shift: boolean) => {
@@ -647,13 +678,21 @@ export function IssueTableView({
               <th aria-hidden />
             </tr>
           </thead>
-          <tbody>
-            {groups.flatMap((group) => {
-              const folded = !!group && collapsedGroups.has(group.key);
-              return [
-                group && (
+          <tbody data-peek-ids={virtual ? visibleIds.join(',') : undefined}>
+            {padTop > 0 && (
+              <tr aria-hidden>
+                <td colSpan={columns.length + 2} style={{ height: padTop, padding: 0 }} />
+              </tr>
+            )}
+            {shownEntries.map(({ entry, index }) => {
+              if (entry.kind === 'group') {
+                const group = entry.group;
+                const folded = collapsedGroups.has(group.key);
+                return (
                   <tr
                     key={`group:${group.key}`}
+                    data-index={index}
+                    {...measure}
                     data-group={group.key}
                     className="h-8 cursor-pointer border-b border-[var(--border-default)] bg-[var(--surface-hover-soft)]"
                     // 整行都能点（折叠按钮的点击也冒泡到这里，只翻一次）
@@ -672,10 +711,14 @@ export function IssueTableView({
                       </button>
                     </td>
                   </tr>
-                ),
-                ...(folded ? [] : rowsOf(group ? group.issues : issues)).map((row) => (
+                );
+              }
+              const row = entry.row;
+              return (
                   <tr
                     key={row.issue.id}
+                    data-index={index}
+                    {...measure}
                     data-issue-id={row.issue.id}
                     data-depth={row.depth}
                     data-selected={selected.has(row.issue.id) || undefined}
@@ -702,9 +745,13 @@ export function IssueTableView({
                     ))}
                     <td aria-hidden />
                   </tr>
-                )),
-              ];
+              );
             })}
+            {padBottom > 0 && (
+              <tr aria-hidden>
+                <td colSpan={columns.length + 2} style={{ height: padBottom, padding: 0 }} />
+              </tr>
+            )}
           </tbody>
         </table>
       </div>

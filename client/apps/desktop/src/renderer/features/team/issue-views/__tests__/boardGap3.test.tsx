@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+
 const { info, get, dndProps } = vi.hoisted(() => ({
   info: vi.fn(),
   get: vi.fn(),
@@ -53,6 +54,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { IssuesView } from '../../issues/IssuesView';
 import { IssueBoardView, IssueListView, resolveDrop } from '../../issues/IssueViews';
 import type { TeamIssue } from '../../issues/types';
+
+// jsdom 没有布局，真 Virtuoso 只画前几条；窗口化另在 virtualWindow.test.tsx 测
+vi.mock('react-virtuoso', () => import('../../issues/__tests__/virtuosoMock'));
 
 function issue(id: string, extra: Partial<TeamIssue> = {}): TeamIssue {
   return {

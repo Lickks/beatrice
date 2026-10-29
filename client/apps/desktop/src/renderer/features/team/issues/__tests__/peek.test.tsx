@@ -91,7 +91,41 @@ afterEach(() => {
   localStorage.clear();
 });
 
+/** 虚拟滚动：DOM 里只有一屏，完整顺序由 data-peek-ids 发布 */
+function Windowed() {
+  const peek = useIssuePeek();
+  const peekClick = useIssuePeekClick(peek);
+  return (
+    <IssuePeekHost peek={peek}>
+      <div data-peek-ids="a,b,c,d,e">
+        {['b', 'c'].map((id) => (
+          <div key={id} data-issue-id={id}>
+            <button type="button" onClick={(e) => peekClick(id, e)}>
+              open {id}
+            </button>
+          </div>
+        ))}
+      </div>
+    </IssuePeekHost>
+  );
+}
+
 describe('IssuePeekHost', () => {
+  it('reads the full order from data-peek-ids when the view only renders a window', async () => {
+    render(
+      <MemoryRouter initialEntries={['/team/s1/issues']}>
+        <Routes>
+          <Route path="/team/:spaceId/*" element={<Windowed />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByText('open b'), { shiftKey: true });
+    await screen.findByText('2 / 5');
+    fireEvent.keyDown(document, { key: 'j' });
+    await peeked('c');
+    await screen.findByText('3 / 5');
+  });
+
   it('Shift+click peeks, J/K and arrows step, Esc closes; a plain click is left to the page', async () => {
     renderList();
     expect(fireEvent.click(screen.getByText('open a'))).toBe(true); // 普通点击没被拦（调用方进详情页）

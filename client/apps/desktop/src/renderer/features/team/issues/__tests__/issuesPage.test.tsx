@@ -62,6 +62,9 @@ import { IssueBoardView, positionAt } from '../IssueViews';
 import { useIssueWriter } from '../runConfirm';
 import type { TeamIssue } from '../types';
 
+// jsdom 没有布局，真 Virtuoso 只画前几条；窗口化另在 virtualWindow.test.tsx 测
+vi.mock('react-virtuoso', () => import('./virtuosoMock'));
+
 function issue(id: string, status: string, position: number): TeamIssue {
   return {
     id,
