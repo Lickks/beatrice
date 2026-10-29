@@ -1,0 +1,72 @@
+"""节点端执行日志回报（MessageSink）：连续 text / thinking 拼成一条、工具输出超 8192 字节只回报预览、首条消息立即发。
+Claude Code 与 Codex 两个引擎的消息都经 sink.message，所以在这一层验。"""
+
+from __future__ import annotations
+
+import threading
+
+from awb_node.team.runner import TOOL_OUTPUT_PREVIEW_BYTES, MessageSink
+
+
+class FakeCP:
+    def __init__(self) -> None:
+        self.posts: list[list[dict]] = []
+        self.arrived = threading.Event()
+
+    def post(self, path: str, body: dict, **_: object) -> dict:
+        if path.endswith("/messages"):
+            self.posts.append(body["messages"])
+            self.arrived.set()
+        return {}
+
+    def sent(self) -> list[dict]:
+        return [m for batch in self.posts for m in batch]
+
+
+def _drain(cp: FakeCP, sink: MessageSink) -> list[dict]:
+    sink.close()
+    return cp.sent()
+
+
+def test_consecutive_text_and_thinking_merge_until_type_changes() -> None:
+    cp = FakeCP()
+    sink = MessageSink(cp, "run_1")
+    for t, c in (("text", "a"), ("text", "b"), ("thinking", "t1"), ("thinking", "t2"), ("text", "c")):
+        sink.message(t, content=c)
+    sink.message("tool_use", tool="Bash", call_id="k", input={"cmd": "ls"})
+    sink.message("text", content="d")
+    sent = _drain(cp, sink)
+    assert [(m["seq"], m["type"], m["content"]) for m in sent] == [
+        (1, "text", "a\n\nb"), (2, "thinking", "t1\n\nt2"), (3, "text", "c"),
+        (4, "tool_use", ""), (5, "text", "d")]
+    assert sent[3]["tool"] == "Bash" and sent[3]["input"] == {"cmd": "ls"} and sent[3]["output_truncated"] is False
+
+
+def test_tool_output_over_8192_bytes_is_cut_to_a_preview_on_a_char_boundary() -> None:
+    cp = FakeCP()
+    sink = MessageSink(cp, "run_2")
+    sink.message("tool_result", call_id="a", output="x" * TOOL_OUTPUT_PREVIEW_BYTES)  # 刚好等于上限：原样
+    sink.message("tool_result", call_id="b", output="x" * (TOOL_OUTPUT_PREVIEW_BYTES + 1))
+    sink.message("tool_result", call_id="c", output="汉" * 5000)  # 每个 3 字节，8192 不是 3 的倍数
+    sent = _drain(cp, sink)
+    exact, over, cjk = sent
+    assert exact["output_truncated"] is False and len(exact["output"]) == TOOL_OUTPUT_PREVIEW_BYTES
+    assert over["output_truncated"] is True and over["output"] == "x" * TOOL_OUTPUT_PREVIEW_BYTES
+    assert cjk["output_truncated"] is True and cjk["output"] == "汉" * (TOOL_OUTPUT_PREVIEW_BYTES // 3)
+    assert len(cjk["output"].encode()) <= TOOL_OUTPUT_PREVIEW_BYTES
+
+
+def test_first_message_is_flushed_immediately_then_batched() -> None:
+    cp = FakeCP()
+    sink = MessageSink(cp, "run_3")
+    try:
+        sink.message("text", content="hello")
+        assert cp.arrived.wait(0.3), "第一条可见消息没有立即回报"
+        assert [m["content"] for m in cp.sent()] == ["hello"]
+        cp.arrived.clear()
+        sink.message("tool_use", tool="Bash")
+        sink.message("tool_result", output="ok")
+        assert cp.arrived.wait(2.0)  # 之后按 0.5 秒一批
+        assert [m["seq"] for m in cp.posts[1]] == [2, 3]
+    finally:
+        sink.close()
