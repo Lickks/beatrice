@@ -158,7 +158,7 @@ class _BodySizeLimit:
 #: 工位票（管理者代数字员工操作，ADR-0028）在 /rpc 上只能调这些：工作区里的文件，
 #: 和它登记过的 SSH 主机上的文件。建会话、管主机、读 HOME 一律不行。
 WORKSPACE_TICKET_RPC_METHODS = frozenset({
-    "workspace_get",
+    "workspace_list", "workspace_get", "agent_capabilities", "git_status", "git_check_ignore",
     "fs_list", "fs_tree", "fs_grep", "fs_read", "fs_write", "fs_write_bytes",
     "fs_mkdir", "fs_rename", "fs_delete", "fs_extract_archive",
     "ssh_fs_list", "ssh_fs_tree", "ssh_fs_stat", "ssh_fs_read", "ssh_fs_read_chunk",
