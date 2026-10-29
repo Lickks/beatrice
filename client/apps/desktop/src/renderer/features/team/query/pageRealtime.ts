@@ -6,7 +6,7 @@
 import type { QueryKey } from '@tanstack/react-query';
 
 import type { Rule } from './realtime';
-import { autopilotKeys, quickActionKeys, squadKeys, skillKeys, templateKeys, vcsKeys } from './pageQueries';
+import { autopilotKeys, goalKeys, quickActionKeys, squadKeys, skillKeys, templateKeys, vcsKeys } from './pageQueries';
 
 const payloadOf = (event: { payload?: unknown }) => (event.payload ?? {}) as Record<string, unknown>;
 
@@ -47,4 +47,9 @@ export const PAGE_RULES: Rule[] = [
   // 小队成员忙不忙：运行和员工状态变了就重取（run:message 在总入口已忽略）
   { prefix: 'run:', state: true, keys: (s) => inSpace(s, squadKeys.statusAll) },
   { prefix: 'employee:', state: true, keys: (s) => inSpace(s, squadKeys.statusAll) },
+  { prefix: 'goal:', keys: (s) => inSpace(s, goalKeys.all) },
+  { prefix: 'goal_update:', keys: (s) => inSpace(s, goalKeys.all) },
+  { prefix: 'goal_kr:', keys: (s) => inSpace(s, goalKeys.all) },
+  // 目标详情里挂着任务的进度，任务变了详情跟着变（列表不带任务，不动）
+  { prefix: 'issue:', keys: (s) => inSpace(s, goalKeys.detailAll) },
 ];

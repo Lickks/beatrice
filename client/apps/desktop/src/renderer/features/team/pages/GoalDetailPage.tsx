@@ -6,6 +6,7 @@
  * 收到 `goal:*`、`goal_update:created`、`goal_kr:changed`、`issue:*` 或 reset 重取；本目标被删回列表。
  */
 import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Target } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -18,11 +19,10 @@ import { Textarea } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
-import { teamApi } from '../api';
+import { decodeTeamError, teamApi } from '../api';
 import { useBackLink, type BackLink } from '../components/backLink';
 import { revealBottom } from '../components/scrollFollow';
 import { TeamPage } from '../components/TeamPage';
-import { useTeamEvents } from '../events';
 import { CreateGoalDialog } from '../goals/CreateGoalDialog';
 import { GoalStalledTag, GoalStatusIcon, Sparkline } from '../goals/GoalBits';
 import {
@@ -37,7 +37,6 @@ import {
   GOAL_STATUS_LOOK,
   goalActions,
   goalProgress,
-  isGoalEvent,
   krSeries,
   type KrChange,
 } from '../goals/model';
@@ -45,6 +44,8 @@ import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
 import { ActorAvatar, useStatusLabel } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { teamQueryClient } from '../query/client';
+import { goalDetailOptions, goalKeys } from '../query/pageQueries';
 import { PropRow } from '../projects/controls';
 import { fmtCost, fmtTokens } from '../usage/model';
 import { useTeamMe } from '../useTeamMe';
@@ -92,8 +93,9 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   const confirm = useOptionalConfirmDialog();
   const catalog = useIssueCatalog();
   const me = useTeamMe();
-  const [goal, setGoal] = useState<GoalDetail | null>(null);
-  const [missing, setMissing] = useState(false);
+  const query = useQuery(goalDetailOptions(spaceId, goalId), teamQueryClient);
+  const goal: GoalDetail | null = query.data ?? null;
+  const missing = goal === null && query.isError;
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [comment, setComment] = useState('');
@@ -102,23 +104,13 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   const commentRef = useRef<HTMLDivElement>(null);
   const backLink = useBackLink(back);
 
-  const load = useCallback(() => {
-    return teamApi
-      .get<GoalDetail>(`/team/v1/goals/${encodeURIComponent(goalId)}`)
-      .then((g) => {
-        setGoal(g);
-        setMissing(false);
-      })
-      .catch(() => setMissing(true));
-  }, [goalId]);
+  /** 改完让这个目标的详情和列表一起重取 */
+  const load = useCallback(() => teamQueryClient.invalidateQueries({ queryKey: goalKeys.all(spaceId) }), [spaceId]);
+  // 正看着的目标被删了：事件让详情重取得到 404（旧数据还留着），回目标列表；一开始就取不到则显示「不存在」
+  const deleted = goal !== null && query.isError && decodeTeamError(query.error).status === 404;
   useEffect(() => {
-    void load();
-  }, [load]);
-  useTeamEvents((e) => {
-    const p = (e.payload ?? {}) as { goal_id?: string; goal?: { id?: string } };
-    if (e.type === 'goal:deleted' && (p.goal_id ?? p.goal?.id) === goalId) navigate(teamPath(spaceId, 'goals'));
-    else if (isGoalEvent(e.type) || (e.type.startsWith('issue:') && (!e.space_id || e.space_id === spaceId))) void load();
-  });
+    if (deleted) navigate(teamPath(spaceId, 'goals'));
+  }, [deleted, navigate, spaceId]);
 
   const act = async (path: string, body?: unknown) => {
     setBusy(true);

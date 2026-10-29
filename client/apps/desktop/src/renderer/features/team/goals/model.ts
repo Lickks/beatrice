@@ -2,11 +2,13 @@
  * 目标（第 32 项）：接口形状、状态外观、纯函数（分组、进度、走势点、按钮可见性、任务树）、列表钩子。
  * 接口见 server/control-plane/awb_cp/team/goals.py（契约 docs/plans/数字员工协作-契约.md 9.11）。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useCallback } from 'react';
 
-import { qs, teamApi } from '../api';
-import { useTeamEvents } from '../events';
+import { qs } from '../api';
 import type { ActorType, StatusCategory } from '../issues/types';
+import { teamQueryClient } from '../query/client';
+import { goalListOptions } from '../query/pageQueries';
 
 export const GOAL_STATUSES = ['planning', 'active', 'in_review', 'achieved', 'cancelled'] as const;
 export type GoalStatus = (typeof GOAL_STATUSES)[number];
@@ -232,29 +234,12 @@ export function fmtValue(value: number, unit: string): string {
   return unit === '%' ? `${n}%` : `${n} ${unit}`;
 }
 
-/** 团队空间的目标列表；收到 `goal:*` / `goal_update:created` / `goal_kr:changed` 或 reset 重取。 */
+/** 团队空间的目标列表；`goal:*` / `goal_update:*` / `goal_kr:*` 事件由实时同步失效。 */
 export function useGoals(spaceId: string, params: Record<string, string> = {}): { goals: TeamGoal[]; loaded: boolean; error: string; refresh: () => void } {
-  const [goals, setGoals] = useState<TeamGoal[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState('');
-  const query = qs(params);
-  const refresh = useCallback(() => {
-    if (!spaceId) return;
-    teamApi
-      .get<TeamGoal[]>(`/team/v1/spaces/${spaceId}/goals${query}`)
-      .then((list) => {
-        setGoals(Array.isArray(list) ? list : []);
-        setError('');
-      })
-      .catch((e: Error) => setError(e.message))
-      .finally(() => setLoaded(true));
-  }, [spaceId, query]);
-  useEffect(refresh, [refresh]);
-  useTeamEvents((e) => {
-    if (isGoalEvent(e.type) && (!e.space_id || e.space_id === spaceId)) refresh();
-  });
-  return { goals, loaded, error, refresh };
+  const query = useQuery(goalListOptions(spaceId, qs(params)), teamQueryClient);
+  const { refetch } = query;
+  const refresh = useCallback(() => void refetch(), [refetch]);
+  return { goals: query.data ?? NO_GOALS, loaded: !query.isPending, error: query.error?.message ?? '', refresh };
 }
 
-export const isGoalEvent = (type: string) =>
-  type === 'reset' || type.startsWith('goal:') || type === 'goal_update:created' || type === 'goal_kr:changed';
+const NO_GOALS: TeamGoal[] = [];

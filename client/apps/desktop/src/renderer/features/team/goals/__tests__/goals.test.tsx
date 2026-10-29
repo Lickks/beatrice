@@ -9,13 +9,7 @@ const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o && 'n' in o ? `${k}:${o.n}` : k), i18n: { language: 'zh-CN' } }),
 }));
-vi.mock('../../api', () => ({
-  teamApi: api,
-  qs: (p: Record<string, string>) => {
-    const parts = Object.entries(p).filter(([, v]) => v);
-    return parts.length ? `?${parts.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')}` : '';
-  },
-}));
+vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
@@ -254,6 +248,7 @@ describe('GoalDetailPage', () => {
     expect((await screen.findByTestId('goal-plan')).textContent).toBe('1. split work');
     await waitFor(() => expect(screen.getAllByRole('button', { name: 'action.confirmPlan' })).toHaveLength(2));
     cleanup();
+    teamQueryClient.clear();
     respond({ '/team/v1/goals/g1': detail({ status: 'planning', plan: 'x', proposer_id: 'u9' }) });
     renderAt('/team/s1/goals/g1');
     await screen.findByTestId('goal-plan');

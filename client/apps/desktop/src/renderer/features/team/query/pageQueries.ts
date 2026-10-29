@@ -9,6 +9,7 @@ import { queryOptions } from '@tanstack/react-query';
 
 import { decodeTeamError, qs, teamApi } from '../api';
 import type { Autopilot, AutopilotDelivery, AutopilotRun } from '../autopilots/autopilotData';
+import type { GoalDetail, TeamGoal } from '../goals/model';
 import type { Squad, SquadMember, SquadMemberStatus } from '../squads/squadData';
 import { mcpApi } from '../mcp/mcp';
 import type { EmployeeSkill, LocalSkill, SkillVersion, SkillVersionDetail, TeamSkill, TeamSkillDetail } from '../skills/skills';
@@ -284,4 +285,29 @@ export const squadStatusOptions = (spaceId: string, id: string) =>
     queryKey: squadKeys.status(spaceId, id),
     queryFn: async () => array(await teamApi.get<SquadMemberStatus[]>(`/team/v1/squads/${encodeURIComponent(id)}/members/status`)),
     enabled: !!spaceId && !!id,
+  });
+
+// ---------------------------------------------------------------------------
+// 目标
+// ---------------------------------------------------------------------------
+
+export const goalKeys = {
+  all: (spaceId: string) => ['workspaces', spaceId, 'goals'] as const,
+  /** query 是已经拼好的查询串（项目页只看自己项目的目标） */
+  list: (spaceId: string, query: string) => ['workspaces', spaceId, 'goals', 'list', query] as const,
+  detail: (spaceId: string, id: string) => ['workspaces', spaceId, 'goals', 'detail', id] as const,
+  detailAll: (spaceId: string) => ['workspaces', spaceId, 'goals', 'detail'] as const,
+};
+export const goalListOptions = (spaceId: string, query: string) =>
+  queryOptions({
+    queryKey: goalKeys.list(spaceId, query),
+    queryFn: async () => array(await teamApi.get<TeamGoal[]>(`${base(spaceId)}/goals${query}`)),
+    enabled: !!spaceId,
+  });
+export const goalDetailOptions = (spaceId: string, id: string) =>
+  queryOptions({
+    queryKey: goalKeys.detail(spaceId, id),
+    queryFn: () => teamApi.get<GoalDetail>(`/team/v1/goals/${encodeURIComponent(id)}`),
+    enabled: !!spaceId && !!id,
+    retry: retryUnlessGone,
   });
