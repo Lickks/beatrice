@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { decodeTeamError, teamApi } from '../../api';
 import { useTeamEvents } from '../../events';
 import type { TeamComment, TeamIssue, TeamRun, TeamSupplement, TimelineEntry } from '../types';
+import { RUN_MESSAGES_EVENT } from './runMessages';
 import { reuseEntries, upsertComment } from './timelineEdits';
 
 interface TimelineResult {
@@ -129,7 +130,7 @@ export function useIssueDetail(issueId: string) {
       }
       return;
     }
-    if (e.type.startsWith('run:') && e.type !== 'run:message' && pIssueId === issueId) {
+    if (e.type.startsWith('run:') && e.type !== RUN_MESSAGES_EVENT && pIssueId === issueId) {
       soon('runs', loadRuns);
       return;
     }

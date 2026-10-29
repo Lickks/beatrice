@@ -13,7 +13,7 @@
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { AlertCircle, ArrowDownUp, Ban, Check, ChevronDown, ChevronRight, Clock, Copy, ListFilter, Loader2, RotateCcw, ScrollText, Search, Square, X } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 
@@ -35,7 +35,6 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../../api';
-import { useTeamEvents } from '../../events';
 import { TeamMarkdown } from '../mentions';
 import { ActorAvatar } from '../pickers';
 import { isActiveRun, latestFailedRun, type TeamRun, type TeamRunMessage } from '../types';
@@ -45,6 +44,7 @@ import { RunFailureNotice, useFailure } from './RunFailureNotice';
 import { RunCostBars } from './RunCostBars';
 import { RunsDialog } from './RunsDialog';
 import { revealRetry } from './reveal';
+import { useRunMessages } from './runMessages';
 import { buildRunTimeline } from './runTimeline';
 import { EXECUTION_LOG_ID, hasUsage, runElapsedMs, runTokens, shortModel, useNow } from './runTime';
 
@@ -135,16 +135,21 @@ function RunStatusIcon({ status }: { status: TeamRun['status'] }) {
 
 const ICON_BUTTON = 'flex h-5 w-5 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]';
 
+/** 进行中的运行的用时：每秒走，只有它自己重渲染（不牵动整个日志） */
+function RunTimer({ run }: { run: TeamRun }) {
+  const { t: tc } = useTranslation();
+  const elapsed = runElapsedMs(run, useNow(true));
+  return elapsed != null ? <span data-run-timer>{formatSessionDuration(elapsed, tc)}</span> : null;
+}
+
 /** 一次运行一行（照 Multica 执行日志）：第一行 数字员工 · 触发来源 + 右侧状态（进行中的是跳动的用时，结束的是状态图标 + 费用），
  *  第二行微字 时间 · 用时 · tokens · 模型 / 失败原因。悬停（或键盘聚焦）时右侧换成 查看记录 / 停止 / 重试 三个图标。 */
 function RunRow({
   run,
-  now,
   onTranscript,
   actions,
 }: {
   run: TeamRun;
-  now: number;
   onTranscript: (run: TeamRun) => void;
   actions: ReturnType<typeof useRunActions>;
 }) {
@@ -154,7 +159,6 @@ function RunRow({
   const active = isActiveRun(run);
   const retryable = run.status === 'failed' || run.status === 'cancelled';
   const failed = run.status === 'failed' ? failure(run.failure_reason, run.error) : null;
-  const elapsed = active ? runElapsedMs(run, now) : null;
   const took = active ? null : runDuration(run);
   const priced = hasUsage(run);
   const detail = [
@@ -177,7 +181,7 @@ function RunRow({
             {active ? (
               <>
                 <RunStatusIcon status={run.status} />
-                {elapsed != null && <span data-run-timer>{formatSessionDuration(elapsed, tc)}</span>}
+                <RunTimer run={run} />
               </>
             ) : (
               <>
@@ -247,8 +251,8 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
   const actions = useRunActions(onChanged);
   const active = runs.filter(isActiveRun).sort(newestFirstOrder);
   const ended = runs.filter((r) => !isActiveRun(r)).sort(newestFirstOrder);
-  const now = useNow(active.length > 0);
-  const timeline = useMemo(() => buildRunTimeline(runs, now), [runs, now]);
+  // 日志里用到的合计、迷你柱都不随时间变（进行中的运行费用结束前是 0），不跟每秒的计时走
+  const timeline = useMemo(() => buildRunTimeline(runs, Date.now()), [runs]);
   const latest = ended.slice(0, LATEST_PAST_RUNS);
   const more = ended.length - latest.length;
   const summary = [t('summaryRuns', { count: runs.length }), timeline.pricedCount > 0 && fmtCost(timeline.totalCost)].filter(Boolean).join(' · ');
@@ -290,7 +294,7 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
         <>
           {runs.length === 0 && <p className="text-xs text-[var(--text-secondary)]">{t('empty')}</p>}
           {active.map((r) => (
-            <RunRow key={r.id} run={r} now={now} onTranscript={setTranscript} actions={actions} />
+            <RunRow key={r.id} run={r} onTranscript={setTranscript} actions={actions} />
           ))}
           {active.length > 0 && ended.length > 0 && <hr className="my-1 border-[var(--border-default)]" />}
           {ended.length > 0 && (
@@ -303,7 +307,7 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
               <RunCostBars timeline={timeline} onOpen={() => setRunsOpen(true)} />
               <p className="mt-2 text-[10px] text-[var(--text-tertiary)]">{t('latest')}</p>
               {latest.map((r) => (
-                <RunRow key={r.id} run={r} now={now} onTranscript={setTranscript} actions={actions} />
+                <RunRow key={r.id} run={r} onTranscript={setTranscript} actions={actions} />
               ))}
               {more > 0 && (
                 <button
@@ -529,7 +533,9 @@ export function buildTranscript(messages: TeamRunMessage[], run: TeamRun | null,
   const errors = new Set<string>(runError ? [runError] : []);
   for (const m of messages) if (m.type === 'error' && norm(m.content)) errors.add(norm(m.content));
   const shownErrors = new Set<string>();
-  for (const m of [...messages].sort((a, b) => a.seq - b.seq)) {
+  // 合并后的消息本来就按 seq 有序，只有乱序时才排
+  const ordered = messages.every((m, i) => i === 0 || messages[i - 1].seq <= m.seq) ? messages : [...messages].sort((a, b) => a.seq - b.seq);
+  for (const m of ordered) {
     const at = m.created_at;
     if (m.type === 'tool_use') {
       const item: TranscriptItem = { seq: m.seq, kind: 'tool', at, ...normalizeTool(m.tool ?? '', m.input, t) };
@@ -555,6 +561,29 @@ export function buildTranscript(messages: TeamRunMessage[], run: TeamRun | null,
     out.push({ seq: (out.at(-1)?.seq ?? 0) + 1, kind: 'text', at: run?.completed_at ?? undefined, content: result });
   }
   return out;
+}
+
+const sameItem = (a: TranscriptItem, b: TranscriptItem) =>
+  a.seq === b.seq && a.kind === b.kind && a.at === b.at && a.toolName === b.toolName && a.input === b.input && a.output === b.output && a.content === b.content && a.team === b.team;
+
+/** 重建事件列表后，内容没变的条目沿用上一次的对象，TranscriptRow 的 memo 才挡得住（一批新消息只重画新增和变了的几行） */
+export function reuseItems(prev: readonly TranscriptItem[], next: TranscriptItem[]): TranscriptItem[] {
+  if (!prev.length) return next;
+  const bySeq = new Map(prev.map((i) => [i.seq, i]));
+  return next.map((i) => {
+    const old = bySeq.get(i.seq);
+    return old && sameItem(old, i) ? old : i;
+  });
+}
+
+/** buildTranscript 加上条目复用：消息、运行、翻译函数变了才重建 */
+export function useTranscriptItems(messages: TeamRunMessage[], run: TeamRun | null, t: TFunction): TranscriptItem[] {
+  const prev = useRef<TranscriptItem[]>([]);
+  return useMemo(() => {
+    const next = reuseItems(prev.current, buildTranscript(messages, run, t));
+    prev.current = next;
+    return next;
+  }, [messages, run, t]);
 }
 
 function itemText(item: TranscriptItem): string {
@@ -609,7 +638,7 @@ function loadPrefs(): TranscriptPrefs {
   }
 }
 
-export function TranscriptRow({
+export const TranscriptRow = memo(function TranscriptRow({
   item,
   index,
   blockKey,
@@ -683,7 +712,44 @@ export function TranscriptRow({
       <div className="min-w-0 flex-1">{body}</div>
     </li>
   );
-}
+});
+
+/** 时间轴：每个事件一段，宽度按它到下一个事件的时长（最短也给一点，太长的压一压）；事件没变就不重画 */
+const TranscriptTimeline = memo(function TranscriptTimeline({
+  items,
+  completedMs,
+  onSeek,
+}: {
+  items: TranscriptItem[];
+  /** 运行结束时间；还在跑的是 null，最后一段算到事件列表变化的那一刻 */
+  completedMs: number | null;
+  onSeek: (seq: number) => void;
+}) {
+  const { t } = useTranslation('teamRuns');
+  const spans = useMemo(() => {
+    const endMs = completedMs ?? Date.now();
+    return items.map((item, i) => {
+      const a = time(item.at);
+      const b = time(items[i + 1]?.at) ?? endMs;
+      return Math.min(Math.max(a != null && b != null ? b - a : 1000, 1000), 120_000);
+    });
+  }, [items, completedMs]);
+  return (
+    <div className="flex h-2 w-full gap-px overflow-hidden rounded-full" role="group" aria-label={t('timeline')}>
+      {items.map((item, i) => (
+        <button
+          key={item.seq}
+          type="button"
+          aria-label={`${t('eventIndex', { n: i + 1 })} ${t(`kind.${item.kind}`)}`}
+          title={`${t('eventIndex', { n: i + 1 })} ${t(`kind.${item.kind}`)}`}
+          className={cn('h-full min-w-[3px] basis-0 hover:opacity-100', KIND_TONE[item.kind])}
+          style={{ flexGrow: spans[i] }}
+          onClick={() => onSeek(item.seq)}
+        />
+      ))}
+    </div>
+  );
+});
 
 export function RunTranscriptDialog({
   run,
@@ -699,7 +765,6 @@ export function RunTranscriptDialog({
   const { t: tc } = useTranslation();
   const failure = useFailure();
   const [detail, setDetail] = useState<TeamRun | null>(null);
-  const [messages, setMessages] = useState<TeamRunMessage[]>([]);
   const [prefs, setPrefs] = useState(loadPrefs);
   const { kinds, newestFirst } = prefs;
   const [query, setQuery] = useState('');
@@ -718,50 +783,53 @@ export function RunTranscriptDialog({
 
   useEffect(() => {
     setDetail(null);
-    setMessages([]);
     setQuery('');
     stick.current = true;
-    if (!runId) return;
-    loadDetail();
-    teamApi
-      .get<TeamRunMessage[]>(`/team/v1/runs/${runId}/messages?after=0`)
-      .then((list) => setMessages(Array.isArray(list) ? list : []))
-      .catch(() => {});
+    if (runId) loadDetail();
   }, [runId, loadDetail]);
-
-  useTeamEvents((e) => {
-    if (!runId) return;
+  const { messages } = useRunMessages(runId, true, (e) => {
     const p = (e.payload ?? {}) as Record<string, unknown>;
-    if (e.type === 'run:message' && p.run_id === runId) {
-      const m = p as unknown as TeamRunMessage;
-      setMessages((list) => (list.some((x) => x.seq === m.seq) ? list : [...list, m].sort((a, b) => a.seq - b.seq)));
-    } else if (e.type.startsWith('run:') && p.id === runId) {
-      loadDetail();
-    }
+    if (runId && e.type.startsWith('run:') && p.id === runId) loadDetail();
   });
 
   const view = detail ?? run;
-  const items = useMemo(() => buildTranscript(messages, view, t), [messages, view, t]);
+  const items = useTranscriptItems(messages, view, t);
+  /** 过滤 / 排序后要画的行，连同它在完整事件列表里的位置（编号、下一个事件的时间都按完整列表算） */
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = items.filter((i) => (!kinds.length || kinds.includes(i.kind)) && (!q || itemText(i).toLowerCase().includes(q)));
-    return newestFirst ? [...list].reverse() : list;
+    const list: { item: TranscriptItem; index: number }[] = [];
+    items.forEach((item, index) => {
+      if ((!kinds.length || kinds.includes(item.kind)) && (!q || itemText(item).toLowerCase().includes(q))) list.push({ item, index });
+    });
+    return newestFirst ? list.reverse() : list;
   }, [items, kinds, query, newestFirst]);
   const live = view ? isActiveRun(view) : false;
   useLayoutEffect(() => {
     const el = listRef.current;
     if (el && live && !newestFirst && stick.current) el.scrollTop = el.scrollHeight;
   }, [shown, live, newestFirst]);
-  const updatePrefs = (next: Partial<TranscriptPrefs>) =>
-    setPrefs((p) => {
-      const merged = { ...p, ...next };
-      try {
-        localStorage.setItem(PREFS_KEY, JSON.stringify(merged));
-      } catch {
-        // 存不了就只在这次打开里生效
-      }
-      return merged;
-    });
+  const updatePrefs = useCallback(
+    (next: Partial<TranscriptPrefs>) =>
+      setPrefs((p) => {
+        const merged = { ...p, ...next };
+        try {
+          localStorage.setItem(PREFS_KEY, JSON.stringify(merged));
+        } catch {
+          // 存不了就只在这次打开里生效
+        }
+        return merged;
+      }),
+    [],
+  );
+  /** 点时间轴上的一段：清掉过滤，滚到那个事件（引用稳定，时间轴的 memo 才有用） */
+  const seek = useCallback(
+    (seq: number) => {
+      updatePrefs({ kinds: [] });
+      setQuery('');
+      requestAnimationFrame(() => listRef.current?.querySelector(`[data-seq="${seq}"]`)?.scrollIntoView({ block: 'center' }));
+    },
+    [updatePrefs],
+  );
   const toggleKind = (k: TranscriptKind) => updatePrefs({ kinds: kinds.includes(k) ? kinds.filter((x) => x !== k) : [...kinds, k] });
   if (!view) return <Dialog.Root open={false} />;
 
@@ -774,22 +842,11 @@ export function RunTranscriptDialog({
     startMs != null && endMs != null && t('meta.took', { duration: formatSessionDuration(Math.max(0, endMs - startMs), tc) }),
     t('meta.events', { count: items.length }),
   ].filter(Boolean);
-  // 时间轴：每个事件一段，宽度按它到下一个事件的时长（最短也给一点，太长的压一压）
-  const spans = items.map((item, i) => {
-    const a = time(item.at);
-    const b = time(items[i + 1]?.at) ?? endMs;
-    return Math.min(Math.max(a != null && b != null ? b - a : 1000, 1000), 120_000);
-  });
   const copyAll = () =>
     void navigator.clipboard
       ?.writeText(items.map((it, i) => `#${i + 1} [${t(`kind.${it.kind}`)}]\n${itemText(it)}`).join('\n\n'))
       .then(() => toast.success(t('copied')))
       .catch(() => {});
-  const seek = (seq: number) => {
-    updatePrefs({ kinds: [] });
-    setQuery('');
-    requestAnimationFrame(() => listRef.current?.querySelector(`[data-seq="${seq}"]`)?.scrollIntoView({ block: 'center' }));
-  };
   const statusTone =
     view.status === 'failed'
       ? 'bg-[var(--error-bg)] text-[var(--error-fg)]'
@@ -875,21 +932,7 @@ export function RunTranscriptDialog({
             )}
           </div>
           <RunSkillVersions spaceId={view.space_id} versions={view.skill_versions} />
-          {items.length > 0 && (
-            <div className="flex h-2 w-full gap-px overflow-hidden rounded-full" role="group" aria-label={t('timeline')}>
-              {items.map((item, i) => (
-                <button
-                  key={item.seq}
-                  type="button"
-                  aria-label={`${t('eventIndex', { n: i + 1 })} ${t(`kind.${item.kind}`)}`}
-                  title={`${t('eventIndex', { n: i + 1 })} ${t(`kind.${item.kind}`)}`}
-                  className={cn('h-full min-w-[3px] basis-0 hover:opacity-100', KIND_TONE[item.kind])}
-                  style={{ flexGrow: spans[i] }}
-                  onClick={() => seek(item.seq)}
-                />
-              ))}
-            </div>
-          )}
+          {items.length > 0 && <TranscriptTimeline items={items} completedMs={time(view.completed_at ?? undefined)} onSeek={seek} />}
           {failed && (
             // 和 Solo 的错误卡片同一个组件：原因人话、处理建议、重试、报错原文
             <ErrorNotice
@@ -928,19 +971,16 @@ export function RunTranscriptDialog({
             className="flex min-h-0 flex-1 flex-col gap-1 overflow-auto empty:hidden"
             aria-label={t('transcript')}
           >
-            {shown.map((item) => {
-              const i = items.indexOf(item);
-              return (
-                <TranscriptRow
-                  key={item.seq}
-                  item={item}
-                  index={i + 1}
-                  blockKey={blockKey}
-                  active={active}
-                  nextAt={items[i + 1]?.at ?? view.completed_at ?? undefined}
-                />
-              );
-            })}
+            {shown.map(({ item, index }) => (
+              <TranscriptRow
+                key={item.seq}
+                item={item}
+                index={index + 1}
+                blockKey={blockKey}
+                active={active}
+                nextAt={items[index + 1]?.at ?? view.completed_at ?? undefined}
+              />
+            ))}
             {items.length === 0 && !failed && (
               <li className="py-4 text-xs text-[var(--text-secondary)]">{active ? t('waiting') : t('noMessages')}</li>
             )}

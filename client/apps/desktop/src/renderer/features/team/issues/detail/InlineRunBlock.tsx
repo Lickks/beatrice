@@ -5,30 +5,35 @@
  * 底部「打开完整日志」打开执行记录弹窗。运行失败且时间线里没有对应的「运行报错」系统评论时给「重试」
  * （有系统评论的由它给重试入口，这里不重复）。
  *
- * 步骤只在运行中或展开时才拉（`/runs/{id}/messages?after=0`），之后自己订阅 `run:message` 按 seq 合并；
- * `useIssueDetail` 的 handler 故意忽略 `run:message`，所以不在那里接。
+ * 步骤只在运行中或展开时才拉（`/runs/{id}/messages?after=0`），之后自己订阅 `run:messages` 按 seq 合并（见 runMessages.ts）；
+ * `useIssueDetail` 的 handler 故意忽略 `run:messages`，所以不在那里接。
  */
 import { AlertCircle, ChevronRight, Clock, ExternalLink, Loader2, RotateCcw, Square } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
-import { teamApi } from '../../api';
-import { useTeamEvents } from '../../events';
 import { ActorAvatar } from '../pickers';
-import { isActiveRun, type TeamRun, type TeamRunMessage } from '../types';
-import { buildTranscript, RunTranscriptDialog, TranscriptRow, useRunActions, type TranscriptItem } from './ExecutionLog';
+import { isActiveRun, type TeamRun } from '../types';
+import { RunTranscriptDialog, TranscriptRow, useRunActions, useTranscriptItems, type TranscriptItem } from './ExecutionLog';
 import { useFailure } from './RunFailureNotice';
+import { useRunMessages } from './runMessages';
 import { runElapsedMs, useNow } from './runTime';
 
 const STEP_PAGE = 12;
 
-function mergeMessages(list: TeamRunMessage[], more: TeamRunMessage[]): TeamRunMessage[] {
-  const seen = new Set(list.map((m) => m.seq));
-  const fresh = more.filter((m) => !seen.has(m.seq));
-  return fresh.length ? [...list, ...fresh].sort((a, b) => a.seq - b.seq) : list;
+/** 进行中的运行的用时：每秒走，只有它自己重渲染（步骤列表不跟着重画） */
+function InlineTimer({ run }: { run: TeamRun }) {
+  const { t: tc } = useTranslation();
+  const elapsed = runElapsedMs(run, useNow(isActiveRun(run)));
+  if (elapsed == null) return null;
+  return (
+    <span className="shrink-0 tabular-nums text-[var(--text-secondary)]" data-inline-timer>
+      {formatSessionDuration(elapsed, tc)}
+    </span>
+  );
 }
 
 const firstLine = (text: string | undefined) => (text ?? '').split('\n').find((l) => l.trim())?.trim().slice(0, 140) ?? '';
@@ -61,43 +66,20 @@ export function inlineRunsOf(runs: TeamRun[], sourceRunIds: ReadonlySet<string>)
 
 export function InlineRunBlock({ run, onChanged }: { run: TeamRun; onChanged: () => void }) {
   const { t } = useTranslation('teamRuns');
-  const { t: tc } = useTranslation();
   const failure = useFailure();
   const actions = useRunActions(onChanged);
   const active = isActiveRun(run);
-  const now = useNow(active);
   const [expanded, setExpanded] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [limit, setLimit] = useState(STEP_PAGE);
-  const [messages, setMessages] = useState<TeamRunMessage[]>([]);
-  const [load, setLoad] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
-
-  const fetchMessages = useCallback(() => {
-    setLoad('loading');
-    teamApi
-      .get<TeamRunMessage[]>(`/team/v1/runs/${run.id}/messages?after=0`)
-      .then((list) => {
-        setMessages((cur) => mergeMessages(cur, Array.isArray(list) ? list : []));
-        setLoad('done');
-      })
-      .catch(() => setLoad('error'));
-  }, [run.id]);
-  // 运行中或展开才拉；进行中的运行之后靠 run:message 推
-  const wanted = run.status === 'running' || expanded;
-  useEffect(() => {
-    if (wanted && load === 'idle') fetchMessages();
-  }, [wanted, load, fetchMessages]);
-  useTeamEvents((e) => {
-    if (e.type !== 'run:message') return;
-    const m = e.payload as unknown as TeamRunMessage | undefined;
-    if (m?.run_id === run.id) setMessages((cur) => mergeMessages(cur, [m]));
-  });
+  // 运行中或展开才拉；进行中的运行之后靠 run:messages 推
+  const { messages, load, reload: fetchMessages } = useRunMessages(run.id, run.status === 'running' || expanded);
   useEffect(() => {
     if (actions.failures) setStopping(false);
   }, [actions.failures]);
 
-  const items = useMemo(() => buildTranscript(messages, run, t), [messages, run, t]);
+  const items = useTranscriptItems(messages, run, t);
   const failed = run.status === 'failed' ? failure(run.failure_reason, run.error) : null;
   const headline = failed
     ? failed.label
@@ -108,7 +90,6 @@ export function InlineRunBlock({ run, onChanged }: { run: TeamRun; onChanged: ()
         : run.status === 'waiting_local_directory'
           ? t('inline.waitingDirectory')
           : (stepSummary(items, t as (key: string) => string) ?? t('inline.waitingResponse'));
-  const elapsed = runElapsedMs(run, now);
   const stepLabel = items.length > 0 ? t('inline.steps', { count: items.length }) : '';
   const shown = items.slice(-limit);
   const iconButton =
@@ -139,11 +120,7 @@ export function InlineRunBlock({ run, onChanged }: { run: TeamRun; onChanged: ()
             {headline}
           </span>
         </span>
-        {elapsed != null && (
-          <span className="shrink-0 tabular-nums text-[var(--text-secondary)]" data-inline-timer>
-            {formatSessionDuration(elapsed, tc)}
-          </span>
-        )}
+        <InlineTimer run={run} />
         {active && (
           <button
             type="button"

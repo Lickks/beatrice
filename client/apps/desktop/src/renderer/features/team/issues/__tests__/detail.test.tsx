@@ -530,7 +530,9 @@ describe('run transcript', () => {
     Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 1000 });
     Object.defineProperty(list, 'clientHeight', { configurable: true, value: 200 });
     const push = (seq: number) =>
-      act(() => live.handler({ type: 'run:message', payload: { ...msg({ seq, type: 'text', content: `m${seq}` }), run_id: 'l1' } }));
+      act(() =>
+        live.handler({ type: 'run:messages', payload: { run_id: 'l1', issue_id: 'i1', chat_id: null, messages: [{ ...msg({ seq, type: 'text', content: `m${seq}` }), run_id: 'l1' }] } }),
+      );
     // 停在底部：新步骤来了跟到底
     list.scrollTop = 800;
     fireEvent.scroll(list);

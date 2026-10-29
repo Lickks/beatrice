@@ -17,7 +17,7 @@
  * 员工只在输入框的 pill 里出现（不带引擎名）。
  */
 import { ArrowLeft, Bot, MoreHorizontal, Pencil, Settings2, X } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -32,14 +32,14 @@ import { decodeTeamError } from '../api';
 import { commentDrafts, draftKeys, useCommentDraft } from '../comments/drafts';
 import { MentionChip } from '../comments/MentionChip';
 import { Skeleton } from '../components/LoadStates';
-import { useTeamEvents } from '../events';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import type { TeamEmployee } from '../employees/types';
 import { AttachmentCards, PreviewSequenceProvider, type UploadedBlob } from '../issues/attachments';
 import { isThumbnailable } from '../issues/previewKind';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
+import { useRunMessages } from '../issues/detail/runMessages';
 import { RunFailureNotice, useFailure } from '../issues/detail/RunFailureNotice';
-import type { TeamRun, TeamRunMessage } from '../issues/types';
+import type { TeamRun } from '../issues/types';
 import { EmployeeHoverCard } from '../members/MemberBits';
 import { teamPath } from '../nav';
 import { ChatComposer } from './ChatComposer';
@@ -60,7 +60,7 @@ import {
 } from './model';
 import { usableEmployees } from './useChatData';
 
-function MessageBubble({
+const MessageBubble = memo(function MessageBubble({
   m,
   who,
   onDetails,
@@ -70,8 +70,8 @@ function MessageBubble({
   /** 回这条的数字员工：失败卡片按能不能改它给「换模型分组」或「复制给管理员」 */
   who?: { id: string; name: string; canManage: boolean };
   onDetails: (runId: string) => void;
-  /** 最后一条是失败回复、没有在跑的一轮时给：重跑这一轮 */
-  onRetry?: () => void;
+  /** 最后一条是失败回复、没有在跑的一轮时给：重跑这一轮（引用要稳定，气泡的 memo 才挡得住打字时的整窗重渲染） */
+  onRetry?: (runId: string) => void;
 }) {
   const { t } = useTranslation('teamChat');
   const failure = useFailure();
@@ -123,7 +123,7 @@ function MessageBubble({
           employee={{ id: who?.id ?? '', name: who?.name ?? '' }}
           canManage={who?.canManage ?? false}
           message={`${t('failure.generic')} · ${f.label}`}
-          onRetry={onRetry}
+          onRetry={onRetry && m.run_id ? () => onRetry(m.run_id!) : undefined}
         />
       ) : stopped ? (
         <p className="text-13 text-[var(--text-tertiary)]">{t('message.stopped')}</p>
@@ -134,6 +134,15 @@ function MessageBubble({
       {!stopped && !failed && <ReplyFooter elapsedMs={m.elapsed_ms} text={m.content} />}
     </div>
   );
+});
+
+/** 输入框：草稿订阅在这一层，打字只重渲染它自己，不牵动上面的整串消息 */
+function DraftChatComposer({
+  draftKey,
+  ...props
+}: Omit<ComponentProps<typeof ChatComposer>, 'value' | 'attachments'> & { draftKey: string }) {
+  const draft = useCommentDraft(draftKey);
+  return <ChatComposer {...props} value={draft.content} attachments={draft.attachments} />;
 }
 
 /** 切到 / 打开一个对话、历史还没回来时的占位（照 Multica ChatMessageSkeleton：左边三行、右边一个气泡、再三行） */
@@ -207,14 +216,10 @@ export function ChatWindow({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [pending, setPending] = useState<ChatPending | null>(null);
-  const [runMessages, setRunMessages] = useState<TeamRunMessage[]>([]);
   // 输入框草稿按对话存（新对话一份、任务页分栏的新对话一份）；对话 id 在第一条消息发出时才有，所以写入始终跟着当前的 key
   const draftKey = draftKeys.chat(spaceId, chatId ?? (dock ? 'new:dock' : 'new'));
   const draftKeyRef = useRef(draftKey);
   draftKeyRef.current = draftKey;
-  const draft = useCommentDraft(draftKey);
-  const input = draft.content;
-  const attachments = draft.attachments;
   const setInput = useCallback((v: string | ((prev: string) => string)) => {
     const key = draftKeyRef.current;
     commentDrafts.setContent(key, typeof v === 'function' ? v(commentDrafts.get(key).content) : v);
@@ -304,14 +309,6 @@ export function ChatWindow({
     if (chatId && chat?.has_unread) void chatApi.read(chatId).catch(() => {});
   }, [chatId, chat?.has_unread]);
 
-  useEffect(() => {
-    setRunMessages([]);
-    if (headRun)
-      chatApi
-        .runMessages(headRun)
-        .then((list) => setRunMessages(Array.isArray(list) ? list : []))
-        .catch(() => {});
-  }, [headRun]);
 
   // 翻附件的顺序：对话里每条消息的附件，按消息先后
   const attachmentSequence = useMemo(() => messages.flatMap((m) => m.attachments), [messages]);
@@ -331,7 +328,7 @@ export function ChatWindow({
     return () => follow.disconnect();
   }, [empty]);
 
-  useTeamEvents((e) => {
+  const { messages: runMessages } = useRunMessages(headRun, true, (e) => {
     if (!chatId) return;
     const p = (e.payload ?? {}) as Record<string, unknown>;
     if (e.type === 'reset') {
@@ -345,9 +342,6 @@ export function ChatWindow({
       }
       if (e.type === 'chat:message' || e.type === 'chat:done') reload();
       if (e.type === 'chat:done') setRestoreTick((n) => n + 1);
-    } else if (e.type === 'run:message' && p.run_id === headRun) {
-      const m = p as unknown as TeamRunMessage;
-      setRunMessages((list) => (list.some((x) => x.seq === m.seq) ? list : [...list, m]));
     } else if (e.type.startsWith('run:') && p.chat_id === chatId) loadPending();
   });
 
@@ -405,10 +399,11 @@ export function ChatWindow({
   };
 
   const send = async () => {
-    const content = input.trim();
+    const draft = commentDrafts.get(draftKeyRef.current);
+    const content = draft.content.trim();
     if (!content || sending || blocked) return;
     const body = firstRef ? withIssueRef(firstRef, content) : content;
-    const files = attachments;
+    const files = draft.attachments;
     setSending(true);
     setInput('');
     setAttachments([]);
@@ -474,16 +469,19 @@ export function ChatWindow({
     }
   };
 
-  const retry = async (runId: string) => {
-    setError(null);
-    stuck.current = true;
-    try {
-      await chatApi.retry(runId);
-      loadPending();
-    } catch (e) {
-      setError(decodeTeamError(e).message);
-    }
-  };
+  const retry = useCallback(
+    async (runId: string) => {
+      setError(null);
+      stuck.current = true;
+      try {
+        await chatApi.retry(runId);
+        loadPending();
+      } catch (e) {
+        setError(decodeTeamError(e).message);
+      }
+    },
+    [loadPending],
+  );
 
   const { enabled: predictionEnabled } = usePromptRecommendationPreference();
   const lastMessage = messages[messages.length - 1];
@@ -509,23 +507,29 @@ export function ChatWindow({
   const avatar = chat?.employee_avatar ?? employee?.avatar ?? '';
   const empId = chat?.employee_id ?? employee?.id;
   const { starters: shownStarters } = useShownStarters(employee?.starters);
-  const openDetails = (runId: string) =>
-    setTranscript({
-      id: runId,
-      employee_name: name,
-      status: 'running',
-      created_at: '',
-    } as unknown as TeamRun);
+  const openDetails = useCallback(
+    (runId: string) =>
+      setTranscript({
+        id: runId,
+        employee_name: name,
+        status: 'running',
+        created_at: '',
+      } as unknown as TeamRun),
+    [name],
+  );
+  const who = useMemo(
+    () => (empId ? { id: empId, name, canManage: Boolean(employee?.can_manage) } : undefined),
+    [empId, name, employee?.can_manage],
+  );
   const title = chat ? chat.title || t('untitled') : t('window.newChat');
 
   const composer = (
-    <ChatComposer
+    <DraftChatComposer
+      draftKey={draftKey}
       spaceId={spaceId}
-      value={input}
       onChange={setInput}
       focusRequest={focusRequest}
       prediction={prediction}
-      attachments={attachments}
       onAttachments={setAttachments}
       name={name}
       avatar={avatar}
@@ -748,13 +752,9 @@ export function ChatWindow({
                   <MessageBubble
                     key={m.id}
                     m={m}
-                    who={empId ? { id: empId, name, canManage: Boolean(employee?.can_manage) } : undefined}
+                    who={who}
                     onDetails={openDetails}
-                    onRetry={
-                      i === messages.length - 1 && m.failure_reason && m.run_id && !headRun && !blocked
-                        ? () => void retry(m.run_id!)
-                        : undefined
-                    }
+                    onRetry={i === messages.length - 1 && m.failure_reason && m.run_id && !headRun && !blocked ? retry : undefined}
                   />
                 ))}
                 {optimistic && (

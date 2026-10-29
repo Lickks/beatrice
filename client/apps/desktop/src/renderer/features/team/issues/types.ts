@@ -340,6 +340,8 @@ export interface TeamRunMessage {
   input: unknown;
   output: string | null;
   created_at?: string;
+  /** 实时事件里这条的 content / output 被服务端截断（或 input 被丢掉）；全文用 `?after=` 补拉 */
+  truncated?: boolean;
 }
 
 export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = [
