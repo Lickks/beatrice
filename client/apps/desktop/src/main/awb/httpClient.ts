@@ -62,7 +62,7 @@ type AwbRefresh = () => Promise<unknown>;
 
 /**
  * Ceiling applied to every `rpc()` call that does not ask for its own budget.
- * Heavy RPCs (`ssh_fs_tree` / `ssh_fs_grep`) pass a larger node-aware value;
+ * Heavy RPCs (`ssh_fs_tree` / `fs_grep`) pass a larger node-aware value;
  * everything else just needs to stop spinning forever.
  */
 export const DEFAULT_RPC_TIMEOUT_MS = 600_000;

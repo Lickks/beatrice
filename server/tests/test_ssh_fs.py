@@ -196,15 +196,6 @@ class SshFsForwardingTests(unittest.TestCase):
             ],
         )
 
-    def test_grep_forwards_pattern(self) -> None:
-        self.router.ssh_fs_grep(
-            self.ctx, {"host": "web-1", "path": "/srv", "pattern": "boom", "max_matches": 10}
-        )
-        self.assertEqual(
-            self.calls[0][1],
-            {"host": "web-1", "path": "/srv", "pattern": "boom", "max_matches": 10},
-        )
-
     def test_host_is_required(self) -> None:
         for method in (
             self.router.ssh_fs_list,
@@ -213,7 +204,6 @@ class SshFsForwardingTests(unittest.TestCase):
             self.router.ssh_fs_read,
             self.router.ssh_fs_read_chunk,
             self.router.ssh_fs_write,
-            self.router.ssh_fs_grep,
         ):
             with self.assertRaises(RpcError) as raised:
                 method(self.ctx, {"path": "/srv/app"})
@@ -245,7 +235,6 @@ class SshFsForwardingTests(unittest.TestCase):
             "ssh_fs_mkdir",
             "ssh_fs_rename",
             "ssh_fs_delete",
-            "ssh_fs_grep",
         ):
             self.assertIn(name, self.router._methods)
 

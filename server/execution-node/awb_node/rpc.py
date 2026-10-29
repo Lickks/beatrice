@@ -171,7 +171,6 @@ class RpcRouter:
             "ssh_fs_mkdir": self.ssh_fs_mkdir,
             "ssh_fs_rename": self.ssh_fs_rename,
             "ssh_fs_delete": self.ssh_fs_delete,
-            "ssh_fs_grep": self.ssh_fs_grep,
             "skill_read": self.skill_read,
             "skill_list_files": self.skill_list_files,
             "skill_write": self.skill_write,
@@ -2140,9 +2139,6 @@ class RpcRouter:
         """Delete a remote file, symlink, or whole directory tree."""
         self._require_ssh_upload()
         return self._ssh_fs(ctx, "fs_delete", params, ("path",))
-
-    def ssh_fs_grep(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        return self._ssh_fs(ctx, "fs_grep", params, ("path", "pattern", "max_matches"))
 
     # ── beatrice_ssh: per-session default target ──────────────────────────────
 

@@ -120,14 +120,14 @@ describe('AwbHttpClient.rpc (node direct)', () => {
     server = started.server;
     const client = new AwbHttpClient(started.baseUrl, 'token');
     const error = await client
-      .rpc('ssh_fs_grep', {}, { timeoutMs: 50 })
+      .rpc('ssh_fs_tree', {}, { timeoutMs: 50 })
       .then(() => null)
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(AwbHttpError);
     const awbError = error as AwbHttpError;
     expect(awbError.name).toBe('AwbHttpError');
     expect(awbError.code).toBe('rpc_timeout');
-    expect(awbError.message).toContain('ssh_fs_grep');
+    expect(awbError.message).toContain('ssh_fs_tree');
     expect(awbError.message).toContain('50ms');
   });
 
@@ -142,7 +142,7 @@ describe('AwbHttpClient.rpc (node direct)', () => {
     server = started.server;
     const client = new AwbHttpClient(started.baseUrl, 'token');
     const error = await client
-      .rpc('ssh_fs_grep', {}, { timeoutMs: 30 })
+      .rpc('ssh_fs_tree', {}, { timeoutMs: 30 })
       .then(() => null)
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(AwbHttpError);
