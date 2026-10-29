@@ -374,7 +374,9 @@
       "runtime_skills": "Disabled workspace skills"
     },
     "unset": "(not set)",
-    "workspaceOpen": "opened the workspace as the employee"
+    "workspaceOpen": "opened the workspace as the employee",
+    "workspaceDir": "{{target}} 열기",
+    "workspaceTerminal": "{{target}}에서 터미널 열기"
   },
   "quota": {
     "unknown": "Unknown",
@@ -536,14 +538,14 @@
     "loadFailedDefault": "디지털 직원 목록을 가져오는 중 오류가 발생했습니다."
   },
   "workspace": {
-    "hint": "Browse and edit this digital employee's working directories and open a terminal as the employee. For SSH projects you see the project directory on the remote machine. Each visit is recorded in its History. Directories are cleaned up a day after a task is done; only the ones still there are listed.",
+    "hint": "디지털 직원의 권한으로 작업 디렉터리를 보고 수정하며 터미널을 열 수 있습니다. 들어간 디렉터리와 연 터미널은 「변경 기록」에 남습니다. 이슈·목표가 닫히거나 대화가 보관된 지 하루가 지나면 디렉터리는 자동으로 정리됩니다.",
     "loading": "Opening workspace…",
     "loadFailed": "Couldn't open the workspace",
     "refresh": "Refresh",
-    "empty": "No working directories yet. They appear here once the employee works on a task or a chat.",
+    "empty": "아직 작업 디렉터리도 등록된 SSH 호스트도 없습니다. 작업을 할당하거나 대화하면 여기에 작업 디렉터리가 나타납니다.",
     "listLabel": "Working directories",
     "running": "Running",
-    "runningWarning": "The employee is working in this directory right now; your changes may conflict with it.",
+    "runningWarning": "지금 이 디렉터리에서 작업 중입니다. 변경 내용이 충돌할 수 있습니다.",
     "chatTitle": "Chat: {{title}}",
     "goalTitle": "Goal: {{title}}",
     "untitled": "Untitled",
@@ -552,6 +554,20 @@
     "scratch": "Server scratch directory",
     "terminal": "Terminal",
     "openTerminal": "Open terminal",
-    "closeTerminal": "Close terminal"
+    "closeTerminal": "Close terminal",
+    "serverProject": "Server의 프로젝트 디렉터리",
+    "idle": "유휴 · {{when}} 실행",
+    "closed": "닫힘",
+    "archived": "보관됨",
+    "cleanupAt": "약 {{when}} 정리",
+    "cleanupSoon": "곧 정리",
+    "hostLoading": "{{host}}에 연결하는 중…",
+    "hostFailed": "{{host}}에 연결할 수 없음: {{message}}",
+    "groups": {
+      "project": "프로젝트",
+      "host": "SSH 호스트",
+      "task": "작업과 대화",
+      "other": "기타"
+    }
   }
 }

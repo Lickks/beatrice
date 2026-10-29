@@ -1125,6 +1125,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
       runId?: string | null,
     ): Promise<import('../shared/awbProfile').EmployeeWorkspaceOpenResult> =>
       ipcRenderer.invoke('team:openEmployeeWorkspace', employeeId, runId ?? null),
+    /** 数字员工在某台 SSH 主机上的家目录（工位里浏览主机的起点） */
+    employeeSshHome: (employeeId: string, host: string): Promise<string> =>
+      ipcRenderer.invoke('team:employeeSshHome', employeeId, host),
     openBlob: (blobId: string, filename: string): Promise<{ path: string }> =>
       ipcRenderer.invoke('team:openBlob', blobId, filename),
     saveBlob: (blobId: string, filename: string): Promise<{ canceled: boolean; path?: string }> =>

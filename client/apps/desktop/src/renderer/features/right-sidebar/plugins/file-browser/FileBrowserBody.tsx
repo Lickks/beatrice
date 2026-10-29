@@ -140,9 +140,11 @@ interface FileBrowserBodyProps {
   /** 宿主 tab 是否激活（Shell 传入）。只用于文件树滚动位置的恢复时机；
    *  隐藏 tab 的行渲染由虚拟化的 0 视口自然跳过，不需要门控。 */
   active?: boolean;
+  /** 文件树放哪边。右侧栏里放右边；整页（如数字员工「工位」）放左边，从左往右读是树 → 正文。 */
+  treeSide?: 'left' | 'right';
 }
 
-export function FileBrowserBody({ state, ctx, active }: FileBrowserBodyProps) {
+export function FileBrowserBody({ state, ctx, active, treeSide }: FileBrowserBodyProps) {
   if (!ctx.workdir) {
     return <NoWorkdirPlaceholder />;
   }
@@ -152,6 +154,7 @@ export function FileBrowserBody({ state, ctx, active }: FileBrowserBodyProps) {
       ctx={ctx}
       workdir={ctx.workdir}
       active={active}
+      treeSide={treeSide}
     />
   );
 }
@@ -166,6 +169,7 @@ function FileBrowserBodyWithWorkdir({
   ctx,
   workdir,
   active,
+  treeSide = 'right',
 }: FileBrowserBodyProps & { workdir: string }) {
   const { t } = useTranslation();
   const { confirm: confirmDialog } = useConfirmDialog();
@@ -258,6 +262,7 @@ function FileBrowserBodyWithWorkdir({
   } = useSessionScopedTreeWidth({
     sessionId: ctx.sessionId,
     dynamicTreeMax,
+    invert: treeSide === 'right',
   });
 
   const handleSelectFile = useCallback(
@@ -814,6 +819,7 @@ function FileBrowserBodyWithWorkdir({
       ref={containerRef}
       className={cn(
         'relative flex h-full min-h-0 w-full overflow-hidden',
+        treeSide === 'left' && 'flex-row-reverse',
         // 拖拽中全局禁用文本选中 + 强制 col-resize 光标(防止经过文件树/编辑器时
         // 光标跳变)。
         isTreeDragging && 'cursor-col-resize select-none',

@@ -25,12 +25,24 @@ export interface EmployeeWorkspaceEntry {
   identifier: string | null;
   running: boolean;
   last_run_at: string | null;
+  /** 节点预计回收这个目录的时间（任务 / 目标关闭、对话归档后 24 小时）；不会被回收的为 null */
+  cleanup_at: string | null;
   ssh: { host: string; dir: string } | null;
+  /** Server 上有没有它的目录；没跑过任务的 SSH 项目只有远程目录 */
+  scratch: boolean;
+}
+
+/** 员工 `~/.ssh` 里登记的主机，工位里从远程账号的家目录开始浏览 */
+export interface EmployeeSshHost {
+  id: string;
+  user: string;
+  host: string;
 }
 
 export interface EmployeeWorkspaceOpenResult {
   remoteHostId: string;
   workspaces: EmployeeWorkspaceEntry[];
+  sshHosts: EmployeeSshHost[];
   /** 从某次运行打开时，那次运行所在的工作区和子目录 */
   focus: { workspace: string; path: string } | null;
 }

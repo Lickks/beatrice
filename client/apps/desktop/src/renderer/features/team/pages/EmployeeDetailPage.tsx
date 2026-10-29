@@ -299,7 +299,8 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
         ))}
       </nav>
       <div className="px-6 py-5">
-        <div className={TAB_BODY}>
+        {/* 工位是三栏的文件浏览，撑满详情页宽度 */}
+        <div className={cn(TAB_BODY, tab === 'workspace' && 'max-w-none')}>
           {tab === 'overview' && (
             <>
               <RunsOverview runs={runs} loaded={runsLoaded} spaceId={spaceId} onOpen={setTranscript} onShowAll={() => setTab('runs')} />

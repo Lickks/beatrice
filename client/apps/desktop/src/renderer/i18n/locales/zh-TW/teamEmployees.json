@@ -374,7 +374,9 @@
       "runtime_skills": "停用的工位 Skill"
     },
     "unset": "（未設定）",
-    "workspaceOpen": "以數位員工的身分開啟了它的工位"
+    "workspaceOpen": "以數位員工的身分開啟了它的工位",
+    "workspaceDir": "開啟了 {{target}}",
+    "workspaceTerminal": "在 {{target}} 開了終端機"
   },
   "quota": {
     "unknown": "未知",
@@ -535,11 +537,11 @@
     "loadFailedDefault": "取得數字員工列表時發生錯誤。"
   },
   "workspace": {
-    "hint": "以數位員工的身分查看和修改它的工作目錄、開終端機，SSH 專案看的是遠端機器上的專案目錄。每次開啟都會記進它的「歷史」。任務完成一天後目錄會被自動清理，這裡只列還在的。",
+    "hint": "以數位員工的身分查看和修改它的工作目錄、開終端機。進了哪個目錄、在哪開了終端機都會記進「改動記錄」。任務、目標關閉或對話封存一天後，對應目錄會被自動清理。",
     "loading": "正在開啟工位…",
     "loadFailed": "無法開啟工位",
     "refresh": "重新整理",
-    "empty": "它還沒有工作目錄。指派任務或和它對話後，這裡會出現它工作的目錄。",
+    "empty": "它還沒有工作目錄，也沒有登記 SSH 主機。指派任務或和它對話後，這裡會出現它工作的目錄。",
     "listLabel": "工作目錄",
     "running": "執行中",
     "runningWarning": "它正在這個目錄裡工作，你的改動可能和它衝突。",
@@ -551,6 +553,20 @@
     "scratch": "Server 端暫存目錄",
     "terminal": "終端機",
     "openTerminal": "開啟終端機",
-    "closeTerminal": "關閉終端機"
+    "closeTerminal": "關閉終端機",
+    "serverProject": "Server 上的專案目錄",
+    "idle": "閒置 · {{when}}執行過",
+    "closed": "已關閉",
+    "archived": "已封存",
+    "cleanupAt": "約{{when}}清理",
+    "cleanupSoon": "即將清理",
+    "hostLoading": "正在連線 {{host}}…",
+    "hostFailed": "連不上 {{host}}：{{message}}",
+    "groups": {
+      "project": "專案",
+      "host": "SSH 主機",
+      "task": "任務與對話",
+      "other": "其他"
+    }
   }
 }

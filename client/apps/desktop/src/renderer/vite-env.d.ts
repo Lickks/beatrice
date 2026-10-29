@@ -1186,6 +1186,8 @@ interface ElectronAPI {
       employeeId: string,
       runId?: string | null,
     ) => Promise<import('../shared/awbProfile').EmployeeWorkspaceOpenResult>;
+    /** 数字员工在某台 SSH 主机上的家目录（工位里浏览主机的起点） */
+    employeeSshHome: (employeeId: string, host: string) => Promise<string>;
     openBlob: (blobId: string, filename: string) => Promise<{ path: string }>;
     /** 弹「另存为」把文件存到用户选的位置；用户取消返回 canceled: true */
     saveBlob: (blobId: string, filename: string) => Promise<{ canceled: boolean; path?: string }>;

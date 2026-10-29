@@ -80,6 +80,8 @@ export interface SessionScopedTreeWidthOptions {
   sessionId: string | null;
   /** 来自 FileBrowserBody 的运行时动态上限(容器宽 − body 留白)。 */
   dynamicTreeMax: number;
+  /** handle 在树左边（树在右）时指针左移树变宽；树在左时反过来。默认 true。 */
+  invert?: boolean;
 }
 
 /**
@@ -90,6 +92,7 @@ export interface SessionScopedTreeWidthOptions {
 export function useSessionScopedTreeWidth({
   sessionId,
   dynamicTreeMax,
+  invert = true,
 }: SessionScopedTreeWidthOptions): HorizontalResizeResult {
   // sessionId 透 ref 给镜像逻辑(避免每次 sessionId 变都重建 callback)。
   const sessionIdRef = useRef(sessionId);
@@ -111,7 +114,7 @@ export function useSessionScopedTreeWidth({
     defaultWidth: initialDefaultWidth,
     minWidth: TREE_MIN_WIDTH,
     maxWidth: dynamicTreeMax,
-    invert: true,
+    invert,
   });
 
   // 用 ref 缓存 inner.setWidth / isDragging —— inner 每次 render 都是新对象引用,如果

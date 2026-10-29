@@ -5,24 +5,31 @@
 
 import {
   employeeRemoteHostId,
+  type EmployeeSshHost,
   type EmployeeWorkspaceEntry,
   type EmployeeWorkspaceOpenResult,
 } from '../../shared/awbProfile.js';
-import { setEmployeeTicket } from '../awb/nodeScope.js';
+import { createAwbNodeClient } from '../awb/controlPlane.js';
+import { setEmployeeTicket, withEmployeeScope } from '../awb/nodeScope.js';
 import { teamRequest, TeamHttpError } from './teamHttp.js';
 
 interface AccessResponse {
   node: { id: string; url: string };
   token: string;
   workspaces: EmployeeWorkspaceEntry[];
+  ssh_hosts: EmployeeSshHost[];
   focus: EmployeeWorkspaceOpenResult['focus'];
+}
+
+function assertEmployeeId(employeeId: string): void {
+  if (!/^[\w-]+$/.test(employeeId)) throw new TeamHttpError('invalid employee id', 'invalid_params', 400);
 }
 
 export async function openEmployeeWorkspace(
   employeeId: string,
   runId: string | null,
 ): Promise<EmployeeWorkspaceOpenResult> {
-  if (!/^[\w-]+$/.test(employeeId)) throw new TeamHttpError('invalid employee id', 'invalid_params', 400);
+  assertEmployeeId(employeeId);
   const res = await teamRequest<AccessResponse>(
     'POST',
     `/team/v1/employees/${employeeId}/workspace-access`,
@@ -38,6 +45,22 @@ export async function openEmployeeWorkspace(
   return {
     remoteHostId: employeeRemoteHostId(employeeId),
     workspaces: res.workspaces,
+    sshHosts: res.ssh_hosts,
     focus: res.focus,
   };
+}
+
+/**
+ * 员工在某台 SSH 主机上的家目录（绝对路径）。文件树要绝对根，节点只认 `~` 这种写法，
+ * 所以用工位票列一次 `~`，拿回节点展开后的路径。
+ */
+export async function employeeSshHome(employeeId: string, host: string): Promise<string> {
+  assertEmployeeId(employeeId);
+  if (!host || /[\s/]/.test(host)) throw new TeamHttpError('invalid host', 'invalid_params', 400);
+  const res = await withEmployeeScope(employeeRemoteHostId(employeeId), () =>
+    createAwbNodeClient().rpc<{ path?: unknown } | null>('ssh_fs_list', { host, path: '~' }),
+  );
+  const path = typeof res?.path === 'string' ? res.path : '';
+  if (!path.startsWith('/')) throw new TeamHttpError('could not resolve remote home', 'ssh_home_unresolved', 502);
+  return path;
 }

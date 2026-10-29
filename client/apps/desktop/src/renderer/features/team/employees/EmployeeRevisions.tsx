@@ -22,6 +22,15 @@ import { employeeRevisionsOptions } from '../query/pageQueries';
 import { TAB_BODY } from './EmployeeTabs';
 import { formatValue, isLongText, keyChanges, lineDiff, type EmployeeRevision } from './revisions';
 
+/** `new` 是 `{title, workspace}` 或 `{title, host, dir}`（控制面 `record_workspace_event`） */
+function workspaceText(rev: EmployeeRevision, t: (key: string, opts?: Record<string, unknown>) => string): string {
+  if (rev.action === 'workspace_open') return t('revisions.workspaceOpen');
+  const where = (rev.new ?? {}) as { title?: string; workspace?: string; host?: string; dir?: string };
+  const location = where.host ? `${where.host}:${where.dir ?? ''}` : (where.workspace ?? '');
+  const target = where.title && where.title !== location ? `${where.title} · ${location}` : location;
+  return t(rev.action === 'workspace_dir' ? 'revisions.workspaceDir' : 'revisions.workspaceTerminal', { target });
+}
+
 export function RevisionsTab({ employeeId, spaceId }: { employeeId: string; spaceId: string }) {
   const { t } = useTranslation('teamEmployees');
   const query = useInfiniteQuery(employeeRevisionsOptions(spaceId, employeeId), teamQueryClient);
@@ -77,8 +86,8 @@ function RevisionRow({ rev, spaceId, onOpenRun }: { rev: EmployeeRevision; space
     return t(key === 'on' || key === 'off' ? `common.${key}` : `revisions.${key}`);
   };
   const envRead = rev.action === 'env_read';
-  // 打开工位（ADR-0028）：只是一条「谁进来过」，没有新旧值
-  const workspaceOpen = rev.action === 'workspace_open';
+  // 工位（ADR-0028）：「谁进来过 / 进了哪个目录 / 在哪开了终端」，没有新旧值
+  const workspaceOpen = rev.action === 'workspace_open' || rev.action === 'workspace_dir' || rev.action === 'workspace_terminal';
   const byEmployee = rev.actor_type === 'employee';
   const keys = keyChanges(rev);
   const long = !keys && !envRead && !workspaceOpen && isLongText(rev);
@@ -99,7 +108,7 @@ function RevisionRow({ rev, spaceId, onOpenRun }: { rev: EmployeeRevision; space
             {envRead
               ? t('revisions.envRead')
               : workspaceOpen
-                ? t('revisions.workspaceOpen')
+                ? workspaceText(rev, t)
                 : t('revisions.changed', { field: t(`revisions.fields.${rev.field}`, { defaultValue: rev.field }) })}
           </span>
           <span className="ml-auto shrink-0 text-12 text-[var(--text-tertiary)]">{when}</span>
