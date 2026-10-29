@@ -23,6 +23,7 @@ vi.mock('../spaces/useSpace', () => ({
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
 import { TeamApiError } from '../api';
+import { teamQueryClient } from '../query/client';
 import { CodeSettings, connectErrorText, mergeStatusValue } from '../pages/settings/CodeSettings';
 import { toast } from '@/lib/toast';
 import type { IssuePullRequests } from '../vcs/types';
@@ -58,6 +59,7 @@ const PRS: IssuePullRequests = {
 };
 
 beforeEach(() => {
+  teamQueryClient.clear();
   Element.prototype.scrollIntoView ??= () => {};
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Object.assign(window, { electronAPI: { openExternal: vi.fn() } });

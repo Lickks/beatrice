@@ -1157,6 +1157,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     @router.get("/v1/issues/{issue_id}/runs")
     def list_issue_runs(issue_id: str, user: dict = Depends(current_user)) -> Any:
+        """任务的全部运行，每行带 ``supplements``（插话回执），页面不用再逐个运行取。"""
         with ctx.session() as session:
             issue = session.get(tm.TeamIssue, issue_id)
             if issue is None:
@@ -1165,7 +1166,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             rows = session.scalars(
                 select(tm.TeamRun).where(tm.TeamRun.issue_id == issue_id).order_by(tm.TeamRun.created_at.desc())
             ).all()
-            return ok([run_view(session, r) for r in rows])
+            sups: dict[str, list[dict[str, Any]]] = {}
+            if rows:
+                for sup in session.scalars(select(tm.TeamRunSupplement).where(tm.TeamRunSupplement.run_id.in_([r.id for r in rows]))):
+                    sups.setdefault(sup.run_id, []).append(supplement_view(sup))
+            views = [run_view(session, r) for r in rows]
+            for v in views:
+                v["supplements"] = sups.get(v["id"], [])
+            return ok(views)
 
     @router.get("/v1/spaces/{space_id}/runs")
     def list_space_runs(

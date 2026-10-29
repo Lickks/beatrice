@@ -2,10 +2,11 @@
  * 任务侧栏「合并请求」区（照 Multica pull-requests-section / pull-request-list）：关联的 GitLab MR，
  * 合并后会把任务改成什么，以及两个例外——粘贴 MR 链接手动关联、此任务合并后不改状态。
  * 行上 ⋯ 移除关联（之后不再自动关联回来）：移除后提示「已移除 !N」带「撤销」（重新关联）；若因此其余 MR 都已合并、任务被改了状态，提示改成说明新状态、不给撤销（照 Multica）。空间设置·代码里关了「MR 侧栏」（vcs_pr_sidebar）整块不显示。收到本任务相关的 `pull_request:*`、本任务的 `issue:updated` 或
- * `reset` 时重取。
+ * `reset` 时由实时层失效重取（数据在 `issueDetailKeys.pullRequests` 缓存里）。
  */
 import { CircleSlash, MoreHorizontal, Plus, RotateCcw, Settings, Unlink } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -22,8 +23,9 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { TeamApiError, teamApi } from '../api';
-import { useTeamEvents } from '../events';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { teamQueryClient } from '../query/client';
+import { issueDetailKeys, issuePullRequestsOptions } from '../query/issueDetail';
 import { useSpace } from '../spaces/useSpace';
 import type { AutoComplete, CiState, IssuePullRequests, PullRequestState, TeamPullRequest } from './types';
 
@@ -52,25 +54,9 @@ function openExternal(url: string) {
 
 export function PullRequestsSection({ issueId, identifier }: { issueId: string; identifier: string }) {
   const { t } = useTranslation('teamVcs');
-  const [data, setData] = useState<IssuePullRequests | null>(null);
+  const { data = null } = useQuery(issuePullRequestsOptions(issueId), teamQueryClient);
   const base = `/team/v1/issues/${encodeURIComponent(issueId)}`;
-
-  const load = useCallback(() => {
-    teamApi
-      .get<IssuePullRequests>(`${base}/pull-requests`)
-      .then(setData)
-      .catch(() => setData(null));
-  }, [base]);
-  useEffect(load, [load]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset') return load();
-    const p = (e.payload ?? {}) as { issue_id?: string; linked_issue_ids?: string[]; issue?: { id?: string } };
-    if (e.type.startsWith('pull_request:')) {
-      if (!p.linked_issue_ids || p.linked_issue_ids.includes(issueId) || p.issue_id === issueId) load();
-    } else if (e.type === 'issue:updated' && p.issue?.id === issueId) {
-      load();
-    }
-  });
+  const setData = (next: IssuePullRequests) => teamQueryClient.setQueryData<IssuePullRequests>(issueDetailKeys.pullRequests(issueId), next);
 
   const act = async (run: () => Promise<IssuePullRequests>, failed: string) => {
     try {

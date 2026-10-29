@@ -5,25 +5,23 @@
  * 两样都没有时整区不显示。「标为重复…」入口在状态选择器底部（照 Multica StatusPicker），打开 {@link MarkDuplicateDialog}。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 
-import { teamApi } from '../../api';
-import { useTeamEvents } from '../../events';
 import { teamPath } from '../../nav';
+import { teamQueryClient } from '../../query/client';
+import { issueDuplicatesOptions, type IssueDuplicates } from '../../query/issueDetail';
 import { useIssueCatalog } from '../catalog';
 import { StatusIcon } from '../icons';
 import { ActorAvatar } from '../pickers';
 import type { TeamIssue } from '../types';
 import { IssueSearchList } from './IssueSearchList';
 
-interface Duplicates {
-  duplicate_of: TeamIssue | null;
-  duplicates: TeamIssue[];
-}
+const EMPTY: IssueDuplicates = { duplicate_of: null, duplicates: [] };
 
 export function DuplicatesSection({
   issue,
@@ -36,27 +34,7 @@ export function DuplicatesSection({
   const { t } = useTranslation('teamIssues');
   const navigate = useNavigate();
   const catalog = useIssueCatalog();
-  const [data, setData] = useState<Duplicates>({ duplicate_of: null, duplicates: [] });
-  const base = `/team/v1/issues/${encodeURIComponent(issue.id)}/duplicates`;
-
-  const load = useCallback(() => {
-    teamApi
-      .get<Duplicates>(base)
-      .then((d) => setData({ duplicate_of: d?.duplicate_of ?? null, duplicates: d?.duplicates ?? [] }))
-      .catch(() => setData({ duplicate_of: null, duplicates: [] }));
-  }, [base]);
-  useEffect(load, [load, issue.revision]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset') return load();
-    if (e.type !== 'issue:updated' && e.type !== 'issue:deleted') return;
-    const p = (e.payload ?? {}) as {
-      issue?: { id?: string; duplicate_of_issue_id?: string | null };
-      prev?: { duplicate_of_issue_id?: string | null };
-      issue_id?: string;
-    };
-    const ids = [p.issue?.id, p.issue?.duplicate_of_issue_id, p.prev?.duplicate_of_issue_id, p.issue_id];
-    if (ids.includes(issue.id) || data.duplicates.some((d) => ids.includes(d.id))) load();
-  });
+  const { data = EMPTY } = useQuery(issueDuplicatesOptions(issue.id), teamQueryClient);
 
   const go = (id: string) => navigate(teamPath(issue.space_id, `issues/${id}`));
   const row = (other: TeamIssue, lead: ReactNode) => (

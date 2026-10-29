@@ -38,6 +38,7 @@ vi.mock('../catalog', async (orig) => ({
 }));
 
 import { TeamApiError } from '../../api';
+import { teamQueryClient } from '../../query/client';
 import { IssueDetailBody } from '../../pages/IssueDetailPage';
 
 const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1', title: 'Hello', status: 'todo', status_category: 'todo', revision: 1 };
@@ -52,6 +53,7 @@ function mount(peek?: Parameters<typeof IssueDetailBody>[0]['peek']) {
 
 afterEach(() => {
   cleanup();
+  teamQueryClient.clear();
   get.mockReset();
 });
 
@@ -87,7 +89,7 @@ describe('任务详情加载骨架', () => {
       return Promise.resolve([]);
     });
     mount({ leading: null, trailing: null, onDeleted: () => {} });
-    const retry = await screen.findByRole('button', { name: 'state.retry' });
+    const retry = await screen.findByRole('button', { name: 'state.retry' }, { timeout: 4000 }); // 取任务失败先自动重试一次（1s 后）
     expect(screen.queryByTestId('issue-detail-skeleton')).toBeNull();
     fail = false;
     retry.click();

@@ -47,6 +47,7 @@ vi.mock('../catalog', async (orig) => ({
 }));
 
 import { TeamApiError } from '../../api';
+import { teamQueryClient } from '../../query/client';
 import { IssueDetailBody } from '../../pages/IssueDetailPage';
 
 const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1', title: 'Hello', status: 'todo', status_category: 'unstarted', priority: 'low', revision: 1 };
@@ -66,6 +67,7 @@ function mount() {
 
 afterEach(() => {
   cleanup();
+  teamQueryClient.clear();
   get.mockReset();
   patch.mockReset();
   toastError.mockReset();

@@ -27,10 +27,9 @@ import { CreateIssueDialog } from '../CreateIssueDialog';
 import type { CardDisplay } from '../IssueViews';
 import { ActorAvatar, type HandoffChoice } from '../pickers';
 import { useIssueWriter } from '../runConfirm';
-import type { TeamIssue } from '../types';
+import type { ChildrenResult, TeamIssue } from '../types';
 import { useWorkingRuns } from '../useIssues';
 import { SubIssueRow } from './SubIssueRow';
-import type { ChildrenResult } from './useIssueDetail';
 
 /** 折叠了子任务区的任务（本次运行内记住，重开应用恢复展开，照 Multica 的组件内状态） */
 const collapsedIssues = new Set<string>();

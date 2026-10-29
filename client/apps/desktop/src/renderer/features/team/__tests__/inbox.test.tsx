@@ -550,7 +550,7 @@ describe('SubscribeButton', () => {
       if (path === '/team/v1/spaces/s1/members')
         return [{ user_id: 'u-alice', username: 'alice', display_name: 'Alice', kind: 'human', role: 'member' },
                 { user_id: 'u-bob', username: 'bob', display_name: 'Bob', kind: 'human', role: 'member' }];
-      if (path === '/team/v1/spaces/s1/employees') return [{ id: 'e1', name: 'Bot' }];
+      if (path === '/team/v1/spaces/s1/employees?include_archived=true') return [{ id: 'e1', name: 'Bot' }];
       if (path.endsWith('/subscribers')) return subs;
       if (path.endsWith('/children')) return { issues: children };
       throw new Error(`unexpected ${path}`);

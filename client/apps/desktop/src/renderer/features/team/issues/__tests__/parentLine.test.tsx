@@ -13,6 +13,7 @@ vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: 
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('../catalog', async (orig) => ({ ...((await orig()) as object), useIssueCatalog: () => ({ status: () => undefined }) }));
 
+import { teamQueryClient } from '../../query/client';
 import { ParentLine } from '../detail/ParentLine';
 import type { TeamIssue } from '../types';
 
@@ -22,7 +23,10 @@ function Where() {
   return <div data-testid="where">{useLocation().pathname}</div>;
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  teamQueryClient.clear();
+});
 
 describe('ParentLine', () => {
   it('显示「属于父任务」+ 编号 + 标题 + 完成进度，点一下回父任务', async () => {

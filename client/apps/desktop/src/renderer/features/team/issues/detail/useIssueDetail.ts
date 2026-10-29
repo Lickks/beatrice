@@ -1,144 +1,74 @@
 /**
- * 任务详情页的数据：任务本身、时间线（评论 + 动态）、运行、子任务、插话回执。
- * 收到和这个任务相关的实时事件就重取对应部分。
+ * 任务详情页的数据：任务本身、时间线（评论 + 动态）、运行、子任务、插话回执，各是 `query/issueDetail.ts` 里的一份缓存。
+ * 实时更新由 `query/issueDetailSync.ts` 统一写进缓存，这里不再订阅事件。
  * 时间线照 Multica 不分页，一次全取（服务端评论、动态各留最新 2000 条）。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQuery, type QueryKey } from '@tanstack/react-query';
+import { useCallback, useMemo } from 'react';
 
-import { decodeTeamError, teamApi } from '../../api';
-import { useTeamEvents } from '../../events';
-import type { TeamComment, TeamIssue, TeamRun, TeamSupplement, TimelineEntry } from '../types';
-import { RUN_MESSAGES_EVENT } from './runMessages';
-import { reuseEntries, upsertComment } from './timelineEdits';
+import { decodeTeamError } from '../../api';
+import { teamQueryClient } from '../../query/client';
+import { issueChildrenOptions, issueDetailKeys, issueDetailOptions, issueRunsOptions, issueTimelineOptions } from '../../query/issueDetail';
+import type { ChildrenResult, TeamComment, TeamIssue, TeamSupplement, TimelineEntry } from '../types';
+import { upsertComment } from './timelineEdits';
 
-interface TimelineResult {
-  entries: TimelineEntry[];
-}
+export type { ChildrenResult } from '../types';
 
-export interface ChildrenResult {
-  issues: TeamIssue[];
-  groups: { stage: number | null; issue_ids: string[]; total: number; closed: number }[];
-}
+const NO_ENTRIES: TimelineEntry[] = [];
+const NO_CHILDREN: ChildrenResult = { issues: [], groups: [] };
+type Update<T> = T | ((prev: T) => T);
 
 export function useIssueDetail(issueId: string) {
-  const [issue, setIssue] = useState<TeamIssue | null>(null);
-  const [notFound, setNotFound] = useState(false);
+  const qc = teamQueryClient;
+  const issueQ = useQuery(issueDetailOptions(issueId), qc);
+  const timelineQ = useQuery(issueTimelineOptions(issueId), qc);
+  const runsQ = useQuery(issueRunsOptions(issueId), qc);
+  const childrenQ = useQuery(issueChildrenOptions(issueId), qc);
+
+  const issue = issueQ.data ?? null;
+  const notFound = issueQ.isError && decodeTeamError(issueQ.error).status === 404;
   /** 任务本身没取回来（不是 404）：页面显示「加载失败 · 重试」而不是一直画骨架 */
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [entries, setEntries] = useState<TimelineEntry[]>([]);
+  const loadFailed = issueQ.isError && !notFound && !issue;
+  const entries = timelineQ.data ?? NO_ENTRIES;
   /** 时间线第一次取回来了（恢复滚动位置要等它） */
-  const [timelineLoaded, setTimelineLoaded] = useState(false);
-  const [runs, setRuns] = useState<TeamRun[]>([]);
-  const [children, setChildren] = useState<ChildrenResult>({ issues: [], groups: [] });
-  /** comment_id → 插话回执（supplement:updated 实时更新） */
-  const [supplements, setSupplements] = useState<Record<string, TeamSupplement>>({});
-  const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const timelineLoaded = timelineQ.status !== 'pending';
+  const runs = runsQ.data ?? [];
+  const children = childrenQ.data ?? NO_CHILDREN;
+  /** comment_id → 插话回执，从各运行里带的回执汇总（supplement:updated 实时补进运行） */
+  const supplements = useMemo(() => {
+    const map: Record<string, TeamSupplement> = {};
+    for (const r of runsQ.data ?? []) for (const s of r.supplements ?? []) map[s.comment_id] ??= s;
+    return map;
+  }, [runsQ.data]);
 
-  const loadIssue = useCallback(() => {
-    teamApi
-      .get<TeamIssue>(`/team/v1/issues/${issueId}`)
-      .then((v) => {
-        setIssue(v);
-        setNotFound(false);
-        setLoadFailed(false);
-      })
-      .catch((e) => {
-        if (decodeTeamError(e).status === 404) setNotFound(true);
-        else setLoadFailed(true);
-      });
-  }, [issueId]);
-  const loadTimeline = useCallback(() => {
-    teamApi
-      .get<TimelineResult>(`/team/v1/issues/${issueId}/timeline`)
-      .then((v) => setEntries((prev) => reuseEntries(prev, v.entries ?? [])))
-      .catch(() => {})
-      .finally(() => setTimelineLoaded(true));
-  }, [issueId]);
-  /** 发出 / 编辑后返回的评论直接并进时间线，不整条重取（实时事件随后的重取只做对账） */
-  const addComment = useCallback((c: TeamComment) => setEntries((prev) => upsertComment(prev, c)), []);
-  const loadRuns = useCallback(() => {
-    teamApi
-      .get<TeamRun[]>(`/team/v1/issues/${issueId}/runs`)
-      .then((v) => {
-        const list = Array.isArray(v) ? v : [];
-        setRuns(list);
-        // 进行中的运行带回插话回执（刷新页面后也能看到送达状态）
-        for (const r of list.filter((x) => x.status === 'running')) {
-          teamApi
-            .get<TeamRun>(`/team/v1/runs/${r.id}`)
-            .then((d) =>
-              setSupplements((m) => {
-                const next = { ...m };
-                for (const sup of d.supplements ?? []) next[sup.comment_id] ??= sup;
-                return next;
-              }),
-            )
-            .catch(() => {});
-        }
-      })
-      .catch(() => setRuns([]));
-  }, [issueId]);
-  const loadChildren = useCallback(() => {
-    teamApi
-      .get<ChildrenResult>(`/team/v1/issues/${issueId}/children`)
-      .then((v) => setChildren(v ?? { issues: [], groups: [] }))
-      .catch(() => {});
-  }, [issueId]);
-
-  const refresh = useCallback(() => {
-    loadIssue();
-    loadTimeline();
-    loadRuns();
-    loadChildren();
-  }, [loadIssue, loadTimeline, loadRuns, loadChildren]);
-
-  useEffect(() => {
-    setIssue(null);
-    setEntries([]);
-    setRuns([]);
-    setSupplements({});
-    refresh();
-  }, [refresh]);
-  useEffect(
-    () => () => {
-      for (const t of Object.values(timers.current)) clearTimeout(t);
+  const patch = useCallback(
+    <T,>(key: QueryKey, next: Update<T | undefined>) => {
+      qc.setQueryData<T>(key, (cur) => (typeof next === 'function' ? (next as (p: T | undefined) => T | undefined)(cur) : next));
     },
-    [],
+    [qc],
   );
+  /** 乐观更新 / 保存结果并回缓存；传函数拿到当前任务，返回新任务（当前没有任务时 cur 为 null） */
+  const setIssue = useCallback(
+    (next: Update<TeamIssue | null>) =>
+      patch<TeamIssue>(issueDetailKeys.detail(issueId), (cur) => {
+        const v = typeof next === 'function' ? next(cur ?? null) : next;
+        return v ?? cur;
+      }),
+    [patch, issueId],
+  );
+  const setEntries = useCallback(
+    (next: Update<TimelineEntry[]>) =>
+      patch<TimelineEntry[]>(issueDetailKeys.timeline(issueId), (cur) => (typeof next === 'function' ? next(cur ?? NO_ENTRIES) : next)),
+    [patch, issueId],
+  );
+  /** 发出 / 编辑后返回的评论直接并进时间线，不整条重取（实时事件随后只做对账） */
+  const addComment = useCallback((c: TeamComment) => setEntries((prev) => upsertComment(prev, c)), [setEntries]);
 
-  /** 合并同一类重取（一次写入会连发几条事件） */
-  const soon = (key: string, fn: () => void) => {
-    clearTimeout(timers.current[key]);
-    timers.current[key] = setTimeout(fn, 120);
-  };
-
-  useTeamEvents((e) => {
-    if (e.type === 'reset') return refresh();
-    const p = (e.payload ?? {}) as Record<string, unknown>;
-    const pIssue = p.issue as { id?: string; parent_id?: string } | undefined;
-    const pIssueId = (p.issue_id as string | undefined) ?? pIssue?.id;
-    if (e.type === 'issue:deleted' && p.issue_id === issueId) return setNotFound(true);
-    if (e.type.startsWith('issue:') || e.type === 'issue_labels:changed') {
-      if (pIssueId === issueId) soon('issue', loadIssue);
-      if (pIssue?.parent_id === issueId || e.type === 'issue:deleted') soon('children', loadChildren);
-      return;
-    }
-    if (e.type.startsWith('comment:') || e.type.startsWith('reaction:') || e.type === 'activity:created') {
-      if (pIssueId === issueId) {
-        soon('timeline', loadTimeline);
-        if (e.type.startsWith('reaction:')) soon('issue', loadIssue);
-      }
-      return;
-    }
-    if (e.type.startsWith('run:') && e.type !== RUN_MESSAGES_EVENT && pIssueId === issueId) {
-      soon('runs', loadRuns);
-      return;
-    }
-    if (e.type === 'supplement:updated') {
-      const sup = p as unknown as TeamSupplement;
-      if (sup.comment_id) setSupplements((m) => ({ ...m, [sup.comment_id]: sup }));
-    }
-  });
+  const { refetch: loadIssue } = issueQ;
+  const { refetch: loadTimeline } = timelineQ;
+  const { refetch: loadRuns } = runsQ;
+  const { refetch: loadChildren } = childrenQ;
+  const refresh = useCallback(() => qc.invalidateQueries({ queryKey: issueDetailKeys.all(issueId) }), [qc, issueId]);
 
   return {
     issue,
@@ -153,9 +83,9 @@ export function useIssueDetail(issueId: string) {
     children,
     supplements,
     refresh,
-    loadIssue,
-    loadTimeline,
-    loadRuns,
-    loadChildren,
+    loadIssue: useCallback(() => void loadIssue(), [loadIssue]),
+    loadTimeline: useCallback(() => void loadTimeline(), [loadTimeline]),
+    loadRuns: useCallback(() => void loadRuns(), [loadRuns]),
+    loadChildren: useCallback(() => void loadChildren(), [loadChildren]),
   };
 }

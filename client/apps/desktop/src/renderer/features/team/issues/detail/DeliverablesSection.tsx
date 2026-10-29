@@ -2,16 +2,17 @@
  * 任务侧栏「交付物」区（照 Multica DeliverablesSection）：这个任务的评论里交付的文件（描述附件是输入，不算），
  * 同名同类型的重复上传算同一文件的新版本，只列最新版并标版本号；另列本任务运行推出的分支（失败 / 停止的运行不算）。
  * MR 在上面的合并请求区，不在这里重复。都没有时不显示。点文件是应用内预览（AttachmentPreview），右上角可以改用系统程序打开。
- * 收到本任务的 `comment:*`、`run:*`、或 `reset` 时重取。
+ * 数据在 `issueDetailKeys.deliverables` 缓存里，本任务的评论 / 运行事件和 `reset` 由实时层失效重取。
  */
 import { GitBranch, Paperclip } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { toast } from '@/lib/toast';
 
-import { teamApi } from '../../api';
-import { useTeamEvents } from '../../events';
+import { teamQueryClient } from '../../query/client';
+import { issueDeliverablesOptions } from '../../query/issueDetail';
 import { AttachmentPreviewLayer } from '../attachments';
 import type { TeamAttachment } from '../types';
 
@@ -30,10 +31,12 @@ export interface DeliverableBranch {
   at: string;
 }
 
-interface Deliverables {
+export interface Deliverables {
   files: DeliverableFile[];
   branches: DeliverableBranch[];
 }
+
+const EMPTY: Deliverables = { files: [], branches: [] };
 
 function size(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -43,22 +46,8 @@ function size(bytes: number): string {
 
 export function DeliverablesSection({ issueId }: { issueId: string }) {
   const { t } = useTranslation('teamIssues');
-  const [data, setData] = useState<Deliverables>({ files: [], branches: [] });
+  const { data = EMPTY } = useQuery(issueDeliverablesOptions(issueId), teamQueryClient);
   const [preview, setPreview] = useState<TeamAttachment | null>(null);
-
-  const load = useCallback(() => {
-    teamApi
-      .get<Deliverables>(`/team/v1/issues/${encodeURIComponent(issueId)}/deliverables`)
-      // 失败 / 停止的运行没交付出东西，它占的分支名不算交付物
-      .then((d) => setData({ files: d?.files ?? [], branches: (d?.branches ?? []).filter((b) => b.status !== 'failed' && b.status !== 'cancelled') }))
-      .catch(() => setData({ files: [], branches: [] }));
-  }, [issueId]);
-  useEffect(load, [load]);
-  useTeamEvents((e) => {
-    if (e.type === 'reset') return load();
-    const p = (e.payload ?? {}) as { issue_id?: string; run?: { issue_id?: string } };
-    if ((e.type.startsWith('comment:') || e.type.startsWith('run:')) && (p.issue_id ?? p.run?.issue_id) === issueId) load();
-  });
 
   const { files, branches } = data;
   if (!files.length && !branches.length) return null;

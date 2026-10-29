@@ -180,6 +180,8 @@ def test_steer_delivered_through_poll_and_acked() -> None:
     cmds = poll(h, runs=[run_id])
     assert cmds[0]["type"] == "steer" and "also do X" in cmds[0]["text"] and "[ADDITIONAL GUIDANCE]" in cmds[0]["text"]
     assert node(h, f"supplements/{sup_id}/ack", {"delivered": True})["status"] == "delivered"
+    listed = h.client.get(f"/team/v1/issues/tis/runs", headers=x.bob["headers"]).json()["result"]
+    assert [(r["id"], [(sp["id"], sp["status"]) for sp in r["supplements"]]) for r in listed] == [(run_id, [(sup_id, "delivered")])]
 
 
 def test_node_restart_recovers_and_dispatch_timeout() -> None:

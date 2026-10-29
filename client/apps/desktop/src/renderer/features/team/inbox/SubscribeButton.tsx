@@ -7,7 +7,8 @@
  *   <SubscribeButton issueId={issue.id} working={runningEmployeeIds} />
  */
 import { Bell, BellOff, Check, Users } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -18,8 +19,10 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { matchesPinyin } from '../employees/activity';
-import { useTeamEvents } from '../events';
 import { useTeamSpaceId } from '../nav';
+import { teamQueryClient } from '../query/client';
+import { issueChildrenOptions, issueDetailKeys, issueSubscribersOptions } from '../query/issueDetail';
+import { employeeListOptions } from '../query/queries';
 import { useSpace } from '../spaces/useSpace';
 import { ActorAvatar } from '../issues/pickers';
 
@@ -66,35 +69,18 @@ export function SubscribeButton({
   const { t } = useTranslation('teamInbox');
   const spaceId = useTeamSpaceId();
   const { members, myId } = useSpace(spaceId);
-  const [subscribers, setSubscribers] = useState<IssueSubscriber[] | null>(null);
-  const [employees, setEmployees] = useState<EmployeeLite[]>([]);
-  const [hasChildren, setHasChildren] = useState<boolean | null>(null);
+  const subsQ = useQuery(issueSubscribersOptions(issueId), teamQueryClient);
+  const childrenQ = useQuery(issueChildrenOptions(issueId), teamQueryClient);
+  const employeesQ = useQuery(employeeListOptions(spaceId), teamQueryClient);
   const [search, setSearch] = useState('');
-
+  // 取回来之前不显示按钮（免得点出反效果）；取失败同样保持 null
+  const subscribers: IssueSubscriber[] | null = subsQ.data ?? null;
+  const setSubscribers = (next: IssueSubscriber[] | null) =>
+    teamQueryClient.setQueryData<IssueSubscriber[]>(issueDetailKeys.subscribers(issueId), next ?? undefined);
+  const hasChildren: boolean | null = childrenQ.data ? childrenQ.data.issues.length > 0 : null;
+  const employees = useMemo<EmployeeLite[]>(() => (employeesQ.data ?? []).filter((e) => !e.archived_at), [employeesQ.data]);
   const issuePath = `/team/v1/issues/${encodeURIComponent(issueId)}`;
-  const refresh = useCallback(() => {
-    teamApi
-      .get<IssueSubscriber[]>(`${issuePath}/subscribers`)
-      .then((list) => setSubscribers(Array.isArray(list) ? list : []))
-      .catch(() => setSubscribers(null));
-    teamApi
-      .get<{ issues?: unknown[] }>(`${issuePath}/children`)
-      .then((res) => setHasChildren((res?.issues?.length ?? 0) > 0))
-      .catch(() => setHasChildren(null));
-  }, [issuePath]);
-  useEffect(refresh, [refresh]);
-  useEffect(() => {
-    teamApi
-      .get<EmployeeLite[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/employees`)
-      .then((list) => setEmployees(Array.isArray(list) ? list.filter((e) => !e.archived_at) : []))
-      .catch(() => setEmployees([]));
-  }, [spaceId]);
-  useTeamEvents((e) => {
-    const payload = e.payload as { issue_id?: string; issue?: { parent_id?: string } } | undefined;
-    if (e.type === 'reset') refresh();
-    else if (e.type.startsWith('subscriber:') && payload?.issue_id === issueId) refresh();
-    else if (e.type === 'issue:created' && payload?.issue?.parent_id === issueId) refresh();
-  });
+  const refresh = () => void teamQueryClient.invalidateQueries({ queryKey: issueDetailKeys.subscribers(issueId) });
 
   const isSubscribed = !!myId && !!subscribers?.some((s) => s.user_id === myId);
 

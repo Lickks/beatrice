@@ -27,6 +27,7 @@ vi.mock('../catalog', async (orig) => ({
   }),
 }));
 
+import { teamQueryClient } from '../../query/client';
 import { DeliverablesSection } from '../detail/DeliverablesSection';
 import { DuplicatesSection, MarkDuplicateDialog } from '../detail/DuplicatesSection';
 import type { TeamIssue } from '../types';
@@ -43,6 +44,7 @@ class ResizeObserverStub {
 }
 
 beforeEach(() => {
+  teamQueryClient.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   for (const fn of [...Object.values(api), nav]) fn.mockReset();
 });

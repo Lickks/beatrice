@@ -19,6 +19,7 @@
  * - `IssueDetailBody` 的 `peek` 版是任务列表里的侧边预览（issues/peek）：照 Multica variant="peek"，没有属性栏（标题下一排属性代替）、
  *   小地图、滚动恢复和「问员工」，置顶 / 删除只在「…」里，头部左边是预览的上下切换、右边是「打开完整页面」和关闭
  */
+import { useQuery } from '@tanstack/react-query';
 import { AppWindow, Archive, Check, ChevronLeft, MessageCircle, MoreHorizontal, Pin, PinOff, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -36,6 +37,8 @@ import { useComposerPrefs } from '../comments/composerPrefs';
 import { useBackLink, type BackLink } from '../components/backLink';
 import { LoadFailed } from '../components/LoadStates';
 import { useScrollRestore } from '../components/scrollRestore';
+import { teamQueryClient } from '../query/client';
+import { issueDetailOptions } from '../query/issueDetail';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { SubscribeButton } from '../inbox/SubscribeButton';
 import { PreviewSequenceProvider } from '../issues/attachments';
@@ -226,7 +229,8 @@ export function IssueDetailBody({
   const composerPrefs = useComposerPrefs();
   const { issue, setIssue } = detail;
   const { pinned, toggle: togglePin } = useIssuePin(spaceId, issueId);
-  const [parent, setParent] = useState<TeamIssue | null>(null);
+  // 父任务：读它自己的详情缓存（打开过父任务页就是现成的），查不到就当没有
+  const parent = useQuery({ ...issueDetailOptions(issue?.parent_id ?? ''), enabled: Boolean(issue?.parent_id) }, teamQueryClient).data ?? null;
   const [chatOpen, setChatOpen] = useState(false);
   /** 正在填「等谁 / 做什么」：改成受阻的那次改动（只改等谁时是空改动） */
   const [blocking, setBlocking] = useState<{ patch: Record<string, unknown>; handoff?: HandoffChoice } | null>(null);
@@ -273,10 +277,6 @@ export function IssueDetailBody({
   useEffect(() => {
     if (issue) rememberIssue(spaceId, issue);
   }, [spaceId, issue?.id, issue?.title, issue?.status_category]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!issue?.parent_id) return setParent(null);
-    teamApi.get<TeamIssue>(`/team/v1/issues/${issue.parent_id}`).then(setParent).catch(() => setParent(null));
-  }, [issue?.parent_id]);
 
   if (detail.notFound) {
     return (
