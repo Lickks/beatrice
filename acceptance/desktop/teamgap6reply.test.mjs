@@ -1,5 +1,5 @@
 // Team · 体验对齐 Multica 第六轮 · 评论回复框常驻（桌面）：回复框先画静态壳（外观一样、没有「发送」按钮），点进去才挂编辑器、光标直接落进去。
-// D-1640 点一下壳就能打字发送、连续回复；D-1641 点评论上的「回复」图标光标进回复框、未发的回复刷新还在；D-1642 已删除的首条下没有回复框；
+// D-1640 点一下壳就能打字发送、连续回复；D-1641 点回复框外壳光标进回复框、评论头部没有「回复」图标、未发的回复刷新还在；D-1642 已删除的首条下没有回复框；
 // D-1643 收件箱里的任务详情同样如此；D-1644 在壳上敲的第一个字不丢；D-1645 壳里的回形针点一下直接弹出选文件；D-1646 空回复框只有一行高。
 // 团队空间、任务、评论经控制面 /team/v1 对外接口准备，收尾删团队空间。
 import assert from 'node:assert/strict';
@@ -104,15 +104,15 @@ test(acc.case('D-1640', '任务里有一条评论：不点任何东西，这条�
   assert.deepEqual(replies.sort(), ['/note acc-回复一', '/note acc-回复二'], `服务端回复不对：${replies}`);
 });
 
-test(acc.case('D-1641', '点评论卡片上的「回复」图标 → 光标直接落进这条讨论的回复框，不用再点一次就能打字；打了不发，刷新页面 → 回复框里还是那句话'), async () => {
+test(acc.case('D-1641', '点这条讨论的回复框外壳 → 光标直接落进回复框，不用再点一次就能打字；打了不发，刷新页面 → 回复框里还是那句话。评论卡片头部不再有「回复」图标'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space);
   const root = await postComment(issue, '/note acc-讨论首条');
   await openIssue(space, issue);
 
-  await page.locator(`[data-comment-id="${root.id}"]`).hover();
-  await press(page.locator(`[data-comment-id="${root.id}"]`).getByRole('button', { name: '回复', exact: true }));
-  await until(async () => replyBox(root).evaluate((el) => el === document.activeElement), '点「回复」后光标没进回复框');
+  assert.equal(await page.locator(`[data-comment-id="${root.id}"]`).getByRole('button', { name: '回复', exact: true }).count(), 0, '评论头部不该再有「回复」图标');
+  await press(replyShell(root));
+  await until(async () => replyBox(root).evaluate((el) => el === document.activeElement), '点回复框外壳后光标没进回复框');
   await page.keyboard.type('acc-没发的回复');
   await until(async () => (await replyBox(root).innerText()).includes('acc-没发的回复'), '键盘输入没进回复框');
 
