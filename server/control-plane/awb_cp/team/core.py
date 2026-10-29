@@ -13,6 +13,7 @@ import secrets
 import threading
 import time
 import uuid
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -132,14 +133,20 @@ class EventHub:
     同步线程（节点长轮询）用 :meth:`wait`；SSE 协程用 :meth:`wait_async`，不占线程池。
     """
 
+    #: 内存里保留最近多少次提交的 (version, 事件落点)；SSE 靠它不查库就判断「有没有和我相关的事件」
+    RING = 4096
+
     def __init__(self) -> None:
         self._cond = threading.Condition()
         self._version = 0
         self._async_waiters: set[tuple[Any, Any]] = set()
+        #: (version, scopes)；scopes 是 {(space_id, user_id)}，None 表示不知道落在哪
+        self._ring: deque[tuple[int, frozenset[tuple[str | None, str | None]] | None]] = deque(maxlen=self.RING)
 
-    def notify(self) -> None:
+    def notify(self, scopes: Any = None) -> None:
         with self._cond:
             self._version += 1
+            self._ring.append((self._version, frozenset(scopes) if scopes is not None else None))
             self._cond.notify_all()
             waiters = list(self._async_waiters)
         for loop, event in waiters:
@@ -147,6 +154,26 @@ class EventHub:
                 loop.call_soon_threadsafe(event.set)
             except RuntimeError:  # loop 已关
                 pass
+
+    def scan(self, since: int, spaces: Any, user_id: str) -> tuple[bool, int]:
+        """``since`` 之后有没有「发给 ``spaces`` 全体或 ``user_id`` 本人」的事件；返回 (有, 扫到的最新 version)。
+
+        环形记录已经冲掉 ``since`` 之后的部分、或某次提交不知道落点时，一律答「有」，由调用方回库核对，绝不漏。"""
+        with self._cond:
+            latest = self._version
+            if latest == since:
+                return False, latest
+            if not self._ring or self._ring[0][0] > since + 1:
+                return True, latest
+            for version, scopes in reversed(self._ring):
+                if version <= since:
+                    break
+                if scopes is None:
+                    return True, latest
+                for space_id, uid in scopes:
+                    if uid == user_id or (uid is None and space_id in spaces):
+                        return True, latest
+            return False, latest
 
     async def wait_async(self, seen_version: int, timeout: float) -> int:
         import asyncio
@@ -400,10 +427,11 @@ class TeamContext:
         """开一个事务；期间 publish 过事件，提交后唤醒实时推送。"""
         with self.store._session() as session:  # noqa: SLF001 - 同包内共用会话工厂
             session.info["team_events"] = 0
+            session.info["team_event_scopes"] = set()
             yield session
             published = session.info.get("team_events", 0)
         if published:
-            self.hub.notify()
+            self.hub.notify(session.info.get("team_event_scopes"))
 
 
 def publish(
@@ -429,6 +457,7 @@ def publish(
         )
     )
     session.info["team_events"] = session.info.get("team_events", 0) + 1
+    session.info.setdefault("team_event_scopes", set()).add((space_id, user_id))
 
 
 def record_activity(

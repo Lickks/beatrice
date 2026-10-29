@@ -827,6 +827,7 @@ def _dry_run(session: Session, result: dict[str, Any]) -> dict[str, Any]:
     """预演不落库：撤掉这次事务里的改动（如步骤里顺带新建的状态）。"""
     session.rollback()
     session.info["team_events"] = 0
+    session.info["team_event_scopes"] = set()
     return result
 
 
