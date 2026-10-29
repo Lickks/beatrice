@@ -477,7 +477,7 @@ export function IssueListView({
             className={cn('relative', dragged && dnd.overKey === col.key && 'bg-[var(--surface-hover-soft)]')}
           >
             {blocked && <div className={HATCH} data-testid="drop-blocked" />}
-            <header className="group/header sticky top-0 z-[1] flex h-8 items-center gap-1 bg-[var(--surface)] pl-2 pr-3 text-xs font-medium text-[var(--text-secondary)]">
+            <header className="group/header sticky top-0 z-[1] flex h-10 items-center gap-1 rounded-lg bg-[var(--surface)] pl-3 pr-2 text-xs font-medium text-[var(--text-secondary)] transition-colors [box-shadow:inset_0_0_0_9999px_var(--surface-hover-soft)] hover:[box-shadow:inset_0_0_0_9999px_var(--surface-hover)]">
               {onSelect && rows.length > 0 && (
                 <input
                   type="checkbox"
@@ -498,7 +498,7 @@ export function IssueListView({
               >
                 <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)] transition-transform', expanded && 'rotate-90')} />
                 {col.header}
-                <span className="text-[var(--text-tertiary)]">{count}</span>
+                <GroupCount count={count} pill={col.status === undefined} />
               </button>
               {hint && <DropHint hint={hint} className="py-0.5" />}
               {onCreate && defaults && (
@@ -506,7 +506,7 @@ export function IssueListView({
                   <button
                     type="button"
                     aria-label={t('group.add', { name: col.name })}
-                    className="flex h-6 w-6 items-center justify-center rounded-md opacity-0 hover:bg-[var(--surface-hover)] focus:opacity-100 group-hover/header:opacity-100"
+                    className="flex h-7 w-7 items-center justify-center rounded-full opacity-0 transition-opacity hover:bg-[var(--surface-hover)] focus:opacity-100 group-hover/header:opacity-100"
                     onClick={() => onCreate(defaults)}
                   >
                     <Plus className="h-3.5 w-3.5" />
@@ -515,6 +515,11 @@ export function IssueListView({
               )}
             </header>
             <SortableContext items={dnd.idsOf(g)} strategy={shiftStrategy(reorderable && col.status !== undefined)}>
+              {expanded && rows.length === 0 && count === 0 && (
+                <p className="py-6 text-center text-xs text-[var(--text-tertiary)]" data-testid="group-empty">
+                  {t(col.status !== undefined ? 'group.emptyStatus' : 'group.emptyGroup')}
+                </p>
+              )}
               {expanded && rows.length > 0 && (
                 <div data-peek-ids={rows.map((i) => i.id).join(',')}>
                   <VirtualRows
@@ -582,6 +587,15 @@ function VirtualRows({
       components={EMPTY_VIRTUOSO_COMPONENTS}
       itemContent={itemContent}
     />
+  );
+}
+
+/** 分组头的条数（照 Multica）：状态分组是裸数字，负责人 / 项目 / 属性分组是圆角胶囊 */
+function GroupCount({ count, pill }: { count: number; pill: boolean }) {
+  return pill ? (
+    <span className="shrink-0 rounded-full bg-[var(--surface)] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--text-tertiary)]">{count}</span>
+  ) : (
+    <span className="text-[var(--text-tertiary)]">{count}</span>
   );
 }
 
@@ -1297,7 +1311,7 @@ export function IssueBoardView({
               )}
               <header className="group/col flex h-9 items-center gap-2 pl-3 pr-1.5 text-xs font-medium text-[var(--text-secondary)]">
                 {col.header}
-                <span className="text-[var(--text-tertiary)]">{paging?.total(key) ?? column.length}</span>
+                <GroupCount count={paging?.total(key) ?? column.length} pill={col.status === undefined} />
                 <span className="flex-1" />
                 {col.status !== undefined && columnExtra?.(col.status)}
                 {onHideStatus && col.status !== undefined && (

@@ -22,6 +22,7 @@ import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
 import { teamPath } from '../nav';
+import { PropRow } from '../projects/controls';
 import { useSpace } from '../spaces/useSpace';
 import { handsOff, projectWorkflow, type MappingPlan, type TeamProjectLite, type Workflow } from './model';
 import { errorText } from './parts';
@@ -150,8 +151,7 @@ export function ProjectWorkflowRow({ spaceId, project }: { spaceId: string; proj
   );
 
   return (
-    <div className="flex min-h-8 items-center gap-2 text-13">
-      <span className="w-20 shrink-0 text-muted-foreground">{t('project.label')}</span>
+    <PropRow label={t('project.label')}>
       {!canManage ? (
         <span className="inline-flex min-w-0 items-center gap-1.5">{label}</span>
       ) : (
@@ -179,6 +179,6 @@ export function ProjectWorkflowRow({ spaceId, project }: { spaceId: string; proj
         </DropdownMenu>
       )}
       {dialog}
-    </div>
+    </PropRow>
   );
 }

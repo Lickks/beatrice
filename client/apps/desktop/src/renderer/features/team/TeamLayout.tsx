@@ -186,6 +186,7 @@ function NavGroup({
   closed,
   onToggle,
   current,
+  count,
   children,
 }: {
   label: string;
@@ -193,6 +194,8 @@ function NavGroup({
   onToggle: () => void;
   /** 当前页在这个分组里时是它的名字：收起后标题换成选中样式，右侧写出当前页，看得出自己在哪 */
   current?: string;
+  /** 给了就是「置顶」这类可数的段：悬停整条高亮，右侧悬停时显示条数（照 Multica 置顶段头） */
+  count?: number;
   children: ReactNode;
 }) {
   const Chevron = closed ? ChevronRight : ChevronDown;
@@ -208,6 +211,7 @@ function NavGroup({
           marked
             ? NAV_ROW_ACTIVE_CLASS
             : 'text-[var(--sidebar-list-muted)] hover:text-[var(--sidebar-nav-text)]',
+          count !== undefined && !marked && 'hover:bg-sidebar-item-hover',
         )}
       >
         {label}
@@ -222,6 +226,11 @@ function NavGroup({
         {marked && (
           <span aria-hidden className="ml-auto min-w-0 truncate font-normal">
             {current}
+          </span>
+        )}
+        {count !== undefined && !marked && (
+          <span aria-hidden className="ml-auto text-xs font-normal tabular-nums opacity-0 transition-opacity group-hover/nav-group:opacity-100">
+            {count}
           </span>
         )}
       </button>
@@ -416,6 +425,7 @@ function TeamShell() {
                       closed={closedGroups.has('pinned')}
                       onToggle={() => toggleGroup('pinned')}
                       current={currentPin && (currentPin.title || currentPin.item_id)}
+                      count={pins.length}
                     >
                       <PinnedList spaceId={spaceId} pins={pins} onReorder={reorderPins} onUnpin={unpinPin} />
                     </NavGroup>

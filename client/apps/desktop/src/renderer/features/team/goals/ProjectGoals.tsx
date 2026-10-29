@@ -1,7 +1,9 @@
 /** 项目详情右栏「目标」卡片：本项目下有任务挂着的目标（状态圈、标题、停滞标、关键结果达标数），点了进目标详情。没有就不出。 */
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
+import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { teamPath } from '../nav';
 import { GoalStalledTag, GoalStatusIcon } from './GoalBits';
 import { goalProgress, useGoals } from './model';
@@ -10,14 +12,15 @@ export function ProjectGoals({ spaceId, projectId }: { spaceId: string; projectI
   const { t } = useTranslation('teamGoals');
   const navigate = useNavigate();
   const { goals } = useGoals(spaceId, { project_id: projectId });
+  const [open, setOpen] = useState(true);
   if (!goals.length) return null;
   return (
     <section
       aria-label={t('project.title')}
       className="rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] p-3.5"
     >
-      <h3 className="mb-2 text-xs font-medium text-[var(--text-secondary)]">{t('project.title')}</h3>
-      <ul className="-mx-1.5 space-y-0.5">
+      <SidebarSectionHeader title={t('project.title')} open={open} onToggle={() => setOpen(!open)} />
+      {open && <ul className="-mx-1.5 space-y-0.5 pl-2">
         {goals.map((g) => {
           const { met, total } = goalProgress(g);
           return (
@@ -37,7 +40,7 @@ export function ProjectGoals({ spaceId, projectId }: { spaceId: string; projectI
             </li>
           );
         })}
-      </ul>
+      </ul>}
     </section>
   );
 }

@@ -184,6 +184,8 @@
     "who": "{{names}} working on it"
   },
   "group": {
+    "emptyStatus": "이 상태의 작업이 없습니다",
+    "emptyGroup": "이 그룹의 작업이 없습니다",
     "add": "New issue in “{{name}}”",
     "selectAll": "“{{name}}” 전체 선택",
     "menu": "“{{name}}” column actions",

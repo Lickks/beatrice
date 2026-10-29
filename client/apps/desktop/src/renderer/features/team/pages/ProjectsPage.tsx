@@ -15,6 +15,7 @@ import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Input } from '@/components/ui/input';
+import { formatRelative } from '@/hooks/useRelativeTime';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -44,9 +45,9 @@ import { EmptyState } from '../inbox/EmptyState';
 import { PriorityIcon } from '../issues/icons';
 import { ActorAvatar, OptionsPicker, PropertyButton } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
-import { ProgressBar } from '../projects/controls';
+import { ProgressBar, ProgressRing } from '../projects/controls';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
-import { LeadPicker, ProjectIcon, ProjectPriorityPicker, ProjectStatusIcon, ProjectStatusPicker } from '../projects/pickers';
+import { LeadPicker, ProjectIcon, ProjectPriorityPicker, ProjectStatusIcon, ProjectStatusPicker, projectStatusTint } from '../projects/pickers';
 import { ProjectMenu } from '../projects/ProjectMenu';
 import {
   type ProjectRunSignal,
@@ -191,6 +192,7 @@ function ProjectsSkeleton({ cards }: { cards: boolean }) {
 export function ProjectsPage() {
   const { t } = useTranslation('teamProjects');
   const tl = useTranslation('team').t;
+  const common = useTranslation().t;
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
   const confirm = useOptionalConfirmDialog();
@@ -330,21 +332,22 @@ export function ProjectsPage() {
     await teamApi.patch(`/team/v1/projects/${project.id}`, patch).catch((e: Error) => toast.error(e.message));
     refresh();
   };
+  const createdAgo = (p: TeamProject) => formatRelative(new Date(p.created_at).getTime(), Date.now(), common);
   /** 选择器的点击和按键不当成「点了这一行」（Popover 是 portal，事件仍沿 React 树冒泡） */
   const inline = (node: ReactNode) => (
     <span className="flex min-w-0" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       {node}
     </span>
   );
-  const statusPicker = (p: TeamProject, compact?: boolean) => (
+  const statusPicker = (p: TeamProject) => (
     <ProjectStatusPicker
       value={p.status}
       onChange={(status) => void patchProject(p, { status })}
       trigger={
         <PropertyButton
           aria-label={t('field.status')}
-          className={cn(compact && 'h-5 px-1 text-xs')}
-          icon={<ProjectStatusIcon status={p.status} />}
+          className="h-5 shrink-0 rounded-sm px-1.5 text-xs font-medium hover:opacity-80"
+          style={{ backgroundColor: projectStatusTint(p.status) }}
           label={t(`status.${p.status}`)}
         />
       }
@@ -357,7 +360,7 @@ export function ProjectsPage() {
       trigger={
         <PropertyButton
           aria-label={t('field.priority')}
-          className={cn(compact && 'h-6 px-1 text-xs')}
+          className="h-5 rounded-sm px-1.5 text-xs font-medium"
           icon={<PriorityIcon priority={p.priority} />}
           label={compact ? undefined : t(`priority.${p.priority}`)}
         />
@@ -527,14 +530,14 @@ export function ProjectsPage() {
                         <span onClick={(e) => e.stopPropagation()}>{rowMenu(p)}</span>
                       </span>
                       <span className="flex flex-wrap items-center gap-1.5 text-xs">
-                        {inline(statusPicker(p, true))}
+                        {inline(statusPicker(p))}
                         <RunSignals signal={signals.get(p.id)} />
                       </span>
                       <ProgressBar done={p.done_count} total={p.issue_count} wide />
                       <span className="flex items-center gap-2 border-t border-[var(--border-default)] pt-2 text-xs text-[var(--text-secondary)]">
                         <span className="flex min-w-0 flex-1 items-center gap-1.5">{inline(leadPicker(p, lead))}</span>
                         {inline(priorityPicker(p, true))}
-                        <span>{new Date(p.created_at).toLocaleDateString()}</span>
+                        <span>{createdAgo(p)}</span>
                       </span>
                     </div>
                   );
@@ -600,7 +603,7 @@ export function ProjectsPage() {
                           </td>
                           {show('progress') && (
                             <td className={td}>
-                              <ProgressBar done={p.done_count} total={p.issue_count} />
+                              <ProgressRing done={p.done_count} total={p.issue_count} />
                             </td>
                           )}
                           {show('lead') && (
@@ -609,7 +612,7 @@ export function ProjectsPage() {
                             </td>
                           )}
                           {show('issues') && <td className={`${td} tabular-nums`}>{p.issue_count}</td>}
-                          {show('created') && <td className={`${td} text-[var(--text-secondary)]`}>{new Date(p.created_at).toLocaleDateString()}</td>}
+                          {show('created') && <td className={`${td} whitespace-nowrap text-[var(--text-secondary)]`}>{createdAgo(p)}</td>}
                           <td className="pr-2" onClick={(e) => e.stopPropagation()}>
                             {rowMenu(p)}
                           </td>

@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { Spinner } from '@/components/ui/spinner';
 import { SessionOrdinalBadgeKbd } from '@/features/cc-agent/sidebar/sessionOrdinalBadges';
 import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { useTheme, type Theme } from '@/hooks/useTheme';
@@ -225,6 +226,7 @@ export function TeamSearch({
   unread?: Record<string, number>;
 }) {
   const { t } = useTranslation('team');
+  const tp = useTranslation('teamProjects').t;
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { theme, setTheme } = useTheme();
@@ -305,6 +307,7 @@ export function TeamSearch({
       label: p.title,
       snippets: p.matched_snippet ? [{ kind: 'description' as const, text: p.matched_snippet }] : [],
       icon: <FolderKanban className={ICON} />,
+      trailing: <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{tp(`status.${p.status}`, { defaultValue: p.status })}</span>,
       disabled,
       run: go(`projects/${p.id}`),
     });
@@ -438,12 +441,13 @@ export function TeamSearch({
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={onKeyDown}
               />
+              {query.trim() !== '' && results.query !== query.trim() && <Spinner size={14} className="shrink-0 text-[var(--text-tertiary)]" aria-hidden />}
             </div>
             <div id="team-search-results" role="listbox" data-picker-keys="" aria-label={t('search.placeholder')} className="min-h-0 flex-1 overflow-auto p-1">
               {items.map((item, index) => (
                 <div key={item.key}>
                   {(index === 0 || items[index - 1].group !== item.group) && (
-                    <div className="flex items-center gap-1.5 px-2 pb-0.5 pt-2 text-xs text-[var(--text-tertiary)]">
+                    <div className="flex items-center gap-1.5 px-3 pb-0.5 pt-2 text-xs text-[var(--text-tertiary)]">
                       {item.group === 'recent' && <Clock className="h-3 w-3" />}
                       {t(`search.groups.${item.group}`)}
                     </div>
@@ -454,7 +458,7 @@ export function TeamSearch({
                     aria-selected={index === active}
                     aria-disabled={item.disabled || undefined}
                     className={cn(
-                      'flex cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-sm',
+                      'flex cursor-pointer flex-col gap-0.5 rounded-lg px-3 py-2.5 text-sm',
                       index === active && 'bg-[var(--surface-hover)]',
                       item.disabled && 'opacity-50',
                     )}

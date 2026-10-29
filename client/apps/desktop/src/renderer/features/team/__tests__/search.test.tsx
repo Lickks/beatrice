@@ -74,7 +74,7 @@ describe('TeamSearch', () => {
     fireEvent.change(input, { target: { value: 'login' } });
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/search?q=login'));
     await screen.findByRole('option', { name: /Login revamp/ });
-    expect(options()).toEqual(['Login revamp', 'ACM-2login newthe login page', 'ACM-1login old', 'Login v0', 'ACM-3login dup']);
+    expect(options()).toEqual(['Login revampstatus.planned', 'ACM-2login newthe login page', 'ACM-1login old', 'Login v0status.cancelled', 'ACM-3login dup']);
     expect(screen.getByText('search.groups.cancelled')).toBeTruthy();
     expect(screen.getAllByRole('option')[0].getAttribute('aria-selected')).toBe('true');
     fireEvent.keyDown(input, { key: 'ArrowDown' });

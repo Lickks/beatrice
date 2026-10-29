@@ -57,7 +57,7 @@ function Goals({ spaceId }: { spaceId: string }) {
         {empty && <EmptyState icon={Target} title={t('page.empty')} hint={t('page.emptyHint')} />}
         {groups.map(({ status, goals: rows }) => (
           <section key={status} aria-label={t(`status.${status}`)}>
-            <h2 className="mb-1.5 flex items-center gap-2 px-1 text-xs font-medium text-[var(--text-secondary)]">
+            <h2 className="mb-1.5 flex items-center gap-2 px-1 text-sm font-medium">
               <GoalStatusIcon status={status} />
               {t(`status.${status}`)}
               <span className="tabular-nums text-[var(--text-tertiary)]">{rows.length}</span>

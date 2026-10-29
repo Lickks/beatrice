@@ -29,6 +29,7 @@ import { ProjectGoals } from '../goals/ProjectGoals';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { IssuesView } from '../issues/IssuesView';
+import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { DateField } from '../issues/pickers';
 import { useFailedRuns } from '../issues/useIssues';
 import type { TeamRun } from '../issues/types';
@@ -67,17 +68,22 @@ const ASIDE_MIN_PAGE = 1100;
 const ASIDE_WIDE_PAGE = 1400;
 
 /** 右栏一组：和 Solo 设置页同款不透明圆角卡片。 */
-function Card({ title, extra, children }: { title?: ReactNode; extra?: ReactNode; children: ReactNode }) {
+function Card({ children }: { children: ReactNode }) {
   return (
     <section className="rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] p-3.5">
-      {(title || extra) && (
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <h3 className="text-xs font-medium text-[var(--text-secondary)]">{title}</h3>
-          {extra}
-        </div>
-      )}
       {children}
     </section>
+  );
+}
+
+/** 可折叠的一组（照 Multica 属性 / 进度 / 描述分区）：标题行带箭头和悬停底色，内容缩进 */
+function Section({ title, children }: { title: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <Card>
+      <SidebarSectionHeader title={title} open={open} onToggle={() => setOpen(!open)} />
+      {open && <div className="pl-2">{children}</div>}
+    </Card>
   );
 }
 
@@ -338,7 +344,7 @@ export function ProjectDetailPage() {
   const openIssue = (id: string) => navigate(teamPath(spaceId, `issues/${id}`));
   const aside = (
     <div className="space-y-3 p-3">
-      <Card title={t('detail.properties')}>
+      <Section title={t('detail.properties')}>
         <PropRow label={t('field.status')}>
           <ProjectStatusPicker value={project.status} onChange={(v) => void update({ status: v })} />
         </PropRow>
@@ -364,16 +370,18 @@ export function ProjectDetailPage() {
             workflow_id: project.workflow_id ?? null,
           }}
         />
-      </Card>
-      <Card title={t('field.progress')}>
-        <ProgressBar done={project.done_count} total={project.issue_count} wide />
-        <FailedIssues issues={issues} runs={failedRuns} onOpen={openIssue} className="mt-2" />
-      </Card>
+      </Section>
+      {project.issue_count > 0 && (
+        <Section title={t('field.progress')}>
+          <ProgressBar done={project.done_count} total={project.issue_count} wide />
+          <FailedIssues issues={issues} runs={failedRuns} onOpen={openIssue} className="mt-2" />
+        </Section>
+      )}
       <ProjectGoals spaceId={spaceId} projectId={projectId} />
-      <Card title={t('field.description')}>
+      <Section title={t('field.description')}>
         <ProjectDescription spaceId={spaceId} projectId={projectId} value={project.description ?? ''} onSaved={setProject} />
         <p className="mt-2 text-xs text-[var(--text-secondary)]">{t('detail.descriptionHint')}</p>
-      </Card>
+      </Section>
       <Card>
         <ResourcesSection
           spaceId={spaceId}

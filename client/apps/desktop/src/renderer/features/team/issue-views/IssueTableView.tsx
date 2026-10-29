@@ -228,7 +228,7 @@ function InlineTitle({
         }}
       />
     );
-  const hover = 'flex h-6 w-6 shrink-0 items-center justify-center rounded-md opacity-0 hover:bg-[var(--surface-chip)] focus-visible:opacity-100 group-hover/row:opacity-100';
+  const hover = 'rounded-sm p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-chip)] hover:text-[var(--text-primary)]';
   return (
     <>
       <button
@@ -240,26 +240,29 @@ function InlineTitle({
       >
         {issue.title}
       </button>
-      <TeamTip text={t('table.rename')}>
-        <button
-          type="button"
-          aria-label={t('table.rename')}
-          className={hover}
-          onClick={() => {
-            settled.current = false;
-            setDraft(issue.title);
-          }}
-        >
-          <Pencil className="h-3.5 w-3.5" />
-        </button>
-      </TeamTip>
-      {onAddChild && (
-        <TeamTip text={t('table.addSubIssue')}>
-          <button type="button" aria-label={t('table.addSubIssue')} className={hover} onClick={onAddChild}>
-            <Plus className="h-3.5 w-3.5" />
+      {/* 叠在标题格右端、不占位（照 Multica）：渐变底盖住底下的标题字，颜色跟随行的悬停底色（--row-bg）；键盘聚焦时也显示 */}
+      <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 pl-8 pr-1 opacity-0 transition-opacity [background-image:linear-gradient(to_left,var(--row-bg)_70%,transparent),linear-gradient(to_left,var(--surface)_70%,transparent)] focus-within:pointer-events-auto focus-within:opacity-100 group-hover/title:pointer-events-auto group-hover/title:opacity-100">
+        {onAddChild && (
+          <TeamTip text={t('table.addSubIssue')}>
+            <button type="button" aria-label={t('table.addSubIssue')} className={hover} onClick={onAddChild}>
+              <Plus className="size-3" />
+            </button>
+          </TeamTip>
+        )}
+        <TeamTip text={t('table.rename')}>
+          <button
+            type="button"
+            aria-label={t('table.rename')}
+            className={hover}
+            onClick={() => {
+              settled.current = false;
+              setDraft(issue.title);
+            }}
+          >
+            <Pencil className="size-3" />
           </button>
         </TeamTip>
-      )}
+      </span>
     </>
   );
 }
@@ -446,7 +449,7 @@ export function IssueTableView({
     switch (col) {
       case 'title':
         return (
-          <span className="flex min-w-0 flex-1 items-center gap-1" style={{ paddingLeft: row.depth * 16 }}>
+          <span className="group/title relative flex min-w-0 flex-1 items-center gap-1" style={{ paddingLeft: row.depth * 16 }}>
             {row.hasChildren ? (
               <button
                 type="button"

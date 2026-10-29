@@ -180,6 +180,8 @@
     "who": "{{names}} 正在處理"
   },
   "group": {
+    "emptyStatus": "該狀態暫無任務",
+    "emptyGroup": "該分組暫無任務",
     "add": "在「{{name}}」裡新建任務",
     "selectAll": "全選「{{name}}」",
     "menu": "「{{name}}」欄操作",

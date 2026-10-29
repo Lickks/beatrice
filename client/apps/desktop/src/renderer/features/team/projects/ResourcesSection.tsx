@@ -8,10 +8,12 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
+import { Tip } from '@/components/ui/tooltip';
 
 import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import { revealBottom } from '../components/scrollFollow';
+import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -45,14 +47,25 @@ export function ResourcesSection({
   const focusRef = useRef<HTMLLIElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const [flash, setFlash] = useState<string | null>(null);
+  const [open, setOpen] = useState(true);
+  // 收起时被「N 条任务运行失败」点过来：先展开，等那张卡挂上再滚过去
+  const scrollPending = useRef(false);
   useEffect(() => {
     if (!focus) return;
     if (focus.edit) setEditing(resources.find((r) => r.id === focus.id) ?? null);
-    focusRef.current?.scrollIntoView?.({ block: 'center' });
+    scrollPending.current = true;
+    setOpen(true);
     setFlash(focus.id);
     const h = setTimeout(() => setFlash(null), 2000);
     return () => clearTimeout(h);
   }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (scrollPending.current && focusRef.current) {
+      scrollPending.current = false;
+      focusRef.current.scrollIntoView?.({ block: 'center' });
+    }
+  });
 
   const save = async (input: ResourceInput) => {
     if (editing && editing.kind === input.kind) {
@@ -78,14 +91,18 @@ export function ResourcesSection({
 
   return (
     <section>
-      <div className="mb-2 flex items-center justify-between">
-        <h3 className="text-xs font-medium text-[var(--text-secondary)]">{t('resource.title')}</h3>
-        <Button variant="secondary" size="xs" compact onClick={() => setAdding(true)}>
-          <Plus size={12} /> {t('resource.add')}
-        </Button>
-      </div>
-      {resources.length === 0 && <p className="text-xs text-[var(--text-secondary)]">{t('resource.none')}</p>}
-      <ul ref={list} className="space-y-2">
+      <SidebarSectionHeader
+        title={t('resource.title')}
+        open={open}
+        onToggle={() => setOpen(!open)}
+        actions={
+          <Button variant="secondary" size="xs" compact onClick={() => setAdding(true)}>
+            <Plus size={12} /> {t('resource.add')}
+          </Button>
+        }
+      />
+      {open && resources.length === 0 && <p className="pl-2 text-xs text-[var(--text-secondary)]">{t('resource.none')}</p>}
+      <ul ref={list} className={cn('space-y-2 pl-2', !open && 'hidden')}>
         {resources.map((res) => {
           const { kind, detail } = resourceSummary(res, t);
           const title = resourceTitle(res) || kind;
@@ -95,7 +112,7 @@ export function ResourcesSection({
               key={res.id}
               ref={res.id === focus?.id ? focusRef : undefined}
               className={cn(
-                'rounded-lg border px-2.5 py-2 transition-shadow',
+                'group/res rounded-lg border px-2.5 py-2 transition-shadow',
                 failure ? 'border-[color-mix(in_srgb,var(--error-fg)_45%,transparent)]' : 'border-[var(--border-default)]',
                 flash === res.id && 'ring-2 ring-[color-mix(in_srgb,var(--error-fg)_45%,transparent)]',
               )}
@@ -109,7 +126,7 @@ export function ResourcesSection({
                   <button
                     type="button"
                     aria-label={t('resource.edit')}
-                    className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+                    className="rounded p-1 text-[var(--text-secondary)] opacity-0 transition-opacity hover:bg-[var(--surface-hover)] focus-visible:opacity-100 group-hover/res:opacity-100"
                     onClick={() => setEditing(res)}
                   >
                     <Pencil size={12} />
@@ -119,7 +136,7 @@ export function ResourcesSection({
                   <button
                     type="button"
                     aria-label={t('resource.remove')}
-                    className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+                    className="rounded p-1 text-[var(--text-secondary)] opacity-0 transition-opacity hover:bg-[var(--surface-hover)] focus-visible:opacity-100 group-hover/res:opacity-100"
                     onClick={() => void remove(res)}
                   >
                     <Trash2 size={12} />
@@ -137,9 +154,9 @@ export function ResourcesSection({
               {failure && (
                 <div className="mt-1.5 flex items-start gap-1 text-xs text-[var(--error-fg)]" data-testid="resource-failure">
                   <AlertCircle size={12} className="mt-0.5 shrink-0" />
-                  <span className="min-w-0 flex-1" title={failure.error ?? undefined}>
-                    {t('resource.lastFailure', { reason: runErrorDetail(failure.error, t) })}
-                  </span>
+                  <Tip text={failure.error}>
+                    <span className="min-w-0 flex-1">{t('resource.lastFailure', { reason: runErrorDetail(failure.error, t) })}</span>
+                  </Tip>
                   <button type="button" className="shrink-0 font-medium hover:underline" onClick={() => setEditing(res)}>
                     {t('action.edit')}
                   </button>

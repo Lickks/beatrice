@@ -180,6 +180,8 @@
     "who": "{{names}} 正在处理"
   },
   "group": {
+    "emptyStatus": "该状态暂无任务",
+    "emptyGroup": "该分组暂无任务",
     "add": "在「{{name}}」里新建任务",
     "selectAll": "全选「{{name}}」",
     "menu": "「{{name}}」列操作",

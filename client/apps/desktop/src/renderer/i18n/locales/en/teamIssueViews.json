@@ -185,6 +185,8 @@
     "who": "{{names}} working on it"
   },
   "group": {
+    "emptyStatus": "No issues in this status",
+    "emptyGroup": "No issues in this group",
     "add": "New issue in “{{name}}”",
     "selectAll": "Select all in “{{name}}”",
     "menu": "“{{name}}” column actions",

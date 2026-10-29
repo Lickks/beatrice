@@ -184,6 +184,8 @@
     "who": "{{names}} working on it"
   },
   "group": {
+    "emptyStatus": "このステータスのタスクはありません",
+    "emptyGroup": "このグループのタスクはありません",
     "add": "New issue in “{{name}}”",
     "selectAll": "「{{name}}」をすべて選択",
     "menu": "“{{name}}” column actions",

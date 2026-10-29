@@ -343,3 +343,12 @@ describe('筛选菜单每项的任务数', () => {
     expect(counts.every((n) => n.getAttribute('aria-hidden') === 'true')).toBe(true);
   });
 });
+
+describe('列表空分组', () => {
+  it('展开没有任务的状态组，写「该状态暂无任务」', () => {
+    render(<IssueListView onOpen={vi.fn()} issues={[issue('a')]} />);
+    expect(document.querySelector('[data-testid="group-empty"]')).toBeNull();
+    fireEvent.click(el('[data-status="done"] button[aria-expanded]'));
+    expect(el('[data-status="done"] [data-testid="group-empty"]').textContent).toBe('group.emptyStatus');
+  });
+});

@@ -67,11 +67,38 @@ export function ProgressBar({ done, total, wide = false }: { done: number; total
   );
 }
 
-/** 属性栏一行「标签：值」（和工作流那一行同宽对齐）。 */
+/** 项目列表里的进度（照 Multica ProgressRing）：圆环 + 「完成/总数」，没有任务显示「—」。 */
+export function ProgressRing({ done, total }: { done: number; total: number }) {
+  if (total === 0) return <span className="text-xs text-[var(--text-tertiary)]">—</span>;
+  const pct = Math.round((done / total) * 100);
+  return (
+    <span className="flex items-center gap-1.5" title={`${done}/${total}`}>
+      <svg className="h-3.5 w-3.5 shrink-0 -rotate-90" viewBox="0 0 16 16" aria-hidden>
+        <circle className="text-[color-mix(in_srgb,var(--text-tertiary)_35%,transparent)]" strokeWidth="2" stroke="currentColor" fill="none" r="6" cx="8" cy="8" />
+        <circle
+          className="text-[var(--accent-cta-bg)]"
+          strokeWidth="2"
+          stroke="currentColor"
+          fill="none"
+          r="6"
+          cx="8"
+          cy="8"
+          strokeDasharray={`${pct * 0.377} 37.7`}
+          strokeLinecap="round"
+        />
+      </svg>
+      <span className="text-xs tabular-nums text-[var(--text-secondary)]">
+        {done}/{total}
+      </span>
+    </span>
+  );
+}
+
+/** 属性栏一行「标签：值」：整行悬停高亮（照 Multica PropRow），工作流那一行也用它。 */
 export function PropRow({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex min-h-8 items-center gap-2 text-13">
-      <span className="w-20 shrink-0 text-[var(--text-secondary)]">{label}</span>
+    <div className="-mx-2 flex min-h-8 items-center gap-2 rounded-md px-2 text-13 transition-colors hover:bg-[var(--surface-hover-soft)]">
+      <span className="w-16 shrink-0 text-xs text-[var(--text-secondary)]">{label}</span>
       <div className="flex min-w-0 flex-1 items-center">{children}</div>
     </div>
   );

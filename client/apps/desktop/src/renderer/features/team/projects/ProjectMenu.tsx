@@ -58,7 +58,7 @@ export function ProjectMenu({
           <button
             type="button"
             aria-label={t('page.rowMenu')}
-            className={cn('rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]', className)}
+            className={cn('flex size-7 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]', className)}
           >
             <EllipsisVertical size={14} strokeWidth={2} />
           </button>

@@ -5,6 +5,7 @@
 import { useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
 import { useContextMenu } from '../components/contextMenu';
@@ -169,22 +170,23 @@ export function IssueGanttView({
                   <span className="min-w-0 truncate">{issue.title}</span>
                 </button>
                 <div className="relative h-full" style={{ width }}>
-                  <button
-                    type="button"
-                    title={`${issue.title} · ${isoOf(start)} → ${isoOf(end)}`}
-                    aria-label={`${issue.identifier} ${isoOf(start)} → ${isoOf(end)}`}
-                    className={cn(
-                      'absolute top-1.5 h-5 rounded bg-[var(--accent-cta-bg)]',
-                      (issue.status_category === 'done' || issue.status_category === 'closed') &&
-                        'opacity-40',
-                    )}
-                    style={{
-                      left: (start - from) * dw,
-                      width: Math.max((end - start + 1) * dw, 4),
-                    }}
-                    data-issue-open
-                    onClick={(e) => onOpen(issue, e)}
-                  />
+                  <Tip text={`${issue.title} · ${isoOf(start)} → ${isoOf(end)}`}>
+                    <button
+                      type="button"
+                      aria-label={`${issue.identifier} ${isoOf(start)} → ${isoOf(end)}`}
+                      className={cn(
+                        'absolute top-1.5 h-5 rounded bg-[var(--accent-cta-bg)]',
+                        (issue.status_category === 'done' || issue.status_category === 'closed') &&
+                          'opacity-40',
+                      )}
+                      style={{
+                        left: (start - from) * dw,
+                        width: Math.max((end - start + 1) * dw, 4),
+                      }}
+                      data-issue-open
+                      onClick={(e) => onOpen(issue, e)}
+                    />
+                  </Tip>
                 </div>
               </div>
             ))}

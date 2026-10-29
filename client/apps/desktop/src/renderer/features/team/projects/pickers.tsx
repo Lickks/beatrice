@@ -24,6 +24,12 @@ const PROJECT_STATUS_LOOK: Record<ProjectStatus, { category: StatusCategory; col
   cancelled: { category: 'closed', color: '#6b7280' },
 };
 
+/** 状态徽标的底色：该状态的颜色压到 15% 铺在中性底上，深浅色都认得出（照 Multica ProjectStatusBadge） */
+export function projectStatusTint(status: ProjectStatus): string {
+  const look = PROJECT_STATUS_LOOK[status] ?? PROJECT_STATUS_LOOK.planned;
+  return `color-mix(in srgb, ${look.color} 15%, transparent)`;
+}
+
 export function ProjectStatusIcon({ status }: { status: ProjectStatus }) {
   const look = PROJECT_STATUS_LOOK[status] ?? PROJECT_STATUS_LOOK.planned;
   return <StatusIcon category={look.category} color={look.color} />;
