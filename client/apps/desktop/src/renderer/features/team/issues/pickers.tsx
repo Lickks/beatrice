@@ -25,6 +25,7 @@ import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
+import { DeferredPopup } from '../components/DeferredPopup';
 import { movePicker } from '../components/pickerKeys';
 import { matchesPinyin } from '../employees/activity';
 import { AVATAR_ICONS, avatarFallback } from '../employees/EmployeeAvatar';
@@ -479,16 +480,7 @@ export interface HandoffChoice {
  * 右侧写进入后交给谁；Default 照状态库分类。给了 `issue` 时，选中会交接的状态先弹交接确认，
  * 确认后 onChange 带上 `handoff`（调用方据此带 stop_previous_assignee_runs、不再弹「确认指派 / 暂不开始」）。
  */
-export function StatusPicker({
-  value,
-  onChange,
-  trigger,
-  projectId,
-  issue,
-  onMarkDuplicate,
-  isDuplicate,
-  defaultOpen,
-}: {
+interface StatusPickerProps {
   value: string;
   onChange: (key: string, handoff?: HandoffChoice) => void;
   trigger?: ReactNode;
@@ -499,7 +491,33 @@ export function StatusPicker({
   /** 已是重复时入口改叫「更改原任务…」 */
   isDuplicate?: boolean;
   defaultOpen?: boolean;
-}) {
+}
+
+/** 行内的状态选择器先画假触发器，第一次点击才挂真的（它自己带工作流 / 状态的订阅，见 DeferredPopup）。 */
+export function StatusPicker(props: StatusPickerProps) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const label = useStatusLabel();
+  const trigger = props.trigger ?? (
+    <PropertyButton icon={<StatusIcon status={catalog.status(props.value)} />} label={label(catalog.status(props.value), props.value)} />
+  );
+  return (
+    <DeferredPopup trigger={trigger} ariaLabel={t('field.status')} eager={!!props.defaultOpen}>
+      {(open) => <StatusPickerImpl {...props} trigger={trigger} defaultOpen={props.defaultOpen || open} />}
+    </DeferredPopup>
+  );
+}
+
+function StatusPickerImpl({
+  value,
+  onChange,
+  trigger,
+  projectId,
+  issue,
+  onMarkDuplicate,
+  isDuplicate,
+  defaultOpen,
+}: StatusPickerProps & { trigger: ReactNode }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const label = useStatusLabel();
@@ -535,7 +553,6 @@ export function StatusPicker({
           trailing: hint(s.key),
         })),
       );
-  const current = catalog.status(value);
   return (
     <>
       <OptionsPicker
@@ -547,11 +564,7 @@ export function StatusPicker({
           if (issue && key !== value && flow.handlerLabel(key)) return setPending(key);
           onChange(key);
         }}
-        trigger={
-          trigger ?? (
-            <PropertyButton icon={<StatusIcon status={current} />} label={label(current, value)} />
-          )
-        }
+        trigger={trigger}
         footer={
           onMarkDuplicate &&
           ((_q, close) => (
@@ -589,7 +602,7 @@ export function StatusPicker({
 export function PriorityPicker({
   value,
   onChange,
-  trigger,
+  trigger: triggerProp,
   defaultOpen,
 }: {
   value: IssuePriority;
@@ -598,24 +611,27 @@ export function PriorityPicker({
   defaultOpen?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
+  const trigger = triggerProp ?? (
+    <PropertyButton icon={<PriorityIcon priority={value} />} label={t(`priority.${value}`)} />
+  );
   return (
-    <OptionsPicker
-      defaultOpen={defaultOpen}
-      ariaLabel={t('field.priority')}
-      searchable={false}
-      options={PRIORITIES.map((p) => ({
-        value: p,
-        label: t(`priority.${p}`),
-        icon: <PriorityIcon priority={p} />,
-      }))}
-      selected={[value]}
-      onSelect={(v) => onChange(v as IssuePriority)}
-      trigger={
-        trigger ?? (
-          <PropertyButton icon={<PriorityIcon priority={value} />} label={t(`priority.${value}`)} />
-        )
-      }
-    />
+    <DeferredPopup trigger={trigger} ariaLabel={t('field.priority')} eager={!!defaultOpen}>
+      {(open) => (
+        <OptionsPicker
+          defaultOpen={defaultOpen || open}
+          ariaLabel={t('field.priority')}
+          searchable={false}
+          options={PRIORITIES.map((p) => ({
+            value: p,
+            label: t(`priority.${p}`),
+            icon: <PriorityIcon priority={p} />,
+          }))}
+          selected={[value]}
+          onSelect={(v) => onChange(v as IssuePriority)}
+          trigger={trigger}
+        />
+      )}
+    </DeferredPopup>
   );
 }
 
@@ -628,18 +644,7 @@ export function squadBlocked(employees: TeamEmployeeLite[], squad: TeamSquadLite
   return employees.find((e) => e.id === squad.leader_id)?.can_invoke === false;
 }
 
-export function AssigneePicker({
-  type,
-  id,
-  onChange,
-  trigger,
-  allowNone = true,
-  squads = true,
-  ariaLabel,
-  open,
-  onOpenChange,
-  defaultOpen,
-}: {
+interface AssigneePickerProps {
   type: ActorType | null;
   id: string | null;
   onChange: (type: ActorType | null, id: string | null) => void;
@@ -651,7 +656,46 @@ export function AssigneePicker({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   defaultOpen?: boolean;
-}) {
+}
+
+/** 受控 / 挂上就开的用法直接挂真的；其余（行内、卡片上的）先画假触发器，第一次点击才挂（见 DeferredPopup）。 */
+export function AssigneePicker(props: AssigneePickerProps) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const name = catalog.actorName(props.type, props.id);
+  const trigger = props.trigger ?? (
+    <PropertyButton
+      icon={
+        props.type ? (
+          <ActorAvatar name={name} type={props.type} id={props.id} />
+        ) : (
+          <CircleUser className="h-4 w-4 text-[var(--text-tertiary)]" />
+        )
+      }
+      label={name}
+      placeholder={t('assignee.none')}
+    />
+  );
+  const eager = props.open !== undefined || props.onOpenChange !== undefined || !!props.defaultOpen;
+  return (
+    <DeferredPopup trigger={trigger} ariaLabel={props.ariaLabel ?? t('field.assignee')} eager={eager}>
+      {(open) => <AssigneePickerImpl {...props} trigger={trigger} defaultOpen={props.defaultOpen || open} />}
+    </DeferredPopup>
+  );
+}
+
+function AssigneePickerImpl({
+  type,
+  id,
+  onChange,
+  trigger,
+  allowNone = true,
+  squads = true,
+  ariaLabel,
+  open,
+  onOpenChange,
+  defaultOpen,
+}: AssigneePickerProps & { trigger: ReactNode }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   // 照 Multica：成员、数字员工、小队各组内按我派活给它的次数排，常用的在前（次数相同保持原顺序）
@@ -700,7 +744,6 @@ export function AssigneePicker({
       hint: blocked ? t('assignee.noAccess') : undefined,
     });
   }
-  const name = catalog.actorName(type, id);
   return (
     <OptionsPicker
       defaultOpen={defaultOpen}
@@ -714,21 +757,7 @@ export function AssigneePicker({
         const [kind, ...rest] = v.split(':');
         onChange(kind as ActorType, rest.join(':'));
       }}
-      trigger={
-        trigger ?? (
-          <PropertyButton
-            icon={
-              type ? (
-                <ActorAvatar name={name} type={type} id={id} />
-              ) : (
-                <CircleUser className="h-4 w-4 text-[var(--text-tertiary)]" />
-              )
-            }
-            label={name}
-            placeholder={t('assignee.none')}
-          />
-        )
-      }
+      trigger={trigger}
     />
   );
 }
@@ -777,20 +806,34 @@ export function LabelChips({ labels, max }: { labels: TeamLabel[]; max?: number 
   );
 }
 
-export function LabelPicker({
-  value,
-  onChange,
-  trigger,
-  defaultOpen,
-}: {
+interface LabelPickerProps {
   value: string[];
   onChange: (ids: string[]) => void;
   trigger?: ReactNode;
   defaultOpen?: boolean;
-}) {
+}
+
+export function LabelPicker(props: LabelPickerProps) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
-  const chosen = catalog.labels.filter((l) => value.includes(l.id));
+  const chosen = catalog.labels.filter((l) => props.value.includes(l.id));
+  const trigger = props.trigger ?? (
+    <PropertyButton
+      icon={chosen.length ? undefined : <Tag className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />}
+      label={chosen.length ? <LabelChips labels={chosen} /> : undefined}
+      placeholder={t('label.none')}
+    />
+  );
+  return (
+    <DeferredPopup trigger={trigger} ariaLabel={t('field.labels')} eager={!!props.defaultOpen}>
+      {(open) => <LabelPickerImpl {...props} trigger={trigger} defaultOpen={props.defaultOpen || open} />}
+    </DeferredPopup>
+  );
+}
+
+function LabelPickerImpl({ value, onChange, trigger, defaultOpen }: LabelPickerProps & { trigger: ReactNode }) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
   const toggle = (id: string) =>
     onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
   // 同步锁（照 Multica creatingRef）：连按回车 / 连点时 state 还没刷新，两次都会过校验，第二个撞 409 弹出用户没造成的红字
@@ -840,19 +883,7 @@ export function LabelPicker({
           </button>
         );
       }}
-      trigger={
-        trigger ?? (
-          <PropertyButton
-            icon={
-              chosen.length ? undefined : (
-                <Tag className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
-              )
-            }
-            label={chosen.length ? <LabelChips labels={chosen} /> : undefined}
-            placeholder={t('label.none')}
-          />
-        )
-      }
+      trigger={trigger}
     />
   );
 }
@@ -861,21 +892,31 @@ export function LabelPicker({
 // 项目
 // ---------------------------------------------------------------------------
 
-export function ProjectPicker({
-  value,
-  onChange,
-  trigger,
-  defaultOpen,
-}: {
+interface ProjectPickerProps {
   value: string | null;
   onChange: (id: string | null) => void;
   trigger?: ReactNode;
   defaultOpen?: boolean;
-}) {
+}
+
+const projectIcon = <FolderKanban className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />;
+
+export function ProjectPicker(props: ProjectPickerProps) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
-  const current = catalog.projects.find((p) => p.id === value);
-  const icon = <FolderKanban className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />;
+  const current = catalog.projects.find((p) => p.id === props.value);
+  const trigger = props.trigger ?? <PropertyButton icon={projectIcon} label={current?.title} placeholder={t('project.none')} />;
+  return (
+    <DeferredPopup trigger={trigger} ariaLabel={t('field.project')} eager={!!props.defaultOpen}>
+      {(open) => <ProjectPickerImpl {...props} trigger={trigger} defaultOpen={props.defaultOpen || open} />}
+    </DeferredPopup>
+  );
+}
+
+function ProjectPickerImpl({ value, onChange, trigger, defaultOpen }: ProjectPickerProps & { trigger: ReactNode }) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const icon = projectIcon;
   return (
     <OptionsPicker
       defaultOpen={defaultOpen}
@@ -890,11 +931,7 @@ export function ProjectPicker({
       ]}
       selected={[value ?? 'none']}
       onSelect={(v) => onChange(v === 'none' ? null : v)}
-      trigger={
-        trigger ?? (
-          <PropertyButton icon={icon} label={current?.title} placeholder={t('project.none')} />
-        )
-      }
+      trigger={trigger}
     />
   );
 }
@@ -956,23 +993,21 @@ export function DateChip({
   overdue?: boolean;
 }) {
   const Icon = start ? CalendarPlus : CalendarDays;
-  return (
-    <DatePicker
-      value={value}
-      onChange={onChange}
-      defaultOpen={defaultOpen}
-      trigger={
-        <PropertyButton
-          aria-label={label}
-          title={label}
-          icon={<Icon className={cn('h-3.5 w-3.5', overdue ? 'text-[var(--error-fg)]' : 'text-[var(--text-tertiary)]')} />}
-          label={value ?? undefined}
-          placeholder={placeholder ?? label}
-          data-overdue={overdue || undefined}
-          className={overdue ? 'text-[var(--error-fg)]' : undefined}
-        />
-      }
+  const trigger = (
+    <PropertyButton
+      aria-label={label}
+      title={label}
+      icon={<Icon className={cn('h-3.5 w-3.5', overdue ? 'text-[var(--error-fg)]' : 'text-[var(--text-tertiary)]')} />}
+      label={value ?? undefined}
+      placeholder={placeholder ?? label}
+      data-overdue={overdue || undefined}
+      className={overdue ? 'text-[var(--error-fg)]' : undefined}
     />
+  );
+  return (
+    <DeferredPopup trigger={trigger} ariaLabel={label} eager={defaultOpen}>
+      {(open) => <DatePicker value={value} onChange={onChange} defaultOpen={defaultOpen || open} trigger={trigger} />}
+    </DeferredPopup>
   );
 }
 

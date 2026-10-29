@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
+import { DeferredPopup } from '../components/DeferredPopup';
 import { PriorityIcon, StatusIcon } from '../issues/icons';
 import { ActorAvatar, OptionsPicker, type PickerOption, PropertyButton } from '../issues/pickers';
 import type { StatusCategory } from '../issues/types';
@@ -29,29 +30,41 @@ export function ProjectStatusIcon({ status }: { status: ProjectStatus }) {
 
 export function ProjectStatusPicker({ value, onChange, trigger }: { value: ProjectStatus; onChange: (v: ProjectStatus) => void; trigger?: ReactNode }) {
   const { t } = useTranslation('teamProjects');
+  const node = trigger ?? <PropertyButton aria-label={t('field.status')} icon={<ProjectStatusIcon status={value} />} label={t(`status.${value}`)} />;
   return (
-    <OptionsPicker
-      ariaLabel={t('field.status')}
-      searchable={false}
-      options={PROJECT_STATUSES.map((s) => ({ value: s, label: t(`status.${s}`), icon: <ProjectStatusIcon status={s} /> }))}
-      selected={[value]}
-      onSelect={(v) => onChange(v as ProjectStatus)}
-      trigger={trigger ?? <PropertyButton aria-label={t('field.status')} icon={<ProjectStatusIcon status={value} />} label={t(`status.${value}`)} />}
-    />
+    <DeferredPopup trigger={node} ariaLabel={t('field.status')}>
+      {(open) => (
+        <OptionsPicker
+          defaultOpen={open}
+          ariaLabel={t('field.status')}
+          searchable={false}
+          options={PROJECT_STATUSES.map((s) => ({ value: s, label: t(`status.${s}`), icon: <ProjectStatusIcon status={s} /> }))}
+          selected={[value]}
+          onSelect={(v) => onChange(v as ProjectStatus)}
+          trigger={node}
+        />
+      )}
+    </DeferredPopup>
   );
 }
 
 export function ProjectPriorityPicker({ value, onChange, trigger }: { value: ProjectPriority; onChange: (v: ProjectPriority) => void; trigger?: ReactNode }) {
   const { t } = useTranslation('teamProjects');
+  const node = trigger ?? <PropertyButton aria-label={t('field.priority')} icon={<PriorityIcon priority={value} />} label={t(`priority.${value}`)} />;
   return (
-    <OptionsPicker
-      ariaLabel={t('field.priority')}
-      searchable={false}
-      options={PROJECT_PRIORITIES.map((p) => ({ value: p, label: t(`priority.${p}`), icon: <PriorityIcon priority={p} /> }))}
-      selected={[value]}
-      onSelect={(v) => onChange(v as ProjectPriority)}
-      trigger={trigger ?? <PropertyButton aria-label={t('field.priority')} icon={<PriorityIcon priority={value} />} label={t(`priority.${value}`)} />}
-    />
+    <DeferredPopup trigger={node} ariaLabel={t('field.priority')}>
+      {(open) => (
+        <OptionsPicker
+          defaultOpen={open}
+          ariaLabel={t('field.priority')}
+          searchable={false}
+          options={PROJECT_PRIORITIES.map((p) => ({ value: p, label: t(`priority.${p}`), icon: <PriorityIcon priority={p} /> }))}
+          selected={[value]}
+          onSelect={(v) => onChange(v as ProjectPriority)}
+          trigger={node}
+        />
+      )}
+    </DeferredPopup>
   );
 }
 
@@ -59,36 +72,33 @@ export function ProjectPriorityPicker({ value, onChange, trigger }: { value: Pro
 export function LeadPicker({ actors, value, onChange, trigger }: { actors: Actor[]; value: string; onChange: (key: string) => void; trigger?: ReactNode }) {
   const { t } = useTranslation('teamProjects');
   const current = actors.find((a) => `${a.type}:${a.id}` === value);
-  const options: PickerOption[] = [
-    { value: '', label: t('lead.none'), icon: <CircleUser className="h-4 w-4 text-[var(--text-tertiary)]" /> },
-    ...(['member', 'employee'] as const).flatMap((type) =>
-      actors
-        .filter((a) => a.type === type)
-        .map((a) => ({
-          value: `${type}:${a.id}`,
-          label: a.name,
-          group: t(type === 'member' ? 'lead.members' : 'lead.employees'),
-          icon: <ActorAvatar name={a.name} type={type} />,
-        })),
-    ),
-  ];
-  return (
-    <OptionsPicker
-      ariaLabel={t('field.lead')}
-      options={options}
-      selected={[value]}
-      onSelect={onChange}
-      trigger={
-        trigger ?? (
-          <PropertyButton
-            aria-label={t('field.lead')}
-            icon={current ? <ActorAvatar name={current.name} type={current.type} id={current.id} hoverCard /> : <CircleUser className="h-4 w-4 text-[var(--text-tertiary)]" />}
-            label={current?.name}
-            placeholder={t('lead.none')}
-          />
-        )
-      }
+  const node = trigger ?? (
+    <PropertyButton
+      aria-label={t('field.lead')}
+      icon={current ? <ActorAvatar name={current.name} type={current.type} id={current.id} hoverCard /> : <CircleUser className="h-4 w-4 text-[var(--text-tertiary)]" />}
+      label={current?.name}
+      placeholder={t('lead.none')}
     />
+  );
+  return (
+    <DeferredPopup trigger={node} ariaLabel={t('field.lead')}>
+      {(open) => {
+        const options: PickerOption[] = [
+          { value: '', label: t('lead.none'), icon: <CircleUser className="h-4 w-4 text-[var(--text-tertiary)]" /> },
+          ...(['member', 'employee'] as const).flatMap((type) =>
+            actors
+              .filter((a) => a.type === type)
+              .map((a) => ({
+                value: `${type}:${a.id}`,
+                label: a.name,
+                group: t(type === 'member' ? 'lead.members' : 'lead.employees'),
+                icon: <ActorAvatar name={a.name} type={type} />,
+              })),
+          ),
+        ];
+        return <OptionsPicker defaultOpen={open} ariaLabel={t('field.lead')} options={options} selected={[value]} onSelect={onChange} trigger={node} />;
+      }}
+    </DeferredPopup>
   );
 }
 
