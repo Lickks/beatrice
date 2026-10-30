@@ -191,6 +191,7 @@ import {
 import * as imageCacheStore from '../imageCacheStore.js';
 import * as cindyChatAttachments from '../cindy-media/chatAttachments.js';
 import { materializeGeneratedImage } from '../cindy-media/generatedMedia.js';
+import { createGeneratedImageDelivery } from '../cindy-media/generatedImageDelivery.js';
 import {
   getDbClient,
   isDbClientNotReadyError,
@@ -480,7 +481,6 @@ import {
   onTurnErrorEvent,
   releaseReservedTurnErrorPersistId,
   reserveTurnErrorPersistId,
-  prepareSyntheticToolEventForBroadcast,
   redactToolInputForUntrustedBoundary,
   resetTurnPersistState,
   saveTurnStartedAtForDeferred,
@@ -16026,91 +16026,51 @@ async function broadcastCodexImageAsToolResult(
   sessionId: string,
   event: AgentEvent,
 ): Promise<void> {
-  const data = event.data as CodexImageEventData | null;
-  if (data?.kind !== 'generation') return;
-
   try {
-    const cached = await materializeCodexImage(sessionId, data);
-    if (!cached) {
-      log.warn('codex image event missing materializable image', {
-        sessionId,
-        blockId: data.blockId,
-        hasPath: !!data.path,
-        hasUrl: !!data.url,
-      });
-      return;
-    }
-
-    const toolUseId = data.blockId || `codex-image-${Date.now()}`;
-    const toolInput = {
-      ...(data.revisedPrompt ? { prompt: data.revisedPrompt } : {}),
-      ...(data.status ? { status: data.status } : {}),
-    };
-    const fullText = JSON.stringify({
-      ok: true,
-      kind: 'generation',
-      text: 'image generated',
-      xdt_image_url: cached.url,
-      filename: cached.filename,
-      ...(data.revisedPrompt ? { revised_prompt: data.revisedPrompt } : {}),
-      ...(data.status ? { status: data.status } : {}),
-      ...(data.path ? { original_path: data.path } : {}),
-    });
-
-    broadcastSyntheticToolEvent(sessionId, {
-      type: 'tool_use',
-      source: 'codex',
-      agentMeta: event.agentMeta,
-      data: {
-        toolUseId,
-        toolName: 'imagegen',
-        input: toolInput,
-      },
-    } satisfies AgentEvent);
-    broadcastSyntheticToolEvent(sessionId, {
-      type: 'tool_result_full',
-      source: 'codex',
-      agentMeta: event.agentMeta,
-      data: {
-        toolUseId,
-        fullText,
-        isError: false,
-      },
-    } satisfies AgentEvent);
-    broadcastSyntheticToolEvent(sessionId, {
-      type: 'tool_result',
-      source: 'codex',
-      agentMeta: event.agentMeta,
-      data: {
-        summary: 'image generated',
-        toolUseIds: [toolUseId],
-      },
-    } satisfies AgentEvent);
+    await generatedImageDelivery.deliver(sessionId, event);
   } catch (err) {
-    log.warn('failed to materialize codex image event', {
+    log.warn('failed to deliver codex image event', {
       sessionId,
-      blockId: data?.blockId,
       error: err instanceof Error ? err.message : String(err),
     });
   }
 }
 
-function broadcastSyntheticToolEvent(
-  sessionId: string,
-  event: AgentEvent & { type: 'tool_use' | 'tool_result' | 'tool_result_full' },
-): void {
-  const prepared = prepareSyntheticToolEventForBroadcast(
-    sessionId,
-    { type: event.type, data: event.data },
-    (event.agentMeta as AgentMeta | null | undefined) ?? null,
-  );
-  broadcastToAllWindows(MAKER_PUSH.EVENT, {
-    sessionId,
-    event,
-    persistId: prepared.persistId,
-    resolvedContent: prepared.resolvedContent,
-  });
-}
+const generatedImageDelivery = createGeneratedImageDelivery({
+  materialize: async (_sessionId, data) => materializeCodexImage(_sessionId, data as CodexImageEventData),
+  readSession: async (sessionId) => {
+    const row = await getSessionRowSnapshotStrict(sessionId);
+    return row ? { status: row.status, clearedAt: row.clearedAt ?? null } : null;
+  },
+  createMessage: (sessionId, body, options) => createDbMessage(sessionId, body, options),
+  commitMedia: async (sessionId, content) => {
+    const committed = await cindyChatAttachments.commitMessageMediaRefs({
+      sessionId,
+      role: 'tool_result',
+      content,
+    });
+    if (committed && committed.failed > 0) {
+      throw new Error('MEDIA_PUBLISH_FAILED');
+    }
+  },
+  broadcastMessageRow: (sessionId, message, ownerScope) => {
+    broadcastMessageRow(
+      sessionId,
+      message as Parameters<typeof broadcastMessageRow>[1],
+      ownerScope as Parameters<typeof broadcastMessageRow>[2],
+    );
+  },
+  publish: (sessionId, event, persistId, resolvedContent) => {
+    broadcastToAllWindows(MAKER_PUSH.EVENT, {
+      sessionId,
+      event,
+      persistId,
+      ...(resolvedContent !== undefined ? { resolvedContent } : {}),
+    });
+  },
+  getOwnerScope: () => captureDataOwnerBroadcastScope(),
+  isOwnerScopeCurrent: (scope) => isDataOwnerBroadcastScopeCurrent(scope as Parameters<typeof isDataOwnerBroadcastScopeCurrent>[0]),
+});
 
 async function materializeCodexImage(
   sessionId: string,
