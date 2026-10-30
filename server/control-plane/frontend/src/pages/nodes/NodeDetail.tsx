@@ -1,11 +1,11 @@
-import { ReactNode, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { deleteNode, updateNode } from "../../api";
 import { useAuth } from "../../auth";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { bytes, count, dotTone, list, normalizeUser, number, pick, sum, time } from "../../components/nodeResources";
 import { nodeStatus } from "../../components/NodeSelect";
-import { Copyable, DetailLayout, ErrorBar, InlineText, Meter, MoreMenu, Prop, PropGroup, RelTime, Stat, Stats, StatusDot, toast } from "../../components/ui";
+import { AsideStat, Copyable, DetailLayout, ErrorBar, InlineText, Meter, MoreMenu, Prop, PropGroup, RelTime, StatusDot, toast } from "../../components/ui";
 import { IconRefresh } from "../../icons";
 import AccountsTab from "./AccountsTab";
 import EnginesTab from "./EnginesTab";
@@ -71,7 +71,7 @@ export default function NodeDetail({
   };
 
   const pct = (value: number | null) => (value === null ? "—" : value.toFixed(value >= 10 ? 0 : 1));
-  const usage = (value: number | null, used?: ReactNode) => value === null ? "不可用" : <><Meter value={value} label="" />{used}</>;
+  const meter = (value: number | null) => value === null ? undefined : <Meter value={value} label="" />;
   const collectedAt = pick(row.snapshot, "cached_at", "collected_at");
 
   return <>
@@ -108,6 +108,13 @@ export default function NodeDetail({
     </div>}
 
     <DetailLayout aside={<>
+      <PropGroup title="资源" action={collectedAt ? <>采集于 <RelTime value={String(collectedAt)} /></> : undefined}>
+        <AsideStat label="CPU" value={pct(cpu)} unit={cpu === null ? undefined : "%"} meter={meter(cpu)} sub={cpu === null ? "不可用" : undefined} />
+        <AsideStat label="内存" value={pct(mem.value)} unit={mem.value === null ? undefined : "%"} meter={meter(mem.value)} sub={mem.value === null ? "不可用" : mem.used !== null ? `${bytes(mem.used)} / ${bytes(mem.total)}` : undefined} />
+        <AsideStat label="磁盘" value={pct(disk.value)} unit={disk.value === null ? undefined : "%"} meter={meter(disk.value)} sub={disk.value === null ? "不可用" : disk.used !== null ? `${bytes(disk.used)} / ${bytes(disk.total)}` : undefined} />
+        <AsideStat label="运行中会话" value={sessionCount === null ? "—" : count(sessionCount)} sub={sessionCount === null ? "不可用" : undefined} onClick={() => onTab("sessions")} />
+        <AsideStat label="Agent 进程" value={processCount === null ? "—" : count(processCount)} sub={processCount === null ? "不可用" : undefined} onClick={() => onTab("accounts")} />
+      </PropGroup>
       <PropGroup title="节点">
         <Prop label="节点 ID"><Copyable text={node.id} /></Prop>
         <Prop label="节点镜像版本"><span className="mono">{node.server_version || node.version || "未知"}</span></Prop>
@@ -123,14 +130,6 @@ export default function NodeDetail({
         <Note tone="bare" value="控制面把平台配置下发到节点；没同步完成时该节点上的账号不能迁移。" />
       </div>
     </>}>
-      <Stats>
-        <Stat label="CPU" value={pct(cpu)} unit={cpu === null ? undefined : "%"} sub={usage(cpu)} />
-        <Stat label="内存" value={pct(mem.value)} unit={mem.value === null ? undefined : "%"} sub={usage(mem.value, mem.used !== null ? <span>{bytes(mem.used)} / {bytes(mem.total)}</span> : undefined)} />
-        <Stat label="磁盘" value={pct(disk.value)} unit={disk.value === null ? undefined : "%"} sub={usage(disk.value, disk.used !== null ? <span>{bytes(disk.used)} / {bytes(disk.total)}</span> : undefined)} />
-        <Stat label="运行中会话" value={sessionCount === null ? "—" : count(sessionCount)} sub={sessionCount === null ? "不可用" : undefined} onClick={() => onTab("sessions")} />
-        <Stat label="Agent 进程" value={processCount === null ? "—" : count(processCount)} sub={collectedAt ? <>采集于 <RelTime value={String(collectedAt)} /></> : processCount === null ? "不可用" : undefined} onClick={() => onTab("accounts")} />
-      </Stats>
-
       <nav className="tabs flush" role="tablist">
         {TABS.map((item) => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={`tab${tab === item.id ? " active" : ""}`} onClick={() => onTab(item.id)}>
           {item.label}{item.id === "accounts" && users.length > 0 ? <span className="nw-tab-n">{users.length}</span> : null}

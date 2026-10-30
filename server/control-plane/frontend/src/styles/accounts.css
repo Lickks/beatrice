@@ -118,3 +118,4 @@
 /* 数字员工：圆角方形头像与真人区分；告警小标签 */
 .ava.ai { border-radius: 8px; }
 .tag.acc-warn { background: color-mix(in srgb, var(--warn) 16%, var(--card)); color: var(--warn); }
+.detail-aside .acc-mini { height: 56px; margin: 4px 0 18px; }
