@@ -279,3 +279,5 @@ ALTER TABLE team_goal_key_results MODIFY COLUMN start_value DOUBLE NOT NULL DEFA
 ALTER TABLE team_goal_key_results MODIFY COLUMN position DOUBLE NOT NULL DEFAULT 0;
 ALTER TABLE team_goal_kr_changes MODIFY COLUMN prev_value DOUBLE NOT NULL;
 ALTER TABLE team_goal_kr_changes MODIFY COLUMN value DOUBLE NOT NULL;
+ALTER TABLE team_user_profiles ADD COLUMN solo_quota_auto_resume BOOL NOT NULL DEFAULT 1;
+ALTER TABLE team_user_profiles ADD COLUMN team_quota_auto_retry BOOL NOT NULL DEFAULT 1;

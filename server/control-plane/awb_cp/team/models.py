@@ -1165,6 +1165,8 @@ class TeamUserProfile(ControlBase):
     onboarded_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     #: Solo 会话里的 AI 可以以本人身份操作团队空间（默认开）；关了就不签 Solo 令牌
     solo_team_tools: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("1"))
+    solo_quota_auto_resume: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("1"))
+    team_quota_auto_retry: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("1"))
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 

@@ -3,8 +3,8 @@
 - ``GET    /team/v1/issues/{id}/duplicates``             → ``{duplicate_of, duplicates}``（照 Multica ListIssueDuplicates）
 - ``GET    /team/v1/issues/{id}/deliverables``           → ``{files:[{key, latest, versions}], branches:[...]}``
 - ``GET    /team/v1/spaces/{id}/search?q=&limit=``       → ``{issues, projects}``（见 :func:`search`）
-- ``GET    /team/v1/me``                                 → ``{id, username, display_name, profile_description, timezone, onboarded_at, solo_team_tools}``
-- ``PATCH  /team/v1/me``                                 ← ``{profile_description?, timezone?, solo_team_tools?}``（个人资料，照 Multica PATCH /api/me；solo_team_tools 关掉会吊销本人全部 Solo 令牌，见 solo_tokens.py）
+- ``GET    /team/v1/me``                                 → ``{id, username, display_name, profile_description, timezone, onboarded_at, solo_team_tools, solo_quota_auto_resume, team_quota_auto_retry}``
+- ``PATCH  /team/v1/me``                                 ← ``{profile_description?, timezone?, solo_team_tools?, solo_quota_auto_resume?, team_quota_auto_retry?}``（个人资料，照 Multica PATCH /api/me；solo_team_tools 关掉会吊销本人全部 Solo 令牌，见 solo_tokens.py）
 - ``POST   /team/v1/me/onboarding/complete``             → 同 GET /me（走完 / 跳过首次引导，照 Multica POST /api/me/onboarding/complete，可重入；建团队空间也会记上）
 """
 
@@ -200,10 +200,11 @@ def validate_profile(body: dict[str, Any]) -> dict[str, Any]:
             except CronError as error:
                 raise TeamError("invalid timezone", "team_invalid_timezone") from error
         patch["timezone"] = tz
-    if "solo_team_tools" in body:
-        if not isinstance(body["solo_team_tools"], bool):
-            raise TeamError("solo_team_tools must be a boolean", "team_profile_invalid")
-        patch["solo_team_tools"] = body["solo_team_tools"]
+    for key in ("solo_team_tools", "solo_quota_auto_resume", "team_quota_auto_retry"):
+        if key in body:
+            if not isinstance(body[key], bool):
+                raise TeamError(f"{key} must be a boolean", "team_profile_invalid")
+            patch[key] = body[key]
     return patch
 
 
@@ -214,7 +215,9 @@ def me_view(session: Session, user: dict) -> dict[str, Any]:
             "profile_description": profile.profile_description if profile else "",
             "timezone": profile.timezone if profile else "",
             "onboarded_at": profile.onboarded_at if profile else None,
-            "solo_team_tools": True if profile is None else bool(profile.solo_team_tools)}
+            "solo_team_tools": True if profile is None else bool(profile.solo_team_tools),
+            "solo_quota_auto_resume": True if profile is None else bool(profile.solo_quota_auto_resume),
+            "team_quota_auto_retry": True if profile is None else bool(profile.team_quota_auto_retry)}
 
 
 def own_profile(session: Session, user: dict) -> tm.TeamUserProfile:

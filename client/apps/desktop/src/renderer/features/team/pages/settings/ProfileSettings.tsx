@@ -25,6 +25,7 @@ import { decodeTeamError } from '../../api';
 import { timezoneCity, timezoneOffset } from '../../autopilots/autopilotData';
 import { FieldButton, useTimezoneOptions } from '../../autopilots/ScheduleEditor';
 import { OptionsPicker } from '../../issues/pickers';
+import { Switch } from '@/components/ui/switch';
 import { systemTimezone } from '../../timezone';
 import { MemberFace } from '../../members/MemberBits';
 import { saveTeamMe, useTeamMe, type TeamMe } from '../../useTeamMe';
@@ -55,7 +56,7 @@ export function ProfileSettings() {
   if (!me || desc === null) return null;
 
   const tooLong = desc.length > MAX_DESCRIPTION;
-  const save = async (patch: Pick<TeamMe, 'profile_description' | 'timezone'>) => {
+  const save = async (patch: Pick<TeamMe, 'profile_description' | 'timezone' | 'solo_quota_auto_resume' | 'team_quota_auto_retry'>) => {
     try {
       await saving.run(() => saveTeamMe(patch));
     } catch (error) {
@@ -64,6 +65,9 @@ export function ProfileSettings() {
   };
   const saveDesc = () => {
     if (!tooLong && desc.trim() !== (me.profile_description ?? '')) void save({ profile_description: desc });
+  };
+  const saveQuotaSetting = (key: 'solo_quota_auto_resume' | 'team_quota_auto_retry', value: boolean) => {
+    void save({ [key]: value });
   };
   const systemLabel = t('profile.timezoneSystem', { city: timezoneCity(ta, system) });
 
@@ -122,6 +126,17 @@ export function ProfileSettings() {
                   </button>
                 </TeamTip>
               )}
+            </div>
+          </div>
+          <div className={SETTINGS_ROW_DIVIDER_CLASS} />
+          <div data-settings-anchor="quota-retry" className="grid items-center gap-2 px-4 py-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-6">
+            <div className="min-w-0">
+              <div className={SETTINGS_ROW_LABEL_CLASS}>额度恢复后自动重试</div>
+              <p className={cn(SETTINGS_ROW_HINT_CLASS, 'mt-1')}>Solo 和 Team 分开控制。关闭后对应模式需要手动继续。</p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <label className="flex items-center justify-between gap-3 text-13"><span>Solo 自动继续</span><Switch checked={me.solo_quota_auto_resume !== false} onCheckedChange={(v) => saveQuotaSetting('solo_quota_auto_resume', v)} /></label>
+              <label className="flex items-center justify-between gap-3 text-13"><span>Team 自动重试</span><Switch checked={me.team_quota_auto_retry !== false} onCheckedChange={(v) => saveQuotaSetting('team_quota_auto_retry', v)} /></label>
             </div>
           </div>
           <div className={SETTINGS_ROW_DIVIDER_CLASS} />

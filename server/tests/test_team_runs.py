@@ -155,6 +155,23 @@ def test_quota_exhausted_defers_retry_to_reset_without_using_attempts() -> None:
         assert again.status == "deferred" and 14 * 60 < wait <= 15 * 60
 
 
+def test_quota_exhausted_respects_account_auto_retry_setting() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    with h.ctx.session() as s:
+        profile = tm.TeamUserProfile(user_id=x.alice["id"], profile_description="", timezone="",
+                                     team_quota_auto_retry=False, solo_quota_auto_resume=True, updated_at=iso())
+        s.add(profile)
+    run_id = enqueue(h, x, originator_user_id=x.alice["id"])["run_id"]
+    poll(h)
+    node(h, f"runs/{run_id}/start", {})
+    node(h, f"runs/{run_id}/fail", {"failure_reason": "quota.window_exhausted", "error": "quota"})
+    with h.ctx.session() as s:
+        run = s.get(tm.TeamRun, run_id)
+        assert run is not None and run.status == "failed"
+        assert s.query(tm.TeamRun).filter(tm.TeamRun.retry_of_run_id == run_id).count() == 0
+
+
 def test_any_member_can_stop_and_node_gets_cancel() -> None:
     h = TeamHarness()
     x = setup(h, access="private")

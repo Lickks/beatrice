@@ -134,6 +134,14 @@ def will_retry(run: tm.TeamRun) -> bool:
     return retry_wanted(run, run.failure_reason or "")
 
 
+def quota_auto_retry_enabled(session: Session, run: tm.TeamRun) -> bool:
+    """额度恢复重试由发起人的账号偏好控制；旧账号 / 无资料按开启处理。"""
+    if not run.originator_user_id:
+        return True
+    profile = session.get(tm.TeamUserProfile, run.originator_user_id)
+    return profile is None or bool(profile.team_quota_auto_retry)
+
+
 def quota_retry_delay(error: str) -> float:
     """额度用完的重跑等到报错尾巴里的恢复时刻；没有就隔 :data:`QUOTA_RETRY_FALLBACK_SEC`。"""
     from awb_cp.team.quota import parse_resets_at
@@ -917,6 +925,8 @@ class RunService:
         retry: tm.TeamRun | None = None
         quota = reason == QUOTA_EXHAUSTED
         want_retry = retry_wanted(run, reason)
+        if reason == QUOTA_EXHAUSTED and not quota_auto_retry_enabled(session, run):
+            want_retry = False
         has_successor = bool(
             run.issue_id
             and session.scalar(
