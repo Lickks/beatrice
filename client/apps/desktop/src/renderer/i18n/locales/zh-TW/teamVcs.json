@@ -70,7 +70,7 @@
     "token": "訪問令牌",
     "tokenHint": "需要 read_api 權限的個人（或群組 / 項目）訪問令牌。Beatrice 先用它訪問 GitLab 校驗，再保存，之後不再顯示。",
     "connect": "連接",
-    "agentCredentials": "數字員工推分支、開 MR 用它自己的 GitLab 帳號：在數字員工詳情的「環境變量」裡配 GITLAB_URL（GitLab 地址）和 GITLAB_TOKEN（它的訪問令牌），克隆這個 GitLab 上的倉庫時才會帶上令牌。",
+    "agentCredentials": "數字員工推分支、開 MR 用它自己的 GitLab 帳號：在數字員工詳情的「環境變量」裡配 GITLAB_TOKEN（它的訪問令牌），克隆這裡連過的 GitLab 上的倉庫時才會帶上令牌。",
     "linkingTitle": "MR 與任務聯動",
     "autoLink": "自動關聯 MR",
     "autoLinkDesc": "分支名或標題含任務編號、或描述裡關閉語句後寫了任務編號的 MR，會關聯到對應任務。",

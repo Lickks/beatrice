@@ -159,7 +159,7 @@ def test_sandbox_failure_is_fail_closed(env: SimpleNamespace, monkeypatch: pytes
 
 
 def test_git_checks_out_a_throwaway_detached_worktree(env: SimpleNamespace) -> None:
-    r = call(env, kind="git", workspace="tp-a-b", git_url=str(env.bare), ref="dev",
+    r = call(env, kind="git", gitlab_hosts=[], workspace="tp-a-b", git_url=str(env.bare), ref="dev",
              command="cat a.txt; git rev-parse HEAD; git symbolic-ref -q HEAD || echo detached; pwd")
     repo = Path(env.op.personal_root).resolve() / "workspaces" / "tp-a-b" / "repo"
     dev_sha = sh(env.src, "rev-parse", "dev")
@@ -175,23 +175,23 @@ def test_git_checks_out_a_throwaway_detached_worktree(env: SimpleNamespace) -> N
     assert os.access(checks, os.R_OK | os.W_OK | os.X_OK)
 
     # 不给 ref：远端默认分支；命令失败也清理 worktree
-    r = call(env, kind="git", workspace="tp-a-b", git_url=str(env.bare), command="cat a.txt; exit 1")
+    r = call(env, kind="git", gitlab_hosts=[], workspace="tp-a-b", git_url=str(env.bare), command="cat a.txt; exit 1")
     assert r["exit_code"] == 1 and r["output"] == "one\n" and r["ref"] == sh(env.src, "rev-parse", "main")
     assert not any(checks.iterdir())
 
 
 def test_git_new_commits_are_fetched_and_preparation_errors_are_node_errors(env: SimpleNamespace) -> None:
-    call(env, kind="git", workspace="tp-a-b", git_url=str(env.bare))
+    call(env, kind="git", gitlab_hosts=[], workspace="tp-a-b", git_url=str(env.bare))
     (env.src / "b.txt").write_text("two\n")
     sh(env.src, "add", "-A")
     sh(env.src, "commit", "-q", "-m", "second")
     sh(env.src, "push", "-q", str(env.bare), "main")
-    r = call(env, kind="git", workspace="tp-a-b", git_url=str(env.bare), command="cat b.txt")
+    r = call(env, kind="git", gitlab_hosts=[], workspace="tp-a-b", git_url=str(env.bare), command="cat b.txt")
     assert r["output"] == "two\n" and r["ref"] == sh(env.src, "rev-parse", "main")
 
-    assert err_code(env, kind="git", workspace="tp-a-b", git_url=str(env.bare), ref="nope") == "team_repo_ref_not_found"
-    assert err_code(env, kind="git", workspace="tp-x-y", git_url=str(env.tmp / "missing.git")) == "team_repo_git_failed"
-    assert err_code(env, kind="git", workspace="tp-a-b", git_url="--upload-pack=x") == "bad_params"
+    assert err_code(env, kind="git", gitlab_hosts=[], workspace="tp-a-b", git_url=str(env.bare), ref="nope") == "team_repo_ref_not_found"
+    assert err_code(env, kind="git", gitlab_hosts=[], workspace="tp-x-y", git_url=str(env.tmp / "missing.git")) == "team_repo_git_failed"
+    assert err_code(env, kind="git", gitlab_hosts=[], workspace="tp-a-b", git_url="--upload-pack=x") == "bad_params"
 
 
 def test_ssh_runs_through_the_employee_helper(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:

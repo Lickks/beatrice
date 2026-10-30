@@ -84,6 +84,7 @@ def admin_handlers(node_ops: Any) -> dict[str, Callable[[dict[str, Any]], Any]]:
             info = repos.prepare_project_workspace(
                 settings, node_ops.store, op, workspace=_text(params, "workspace"), source="git",
                 git_url=git_url, ref=ref, env={str(k): str(v) for k, v in (params.get("env") or {}).items()},
+                gitlab_hosts=[str(h) for h in params["gitlab_hosts"]],
             )
             repo = Path(info["path"])
             if not info["base_ref"]:

@@ -70,7 +70,7 @@
     "token": "Access token",
     "tokenHint": "A personal (or group / project) access token with the read_api scope. Beatrice checks it against GitLab before saving and never shows it again.",
     "connect": "Connect",
-    "agentCredentials": "Digital employees push branches and open merge requests with their own GitLab account: set GITLAB_URL (the GitLab address) and GITLAB_TOKEN (its access token) under Environment variables on the digital employee; the token is only sent when cloning repositories on that GitLab.",
+    "agentCredentials": "Digital employees push branches and open merge requests with their own GitLab account: set GITLAB_TOKEN (its access token) under Environment variables on the digital employee; the token is only sent when cloning repositories on a GitLab connected here.",
     "linkingTitle": "Merge requests and issues",
     "autoLink": "Link merge requests automatically",
     "autoLinkDesc": "Merge requests whose branch or title contains an issue identifier, or whose description names it after a closing keyword, link to that issue.",

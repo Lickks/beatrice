@@ -99,6 +99,9 @@ def test_gitlab_token_only_goes_to_gitlab_host_and_never_into_argv(env: SimpleNa
     assert cfg[0][0] == "http.https://gitlab.corp/.extraHeader" and cfg[0][1].startswith("Authorization: Basic ")
     assert repos.auth_config("https://evil.example/x.git", {"GITLAB_TOKEN": "glpat-secret"}) == []
     assert repos.auth_config("https://git.mine/x.git", {"GITLAB_TOKEN": "t", "GITLAB_URL": "https://git.mine"}) != []
+    # 团队空间连过的 GitLab 也认，不用再给员工配 GITLAB_URL
+    assert repos.auth_config("http://10.0.9.222/a/b.git", {"GITLAB_TOKEN": "t"}, ["http://10.0.9.222"]) != []
+    assert repos.auth_config("http://10.0.9.223/a/b.git", {"GITLAB_TOKEN": "t"}, ["http://10.0.9.222"]) == []
     assert repos.auth_config("git@gitlab.corp:team/app.git", {"GITLAB_TOKEN": "t"}) == []
     assert repos.auth_config("https://gitlab.corp/x.git", {}) == []
 

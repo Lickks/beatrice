@@ -15,7 +15,7 @@ worktree 不放进主检出里，主检出的 ``git status`` 不会冒出它们�
 
 git 一律以 operator 身份经 ``spawn_as_operator`` 跑（与 ``git_exec`` 同一套隔离，失败即失败，
 不退回 root）。凭据用数字员工自己的：``~/.ssh``（ssh URL）或运行环境里的 ``GITLAB_TOKEN``
-（只对 GitLab 主机的 http(s) URL，经 ``GIT_CONFIG_*`` 环境变量注入 ``http.<url>.extraHeader``，
+（只对 GitLab 主机的 http(s) URL，见 ``auth_config``；经 ``GIT_CONFIG_*`` 环境变量注入 ``http.<url>.extraHeader``，
 不进命令行、不写 ``.git/config``）。
 """
 
@@ -115,17 +115,19 @@ def _host(url: str | None) -> str | None:
     return urllib.parse.urlsplit(url if "://" in url else f"https://{url}").hostname
 
 
-def auth_config(git_url: str, env: dict[str, str]) -> list[tuple[str, str]]:
+def auth_config(git_url: str, env: dict[str, str], gitlab_hosts: list[str] | tuple[str, ...] = ()
+                ) -> list[tuple[str, str]]:
     """数字员工自己的 GitLab 令牌，只发给 GitLab 主机。
 
     资源 URL 团队成员都能改；不限主机的话，填一个外部地址就能把员工的令牌钓走。
-    GitLab 主机认 ``GITLAB_URL`` / ``GITLAB_HOST``（员工环境变量）或平台设置的 GitLab 地址。
+    GitLab 主机认：团队空间连过的 GitLab（``gitlab_hosts``，控制面随运行下发；连接只有空间管理员能加）、
+    ``GITLAB_URL`` / ``GITLAB_HOST``（员工环境变量）、平台设置的 GitLab 地址。
     """
     token = (env or {}).get("GITLAB_TOKEN") or ""
     parts = urllib.parse.urlsplit(git_url)
     if not token or parts.scheme not in ("http", "https") or not parts.hostname:
         return []
-    allowed = {_host(env.get("GITLAB_URL")), _host(env.get("GITLAB_HOST"))}
+    allowed = {_host(env.get("GITLAB_URL")), _host(env.get("GITLAB_HOST")), *(_host(h) for h in gitlab_hosts)}
     try:
         from awb_common.admin import platform_settings as platset
 
@@ -282,6 +284,7 @@ def prepare_project_workspace(
     ref: str | None = None,
     blob_path: str | Path | None = None,
     env: dict[str, str] | None = None,
+    gitlab_hosts: list[str] | tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """在数字员工工位里建 / 复用项目工作区。返回 ``{"path", "is_git", "base_ref"}``：
 
@@ -294,7 +297,7 @@ def prepare_project_workspace(
         if not git_url or git_url.startswith("-"):
             raise RepoError("git_url required", "bad_params")
         repo = ws / REPO_DIR
-        auth = auth_config(git_url, env or {})
+        auth = auth_config(git_url, env or {}, gitlab_hosts)
         if repo.is_symlink():
             raise RepoError(f"refusing symlink: {repo}", "fs_path_escape")
         if (repo / ".git").is_dir():

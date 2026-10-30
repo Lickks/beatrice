@@ -30,6 +30,7 @@ NODE_GRACE_SECONDS = 60
 def check_params(session: Session, check: tm.TeamGoalCheck, employee_id: str) -> dict[str, Any]:
     """一条命令型检查发给节点的参数；项目没有能跑的资源时 TeamError。"""
     from awb_cp.team.projects import project_resources, resource_execution
+    from awb_cp.team.vcs import space_gitlab_hosts
 
     resources = project_resources(session, check.project_id or "") if check.project_id else []
     primary = next((r for r in resources if r.kind == "awb"), None) or next(
@@ -43,7 +44,8 @@ def check_params(session: Session, check: tm.TeamGoalCheck, employee_id: str) ->
         # 和任务运行同一份凭证：私有仓库 clone / fetch 要员工的 GITLAB_TOKEN（节点只拿它做 GitLab 认证头）
         employee = session.get(tm.TeamEmployee, employee_id)
         return {**base, "kind": "git", "git_url": ref.get("git_url") or "", "ref": ref.get("ref") or "",
-                "workspace": exe["workspace"], "env": dict(employee.custom_env_json or {}) if employee else {}}
+                "workspace": exe["workspace"], "env": dict(employee.custom_env_json or {}) if employee else {},
+                "gitlab_hosts": space_gitlab_hosts(session, check.space_id)}
     if primary.kind == "ssh":
         return {**base, "kind": "ssh", "host_id": ref.get("host_id") or "", "dir": ref.get("dir") or ""}
     return {**base, "kind": "dir", "workspace": exe["workspace"]}

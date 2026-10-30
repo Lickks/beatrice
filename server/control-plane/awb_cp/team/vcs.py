@@ -167,6 +167,12 @@ def git_url_project(git_url: str) -> tuple[str, str] | None:
     return (host.lower(), path) if host and path else None
 
 
+def space_gitlab_hosts(session: Session, space_id: str) -> list[str]:
+    """团队空间连过的 GitLab 地址：节点据此把数字员工的 GITLAB_TOKEN 发给这些主机（见节点 ``repos.auth_config``）。"""
+    return sorted(set(session.scalars(select(tm.TeamVcsConnection.instance_url)
+                                      .where(tm.TeamVcsConnection.space_id == space_id))))
+
+
 def normalize_instance_url(raw: Any) -> str:
     text = str(raw or "").strip()
     if text and "://" not in text:

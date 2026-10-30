@@ -5,7 +5,7 @@
  * - PR 与任务联动：MR 侧栏开关（vcs_pr_sidebar）、自动关联开关（vcs_auto_link）、数字员工提交带触发人的
  *   Co-authored-by 开关（vcs_co_author）、「PR 合并后，任务状态改为」（pr_merge_status）；还没连 GitLab 时
  *   自动关联开关旁写「未连接 GitLab，连上后生效」。三个开关缺省都开
- * owner/admin 可改，成员只读。数字员工推分支、开 MR 用它自己的 GitLab 账号（员工环境变量 GITLAB_URL + GITLAB_TOKEN）。
+ * owner/admin 可改，成员只读。数字员工推分支、开 MR 用它自己的 GitLab 账号（员工环境变量 GITLAB_TOKEN；令牌只发给这里连过的 GitLab）。
  */
 import type { TFunction } from 'i18next';
 import { Copy, KeyRound, Trash2 } from 'lucide-react';

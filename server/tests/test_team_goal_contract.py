@@ -204,6 +204,9 @@ def test_question_pauses_and_a_reply_resumes() -> None:
 def test_submit_runs_command_checks_before_review() -> None:
     e = Env()
     pid = project(e)
+    with e.h.ctx.session() as s:  # 空间连过的 GitLab 随检查下发，节点据此把员工令牌发给它
+        s.add(tm.TeamVcsConnection(id="tvc_1", space_id=e.space, instance_url="https://gitlab.example.com",
+                                   access_token="tok", connected_by=e.alice["id"], created_at=iso(), updated_at=iso()))
     g = active_goal(e, checks=[{"kind": "command", "name": "pytest", "command": "pytest -q", "project_id": pid,
                                 "timeout_seconds": 120}])
     token, _ = e.token(goal_id=g["id"], kind="goal")
@@ -218,6 +221,7 @@ def test_submit_runs_command_checks_before_review() -> None:
     emp, params = calls[0]
     assert emp == e.emp and params["kind"] == "git" and params["git_url"].endswith("acme/app.git")
     assert params["workspace"].startswith("tp-") and params["timeout_seconds"] == 120
+    assert params["gitlab_hosts"] == ["https://gitlab.example.com"]
     d = detail(e, g["id"])
     assert d["status"] == "active" and d["checks_running"] is False
     assert (d["checks"][0]["state"], d["checks"][0]["output"], d["checks"][0]["ref"]) == ("failed", "2 failed", "abc")

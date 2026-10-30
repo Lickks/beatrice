@@ -78,6 +78,7 @@ def test_claim_dispatch_payload_and_same_issue_serialized() -> None:
     payload = cmds[0]["run"]
     assert payload["run_id"] == first and payload["engine"] == "claude" and payload["env"] == {"K": "v"}
     assert payload["run_token"].startswith("trt_") and payload["workspace"]["workspace"] == "team-s-1"
+    assert payload["gitlab_hosts"] == []  # 空间还没连 GitLab
     # 同一员工同一任务正在跑：新入队的等着
     c = add_comment(h, x.alice["id"])
     second = enqueue(h, x, trigger_source="mention", trigger_comment_id=c)["run_id"]

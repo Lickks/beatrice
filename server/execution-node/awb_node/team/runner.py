@@ -450,7 +450,7 @@ class TeamRunner:
             info = repos.prepare_project_workspace(
                 self.settings, self.store, op, workspace=name, source="git",
                 git_url=spec.get("git_url"), ref=spec.get("ref") or None,
-                env=filter_custom_env(payload.get("env") or {}),
+                env=filter_custom_env(payload.get("env") or {}), gitlab_hosts=payload["gitlab_hosts"],
             )
             branch = spec.get("branch")
             cwd = str(info["path"])

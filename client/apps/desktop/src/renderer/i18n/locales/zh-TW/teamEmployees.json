@@ -232,7 +232,7 @@
     "quick_create": "快速創建"
   },
   "env": {
-    "hint": "它執行時注入。放發給這名數字員工自己的憑據。要讓它用自己的 GitLab 帳號克隆、推分支、開 MR，配 GITLAB_URL（GitLab 地址，如 http://gitlab.example.com）和 GITLAB_TOKEN（它的訪問令牌）：克隆時只有 Git 地址的主機與 GITLAB_URL（或平台設置的 GitLab 地址）一致才會帶上令牌。只有所有者和團隊空間 owner / admin 能查看和修改。",
+    "hint": "它執行時注入。放發給這名數字員工自己的憑據。要讓它用自己的 GitLab 帳號克隆、推分支、開 MR，配 GITLAB_TOKEN（它的訪問令牌）：克隆時只有 Git 地址的主機是團隊空間連過的 GitLab（或這裡的 GITLAB_URL、平台設置的 GitLab 地址）才會帶上令牌。只有所有者和團隊空間 owner / admin 能查看和修改。",
     "key": "名稱",
     "value": "值",
     "show": "顯示值",

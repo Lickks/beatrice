@@ -649,11 +649,14 @@ class RunService:
         skill_payload = skills.employee_skills_payload(session, employee.user_id) if skills is not None else []
         run.skill_versions_json = {s["skill_id"]: s["version"] for s in skill_payload if s.get("skill_id")}
         from awb_cp.team.goals import effective_ssh_hosts
+        from awb_cp.team.vcs import space_gitlab_hosts
 
         ssh_hosts = effective_ssh_hosts(session, run.goal_id)
         return {
             # 目标委托单限定的 SSH 主机名单（节点写进 ssh target，beatrice_ssh 只认这些主机）；不限时不带
             **({"ssh_allowed_hosts": ssh_hosts} if ssh_hosts is not None else {}),
+            # 团队空间连过的 GitLab：节点检出 Git 项目时把员工的 GITLAB_TOKEN 发给这些主机
+            "gitlab_hosts": space_gitlab_hosts(session, run.space_id),
             "run_id": run.id,
             "space_id": run.space_id,
             "kind": run.kind,
