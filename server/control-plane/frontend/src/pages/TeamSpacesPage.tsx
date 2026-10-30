@@ -56,10 +56,8 @@ export default function TeamSpacesPage() {
         setDetailErr("");
       }
     } catch (e) {
-      if (mine === detailSeq.current) {
-        setDetail(null);
-        setDetailErr(message(e));
-      }
+      // 已有详情时刷新失败只记错误，页面上留着旧内容加一条提示；首次加载失败（detail 为空）才整页报错
+      if (mine === detailSeq.current) setDetailErr(message(e));
     }
   }, [token, selectedId]);
 
@@ -84,14 +82,17 @@ export default function TeamSpacesPage() {
       <DetailPage>
         <BackLink to="/teams">团队空间</BackLink>
         {!token ? null : detail ? (
-          <SpaceDetail
-            key={detail.space.id}
-            token={token}
-            detail={detail}
-            humans={humans}
-            onChanged={reload}
-            onDeleted={() => { navigate("/teams", { replace: true }); void load(); }}
-          />
+          <>
+            {detailErr && <ErrorBar onRetry={() => void loadDetail()}>刷新团队空间失败：{detailErr}</ErrorBar>}
+            <SpaceDetail
+              key={detail.space.id}
+              token={token}
+              detail={detail}
+              humans={humans}
+              onChanged={reload}
+              onDeleted={() => { navigate("/teams", { replace: true }); void load(); }}
+            />
+          </>
         ) : detailErr ? (
           <EmptyState>读取团队空间失败：{detailErr}。可能已被删除，或链接不对。</EmptyState>
         ) : (
