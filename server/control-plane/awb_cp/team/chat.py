@@ -394,7 +394,8 @@ def pending_view(session: Session, chat: tm.TeamChat) -> dict[str, Any]:
         queued.append({"run_id": run.id, "status": run.status, "created_at": run.created_at,
                        "message_id": msgs[0].id if msgs else None, "content": "\n\n".join(m.content for m in msgs)})
     return {"run_id": head.id, "status": head.status, "created_at": head.created_at,
-            "started_at": head.started_at, "wait_reason": head.wait_reason, "queued": queued}
+            "started_at": head.started_at, "wait_reason": head.wait_reason,
+            "pending_question": (head.context_json or {}).get("pending_question"), "queued": queued}
 
 
 def history_page(session: Session, chat_id: str, *, before: str | None, limit: int) -> dict[str, Any]:

@@ -17,6 +17,7 @@ import { createChatSync } from './chatSync';
 import { createIssueDetailSync } from './issueDetailSync';
 import { createRunMessageSink, RUN_MESSAGE_EVENT } from './runMessages';
 import type { TeamRunMessage } from '../issues/types';
+import { ingestTeamRawEvent } from '@/lib/makerChatStore';
 import { applyIssueEvent } from './issueUpdaters';
 import {
   chatKeys,
@@ -178,7 +179,18 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
         void qc.invalidateQueries();
         return;
       }
-      if (event.type === RUN_MESSAGE_EVENT) return runMessages.push(payloadOf(event) as unknown as TeamRunMessage);
+      if (event.type === RUN_MESSAGE_EVENT) {
+        const message = payloadOf(event) as unknown as TeamRunMessage & { raw_event?: Record<string, unknown>; engine?: string };
+        if (message.type === 'raw_event' && message.raw_event) {
+          const engine = message.engine === 'codex' ? 'codex' : 'claude';
+          const raw = message.raw_event;
+          const params = raw.params && typeof raw.params === 'object' ? raw.params as Record<string, unknown> : undefined;
+          const sessionId = typeof raw.session_id === 'string' ? raw.session_id
+            : typeof params?.threadId === 'string' ? params.threadId : `team:${message.run_id}`;
+          ingestTeamRawEvent(sessionId, engine, raw);
+        }
+        return runMessages.push(message);
+      }
       if (IGNORED.has(event.type)) return;
       issueDetail.handle(event);
       chatDetail.handle(event);

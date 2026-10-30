@@ -25,7 +25,7 @@ import { asyncQuestionNeedsSupplement, formatAsyncQuestionSupplement } from '@ci
 
 import { readTokenSpeedSnapshot, type TokenSpeedSnapshot } from '@cindy/maker-shared/usage-format';
 import type { CindyRegion } from '@cindy/maker-shared/brand-identity';
-import type { ContextUsageData } from '@cindy/maker-core';
+import { translateTeamRawEvent, type ContextUsageData } from '@cindy/maker-core';
 import {
   getDataOwnerGeneration,
   isDataOwnerGenerationCurrent,
@@ -6452,6 +6452,17 @@ export function handleStreamEvent(
 
     default:
       return state;
+  }
+}
+
+/** Team 对话原始事件入口：复用 maker-core 翻译器和本地 reducer，但不走 Solo 持久化。 */
+export function ingestTeamRawEvent(
+  sessionId: string,
+  engine: 'claude' | 'codex',
+  raw: Record<string, unknown>,
+): void {
+  for (const event of translateTeamRawEvent(engine, raw)) {
+    setState(sessionId, (state) => handleStreamEvent(state, { ...event, sessionId } as CCAgentStreamEvent));
   }
 }
 

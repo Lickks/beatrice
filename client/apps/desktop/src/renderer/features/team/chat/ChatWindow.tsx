@@ -69,6 +69,30 @@ import { usableEmployees } from './useChatData';
 
 const NO_MESSAGES: ChatMessage[] = [];
 
+function PendingQuestion({ pending, onAnswered }: { pending: ChatPending; onAnswered: () => void }) {
+  const question = pending.pending_question?.questions?.[0];
+  const [custom, setCustom] = useState('');
+  if (!question?.question) return null;
+  const options = question.options ?? [];
+  const answer = async (value: string) => {
+    if (!pending.run_id) return;
+    await chatApi.answerQuestion(pending.run_id, [value]);
+    onAnswered();
+  };
+  return (
+    <div className="mb-2 rounded-md border border-[var(--border-default)] bg-[var(--chat-input-bg)] px-3 py-2" data-team-question>
+      <div className="mb-2 text-sm text-[var(--text-primary)]">{question.question}</div>
+      <div className="flex flex-wrap gap-2">
+        {options.map((option) => <button key={option} type="button" className="rounded border px-2 py-1 text-xs" onClick={() => void answer(option)}>{option}</button>)}
+        <form className="flex gap-1" onSubmit={(event) => { event.preventDefault(); if (custom.trim()) void answer(custom.trim()); }}>
+          <input className="min-w-0 rounded border bg-transparent px-2 py-1 text-xs" value={custom} onChange={(event) => setCustom(event.target.value)} placeholder="回答" />
+          <button type="submit" className="rounded border px-2 py-1 text-xs">发送</button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 /** 滚动列表里的一行：消息、刚发出的乐观气泡、正在跑的一轮的实时步骤 */
 type Row = { kind: 'msg'; m: ChatMessage } | { kind: 'optimistic'; m: ChatMessage } | { kind: 'live'; runId: string };
 
@@ -885,6 +909,7 @@ export function ChatWindow({
                 </div>
               )}
               {pending?.run_id && <LiveStatus pending={pending} runMessages={runMessages} name={name} avatar={avatar} />}
+              {pending?.pending_question && <PendingQuestion pending={pending} onAnswered={() => void teamQueryClient.invalidateQueries({ queryKey: chatDetailKeys.pending(chatId ?? '') })} />}
               {composer}
             </div>
           </div>

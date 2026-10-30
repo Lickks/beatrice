@@ -229,6 +229,8 @@ def message_view(row: tm.TeamRunMessage) -> dict[str, Any]:
             view["raw_event"] = row.input_json["raw_event"]
         if row.input_json.get("object_key"):
             view["raw_event_object_key"] = row.input_json["object_key"]
+        if row.input_json.get("engine"):
+            view["engine"] = row.input_json["engine"]
     return view
 
 
@@ -866,7 +868,7 @@ class RunService:
                 raw_meta: dict[str, Any] | None = None
                 if isinstance(raw_event, dict):
                     key = _raw_event_key(run_id, seq)
-                    raw_meta = {"object_key": key, "raw_event": raw_event}
+                    raw_meta = {"object_key": key, "raw_event": raw_event, "engine": run.engine}
                     try:
                         self.ctx.objects.put_bytes(key, json.dumps(raw_event, ensure_ascii=False, separators=(",", ":")).encode(),
                                                   content_type="application/json")

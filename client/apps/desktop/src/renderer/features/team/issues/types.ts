@@ -347,6 +347,7 @@ export interface TeamRunMessage {
   output_truncated?: boolean;
   /** 对话运行由桌面翻译层消费的引擎原始事件；任务运行没有此字段。 */
   raw_event?: Record<string, unknown>;
+  engine?: 'claude' | 'codex';
 }
 
 export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = [
