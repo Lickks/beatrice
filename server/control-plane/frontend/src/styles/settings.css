@@ -20,7 +20,7 @@
 /* 卡片里非 srow 的内容块：行间同款 1px 线 */
 .card > .set-note, .card > .table-wrap { border-top: 1px solid var(--line); }
 .card > :is(.set-note, .table-wrap, .srow):first-child { border-top: 0; }
-.set-note { display: flex; align-items: baseline; gap: 8px; padding: 10px 16px; font-size: 12px; line-height: 1.5; color: var(--t3); }
+.set-note { display: flex; align-items: baseline; gap: 8px; padding: 12px 0; font-size: 12px; line-height: 1.5; color: var(--t3); }
 .set-note .dot { flex: none; }
 .set-note.err { color: var(--bad-fg); }
 .srow-ctl input[type='number'] { width: 120px; text-align: right; }
@@ -52,7 +52,7 @@
 .mp-menu > button.div { margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; padding-top: 9px; }
 .mp-menu > button:disabled { opacity: .45; cursor: not-allowed; }
 .mp-hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--t4); }
-.mp-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--card); font-size: 13px; }
+.mp-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 0 2px 12px; border-left: 2px solid var(--line-strong); font-size: 13px; color: var(--t2); }
 .mp-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mp-tools .input { width: 200px; }
 .mp-members-search { width: 100%; margin-bottom: 8px; }
@@ -91,7 +91,7 @@
 .mp-mcell { text-align: center; }
 .mp-mid { font-size: 14px; }
 .mp-msub { display: block; font-size: 12px; color: var(--t3); }
-.mp-foot { margin: 0; padding: 12px 20px; }
+.mp-foot { margin: 0; padding: 12px 0; }
 .mp-matrix tbody tr:hover td { background: var(--hover-soft, var(--card)); }
 
 /* 额度 */

@@ -27,12 +27,12 @@ export default function DangerTab({ ctx }: { ctx: DetailCtx }) {
   return (
     <div className="acc-pane">
       <Section title="危险操作">
-        <div className="acc-danger-list">
-          <div className="acc-danger-row">
-            <div className="acc-danger-text">
-              <div className="acc-danger-title">清理节点数据</div>
+        <div className="action-list">
+          <div className="action-row">
+            <div className="action-text">
+              <div className="action-title">清理节点数据</div>
               <p>清理 {nodeName} 上勾选的范围，不可恢复，需输入账号名确认。</p>
-              <div className="cleanup-options">
+              <div className="cleanup-options inline">
                 {SCOPES.map(([scope, label]) => (
                   <label key={scope}><input type="checkbox" checked={scopes.includes(scope)} onChange={() => toggle(scope)} /><span>{label}</span></label>
                 ))}
@@ -41,17 +41,17 @@ export default function DangerTab({ ctx }: { ctx: DetailCtx }) {
             <button type="button" className="danger" disabled={ctx.busy || !scopes.length} onClick={() => setConfirmOpen(true)}>清理所选节点数据</button>
           </div>
 
-          <div className="acc-danger-row">
-            <div className="acc-danger-text">
-              <div className="acc-danger-title">仅停止运行时</div>
+          <div className="action-row">
+            <div className="action-text">
+              <div className="action-title">仅停止运行时</div>
               <p>{ai ? AI_CONFIRM_BODY.stop : "不删数据，只停掉该账号在节点上的运行时进程，正在跑的任务会被中断。"}</p>
             </div>
             <button type="button" className="secondary" disabled={ctx.busy} onClick={() => ctx.confirm("stop")}>仅停止运行时</button>
           </div>
 
-          <div className="acc-danger-row">
-            <div className="acc-danger-text">
-              <div className="acc-danger-title err">{ai ? "删除员工" : "永久删除账号"}</div>
+          <div className="action-row">
+            <div className="action-text">
+              <div className="action-title">{ai ? "删除员工" : "永久删除账号"}</div>
               <p>{ai ? AI_CONFIRM_BODY.delete : "连同归属节点上的全部数据一并删除，不可恢复。"}</p>
               {deleteBlock && <p className="err">暂时不能删除：{deleteBlock}</p>}
             </div>

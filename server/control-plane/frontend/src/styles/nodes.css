@@ -9,7 +9,7 @@
 .nw-note.warn { color: var(--t2); }
 .nw-note.bad { color: var(--bad-fg); }
 .nw-note + .nw-note, .fields + .nw-note, .nw-note + .fields { margin-top: 16px; }
-.nw-note.pad { padding: 16px 20px 0; }
+.nw-note.pad { padding: 16px 0 0; }
 .nw-ver { white-space: nowrap; font-size: 13px; color: var(--t3); }
 .nw-link { min-height: 0; padding: 0; border: 0; background: none; color: var(--t2); font-size: 12px; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
 
@@ -30,7 +30,7 @@
 .nw-menu-item small { font-size: 11px; color: var(--t4); }
 
 /* ── 节点列表页 ── */
-.nw-reg { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 12px 20px; border-bottom: 1px solid var(--line-soft); }
+.nw-reg { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 12px 4px; border-bottom: 1px solid var(--line-soft); }
 .nw-reg:last-child { border-bottom: 0; }
 .nw-reg-name { display: flex; align-items: center; gap: 8px; width: 220px; }
 .nw-reg-name input { height: 28px; flex: 1; min-width: 0; }
@@ -117,9 +117,9 @@
 
 /* 引擎矩阵：行 = 节点，列 = 引擎 */
 .nw-mx-wrap { overflow-x: auto; }
-.nw-mx { display: grid; grid-template-columns: 28px minmax(140px, 0.8fr) minmax(260px, 1.5fr) minmax(260px, 1.5fr); gap: 12px; align-items: center; min-width: 780px; min-height: 64px; padding: 8px 20px; border-bottom: 1px solid var(--line); }
+.nw-mx { display: grid; grid-template-columns: 28px minmax(140px, 0.8fr) minmax(260px, 1.5fr) minmax(260px, 1.5fr); gap: 12px; align-items: center; min-width: 780px; min-height: 64px; padding: 8px 4px; border-bottom: 1px solid var(--line-soft); }
 .nw-mx:last-child { border-bottom: 0; }
-.nw-mx.th { min-height: 0; padding: 10px 20px; font-size: 12px; color: var(--t3); align-items: start; }
+.nw-mx.th { min-height: 0; padding: 10px 4px; border-bottom-color: var(--line); font-size: 12px; color: var(--t3); align-items: start; }
 .nw-mx.hl { background: var(--hover-soft); }
 .nw-mx-col { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .nw-mx-col b { font-weight: 500; color: var(--t1); font-size: 13px; }

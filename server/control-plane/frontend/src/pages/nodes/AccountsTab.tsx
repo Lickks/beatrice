@@ -2,7 +2,7 @@ import { ReactNode, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { AccountLabel, accountSearchText, useAccountIndex } from "../../components/AccountLabel";
 import { OperatorResourceDetails, bytes, count, daemonTone, diskText, engineSplit, percent, type UserResource } from "../../components/nodeResources";
-import { Card, EmptyState, RelTime, usePersistedState } from "../../components/ui";
+import { EmptyState, RelTime, usePersistedState } from "../../components/ui";
 import { IconChevron, IconSearch } from "../../icons";
 
 type SortKey = "name" | "cpu" | "memory" | "processes" | "sessions" | "disk" | "daemon" | "activity";
@@ -48,7 +48,7 @@ export default function AccountsTab({ users, collecting, onCollect }: { users: U
       <button type="button" className="secondary sm" onClick={() => setExpanded(allOpen ? new Set() : new Set(sorted.map((user) => user.id)))} disabled={!sorted.length}>{allOpen ? "全部收起" : "全部展开"}</button>
       <button type="button" className="secondary sm" onClick={onCollect} disabled={collecting}>{collecting ? "采集中…" : "立即采集"}</button>
     </div>
-    <Card pad={false} className="nw-acc">
+    <div className="nw-acc">
       <div className="gr th">{SORT_LABEL.map(([key, label]) => <span key={key}>{head(key, label)}</span>)}<span /></div>
       {sorted.flatMap((user): ReactNode[] => {
         const open = expanded.has(user.id);
@@ -69,6 +69,6 @@ export default function AccountsTab({ users, collecting, onCollect }: { users: U
       })}
       {!users.length && <EmptyState>快照中暂无账号资源数据</EmptyState>}
       {!!users.length && !sorted.length && <EmptyState>没有匹配的账号</EmptyState>}
-    </Card>
+    </div>
   </div>;
 }

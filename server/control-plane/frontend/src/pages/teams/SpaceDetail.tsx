@@ -211,10 +211,10 @@ export default function SpaceDetail({
       </Section>
 
       <Section title="危险操作">
-        <div className="team-danger-list">
-          <div className="team-danger-row">
-            <div className="team-danger-text">
-              <div className="team-danger-title err">删除团队空间</div>
+        <div className="action-list">
+          <div className="action-row">
+            <div className="action-text">
+              <div className="action-title">删除团队空间</div>
               <p>空间里的任务、项目、对话等全部删除，不可恢复。数字员工的 Linux 用户和工位保留，会出现在团队空间列表页下方的「已删空间遗留的数字员工」里等待清理。</p>
             </div>
             <button type="button" className="danger" disabled={busy} onClick={() => setPending({ kind: "space" })}>删除团队空间</button>

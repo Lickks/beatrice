@@ -8,15 +8,8 @@
 .team-meta { display: flex; flex-wrap: wrap; margin-top: 4px; font-size: 13px; color: var(--t3); }
 .team-meta > span + span::before { content: "·"; margin: 0 8px; color: var(--t4); }
 .team-risk-box { display: flex; flex-direction: column; gap: 8px; }
-.team-banner { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card-soft); font-size: 13px; }
+.team-banner { display: flex; align-items: center; gap: 8px; padding: 2px 0 2px 12px; border-left: 2px solid var(--line-strong); font-size: 13px; color: var(--t2); }
 .team-inline-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .team-inline-form select { min-width: 280px; max-width: 100%; }
 .team-cell-act { display: flex; align-items: center; gap: 4px; }
 .team-cell-act select { height: 28px; font-size: 12px; }
-.team-danger-list { display: flex; flex-direction: column; gap: 28px; }
-.team-danger-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; }
-.team-danger-text { min-width: 0; }
-.team-danger-title { font-size: 14px; font-weight: 500; color: var(--t1); }
-.team-danger-title.err { color: var(--bad-fg); }
-.team-danger-text p { margin: 2px 0 0; font-size: 12px; color: var(--t3); }
-.team-danger-row > button { flex: none; }
