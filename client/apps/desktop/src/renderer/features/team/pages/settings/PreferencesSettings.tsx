@@ -22,6 +22,7 @@ import {
 import { setIssueOpenMode, useIssueOpenMode, type IssueOpenMode } from '../../issues/peek';
 import { useTeamSpaceId } from '../../nav';
 import { SettingsSection, SettingsTab } from './SettingsLayout';
+import { QuotaRetrySection } from '@/components/settings/QuotaRetrySection';
 
 const fieldLabelKey = (f: string) => `field.${f === 'due_date' ? 'dueDate' : f === 'start_date' ? 'startDate' : f}`;
 
@@ -120,6 +121,9 @@ export function PreferencesSettings() {
       </SettingsSection>
       <CreateFieldsMatrix />
       <FloatingChatSection />
+      <SettingsSection title="运行" description="数字员工运行失败后的自动处理方式。">
+        <QuotaRetrySection mode="team" />
+      </SettingsSection>
     </SettingsTab>
   );
 }
