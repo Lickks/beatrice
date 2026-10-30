@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import select
 
 from awb_cp.team import models as tm
 from test_team_quick_create import Env as QuickEnv
@@ -199,6 +200,9 @@ def test_agent_mode_too_large_and_retry_after_failure() -> None:
     retried = e.raw("POST", f"/runs/{run_id}/retry-source-context")
     assert retried.status_code == 202, retried.text
     new_run = retried.json()["result"]["run_id"]
+    # 重试已经接管了上下文：对旧运行再点一次不能再起第二个
+    again = e.raw("POST", f"/runs/{run_id}/retry-source-context")
+    assert again.json()["code"] == "source_context_retry_unavailable"
     payload = e.claim()
     assert payload["run_id"] == new_run and "锚点" in payload["prompt"]
     with e.h.ctx.session() as s:
@@ -210,3 +214,23 @@ def test_agent_mode_too_large_and_retry_after_failure() -> None:
     # 已挂上任务的不能再重试
     r = e.raw("POST", f"/runs/{run_id}/retry-source-context")
     assert r.json()["code"] == "source_context_retry_unavailable"
+
+
+def test_retry_after_automatic_retry_also_failed() -> None:
+    """快速创建先失败被自动重试，自动重试的那条也失败：对最新那条点重试照样能起；对已被自动重试过的旧运行点 → 不行。"""
+    e = Env()
+    anchor = e.comment("锚点")
+    token = e.preview(anchor["id"])["capture_token"]
+    first = e.req("POST", f"/comments/{anchor['id']}/sub-issues", json={
+        "mode": "agent", "capture_token": token, "quick_create": {"employee_id": e.emp, "prompt": "拆"}})["run_id"]
+    e.claim()
+    e.node(f"runs/{first}/fail", {"failure_reason": "timeout", "error": "slow"})  # 可重试：起自动重试
+    with e.h.ctx.session() as s:
+        auto = s.scalar(select(tm.TeamRun.id).where(tm.TeamRun.retry_of_run_id == first))
+        s.get(tm.TeamRun, auto).status, s.get(tm.TeamRun, auto).fire_at = "queued", None
+    assert e.claim()["run_id"] == auto
+    e.node(f"runs/{auto}/fail", {"failure_reason": "agent_error.unknown", "error": "boom"})
+    r = e.raw("POST", f"/runs/{first}/retry-source-context")
+    assert r.json()["code"] == "source_context_retry_unavailable"
+    retried = e.raw("POST", f"/runs/{auto}/retry-source-context")
+    assert retried.status_code == 202, retried.text

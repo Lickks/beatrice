@@ -34,11 +34,12 @@ from awb_cp.team.core import (
     ACTOR_MEMBER,
     ROLE_ADMIN,
     ROLE_OWNER,
-    TeamConflict,
     TeamContext,
     TeamError,
     TeamForbidden,
     TeamNotFound,
+    check_revision,
+    insert_if_absent,
     iso,
     member_role,
     new_id,
@@ -269,9 +270,10 @@ def update_comment(
         raise TeamForbidden("only the comment author or an admin can edit", "team_comment_forbidden")
     if comment.author_type == ACTOR_EMPLOYEE and (actor_type, actor_id) != (comment.author_type, comment.author_id):
         raise TeamForbidden("comments from digital employees can only be deleted", "team_comment_forbidden")
-    if expected_revision is not None and int(expected_revision) != int(comment.revision):
-        raise TeamConflict("comment was changed by someone else; reload and retry", "team_comment_revision_conflict",
-                           data={"comment": comment_view(session, comment)})
+    if expected_revision is not None:
+        session.refresh(comment, with_for_update=True)  # 先锁行再比版本，并发的两个写才会串行
+        check_revision(expected_revision, comment.revision, "comment was changed by someone else; reload and retry",
+                       "team_comment_revision_conflict", lambda: {"comment": comment_view(session, comment)})
     issue = get_issue(session, comment.issue_id)
     text = _content(content)
     prev_content = comment.content
@@ -399,14 +401,16 @@ def add_reaction(session: Session, ctx: TeamContext, *, target_type: str, target
     """同一个人同一个表情幂等：已有就原样返回，不重复发事件。"""
     target, issue = _reaction_target(session, target_type, target_id)
     value = _emoji(emoji)
-    row = session.scalar(select(tm.TeamReaction).where(
+    existing = select(tm.TeamReaction).where(
         tm.TeamReaction.target_type == target_type, tm.TeamReaction.target_id == target_id,
-        tm.TeamReaction.actor_type == actor_type, tm.TeamReaction.actor_id == actor_id, tm.TeamReaction.emoji == value))
+        tm.TeamReaction.actor_type == actor_type, tm.TeamReaction.actor_id == actor_id, tm.TeamReaction.emoji == value)
+    row = session.scalar(existing)
     if row is not None:
         return row
     row = tm.TeamReaction(id=new_id("trea"), space_id=issue.space_id, target_type=target_type, target_id=target_id,
                           actor_type=actor_type, actor_id=actor_id, emoji=value, created_at=iso())
-    session.add(row)
+    if not insert_if_absent(session, row):  # 并发的同一个表情：别人刚插过，按已有处理（加锁读才看得到刚提交的行）
+        return session.scalar(existing.with_for_update())
     _touch_issue(issue)
     publish(session, "reaction:added", {"reaction": reaction_view(row), "issue_id": issue.id,
                                         "issue_revision": int(issue.revision)},

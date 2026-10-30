@@ -139,7 +139,7 @@ def _int(body: dict[str, Any], key: str) -> int:
         raise _bad(f"{key} must be a number")
     try:
         return int(value)
-    except ValueError as error:
+    except (ValueError, OverflowError, TypeError) as error:
         raise _bad(f"{key} must be a number") from error
 
 
@@ -539,7 +539,7 @@ class WakeupService:
         role = member_role(session, issue.space_id, principal)
         if role is None:
             raise _forbidden()
-        w = session.get(tm.TeamWakeup, wakeup_id)
+        w = session.get(tm.TeamWakeup, wakeup_id, with_for_update=True, populate_existing=True)
         if w is None or w.issue_id != issue.id:
             raise TeamNotFound("wakeup not found", "team_wakeup_not_found")
         if w.system_rule:
@@ -681,6 +681,8 @@ class WakeupService:
 
     @staticmethod
     def _check_capacity(session: Session, issue: tm.TeamIssue, exclude: str | None) -> None:
+        # 上限按空间 / 任务数，锁空间行让并发登记排队，后一个能数到前一个刚启用的规则
+        session.get(tm.TeamSpace, issue.space_id, with_for_update=True, populate_existing=True)
         rows = session.execute(select(tm.TeamWakeup.id, tm.TeamWakeup.issue_id).where(
             tm.TeamWakeup.space_id == issue.space_id, tm.TeamWakeup.enabled.is_(True),
             tm.TeamWakeup.system_rule.is_(None))).all()
@@ -1135,8 +1137,10 @@ class WakeupService:
         for wid in list(dict.fromkeys([*inputs, *due]))[:TICK_MAX_RULES]:
             try:
                 with self.ctx.session() as session:
-                    w = session.scalar(select(tm.TeamWakeup).where(tm.TeamWakeup.id == wid).with_for_update())
-                    if w is not None and not w.system_rule:
+                    w = session.scalar(select(tm.TeamWakeup).where(tm.TeamWakeup.id == wid).with_for_update()
+                                       .execution_options(populate_existing=True))
+                    # 到点的规则加锁后再看一眼 enabled：筛选时是启用的，等锁期间可能已被停用
+                    if w is not None and not w.system_rule and (w.enabled or wid in inputs):
                         self.dispatch(session, w, now_dt())
             except Exception as error:  # noqa: BLE001 - 一条规则出错，输入留着下一轮再试
                 log.exception("wakeup %s dispatch failed", wid)

@@ -156,6 +156,13 @@ def test_preview_suggests_names_on_conflict(env: Env) -> None:
     assert (items["s1"]["conflict"], items["s1"]["new_name"]) == (True, "review (2)")
     assert (items["e2"]["conflict"], items["e2"]["new_name"]) == (False, "Dev")
     assert {i["kind"] for i in items.values()} == {"skill", "employee", "squad", "project", "autopilot", "goal"}
+    # 删掉的员工把名字让出来
+    with env.h.ctx.session() as s:
+        for emp in s.scalars(select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == env.dst)):
+            emp.deleted_at = iso()
+    items = {i["key"]: i for i in env.req("POST", f"/templates/{tpl['id']}/preview", env.bob,
+                                          json={"space_id": env.dst})["items"]}
+    assert (items["e1"]["conflict"], items["e1"]["new_name"]) == (False, "Lead")
 
 
 def test_install_creates_everything_owned_by_installer(env: Env) -> None:

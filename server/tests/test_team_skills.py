@@ -687,3 +687,22 @@ def test_fetch_url_packs_skill_and_plugin_zip_without_storing(monkeypatch) -> No
               {"url": "https://skills.sh/a/b/c", "kind": "plugin", "agent": "codex"})
     assert r.json()["code"] == "team_skill_import_unsupported"
     assert e.h.client.post("/team/v1/skills/fetch-url", json={"url": "github.com/acme/plug"}).status_code == 401
+
+
+def test_save_rereads_the_locked_row_so_a_stale_expected_version_conflicts() -> None:
+    """请求手里的技能行是加锁前读的旧版本：保存前对行加锁重读，别人刚存的版本不会被当成没发生过。"""
+    from awb_cp.team.core import ACTOR_MEMBER, TeamConflict
+
+    e = Env()
+    s = e.skill(e.bob, "review", content="v1")
+    with e.h.ctx.session() as session:
+        row = session.get(tm.TeamSkill, s["id"])
+        assert row.version == 1
+        e.ok("PUT", f"/team/v1/skills/{s['id']}", e.bob, {"content": "v2", "expected_version": 1})  # 另一个请求先存了
+        with pytest.raises(TeamConflict) as err:
+            sk.update_skill(session, row, {"content": "mine", "expected_version": 1}, actor_type=ACTOR_MEMBER,
+                            actor_id=e.bob["id"])
+        assert err.value.code == "skill_version_conflict"
+        # 没带 expected_version 的保存排在它后面，版本接着往后数
+        sk.update_skill(session, row, {"content": "later"}, actor_type=ACTOR_MEMBER, actor_id=e.bob["id"])
+        assert (row.version, row.content) == (3, "later")

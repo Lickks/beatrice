@@ -186,6 +186,38 @@ def test_archive_transfers_issues_and_autopilots_to_leader() -> None:
     assert "squad:deleted" in [x["type"] for x in e.events("squad:")]
 
 
+def test_archive_with_archived_leader_unassigns_and_pauses() -> None:
+    e = Env()
+    lead = e.employee(name="Lead")
+    sq = e.squad(lead, e.bob)["id"]
+    issue = e.issue(assignee_type="squad", assignee_id=sq)
+    e.set_runs(issue["id"], "completed")
+    ap = new_id("tap")
+    with e.h.ctx.session() as s:
+        s.add(tm.TeamAutopilot(id=ap, space_id=e.space, title="Nightly", assignee_type="squad", assignee_id=sq,
+                               created_by=e.alice["id"], created_at=iso(), updated_at=iso()))
+        s.get(tm.TeamEmployee, lead).archived_at = iso()
+    e.call("DELETE", f"/squads/{sq}", e.bob)
+    got = e.call("GET", f"/issues/{issue['id']}")
+    assert (got["assignee_type"], got["assignee_id"]) == (None, None)
+    with e.h.ctx.session() as s:
+        row = s.get(tm.TeamAutopilot, ap)
+        assert (row.status, row.assignee_id) == ("paused", sq)
+
+
+def test_archived_squad_id_is_not_found_for_tools_and_leader_cannot_be_archived() -> None:
+    e = Env()
+    lead = e.employee(name="Lead")
+    sq = e.squad(lead, e.bob)["id"]
+    token = e.token(e.run(lead, e.issue()["id"]), lead)
+    assert e.tool(token, "squad_get", {"squad_id": sq}).status_code == 200
+    r = e.raw("POST", f"/employees/{lead}/archive")
+    assert r.status_code == 409 and r.json()["code"] == "team_employee_leads_squad"
+    e.call("DELETE", f"/squads/{sq}", e.bob)
+    assert e.tool(token, "squad_get", {"squad_id": sq}).status_code == 404
+    assert e.raw("POST", f"/employees/{lead}/archive").status_code == 200
+
+
 def test_permanent_delete_hides_squad_even_from_archived_list() -> None:
     e = Env()
     lead = e.employee(name="Lead")

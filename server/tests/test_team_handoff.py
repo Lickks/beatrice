@@ -103,6 +103,21 @@ def test_enabled_wakeup_or_open_child_or_queued_run_counts_as_next_step() -> Non
     assert len(runs_of(h)) == 1
 
 
+def test_other_employees_wakeup_does_not_count_as_next_step() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    other = h.store.create_user(username="emp-b", password="x", kind="ai")
+    with h.ctx.session() as s:
+        s.add(tm.TeamEmployee(user_id=other["id"], space_id="tsp", owner_id=x.alice["id"], name="Bea", engine="claude",
+                              model="m", access="space", starters_json=[], access_members_json=[], custom_env_json={},
+                              mcp_config_json={}, created_at=iso(), updated_at=iso()))
+        s.add(tm.TeamWakeup(id="twk", space_id="tsp", issue_id="tis", employee_id=other["id"], instruction="later",
+                            kind="at", mode="once", event_types_json=[], next_fire_at=iso(), timezone="UTC",
+                            enabled=True, created_at=iso(), updated_at=iso()))
+    run_to_completion(h, enqueue(h, x)["run_id"])
+    assert len(runs_of(h)) == 2  # 别的员工的唤醒不会推这个员工的任务：照常补一次纠偏运行
+
+
 def test_not_assignee_or_backlog_is_ignored() -> None:
     h = TeamHarness()
     x = setup(h)

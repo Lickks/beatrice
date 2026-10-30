@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import math
 import secrets
 import threading
 import time
@@ -22,6 +23,7 @@ from typing import Any, Callable, Iterator
 from fastapi import Header, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import event, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
@@ -120,6 +122,70 @@ def error_response(error: TeamError) -> JSONResponse:
 
 def ok(value: Any) -> dict[str, Any]:
     return {"result": value}
+
+
+# ---------------------------------------------------------------------------
+# 请求体取值：类型不对一律 400，不让 float() / int() / set() 抛成 500
+# ---------------------------------------------------------------------------
+
+#: MySQL INT 列的范围；排序位置、计数这类整数超出就拒
+INT32_MAX = 2**31 - 1
+
+
+def parse_position(value: Any, field: str = "position", code: str = "team_invalid") -> float:
+    """排序位置：有限数字（数字或数字字符串）。nan / inf 写不进 MySQL，也一并拒。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise TeamError(f"{field} must be a number", code)
+    try:
+        number = float(value)
+    except ValueError:
+        raise TeamError(f"{field} must be a number", code) from None
+    if not math.isfinite(number):
+        raise TeamError(f"{field} must be a finite number", code)
+    return number
+
+
+def parse_bool(value: Any, field: str, code: str = "team_invalid") -> bool:
+    """只认 JSON 布尔；字符串 "false" 不能被当成 True。"""
+    if not isinstance(value, bool):
+        raise TeamError(f"{field} must be a boolean", code)
+    return value
+
+
+def parse_int(value: Any, field: str, *, lo: int, hi: int = INT32_MAX, code: str = "team_invalid") -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
+        raise TeamError(f"{field} must be an integer between {lo} and {hi}", code)
+    return value
+
+
+def str_id(value: Any, field: str, code: str = "team_invalid") -> str | None:
+    """可选的 id 参数：空当没给；不是字符串（list / dict 会让 session.get 抛 500）就拒。"""
+    if value in (None, ""):
+        return None
+    if not isinstance(value, str):
+        raise TeamError(f"{field} must be a string", code)
+    return value
+
+
+def check_revision(expected: Any, actual: int, message: str, code: str, data: Callable[[], Any]) -> None:
+    """乐观锁：调用方要先对行加锁读（``with_for_update``）再比，否则 MySQL 可重复读下两个并发写都会通过。"""
+    if expected is None:
+        return
+    if isinstance(expected, bool) or not isinstance(expected, int):
+        raise TeamError("expected_revision must be an integer", "team_invalid")
+    if expected != int(actual):
+        raise TeamConflict(message, code, data=data())
+
+
+def insert_if_absent(session: Session, row: Any) -> bool:
+    """「先查后插」的并发兜底：撞唯一键说明别人刚插过，当作已存在（返回 False），不让 IntegrityError 冒成 500。"""
+    try:
+        with session.begin_nested():
+            session.add(row)
+            session.flush()
+    except IntegrityError:
+        return False
+    return True
 
 
 # ---------------------------------------------------------------------------

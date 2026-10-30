@@ -191,8 +191,13 @@ def _by_id_or_name(session: Session, model: Any, ident: RunIdentity, ref: Any, w
     id_col = id_col if id_col is not None else model.id
     row = session.scalar(select(model).where(model.space_id == ident.space_id, id_col == ref, *where))
     if row is None:
-        row = session.scalar(select(model).where(model.space_id == ident.space_id,
-                                                 func.lower(name_col) == ref.lower(), *where))
+        # 按名字只认没删的；重名时未归档的优先，再取最新建的
+        query = select(model).where(model.space_id == ident.space_id, func.lower(name_col) == ref.lower(), *where)
+        if hasattr(model, "deleted_at"):
+            query = query.where(model.deleted_at.is_(None))
+        if hasattr(model, "archived_at"):
+            query = query.order_by(model.archived_at.is_(None).desc())
+        row = session.scalar(query.order_by(model.created_at.desc()))
     if row is None:
         raise TeamNotFound(f"{what} not found: {ref}", f"team_{what}_not_found")
     return row
@@ -201,8 +206,8 @@ def _by_id_or_name(session: Session, model: Any, ident: RunIdentity, ref: Any, w
 def _employee(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamEmployee:
     row = _by_id_or_name(session, tm.TeamEmployee, ident, ref, "employee", tm.TeamEmployee.name,
                          tm.TeamEmployee.user_id)
-    # 用户本人看不到的员工（私有、没分享给他）和 Team 界面一样当作不存在
-    if ident.actor_type == ACTOR_MEMBER and (row.deleted_at or not can_view_employee(session, row, ident.employee_id)):
+    # 已删除的、用户本人看不到的（私有、没分享给他）员工和 Team 界面一样当作不存在
+    if row.deleted_at or (ident.actor_type == ACTOR_MEMBER and not can_view_employee(session, row, ident.employee_id)):
         raise TeamNotFound(f"employee not found: {ref}", "team_employee_not_found")
     return row
 

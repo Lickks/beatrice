@@ -77,6 +77,7 @@ from awb_cp.team.core import (
     require_member,
     user_dependency,
 )
+from awb_cp.team.mcp import NAME_RE, own_servers
 
 log = logging.getLogger("awb.cp.team.employees")
 
@@ -192,6 +193,9 @@ def _mcp(raw: Any) -> dict[str, Any]:
         return {}
     if not isinstance(raw, dict):
         raise TeamError("mcp_config must be an object", "team_employee_invalid")
+    if any(not NAME_RE.match(name) for name in own_servers(raw)):  # 和 MCP 库条目同一条名字规则
+        raise TeamError("MCP server names may only contain letters, digits, hyphens, and underscores "
+                        "(at most 128 characters)", "team_employee_invalid")
     return raw
 
 
@@ -558,8 +562,9 @@ def issue_workspace_access(ctx: TeamContext, employee_id: str, actor_id: str) ->
 
 def _delete(ctx: TeamContext, session: Session, row: tm.TeamEmployee, actor_id: str,
             actor_type: str = ACTOR_MEMBER) -> None:
-    """节点已清完之后：打删除标记，没做完的任务清空负责人、它负责的自动化暂停、移出小队，AI 用户停用并摘掉
-    节点归属（心跳就不会再把它投影回节点）。评论、运行、用量里的历史照旧按 AI 用户的名字显示。"""
+    """节点已清完之后：打删除标记，没做完的任务清空负责人、它负责的自动化暂停、它当负责人的项目清空负责人、
+    移出小队，AI 用户停用并摘掉节点归属（心跳就不会再把它投影回节点）。评论、运行、用量里的历史照旧按 AI 用户的名字显示。"""
+    from awb_cp.team.projects import project_view
     from awb_cp.team.statuses import effective_status
 
     now = iso()
@@ -583,6 +588,12 @@ def _delete(ctx: TeamContext, session: Session, row: tm.TeamEmployee, actor_id: 
             tm.TeamAutopilot.status == "active")):
         autopilot.status, autopilot.updated_at = "paused", now
         publish(session, "autopilot:updated", {"autopilot_id": autopilot.id}, space_id=autopilot.space_id,
+                actor_type=actor_type, actor_id=actor_id)
+    for project in session.scalars(select(tm.TeamProject).where(
+            tm.TeamProject.lead_type == ACTOR_EMPLOYEE, tm.TeamProject.lead_id == row.user_id)):
+        project.lead_type = project.lead_id = None
+        project.updated_at = now
+        publish(session, "project:updated", {"project": project_view(session, project)}, space_id=project.space_id,
                 actor_type=actor_type, actor_id=actor_id)
     for member in session.scalars(select(tm.TeamSquadMember).where(
             tm.TeamSquadMember.member_type == ACTOR_EMPLOYEE, tm.TeamSquadMember.member_id == row.user_id)):
@@ -684,6 +695,14 @@ def restore_row(session: Session, row: tm.TeamEmployee, actor_id: str, actor_typ
     _publish(session, "employee:restored", row, actor_id, actor_type)
 
 
+def _require_not_leading(session: Session, row: tm.TeamEmployee) -> None:
+    """正在带未归档小队的员工不能归档 / 删除：小队没了 leader 就没法转交任务。"""
+    if leading := list(session.scalars(select(tm.TeamSquad.name).where(
+            tm.TeamSquad.leader_id == row.user_id, tm.TeamSquad.archived_at.is_(None)))):
+        raise TeamConflict(f"this digital employee leads squad {', '.join(leading)}; "
+                           "change the leader or delete the squad first", "team_employee_leads_squad")
+
+
 def delete_employee_flow(ctx: TeamContext, employee_id: str, *, actor_type: str, actor_id: str) -> None:
     """删除 = 归档（取消运行）→ 节点删 Linux 用户和个人目录 → 控制面打删除标记、清引用。权限由调用方判。
 
@@ -693,10 +712,7 @@ def delete_employee_flow(ctx: TeamContext, employee_id: str, *, actor_type: str,
         row = session.get(tm.TeamEmployee, employee_id)
         if row is None or row.deleted_at:
             raise TeamNotFound("digital employee not found", "team_employee_not_found")
-        if leading := list(session.scalars(select(tm.TeamSquad.name).where(
-                tm.TeamSquad.leader_id == row.user_id, tm.TeamSquad.archived_at.is_(None)))):
-            raise TeamConflict(f"this digital employee leads squad {', '.join(leading)}; "
-                               "change the leader or delete the squad first", "team_employee_leads_squad")
+        _require_not_leading(session, row)
         archive_row(ctx, session, row, actor_id, actor_type)
         assignment = session.get(cm.UserNodeAssignment, row.user_id)
         node_id = assignment.node_id if assignment else ""
@@ -735,8 +751,9 @@ def copy_row(ctx: TeamContext, session: Session, src: tm.TeamEmployee, *, owner_
     name = _text(name, "name", MAX_NAME, required=True) if name is not None else f"{src.name} (copy)"[:MAX_NAME]
     skill_ids = []
     if with_skills:
-        skill_ids = list(session.scalars(select(tm.TeamEmployeeSkill.skill_id)
-                                         .where(tm.TeamEmployeeSkill.employee_id == src.user_id)))
+        # 只带启用着的挂载：源员工关掉的技能不会在副本里被重新打开
+        skill_ids = list(session.scalars(select(tm.TeamEmployeeSkill.skill_id).where(
+            tm.TeamEmployeeSkill.employee_id == src.user_id, tm.TeamEmployeeSkill.enabled.is_(True))))
     fields = {
         "name": name, "avatar": src.avatar, "description": src.description,
         "instructions": src.instructions, "starters_json": list(src.starters_json or []),
@@ -841,7 +858,7 @@ def update_employee(
     """跨项服务（``ctx.services["employees"]``）：改配置。权限由调用方判（can_manage_employee）。
     ``actor_*`` / ``run_id`` 进改动记录（工具 employee_update 传数字员工和它那次运行），缺省记 ``actor_user_id``。"""
     row = session.get(tm.TeamEmployee, employee_id)
-    if row is None:
+    if row is None or row.deleted_at:
         raise TeamNotFound("digital employee not found", "team_employee_not_found")
     if unknown := sorted(set(fields) - SERVICE_FIELDS):
         raise TeamError(f"cannot change {', '.join(unknown)} here", "team_employee_invalid")
@@ -1034,16 +1051,20 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             raise TeamError("draft turn cancelled", "team_employee_draft_cancelled", status=409)
         out = _parse_draft(str((result or {}).get("text") or ""), {s["id"] for s in skills})
         now = iso()
-        history += [{"role": "user", "text": message, "at": now}, {"role": "assistant", "text": out["reply"], "at": now}]
+        turn = [{"role": "user", "text": message, "at": now}, {"role": "assistant", "text": out["reply"], "at": now}]
         with ctx.session() as session:
-            # 模型回来之前对话可能已被丢弃：当作新的一段重建，不让这一轮白费
-            row = session.get(tm.TeamEmployeeDraftSession, session_id) if session_id else None
-            if row is None:
+            # 模型回来之前对话可能已被丢弃：当作新的一段重建，不让这一轮白费。
+            # 加锁重读：同一段对话并发的两轮各自在最新历史上追加，不互相覆盖
+            row = (session.get(tm.TeamEmployeeDraftSession, session_id, with_for_update=True, populate_existing=True)
+                   if session_id else None)
+            if row is not None:
+                history = list(row.messages_json or [])
+            else:
                 row = tm.TeamEmployeeDraftSession(id=new_id("tds"), space_id=space_id, user_id=user["id"],
                                                   engine=engine, created_at=now)
                 session.add(row)
             row.engine, row.updated_at = engine, now
-            row.messages_json = history[-MAX_DRAFT_MESSAGES:]
+            row.messages_json = (history + turn)[-MAX_DRAFT_MESSAGES:]
             row.draft_json = {**draft, **out["patch"]}
             return ok({"session_id": row.id, "reply": out["reply"], "patch": out["patch"], "messages": row.messages_json})
 
@@ -1138,6 +1159,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def archive_employee(employee_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed(session, employee_id, user["id"])
+            if not row.archived_at:
+                _require_not_leading(session, row)
             archive_row(ctx, session, row, user["id"])
             return ok(employee_view(session, row, user["id"]))
 

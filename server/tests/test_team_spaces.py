@@ -320,3 +320,38 @@ def test_existing_users_table_gets_avatar_column() -> None:
     assert "avatar" in {col["name"] for col in inspect(engine).get_columns("users")}
     with engine.connect() as conn:
         assert conn.scalar(text("SELECT avatar FROM users WHERE username = 'old'")) is None
+
+
+# 没有 space_id 列、也不随空间删除的全局表
+_GLOBAL_TABLES = {"team_solo_tokens", "team_spaces", "team_templates", "team_user_profiles"}
+
+
+def test_every_space_scoped_table_is_cleared_on_space_delete() -> None:
+    """新增 team_ 表时：要么带 space_id，要么登记进 _CHILD_TABLES，要么明确是全局表。"""
+    from awb_cp.team.spaces import _CHILD_TABLES
+
+    covered = {child.__tablename__ for child, *_ in _CHILD_TABLES}
+    missing = [t.name for t in tm.ControlBase.metadata.sorted_tables
+               if t.name.startswith("team_") and "space_id" not in t.c
+               and t.name not in covered and t.name not in _GLOBAL_TABLES]
+    assert missing == []
+
+
+def test_pin_and_space_text_validation() -> None:
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    sid = _new(h, alice)["id"]
+    url = f"/team/v1/spaces/{sid}/pins"
+    with h.ctx.session() as session:
+        session.add(tm.TeamIssue(id="tis_1", space_id=sid, number=1, title="i1", status="todo", priority="none",
+                                 creator_type="member", creator_id=alice["id"], last_activity_at="t",
+                                 created_at="t", updated_at="t"))
+    pin = h.client.post(url, json={"item_type": "issue", "item_id": "tis_1"}, headers=alice["headers"]).json()["result"]
+    for bad in ("x", [1], {"a": 1}, True):
+        r = h.client.put(f"{url}/reorder", json={"items": [{"id": pin["id"], "position": bad}]},
+                         headers=alice["headers"])
+        assert r.status_code == 400, (bad, r.text)
+    long_text = "x" * 20001
+    for field in ("description", "context"):
+        r = h.client.patch(f"/team/v1/spaces/{sid}", json={field: long_text}, headers=alice["headers"])
+        assert r.status_code == 400 and r.json()["code"] == f"team_{field}_invalid"

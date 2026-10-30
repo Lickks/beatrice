@@ -66,6 +66,8 @@ from awb_cp.team.core import (
     new_id,
     now_dt,
     ok,
+    parse_bool,
+    parse_int,
     parse_iso,
     publish,
     record_activity,
@@ -650,6 +652,13 @@ class AutopilotService:
             raise TeamForbidden("only the autopilot's creator, collaborators, or a team-space owner / admin can do this",
                                 "team_autopilot_write_forbidden")
 
+    @classmethod
+    def _writable(cls, session: Session, ap: tm.TeamAutopilot, user_id: str) -> None:
+        """改触发器：要有写权限，且 autopilot 没归档（归档的不再接受任何配置改动）。"""
+        cls.require_write(session, ap, user_id)
+        if ap.status == "archived":
+            raise _bad("autopilot is archived", "team_autopilot_archived")
+
     @staticmethod
     def _validate_assignee(session: Session, space_id: str, a_type: Any, a_id: Any, user_id: str) -> tuple[str, str]:
         a_type, a_id = str(a_type or ACTOR_EMPLOYEE), str(a_id or "")
@@ -824,13 +833,14 @@ class AutopilotService:
 
     def add_trigger(self, session: Session, ap: tm.TeamAutopilot, user_id: str, body: dict[str, Any], *,
                     publish_event: bool = True) -> dict[str, Any]:
-        self.require_write(session, ap, user_id)
+        self._writable(session, ap, user_id)
         if not isinstance(body, dict):
             raise _bad("trigger must be an object")
         kind = body.get("kind")
         now = iso()
+        enabled = parse_bool(body["enabled"], "enabled") if "enabled" in body else True
         row = tm.TeamAutopilotTrigger(
-            id=new_id("tapt"), autopilot_id=ap.id, kind=kind or "", enabled=body.get("enabled", True) is not False,
+            id=new_id("tapt"), autopilot_id=ap.id, kind=kind or "", enabled=enabled,
             label=str(body.get("label") or "")[:128], cron_expression="", timezone=DEFAULT_TZ, webhook_token_hint="",
             signing_secret="", event_filters_json=[], created_by=user_id, created_at=now, updated_at=now,
         )
@@ -865,11 +875,11 @@ class AutopilotService:
 
     def update_trigger(self, session: Session, ap: tm.TeamAutopilot, trigger_id: str, user_id: str,
                        body: dict[str, Any]) -> dict[str, Any]:
-        self.require_write(session, ap, user_id)
+        self._writable(session, ap, user_id)
         row = self._trigger(session, ap, trigger_id)
         before = [getattr(row, k) for k in TRIGGER_VERSIONED]
         if "enabled" in body:
-            row.enabled = bool(body["enabled"])
+            row.enabled = parse_bool(body["enabled"], "enabled")
         if "label" in body:
             row.label = str(body["label"] or "")[:128]
         if "cron_expression" in body or "timezone" in body:
@@ -889,13 +899,13 @@ class AutopilotService:
         return trigger_view(row)
 
     def delete_trigger(self, session: Session, ap: tm.TeamAutopilot, trigger_id: str, user_id: str) -> None:
-        self.require_write(session, ap, user_id)
+        self._writable(session, ap, user_id)
         session.delete(self._trigger(session, ap, trigger_id))
         _record_version(session, ap, user_id, ["triggers"])
         _touch(session, ap, actor_type=ACTOR_MEMBER, actor_id=user_id)
 
     def rotate_token(self, session: Session, ap: tm.TeamAutopilot, trigger_id: str, user_id: str) -> dict[str, Any]:
-        self.require_write(session, ap, user_id)
+        self._writable(session, ap, user_id)
         row = self._trigger(session, ap, trigger_id)
         if row.kind != "webhook":
             raise _bad("trigger is not a webhook trigger")
@@ -906,7 +916,7 @@ class AutopilotService:
 
     def set_signing_secret(self, session: Session, ap: tm.TeamAutopilot, trigger_id: str, user_id: str,
                            secret: Any) -> dict[str, Any]:
-        self.require_write(session, ap, user_id)
+        self._writable(session, ap, user_id)
         row = self._trigger(session, ap, trigger_id)
         if row.kind != "webhook":
             raise _bad("trigger is not a webhook trigger")
@@ -1293,7 +1303,9 @@ class AutopilotService:
             if row.status == "skipped":
                 return answer(row, 200, {"status": "skipped", "delivery_id": row.id, "run_id": row.id,
                                          "reason": row.failure_reason, "reason_code": skip_code(row.failure_reason)})
-            return answer(row, 200, {"status": "accepted", "delivery_id": row.id, "run_id": row.id,
+            # 派发时下游出错的投递记成 failed，回给发送方的状态也要是 failed（HTTP 仍 200，不让对方无限重投）
+            return answer(row, 200, {"status": "failed" if row.status == "failed" else "accepted",
+                                     "delivery_id": row.id, "run_id": row.id,
                                      "autopilot_id": ap.id, "trigger_id": trigger.id})
 
     def rate_limited(self, key: str, limit: int = WEBHOOK_RATE_LIMIT, *, consume: bool = True,
@@ -1615,7 +1627,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
         expr, tz = _validate_cron(body.get("cron_expression"), body.get("timezone"))
-        count = max(1, min(int(body.get("count") or 5), 20))
+        count = parse_int(body.get("count", 5), "count", lo=1, hi=20)
         return ok({"cron_expression": expr, "timezone": tz,
                    "next_runs": [iso(t) for t in parse_cron(expr).next_times(tz, now_dt(), count)]})
 

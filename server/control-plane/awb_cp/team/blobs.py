@@ -3,12 +3,13 @@
 - 桌面上传：``POST /team/v1/spaces/{space_id}/blobs``，请求体就是文件字节，
   文件名放 ``X-Filename``（URL 编码），类型放 ``Content-Type``；返回 blob 视图
 - 桌面下载：``GET /team/v1/blobs/{blob_id}``（团队空间成员）
-- 节点下载：``GET /team/node/v1/blobs/{blob_id}``（节点凭证；只给有运行要用的节点，见 runs）
+- 节点下载：``GET /team/node/v1/blobs/{blob_id}``（只验节点凭证，不看这个节点有没有运行要用它）
 - 数字员工上传 / 下载附件走 MCP 工具（第 7 项），内部调 :func:`save_blob` / :func:`read_blob`
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from typing import Any
 from urllib.parse import quote, unquote
@@ -92,12 +93,13 @@ def save_blob(
     if len(data) > MAX_BLOB_BYTES:
         raise TeamError("file too large", "team_blob_too_large", status=413)
     blob_id = new_id("tblob")
-    ctx.objects.put_bytes(blob_key(blob_id), data, content_type=content_type or "application/octet-stream")
+    content_type = (content_type or "application/octet-stream")[:256]  # 列宽 256，截断后对象存储和库里一致
+    ctx.objects.put_bytes(blob_key(blob_id), data, content_type=content_type)
     row = tm.TeamBlob(
         id=blob_id,
         space_id=space_id,
         filename=(filename or "file")[:512],
-        content_type=content_type or "application/octet-stream",
+        content_type=content_type,
         size_bytes=len(data),
         sha256=hashlib.sha256(data).hexdigest(),
         created_by_type=created_by_type,
@@ -119,20 +121,30 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         content_type: str | None = Header(default=None),
         user: dict[str, Any] = Depends(current_user),
     ) -> Any:
-        data = await request.body()
+        # 先验成员、再看长度、最后才读 body：非成员和超大文件不用把整个 body 读进内存
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            row = save_blob(
-                session,
-                ctx,
-                space_id=space_id,
-                filename=unquote(x_filename or "file"),
-                content_type=content_type or "application/octet-stream",
-                data=data,
-                created_by_type=ACTOR_MEMBER,
-                created_by_id=user["id"],
-            )
-            return ok(blob_view(row))
+        declared = request.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > MAX_BLOB_BYTES:
+            raise TeamError("file too large", "team_blob_too_large", status=413)
+        data = await request.body()
+
+        def store() -> dict[str, Any]:
+            # 对象存储写 + sha256 都是阻塞活，放线程里跑，不占事件循环
+            with ctx.session() as session:
+                row = save_blob(
+                    session,
+                    ctx,
+                    space_id=space_id,
+                    filename=unquote(x_filename or "file"),
+                    content_type=content_type or "application/octet-stream",
+                    data=data,
+                    created_by_type=ACTOR_MEMBER,
+                    created_by_id=user["id"],
+                )
+                return blob_view(row)
+
+        return ok(await asyncio.to_thread(store))
 
     @router.get("/v1/blobs/{blob_id}")
     def download_blob(blob_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:

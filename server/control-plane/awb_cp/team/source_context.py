@@ -241,15 +241,33 @@ def attach_pending(session: Session, run: tm.TeamRun, issue: tm.TeamIssue) -> No
     row.issue_id, row.state, row.attached_at = issue.id, "attached", iso()
 
 
+def _retries_origin(session: Session, run: tm.TeamRun, origin_run_id: str | None) -> bool:
+    """``run`` 是这份上下文当前那条快速创建运行（或它的自动重试链上最新的一条）：顺着 ``retry_of_run_id``
+    往回能走到 ``origin_run_id``，且它自己还没有被自动重试过。手动重试过的旧运行走不到新的 origin，被拒。"""
+    if not origin_run_id or session.scalar(
+            select(tm.TeamRun.id).where(tm.TeamRun.retry_of_run_id == run.id).limit(1)) is not None:
+        return False
+    cur: tm.TeamRun | None = run
+    seen: set[str] = set()
+    while cur is not None and cur.id not in seen:
+        if cur.id == origin_run_id:
+            return True
+        seen.add(cur.id)
+        cur = session.get(tm.TeamRun, cur.retry_of_run_id) if cur.retry_of_run_id else None
+    return False
+
+
 def retry(session: Session, ctx: TeamContext, run_id: str, user_id: str) -> str:
     """带上下文的快速创建失败后原样重试（Multica RetrySourceContextQuickCreate）：只有发起人能重试、上下文还没挂上任务。"""
     run = session.get(tm.TeamRun, run_id)
     if run is None or member_role(session, run.space_id, user_id) is None:
         raise TeamNotFound("run not found", "team_run_not_found")
     c = run.context_json or {}
-    row = session.get(tm.TeamIssueSourceContext, c.get("source_context_id") or "")
+    # 加锁后再判：两次并发重试排队，后一个看到 origin_run_id 已指向新运行，就不会再起第二个
+    row = session.get(tm.TeamIssueSourceContext, c.get("source_context_id") or "", with_for_update=True,
+                      populate_existing=True)
     if (run.kind != "quick_create" or run.status != "failed" or c.get("requester_id") != user_id
-            or row is None or row.state != "pending"):
+            or row is None or row.state != "pending" or not _retries_origin(session, run, row.origin_run_id)):
         raise _err("source_context_retry_unavailable", "source context retry unavailable")
     employee = session.get(tm.TeamEmployee, run.employee_id)
     if employee is None or employee.archived_at:

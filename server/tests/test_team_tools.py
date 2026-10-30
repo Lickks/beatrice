@@ -340,3 +340,25 @@ def test_token_dies_with_the_run() -> None:
     with e.h.ctx.session() as s:
         assert e.h.ctx.services["runs"].cancel(s, run_id, actor_type="member", actor_id=e.alice["id"])
     assert e.call(token, "space_get").status_code == 403
+
+
+def test_employee_ref_by_name_skips_deleted_and_prefers_unarchived() -> None:
+    import pytest
+    from awb_cp.team import tools
+    from awb_cp.team.core import RunIdentity, TeamNotFound
+
+    e = Env()
+    old, new, gone = e.emp, e.employee(e.space, "Eve"), e.employee(e.space, "Gone")
+    ident = RunIdentity(run_id=None, employee_id=e.emp, space_id=e.space, issue_id=None, chat_id=None,
+                        originator_user_id=e.alice["id"])
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamEmployee, old).created_at = "2026-01-01T00:00:00Z"
+        s.get(tm.TeamEmployee, new).created_at = "2026-02-01T00:00:00Z"
+        s.get(tm.TeamEmployee, gone).deleted_at = iso()
+    with e.h.ctx.session() as s:
+        assert tools._employee(s, ident, "eve").user_id == new  # 同名取最新建的
+        s.get(tm.TeamEmployee, new).archived_at = iso()
+        assert tools._employee(s, ident, "eve").user_id == old  # 未归档的优先
+        for ref in ("Gone", gone):  # 已删除的按名字、按 id 都当不存在
+            with pytest.raises(TeamNotFound):
+                tools._employee(s, ident, ref)

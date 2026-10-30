@@ -58,3 +58,23 @@ def test_delete_space_removes_blob_objects(object_store) -> None:
     assert f"team-blobs/{blob['id']}" in object_store.objects
     assert h.client.delete(f"/team/v1/spaces/{space}", headers=alice["headers"]).status_code == 200
     assert f"team-blobs/{blob['id']}" not in object_store.objects
+
+
+def test_upload_checks_membership_and_declared_size_before_reading_and_truncates_content_type(
+        object_store, monkeypatch) -> None:
+    from awb_cp.team import blobs
+
+    h = TeamHarness()
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    space = _space(h, alice)
+    url = f"/team/v1/spaces/{space}/blobs"
+    assert h.client.post(url, content=b"x", headers=bob["headers"]).status_code == 404
+    monkeypatch.setattr(blobs, "MAX_BLOB_BYTES", 3)
+    big = h.client.post(url, content=b"abcd", headers=alice["headers"])
+    assert (big.status_code, big.json()["code"]) == (413, "team_blob_too_large")
+    assert not object_store.objects
+    monkeypatch.setattr(blobs, "MAX_BLOB_BYTES", 1024)
+    long_type = "application/" + "x" * 300
+    ok = h.client.post(url, content=b"abc", headers={**alice["headers"], "Content-Type": long_type})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["result"]["content_type"] == long_type[:256]

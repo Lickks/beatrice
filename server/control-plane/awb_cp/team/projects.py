@@ -27,6 +27,7 @@ from awb_cp.team import models as tm
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
+    INT32_MAX,
     TeamConflict,
     ROLE_ADMIN,
     ROLE_OWNER,
@@ -38,6 +39,7 @@ from awb_cp.team.core import (
     member_role,
     new_id,
     ok,
+    parse_int,
     publish,
     require_member,
     user_dependency,
@@ -203,11 +205,10 @@ def _date(body: dict[str, Any], key: str) -> str | None:
     if not value:
         return None
     try:
-        date.fromisoformat(value)
+        if date.fromisoformat(value).isoformat() != value:  # 拒 ISO 周日期（2026-W01-1 也是 10 个字符）
+            raise ValueError(value)
     except ValueError:
         raise TeamError(f"invalid {key} format, expected YYYY-MM-DD", "team_invalid") from None
-    if len(value) != 10:
-        raise TeamError(f"invalid {key} format, expected YYYY-MM-DD", "team_invalid")
     return value
 
 
@@ -440,8 +441,18 @@ def update_project(
 def delete_project(session: Session, ctx: TeamContext, project_id: str, *, actor_type: str, actor_id: str) -> None:
     row = _get_project(session, project_id)
     _require_delete_role(session, row.space_id, actor_type, actor_id)
-    # 任务、对话、自动化解除关联后保留；资源、置顶随项目删除（Multica DeleteProject）
-    for model in (tm.TeamIssue, tm.TeamChat, tm.TeamAutopilot):
+    from awb_cp.team.issues import issue_view
+
+    # 任务、对话、自动化解除关联后保留；资源、置顶随项目删除（Multica DeleteProject）。
+    # 任务逐条改：要涨 revision 并发 issue:updated，开着这个任务的人才会刷新、不会拿旧版本去保存
+    now = iso()
+    for issue in list(session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.project_id == row.id))):
+        issue.project_id = None
+        issue.revision = int(issue.revision) + 1
+        issue.updated_at = now
+        _publish(session, "issue:updated", {"issue": issue_view(session, issue), "issue_revision": int(issue.revision),
+                                            "changes": ["project_id"]}, issue.space_id, actor_type, actor_id)
+    for model in (tm.TeamChat, tm.TeamAutopilot):
         session.execute(update(model).where(model.project_id == row.id).values(project_id=None))
     session.execute(delete(tm.TeamProjectResource).where(tm.TeamProjectResource.project_id == row.id))
     session.execute(delete(tm.TeamPin).where(tm.TeamPin.item_type == "project", tm.TeamPin.item_id == row.id))
@@ -458,8 +469,8 @@ def _insert_resource(
     kind = _str(fields, "kind")
     ref = normalize_resource_ref(session, project.space_id, kind, fields.get("ref"))
     _check_duplicate(session, project.id, kind, ref)
-    if isinstance(fields.get("position"), int):
-        position = fields["position"]
+    if fields.get("position") is not None:
+        position = parse_int(fields["position"], "position", lo=-INT32_MAX)
     row = tm.TeamProjectResource(
         id=new_id("tpr"),
         project_id=project.id,
@@ -497,8 +508,8 @@ def update_resource(
         row.ref_json = ref
     if "label" in fields:
         row.label = _str(fields, "label")[:256]
-    if isinstance(fields.get("position"), int):
-        row.position = fields["position"]
+    if fields.get("position") is not None:
+        row.position = parse_int(fields["position"], "position", lo=-INT32_MAX)
     session.flush()
     _publish(session, "project_resource:updated", {"project_id": row.project_id, "resource": resource_view(row)},
              row.space_id, actor_type, actor_id)

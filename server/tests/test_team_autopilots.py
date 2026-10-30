@@ -403,6 +403,30 @@ def test_cron_preview_and_trigger_validation() -> None:
     assert e.call("GET", f"/autopilots/{ap['id']}")["next_run_at"] == trig["next_run_at"]
 
 
+def test_strict_params_and_archived_autopilot_rejects_trigger_changes() -> None:
+    e = Env()
+    path = f"/spaces/{e.space}/autopilots/cron-preview"
+    for count in ("abc", 0, 21, True, 2.5):
+        assert e.raw("POST", path, json={"cron_expression": "0 9 * * *", "timezone": "UTC", "count": count}
+                     ).status_code == 400
+    assert len(e.call("POST", path, json={"cron_expression": "0 9 * * *", "timezone": "UTC"})["next_runs"]) == 5
+    ap = e.autopilot()
+    assert e.raw("POST", f"/autopilots/{ap['id']}/triggers", json={"kind": "webhook", "enabled": "false"}
+                 ).status_code == 400
+    trig = e.webhook(ap["id"])
+    assert e.raw("PATCH", f"/autopilots/{ap['id']}/triggers/{trig['id']}", json={"enabled": "false"}).status_code == 400
+    e.call("DELETE", f"/autopilots/{ap['id']}")  # 归档
+    base = f"/autopilots/{ap['id']}/triggers"
+    for method, path, body in (
+            ("POST", base, {"kind": "webhook"}),
+            ("PATCH", f"{base}/{trig['id']}", {"enabled": False}),
+            ("DELETE", f"{base}/{trig['id']}", None),
+            ("POST", f"{base}/{trig['id']}/rotate-webhook-token", None),
+            ("PUT", f"{base}/{trig['id']}/signing-secret", {"signing_secret": "x" * 32})):
+        r = e.raw(method, path, json=body) if body is not None else e.raw(method, path)
+        assert (r.status_code, r.json()["code"]) == (400, "team_autopilot_archived"), (method, path, r.text)
+
+
 # ---------------------------------------------------------------------------
 # Webhook
 # ---------------------------------------------------------------------------
@@ -577,6 +601,19 @@ def test_downstream_error_records_failed_run_and_rolls_back(monkeypatch: pytest.
     assert (run["status"], run["failure_reason"], run["run_id"]) == ("failed", "issue store down", None)
     with e.h.ctx.session() as s:  # 先排的运行随保存点一起回滚
         assert list(s.scalars(select(tm.TeamRun))) == []
+
+
+def test_webhook_reports_failed_when_downstream_dispatch_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    e = Env()
+    ap = e.autopilot()
+    trig = e.webhook(ap["id"])
+
+    def boom(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("issue store down")
+
+    monkeypatch.setattr(e.h.ctx.services["issues"], "create_issue", boom)
+    r = e.hook(trig["webhook_path"], {"a": 1})
+    assert r.status_code == 200 and r.json()["status"] == "failed"
 
 
 # ---------------------------------------------------------------------------

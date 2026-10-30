@@ -425,3 +425,34 @@ def test_outsider_gets_404_everywhere() -> None:
     ):
         assert e.req(method, path, c, json=body).status_code == 404, (method, path)
     assert e.req("GET", f"/issues/{issue['id']}").json()["result"]["title"] == "T"
+
+
+def test_expected_revision_is_validated_and_multiselect_option_removal() -> None:
+    e = Env()
+    issue = e.create()
+    r = e.patch(issue["id"], title="T2", expected_revision="x")
+    assert r.status_code == 400
+    assert e.patch(issue["id"], title="T2", expected_revision=issue["revision"]).status_code == 200
+    assert e.patch(issue["id"], title="T3", expected_revision=issue["revision"]).status_code == 409
+    # 多选属性：值是 list，删掉在用的选项报 409，删掉没人用的选项正常
+    body = {"name": "Tags", "type": "multi_select",
+            "config": {"options": [{"name": "A", "color": "#ff0000"}, {"name": "B", "color": "#00ff00"}]}}
+    tags = e.req("POST", f"/spaces/{e.space}/properties", json=body).json()["result"]
+    a, b = (o["id"] for o in tags["config"]["options"])
+    assert e.patch(issue["id"], properties={tags["id"]: [a]}).status_code == 200
+    only_a = {"config": {"options": [{"id": a, "name": "A", "color": "#ff0000"}]}}
+    only_b = {"config": {"options": [{"id": b, "name": "B", "color": "#00ff00"}]}}
+    assert e.req("PATCH", f"/properties/{tags['id']}", json=only_b).status_code == 409
+    assert e.req("PATCH", f"/properties/{tags['id']}", json=only_a).status_code == 200
+    assert e.req("PATCH", f"/properties/{tags['id']}", json={"position": "x"}).status_code == 400
+
+
+def test_date_and_number_search_inputs_are_validated() -> None:
+    e = Env()
+    issue = e.create()
+    for bad in ("2026-W45-1", "20261102", "2026-1-2"):
+        assert e.patch(issue["id"], due_date=bad).status_code == 400, bad
+    assert e.patch(issue["id"], due_date="2026-11-02").status_code == 200
+    assert e.patch(issue["id"], position="x").status_code == 400
+    r = e.req("GET", f"/spaces/{e.space}/issues?q=ACM-99999999999999999999")
+    assert r.status_code == 200 and r.json()["result"]["issues"] == []

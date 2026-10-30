@@ -22,7 +22,7 @@ from fastapi.responses import StreamingResponse
 from awb_cp.team.core import TeamContext, TeamError, authenticate_user, error_response, user_space_ids
 
 KEEPALIVE_SEC = 15.0
-#: 空闲时每 N 次保活按库重对一次空间房间，兜底没发定向事件的成员变动（如账号被删）
+#: 空闲时每 N 次保活重验一次登录态（失效就断开），并按库重对一次空间房间，兜底没发定向事件的成员变动（如账号被删）
 SPACES_REFRESH_PINGS = 4
 
 
@@ -64,6 +64,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                         yield b": ping\n\n"
                         pings += 1
                         if pings % SPACES_REFRESH_PINGS == 0:
+                            try:  # 建连之后账号停用 / 会话被撤销 / 票过期：断开，客户端重连时自然被拒
+                                await asyncio.to_thread(authenticate_user, ctx, authorization)
+                            except TeamError:
+                                return
                             ctx.hub.set_spaces(sub, await asyncio.to_thread(load_spaces, ctx, uid))
                         continue
                     yield _frame(event)

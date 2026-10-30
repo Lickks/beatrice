@@ -291,3 +291,21 @@ def test_gitlab_time_formats() -> None:
     assert vcs.gitlab_time("2017-09-20 16:31:45 +0800").hour == 16
     assert vcs.gitlab_time("2013-12-03T17:23:34Z").year == 2013
     assert vcs.gitlab_time("garbage") is None
+
+
+def test_auto_complete_failure_is_best_effort(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    from awb_cp.team import issues as issues_svc
+
+    issue = env.issue(status="in_progress")
+    env.mr(iid=5, title=f"ACM-{issue['number']} x", branch="f/x")
+
+    def boom(*_a: Any, **_kw: Any) -> None:
+        raise RuntimeError("target status gone")
+
+    monkeypatch.setattr(issues_svc, "update_issue", boom)
+    env.mr(iid=5, title=f"ACM-{issue['number']} x", branch="f/x", state="merged", updated_at="2013-12-04 10:00:00 UTC")
+    assert env.status(issue["id"]) == "in_progress"
+    assert env.prs(issue["id"])["pull_requests"][0]["state"] == "merged"  # 关联 / webhook 本身照常落库
+    with env.h.ctx.session() as s:
+        assert "pr_auto_completed" not in {a.action for a in s.scalars(
+            select(tm.TeamActivity).where(tm.TeamActivity.issue_id == issue["id"]))}

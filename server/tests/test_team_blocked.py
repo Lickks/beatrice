@@ -174,3 +174,16 @@ def test_waiting_issue_cancelled_also_wakes_and_unrelated_issue_does_not() -> No
     assert e.runs(e.emp, "unblock_resolved") == []
     e.patch(dep["id"], status="cancelled")
     assert len(e.runs(e.emp, "unblock_resolved")) == 1
+
+
+def test_deleting_awaited_issue_clears_unblock_and_wakes_assignee() -> None:
+    e = Env()
+    dep = e.issue(title="dep")
+    issue = e.issue(assignee_type="employee", assignee_id=e.emp)
+    e.settle()
+    e.patch(issue["id"], status="blocked", unblock={"issue_id": dep["id"]})
+    r = e.h.client.delete(f"/team/v1/issues/{dep['id']}", headers=e.alice["headers"])
+    assert r.status_code == 200, r.text
+    assert e.get(issue["id"])["unblock"] is None
+    [run] = e.runs(e.emp, "unblock_resolved")
+    assert run.issue_id == issue["id"] and "deleted" in run.handoff_note

@@ -56,6 +56,7 @@ from awb_cp.team.core import (
     TeamContext,
     TeamError,
     TeamNotFound,
+    insert_if_absent,
     iso,
     new_id,
     new_token,
@@ -425,11 +426,18 @@ def maybe_auto_complete(session: Session, ctx: TeamContext, issue_id: str) -> bo
     if d["state"] != "all_merged":
         return False
     prev = issue.status
-    issues_svc.update_issue(session, ctx, issue.id, actor_type=ACTOR_SYSTEM, actor_id="",
-                            fields={"status": d["target_status"]}, suppress_run=True)
-    record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=ACTOR_SYSTEM, actor_id="",
-                    action="pr_auto_completed",
-                    details={"from": prev, "to": d["target_status"], "pull_requests": d["pull_requests"]})
+    try:
+        # 尽力而为（Multica pr_auto_complete 同）：改状态失败（目标状态被删、工作流拦截……）只记日志，
+        # 不能让「关联 / webhook」这次请求跟着 400 / 500；保存点回滚会撤掉半途发出的事件
+        with session.begin_nested():
+            issues_svc.update_issue(session, ctx, issue.id, actor_type=ACTOR_SYSTEM, actor_id="",
+                                    fields={"status": d["target_status"]}, suppress_run=True)
+            record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=ACTOR_SYSTEM,
+                            actor_id="", action="pr_auto_completed",
+                            details={"from": prev, "to": d["target_status"], "pull_requests": d["pull_requests"]})
+    except Exception:  # noqa: BLE001
+        log.warning("auto complete of issue %s to %s failed", issue.id, d["target_status"], exc_info=True)
+        return False
     return True
 
 
@@ -477,10 +485,9 @@ def reconcile_auto_links(session: Session, space: tm.TeamSpace, pr: tm.TeamPullR
             continue
         claimed.add(issue.id)
         linked.append(issue.id)
-        if link is None:
-            session.add(tm.TeamIssuePullRequest(issue_id=issue.id, pull_request_id=pr.id, linked_by_type=ACTOR_SYSTEM,
-                                                linked_by_id="", close_intent=ident in closing, excluded=False,
-                                                linked_at=now))
+        if link is None and insert_if_absent(session, tm.TeamIssuePullRequest(
+                issue_id=issue.id, pull_request_id=pr.id, linked_by_type=ACTOR_SYSTEM, linked_by_id="",
+                close_intent=ident in closing, excluded=False, linked_at=now)):
             touched.add(issue.id)
     # 不再认领的自动关联：只在 MR 还开着时删；合并 / 关闭后保留，改标题不能把交付过的工作摘掉
     if pr.state in OPEN_STATES:
@@ -635,9 +642,9 @@ def link_pull_request(session: Session, ctx: TeamContext, issue: tm.TeamIssue, p
     link = session.get(tm.TeamIssuePullRequest, (issue.id, pr.id))
     added = link is None or link.excluded
     if link is None:
-        session.add(tm.TeamIssuePullRequest(issue_id=issue.id, pull_request_id=pr.id, linked_by_type=ACTOR_MEMBER,
-                                            linked_by_id=actor_id, close_intent=False, excluded=False,
-                                            linked_at=iso()))
+        insert_if_absent(session, tm.TeamIssuePullRequest(
+            issue_id=issue.id, pull_request_id=pr.id, linked_by_type=ACTOR_MEMBER, linked_by_id=actor_id,
+            close_intent=False, excluded=False, linked_at=iso()))  # 撞键 = 并发的另一次已经关联上了
     elif link.excluded:
         link.excluded, link.linked_by_type, link.linked_by_id, link.linked_at = False, ACTOR_MEMBER, actor_id, iso()
     session.flush()
@@ -652,9 +659,9 @@ def unlink_pull_request(session: Session, ctx: TeamContext, issue: tm.TeamIssue,
     link = session.get(tm.TeamIssuePullRequest, (issue.id, pr.id))
     removed = link is not None and not link.excluded
     if link is None:
-        session.add(tm.TeamIssuePullRequest(issue_id=issue.id, pull_request_id=pr.id, linked_by_type=actor_type,
-                                            linked_by_id=actor_id, close_intent=False, excluded=True,
-                                            linked_at=iso()))
+        insert_if_absent(session, tm.TeamIssuePullRequest(
+            issue_id=issue.id, pull_request_id=pr.id, linked_by_type=actor_type, linked_by_id=actor_id,
+            close_intent=False, excluded=True, linked_at=iso()))
     else:
         link.excluded = True
     session.flush()

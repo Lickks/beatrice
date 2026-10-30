@@ -310,7 +310,9 @@ def _name_field(kind: str) -> str:
 def _taken(session: Session, space_id: str, kind: str) -> set[str]:
     model, _, attr = MODEL[kind]
     q = select(getattr(model, attr)).where(model.space_id == space_id)
-    if kind == "squads":
+    if kind == "employees":
+        q = q.where(model.deleted_at.is_(None))  # 删掉的员工把名字让出来（已归档的照旧占着）
+    elif kind == "squads":
         q = q.where(model.archived_at.is_(None))
     elif kind == "autopilots":
         q = q.where(model.status != "archived")

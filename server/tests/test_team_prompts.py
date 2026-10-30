@@ -114,7 +114,7 @@ def test_issue_brief_sections_in_multica_order_and_status_rules() -> None:
     assert "Never background-and-yield" in brief
     assert "Post exactly ONE comment per run" in brief
     # 工具名替换
-    assert "`issue_get {issue_id}`" in brief and "`issue_comment_add {issue_id, content, [parent], [attachment]}`" in brief
+    assert "`issue_get {issue_id}`" in brief and "`issue_comment_add {issue_id, content, [parent], [attachment_ids]}`" in brief
     assert "`[@Name](mention://employee/<employee-id>)`" in brief and "mention://agent/" not in brief
     assert "`[S-123](mention://issue/<issue-id>)`" in brief
     assert "(todo / in_progress / in_review / done / blocked / backlog / cancelled)" in brief
@@ -396,3 +396,50 @@ def test_registered_and_used_by_run_dispatch() -> None:
     run = r.json()["result"]["commands"][0]["run"]
     assert run["brief"].startswith("# Beatrice Agent Runtime\n\n")
     assert "Your assigned issue ID is: S-1" in run["prompt"]
+
+
+def test_brief_tool_signatures_match_registered_schemas() -> None:
+    """简报里写的 `tool {参数}` / `call_tool(name=…, args={…})` 的参数名，都得是该工具 schema 里真有的（所有工具都拒未知参数）。"""
+    import json
+    import re
+
+    h = TeamHarness()
+    x = setup(h, project=True)
+    with h.ctx.session() as s:
+        s.add(tm.TeamSquad(id="tsq", space_id="tsp", name="Sq", leader_id=x.emp, creator_id=x.alice["id"],
+                           created_at=iso(), updated_at=iso()))
+        s.add(tm.TeamChat(id="tch", space_id="tsp", employee_id=x.emp, user_id=x.alice["id"], created_at=iso(),
+                          updated_at=iso()))
+    scenarios = [
+        dict(),
+        dict(is_leader=True, squad_id="tsq"),
+        dict(kind="chat", issue_id=None, chat_id="tch", trigger_source="chat"),
+        dict(kind="quick_create", issue_id=None, context_json={"quick_create_prompt": "x", "project_id": "tpj"}),
+        dict(kind="autopilot", issue_id=None, autopilot_run_id="tar"),
+        dict(kind="goal", issue_id=None),
+    ]
+    texts = []
+    for engine in ("claude", "codex"):  # 简报与引擎无关，两个引擎都过一遍
+        for sc in scenarios:
+            built = build(h, x, add_run(h, x, engine=engine, **sc))
+            texts += [built["brief"], built["prompt"]]
+    assert len(texts) >= 8
+
+    def arg_names(body: str) -> list[str]:
+        flat = body.replace("[", " ").replace("]", " ").replace("|", ",")
+        return [m.group(1) for part in flat.split(",") if (m := re.match(r"\s*\"?([a-z_]+)\"?", part))]
+
+    checked = 0
+    for text in texts:
+        sigs = [(m.group(1), arg_names(m.group(2))) for m in re.finditer(r"`([a-z][a-z_]+) \{([^`]*)\}`", text)]
+        sigs += [(m.group(1), list(json.loads(m.group(2)))) for m in re.finditer(
+            r'call_tool\(name="(\w+)", args=(\{.*?\})\)', text)]
+        for name, names in sigs:
+            if name == "list_tools":
+                continue
+            spec = h.ctx.tools.get(name)
+            assert spec is not None, f"简报里的工具 {name} 没注册"
+            for arg in names:
+                assert arg in spec.input_schema["properties"], f"{name} 的参数 {arg} 不在 schema 里"
+                checked += 1
+    assert checked > 30

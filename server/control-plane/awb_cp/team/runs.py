@@ -121,12 +121,17 @@ def retry_delay(reason: str, failed_attempt: int) -> float:
     return 0.0
 
 
+def retry_wanted(run: tm.TeamRun, reason: str) -> bool:
+    """这次失败（原因 ``reason``）该不该自动重试：原因可重试、不是自动化、运行有可回的去处（任务 / 对话 / 快速创建 / 目标）。
+    任务运行另有「已有后继」判断，不在这里。:meth:`RunService.fail` 和 :func:`will_retry` 共用这一份。"""
+    if reason != QUOTA_EXHAUSTED and not (reason in RETRYABLE and run.attempt < retry_ceiling(reason, run.max_attempts)):
+        return False
+    return run.kind != "autopilot" and bool(run.issue_id or run.chat_id or run.kind in ("quick_create", "goal"))
+
+
 def will_retry(run: tm.TeamRun) -> bool:
     """失败的这次会不会自动重试（和 :meth:`RunService.fail` 的条件一致；任务运行另有「已有后继」判断）。"""
-    reason = run.failure_reason or ""
-    if reason == QUOTA_EXHAUSTED:
-        return run.kind != "autopilot"
-    return reason in RETRYABLE and run.attempt < retry_ceiling(reason, run.max_attempts)
+    return retry_wanted(run, run.failure_reason or "")
 
 
 def quota_retry_delay(error: str) -> float:
@@ -470,7 +475,11 @@ class RunService:
         if trigger_comment_id:
             q = q.where(tm.TeamRun.trigger_comment_id == trigger_comment_id, tm.TeamRun.status.in_(PENDING))
         count = 0
-        for run in list(session.scalars(q)):
+        for run in list(session.scalars(q.with_for_update())):
+            # 逐条加锁重读：和节点上报完成 / 领取并发时，已到终态的不再改回 cancelled
+            run = session.get(tm.TeamRun, run.id, with_for_update=True, populate_existing=True)
+            if run is None or run.status in TERMINAL:
+                continue
             self._set_status(session, run, "cancelled", failure_reason="cancelled", completed_at=iso(),
                              cancelled_by_type=actor_type, cancelled_by_id=actor_id or None)
             if trail and run.issue_id:
@@ -554,7 +563,9 @@ class RunService:
                 return "goal_paused"
         active = list(
             session.scalars(
-                select(tm.TeamRun).where(tm.TeamRun.employee_id == run.employee_id, tm.TeamRun.status.in_(ACTIVE))
+                select(tm.TeamRun).where(
+                    tm.TeamRun.employee_id == run.employee_id, tm.TeamRun.status.in_(ACTIVE), tm.TeamRun.id != run.id
+                )
             )
         )
         if len(active) >= max(1, int(employee.max_concurrent or 1)):
@@ -579,6 +590,17 @@ class RunService:
     def claim_for_node(self, node_id: str) -> list[dict[str, Any]]:
         with self._claim_lock, self.ctx.session() as session:
             employees = self._node_employee_ids(session, node_id)
+            if not employees:
+                return []
+            # 并发名额已满的员工不进候选：否则排在最前的 50 条全是满员员工的活，其它员工永远领不到。
+            # 只数真在跑的；等目录的运行本身就是候选，算进去会把它自己挡在外面（同 _claimable 不数自己）
+            limits = dict(session.execute(
+                select(tm.TeamEmployee.user_id, tm.TeamEmployee.max_concurrent).where(tm.TeamEmployee.user_id.in_(employees))).all())
+            busy = dict(session.execute(
+                select(tm.TeamRun.employee_id, func.count()).where(
+                    tm.TeamRun.employee_id.in_(employees), tm.TeamRun.status.in_(("dispatched", "running"))
+                ).group_by(tm.TeamRun.employee_id)).all())
+            employees = [e for e in employees if busy.get(e, 0) < max(1, int(limits.get(e) or 1))]
             if not employees:
                 return []
             candidates = list(
@@ -894,11 +916,7 @@ class RunService:
         """失败 → 按原因自动重试；不重试时在任务里留一条报错，并把 in_progress 退回 todo。"""
         retry: tm.TeamRun | None = None
         quota = reason == QUOTA_EXHAUSTED
-        want_retry = (
-            (quota or (reason in RETRYABLE and run.attempt < retry_ceiling(reason, run.max_attempts)))
-            and run.kind != "autopilot"
-            and (run.issue_id or run.chat_id or run.kind in ("quick_create", "goal"))
-        )
+        want_retry = retry_wanted(run, reason)
         has_successor = bool(
             run.issue_id
             and session.scalar(
@@ -1146,8 +1164,7 @@ class RunService:
                     continue
                 assignment = session.get(cm.UserNodeAssignment, run.employee_id)
                 if assignment and self._node_stale(assignment.node_id, RECONNECT_GRACE_SEC):
-                    self._set_status(session, run, "failed", failure_reason="queued_expired",
-                                     error="execution node offline for too long", completed_at=iso())
+                    self.fail(session, run, "queued_expired", "execution node offline for too long")
 
     # ------------------------------------------------------------------
     # 令牌 → 身份（第 7 项工具调用）
@@ -1216,7 +1233,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         space_id: str,
         employee_id: str | None = Query(default=None),
         status: str | None = Query(default=None),
-        limit: int = Query(default=100, le=500),
+        limit: int = Query(default=100, ge=1, le=500),
         include_chats: bool = Query(default=False),
         user: dict = Depends(current_user),
     ) -> Any:
@@ -1353,6 +1370,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 chat_id=run.chat_id, trigger_comment_id=run.trigger_comment_id, handoff_note=run.handoff_note,
                 context=dict(run.context_json or {}), is_leader=run.is_leader, squad_id=run.squad_id,
                 originator_user_id=user["id"], rerun_of_run_id=run.id, workflow_step=run.workflow_step,
+                autopilot_run_id=run.autopilot_run_id, goal_id=run.goal_id,
+                delegated_from_run_id=run.delegated_from_run_id, handoff_source_run_id=run.handoff_source_run_id,
             )
             return ok(result)
 

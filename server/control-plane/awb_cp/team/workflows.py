@@ -60,9 +60,10 @@ from awb_cp.team.core import (
     record_activity,
     require_admin,
     require_member,
+    str_id,
     user_dependency,
 )
-from awb_cp.team.issues import identifier, issue_view, load_issue_for_user, status_map, status_view, validate_assignee
+from awb_cp.team.issues import identifier, is_blocked, issue_view, load_issue_for_user, status_map, status_view, validate_assignee
 from awb_cp.team.statuses import BUILTIN_CATEGORY, BUILTIN_KEYS, CATEGORIES
 
 # ---------------------------------------------------------------------------
@@ -813,11 +814,15 @@ def _remap(session: Session, space_id: str, project_ids: list[str], plan: dict[s
                 tm.TeamIssue.space_id == space_id, tm.TeamIssue.project_id.in_(project_ids),
                 tm.TeamIssue.status == req["status_key"]))):
             issue.status, issue.position = target, position
+            changes = ["position", "status"]
+            if issue.unblock_json is not None and not is_blocked(session, space_id, target):
+                issue.unblock_json = None  # 目标状态不是 blocked，等待说明随之作废
+                changes.append("unblock_json")
             issue.revision = int(issue.revision) + 1
             issue.updated_at = now
             session.flush()
             publish(session, "issue:updated", {"issue": issue_view(session, issue), "issue_revision": int(issue.revision),
-                                               "changes": ["position", "status"]},
+                                               "changes": changes},
                     space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
             moved += 1
     return moved
@@ -950,8 +955,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             category, ids = body.get("category"), body.get("ids")
             if category not in CATEGORIES:
                 raise _bad("category must be one of: " + ", ".join(CATEGORIES))
-            if not isinstance(ids, list) or not ids or len(set(ids)) != len(ids):
-                raise _bad("ids must be a non-empty list without duplicates")
+            if (not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids)
+                    or len(set(ids)) != len(ids)):
+                raise _bad("ids must be a non-empty list of strings without duplicates")
             rows = [s for s in ordered_statuses(session, space_id)
                     if s.category == category and (body.get("include_system") or not s.is_system)]
             by_id = {s.id: s for s in rows}
@@ -1013,7 +1019,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             row.archived_at = row.updated_at = iso()
             default = _default_row(session, row.space_id)
             if default is not None and flow_of(default).has(row.key):
-                default.steps_json = [s for s in (default.steps_json or []) if s.get("status_key") != row.key]
+                # 其他步骤的「完成后去 / 退回到」不能再指向已归档的状态
+                default.steps_json = [
+                    {k: v for k, v in s.items() if not (k in ("next_status_key", "back_status_key") and v == row.key)}
+                    for s in (default.steps_json or []) if s.get("status_key") != row.key]
                 default.updated_at = iso()
             _status_changed(session, row.space_id, user["id"], "archived")
             _workflow_changed(session, row.space_id, user["id"], "updated")
@@ -1124,7 +1133,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             # 说明里会写出处理人名字：不能借此读到团队空间外的人
             _check_handlers(session, row.space_id, [step], flow.steps, user["id"])
             flow.steps = [step if s["status_key"] == step["status_key"] else s for s in flow.steps]
-            project = session.get(tm.TeamProject, body.get("project_id") or "")
+            pid = str_id(body.get("project_id"), "project_id")
+            project = session.get(tm.TeamProject, pid) if pid else None
             if project is not None and project.space_id != row.space_id:
                 project = None
             catalog = status_map(session, row.space_id)
@@ -1189,7 +1199,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 raise TeamForbidden("only team space admins and the project lead can change this project's workflow",
                                     "team_admin_required")
             target: Flow | None = None
-            target_id = body.get("workflow_id") or None
+            target_id = str_id(body.get("workflow_id"), "workflow_id")
             if target_id:
                 row = session.get(tm.TeamWorkflow, target_id)
                 if row is None or row.space_id != project.space_id:

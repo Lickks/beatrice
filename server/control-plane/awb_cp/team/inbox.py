@@ -45,6 +45,7 @@ from awb_cp.team.core import (
     TeamForbidden,
     TeamNotFound,
     display_name,
+    insert_if_absent,
     iso,
     member_role,
     new_id,
@@ -314,8 +315,9 @@ def subscribe(session: Session, issue_id: str, user_id: str, reason: str) -> boo
             _publish_subscriber(session, "subscriber:added", issue, user_id, reason=reason)
             return True
         return False
-    session.add(tm.TeamSubscriber(issue_id=issue_id, user_id=user_id, reason=reason, created_at=iso()))
-    session.flush()
+    if not insert_if_absent(session, tm.TeamSubscriber(issue_id=issue_id, user_id=user_id, reason=reason,
+                                                       created_at=iso())):
+        return False  # 并发的另一次订阅刚插过，它负责发事件
     _publish_subscriber(session, "subscriber:added", issue, user_id, reason=reason)
     return True
 
@@ -359,9 +361,10 @@ def subscribe_explicitly(session: Session, issue: tm.TeamIssue, user_id: str, *,
     if not _subscribable(session, issue.space_id, user_id):
         raise TeamForbidden("target user is not a member of this team space", "team_subscriber_not_member")
     row = session.get(tm.TeamSubscriber, (issue.id, user_id))
-    if row is None:
-        session.add(tm.TeamSubscriber(issue_id=issue.id, user_id=user_id, reason="manual", created_at=iso()))
-    else:
+    if row is None and not insert_if_absent(session, tm.TeamSubscriber(issue_id=issue.id, user_id=user_id,
+                                                                       reason="manual", created_at=iso())):
+        row = session.get(tm.TeamSubscriber, (issue.id, user_id), with_for_update=True, populate_existing=True)
+    if row is not None:
         row.reason, row.unsubscribed_at, row.opt_out_scope = "manual", None, None
     session.flush()
     _publish_subscriber(session, "subscriber:added", issue, user_id, reason="manual", actor_type=actor_type,
@@ -387,10 +390,11 @@ def unsubscribe(session: Session, issue: tm.TeamIssue, user_id: str, *, subtree:
                     row.unsubscribed_at, row.opt_out_scope = now, "subtree"
                     removed.append(child_id)
         root = session.get(tm.TeamSubscriber, (issue.id, user_id))
-        if root is None:
-            session.add(tm.TeamSubscriber(issue_id=issue.id, user_id=user_id, reason="manual", unsubscribed_at=now,
-                                          opt_out_scope="subtree", created_at=now))
-        else:
+        if root is None and not insert_if_absent(session, tm.TeamSubscriber(
+                issue_id=issue.id, user_id=user_id, reason="manual", unsubscribed_at=now, opt_out_scope="subtree",
+                created_at=now)):
+            root = session.get(tm.TeamSubscriber, (issue.id, user_id), with_for_update=True, populate_existing=True)
+        if root is not None:
             root.unsubscribed_at, root.opt_out_scope = now, "subtree"
         removed.append(issue.id)
     else:
@@ -963,9 +967,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             row = session.get(tm.TeamNotificationPreference, (space_id, user["id"]))
-            if row is None:
-                session.add(tm.TeamNotificationPreference(space_id=space_id, user_id=user["id"], prefs_json=prefs,
-                                                          updated_at=iso()))
-            else:
+            if row is None and not insert_if_absent(session, tm.TeamNotificationPreference(
+                    space_id=space_id, user_id=user["id"], prefs_json=prefs, updated_at=iso())):
+                row = session.get(tm.TeamNotificationPreference, (space_id, user["id"]), with_for_update=True,
+                                  populate_existing=True)
+            if row is not None:
                 row.prefs_json, row.updated_at = prefs, iso()
             return ok({"space_id": space_id, "preferences": prefs})

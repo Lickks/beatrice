@@ -259,8 +259,9 @@ def _available_commands(f: _Facts) -> str:
         "whole history on a small issue. Resolved-thread folding, paging cursors, and full argument semantics: "
         "`list_tools`.\n"
         "- `issue_create {title, [description], [priority], [status], [assignee | assignee_id], [parent], [stage], "
-        "[project], [due_date], [attachment]}` — create an issue. Pass the whole Markdown body as the `description` "
-        "string, with real line breaks.\n"
+        "[project], [due_date], [attachment_ids]}` — create an issue. Pass the whole Markdown body as the "
+        "`description` string, with real line breaks. A file for it: `attachment_upload` first, then pass the returned "
+        "`blob_id`s as `attachment_ids`.\n"
         "- `issue_update {issue_id, [title], [description], [priority], [status], [assignee], [parent], [stage], "
         "[project], [due_date]}` — update fields; pass `parent: \"\"` to clear parent.\n"
         "- `issue_assign {issue_id, to | to_id | unassign}` — change ownership; assigning to a digital employee can "
@@ -288,12 +289,11 @@ def _available_commands(f: _Facts) -> str:
         "automatically. Use `event: \"comment.created\"`, `filter_actor_type: \"member\"`, `filter_actor_id: USER_ID` "
         "to wait for a specific member to comment. See `list_tools {\"category\": \"wakeup\"}`.\n"
         "- `issue_children {issue_id}` — list a parent's sub-issues grouped by stage.\n"
-        "- `issue_comment_add {issue_id, content, [parent], [attachment]}` — post a comment. See "
-        "`## Comment Formatting` for the body.\n"
-        "- `repo_checkout {url, [ref], [fresh]}` — repository checkout on a dedicated branch. Re-running it keeps an "
+        "- `issue_comment_add {issue_id, content, [parent], [attachment_ids]}` — post a comment; `attachment_ids` are the "
+        "`blob_id`s `attachment_upload` returned. See `## Comment Formatting` for the body.\n"
+        "- `repo_checkout {url, [ref], [dir]}` — repository checkout on a dedicated branch. Re-running it keeps an "
         "existing checkout that has uncommitted or unpushed work, or is already on this task's branch, and only "
-        "fetches. `fresh: true` discards uncommitted and untracked files and starts a new branch; commits stay on the "
-        "old branch, but push any you still need first.\n\n"
+        "fetches.\n\n"
         "Git commits use your configured identity. Preserve it unless the user requests another identity. In a "
         "managed checkout, use `git config --worktree user.name` / `user.email` for an intentional task-local "
         "override; plain `git config` or `--local` can write into a shared cache and affect other tasks. Never change "
@@ -313,9 +313,9 @@ def _available_commands_quick_create() -> str:
         "For anything beyond `issue_create`, run `list_tools`.\n\n"
         "### Core\n"
         "- `issue_create {title, [description], [priority], [status], [assignee | assignee_id], [parent], [stage], "
-        "[project], [due_date], [attachment]}` — Create a new issue; `attachment` takes a list of local file paths. "
-        "Pass the whole Markdown description as the `description` string with real line breaks — never literal "
-        "`\\n` escape sequences.\n\n"
+        "[project], [due_date], [attachment_ids]}` — Create a new issue; `attachment_ids` takes the `blob_id`s "
+        "`attachment_upload` returned. Pass the whole Markdown description as the `description` string with real "
+        "line breaks — never literal `\\n` escape sequences.\n\n"
     )
 
 
@@ -609,7 +609,7 @@ def _output(f: _Facts) -> str:
             "automatically, and the platform turns it into the user's success or `quick_create_failed` inbox item based "
             "on whether `issue_create` succeeded. What to print in each case is stated once, under `### Workflow`.\n\n"
             "**Delivering files here:** your output is text-only. A file that belongs to the new issue goes on the "
-            "`issue_create` call itself via `attachment`; never put its path in the description or in your output "
+            "`issue_create` call itself: `attachment_upload` it, then pass the `blob_id` in `attachment_ids`; never put its path in the description or in your output "
             "line.\n"
         )
     elif f.kind == "chat":
@@ -637,8 +637,8 @@ def _output(f: _Facts) -> str:
             "updates or plans along the way. Only a scheduled wakeup check whose `[WAKEUP]` block offers "
             "`issue_wakeup_checkin` may check in instead of commenting, when it found nothing that needs a reply.\n\n"
             "Keep comments concise and natural — state the outcome, not the process.\n\n"
-            "**Delivering files here:** pass `attachment` to `issue_comment_add` — the only way a screenshot or "
-            "artifact reaches the reader.\n" + _INLINE_BLOCKS
+            "**Delivering files here:** `attachment_upload` the file, then pass the returned `blob_id` in `attachment_ids` of "
+            "`issue_comment_add` — the only way a screenshot or artifact reaches the reader.\n" + _INLINE_BLOCKS
         )
     out += (
         "\n**Runtime-local paths are never deliverables.** Your working directory exists only on the machine running "
@@ -901,11 +901,12 @@ def _chat_prompt(f: _Facts) -> str:
         out += "\nAttachments on this message:\n"
         for a in attachments:
             out += f"- id={a.id} filename={json.dumps(a.filename, ensure_ascii=False)}"
-            out += f" content_type={a.content_type}\n" if a.content_type else "\n"
+            out += f" content_type={a.content_type}" if a.content_type else ""
+            out += f" blob_id={a.blob_id}\n"
         out += (
             f"Use {call('attachment_download', attachment_id='<id>')} to fetch each file locally before referring to it.\n"
-            "When creating an issue that should preserve one of these attachments, pass `attachment_id: [\"<id>\"]` to "
-            "`issue_create` in addition to keeping the attachment markdown inline.\n"
+            "When creating an issue that should preserve one of these attachments, pass `attachment_ids: [\"<blob_id>\"]` "
+            "to `issue_create` in addition to keeping the attachment markdown inline.\n"
         )
     out += (
         f"\nTo include a file or image you produced in your reply, call {call('attachment_upload', path='<local-path>')}. "
@@ -1052,11 +1053,11 @@ def _quick_create_prompt(f: _Facts) -> str:
         )
     out += (
         "- **status**: omit (defaults to `todo`).\n"
-        "- **attachment**: takes LOCAL file paths, never URLs. Image URLs in the user input are already markdown — keep "
-        "them inline. Files you produced: see `## Output`.\n\n"
+        "- **attachment_ids**: `blob_id`s from `attachment_upload`, never URLs. Image URLs in the user input are already "
+        "markdown — keep them inline. Files you produced: see `## Output`.\n\n"
         "- **pasted images and files**: the user input may contain `![name](attachment://<id>)` (image) or "
         "`[name](attachment://<id>)` (file) lines. The platform binds those files to the new issue itself; keep each such "
-        "line verbatim in the description where it belongs (do not pass it as `attachment`), and call "
+        "line verbatim in the description where it belongs (do not pass it as `attachment_ids`), and call "
         f"{call('attachment_download', attachment_id='<id>')} if you need to look at the file. "
         "An `@` mention arrives as `[@Name](mention://member|employee|squad|project|issue/<id>)` — the id in the link is "
         "exact, so when it is the assignee directive use that id as `assignee_id` instead of matching by name.\n\n"

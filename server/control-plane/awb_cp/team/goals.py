@@ -72,6 +72,8 @@ DEFAULT_REVIEW_INTERVAL = 86400
 DEFAULT_STALL_THRESHOLD = 3
 DEFAULT_FAIL_LIMIT = 3
 MIN_REVIEW_INTERVAL = 600
+MAX_REVIEW_INTERVAL = 366 * 86400
+MAX_STALL_THRESHOLD = 10000
 #: 委托单字段：接口里的名字 → 列名
 CONTRACT_COLUMNS = {
     "scope": "scope", "scope_project_ids": "scope_project_ids_json", "constraints": "constraints",
@@ -415,15 +417,17 @@ def _settings(body: dict[str, Any], *, create: bool) -> dict[str, Any]:
         out["due_date"] = None
     if "review_interval_seconds" in body:
         value = body["review_interval_seconds"]
-        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < MIN_REVIEW_INTERVAL):
-            raise _bad(f"review_interval_seconds must be null or an integer >= {MIN_REVIEW_INTERVAL}")
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int)
+                                  or not MIN_REVIEW_INTERVAL <= value <= MAX_REVIEW_INTERVAL):
+            raise _bad(f"review_interval_seconds must be null or an integer between {MIN_REVIEW_INTERVAL} "
+                       f"and {MAX_REVIEW_INTERVAL}")
         out["review_interval_seconds"] = value
     elif create:
         out["review_interval_seconds"] = DEFAULT_REVIEW_INTERVAL
     if "stall_threshold" in body:
         value = body["stall_threshold"]
-        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-            raise _bad("stall_threshold must be an integer >= 1")
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_STALL_THRESHOLD:
+            raise _bad(f"stall_threshold must be an integer between 1 and {MAX_STALL_THRESHOLD}")
         out["stall_threshold"] = value
     elif create:
         out["stall_threshold"] = DEFAULT_STALL_THRESHOLD
@@ -668,6 +672,16 @@ def pause_text(reason: str, detail: dict[str, Any]) -> str:
     return f"Paused: {reason}."
 
 
+def cancel_queued_goal_runs(session: Session, ctx: TeamContext, goal: tm.TeamGoal) -> None:
+    """作废排队中、还没开跑的目标运行（复盘）；正在跑的让它跑完。暂停、停滞、关闭、删除目标时调。"""
+    runs = ctx.services.get("runs")
+    if runs is None:
+        return
+    for run in list(session.scalars(select(tm.TeamRun).where(
+            tm.TeamRun.goal_id == goal.id, tm.TeamRun.kind == "goal", tm.TeamRun.status.in_(("queued", "deferred"))))):
+        runs.cancel(session, run.id, actor_type=ACTOR_SYSTEM, actor_id="")
+
+
 def pause_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, reason: str, detail: dict[str, Any], *,
                actor_type: str = ACTOR_SYSTEM, actor_id: str = "") -> bool:
     """平台叫停：记时间线、作废排队中的复盘、推提出人（和负责人所有者）收件箱。已暂停或已关闭时不动，返回 False。"""
@@ -680,11 +694,7 @@ def pause_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, reason: st
     text = pause_text(reason, detail)
     add_timeline(session, goal, kind="system", author_type=actor_type, author_id=actor_id,
                  event="question" if reason == "question" else "paused", content=text)
-    runs = ctx.services.get("runs")
-    if runs is not None:
-        for run in list(session.scalars(select(tm.TeamRun).where(
-                tm.TeamRun.goal_id == goal.id, tm.TeamRun.kind == "goal", tm.TeamRun.status.in_(("queued", "deferred"))))):
-            runs.cancel(session, run.id, actor_type=ACTOR_SYSTEM, actor_id="")
+    cancel_queued_goal_runs(session, ctx, goal)
     inbox = ctx.services.get("inbox")
     if inbox is not None:
         if reason == "question":
@@ -796,10 +806,11 @@ def _save(session: Session, ctx: TeamContext, goal: tm.TeamGoal, prev: dict[str,
         return
     goal.revision = int(goal.revision) + 1
     goal.updated_at = iso()
-    publish(session, "goal:updated", {"goal": goal_view(session, goal), "changes": sorted(changes)},
-            space_id=goal.space_id, actor_type=actor_type, actor_id=actor_id)
+    # 先 emit：订阅者（on_goal_updated）会改 next_review_at 等派生字段，publish 的载荷要带上新值
     ctx.bus.emit(session, "goal.updated", goal=goal, prev=prev, changes=changes, actor_type=actor_type,
                  actor_id=actor_id)
+    publish(session, "goal:updated", {"goal": goal_view(session, goal), "changes": sorted(changes)},
+            space_id=goal.space_id, actor_type=actor_type, actor_id=actor_id)
 
 
 def _wake(session: Session, ctx: TeamContext, goal: tm.TeamGoal, reason: str, *, actor_type: str, actor_id: str,
@@ -883,7 +894,10 @@ def update_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, body: dic
 def transition(session: Session, ctx: TeamContext, goal: tm.TeamGoal, status: str, *, allowed: tuple[str, ...],
                event: str, actor_type: str, actor_id: str, content: str = "", run_id: str | None = None,
                **extra: Any) -> None:
-    """改状态：校验起点、记一条 system 时间线、发 goal:updated / goal.updated。"""
+    """改状态：先锁行再校验起点（并发的两次确认 / 取消只有一次能过）、记一条 system 时间线、发 goal:updated / goal.updated。
+    改到已达成 / 已取消时，排队中的目标运行一并作废。"""
+    session.flush()
+    session.refresh(goal, with_for_update=True)
     if goal.status not in allowed:
         raise TeamConflict(f"goal is {goal.status}; this needs it to be {' or '.join(allowed)}",
                            "team_goal_status_invalid", data={"status": goal.status})
@@ -892,6 +906,8 @@ def transition(session: Session, ctx: TeamContext, goal: tm.TeamGoal, status: st
     add_timeline(session, goal, kind="system", author_type=actor_type, author_id=actor_id, event=event,
                  content=content, run_id=run_id)
     _save(session, ctx, goal, prev, changes, actor_type=actor_type, actor_id=actor_id)
+    if status in CLOSED:
+        cancel_queued_goal_runs(session, ctx, goal)
 
 
 def clear_stall(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_type: str, actor_id: str) -> bool:
@@ -967,6 +983,7 @@ def delete_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_
     """删目标：子目标变顶层、任务摘掉目标，连同关键结果、变更、时间线一起删。"""
     from awb_cp.team.issues import issue_view
 
+    cancel_queued_goal_runs(session, ctx, goal)
     for child in list(session.scalars(select(tm.TeamGoal).where(tm.TeamGoal.parent_id == goal.id))):
         prev = _snapshot(child)
         _save(session, ctx, child, prev, _assign(child, {"parent_id": None}), actor_type=actor_type,

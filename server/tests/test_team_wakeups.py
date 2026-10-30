@@ -156,6 +156,18 @@ def test_validation_rules() -> None:
     assert r.status_code == 400 and r.json()["code"] == "wakeup_capacity_exceeded"
 
 
+def test_int_field_rejects_overflow_and_non_numbers() -> None:
+    import pytest
+
+    from awb_cp.team.core import TeamError
+    from awb_cp.team.wakeups import _int
+
+    assert _int({"n": "60"}, "n") == 60 and _int({}, "n") == 0
+    for bad in (float("inf"), float("nan"), "x", [1], True):
+        with pytest.raises(TeamError):
+            _int({"n": bad}, "n")
+
+
 def test_cron_next() -> None:
     after = now_dt().replace(year=2026, month=10, day=24, hour=10, minute=0, second=0, microsecond=0)  # 周六
     assert cron_next("0 9 * * 1-5", "Asia/Shanghai", after).isoformat() == "2026-10-26T01:00:00+00:00"

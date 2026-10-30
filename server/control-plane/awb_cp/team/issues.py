@@ -59,11 +59,14 @@ from awb_cp.team.core import (
     TeamForbidden,
     TeamNotFound,
     can_invoke_employee,
+    check_revision,
     display_name,
+    insert_if_absent,
     iso,
     member_role,
     new_id,
     ok,
+    parse_position,
     publish,
     record_activity,
     require_admin,
@@ -308,10 +311,13 @@ def _bad(message: str, code: str = "team_issue_invalid") -> TeamError:
 def _date(value: Any, field: str) -> str | None:
     if value in (None, ""):
         return None
+    text = str(value)
     try:
-        return date.fromisoformat(str(value)).isoformat()
+        if date.fromisoformat(text).isoformat() != text:  # 拒 ISO 周日期、YYYYMMDD 这类 fromisoformat 放行的写法
+            raise ValueError(text)
     except ValueError as error:
         raise _bad(f"invalid {field} format, expected YYYY-MM-DD") from error
+    return text
 
 
 def _color(value: Any) -> str:
@@ -439,9 +445,11 @@ def validate_property_value(session: Session, prop: tm.TeamProperty, value: Any)
         if not isinstance(value, str):
             raise fail("value must be a date string in YYYY-MM-DD format")
         try:
-            return date.fromisoformat(value).isoformat()
+            if date.fromisoformat(value).isoformat() != value:
+                raise ValueError(value)
         except ValueError as error:
             raise fail("value must be a date string in YYYY-MM-DD format") from error
+        return value
     if t == "select":
         if value not in options:
             raise fail(f"value must be one of the option ids: {', '.join(options)}")
@@ -555,10 +563,7 @@ def _apply_fields(
         if field in f:
             new[field] = _date(f[field], field)
     if "position" in f and f["position"] is not None:
-        try:
-            new["position"] = float(f["position"])
-        except (TypeError, ValueError) as error:
-            raise _bad("position must be a number") from error
+        new["position"] = parse_position(f["position"], code="team_issue_invalid")
     if "properties" in f:
         new["properties_json"] = _merge_properties(session, issue, f["properties"])
     if "origin_type" in f:
@@ -666,7 +671,7 @@ def _set_labels(session: Session, issue: tm.TeamIssue, label_ids: Any) -> bool:
         session.execute(delete(tm.TeamIssueLabel).where(
             tm.TeamIssueLabel.issue_id == issue.id, tm.TeamIssueLabel.label_id.in_(current - wanted)))
     for label_id in wanted - current:
-        session.add(tm.TeamIssueLabel(issue_id=issue.id, label_id=label_id))
+        insert_if_absent(session, tm.TeamIssueLabel(issue_id=issue.id, label_id=label_id))  # 撞键 = 并发已挂上
     session.flush()
     return True
 
@@ -952,9 +957,10 @@ def update_issue(
     ``label_ids`` 是整组替换、``attachment_ids`` 是追加、``duplicate_of_issue_id`` 标为重复。没有实际变化时不写库、不发事件。
     ``stop_previous_assignee_runs``：这次改状态触发工作流交接时，停掉上一位负责人的运行（第 15 项）。"""
     issue = get_issue(session, issue_id)
-    if expected_revision is not None and int(expected_revision) != int(issue.revision):
-        raise TeamConflict("issue was changed by someone else; reload and retry", "team_issue_revision_conflict",
-                           data={"issue": issue_view(session, issue)})
+    if expected_revision is not None:
+        session.refresh(issue, with_for_update=True)  # 先锁行再比版本，并发的两个写才会串行
+        check_revision(expected_revision, issue.revision, "issue was changed by someone else; reload and retry",
+                       "team_issue_revision_conflict", lambda: {"issue": issue_view(session, issue)})
     f = dict(fields)
     duplicate_of = _prepare_duplicate_mark(session, issue, f)
     _workflow_hook(session, ctx, issue, f, is_create=False, actor_type=actor_type, actor_id=actor_id, run_id=run_id,
@@ -1050,19 +1056,31 @@ def notify_unblock_owner(session: Session, ctx: TeamContext, issue: tm.TeamIssue
 
 
 def wake_waiting_issues(session: Session, ctx: TeamContext, done: tm.TeamIssue, *, actor_type: str, actor_id: str,
-                        run_id: str | None = None) -> None:
-    """``done`` 刚结束（done / cancelled 类）：在等它的 blocked 任务，负责人是数字员工（或小队 leader）的入队一次
-    ``unblock_resolved`` 运行。按整条链最上游的人过 Access，过不了的跳过。"""
+                        run_id: str | None = None, deleted: bool = False) -> None:
+    """``done`` 刚结束（done / cancelled 类）或刚被删：在等它的 blocked 任务，负责人是数字员工（或小队 leader）的入队一次
+    ``unblock_resolved`` 运行。按整条链最上游的人过 Access，过不了的跳过。``deleted`` 时等的对象已不存在，
+    先清掉它们的 ``unblock_json``，免得一直挂着一个查不到的「在等谁」。"""
     runs = ctx.services.get("runs")
-    if runs is None:
+    if runs is None and not deleted:
         return
     # ponytail: JSON 列跨库不好查，按团队空间里带 unblock 的任务在内存里筛；blocked 任务多了再加列
     waiting = [i for i in session.scalars(select(tm.TeamIssue).where(
         tm.TeamIssue.space_id == done.space_id, tm.TeamIssue.unblock_json.is_not(None)))
         if (i.unblock_json or {}).get("issue_id") == done.id and is_blocked(session, i.space_id, i.status)]
     originator = actor_id if actor_type == ACTOR_MEMBER else _run_originator(session, run_id)
-    done_ident, status = identifier(session, done), effective_status(session, done.space_id, done.status)
+    done_ident = identifier(session, done)
+    status = "deleted" if deleted else effective_status(session, done.space_id, done.status)
+    now = iso()
     for issue in waiting:
+        if deleted:
+            issue.unblock_json = None
+            issue.revision = int(issue.revision) + 1
+            issue.updated_at = now
+            publish(session, "issue:updated", {"issue": issue_view(session, issue),
+                                               "issue_revision": int(issue.revision), "changes": ["unblock_json"]},
+                    space_id=issue.space_id, actor_type=actor_type, actor_id=actor_id)
+        if runs is None:
+            continue
         squad = session.get(tm.TeamSquad, issue.assignee_id) if issue.assignee_type == ACTOR_SQUAD else None
         emp_id = squad.leader_id if squad is not None else (
             issue.assignee_id if issue.assignee_type == ACTOR_EMPLOYEE else None)
@@ -1144,6 +1162,7 @@ def delete_issue(session: Session, ctx: TeamContext, issue_id: str, *, actor_typ
     先发 ``issue.deleted``，让第 6 项在任务还在时取消运行。"""
     issue = get_issue(session, issue_id)
     ctx.bus.emit(session, "issue.deleted", issue=issue, actor_type=actor_type, actor_id=actor_id)
+    wake_waiting_issues(session, ctx, issue, actor_type=actor_type, actor_id=actor_id, deleted=True)
     comment_ids = select(tm.TeamComment.id).where(tm.TeamComment.issue_id == issue.id)
     session.execute(delete(tm.TeamReaction).where(or_(
         (tm.TeamReaction.target_type == "issue") & (tm.TeamReaction.target_id == issue.id),
@@ -1280,7 +1299,7 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
             ors.append(func.lower(I.title).contains(words[0], autoescape=True))
             for word in words[1:]:
                 ors[0] = ors[0] & func.lower(I.title).contains(word, autoescape=True)
-        m = re.fullmatch(r"(?:[A-Za-z0-9]+-|#)?(\d+)", q)
+        m = re.fullmatch(r"(?:[A-Za-z0-9]+-|#)?(\d{1,9})", q)  # 位数封顶：超出 MySQL INT 的编号会让比较报错
         if m:
             ors.append(I.number == int(m.group(1)))
         conds.append(or_(*ors))
@@ -1843,12 +1862,15 @@ def edit_property(session: Session, row: tm.TeamProperty, body: dict[str, Any], 
             for props in session.scalars(select(tm.TeamIssue.properties_json).where(
                     tm.TeamIssue.space_id == row.space_id)):
                 value = (props or {}).get(row.id)
-                if value in removed or (isinstance(value, list) and removed & set(value)):
+                # 多选的值是 list（不能直接 in set）；脏数据里不可哈希的元素跳过
+                used = removed & {v for v in value if isinstance(v, str)} if isinstance(value, list) else \
+                    isinstance(value, str) and value in removed
+                if used:
                     raise TeamConflict("an option being removed is still used by issues",
                                        "team_property_option_in_use")
         row.config_json = config
     if "position" in body:
-        row.position = float(body["position"])
+        row.position = parse_position(body["position"])
     if "archived" in body:
         row.archived_at = iso() if body["archived"] else None
     publish(session, "property:updated", {"property": property_view(row)}, space_id=row.space_id,

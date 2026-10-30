@@ -229,3 +229,22 @@ def test_service_functions_for_tools_use_employee_owner_role() -> None:
     proj = [e for e in evs if e["type"].startswith("project")]
     assert {e["actor_type"] for e in proj} == {"employee"}
     assert [e["type"] for e in proj][-1] == "project:deleted"
+
+
+def test_delete_project_publishes_each_issue_and_resource_position_validated() -> None:
+    x = setup()
+    p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "P"})
+    add_issue(x, 1, "todo", p["id"])
+    path = f"/projects/{p['id']}/resources"
+    body = {"kind": "awb", "ref": {"source": "empty"}}
+    for bad in ("x", [1], 2**40, -(2**40)):
+        call(x, "POST", path, x.alice, {**body, "position": bad}, status=400)
+    res = call(x, "POST", path, x.alice, {**body, "position": 3})
+    call(x, "PUT", f"/project-resources/{res['id']}", x.alice, {"position": "x"}, status=400)
+    call(x, "DELETE", f"/projects/{p['id']}", x.alice)
+    with x.h.ctx.session() as s:
+        issue = s.get(tm.TeamIssue, "tis1")
+        assert issue.project_id is None and int(issue.revision) == 2
+    updated = [e for e in x.h.events_for(x.alice) if e["type"] == "issue:updated"]
+    assert updated and updated[-1]["payload"]["changes"] == ["project_id"]
+    assert updated[-1]["payload"]["issue"]["project_id"] is None

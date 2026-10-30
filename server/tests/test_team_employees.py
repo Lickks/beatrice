@@ -608,3 +608,66 @@ def _get(h: TeamHarness, actor: dict, employee_id: str) -> dict:
     r = h.client.get(f"/team/v1/employees/{employee_id}", headers=actor["headers"])
     assert r.status_code == 200, r.text
     return r.json()["result"]
+
+
+def test_mcp_names_checked_and_copy_takes_only_enabled_skills() -> None:
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    sid = _space(h, alice)
+    for config in ({"bad name": {"command": "x"}}, {"mcpServers": {"a/b": {"command": "x"}}}):
+        r = _create(h, alice, sid, mcp_config=config)
+        assert (r.status_code, r.json()["code"]) == (400, "team_employee_invalid")
+    with h.ctx.session() as session:
+        for sk in ("tsk_on", "tsk_off"):
+            session.add(tm.TeamSkill(id=sk, space_id=sid, name=sk, description="", content="x", config_json={},
+                                     created_by=alice["id"], created_at="t", updated_at="t"))
+    src = _emp(h, alice, sid, mcp_config={"mcpServers": {"ok-1_x": {"command": "x"}}}, skill_ids=["tsk_on", "tsk_off"])
+    with h.ctx.session() as session:
+        session.get(tm.TeamEmployeeSkill, (src["id"], "tsk_off")).enabled = False
+    cp = h.client.post(f"/team/v1/employees/{src['id']}/copy", json={}, headers=alice["headers"]).json()["result"]
+    assert [s["id"] for s in cp["skills"]] == ["tsk_on"]
+    assert all(s["enabled"] for s in cp["skills"])
+
+
+def test_delete_clears_project_lead_and_update_rejects_deleted() -> None:
+    import pytest
+
+    from awb_cp.team.core import TeamNotFound
+
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    sid = _space(h, alice)
+    emp = _emp(h, alice, sid)
+    with h.ctx.session() as session:
+        session.add(tm.TeamProject(id="tpj_1", space_id=sid, title="P", lead_type="employee", lead_id=emp["id"],
+                                   created_by=alice["id"], created_at="t", updated_at="t"))
+    assert h.client.delete(f"/team/v1/employees/{emp['id']}", headers=alice["headers"]).status_code == 200
+    with h.ctx.session() as session:
+        project = session.get(tm.TeamProject, "tpj_1")
+        assert (project.lead_type, project.lead_id) == (None, None)
+        with pytest.raises(TeamNotFound):
+            h.ctx.services["employees"].update_employee(session, h.ctx, emp["id"], actor_user_id=alice["id"],
+                                                        fields={"name": "Zombie"})
+
+
+def test_draft_turn_appends_to_latest_history() -> None:
+    """模型回来前对话里已多出别的一轮：这一轮接在最新历史后面，不把它覆盖掉。"""
+    def handler(*_: Any) -> dict:
+        with h.ctx.session() as session:
+            row = session.get(tm.TeamEmployeeDraftSession, sid_holder["id"])
+            row.messages_json = [*row.messages_json, {"role": "user", "text": "并发的一轮", "at": "t"}]
+        return {"text": '{"reply": "好"}'}
+
+    sid_holder: dict[str, str] = {}
+    h = TeamHarness(node_handler=handler)
+    alice = h.add_user("alice")
+    sid = _space(h, alice)
+    url = f"/team/v1/spaces/{sid}/employees/draft"
+    with h.ctx.session() as session:
+        session.add(tm.TeamEmployeeDraftSession(id="tds_1", space_id=sid, user_id=alice["id"], engine="claude",
+                                                messages_json=[{"role": "user", "text": "第一轮", "at": "t"}],
+                                                draft_json={}, created_at="t", updated_at="t"))
+    sid_holder["id"] = "tds_1"
+    got = h.client.post(url, json={"message": "第二轮", "engine": "claude", "session_id": "tds_1"},
+                        headers=alice["headers"]).json()["result"]
+    assert [m["text"] for m in got["messages"]] == ["第一轮", "并发的一轮", "第二轮", "好"]

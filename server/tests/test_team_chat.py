@@ -558,3 +558,18 @@ def test_pinned_employees_per_user_and_space() -> None:
     api(h, "DELETE", f"{base}/{x.emp}", x.alice)
     assert x.emp not in {p["employee_id"] for p in api(h, "GET", base, x.alice)}
     api(h, "GET", "/v1/spaces/tsp/chat-pinned-employees", h.add_user("zed"), status=404)
+
+
+def test_pin_employee_race_is_idempotent(monkeypatch) -> None:
+    """并发的另一次置顶刚插入过：这次撞主键当作已置顶，回已有那条，不冒 500。"""
+    from awb_cp.team import chat
+
+    h = TeamHarness()
+    x = setup(h)
+    base = "/v1/spaces/tsp/chat-pinned-employees"
+    first = api(h, "POST", base, x.alice, {"employee_id": x.emp})
+    monkeypatch.setattr(chat, "_pinned", lambda *_: [])  # 查的时候还没有，插的时候撞了
+    again = api(h, "POST", base, x.alice, {"employee_id": x.emp})
+    assert again == first
+    monkeypatch.undo()
+    assert [p["employee_id"] for p in api(h, "GET", base, x.alice)] == [x.emp]

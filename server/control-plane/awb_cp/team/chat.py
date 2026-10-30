@@ -60,6 +60,7 @@ from awb_cp.team.core import (
     TeamNotFound,
     can_invoke_employee,
     can_view_employee,
+    insert_if_absent,
     iso,
     new_id,
     ok,
@@ -1030,7 +1031,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 row = tm.TeamChatPinnedEmployee(space_id=space_id, user_id=user["id"], employee_id=employee_id,
                                                 position=max((p.position for p in existing), default=0) + 1,
                                                 created_at=iso())
-                session.add(row)
+                if not insert_if_absent(session, row):  # 并发的另一次刚置顶过：当作已置顶
+                    # 加锁读才能看到对方刚提交的行（MySQL 可重复读下普通读还是旧快照）
+                    row = session.get(tm.TeamChatPinnedEmployee, (space_id, user["id"], employee_id),
+                                      with_for_update=True, populate_existing=True) or row
             return ok({"employee_id": row.employee_id, "position": row.position})
 
     @router.delete("/v1/spaces/{space_id}/chat-pinned-employees/{employee_id}")

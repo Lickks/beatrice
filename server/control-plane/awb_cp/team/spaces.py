@@ -59,9 +59,11 @@ from awb_cp.team.core import (
     TeamError,
     TeamForbidden,
     TeamNotFound,
+    insert_if_absent,
     iso,
     new_id,
     ok,
+    parse_position,
     publish,
     require_admin,
     require_member,
@@ -75,6 +77,8 @@ PREFIX_RE = re.compile(r"^[A-Z0-9]{1,10}$")
 MAX_SLUG = 64
 MAX_NAME = 128
 MAX_ICON = 256
+#: 团队空间 description / context 的字符上限（Multica 没设上限，这里防整库被一条超大文本撑爆）
+MAX_TEXT = 20000
 CANDIDATE_LIMIT = 20
 MAX_DISPLAY_NAME = 100
 #: 头像解码后的上限，和数字员工头像的上传上限一样（256 KB）
@@ -109,6 +113,10 @@ _CHILD_TABLES = (
     (tm.TeamAutopilotTrigger, "autopilot_id", tm.TeamAutopilot, "id"),
     (tm.TeamAutopilotRun, "autopilot_id", tm.TeamAutopilot, "id"),
     (tm.TeamWakeupReceipt, "wakeup_id", tm.TeamWakeup, "id"),
+    (tm.TeamChatDraftRestore, "chat_id", tm.TeamChat, "id"),
+    (tm.TeamGoalKeyResultChange, "goal_id", tm.TeamGoal, "id"),
+    (tm.TeamIssuePullRequest, "issue_id", tm.TeamIssue, "id"),
+    (tm.TeamSkillLabel, "skill_id", tm.TeamSkill, "id"),
 )
 
 
@@ -142,6 +150,13 @@ def _name(raw: Any) -> str:
     if len(name) > MAX_NAME:
         raise TeamError(f"name must be at most {MAX_NAME} characters", "team_name_invalid")
     return name
+
+
+def _text(raw: Any, field: str) -> str:
+    text = str(raw or "")
+    if len(text) > MAX_TEXT:
+        raise TeamError(f"{field} must be at most {MAX_TEXT} characters", f"team_{field}_invalid")
+    return text
 
 
 def _icon(raw: Any) -> str:
@@ -264,6 +279,7 @@ def _owner_count(session: Session, space_id: str, exclude: str | None = None) ->
         .join(cm.User, cm.User.id == tm.TeamMember.user_id)
         .where(tm.TeamMember.space_id == space_id, tm.TeamMember.role == ROLE_OWNER,
                cm.User.active.is_(True), cm.User.kind == USER_KIND_HUMAN)
+        .with_for_update(of=tm.TeamMember)  # 当前读：REPEATABLE READ 的快照里数不到别人刚提交的改动
     )
     if exclude:
         stmt = stmt.where(tm.TeamMember.user_id != exclude)
@@ -278,6 +294,8 @@ def _target(session: Session, space_id: str, user_id: str) -> tm.TeamMember:
 
 
 def _keep_an_owner(session: Session, target: tm.TeamMember) -> None:
+    """降级 / 移除 owner 前调用：先锁空间行，让并发的两个「最后一个 owner」操作串行，再数剩下的 owner。"""
+    session.get(tm.TeamSpace, target.space_id, with_for_update=True, populate_existing=True)
     if target.role == ROLE_OWNER and _owner_count(session, target.space_id, exclude=target.user_id) < 1:
         raise TeamError("team space must have at least one active owner", "team_last_owner")
 
@@ -331,7 +349,7 @@ def create_space_row(session: Session, user_id: str, body: dict[str, Any]) -> di
         raise TeamConflict("team space slug already exists", "team_slug_taken")
     space = tm.TeamSpace(
         id=new_id("tsp"), name=name, slug=slug, issue_prefix=prefix,
-        description=str(body.get("description") or ""), context=str(body.get("context") or ""),
+        description=_text(body.get("description"), "description"), context=_text(body.get("context"), "context"),
         icon=_icon(body.get("icon")), settings_json={}, created_by=user_id,
         created_at=now, updated_at=now,
     )
@@ -359,7 +377,7 @@ def update_space_row(session: Session, space_id: str, user_id: str, body: dict[s
         space.icon = _icon(body["icon"])
     for key in ("description", "context"):
         if key in body:
-            setattr(space, key, str(body[key] or ""))
+            setattr(space, key, _text(body[key], key))
     if "issue_prefix" in body:
         space.issue_prefix = _prefix(body["issue_prefix"]) or space.issue_prefix
     if "settings" in body:
@@ -378,7 +396,8 @@ def insert_member(session: Session, space_id: str, target: cm.User, role: str, *
                   actor_id: str) -> dict[str, Any]:
     """成员行 + 通知。调用方已判过权限和目标。"""
     member = tm.TeamMember(space_id=space_id, user_id=target.id, role=role, created_at=iso())
-    session.add(member)
+    if not insert_if_absent(session, member):
+        raise TeamConflict("user is already a member", "team_already_member")
     view = member_view(member, target)
     publish(session, "member:added", {"member": view}, space_id=space_id, actor_type=actor_type, actor_id=actor_id)
     # 单发给被加的人，让他的切换器出现这个团队空间
@@ -590,17 +609,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if item is None or item.space_id != space_id or (
                     item_type == "view" and not (item.shared or item.user_id == user["id"])):
                 raise TeamNotFound(f"{item_type} not found", f"team_{item_type}_not_found")
-            exists = session.scalar(select(tm.TeamPin.id).where(
-                tm.TeamPin.space_id == space_id, tm.TeamPin.user_id == user["id"],
-                tm.TeamPin.item_type == item_type, tm.TeamPin.item_id == item_id,
-            ))
-            if exists:
-                raise TeamConflict("item already pinned", "team_pin_exists")
             top = session.scalar(select(func.max(tm.TeamPin.position)).where(
                 tm.TeamPin.space_id == space_id, tm.TeamPin.user_id == user["id"]))
             pin = tm.TeamPin(id=new_id("tpin"), space_id=space_id, user_id=user["id"], item_type=item_type,
                              item_id=item_id, position=float(top or 0) + 1, created_at=iso())
-            session.add(pin)
+            if not insert_if_absent(session, pin):  # 唯一键 uq_team_pins：先查后插会让并发的两次置顶一个 500
+                raise TeamConflict("item already pinned", "team_pin_exists")
             view = pin_views(session, [pin])[0]
             publish(session, "pin:created", {"pin": view}, space_id=space_id, user_id=user["id"],
                     actor_type=ACTOR_MEMBER, actor_id=user["id"])
@@ -614,7 +628,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             raise TeamError("items must be a list of {id, position}", "team_pin_reorder_invalid")
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            positions = {str(i.get("id")): float(i.get("position") or 0) for i in items}
+            positions = {str(i.get("id")): parse_position(i.get("position", 0)) for i in items}
             rows = session.scalars(select(tm.TeamPin).where(
                 tm.TeamPin.space_id == space_id, tm.TeamPin.user_id == user["id"],
                 tm.TeamPin.id.in_(list(positions)),

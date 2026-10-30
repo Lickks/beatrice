@@ -343,3 +343,12 @@ def test_employee_writes_carry_run_id() -> None:
         comments.delete_comment(s, e.h.ctx, c.id, actor_type=ACTOR_EMPLOYEE, actor_id="emp1", run_id="run1")
     assert seen == [("comment.updated", "run1"), ("comment.resolved", "run1"), ("reaction.added", "run1"),
                     ("comment.deleted", "run1")]
+
+
+def test_update_comment_expected_revision_checked() -> None:
+    e = Env()
+    c = e.post()
+    patch = lambda **b: e.req("PATCH", f"/comments/{c['id']}", json={"content": "v2", **b})  # noqa: E731
+    assert patch(expected_revision="x").status_code == 400
+    assert patch(expected_revision=c["revision"] + 5).status_code == 409
+    assert patch(expected_revision=c["revision"]).status_code == 200

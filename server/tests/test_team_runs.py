@@ -433,3 +433,113 @@ def test_dispatch_carries_a_fresh_prompt_for_when_the_node_cannot_resume() -> No
     cmd = poll(h)[0]["run"]
     assert cmd["resume"]["session_id"] == "sdk-1"
     assert cmd["fresh_prompt"] and cmd["fresh_prompt"] != cmd["prompt"]
+
+
+def add_issue(h: TeamHarness, x: SimpleNamespace, issue_id: str, number: int) -> None:
+    with h.ctx.session() as s:
+        s.add(tm.TeamIssue(id=issue_id, space_id="tsp", number=number, title="T", status="in_review", priority="high",
+                           creator_type="member", creator_id=x.alice["id"], properties_json={}, last_activity_at=iso(),
+                           created_at=iso(), updated_at=iso(), assignee_type="employee", assignee_id=x.emp))
+
+
+def test_run_waiting_for_directory_lock_is_claimed_once_the_lock_frees() -> None:
+    """等目录锁的运行不把自己算进「在途」：否则同任务 / 并发名额判断永远拦住自己，领不到还占着名额。"""
+    h = TeamHarness()
+    x = setup(h)
+    hand_back_to_human(h)
+    add_issue(h, x, "tis2", 2)
+    with h.ctx.session() as s:
+        s.get(tm.TeamEmployee, x.emp).max_concurrent = 2
+    orig = x.runs._workspace_spec
+    x.runs._workspace_spec = lambda s, r: {**orig(s, r), "lock": "dir-1"}
+    first = enqueue(h, x)["run_id"]
+    with h.ctx.session() as s:
+        second = x.runs.enqueue(s, employee_id=x.emp, trigger_source="assign", issue_id="tis2")["run_id"]
+    assert [c["run"]["run_id"] for c in poll(h)] == [first]
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, second).status == "waiting_local_directory"
+    node(h, f"runs/{first}/start", {"work_dir": "/w"})
+    node(h, f"runs/{first}/complete", {"output": "ok", "session_id": "s1"})
+    assert [c["run"]["run_id"] for c in poll(h)] == [second]
+
+
+def test_waiting_run_of_single_slot_employee_is_claimed_when_lock_frees() -> None:
+    """并发名额只有 1 的员工，唯一一条运行在等别人占着的目录：目录空出来后照样被领到（不被「满员」预筛挡掉）。"""
+    h = TeamHarness()
+    x = setup(h)
+    with h.ctx.session() as s:
+        s.get(tm.TeamEmployee, x.emp).max_concurrent = 1
+    orig = x.runs._workspace_spec
+    x.runs._workspace_spec = lambda s, r: {**orig(s, r), "lock": "dir-1"}
+    run_id = enqueue(h, x)["run_id"]
+    with h.ctx.session() as s:  # 目录被别的员工的运行占着
+        s.get(tm.TeamRun, run_id).status = "waiting_local_directory"
+    assert [c["run"]["run_id"] for c in poll(h)] == [run_id]
+
+
+def test_full_employee_does_not_starve_others_of_the_same_node() -> None:
+    """前 50 条候选全是已满员的员工的活时，同节点其它员工的排队运行照样被领到。"""
+    h = TeamHarness()
+    x = setup(h)
+    other = h.store.create_user(username="emp-b", password="x", kind="ai")
+    h.store.assign_user(other["id"], h.default_node["id"])
+    with h.ctx.session() as s:
+        s.get(tm.TeamEmployee, x.emp).max_concurrent = 1
+        s.add(tm.TeamEmployee(user_id=other["id"], space_id="tsp", owner_id=x.alice["id"], name="Bea", engine="claude",
+                              model="m", access="space", starters_json=[], access_members_json=[], custom_env_json={},
+                              mcp_config_json={}, created_at=iso(), updated_at=iso()))
+        for i in range(55):  # Eve 满员：一条在跑，另有 55 条排在前面的排队运行（越早越靠前）
+            s.add(tm.TeamRun(id=f"trn_q{i:02d}", space_id="tsp", employee_id=x.emp, kind="issue", status="queued",
+                             engine="claude", priority=2, trigger_source="assign", created_at=f"2020-01-01T00:00:{i:02d}Z"))
+        s.add(tm.TeamRun(id="trn_busy", space_id="tsp", employee_id=x.emp, kind="issue", status="running",
+                         engine="claude", priority=2, trigger_source="assign", created_at=iso()))
+        s.add(tm.TeamRun(id="trn_bea", space_id="tsp", employee_id=other["id"], kind="issue", issue_id="tis",
+                         status="queued", engine="claude", model="m", priority=2, trigger_source="assign",
+                         created_at=iso()))
+    assert [c["run"]["run_id"] for c in poll(h)] == ["trn_bea"]
+
+
+def test_manual_retry_keeps_goal_and_delegation_links() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    first = enqueue(h, x)["run_id"]
+    with h.ctx.session() as s:
+        run = s.get(tm.TeamRun, first)
+        run.goal_id, run.delegated_from_run_id, run.handoff_source_run_id = "tgl_1", "trn_src", "trn_hand"
+        run.status = "failed"
+    got = h.client.post(f"/team/v1/runs/{first}/retry", headers=x.alice["headers"]).json()["result"]
+    with h.ctx.session() as s:
+        retry = s.get(tm.TeamRun, got["run_id"])
+        assert (retry.goal_id, retry.delegated_from_run_id, retry.handoff_source_run_id) == ("tgl_1", "trn_src", "trn_hand")
+
+
+def test_queued_expired_leaves_error_comment_and_does_not_retry() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    run_id = enqueue(h, x)["run_id"]
+    with h.ctx.session() as s:
+        s.get(tm.TeamRun, run_id).created_at = "2020-01-01T00:00:00Z"
+    x.runs._booted -= 10 * 3600  # 节点从没报过：按启动时刻算，失联已超过重连宽限
+    x.runs.sweep()
+    with h.ctx.session() as s:
+        run = s.get(tm.TeamRun, run_id)
+        assert (run.status, run.failure_reason) == ("failed", "queued_expired")
+        assert s.query(tm.TeamRun).filter(tm.TeamRun.retry_of_run_id == run_id).count() == 0
+        assert s.query(tm.TeamComment).filter(tm.TeamComment.issue_id == "tis").count() == 1
+
+
+def test_list_space_runs_rejects_non_positive_limit() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    assert h.client.get("/team/v1/spaces/tsp/runs?limit=0", headers=x.alice["headers"]).status_code == 422
+
+
+def test_retry_decision_is_one_rule_for_will_retry_and_fail() -> None:
+    from awb_cp.team.runs import will_retry
+
+    base = dict(id="trn_x", space_id="tsp", employee_id="e", trigger_source="assign", attempt=1, max_attempts=3,
+                failure_reason="timeout", created_at=iso())
+    assert will_retry(tm.TeamRun(kind="goal", **base))
+    assert will_retry(tm.TeamRun(kind="issue", issue_id="tis", **base))
+    assert not will_retry(tm.TeamRun(kind="issue", **base))  # 没有任务 / 对话：无处可回，fail() 不会重试
+    assert not will_retry(tm.TeamRun(kind="autopilot", issue_id="tis", **base))

@@ -398,3 +398,38 @@ def test_column_handoff_saves_on_workflow_or_project_copy() -> None:
     # Default 也能直接改一列
     out = e.req("PUT", f"/workflows/{default['id']}/handoffs/todo", json={"handler": {"type": "project_lead"}})
     assert next(s for s in out["steps"] if s["status_key"] == "todo")["handler"] == {"type": "project_lead"}
+
+
+def test_input_validation_and_archive_cleanup_and_remap_unblock() -> None:
+    e = Env()
+    base = f"/spaces/{e.space}/statuses"
+    ids = [s["id"] for s in e.req("GET", base) if s["category"] == "started"]
+    for bad in ([], [1], [ids[0], ids[0]], "x", [[ids[0]]]):
+        r = e.call("PATCH", f"{base}/reorder", json={"category": "started", "ids": bad})
+        assert r.status_code == 400, (bad, r.text)
+    wf = e.workflow([{"status_key": "in_progress"}], name="Lean")
+    project = e.project()
+    assert e.call("POST", f"/projects/{project}/workflow", json={"workflow_id": ["x"]}).status_code == 400
+    assert e.call("POST", f"/workflows/{wf['id']}/brief",
+                  json={"status_key": "in_progress", "project_id": {"a": 1}}).status_code == 400
+
+    # 归档状态：Default 里别的步骤不再指向它
+    qa = e.req("POST", base, json={"name": "QA", "category": "started", "color": "#AABBCC"})
+    with e.h.ctx.session() as s:
+        default = s.scalar(select(tm.TeamWorkflow).where(tm.TeamWorkflow.space_id == e.space,
+                                                         tm.TeamWorkflow.is_default.is_(True)))
+        default.steps_json = [{**st, "next_status_key": "qa"} if st["status_key"] == "todo" else st
+                              for st in default.steps_json] + [{"status_key": "qa", "handler": {"type": "none"}}]
+    e.req("DELETE", f"/statuses/{qa['id']}")
+    with e.h.ctx.session() as s:
+        default = s.scalar(select(tm.TeamWorkflow).where(tm.TeamWorkflow.space_id == e.space,
+                                                         tm.TeamWorkflow.is_default.is_(True)))
+        assert all(st.get("next_status_key") != "qa" and st["status_key"] != "qa" for st in default.steps_json)
+
+    # 管理性移动到非 blocked 的状态：unblock 一并清掉
+    issue = e.issue(project_id=project, status="blocked")
+    e.patch(issue["id"], unblock={"owner_type": "member", "owner_id": e.bob["id"], "ask": "批预算"})
+    out = e.use(project, wf["id"], status_mapping={"blocked": "in_progress"})
+    assert out["updated_issues"] == 1
+    moved = e.req("GET", f"/issues/{issue['id']}")
+    assert moved["status"] == "in_progress" and moved["unblock"] is None

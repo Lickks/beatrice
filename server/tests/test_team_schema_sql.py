@@ -31,3 +31,4 @@ def test_startup_drops_retired_team_employee_custom_args_column() -> None:
     with engine.connect() as conn:
         assert conn.execute(text("SELECT id FROM team_employee_revisions")).scalars().all() == ["r2"]
     ControlStore(engine=engine)  # 可重入
+

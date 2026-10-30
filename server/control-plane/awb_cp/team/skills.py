@@ -691,9 +691,11 @@ def _publish(session: Session, event_type: str, row: tm.TeamSkill, actor_type: s
 # ---------------------------------------------------------------------------
 
 
-def _latest_version(session: Session, skill_id: str) -> tm.TeamSkillVersion | None:
-    return session.scalar(select(tm.TeamSkillVersion).where(tm.TeamSkillVersion.skill_id == skill_id)
-                          .order_by(tm.TeamSkillVersion.version.desc()).limit(1))
+def _latest_version(session: Session, skill_id: str, *, lock: bool = False) -> tm.TeamSkillVersion | None:
+    query = (select(tm.TeamSkillVersion).where(tm.TeamSkillVersion.skill_id == skill_id)
+             .order_by(tm.TeamSkillVersion.version.desc()).limit(1))
+    # 加锁读拿最新已提交的一版（MySQL 可重复读下普通读停在事务开头的快照）
+    return session.scalar(query.with_for_update() if lock else query)
 
 
 def _snapshot(session: Session, row: tm.TeamSkill) -> dict[str, Any]:
@@ -715,8 +717,13 @@ def ensure_history(session: Session, row: tm.TeamSkill) -> None:
     session.flush()
 
 
-def check_version(row: tm.TeamSkill, expected: Any) -> None:
-    """带了 ``expected_version`` 就要等于当前版本：防两人（或人和数字员工）同时改、后存的盖掉先存的。"""
+def begin_write(session: Session, row: tm.TeamSkill, expected: Any) -> None:
+    """改内容前调：对技能行加锁读（同一技能的保存排队，后到的读到先到的结果），补历史，再核对 ``expected_version``。
+
+    带了 ``expected_version`` 就要等于当前版本：防两人（或人和数字员工）同时改、后存的盖掉先存的；
+    没带的两次保存也按先后各出一个版本，不会撞版本号的唯一键。"""
+    session.refresh(row, with_for_update=True)
+    ensure_history(session, row)
     if expected is None:
         return
     if not isinstance(expected, int) or isinstance(expected, bool):
@@ -733,10 +740,9 @@ def _save_version(session: Session, row: tm.TeamSkill, *, actor_type: str, actor
     """改完内容后调：存一份完整快照、``version += 1``。内容和上一版一模一样的保存不出新版本（恢复除外）。"""
     session.flush()
     snap = _snapshot(session, row)
-    latest = _latest_version(session, row.id)
+    latest = _latest_version(session, row.id, lock=True)
     if latest is not None and restored_from is None and all(getattr(latest, k) == v for k, v in snap.items()):
         return
-    # ponytail: 同一 skill 两个保存同时提交时撞唯一键报错（不会丢数据）；真要并发保存再改成行锁
     row.version = (latest.version if latest is not None else 0) + 1
     session.add(tm.TeamSkillVersion(id=new_id("tskv"), skill_id=row.id, space_id=row.space_id, version=row.version,
                                     **snap, created_by_type=actor_type, created_by_id=actor_id or "", run_id=run_id,
@@ -863,8 +869,7 @@ def create_skill(
 def update_skill(session: Session, row: tm.TeamSkill, body: dict[str, Any], *, actor_type: str, actor_id: str,
                  run_id: str | None = None, restored_from: int | None = None) -> None:
     """``name`` / ``description`` / ``content`` / ``config`` 给哪个改哪个；``files`` 给了就整体替换。存成新版本。"""
-    ensure_history(session, row)
-    check_version(row, body.get("expected_version"))
+    begin_write(session, row, body.get("expected_version"))
     if "name" in body:
         name = _text(body["name"], "name", MAX_NAME, required=True)
         if (existing := _name_free(session, row.space_id, name, exclude=row.id)) is not None:
@@ -887,8 +892,7 @@ def update_skill(session: Session, row: tm.TeamSkill, body: dict[str, Any], *, a
 
 def upsert_file(session: Session, row: tm.TeamSkill, path: Any, content: Any, *, actor_type: str,
                 actor_id: str, expected_version: Any = None, run_id: str | None = None) -> tm.TeamSkillFile:
-    ensure_history(session, row)
-    check_version(row, expected_version)
+    begin_write(session, row, expected_version)
     clean = clean_path(path)
     if clean is None:
         raise TeamError(f"invalid file path: {path}", "team_skill_file_path_invalid")
@@ -915,8 +919,7 @@ def upsert_file(session: Session, row: tm.TeamSkill, path: Any, content: Any, *,
 
 def rename_file(session: Session, row: tm.TeamSkill, file_id: str, path: Any, *, actor_type: str, actor_id: str,
                 expected_version: Any = None) -> tm.TeamSkillFile:
-    ensure_history(session, row)
-    check_version(row, expected_version)
+    begin_write(session, row, expected_version)
     f = session.get(tm.TeamSkillFile, file_id)
     if f is None or f.skill_id != row.id:
         raise TeamNotFound("file not found", "team_skill_file_not_found")
@@ -939,8 +942,7 @@ def rename_file(session: Session, row: tm.TeamSkill, file_id: str, path: Any, *,
 
 def delete_file(session: Session, row: tm.TeamSkill, file_id: str, *, actor_type: str, actor_id: str,
                 expected_version: Any = None) -> None:
-    ensure_history(session, row)
-    check_version(row, expected_version)
+    begin_write(session, row, expected_version)
     f = session.get(tm.TeamSkillFile, file_id)
     if f is None or f.skill_id != row.id:
         raise TeamNotFound("file not found", "team_skill_file_not_found")

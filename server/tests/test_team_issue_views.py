@@ -223,3 +223,14 @@ def test_assignee_frequency_counts_assignments_and_created_issues() -> None:
     assert rows[0] == {"assignee_type": "employee", "assignee_id": bot, "frequency": 3}
     assert {(x["assignee_id"], x["frequency"]) for x in rows[1:]} == {(e.bob["id"], 1), (e.alice["id"], 1)}
     assert e.req("GET", f"/spaces/{e.space}/assignee-frequency", e.carol).status_code == 404
+
+
+def test_saved_view_shared_and_position_validated() -> None:
+    e = Env()
+    base = f"/spaces/{e.space}/issue-views"
+    for shared in ("yes", 1, [True]):
+        assert e.req("POST", base, json={"name": "x", "shared": shared, "config": {}}).status_code == 400
+    view = e.req("POST", base, json={"name": "v", "config": {}}).json()["result"]
+    for body in ({"shared": "no"}, {"position": "x"}, {"position": [1]}):
+        r = e.req("PATCH", f"/issue-views/{view['id']}", json={**body, "expected_revision": 1})
+        assert r.status_code == 400, (body, r.text)

@@ -296,3 +296,27 @@ def test_reports_from_start_wakes_do_not_count_towards_stall() -> None:
     report(h, gid)  # 不带运行（任务运行里写的、兜底补的）照旧算
     with h.ctx.session() as s:
         assert s.get(tm.TeamGoal, gid).stalled_at
+
+
+def test_cancel_delete_cancel_queued_goal_runs_and_due_change_rearms_reminder() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    api = lambda method, path, **kw: h.client.request(  # noqa: E731
+        method, f"/team/v1{path}", headers=x.alice["headers"], **kw)
+    cancelled, deleted = make_goal(h, x), make_goal(h, x)
+    queued = {gid: wake(h, gid, "interval") for gid in (cancelled, deleted)}
+    assert all(queued.values())
+    assert api("POST", f"/goals/{cancelled}/cancel").status_code == 200
+    assert api("DELETE", f"/goals/{deleted}").status_code == 200
+    with h.ctx.session() as s:
+        assert [s.get(tm.TeamRun, rid).status for rid in queued.values()] == ["cancelled", "cancelled"]
+    # 改截止日期后，到期提醒重新生效
+    soon = (date.today() + timedelta(days=2)).isoformat()
+    gid = make_goal(h, x, interval=None, due=soon)
+    h.ctx.services["goal_reviews"].tick()
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamGoal, gid).due_reminded_at
+    later = (date.today() + timedelta(days=30)).isoformat()
+    assert api("PATCH", f"/goals/{gid}", json={"due_date": later}).status_code == 200
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamGoal, gid).due_reminded_at is None

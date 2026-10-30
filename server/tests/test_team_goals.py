@@ -406,3 +406,14 @@ def test_usage_sums_goal_subgoal_and_legacy_issue_runs() -> None:
     usage = e.req("GET", f"/goals/{g['id']}").json()["result"]["usage"]
     assert usage["run_count"] == 3 and usage["input_tokens"] == 3000 and usage["cost_usd"] > 0
     assert e.req("GET", f"/goals/{sub['id']}").json()["result"]["usage"]["run_count"] == 1
+
+
+def test_review_interval_and_stall_threshold_upper_bounds() -> None:
+    e = Env()
+    gid = e.goal()["id"]
+    for body in ({"review_interval_seconds": 366 * 86400 + 1}, {"review_interval_seconds": 10**12},
+                 {"stall_threshold": 10001}):
+        r = e.req("PATCH", f"/goals/{gid}", body)
+        assert r.status_code == 400, (body, r.text)
+    ok = e.req("PATCH", f"/goals/{gid}", {"review_interval_seconds": 366 * 86400, "stall_threshold": 10000})
+    assert ok.status_code == 200, ok.text

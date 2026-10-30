@@ -68,7 +68,8 @@ def _nothing_scheduled(session: Session, run: tm.TeamRun, issue: tm.TeamIssue) -
     if others:
         return False
     wakeups = session.scalar(select(func.count()).select_from(tm.TeamWakeup).where(
-        tm.TeamWakeup.issue_id == issue.id, tm.TeamWakeup.enabled.is_(True), tm.TeamWakeup.system_rule.is_(None)))
+        tm.TeamWakeup.issue_id == issue.id, tm.TeamWakeup.employee_id == run.employee_id,
+        tm.TeamWakeup.enabled.is_(True), tm.TeamWakeup.system_rule.is_(None)))
     if wakeups:
         return False
     for status in session.scalars(select(tm.TeamIssue.status).where(tm.TeamIssue.parent_id == issue.id)):

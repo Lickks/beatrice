@@ -254,6 +254,8 @@ class GoalReviewService:
         _touch(session, goal)
 
     def stall(self, session: Session, goal: tm.TeamGoal, krs: list[tm.TeamGoalKeyResult]) -> None:
+        from awb_cp.team.goals import cancel_queued_goal_runs
+
         goal.stalled_at = iso()
         n = int(goal.unchanged_reviews or 0)
         names = ", ".join(f"\"{kr.name}\"" for kr in krs) or "the key results"
@@ -264,10 +266,7 @@ class GoalReviewService:
                      severity="action_required", title=f"Goal \"{goal.title}\" has stalled",
                      body=f"{names} did not move in {n} reviews in a row. Give direction or lift the stall.",
                      details={"goal_id": goal.id, "key_result_ids": [kr.id for kr in krs]})
-        # 已排队、还没开跑的自动复盘作废；正在跑的让它跑完
-        for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.goal_id == goal.id, tm.TeamRun.kind == "goal",
-                                                           tm.TeamRun.status.in_(("queued", "deferred")))):
-            self.ctx.services["runs"].cancel(session, run.id, actor_type=ACTOR_SYSTEM, actor_id="")
+        cancel_queued_goal_runs(session, self.ctx, goal)  # 已排队、还没开跑的自动复盘作废；正在跑的让它跑完
         _touch(session, goal)
         if goal.parent_id:
             parent = session.get(tm.TeamGoal, goal.parent_id)
@@ -375,6 +374,8 @@ class GoalReviewService:
         if "review_interval_seconds" in changes:
             goal.next_review_at = (iso_after(int(goal.review_interval_seconds))
                                    if goal.review_interval_seconds else None)
+        if "due_date" in changes:  # 截止日改了，临期提醒要对新日期重新发一次
+            goal.due_reminded_at = None
 
     # ---------------- 后台：复盘间隔、截止提醒 ----------------
 

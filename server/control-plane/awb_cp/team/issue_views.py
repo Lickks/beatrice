@@ -33,6 +33,8 @@ from awb_cp.team.core import (
     iso,
     new_id,
     ok,
+    parse_bool,
+    parse_position,
     publish,
     require_member,
     user_dependency,
@@ -41,6 +43,7 @@ from awb_cp.team.core import (
 NAME_MAX = 80
 CONFIG_MAX_BYTES = 128 * 1024
 VIEWS_PER_OWNER_MAX = 100
+CODE = "team_issue_view_invalid"
 
 
 def view_view(row: tm.TeamIssueView) -> dict[str, Any]:
@@ -106,13 +109,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if owned >= VIEWS_PER_OWNER_MAX:
                 raise TeamError("view limit reached for this team space", "team_issue_view_limit")
             config = _config(body.get("config", {}))
+            shared = parse_bool(body["shared"], "shared", CODE) if "shared" in body else False
             top = session.scalar(select(func.max(tm.TeamIssueView.position)).where(
                 tm.TeamIssueView.space_id == space_id))
             now = iso()
             row = tm.TeamIssueView(
                 id=new_id("tiv"), space_id=space_id, user_id=user["id"], name=_name(body.get("name")),
                 # 「我的任务」是个人视角，共享没有意义（照 Multica）
-                shared=bool(body.get("shared")) and config.get("scope") != "my",
+                shared=shared and config.get("scope") != "my",
                 config_json=config, position=float(top or 0) + 1, revision=1, created_at=now, updated_at=now,
             )
             session.add(row)
@@ -143,14 +147,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if "config" in body:
                 row.config_json = _config(body["config"])
             if "shared" in body:
-                if body["shared"] and (row.config_json or {}).get("scope") == "my":
-                    raise TeamError("my-issues views are always personal", "team_issue_view_invalid")
-                row.shared = bool(body["shared"])
+                shared = parse_bool(body["shared"], "shared", CODE)
+                if shared and (row.config_json or {}).get("scope") == "my":
+                    raise TeamError("my-issues views are always personal", CODE)
+                row.shared = shared
             if "position" in body:
-                try:
-                    row.position = float(body["position"])
-                except (TypeError, ValueError) as error:
-                    raise TeamError("position must be a number", "team_issue_view_invalid") from error
+                row.position = parse_position(body["position"], code=CODE)
             row.updated_at = iso()
             if was_shared and not row.shared:
                 # 取消共享：别人对它的置顶一并摘掉

@@ -344,7 +344,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                                                  body.get("target_id", qa.target_id))
             else:
                 target_type, target_id = qa.target_type, qa.target_id
-            _validate_binding(session, qa.space_id, target_type, target_id, visibility)
+            # 只改名字 / 提示词 / 状态时不重验绑定：目标员工后来被归档或收窄权限，也不该让这些修改被卡住
+            if any(k in body for k in ("target_type", "target_id", "visibility")):
+                _validate_binding(session, qa.space_id, target_type, target_id, visibility)
             if "name" in body:
                 qa.name = _name(body["name"])
             if "description" in body:

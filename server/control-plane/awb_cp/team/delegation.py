@@ -133,9 +133,7 @@ class DelegationService:
     def retry_pending(session: Session, run: tm.TeamRun) -> bool:
         """这次失败会不会被 :meth:`RunService.fail` 排上自动重试（条件逐条与它一致）。
         ``run.status_changed`` 在 fail() 建重试之前发出，所以这里按同样的条件预判。"""
-        if not will_retry(run) or run.kind == "autopilot":
-            return False
-        if not (run.issue_id or run.chat_id or run.kind == "quick_create"):
+        if not will_retry(run):
             return False
         has_successor = bool(run.issue_id and session.scalar(
             select(func.count()).select_from(tm.TeamRun).where(

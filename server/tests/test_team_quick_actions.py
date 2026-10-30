@@ -230,3 +230,15 @@ def test_realtime_events_scope() -> None:
     assert [(ev["payload"]["quick_action_id"], ev["user_id"]) for ev in deleted] == [(team["id"], None)]
     e.call("DELETE", f"/quick-actions/{mine['id']}", e.bob)
     assert e.events("quick_action:deleted")[-1]["user_id"] == e.bob["id"]
+
+
+def test_patch_without_binding_fields_skips_binding_validation() -> None:
+    """目标员工后来被归档：只改名字 / 提示词不被绑定校验卡住；改绑定才重验。"""
+    e = Env()
+    emp = e.employee()
+    qa = e.qa(target_type="employee", target_id=emp)
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamEmployee, emp).archived_at = iso()
+    renamed = e.raw("PATCH", f"/quick-actions/{qa['id']}", json={"name": "Renamed"})
+    assert renamed.status_code == 200 and renamed.json()["result"]["name"] == "Renamed"
+    assert e.raw("PATCH", f"/quick-actions/{qa['id']}", json={"target_id": emp}).status_code == 400

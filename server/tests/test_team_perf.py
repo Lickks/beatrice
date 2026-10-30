@@ -247,3 +247,37 @@ def test_startup_drops_the_legacy_team_events_table() -> None:
     store._add_missing_team_columns()  # noqa: SLF001 - 启动时跑的迁移步骤，可重入
     assert "team_events" not in inspect(store.engine).get_table_names()
     store._add_missing_team_columns()  # noqa: SLF001
+
+
+def test_sse_ends_when_login_expires_mid_stream(monkeypatch: pytest.MonkeyPatch) -> None:
+    from awb_cp.team import events as ev
+    from awb_cp.team.core import TeamAuthError
+
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    router = APIRouter()
+    ev.register(router, h.ctx)
+    route = next(r for r in router.routes if r.path == "/v1/events")
+    real, calls = ev.authenticate_user, []
+
+    def auth(ctx, authorization):  # noqa: ANN001
+        calls.append(1)
+        if len(calls) > 1:  # 建连时通过，之后票 / 会话失效
+            raise TeamAuthError("expired", "team_auth_expired")
+        return real(ctx, authorization)
+
+    monkeypatch.setattr(ev, "authenticate_user", auth)
+    monkeypatch.setattr(ev, "KEEPALIVE_SEC", 0.01)
+    monkeypatch.setattr(ev, "SPACES_REFRESH_PINGS", 2)
+
+    class Req:
+        async def is_disconnected(self) -> bool:
+            return False
+
+    async def main() -> None:
+        resp = await route.endpoint(Req(), authorization=alice["headers"]["Authorization"])
+        frames = [f async for f in resp.body_iterator]
+        assert b"ready" in frames[0] and len(calls) == 2
+        assert not h.ctx.hub._rooms
+
+    asyncio.run(asyncio.wait_for(main(), 10))

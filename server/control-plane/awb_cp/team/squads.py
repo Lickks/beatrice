@@ -226,14 +226,17 @@ def delete_squad(session: Session, ctx: TeamContext, squad: tm.TeamSquad, user_i
 
 
 def archive_squad(session: Session, ctx: TeamContext, squad: tm.TeamSquad, user_id: str) -> dict[str, Any]:
-    """归档：承接的任务、自动化转给原 leader（只改负责人，不触发运行），然后归档。不可恢复。"""
+    """归档：承接的任务、自动化转给原 leader（只改负责人，不触发运行），然后归档。不可恢复。
+    leader 已归档 / 删除时没人可转：任务取消指派，自动化暂停。"""
     _require_manage(session, squad, user_id)
     issues_svc = ctx.services.get("issues")
     now = iso()
+    leader = session.get(tm.TeamEmployee, squad.leader_id)
+    leader_alive = leader is not None and not leader.archived_at and not leader.deleted_at
     for issue in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.assignee_type == ACTOR_SQUAD,
                                                             tm.TeamIssue.assignee_id == squad.id)):
         prev = {"assignee_type": issue.assignee_type, "assignee_id": issue.assignee_id}
-        issue.assignee_type, issue.assignee_id = ACTOR_EMPLOYEE, squad.leader_id
+        issue.assignee_type, issue.assignee_id = (ACTOR_EMPLOYEE, squad.leader_id) if leader_alive else (None, None)
         issue.revision = int(issue.revision) + 1
         issue.updated_at = now
         if issues_svc is not None:
@@ -243,7 +246,10 @@ def archive_squad(session: Session, ctx: TeamContext, squad: tm.TeamSquad, user_
                     space_id=issue.space_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
     for autopilot in session.scalars(select(tm.TeamAutopilot).where(tm.TeamAutopilot.assignee_type == ACTOR_SQUAD,
                                                                     tm.TeamAutopilot.assignee_id == squad.id)):
-        autopilot.assignee_type, autopilot.assignee_id = ACTOR_EMPLOYEE, squad.leader_id
+        if leader_alive:
+            autopilot.assignee_type, autopilot.assignee_id = ACTOR_EMPLOYEE, squad.leader_id
+        else:
+            autopilot.status, autopilot.pause_reason = "paused", "squad_archived"
         autopilot.updated_at = now
         publish(session, "autopilot:updated", {"autopilot_id": autopilot.id}, space_id=squad.space_id,
                 actor_type=ACTOR_MEMBER, actor_id=user_id)
@@ -646,7 +652,7 @@ def _owner(session: Session, ident: RunIdentity) -> str:
 def _squad_ref(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamSquad:
     ref = str(ref or "").strip()
     squad = session.get(tm.TeamSquad, ref)
-    if squad is not None and squad.space_id == ident.space_id:
+    if squad is not None and squad.space_id == ident.space_id and not squad.archived_at and not squad.deleted_at:
         return squad
     hits = list(session.scalars(select(tm.TeamSquad).where(tm.TeamSquad.space_id == ident.space_id,
                                                            tm.TeamSquad.archived_at.is_(None))))

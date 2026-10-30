@@ -80,7 +80,7 @@ def deliverables(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
 # 搜索（照 Multica SearchIssues / SearchProjects，供 Cmd-K 命令面板用）
 # ---------------------------------------------------------------------------
 
-_NUMBER = re.compile(r"(?:[A-Za-z][A-Za-z0-9]*-|#)?(\d+)")
+_NUMBER = re.compile(r"(?:[A-Za-z][A-Za-z0-9]*-|#)?(\d{1,9})")
 #: 照 Multica statusRank：进行中 → 未开始 → 已完成 → 已取消（按状态分类）
 _STATUS_RANK = {CATEGORY_STARTED: 0, CATEGORY_UNSTARTED: 1, CATEGORY_DONE: 2, CATEGORY_CLOSED: 3}
 
