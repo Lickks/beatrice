@@ -61,6 +61,11 @@ import {
   beatriceTeamMcpArgs,
 } from '../awb/soloTeam.js';
 import {
+  BEATRICE_IMAGE_MCP_COMMAND,
+  BEATRICE_IMAGE_MCP_SERVER,
+  attachImageTool,
+} from '../awb/imageTool.js';
+import {
   parseSshProjectWorkingDir,
   reconstructSshProjectWorkingDir,
   sshScratchWorkspaceName,
@@ -556,6 +561,14 @@ export async function openAwbCcQueryFactory(opts: {
       type: 'stdio',
       command: BEATRICE_TEAM_MCP_COMMAND,
       args: beatriceTeamMcpArgs(sessionId),
+    };
+  }
+  const imageToolArgs = await attachImageTool(sessionId);
+  if (imageToolArgs) {
+    incomingMcp[BEATRICE_IMAGE_MCP_SERVER] = {
+      type: 'stdio',
+      command: BEATRICE_IMAGE_MCP_COMMAND,
+      args: imageToolArgs,
     };
   }
   // 桌面能力(浏览器/电脑/本机命令/Scheduler/Helper/文档工具/自定义 MCP 管理/协同):

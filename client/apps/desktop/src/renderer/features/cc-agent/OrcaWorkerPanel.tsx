@@ -29,6 +29,7 @@ export interface OrcaWorkerPanelProps {
   deviceId?: string;
   /** SSH 远程 Lead:worker 创建面板的模型清单按 SSH 口径过滤(见 CreateWorkerPopover.sshRemote)。 */
   sshRemote?: boolean;
+  workingDir?: string | null;
   /** tab active && RSB 未折叠 && 窗口可见。挂载但不可见时不能清红点 / ack 消息。 */
   viewVisible: boolean;
   /** 重型聊天 snapshot 是否实时刷新；隐藏 keep-alive worker pane 会冻结 messages。 */
@@ -54,6 +55,7 @@ export function OrcaWorkerPanel({
   leadSessionId,
   deviceId,
   sshRemote,
+  workingDir,
   viewVisible,
   chatRealtime = true,
   focusWorkerSessionId,
@@ -240,6 +242,7 @@ export function OrcaWorkerPanel({
         onCreate={handleCreateWorker}
         deviceId={deviceId}
         sshRemote={sshRemote}
+        workingDir={workingDir}
       />
     </div>
   );

@@ -19,6 +19,7 @@ from bridge import (
     retry_on_disconnect,
 )
 from lab import Node, acc_name
+from test_server_metering import _claude_engine_session_id
 
 CLAUDE_BIN = "/usr/local/bin/claude"
 
@@ -243,6 +244,100 @@ def test_t03_resume_recalls_previous_turn(me: Node, workspace: str, engine: str)
 
         turn2 = retry_on_disconnect(resumed)
         assert sentinel in turn2["text"], f"resume 后 agent 记不起哨兵：{turn2['text']!r:.300}"
+
+
+# =============================================================================
+# T-20 [快][双] —— 只登记引擎会话号、不发用量上报 → resume_id 已写入，能 resume 回来。
+# =============================================================================
+
+
+def _resume_id_after_bind(me: Node, sid: str, engine_session_id: str) -> str:
+    me.must("usage_bind", {"session_id": sid, "engine_session_id": engine_session_id})
+    resume_id = me.must("session_get", {"session_id": sid}).get("resume_id")
+    assert resume_id == engine_session_id, f"usage_bind 后 resume_id 应是引擎会话号：{resume_id!r}"
+    return resume_id
+
+
+@pytest.mark.case("T-20")
+def test_t20_claude_resume_without_usage_report(me: Node, workspace: str) -> None:
+    cwd = _cwd_for(me, workspace)
+    sentinel = acc_name("t20").upper()
+    model = pick_cheap_model(me, "claude-code")
+    sid = me.must("session_create", {"workspace": workspace, "title": acc_name("t20"), "engine": "claude"})["id"]
+
+    def first() -> str:
+        b = ClaudeBridge(me.url, me.token)
+        try:
+            b.hello()
+            b.start(session_id=sid, cwd=cwd, model=model, permission_mode="bypassPermissions",
+                    extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN})
+            b.send_text(f"Remember this reference code for later: {sentinel}. Reply with exactly OK and nothing else.")
+            resume_id = _resume_id_after_bind(me, sid, _claude_engine_session_id(b))
+            b.drain_turn(timeout=60.0)
+            b.close_query()
+            return resume_id
+        finally:
+            b.close()
+
+    resume_id = retry_on_disconnect(first)
+
+    def resumed() -> dict:
+        b = ClaudeBridge(me.url, me.token)
+        try:
+            b.hello()
+            b.start(session_id=acc_name("sess"), cwd=cwd, model=model, permission_mode="bypassPermissions",
+                    resume_sdk_session_id=resume_id, extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN})
+            b.send_text("What was the reference code I told you earlier? Reply with exactly that code and nothing else.")
+            turn = b.drain_turn(timeout=60.0)
+            b.close_query()
+            return turn
+        finally:
+            b.close()
+
+    turn2 = retry_on_disconnect(resumed)
+    assert sentinel in turn2["text"], f"resume 后 agent 记不起哨兵：{turn2['text']!r:.300}"
+
+
+@pytest.mark.case("T-20")
+def test_t20_codex_resume_without_usage_report(me: Node, workspace: str) -> None:
+    cwd = _cwd_for(me, workspace)
+    sentinel = acc_name("t20").upper()
+    model = pick_cheap_model(me, "codex")
+    sid = me.must("session_create", {"workspace": workspace, "title": acc_name("t20"), "engine": "codex"})["id"]
+
+    def first() -> str:
+        b = CodexBridge(me.url, me.token)
+        try:
+            b.initialize()
+            b.thread_start(cwd=cwd, model=model, approval_policy="never", sandbox="danger-full-access")
+            resume_id = _resume_id_after_bind(me, sid, b.thread_id)
+            b.turn_start(
+                f"Remember this reference code for later: {sentinel}. Reply with exactly OK and nothing else. "
+                "Do not run any commands."
+            )
+            turn = b.drain_turn(timeout=90.0)
+            assert turn["status"] == "completed", f"第一轮未正常结束：{turn['raw_turn']!r:.300}"
+            return resume_id
+        finally:
+            b.close()
+
+    resume_id = retry_on_disconnect(first)
+
+    def resumed() -> dict:
+        b = CodexBridge(me.url, me.token)
+        try:
+            b.initialize()
+            b.thread_resume(resume_id, cwd=cwd, approval_policy="never", sandbox="danger-full-access")
+            b.turn_start(
+                "What was the reference code I told you earlier? Reply with exactly that code and nothing else. "
+                "Do not run any commands."
+            )
+            return b.drain_turn(timeout=90.0)
+        finally:
+            b.close()
+
+    turn2 = retry_on_disconnect(resumed)
+    assert sentinel in turn2["text"], f"resume 后 agent 记不起哨兵：{turn2['text']!r:.300}"
 
 
 # =============================================================================

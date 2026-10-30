@@ -7,6 +7,7 @@ import type { AgentKind, SessionSendOptions, SessionSendResult, UserMessage } fr
 import type {
   AgentInputCreateOpts,
   AgentInputQueuedMessage,
+  AgentInputSerializedFile,
 } from '../../shared/agentInputQueue.js';
 import { createLogger } from '../logger.js';
 import { createHostSendFailure } from '../maker-host/send-outcome.js';
@@ -59,6 +60,7 @@ export interface DispatchOrcaInterAgentMessageParams {
   workerId?: string;
   /** 发送方显式选择；缺省排队。steer 只在目标正在运行时插进当前 turn。 */
   delivery?: 'queue' | 'steer';
+  imagePaths?: string[];
   onAccepted?: () => void | Promise<void>;
   onAcceptedRollback?: () => void | Promise<void>;
   meta: {
@@ -85,6 +87,7 @@ export interface OrcaInterAgentSessionRowSnapshot {
   title: string | null;
   status: string | null;
   userSendAt: string | number | Date | null;
+  remoteHostId?: string | null;
 }
 
 /** register.ts 现有 sendToSessionInternal 的窄结果形状，Orca dispatcher 只消费派发语义。 */
@@ -137,6 +140,14 @@ export interface OrcaInterAgentDispatcherLogger {
 }
 
 /** Orca dispatcher 的 I/O 边界，register.ts 只负责注入 DB、Maker、queue 和 role 解析能力。 */
+export interface OrcaInterAgentImageAttachment {
+  path: string;
+  name: string;
+  ext: string;
+  size: number;
+  mimeType: string;
+}
+
 export interface OrcaInterAgentDispatcherDeps<TSessionMeta> {
   createId: () => string;
   getSessionMeta: (sessionId: string) => Promise<TSessionMeta | null>;
@@ -166,6 +177,9 @@ export interface OrcaInterAgentDispatcherDeps<TSessionMeta> {
   abortDirectTurnChangeSet: (sessionId: string) => void;
   resolveWorkerSenderLabel: (workerId: string, fallback: string) => Promise<string>;
   isSessionRunningError: (err: unknown) => boolean;
+  validateImageAttachments?: (
+    paths: string[],
+  ) => Promise<{ ok: true; images: OrcaInterAgentImageAttachment[] } | { ok: false; message: string }>;
   log?: OrcaInterAgentDispatcherLogger;
 }
 
@@ -306,6 +320,27 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
       }
       return { ok: false, dispatchOutcome };
     };
+    let imageFiles: AgentInputSerializedFile[] = [];
+    if (params.imagePaths?.length) {
+      if (dbRow.remoteHostId && dbRow.remoteHostId !== 'awb') throw new Error('image attachments are not supported for SSH remote workers');
+      if (!deps.validateImageAttachments) throw new Error('image attachments are not supported by this host');
+      const validated = await deps.validateImageAttachments(params.imagePaths);
+      if (!validated.ok) throw new Error(validated.message);
+      imageFiles = validated.images.map((image) => ({
+        id: deps.createId(), name: image.name, path: image.path, ext: image.ext,
+        size: image.size, category: 'image', mimeType: image.mimeType,
+        pathOrigin: 'desktop-host' as const,
+      }));
+    }
+    const agentMessageTextWithImages = async (): Promise<UserMessage> => {
+      const text = await buildAgentMessageText();
+      if (imageFiles.length === 0) return { type: 'user', content: text };
+      return { type: 'user', content: [
+        { type: 'text', text },
+        ...imageFiles.map((file) => ({ type: 'image' as const, path: file.path, mimeType: file.mimeType, pathOrigin: 'desktop-host' as const })),
+      ] };
+    };
+
     const dispatchReceipt = {
       targetTitle: dbRow.title,
       targetLastUserSendAt: dbRow.userSendAt !== null
@@ -336,6 +371,7 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
         rawContent: params.rawContent,
         senderLabel: await resolveSenderLabel(),
         createOpts,
+        ...(imageFiles.length ? { files: imageFiles } : {}),
       });
       if (params.onAccepted) {
         registerQueuedOrcaInterAgentAcceptedCallback(clientId, params.onAccepted, params.onAcceptedRollback);
@@ -442,7 +478,7 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
         const result = await sendPersistedUserMessageToSession(deps, {
           session: live,
           dbContent: persistedContent,
-          agentMessage: { type: 'user', content: agentMessageText },
+          agentMessage: await agentMessageTextWithImages(),
           clientId,
           source: params.meta.source,
           context: params.meta.context,
@@ -593,6 +629,7 @@ function buildQueuedOrcaInterAgentMessage(params: {
   rawContent: string;
   senderLabel: string;
   createOpts: AgentInputCreateOpts;
+  files?: AgentInputSerializedFile[];
 }): AgentInputQueuedMessage {
   const createdAt = new Date().toISOString();
   return {
@@ -611,6 +648,7 @@ function buildQueuedOrcaInterAgentMessage(params: {
       createdAt,
     },
     createOpts: params.createOpts,
+    ...(params.files?.length ? { files: params.files } : {}),
     origin: {
       kind: 'orca',
       senderLabel: params.senderLabel,

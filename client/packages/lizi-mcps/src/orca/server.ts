@@ -125,6 +125,7 @@ export interface OrcaMcpDeps {
     message: string;
     /** 仅模型显式选择时传入;缺省等价 'queue'。 */
     delivery?: OrcaMessageDelivery;
+    images?: string[];
   }) => Promise<
     ControlResult<
       {

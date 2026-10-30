@@ -104,6 +104,7 @@ export interface DispatchWorkerTaskParams {
   message: string;
   /** 发送方显式选择插话时传入;缺省普通直发/排队。 */
   delivery?: 'queue' | 'steer';
+  imagePaths?: string[];
   dispatchMeta: {
     source: string;
     context: string;
@@ -238,6 +239,7 @@ export interface OrcaTeamServiceDeps {
     message: string;
     workerId: string;
     delivery?: 'queue' | 'steer';
+    imagePaths?: string[];
     dispatchMeta: {
       source: string;
       context: string;
@@ -277,6 +279,7 @@ export interface OrcaTeamService {
     targetSessionId: string;
     message: string;
     delivery?: 'queue' | 'steer';
+    images?: string[];
   }): Promise<SendToWorkerResult>;
   /** 外部调用边界：按 caller lead 校验 worker 可见性。 */
   idleWorker(params: { callerLeadSessionId: string; workerId: string; expectedStatus?: 'done' }): Promise<OrcaOkResult>;
@@ -697,6 +700,7 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
           message: params.message,
           workerId: link.workerId,
           ...(params.delivery ? { delivery: params.delivery } : {}),
+          ...(params.imagePaths ? { imagePaths: params.imagePaths } : {}),
           dispatchMeta: params.dispatchMeta,
           onAccepted: async () => {
             const currentWorkers = await deps.listWorkersByLead(link.leadSessionId);
@@ -767,6 +771,7 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     targetSessionId: string;
     message: string;
     delivery?: 'queue' | 'steer';
+    images?: string[];
   }): Promise<SendToWorkerResult> {
     const resolved = await resolveWorkerRef(params.callerLeadSessionId, params.targetSessionId);
     if (!resolved.ok) {
@@ -784,6 +789,7 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
       targetSessionId: callerWorker.sessionId,
       message: params.message,
       ...(params.delivery ? { delivery: params.delivery } : {}),
+      ...(params.images ? { imagePaths: params.images } : {}),
       dispatchMeta: {
         source: 'maker-ipc/collab',
         context: `send_to_worker/${callerWorker.sessionId}/dispatch-worker-message`,

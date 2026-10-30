@@ -374,6 +374,9 @@ export async function attachAwbServerSession(
  *
  * 过滤器两个引擎共用:`awb:` / `resume_` / `usage:` / 占位符是 AWB 会话桥自己的
  * 约定,与引擎无关(服务端 `awb_common/resume_id.py` 同一份口径)。
+ *
+ * RPC 失败一律抛出:这里返回 undefined 等于「这条会话没有历史」,调用方会静默开一条
+ * 全新对话。查不到才算没有,查询本身失败要让这次发送报错。
  */
 async function resolveAwbServerResumeId(
   engine: AwbSessionEngine,
@@ -383,21 +386,11 @@ async function resolveAwbServerResumeId(
 ): Promise<string | undefined> {
   const local = claudeResumeSessionId(localSdkSessionId);
   if (local) return local;
-  try {
-    const awbSessionId = await ensureAwbServerSession(desktopSessionId, workdir, engine);
-    const sess = await client().rpc<{ resume_id?: string | null }>('session_get', {
-      session_id: awbSessionId,
-    });
-    return claudeResumeSessionId(sess?.resume_id);
-  } catch (err) {
-    log.warn('resolve AWB resume id failed', {
-      desktopSessionId,
-      engine,
-      err: err instanceof Error ? err.message : String(err),
-    });
-    if (isAwbNotFound(err)) throw err;
-    return undefined;
-  }
+  const awbSessionId = await ensureAwbServerSession(desktopSessionId, workdir, engine);
+  const sess = await client().rpc<{ resume_id?: string | null }>('session_get', {
+    session_id: awbSessionId,
+  });
+  return claudeResumeSessionId(sess?.resume_id);
 }
 
 /**
@@ -418,7 +411,7 @@ export function resolveAwbClaudeResumeId(
  *
  * 本地那份靠不住:AWB 会话每次 attach 都会把 `sessions.sdk_session_id` 写成
  * `awb:<serverSessionId>` 绑定,codex 的 threadId 会被盖掉,冷启动只剩 Server
- * 这一份(每轮由 usage_report 写回)。
+ * 这一份(引擎会话号一出来由 usage_bind 写入)。
  */
 export function resolveAwbCodexResumeId(
   desktopSessionId: string,

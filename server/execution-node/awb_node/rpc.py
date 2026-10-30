@@ -164,6 +164,7 @@ class RpcRouter:
             "ssh_target_set": self.ssh_target_set,
             "team_solo_attach": self.team_solo_attach,
             "team_solo_detach": self.team_solo_detach,
+            "image_tool_attach": self.image_tool_attach,
             "memory": self.memory,
             "ssh_fs_list": self.ssh_fs_list,
             "ssh_fs_tree": self.ssh_fs_tree,
@@ -1461,6 +1462,9 @@ class RpcRouter:
         绑定之后这条会话由节点从引擎自己的调用记录记账（``awb_node.usage_meter``），
         桌面不在场、一轮不结束也照样入账；它的 ``usage_report`` 不再计 token。桌面一拿到
         引擎会话号就调；旧节点没有这个方法，桌面照旧靠 ``usage_report``。
+
+        ``resume_id`` 同时落到会话行：第一轮中途断掉时 ``usage_report`` 发不出来，这里是
+        冷启动 resume 唯一拿得到的引擎会话号。
         """
         require_operator(ctx)
         assert ctx.operator is not None
@@ -1468,9 +1472,11 @@ class RpcRouter:
         if not sid:
             raise RpcError("session_id required", "bad_params")
         try:
-            return self.store.bind_usage_session(ctx.operator, sid, params.get("engine_session_id"))
+            bound = self.store.bind_usage_session(ctx.operator, sid, params.get("engine_session_id"))
         except ValueError as e:
             raise RpcError(str(e), "bad_params") from e
+        self.store.sync_session_resume(ctx.operator, sid, bound["engine"], bound["engine_session_id"])
+        return bound
 
     def quota_status(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """本账号这一档的额度：``{limit, used, resetsAt(epoch 秒), exceeded}``。
@@ -2209,6 +2215,17 @@ class RpcRouter:
         finally:
             os.close(dir_fd)
         return {"target": target}
+
+    def image_tool_attach(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Claude 会话起引擎时调：节点能出图就写好 MCP 的访问文件。"""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from awb_node import image_tool
+
+        if not image_tool.available():
+            return {"available": False}
+        image_tool.write_access(self.settings, ctx.operator)
+        return {"available": True}
 
     # ── Solo 会话的团队工具 ───────────────────────────────────────────────────
 
