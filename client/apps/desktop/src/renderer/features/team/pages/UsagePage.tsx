@@ -37,7 +37,6 @@ import { usagePageOptions, type UsagePageData } from '../query/pageQueries';
 import { projectListOptions } from '../query/queries';
 import { ProjectIcon } from '../projects/pickers';
 import { BarChart } from '../usage/BarChart';
-import { SelectField } from '@/components/ui/select';
 import {
   bucketize,
   dayKeys,
