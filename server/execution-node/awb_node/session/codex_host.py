@@ -151,7 +151,10 @@ def prepare_daemon_dir(host_dir: Path, uid: int, gid: int) -> str:
         os.chown(parent, 0, 0)
         parent.chmod(0o700)
     for entry in host_dir.iterdir():
-        if entry.is_socket():
+        # 上一个 daemon 的 socket；operator 的 uid 变过（账号重建 / 节点重装）时还归旧 uid 的锁文件——
+        # codex 打不开它，报 Permission denied 直接退出。这时没有 daemon 在跑，删掉即可（不 chown：
+        # 目录 spawn 期间归 operator，它放进来的硬链接不能被平台改属主）
+        if entry.is_socket() or entry.lstat().st_uid != uid:
             entry.unlink()
     os.chown(host_dir, uid, gid)
     host_dir.chmod(0o700)

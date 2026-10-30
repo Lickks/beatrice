@@ -1861,8 +1861,11 @@ def test_daemon_dir_is_handed_out_for_spawn_then_taken_back(tmp_path: Path) -> N
     stale = _socket.socket(_socket.AF_UNIX)
     stale.bind(str(host_dir / "old"))
     stale.close()
-    (host_dir / "x.lock").write_text("")
     uid, gid = 64301, 64301
+    (host_dir / "x.lock").write_text("")
+    os.chown(host_dir / "x.lock", uid, gid)
+    (host_dir / "old-uid.lock").write_text("")
+    os.chown(host_dir / "old-uid.lock", 64999, 64999)  # operator 换过 uid：锁文件还归旧 uid
 
     assert codex_host.prepare_daemon_dir(host_dir, uid, gid) == f"/tmp/codex-daemon-{uid}"
     st = host_dir.stat()
@@ -1871,7 +1874,8 @@ def test_daemon_dir_is_handed_out_for_spawn_then_taken_back(tmp_path: Path) -> N
         st_parent = parent.stat()
         assert (st_parent.st_uid, st_parent.st_mode & 0o777) == (0, 0o700)
     assert not (host_dir / "old").exists(), "上一个 daemon 的 socket 要清掉"
-    assert (host_dir / "x.lock").exists(), "codex 的锁文件不是 socket，留着"
+    assert (host_dir / "x.lock").exists(), "codex 自己的锁文件不是 socket，留着"
+    assert not (host_dir / "old-uid.lock").exists(), "旧 uid 留下的锁文件 codex 打不开，要清掉"
 
     codex_host.lock_daemon_dir(host_dir)
     st = host_dir.stat()
