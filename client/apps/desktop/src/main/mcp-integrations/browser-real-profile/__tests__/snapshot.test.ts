@@ -9,6 +9,7 @@ import {
   cleanupRealProfileSnapshots,
   isolatedProfileDestDir,
   lastUsedProfileName,
+  mergeManagedPreferences,
   probeOsSourceProfileReadAccess,
   probeSourceProfileReadAccess,
   profileIsLocked,
@@ -115,7 +116,6 @@ describe('rewriteLocalStateForManagedDefault', () => {
             },
           },
         }),
-        'Profile 2',
       ),
     ) as {
       os_crypt: { keep: boolean };
@@ -141,7 +141,7 @@ describe('rewriteLocalStateForManagedDefault', () => {
   });
 
   it('still yields Default when Local State is malformed', () => {
-    const rewritten = JSON.parse(rewriteLocalStateForManagedDefault('not-json', 'Default')) as {
+    const rewritten = JSON.parse(rewriteLocalStateForManagedDefault('not-json')) as {
       profile: { last_used: string };
     };
     expect(rewritten.profile.last_used).toBe('Default');
@@ -156,6 +156,37 @@ describe('realProfileDestDir', () => {
     expect(realProfileProfileDir('/runtime')).toBe(
       path.join('/runtime', 'browser', REAL_MANAGED_PROFILE),
     );
+  });
+});
+
+describe('copied browser identity isolation', () => {
+  it.each([null, 'not-json', '{}'])(
+    'removes old browser identity even when source Preferences is %s',
+    (sourceRaw) => {
+      const destRaw = JSON.stringify({
+        account_info: [{ account_id: 'fake-account' }],
+        google: { services: { account_id: 'fake-account' } },
+        sync: { has_setup_completed: true },
+        signin: { allowed: true },
+        extensions: { install_signature: 'agent' },
+      });
+      expect(JSON.parse(mergeManagedPreferences(sourceRaw, destRaw))).toEqual({
+        signin: { allowed: false, allowed_on_next_startup: false },
+        extensions: { install_signature: 'agent' },
+      });
+    },
+  );
+
+  it('does not inherit browser-device or Google account state from Local State', () => {
+    const source = JSON.stringify({
+      os_crypt: { encrypted_key: 'fake-encrypted-key' },
+      signin: { scoped_device_id: 'fake-device' },
+      profile: { info_cache: { Default: { gaia_id: 'fake-gaia-id' } } },
+    });
+    const rewritten = JSON.parse(rewriteLocalStateForManagedDefault(source));
+    expect(rewritten.os_crypt).toEqual({ encrypted_key: 'fake-encrypted-key' });
+    expect(rewritten.signin).toBeUndefined();
+    expect(rewritten.profile.info_cache.Default.gaia_id).toBeUndefined();
   });
 });
 
