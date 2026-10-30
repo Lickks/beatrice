@@ -11117,6 +11117,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   };
 
   const orcaTeamService = createOrcaTeamService({
+    captureDeliveryAuthority: async (leadSessionId) => async () => {
+      const team = await getActiveTeamByLead(leadSessionId);
+      if (!team) throw new Error('Orca delivery authority expired: team is no longer active');
+    },
     getWorkerLinkBySessionId: (workerSessionId) => getWorkerLink({ workerSessionId }),
     getWorkerLinkByWorkerId: (workerId) => getWorkerLink({ workerId }),
     listWorkersByLead,

@@ -210,6 +210,8 @@ export interface OrcaManualInterruptSnapshot {
 
 /** service 的 I/O 边界。register.ts 只负责把 DB、Maker、IPC broadcast 作为依赖组合进来。 */
 export interface OrcaTeamServiceDeps {
+  /** 延迟 accepted / terminal 回调的交付级授权；不复用发起 turn 的旧 guard。 */
+  captureDeliveryAuthority?: (leadSessionId: string) => Promise<() => Promise<void>>;
   getWorkerLinkBySessionId(workerSessionId: string): Promise<OrcaWorkerLinkSnapshot | null>;
   getWorkerLinkByWorkerId(workerId: string): Promise<OrcaWorkerLinkSnapshot | null>;
   listWorkersByLead(leadSessionId: string): Promise<OrcaWorkerRecordSnapshot[]>;
@@ -687,6 +689,7 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
       };
 
       let result: DispatchWorkerMessageResult;
+      const deliveryAuthority = await deps.captureDeliveryAuthority?.(link.leadSessionId);
       const wasLiveBeforeDispatch = deps.getLiveSession(target.sessionId) !== null;
       try {
         // Runtime liveness is independent from the persisted worker status. After a restart a
@@ -703,11 +706,13 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
           ...(params.imagePaths ? { imagePaths: params.imagePaths } : {}),
           dispatchMeta: params.dispatchMeta,
           onAccepted: async () => {
+            await deliveryAuthority?.();
             const currentWorkers = await deps.listWorkersByLead(link.leadSessionId);
             const currentWorker = currentWorkers.find((worker) => worker.id === target.id);
+            if (!currentWorker) throw new Error('worker no longer belongs to an active team');
             const previousPending = autoBridge.get(params.targetSessionId);
             acceptedSnapshot = {
-              previousStatus: currentWorker?.status ?? target.status,
+              previousStatus: currentWorker.status,
               previousPending,
             };
             await deps.updateWorkerStatus(target.id, 'running');
