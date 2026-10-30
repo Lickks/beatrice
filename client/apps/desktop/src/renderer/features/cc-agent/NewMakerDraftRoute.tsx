@@ -746,7 +746,7 @@ export function NewMakerDraftRoute() {
   // 首页「+」→「新建目标」弹窗开关 + 打开时输入框已有文字(作默认目标内容)。
   const [newGoalOpen, setNewGoalOpen] = useState(false);
   const [newGoalInitialObjective, setNewGoalInitialObjective] = useState('');
-  // 「+」菜单协同入口已隐藏；draft 不再挂 CreateWorkerPopover 手动配置。
+  // 草稿的「+」菜单直接提供协同开关；Worker 详细配置在协同面板里完成。
   const [wtEnabled, setWtEnabled] = useState(false);
   const [wtName, setWtName] = useState('');
   const [wtSourceBranch, setWtSourceBranch] = useState('');
@@ -5387,8 +5387,23 @@ export function NewMakerDraftRoute() {
                   // 锁定为当前 vendor，见 effectiveUnifiedAgents）。
                   onUnifiedDraftSelect={handleUnifiedDraftSelect}
                   selectedFavoriteUid={selectedFavoriteUid}
-                  // 协同模式入口已从「+」菜单隐藏；draft 阶段不再暴露手动 toggle。
-                  // createSession 后的 enableOrca 路径仍可被既有 draft 状态/工具链触发。
+                  collaboration={{
+                    enabled: effectiveCollab.enabled,
+                    worker: effectiveCollab.worker === 'cc' ? 'cc' : 'codex',
+                    onChange: (next) => patchCollab({
+                      enabled: next.enabled,
+                      worker: next.worker === 'cc' ? 'cc' : 'codex',
+                    }),
+                    disabled: collabPolicy.loading || collabPolicy.unavailable || collabPolicy.unsupported,
+                    disabledReason: collabPolicy.unsupported
+                      ? t('newChat.collaboration.unsupportedRemoteHint')
+                      : collabPolicy.unavailable
+                        ? t('newChat.collaboration.unavailableHint')
+                        : undefined,
+                    onDisabledActivate: collabPolicy.unavailable
+                      ? () => void collabPolicy.refresh()
+                      : undefined,
+                  }}
                   compactMiddleToolbarSlot={
                     <AgentSelect
                       value={draft.vendor}
