@@ -9,7 +9,7 @@
 | 上游仓库 | [github.com/makecindy/cindy](https://github.com/makecindy/cindy) |
 | 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
 | fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
-| 上游当前最新 | `9e244c9ad`（2026-10-24，上游 `main`，在 tag `v0.1.115`（`6e12261af`）之后），只读 worktree 在 `.cindy-upstream/latest` |
+| 上游当前最新 | `a232a85f52`（2026-10-30，上游 `main`；本轮只接协作 / Orca / Worker 相关提交，其他上游功能不接），参考 remote ref `upstream/main`；`.cindy-upstream/latest` 保留本仓旧快照，更新过程中的 promisor fetch 不作为代码基线 |
 | 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5、5b、7、8（25 条）；C 档已无待接，批次 6 的 3 条回滚、批次 4 与上下文换窗 / Acrylic 转入不接。另外 codex 引擎线已按文件追平到 `v0.1.66`（见接入历史 2026-09-07）；v0.1.94 分档清单第一批 18 条、第二批 34 条、第三批 6 条、第四批 11 条、第五批 7 条、第六批 14 条、第七批 17 条（见接入历史 2026-09-29 / 09-30），B / C 档全接 137 条（见接入历史 2026-10-08；待接与未接原因见 `docs/plans/Cindy上游接入清单-2026-09-29.md`）；v0.1.108-beta 分档清单 A 档 41 条、第二批 B / C 档与本仓自修（见接入历史 2026-10-15 两行；其余见 `docs/plans/Cindy上游接入清单-2026-10-15.md`）；`v0.1.108-beta..9e244c9ad` 分档清单接入上游 44 条（A 30、B 5、C 摘 5、漏判补判 4）和本仓自修 2 条（见接入历史 2026-10-24；未接见 `docs/plans/Cindy上游接入清单-2026-10-24.md`）；同日第二轮 C 档 51 条接入 47 条（6 条只接一部分），连同前置共 61 个提交，另有本仓修复 3 条 |
 | 桌面目录 | `client/`（本仓直接存放，非 submodule） |
 | 本地 remote | `upstream`，已 unshallow（`git rev-parse --is-shallow-repository` 必须是 `false`） |
@@ -17,6 +17,8 @@
 > 记录方式：每次接入一批后，把上表「对齐的官方 tag / 上游当前最新」改为当时的最新值，并在下方「接入历史」追加一行。README 的「底座版本」节与本表保持同步。fork 点不变——我们是挑着合，不移动分叉点。
 
 ### 接入历史
+
+| 2026-10-30 | 上游基线推进到 `a232a85f52`。本轮范围锁定 Orca / collab / Worker：`c0b76c466d`、`72a5a9d6ab`、`891abbb938`、`4abf035a90`、`4d57eca4fb`、`97a1b15c70`、`7e2a632fee`、`c9e01ef1cf`、`6a020f8208` 及其协作前置；其他上游功能不接。当前 Beatrice 已有 Worker 身份、项目 / worktree、模型切换、队列、图片派发适配；交付凭证、Worker 错误清理、FIFO 说明和默认分支记忆仍按该清单继续对账 | `a232a85f52` | `Beatrice` |
 
 | 日期 | 接入内容 | 上游基线 | 合入分支 |
 |---|---|---|---|
