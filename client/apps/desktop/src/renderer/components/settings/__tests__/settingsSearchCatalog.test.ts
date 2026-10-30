@@ -199,6 +199,11 @@ describe('settings search catalog in AWB product mode', () => {
     return buildSettingsSearchDocuments(instance.t, TAB_IDS, context);
   }
 
+  it('协同分区照常可搜(AWB 会话可以开协同派 Worker)', async () => {
+    const documents = await documentsFor('zh-CN');
+    expect(searchSettings(documents, '协同')[0]?.entry.id).toBe('general.collaboration');
+  });
+
   it('locates the Server model catalog instead of local providers', async () => {
     const documents = await documentsFor('zh-CN');
     expect(searchSettings(documents, '模型目录')[0]?.entry.id).toBe('providers.awbCatalog');
@@ -207,9 +212,8 @@ describe('settings search catalog in AWB product mode', () => {
 
   it('hides sections that product mode does not render', async () => {
     const documents = await documentsFor('zh-CN');
-    expect(searchSettings(documents, '协同')).toEqual([]);
     const ids = documents.map(({ entry }) => entry.id);
-    for (const hidden of ['general.collaboration', 'general.agentResource', 'general.gitSafety', 'general.experimental', 'personalization.contacts', 'personalization.terminalShell', 'settings.devices.keepAwake', 'remoteControl.ssh', 'remoteControl.devices']) {
+    for (const hidden of ['general.agentResource', 'general.gitSafety', 'general.experimental', 'personalization.contacts', 'personalization.terminalShell', 'settings.devices.keepAwake', 'remoteControl.ssh', 'remoteControl.devices']) {
       expect(ids, hidden).not.toContain(hidden);
     }
     expect(ids).toContain('remoteControl.awbHosts');

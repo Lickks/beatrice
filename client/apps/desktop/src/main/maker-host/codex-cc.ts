@@ -32,6 +32,7 @@ import {
 import {
   BEATRICE_ISSUE_MCP_SERVER,
   BEATRICE_MEMORY_MCP_SERVER,
+  type McpProxyParams,
 } from '@cindy/maker-cc-manager';
 import { resolveMemoryScopeKey } from '@cindy/maker-core';
 import { parseSshProjectWorkingDir } from '../../shared/awbProfile.js';
@@ -45,6 +46,7 @@ import {
   disposeCustomMcpStreamSession,
   handleDesktopMcpStream,
 } from '../mcp-integrations/customMcpStream.js';
+import { isAttestedCodexRootThread } from '../mcp-integrations/codexThreadCaller.js';
 import {
   BEATRICE_TEAM_MCP_COMMAND,
   BEATRICE_TEAM_MCP_SERVER,
@@ -54,6 +56,13 @@ import {
 import { createLogger } from '../logger.js';
 
 const log = createLogger('maker-host/codex-cc');
+
+/** codex 的 tools/call 在 `params._meta.threadId` 带上发起调用的 thread。 */
+function codexThreadIdOf(params: McpProxyParams): string | undefined {
+  const call = params.params as { _meta?: { threadId?: unknown } } | undefined;
+  const threadId = call?._meta?.threadId;
+  return typeof threadId === 'string' && threadId ? threadId : undefined;
+}
 
 /**
  * 每个 AWB-backed codex 会话一条回连桥。会话重开(rewind / 换模型重建 thread)会
@@ -112,7 +121,7 @@ export async function resolveAwbCodexProxyActive(): Promise<boolean> {
  *   的 SSH 目标(见 `bindSshSessionTarget`), ssh_* 工具才能默认本项目的主机与目录。
  * - `beatrice_memory` 同样在节点上以 operator 身份干活, 记忆就存在 Server 上;
  *   有回连 env 时也带上, 只给 session_search 回桌面搜本机聊天记录用。
- * - `beatrice_issue` 与七个桌面能力代理是**回连型 bundle**: 起来后按 env 里的
+ * - `beatrice_issue` 与桌面能力代理是**回连型 bundle**: 起来后按 env 里的
  *   `CC_MGR_SOCK` + `CC_MGR_SESSION_ID` 连回 cc-mgr daemon, 由 daemon reverse-RPC
  *   到桌面执行(确认卡、浏览器、屏幕、自动化任务都只存在于用户那台电脑上)。
  *
@@ -305,6 +314,11 @@ export async function openAwbCodexSession(opts: {
           workingDir: opts.workingDir,
           agentKind: 'codex',
           remoteHostId: opts.remoteHostId,
+          // codex 的 tools/call 带 `_meta.threadId`;是本会话根 thread 才算根代理调用
+          // (Worker 回报 Lead 的 send_to_lead 要这个证明)。子代理 thread 不置位。
+          ...(isAttestedCodexRootThread(codexThreadIdOf(params), opts.sessionId)
+            ? { rootCallerAttested: true }
+            : {}),
         }),
       // 用户自定义本机 MCP 的字节隧道,与 Claude 那侧完全一样;卡片按会话落库,
       // 要会话身份。

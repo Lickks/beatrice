@@ -3,6 +3,8 @@ import type { AuthStrategy } from '@cindy/model-providers';
 
 import { isCredentialModeSwitchBusyError } from '../maker-host/codex-credential-switch.js';
 import { isSubscriptionDirectModel } from '../../shared/subscriptionModels.js';
+import { isAwbBackedSession } from '../../shared/awbProfile.js';
+import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
 import type { DispatchWorkerTaskResult, OrcaWorkerEffort, OrcaWorkerStatus } from './orcaTeamService.js';
 import type { MakerSessionCreateOpts } from './sessionRequest.js';
 import {
@@ -39,6 +41,14 @@ export interface OrcaWorkerListSnapshot {
   id: string;
   label: string | null;
   status: OrcaWorkerStatus;
+}
+
+/** Worker 最终落到建会话参数上的四项。 */
+interface OrcaWorkerResolvedConfig {
+  model: string;
+  providerId: string | null;
+  effort: string | null;
+  fastMode: boolean;
 }
 
 /** New Maker 面板传来的按 agent 默认值缓存；undefined/null 都表示继续 fallback。 */
@@ -206,6 +216,8 @@ export interface OrcaWorkerCreationDeps {
   getWorkerDefaults(agent: AgentKind): OrcaWorkerDefaultsSnapshot;
   getWorkerPermissionMode(): OrcaWorkerPermissionMode;
   getAvailableModels(agent: AgentKind): OrcaWorkerModelCapabilities[];
+  /** AWB Lead 用:该引擎在 Server 目录里的模型 id;读不到返回 null。 */
+  getAwbCatalogModelIds(agent: AgentKind): Promise<string[] | null>;
   /**
    * 从同一次 provider registry 读取构造 Worker 路由上下文。
    * availability 只保留已连接 provider 的最小视图；显式 model 的默认来源解析复用
@@ -625,6 +637,17 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
         limit: limitSnapshot(settings.workerHardLimit, activeCount),
       };
     }
+
+    // 产品模式的 AWB / SSH 项目:模型只来自 Server 目录,本机供应商与路由在这里不适用。
+    if (isAwbProductModeEnabled()) {
+      const awbLead = await deps.getLeadSessionRow(params.leadSessionId);
+      if (awbLead && isAwbBackedSession(awbLead.workingDir, awbLead.remoteHostId)) {
+        const awbResolved = await resolveAwbWorkerConfig(params, awbLead);
+        if (!awbResolved.ok) return awbResolved;
+        return bootstrapWorker(params, role.value, label.value, settings, awbLead, awbResolved.config);
+      }
+    }
+
     const availableModels = deps.getAvailableModels(params.agent);
     // 标准面板显式选定的来源(非空 string)直接生效,由下方精确 preflight 把关「已连接且
     // 提供该模型」;空串/null/undefined 一律按未显式处理(与 IPC 边界同口径,service 作为
@@ -934,6 +957,54 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
         ),
       };
     }
+    return bootstrapWorker(params, role.value, label.value, settings, lead, resolved);
+  }
+
+  /** 解析 AWB Lead 的 Worker 模型:Server 目录为准,本机供应商不参与。 */
+  async function resolveAwbWorkerConfig(
+    params: OrcaWorkerCreateInTeamParams,
+    lead: OrcaLeadSessionSnapshot,
+  ): Promise<
+    | { ok: true; config: OrcaWorkerResolvedConfig }
+    | { ok: false; errorCode: 'INVALID_PARAMS'; message: string }
+  > {
+    if (params.agent === 'pi') {
+      return { ok: false, errorCode: 'INVALID_PARAMS', message: 'Pi workers are not available in Beatrice — pick Claude Code or Codex for this worker' };
+    }
+    const catalog = await deps.getAwbCatalogModelIds(params.agent);
+    if (!catalog || catalog.length === 0) {
+      return { ok: false, errorCode: 'INVALID_PARAMS', message: `the Server model catalog for ${params.agent} is unavailable — retry later` };
+    }
+    const sameAgent = params.agent === lead.agentKind;
+    if (params.model !== undefined && !catalog.includes(params.model)) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_PARAMS',
+        message: `model "${params.model}" not available for ${params.agent}. valid: ${catalog.join(', ')}`,
+      };
+    }
+    const inherited = sameAgent ? lead.model : deps.getWorkerDefaults(params.agent).model;
+    const model = params.model ?? (inherited && catalog.includes(inherited) ? inherited : catalog[0]!);
+    // ponytail: effort 不按目录档位校验,不支持的档位由 Server 起会话时报错;要提前拦再接目录档位表。
+    return {
+      ok: true,
+      config: {
+        model,
+        providerId: null,
+        effort: params.effort ?? (sameAgent && model === lead.model ? lead.effort : null),
+        fastMode: params.fast ?? (sameAgent ? lead.fastMode : false),
+      },
+    };
+  }
+
+  async function bootstrapWorker(
+    params: OrcaWorkerCreateInTeamParams,
+    role: string,
+    label: string,
+    settings: { workerSoftLimit: number; workerHardLimit: number },
+    lead: OrcaLeadSessionSnapshot,
+    resolved: OrcaWorkerResolvedConfig,
+  ): Promise<OrcaWorkerCreationResult> {
     const workerId = deps.createId();
     let reservation:
       | { ok: true; occupiedSlotsBefore: number }
@@ -942,7 +1013,7 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
       reservation = await deps.reserveWorkerCreation({
         reservationId: workerId,
         teamId: params.teamId,
-        label: label.value,
+        label,
         hardLimit: settings.workerHardLimit,
         leaseMs: ORCA_WORKER_CREATION_RESERVATION_LEASE_MS,
       });
@@ -951,10 +1022,10 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
     }
     if (!reservation.ok) {
       if (reservation.errorCode === 'DUPLICATE_LABEL') {
-        return { ok: false, errorCode: 'DUPLICATE_LABEL', message: `label "${label.value}" already used in this team` };
+        return { ok: false, errorCode: 'DUPLICATE_LABEL', message: `label "${label}" already used in this team` };
       }
       if (reservation.errorCode === 'WORKER_CREATION_IN_PROGRESS') {
-        return { ok: false, errorCode: 'WORKER_CREATION_IN_PROGRESS', message: `label "${label.value}" is currently being created` };
+        return { ok: false, errorCode: 'WORKER_CREATION_IN_PROGRESS', message: `label "${label}" is currently being created` };
       }
       return {
         ok: false,
@@ -996,7 +1067,7 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
         fastMode: resolved.fastMode,
         // 所有创建入口先解析 Worker 创建偏好，再统一透传到这里；不继承 Lead 权限。
         permissionMode: resolveOrcaWorkerPermissionMode(params.workerPermissionMode),
-        title: `Worker · ${role.value} · ${label.value}`,
+        title: `Worker · ${role} · ${label}`,
         orcaRole: 'worker',
         vendorOptions: workerVendorOptions,
       });
@@ -1028,14 +1099,14 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
           teamId: params.teamId,
           sessionId: workerSession.id,
           status: 'idle',
-          label: label.value,
-          role: role.value,
+          label,
+          role,
           focused: false,
         });
       } catch (err) {
         await cleanupBootstrappedWorkerSession(workerSession.id);
         if (isWorkerLabelConstraintError(err)) {
-          return { ok: false, errorCode: 'DUPLICATE_LABEL', message: `label "${label.value}" already used in this team` };
+          return { ok: false, errorCode: 'DUPLICATE_LABEL', message: `label "${label}" already used in this team` };
         }
         return toInternalFailure(err);
       }
@@ -1061,8 +1132,8 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
           effort: resolved.effort,
           fastMode: resolved.fastMode,
           providerId: resolved.providerId,
-          role: role.value,
-          label: label.value,
+          role,
+          label,
         },
       };
     } finally {

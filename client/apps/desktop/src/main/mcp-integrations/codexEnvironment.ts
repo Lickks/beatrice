@@ -11,6 +11,7 @@ import type { Logger, McpProvider, McpProviderContext } from '@cindy/maker-core'
 import { getLiziMcpSessionContext, type LiziMcpSessionContext } from '@cindy/mcps';
 import { pluginIdForKnownProviderName } from '../maker-host/plugins/builtin-plugins.js';
 import { CODEX_DISABLED_BUILTIN_PLUGIN_IDS_KEY } from './codexBuiltinToolPolicy.js';
+import { forgetCodexThreadCaller, recordCodexThreadCaller } from './codexThreadCaller.js';
 
 import {
   startCodexHttpBridge,
@@ -82,7 +83,6 @@ const callerProvenanceByThread = new Map<
     mcpCallerAttested?: boolean;
   }
 >();
-
 /**
  * 懒启动 + 缓存。多个 codex session 并发首次调用共享同一个 in-flight Promise，
  * 不会重复 spawn HTTP server。失败时 cached=null 让下次调用能重试 (但真失败
@@ -180,6 +180,7 @@ export function registerCodexMcpThreadContext(
     });
   }
   const effectivePolicy = disabledPluginPolicyByThread.get(threadId)?.policy;
+  recordCodexThreadCaller(threadId, ctx);
   const previousProvenance = callerProvenanceByThread.get(threadId);
   const sameSessionInstance =
     ctx.sessionInstanceId !== undefined &&
@@ -236,6 +237,7 @@ export function unregisterCodexMcpThreadContext(
   }
   disabledPluginPolicyByThread.delete(threadId);
   callerProvenanceByThread.delete(threadId);
+  forgetCodexThreadCaller(threadId);
   activeBridge?.unregisterThreadContext(threadId, expectedSessionInstanceId);
 }
 

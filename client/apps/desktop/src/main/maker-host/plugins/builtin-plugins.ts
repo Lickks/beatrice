@@ -25,7 +25,6 @@ import { isAwbProductModeEnabled } from '../../../shared/awbProductMode.js';
  *
  *   feishu_bot / wechat — Cindy 的 IM 出站通道, Beatrice 没有对应服务
  *   slack — 依赖 Cindy 中心 slack-hook-server 与其 Slack App, Beatrice 没有
- *   collab — Orca 多 Worker 编排, 其配额设置面板在产品模式已不渲染
  *   ssh — 这个开关只控制 cindy_ssh(本机 ConnectionPool + 桌面 ~/.ssh), AWB
  *         会话根本不构造它: 两个引擎的 AWB 接线(awb-cc.ts /
  *         awb-codex-transport.ts)都无条件注入 beatrice_ssh(Server operator
@@ -36,7 +35,6 @@ export const AWB_HIDDEN_PLUGIN_IDS: ReadonlySet<PluginId> = new Set([
   'feishu_bot',
   'wechat',
   'slack',
-  'collab',
   'ssh',
 ]);
 

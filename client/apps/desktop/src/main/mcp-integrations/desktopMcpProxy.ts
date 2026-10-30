@@ -28,10 +28,13 @@ import {
   BEATRICE_SCHEDULER_MCP_SERVER,
   MCP_PROXY_CALL_TOOL_TIMEOUT_MS,
   MCP_PROXY_LIST_TOOLS_TIMEOUT_MS,
+  ORCA_CONTROL_MCP_SERVER,
+  ORCA_WORKER_BRIDGE_MCP_SERVER,
   type McpProxyParams,
   type McpProxyResult,
 } from '@cindy/maker-cc-manager';
 
+import { readSessionOrcaVendorOptions } from '../localDb/orcaTeamStore.js';
 import { createLogger } from '../logger.js';
 
 const log = createLogger('mcp/desktopMcpProxy');
@@ -44,6 +47,8 @@ const log = createLogger('mcp/desktopMcpProxy');
  * bundle 自己做, 但聊天记录只在桌面本机的 SQLite 里, 那个 bundle 搜的时候回连到
  * 这里。
  */
+const ORCA_MCP_SERVERS: ReadonlySet<string> = new Set([ORCA_CONTROL_MCP_SERVER, ORCA_WORKER_BRIDGE_MCP_SERVER]);
+
 const PROXYABLE_SERVERS: ReadonlySet<string> = new Set([
   BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_COMPUTER_MCP_SERVER,
@@ -53,6 +58,8 @@ const PROXYABLE_SERVERS: ReadonlySet<string> = new Set([
   BEATRICE_HELPER_MCP_SERVER,
   BEATRICE_DOCS_MCP_SERVER,
   BEATRICE_MCP_MANAGEMENT_MCP_SERVER,
+  ORCA_CONTROL_MCP_SERVER,
+  ORCA_WORKER_BRIDGE_MCP_SERVER,
 ]);
 
 /**
@@ -101,9 +108,29 @@ const DISABLED_HINTS: Record<string, string> = {
   // 自定义 MCP 管理跟 scheduler / xdt_helper 一样是 essential(这套 CRUD 本来就没有
   // 独立开关,配了就生效),用户没有关它的开关 —— 这条正常打不到,只在 registry
   // 异常时兜底,同样不能写成「去设置里打开」。
+  [ORCA_CONTROL_MCP_SERVER]:
+    '用户当前关闭了协同模式(设置 →「内置工具」→「协同模式」)。请如实转告用户,不要重试。',
+  [ORCA_WORKER_BRIDGE_MCP_SERVER]:
+    '用户当前关闭了协同模式(设置 →「内置工具」→「协同模式」)。请如实转告用户,不要重试。',
   [BEATRICE_MCP_MANAGEMENT_MCP_SERVER]:
     '自定义 MCP 管理能力当前不可用(桌面端未就绪)。请如实转告用户,不要重试。',
 };
+
+/**
+ * 协同的开关闸门。provider 层为本机会话保工具面稳定(keepOrcaProviderStable),
+ * isEnabled 恒真,不反映开关;透传以这里为准,与 SSH 远端会话同口径只读用户级开关
+ * (awb:// 工作目录不在本机 fs 上,项目级配置无从读起)。未注册时视为关。
+ */
+let isCollabEnabled: () => boolean = () => false;
+
+export function setDesktopMcpProxyCollabGate(gate: () => boolean): void {
+  isCollabEnabled = gate;
+}
+
+function isServerGateOpen(provider: LiziMcpProvider, server: string, ctx: LiziMcpSessionContext): boolean {
+  if (ORCA_MCP_SERVERS.has(server) && !isCollabEnabled()) return false;
+  return provider.isEnabled?.(ctx) ?? true;
+}
 
 export type McpProxyProviderResolver = (name: string) => LiziMcpProvider | undefined;
 
@@ -128,20 +155,25 @@ export function isDesktopMcpProxyEnabled(
   if (!isProxyableServer(server)) return false;
   const provider = resolveProvider(server);
   if (!provider) return false;
-  const ctx = buildSessionContext(opts.sessionId, opts);
-  return provider.isEnabled?.(ctx) ?? true;
+  return isServerGateOpen(provider, server, buildSessionContext(opts.sessionId, opts));
 }
 
 interface ProxyEntry {
   client: Client;
+  /** server 实例经 getSessionContext 读的就是它;协同身份每次调用前就地刷新。 */
+  ctx: LiziMcpSessionContext;
   dispose: () => Promise<void>;
 }
 
-/** key = `${sessionId}::${server}`。会话结束时按 sessionId 前缀清理。 */
+/**
+ * key = `${sessionId}::${server}::${根代理与否}`。会话结束时按 sessionId 前缀清理。
+ * 调用者类别进 key:实例的 ctx 在第一次调用时定下,codex 根 thread 与子代理 thread
+ * 同属一个会话,共用一个实例会把前一次调用的身份借给后一次。
+ */
 const entries = new Map<string, Promise<ProxyEntry>>();
 
-function entryKey(sessionId: string, server: string): string {
-  return `${sessionId}::${server}`;
+function entryKey(ctx: LiziMcpSessionContext, server: string): string {
+  return `${ctx.sessionId ?? ''}::${server}::${ctx.mcpCallerAttested ? 'root' : 'unattested'}`;
 }
 
 /**
@@ -225,7 +257,7 @@ async function ensureEntry(
   ctx: LiziMcpSessionContext,
   server: string,
 ): Promise<ProxyEntry> {
-  const key = entryKey(ctx.sessionId ?? '', server);
+  const key = entryKey(ctx, server);
   const existing = entries.get(key);
   if (existing) return existing;
 
@@ -246,6 +278,7 @@ async function ensureEntry(
     await client.connect(clientTransport);
     return {
       client,
+      ctx,
       dispose: async () => {
         try {
           await client.close();
@@ -291,7 +324,7 @@ export async function handleDesktopMcpProxy(
   }
   const ctx = buildSessionContext(sessionId, opts);
   // 每次调用现问一次闸门:用户中途关掉浏览器自动化, 已存活的会话也要立刻被拒。
-  if (provider.isEnabled && !provider.isEnabled(ctx)) {
+  if (!isServerGateOpen(provider, server, ctx)) {
     return failure(
       'CAPABILITY_DISABLED',
       DISABLED_HINTS[server] ?? `用户当前关闭了这项能力(${server})。请如实转告用户,不要重试。`,
@@ -307,7 +340,7 @@ export async function handleDesktopMcpProxy(
       `mcp proxy ${server} connect`,
     );
   } catch (err) {
-    const key = entryKey(sessionId, server);
+    const key = entryKey(ctx, server);
     if (entries.get(key) === pending) entries.delete(key);
     void pending
       .then((late) => late.dispose())
@@ -318,6 +351,11 @@ export async function handleDesktopMcpProxy(
     const ms = Date.now() - started;
     log.warn('proxy entry setup failed', { server, sessionId, op, ms, message });
     return failure('HOST_NOT_READY', message);
+  }
+
+  // 协同身份随 start_team / 建 Worker 变化,会话起点拍下的快照会过期:每次现读库。
+  if (ORCA_MCP_SERVERS.has(server)) {
+    entry.ctx.vendorOptions = await readSessionOrcaVendorOptions(sessionId);
   }
 
   try {

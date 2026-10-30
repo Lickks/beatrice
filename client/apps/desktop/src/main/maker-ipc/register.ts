@@ -681,6 +681,7 @@ import {
 } from '../../shared/awbProfile.js';
 import { AWB_PROVIDER_ID, toAwbCatalogAgent } from '../../shared/awbRemoteCatalog.js';
 import { ensureAwbModelCatalogSnapshot, fetchAwbAgentModels } from '../awb/serverAgentModels.js';
+import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
 import {
   MODEL_UNAVAILABLE_REASON,
   resolveModelUnavailableReason,
@@ -11230,6 +11231,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     getWorkerDefaults: getWorkerDefaultsFromNewMaker,
     getWorkerPermissionMode: getWorkerPermissionModeFromCreationPrefs,
     getAvailableModels: (agent) => maker.getCapabilities(agent).availableModels,
+    getAwbCatalogModelIds: async (agent) => {
+      if (agent !== 'claude-code' && agent !== 'codex') return null;
+      await ensureAwbModelCatalogSnapshot(agent);
+      return getAwbModelIdsSnapshot(agent);
+    },
     getProviderRoutingContext,
     readClaudeApiKey,
     reserveWorkerCreation,
@@ -11765,9 +11771,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         const agents: AgentKind[] = agent ? [agent] : ['codex', 'claude-code', 'pi'];
         const result: Record<string, Array<{ id: string; label: string }>> = {};
         for (const a of agents) {
-          const caps = maker.getCapabilities(a);
           // key 必须区分 pi,否则 pi 模型会被塞进 claude_code 键与 CC 模型混淆。
           const key = a === 'codex' ? 'codex' : a === 'pi' ? 'pi' : 'claude_code';
+          // 产品模式只有 AWB / SSH 项目,Worker 的模型只来自 Server 目录(没有 Pi)。
+          if (isAwbProductModeEnabled()) {
+            if (a === 'pi') continue;
+            const models = await fetchAwbAgentModels(a);
+            result[key] = models.map((m) => ({ id: m.id, label: m.displayName }));
+            continue;
+          }
+          const caps = maker.getCapabilities(a);
           result[key] = caps.availableModels.map((m) => ({ id: m.id, label: m.displayName }));
         }
         return { ok: true, ...result };

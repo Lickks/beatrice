@@ -774,6 +774,14 @@ export const BEATRICE_DOCS_MCP_SERVER = 'beatrice_docs';
 export const BEATRICE_MCP_MANAGEMENT_MCP_SERVER = 'beatrice_mcp';
 
 /**
+ * 协同(Orca)的两个 server 名:Lead 控制面与 Worker 回报通道。AWB 会话经回连型
+ * 代理 bundle 透传回桌面执行(名字不进 CALLBACK_MCP_SERVERS:0.0.27 起 daemon 按
+ * bundle 路径识别回连调用,不看名单)。
+ */
+export const ORCA_CONTROL_MCP_SERVER = 'cindy_orca';
+export const ORCA_WORKER_BRIDGE_MCP_SERVER = 'orca_worker_bridge';
+
+/**
  * 回连型 bundle 的 MCP server 名集合。daemon 按这个名单注入回连坐标 env
  * (socket + sessionId), desktop 按同一名单注入 stdio 配置。加新能力只改这里。
  */

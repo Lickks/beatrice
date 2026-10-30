@@ -21,6 +21,11 @@ vi.mock('../../logger.js', () => ({
   }),
 }));
 
+const orcaRole = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+vi.mock('../../localDb/orcaTeamStore.js', () => ({
+  readSessionOrcaVendorOptions: vi.fn(async () => orcaRole.current),
+}));
+
 import {
   BEATRICE_ISSUE_MCP_SERVER,
   CALLBACK_MCP_SERVERS,
@@ -32,6 +37,7 @@ import {
   disposeDesktopMcpProxySession,
   handleDesktopMcpProxy,
   isDesktopMcpProxyEnabled,
+  setDesktopMcpProxyCollabGate,
   setDesktopMcpProxyProviderResolver,
   setProxyableCustomMcpIds,
 } from '../desktopMcpProxy.js';
@@ -81,6 +87,8 @@ function buildProvider(opts: {
 beforeEach(() => {
   setDesktopMcpProxyProviderResolver(() => undefined);
   setProxyableCustomMcpIds(() => new Set());
+  setDesktopMcpProxyCollabGate(() => false);
+  orcaRole.current = {};
 });
 
 describe('handleDesktopMcpProxy', () => {
@@ -235,7 +243,7 @@ describe('handleDesktopMcpProxy', () => {
     setDesktopMcpProxyProviderResolver(() => provider as never);
 
     const result = await handleDesktopMcpProxy(
-      { sessionId: 's-4', server: 'cindy_orca', op: 'listTools' },
+      { sessionId: 's-4', server: 'cindy_feishu_bot', op: 'listTools' },
       { workingDir: 'awb://demo', agentKind: 'claude-code', remoteHostId: 'awb' },
     );
 
@@ -403,7 +411,7 @@ describe('isDesktopMcpProxyEnabled', () => {
     expect(isDesktopMcpProxyEnabled('beatrice_browser', { sessionId: 's', workingDir: '', agentKind: 'claude-code', remoteHostId: undefined })).toBe(false);
     const { provider } = buildProvider({ enabled: () => true });
     setDesktopMcpProxyProviderResolver(() => provider as never);
-    expect(isDesktopMcpProxyEnabled('cindy_orca', { sessionId: 's', workingDir: '', agentKind: 'claude-code', remoteHostId: undefined })).toBe(false);
+    expect(isDesktopMcpProxyEnabled('cindy_feishu_bot', { sessionId: 's', workingDir: '', agentKind: 'claude-code', remoteHostId: undefined })).toBe(false);
   });
 
   /**
@@ -507,4 +515,96 @@ describe('记忆 scope key 与提示词侧同源', () => {
       disposeDesktopMcpProxySession(sessionId);
     });
   }
+});
+
+/**
+ * 协同(Orca)经透传给 AWB 会话用:开关看用户级 collab,身份每次调用现读库
+ * (start_team 之后同一会话会从无角色变成 Lead),根代理证明不跨调用者类别复用。
+ */
+describe('协同 server 透传', () => {
+  /** 工具在调用时经 getSessionContext 读身份 —— 与真实 cindy_orca 的读法一致。 */
+  function buildOrcaProvider() {
+    let built = 0;
+    return {
+      builtCount: () => built,
+      provider: {
+        name: 'cindy_orca',
+        isEnabled: () => true,
+        toClaudeSdkConfig: (ctx: LiziMcpSessionContext) => {
+          built += 1;
+          const server = new McpServer({ name: 'cindy_orca', version: '1.0.0' });
+          server.tool('whoami', 'who', {}, async () => {
+            const live = ctx.getSessionContext?.() ?? ctx;
+            return {
+              content: [{
+                type: 'text' as const,
+                text: JSON.stringify({ role: live.vendorOptions?.orcaRole ?? null, root: live.mcpCallerAttested === true }),
+              }],
+            };
+          });
+          return { type: 'sdk', name: 'cindy_orca', instance: server };
+        },
+      },
+    };
+  }
+
+  async function whoami(sessionId: string, rootCallerAttested: boolean) {
+    const result = await handleDesktopMcpProxy(
+      { sessionId, server: 'cindy_orca', op: 'callTool', params: { name: 'whoami', arguments: {} } },
+      {
+        workingDir: 'awb://demo',
+        agentKind: 'codex',
+        remoteHostId: 'awb',
+        ...(rootCallerAttested ? { rootCallerAttested: true } : {}),
+      },
+    );
+    if (!result.ok) throw new Error(result.message);
+    const payload = result.payload as { content: Array<{ text: string }> };
+    return JSON.parse(payload.content[0]!.text) as { role: string | null; root: boolean };
+  }
+
+  it('collab 关着时不注入、调用被拒;打开后两个 server 都放行', async () => {
+    const { provider } = buildOrcaProvider();
+    setDesktopMcpProxyProviderResolver(() => provider as never);
+    const args = { sessionId: 's-orca-gate', workingDir: 'ssh://web-1/srv/app', agentKind: 'claude-code', remoteHostId: 'awb' };
+
+    expect(isDesktopMcpProxyEnabled('cindy_orca', args)).toBe(false);
+    const denied = await handleDesktopMcpProxy({ sessionId: 's-orca-gate', server: 'cindy_orca', op: 'listTools' }, args);
+    expect(denied.ok).toBe(false);
+    if (denied.ok) throw new Error('unreachable');
+    expect(denied.errorCode).toBe('CAPABILITY_DISABLED');
+    expect(denied.message).toContain('协同模式');
+
+    setDesktopMcpProxyCollabGate(() => true);
+    expect(isDesktopMcpProxyEnabled('cindy_orca', args)).toBe(true);
+    expect(isDesktopMcpProxyEnabled('orca_worker_bridge', args)).toBe(true);
+  });
+
+  it('身份每次调用现读:start_team 之后同一个实例看到 Lead', async () => {
+    setDesktopMcpProxyCollabGate(() => true);
+    const { provider, builtCount } = buildOrcaProvider();
+    setDesktopMcpProxyProviderResolver(() => provider as never);
+    try {
+      expect((await whoami('s-orca-role', true)).role).toBeNull();
+      orcaRole.current = { orcaRole: 'lead', orcaLeadSessionId: 's-orca-role' };
+      expect((await whoami('s-orca-role', true)).role).toBe('lead');
+      expect(builtCount()).toBe(1);
+    } finally {
+      disposeDesktopMcpProxySession('s-orca-role');
+    }
+  });
+
+  it('根代理与未证明的调用各用各的实例,证明不会被借走', async () => {
+    setDesktopMcpProxyCollabGate(() => true);
+    const { provider, builtCount } = buildOrcaProvider();
+    setDesktopMcpProxyProviderResolver(() => provider as never);
+    try {
+      expect((await whoami('s-orca-caller', true)).root).toBe(true);
+      expect((await whoami('s-orca-caller', false)).root).toBe(false);
+      expect((await whoami('s-orca-caller', true)).root).toBe(true);
+      expect(builtCount()).toBe(2);
+    } finally {
+      disposeDesktopMcpProxySession('s-orca-caller');
+    }
+  });
 });

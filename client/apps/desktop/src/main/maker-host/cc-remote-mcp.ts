@@ -27,38 +27,7 @@ import {
   withMcpRouteIdentity,
 } from '../mcp-integrations/codexHttpBridge.js';
 import { getRemoteMcpBridgeToken } from '../mcp-integrations/remoteMcpBridgeToken.js';
-import { getSessionOrcaRole, getWorkerLink } from '../localDb/orcaTeamStore.js';
-
-/**
- * cc remote 的 MCP session ctx 合成:与 synthesizeOrcaVendorOptionsFromDb
- * (maker-ipc/orcaSessionStartOptions.ts) 同一语义,但这里不能反向依赖
- * maker-ipc,按 orcaTeamStore 直接合成 lead/worker 两分支。
- */
-export async function synthesizeCcRemoteVendorOptions(
-  sessionId: string,
-): Promise<Record<string, unknown>> {
-  try {
-    const role = await getSessionOrcaRole(sessionId);
-    if (role === 'lead') {
-      return { orcaRole: 'lead', orcaLeadSessionId: sessionId };
-    }
-    if (role === 'worker') {
-      const link = await getWorkerLink({ workerSessionId: sessionId });
-      if (link) {
-        return {
-          orcaRole: 'worker',
-          orcaWorkflowId: link.teamId,
-          orcaLeadSessionId: link.leadSessionId,
-          orcaWorkerId: link.workerId,
-          orcaWorkerSessionId: sessionId,
-        };
-      }
-    }
-  } catch {
-    // 非 orca session 或 DB 未就绪:空 vendorOptions,控制类工具按无角色拒绝。
-  }
-  return {};
-}
+import { readSessionOrcaVendorOptions } from '../localDb/orcaTeamStore.js';
 
 export interface CcRemoteHttpMcpDeps {
   ensureBridgeStarted: () => Promise<{
@@ -172,7 +141,7 @@ export async function buildCcRemoteHttpMcpServers(
     // 的 alive query, 协同 MCP 持续 401 (codex-connector R21 P2)。
     return { ...empty, needsFreshStart: names.length > 0 };
   }
-  const synthesize = deps.synthesizeVendorOptions ?? synthesizeCcRemoteVendorOptions;
+  const synthesize = deps.synthesizeVendorOptions ?? readSessionOrcaVendorOptions;
   const ctx = {
     agentKind: 'claude-code' as const,
     sessionId: args.sessionId,

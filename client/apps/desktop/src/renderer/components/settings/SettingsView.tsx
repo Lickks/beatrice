@@ -350,15 +350,13 @@ export function SettingsView() {
                     内部按 EXPERIMENTAL_FEATURES 注册表渲染; admin-only 项对非 admin 用户
                     自动跳过。如果当前没有任何可见 feature, ExperimentalSection 自身返回 null,
                     section 容器仍占位 (空 padding) — 不显示空标题。 */}
-                {!isAwbProductModeEnabled() && (
-                  <section
-                    id="settings-collaboration"
-                    className="py-[18px]"
-                    aria-label={t('settings.sections.collaboration')}
-                  >
-                    <CollaborationSection />
-                  </section>
-                )}
+                <section
+                  id="settings-collaboration"
+                  className="py-[18px]"
+                  aria-label={t('settings.sections.collaboration')}
+                >
+                  <CollaborationSection />
+                </section>
 
                 {!isAwbProductModeEnabled() && (
                   <section

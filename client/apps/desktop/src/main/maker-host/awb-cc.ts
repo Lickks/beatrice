@@ -31,6 +31,8 @@ import {
   BEATRICE_MEMORY_MCP_SERVER,
   BEATRICE_PROXY_BUNDLE_PATH,
   BEATRICE_SCHEDULER_MCP_SERVER,
+  ORCA_CONTROL_MCP_SERVER,
+  ORCA_WORKER_BRIDGE_MCP_SERVER,
   type ApprovalRequestParams,
   type ApprovalRequestResult,
   type IssueSubmitParams,
@@ -139,6 +141,8 @@ export const PROXIED_DESKTOP_CAPABILITIES: readonly string[] = [
   BEATRICE_HELPER_MCP_SERVER,
   BEATRICE_DOCS_MCP_SERVER,
   BEATRICE_MCP_MANAGEMENT_MCP_SERVER,
+  ORCA_CONTROL_MCP_SERVER,
+  ORCA_WORKER_BRIDGE_MCP_SERVER,
 ];
 
 let getAwbCustomStdioMcpIds: () => readonly string[] = () => [];
@@ -554,10 +558,10 @@ export async function openAwbCcQueryFactory(opts: {
       args: beatriceTeamMcpArgs(sessionId),
     };
   }
-  // 桌面能力(浏览器/电脑/本机命令/Scheduler/Helper/文档工具/自定义 MCP 管理):
+  // 桌面能力(浏览器/电脑/本机命令/Scheduler/Helper/文档工具/自定义 MCP 管理/协同):
   // 只在用户开着对应开关时注入。关着时整个不出现 —— 让模型看见一个只会回
   // CAPABILITY_DISABLED 的工具面毫无意义。电脑自动化默认就是关的,所以多数
-  // 会话不会看到全部七个。
+  // 会话不会看到全部。
   const injectedCapabilities: string[] = [];
   for (const capability of PROXIED_DESKTOP_CAPABILITIES) {
     if (
@@ -588,7 +592,7 @@ export async function openAwbCcQueryFactory(opts: {
   // 已经把它们的原始配置(真实 command/args/env)写进了 incomingMcp——那条配置
   // 假设"运行在跟目标应用同一台机器上",原样交给执行节点会在容器里 spawn 一个
   // 连不到用户任何东西的空进程。这里按 id 覆写成回连型代理 bundle 调用,和内置
-  // 七个能力走同一条通道,只是"配了就生效",不需要额外开关。远程(http/sse)MCP
+  // 能力走同一条通道,只是"配了就生效",不需要额外开关。远程(http/sse)MCP
   // 保持原配置,由 Server 上的引擎直连。
   for (const id of getAwbCustomStdioMcpIds()) {
     incomingMcp[id] = {

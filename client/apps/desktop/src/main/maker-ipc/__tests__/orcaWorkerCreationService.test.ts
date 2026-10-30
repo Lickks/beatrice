@@ -1,5 +1,11 @@
 import type { AgentKind } from '@cindy/maker-core';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const productMode = vi.hoisted(() => ({ on: false }));
+vi.mock('../../../shared/awbProductMode', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../shared/awbProductMode')>()),
+  isAwbProductModeEnabled: () => productMode.on,
+}));
 
 import {
   buildNoProviderMessage,
@@ -94,6 +100,7 @@ function createDeps(overrides: Partial<OrcaWorkerCreationDeps> = {}) {
     })),
     getWorkerDefaults: vi.fn(() => ({})),
     getWorkerPermissionMode: vi.fn(() => 'auto' as const),
+    getAwbCatalogModelIds: vi.fn(async (): Promise<string[] | null> => null),
     getAvailableModels: vi.fn((agent: AgentKind) => (
       agent === 'codex'
         ? [
@@ -2387,3 +2394,89 @@ describe('SSH remote worker model/provider compatibility gate (R23 P2)', () => {
       message: expect.stringContaining('not available for SSH remote workers'),
     });
   });
+
+/**
+ * 产品模式的 AWB / SSH 项目 Lead:模型只认 Server 目录,本机供应商与路由不参与
+ * (本机供应商目录在产品模式下是空的,走原路径会一律报「没有供应商」)。
+ */
+describe('AWB-backed lead in product mode', () => {
+  afterEach(() => {
+    productMode.on = false;
+  });
+
+  const awbLead = (workingDir: string, agentKind: AgentKind = 'claude-code') => vi.fn(async () => ({
+    id: 'lead-1',
+    agentKind,
+    workingDir,
+    model: 'claude-opus-5-5',
+    effort: 'high',
+    permissionMode: 'default',
+    fastMode: false,
+    providerId: null,
+    remoteHostId: 'awb',
+  }));
+
+  const noLocalProviders = () => vi.fn(async () => providerRoutingContext({ 'claude-code': [], codex: [] }));
+
+  it.each(['awb://demo', 'ssh://web-1/srv/app'])('%s:Claude Lead 派 Codex Worker,模型取 Server 目录,不看本机供应商', async (workingDir) => {
+    productMode.on = true;
+    const { deps, service } = createDeps({
+      getLeadSessionRow: awbLead(workingDir),
+      getProviderRoutingContext: noLocalProviders(),
+      getAwbCatalogModelIds: vi.fn(async (agent: AgentKind) => (agent === 'codex' ? ['gpt-6-sol', 'gpt-6'] : ['claude-opus-5-5'])),
+    });
+
+    const result = await service.createWorker({ leadSessionId: 'lead-1', role: 'developer', label: 'impl', agent: 'codex' });
+
+    expect(result).toMatchObject({ ok: true, resolved: { agent: 'codex', model: 'gpt-6-sol', providerId: null } });
+    expect(deps.getProviderRoutingContext).not.toHaveBeenCalled();
+    expect(deps.buildCreateOptsWithStderr).toHaveBeenCalledWith(expect.objectContaining({
+      agentKind: 'codex',
+      workingDir,
+      remoteHostId: 'awb',
+      model: 'gpt-6-sol',
+      providerId: null,
+      orcaRole: 'worker',
+    }));
+  });
+
+  it('显式模型不在 Server 目录里时拒绝,并列出可选项', async () => {
+    productMode.on = true;
+    const { deps, service } = createDeps({
+      getLeadSessionRow: awbLead('awb://demo'),
+      getAwbCatalogModelIds: vi.fn(async () => ['gpt-6-sol']),
+    });
+
+    const result = await service.createWorker({ leadSessionId: 'lead-1', role: 'developer', label: 'impl', agent: 'codex', model: 'gpt-5.5' });
+
+    expect(result).toMatchObject({ ok: false, errorCode: 'INVALID_PARAMS' });
+    if (result.ok) throw new Error('unreachable');
+    expect(result.message).toContain('gpt-6-sol');
+    expect(deps.bootstrapSession).not.toHaveBeenCalled();
+  });
+
+  it('同引擎 Worker 继承 Lead 的模型与 effort', async () => {
+    productMode.on = true;
+    const { deps, service } = createDeps({
+      getLeadSessionRow: awbLead('awb://demo'),
+      getAwbCatalogModelIds: vi.fn(async () => ['claude-sonnet-5-5', 'claude-opus-5-5']),
+    });
+
+    await service.createWorker({ leadSessionId: 'lead-1', role: 'reviewer', label: 'rev', agent: 'claude-code' });
+
+    expect(deps.buildCreateOptsWithStderr).toHaveBeenCalledWith(expect.objectContaining({
+      model: 'claude-opus-5-5',
+      effort: 'high',
+    }));
+  });
+
+  it('读不到 Server 目录时如实失败,不落回本机供应商', async () => {
+    productMode.on = true;
+    const { deps, service } = createDeps({ getLeadSessionRow: awbLead('awb://demo') });
+
+    const result = await service.createWorker({ leadSessionId: 'lead-1', role: 'developer', label: 'impl', agent: 'codex' });
+
+    expect(result).toMatchObject({ ok: false, errorCode: 'INVALID_PARAMS' });
+    expect(deps.bootstrapSession).not.toHaveBeenCalled();
+  });
+});

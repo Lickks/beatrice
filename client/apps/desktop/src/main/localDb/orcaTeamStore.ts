@@ -444,6 +444,37 @@ export async function getSessionOrcaRole(sessionId: string): Promise<OrcaRole | 
 }
 
 /**
+ * 按库里的 role/link 合成协同 MCP 的 vendorOptions。给拿不到会话启动参数的调用方用
+ * (SSH 远端 cc 的 HTTP 桥、AWB 会话的桌面能力透传)。与 maker-ipc 的
+ * synthesizeOrcaVendorOptionsFromDb 同一语义,那边改的是建会话参数。
+ */
+export async function readSessionOrcaVendorOptions(
+  sessionId: string,
+): Promise<Record<string, unknown>> {
+  try {
+    const role = await getSessionOrcaRole(sessionId);
+    if (role === 'lead') {
+      return { orcaRole: 'lead', orcaLeadSessionId: sessionId };
+    }
+    if (role === 'worker') {
+      const link = await getWorkerLink({ workerSessionId: sessionId });
+      if (link) {
+        return {
+          orcaRole: 'worker',
+          orcaWorkflowId: link.teamId,
+          orcaLeadSessionId: link.leadSessionId,
+          orcaWorkerId: link.workerId,
+          orcaWorkerSessionId: sessionId,
+        };
+      }
+    }
+  } catch {
+    // 非 orca session 或 DB 未就绪:空 vendorOptions,控制类工具按无角色拒绝。
+  }
+  return {};
+}
+
+/**
  * 设置 worker 的 task status。**`status === 'running'` 时会同时清掉 `idleSince`**
  * (idle→running 唤醒收敛点, 见 review F3)。其他状态切换不动 `idleSince`,
  * 调用方若需要显式 set/clear, 直接走 db.update。

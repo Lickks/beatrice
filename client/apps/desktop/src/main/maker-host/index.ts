@@ -164,7 +164,7 @@ import {
   resetCustomMcpRegistry,
 } from '../mcp-integrations/custom-mcp-registry.js';
 import { cleanupComputerDriverSession } from '../mcp-integrations/computer.js';
-import { setDesktopMcpProxyProviderResolver } from '../mcp-integrations/desktopMcpProxy.js';
+import { setDesktopMcpProxyCollabGate, setDesktopMcpProxyProviderResolver } from '../mcp-integrations/desktopMcpProxy.js';
 import { setCustomStdioMcpResolver } from '../mcp-integrations/customMcpStream.js';
 import { CustomMcpProvider } from '../mcp-integrations/custom-mcp-provider.js';
 import { setAwbCustomStdioMcpIds } from './awb-cc.js';
@@ -978,6 +978,7 @@ export function getMaker(): Maker {
     ];
     // AWB 会话的能力型 MCP(beatrice_browser)由节点透传回桌面执行 —— 复用上面这份
     // 已带 plugin gate 的 provider, 工具面因此只有一个事实源。
+    setDesktopMcpProxyCollabGate(() => getPluginRegistry().isEnabled('collab'));
     setDesktopMcpProxyProviderResolver((name) => {
       // 透传只对能出 Claude SDK 配置的 provider 成立(McpProvider 的这个方法是可选的)。
       const provider = claudeMcpProviders.find((candidate) => candidate.name === name);
