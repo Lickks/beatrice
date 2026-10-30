@@ -37,6 +37,26 @@ _DEFAULT_NPM_REGISTRIES = ("https://registry.npmjs.org", "https://registry.npmmi
 _DEFAULT_ENGINE_BINARIES = {ENGINE_CLAUDE: "claude", ENGINE_CODEX: "/opt/awb/codex/packages/standalone/current/codex"}
 
 
+def claude_installation_kind(binary: str | Path | None) -> str:
+    """Classify the executable without invoking it.
+
+    Native installs live outside node_modules (the supported installer uses
+    ~/.local/bin/claude); npm installs resolve into a node_modules tree.
+    """
+    if not binary:
+        return "missing"
+    try:
+        resolved = Path(binary).expanduser().resolve()
+    except OSError:
+        return "unknown"
+    parts = set(resolved.parts)
+    if "node_modules" in parts:
+        return "npm"
+    if resolved.name in {"claude", "claude.exe"}:
+        return "native"
+    return "unknown"
+
+
 class EngineUpdateError(RuntimeError):
     def __init__(self, message: str, code: str = "engine_update_failed") -> None:
         super().__init__(message)
@@ -99,6 +119,7 @@ class EngineRuntimeManager:
         *,
         command_runner: Callable[..., Any] | None = None,
         urlopen: Callable[..., Any] | None = None,
+        claude_binary: str | Path | None = None,
     ) -> None:
         self.root = Path(data_dir) / "engine-runtimes"
         self.root.mkdir(parents=True, exist_ok=True)
@@ -110,6 +131,10 @@ class EngineRuntimeManager:
         self._draining: set[str] = set()
         self._on_progress: Callable[..., None] | None = None
         self._state_path = self.root / "state.json"
+        self.claude_binary = str(claude_binary or "claude")
+        # Tests and embedded callers that omit the path retain the managed npm
+        # updater; the node app passes the resolved executable explicitly.
+        self.claude_installation = claude_installation_kind(claude_binary) if claude_binary else "managed"
         self._state = self._load_state()
         # 进程刚起还没有更新在跑，staging 里只可能是上个进程中途被停留下的半截下载。
         shutil.rmtree(self.root / "staging", ignore_errors=True)
@@ -312,6 +337,12 @@ class EngineRuntimeManager:
         if progress is not None:
             progress(stage="queued")
         with self._update_lock:
+            if engine == ENGINE_CLAUDE and self.claude_installation == "native":
+                self._on_progress = progress
+                try:
+                    return self._apply_native_claude(version, task_id=task_id, takeover=takeover, activate=activate)
+                finally:
+                    self._on_progress = None
             self._on_progress = progress
             self._report(stage="resolving", registry=None, downloaded_bytes=None, total_bytes=None)
             try:
@@ -329,6 +360,48 @@ class EngineRuntimeManager:
                         shutil.rmtree(staged[0], ignore_errors=True)
             finally:
                 self._on_progress = None
+
+    def _apply_native_claude(
+        self, version: str, *, task_id: str | None = None,
+        takeover: Callable[[str], dict[str, Any]] | None = None,
+        activate: Callable[[str, Path], None] | None = None,
+    ) -> dict[str, Any]:
+        """Use Claude's supported updater for native installations.
+
+        Native updater owns the binary and does not expose a safe Beatrice-side
+        atomic symlink rollback, so this path verifies the result in place.
+        """
+        version = _version(version)
+        self._report(stage="native_updating", installation="native")
+        self.begin_drain(ENGINE_CLAUDE)
+        try:
+            takeover_result = takeover(ENGINE_CLAUDE) if takeover is not None else {"stopped_daemons": 0}
+            if not isinstance(takeover_result, dict) or takeover_result.get("ok", True) is False:
+                raise EngineUpdateError("engine takeover failed", "takeover_failed")
+            self._report(stage="native_updating")
+            try:
+                result = self._run(
+                    [self.claude_binary, "--update"], check=False, capture_output=True,
+                    text=True, timeout=600,
+                )
+            except subprocess.TimeoutExpired as error:
+                raise EngineUpdateError("Claude native update timed out", "install_timeout") from error
+            output = f"{getattr(result, 'stdout', '')}\n{getattr(result, 'stderr', '')}".strip()
+            if getattr(result, "returncode", 1) != 0:
+                raise EngineUpdateError(f"Claude native update failed: {output[-1000:]}", "install_failed")
+            self._report(stage="verifying", output=output[-2000:])
+            verify = self._run([self.claude_binary, "--version"], check=False, capture_output=True, text=True, timeout=30)
+            version_output = f"{getattr(verify, 'stdout', '')} {getattr(verify, 'stderr', '')}"
+            if getattr(verify, "returncode", 1) != 0 or version not in version_output:
+                raise EngineUpdateError(f"engine version verification failed for {version}", "verify_failed")
+            return {
+                "ok": True, "engine": ENGINE_CLAUDE, "version": version,
+                "state": "applied", "installation": "native",
+                "stopped_daemons": int(takeover_result.get("stopped_daemons") or 0),
+                "output": output[-2000:], "task_id": task_id,
+            }
+        finally:
+            self.end_drain(ENGINE_CLAUDE)
 
     def _up_to_date(self, engine: str, version: str) -> bool:
         current = self.status()["engines"].get(engine, {}).get("current_version")

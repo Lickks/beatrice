@@ -452,7 +452,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         set_gateway_proxy(gateway_proxy)
 
     from awb_node.engine_update import EngineRuntimeManager, explicit_engine_binaries as explicit_engine_binaries_from_env
-    engine_updates = EngineRuntimeManager(Path(settings.data_dir))
+    claude_binary = os.environ.get("AWB_CLAUDE_BIN") or shutil.which("claude") or "claude"
+    engine_updates = EngineRuntimeManager(Path(settings.data_dir), claude_binary=claude_binary)
     explicit_engine_binaries = explicit_engine_binaries_from_env(os.environ)
     if ENGINE_CLAUDE not in explicit_engine_binaries:
         os.environ["AWB_CLAUDE_BIN"] = str(engine_updates.root / "claude" / "current" / "node_modules" / ".bin" / "claude") if engine_updates.binary_path("claude") else "claude"

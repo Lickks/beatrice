@@ -11,7 +11,7 @@ import os
 
 import pytest
 
-from awb_node.engine_update import EngineRuntimeManager, EngineUpdateError, _version
+from awb_node.engine_update import EngineRuntimeManager, EngineUpdateError, _version, claude_installation_kind
 from awb_node.session.ccmgr import CcMgrHost
 from awb_node.session.codex_host import CodexHost
 from awb_node.session.spawn_locks import OperatorSpawnLocks
@@ -21,6 +21,35 @@ from awb_common.node_ops import NodeOperations, NodeOpsError
 def test_version_rejects_shell_path() -> None:
     with pytest.raises(EngineUpdateError, match="invalid engine version"):
         _version("../../bin/sh")
+
+
+def test_claude_installation_kind_distinguishes_native_and_npm(tmp_path: Path) -> None:
+    native = tmp_path / ".local" / "bin" / "claude"
+    npm = tmp_path / "lib" / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude"
+    native.parent.mkdir(parents=True)
+    npm.parent.mkdir(parents=True)
+    native.write_text("", encoding="utf-8")
+    npm.write_text("", encoding="utf-8")
+    assert claude_installation_kind(native) == "native"
+    assert claude_installation_kind(npm) == "npm"
+
+
+def test_native_claude_update_uses_official_updater(tmp_path: Path) -> None:
+    binary = tmp_path / ".local" / "bin" / "claude"
+    binary.parent.mkdir(parents=True)
+    binary.write_text("", encoding="utf-8")
+    calls: list[list[str]] = []
+
+    def run(args, **kwargs):  # noqa: ANN001, ANN003
+        calls.append(args)
+        if args[-1] == "--version":
+            return subprocess.CompletedProcess(args, 0, stdout="2.1.314 (Claude Code)", stderr="")
+        return subprocess.CompletedProcess(args, 0, stdout="Successfully updated to 2.1.314", stderr="")
+
+    manager = EngineRuntimeManager(tmp_path, claude_binary=binary, command_runner=run)
+    result = manager.apply("claude", "2.1.314", takeover=lambda _: {"stopped_daemons": 1})
+    assert result["installation"] == "native"
+    assert calls == [[str(binary), "--update"], [str(binary), "--version"]]
 
 
 def test_status_starts_empty(tmp_path: Path) -> None:
