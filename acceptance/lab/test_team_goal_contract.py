@@ -1,4 +1,5 @@
-"""Team · 目标委托单：W-966 ~ W-974（第 32 项，ADR-0026）。[双]的两条（W-972 ~ W-974）Claude、Codex 各跑。
+"""Team · 目标委托单：W-966 ~ W-974（第 32 项，ADR-0026）、W-983（开工类唤醒的汇报不算复盘）。
+[双]的几条（W-972 ~ W-974、W-983）Claude、Codex 各跑。
 
 只经控制面 /team/v1 对外接口。建目标、确认计划、继续都会唤醒负责人真起一轮运行：快档的几条只看接口结果，
 每次动作后立刻取消空间里在跑的运行，收尾删团队空间时再兜一次；周档的几条说明写得很死，让模型每一步只做一件可核对的事。
@@ -14,7 +15,7 @@ import pytest
 
 from lab import Cp, Node, acc_name, target_sh
 from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER
-from test_team_goal_flow import goal, wait_for, when
+from test_team_goal_flow import goal, reports, wait_for, when
 from test_team_goals import KEY_RESULTS
 from test_team_project_runs import git_daemon
 from test_team_tools import ENGINES, must, need_docker, new_issue, team, team_space, wait_run
@@ -285,4 +286,35 @@ def test_touching_protected_file_pauses_goal(cp: Cp, me: Node, engine: str) -> N
         assert detail["issue_id"] == issue["id"], detail
         assert inbox_items(me, sid, "goal_paused", gid)
         assert must(team("POST", f"/goals/{gid}/resume", me), "继续")["paused"] is False
+        quiet(me, sid)
+
+
+REPORT_ONCE = ("This is an acceptance test. In every run on this goal do exactly one thing: write one progress report with "
+               "`goal_report_create` (summary `acc-report`, no key result changes), then end the run. Create no issues "
+               "or sub-goals and do not change any key result.")
+
+
+def report_after(node: Node, sid: str, gid: str, before: int) -> dict[str, Any]:
+    """等这个目标多出一份汇报、它的运行都结束。"""
+    return wait_for("数字员工写完这一轮的汇报", when(
+        lambda: goal(node, gid), lambda g: len(reports(g)) > before and goal_runs_settled(node, sid, gid)), timeout=900)
+
+
+@pytest.mark.case("W-983")
+@pytest.mark.weekly
+@pytest.mark.slow(2700)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_reports_from_start_wakes_do_not_count_towards_stall(cp: Cp, me: Node, engine: str) -> None:
+    with team_space(cp, me, engine) as (sid, emp):
+        gid = must(team("POST", f"/spaces/{sid}/goals", me, {
+            "title": acc_name("goal"), "owner_type": "employee", "owner_id": emp["id"], "key_results": KEY_RESULTS,
+            "require_plan_confirm": False, "stall_threshold": 1, "description": REPORT_ONCE}), "建目标")["id"]
+        g = report_after(me, sid, gid, 0)  # 开工那一轮
+        assert (g["stalled"], g["unchanged_reviews"]) == (False, 0), f"开工那轮的汇报算成了复盘: {g['unchanged_reviews']}"
+        must(team("PATCH", f"/goals/{gid}", me, {"constraints": acc_name("constraint")}), "改委托单")
+        g = report_after(me, sid, gid, len(reports(g)))
+        assert (g["stalled"], g["unchanged_reviews"]) == (False, 0), f"改委托单那轮的汇报算成了复盘: {g['unchanged_reviews']}"
+        must(team("POST", f"/goals/{gid}/comments", me, {"content": "acc: write one more progress report now."}), "留言")
+        g = report_after(me, sid, gid, len(reports(g)))
+        assert g["stalled"], f"留言叫醒的汇报没算复盘: unchanged={g['unchanged_reviews']}"
         quiet(me, sid)
