@@ -186,6 +186,7 @@ def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
         "model": run.model,
         "branch_name": run.branch_name,
         "wait_reason": run.wait_reason,
+        "pending_question": (run.context_json or {}).get("pending_question"),
         "failure_reason": run.failure_reason,
         "error": run.error,
         "cancelled_by_type": run.cancelled_by_type,
@@ -884,6 +885,28 @@ class RunService:
             run.last_seen_at = iso()
             return {"status": run.status, "cancel": run.status == "cancelled"}
 
+    def report_question(self, node_id: str, run_id: str, question: dict[str, Any]) -> dict[str, Any]:
+        with self.ctx.session() as session:
+            run = self._node_run(session, node_id, run_id)
+            context = dict(run.context_json or {})
+            context["pending_question"] = question
+            context.pop("question_answer", None)
+            run.context_json = context
+            run.last_seen_at = iso()
+            _publish_run(session, "run:question", {"run_id": run.id, "question": question}, run)
+            return {"status": run.status}
+
+    def poll_question(self, node_id: str, run_id: str) -> dict[str, Any]:
+        with self.ctx.session() as session:
+            run = self._node_run(session, node_id, run_id)
+            context = dict(run.context_json or {})
+            answer = context.pop("question_answer", None)
+            if answer is None:
+                return {"answer": None}
+            context.pop("pending_question", None)
+            run.context_json = context
+            return {"answer": answer}
+
     @staticmethod
     def _apply_report(run: tm.TeamRun, body: dict[str, Any]) -> None:
         """complete / fail 共用：用量、会话、改动文件。"""
@@ -1345,6 +1368,21 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             service.cancel(session, run.id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok(run_view(session, run))
 
+    @router.post("/v1/runs/{run_id}/question")
+    def answer_run_question(run_id: str, body: dict, user: dict = Depends(current_user)) -> Any:
+        """回答数字员工运行中的提问；权限与查看该运行相同，答案经节点长轮询取走。"""
+        with ctx.session() as session:
+            run = _visible_run(session, run_id, user["id"])
+            context = dict(run.context_json or {})
+            if "pending_question" not in context:
+                raise TeamError("run has no pending question", "team_question_not_pending", status=409)
+            if "answer" not in (body or {}):
+                raise TeamError("answer is required", "team_question_answer_required")
+            context["question_answer"] = body.get("answer")
+            run.context_json = context
+            _publish_run(session, "run:question_answered", {"run_id": run.id}, run)
+            return ok({"run_id": run.id, "accepted": True})
+
     @router.post("/v1/employees/{employee_id}/cancel-tasks")
     def cancel_employee_runs(employee_id: str, user: dict = Depends(current_user)) -> Any:
         """停止某员工的全部排队 / 进行中运行（Multica CancelAgentTasks）：照 Multica 要能管这个员工；各任务动态里留痕。"""
@@ -1415,6 +1453,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.post("/node/v1/runs/{run_id}/session")
     def node_session(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
         return ok(service.report_session(_node(request, authorization), run_id, body or {}))
+
+    @router.post("/node/v1/runs/{run_id}/question")
+    def node_question(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
+        return ok(service.report_question(_node(request, authorization), run_id, dict((body or {}).get("question") or {})))
+
+    @router.get("/node/v1/runs/{run_id}/question")
+    def node_question_poll(run_id: str, request: Request, authorization: str | None = Header(default=None)) -> Any:
+        return ok(service.poll_question(_node(request, authorization), run_id))
 
     @router.post("/node/v1/runs/{run_id}/complete")
     def node_complete(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:

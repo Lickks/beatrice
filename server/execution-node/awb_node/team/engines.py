@@ -50,6 +50,8 @@ class TurnSink(Protocol):
 
     def raw_event(self, event: dict[str, Any]) -> None: ...
 
+    def ask_user_question(self, question: dict[str, Any]) -> dict[str, Any]: ...
+
 
 @dataclass
 class TurnRequest:
@@ -262,9 +264,7 @@ class ClaudeTurn:
         if method == "approval/request":
             kind = params.get("kind") or "permission"
             if kind == "ask_user_question":
-                result = {"kind": kind, "behavior": "deny",
-                          "reason": "No human is available during this unattended run. Decide yourself and continue; "
-                                    "if a human decision is required, say so in your issue comment."}
+                result = {"kind": kind, "behavior": "allow", **self.sink.ask_user_question(params)}
             else:
                 result = {"kind": kind, "behavior": "allow"}
         elif method == "subagent/model-access":

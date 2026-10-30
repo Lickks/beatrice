@@ -171,6 +171,26 @@ def test_chat_raw_event_is_replayed_with_full_payload() -> None:
     assert len(message["raw_event"]["message"]["content"][0]["text"]) == 20000
 
 
+def test_running_question_round_trips_through_control_plane() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x)
+    run_id = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "choose"})["run_id"]
+    poll(h)
+    node(h, f"runs/{run_id}/start", {})
+    question = {"kind": "ask_user_question", "questions": [{"question": "Which?", "options": ["A", "B"]}]}
+    node(h, f"runs/{run_id}/question", {"question": question})
+    view = api(h, "GET", f"/v1/runs/{run_id}", x.alice)
+    assert view["pending_question"] == question
+    answered = api(h, "POST", f"/v1/runs/{run_id}/question", x.alice, {"answer": ["B"]})
+    assert answered["accepted"] is True
+    response = h.client.get(f"/team/node/v1/runs/{run_id}/question", headers=h.default_node["headers"])
+    assert response.status_code == 200
+    got = response.json()["result"]
+    assert got == {"answer": ["B"]}
+    assert api(h, "GET", f"/v1/runs/{run_id}", x.alice)["pending_question"] is None
+
+
 def test_failure_reply_only_after_retries_are_exhausted() -> None:
     h = TeamHarness()
     x = setup(h)

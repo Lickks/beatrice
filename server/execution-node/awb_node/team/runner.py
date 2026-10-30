@@ -95,6 +95,22 @@ class CPClient:
             raise CPError(f"control plane unreachable: {error}", "cp_unreachable") from error
         return payload.get("result") if isinstance(payload, dict) else payload
 
+    def get(self, path: str, *, timeout: float = 30.0) -> Any:
+        request = urllib.request.Request(f"{self.base}/team{path}", headers=self._headers(), method="GET")
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                payload = json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as error:
+            try:
+                payload = json.loads(error.read() or b"{}")
+            except ValueError:
+                payload = {}
+            raise CPError(str(payload.get("error") or f"HTTP {error.code}"), str(payload.get("code") or ""), error.code,
+                          payload.get("data")) from error
+        except (urllib.error.URLError, OSError) as error:
+            raise CPError(f"control plane unreachable: {error}", "cp_unreachable") from error
+        return payload.get("result") if isinstance(payload, dict) else payload
+
     def download(self, path: str, target: Path, *, timeout: float = 300.0) -> None:
         request = urllib.request.Request(f"{self.base}/team{path}", headers=self._headers(), method="GET")
         try:
@@ -196,6 +212,17 @@ class MessageSink:
                               "output": "", "output_truncated": False})
             self._first_visible = True
             self._wake.set()
+
+    def ask_user_question(self, question: dict[str, Any]) -> dict[str, Any]:
+        """把引擎反向提问交给控制面，等待桌面回答；节点离线时由调用方按运行恢复。"""
+        self.cp.post(f"/node/v1/runs/{self.run_id}/question", {"question": question})
+        deadline = time.monotonic() + 30 * 60
+        while time.monotonic() < deadline:
+            result = self.cp.get(f"/node/v1/runs/{self.run_id}/question", timeout=35) or {}
+            if result.get("answer") is not None:
+                return {"answer": result["answer"]}
+            time.sleep(1.0)
+        return {"answer": None, "reason": "question_timeout"}
 
     def session(self, session_id: str) -> None:
         self.session_id = session_id
