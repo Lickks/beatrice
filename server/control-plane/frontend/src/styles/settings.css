@@ -43,14 +43,6 @@
 .mp-dirtybar > span { margin-right: auto; }
 
 /* 通用小件 */
-.mp-iconb { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--t3); font-size: 16px; line-height: 1; }
-.mp-iconb:hover:not(:disabled), .mp-iconb[aria-expanded='true'] { background: var(--hover); color: var(--t1); }
-.mp-menu { position: fixed; z-index: 60; min-width: 180px; padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--shadow-menu, 0 4px 16px rgb(0 0 0 / .15)); }
-.mp-menu > button { display: flex; width: 100%; height: auto; min-height: 0; padding: 7px 10px; border: 0; border-radius: 8px; background: none; color: var(--t2); font-size: 13px; font-weight: 400; text-align: left; }
-.mp-menu > button:hover:not(:disabled) { background: var(--hover); color: var(--t1); }
-.mp-menu > button.red { color: var(--bad-fg); }
-.mp-menu > button.div { margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; padding-top: 9px; }
-.mp-menu > button:disabled { opacity: .45; cursor: not-allowed; }
 .mp-hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--t4); }
 .mp-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 0 2px 12px; border-left: 2px solid var(--line-strong); font-size: 13px; color: var(--t2); }
 .mp-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -63,16 +55,20 @@
 .mp-t td.sub { font-size: 13px; color: var(--t3); }
 .mp-t .tag { margin-left: 6px; }
 
-/* 模型目录：列表页 + 详情页 */
+/* 模型目录：列表页 + 右侧详情抽屉 */
 .mp-list-wrap { display: contents; }
 .mp-star { margin-right: 4px; color: var(--warn); font-size: 12px; }
-.mp-dhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
-.mp-dtitle { min-width: 0; }
-.mp-dtitle h2 { margin: 0 0 2px; font-size: 26px; font-weight: 600; line-height: 34px; overflow-wrap: anywhere; }
-.mp-dtitle .tag { margin-left: 8px; font-size: 12px; font-weight: 400; vertical-align: 3px; }
-.mp-dtitle .mono { font-size: 12px; color: var(--t3); }
-.mp-dactions { display: flex; gap: 6px; flex-wrap: wrap; }
-.mp-dfoot { display: flex; flex-direction: column; gap: 4px; margin-top: 24px; }
+.mp-drawer-mask { position: fixed; inset: 0; z-index: 40; background: var(--overlay); animation: fade-in 0.15s ease; }
+.mp-drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 41; display: flex; flex-direction: column; width: min(420px, 100vw); background: var(--card); border-left: 1px solid var(--line); box-shadow: var(--menu); outline: none; animation: mp-drawer-in 0.18s cubic-bezier(0.4, 0, 0.2, 1); }
+@keyframes mp-drawer-in { from { transform: translateX(24px); opacity: 0; } }
+.mp-drawer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 16px 12px; border-bottom: 1px solid var(--line); }
+.mp-drawer-title { min-width: 0; }
+.mp-drawer-title h2 { margin: 0 0 2px; font-size: 18px; font-weight: 600; line-height: 26px; overflow-wrap: anywhere; }
+.mp-drawer-title .tag { margin-left: 8px; font-size: 12px; font-weight: 400; vertical-align: 2px; }
+.mp-drawer-title .mono { font-size: 12px; color: var(--t3); }
+.mp-drawer-body { display: flex; flex-direction: column; gap: 20px; flex: 1; min-height: 0; padding: 16px; overflow: auto; }
+.mp-dactions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mp-dfoot { display: flex; flex-direction: column; gap: 4px; }
 .mp-chips { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .mp-wrap { flex-wrap: wrap; }
 
@@ -93,20 +89,6 @@
 .mp-msub { display: block; font-size: 12px; color: var(--t3); }
 .mp-foot { margin: 0; padding: 12px 0; }
 .mp-matrix tbody tr:hover td { background: var(--hover-soft, var(--card)); }
-
-/* 额度 */
-.mp-default { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap; }
-.mp-default-text { font-size: 14px; color: var(--t2); }
-.mp-default-ctl { display: flex; align-items: center; gap: 8px; }
-.mp-default-ctl input { width: 110px; text-align: right; }
-.mp-default-ctl .unit { font-size: 12px; color: var(--t3); }
-
-.mp-limit { height: 26px; min-height: 0; padding: 0 8px; margin: 0 -8px; border: 0; border-radius: 8px; background: none; color: var(--t1); font-size: 14px; font-weight: 400; font-variant-numeric: tabular-nums; }
-.mp-limit:hover:not(:disabled) { background: var(--hover); }
-.mp-limit:disabled { cursor: default; }
-.mp-limit-edit { display: inline-flex; align-items: center; gap: 6px; }
-.mp-limit-edit input { width: 96px; text-align: right; }
-.mp-bulk-input { width: 110px; }
 
 /* 额度页：本档用量 = 格内填充条 + Token 数 */
 .mp-used { display: inline-flex; align-items: center; gap: 10px; }

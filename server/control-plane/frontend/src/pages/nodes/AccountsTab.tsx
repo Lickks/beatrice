@@ -1,9 +1,9 @@
-import { ReactNode, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { AccountLabel, accountSearchText, useAccountIndex } from "../../components/AccountLabel";
-import { OperatorResourceDetails, bytes, count, daemonTone, diskText, engineSplit, percent, type UserResource } from "../../components/nodeResources";
-import { EmptyState, RelTime, usePersistedState } from "../../components/ui";
-import { IconChevron, IconSearch } from "../../icons";
+import { bytes, count, daemonTone, diskText, engineSplit, percent, pick, type UserResource } from "../../components/nodeResources";
+import { EmptyState, RelTime, StatusDot, usePersistedState } from "../../components/ui";
+import { IconSearch } from "../../icons";
 
 type SortKey = "name" | "cpu" | "memory" | "processes" | "sessions" | "disk" | "daemon" | "activity";
 const SORT_LABEL: Array<[SortKey, string]> = [["name", "账号"], ["daemon", "守护进程"], ["cpu", "CPU"], ["memory", "内存（PSS）"], ["processes", "进程"], ["sessions", "会话"], ["disk", "磁盘 / 配额"], ["activity", "最近活动"]];
@@ -20,11 +20,23 @@ function sortValue(user: UserResource, key: SortKey): string | number {
     default: return user.activity ? new Date(user.activity).getTime() || 0 : 0;
   }
 }
+const NUMERIC = new Set<SortKey>(["cpu", "memory", "processes", "sessions", "disk"]);
 
-/** 逐账号资源表：搜索、排序、展开工作区明细。 */
+/** 守护进程合成一格：每个引擎一个状态点 + 「停 / 运行」，悬停给完整状态。 */
+function Daemons({ user }: { user: UserResource }) {
+  return <span className="nw-dm" title={user.engines.map((item) => `${item.label} 守护进程${item.daemon}`).join(" · ")}>
+    {user.engines.map((item) => <StatusDot key={item.key} tone={daemonTone(item.daemon)}>{item.label}</StatusDot>)}
+  </span>;
+}
+/** 原展开明细里的「工作区磁盘占用」，悬停磁盘列时看。 */
+const workspaceTitle = (user: UserResource) => user.workspaces.length
+  ? user.workspaces.map((item, index) => `${pick(item, "name") || `工作区 ${index + 1}`}  ${pick(item, "path") || "不可用"}  ${bytes(pick(item, "usage_bytes"))}`).join("\n")
+  : "当前没有工作区";
+
+/** 逐账号资源表：搜索、排序，点一行进账号详情。 */
 export default function AccountsTab({ users, collecting, onCollect }: { users: UserResource[]; collecting: boolean; onCollect: () => void }) {
+  const navigate = useNavigate();
   const [sort, setSort] = usePersistedState<{ key: SortKey; dir: "asc" | "desc" }>("node-accounts:sort", { key: "cpu", dir: "desc" });
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("");
   const accounts = useAccountIndex();
   const query = filter.trim().toLowerCase();
@@ -36,37 +48,35 @@ export default function AccountsTab({ users, collecting, onCollect }: { users: U
       return sort.dir === "asc" ? result : -result;
     });
   }, [users, sort, query, accounts]);
-  const toggle = (id: string) => setExpanded((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const head = (key: SortKey, label: string) => <button type="button" className="sortb" onClick={() => setSort({ key, dir: sort.key === key && sort.dir === "desc" ? "asc" : "desc" })}>{label}{sort.key === key ? (sort.dir === "asc" ? " ↑" : " ↓") : ""}</button>;
-  const allOpen = sorted.length > 0 && sorted.every((user) => expanded.has(user.id));
+  const sessionsOf = (user: UserResource) => engineSplit(user, (item) => (item.sessionsAvailable ? item.sessionCount ?? item.sessions.length : null), count);
 
   return <div className="nw-tab">
     <div className="nw-bar">
       <div className="input nw-bar-search"><IconSearch className="ic" /><input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="搜索账号" aria-label="搜索账号" /></div>
       {query && <span className="nw-sub">{sorted.length} / {users.length} 个匹配</span>}
       <span className="sp" />
-      <button type="button" className="secondary sm" onClick={() => setExpanded(allOpen ? new Set() : new Set(sorted.map((user) => user.id)))} disabled={!sorted.length}>{allOpen ? "全部收起" : "全部展开"}</button>
       <button type="button" className="secondary sm" onClick={onCollect} disabled={collecting}>{collecting ? "采集中…" : "立即采集"}</button>
     </div>
-    <div className="nw-acc">
-      <div className="gr th">{SORT_LABEL.map(([key, label]) => <span key={key}>{head(key, label)}</span>)}<span /></div>
-      {sorted.flatMap((user): ReactNode[] => {
-        const open = expanded.has(user.id);
-        return [
-          <div className="gr" key={user.id}>
-            <span className="name"><Link className="link" to={`/operators/${encodeURIComponent(user.id)}`}><AccountLabel op={accounts.get(user.id)} fallback={user.name} /></Link></span>
-            <span className="dm">{user.engines.map((item) => <span className={`badge ${daemonTone(item.daemon)}`} key={item.key} title={`${item.label} 守护进程${item.daemon}`}>{item.label} {item.daemon}</span>)}</span>
-            <span className="c" title={engineSplit(user, (item) => item.cpu, percent)}>{percent(user.cpu)}</span>
-            <span className="c" title={engineSplit(user, (item) => item.memory, bytes)}>{bytes(user.memory)}</span>
-            <span className="c" title={engineSplit(user, (item) => item.processes, count)}>{count(user.processes)}</span>
-            <span className="c">{user.sessionCount === null ? "不可用" : count(user.sessionCount)}</span>
-            <span className="c">{diskText(user)}</span>
-            <span className="c"><RelTime value={user.activity} /></span>
-            <button type="button" className="tg" aria-expanded={open} onClick={() => toggle(user.id)}>{open ? "收起" : "明细"}<IconChevron className={open ? "open" : undefined} /></button>
-          </div>,
-          ...(open ? [<div className="gr detail" key={`${user.id}:detail`}><OperatorResourceDetails user={user} /></div>] : []),
-        ];
-      })}
+    <div className="ltable">
+      <table>
+        <thead><tr>{SORT_LABEL.map(([key, label]) => <th key={key} className={NUMERIC.has(key) ? "r" : undefined}>{head(key, label)}</th>)}</tr></thead>
+        <tbody>
+          {sorted.map((user) => {
+            const to = `/operators/${encodeURIComponent(user.id)}`;
+            return <tr key={user.id} className="clickable" onClick={() => navigate(to)}>
+              <td className="acct"><Link className="link" to={to} onClick={(event) => event.stopPropagation()}><AccountLabel op={accounts.get(user.id)} fallback={user.name} /></Link></td>
+              <td><Daemons user={user} /></td>
+              <td className="r" title={engineSplit(user, (item) => item.cpu, percent)}>{percent(user.cpu)}</td>
+              <td className="r" title={engineSplit(user, (item) => item.memory, bytes)}>{bytes(user.memory)}</td>
+              <td className="r" title={engineSplit(user, (item) => item.processes, count)}>{count(user.processes)}</td>
+              <td className="r" title={sessionsOf(user)}>{user.sessionCount === null ? "不可用" : count(user.sessionCount)}</td>
+              <td className="r" title={workspaceTitle(user)}>{diskText(user)}</td>
+              <td><RelTime value={user.activity} /></td>
+            </tr>;
+          })}
+        </tbody>
+      </table>
       {!users.length && <EmptyState>快照中暂无账号资源数据</EmptyState>}
       {!!users.length && !sorted.length && <EmptyState>没有匹配的账号</EmptyState>}
     </div>

@@ -1,13 +1,14 @@
-// 额度：平台默认的 5 小时 Token 上限 + 逐账号用量与上限（就地改 / 批量改 / 恢复跟随默认）。
+// 额度：逐账号用量与上限。默认上限在关键数字里点开就地改；账号上限在表格里点开就地改；勾选后底部批量条统一设 / 恢复。
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { listTokenQuotas, setOperatorNodeTokenQuota, type TokenQuotaList, type TokenQuotaRow } from "../api";
 import { useAuth } from "../auth";
 import { AccountLabel, accountName, accountSearchText, useAccountIndex } from "../components/AccountLabel";
-import { EmptyState, ErrorBar, Meter, PageBody, PageHeader, Section, Segmented, Stat, Stats, toast, Toolbar } from "../components/ui";
+import { EmptyState, ErrorBar, InlineText, Meter, PageBody, PageHeader, Section, Segmented, Stat, Stats, toast, Toolbar } from "../components/ui";
 import { IconRefresh, IconSearch } from "../icons";
+
+const toTokens = (m: string) => Math.round(Number(m) * 1e6);
 import { errorMessage, notifyErr, saveSettings, tokens, useControlSettings } from "./models/common";
-import QuotaLimitCell, { toTokens } from "./models/QuotaLimitCell";
 
 type Sort = "desc" | "asc" | "name";
 
@@ -17,6 +18,14 @@ const ratioOf = (row: TokenQuotaRow): number | null => {
   return row.token_quota_limit ? (row.token_quota_used / row.token_quota_limit) * 100 : null;
 };
 const sourceOf = (row: TokenQuotaRow) => (row.node_missing ? "未下发到节点" : row.token_quota_5h == null ? "跟随默认" : row.token_quota_5h === 0 ? "单独设置 · 不限" : "单独设置");
+
+/** 就地编辑的输入（百万 Token）→ 上限：空 = 恢复跟随默认，0 = 不限；非法抛错，由 InlineText 报 toast 并回滚。 */
+function parseLimit(text: string): number | null {
+  if (text === "") return null;
+  const m = Number(text);
+  if (!Number.isFinite(m) || m < 0) throw new Error("请输入大于等于 0 的数字（百万 Token），0 为不限，留空恢复跟随默认");
+  return toTokens(text);
+}
 
 /** 本档重置时间：HH:MM · 还有 N 分钟 / N 小时 M 分 */
 function resetText(resetsAt: number | null): string {
@@ -42,13 +51,10 @@ export default function QuotasPage() {
   const [sort, setSort] = useState<Sort>("desc");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [bulkM, setBulkM] = useState("");
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const savedDefaultM = String((settings?.token_quota?.quota_5h ?? 0) / 1e6);
-  const [defaultM, setDefaultM] = useState("");
-  useEffect(() => setDefaultM(savedDefaultM), [savedDefaultM]);
-  const defaultDirty = settings !== null && defaultM !== savedDefaultM;
-  const defaultValid = defaultM.trim() !== "" && Number(defaultM) >= 0;
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -87,17 +93,22 @@ export default function QuotasPage() {
   const usedTotal = rows.reduce((sum, r) => sum + (r.node_missing ? 0 : r.token_quota_used || 0), 0);
   const selectable = shown.filter((r) => !r.node_missing);
   const pickedRows = rows.filter((r) => picked.has(r.user_id));
+  // 勾选被一个个取消到 0 时，批量浮层和里面的数字一起收掉
+  useEffect(() => {
+    if (!pickedRows.length) {
+      setBulkOpen(false);
+      setBulkM("");
+    }
+  }, [pickedRows.length]);
   const allPicked = selectable.length > 0 && selectable.every((r) => picked.has(r.user_id));
 
-  const saveDefault = async () => {
-    if (!token || !defaultValid) return;
-    setBusy(true);
-    const result = await saveSettings(token, { token_quota_5h: toTokens(defaultM) }, "默认 Token 额度已保存");
-    if (result) {
-      setSettings(result);
-      await load();
-    }
-    setBusy(false);
+  const saveDefault = async (text: string) => {
+    if (!token) return;
+    if (text === "" || !Number.isFinite(Number(text)) || Number(text) < 0) throw new Error("默认上限请输入大于等于 0 的数字（百万 Token），0 为不限");
+    const result = await saveSettings(token, { token_quota_5h: toTokens(text) }, "默认 Token 额度已保存");
+    if (!result) throw new Error("默认额度没保存成功，已还原");
+    setSettings(result);
+    await load();
   };
 
   /** 逐个账号写；全部成功才算成功，失败的收集起来一条 toast 报；成功的带撤销。 */
@@ -134,8 +145,7 @@ export default function QuotasPage() {
     try {
       await setOperatorNodeTokenQuota(token, row.user_id, value);
     } catch (e) {
-      notifyErr(`${labelOf(row)} 额度保存失败：admin_operator_node_quota_set · ${errorMessage(e)}`);
-      throw e;
+      throw new Error(`${labelOf(row)} 额度保存失败：admin_operator_node_quota_set · ${errorMessage(e)}`);
     }
     await load();
     toast(value === null ? `${labelOf(row)} 已恢复跟随默认` : value === 0 ? `${labelOf(row)} 已设为不限` : `${labelOf(row)} 上限已设为 ${tokens(value)}`, {
@@ -151,7 +161,12 @@ export default function QuotasPage() {
     });
 
   const resetNote = resetText(resetsAt);
-  const bulkValid = Number(bulkM) > 0;
+  const bulkValid = bulkM.trim() !== "" && Number(bulkM) > 0;
+  const clearPicked = () => {
+    setPicked(new Set());
+    setBulkOpen(false);
+    setBulkM("");
+  };
 
   return (
     <>
@@ -173,28 +188,21 @@ export default function QuotasPage() {
           <Stat label="接近上限" value={nearCount} sub="本档已用 ≥ 80%" onClick={nearCount ? () => setFilter("near") : undefined} />
           <Stat label="单独设置" value={customCount} sub={`其余 ${Math.max(0, rows.length - customCount)} 个跟随默认`} />
           <Stat label="本档已用" value={tokens(usedTotal)} sub="全部账号合计 Token" />
-          <Stat label="默认上限" value={savedDefaultM === "0" ? "不限" : savedDefaultM} unit={savedDefaultM === "0" ? undefined : "M / 5 小时"} />
-        </Stats>
-
-        <Section title="平台默认上限">
-          <div className="mp-default">
-            <span className="mp-default-text">未单独设置的账号都按这个值算，填 0 为不限。</span>
-            <div className="mp-default-ctl">
-              <input
-                type="number"
-                min="0"
-                step="0.1"
-                value={defaultM}
-                aria-label="默认额度（百万 Token / 5 小时）"
-                onChange={(event) => setDefaultM(event.target.value)}
-                onKeyDown={(event) => event.key === "Enter" && defaultDirty && void saveDefault()}
+          <Stat
+            label="默认上限"
+            value={
+              <InlineText
+                value={savedDefaultM}
+                disabled={settings === null || busy}
+                placeholder="百万 Token"
+                display={savedDefaultM === "0" ? "不限" : savedDefaultM}
+                onSave={saveDefault}
               />
-              <span className="unit">百万 Token / 5 小时</span>
-              {defaultDirty && <button type="button" className="quiet" disabled={busy} onClick={() => setDefaultM(savedDefaultM)}>还原</button>}
-              <button type="button" disabled={busy || !defaultDirty || !defaultValid} onClick={() => void saveDefault()}>保存</button>
-            </div>
-          </div>
-        </Section>
+            }
+            unit={savedDefaultM === "0" ? undefined : "M / 5 小时"}
+            sub="点数字修改 · 未单独设置的账号按它算，0 为不限"
+          />
+        </Stats>
 
         <Section title="账号用量" plain>
           <Toolbar end={<span className="toolbar-count">{shown.length === rows.length ? `共 ${rows.length} 个` : `筛出 ${shown.length} / ${rows.length}`}</span>}>
@@ -257,10 +265,21 @@ export default function QuotasPage() {
                       {row.node_missing ? (
                         <span className="muted">未下发到节点</span>
                       ) : (
-                        <QuotaLimitCell override={row.token_quota_5h} effective={row.token_quota_limit} disabled={busy} onSave={(v) => saveOne(row, v)} />
+                        <InlineText
+                          value={row.token_quota_5h != null ? String(row.token_quota_5h / 1e6) : ""}
+                          placeholder="空=跟随默认，0=不限"
+                          disabled={busy}
+                          display={row.token_quota_limit ? tokens(row.token_quota_limit) : "不限"}
+                          onSave={(v) => saveOne(row, parseLimit(v))}
+                        />
                       )}
                     </td>
-                    <td className="sub">{row.node_missing ? "" : sourceOf(row)}</td>
+                    <td className="sub">
+                      {row.node_missing ? "" : sourceOf(row)}
+                      {!row.node_missing && row.token_quota_5h != null && (
+                        <button type="button" className="quiet sm quota-reset" disabled={busy} onClick={() => void saveOne(row, null).catch((e) => notifyErr(errorMessage(e)))}>恢复默认</button>
+                      )}
+                    </td>
                   </tr>
                 );
               })}
@@ -271,22 +290,32 @@ export default function QuotasPage() {
         </Section>
 
         {pickedRows.length > 0 && (
-          <div className="bulk" role="region" aria-label="批量操作">
-            <span>已选 {pickedRows.length} 个账号</span>
-            <input
-              className="mp-bulk-input"
-              type="number"
-              min="0.1"
-              step="0.1"
-              placeholder="百万 Token"
-              aria-label="批量上限（百万 Token）"
-              value={bulkM}
-              onChange={(event) => setBulkM(event.target.value)}
-            />
-            <button type="button" disabled={busy || !bulkValid} onClick={() => void apply(pickedRows, toTokens(bulkM), `上限已设为 ${bulkM}M`).then(() => setPicked(new Set()))}>设置上限</button>
-            <button type="button" className="secondary" disabled={busy} onClick={() => void apply(pickedRows, 0, "已设为不限").then(() => setPicked(new Set()))}>不限</button>
-            <button type="button" className="secondary" disabled={busy} onClick={() => void apply(pickedRows, null, "已恢复跟随默认").then(() => setPicked(new Set()))}>恢复跟随默认</button>
-            <button type="button" className="quiet" onClick={() => setPicked(new Set())}>取消选择</button>
+          <div className="quota-bulk" role="region" aria-label="批量操作">
+            {bulkOpen && (
+              <div className="quota-bulk-pop">
+                <input
+                  autoFocus
+                  type="number"
+                  min="0.1"
+                  step="0.1"
+                  placeholder="百万 Token"
+                  aria-label="批量上限（百万 Token）"
+                  value={bulkM}
+                  onChange={(event) => setBulkM(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && bulkValid && !busy) void apply(pickedRows, toTokens(bulkM), `上限已设为 ${bulkM}M`).then(clearPicked);
+                    if (event.key === "Escape") setBulkOpen(false);
+                  }}
+                />
+                <span className="unit">M / 5 小时</span>
+                <button type="button" disabled={busy || !bulkValid} onClick={() => void apply(pickedRows, toTokens(bulkM), `上限已设为 ${bulkM}M`).then(clearPicked)}>设置</button>
+                <button type="button" className="secondary" disabled={busy} onClick={() => void apply(pickedRows, 0, "已设为不限").then(clearPicked)}>设为不限</button>
+              </div>
+            )}
+            <span className="quota-bulk-n">已选 {pickedRows.length} 个</span>
+            <button type="button" className="secondary" aria-expanded={bulkOpen} disabled={busy} onClick={() => setBulkOpen((open) => !open)}>设上限…</button>
+            <button type="button" className="secondary" disabled={busy} onClick={() => void apply(pickedRows, null, "已恢复跟随默认").then(clearPicked)}>恢复默认</button>
+            <button type="button" className="quiet" onClick={clearPicked}>取消选择</button>
           </div>
         )}
       </PageBody>

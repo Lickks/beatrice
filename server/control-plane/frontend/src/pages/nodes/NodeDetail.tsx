@@ -3,22 +3,21 @@ import { useNavigate } from "react-router-dom";
 import { deleteNode, updateNode } from "../../api";
 import { useAuth } from "../../auth";
 import ConfirmDialog from "../../components/ConfirmDialog";
-import { bytes, count, dotTone, list, normalizeUser, pick, sum } from "../../components/nodeResources";
+import { bytes, count, dotTone, list, normalizeUser, number, pick, sum, time } from "../../components/nodeResources";
 import { nodeStatus } from "../../components/NodeSelect";
-import { Copyable, ErrorBar, Meter, RelTime, Stat, Stats, StatusDot } from "../../components/ui";
+import { Copyable, DetailLayout, ErrorBar, InlineText, Meter, MoreMenu, Prop, PropGroup, RelTime, Stat, Stats, StatusDot, toast } from "../../components/ui";
 import { IconRefresh } from "../../icons";
 import AccountsTab from "./AccountsTab";
-import ConfigTab, { configSyncWarning } from "./ConfigTab";
 import EnginesTab from "./EnginesTab";
 import SessionsTab from "./SessionsTab";
-import { cpuOf, message, ratio, snapshotStale, system, type NodeRow, type Versions } from "./shared";
-import { MoreMenu, Note } from "./widgets";
+import { configSyncWarning, cpuOf, message, ratio, snapshotStale, system, type NodeRow, type Versions } from "./shared";
+import { Note } from "./widgets";
 
-export type Tab = "accounts" | "sessions" | "engines" | "config";
+export type Tab = "accounts" | "sessions" | "engines";
 export const TABS: Array<{ id: Tab; label: string }> = [
-  { id: "accounts", label: "账号" }, { id: "sessions", label: "会话" }, { id: "engines", label: "引擎与认证" }, { id: "config", label: "配置" },
+  { id: "accounts", label: "账号" }, { id: "sessions", label: "会话" }, { id: "engines", label: "引擎与认证" },
 ];
-/** 旧链接 ?tab=auth / overview 也要能落到新页签。 */
+/** 旧链接 ?tab=auth 落到「引擎与认证」；其余不认识的值（含已取消的 config / overview）落到默认页签。 */
 export function parseTab(value: string | null): Tab {
   if (value === "auth") return "engines";
   return TABS.find((item) => item.id === value)?.id ?? "accounts";
@@ -55,10 +54,13 @@ export default function NodeDetail({
   const processCount = sum(users.map((user) => user.processes));
   const usersCount = Number(node.users_count || users.length);
   const syncWarning = configSyncWarning(node);
+  const desired = number(node.desired_config_revision), applied = number(node.applied_config_revision);
   const deleteBlock = status.tone === "ok" ? "在线节点不能删除，先停掉节点服务" : usersCount > 0 ? `节点上还有 ${usersCount} 个账号，先迁走` : "";
 
   const collect = async () => { setError(""); await onCollect(); setReloadKey((value) => value + 1); };
-  const rename = async (patch: Record<string, unknown>) => { await updateNode(token!, node.id, patch); await onReload(); };
+  const save = async (patch: { name?: string; public_url?: string }) => { await updateNode(token!, node.id, patch); await onReload(); toast("已保存节点配置"); };
+  const saveName = async (next: string) => { if (!next) throw new Error("节点名称不能为空"); await save({ name: next }); };
+  const savePublicUrl = (next: string) => save({ public_url: next });
   const onDelete = async () => {
     setConfirmDelete(false); setBusy(true); setError("");
     try {
@@ -76,12 +78,16 @@ export default function NodeDetail({
     <header className="nw-dh">
       <div className="nw-dh-main">
         <h2 className="nw-name">
-          <span>{node.name}</span>
+          <InlineText value={node.name} placeholder="未命名" onSave={saveName} />
           <StatusDot tone={dotTone(status.tone)}>{status.label}</StatusDot>
           {stale && <span className="nw-sub" title="超过 30 秒没更新，点「立即采集」重新拉取">快照已过期</span>}
         </h2>
         <div className="nw-addr">
-          {node.public_url ? <Copyable text={node.public_url} /> : <span className="faint">未配置公开地址 · 在「配置」页签填写</span>}
+          <span className="nw-addr-url">
+            <span title="客户端直连节点用这个地址，填错会导致能登录但发不出消息。留空表示未配置。">公开地址</span>
+            <InlineText mono value={node.public_url || ""} placeholder="未配置公开地址 · 点击填写" onSave={savePublicUrl} />
+            {node.public_url && <Copyable text={node.public_url} mono={false}>复制</Copyable>}
+          </span>
           <span>心跳 <RelTime value={node.last_heartbeat_at} /></span>
         </div>
       </div>
@@ -90,37 +96,52 @@ export default function NodeDetail({
         <button type="button" onClick={() => navigate(`/upgrades?node=${encodeURIComponent(node.id)}&action=image`)}>升级…</button>
         <MoreMenu items={[
           { key: "engines", label: "引擎版本与更新", onClick: () => navigate(`/upgrades?node=${encodeURIComponent(node.id)}`) },
-          { key: "delete", label: "删除节点…", danger: true, disabled: !!deleteBlock || busy, reason: deleteBlock, onClick: () => setConfirmDelete(true) },
+          { key: "delete", label: "删除节点…", danger: true, divider: true, disabled: !!deleteBlock || busy, reason: deleteBlock || "处理中…", onClick: () => setConfirmDelete(true) },
         ]} />
       </div>
     </header>
 
-    {(error || row.error || status.warning || (syncWarning && tab !== "config")) && <div className="nw-notes">
+    {(error || row.error || status.warning) && <div className="nw-notes">
       {error && <ErrorBar onRetry={() => void collect()}>{error}</ErrorBar>}
       {row.error && <ErrorBar onRetry={() => void collect()}>运行数据不可用：{row.error}</ErrorBar>}
       <Note value={status.warning} />
-      {syncWarning && tab !== "config" && <Note value={<>{syncWarning} <button type="button" className="nw-link" onClick={() => onTab("config")}>查看配置同步</button></>} />}
     </div>}
 
-    <Stats>
-      <Stat label="CPU" value={pct(cpu)} unit={cpu === null ? undefined : "%"} sub={usage(cpu)} />
-      <Stat label="内存" value={pct(mem.value)} unit={mem.value === null ? undefined : "%"} sub={usage(mem.value, mem.used !== null ? <span>{bytes(mem.used)} / {bytes(mem.total)}</span> : undefined)} />
-      <Stat label="磁盘" value={pct(disk.value)} unit={disk.value === null ? undefined : "%"} sub={usage(disk.value, disk.used !== null ? <span>{bytes(disk.used)} / {bytes(disk.total)}</span> : undefined)} />
-      <Stat label="运行中会话" value={sessionCount === null ? "—" : count(sessionCount)} sub={sessionCount === null ? "不可用" : undefined} onClick={() => onTab("sessions")} />
-      <Stat label="Agent 进程" value={processCount === null ? "—" : count(processCount)} sub={collectedAt ? <>采集于 <RelTime value={String(collectedAt)} /></> : processCount === null ? "不可用" : undefined} onClick={() => onTab("accounts")} />
-    </Stats>
+    <DetailLayout aside={<>
+      <PropGroup title="节点">
+        <Prop label="节点 ID"><Copyable text={node.id} /></Prop>
+        <Prop label="节点镜像版本"><span className="mono">{node.server_version || node.version || "未知"}</span></Prop>
+        <Prop label="创建时间">{time(node.created_at)}</Prop>
+      </PropGroup>
+      <div>
+        <PropGroup title="配置同步">
+          <Prop label="同步状态"><StatusDot tone={syncWarning ? "bad" : "ok"}>{syncWarning ? "未同步" : node.config_sync_status === "failed" ? "失败" : "已同步"}</StatusDot></Prop>
+          <Prop label="配置版本">{applied !== null || desired !== null ? `节点 r${applied ?? "?"} / 目标 r${desired ?? "?"}` : "不可用"}</Prop>
+          <Prop label="最近应用">{node.config_applied_at ? <RelTime value={node.config_applied_at} /> : "不可用"}</Prop>
+        </PropGroup>
+        <Note value={syncWarning} />
+        <Note tone="bare" value="控制面把平台配置下发到节点；没同步完成时该节点上的账号不能迁移。" />
+      </div>
+    </>}>
+      <Stats>
+        <Stat label="CPU" value={pct(cpu)} unit={cpu === null ? undefined : "%"} sub={usage(cpu)} />
+        <Stat label="内存" value={pct(mem.value)} unit={mem.value === null ? undefined : "%"} sub={usage(mem.value, mem.used !== null ? <span>{bytes(mem.used)} / {bytes(mem.total)}</span> : undefined)} />
+        <Stat label="磁盘" value={pct(disk.value)} unit={disk.value === null ? undefined : "%"} sub={usage(disk.value, disk.used !== null ? <span>{bytes(disk.used)} / {bytes(disk.total)}</span> : undefined)} />
+        <Stat label="运行中会话" value={sessionCount === null ? "—" : count(sessionCount)} sub={sessionCount === null ? "不可用" : undefined} onClick={() => onTab("sessions")} />
+        <Stat label="Agent 进程" value={processCount === null ? "—" : count(processCount)} sub={collectedAt ? <>采集于 <RelTime value={String(collectedAt)} /></> : processCount === null ? "不可用" : undefined} onClick={() => onTab("accounts")} />
+      </Stats>
 
-    <nav className="tabs flush" role="tablist">
-      {TABS.map((item) => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={`tab${tab === item.id ? " active" : ""}`} onClick={() => onTab(item.id)}>
-        {item.label}{item.id === "accounts" && users.length > 0 ? <span className="nw-tab-n">{users.length}</span> : null}
-      </button>)}
-    </nav>
+      <nav className="tabs flush" role="tablist">
+        {TABS.map((item) => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={`tab${tab === item.id ? " active" : ""}`} onClick={() => onTab(item.id)}>
+          {item.label}{item.id === "accounts" && users.length > 0 ? <span className="nw-tab-n">{users.length}</span> : null}
+        </button>)}
+      </nav>
 
-    {tab === "accounts" && <AccountsTab users={users} collecting={collecting} onCollect={() => void collect()} />}
-    {tab === "sessions" && <SessionsTab nodeId={node.id} operators={operators} users={users} reloadKey={reloadKey} />}
-    {tab === "engines" && <EnginesTab nodeId={node.id} installed={versions[node.id]} latest={latest} reloadKey={reloadKey}
-      onUpgrade={(engine) => navigate(`/upgrades?node=${encodeURIComponent(node.id)}&engine=${engine}`)} />}
-    {tab === "config" && <ConfigTab node={node} deleteBlock={deleteBlock || (busy ? "处理中…" : "")} onAskDelete={() => setConfirmDelete(true)} onSave={rename} />}
+      {tab === "accounts" && <AccountsTab users={users} collecting={collecting} onCollect={() => void collect()} />}
+      {tab === "sessions" && <SessionsTab nodeId={node.id} operators={operators} users={users} reloadKey={reloadKey} />}
+      {tab === "engines" && <EnginesTab nodeId={node.id} installed={versions[node.id]} latest={latest} reloadKey={reloadKey}
+        onUpgrade={(engine) => navigate(`/upgrades?node=${encodeURIComponent(node.id)}&engine=${engine}`)} />}
+    </DetailLayout>
 
     <ConfirmDialog
       open={confirmDelete}

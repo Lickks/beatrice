@@ -17,7 +17,7 @@ import { accountName } from "../../components/AccountLabel";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import Modal from "../../components/Modal";
 import PasswordModal from "../../components/PasswordModal";
-import { Copyable, ErrorBar, InlineSelect, RelTime, StatusDot, toast } from "../../components/ui";
+import { DetailLayout, ErrorBar, MoreMenu, StatusDot, toast, type MenuItem } from "../../components/ui";
 import {
   AI_CONFIRM_BODY,
   CONFIRM_BODY,
@@ -32,15 +32,16 @@ import {
   type OperatorRow,
 } from "../operatorShared";
 import Attrs, { saveQuota } from "./Attrs";
-import DangerTab from "./DangerTab";
-import { pick, quotaInfo, quotaRaw } from "./data";
-import { MIGRATION_PHASES, nodeLabelOf } from "./migrationParts";
-import MigrationTab from "./MigrationTab";
+import CleanupDialog from "./CleanupDialog";
+import { quotaInfo, quotaRaw } from "./data";
+import MigrationBanner from "./MigrationBanner";
+import { nodeLabelOf } from "./migrationParts";
+import NodeMoveDialog from "./NodeMoveDialog";
 import OverviewTab from "./OverviewTab";
 import QuotaModal from "./QuotaModal";
 import SessionsTab from "./SessionsTab";
-import { HumanImpact, humanDeleteBlock } from "./teamParts";
-import { TABS, type ConfirmKind, type DetailCtx, type QuotaKind, type Tab } from "./types";
+import { HumanImpact, humanDeleteBlock, spaceLink } from "./teamParts";
+import { TABS, type ConfirmKind, type DetailCtx, type NodeMoveMode, type QuotaKind, type Tab } from "./types";
 import UsageTab from "./UsageTab";
 import WorkspaceTab from "./WorkspaceTab";
 
@@ -54,7 +55,6 @@ export default function OperatorDetail({
   onTab,
   onChanged,
   onDeleted,
-  onRequestNodeChange,
 }: {
   token: string;
   operator: OperatorRow;
@@ -66,7 +66,6 @@ export default function OperatorDetail({
   onTab: (tab: Tab) => void;
   onChanged: () => void;
   onDeleted: () => void;
-  onRequestNodeChange: (nodeId: string) => void;
 }) {
   const [detail, setDetail] = useState<AdminData>({});
   const [nodeError, setNodeError] = useState("");
@@ -75,6 +74,7 @@ export default function OperatorDetail({
   const [manual, setManual] = useState(0);
   const [migration, setMigration] = useState<OperatorMigration | null>(null);
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null);
+  const [moveMode, setMoveMode] = useState<NodeMoveMode | null>(null);
   const [quotaKind, setQuotaKind] = useState<QuotaKind | null>(null);
   const [wsOpen, setWsOpen] = useState(false);
   const [wsName, setWsName] = useState("");
@@ -86,7 +86,6 @@ export default function OperatorDetail({
   const title = accountName(operator);
   const deleteBlock = ai ? null : humanDeleteBlock(operator.team);
   const assigned = !!operator.home_node_id;
-  const lastLogin = operator.last_login_at ?? pick(operator as Record<string, any>, "login.last_login_at");
 
   const loadNode = useCallback(async () => {
     if (!assigned) {
@@ -169,12 +168,33 @@ export default function OperatorDetail({
     editQuota: setQuotaKind,
     newWorkspace: () => setWsOpen(true),
     goTab: onTab,
-    requestNodeChange: onRequestNodeChange,
+    moveNode: setMoveMode,
   };
 
   const q = quotaInfo(detail);
   const quotaName = quotaKind === "token" ? "Token 额度" : "工作区配额";
   const nodeName = operator.home_node_name || nodeLabelOf(nodes, operator.home_node_id || "") || "未分配节点";
+
+  const aiBusy = (operator.employee?.active_runs ?? 0) > 0;
+  const spaces = operator.team?.spaces ?? [];
+  const menu: MenuItem[] = [
+    ...(orphan ? [] : ai
+      ? [
+          { key: "active", label: "恢复员工", disabled: busy || life === "active", onClick: () => void setLife("active") },
+          { key: "archived", label: "归档员工", disabled: busy || life === "archived", onClick: () => setConfirm("archive") },
+        ]
+      : [
+          { key: "active", label: "恢复启用", disabled: busy || life === "active", onClick: () => void setLife("active") },
+          { key: "suspended", label: "停用账号", disabled: busy || life === "suspended", onClick: () => setConfirm("suspend") },
+          { key: "archived", label: "归档账号", disabled: busy || life === "archived", onClick: () => setConfirm("archive") },
+        ]),
+    assigned
+      ? { key: "migrate", label: "迁移到其它节点…", disabled: aiBusy || migration?.state === "running", reason: aiBusy ? "员工还有运行在排队或进行中，先在团队里停掉" : "已有迁移在进行", onClick: () => setMoveMode("migrate") }
+      : { key: "assign", label: "分配到节点…", disabled: aiBusy, reason: "员工还有运行在排队或进行中，先在团队里停掉", onClick: () => setMoveMode("assign") },
+    { key: "stop", label: "仅停止运行时…", disabled: busy || !!nodeError, reason: nodeError ? "归属节点不可用" : undefined, onClick: () => setConfirm("stop") },
+    { key: "cleanup", label: "清理节点数据…", danger: true, divider: true, disabled: busy || !assigned, reason: assigned ? undefined : "还没有分配归属节点", onClick: () => setConfirm("cleanup") },
+    { key: "delete", label: ai ? "删除员工…" : "永久删除…", danger: true, disabled: busy || !!deleteBlock, reason: deleteBlock, onClick: () => setConfirm("delete") },
+  ];
 
   return (
     <div className="acc-op">
@@ -188,76 +208,42 @@ export default function OperatorDetail({
             </h2>
             <div className="acc-head-meta">
               <span>{ai ? "数字员工" : "真人"}</span>
-              {ai && <span>登录名 <Copyable text={operator.username} /></span>}
-              <span>
-                {operator.unix_user
-                  ? <>Unix 用户 <Copyable text={operator.unix_user} /> · UID <Copyable text={String(operator.unix_uid ?? "")}>{operator.unix_uid ?? "?"}</Copyable></>
-                  : "未 provision"}
-              </span>
-              <span>创建于 <RelTime value={operator.created_at} /></span>
-              {!ai && <span>最近登录 <RelTime value={lastLogin} empty="从未登录" /></span>}
-              <span>ID <Copyable text={operator.id}>{operator.id.length > 12 ? `${operator.id.slice(0, 8)}…` : operator.id}</Copyable></span>
+              {ai ? (
+                <span>{operator.employee ? <>所属空间 {spaceLink(operator.employee.space_id, operator.employee.space_name)}</> : "所在团队空间已删除"}</span>
+              ) : (
+                spaces.length > 0 && <span>团队空间 {spaces.map((sp, i) => <span key={sp.id}>{i > 0 && "、"}{spaceLink(sp.id, sp.name)}</span>)}</span>
+              )}
             </div>
           </div>
         </div>
         <div className="acc-head-act">
           {!ai && <button type="button" className="secondary" disabled={busy} onClick={() => setConfirm("reset")}>重置密码</button>}
           <Link className="btn secondary" to={`/logs?operator=${encodeURIComponent(operator.username)}`}>查看日志</Link>
-          <div className="acc-more">
-            <InlineSelect
-              value=""
-              display="更多"
-              options={[
-                { value: "migrate", label: "迁移到其它节点…" },
-                ...(orphan ? [] : ai
-                  ? [
-                      { value: "active", label: "恢复员工", disabled: life === "active" },
-                      { value: "archived", label: "归档员工", disabled: life === "archived" },
-                    ]
-                  : [
-                      { value: "active", label: "恢复启用", disabled: life === "active" },
-                      { value: "suspended", label: "停用账号", disabled: life === "suspended" },
-                      { value: "archived", label: "归档账号", disabled: life === "archived" },
-                    ]),
-                { value: "delete", label: <span className="err">{ai ? "删除员工…" : "永久删除…"}</span>, disabled: !!deleteBlock, hint: deleteBlock ? "先处理团队空间" : undefined },
-              ]}
-              onChange={(next) => {
-                if (next === "migrate") onTab("migration");
-                else if (next === "active") return setLife("active");
-                else if (next === "suspended") setConfirm("suspend");
-                else if (next === "archived") setConfirm("archive");
-                else if (next === "delete") setConfirm("delete");
-              }}
-            />
-          </div>
+          <MoreMenu items={menu} />
         </div>
       </header>
 
       {error && <ErrorBar onRetry={() => void reloadAll()}>{error}</ErrorBar>}
       {nodeError && <p className="resource-warning">{nodeError}</p>}
-      {migration?.state === "running" && tab !== "migration" && (
-        <div className="acc-banner">
-          正在迁移 {nodeLabelOf(nodes, migration.source_node_id)} → {nodeLabelOf(nodes, migration.target_node_id)} · {MIGRATION_PHASES[migration.phase] || migration.phase}
-          <button type="button" className="quiet sm" onClick={() => onTab("migration")}>查看进度</button>
-        </div>
-      )}
+      <MigrationBanner ctx={ctx} />
 
-      <Attrs ctx={ctx} />
+      <DetailLayout aside={<Attrs ctx={ctx} />}>
+        <nav className="tabs acc-tabs" role="tablist">
+          {TABS.map((item) => (
+            <button key={item.id} role="tab" aria-selected={tab === item.id} className={`tab${tab === item.id ? " active" : ""}`} onClick={() => onTab(item.id)}>
+              {item.label}
+            </button>
+          ))}
+        </nav>
 
-      <nav className="tabs acc-tabs" role="tablist">
-        {TABS.map((item) => (
-          <button key={item.id} role="tab" aria-selected={tab === item.id} className={`tab${tab === item.id ? " active" : ""}`} onClick={() => onTab(item.id)}>
-            {item.label}
-          </button>
-        ))}
-      </nav>
+        {tab === "overview" && <OverviewTab ctx={ctx} />}
+        {tab === "sessions" && <SessionsTab ctx={ctx} />}
+        {tab === "usage" && <UsageTab ctx={ctx} />}
+        {tab === "workspace" && <WorkspaceTab ctx={ctx} />}
+      </DetailLayout>
 
-      {tab === "overview" && <OverviewTab ctx={ctx} />}
-      {tab === "sessions" && <SessionsTab ctx={ctx} />}
-      {tab === "usage" && <UsageTab ctx={ctx} />}
-      {tab === "workspace" && <WorkspaceTab ctx={ctx} />}
-      {tab === "migration" && <MigrationTab ctx={ctx} />}
-      {tab === "danger" && <DangerTab ctx={ctx} />}
+      {moveMode && <NodeMoveDialog ctx={ctx} mode={moveMode} onClose={() => setMoveMode(null)} />}
+      {confirm === "cleanup" && <CleanupDialog ctx={ctx} onClose={() => setConfirm(null)} />}
 
       <Modal
         open={wsOpen}

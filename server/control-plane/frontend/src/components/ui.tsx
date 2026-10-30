@@ -501,3 +501,205 @@ export function BackLink({ to, children }: { to: string; children: ReactNode }) 
 export function DetailPage({ children }: { children: ReactNode }) {
   return <div className="detail-page">{children}</div>;
 }
+
+// ── 详情页的「看 / 做」分区：左边主内容，右边属性栏；低频操作收进「⋯」菜单
+
+export type MenuItem = {
+  key: string;
+  label: ReactNode;
+  onClick: () => void;
+  disabled?: boolean;
+  /** 禁用时写在菜单项下面的原因，不靠悬停提示 */
+  reason?: ReactNode;
+  danger?: boolean;
+  /** 这一项上面画一条分隔线 */
+  divider?: boolean;
+};
+
+/** 操作菜单。默认是「⋯」图标按钮；传 text 就是带文字的描边按钮。菜单 fixed 定位，放在会裁切的容器里也不会被挡住。 */
+export function MoreMenu({ items, label = "更多操作", text, small }: { items: MenuItem[]; label?: string; text?: ReactNode; small?: boolean }) {
+  const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!pos) return;
+    const close = () => setPos(null);
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (!menu.current?.contains(t) && !btn.current?.contains(t)) close();
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [pos]);
+  const toggle = () => {
+    if (pos) return setPos(null);
+    const r = btn.current?.getBoundingClientRect();
+    if (r) setPos({ top: r.bottom + 4, right: Math.max(8, window.innerWidth - r.right) });
+  };
+  return (
+    <>
+      <button
+        ref={btn}
+        type="button"
+        className={`secondary more-btn${text ? "" : " icon"}${small ? " sm" : ""}`}
+        aria-label={label}
+        title={text ? undefined : label}
+        aria-haspopup="menu"
+        aria-expanded={!!pos}
+        onClick={toggle}
+      >
+        {text ?? (
+          <svg className="ic" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2" /><circle cx="12" cy="12" r="1.2" /><circle cx="19" cy="12" r="1.2" /></svg>
+        )}
+      </button>
+      {pos && (
+        <div ref={menu} className="more-menu" role="menu" style={{ top: pos.top, right: pos.right }}>
+          {items.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              role="menuitem"
+              disabled={item.disabled}
+              className={`${item.danger ? "red" : ""}${item.divider ? " div" : ""}`}
+              onClick={() => {
+                setPos(null);
+                item.onClick();
+              }}
+            >
+              <span>{item.label}</span>
+              {item.disabled && item.reason && <small>{item.reason}</small>}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** 详情页正文：左边主内容（页签、表格），右边 300px 属性栏；窄屏时属性栏落到主内容上方。 */
+export function DetailLayout({ children, aside }: { children: ReactNode; aside: ReactNode }) {
+  return (
+    <div className="detail-cols">
+      <div className="detail-main">{children}</div>
+      <aside className="detail-aside">{aside}</aside>
+    </div>
+  );
+}
+
+/** 属性栏里的一组：小标题 + 若干 Prop。 */
+export function PropGroup({ title, children }: { title?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="prop-group">
+      {title && <h3>{title}</h3>}
+      <dl>{children}</dl>
+    </section>
+  );
+}
+
+/** 属性栏的一行：左标签右值；值里可放 InlineSelect / InlineText 直接改。 */
+export function Prop({ label, children, hint }: { label: ReactNode; children: ReactNode; hint?: ReactNode }) {
+  return (
+    <div className="prop">
+      <dt>{label}</dt>
+      <dd>
+        <div className="prop-v">{children}</div>
+        {hint && <div className="prop-hint">{hint}</div>}
+      </dd>
+    </div>
+  );
+}
+
+/** 就地改文字：点值变输入框，回车或失焦保存，Esc 取消；失败时 toast 报错并回到原值。 */
+export function InlineText({
+  value,
+  onSave,
+  placeholder = "未设置",
+  mono,
+  disabled,
+  className = "",
+  display,
+}: {
+  value: string;
+  onSave: (next: string) => void | Promise<unknown>;
+  placeholder?: string;
+  mono?: boolean;
+  disabled?: boolean;
+  className?: string;
+  /** 非编辑态显示的内容，默认就是 value */
+  display?: ReactNode;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  const [busy, setBusy] = useState(false);
+  // Esc 卸载输入框时浏览器还会补一次 blur，靠这个标记丢掉那次保存
+  const cancelled = useRef(false);
+  useEffect(() => {
+    if (!editing) setDraft(value);
+  }, [value, editing]);
+  const commit = async () => {
+    if (cancelled.current || busy) return;
+    const next = draft.trim();
+    if (next === value.trim()) return setEditing(false);
+    setBusy(true);
+    try {
+      await onSave(next);
+      setEditing(false);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), { ms: 8000 });
+      setDraft(value);
+      setEditing(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (editing)
+    return (
+      <input
+        autoFocus
+        className={`inline-text-input${mono ? " mono" : ""} ${className}`}
+        value={draft}
+        disabled={busy}
+        placeholder={placeholder}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => void commit()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") void commit();
+          if (e.key === "Escape") {
+            cancelled.current = true;
+            setDraft(value);
+            setEditing(false);
+          }
+        }}
+      />
+    );
+  return (
+    <button type="button" className={`inline-text${mono ? " mono" : ""} ${className}`} disabled={disabled} title={disabled ? undefined : "点击修改"} onClick={() => { cancelled.current = false; setEditing(true); }}>
+      {busy ? "保存中…" : display ?? (value || <span className="faint">{placeholder}</span>)}
+      {!disabled && <span className="inline-text-pen" aria-hidden>✎</span>}
+    </button>
+  );
+}
+
+/** 详情页顶部的进行中横条：一行状态 + 进度 + 右侧操作，任何页签下都看得到。 */
+export function ProgressBanner({ children, percent, actions }: { children: ReactNode; percent?: number | null; actions?: ReactNode }) {
+  return (
+    <div className="progress-banner" role="status">
+      <div className="progress-banner-text">{children}</div>
+      {percent != null && (
+        <span className="progress-banner-bar">
+          <i style={{ width: `${Math.max(0, Math.min(100, percent))}%` }} />
+        </span>
+      )}
+      {actions && <div className="progress-banner-act">{actions}</div>}
+    </div>
+  );
+}

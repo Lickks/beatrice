@@ -1,4 +1,4 @@
-// 团队空间详情页正文：统计、风险处理、成员、数字员工、删除空间。只有元数据，不含任务 / 评论 / 指令正文。
+// 团队空间详情页：页头（转交 owner、⋯ 删除空间）、统计、风险提示、成员、数字员工。只有元数据，不含任务 / 评论 / 指令正文。
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -13,15 +13,13 @@ import {
   type TeamSpaceEmployee,
 } from "../../api";
 import ConfirmDialog from "../../components/ConfirmDialog";
-import { RelTime, Section, Stat, Stats, StatusDot, toast } from "../../components/ui";
+import Modal from "../../components/Modal";
+import { MoreMenu, RelTime, Section, Stat, Stats, StatusDot, toast } from "../../components/ui";
 import { engineLabel, fmt, fmtCost } from "../insights/format";
 import { lifecycleLabel, lifecycleTone, message } from "../operatorShared";
 import { ACCESS_LABEL, ROLE_LABEL } from "./teamShared";
 
-type Pending =
-  | { kind: "transfer"; emp: TeamSpaceEmployee; ownerId: string; ownerName: string }
-  | { kind: "delete"; emp: TeamSpaceEmployee }
-  | { kind: "space" };
+type Pending = { kind: "delete"; emp: TeamSpaceEmployee } | { kind: "space" };
 
 export default function SpaceDetail({
   token,
@@ -40,7 +38,9 @@ export default function SpaceDetail({
   const { space, members, employees } = detail;
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
+  const [ownerOpen, setOwnerOpen] = useState(false);
   const [newOwner, setNewOwner] = useState("");
+  const [transfer, setTransfer] = useState<{ emp: TeamSpaceEmployee; ownerId: string } | null>(null);
 
   const act = async (fn: () => Promise<unknown>, ok: string, after: () => void = onChanged) => {
     setBusy(true);
@@ -48,6 +48,7 @@ export default function SpaceDetail({
       await fn();
       toast(ok);
       setPending(null);
+      setTransfer(null);
       after();
     } catch (e) {
       toast(message(e), { ms: 8000 });
@@ -60,6 +61,7 @@ export default function SpaceDetail({
   const roleOf = new Map(members.map((m) => [m.user_id, m.role]));
   const ownerCandidates = humans.filter((h) => roleOf.get(h.id) !== "owner");
   const transferTargets = members.filter((m) => m.active && m.lifecycle === "active");
+  const transferChoices = (emp: TeamSpaceEmployee) => transferTargets.filter((m) => m.user_id !== emp.owner_id);
   const risky = space.no_active_owner || space.stuck_employee_count > 0;
 
   return (
@@ -73,6 +75,10 @@ export default function SpaceDetail({
             <span>创建于 <RelTime value={space.created_at} /></span>
             <span>owner：{space.owners.length ? space.owners.map((o) => (o.active ? o.name : `${o.name}（已停用）`)).join("、") : "无"}</span>
           </div>
+        </div>
+        <div className="team-head-act">
+          <button type="button" className="secondary" disabled={busy} onClick={() => setOwnerOpen(true)}>转交 owner…</button>
+          <MoreMenu label="更多操作" items={[{ key: "delete", label: "删除团队空间", danger: true, disabled: busy, onClick: () => setPending({ kind: "space" }) }]} />
         </div>
       </div>
 
@@ -92,13 +98,13 @@ export default function SpaceDetail({
           {space.no_active_owner && (
             <div className="team-banner">
               <StatusDot tone="bad">没有可用的 owner</StatusDot>
-              <span className="muted">下方「指定 owner」选一位启用中的真人账号。</span>
+              <span className="muted">右上角「转交 owner…」选一位启用中的真人账号。</span>
             </div>
           )}
           {space.stuck_employee_count > 0 && (
             <div className="team-banner">
               <StatusDot tone="warn">{space.stuck_employee_count} 个员工无人能唤醒</StatusDot>
-              <span className="muted">它们的所有者已停用或不再是成员；在员工表里标「所有者已停用」的行点「转交」。</span>
+              <span className="muted">它们的所有者已停用或不再是成员；在员工表里标「所有者已停用」的行，点行末「⋯」选「转交…」。</span>
             </div>
           )}
         </div>
@@ -133,19 +139,6 @@ export default function SpaceDetail({
             </tbody>
           </table>
         </div>
-        <div className="team-inline-form">
-          <select aria-label="指定 owner" value={newOwner} disabled={busy} onChange={(e) => setNewOwner(e.target.value)}>
-            <option value="">指定 owner：选一个启用中的真人账号…</option>
-            {ownerCandidates.map((h) => (
-              <option key={h.id} value={h.id}>
-                {h.display_name || h.username}（{h.username}）{memberIds.has(h.id) ? `· 现为${ROLE_LABEL[roleOf.get(h.id) || "member"]}` : "· 非成员，将加入"}
-              </option>
-            ))}
-          </select>
-          <button type="button" className="secondary" disabled={busy || !newOwner} onClick={() => void act(() => setTeamMemberRole(token, space.id, newOwner, "owner"), "已指定 owner", () => { setNewOwner(""); onChanged(); })}>
-            指定为 owner
-          </button>
-        </div>
       </Section>
 
       <Section title="数字员工" desc="含已归档。转交 / 归档 / 删除会记在团队侧的系统操作里。">
@@ -177,29 +170,26 @@ export default function SpaceDetail({
                     <td className="muted">{e.runs_30d}</td>
                     <td className="muted">{e.active_runs}</td>
                     <td>
-                      <div className="team-cell-act">
-                        <select
-                          aria-label={`转交 ${e.name}`}
-                          value=""
-                          disabled={busy}
-                          onChange={(ev) => {
-                            const target = transferTargets.find((m) => m.user_id === ev.target.value);
-                            if (target) setPending({ kind: "transfer", emp: e, ownerId: target.user_id, ownerName: target.name });
-                          }}
-                        >
-                          <option value="">转交…</option>
-                          {transferTargets.filter((m) => m.user_id !== e.owner_id).map((m) => <option key={m.user_id} value={m.user_id}>{m.name}</option>)}
-                        </select>
-                        <button
-                          type="button"
-                          className="quiet sm"
-                          disabled={busy}
-                          onClick={() => void act(() => (archived ? restoreTeamEmployee(token, e.id) : archiveTeamEmployee(token, e.id)), archived ? "已恢复" : "已归档")}
-                        >
-                          {archived ? "恢复" : "归档"}
-                        </button>
-                        <button type="button" className="danger sm" disabled={busy} onClick={() => setPending({ kind: "delete", emp: e })}>删除</button>
-                      </div>
+                      <MoreMenu
+                        small
+                        label={`${e.name} 的操作`}
+                        items={[
+                          {
+                            key: "transfer",
+                            label: "转交…",
+                            disabled: busy || !transferChoices(e).length,
+                            reason: "没有其他启用中的成员可以接手",
+                            onClick: () => setTransfer({ emp: e, ownerId: "" }),
+                          },
+                          {
+                            key: "archive",
+                            label: archived ? "恢复" : "归档",
+                            disabled: busy,
+                            onClick: () => void act(() => (archived ? restoreTeamEmployee(token, e.id) : archiveTeamEmployee(token, e.id)), archived ? "已恢复" : "已归档"),
+                          },
+                          { key: "delete", label: "删除", danger: true, divider: true, disabled: busy, onClick: () => setPending({ kind: "delete", emp: e }) },
+                        ]}
+                      />
                     </td>
                   </tr>
                 );
@@ -210,27 +200,70 @@ export default function SpaceDetail({
         </div>
       </Section>
 
-      <Section title="危险操作">
-        <div className="action-list">
-          <div className="action-row">
-            <div className="action-text">
-              <div className="action-title">删除团队空间</div>
-              <p>空间里的任务、项目、对话等全部删除，不可恢复。数字员工的 Linux 用户和工位保留，会出现在团队空间列表页下方的「已删空间遗留的数字员工」里等待清理。</p>
-            </div>
-            <button type="button" className="danger" disabled={busy} onClick={() => setPending({ kind: "space" })}>删除团队空间</button>
-          </div>
-        </div>
-      </Section>
-
-      <ConfirmDialog
-        open={pending?.kind === "transfer"}
+      <Modal
+        open={ownerOpen}
+        title="转交 owner"
+        onClose={() => { setOwnerOpen(false); setNewOwner(""); }}
+        footer={
+          <>
+            <button type="button" className="secondary" disabled={busy} onClick={() => { setOwnerOpen(false); setNewOwner(""); }}>取消</button>
+            <button type="submit" form="space-owner-form" disabled={busy || !newOwner}>{busy ? "处理中…" : "指定为 owner"}</button>
+          </>
+        }
+      >
+        <form
+          id="space-owner-form"
+          className="team-modal-form"
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            if (newOwner) void act(() => setTeamMemberRole(token, space.id, newOwner, "owner"), "已指定 owner", () => { setOwnerOpen(false); setNewOwner(""); onChanged(); });
+          }}
+        >
+          <label>
+            启用中的真人账号
+            <select aria-label="指定 owner" value={newOwner} disabled={busy} onChange={(ev) => setNewOwner(ev.target.value)}>
+              <option value="">选一个启用中的真人账号…</option>
+              {ownerCandidates.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.display_name || h.username}（{h.username}）{memberIds.has(h.id) ? `· 现为${ROLE_LABEL[roleOf.get(h.id) || "member"]}` : "· 非成员，将加入"}
+                </option>
+              ))}
+            </select>
+          </label>
+          {!ownerCandidates.length && <p className="muted">没有可指定的启用中真人账号。</p>}
+        </form>
+      </Modal>
+      <Modal
+        open={transfer !== null}
         title="转交数字员工"
-        body={pending?.kind === "transfer" ? `把 ${pending.emp.name} 转交给 ${pending.ownerName}？此后只有新所有者能唤醒它。` : undefined}
-        confirmLabel="确认转交"
-        busy={busy}
-        onConfirm={() => pending?.kind === "transfer" && void act(() => transferTeamEmployee(token, pending.emp.id, pending.ownerId), "已转交")}
-        onCancel={() => setPending(null)}
-      />
+        onClose={() => setTransfer(null)}
+        footer={
+          <>
+            <button type="button" className="secondary" disabled={busy} onClick={() => setTransfer(null)}>取消</button>
+            <button type="submit" form="employee-transfer-form" disabled={busy || !transfer?.ownerId}>{busy ? "处理中…" : "确认转交"}</button>
+          </>
+        }
+      >
+        {transfer && (
+          <form
+            id="employee-transfer-form"
+            className="team-modal-form"
+            onSubmit={(ev) => {
+              ev.preventDefault();
+              if (transfer.ownerId) void act(() => transferTeamEmployee(token, transfer.emp.id, transfer.ownerId), "已转交");
+            }}
+          >
+            <label>
+              转交 {transfer.emp.name} 给
+              <select aria-label={`转交 ${transfer.emp.name}`} value={transfer.ownerId} disabled={busy} onChange={(ev) => setTransfer({ ...transfer, ownerId: ev.target.value })}>
+                <option value="">选一位成员…</option>
+                {transferChoices(transfer.emp).map((m) => <option key={m.user_id} value={m.user_id}>{m.name}</option>)}
+              </select>
+            </label>
+            <p className="muted">转交后只有新所有者能唤醒它。</p>
+          </form>
+        )}
+      </Modal>
       <ConfirmDialog
         open={pending?.kind === "delete"}
         title="删除数字员工"

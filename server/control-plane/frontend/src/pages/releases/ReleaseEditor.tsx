@@ -1,8 +1,8 @@
-// 发版详情页 / 新建页的编辑区：顶部是版本号、状态和主操作，下面依次是发布前检查、版本信息、平台安装包、更新公告。
+// 发版详情页 / 新建页的编辑区：顶部是版本号和状态；左边主区依次是版本信息、平台安装包、更新公告，右边属性栏（跟着滚动）放状态、发布前检查和保存 / 发布按钮。
 import { useEffect, useMemo, useState } from "react";
 import { rpc } from "../../api";
 import ConfirmDialog from "../../components/ConfirmDialog";
-import { Card, EmptyState, ErrorBar, Field, Fields, Section, StatusDot, toast } from "../../components/ui";
+import { Card, DetailLayout, EmptyState, ErrorBar, Field, Fields, MoreMenu, Prop, PropGroup, Section, StatusDot, toast } from "../../components/ui";
 import { todayISO, errText } from "../insights/format";
 import AssetsEditor from "./AssetsEditor";
 import NoticeEditor from "./NoticeEditor";
@@ -134,7 +134,7 @@ export default function ReleaseEditor({
 
   // 按钮灰掉但检查清单里看不出原因的两种情况；其余原因就是清单里没过的那几项
   const saveFirst = !existing ? "先保存草稿，再发布" : modified ? "有未保存的修改，先保存草稿" : "";
-  const publishReason = saveFirst || (blocked.length ? `发布前检查未通过：${blocked.map((c) => c.label).join("；")}` : "");
+  const publishBlocked = Boolean(saveFirst) || blocked.length > 0;
 
   const distribution = readOnly
     ? isCurrent
@@ -144,39 +144,16 @@ export default function ReleaseEditor({
       ? "已撤回：停止继续分发，已安装的客户端不会降级。修改后可重新保存草稿并发布。"
       : "草稿：发布后，符合平台的客户端才可检测并下载该版本。";
 
-  return (
-    <div className="rel-editor">
-      <div className="rel-head">
-        <div>
-          <div className="rel-title">
-            <h2>{existing ? `v${existing}` : "新建发版"}</h2>
-            {existing && <StatusDot tone={stat.tone}>{stat.label}</StatusDot>}
-            {modified && existing && <span className="rel-dirty">有未保存的修改</span>}
-          </div>
-          {existing && <p className="rel-note">{distribution}</p>}
-        </div>
-        <div className="rel-actions">
-          {!readOnly && (
-            <button type="button" className="secondary" onClick={() => void save()} disabled={saving || uploading || !version.trim() || !date || (Boolean(existing) && !modified)}>
-              {saving ? "保存中…" : "保存草稿"}
-            </button>
-          )}
-          {!readOnly && (
-            <button type="button" onClick={() => setConfirm("publish")} disabled={Boolean(publishReason) || saving} title={publishReason || undefined}>
-              发布
-            </button>
-          )}
-          {isCurrent && (
-            <button type="button" className="danger" onClick={() => setConfirm("withdraw")}>
-              撤回
-            </button>
-          )}
-        </div>
-      </div>
-      {err && <ErrorBar>{err}</ErrorBar>}
-
+  const aside = (
+    <>
+      <PropGroup title="状态">
+        <Prop label="版本状态" hint={existing ? distribution : undefined}>
+          <StatusDot tone={stat.tone}>{existing ? stat.label : "草稿（未保存）"}</StatusDot>
+        </Prop>
+      </PropGroup>
       {!readOnly && (
-        <Section title="发布前检查" desc={saveFirst ? `发布按钮不可用：${saveFirst}` : undefined} className="rel-checks">
+        <section className="prop-group rel-checks">
+          <h3>发布前检查</h3>
           <ul>
             {checks.map((c) => (
               <li key={c.key} className={c.ok ? "ok" : c.blocking ? "bad" : "warn"}>
@@ -188,36 +165,64 @@ export default function ReleaseEditor({
               </li>
             ))}
           </ul>
-        </Section>
+        </section>
       )}
+      {!readOnly && (
+        <div className="rel-side-actions">
+          <button type="button" className="secondary" onClick={() => void save()} disabled={saving || uploading || !version.trim() || !date || (Boolean(existing) && !modified)}>
+            {saving ? "保存中…" : "保存草稿"}
+          </button>
+          <button type="button" onClick={() => setConfirm("publish")} disabled={publishBlocked || saving}>
+            发布
+          </button>
+          {saveFirst && <p className="rel-side-hint">发布不可用：{saveFirst}</p>}
+          {blocked.length > 0 && <p className="rel-side-hint">发布前检查还差 {blocked.length} 项</p>}
+        </div>
+      )}
+    </>
+  );
 
-      <Section title="版本信息">
-        <Fields min={220}>
-          <Field
-            label="版本"
-            hint={!existing && Object.keys(assets).length > 0 ? "已上传安装包，改版本号需重新新建" : undefined}
-          >
-            <input
-              value={version}
-              onChange={(e) => setVersion(e.target.value)}
-              placeholder="1.2.3"
-              aria-label="版本"
-              disabled={Boolean(existing) || Object.keys(assets).length > 0}
-            />
-          </Field>
-          <Field label="发布日期">
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="发布日期" disabled={readOnly} />
-          </Field>
-        </Fields>
-      </Section>
+  return (
+    <div className="rel-editor">
+      <div className="rel-head">
+        <div className="rel-title">
+          <h2>{existing ? `v${existing}` : "新建发版"}</h2>
+          {existing && <StatusDot tone={stat.tone}>{stat.label}</StatusDot>}
+          {modified && existing && <span className="rel-dirty">有未保存的修改</span>}
+        </div>
+        {isCurrent && <MoreMenu items={[{ key: "withdraw", label: "撤回此版本", danger: true, onClick: () => setConfirm("withdraw") }]} />}
+      </div>
+      {err && <ErrorBar>{err}</ErrorBar>}
 
-      <Section title="平台安装包" desc={`只支持 ZIP；${version.trim() ? "单个文件过大会被拒绝" : "先填写版本号再上传"}`}>
-        <AssetsEditor token={token} version={version} assets={assets} onAssets={(fn) => setAssets(fn)} onBusy={setUploading} readOnly={readOnly} />
-      </Section>
+      <DetailLayout aside={aside}>
+        <Section title="版本信息">
+          <Fields min={220}>
+            <Field
+              label="版本"
+              hint={!existing && Object.keys(assets).length > 0 ? "已上传安装包，改版本号需重新新建" : undefined}
+            >
+              <input
+                value={version}
+                onChange={(e) => setVersion(e.target.value)}
+                placeholder="1.2.3"
+                aria-label="版本"
+                disabled={Boolean(existing) || Object.keys(assets).length > 0}
+              />
+            </Field>
+            <Field label="发布日期">
+              <input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="发布日期" disabled={readOnly} />
+            </Field>
+          </Fields>
+        </Section>
 
-      <Section title="更新公告">
-        <NoticeEditor version={version} date={date} content={content} onChange={setContent} readOnly={readOnly} />
-      </Section>
+        <Section title="平台安装包" desc={`只支持 ZIP；${version.trim() ? "单个文件过大会被拒绝" : "先填写版本号再上传"}`}>
+          <AssetsEditor token={token} version={version} assets={assets} onAssets={(fn) => setAssets(fn)} onBusy={setUploading} readOnly={readOnly} />
+        </Section>
+
+        <Section title="更新公告">
+          <NoticeEditor version={version} date={date} content={content} onChange={setContent} readOnly={readOnly} />
+        </Section>
+      </DetailLayout>
 
       <ConfirmDialog
         open={confirm !== null}

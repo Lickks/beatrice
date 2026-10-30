@@ -1,9 +1,10 @@
-// 模型目录详情页主体：一个模型的显示名、窗口、档位及来源、连接状态，以及设辅助 / 测试 / 编辑 / 删除覆盖。
+// 模型目录详情抽屉：一个模型的显示名、窗口、档位及来源、连接状态，以及设辅助 / 测试 / 编辑 / 删除覆盖。
 import { enumLabel } from "../../labels";
 import { MODEL_EFFORT_LABELS, type GlobalCatalogModel, type GlobalModelOverride } from "../../api";
-import { Copyable, Field, Fields } from "../../components/ui";
+import { Copyable, MoreMenu, Prop, PropGroup } from "../../components/ui";
 import { IconPlay } from "../../icons";
 import { displayContextWindow, effortSourceBadge } from "./common";
+import Drawer from "./Drawer";
 
 export type ModelTestView = { ok: boolean; message: string; latencyMs?: number };
 
@@ -32,6 +33,7 @@ export default function ModelDetail({
   onToggleOneshot,
   onEdit,
   onDelete,
+  onClose,
 }: {
   model: GlobalCatalogModel;
   override: GlobalModelOverride | undefined;
@@ -46,6 +48,7 @@ export default function ModelDetail({
   onToggleOneshot: () => void;
   onEdit: () => void;
   onDelete: () => void;
+  onClose: () => void;
 }) {
   const v = modelView(model, override, canEdit);
   const efforts = model.efforts || [];
@@ -53,32 +56,40 @@ export default function ModelDetail({
   const source = model.effort_source;
 
   return (
-    <>
-      <div className="mp-dhead">
-        <div className="mp-dtitle">
-          <h2>
-            {v.name}
-            {v.oneshot && <span className="tag">辅助模型</span>}
-            {v.manual && <span className="tag">手工添加</span>}
-          </h2>
-          <Copyable text={model.id} />
-        </div>
-        <div className="mp-dactions">
-          <button type="button" className="secondary sm" disabled={anyTesting} onClick={onTest} title="连接测试会产生少量真实 Token 消耗">
-            <IconPlay />{testing ? "测试中…" : "测试连接"}
-          </button>
-          <button type="button" className="secondary sm" disabled={busy} onClick={onToggleOneshot}>
-            {v.oneshot ? "取消辅助模型" : "设为辅助模型"}
-          </button>
-          {canEdit && <button type="button" className="secondary sm" disabled={busy} onClick={onEdit}>编辑覆盖</button>}
-          {v.overridden && <button type="button" className="danger sm" disabled={busy} onClick={onDelete}>删除覆盖</button>}
-        </div>
+    <Drawer
+      onClose={onClose}
+      title={
+        <>
+          {v.name}
+          {v.oneshot && <span className="tag">辅助模型</span>}
+          {v.manual && <span className="tag">手工添加</span>}
+        </>
+      }
+      sub={<Copyable text={model.id} />}
+    >
+      <div className="mp-dactions">
+        <button type="button" className="secondary sm" disabled={anyTesting} onClick={onTest} title="连接测试会产生少量真实 Token 消耗">
+          <IconPlay />{testing ? "测试中…" : "测试连接"}
+        </button>
+        <button type="button" className="secondary sm" disabled={busy} onClick={onToggleOneshot}>
+          {v.oneshot ? "取消辅助模型" : "设为辅助模型"}
+        </button>
+        {canEdit && <button type="button" className="secondary sm" disabled={busy} onClick={onEdit}>编辑覆盖</button>}
+        {v.overridden && (
+          <MoreMenu small items={[{ key: "delete", label: "删除覆盖", danger: true, disabled: busy, onClick: onDelete }]} />
+        )}
       </div>
 
-      <Fields min={200}>
-        <Field label="显示名">{v.name}</Field>
-        <Field label="上下文窗口">{v.window?.toLocaleString() || "-"}</Field>
-        <Field label="推理档位">
+      <PropGroup title="基本信息">
+        <Prop label="显示名">{v.name}</Prop>
+        <Prop label="上下文窗口">{v.window?.toLocaleString() || "-"}</Prop>
+        <Prop label="目录来源" hint={catalogNode ? `来自 ${catalogNode}` : undefined}>
+          {v.overridden ? "手动配置" : catalogSource ? enumLabel(catalogSource) : "-"}
+        </Prop>
+      </PropGroup>
+
+      <PropGroup title="推理档位">
+        <Prop label="推理档位">
           {efforts.length ? (
             <span className="mp-chips">
               {efforts.map((effort) => (
@@ -90,12 +101,12 @@ export default function ModelDetail({
           ) : (
             "-"
           )}
-        </Field>
-        <Field label="档位来源"><span className="mp-wrap">{effortSourceBadge(source)}</span></Field>
-        <Field label="目录来源" hint={catalogNode ? `来自 ${catalogNode}` : undefined}>
-          {v.overridden ? "手动配置" : catalogSource ? enumLabel(catalogSource) : "-"}
-        </Field>
-        <Field label="连接状态">
+        </Prop>
+        <Prop label="档位来源"><span className="mp-wrap">{effortSourceBadge(source)}</span></Prop>
+      </PropGroup>
+
+      <PropGroup title="连接">
+        <Prop label="连接状态">
           {testing ? (
             <span className="badge warn">测试中</span>
           ) : test ? (
@@ -106,14 +117,14 @@ export default function ModelDetail({
           ) : (
             <span className="faint">未测试</span>
           )}
-        </Field>
-      </Fields>
+        </Prop>
+      </PropGroup>
 
       <div className="mp-dfoot">
         {source?.detail && <p className="mp-hint">{source.detail}</p>}
         <p className="mp-hint">辅助模型跑标题、摘要这类碎活，每个引擎只能设一个。连接测试和档位探测都会消耗少量 token。</p>
         {!canEdit && <p className="mp-hint">当前引擎使用订阅认证，模型配置以官方目录为准，不能手工覆盖。</p>}
       </div>
-    </>
+    </Drawer>
   );
 }

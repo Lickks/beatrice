@@ -80,14 +80,23 @@ a.ins-row:hover { background: var(--hover-soft); }
 .qchip-custom .row input { height: 28px; min-width: 0; }
 .qchip-custom > button { margin-left: 6px; }
 
+/* 额度页：勾选后的底部批量条；「设上限…」的输入浮在条上方 */
+.quota-bulk { position: sticky; bottom: 16px; align-self: center; display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); box-shadow: var(--menu); font-size: 13px; color: var(--t2); z-index: 6; }
+.quota-bulk-n { margin-right: 8px; }
+.quota-bulk-pop { position: absolute; left: 0; bottom: calc(100% + 8px); display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); box-shadow: var(--menu); }
+.quota-bulk-pop input { width: 110px; text-align: right; }
+.quota-bulk-pop .unit { font-size: 12px; color: var(--t3); white-space: nowrap; }
+.quota-reset { margin-left: 8px; }
+
 /* 客户端发版：编辑页 */
 .rel-editor { display: flex; flex-direction: column; gap: 28px; }
-.rel-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px 16px; }
+.rel-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 16px; }
 .rel-title { display: flex; align-items: center; gap: 12px; }
 .rel-title h2 { margin: 0; font-size: 26px; font-weight: 600; line-height: 34px; font-family: var(--mono); }
 .rel-dirty { color: var(--t3); font-size: 12px; }
-.rel-actions { display: inline-flex; align-items: center; gap: 8px; }
-.rel-note { margin: 6px 0 0; max-width: 560px; font-size: 12px; line-height: 1.5; color: var(--t3); }
+.rel-side-actions { display: flex; flex-direction: column; gap: 8px; }
+.rel-side-actions button { width: 100%; }
+.rel-side-hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--t3); }
 .rel-checks ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; font-size: 14px; }
 .rel-checks li { display: flex; gap: 8px; align-items: baseline; }
 .rel-checks li i { font-style: normal; width: 14px; text-align: center; }

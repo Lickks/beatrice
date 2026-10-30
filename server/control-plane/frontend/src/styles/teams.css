@@ -1,15 +1,16 @@
-/* 团队空间页：列表页的风险列，详情页的页头、风险条、行内表单、危险操作。 */
+/* 团队空间页：列表页的风险列，详情页的页头、风险条、弹窗表单。 */
 .team-failed { color: var(--bad-fg); }
 .team-risks { display: flex; flex-direction: column; gap: 2px; }
-.team-head { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.team-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; min-width: 0; }
 .team-head .ava.lg { width: 48px; height: 48px; font-size: 20px; }
-.team-head-id { min-width: 0; }
+.team-head-id { min-width: 0; flex: 1 1 240px; }
+.team-head-act { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .team-title { margin: 0; font-size: 26px; font-weight: 600; line-height: 34px; color: var(--t1); overflow-wrap: anywhere; }
 .team-meta { display: flex; flex-wrap: wrap; margin-top: 4px; font-size: 13px; color: var(--t3); }
 .team-meta > span + span::before { content: "·"; margin: 0 8px; color: var(--t4); }
 .team-risk-box { display: flex; flex-direction: column; gap: 8px; }
 .team-banner { display: flex; align-items: center; gap: 8px; padding: 2px 0 2px 12px; border-left: 2px solid var(--line-strong); font-size: 13px; color: var(--t2); }
-.team-inline-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-.team-inline-form select { min-width: 280px; max-width: 100%; }
-.team-cell-act { display: flex; align-items: center; gap: 4px; }
-.team-cell-act select { height: 28px; font-size: 12px; }
+.team-modal-form { display: flex; flex-direction: column; gap: 10px; }
+.team-modal-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--t2); }
+.team-modal-form select { width: 100%; }
+.team-modal-form p { margin: 0; font-size: 13px; }
