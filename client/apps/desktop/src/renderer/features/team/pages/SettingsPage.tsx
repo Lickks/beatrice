@@ -174,9 +174,8 @@ export function SettingsPage() {
   const item = (tab: SettingsTab) => {
     const selected = tab.id === active.id;
     return (
-      <TeamTip text={readOnly && ADMIN_ONLY_TABS.has(tab.id) ? t('settings.adminOnly') : null}>
+      <TeamTip key={tab.id} text={readOnly && ADMIN_ONLY_TABS.has(tab.id) ? t('settings.adminOnly') : null}>
         <button
-          key={tab.id}
           type="button"
           aria-current={selected ? 'page' : undefined}
           onClick={() => select(tab.id)}

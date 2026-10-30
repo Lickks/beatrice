@@ -470,11 +470,11 @@ function TeamShell() {
         }
       >
         {/* 换空间整页重挂：各页的本地 state 不带到另一个空间 */}
-        <Outlet key={spaceId} />
+        <Outlet key={`${spaceId}:route`} />
         {/* 页内内容切换（收件箱详情等）时顶部亮 2px 进度条，见 components/motion.tsx */}
         <NavigationProgress />
         {/* 所有 Team 页面共用的右下角浮动对话；换空间重挂，对话记录按空间各一份 */}
-        <FloatingChat key={spaceId} />
+        <FloatingChat key={`${spaceId}:floating-chat`} />
       </main>
 
       {/* 排在页面之后：它的 no-drag 才能盖过页面标题行的拖拽区（见 windowDrag.tsx） */}
