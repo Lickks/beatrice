@@ -72,6 +72,7 @@ export function ErrorMessageCard({
   return (
     <ErrorNotice
       key={`${reason ?? ''}:${kind}`}
+      className="p-2"
       message={text}
       details={showRawToggle ? message : undefined}
       data-testid="error-message-card"
