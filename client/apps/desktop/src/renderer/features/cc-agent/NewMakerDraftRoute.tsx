@@ -746,7 +746,7 @@ export function NewMakerDraftRoute() {
   // 首页「+」→「新建目标」弹窗开关 + 打开时输入框已有文字(作默认目标内容)。
   const [newGoalOpen, setNewGoalOpen] = useState(false);
   const [newGoalInitialObjective, setNewGoalInitialObjective] = useState('');
-  // 「+」菜单协同入口已隐藏；draft 不再挂 CreateWorkerPopover 手动配置。
+  // 草稿的「+」菜单直接提供协同开关；Worker 详细配置在协同面板里完成。
   const [wtEnabled, setWtEnabled] = useState(false);
   const [wtName, setWtName] = useState('');
   const [wtSourceBranch, setWtSourceBranch] = useState('');
