@@ -729,6 +729,16 @@ class TeamRunner:
             index = self._memory_index(op, str(memory["scope_key"]))
             if index:
                 brief_parts.append(index)
+        if engine == "claude":  # Codex 自带生图工具
+            from awb_node import image_tool
+
+            try:
+                if image_tool.available():
+                    image_tool.write_access(self.settings, op)
+                    mcp[image_tool.MCP_SERVER] = {"command": python,
+                                                  "args": [image_tool.MCP_SCRIPT, "--session", node_session_id]}
+            except Exception:  # noqa: BLE001 - 生图只是可选工具，不能拖垮这次运行
+                log.exception("team run %s: image tool unavailable", payload.get("run_id"))
         for name, cfg in (payload.get("mcp_servers") or {}).items():
             if not isinstance(cfg, dict) or name in mcp:
                 continue

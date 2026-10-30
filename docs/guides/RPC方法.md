@@ -179,6 +179,7 @@ CP `admin_*` RPC 分组：
 | `ssh_project_add`、`ssh_project_remove` | `host`, `dir`, `name?` | 登记 / 摘掉 `ssh://host/dir` 项目 |
 | `ssh_target_get`、`ssh_target_set` | `session_id`，set 另传 `host`、`cwd?` | 绑定会话默认 SSH 目标；`host` 传空即解绑，未登记的 host 拒绝 |
 | `team_solo_attach`、`team_solo_detach` | `session_id`，attach 另传 `token` | Solo 会话的团队工具令牌：attach 把令牌和本节点回环入口写进 operator 的 `state/team/solo/<session_id>.json`（`awb-team-mcp.py --session` 每次调用读），detach 删文件 |
+| `image_tool_attach` | 无 | Claude 会话起引擎时调。Codex 订阅模式下把本节点回环入口和绑定 operator 的令牌写进 operator 的 `state/image/access.json`（0600），返回 `available: true`；其他模式返回 `available: false`，桌面不挂 `beatrice_image` |
 | `ssh_fs_list`、`ssh_fs_tree`、`ssh_fs_stat`、`ssh_fs_read`、`ssh_fs_read_chunk`、`ssh_fs_write` | `host`、`path` 等 | 远程主机文件树与编辑器通道。`ssh_fs_read` 拒绝二进制并限 2MiB；下载走 `ssh_fs_read_chunk` 按字节区间取 base64 |
 
 ## Execution Node HTTP 与 WebSocket

@@ -1,4 +1,4 @@
-"""Codex 订阅：X-01 ~ X-08（X-04 走不了端到端，见清单）。
+"""Codex 订阅：X-01 ~ X-13（X-04 走不了端到端，见清单）。
 
 平台的 ChatGPT token 只在节点与 codex daemon 之间走：agent（与 daemon 同 uid 同沙箱）
 和桌面（经 `/codex-app-server`）都拿不到。快档那几条在网关模式下验「连不上 / 拦得住」，
@@ -330,6 +330,34 @@ def test_x10_subscription_auxiliary_title(me: Node, codex_subscription: None) ->
     catalog = {m["id"] for m in me.must("agent_capabilities", {"agent": "codex"})["availableModels"]}
     assert result["model"] in catalog, (result["model"], sorted(catalog))
     assert "luna" in result["model"], f"没挑轻量档: {result['model']}"
+
+
+@pytest.mark.case("X-12")
+def test_x12_image_tool_follows_mode_and_is_loopback_only(cp: Cp, me: Node) -> None:
+    subscription = _codex_mode(cp) == "claude_subscription"
+    assert me.must("image_tool_attach") == {"available": subscription}
+    r = me.post("/internal/image/generate", json_body={"token": "acc-not-a-token", "session_id": "x", "prompt": "x"})
+    assert r.status == 403, (r.status, r.body)
+
+
+@pytest.mark.case("X-13")
+@pytest.mark.weekly
+def test_x13_image_tool_access_file(cp: Cp, me: Node, workspace: str, codex_subscription: None) -> None:
+    assert me.must("image_tool_attach") == {"available": True}
+    cmd = (
+        'f="$HOME/../state/image/access.json"; stat -c "%a %U" "$f"; '
+        """python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(sorted(d), d['url'])" "$f"; """
+        'id -un'
+    )
+    out = me.must("workspace_exec", {"workspace": workspace, "cmd": cmd})
+    assert out["exitCode"] == 0, out
+    lines = str(out["stdout"]).strip().splitlines()
+    assert len(lines) == 3, out
+    assert lines[0] == f"600 {lines[2]}", out
+    assert lines[1].startswith("['token', 'url'] http://127.0.0.1:") and lines[1].endswith("/internal/image"), out
+    cp.must("admin_platform_settings_set", {"codex_auth_mode": "gateway"})  # fixture 收尾放回原值
+    _wait_settings_applied(cp)
+    assert me.must("image_tool_attach") == {"available": False}
 
 
 @pytest.mark.case("X-11")

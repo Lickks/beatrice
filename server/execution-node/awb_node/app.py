@@ -779,6 +779,22 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             return JSONResponse(status_code=error.status or 502,
                                 content={"error": str(error), "code": error.code, "data": error.data})
 
+    @app.post("/internal/image/generate")
+    async def image_tool_generate(request: Request, payload: dict = Body(default_factory=dict)) -> Any:
+        """awb-image-mcp.py 经回环请求生图；只收本机回环，身份由令牌认定。"""
+        if not _loopback_client(request):
+            raise HTTPException(status_code=403, detail={"error": "loopback only", "code": "image_tool_forbidden"})
+        from awb_node import image_tool
+
+        body = {key: payload.get(key) for key in ("token", "session_id", "prompt", "images", "size", "quality")}
+        try:
+            result = await asyncio.get_running_loop().run_in_executor(
+                slow_rpc_executor, lambda: image_tool.generate(store, settings, **body),
+            )
+        except image_tool.ImageToolError as error:
+            return JSONResponse(status_code=error.http_status, content={"error": error.message, "code": error.code})
+        return {"result": result}
+
     @app.post("/internal/claude/oauth/refresh/{operator_id}")
     async def claude_oauth_refresh(
         operator_id: str,

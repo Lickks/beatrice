@@ -61,6 +61,12 @@ vi.mock('../../awb/soloTeam.js', () => ({
   beatriceTeamMcpArgs: (id: string) => ['/opt/awb/libexec/awb-team-mcp.py', '--session', id],
   attachSoloTeamTools,
 }));
+const attachImageTool = vi.fn();
+vi.mock('../../awb/imageTool.js', () => ({
+  BEATRICE_IMAGE_MCP_SERVER: 'beatrice_image',
+  BEATRICE_IMAGE_MCP_COMMAND: 'python3',
+  attachImageTool,
+}));
 const soloTeamMounted = new Set<string>();
 vi.mock('../awb-cc-solo-team-mounted.js', () => ({
   wasAwbCcSoloTeamMounted: (id: string) => soloTeamMounted.has(id),
@@ -134,6 +140,7 @@ beforeEach(() => {
   appliedModels.clear();
   soloTeamMounted.clear();
   attachSoloTeamTools.mockReset().mockResolvedValue(false);
+  attachImageTool.mockReset().mockResolvedValue(null);
 });
 
 describe('openAwbCcQueryFactory', () => {
@@ -203,6 +210,20 @@ describe('openAwbCcQueryFactory', () => {
       command: 'python3',
       args: ['/opt/awb/libexec/awb-team-mcp.py', '--session', 'sess-1'],
     });
+  });
+
+  it.each([
+    ['awb://myws', '/data/operators/marcus/workspaces/myws', 'awb'],
+    ['ssh://web-1/srv/app', '/data/operators/marcus/workspaces/ssh-web-1-srv-app', 'web-1'],
+  ])('%s:节点能出图才挂 beatrice_image', async (cwd, path, host) => {
+    const off = await openSession(cwd, path, host);
+    expect(off.mcpServers).not.toHaveProperty('beatrice_image');
+
+    const args = ['/opt/awb/libexec/awb-image-mcp.py', '--session', 'sess_1'];
+    attachImageTool.mockResolvedValue(args);
+    const on = await openSession(cwd, path, host);
+    expect(attachImageTool).toHaveBeenLastCalledWith('sess-1');
+    expect(on.mcpServers?.beatrice_image).toEqual({ type: 'stdio', command: 'python3', args });
   });
 
   it('beatrice_team 开关刚打开:旧 query 补不上,强制 fresh;已挂过的接回不重起', async () => {

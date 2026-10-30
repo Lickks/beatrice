@@ -164,6 +164,7 @@ class RpcRouter:
             "ssh_target_set": self.ssh_target_set,
             "team_solo_attach": self.team_solo_attach,
             "team_solo_detach": self.team_solo_detach,
+            "image_tool_attach": self.image_tool_attach,
             "memory": self.memory,
             "ssh_fs_list": self.ssh_fs_list,
             "ssh_fs_tree": self.ssh_fs_tree,
@@ -2214,6 +2215,17 @@ class RpcRouter:
         finally:
             os.close(dir_fd)
         return {"target": target}
+
+    def image_tool_attach(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Claude 会话起引擎时调：节点能出图就写好 MCP 的访问文件。"""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from awb_node import image_tool
+
+        if not image_tool.available():
+            return {"available": False}
+        image_tool.write_access(self.settings, ctx.operator)
+        return {"available": True}
 
     # ── Solo 会话的团队工具 ───────────────────────────────────────────────────
 
