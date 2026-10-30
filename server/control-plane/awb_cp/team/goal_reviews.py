@@ -2,7 +2,8 @@
 
 - 唤醒：``wake(goal, reason)`` 给负责人（数字员工，或小队的 leader）入队一次 ``kind="goal"`` 的运行；同一目标已有排队的
   就并进去，正在跑的后面只排一个。时机：建好（起草计划 / 开工）、确认计划、人留言、退回、解除停滞（goals.py 调），
-  目标下任务完成 / 阻塞 / 最终失败、到了复盘间隔、子目标提交 / 达成 / 取消 / 停滞（这里订阅）
+  合并请求合并 / 驳回 / 合并失败（merge_requests.py 调），目标下任务完成 / 阻塞 / 最终失败、到了复盘间隔、
+  子目标提交 / 达成 / 取消 / 停滞（这里订阅）
 - 复盘结算：每条进展汇报（``goal.reported``）看上次汇报以来关键结果变没变，连续 ``stall_threshold`` 次没变就标停滞，
   推提出人和负责人所有者的收件箱；停滞期间不再自动唤醒，直到有人留言或解除。汇报里的待拍板推提出人收件箱
 - 目标运行结束没写汇报：用最终输出补一条（和任务运行的兜底评论同一个道理），复盘照样结算
@@ -42,7 +43,7 @@ log = logging.getLogger("awb.cp.team.goal_reviews")
 OPEN = ("planning", "active")
 #: 人发起的唤醒：停滞、已提交待确认时也要叫醒负责人
 HUMAN_REASONS = ("created", "plan_confirmed", "comment", "reopened", "unstalled", "resumed", "contract_changed",
-                 "merge_rejected")
+                 "merge_rejected", "merged")
 #: ponytail: 每个目标每小时最多自动唤醒这么多次（事件风暴兜底）；人发起的不受限
 AUTO_WAKES_PER_HOUR = 6
 DUE_SOON_DAYS = 3
@@ -64,6 +65,8 @@ REASON_TEXT = {
     "checks_failed": "You submitted the goal, but the platform's checks did not all pass. The goal stays active.",
     "merge_rejected": "The proposer rejected a merge request you opened.",
     "merge_failed": "The platform could not merge an approved merge request.",
+    "merged": "The platform merged a merge request you opened. Continue the plan; if every done condition is now "
+              "met, update the key results with evidence and call `goal_submit`.",
 }
 
 

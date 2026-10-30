@@ -276,9 +276,11 @@ def test_merge_request_waits_for_approval_then_merges(gitlab: Any) -> None:
     assert "merge_approval" in inbox_types(e, e.alice)
     assert e.tool(token, "merge_request_create", {"source_branch": "agent/eve/acm-1"})["id"] == out["id"]
     assert e.req("POST", f"/merge-requests/{out['id']}/approve", user=e.bob).status_code == 403
+    e.reviews.calls.clear()
     merged = e.post(f"/merge-requests/{out['id']}/approve")
     assert merged["state"] == "merged" and merged["decided_by_name"] == "Alice"
     assert gitlab[-1][:2] == ("PUT", "/projects/acme%2Fapp/merge_requests/7/merge")
+    assert [c[:2] for c in e.reviews.calls] == [(g["id"], "merged")]  # 合进去了：叫醒负责人接着推进
     events = [u["event"] for u in detail(e, g["id"])["updates"]]
     assert events[-3:] == ["merge_requested", "merge_approved", "merged"]
     assert detail(e, g["id"])["merge_requests"][0]["state"] == "merged"

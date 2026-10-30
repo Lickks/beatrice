@@ -122,7 +122,7 @@ def _wake_owner(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, re
 
 
 def merge(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, *, actor_type: str, actor_id: str) -> None:
-    """平台在 GitLab 上合并这个 MR；失败记原因并唤醒负责人。"""
+    """平台在 GitLab 上合并这个 MR，成败都唤醒负责人：合进去了接着推进或提交达成，没合进去看原因。"""
     conn = session.get(tm.TeamVcsConnection, row.connection_id)
     row.state, row.updated_at = "merging", iso()
     try:
@@ -143,6 +143,8 @@ def merge(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, *, actor
     _timeline(session, row, "merged", f"{row.source_branch} → {row.target_branch} ({row.mr_url})",
               actor_type=actor_type, actor_id=actor_id)
     _publish(session, row, actor_type, actor_id)
+    _wake_owner(session, ctx, row, "merged",
+                f"Merge request {row.mr_url or row.source_branch} was merged into {row.target_branch}.")
 
 
 def create_merge_request(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]
