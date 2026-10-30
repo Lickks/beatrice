@@ -1,10 +1,11 @@
-// 详情页右侧属性栏：归属节点、模型分组、两种额度可就地改；下面是账号身份信息。状态的修改在头部「⋯」菜单。
+// 详情页右侧属性栏：归属节点、模型分组、两种额度可就地改；下面是本档用量和近 7 天趋势、账号身份信息。状态的修改在头部「⋯」菜单。
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { setOperatorModelGroup, setOperatorNodeTokenQuota, setOperatorNodeWorkspaceQuota, type ModelGroup } from "../../api";
+import { getOperatorNodeUsage, setOperatorModelGroup, setOperatorNodeTokenQuota, setOperatorNodeWorkspaceQuota, type AdminData, type ModelGroup } from "../../api";
 import { nodeStatus } from "../../components/NodeSelect";
-import { Copyable, InlineSelect, Prop, PropGroup, RelTime, StatusDot } from "../../components/ui";
+import { AsideStat, Copyable, InlineSelect, Meter, Prop, PropGroup, RelTime, StatusDot } from "../../components/ui";
 import { isAi } from "../operatorShared";
-import { bytes, dotTone, pick, quotaInfo, quotaRaw, tokens } from "./data";
+import { bytes, dotTone, pick, quotaInfo, quotaRaw, rowsOf, tokens } from "./data";
 import type { DetailCtx, NodeMoveMode, QuotaKind } from "./types";
 
 const groupCount = (group: ModelGroup, engine: "claude" | "codex") => (group.model_ids?.[engine] || []).length;
@@ -55,6 +56,65 @@ export function QuotaCell({ ctx, kind }: { ctx: DetailCtx; kind: QuotaKind }) {
         });
       }}
     />
+  );
+}
+
+/** 本档 Token、工作区占用、近 7 天柱图；数字来自归属节点。 */
+function UsageGroup({ ctx }: { ctx: DetailCtx }) {
+  const { token, operator, detail, nodeError } = ctx;
+  const q = quotaInfo(detail);
+  const [daily, setDaily] = useState<AdminData[]>([]);
+  useEffect(() => {
+    let live = true;
+    getOperatorNodeUsage(token, operator.id, 7)
+      .then((r) => live && setDaily(rowsOf(r, "daily")))
+      .catch(() => live && setDaily([]));
+    return () => {
+      live = false;
+    };
+  }, [token, operator.id, ctx.rev]);
+  const maxDay = Math.max(1, ...daily.map((d) => Number(d.total_tokens || 0)));
+  const weekTokens = daily.reduce((sum, d) => sum + Number(d.total_tokens || 0), 0);
+  const resets = q.resetsAt
+    ? `${new Date(Number(q.resetsAt) * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })} 重置`
+    : "按最近 5 小时滚动统计";
+
+  return (
+    <PropGroup title="用量" action={<button type="button" className="quiet sm" onClick={() => ctx.goTab("usage")}>详细用量 →</button>}>
+      <AsideStat
+        label="5 小时 Token"
+        value={nodeError ? "—" : tokens(q.tokenUsed)}
+        unit={nodeError ? undefined : q.tokenPct === null ? "/ 不限" : `/ ${tokens(q.tokenLimit)}`}
+        meter={!nodeError && q.tokenPct !== null ? <Meter value={q.tokenPct} warnAt={79} badAt={99} label="" /> : undefined}
+        sub={nodeError ? "不可用" : resets}
+      />
+      <AsideStat
+        label="工作区占用"
+        value={nodeError ? "—" : bytes(q.wsUsed)}
+        unit={nodeError ? undefined : q.wsPct === null ? "/ 不限" : `/ ${bytes(q.wsLimit)}`}
+        meter={!nodeError && q.wsPct !== null ? <Meter value={q.wsPct} warnAt={79} badAt={99} label="" /> : undefined}
+        sub={nodeError ? "不可用" : undefined}
+      />
+      <div className="aside-stat">
+        <span className="aside-stat-top"><span>近 7 天</span><b>{daily.length ? tokens(weekTokens) : "—"}{daily.length > 0 && <small>Token</small>}</b></span>
+        {daily.length ? (
+          <div className="acc-mini">
+            {daily.map((d, i) => {
+              const n = Number(d.total_tokens || 0);
+              const day = String(d.day || d.date || i);
+              return (
+                <div className="acc-mini-col" key={day} title={`${day}: ${tokens(n)} Token`}>
+                  <i style={{ height: `${Math.max(Math.round((n / maxDay) * 100), n ? 4 : 0)}%` }} />
+                  <span>{day.slice(-2)}</span>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <span className="aside-stat-sub">节点没有返回近 7 天用量</span>
+        )}
+      </div>
+    </PropGroup>
   );
 }
 
@@ -126,6 +186,8 @@ export default function Attrs({ ctx }: { ctx: DetailCtx }) {
         <Prop label="5 小时额度"><QuotaCell ctx={ctx} kind="token" /></Prop>
         <Prop label="工作区配额"><QuotaCell ctx={ctx} kind="workspace" /></Prop>
       </PropGroup>
+
+      <UsageGroup ctx={ctx} />
 
       <PropGroup title="身份">
         <Prop label="类型">{ai ? "数字员工" : "真人"}</Prop>

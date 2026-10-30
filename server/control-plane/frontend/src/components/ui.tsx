@@ -585,7 +585,7 @@ export function MoreMenu({ items, label = "更多操作", text, small }: { items
   );
 }
 
-/** 详情页正文：左边主内容（页签、表格），右边 300px 属性栏；窄屏时属性栏落到主内容上方。 */
+/** 详情页正文：左边主内容（页签、表格）；宽屏时属性栏停靠在窗口右边缘、从顶到底，窄屏时落到主内容上方。 */
 export function DetailLayout({ children, aside }: { children: ReactNode; aside: ReactNode }) {
   return (
     <div className="detail-cols">
@@ -595,11 +595,11 @@ export function DetailLayout({ children, aside }: { children: ReactNode; aside: 
   );
 }
 
-/** 属性栏里的一组：小标题 + 若干 Prop。 */
-export function PropGroup({ title, children }: { title?: ReactNode; children: ReactNode }) {
+/** 属性栏里的一组：小标题 + 若干 Prop / AsideStat；action 放在小标题右侧（如「详细用量 →」）。 */
+export function PropGroup({ title, action, children }: { title?: ReactNode; action?: ReactNode; children: ReactNode }) {
   return (
     <section className="prop-group">
-      {title && <h3>{title}</h3>}
+      {title && <h3>{title}{action && <span className="prop-group-act">{action}</span>}</h3>}
       <dl>{children}</dl>
     </section>
   );
@@ -616,6 +616,18 @@ export function Prop({ label, children, hint }: { label: ReactNode; children: Re
       </dd>
     </div>
   );
+}
+
+/** 属性栏里的一项指标：标签和数值同一行，下面可带进度条（meter 传 <Meter label="" />）和一行小字；传 onClick 整项可点。 */
+export function AsideStat({ label, value, unit, meter, sub, onClick }: { label: ReactNode; value: ReactNode; unit?: ReactNode; meter?: ReactNode; sub?: ReactNode; onClick?: () => void }) {
+  const body = (
+    <>
+      <span className="aside-stat-top"><span>{label}</span><b>{value}{unit && <small>{unit}</small>}</b></span>
+      {meter}
+      {sub && <span className="aside-stat-sub">{sub}</span>}
+    </>
+  );
+  return onClick ? <button type="button" className="aside-stat" onClick={onClick}>{body}</button> : <div className="aside-stat">{body}</div>;
 }
 
 /** 就地改文字：点值变输入框，回车或失焦保存，Esc 取消；失败时 toast 报错并回到原值。 */

@@ -119,8 +119,8 @@ export async function saveSettings(token: string, patch: ControlSettingsPatch, s
 
 // ── 认证模式 / 目录辅助（两个引擎对等，按引擎传参）
 export const AUTH_LABELS: Record<string, string> = {
-  gateway: "gateway - 网关认证",
-  claude_subscription: "claude_subscription - 节点订阅认证",
+  gateway: "网关认证",
+  claude_subscription: "订阅认证",
 };
 
 /** 两个引擎的认证模式各一份：目录是否匹配、覆盖能不能编辑，都按该引擎自己的模式判。 */
