@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
 from awb_cp.team import models as tm
+from awb_cp.team.beatrice import is_beatrice
 from awb_cp.team.blobs import blob_view, read_blob, save_blob
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
@@ -264,10 +265,13 @@ def _resolve_actor(session: Session, space_id: str, ref: Any) -> tuple[str, str]
 
 
 def _owner_role(session: Session, ident: RunIdentity) -> tuple[str, str | None]:
-    """令牌背后的人（Multica task_token.user_id = 运行时所有者）：这里是数字员工的所有者；Solo 会话里就是用户本人。"""
+    """令牌背后的人（Multica task_token.user_id = 运行时所有者）：这里是数字员工的所有者；Solo 会话里就是用户本人。
+    内置助手 Beatrice 替谁干活就用谁：有真人发起的运行按发起人（不再在空间里就没有角色），没有才按所有者。"""
     if ident.actor_type == ACTOR_MEMBER:
         return ident.employee_id, member_role(session, ident.space_id, ident.employee_id)
     me = session.get(tm.TeamEmployee, ident.employee_id)
+    if is_beatrice(me) and ident.originator_user_id:
+        return ident.originator_user_id, member_role(session, ident.space_id, ident.originator_user_id)
     owner = me.owner_id if me else ""
     return owner, member_role(session, ident.space_id, owner) if owner else None
 

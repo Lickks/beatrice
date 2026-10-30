@@ -6,6 +6,7 @@
  * - 新对话的员工：`preferredEmployee`（能用的话），否则 defaultChatEmployee
  * - `issueRef` 给了就让第一条消息带上任务引用
  * - `onChatChange` 在当前对话换了（接着聊 / 发出第一条 / 新对话 / 删除）时通知调用方，浮动对话靠它记住这一段
+ * - `offerBeatrice`：团队空间还没有内置助手 Beatrice 时在顶部出「启用」条（浮动对话用），启用后切到它开新对话
  */
 import { Bot, Maximize2, SquarePen, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
@@ -17,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { TeamTip } from '../components/TeamTip';
 import { commentDrafts, draftKeys } from '../comments/drafts';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { BeatriceOffer } from './BeatriceOffer';
 import { ChatWindow } from './ChatWindow';
 import { chatApi, type TeamChat } from './model';
 import { defaultChatEmployee, rememberEmployee, usableEmployees, useChatData } from './useChatData';
@@ -31,6 +33,7 @@ export function DockChatPanel({
   newDraftId,
   windowChrome,
   onChatChange,
+  offerBeatrice,
   onClose,
 }: {
   /** 对话列表回来后选一个接着聊的对话 id；返回 null 就是新对话 */
@@ -40,6 +43,7 @@ export function DockChatPanel({
   newDraftId?: string;
   windowChrome?: boolean;
   onChatChange?: (chatId: string | null) => void;
+  offerBeatrice?: boolean;
   onClose: () => void;
 }) {
   const { t } = useTranslation('teamChat');
@@ -86,10 +90,21 @@ export function DockChatPanel({
   );
 
   if (chatId === undefined || !employeesLoaded) return null;
+  const offer =
+    offerBeatrice && !employees.some((e) => e.system_key === 'beatrice') ? (
+      <BeatriceOffer
+        spaceId={spaceId}
+        onEnabled={(id) => {
+          startNew();
+          setPicked(id);
+        }}
+      />
+    ) : null;
   if (!chat && !employee) {
     return (
       <>
         <div className="flex h-12 shrink-0 items-center justify-end border-b border-[var(--border-default)] px-4">{close}</div>
+        {offer}
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
           <Bot size={28} strokeWidth={1.6} className="text-[var(--text-secondary)]" />
           <p className="text-sm text-[var(--text-secondary)]">{t('window.noEmployees')}</p>
@@ -101,62 +116,65 @@ export function DockChatPanel({
     );
   }
   return (
-    <ChatWindow
-      key={windowKey}
-      spaceId={spaceId}
-      chat={chat}
-      employee={employee}
-      employees={employees}
-      onPickEmployee={setPicked}
-      issueRef={issueRef}
-      projects={projects}
-      onCreate={(projectId) =>
-        chatApi.create(spaceId, { employee_id: employeeId ?? '', project_id: projectId }).then((c) => {
-          setAdopted({ id: c.id, key: draftKey });
-          setChats((list) => [c, ...list.filter((x) => x.id !== c.id)]);
-          return c;
-        })
-      }
-      onSent={(c) => {
-        rememberEmployee(spaceId, c.employee_id);
-        setChatId(c.id);
-        loadChats();
-      }}
-      onDeleted={(id) => {
-        setChats((list) => list.filter((c) => c.id !== id));
-        commentDrafts.clear(draftKeys.chat(spaceId, id));
-        startNew();
-      }}
-      onOpenEmployee={(id) => navigate(teamPath(spaceId, `employees/${id}`))}
-      dock
-      newDraftId={newDraftId}
-      windowChrome={windowChrome}
-      headerStart={
-        <TeamTip text={t('dock.new')}>
-          <button type="button" aria-label={t('dock.new')} className={DOCK_ICON_BUTTON} onClick={startNew}>
-            <SquarePen size={15} />
-          </button>
-        </TeamTip>
-      }
-      headerActions={
-        <>
-          <TeamTip text={t('dock.expand')}>
-            <button
-              type="button"
-              aria-label={t('dock.expand')}
-              className={DOCK_ICON_BUTTON}
-              onClick={() => {
-                // 先收起：不然离开对话页时浮动面板又自己弹出来
-                onClose();
-                navigate(`${teamPath(spaceId, 'chat')}?${chat ? `session=${chat.id}` : `employee=${employeeId ?? ''}`}`);
-              }}
-            >
-              <Maximize2 size={14} />
+    <>
+      {offer}
+      <ChatWindow
+        key={windowKey}
+        spaceId={spaceId}
+        chat={chat}
+        employee={employee}
+        employees={employees}
+        onPickEmployee={setPicked}
+        issueRef={issueRef}
+        projects={projects}
+        onCreate={(projectId) =>
+          chatApi.create(spaceId, { employee_id: employeeId ?? '', project_id: projectId }).then((c) => {
+            setAdopted({ id: c.id, key: draftKey });
+            setChats((list) => [c, ...list.filter((x) => x.id !== c.id)]);
+            return c;
+          })
+        }
+        onSent={(c) => {
+          rememberEmployee(spaceId, c.employee_id);
+          setChatId(c.id);
+          loadChats();
+        }}
+        onDeleted={(id) => {
+          setChats((list) => list.filter((c) => c.id !== id));
+          commentDrafts.clear(draftKeys.chat(spaceId, id));
+          startNew();
+        }}
+        onOpenEmployee={(id) => navigate(teamPath(spaceId, `employees/${id}`))}
+        dock
+        newDraftId={newDraftId}
+        windowChrome={windowChrome}
+        headerStart={
+          <TeamTip text={t('dock.new')}>
+            <button type="button" aria-label={t('dock.new')} className={DOCK_ICON_BUTTON} onClick={startNew}>
+              <SquarePen size={15} />
             </button>
           </TeamTip>
-          {close}
-        </>
-      }
-    />
+        }
+        headerActions={
+          <>
+            <TeamTip text={t('dock.expand')}>
+              <button
+                type="button"
+                aria-label={t('dock.expand')}
+                className={DOCK_ICON_BUTTON}
+                onClick={() => {
+                  // 先收起：不然离开对话页时浮动面板又自己弹出来
+                  onClose();
+                  navigate(`${teamPath(spaceId, 'chat')}?${chat ? `session=${chat.id}` : `employee=${employeeId ?? ''}`}`);
+                }}
+              >
+                <Maximize2 size={14} />
+              </button>
+            </TeamTip>
+            {close}
+          </>
+        }
+      />
+    </>
   );
 }

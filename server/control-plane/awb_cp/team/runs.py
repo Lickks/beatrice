@@ -28,6 +28,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from awb_cp import models as cm
 from awb_cp.team import models as tm
+from awb_cp.team.beatrice import compose_instructions
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
@@ -805,7 +806,7 @@ class RunService:
 
     def _default_prompt(self, session: Session, run: tm.TeamRun) -> dict[str, str]:
         employee = session.get(tm.TeamEmployee, run.employee_id)
-        brief = employee.instructions if employee else ""
+        brief = compose_instructions(employee)
         if run.issue_id:
             prompt = f"Your assigned issue ID is: {run.issue_id}\n\n{run.handoff_note}".strip()
         else:

@@ -419,6 +419,7 @@ CREATE TABLE IF NOT EXISTS team_employees (
 	custom_env_json JSON NOT NULL, 
 	mcp_config_json JSON NOT NULL, 
 	disabled_runtime_skills_json JSON NOT NULL, 
+	system_key VARCHAR(32), 
 	quota_alert_window VARCHAR(64), 
 	archived_at VARCHAR(40), 
 	archived_by VARCHAR(64), 

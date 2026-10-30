@@ -11,7 +11,7 @@
 // D-1320 排队消息的「引导」；D-1321 每个对话各存一份输入框草稿；D-1322 点标题就地改名、第二行「员工名 · 简介」；
 // D-1323 滚到顶自动补更早的消息；D-1324 对话列表行内「停止」和行内二次确认。
 // D-1364 侧栏「对话」行的未读数。
-// D-1921 右下角浮动对话（各页面共用、接着上次对话、对话页和「问员工」开着时让开、偏好设置可关）。
+// D-1921 右下角浮动对话（各页面共用、接着上次对话、对话页和「问员工」开着时让开、偏好设置可关）；D-1922 在浮动对话里启用团队助手 Beatrice。
 // D-1520 搜索面板 ↑↓ 列表跟着滚；D-1521 对话行悬停置顶 / 归档图标；D-1522 归档当前对话后跳到相邻的；D-1523 点开场建议后聚焦输入框；D-1524 删除对话行内确认。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
@@ -1022,4 +1022,30 @@ test(acc.case('D-1921', '对话：右下角浮动对话按钮各页面共用、�
     await go(page, `#/team/${space.id}/settings?tab=preferences`);
     if ((await toggle().getAttribute('aria-checked')) !== 'true') await press(toggle());
   }
+});
+
+test(acc.case('D-1922', '对话：空间还没有 Beatrice 时浮动对话顶部出「启用」，启用后输入框员工换成 Beatrice、再开不再出'), async () => {
+  const { space } = await spaceWithEmployee();
+  cleanups.push(async () => {
+    // Beatrice 不能经接口删：空间由 spaceWithEmployee 删，这里删它的 AI 账号
+    const bea = (await api('GET', `/team/v1/spaces/${space.id}/employees?include_archived=true`)).find((e) => e.system_key === 'beatrice');
+    if (bea) {
+      await admin('admin_operator_node_data_cleanup', { name: bea.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+      await admin('admin_operator_delete', { name: bea.username });
+    }
+  });
+  const offer = () => floatPanel().locator('[data-beatrice-offer]');
+  await go(page, `#/team/${space.id}/inbox`);
+  await press(fab());
+  await offer().getByText('启用团队助手 Beatrice').waitFor();
+  await offer().getByRole('radio', { name: 'Claude Code' }).waitFor();
+  await press(offer().getByRole('button', { name: '启用', exact: true }));
+  await offer().waitFor({ state: 'detached', timeout: 30_000 });
+  const pill = floatPanel().locator('[data-chat-employee-pill]');
+  await until(async () => (await pill.locator('[data-chat-identity]').textContent())?.startsWith('Beatrice'), '输入框的员工没换成 Beatrice', 15_000);
+  assert.ok(await pill.locator('img').count(), 'Beatrice 应带头像');
+  await press(floatPanel().getByRole('button', { name: '关闭', exact: true }));
+  await press(fab());
+  await floatPanel().getByRole('textbox', { name: '消息', exact: true }).waitFor();
+  assert.equal(await offer().count(), 0, '启用之后不该再出「启用」');
 });

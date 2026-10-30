@@ -53,7 +53,7 @@ const chat = (id: string, extra: Partial<TeamChat> = {}): TeamChat => ({
   pinned_at: null, has_unread: false, unread_count: 0, last_message: null, created_at: '2026-10-01T00:00:00Z',
   updated_at: '2026-10-01T00:00:00Z', ...extra,
 });
-const emp = { id: 'e1', name: 'Eve', avatar: '', engine: 'codex', can_invoke: true, archived_at: null, description: '', starters: [] };
+const emp = { id: 'e1', name: 'Eve', avatar: '', engine: 'codex', can_invoke: true, archived_at: null, description: '', starters: [], system_key: null };
 const emp2 = { ...emp, id: 'e2', name: 'Max', engine: 'claude' };
 
 const LAST_CHAT = 'beatrice.team.floatingChat.last:s1';
@@ -274,6 +274,44 @@ describe('floating chat panel', () => {
     fireEvent.click(fab()!);
     await screen.findByRole('textbox', { name: 'input.label' });
     expect(document.querySelector('[data-chat-identity]')?.textContent).toBe('Max');
+  });
+});
+
+describe('Beatrice', () => {
+  const bea = { ...emp, id: 'b1', name: 'Beatrice', system_key: 'beatrice' };
+
+  it('空间里还没有 Beatrice：浮动面板顶部出「启用」，选引擎启用后切到它开新对话，「启用」条消失', async () => {
+    serve();
+    api.post.mockImplementation(async () => {
+      serve({ '/team/v1/spaces/s1/employees?include_archived=true': [emp, emp2, bea] });
+      return { ...bea, created: true };
+    });
+    renderAt('/team/s1/inbox');
+    fireEvent.click(fab()!);
+    const enable = await screen.findByRole('button', { name: 'beatrice.enable' });
+    fireEvent.click(screen.getByRole('radio', { name: 'Codex' }));
+    fireEvent.click(enable);
+    await waitFor(() => expect(document.querySelector('[data-beatrice-offer]')).toBeNull());
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/employees/beatrice', { engine: 'codex', language: 'zh' });
+    await waitFor(() =>
+      expect(document.querySelector('[data-chat-employee-pill] [data-chat-identity]')?.textContent).toMatch(/^Beatrice/),
+    );
+  });
+
+  it('已有 Beatrice（含已归档）就不出「启用」', async () => {
+    serve({ '/team/v1/spaces/s1/employees?include_archived=true': [emp, { ...bea, archived_at: '2026-10-01' }] });
+    renderAt('/team/s1/inbox');
+    fireEvent.click(fab()!);
+    await screen.findByRole('textbox', { name: 'input.label' });
+    expect(document.querySelector('[data-beatrice-offer]')).toBeNull();
+  });
+
+  it('新对话默认员工：上次用过的优先，其次 Beatrice，再次第一个能用的', () => {
+    const list = [emp, emp2, bea] as never[];
+    expect(defaultChatEmployee('s1', list)).toBe('b1');
+    localStorage.setItem(LAST_EMPLOYEE, 'e2');
+    expect(defaultChatEmployee('s1', list)).toBe('e2');
+    expect(defaultChatEmployee('s1', [emp, { ...bea, archived_at: '2026-10-01' }] as never[])).toBe('e1');
   });
 });
 

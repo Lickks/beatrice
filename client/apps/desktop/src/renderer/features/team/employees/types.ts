@@ -42,6 +42,8 @@ export interface TeamEmployee {
   memory_enabled: boolean;
   max_concurrent: number;
   allow_manage_employees?: boolean;
+  /** 内置员工的固定标识：'beatrice' = 团队空间的内置助手；普通员工为 null */
+  system_key: 'beatrice' | null;
   custom_env_count: number;
   mcp_config: Record<string, unknown> | null;
   mcp_config_redacted: boolean;
@@ -198,6 +200,9 @@ export const employeeApi = {
       `/team/v1/spaces/${spaceId}/employees${includeArchived ? '?include_archived=true' : ''}`,
     ),
   get: (id: string) => teamApi.get<TeamEmployee>(`/team/v1/employees/${id}`),
+  /** 启用内置助手 Beatrice：已有就原样返回（含已归档），没有就以我为所有者建一个 */
+  enableBeatrice: (spaceId: string, body: { engine: Engine; language: 'zh' | 'en' }) =>
+    teamApi.post<TeamEmployee & { created: boolean }>(`/team/v1/spaces/${spaceId}/employees/beatrice`, body),
   create: (spaceId: string, body: Record<string, unknown>) =>
     teamApi.post<TeamEmployee>(`/team/v1/spaces/${spaceId}/employees`, body),
   update: (id: string, body: Record<string, unknown>) => teamApi.patch<TeamEmployee>(`/team/v1/employees/${id}`, body),

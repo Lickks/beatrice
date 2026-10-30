@@ -280,6 +280,7 @@ def employee_view(
         "memory_enabled": bool(row.memory_enabled),
         "max_concurrent": int(row.max_concurrent),
         "allow_manage_employees": bool(row.allow_manage_employees),
+        "system_key": row.system_key,
         "custom_env_count": len(row.custom_env_json or {}),
         "mcp_config": mcp if secrets_ok else None,
         "mcp_config_redacted": bool(mcp) and not secrets_ok,
@@ -712,6 +713,9 @@ def delete_employee_flow(ctx: TeamContext, employee_id: str, *, actor_type: str,
         row = session.get(tm.TeamEmployee, employee_id)
         if row is None or row.deleted_at:
             raise TeamNotFound("digital employee not found", "team_employee_not_found")
+        if row.system_key:
+            raise TeamConflict("the built-in team assistant cannot be deleted; archive it instead",
+                               "team_employee_builtin")
         _require_not_leading(session, row)
         archive_row(ctx, session, row, actor_id, actor_type)
         assignment = session.get(cm.UserNodeAssignment, row.user_id)
@@ -763,6 +767,45 @@ def copy_row(ctx: TeamContext, session: Session, src: tm.TeamEmployee, *, owner_
         "custom_env_json": {}, "mcp_config_json": {},
     }
     return _create(ctx, session, space_id=src.space_id, owner_id=owner_id, fields=fields, skill_ids=skill_ids)
+
+
+def _default_model(ctx: TeamContext, user_id: str, engine: str) -> tuple[str, str]:
+    """这个人目录里该引擎的默认模型和推荐档（照 Solo：目录默认，没有就第一个）。"""
+    catalog = _node(ctx, user_id, "team_models", {"engine": engine}, timeout=30) or {}
+    models = catalog.get("models") or []
+    pick = next((m for m in models if m["id"] == catalog.get("default_model")), models[0] if models else None)
+    if pick is None:
+        raise TeamError(f"no {engine} model is available to you", "team_employee_no_model")
+    return pick["id"], pick.get("default_effort") or ""
+
+
+def ensure_beatrice(ctx: TeamContext, space_id: str, user_id: str, body: dict[str, Any]) -> tuple[str, bool]:
+    """团队空间的内置助手：有就原样返回（含已归档，恢复走员工页、要能管它），没有就以调用人为所有者建一个。
+    返回 (员工 id, 是否新建)。"""
+    from awb_cp.team import beatrice
+
+    engine = _engine(body.get("engine"))
+    language = body.get("language")
+    if language not in beatrice.DESCRIPTIONS:
+        raise TeamError(f"language must be one of {sorted(beatrice.DESCRIPTIONS)}", "team_employee_language_invalid")
+    model = _text(body.get("model"), "model", 256)
+    with ctx.session() as session:
+        require_member(session, space_id, user_id)
+        existing = beatrice.find(session, space_id)
+        if existing is not None:
+            return existing.user_id, False
+    effort = ""
+    if not model:
+        model, effort = _default_model(ctx, user_id, engine)
+    with ctx.session() as session:
+        # 同一空间串行建：两个人同时点「启用」不会建出两个
+        session.get(tm.TeamSpace, space_id, with_for_update=True)
+        existing = beatrice.find(session, space_id)
+        if existing is not None:
+            return existing.user_id, False
+        row = _create(ctx, session, space_id=space_id, owner_id=user_id, skill_ids=[],
+                      fields=beatrice.creation_fields(engine=engine, model=model, effort=effort, language=language))
+        return row.user_id, True
 
 
 BACKFILL_BATCH = 5
@@ -1019,6 +1062,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             return ok({**employee_view(session, session.get(tm.TeamEmployee, employee_id), user["id"]),
                        "warnings": warnings})
+
+    @router.post("/v1/spaces/{space_id}/employees/beatrice")
+    def enable_beatrice(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                        user: dict = Depends(current_user)):
+        employee_id, created = ensure_beatrice(ctx, space_id, user["id"], body)
+        warnings = _push_projections(ctx, [employee_id]) if created else []
+        with ctx.session() as session:
+            return ok({**employee_view(session, session.get(tm.TeamEmployee, employee_id), user["id"]),
+                       "created": created, "warnings": warnings})
 
     @router.post("/v1/spaces/{space_id}/employees/draft")
     def draft_employee(space_id: str, body: dict[str, Any] = Body(default_factory=dict),

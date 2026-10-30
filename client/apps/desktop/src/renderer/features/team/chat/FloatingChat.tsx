@@ -95,6 +95,7 @@ function FloatingPanel({ spaceId }: { spaceId: string }) {
         // 窄窗口的抽屉顶着窗口右上角（给窗口按钮让位）；宽窗口的浮窗在页面中间
         windowChrome={narrow}
         onChatChange={(id) => rememberFloatingChat(spaceId, id)}
+        offerBeatrice
         onClose={close}
       />
     </aside>

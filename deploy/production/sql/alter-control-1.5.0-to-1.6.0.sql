@@ -17,6 +17,7 @@
 --     team_goal_updates 新增 abandoned          进展汇报里「试过、放弃的方案」
 --     team_runs 新增 changed_files_json         运行结束时任务分支改了哪些文件（核对不许改的文件）
 --     team_goal_checks / team_goal_contract_versions / team_merge_requests  新表：完成条件检查、委托单版本、合并申请
+--     team_employees 新增 system_key            内置员工的固定标识（团队助手 Beatrice 为 beatrice）；存量员工为空
 --     排序位置与关键结果数值列 FLOAT → DOUBLE  单精度只有约 7 位有效数字：大数存错、同值反复判成「变了」、
 --                                               拖拽取中点十几二十次后两项位置相同。原值按单精度存的部分精度找不回，
 --                                               之后写入的值按双精度存（team_issues / team_statuses / team_properties /
@@ -55,6 +56,14 @@ SET @stmt := IF(
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
 DROP TABLE IF EXISTS team_events;
+
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_employees' AND COLUMN_NAME = 'system_key') = 0,
+    'ALTER TABLE team_employees ADD COLUMN system_key VARCHAR(32) NULL COMMENT ''内置员工的固定标识（beatrice = 团队助手）；普通员工为空'' AFTER disabled_runtime_skills_json',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS

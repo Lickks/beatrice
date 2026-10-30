@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
 from awb_cp.team import models as tm
+from awb_cp.team.beatrice import compose_instructions, is_beatrice
 from awb_cp.team.core import TeamContext
 from awb_cp.team.statuses import CATEGORIES
 
@@ -177,7 +178,7 @@ def _background_task_safety() -> str:
 def _agent_identity(f: _Facts, extensions: list[str]) -> str:
     emp = f.employee
     name = emp.name if emp else ""
-    body = "\n\n".join(x.strip() for x in [emp.instructions if emp else "", *extensions] if x and x.strip())
+    body = "\n\n".join(x.strip() for x in [compose_instructions(emp), *extensions] if x and x.strip())
     if not name and not body:
         return ""
     out = "## Agent Identity\n\n"
@@ -1128,6 +1129,14 @@ def _on_behalf_of(f: _Facts) -> str:
     name = _clean_name(f.actor_name("member", f.run.originator_user_id))
     if not name:
         return ""
+    if is_beatrice(f.employee):
+        # 内置助手替谁干活就用谁的权限（tools._owner_role）
+        return (
+            "## On Behalf Of\n\n"
+            f"You are acting on behalf of **{name}**. Your team-space permissions in this run are {name}'s own: you "
+            "can do exactly what they can do in this team space, nothing more. Apply any person-specific privacy or "
+            "access rules in your instructions to this person.\n\n"
+        )
     return (
         "## On Behalf Of\n\n"
         f"You are acting on behalf of **{name}**. Apply any person-specific privacy or access rules in your instructions "

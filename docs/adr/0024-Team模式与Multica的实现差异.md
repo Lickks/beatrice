@@ -134,7 +134,7 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
     - 入口：Multica 首次登录就强制进引导（只能登出）。我们是还没走过引导、又一个团队空间都没有的人在切换器里点「新建团队空间」
       （或所在团队空间没了）时进 `#/team-onboarding`，每一步都能跳过、跳过就回 Solo。原因：Beatrice 默认在 Solo，Team 是可选的。
     - 步骤：Multica 是欢迎 → 关于你 → 工作区 → 运行时（连上运行时就建 Mika 开对话，没连就建一条「装运行时」的引导任务）。
-      我们没有运行时和 Mika，换成欢迎 → 关于你 → 团队空间 → 第一个数字员工（新建员工页）→ 第一条任务（负责人预填它，建好就打开这条任务）；
+      我们没有运行时，Mika 的对应 Beatrice 也不在引导里建（第 41 条），换成欢迎 → 关于你 → 团队空间 → 第一个数字员工（新建员工页）→ 第一条任务（负责人预填它，建好就打开这条任务）；
       建空间时勾了「从模板安装」的直接去装模板，引导到此为止。
     - 问卷：没有「从哪知道 Beatrice」和「其他（自填）」；答案不单独存（Multica 存 `onboarding_questionnaire`），合成一句写进个人资料的
       「关于你」，原来写过就不覆盖。原因：数字员工运行时读的就是「关于你」，同一件事不存两份。
@@ -199,6 +199,19 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
     - **不做**：Multica CLI 里与本机运行时有关的（`runtime`、`--runtime-id`、`--daemon-id`、`--local-path`）、登录与配置
       （`auth`、`login`、`setup`、`config`、`update`、`version`、`workspace switch`），以及 `skill import --file`（文件在 CLI
       所在机器上，Solo 会话里用 `attachment_upload` 加 `skill_create` 组合）。
+41. **内置团队助手 Beatrice（Multica 的 Mika）。** 照 Mika：每个团队空间最多一个，靠 `team_employees.system_key='beatrice'` 认、
+    改名不影响；产品提示词随 Server 发版（`awb_cp/team/builtin/beatrice.md`，行为照 Mika 的 INSTRUCTIONS：聊天里只理解意图、出方案、
+    协调，要动手的活建任务派出去，建员工 / 小队 / 自动化和外部、花钱、权限、破坏性操作先给预览等确认），空间自己写的 instructions
+    接在后面当「团队空间说明」；按需建（「有就返回、没有才建」，并发只建一个），建的人是所有者、落在他的归属节点，用量记在 Beatrice
+    自己名下（Multica 也记在 Mika 上，钱出在运行时所有者）；整个团队空间可调用，能建员工。剩下的差别：
+    - **权限跟发起人走**：Multica 只在提示词里写「代某人做事」，凭证仍是运行时所有者的，普通成员找 Mika 实际拿到所有者的写权限。
+      Beatrice 的运行有真人发起时，`_owner_role` 取发起人（`originator_user_id`）及其角色，那个人做不了的它也做不了；没有真人
+      发起（自动化、系统唤醒）才按所有者。提示词的「On Behalf Of」相应写明。其他员工仍照第 40 条按所有者。
+    - **入口**：Multica 在首次引导连上运行时、或点「Start with Mika」时建；我们在右下角浮动对话顶部出「启用 Beatrice」条（选引擎，
+      模型取启用人目录里该引擎的默认模型），首次引导不建（见第 30 条）。已归档的 Beatrice 不在这里恢复，到员工页由能管它的人恢复。
+    - **不能删**：删除接口返回 409 `team_employee_builtin`，要停用就归档（Multica 的 Mika 可删）。
+    - **名字和头像**：默认叫 Beatrice，头像是 Amadeus 形象（`builtin/beatrice-avatar.webp`），都能改。
+    - 新对话默认员工：上次用过的仍可用就用它，其次 Beatrice，再次第一个能用的（对话页、「问员工」、浮动对话同一套）。
 
 ### 五、额度
 

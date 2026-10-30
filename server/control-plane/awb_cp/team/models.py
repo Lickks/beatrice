@@ -125,6 +125,8 @@ class TeamEmployee(ControlBase):
     mcp_config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     #: 在它工位里自带、但本员工停用的 skill 目录名（Multica disabled_runtime_skills）
     disabled_runtime_skills_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    #: 内置员工的固定标识（目前只有 beatrice，见 team/beatrice.py）；普通员工为空
+    system_key: Mapped[str | None] = mapped_column(String(32), nullable=True)
     #: 第 25 项：已告警过的 5 小时窗口（窗口起点 ISO），同一窗口只提醒所有者一次
     quota_alert_window: Mapped[str | None] = mapped_column(String(64), nullable=True)
     archived_at: Mapped[str | None] = mapped_column(TS, nullable=True)
