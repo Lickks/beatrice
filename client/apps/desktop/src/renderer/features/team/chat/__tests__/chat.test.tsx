@@ -796,13 +796,17 @@ describe('ChatPage', () => {
     const row = () => container.querySelector('[data-chat-id="c1"]') as HTMLElement;
     fireEvent.click(await screen.findByRole('button', { name: /list\.archived/ })); // 已归档的在底部「已归档」视图里
     await waitFor(() => expect(row()).toBeTruthy());
-    fireEvent.click(within(row()).getByRole('button', { name: 'menu.delete' }));
+    expect(within(row()).queryByRole('button', { name: 'menu.unarchive' })).toBeNull();
+    expect(within(row()).queryByRole('button', { name: 'menu.delete' })).toBeNull();
+    fireEvent.keyDown(within(row()).getByRole('button', { name: 'list.menu' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'menu.delete' }));
     expect(row().querySelector('[data-chat-delete-confirm]')).toBeTruthy();
     expect(confirm).not.toHaveBeenCalled();
     expect(api.del).not.toHaveBeenCalled();
     fireEvent.click(within(row()).getByRole('button', { name: 'list.deleteCancel' }));
     expect(row().querySelector('[data-chat-delete-confirm]')).toBeNull();
-    fireEvent.click(within(row()).getByRole('button', { name: 'menu.delete' }));
+    fireEvent.keyDown(within(row()).getByRole('button', { name: 'list.menu' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'menu.delete' }));
     fireEvent.click(within(row()).getByRole('button', { name: 'delete.confirm' }));
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/chats/c1'));
   });

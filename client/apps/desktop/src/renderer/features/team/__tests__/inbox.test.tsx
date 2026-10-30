@@ -295,7 +295,8 @@ describe('InboxPage', () => {
     fireEvent.contextMenu(row, { clientX: 10, clientY: 10 });
     fireEvent.click(await screen.findByText('context_menu.mark_unread'));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/inbox/n1/unread'));
-    fireEvent.click(screen.getByRole('button', { name: 'list.archive_tooltip' }));
+    openMenu(within(row).getByRole('button', { name: 'list.actions_aria' }));
+    fireEvent.click(await screen.findByText('context_menu.archive'));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/inbox/n1/archive'));
     openMenu(screen.getByRole('button', { name: 'menu.more' }));
     fireEvent.click(await screen.findByText('menu.archive_completed'));
@@ -314,7 +315,9 @@ describe('InboxPage', () => {
     fireEvent.click(await screen.findByText('list.archived_title'));
     const row = await screen.findByTestId('inbox-row');
     expect(within(row).queryByTestId('inbox-unread-dot')).toBeNull();
-    fireEvent.click(within(row).getByRole('button', { name: 'list.unarchive_tooltip' }));
+    expect(within(row).queryByRole('button', { name: 'list.unarchive_tooltip' })).toBeNull();
+    openMenu(within(row).getByRole('button', { name: 'list.actions_aria' }));
+    fireEvent.click(await screen.findByText('context_menu.unarchive'));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/inbox/old/unarchive'));
     const calls = api.get.mock.calls.length;
     events.handler?.({ type: 'inbox:new', space_id: 's1' });
@@ -486,7 +489,9 @@ describe('InboxPage layout & recovery', () => {
     api.get.mockResolvedValue([item({ id: 'n1', read: true })]);
     renderAt();
     const row = await screen.findByTestId('inbox-row');
-    fireEvent.click(within(row).getByRole('button', { name: 'list.archive_tooltip' }));
+    expect(within(row).queryByRole('button', { name: 'list.archive_tooltip' })).toBeNull();
+    openMenu(within(row).getByRole('button', { name: 'list.actions_aria' }));
+    fireEvent.click(await screen.findByText('context_menu.archive'));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/inbox/n1/archive'));
     expect(toasts.info).toHaveBeenCalledWith('toast.archived', expect.objectContaining({ action: expect.objectContaining({ label: 'toast.undo' }) }));
     toasts.info.mock.calls[0][1].action.onClick();

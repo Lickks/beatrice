@@ -264,8 +264,6 @@ function InboxRow({
   const catalog = useIssueCatalog();
   const statusName = useStatusName();
   const unread = !item.read && view === 'inbox';
-  const ActionIcon = view === 'archived' ? ArchiveRestore : Archive;
-  const actionLabel = view === 'archived' ? t('list.unarchive_tooltip') : t('list.archive_tooltip');
   const title = item.issue_title ?? item.goal_title ?? item.title;
   const meta = selected ? 'text-sidebar-item-active-foreground/70' : 'text-muted-foreground';
   const iconButton = selected
@@ -302,19 +300,6 @@ function InboxRow({
             <span className={cn('truncate text-13', unread ? 'font-medium' : !selected && 'text-muted-foreground')}>{title}</span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <TeamTip text={actionLabel}>
-              <button
-                type="button"
-                aria-label={actionLabel}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  actions.onToggleArchive(item);
-                }}
-                className={cn('hidden rounded p-0.5 group-focus-within:inline-flex group-hover:inline-flex', iconButton)}
-              >
-                <ActionIcon size={14} />
-              </button>
-            </TeamTip>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
