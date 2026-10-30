@@ -19,6 +19,7 @@ import { EditWorkerPopover, type EditWorkerForm } from './EditWorkerPopover';
 import { WorkerListToolbar } from './RolePillDropdown';
 import { useOrcaWorkerSelection } from './hooks/useOrcaWorkerSelection';
 import { subscribeNewWorkerShortcut } from './lib/newWorkerShortcut';
+import { WorkerQueuePopover } from './WorkerQueuePopover';
 import type { ConversationSearchJump } from '../../../shared/conversationSearchJump';
 import { isActiveWorkerStatus } from '../../../shared/orca-worker-status';
 
@@ -188,6 +189,12 @@ export function OrcaWorkerPanel({
           settingsEnabled={!isSidebarWindow()}
           onArchiveWorker={handleArchiveWorker}
           clearAttentionWhenVisible={viewVisible}
+          trailingActions={
+            <WorkerQueuePopover
+              leadSessionId={leadSessionId}
+              workerRef={selectedWorkerId ?? undefined}
+            />
+          }
         />
         {selectedWorkerRecord && (
           <button

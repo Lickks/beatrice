@@ -708,6 +708,11 @@ export interface RoutableOrcaWorkflows {
   switchFocus: FullOrca['switchFocus'];
   idleWorker: FullOrca['idleWorker'];
   archiveWorker: FullOrca['archiveWorker'];
+  listWorkerQueuedMessages: FullOrca['listWorkerQueuedMessages'];
+  updateWorkerQueuedMessage: FullOrca['updateWorkerQueuedMessage'];
+  cancelWorkerQueuedMessage: FullOrca['cancelWorkerQueuedMessage'];
+  steerWorkerQueuedMessage: FullOrca['steerWorkerQueuedMessage'];
+  moveWorkerQueuedMessage: FullOrca['moveWorkerQueuedMessage'];
   endTeam: FullOrca['endTeam'];
   getCollaborationSettings: FullOrca['getCollaborationSettings'];
 }
@@ -751,6 +756,11 @@ function remoteOrcaWorkflows(deviceId: string): RoutableOrcaWorkflows {
       invokeRemote(deviceId, 'maker:worker:archive', [
         { leadSessionId, workerId },
       ])) as FullOrca['archiveWorker'],
+    listWorkerQueuedMessages: t('maker:worker:queue:list') as FullOrca['listWorkerQueuedMessages'],
+    updateWorkerQueuedMessage: t('maker:worker:queue:update') as FullOrca['updateWorkerQueuedMessage'],
+    cancelWorkerQueuedMessage: t('maker:worker:queue:cancel') as FullOrca['cancelWorkerQueuedMessage'],
+    steerWorkerQueuedMessage: t('maker:worker:queue:steer') as FullOrca['steerWorkerQueuedMessage'],
+    moveWorkerQueuedMessage: t('maker:worker:queue:move') as FullOrca['moveWorkerQueuedMessage'],
     endTeam: t('maker:team:end') as FullOrca['endTeam'],
     getCollaborationSettings: t(
       'maker:collaboration-settings:get',

@@ -2,6 +2,12 @@ import { throwIpcError } from '../utils/ipcValidate.js';
 import { MAKER_INVOKE } from './channels.js';
 import type { IpcHandlerRegistry } from './ipcHandlerRegistry.js';
 import { throwOrcaServiceFailure } from './orcaServiceFailure.js';
+import type {
+  ListWorkerQueuedMessagesResult,
+  WorkerQueuedMessageControlResult,
+  MoveWorkerQueuedMessageResult,
+  SteerWorkerQueuedMessageResult,
+} from './orcaTeamService.js';
 
 type OrcaWorkerControlResult =
   | { ok: true; workerId?: string }
@@ -11,6 +17,11 @@ type IdleWorkerExpectedStatus = 'done';
 export interface OrcaWorkerControlHandlerDeps {
   idleWorker(params: { callerLeadSessionId: string; workerId: string; expectedStatus?: IdleWorkerExpectedStatus }): Promise<OrcaWorkerControlResult>;
   archiveWorker(params: { callerLeadSessionId: string; workerId: string }): Promise<OrcaWorkerControlResult>;
+  listWorkerQueuedMessages(params: { callerLeadSessionId: string; workerRef?: string }): Promise<ListWorkerQueuedMessagesResult>;
+  updateWorkerQueuedMessage(params: { callerLeadSessionId: string; workerRef: string; queuedMessageId: string; message: string }): Promise<WorkerQueuedMessageControlResult>;
+  cancelWorkerQueuedMessage(params: { callerLeadSessionId: string; workerRef: string; queuedMessageId: string }): Promise<WorkerQueuedMessageControlResult>;
+  steerWorkerQueuedMessage(params: { callerLeadSessionId: string; workerRef?: string; queuedMessageId: string }): Promise<SteerWorkerQueuedMessageResult>;
+  moveWorkerQueuedMessage(params: { callerLeadSessionId: string; workerRef?: string; queuedMessageId: string; position: number }): Promise<MoveWorkerQueuedMessageResult>;
   logInfo(message: string, fields?: Record<string, unknown>): void;
 }
 
@@ -42,6 +53,38 @@ export function registerOrcaWorkerControlHandlers(
   // pre-feature remote peers reject it instead of silently taking the old idle path.
   registry.handle(MAKER_INVOKE.WORKER_ACKNOWLEDGE_DONE, async (_e, body: unknown) =>
     handleIdle(body, 'done'));
+
+  const readQueuePayload = (body: unknown) => {
+    const b = body as Record<string, unknown> | null | undefined;
+    if (!b || typeof b.leadSessionId !== 'string') throwIpcError('INVALID_PARAMS', 'leadSessionId required');
+    if (b.workerRef !== undefined && typeof b.workerRef !== 'string') throwIpcError('INVALID_PARAMS', 'workerRef must be string');
+    if (typeof b.queuedMessageId !== 'string' && b.queuedMessageId !== undefined) throwIpcError('INVALID_PARAMS', 'queuedMessageId required');
+    return b as { leadSessionId: string; workerRef?: string; queuedMessageId?: string; message?: string; position?: number };
+  };
+  registry.handle(MAKER_INVOKE.WORKER_QUEUE_LIST, async (_e, body: unknown) => {
+    const b = readQueuePayload(body);
+    return deps.listWorkerQueuedMessages({ callerLeadSessionId: b.leadSessionId, ...(b.workerRef ? { workerRef: b.workerRef } : {}) });
+  });
+  registry.handle(MAKER_INVOKE.WORKER_QUEUE_UPDATE, async (_e, body: unknown) => {
+    const b = readQueuePayload(body);
+    if (!b.workerRef || !b.queuedMessageId || typeof b.message !== 'string') throwIpcError('INVALID_PARAMS', 'workerRef, queuedMessageId and message required');
+    return deps.updateWorkerQueuedMessage({ callerLeadSessionId: b.leadSessionId, workerRef: b.workerRef, queuedMessageId: b.queuedMessageId, message: b.message });
+  });
+  registry.handle(MAKER_INVOKE.WORKER_QUEUE_CANCEL, async (_e, body: unknown) => {
+    const b = readQueuePayload(body);
+    if (!b.workerRef || !b.queuedMessageId) throwIpcError('INVALID_PARAMS', 'workerRef and queuedMessageId required');
+    return deps.cancelWorkerQueuedMessage({ callerLeadSessionId: b.leadSessionId, workerRef: b.workerRef, queuedMessageId: b.queuedMessageId });
+  });
+  registry.handle(MAKER_INVOKE.WORKER_QUEUE_STEER, async (_e, body: unknown) => {
+    const b = readQueuePayload(body);
+    if (!b.queuedMessageId) throwIpcError('INVALID_PARAMS', 'queuedMessageId required');
+    return deps.steerWorkerQueuedMessage({ callerLeadSessionId: b.leadSessionId, ...(b.workerRef ? { workerRef: b.workerRef } : {}), queuedMessageId: b.queuedMessageId });
+  });
+  registry.handle(MAKER_INVOKE.WORKER_QUEUE_MOVE, async (_e, body: unknown) => {
+    const b = readQueuePayload(body);
+    if (!b.queuedMessageId || typeof b.position !== 'number' || !Number.isInteger(b.position)) throwIpcError('INVALID_PARAMS', 'queuedMessageId and integer position required');
+    return deps.moveWorkerQueuedMessage({ callerLeadSessionId: b.leadSessionId, ...(b.workerRef ? { workerRef: b.workerRef } : {}), queuedMessageId: b.queuedMessageId, position: b.position });
+  });
 
   registry.handle(MAKER_INVOKE.WORKER_ARCHIVE, async (_e, body: unknown) => {
     const b = readWorkerControlPayload(body);
