@@ -40,7 +40,7 @@ export default function ConfigTab({ node, deleteBlock, onAskDelete, onSave }: {
     catch (err) { toast(err instanceof Error ? err.message : String(err), { ms: 8000 }); }
     finally { setSaving(false); }
   };
-  return <div className="nw-tab narrow">
+  return <div className="nw-tab">
     <Section title="基本信息" flush actions={dirty ? <>
       <button type="button" className="quiet" disabled={saving} onClick={() => { setName(node.name); setPublicUrl(node.public_url || ""); }}>放弃</button>
       <button type="button" className="cta" disabled={saving} onClick={() => void save()}>{saving ? "保存中…" : "保存"}</button>

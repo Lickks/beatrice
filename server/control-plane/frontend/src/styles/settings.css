@@ -8,7 +8,7 @@
 .set-nav .nav { height: 34px; }
 .set-nav .nav.on, .set-nav .nav.on:hover:not(:disabled) { background: var(--sel); color: var(--t1); }
 .set-c { padding: 28px 40px 120px 16px; min-width: 0; }
-.set-in { display: flex; flex-direction: column; gap: 28px; max-width: 960px; }
+.set-in { display: flex; flex-direction: column; gap: 28px; }
 @media (max-width: 860px) {
   .set-shell { grid-template-columns: 1fr; }
   .set-nav { position: static; padding: 16px 24px 0; }

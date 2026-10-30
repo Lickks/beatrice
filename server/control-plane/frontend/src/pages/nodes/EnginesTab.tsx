@@ -215,7 +215,7 @@ export default function EnginesTab({
     </>;
   };
 
-  return <div className="nw-tab narrow">
+  return <div className="nw-tab">
     {error && <ErrorBar>{error}</ErrorBar>}
     {settingsError && <ErrorBar onRetry={() => void loadSettings(true)}>{settingsError}</ErrorBar>}
     {engineBlock("claude")}

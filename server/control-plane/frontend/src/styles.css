@@ -757,4 +757,4 @@ button.stat-btn:hover .stat-v { text-decoration: underline; text-decoration-colo
 .back-link { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; font-size: 13px; color: var(--t3); }
 .back-link:hover { color: var(--t1); }
 .back-link svg { width: 14px; height: 14px; }
-.detail-page { display: flex; flex-direction: column; gap: 28px; max-width: 1120px; min-width: 0; padding-top: 24px; }
+.detail-page { display: flex; flex-direction: column; gap: 28px; min-width: 0; padding-top: 24px; }

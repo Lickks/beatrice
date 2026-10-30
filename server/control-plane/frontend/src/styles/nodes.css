@@ -78,7 +78,6 @@
 .nw-notes { display: flex; flex-direction: column; gap: 12px; margin-bottom: -8px; }
 .nw-tab-n { margin-left: 6px; font-size: 12px; color: var(--t4); }
 .nw-tab { display: flex; flex-direction: column; gap: 28px; padding-top: 4px; }
-.nw-tab.narrow { max-width: 960px; }
 .nw-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .nw-bar .sp { flex: 1; }
 .nw-bar-search { width: 220px; }
