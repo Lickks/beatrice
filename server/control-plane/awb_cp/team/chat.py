@@ -356,11 +356,14 @@ def _touch(chat: tm.TeamChat) -> None:
 
 
 def own_chat(session: Session, chat_id: str, user_id: str) -> tm.TeamChat:
-    """别人的对话一律 404（管理员也看不见）；对员工失去查看权限时 403（Multica gateChatSessionForUser）。"""
+    """只有对话主人能碰，管理员也不行：别人的对话 403（Multica loadChatSessionForUser）；对员工失去查看权限时
+    403（gateChatSessionForUser）。空间外的人 404。"""
     chat = session.get(tm.TeamChat, chat_id)
-    if chat is None or chat.user_id != user_id:
+    if chat is None:
         raise TeamNotFound("chat not found", "team_chat_not_found")
     require_member(session, chat.space_id, user_id)
+    if chat.user_id != user_id:
+        raise TeamForbidden("not your chat", "team_chat_forbidden")
     employee = session.get(tm.TeamEmployee, chat.employee_id)
     if employee is None or not can_view_employee(session, employee, user_id):
         raise TeamForbidden("you no longer have access to this digital employee", "team_chat_access_revoked")
@@ -858,8 +861,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             employee = session.get(tm.TeamEmployee, employee_id)
-            if employee is None or employee.space_id != space_id or not can_view_employee(session, employee, user["id"]):
+            if employee is None or employee.space_id != space_id:
                 raise TeamNotFound("digital employee not found", "team_employee_not_found")
+            if not can_view_employee(session, employee, user["id"]):
+                raise TeamForbidden("you do not have access to this digital employee", "team_employee_access_forbidden")
             if employee.archived_at:
                 raise TeamError("this digital employee is archived", "team_chat_employee_archived")
             if not can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER, actor_id=user["id"]):
@@ -965,9 +970,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def delete_chat(chat_id: str, user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
             chat = session.get(tm.TeamChat, chat_id)
-            if chat is None or chat.user_id != user["id"]:
+            if chat is None:
                 raise TeamNotFound("chat not found", "team_chat_not_found")
             require_member(session, chat.space_id, user["id"])  # 失去员工权限也能删自己的对话
+            if chat.user_id != user["id"]:
+                raise TeamForbidden("not your chat", "team_chat_forbidden")
             service.delete(session, chat, user["id"])
             return ok({"deleted": chat_id})
 

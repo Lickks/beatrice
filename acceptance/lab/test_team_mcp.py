@@ -168,4 +168,5 @@ def test_lists_mcp_servers_from_the_employee_workspace(cp: Cp, me: Node, tmp_acc
         r = team("GET", path, me)
         assert [(s["name"], s["transport"]) for s in must(r, "列工位 MCP（Codex）")] == [("acc-gl", "stdio")]
         assert secret not in json.dumps(r.body)
-        assert team("GET", path, outsider).status == 404  # 「仅自己」的员工，普通成员看不见
+        r = team("GET", path, outsider)  # 「仅自己」的员工，普通成员看不见 → 403（Multica canAccessPrivateAgent）
+        assert (r.status, r.code) == (403, "team_employee_access_forbidden"), r.body

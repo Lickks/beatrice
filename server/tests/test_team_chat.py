@@ -61,9 +61,11 @@ def test_chat_is_private_to_creator_even_for_admins() -> None:
     assert chat["user_id"] == x.bob["id"] and chat["status"] == "active" and chat["can_invoke"] is True
     assert [c["id"] for c in api(h, "GET", "/v1/spaces/tsp/chats", x.bob)] == [chat["id"]]
     assert api(h, "GET", "/v1/spaces/tsp/chats", x.carol) == []
-    api(h, "GET", f"/v1/chats/{chat['id']}", x.carol, status=404)
-    api(h, "GET", f"/v1/chats/{chat['id']}/messages", x.alice, status=404)
-    api(h, "DELETE", f"/v1/chats/{chat['id']}", x.carol, status=404)
+    # 照 Multica loadChatSessionForUser：别人的对话 403「not your chat session」，管理员也一样
+    assert api(h, "GET", f"/v1/chats/{chat['id']}", x.carol, status=403)["code"] == "team_chat_forbidden"
+    api(h, "GET", f"/v1/chats/{chat['id']}/messages", x.alice, status=403)
+    api(h, "DELETE", f"/v1/chats/{chat['id']}", x.carol, status=403)
+    api(h, "GET", f"/v1/chats/{chat['id']}", h.add_user("zed"), status=404)  # 空间外的人 404
     # 事件只推给发起人
     assert all(uid == x.bob["id"] and sid is None for uid, sid, _ in events(h, type_="chat:session_created"))
 
@@ -71,8 +73,9 @@ def test_chat_is_private_to_creator_even_for_admins() -> None:
 def test_create_requires_invoke_access_and_valid_project() -> None:
     h = TeamHarness()
     x = setup(h, access="private")
-    # private 员工别人看不见也调不动：404
-    api(h, "POST", "/v1/spaces/tsp/chats", x.bob, {"employee_id": x.emp}, status=404)
+    # private 员工别人看不见也调不动：403（Multica CreateChatSession）
+    got = api(h, "POST", "/v1/spaces/tsp/chats", x.bob, {"employee_id": x.emp}, status=403)
+    assert got["code"] == "team_employee_access_forbidden"
     # 管理员看得见 private 员工，但调用只认所有者
     assert api(h, "POST", "/v1/spaces/tsp/chats", x.carol, {"employee_id": x.emp}, status=403)["code"] == "invocation_not_allowed"
     chat = new_chat(h, x, project_id="tpj", title="hello")
@@ -212,7 +215,7 @@ def test_draft_restore_is_durable_until_consumed() -> None:
         got = api(h, "GET", f"/v1/chats/{chat['id']}/draft-restores", x.alice)["restores"]
         assert [(r["id"], r["content"], r["run_id"]) for r in got] == [(rid, "late draft", run_id)]
     # 别人的对话看不到
-    api(h, "GET", f"/v1/chats/{chat['id']}/draft-restores", x.bob, status=404)
+    api(h, "GET", f"/v1/chats/{chat['id']}/draft-restores", x.bob, status=403)
     # 放进输入框后消费掉，重复消费不报错
     api(h, "DELETE", f"/v1/chats/{chat['id']}/draft-restores/{rid}", x.alice)
     api(h, "DELETE", f"/v1/chats/{chat['id']}/draft-restores/{rid}", x.alice)
@@ -255,9 +258,9 @@ def test_prioritize_queued_moves_it_to_the_front_and_names_the_run_to_stop() -> 
     # 当前一轮还没领出去：没有可替换的，409
     api(h, "POST", f"/v1/chats/{chat['id']}/queued/{c}/prioritize", x.alice, status=409)
     poll(h)
-    # 领出去的不是排队项；别人的对话 404
+    # 领出去的不是排队项；别人的对话 403
     api(h, "POST", f"/v1/chats/{chat['id']}/queued/{head}/prioritize", x.alice, status=409)
-    api(h, "POST", f"/v1/chats/{chat['id']}/queued/{c}/prioritize", x.bob, status=404)
+    api(h, "POST", f"/v1/chats/{chat['id']}/queued/{c}/prioritize", x.bob, status=403)
     got = api(h, "POST", f"/v1/chats/{chat['id']}/queued/{c}/prioritize", x.alice)
     assert got == {"run_id": c, "active_run_id": head}
     pending = api(h, "GET", f"/v1/chats/{chat['id']}/pending", x.alice)

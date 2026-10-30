@@ -39,6 +39,7 @@ from awb_cp.team import models as tm
 from awb_cp.team.core import (
     TeamError,
     TeamContext,
+    TeamForbidden,
     TeamNotFound,
     can_view_employee,
     iso,
@@ -321,7 +322,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 raise TeamNotFound("employee not found", "team_employee_not_found")
             require_member(session, emp.space_id, user["id"])
             if not can_view_employee(session, emp, user["id"]):
-                raise TeamNotFound("employee not found", "team_employee_not_found")
+                raise TeamForbidden("you do not have access to this digital employee", "team_employee_access_forbidden")
             runs = ended_runs(session, employee_id=emp.user_id, cutoff=_cutoff(n, zone))
             return ok({"employee_id": emp.user_id, "days": n, "totals": totals(runs), "daily": daily(runs, zone)})
 

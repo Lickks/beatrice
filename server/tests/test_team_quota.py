@@ -91,7 +91,7 @@ def test_quota_unlimited_is_ok_without_pct() -> None:
 
 def test_quota_hidden_from_members_who_cannot_see_employee() -> None:
     h, x = harness(q(100))
-    assert get(h, x, "bob").status_code == 404  # private 员工，bob 看不见
+    assert get(h, x, "bob").status_code == 403  # private 员工，bob 看不见
 
 
 def test_warning_once_per_window_then_again_next_window() -> None:

@@ -672,10 +672,9 @@ class AutopilotService:
                 raise _bad("assignee must be a valid digital employee in this team space")
             if emp.archived_at:
                 raise _bad("assignee digital employee is archived; pick a different one", status=422)
-        if not can_invoke_employee(session, emp, actor_type=ACTOR_MEMBER, actor_id=user_id):
-            raise TeamForbidden("you do not have permission to hand work to this digital employee"
-                                if a_type == ACTOR_EMPLOYEE else "cannot assign autopilot to squad with private leader",
-                                "team_invoke_forbidden")
+        # 照 Multica validateAutopilotAssigneeForSave：保存时只对小队 leader 判调用权；直接指派的员工到派发时才判
+        if a_type == ACTOR_SQUAD and not can_invoke_employee(session, emp, actor_type=ACTOR_MEMBER, actor_id=user_id):
+            raise TeamForbidden("cannot assign autopilot to squad with private leader", "team_invoke_forbidden")
         return a_type, a_id
 
     @staticmethod

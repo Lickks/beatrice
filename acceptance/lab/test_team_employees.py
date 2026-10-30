@@ -137,7 +137,8 @@ def test_access_tiers_decide_who_can_invoke(cp: Cp, me: Node, tmp_account) -> No
         assert emp["access"] == "private" and emp["can_invoke"] is True
         got = must(view(admin, emp), "admin 读详情")
         assert (got["can_manage"], got["can_invoke"]) == (True, False)
-        assert view(member, emp).status == 404
+        r = view(member, emp)  # 照 Multica GetAgent：空间成员看不见的私有员工 403，不是 404
+        assert (r.status, r.code) == (403, "team_employee_access_forbidden"), r.body
         assert emp["id"] not in [e["id"] for e in must(team("GET", f"/spaces/{sid}/employees", member), "列表")]
 
         r = team("PATCH", f"/employees/{emp['id']}", admin, {"access": "space"})

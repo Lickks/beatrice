@@ -43,13 +43,10 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
    控制面配一把密钥，运维多管一份；用户拍板不加密。
 9. **数字员工环境变量拒绝保留名**（`PATH`、`HOME`、`ANTHROPIC_*`、`CLAUDE_*`、`OPENAI_*`、`CODEX_*`、
    `AWB_*`、`BEATRICE_*` 等）。Multica 不拦。原因：这些能把平台凭证或执行环境改走。
-10. **数字员工经工具改自己的配置时不能动 Access 和 MCP 配置**；空间 MCP 库和给员工的分配，员工只有读工具
+10. **数字员工经工具改不了 MCP 配置**：空间 MCP 库和给员工的分配，员工只有读工具
     （`space_mcp_list` / `employee_mcp_list`），写工具（添加 / 改 / 删 / 启停）只在用户身份（Solo）下出现，
     员工的工具清单里没有，直接调返回 `UNKNOWN_TOOL`。Multica 的 `requireWorkspaceMcpWriter` / `requireAgentMcpWriter`
-    同样拒绝 agent 令牌，所以这一条与 Multica 一致；差别只在员工的 Access 字段：Multica 允许 agent 以所有者身份改，
-    这里不允许。原因：防被注入的员工给自己扩权。
-11. **对话、别人的私有快捷操作等对外一律 404**（Multica 多为 403）。原因：和「团队空间外的人
-    什么都看不到」同一口径，看不出它存在。
+    同样拒绝 agent 令牌，这一条与 Multica 一致。
 11a. **数字员工没有「自定义参数」（custom_args）**。Multica 有一个页签给智能体加启动参数，执行时追加到
     CLI 命令行（`packages/views/agents/components/tabs/custom-args-tab.tsx`）。我们不做：启动参数能改
     Claude / Codex 的权限档、设置文件和 MCP，绕过第 9、10 条（保留环境变量、员工不能改 MCP）。
@@ -58,8 +55,9 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
 
 ### 三、成员与组织
 
-13. **成员被移出团队空间时，他拥有的数字员工不归档**，从所有 Access 名单里去掉他，等管理员转交。
-    Multica 会归档。原因：ADR-0006 不采用「所有者离开即停用」。
+13. **成员被移出团队空间时，他拥有的数字员工不归档**，从所有 Access 名单里去掉他，等团队空间 owner / admin 转交。
+    Multica 会归档绑在他运行时上的智能体，并取消这些智能体没结束的运行；我们不归档，这些员工的运行照常跑完。
+    原因：ADR-0006 不采用「所有者离开即停用」。
 14. **成员选取**：没有邮件邀请，从 Beatrice 现有真人用户里搜索添加（建设清单已定），增加了候选人
     搜索接口。
 15. **团队空间设置浅合并**（只改传来的键），Multica 整体替换。
@@ -114,7 +112,7 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
 27. **从评论创建子任务、定位评论**：快照字段、内容摘要 token、预览后变了 409、两种创建方式、子任务里的变化对比、带上下文重试、通知点开滚到评论高亮 2.5 秒，都照 Multica（`awb_cp/team/source_context.py`）。剩下的差别：
     - 附件不复制：Multica 捕获时把来源附件复制成新对象，并有一张意图表和后台清扫回收没挂上任务的副本（pending 30 天后 abandoned）；我们的附件摘掉、任务删掉后 blob 仍在（只随团队空间删），快照直接引用 blob 就能打开，所以没有副本、意图表和清扫，pending 的上下文一直留着等重试。
     - 描述附件的变化按描述下方那排卡片的增删算（我们的附件不内嵌在描述正文里，见第 24 条），没有「替换」一类；Multica 只比描述正文里引用到的附件。
-    - 锚点评论被真删（没有回复）后再预览 / 创建回 404（看不出它属于哪个团队空间，和第 11 条同一口径），Multica 回 409 `anchor_comment_deleted`；有回复留墓碑时和 Multica 一样回 409。
+    - 锚点评论被真删（没有回复）后再预览 / 创建回 404（看不出它属于哪个团队空间，和「团队空间外的人一律 404」同一口径），Multica 回 409 `anchor_comment_deleted`；有回复留墓碑时和 Multica 一样回 409。
     - 同一条通知再点一次不重放定位（Multica 有重放 token）。
     - 没有运行时版本检查（Multica 要求 daemon 支持 `source_context_quick_create_v1`）：Beatrice 没有运行时。
 28. **MCP**：空间 MCP 库（owner / admin 录入，配置只写不回读）、按数字员工分配和启停（停用保留分配）、派发时
@@ -157,7 +155,7 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
     归档、恢复、改头像（`employee_archive` / `employee_restore` / `employee_avatar`）照抄：所有数字员工都有，令牌所属的人能管目标才行（团队空间 owner / admin，或目标的所有者），只能操作同一个团队空间里的员工。差别：
     - **新建、复制（`employee_create` / `employee_copy`）要先打开该员工的「允许管理员工」开关**，默认关，只有团队空间 owner / admin 能改（员工设置页，改动进配置改动记录）。
       开关关着时这两个工具不在 `list_tools` 里，硬调也是 unknown tool，不是调用时报错。原因：新员工占节点磁盘和额度，Beatrice 的额度是团队空间的共享资源，不能让任何一个被注入的员工无限造员工。
-    - 工具建出来的新员工归令牌所属的人、默认私有、开关关（不会递归造员工）；不收环境变量、MCP 配置和 Access（同第 10 条）；复制不带环境变量、MCP 配置和开关。
+    - 工具建出来的新员工归令牌所属的人、默认私有、开关关（不会递归造员工）；不收环境变量、MCP 配置（同第 10 条）和 Access；复制不带环境变量、MCP 配置和开关。
     - 头像：`employee_avatar` 的 `path` 由桥接脚本在员工工位里读文件、以 base64 上传（Multica 先传文件存储再存 URL），存成 data URI，PNG / JPEG / GIF / WebP、不超过 256 KiB，和人的头像（第 29 条）同口径。
 34. **取消回复后把输入还回输入框（draft restore）**：发起人取消一轮还没产出内容的运行，用户消息删掉、内容还给输入框，已有执行记录的写「Stopped.」，判断口径和 Multica 一致。差别：
     - Multica 对已开始的运行等 daemon 的取消回执再判断「有没有产出」，并把待恢复的草稿留在服务端、客户端放进可见输入框后再消费；我们没有 daemon 回执，运行状态变成已取消时服务端当场判断，
@@ -193,7 +191,7 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
     - **MCP 配置库**：`space_mcp_*`、`employee_mcp_*` 的写入口只在用户身份下、需要 owner / admin；条目只写不回读，
       员工看不到写入口（第 10 条）。
     - **仓库**：Multica 的仓库挂在工作区上，Beatrice 的仓库是项目资源（kind=awb，ref 里记 git 地址和 ref），所以 `repo_add`
-      要传 `project_id`，`repo_remove` 按 `resource_id` 或地址删掉所有匹配的项目资源，owner / admin 才能写。Solo 开放
+      要传 `project_id`，`repo_remove` 按 `resource_id` 或地址删掉所有匹配的项目资源，空间成员都能写，和界面上给项目加仓库同一口径（Multica 的项目资源也是成员都能写）。Solo 开放
       `repo_list` / `repo_add` / `repo_remove` / `repo_checkout`（第 39 条的「不开放」清单里不含仓库）。Solo 的 `repo_checkout` 由 `beatrice_team` 的 MCP 脚本在会话工作目录里
       `git clone`（已有同名 git 目录就 `fetch` 后切 ref），控制面只回要拉的地址和 ref，AWB 和 SSH 项目的 Solo 会话都落在 Server 的会话工作区；
       员工的 `repo_checkout` 仍是返回操作说明。

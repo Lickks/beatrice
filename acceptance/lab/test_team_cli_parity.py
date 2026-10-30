@@ -1,4 +1,4 @@
-"""Team · 工具对齐 Multica CLI：W-950 ~ W-955。
+"""Team · 工具对齐 Multica CLI：W-950 ~ W-955、W-977。
 
 用户本人（Solo 会话令牌）和数字员工（运行令牌）各验。工具入口只在节点回环上开放，所以要 docker exec 进节点容器去打，
 只在测试机上跑。W-953 要让数字员工在节点上真起一次运行才有运行令牌（[双]：Claude、Codex 各跑）。
@@ -209,3 +209,33 @@ def test_issue_reorder_metadata_get_and_list_filters(cp: Cp, me: Node) -> None:
         ok(node_id, token, "label_create", space=sid, name=label, color="#112233", resource_type="skill")
         assert label not in [x["name"] for x in ok(node_id, token, "label_list", space=sid)["labels"]]
         assert label in [x["name"] for x in ok(node_id, token, "label_list", space=sid, resource_type="skill")["labels"]]
+
+
+@pytest.mark.case("W-977")
+def test_solo_member_writes_repos_and_only_owner_changes_access(cp: Cp, me: Node, tmp_account) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    bob_acct = tmp_account()
+    bob = bob_acct.login()
+    url = f"https://example.com/acc/{acc_name('repo')}.git"
+    with space_with_employees(cp, me) as (sid, made), solo_token(me) as owner_token:
+        add_member(me, sid, bob_acct.user_id)
+        project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")
+        theirs = new_employee(bob, sid, made, access="private")
+        session_id = acc_name("solo")
+        bob_token = issue_token(bob, session_id)
+        assert bob_token
+        try:
+            # 仓库是项目资源，普通成员和在界面上一样能登记、删除
+            ok(node_id, bob_token, "repo_add", space=sid, project_id=project["id"], url=url)
+            assert ok(node_id, bob_token, "repo_remove", space=sid, url=url) == {"deleted": 1}
+            # Access 只有员工的所有者能改（Multica UpdateAgent），空间 owner 能改别的字段但改不了 Access
+            ok(node_id, bob_token, "employee_update", space=sid, employee_id=theirs["id"], access="space")
+            assert must(team("GET", f"/employees/{theirs['id']}", me), "读员工")["access"] == "space"
+            refused(node_id, owner_token, "employee_update", 403, "team_employee_access_owner_only",
+                    space=sid, employee_id=theirs["id"], access="private")
+            ok(node_id, owner_token, "employee_update", space=sid, employee_id=theirs["id"], description="acc-by-owner")
+            got = must(team("GET", f"/employees/{theirs['id']}", me), "读员工")
+            assert (got["access"], got["description"]) == ("space", "acc-by-owner")
+        finally:
+            must(team("DELETE", f"/me/solo-token/{session_id}", bob), "吊销令牌")

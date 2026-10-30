@@ -159,14 +159,16 @@ def test_crud_and_permissions() -> None:
                                                                  "execution_mode": "run_only",
                                                                  "issue_title_template": "{{title}}"})
     assert bad.status_code == 400 and "unknown template variable" in bad.json()["error"]
+    # 照 Multica：保存时不判直接指派的员工（派发时才判），小队的私有 leader 保存时就拦
     private = e.employee(e.alice, access="private")
-    assert e.raw("POST", f"/spaces/{e.space}/autopilots", e.bob, json={
-        "title": "x", "assignee_id": private, "execution_mode": "run_only"}).status_code == 403
+    saved = e.call("POST", f"/spaces/{e.space}/autopilots", e.bob, json={
+        "title": "x", "assignee_id": private, "execution_mode": "run_only"})
+    e.call("DELETE", f"/autopilots/{saved['id']}", e.bob)
     # 删除 = 归档，列表里不再出现，历史可读
     e.call("DELETE", f"/autopilots/{ap['id']}", e.bob)
     assert e.call("GET", f"/spaces/{e.space}/autopilots") == []
     assert e.call("GET", f"/autopilots/{ap['id']}")["status"] == "archived"
-    assert len(e.call("GET", f"/spaces/{e.space}/autopilots?status=archived")) == 1
+    assert sorted(a["id"] for a in e.call("GET", f"/spaces/{e.space}/autopilots?status=archived")) == sorted([ap["id"], saved["id"]])
 
 
 # ---------------------------------------------------------------------------

@@ -107,9 +107,11 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const employee = detail.data ?? null;
   const runs = runsQuery.data ?? NO_RUNS;
   const runsLoaded = !runsQuery.isPending;
-  // 已经有数据时（事件触发的重取失败）不换页，只在首次取不到时整页提示；404 无论有没有旧数据都是「不存在」
+  // 已经有数据时（事件触发的重取失败）不换页，只在首次取不到时整页提示；404「不存在」、403「无权查看」
+  // 无论有没有旧数据都换成整页提示（照 Multica agent-detail-page：权限被收回后不留旧快照）
   const failure = detail.error ? decodeTeamError(detail.error) : null;
-  const missing = failure?.status === 404;
+  const forbidden = failure?.status === 403;
+  const missing = failure?.status === 404 || forbidden;
   const loadError = failure && !missing && !employee ? failure.message : null;
   const setEmployee = useCallback(
     (e: TeamEmployee) => teamQueryClient.setQueryData(employeeKeys.detail(spaceId, employeeId), e),
@@ -154,7 +156,10 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
     return (
       <TeamPage title={t('title')}>
         {missing ? (
-          <LoadFailed title={t('detail.notFoundTitle')} message={t('detail.notFound')}>
+          <LoadFailed
+            title={t(forbidden ? 'detail.noAccessTitle' : 'detail.notFoundTitle')}
+            message={t(forbidden ? 'detail.noAccess' : 'detail.notFound')}
+          >
             {backToList}
           </LoadFailed>
         ) : loadError !== null ? (

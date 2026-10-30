@@ -83,7 +83,8 @@ def test_quota_endpoint_reports_state_and_pct(cp: Cp, me: Node, tmp_account) -> 
             set_limit(cp, emp["id"], 0)  # 0 = 不限
             q = quota(me, emp["id"])
             assert q["state"] == "ok" and q["used_pct"] is None and q["unlimited"] is True, q
-            assert team("GET", f"/employees/{emp['id']}/quota", member).status == 404  # 看不见这个员工就看不见额度
+            r = team("GET", f"/employees/{emp['id']}/quota", member)  # 看不见这个员工就看不见额度
+            assert (r.status, r.code) == (403, "team_employee_access_forbidden"), r.body
         finally:
             set_limit(cp, emp["id"], None)
 

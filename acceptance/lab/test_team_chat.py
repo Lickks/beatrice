@@ -52,7 +52,8 @@ def test_chat_is_private_and_manageable(cp: Cp, me: Node, tmp_account) -> None:
             # 管理员也看不见别人的对话
             assert must(team("GET", f"/spaces/{sid}/chats?status=all", other), "临时号列对话") == []
             for method, path in (("GET", f"/chats/{cid}"), ("GET", f"/chats/{cid}/messages"), ("DELETE", f"/chats/{cid}")):
-                assert team(method, path, other).status == 404, f"临时号 {method} {path} 应 404"
+                r = team(method, path, other)  # 照 Multica loadChatSessionForUser：「not your chat session」403
+                assert (r.status, r.code) == (403, "team_chat_forbidden"), f"临时号 {method} {path}: {r.status} {r.body!r:.200}"
             assert not [e for e in tap.settle() if e["type"].startswith("chat:")], "临时号收到了别人的对话事件"
 
         assert must(team("PATCH", f"/chats/{cid}", me, {"title": "acc-改名"}), "改名")["title"] == "acc-改名"

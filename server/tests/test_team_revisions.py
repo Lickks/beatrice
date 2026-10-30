@@ -187,8 +187,8 @@ def test_permissions_and_paging() -> None:
     path = f"/team/v1/employees/{e.emp}"
     for i in range(5):
         e.ok("PATCH", path, e.alice, {"instructions": f"v{i}"})
-    # private：同空间的普通成员看不见，团队空间外的人也是 404
-    assert e.req("GET", f"{path}/revisions", e.bob).status_code == 404
+    # private：同空间的普通成员看不见（403），团队空间外的人 404
+    assert e.req("GET", f"{path}/revisions", e.bob).status_code == 403
     assert e.req("GET", f"{path}/revisions", zed).status_code == 404
     e.ok("PATCH", path, e.alice, {"access": "space"})
     assert len(e.revs(user=e.bob)) == 6

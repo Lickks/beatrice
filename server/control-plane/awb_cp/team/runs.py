@@ -1257,7 +1257,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         if run.chat_id:
             chat = session.get(tm.TeamChat, run.chat_id)
             if chat is None or chat.user_id != user_id:
-                raise TeamNotFound("run not found", "team_run_not_found")
+                raise TeamForbidden("not your run", "team_run_forbidden")  # Multica CancelTaskByUser「not your task」
         return run
 
     @router.get("/v1/runs/{run_id}")

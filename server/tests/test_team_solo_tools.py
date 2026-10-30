@@ -366,7 +366,7 @@ def test_solo_autopilots_follow_ui_permissions() -> None:
     # 空间 owner 能改别人的
     assert e.ok(token, "autopilot_update", {"autopilot_id": own["id"], "title": "renamed"})["title"] == "renamed"
     assert e.ok(token, "autopilot_delete", {"autopilot_id": ap["id"]})["status"] == "archived"
-    # 员工执行者得是这个用户调得动的
+    # 照 Multica：保存时不判直接指派的员工调不调得动，派发时才判
     private = _api(e, "post", f"/spaces/{e.space}/employees", json={"name": "Secret", "engine": "claude", "model": "m1"})
-    denied = e.call(bob, "autopilot_create", {"title": "p", "mode": "run_only", "employee": private["id"]})
-    assert denied.status_code in (403, 404), denied.text
+    saved = e.call(bob, "autopilot_create", {"title": "p", "mode": "run_only", "employee": private["id"]})
+    assert saved.status_code == 200, saved.text

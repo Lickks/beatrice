@@ -1428,8 +1428,8 @@ def employee_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
 
 
 @_tool("employee_update", "employee", "Update a digital employee's profile (multica agent update). Allowed when "
-       "your owner may manage that employee (its owner, or a team-space owner / admin). Access, MCP config and "
-       "environment variables are left to humans.", {
+       "your owner may manage that employee (its owner, or a team-space owner / admin); access only when your owner "
+       "is also its owner. MCP config and environment variables are left to humans.", {
            "employee_id": _EMPLOYEE_REF,
            "name": _p("string", "Name"),
            "description": _p("string", "Description (display only)"),
@@ -1438,6 +1438,8 @@ def employee_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
            "model": _p("string", "Model id"),
            "thinking_level": _p("string", "Reasoning effort"),
            "max_concurrent_tasks": _p("integer", "Max concurrent runs", minimum=1),
+           "access": _p("string", "Who may invoke it: private (owner only) / members / space"),
+           "access_members": _p("array", "User ids allowed when access is members", items={"type": "string"}),
        }, required=("employee_id",))
 def employee_update(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     from awb_cp.team.employees import employee_view
@@ -1732,18 +1734,12 @@ def repo_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict
     return {"repos": _git_resources(session, ident)}
 
 
-def _repo_writer(session: Session, ident: RunIdentity) -> None:
-    if _owner_role(session, ident)[1] not in (ROLE_OWNER, ROLE_ADMIN):
-        raise TeamForbidden("only team-space owners or admins can add or remove repositories", "team_admin_required")
-
-
 @_tool("repo_add", "repo", "Register a git repository on a project (multica repo add). Beatrice keeps repositories "
-       "per project: they are the project's git resources. Owner or admin only.", {
+       "per project: they are the project's git resources.", {
            "project_id": _PROJECT_REF, "url": _p("string", "http(s) or ssh git URL, no embedded password"),
            "ref": _p("string", "Branch, tag or commit to check out"), "label": _p("string", "Display label")},
        required=("project_id", "url"))
 def repo_add(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    _repo_writer(session, ident)
     ref = {"source": "git", "git_url": args["url"], **({"ref": args["ref"]} if args.get("ref") else {})}
     fields = {"kind": "awb", "ref": ref, **({"label": args["label"]} if args.get("label") else {})}
     res = _svc(ctx, "projects", "add_resource")(session, ctx, _project(session, ident, args["project_id"]).id,
@@ -1752,10 +1748,9 @@ def repo_add(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[
 
 
 @_tool("repo_remove", "repo", "Unregister a git repository from its project (multica repo remove). Give the "
-       "resource_id from repo_list, or the url (every project carrying it loses it). Owner or admin only.", {
+       "resource_id from repo_list, or the url (every project carrying it loses it).", {
            "resource_id": _RESOURCE_ID, "url": _p("string", "Git URL as shown by repo_list")})
 def repo_remove(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    _repo_writer(session, ident)
     if bool(args.get("resource_id")) == bool(args.get("url")):
         raise _bad("give exactly one of resource_id, url")
     repos = [r for r in _git_resources(session, ident)

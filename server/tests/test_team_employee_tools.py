@@ -70,6 +70,20 @@ def test_only_space_admin_changes_the_switch() -> None:
     assert r.status_code == 400 and r.json()["code"] == "INVALID_ARGS"
 
 
+def test_employee_changes_access_only_for_its_owners_employees() -> None:
+    """照 Multica UpdateAgent：任务令牌按运行时所有者判，Access 只有员工的所有者能改；所有者是空间 owner 也改不了别人的。"""
+    e = Env()
+    bob = e.bob
+    _add_member(e, bob)
+    theirs = _api_employee(e, bob, "Bobs")
+    token, _ = e.token(employee=theirs)  # 所有者是 bob
+    assert e.ok(token, "employee_update", {"employee_id": theirs, "access": "space"})["access"] == "space"
+    admin_token, _ = e.token()  # 所有者是空间 owner alice
+    r = e.call(admin_token, "employee_update", {"employee_id": theirs, "access": "private"})
+    assert r.status_code == 403 and r.json()["code"] == "team_employee_access_owner_only", r.text
+    assert e.ok(admin_token, "employee_update", {"employee_id": theirs, "access": "space"})["access"] == "space"  # 原样不算改
+
+
 def test_create_tool_makes_private_employee_owned_by_my_owner() -> None:
     e = Env()
     assert _allow(e, e.emp).status_code == 200

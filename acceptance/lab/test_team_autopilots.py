@@ -64,9 +64,11 @@ def test_autopilot_permissions(cp: Cp, me: Node, tmp_account) -> None:
         add_member(me, sid, other_acct.user_id)
         open_ = new_employee(me, sid, made, access="space")["id"]
         private = new_employee(me, sid, made, access="private")["id"]
-        r = team("POST", f"/spaces/{sid}/autopilots", member, {"title": acc_name("ap"), "assignee_id": private,
-                                                               "execution_mode": "run_only"})
-        assert r.status == 403, r.body
+        # 照 Multica：保存时不判直接指派的员工，立即运行时按点的人判，调不动就记「已跳过」
+        blocked = new_autopilot(member, sid, private)
+        run = must(team("POST", f"/autopilots/{blocked['id']}/trigger", member), "立即运行调不动的员工")
+        assert (run["status"], run["reason_code"]) == ("skipped", "invocation_not_allowed"), run
+        must(team("DELETE", f"/autopilots/{blocked['id']}", member), "删掉调不动员工的自动化")
         ap = new_autopilot(member, sid, open_)
         assert ap["created_by"] == acct.user_id and ap["can_write"] is True
         assert team("PATCH", f"/autopilots/{ap['id']}", other, {"title": "acc-hack"}).status == 403

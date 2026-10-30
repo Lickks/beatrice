@@ -234,7 +234,7 @@ def test_employee_usage_visibility() -> None:
     out = e.call("GET", f"/employees/{emp}/usage", e.bob, params={"days": 7})
     assert (out["totals"]["cost_usd"], out["totals"]["run_count"], len(out["daily"])) == (1.5, 1, 1)
     assert e.call("GET", f"/employees/{emp}/usage", e.bob)["totals"]["cost_usd"] == 2.0
-    assert e.raw("GET", f"/employees/{secret}/usage", e.bob).status_code == 404
+    assert e.raw("GET", f"/employees/{secret}/usage", e.bob).status_code == 403
     assert e.raw("GET", f"/employees/{emp}/usage", e.outsider).status_code == 404
     assert e.call("GET", f"/employees/{secret}/usage")["totals"]["run_count"] == 0
 

@@ -1011,6 +1011,21 @@ test(acc.case('D-1300', '打开不存在的数字员工 / 小队详情，页面�
   await waitFor(async () => (await hash()) === `#/team/${space.id}/squads`, '点「返回小队列表」没回到列表');
 });
 
+test(acc.case('D-1900', '普通成员打开别人「仅自己」的数字员工详情，页面写「你没有访问该数字员工的权限」并给「返回列表」'), async () => {
+  const me = await login(USER, PASSWORD);
+  const boss = await tmpAccount();
+  const space = await createSpace(boss.token);
+  await addMember(boss.token, space.id, me.userId);
+  const emp = await createEmployee(boss.token, space.id, { access: 'private' });
+
+  await go(page, `#/team/${space.id}/employees/${emp.id}`);
+  await seen(page.getByText('你没有访问该数字员工的权限', { exact: true }), '员工详情没写「你没有访问该数字员工的权限」');
+  assert.equal(await page.getByText('未找到该数字员工', { exact: true }).count(), 0, '无权查看被写成了「未找到」');
+  assert.equal(await page.getByRole('tab', { name: '概览', exact: true }).count(), 0, '无权查看的员工还画出了详情页签');
+  await press(page.getByRole('button', { name: '返回数字员工列表', exact: true }));
+  await waitFor(async () => (await hash()) === `#/team/${space.id}/employees`, '点「返回数字员工列表」没回到列表');
+});
+
 test(acc.case('D-1301', '员工详情「⋯」里点「复制」，进到预填好的表单：标题「复制 X」、名称加「（副本）」、有说明；创建后原员工不变'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);

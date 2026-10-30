@@ -204,10 +204,10 @@ def test_repo_add_remove_for_both_identities() -> None:
     e.fail(owned, "repo_add", {"project_id": "App", "url": URL, "ref": "main"}, 409, "team_resource_duplicate")
     e.fail(owned, "repo_add", {"project_id": "App", "url": "https://u:pw@example.com/a.git"}, 400, "team_invalid")
 
-    plain, _ = e.token(employee=e.bob_emp)  # 所有者只是普通成员：能看不能写
+    plain, _ = e.token(employee=e.bob_emp)  # 所有者只是普通成员：和界面上一样能登记、删除项目仓库
     assert len(e.ok(plain, "repo_list")["repos"]) == 1
-    e.fail(plain, "repo_add", {"project_id": "App", "url": "https://example.com/x/y.git"}, 403, "team_admin_required")
-    e.fail(plain, "repo_remove", {"url": URL}, 403, "team_admin_required")
+    e.ok(plain, "repo_add", {"project_id": "App", "url": "https://example.com/x/y.git"})
+    assert e.ok(plain, "repo_remove", {"url": "https://example.com/x/y.git"}) == {"deleted": 1}
 
     e.fail(owned, "repo_remove", {}, 400, "INVALID_ARGS")
     e.fail(owned, "repo_remove", {"url": "https://example.com/none.git"}, 404, "team_resource_not_found")
@@ -226,7 +226,7 @@ def test_member_repo_tools_and_checkout_spec() -> None:
     assert e.ok(token, "repo_checkout", {"url": URL, "ref": "v1"})["checkout"]["ref"] == "v1"
     e.fail(token, "repo_checkout", {"url": "https://example.com/other.git"}, 404, "team_resource_not_found")
     bob = e.solo_token(e.bob, "bob-session")
-    e.fail(bob, "repo_add", {"project_id": "App", "url": "https://example.com/x/y.git"}, 403, "team_admin_required")
+    e.ok(bob, "repo_add", {"project_id": "App", "url": "https://example.com/x/y.git"})
     assert e.ok(token, "repo_remove", {"url": URL}) == {"deleted": 1}
 
 

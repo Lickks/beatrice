@@ -543,10 +543,14 @@ def test_update_employee_service_for_tools() -> None:
         row = svc.update_employee(session, h.ctx, emp["id"], actor_user_id=alice["id"],
                                   fields={"name": "Renamed", "instructions": "x", "max_concurrent": 2})
         assert svc.employee_view(session, row)["mcp_config"] is None  # 不带 viewer 就是脱敏版
-        with pytest.raises(TeamError):
-            svc.update_employee(session, h.ctx, emp["id"], actor_user_id=alice["id"], fields={"access": "space"})
+        with pytest.raises(TeamError):  # MCP 配置留给人
+            svc.update_employee(session, h.ctx, emp["id"], actor_user_id=alice["id"], fields={"mcp_config": {}})
+        with pytest.raises(TeamError) as denied:  # Access 只有所有者能改（Multica UpdateAgent）
+            svc.update_employee(session, h.ctx, emp["id"], actor_user_id="someone-else", fields={"access": "space"})
+        assert denied.value.code == "team_employee_access_owner_only"
+        svc.update_employee(session, h.ctx, emp["id"], actor_user_id=alice["id"], fields={"access": "space"})
     view = h.client.get(f"/team/v1/employees/{emp['id']}", headers=alice["headers"]).json()["result"]
-    assert (view["name"], view["instructions"], view["max_concurrent"], view["access"]) == ("Renamed", "x", 2, "private")
+    assert (view["name"], view["instructions"], view["max_concurrent"], view["access"]) == ("Renamed", "x", 2, "space")
     assert h.store.get_user(emp["id"])["display_name"] == "Renamed"
     assert [u["display_name"] for _n, u in h.pushed] == ["Renamed"]  # 提交后推投影
 

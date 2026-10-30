@@ -305,13 +305,13 @@ def _publish(session: Session, event_type: str, row: tm.TeamEmployee, actor_id: 
 
 
 def _visible(session: Session, employee_id: str, user_id: str) -> tm.TeamEmployee:
-    """看不见的数字员工一律 404，看不出它存在。"""
+    """空间外的人 404；空间成员看不见的私有员工 403（Multica GetAgent 的 canAccessPrivateAgent）。"""
     row = session.get(tm.TeamEmployee, employee_id)
     if row is None or row.deleted_at:
         raise TeamNotFound("digital employee not found", "team_employee_not_found")
     require_member(session, row.space_id, user_id)
     if not can_view_employee(session, row, user_id):
-        raise TeamNotFound("digital employee not found", "team_employee_not_found")
+        raise TeamForbidden("you do not have access to this digital employee", "team_employee_access_forbidden")
     return row
 
 
@@ -777,8 +777,9 @@ def backfill_models(ctx: TeamContext) -> None:
 #: PATCH 能改的配置（Access 另行处理，只有所有者能改；环境变量走 /env）
 EDITABLE_FIELDS = ("name", "avatar", "description", "instructions", "starters", "engine", "model", "effort",
                    "memory_enabled", "max_concurrent", "allow_manage_employees", "mcp_config")
-#: 给 MCP 工具（第 7 项）的 update_employee 只放这几项：Access、环境变量、MCP 留给人
-SERVICE_FIELDS = frozenset({"name", "avatar", "description", "instructions", "starters", "model", "effort", "max_concurrent"})
+#: 给 MCP 工具（第 7 项）的 update_employee 只放这几项：环境变量、MCP 留给人；Access 只有所有者能改（_apply_access）
+SERVICE_FIELDS = frozenset({"name", "avatar", "description", "instructions", "starters", "model", "effort", "max_concurrent",
+                            "access", "access_members"})
 _COLUMNS = {"starters": "starters_json", "mcp_config": "mcp_config_json"}
 
 
@@ -818,6 +819,21 @@ def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]
     return renamed
 
 
+def _apply_access(session: Session, row: tm.TeamEmployee, fields: dict[str, Any], actor_user_id: str) -> None:
+    """照 Multica UpdateAgent：Access 只有所有者能改，空间 owner/admin 也不行；原样重交不算改。
+    员工经工具改时 ``actor_user_id`` 是它的所有者（Multica 任务令牌的 user_id 是运行时所有者）。"""
+    if "access" not in fields and "access_members" not in fields:
+        return
+    access = _access(fields.get("access", row.access))
+    members = (_access_members(session, row.space_id, fields.get("access_members", row.access_members_json))
+               if access == "members" else [])
+    if (access, sorted(members)) == (row.access, sorted(row.access_members_json or [])):
+        return
+    if actor_user_id != row.owner_id:
+        raise TeamForbidden("only the employee owner can change access", "team_employee_access_owner_only")
+    row.access, row.access_members_json = access, members
+
+
 def update_employee(
     session: Session, ctx: TeamContext, employee_id: str, *, actor_user_id: str, fields: dict[str, Any],
     actor_type: str = ACTOR_MEMBER, actor_id: str | None = None, run_id: str | None = None,
@@ -832,6 +848,7 @@ def update_employee(
     before = revisions.snapshot(row)
     if _apply_fields(session, row, fields):
         push_after_commit(ctx, session, [row.user_id])
+    _apply_access(session, row, fields, actor_user_id)
     revisions.record(session, row, actor_type=actor_type, actor_id=actor_id or actor_user_id, run_id=run_id,
                      changes=revisions.since(before, row))
     row.updated_at = iso()
@@ -1110,16 +1127,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             before = revisions.snapshot(row)
             if _apply_fields(session, row, {k: v for k, v in body.items() if k in EDITABLE_FIELDS}):
                 push_after_commit(ctx, session, [row.user_id])
-            if "access" in body or "access_members" in body:
-                access = _access(body.get("access", row.access))
-                members = (_access_members(session, row.space_id, body.get("access_members", row.access_members_json))
-                           if access == "members" else [])
-                if (access, sorted(members)) != (row.access, sorted(row.access_members_json or [])):
-                    # 照 Multica：Access 只有所有者能改，空间 owner/admin 也不行；原样重交不算改
-                    if user["id"] != row.owner_id:
-                        raise TeamForbidden("only the employee owner can change access",
-                                            "team_employee_access_owner_only")
-                    row.access, row.access_members_json = access, members
+            _apply_access(session, row, body, user["id"])
             revisions.record(session, row, actor_type=ACTOR_MEMBER, actor_id=user["id"],
                              changes=revisions.since(before, row))
             row.updated_at = iso()
