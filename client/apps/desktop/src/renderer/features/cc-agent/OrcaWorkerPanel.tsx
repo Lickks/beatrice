@@ -17,6 +17,7 @@ import { CreateWorkerPopover } from './CreateWorkerPopover';
 import { WorkerListToolbar } from './RolePillDropdown';
 import { useOrcaWorkerSelection } from './hooks/useOrcaWorkerSelection';
 import { subscribeNewWorkerShortcut } from './lib/newWorkerShortcut';
+import { WorkerQueuePopover } from './WorkerQueuePopover';
 import type { ConversationSearchJump } from '../../../shared/conversationSearchJump';
 import { isActiveWorkerStatus } from '../../../shared/orca-worker-status';
 
@@ -167,6 +168,12 @@ export function OrcaWorkerPanel({
           settingsEnabled={!isSidebarWindow()}
           onArchiveWorker={handleArchiveWorker}
           clearAttentionWhenVisible={viewVisible}
+          trailingActions={
+            <WorkerQueuePopover
+              leadSessionId={leadSessionId}
+              workerRef={selectedWorkerId ?? undefined}
+            />
+          }
         />
       </div>
       <div className="chat-rail-compact min-h-0 flex-1">
