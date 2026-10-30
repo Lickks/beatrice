@@ -756,7 +756,7 @@ describe('ChatPage', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/runs/r7/cancel'));
   });
 
-  it('hovering a row offers pin and archive icons; archiving the open chat jumps to the next one', async () => {
+  it('keeps pin and archive actions in the row menu instead of duplicating them on hover', async () => {
     serve({
       '/team/v1/spaces/s1/chats?status=all': [
         chat('c1', { updated_at: '2026-10-03' }),
@@ -767,9 +767,13 @@ describe('ChatPage', () => {
     const { container } = renderAt('/team/s1/chat?session=c1&employee=e1');
     const row = (id: string) => container.querySelector(`[data-chat-id="${id}"]`) as HTMLElement;
     await waitFor(() => expect(row('c1')).toBeTruthy());
-    fireEvent.click(within(row('c2')).getByRole('button', { name: 'menu.pin' }));
+    expect(within(row('c2')).queryByRole('button', { name: 'menu.pin' })).toBeNull();
+    expect(within(row('c2')).queryByRole('button', { name: 'menu.archive' })).toBeNull();
+    fireEvent.keyDown(within(row('c2')).getByRole('button', { name: 'list.menu' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'menu.pin' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/chats/c2/pin', { pinned: true }));
-    fireEvent.click(within(row('c1')).getByRole('button', { name: 'menu.archive' }));
+    fireEvent.keyDown(within(row('c1')).getByRole('button', { name: 'list.menu' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'menu.archive' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/chats/c1/archive', { archived: true }));
     await waitFor(() => expect(location).toBe('/team/s1/chat?session=c2&employee=e1'));
   });
@@ -779,7 +783,7 @@ describe('ChatPage', () => {
     const { container } = renderAt('/team/s1/chat?session=c1&employee=e1');
     const row = (id: string) => container.querySelector(`[data-chat-id="${id}"]`) as HTMLElement;
     await waitFor(() => expect(row('c2')).toBeTruthy());
-    fireEvent.keyDown(within(row('c2')).getByRole('button', { name: 'menu.pin' }), { key: 'Enter' });
+    fireEvent.keyDown(within(row('c2')).getByRole('button', { name: 'list.menu' }), { key: 'Enter' });
     expect(location).toBe('/team/s1/chat?session=c1&employee=e1');
     fireEvent.keyDown(row('c2'), { key: 'Enter' });
     await waitFor(() => expect(location).toContain('session=c2'));

@@ -4,8 +4,7 @@
  * 最后一条消息预览（在跑时也留着），未读圆点；
  * 选中行和侧栏选中项一样加深底色，左边一条强调色竖条；
  * 悬停「…」菜单（ChatActionsMenu）：置顶、重命名、归档 / 取消归档、删除；菜单开着时行保持悬停底色，只显示「…」不显示时间。
- * 悬停时「…」左边直接放图标（照 Multica rowActions）：普通行是置顶 / 归档（在跑的行归档换成「停止」，点了第二行换成「停止这次运行？ 继续运行 / 停止运行」的行内确认条，
- * 不弹窗、不进菜单；只停头部那一轮，排在后面的消息不动），已归档行是取消归档 / 删除。删除（图标和「…」菜单里的都是）也在行内确认「删除对话 取消 / 删除」，对话头部的「…」菜单仍弹窗。
+ * 悬停时只给正在运行的行提供「停止」图标（点了第二行换成「停止这次运行？ 继续运行 / 停止运行」的行内确认条；不弹窗、不进菜单；只停头部那一轮，排在后面的消息不动）。置顶 / 归档统一从右侧「…」菜单进入；已归档行仍提供取消归档 / 删除快捷入口。删除（图标和「…」菜单里的都是）也在行内确认「删除对话 取消 / 删除」，对话头部的「…」菜单仍弹窗。
  * 归档的是正在看的对话时（图标、「…」菜单、头部菜单都一样），右边切到列表里相邻的未归档对话，没有就回到新对话页（窄窗口回列表），不停在只读页上。
  * 列表头「对话」标题右边紧跟「新建对话 +」；列表单独占满窗口时标题行右侧给窗口控制区让位。
  * 标题行下面一排「常用员工」头像（照 Multica quick-agent-bar，每人每个空间存在服务端，最多 5 个）：点头像开新对话、
@@ -20,7 +19,6 @@ import {
   ListTodo,
   MoreHorizontal,
   Pin,
-  PinOff,
   Plus,
   Square,
   Trash2,
@@ -473,7 +471,7 @@ export function ChatThreadList({
             )}
           </div>
         </div>
-        {!stopping && !deleteAsk && (
+        {!stopping && !deleteAsk && (archived || typing) && (
           <div className="absolute bottom-1 right-9 flex items-center rounded bg-inherit pl-1 opacity-0 focus-within:opacity-100 group-hover:opacity-100">
             {archived ? (
               <>
@@ -485,27 +483,13 @@ export function ChatThreadList({
                 </RowIcon>
               </>
             ) : (
-              <>
-                <RowIcon
-                  label={chat.pinned ? t('menu.unpin') : t('menu.pin')}
-                  onClick={() => void run(() => chatApi.pin(chat.id, !chat.pinned))}
-                >
-                  {chat.pinned ? <PinOff size={13} /> : <Pin size={13} className="-rotate-45" />}
-                </RowIcon>
-                {typing ? (
-                  <RowIcon
-                    label={t('list.stopAria')}
-                    data-chat-stop
-                    onClick={() => setConfirmStop(chat.id)}
-                  >
-                    <Square size={11} fill="currentColor" />
-                  </RowIcon>
-                ) : (
-                  <RowIcon label={t('menu.archive')} onClick={() => archive(chat, true)}>
-                    <Archive size={13} />
-                  </RowIcon>
-                )}
-              </>
+              <RowIcon
+                label={t('list.stopAria')}
+                data-chat-stop
+                onClick={() => setConfirmStop(chat.id)}
+              >
+                <Square size={11} fill="currentColor" />
+              </RowIcon>
             )}
           </div>
         )}
