@@ -17,7 +17,13 @@
 --     team_goal_updates 新增 abandoned          进展汇报里「试过、放弃的方案」
 --     team_runs 新增 changed_files_json         运行结束时任务分支改了哪些文件（核对不许改的文件）
 --     team_goal_checks / team_goal_contract_versions / team_merge_requests  新表：完成条件检查、委托单版本、合并申请
---   加列可空或带默认值，不改存量数据，不挡写入；team_events 里只是已推送过的事件，没有要保留的数据。
+--     排序位置与关键结果数值列 FLOAT → DOUBLE  单精度只有约 7 位有效数字：大数存错、同值反复判成「变了」、
+--                                               拖拽取中点十几二十次后两项位置相同。原值按单精度存的部分精度找不回，
+--                                               之后写入的值按双精度存（team_issues / team_statuses / team_properties /
+--                                               team_issue_views / team_pins / team_chat_pinned_employees 的 position，
+--                                               team_goal_key_results 的 target/current/start_value 与 position，
+--                                               team_goal_kr_changes 的 prev_value / value）
+--   加列可空或带默认值，改浮点列类型只放宽精度，不改存量数据，不挡写入；team_events 里只是已推送过的事件，没有要保留的数据。
 --
 -- 说明
 --   先查 information_schema，列已存在就跳过，重复跑不会报错。CP 启动时也会自动补齐。
@@ -35,6 +41,8 @@
 --      AND TABLE_NAME IN ('team_goal_checks', 'team_goal_contract_versions', 'team_merge_requests'); -- 应为 3
 --   SELECT COUNT(*) FROM information_schema.TABLES
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_events';          -- 应为 0
+--   SELECT COUNT(*) FROM information_schema.COLUMNS
+--    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'team\_%' AND DATA_TYPE = 'float'; -- 应为 0
 
 SET @db := DATABASE();
 
@@ -201,7 +209,7 @@ CREATE TABLE IF NOT EXISTS team_goal_checks (
 	command TEXT NOT NULL, 
 	project_id VARCHAR(64), 
 	timeout_seconds INTEGER NOT NULL DEFAULT 600, 
-	position FLOAT NOT NULL DEFAULT 0, 
+	position DOUBLE NOT NULL DEFAULT 0, 
 	state VARCHAR(16) NOT NULL, 
 	exit_code INTEGER, 
 	output TEXT NOT NULL, 
@@ -256,3 +264,18 @@ CREATE TABLE IF NOT EXISTS team_merge_requests (
 	KEY idx_team_merge_requests_goal (goal_id), 
 	KEY idx_team_merge_requests_issue (issue_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 浮点列改双精度（MODIFY 可重复执行）
+ALTER TABLE team_issues MODIFY COLUMN position DOUBLE NOT NULL DEFAULT 0;
+ALTER TABLE team_statuses MODIFY COLUMN position DOUBLE NOT NULL DEFAULT 0;
+ALTER TABLE team_properties MODIFY COLUMN position DOUBLE NOT NULL DEFAULT 0;
+ALTER TABLE team_issue_views MODIFY COLUMN position DOUBLE NOT NULL DEFAULT 0;
+ALTER TABLE team_pins MODIFY COLUMN position DOUBLE NOT NULL DEFAULT 0;
+ALTER TABLE team_chat_pinned_employees MODIFY COLUMN position DOUBLE NOT NULL DEFAULT 0;
+ALTER TABLE team_goal_checks MODIFY COLUMN position DOUBLE NOT NULL DEFAULT 0;
+ALTER TABLE team_goal_key_results MODIFY COLUMN target_value DOUBLE NOT NULL;
+ALTER TABLE team_goal_key_results MODIFY COLUMN current_value DOUBLE NOT NULL DEFAULT 0;
+ALTER TABLE team_goal_key_results MODIFY COLUMN start_value DOUBLE NOT NULL DEFAULT 0;
+ALTER TABLE team_goal_key_results MODIFY COLUMN position DOUBLE NOT NULL DEFAULT 0;
+ALTER TABLE team_goal_kr_changes MODIFY COLUMN prev_value DOUBLE NOT NULL;
+ALTER TABLE team_goal_kr_changes MODIFY COLUMN value DOUBLE NOT NULL;

@@ -22,7 +22,7 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
-    Float,
+    Double,
     Index,
     Integer,
     String,
@@ -225,7 +225,7 @@ class TeamStatus(ControlBase):
     color: Mapped[str] = mapped_column(String(16), nullable=False)
     icon: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
-    position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    position: Mapped[float] = mapped_column(Double, nullable=False, server_default=text("0"))
     archived_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
@@ -261,7 +261,7 @@ class TeamIssue(ControlBase):
     #: 子任务阶段（>=1），同一父任务下按阶段分批
     stage: Mapped[int | None] = mapped_column(Integer, nullable=True)
     project_id: Mapped[str | None] = _id(nullable=True)
-    position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    position: Mapped[float] = mapped_column(Double, nullable=False, server_default=text("0"))
     start_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
     due_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
     #: {property_id: value}
@@ -325,7 +325,7 @@ class TeamIssueView(ControlBase):
     shared: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
     #: {mode, filters, sort, direction, group_by, card_props, show_sub_issues, hidden_columns, project_id?}
     config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
-    position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    position: Mapped[float] = mapped_column(Double, nullable=False, server_default=text("0"))
     #: 每改一次 +1；改视图要带上读到的版本，对不上 409（照 Multica issue_view.revision）
     revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
@@ -346,7 +346,7 @@ class TeamProperty(ControlBase):
     description: Mapped[str] = mapped_column(String(256), nullable=False, default="")
     #: select 的选项 {"options": [{"id","name","color"}]}
     config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
-    position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    position: Mapped[float] = mapped_column(Double, nullable=False, server_default=text("0"))
     archived_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     #: 删除 = 不可恢复，所有列表都不再出现（同时打上 archived_at，归档的拦截照样生效）；行留着给历史记录取名字
     deleted_at: Mapped[str | None] = mapped_column(TS, nullable=True)
@@ -507,7 +507,7 @@ class TeamPin(ControlBase):
     #: issue / project / view（保存的任务视图）
     item_type: Mapped[str] = mapped_column(String(16), nullable=False)
     item_id: Mapped[str] = _id()
-    position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    position: Mapped[float] = mapped_column(Double, nullable=False, server_default=text("0"))
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
@@ -933,7 +933,7 @@ class TeamChatPinnedEmployee(ControlBase):
     space_id: Mapped[str] = _id(primary=True)
     user_id: Mapped[str] = _id(primary=True)
     employee_id: Mapped[str] = _id(primary=True)
-    position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    position: Mapped[float] = mapped_column(Double, nullable=False, server_default=text("0"))
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
@@ -1440,7 +1440,7 @@ class TeamGoalCheck(ControlBase):
     command: Mapped[str] = mapped_column(Text, nullable=False, default="")
     project_id: Mapped[str | None] = _id(nullable=True)
     timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("600"))
-    position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    position: Mapped[float] = mapped_column(Double, nullable=False, server_default=text("0"))
     #: pending / running / passed / failed / error
     state: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
     exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -1516,11 +1516,11 @@ class TeamGoalKeyResult(ControlBase):
     name: Mapped[str] = mapped_column(String(256), nullable=False)
     #: gte（≥）/ lte（≤）/ eq（=）
     comparator: Mapped[str] = mapped_column(String(8), nullable=False, default="gte")
-    target_value: Mapped[float] = mapped_column(Float, nullable=False)
-    current_value: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
-    start_value: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    target_value: Mapped[float] = mapped_column(Double, nullable=False)
+    current_value: Mapped[float] = mapped_column(Double, nullable=False, server_default=text("0"))
+    start_value: Mapped[float] = mapped_column(Double, nullable=False, server_default=text("0"))
     unit: Mapped[str] = mapped_column(String(32), nullable=False, default="")
-    position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    position: Mapped[float] = mapped_column(Double, nullable=False, server_default=text("0"))
     #: 未达标时连续多少次复盘没变（每次进展汇报结算；达标或变了清零）
     unchanged_reviews: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
@@ -1540,8 +1540,8 @@ class TeamGoalKeyResultChange(ControlBase):
     id: Mapped[str] = _id(primary=True)
     goal_id: Mapped[str] = _id()
     key_result_id: Mapped[str] = _id()
-    prev_value: Mapped[float] = mapped_column(Float, nullable=False)
-    value: Mapped[float] = mapped_column(Float, nullable=False)
+    prev_value: Mapped[float] = mapped_column(Double, nullable=False)
+    value: Mapped[float] = mapped_column(Double, nullable=False)
     #: [{"type": "attachment", "id"} | {"type": "ci", "url"} | {"type": "comment", "id"}]
     evidence_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")

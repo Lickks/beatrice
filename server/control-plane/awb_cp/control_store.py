@@ -342,19 +342,26 @@ class ControlStore:
     def _add_missing_team_columns(self) -> None:
         """team_* 表在同一个 schema 版本里新增的列补到已建的库上（create_all 只建缺的表、不补列）。
 
-        只加可空或带默认值的列，按 ORM 生成 DDL；可重入。
+        只加可空或带默认值的列，按 ORM 生成 DDL；MySQL 上还把旧库里单精度 FLOAT 的列改成 ORM 的 DOUBLE。可重入。
         """
+        from sqlalchemy import Double
         from sqlalchemy.schema import CreateColumn
 
         inspector = inspect(self.engine)
         tables = set(inspector.get_table_names())
+        mysql = self.engine.dialect.name == "mysql"
         with self._session() as session:
             for table in m.ControlBase.metadata.sorted_tables:
                 if not table.name.startswith("team_") or table.name not in tables:
                     continue
-                have = {col["name"] for col in inspector.get_columns(table.name)}
+                existing = {col["name"]: col for col in inspector.get_columns(table.name)}
+                have = set(existing)
                 for column in table.columns:
                     if column.name in have:
+                        if mysql and isinstance(column.type, Double) and \
+                                type(existing[column.name]["type"]).__name__ == "FLOAT":
+                            ddl = str(CreateColumn(column).compile(dialect=self.engine.dialect)).strip()
+                            session.execute(text(f"ALTER TABLE {table.name} MODIFY COLUMN {ddl}"))
                         continue
                     ddl = str(CreateColumn(column).compile(dialect=self.engine.dialect)).strip()
                     if not column.nullable and column.server_default is None:
