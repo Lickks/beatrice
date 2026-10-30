@@ -29,6 +29,7 @@ import { getGatewayModelPricing } from '../usage/modelPricing.js';
 import { getReferenceModelPricing } from '../usage/referenceModelPricing.js';
 import {
   CodexWebUsageUnauthorizedError,
+  CodexWebUsageRateLimitedError,
   fetchAwbCodexSubscriptionUsageSnapshot,
   fetchCodexWebUsageSnapshot,
 } from '../usage/codexWebUsage.js';
@@ -178,6 +179,7 @@ const readCodexAccountUsageSnapshotWithWebRefresh = createCodexAccountUsageSnaps
   readCachedSnapshot: readCodexAccountUsageSnapshot,
   now: () => Date.now(),
   isUnauthorizedError: (err) => err instanceof CodexWebUsageUnauthorizedError,
+  isRateLimitedError: (err) => err instanceof CodexWebUsageRateLimitedError,
   onRefreshError: (err) => {
     log.warn('codex web usage refresh failed:', err instanceof Error ? err.message : String(err));
   },

@@ -12,6 +12,7 @@
  */
 
 import type { ClaudeSubscriptionUsageSnapshot } from '../../shared/claudeSubscriptionUsage.js';
+import { createSubscriptionUsageRefreshPolicy } from './subscriptionUsageRefreshPolicy.js';
 
 export interface ClaudeSubscriptionCredentialInfo {
   accessToken: string;
@@ -78,9 +79,11 @@ export function createClaudeSubscriptionUsageReader(
   let inFlightToken: string | null = null;
   // 节流 / 退避状态按 access token 记 —— token 换了(重新登录 / 换号)立即重新计。
   let stateToken: string | null = null;
-  let lastRefreshAt = 0;
-  let backoffMs = 0;
-  let backoffUntil = 0;
+  let refreshPolicy = createSubscriptionUsageRefreshPolicy({
+    throttleMs,
+    rateLimitBackoffInitialMs: backoffInitialMs,
+    rateLimitBackoffMaxMs: backoffMaxMs,
+  });
   let hadCredentials = false;
   // 无凭证结果的冷却 —— readCredentials 在 macOS 是同步 keychain 子进程读, 而
   // triggerRefresh 被每个 Claude turn-done 无条件调用; 未连订阅 (gateway-only) 用户
@@ -92,16 +95,16 @@ export function createClaudeSubscriptionUsageReader(
   function resetStateForToken(token: string): void {
     if (stateToken === token) return;
     stateToken = token;
-    lastRefreshAt = 0;
-    backoffMs = 0;
-    backoffUntil = 0;
+    refreshPolicy = createSubscriptionUsageRefreshPolicy({
+      throttleMs,
+      rateLimitBackoffInitialMs: backoffInitialMs,
+      rateLimitBackoffMaxMs: backoffMaxMs,
+    });
   }
 
   async function clearCachedSnapshot(): Promise<void> {
     stateToken = null;
-    lastRefreshAt = 0;
-    backoffMs = 0;
-    backoffUntil = 0;
+    refreshPolicy.reset();
     try {
       await deps.clearSnapshot();
     } catch (err) {
@@ -133,16 +136,14 @@ export function createClaudeSubscriptionUsageReader(
 
     resetStateForToken(credentials.accessToken);
     const now = deps.now();
-    if (now < backoffUntil) return Promise.resolve();
-    if (lastRefreshAt > 0 && now - lastRefreshAt < throttleMs) return Promise.resolve();
+    if (!refreshPolicy.canStart(now)) return Promise.resolve();
 
-    lastRefreshAt = now;
+    refreshPolicy.markStarted(now);
     inFlightToken = credentials.accessToken;
     inFlight = (async () => {
       try {
         const result = await deps.fetchSnapshot(credentials);
-        backoffMs = 0;
-        backoffUntil = 0;
+        refreshPolicy.markSuccess();
         if (!isRefreshStillCurrent(credentials.accessToken)) return;
         if (result === 'empty') {
           // 端点成功但无可解析窗口 —— 清缓存让 chip 降级为无数据, 不展示过期值。
@@ -175,8 +176,7 @@ export function createClaudeSubscriptionUsageReader(
           return;
         }
         if (deps.isRateLimitedError(err)) {
-          backoffMs = backoffMs > 0 ? Math.min(backoffMs * 2, backoffMaxMs) : backoffInitialMs;
-          backoffUntil = deps.now() + backoffMs;
+          refreshPolicy.markRateLimited(deps.now());
           return;
         }
         deps.onRefreshError(err);
@@ -239,9 +239,9 @@ export function createClaudeSubscriptionUsageReader(
       // 「无凭证 → 不更新任何节流状态」会让每个 turn-done 都重付一次 keychain 读。
       const now = deps.now();
       if (inFlight) return;
-      if (now < backoffUntil) return;
+      if (now < refreshPolicy.getBackoffUntil()) return;
       if (now < noCredentialsUntil) return;
-      if (lastRefreshAt > 0 && now - lastRefreshAt < throttleMs) return;
+      if (!refreshPolicy.canStart(now)) return;
 
       const credentials = readCredentialsSafe();
       if (!credentials) {

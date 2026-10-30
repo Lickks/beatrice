@@ -2118,7 +2118,9 @@ def subscription_usage_snapshot(*, force: bool = False, account: str = PRIMARY) 
         fresh = cached is not None and (now - state.at) < USAGE_CACHE_TTL_SEC
         if cached and not force and (fresh or state.in_flight):
             return _public_usage_snapshot(cached, subscription_type=subscription_type)
-        if not force and now < state.backoff_until:
+        # force may bypass freshness, but never bypasses an active upstream
+        # rate-limit backoff. Reset recovery must not turn a 429 into a loop.
+        if now < state.backoff_until:
             if cached:
                 return _public_usage_snapshot(cached, subscription_type=subscription_type)
             return _unavailable("rate_limited")

@@ -16,6 +16,13 @@ export class CodexWebUsageUnauthorizedError extends Error {
   }
 }
 
+export class CodexWebUsageRateLimitedError extends Error {
+  constructor(status = 429) {
+    super(`Codex web usage rate limited (${status})`);
+    this.name = 'CodexWebUsageRateLimitedError';
+  }
+}
+
 interface CodexWebUsageWindow {
   limit_window_seconds?: number;
   used_percent?: number;
@@ -180,13 +187,19 @@ export async function fetchCodexWebUsageSnapshot(
       if (res.status === 401 || res.status === 403) {
         throw new CodexWebUsageUnauthorizedError(res.status);
       }
+      if (res.status === 429) {
+        throw new CodexWebUsageRateLimitedError(res.status);
+      }
       return null;
     }
     const data = await res.json() as CodexWebUsageResponse;
     const snapshot = codexWebUsageResponseToSnapshot(data);
     return snapshot ? { ...snapshot, accountId: opts.accountId ?? null } : null;
   } catch (err) {
-    if (err instanceof CodexWebUsageUnauthorizedError) throw err;
+    if (
+      err instanceof CodexWebUsageUnauthorizedError
+      || err instanceof CodexWebUsageRateLimitedError
+    ) throw err;
     log.warn('codex web usage fetch failed', {
       error: err instanceof Error ? err.message : String(err),
     });

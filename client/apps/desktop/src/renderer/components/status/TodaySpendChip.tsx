@@ -1365,7 +1365,7 @@ export function TodaySpendChip({
     if (isChatgptBridge || (isAwbCodexSession && usesCodexQuotaForm)) {
       requestCodexAccountRefresh();
     } else if (isAwbClaudeSubscriptionForm && !usesCodexQuotaForm) {
-      awbClaudeUsage.refresh(true);
+      awbClaudeUsage.refresh();
     } else if (isLocalClaudeSubscription && !usesCodexQuotaForm) {
       requestClaudeSubscriptionRefresh();
     }

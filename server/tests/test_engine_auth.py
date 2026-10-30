@@ -1107,7 +1107,10 @@ class EngineAuthTests(unittest.TestCase):
             cache=cached, at=0.0, fingerprint=engine_auth._fingerprint("at-1")
         )
 
+        calls = {"n": 0}
+
         def boom(*_a, **_k):
+            calls["n"] += 1
             raise urllib.error.HTTPError(
                 engine_auth.CLAUDE_OAUTH_USAGE_URL,
                 429,
@@ -1118,8 +1121,11 @@ class EngineAuthTests(unittest.TestCase):
 
         with patch("awb_common.engine.engine_auth.urllib.request.urlopen", side_effect=boom):
             out = engine_auth.subscription_usage_snapshot(force=True)
+            second = engine_auth.subscription_usage_snapshot(force=True)
         self.assertTrue(out["available"])
         self.assertEqual(out["fiveHour"]["utilization"], 12)
+        self.assertEqual(second["fiveHour"]["utilization"], 12)
+        self.assertEqual(calls["n"], 1)
 
 
 class CodexSharedModeContractTests(unittest.TestCase):

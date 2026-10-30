@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  CodexWebUsageRateLimitedError,
   CodexWebUsageUnauthorizedError,
   codexWebUsageResponseToSnapshot,
   fetchAwbCodexSubscriptionUsageSnapshot,
@@ -133,6 +134,19 @@ describe('codexWebUsageResponseToSnapshot', () => {
       fetchFn,
       timeoutMs: 1000,
     })).resolves.toBeNull();
+  });
+
+  it('throws a distinct error for rate-limited WHAM responses', async () => {
+    const fetchFn = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+    } as Response);
+
+    await expect(fetchCodexWebUsageSnapshot({
+      accessToken: 'token',
+      fetchFn,
+      timeoutMs: 1000,
+    })).rejects.toBeInstanceOf(CodexWebUsageRateLimitedError);
   });
 });
 

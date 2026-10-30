@@ -1,4 +1,8 @@
 import type { RateLimitSnapshot } from '../usageBroadcaster.js';
+import {
+  createSubscriptionUsageRefreshPolicy,
+  type SubscriptionUsageRefreshPolicy,
+} from './subscriptionUsageRefreshPolicy.js';
 
 interface CodexWebUsageRefreshDeps {
   readAccessToken(): Promise<string | null>;
@@ -12,6 +16,7 @@ interface CodexWebUsageRefreshDeps {
   readCachedSnapshot(): Promise<RateLimitSnapshot | null>;
   now(): number;
   isUnauthorizedError?(err: unknown): boolean;
+  isRateLimitedError?(err: unknown): boolean;
   onRefreshError(err: unknown): void;
 }
 
@@ -24,6 +29,8 @@ interface RefreshInFlight {
 }
 
 const DEFAULT_THROTTLE_MS = 10_000;
+const DEFAULT_RATE_LIMIT_BACKOFF_INITIAL_MS = 5 * 60_000;
+const DEFAULT_RATE_LIMIT_BACKOFF_MAX_MS = 30 * 60_000;
 
 function refreshKey(accessToken: string, accountId: string | null): string {
   return `${accountId ?? ''}\0${accessToken}`;
@@ -43,11 +50,24 @@ export function createCodexAccountUsageSnapshotReader(
 ): () => Promise<RateLimitSnapshot | null> {
   const throttleMs = options.throttleMs ?? DEFAULT_THROTTLE_MS;
   const refreshInFlightByKey = new Map<string, RefreshInFlight>();
-  const lastRefreshAtByKey = new Map<string, number>();
+  const refreshPolicyByKey = new Map<string, SubscriptionUsageRefreshPolicy>();
   let lastUnknownAccountSnapshotAccessToken: string | null = null;
 
+  function policyFor(key: string): SubscriptionUsageRefreshPolicy {
+    let policy = refreshPolicyByKey.get(key);
+    if (!policy) {
+      policy = createSubscriptionUsageRefreshPolicy({
+        throttleMs,
+        rateLimitBackoffInitialMs: DEFAULT_RATE_LIMIT_BACKOFF_INITIAL_MS,
+        rateLimitBackoffMaxMs: DEFAULT_RATE_LIMIT_BACKOFF_MAX_MS,
+      });
+      refreshPolicyByKey.set(key, policy);
+    }
+    return policy;
+  }
+
   async function clearCachedSnapshot(): Promise<void> {
-    lastRefreshAtByKey.clear();
+    refreshPolicyByKey.clear();
     refreshInFlightByKey.clear();
     lastUnknownAccountSnapshotAccessToken = null;
     try {
@@ -75,12 +95,10 @@ export function createCodexAccountUsageSnapshotReader(
     if (existing) return existing.promise;
 
     const now = deps.now();
-    const lastRefreshAt = lastRefreshAtByKey.get(key) ?? 0;
-    if (lastRefreshAt > 0 && now - lastRefreshAt < throttleMs) {
-      return Promise.resolve();
-    }
+    const policy = policyFor(key);
+    if (!policy.canStart(now)) return Promise.resolve();
 
-    lastRefreshAtByKey.set(key, now);
+    policy.markStarted(now);
     const refreshInFlight: RefreshInFlight = { promise: Promise.resolve() };
     refreshInFlightByKey.set(key, refreshInFlight);
     refreshInFlight.promise = (async () => {
@@ -97,11 +115,16 @@ export function createCodexAccountUsageSnapshotReader(
               ? accessToken
               : null;
         }
+        policy.markSuccess();
       } catch (err) {
         if (deps.isUnauthorizedError?.(err)) {
           if (await isRefreshStillCurrent(accessToken, accountId)) {
             await clearCachedSnapshot();
           }
+          return;
+        }
+        if (deps.isRateLimitedError?.(err)) {
+          policy.markRateLimited(deps.now());
           return;
         }
         deps.onRefreshError(err);

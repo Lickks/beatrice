@@ -405,7 +405,7 @@ describe('TodaySpendChip dashboard routing', () => {
         'if (isChatgptBridge || (isAwbCodexSession && usesCodexQuotaForm)) {\n' +
           '      requestCodexAccountRefresh();\n' +
           '    } else if (isAwbClaudeSubscriptionForm && !usesCodexQuotaForm) {\n' +
-          '      awbClaudeUsage.refresh(true);\n' +
+          '      awbClaudeUsage.refresh();\n' +
           '    } else if (isLocalClaudeSubscription && !usesCodexQuotaForm) {\n' +
           '      requestClaudeSubscriptionRefresh();\n' +
           '    }',

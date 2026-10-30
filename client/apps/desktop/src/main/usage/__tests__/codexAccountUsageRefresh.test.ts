@@ -314,4 +314,32 @@ describe('createCodexAccountUsageSnapshotReader', () => {
     await vi.waitFor(() => expect(clearSnapshot).toHaveBeenCalledTimes(1));
     expect(onRefreshError).not.toHaveBeenCalled();
   });
+
+  it('backs off repeated 429 responses while keeping the cached snapshot', async () => {
+    let now = 10_000;
+    const rateLimited = new Error('429');
+    const fetchWebUsageSnapshot = vi.fn().mockRejectedValue(rateLimited);
+    const reader = createCodexAccountUsageSnapshotReader({
+      readAccessToken: vi.fn().mockResolvedValue('token'),
+      readAccountId: vi.fn().mockResolvedValue('account-id'),
+      fetchWebUsageSnapshot,
+      recordSnapshot: vi.fn().mockResolvedValue(undefined),
+      clearSnapshot: vi.fn().mockResolvedValue(undefined),
+      readCachedSnapshot: vi.fn().mockResolvedValue(makeSnapshot('cached')),
+      now: () => now,
+      isRateLimitedError: (err) => err === rateLimited,
+      onRefreshError: vi.fn(),
+    });
+
+    await reader();
+    await vi.waitFor(() => expect(fetchWebUsageSnapshot).toHaveBeenCalledTimes(1));
+
+    now += 60_000;
+    await reader();
+    expect(fetchWebUsageSnapshot).toHaveBeenCalledTimes(1);
+
+    now += 5 * 60_000;
+    await reader();
+    await vi.waitFor(() => expect(fetchWebUsageSnapshot).toHaveBeenCalledTimes(2));
+  });
 });
