@@ -41,6 +41,7 @@ export function setFloatingChatEnabled(enabled: boolean) {
   patch({ enabled, open: enabled && current().open });
 }
 export const setFloatingChatOpen = (open: boolean) => patch({ open });
+export const toggleFloatingChat = () => patch({ open: !current().open });
 export const setAskDockOpen = (askDockOpen: boolean) => patch(askDockOpen ? { askDockOpen, open: false } : { askDockOpen });
 
 export function useFloatingChatState(): FloatingChatState {
@@ -59,6 +60,14 @@ export function isFloatingChatRouteSuppressed(pathname: string, chatPath: string
 }
 
 /** 浮钮和面板出不出：开关开着、不在「对话」页、任务详情的「问员工」没开 */
+/** 快捷键开关浮动面板的闸：开关开着、不在「对话」页（照 Multica canToggleFloatingChat） */
+export function canToggleFloatingChat(pathname: string, chatPath: string): boolean {
+  return current().enabled && !isFloatingChatRouteSuppressed(pathname, chatPath);
+}
+
+/** 任务详情的「问员工」开着没有（开着时 Ctrl/⌘J 关它，不开浮动面板） */
+export const isAskDockOpen = () => current().askDockOpen;
+
 export function useFloatingChatVisible(pathname: string, chatPath: string): boolean {
   const { enabled, askDockOpen } = useFloatingChatState();
   return enabled && !askDockOpen && !isFloatingChatRouteSuppressed(pathname, chatPath);

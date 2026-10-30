@@ -4,8 +4,7 @@
  * - 不绑任务，第一条消息不带任务引用
  * - 打开时接着上次在浮动面板里用的那段对话（按团队空间记在本机），没有就是新对话，默认员工见 defaultChatEmployee
  * - 固定 380 × 600（放不下就缩），窄窗口（< 1100px）改成贴右侧的全高抽屉，不挡主要内容；Esc 关闭
- * - 浮钮：有在跑的对话时轻轻闪动，有未读回复时右上角亮点；悬停提示区分默认 / 未读 / 运行中
- * - 没绑快捷键：Ctrl/⌘J 仍是「任务页开关问员工、其他页进出对话页」（D-930）
+ * - 浮钮：有在跑的对话时轻轻闪动，有未读回复时右上角亮点；悬停提示区分默认 / 未读 / 运行中，带快捷键（Ctrl/⌘J 开关）
  * 出不出由 floatingChatStore 决定：设置里关了、在「对话」页、任务详情的「问员工」开着时都不出。
  */
 import { useQuery } from '@tanstack/react-query';
@@ -13,6 +12,7 @@ import { MessageCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 
+import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
@@ -38,9 +38,10 @@ function FloatingFab({ spaceId }: { spaceId: string }) {
   const { t } = useTranslation('teamChat');
   const running = (useQuery(chatPendingOptions(spaceId), teamQueryClient).data?.length ?? 0) > 0;
   const unread = useChatUnread(spaceId, null);
+  const keys = useAppShortcutDisplay('team-toggle-chat');
   const label = running ? t('floating.running') : unread > 0 ? t('floating.unread', { count: unread }) : t('floating.default');
   return (
-    <TeamTip text={label}>
+    <TeamTip text={label} keys={keys}>
       <button
         type="button"
         aria-label={label}

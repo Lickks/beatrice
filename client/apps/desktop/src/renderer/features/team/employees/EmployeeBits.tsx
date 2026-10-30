@@ -264,7 +264,8 @@ export function EmployeeMenu({
       </DropdownMenuItem>
     ),
   ].filter(Boolean);
-  const danger = manage && [
+  // 内置助手 Beatrice 不能归档、不能删（照 Multica）
+  const danger = manage && !employee.system_key && [
     !archived && (
       <DropdownMenuItem key="archive" variant="danger" className={MENU_ITEM_CLASS} onSelect={() => void actions.archive(employee)}>
         <Archive size={14} />

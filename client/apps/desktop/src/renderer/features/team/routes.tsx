@@ -10,7 +10,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 
 import { loadMode, modeHomePath, resolveModePath } from './modeStore';
-import { ONBOARDING_PATH } from './onboarding/OnboardingStrip';
+import { ONBOARDING_PATH } from './onboarding/onboardingCommon';
 import { TeamOnboarding } from './onboarding/TeamOnboarding';
 import { AutopilotDetailPage } from './pages/AutopilotDetailPage';
 import { AutopilotsPage } from './pages/AutopilotsPage';

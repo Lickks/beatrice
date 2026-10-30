@@ -2,13 +2,14 @@
  * Team 首次引导（照 Multica onboarding-flow + steps/*）：还没走过引导（`me.onboarded_at` 为空）、又一个团队空间都没有的人，
  * 在切换器里点「新建团队空间」（或所在空间没了）时进这里，路由 `#/team-onboarding`，整页不挂 Team 导航。
  *
- *   欢迎 → 关于你 → 建团队空间（CreateSpaceDialog）→ 建第一个数字员工（新建员工页 `?onboarding`）→ 派第一条任务（任务页 `?onboarding`）
+ *   欢迎 → 关于你 → 建团队空间（CreateSpaceDialog）→ 启用团队助手 Beatrice（选引擎）→ 打开和 Beatrice 的对话
  *
  * - 「关于你」照 Multica 问卷（角色单选、打算做什么多选），答案写成一段话存进个人资料的「关于你」（原来是空的才写，不覆盖）
  * - 每一步都能跳过（跳过 = 引导到此为止）；走完或跳过都调 completeOnboarding 按人记在服务端（照 Multica onboarded_at），
  *   之后点「新建团队空间」直接弹建空间的窗口。走到哪一步不记（照 Multica，每次从欢迎开始）
- * - Multica 的「接运行时」「选平台」两步 Beatrice 用不上（数字员工在 Server 上跑，没有运行时）；勾了「从模板安装」的直接去装模板，引导结束
- * - 后两步在团队空间里，地址带 `?onboarding`，页面顶上多一条进度（onboarding/OnboardingStrip）
+ * - 最后一步照 Multica 的「接运行时 → 建 Mika、打开和它的对话」：我们没有运行时，只选 Beatrice 用哪个引擎（模型取我目录里的默认）；
+ *   跳过就进任务页，之后右下角对话里还能启用（Multica 跳过时建一条「装运行时」的引导任务，我们没有运行时要装，不建）
+ * - Multica 的「选平台」Beatrice 用不上；勾了「从模板安装」的直接去装模板，引导结束
  */
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -17,14 +18,18 @@ import { useNavigate } from 'react-router-dom';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { WindowControls } from '@/components/title-bar/WindowControls';
 import { Button } from '@/components/ui/button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useAuth } from '@/contexts/AuthContext';
+import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { decodeTeamError } from '../api';
+import { ENGINE_LABEL, ENGINES, employeeApi, type Engine } from '../employees/types';
 import { saveMode, teamMode } from '../modeStore';
 import { teamPath } from '../nav';
 import { CreateSpaceDialog } from '../pages/CreateSpaceDialog';
 import { loadTeamMe, saveTeamMe } from '../useTeamMe';
-import { finish, ONBOARDING_PARAM, Progress } from './OnboardingStrip';
+import { finish, Progress } from './onboardingCommon';
 
 const ROLES = ['engineer', 'product', 'designer', 'founder', 'marketing', 'writer', 'research', 'ops', 'student'] as const;
 const USE_CASES = ['ship_code', 'manage_team', 'personal_tasks', 'plan_research', 'write_publish', 'automate_ops', 'evaluate'] as const;
@@ -59,10 +64,14 @@ function Chip({ selected, onClick, children }: { selected: boolean; onClick: () 
 }
 
 export function TeamOnboarding() {
-  const { t } = useTranslation('teamSpaces');
+  const { t, i18n } = useTranslation('teamSpaces');
   const navigate = useNavigate();
   const { dataOwnerId, user } = useAuth();
-  const [step, setStep] = useState<'welcome' | 'about' | 'space'>('welcome');
+  const [step, setStep] = useState<'welcome' | 'about' | 'space' | 'beatrice'>('welcome');
+  /** 引导里建好的团队空间（最后一步在它里面启用 Beatrice） */
+  const [spaceId, setSpaceId] = useState<string | null>(null);
+  const [engine, setEngine] = useState<Engine>('claude');
+  const [enabling, setEnabling] = useState(false);
   const [role, setRole] = useState<string | null>(null);
   const [useCases, setUseCases] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
@@ -79,6 +88,18 @@ export function TeamOnboarding() {
       if (text && me && !me.profile_description) return saveTeamMe({ profile_description: text });
     }).catch(() => undefined);
     setStep('space');
+  };
+  const enableBeatrice = async () => {
+    if (!spaceId) return;
+    setEnabling(true);
+    try {
+      const bea = await employeeApi.enableBeatrice(spaceId, { engine, language: i18n.language.startsWith('zh') ? 'zh' : 'en' });
+      await finish();
+      navigate(teamPath(spaceId, `chat?employee=${encodeURIComponent(bea.id)}`), { replace: true });
+    } catch (e) {
+      setEnabling(false);
+      toast.error(decodeTeamError(e).message);
+    }
   };
 
   let body;
@@ -143,6 +164,36 @@ export function TeamOnboarding() {
         </div>
       </div>
     );
+  } else if (step === 'beatrice' && spaceId) {
+    body = (
+      <div className="flex flex-col">
+        <Progress step="beatrice" />
+        <h2 className="mt-2 text-24 font-semibold text-[var(--settings-section-title)]">{t('onboarding.beatrice.title')}</h2>
+        <p className="mt-2 text-13 leading-relaxed text-[var(--text-secondary)]">{t('onboarding.beatrice.lede')}</p>
+        <div className="mt-8">
+          <SegmentedControl<Engine>
+            aria-label={t('onboarding.beatrice.engine')}
+            value={engine}
+            onValueChange={setEngine}
+            options={ENGINES.map((e) => ({ value: e, label: ENGINE_LABEL[e] }))}
+          />
+        </div>
+        <div className="mt-10 flex items-center gap-2">
+          <span className="flex-1" />
+          <Button
+            variant="secondary"
+            size="md"
+            disabled={enabling}
+            onClick={() => void finish().then(() => navigate(teamPath(spaceId, 'issues'), { replace: true }))}
+          >
+            {t('onboarding.skipGuide')}
+          </Button>
+          <Button variant="cta" size="md" disabled={enabling} onClick={() => void enableBeatrice()}>
+            {t('onboarding.beatrice.enable')}
+          </Button>
+        </div>
+      </div>
+    );
   } else {
     body = (
       <div className="flex flex-col">
@@ -166,7 +217,10 @@ export function TeamOnboarding() {
           onOpenChange={setCreating}
           onCreated={(space, fromTemplate) => {
             saveMode(dataOwnerId, teamMode(space.id));
-            if (!fromTemplate) return navigate(teamPath(space.id, `employees?new&${ONBOARDING_PARAM}`), { replace: true });
+            if (!fromTemplate) {
+              setSpaceId(space.id);
+              return setStep('beatrice');
+            }
             // 从模板装：模板里带着数字员工，引导到此为止
             void finish().then(() => navigate(teamPath(space.id, 'settings?tab=templates&install=pick'), { replace: true }));
           }}

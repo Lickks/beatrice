@@ -164,7 +164,6 @@
     "title": "啟用團隊助手 Beatrice",
     "hint": "跟它說目標，它幫你拆成任務、派給合適的數字員工或成員。它用你的權限辦事，用量記在它自己名下。",
     "engine": "Beatrice 使用的引擎",
-    "enable": "啟用",
-    "archived": "Beatrice 已歸檔，請到數字員工頁恢復"
+    "enable": "啟用"
   }
 }

@@ -1,4 +1,4 @@
-"""Team · 内置团队助手 Beatrice（ADR-0024 第 41 条）：W-996、W-997。只经控制面 /team/v1 对外接口。
+"""Team · 内置团队助手 Beatrice（ADR-0024 第 41 条）：W-996、W-997、W-999。只经控制面 /team/v1 对外接口。
 
 Beatrice 不能经接口删，收尾跟别的数字员工一样：删团队空间，再删它的 AI 账号和节点数据（space_with_employees 负责）。
 """
@@ -67,3 +67,23 @@ def test_member_asks_beatrice_to_create_an_issue(cp: Cp, me: Node, tmp_account, 
             time.sleep(0 if found else 3)
         assert len(found) == 1, f"Beatrice 没建出任务：{reply['content']!r:.300}"
         assert (found[0]["creator_type"], found[0]["creator_id"]) == ("employee", bea["id"]), found[0]
+
+
+@pytest.mark.case("W-999")
+def test_beatrice_cannot_be_archived_and_survives_its_owner_leaving(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    member = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, acct.user_id)
+        bea = must(enable(member, sid), "临时号启用 Beatrice")
+        made.append(bea)
+        assert bea["owner_id"] == acct.user_id, bea
+
+        r = team("POST", f"/employees/{bea['id']}/archive", member)
+        assert (r.status, r.code) == (409, "team_employee_builtin"), r.body
+
+        must(team("DELETE", f"/spaces/{sid}/members/{acct.user_id}", me), "移出临时号")
+        after = must(team("GET", f"/employees/{bea['id']}", me), "读 Beatrice")
+        assert after["archived_at"] is None and after["owner_id"] == acct.user_id, after
+        listed = [e["id"] for e in must(team("GET", f"/spaces/{sid}/employees", me), "列数字员工")]
+        assert bea["id"] in listed, "所有者离开后 Beatrice 不该从员工列表里消失"

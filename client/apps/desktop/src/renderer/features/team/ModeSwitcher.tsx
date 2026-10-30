@@ -26,7 +26,7 @@ import { cn } from '@/lib/utils';
 
 import { TeamTip } from './components/TeamTip';
 import { modeSpaceId, resolveModePath, saveMode, saveRoute, teamMode, type AppMode } from './modeStore';
-import { needsOnboarding, ONBOARDING_PATH } from './onboarding/OnboardingStrip';
+import { needsOnboarding, ONBOARDING_PATH } from './onboarding/onboardingCommon';
 import { teamPath } from './nav';
 import { SpaceAvatar, UnreadBadge, UserAvatar } from './NavBits';
 import { CreateSpaceDialog } from './pages/CreateSpaceDialog';

@@ -3452,7 +3452,7 @@
         },
         "team-toggle-chat": {
           "label": "Toggle chat",
-          "description": "On an issue, open or close “Ask employee”; elsewhere go to or leave Chat"
+          "description": "Open or close the chat at the bottom right; closes “Ask employee” when it is open"
         },
         "team-toggle-right-sidebar": {
           "label": "Toggle right sidebar",

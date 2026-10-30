@@ -31,22 +31,11 @@ vi.mock('../pages/CreateSpaceDialog', () => ({
     ) : null,
 }));
 
-vi.mock('../issues/catalog', () => ({ IssueCatalogProvider: ({ children }: { children: React.ReactNode }) => children }));
-vi.mock('../issues/IssuesView', () => ({ IssuesView: () => <div data-testid="issues-view" /> }));
-vi.mock('../issues/createdToast', () => ({ useIssueCreatedToast: () => () => {} }));
-vi.mock('../issues/CreateIssueDialog', () => ({
-  CreateIssueDialog: ({ open, defaults, onCreated }: { open: boolean; defaults?: object; onCreated: (i: { id: string }) => void }) =>
-    open ? (
-      <div role="dialog" data-defaults={JSON.stringify(defaults)}>
-        <button type="button" onClick={() => onCreated({ id: 'i1' })}>create issue</button>
-      </div>
-    ) : null,
-}));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { loadMode } from '../modeStore';
 import { ModeSwitcher } from '../ModeSwitcher';
-import { IssuesPage } from '../pages/IssuesPage';
-import { needsOnboarding, OnboardingStrip } from '../onboarding/OnboardingStrip';
+import { needsOnboarding } from '../onboarding/onboardingCommon';
 import { aboutYouText, TeamOnboarding } from '../onboarding/TeamOnboarding';
 
 function Where() {
@@ -99,7 +88,7 @@ describe('aboutYouText', () => {
 });
 
 describe('TeamOnboarding', () => {
-  it('welcome → about you (saved into the profile) → space → first employee page', async () => {
+  it('welcome → about you (saved into the profile) → space → enable Beatrice → her chat', async () => {
     renderFlow();
     fireEvent.click(screen.getByRole('button', { name: 'onboarding.welcome.start' }));
     expect(screen.getByRole('button', { name: 'onboarding.continue' })).toHaveProperty('disabled', true);
@@ -112,9 +101,27 @@ describe('TeamOnboarding', () => {
     });
     // 建空间的窗口直接弹出来
     fireEvent.click(await screen.findByRole('button', { name: 'make space' }));
-    await waitFor(() => expect(where()).toBe('/team/s9/employees?new&onboarding'));
     expect(loadMode('u1')).toBe('team:s9');
+    // 第 3 步（共 3 步）：启用 Beatrice，选引擎
+    expect(await screen.findByText('onboarding.progress(3|3|onboarding.steps.beatrice)')).toBeTruthy();
     expect(api.post).not.toHaveBeenCalled(); // 还没走完
+    api.post.mockImplementation(async (path: string) => (path.endsWith('/employees/beatrice') ? { id: 'b1' } : {}));
+    fireEvent.click(screen.getByRole('radio', { name: 'Codex' }));
+    fireEvent.click(screen.getByRole('button', { name: 'onboarding.beatrice.enable' }));
+    await waitFor(() => expect(where()).toBe('/team/s9/chat?employee=b1'));
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s9/employees/beatrice', { engine: 'codex', language: 'zh' });
+    expect(api.post).toHaveBeenCalledWith('/team/v1/me/onboarding/complete', {});
+  });
+
+  it('skipping the Beatrice step finishes the guide and opens the issues page', async () => {
+    renderFlow();
+    fireEvent.click(screen.getByRole('button', { name: 'onboarding.welcome.start' }));
+    fireEvent.click(screen.getByRole('button', { name: 'onboarding.skipStep' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'make space' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'onboarding.skipGuide' }));
+    await waitFor(() => expect(where()).toBe('/team/s9/issues'));
+    expect(api.post).toHaveBeenCalledWith('/team/v1/me/onboarding/complete', {});
+    expect(api.post).not.toHaveBeenCalledWith('/team/v1/spaces/s9/employees/beatrice', expect.anything());
   });
 
   it('does not overwrite an «about you» the user already wrote', async () => {
@@ -140,17 +147,6 @@ describe('TeamOnboarding', () => {
     fireEvent.click(screen.getByRole('button', { name: 'onboarding.skipStep' }));
     fireEvent.click(await screen.findByRole('button', { name: 'make from template' }));
     await waitFor(() => expect(where()).toBe('/team/s9/settings?tab=templates&install=pick'));
-    expect(api.post).toHaveBeenCalledWith('/team/v1/me/onboarding/complete', {});
-  });
-});
-
-describe('OnboardingStrip', () => {
-  it('shows the step and skipping finishes the guide', async () => {
-    const onSkip = vi.fn();
-    render(<OnboardingStrip step="issue" onSkip={onSkip} />);
-    expect(screen.getByRole('status').textContent).toContain('onboarding.progress(4|4|onboarding.steps.issue)');
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.skipGuide' }));
-    await waitFor(() => expect(onSkip).toHaveBeenCalled());
     expect(api.post).toHaveBeenCalledWith('/team/v1/me/onboarding/complete', {});
   });
 });
@@ -186,21 +182,5 @@ describe('entry points', () => {
     await openCreate();
     expect(await screen.findByRole('button', { name: 'make space' })).toBeTruthy();
     expect(where()).toBe('/cc-agent');
-  });
-
-  it('the last step opens «new issue» assigned to the new employee; creating it ends the guide and opens the issue', async () => {
-    render(
-      <MemoryRouter initialEntries={['/team/s9/issues?onboarding&assignee=e1']}>
-        <Routes>
-          <Route path="/team/:spaceId/issues" element={<IssuesPage />} />
-          <Route path="*" element={<Where />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-    expect(document.querySelector('[data-onboarding-strip="issue"]')).toBeTruthy();
-    expect(JSON.parse(screen.getByRole('dialog').getAttribute('data-defaults')!)).toEqual({ assignee_type: 'employee', assignee_id: 'e1' });
-    fireEvent.click(screen.getByRole('button', { name: 'create issue' }));
-    await waitFor(() => expect(where()).toBe('/team/s9/issues/i1'));
-    expect(api.post).toHaveBeenCalledWith('/team/v1/me/onboarding/complete', {});
   });
 });

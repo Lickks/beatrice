@@ -677,10 +677,13 @@ def write_env(session: Session, row: tm.TeamEmployee, user_id: str, raw: Any) ->
 
 
 def archive_row(ctx: TeamContext, session: Session, row: tm.TeamEmployee, actor_id: str,
-                actor_type: str = ACTOR_MEMBER) -> None:
-    """跨项服务：归档（取消它的运行）。已归档的原样返回。"""
+                actor_type: str = ACTOR_MEMBER, *, space_deleted: bool = False) -> None:
+    """跨项服务：归档（取消它的运行）。已归档的原样返回。
+    内置员工（Beatrice）照 Multica 不能归档，只有整个团队空间删了才跟着归档（``space_deleted``）。"""
     if row.archived_at:
         return
+    if row.system_key and not space_deleted:
+        raise TeamConflict("the built-in team assistant cannot be archived", "team_employee_builtin")
     row.archived_at = row.updated_at = iso()
     row.archived_by = actor_id or None
     _publish(session, "employee:archived", row, actor_id, actor_type)
@@ -714,8 +717,7 @@ def delete_employee_flow(ctx: TeamContext, employee_id: str, *, actor_type: str,
         if row is None or row.deleted_at:
             raise TeamNotFound("digital employee not found", "team_employee_not_found")
         if row.system_key:
-            raise TeamConflict("the built-in team assistant cannot be deleted; archive it instead",
-                               "team_employee_builtin")
+            raise TeamConflict("the built-in team assistant cannot be deleted", "team_employee_builtin")
         _require_not_leading(session, row)
         archive_row(ctx, session, row, actor_id, actor_type)
         assignment = session.get(cm.UserNodeAssignment, row.user_id)
@@ -780,8 +782,7 @@ def _default_model(ctx: TeamContext, user_id: str, engine: str) -> tuple[str, st
 
 
 def ensure_beatrice(ctx: TeamContext, space_id: str, user_id: str, body: dict[str, Any]) -> tuple[str, bool]:
-    """团队空间的内置助手：有就原样返回（含已归档，恢复走员工页、要能管它），没有就以调用人为所有者建一个。
-    返回 (员工 id, 是否新建)。"""
+    """团队空间的内置助手：有就原样返回，没有就以调用人为所有者建一个。返回 (员工 id, 是否新建)。"""
     from awb_cp.team import beatrice
 
     engine = _engine(body.get("engine"))
@@ -1343,9 +1344,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def on_member_removed(session: Session, space_id: str, user_id: str, actor_id: str = "",
                           actor_type: str = ACTOR_MEMBER, **_: Any) -> None:
         """照 Multica revokeAndRemoveMember：他拥有的数字员工归档（没结束的运行随之取消），他从所有 Access 名单里
-        去掉。还要用的员工由团队空间 owner/admin 恢复、转交给别人，工位和记忆都还在。"""
+        去掉。还要用的员工由团队空间 owner/admin 恢复、转交给别人，工位和记忆都还在。
+        内置员工（Beatrice）照 Multica 不跟着归档：它属于团队空间，不属于碰巧启用它的人，由 owner/admin 转交。"""
         for row in session.scalars(select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id)):
-            if row.owner_id == user_id and not row.deleted_at:
+            if row.owner_id == user_id and not row.deleted_at and not row.system_key:
                 archive_row(ctx, session, row, actor_id, actor_type if actor_id else ACTOR_SYSTEM)
             members = list(row.access_members_json or [])
             if user_id in members:
@@ -1362,7 +1364,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         Linux 用户和工位不删，和真人账号一样由管理员在管理端清理。"""
         user_ids = []
         for row in session.scalars(select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id)):
-            archive_row(ctx, session, row, actor_id, actor_type)
+            archive_row(ctx, session, row, actor_id, actor_type, space_deleted=True)
             ai_user = session.get(cm.User, row.user_id)
             if ai_user is not None and ai_user.kind == USER_KIND_AI:
                 ai_user.active, ai_user.lifecycle, ai_user.updated_at = False, "archived", iso_utc()

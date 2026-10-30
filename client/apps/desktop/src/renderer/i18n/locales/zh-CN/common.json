@@ -3451,7 +3451,7 @@
         },
         "team-toggle-chat": {
           "label": "打开或关闭对话",
-          "description": "任务详情里开关「问员工」，其他页面进出「对话」"
+          "description": "开关右下角的对话；「问员工」开着时关掉它"
         },
         "team-toggle-right-sidebar": {
           "label": "打开或关闭右侧栏",

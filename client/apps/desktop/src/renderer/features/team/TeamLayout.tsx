@@ -61,7 +61,7 @@ import { ModeSwitcher } from './ModeSwitcher';
 import { saveRoute, teamMode } from './modeStore';
 import { teamPath, useTeamSpaceId } from './nav';
 import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, UnreadBadge } from './NavBits';
-import { needsOnboarding, ONBOARDING_PATH } from './onboarding/OnboardingStrip';
+import { needsOnboarding, ONBOARDING_PATH } from './onboarding/onboardingCommon';
 import { pinPath, PinnedList, type TeamPinItem } from './PinnedNav';
 import { NewIssueDialog, TeamSearch } from './search/TeamSearch';
 import { loadTeamMe, useTeamMe } from './useTeamMe';

@@ -1,6 +1,6 @@
 /**
  * 浮动对话顶部的「启用 Beatrice」条：团队空间还没有内置助手时出（照 Multica「Start with Mika」，按需建，不自动建）。
- * 选引擎后点「启用」，服务端以我为所有者建好（已有就原样返回）；建好就切到它开新对话。被归档的 Beatrice 不在这里恢复。
+ * 选引擎后点「启用」，服务端以我为所有者建好（已有就原样返回）；建好就切到它开新对话。
  */
 import { Sparkles } from 'lucide-react';
 import { useState } from 'react';
@@ -33,8 +33,7 @@ export function BeatriceOffer({
         language: i18n.language.startsWith('zh') ? 'zh' : 'en',
       });
       await teamQueryClient.invalidateQueries({ queryKey: employeeListOptions(spaceId).queryKey });
-      if (emp.archived_at) toast.error(t('beatrice.archived'));
-      else onEnabled(emp.id);
+      onEnabled(emp.id);
     } catch (e) {
       toast.error(decodeTeamError(e).message);
     } finally {

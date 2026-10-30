@@ -29,7 +29,7 @@ function emp(over: Partial<TeamEmployee> = {}): TeamEmployee {
   return {
     id: 'e1', space_id: 's1', username: 'emp-a', owner_id: 'u1', owner_name: 'Alice', name: 'Reviewer', avatar: '',
     description: '', instructions: '', starters: [], engine: 'claude', model: '', effort: '', access: 'private',
-    access_members: [], memory_enabled: true, max_concurrent: 6, custom_args: [], custom_env_count: 0,
+    access_members: [], memory_enabled: true, max_concurrent: 6, system_key: null, custom_args: [], custom_env_count: 0,
     mcp_config: {}, mcp_config_redacted: false, skills: [], archived_at: null, can_manage: true, is_owner: true,
     ...over,
   } as TeamEmployee;

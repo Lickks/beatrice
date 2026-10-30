@@ -3442,7 +3442,7 @@
         },
         "team-toggle-chat": {
           "label": "チャットを切り替え",
-          "description": "Issue 詳細では「社員に聞く」を開閉し、それ以外ではチャットを出入りします"
+          "description": "右下のチャットを開閉します。「社員に聞く」が開いているときはそれを閉じます"
         },
         "team-toggle-right-sidebar": {
           "label": "右サイドバーを切り替え",

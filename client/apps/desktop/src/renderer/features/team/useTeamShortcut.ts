@@ -5,12 +5,12 @@
  *
  *   useTeamShortcut('team-new-issue', openCreateIssue);
  */
-import { useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { getAppShortcutDefinition, type AppShortcutId } from '../../../shared/appShortcuts';
 import { useAppShortcut } from '@/hooks/useAppShortcut';
 
+import { canToggleFloatingChat, isAskDockOpen, toggleFloatingChat } from './chat/floatingChatStore';
 import { pickerOwnsKey } from './components/pickerKeys';
 import { teamPath } from './nav';
 
@@ -48,24 +48,19 @@ const GO_PAGES = [
 
 /**
  * 整个 Team 布局共用的快捷键（照 Multica GlobalShortcuts）：后退 / 前进、各页跳转、开关对话。
- * 开关对话：任务详情里点「问员工」（ADR-0025 第 9 条，它就是 Multica 的浮动对话），其他页面进「对话」，在「对话」页再按回到进来前的页面。
+ * 开关对话（照 Multica toggleChat）：开关右下角浮动对话（chat/FloatingChat）；任务详情的「问员工」开着时关它
+ * （两个面板不叠）；「对话」页（同一段对话已整页显示）和设置里关了浮动对话时不生效。
  */
 export function useTeamGlobalShortcuts(spaceId: string): void {
   const navigate = useNavigate();
-  const { pathname, search } = useLocation();
+  const { pathname } = useLocation();
   const chatPath = teamPath(spaceId, 'chat');
-  const beforeChat = useRef<string | null>(null);
-  useEffect(() => {
-    if (!pathname.startsWith(chatPath)) beforeChat.current = `${pathname}${search}`;
-  }, [chatPath, pathname, search]);
 
   useTeamShortcut('team-go-back', () => navigate(-1));
   useTeamShortcut('team-go-forward', () => navigate(1));
   useTeamShortcut('team-toggle-chat', () => {
-    const ask = document.querySelector<HTMLButtonElement>('[data-team-ask-employee]');
-    if (ask) ask.click();
-    else if (pathname.startsWith(chatPath)) navigate(beforeChat.current ?? teamPath(spaceId, 'inbox'));
-    else navigate(chatPath);
+    if (isAskDockOpen()) document.querySelector<HTMLButtonElement>('[data-team-ask-employee]')?.click();
+    else if (canToggleFloatingChat(pathname, chatPath)) toggleFloatingChat();
   });
   for (const page of GO_PAGES) {
     // GO_PAGES 是常量，每次渲染调用顺序不变

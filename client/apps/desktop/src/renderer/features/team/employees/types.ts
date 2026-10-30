@@ -200,7 +200,7 @@ export const employeeApi = {
       `/team/v1/spaces/${spaceId}/employees${includeArchived ? '?include_archived=true' : ''}`,
     ),
   get: (id: string) => teamApi.get<TeamEmployee>(`/team/v1/employees/${id}`),
-  /** 启用内置助手 Beatrice：已有就原样返回（含已归档），没有就以我为所有者建一个 */
+  /** 启用内置助手 Beatrice：已有就原样返回，没有就以我为所有者建一个 */
   enableBeatrice: (spaceId: string, body: { engine: Engine; language: 'zh' | 'en' }) =>
     teamApi.post<TeamEmployee & { created: boolean }>(`/team/v1/spaces/${spaceId}/employees/beatrice`, body),
   create: (spaceId: string, body: Record<string, unknown>) =>

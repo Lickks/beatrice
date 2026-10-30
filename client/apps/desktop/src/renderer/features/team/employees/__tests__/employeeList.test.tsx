@@ -15,7 +15,6 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
 }));
 vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
-// 新建员工页带着首次引导的进度条（onboarding/OnboardingStrip → useTeamMe → AuthContext）
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:alice' } }) }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
@@ -79,7 +78,7 @@ function emp(over: Partial<TeamEmployee>): TeamEmployee {
   return {
     id: 'e1', space_id: 's1', username: 'emp-a', owner_id: 'u1', owner_name: 'Alice', name: 'Reviewer',
     avatar: '', description: '', instructions: '', starters: [], engine: 'claude', model: '', effort: '',
-    access: 'private', access_members: [], memory_enabled: true, max_concurrent: 6,
+    access: 'private', access_members: [], memory_enabled: true, max_concurrent: 6, system_key: null,
     custom_env_count: 0, mcp_config: {}, mcp_config_redacted: false, skills: [], archived_at: null,
     archived_by: null, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z',
     can_manage: true, can_invoke: true, is_owner: true, ...over,

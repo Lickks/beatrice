@@ -272,12 +272,7 @@
     "steps": {
       "about": "About you",
       "space": "Team space",
-      "employee": "Digital employee",
-      "issue": "First issue"
-    },
-    "hint": {
-      "employee": "Next you'll give it its first issue",
-      "issue": "The new digital employee is already the assignee — say what you want done"
+      "beatrice": "Beatrice"
     },
     "skipGuide": "Skip guide",
     "skipStep": "Skip",
@@ -324,6 +319,12 @@
       "title": "Create a team space.",
       "lede": "A team space is where issues, digital employees and projects live. You can add members or create another team space later.",
       "create": "New team space"
+    },
+    "beatrice": {
+      "title": "Enable Beatrice, your team assistant.",
+      "lede": "Tell Beatrice what you want done. It breaks the goal into issues, routes them to the right digital employee or member, and can set up specialist digital employees for you. It acts with your permissions; its usage is recorded under itself.",
+      "engine": "Engine for Beatrice",
+      "enable": "Enable and start chatting"
     }
   }
 }

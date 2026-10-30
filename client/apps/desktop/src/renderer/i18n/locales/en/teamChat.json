@@ -164,7 +164,6 @@
     "title": "Enable Beatrice, your team assistant",
     "hint": "Tell it a goal and it breaks it into issues and routes them to the right digital employee or member. It acts with your permissions; its usage is recorded under itself.",
     "engine": "Engine for Beatrice",
-    "enable": "Enable",
-    "archived": "Beatrice is archived. Restore it from the digital employees page."
+    "enable": "Enable"
   }
 }

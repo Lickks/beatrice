@@ -86,3 +86,24 @@ def test_beatrice_acts_with_the_originators_permissions() -> None:
         assert _owner_role(session, ident(beatrice_id, bob["id"])) == (bob["id"], "member")
         assert _owner_role(session, ident(beatrice_id, None))[0] == alice["id"], "没有真人发起时按所有者"
         assert _owner_role(session, ident(other, bob["id"]))[0] == alice["id"], "普通员工仍按所有者"
+
+
+def test_beatrice_cannot_be_archived_and_survives_its_owner_leaving() -> None:
+    h = _harness()
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    sid = _space(h, alice, bob)
+    bea = _enable(h, bob, sid).json()["result"]  # bob 启用，所有者是 bob
+
+    r = h.client.post(f"/team/v1/employees/{bea['id']}/archive", headers=bob["headers"])
+    assert (r.status_code, r.json()["code"]) == (409, "team_employee_builtin")
+
+    r = h.client.delete(f"/team/v1/spaces/{sid}/members/{bob['id']}", headers=alice["headers"])
+    assert r.status_code == 200, r.text
+    view = h.client.get(f"/team/v1/employees/{bea['id']}", headers=alice["headers"]).json()["result"]
+    assert view["archived_at"] is None and view["owner_id"] == bob["id"], "所有者离开不该带走团队空间的 Beatrice"
+
+    # 删团队空间不被它挡住：员工档案随空间清掉，AI 账号停用，管理端按普通 AI 账号删
+    assert h.client.delete(f"/team/v1/spaces/{sid}", headers=alice["headers"]).status_code == 200
+    with h.store._session() as session:  # noqa: SLF001
+        assert session.get(tm.TeamEmployee, bea["id"]) is None
+    assert h.store.get_user(bea["id"])["active"] is False

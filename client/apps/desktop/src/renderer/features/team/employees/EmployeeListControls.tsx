@@ -183,7 +183,8 @@ export function EmployeeBatchBar({
   if (!presence.value) return null;
   const picked = presence.value;
   const manageable = picked.every((e) => e.can_manage);
-  const active = picked.filter((e) => !e.archived_at);
+  // 内置助手 Beatrice 不能归档（照 Multica）：批量归档跳过它
+  const active = picked.filter((e) => !e.archived_at && !e.system_key);
   const archived = picked.filter((e) => e.archived_at);
 
   const run = async (targets: TeamEmployee[], fn: (id: string) => Promise<unknown>, done: string) => {

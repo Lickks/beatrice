@@ -3466,7 +3466,7 @@
         },
         "team-toggle-chat": {
           "label": "開啟或關閉對話",
-          "description": "任務詳情裡開關「問員工」，其他頁面進出「對話」"
+          "description": "開關右下角的對話；「問員工」開著時關掉它"
         },
         "team-toggle-right-sidebar": {
           "label": "開啟或關閉右側欄",
