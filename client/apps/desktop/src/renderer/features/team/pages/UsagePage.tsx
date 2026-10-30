@@ -20,6 +20,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SelectField } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 
 import { useQuery } from '@tanstack/react-query';
@@ -200,13 +201,13 @@ export function UsagePage() {
           ))}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <SegmentedControl
+          <SelectField
             aria-label={t('page.range')}
             value={String(days)}
             onValueChange={(v) => setDays(Number(v) as TimeRange)}
             options={TIME_RANGES.map((d) => ({ value: String(d), label: t('range.days', { count: d }) }))}
-            height={28}
-            optionHeight={24}
+            size="sm"
+            className="w-[96px]"
           />
           <div className="flex items-center gap-1">
             <SelectField
