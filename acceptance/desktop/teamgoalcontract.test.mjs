@@ -1,5 +1,6 @@
 // Team · 目标委托单（桌面）：D-1895 新建目标只填标题和负责人、详情看委托单卡片；D-1896 过了截止日期的目标暂停横幅与「继续」；
-// D-1897 完成条件区确认人工检查；D-1898 收件箱里的暂停通知与行内「继续」；D-1899 修改委托单、看版本历史。
+// D-1897 完成条件区确认人工检查；D-1898 收件箱里的暂停通知与行内「继续」；D-1899 修改委托单、看版本历史；
+// D-1901 时间线和版本历史里委托单改动的字段名按中文显示。
 // 团队空间、数字员工、目标经控制面对外接口准备，收尾先停运行，再删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -224,4 +225,27 @@ test(acc.case('D-1899', '修改委托单的约束：卡片变 v2，展开版本�
   const saved = await teamGoal(me.token, goal.id);
   assert.equal(saved.constraints, text);
   assert.equal(saved.contract_version, 2);
+});
+
+test(acc.case('D-1901', '加一条检查后委托单变 v2：时间线写「委托单已修改 · v2 · 检查」，版本历史 v2 写「检查」'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const goal = await newGoal(me.token, space.id, emp, { require_plan_confirm: true });
+  await quiet(me.token, space.id);
+  await api('POST', `/team/v1/goals/${goal.id}/checks`, { token: me.token, body: { kind: 'manual', name: accName('签核') } });
+  assert.equal((await teamGoal(me.token, goal.id)).contract_version, 2);
+
+  await go(page, `#/team/${space.id}/goals/${goal.id}`);
+  const row = page.locator('[data-update-kind="system"]').filter({ hasText: '委托单已修改' }).first();
+  await seen(row, '时间线没有「委托单已修改」');
+  const text = await row.innerText();
+  assert.match(text, /委托单已修改 · v2 · 检查/, `时间线这条不是「委托单已修改 · v2 · 检查」: ${text}`);
+  assert.doesNotMatch(text, /checks/, `时间线露出了字段 key: ${text}`);
+  const card = page.getByTestId('goal-contract');
+  await press(card.getByRole('button', { name: '版本历史', exact: true }));
+  const versions = card.getByRole('list', { name: '版本历史', exact: true }).locator('li');
+  await until(async () => (await versions.count()) === 2, '版本历史不是两条');
+  const latest = await versions.nth(0).innerText();
+  assert.match(latest, /v2.*检查/s, `最新一条不是「v2 · 检查」: ${latest}`);
+  assert.doesNotMatch(latest, /checks/, `版本历史露出了字段 key: ${latest}`);
 });
