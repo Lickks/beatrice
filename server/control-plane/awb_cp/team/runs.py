@@ -65,6 +65,10 @@ from awb_cp.team.statuses import PRIORITY_INT, effective_status
 
 log = logging.getLogger("awb.cp.team.runs")
 
+
+def _raw_event_key(run_id: str, seq: int) -> str:
+    return f"team-run-events/{run_id}/{seq:012d}.json"
+
 PENDING = ("queued", "deferred")
 ACTIVE = ("dispatched", "running", "waiting_local_directory")
 TERMINAL = ("completed", "failed", "cancelled")
@@ -220,8 +224,11 @@ def message_view(row: tm.TeamRunMessage) -> dict[str, Any]:
         "output_truncated": bool(row.output_truncated),
         "created_at": row.created_at,
     }
-    if row.type == "raw_event" and isinstance(row.input_json, dict) and "raw_event" in row.input_json:
-        view["raw_event"] = row.input_json["raw_event"]
+    if row.type == "raw_event" and isinstance(row.input_json, dict):
+        if "raw_event" in row.input_json:
+            view["raw_event"] = row.input_json["raw_event"]
+        if row.input_json.get("object_key"):
+            view["raw_event_object_key"] = row.input_json["object_key"]
     return view
 
 
@@ -855,15 +862,21 @@ class RunService:
                 if seq in existing:
                     continue
                 existing.add(seq)
+                raw_event = msg.get("raw_event") if str(msg.get("type") or "") == "raw_event" else None
+                raw_meta: dict[str, Any] | None = None
+                if isinstance(raw_event, dict):
+                    key = _raw_event_key(run_id, seq)
+                    raw_meta = {"object_key": key, "raw_event": raw_event}
+                    try:
+                        self.ctx.objects.put_bytes(key, json.dumps(raw_event, ensure_ascii=False, separators=(",", ":")).encode(),
+                                                  content_type="application/json")
+                    except Exception:  # noqa: BLE001 - 单测 / 无对象存储的开发环境仍可用数据库回放
+                        log.warning("raw event archive unavailable for %s/%s", run_id, seq, exc_info=True)
                 row = tm.TeamRunMessage(
                     run_id=run_id, seq=seq, type=str(msg.get("type") or "text")[:32],
                     tool=str(msg.get("tool") or "")[:256], call_id=str(msg.get("call_id") or "")[:256],
                     content=str(msg.get("content") or ""),
-                    input_json=(
-                        {"raw_event": msg.get("raw_event")}
-                        if str(msg.get("type") or "") == "raw_event" and isinstance(msg.get("raw_event"), dict)
-                        else msg.get("input")
-                    ),
+                    input_json=raw_meta or msg.get("input"),
                     output=str(msg.get("output") or ""), output_truncated=bool(msg.get("output_truncated")),
                     created_at=msg.get("created_at") or iso(),
                 )
