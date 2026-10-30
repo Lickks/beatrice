@@ -5262,6 +5262,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.invoke('local-db:orca-workflows:list-workers-by-leads', leadSessionIds),
       updateWorkerStatus: (workerId: string, status: string): Promise<void> =>
         ipcRenderer.invoke('local-db:orca-workflows:update-worker-status', workerId, status),
+      updateWorkerIdentity: (input: { leadSessionId: string; workerId: string; role: string; label: string | null }): Promise<unknown> =>
+        ipcRenderer.invoke('maker:worker:update-identity', input),
       onOrcaWorkerChanged: (cb: (payload: unknown) => void) =>
         fanOutOrcaWorkerChanged(cb as IpcCallback),
       createWorker: (input: Record<string, unknown>): Promise<unknown> =>

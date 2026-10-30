@@ -479,6 +479,37 @@ export async function readSessionOrcaVendorOptions(
  * (idle→running 唤醒收敛点, 见 review F3)。其他状态切换不动 `idleSince`,
  * 调用方若需要显式 set/clear, 直接走 db.update。
  */
+export type OrcaWorkerIdentityUpdateResult =
+  | { ok: true; workerId: string; role: string; label: string | null }
+  | { ok: false; errorCode: 'NOT_FOUND' | 'DUPLICATE_LABEL'; message: string };
+
+/** 更新 Worker 展示身份；执行引擎、模型和会话保持不变。 */
+export async function updateWorkerIdentity(input: {
+  workerId: string;
+  role: string;
+  label: string | null;
+}): Promise<OrcaWorkerIdentityUpdateResult> {
+  const db = getDbClient().drizzle;
+  const [existing] = await db
+    .select({ id: orcaWorkers.id })
+    .from(orcaWorkers)
+    .where(eq(orcaWorkers.id, input.workerId))
+    .limit(1);
+  if (!existing) return { ok: false, errorCode: 'NOT_FOUND', message: 'worker not found' };
+  try {
+    await db
+      .update(orcaWorkers)
+      .set({ role: input.role, label: input.label, updatedAt: Date.now() })
+      .where(eq(orcaWorkers.id, input.workerId));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('uniq_orca_workers_team_label')) {
+      return { ok: false, errorCode: 'DUPLICATE_LABEL', message: 'label already used in this team' };
+    }
+    throw error;
+  }
+  return { ok: true, workerId: input.workerId, role: input.role, label: input.label };
+}
+
 export async function updateWorkerStatus(
   workerId: string,
   status: OrcaWorkerStatus,
