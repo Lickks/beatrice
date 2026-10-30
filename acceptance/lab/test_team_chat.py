@@ -164,6 +164,23 @@ def test_reply_resume_and_history_tool(cp: Cp, me: Node, engine: str) -> None:
             assert must(team("GET", f"/runs/{run_id}", me), "读运行")["status"] in TERMINAL
 
 
+@pytest.mark.case("W-966")
+@pytest.mark.parametrize("engine", ENGINES)
+def test_raw_engine_event_is_live_and_replayable(cp: Cp, me: Node, engine: str) -> None:
+    with team_space(cp, me, engine) as (sid, emp):
+        cid = new_chat(me, sid, emp)["id"]
+        with listen(me) as tap:
+            sent = send(me, cid, "只回复 OK")
+            reply = wait_reply(me, cid, 1)
+            live = tap.wait(lambda e: e["type"] == "run:message" and e["payload"].get("run_id") == sent["run_id"],
+                             "原始引擎事件", timeout=RUN_TIMEOUT)
+        assert live and isinstance(live[0]["payload"].get("raw_event"), dict), live
+        replay = must(team("GET", f"/runs/{sent['run_id']}/messages", me), "回放原始事件")
+        raw = [m for m in replay if m["type"] == "raw_event"]
+        assert raw and all(isinstance(m.get("raw_event"), dict) for m in raw)
+        assert reply["failure_reason"] is None, reply
+
+
 @pytest.mark.case("W-401")
 @pytest.mark.weekly
 @pytest.mark.slow(900)
