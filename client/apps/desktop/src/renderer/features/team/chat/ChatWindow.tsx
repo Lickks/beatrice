@@ -216,6 +216,8 @@ export function ChatWindow({
   onOpenEmployee,
   onBack,
   dock = false,
+  newDraftId,
+  windowChrome = true,
   headerStart,
   headerActions,
 }: {
@@ -239,6 +241,10 @@ export function ChatWindow({
   onBack?: () => void;
   /** 任务页「问员工」分栏：头部只放标题和 headerStart / headerActions，员工 pill 不带引擎名 */
   dock?: boolean;
+  /** 分栏里新对话的草稿存哪份；缺省是任务页分栏的 `new:dock`。右下角浮动对话传自己的，不和任务页分栏串草稿 */
+  newDraftId?: string;
+  /** 头部贴着窗口右上角（要给窗口按钮让位、能拖动窗口）。浮在页面中间的面板传 false */
+  windowChrome?: boolean;
   /** 分栏头部标题左边的按钮（新对话） */
   headerStart?: ReactNode;
   /** 头部最右侧的附加按钮（分栏的在对话页打开 / 关闭） */
@@ -254,7 +260,7 @@ export function ChatWindow({
   const cursor = messagesQuery.data?.cursor ?? null;
   const pending: ChatPending | null = (chatId ? pendingQuery.data : null) ?? null;
   // 输入框草稿按对话存（新对话一份、任务页分栏的新对话一份）；对话 id 在第一条消息发出时才有，所以写入始终跟着当前的 key
-  const draftKey = draftKeys.chat(spaceId, chatId ?? (dock ? 'new:dock' : 'new'));
+  const draftKey = draftKeys.chat(spaceId, chatId ?? (dock ? (newDraftId ?? 'new:dock') : 'new'));
   const draftKeyRef = useRef(draftKey);
   draftKeyRef.current = draftKey;
   const setInput = useCallback((v: string | ((prev: string) => string)) => {
@@ -617,9 +623,9 @@ export function ChatWindow({
       <header
         className={cn(
           'flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-default)] px-4',
-          window.electronAPI?.platform !== 'darwin' && 'pr-36',
+          windowChrome && window.electronAPI?.platform !== 'darwin' && 'pr-36',
         )}
-        style={WINDOW_DRAG_STYLE}
+        style={windowChrome ? WINDOW_DRAG_STYLE : undefined}
       >
         {onBack && (
           <TeamTip text={t('list.back')}>

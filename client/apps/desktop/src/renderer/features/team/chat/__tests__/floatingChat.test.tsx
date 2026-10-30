@@ -1,0 +1,290 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { teamQueryClient } from '../../query/client';
+
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
+
+vi.mock('react-virtuoso', () => import('../../../../../test/vitest/react-virtuoso-stub'));
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
+  initReactI18next: { type: '3rdParty', init: () => {} },
+}));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({
+  useConfirmDialog: () => ({ confirm: vi.fn(async () => true) }),
+  useOptionalConfirmDialog: () => ({ confirm: vi.fn(async () => true) }),
+}));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
+vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('../../nav', async (orig) => ({ ...(await orig<typeof import('../../nav')>()), useTeamSpaceId: () => 's1' }));
+vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
+
+import { resetCommentDraftsForTest } from '../../comments/drafts';
+import { PreferencesSettings } from '../../pages/settings/PreferencesSettings';
+import { FloatingChat } from '../FloatingChat';
+import {
+  isFloatingChatRouteSuppressed,
+  resetFloatingChatForTest,
+  setAskDockOpen,
+  setFloatingChatEnabled,
+  setFloatingChatOpen,
+  useFloatingChatState,
+} from '../floatingChatStore';
+import type { TeamChat } from '../model';
+import { defaultChatEmployee } from '../useChatData';
+
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+const rect = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) };
+for (const proto of [Range.prototype, Element.prototype] as unknown as Record<string, unknown>[]) {
+  proto.getClientRects ??= () => [];
+  proto.getBoundingClientRect ??= () => rect;
+}
+
+const chat = (id: string, extra: Partial<TeamChat> = {}): TeamChat => ({
+  id, space_id: 's1', employee_id: 'e1', employee_name: 'Eve', employee_avatar: '', employee_archived: false,
+  can_invoke: true, user_id: 'u1', title: `Chat ${id}`, project_id: null, issue_id: null, status: 'active', pinned: false,
+  pinned_at: null, has_unread: false, unread_count: 0, last_message: null, created_at: '2026-10-01T00:00:00Z',
+  updated_at: '2026-10-01T00:00:00Z', ...extra,
+});
+const emp = { id: 'e1', name: 'Eve', avatar: '', engine: 'codex', can_invoke: true, archived_at: null, description: '', starters: [] };
+const emp2 = { ...emp, id: 'e2', name: 'Max', engine: 'claude' };
+
+const LAST_CHAT = 'beatrice.team.floatingChat.last:s1';
+const LAST_EMPLOYEE = 'team-chat-last-employee:s1';
+
+function serve(extra: Record<string, unknown> = {}) {
+  const routes: Record<string, unknown> = {
+    '/team/v1/spaces/s1/employees?include_archived=true': [emp, emp2],
+    '/team/v1/spaces/s1/projects': [],
+    '/team/v1/spaces/s1/chats?status=all': [],
+    '/team/v1/spaces/s1/chats/pending': [],
+    '/team/v1/spaces/s1/chats/unread-count': { count: 0, by_chat: {} },
+    ...extra,
+  };
+  api.get.mockImplementation(async (path: string) => {
+    if (path in routes) return routes[path];
+    if (path.startsWith('/team/v1/runs/')) return [];
+    throw new Error(`unexpected ${path}`);
+  });
+}
+
+function renderAt(url: string) {
+  return render(
+    <MemoryRouter initialEntries={[url]}>
+      <Routes>
+        <Route path="/team/:spaceId/*" element={<FloatingChat />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+const fab = () => document.querySelector('[data-floating-chat="fab"]');
+const panel = () => document.querySelector('[data-floating-chat="panel"], [data-floating-chat="drawer"]');
+
+beforeEach(() => {
+  teamQueryClient.clear();
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+  Element.prototype.scrollIntoView ??= () => {};
+  for (const fn of Object.values(api)) fn.mockReset();
+  localStorage.clear();
+  resetCommentDraftsForTest();
+  resetFloatingChatForTest();
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe('floating chat visibility', () => {
+  it('「对话」页（含子路径）不出，其他 Team 页面出', () => {
+    expect(isFloatingChatRouteSuppressed('/team/s1/chat', '/team/s1/chat')).toBe(true);
+    expect(isFloatingChatRouteSuppressed('/team/s1/chat/abc', '/team/s1/chat')).toBe(true);
+    expect(isFloatingChatRouteSuppressed('/team/s1/chats-archive', '/team/s1/chat')).toBe(false);
+    expect(isFloatingChatRouteSuppressed('/team/s1/issues', '/team/s1/chat')).toBe(false);
+    serve();
+    renderAt('/team/s1/issues');
+    expect(fab()).toBeTruthy();
+    cleanup();
+    renderAt('/team/s1/chat');
+    expect(fab()).toBeNull();
+    expect(panel()).toBeNull();
+  });
+
+  it('任务详情的「问员工」开着时浮钮和面板都不出，它一开浮动面板就收起', () => {
+    serve();
+    renderAt('/team/s1/issues');
+    act(() => setFloatingChatOpen(true));
+    expect(panel()).toBeTruthy();
+    act(() => setAskDockOpen(true));
+    expect(panel()).toBeNull();
+    expect(fab()).toBeNull();
+    act(() => setAskDockOpen(false));
+    expect(fab()).toBeTruthy(); // 收起了，不是还开着
+    expect(panel()).toBeNull();
+  });
+
+  it('设置里关掉就不渲染，开着的面板一并收起；偏好存本机，重读后仍是关', () => {
+    serve();
+    renderAt('/team/s1/issues');
+    act(() => setFloatingChatOpen(true));
+    act(() => setFloatingChatEnabled(false));
+    expect(fab()).toBeNull();
+    expect(panel()).toBeNull();
+    resetFloatingChatForTest();
+    cleanup();
+    renderAt('/team/s1/issues');
+    expect(fab()).toBeNull();
+    act(() => setFloatingChatEnabled(true));
+    expect(fab()).toBeTruthy();
+  });
+
+  it('设置页「显示右下角对话按钮」开关写进同一份偏好，默认开', () => {
+    function Probe() {
+      return <span data-testid="enabled">{String(useFloatingChatState().enabled)}</span>;
+    }
+    render(
+      <MemoryRouter>
+        <PreferencesSettings />
+        <Probe />
+      </MemoryRouter>,
+    );
+    const sw = screen.getByRole('switch', { name: 'floating.setting' });
+    expect(sw.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(sw);
+    expect(screen.getByTestId('enabled').textContent).toBe('false');
+    expect(localStorage.getItem('beatrice.team.floatingChat.enabled')).toBe('0');
+  });
+});
+
+describe('floating chat button', () => {
+  it('提示区分默认 / 未读 / 运行中', async () => {
+    serve();
+    renderAt('/team/s1/issues');
+    expect(fab()?.getAttribute('aria-label')).toBe('floating.default');
+    expect(fab()?.hasAttribute('data-running')).toBe(false);
+    cleanup();
+
+    teamQueryClient.clear();
+    serve({ '/team/v1/spaces/s1/chats/unread-count': { count: 2, by_chat: { c1: 2 } } });
+    renderAt('/team/s1/issues');
+    await waitFor(() => expect(fab()?.getAttribute('aria-label')).toBe('floating.unread'));
+    expect(document.querySelector('[data-floating-chat-dot]')).toBeTruthy();
+    cleanup();
+
+    teamQueryClient.clear();
+    serve({
+      '/team/v1/spaces/s1/chats/unread-count': { count: 2, by_chat: { c1: 2 } },
+      '/team/v1/spaces/s1/chats/pending': [{ run_id: 'r1', status: 'running', chat_id: 'c1' }],
+    });
+    renderAt('/team/s1/issues');
+    await waitFor(() => expect(fab()?.getAttribute('aria-label')).toBe('floating.running'));
+    expect(fab()?.hasAttribute('data-running')).toBe(true);
+    expect(fab()?.className).toContain('animate-pulse');
+  });
+});
+
+describe('floating chat panel', () => {
+  it('点浮钮弹出面板（浮钮收起），Esc 关闭；不带任务引用', async () => {
+    serve();
+    renderAt('/team/s1/issues');
+    fireEvent.click(fab()!);
+    expect(fab()).toBeNull();
+    expect(panel()?.getAttribute('data-floating-chat')).toBe('panel');
+    expect(panel()?.className).toContain('h-[min(600px,calc(100%-4rem))]');
+    const input = await screen.findByRole('textbox', { name: 'input.label' });
+    expect(document.querySelector('[data-chat-issue-ref]')).toBeNull();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(panel()).toBeNull();
+    expect(fab()).toBeTruthy();
+  });
+
+  it('有弹层开着时 Esc 留给弹层，不关面板', async () => {
+    serve();
+    renderAt('/team/s1/issues');
+    fireEvent.click(fab()!);
+    const input = await screen.findByRole('textbox', { name: 'input.label' });
+    const menu = document.body.appendChild(document.createElement('div'));
+    menu.setAttribute('role', 'menu');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(panel()).toBeTruthy();
+    menu.remove();
+  });
+
+  it('窄窗口改成贴右侧的全高抽屉', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    serve();
+    renderAt('/team/s1/issues');
+    fireEvent.click(fab()!);
+    await screen.findByRole('textbox', { name: 'input.label' });
+    expect(panel()?.getAttribute('data-floating-chat')).toBe('drawer');
+    expect(panel()?.className).toContain('inset-y-0');
+    expect(panel()?.className).toContain('right-0');
+  });
+
+  it('接着上次在浮动面板里用的那段对话，没有就是新对话；新对话回到「新对话」后下次也是新对话', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1'), chat('c2')],
+      '/team/v1/chats/c2/messages?limit=50': { messages: [], has_more: false, next_cursor: null },
+      '/team/v1/chats/c2/pending': { run_id: null, status: null, queued: [] },
+    });
+    localStorage.setItem(LAST_CHAT, 'c2');
+    renderAt('/team/s1/issues');
+    fireEvent.click(fab()!);
+    await waitFor(() => expect(document.querySelector('header [data-chat-title]')?.textContent).toBe('Chat c2'));
+    // 点「新对话」：记忆清掉
+    fireEvent.click(screen.getByRole('button', { name: 'dock.new' }));
+    await waitFor(() => expect(document.querySelector('header [data-chat-title]')?.textContent).toBe('window.newChat'));
+    expect(localStorage.getItem(LAST_CHAT)).toBeNull();
+  });
+
+  it('「在对话页打开」先收起面板：离开对话页后只剩浮钮，面板不会自己弹出', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c2')],
+      '/team/v1/chats/c2/messages?limit=50': { messages: [], has_more: false, next_cursor: null },
+      '/team/v1/chats/c2/pending': { run_id: null, status: null, queued: [] },
+    });
+    localStorage.setItem(LAST_CHAT, 'c2');
+    renderAt('/team/s1/issues');
+    fireEvent.click(fab()!);
+    await waitFor(() => expect(document.querySelector('header [data-chat-title]')?.textContent).toBe('Chat c2'));
+    fireEvent.click(screen.getByRole('button', { name: 'dock.expand' }));
+    // 进了「对话」页（浮动对话整个不出）；面板的开着状态已经清掉
+    await waitFor(() => expect(document.querySelector('[data-floating-chat]')).toBeNull());
+    expect(renderHook(() => useFloatingChatState()).result.current.open).toBe(false);
+  });
+
+  it('记着的对话已经不在（删了 / 归档了）就开新对话', async () => {
+    serve({ '/team/v1/spaces/s1/chats?status=all': [chat('c1', { status: 'archived' })] });
+    localStorage.setItem(LAST_CHAT, 'c1');
+    renderAt('/team/s1/issues');
+    fireEvent.click(fab()!);
+    await waitFor(() => expect(document.querySelector('header [data-chat-title]')?.textContent).toBe('window.newChat'));
+  });
+
+  it('新对话默认员工是上次发消息用的那位，并按空间分开记忆', async () => {
+    serve();
+    localStorage.setItem(LAST_EMPLOYEE, 'e2');
+    renderAt('/team/s1/issues');
+    fireEvent.click(fab()!);
+    await screen.findByRole('textbox', { name: 'input.label' });
+    expect(document.querySelector('[data-chat-identity]')?.textContent).toBe('Max');
+  });
+});
+
+describe('defaultChatEmployee', () => {
+  const list = [emp, { ...emp2 }] as never[];
+  it('上次用过且还能用的优先，否则第一个能用的，一个都没有是 null', () => {
+    expect(defaultChatEmployee('s1', list)).toBe('e1');
+    localStorage.setItem(LAST_EMPLOYEE, 'e2');
+    expect(defaultChatEmployee('s1', list)).toBe('e2');
+    expect(defaultChatEmployee('s2', list)).toBe('e1'); // 别的空间的记忆不串
+    expect(defaultChatEmployee('s1', [emp, { ...emp2, archived_at: '2026-10-01' }] as never[])).toBe('e1');
+    expect(defaultChatEmployee('s1', [{ ...emp, can_invoke: false }] as never[])).toBeNull();
+  });
+});

@@ -150,5 +150,14 @@
     "expand": "Open in Chat",
     "close": "Close",
     "resize": "Drag to resize"
+  },
+  "floating": {
+    "title": "Chat",
+    "default": "Open chat",
+    "unread": "{{count}} unread, open chat",
+    "running": "An employee is replying, open chat",
+    "setting": "Show the chat button in the bottom-right corner",
+    "settingTitle": "Chat",
+    "settingHint": "Show a chat button in the bottom-right corner of every team space page so you can talk to an employee anytime. Stored on this computer only."
   }
 }

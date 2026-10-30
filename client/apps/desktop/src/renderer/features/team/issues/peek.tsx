@@ -385,7 +385,7 @@ function IssuePeekPanel({ issueId, presence, peek, host }: { issueId: string; pr
       data-issue-peek=""
       data-state={presence.state}
       onAnimationEnd={presence.onAnimationEnd}
-      className="team-slide-right absolute bottom-2 right-2 top-2 z-30 flex w-[min(520px,calc(100%-1rem))] flex-col overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--surface)] shadow-xl"
+      className="team-slide-right absolute bottom-[calc(0.5rem+var(--chat-launcher-clearance,0px))] right-2 top-2 z-30 flex w-[min(520px,calc(100%-1rem))] flex-col overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--surface)] shadow-xl"
     >
       <Suspense fallback={null}>
         <IssueDetailBody key={issueId} issueId={issueId} peek={{ leading: nav, trailing, onDeleted: close }} />

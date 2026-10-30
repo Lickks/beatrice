@@ -150,5 +150,14 @@
     "expand": "在對話頁開啟",
     "close": "關閉",
     "resize": "拖曳調整寬度"
+  },
+  "floating": {
+    "title": "對話",
+    "default": "開啟對話",
+    "unread": "{{count}} 則未讀，開啟對話",
+    "running": "數字員工正在回覆，開啟對話",
+    "setting": "顯示右下角對話按鈕",
+    "settingTitle": "對話",
+    "settingHint": "在團隊空間每個頁面的右下角顯示對話按鈕，隨時找數字員工對話。只存在這台電腦上。"
   }
 }

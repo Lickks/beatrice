@@ -19,7 +19,7 @@ import { commentDrafts, draftKeys } from '../comments/drafts';
 import { ChatThreadList, NewChatButton } from '../chat/ChatThreadList';
 import { ChatWindow } from '../chat/ChatWindow';
 import { chatApi, groupChats, type TeamChat } from '../chat/model';
-import { lastEmployee, rememberEmployee, usableEmployees, useChatData } from '../chat/useChatData';
+import { defaultChatEmployee, rememberEmployee, usableEmployees, useChatData } from '../chat/useChatData';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { useNarrowWindow } from '../useNarrowWindow';
 
@@ -43,14 +43,8 @@ export function ChatPage() {
 
   const active = useMemo(() => chats.find((c) => c.id === sessionId) ?? null, [chats, sessionId]);
   const usable = usableEmployees(employees);
-  const remembered = lastEmployee(spaceId);
   /** 什么都没选（宽窗口）：新对话页默认的员工 */
-  const landing =
-    !sessionId && !employeeParam && !narrow
-      ? usable.some((e) => e.id === remembered)
-        ? remembered
-        : (usable[0]?.id ?? null)
-      : null;
+  const landing = !sessionId && !employeeParam && !narrow ? defaultChatEmployee(spaceId, employees) : null;
   const draftEmployee = employeeParam ?? landing;
   const employeeId = active?.employee_id ?? draftEmployee;
   const employee = employees.find((e) => e.id === employeeId);

@@ -47,6 +47,8 @@ import { readPanelCollapsed, writePanelCollapsed } from '@/layout/collapsePrefs'
 import { cn } from '@/lib/utils';
 
 import { teamApi } from './api';
+import { CHAT_LAUNCHER_CLEARANCE, FloatingChat } from './chat/FloatingChat';
+import { useFloatingChatVisible } from './chat/floatingChatStore';
 import { NavigationProgress } from './components/motion';
 import { useChatUnread } from './chat/useChatUnread';
 import { commentDrafts } from './comments/drafts';
@@ -336,6 +338,8 @@ function TeamShell() {
   // 正在看的对话（对话页 ?session=）不计入侧栏未读
   const viewingChat = pathname.startsWith(teamPath(spaceId, 'chat')) ? new URLSearchParams(search).get('session') : null;
   const chatUnread = useChatUnread(spaceId, viewingChat);
+  // 右下角浮钮占着角落时，贴右下角的页面元素（预览面板、居中的批量操作条、吸底评论框）按这个距离让位
+  const launcherShown = useFloatingChatVisible(pathname, teamPath(spaceId, 'chat'));
   const navRef = useRef<HTMLElement>(null);
   const navFade = useScrollFade(navRef, 24);
   const navRows = (items: NavItem[]) =>
@@ -458,12 +462,19 @@ function TeamShell() {
       {/* 底色和 Solo 主区同一个 bg-content-area：Cindy 主题窗口是透明的，没底色时 Windows 上整块发黑；开壁纸时它自动透明 */}
       <main
         className="relative flex min-w-0 flex-1 overflow-hidden bg-content-area"
-        style={{ '--team-chrome-inset': collapsed ? `${chromeRight + COMPACT_SWITCHER_WIDTH}px` : '0px' } as CSSProperties}
+        style={
+          {
+            '--team-chrome-inset': collapsed ? `${chromeRight + COMPACT_SWITCHER_WIDTH}px` : '0px',
+            '--chat-launcher-clearance': launcherShown ? CHAT_LAUNCHER_CLEARANCE : '0px',
+          } as CSSProperties
+        }
       >
         {/* 换空间整页重挂：各页的本地 state 不带到另一个空间 */}
         <Outlet key={spaceId} />
         {/* 页内内容切换（收件箱详情等）时顶部亮 2px 进度条，见 components/motion.tsx */}
         <NavigationProgress />
+        {/* 所有 Team 页面共用的右下角浮动对话；换空间重挂，对话记录按空间各一份 */}
+        <FloatingChat key={spaceId} />
       </main>
 
       {/* 排在页面之后：它的 no-drag 才能盖过页面标题行的拖拽区（见 windowDrag.tsx） */}

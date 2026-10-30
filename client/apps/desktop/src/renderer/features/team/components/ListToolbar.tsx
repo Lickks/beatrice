@@ -358,7 +358,7 @@ export function ListBatchBar({ count, onClear, children }: { count: number; onCl
       ref={presence.ref}
       data-state={presence.state}
       onAnimationEnd={presence.onAnimationEnd}
-      className="team-rise sticky bottom-4 z-50 mx-auto flex w-fit items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1.5 shadow-lg"
+      className="team-rise sticky bottom-4 z-50 mx-auto max-[899px]:bottom-[calc(1rem+var(--chat-launcher-clearance,0px))] flex w-fit items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1.5 shadow-lg"
     >
       <span className="flex items-center gap-1.5 border-r border-[var(--border-default)] pl-1 pr-2 text-13 font-medium">
         {t('list.selected', { count: presence.value })}

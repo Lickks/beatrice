@@ -209,5 +209,5 @@ export function BatchToolbar({
     </div>
   );
   // 浮动条的居中位移放在外层：动画的 transform 会盖掉元素自己的 translate
-  return placement === 'floating' ? <div className={cn('absolute bottom-4 left-1/2 z-[5] -translate-x-1/2', className)}>{bar}</div> : bar;
+  return placement === 'floating' ? <div className={cn('absolute bottom-4 left-1/2 z-[5] -translate-x-1/2 max-[899px]:bottom-[calc(1rem+var(--chat-launcher-clearance,0px))]', className)}>{bar}</div> : bar;
 }

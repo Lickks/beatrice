@@ -33,6 +33,7 @@ import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError, teamApi } from '../api';
+import { setAskDockOpen } from '../chat/floatingChatStore';
 import { DOCK_WIDTH, IssueChatDock } from '../chat/IssueChatDock';
 import { useComposerPrefs } from '../comments/composerPrefs';
 import { useBackLink, type BackLink } from '../components/backLink';
@@ -291,6 +292,12 @@ export function IssueDetailBody({
   // 父任务：读它自己的详情缓存（打开过父任务页就是现成的），查不到就当没有
   const parent = useQuery({ ...issueDetailOptions(issue?.parent_id ?? ''), enabled: Boolean(issue?.parent_id) }, teamQueryClient).data ?? null;
   const [chatOpen, setChatOpen] = useState(false);
+  // 「问员工」开着时右下角浮动对话让开（两个面板会叠在一起），快捷键也改成关它
+  useEffect(() => {
+    if (!chatOpen) return;
+    setAskDockOpen(true);
+    return () => setAskDockOpen(false);
+  }, [chatOpen]);
   /** 正在填「等谁 / 做什么」：改成受阻的那次改动（只改等谁时是空改动） */
   const [blocking, setBlocking] = useState<{ patch: Record<string, unknown>; handoff?: HandoffChoice } | null>(null);
   const widths = useWidths();
@@ -503,7 +510,7 @@ export function IssueDetailBody({
       }
       actions={
         <>
-          {/* Ctrl/⌘J（team-toggle-chat）点的就是它；预览里放不下对话，不出 */}
+          {/* 它开着时 Ctrl/⌘J（team-toggle-chat）点的就是它来关；预览里放不下对话，不出 */}
           {!peek && (
           <TeamTip text={t('detail.askEmployeeHint')}>
             <button
@@ -670,7 +677,7 @@ export function IssueDetailBody({
                         {/* 评论框吸在中栏底部（照 Multica，设置「个人 · 评论」可关），长时间线里不用先滚到底再写；垫底色（开壁纸时只留一层顶部渐隐的背后模糊，不带底色，见 globals.css .team-comment-dock），下面滚过的评论不会从框底下露出来 */}
             <div
               data-comment-dock
-              className={cn('pb-4 pt-3', composerPrefs.sticky && 'team-comment-dock sticky bottom-0 z-10')}
+              className={cn('pb-4 pt-3', !peek && 'max-[1099px]:pr-[var(--chat-launcher-clearance,0px)]', composerPrefs.sticky && 'team-comment-dock sticky bottom-0 z-10')}
               data-sticky={composerPrefs.sticky || undefined}
               data-find-ignore
             >

@@ -11,6 +11,7 @@
 // D-1320 排队消息的「引导」；D-1321 每个对话各存一份输入框草稿；D-1322 点标题就地改名、第二行「员工名 · 简介」；
 // D-1323 滚到顶自动补更早的消息；D-1324 对话列表行内「停止」和行内二次确认。
 // D-1364 侧栏「对话」行的未读数。
+// D-1921 右下角浮动对话（各页面共用、接着上次对话、对话页和「问员工」开着时让开、偏好设置可关）。
 // D-1520 搜索面板 ↑↓ 列表跟着滚；D-1521 对话行悬停置顶 / 归档图标；D-1522 归档当前对话后跳到相邻的；D-1523 点开场建议后聚焦输入框；D-1524 删除对话行内确认。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
@@ -962,4 +963,63 @@ test(acc.case('D-1524', '删除对话：行内就地确认，取消不删，确�
   await press(confirmBar.getByRole('button', { name: '删除', exact: true }));
   await row.waitFor({ state: 'detached' });
   assert.deepEqual(await chatsOf(space), [], '服务端还留着删掉的对话');
+});
+
+const fab = () => page.locator('[data-floating-chat="fab"]');
+const floatPanel = () => page.locator('[data-floating-chat="panel"], [data-floating-chat="drawer"]');
+
+test(acc.case('D-1921', '对话：右下角浮动对话按钮各页面共用、接着上次对话，对话页和「问员工」开着时让开，偏好设置可关'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('float'), status: 'backlog', suppress_run: true } });
+  const toggle = () => page.getByRole('switch', { name: '显示右下角对话按钮', exact: true });
+  try {
+    await go(page, `#/team/${space.id}/inbox`);
+    await press(fab());
+    await floatPanel().waitFor();
+    assert.equal(await fab().count(), 0, '面板开着时浮钮应收起');
+    assert.ok((await floatPanel().locator('[data-chat-identity]').first().textContent()).startsWith(emp.name), '默认员工不是空间里的数字员工');
+    await floatPanel().getByRole('textbox', { name: '消息', exact: true }).fill('acc-浮动对话');
+    await press(floatPanel().getByRole('button', { name: '发送', exact: true }));
+    await floatPanel().locator('[data-role="user"]').getByText('acc-浮动对话').waitFor();
+    const chat = await until(async () => (await chatsOf(space)).find((c) => c.employee_id === emp.id), '服务端没有这段对话');
+    assert.equal(chat.issue_id ?? null, null, '浮动对话不该绑任务');
+
+    await press(floatPanel().getByRole('button', { name: '关闭', exact: true }));
+    await floatPanel().waitFor({ state: 'detached' });
+    await press(fab());
+    await floatPanel().locator('[data-role="user"]').getByText('acc-浮动对话').waitFor();
+
+    await press(floatPanel().getByRole('button', { name: '在对话页打开', exact: true }));
+    await page.locator(`[data-chat-id="${chat.id}"]`).first().waitFor();
+    assert.equal(await fab().count() + await floatPanel().count(), 0, '对话页不该有浮动对话');
+    await go(page, `#/team/${space.id}/inbox`);
+    await fab().waitFor();
+    assert.equal(await floatPanel().count(), 0, '从对话页回来面板不该自己弹出');
+
+    await go(page, `#/team/${space.id}/issues/${issue.id}`);
+    await fab().waitFor();
+    await press(askButton());
+    await dock().waitFor();
+    await fab().waitFor({ state: 'detached' });
+    await press(dock().getByRole('button', { name: '关闭', exact: true }));
+    await fab().waitFor();
+
+    await go(page, `#/team/${space.id}/settings?tab=preferences`);
+    assert.equal(await toggle().getAttribute('aria-checked'), 'true', '默认应显示浮动对话按钮');
+    await press(toggle());
+    await go(page, `#/team/${space.id}/inbox`);
+    await page.waitForTimeout(1000);
+    assert.equal(await fab().count(), 0, '关掉之后不该有浮钮');
+    await go(page, `#/team/${space.id}/settings?tab=preferences`);
+    await press(toggle());
+    await go(page, `#/team/${space.id}/inbox`);
+    await fab().waitFor();
+
+    await go(page, '#/cc-agent');
+    await page.waitForTimeout(1000);
+    assert.equal(await fab().count(), 0, 'Solo 模式不该有浮动对话按钮');
+  } finally {
+    await go(page, `#/team/${space.id}/settings?tab=preferences`);
+    if ((await toggle().getAttribute('aria-checked')) !== 'true') await press(toggle());
+  }
 });

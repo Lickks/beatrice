@@ -35,6 +35,16 @@ export function rememberEmployee(spaceId: string, employeeId: string) {
   }
 }
 
+/**
+ * 新对话默认选哪个数字员工：上次发消息用的（还能用的话），否则第一个能用的。
+ * 对话页、任务页「问员工」分栏、右下角浮动对话共用；要让某个内置员工优先，只改这里。
+ */
+export function defaultChatEmployee(spaceId: string, employees: TeamEmployee[]): string | null {
+  const usable = usableEmployees(employees);
+  const remembered = lastEmployee(spaceId);
+  return usable.find((e) => e.id === remembered)?.id ?? usable[0]?.id ?? null;
+}
+
 /** 每个对话取头部那一轮：已经领出去的在前，其余按创建先后（接口已按创建先后给）。排在后面的消息不是头部。 */
 export function headRuns(list: { run_id: string; status: string; chat_id: string }[]): Map<string, string> {
   const out = new Map<string, { runId: string; active: boolean }>();

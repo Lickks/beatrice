@@ -20,6 +20,11 @@ const LAYER = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox
 export function shortcutBlocked(target: EventTarget | null): boolean {
   const el = target instanceof HTMLElement ? target : null;
   if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.closest('[contenteditable="true"]'))) return true;
+  return shortcutLayerOpen();
+}
+
+/** 页面上有弹窗 / 菜单 / 下拉开着 */
+export function shortcutLayerOpen(): boolean {
   return document.querySelector(LAYER) !== null;
 }
 

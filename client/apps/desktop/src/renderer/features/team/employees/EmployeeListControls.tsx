@@ -210,7 +210,7 @@ export function EmployeeBatchBar({
   const BTN = 'flex h-7 items-center gap-1 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)] disabled:opacity-50';
   return (
     // 居中位移放在外层：动画的 transform 会盖掉元素自己的 translate
-    <div className="absolute bottom-4 left-1/2 z-[5] -translate-x-1/2">
+    <div className="absolute bottom-4 left-1/2 z-[5] -translate-x-1/2 max-[899px]:bottom-[calc(1rem+var(--chat-launcher-clearance,0px))]">
       <div
         role="toolbar"
         aria-label={t('batch.label')}

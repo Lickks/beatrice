@@ -150,5 +150,14 @@
     "expand": "在对话页打开",
     "close": "关闭",
     "resize": "拖动调整宽度"
+  },
+  "floating": {
+    "title": "对话",
+    "default": "打开对话",
+    "unread": "{{count}} 条未读，打开对话",
+    "running": "数字员工正在回复，打开对话",
+    "setting": "显示右下角对话按钮",
+    "settingTitle": "对话",
+    "settingHint": "在团队空间每个页面的右下角显示对话按钮，随时找数字员工对话。只存在这台电脑上。"
   }
 }
