@@ -1,4 +1,4 @@
-"""Team · 自动化：W-61 ~ W-64、W-101、W-403、W-810、W-811。只经控制面 /team/v1 和公开 webhook 入口 /team/hooks/autopilots/<token>。
+"""Team · 自动化：W-61 ~ W-64、W-101、W-403、W-810、W-811、W-982。只经控制面 /team/v1 和公开 webhook 入口 /team/hooks/autopilots/<token>。
 
 自动化触发出来的运行断言完立刻停掉，不让数字员工在节点上真跑；W-101 等数字员工在对话里真跑完（[双]）。
 """
@@ -325,3 +325,26 @@ def test_chat_automation_request_is_not_turned_into_a_wakeup(cp: Cp, me: Node, e
         wakeups = must(team("GET", f"/spaces/{sid}/wakeups?scope=active", me), "列空间唤醒")
         assert wakeups["total"] == 0, wakeups
         assert "唤醒" not in reply["content"], reply["content"]
+
+
+@pytest.mark.case("W-982")
+def test_private_employee_runs_follow_its_visibility(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    member = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, acct.user_id)
+        private = new_employee(me, sid, made, access="private")["id"]
+        ap = new_autopilot(me, sid, private)
+        try:
+            run_id = must(team("POST", f"/autopilots/{ap['id']}/trigger", me), "立即运行")["run_id"]
+            assert run_id
+            # 照 Multica：看不见的员工，运行不出现在空间列表里，按员工列 403，不挂任务的运行也停不了
+            assert run_id not in [r["id"] for r in must(team("GET", f"/spaces/{sid}/runs", member), "成员列运行")]
+            r = team("GET", f"/spaces/{sid}/runs?employee_id={private}", member)
+            assert (r.status, r.code) == (403, "team_employee_access_forbidden"), r.body
+            mine = must(team("GET", f"/spaces/{sid}/runs?employee_id={private}", me), "所有者列运行")
+            assert run_id in [r["id"] for r in mine]
+            r = team("POST", f"/runs/{run_id}/cancel", member)
+            assert (r.status, r.code) == (403, "team_employee_access_forbidden"), r.body
+        finally:
+            stop_runs(me, ap["id"])

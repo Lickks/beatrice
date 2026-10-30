@@ -309,8 +309,8 @@ def test_copy_creates_new_ai_user_without_secrets() -> None:
                          headers=bob["headers"]).status_code == 409
 
 
-def test_member_removed_keeps_owned_employees_and_purges_access_lists() -> None:
-    """ADR-0006：所有者离开不停用数字员工（等管理员转交），只从 Access 名单里去掉他。"""
+def test_member_removed_archives_owned_employees_and_purges_access_lists() -> None:
+    """照 Multica revokeAndRemoveMember：他拥有的员工归档，从 Access 名单里去掉他；恢复后能转交给别人。"""
     h = TeamHarness()
     alice, bob, carol = h.add_user("alice"), h.add_user("bob"), h.add_user("carol")
     sid = _space(h, alice)
@@ -322,11 +322,15 @@ def test_member_removed_keeps_owned_employees_and_purges_access_lists() -> None:
     h.ctx.bus.on("employee.archived", lambda session, employee, **_: archived.append(employee.user_id))
     r = h.client.delete(f"/team/v1/spaces/{sid}/members/{bob['id']}", headers=alice["headers"])
     assert r.status_code == 200, r.text
-    assert archived == []
+    assert archived == [owned["id"]]
     with h.ctx.session() as session:
-        assert session.get(tm.TeamEmployee, owned["id"]).archived_at is None
+        assert session.get(tm.TeamEmployee, owned["id"]).archived_by == alice["id"]
         assert session.get(tm.TeamEmployee, shared["id"]).access_members_json == []
         assert session.get(tm.TeamEmployee, shared["id"]).archived_at is None
+    base = f"/team/v1/employees/{owned['id']}"
+    assert h.client.post(f"{base}/restore", headers=alice["headers"]).status_code == 200
+    got = h.client.post(f"{base}/transfer", json={"owner_id": carol["id"]}, headers=alice["headers"]).json()["result"]
+    assert (got["owner_id"], got["archived_at"]) == (carol["id"], None)
 
 
 def test_space_deleted_archives_employees_and_disables_ai_users() -> None:

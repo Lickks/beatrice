@@ -168,6 +168,22 @@ def test_any_member_can_stop_and_node_gets_cancel() -> None:
         assert s.query(tm.TeamActivity).filter(tm.TeamActivity.action == "run_cancelled").count() == 1
 
 
+def test_runs_of_a_private_employee_follow_its_visibility() -> None:
+    """照 Multica：看不见的员工，运行不出现在空间列表里，按员工列 403；不挂任务的运行也停不了（CancelTaskByUser）。"""
+    h = TeamHarness()
+    x = setup(h, access="private")
+    on_issue = enqueue(h, x)["run_id"]
+    with h.ctx.session() as s:
+        loose = x.runs.enqueue(s, employee_id=x.emp, trigger_source="autopilot", issue_id=None)["run_id"]
+    listed = lambda u, q="": h.client.get(f"/team/v1/spaces/tsp/runs{q}", headers=u["headers"])  # noqa: E731
+    assert listed(x.bob).json()["result"] == []
+    r = listed(x.bob, f"?employee_id={x.emp}")
+    assert r.status_code == 403 and r.json()["code"] == "team_employee_access_forbidden"
+    assert sorted(v["id"] for v in listed(x.alice, f"?employee_id={x.emp}").json()["result"]) == sorted([on_issue, loose])
+    r = h.client.post(f"/team/v1/runs/{loose}/cancel", headers=x.bob["headers"])
+    assert r.status_code == 403 and r.json()["code"] == "team_employee_access_forbidden"
+
+
 def test_steer_delivered_through_poll_and_acked() -> None:
     h = TeamHarness()
     x = setup(h)

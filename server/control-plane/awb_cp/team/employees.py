@@ -1267,9 +1267,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     def on_member_removed(session: Session, space_id: str, user_id: str, actor_id: str = "",
                           actor_type: str = ACTOR_MEMBER, **_: Any) -> None:
-        """被移除成员从所有 Access 名单里去掉（照 Multica）。他拥有的数字员工**不归档**：ADR-0006
-        不采用「所有者离开即停用」，积累的项目记忆是团队资产，由团队空间 owner/admin 转交给别人。"""
+        """照 Multica revokeAndRemoveMember：他拥有的数字员工归档（没结束的运行随之取消），他从所有 Access 名单里
+        去掉。还要用的员工由团队空间 owner/admin 恢复、转交给别人，工位和记忆都还在。"""
         for row in session.scalars(select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id)):
+            if row.owner_id == user_id and not row.deleted_at:
+                archive_row(ctx, session, row, actor_id, actor_type if actor_id else ACTOR_SYSTEM)
             members = list(row.access_members_json or [])
             if user_id in members:
                 row.access_members_json = [m for m in members if m != user_id]

@@ -41,6 +41,7 @@ from awb_cp.team.core import (
     TeamNotFound,
     authenticate_node,
     can_invoke_employee,
+    can_view_employee,
     display_name,
     iso,
     iso_after,
@@ -1228,8 +1229,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 q = q.where(or_(tm.TeamRun.chat_id.is_(None), tm.TeamRun.chat_id.in_(mine)))
             else:
                 q = q.where(tm.TeamRun.chat_id.is_(None))
+            # 照 Multica：按员工列要看得见它（ListAgentTasks 403），整个空间列只出看得见的员工的运行
+            # （ListWorkspaceAgentTaskSnapshot 按 accessibleAgentIDs 过滤）
+            visible = {e.user_id for e in session.scalars(select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id))
+                       if can_view_employee(session, e, user["id"])}
             if employee_id:
+                if employee_id not in visible and session.get(tm.TeamEmployee, employee_id) is not None:
+                    raise TeamForbidden("you do not have access to this digital employee", "team_employee_access_forbidden")
                 q = q.where(tm.TeamRun.employee_id == employee_id)
+            q = q.where(tm.TeamRun.employee_id.in_(visible))
             if status == "active":
                 q = q.where(tm.TeamRun.status.in_(PENDING + ACTIVE))
             elif status:
@@ -1289,9 +1297,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     @router.post("/v1/runs/{run_id}/cancel")
     def cancel_run(run_id: str, user: dict = Depends(current_user)) -> Any:
-        """停止：团队空间任何成员都能按，公开留痕（ADR-0007），不看 Access。"""
+        """停止，公开留痕（ADR-0007）。任务上的运行空间成员都能停（Multica CancelTask 只看任务）；
+        别的运行要看得见那个员工（Multica CancelTaskByUser），私聊运行只有对话主人能停（_visible_run）。"""
         with ctx.session() as session:
             run = _visible_run(session, run_id, user["id"])
+            if not run.issue_id and not run.chat_id:
+                employee = session.get(tm.TeamEmployee, run.employee_id)
+                if employee is None or not can_view_employee(session, employee, user["id"]):
+                    raise TeamForbidden("you do not have access to this digital employee",
+                                        "team_employee_access_forbidden")
             service.cancel(session, run.id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok(run_view(session, run))
 

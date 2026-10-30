@@ -1,5 +1,5 @@
 """Team · 数字员工：W-05 ~ W-09、W-161（删除后节点上的 Linux 用户和个人目录清掉）、W-300（没有自定义参数）、
-W-304（停止某员工的全部运行）、W-305（按现任负责人重跑）、W-800（运行列表每行直接带任务编号和标题）、W-640 / W-641（AI 多轮起草、未建完草稿的续接与私有）。只经控制面 /team/v1、管理端 RPC；节点上的结果 docker exec 进节点容器独立核对。
+W-304（停止某员工的全部运行）、W-305（按现任负责人重跑）、W-800（运行列表每行直接带任务编号和标题）、W-640 / W-641（AI 多轮起草、未建完草稿的续接与私有）、W-978（移出成员时他的员工归档）。只经控制面 /team/v1、管理端 RPC；节点上的结果 docker exec 进节点容器独立核对。
 
 W-05、W-08、W-161 要 docker exec，只在测试机上跑。
 """
@@ -438,3 +438,28 @@ def test_model_is_required_when_creating_updating_and_switching_engine(cp: Cp, m
         model = lab_model(me, sid, "codex")
         after = must(team("PATCH", url, me, {"engine": "codex", "model": model}), "换引擎并带上模型")
         assert (after["engine"], after["model"], after["effort"]) == ("codex", model, "")
+
+
+@pytest.mark.case("W-978")
+def test_removed_members_employees_are_archived_then_restored_and_transferred(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    bob = acct.login()
+    my_id = me.login["user"]["id"]
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, acct.user_id)
+        emp = new_employee(bob, sid, made, access="space")
+        issue = must(team("POST", f"/spaces/{sid}/issues", me, {
+            "title": acc_name("issue"), "description": "acc：这是验收用例，什么都不用做。",
+            "assignee_type": "employee", "assignee_id": emp["id"]}), "派任务给他的员工")
+        run_id = must(team("GET", f"/issues/{issue['id']}/runs", me), "列运行")[0]["id"]
+        # 照 Multica：移出成员时他名下的员工归档，没结束的运行取消
+        must(team("DELETE", f"/spaces/{sid}/members/{acct.user_id}", me), "移出成员")
+        assert must(view(me, emp), "读员工")["archived_at"], "被移出成员的员工没归档"
+        deadline = time.time() + 30
+        while (status := must(team("GET", f"/runs/{run_id}", me), "读运行")["status"]) != "cancelled":
+            assert time.time() < deadline, f"运行没被取消: {status}"
+            time.sleep(1)
+        # 管理员恢复后转交给自己
+        must(team("POST", f"/employees/{emp['id']}/restore", me), "恢复")
+        moved = must(team("POST", f"/employees/{emp['id']}/transfer", me, {"owner_id": my_id}), "转交")
+        assert (moved["owner_id"], moved["archived_at"]) == (my_id, None)
