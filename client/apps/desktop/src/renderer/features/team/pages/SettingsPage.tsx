@@ -23,6 +23,7 @@ import {
   UserRound,
   Users,
   Workflow,
+  RefreshCw,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -59,6 +60,7 @@ import { SettingsSearch } from './settings/SettingsSearch';
 import { TemplatesSettings } from './settings/TemplatesSettings';
 import { WakeupsSettings } from './settings/WakeupsSettings';
 import { WorkflowsSettings } from './settings/WorkflowsSettings';
+import { RunSettings } from './settings/RunSettings';
 import type { SettingsSearchDoc } from './settings/searchIndex';
 
 interface SettingsTab {
@@ -91,6 +93,7 @@ export const SETTINGS_GROUPS: { id: string; tabs: SettingsTab[] }[] = [
     tabs: [
       { id: 'profile', icon: UserRound, Component: ProfileSettings },
       { id: 'preferences', icon: MousePointerClick, Component: PreferencesSettings },
+      { id: 'run', icon: RefreshCw, Component: RunSettings },
       { id: 'notifications', icon: Bell, Component: NotificationsSettings },
       { id: 'comments', icon: MessageSquare, Component: CommentsSettings },
     ],

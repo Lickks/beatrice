@@ -22,7 +22,6 @@ import {
 import { setIssueOpenMode, useIssueOpenMode, type IssueOpenMode } from '../../issues/peek';
 import { useTeamSpaceId } from '../../nav';
 import { SettingsSection, SettingsTab } from './SettingsLayout';
-import { QuotaRetrySection } from '@/components/settings/QuotaRetrySection';
 
 const fieldLabelKey = (f: string) => `field.${f === 'due_date' ? 'dueDate' : f === 'start_date' ? 'startDate' : f}`;
 
@@ -121,7 +120,6 @@ export function PreferencesSettings() {
       </SettingsSection>
       <CreateFieldsMatrix />
       <FloatingChatSection />
-      <QuotaRetrySection mode="team" />
     </SettingsTab>
   );
 }
