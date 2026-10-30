@@ -1,11 +1,11 @@
-"""Team · 全量扫描修复（服务端）：W-983 ~ W-992。只经控制面 /team/v1 对外接口。
+"""Team · 全量扫描修复（服务端）：W-984 ~ W-993。只经控制面 /team/v1 对外接口。
 
-W-983 并发改同一条任务 / 评论的乐观锁；W-984 删在用的属性选项；W-985 关键结果小数与重复提交；
-W-986 非法字段一律 400；W-987 员工归档后快捷操作照常改；W-988 附件上传的大小与成员门禁；
-W-989 禁用账号后事件流断开；W-990 工具按名字设属性认没删的；W-991 归档的自动化不收触发器改动；
-W-992 同一员工的两条任务挂同一个上传项目，第二条等目录后自动开跑（[双]，周档）。
+W-984 并发改同一条任务 / 评论的乐观锁；W-985 删在用的属性选项；W-986 关键结果小数与重复提交；
+W-987 非法字段一律 400；W-988 员工归档后快捷操作照常改；W-989 附件上传的大小与成员门禁；
+W-990 禁用账号后事件流断开；W-991 工具按名字设属性认没删的；W-992 归档的自动化不收触发器改动；
+W-993 同一员工的两条任务挂同一个上传项目，第二条等目录后自动开跑（[双]，周档）。
 
-W-990 要 docker exec 进节点容器打回环工具入口，只在测试机上跑；W-992 让数字员工真跑，只在周档跑。
+W-991 要 docker exec 进节点容器打回环工具入口，只在测试机上跑；W-993 让数字员工真跑，只在周档跑。
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from test_team_spaces import new_space
 from test_team_tools import ENGINES, RUN_TIMEOUT, TERMINAL, must, need_docker, new_issue, runs, team
 
 ROUNDS = 10
-#: W-992：员工并发名额。清单写「并发 1」，但并发 1 时第二条被名额挡在 queued，到不了「等待目录」；
+#: W-993：员工并发名额。清单写「并发 1」，但并发 1 时第二条被名额挡在 queued，到不了「等待目录」；
 #: 要真触到 waiting_local_directory 这条路径，名额得大于 1（目录锁才是唯一拦它的）。
 W986_CONCURRENCY = 2
 
@@ -63,7 +63,7 @@ def one_conflict(pair: list[Resp], code: str, what: str) -> None:
     assert (lost[0].status, lost[0].code) == (409, code), f"{what}：落败的应是 409 {code}: {lost[0].body!r:.300}"
 
 
-@pytest.mark.case("W-983")
+@pytest.mark.case("W-984")
 def test_concurrent_edits_with_same_revision_have_exactly_one_winner(me: Node) -> None:
     with new_space(me) as space:
         sid = space["id"]
@@ -87,7 +87,7 @@ def test_concurrent_edits_with_same_revision_have_exactly_one_winner(me: Node) -
             one_conflict(pair, "team_comment_revision_conflict", f"评论第 {i + 1} 轮")
 
 
-@pytest.mark.case("W-984")
+@pytest.mark.case("W-985")
 def test_deleting_an_option_in_use_is_a_conflict_not_a_500(me: Node) -> None:
     with new_space(me) as space:
         sid = space["id"]
@@ -111,7 +111,7 @@ def test_deleting_an_option_in_use_is_a_conflict_not_a_500(me: Node) -> None:
         assert options() == [a["id"]]
 
 
-@pytest.mark.case("W-985")
+@pytest.mark.case("W-986")
 def test_key_result_decimals_round_trip_and_unchanged_value_adds_no_history(cp: Cp, me: Node) -> None:
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made, access="space")
@@ -131,7 +131,7 @@ def test_key_result_decimals_round_trip_and_unchanged_value_adds_no_history(cp: 
         assert again["current_value"] == 0.3 and len(again["history"]) == 1, f"值没变却记了历史: {again['history']!r:.300}"
 
 
-@pytest.mark.case("W-986")
+@pytest.mark.case("W-987")
 def test_invalid_fields_are_400_and_data_unchanged(cp: Cp, me: Node) -> None:
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made, access="space")
@@ -178,7 +178,7 @@ def test_invalid_fields_are_400_and_data_unchanged(cp: Cp, me: Node) -> None:
         must(team("GET", f"/spaces/{sid}/issues?q={q}", me), "任务列表搜索")
 
 
-@pytest.mark.case("W-987")
+@pytest.mark.case("W-988")
 def test_quick_action_survives_its_employee_being_archived(cp: Cp, me: Node) -> None:
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made, access="space")
@@ -215,7 +215,7 @@ def blob_request(node: Node, sid: str, *, length: int | None = None, body: bytes
         conn.close()
 
 
-@pytest.mark.case("W-988")
+@pytest.mark.case("W-989")
 def test_blob_upload_size_limit_and_membership(me: Node, tmp_account) -> None:
     outsider = tmp_account().login()
     with new_space(me) as space:
@@ -228,7 +228,7 @@ def test_blob_upload_size_limit_and_membership(me: Node, tmp_account) -> None:
         assert blob_request(me, sid).ok, "成员的正常上传不该受影响"
 
 
-@pytest.mark.case("W-989")
+@pytest.mark.case("W-990")
 def test_event_stream_closes_after_account_is_disabled(cp: Cp, tmp_account) -> None:
     acct = tmp_account()
     node = acct.login()
@@ -256,7 +256,7 @@ def test_event_stream_closes_after_account_is_disabled(cp: Cp, tmp_account) -> N
         conn.close()
 
 
-@pytest.mark.case("W-990")
+@pytest.mark.case("W-991")
 def test_tool_sets_property_by_name_onto_the_recreated_one(me: Node) -> None:
     need_docker()
     node_id = str(me.login["node"]["id"])
@@ -274,7 +274,7 @@ def test_tool_sets_property_by_name_onto_the_recreated_one(me: Node) -> None:
         assert got == {new["id"]: "s1"}, f"值没落到新属性上: {got!r:.300}"
 
 
-@pytest.mark.case("W-991")
+@pytest.mark.case("W-992")
 def test_archived_autopilot_rejects_trigger_changes(cp: Cp, me: Node) -> None:
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made, access="space")
@@ -307,7 +307,7 @@ def upload_zip(node: Node, sid: str) -> str:
     return must(r, "上传 zip")["id"]
 
 
-@pytest.mark.case("W-992")
+@pytest.mark.case("W-993")
 @pytest.mark.weekly
 @pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ENGINES)
