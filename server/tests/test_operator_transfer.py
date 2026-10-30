@@ -903,6 +903,7 @@ def test_projection_remove_revokes_revision_and_deactivates(tmp_path: Path) -> N
         {
             "user_id": operator.name,
             "username": "ivan",
+            "kind": "human",
             "assignment_revision": 3,
             "session_epoch": 1,
         }

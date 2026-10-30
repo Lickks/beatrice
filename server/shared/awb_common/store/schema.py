@@ -283,6 +283,7 @@ class SchemaMixin:
             "created_unix": "TINYINT(1) NOT NULL DEFAULT 0",
             "updated_at": "VARCHAR(32) NULL",
             "model_group_id": "VARCHAR(64) NULL",
+            "kind": "VARCHAR(16) NOT NULL DEFAULT 'human'",
         }
         existing = self._columns("operators")
         with self._session() as s:

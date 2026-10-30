@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS operators (
     usage_send_bucket_id VARCHAR(64) NULL COMMENT '当前额度记账桶（usage_send_bucket.id）；NULL=尚未开桶',
     updated_at VARCHAR(32) NULL COMMENT '最近更新时间',
     model_group_id VARCHAR(64) NULL COMMENT 'CP 投影下来的模型分组 id；NULL=没挂组=全放行',
+    kind VARCHAR(16) NOT NULL DEFAULT 'human' COMMENT 'CP 投影下来的账号种类：human=真人，ai=数字员工（没单独设额度时跟数字员工默认额度）',
     UNIQUE KEY uq_operators_name (name),
     UNIQUE KEY uq_operators_unix_uid (unix_uid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='本节点上的用户投影、Linux 身份和工作区配额';

@@ -58,6 +58,8 @@ class Operator:
     token_quota_5h: int | None = None
     # 模型分组 id（CP 投影下来）：None=没挂组=目录全放行。
     model_group_id: str | None = None
+    # CP 投影下来的账号种类：human = 真人，ai = 数字员工。
+    kind: str = "human"
     # 当前额度记账桶（usage_send_bucket.id）：发送热路径一次整行读 + 增量 UPDATE，
     # 桶翻转/重置/额度调整由写侧管理；None=尚未开桶（下次判定时冷加载创建）。
     usage_send_bucket_id: str | None = None

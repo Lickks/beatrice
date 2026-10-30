@@ -652,6 +652,7 @@ class AdminService:
                     "id": op.id,
                     "name": op.name,
                     "lifecycle": op.lifecycle or "active",
+                    "kind": op.kind,
                     "token_quota_5h": op.token_quota_5h,
                     "token_quota_limit": limit,
                     "token_quota_used": used,
@@ -663,6 +664,7 @@ class AdminService:
             "window_start": window_start,
             "resets_at": resets_at,
             "default_limit": platset.token_quota_5h(),
+            "employee_default_limit": platset.employee_token_quota_5h(),
         }
 
     def get_operator(self, name_or_id: str) -> dict[str, Any] | None:

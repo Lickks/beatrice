@@ -354,6 +354,7 @@ class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
                             "username": "alice",
                             "display_name": "Alice",
                             "active": True,
+                            "kind": "human",
                             "assignment_revision": 2,
                         }
                     ]
@@ -413,8 +414,8 @@ class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
             transport=lambda url, payload, credential: {
                 "result": {
                     "user_projections": [
-                        {"user_id": "user-a", "assignment_revision": 1},
-                        {"user_id": "user-b", "assignment_revision": 2},
+                        {"user_id": "user-a", "kind": "human", "assignment_revision": 1},
+                        {"user_id": "user-b", "kind": "human", "assignment_revision": 2},
                     ]
                 }
             },
@@ -449,8 +450,8 @@ class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
             transport=lambda url, payload, credential: {
                 "result": {
                     "user_projections": [
-                        {"user_id": "user-a", "assignment_revision": 1},
-                        {"user_id": "user-b", "assignment_revision": 2},
+                        {"user_id": "user-a", "kind": "human", "assignment_revision": 1},
+                        {"user_id": "user-b", "kind": "human", "assignment_revision": 2},
                     ]
                 }
             },

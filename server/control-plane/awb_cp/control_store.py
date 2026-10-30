@@ -892,6 +892,7 @@ class ControlStore:
                 "active": bool(user["active"]),
                 "lifecycle": str(user.get("lifecycle") or "active"),
                 "model_group_id": user.get("model_group_id") or None,
+                "kind": user["kind"],
                 "assignment_revision": int(user["assignment_revision"]),
                 "session_epoch": int(user.get("session_epoch") or 1),
             }

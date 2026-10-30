@@ -86,7 +86,7 @@ class LocalStore:
 
 
 def payload(name="alice", **options):
-    return {"user_id": name, "username": name, "assignment_revision": 1,
+    return {"user_id": name, "username": name, "kind": "human", "assignment_revision": 1,
             "session_epoch": 1, **options}
 
 

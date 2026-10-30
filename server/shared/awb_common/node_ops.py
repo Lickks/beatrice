@@ -277,6 +277,9 @@ class UserProjectionStore:
         operator = self.store.get_operator_by_name(user_id)
         if lifecycle not in {"active", "suspended", "archived"}:
             raise NodeOpsError("invalid user lifecycle", "bad_params")
+        kind = str(payload.get("kind") or "")
+        if kind not in {"human", "ai"}:
+            raise NodeOpsError("kind must be human or ai", "bad_params")
         if lifecycle == "archived":
             existing = self.store.get_operator_by_name(user_id)
             if existing is None:
@@ -305,6 +308,8 @@ class UserProjectionStore:
             model_group_id = str(model_group_id).strip() or None
         if model_group_id != operator.model_group_id:
             operator = self.store.set_operator_model_group(operator.id, model_group_id) or operator
+        if kind != operator.kind:
+            operator = self.store.set_operator_kind(operator.id, kind) or operator
         with self._lock:
             entry = {"revision": revision, "epoch": session_epoch}
             if self._entries.get(user_id) != entry:
@@ -336,6 +341,8 @@ class NodeOperations:
         "workspace_quota_bytes",
         # 没单独配额度的账号，每档 5 小时的默认 token 上限；0 = 不限。
         "token_quota_5h",
+        # 数字员工没单独配额度时的默认上限；None = 跟随 token_quota_5h，0 = 不限。
+        "employee_token_quota_5h",
     }
     RUNTIME_CONFIG_KEYS = SETTINGS_PATCH_KEYS | {
         "auth_mode",
@@ -915,6 +922,9 @@ class NodeOperations:
         if values.get("gitlab_token") is None:
             values.pop("gitlab_token", None)
             tombstones.append(platset.KEY_GITLAB_TOKEN)
+        if values.get("employee_token_quota_5h") is None:
+            values.pop("employee_token_quota_5h", None)
+            tombstones.append(platset.KEY_EMPLOYEE_TOKEN_QUOTA_5H)
         if auth_mode is not None:
             self.admin.engine_auth_set(str(auth_mode), engine=ENGINE_CLAUDE)
         if codex_auth_mode is not None:

@@ -677,6 +677,7 @@ class ControlPlaneService:
             "workspace_quota_enabled": bool(self.settings.workspace_quota_enabled),
             "workspace_quota_bytes": int(self.settings.workspace_quota_bytes or 0),
             "token_quota_5h": int(os.environ.get("AWB_TOKEN_QUOTA_5H") or 0),
+            "employee_token_quota_5h": None,
             "gitlab_base_url": (os.environ.get("AWB_GITLAB_BASE_URL") or "").rstrip("/"),
             "gitlab_project_path": (os.environ.get("AWB_GITLAB_PROJECT_PATH") or "").strip("/"),
             "gitlab_token": os.environ.get("AWB_GITLAB_TOKEN") or None,
@@ -735,6 +736,13 @@ class ControlPlaneService:
             if number < low or number > high:
                 raise ControlPlaneError(f"{key} must be {low}-{high}")
             values[key] = number
+        # 数字员工默认额度：None = 跟随 token_quota_5h（节点收到 None 就删掉本地值）。
+        employee_quota = values.get("employee_token_quota_5h")
+        if employee_quota is not None:
+            number = int(employee_quota)
+            if number < 0 or number > TOKEN_QUOTA_MAX:
+                raise ControlPlaneError(f"employee_token_quota_5h must be 0-{TOKEN_QUOTA_MAX}")
+            values["employee_token_quota_5h"] = number
         # model_overrides 一律从覆盖表重算，忽略调用方传进来的值：表是事实，
         # 配置里那份只是推给节点的副本，留第二个写入口就会两边慢慢对不上。
         # wire 形状 {engine: {model_id: {...}}}，两个引擎各一份。
@@ -1031,6 +1039,7 @@ class ControlPlaneService:
             "active": bool(user.get("active", True)),
             "lifecycle": str(user.get("lifecycle") or "active"),
             "model_group_id": user.get("model_group_id") or None,
+            "kind": user["kind"],
             "assignment_revision": int(assignment["revision"]),
             "session_epoch": int(user.get("session_epoch") or 1),
         }
@@ -1462,6 +1471,7 @@ class ControlPlaneService:
             },
             "token_quota": {
                 "quota_5h": values.get("token_quota_5h"),
+                "employee_quota_5h": values.get("employee_token_quota_5h"),
                 "quota_max": TOKEN_QUOTA_MAX,
             },
             "isolation": {"default_mode": "os_user_sandbox"},
@@ -1565,6 +1575,7 @@ class ControlPlaneService:
                     "user_id": user["id"],
                     "username": user.get("username") or user["id"],
                     "lifecycle": user.get("lifecycle") or "active",
+                    "kind": user["kind"],
                     "node_id": node_id,
                     "node_missing": node_row is None,
                     "token_quota_5h": (node_row or {}).get("token_quota_5h"),

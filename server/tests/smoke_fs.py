@@ -44,10 +44,10 @@ def main() -> int:
         store: Store = app.state.store
 
         app.state.projections.upsert(
-            {"user_id": "alice", "username": "alice", "display_name": "Alice", "assignment_revision": 1, "session_epoch": 1}
+            {"user_id": "alice", "username": "alice", "display_name": "Alice", "kind": "human", "assignment_revision": 1, "session_epoch": 1}
         )
         app.state.projections.upsert(
-            {"user_id": "bob", "username": "bob", "display_name": "Bob", "assignment_revision": 1, "session_epoch": 1}
+            {"user_id": "bob", "username": "bob", "display_name": "Bob", "kind": "human", "assignment_revision": 1, "session_epoch": 1}
         )
         alice_tok, _ = signer.issue_access_token(
             user_id="alice", node_id="node-test", assignment_revision=1, ttl_seconds=300

@@ -635,6 +635,8 @@ export type TokenQuotaRow = {
   user_id: string;
   username: string;
   lifecycle?: string;
+  /** human = 真人，ai = 数字员工 */
+  kind: "human" | "ai";
   node_id?: string;
   /** 账号还没下发到执行节点：没有覆盖值，也读不到用量 */
   node_missing?: boolean;
@@ -850,6 +852,8 @@ export type ControlSettings = {
   };
   token_quota?: {
     quota_5h?: number;
+    /** 数字员工默认上限：null = 跟随 quota_5h，0 = 不限 */
+    employee_quota_5h?: number | null;
     quota_max?: number;
   };
   isolation?: { default_mode?: string };
@@ -899,6 +903,8 @@ export type ControlSettingsPatch = {
   workspace_quota_enabled?: boolean;
   workspace_quota_bytes?: number;
   token_quota_5h?: number;
+  /** null = 恢复跟随成员默认 */
+  employee_token_quota_5h?: number | null;
   gitlab_base_url?: string;
   gitlab_project_path?: string;
   gitlab_token?: string;

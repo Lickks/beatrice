@@ -90,6 +90,7 @@ def _projection(user_id: str, revision: int = 1) -> dict:
         "user_id": user_id,
         "username": user_id,
         "display_name": user_id,
+        "kind": "human",
         "assignment_revision": revision,
         "session_epoch": 1,
     }

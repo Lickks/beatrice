@@ -35,7 +35,7 @@ def _clean_settings_state():
 
 
 def _op(
-    *, op_id: str = "op_1", name: str = "alice", token_quota_5h: int | None = None
+    *, op_id: str = "op_1", name: str = "alice", token_quota_5h: int | None = None, kind: str = "human"
 ) -> Operator:
     return Operator(
         id=op_id,
@@ -44,6 +44,7 @@ def _op(
         personal_root=f"/tmp/{op_id}",
         created_at="2026-01-01T00:00:00+08:00",
         token_quota_5h=token_quota_5h,
+        kind=kind,
     )
 
 
@@ -121,6 +122,46 @@ def test_personal_zero_means_unlimited_even_when_global_set() -> None:
 def test_falls_back_to_global_default() -> None:
     os.environ["AWB_TOKEN_QUOTA_5H"] = "1000"
     assert token_quota.resolved_limit(_op()) == 1000
+
+
+def _employee_default(value: int | None) -> None:
+    store = _FakeSettingStore()
+    platset.configure(store=store, settings=None)
+    if value is not None:
+        platset.apply_patch({"employee_token_quota_5h": value}, actor="test")
+
+
+def test_employee_follows_employee_default_not_global() -> None:
+    os.environ["AWB_TOKEN_QUOTA_5H"] = "1000"
+    _employee_default(300)
+    assert token_quota.resolved_limit(_op(kind="ai")) == 300
+    # 真人不受数字员工默认值影响
+    assert token_quota.resolved_limit(_op()) == 1000
+
+
+def test_employee_without_employee_default_follows_global() -> None:
+    os.environ["AWB_TOKEN_QUOTA_5H"] = "1000"
+    _employee_default(None)
+    assert token_quota.resolved_limit(_op(kind="ai")) == 1000
+
+
+def test_employee_default_zero_means_unlimited() -> None:
+    os.environ["AWB_TOKEN_QUOTA_5H"] = "1000"
+    _employee_default(0)
+    assert token_quota.resolved_limit(_op(kind="ai")) is None
+
+
+def test_employee_personal_override_wins_over_employee_default() -> None:
+    _employee_default(300)
+    assert token_quota.resolved_limit(_op(kind="ai", token_quota_5h=50)) == 50
+    assert token_quota.resolved_limit(_op(kind="ai", token_quota_5h=0)) is None
+
+
+def test_employee_default_rejects_out_of_range() -> None:
+    platset.configure(store=_FakeSettingStore(), settings=None)
+    with pytest.raises(ValueError):
+        platset.apply_patch({"employee_token_quota_5h": -1}, actor="test")
+    assert platset.employee_token_quota_5h() is None
 
 
 # --- 窗口 ----------------------------------------------------------------- #

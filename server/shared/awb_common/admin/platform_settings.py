@@ -39,6 +39,7 @@ KEY_MODEL_DEFAULT_GROUP = "models.default_group"
 KEY_WS_QUOTA_ENABLED = "workspace.quota_enabled"
 KEY_WS_QUOTA_BYTES = "workspace.quota_bytes"
 KEY_TOKEN_QUOTA_5H = "token.quota_5h"
+KEY_EMPLOYEE_TOKEN_QUOTA_5H = "token.quota_5h_employee"
 KEY_GITLAB_BASE = "gitlab.base_url"
 KEY_GITLAB_PROJECT = "gitlab.project_path"
 KEY_GITLAB_TOKEN = "gitlab.token"
@@ -368,6 +369,18 @@ def token_quota_5h() -> int:
     except (TypeError, ValueError):
         return 0
     return n if 0 <= n <= TOKEN_QUOTA_MAX else 0
+
+
+def employee_token_quota_5h() -> int | None:
+    """数字员工没单独配时，每档 5 小时的默认 token 上限。None = 跟随 :func:`token_quota_5h`，0 = 不限。"""
+    raw = _unwrap(_read(KEY_EMPLOYEE_TOKEN_QUOTA_5H))
+    if raw is None:
+        return None
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return n if 0 <= n <= TOKEN_QUOTA_MAX else None
 
 
 def gitlab_base_url() -> str:
@@ -854,6 +867,7 @@ def snapshot() -> dict[str, Any]:
         },
         "token_quota": {
             "quota_5h": token_quota_5h(),
+            "employee_quota_5h": employee_token_quota_5h(),
             "quota_max": TOKEN_QUOTA_MAX,
         },
         "gitlab": {
@@ -899,6 +913,7 @@ def snapshot() -> dict[str, Any]:
             "token_quota_5h": _source(
                 KEY_TOKEN_QUOTA_5H, bool(_env_str("AWB_TOKEN_QUOTA_5H"))
             ),
+            "employee_token_quota_5h": _source(KEY_EMPLOYEE_TOKEN_QUOTA_5H, False),
             "gitlab_base_url": _source(KEY_GITLAB_BASE, bool(_env_str("AWB_GITLAB_BASE_URL"))),
             "gitlab_project_path": _source(
                 KEY_GITLAB_PROJECT, bool(_env_str("AWB_GITLAB_PROJECT_PATH"))
@@ -1019,6 +1034,14 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
             raise ValueError(f"token_quota_5h must be 0-{TOKEN_QUOTA_MAX}")
         _write(KEY_TOKEN_QUOTA_5H, n, actor=actor)
         changed.append("token_quota_5h")
+
+    # None（跟随成员默认）走 runtime_config_apply 的墓碑删掉，这里只写数值。
+    if "employee_token_quota_5h" in patch and patch["employee_token_quota_5h"] is not None:
+        n = int(patch["employee_token_quota_5h"])
+        if n < 0 or n > TOKEN_QUOTA_MAX:
+            raise ValueError(f"employee_token_quota_5h must be 0-{TOKEN_QUOTA_MAX}")
+        _write(KEY_EMPLOYEE_TOKEN_QUOTA_5H, n, actor=actor)
+        changed.append("employee_token_quota_5h")
 
     if "model_overrides" in patch and patch["model_overrides"] is not None:
         raw = patch["model_overrides"]

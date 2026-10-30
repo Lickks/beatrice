@@ -63,6 +63,8 @@ class OperatorRow(NodeBase):
     # 建表里有、:class:`Operator` 里没有：只给运维看「这行什么时候被改过」。
     updated_at: Mapped[str | None] = mapped_column(String(32), nullable=True)
     model_group_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # CP 投影下来的账号种类：human = 真人，ai = 数字员工（额度跟「数字员工默认额度」）。
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, server_default="human")
     # 每条消息的额度闸共用的记账桶（usage_send_bucket.id）。发送热路径只做
     # 一次整行读；扣减/归还走条件 UPDATE 增量，冷启动一次 SUM 摊在桶创建时。
     usage_send_bucket_id: Mapped[str | None] = mapped_column(String(64), nullable=True)

@@ -294,6 +294,7 @@ def test_projection_upsert_creates_default_workspace() -> None:
                     "user_id": "user_immutable_123",
                     "username": "alice",
                     "display_name": "Alice",
+                    "kind": "human",
                     "assignment_revision": 1,
                     "session_epoch": 1,
                 }
@@ -334,6 +335,7 @@ def test_projection_upsert_backfills_missing_default_workspace() -> None:
                     "user_id": "user_immutable_123",
                     "username": "alice",
                     "display_name": "Alice",
+                    "kind": "human",
                     "assignment_revision": 2,
                     "session_epoch": 1,
                 }
@@ -361,6 +363,7 @@ def test_projection_upsert_skips_archived_unprojected_user() -> None:
             {
                 "user_id": "user_archived",
                 "username": "archived",
+                "kind": "human",
                 "assignment_revision": 1,
                 "lifecycle": "archived",
             }
@@ -386,6 +389,7 @@ def test_projection_upsert_retries_failed_provision() -> None:
             "user_id": "user_retry",
             "username": "retry",
             "display_name": "Retry",
+            "kind": "human",
             "assignment_revision": 1,
             "session_epoch": 1,
         }
@@ -434,6 +438,7 @@ def test_projection_reconcile_stops_removed_operator_runtime() -> None:
                     "user_id": "user_gone",
                     "username": "gone",
                     "display_name": "Gone",
+                    "kind": "human",
                     "assignment_revision": 1,
                     "session_epoch": 1,
                 }

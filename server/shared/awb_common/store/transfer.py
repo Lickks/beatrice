@@ -38,10 +38,11 @@ OPERATOR_TRANSFER_FIELDS = (
     "workspace_quota_bytes",
     "token_quota_5h",
     "model_group_id",
+    "kind",
 )
 
 #: 值为 NOT NULL 的字段：只有源行显式给了非空值才覆盖，避免把 None 写进约束列。
-OPERATOR_REQUIRED_FIELDS = frozenset({"display_name", "credential_mode", "lifecycle"})
+OPERATOR_REQUIRED_FIELDS = frozenset({"display_name", "credential_mode", "lifecycle", "kind"})
 
 #: 可空字段：None 是合法取值（配额/分组 None = 跟随全局），照写。
 OPERATOR_NULLABLE_FIELDS = frozenset(

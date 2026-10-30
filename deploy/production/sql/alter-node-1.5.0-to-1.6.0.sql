@@ -13,11 +13,13 @@
 --   2. turns 去掉指向 sessions、operators 的两条外键（fk_turn_sess、fk_turn_op）。账号迁到
 --      别的节点后，这里删掉该账号的会话和账号记录，它在本节点的用量明细作为历史留着，外键
 --      会挡住这一步。索引不动，存量数据不动。
+--   3. operators 加 kind（human / ai）：控制面投影账号时带下来，数字员工没单独设额度时跟管理端的
+--      「数字员工默认额度」。存量行都按 human 填，下一次投影对账会把数字员工改成 ai。
 --
 -- 说明
 --   CREATE TABLE IF NOT EXISTS，重复跑不会报错；去外键先查 information_schema，没有就跳过。
 --   Node 应用启动时也会自动建这张表，本脚本用于 DBA 自行控制变更的现场。
---   执行前请备份；回滚 = 删掉 usage_meter_applied，并按需把两条外键加回 turns。
+--   执行前请备份；回滚 = 删掉 usage_meter_applied、operators.kind，并按需把两条外键加回 turns。
 --
 -- 校验
 --   SELECT version FROM schema_meta WHERE component = 'execution-node';   -- 应返回 9
@@ -25,6 +27,7 @@
 --   SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS
 --    WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'turns'
 --      AND CONSTRAINT_TYPE = 'FOREIGN KEY';                                  -- 应为 0
+--   SHOW COLUMNS FROM operators LIKE 'kind';                              -- 应有
 
 CREATE TABLE IF NOT EXISTS usage_meter_applied (
     record_key VARCHAR(64) NOT NULL COMMENT '已入账的引擎调用记录键（账号 + 引擎 + 记录 id 的摘要）',
@@ -45,6 +48,13 @@ SET @stmt = IF(
       WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'turns'
         AND CONSTRAINT_NAME = 'fk_turn_op' AND CONSTRAINT_TYPE = 'FOREIGN KEY') > 0,
     'ALTER TABLE turns DROP FOREIGN KEY fk_turn_op', 'SELECT 1');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt = IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'operators' AND COLUMN_NAME = 'kind') = 0,
+    'ALTER TABLE operators ADD COLUMN kind VARCHAR(16) NOT NULL DEFAULT ''human'' COMMENT ''CP 投影下来的账号种类：human=真人，ai=数字员工（没单独设额度时跟数字员工默认额度）''',
+    'SELECT 1');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
 INSERT INTO schema_meta(component, version, updated_at)

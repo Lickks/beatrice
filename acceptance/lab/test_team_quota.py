@@ -1,6 +1,7 @@
-"""Team · 追加 · 额度（第 25 项）：W-115 ~ W-117、W-732。只经控制面对外接口（/team/v1 与管理端 RPC）。
+"""Team · 追加 · 额度（第 25 项）：W-115 ~ W-117、W-732、W-995。只经控制面对外接口（/team/v1 与管理端 RPC）。
 
 压额度只压用例临时建的数字员工（它自己的 AI 账号），不碰 marcus 和全局默认值：改账号级额度会挡住同时在跑的别的用例。
+W-995 要改「数字员工默认额度」这个全局值，只设成远大于任何用例用量的数，收尾恢复原值。
 W-116、W-117 要数字员工先真跑完一个任务、记下用量；W-732 让数字员工跑到一半额度用完（[双]，周档）。
 """
 
@@ -184,3 +185,41 @@ def test_warning_at_80_percent_once_per_window(cp: Cp, me: Node, engine: str) ->
                 assert len(items) == 1 and items[0]["severity"] == "attention", items
         finally:
             set_limit(cp, emp["id"], None)
+
+
+HUGE = 9_876_000_000_000  # 远大于任何用例的用量：改全局的数字员工默认值不能挡住同时在跑的用例
+
+
+def quota_rows(cp: Cp) -> dict[str, dict[str, Any]]:
+    return {r["user_id"]: r for r in cp.must("admin_token_quota_list")["operators"]}
+
+
+def until_limit(cp: Cp, user_id: str, limit: int | None, what: str) -> dict[str, dict[str, Any]]:
+    """平台设置随心跳下发给节点，等节点用上新值。"""
+    return until(lambda: (rows := quota_rows(cp)).get(user_id, {}).get("token_quota_limit") == limit and rows,
+                 what, timeout=120)
+
+
+@pytest.mark.case("W-995")
+def test_employee_default_quota_applies_to_employees_only(cp: Cp, me: Node) -> None:
+    before = cp.must("admin_platform_settings_get")["token_quota"]["employee_quota_5h"]
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="private")
+        me_id = me.login["user"]["id"]
+        try:
+            human_limit = quota_rows(cp)[me_id]["token_quota_limit"]
+            cp.must("admin_platform_settings_set", {"employee_token_quota_5h": HUGE})
+            rows = until_limit(cp, emp["id"], HUGE, "数字员工默认额度没生效")
+            assert rows[emp["id"]]["kind"] == "ai" and rows[emp["id"]]["token_quota_5h"] is None, rows[emp["id"]]
+            assert rows[me_id]["kind"] == "human", rows[me_id]
+            assert rows[me_id]["token_quota_limit"] == human_limit, "真人的上限不该跟着数字员工默认额度变"
+
+            set_limit(cp, emp["id"], 1_000_000)
+            until_limit(cp, emp["id"], 1_000_000, "单独设的额度没有优先于数字员工默认额度")
+
+            set_limit(cp, emp["id"], None)
+            cp.must("admin_platform_settings_set", {"employee_token_quota_5h": None})
+            until_limit(cp, emp["id"], human_limit, "清空数字员工默认额度后员工没回到跟随成员默认")
+        finally:
+            set_limit(cp, emp["id"], None)
+            cp.must("admin_platform_settings_set", {"employee_token_quota_5h": before})

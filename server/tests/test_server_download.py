@@ -79,6 +79,15 @@ class UserProjectionStoreTests(unittest.TestCase):
                 operator.active = active
             return operator
 
+        def set_operator_kind(self, operator_id: str, kind: str) -> Operator | None:
+            operator = next(
+                (row for row in self.operators.values() if row.id == operator_id),
+                None,
+            )
+            if operator is not None:
+                operator.kind = kind
+            return operator
+
     def test_projection_uses_username_paths_but_keeps_user_id_as_database_name(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "operators"
@@ -89,6 +98,7 @@ class UserProjectionStoreTests(unittest.TestCase):
                 "user_id": "user_immutable_123",
                 "username": "alice",
                 "display_name": "Alice",
+                "kind": "human",
                 "assignment_revision": 1,
                 "session_epoch": 1,
             })
@@ -103,6 +113,22 @@ class UserProjectionStoreTests(unittest.TestCase):
                 (root / "alice").resolve(),
             )
 
+    def test_projection_records_account_kind_and_requires_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = self.ProjectionStore(Path(tmp) / "operators")
+            projections = UserProjectionStore(store, Path(tmp) / "projections.json")
+            payload = {"user_id": "user_ai_1", "username": "emp-a", "assignment_revision": 1, "session_epoch": 1}
+
+            with self.assertRaises(NodeOpsError):
+                projections.upsert(payload)
+            with self.assertRaises(NodeOpsError):
+                projections.upsert({**payload, "kind": "robot"})
+            self.assertEqual(projections.upsert({**payload, "kind": "ai"}).kind, "ai")
+            # 种类跟着投影改：下一次对账带 human 就改回来
+            self.assertEqual(
+                projections.upsert({**payload, "kind": "human", "assignment_revision": 2}).kind, "human"
+            )
+
     def test_projection_rejects_username_path_traversal(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = self.ProjectionStore(Path(tmp) / "operators")
@@ -113,6 +139,7 @@ class UserProjectionStoreTests(unittest.TestCase):
                     projections.upsert({
                         "user_id": "user_immutable_123",
                         "username": username,
+                        "kind": "human",
                         "assignment_revision": 1,
                     })
             self.assertEqual(store.create_calls, [])
@@ -133,8 +160,8 @@ class DownloadTests(unittest.TestCase):
         settings.control_signing_public_key = signer.public_key_pem
         self.app = create_app(settings)
         self.store = self.app.state.store
-        self.app.state.projections.upsert({"user_id": "alice", "username": "alice", "display_name": "Alice", "assignment_revision": 1, "session_epoch": 1})
-        self.app.state.projections.upsert({"user_id": "bob", "username": "bob", "display_name": "Bob", "assignment_revision": 1, "session_epoch": 1})
+        self.app.state.projections.upsert({"user_id": "alice", "username": "alice", "display_name": "Alice", "kind": "human", "assignment_revision": 1, "session_epoch": 1})
+        self.app.state.projections.upsert({"user_id": "bob", "username": "bob", "display_name": "Bob", "kind": "human", "assignment_revision": 1, "session_epoch": 1})
         self.alice_token, _ = signer.issue_access_token(
             user_id="alice", node_id="node-test", assignment_revision=1, ttl_seconds=300
         )

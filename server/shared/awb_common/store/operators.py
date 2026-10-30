@@ -167,6 +167,17 @@ class OperatorMixin:
             )
         return self.get_operator(op.id)
 
+    def set_operator_kind(self, name_or_id: str, kind: str) -> Operator | None:
+        """记下 CP 投影下来的账号种类（human / ai）。"""
+        op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
+        if not op:
+            return None
+        with self._session() as s:
+            s.execute(
+                update(OperatorRow).where(OperatorRow.id == op.id).values(kind=kind, updated_at=_now())
+            )
+        return self.get_operator(op.id)
+
     def set_operator_active(self, name_or_id: str, active: bool) -> Operator | None:
         op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
         if not op:
@@ -360,6 +371,7 @@ class OperatorMixin:
             workspace_quota_bytes=quota,
             token_quota_5h=token_quota,
             model_group_id=row.model_group_id or None,
+            kind=str(row.kind or "human"),
         )
 
     def ensure_personal_root(self, op: Operator) -> Path:
