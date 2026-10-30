@@ -5,10 +5,13 @@ export interface NativeToolMedia {
   mimeType?: string;
   url?: string;
   path?: string;
+  /** Deliverable result, shown in the message stream instead of work details. */
+  delivered?: boolean;
 }
 export interface ProcessMediaRef {
   kind: "image" | "video";
   url: string;
+  delivered?: boolean;
 }
 
 const record = (v: unknown): Record<string, unknown> | null =>
@@ -68,7 +71,7 @@ export function readToolProcessMedia(
         (item.kind === "image" || item.kind === "video") &&
         typeof item.url === "string" &&
         isProcessMediaUrl(item.url)
-        ? [{ kind: item.kind, url: item.url }]
+        ? [{ kind: item.kind, url: item.url, ...(item.delivered === true ? { delivered: true } : {}) }]
         : [];
     });
   } catch {
@@ -82,7 +85,7 @@ export function readToolProcessText(text: string | undefined): string | undefine
   try {
     const value = record(JSON.parse(text));
     if (!Array.isArray(value?.cindy_process_media)) return text;
-    const { cindy_process_media: _media, cindy_process_media_omitted: _omitted, ...body } = value;
+    const { cindy_process_media: _media, cindy_process_media_omitted: _omitted, xdt_image_urls: _images, ...body } = value;
     return Object.keys(body).length === 1 && typeof body.text === "string"
       ? body.text : JSON.stringify(body, null, 2);
   } catch { return text; }
@@ -103,19 +106,23 @@ export function withToolProcessMedia(
   // Reserve the complete envelope and an omitted-count field before adding references.
   // A single oversized signed URL must not prevent later small references from fitting.
   let remaining = 8192 - bytes.encode(JSON.stringify({
-    text: "", cindy_process_media: [], cindy_process_media_omitted: media.length,
+    text: "", cindy_process_media: [], cindy_process_media_omitted: media.length, xdt_image_urls: [],
   })).length;
   for (const item of media) {
-    const cost = bytes.encode(JSON.stringify(item)).length + (kept.length ? 1 : 0);
+    // A delivered image also spends its URL on xdt_image_urls.
+    const cost = bytes.encode(JSON.stringify(item)).length + (kept.length ? 1 : 0) +
+      (item.delivered ? bytes.encode(JSON.stringify(item.url)).length + 1 : 0);
     if (cost > remaining) continue;
     kept.push(item);
     remaining -= cost;
   }
   const omitted = media.length - kept.length;
+  const delivered = kept.filter((item) => item.delivered && item.kind === "image").map((item) => item.url);
   const encode = (value: Record<string, unknown>) => {
     const { cindy_process_media: _media, cindy_process_media_omitted: _omitted, ...body } = value;
     return JSON.stringify({ ...body, cindy_process_media: kept,
-      ...(omitted ? { cindy_process_media_omitted: omitted } : {}) });
+      ...(omitted ? { cindy_process_media_omitted: omitted } : {}),
+      ...(delivered.length ? { xdt_image_urls: delivered } : {}) });
   };
   const encoded = encode(payload);
   // Remote history has an 8KB byte budget. Truncate prose, never cut JSON or a URL.

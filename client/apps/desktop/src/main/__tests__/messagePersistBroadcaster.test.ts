@@ -131,6 +131,7 @@ import {
 } from '../mcp-integrations/mediaToolResultFallback.js';
 import {
   persistToolProcessMedia,
+  toolNameForToolUse,
   onToolUseEvent,
   onAgentTaskUpdateEvent,
   persistCodexPlanOnDone,
@@ -3719,6 +3720,20 @@ it('persists process media on its accepted result and broadcasts the durable row
   ] });
   expect(broadcastMessageRow).toHaveBeenCalledWith(SESSION, expect.anything(), ownerScopeState.scope);
   expect(materializeToolProcessMedia).toHaveBeenCalled();
+});
+
+// Unit: a generated image that cannot be fetched still keeps the tool's native media.
+it('falls back to native media when the delivered original cannot be stored', async () => {
+  const stored = [{ kind: 'image' as const, url: 'cindy-media://blobs/' + 'b'.repeat(64) + '.png' }];
+  vi.mocked(materializeToolProcessMedia).mockResolvedValueOnce([]).mockResolvedValueOnce(stored);
+  onToolUseEvent(SESSION, { toolUseId: 'gen-image', toolName: 'mcp__beatrice_image__image_generate', input: {} }, null);
+  const result = onToolResultFullEvent(SESSION, { toolUseId: 'gen-image', fullText: 'done' }, null)!;
+  expect(toolNameForToolUse(SESSION, 'gen-image')).toBe('mcp__beatrice_image__image_generate');
+  await persistToolProcessMedia(SESSION, result.persistId, result.content,
+    [{ kind: 'image', path: '/w/a.png', delivered: true }], undefined, 'turn', [{ kind: 'image', data: 'bytes' }]);
+  await drainPersistQueue();
+  const updated = vi.mocked(updateMessageContent).mock.calls.find(([, id]) => id === result.persistId);
+  expect(JSON.parse(updated![2] as string)).toEqual({ text: 'done', cindy_process_media: stored });
 });
 
 // Unit: a pending SSH import must not hold the shared persistence queue, and

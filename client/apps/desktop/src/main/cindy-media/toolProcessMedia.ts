@@ -14,6 +14,26 @@ export interface ToolMediaOrigin {
   remoteHostId: string | null;
 }
 
+const GENERATED_IMAGE_TOOL = /^mcp__beatrice_image__/;
+
+/**
+ * `beatrice_image` 的结果:工作区里的原图,作为成果显示在消息流里。image 块只给模型看,
+ * 已被 Claude Code 压缩;结果文本第一行是工具写的 JSON,后面可能跟 CLI 追加的
+ * `[Image: source: …]`。
+ */
+export function generatedImageMedia(toolName: string | undefined, text: string): NativeToolMedia[] {
+  if (!toolName || !GENERATED_IMAGE_TOOL.test(toolName)) return [];
+  try {
+    const parsed = JSON.parse(text.split('\n', 1)[0] ?? '') as { paths?: unknown } | null;
+    if (!Array.isArray(parsed?.paths)) return [];
+    return parsed.paths
+      .filter((path): path is string => typeof path === 'string' && path.startsWith('/'))
+      .map((path) => ({ kind: 'image', path, delivered: true }));
+  } catch {
+    return [];
+  }
+}
+
 /** Native bytes never enter chat history. Store one managed copy for all clients. */
 export async function materializeToolProcessMedia(
   items: NativeToolMedia[],
@@ -25,8 +45,9 @@ export async function materializeToolProcessMedia(
   for (const item of items) {
     assertStillValid();
     try {
+      const delivered = item.delivered ? { delivered: true } : {};
       if (item.url && isProcessMediaUrl(item.url)) {
-        result.push({ kind: item.kind, url: item.url });
+        result.push({ kind: item.kind, url: item.url, ...delivered });
         continue;
       }
       const dataUrl = item.url?.match(
@@ -60,7 +81,7 @@ export async function materializeToolProcessMedia(
       const mimeType = sniffMediaMime(buffer, item.mimeType ?? dataUrl?.[1]);
       if (!mimeType?.startsWith(item.kind + '/')) continue;
       const media = await ingestMedia({ buffer, mimeType, refs: [], assertStillValid }, db);
-      result.push({ kind: item.kind, url: media.url });
+      result.push({ kind: item.kind, url: media.url, ...delivered });
     } catch {
       // One unavailable attachment must not hide the rest; owner changes still abort.
       assertStillValid();

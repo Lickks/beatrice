@@ -776,7 +776,8 @@ export function AgentActionRow({
   status = 'done',
 }: AgentActionRowProps) {
   const { t } = useTranslation();
-  const processMedia = useMemo(() => readToolProcessMedia(toolResult), [toolResult]);
+  // delivered 的图由 tool_media 显示在消息流里,这里不重复。
+  const processMedia = useMemo(() => readToolProcessMedia(toolResult).filter((m) => !m.delivered), [toolResult]);
   const resultText = readToolProcessText(toolResult);
   const compactedToolResult = parseToolResultCompactionMarker(resultText);
   const displayedToolResult = compactedToolResult

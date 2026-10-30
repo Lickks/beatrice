@@ -6,7 +6,12 @@
 ``/internal/image/generate`` 用 Codex 订阅出图，ChatGPT token 不经过这里。
 
 读参考图、写结果图都在这里做（相对路径按工作目录算），结果图落在工作目录的
-``generated-images/``，同时作为 image 块返回，消息流和模型都能直接看到。
+``generated-images/``。结果文本第一行是 JSON，``paths`` 是绝对路径：桌面按它取原图显示
+在消息流里；同时返回 image 块给模型看。
+
+数字员工没有桌面这条链路：运行时带 ``$BEATRICE_TEAM_URL`` / ``$BEATRICE_TEAM_TOKEN``，
+出图后这里直接传成团队附件。对话里自动挂到这轮回复上，任务里用返回的 ``blob_id``。
+
 Codex 有自带的生图工具，不挂这个 server。
 """
 
@@ -34,6 +39,10 @@ SIGNATURES = (
     (b"\xff\xd8\xff", "image/jpeg", "jpg"),
     (b"GIF8", "image/gif", "gif"),
 )
+
+TEAM_NOTE = ("Uploaded as a team attachment. In a chat it is attached to your reply automatically, so do not upload "
+             "it again. On an issue, pass blob_id in attachment_ids of issue_comment_add. If upload_failed is set, "
+             "call attachment_upload {path} yourself: a path in your text does not reach the reader.")
 
 _COMMON = {
     "prompt": {"type": "string", "description": "What to draw, or how to change the reference images."},
@@ -154,21 +163,46 @@ def post(body: dict) -> dict:
     return result
 
 
+def team_upload(path: str, encoded: str, mime: str) -> dict:
+    """传成团队附件。图已经落盘了，失败不让这次调用失败，告诉模型怎么补。"""
+    base = os.environ.get("BEATRICE_TEAM_URL", "").rstrip("/")
+    body = {"name": "attachment_upload", "token": os.environ.get("BEATRICE_TEAM_TOKEN", ""),
+            "args": {"content_base64": encoded, "filename": os.path.basename(path), "content_type": mime}}
+    request = urllib.request.Request(f"{base}/tool", data=json.dumps(body).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT_SEC) as response:
+            blob_id = (json.loads(response.read().decode("utf-8") or "{}").get("result") or {}).get("blob_id")
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        log(f"team upload failed: {type(error).__name__}")
+        blob_id = None
+    return {"path": path, "blob_id": blob_id} if blob_id else {"path": path, "upload_failed": True}
+
+
 def save(images: list[str]) -> list[dict]:
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     content: list[dict] = []
     paths: list[str] = []
+    uploads: list[dict] = []
+    team = bool(os.environ.get("BEATRICE_TEAM_URL"))
     for encoded in images:
         data = base64.b64decode(encoded)
         kind = sniff(data)
         if kind is None:
             raise ToolError("the image service returned bytes that are not an image")
-        path = os.path.join(OUTPUT_DIR, f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}.{kind[1]}")
+        name = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}.{kind[1]}"
+        path = os.path.abspath(os.path.join(OUTPUT_DIR, name))
         with open(path, "xb") as fh:
             fh.write(data)
         paths.append(path)
         content.append({"type": "image", "data": encoded, "mimeType": kind[0]})
-    return [{"type": "text", "text": json.dumps({"ok": True, "paths": paths})}, *content]
+        if team:
+            uploads.append(team_upload(path, encoded, kind[0]))
+    result: dict = {"ok": True, "paths": paths}
+    if team:
+        result["attachments"] = uploads
+        result["note"] = TEAM_NOTE
+    return [{"type": "text", "text": json.dumps(result)}, *content]
 
 
 def run(name: str, arguments: dict) -> list[dict]:

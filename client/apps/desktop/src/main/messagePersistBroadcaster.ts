@@ -1718,7 +1718,14 @@ export function onToolResultEvent(
   return { persistId, content };
 }
 
-/** Fetch outside the global write queue; only the final row update is serialized. */
+export function toolNameForToolUse(sessionId: string, toolUseId: unknown): string | undefined {
+  return typeof toolUseId === 'string' ? toolUseInfoBySession.get(sessionId)?.get(toolUseId)?.toolName : undefined;
+}
+
+/**
+ * Fetch outside the global write queue; only the final row update is serialized.
+ * `fallback`: used when none of `items` could be stored, so a result still keeps its media.
+ */
 export async function persistToolProcessMedia(
   sessionId: string,
   persistId: string,
@@ -1726,6 +1733,7 @@ export async function persistToolProcessMedia(
   items: NativeToolMedia[],
   origin?: import('./cindy-media/toolProcessMedia').ToolMediaOrigin,
   scope: 'turn' | 'background' = 'turn',
+  fallback: NativeToolMedia[] = [],
 ): Promise<void> {
   if (!items.length) return;
   const ownerScope = captureOwnerScope();
@@ -1742,7 +1750,10 @@ export async function persistToolProcessMedia(
   try {
     assertStillValid();
     const db = getDbClient().drizzle;
-    const media = await materializeToolProcessMedia(items, db, assertStillValid, origin);
+    let media = await materializeToolProcessMedia(items, db, assertStillValid, origin);
+    if (!media.length && fallback.length) {
+      media = await materializeToolProcessMedia(fallback, db, assertStillValid, origin);
+    }
     assertStillValid();
     if (!media.length) return;
     let mediaMap = processMediaByContentMap.get(contentMap);

@@ -6,6 +6,7 @@
  * silently breaks (no test → no signal).
  */
 
+import { withToolProcessMedia } from '@cindy/maker-shared/tool-process-media';
 import { describe, it, expect } from 'vitest';
 import {
   extractAnchorCardId,
@@ -289,5 +290,16 @@ describe('extractToolResultMedia', () => {
       ],
     });
     expect(extractToolResultMedia(r)[0].modelFile).toBeUndefined();
+  });
+});
+
+// Unit: a delivered image is read from the same result the work row reads, and only the stream shows it.
+describe('delivered generated image', () => {
+  it('extracts the image from a result whose tool text is not JSON', () => {
+    const url = 'cindy-media://blobs/' + 'a'.repeat(64) + '.png';
+    const content = withToolProcessMedia('{"ok": true}\n[Image: source: /x/blob.png]', [
+      { kind: 'image', url, delivered: true },
+    ]);
+    expect(extractToolResultMedia(content)).toEqual([{ kind: 'image', url }]);
   });
 });

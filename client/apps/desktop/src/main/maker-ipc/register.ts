@@ -466,6 +466,7 @@ import {
   onAssistantTextEvent,
   onAssistantAttemptFailure,
   persistToolProcessMedia,
+  toolNameForToolUse,
   onInteractionMessage,
   onInteractionResolved,
   clearCodexPlanRowsForSession,
@@ -485,6 +486,7 @@ import {
   resetTurnPersistState,
   saveTurnStartedAtForDeferred,
 } from '../messagePersistBroadcaster.js';
+import { generatedImageMedia } from '../cindy-media/toolProcessMedia.js';
 import { ensureCcManagerInstalledOrInstall } from '../remote-ssh/cc-manager-install.js';
 import {
   ensureRemoteCodexMcpBridge,
@@ -4579,12 +4581,17 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         persistId = r?.persistId;
         resolvedContent = r?.content;
         // 工具结果里的原生图片 / 视频(MCP 截图、Codex view_image)落媒体库,挂回这一条工具结果。
-        const processMedia = (event.data as { processMedia?: NativeToolMedia[] }).processMedia;
-        if (r && Array.isArray(processMedia) && processMedia.length) {
-          void persistToolProcessMedia(session.id, r.persistId, r.content, processMedia, {
+        const rawMedia = (event.data as { processMedia?: NativeToolMedia[] }).processMedia;
+        const processMedia = Array.isArray(rawMedia) ? rawMedia : [];
+        const generated = r
+          ? generatedImageMedia(toolNameForToolUse(session.id, (event.data as { toolUseId?: unknown }).toolUseId), r.content)
+          : [];
+        const items = generated.length ? generated : processMedia;
+        if (r && items.length) {
+          void persistToolProcessMedia(session.id, r.persistId, r.content, items, {
             workdir: typeof session.workDir === 'string' ? session.workDir : '',
             remoteHostId: session.remoteHostId ?? null,
-          }, event.turnScope === 'background' ? 'background' : 'turn');
+          }, event.turnScope === 'background' ? 'background' : 'turn', generated.length ? processMedia : []);
         }
       } else if (event.type === 'thinking') {
         // thinking final/redacted 落库收口 main;clientId=blockId(renderer 同源),无需

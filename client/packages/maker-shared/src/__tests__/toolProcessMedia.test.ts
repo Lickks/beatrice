@@ -79,3 +79,22 @@ it("budgets whole references and exposes the original multiline tool text", () =
   expect(JSON.parse(readToolProcessText(withToolProcessMedia(json, refs.slice(-1)))!)).toEqual(JSON.parse(json));
   expect(readToolProcessText(json)).toBe(json);
 });
+
+// Unit: delivered images reach the message stream through xdt_image_urls and survive a live/persisted merge.
+describe("delivered media", () => {
+  const url = "cindy-media://blobs/" + "a".repeat(64) + ".png";
+  const text = '{"ok": true, "paths": ["/w/a.png"]}\n[Image: source: /x/blob.png]';
+
+  it("exposes xdt_image_urls on a non-JSON tool text and keeps the text readable", () => {
+    const encoded = withToolProcessMedia(text, [{ kind: "image", url, delivered: true }]);
+    expect(JSON.parse(encoded).xdt_image_urls).toEqual([url]);
+    expect(readToolProcessMedia(encoded)).toEqual([{ kind: "image", url, delivered: true }]);
+    expect(readToolProcessText(encoded)).toBe(text);
+  });
+
+  it("does not add xdt_image_urls for work-detail media", () => {
+    const encoded = withToolProcessMedia(text, [{ kind: "image", url }]);
+    expect(JSON.parse(encoded)).not.toHaveProperty("xdt_image_urls");
+    expect(readToolProcessMedia(encoded)).toEqual([{ kind: "image", url }]);
+  });
+});

@@ -290,7 +290,8 @@ class FakeNode:
 
 
 def mcp(tmp_path: Path, node: FakeNode | None, messages: list[dict[str, Any]],
-        argv: tuple[str, ...] = ("--session", "sess_1")) -> dict[Any, dict[str, Any]]:
+        argv: tuple[str, ...] = ("--session", "sess_1"),
+        env: dict[str, str] | None = None) -> dict[Any, dict[str, Any]]:
     home = tmp_path / "op" / "home"
     home.mkdir(parents=True, exist_ok=True)
     if node is not None:
@@ -300,7 +301,7 @@ def mcp(tmp_path: Path, node: FakeNode | None, messages: list[dict[str, Any]],
     work = tmp_path / "work"
     work.mkdir(exist_ok=True)
     proc = subprocess.run([sys.executable, str(SCRIPT), *argv], capture_output=True, text=True, timeout=60, cwd=work,
-                          input="".join(json.dumps(m) + "\n" for m in messages), env={**os.environ, "HOME": str(home)})
+                          input="".join(json.dumps(m) + "\n" for m in messages), env={**os.environ, "HOME": str(home), **(env or {})})
     return {msg.get("id"): msg for msg in map(json.loads, proc.stdout.splitlines())}
 
 
@@ -319,12 +320,63 @@ def test_mcp_saves_the_image_and_returns_an_image_block(tmp_path: Path) -> None:
     node = FakeNode()
     out = mcp(tmp_path, node, [tool(1, "image_generate", {"prompt": "a cat", "size": "1024x1024"})])
     content = out[1]["result"]["content"]
-    paths = json.loads(content[0]["text"])["paths"]
-    assert (tmp_path / "work" / paths[0]).read_bytes() == PNG and paths[0].endswith(".png")
-    assert paths[0].startswith("generated-images/")
+    result = json.loads(content[0]["text"])
+    paths = result["paths"]
+    assert Path(paths[0]).read_bytes() == PNG and paths[0].endswith(".png")
+    assert paths[0].startswith(str(tmp_path / "work" / "generated-images") + "/")  # 桌面按绝对路径取原图
+    assert "attachments" not in result and "note" not in result  # Solo 不传团队附件
     assert content[1] == {"type": "image", "data": PNG_B64, "mimeType": "image/png"}
     assert node.requests == [("/internal/image/generate", {
         "session_id": "sess_1", "prompt": "a cat", "size": "1024x1024", "quality": None, "token": "tok"})]
+
+
+class FakeTeam:
+    """``$BEATRICE_TEAM_URL/tool``：记下 attachment_upload，按 status 回固定结果。"""
+
+    def __init__(self, status: int = 200) -> None:
+        self.requests: list[dict[str, Any]] = []
+        team = self
+
+        class H(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                team.requests.append({"path": self.path, **json.loads(
+                    self.rfile.read(int(self.headers["Content-Length"])))})
+                data = json.dumps({"result": {"blob_id": "blob_1"}}).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *_: Any) -> None:
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/internal/team"
+
+
+def test_mcp_uploads_a_team_attachment_for_digital_employees(tmp_path: Path) -> None:
+    team = FakeTeam()
+    out = mcp(tmp_path, FakeNode(), [tool(1, "image_generate", {"prompt": "a cat"})],
+              env={"BEATRICE_TEAM_URL": team.url, "BEATRICE_TEAM_TOKEN": "trt_1"})
+    result = json.loads(out[1]["result"]["content"][0]["text"])
+    assert result["attachments"] == [{"path": result["paths"][0], "blob_id": "blob_1"}]
+    assert "attachment_ids" in result["note"]
+    request = team.requests[0]
+    assert request["path"] == "/internal/team/tool" and request["token"] == "trt_1"
+    assert request["name"] == "attachment_upload"
+    assert request["args"] == {"content_base64": PNG_B64, "filename": Path(result["paths"][0]).name,
+                               "content_type": "image/png"}
+
+
+def test_mcp_keeps_the_image_when_the_team_upload_fails(tmp_path: Path) -> None:
+    team = FakeTeam(status=500)
+    out = mcp(tmp_path, FakeNode(), [tool(1, "image_generate", {"prompt": "a cat"})],
+              env={"BEATRICE_TEAM_URL": team.url, "BEATRICE_TEAM_TOKEN": "trt_1"})
+    assert "isError" not in out[1]["result"]
+    result = json.loads(out[1]["result"]["content"][0]["text"])
+    assert result["attachments"] == [{"path": result["paths"][0], "upload_failed": True}]
+    assert Path(result["paths"][0]).read_bytes() == PNG
 
 
 def test_mcp_sends_reference_images_as_data_urls(tmp_path: Path) -> None:

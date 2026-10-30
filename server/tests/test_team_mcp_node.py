@@ -101,6 +101,42 @@ def test_runner_passes_remote_servers_with_headers(monkeypatch: pytest.MonkeyPat
     assert got["beatrice_team"]["command"] != "evil" and "nothing" not in got
 
 
+@pytest.mark.parametrize(("engine", "available", "mounted"), [
+    ("claude", True, True), ("claude", False, False), ("codex", True, False)])
+def test_runner_mounts_image_tool_for_claude_on_subscription(monkeypatch: pytest.MonkeyPatch, engine: str,
+                                                             available: bool, mounted: bool) -> None:
+    from awb_node import image_tool
+    from awb_node.session import operator_path
+
+    monkeypatch.setattr(operator_path, "resolve_operator_path", lambda *a, **k: "/bin")
+    monkeypatch.setattr(image_tool, "available", lambda: available)
+    written: list[Any] = []
+    monkeypatch.setattr(image_tool, "write_access", lambda settings, op: written.append(op))
+    runner = TeamRunner(settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
+    monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
+    payload = {"run_id": "r1", "engine": engine, "model": "m", "run_token": "trt_1"}
+    got = runner.build_turn_request(SimpleNamespace(), payload, cwd="/w", node_session_id="sess_1", ssh=None).mcp_servers
+    assert ("beatrice_image" in got) is mounted and bool(written) is mounted
+    if mounted:
+        assert got["beatrice_image"]["args"] == [image_tool.MCP_SCRIPT, "--session", "sess_1"]
+        assert got["beatrice_image"]["env"] == {"BEATRICE_TEAM_URL": "http://127.0.0.1:1/internal/team",
+                                                "BEATRICE_TEAM_TOKEN": "trt_1"}
+
+
+def test_runner_survives_image_tool_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    from awb_node import image_tool
+    from awb_node.session import operator_path
+
+    monkeypatch.setattr(operator_path, "resolve_operator_path", lambda *a, **k: "/bin")
+    monkeypatch.setattr(image_tool, "available", lambda: True)
+    monkeypatch.setattr(image_tool, "write_access", lambda settings, op: (_ for _ in ()).throw(OSError("disk")))
+    runner = TeamRunner(settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
+    monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
+    payload = {"run_id": "r1", "engine": "claude", "model": "m", "run_token": "t"}
+    got = runner.build_turn_request(SimpleNamespace(), payload, cwd="/w", node_session_id="s", ssh=None).mcp_servers
+    assert "beatrice_image" not in got and "beatrice_team" in got
+
+
 def test_codex_thread_config_writes_remote_servers_as_url() -> None:
     servers = {"local": {"command": "npx", "args": [], "env": {}},
                "remote": {"type": "http", "url": "https://mcp", "headers": {"A": "1"}}}
