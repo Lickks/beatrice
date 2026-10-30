@@ -86,7 +86,7 @@ git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 
 - 不要用 `.beatrice-worktrees/`、`.cindy-worktrees/` 和 `beatrice/*`：那是产品托管 worktree 的目录和分支前缀，混用就分不清哪些归产品回收
 - 新 worktree 自己跑 `cd client && bun run install:deps`，不要软链主检出的 `node_modules`。依赖走内网源 `http://10.0.9.226:4873`（`~/.npmrc`），几秒装完；Linux 上装本机平台的包、跳过 node-pty 编译和 Electron 下载，只能跑类型检查和单测；会加载 `electron` 的单测借主检出的：`ELECTRON_OVERRIDE_DIST_PATH=<主检出>/client/node_modules/electron/dist`
-- 收尾：相关单测 + 涉及 package 的 `bun run --filter <包名> --if-present typecheck` → rebase 到最新的 `Beatrice` → 验证 → `git merge --ff-only` 合回 → `git worktree remove` + `git branch -d task/<name>`
+- 收尾：相关单测 + 涉及 package 的 `bun run --filter <包名> --if-present typecheck`（`desktop` 除外，只跑相关单测）→ rebase 到最新的 `Beatrice` → 验证 → `git merge --ff-only` 合回 → `git worktree remove` + `git branch -d task/<name>`
 - 不用 `merge --squash`；已推到远端的任务分支不 rebase，改用 `git merge`
 - 运行验证不在 worktree 里：推到 GitLab 后，本机 / 远程测试机那份检出 pull 再验；lab 和桌面 dev 都只有一套，靠上面「行为验收用例」里的锁排队
 - 交互式桌面 UI 走查用 Playwright `connectOverCDP` 附着 dev 实例，不用裸 CDP / `cdp-eval.mjs`（见 [ADR-0017](docs/adr/0017-桌面UI走查使用Playwright.md)）
@@ -102,7 +102,7 @@ git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 | 远程测试机（`10.0.9.217`） | Docker lab：CP、执行节点、MySQL | `beatrice_ssh`，主机 `测试服务器02` |
 
 - 开发工作区和远程测试机上不起 Electron；桌面 UI、Windows 路径 / 进程、打包产物只能在本机验
-- desktop 全包 typecheck 峰值 5.5 GB，非必要不跑；全量单测只在跨 package、动构建 / schema / 协议、发版前跑
+- desktop 全包 typecheck 峰值 6 GB，多个一起跑会把节点内存和磁盘压垮、所有会话一起断：只在跨 package、动构建 / schema / 协议、发版前跑，同账号自动排队；全量单测同样只在这些时候跑
 - Server 测试在开发工作区跑：`cd server && python -m pytest -q -p no:cacheprovider`，应零失败；连库用例自动借测试机的 MySQL 真跑，只剩要 root 的跳过，去测试机容器补跑，见测试规范第 8 节
 
 ### 同步到本机
