@@ -313,6 +313,7 @@ export function useOrcaWorkerSelection({
             providerId: form.providerId ?? undefined,
             workerPermissionMode: form.workerPermissionMode,
             ...(form.worktree ? { worktree: form.worktree } : {}),
+            ...(form.workingDir ? { workingDir: form.workingDir } : {}),
             label,
             initialTask: form.initialTask || undefined,
           });
