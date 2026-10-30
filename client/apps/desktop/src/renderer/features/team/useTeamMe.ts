@@ -25,6 +25,8 @@ export interface TeamMe {
   onboarded_at?: string | null;
   /** Solo 会话里的 AI 能否以你本人身份操作团队空间（默认开）；Server 上的用户设置 */
   solo_team_tools?: boolean;
+  solo_quota_auto_resume?: boolean;
+  team_quota_auto_retry?: boolean;
 }
 
 let cache: { key: string; promise: Promise<TeamMe | null> } | null = null;
@@ -51,7 +53,7 @@ export function loadTeamMe(key: string, fresh = false): Promise<TeamMe | null> {
 }
 
 /** 改个人资料（只改传的键），成功后所有 useTeamMe 跟着更新 */
-export async function saveTeamMe(patch: Pick<TeamMe, 'profile_description' | 'timezone' | 'solo_team_tools'>): Promise<TeamMe> {
+export async function saveTeamMe(patch: Pick<TeamMe, 'profile_description' | 'timezone' | 'solo_team_tools' | 'solo_quota_auto_resume' | 'team_quota_auto_retry'>): Promise<TeamMe> {
   return publish(await teamApi.patch<TeamMe>('/team/v1/me', patch));
 }
 

@@ -1162,6 +1162,8 @@ CREATE TABLE IF NOT EXISTS team_user_profiles (
 	timezone VARCHAR(64) NOT NULL, 
 	onboarded_at VARCHAR(40), 
 	solo_team_tools BOOL NOT NULL DEFAULT 1, 
+	solo_quota_auto_resume BOOL NOT NULL DEFAULT 1, 
+	team_quota_auto_retry BOOL NOT NULL DEFAULT 1, 
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

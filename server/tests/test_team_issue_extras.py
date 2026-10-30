@@ -57,7 +57,8 @@ def test_me() -> None:
     e = Env()
     assert e.ok("GET", "/me", e.bob) == {"id": e.bob["id"], "username": "bob", "display_name": "Bob",
                                          "profile_description": "", "timezone": "", "onboarded_at": None,
-                                         "solo_team_tools": True}
+                                         "solo_team_tools": True, "solo_quota_auto_resume": True,
+                                         "team_quota_auto_retry": True}
     assert e.h.client.get("/team/v1/me").status_code == 401
 
 
@@ -93,6 +94,9 @@ def test_me_profile_patch_only_touches_given_keys_and_validates() -> None:
     r = e.req("PATCH", "/me", e.bob, json={"profile_description": "x" * 2001})
     assert r.status_code == 400 and r.json()["code"] == "team_profile_too_long"
     assert e.ok("PATCH", "/me", e.bob, json={"profile_description": "x" * 2000})["profile_description"] == "x" * 2000
+    got = e.ok("PATCH", "/me", e.bob, json={"solo_quota_auto_resume": False, "team_quota_auto_retry": False})
+    assert got["solo_quota_auto_resume"] is False and got["team_quota_auto_retry"] is False
+    assert e.ok("GET", "/me", e.bob)["solo_quota_auto_resume"] is False
 
 
 def test_duplicate_mark_unmark_and_rules() -> None:

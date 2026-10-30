@@ -35,6 +35,7 @@ import { sessions } from '../localDb/schema.js';
 import { createLogger } from '../logger.js';
 import { createAwbNodeClient } from './controlPlane.js';
 import { readAwbSessionCredentials } from './store.js';
+import { teamRequest } from '../team/teamHttp.js';
 
 export const QUOTA_POLL_INTERVAL_MS = 60_000;
 
@@ -95,6 +96,7 @@ export interface QuotaAutoResumeDeps {
   hasAwbQuotaGoals(): Promise<boolean>;
   /** 续「因 Beatrice 额度」挂起的 goal。 */
   resumeAwbQuotaGoals(): Promise<void>;
+  isAutoResumeEnabled?: () => Promise<boolean>;
 }
 
 export class QuotaAutoResume {
@@ -114,6 +116,7 @@ export class QuotaAutoResume {
   }
 
   async start(): Promise<void> {
+    if (!(await (this.deps.isAutoResumeEnabled?.() ?? Promise.resolve(true)).catch(() => true))) return;
     const rows = await this.deps.loadPending().catch((err: unknown) => {
       this.deps.logger.warn('load pending quota resumes failed', { error: String(err) });
       return [];
@@ -127,6 +130,7 @@ export class QuotaAutoResume {
   /** Server 叫停了一轮(调用方已确认是 AWB 会话 + Beatrice 额度)。 */
   async onQuotaStop(sessionId: string, resetAt: number | null): Promise<void> {
     if (this.disposed) return;
+    if (!(await (this.deps.isAutoResumeEnabled?.() ?? Promise.resolve(true)).catch(() => true))) return;
     if (await this.deps.hasGoalInCharge(sessionId).catch(() => false)) {
       this.watchGoals = true;
       this.syncPoll();
@@ -141,6 +145,7 @@ export class QuotaAutoResume {
   /** 发送时被拒(调用方已确认有可重发的原文)。没有重置时刻,靠轮询发现恢复。 */
   async onSendRejected(sessionId: string): Promise<void> {
     if (this.disposed) return;
+    if (!(await (this.deps.isAutoResumeEnabled?.() ?? Promise.resolve(true)).catch(() => true))) return;
     if (await this.deps.hasGoalInCharge(sessionId).catch(() => false)) return;
     await this.schedule(sessionId, { resumeAt: AWB_QUOTA_RESUME_WHEN_RECOVERED, mode: 'resend' });
   }
@@ -215,6 +220,7 @@ export class QuotaAutoResume {
   private async fire(sessionId: string): Promise<void> {
     const entry = this.pending.get(sessionId);
     if (this.disposed || !entry) return;
+    if (!(await (this.deps.isAutoResumeEnabled?.() ?? Promise.resolve(true)).catch(() => true))) return;
     this.disarm(sessionId);
     this.syncPoll();
     await this.deps.savePending(sessionId, null).catch(() => undefined);
@@ -339,6 +345,10 @@ export function startQuotaAutoResume(deps: StartQuotaAutoResumeDeps): QuotaAutoR
     hasAwbQuotaGoals: async () => (await deps.goals()?.hasAwbQuotaLimitedGoals()) ?? false,
     resumeAwbQuotaGoals: async () => {
       await deps.goals()?.resumeAwbQuotaLimitedGoals();
+    },
+    isAutoResumeEnabled: async () => {
+      const me = await teamRequest<{ solo_quota_auto_resume?: boolean }>('GET', '/team/v1/me');
+      return me.solo_quota_auto_resume !== false;
     },
   });
   instance = created;
