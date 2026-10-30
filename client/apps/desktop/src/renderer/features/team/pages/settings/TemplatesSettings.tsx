@@ -14,6 +14,7 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { toast } from '@/lib/toast';
 
 import { decodeTeamError } from '../../api';
+import { LoadFailed } from '../../components/LoadStates';
 import { useTeamSpaceId } from '../../nav';
 import { useSpace } from '../../spaces/useSpace';
 import { InstallDialog } from '../../templates/InstallDialog';
@@ -26,7 +27,7 @@ export function TemplatesSettings() {
   const { t } = useTranslation('teamTemplates');
   const spaceId = useTeamSpaceId();
   const { space, myId } = useSpace(spaceId);
-  const { templates, loading, refresh } = useTemplates();
+  const { templates, loading, loadError, refresh } = useTemplates();
   const { confirm } = useConfirmDialog();
   const [params, setParams] = useSearchParams();
   const [publishOpen, setPublishOpen] = useState(false);
@@ -73,7 +74,9 @@ export function TemplatesSettings() {
       )}
 
       <SettingsSection title={t('library.title')} description={t('library.description')}>
-        {loading ? (
+        {loadError ? (
+          <LoadFailed onRetry={refresh} />
+        ) : loading ? (
           <p className="text-13 text-[var(--text-secondary)]">{t('loading')}</p>
         ) : templates.length === 0 ? (
           <p className="text-13 text-[var(--text-secondary)]">{t('library.empty')}</p>

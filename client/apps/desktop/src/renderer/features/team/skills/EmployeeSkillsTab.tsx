@@ -42,7 +42,7 @@ export function EmployeeSkillsTab({ spaceId, employeeId, canManage }: {
   const { t } = useTranslation('teamSkills');
   const navigate = useNavigate();
   const base = `/team/v1/employees/${encodeURIComponent(employeeId)}/skills`;
-  const { data, error, refresh, setData } = useTeamQuery<EmployeeSkill[]>(employeeSkillsOptions(spaceId, employeeId), []);
+  const { data, loadError: error, refresh, setData } = useTeamQuery<EmployeeSkill[]>(employeeSkillsOptions(spaceId, employeeId), []);
   const [adding, setAdding] = useState(false);
   const skills = Array.isArray(data) ? data : [];
 
@@ -121,7 +121,7 @@ export function CardHead({ title, hint, children }: { title: string; hint: strin
 function LocalSkills({ spaceId, employeeId, canManage }: { spaceId: string; employeeId: string; canManage: boolean }) {
   const { t } = useTranslation('teamSkills');
   const id = encodeURIComponent(employeeId);
-  const { data, error, loading, refresh, setData } = useTeamQuery<LocalSkill[]>(localSkillsOptions(spaceId, employeeId), []);
+  const { data, loadError: error, loading, refresh, setData } = useTeamQuery<LocalSkill[]>(localSkillsOptions(spaceId, employeeId), []);
   const rows = Array.isArray(data) ? data : [];
   const setEnabled = async (skill: LocalSkill, enabled: boolean) => {
     setData(rows.map((r) => (r.name === skill.name ? { ...r, disabled: !enabled } : r)));

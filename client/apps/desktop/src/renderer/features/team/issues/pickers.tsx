@@ -839,6 +839,9 @@ function LabelPickerImpl({ value, onChange, trigger, defaultOpen }: LabelPickerP
     onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
   // 同步锁（照 Multica creatingRef）：连按回车 / 连点时 state 还没刷新，两次都会过校验，第二个撞 409 弹出用户没造成的红字
   const creating = useRef(false);
+  // 创建请求在路上时用户可能又勾了别的标签：回来时取最新的选中集合
+  const valueRef = useRef(value);
+  valueRef.current = value;
   const createLabel = async (raw: string) => {
     const name = raw.trim();
     if (!name || creating.current || catalog.labels.some((l) => l.name.toLowerCase() === name.toLowerCase())) return;
@@ -849,7 +852,7 @@ function LabelPickerImpl({ value, onChange, trigger, defaultOpen }: LabelPickerP
         color: LABEL_COLORS[catalog.labels.length % LABEL_COLORS.length],
       });
       catalog.refresh();
-      onChange([...value, label.id]);
+      onChange([...valueRef.current, label.id]);
     } catch (error) {
       toast.error(decodeTeamError(error).message || t('label.createFailed'));
     } finally {
@@ -1013,17 +1016,31 @@ export function DateChip({
   );
 }
 
+const showStage = (v: number | null) => (v === null ? '' : String(v));
+
 export function StageField({
   value,
   onChange,
   defaultOpen,
+  commitOn = 'blur',
 }: {
   value: number | null;
   onChange: (v: number | null) => void;
   /** 从「添加字段」点出来时直接聚焦输入框 */
   defaultOpen?: boolean;
+  /** 什么时候交给 onChange：`blur`（默认）失焦或回车才提交，已有任务上每次提交就是一次写服务端；`change` 逐键提交（新建对话框，Cmd+Enter 直接提交时草稿里要有最新值） */
+  commitOn?: 'change' | 'blur';
 }) {
   const { t } = useTranslation('teamIssues');
+  const [text, setText] = useState(showStage(value));
+  // 值被别处改了（实时事件、撤销）：输入框跟着
+  useEffect(() => setText(showStage(value)), [value]);
+  const commit = (raw: string) => {
+    const n = Number.parseInt(raw, 10);
+    const next = Number.isFinite(n) && n >= 1 ? n : null;
+    setText(showStage(next));
+    if (next !== value) onChange(next);
+  };
   return (
     <input
       autoFocus={defaultOpen}
@@ -1032,10 +1049,17 @@ export function StageField({
       aria-label={t('field.stage')}
       placeholder={t('stage.none')}
       className="h-7 w-20 rounded-md bg-transparent px-1.5 text-sm hover:bg-[var(--surface-hover)]"
-      value={value ?? ''}
+      value={text}
       onChange={(e) => {
-        const n = Number.parseInt(e.target.value, 10);
-        onChange(Number.isFinite(n) && n >= 1 ? n : null);
+        if (commitOn === 'change') commit(e.target.value);
+        else setText(e.target.value);
+      }}
+      onBlur={() => commitOn === 'blur' && commit(text)}
+      onKeyDown={(e) => {
+        if (commitOn === 'blur' && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          commit(text);
+        }
       }}
     />
   );

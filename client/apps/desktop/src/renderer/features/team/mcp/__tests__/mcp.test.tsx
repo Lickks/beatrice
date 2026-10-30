@@ -23,7 +23,7 @@ import type { TeamEmployee } from '../../employees/types';
 import { McpSettings } from '../../pages/settings/McpSettings';
 import { EmployeeMcpTab } from '../EmployeeMcpTab';
 import { configFromForm, formCanExpress, formFromConfig } from '../McpServerDialog';
-import { listOwnMcpServers, removeOwnMcpServer, upsertOwnMcpServer } from '../mcp';
+import { listOwnMcpServers, MCP_NAME_RE, removeOwnMcpServer, upsertOwnMcpServer } from '../mcp';
 
 function emp(over: Partial<TeamEmployee> = {}): TeamEmployee {
   return {
@@ -184,5 +184,14 @@ describe('McpSettings', () => {
     expect(await screen.findByText('gitlab')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'mcp.add' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'mcp.remove gitlab' })).toBeNull();
+  });
+});
+
+describe('MCP_NAME_RE', () => {
+  it('mcpServers 是配置文件的根键，不能当服务器名', () => {
+    expect(MCP_NAME_RE.test('mcpServers')).toBe(false);
+    expect(MCP_NAME_RE.test('mcpServers2')).toBe(true);
+    expect(MCP_NAME_RE.test('my-server_1')).toBe(true);
+    expect(MCP_NAME_RE.test('a b')).toBe(false);
   });
 });

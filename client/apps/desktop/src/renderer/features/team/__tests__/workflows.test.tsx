@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../query/client';
+import { issueWorkflowKeys } from '../query/queries';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const space = vi.hoisted(() => ({ role: 'owner', myId: 'u-alice' }));
 const toastError = vi.hoisted(() => vi.fn());
@@ -168,6 +169,18 @@ describe('WorkflowsSettings', () => {
       'backlog', 'todo', 'templates.content.statuses.drafting', 'templates.content.statuses.editing',
       'templates.content.statuses.scheduled', 'blocked', 'done', 'cancelled',
     ]);
+  });
+
+  it('新建保存成功后先把新工作流写进列表缓存再跳转，重取回来之前编辑器也找得到它', async () => {
+    api.post.mockResolvedValue({ ...DELIVERY, id: 'wf-new' });
+    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=new&template=content']}>
+      <WorkflowsSettings />
+    </MemoryRouter>);
+    await waitFor(() => expect(screen.getAllByText('templates.content.statuses.drafting').length).toBeGreaterThan(0));
+    // 保存之后的重取一直不回来：缓存里只有 post 写进去的那一份
+    api.get.mockImplementation((path: string) => (path === '/team/v1/spaces/s1/workflows' ? new Promise(() => {}) : Promise.resolve([])));
+    fireEvent.click(screen.getByRole('button', { name: 'editor.create' }));
+    await waitFor(() => expect((teamQueryClient.getQueryData(issueWorkflowKeys.list('s1')) as Workflow[]).some((w) => w.id === 'wf-new')).toBe(true));
   });
 
   it('asks for a mapping when saving removes a status issues still use', async () => {

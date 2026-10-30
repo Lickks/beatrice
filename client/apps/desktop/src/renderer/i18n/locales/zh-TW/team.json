@@ -78,6 +78,7 @@
     "trigger": "搜尋",
     "placeholder": "輸入命令或關鍵字搜尋…",
     "empty": "沒有找到結果",
+    "failed": "搜尋失敗，請稍後再試",
     "typeToSearch": "輸入關鍵字搜尋任務和專案",
     "groups": {
       "pages": "頁面",

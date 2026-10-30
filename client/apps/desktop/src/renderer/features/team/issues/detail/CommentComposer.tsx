@@ -16,7 +16,7 @@
  * `editing` 给了时是编辑已发的评论（照 Multica comments「编辑和删除」）：同一个编辑器和 @ 候选，触发预览只算新加的 @，
  * 可取消勾选；能再加附件（已有附件在评论卡片上删）；不织进、不停止运行。按钮是「取消 / 保存」。
  */
-import { AlertTriangle, AtSign, Check, ChevronDown, Zap } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, Zap } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -36,26 +36,16 @@ import { movePicker } from '../../components/pickerKeys';
 import { composeAnnotatedReply, hasReplyIntent } from '../../comments/annotations';
 import { useComposerPrefs } from '../../comments/composerPrefs';
 import { commentDrafts, draftKeys, useCommentDraft } from '../../comments/drafts';
-import { CommentEditor, EDITOR_DEBOUNCE_MS, type CommentEditorHandle, type ComposerTrigger } from '../../comments/CommentEditor';
+import { CommentEditor, EDITOR_DEBOUNCE_MS, type ComposerTrigger } from '../../comments/CommentEditor';
 import { ReplyAnnotations } from '../../comments/ReplyAnnotations';
 import { useQuickActionSlash } from '../../quick-actions/useQuickActionSlash';
-import { recentIssues } from '../../search/recentIssues';
 import { FileDropOverlay, FileUploadButton, LegacyDraftAttachments, uploadFiles, useFileDropZone } from '../attachments';
 import { useIssueCatalog } from '../catalog';
-import { isNote, mentionMarkdown, mentionText } from '../mentions';
-import { ProjectIcon } from '../../projects/pickers';
-import { StatusIcon } from '../icons';
-import { ActorAvatar, squadBlocked } from '../pickers';
+import { isNote, mentionMarkdown } from '../mentions';
+import { ActorAvatar } from '../pickers';
 import type { TeamComment, TeamIssue, TeamRun, TriggerOutcome } from '../types';
-import {
-  isClosedIssue,
-  isDemoted,
-  isImeComposing,
-  matchesMention,
-  mentionGroupOf,
-  orderMentionOptions,
-  type MentionOption,
-} from './mentionOptions';
+import { isImeComposing } from './mentionOptions';
+import { useMentionPicker } from './useMentionPicker';
 
 interface PreviewEmployee {
   id: string;
@@ -238,7 +228,9 @@ export function CommentComposer({
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const prefs = useComposerPrefs();
-  const editor = useRef<CommentEditorHandle>(null);
+  // @ 弹层（候选、搜索、键盘）和任务描述 / 新建任务共用 useMentionPicker；触发状态也在它里面，`/` 菜单读它的 trigger
+  const picker = useMentionPicker({ spaceId: issue.space_id, issueId: issue.id });
+  const editor = picker.editor;
   const sendPref = useComposerSendShortcutPreference().preference;
   const platform = window.electronAPI?.platform;
   const draftKey = editing
@@ -291,14 +283,9 @@ export function CommentComposer({
   const [suppressed, setSuppressed] = useState<Set<string>>(new Set());
   /** 这条消息单独选的处理方式；没选按偏好和所在讨论定（见文件头） */
   const [choice, setChoice] = useState<RunningAction | null>(null);
-  const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
-  const [active, setActive] = useState(0);
-  const [issueHits, setIssueHits] = useState<TeamIssue[]>([]);
-  /** issueHits 是按哪段搜索词查回来的；和当前词对不上说明还在查（弹层写「搜索中」而不是「无结果」） */
-  const [hitsFor, setHitsFor] = useState('');
+  const [slashActive, setSlashActive] = useState(0);
   const quick = useQuickActionSlash(issue.space_id, issue.id);
-  const mention = trigger?.char === '@' ? trigger : null;
-  const slashAt = trigger?.char === '/' ? trigger : null;
+  const slashAt = picker.trigger?.char === '/' ? picker.trigger : null;
   const slashItems = slashAt ? quick.candidates(slashAt.query) : [];
   const prefix = issue.identifier.split('-')[0] ?? '';
 
@@ -316,6 +303,7 @@ export function CommentComposer({
       setPreview(null);
       return;
     }
+    let alive = true;
     const h = setTimeout(() => {
       teamApi
         .post<Preview>(`/team/v1/issues/${issue.id}/comments/trigger-preview`, {
@@ -323,91 +311,27 @@ export function CommentComposer({
           parent_id: editing ? editing.parent_id : (replyParent ?? null),
           ...(editing ? { editing_comment_id: editing.id } : {}),
         })
-        .then((p) => setPreview({ ...p, body }))
+        .then((p) => alive && setPreview({ ...p, body }))
         .catch((e) => {
-          if (decodeTeamError(e).status === 404) setPreviewOff(true);
+          if (alive && decodeTeamError(e).status === 404) setPreviewOff(true);
         });
     }, 350);
-    return () => clearTimeout(h);
+    return () => {
+      alive = false;
+      clearTimeout(h);
+    };
   }, [markdown, annotations, issue.id, replyParent, previewOff, editing]);
 
-  // @ 弹层里的任务：没输入时列最近看过的，输入了就搜
-  useEffect(() => {
-    if (!mention) {
-      setIssueHits([]);
-      setHitsFor('');
-      return;
-    }
-    if (!mention.query) {
-      setIssueHits(recentIssues(issue.space_id) as TeamIssue[]);
-      setHitsFor('');
-      return;
-    }
-    const query = mention.query;
-    const h = setTimeout(() => {
-      teamApi
-        .get<{ issues: TeamIssue[] }>(`/team/v1/spaces/${issue.space_id}/issues?q=${encodeURIComponent(query)}&limit=5`)
-        .then((r) => setIssueHits(r.issues ?? []))
-        .catch(() => setIssueHits([]))
-        .finally(() => setHitsFor(query));
-    }, 200);
-    return () => clearTimeout(h);
-  }, [mention, issue.space_id]);
-
-  const options = useMemo<MentionOption[]>(() => {
-    if (!mention) return [];
-    const q = mention.query.toLowerCase();
-    const all: MentionOption[] = [
-      ...catalog.members.map((m) => ({ kind: 'member' as const, id: m.user_id, label: m.display_name || m.username })),
-      ...catalog.employees
-        .filter((e) => !e.archived_at)
-        .map((e) => ({ kind: 'employee' as const, id: e.id, label: e.name, hint: e.can_invoke === false ? t('assignee.noAccess') : undefined })),
-      ...catalog.squads.map((s) => ({
-        kind: 'squad' as const,
-        id: s.id,
-        label: s.name,
-        hint: squadBlocked(catalog.employees, s) ? t('assignee.noAccess') : undefined,
-      })),
-      { kind: 'all' as const, id: 'all', label: 'all', hint: t('mention.all') },
-    ].filter((o) => matchesMention(o.label, q));
-    const issues = issueHits
-      .filter((i) => i.id !== issue.id)
-      .map((i) => ({
-        kind: 'issue' as const,
-        id: i.id,
-        label: i.identifier,
-        hint: i.title,
-        status: i.status,
-        category: i.status_category,
-      }));
-    // 项目按名字匹配，输入了才列（空 @ 只给人和最近看过的任务）
-    const projects = q
-      ? catalog.projects
-          .filter((p) => matchesMention(p.title, q))
-          .slice(0, 2)
-          .map((p) => ({ kind: 'project' as const, id: p.id, label: p.title, hint: t('mention.kind.project') }))
-      : [];
-    // 人和东西都要露出来：项目 + 任务最多 4 条（已取消的排在活着的后面，不挤掉活着的名额），其余给成员 / 数字员工 / 小队
-    const things = [...projects, ...issues].sort((a, b) => Number(isDemoted(a, q)) - Number(isDemoted(b, q))).slice(0, 4);
-    return orderMentionOptions([...all.slice(0, 12 - things.length), ...things], q);
-  }, [mention, catalog, issueHits, issue.id, t]);
-  const searching = Boolean(mention?.query) && hitsFor !== mention?.query;
-
-  const insertMention = (o: MentionOption) => {
-    if (!mention) return;
-    editor.current?.replace(mention.from, mention.to, `${mentionMarkdown(o.kind, o.id, o.label)} `);
-  };
-
   const onTrigger = (next: ComposerTrigger | null) => {
-    setTrigger(next);
-    setActive(0);
+    picker.onTrigger(next);
+    setSlashActive(0);
   };
 
   const pickQuickAction = async (index: number) => {
     const match = slashAt;
     const action = slashItems[index];
     if (!match || !action) return;
-    setTrigger(null);
+    picker.setTrigger(null);
     const next = await quick.pick(action, '', { query: match.query, from: 0, to: 0 });
     if (next) editor.current?.replace(match.from, match.to, next.text);
   };
@@ -416,20 +340,21 @@ export function CommentComposer({
   const onKeyDown = (e: KeyboardEvent): boolean => {
     // 输入法正在组词：回车上屏拼音、方向键选字，都是输入法的，不选候选也不发送
     if (isImeComposing(e)) return false;
-    const items = mention ? options.length : slashAt ? slashItems.length : 0;
-    if (items) {
-      const moved = movePicker(e, active, items);
+    if (picker.mention) {
+      if (picker.onKeyDown(e)) return true;
+    } else if (slashItems.length) {
+      const active = Math.min(slashActive, slashItems.length - 1);
+      const moved = movePicker(e, active, slashItems.length);
       if (moved !== null) {
-        setActive(moved);
+        setSlashActive(moved);
         return true;
       }
       if ((e.key === 'Enter' && !e.metaKey && !e.ctrlKey) || e.key === 'Tab') {
-        if (mention) insertMention(options[active]);
-        else void pickQuickAction(active);
+        void pickQuickAction(active);
         return true;
       }
       if (e.key === 'Escape') {
-        setTrigger(null);
+        picker.setTrigger(null);
         return true;
       }
     }
@@ -519,11 +444,17 @@ export function CommentComposer({
         suppress_employee_ids: [...suppressed],
         steer_run_ids: activeRun && action === 'steer' ? [activeRun.id] : [],
       });
-      commentDrafts.clear(draftKey);
-      editor.current?.clear();
-      latestMd.current = '';
-      setMarkdown('');
-      setTrigger(null);
+      if (latestMd.current === markdown) {
+        commentDrafts.clear(draftKey);
+        editor.current?.clear();
+        latestMd.current = '';
+        setMarkdown('');
+      } else {
+        // 发送期间又敲了字：新内容留着，只摘掉已发出去的批注和附件
+        for (const a of annotations) commentDrafts.removeAnnotation(draftKey, a.id);
+        for (const f of files) commentDrafts.removeAttachment(draftKey, f.id);
+      }
+      picker.setTrigger(null);
       setPreview(null);
       setSuppressed(new Set());
       setChoice(null);
@@ -590,57 +521,7 @@ export function CommentComposer({
         resolveIssueRef={(ref) => (ref.startsWith(`${prefix}-`) ? resolveIssueRef(issue.space_id, ref) : Promise.resolve(null))}
         onCreateSubIssue={(title) => createSubIssue(issue.space_id, issue.id, title)}
       />
-      {mention && (options.length > 0 || mention.query) && (
-        <div role="listbox" data-picker-keys="" aria-label={t('mention.label')} className="absolute bottom-full left-2 z-[10001] mb-1 max-h-72 w-80 max-w-[calc(100%-16px)] overflow-y-auto rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
-          {options.length === 0 && (
-            <div className="px-2 py-1.5 text-xs text-[var(--text-tertiary)]">{t(searching ? 'mention.searching' : 'mention.noResults')}</div>
-          )}
-          {options.map((o, i) => {
-            const group = mentionGroupOf(o, mention.query);
-            const header = group !== (i > 0 ? mentionGroupOf(options[i - 1], mention.query) : null) ? group : null;
-            const closed = isClosedIssue(o);
-            return (
-              <div key={`${o.kind}:${o.id}`}>
-                {header && <div className="px-2 pb-0.5 pt-1 text-xs text-[var(--text-tertiary)]">{t(`mention.group.${header}`)}</div>}
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={i === active}
-                  title={o.hint ? `${o.label} · ${o.hint}` : o.label}
-                  className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm', i === active && 'bg-[var(--surface-hover)]', closed && 'opacity-60')}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    insertMention(o);
-                  }}
-                >
-                  {o.kind === 'all' ? (
-                    <AtSign className="h-4 w-4" />
-                  ) : o.kind === 'project' ? (
-                    <ProjectIcon value={catalog.projects.find((p) => p.id === o.id)?.icon ?? ''} size={15} />
-                  ) : o.kind === 'issue' ? (
-                    <StatusIcon status={o.status ? catalog.status(o.status) : undefined} category={o.category} />
-                  ) : (
-                    <ActorAvatar name={o.label} type={o.kind} id={o.id} />
-                  )}
-                  <span className={cn('truncate', o.kind === 'issue' ? 'shrink-0 font-mono text-xs' : 'min-w-0 flex-1')}>{mentionText(o.kind, o.label)}</span>
-                  {/* 右边写清是成员、数字员工还是小队（不可用时写原因）；类型列不让长名字挤掉，任务标题可以截 */}
-                  {(o.hint || o.kind === 'member' || o.kind === 'employee' || o.kind === 'squad') && (
-                    <span
-                      className={cn(
-                        'ml-auto truncate text-xs text-[var(--text-tertiary)]',
-                        o.kind === 'issue' ? 'min-w-0' : 'shrink-0 max-w-[45%]',
-                        closed && o.kind === 'issue' && 'line-through',
-                      )}
-                    >
-                      {o.hint ?? t(`mention.kind.${o.kind}`)}
-                    </span>
-                  )}
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      )}
+      {picker.popup}
       {slashAt && slashItems.length > 0 && (
         <div role="listbox" data-picker-keys="" aria-label={t('quickAction.label')} className="absolute bottom-full left-2 z-[10001] mb-1 w-72 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
           {slashItems.map((a, i) => (
@@ -648,8 +529,8 @@ export function CommentComposer({
               key={a.id}
               type="button"
               role="option"
-              aria-selected={i === active}
-              className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm', i === active && 'bg-[var(--surface-hover)]')}
+              aria-selected={i === slashActive}
+              className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm', i === slashActive && 'bg-[var(--surface-hover)]')}
               onMouseDown={(e) => {
                 e.preventDefault();
                 void pickQuickAction(i);

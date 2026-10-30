@@ -158,14 +158,24 @@ export function SubIssues({ issue, data, onChanged }: { issue: TeamIssue; data: 
     else collapsedIssues.delete(issue.id);
     setCollapsed(next);
   };
+  /** 只回退这一行这次改的字段，别的行还在保存的乐观值不动 */
+  const undo = (childId: string, patch: Record<string, unknown>) =>
+    setLocal((m) => {
+      const cur = { ...m.get(childId) } as Record<string, unknown>;
+      for (const key of Object.keys(patch)) delete cur[key];
+      const next = new Map(m);
+      if (Object.keys(cur).length) next.set(childId, cur as Partial<TeamIssue>);
+      else next.delete(childId);
+      return next;
+    });
   const edit = async (child: TeamIssue, patch: Record<string, unknown>, handoff?: HandoffChoice) => {
     setLocal((m) => new Map(m).set(child.id, { ...m.get(child.id), ...(patch as Partial<TeamIssue>) }));
     try {
       const saved = await write(child, patch, handoff);
-      if (!saved) setLocal(new Map());
+      if (!saved) undo(child.id, patch);
     } catch (e) {
       toast.error(decodeTeamError(e).message);
-      setLocal(new Map());
+      undo(child.id, patch);
     }
     onChanged?.();
   };

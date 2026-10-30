@@ -360,7 +360,8 @@
     "showLog": "View log",
     "hideLog": "Hide log",
     "copy": "コピー",
-    "copied": "コメントをコピーしました"
+    "copied": "コメントをコピーしました",
+    "copyFailed": "コピーに失敗しました"
   },
   "mention": {
     "label": "Mention",

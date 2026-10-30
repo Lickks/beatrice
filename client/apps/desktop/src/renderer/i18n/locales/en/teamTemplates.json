@@ -99,6 +99,7 @@
     "fromTemplateHint": "Pick a set of employees, Skills and more from the template library for the new space"
   },
   "errors": {
-    "generic": "Something went wrong. Try again later."
+    "generic": "Something went wrong. Try again later.",
+    "template_incomplete": "The template also needs: {{names}}. They are now ticked. Check them and publish again."
   }
 }

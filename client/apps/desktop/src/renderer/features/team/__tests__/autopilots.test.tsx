@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -42,6 +43,7 @@ import {
 import { TeamApiError } from '../api';
 import { AutopilotDetailPage } from '../pages/AutopilotDetailPage';
 import { AutopilotsPage } from '../pages/AutopilotsPage';
+import { ScheduleEditor, type ScheduleValue } from '../autopilots/ScheduleEditor';
 
 class ResizeObserverStub {
   observe() {}
@@ -595,6 +597,27 @@ describe('AutopilotDetailPage repair entry and links', () => {
     expect(within(two).queryByLabelText('schedule.time')).toBeNull();
   });
 
+  it('edit dialog drops subscribers who left the space; schedule saved but autopilot failed says so and a retry does not rewrite the schedule', async () => {
+    serve({ '/team/v1/autopilots/a1': autopilot({ execution_mode: 'create_issue', subscribers: [{ user_id: 'u-ghost' }, { user_id: 'u-alice' }] }),
+      '/team/v1/autopilots/a1/runs': [] });
+    api.patch.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/autopilots/a1') throw new Error('boom');
+      return {};
+    });
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button', { name: 'detail.edit' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('schedule.time'), { target: { value: '18:30' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('dialog.scheduleSavedOnly');
+    expect(api.patch.mock.calls[1][1].subscriber_ids).toEqual(['u-alice']);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(3));
+    expect(api.patch.mock.calls.map(([p]) => p)).toEqual([
+      '/team/v1/autopilots/a1/triggers/tr1', '/team/v1/autopilots/a1', '/team/v1/autopilots/a1',
+    ]);
+  });
+
   it('offers no repair for other failures, and says running for an attempt still queued', async () => {
     const attempt = (n: number, status: string) => ({ run_id: `x${n}`, status, at: `2026-10-24T0${n}:00:00Z`,
       completed_at: null, failure_code: null, failure_reason: null });
@@ -886,5 +909,19 @@ describe('AutopilotDetailPage load states, execution log and skipped group', () 
     fireEvent.click(group);
     expect(group.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getAllByRole('row').length).toBe(rows.length + 2);
+  });
+});
+
+describe('ScheduleEditor custom cron', () => {
+  it('自定义里输入到恰好能解析成预设的中间值时，输入框不被卸载', () => {
+    api.post.mockResolvedValue({ next_runs: [] });
+    function Host() {
+      const [v, setV] = useState<ScheduleValue>({ cron: '0 9 1-5 * *', timezone: 'UTC' });
+      return <ScheduleEditor spaceId="s1" value={v} onChange={setV} />;
+    }
+    render(<Host />);
+    const input = screen.getByLabelText('schedule.cron');
+    fireEvent.change(input, { target: { value: '0 9 * * *' } });
+    expect((screen.getByLabelText('schedule.cron') as HTMLInputElement).value).toBe('0 9 * * *');
   });
 });

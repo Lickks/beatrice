@@ -98,6 +98,7 @@
     }
   },
   "create": {
+    "squadJoinFailed": "数字员工已创建，但加入小队失败：{{error}}",
     "title": "新建数字员工",
     "blank": "从空白开始",
     "blankHint": "已经清楚它的职责，想自己填写每一项。",
@@ -288,6 +289,7 @@
     "openTranscript": "查看执行记录",
     "stop": "停止运行",
     "stopping": "正在停止…",
+    "tokensInline": "{{value}} tokens",
     "filter": "按状态筛选",
     "filters": {
       "all": "全部",
@@ -497,7 +499,7 @@
       "name": "名称",
       "nameHint": "可用字母、数字、连字符和下划线。",
       "nameRequired": "请输入名称。",
-      "nameInvalid": "名称只能包含字母、数字、连字符和下划线。",
+      "nameInvalid": "名称只能包含字母、数字、连字符和下划线，且不能是 mcpServers。",
       "nameDuplicate": "已经有同名的 MCP Server 了。",
       "mode": "配置方式",
       "formTab": "可视化配置",

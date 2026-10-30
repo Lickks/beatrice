@@ -223,10 +223,14 @@ export function ChatComposer({
     if (!files.length) return false;
     setUploading(true);
     try {
-      const blobs = await uploadFiles(spaceId, files);
-      onAttachments([...latest.current.attachments, ...blobs]);
-      setUploadError(null);
-      return true;
+      let failed: string | null = null;
+      const blobs = await uploadFiles(spaceId, files, (_file, e) => {
+        failed = decodeTeamError(e).message;
+      });
+      // 成功的先挂上，失败的单独提示，不连带丢掉已传好的
+      if (blobs.length) onAttachments([...latest.current.attachments, ...blobs]);
+      setUploadError(failed);
+      return failed === null;
     } catch (e) {
       setUploadError(decodeTeamError(e).message);
       return false;

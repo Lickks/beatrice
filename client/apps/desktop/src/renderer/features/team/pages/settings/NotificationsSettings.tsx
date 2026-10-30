@@ -12,6 +12,7 @@ import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
+import { LoadFailed } from '../../components/LoadStates';
 import { teamQueryClient } from '../../query/client';
 import { notificationPrefsOptions } from '../../query/pageQueries';
 import { useTeamSpaceId } from '../../nav';
@@ -35,14 +36,17 @@ export function NotificationsSettings() {
   const path = `/team/v1/spaces/${encodeURIComponent(spaceId)}/notification-preferences`;
   const options = notificationPrefsOptions(spaceId);
   const query = useQuery(options, teamQueryClient);
-  // 取失败当作全开（和没设置过一样）
-  const prefs: Prefs | null = query.data ?? (query.isError ? {} : null);
+  // 没取到就是没有：不能当作「全开」再拿空对象去覆盖服务端已有的设置，开关禁用、给重试
+  const prefs: Prefs | null = query.data ?? null;
+  const loadFailed = query.isError && !query.data;
   const setPrefs = (next: Prefs) => teamQueryClient.setQueryData(options.queryKey, next);
   const load = () => void teamQueryClient.invalidateQueries({ queryKey: options.queryKey });
 
   const toggle = async (key: PrefKey, enabled: boolean) => {
-    if (!prefs) return;
-    const next: Prefs = { ...prefs };
+    // 在缓存里最新的设置上改这一项（PUT 是整份覆盖，连点几项时不能拿渲染时的旧值）
+    const current = teamQueryClient.getQueryData<Prefs>(options.queryKey);
+    if (!current) return;
+    const next: Prefs = { ...current };
     if (enabled) delete next[key];
     else next[key] = 'muted';
     setPrefs(next);
@@ -57,6 +61,7 @@ export function NotificationsSettings() {
   return (
     <SettingsTab>
       <SettingsSection title={t('settings.title')} description={t('settings.description')}>
+        {loadFailed && <LoadFailed className="p-4" message={query.error?.message} onRetry={load} />}
         <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
           {NOTIFICATION_GROUPS.map((key) => (
             <div key={key} className="flex items-center gap-4 px-4 py-3">

@@ -30,6 +30,7 @@ import { matchesPinyin } from '../../employees/activity';
 import { LABEL_COLORS, LabelDot } from '../../issues/pickers';
 import { ColorPicker } from '../../components/ColorPicker';
 import { useContextMenu } from '../../components/contextMenu';
+import { LoadFailed } from '../../components/LoadStates';
 import { DialogHeader } from '../../issues/DialogHeader';
 import { useTeamSpaceId } from '../../nav';
 import { teamQueryClient } from '../../query/client';
@@ -295,7 +296,8 @@ export function LabelsSettings() {
             </tbody>
           </table>
         )}
-        {!current.loading && rows.length === 0 && (
+        {current.loadError && <LoadFailed message={current.loadError.message} onRetry={refreshLabels} />}
+        {!current.loading && !current.loadError && rows.length === 0 && (
           <div className="px-4 py-10 text-center">
             <Tag size={20} className="mx-auto text-[var(--text-tertiary)]" />
             <p className="mt-2 text-13 font-medium">{query ? t('labels.noResults') : t(`labels.empty.${scope}`)}</p>

@@ -59,7 +59,9 @@
   "steps": {
     "loading": "正在读取步骤…",
     "none": "这一轮没有中间步骤",
-    "details": "查看详情"
+    "details": "查看详情",
+    "failed": "读取步骤失败",
+    "retry": "重试"
   },
   "stage": {
     "retrying": "正在重试",

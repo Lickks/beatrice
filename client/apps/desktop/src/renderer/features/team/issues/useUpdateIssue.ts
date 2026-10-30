@@ -29,7 +29,7 @@ export async function runIssueUpdate(
     const saved = await send();
     if (!saved) {
       restoreIssueLists(qc, snapshot);
-      if (cancelledFetch) void invalidate();
+      void invalidate();
       return null;
     }
     // 服务端返回的是完整任务；它的 revision 比乐观改动前的新，总是生效。同一个 revision 的实时事件随后到达会被丢掉

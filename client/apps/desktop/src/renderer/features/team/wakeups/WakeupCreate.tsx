@@ -58,6 +58,12 @@ export function WakeupCreateForm({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy) return;
+    // 默认员工可能已归档 / 不能被唤醒，选项里没有它：按没选处理
+    if (!employees.some((e) => e.id === draft.employeeId)) {
+      setError(t('create.missing_agent'));
+      return;
+    }
     const propertyType =
       draft.field === 'property' ? catalog.properties.find((p) => p.id === draft.fieldTarget)?.type : undefined;
     const built = buildWakeupInput(draft, new Date(), propertyType);

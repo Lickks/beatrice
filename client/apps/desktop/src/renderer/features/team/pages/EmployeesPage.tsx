@@ -375,7 +375,7 @@ function EmployeeList() {
                     tabIndex={0}
                     style={{ ...grid, height: ROW_HEIGHT }}
                     onClick={() => open(e.id)}
-                    onKeyDown={(ev) => ev.key === 'Enter' && open(e.id)}
+                    onKeyDown={(ev) => ev.target === ev.currentTarget && ev.key === 'Enter' && open(e.id)}
                     onContextMenu={(ev) => {
                       setMenuId(e.id);
                       ctx.onContextMenu(ev);

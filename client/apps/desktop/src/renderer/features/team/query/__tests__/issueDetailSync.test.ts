@@ -118,6 +118,18 @@ describe('createIssueDetailSync', () => {
     expect(invalidated()).toEqual(expect.arrayContaining([JSON.stringify(issueDetailKeys.timeline('i1')), JSON.stringify(issueDetailKeys.timeline('i2'))]));
   });
 
+  it('does not write incrementally while the timeline or runs are being refetched, it invalidates instead', () => {
+    qc.setQueryData(issueDetailKeys.timeline('i1'), [comment('a')]);
+    qc.setQueryData(issueDetailKeys.runs('i1'), [run('r1')]);
+    vi.spyOn(qc, 'isFetching').mockReturnValue(1);
+    sync.handle(ev('comment:created', { issue_id: 'i1', comment: comment('b') }));
+    sync.handle(ev('run:completed', run('r1', { status: 'completed' })));
+    expect(qc.getQueryData<TimelineEntry[]>(issueDetailKeys.timeline('i1'))?.map((e) => e.id)).toEqual(['a']);
+    expect(qc.getQueryData<TeamRun[]>(issueDetailKeys.runs('i1'))?.[0].status).toBe('running');
+    vi.advanceTimersByTime(100);
+    expect(invalidated()).toEqual(expect.arrayContaining([JSON.stringify(issueDetailKeys.timeline('i1')), JSON.stringify(issueDetailKeys.runs('i1'))]));
+  });
+
   it('patches issue reactions on the detail', () => {
     qc.setQueryData(issueDetailKeys.detail('i1'), issue());
     sync.handle(ev('reaction:added', { issue_id: 'i1', reaction: { id: 'r1', target_type: 'issue', target_id: 'i1' } }));

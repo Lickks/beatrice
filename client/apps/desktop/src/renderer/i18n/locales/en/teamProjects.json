@@ -105,6 +105,7 @@
     },
     "type": "Resource type",
     "removed": "Resource removed",
+    "replaceDeleteFailed": "The new resource was added, but removing the old one failed. Remove the old one manually.",
     "lastFailure": "Last fetch failed: {{reason}}",
     "discard": "Remove this resource",
     "done": "Done",

@@ -6,7 +6,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { CircleSlash, MoreHorizontal, Plus, RotateCcw, Settings, Unlink } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -68,13 +68,19 @@ export function PullRequestsSection({ issueId, identifier }: { issueId: string; 
     }
   };
 
+  /** 取消关联在途的 PR：连点第二下会 404 并误报失败 */
+  const unlinking = useRef(new Set<string>());
   const unlink = async (pr: TeamPullRequest) => {
+    if (unlinking.current.has(pr.id)) return;
+    unlinking.current.add(pr.id);
     const before = data?.auto_complete.state;
     let after: IssuePullRequests;
     try {
       after = await teamApi.del<IssuePullRequests>(`${base}/pull-requests/${encodeURIComponent(pr.id)}`);
     } catch {
       return toast.error(t('pr.unlinkFailed'));
+    } finally {
+      unlinking.current.delete(pr.id);
     }
     setData(after);
     const label = `!${pr.number}`;

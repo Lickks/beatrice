@@ -541,7 +541,8 @@ export function CreateIssueDialog({
       }
       writeStored(actorKey(spaceId), JSON.stringify(actor));
       toast.success(t('quick.sent', { name: catalog.actorName(actor.type, actor.id) }), { duration: 5000 });
-      issueDrafts.delete(spaceId);
+      // 带预填值打开的窗口不碰草稿：那份草稿是另一次没写完的新建
+      if (keepDraft.current) issueDrafts.delete(spaceId);
       setRestoredAt(null);
       setPendingAt(null);
       if (another) {
@@ -584,7 +585,7 @@ export function CreateIssueDialog({
         ? await postSubIssue({ mode: 'manual', issue: body })
         : await teamApi.post<TeamIssue>(`/team/v1/spaces/${spaceId}/issues`, body);
       if (!issue) return;
-      issueDrafts.delete(spaceId);
+      if (keepDraft.current) issueDrafts.delete(spaceId);
       setPrompt('');
       setRestoredAt(null);
       setPendingAt(null);
@@ -837,7 +838,7 @@ export function CreateIssueDialog({
               {!anchorCommentId && (
                 <ParentPicker spaceId={spaceId} value={draft.parent_id} onChange={(v) => set('parent_id', v)} enabled={open} />
               )}
-              {draft.parent_id && <StageField value={draft.stage} onChange={(v) => set('stage', v)} />}
+              {draft.parent_id && <StageField commitOn="change" value={draft.stage} onChange={(v) => set('stage', v)} />}
               {shown('labels') && <LabelPicker value={draft.label_ids} onChange={(v) => set('label_ids', v)} defaultOpen={defaultOpen('labels')} />}
               {shown('start_date') && (
                 <DateChip start label={t('field.startDate')} value={draft.start_date} onChange={(v) => set('start_date', v)} defaultOpen={defaultOpen('start_date')} />

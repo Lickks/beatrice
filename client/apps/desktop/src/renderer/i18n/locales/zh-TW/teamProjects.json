@@ -105,6 +105,7 @@
     },
     "type": "資源類型",
     "removed": "已移除資源",
+    "replaceDeleteFailed": "已新增新項，但舊項刪除失敗，請手動移除舊項",
     "lastFailure": "最近一次拉取失敗：{{reason}}",
     "discard": "移除此資源",
     "done": "完成",

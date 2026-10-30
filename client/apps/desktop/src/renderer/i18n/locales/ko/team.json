@@ -78,6 +78,7 @@
     "trigger": "Search",
     "placeholder": "Type a command or search…",
     "empty": "No results",
+    "failed": "검색에 실패했습니다. 잠시 후 다시 시도해 주세요",
     "typeToSearch": "Type to search issues and projects",
     "groups": {
       "pages": "Pages",

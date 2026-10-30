@@ -98,6 +98,7 @@
     }
   },
   "create": {
+    "squadJoinFailed": "The employee was created, but adding it to the squad failed: {{error}}",
     "title": "New digital employee",
     "blank": "Start blank",
     "blankHint": "You already know what it should do and want to fill in every field yourself.",
@@ -288,6 +289,7 @@
     "openTranscript": "View transcript",
     "stop": "Stop run",
     "stopping": "Stopping…",
+    "tokensInline": "{{value}} tokens",
     "filter": "Filter by status",
     "filters": {
       "all": "All",
@@ -498,7 +500,7 @@
       "name": "Name",
       "nameHint": "Letters, digits, hyphens and underscores.",
       "nameRequired": "Enter a name.",
-      "nameInvalid": "Names may only contain letters, digits, hyphens and underscores.",
+      "nameInvalid": "Names may only contain letters, digits, hyphens and underscores, and cannot be \"mcpServers\".",
       "nameDuplicate": "An MCP server with this name already exists.",
       "mode": "Editor",
       "formTab": "Form",

@@ -4,8 +4,8 @@
  * - `issue:updated`：用事件里的任务补丁详情缓存，revision 不比缓存新的（自己刚存的回声、迟到的旧事件）丢掉；
  *   附件变了（事件里没有附件）才重取
  * - 评论 / 动态 / 回应：按事件载荷增量写进时间线缓存，再用 `refetchType: 'none'` 标成过期（下次挂载才重取）；
- *   缓存里没有这条时间线、或载荷对不上，就失效重取
- * - 运行事件载荷是整条运行：并进运行列表；插话回执 `supplement:updated` 补进对应运行
+ *   缓存里没有这条时间线、载荷对不上、或这条缓存正在重取，就失效重取
+ * - 运行事件载荷是整条运行：并进运行列表（运行列表正在重取时改为失效重取）；插话回执 `supplement:updated` 补进对应运行
  * - 子任务 / 重复 / 合并请求 / 订阅者 / 交付物：失效重取，同一个 key 100ms 内合并成一次
  */
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
@@ -143,7 +143,8 @@ export function createIssueDetailSync(qc: QueryClient): IssueDetailSync {
     }
     const key = issueDetailKeys.timeline(id);
     const cached = qc.getQueryData<TimelineEntry[]>(key);
-    const next = cached ? applyTimelineEvent(cached, type, p) : null;
+    // 正在重取时服务端的结果会盖掉增量，这时不写，等重取完再失效一次
+    const next = cached && qc.isFetching({ queryKey: key }) === 0 ? applyTimelineEvent(cached, type, p) : null;
     if (next) {
       if (next !== cached) qc.setQueryData<TimelineEntry[]>(key, next);
       void qc.invalidateQueries({ queryKey: key, refetchType: 'none' });
@@ -160,7 +161,7 @@ export function createIssueDetailSync(qc: QueryClient): IssueDetailSync {
     soon(issueDetailKeys.deliverables(issueId));
     const key = issueDetailKeys.runs(issueId);
     const cached = qc.getQueryData<TeamRun[]>(key);
-    if (cached && run.id && run.status) qc.setQueryData<TeamRun[]>(key, upsertRun(cached, run));
+    if (cached && run.id && run.status && qc.isFetching({ queryKey: key }) === 0) qc.setQueryData<TeamRun[]>(key, upsertRun(cached, run));
     else soon(key);
   };
 

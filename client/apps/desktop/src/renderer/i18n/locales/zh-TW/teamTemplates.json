@@ -91,6 +91,7 @@
     "fromTemplateHint": "直接從模板庫挑一套數位員工、Skill 等裝進新團隊空間"
   },
   "errors": {
-    "generic": "操作失敗，請稍後再試"
+    "generic": "操作失敗，請稍後再試",
+    "template_incomplete": "範本還需要包含：{{names}}。已幫你勾選，確認後再發佈一次"
   }
 }

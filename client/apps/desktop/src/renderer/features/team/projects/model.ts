@@ -2,7 +2,7 @@
  * 项目与项目资源：类型、常量、共用数据钩子（接口见 server/control-plane/awb_cp/team/projects.py）。
  */
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 
 import { teamApi } from '../api';
 import type { TeamRun } from '../issues/types';
@@ -121,12 +121,20 @@ export function usePinnedProjects(spaceId: string): { pinned: Map<string, string
     () => new Map((pins ?? []).filter((p) => p.item_type === 'project').map((p) => [p.item_id, p.id])),
     [pins],
   );
+  /** 在途的项目：连点时后一次按旧的 pinned 判断，会重复置顶或重复取消（后者 404） */
+  const inflight = useRef(new Set<string>());
   const toggle = useCallback(
     async (projectId: string) => {
-      const pinId = pinned.get(projectId);
-      if (pinId) await teamApi.del(`/team/v1/pins/${pinId}`);
-      else await teamApi.post(`/team/v1/spaces/${spaceId}/pins`, { item_type: 'project', item_id: projectId });
-      await refreshPins(spaceId);
+      if (inflight.current.has(projectId)) return;
+      inflight.current.add(projectId);
+      try {
+        const pinId = pinned.get(projectId);
+        if (pinId) await teamApi.del(`/team/v1/pins/${pinId}`);
+        else await teamApi.post(`/team/v1/spaces/${spaceId}/pins`, { item_type: 'project', item_id: projectId });
+        await refreshPins(spaceId);
+      } finally {
+        inflight.current.delete(projectId);
+      }
     },
     [pinned, spaceId],
   );

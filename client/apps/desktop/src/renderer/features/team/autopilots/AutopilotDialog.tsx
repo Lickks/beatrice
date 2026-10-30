@@ -208,6 +208,8 @@ export function AutopilotDialog({
   const [error, setError] = useState('');
   const [showErrors, setShowErrors] = useState(false);
   const initial = useRef('');
+  /** 编辑时本次已写成功的时间表内容：自动化那一步失败后重试不再重复写（新增时会多建一条） */
+  const scheduleWritten = useRef('');
   /** 编辑时「还没有时间表」点了「添加时间表」：保存时新建一条 */
   const [scheduleAdded, setScheduleAdded] = useState(false);
   const projectRef = useRef<HTMLButtonElement>(null);
@@ -234,6 +236,7 @@ export function AutopilotDialog({
     setShowErrors(false);
     setView('blank');
     setScheduleAdded(false);
+    scheduleWritten.current = '';
     let next: Form;
     if (editing) {
       next = {
@@ -256,8 +259,8 @@ export function AutopilotDialog({
     setForm(next);
     initial.current = JSON.stringify(next);
     setEditorKey((k) => k + 1);
-    // 只在打开时取初值；数字员工列表晚到不重置已填的表单
-  }, [open, editing, template]);
+    // 只在打开、换编辑对象时取初值；数字员工列表晚到、编辑对象实时刷新都不重置已填的表单
+  }, [open, editing?.id, template]);
 
   useEffect(() => {
     if (!open || focus !== 'project') return;
@@ -308,18 +311,25 @@ export function AutopilotDialog({
     const body: Record<string, unknown> = {
       title: form.title.trim(), description: form.runbook, assignee_type: assigneeType, assignee_id: assigneeId,
       project_id: form.projectId || null, execution_mode: form.mode, issue_title_template: form.titleTemplate,
-      subscriber_ids: form.subscribers,
+      // 已不在空间成员里的人服务端会拒绝（400），只发还在的
+      // 已离开空间的成员服务端会拒；成员名单还没取到时原样提交，别把订阅人清空
+      subscriber_ids: data.members.length
+        ? form.subscribers.filter((id) => data.members.some((m) => m.user_id === id))
+        : form.subscribers,
     };
     setBusy(true);
     setError('');
     try {
       let saved: Autopilot;
       if (editing) {
-        // 时间表先写：cron 或时区不合法时整次保存都不落，不会只存了一半
-        if (scheduleChanged) {
+        // 时间表和自动化是两次请求：时间表先写，cron 或时区不合法时整次保存都不落；
+        // 时间表写成功、自动化那步失败时时间表已经生效，提示里说明，重试不再重复写时间表
+        const scheduleKey = JSON.stringify(scheduleBody);
+        if (scheduleChanged && scheduleWritten.current !== scheduleKey) {
           const triggers = `${autopilotPath(editing.id)}/triggers`;
           if (existingSchedule) await teamApi.patch(`${triggers}/${existingSchedule.id}`, scheduleBody);
           else await teamApi.post(triggers, { kind: 'schedule', ...scheduleBody });
+          scheduleWritten.current = scheduleKey;
         }
         saved = await teamApi.patch<Autopilot>(autopilotPath(editing.id), body);
       } else {
@@ -332,7 +342,8 @@ export function AutopilotDialog({
       onOpenChange(false);
       onSaved(saved);
     } catch (e) {
-      setError(autopilotErrorText(t, e));
+      const text = autopilotErrorText(t, e);
+      setError(scheduleWritten.current ? t('dialog.scheduleSavedOnly', { error: text }) : text);
     } finally {
       setBusy(false);
     }
@@ -365,7 +376,8 @@ export function AutopilotDialog({
           className="modal-panel fixed inset-0 z-[10000] m-auto flex h-[min(750px,calc(100vh-48px))] w-[1070px] max-w-[calc(100vw-32px)] flex-col overflow-hidden"
           style={WINDOW_NO_DRAG_STYLE}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit();
+            // 只在表单页提交（「模板」页没有表单）；输入法选词的回车不算
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && view === 'blank' && !e.nativeEvent.isComposing) void submit();
           }}
         >
           <header className="flex shrink-0 items-center gap-2 border-b border-[var(--border-default)] py-2.5 pl-5 pr-3 text-13">

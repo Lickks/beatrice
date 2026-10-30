@@ -154,9 +154,10 @@ export function draftPayload(draft: EmployeeDraft): Record<string, unknown> {
   return {
     ...draft,
     name: draft.name.trim(),
+    description: draft.description.trim(),
     starters: draft.starters
       .map((s) => ({ label: s.label.trim(), prompt: s.prompt.trim() }))
-      .filter((s) => s.label || s.prompt),
+      .filter((s) => s.label && s.prompt),
     access_members: draft.access === 'members' ? draft.access_members : [],
   };
 }

@@ -360,7 +360,8 @@
     "showLog": "查看日誌",
     "hideLog": "收起日誌",
     "copy": "複製",
-    "copied": "已複製評論內容"
+    "copied": "已複製評論內容",
+    "copyFailed": "複製失敗"
   },
   "mention": {
     "label": "提及",

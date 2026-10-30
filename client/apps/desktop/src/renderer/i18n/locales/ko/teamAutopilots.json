@@ -125,6 +125,7 @@
     "keepEditing": "Keep editing",
     "scheduleMultiple": "이 자동화에는 일정이 {{count}}개 있습니다. 이 대화상자를 닫고 아래 \"트리거\"에서 하나씩 편집하세요.",
     "scheduleEmpty": "아직 일정이 없습니다. 이 자동화는 수동으로 실행할 때만 동작합니다.",
+    "scheduleSavedOnly": "일정은 업데이트되었지만 자동화 저장에 실패했습니다: {{error}}",
     "scheduleAdd": "일정 추가",
     "webhookEditHint": "이 자동화는 웹훅으로 실행됩니다. URL 복사나 재생성은 상세 페이지에서 하세요."
   },

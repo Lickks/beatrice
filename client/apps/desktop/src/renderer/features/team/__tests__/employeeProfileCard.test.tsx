@@ -27,7 +27,7 @@ vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()),
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:alice' } }) }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 
-import { resetEmployeeCardCacheForTest } from '../employees/EmployeeProfileCard';
+import { resetEmployeeProfileCache } from '../employees/EmployeeProfileCard';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { ActorAvatar } from '../issues/pickers';
 
@@ -52,7 +52,7 @@ let employee = EMP;
 beforeEach(() => {
   nav.mockReset();
   api.get.mockReset();
-  resetEmployeeCardCacheForTest();
+  resetEmployeeProfileCache();
   employee = EMP;
   api.get.mockImplementation(async (path: string) => {
     if (path === '/team/v1/employees/e1') return employee;

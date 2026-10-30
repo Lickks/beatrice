@@ -105,7 +105,7 @@ export function SkillDetailPage() {
   const { skillId = '' } = useParams<{ skillId: string }>();
   const spaceId = useTeamSpaceId();
   const path = `/team/v1/skills/${encodeURIComponent(skillId)}`;
-  const { data: skill, error, refresh, setData } = useTeamQuery<TeamSkillDetail | null, TeamSkillDetail>(skillDetailOptions(spaceId, skillId), null);
+  const { data: skill, loadError: error, refresh, setData } = useTeamQuery<TeamSkillDetail | null, TeamSkillDetail>(skillDetailOptions(spaceId, skillId), null);
 
   if (error) {
     return (

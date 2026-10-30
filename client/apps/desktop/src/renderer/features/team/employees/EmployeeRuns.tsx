@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils';
 import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError } from '../api';
 import { MENTION_RE, mentionText } from '../issues/mentions';
+import { useNow } from '../issues/detail/runTime';
 import { ACTIVE_RUN_STATUSES } from '../issues/types';
 import { teamPath } from '../nav';
 import { fmtTokens, totalTokens } from '../usage/model';
@@ -56,19 +57,21 @@ function runTitle(run: EmployeeRun, t: TFunction): string {
   return summary || t(`runKind.${run.kind}`, { defaultValue: run.kind });
 }
 
-export function runDurationMs(run: EmployeeRun): number | null {
+export function runDurationMs(run: EmployeeRun, now = Date.now()): number | null {
   const start = Date.parse(run.started_at ?? '');
   if (Number.isNaN(start)) return null;
-  const end = run.completed_at ? Date.parse(run.completed_at) : Date.now();
+  const end = run.completed_at ? Date.parse(run.completed_at) : now;
   return Number.isNaN(end) ? null : Math.max(0, end - start);
 }
 
-function useRunFormat() {
+/** live：有没有进行中的运行；有就每秒刷新，耗时走表 */
+function useRunFormat(live: boolean) {
   const { t: tr, i18n } = useTranslation('teamRuns');
   const { t: tc } = useTranslation();
+  const now = useNow(live);
   return {
     duration: (run: EmployeeRun) => {
-      const ms = runDurationMs(run);
+      const ms = runDurationMs(run, now);
       return ms == null ? '—' : formatSessionDuration(ms, tc);
     },
     when: (run: EmployeeRun) => {
@@ -176,7 +179,7 @@ function RunListRow({
   stoppable?: boolean;
 }) {
   const { t } = useTranslation('teamEmployees');
-  const fmt = useRunFormat();
+  const fmt = useRunFormat(isActive(run));
   const title = runTitle(run, t);
   return (
     <li className="group flex items-center gap-2 px-4 hover:bg-[var(--surface-hover)]" data-run-id={run.id}>
@@ -315,9 +318,9 @@ export function RunsTab({
   const { t } = useTranslation('teamEmployees');
   const { t: tr } = useTranslation('teamRuns');
   const navigate = useNavigate();
-  const fmt = useRunFormat();
   const [filter, setFilter] = useState<RunFilter>('all');
   const shown = useMemo(() => runs.filter(FILTERS[filter]), [runs, filter]);
+  const fmt = useRunFormat(shown.some(isActive));
   const th = 'whitespace-nowrap px-3 py-2 text-left font-normal';
   const td = 'whitespace-nowrap px-3 py-2.5';
   const tokens = (run: EmployeeRun) => (run.usage ? fmtTokens(totalTokens(run.usage)) : '—');
@@ -391,7 +394,7 @@ export function RunsTab({
                         )}
                       </span>
                       <span className="mt-0.5 block text-12 text-[var(--text-secondary)] min-[1100px]:hidden">
-                        {fmt.trigger(run)} · {tokens(run)} tokens
+                        {fmt.trigger(run)} · {t('runs.tokensInline', { value: tokens(run) })}
                       </span>
                     </td>
                     <td className={td}>

@@ -32,6 +32,7 @@ vi.mock('../employees/EmployeeForm', () => ({
 }));
 
 import { TemplatesSettings } from '../pages/settings/TemplatesSettings';
+import { TeamApiError } from '../api';
 import { teamQueryClient } from '../query/client';
 import { InstallDialog } from '../templates/InstallDialog';
 import {
@@ -184,7 +185,6 @@ describe('PublishDialog', () => {
     api.get.mockImplementation(async (path: string) => {
       if (path.endsWith('/employees')) return [{ id: 'e1', name: 'Ada', skills: [{ id: 'sk1', name: 'lint' }] }];
       if (path.endsWith('/skills')) return [{ id: 'sk1', name: 'lint' }];
-      if (path.endsWith('/goals')) throw new Error('404');
       return [];
     });
     render(<PublishDialog spaceId="s1" open onOpenChange={() => {}} />);
@@ -206,6 +206,37 @@ describe('PublishDialog', () => {
         name: 'Crew', description: '', employee_ids: ['e1'], skill_ids: ['sk1'], squad_ids: [], project_ids: [], autopilot_ids: [], goal_ids: [],
       }),
     );
+  });
+});
+
+describe('PublishDialog failures', () => {
+  it('a failed catalog shows the failure state and retry refetches', async () => {
+    api.get.mockRejectedValue(new Error('boom'));
+    render(<PublishDialog spaceId="s1" open onOpenChange={() => {}} />);
+    const retry = await screen.findByRole('button', { name: 'state.retry' });
+    expect(screen.queryByText('publish.nothing')).toBeNull();
+    api.get.mockResolvedValue([]);
+    fireEvent.click(retry);
+    expect(await screen.findByText('publish.nothing')).toBeTruthy();
+  });
+
+  it('template_incomplete from the server ticks the missing items and names them', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/employees')) return [{ id: 'e1', name: 'Ada', skills: [] }];
+      if (path.endsWith('/skills')) return [{ id: 'sk1', name: 'lint' }];
+      return [];
+    });
+    api.post.mockRejectedValueOnce(
+      new TeamApiError('incomplete', 'template_incomplete', 422, {
+        missing: [{ kind: 'skill', id: 'sk1', name: 'lint', required_by: { kind: 'employee', id: 'e1', name: 'Ada' } }],
+      }),
+    );
+    render(<PublishDialog spaceId="s1" open onOpenChange={() => {}} />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Ada' }));
+    fireEvent.change(screen.getByLabelText('publish.name'), { target: { value: 'Crew' } });
+    fireEvent.click(screen.getByRole('button', { name: 'publish.submit' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('errors.template_incomplete(lint)');
+    expect(screen.getByRole('checkbox', { name: 'lint' })).toHaveProperty('checked', true);
   });
 });
 

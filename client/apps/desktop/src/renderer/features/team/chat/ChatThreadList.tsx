@@ -25,7 +25,7 @@ import {
   Square,
   Trash2,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -210,11 +210,14 @@ export function QuickEmployeeBar({ employees, onStart }: { employees: TeamEmploy
   const [pinned, setPinned] = useState<ChatPinnedEmployee[]>([]);
   const ctx = useContextMenu();
   const [menuId, setMenuId] = useState<string | null>(null);
+  // 连着发出的几次读取，只认最后一次发出的；失败时保留已有的置顶，不闪成空
+  const loadSeq = useRef(0);
   const load = useCallback(() => {
+    const seq = ++loadSeq.current;
     chatApi
       .pinnedEmployees(spaceId)
-      .then((list) => setPinned(Array.isArray(list) ? list : []))
-      .catch(() => setPinned([]));
+      .then((list) => seq === loadSeq.current && setPinned(Array.isArray(list) ? list : []))
+      .catch(() => {});
   }, [spaceId]);
   useEffect(load, [load]);
   const change = async (fn: () => Promise<unknown>) => {
@@ -390,7 +393,7 @@ export function ChatThreadList({
             : 'hover:bg-[var(--surface-hover)] has-[[aria-expanded=true]]:bg-[var(--surface-hover)]',
         )}
         onClick={() => onSelect(chat)}
-        onKeyDown={(e) => e.key === 'Enter' && onSelect(chat)}
+        onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && onSelect(chat)}
         onContextMenu={(e) => {
           setMenuId(chat.id);
           ctx.onContextMenu(e);

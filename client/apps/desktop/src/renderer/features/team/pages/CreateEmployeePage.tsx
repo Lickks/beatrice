@@ -22,6 +22,7 @@ import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Textarea } from '@/components/ui/input';
 import { useAuth } from '@/contexts/AuthContext';
+import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
@@ -199,6 +200,11 @@ export function CreateEmployeePage() {
     employeeApi.cancelDraft(spaceId, turn.id).catch(() => undefined);
   };
 
+  // 离开页面时放弃还在等的那一轮，否则它回来后会 setState 并把用户拉回表单（stopTurn 每次渲染都是新的，ref 拿最新）
+  const stopTurnRef = useRef(stopTurn);
+  stopTurnRef.current = stopTurn;
+  useEffect(() => () => stopTurnRef.current(), []);
+
   // 起点页列出没建完的起草；地址带 ?draft= 时直接接上那一段
   useEffect(() => {
     if (step !== 'choose') return;
@@ -310,9 +316,11 @@ export function CreateEmployeePage() {
         await employeeApi.discardDraftSession(sessionId).catch(() => undefined);
       }
       if (squadId) {
-        await teamApi
-          .post(`/team/v1/squads/${encodeURIComponent(squadId)}/members`, { member_type: 'employee', member_id: saved.id, role: '' })
-          .catch(() => {});
+        try {
+          await teamApi.post(`/team/v1/squads/${encodeURIComponent(squadId)}/members`, { member_type: 'employee', member_id: saved.id, role: '' });
+        } catch (e) {
+          toast.error(t('create.squadJoinFailed', { error: decodeTeamError(e).message }));
+        }
         navigate(teamPath(spaceId, `squads/${squadId}`), { replace: true });
         return;
       }

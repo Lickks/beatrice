@@ -287,7 +287,7 @@ export function IssueDetailBody({
   const detail = useIssueDetail(issueId);
   const composerPrefs = useComposerPrefs();
   const { issue, setIssue } = detail;
-  const { pinned, toggle: togglePin } = useIssuePin(spaceId, issueId);
+  const { pinned, loaded: pinsLoaded, toggle: togglePin } = useIssuePin(spaceId, issueId);
   // 父任务：读它自己的详情缓存（打开过父任务页就是现成的），查不到就当没有
   const parent = useQuery({ ...issueDetailOptions(issue?.parent_id ?? ''), enabled: Boolean(issue?.parent_id) }, teamQueryClient).data ?? null;
   const [chatOpen, setChatOpen] = useState(false);
@@ -533,7 +533,8 @@ export function IssueDetailBody({
                 <button
                   type="button"
                   aria-label={pinned ? t('detail.unpin') : t('detail.pin')}
-                  className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+                  className="rounded-md p-1.5 hover:bg-[var(--surface-hover)] disabled:opacity-50"
+                  disabled={!pinsLoaded}
                   onClick={pinAction}
                 >
                   {pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}

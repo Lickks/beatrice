@@ -59,7 +59,9 @@
   "steps": {
     "loading": "Loading steps…",
     "none": "No intermediate steps in this turn",
-    "details": "View details"
+    "details": "View details",
+    "failed": "단계를 불러오지 못했습니다",
+    "retry": "다시 시도"
   },
   "stage": {
     "retrying": "Retrying",

@@ -14,6 +14,7 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { LoadFailed } from '../../components/LoadStates';
 import { employeeError } from '../../employees/EmployeeForm';
 import { McpRow, RenameInput, RowActions } from '../../mcp/EmployeeMcpTab';
 import { McpServerDialog } from '../../mcp/McpServerDialog';
@@ -31,7 +32,7 @@ export function McpSettings() {
   const spaceId = useTeamSpaceId();
   const { space } = useSpace(spaceId);
   const canManage = space?.role === 'owner' || space?.role === 'admin';
-  const { data, loading } = useTeamQuery<LibraryMcpServer[]>(mcpLibraryOptions(spaceId), []);
+  const { data, loading, loadError } = useTeamQuery<LibraryMcpServer[]>(mcpLibraryOptions(spaceId), []);
   const refresh = () => void teamQueryClient.invalidateQueries({ queryKey: mcpKeys.all(spaceId) });
   const servers = Array.isArray(data) ? data : [];
   const names = useMemo(() => new Set(servers.map((s) => s.name)), [servers]);
@@ -105,6 +106,8 @@ export function McpSettings() {
               </McpRow>
             ))}
           </ul>
+        ) : loadError ? (
+          <LoadFailed message={loadError.message} onRetry={refresh} />
         ) : !loading && (
           <div className="px-4 py-10 text-center">
             <Server size={20} className="mx-auto text-[var(--text-tertiary)]" />

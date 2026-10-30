@@ -246,6 +246,8 @@ export function GeneralSettings() {
     });
   }, [space]);
 
+  /** 在路上的保存（按内容记）：自定义图标 Enter 之后输入框失焦又提交同一份，不再发第二次 */
+  const inflight = useRef(new Set<string>());
   /** 改完自动存：只发和服务端不一样的字段；失败时把这些字段恢复成服务端的值 */
   const commit = async (patch: Partial<Draft>) => {
     if (!space || !draft) return;
@@ -257,6 +259,9 @@ export function GeneralSettings() {
       else if (v !== original[k]) body[k] = v;
     }
     if (Object.keys(body).length === 0) return;
+    const key = JSON.stringify(body);
+    if (inflight.current.has(key)) return;
+    inflight.current.add(key);
     setDraft((d) => d && { ...d, ...body });
     try {
       await teamApi.patch(`/team/v1/spaces/${encodeURIComponent(spaceId)}`, body);
@@ -265,6 +270,8 @@ export function GeneralSettings() {
     } catch (error) {
       setDraft((d) => d && { ...d, ...Object.fromEntries((Object.keys(body) as (keyof Draft)[]).map((k) => [k, original[k]])) });
       toast.error(spaceErrorText(t, error));
+    } finally {
+      inflight.current.delete(key);
     }
   };
 

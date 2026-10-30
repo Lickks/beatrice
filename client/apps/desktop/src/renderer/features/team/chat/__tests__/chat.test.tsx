@@ -232,6 +232,29 @@ describe('ChatPage', () => {
     await waitFor(() => expect(location).toBe('/team/s1/chat?session=c9&employee=e1'));
   });
 
+  it('a first send that fails after the chat was created reuses that chat on retry instead of creating another', async () => {
+    serve({});
+    let sends = 0;
+    api.post.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1/chats') return chat('c9', { title: '' });
+      if (path === '/team/v1/chats/c9/messages') {
+        if (++sends === 1) throw new Error('boom');
+        return { message: msg('m1', 'user', 'x', 'r1'), run_id: 'r1', queued: false };
+      }
+      throw new Error(`unexpected post ${path}`);
+    });
+    renderAt('/team/s1/chat?employee=e1');
+    fireEvent.click(await screen.findByRole('button', { name: 'starters.capabilities.label' }));
+    const input = () => screen.getByRole('textbox', { name: 'input.label' }) as Box;
+    await waitFor(() => expect(boxText(input())).toBe('starters.capabilities.prompt'));
+    fireEvent.click(screen.getByRole('button', { name: 'input.send' }));
+    await waitFor(() => expect(sends).toBe(1));
+    await waitFor(() => expect(boxText(input())).toBe('starters.capabilities.prompt'));
+    fireEvent.click(screen.getByRole('button', { name: 'input.send' }));
+    await waitFor(() => expect(sends).toBe(2));
+    expect(api.post.mock.calls.filter((c) => c[0] === '/team/v1/spaces/s1/chats')).toHaveLength(1);
+  });
+
   it('the input is a rich editor: `/` lists only the employee\'s enabled skills and a pick is sent as a slash://skill link', async () => {
     serve({
       '/team/v1/spaces/s1/employees?include_archived=true': [
@@ -334,15 +357,15 @@ describe('ChatPage', () => {
       '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m0', 'assistant', 'hello', 'r0')], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
-      '/team/v1/chats/c1/draft-restores': { restores: [{ id: 'd1', content: 'late one' }] },
+      '/team/v1/chats/c1/draft-restores': { restores: [{ id: 'd0', content: 'late one' }] },
     });
-    api.del.mockRejectedValueOnce(new Error('offline')); // 消费失败：下次再取到同一条也不能重复放
+    api.del.mockRejectedValueOnce(new Error('offline')); // 消费失败：下次再取到同一条也不能重复放（记录 id 全局唯一，模块级记录跨用例不清，所以和上一条用例用不同 id）
     renderAt('/team/s1/chat?session=c1');
     const box = () => screen.getByRole('textbox', { name: 'input.label' }) as Box;
     await waitFor(() => expect(boxText(box())).toBe('late one'));
-    expect(api.del).toHaveBeenCalledWith('/team/v1/chats/c1/draft-restores/d1');
+    expect(api.del).toHaveBeenCalledWith('/team/v1/chats/c1/draft-restores/d0');
 
-    routes['/team/v1/chats/c1/draft-restores'] = { restores: [{ id: 'd1', content: 'late one' }, { id: 'd2', content: 'later one' }] };
+    routes['/team/v1/chats/c1/draft-restores'] = { restores: [{ id: 'd0', content: 'late one' }, { id: 'd2', content: 'later one' }] };
     emit('chat:done', { chat_id: 'c1', run_id: 'r9', status: 'cancelled', restored: [] });
     await waitFor(() => expect(boxText(box())).toBe('later one\n\nlate one'));
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/chats/c1/draft-restores/d2'));
@@ -749,6 +772,17 @@ describe('ChatPage', () => {
     fireEvent.click(within(row('c1')).getByRole('button', { name: 'menu.archive' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/chats/c1/archive', { archived: true }));
     await waitFor(() => expect(location).toBe('/team/s1/chat?session=c2&employee=e1'));
+  });
+
+  it('Enter on a button inside a row does not also open the row; Enter on the row itself opens it', async () => {
+    serve({ '/team/v1/spaces/s1/chats?status=all': [chat('c1'), chat('c2')] });
+    const { container } = renderAt('/team/s1/chat?session=c1&employee=e1');
+    const row = (id: string) => container.querySelector(`[data-chat-id="${id}"]`) as HTMLElement;
+    await waitFor(() => expect(row('c2')).toBeTruthy());
+    fireEvent.keyDown(within(row('c2')).getByRole('button', { name: 'menu.pin' }), { key: 'Enter' });
+    expect(location).toBe('/team/s1/chat?session=c1&employee=e1');
+    fireEvent.keyDown(row('c2'), { key: 'Enter' });
+    await waitFor(() => expect(location).toContain('session=c2'));
   });
 
   it('deleting a chat from the row asks inline (no dialog) and then deletes', async () => {

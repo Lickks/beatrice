@@ -182,7 +182,7 @@ export function CreateSpaceDialog({
             </label>
             {formError && <p className="text-13 text-[var(--error-fg)]" role="alert">{formError}</p>}
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+              <Button type="button" variant="secondary" onClick={() => { reset(); onOpenChange(false); }}>
                 {t('common.cancel')}
               </Button>
               <Button type="submit" variant="cta" disabled={!canSubmit} loading={busy}>

@@ -44,11 +44,11 @@ describe('runIssueUpdate', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: issueListKeys.all('S') });
   });
 
-  it('用户取消（返回 null）：退回，不重取', async () => {
+  it('用户取消（返回 null）：退回后照样重取对账', async () => {
     const invalidate = vi.spyOn(qc, 'invalidateQueries');
     expect(await runIssueUpdate(qc, 'S', mk('a'), { status: 'done' }, async () => null)).toBeNull();
     expect(read().status).toBe('todo');
-    expect(invalidate).not.toHaveBeenCalled();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: issueListKeys.all('S') });
   });
 
   it('乐观改动把任务挪到另一组，组的条数跟着变', async () => {

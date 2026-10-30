@@ -135,6 +135,8 @@ export const templateListOptions = () =>
   queryOptions({
     queryKey: templateKeys.list(),
     queryFn: async () => array(await teamApi.get<TeamTemplate[]>('/team/v1/templates')),
+    // 模板库是公司级的全局 key，事件只推给来源空间：每次打开都重取，别的空间改了才看得到
+    staleTime: 0,
   });
 
 export interface LabelRow {

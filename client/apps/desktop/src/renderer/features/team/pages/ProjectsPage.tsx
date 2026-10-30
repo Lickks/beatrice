@@ -36,7 +36,7 @@ import {
   useSelection,
   type ListView,
 } from '../components/ListToolbar';
-import { Skeleton } from '../components/LoadStates';
+import { LoadFailed, Skeleton } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { matchesPinyin } from '../employees/activity';
 import { teamQueryClient } from '../query/client';
@@ -202,6 +202,8 @@ export function ProjectsPage() {
   const projectsQuery = useQuery(projectListOptions(spaceId), teamQueryClient);
   const all: TeamProject[] = projectsQuery.data ?? NO_PROJECTS;
   const loaded = !projectsQuery.isPending;
+  /** 首次就没取到：整块换成失败态 + 重试，不能当成「还没有项目」 */
+  const loadFailed = projectsQuery.isError && !projectsQuery.data;
   /** 改名 / 改字段先在缓存里改，之后实时同步拿服务端的覆盖 */
   const setProjects = useCallback(
     (fn: (list: TeamProject[]) => TeamProject[]) =>
@@ -234,7 +236,7 @@ export function ProjectsPage() {
     void teamQueryClient.invalidateQueries({ queryKey: projectKeys.all(spaceId) });
   }, [spaceId]);
   useEffect(() => {
-    if (projectsQuery.error) setError((projectsQuery.error as Error).message);
+    setError(projectsQuery.error ? projectsQuery.error.message : '');
   }, [projectsQuery.error]);
 
   const dims = useMemo(
@@ -402,7 +404,7 @@ export function ProjectsPage() {
       </span>
     );
 
-  const empty = loaded && projects.length === 0 && !query;
+  const empty = loaded && !loadFailed && projects.length === 0 && !query;
   const filtered = Object.values(view.filters).some((v) => v.length > 0);
   const th = 'whitespace-nowrap px-2 py-2 font-normal';
   const td = 'whitespace-nowrap px-2';
@@ -422,7 +424,7 @@ export function ProjectsPage() {
     <TeamPage
       title={t('page.title')}
       icon={FolderKanban}
-      count={loaded ? t('page.count', { count: projects.length }) : undefined}
+      count={loaded && !loadFailed ? t('page.count', { count: projects.length }) : undefined}
       actions={
         !empty && (
           <Button variant="cta" size="md" compact onClick={() => setCreating(true)}>
@@ -433,7 +435,9 @@ export function ProjectsPage() {
       }
     >
       <div ref={ref} className="flex h-full flex-col px-6 py-4">
-        {empty ? (
+        {loadFailed ? (
+          <LoadFailed message={projectsQuery.error?.message} onRetry={refresh} />
+        ) : empty ? (
           <EmptyState
             icon={FolderKanban}
             title={t('page.empty')}
@@ -514,7 +518,7 @@ export function ProjectsPage() {
                       role="link"
                       tabIndex={0}
                       onClick={() => renaming !== p.id && navigate(teamPath(spaceId, `projects/${p.id}`))}
-                      onKeyDown={(e) => e.key === 'Enter' && renaming !== p.id && navigate(teamPath(spaceId, `projects/${p.id}`))}
+                      onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && renaming !== p.id && navigate(teamPath(spaceId, `projects/${p.id}`))}
                       onContextMenu={(e) => {
                         setMenuId(p.id);
                         ctx.onContextMenu(e);

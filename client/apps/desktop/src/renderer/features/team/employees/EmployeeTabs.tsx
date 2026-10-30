@@ -146,7 +146,12 @@ export function InstructionsTab({
   const [saved, markSaved] = useJustSaved();
   const dirty = Boolean(employee.can_manage) && text !== employee.instructions;
   useReportDirty(dirty, onDirtyChange);
-  useEffect(() => setText(employee.instructions), [employee.instructions]);
+  // 远端值变了：本地没有未保存的改动（text 还是上次同步的值）才覆盖
+  const synced = useRef(employee.instructions);
+  useEffect(() => {
+    setText((cur) => (cur === synced.current ? employee.instructions : cur));
+    synced.current = employee.instructions;
+  }, [employee.instructions]);
   const save = async () => {
     setBusy(true);
     setError(null);
@@ -356,7 +361,12 @@ export function McpCard({
   const [saved, markSaved] = useJustSaved();
   const dirty = editable && text !== stored;
   useReportDirty(dirty, onDirtyChange);
-  useEffect(() => setText(stored), [stored]);
+  // 远端值变了：本地没有未保存的改动（text 还是上次同步的值）才覆盖
+  const synced = useRef(stored);
+  useEffect(() => {
+    setText((cur) => (cur === synced.current ? stored : cur));
+    synced.current = stored;
+  }, [stored]);
   const save = async () => {
     setError(null);
     let parsed: unknown;

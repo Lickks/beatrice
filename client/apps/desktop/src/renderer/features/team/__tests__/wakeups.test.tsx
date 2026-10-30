@@ -55,7 +55,7 @@ import {
 } from '../wakeups/model';
 import { teamQueryClient } from '../query/client';
 import { wakeupInventoryOptions } from '../query/pageQueries';
-import { WakeupsSection } from '../wakeups/WakeupsSection';
+import { InstructionEditor, WakeupsSection } from '../wakeups/WakeupsSection';
 import { WakeupCardCue } from '../wakeups/WakeupCardCue';
 import { primaryWakeup, WakeupHeaderChip } from '../wakeups/WakeupHeaderChip';
 import { remainingText, rowSummary, waitingText, wakeupHeadline } from '../wakeups/model';
@@ -536,5 +536,42 @@ describe('wakeup visibility', () => {
     const options = wakeupInventoryOptions('s1', { scope: 'active', offset: 0, limit: 50, kind: 'all', source: '', employeeId: '', search: '' });
     expect(options.refetchInterval).toBe(10_000);
     expect(options.queryKey.slice(0, 4)).toEqual(['workspaces', 's1', 'wakeups', 'inventory']);
+  });
+});
+
+describe('wakeup fixes', () => {
+  it('指令编辑发开始编辑时的快照：编辑途中规则被别人改了，保存带旧指令和旧修订让服务端 409', async () => {
+    const view = render(<InstructionEditor wakeup={rule()} onSaved={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'edit_instruction' }));
+    view.rerender(<InstructionEditor wakeup={rule({ instruction: 'someone else', revision: 2 })} onSaved={() => {}} />);
+    fireEvent.change(screen.getByLabelText('instruction_title'), { target: { value: 'mine' } });
+    fireEvent.click(screen.getByRole('button', { name: 'instruction_save' }));
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups/w1/instruction',
+        { instruction: 'mine', expected_instruction: 'check it', revision: 1 }),
+    );
+  });
+
+  it('默认员工不在可选员工里（已归档 / 不能被唤醒）时提示选员工，不发请求', async () => {
+    render(<WakeupsSection issueId="i1" defaultEmployeeId="gone" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'create.open' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    fireEvent.change(dialog.getByLabelText('instruction_title'), { target: { value: 'x' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'create.submit' }));
+    expect(await dialog.findByText('create.missing_agent')).toBeTruthy();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('空间清单当前页越界（总数变少）时回到最后一页', async () => {
+    const row = (id: string) => ({ ...rule({ id }), issue_identifier: 'S-1', issue_title: 'Sim', issue_status: 'todo',
+      issue_open: true, group: 'active', run_status: null, run_id: null, runs_7d: 0 });
+    const page = (total: number, offset: number) => ({ wakeups: total > offset ? [row(`w${offset}`)] : [], total,
+      counts: { active: total, paused: 0, ended: 0 }, employees: [], offset, limit: 50 });
+    api.get.mockImplementation(async (path: string) => (path.includes('offset=50') ? page(10, 50) : page(120, 0)));
+    render(<MemoryRouter><WorkspaceWakeups /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'inventory.next_page' }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(expect.stringContaining('offset=50')));
+    // 第 2 页只剩 10 条（不分页）；回到第 1 页后又出现「第 1 页 / 共 120」
+    expect(await screen.findByText('inventory.results(1,120)')).toBeTruthy();
   });
 });

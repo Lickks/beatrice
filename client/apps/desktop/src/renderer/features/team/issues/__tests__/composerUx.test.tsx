@@ -35,6 +35,7 @@ vi.mock('../catalog', async (orig) => ({
 }));
 
 import { MentionChip, resetIssueChipCacheForTest } from '../../comments/MentionChip';
+import { resetEmployeeProfileCache } from '../../employees/EmployeeProfileCard';
 import { resetComposerPrefsForTest, setComposerPrefs } from '../../comments/composerPrefs';
 import { resetCommentDraftsForTest } from '../../comments/drafts';
 import { CommentComposer } from '../detail/CommentComposer';
@@ -65,6 +66,7 @@ beforeEach(() => {
   resetCommentDraftsForTest();
   resetComposerPrefsForTest();
   resetIssueChipCacheForTest();
+  resetEmployeeProfileCache();
   post.mockReset();
   get.mockReset();
   patch.mockReset();

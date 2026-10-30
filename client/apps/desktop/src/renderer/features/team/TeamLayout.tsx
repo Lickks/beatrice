@@ -397,6 +397,7 @@ function TeamShell() {
                 {newIssueKey && <SessionOrdinalBadgeKbd label={newIssueKey} />}
               </button>
               <TeamSearch
+                key={spaceId}
                 spaceId={spaceId}
                 pages={[...TEAM_NAV.flatMap((g) => g.items), ...TEAM_NAV_FOOTER]}
                 spaces={spaces.spaces}
@@ -456,7 +457,8 @@ function TeamShell() {
         className="relative flex min-w-0 flex-1 overflow-hidden bg-content-area"
         style={{ '--team-chrome-inset': collapsed ? `${chromeRight + COMPACT_SWITCHER_WIDTH}px` : '0px' } as CSSProperties}
       >
-        <Outlet />
+        {/* 换空间整页重挂：各页的本地 state 不带到另一个空间 */}
+        <Outlet key={spaceId} />
         {/* 页内内容切换（收件箱详情等）时顶部亮 2px 进度条，见 components/motion.tsx */}
         <NavigationProgress />
       </main>

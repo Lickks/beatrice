@@ -59,7 +59,9 @@
   "steps": {
     "loading": "Loading steps…",
     "none": "No intermediate steps in this turn",
-    "details": "View details"
+    "details": "View details",
+    "failed": "Failed to load steps",
+    "retry": "Retry"
   },
   "stage": {
     "retrying": "Retrying",

@@ -83,6 +83,14 @@ describe('TeamSearch', () => {
     await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull());
   });
 
+  it('a failed search says so instead of "no results"', async () => {
+    api.get.mockRejectedValue(new Error('offline'));
+    const input = await open();
+    fireEvent.change(input, { target: { value: 'login' } });
+    await screen.findByText('search.failed');
+    expect(screen.queryByText('search.empty')).toBeNull();
+  });
+
   it('Ctrl+N / Ctrl+J 往下、Ctrl+P / Ctrl+K 往上移动高亮（照 Multica 的 cmdk 键位）', async () => {
     api.get.mockResolvedValue(RESULT);
     const input = await open();

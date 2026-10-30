@@ -98,6 +98,7 @@
     }
   },
   "create": {
+    "squadJoinFailed": "デジタル社員は作成しましたが、スクワッドへの追加に失敗しました: {{error}}",
     "title": "New digital employee",
     "blank": "Start blank",
     "blankHint": "You already know what it should do and want to fill in every field yourself.",
@@ -288,6 +289,7 @@
     "openTranscript": "View transcript",
     "stop": "実行を停止",
     "stopping": "停止中…",
+    "tokensInline": "{{value}} tokens",
     "filter": "Filter by status",
     "filters": {
       "all": "All",
@@ -498,7 +500,7 @@
       "name": "Name",
       "nameHint": "Letters, digits, hyphens and underscores.",
       "nameRequired": "Enter a name.",
-      "nameInvalid": "Names may only contain letters, digits, hyphens and underscores.",
+      "nameInvalid": "Names may only contain letters, digits, hyphens and underscores, and cannot be \"mcpServers\".",
       "nameDuplicate": "An MCP server with this name already exists.",
       "mode": "Editor",
       "formTab": "Form",

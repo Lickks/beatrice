@@ -149,7 +149,7 @@ export function EmployeeMcpTab({ employee, onSaved }: { employee: TeamEmployee; 
     <div className="flex flex-col gap-5">
       <OwnServers employee={employee} servers={own} editable={editable} onSaved={onSaved} />
       <SpaceServers employee={employee} rows={assignedRows} editable={editable} ownNames={new Set(own.map((s) => s.name))}
-        loading={assigned.loading} error={assigned.error} setRows={assigned.setData} refresh={assigned.refresh} />
+        loading={assigned.loading} error={assigned.loadError} setRows={assigned.setData} refresh={assigned.refresh} />
       <LocalServers spaceId={employee.space_id} employeeId={employee.id} effective={effective} />
     </div>
   );
@@ -209,8 +209,13 @@ function OwnServers({ employee, servers, editable, onSaved }: {
               name={renaming === s.name ? (
                 <RenameInput initial={s.name} taken={names} label={t('mcp.rename')} onCancel={() => setRenaming(null)}
                   onSubmit={async (name) => {
-                    await save(upsertOwnMcpServer(employee.mcp_config, s, name, s.config), t('mcp.own.renamed')).catch(() => undefined);
-                    setRenaming(null);
+                    // 失败时 save 已 toast，输入框留着让用户改完再提交
+                    try {
+                      await save(upsertOwnMcpServer(employee.mcp_config, s, name, s.config), t('mcp.own.renamed'));
+                      setRenaming(null);
+                    } catch {
+                      /* 保留输入框 */
+                    }
                   }} />
               ) : s.name}>
               {!s.enabled && <Badge>{t('mcp.disabled')}</Badge>}
@@ -246,6 +251,8 @@ function SpaceServers({ employee, rows, editable, ownNames, loading, error, setR
   const { t } = useTranslation('teamEmployees');
   const library = useTeamQuery<LibraryMcpServer[]>(mcpLibraryOptions(employee.space_id), []);
   const all = Array.isArray(library.data) ? library.data : [];
+  // 已分配的照常列出；只有一条都没分配时才看空间库（没取到不能显示成「空间还没有 MCP Server」）
+  const failure = error || (rows.length === 0 ? library.loadError : null);
   const ids = new Set(rows.map((r) => r.id));
   const available = all.filter((s) => !ids.has(s.id));
   const run = async (fn: () => Promise<LibraryMcpServer[]>, done?: string) => {
@@ -282,9 +289,9 @@ function SpaceServers({ employee, rows, editable, ownNames, loading, error, setR
           </DropdownMenu>
         )}
       </CardHead>
-      {error ? (
-        <p className="px-4 pb-3.5 text-13 text-[var(--error-fg)]" role="alert">{employeeError(t, error).text}</p>
-      ) : loading ? null : rows.length === 0 ? (
+      {failure ? (
+        <p className="px-4 pb-3.5 text-13 text-[var(--error-fg)]" role="alert">{employeeError(t, failure).text}</p>
+      ) : loading || (rows.length === 0 && library.loading) ? null : rows.length === 0 ? (
         <p className={NOTE_CLASS}>{all.length === 0 ? t('mcp.space.libraryEmpty') : t('mcp.space.noneAssigned')}</p>
       ) : (
         <ul className={LIST_CLASS}>
@@ -311,7 +318,7 @@ function SpaceServers({ employee, rows, editable, ownNames, loading, error, setR
 
 function LocalServers({ spaceId, employeeId, effective }: { spaceId: string; employeeId: string; effective: Set<string> }) {
   const { t } = useTranslation('teamEmployees');
-  const { data, error, loading, refresh } = useTeamQuery<LocalMcpServer[]>(mcpLocalOptions(spaceId, employeeId), []);
+  const { data, loadError: error, loading, refresh } = useTeamQuery<LocalMcpServer[]>(mcpLocalOptions(spaceId, employeeId), []);
   const rows = Array.isArray(data) ? data : [];
   return (
     <section className={SETTINGS_CARD_CLASS} aria-label={t('mcp.local.title')}>

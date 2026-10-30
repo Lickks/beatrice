@@ -37,8 +37,8 @@ export const loadEmployee = (id: string) =>
 const loadActiveRuns = (spaceId: string) =>
   cached(`runs:${spaceId}`, () => employeeApi.activeRuns(spaceId)).catch(() => null);
 
-/** 测试用 */
-export function resetEmployeeCardCacheForTest() {
+/** 登出 / 换账号、测试时清掉缓存，避免上一个账号的员工和负载漏给下一个 */
+export function resetEmployeeProfileCache() {
   cache.clear();
 }
 

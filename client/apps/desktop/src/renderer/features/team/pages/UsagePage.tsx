@@ -86,7 +86,7 @@ function useUsageData(spaceId: string, days: TimeRange, projectId: string) {
     loading: q.isFetching,
     // 取过一次数才算「有数据」：之前画骨架；失败了给重试，不当成没有用量
     loaded: q.data !== undefined,
-    failed: q.isError,
+    failed: q.isError && q.data === undefined,
     updatedAt: q.dataUpdatedAt ? new Date(q.dataUpdatedAt) : null,
     reload: () => void q.refetch(),
   };

@@ -263,7 +263,7 @@ export function SaveViewDialog({
         value={name}
         onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') void submit();
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) void submit();
         }}
       />
       <label className="flex items-center gap-2 text-sm">
@@ -397,7 +397,7 @@ export function ManageViewsDialog({
                     void run(() => patchView(v, { name }));
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) (e.target as HTMLInputElement).blur();
                 }}
               />
               <label

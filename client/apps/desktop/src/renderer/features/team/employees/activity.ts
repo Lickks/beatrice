@@ -181,7 +181,9 @@ const NO_COUNT_ROWS: { employee_id: string; run_count: number }[] = [];
 export function useEmployeeStats(spaceId: string) {
   const activityRows = useQuery(employeeActivityOptions(spaceId), teamQueryClient).data ?? NO_ACTIVITY_ROWS;
   const countRows = useQuery(employeeRunCountsOptions(spaceId), teamQueryClient).data ?? NO_COUNT_ROWS;
-  const activity = useMemo(() => buildActivity(activityRows), [activityRows]);
+  // 「今天」按日期串刷新：过了零点下一次渲染就按新的一天摊 30 天
+  const day = new Date().toDateString();
+  const activity = useMemo(() => buildActivity(activityRows, new Date(day)), [activityRows, day]);
   const runCounts = useMemo(() => new Map(countRows.map((r) => [r.employee_id, r.run_count])), [countRows]);
   return { activity, runCounts };
 }

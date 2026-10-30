@@ -95,7 +95,7 @@ export function ReplySteps({
   const { t: tc } = useTranslation('teamChat');
   // 展开（「加载中」那行挂上）时才取这一轮的消息，和任务页、执行记录弹窗读同一份缓存
   const [wanted, setWanted] = useState(false);
-  const { messages, load: state } = useRunMessages(runId, wanted);
+  const { messages, load: state, reload } = useRunMessages(runId, wanted);
   const load = useCallback(() => setWanted(true), []);
   const items = useMemo<TranscriptItem[] | null>(() => {
     if (state === 'error') return [];
@@ -115,9 +115,26 @@ export function ReplySteps({
         </button>
       ),
     };
+    if (state === 'error') {
+      return [
+        {
+          kind: 'rendered',
+          key: 'failed',
+          renderNode: () => (
+            <Note>
+              {tc('steps.failed')}
+              <button type="button" className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]" onClick={reload}>
+                {tc('steps.retry')}
+              </button>
+            </Note>
+          ),
+        },
+        details,
+      ];
+    }
     if (!items.length) return [{ kind: 'rendered', key: 'none', renderNode: () => <Note>{tc('steps.none')}</Note> }, details];
     return [...workChildren(items, runId, false, t), details];
-  }, [items, load, onDetails, runId, t, tc]);
+  }, [items, state, reload, load, onDetails, runId, t, tc]);
   return <WorkGroupBlock blockId={blockId(runId)} durationMs={durationMs} childItems={children} />;
 }
 

@@ -31,6 +31,8 @@ import { teamPath } from './nav';
 import { SpaceAvatar, UnreadBadge, UserAvatar } from './NavBits';
 import { CreateSpaceDialog } from './pages/CreateSpaceDialog';
 import { loadTeamMe } from './useTeamMe';
+import { teamQueryClient } from './query/client';
+import { spaceListOptions } from './query/queries';
 import { TeamQueryProvider } from './query/TeamQueryProvider';
 import { useTeamSpaces, type TeamSpacesState } from './useTeamSpaces';
 
@@ -166,6 +168,10 @@ export function ModeSwitcher({
         open={createOpen}
         onOpenChange={setCreateOpen}
         onCreated={(space, fromTemplate) => {
+          // 先把新空间写进列表缓存：TeamLayout 发现当前空间不在列表里会把人弹回 Solo，等重取回来就晚了
+          teamQueryClient.setQueryData(spaceListOptions().queryKey, (prev) =>
+            prev?.some((s) => s.id === space.id) ? prev : [...(prev ?? []), space],
+          );
           state.refresh();
           go(teamMode(space.id), undefined, fromTemplate ? teamPath(space.id, 'settings?tab=templates&install=pick') : undefined);
         }}

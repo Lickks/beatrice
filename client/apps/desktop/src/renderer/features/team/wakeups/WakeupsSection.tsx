@@ -56,7 +56,7 @@ function conditionIcon(w: Wakeup) {
   }
 }
 
-/** 指令编辑：带上看到的旧指令与修订，别人改过就 409，草稿留着。 */
+/** 指令编辑：带上开始编辑那一刻看到的旧指令与修订（快照，不跟着后来刷新的 wakeup 走），别人改过就 409，草稿留着。 */
 export function InstructionEditor({
   wakeup,
   onSaved,
@@ -71,13 +71,17 @@ export function InstructionEditor({
   const [draft, setDraft] = useState<string | null>(
     startEditing ? (wakeup.instruction ?? '') : null,
   );
+  const [base, setBase] = useState({ instruction: wakeup.instruction ?? '', revision: wakeup.revision });
   const [busy, setBusy] = useState(false);
   if (draft === null) {
     return (
       <>
         <div className="flex items-center justify-between gap-2">
           <p className="text-12 font-medium">{t('instruction_title')}</p>
-          <Button size="xxs" variant="secondary" compact onClick={() => setDraft(wakeup.instruction ?? '')}>
+          <Button size="xxs" variant="secondary" compact onClick={() => {
+            setBase({ instruction: wakeup.instruction ?? '', revision: wakeup.revision });
+            setDraft(wakeup.instruction ?? '');
+          }}>
             {t('edit_instruction')}
           </Button>
         </div>
@@ -90,8 +94,8 @@ export function InstructionEditor({
     try {
       await teamApi.patch(`${wakeupPath(wakeup.issue_id, wakeup.id)}/instruction`, {
         instruction: draft,
-        expected_instruction: wakeup.instruction ?? '',
-        revision: wakeup.revision,
+        expected_instruction: base.instruction,
+        revision: base.revision,
       });
       setDraft(null);
       onSaved();

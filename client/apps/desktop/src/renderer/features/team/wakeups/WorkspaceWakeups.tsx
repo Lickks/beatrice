@@ -285,6 +285,16 @@ function WorkspaceWakeupsList({ onTotal }: { onTotal?: (total: number) => void }
   useEffect(() => {
     if (data) onTotal?.(data.total);
   }, [data, onTotal]);
+  // 总数变少（别处删了 / 结束了）后当前页可能已经越界：回到最后一页；已不在这页列表里的勾选清掉
+  useEffect(() => {
+    if (!data) return;
+    if (offset > 0 && offset >= data.total) {
+      setOffset(Math.max(0, Math.floor((data.total - 1) / PAGE) * PAGE));
+      return;
+    }
+    const ids = new Set(data.wakeups.map((r) => r.id));
+    setSelected((prev) => (prev.size === 0 || [...prev].every((id) => ids.has(id)) ? prev : new Set([...prev].filter((id) => ids.has(id)))));
+  }, [data, offset]);
 
   const rows = data?.wakeups ?? [];
   const selectable = rows.filter((r) => r.enabled && !r.system_rule);

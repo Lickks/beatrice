@@ -169,7 +169,7 @@ function ScalarFilter({
             commit(draft);
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') commit(draft);
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) commit(draft);
         }}
       />
     </>

@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { LoadFailed } from '../components/LoadStates';
 import { EngineModelFields, FormSection } from '../employees/EmployeeForm';
 import type { Engine } from '../employees/types';
 import { teamPath } from '../nav';
@@ -128,7 +129,7 @@ export function InstallDialog({
     step === 'result' ? t('install.doneTitle') : tpl ? t('install.title', { name: tpl.name }) : t('install.pickTitle');
 
   return (
-    <Modal open={open} onOpenChange={(next) => !next && close()} title={title} width={640}>
+    <Modal open={open} onOpenChange={(next) => !next && !busy && close()} title={title} width={640}>
       {step === 'pick' && <PickStep onPick={setPicked} />}
 
       {step === 'preview' && (
@@ -260,7 +261,8 @@ function PreviewRow({
 
 function PickStep({ onPick }: { onPick: (tpl: TeamTemplate) => void }) {
   const { t } = useTranslation('teamTemplates');
-  const { templates, loading } = useTemplates();
+  const { templates, loading, loadError, refresh } = useTemplates();
+  if (loadError) return <LoadFailed onRetry={refresh} />;
   if (loading) return <p className="text-13 text-[var(--text-secondary)]">{t('loading')}</p>;
   if (!templates.length) return <p className="text-13 text-[var(--text-secondary)]">{t('library.empty')}</p>;
   return (

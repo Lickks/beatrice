@@ -360,7 +360,8 @@
     "showLog": "View log",
     "hideLog": "Hide log",
     "copy": "복사",
-    "copied": "댓글을 복사했습니다"
+    "copied": "댓글을 복사했습니다",
+    "copyFailed": "복사하지 못했습니다"
   },
   "mention": {
     "label": "Mention",

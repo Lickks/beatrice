@@ -23,6 +23,7 @@ import {
   inboxKeys,
   inboxListKeys,
   issueKeys,
+  issueListKeys,
   issueStatusKeys,
   issueWorkflowKeys,
   labelKeys,
@@ -67,7 +68,10 @@ const pinnedChanged: KeysFor = (spaceId, event, qc) => {
 export const REFRESH_MAP: Rule[] = [
   { prefix: 'status:', keys: (s) => inSpace(s, issueStatusKeys.all, issueWorkflowKeys.all) },
   { prefix: 'workflow:', keys: (s) => inSpace(s, issueStatusKeys.all, issueWorkflowKeys.all, projectKeys.all) },
-  { prefix: 'label:', keys: (s) => inSpace(s, labelKeys.all) },
+  // 标签改名 / 改色 / 删除：任务列表、任务详情上的标签芯片都带着标签的名字和颜色，一起重取
+  { prefix: 'label:', keys: (s) => (s ? [...inSpace(s, labelKeys.all, issueListKeys.all), ['issue-detail']] : []) },
+  // 任务上加 / 去标签：标签列表里每个标签的任务数跟着变
+  { prefix: 'issue_labels:', keys: (s) => inSpace(s, labelKeys.all) },
   { prefix: 'property:', keys: (s) => inSpace(s, propertyKeys.all) },
   {
     prefix: 'member:',

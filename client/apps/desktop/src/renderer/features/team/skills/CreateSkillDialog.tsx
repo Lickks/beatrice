@@ -321,7 +321,11 @@ function LocalForm({ spaceId, onDone, onCancel }: FormProps) {
     <>
       <p className="text-13 text-muted-foreground">{t('create.local.body')}</p>
       <input ref={input} type="file" accept=".zip,.skill" className="hidden" data-testid="skill-archive-input"
-        onChange={(e) => pickArchive(e.target.files?.[0])} />
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = ''; // 清掉，再选同一个文件也会触发
+          pickArchive(file);
+        }} />
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button variant="secondary" size="sm" disabled={uploading} onClick={() => void pickFolder()}>
           {t('create.local.chooseFolder')}
@@ -605,7 +609,7 @@ function EmployeeForm({ spaceId, onDone, onCancel }: FormProps) {
         )}
       </FormField>
       {mine.length === 0 && <p className="mt-2 text-12 text-muted-foreground">{t('create.employee.noneOwned')}</p>}
-      <BatchCopy items={items} listError={listError ? skillErrorText(t, listError) : ''} empty={t('create.employee.empty')}
+      <BatchCopy key={employeeId} items={items} listError={listError ? skillErrorText(t, listError) : ''} empty={t('create.employee.empty')}
         submitLabel={t('create.employee.submit')} onDone={onDone} onCancel={onCancel}
         importOne={(path, onConflict) => teamApi.post<ImportResult>(
           `/team/v1/spaces/${encodeURIComponent(spaceId)}/skills/import-local`,

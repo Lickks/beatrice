@@ -78,6 +78,7 @@
     "trigger": "搜索",
     "placeholder": "输入命令或关键词搜索…",
     "empty": "没有找到结果",
+    "failed": "搜索失败，请稍后再试",
     "typeToSearch": "输入关键词搜索任务和项目",
     "groups": {
       "pages": "页面",

@@ -73,6 +73,10 @@ export function ThreadMinimap({ threads, scroller }: { threads: MinimapThread[];
   const [visible, setVisible] = useState<Set<string>>(new Set());
   const [preview, setPreview] = useState<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 评论被删 / 折叠使 items 变短后，选中的序号可能越界：丢掉
+  useEffect(() => {
+    if (preview !== null && preview >= items.length) setPreview(null);
+  }, [items.length, preview]);
 
   // 哪些刻度对应的评论在屏幕上：滚动 / 内容长高时按位置重算
   useEffect(() => {
@@ -142,7 +146,7 @@ export function ThreadMinimap({ threads, scroller }: { threads: MinimapThread[];
     return [...seen.values()];
   };
   // 不画回复刻度时，提纲里选中回复点亮它所在讨论的刻度
-  const litTick = preview === null ? null : rail.includes(preview) ? preview : items.findIndex((it) => it.comment.id === items[preview].thread.root.id);
+  const litTick = preview === null ? null : rail.includes(preview) ? preview : items.findIndex((it) => it.comment.id === items[preview]?.thread.root.id);
 
   return (
     <div className="pointer-events-none absolute bottom-24 right-3 top-12 z-30 flex flex-col justify-center" data-find-ignore data-thread-minimap>

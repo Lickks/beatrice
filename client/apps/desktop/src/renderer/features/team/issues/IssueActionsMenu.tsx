@@ -29,7 +29,7 @@ import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
 import { PointAnchor, type ContextMenuState, type MenuPoint } from '../components/contextMenu';
-import { patchPins, usePinList } from '../query/pins';
+import { patchPins, refreshPins, usePinList } from '../query/pins';
 import type { TeamPinItem } from '../PinnedNav';
 import { localDate } from '../wakeups/model';
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
@@ -42,20 +42,34 @@ import { AssigneePicker, PRIORITIES, useStatusLabel, type HandoffChoice } from '
 import { useIssueWriter } from './runConfirm';
 import type { TeamIssue } from './types';
 
-/** 任务置顶（个人偏好）：和侧栏共用置顶缓存，别处置顶 / 取消时跟着变（pin:* 事件由实时同步失效） */
+/**
+ * 任务置顶（个人偏好）：和侧栏共用置顶缓存，别处置顶 / 取消时跟着变（pin:* 事件由实时同步失效）。
+ * 置顶列表没取到（loaded 为 false）时不知道当前是否已置顶，调用方禁用入口；一次只跑一个请求，连点不重发；
+ * 服务端说已置顶（team_pin_exists，别处刚置顶过）就刷新列表，不当失败。
+ */
 export function useIssuePin(spaceId: string, issueId: string) {
   const pins = usePinList(spaceId).data;
   const pin = pins?.find((p) => p.item_type === 'issue' && p.item_id === issueId) ?? null;
+  const inflight = useRef(false);
   const toggle = async () => {
-    if (pin) {
-      await teamApi.del(`/team/v1/pins/${pin.id}`);
-      patchPins(spaceId, (list) => list.filter((p) => p.id !== pin.id));
-    } else {
-      const created = await teamApi.post<TeamPinItem>(`/team/v1/spaces/${spaceId}/pins`, { item_type: 'issue', item_id: issueId });
-      patchPins(spaceId, (list) => (list.some((p) => p.id === created.id) ? list : [...list, created]));
+    if (!pins || inflight.current) return;
+    inflight.current = true;
+    try {
+      if (pin) {
+        await teamApi.del(`/team/v1/pins/${pin.id}`);
+        patchPins(spaceId, (list) => list.filter((p) => p.id !== pin.id));
+      } else {
+        const created = await teamApi.post<TeamPinItem>(`/team/v1/spaces/${spaceId}/pins`, { item_type: 'issue', item_id: issueId });
+        patchPins(spaceId, (list) => (list.some((p) => p.id === created.id) ? list : [...list, created]));
+      }
+    } catch (e) {
+      if (decodeTeamError(e).code !== 'team_pin_exists') throw e;
+      await refreshPins(spaceId);
+    } finally {
+      inflight.current = false;
     }
   };
-  return { pinned: Boolean(pin), toggle };
+  return { pinned: Boolean(pin), loaded: Boolean(pins), toggle };
 }
 
 const dayFromNow = (days: number) => {
@@ -215,7 +229,7 @@ function IssueMenuItems({
   const statusLabel = useStatusLabel();
   const dialog = useOptionalConfirmDialog();
   const flow = useIssueStatuses(catalog.spaceId, issue.project_id);
-  const { pinned, toggle } = useIssuePin(issue.space_id, issue.id);
+  const { pinned, loaded: pinsLoaded, toggle } = useIssuePin(issue.space_id, issue.id);
   const named = flow.workflow && !flow.workflow.is_default;
   const statuses = named ? flow.statuses : groupStatuses(catalog.statuses).flatMap((g) => g.statuses);
   const mark = (on: boolean) => on && <Check className="ml-auto h-3.5 w-3.5" />;
@@ -323,6 +337,7 @@ function IssueMenuItems({
       <DropdownMenuSeparator />
       <DropdownMenuItem
         className={MENU_ITEM_CLASS}
+        disabled={!pinsLoaded}
         onSelect={() => void toggle().catch((e) => toast.error(decodeTeamError(e).message))}
       >
         {pinned ? <PinOff size={14} /> : <Pin size={14} />}

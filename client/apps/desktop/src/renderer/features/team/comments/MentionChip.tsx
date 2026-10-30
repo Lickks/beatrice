@@ -18,7 +18,7 @@ import { teamPath } from '../nav';
 import { ProjectIcon } from '../projects/pickers';
 import { loadIssue, mentionCard } from './MentionHoverCard';
 
-export { resetMentionCacheForTest as resetIssueChipCacheForTest } from './MentionHoverCard';
+export { resetMentionCache as resetIssueChipCacheForTest } from './mentionCache';
 
 const PAGE: Partial<Record<MentionKind, string>> = {
   employee: 'employees',

@@ -111,7 +111,7 @@ export function AddSquadMemberDialog({
             <Input value={role} onChange={setRole} placeholder={t('addMember.rolePlaceholder')}
               ariaLabel={t('addMember.role')} maxLength={256} />
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="secondary" size="md" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
+              <Button type="button" variant="secondary" size="md" onClick={() => { reset(); onOpenChange(false); }}>{t('common.cancel')}</Button>
               <Button type="button" variant="cta" size="md" disabled={!picked || busy} loading={busy} onClick={() => void submit()}>
                 {t('addMember.add')}
               </Button>

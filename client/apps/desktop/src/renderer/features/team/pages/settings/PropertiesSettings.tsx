@@ -1,7 +1,7 @@
 /**
  * 设置·属性（照 Multica properties-tab）：任务的自定义字段。表格每行名称、类型、选项、说明，可筛选、显示已归档；
  * owner/admin 新建 / 编辑（名称、说明、单选多选的选项；类型建后不能改）/ 归档 / 恢复，成员只读。
- * 服务端没有删除（照 Multica 只归档），启用中的最多 20 个。
+ * 启用中的最多 20 个。
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
@@ -24,6 +24,7 @@ import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { LoadFailed } from '../../components/LoadStates';
 import { TeamTip } from '../../components/TeamTip';
 import { teamApi } from '../../api';
 import { useContextMenu } from '../../components/contextMenu';
@@ -342,7 +343,8 @@ export function PropertiesSettings() {
             </tbody>
           </table>
         )}
-        {!res.loading && rows.length === 0 && (
+        {res.loadError && <LoadFailed message={res.loadError.message} onRetry={refreshProperties} />}
+        {!res.loading && !res.loadError && rows.length === 0 && (
           <div className="px-4 py-10 text-center">
             <SlidersHorizontal size={20} className="mx-auto text-[var(--text-tertiary)]" />
             <p className="mt-2 text-13 font-medium">{query ? t('properties.noResults') : t('properties.empty')}</p>

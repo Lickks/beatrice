@@ -232,7 +232,7 @@ export function TeamSearch({
   const { theme, setTheme } = useTheme();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<{ query: string } & SearchResult>({ query: '', issues: [], projects: [] });
+  const [results, setResults] = useState<{ query: string; failed?: boolean } & SearchResult>({ query: '', issues: [], projects: [] });
   const [active, setActive] = useState(0);
   const [creating, setCreating] = useState<'issue' | 'project' | null>(null);
   const [members, setMembers] = useState<SpaceMember[]>([]);
@@ -248,7 +248,7 @@ export function TeamSearch({
       teamApi
         .get<SearchResult>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/search${qs({ q })}`)
         .then((r) => alive && setResults({ query: q, issues: r?.issues ?? [], projects: r?.projects ?? [] }))
-        .catch(() => alive && setResults({ query: q, issues: [], projects: [] }));
+        .catch(() => alive && setResults({ query: q, issues: [], projects: [], failed: true }));
     }, 150);
     return () => {
       alive = false;
@@ -484,7 +484,10 @@ export function TeamSearch({
                   </div>
                 </div>
               ))}
-              {query.trim() && !items.length && results.query === query.trim() && (
+              {results.failed && results.query === query.trim() && (
+                <p className="px-2 py-4 text-center text-sm text-[var(--text-tertiary)]">{t('search.failed')}</p>
+              )}
+              {query.trim() && !items.length && results.query === query.trim() && !results.failed && (
                 <p className="px-2 py-6 text-center text-sm text-[var(--text-tertiary)]">{t('search.empty')}</p>
               )}
               {!query.trim() && items.length <= 1 && (

@@ -72,20 +72,27 @@ export function ResourcesSection({
     } else {
       // 服务端不让改 AWB / SSH：编辑时跨类就先加新的、再删旧的（加失败旧的还在）
       await teamApi.post(`/team/v1/projects/${projectId}/resources`, input);
-      if (editing) await teamApi.del(`/team/v1/project-resources/${editing.id}`);
+      if (editing) {
+        // 新的已经加上：删旧的失败也要刷新并关弹窗（再点保存会重复添加），只提示旧项要手动删
+        await teamApi.del(`/team/v1/project-resources/${editing.id}`).catch(() => toast.error(t('resource.replaceDeleteFailed')));
+      }
     }
     onChanged();
     if (!editing) revealBottom(() => list.current, undefined, true);
   };
 
+  const [removing, setRemoving] = useState<string | null>(null);
   const remove = async (res: TeamProjectResource) => {
+    if (removing) return;
+    setRemoving(res.id);
     await teamApi
       .del(`/team/v1/project-resources/${res.id}`)
       .then(() => {
         toast.success(t('resource.removed'));
         onChanged();
       })
-      .catch((e: Error) => onError(e.message));
+      .catch((e: Error) => onError(e.message))
+      .finally(() => setRemoving(null));
   };
 
   return (
@@ -135,6 +142,7 @@ export function ResourcesSection({
                   <button
                     type="button"
                     aria-label={t('resource.remove')}
+                    disabled={removing !== null}
                     className="rounded p-1 text-[var(--text-secondary)] opacity-0 transition-opacity hover:bg-[var(--surface-hover)] focus-visible:opacity-100 group-hover/res:opacity-100"
                     onClick={() => void remove(res)}
                   >

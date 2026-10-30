@@ -105,6 +105,7 @@
     },
     "type": "리소스 유형",
     "removed": "리소스를 제거했습니다",
+    "replaceDeleteFailed": "새 리소스를 추가했지만 이전 리소스를 삭제하지 못했습니다. 직접 삭제해 주세요.",
     "lastFailure": "최근 가져오기 실패: {{reason}}",
     "discard": "이 리소스 제거",
     "done": "완료",

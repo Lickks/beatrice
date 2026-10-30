@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -49,7 +49,7 @@ import { TeamApiError } from '../api';
 import { ProjectDetailPage } from '../pages/ProjectDetailPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
-import { gitUrlProblem, resourceFailure, resourceTitle, runErrorDetail, splitGitUrlRef } from '../projects/model';
+import { gitUrlProblem, resourceFailure, resourceTitle, runErrorDetail, splitGitUrlRef, usePinnedProjects } from '../projects/model';
 import { ResourceDialog } from '../projects/ResourceDialog';
 
 const PROJECT = {
@@ -509,6 +509,25 @@ describe('ProjectDetailPage', () => {
     expect(api.post.mock.invocationCallOrder[0]).toBeLessThan(api.del.mock.invocationCallOrder[0]);
   });
 
+  it('跨类型编辑：加新的成功、删旧的失败，仍刷新并提示旧项要手动删，不抛错让弹窗留着重复添加', async () => {
+    respond('member');
+    api.post.mockResolvedValue({ id: 'r9' });
+    api.del.mockRejectedValue(new Error('boom'));
+    renderAt('/team/s1/projects/p1');
+    await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
+    const [, ssh] = screen.getAllByTestId('project-resource');
+    const before = api.get.mock.calls.length;
+    fireEvent.click(within(ssh).getByLabelText('resource.edit'));
+    const d = await screen.findByRole('dialog');
+    fireEvent.click(within(d).getByRole('radio', { name: 'resource.choice.git' }));
+    fireEvent.change(within(d).getByLabelText('resource.gitUrl'), { target: { value: 'https://gitlab.x/new.git' } });
+    fireEvent.click(within(d).getByText('action.save'));
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('resource.replaceDeleteFailed'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.post).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(api.get.mock.calls.length).toBeGreaterThan(before));
+  });
+
   it('removes a resource at once, without asking', async () => {
     respond('member');
     api.del.mockResolvedValue({ deleted: true });
@@ -859,5 +878,19 @@ describe('project resource helpers', () => {
     // 别的失败原因（数字员工自己出错）不算到资源头上
     expect(resourceFailure(broken, [run('Could not resolve host: a.invalid', { failure_reason: 'agent_error.unknown' })])).toBeUndefined();
     expect(resourceFailure({ kind: 'ssh', ref: { host_id: 'h', dir: '/srv/x' } }, [run('cd: /srv/x: No such file or directory')])).toBeTruthy();
+  });
+});
+
+describe('usePinnedProjects', () => {
+  it('同一个项目的置顶请求在途时再点不再发第二次', async () => {
+    respond();
+    api.post.mockReturnValue(new Promise(() => {}));
+    const { result } = renderHook(() => usePinnedProjects('s1'));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/pins'));
+    await act(async () => {
+      void result.current.toggle('p1');
+      void result.current.toggle('p1');
+    });
+    expect(api.post).toHaveBeenCalledTimes(1);
   });
 });

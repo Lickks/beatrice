@@ -652,7 +652,12 @@ const CommentCard = memo(function CommentCard({
       {/* 照 Multica 每条评论都能复制原文（Markdown）；复制链接没有：桌面端没有网页地址（ADR-0024 第 17 条） */}
       <DropdownMenuItem
         className={MENU_ITEM_CLASS}
-        onSelect={() => void navigator.clipboard.writeText(comment.content).then(() => toast.success(t('comment.copied')))}
+        onSelect={() =>
+          void navigator.clipboard
+            .writeText(comment.content)
+            .then(() => toast.success(t('comment.copied')))
+            .catch(() => toast.error(t('comment.copyFailed')))
+        }
       >
         <Copy className="h-3.5 w-3.5" />
         {t('comment.copy')}

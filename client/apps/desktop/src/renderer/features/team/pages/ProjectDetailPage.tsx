@@ -255,11 +255,11 @@ export function ProjectDetailPage() {
   }, [location.key, location.search, resources, failingResource]);
 
   // 打开着的项目被删：回项目列表（有旧数据的重取遇 404 / 403 才是被删，首次就取不到走「未找到」）
-  const hadProject = useRef(false);
+  const hadProject = useRef<string | null>(null);
   useEffect(() => {
-    if (project) hadProject.current = true;
-    else if (missing && hadProject.current) navigate(teamPath(spaceId, 'projects'));
-  }, [project, missing, spaceId, navigate]);
+    if (project) hadProject.current = projectId;
+    else if (missing && hadProject.current === projectId) navigate(teamPath(spaceId, 'projects'));
+  }, [project, missing, projectId, spaceId, navigate]);
 
   useEffect(() => {
     if (!created) return;
@@ -276,7 +276,9 @@ export function ProjectDetailPage() {
       setProject((cur) => (cur ? { ...cur, ...patch } : cur));
       try {
         const next = await teamApi.patch<TeamProject>(`/team/v1/projects/${projectId}`, patch);
-        setProject(next);
+        // 只合并本次改的字段：并发的几次 PATCH 乱序返回时，不会用旧响应盖掉别的字段的新值
+        const mine = Object.fromEntries(Object.keys(patch).map((k) => [k, next[k as keyof TeamProject]]));
+        setProject((cur) => (cur ? { ...cur, ...mine } : cur));
         return true;
       } catch (e) {
         const back = Object.fromEntries(Object.keys(patch).map((k) => [k, before?.[k as keyof TeamProject]]));
@@ -379,7 +381,7 @@ export function ProjectDetailPage() {
       )}
       <ProjectGoals spaceId={spaceId} projectId={projectId} />
       <Section title={t('field.description')}>
-        <ProjectDescription spaceId={spaceId} projectId={projectId} value={project.description ?? ''} onSaved={setProject} />
+        <ProjectDescription key={projectId} spaceId={spaceId} projectId={projectId} value={project.description ?? ''} onSaved={setProject} />
         <p className="mt-2 text-xs text-[var(--text-secondary)]">{t('detail.descriptionHint')}</p>
       </Section>
       <Card>

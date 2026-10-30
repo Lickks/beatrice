@@ -182,6 +182,8 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const invocable = Boolean(employee.can_invoke) && !archived;
   const tabs: DetailTab[] = ['overview', 'work', 'runs', 'instructions', 'skills', ...(manage ? (['workspace', 'env', 'ssh'] as DetailTab[]) : []), 'settings', 'history'];
   const updated = new Date(employee.updated_at);
+  // 地址里的 ?tab= 不在可见页签里（非管理员的 workspace）时显示概览
+  const current: DetailTab = tabs.includes(tab) ? tab : 'overview';
 
   return (
     <TeamPage
@@ -294,11 +296,11 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
             key={id}
             type="button"
             role="tab"
-            aria-selected={tab === id}
+            aria-selected={current === id}
             onClick={() => switchTab(id)}
             className={cn(
               '-mb-px shrink-0 border-b-2 px-2.5 py-2 text-sm text-[var(--text-secondary)]',
-              tab === id ? 'border-[var(--text-primary)] font-medium text-[var(--text-primary)]' : 'border-transparent hover:text-[var(--text-primary)]',
+              current === id ? 'border-[var(--text-primary)] font-medium text-[var(--text-primary)]' : 'border-transparent hover:text-[var(--text-primary)]',
             )}
           >
             {t(`tabs.${id}`)}
@@ -307,18 +309,18 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
       </nav>
       <div className="px-6 py-5">
         {/* 工位是三栏的文件浏览，撑满详情页宽度 */}
-        <div className={cn(TAB_BODY, tab === 'workspace' && 'max-w-none')}>
-          {tab === 'overview' && (
+        <div className={cn(TAB_BODY, current === 'workspace' && 'max-w-none')}>
+          {current === 'overview' && (
             <>
               <RunsOverview runs={runs} loaded={runsLoaded} spaceId={spaceId} onOpen={setTranscript} onShowAll={() => setTab('runs')} />
               <StartersCard employee={employee} />
               <EmployeeUsageCard employeeId={employee.id} />
             </>
           )}
-          {tab === 'work' && <WorkTab spaceId={spaceId} employeeId={employee.id} />}
-          {tab === 'runs' && <RunsTab runs={runs} loaded={runsLoaded} spaceId={spaceId} onOpen={setTranscript} />}
-          {tab === 'instructions' && <InstructionsTab employee={employee} onSaved={setEmployee} onDirtyChange={setDirty} />}
-          {tab === 'skills' && (
+          {current === 'work' && <WorkTab spaceId={spaceId} employeeId={employee.id} />}
+          {current === 'runs' && <RunsTab runs={runs} loaded={runsLoaded} spaceId={spaceId} onOpen={setTranscript} />}
+          {current === 'instructions' && <InstructionsTab employee={employee} onSaved={setEmployee} onDirtyChange={setDirty} />}
+          {current === 'skills' && (
             <>
               <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} canManage={manage} />
               <EmployeeMcpTab employee={employee} onSaved={setEmployee} />
@@ -326,15 +328,15 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
               {employee.mcp_config !== null && <McpCard employee={employee} onSaved={setEmployee} onDirtyChange={setDirty} />}
             </>
           )}
-          {tab === 'workspace' && manage && (
+          {current === 'workspace' && manage && (
             <Suspense fallback={null}>
               <EmployeeWorkspaceTab employee={employee} runId={focusRun} />
             </Suspense>
           )}
-          {tab === 'env' && manage && <EnvTab employee={employee} />}
-          {tab === 'ssh' && manage && <SshTab employee={employee} />}
-          {tab === 'history' && <RevisionsTab employeeId={employee.id} spaceId={spaceId} />}
-          {tab === 'settings' && <SettingsTab employee={employee} members={members} onSaved={setEmployee} onDirtyChange={setDirty} />}
+          {current === 'env' && manage && <EnvTab employee={employee} />}
+          {current === 'ssh' && manage && <SshTab employee={employee} />}
+          {current === 'history' && <RevisionsTab employeeId={employee.id} spaceId={spaceId} />}
+          {current === 'settings' && <SettingsTab employee={employee} members={members} onSaved={setEmployee} onDirtyChange={setDirty} />}
         </div>
       </div>
 

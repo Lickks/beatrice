@@ -15,7 +15,7 @@ import {
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Archive, ArrowDown, ArrowUp, GripVertical, MoreHorizontal, Pencil, Plus } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -346,6 +346,12 @@ export function StatusLibrary({
   const { t } = useTranslation('teamWorkflows');
   const { confirm } = useConfirmDialog();
   const [draft, setDraft] = useState<Draft | null>(null);
+  // 每个分类的 rows 引用只随 statuses 变：CategoryCard 靠它判断「服务端列表变了」，
+  // 每次渲染都换新数组会在保存途中把刚拖好的顺序重置回去
+  const rowsByCategory = useMemo(
+    () => new Map(CATEGORIES.map((c) => [c, statuses.filter((s) => s.category === c)])),
+    [statuses],
+  );
   const usage = (key: string) => workflows.filter((w) => !w.is_default && w.steps.some((s) => s.status_key === key)).length;
 
   const archive = async (s: TeamStatus) => {
@@ -378,7 +384,7 @@ export function StatusLibrary({
       </div>
       {canEdit && <p className="-mt-1 text-12 text-muted-foreground">{t('statuses.reorderHint')}</p>}
       {CATEGORIES.map((category) => {
-        const rows = statuses.filter((s) => s.category === category);
+        const rows = rowsByCategory.get(category)!;
         if (!rows.length) return null;
         return (
           <CategoryCard

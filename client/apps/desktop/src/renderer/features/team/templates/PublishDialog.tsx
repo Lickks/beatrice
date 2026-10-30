@@ -4,7 +4,7 @@
  * 底部写明哪些东西不会进模板。
  */
 import { ShieldOff, TriangleAlert } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -13,12 +13,14 @@ import { Input, Textarea } from '@/components/ui/input';
 import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
+import { LoadFailed } from '../components/LoadStates';
 import { Modal } from '../workflows/parts';
 import {
   addMissing,
   emptySelection,
   kindField,
   missingDeps,
+  normalizeKind,
   templatesApi,
   TEMPLATE_KINDS,
   type Dependency,
@@ -41,30 +43,50 @@ const LIST_PATH: Record<TemplateKind, string> = {
   goal: 'goals',
 };
 
+/** `template_incomplete` 的 `data.missing`（缺哪个、被谁引用）转成 addMissing 吃的依赖；认不出的类跳过 */
+function incompleteDeps(data: unknown): Dependency[] {
+  const list = (data as { missing?: unknown } | null)?.missing;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((m: Row) => {
+    const by = (m?.required_by ?? {}) as Row;
+    const kind = normalizeKind(m?.kind);
+    const byKind = normalizeKind(by.kind);
+    if (!kind || !byKind || !text(m.id)) return [];
+    return [{ kind: byKind, id: text(by.id), name: text(by.name), needs: [{ kind, id: text(m.id), name: text(m.name) || text(m.id) }] }];
+  });
+}
+
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
 const nameOf = (r: Row) => text(r.name) || text(r.title) || text(r.id);
 
-/** 取本空间六类东西（取不到的类当空，比如目标还没上线），并算出依赖 */
+/** 取本空间六类东西，并算出依赖；任何一类取不到整体算失败（`failed`），由调用方显示重试 */
 function useSpaceCatalog(spaceId: string, open: boolean) {
   const [lists, setLists] = useState<Record<TemplateKind, Row[]> | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!open) return;
     let alive = true;
+    setLists(null);
+    setFailed(false);
     const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
     void Promise.all(
       TEMPLATE_KINDS.map((kind) =>
         teamApi
           .get<Row[]>(`${base}/${LIST_PATH[kind]}`)
-          .then((rows) => (Array.isArray(rows) ? rows.filter((r) => r && !r.archived_at) : []))
-          .catch(() => []),
+          .then((rows) => (Array.isArray(rows) ? rows.filter((r) => r && !r.archived_at) : [])),
       ),
-    ).then((all) => {
-      if (alive) setLists(Object.fromEntries(TEMPLATE_KINDS.map((k, i) => [k, all[i]])) as Record<TemplateKind, Row[]>);
-    });
+    ).then(
+      (all) => {
+        if (alive) setLists(Object.fromEntries(TEMPLATE_KINDS.map((k, i) => [k, all[i]])) as Record<TemplateKind, Row[]>);
+      },
+      () => alive && setFailed(true),
+    );
     return () => {
       alive = false;
     };
-  }, [spaceId, open]);
+  }, [spaceId, open, attempt]);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   return useMemo(() => {
     const options = Object.fromEntries(
@@ -89,8 +111,8 @@ function useSpaceCatalog(spaceId: string, open: boolean) {
       if (r.owner_type === 'employee') add('goal', r, employee(id));
       else if (r.owner_type === 'squad' && squadName.has(id)) add('goal', r, [{ kind: 'squad', id, name: squadName.get(id)! }]);
     }
-    return { loading: !lists, options, deps };
-  }, [lists]);
+    return { loading: !lists && !failed, failed, retry, options, deps };
+  }, [lists, failed, retry]);
 }
 
 export function PublishDialog({
@@ -105,7 +127,7 @@ export function PublishDialog({
   onPublished?: () => void;
 }) {
   const { t } = useTranslation('teamTemplates');
-  const { loading, options, deps } = useSpaceCatalog(spaceId, open);
+  const { loading, failed, retry, options, deps } = useSpaceCatalog(spaceId, open);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [selection, setSelection] = useState<Selection>(emptySelection);
@@ -141,7 +163,12 @@ export function PublishDialog({
       close(false);
     } catch (e) {
       const err = decodeTeamError(e);
-      setError(t(`errors.${err.code}`, { defaultValue: t('errors.generic') }));
+      const lacks = err.code === 'template_incomplete' ? incompleteDeps(err.data) : [];
+      if (lacks.length) {
+        // 服务端算出缺的依赖：直接勾上，提示缺了谁，用户确认后再发布一次
+        setSelection((s) => addMissing(s, lacks));
+        setError(t('errors.template_incomplete', { names: lacks.flatMap((d) => d.needs.map((n) => n.name)).join('、') }));
+      } else setError(t(`errors.${err.code}`, { defaultValue: t('errors.generic') }));
     } finally {
       setBusy(false);
     }
@@ -158,6 +185,8 @@ export function PublishDialog({
 
       {loading ? (
         <p className="text-13 text-[var(--text-secondary)]">{t('loading')}</p>
+      ) : failed ? (
+        <LoadFailed onRetry={retry} />
       ) : TEMPLATE_KINDS.every((k) => options[k].length === 0) ? (
         <p className="text-13 text-[var(--text-secondary)]">{t('publish.nothing')}</p>
       ) : (

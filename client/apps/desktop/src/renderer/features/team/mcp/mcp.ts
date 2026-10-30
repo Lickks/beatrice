@@ -40,7 +40,8 @@ export interface LocalMcpServer {
   enabled: boolean;
 }
 
-export const MCP_NAME_RE = /^[A-Za-z0-9_-]+$/;
+/** `mcpServers` 是平铺写法里的容器键，不能当 server 名 */
+export const MCP_NAME_RE = /^(?!mcpServers$)[A-Za-z0-9_-]+$/;
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);

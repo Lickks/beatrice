@@ -59,7 +59,9 @@
   "steps": {
     "loading": "正在讀取步驟…",
     "none": "這一輪沒有中間步驟",
-    "details": "查看詳情"
+    "details": "查看詳情",
+    "failed": "讀取步驟失敗",
+    "retry": "重試"
   },
   "stage": {
     "retrying": "正在重試",

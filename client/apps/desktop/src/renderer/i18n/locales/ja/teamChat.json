@@ -59,7 +59,9 @@
   "steps": {
     "loading": "Loading steps…",
     "none": "No intermediate steps in this turn",
-    "details": "View details"
+    "details": "View details",
+    "failed": "ステップを読み込めませんでした",
+    "retry": "再試行"
   },
   "stage": {
     "retrying": "Retrying",

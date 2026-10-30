@@ -105,6 +105,7 @@
     },
     "type": "资源类型",
     "removed": "已移除资源",
+    "replaceDeleteFailed": "已添加新项，但旧项删除失败，请手动移除旧项",
     "lastFailure": "最近一次拉取失败：{{reason}}",
     "discard": "移除此资源",
     "done": "完成",

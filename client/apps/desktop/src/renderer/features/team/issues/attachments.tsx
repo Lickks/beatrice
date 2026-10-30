@@ -66,17 +66,27 @@ function toBase64(file: File): Promise<string> {
   });
 }
 
-export async function uploadFiles(spaceId: string, files: File[]): Promise<UploadedBlob[]> {
+/** 逐个上传；传了 onFail 时单个失败只通知调用方、继续传后面的，已传好的照常返回；不传则第一个失败就抛 */
+export async function uploadFiles(
+  spaceId: string,
+  files: File[],
+  onFail?: (file: File, error: unknown) => void,
+): Promise<UploadedBlob[]> {
   const out: UploadedBlob[] = [];
   for (const file of files) {
-    const blob = await teamApi.upload<UploadedBlob>(spaceId, {
-      filename: file.name,
-      contentType: file.type || 'application/octet-stream',
-      base64: await toBase64(file),
-    });
-    // 刚传的图直接拿本机文件做缩略图，不从服务端读回来
-    rememberLocalBlob(blob.id, file);
-    out.push(blob);
+    try {
+      const blob = await teamApi.upload<UploadedBlob>(spaceId, {
+        filename: file.name,
+        contentType: file.type || 'application/octet-stream',
+        base64: await toBase64(file),
+      });
+      // 刚传的图直接拿本机文件做缩略图，不从服务端读回来
+      rememberLocalBlob(blob.id, file);
+      out.push(blob);
+    } catch (e) {
+      if (!onFail) throw e;
+      onFail(file, e);
+    }
   }
   return out;
 }

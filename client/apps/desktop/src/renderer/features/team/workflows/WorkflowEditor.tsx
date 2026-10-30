@@ -47,6 +47,8 @@ import {
   type Workflow,
   type WorkflowStep,
 } from './model';
+import { teamQueryClient } from '../query/client';
+import { issueWorkflowKeys } from '../query/queries';
 import { Modal, Picker, StatusDot, StatusLabel, errorText } from './parts';
 import { useStatusLabel } from '../issues/pickers';
 import type { WorkflowData } from './useWorkflowData';
@@ -186,8 +188,12 @@ export function WorkflowEditor({
   const [preview, setPreview] = useState<WorkflowStep | null>(null);
 
   const dirty = !workflowId || JSON.stringify(draft) !== JSON.stringify(baseline);
-  const columns = columnsOf(draft);
-  const targetKeys = columns.flatMap((c) => ('status_key' in c ? [c.status_key] : []));
+  // 引用稳定：WorkflowMappingDialog 靠它重算映射，每次渲染换新数组会把用户刚选的映射重置
+  const targetKeys = useMemo(
+    () => columnsOf(draft).flatMap((c) => ('status_key' in c ? [c.status_key] : [])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- columnsOf 只读这三项
+    [draft.backlog, draft.blocked, draft.middle],
+  );
   const middleKeys = draft.middle.flatMap((c) => ('status_key' in c ? [c.status_key] : []));
   const addable = statuses.map((s) => s.key).filter((k) => !isFixed(k) && !middleKeys.includes(k));
   const usedBy = saved ? projects.filter((p) => saved.project_ids.includes(p.id)) : [];
@@ -219,6 +225,9 @@ export function WorkflowEditor({
       } else {
         const created = await teamApi.post<Workflow>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/workflows`, body);
         toast.success(t('editor.created'));
+        // 先把新建的写进列表缓存再跳转：编辑器按 id 在缓存里找，等重取回来之前会闪「未找到」
+        teamQueryClient.setQueryData<Workflow[]>(issueWorkflowKeys.list(spaceId),
+          (old) => [...(old ?? []).filter((w) => w.id !== created.id), created]);
         data.reload();
         onOpen({ id: created.id });
       }
@@ -233,14 +242,17 @@ export function WorkflowEditor({
     }
   };
 
+  const [removing, setRemoving] = useState(false);
   const remove = async () => {
-    if (!workflowId) return;
+    if (!workflowId || removing) return;
+    setRemoving(true);
     try {
       await teamApi.del(`/team/v1/workflows/${encodeURIComponent(workflowId)}`);
       toast.success(t('settings.deleted'));
       onBack();
     } catch (err) {
       toast.error(errorText(t, err));
+      setRemoving(false);
     }
   };
 
@@ -370,7 +382,7 @@ export function WorkflowEditor({
             {workflowId && !isDefault && (
               <TeamTip text={usedBy.length > 0 ? t('settings.deleteInUse') : null}>
                 <span className="inline-flex">
-                  <Button variant="secondary" size="sm" tone="danger" disabled={usedBy.length > 0}
+                  <Button variant="secondary" size="sm" tone="danger" disabled={usedBy.length > 0 || removing}
                     onClick={() => void remove()}>
                     <Trash2 size={14} className="mr-1" />
                     {t('settings.delete')}

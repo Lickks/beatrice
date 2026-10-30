@@ -117,6 +117,19 @@ describe('PullRequestsSection', () => {
     expect(api.del).toHaveBeenCalledWith('/team/v1/issues/i1/pull-requests/pr1');
   });
 
+  it('同一条 MR 取消关联在途时再点不再发第二次 DELETE', async () => {
+    api.get.mockResolvedValue(PRS);
+    api.del.mockReturnValue(new Promise(() => {}));
+    renderSection();
+    await screen.findByText('Fix login');
+    openMenu(screen.getAllByRole('button', { name: 'pr.rowMenu' })[0]);
+    fireEvent.click(await screen.findByText('pr.unlink'));
+    await waitFor(() => expect(api.del).toHaveBeenCalledTimes(1));
+    openMenu(screen.getAllByRole('button', { name: 'pr.rowMenu' })[0]);
+    fireEvent.click(await screen.findByText('pr.unlink'));
+    expect(api.del).toHaveBeenCalledTimes(1);
+  });
+
   it('移除关联后提示「已移除」并给撤销，撤销用 pull_request_id 重新关联', async () => {
     api.get.mockResolvedValue(PRS);
     api.del.mockResolvedValue({ ...PRS, pull_requests: [PRS.pull_requests[1]] });

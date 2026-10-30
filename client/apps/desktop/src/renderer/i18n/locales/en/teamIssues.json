@@ -364,7 +364,8 @@
     "showLog": "View log",
     "hideLog": "Hide log",
     "copy": "Copy",
-    "copied": "Comment copied"
+    "copied": "Comment copied",
+    "copyFailed": "Copy failed"
   },
   "mention": {
     "label": "Mention",

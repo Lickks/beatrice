@@ -94,7 +94,8 @@ export function issueAutolink(mentionNode: string, resolve: { current: IssueRefR
               }
               const removed = tr.getMeta(META_REMOVE) as number[] | undefined;
               if (removed) pending = pending.filter((c) => !removed.includes(c.key));
-              if (tr.docChanged && !removed && !tr.getMeta('preventUpdate')) {
+              // 撤销 / 重做把编号恢复成纯文本是用户的意思，不再替它换成 chip
+              if (tr.docChanged && !removed && !tr.getMeta('preventUpdate') && !tr.getMeta('history$')) {
                 const fresh = fromUserEdit(tr, next);
                 if (fresh.length) pending = [...pending, ...fresh.map((c) => ({ ...c, key: seq++ }))];
               }
@@ -136,13 +137,20 @@ export function issueAutolink(mentionNode: string, resolve: { current: IssueRefR
                   if (results.has(c.identifier)) ready = true;
                   else if (!inFlight.has(c.identifier)) {
                     inFlight.add(c.identifier);
-                    void fn(c.identifier)
-                      .catch(() => null)
-                      .then((hit) => {
+                    void fn(c.identifier).then(
+                      (hit) => {
                         results.set(c.identifier, hit ?? null);
                         inFlight.delete(c.identifier);
                         schedule();
-                      });
+                      },
+                      () => {
+                        // 查询失败不记结果（下次再打同一编号还会重查），只放弃这次等着的几段
+                        inFlight.delete(c.identifier);
+                        if (destroyed) return;
+                        const keys = (key.getState(view.state)?.pending ?? []).filter((p) => p.identifier === c.identifier).map((p) => p.key);
+                        if (keys.length) view.dispatch(view.state.tr.setMeta(META_REMOVE, keys));
+                      },
+                    );
                   }
                 }
                 if (ready) schedule();

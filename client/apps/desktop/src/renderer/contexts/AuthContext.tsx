@@ -13,6 +13,9 @@ import { useTranslation } from 'react-i18next';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { clearWorkersCache } from '@/features/cc-agent/hooks/useWorkers';
 import { commentDrafts } from '@/features/team/comments/drafts';
+import { resetMentionCache } from '@/features/team/comments/mentionCache';
+import { resetEmployeeProfileCache } from '@/features/team/employees/EmployeeProfileCard';
+import { teamQueryClient } from '@/features/team/query/client';
 import { setSelectedMachineOwner } from '@/features/device-link/selectedMachineStore';
 import { createLogger } from '@/lib/logger';
 import { toast } from '@/lib/toast';
@@ -117,6 +120,13 @@ function publishDataOwnerGeneration(
   setDataOwnerGeneration(dataOwnerId, ownerGeneration);
   setSelectedMachineOwner(dataOwnerId);
   if (previousOwnerId !== dataOwnerId) invalidateProvidersSnapshot();
+}
+
+/** 换账号 / 登出：Team 的查询缓存和模块级缓存属于上一个账号，全部丢掉 */
+function clearTeamCaches() {
+  teamQueryClient.clear();
+  resetMentionCache();
+  resetEmployeeProfileCache();
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -285,6 +295,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         pendingOwnerProjectionRef.current = false;
         sessionsStore.reset();
         clearWorkersCache();
+        clearTeamCaches();
       }
       // Any renderer may receive the rollback projection before the initiating
       // IPC promise rejects. Reconcile without consuming the operation marker;
@@ -434,6 +445,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         activeUserIdRef.current = null;
         sessionsStore.reset();
         clearWorkersCache();
+        clearTeamCaches();
         commentDrafts.clearAll();
         setUser(null);
         setMode('signed-out');
@@ -473,6 +485,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await runDataOwnerBoundary(() => authServiceRef.current!.logout());
     sessionsStore.reset();
     clearWorkersCache();
+    clearTeamCaches();
     commentDrafts.clearAll();
   }, [runDataOwnerBoundary]);
 

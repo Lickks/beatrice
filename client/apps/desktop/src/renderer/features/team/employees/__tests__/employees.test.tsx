@@ -679,7 +679,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect(api.get).toHaveBeenCalledWith(expect.stringContaining('include_chats=true'));
     const chatRow = document.querySelector('tr[data-run-id="r-chat"]') as HTMLElement;
     // 窄窗口时收起的「触发方式 · tokens」在标题下一行
-    expect(chatRow.textContent).toContain('trigger.chat · — tokens');
+    expect(chatRow.textContent).toContain('trigger.chat · runs.tokensInline');
     fireEvent.click(within(chatRow).getByText('排查测试'));
     expect(screen.queryByRole('dialog', { name: 'transcript' })).toBeNull();
     await waitFor(() => expect(router.state.location.pathname).toBe('/team/s1/chat'));

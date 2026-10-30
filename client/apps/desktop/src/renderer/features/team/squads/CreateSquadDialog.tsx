@@ -121,6 +121,8 @@ export function CreateSquadDialog({
 
   return (
     <Dialog.Root open={open} onOpenChange={(next) => {
+      // 提交中不能关：关掉会清空表单，而小队还在建
+      if (!next && busy) return;
       if (!next) reset();
       onOpenChange(next);
     }}>
@@ -224,7 +226,7 @@ export function CreateSquadDialog({
               {error && <p className="text-13 text-[var(--error-fg)]" role="alert">{error}</p>}
             </div>
             <div className="flex shrink-0 justify-end gap-2 px-6 pb-5 pt-3">
-              <Button type="button" variant="secondary" size="md" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
+              <Button type="button" variant="secondary" size="md" disabled={busy} onClick={() => { reset(); onOpenChange(false); }}>{t('common.cancel')}</Button>
               <Button type="submit" variant="cta" size="md" disabled={!canSubmit} loading={busy}>{t('create.submit')}</Button>
             </div>
           </form>

@@ -56,14 +56,19 @@ export function useMentionPicker({ spaceId, issueId, placement = 'above' }: { sp
       return;
     }
     const query = mention.query;
+    // 词变了 / 弹层关了：在路上的旧请求回来后不再写进候选
+    let alive = true;
     const h = setTimeout(() => {
       teamApi
         .get<{ issues: TeamIssue[] }>(`/team/v1/spaces/${spaceId}/issues?q=${encodeURIComponent(query)}&limit=5`)
-        .then((r) => setIssueHits(r.issues ?? []))
-        .catch(() => setIssueHits([]))
-        .finally(() => setHitsFor(query));
+        .then((r) => alive && setIssueHits(r.issues ?? []))
+        .catch(() => alive && setIssueHits([]))
+        .finally(() => alive && setHitsFor(query));
     }, 200);
-    return () => clearTimeout(h);
+    return () => {
+      alive = false;
+      clearTimeout(h);
+    };
   }, [mention, spaceId]);
 
   const options = useMemo<MentionOption[]>(() => {
@@ -104,6 +109,8 @@ export function useMentionPicker({ spaceId, issueId, placement = 'above' }: { sp
     return orderMentionOptions([...all.slice(0, 12 - things.length), ...things], q);
   }, [mention, catalog, issueHits, issueId, t]);
   const searching = Boolean(mention?.query) && hitsFor !== mention?.query;
+  // 候选变少时（搜索回来、成员变动）active 可能越界：用夹过的下标
+  const activeIndex = Math.min(active, Math.max(options.length - 1, 0));
 
   const insert = (o: MentionOption) => {
     if (!mention) return;
@@ -118,13 +125,13 @@ export function useMentionPicker({ spaceId, issueId, placement = 'above' }: { sp
   /** 弹层开着时吃掉上下 / Enter / Tab / Esc；返回 true 表示处理掉了 */
   const onKeyDown = (e: KeyboardEvent): boolean => {
     if (!mention || !options.length || isImeComposing(e)) return false;
-    const moved = movePicker(e, active, options.length);
+    const moved = movePicker(e, activeIndex, options.length);
     if (moved !== null) {
       setActive(moved);
       return true;
     }
     if ((e.key === 'Enter' && !e.metaKey && !e.ctrlKey) || e.key === 'Tab') {
-      insert(options[active]);
+      insert(options[activeIndex]);
       return true;
     }
     if (e.key === 'Escape') {
@@ -158,9 +165,9 @@ export function useMentionPicker({ spaceId, issueId, placement = 'above' }: { sp
               <button
                 type="button"
                 role="option"
-                aria-selected={i === active}
+                aria-selected={i === activeIndex}
                 title={o.hint ? `${o.label} · ${o.hint}` : o.label}
-                className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm', i === active && 'bg-[var(--surface-hover)]', closed && 'opacity-60')}
+                className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm', i === activeIndex && 'bg-[var(--surface-hover)]', closed && 'opacity-60')}
                 onMouseDown={(e) => {
                   e.preventDefault();
                   insert(o);
@@ -195,5 +202,5 @@ export function useMentionPicker({ spaceId, issueId, placement = 'above' }: { sp
       </div>
     ) : null;
 
-  return { editor, trigger, mention, active, options, onTrigger, onKeyDown, popup, setTrigger };
+  return { editor, trigger, mention, active: activeIndex, options, onTrigger, onKeyDown, popup, setTrigger };
 }

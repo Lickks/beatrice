@@ -18,6 +18,7 @@ import {
   projectListOptions,
   propertyKeys,
   propertyListOptions,
+  squadAllListOptions,
   squadListOptions,
   statusListOptions,
   workspaceKeys,
@@ -83,6 +84,7 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
   const membersQ = useQuery(memberListOptions(spaceId), teamQueryClient);
   const employeesQ = useQuery(employeeListOptions(spaceId), teamQueryClient);
   const squadsQ = useQuery(squadListOptions(spaceId), teamQueryClient);
+  const allSquadsQ = useQuery(squadAllListOptions(spaceId), teamQueryClient);
   const projectsQ = useQuery(projectListOptions(spaceId), teamQueryClient);
   const frequencyQ = useQuery(assigneeFrequencyOptions(spaceId), teamQueryClient);
 
@@ -109,6 +111,7 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
   const members = (membersQ.data ?? NONE) as TeamMember[];
   const allEmployees = employeesQ.data;
   const allSquads = squadsQ.data;
+  const namedSquads = allSquadsQ.data;
   const frequencyRows = frequencyQ.data;
   const employees = useMemo(() => (allEmployees ?? NONE).filter((e) => !e.archived_at) as TeamEmployeeLite[], [allEmployees]);
   const squads = useMemo(() => (allSquads ?? NONE).filter((s) => !s.archived_at), [allSquads]);
@@ -121,8 +124,9 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
     const statusMap = new Map(statuses.map((s) => [s.key, s]));
     const names = new Map<string, string>();
     for (const m of members) names.set(`member:${m.user_id}`, m.display_name || m.username);
-    for (const e of employees) names.set(`employee:${e.id}`, e.name);
-    for (const s of squads) names.set(`squad:${s.id}`, s.name);
+    // 名字表用含已归档的全量：归档员工 / 小队负责的任务、旧提及仍要显示名字；选择器只给未归档的
+    for (const e of allEmployees ?? NONE) names.set(`employee:${e.id}`, e.name);
+    for (const s of namedSquads ?? allSquads ?? NONE) names.set(`squad:${s.id}`, s.name);
     return {
       spaceId,
       statuses,
@@ -139,7 +143,7 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
       status: (key: string) => statusMap.get(key),
       actorName: (type, id) => (type && id ? (names.get(`${type}:${id}`) ?? '') : ''),
     };
-  }, [spaceId, statuses, labelsQ.data, propertiesQ.data, members, employees, squads, projectsQ.data, frequency, loaded, refresh, meId]);
+  }, [spaceId, statuses, labelsQ.data, propertiesQ.data, members, employees, squads, allEmployees, allSquads, namedSquads, projectsQ.data, frequency, loaded, refresh, meId]);
 }
 
 export function IssueCatalogProvider({ spaceId, children }: { spaceId: string; children: ReactNode }) {

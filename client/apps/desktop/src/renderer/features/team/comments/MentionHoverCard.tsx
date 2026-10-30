@@ -17,12 +17,8 @@ import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { toast } from '@/lib/toast';
 
 import { TeamTip } from '../components/TeamTip';
-import { teamApi } from '../api';
 import { useHoverOpen } from '../components/HoverCard';
-import {
-  EmployeeProfileCard,
-  resetEmployeeCardCacheForTest,
-} from '../employees/EmployeeProfileCard';
+import { EmployeeProfileCard } from '../employees/EmployeeProfileCard';
 import { useIssueCatalog } from '../issues/catalog';
 import { isOverdue } from '../issues/DatePicker';
 import { PriorityIcon, StatusIcon } from '../issues/icons';
@@ -31,32 +27,12 @@ import type { TeamIssue } from '../issues/types';
 import { MemberProfileCard } from '../members/MemberBits';
 import { ProjectIcon } from '../projects/pickers';
 import type { TeamProject } from '../projects/model';
-
-// ponytail: 同一对象 30 秒内只取一次，不跟实时事件失效；要秒级跟上改名再接 issue:updated
-const TTL_MS = 30_000;
-const cache = new Map<string, { at: number; promise: Promise<unknown> }>();
-
-function cached<T>(path: string): Promise<T | null> {
-  const hit = cache.get(path);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.promise as Promise<T | null>;
-  const promise = Promise.resolve()
-    .then(() => teamApi.get<T & { id?: string }>(path))
-    .then((v) => (v?.id ? v : null))
-    .catch(() => null);
-  cache.set(path, { at: Date.now(), promise });
-  return promise;
-}
+import { cached } from './mentionCache';
 
 export const loadIssue = (id: string) =>
   cached<TeamIssue>(`/team/v1/issues/${encodeURIComponent(id)}`);
 const loadProject = (id: string) =>
   cached<TeamProject>(`/team/v1/projects/${encodeURIComponent(id)}`);
-
-/** 测试用 */
-export function resetMentionCacheForTest() {
-  cache.clear();
-  resetEmployeeCardCacheForTest();
-}
 
 function useLoaded<T>(load: () => Promise<T | null>, key: string): T | null | undefined {
   const [value, setValue] = useState<T | null | undefined>(undefined);

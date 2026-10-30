@@ -133,6 +133,13 @@ export const squadListOptions = (spaceId: string) =>
     queryFn: async () => array(await teamApi.get<TeamSquadLite[]>(`${base(spaceId)}/squads`)),
     enabled: !!spaceId,
   });
+/** 含已归档小队，只给名字表用（归档小队负责的任务、旧评论里的提及仍要显示名字）；key 带 workspaceKeys.squads 前缀，小队事件一起失效 */
+export const squadAllListOptions = (spaceId: string) =>
+  queryOptions({
+    queryKey: [...workspaceKeys.squads(spaceId), 'all'] as const,
+    queryFn: async () => array(await teamApi.get<TeamSquadLite[]>(`${base(spaceId)}/squads?include_archived=true`)),
+    enabled: !!spaceId,
+  });
 export const projectListOptions = (spaceId: string) =>
   queryOptions({
     queryKey: projectKeys.list(spaceId),

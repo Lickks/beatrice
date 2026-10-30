@@ -279,6 +279,8 @@ function InboxRow({
       aria-current={selected || undefined}
       onClick={onSelect}
       onKeyDown={(e) => {
+        // 行内按钮（标已读 / 归档）自己处理回车和空格，不当成选中这一行
+        if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onSelect();

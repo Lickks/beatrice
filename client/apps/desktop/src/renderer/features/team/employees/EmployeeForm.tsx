@@ -22,6 +22,7 @@ import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { LoadFailed } from '../components/LoadStates';
 import { InstructionsEditor } from '../components/InstructionsEditor';
 import { StarterList, useShownStarters } from '../chat/StarterList';
 import { teamQueryClient } from '../query/client';
@@ -452,18 +453,23 @@ export function ConcurrencyInput({
   onChange: (v: number) => void;
 }) {
   const { t } = useTranslation('teamEmployees');
+  // 输入框里的文字单独存：允许先清空再输新数字，离开输入框时回到当前有效值
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
   return (
     <input
       type="number"
       aria-label={t('form.concurrency')}
       min={MIN_CONCURRENT}
       max={MAX_CONCURRENT}
-      value={value}
+      value={text}
       disabled={disabled}
       onChange={(e) => {
+        setText(e.target.value);
         const n = Math.round(Number(e.target.value));
-        if (Number.isFinite(n)) onChange(Math.min(MAX_CONCURRENT, Math.max(MIN_CONCURRENT, n)));
+        if (e.target.value.trim() !== '' && Number.isFinite(n)) onChange(Math.min(MAX_CONCURRENT, Math.max(MIN_CONCURRENT, n)));
       }}
+      onBlur={() => setText(String(value))}
       className={cn(
         FIELD_CLASS,
         'h-8 w-24 border border-[var(--border-default)] px-3 text-13 outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60',
@@ -570,9 +576,11 @@ export function SkillChecklist({
   onChange: (ids: string[]) => void;
 }) {
   const { t } = useTranslation('teamEmployees');
-  const { data, isPending: loading } = useQuery(skillListOptions(spaceId), teamQueryClient);
+  const { data, isPending: loading, isError, refetch } = useQuery(skillListOptions(spaceId), teamQueryClient);
   const [query, setQuery] = useState('');
   const skills = data ?? [];
+  // 一次都没取到时不能显示成「还没有 skill」
+  if (isError && data === undefined) return <LoadFailed onRetry={() => void refetch()} />;
   if (!loading && skills.length === 0) return <p className="text-13 text-[var(--text-secondary)]">{t('form.skillsEmpty')}</p>;
   const toggle = (id: string) => onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
   const shown = filterSkills(skills, query);

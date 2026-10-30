@@ -20,6 +20,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
+import { LoadFailed } from '../components/LoadStates';
 import { useBackLink, type BackLink } from '../components/backLink';
 import { revealBottom } from '../components/scrollFollow';
 import { TeamPage } from '../components/TeamPage';
@@ -103,7 +104,9 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   const me = useTeamMe();
   const query = useQuery(goalDetailOptions(spaceId, goalId), teamQueryClient);
   const goal: GoalDetail | null = query.data ?? null;
-  const missing = goal === null && query.isError;
+  const failure = goal === null && query.isError ? decodeTeamError(query.error) : null;
+  /** 只有 404 / 403 才是「不存在」；断网 / 服务端出错给「重试」 */
+  const missing = failure?.status === 404 || failure?.status === 403;
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [comment, setComment] = useState('');
@@ -164,6 +167,13 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
     return (
       <TeamPage title={crumb}>
         <p className="p-6 text-sm text-[var(--text-secondary)]">{t('detail.notFound')}</p>
+      </TeamPage>
+    );
+  }
+  if (failure) {
+    return (
+      <TeamPage title={crumb}>
+        <LoadFailed message={failure.message} onRetry={() => void query.refetch()} />
       </TeamPage>
     );
   }

@@ -205,7 +205,8 @@ export function ScheduleEditor({ spaceId, value, onChange }: {
     if (next.repeat !== 'custom') onChange({ ...value, cron: toCron(next) });
   };
   const setCron = (cron: string) => {
-    setParts(fromCron(cron));
+    // 已在自定义里就留在自定义：输入中间值恰好能解析成预设时，输入框不能被卸载
+    setParts(parts.repeat === 'custom' ? { ...fromCron(cron), repeat: 'custom' } : fromCron(cron));
     onChange({ ...value, cron });
   };
 

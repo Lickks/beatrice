@@ -115,6 +115,19 @@ describe('sub-issue rows edit in place', () => {
     await waitFor(() => expect(patch).toHaveBeenCalledWith('/team/v1/issues/c1', { assignee_type: 'member', assignee_id: 'u2' }));
   });
 
+  it('a failed edit on one row rolls back only that row, another row still saving keeps its value', async () => {
+    patch.mockImplementation((path: string) => (path.endsWith('/c1') ? new Promise(() => {}) : Promise.reject(new Error('nope'))));
+    renderSub();
+    fireEvent.click(within(row('c1')).getByRole('button', { name: 'field.assignee' }));
+    fireEvent.click(await screen.findByText('Bob'));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/team/v1/issues/c1', expect.anything()));
+    fireEvent.click(within(row('c2')).getByRole('button', { name: 'field.assignee' }));
+    fireEvent.click(await screen.findByText('Bob'));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/team/v1/issues/c2', expect.anything()));
+    await waitFor(() => expect(within(row('c2')).queryByTitle('Bob')).toBeNull());
+    expect(within(row('c1')).queryByTitle('Bob')).not.toBeNull();
+  });
+
   it('opens the sub-issue when the title is clicked', () => {
     renderSub();
     fireEvent.click(within(row('c2')).getByText('child c2'));

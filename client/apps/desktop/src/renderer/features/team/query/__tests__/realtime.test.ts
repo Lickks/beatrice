@@ -35,7 +35,10 @@ describe('前缀映射', () => {
   it.each([
     ['status:updated', [['issue-statuses', 'S'], ['issue-workflows', 'S']]],
     ['workflow:updated', [['issue-statuses', 'S'], ['issue-workflows', 'S'], ['projects', 'S']]],
-    ['label:created', [['labels', 'S']]],
+    // 标签改名 / 改色 / 删除，任务行和任务详情上的标签跟着变
+    ['label:created', [['labels', 'S'], ['issues', 'S', 'list'], ['issue-detail']]],
+    // 任务上加 / 去标签：任务列表由别处的规则重取，这里补上标签列表里每个标签的任务数
+    ['issue_labels:changed', [['issues', 'S', 'list'], ['issues', 'S', 'facets'], ['labels', 'S']]],
     ['property:updated', [['properties', 'S']]],
     ['squad:updated', [['workspaces', 'S', 'squads']]],
     ['inbox:new', [['inbox', 'unread-summary'], ['inbox', 'S']]],
@@ -62,9 +65,9 @@ describe('前缀映射', () => {
   });
 
   it('key 用事件自己的空间：别的空间的事件不动当前空间', () => {
-    sync.handle(ev('label:created', 'OTHER'));
+    sync.handle(ev('property:updated', 'OTHER'));
     vi.advanceTimersByTime(100);
-    expect(invalidated()).toEqual([JSON.stringify(['labels', 'OTHER'])]);
+    expect(invalidated()).toEqual([JSON.stringify(['properties', 'OTHER'])]);
   });
 
   it('没带空间的事件不失效按空间分的 key', () => {
@@ -87,9 +90,9 @@ describe('前缀映射', () => {
 
 describe('100ms 防抖', () => {
   it('同前缀同空间的连续事件合成一次', () => {
-    sync.handle(ev('label:created'));
+    sync.handle(ev('property:created'));
     vi.advanceTimersByTime(60);
-    sync.handle(ev('label:updated'));
+    sync.handle(ev('property:updated'));
     vi.advanceTimersByTime(60);
     expect(invalidate).not.toHaveBeenCalled();
     vi.advanceTimersByTime(40);
@@ -97,10 +100,10 @@ describe('100ms 防抖', () => {
   });
 
   it('不同空间各算各的', () => {
-    sync.handle(ev('label:created', 'A'));
-    sync.handle(ev('label:created', 'B'));
+    sync.handle(ev('property:created', 'A'));
+    sync.handle(ev('property:created', 'B'));
     vi.advanceTimersByTime(100);
-    expect(invalidated()).toEqual([JSON.stringify(['labels', 'A']), JSON.stringify(['labels', 'B'])]);
+    expect(invalidated()).toEqual([JSON.stringify(['properties', 'A']), JSON.stringify(['properties', 'B'])]);
   });
 });
 

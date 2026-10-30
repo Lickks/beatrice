@@ -198,6 +198,9 @@ function ChatMessageSkeleton() {
   );
 }
 
+/** 已放进输入框的待恢复记录（放之前先记，事件和停止同时取到也只放一次；窗口重挂也不重放） */
+const appliedRestores = new Set<string>();
+
 export function ChatWindow({
   spaceId,
   chat,
@@ -265,6 +268,8 @@ export function ChatWindow({
   const [sending, setSending] = useState(false);
   const [focusRequest, setFocusRequest] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  /** 第一条消息前建好、但这条没发出去的对话：重试复用它，不再建一个（对话窗换 key 就是新实例，自然清空） */
+  const createdChat = useRef<TeamChat | null>(null);
   const [draftProject, setDraftProject] = useState<string | null>(null);
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -300,23 +305,21 @@ export function ChatWindow({
     if (chatId) void teamQueryClient.invalidateQueries({ queryKey: chatDetailKeys.restores(chatId) });
   }, [chatId]);
 
-  const loadError = messagesQuery.error;
-  useEffect(() => {
-    if (loadError) setError(decodeTeamError(loadError).message);
-  }, [loadError]);
+  // 取消息失败：派生显示（操作失败的 error 优先），重取成功后自己消失
+  const loadError = messagesQuery.error ? decodeTeamError(messagesQuery.error).message : null;
 
-  /** 已放进输入框的待恢复记录（放之前先记，事件和停止同时取到也只放一次） */
-  const appliedRestores = useRef(new Set<string>());
   const restores = restoresQuery.data;
   useEffect(() => {
     if (!chatId || !restores) return;
     for (const r of restores) {
-      if (appliedRestores.current.has(r.id)) continue;
-      appliedRestores.current.add(r.id);
+      if (appliedRestores.has(r.id)) continue;
+      appliedRestores.add(r.id);
       setInput((prev) => (prev.trim() ? `${r.content}\n\n${prev}` : r.content));
       void (async () => {
         try {
           await chatApi.consumeDraftRestore(chatId, r.id);
+          // 服务端记录已删：缓存里也摘掉，切走再回来（缓存还在）不会再放一遍
+          teamQueryClient.setQueryData<typeof restores>(chatDetailKeys.restores(chatId), (prev) => prev?.filter((x) => x.id !== r.id));
         } catch {
           /* 删不掉就下次打开再取到，appliedRestores 挡着不重复放 */
         }
@@ -407,7 +410,8 @@ export function ChatWindow({
     // 有一轮在跑时这条会进「排队中的消息」，不放气泡
     if (!headRun) setOptimistic(body);
     try {
-      const target = chat ?? (await onCreate(draftProject));
+      if (createdChat.current && createdChat.current.employee_id !== employee?.id) createdChat.current = null;
+      const target = chat ?? createdChat.current ?? (createdChat.current = await onCreate(draftProject));
       const res = await chatApi.send(
         target.id,
         body,
@@ -416,6 +420,7 @@ export function ChatWindow({
       if (!res.queued) appendLocal(target.id, res.message);
       void teamQueryClient.invalidateQueries({ queryKey: chatDetailKeys.messages(target.id) });
       if (chat) loadPending();
+      createdChat.current = null;
       onSent(target);
     } catch (e) {
       setError(decodeTeamError(e).message);
@@ -597,7 +602,7 @@ export function ChatWindow({
       }
       running={Boolean(headRun)}
       sending={sending}
-      error={error}
+      error={error ?? loadError}
       projects={projects}
       projectId={projectId}
       onProject={setProject}

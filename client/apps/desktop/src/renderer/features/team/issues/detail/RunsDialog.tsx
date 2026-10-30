@@ -78,7 +78,7 @@ function CumulativeChart({ timeline }: { timeline: RunTimeline }) {
   const t0 = timeline.runs[0].startMs;
   const t1 = Math.max(t0 + 1, pts[pts.length - 1].t);
   const x = (ms: number) => PAD + ((ms - t0) / (t1 - t0)) * (W - PAD * 2);
-  const y = (c: number) => H - PAD - (c / timeline.totalCost) * (H - PAD * 2);
+  const y = (c: number) => H - PAD - (c / (timeline.totalCost || 1)) * (H - PAD * 2);
   // 阶梯线：每次运行结束时费用跳一格
   const d = pts.reduce((acc, p, i) => `${acc}${i === 0 ? `M${x(t0)},${y(0)}` : ''}L${x(p.t)},${y(pts[i - 1]?.cost ?? 0)}L${x(p.t)},${y(p.cost)}`, '');
   const when = (ms: number) => new Date(ms).toLocaleString(i18n.language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -102,7 +102,7 @@ function CumulativeChart({ timeline }: { timeline: RunTimeline }) {
           {t('peak', {
             name: timeline.peak.run.employee_name,
             cost: fmtCost(timeline.peak.cost),
-            percent: Math.round((timeline.peak.cost / timeline.totalCost) * 100),
+            percent: Math.round((timeline.peak.cost / (timeline.totalCost || 1)) * 100),
           })}
         </p>
       )}
@@ -152,10 +152,14 @@ export function RunsDialog({
   const issueId = runs[0]?.issue_id;
   useEffect(() => {
     if (!open || !issueId) return;
+    let alive = true;
     teamApi
       .get<IssueUsage>(`/team/v1/issues/${encodeURIComponent(issueId)}/usage`)
-      .then((u) => setUnpriced(u.unpriced_models ?? []))
-      .catch(() => setUnpriced([]));
+      .then((u) => alive && setUnpriced(u.unpriced_models ?? []))
+      .catch(() => alive && setUnpriced([]));
+    return () => {
+      alive = false;
+    };
   }, [open, issueId, runs.length]);
 
   const today = dayKey(now);

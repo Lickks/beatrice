@@ -5,7 +5,7 @@
  */
 import { ArrowUpRight, Bot, ChevronDown, ChevronRight, FolderOpen, KeyRound, PencilLine, ScrollText } from 'lucide-react';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -41,11 +41,15 @@ export function RevisionsTab({ employeeId, spaceId }: { employeeId: string; spac
   const rows = useMemo<EmployeeRevision[] | null>(() => query.data?.pages.flatMap((p) => p.revisions) ?? null, [query.data]);
   const error = openError || (query.error ? decodeTeamError(query.error).message : '');
 
+  /** 连点几条时只认最后一次点的那条：先发的后回来不能盖掉后发的 */
+  const openSeq = useRef(0);
   const openRun = (runId: string) => {
+    const seq = ++openSeq.current;
+    setOpenError('');
     teamApi
       .get<TeamRun>(`/team/v1/runs/${encodeURIComponent(runId)}`)
-      .then(setTranscript)
-      .catch((e) => setOpenError(decodeTeamError(e).message));
+      .then((run) => seq === openSeq.current && setTranscript(run))
+      .catch((e) => seq === openSeq.current && setOpenError(decodeTeamError(e).message));
   };
 
   return (

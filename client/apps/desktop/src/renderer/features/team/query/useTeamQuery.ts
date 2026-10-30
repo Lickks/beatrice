@@ -26,5 +26,7 @@ export function useTeamQuery<T, S extends T = T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps -- key 内容变了才换函数
     [keyId],
   );
-  return { data: query.data ?? fallback, error: query.error, loading: query.isPending, refresh, setData };
+  // error：最近一次取数失败（后台刷新失败时 data 还在）；loadError：一次都没取到，只有它该把内容换成错误态
+  const loadError = query.data === undefined ? query.error : null;
+  return { data: query.data ?? fallback, error: query.error, loadError, loading: query.isPending, refresh, setData };
 }

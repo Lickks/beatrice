@@ -7,7 +7,7 @@
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { Clock, Copy, Eye, EyeOff, Pencil, Plus, RefreshCw, Trash2, Webhook } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -122,7 +122,19 @@ function EventFilters({ value, disabled, onSave }: {
 }) {
   const { t } = useTranslation('teamAutopilots');
   const [rows, setRows] = useState(() => toRows(value));
-  const dirty = JSON.stringify(rows) !== JSON.stringify(toRows(value));
+  // 按归一化后的内容比：空行、多余空格不算改动；服务端值变了（保存成功、别处改了）而本地没有未保存改动时，rows 跟着重算
+  const server = JSON.stringify(fromRows(toRows(value)));
+  const dirty = JSON.stringify(fromRows(rows)) !== server;
+  const prevServer = useRef(server);
+  useEffect(() => {
+    const was = prevServer.current;
+    prevServer.current = server;
+    setRows((r) => {
+      const cur = JSON.stringify(fromRows(r));
+      return cur === was || cur === server ? toRows(value) : r;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- value 的内容已编码在 server 里
+  }, [server]);
   return (
     <div className="flex flex-col gap-1.5">
       <div className="text-12 font-medium text-muted-foreground">{t('webhook.filters')}</div>
