@@ -89,6 +89,100 @@ describe('composerQuoteDocument', () => {
     ]);
   });
 
+  it.each(['orderedList', 'bulletList'] as const)(
+    'keeps a quote inside the final %s item',
+    (listType) => {
+      expect(
+        appendQuoteToComposerDocument(
+          {
+            type: 'doc',
+            content: [
+              {
+                type: listType,
+                content: [
+                  {
+                    type: 'listItem',
+                    content: [{ type: 'paragraph', content: [{ type: 'text', text: 'item' }] }],
+                  },
+                ],
+              },
+            ],
+          },
+          { text: 'quoted' },
+        ),
+      ).toEqual({
+        type: 'doc',
+        content: [
+          {
+            type: listType,
+            content: [
+              {
+                type: 'listItem',
+                content: [
+                  {
+                    type: 'paragraph',
+                    content: [
+                      { type: 'text', text: 'item' },
+                      {
+                        type: 'composerQuote',
+                        attrs: {
+                          text: 'quoted',
+                          sourcePath: null,
+                          startLine: null,
+                          endLine: null,
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    },
+  );
+
+  it('descends into a nested final list item instead of creating a sibling paragraph', () => {
+    const document = {
+      type: 'doc' as const,
+      content: [
+        {
+          type: 'orderedList',
+          content: [
+            {
+              type: 'listItem',
+              content: [
+                { type: 'paragraph', content: [{ type: 'text', text: 'parent' }] },
+                {
+                  type: 'bulletList',
+                  content: [
+                    {
+                      type: 'listItem',
+                      content: [{ type: 'paragraph', content: [{ type: 'text', text: 'child' }] }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const result = appendQuoteToComposerDocument(document, { text: 'quoted' });
+    expect(result.content?.[0]?.content?.[0]?.content?.[1]?.content?.[0]?.content?.[0]).toEqual({
+      type: 'paragraph',
+      content: [
+        { type: 'text', text: 'child' },
+        {
+          type: 'composerQuote',
+          attrs: { text: 'quoted', sourcePath: null, startLine: null, endLine: null },
+        },
+      ],
+    });
+  });
+
   it('lifts legacy leading quote arrays into the document once', () => {
     expect(
       prependLegacyQuotesToComposerDocument(

@@ -833,6 +833,45 @@ describe('appendQuoteToDraft', () => {
     });
     clearDraft(id);
   });
+
+  it('keeps an appended quote inside the final list item', () => {
+    const id = 'session-append-quote-list';
+    saveDraft(id, draft({ text: bulletListDoc('hello') }));
+
+    appendQuoteToDraft(id, { text: 'new quote' });
+
+    expect(getDraft(id)?.text).toEqual({
+      type: 'doc',
+      content: [
+        {
+          type: 'bulletList',
+          content: [
+            {
+              type: 'listItem',
+              content: [
+                {
+                  type: 'paragraph',
+                  content: [
+                    { type: 'text', text: 'hello' },
+                    {
+                      type: 'composerQuote',
+                      attrs: {
+                        text: 'new quote',
+                        sourcePath: null,
+                        startLine: null,
+                        endLine: null,
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    clearDraft(id);
+  });
 });
 
 describe('draft presence subscription', () => {

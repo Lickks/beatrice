@@ -113,6 +113,37 @@ function normalizeTopLevelQuoteNodes(document: JSONContent | null | undefined): 
   return normalized;
 }
 
+/**
+ * Append a quote to the last editable paragraph inside a list block.
+ *
+ * Lists are block nodes, so appending a sibling paragraph after the list
+ * makes the quote visibly leave the final list item. Walk through the last
+ * list item (including nested lists) and rebuild only the path that changed.
+ */
+function appendQuoteToLastListParagraph(node: JSONContent, quote: ChatQuote): JSONContent | null {
+  if (node.type === 'paragraph') {
+    return paragraph([...(node.content ?? []), quoteNode(quote)]);
+  }
+
+  if (node.type !== 'bulletList' && node.type !== 'orderedList' && node.type !== 'listItem') {
+    return null;
+  }
+
+  const children = node.content ?? [];
+  const lastChild = children.at(-1);
+  if (!lastChild) {
+    if (node.type !== 'listItem') return null;
+    return { ...node, content: [paragraph([quoteNode(quote)])] };
+  }
+
+  const updatedLastChild = appendQuoteToLastListParagraph(lastChild, quote);
+  if (!updatedLastChild) return null;
+  return {
+    ...node,
+    content: [...children.slice(0, -1), updatedLastChild],
+  };
+}
+
 /** Append a quote to the final paragraph so the caret can continue beside it. */
 export function appendQuoteToComposerDocument(
   document: JSONContent | null | undefined,
@@ -122,6 +153,13 @@ export function appendQuoteToComposerDocument(
   const last = content.at(-1);
   if (last?.type === 'paragraph') {
     content[content.length - 1] = paragraph([...(last.content ?? []), quoteNode(quote)]);
+  } else if (last) {
+    const updatedLastBlock = appendQuoteToLastListParagraph(last, quote);
+    if (updatedLastBlock) {
+      content[content.length - 1] = updatedLastBlock;
+    } else {
+      content.push(paragraph([quoteNode(quote)]));
+    }
   } else {
     content.push(paragraph([quoteNode(quote)]));
   }
