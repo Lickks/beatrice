@@ -4677,6 +4677,12 @@ interface ElectronAPI {
         workerId: string,
         status: 'idle' | 'running' | 'done' | 'error',
       ) => Promise<void>;
+      updateWorkerIdentity: (input: {
+        leadSessionId: string;
+        workerId: string;
+        role: string;
+        label: string | null;
+      }) => Promise<unknown>;
       onOrcaWorkerChanged: (cb: (payload: unknown) => void) => () => void;
       createWorker: (input: Record<string, unknown>) => Promise<unknown>;
       switchFocus: (input: Record<string, unknown>) => Promise<unknown>;
