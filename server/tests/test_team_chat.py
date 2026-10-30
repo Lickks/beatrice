@@ -154,7 +154,13 @@ def test_completion_writes_reply_resume_and_unread() -> None:
     assert cmds[0]["run"]["run_id"] == second and cmds[0]["run"]["resume"] == {"session_id": "sdk-1", "work_dir": "/w"}
 
 
-def test_chat_raw_event_is_replayed_with_full_payload() -> None:
+def test_chat_raw_event_is_replayed_with_full_payload(monkeypatch) -> None:
+    class Objects:
+        def __init__(self): self.items = {}
+        def put_bytes(self, key, data, **_): self.items[key] = data
+        def get_bytes(self, key): return self.items[key]
+    objects = Objects()
+    monkeypatch.setattr("awb_common.objectstore.default", lambda: objects)
     h = TeamHarness()
     x = setup(h)
     chat = new_chat(h, x)
@@ -169,6 +175,9 @@ def test_chat_raw_event_is_replayed_with_full_payload() -> None:
     message = page.json()["result"][0]
     assert message["type"] == "raw_event" and message["raw_event"] == raw
     assert len(message["raw_event"]["message"]["content"][0]["text"]) == 20000
+    with h.ctx.session() as session:
+        stored = session.get(tm.TeamRunMessage, (run_id, 1))
+        assert stored is not None and "raw_event" not in stored.input_json and stored.input_json["object_key"] in objects.items
 
 
 def test_running_question_round_trips_through_control_plane() -> None:

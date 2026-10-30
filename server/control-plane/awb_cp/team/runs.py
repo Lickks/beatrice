@@ -211,7 +211,7 @@ def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
     }
 
 
-def message_view(row: tm.TeamRunMessage) -> dict[str, Any]:
+def message_view(row: tm.TeamRunMessage, objects: Any = None) -> dict[str, Any]:
     view = {
         "run_id": row.run_id,
         "seq": row.seq,
@@ -229,6 +229,13 @@ def message_view(row: tm.TeamRunMessage) -> dict[str, Any]:
             view["raw_event"] = row.input_json["raw_event"]
         if row.input_json.get("object_key"):
             view["raw_event_object_key"] = row.input_json["object_key"]
+            if "raw_event" not in view and objects is not None:
+                try:
+                    raw = json.loads(objects.get_bytes(row.input_json["object_key"]))
+                    if isinstance(raw, dict):
+                        view["raw_event"] = raw
+                except Exception:  # noqa: BLE001 - missing archive falls back to the live payload
+                    pass
         if row.input_json.get("engine"):
             view["engine"] = row.input_json["engine"]
     return view
@@ -868,11 +875,12 @@ class RunService:
                 raw_meta: dict[str, Any] | None = None
                 if isinstance(raw_event, dict):
                     key = _raw_event_key(run_id, seq)
-                    raw_meta = {"object_key": key, "raw_event": raw_event, "engine": run.engine}
+                    raw_meta = {"object_key": key, "engine": run.engine}
                     try:
                         self.ctx.objects.put_bytes(key, json.dumps(raw_event, ensure_ascii=False, separators=(",", ":")).encode(),
                                                   content_type="application/json")
                     except Exception:  # noqa: BLE001 - 单测 / 无对象存储的开发环境仍可用数据库回放
+                        raw_meta["raw_event"] = raw_event
                         log.warning("raw event archive unavailable for %s/%s", run_id, seq, exc_info=True)
                 row = tm.TeamRunMessage(
                     run_id=run_id, seq=seq, type=str(msg.get("type") or "text")[:32],
@@ -886,8 +894,13 @@ class RunService:
                 fresh.append(row)
             # 照 Multica task:message：整批一次入库，每条新消息一个事件，payload 带全文，不在服务端再截断
             for row in sorted(fresh, key=lambda r: r.seq):
-                _publish_run(session, "run:message",
-                             {**message_view(row), "issue_id": run.issue_id, "chat_id": run.chat_id}, run)
+                payload = {**message_view(row), "issue_id": run.issue_id, "chat_id": run.chat_id}
+                if row.type == "raw_event" and isinstance(row.input_json, dict) and "raw_event" not in payload:
+                    # 对象存储是历史真源，实时帧仍把刚收到的原文送给桌面。
+                    raw = next((m.get("raw_event") for m in messages if int(m.get("seq") or 0) == row.seq), None)
+                    if isinstance(raw, dict):
+                        payload["raw_event"] = raw
+                _publish_run(session, "run:message", payload, run)
             return {"status": run.status, "cancel": run.status == "cancelled"}
 
     def report_session(self, node_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -1367,7 +1380,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 .order_by(tm.TeamRunMessage.seq)
                 .limit(2000)
             ).all()
-            return ok([message_view(r) for r in rows])
+            try:
+                objects = ctx.objects
+            except Exception:  # noqa: BLE001 - SQLite harness has no object-store connection
+                objects = None
+            return ok([message_view(r, objects) for r in rows])
 
     @router.post("/v1/runs/{run_id}/cancel")
     def cancel_run(run_id: str, user: dict = Depends(current_user)) -> Any:
