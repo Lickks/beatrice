@@ -30,12 +30,19 @@ from awb_common.config import Settings
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_node.workspace.fs_watch import FsWatchError, WorkspaceWatchHost
 from awb_common.engine.gateway_proxy import start_from_env as start_gateway_proxy
-from awb_common.isolation import harden_data_dir, probe_host_sandbox, set_gateway_proxy
+from awb_common.isolation import (
+    DEFAULT_ISOLATION_UID_MAX,
+    DEFAULT_ISOLATION_UID_MIN,
+    harden_data_dir,
+    probe_host_sandbox,
+    set_gateway_proxy,
+)
 from awb_common.log_context import bind as bind_log_context
 from awb_node.agent import NodeAgent
 from awb_node.node_credential import resolve_credential as resolve_node_credential
 from awb_common.node_ops import NodeOperations, NodeOpsError, UserProjectionStore
 from awb_common.node_tokens import NodeTokenError, NodeTokenVerifier
+from awb_node.memory_guard import ENGINE_PATHS, MemoryGuard
 from awb_node.resources import ResourceSnapshotService
 from awb_node.rpc import RpcError, RpcRouter
 from awb_node.secret_filter import redact_text
@@ -464,6 +471,13 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     ccmgr.update_gate = lambda: engine_updates.gate(ENGINE_CLAUDE) is not None
     codex_host.update_gate = lambda: engine_updates.gate(ENGINE_CODEX) is not None
     reclaimer = SessionReclaimer(ccmgr, codex_host)
+    memory_guard = MemoryGuard(
+        Path(settings.data_dir),
+        enabled=settings.node_memory_guard,
+        uid_min=settings.isolation_uid_min if settings.isolation_uid_min is not None else DEFAULT_ISOLATION_UID_MIN,
+        uid_max=settings.isolation_uid_max if settings.isolation_uid_max is not None else DEFAULT_ISOLATION_UID_MAX,
+        engine_paths=(*ENGINE_PATHS, *filter(None, (os.environ.get("AWB_CLAUDE_BIN"), os.environ.get("AWB_CODEX_BIN")))),
+    )
     term_host = TermHost(settings, store)
     platset.apply_live(settings=settings)
     watch_host = WorkspaceWatchHost()
@@ -583,6 +597,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
     @app.on_event("startup")
     async def startup() -> None:
+        await asyncio.to_thread(memory_guard.start)
         import os
 
         warn_if_init_missing(os.getpid())
@@ -750,6 +765,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             slow_rpc_executor.shutdown(wait=False, cancel_futures=True)
         except Exception:  # noqa: BLE001
             pass
+        await asyncio.to_thread(memory_guard.stop)
 
     def _loopback_client(request: Request) -> bool:
         host = request.client.host if request.client else ""

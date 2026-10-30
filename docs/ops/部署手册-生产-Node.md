@@ -142,6 +142,8 @@ AWB_CC_MGR_ENABLED=true
 
 管理后台「引擎更新」按节点上的安装类型更新 Claude Code：native 安装调用 Claude 官方 `claude --update`，npm / managed 安装才从 `registry.npmjs.org` 下载并安装 npm 包。Codex 仍从 npm 下载（一个包约 160MB，10 分钟没下完判失败）。npm / Codex 节点访问外网慢时，加一行 `AWB_ENGINE_NPM_REGISTRY=<内网 npm 镜像地址>` 指到内网镜像；配了就只用它。
 
+节点内存持续告急时（可用内存低于 15%，且最近一分钟内存 PSI full 不低于 20%），会杀掉沙箱账号下占内存最多的工具进程保住节点，每分钟最多一个，不动引擎和 daemon，日志关键字 `memory guard`。内核没有 PSI 时不生效。要只记录不杀，在 env 文件加 `AWB_NODE_MEMORY_GUARD=0`。
+
 节点会自动回收 Team 数字员工用完的工作目录：任务完成或取消满 24 小时删任务 worktree，运行结束满 12 小时删 `node_modules`、`.next`、`.turbo` 这类构建产物，没有记录的残留目录 72 小时后删；项目主检出和 SSH 项目目录不动。默认开启，一般不用配。要改用这些可选环境变量（时长写 `30s`、`2h`、`3d` 或秒数）：
 
 | 变量 | 默认 | 作用 |

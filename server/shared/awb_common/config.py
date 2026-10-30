@@ -76,6 +76,8 @@ class Settings:
     cc_mgr_bundle: Path | None = None
     cc_mgr_node: str = "node"
     cc_mgr_enabled: bool = True
+    # 节点内存保护：关掉后只记录不杀进程（见 awb_node/memory_guard.py）。
+    node_memory_guard: bool = True
     # public URL for connection packs / claim links (optional)
     public_base_url: str | None = None
     # OS isolation (per-operator Linux users + filesystem sandbox).
@@ -320,6 +322,10 @@ def load_settings(
     if s.node_access_refresh_grace_sec < 0:
         raise ValueError("AWB_NODE_ACCESS_REFRESH_GRACE_SEC must not be negative")
 
+    s.node_memory_guard = parse_bool(
+        os.environ.get("AWB_NODE_MEMORY_GUARD", cfg.get("node_memory_guard", True)),
+        name="AWB_NODE_MEMORY_GUARD",
+    )
     s.node_id = str(os.environ.get("AWB_NODE_ID") or cfg.get("node_id") or "").strip() or None
     s.node_name = str(os.environ.get("AWB_NODE_NAME") or cfg.get("node_name") or "").strip() or None
     s.node_public_url = str(

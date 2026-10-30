@@ -1,0 +1,287 @@
+"""节点内存保护：内存告急时先停最大的工具进程，并留下节点异常退出的现场。
+
+内存耗尽时机器先被换页拖垮：磁盘占满、Node 和两个引擎的 daemon 都跟着超时，所有
+会话一起断。等内核 OOM 动手已经晚了，所以这里按「持续卡在内存回收上」提前判定，
+杀掉沙箱里占内存最多的工具进程。引擎本体和 daemon 不动，它们一死所有会话都断。
+
+判定条件同时满足才动手（见 :func:`under_pressure`）：可用内存低于总量的 15%，且
+最近一分钟内存 PSI full 不低于 20%。内核没有 PSI 时不动手。
+
+采样放在独立线程：事件循环卡住时它正是最该工作的时候。每次采样后把最近几条写进
+状态文件，正常退出时删掉；启动时文件还在，说明上次没走完关停，把现场打到日志。
+SIGKILL 和段错误都留不下日志，只能这样事后补。
+"""
+
+from __future__ import annotations
+
+import faulthandler
+import json
+import logging
+import os
+import signal
+import threading
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Callable, TextIO
+
+log = logging.getLogger("awb.memory_guard")
+
+INTERVAL_S = 15.0
+#: PSI avg60 有滞后，动手后等它降下来再判，避免一次告急连杀几个进程。
+COOLDOWN_S = 60.0
+AVAILABLE_RATIO = 0.15
+PSI_FULL_AVG60 = 20.0
+#: 比这小的进程杀了也救不回来，不值得让用户丢一条命令。
+MIN_VICTIM_BYTES = 1024**3
+KEPT_SAMPLES = 20
+#: 上次致命错误最多打这么多到日志。
+FATAL_TAIL_BYTES = 8192
+
+ENGINE_PATHS = ("/opt/awb/cc-mgr/", "/opt/awb/codex/", "/data/engine-runtimes/")
+
+
+@dataclass
+class Sample:
+    at: float
+    mem_total: int
+    mem_available: int
+    swap_total: int
+    swap_free: int
+    psi_memory_full_avg60: float | None
+    psi_io_full_avg60: float | None
+    oom_kill: int | None
+
+
+@dataclass
+class Victim:
+    pid: int
+    uid: int
+    name: str
+    rss: int
+    swap: int
+
+    @property
+    def size(self) -> int:
+        return self.rss + self.swap
+
+
+def _read(path: Path) -> str | None:
+    try:
+        return path.read_text(errors="replace")
+    except OSError:
+        return None
+
+
+def _psi_full_avg60(raw: str | None) -> float | None:
+    for line in (raw or "").splitlines():
+        if line.startswith("full "):
+            fields = dict(item.split("=", 1) for item in line.split()[1:])
+            return float(fields["avg60"])
+    return None
+
+
+def _oom_kill_count(raw: str | None) -> int | None:
+    for line in (raw or "").splitlines():
+        key, _, value = line.partition(" ")
+        if key == "oom_kill":
+            return int(value)
+    return None
+
+
+def read_sample(proc_root: Path = Path("/proc")) -> Sample | None:
+    raw = _read(proc_root / "meminfo")
+    if raw is None:
+        return None
+    mem = {}
+    for line in raw.splitlines():
+        key, _, value = line.partition(":")
+        fields = value.split()
+        if fields:
+            mem[key] = int(fields[0]) * 1024
+    return Sample(
+        at=time.time(),
+        mem_total=mem["MemTotal"],
+        mem_available=mem["MemAvailable"],
+        swap_total=mem.get("SwapTotal", 0),
+        swap_free=mem.get("SwapFree", 0),
+        psi_memory_full_avg60=_psi_full_avg60(_read(proc_root / "pressure" / "memory")),
+        psi_io_full_avg60=_psi_full_avg60(_read(proc_root / "pressure" / "io")),
+        oom_kill=_oom_kill_count(_read(proc_root / "vmstat")),
+    )
+
+
+def under_pressure(sample: Sample) -> bool:
+    if sample.psi_memory_full_avg60 is None:
+        return False
+    return (
+        sample.mem_available < sample.mem_total * AVAILABLE_RATIO
+        and sample.psi_memory_full_avg60 >= PSI_FULL_AVG60
+    )
+
+
+def _is_engine(argv: list[str], engine_paths: tuple[str, ...]) -> bool:
+    if "app-server" in argv:
+        return True
+    return any(arg.startswith(engine_paths) for arg in argv[:2])
+
+
+def _status_fields(raw: str) -> dict[str, str]:
+    return {key: value.strip() for key, _, value in (line.partition(":") for line in raw.splitlines())}
+
+
+def find_victim(
+    proc_root: Path,
+    *,
+    uid_min: int,
+    uid_max: int,
+    engine_paths: tuple[str, ...] = ENGINE_PATHS,
+) -> Victim | None:
+    """沙箱账号名下占内存（含换出）最多的非引擎进程；都很小时返回 ``None``。"""
+    largest: Victim | None = None
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        # 进程随时可能退出，读不到就跳过。
+        status = _read(entry / "status")
+        cmdline = _read(entry / "cmdline")
+        if status is None or not cmdline:
+            continue
+        fields = _status_fields(status)
+        try:
+            uid = int(fields["Uid"].split()[0])
+            rss = int(fields.get("VmRSS", "0 kB").split()[0]) * 1024
+            swap = int(fields.get("VmSwap", "0 kB").split()[0]) * 1024
+        except (KeyError, ValueError, IndexError):
+            continue
+        argv = cmdline.split("\0")
+        if not uid_min <= uid <= uid_max or _is_engine(argv, engine_paths):
+            continue
+        # 只留进程名和脚本名：命令行参数里可能有用户内容，不进日志。
+        script = Path(argv[1]).name if len(argv) > 1 and argv[1] else ""
+        victim = Victim(int(entry.name), uid, f"{fields.get('Name', '?')} {script}".strip(), rss, swap)
+        if victim.size >= MIN_VICTIM_BYTES and (largest is None or victim.size > largest.size):
+            largest = victim
+    return largest
+
+
+def _mb(value: int) -> int:
+    return value // (1024 * 1024)
+
+
+def _describe(sample: Sample) -> str:
+    return (
+        f"available={_mb(sample.mem_available)}MB/{_mb(sample.mem_total)}MB "
+        f"swap_free={_mb(sample.swap_free)}MB/{_mb(sample.swap_total)}MB "
+        f"psi_memory_full_avg60={sample.psi_memory_full_avg60} "
+        f"psi_io_full_avg60={sample.psi_io_full_avg60} oom_kill={sample.oom_kill}"
+    )
+
+
+class MemoryGuard:
+    def __init__(
+        self,
+        data_dir: Path,
+        *,
+        enabled: bool,
+        uid_min: int,
+        uid_max: int,
+        engine_paths: tuple[str, ...] = ENGINE_PATHS,
+        proc_root: Path = Path("/proc"),
+        kill: Callable[[int, int], None] = os.kill,
+    ) -> None:
+        self.enabled = enabled
+        self.uid_min = uid_min
+        self.uid_max = uid_max
+        self.engine_paths = engine_paths
+        self.proc_root = proc_root
+        self.kill = kill
+        self.state_path = data_dir / "memory-guard-samples.json"
+        self.fatal_path = data_dir / "node-fatal.log"
+        self._samples: list[dict[str, Any]] = []
+        self._next_action_at = 0.0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._fatal_file: TextIO | None = None
+
+    def report_previous_run(self) -> None:
+        """上次没走完关停时，把最后的采样和致命错误打到日志。"""
+        raw = _read(self.state_path)
+        if raw is None:
+            return
+        samples = json.loads(raw)["samples"]
+        current = read_sample(self.proc_root)
+        last = Sample(**samples[-1])
+        log.warning(
+            "node did not shut down cleanly: last sample %.0fs ago, oom_kill since then=%s, %s; samples=%s",
+            time.time() - last.at,
+            current.oom_kill - last.oom_kill if current and current.oom_kill is not None and last.oom_kill is not None else "?",
+            _describe(last),
+            json.dumps(
+                [[round(s["at"]), _mb(s["mem_available"]), _mb(s["swap_free"]), s["psi_memory_full_avg60"]] for s in samples]
+            ),
+        )
+        fatal = _read(self.fatal_path)
+        if fatal:
+            log.error("node fatal error from previous run:\n%s", fatal[-FATAL_TAIL_BYTES:])
+
+    def tick(self) -> None:
+        sample = read_sample(self.proc_root)
+        if sample is None:
+            return
+        if under_pressure(sample) and time.time() >= self._next_action_at:
+            self._next_action_at = time.time() + COOLDOWN_S
+            self._relieve(sample)
+        self._samples = [*self._samples[-(KEPT_SAMPLES - 1):], asdict(sample)]
+        tmp = self.state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"samples": self._samples}))
+        os.replace(tmp, self.state_path)
+
+    def _relieve(self, sample: Sample) -> None:
+        victim = find_victim(
+            self.proc_root, uid_min=self.uid_min, uid_max=self.uid_max, engine_paths=self.engine_paths
+        )
+        if victim is None:
+            log.warning("memory guard: pressure high, no process to stop; %s", _describe(sample))
+            return
+        action = "would kill" if not self.enabled else "killed"
+        if self.enabled:
+            try:
+                self.kill(victim.pid, signal.SIGKILL)
+            except OSError as error:
+                log.warning("memory guard: failed to kill pid=%d: %s", victim.pid, error)
+                return
+        log.warning(
+            "memory guard: %s pid=%d uid=%d %s rss=%dMB swap=%dMB; %s",
+            action, victim.pid, victim.uid, victim.name, _mb(victim.rss), _mb(victim.swap), _describe(sample),
+        )
+
+    def _run(self) -> None:
+        while not self._stop.wait(INTERVAL_S):
+            try:
+                self.tick()
+            except Exception:  # noqa: BLE001 — 保护线程不能因为一次采样失败就退出
+                log.exception("memory guard tick failed")
+
+    def start(self) -> None:
+        try:
+            self.report_previous_run()
+        except Exception:  # noqa: BLE001 — 现场读不出来不能挡节点启动
+            log.exception("memory guard: failed to read previous run state")
+        self._fatal_file = self.fatal_path.open("w")
+        faulthandler.enable(file=self._fatal_file, all_threads=True)
+        sample = read_sample(self.proc_root)
+        if sample is None or sample.psi_memory_full_avg60 is None:
+            log.warning("memory guard: kernel PSI unavailable, guard will not stop processes")
+        self.tick()
+        self._thread = threading.Thread(target=self._run, name="memory-guard", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+        if self._fatal_file is not None:
+            faulthandler.disable()
+            self._fatal_file.close()
+        self.state_path.unlink(missing_ok=True)
