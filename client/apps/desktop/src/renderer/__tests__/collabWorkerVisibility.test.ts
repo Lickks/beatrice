@@ -25,5 +25,13 @@ describe('collaboration Worker visibility', () => {
     expect(panel).toContain('onOpenCreate');
     expect(panel).toContain('onArchiveWorker');
     expect(panel).toContain("navigate('/settings?section=collaboration')");
+    expect(panel).toContain('EditWorkerPopover');
+    expect(panel).toContain('WorkerQueuePopover');
+  });
+
+  it('keeps Worker identity and model switching controls wired', () => {
+    expect(read('renderer/features/cc-agent/EditWorkerPopover.tsx')).toContain('updateWorkerIdentity');
+    expect(read('renderer/components/new-chat/ChatInput.tsx')).toContain("sessionOrcaRole === 'worker'");
+    expect(read('main/maker-ipc/sessionAgentSwitchHandler.ts')).toContain('Orca Lead / Worker');
   });
 });
