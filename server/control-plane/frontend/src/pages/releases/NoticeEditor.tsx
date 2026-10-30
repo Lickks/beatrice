@@ -1,5 +1,6 @@
 // 更新公告：语言切换、主题编辑、客户端预览、JSON 导入导出。
 import { ChangeEvent, useState } from "react";
+import { Segmented } from "../../components/ui";
 import { IconDownload, IconPlus, IconUpload, IconX } from "../../icons";
 import {
   parseReleaseNoticeJson,
@@ -88,6 +89,8 @@ export default function NoticeEditor({
   readOnly?: boolean;
 }) {
   const [locale, setLocale] = useState<NoticeLocale>("zh-CN");
+  // 主区窄时编辑和预览二选一（样式里按容器宽度切换），宽时并排
+  const [pane, setPane] = useState<"edit" | "preview">("edit");
   const [importMsg, setImportMsg] = useState("");
   const [importErr, setImportErr] = useState("");
   const active = content[locale];
@@ -179,7 +182,10 @@ export default function NoticeEditor({
       {importMsg && <p className="ok release-notice-feedback">{importMsg}</p>}
       {importErr && <p className="err release-notice-feedback">{importErr}</p>}
 
-      <div className="release-notice-workspace">
+      <div className="rel-pane-switch">
+        <Segmented options={[{ value: "edit", label: "编辑" }, { value: "preview", label: "预览" }]} value={pane} onChange={setPane} />
+      </div>
+      <div className="release-notice-workspace" data-pane={pane}>
         <fieldset className="release-notice-editor rel-fieldset" disabled={readOnly}>
           <label>
             版本导语 <span className="faint">可选</span>

@@ -12,7 +12,7 @@ import { nodeStatus } from "../../components/NodeSelect";
 import { StatusDot, toast } from "../../components/ui";
 import { message, type OperatorRow } from "../operatorShared";
 import { dotTone } from "./data";
-import { nodeLabelOf, PlanSummary } from "./migrationParts";
+import { MIGRATE_NOTICE, nodeLabelOf, PlanSummary } from "./migrationParts";
 
 export type NodeChangeResult = { started: boolean };
 
@@ -92,9 +92,7 @@ export default function NodeChangeDialog({
         <p className="muted">只记录归属，不搬数据；用户之后在该节点上得到一个全新环境。</p>
       ) : (
         <>
-          <p className="resource-warning">
-            先在后台预拷贝，这段时间用户照常可用；最后切换时账号会断开一两分钟，正在跑的任务会被停掉，请先通知用户。迁完客户端自动连到新节点，源节点数据会保留，确认无误后再清理。
-          </p>
+          <p className="resource-warning">{MIGRATE_NOTICE}</p>
           {busy && !plan && <p className="muted">正在预检…</p>}
           {plan && <PlanSummary plan={plan} operator={operator} />}
         </>

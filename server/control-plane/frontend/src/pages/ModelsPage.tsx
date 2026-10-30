@@ -1,4 +1,4 @@
-// 模型目录：Claude / Codex 两个引擎对等，各自一份目录与覆盖。列表页 → 详情页：`?engine=` 当前引擎，`?model=<id>` 进详情。
+// 模型目录：Claude / Codex 两个引擎对等，各自一份目录与覆盖。列表页 + 右侧详情抽屉：`?engine=` 当前引擎，`?model=<id>` 表示抽屉里打开的模型。
 // 刷新目录 RPC 立即返回 pending，探节点 + 收敛在 CP 后台跑；前端轮询 admin_platform_settings_get 等终态。
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -22,9 +22,10 @@ import {
 } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { BackLink, DetailPage, EmptyState, ErrorBar, PageBody, PageHeader, RelTime, Segmented, StatusDot, Toolbar, usePersistedState } from "../components/ui";
+import { EmptyState, ErrorBar, PageBody, PageHeader, RelTime, Segmented, StatusDot, Toolbar, usePersistedState } from "../components/ui";
 import { IconPlus, IconRefresh, IconSearch } from "../icons";
 import { enumLabel } from "../labels";
+import Drawer from "./models/Drawer";
 import ModelDetail, { modelView, type ModelTestView } from "./models/ModelDetail";
 import ModelFormModal, { type ModelDraft } from "./models/ModelFormModal";
 import {
@@ -57,7 +58,9 @@ export default function ModelsPage() {
   const paramEngine = params.get("engine") as ModelEngine | null;
   const engine: ModelEngine = paramEngine && MODEL_ENGINES.includes(paramEngine) ? paramEngine : MODEL_ENGINES.includes(savedEngine) ? savedEngine : "claude";
   const selectedId = params.get("model");
-  const openModel = (id: string) => setParams({ engine, model: id });
+  // 从列表打开压一条历史（后退能关抽屉）；抽屉已开时换模型 / 关闭都原地替换
+  const openModel = (id: string) => setParams({ engine, model: id }, { replace: selectedId !== null });
+  const closeDrawer = () => setParams({ engine }, { replace: true });
   const switchEngine = (e: ModelEngine) => {
     saveEngine(e);
     setFilter("");
@@ -305,130 +308,124 @@ export default function ModelsPage() {
 
   return (
     <>
-      {selectedId ? (
-        <PageBody>
-          <DetailPage>
-            <BackLink to={`/models?engine=${engine}`}>模型目录</BackLink>
-            {banners}
-            {selected ? (
-              <ModelDetail
-                model={selected}
-                override={overrides[selected.id]}
-                canEdit={canEdit}
-                catalogSource={catalog?.source}
-                catalogNode={catalogNode}
-                busy={busy}
-                testing={testingKey === `${engine}:${selected.id}`}
-                anyTesting={testingKey !== null}
-                test={tests[`${engine}:${selected.id}`]}
-                onTest={() => void testModel(selected.id)}
-                onToggleOneshot={() => void toggleOneshot(selected.id, !overrides[selected.id]?.oneshot)}
-                onEdit={() => openEdit(selected.id)}
-                onDelete={() => setConfirmDelete(selected.id)}
-              />
-            ) : (
-              <EmptyState loading={settings === null}>{pending ? "正在获取目录…" : `没有找到模型 ${selectedId}。`}</EmptyState>
-            )}
-          </DetailPage>
-        </PageBody>
-      ) : (
-        <>
-          <PageHeader
-            title="模型目录"
-            count={hasCatalog ? models.length : undefined}
-            desc={desc}
-            busy={loading}
-            actions={
-              <>
-                <Segmented options={MODEL_ENGINES.map((e) => ({ value: e, label: MODEL_ENGINE_LABELS[e] }))} value={engine} onChange={switchEngine} />
-                <button type="button" className="quiet" disabled={probing || !hasCatalog} onClick={clearProbe} hidden={isSubscription}>清除探测结果</button>
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={probing || isSubscription || !hasCatalog}
-                  title={isSubscription ? "订阅模式的档位来自官方目录，无需探测" : "对目录里每个模型真打一次上游，会产生少量 Token 消耗"}
-                  onClick={() => setConfirmProbe(true)}
-                >
-                  {probing ? "探测中…" : "探测档位"}
-                </button>
-                <button type="button" className="secondary" disabled={refreshing[engine]} onClick={() => void refreshCatalog()}>
-                  <IconRefresh />{refreshing[engine] ? "刷新中…" : "刷新目录"}
-                </button>
-              </>
-            }
-          />
-          <PageBody>
-            {banners}
-            <div onKeyDown={onListKey} className="mp-list-wrap">
-              <Toolbar end={<span className="toolbar-count">共 {visible.length} 个</span>}>
-                <label className="input">
-                  <IconSearch />
-                  <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="搜索模型 id / 显示名" aria-label="搜索模型" />
-                </label>
-                <button type="button" className="secondary" disabled={!canEdit} title={canEdit ? undefined : "订阅认证下模型配置以官方目录为准，不能手工添加"} onClick={openAdd}>
-                  <IconPlus />添加 / 覆盖
-                </button>
-              </Toolbar>
-              {visible.length === 0 ? (
-                <EmptyState loading={settings === null}>
-                  {mismatch ? "目录与当前认证模式不一致，请刷新" : pending ? "正在获取目录…" : models.length ? "没有匹配的模型" : "目录为空"}
-                </EmptyState>
-              ) : (
-                <div className="ltable" ref={tableRef}>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>模型</th>
-                        <th>上下文窗口</th>
-                        <th>推理档位</th>
-                        <th>档位来源</th>
-                        <th>目录来源</th>
-                        <th>覆盖</th>
-                        <th>连接状态</th>
+      <PageHeader
+        title="模型目录"
+        count={hasCatalog ? models.length : undefined}
+        desc={desc}
+        busy={loading}
+        actions={
+          <>
+            <Segmented options={MODEL_ENGINES.map((e) => ({ value: e, label: MODEL_ENGINE_LABELS[e] }))} value={engine} onChange={switchEngine} />
+            <button type="button" className="quiet" disabled={probing || !hasCatalog} onClick={clearProbe} hidden={isSubscription}>清除探测结果</button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={probing || isSubscription || !hasCatalog}
+              title={isSubscription ? "订阅模式的档位来自官方目录，无需探测" : "对目录里每个模型真打一次上游，会产生少量 Token 消耗"}
+              onClick={() => setConfirmProbe(true)}
+            >
+              {probing ? "探测中…" : "探测档位"}
+            </button>
+            <button type="button" className="secondary" disabled={refreshing[engine]} onClick={() => void refreshCatalog()}>
+              <IconRefresh />{refreshing[engine] ? "刷新中…" : "刷新目录"}
+            </button>
+          </>
+        }
+      />
+      <PageBody>
+        {banners}
+        <div onKeyDown={onListKey} className="mp-list-wrap">
+          <Toolbar end={<span className="toolbar-count">共 {visible.length} 个</span>}>
+            <label className="input">
+              <IconSearch />
+              <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="搜索模型 id / 显示名" aria-label="搜索模型" />
+            </label>
+            <button type="button" className="secondary" disabled={!canEdit} title={canEdit ? undefined : "订阅认证下模型配置以官方目录为准，不能手工添加"} onClick={openAdd}>
+              <IconPlus />添加 / 覆盖
+            </button>
+          </Toolbar>
+          {visible.length === 0 ? (
+            <EmptyState loading={settings === null}>
+              {mismatch ? "目录与当前认证模式不一致，请刷新" : pending ? "正在获取目录…" : models.length ? "没有匹配的模型" : "目录为空"}
+            </EmptyState>
+          ) : (
+            <div className="ltable" ref={tableRef}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>模型</th>
+                    <th>上下文窗口</th>
+                    <th>推理档位</th>
+                    <th>档位来源</th>
+                    <th>目录来源</th>
+                    <th>覆盖</th>
+                    <th>连接状态</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visible.map((m) => {
+                    const v = modelView(m, overrides[m.id], canEdit);
+                    const efforts = m.efforts || [];
+                    const test = tests[`${engine}:${m.id}`];
+                    return (
+                      <tr key={m.id} data-id={m.id} tabIndex={0} className={`clickable${m.id === (selectedId ?? highlightId) ? " on" : ""}`} onClick={() => { setHighlightId(m.id); openModel(m.id); }}>
+                        <td>
+                          <div className="cell-main"><b>{v.oneshot && <span className="mp-star" title="辅助模型">★</span>}{v.name}</b></div>
+                          <div className="cell-sub mono">{m.id}</div>
+                        </td>
+                        <td>{v.window?.toLocaleString() || "-"}</td>
+                        <td>
+                          {efforts.length ? efforts.map((effort) => (
+                            <span key={effort} className={`effort-chip${effort === m.default_effort ? " on" : ""}`}>{MODEL_EFFORT_LABELS[effort] || effort}</span>
+                          )) : "-"}
+                        </td>
+                        <td>{effortSourceBadge(m.effort_source)}</td>
+                        <td>{v.overridden ? "手动配置" : catalog?.source ? enumLabel(catalog.source) : "-"}</td>
+                        <td>{v.manual ? "手工添加" : v.overridden ? "已覆盖" : "—"}</td>
+                        <td>
+                          {testingKey === `${engine}:${m.id}` ? (
+                            <span className="badge warn">测试中</span>
+                          ) : test ? (
+                            <span className={`badge ${test.ok ? "ok" : "danger"}`} title={test.message}>
+                              {test.ok ? "成功" : "失败"}{test.latencyMs !== undefined && ` · ${test.latencyMs} ms`}
+                            </span>
+                          ) : (
+                            <span className="faint">未测试</span>
+                          )}
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {visible.map((m) => {
-                        const v = modelView(m, overrides[m.id], canEdit);
-                        const efforts = m.efforts || [];
-                        const test = tests[`${engine}:${m.id}`];
-                        return (
-                          <tr key={m.id} data-id={m.id} tabIndex={0} className={`clickable${m.id === highlightId ? " on" : ""}`} onClick={() => openModel(m.id)}>
-                            <td>
-                              <div className="cell-main"><b>{v.oneshot && <span className="mp-star" title="辅助模型">★</span>}{v.name}</b></div>
-                              <div className="cell-sub mono">{m.id}</div>
-                            </td>
-                            <td>{v.window?.toLocaleString() || "-"}</td>
-                            <td>
-                              {efforts.length ? efforts.map((effort) => (
-                                <span key={effort} className={`effort-chip${effort === m.default_effort ? " on" : ""}`}>{MODEL_EFFORT_LABELS[effort] || effort}</span>
-                              )) : "-"}
-                            </td>
-                            <td>{effortSourceBadge(m.effort_source)}</td>
-                            <td>{v.overridden ? "手动配置" : catalog?.source ? enumLabel(catalog.source) : "-"}</td>
-                            <td>{v.manual ? "手工添加" : v.overridden ? "已覆盖" : "—"}</td>
-                            <td>
-                              {testingKey === `${engine}:${m.id}` ? (
-                                <span className="badge warn">测试中</span>
-                              ) : test ? (
-                                <span className={`badge ${test.ok ? "ok" : "danger"}`} title={test.message}>
-                                  {test.ok ? "成功" : "失败"}{test.latencyMs !== undefined && ` · ${test.latencyMs} ms`}
-                                </span>
-                              ) : (
-                                <span className="faint">未测试</span>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-          </PageBody>
-        </>
-      )}
+          )}
+        </div>
+      </PageBody>
+
+      {selectedId &&
+        (selected ? (
+          <ModelDetail
+            model={selected}
+            override={overrides[selected.id]}
+            canEdit={canEdit}
+            catalogSource={catalog?.source}
+            catalogNode={catalogNode}
+            busy={busy}
+            testing={testingKey === `${engine}:${selected.id}`}
+            anyTesting={testingKey !== null}
+            test={tests[`${engine}:${selected.id}`]}
+            onTest={() => void testModel(selected.id)}
+            onToggleOneshot={() => void toggleOneshot(selected.id, !overrides[selected.id]?.oneshot)}
+            onEdit={() => openEdit(selected.id)}
+            onDelete={() => setConfirmDelete(selected.id)}
+            onClose={closeDrawer}
+          />
+        ) : (
+          <Drawer title="模型详情" sub={<span className="mono">{selectedId}</span>} onClose={closeDrawer}>
+            <EmptyState loading={settings === null}>{pending ? "正在获取目录…" : `没有找到模型 ${selectedId}。`}</EmptyState>
+          </Drawer>
+        ))}
 
       {draft && <ModelFormModal key={`${engine}:${draft.id}:${draft.editing}`} engine={engine} draft={draft} busy={busy} onSave={(id, o) => void saveOverride(id, o)} onClose={() => setDraft(null)} />}
       <ConfirmDialog

@@ -590,6 +590,14 @@ button.op-card:hover:not(:disabled) { background: var(--hover-soft); border-colo
 .release-notice-tabs button span { min-width: 18px; margin-left: 6px; padding: 0 5px; border-radius: 9px; background: var(--chip); color: var(--t3); font-size: 12px; line-height: 18px; }
 .release-notice-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 0.85fr); gap: 16px; align-items: start; }
 .release-notice-editor, .release-notice-preview { min-width: 0; }
+.rel-notice { container-type: inline-size; }
+.rel-pane-switch { display: none; margin-bottom: 12px; }
+/* 公告区宽度不足 900px：编辑 / 预览二选一 */
+@container (max-width: 900px) {
+  .rel-pane-switch { display: block; }
+  .release-notice-workspace { grid-template-columns: minmax(0, 1fr); }
+  .release-notice-workspace[data-pane='edit'] .release-notice-preview, .release-notice-workspace[data-pane='preview'] .release-notice-editor { display: none; }
+}
 .release-notice-editor > label textarea, .release-topic-editor input, .release-topic-editor textarea { width: 100%; }
 .release-topic-list { display: grid; gap: 12px; margin-top: 12px; }
 .release-topic-editor { position: relative; min-width: 0; margin: 0; padding: 14px 0 0; border: 0; border-top: 1px solid var(--line); }
@@ -630,8 +638,6 @@ button.op-card:hover:not(:disabled) { background: var(--hover-soft); border-colo
 @media (max-width: 900px) {
   .release-notice-head { align-items: stretch; flex-direction: column; }
   .release-notice-tools { justify-content: flex-start; }
-  .release-notice-workspace { grid-template-columns: 1fr; }
-  .release-notice-preview { border-top: 1px solid var(--line); padding-top: 14px; }
 }
 @media (max-width: 760px) {
   .release-form-grid { grid-template-columns: 1fr; }
@@ -685,7 +691,7 @@ button.op-card:hover:not(:disabled) { background: var(--hover-soft); border-colo
 .inline-select-menu > button small { margin-left: auto; color: var(--t4); font-size: 12px; }
 .inline-select-menu > button:disabled { opacity: .45; cursor: not-allowed; }
 .inline-select-foot { margin-top: 4px; padding: 6px 10px 4px; border-top: 1px solid var(--line); color: var(--t3); font-size: 12px; }
-.copyable { display: inline; padding: 0; margin: 0; height: auto; border: 0; background: none; color: inherit; font: inherit; font-weight: inherit; cursor: copy; text-align: left; }
+.copyable { display: inline; min-height: 0; padding: 0; margin: 0; height: auto; border: 0; background: none; color: inherit; font: inherit; font-weight: inherit; cursor: copy; text-align: left; }
 .copyable.mono { font-family: var(--mono); font-size: 12px; }
 .copyable:hover { color: var(--t1); text-decoration: underline dotted; text-underline-offset: 3px; }
 
@@ -818,3 +824,4 @@ button.stat-btn:hover .stat-v { text-decoration: underline; text-decoration-colo
 .progress-banner-bar { flex: 1 1 160px; max-width: 320px; height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
 .progress-banner-bar i { display: block; height: 100%; background: var(--t2); transition: width .2s; }
 .progress-banner-act { display: flex; gap: 8px; margin-left: auto; }
+.prop-v .copyable { white-space: normal; overflow-wrap: anywhere; word-break: break-all; }

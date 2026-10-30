@@ -18,12 +18,11 @@ import {
 } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { EmptyState, ErrorBar, PageBody, PageHeader, Section, Segmented, toast, usePersistedState } from "../components/ui";
+import { EmptyState, ErrorBar, MoreMenu, PageBody, PageHeader, Section, Segmented, toast, usePersistedState } from "../components/ui";
 import { IconPlus, IconRefresh } from "../icons";
 import AccountGroups from "./models/AccountGroups";
 import GroupFormModal, { type GroupFormValue } from "./models/GroupFormModal";
 import GroupMembersModal from "./models/GroupMembersModal";
-import MenuButton from "./models/MenuButton";
 import { engineCandidateIds, engineCatalogMeta, engineHasCatalog, engineOverrides, errorMessage, notifyErr, notifyOk, savedAuthModes, useControlSettings } from "./models/common";
 
 type Bindings = Partial<Record<ModelEngine, string[]>>;
@@ -241,7 +240,8 @@ export default function ModelGroupsPage() {
                             <b>{g.name}</b>
                             <span>{g.id === defaultGroupId && "默认 · "}{g.user_count ?? 0} 人 · {(g.model_ids?.[engine] || []).length} 个模型</span>
                           </div>
-                          <MenuButton
+                          <MoreMenu
+                            small
                             label={`分组 ${g.name} 的操作`}
                             items={[
                               { key: "rename", label: "重命名 / 改说明", onClick: () => setFormFor(g) },
@@ -253,9 +253,7 @@ export default function ModelGroupsPage() {
                               { key: "none", label: `全部取消（${label}）`, onClick: () => void changeEngineList(g, [], `分组 ${g.name} 已取消全部 ${label} 模型`) },
                               { key: "delete", label: "删除分组", danger: true, divider: true, onClick: () => setDeleting(g) },
                             ]}
-                          >
-                            ⋯
-                          </MenuButton>
+                          />
                         </div>
                       </th>
                     ))}

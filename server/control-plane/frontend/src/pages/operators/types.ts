@@ -1,24 +1,22 @@
 import type { AdminData, ControlPlaneNode, ModelGroup, OperatorMigration } from "../../api";
 import type { OperatorRow } from "../operatorShared";
 
-export type Tab = "overview" | "sessions" | "usage" | "workspace" | "migration" | "danger";
+export type Tab = "overview" | "sessions" | "usage" | "workspace";
 export const TABS: Array<{ id: Tab; label: string }> = [
   { id: "overview", label: "概况" },
   { id: "sessions", label: "会话" },
   { id: "usage", label: "用量" },
   { id: "workspace", label: "工作区" },
-  { id: "migration", label: "迁移" },
-  { id: "danger", label: "危险操作" },
 ];
 
-/** 旧链接用过 ?tab=node（节点与迁移），并入迁移页签。 */
 export function parseTab(raw: string | null): Tab {
-  if (raw === "node") return "migration";
   return TABS.some((item) => item.id === raw) ? (raw as Tab) : "overview";
 }
 
-export type ConfirmKind = "reset" | "suspend" | "archive" | "delete" | "stop";
+export type ConfirmKind = "reset" | "suspend" | "archive" | "delete" | "stop" | "cleanup";
 export type QuotaKind = "token" | "workspace";
+/** 归属节点相关弹窗：迁移向导 / 仅改归属（未分配时即「分配」） */
+export type NodeMoveMode = "migrate" | "assign";
 
 /** 详情容器传给各页签的上下文。 */
 export type DetailCtx = {
@@ -47,5 +45,5 @@ export type DetailCtx = {
   editQuota: (kind: QuotaKind) => void;
   newWorkspace: () => void;
   goTab: (tab: Tab) => void;
-  requestNodeChange: (nodeId: string) => void;
+  moveNode: (mode: NodeMoveMode) => void;
 };

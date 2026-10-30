@@ -6,7 +6,6 @@
  * 免得两处各写一份、改一边忘一边。
  */
 import type { AdminData } from "../api";
-import SessionTable, { type SessionRow } from "./SessionTable";
 import type { Tone } from "./ui";
 
 // 快照里每个账号一个引擎桶（awb_node/resources.py 同时产 claude 与 codex）。
@@ -15,15 +14,6 @@ export const ENGINES = [
   { key: "codex", label: "Codex" },
 ] as const;
 
-/** 快照里的活动会话：Claude 原始 ID 在 sdkSessionId（sessionId 是桌面会话 ID），Codex 是 threadId。 */
-function fromLiveSession(row: AdminData, index: number): SessionRow {
-  const engine = String(row.engine);
-  return {
-    key: String(pick(row, "sessionId", "threadId") ?? index), engine, status: "running",
-    nativeId: String((engine === "codex" ? pick(row, "threadId") : pick(row, "sdkSessionId")) || ""),
-    workspace: String(pick(row, "cwd") || ""), updatedAt: pick(row, "lastEventAt", "startedAt", "lastActivityMs"),
-  };
-}
 
 export type EngineResource = { key: string; label: string; cpu: number | null; memory: number | null; processes: number | null; sessionCount: number | null; sessionsAvailable: boolean; daemon: string; sessions: AdminData[] };
 export type UserResource = { id: string; name: string; engines: EngineResource[]; cpu: number | null; memory: number | null; processes: number | null; sessionCount: number | null; diskUsed: number | null; diskLimit: number | null; diskPercent: number | null; daemonsRunning: number; activity: string | null; sessions: AdminData[]; workspaces: AdminData[] };
@@ -110,7 +100,3 @@ export function operatorSessionKeys(operators: AdminData[]): Map<string, Set<str
 export function engineSplit(user: UserResource, read: (engine: EngineResource) => number | null, render: (value: number | null) => string): string { return user.engines.map((engine) => `${engine.label} ${render(read(engine))}`).join(" · "); }
 export function diskText(user: UserResource): string { return user.diskUsed === null ? percent(user.diskPercent) : `${bytes(user.diskUsed)}${user.diskLimit !== null && user.diskLimit > 0 ? ` / ${bytes(user.diskLimit)}` : " / 不限"}`; }
 
-/** 按引擎拆分 + 工作区磁盘 + 活动会话：账号行的展开明细，两个页面共用。 */
-export function OperatorResourceDetails({ user }: { user: UserResource }) {
-  return <div className="resource-details"><section className="resource-detail-section"><h4>按引擎拆分</h4><div className="table-wrap"><table className="resource-workspace-table"><thead><tr><th>引擎</th><th>守护进程</th><th>CPU</th><th>内存（PSS）</th><th>进程</th><th>会话</th></tr></thead><tbody>{user.engines.map((engine) => <tr key={engine.key}><td><strong>{engine.label}</strong></td><td><span className={`badge ${daemonTone(engine.daemon)}`}>{engine.daemon}</span></td><td>{percent(engine.cpu)}</td><td>{bytes(engine.memory)}</td><td>{count(engine.processes)}</td><td>{engine.sessionsAvailable ? count(engine.sessionCount ?? engine.sessions.length) : "不可用"}</td></tr>)}</tbody></table></div></section><section className="resource-detail-section resource-workspaces"><h4>工作区磁盘占用</h4>{user.workspaces.length ? <div className="table-wrap resource-workspace-table-wrap"><table className="resource-workspace-table"><thead><tr><th>工作区</th><th>路径</th><th>磁盘占用</th></tr></thead><tbody>{user.workspaces.map((item, index) => <tr key={String(pick(item, "id", "path") ?? index)}><td><strong>{pick(item, "name") || `工作区 ${index + 1}`}</strong></td><td className="resource-workspace-path" title={String(pick(item, "path") || "")}>{pick(item, "path") || "不可用"}</td><td>{bytes(pick(item, "usage_bytes"))}</td></tr>)}</tbody></table></div> : <div className="resource-detail-empty">当前没有工作区</div>}</section><section className="resource-detail-section"><h4>活动会话</h4><SessionTable rows={user.sessions.map(fromLiveSession)} empty="当前没有活动会话" /></section></div>;
-}

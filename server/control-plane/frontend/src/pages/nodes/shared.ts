@@ -63,3 +63,15 @@ export function useEngineVersions(token: string | null | undefined) {
   useEffect(() => { void reload(); }, [reload]);
   return { latest, versions, checking, failure, reload, setVersions };
 }
+
+/**
+ * 配置同步异常时的告警文案，正常（已同步）返回 null 不占版面。
+ * 用户跨节点迁移的预检会因为「配置未同步完成」直接拦人（见 operator_migration），那时得有个地方看到卡在哪。
+ */
+export function configSyncWarning(node: ControlPlaneNode): string | null {
+  const desired = number(node.desired_config_revision), applied = number(node.applied_config_revision);
+  if (node.config_sync_error) return `平台配置未同步到该节点：${String(node.config_sync_error)}`;
+  if (desired !== null && applied !== null && desired !== applied) return `平台配置未同步到该节点：节点停在 r${applied}，目标 r${desired}。该节点上的账号暂时不能迁移。`;
+  if (node.config_sync_status === "failed") return "平台配置未同步到该节点：最近一次应用失败。该节点上的账号暂时不能迁移。";
+  return null;
+}

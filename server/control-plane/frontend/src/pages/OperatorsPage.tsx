@@ -100,7 +100,6 @@ export default function OperatorsPage() {
               onTab={onTab}
               onChanged={() => void load()}
               onDeleted={() => { navigate("/operators", { replace: true }); void load(); }}
-              onRequestNodeChange={(targetId) => setNodeChange({ operator: selected, targetId })}
             />
           ) : !loaded ? (
             <EmptyState loading />
@@ -171,7 +170,7 @@ export default function OperatorsPage() {
             setNodeChange(null);
             setRev((n) => n + 1);
             void load();
-            if (started) navigate(operatorPath(id, "migration"));
+            if (started) navigate(operatorPath(id));
           }}
         />
       )}

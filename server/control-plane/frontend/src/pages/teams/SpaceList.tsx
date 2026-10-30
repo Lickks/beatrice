@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { ControlPlaneOperator, TeamSpaceSummary } from "../../api";
-import { EmptyState, Section, Stat, Stats, StatusDot, Toolbar } from "../../components/ui";
+import { EmptyState, Stat, Stats, StatusDot, Toolbar } from "../../components/ui";
 import { IconSearch } from "../../icons";
 import { fmt, fmtCost } from "../insights/format";
 import Orphans from "./Orphans";

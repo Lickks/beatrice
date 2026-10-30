@@ -1,4 +1,4 @@
-// 迁移相关的共用部件：预检结果、进度条、阶段 / 阻断原因文案。迁移页签和「改节点 / 拖拽」确认框共用。
+// 迁移相关的共用部件：预检结果、进度条、阶段 / 阻断原因文案。迁移向导和「列表拖拽改节点」确认框共用。
 import { useRef } from "react";
 import type { ControlPlaneNode, MigrationPlan, OperatorMigration } from "../../api";
 import { StatusDot, type Tone } from "../../components/ui";
@@ -17,12 +17,9 @@ export const MIGRATION_PHASES: Record<string, string> = {
   evict: "驱逐源连接",
   done: "完成",
 };
+export const MIGRATE_NOTICE =
+  "先在后台预拷贝，这段时间用户照常可用；最后切换时账号会断开一两分钟，正在跑的任务会被停掉，请先通知用户。迁完客户端自动连到新节点，源节点数据会保留，确认无误后再清理。";
 export const MIGRATION_CANCELLABLE = new Set(["preflight", "provision", "precopy"]);
-export const MIGRATION_STATE: Record<string, [string, Tone]> = {
-  succeeded: ["已完成", "ok"],
-  failed: ["失败", "bad"],
-  cancelled: ["已取消", "off"],
-};
 export const MIGRATION_BLOCKERS: Record<string, string> = {
   already_on_target_node: "目标节点与当前节点相同",
   source_node_offline: "源节点离线",
