@@ -223,7 +223,7 @@ describe('performSessionAgentSwitch', () => {
     expect(calls).toEqual([]);
   });
 
-  it('真·SSH 远程会话与 Orca 会话抛 UNSUPPORTED_CAPABILITY', async () => {
+  it('真·SSH 远程会话抛 UNSUPPORTED_CAPABILITY，AWB / SSH 项目 Orca 可切换', async () => {
     // workingDir 为空(未落 ssh:// 或裸路径):isAwbBackedSession 判不出 ssh:// 项目,
     // 落回「真远程」口径,继续拒绝。一旦 workingDir 是绝对路径,isAwbBackedSession
     // 的旧行兼容分支会把它当 ssh:// 项目——那正是下一条用例要覆盖的场景。
@@ -231,8 +231,10 @@ describe('performSessionAgentSwitch', () => {
       getSessionRow: vi.fn(async () => makeRow({ remoteHostId: 'host-1', workingDir: null })),
     });
     await expect(performSessionAgentSwitch(remote.deps, validParams)).rejects.toThrow(/UNSUPPORTED_CAPABILITY/);
-    const orca = makeDeps({ getSessionRow: vi.fn(async () => makeRow({ orcaRole: 'lead' })) });
-    await expect(performSessionAgentSwitch(orca.deps, validParams)).rejects.toThrow(/UNSUPPORTED_CAPABILITY/);
+    const orca = makeDeps({
+      getSessionRow: vi.fn(async () => makeRow({ orcaRole: 'lead', remoteHostId: 'awb', workingDir: 'awb://demo' })),
+    });
+    await expect(performSessionAgentSwitch(orca.deps, validParams)).resolves.not.toThrow();
   });
 
   it('AWB 工作区与 ssh:// 项目会话不受远程会话限制,可以正常切换', async () => {
