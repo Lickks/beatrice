@@ -125,6 +125,12 @@ export function CreateWorkerPopover({
   const [useWorktree, setUseWorktree] = useState(false);
   const [worktreeName, setWorktreeName] = useState('');
   const [worktreeSourceBranch, setWorktreeSourceBranch] = useState('HEAD');
+  const worktreeBranchKey = workingDir ? `worker-worktree-branch:${workingDir}` : null;
+  useEffect(() => {
+    if (!open || !worktreeBranchKey) return;
+    const remembered = window.localStorage.getItem(worktreeBranchKey);
+    if (remembered?.trim()) setWorktreeSourceBranch(remembered.trim());
+  }, [open, worktreeBranchKey]);
   useEffect(() => { if (open) setProjectDir(workingDir ?? ''); }, [open, workingDir]);
   const [selectedWorkerPermissionMode, setSelectedWorkerPermissionMode] =
     useState<OrcaWorkerPermissionMode>(DEFAULT_ORCA_WORKER_PERMISSION_MODE);
@@ -597,6 +603,7 @@ export function CreateWorkerPopover({
     setIsSubmitting(true);
     // 提交前对 (来源, 模型) 再收窄一次:收敛 effect 与提交之间目录可能已变化。
     const submitProviderId = narrowProviderSource(providerSource, model);
+    if (worktreeBranchKey && worktreeSourceBranch.trim()) window.localStorage.setItem(worktreeBranchKey, worktreeSourceBranch.trim());
     const nextPrefs: WorkerCreationPrefs = {
       ...prefs,
       lastAgent: agent,
@@ -667,6 +674,7 @@ export function CreateWorkerPopover({
     worktreeName,
     worktreeSourceBranch,
     workingDir,
+    worktreeBranchKey,
     projectDir,
     routeEffortMetaFor,
     selectedWorkerPermissionMode,
