@@ -273,6 +273,7 @@ import {
   type DroppedFileItems,
 } from '@/lib/fileDrop';
 import { getCollaborationStartErrorMessage } from './collaborationErrors';
+import { useStopOrcaCollab } from './hooks/useStopOrcaCollab';
 import { useCollabProjectPolicy } from './hooks/useCollabProjectPolicy';
 import { COLLAB_NOT_ELIGIBLE, resolveCollabEntryPolicy } from './collabEntryPolicy';
 import { consumePendingRemoteCollab } from './remoteCollabHandoff';
@@ -2420,8 +2421,12 @@ export function CCAgentSessionView({
   }, [insertHelpCard, clearSession, insertSystemCard, sessionId, t]);
 
   // F-COLLAB: 协同模式真实状态。enabled 来自 session.orcaRole === 'lead'。
-  // 「+」菜单入口已隐藏；MCP/team 工具与既有 Orca 路由仍可打开/关闭协同。
+  // Lead 与 Worker 都要能从可见入口管理协同；MCP 仍是自动化入口。
   const collabEnabled = isOrcaLeadSessionView;
+  const [collabWorker, setCollabWorker] = useState<'cc' | 'codex'>(
+    session?.agentKind === 'claude-code' ? 'codex' : 'cc',
+  );
+  const [collabToggleBusy, setCollabToggleBusy] = useState(false);
   const showOrcaLeadIdentityBar = ownsRoute && collabEnabled;
   const leadAgentKind = normalizeOrcaDisplayAgentKind(session?.agentKind);
   const leadVendor = orcaVendorForAgentKind(leadAgentKind);
@@ -2583,7 +2588,7 @@ export function CCAgentSessionView({
   const collabPolicyEligible = !orcaMode && collabEntry.eligible;
   // 菜单入口隐藏后仍查询策略：与草稿入口共用 resolveCollabEntryPolicy 口径
   // (issue #1170)，供后续 MCP/工具链与恢复 UI 使用。
-  useCollabProjectPolicy(session?.workingDir, collabPolicyEligible, {
+  const collabPolicy = useCollabProjectPolicy(session?.workingDir, collabPolicyEligible, {
     // SSH 远端会话的 workingDir 是远端主机路径, 跳过项目级查询; 用户级/全局级 collab
     // 开关仍生效 (与 main 侧 remote 分支同口径)。
     skipQuery: collabEntry.skipProjectQuery,
@@ -2592,6 +2597,29 @@ export function CCAgentSessionView({
     // 被控端 main 的授权相反 —— 于是入口看着能点、真开时被拒(issue #1170)。
     deviceId: collabEntry.policyDeviceId ?? null,
   });
+  const { requestStop: requestStopCollab } = useStopOrcaCollab({
+    leadSessionId: sessionId,
+    navigateOnSuccess: false,
+  });
+  const toggleCollaboration = useCallback(async (enabled: boolean) => {
+    if (!sessionId || collabToggleBusy) return;
+    setCollabToggleBusy(true);
+    try {
+      if (!enabled) {
+        await requestStopCollab();
+        return;
+      }
+      await makerApiFor(sessionId).enableOrca(sessionId, {
+        workerAgent: collabWorker === 'cc' ? 'claude-code' : 'codex',
+      });
+      await sessionsStore.forceRefresh('active');
+      await revealOrcaWorkersTab(sessionId);
+    } catch (err) {
+      toast.error(getCollaborationStartErrorMessage(err, t));
+    } finally {
+      setCollabToggleBusy(false);
+    }
+  }, [collabToggleBusy, collabWorker, requestStopCollab, sessionId, t]);
   // 把 sessionId 抽出来给 useEffect 用 (linter 偏好稳定的标量依赖)
   const collabSessionId = sessionId;
   const collabProjectionLeadId = collabEnabled ? collabSessionId : undefined;
@@ -5009,8 +5037,30 @@ export function CCAgentSessionView({
                   // 详见 ChatInput 的 disableAutofocus prop 注释。
                   disableAutofocus={isCompactRail || disableAutofocus}
                   focusOnStorageKeyChange={ownsRoute}
-                  // 协同模式入口已从「+」菜单隐藏；Orca 运行时仍可由侧栏/工具链使用。
-                  // 不再向 ChatInput 传 collaboration，避免菜单项出现。
+                  collaboration={
+                    (!orcaMode && collabPolicyEligible) || (orcaMode && collabEnabled)
+                      ? {
+                          enabled: collabEnabled,
+                          worker: collabWorker,
+                          onChange: (next) => {
+                            setCollabWorker(next.worker);
+                            void toggleCollaboration(next.enabled);
+                          },
+                          onOpenDetails: () => {
+                            if (!collabEnabled) void toggleCollaboration(true);
+                          },
+                          onDisabledActivate: collabPolicy.unavailable
+                            ? () => void collabPolicy.refresh()
+                            : undefined,
+                          disabled: !collabEnabled && (collabPolicy.loading || !collabPolicy.enabled),
+                          disabledReason: collabPolicy.unsupported
+                            ? t('newChat.collaboration.unsupportedRemoteHint')
+                            : collabPolicy.unavailable
+                              ? t('newChat.collaboration.unavailableHint')
+                              : undefined,
+                        }
+                      : undefined
+                  }
                 />
                 </>
               )}

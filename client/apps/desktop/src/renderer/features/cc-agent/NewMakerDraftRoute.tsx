@@ -5387,8 +5387,23 @@ export function NewMakerDraftRoute() {
                   // 锁定为当前 vendor，见 effectiveUnifiedAgents）。
                   onUnifiedDraftSelect={handleUnifiedDraftSelect}
                   selectedFavoriteUid={selectedFavoriteUid}
-                  // 协同模式入口已从「+」菜单隐藏；draft 阶段不再暴露手动 toggle。
-                  // createSession 后的 enableOrca 路径仍可被既有 draft 状态/工具链触发。
+                  collaboration={{
+                    enabled: effectiveCollab.enabled,
+                    worker: effectiveCollab.worker === 'cc' ? 'cc' : 'codex',
+                    onChange: (next) => patchCollab({
+                      enabled: next.enabled,
+                      worker: next.worker === 'cc' ? 'cc' : 'codex',
+                    }),
+                    disabled: collabPolicy.loading || collabPolicy.unavailable || collabPolicy.unsupported,
+                    disabledReason: collabPolicy.unsupported
+                      ? t('newChat.collaboration.unsupportedRemoteHint')
+                      : collabPolicy.unavailable
+                        ? t('newChat.collaboration.unavailableHint')
+                        : undefined,
+                    onDisabledActivate: collabPolicy.unavailable
+                      ? () => void collabPolicy.refresh()
+                      : undefined,
+                  }}
                   compactMiddleToolbarSlot={
                     <AgentSelect
                       value={draft.vendor}
