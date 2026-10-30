@@ -643,8 +643,10 @@ import {
   type DispatchOrcaInterAgentMessageResult,
   type OrcaInterAgentDispatcher,
   type OrcaInterAgentMessageSource,
+  type OrcaInterAgentImageAttachment,
 } from './orcaInterAgentDispatcher.js';
 import { OrcaWorkerPermissionConfirmBridge } from './orcaWorkerPermissionConfirmBridge.js';
+import { resolveOrcaImageAttachmentInput } from './orcaImageAttachments.js';
 import {
   getOrcaWorkspaceInfoReadOnly,
   getOrcaWorkerDiagnosticStatusReadOnly,
@@ -1857,6 +1859,7 @@ interface OrcaCollabService {
     targetSessionId: string;
     message: string;
     delivery?: 'queue' | 'steer';
+    images?: string[];
   }) => Promise<SendToWorkerResult>;
   // 排队消息控制:只作用于 lead 自己发出的 orca 排队条目,归属校验与 send/idle/archive 同一套 resolveWorkerRef。
   listWorkerQueuedMessages: (params: {
@@ -10665,6 +10668,27 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     };
   }
 
+  const validateOrcaImageAttachments = async (
+    paths: string[],
+  ): Promise<{ ok: true; images: OrcaInterAgentImageAttachment[] } | { ok: false; message: string }> => {
+    if (paths.length > 8) return { ok: false, message: '最多只能发送 8 张图片' };
+    const images: OrcaInterAgentImageAttachment[] = [];
+    for (const input of paths) {
+      const resolved = resolveOrcaImageAttachmentInput(input);
+      if (!resolved) return { ok: false, message: `无法读取图片附件: ${input}` };
+      const stat = await fsp.stat(resolved.absPath).catch(() => null);
+      if (!stat?.isFile()) return { ok: false, message: `图片文件不存在: ${input}` };
+      images.push({
+        path: resolved.absPath,
+        name: path.basename(resolved.absPath),
+        ext: path.extname(resolved.absPath).toLowerCase(),
+        size: stat.size,
+        mimeType: resolved.mimeType,
+      });
+    }
+    return { ok: true, images };
+  };
+
   const orcaInterAgentDispatcher: OrcaInterAgentDispatcher = createOrcaInterAgentDispatcher({
     createId,
     getSessionMeta: (sessionId) => maker.getSessionMeta(sessionId).catch(() => null),
@@ -10693,6 +10717,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       await beginTurnChangeSetAtDispatch(liveSession, clientId);
     },
     abortDirectTurnChangeSet: clearPendingTurnChangeSets,
+    validateImageAttachments: validateOrcaImageAttachments,
     resolveWorkerSenderLabel: async (workerId, fallback) => {
       const link = await getWorkerLink({ workerId });
       if (!link) return fallback;
@@ -11159,6 +11184,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       message,
       workerId,
       delivery,
+      imagePaths,
       dispatchMeta,
       onAccepted,
       onAcceptedRollback,
@@ -11170,6 +11196,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         senderLabel: 'Lead',
         workerId,
         ...(delivery ? { delivery } : {}),
+        ...(imagePaths ? { imagePaths } : {}),
         meta: dispatchMeta,
         onAccepted: async () => {
           clearManualInterrupt(targetSessionId);
@@ -11590,12 +11617,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     disableOrca: disableOrcaInternal,
     // MCP worker 派活必须经 OrcaTeamService，确保 running、resume idle、广播和
     // 公开错误码映射都与 IPC handler WORKER_SEND_TO 保持同一套状态机。
-    sendToWorker: ({ callerLeadSessionId, targetSessionId, message, delivery }) =>
+    sendToWorker: ({ callerLeadSessionId, targetSessionId, message, delivery, images }) =>
       orcaTeamService.sendToWorker({
         callerLeadSessionId,
         targetSessionId,
         message,
         ...(delivery ? { delivery } : {}),
+        ...(images ? { images } : {}),
       }),
     // 排队消息控制统一走 OrcaTeamService,复用 resolveWorkerRef 归属校验与
     // coordinator 的 remove/replace 原语(cancel 经 remove 触发 discard settle)。

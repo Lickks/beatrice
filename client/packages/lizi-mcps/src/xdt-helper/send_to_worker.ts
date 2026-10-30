@@ -72,8 +72,9 @@ export function registerSendToWorkerTool(
         .enum(['queue', 'steer'])
         .optional()
         .describe('投递方式:queue(默认)= 直发或排队;steer = 尝试插进 worker 当前 turn'),
+      images: z.array(z.string()).max(8).optional().describe('可选图片路径或受管图片 URI;仅本机 Worker 支持'),
     },
-    handler: async ({ target_session_id, message, delivery }) => {
+    handler: async ({ target_session_id, message, delivery, images }) => {
       const ctx = deps.getSessionContext?.();
       if (!ctx?.sessionId) {
         return errorPayload('LEAD_NOT_SUPPORTED', '当前 session 类型不支持作为 Lead, 已拒绝 worker 控制操作。');
@@ -83,6 +84,7 @@ export function registerSendToWorkerTool(
         targetSessionId: target_session_id,
         message,
         ...(delivery ? { delivery } : {}),
+        ...(images ? { images } : {}),
       });
 
       if (!result.ok) {
