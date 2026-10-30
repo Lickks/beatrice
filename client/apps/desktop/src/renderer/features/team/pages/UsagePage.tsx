@@ -13,8 +13,8 @@
  * 头部右侧写「时区偏移 · 更新于 HH:MM」（按个人资料里的时区，时间是最近一次取数成功的时刻）；
  * 第一次取数前画骨架块（不画 0 值 KPI 和空状态），取数失败给「加载失败 + 重试」，不把失败当成「没有用量」。
  */
-import { ArrowDown, ArrowUp, BarChart3, ChevronRight, Lock, RefreshCw, ScrollText, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { ArrowDown, BarChart3, ChevronRight, Lock, RefreshCw, ScrollText, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -28,7 +28,6 @@ import { timezoneOffset } from '../autopilots/autopilotData';
 import { LoadFailed, Skeleton } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
-import { EmployeeQuotaText } from '../employees/EmployeeQuota';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
@@ -346,33 +345,16 @@ function UsageTab({ data, days, filtered, onShowAll }: {
   );
 }
 
-type SortKey = 'cost' | 'tokens' | 'time' | 'runs' | 'failed';
+type SortKey = 'cost' | 'tokens' | 'time' | 'runs';
 const SORT_VALUE: Record<SortKey, (r: EmployeeUsage) => number> = {
   cost: (r) => r.cost_usd,
   tokens: totalTokens,
   time: (r) => r.total_seconds,
   runs: (r) => r.run_count,
-  failed: (r) => r.failed_count,
 };
 const NUM_TH = 'whitespace-nowrap border-b border-[var(--border-default)] pb-2 pl-3 text-right text-12 font-medium';
 const NUM_TD = 'whitespace-nowrap border-b border-[var(--border-default)] py-2 pl-3 text-right text-13 tabular-nums';
 /** 卡片内容区窄于这个宽度时：数字列收到 72px、名字列最少 120px，全是「—」的费用列不显示 */
-const NARROW_TABLE_PX = 640;
-
-/** 元素当前宽度（跟着尺寸变）；量不到时当作很宽。 */
-function useWidth<T extends HTMLElement>(): [RefObject<T | null>, number] {
-  const ref = useRef<T>(null);
-  const [width, setWidth] = useState(Number.POSITIVE_INFINITY);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width || Number.POSITIVE_INFINITY));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  return [ref, width];
-}
-
 function EmployeeName({ id, name, avatar, archived }: { id: string; name: string; avatar: string; archived?: boolean }) {
   const { t } = useTranslation('teamUsage');
   const restricted = id === RESTRICTED;
@@ -393,56 +375,51 @@ function EmployeeName({ id, name, avatar, archived }: { id: string; name: string
 }
 
 /**
- * 按数字员工（照 Multica leaderboard，默认按 Tokens 降序，表头可点排序）：
- * table-fixed，名字列吃剩余宽度并截断，五个数字列各 88px、不换行、右对齐；卡片窄于 640px 时数字列收到 72px，
- * 费用全是「—」（没配单价）就不显示费用列，保证「失败」列在卡片里。
- * 名字下的占比条按当前排序指标画，样式同 Solo「按 Agent / harness」。能看到的数字员工整行点进详情。
+ * 按数字员工：沿用 Multica 的排行榜结构，但使用 Beatrice 现有 Card / SegmentedControl / 主题 token。
+ * 当前排序指标同时决定行顺序、独立占比条和高亮列；默认只展示前 10 名，窄窗口保留横向滚动。
  */
 function Leaderboard({ rows, unpriced }: { rows: EmployeeUsage[]; unpriced: boolean }) {
   const { t } = useTranslation('teamUsage');
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
-  const [box, width] = useWidth<HTMLDivElement>();
-  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'tokens', desc: true });
+  const [sort, setSort] = useState<SortKey>('tokens');
+  const [showAll, setShowAll] = useState(false);
   const sorted = useMemo(() => {
-    const value = SORT_VALUE[sort.key];
-    return [...rows].sort((a, b) => (sort.desc ? value(b) - value(a) : value(a) - value(b)));
+    const value = SORT_VALUE[sort];
+    return [...rows].sort((a, b) => value(b) - value(a));
   }, [rows, sort]);
   if (rows.length === 0) return <p className="text-12 text-[var(--text-tertiary)]">{t('leaderboard.empty')}</p>;
-  const total = rows.reduce((s, r) => s + SORT_VALUE[sort.key](r), 0);
-  const narrow = width < NARROW_TABLE_PX;
-  const showCost = !(narrow && unpriced);
-  const numWidth = narrow ? 'w-[72px]' : 'w-[88px]';
-  const keys: SortKey[] = showCost ? ['cost', 'tokens', 'time', 'runs', 'failed'] : ['tokens', 'time', 'runs', 'failed'];
-
-  const header = (key: SortKey) => {
-    const active = sort.key === key;
-    return (
-      <th key={key} className={cn(NUM_TH, numWidth, active ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}
-        aria-sort={active ? (sort.desc ? 'descending' : 'ascending') : undefined}>
-        <button type="button" className="inline-flex items-center gap-0.5"
-          onClick={() => setSort(active ? { key, desc: !sort.desc } : { key, desc: true })}>
-          {t(`leaderboard.${key}`)}
-          {active ? (sort.desc ? <ArrowDown size={12} /> : <ArrowUp size={12} />) : null}
-        </button>
-      </th>
-    );
-  };
+  const keys: SortKey[] = unpriced ? ['tokens', 'time', 'runs'] : ['cost', 'tokens', 'time', 'runs'];
+  const showCost = !unpriced;
+  const max = Math.max(0, ...rows.map((r) => SORT_VALUE[sort](r)));
+  const visible = showAll ? sorted : sorted.slice(0, 10);
 
   return (
-    <div ref={box} className="overflow-x-auto">
-      <table className="w-full table-fixed border-collapse" style={{ minWidth: (narrow ? 120 + 72 * keys.length : 160 + 88 * keys.length) }}>
-        <thead>
-          <tr>
-            <th className="border-b border-[var(--border-default)] pb-2 text-left text-12 font-medium text-[var(--text-secondary)]">
-              {t('leaderboard.employee')}
-            </th>
-            {keys.map(header)}
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((r) => {
-            const share = total > 0 ? SORT_VALUE[sort.key](r) / total : 0;
+    <div>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-12 text-[var(--text-secondary)]">{t('leaderboard.sortLabel')}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <SegmentedControl aria-label={t('leaderboard.sortLabel')} value={sort} onValueChange={(value) => setSort(value as SortKey)}
+            height={26} optionHeight={22} options={keys.map((key) => ({ value: key, label: t(`leaderboard.${key}`) }))} />
+          {sorted.length > 10 && (
+            <Button size="xs" variant="secondary" tone="quiet" compact onClick={() => setShowAll((value) => !value)}>
+              {showAll ? t('leaderboard.showLess') : t('leaderboard.showAll')}
+            </Button>
+          )}
+        </div>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full table-fixed border-collapse" style={{ minWidth: unpriced ? 620 : 700 }}>
+          <thead>
+            <tr>
+              <th className="w-[180px] border-b border-[var(--border-default)] pb-2 text-left text-12 font-medium text-[var(--text-secondary)]">{t('leaderboard.employee')}</th>
+              <th className="min-w-[160px] border-b border-[var(--border-default)] pb-2 pl-3 text-left text-12 font-medium text-[var(--text-secondary)]">{t('leaderboard.relative')}</th>
+              {keys.map((key) => <th key={key} className={cn(NUM_TH, key === sort ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>{t(`leaderboard.${key}`)}{key === sort && <ArrowDown size={12} className="ml-0.5 inline" />}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+          {visible.map((r) => {
+            const share = max > 0 ? SORT_VALUE[sort](r) / max : 0;
             const open = r.employee_id === RESTRICTED || !r.name
               ? undefined
               : () => navigate(teamPath(spaceId, `employees/${encodeURIComponent(r.employee_id)}`));
@@ -452,19 +429,8 @@ function Leaderboard({ rows, unpriced }: { rows: EmployeeUsage[]; unpriced: bool
                 className={cn(open && 'cursor-pointer outline-none hover:bg-[var(--surface-hover)] focus-visible:bg-[var(--surface-hover)]')}>
                 <td className="border-b border-[var(--border-default)] py-2 text-13">
                   <EmployeeName id={r.employee_id} name={r.name} avatar={r.avatar} archived={r.archived} />
-                  {/* 本窗口的 Beatrice 5 小时额度（第 25 项）；受限 / 已删除的行没有 */}
-                  {r.employee_id !== RESTRICTED && r.name && (
-                    <div className="ml-8 mt-0.5 truncate text-12 text-[var(--text-secondary)]" data-testid="leaderboard-quota">
-                      {t('leaderboard.quota')} <EmployeeQuotaText employeeId={r.employee_id} />
-                    </div>
-                  )}
-                  {/* 占比为 0 不画空灰条（看着像骨架屏占位） */}
-                  {share > 0 && (
-                    <div className="ml-8 mt-1 h-1 max-w-[240px] overflow-hidden rounded-[2px] bg-[var(--surface-chip)]">
-                      <div className="h-1 rounded-[2px] bg-[var(--usage-model-1)]" style={{ width: `${share * 100}%` }} />
-                    </div>
-                  )}
                 </td>
+                <td className="border-b border-[var(--border-default)] py-2 pl-3"><div className="flex items-center gap-2"><div className="h-1.5 min-w-[90px] flex-1 overflow-hidden rounded-full bg-[var(--surface-chip)]"><div className="h-full rounded-full bg-[var(--usage-model-1)]" style={{ width: `${share * 100}%` }} /></div><span className="w-9 text-right text-11 tabular-nums text-[var(--text-tertiary)]">{Math.round(share * 100)}%</span></div></td>
                 {showCost && (
                   <td className={NUM_TD} title={unpriced ? t('kpi.unpricedHint') : undefined}>
                     {unpriced ? <span className="text-[var(--text-tertiary)]">—</span> : fmtCost(r.cost_usd)}
@@ -473,14 +439,13 @@ function Leaderboard({ rows, unpriced }: { rows: EmployeeUsage[]; unpriced: bool
                 <td className={NUM_TD}>{totalTokens(r) > 0 ? fmtTokens(totalTokens(r)) : <Dash />}</td>
                 <td className={NUM_TD}>{r.total_seconds > 0 ? fmtDuration(t, r.total_seconds) : <Dash />}</td>
                 <td className={NUM_TD}>{r.run_count}</td>
-                <td className={cn(NUM_TD, r.failed_count > 0 ? 'font-medium text-[var(--error-fg)]' : 'text-[var(--text-tertiary)]')}>
-                  {r.failed_count}
-                </td>
               </tr>
             );
           })}
-        </tbody>
-      </table>
+          </tbody>
+        </table>
+      </div>
+      {sorted.length > 10 && <p className="mt-2 text-12 text-[var(--text-tertiary)]">{t('leaderboard.countHint', { visible: visible.length, total: sorted.length })}</p>}
       {rows.some((r) => r.employee_id === RESTRICTED) && (
         <p className="mt-2 text-12 text-[var(--text-tertiary)]">{t('leaderboard.restrictedHint')}</p>
       )}

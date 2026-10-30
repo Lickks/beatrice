@@ -136,14 +136,15 @@ describe('UsagePage', () => {
     expect(screen.getByText('leaderboard.restricted')).toBeTruthy();
     expect(screen.getAllByTestId('usage-bar')).toHaveLength(30);
 
-    // 按数字员工：默认按 Tokens 降序，运行、失败分两列，失败 > 0 标红
+    // 按数字员工：默认按 Tokens 降序；独立相对用量条；普通排行不显示失败列
     const board = screen.getByRole('region', { name: 'leaderboard.title' });
-    expect(within(board).getByRole('columnheader', { name: /leaderboard.tokens/ }).getAttribute('aria-sort')).toBe('descending');
-    fireEvent.click(within(board).getByRole('button', { name: /leaderboard.cost/ }));
+    expect(screen.getByRole('radiogroup', { name: 'leaderboard.sortLabel' })).toBeTruthy();
+    const leaderboardSort = screen.getByRole('radiogroup', { name: 'leaderboard.sortLabel' });
+    expect(within(leaderboardSort).getByRole('radio', { name: 'leaderboard.tokens' })).toBeTruthy();
+    expect(within(board).queryByRole('columnheader', { name: /leaderboard.failed/ })).toBeNull();
+    fireEvent.click(within(leaderboardSort).getByRole('radio', { name: 'leaderboard.cost' }));
     const names = () => within(board).getAllByRole('row').slice(1).map((r) => r.querySelector('td span[title]')?.textContent);
     expect(names()).toEqual(['Coder', 'leaderboard.restricted']);
-    fireEvent.click(within(board).getByRole('button', { name: /leaderboard.cost/ }));
-    expect(names()).toEqual(['leaderboard.restricted', 'Coder']);
 
     // 趋势默认看 Tokens（照 Multica）；悬停柱子即时出浮层
     expect(screen.getByRole('radio', { name: 'trend.tokens' }).getAttribute('aria-checked')).toBe('true');
