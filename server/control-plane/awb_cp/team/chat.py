@@ -470,7 +470,7 @@ class ChatService:
         self._qa_chats: set[str] = set()
 
     def send(self, session: Session, chat: tm.TeamChat, user_id: str, content: str,
-             attachment_ids: Any = None) -> dict[str, Any]:
+             attachment_ids: Any = None, *, force_fresh_session: bool = False) -> dict[str, Any]:
         """Multica SendDirectChatMessage：同一事务里复核、判断是否排在前一轮后面、入队、写用户消息。"""
         if chat.status != "active":
             raise TeamConflict("chat is archived", "team_chat_archived")
@@ -490,7 +490,8 @@ class ChatService:
         _bind_attachments(session, chat, message, attachment_ids, uploader_type=ACTOR_MEMBER, uploader_id=user_id)
         session.flush()
         result = runs.enqueue(session, employee_id=chat.employee_id, kind="chat", chat_id=chat.id,
-                              trigger_source="chat", originator_user_id=user_id)
+                              trigger_source="chat", originator_user_id=user_id,
+                              force_fresh_session=force_fresh_session)
         if not result.get("run_id"):
             raise TeamConflict("this digital employee cannot take the message right now",
                                result.get("reason") or "team_chat_blocked")
@@ -1021,6 +1022,26 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         if seed:
             title, employee_id, engine = seed
             service.generate_title_async(result["chat"]["id"], employee_id, engine, title, plain_mentions(content))
+        return ok(result)
+
+    @router.post("/v1/chats/{chat_id}/messages/{message_id}/edit")
+    def edit_message(chat_id: str, message_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)) -> Any:
+        content = _str(body.get("content"), "content", MAX_CONTENT, required=True)
+        with ctx.session() as session:
+            chat = own_chat(session, chat_id, user["id"])
+            message = session.get(tm.TeamChatMessage, message_id)
+            if message is None or message.chat_id != chat.id or message.role != "user":
+                raise TeamNotFound("message not found", "team_chat_message_not_found")
+            if message.run_id:
+                run = session.get(tm.TeamRun, message.run_id)
+                if run is not None and run.status not in TERMINAL:
+                    raise TeamConflict("message is still running", "team_chat_message_active")
+            result = service.send(session, chat, user["id"], content, force_fresh_session=True)
+        seed = result.pop("title_seed")
+        if seed:
+            title, employee_id, engine = seed
+            service.generate_title_async(chat_id, employee_id, engine, title, plain_mentions(content))
         return ok(result)
 
     @router.get("/v1/chats/{chat_id}/messages")

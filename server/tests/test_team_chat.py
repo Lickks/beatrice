@@ -208,6 +208,21 @@ def test_chat_fork_starts_a_fresh_node_owned_run() -> None:
     assert commands[0]["run"]["resume"] is None
 
 
+def test_edit_message_requeues_same_chat_with_fresh_session() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x)
+    sent = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "old"})
+    poll(h)
+    node(h, f"runs/{sent['run_id']}/start", {})
+    node(h, f"runs/{sent['run_id']}/complete", {"output": "old answer", "session_id": "sdk-old"})
+    original = api(h, "GET", f"/v1/chats/{chat['id']}/messages", x.alice)["messages"][0]
+    edited = api(h, "POST", f"/v1/chats/{chat['id']}/messages/{original['id']}/edit", x.alice, {"content": "new"})
+    commands = poll(h)
+    assert edited["message"]["content"] == "new"
+    assert commands[0]["run"]["chat_id"] == chat["id"] and commands[0]["run"]["resume"] is None
+
+
 def test_failure_reply_only_after_retries_are_exhausted() -> None:
     h = TeamHarness()
     x = setup(h)

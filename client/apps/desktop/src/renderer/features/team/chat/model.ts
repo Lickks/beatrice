@@ -126,6 +126,9 @@ export const chatApi = {
       from_run_id: fromRunId,
       content,
     }),
+  edit: (id: string, messageId: string, content: string) =>
+    teamApi.post<{ message: ChatMessage; run_id: string; queued: boolean }>(
+      `/team/v1/chats/${id}/messages/${encodeURIComponent(messageId)}/edit`, { content }),
   pinnedEmployees: (spaceId: string) => teamApi.get<ChatPinnedEmployee[]>(`/team/v1/spaces/${spaceId}/chat-pinned-employees`),
   pinEmployee: (spaceId: string, employeeId: string) =>
     teamApi.post<ChatPinnedEmployee>(`/team/v1/spaces/${spaceId}/chat-pinned-employees`, { employee_id: employeeId }),
