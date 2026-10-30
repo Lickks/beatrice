@@ -5,10 +5,10 @@
 import { useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
 import { useContextMenu } from '../components/contextMenu';
+import { TeamTip } from '../components/TeamTip';
 
 import { StatusIcon } from '../issues/icons';
 import { useIssueCatalog } from '../issues/catalog';
@@ -170,7 +170,7 @@ export function IssueGanttView({
                   <span className="min-w-0 truncate">{issue.title}</span>
                 </button>
                 <div className="relative h-full" style={{ width }}>
-                  <Tip text={`${issue.title} · ${isoOf(start)} → ${isoOf(end)}`}>
+                  <TeamTip text={`${issue.title} · ${isoOf(start)} → ${isoOf(end)}`}>
                     <button
                       type="button"
                       aria-label={`${issue.identifier} ${isoOf(start)} → ${isoOf(end)}`}
@@ -186,7 +186,7 @@ export function IssueGanttView({
                       data-issue-open
                       onClick={(e) => onOpen(issue, e)}
                     />
-                  </Tip>
+                  </TeamTip>
                 </div>
               </div>
             ))}

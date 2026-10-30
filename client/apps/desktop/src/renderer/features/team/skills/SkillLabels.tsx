@@ -6,11 +6,11 @@ import { useQuery } from '@tanstack/react-query';
 import { Plus, Tag, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
 import { PropertyRow } from '../components/PropertyRow';
+import { TeamTip } from '../components/TeamTip';
 import { LABEL_COLORS, LabelDot, OptionsPicker } from '../issues/pickers';
 import { teamQueryClient } from '../query/client';
 import { typedLabelListOptions } from '../query/pageQueries';
@@ -68,12 +68,12 @@ export function SkillLabels({ spaceId, skillId, labels, canManage, onChanged }: 
         );
       }}
       trigger={
-        <Tip text={t('labels.add')}>
+        <TeamTip text={t('labels.add')}>
           <button type="button" aria-label={t('labels.add')}
             className="rounded-md p-1 text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]">
             <Tag className="h-3.5 w-3.5" />
           </button>
-        </Tip>
+        </TeamTip>
       }
     />
   );

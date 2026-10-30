@@ -28,7 +28,6 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { isTeamIssueWindow } from '@/lib/secondaryWindow';
-import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -93,9 +92,9 @@ function DetailsSection({ issue, locale }: { issue: TeamIssue; locale: string })
   const [open, setOpen] = useState(true);
   const creator = catalog.actorName(issue.creator_type, issue.creator_id) || '—';
   const when = (iso: string) => (
-    <Tip text={new Date(iso).toLocaleString(locale)}>
+    <TeamTip text={new Date(iso).toLocaleString(locale)}>
       <span className="text-[var(--text-secondary)]">{shortDate(iso, locale)}</span>
-    </Tip>
+    </TeamTip>
   );
   const row = (label: string, value: ReactNode) => (
     <div className="col-span-2 -mx-2 grid min-h-8 grid-cols-subgrid items-center rounded-md px-2">

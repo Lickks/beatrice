@@ -8,7 +8,6 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
-import { Tip } from '@/components/ui/tooltip';
 
 import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
@@ -154,9 +153,9 @@ export function ResourcesSection({
               {failure && (
                 <div className="mt-1.5 flex items-start gap-1 text-xs text-[var(--error-fg)]" data-testid="resource-failure">
                   <AlertCircle size={12} className="mt-0.5 shrink-0" />
-                  <Tip text={failure.error}>
+                  <TeamTip text={failure.error}>
                     <span className="min-w-0 flex-1">{t('resource.lastFailure', { reason: runErrorDetail(failure.error, t) })}</span>
-                  </Tip>
+                  </TeamTip>
                   <button type="button" className="shrink-0 font-medium hover:underline" onClick={() => setEditing(res)}>
                     {t('action.edit')}
                   </button>
