@@ -280,8 +280,8 @@ describe('SquadDetailPage', () => {
     expect(within(leader).getByText('members.leader')).toBeTruthy();
     // 队长没填角色时是「添加角色」链接，不是占位
     expect(within(leader).getByRole('button', { name: 'members.roleLabel' }).textContent).toBe('members.roleEmpty');
-    // 行内悬停图标：队长那行只有「查看数字员工」
-    expect(within(leader).getByRole('button', { name: 'members.viewEmployeeOf' })).toBeTruthy();
+    // 查看、设为队长和移出统一收在行内菜单
+    expect(within(leader).queryByRole('button', { name: 'members.viewEmployeeOf' })).toBeNull();
     expect(within(leader).queryByRole('button', { name: 'members.makeLeaderOf' })).toBeNull();
     expect(within(leader).queryByRole('button', { name: 'members.removeOf' })).toBeNull();
     openMenu('members.menu', within(leader));
@@ -305,10 +305,11 @@ describe('SquadDetailPage', () => {
     openMenu('members.menu', within(worker));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'members.makeLeader' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/squads/q1', { leader_id: 'e-w' }));
-    // 行内图标「移出」一次点击就移出，不再确认
-    expect(within(worker).getByRole('button', { name: 'members.viewEmployeeOf' })).toBeTruthy();
-    expect(within(worker).getByRole('button', { name: 'members.makeLeaderOf' })).toBeTruthy();
-    fireEvent.click(within(worker).getByRole('button', { name: 'members.removeOf' }));
+    // 菜单里的「移出」一次点击就移出，不再确认
+    expect(within(worker).queryByRole('button', { name: 'members.viewEmployeeOf' })).toBeNull();
+    expect(within(worker).queryByRole('button', { name: 'members.makeLeaderOf' })).toBeNull();
+    openMenu('members.menu', within(worker));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'members.remove' }));
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/squads/q1/members/employee/e-w'));
     expect(confirm).not.toHaveBeenCalled();
 
