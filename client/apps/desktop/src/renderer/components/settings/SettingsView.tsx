@@ -45,6 +45,7 @@ import { HelpSection } from './HelpSection';
 import { HelpAssistantPanel } from './HelpAssistantPanel';
 import { AgentResourceSection } from './AgentResourceSection';
 import { CollaborationSection } from './CollaborationSection';
+import { QuotaRetrySection } from './QuotaRetrySection';
 import { BuiltinToolsSection } from './BuiltinToolsSection';
 import { ContactsSection } from './contacts/ContactsSection';
 import { ComputerUseSection } from './ComputerUseSection';
@@ -335,6 +336,10 @@ export function SettingsView() {
                   >
                     <WindowBehaviorSection />
                   </section>
+                )}
+
+                {isAwbProductModeEnabled() && (
+                  <QuotaRetrySection mode="solo" />
                 )}
 
                 {/* Section — Composer send shortcut (应用级、本地输入偏好)。 */}
