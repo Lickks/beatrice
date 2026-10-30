@@ -17,7 +17,7 @@ Subscription mode, end to end (方案 ``docs/plans/Codex订阅模式接入待办
    changing. Running as the owner (not root) keeps every file codex touches in
    that dir readable by the host CLI.
    Pool accounts (``subscription_pool``) are more login dirs of the same shape,
-   ``<pool>/codex/<name>/``; every function that touches one login takes an
+   ``<login dir>/beatrice-accounts/<name>/``; every function that touches one login takes an
    ``account`` (default ``default`` = the mount above).
 3. **Hand-off.** Operator daemons never see this dir. They get the access token
    over JSON-RPC (``account/login/start {type: "chatgptAuthTokens"}``) and come

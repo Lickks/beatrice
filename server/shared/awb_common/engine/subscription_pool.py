@@ -3,12 +3,13 @@
 两个引擎共用这一份算法，引擎相关的只有「读登录」和「读用量」两处，分别交给
 ``engine_auth``（Claude）和 ``codex_auth``（Codex）。
 
-**账号从哪来**。``default`` 是原来那份登录：Claude 是挂进来的 ``~/.claude``（或平台
-副本），Codex 是挂进来的 ``~/.codex``。另外的账号放在池目录
-``$AWB_SUBSCRIPTION_POOL_DIR``（默认 ``/subscription-pool``）下，一个子目录一个账号：
-``claude/<名字>/.credentials.json``、``codex/<名字>/auth.json``，在物理机上用
-``CLAUDE_CONFIG_DIR=<目录> claude /login``、``CODEX_HOME=<目录> codex login`` 登录。
-池目录不挂、或里面没有子目录，就只有 ``default`` 一个号，行为与没有账号池时一样。
+**账号从哪来**。``default`` 是原来那份登录：Claude 是挂进来的 ``~/.claude``，Codex
+是挂进来的 ``~/.codex``。另外的账号放在这两个已经挂进来的目录里的
+``beatrice-accounts/<名字>/``，一个子目录一个账号（``.credentials.json`` / ``auth.json``），
+在物理机上用 ``CLAUDE_CONFIG_DIR=<目录> claude auth login``、``CODEX_HOME=<目录> codex login``
+登录——登录和使用在同一台机器、同一个出口，加号不用改挂载、不用重建容器。
+``beatrice-accounts`` 不存在或里面没有子目录，就只有 ``default`` 一个号，行为与没有
+账号池时一样。
 
 **按用户分号**。token 是在用户的 daemon 起来时交进去的（Claude 进 cc-mgr 的 env，
 Codex 经 ``account/login/start``），一个用户名下的所有会话共用这一份，所以分号的
@@ -39,8 +40,7 @@ from awb_common.engine import ENGINE_CLAUDE, VALID_ENGINES
 log = logging.getLogger("awb.subscription_pool")
 
 PRIMARY = "default"
-POOL_DIR_ENV = "AWB_SUBSCRIPTION_POOL_DIR"
-DEFAULT_POOL_DIR = "/subscription-pool"
+POOL_SUBDIR = "beatrice-accounts"
 #: 判定用满但不知道哪天重置时（上游没给重置时刻），隔这么久再看一次。
 EXHAUSTED_RECHECK_SEC = 300
 FIVE_HOUR_SEC = 5 * 3600
@@ -61,21 +61,34 @@ class Usage:
 # ── 账号目录 ──────────────────────────────────────────────────────────────
 
 
-def pool_root() -> Path:
-    return Path((os.environ.get(POOL_DIR_ENV) or "").strip() or DEFAULT_POOL_DIR)
+def pool_root(engine: str) -> Path | None:
+    """这个引擎的池目录：``default`` 那份登录目录下的 ``beatrice-accounts``。"""
+    if engine == ENGINE_CLAUDE:
+        from awb_common.engine import engine_auth
+
+        home = engine_auth.primary_config_dir()
+    else:
+        from awb_common.engine import codex_auth
+
+        home = codex_auth.login_dir()
+    return home / POOL_SUBDIR if home is not None else None
 
 
 def account_dir(engine: str, account: str) -> Path:
     """池里这个账号的登录目录（``default`` 不在池里，各引擎自己定位）。"""
-    if account == PRIMARY or not _NAME_RE.match(account):
+    root = pool_root(engine)
+    if account == PRIMARY or not _NAME_RE.match(account) or root is None:
         raise ValueError(f"not a pool account: {account!r}")
-    return pool_root() / engine / account
+    return root / account
 
 
 def extra_accounts(engine: str) -> list[str]:
     """池目录里这个引擎的账号名（不含 ``default``），按名字排序。"""
+    root = pool_root(engine)
+    if root is None:
+        return []
     try:
-        entries = sorted(p.name for p in (pool_root() / engine).iterdir() if p.is_dir())
+        entries = sorted(p.name for p in root.iterdir() if p.is_dir())
     except OSError:
         return []
     return [name for name in entries if name != PRIMARY and _NAME_RE.match(name)]

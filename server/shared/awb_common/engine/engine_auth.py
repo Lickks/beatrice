@@ -13,7 +13,7 @@ refresh token) and talk to api.anthropic.com directly — no local/lab proxy.
 
 Several logins can share one node (``subscription_pool``): ``default`` is the
 mounted ``~/.claude`` / platform copy above, every other account is a pool dir
-``<pool>/claude/<name>/.credentials.json``. Everything that touches one login
+``~/.claude/beatrice-accounts/<name>/.credentials.json``. Everything that touches one login
 (read, write-back, refresh lock, proactive renewal, usage cache) takes an
 ``account``; the defaults mean ``default``.
 
@@ -272,6 +272,23 @@ def claude_config_dirs() -> list[Path]:
     for base in ("/root", "/home/awb", "/home/claude"):
         add(Path(base) / ".claude")
     return out
+
+
+def primary_config_dir() -> Path | None:
+    """``default`` 账号的 Claude 配置目录（挂进来的 ``~/.claude``）；账号池放在它下面。
+
+    已经有登录文件就是它所在的目录，否则取第一个存在的候选目录；都没有返回 None。
+    """
+    blob = _host_credential_blob_path()
+    if blob is not None:
+        return blob.parent
+    for d in claude_config_dirs():
+        try:
+            if d.is_dir():
+                return d
+        except OSError:
+            continue
+    return None
 
 
 def host_credentials_candidates() -> list[Path]:

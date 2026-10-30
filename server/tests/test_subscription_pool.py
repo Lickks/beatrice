@@ -55,13 +55,11 @@ class _PoolCase(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
-        self.pool = self.root / "pool"
         self.codex_primary = self.root / "codex-login"
         self.claude_primary = self.root / "home" / ".claude"
         self._env = patch.dict(
             os.environ,
             {
-                subscription_pool.POOL_DIR_ENV: str(self.pool),
                 codex_auth.LOGIN_DIR_ENV: str(self.codex_primary),
                 "AWB_DATA_DIR": str(self.root / "data"),
                 "HOME": str(self.root / "home"),
@@ -100,11 +98,18 @@ class CodexPoolTests(_PoolCase):
     def setUp(self) -> None:
         super().setUp()
         _codex_auth_json(self.codex_primary, "tok-a")
-        _codex_auth_json(self.pool / "codex" / "b", "tok-b")
+        _codex_auth_json(self.codex_primary / "beatrice-accounts" / "b", "tok-b")
+
+    def test_pool_lives_under_the_already_mounted_login_dirs(self) -> None:
+        self.assertEqual(subscription_pool.pool_root(ENGINE_CODEX), self.codex_primary / "beatrice-accounts")
+        _claude_blob(self.claude_primary, "at-a")
+        self.assertEqual(subscription_pool.pool_root(ENGINE_CLAUDE), self.claude_primary / "beatrice-accounts")
+        # 池账号不会被当成 default 的登录：default 只认目录顶层那份
+        self.assertEqual(codex_auth.read_login()["accessToken"], "tok-a")
 
     def test_accounts_are_default_plus_pool_dirs(self) -> None:
-        (self.pool / "codex" / "not logged in").mkdir()  # 名字不合法：不算账号
-        (self.pool / "codex" / "c").mkdir()  # 没登录：算账号，但不可用
+        (self.codex_primary / "beatrice-accounts" / "not logged in").mkdir()  # 名字不合法：不算账号
+        (self.codex_primary / "beatrice-accounts" / "c").mkdir()  # 没登录：算账号，但不可用
         self.assertEqual(subscription_pool.accounts(ENGINE_CODEX), ["default", "b", "c"])
         self.assertEqual(subscription_pool.usable(ENGINE_CODEX), ["default", "b"])
         self.assertEqual(codex_auth.read_login("b")["accessToken"], "tok-b")
@@ -152,7 +157,7 @@ class CodexPoolTests(_PoolCase):
         _codex_usage("default", 50)
         _codex_usage("b", 10)
         self.assertEqual(subscription_pool.account_for(ENGINE_CODEX, "op-1"), "b")
-        shutil.rmtree(self.pool / "codex" / "b")
+        shutil.rmtree(self.codex_primary / "beatrice-accounts" / "b")
         self.assertEqual(subscription_pool.rebalance(ENGINE_CODEX), [("op-1", "b", "default")])
 
     def test_unreadable_login_does_not_interrupt_but_next_daemon_moves(self) -> None:
@@ -160,7 +165,7 @@ class CodexPoolTests(_PoolCase):
         _codex_usage("default", 50)
         _codex_usage("b", 10)
         self.assertEqual(subscription_pool.account_for(ENGINE_CODEX, "op-1"), "b")
-        (self.pool / "codex" / "b" / "auth.json").write_text("{", encoding="utf-8")
+        (self.codex_primary / "beatrice-accounts" / "b" / "auth.json").write_text("{", encoding="utf-8")
         self.assertEqual(subscription_pool.rebalance(ENGINE_CODEX), [])
         self.assertEqual(subscription_pool.account_for(ENGINE_CODEX, "op-1"), "default")
 
@@ -214,7 +219,7 @@ class ClaudePoolTests(_PoolCase):
     def setUp(self) -> None:
         super().setUp()
         _claude_blob(self.claude_primary, "at-a")
-        _claude_blob(self.pool / "claude" / "b", "at-b")
+        _claude_blob(self.claude_primary / "beatrice-accounts" / "b", "at-b")
 
     def test_each_account_reads_its_own_login(self) -> None:
         self.assertEqual(subscription_pool.usable(ENGINE_CLAUDE), ["default", "b"])
@@ -236,7 +241,7 @@ class ClaudePoolTests(_PoolCase):
 
         with patch.object(engine_auth, "_request_refresh", side_effect=rotate):
             self.assertEqual(engine_auth.get_fresh_access_token("at-b", account="b"), "at-b2")
-        blob = json.loads((self.pool / "claude" / "b" / ".credentials.json").read_text())
+        blob = json.loads((self.claude_primary / "beatrice-accounts" / "b" / ".credentials.json").read_text())
         self.assertEqual(blob["claudeAiOauth"]["accessToken"], "at-b2")
         self.assertEqual(engine_auth.load_oauth(refresh_if_needed=False)["accessToken"], "at-a")
 
@@ -255,7 +260,7 @@ class ClaudePoolTests(_PoolCase):
         from awb_node import secret_filter
 
         _claude_blob(self.claude_primary, "at-primary-0123456789")
-        _claude_blob(self.pool / "claude" / "b", "at-pool-b-0123456789")
+        _claude_blob(self.claude_primary / "beatrice-accounts" / "b", "at-pool-b-0123456789")
         values = set(secret_filter.collect_secret_values(extra={}))
         self.assertTrue({"at-primary-0123456789", "at-pool-b-0123456789", "rt-at-pool-b-0123456789"} <= values)
 
