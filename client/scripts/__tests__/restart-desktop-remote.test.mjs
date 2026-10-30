@@ -26,6 +26,7 @@ import {
 	readDesktopStartupStatus,
 	parseWorktreePaths,
 	osascriptLaunchDarwinTerminalArgs,
+	shouldLaunchInSystemTerminal,
 	waitForDesktopStartup,
 	uiMockArgvConflictMessage,
 } from "../restart-desktop-remote.mjs";
@@ -760,4 +761,12 @@ test("devEnvPrefix passes native iOS dev switches to Electron", () => {
 		),
 		"CINDY_IOS_SIMULATOR_NATIVE_H264='1' CINDY_IOS_SIMULATOR_NATIVE_HID='1' ",
 	);
+});
+
+test("shouldLaunchInSystemTerminal: --wait-ready 在 Windows/macOS 即使有交互终端也新开窗口", () => {
+	assert.equal(shouldLaunchInSystemTerminal({ waitReady: true, interactive: true, platform: "win32" }), true);
+	assert.equal(shouldLaunchInSystemTerminal({ waitReady: true, interactive: true, platform: "darwin" }), true);
+	assert.equal(shouldLaunchInSystemTerminal({ waitReady: false, interactive: true, platform: "win32" }), false);
+	assert.equal(shouldLaunchInSystemTerminal({ waitReady: false, interactive: false, platform: "win32" }), true);
+	assert.equal(shouldLaunchInSystemTerminal({ waitReady: true, interactive: true, platform: "linux" }), false);
 });

@@ -62,7 +62,7 @@
 - 调试非得在真环境里反复跑时才自己动手，跑完就放：lab 用 `ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh <用例文件或 文件::用例名>`（重建到最新的 `Beatrice` 再只跑这些）；桌面按下文「手动重启」重启 dev，再 `ACC_CASE=<编号> bash acceptance/ci/desktop_test.sh acceptance/desktop/<文件>`（周档用例加 `ACC_WEEKLY=1`）。桌面用例连着 lab 的 CP，有人在跑桌面用例时别重建 lab
 - 新功能、修 bug：先在清单加行并经用户拍板，再写用例、再改代码。能走端到端的都写成用例入库，走不了的在清单那一行写明原因
 - 已入库用例的期望不改、不 skip、不放宽；认为用例错了就停下问用户
-- `Beatrice-dev` 和 lab 各有一把锁，会话和定时任务都抢它：`desktop_test.sh`、lab 用例（`conftest.py`）、`lab_deploy.sh` 自带，重启 dev 按下文「手动重启」的命令套 `dev_lock.sh`。lab 一直停在最新的 `Beatrice`；要在 lab 上验别的分支，整段持有锁切过去，验完切回，别长时间占着。手动跑时带上 `ACC_LOCK_OWNER=<会话标题>`，排队的会话就能看到是谁占着。排队是正常状态；exit 75 表示「没跑」，不是失败，不要删别人的锁
+- `Beatrice-dev` 和 lab 各有一把锁，会话和定时任务都抢它：`desktop_test.sh`、lab 用例（`conftest.py`）、`lab_deploy.sh` 自带，重启 dev 按下文「手动重启」的命令套 `dev_lock.sh`。lab 一直停在最新的 `Beatrice`；要在 lab 上验别的分支，整段持有锁切过去，验完切回，别长时间占着。手动跑时带上 `ACC_LOCK_OWNER=<会话标题>`，排队的会话就能看到是谁占着。排队是正常状态；exit 75 表示「没跑」，不是失败，不要删别人的锁。只有验收轮会强制收回占用超过 3 小时的锁（`ACC_LOCK_PREEMPT_AFTER`），其他场景不要手动杀持有者
 - 用例编号以 rebase 到最新 `Beatrice` 之后为准，撞号就顺延到下一个空号；`check_cases` 会拦清单里的重复编号
 - 用例只经对外 HTTP / WS / 界面驱动，不 import 产品代码；公用账号 `marcus`，标 [临时号] 的才临时建号
 - 用例建的东西带 `acc-` 前缀，收尾放 `finally` / fixture teardown，删不掉就报错，不吞异常

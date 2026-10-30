@@ -17,7 +17,7 @@ description: 跑一轮 Beatrice 验收：把 lab 和本机 Beatrice-dev 更新�
 
 ### 1. lab：重建到最新，只跑改动的 lab 用例
 
-先用 `host_exec`（`shell: 'gitbash'`）看 `cat /c/Temp/beatrice-dev.lock/owner`：有内容说明有人正在本机跑桌面用例或重启 dev，那些用例连着 lab，这时重建 lab 会把它们整轮打挂。等它放锁再开始，隔几分钟看一次，等 30 分钟还占着就停下报告是谁占着。
+先用 `host_exec`（`shell: 'gitbash'`）看 `cat /c/Temp/beatrice-dev.lock/owner; echo $(( $(date +%s) - $(stat -c %Y /c/Temp/beatrice-dev.lock) ))`（持有者和已占用的秒数）：有内容说明有人正在本机跑桌面用例或重启 dev，那些用例连着 lab，这时重建 lab 会把它们整轮打挂。占用不到 3 小时（10800 秒）就等它放锁再开始，隔几分钟看一次，等 30 分钟还占着就停下报告是谁占着。占用超过 3 小时的是残留，不用等：直接开始 lab，第 2 步的桌面脚本会强制收回这把锁。
 
 用 `beatrice_ssh` 在主机「测试服务器02」后台跑（整轮可能超过单次调用的时限）。脚本取远端最新版本，lab 检出里那份可能还是旧的：
 
@@ -42,7 +42,7 @@ git fetch -q origin Beatrice && git show FETCH_HEAD:acceptance/ci/desktop_round.
 
 隔一两分钟用 `host_read` 看 `C:\Temp\acceptance-round-desktop.log`，直到出现 `EXIT=`。
 
-它会 pull 到最新、按标准命令重启 `Beatrice-dev`、只跑上一轮测绿之后新增 / 改动的桌面用例（周档不跑）。退出码含义同上；「本机检出有未提交改动」按上面的规矩停下报告。
+它会 pull 到最新、按标准命令重启 `Beatrice-dev`、只跑上一轮测绿之后新增 / 改动的桌面用例（周档不跑）。拿锁时遇到占用超过 3 小时的持有者，会杀掉它的进程树后收回（日志里有「强制收回」一行，汇报时带上是谁的锁）。退出码含义同上；「本机检出有未提交改动」按上面的规矩停下报告。
 
 ### 3. 验收清单
 

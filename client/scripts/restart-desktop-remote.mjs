@@ -774,10 +774,15 @@ function launchInSystemTerminal(mode) {
   console.warn('==> Falling back to current process; this may fail if electron-forge requires a TTY.');
 }
 
-function startDesktopDev(mode) {
+// --wait-ready 要在 ready 后返回，dev 不能作前台子进程；否则外层 dev_lock.sh 的锁会随 dev 存活一直不放。
+export function shouldLaunchInSystemTerminal({ waitReady, interactive, platform }) {
+  return (platform === 'win32' || platform === 'darwin') && (waitReady || !interactive);
+}
+
+function startDesktopDev(mode, waitReady) {
   console.log(`==> Starting desktop ${mode} dev...`);
 
-  if (!hasInteractiveTty() && (process.platform === 'win32' || process.platform === 'darwin')) {
+  if (shouldLaunchInSystemTerminal({ waitReady, interactive: hasInteractiveTty(), platform: process.platform })) {
     launchInSystemTerminal(mode);
     return;
   }
@@ -1175,7 +1180,7 @@ async function main() {
     writeDesktopStartupStatus(startupStatusPath, { state: 'pending', at: Date.now() });
     process.env.XDT_DESKTOP_DEV_STARTUP_STATUS_FILE = startupStatusPath;
   }
-  startDesktopDev(mode);
+  startDesktopDev(mode, waitReady);
   if (startupStatusPath) await waitForDesktopStartup(startupStatusPath);
 }
 

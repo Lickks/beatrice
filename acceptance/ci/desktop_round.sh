@@ -11,7 +11,8 @@ if [ -z "${ACC_ROUND_COPY:-}" ]; then
   ACC_ROUND_COPY="$tmp" exec sh "$tmp" "$@"
 fi
 # 整段持有 Beatrice-dev 的锁：重启和跑用例之间不让别人插进来重启。
-[ -n "${ACC_DEV_LOCK_HELD:-}" ] || ACC_LOCK_OWNER="${ACC_LOCK_OWNER:-验收轮}" exec sh "$APP/acceptance/ci/dev_lock.sh" sh "$0" "$@"
+# 锁被占超过 3 小时视为残留（忘关的前台 dev、卡死的命令），直接强制收回，不干等。
+[ -n "${ACC_DEV_LOCK_HELD:-}" ] || ACC_LOCK_PREEMPT_AFTER="${ACC_LOCK_PREEMPT_AFTER:-10800}" ACC_LOCK_OWNER="${ACC_LOCK_OWNER:-验收轮}" exec sh "$APP/acceptance/ci/dev_lock.sh" sh "$0" "$@"
 trap 'rm -f "$ACC_ROUND_COPY"' EXIT
 state="${ACC_ROUND_STATE:-/c/Temp/beatrice-desktop-round.green}"
 cd "$APP"
