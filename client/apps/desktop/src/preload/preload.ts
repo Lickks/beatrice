@@ -5262,6 +5262,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.invoke('local-db:orca-workflows:list-workers-by-leads', leadSessionIds),
       updateWorkerStatus: (workerId: string, status: string): Promise<void> =>
         ipcRenderer.invoke('local-db:orca-workflows:update-worker-status', workerId, status),
+      updateWorkerIdentity: (input: { leadSessionId: string; workerId: string; role: string; label: string | null }): Promise<unknown> =>
+        ipcRenderer.invoke('maker:worker:update-identity', input),
       onOrcaWorkerChanged: (cb: (payload: unknown) => void) =>
         fanOutOrcaWorkerChanged(cb as IpcCallback),
       createWorker: (input: Record<string, unknown>): Promise<unknown> =>
@@ -5284,6 +5286,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
       },
       archiveWorker: (leadSessionId: string, workerId: string): Promise<unknown> =>
         ipcRenderer.invoke('maker:worker:archive', { leadSessionId, workerId }),
+      listWorkerQueuedMessages: (input: { leadSessionId: string; workerRef?: string }): Promise<unknown> =>
+        ipcRenderer.invoke('maker:worker:queue:list', input),
+      updateWorkerQueuedMessage: (input: { leadSessionId: string; workerRef: string; queuedMessageId: string; message: string }): Promise<unknown> =>
+        ipcRenderer.invoke('maker:worker:queue:update', input),
+      cancelWorkerQueuedMessage: (input: { leadSessionId: string; workerRef: string; queuedMessageId: string }): Promise<unknown> =>
+        ipcRenderer.invoke('maker:worker:queue:cancel', input),
+      steerWorkerQueuedMessage: (input: { leadSessionId: string; workerRef?: string; queuedMessageId: string }): Promise<unknown> =>
+        ipcRenderer.invoke('maker:worker:queue:steer', input),
+      moveWorkerQueuedMessage: (input: { leadSessionId: string; workerRef?: string; queuedMessageId: string; position: number }): Promise<unknown> =>
+        ipcRenderer.invoke('maker:worker:queue:move', input),
       endTeam: (leadSessionId: string): Promise<unknown> =>
         ipcRenderer.invoke('maker:team:end', leadSessionId),
       getCollaborationSettings: (): Promise<unknown> =>

@@ -6,17 +6,20 @@
  * 双栏布局与独立 resize/maximize。
  */
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Pencil } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { isSidebarWindow } from '@/lib/sidebarWindow';
 import { toast } from '@/lib/toast';
 import { CCAgentSessionView } from './CCAgentSessionView';
 import { CreateWorkerPopover } from './CreateWorkerPopover';
+import { EditWorkerPopover, type EditWorkerForm } from './EditWorkerPopover';
 import { WorkerListToolbar } from './RolePillDropdown';
 import { useOrcaWorkerSelection } from './hooks/useOrcaWorkerSelection';
 import { subscribeNewWorkerShortcut } from './lib/newWorkerShortcut';
+import { WorkerQueuePopover } from './WorkerQueuePopover';
 import type { ConversationSearchJump } from '../../../shared/conversationSearchJump';
 import { isActiveWorkerStatus } from '../../../shared/orca-worker-status';
 
@@ -88,6 +91,7 @@ export function OrcaWorkerPanel({
     onSelectionIntentCleared,
   });
   const lastAgentIslandPayloadRef = useRef<string | string[] | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
 
   const handleOpenCreate = useCallback(async () => {
     const result = await refreshCreationState();
@@ -128,6 +132,24 @@ export function OrcaWorkerPanel({
     };
   }, [refreshCreationState, setCreateOpen, t, viewVisible]);
 
+  const handleSaveWorkerIdentity = useCallback(async (form: EditWorkerForm): Promise<boolean> => {
+    if (!selectedWorkerRecord) return false;
+    try {
+      await window.electronAPI.localDb.orcaWorkflows.updateWorkerIdentity({
+        leadSessionId,
+        workerId: selectedWorkerRecord.workerId,
+        role: form.role ?? selectedWorkerRecord.role,
+        label: form.label ?? selectedWorkerRecord.label,
+      });
+      await refreshCreationState();
+      setEditOpen(false);
+      return true;
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t('orca.editWorker.saveFailed'));
+      return false;
+    }
+  }, [leadSessionId, refreshCreationState, selectedWorkerRecord, t]);
+
   useEffect(() => {
     // 上报平台无关:非 mac 无岛面,但主进程状态机照旧运行,侧栏完成绿点的抑制依赖它。
     // 可见性归属契约:协同 tab 真正可见时由 worker panel 上报 [lead, worker]；
@@ -167,7 +189,23 @@ export function OrcaWorkerPanel({
           settingsEnabled={!isSidebarWindow()}
           onArchiveWorker={handleArchiveWorker}
           clearAttentionWhenVisible={viewVisible}
+          trailingActions={
+            <WorkerQueuePopover
+              leadSessionId={leadSessionId}
+              workerRef={selectedWorkerId ?? undefined}
+            />
+          }
         />
+        {selectedWorkerRecord && (
+          <button
+            type="button"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+            aria-label={t('orca.editWorker.title')}
+            onClick={() => setEditOpen(true)}
+          >
+            <Pencil size={13} />
+          </button>
+        )}
       </div>
       <div className="chat-rail-compact min-h-0 flex-1">
         {workerSessionId ? (
@@ -190,6 +228,12 @@ export function OrcaWorkerPanel({
           </div>
         )}
       </div>
+      <EditWorkerPopover
+        open={editOpen}
+        worker={selectedWorkerRecord}
+        onClose={() => setEditOpen(false)}
+        onSave={handleSaveWorkerIdentity}
+      />
       <CreateWorkerPopover
         open={createOpen}
         onClose={() => setCreateOpen(false)}

@@ -333,6 +333,7 @@ import {
   setSessionOrcaRole,
   setWorkerFocus,
   updateWorkerStatus,
+  updateWorkerIdentity,
 } from '../localDb/orcaTeamStore.js';
 import { messages, orcaTeams, orcaWorkers, sessions } from '../localDb/schema.js';
 import {
@@ -10974,6 +10975,28 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     };
   });
 
+
+  ipcMain.handle('maker:worker:update-identity', async (_e, body: unknown) => {
+    const b = body as Record<string, unknown> | null | undefined;
+    if (!b || typeof b.leadSessionId !== 'string' || typeof b.workerId !== 'string') {
+      throwIpcError('INVALID_PARAMS', 'leadSessionId and workerId required');
+    }
+    if (typeof b.role !== 'string') throwIpcError('INVALID_PARAMS', 'role required');
+    const role = b.role.trim();
+    if (role.length < 1 || role.length > 32) throwIpcError('INVALID_PARAMS', 'role must be 1-32 chars');
+    const label = b.label === null ? null : typeof b.label === 'string' ? b.label.trim().toLowerCase() : undefined;
+    if (label === undefined || (label !== null && !normalizeOrcaWorkerLabel(label).ok)) {
+      throwIpcError('INVALID_PARAMS', 'label must be null or a valid worker label');
+    }
+    const workers = await listWorkersByLead(b.leadSessionId);
+    const target = workers.find((worker) => worker.id === b.workerId);
+    if (!target) throwIpcError('WORKER_NOT_FOUND', 'worker does not belong to lead');
+    const result = await updateWorkerIdentity({ workerId: target.id, role, label });
+    if (!result.ok) throwIpcError(result.errorCode, result.message);
+    broadcastToAllWindows(MAKER_PUSH.ORCA_WORKER_CHANGED, { leadSessionId: b.leadSessionId });
+    return result;
+  });
+
   ipcMain.handle(MAKER_INVOKE.WORKER_LIST, async (_e, leadSessionId: unknown) => {
     if (typeof leadSessionId !== 'string')
       throwIpcError('INVALID_PARAMS', 'leadSessionId required');
@@ -11022,6 +11045,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   registerOrcaWorkerControlHandlers(createElectronIpcHandlerRegistry(), {
     idleWorker: (params) => orcaTeamService.idleWorker(params),
     archiveWorker: (params) => orcaTeamService.archiveWorker(params),
+    listWorkerQueuedMessages: (params) => orcaTeamService.listWorkerQueuedMessages(params),
+    updateWorkerQueuedMessage: (params) => orcaTeamService.updateWorkerQueuedMessage(params),
+    cancelWorkerQueuedMessage: (params) => orcaTeamService.cancelWorkerQueuedMessage(params),
+    steerWorkerQueuedMessage: (params) => orcaTeamService.steerWorkerQueuedMessage(params),
+    moveWorkerQueuedMessage: (params) => orcaTeamService.moveWorkerQueuedMessage(params),
     logInfo: (message, fields) => log.info(message, fields),
   });
 
