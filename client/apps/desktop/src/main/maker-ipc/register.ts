@@ -10971,6 +10971,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     ) {
       throwIpcError('INVALID_PARAMS', 'workerPermissionMode must be auto or bypassPermissions');
     }
+    const workingDir = typeof b.workingDir === 'string' && b.workingDir.trim().length > 0
+      ? b.workingDir.trim()
+      : undefined;
     const worktree = b.worktree && typeof b.worktree === 'object' && !Array.isArray(b.worktree)
       ? (b.worktree as Record<string, unknown>)
       : undefined;
@@ -10998,6 +11001,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           : undefined,
       workerPermissionMode: b.workerPermissionMode,
       ...(worktreeRequest ? { worktree: worktreeRequest } : {}),
+      ...(workingDir ? { workingDir } : {}),
       label: label.value,
       initialTask:
         typeof b.initialTask === 'string' && b.initialTask.length > 0 ? b.initialTask : undefined,

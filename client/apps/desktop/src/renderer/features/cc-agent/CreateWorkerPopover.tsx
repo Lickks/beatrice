@@ -15,6 +15,8 @@ import {
 } from '@cindy/model-providers';
 
 import { FastModeToggle } from '@/components/new-chat/FastModeToggle';
+import { FolderPickerPopover } from '@/components/new-chat/FolderPickerPopover';
+import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
 import { FullAccessConfirmContent } from '@/components/new-chat/FullAccessConfirmContent';
 import { ModelSelector } from '@/components/new-chat/ModelSelector';
 import { PermissionSelector } from '@/components/new-chat/PermissionSelector';
@@ -64,6 +66,7 @@ export interface CreateWorkerForm {
   providerId: string | null;
   initialTask: string;
   worktree?: { name: string; sourceBranch: string };
+  workingDir?: string;
   /** 本次 Worker 权限；提交后同时成为下一次创建 Worker 的默认值。 */
   workerPermissionMode?: OrcaWorkerPermissionMode;
 }
@@ -116,9 +119,13 @@ export function CreateWorkerPopover({
   // 面板退化为被控端纯列表(无来源维度),恒为 null。
   const [providerSource, setProviderSource] = useState<string | null>(null);
   const [initialTask, setInitialTask] = useState('');
+  const [projectDir, setProjectDir] = useState(workingDir ?? '');
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
+  const projectOptions = useProjectPickerOptions();
   const [useWorktree, setUseWorktree] = useState(false);
   const [worktreeName, setWorktreeName] = useState('');
   const [worktreeSourceBranch, setWorktreeSourceBranch] = useState('HEAD');
+  useEffect(() => { if (open) setProjectDir(workingDir ?? ''); }, [open, workingDir]);
   const [selectedWorkerPermissionMode, setSelectedWorkerPermissionMode] =
     useState<OrcaWorkerPermissionMode>(DEFAULT_ORCA_WORKER_PERMISSION_MODE);
   const [prefs, setPrefs] = useState<WorkerCreationPrefs>(DEFAULT_WORKER_CREATION_PREFS);
@@ -628,7 +635,8 @@ export function CreateWorkerPopover({
         fast: currentModelSupportsFast ? fast : undefined,
         providerId: submitProviderId,
         initialTask,
-        ...(useWorktree && !sshRemote && workingDir
+        ...(workingDir && projectDir !== workingDir ? { workingDir: projectDir } : {}),
+        ...(useWorktree && !sshRemote && projectDir
           ? { worktree: { name: worktreeName.trim() || `worker-${Date.now().toString(36)}`, sourceBranch: worktreeSourceBranch.trim() || 'HEAD' } }
           : {}),
         ...(supportsWorkerPermissionModeSelection
@@ -659,6 +667,7 @@ export function CreateWorkerPopover({
     worktreeName,
     worktreeSourceBranch,
     workingDir,
+    projectDir,
     routeEffortMetaFor,
     selectedWorkerPermissionMode,
     supportsWorkerPermissionModeSelection,
@@ -890,6 +899,26 @@ export function CreateWorkerPopover({
                   : AUTO_ONLY_WORKER_PERMISSION_MODES
               }
             />
+          </div>
+        )}
+
+        {workingDir && (
+          <div className="mb-4 rounded-xl border border-[var(--border-default)] px-3.5 py-3">
+            <div className="mb-2 text-12 font-medium uppercase tracking-[0.5px] text-[var(--text-tertiary)]">Worker 项目目录</div>
+            <FolderPickerPopover
+              open={projectPickerOpen}
+              onOpenChange={setProjectPickerOpen}
+              allowDialogue={false}
+              allowRemove={false}
+              projectOptions={projectOptions}
+              onSelect={(value) => { setProjectDir(value); setProjectPickerOpen(false); }}
+              align="start"
+            >
+              <button type="button" className="flex min-h-8 max-w-full items-center gap-2 rounded-full border border-[var(--border-default)] px-3 text-13 text-[var(--text-primary)] hover:bg-[var(--surface-hover)]">
+                <span className="truncate">{projectDir || workingDir}</span>
+              </button>
+            </FolderPickerPopover>
+            <div className="mt-1 truncate text-10 text-[var(--text-tertiary)]" title={projectDir || workingDir}>默认继承 Lead 项目：{workingDir}</div>
           </div>
         )}
 

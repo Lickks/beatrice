@@ -200,6 +200,7 @@ export interface OrcaWorkerCreateParams {
   workerPermissionMode?: OrcaWorkerPermissionMode;
   /** 为 Worker 使用独立 worktree；baseRepo 取 Lead 当前工作目录。 */
   worktree?: { name: string; sourceBranch: string };
+  workingDir?: string;
 }
 
 /** enableOrca 已经创建 team 后，可复用同一 worker 创建内核。 */
@@ -1050,7 +1051,7 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
 
     try {
       const workerSessionId = deps.createSessionId();
-      let workerWorkingDir = lead.workingDir ?? '';
+      let workerWorkingDir = params.workingDir?.trim() || lead.workingDir || '';
       if (params.worktree) {
         if (!deps.createWorktree || !workerWorkingDir || (lead.remoteHostId && !isAwbBackedSession(workerWorkingDir, lead.remoteHostId))) {
           return { ok: false, errorCode: 'INVALID_PARAMS', message: 'Worker worktree is unavailable for this project' };
