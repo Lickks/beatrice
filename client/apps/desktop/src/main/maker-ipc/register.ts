@@ -11022,6 +11022,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   registerOrcaWorkerControlHandlers(createElectronIpcHandlerRegistry(), {
     idleWorker: (params) => orcaTeamService.idleWorker(params),
     archiveWorker: (params) => orcaTeamService.archiveWorker(params),
+    listWorkerQueuedMessages: (params) => orcaTeamService.listWorkerQueuedMessages(params),
+    updateWorkerQueuedMessage: (params) => orcaTeamService.updateWorkerQueuedMessage(params),
+    cancelWorkerQueuedMessage: (params) => orcaTeamService.cancelWorkerQueuedMessage(params),
+    steerWorkerQueuedMessage: (params) => orcaTeamService.steerWorkerQueuedMessage(params),
+    moveWorkerQueuedMessage: (params) => orcaTeamService.moveWorkerQueuedMessage(params),
     logInfo: (message, fields) => log.info(message, fields),
   });
 

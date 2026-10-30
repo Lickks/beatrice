@@ -606,6 +606,11 @@ export const MAKER_INVOKE = {
   /** New wire contract for automatic done acknowledgements; old peers reject it safely. */
   WORKER_ACKNOWLEDGE_DONE: 'maker:worker:acknowledge-done',
   WORKER_ARCHIVE: 'maker:worker:archive',
+  WORKER_QUEUE_LIST: 'maker:worker:queue:list',
+  WORKER_QUEUE_UPDATE: 'maker:worker:queue:update',
+  WORKER_QUEUE_CANCEL: 'maker:worker:queue:cancel',
+  WORKER_QUEUE_STEER: 'maker:worker:queue:steer',
+  WORKER_QUEUE_MOVE: 'maker:worker:queue:move',
   TEAM_END: 'maker:team:end',
   COLLABORATION_SETTINGS_GET: 'maker:collaboration-settings:get',
   COLLABORATION_SETTINGS_SET: 'maker:collaboration-settings:set',
