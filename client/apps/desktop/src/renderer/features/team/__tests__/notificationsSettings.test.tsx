@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (orig) => ({
+  ...(await orig<typeof import('react-i18next')>()),
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
 }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
