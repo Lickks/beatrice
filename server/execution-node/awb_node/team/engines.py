@@ -263,7 +263,7 @@ class ClaudeTurn:
         result: Any
         if method == "approval/request":
             kind = params.get("kind") or "permission"
-            if kind == "ask_user_question":
+            if kind in ("ask_user_question", "plan_review"):
                 result = {"kind": kind, "behavior": "allow", **self.sink.ask_user_question(params)}
             else:
                 result = {"kind": kind, "behavior": "allow"}

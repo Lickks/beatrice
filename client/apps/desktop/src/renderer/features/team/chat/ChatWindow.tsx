@@ -71,9 +71,11 @@ const NO_MESSAGES: ChatMessage[] = [];
 
 function PendingQuestion({ pending, onAnswered }: { pending: ChatPending; onAnswered: () => void }) {
   const question = pending.pending_question?.questions?.[0];
+  const plan = pending.pending_question?.plan;
   const [custom, setCustom] = useState('');
-  if (!question?.question) return null;
-  const options = question.options ?? [];
+  if (!question?.question && !plan && !pending.pending_question?.question) return null;
+  const prompt = question?.question ?? pending.pending_question?.question ?? '请确认执行计划';
+  const options = question?.options ?? (pending.pending_question?.kind === 'plan_review' ? ['批准', '拒绝'] : []);
   const answer = async (value: string) => {
     if (!pending.run_id) return;
     await chatApi.answerQuestion(pending.run_id, [value]);
@@ -81,7 +83,7 @@ function PendingQuestion({ pending, onAnswered }: { pending: ChatPending; onAnsw
   };
   return (
     <div className="mb-2 rounded-md border border-[var(--border-default)] bg-[var(--chat-input-bg)] px-3 py-2" data-team-question>
-      <div className="mb-2 text-sm text-[var(--text-primary)]">{question.question}</div>
+      <div className="mb-2 whitespace-pre-wrap text-sm text-[var(--text-primary)]">{plan ? `${prompt}\n\n${plan}` : prompt}</div>
       <div className="flex flex-wrap gap-2">
         {options.map((option) => <button key={option} type="button" className="rounded border px-2 py-1 text-xs" onClick={() => void answer(option)}>{option}</button>)}
         <form className="flex gap-1" onSubmit={(event) => { event.preventDefault(); if (custom.trim()) void answer(custom.trim()); }}>

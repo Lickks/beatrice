@@ -74,7 +74,7 @@ export interface ChatPending {
   created_at?: string;
   started_at?: string | null;
   wait_reason?: string | null;
-  pending_question?: { questions?: Array<{ question?: string; options?: string[] }> } | null;
+  pending_question?: { kind?: string; question?: string; plan?: string; questions?: Array<{ question?: string; options?: string[] }> } | null;
   queued: ChatQueued[];
 }
 
