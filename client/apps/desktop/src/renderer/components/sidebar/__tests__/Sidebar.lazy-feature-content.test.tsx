@@ -38,6 +38,10 @@ vi.mock('../UserInfoSection', () => ({
   UserInfoSection: () => null,
 }));
 
+vi.mock('../SidebarQuotaEntry', () => ({
+  SidebarQuotaEntry: () => null,
+}));
+
 function UpperProbe() {
   return <div data-testid="sidebar-upper" />;
 }

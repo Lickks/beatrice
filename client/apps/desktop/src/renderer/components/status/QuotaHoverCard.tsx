@@ -41,6 +41,8 @@ export interface QuotaHoverCardSessionUsage {
 
 export interface QuotaHoverCardProps {
   account: UsageCardAccount;
+  /** 同一张卡里接着画的其它账号段（侧栏全局额度卡按引擎分段）。 */
+  extraAccounts?: ReadonlyArray<UsageCardAccount>;
   sessionUsage?: QuotaHoverCardSessionUsage | null;
   turnUsage?: QuotaHoverCardTurnUsage | null;
   dashboardLabel?: string | null;
@@ -382,9 +384,88 @@ function SessionUsageSection({
   );
 }
 
+/** 一个账号段：标题行、配额窗口、状态提示与附加说明。 */
+function AccountSection({
+  account,
+  nowMs,
+  locale,
+  t,
+}: {
+  account: UsageCardAccount;
+  nowMs: number;
+  locale: string | undefined;
+  t: TFunction;
+}) {
+  const { title, planLabel, windows, details = [], notices = [], emptyText, updatedAt, note } =
+    account;
+  // Use observation time for pace so a stale snapshot cannot drift as the card renders.
+  const paceNowMs = typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? updatedAt : null;
+  return (
+    <>
+      {title ? (
+        <div className="flex items-center gap-2 px-4 pb-2 pt-3 text-xs text-[var(--text-secondary)]">
+          <span className="min-w-0 shrink-0 font-medium">{title}</span>
+          {note ? (
+            <span data-testid="quota-shared-note" className="min-w-0 truncate">
+              {note}
+            </span>
+          ) : null}
+          {planLabel ? (
+            <span
+              data-testid="quota-plan-badge"
+              className="ml-auto max-w-[65%] break-words rounded-full border border-[var(--border-default)] px-[7px] py-px text-11 font-medium"
+            >
+              {planLabel}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+      {title && (windows.length > 0 || emptyText) ? <CardDivider /> : null}
+      {windows.map(({ key, ...displayWindow }) => (
+        <WindowBlock
+          key={key}
+          {...displayWindow}
+          nowMs={nowMs}
+          paceNowMs={paceNowMs}
+          locale={locale}
+          t={t}
+        />
+      ))}
+      {emptyText ? <div className="px-4 py-2 text-[var(--text-secondary)]">{emptyText}</div> : null}
+      {notices.map((notice, index) => (
+        <React.Fragment key={index}>
+          <CardDivider />
+          <div
+            data-testid="quota-status"
+            className={cn(
+              'px-4 py-2 font-medium',
+              notice.tone === 'crit'
+                ? 'text-[var(--quota-bar-crit)]'
+                : 'text-[var(--quota-bar-warn)]',
+            )}
+          >
+            {notice.text}
+          </div>
+        </React.Fragment>
+      ))}
+      {details.length ? (
+        <>
+          <CardDivider />
+          <section className="space-y-1 px-4 py-2 text-xs tabular-nums text-[var(--text-secondary)]">
+            {details.map((detail, index) => (
+              <div key={index}>{detail}</div>
+            ))}
+          </section>
+        </>
+      ) : null}
+    </>
+  );
+}
+
 /** 套餐、配额、任务合计与本轮明细按同一信息层级渲染；供应商差异只来自 account。 */
 export function QuotaHoverCard({
   account,
+  extraAccounts = [],
   sessionUsage = null,
   turnUsage = null,
   dashboardLabel = null,
@@ -395,13 +476,12 @@ export function QuotaHoverCard({
   const { t, i18n } = useTranslation();
   // 测试可只注入 t；运行时再优先跟随应用当前语言格式化日期。
   const locale = i18n?.resolvedLanguage ?? i18n?.language;
-  const { title, planLabel, windows, details = [], notices = [], emptyText, updatedAt, note } =
-    account;
-  // Use observation time for pace so a stale snapshot cannot drift as the card renders.
-  const paceNowMs = typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? updatedAt : null;
+  const { updatedAt } = account;
   const staleMinutes =
-    paceNowMs !== null && nowMs - paceNowMs > STALE_AFTER_MS
-      ? Math.floor((nowMs - paceNowMs) / 60_000)
+    typeof updatedAt === 'number' &&
+    Number.isFinite(updatedAt) &&
+    nowMs - updatedAt > STALE_AFTER_MS
+      ? Math.floor((nowMs - updatedAt) / 60_000)
       : null;
 
   return (
@@ -417,64 +497,13 @@ export function QuotaHoverCard({
         tabIndex={0}
         className="min-h-0 overflow-y-auto pt-[6px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]"
       >
-        {title ? (
-          <div className="flex items-center gap-2 px-4 pb-2 pt-3 text-xs text-[var(--text-secondary)]">
-            <span className="min-w-0 shrink-0 font-medium">{title}</span>
-            {note ? (
-              <span data-testid="quota-shared-note" className="min-w-0 truncate">
-                {note}
-              </span>
-            ) : null}
-            {planLabel ? (
-              <span
-                data-testid="quota-plan-badge"
-                className="ml-auto max-w-[65%] break-words rounded-full border border-[var(--border-default)] px-[7px] py-px text-11 font-medium"
-              >
-                {planLabel}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
-        {title && (windows.length > 0 || emptyText) ? <CardDivider /> : null}
-        {windows.map(({ key, ...displayWindow }) => (
-          <WindowBlock
-            key={key}
-            {...displayWindow}
-            nowMs={nowMs}
-            paceNowMs={paceNowMs}
-            locale={locale}
-            t={t}
-          />
-        ))}
-        {emptyText ? (
-          <div className="px-4 py-2 text-[var(--text-secondary)]">{emptyText}</div>
-        ) : null}
-        {notices.map((notice, index) => (
-          <React.Fragment key={index}>
+        <AccountSection account={account} nowMs={nowMs} locale={locale} t={t} />
+        {extraAccounts.map((extra, index) => (
+          <section key={index} data-testid="quota-account-section">
             <CardDivider />
-            <div
-              data-testid="quota-status"
-              className={cn(
-                'px-4 py-2 font-medium',
-                notice.tone === 'crit'
-                  ? 'text-[var(--quota-bar-crit)]'
-                  : 'text-[var(--quota-bar-warn)]',
-              )}
-            >
-              {notice.text}
-            </div>
-          </React.Fragment>
+            <AccountSection account={extra} nowMs={nowMs} locale={locale} t={t} />
+          </section>
         ))}
-        {details.length ? (
-          <>
-            <CardDivider />
-            <section className="space-y-1 px-4 py-2 text-xs tabular-nums text-[var(--text-secondary)]">
-              {details.map((detail, index) => (
-                <div key={index}>{detail}</div>
-              ))}
-            </section>
-          </>
-        ) : null}
 
         {sessionUsage ? (
           <>

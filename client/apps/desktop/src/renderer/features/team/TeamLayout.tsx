@@ -35,6 +35,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ChromeActions } from '@/components/layout/ChromeActions';
 import { CHROME_ACTIONS_GEOMETRY } from '@/components/layout/chromeActionsGeometry';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { SidebarQuotaEntry } from '@/components/sidebar/SidebarQuotaEntry';
 import { UserInfoSection } from '@/components/sidebar/UserInfoSection';
 import { WindowControls } from '@/components/title-bar/WindowControls';
 import { SectionCollapse } from '@/features/cc-agent/sidebar/SectionCollapse';
@@ -437,6 +438,8 @@ function TeamShell() {
 
             <div className="space-y-0.5 border-t border-sidebar-border px-3 pt-2">{navRows(TEAM_NAV_FOOTER)}</div>
           </aside>
+          {/* 全局额度入口，与 Solo 侧栏同一个组件（Team 侧栏不走 Solo 的 Sidebar 外壳）。 */}
+          <SidebarQuotaEntry />
           <UserInfoSection isCollapsed={false} />
         </div>
         {/* 拖边框改宽度，双击还原（同 Solo） */}

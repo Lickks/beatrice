@@ -25,6 +25,8 @@ import { useFeatureSidebarUpper, useOwnsTopNavScrollableRows } from '@/features/
 import { ConversationSearchProvider } from '@/features/cc-agent/sidebar/conversationSearchContext';
 import { isSecondaryWindow } from '@/lib/secondaryWindow';
 import { CHROME_ACTIONS_GEOMETRY } from '@/components/layout/chromeActionsGeometry';
+import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
+import { SidebarQuotaEntry } from './SidebarQuotaEntry';
 import { SidebarTopNav } from './SidebarTopNav';
 import { UpdateBanner } from './UpdateBanner';
 import { UserInfoSection } from './UserInfoSection';
@@ -236,6 +238,12 @@ export function Sidebar({
               the upper area blank. */}
             <div className="flex flex-1 flex-col overflow-hidden">{upperContent}</div>
           </ConversationSearchProvider>
+        )}
+
+        {/* 全局额度入口:Solo / Team 共用这层 Shell,任何页面都能看账号额度。数据来自
+          Beatrice Server,只在产品模式露出;rail / 完全隐藏态放不下这一行。 */}
+        {isAwbProductModeEnabled() && !isRail && !(isCollapsed && !isPeek) && (
+          <SidebarQuotaEntry />
         )}
 
         {/* Update banner: shown only when a verified update is ready

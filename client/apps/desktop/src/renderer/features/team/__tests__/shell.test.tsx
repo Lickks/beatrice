@@ -21,6 +21,7 @@ vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => auth }));
 vi.mock('@/components/title-bar/MenuButton', () => ({ MenuButton: () => null }));
 vi.mock('@/components/title-bar/WindowControls', () => ({ WindowControls: () => null }));
 vi.mock('@/components/sidebar/UserInfoSection', () => ({ UserInfoSection: () => <div data-testid="account-bar" /> }));
+vi.mock('@/components/sidebar/SidebarQuotaEntry', () => ({ SidebarQuotaEntry: () => <div data-testid="sidebar-quota-entry" /> }));
 vi.mock('../issues/catalog', () => ({ IssueCatalogProvider: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock('../issues/CreateIssueDialog', () => ({
   CreateIssueDialog: ({ open }: { open: boolean }) => (open ? <div role="dialog" aria-label="create-issue" /> : null),

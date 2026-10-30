@@ -91,7 +91,7 @@ export function formatQuotaResetAt(
 }
 
 /** AWB 个人额度(两个引擎共用的每人 5 小时 token 份额)的卡片窗口。 */
-function myQuotaWindow(
+export function myQuotaWindow(
   myQuota: ClaudeMyQuotaWindow | null | undefined,
   t: TFunction,
 ): UsageCardWindow | null {

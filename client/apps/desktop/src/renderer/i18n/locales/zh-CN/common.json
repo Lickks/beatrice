@@ -4692,6 +4692,14 @@
     "paceTrendNormal": "按当前平均速度正常（粗略趋势）",
     "paceTrendSlow": "按当前平均速度偏慢（粗略趋势）"
   },
+  "sidebarQuota": {
+    "title": "账号额度",
+    "label": "额度",
+    "entryLabel": "查看账号额度",
+    "fiveHour": "5h {{percent}}%",
+    "weekly": "周 {{percent}}%",
+    "noSubscription": "没有订阅余量（节点走网关或暂时取不到）"
+  },
   "usageDetails": {
     "durationSeconds": "{{value}}秒",
     "durationMinutesSeconds": "{{minutes}}分 {{seconds}}秒",

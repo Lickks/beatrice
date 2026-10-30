@@ -4696,6 +4696,14 @@
     "paceTrendNormal": "按目前平均速度正常（粗略趨勢）",
     "paceTrendSlow": "按目前平均速度偏慢（粗略趨勢）"
   },
+  "sidebarQuota": {
+    "title": "帳號額度",
+    "label": "額度",
+    "entryLabel": "查看帳號額度",
+    "fiveHour": "5h {{percent}}%",
+    "weekly": "週 {{percent}}%",
+    "noSubscription": "沒有訂閱餘量（節點走閘道或暫時取不到）"
+  },
   "usageDetails": {
     "durationSeconds": "{{value}}秒",
     "durationMinutesSeconds": "{{minutes}}分 {{seconds}}秒",

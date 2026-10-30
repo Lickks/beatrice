@@ -4671,6 +4671,14 @@
     "paceTrendNormal": "現在の平均使用ペースは通常です（おおよその傾向）",
     "paceTrendSlow": "現在の平均使用ペースは遅めです（おおよその傾向）"
   },
+  "sidebarQuota": {
+    "title": "アカウントの利用上限",
+    "label": "利用上限",
+    "entryLabel": "アカウントの利用上限を表示",
+    "fiveHour": "5h {{percent}}%",
+    "weekly": "週 {{percent}}%",
+    "noSubscription": "サブスクリプションの残りを表示できません（ノードがゲートウェイ経由、または一時的に取得できません）"
+  },
   "usageDetails": {
     "durationSeconds": "{{value}}秒",
     "durationMinutesSeconds": "{{minutes}}分 {{seconds}}秒",

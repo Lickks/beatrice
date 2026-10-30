@@ -4671,6 +4671,14 @@
     "paceTrendNormal": "현재 평균 사용 속도는 보통입니다(대략적인 추세)",
     "paceTrendSlow": "현재 평균 사용 속도는 느린 편입니다(대략적인 추세)"
   },
+  "sidebarQuota": {
+    "title": "계정 한도",
+    "label": "한도",
+    "entryLabel": "계정 한도 보기",
+    "fiveHour": "5h {{percent}}%",
+    "weekly": "주 {{percent}}%",
+    "noSubscription": "표시할 구독 잔여량이 없습니다(노드가 게이트웨이를 사용하거나 일시적으로 가져올 수 없음)"
+  },
   "usageDetails": {
     "durationSeconds": "{{value}}초",
     "durationMinutesSeconds": "{{minutes}}분 {{seconds}}초",
