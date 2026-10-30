@@ -344,6 +344,8 @@ export interface TeamRunMessage {
   created_at?: string;
   /** 工具输出超过服务端上限，只存了开头一段预览 */
   output_truncated?: boolean;
+  /** 对话运行由桌面翻译层消费的引擎原始事件；任务运行没有此字段。 */
+  raw_event?: Record<string, unknown>;
 }
 
 export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = [

@@ -571,6 +571,8 @@ export function buildTranscript(messages: TeamRunMessage[], run: TeamRun | null,
   const ordered = messages.every((m, i) => i === 0 || messages[i - 1].seq <= m.seq) ? messages : [...messages].sort((a, b) => a.seq - b.seq);
   for (const m of ordered) {
     const at = m.created_at;
+    // Team chat 的原始事件由对话渲染链路消费；执行日志仍只展示任务运行的摘要事件。
+    if (m.type === 'raw_event') continue;
     if (m.type === 'tool_use') {
       const item: TranscriptItem = { seq: m.seq, kind: 'tool', at, ...normalizeTool(m.tool ?? '', m.input, t) };
       if (m.call_id) byCall.set(m.call_id, item);

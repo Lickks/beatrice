@@ -207,7 +207,7 @@ def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
 
 
 def message_view(row: tm.TeamRunMessage) -> dict[str, Any]:
-    return {
+    view = {
         "run_id": row.run_id,
         "seq": row.seq,
         "type": row.type,
@@ -219,6 +219,9 @@ def message_view(row: tm.TeamRunMessage) -> dict[str, Any]:
         "output_truncated": bool(row.output_truncated),
         "created_at": row.created_at,
     }
+    if row.type == "raw_event" and isinstance(row.input_json, dict) and "raw_event" in row.input_json:
+        view["raw_event"] = row.input_json["raw_event"]
+    return view
 
 
 def supplement_view(row: tm.TeamRunSupplement) -> dict[str, Any]:
@@ -854,7 +857,12 @@ class RunService:
                 row = tm.TeamRunMessage(
                     run_id=run_id, seq=seq, type=str(msg.get("type") or "text")[:32],
                     tool=str(msg.get("tool") or "")[:256], call_id=str(msg.get("call_id") or "")[:256],
-                    content=str(msg.get("content") or ""), input_json=msg.get("input"),
+                    content=str(msg.get("content") or ""),
+                    input_json=(
+                        {"raw_event": msg.get("raw_event")}
+                        if str(msg.get("type") or "") == "raw_event" and isinstance(msg.get("raw_event"), dict)
+                        else msg.get("input")
+                    ),
                     output=str(msg.get("output") or ""), output_truncated=bool(msg.get("output_truncated")),
                     created_at=msg.get("created_at") or iso(),
                 )

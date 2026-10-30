@@ -93,3 +93,17 @@ def test_close_retries_last_batch_when_control_plane_blips(monkeypatch) -> None:
     sink.message("text", content="final answer")
     sink.close()
     assert [m["content"] for m in cp.sent()] == ["final answer"]
+
+
+def test_chat_sink_forwards_raw_events_without_translation_or_truncation() -> None:
+    cp = FakeCP()
+    sink = MessageSink(cp, "chat_run", raw_events=True)
+    event = {"type": "assistant", "message": {"content": [{"type": "text", "text": "x" * 20000}]},
+             "vendor_field": {"kept": True}}
+    sink.raw_event(event)
+    sink.message("text", content="this legacy summary must not be sent")
+    sent = _drain(cp, sink)
+    assert len(sent) == 1
+    assert sent[0]["type"] == "raw_event"
+    assert sent[0]["raw_event"] == event
+    assert sent[0]["output_truncated"] is False

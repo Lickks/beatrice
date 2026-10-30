@@ -132,9 +132,11 @@ class MessageSink:
     """执行日志批量回报，照 Multica daemon：约每 0.5 秒一批，第一条消息立即发；连续的 text / thinking
     先拼成一条，类型切换或 flush 时才封 seq；工具输出超 8192 字节只回报预览。会话 id 一拿到就回报（停在半路也能续接）。"""
 
-    def __init__(self, cp: CPClient, run_id: str) -> None:
+    def __init__(self, cp: CPClient, run_id: str, *, raw_events: bool = False) -> None:
         self.cp = cp
         self.run_id = run_id
+        # 对话运行把引擎通知原样交给桌面翻译层；任务运行保留既有摘要协议。
+        self.raw_events = raw_events
         self._buf: list[dict[str, Any]] = []
         #: 还没封 seq 的连续 text / thinking：[type, 已拼内容]
         self._pending: list[str] | None = None
@@ -161,6 +163,8 @@ class MessageSink:
 
     def message(self, type: str, *, tool: str = "", call_id: str = "", content: str = "",
                 input: Any = None, output: str = "") -> None:
+        if self.raw_events:
+            return
         with self._lock:
             if type in _MERGEABLE:
                 if not content:
@@ -180,6 +184,18 @@ class MessageSink:
             if not self._first_visible:
                 self._first_visible = True
                 self._wake.set()
+
+    def raw_event(self, event: dict[str, Any]) -> None:
+        """记录一条引擎原始通知，不合并、不截断、不改写字段。"""
+        if not self.raw_events:
+            return
+        with self._lock:
+            self._seq += 1
+            self._buf.append({"seq": self._seq, "type": "raw_event", "raw_event": event,
+                              "tool": "", "call_id": "", "content": "", "input": None,
+                              "output": "", "output_truncated": False})
+            self._first_visible = True
+            self._wake.set()
 
     def session(self, session_id: str) -> None:
         self.session_id = session_id
@@ -274,7 +290,7 @@ class RunExecution(threading.Thread):
     # -- 执行 --
 
     def run(self) -> None:
-        sink = MessageSink(self.runner.cp, self.run_id)
+        sink = MessageSink(self.runner.cp, self.run_id, raw_events=self.payload.get("kind") == "chat")
         result: TurnResult | None = None
         node_session_id: str | None = None
         cwd: str | None = None

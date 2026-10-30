@@ -154,6 +154,23 @@ def test_completion_writes_reply_resume_and_unread() -> None:
     assert cmds[0]["run"]["run_id"] == second and cmds[0]["run"]["resume"] == {"session_id": "sdk-1", "work_dir": "/w"}
 
 
+def test_chat_raw_event_is_replayed_with_full_payload() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x)
+    run_id = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "raw"})["run_id"]
+    poll(h)
+    node(h, f"runs/{run_id}/start", {})
+    raw = {"type": "assistant", "message": {"content": [{"type": "text", "text": "x" * 20000}]},
+           "vendor_field": {"nested": True}}
+    node(h, f"runs/{run_id}/messages", {"messages": [{"seq": 1, "type": "raw_event", "raw_event": raw}]})
+    page = h.client.get(f"/team/v1/runs/{run_id}/messages?after=0", headers=x.alice["headers"])
+    assert page.status_code == 200
+    message = page.json()["result"][0]
+    assert message["type"] == "raw_event" and message["raw_event"] == raw
+    assert len(message["raw_event"]["message"]["content"][0]["text"]) == 20000
+
+
 def test_failure_reply_only_after_retries_are_exhausted() -> None:
     h = TeamHarness()
     x = setup(h)
