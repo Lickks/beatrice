@@ -54,10 +54,17 @@ for (const project of ['AWB', 'SSH']) {
       const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
       created.push(id);
 
-      // Lead 派完这一轮就结束，等 worker 回报把它叫醒后才写出最终两行。
-      await stream().getByText(/AGENT=\S+/).last().waitFor({ timeout: 480_000 });
+      // Lead 派完这一轮就结束，等 worker 回报把它叫醒后才写出最终两行。思考过程会复述指令里的「AGENT=」，
+      // Lead 也可能在回报到达前先抢答一版；所以一直等到最后一条消息同时带上引擎名和口令。
+      const deadline = Date.now() + 480_000;
+      let finalReply = '';
+      for (;;) {
+        finalReply = (await stream().locator(':scope > *').last().innerText().catch(() => '')).trim();
+        if (/AGENT=(codex|claude-code|pi)\b/.test(finalReply) && finalReply.includes(token)) break;
+        if (Date.now() > deadline) break;
+        await page.waitForTimeout(3_000);
+      }
       await waitSessionIdle(page, id, 60_000);
-      const finalReply = (await stream().locator(':scope > *').last().innerText()).trim();
       assert.match(finalReply, new RegExp(`AGENT=${worker}\\b`), `worker 应建成 ${worker}，实际：${finalReply.slice(0, 300)}`);
       assert.ok(finalReply.includes(token), `Lead 应收到 worker 回报的口令 ${token}，实际：${finalReply.slice(0, 300)}`);
     });
