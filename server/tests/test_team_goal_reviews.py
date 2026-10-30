@@ -44,6 +44,18 @@ def goal_runs(h: TeamHarness, gid: str) -> list[tm.TeamRun]:
         return rows
 
 
+def goal_run(h: TeamHarness, gid: str, *reasons: str) -> str:
+    """直接落一条已结束的目标运行，``goal_reasons`` 记它是被什么叫醒的。"""
+    run_id = new_id("trn")
+    with h.ctx.session() as s:
+        goal = s.get(tm.TeamGoal, gid)
+        s.add(tm.TeamRun(id=run_id, space_id="tsp", employee_id=goal.owner_id, kind="goal", goal_id=gid,
+                         status="completed", trigger_source="goal", coalesced_comment_ids_json=[],
+                         delivered_comment_ids_json=[], context_json={"goal_reasons": list(reasons)},
+                         issue_snapshot_json={}, engine="claude", model="m1", created_at=iso()))
+    return run_id
+
+
 def report(h: TeamHarness, gid: str, *, change_to: float | None = None, decisions: list[str] | None = None,
            run_id: str | None = None) -> None:
     """模拟 goals.py：可选先改关键结果，再写一条汇报并发 goal.reported。"""
@@ -265,3 +277,22 @@ def test_several_reports_in_one_run_count_as_one_review() -> None:
     report(h, gid, run_id="trn_third")
     with h.ctx.session() as s:
         assert s.get(tm.TeamGoal, gid).stalled_at  # 三次不同的复盘
+
+
+def test_reports_from_start_wakes_do_not_count_towards_stall() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    gid = make_goal(h, x, threshold=2)
+    for reason in ("created", "plan_confirmed", "resumed", "contract_changed"):  # 重新起步的那一轮：显示但不计数
+        report(h, gid, run_id=goal_run(h, gid, reason))
+    report(h, gid, run_id=goal_run(h, gid, "plan_confirmed", "resumed"))
+    with h.ctx.session() as s:
+        goal = s.get(tm.TeamGoal, gid)
+        assert goal.unchanged_reviews == 0 and goal.stalled_at is None and goal.last_review_at
+    report(h, gid, run_id=goal_run(h, gid, "plan_confirmed"), change_to=50)  # 开工那轮里动了，照样清零
+    report(h, gid, run_id=goal_run(h, gid, "resumed", "comment"))  # 并进了人的留言：算
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamGoal, gid).unchanged_reviews == 1
+    report(h, gid)  # 不带运行（任务运行里写的、兜底补的）照旧算
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamGoal, gid).stalled_at

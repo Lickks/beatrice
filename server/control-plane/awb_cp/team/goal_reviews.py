@@ -5,6 +5,7 @@
   合并请求合并 / 驳回 / 合并失败（merge_requests.py 调），目标下任务完成 / 阻塞 / 最终失败、到了复盘间隔、
   子目标提交 / 达成 / 取消 / 停滞（这里订阅）
 - 复盘结算：每条进展汇报（``goal.reported``）看上次汇报以来关键结果变没变，连续 ``stall_threshold`` 次没变就标停滞，
+  只被开工类原因（``START_REASONS``：建好、确认计划、继续、改委托单）叫醒的那一轮写的汇报不算复盘（动了照样清零），
   推提出人和负责人所有者的收件箱；停滞期间不再自动唤醒，直到有人留言或解除。汇报里的待拍板推提出人收件箱
 - 目标运行结束没写汇报：用最终输出补一条（和任务运行的兜底评论同一个道理），复盘照样结算
 - 截止前 3 天仍有关键结果未达标，提醒提出人一次
@@ -41,6 +42,8 @@ from awb_cp.team.statuses import effective_status
 log = logging.getLogger("awb.cp.team.goal_reviews")
 
 OPEN = ("planning", "active")
+#: 开工类唤醒：重新起步、还没开始干，这一轮写的汇报不计「没变」次数（否则刚确认计划几分钟就会被判停滞）
+START_REASONS = frozenset({"created", "plan_confirmed", "resumed", "contract_changed"})
 #: 人发起的唤醒：停滞、已提交待确认时也要叫醒负责人
 HUMAN_REASONS = ("created", "plan_confirmed", "comment", "reopened", "unstalled", "resumed", "contract_changed",
                  "merge_rejected", "merged")
@@ -217,10 +220,13 @@ class GoalReviewService:
 
     def on_reported(self, session: Session, goal: tm.TeamGoal, update: tm.TeamGoalUpdate, **_: Any) -> None:
         goal.last_review_at = iso()
-        # 同一次运行里写了几份汇报，只算一次复盘：之后的那几份不再给「没动」计数加一（动了照样清零）
-        repeat = bool(update.run_id) and bool(session.scalar(select(func.count()).select_from(tm.TeamGoalUpdate).where(
-            tm.TeamGoalUpdate.goal_id == goal.id, tm.TeamGoalUpdate.kind == "report",
-            tm.TeamGoalUpdate.run_id == update.run_id, tm.TeamGoalUpdate.id != update.id)))
+        # 只被开工类原因叫醒的那一轮不算复盘；同一次运行里写了几份汇报也只算一次（之后的不再加一，动了照样清零）
+        run = session.get(tm.TeamRun, update.run_id) if update.run_id else None
+        reasons = set((run.context_json or {}).get("goal_reasons") or []) if run is not None else set()
+        started = bool(reasons) and reasons <= START_REASONS
+        repeat = started or (bool(update.run_id) and bool(session.scalar(select(func.count()).select_from(
+            tm.TeamGoalUpdate).where(tm.TeamGoalUpdate.goal_id == goal.id, tm.TeamGoalUpdate.kind == "report",
+                                     tm.TeamGoalUpdate.run_id == update.run_id, tm.TeamGoalUpdate.id != update.id))))
         if update.decisions_json:
             self._notify(session, goal, [goal.proposer_id], type="goal_decision", severity="action_required",
                          title=f"Goal \"{goal.title}\" needs your decision",
