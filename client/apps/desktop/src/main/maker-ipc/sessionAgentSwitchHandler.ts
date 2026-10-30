@@ -426,10 +426,8 @@ export async function performSessionAgentSwitch(
     // 会把它们跟真远端一起连坐掉(与 renderer 侧 isAwbSession 放行入口同一条判据)。
     throwIpcError('UNSUPPORTED_CAPABILITY', 'agent switch is not supported for remote sessions');
   }
-  if (row.orcaRole) {
-    // Orca lead/worker:协同运行时对 agent 形态有独立契约(docs/dev-rules/orca-team-architecture.md),不掺和。
-    throwIpcError('UNSUPPORTED_CAPABILITY', 'agent switch is not supported for Orca sessions');
-  }
+  // Orca Lead / Worker 在 AWB / SSH 项目中与普通 Server 会话共享同一条
+  // deferred switch 生命周期；Worker 重新启动时仍保留其协同身份。
 
   const fromDbKind: DbAgentKind = normalizeDbAgentKind(row.agentKind);
   const toDbKind: DbAgentKind = makerToDbAgentKind(targetAgentKind);

@@ -1843,8 +1843,11 @@ export function ChatInput({
     ccCaps.capabilities?.supportsSessionAgentSwitchCas === true ||
     codexCaps.capabilities?.supportsSessionAgentSwitchCas === true;
   const sessionAgentSwitchSupported =
-    sessionOrcaRole === null &&
+    (sessionOrcaRole === null || sessionOrcaRole === 'lead' || sessionOrcaRole === 'worker') &&
     (!deviceLinkDeviceId || ccSupportsSessionAgentSwitch || codexSupportsSessionAgentSwitch);
+
+  // AWB / SSH 协同会话运行在同一台 Beatrice Server 上，Worker 的 Agent / 模型切换
+  // 走与普通 Server 会话相同的 deferred switch 链路。真 device-link 远端仍由被控端能力门控。
 
   // 切换写入的串行链与写序号都按 session 存在**模块级**协调层(agentSwitchCoordinator),
   // 不放组件 ref:用户切走再切回时旧组件已卸载但 invoke 仍在飞,新组件若另起空队列 /
