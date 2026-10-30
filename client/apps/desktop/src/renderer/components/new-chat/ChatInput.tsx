@@ -456,10 +456,7 @@ interface ChatInputProps {
   runtimeAgentKind?: AgentKind | null;
   /**
    * 会话的 Orca 角色(lead / worker;null = 已确认非协同;undefined = 元数据未加载)。
-   * 协同运行时对 agent 形态有独立
-   * 契约(docs/dev-rules/orca-team-architecture.md),被控端的 session-agent-switch handler
-   * 对任何带 orcaRole 的会话一律拒 UNSUPPORTED_CAPABILITY —— 入口据此隐藏,不给用户
-   * 一个点了必失败的控件(与手机端 supportsMobileSessionAgentSwitch 同口径)。
+   * AWB / SSH 项目中的 Lead / Worker 支持通过 Server deferred switch 链路切换 Agent / 模型。
    */
   sessionOrcaRole?: string | null;
   /** Initial workingDir from session data. */
@@ -1828,8 +1825,8 @@ export function ChatInput({
   // 一个会随机吞掉模型重选的入口。本机会话恒可用——main 与 renderer 同版本，不能因
   // capabilities 还没加载完而闪掉入口。
   // SSH 远程(remoteHostId)是另一套引擎生命周期,继续不支持,由调用点单独排除。
-  // Orca 会话(lead / worker)同样排除:被控端 handler 对带 orcaRole 的会话一律拒
-  // UNSUPPORTED_CAPABILITY。角色未加载(undefined)也 fail-closed,避免冷启动短暂露出入口。
+  // Orca 会话(lead / worker)在 AWB / SSH 项目中与 Server 会话共用切换能力；
+  // 角色未加载(undefined)仍 fail-closed,避免冷启动短暂露出入口。
   const ccSupportsSessionAgentSwitch =
     ccCaps.capabilities?.supportsSessionAgentSwitch === true &&
     ccCaps.capabilities.supportsSessionAgentSwitchCas === true;
