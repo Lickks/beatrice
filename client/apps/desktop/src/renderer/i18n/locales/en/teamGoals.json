@@ -262,6 +262,11 @@
     "off": "Off",
     "budgetUsed": "Used {{used}} / {{limit}}",
     "fieldName": {
+      "title": "Title",
+      "description": "Description",
+      "due_date": "Due date",
+      "checks": "Checks",
+      "key_results": "Key results",
       "scope": "Scope",
       "scope_project_ids": "Projects involved",
       "constraints": "Constraints",
@@ -282,7 +287,8 @@
       "unknown": "Cannot tell for now",
       "no_connection": "Project is not connected to GitLab",
       "not_git": "Not a Git project"
-    }
+    },
+    "fieldSep": ", "
   },
   "pause": {
     "reason": {

@@ -21,6 +21,12 @@ import { contractDraftOf, contractDraftValid, contractFields, contractPatch, typ
 
 const fmtTime = (iso: string) => new Date(iso).toLocaleString();
 
+/** 委托单字段名按当前语言列出来（版本历史、时间线共用）。 */
+export function useContractFieldList(): (keys: string[]) => string {
+  const { t } = useTranslation('teamGoals');
+  return (keys) => keys.map((k) => t(`contract.fieldName.${k}`, { defaultValue: k })).join(t('contract.fieldSep'));
+}
+
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="mt-3">
@@ -90,6 +96,7 @@ function ContractDialog({ goal, spaceId, onClose }: { goal: TeamGoal; spaceId: s
 
 export function ContractCard({ goal, spaceId, canManage, usedTokens }: { goal: TeamGoal; spaceId: string; canManage: boolean; usedTokens: number }) {
   const { t } = useTranslation('teamGoals');
+  const fieldList = useContractFieldList();
   const [history, setHistory] = useState(false);
   const [editing, setEditing] = useState(false);
   const versions = useQuery(goalVersionsOptions(spaceId, goal.id, history), teamQueryClient);
@@ -121,7 +128,7 @@ export function ContractCard({ goal, spaceId, canManage, usedTokens }: { goal: T
         <ol className="mt-2 space-y-1 rounded-lg bg-[var(--surface-hover)] px-3 py-2 text-xs" aria-label={t('contract.history')}>
           {(versions.data ?? []).map((v) => (
             <li key={v.id}>
-              <span className="font-medium">v{v.version}</span> · {v.changed.map((k) => t(`contract.fieldName.${k}`, { defaultValue: k })).join('、') || t('contract.created')} · {v.author_name} · {fmtTime(v.created_at)}
+              <span className="font-medium">v{v.version}</span> · {fieldList(v.changed) || t('contract.created')} · {v.author_name} · {fmtTime(v.created_at)}
             </li>
           ))}
           {versions.isLoading && <li className="text-[var(--text-tertiary)]">{t('contract.protection.loading')}</li>}

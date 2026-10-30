@@ -271,6 +271,12 @@ export function goalProgress(goal: Pick<TeamGoal, 'done_progress'>): { met: numb
 }
 
 /** 自主档位：两个布尔的三种常见组合；第四种（要确认计划、不要合并审批）按「计划要我确认」显示。 */
+/** 服务端「委托单已修改」那条时间线的内容是 `v<版本>: <字段>, <字段>`（goals.py ``contract_changed``）。 */
+export function parseContractUpdate(content: string): { version: number; fields: string[] } | null {
+  const m = /^v(\d+): (.+)$/.exec(content.trim());
+  return m ? { version: Number(m[1]), fields: m[2].split(',').map((f) => f.trim()).filter(Boolean) } : null;
+}
+
 export const AUTONOMY_LEVELS = ['confirm_plan', 'confirm_merge', 'full'] as const;
 export type Autonomy = (typeof AUTONOMY_LEVELS)[number];
 

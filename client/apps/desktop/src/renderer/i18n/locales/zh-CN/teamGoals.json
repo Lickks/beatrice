@@ -261,6 +261,11 @@
     "off": "关",
     "budgetUsed": "已用 {{used}} / {{limit}}",
     "fieldName": {
+      "title": "标题",
+      "description": "描述",
+      "due_date": "截止日期",
+      "checks": "检查",
+      "key_results": "关键结果",
       "scope": "范围",
       "scope_project_ids": "涉及的项目",
       "constraints": "约束",
@@ -281,7 +286,8 @@
       "unknown": "暂时判断不了",
       "no_connection": "项目没连上 GitLab",
       "not_git": "不是 Git 项目"
-    }
+    },
+    "fieldSep": "、"
   },
   "pause": {
     "reason": {

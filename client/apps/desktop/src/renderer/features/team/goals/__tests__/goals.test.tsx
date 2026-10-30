@@ -32,6 +32,7 @@ import {
   goalProgress,
   groupGoals,
   krSeries,
+  parseContractUpdate,
   sparkPoints,
   type TeamGoal,
 } from '../model';
@@ -49,6 +50,12 @@ const goal = (over: Partial<TeamGoal>): TeamGoal => ({
 });
 
 describe('goal model', () => {
+  it('parses the contract-updated timeline content into version and field keys', () => {
+    expect(parseContractUpdate('v3: checks, key_results')).toEqual({ version: 3, fields: ['checks', 'key_results'] });
+    expect(parseContractUpdate('v2: scope')).toEqual({ version: 2, fields: ['scope'] });
+    expect(parseContractUpdate('something else')).toBeNull();
+  });
+
   it('groups by status in lifecycle order, stalled first, empty groups dropped', () => {
     const groups = groupGoals([
       goal({ id: 'a', status: 'achieved' }),
@@ -260,6 +267,7 @@ describe('GoalDetailPage', () => {
         risks: '', decisions: ['pick simulator'], kr_changes: [{ name: 'coverage', prev_value: 0, value: 60, evidence: [{ type: 'ci', url: 'https://ci/1' }] }],
         event: '', created_at: '2026-10-02T00:00:00Z' },
       { id: 'u2', kind: 'system', author_type: 'system', author_id: '', content: '', achievements: '', next_steps: '', risks: '', decisions: [], kr_changes: [], event: 'stalled', created_at: '2026-10-03T00:00:00Z' },
+      { id: 'u3', kind: 'system', author_type: 'member', author_id: 'u1', content: 'v3: checks, key_results', achievements: '', next_steps: '', risks: '', decisions: [], kr_changes: [], event: 'contract_updated', created_at: '2026-10-04T00:00:00Z' },
     ],
     usage: { cost_usd: 1.5, run_count: 3, input_tokens: 1000, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0 },
   });
@@ -287,6 +295,11 @@ describe('GoalDetailPage', () => {
     expect(within(timeline).getByText('0 → 60')).toBeTruthy();
     expect(within(timeline).getByText('evidence.ci').getAttribute('href')).toBe('https://ci/1');
     expect(within(timeline).getByText('event.stalled')).toBeTruthy();
+    // 委托单改动那条：字段名走翻译，不直接露出服务端的 key
+    const contract = timeline.querySelectorAll('[data-update-kind="system"]')[1].textContent ?? '';
+    expect(contract).toContain('v3');
+    expect(contract).toContain('contract.fieldName.checks');
+    expect(contract).toContain('contract.fieldName.key_results');
     expect(screen.getByText('Child')).toBeTruthy();
   });
 

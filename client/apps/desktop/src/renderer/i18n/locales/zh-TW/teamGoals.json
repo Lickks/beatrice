@@ -261,6 +261,11 @@
     "off": "關",
     "budgetUsed": "已用 {{used}} / {{limit}}",
     "fieldName": {
+      "title": "標題",
+      "description": "描述",
+      "due_date": "截止日期",
+      "checks": "檢查",
+      "key_results": "關鍵結果",
       "scope": "範圍",
       "scope_project_ids": "涉及的專案",
       "constraints": "限制",
@@ -281,7 +286,8 @@
       "unknown": "暫時判斷不了",
       "no_connection": "專案沒連上 GitLab",
       "not_git": "不是 Git 專案"
-    }
+    },
+    "fieldSep": "、"
   },
   "pause": {
     "reason": {

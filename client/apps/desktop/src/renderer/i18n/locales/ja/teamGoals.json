@@ -261,6 +261,11 @@
     "off": "オフ",
     "budgetUsed": "使用 {{used}} / {{limit}}",
     "fieldName": {
+      "title": "タイトル",
+      "description": "説明",
+      "due_date": "期限",
+      "checks": "チェック",
+      "key_results": "主要な成果",
       "scope": "範囲",
       "scope_project_ids": "対象プロジェクト",
       "constraints": "制約",
@@ -281,7 +286,8 @@
       "unknown": "現時点では判断できません",
       "no_connection": "プロジェクトが GitLab に接続されていません",
       "not_git": "Git プロジェクトではありません"
-    }
+    },
+    "fieldSep": "、"
   },
   "pause": {
     "reason": {

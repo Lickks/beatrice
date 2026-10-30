@@ -23,7 +23,7 @@ import { decodeTeamError, teamApi } from '../api';
 import { useBackLink, type BackLink } from '../components/backLink';
 import { revealBottom } from '../components/scrollFollow';
 import { TeamPage } from '../components/TeamPage';
-import { ContractCard } from '../goals/ContractCard';
+import { ContractCard, useContractFieldList } from '../goals/ContractCard';
 import { CreateGoalDialog } from '../goals/CreateGoalDialog';
 import { DoneConditions } from '../goals/DoneConditions';
 import { GoalStalledTag, GoalStatusIcon, Sparkline } from '../goals/GoalBits';
@@ -45,6 +45,7 @@ import {
   goalProgress,
   krSeries,
   type KrChange,
+  parseContractUpdate,
   usageTokens,
 } from '../goals/model';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
@@ -558,15 +559,17 @@ function KrChanges({ changes }: { changes: KrChange[] }) {
 function UpdateItem({ update: u }: { update: GoalUpdate }) {
   const { t } = useTranslation('teamGoals');
   const catalog = useIssueCatalog();
+  const fieldList = useContractFieldList();
   const author = u.author_name || catalog.actorName(u.author_type, u.author_id) || t('timeline.system');
   const when = <span className="text-xs text-[var(--text-tertiary)]">{fmtTime(u.created_at)}</span>;
   if (u.kind === 'system') {
+    const contract = u.event === 'contract_updated' ? parseContractUpdate(u.content) : null;
     return (
       <li className="flex items-center gap-2 text-13 text-[var(--text-secondary)]" data-update-kind="system">
         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--text-tertiary)]" aria-hidden />
         <span className="min-w-0 flex-1">
           {t(`event.${u.event}`, { defaultValue: u.event })}
-          {u.content && ` · ${u.content}`}
+          {contract ? ` · v${contract.version} · ${fieldList(contract.fields)}` : u.content && ` · ${u.content}`}
         </span>
         {when}
       </li>
