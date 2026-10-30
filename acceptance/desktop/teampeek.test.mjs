@@ -1,5 +1,5 @@
 // Team · 任务侧边预览与首次引导（补齐 Multica）：D-990 Shift+点击浮出预览、上下切换、在预览里改属性和评论；
-// D-991 空格预览、看板左右换列、打开完整页面；D-997 预览打开时视图让到预览左边、不被盖住；D-992 偏好设置改成悬浮预览；D-993 首次引导走一遍；D-994 欢迎页跳过。
+// D-991 空格预览、看板左右换列、打开完整页面；D-997 预览打开时视图让到预览左边、不被盖住；D-992 偏好设置改成悬浮预览；D-993 首次引导走一遍（最后一步启用 Beatrice）；D-994 欢迎页跳过。
 // 团队空间、任务经控制面 /team/v1 对外接口准备，收尾删掉；引导里建出来的数字员工连 AI 账号一起删；改过的「关于你」、偏好放回原值。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -170,7 +170,7 @@ test(acc.case('D-992', '偏好设置选「悬浮预览」后普通点击是预�
   await until(async () => (await hash()) === `#/team/${space.id}/issues/${a.id}`, '选回详情页后普通点击没进详情页');
 });
 
-test(acc.case('D-993', '首次引导走一遍：关于你写进个人资料，建团队空间、数字员工、第一条任务'), async () => {
+test(acc.case('D-993', '首次引导走一遍：关于你写进个人资料，建团队空间，启用 Beatrice 后进它的对话'), async () => {
   const original = (await api('GET', '/team/v1/me')).profile_description ?? '';
   await api('PATCH', '/team/v1/me', { body: { profile_description: '' } });
   cleanups.push(() => api('PATCH', '/team/v1/me', { body: { profile_description: original } }));
@@ -181,40 +181,29 @@ test(acc.case('D-993', '首次引导走一遍：关于你写进个人资料，�
   await press(page.getByRole('button', { name: '让数字员工帮我写代码', exact: true }));
   await press(page.getByRole('button', { name: '继续', exact: true }));
 
+  const spaceName = accName('team');
   const dialog = page.getByRole('dialog', { name: '新建团队空间' });
-  await dialog.getByLabel('名称', { exact: true }).fill(accName('team'));
+  await dialog.getByLabel('名称', { exact: true }).fill(spaceName);
   await press(dialog.getByRole('button', { name: '创建', exact: true }));
-  const spaceHash = await until(async () => {
-    const h = await hash();
-    return /^#\/team\/[^/]+\/employees\?new&onboarding/.test(h) && h;
-  }, '建好团队空间后没进新建数字员工页');
-  const spaceId = decodeURIComponent(spaceHash.split('/')[2]);
-  cleanups.push(() => api('DELETE', `/team/v1/spaces/${spaceId}`));
-  await seen(page.getByText('第 3 步，共 4 步 · 数字员工', { exact: false }), '新建数字员工页顶上没有引导进度');
+  const space = await until(async () => (await api('GET', '/team/v1/spaces')).find((s) => s.name === spaceName), '团队空间没建出来');
+  cleanups.push(() => api('DELETE', `/team/v1/spaces/${space.id}`));
+  await seen(page.getByText('第 3 步，共 3 步 · Beatrice', { exact: false }), '建好团队空间后没到「启用 Beatrice」这一步');
+  assert.ok((await hash()).startsWith('#/team-onboarding'), '最后一步应留在引导页');
 
-  const empName = accName('emp');
-  await press(page.getByText('从空白开始', { exact: true }));
-  await page.getByLabel('名称', { exact: true }).fill(empName);
   await press(page.getByRole('radio', { name: 'Claude Code', exact: true }));
-  await press(page.getByRole('button', { name: '创建', exact: true }));
-  const issuesHash = await until(async () => {
+  await press(page.getByRole('button', { name: '启用并开始对话', exact: true }));
+  const chatHash = await until(async () => {
     const h = await hash();
-    return h.startsWith(`#/team/${spaceId}/issues?onboarding`) && h;
-  }, '建好数字员工后没进任务页');
-  const empId = decodeURIComponent(new URLSearchParams(issuesHash.split('?')[1]).get('assignee') ?? '');
-  aiUsers.push((await api('GET', `/team/v1/employees/${empId}`)).username);
-  await seen(page.getByText('第 4 步，共 4 步 · 第一条任务', { exact: false }), '任务页顶上没有引导进度');
-
-  const create = page.getByRole('dialog', { name: '新建任务' });
-  assert.ok((await create.getByRole('button', { name: '负责人', exact: true }).innerText()).includes(empName), '新建任务的负责人不是刚建的数字员工');
-  // 放在「待规划」里，建好不开始运行
-  await press(create.getByRole('button', { name: '状态', exact: true }));
-  await press(page.getByRole('option', { name: /^待规划/ }));
-  const title = accName('issue');
-  await create.getByLabel('标题', { exact: true }).fill(title);
-  await press(create.getByRole('button', { name: '创建任务', exact: true }));
-  await until(async () => /^#\/team\/[^/]+\/issues\/[^/?]+$/.test(await hash()), '建好第一条任务后没进它的详情页');
-  await seen(page.getByRole('main').getByLabel('标题', { exact: true }), '任务详情没出来');
+    return h.startsWith(`#/team/${space.id}/chat?employee=`) && h;
+  }, '启用 Beatrice 后没进对话页');
+  const beaId = decodeURIComponent(new URLSearchParams(chatHash.split('?')[1]).get('employee') ?? '');
+  const bea = await api('GET', `/team/v1/employees/${beaId}`);
+  aiUsers.push(bea.username);
+  assert.equal(bea.system_key, 'beatrice', '启用的不是 Beatrice');
+  await until(
+    async () => (await page.locator('[data-chat-employee-pill] [data-chat-identity]').first().textContent())?.startsWith('Beatrice'),
+    '对话页输入框的员工不是 Beatrice',
+  );
 
   const profile = await api('GET', '/team/v1/me');
   assert.equal(profile.profile_description, '我的角色：工程师 / 开发者。我打算用团队模式：让数字员工帮我写代码。', '「关于你」没按问卷写上');

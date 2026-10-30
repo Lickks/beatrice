@@ -66,7 +66,7 @@ function teamShortcutRow(label) {
   return group.locator('div.py-2').filter({ has: page.getByRole('button', { name: `修改 ${label} 的快捷键`, exact: true }) });
 }
 
-test(acc.case('D-930', 'Team 快捷键在应用设置里能看能改：改了新建任务的键后按新键开新建窗口，Ctrl+J 进出对话'), async () => {
+test(acc.case('D-930', 'Team 快捷键在应用设置里能看能改：改了新建任务的键后按新键开新建窗口，Ctrl+J 开关右下角对话'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   await go(page, '#/settings?tab=shortcuts');
@@ -95,12 +95,13 @@ test(acc.case('D-930', 'Team 快捷键在应用设置里能看能改：改了新
     await page.keyboard.press('Escape');
     await page.getByRole('dialog', { name: '新建任务' }).waitFor({ state: 'detached' });
 
+    const floating = page.locator('[data-floating-chat="panel"], [data-floating-chat="drawer"]');
     await blur();
     await page.keyboard.press('Control+j');
-    await until(async () => (await hash()).startsWith(`#/team/${space.id}/chat`), '按 Ctrl+J 没进对话');
-    await blur();
+    await floating.waitFor();
+    assert.ok((await hash()).startsWith(`#/team/${space.id}/issues`), '按 Ctrl+J 不该换页');
     await page.keyboard.press('Control+j');
-    await until(async () => (await hash()).startsWith(`#/team/${space.id}/issues`), '在对话里再按 Ctrl+J 没回到任务页');
+    await floating.waitFor({ state: 'detached' });
   } finally {
     await go(page, '#/settings?tab=shortcuts');
     const reset = row.getByRole('button', { name: '恢复默认', exact: true });
