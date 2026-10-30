@@ -312,6 +312,7 @@ export function useOrcaWorkerSelection({
             // null(未显式选来源)不传字段:IPC 侧只认非空 string 为显式来源。
             providerId: form.providerId ?? undefined,
             workerPermissionMode: form.workerPermissionMode,
+            ...(form.worktree ? { worktree: form.worktree } : {}),
             label,
             initialTask: form.initialTask || undefined,
           });

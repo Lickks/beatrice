@@ -63,6 +63,7 @@ export interface CreateWorkerForm {
   /** 显式选定的模型来源;null = 未显式,由 main 侧按默认路由解析。 */
   providerId: string | null;
   initialTask: string;
+  worktree?: { name: string; sourceBranch: string };
   /** 本次 Worker 权限；提交后同时成为下一次创建 Worker 的默认值。 */
   workerPermissionMode?: OrcaWorkerPermissionMode;
 }
@@ -83,6 +84,8 @@ export interface CreateWorkerPopoverProps {
    * (codex review R28)。提交前就在面板里藏掉,与 ChatInput 同口径。
    */
   sshRemote?: boolean;
+  /** Lead 工作目录；AWB / 本机项目可选择 Worker 独立 worktree，SSH 项目不开放。 */
+  workingDir?: string | null;
   /** 开启新协同时必须确认执行端支持权限偏好；已有旧版远程 Team 创建 Worker 仍兼容旧行为。 */
   requireWorkerPermissionModeSupport?: boolean;
 }
@@ -96,6 +99,7 @@ export function CreateWorkerPopover({
   className,
   deviceId,
   sshRemote,
+  workingDir,
   requireWorkerPermissionModeSupport = false,
 }: CreateWorkerPopoverProps) {
   const { t } = useTranslation();
@@ -112,6 +116,9 @@ export function CreateWorkerPopover({
   // 面板退化为被控端纯列表(无来源维度),恒为 null。
   const [providerSource, setProviderSource] = useState<string | null>(null);
   const [initialTask, setInitialTask] = useState('');
+  const [useWorktree, setUseWorktree] = useState(false);
+  const [worktreeName, setWorktreeName] = useState('');
+  const [worktreeSourceBranch, setWorktreeSourceBranch] = useState('HEAD');
   const [selectedWorkerPermissionMode, setSelectedWorkerPermissionMode] =
     useState<OrcaWorkerPermissionMode>(DEFAULT_ORCA_WORKER_PERMISSION_MODE);
   const [prefs, setPrefs] = useState<WorkerCreationPrefs>(DEFAULT_WORKER_CREATION_PREFS);
@@ -621,6 +628,9 @@ export function CreateWorkerPopover({
         fast: currentModelSupportsFast ? fast : undefined,
         providerId: submitProviderId,
         initialTask,
+        ...(useWorktree && !sshRemote && workingDir
+          ? { worktree: { name: worktreeName.trim() || `worker-${Date.now().toString(36)}`, sourceBranch: worktreeSourceBranch.trim() || 'HEAD' } }
+          : {}),
         ...(supportsWorkerPermissionModeSelection
           ? { workerPermissionMode: selectedWorkerPermissionMode }
           : {}),
@@ -644,6 +654,11 @@ export function CreateWorkerPopover({
     currentModelSupportsFast,
     initialTask,
     onCreate,
+    sshRemote,
+    useWorktree,
+    worktreeName,
+    worktreeSourceBranch,
+    workingDir,
     routeEffortMetaFor,
     selectedWorkerPermissionMode,
     supportsWorkerPermissionModeSelection,
@@ -875,6 +890,22 @@ export function CreateWorkerPopover({
                   : AUTO_ONLY_WORKER_PERMISSION_MODES
               }
             />
+          </div>
+        )}
+
+        {workingDir && !sshRemote && (
+          <div className="mb-4 rounded-xl border border-[var(--border-default)] px-3.5 py-3">
+            <label className="flex items-center gap-2 text-12 text-[var(--text-secondary)]">
+              <input type="checkbox" checked={useWorktree} onChange={(event) => setUseWorktree(event.target.checked)} />
+              <span>为 Worker 创建独立 worktree</span>
+            </label>
+            {useWorktree && (
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <input className="rounded-lg border border-[var(--border-default)] bg-transparent px-2 py-1.5 text-12" placeholder="worktree 名称" value={worktreeName} onChange={(event) => setWorktreeName(event.target.value)} />
+                <input className="rounded-lg border border-[var(--border-default)] bg-transparent px-2 py-1.5 text-12" placeholder="源分支" value={worktreeSourceBranch} onChange={(event) => setWorktreeSourceBranch(event.target.value)} />
+              </div>
+            )}
+            <div className="mt-1 truncate text-10 text-[var(--text-tertiary)]" title={workingDir}>继承项目：{workingDir}</div>
           </div>
         )}
 

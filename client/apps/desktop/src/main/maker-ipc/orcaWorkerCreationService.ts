@@ -198,6 +198,8 @@ export interface OrcaWorkerCreateParams {
   initialTask?: string;
   /** 显式值用于本次创建；缺省读取全局 Worker 创建偏好。 */
   workerPermissionMode?: OrcaWorkerPermissionMode;
+  /** 为 Worker 使用独立 worktree；baseRepo 取 Lead 当前工作目录。 */
+  worktree?: { name: string; sourceBranch: string };
 }
 
 /** enableOrca 已经创建 team 后，可复用同一 worker 创建内核。 */
@@ -240,6 +242,9 @@ export interface OrcaWorkerCreationDeps {
   createId(): string;
   createSessionId(): string;
   buildCreateOptsWithStderr(opts: MakerSessionCreateOpts): MakerSessionCreateOpts;
+  createWorktree?: (request: { sessionId: string; baseRepo: string; name: string; sourceBranch: string }) => Promise<
+    { ok: true; meta: { path: string } } | { ok: false; error?: { message?: string } }
+  >;
   /**
    * 远端 session start 前置 (SSH 重连 / agent 安装 / codex daemon MCP 注入)。
    * remote lead 的 worker 继承了 remoteHostId,创建前必须走与本机
@@ -1045,6 +1050,22 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
 
     try {
       const workerSessionId = deps.createSessionId();
+      let workerWorkingDir = lead.workingDir ?? '';
+      if (params.worktree) {
+        if (!deps.createWorktree || !workerWorkingDir || (lead.remoteHostId && !isAwbBackedSession(workerWorkingDir, lead.remoteHostId))) {
+          return { ok: false, errorCode: 'INVALID_PARAMS', message: 'Worker worktree is unavailable for this project' };
+        }
+        const worktreeResult = await deps.createWorktree({
+          sessionId: workerSessionId,
+          baseRepo: workerWorkingDir,
+          name: params.worktree.name,
+          sourceBranch: params.worktree.sourceBranch || 'HEAD',
+        });
+        if (!worktreeResult.ok) {
+          return { ok: false, errorCode: 'INVALID_PARAMS', message: worktreeResult.error?.message ?? 'Worker worktree creation failed' };
+        }
+        workerWorkingDir = worktreeResult.meta.path;
+      }
       const workerVendorOptions = {
         orcaRole: 'worker' as const,
         orcaWorkflowId: params.teamId,
@@ -1057,7 +1078,7 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
         id: workerSessionId,
         agentKind: params.agent,
         // Worker 与 Lead 共用同一个工作目录,dialogue Lead 的 Worker 也就同样归为对话。
-        workingDir: lead.workingDir ?? '',
+        workingDir: workerWorkingDir,
         // remote lead 的 worker 继承 remoteHostId:在同一台远端主机上 spawn,
         // 与 lead 共享远端 workingDir;本地 lead 不带此字段 (本地 worker)。
         ...(lead.remoteHostId ? { remoteHostId: lead.remoteHostId } : {}),

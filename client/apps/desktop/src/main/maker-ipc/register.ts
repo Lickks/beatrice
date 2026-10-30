@@ -10946,6 +10946,18 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     ) {
       throwIpcError('INVALID_PARAMS', 'workerPermissionMode must be auto or bypassPermissions');
     }
+    const worktree = b.worktree && typeof b.worktree === 'object' && !Array.isArray(b.worktree)
+      ? (b.worktree as Record<string, unknown>)
+      : undefined;
+    const worktreeRequest = worktree
+      ? {
+          name: typeof worktree.name === 'string' ? worktree.name.trim() : '',
+          sourceBranch: typeof worktree.sourceBranch === 'string' ? worktree.sourceBranch.trim() : 'HEAD',
+        }
+      : undefined;
+    if (worktreeRequest && (!worktreeRequest.name || worktreeRequest.name.length > 64)) {
+      throwIpcError('INVALID_PARAMS', 'worktree name must be 1-64 chars');
+    }
     await assertLeadCollabProjectEnabled(b.leadSessionId);
     const result = await orcaLifecycleService.createWorker({
       leadSessionId: b.leadSessionId,
@@ -10960,6 +10972,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           ? b.providerId.trim()
           : undefined,
       workerPermissionMode: b.workerPermissionMode,
+      ...(worktreeRequest ? { worktree: worktreeRequest } : {}),
       label: label.value,
       initialTask:
         typeof b.initialTask === 'string' && b.initialTask.length > 0 ? b.initialTask : undefined,
@@ -11272,6 +11285,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     createId,
     createSessionId: createBusinessSessionId,
     buildCreateOptsWithStderr,
+    createWorktree: async (request) => routedWorktree.createWorktree(request),
     ensureRemoteReadyForSessionStart: async (params) => {
       await ensureRemoteReadyForSessionStart({ createOpts: params.createOpts });
     },
