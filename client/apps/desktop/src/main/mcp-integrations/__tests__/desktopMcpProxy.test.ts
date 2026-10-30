@@ -426,6 +426,7 @@ describe('isDesktopMcpProxyEnabled', () => {
   it('回连名单与桌面透传白名单同进同退(beatrice_issue 除外)', () => {
     const { provider } = buildProvider({ enabled: () => true });
     setDesktopMcpProxyProviderResolver(() => provider as never);
+    setDesktopMcpProxyCollabGate(() => true);
     for (const server of CALLBACK_MCP_SERVERS) {
       if (server === BEATRICE_ISSUE_MCP_SERVER) continue;
       expect(

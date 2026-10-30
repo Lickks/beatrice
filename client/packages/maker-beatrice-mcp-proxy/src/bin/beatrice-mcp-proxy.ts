@@ -13,7 +13,7 @@
  * 能力、配了哪些本机 MCP。三者缺一就直接退出:起一个必然失败的工具面, 不如
  * 让它整个消失。
  *
- * 走哪条路完全按 --server 是不是内置的 8 个能力名之一决定(CALLBACK_MCP_SERVERS,
+ * 走哪条路完全按 --server 是不是内置能力名之一决定(CALLBACK_MCP_SERVERS,
  * 与 daemon 的 withHelperCallbackEnv 同一份判据来源)——不需要额外参数或者
  * 数据库查询,壳自己就能判断该扮演哪种身份。
  */
