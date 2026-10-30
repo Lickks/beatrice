@@ -79,7 +79,7 @@
 
 
 /* 账号表：整行可点进账号详情，守护进程两个引擎合成一格 */
-.ltable td.main { font-size: 14px; }
+.ltable td.acct { font-size: 14px; }
 .ltable th.r button.sortb { justify-content: flex-end; }
 .nw-dm { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .nw-dm .st + .st::before { content: "·"; margin-right: 2px; color: var(--t4); }

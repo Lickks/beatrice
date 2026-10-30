@@ -65,7 +65,7 @@ export default function AccountsTab({ users, collecting, onCollect }: { users: U
           {sorted.map((user) => {
             const to = `/operators/${encodeURIComponent(user.id)}`;
             return <tr key={user.id} className="clickable" onClick={() => navigate(to)}>
-              <td className="main"><Link className="link" to={to} onClick={(event) => event.stopPropagation()}><AccountLabel op={accounts.get(user.id)} fallback={user.name} /></Link></td>
+              <td className="acct"><Link className="link" to={to} onClick={(event) => event.stopPropagation()}><AccountLabel op={accounts.get(user.id)} fallback={user.name} /></Link></td>
               <td><Daemons user={user} /></td>
               <td className="r" title={engineSplit(user, (item) => item.cpu, percent)}>{percent(user.cpu)}</td>
               <td className="r" title={engineSplit(user, (item) => item.memory, bytes)}>{bytes(user.memory)}</td>
