@@ -149,3 +149,5 @@
 .nw-warns p { margin: 0 0 4px; font-size: 12px; color: var(--t2); }
 .nw-warns p:last-child { margin-bottom: 0; }
 .nw-ack { flex-direction: row; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; font-weight: 400; color: var(--t1); }
+/* 节点详情「账号」页签：主区让出属性栏后列多，收窄格内边距 */
+.nw-tab .ltable th, .nw-tab .ltable td { padding-left: 8px; padding-right: 8px; }

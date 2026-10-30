@@ -25,7 +25,7 @@ const NUMERIC = new Set<SortKey>(["cpu", "memory", "processes", "sessions", "dis
 /** 守护进程合成一格：每个引擎一个状态点 + 「停 / 运行」，悬停给完整状态。 */
 function Daemons({ user }: { user: UserResource }) {
   return <span className="nw-dm" title={user.engines.map((item) => `${item.label} 守护进程${item.daemon}`).join(" · ")}>
-    {user.engines.map((item) => <StatusDot key={item.key} tone={daemonTone(item.daemon)}>{item.label} {item.daemon === "运行中" ? "运行" : "停"}</StatusDot>)}
+    {user.engines.map((item) => <StatusDot key={item.key} tone={daemonTone(item.daemon)}>{item.label}</StatusDot>)}
   </span>;
 }
 /** 原展开明细里的「工作区磁盘占用」，悬停磁盘列时看。 */
