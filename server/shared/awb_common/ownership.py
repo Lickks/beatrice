@@ -10,6 +10,7 @@ Server 以 root 跑，写出来的文件默认 root:root——operator 下的 Cl
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 from pathlib import Path
 
@@ -175,3 +176,102 @@ def repair_ssh_tree_to_operator(
                 chown_path_to_operator(child, uid=uid, gid=gid, mode=0o600, strict=strict)
         dirnames[:] = [name for name in dirnames if not (directory / name).is_symlink()]
     return repaired
+
+
+# ---------------------------------------------------------------------------
+# root 往 operator 可写的目录里写东西：逐级 O_NOFOLLOW，不跟软链
+# ---------------------------------------------------------------------------
+#
+# operator 拥有自己的 HOME / state，能把其中任何一级换成指向别处的软链。节点以 root 写这些位置时，
+# 按路径的 mkdir / write_text / chmod / rglob 都会跟着软链写到 operator 树外（隔离不变量 4）。
+# 下面这组函数一律从一个可信的根目录 fd 出发，逐级 ``openat(O_NOFOLLOW)``，叶子按名字在目录 fd 上操作。
+
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def open_operator_dir(
+    root: Path | int,
+    parts: tuple[str, ...] | list[str],
+    *,
+    uid: int | None,
+    gid: int | None,
+    mode: int = 0o755,
+) -> int:
+    """逐级打开 ``root/parts...`` 并返回最后一级的目录 fd（调用方负责 close）。
+
+    ``root`` 是路径（自身不能是软链）或已打开的目录 fd（会 dup，不动原 fd）。缺的目录按 ``mode`` 建出来并交给
+    operator；路上任何一级是软链都打不开（``ELOOP`` / ``ENOTDIR``），调用方据此失败，不会写到别处。
+    """
+    fd = os.dup(root) if isinstance(root, int) else os.open(root, _DIR_FLAGS)
+    try:
+        for part in parts:
+            if part in ("", ".", "..") or "/" in part:
+                raise OSError(f"unsafe path component: {part!r}")
+            try:
+                child = os.open(part, _DIR_FLAGS, dir_fd=fd)
+            except FileNotFoundError:
+                os.mkdir(part, mode, dir_fd=fd)
+                child = os.open(part, _DIR_FLAGS, dir_fd=fd)
+                chown_fd_to_operator(child, uid=uid, gid=gid, mode=mode)
+            os.close(fd)
+            fd = child
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def remove_operator_entry(dir_fd: int, name: str) -> None:
+    """删掉目录 fd 下的一项：软链 / 文件直接 unlink（不碰它指向的东西），目录按 fd 递归删。"""
+    try:
+        st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(st.st_mode):
+        shutil.rmtree(name, dir_fd=dir_fd)
+    else:
+        os.unlink(name, dir_fd=dir_fd)
+
+
+def read_operator_file(dir_fd: int, name: str) -> bytes | None:
+    """读目录 fd 下的普通文件；不存在、是软链或不是普通文件都当没有（root 不能顺着软链读到 operator 树外）。"""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    except (FileNotFoundError, OSError):
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        with os.fdopen(os.dup(fd), "rb") as fh:
+            return fh.read()
+    finally:
+        os.close(fd)
+
+
+def write_operator_file(
+    dir_fd: int,
+    name: str,
+    data: bytes,
+    *,
+    uid: int | None,
+    gid: int | None,
+    mode: int = 0o644,
+) -> None:
+    """在目录 fd 下写文件并交给 operator。原来是软链就先删掉链接本身；写入用 ``O_NOFOLLOW``，
+    检查和打开之间被换成软链也只会打开失败。"""
+    try:
+        st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        if stat.S_ISLNK(st.st_mode):
+            os.unlink(name, dir_fd=dir_fd)
+    except FileNotFoundError:
+        pass
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, mode, dir_fd=dir_fd)
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        chown_fd_to_operator(fd, uid=uid, gid=gid, mode=mode)
+        if uid is None or gid is None:
+            os.fchmod(fd, mode)
+    finally:
+        os.close(fd)

@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from awb_common.config import Settings
-from awb_common.ownership import chown_path_to_operator
+from awb_common.ownership import chown_fd_to_operator, chown_path_to_operator, open_operator_dir, remove_operator_entry
 from awb_common.store.types import Operator
 from awb_node.workspace import fs as fsmod
 
@@ -312,7 +312,8 @@ def prepare_project_workspace(
     if source == "upload":
         if not blob_path:
             raise RepoError("blob_path required", "bad_params")
-        if not any(ws.iterdir()):
+        # 上次解压被打断留下的临时目录不算内容，否则之后永远不再解压
+        if not any(p.name != fsmod.AWB_UPLOAD_TMP_DIR_NAME for p in ws.iterdir()):
             _extract_upload(operator, ws, Path(blob_path))
     elif source != "empty":
         raise RepoError(f"unknown source: {source!r}", "bad_params")
@@ -320,30 +321,45 @@ def prepare_project_workspace(
 
 
 def _extract_upload(operator: Operator, ws: Path, blob_path: Path) -> None:
+    """工作区归 operator：临时目录和 zip 都经目录 fd 建、写（O_NOFOLLOW / O_EXCL），中途被换成软链也写不到别处。"""
     uid, gid = operator.unix_uid, operator.unix_gid
-    tmp = ws / fsmod.AWB_UPLOAD_TMP_DIR_NAME
-    tmp.mkdir(mode=0o700)
-    chown_path_to_operator(tmp, uid=uid, gid=gid, mode=0o700)
-    archive = tmp / "team-project.zip"
-    shutil.copyfile(blob_path, archive)
-    chown_path_to_operator(archive, uid=uid, gid=gid, mode=0o600)
+    ws_fd = os.open(ws, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        fsmod.fs_extract_archive(
-            ws,
-            f"{fsmod.AWB_UPLOAD_TMP_DIR_NAME}/{archive.name}",
-            delete_archive=True,
-            personal_root=operator.personal_root,
-            owner_uid=uid,
-            owner_gid=gid,
-        )
-    except fsmod.FsError as e:
-        raise RepoError(e.message, e.code) from e
-    finally:
-        archive.unlink(missing_ok=True)
+        remove_operator_entry(ws_fd, fsmod.AWB_UPLOAD_TMP_DIR_NAME)  # 上次被打断的残留
+        tmp_fd = open_operator_dir(ws_fd, (fsmod.AWB_UPLOAD_TMP_DIR_NAME,), uid=uid, gid=gid, mode=0o700)
         try:
-            tmp.rmdir()
+            archive = "team-project.zip"
+            out = os.open(archive, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=tmp_fd)
+            try:
+                with open(blob_path, "rb") as src, os.fdopen(os.dup(out), "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                chown_fd_to_operator(out, uid=uid, gid=gid, mode=0o600)
+            finally:
+                os.close(out)
+            try:
+                fsmod.fs_extract_archive(
+                    ws,
+                    f"{fsmod.AWB_UPLOAD_TMP_DIR_NAME}/{archive}",
+                    delete_archive=True,
+                    personal_root=operator.personal_root,
+                    owner_uid=uid,
+                    owner_gid=gid,
+                )
+            except fsmod.FsError as e:
+                raise RepoError(e.message, e.code) from e
+            finally:
+                try:
+                    os.unlink(archive, dir_fd=tmp_fd)
+                except FileNotFoundError:
+                    pass
+        finally:
+            os.close(tmp_fd)
+        try:
+            os.rmdir(fsmod.AWB_UPLOAD_TMP_DIR_NAME, dir_fd=ws_fd)
         except OSError:  # zip 里自带同名目录时留着
             pass
+    finally:
+        os.close(ws_fd)
 
 
 def ensure_issue_worktree(

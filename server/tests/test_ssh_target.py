@@ -130,5 +130,17 @@ class SshTargetTests(unittest.TestCase):
         )
 
 
+    def test_set_does_not_write_through_operator_symlink(self) -> None:
+        """state/ 归 operator：state/ssh 换成指向别处的软链时，root 不往链接指向的目录写、也不改它的权限。"""
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir(mode=0o755)
+        (self.root / "state").mkdir(parents=True, exist_ok=True)
+        (self.root / "state" / "ssh").symlink_to(outside)
+        with self.assertRaises(OSError):
+            self.router.ssh_target_set(self.ctx, {"session_id": "s1", "host": "web-1"})
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assertEqual(outside.stat().st_mode & 0o777, 0o755)
+
+
 if __name__ == "__main__":
     unittest.main()

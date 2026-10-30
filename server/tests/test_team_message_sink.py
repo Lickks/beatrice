@@ -70,3 +70,26 @@ def test_first_message_is_flushed_immediately_then_batched() -> None:
         assert [m["seq"] for m in cp.posts[1]] == [2, 3]
     finally:
         sink.close()
+
+
+def test_close_retries_last_batch_when_control_plane_blips(monkeypatch) -> None:
+    """收尾时控制面短暂不可达：最后一批（通常是最终回答）隔一会儿再发，不丢。"""
+    import awb_node.team.runner as runner_mod
+
+    monkeypatch.setattr(runner_mod, "CLOSE_FLUSH_RETRY_SEC", (0, 0, 0))
+
+    class Flaky(FakeCP):
+        fails = 2
+
+        def post(self, path: str, body: dict, **kw: object) -> dict:
+            if path.endswith("/messages") and self.fails:
+                self.fails -= 1
+                raise OSError("cp down")
+            return super().post(path, body, **kw)
+
+    cp = Flaky()
+    sink = MessageSink(cp, "run_1")
+    sink._stop.set()  # 后台线程不抢着发，只验 close 自己的重试
+    sink.message("text", content="final answer")
+    sink.close()
+    assert [m["content"] for m in cp.sent()] == ["final answer"]

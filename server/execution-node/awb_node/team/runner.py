@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import shutil
+import tempfile
 import threading
 import time
 import urllib.error
@@ -28,6 +29,10 @@ log = logging.getLogger("awb.team.runner")
 
 POLL_WAIT_SEC = 25
 MESSAGE_FLUSH_SEC = 0.5
+#: 收尾时最后一批消息发不出去的重试间隔（秒）
+CLOSE_FLUSH_RETRY_SEC = (0, 1, 3)
+#: turn 建好前到的插话最多等多久让这一轮真正开始（Claude query/start 最长 120 秒）
+PENDING_STEER_WAIT_SEC = 150
 MCP_TEAM_SCRIPT = "/opt/awb/libexec/awb-team-mcp.py"
 MCP_SSH_BUNDLE = "/opt/awb/cc-mgr/beatrice-ssh.cjs"
 #: 上报给控制面的改动文件条数上限
@@ -86,12 +91,19 @@ class CPClient:
                 payload = {}
             raise CPError(str(payload.get("error") or f"HTTP {error.code}"), str(payload.get("code") or ""),
                           error.code, payload.get("data")) from error
+        except (urllib.error.URLError, OSError) as error:  # 连不上 / 超时：和 HTTP 错误一样按控制面问题（可重试）报
+            raise CPError(f"control plane unreachable: {error}", "cp_unreachable") from error
         return payload.get("result") if isinstance(payload, dict) else payload
 
     def download(self, path: str, target: Path, *, timeout: float = 300.0) -> None:
         request = urllib.request.Request(f"{self.base}/team{path}", headers=self._headers(), method="GET")
-        with urllib.request.urlopen(request, timeout=timeout) as response, target.open("wb") as fh:
-            shutil.copyfileobj(response, fh)
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response, target.open("wb") as fh:
+                shutil.copyfileobj(response, fh)
+        except urllib.error.HTTPError as error:
+            raise CPError(f"HTTP {error.code}", "", error.code) from error
+        except (urllib.error.URLError, OSError) as error:
+            raise CPError(f"control plane unreachable: {error}", "cp_unreachable") from error
 
 
 class CPError(RuntimeError):
@@ -203,7 +215,14 @@ class MessageSink:
     def close(self) -> None:
         self._stop.set()
         self._wake.set()
-        self.flush()
+        # 后台线程已停：最后一批（通常是最终回答）发不出去就隔一会儿再试，控制面短暂抖动不丢消息
+        for delay in CLOSE_FLUSH_RETRY_SEC:
+            time.sleep(delay)
+            self.flush()
+            with self._lock:
+                if not self._buf:
+                    return
+        log.warning("team run %s: %d messages dropped", self.run_id, len(self._buf))
 
 
 class RunExecution(threading.Thread):
@@ -215,6 +234,8 @@ class RunExecution(threading.Thread):
         self.status = "dispatched"
         self.turn: Any = None
         self.cancelled = threading.Event()
+        #: turn 建好前到的插话；和 turn 赋值共用一把锁，不会在「取走队列」和「turn 已赋值」之间丢一条
+        self._steer_lock = threading.Lock()
         self._pending_steers: list[tuple[str, str]] = []
 
     # -- 外部命令 --
@@ -225,11 +246,24 @@ class RunExecution(threading.Thread):
             self.turn.interrupt()
 
     def steer(self, supplement_id: str, text: str) -> None:
-        if self.turn is None:
-            self._pending_steers.append((supplement_id, text))
-            return
+        with self._steer_lock:
+            if self.turn is None:
+                self._pending_steers.append((supplement_id, text))
+                return
         delivered = bool(self.turn.steer(text))
         self._ack(supplement_id, delivered, None if delivered else "turn_not_started")
+
+    def _steer_when_ready(self, supplement_id: str, text: str) -> None:
+        """turn 建好前到的插话：等引擎这一轮真正开始（query 启动可能要很久）再投，等不到才报没送达。"""
+        deadline = time.monotonic() + PENDING_STEER_WAIT_SEC
+        while True:
+            if self.turn.steer(text):
+                self._ack(supplement_id, True, None)
+                return
+            if self.status == "finished" or time.monotonic() > deadline:
+                self._ack(supplement_id, False, "turn_not_started")
+                return
+            time.sleep(1.0)
 
     def _ack(self, supplement_id: str, delivered: bool, error: str | None) -> None:
         try:
@@ -265,15 +299,18 @@ class RunExecution(threading.Thread):
             self.status = "running"
             req = self.runner.build_turn_request(op, self.payload, cwd=cwd, node_session_id=node_session_id,
                                                  ssh=prepared.get("ssh"))
-            self.turn = make_turn(
+            turn = make_turn(
                 self.payload["engine"], ccmgr=self.runner.ccmgr, codex=self.runner.codex, operator=op, req=req,
                 sink=sink, shell_env={**req.env},
             )
+            with self._steer_lock:
+                self.turn = turn
+                pending, self._pending_steers = self._pending_steers, []
             if self.cancelled.is_set():  # cancel() 在 turn 建好前到达时只置了标志
                 raise EngineError("stopped", "cancelled")
-            for sup_id, text in self._pending_steers:
-                threading.Timer(2.0, lambda s=sup_id, t=text: self.steer(s, t)).start()
-            self._pending_steers.clear()
+            for sup_id, text in pending:
+                threading.Thread(target=self._steer_when_ready, args=(sup_id, text), daemon=True,
+                                 name=f"team-steer-{self.run_id[-8:]}").start()
             result = self.turn.run()
         except EngineError as error:
             result = TurnResult(failure_reason=error.reason, error=str(error))
@@ -285,23 +322,40 @@ class RunExecution(threading.Thread):
         finally:
             sink.close()
         assert result is not None
+        try:
+            self._wrap_up(op, result, sink, node_session_id=node_session_id, cwd=cwd, branch=branch,
+                          prepared=prepared, gc_dir=gc_dir)
+        finally:
+            # 收尾哪一步抛了也要结束：否则节点一直把它报成 running，控制面不会判失败
+            self.status = "finished"
+
+    def _wrap_up(self, op: Any, result: TurnResult, sink: "MessageSink", *, node_session_id: str | None,
+                 cwd: str | None, branch: str | None, prepared: dict[str, Any], gc_dir: str | None) -> None:
+        def guarded(label: str, fn: Callable[[], Any]) -> Any:
+            try:
+                return fn()
+            except Exception:  # noqa: BLE001 - 收尾的某一步失败不能挡住结果上报
+                log.exception("team run %s: %s failed", self.run_id, label)
+                return None
+
         if result.session_id is None:
             result.session_id = sink.session_id
         if op is not None and not self.cancelled.is_set() and (
             result.failure_reason == QUOTA_WINDOW_EXHAUSTED or result.interrupted
         ):
             # 节点因额度叫停：Claude 的结果带着标记，Codex 只看得到这一轮被打断（runner 自己没停它）。
-            self.runner.mark_quota_stop(op, result)
+            guarded("quota stop check", lambda: self.runner.mark_quota_stop(op, result))
         if op is not None and node_session_id:
-            self.runner.record_usage(op, node_session_id, self.payload, result)
+            guarded("usage record", lambda: self.runner.record_usage(op, node_session_id, self.payload, result))
         if branch and cwd and op is not None:
-            self.runner.commit_leftovers(op, cwd, self.payload, repo=prepared.get("repo"), branch=branch,
-                                         base_ref=prepared.get("base_ref"))
+            guarded("commit leftovers", lambda: self.runner.commit_leftovers(
+                op, cwd, self.payload, repo=prepared.get("repo"), branch=branch, base_ref=prepared.get("base_ref")))
         if gc_dir is not None:
-            self.runner.gc.leave(op, self.payload, gc_dir)
+            guarded("workspace release", lambda: self.runner.gc.leave(op, self.payload, gc_dir))
         body = {"session_id": result.session_id, "work_dir": cwd, "usage": result.usage, "branch_name": branch}
         if branch and cwd and op is not None:
-            body.update(self.runner.changed_files(op, cwd, base_ref=prepared.get("base_ref")))
+            body.update(guarded("changed files", lambda: self.runner.changed_files(
+                op, cwd, base_ref=prepared.get("base_ref"))) or {})
         try:
             if self.cancelled.is_set() or result.interrupted:
                 self.runner.cp.post(f"/node/v1/runs/{self.run_id}/complete", {**body, "output": result.output})
@@ -313,7 +367,6 @@ class RunExecution(threading.Thread):
                 self.runner.cp.post(f"/node/v1/runs/{self.run_id}/complete", {**body, "output": result.output})
         except Exception:  # noqa: BLE001 - 报不上去：CP 会按节点没报判 runtime_recovery 重试
             log.exception("team run %s: final report failed", self.run_id)
-        self.status = "finished"
 
 
 class TeamRunner:
@@ -390,13 +443,17 @@ class TeamRunner:
             with self._lock:
                 execution = self.executions.get(str(command.get("run_id")))
             if execution is not None:
-                execution.cancel()
+                # interrupt 要等引擎回话：放到线程里，别让 poll 停下来（停久了控制面会判节点离线）
+                threading.Thread(target=execution.cancel, daemon=True, name=f"team-cancel-{execution.run_id[-8:]}").start()
         elif kind == "steer":
             with self._lock:
                 execution = self.executions.get(str(command.get("run_id")))
             if execution is None:
                 return
-            execution.steer(str(command.get("supplement_id")), str(command.get("text") or command.get("content") or ""))
+            # 投递要等引擎回话（最长几十秒）：放到线程里，别让 poll 停下来
+            threading.Thread(target=execution.steer, daemon=True, name=f"team-steer-{execution.run_id[-8:]}",
+                             args=(str(command.get("supplement_id")),
+                                   str(command.get("text") or command.get("content") or ""))).start()
 
     # -- 准备 --
 
@@ -464,15 +521,18 @@ class TeamRunner:
 
             blob_path = None
             source = spec.get("source") or "empty"
-            if source == "upload" and spec.get("blob_id"):
-                tmp = Path(op.home_dir) / "tmp" / f"team-{payload['run_id'][-12:]}.zip"
-                tmp.parent.mkdir(parents=True, exist_ok=True)
-                self.cp.download(f"/node/v1/blobs/{spec['blob_id']}", tmp)
-                blob_path = tmp
-            info = repos.prepare_project_workspace(self.settings, self.store, op, workspace=name, source=source,
-                                                   blob_path=blob_path)
-            if blob_path is not None:
-                blob_path.unlink(missing_ok=True)
+            try:
+                if source == "upload" and spec.get("blob_id"):
+                    # 下到节点自己的临时目录：operator 可写的 home/tmp 里，root 写文件会跟着它放的软链走
+                    fd, name_ = tempfile.mkstemp(prefix=f"team-{payload['run_id'][-12:]}-", suffix=".zip")
+                    os.close(fd)
+                    blob_path = Path(name_)
+                    self.cp.download(f"/node/v1/blobs/{spec['blob_id']}", blob_path)
+                info = repos.prepare_project_workspace(self.settings, self.store, op, workspace=name, source=source,
+                                                       blob_path=blob_path)
+            finally:
+                if blob_path is not None:
+                    blob_path.unlink(missing_ok=True)
             return {"cwd": str(info["path"]), "workspace": self._workspace(op, name)}
         ws = self._workspace(op, name)
         out: dict[str, Any] = {"cwd": str(ws.path), "workspace": ws}
@@ -482,50 +542,58 @@ class TeamRunner:
 
     def materialize_skills(self, op: Any, skills: list[dict[str, Any]]) -> None:
         """团队空间 Skills 落到数字员工 user scope 的原生目录：~/.agents/skills/team-<slug>（Codex 经
-        codex-home 链接可见）+ ~/.claude/skills/team-<slug> 链接（Claude）。不在本次清单的 team-* 清掉。"""
-        from awb_common.ownership import chown_path_to_operator
+        codex-home 链接可见）+ ~/.claude/skills/team-<slug> 链接（Claude）。不在本次清单的 team-* 清掉。
 
+        HOME 归 operator，任何一级都可能被换成软链：全程从 HOME 的目录 fd 逐级 O_NOFOLLOW 打开、按名字写，
+        root 不会顺着软链写到别处或把别处 chown 给 operator。"""
+        from awb_common.ownership import (
+            chown_name_to_operator,
+            open_operator_dir,
+            remove_operator_entry,
+            write_operator_file,
+        )
+
+        uid, gid = op.unix_uid, op.unix_gid
         home = Path(op.home_dir)
-        agents_dir = home / ".agents" / "skills"
-        claude_dir = home / ".claude" / "skills"
-        agents_dir.mkdir(parents=True, exist_ok=True)
-        claude_dir.mkdir(parents=True, exist_ok=True)
-        wanted: set[str] = set()
-        for skill in skills:
-            # 控制面给的 slug 已去重（中文名、撞名）；老控制面没给就按名字算
-            slug = "team-" + skill_slug(str(skill.get("slug") or skill.get("name") or ""))
-            wanted.add(slug)
-            target = agents_dir / slug
-            if target.exists() and not target.is_symlink():
-                shutil.rmtree(target)
-            target.mkdir(parents=True, exist_ok=True)
-            files = {"SKILL.md": str(skill.get("content") or "")}
-            for f in skill.get("files") or []:
-                rel = str(f.get("path") or "").lstrip("/")
-                if rel and rel != "SKILL.md" and ".." not in Path(rel).parts:
-                    files[rel] = str(f.get("content") or "")
-            for rel, content in files.items():
-                path = target / rel
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(content, encoding="utf-8")
-            link = claude_dir / slug
-            if link.is_symlink() or link.exists():
-                if link.is_symlink() or link.is_file():
-                    link.unlink()
-                else:
-                    shutil.rmtree(link)
-            link.symlink_to(target)
-            for path in [target, *target.rglob("*")]:
-                chown_path_to_operator(path, uid=op.unix_uid, gid=op.unix_gid,
-                                       mode=0o755 if path.is_dir() else 0o644)
-            chown_path_to_operator(link, uid=op.unix_uid, gid=op.unix_gid)
-        for base in (agents_dir, claude_dir):
-            for entry in base.iterdir():
-                if entry.name.startswith("team-") and entry.name not in wanted:
-                    if entry.is_symlink() or entry.is_file():
-                        entry.unlink()
-                    else:
-                        shutil.rmtree(entry, ignore_errors=True)
+        agents_fd = open_operator_dir(home, (".agents", "skills"), uid=uid, gid=gid)
+        try:
+            claude_fd = open_operator_dir(home, (".claude", "skills"), uid=uid, gid=gid)
+        except BaseException:
+            os.close(agents_fd)
+            raise
+        try:
+            wanted: set[str] = set()
+            for skill in skills:
+                # 控制面给的 slug 已去重（中文名、撞名）；老控制面没给就按名字算
+                slug = "team-" + skill_slug(str(skill.get("slug") or skill.get("name") or ""))
+                wanted.add(slug)
+                files = {"SKILL.md": str(skill.get("content") or "")}
+                for f in skill.get("files") or []:
+                    rel = str(f.get("path") or "").lstrip("/")
+                    if rel and rel != "SKILL.md" and ".." not in Path(rel).parts:
+                        files[rel] = str(f.get("content") or "")
+                # 整份重建：原来是目录就删掉重写，是软链就只删链接本身
+                remove_operator_entry(agents_fd, slug)
+                for rel, content in files.items():
+                    *dirs, name = Path(rel).parts
+                    dir_fd = open_operator_dir(agents_fd, (slug, *dirs), uid=uid, gid=gid)
+                    try:
+                        write_operator_file(dir_fd, name, content.encode("utf-8"), uid=uid, gid=gid)
+                    finally:
+                        os.close(dir_fd)
+                remove_operator_entry(claude_fd, slug)
+                os.symlink(str(home / ".agents" / "skills" / slug), slug, dir_fd=claude_fd)
+                chown_name_to_operator(claude_fd, slug, uid=uid, gid=gid)
+            for base_fd in (agents_fd, claude_fd):
+                for entry in os.listdir(base_fd):
+                    if entry.startswith("team-") and entry not in wanted:
+                        try:
+                            remove_operator_entry(base_fd, entry)
+                        except OSError:
+                            log.warning("stale team skill %s not removed", entry, exc_info=True)
+        finally:
+            os.close(agents_fd)
+            os.close(claude_fd)
 
     def apply_disabled_skills(self, op: Any, disabled: list[str]) -> None:
         """把工位里自带的 skill 开关对齐到这个数字员工的停用名单（两个引擎一起）。复用桌面技能开关
@@ -558,25 +626,36 @@ class TeamRunner:
 
     @staticmethod
     def _sync_claude_skill_deny(fsmod: Any, op: Any, off: set[str]) -> None:
-        """``Skill(...)`` 拒绝规则只由这里写，整份按停用名单重建；别的 deny 规则原样保留。"""
-        from awb_common.ownership import chown_path_to_operator
+        """``Skill(...)`` 拒绝规则只由这里写，整份按停用名单重建；别的 deny 规则原样保留。
+        settings.json 在 operator 的 HOME 里，读写都不跟软链（换成软链就当没有、写时删掉链接本身）。"""
+        from awb_common.ownership import open_operator_dir, read_operator_file, write_operator_file
 
-        path = fsmod._claude_settings_json_path(Path(op.home_dir))
-        data = fsmod._load_json_object(path) or {}
-        perms = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
-        current = [r for r in perms.get("deny") or [] if isinstance(r, str)]
-        kept = [r for r in current if not r.startswith("Skill(")]
-        wanted = kept + [rule for n in sorted(off) for rule in (f"Skill({n})", f"Skill({n} *)")]
-        if wanted == current:
-            return
-        perms = {**perms, "deny": wanted} if wanted else {k: v for k, v in perms.items() if k != "deny"}
-        if perms:
-            data["permissions"] = perms
-        else:
-            data.pop("permissions", None)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        chown_path_to_operator(path, uid=op.unix_uid, gid=op.unix_gid, mode=0o644)
+        home = Path(op.home_dir)
+        path = fsmod._claude_settings_json_path(home)
+        dir_fd = open_operator_dir(home, path.parent.relative_to(home).parts, uid=op.unix_uid, gid=op.unix_gid)
+        try:
+            raw = read_operator_file(dir_fd, path.name)
+            try:
+                data = json.loads(raw) if raw else {}
+            except ValueError:
+                data = {}
+            if not isinstance(data, dict):
+                data = {}
+            perms = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
+            current = [r for r in perms.get("deny") or [] if isinstance(r, str)]
+            kept = [r for r in current if not r.startswith("Skill(")]
+            wanted = kept + [rule for n in sorted(off) for rule in (f"Skill({n})", f"Skill({n} *)")]
+            if wanted == current:
+                return
+            perms = {**perms, "deny": wanted} if wanted else {k: v for k, v in perms.items() if k != "deny"}
+            if perms:
+                data["permissions"] = perms
+            else:
+                data.pop("permissions", None)
+            write_operator_file(dir_fd, path.name, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+                                uid=op.unix_uid, gid=op.unix_gid)
+        finally:
+            os.close(dir_fd)
 
     def create_session(self, op: Any, workspace: Any, payload: dict[str, Any]) -> str:
         title = f"[team] {payload.get('kind')} {payload.get('issue_id') or payload.get('chat_id') or payload['run_id']}"
@@ -746,17 +825,20 @@ class TeamRunner:
 
     def _bind_ssh_target(self, op: Any, session_id: str, host: str, cwd: str,
                          allowed_hosts: list[str] | None = None) -> None:
-        from awb_common.ownership import chown_path_to_operator
+        from awb_common.ownership import chown_fd_to_operator, open_operator_dir, write_operator_file
 
-        target = Path(op.home_dir).parent / "state" / "ssh" / "targets" / f"{session_id}.json"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        data = {**({"host": host} if host else {}), **({"cwd": cwd} if cwd.startswith("/") else {}),
-                **({"allowedHosts": allowed_hosts} if allowed_hosts is not None else {})}
-        target.write_text(json.dumps(data), encoding="utf-8")
-        target.parent.chmod(0o700)
-        target.chmod(0o600)
-        chown_path_to_operator(target.parent, uid=op.unix_uid, gid=op.unix_gid)
-        chown_path_to_operator(target, uid=op.unix_uid, gid=op.unix_gid)
+        # state/ 归 operator：逐级不跟软链打开，target 目录 0700、文件 0600，MCP 以 operator 身份读
+        dir_fd = open_operator_dir(Path(op.home_dir).parent, ("state", "ssh", "targets"),
+                                   uid=op.unix_uid, gid=op.unix_gid, mode=0o700)
+        try:
+            os.fchmod(dir_fd, 0o700)
+            chown_fd_to_operator(dir_fd, uid=op.unix_uid, gid=op.unix_gid)
+            data = {**({"host": host} if host else {}), **({"cwd": cwd} if cwd.startswith("/") else {}),
+                    **({"allowedHosts": allowed_hosts} if allowed_hosts is not None else {})}
+            write_operator_file(dir_fd, f"{session_id}.json", json.dumps(data).encode("utf-8"),
+                                uid=op.unix_uid, gid=op.unix_gid, mode=0o600)
+        finally:
+            os.close(dir_fd)
 
     def record_usage(self, op: Any, node_session_id: str, payload: dict[str, Any], result: TurnResult) -> None:
         if self.store.session_is_metered(op.id, node_session_id):

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import socket
 import threading
 import time
@@ -26,6 +27,8 @@ log = logging.getLogger("awb.team.engines")
 
 CCMGR_PROTOCOL_VERSION = 6
 _CODEX_WS_MAX_SIZE = 64 * 1024 * 1024
+#: Codex 的 MCP 名字拼进 `mcp_servers.<name>.*` 点分键，只放这些字符（同控制面 mcp.NAME_RE）
+_CODEX_MCP_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 #: 一轮里发过插话后，result 之后再等这么久看有没有接着跑的事件（插话被排成下一轮时要接着收）
 STEER_TAIL_GRACE_SEC = 4.0
 TOOL_OUTPUT_MAX = 20000
@@ -340,11 +343,12 @@ class ClaudeTurn:
     # -- public --
 
     def run(self) -> TurnResult:
-        sock_path = self.ccmgr.ensure_daemon(self.operator)
-        self._conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._conn.connect(str(sock_path))
-        threading.Thread(target=self._reader, name=f"cc-turn-{self.req.session_key}", daemon=True).start()
         try:
+            # 起 / 连 cc-mgr 也在 try 里：连不上和中途断开一样报 runtime_recovery（可重试），和 Codex 一致
+            sock_path = self.ccmgr.ensure_daemon(self.operator)
+            self._conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self._conn.connect(str(sock_path))
+            threading.Thread(target=self._reader, name=f"cc-turn-{self.req.session_key}", daemon=True).start()
             self._call("protocol/hello", {"protocolVersion": CCMGR_PROTOCOL_VERSION, "clientId": "awb-team-runner"}, 15)
             self._start_query()
             self._turn_active = True
@@ -649,6 +653,10 @@ class CodexTurn:
     def _thread_params(self) -> dict[str, Any]:
         config: dict[str, Any] = {}
         for name, cfg in self.req.mcp_servers.items():
+            if not _CODEX_MCP_NAME_RE.fullmatch(name):
+                # 名字会拼进点分配置键：带 `.` / 空格的拼出来是别的表，跳过这条，不让整轮起不来
+                log.warning("codex: skip MCP server with unsupported name %r", name)
+                continue
             if cfg.get("url"):
                 # Codex 只有 Streamable HTTP：远程条目一律写 url，请求头是 http_headers（Multica normalizeCodexMcpServerConfig）
                 config[f"mcp_servers.{name}.url"] = cfg["url"]

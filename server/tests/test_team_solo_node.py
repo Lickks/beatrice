@@ -50,19 +50,35 @@ def test_attach_hands_file_and_both_dirs_to_the_operator(tmp_path: Path, monkeyp
     """Server 以 root 写的：state/team、state/team/solo 两级目录和状态文件都显式交给 operator 的 uid/gid，模式 700 / 600。"""
     router, ctx, root = make_router(tmp_path)
     ctx.operator.unix_uid, ctx.operator.unix_gid = 40123, 40124
-    calls: list[tuple[str, int, int, int]] = []
+    calls: list[tuple[str, int, int]] = []
 
-    def record(path: Path, *, uid: int | None, gid: int | None, **_: object) -> None:
-        calls.append((str(path.relative_to(root)), uid, gid, path.stat().st_mode & 0o777))  # type: ignore[arg-type]
+    def record(fd: int, uid: int, gid: int) -> None:  # 按 fd 交属主：从 /proc 反查是哪个路径
+        rel = str(Path(os.readlink(f"/proc/self/fd/{fd}")).relative_to(root))
+        if (rel, uid, gid) not in calls:
+            calls.append((rel, uid, gid))
 
-    monkeypatch.setattr("awb_node.rpc.fsmod.chown_path_to_operator", record)
+    monkeypatch.setattr("os.fchown", record)
     router.team_solo_attach(ctx, {"session_id": "s1", "token": "tst_abc"})
     assert calls == [
-        ("state/team", 40123, 40124, 0o700),
-        ("state/team/solo", 40123, 40124, 0o700),
-        ("state/team/solo/s1.json.tmp", 40123, 40124, 0o600),  # 改名前就已是 operator 的
+        ("state/team", 40123, 40124),
+        ("state/team/solo", 40123, 40124),
+        ("state/team/solo/s1.json.tmp", 40123, 40124),  # 改名前就已是 operator 的
     ]
+    assert state_file(root, "s1").parent.parent.stat().st_mode & 0o777 == 0o700
+    assert state_file(root, "s1").parent.stat().st_mode & 0o777 == 0o700
     assert state_file(root, "s1").stat().st_mode & 0o777 == 0o600
+
+
+def test_attach_does_not_follow_operator_symlinks(tmp_path: Path) -> None:
+    """state/ 归 operator：把 state/team 换成指向别处的软链，root 写令牌不能写到软链指向的地方。"""
+    router, ctx, root = make_router(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "state").mkdir(parents=True, exist_ok=True)
+    (root / "state" / "team").symlink_to(outside)
+    with pytest.raises(OSError):
+        router.team_solo_attach(ctx, {"session_id": "s1", "token": "tst_abc"})
+    assert list(outside.iterdir()) == []
 
 
 def test_attach_rejects_bad_params(tmp_path: Path) -> None:

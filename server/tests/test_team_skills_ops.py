@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -133,3 +134,46 @@ def test_disabled_runtime_skills_follow_employee_list(tmp_path: Path) -> None:
     runner.apply_disabled_skills(op, [])
     assert all(state("claude-code").values()) and all(state("codex").values())
     assert deny() == ["Bash(rm *)"]
+
+
+def test_materialize_does_not_follow_operator_symlinks(tmp_path: Path) -> None:
+    """HOME 归 operator：team-<slug> 被换成指向别处的软链时，root 只删链接本身，不往链接指向的地方写、不改那里的属主。"""
+    _h, home = _setup(tmp_path)
+    op = SimpleNamespace(home_dir=str(home), unix_uid=os.getuid(), unix_gid=os.getgid())
+    runner = object.__new__(TeamRunner)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("root file")
+    agents = home / ".agents" / "skills"
+    agents.mkdir(parents=True, exist_ok=True)
+    (agents / "team-x").symlink_to(outside)
+    (home / ".claude" / "skills").mkdir(parents=True, exist_ok=True)
+    (home / ".claude" / "skills" / "team-gone").symlink_to(outside)
+    runner.materialize_skills(op, [{"name": "x", "slug": "x", "content": "A", "files": [{"path": "d/f.md", "content": "F"}]}])
+    assert sorted(p.name for p in outside.iterdir()) == ["keep.txt"]
+    assert not (agents / "team-x").is_symlink() and (agents / "team-x" / "d" / "f.md").read_text() == "F"
+    assert not (home / ".claude" / "skills" / "team-gone").exists()
+
+    # 上一级 ~/.agents 本身换成软链：打不开就失败，不写到别处
+    shutil.rmtree(home / ".agents")
+    (home / ".agents").symlink_to(outside)
+    with pytest.raises(OSError):
+        runner.materialize_skills(op, [{"name": "x", "slug": "x", "content": "A", "files": []}])
+    assert sorted(p.name for p in outside.iterdir()) == ["keep.txt"]
+
+
+def test_skill_deny_settings_not_written_through_symlink(tmp_path: Path) -> None:
+    """Claude settings.json 被换成软链：不读链接指向的内容，写时删掉链接本身，目标文件不变。"""
+    from awb_node.workspace import fs as fsmod
+
+    _h, home = _setup(tmp_path)
+    op = SimpleNamespace(home_dir=str(home), unix_uid=os.getuid(), unix_gid=os.getgid())
+    outside = tmp_path / "secret.json"
+    outside.write_text(json.dumps({"secret": "s"}))
+    settings = fsmod._claude_settings_json_path(home)
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.symlink_to(outside)
+    TeamRunner._sync_claude_skill_deny(fsmod, op, {"foo"})
+    assert json.loads(outside.read_text()) == {"secret": "s"}
+    assert not settings.is_symlink()
+    assert json.loads(settings.read_text()) == {"permissions": {"deny": ["Skill(foo)", "Skill(foo *)"]}}

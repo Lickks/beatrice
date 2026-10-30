@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import stat
 import time
 from pathlib import Path
@@ -11,6 +12,7 @@ from awb_node.workspace import fs as fsmod
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_common.engine import models as modelsmod
 from awb_common.log_context import bind as bind_log_context
+from awb_common.ownership import chown_fd_to_operator, open_operator_dir, write_operator_file
 from awb_common.auth import AuthContext, require_operator
 from awb_node.session.ccmgr import CcMgrError, CcMgrHost
 from awb_common.resume_id import normalize_claude_resume_id, normalize_codex_resume_id
@@ -2194,17 +2196,18 @@ class RpcRouter:
             raise RpcError("cwd must be an absolute path", "bad_params")
 
         owner = self._ssh_owner(ctx)
-        target_path.parent.mkdir(parents=True, exist_ok=True)
         target = {"host": host, **({"cwd": cwd} if cwd else {})}
-        target_path.write_text(json.dumps(target, ensure_ascii=False), encoding="utf-8")
-        # Set modes independently of ownership: chown_path_to_operator is a
-        # no-op when uid/gid are unknown, and permissions must not depend on
-        # whether we happened to know them.
-        target_path.parent.chmod(0o700)
-        target_path.chmod(0o600)
-        # The MCP reads this as the operator; a root-owned file would be unreadable.
-        fsmod.chown_path_to_operator(target_path.parent, uid=owner["uid"], gid=owner["gid"])
-        fsmod.chown_path_to_operator(target_path, uid=owner["uid"], gid=owner["gid"])
+        # state/ 归 operator，任何一级都可能被换成软链：逐级不跟软链打开再按名字写。
+        # 目录 0700、文件 0600 与属主分开设（uid/gid 不明时 chown 是空操作）；MCP 以 operator 身份读。
+        dir_fd = open_operator_dir(Path(ctx.operator.home_dir).parent, ("state", "ssh", "targets"),
+                                   uid=owner["uid"], gid=owner["gid"], mode=0o700)
+        try:
+            os.fchmod(dir_fd, 0o700)
+            chown_fd_to_operator(dir_fd, uid=owner["uid"], gid=owner["gid"])
+            write_operator_file(dir_fd, target_path.name, json.dumps(target, ensure_ascii=False).encode("utf-8"),
+                                uid=owner["uid"], gid=owner["gid"], mode=0o600)
+        finally:
+            os.close(dir_fd)
         return {"target": target}
 
     # ── Solo 会话的团队工具 ───────────────────────────────────────────────────
@@ -2227,17 +2230,19 @@ class RpcRouter:
             raise RpcError("token required", "bad_params")
         port = int(getattr(self.settings, "port", 8788) or 8788)
         owner = self._ssh_owner(ctx)
-        for directory in (path.parent.parent, path.parent):
-            directory.mkdir(exist_ok=True)
-            directory.chmod(0o700)
-            fsmod.chown_path_to_operator(directory, uid=owner["uid"], gid=owner["gid"])
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps({"url": f"http://127.0.0.1:{port}/internal/team", "token": token}),
-                       encoding="utf-8")
-        # 权限与属主分开设：uid/gid 不明时 chown 是空操作，模式不能跟着省掉；MCP 以 operator 身份读
-        tmp.chmod(0o600)
-        fsmod.chown_path_to_operator(tmp, uid=owner["uid"], gid=owner["gid"])
-        tmp.replace(path)
+        # state/ 归 operator：逐级不跟软链打开，先写临时名再在同一目录 fd 上换名；MCP 以 operator 身份读
+        dir_fd = open_operator_dir(Path(ctx.operator.home_dir).parent, ("state", "team", "solo"),
+                                   uid=owner["uid"], gid=owner["gid"], mode=0o700)
+        try:
+            os.fchmod(dir_fd, 0o700)
+            chown_fd_to_operator(dir_fd, uid=owner["uid"], gid=owner["gid"])
+            tmp = path.name + ".tmp"
+            write_operator_file(dir_fd, tmp, json.dumps({"url": f"http://127.0.0.1:{port}/internal/team",
+                                                         "token": token}).encode("utf-8"),
+                                uid=owner["uid"], gid=owner["gid"], mode=0o600)
+            os.replace(tmp, path.name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        finally:
+            os.close(dir_fd)
         return {"attached": True}
 
     def team_solo_detach(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
