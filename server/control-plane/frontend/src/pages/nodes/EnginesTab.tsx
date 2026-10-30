@@ -172,7 +172,7 @@ export default function EnginesTab({
     const hostStore = pick(sub, "host_store.mounted") === true ? (pick(sub, "host_store.writable") === true ? "已挂载，可写" : "已挂载，不可写") : "未挂载";
     const verify = () => void action(() => cred.verify(token!, nodeId), `${label} 凭据验证通过`);
     const busyReason = busy ? "有操作正在进行" : undefined;
-    return <Section key={engine} className="nw-eng" title={<>
+    return <Section key={engine} className="nw-eng" desc={stale ? versionHint : undefined} title={<>
       {label}
       <span className="nw-eng-ver" title={versionHint}><span className="mono">{version || "版本未知"}</span>{stale && <span className="nw-upd">可更新</span>}</span>
     </>} actions={<>

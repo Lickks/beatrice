@@ -640,10 +640,13 @@ export function InlineText({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
   const [busy, setBusy] = useState(false);
+  // Esc 卸载输入框时浏览器还会补一次 blur，靠这个标记丢掉那次保存
+  const cancelled = useRef(false);
   useEffect(() => {
     if (!editing) setDraft(value);
   }, [value, editing]);
   const commit = async () => {
+    if (cancelled.current || busy) return;
     const next = draft.trim();
     if (next === value.trim()) return setEditing(false);
     setBusy(true);
@@ -671,6 +674,7 @@ export function InlineText({
         onKeyDown={(e) => {
           if (e.key === "Enter") void commit();
           if (e.key === "Escape") {
+            cancelled.current = true;
             setDraft(value);
             setEditing(false);
           }
@@ -678,7 +682,7 @@ export function InlineText({
       />
     );
   return (
-    <button type="button" className={`inline-text${mono ? " mono" : ""} ${className}`} disabled={disabled} title={disabled ? undefined : "点击修改"} onClick={() => setEditing(true)}>
+    <button type="button" className={`inline-text${mono ? " mono" : ""} ${className}`} disabled={disabled} title={disabled ? undefined : "点击修改"} onClick={() => { cancelled.current = false; setEditing(true); }}>
       {busy ? "保存中…" : display ?? (value || <span className="faint">{placeholder}</span>)}
       {!disabled && <span className="inline-text-pen" aria-hidden>✎</span>}
     </button>

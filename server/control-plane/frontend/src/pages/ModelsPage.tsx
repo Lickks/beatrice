@@ -1,7 +1,7 @@
 // 模型目录：Claude / Codex 两个引擎对等，各自一份目录与覆盖。列表页 + 右侧详情抽屉：`?engine=` 当前引擎，`?model=<id>` 表示抽屉里打开的模型。
 // 刷新目录 RPC 立即返回 pending，探节点 + 收敛在 CP 后台跑；前端轮询 admin_platform_settings_get 等终态。
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   clearGlobalEffortProbe,
   deleteGlobalModelOverride,
@@ -59,8 +59,11 @@ export default function ModelsPage() {
   const engine: ModelEngine = paramEngine && MODEL_ENGINES.includes(paramEngine) ? paramEngine : MODEL_ENGINES.includes(savedEngine) ? savedEngine : "claude";
   const selectedId = params.get("model");
   // 从列表打开压一条历史（后退能关抽屉）；抽屉已开时换模型 / 关闭都原地替换
-  const openModel = (id: string) => setParams({ engine, model: id }, { replace: selectedId !== null });
-  const closeDrawer = () => setParams({ engine }, { replace: true });
+  const location = useLocation();
+  const navigate = useNavigate();
+  const openModel = (id: string) => setParams({ engine, model: id }, { replace: selectedId !== null, state: selectedId !== null ? location.state : { drawerPushed: true } });
+  // 从列表压进来的就退回那一条历史，避免关掉后要后退两次；直接打开的链接原地替换
+  const closeDrawer = () => ((location.state as { drawerPushed?: boolean } | null)?.drawerPushed ? navigate(-1) : setParams({ engine }, { replace: true }));
   const switchEngine = (e: ModelEngine) => {
     saveEngine(e);
     setFilter("");

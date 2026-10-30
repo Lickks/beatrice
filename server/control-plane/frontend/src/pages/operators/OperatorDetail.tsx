@@ -180,20 +180,20 @@ export default function OperatorDetail({
   const menu: MenuItem[] = [
     ...(orphan ? [] : ai
       ? [
-          { key: "active", label: "恢复员工", disabled: life === "active", onClick: () => void setLife("active") },
-          { key: "archived", label: "归档员工", disabled: life === "archived", onClick: () => setConfirm("archive") },
+          { key: "active", label: "恢复员工", disabled: busy || life === "active", onClick: () => void setLife("active") },
+          { key: "archived", label: "归档员工", disabled: busy || life === "archived", onClick: () => setConfirm("archive") },
         ]
       : [
-          { key: "active", label: "恢复启用", disabled: life === "active", onClick: () => void setLife("active") },
-          { key: "suspended", label: "停用账号", disabled: life === "suspended", onClick: () => setConfirm("suspend") },
-          { key: "archived", label: "归档账号", disabled: life === "archived", onClick: () => setConfirm("archive") },
+          { key: "active", label: "恢复启用", disabled: busy || life === "active", onClick: () => void setLife("active") },
+          { key: "suspended", label: "停用账号", disabled: busy || life === "suspended", onClick: () => setConfirm("suspend") },
+          { key: "archived", label: "归档账号", disabled: busy || life === "archived", onClick: () => setConfirm("archive") },
         ]),
     assigned
       ? { key: "migrate", label: "迁移到其它节点…", disabled: aiBusy || migration?.state === "running", reason: aiBusy ? "员工还有运行在排队或进行中，先在团队里停掉" : "已有迁移在进行", onClick: () => setMoveMode("migrate") }
       : { key: "assign", label: "分配到节点…", disabled: aiBusy, reason: "员工还有运行在排队或进行中，先在团队里停掉", onClick: () => setMoveMode("assign") },
     { key: "stop", label: "仅停止运行时…", disabled: busy || !!nodeError, reason: nodeError ? "归属节点不可用" : undefined, onClick: () => setConfirm("stop") },
     { key: "cleanup", label: "清理节点数据…", danger: true, divider: true, disabled: busy || !assigned, reason: assigned ? undefined : "还没有分配归属节点", onClick: () => setConfirm("cleanup") },
-    { key: "delete", label: ai ? "删除员工…" : "永久删除…", danger: true, disabled: !!deleteBlock, reason: deleteBlock, onClick: () => setConfirm("delete") },
+    { key: "delete", label: ai ? "删除员工…" : "永久删除…", danger: true, disabled: busy || !!deleteBlock, reason: deleteBlock, onClick: () => setConfirm("delete") },
   ];
 
   return (

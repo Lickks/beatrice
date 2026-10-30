@@ -1,7 +1,7 @@
 // 详情页头下面的迁移横条：进行中 / 失败 / 已取消 / 成功待清理源节点，任何页签都看得到。明细（文件数、起止时间、用时、失败原因）点「详情」展开。
 import { useState } from "react";
 import { cancelOperatorMigration, cleanupMigratedSource, discardMigrationStaging } from "../../api";
-import { Field, Fields, ProgressBanner } from "../../components/ui";
+import { Field, Fields, ProgressBanner, usePersistedState } from "../../components/ui";
 import { fmtTime, migrationElapsed } from "./data";
 import { MIGRATION_CANCELLABLE, MIGRATION_PHASES, MigrationProgress, nodeLabelOf } from "./migrationParts";
 import type { DetailCtx } from "./types";
@@ -9,10 +9,17 @@ import type { DetailCtx } from "./types";
 export default function MigrationBanner({ ctx }: { ctx: DetailCtx }) {
   const { migration, nodes, token } = ctx;
   const [open, setOpen] = useState<boolean | null>(null);
-  const [hidden, setHidden] = useState("");
+  // 关掉的横条记在本机；已结束的迁移只在结束后 3 天内提示，之后要看去日志
+  const [hidden, setHidden] = usePersistedState<string[]>("migration-banner-hidden", []);
   if (!migration) return null;
   const done = migration.state !== "running";
-  if (hidden === `${migration.id}:${migration.state}`) return null;
+  const key = `${migration.id}:${migration.state}`;
+  const hide = () => setHidden([...hidden.filter((k) => k !== key), key].slice(-50));
+  if (hidden.includes(key)) return null;
+  const finishedAt = migration.finished_at ? new Date(migration.finished_at).getTime() : NaN;
+  if (done && Number.isFinite(finishedAt) && Date.now() - finishedAt > 3 * 86400_000) return null;
+  // 迁完后又改回了别的节点：源节点数据清理不再适用，不提示
+  if (migration.state === "succeeded" && ctx.operator.home_node_id !== migration.target_node_id) return null;
 
   const route = `${nodeLabelOf(nodes, migration.source_node_id)} → ${nodeLabelOf(nodes, migration.target_node_id)}`;
   const phase = MIGRATION_PHASES[migration.phase] || migration.phase;
@@ -42,10 +49,10 @@ export default function MigrationBanner({ ctx }: { ctx: DetailCtx }) {
               <button type="button" className="secondary sm" disabled={disabled} onClick={() => void ctx.run(async () => { await discardMigrationStaging(token, migration.id); }, "已清理目标节点上的暂存", { reload: "control" })}>放弃续传</button>
             )}
             {migration.state === "succeeded" && (
-              <button type="button" className="danger sm" disabled={disabled} onClick={() => void ctx.run(async () => { await cleanupMigratedSource(token, { migrationId: migration.id }); }, "源节点数据已清理", { reload: "control" })}>清理源节点数据</button>
+              <button type="button" className="danger sm" disabled={disabled} onClick={() => void ctx.run(async () => { await cleanupMigratedSource(token, { migrationId: migration.id }); hide(); }, "源节点数据已清理", { reload: "control" })}>清理源节点数据</button>
             )}
             <button type="button" className="quiet sm" onClick={() => setOpen(!shown)}>{shown ? "收起" : failed ? "失败原因" : "详情"}</button>
-            {done && <button type="button" className="quiet sm" onClick={() => setHidden(`${migration.id}:${migration.state}`)}>关闭</button>}
+            {done && <button type="button" className="quiet sm" onClick={hide}>关闭</button>}
           </>
         }
       >

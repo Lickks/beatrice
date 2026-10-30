@@ -93,11 +93,18 @@ export default function QuotasPage() {
   const usedTotal = rows.reduce((sum, r) => sum + (r.node_missing ? 0 : r.token_quota_used || 0), 0);
   const selectable = shown.filter((r) => !r.node_missing);
   const pickedRows = rows.filter((r) => picked.has(r.user_id));
+  // 勾选被一个个取消到 0 时，批量浮层和里面的数字一起收掉
+  useEffect(() => {
+    if (!pickedRows.length) {
+      setBulkOpen(false);
+      setBulkM("");
+    }
+  }, [pickedRows.length]);
   const allPicked = selectable.length > 0 && selectable.every((r) => picked.has(r.user_id));
 
   const saveDefault = async (text: string) => {
     if (!token) return;
-    if (text === "" || !(Number(text) >= 0)) throw new Error("默认上限请输入大于等于 0 的数字（百万 Token），0 为不限");
+    if (text === "" || !Number.isFinite(Number(text)) || Number(text) < 0) throw new Error("默认上限请输入大于等于 0 的数字（百万 Token），0 为不限");
     const result = await saveSettings(token, { token_quota_5h: toTokens(text) }, "默认 Token 额度已保存");
     if (!result) throw new Error("默认额度没保存成功，已还原");
     setSettings(result);
@@ -260,7 +267,7 @@ export default function QuotasPage() {
                       ) : (
                         <InlineText
                           value={row.token_quota_5h != null ? String(row.token_quota_5h / 1e6) : ""}
-                          placeholder="跟随默认"
+                          placeholder="空=跟随默认，0=不限"
                           disabled={busy}
                           display={row.token_quota_limit ? tokens(row.token_quota_limit) : "不限"}
                           onSave={(v) => saveOne(row, parseLimit(v))}

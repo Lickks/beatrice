@@ -11,7 +11,7 @@ export default function Drawer({ title, sub, onClose, children }: { title: React
     panel.current?.focus();
     // 捕获阶段先于弹窗自己的 Esc 监听执行，此时弹窗还在 DOM 里
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !document.querySelector(".modal-backdrop")) close.current();
+      if (e.key === "Escape" && !document.querySelector(".modal-backdrop, .more-menu")) close.current();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);

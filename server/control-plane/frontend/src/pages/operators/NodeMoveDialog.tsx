@@ -17,6 +17,7 @@ export default function NodeMoveDialog({ ctx, mode, onClose }: { ctx: DetailCtx;
   const [acked, setAcked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
 
   const aiBusy = operator.employee?.active_runs ?? 0;
   const running = migration?.state === "running";
@@ -36,7 +37,7 @@ export default function NodeMoveDialog({ ctx, mode, onClose }: { ctx: DetailCtx;
     return () => {
       live = false;
     };
-  }, [migrate, target, token, operator.id]);
+  }, [migrate, target, token, operator.id, retry]);
 
   const submit = async () => {
     setBusy(true);
@@ -94,7 +95,7 @@ export default function NodeMoveDialog({ ctx, mode, onClose }: { ctx: DetailCtx;
           <span>我知道不会搬数据，用户在目标节点得到的是空环境</span>
         </label>
       )}
-      {error && <p className="err">{error}</p>}
+      {error && <p className="err">{error}{migrate && target && !plan && !planning && <> <button type="button" className="secondary sm" onClick={() => setRetry((n) => n + 1)}>重新预检</button></>}</p>}
     </Modal>
   );
 }
