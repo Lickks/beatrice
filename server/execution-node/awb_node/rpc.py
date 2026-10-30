@@ -1461,6 +1461,9 @@ class RpcRouter:
         绑定之后这条会话由节点从引擎自己的调用记录记账（``awb_node.usage_meter``），
         桌面不在场、一轮不结束也照样入账；它的 ``usage_report`` 不再计 token。桌面一拿到
         引擎会话号就调；旧节点没有这个方法，桌面照旧靠 ``usage_report``。
+
+        ``resume_id`` 同时落到会话行：第一轮中途断掉时 ``usage_report`` 发不出来，这里是
+        冷启动 resume 唯一拿得到的引擎会话号。
         """
         require_operator(ctx)
         assert ctx.operator is not None
@@ -1468,9 +1471,11 @@ class RpcRouter:
         if not sid:
             raise RpcError("session_id required", "bad_params")
         try:
-            return self.store.bind_usage_session(ctx.operator, sid, params.get("engine_session_id"))
+            bound = self.store.bind_usage_session(ctx.operator, sid, params.get("engine_session_id"))
         except ValueError as e:
             raise RpcError(str(e), "bad_params") from e
+        self.store.sync_session_resume(ctx.operator, sid, bound["engine"], bound["engine_session_id"])
+        return bound
 
     def quota_status(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """本账号这一档的额度：``{limit, used, resetsAt(epoch 秒), exceeded}``。

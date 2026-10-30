@@ -152,6 +152,15 @@ def test_usage_report_on_metered_session_records_no_tokens(store) -> None:
     assert store.get_session(op, sid)["resume_id"] == "99999999-2222-3333-4444-555555555555"
 
 
+@pytest.mark.parametrize(("engine", "engine_session_id"), [("claude", CLI_UUID), ("codex", THREAD)])
+def test_usage_bind_writes_resume_id_without_usage_report(store, engine: str, engine_session_id: str) -> None:
+    # 第一轮中途断掉时 usage_report 发不出来，resume 只能靠 usage_bind 这一次写入。
+    op, sid = _setup(store, engine)
+    ctx = AuthContext(kind="operator", operator=op)
+    _rpc(store).usage_bind(ctx, {"session_id": sid, "engine_session_id": engine_session_id})
+    assert store.get_session(op, sid)["resume_id"] == engine_session_id
+
+
 # -- 记录文件 ------------------------------------------------------------------
 
 
