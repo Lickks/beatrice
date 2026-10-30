@@ -2,9 +2,9 @@
  * 小队详情·成员页签（照 Multica SquadMembersTab）：标题行右侧「新建数字员工」「添加成员」；每个成员一张卡片：
  * 第一行名字（数字员工点了进员工详情）、类型、队长徽标、状态点，第二行角色（能管理的人点了就地改，没填时是淡色「添加角色」），
  * 第三行在办任务（状态图标 + 编号 + 标题，整行点了进任务）/ 最近活跃。
- * 查看数字员工、设为队长、移出小队：鼠标停在成员行上（或焦点在行内）就出三个图标按钮，一次点击（照 Multica）；同一份操作也在行内「⋯」菜单和右键菜单里。
+ * 查看数字员工、设为队长、移出小队：统一收进行内「⋯」菜单和右键菜单。
  */
-import { ArrowUpRight, Crown, MoreHorizontal, Plus, Trash2, UserPlus } from 'lucide-react';
+import { Crown, MoreHorizontal, Plus, UserPlus } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -199,34 +199,7 @@ export function SquadMembersTab({
                 )}
               </div>
               {hasMenu && (
-                // 「⋯」常驻在最右；悬停操作簇叠在它左边（absolute），不占位，所以行右侧不会留空
                 <div className="relative shrink-0">
-                  <div className="pointer-events-none absolute right-full top-1/2 mr-1 flex -translate-y-1/2 items-center gap-0.5 rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] p-0.5 opacity-0 shadow-sm transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
-                    {isEmployee && (
-                      <TeamTip text={t('members.viewEmployee')}>
-                        <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('members.viewEmployeeOf', { name: m.name })}
-                          onClick={() => navigate(employeePath)}>
-                          <ArrowUpRight size={14} />
-                        </Button>
-                      </TeamTip>
-                    )}
-                    {canLead && (
-                      <TeamTip text={t('members.makeLeader')}>
-                        <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('members.makeLeaderOf', { name: m.name })}
-                          className="hover:text-[var(--warning-fg)]" onClick={() => onMakeLeader(m)}>
-                          <Crown size={14} />
-                        </Button>
-                      </TeamTip>
-                    )}
-                    {canRemove && (
-                      <TeamTip text={t('members.remove')}>
-                        <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('members.removeOf', { name: m.name })}
-                          className="hover:text-[var(--error-fg)]" onClick={() => onRemove(m)}>
-                          <Trash2 size={14} />
-                        </Button>
-                      </TeamTip>
-                    )}
-                  </div>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <TeamTip text={t('members.menu', { name: m.name })}>
