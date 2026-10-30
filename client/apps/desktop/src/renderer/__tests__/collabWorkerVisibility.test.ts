@@ -30,7 +30,7 @@ describe('collaboration Worker visibility', () => {
   });
 
   it('keeps Worker identity and model switching controls wired', () => {
-    expect(read('renderer/features/cc-agent/EditWorkerPopover.tsx')).toContain('updateWorkerIdentity');
+    expect(read('renderer/features/cc-agent/OrcaWorkerPanel.tsx')).toContain('updateWorkerIdentity');
     expect(read('renderer/components/new-chat/ChatInput.tsx')).toContain("sessionOrcaRole === 'worker'");
     expect(read('main/maker-ipc/sessionAgentSwitchHandler.ts')).toContain('Orca Lead / Worker');
   });
