@@ -116,8 +116,15 @@ export const chatApi = {
   consumeDraftRestore: (id: string, restoreId: string) =>
     teamApi.del(`/team/v1/chats/${id}/draft-restores/${encodeURIComponent(restoreId)}`),
   stop: (runId: string) => teamApi.post<TeamRun>(`/team/v1/runs/${runId}/cancel`),
+  answerQuestion: (runId: string, answer: unknown) =>
+    teamApi.post<{ run_id: string; accepted: boolean }>(`/team/v1/runs/${runId}/question`, { answer }),
   /** 重跑失败的一轮（同任务页的「重试」）：同一个员工、同一条消息 */
   retry: (runId: string) => teamApi.post(`/team/v1/runs/${runId}/retry`),
+  fork: (id: string, fromRunId: string, content: string) =>
+    teamApi.post<{ chat: TeamChat; message: ChatMessage; run_id: string; queued: boolean }>(`/team/v1/chats/${id}/fork`, {
+      from_run_id: fromRunId,
+      content,
+    }),
   pinnedEmployees: (spaceId: string) => teamApi.get<ChatPinnedEmployee[]>(`/team/v1/spaces/${spaceId}/chat-pinned-employees`),
   pinEmployee: (spaceId: string, employeeId: string) =>
     teamApi.post<ChatPinnedEmployee>(`/team/v1/spaces/${spaceId}/chat-pinned-employees`, { employee_id: employeeId }),

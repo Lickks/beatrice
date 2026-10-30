@@ -191,6 +191,23 @@ def test_running_question_round_trips_through_control_plane() -> None:
     assert api(h, "GET", f"/v1/runs/{run_id}", x.alice)["pending_question"] is None
 
 
+def test_chat_fork_starts_a_fresh_node_owned_run() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x)
+    original = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "first"})["run_id"]
+    poll(h)
+    node(h, f"runs/{original}/start", {})
+    node(h, f"runs/{original}/complete", {"output": "answer"})
+    forked = api(h, "POST", f"/v1/chats/{chat['id']}/fork", x.alice,
+                 {"from_run_id": original, "content": "change direction"})
+    assert forked["chat"]["id"] != chat["id"]
+    assert forked["message"]["content"] == "change direction"
+    commands = poll(h)
+    assert commands[0]["run"]["chat_id"] == forked["chat"]["id"]
+    assert commands[0]["run"]["resume"] is None
+
+
 def test_failure_reply_only_after_retries_are_exhausted() -> None:
     h = TeamHarness()
     x = setup(h)

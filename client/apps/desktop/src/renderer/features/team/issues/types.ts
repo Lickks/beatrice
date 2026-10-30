@@ -313,6 +313,7 @@ export interface TeamRun {
   result_output?: string | null;
   /** 领取时挂载的 Skill 各用了第几版 {skill_id: version}（第 29 项） */
   skill_versions?: Record<string, number>;
+  pending_question?: Record<string, unknown> | null;
 }
 
 export interface TeamRunUsage {

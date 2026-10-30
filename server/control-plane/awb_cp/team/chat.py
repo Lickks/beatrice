@@ -507,6 +507,22 @@ class ChatService:
         return {"message": view, "run_id": result["run_id"], "queued": queued,
                 "title_seed": (title_seed, employee.user_id, employee.engine) if title_seed else None}
 
+    def fork(self, session: Session, chat: tm.TeamChat, user_id: str, from_run_id: str, content: str) -> dict[str, Any]:
+        """从一轮对话分叉出新的 Team 对话；新对话不复用旧引擎会话，由节点 runner 起 fresh turn。"""
+        source = session.get(tm.TeamRun, from_run_id)
+        if source is None or source.chat_id != chat.id:
+            raise TeamNotFound("run not found", "team_run_not_found")
+        if source.status not in TERMINAL:
+            raise TeamConflict("only a completed run can be forked", "team_run_not_forkable")
+        now = iso()
+        forked = tm.TeamChat(id=new_id("tch"), space_id=chat.space_id, employee_id=chat.employee_id,
+                             user_id=user_id, title=f"{chat.title} · fork"[:TITLE_MAX], project_id=chat.project_id,
+                             status="active", created_at=now, updated_at=now)
+        session.add(forked)
+        session.flush()
+        _publish_chat(session, forked, "chat:session_created")
+        return {"chat": chat_view(session, forked), **self.send(session, forked, user_id, content)}
+
     # ---------------- 标题 ----------------
 
     def generate_title(self, chat_id: str, employee_id: str, engine: str, expected_title: str, text: str) -> bool:
@@ -990,6 +1006,20 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         if seed:
             title, employee_id, engine = seed
             service.generate_title_async(chat_id, employee_id, engine, title, plain_mentions(content))
+        return ok(result)
+
+    @router.post("/v1/chats/{chat_id}/fork")
+    def fork_chat(chat_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                  user: dict = Depends(current_user)) -> Any:
+        content = _str(body.get("content"), "content", MAX_CONTENT, required=True)
+        from_run_id = _str(body.get("from_run_id"), "from_run_id", 128, required=True)
+        with ctx.session() as session:
+            chat = own_chat(session, chat_id, user["id"])
+            result = service.fork(session, chat, user["id"], from_run_id, content)
+        seed = result.pop("title_seed")
+        if seed:
+            title, employee_id, engine = seed
+            service.generate_title_async(result["chat"]["id"], employee_id, engine, title, plain_mentions(content))
         return ok(result)
 
     @router.get("/v1/chats/{chat_id}/messages")
