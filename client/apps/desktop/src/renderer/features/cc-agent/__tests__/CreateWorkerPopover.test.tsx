@@ -15,6 +15,8 @@ import {
   setProviderModelFast,
 } from '@/state/providerModelMemory';
 import { CreateWorkerPopover } from '../CreateWorkerPopover';
+import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
+import { workerSelectionScope } from '@/state/workerCreationPrefs';
 
 const mocks = vi.hoisted(() => ({
   modelsByAgent: {
@@ -249,6 +251,32 @@ describe('CreateWorkerPopover', () => {
     cleanup();
     window.localStorage.clear();
     resetProviderModelMemoryForTest();
+  });
+
+  it.each([undefined, 'device-a'])('restores the complete selection for its owner and host %s before legacy agent drafts', async (deviceId) => {
+    setDataOwnerGeneration('owner-a');
+    mocks.modelsByAgent['claude-code'] = [model('claude-opus-4-7'), model('remembered-claude', ['low', 'high'])];
+    window.localStorage.setItem('workerCreationPrefs', JSON.stringify({
+      lastAgent: 'codex',
+      modelSelectionByHost: {
+        [workerSelectionScope('owner-a', deviceId)]: {
+          agent: 'claude-code', model: 'remembered-claude', providerId: null,
+          agentDeviceId: deviceId ?? null, effort: 'low', fast: false,
+        },
+        [workerSelectionScope('owner-b', deviceId)]: {
+          agent: 'codex', model: 'codex/gpt-5.5', providerId: null,
+          agentDeviceId: deviceId ?? null, effort: 'high', fast: false,
+        },
+      },
+    }));
+    const props = { open: true, deviceId, onClose: vi.fn(), onCreate: vi.fn() };
+    const view = render(<CreateWorkerPopover {...props} />);
+    expect(screen.getByTestId('model-selector').textContent).toContain('remembered-claude');
+    expect(screen.getByTestId('model-selector').getAttribute('data-effort')).toBe('low');
+    setDataOwnerGeneration('owner-b');
+    view.rerender(<CreateWorkerPopover {...props} />);
+    await waitFor(() => expect(screen.getByTestId('model-selector').textContent).toContain('codex/gpt-5.5'));
+    setDataOwnerGeneration(null);
   });
 
   it('leaves project branch selection automatic and ignores the obsolete renderer branch memory', async () => {

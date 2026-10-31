@@ -348,6 +348,7 @@ const EXTENDED_INVOKE_CHANNELS: readonly string[] = [
   'maker:project-automation:remove-schedule',
   // —— Orca 协同(Lead 控多 Worker;在被控端进程内编排)——
   'maker:worker:create',
+  'maker:worker:update-identity',
   'maker:worker:list',
   'maker:worker:switch-focus',
   'maker:worker:idle',

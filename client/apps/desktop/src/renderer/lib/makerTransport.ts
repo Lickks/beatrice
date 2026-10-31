@@ -705,6 +705,7 @@ export interface RoutableOrcaWorkflows {
   getByWorkerSession: FullOrca['getByWorkerSession'];
   listWorkersByLead: FullOrca['listWorkersByLead'];
   createWorker: FullOrca['createWorker'];
+  updateWorkerIdentity: FullOrca['updateWorkerIdentity'];
   switchFocus: FullOrca['switchFocus'];
   idleWorker: FullOrca['idleWorker'];
   archiveWorker: FullOrca['archiveWorker'];
@@ -737,6 +738,7 @@ function remoteOrcaWorkflows(deviceId: string): RoutableOrcaWorkflows {
       'local-db:orca-workflows:list-workers-by-lead',
     ) as FullOrca['listWorkersByLead'],
     createWorker: t('maker:worker:create') as FullOrca['createWorker'],
+    updateWorkerIdentity: t('maker:worker:update-identity') as FullOrca['updateWorkerIdentity'],
     switchFocus: t('maker:worker:switch-focus') as FullOrca['switchFocus'],
     idleWorker: ((leadSessionId: string, workerId: string, expectedStatus?: 'done') => {
       if (expectedStatus === 'done') {

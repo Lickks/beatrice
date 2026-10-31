@@ -28,6 +28,7 @@ function stubElectron() {
     listWorkersByLead: vi.fn(),
     addWorker: vi.fn(),
     updateWorkerStatus: vi.fn(),
+    updateWorkerIdentity: vi.fn(),
     onOrcaWorkerChanged: vi.fn<(cb: (p: unknown) => void) => () => void>(() => () => {}),
     createWorker: vi.fn(),
     switchFocus: vi.fn(),
@@ -81,6 +82,25 @@ describe('orcaWorkflowsFor 路由', () => {
     expect(invoke).toHaveBeenCalledWith('dev-1', 'maker:collaboration-settings:get', []);
     // 注:setCollaborationSetting / create / addWorker / updateWorkerStatus 刻意不在远程可路由集
     // (channel 不在 allowlist、无远程调用方);本机走 window.electronAPI.localDb.orcaWorkflows。
+  });
+
+  it('身份差量修改按所属设备路由，不补写未编辑字段', async () => {
+    const { invoke, orcaSpies } = stubElectron();
+    const { orcaWorkflowsFor } = await import('@/lib/makerTransport');
+    const { remoteProjectsStore } = await import('@/features/device-link/remoteProjectsStore');
+    remoteProjectsStore.setDeviceSessions('identity-device', 'Remote', [sess('remote-lead')]);
+    await orcaWorkflowsFor('remote-lead').updateWorkerIdentity({
+      leadSessionId: 'remote-lead', workerId: 'worker', label: null,
+    });
+    expect(invoke).toHaveBeenCalledWith('identity-device', 'maker:worker:update-identity', [
+      { leadSessionId: 'remote-lead', workerId: 'worker', label: null },
+    ]);
+    await orcaWorkflowsFor('local-lead').updateWorkerIdentity({
+      leadSessionId: 'local-lead', workerId: 'worker', role: 'reviewer',
+    });
+    expect(orcaSpies.updateWorkerIdentity).toHaveBeenCalledWith({
+      leadSessionId: 'local-lead', workerId: 'worker', role: 'reviewer',
+    });
   });
 
   it('getByWorkerSession 按 worker session 的 deviceId 路由', async () => {

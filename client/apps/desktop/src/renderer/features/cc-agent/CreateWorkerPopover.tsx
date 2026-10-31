@@ -294,7 +294,8 @@ export function CreateWorkerPopover({
     (activeCaps !== null || activeCapabilitiesState.error !== null) &&
     activeModels.length === 0;
 
-  // 打开弹窗时恢复上次选择；initial task 不记忆，避免把旧任务误带到下一次创建。
+  const selectionScope = currentWorkerSelectionScope(deviceId);
+  // 打开弹窗或切换数据所有者 / 执行端时恢复完整选择；initial task 不记忆。
   useEffect(() => {
     if (!open) {
       setPrefsRestored(false);
@@ -302,11 +303,14 @@ export function CreateWorkerPopover({
     }
     const stored = readWorkerCreationPrefs();
     const hidden: ReadonlySet<string> = new Set<string>(awbHiddenVendors());
+    const remembered = stored.modelSelectionByHost[selectionScope];
+    const selection = remembered?.agentDeviceId === (deviceId ?? null) ? remembered : undefined;
+    const preferredAgent = selection?.agent ?? stored.lastAgent;
     const restoredAgent =
-      hidden.has(stored.lastAgent === 'claude-code' ? 'cc' : stored.lastAgent)
+      hidden.has(preferredAgent === 'claude-code' ? 'cc' : preferredAgent)
         ? defaultWorkerAgent
-        : stored.lastAgent;
-    const agentPrefs = stored[restoredAgent];
+        : preferredAgent;
+    const agentPrefs = selection?.agent === restoredAgent ? selection : stored[restoredAgent];
     setPrefs(stored);
     setAgent(restoredAgent);
     setModel(agentPrefs.model);
@@ -316,7 +320,7 @@ export function CreateWorkerPopover({
     setInitialTask('');
     setSelectedWorkerPermissionMode(stored.workerPermissionMode);
     setPrefsRestored(true);
-  }, [deviceId, open]);
+  }, [deviceId, open, selectionScope]);
 
   useEffect(() => {
     if (

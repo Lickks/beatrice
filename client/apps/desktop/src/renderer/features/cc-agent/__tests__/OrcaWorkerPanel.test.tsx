@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { OrcaWorkerPanel } from '../OrcaWorkerPanel';
@@ -11,6 +11,13 @@ const mocks = vi.hoisted(() => ({
   refreshCreationState: vi.fn(),
   setCreateOpen: vi.fn(),
   toastError: vi.fn(),
+  selectedWorker: null as null | { workerId: string; sessionId: string; role: string; label: string; status: string },
+  updateIdentity: vi.fn(),
+  transportFor: vi.fn(),
+}));
+
+vi.mock('@/lib/makerTransport', () => ({
+  orcaWorkflowsFor: (id: string) => { mocks.transportFor(id); return { updateWorkerIdentity: mocks.updateIdentity }; },
 }));
 
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
@@ -29,8 +36,8 @@ vi.mock('../hooks/useOrcaWorkerSelection', () => ({
     hardLimit: mocks.hardLimit,
     refresh: vi.fn(),
     refreshCreationState: mocks.refreshCreationState,
-    selectedWorkerRecord: null,
-    selectedWorkerId: null,
+    selectedWorkerRecord: mocks.selectedWorker,
+    selectedWorkerId: mocks.selectedWorker?.workerId ?? null,
     workerSessionId: null,
     createOpen: false,
     setCreateOpen: mocks.setCreateOpen,
@@ -55,10 +62,35 @@ describe('OrcaWorkerPanel New Maker shortcut', () => {
     mocks.refreshCreationState.mockReset();
     mocks.setCreateOpen.mockReset();
     mocks.toastError.mockReset();
+    mocks.selectedWorker = null;
+    mocks.updateIdentity.mockReset().mockResolvedValue({ ok: true });
+    mocks.transportFor.mockReset();
   });
 
   afterEach(() => {
     cleanup();
+  });
+
+  it('saves only edited identity fields through the Lead transport after another window updates the Worker', async () => {
+    mocks.selectedWorker = { workerId: 'worker-1', sessionId: 'worker-session', role: 'developer', label: 'original', status: 'idle' };
+    const view = render(<OrcaWorkerPanel leadSessionId="lead-remote" deviceId="peer" viewVisible />);
+    fireEvent.click(screen.getByRole('button', { name: 'orca.editWorker.title' }));
+    fireEvent.click(screen.getByRole('button', { name: 'reviewer' }));
+    mocks.selectedWorker = { ...mocks.selectedWorker, label: 'other-window' };
+    view.rerender(<OrcaWorkerPanel leadSessionId="lead-remote" deviceId="peer" viewVisible />);
+    mocks.updateIdentity.mockRejectedValueOnce(new Error('retry'));
+    fireEvent.click(screen.getByRole('button', { name: 'orca.editWorker.submit' }));
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith('retry'));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect((screen.getByPlaceholderText('orca.editWorker.labelPlaceholder') as HTMLInputElement).value).toBe('original');
+    fireEvent.click(screen.getByRole('button', { name: 'orca.editWorker.submit' }));
+    await waitFor(() => expect(mocks.updateIdentity).toHaveBeenCalledTimes(2));
+    expect(mocks.transportFor).toHaveBeenCalledWith('lead-remote');
+    expect(mocks.updateIdentity.mock.calls).toEqual([
+      [{ leadSessionId: 'lead-remote', workerId: 'worker-1', role: 'reviewer' }],
+      [{ leadSessionId: 'lead-remote', workerId: 'worker-1', role: 'reviewer' }],
+    ]);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('opens the existing create dialog only from the visible collaboration panel', async () => {

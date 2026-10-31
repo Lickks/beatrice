@@ -100,6 +100,26 @@ describe('useSessionRunningStatus silenced completion handling', () => {
     vi.useRealTimers();
   });
 
+  it('notifies a background Worker once per pending interaction and stays quiet after resolved', async () => {
+    const onSessionNeedsReply = vi.fn();
+    const onSessionError = vi.fn();
+    const view = renderHook(() => useSessionRunningStatus('lead', { onSessionNeedsReply, onSessionError }));
+    const pending = { ...status(true), hasPendingPermission: true };
+    await emitSnapshot(new Map([['worker', pending]]));
+    await emitSnapshot(new Map([['worker', { ...pending }]]));
+    expect(onSessionNeedsReply).toHaveBeenCalledExactlyOnceWith('worker');
+    await emitSnapshot(new Map([['worker', status(true)]]));
+    await emitSnapshot(new Map([['worker', status(true)]]));
+    expect(onSessionNeedsReply).toHaveBeenCalledTimes(1);
+    await emitSnapshot(new Map([['worker', status(false, true)]]));
+    expect(onSessionError).toHaveBeenCalledExactlyOnceWith('worker');
+    await emitSnapshot(new Map([['worker', status(false, true)]]));
+    expect(onSessionError).toHaveBeenCalledTimes(1);
+    await emitSnapshot(new Map([['worker', { ...status(true), hasPendingAskUser: true }]]));
+    expect(onSessionNeedsReply).toHaveBeenCalledTimes(2);
+    view.unmount();
+  });
+
   it.each([false, true])('keeps recovery quiet until final success (missing stop snapshot: %s)', async (missing) => {
     vi.useFakeTimers();
     const onSessionDone = vi.fn();

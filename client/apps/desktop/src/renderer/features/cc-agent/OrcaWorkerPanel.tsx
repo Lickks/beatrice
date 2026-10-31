@@ -12,6 +12,7 @@ import { Pencil } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { isSidebarWindow } from '@/lib/sidebarWindow';
+import { orcaWorkflowsFor } from '@/lib/makerTransport';
 import { toast } from '@/lib/toast';
 import { CCAgentSessionView } from './CCAgentSessionView';
 import { CreateWorkerPopover } from './CreateWorkerPopover';
@@ -137,12 +138,12 @@ export function OrcaWorkerPanel({
   const handleSaveWorkerIdentity = useCallback(async (form: EditWorkerForm): Promise<boolean> => {
     if (!selectedWorkerRecord) return false;
     try {
-      await window.electronAPI.localDb.orcaWorkflows.updateWorkerIdentity({
+      const result = await orcaWorkflowsFor(leadSessionId).updateWorkerIdentity({
         leadSessionId,
         workerId: selectedWorkerRecord.workerId,
-        role: form.role ?? selectedWorkerRecord.role,
-        label: form.label ?? selectedWorkerRecord.label,
-      });
+        ...form,
+      }) as { ok?: boolean; message?: string } | undefined;
+      if (result?.ok === false) throw new Error(result.message ?? t('orca.editWorker.saveFailed'));
       await refreshCreationState();
       setEditOpen(false);
       return true;

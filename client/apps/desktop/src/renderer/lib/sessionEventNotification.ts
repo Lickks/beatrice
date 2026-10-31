@@ -1,5 +1,39 @@
-import { isDefaultDraftSessionTitle } from '@cindy/maker-shared/session-title';
+import { isDefaultDraftSessionTitle, projectDraftSessionTitle } from '@cindy/maker-shared/session-title';
+import {
+  findOrcaLeadSessionIdForWorker,
+  formatOrcaWorkerNotificationTitle,
+  shouldNotifyOrcaWorkerEvent,
+} from '@/features/cc-agent/lib/orcaLeadWorkerAttention';
 import { isReviewSessionSource } from '../../shared/sessionSource';
+
+type NotificationSession = {
+  id: string;
+  title?: string | null;
+  source?: unknown;
+  orcaRole?: 'lead' | 'worker' | null;
+  deviceLinkDeviceId?: string | null;
+};
+
+/** Worker 失败与待回复单独通知，完成由 Lead 的轮次通知统一表达。 */
+export function resolveSessionEventNotification(
+  session: NotificationSession | null,
+  kind: 'done' | 'error' | 'needs-reply',
+  sources: readonly (readonly NotificationSession[])[],
+  unnamedLabel: string,
+): { title: string } | null {
+  if (isReviewSessionSource(session?.source)) return null;
+  const title = projectDraftSessionTitle(session?.title, unnamedLabel);
+  if (session?.orcaRole !== 'worker') return { title };
+  if (!shouldNotifyOrcaWorkerEvent(kind, session)) return null;
+  const leadId = findOrcaLeadSessionIdForWorker(session.id);
+  const lead = leadId ? findSessionNotificationSession(leadId, sources) : null;
+  return {
+    title: formatOrcaWorkerNotificationTitle(
+      title,
+      lead ? projectDraftSessionTitle(lead.title, unnamedLabel) : null,
+    ),
+  };
+}
 
 /**
  * /review Reviewer tasks are omitted from the ordinary task list and never notify

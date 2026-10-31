@@ -4687,8 +4687,8 @@ interface ElectronAPI {
       updateWorkerIdentity: (input: {
         leadSessionId: string;
         workerId: string;
-        role: string;
-        label: string | null;
+        role?: string;
+        label?: string | null;
       }) => Promise<unknown>;
       onOrcaWorkerChanged: (cb: (payload: unknown) => void) => () => void;
       createWorker: (input: Record<string, unknown>) => Promise<unknown>;

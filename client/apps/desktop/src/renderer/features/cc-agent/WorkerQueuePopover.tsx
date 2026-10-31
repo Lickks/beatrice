@@ -10,6 +10,7 @@ type QueueMessage = {
   source: string;
   content: string;
   consuming: boolean;
+  steering: boolean;
 };
 
 export function WorkerQueuePopover({
@@ -43,27 +44,31 @@ export function WorkerQueuePopover({
   }, [load, open]);
 
   const run = useCallback(async (action: () => Promise<unknown>) => {
-    if (busy) return;
+    if (busy) return false;
     setBusy(true);
     try {
       const result = await action() as { ok?: boolean; message?: string };
       if (result && result.ok === false) throw new Error(result.message ?? '排队消息操作失败');
       await load();
       onChanged?.();
+      return true;
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
+      return false;
     } finally {
       setBusy(false);
     }
   }, [busy, load, onChanged]);
 
   const saveEdit = (id: string) => {
+    const item = messages.find((message) => message.queuedMessageId === id);
+    if (!workerRef || !item || item.source !== 'lead' || item.consuming || item.steering) return;
     void run(() => orcaWorkflowsFor(leadSessionId).updateWorkerQueuedMessage({
       callerLeadSessionId: leadSessionId,
-      workerRef: workerRef ?? '',
+      workerRef,
       queuedMessageId: id,
       message: draft,
-    })).then(() => setEditing(null));
+    })).then((saved) => { if (saved) setEditing(null); });
   };
 
   return (
@@ -92,10 +97,10 @@ export function WorkerQueuePopover({
           ) : (
             <div className="max-h-[320px] space-y-1 overflow-y-auto">
               {messages.map((item) => {
-                const canEdit = item.source === 'lead' && !item.consuming && !!workerRef;
+                const canEdit = item.source === 'lead' && !item.consuming && !item.steering && !!workerRef;
                 return (
                   <div key={item.queuedMessageId} className="rounded-lg border border-[var(--border-default)] p-2">
-                    {editing === item.queuedMessageId ? (
+                    {editing === item.queuedMessageId && canEdit ? (
                       <textarea value={draft} onChange={(event) => setDraft(event.target.value)} className="min-h-16 w-full rounded border border-[var(--border-default)] bg-transparent p-1 text-12" />
                     ) : (
                       <div className="whitespace-pre-wrap break-words text-12 text-[var(--text-primary)]">{item.content}</div>
@@ -103,21 +108,21 @@ export function WorkerQueuePopover({
                     <div className="mt-1 flex items-center justify-between gap-2 text-10 text-[var(--text-tertiary)]">
                       <span>#{item.position + 1} · {item.source}</span>
                       <span className="flex items-center gap-0.5">
-                        {editing === item.queuedMessageId ? (
+                        {editing === item.queuedMessageId && canEdit ? (
                           <button type="button" disabled={busy} onClick={() => saveEdit(item.queuedMessageId)} className="rounded px-1.5 py-1 hover:bg-[var(--surface-hover)]">{t('common.save', { defaultValue: '保存' })}</button>
                         ) : canEdit ? (
                           <button type="button" disabled={busy} onClick={() => { setEditing(item.queuedMessageId); setDraft(item.content); }} aria-label="编辑"><Edit3 size={12} /></button>
                         ) : null}
-                        {workerRef && !item.consuming && (
+                        {canEdit && (
                           <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).steerWorkerQueuedMessage({ callerLeadSessionId: leadSessionId, workerRef, queuedMessageId: item.queuedMessageId }))} aria-label="插话"><Zap size={12} /></button>
                         )}
-                        {workerRef && !item.consuming && (
+                        {canEdit && (
                           <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).cancelWorkerQueuedMessage({ callerLeadSessionId: leadSessionId, workerRef, queuedMessageId: item.queuedMessageId }))} aria-label="撤回"><Trash2 size={12} /></button>
                         )}
-                        {workerRef && !item.consuming && item.position > 0 && (
+                        {canEdit && item.position > 0 && (
                           <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).moveWorkerQueuedMessage({ callerLeadSessionId: leadSessionId, workerRef, queuedMessageId: item.queuedMessageId, position: item.position - 1 }))} aria-label="上移"><ArrowUp size={12} /></button>
                         )}
-                        {workerRef && !item.consuming && item.position < messages.length - 1 && (
+                        {canEdit && item.position < messages.length - 1 && (
                           <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).moveWorkerQueuedMessage({ callerLeadSessionId: leadSessionId, workerRef, queuedMessageId: item.queuedMessageId, position: item.position + 1 }))} aria-label="下移"><ArrowDown size={12} /></button>
                         )}
                       </span>
