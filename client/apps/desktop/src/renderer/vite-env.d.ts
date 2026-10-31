@@ -2873,6 +2873,7 @@ interface ElectronAPI {
     callback: (
       payload:
         | { type: 'session'; id: string; messageClientId?: string }
+        | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
         | { type: 'project'; workingDir: string }
         | { type: 'new-session'; workingDir: string }
         | { type: 'share-import'; filePath: string }
@@ -2888,6 +2889,7 @@ interface ElectronAPI {
    */
   takePendingDeepLink: () => Promise<
     | { type: 'session'; id: string; messageClientId?: string }
+    | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
     | { type: 'project'; workingDir: string }
     | { type: 'new-session'; workingDir: string }
     | { type: 'share-import'; filePath: string }

@@ -66,6 +66,7 @@ export const OPEN_SHARE_FILE_FLAG = '--open-share-file';
 
 export type DeepLinkPayload =
   | { type: 'session'; id: string; messageClientId?: string }
+  | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
   | { type: 'project'; workingDir: string }
   /**
    * 由 --open-folder argv 触发的 "新建对话 + 预填工作目录"。
@@ -105,6 +106,7 @@ export function parseDeepLink(url: string): DeepLinkPayload | null {
   if (slashIdx <= 0) return null;
   const type = rest.slice(0, slashIdx);
   const rawValue = rest.slice(slashIdx + 1);
+  if (type === 'team') return parseTeamChatDeepLink(rawValue);
   // 去尾部 ? / # / 多余 /（Windows argv 上的链接有时会被附加引号外的杂字符）
   const cleanedValue = rawValue.replace(/[/?#].*$/, '').replace(/\/+$/, '');
   if (!cleanedValue) return null;
@@ -130,6 +132,22 @@ export function parseDeepLink(url: string): DeepLinkPayload | null {
     return { type: 'focus' };
   }
   return null;
+}
+
+/** Team links describe one fixed destination, never an arbitrary renderer route. */
+function parseTeamChatDeepLink(raw: string): DeepLinkPayload | null {
+  if (raw.length > 4096 || raw.includes('#')) return null;
+  const match = /^([^/?]+)\/chat\/([^/?]+)(?:\?message=([^&?]+))?$/.exec(raw);
+  if (!match) return null;
+  try {
+    const spaceId = decodeURIComponent(match[1]);
+    const chatId = decodeURIComponent(match[2]);
+    const messageClientId = match[3] === undefined ? undefined : decodeURIComponent(match[3]);
+    if ([spaceId, chatId, messageClientId ?? ''].some(value => /[\r\n]/.test(value)) ||
+        !/^[\w-]{1,128}$/.test(spaceId) || !/^[\w-]{1,128}$/.test(chatId) ||
+        (messageClientId !== undefined && !/^[\w:.-]{1,1024}$/.test(messageClientId))) return null;
+    return { type: 'team-chat', spaceId, chatId, ...(messageClientId ? { messageClientId } : {}) };
+  } catch { return null; }
 }
 
 /**

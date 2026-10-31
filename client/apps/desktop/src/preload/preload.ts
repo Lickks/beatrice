@@ -3637,6 +3637,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // beatrice://(+ 历史 cindy:// / xdt-maker://)deep link / --open-folder 推送 — main 端解析后通过此 channel 通知 renderer。
   // payload 形态在 vite-env.d.ts 上声明:
   //   - { type: 'session', id, messageClientId? } : 跳路由到指定 session(可带消息锚点)
+  //   - { type: 'team-chat', spaceId, chatId, messageClientId? } : Team 私人聊天消息
   //   - { type: 'project', workingDir }    : 聚焦已有 project 节点
   //   - { type: 'new-session', workingDir }: 新建对话且预填 workingDir (右键 "通过 Cindy 打开")
   //   - { type: 'share-import', filePath } : 打开 .cshare/.xdtshare 会话导入向导
@@ -3644,6 +3645,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     callback: (
       payload:
         | { type: 'session'; id: string; messageClientId?: string }
+        | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
         | { type: 'project'; workingDir: string }
         | { type: 'new-session'; workingDir: string }
         | { type: 'share-import'; filePath: string }
@@ -3655,12 +3657,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
       const p = payload as {
         type?: unknown;
         id?: unknown;
+        spaceId?: unknown;
+        chatId?: unknown;
         workingDir?: unknown;
         filePath?: unknown;
         tab?: unknown;
         messageClientId?: unknown;
       };
-      if (p.type === 'session' && typeof p.id === 'string' && p.id.length > 0) {
+      if (p.type === 'team-chat') {
+        if ([p.spaceId, p.chatId, p.messageClientId].some(value => typeof value === 'string' && /[\r\n]/.test(value)) ||
+            typeof p.spaceId !== 'string' || !/^[\w-]{1,128}$/.test(p.spaceId) ||
+            typeof p.chatId !== 'string' || !/^[\w-]{1,128}$/.test(p.chatId) ||
+            (p.messageClientId !== undefined && (typeof p.messageClientId !== 'string' || !/^[\w:.-]{1,1024}$/.test(p.messageClientId)))) return;
+        callback({ type: 'team-chat', spaceId: p.spaceId, chatId: p.chatId,
+          ...(typeof p.messageClientId === 'string' ? { messageClientId: p.messageClientId } : {}) });
+      } else if (p.type === 'session' && typeof p.id === 'string' && p.id.length > 0) {
         callback({
           type: 'session',
           id: p.id,
@@ -3696,6 +3707,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 详见 main/deepLink.ts 的 pending buffer 段。
   takePendingDeepLink: (): Promise<
     | { type: 'session'; id: string; messageClientId?: string }
+    | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
     | { type: 'project'; workingDir: string }
     | { type: 'new-session'; workingDir: string }
     | { type: 'share-import'; filePath: string }

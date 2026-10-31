@@ -103,6 +103,48 @@ describe('buffered session notification ownership', () => {
   });
 });
 
+describe('production Team chat deep links', () => {
+  afterEach(() => { setDeepLinkMainWindow(null); takePendingDeepLink(); });
+
+  it.each(['beatrice', 'cindy', 'xdt-maker'])('parses %s Team destinations and encoded message anchors without Solo identity', scheme => {
+    expect(parseDeepLink(`${scheme}://team/space-1/chat/chat_2`)).toEqual({ type: 'team-chat', spaceId: 'space-1', chatId: 'chat_2' });
+    expect(parseDeepLink(`${scheme}://team/%73pace/chat/chat?message=team%3Achat%3Ag1%3Arun%3Atext%3A2%3A0`)).toEqual({
+      type: 'team-chat', spaceId: 'space', chatId: 'chat', messageClientId: 'team:chat:g1:run:text:2:0',
+    });
+  });
+
+  it('rejects malformed Team routes, identity escapes and unexpected query without widening session parsing', () => {
+    for (const tail of [
+      '/chat/chat', 'space/chat/', 'space/session/chat', 'space/chat/chat/more', 'space/chat/chat/',
+      'space/chat/chat#message', 'space/chat/chat?route=/cc-agent/session', 'space/chat/chat?message=',
+      'space/chat/chat?message=a&message=b', 'space/chat/chat?message=a&route=b', 'space/chat/chat?message=%',
+      'space/chat/chat?message=a%2Fb', 'space/chat/chat?message=a%00b', 'space/chat/chat?message=a%0Ab',
+      'space/chat/chat?message=%252F', 'space%0A/chat/chat', 'space/chat/chat%0D', 'space/chat/chat?message=m%0A',
+      '%2e%2e/chat/chat', 'space/chat/%2Fchat', 'space/chat/%5Cchat',
+      'space/chat/%', 'space/chat/chat?message=' + 'a'.repeat(1025), 's'.repeat(129) + '/chat/chat',
+      'space/chat/' + 'c'.repeat(129),
+    ]) expect(parseDeepLink(`beatrice://team/${tail}`), tail).toBeNull();
+    expect(parseDeepLink('beatrice://team/' + 'a'.repeat(4097))).toBeNull();
+    expect(parseDeepLink('beatrice://team/' + 's'.repeat(128) + '/chat/' + 'c'.repeat(128) + '?message=' + 'm'.repeat(1024))).toMatchObject({ type: 'team-chat' });
+  });
+
+  it('buffers one Team destination across login then dispatches only typed fields to the main window', () => {
+    setDeepLinkMainWindow(null);
+    takePendingDeepLink();
+    handleIncomingDeepLink('beatrice://team/space/chat/chat?message=team%3Achat%3Atext%3A2', 'open-url');
+    ownerBoundary.key = 'login-owner';
+    expect(takePendingDeepLink()).toEqual({ type: 'team-chat', spaceId: 'space', chatId: 'chat', messageClientId: 'team:chat:text:2' });
+    expect(takePendingDeepLink()).toBeNull();
+    const send = vi.fn();
+    setDeepLinkMainWindow({ isDestroyed: () => false, isVisible: () => true, isMinimized: () => false,
+      focus: vi.fn(), webContents: { isLoading: () => false, send } } as unknown as BrowserWindow);
+    handleIncomingDeepLink('beatrice://team/space/chat/chat', 'second-instance');
+    expect(send).toHaveBeenCalledWith('deep-link:navigate', { type: 'team-chat', spaceId: 'space', chatId: 'chat' });
+    handleIncomingDeepLink('beatrice://team/space/chat/chat?route=/cc-agent/session', 'second-instance');
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('registerDeepLinkProtocol', () => {
   it('writes the Windows display name only for schemes the OS accepted', () => {
     const setAsDefault = vi.spyOn(app, 'setAsDefaultProtocolClient');
