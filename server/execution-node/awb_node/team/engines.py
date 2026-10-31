@@ -531,6 +531,7 @@ class ClaudeTurn(NativeConversation):
             params["interactive"] = True
             params["captureFileChanges"] = True
             params["extraOptions"]["enableFileCheckpointing"] = True
+            params["extraOptions"]["includePartialMessages"] = True
         anchor = self.req.resume_anchor
         if anchor.get("assistant_uuid"):
             params["resumeSessionAt"] = anchor["assistant_uuid"]

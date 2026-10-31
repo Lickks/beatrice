@@ -101,6 +101,47 @@ def test_claude_sends_uuid_to_real_query_send_and_start_anchor_separately():
     assert message['uuid'] and sink.raw[-1] == ('outbound', message)
 
 
+def test_claude_chat_partial_options_and_reader_deliver_raw_deltas_before_result():
+    cp = CP()
+    sink = RawEventSink(cp, payload())
+    obj, _, _ = turn()
+    obj.sink = sink
+    obj.req.extra_options = {'includePartialMessages': False}
+    calls = []
+    obj._call = lambda method, params, *args: calls.append((method, params))
+    partials = [
+        {'type': 'stream_event', 'uuid': 'thinking-delta', 'session_id': 'sdk-1',
+         'parent_tool_use_id': None, 'event': {'type': 'content_block_delta', 'index': 0,
+         'delta': {'type': 'thinking_delta', 'thinking': '思考' + 'x' * 25000}}},
+        {'type': 'stream_event', 'uuid': 'text-delta', 'session_id': 'sdk-1',
+         'parent_tool_use_id': None, 'event': {'type': 'content_block_delta', 'index': 1,
+         'delta': {'type': 'text_delta', 'text': '增量正文'}}},
+        {'type': 'stream_event', 'uuid': 'input-delta', 'session_id': 'sdk-1',
+         'parent_tool_use_id': None, 'event': {'type': 'content_block_delta', 'index': 2,
+         'delta': {'type': 'input_json_delta', 'partial_json': '{"command":"pwd"}'}}},
+    ]
+    try:
+        obj._start_query()
+        assert calls[0][0] == 'query/start'
+        assert calls[0][1]['extraOptions']['includePartialMessages'] is True
+        for event in partials:
+            obj._on_message({'type': 'notification', 'method': 'query/event',
+                             'params': {'sessionId': 'team-run-1', 'message': event}})
+        sink.flush()
+        reports = [body for path, body in cp.calls if path.endswith('/raw-events')]
+        events = [entry for body in reports for entry in body['raw_events']]
+        assert [entry['event'] for entry in events] == partials
+        assert [entry['run_seq'] for entry in events] == [1, 2, 3]
+        assert all(body['generation'] == 'gen-1' for body in reports)
+        assert all(entry['generation'] == 'gen-1' and entry['direction'] == 'inbound' for entry in events)
+        assert not obj._done.is_set()
+        obj._on_message({'type': 'notification', 'method': 'query/event', 'params': {
+            'sessionId': 'team-run-1', 'message': {'type': 'result', 'subtype': 'success', 'result': '完成'}}})
+        assert obj._done.is_set()
+    finally:
+        sink.close()
+
+
 def test_codex_scopes_requests_before_interaction_and_hides_auth_frames():
     obj, sink, sent = turn('codex')
     obj.codex = SimpleNamespace(_refreshed_tokens=lambda _: {'accessToken': 'SECRET'})
