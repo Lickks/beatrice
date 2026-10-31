@@ -155,6 +155,21 @@ describe('Team production native interaction cards', () => {
     expect(soloIO).not.toHaveBeenCalled();
   });
 
+  it('preserves the Solo empty-answer semantics when skipping a Codex dynamic question', async () => {
+    const data = pending('ask_user_question');
+    data.interactions[0].request = { params: {
+      arguments: { questions: [{ id: 'skip-id', question: 'Which path?', options: [{ label: 'A' }, { label: 'B' }] }] },
+    } } as never;
+    api.get.mockReset().mockResolvedValueOnce(data).mockResolvedValue(empty);
+    show('codex');
+    fireEvent.click(await screen.findByRole('button', { name: 'chat.askUserQuestion.skip' }));
+    await waitFor(() => expect(api.command).toHaveBeenCalledExactlyOnceWith('chat', {
+      expected_revision: 7, type: 'reply', interaction_id: 'interaction',
+      response: { answers: { 'skip-id': { answers: [] } } },
+    }));
+    expect(soloIO).not.toHaveBeenCalled();
+  });
+
   it('isolates edited source when switching to another chat with the same request id', async () => {
     api.get.mockReset().mockResolvedValue(pending());
     const view = show();

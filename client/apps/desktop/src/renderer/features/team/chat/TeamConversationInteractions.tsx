@@ -80,7 +80,7 @@ export function TeamConversationInteractions({ chatId, engine, onChanged }: { ch
             const source = (input?.questions as Array<{ id?: string }>)[index];
             const answer = answers[question.question] ?? '';
             let values: string[];
-            try { const parsed = JSON.parse(answer); values = Array.isArray(parsed) ? parsed : [answer]; } catch { values = [answer]; }
+            try { const parsed = JSON.parse(answer); values = Array.isArray(parsed) ? parsed : answer ? [answer] : []; } catch { values = answer ? [answer] : []; }
             return [source.id ?? question.question, { answers: values }];
           }));
           void reply({ answers: native });
