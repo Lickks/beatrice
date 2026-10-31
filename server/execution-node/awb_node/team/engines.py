@@ -193,12 +193,15 @@ class NativeConversation:
             self._interactions[request_id] = request
         self.sink.interaction(request_id, kind, request, status="pending")
 
+    def _interaction_result(self, request: dict[str, Any], response: Any) -> Any:
+        return response
+
     def reply(self, request_id: Any, response: Any) -> dict[str, Any]:
         with self._interaction_lock:
             if request_id not in self._interactions:
                 raise EngineError("interaction is no longer pending", "interaction_not_pending")
             request = self._interactions[request_id]
-            payload = {"id": request_id, "result": response}
+            payload = {"id": request_id, "result": self._interaction_result(request, response)}
             if isinstance(self, ClaudeTurn):
                 payload["type"] = "response"
             if hasattr(self, "_native_server_requests"):
@@ -617,6 +620,95 @@ class ClaudeTurn(NativeConversation):
 # ---------------------------------------------------------------------------
 
 
+# 与 Solo Codex 的 ASK_USER_DYNAMIC_TOOL 保持同一生产契约；不是执行权限审批工具。
+_CODEX_ASK_USER_TOOL = "cindy__ask_user_question"
+_CODEX_CHILD_QUESTION_DENIAL = (
+    "User questions are only available to the root agent. Report the question to the parent agent, "
+    "which can decide whether to ask the user."
+)
+
+
+def _codex_ask_user_tool() -> dict[str, Any]:
+    return {
+        "type": "function",
+        "name": _CODEX_ASK_USER_TOOL,
+        "description": " ".join([
+            "Use this tool instead of listing choices or asking in prose when the user asks to choose, pick a direction, select an approach, or narrow options before you continue.",
+            "Use it for product preferences, game/design/business directions, business judgments, and choices between materially different approaches.",
+            "Use it when the next useful step depends on the user selecting among options, even if you could provide a generic list yourself.",
+            "Ask 1 to 3 short questions in a single call when those questions are independent; do not make several back-to-back calls for independent clarification questions.",
+            "Use a later follow-up call only when the next question depends on the user answer to an earlier question.",
+            "Do not use it for routine implementation details; choose a reasonable default.",
+            "This tool does not replace authorization for destructive or external actions.",
+            'Codex code-mode returns the awaited result as a JSON string shaped like {"question-id":{"answers":["Choice"]}}; it is not an MCP CallToolResult object.',
+            "In functions.exec, use: const raw = await tools.cindy__ask_user_question({ questions: [...] }); const answers = JSON.parse(raw); text(JSON.stringify(answers));",
+            "Do not read .content or .structuredContent from the result; expose the raw or parsed answer with text(...) before the exec cell ends.",
+        ]),
+        "inputSchema": {
+            "type": "object", "additionalProperties": False, "required": ["questions"],
+            "properties": {"questions": {
+                "type": "array",
+                "description": "One to three short user-facing questions to ask together. Bundle independent choices into this array instead of calling the tool repeatedly.",
+                "minItems": 1, "maxItems": 3,
+                "items": {
+                    "type": "object", "additionalProperties": False, "required": ["question"],
+                    "properties": {
+                        "id": {"type": "string", "description": "Stable answer key for this question."},
+                        "header": {"type": "string", "description": "Short label shown above the question."},
+                        "question": {"type": "string", "description": "Clear question text for the user."},
+                        "options": {
+                            "type": "array",
+                            "description": "Optional single-select answer choices. Omit when free-form input is needed.",
+                            "maxItems": 10,
+                            "items": {
+                                "type": "object", "additionalProperties": False, "required": ["label"],
+                                "properties": {
+                                    "label": {"type": "string", "description": "Short option label returned as the answer."},
+                                    "description": {"type": "string", "description": "Brief explanation of when this option is appropriate."},
+                                },
+                            },
+                        },
+                        "isOther": {"type": "boolean", "description": "Whether the user may provide a free-form answer outside the listed options."},
+                    },
+                },
+            }},
+        },
+    }
+
+
+def _codex_dynamic_question(params: dict[str, Any]) -> bool:
+    return (params.get("namespace") is None and params.get("tool") == _CODEX_ASK_USER_TOOL) or (
+        params.get("namespace") == "cindy" and params.get("tool") == "ask_user_question")
+
+
+def _codex_questions(arguments: Any) -> list[dict[str, Any]]:
+    """Solo normalizeDynamicAskUserQuestions：限长、默认问题 ID，动态工具不采集秘密。"""
+    raw = arguments.get("questions") if isinstance(arguments, dict) else None
+    if not isinstance(raw, list):
+        return []
+
+    def text(value: Any) -> str:
+        return value[:1000] if isinstance(value, str) else ""
+
+    questions = []
+    for index, value in enumerate(raw[:3]):
+        q = value if isinstance(value, dict) else {}
+        qid = q.get("id")
+        header = text(q.get("header"))
+        options = q.get("options")
+        questions.append({
+            "id": qid if isinstance(qid, str) and qid.strip() else f"question-{index + 1}",
+            "header": header,
+            "question": text(q.get("question")) or header or f"Question {index + 1}",
+            "isOther": q.get("isOther") is True, "isSecret": False,
+            "options": [
+                {"label": text(o.get("label")), "description": text(o.get("description"))}
+                for o in options[:10] if isinstance(o, dict) and text(o.get("label")).strip()
+            ] if isinstance(options, list) else None,
+        })
+    return questions
+
+
 class CodexTurn(NativeConversation):
     def __init__(self, *, codex: Any, operator: Any, req: TurnRequest, sink: TurnSink,
                  shell_env: dict[str, str]) -> None:
@@ -722,9 +814,12 @@ class CodexTurn(NativeConversation):
         owned = {self._thread_id, *self._descendants} - {None}
         if method == "thread/started":
             thread = params.get("thread") or {}
-            parent = (thread.get("source") or {}).get("subAgent") or {}
-            parent_id = thread.get("parentThreadId") or (parent.get("thread_spawn") or {}).get("parent_thread_id")
-            if thread_id and parent_id in owned:
+            source = thread.get("source")
+            parent = source.get("subAgent") if isinstance(source, dict) else None
+            spawn = parent.get("thread_spawn") if isinstance(parent, dict) else None
+            parent_id = thread.get("parentThreadId") or (
+                spawn.get("parent_thread_id") if isinstance(spawn, dict) else None)
+            if thread_id and isinstance(parent_id, str) and parent_id in owned:
                 self._descendants.add(str(thread_id))
                 owned.add(thread_id)
         if thread_id and thread_id not in owned:
@@ -880,7 +975,23 @@ class CodexTurn(NativeConversation):
             "error", "mcpServer/elicitation/request")
 
     def _answer_server_request(self, req_id: Any, method: str, params: dict[str, Any]) -> None:
+        if method == "item/tool/call" and _codex_dynamic_question(params):
+            if params.get("threadId") != self._thread_id:
+                error = _CODEX_CHILD_QUESTION_DENIAL
+            elif not self.req.chat_id:
+                error = "No human is available during this unattended run."
+            elif not _codex_questions(params.get("arguments")):
+                error = "No valid questions were provided."
+            else:
+                self._hold(req_id, "ask_user_question", {"id": req_id, "method": method, "params": params})
+                return
+            self._send({"id": req_id, "result": {
+                "success": False, "contentItems": [{"type": "inputText", "text": error}]}})
+            return
         if self.req.chat_id and method in ("item/tool/requestUserInput", "mcpServer/elicitation/request"):
+            if method == "item/tool/requestUserInput" and params.get("threadId") != self._thread_id:
+                self._send({"id": req_id, "result": {"answers": {}}})
+                return
             self._hold(req_id, method, {"id": req_id, "method": method, "params": params})
             return
         if method == "account/chatgptAuthTokens/refresh":
@@ -948,7 +1059,41 @@ class CodexTurn(NativeConversation):
             "developerInstructions": self.req.brief,
         }
         params["model"] = self.req.model
+        if self.req.chat_id:
+            params["dynamicTools"] = [_codex_ask_user_tool()]
         return params
+
+    def _interaction_result(self, request: dict[str, Any], response: Any) -> Any:
+        if request.get("method") != "item/tool/call" or not _codex_dynamic_question(request.get("params") or {}):
+            return response
+        if not isinstance(response, dict) or not isinstance(response.get("answers"), dict):
+            raise EngineError("invalid question response", "invalid_interaction_response")
+        answers = response["answers"]
+        mapped = {}
+        arguments = request["params"].get("arguments")
+        for index, q in enumerate(_codex_questions(arguments)):
+            # UI 依据原始问题编码；输出按 Solo 的限长和默认 ID 归一化。
+            raw = arguments["questions"][index]
+            raw = raw if isinstance(raw, dict) else {}
+            keys = (raw.get("id"), raw.get("question"), raw.get("header"),
+                    q["id"], q["question"], q["header"])
+            value = next((answers[key] for key in keys if isinstance(key, str) and key in answers), "")
+            if isinstance(value, dict):
+                values = value.get("answers")
+            elif isinstance(value, str):
+                try:
+                    parsed = json.loads(value)
+                except ValueError:
+                    parsed = None
+                values = [v for v in parsed if isinstance(v, str)] if isinstance(parsed, list) else (
+                    [value] if value else [])
+            else:
+                values = None
+            if not isinstance(values, list) or any(not isinstance(v, str) for v in values):
+                raise EngineError("invalid question answers", "invalid_interaction_response")
+            mapped[q["id"]] = {"answers": [v[:2000] for v in values]}
+        return {"success": True, "contentItems": [{"type": "inputText", "text": json.dumps(
+            mapped, ensure_ascii=False, separators=(",", ":"))}]}
 
     @staticmethod
     def _host_plan(request: dict[str, Any]) -> bool:
