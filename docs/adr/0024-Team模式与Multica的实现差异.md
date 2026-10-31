@@ -215,6 +215,45 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
       只有整个团队空间删了才随之归档、清掉。
     - **名字和头像**：默认叫 Beatrice，头像是 Amadeus 形象（`builtin/beatrice-avatar.webp`），都能改。
     - 新对话默认员工：上次用过的仍可用就用它，其次 Beatrice，再次第一个能用的（对话页、「问员工」、浮动对话同一套）。
+42. **私人对话的完整流、文件预览与逐轮文件撤销。** 对照 Multica `chat.zh.mdx`（本轮参照 `e8ae72c9d`）：
+    对话只对创建者可见，包括空间 owner / admin 在内的其他人不能读取；任务执行日志仍按任务的共享与回放契约处理。
+    Beatrice 的对话共用 Solo 的完整消息流与 reducer，差异与边界如下：
+    - **原始事件在 main 持续投影。** Claude Code 的 SDK 事件和 Codex 的 JSON-RPC 原始对象完整保留，
+      按批次存入对象存储，控制面维护序号、运行与对话代次；冷启动按序取回批次，从完整边界重放。
+      SSE 通知 main 取增量，main 按对话持续持有与 Solo 共用的引擎 adapter，经同一套 reducer 呈现正文、
+      思考、工具活动、工具结果和整轮改动。Claude 订阅包含增量内容；未知原始事件照存，不由 Server
+      压成简化消息。renderer 只接收 main 的投影，不接收原始 SDK / JSON-RPC 对象；任务日志链路不变。
+    - **工具结果里的文本和图片通过受控副本预览。** 副本放在员工自己的 `tmp/chats/<chat_id>/`，
+      `POST /team/v1/chats/{id}/file-access` 校验对话归属后签发有效期 300 秒、scope 为 `chat_files` 的
+      只读票。票只在 main 持有，只能读取该对话目录的受控文件，不能换成员工的工作区管理票，不能
+      读 HOME、任意工作区或 SSH 远端文件，也不能借票写文件、开终端或执行命令。路径穿越与链接越界拒绝。
+    - **消息操作保留 Team 的输入与协作语义。** 编辑重发、消息回退（rewind / rollback）和 fork 按
+      原生会话锚点操作，Team 的排队 / 引导、任务与项目引用 chip、结构化提及与技能、附件和按对话保存
+      的输入草稿仍按各自契约处理；共用消息组件不扩大员工 Access，不解除对话或员工的归档限制。
+    - **逐轮文件撤销和恢复独立于消息 rollback。** 该轮已登记且可安全应用的普通文本补丁可
+      `undo` / `reapply`，不接受任意文件回滚，不改消息、引擎上下文或原生会话的回退位置。
+      `incomplete_reasons` 记录整轮捕获的遗漏，不单独决定可逆性；即使带 `opaque-tool` 等提示，
+      已捕获的确切文本部分通过节点安全校验后仍可逆，不代表未捕获的写入也能撤销。客户端向
+      `POST /team/v1/chats/{id}/commands` 提交 `type=turn_change`、`request_id`、
+      `change_set`（`run_id`、`native_turn_id`）、`action`（`undo` / `reapply`）、`expected_state` 和
+      `expected_revision`；控制面按私人对话归属、版本及可信改动记录生成节点命令，不接受客户端传来的
+      任意 patch 或 cwd。节点以 `is_reversible`、登记身份、工作目录边界及补丁能否应用于当前文件为门槛，
+      拒绝并发捕获、越界或敏感路径、不支持的文件类型 / 补丁和状态冲突；不要求无关的文本内容也退回原样。
+    - **文件状态也走原始事件回放。** `team_turn_change_state` 使用与其余 raw 事件相同的信封，携带
+      `native_turn_id`、`record_id`、`digest`、`workspace_state`（`applied` / `undone`）、`is_reversible`、
+      `incomplete_reasons`，以及可选的 `command_id`。热更新与冷回放按同一条状态流决定撤销 / 恢复入口，
+      不从消息 rollback 或客户端临时状态推断文件状态；状态帧由 main 消费，不送入引擎 adapter。
+    - **fork 的文件资源与来源对话隔离。** scratch、Git、目录和 SSH 资源的目标对话均使用独立的
+      工作目录；继承的文件型媒体复制到目标对话的 tmp 目录并重新发布，对象存储媒体继续按 blob 引用。
+      `team_media.source_path` 保留原始 SDK 路径作为查找键，文件型媒体的 `path` 指向目标副本，
+      不改写 SDK 事件中的路径；后续写入、文件预览和文件撤销不复用来源工作目录或来源文件票。
+      继承事件的传输信封绑定目标 `chat_id`、`run_id`、`generation`，按每个目标运行重新连续编排
+      `run_seq`；平台控制事件改用目标的快照、补丁记录和媒体映射，SDK / JSON-RPC 的 `event` 对象保持原样。
+      AWB 项目和 SSH 项目都遵守各自工作目录边界；SSH 的 agent 在 Server scratch 里运行，
+      文件撤销 / 恢复只作用于 scratch 文件，不撤销或重放 `beatrice_ssh` 对外部靶机的写入。
+    - **权限与模型仍由员工配置决定。** Team 对话没有 Solo 的权限卡和对话内模型选择器：Claude Code
+      用 `bypassPermissions`，Codex 用完全访问；引擎与模型从员工配置读取。
+      原始事件、投影、文件票、命令及命令状态均遵守私人对话鉴权，不因空间管理或员工管理权限开放。
 
 ### 五、额度
 
