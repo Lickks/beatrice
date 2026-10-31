@@ -4,6 +4,7 @@ import { XdtHelperToolRegistry, type XdtHelperToolResult } from '../lizi_xdtHelp
 import {
   registerCancelSessionQueuedMessageTool,
   registerGetSessionRuntimeTool,
+  registerSetSessionRuntimeTool,
   registerMoveSessionQueuedMessageTool,
   registerSteerSessionQueuedMessageTool,
   registerSteerSessionTool,
@@ -50,6 +51,16 @@ function setup(opts?: { sessionId?: string | undefined }) {
       status: 'waiting-for-safe-point' as const,
       turnGeneration: 7,
     })),
+    getSessionRuntimeConfiguration: vi.fn(async () => ({
+      ok: true as const, runtimeGeneration: 4,
+      configuration: { agentKind: 'codex' as const, model: 'gpt', providerId: 'awb-server', effort: 'high' as const, fastMode: false },
+      pendingMutation: null, recoveryRequired: false,
+    })),
+    setSessionRuntime: vi.fn(async () => ({
+      ok: true as const, runtimeGeneration: 5, generation: 5, status: 'applied' as const, effectiveBoundary: 'next_send' as const,
+      configuration: { agentKind: 'codex' as const, model: 'next', providerId: 'awb-server', effort: 'low' as const, fastMode: true },
+      pendingMutation: null, recoveryRequired: false,
+    })),
     getSessionRuntime: vi.fn(async () => ({
       ok: true as const,
       runtime: {
@@ -75,10 +86,48 @@ function setup(opts?: { sessionId?: string | undefined }) {
   registerSteerSessionTool(registry, deps);
   registerStopSessionTurnTool(registry, deps);
   registerGetSessionRuntimeTool(registry, deps);
+  registerSetSessionRuntimeTool(registry, deps);
   return { deps, registry };
 }
 
 describe('beatrice_helper session control tools', () => {
+  it('D1950 exposes runtime configuration and maps the complete atomic patch', async () => {
+    const { registry, deps } = setup();
+    expect(parse(await registry.call('get_session_runtime', { session_id: 'target' }))).toMatchObject({
+      runtime_generation: 4, harness: 'codex', provider: 'awb-server', model: 'gpt', effort: 'high', fast: false,
+      pending_mutation: null, recovery_required: false,
+    });
+    expect(parse(await registry.call('set_session_runtime', {
+      session_id: 'target', expected_generation: 4,
+      patch: { harness: 'codex', model: 'next', provider: 'awb-server', effort: 'low', fast: true },
+    }))).toMatchObject({ ok: true, runtime_generation: 5, generation: 5, effective_boundary: 'next_send' });
+    expect(deps.setSessionRuntime).toHaveBeenCalledWith({ targetSessionId: 'target', expectedGeneration: 4,
+      patch: { harness: 'codex', model: 'next', providerId: 'awb-server', effort: 'low', fastMode: true } });
+  });
+
+  it('D1950 preserves explicit false/null patches and passes CAS failures through', async () => {
+    const { registry, deps } = setup();
+    vi.mocked(deps.setSessionRuntime).mockResolvedValueOnce({ ok: false, errorCode: 'CONFLICT', message: 'read again' });
+    expect(parse(await registry.call('set_session_runtime', {
+      session_id: 'target', expected_generation: 4, patch: { provider: null, effort: null, fast: false },
+    }))).toMatchObject({ ok: false, errorCode: 'CONFLICT', data: { hint: 'read again' } });
+    expect(deps.setSessionRuntime).toHaveBeenCalledWith({ targetSessionId: 'target', expectedGeneration: 4,
+      patch: { providerId: null, effort: null, fastMode: false } });
+  });
+
+  it('D1950 rejects invalid runtime patches before calling the host', async () => {
+    const { registry, deps } = setup();
+    for (const args of [
+      { session_id: 'target', patch: { model: 'next' } },
+      { session_id: 'target', expected_generation: 0, patch: {} },
+      { session_id: 'target', expected_generation: 0, patch: { harness: 'codex' } },
+      { session_id: 'target', expected_generation: 0, patch: { typo: true } },
+    ]) {
+      expect((await registry.call('set_session_runtime', args)).isError).toBe(true);
+    }
+    expect(deps.setSessionRuntime).not.toHaveBeenCalled();
+  });
+
   it('updates and cancels only through the caller-bound ownership context', async () => {
     const { deps, registry } = setup();
 
@@ -241,6 +290,9 @@ describe('beatrice_helper session control tools', () => {
       session_id: 'target-session',
     }))).toEqual({
       ok: true,
+      runtime_generation: 4,
+      harness: 'codex', model: 'gpt', provider: 'awb-server', effort: 'high', fast: false,
+      pending_mutation: null, recovery_required: false,
       session_id: 'target-session',
       phase: 'running',
       active: true,

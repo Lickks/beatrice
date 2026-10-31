@@ -60,7 +60,7 @@ export function registerMoveQueuedMessageTool(
       queued_message_id: z
         .string()
         .min(1)
-        .describe('要移动的排队消息 id(来自排队回传或 list_worker_queue)'),
+        .describe('要移动的排队消息 id(来自排队回传或 get_worker_queue_status)'),
       position: z
         .number()
         .int()

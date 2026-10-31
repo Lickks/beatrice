@@ -62,10 +62,14 @@ function createOrcaDeps(overrides: Partial<OrcaMcpDeps> = {}): OrcaMcpDeps {
       targetTitle: null,
       targetLastUserSendAt: null,
     })),
+    interruptWorker: vi.fn(async () => ({ ok: true as const, agentKind: 'codex' as const, queuedMessageId: 'replacement', stopOutcome: 'requested' as const, queuePaused: false })),
+    updateWorker: vi.fn(async patch => ({ ok: true as const, workerId: patch.workerId, role: patch.role ?? 'Researcher', label: patch.label ?? null })),
+    mergeWorkerQueuedMessages: vi.fn(async () => ({ ok: true as const, workerId: 'worker-1', queuedMessageId: 'first', messages: [] })),
     listWorkerQueuedMessages: vi.fn(async () => ({
       ok: true as const,
       workerId: 'worker-1',
       workerSessionId: 'worker-session-1',
+      status: 'idle', isWorking: false, willQueue: false, queuePaused: false,
       messages: [],
     })),
     updateWorkerQueuedMessage: vi.fn(async () => ({
@@ -130,7 +134,7 @@ function createOrcaDeps(overrides: Partial<OrcaMcpDeps> = {}): OrcaMcpDeps {
 }
 
 describe('dynamic lizi MCP session context', () => {
-  it('keeps the 18-tool Orca manifest order stable across server construction', () => {
+  it('keeps the 21-tool Orca manifest order stable across server construction', () => {
     const context = {
       agentKind: 'codex' as const,
       workingDir: 'C:\\repo',
@@ -140,8 +144,8 @@ describe('dynamic lizi MCP session context', () => {
     const first = Object.keys(tools(createOrcaMcpServer(createOrcaDeps(), context)));
     const second = Object.keys(tools(createOrcaMcpServer(createOrcaDeps(), context)));
 
-    // 15 个 team 工具 + 3 个只读诊断工具。
-    expect(first).toHaveLength(18);
+    // 18 个 team 工具 + 3 个只读诊断工具。
+    expect(first).toHaveLength(21);
     expect(first).toEqual(second);
     expect(first).toContain('create_worker');
     expect(first).toContain('create_workers');
@@ -236,12 +240,13 @@ describe('dynamic lizi MCP session context', () => {
     expect((deps.sendToWorker as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).not.toHaveProperty('delivery');
   });
 
-  it('reads the caller own input queue when list_worker_queue omits worker_id', async () => {
+  it('reads the caller own input queue when get_worker_queue_status omits worker_id', async () => {
     const deps = createOrcaDeps({
       listWorkerQueuedMessages: vi.fn(async () => ({
         ok: true as const,
         workerId: null,
         workerSessionId: 'lead-1',
+        status: 'running', isWorking: true, willQueue: true, queuePaused: true,
         messages: [
           {
             queuedMessageId: 'report-1',
@@ -260,7 +265,7 @@ describe('dynamic lizi MCP session context', () => {
       vendorOptions: { orcaRole: 'lead' },
     });
 
-    const result = parse(await tools(server).list_worker_queue.handler({}) as never);
+    const result = parse(await tools(server).get_worker_queue_status.handler({}) as never);
     expect(result).toMatchObject({
       ok: true,
       worker_id: null,

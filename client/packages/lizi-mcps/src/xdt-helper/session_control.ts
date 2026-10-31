@@ -1,3 +1,4 @@
+import type { AgentKind, Effort } from '@cindy/maker-core';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import type { SessionActivitySnapshot } from '@cindy/maker-shared/session-activity';
 import { z } from 'zod';
@@ -30,6 +31,29 @@ export type SessionSteerErrorCode =
 export type SessionStopErrorCode = 'NOT_FOUND' | 'UNSUPPORTED_CAPABILITY';
 
 export type SessionRuntimeSnapshot = SessionActivitySnapshot;
+
+export interface SessionRuntimeConfigurationProfile {
+  agentKind: AgentKind;
+  model: string;
+  providerId: string | null;
+  effort: Effort | null;
+  fastMode: boolean;
+}
+export interface SessionRuntimeConfigurationResult {
+  runtimeGeneration: number;
+  configuration: SessionRuntimeConfigurationProfile;
+  pendingMutation: { profile: SessionRuntimeConfigurationProfile } | null;
+  recoveryRequired: boolean;
+}
+export interface SessionRuntimeConfigurationPatch {
+  harness?: AgentKind;
+  model?: string;
+  providerId?: string | null;
+  effort?: Effort | null;
+  fastMode?: boolean;
+}
+export type SessionRuntimeConfigurationErrorCode = 'NOT_FOUND' | 'INVALID_ARGS' | 'CONFLICT' |
+  'ROUTE_UNAVAILABLE' | 'SESSION_BUSY' | 'APPLY_FAILED' | 'RECOVERY_REQUIRED';
 
 export interface SessionControlDeps {
   getSessionContext: () => LiziMcpSessionContext;
@@ -88,6 +112,18 @@ export interface SessionControlDeps {
   getSessionRuntime(params: {
     targetSessionId: string;
   }): Promise<ControlResult<{ runtime: SessionRuntimeSnapshot }, 'NOT_FOUND'>>;
+  getSessionRuntimeConfiguration(params: { targetSessionId: string }): Promise<
+    ControlResult<SessionRuntimeConfigurationResult, SessionRuntimeConfigurationErrorCode>
+  >;
+  setSessionRuntime(params: {
+    targetSessionId: string;
+    expectedGeneration: number;
+    patch: SessionRuntimeConfigurationPatch;
+  }): Promise<ControlResult<SessionRuntimeConfigurationResult & {
+    generation: number;
+    status: 'applied' | 'deferred';
+    effectiveBoundary: 'next_send' | 'immediate';
+  }, SessionRuntimeConfigurationErrorCode>>;
 }
 
 function requireCallerSession(deps: SessionControlDeps): string | null {
@@ -314,6 +350,59 @@ export function registerStopSessionTurnTool(
   });
 }
 
+function runtimeProfilePayload(profile: SessionRuntimeConfigurationProfile) {
+  return { harness: profile.agentKind, model: profile.model, provider: profile.providerId,
+    effort: profile.effort, fast: profile.fastMode };
+}
+
+function runtimeConfigurationPayload(configuration: SessionRuntimeConfigurationResult) {
+  return {
+    runtime_generation: configuration.runtimeGeneration,
+    ...runtimeProfilePayload(configuration.configuration),
+    pending_mutation: configuration.pendingMutation
+      ? runtimeProfilePayload(configuration.pendingMutation.profile) : null,
+    recovery_required: configuration.recoveryRequired,
+  };
+}
+
+export function registerSetSessionRuntimeTool(registry: XdtHelperToolRegistry, deps: SessionControlDeps): void {
+  registry.register({
+    name: 'set_session_runtime',
+    category: 'control',
+    description: '原子修改目标会话的 harness/model/provider/effort/Fast。先 get_session_runtime，再用 runtime_generation 作为 expected_generation；' +
+      '配置被其他窗口或控制端改动时返回 CONFLICT，必须重新读取。patch 只填要修改的字段，切换 harness 必须提供 model，运行中跨引擎切换返回 SESSION_BUSY。' +
+      'AWB / SSH 项目只使用 Server 模型目录，同引擎选择在下一次发送时生效；跨引擎沿用现有交接。' +
+      '同引擎 patch 保留已有 pending_mutation；存在待生效意图时 status=deferred，请同时检查当前配置与 pending_mutation。',
+    inputShape: {
+      session_id: z.string().min(1),
+      expected_generation: z.number().int().nonnegative(),
+      patch: z.object({
+        harness: z.enum(['claude-code', 'codex', 'pi']).optional(),
+        model: z.string().min(1).optional(),
+        provider: z.string().min(1).nullable().optional(),
+        effort: z.enum(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']).nullable().optional(),
+        fast: z.boolean().optional(),
+      }).strict().refine((patch) => Object.keys(patch).length > 0, 'patch 不能为空。')
+        .refine((patch) => !patch.harness || !!patch.model, 'harness 必须连同 model 提供。'),
+    },
+    handler: async ({ session_id, expected_generation, patch }) => {
+      const result = await deps.setSessionRuntime({
+        targetSessionId: session_id, expectedGeneration: expected_generation,
+        patch: {
+          ...(patch.harness !== undefined ? { harness: patch.harness } : {}),
+          ...(patch.model !== undefined ? { model: patch.model } : {}),
+          ...(patch.provider !== undefined ? { providerId: patch.provider } : {}),
+          ...(patch.effort !== undefined ? { effort: patch.effort } : {}),
+          ...(patch.fast !== undefined ? { fastMode: patch.fast } : {}),
+        },
+      });
+      if (!result.ok) return mapControlFailure(result);
+      return okPayload({ session_id, ...runtimeConfigurationPayload(result), generation: result.generation,
+        status: result.status, effective_boundary: result.effectiveBoundary });
+    },
+  });
+}
+
 export function registerGetSessionRuntimeTool(
   registry: XdtHelperToolRegistry,
   deps: SessionControlDeps,
@@ -323,17 +412,21 @@ export function registerGetSessionRuntimeTool(
     category: 'control',
     description:
       '只读查询任意一条会话的统一状态(本客户端侧栏里的,含 AWB / SSH 项目会话)：记录生命周期、运行/等待/正常结束/出错结束、标题工作流语义、' +
-      '开始时间、最后活动时间、动作摘要和优雅停止状态；' +
+      '开始时间、最后活动时间、动作摘要和优雅停止状态；同时返回 harness/model/provider/effort/Fast、待生效意图和 runtime_generation，' +
+      '修改配置前必须先读取 runtime_generation。' +
       '不返回提示词正文、工具参数或凭证。',
     inputShape: {
       session_id: z.string().min(1).describe('目标 session id。'),
     },
     handler: async ({ session_id }) => {
+      const configuration = await deps.getSessionRuntimeConfiguration({ targetSessionId: session_id });
+      if (!configuration.ok) return mapControlFailure(configuration);
       const result = await deps.getSessionRuntime({ targetSessionId: session_id });
       if (!result.ok) return mapControlFailure(result);
       const runtime = result.runtime;
       return okPayload({
         session_id,
+        ...runtimeConfigurationPayload(configuration),
         phase: runtime.phase,
         active: runtime.phase === 'running' || runtime.phase === 'needs-interaction',
         record_status: runtime.recordStatus ?? null,

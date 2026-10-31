@@ -64,10 +64,10 @@ export {
   type SteerFallbackReason,
 } from './send_to_worker.js';
 export {
-  registerListWorkerQueueTool,
-  type ListWorkerQueueDeps,
+  registerGetWorkerQueueStatusTool,
+  type GetWorkerQueueStatusDeps,
   type WorkerQueuedMessageEntry,
-} from './list_worker_queue.js';
+} from './get_worker_queue_status.js';
 export {
   registerUpdateQueuedMessageTool,
   type QueuedMessageControlErrorCode,
@@ -124,6 +124,11 @@ export {
   registerMoveSessionQueuedMessageTool,
   registerStopSessionTurnTool,
   registerGetSessionRuntimeTool,
+  registerSetSessionRuntimeTool,
+  type SessionRuntimeConfigurationProfile,
+  type SessionRuntimeConfigurationResult,
+  type SessionRuntimeConfigurationPatch,
+  type SessionRuntimeConfigurationErrorCode,
   type SessionControlDeps,
   type SessionQueueControlErrorCode,
   type SessionQueueSteerReason,
@@ -165,3 +170,6 @@ export {
   listCapabilityIndex,
 } from './capabilities.js';
 export type { CapabilityEntry } from './capabilities.js';
+
+export { registerMergeQueuedMessagesTool, type MergeQueuedMessagesDeps } from './merge_queued_messages.js';
+export { registerUpdateWorkerTool, type UpdateWorkerDeps } from './update_worker.js';

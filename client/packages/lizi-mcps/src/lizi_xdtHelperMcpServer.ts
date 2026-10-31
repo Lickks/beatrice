@@ -58,6 +58,7 @@ import {
   registerSteerSessionTool,
   registerStopSessionTurnTool,
   registerGetSessionRuntimeTool,
+  registerSetSessionRuntimeTool,
   registerGetChatHistoryTool,
   registerSearchChatHistoryTool,
 } from './xdt-helper/index.js';
@@ -355,6 +356,7 @@ export function createXdtHelperMcpServer(
     registerSteerSessionTool(registry, controlDeps);
     registerStopSessionTurnTool(registry, controlDeps);
     registerGetSessionRuntimeTool(registry, controlDeps);
+    registerSetSessionRuntimeTool(registry, controlDeps);
   }
   if (deps.sessionTags) {
     registerSessionTagTools(registry, {

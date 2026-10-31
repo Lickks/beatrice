@@ -506,6 +506,27 @@ describe('collab send outcome semantics', () => {
     expect(mockState.collabService.listSessionQueuedCounts).toHaveBeenCalledWith(['session-1']);
   });
 
+  it('forwards runtime CAS getter and setter through the production provider boundary', async () => {
+    const getSessionRuntimeConfiguration = vi.fn().mockResolvedValue({ ok: true, runtimeGeneration: 3 });
+    const setSessionRuntime = vi.fn().mockResolvedValue({ ok: false, errorCode: 'CONFLICT', message: 'refresh' });
+    mockState.collabService = createCollabService({ getSessionRuntimeConfiguration, setSessionRuntime });
+    createDesktopMcpProviders({
+      getMakerMemoryManager: vi.fn(), lspPool: {} as never,
+      pluginRegistry: { isEnabled: () => true } as never, invokeRemote: vi.fn(),
+    });
+    const control = (mockState.capturedProvidersConfig?.xdtHelper as {
+      sessionControl: {
+        getSessionRuntimeConfiguration(params: { targetSessionId: string }): Promise<unknown>;
+        setSessionRuntime(params: { targetSessionId: string; expectedGeneration: number; patch: { model: string } }): Promise<unknown>;
+      };
+    }).sessionControl;
+    await expect(control.getSessionRuntimeConfiguration({ targetSessionId: 'target' })).resolves.toEqual({ ok: true, runtimeGeneration: 3 });
+    const request = { targetSessionId: 'target', expectedGeneration: 3, patch: { model: 'new' } };
+    await expect(control.setSessionRuntime(request)).resolves.toEqual({ ok: false, errorCode: 'CONFLICT', message: 'refresh' });
+    expect(getSessionRuntimeConfiguration).toHaveBeenCalledWith({ targetSessionId: 'target' });
+    expect(setSessionRuntime).toHaveBeenCalledWith(request);
+  });
+
   it('preserves retryable host-readiness errors at the beatrice_helper control boundary', async () => {
     mockState.collabService = createCollabService({
       listSessionQueue: vi.fn().mockRejectedValue(new Error('DbClient not ready')),

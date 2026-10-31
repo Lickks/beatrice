@@ -380,6 +380,8 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
         steerSession: wrap((service, params) => service.steerSession(params)),
         stopSessionTurn: wrap((service, params) => service.stopSessionTurn(params)),
         getSessionRuntime: wrap((service, params) => service.getSessionRuntime(params)),
+        getSessionRuntimeConfiguration: wrap((service, params) => service.getSessionRuntimeConfiguration(params)),
+        setSessionRuntime: wrap((service, params) => service.setSessionRuntime(params)),
       },
       // agent 自助打标签:与 sessionControl 同一放行口径(control/handoff 全部类目
       // 对 AWB / SSH 会话照常注册，见 59b61f6a2)，'update' / 'delete' 会动到别的
@@ -513,6 +515,10 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
       listWorkers: wrap((s, params) => s.listWorkers(params)),
       switchFocus: wrap((s, params) => s.switchFocus(params)),
       sendToWorker: wrap((s, params) => s.sendToWorker(params)),
+      getWorkerQueueStatus: wrap((s, params) => s.getWorkerQueueStatus(params)),
+      interruptWorker: wrap((s, params) => s.interruptWorker(params)),
+      mergeWorkerQueuedMessages: wrap((s, params) => s.mergeWorkerQueuedMessages(params)),
+      updateWorker: wrap((s, params) => s.updateWorker(params)),
       listWorkerQueuedMessages: wrap((s, params) => s.listWorkerQueuedMessages(params)),
       updateWorkerQueuedMessage: wrap((s, params) => s.updateWorkerQueuedMessage(params)),
       cancelWorkerQueuedMessage: wrap((s, params) => s.cancelWorkerQueuedMessage(params)),

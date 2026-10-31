@@ -69,7 +69,7 @@ export function registerSteerQueuedMessageTool(
       queued_message_id: z
         .string()
         .min(1)
-        .describe('要转插话的排队消息 id(来自排队回传或 list_worker_queue)'),
+        .describe('要转插话的排队消息 id(来自排队回传或 get_worker_queue_status)'),
     },
     handler: async ({ worker_id, queued_message_id }) => {
       const ctx = deps.getSessionContext?.();
