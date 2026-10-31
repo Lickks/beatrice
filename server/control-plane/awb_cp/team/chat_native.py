@@ -279,6 +279,31 @@ def native_turns(events, run_id, context):
     return []
 
 
+def update_native_turns(context, fresh):
+    """Maintain node-declared boundaries in O(batch + turns), without reading objects per delta."""
+    turns = [dict(turn) for turn in context.get("native_turns", [])]
+    pending = list(context.get("native_pending_users", []))
+    for envelope in fresh:
+        raw = envelope["event"]
+        if envelope["direction"] == "outbound" and (raw.get("type") == "user" and
+                not raw.get("parent_tool_use_id") or raw.get("method") == "turn/start"):
+            pending.append({"seq": envelope["seq"], "uuid": raw.get("uuid")})
+        if raw.get("type") == "team_native_turn_started":
+            turn_id = raw.get("native_turn_id")
+            if any(turn["turn_id"] == turn_id for turn in turns):
+                continue
+            user = next((item for item in pending if item.get("uuid") == turn_id), pending[0] if pending else None)
+            if user:
+                pending.remove(user)
+            turns.append({"turn_id": turn_id, "user_seq": user["seq"] if user else None,
+                          "completed_seq": None, "before": raw.get("file_snapshot"), "after": None})
+        elif raw.get("type") == "team_native_turn_completed":
+            target = next((turn for turn in reversed(turns) if turn["turn_id"] == raw.get("native_turn_id")), None)
+            if target:
+                target.update(completed_seq=envelope["seq"], after=raw.get("file_snapshot"))
+    return {**context, "native_turns": turns, "native_pending_users": pending}
+
+
 def resolve_anchor(ctx, session, chat_id, command):
     anchor = command["anchor"]
     history = branch_events(all_events(ctx, session, chat_id))
@@ -359,6 +384,63 @@ def resolve_anchor(ctx, session, chat_id, command):
     return normalized
 
 
+def fork_history(ctx, session, chat_id, anchor):
+    """Include host metadata completing the selected native turn, never later SDK prose."""
+    visible = branch_events(all_events(ctx, session, chat_id))
+    history = [e for e in visible if e["seq"] <= anchor["seq"]]
+    if anchor["mode"] != "after":
+        return history
+    selected_run = session.get(tm.TeamRun, anchor["run_id"])
+    turns = native_turns(visible, selected_run.id, selected_run.context_json or {})
+    target = next((t for t in turns if t["user_seq"] is not None and t["user_seq"] < anchor["seq"] and
+                   t["completed_seq"] is not None and anchor["seq"] <= t["completed_seq"]), None)
+    if target is None:
+        return history
+    first_registration = set()
+    for e in visible:
+        event = e["event"]
+        if e["run_id"] != anchor["run_id"] or e["seq"] <= anchor["seq"]:
+            continue
+        if (event.get("method") == "turn/diff/updated" and selected_run.engine == "codex" and
+                (event.get("params") or {}).get("threadId") == _root_thread(visible, anchor["run_id"]) and
+                (event.get("params") or {}).get("turnId") == target["turn_id"]):
+            history.append(e)
+            continue
+        if event.get("native_turn_id") != target["turn_id"]:
+            continue
+        if event.get("type") in {"team_native_turn_completed", "team_turn_change_set"}:
+            history.append(e)
+        elif event.get("type") == "team_turn_change_state" and not event.get("command_id"):
+            if event["record_id"] not in first_registration:
+                history.append(e)
+                first_registration.add(event["record_id"])
+    return sorted(history, key=lambda e: e["seq"])
+
+
+def resolve_turn_change(ctx, session, chat, body):
+    """Select only node-registered capabilities on this chat's visible branch."""
+    selected = body.get("change_set")
+    if (not isinstance(selected, dict) or set(selected) != {"run_id", "native_turn_id"} or
+            any(not isinstance(value, str) or not value for value in selected.values())):
+        raise TeamError("change_set requires run_id and native_turn_id", "team_turn_change_invalid")
+    history = branch_events(all_events(ctx, session, chat.id))
+    matches = [e for e in history if e["run_id"] == selected["run_id"] and
+               e["event"].get("type") == "team_turn_change_state" and
+               e["event"].get("native_turn_id") == selected["native_turn_id"]]
+    if not matches:
+        raise TeamNotFound("registered turn changes not found", "team_turn_change_not_found")
+    state = matches[-1]["event"]
+    if not state.get("is_reversible"):
+        raise TeamConflict("turn changes are not reversible", "team_turn_change_unsupported")
+    if state.get("workspace_state") != body.get("expected_state"):
+        raise TeamConflict("turn change state changed", "team_turn_change_wrong_state")
+    run = session.get(tm.TeamRun, selected["run_id"])
+    if run is None or run.chat_id != chat.id:
+        raise TeamNotFound("turn run not found", "team_turn_change_not_found")
+    return run, {"record_id": state["record_id"], "digest": state["digest"],
+                 "native_turn_id": selected["native_turn_id"]}
+
+
 def anchor_mode(ctx, session, chat_id, command):
     return resolve_anchor(ctx, session, chat_id, command)["mode"]
 
@@ -421,9 +503,14 @@ class NativeChatService:
                               "event": item["event"], "created_at": item["created_at"]})
             _write_batch(self.ctx, session, chat, run, fresh)
             if fresh:
-                history = all_events(self.ctx, session, chat.id)
-                run.context_json = {**(run.context_json or {}),
-                                    "native_turns": native_turns(history, run.id, run.context_json or {})}
+                if any(e["event"].get("type") == "team_turn_change_state" and (
+                        not isinstance(e["event"].get("record_id"), str) or
+                        not isinstance(e["event"].get("digest"), str) or
+                        len(e["event"]["record_id"]) != 64 or len(e["event"]["digest"]) != 64 or
+                        e["event"].get("workspace_state") not in {"applied", "undone"} or
+                        type(e["event"].get("is_reversible")) is not bool) for e in fresh):
+                    raise TeamError("invalid node turn change registration", "team_turn_change_invalid_identity")
+                run.context_json = update_native_turns(run.context_json or {}, fresh)
             interactions = body.get("interactions", [])
             if not isinstance(interactions, list):
                 raise TeamError("interactions must be an array")
@@ -466,8 +553,13 @@ class NativeChatService:
         if type(body.get("expected_revision")) is not int or body["expected_revision"] != chat.revision:
             raise TeamConflict("chat revision changed", "team_chat_revision_conflict")
         kind = body.get("type")
-        if kind not in {"reply", "edit_resend", "rollback", "fork"}:
+        if kind not in {"reply", "edit_resend", "rollback", "fork", "turn_change"}:
             raise TeamError("invalid chat command type")
+        if kind == "turn_change":
+            if (set(body) != {"type", "request_id", "expected_revision", "change_set", "action", "expected_state"} or
+                    body.get("action") not in {"undo", "reapply"} or
+                    body.get("expected_state") != ("applied" if body.get("action") == "undo" else "undone")):
+                raise TeamError("invalid turn change command", "team_turn_change_invalid")
         if session.scalar(select(tm.TeamChatCommand.id).where(tm.TeamChatCommand.chat_id == chat.id,
                 tm.TeamChatCommand.status == "pending", tm.TeamChatCommand.type != "reply")):
             raise TeamConflict("a chat control command is pending", "team_chat_command_pending")
@@ -480,6 +572,11 @@ class NativeChatService:
             if not isinstance(body.get("response"), dict):
                 raise TeamError("response must be a native response object")
             run = session.get(tm.TeamRun, interaction.run_id)
+        elif kind == "turn_change":
+            run, _ = resolve_turn_change(self.ctx, session, chat, body)
+            if session.scalar(select(tm.TeamRun.id).where(tm.TeamRun.chat_id == chat.id,
+                    tm.TeamRun.status.in_(("queued", "deferred", "dispatched", "running", "waiting_local_directory")))):
+                raise TeamConflict("wait for the running turn to finish", "team_turn_change_busy")
         else:
             anchor = body.get("anchor")
             if not isinstance(anchor, dict) or not isinstance(anchor.get("session_id"), str) or not anchor["session_id"]:
@@ -542,7 +639,9 @@ class NativeChatService:
             command = dict(row.body_json)
             command["run"] = {**(run.context_json or {})["chat_dispatch"],
                               "generation": row.generation, "chat_revision": row.revision}
-            if row.type != "reply":
+            if row.type == "turn_change":
+                _, command["record"] = resolve_turn_change(self.ctx, session, chat, row.body_json)
+            elif row.type != "reply":
                 command["anchor"] = resolve_anchor(self.ctx, session, chat.id, row.body_json)
             if row.type == "reply":
                 interaction = session.get(tm.TeamChatInteraction, command["interaction_id"])
@@ -567,6 +666,14 @@ class NativeChatService:
                             if snapshot and snapshot not in snapshots:
                                 snapshots.append(snapshot)
                 command["history_snapshots"] = snapshots
+                inherited = fork_history(self.ctx, session, chat.id, command["anchor"])
+                patches = {}
+                for envelope in inherited:
+                    event = envelope["event"]
+                    if event.get("type") == "team_turn_change_state":
+                        patches[event["record_id"]] = {k: event[k] for k in ("record_id", "digest", "native_turn_id")}
+                command["history_patches"] = list(patches.values())
+                command["history_media"] = [e["event"] for e in inherited if e["event"].get("type") == "team_media"]
             out.append({"type": "chat_command", "command_id": row.id, "run_id": run.id,
                         "chat_id": chat.id, "generation": row.generation, "revision": row.revision,
                         "command": command})
@@ -613,6 +720,22 @@ class NativeChatService:
             _publish(session, chat, "chat:interaction", interaction_view(interaction))
             return
         runs = self.ctx.services["runs"]
+        if row.type == "turn_change":
+            _, identity = resolve_turn_change(self.ctx, session, chat, row.body_json)
+            expected = "undone" if row.body_json["action"] == "undo" else "applied"
+            if (any(result.get(k) != value for k, value in identity.items()) or
+                    result.get("workspace_state") != expected or result.get("command_id") != row.id or
+                    result.get("type") != "team_turn_change_state"):
+                raise TeamError("node ACK does not match registered turn changes", "team_turn_change_invalid_identity")
+            run = session.get(tm.TeamRun, row.run_id)
+            last = int(session.scalar(select(func.max(tm.TeamChatEventBatch.last_run_seq)).where(
+                tm.TeamChatEventBatch.run_id == run.id)) or 0)
+            _write_batch(self.ctx, session, chat, run, [{"chat_id": chat.id, "run_id": run.id,
+                "engine": run.engine, "run_seq": last + 1, "generation": chat.generation,
+                "direction": "inbound", "created_at": iso(), "event": result}])
+            chat.revision += 1
+            chat.updated_at = iso()
+            return
         anchor = resolve_anchor(self.ctx, session, chat.id, row.body_json)
         if row.type == "fork":
             target_id = row.result_json["target_chat_id"]
@@ -623,9 +746,10 @@ class NativeChatService:
             target = locked_chat(session, target_id)
             target.session_id = sid
             target.work_dir = result.get("work_dir")
-            target.resume_anchor_json = resume_anchor or {"session_id": sid}
-            history = [dict(e) for e in branch_events(all_events(self.ctx, session, chat.id))
-                       if e["seq"] <= anchor["seq"]]
+            target.chat_temp_dir = result.get("chat_temp_dir")
+            target.resume_anchor_json = {**(resume_anchor or {"session_id": sid}),
+                                         "workspace_spec": result.get("workspace_spec")}
+            history = [dict(e) for e in fork_history(self.ctx, session, chat.id, anchor)]
             selected_runs = {e["run_id"] for e in history}
             run_map = {source_id: new_id("trn") for source_id in selected_runs}
             seq_map = {e["seq"]: index for index, e in enumerate(history, 1)}
@@ -669,10 +793,10 @@ class NativeChatService:
                 dispatch.update(run_id=cloned_id, chat_id=target.id, generation=target.generation,
                                 chat_revision=target.revision, resume={"session_id": sid, "work_dir": target.work_dir,
                                                                     "resume_anchor": target.resume_anchor_json})
-                workspace = dict(dispatch.get("workspace") or {})
-                if workspace.get("type") == "scratch":
-                    workspace["workspace"] = "team-chat-" + target.id[-12:]
-                dispatch["workspace"] = workspace
+                workspace = result.get("workspace_spec")
+                if not isinstance(workspace, dict) or workspace.get("type") not in {"scratch", "ssh"}:
+                    raise TeamError("fork ACK requires an independent workspace specification")
+                dispatch["workspace"] = dict(workspace)
                 values.update(id=cloned_id, chat_id=target.id, session_id=sid, status="completed",
                               work_dir=target.work_dir, node_session_id=None, lock_key=None,
                               context_json={**(source.context_json or {}), "generation": target.generation,
@@ -685,13 +809,29 @@ class NativeChatService:
                 session.add(tm.TeamRun(**values))
                 run_map[source_id] = cloned_id
             session.flush()
+            copied_run_seqs = {}
             for envelope in history:
                 event = dict(envelope["event"])
                 if event.get("type") in {"team_native_turn_started", "team_native_turn_completed"}:
                     event["file_snapshot"] = copied_snapshot(event.get("file_snapshot"))
+                if event.get("type") == "team_turn_change_state":
+                    pair = next((p for p in result.get("patch_map", []) if
+                                 p.get("source", {}).get("record_id") == event.get("record_id")), None)
+                    if pair is None:
+                        raise TeamError("fork ACK is missing a target-owned patch record")
+                    event = dict(pair["event"])
+                if event.get("type") == "team_media":
+                    pair = next((p for p in result.get("media_map", []) if p.get("source") == event), None)
+                    if pair is None:
+                        raise TeamError("fork ACK is missing a target-owned media copy")
+                    event = {**pair["event"], "source_path": event["source_path"]}
+                if event.get("type") == "team_turn_change_set":
+                    event["cwd"] = target.work_dir
                 envelope["event"] = event
                 envelope["chat_id"] = target.id
                 envelope["run_id"] = run_map.get(envelope["run_id"], envelope["run_id"])
+                copied_run_seqs[envelope["run_id"]] = copied_run_seqs.get(envelope["run_id"], 0) + 1
+                envelope["run_seq"] = copied_run_seqs[envelope["run_id"]]
                 envelope["generation"] = target.generation
                 _write_batch(self.ctx, session, target, SimpleNamespace(id=envelope["run_id"]), [envelope])
             for message in session.scalars(select(tm.TeamChatMessage).where(
@@ -722,7 +862,9 @@ class NativeChatService:
                       "anchor_run_id": row.run_id, "mode": mode}}])
         chat.session_id = result.get("session_id") or anchor["session_id"]
         chat.work_dir = result.get("work_dir") or chat.work_dir
-        chat.resume_anchor_json = result.get("resume_anchor") or anchor
+        previous_workspace = (chat.resume_anchor_json or {}).get("workspace_spec")
+        chat.resume_anchor_json = {**(result.get("resume_anchor") or anchor),
+                                  **({"workspace_spec": previous_workspace} if previous_workspace else {})}
         provenance = {"session_id": chat.session_id, "engine": run.engine, "generation": chat.generation,
                       "revision": chat.revision, "source_run_id": run.id, "command_id": row.id}
         result["session_provenance"] = provenance

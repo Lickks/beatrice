@@ -149,6 +149,12 @@ def test_files_ticket_is_creator_only_scoped_and_distinct_audience():
 
 
 def ack_command(h, command, result):
+    if result.get("target_chat_id"):
+        target = result["target_chat_id"]
+        result = {"work_dir": "/fork-workspaces/" + target,
+                  "chat_temp_dir": "/operators/employee/tmp/chats/" + target,
+                  "workspace_spec": {"type": "scratch", "workspace": "team-chat-" + target[-12:]},
+                  **result}
     r = h.client.post("/team/node/v1/poll", json={"runs": [], "command_results": [
         {"command_id": command["command_id"], "status": "completed", "result": result}]},
         headers=h.default_node["headers"])

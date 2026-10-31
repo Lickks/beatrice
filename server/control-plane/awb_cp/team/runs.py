@@ -833,6 +833,10 @@ class RunService:
                 identifier = f"{space.issue_prefix}-{issue.number}" if space else str(issue.number)
         elif run.chat_id:
             chat = session.get(tm.TeamChat, run.chat_id)
+            inherited = (chat.resume_anchor_json or {}).get("workspace_spec") if chat else None
+            if inherited:
+                return {**inherited, "mode": "in_place", "lock": "chat-fork:" + chat.id,
+                        "memory_scope": "ssh:awb:awb://" + inherited["workspace"]}
             project_id = chat.project_id if chat else None
         elif run.kind == "goal" and run.goal_id:
             # 目标跨项目：复盘在负责人自己的一个工作区里做，用工具看任务和资源，不进任何项目目录

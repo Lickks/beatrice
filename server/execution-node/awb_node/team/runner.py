@@ -240,6 +240,9 @@ class RawEventSink(MessageSink):
         self._raw_finished = False
         self.capture_files: Callable[[str, str], Any] | None = None
         self.register_files: Callable[[dict, str], dict] | None = None
+        self.register_patch: Callable[[str, str, list[str]], dict] | None = None
+        self._native_diffs: dict[str, str] = {}
+        self._root_thread: str | None = None
         self.turn_changes: Any = None
         self.make_turn_changes: Callable[[], Any] | None = None
         self._native_pending: list[tuple[Any, Any]] = []
@@ -282,6 +285,10 @@ class RawEventSink(MessageSink):
             changes = collector.complete(turn_id, before, after)
             if changes is not None:
                 self.raw_event(changes)
+                if self.register_patch:
+                    self.raw_event(self.register_patch(turn_id, changes["diff"], changes["incompleteReasons"]))
+        elif self.register_patch and turn_id in self._native_diffs:
+            self.raw_event(self.register_patch(turn_id, self._native_diffs.pop(turn_id), []))
         if self._active_native_turn == turn_id:
             self._active_native_turn = next(iter(self._native_collectors), None)
             self.turn_changes = self._native_collectors.get(self._active_native_turn)
@@ -295,6 +302,14 @@ class RawEventSink(MessageSink):
 
         if self.turn_changes is not None and not str(event.get("type", "")).startswith("team_"):
             self.turn_changes.observe(event)
+        if self.payload["engine"] == "codex":
+            params = event.get("params") or {}
+            if direction == "outbound" and event.get("method") == "turn/start":
+                self._root_thread = params.get("threadId")
+            if (direction == "inbound" and event.get("method") == "turn/diff/updated" and
+                    params.get("threadId") == self._root_thread and
+                    isinstance(params.get("turnId"), str) and isinstance(params.get("diff"), str)):
+                self._native_diffs[params["turnId"]] = params["diff"]
         with self._lock:
             if self._raw_finished:
                 return
@@ -421,6 +436,16 @@ class RunExecution(threading.Thread):
     # -- 执行 --
 
     def run(self) -> None:
+        self._workspace_guard = None
+        try:
+            self._run()
+        finally:
+            if self._workspace_guard is not None:
+                self._workspace_guard.__exit__(None, None, None)
+                self._workspace_guard = None
+            self.status = "finished"
+
+    def _run(self) -> None:
         sink = RawEventSink(self.runner.cp, self.payload) if self.payload.get("chat_id") else MessageSink(self.runner.cp, self.run_id)
         self.sink = sink
         result: TurnResult | None = None
@@ -430,9 +455,20 @@ class RunExecution(threading.Thread):
         op = None
         prepared: dict[str, Any] = {}
         gc_dir: str | None = None
+        workspace_guard = None
         try:
             op = self.runner.operator_for(self.payload)
             gc_dir = self.runner.gc.enter(op, self.payload)
+            from awb_node.team.turn_patches import workspace_lock
+            lock_payload = dict(self.payload)
+            inherited = (((lock_payload.get("resume") or {}).get("resume_anchor") or {}).get("workspace_spec"))
+            if inherited:
+                lock_payload["workspace"] = inherited
+            workspace_guard = workspace_lock(str(gc.task_dir(op, lock_payload)))
+            workspace_guard.__enter__()
+            self._workspace_guard = workspace_guard
+            if self.cancelled.is_set():
+                raise EngineError("stopped", "cancelled")
             prepared = self.runner.prepare_workspace(op, self.payload)
             cwd, branch = prepared["cwd"], prepared.get("branch")
             sink.work_dir = cwd
@@ -449,6 +485,8 @@ class RunExecution(threading.Thread):
                         kind="turn-start", anchor=anchor)
                     return {**snapshot, "commit": registered["commit"], "anchor_id": anchor}
                 sink.register_files = register_files
+                sink.register_patch = lambda native_id, patch, reasons: self.runner.patch_store.register(
+                    op, cwd, self.payload, native_id, patch, reasons)
                 if self.payload["engine"] == "claude":
                     sink.make_turn_changes = lambda: TurnChanges(op, cwd)
             node_session_id = self.runner.create_session(op, prepared["workspace"], self.payload)
@@ -582,6 +620,8 @@ class TeamRunner:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._command_lock = threading.Lock()
+        from awb_node.team.turn_patches import TurnPatchStore
+        self.patch_store = TurnPatchStore(Path(getattr(settings, "data_dir", ".")))
         self._command_inflight: set[str] = set()
         self._command_results: dict[str, dict[str, Any]] = {}
         self._command_path = Path(getattr(settings, "data_dir", ".")) / "team-command-results.json"
@@ -687,6 +727,7 @@ class TeamRunner:
     def _chat_command(self, envelope: dict[str, Any]) -> None:
         command_id = str(envelope["command_id"])
         ack: dict[str, Any] = {"command_id": command_id, "status": "failed"}
+        workspace_guard = None
         try:
             with self._lock:
                 execution = self.executions.get(str(envelope["run_id"]))
@@ -701,6 +742,14 @@ class TeamRunner:
                     raise EngineError("chat interaction is not active", "interaction_not_pending")
                 result = execution.turn.reply(command["engine_request_id"], command.get("response"))
                 execution.sink.flush()
+            elif command["type"] == "turn_change":
+                op = self.operator_for(payload)
+                from awb_node.team.turn_patches import workspace_lock
+                workspace_guard = workspace_lock(str(gc.task_dir(op, payload)))
+                workspace_guard.__enter__()
+                prepared = self.prepare_workspace(op, payload)
+                result = self.patch_store.apply(op, prepared["cwd"], payload, command["record"],
+                    command["action"], command["expected_state"], command_id)
             else:
                 if command["type"] not in ("rollback", "fork", "edit_resend"):
                     raise EngineError("unsupported chat command", "invalid_command")
@@ -721,6 +770,9 @@ class TeamRunner:
                             if not old_run.sink.drained():
                                 raise EngineError("old raw events have not flushed", "raw_events_pending")
                 op = self.operator_for(payload)
+                from awb_node.team.turn_patches import workspace_lock
+                workspace_guard = workspace_lock(str(gc.task_dir(op, payload)))
+                workspace_guard.__enter__()
                 prepared = self.prepare_workspace(op, payload)
                 if command["type"] == "fork":
                     from awb_node.team.fork_workspace import prepare_fork_workspace, inherit_snapshots
@@ -730,6 +782,12 @@ class TeamRunner:
                         source_prepared=prepared, prepare_workspace=self.prepare_workspace)
                     prepared["snapshot_map"] = inherit_snapshots(Path(source_cwd), Path(prepared["cwd"]),
                                                                   op, payload, command)
+                    prepared["patch_map"] = self.patch_store.inherit(op, source_cwd, prepared["cwd"], payload,
+                        command["target_chat_id"], command.get("history_patches") or [])
+                    from awb_node.team.media import republish_chat_media
+                    prepared["media_map"] = republish_chat_media(op=op, source_cwd=source_cwd,
+                        target_cwd=prepared["cwd"], source_chat_id=payload["chat_id"],
+                        target_chat_id=command["target_chat_id"], source_mappings=command["history_media"]) if command.get("history_media") else []
                 req = self.build_turn_request(op, payload, cwd=prepared["cwd"],
                     node_session_id=f"team-control-{command_id}", ssh=prepared.get("ssh"))
                 req.chat_id = None
@@ -746,7 +804,10 @@ class TeamRunner:
                 result = turn.control(command)
                 if command["type"] == "fork":
                     result.update(work_dir=prepared["cwd"], target_chat_id=command.get("target_chat_id"),
-                                  snapshot_map=prepared.get("snapshot_map", []))
+                                  workspace_spec=prepared["workspace_spec"],
+                                  snapshot_map=prepared.get("snapshot_map", []),
+                                  patch_map=prepared.get("patch_map", []), media_map=prepared.get("media_map", []),
+                                  chat_temp_dir=self.prepare_chat_temp_dir(op, command["target_chat_id"]))
                     if prepared.get("file_state"):
                         result["file_state"] = prepared["file_state"]
                 if command["type"] != "fork":
@@ -760,6 +821,8 @@ class TeamRunner:
         except Exception as error:
             ack["error"] = str(error)
         finally:
+            if workspace_guard is not None:
+                workspace_guard.__exit__(None, None, None)
             with self._command_lock:
                 self._command_results[command_id] = ack
                 self._save_command_results()
@@ -870,6 +933,10 @@ class TeamRunner:
 
     def prepare_workspace(self, op: Any, payload: dict[str, Any]) -> dict[str, Any]:
         spec = payload.get("workspace") or {}
+        inherited = (((payload.get("resume") or {}).get("resume_anchor") or {}).get("workspace_spec"))
+        if inherited:
+            spec = inherited
+            payload = {**payload, "workspace": spec}
         kind = spec.get("type") or "scratch"
         name = gc.workspace_name(payload)
         self.materialize_skills(op, payload.get("skills") or [])

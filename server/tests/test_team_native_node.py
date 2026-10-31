@@ -31,6 +31,33 @@ def payload():
             'chat_revision': 3, 'employee': {'user_id': 'employee'}}
 
 
+def test_run_workspace_guard_releases_when_sink_close_raises(monkeypatch, tmp_path):
+    from awb_node.team.turn_patches import workspace_lock
+    acquired = threading.Event()
+    class BrokenSink:
+        def __init__(self, *args):
+            pass
+        def close(self):
+            raise RuntimeError("close failed")
+    runner = SimpleNamespace(cp=CP())
+    run = RunExecution(runner, payload())
+    def fail_lifecycle():
+        run._workspace_guard = workspace_lock(str(tmp_path))
+        run._workspace_guard.__enter__()
+        BrokenSink().close()
+    monkeypatch.setattr(run, "_run", fail_lifecycle)
+    with pytest.raises(RuntimeError, match="close failed"):
+        run.run()
+    def next_writer():
+        with workspace_lock(str(tmp_path)):
+            acquired.set()
+    thread = threading.Thread(target=next_writer, daemon=True)
+    thread.start()
+    thread.join(2)
+    assert acquired.is_set()
+    assert run.status == "finished"
+
+
 class Sink:
     def __init__(self):
         self.raw = []
@@ -303,7 +330,7 @@ def test_production_run_wrapper_reports_start_raw_finish_then_complete(monkeypat
     runner = SimpleNamespace(cp=cp, ccmgr=None, codex=None,
         gc=SimpleNamespace(enter=lambda *a: '/w', leave=lambda *a: None),
         store=SimpleNamespace(bind_usage_session=lambda *a: None),
-        operator_for=lambda _: SimpleNamespace(id='op'),
+        operator_for=lambda _: SimpleNamespace(id='op', personal_root='/op'),
         prepare_workspace=lambda *a: {'cwd': '/w', 'workspace': 'ws'},
         prepare_chat_temp_dir=lambda *a: '/op/tmp/chats/chat-1',
         capture_chat_files=lambda *a: None,
@@ -584,7 +611,7 @@ def test_controls_stop_all_chat_runs_but_fork_keeps_source(monkeypatch, tmp_path
             actions.append(('cancel', self.payload['run_id']))
 
     runner.executions = {'run-1': Execution('run-1'), 'run-2': Execution('run-2')}
-    runner.operator_for = lambda _: SimpleNamespace()
+    runner.operator_for = lambda _: SimpleNamespace(personal_root='/op')
     runner.prepare_workspace = lambda *a: {'cwd': '/w'}
     runner.build_turn_request = lambda *a, **kw: TurnRequest(session_key='original', cwd='/w', model='m',
         prompt='no resend', brief='', env={}, mcp_servers={})
@@ -593,10 +620,12 @@ def test_controls_stop_all_chat_runs_but_fork_keeps_source(monkeypatch, tmp_path
     if kind == 'fork':
         from awb_node.team import fork_workspace
         monkeypatch.setattr(fork_workspace, 'prepare_fork_workspace', lambda **kwargs: {
-            'cwd': '/target-workspace', 'workspace': 'target', 'file_state': 'snapshot'})
+            'cwd': '/target-workspace', 'workspace': 'target', 'file_state': 'snapshot',
+            'workspace_spec': {'type': 'scratch', 'workspace': 'target'}})
+        runner.prepare_chat_temp_dir = lambda *a: '/op/tmp/chats/target-chat'
     runner._chat_command({'command_id': 'command', 'run_id': 'run-1', 'chat_id': 'chat-1', 'generation': 'gen-1',
-        'revision': 3, 'command': {'type': kind, 'anchor': {}}})
-    assert runner._command_results['command']['status'] == 'completed'
+        'revision': 3, 'command': {'type': kind, 'anchor': {}, 'target_chat_id': 'target-chat'}})
+    assert runner._command_results['command']['status'] == 'completed', runner._command_results['command']
     assert actions[-1] == ('control', 'team-control-command')
     cancellations = [run_id for action, run_id in actions if action == 'cancel']
     assert cancellations == ([] if kind == 'fork' else ['run-1', 'run-2'])
@@ -625,7 +654,7 @@ def test_run_reports_actual_end_snapshot_or_failure(monkeypatch, engine, capture
 
     runner = SimpleNamespace(cp=cp, ccmgr=None, codex=None,
         gc=SimpleNamespace(enter=lambda *a: '/w', leave=lambda *a: None),
-        store=SimpleNamespace(bind_usage_session=lambda *a: None), operator_for=lambda _: SimpleNamespace(),
+        store=SimpleNamespace(bind_usage_session=lambda *a: None), operator_for=lambda _: SimpleNamespace(personal_root='/op'),
         prepare_workspace=lambda *a: {'cwd': '/w', 'workspace': 'ws'},
         prepare_chat_temp_dir=lambda *a: '/op/tmp/chats/chat-1', capture_chat_files=capture,
         create_session=lambda *a: 'node', ensure_quota=lambda *a: None,
@@ -643,7 +672,7 @@ def test_after_rollback_restores_end_snapshot_for_both_engines(monkeypatch, tmp_
     from awb_node.team import runner as mod
 
     runner = TeamRunner(settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
-    runner.operator_for = lambda _: SimpleNamespace()
+    runner.operator_for = lambda _: SimpleNamespace(personal_root='/op')
     runner.prepare_workspace = lambda *a: {'cwd': '/w'}
     runner.build_turn_request = lambda *a, **kw: TurnRequest(session_key='run', cwd='/w', model='m',
         prompt='', brief='', env={}, mcp_servers={})
@@ -677,7 +706,7 @@ def test_control_uses_current_cp_generation_for_retained_ancestor_run(monkeypatc
     runner = TeamRunner(settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
     ancestor = SimpleNamespace(payload=payload(), sink=None, is_alive=lambda: False)
     runner.executions['run-1'] = ancestor
-    runner.operator_for = lambda _: SimpleNamespace()
+    runner.operator_for = lambda _: SimpleNamespace(personal_root='/op')
     runner.prepare_workspace = lambda *a: {'cwd': '/w'}
     runner.build_turn_request = lambda *a, **kw: TurnRequest(session_key='run', cwd='/w', model='m',
         prompt='', brief='', env={}, mcp_servers={})
