@@ -89,7 +89,7 @@ class SnapshotExportTests(unittest.TestCase):
 
     def test_export_only_writes_selected_blob_using_operator_git(self):
         entries = fork._registered_snapshot(self.source, self.op, self.payload, self.command)
-        with patch.object(fork.os, "dup", return_value=51), patch.object(fork.os, "close"), \
+        with patch.object(fork, "os", SimpleNamespace(dup=lambda fd: 51, close=lambda fd: None)), \
                 patch.object(fork, "_write_file") as write, \
                 patch.object(savepoints, "_run_ok", wraps=savepoints._run_ok) as run:
             fork._export_snapshot(self.source, self.op, 50, entries, 101, 102)
