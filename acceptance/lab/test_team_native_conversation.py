@@ -260,21 +260,51 @@ def assistant_text(rows: list[dict[str, Any]], rid: str, engine: str) -> str:
     return "\n".join(texts)
 
 
-def anchor_from(rows: list[dict[str, Any]], engine: str, session_id: str) -> dict[str, Any]:
+def anchor_from(rows: list[dict[str, Any]], engine: str, session_id: str,
+                kind: str = "user") -> dict[str, Any]:
+    """从公共原始根事件选消息；用户保留前一完成轮，助手保留自身完成轮。"""
+    assert kind in {"user", "assistant"}
     if engine == "claude":
-        users = [r for r in rows if r["event"].get("type") == "user"
-                 and r["event"].get("uuid") and isinstance((r["event"].get("message") or {}).get("content"), str)]
+        users = [r for r in rows if r["direction"] == "outbound"
+                 and r["event"].get("type") == "user" and not r["event"].get("parent_tool_use_id")
+                 and r["event"].get("uuid")]
         assert users, "原生事件缺少可操作的用户 UUID"
         user = users[-1]
-        assistants = [r["event"]["uuid"] for r in rows if r["seq"] < user["seq"]
-                      and r["event"].get("type") == "assistant" and r["event"].get("uuid")]
-        assert assistants, "缺少选定用户消息之前的原生助手恢复锚点"
-        return {"session_id": session_id, "user_uuid": user["event"]["uuid"],
-                "assistant_uuid": assistants[-1], "seq": user["seq"], "run_id": user["run_id"]}
-    turns = [r for r in rows if r["event"].get("method") == "turn/started"]
-    assert turns, "原生事件缺少 turn/started 边界"
-    return {"session_id": session_id, "turn_id": turns[-1]["event"]["params"]["turn"]["id"],
-            "seq": turns[-1]["seq"], "run_id": turns[-1]["run_id"]}
+        assistants = [r for r in rows if r["direction"] == "inbound"
+                      and r["event"].get("type") == "assistant" and r["event"].get("uuid")
+                      and not r["event"].get("parent_tool_use_id")
+                      and (r["event"].get("session_id") in (None, session_id))]
+        eligible = [r for r in assistants if r["seq"] < user["seq"]] if kind == "user" else [
+            r for r in assistants if r["run_id"] == user["run_id"] and r["seq"] > user["seq"]]
+        assert eligible, "缺少选定消息对应的原生助手恢复锚点"
+        selected = user if kind == "user" else eligible[-1]
+        return {"kind": kind, "session_id": session_id, "user_uuid": user["event"]["uuid"],
+                "assistant_uuid": eligible[-1]["event"]["uuid"], "seq": selected["seq"],
+                "run_id": selected["run_id"]}
+    users = [r for r in rows if r["direction"] == "outbound" and r["event"].get("method") == "turn/start"
+             and r["event"].get("params", {}).get("threadId") == session_id]
+    assert users, "原生事件缺少根 thread 的 turn/start 用户边界"
+    user = users[-1]
+    completed = [r for r in rows if r["direction"] == "inbound" and r["event"].get("method") == "turn/completed"
+                 and r["event"].get("params", {}).get("threadId") == session_id]
+    if kind == "user":
+        prior = [r for r in completed if r["seq"] < user["seq"]]
+        turn_id = prior[-1]["event"]["params"]["turn"]["id"] if prior else None
+        selected = user
+    else:
+        ends = [r for r in completed if r["run_id"] == user["run_id"] and r["seq"] > user["seq"]]
+        assert ends, "根 thread 的助手轮尚未完成"
+        end = ends[-1]
+        turn_id = end["event"]["params"]["turn"]["id"]
+        assistants = [r for r in rows if r["run_id"] == user["run_id"] and user["seq"] < r["seq"] < end["seq"]
+                      and r["direction"] == "inbound" and r["event"].get("method") == "item/completed"
+                      and r["event"].get("params", {}).get("threadId") == session_id
+                      and r["event"].get("params", {}).get("turnId") == turn_id
+                      and r["event"].get("params", {}).get("item", {}).get("type") == "agentMessage"]
+        assert assistants, "完成轮缺少根 thread 的助手消息"
+        selected = assistants[-1]
+    return {"kind": kind, "session_id": session_id, "turn_id": turn_id, "thread_start": turn_id is None,
+            "seq": selected["seq"], "run_id": selected["run_id"]}
 
 
 @pytest.mark.case("W-1003")
@@ -293,7 +323,7 @@ def test_native_control_waits_for_node_ack_and_can_continue(cp: Cp, me: Node, en
         rows, before = replay(me, cid)
         run = must(team("GET", f"/runs/{second}", me), "读原生 session")
         body = {"request_id": acc_name("control"), "expected_revision": before["revision"], "type": kind,
-                "anchor": anchor_from(rows, engine, run["session_id"])}
+                "anchor": anchor_from(rows, engine, run["session_id"], "user" if kind == "edit_resend" else "assistant")}
         target = acc_name("fork") if kind == "fork" else cid
         if kind == "fork":
             body["target_chat_id"] = target
@@ -359,7 +389,9 @@ def test_chat_file_ticket_is_local_to_its_temp_directory(cp: Cp, me: Node, engin
     name, marker = acc_name("file") + ".txt", acc_name("file-body")
     with team_space(cp, me, engine) as (sid, emp):
         cid, other = new_chat(me, sid, emp)["id"], new_chat(me, sid, emp)["id"]
-        rid = send(me, cid, f"在当前工作目录创建文件 {name}，内容严格是 {marker}。然后只回复 acc-file-ready。")["run_id"]
+        destination = must(team("POST", f"/chats/{cid}/file-access", me, {"path": name}), "取得聊天临时目录写入目标")
+        rid = send(me, cid, f"在 Server 创建文件 {destination['path']}，内容严格是 {marker}。"
+                   f"然后必须使用 {'Read' if engine == 'claude' else '命令行读取'} 读取该绝对路径，确认内容后只回复 acc-file-ready。")["run_id"]
         wait_finished(me, cid, rid)
         access = must(team("POST", f"/chats/{cid}/file-access", me, {"path": name}), "申请只读文件票")
         assert access["root"].endswith(f"/tmp/chats/{cid}")

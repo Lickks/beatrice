@@ -1,0 +1,275 @@
+// 完整共享信息流 D-1958..D-1961。D-1962依清单用定向原生响应/Renderer测试，不能注入计划伪造E2E。
+import assert from 'node:assert/strict';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, node, press, SSH_BASE, TEAM_MODEL, test, WEEKLY } from './desktop.mjs';
+
+let page;
+let token;
+const weekly = { skip: !WEEKLY && '每周档' };
+const stream = (view = page) => view.locator('.msg-stream-items');
+const input = (view = page) => view.getByRole('textbox', { name: '消息', exact: true });
+const message = (text, view = page) => stream(view).locator('[data-message-client-id][data-role]').filter({ hasText: text }).last();
+const floating = () => page.locator('[data-floating-chat="panel"], [data-floating-chat="drawer"]');
+const scroller = (view = page) => view.locator('[data-scroll-container]').filter({ has: stream(view) }).last();
+
+async function api(method, path, body) {
+  const response = await fetch(`${CP_URL}/team/v1${path}`, { method, signal: AbortSignal.timeout(120_000),
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  const value = await response.json();
+  assert.ok(response.ok && !value.error, `${method} ${path}: ${response.status} ${JSON.stringify(value).slice(0, 300)}`);
+  return value.result;
+}
+async function until(read, matches, label, timeout = 60_000) {
+  const end = Date.now() + timeout;
+  let last;
+  while (Date.now() < end) {
+    last = await read();
+    if (matches(last)) return last;
+    await page.waitForTimeout(200);
+  }
+  assert.fail(`${label}: ${JSON.stringify(last).slice(0, 300)}`);
+}
+async function fixture(engine, kind, run) {
+  const name = accName('fullstream');
+  const space = await api('POST', '/spaces', { name, slug: name });
+  let employee;
+  try {
+    const { models } = await api('GET', `/spaces/${space.id}/models?engine=${engine}`);
+    assert.ok(models.length);
+    employee = await api('POST', `/spaces/${space.id}/employees`, {
+      name: accName('fullstream-employee'), engine, model: models.find((model) => model.id === TEAM_MODEL)?.id ?? models[0].id, access: 'space',
+    });
+    const issue = await api('POST', `/spaces/${space.id}/issues`, {
+      title: accName('fullstream-issue'), status: 'backlog', suppress_run: true,
+      assignee_type: 'employee', assignee_id: employee.id,
+    });
+    const project = await api('POST', `/spaces/${space.id}/projects`, { title: accName('fullstream-project') });
+    let resource = { kind: 'awb', ref: { source: 'empty' } };
+    if (kind === 'ssh') {
+      assert.ok(process.env.ACC_SSH_PASSWORD, 'SSH验收需要ACC_SSH_PASSWORD');
+      const host = accName('fullstream-ssh');
+      await api('POST', `/employees/${employee.id}/ssh-hosts`, {
+        id: host, host: process.env.ACC_SSH_HOST ?? 'beatrice-sshd-lab', port: Number(process.env.ACC_SSH_PORT ?? 22),
+        user: process.env.ACC_SSH_USER ?? 'sshtest', auth: 'password', secret: process.env.ACC_SSH_PASSWORD,
+      });
+      resource = { kind: 'ssh', ref: { host_id: host, dir: process.env.ACC_SSH_DIR ?? SSH_BASE } };
+    }
+    await api('POST', `/projects/${project.id}/resources`, resource);
+    // 从真实浮窗发首条消息，建立它的「上次对话」和公开任务引用，供停靠窗继续同一聊天。
+    await go(page, `#/team/${space.id}/inbox`);
+    await press(page.locator('[data-floating-chat="fab"]'));
+    await input(floating()).waitFor();
+    await press(floating().getByRole('button', { name: '项目上下文', exact: true }));
+    await press(page.getByRole('listbox', { name: '项目上下文' }).getByRole('option', { name: project.title, exact: true }));
+    const ready = accName('fullstream-ready');
+    await input(floating()).fill(`[${issue.identifier} ${issue.title}](mention://issue/${issue.id})\n不要调用工具，只回复 ${ready}。`);
+    await press(floating().getByRole('button', { name: '发送', exact: true }));
+    await stream(floating()).getByText(ready, { exact: true }).waitFor({ timeout: 300_000 });
+    const chats = await api('GET', `/spaces/${space.id}/chats`);
+    const chat = chats.find((item) => item.employee_id === employee.id);
+    assert.ok(chat);
+    assert.equal(chat.project_id, project.id);
+    assert.equal(chat.issue_id, issue.id);
+    await idle(chat);
+    await press(floating().getByRole('button', { name: '在对话页打开', exact: true }));
+    await input().waitFor();
+    await run({ engine, kind, space, employee, issue, project, chat, ready });
+  } finally {
+    const errors = [];
+    for (const cleanup of [() => go(page, '#/cc-agent'), () => api('DELETE', `/spaces/${space.id}`), ...(employee ? [
+      () => admin('admin_operator_node_data_cleanup', { name: employee.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] }),
+      () => admin('admin_operator_delete', { name: employee.username }),
+    ] : [])]) {
+      try { await cleanup(); } catch (error) { errors.push(error); }
+    }
+    if (errors.length) throw new AggregateError(errors, '共享信息流收尾失败');
+  }
+}
+async function idle(chat) {
+  await until(() => api('GET', `/chats/${chat.id}/pending`), (state) => !state.run_id && !state.queued.length, '等待聊天收尾', 300_000);
+}
+async function send(ctx, text, expected, view = page) {
+  await input(view).fill(text);
+  await press(view.getByRole('button', { name: '发送', exact: true }));
+  await stream(view).getByText(expected, { exact: true }).waitFor({ timeout: 300_000 });
+  await idle(ctx.chat);
+}
+async function openFloating(ctx) {
+  await go(page, `#/team/${ctx.space.id}/inbox`);
+  await press(page.locator('[data-floating-chat="fab"]'));
+  await input(floating()).waitFor();
+  await stream(floating()).getByText(ctx.ready, { exact: true }).waitFor();
+  return floating();
+}
+async function metadata(text, view = page) {
+  const block = message(text, view);
+  await block.hover();
+  assert.equal(await block.getByRole('button', { name: '复制消息', exact: true }).count(), 1, '收尾操作栏必须唯一');
+  const time = block.locator('time[datetime]');
+  assert.equal(await time.count(), 1, '收尾消息缺时间');
+  assert.ok(Number.isFinite(Date.parse(await time.getAttribute('datetime'))));
+  const usage = block.locator('span').filter({ hasText: /^(?:[\d.,KkMm]+ tokens|价值 |[$¥€£])/ }).last();
+  await usage.waitFor();
+  await usage.hover();
+  const tooltip = page.getByRole('tooltip').last();
+  await tooltip.waitFor();
+  assert.match(await tooltip.innerText(), /token|输入|输出/i, '用量明细没有真实token');
+  assert.match(await tooltip.innerText(), /模型|model/i, '用量明细缺少实际模型');
+  assert.match(await tooltip.innerText(), /耗时|用时|时长|duration/i, '用量明细缺少耗时');
+  await page.mouse.move(1, 1);
+}
+async function menu(text) {
+  await message(text).hover();
+  await press(message(text).getByRole('button', { name: '更多消息操作', exact: true }));
+}
+before(async () => { ({ page } = await app()); token = (await node()).token; });
+after(async () => { await detach(); });
+
+for (const engine of ['claude', 'codex']) for (const kind of ['awb', 'ssh']) {
+  test(acc.case('D-1958', `共享消息正文、悬停操作与真实收尾元数据（Team ${engine}）`), weekly, async () => {
+    await fixture(engine, kind, async (ctx) => {
+      const second = accName('metadata-second');
+      await send(ctx, `不要调用工具，只回复 ${second}。`, second);
+      for (const text of [ctx.ready, second]) {
+        assert.equal(await stream().getByText(text, { exact: true }).count(), 1);
+        await metadata(text);
+      }
+      const finalId = await message(second).getAttribute('data-message-client-id');
+      await page.reload();
+      await stream().getByText(second, { exact: true }).waitFor();
+      assert.equal(await message(second).getAttribute('data-message-client-id'), finalId);
+      await metadata(second);
+      const view = await openFloating(ctx);
+      await stream(view).getByText(second, { exact: true }).waitFor();
+      await metadata(second, view);
+      const third = accName('metadata-floating');
+      await send(ctx, `只回复 ${third}，不要工具。`, third, view);
+      await press(view.getByRole('button', { name: '在对话页打开', exact: true }));
+      await stream().getByText(third, { exact: true }).waitFor();
+      assert.equal(await stream().getByText(third, { exact: true }).count(), 1);
+      await go(page, `#/team/${ctx.space.id}/issues/${ctx.issue.id}`);
+      await press(page.getByRole('button', { name: '问员工', exact: true }));
+      const dock = page.getByRole('complementary', { name: '问员工', exact: true });
+      await stream(dock).getByText(third, { exact: true }).waitFor();
+      await metadata(third, dock);
+      const fourth = accName('metadata-dock');
+      await send(ctx, `不要调用工具，只回复 ${fourth}。`, fourth, dock);
+      await press(dock.getByRole('button', { name: '在对话页打开', exact: true }));
+      await stream().getByText(fourth, { exact: true }).waitFor();
+      assert.equal(await stream().getByText(fourth, { exact: true }).count(), 1);
+    });
+  });
+
+  test(acc.case('D-1959', `提问导航、上翻未读和回到最新回复（Team ${engine}）`), weekly, async () => {
+    await fixture(engine, kind, async (ctx) => {
+      const questions = [];
+      for (let index = 0; index < 4; index++) {
+        const answer = accName(`navigation-${index}`);
+        const text = `只输出一段20行编号清单，每行是${answer}加编号；最后单独一段原样回复 ${answer}。不要调用工具。`;
+        questions.push({ text, answer });
+        await send(ctx, text, answer);
+      }
+      const rail = page.getByRole('navigation', { name: '提问导航', exact: true });
+      await rail.waitFor();
+      await press(rail.getByRole('button', { name: /跳转到第 2 条提问/ }));
+      await message(questions[0].text).waitFor();
+      assert.ok(await message(questions[0].text).isVisible(), '提问导航没定位对应问题');
+      const top = await scroller().evaluate((element) => element.scrollTop);
+      assert.ok(top < await scroller().evaluate((element) => element.scrollHeight - element.clientHeight - 40));
+      const incoming = accName('incoming');
+      // 公共消息入口模拟同一聊天另一视图发出消息，避免当前输入框发送自动跟随到底。
+      await api('POST', `/chats/${ctx.chat.id}/messages`, { content: `不要调用工具，只回复 ${incoming}。` });
+      await idle(ctx.chat);
+      const unread = page.getByRole('button', { name: /回到底部，查看 \d+ 条新消息/ });
+      await unread.waitFor({ timeout: 300_000 });
+      assert.ok(Math.abs((await scroller().evaluate((element) => element.scrollTop)) - top) < 100, '上翻期间新消息强制跳底');
+      await press(unread);
+      await stream().getByText(incoming, { exact: true }).waitFor();
+      await unread.waitFor({ state: 'detached' });
+      await scroller().evaluate((element) => { element.scrollTop = Math.max(0, element.scrollTop - element.clientHeight); });
+      await press(page.getByRole('button', { name: '跳到底部', exact: true }));
+      assert.ok(await stream().getByText(incoming, { exact: true }).isVisible());
+      await scroller().evaluate((element) => { element.scrollTop = 0; });
+      const saved = await scroller().evaluate((element) => element.scrollTop);
+      await go(page, `#/team/${ctx.space.id}/inbox`);
+      await go(page, `#/team/${ctx.space.id}/chat?session=${ctx.chat.id}`);
+      await until(() => scroller().evaluate((element) => element.scrollTop), (value) => Math.abs(value - saved) < 100, '切回聊天没有保留阅读位置');
+    });
+  });
+
+  test(acc.case('D-1960', `选择引用与消息链接只定位当前Team聊天（${engine}）`), weekly, async () => {
+    await fixture(engine, kind, async (ctx) => {
+      const text = accName('quote-source');
+      await send(ctx, `只回复 ${text}，不要工具。`, text);
+      const sourceId = await message(text).getAttribute('data-message-client-id');
+      const body = stream().getByText(text, { exact: true });
+      // DOM选择等同用户拖选正文；不写任何产品store或原生anchor。
+      await body.evaluate((element) => {
+        const range = document.createRange(); range.selectNodeContents(element);
+        const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+      });
+      await press(page.getByRole('button', { name: '添加到当前任务', exact: true }).last());
+      assert.ok((await input().inputValue()).includes(text), '选中正文没有进入当前草稿');
+      await menu(text);
+      await press(page.getByRole('menuitem', { name: '添加到当前任务', exact: true }));
+      assert.ok((await input().inputValue()).includes(`message=${encodeURIComponent(sourceId)}`), '消息菜单没有添加原消息链接');
+      await menu(text);
+      await press(page.getByRole('menuitem', { name: '复制当前消息链接', exact: true }));
+      const link = await page.evaluate(() => navigator.clipboard.readText());
+      assert.ok(link.includes(`session=${ctx.chat.id}`) && link.includes(`message=${encodeURIComponent(sourceId)}`));
+      const quoted = accName('quote-accepted');
+      await input().fill(`${await input().inputValue()}\n只回复 ${quoted}，不要工具。`);
+      await press(page.getByRole('button', { name: '发送', exact: true }));
+      await stream().getByText(quoted, { exact: true }).waitFor({ timeout: 300_000 });
+      await idle(ctx.chat);
+      const other = await api('POST', `/spaces/${ctx.space.id}/chats`, { employee_id: ctx.employee.id, title: accName('other-quote') });
+      await go(page, `#/team/${ctx.space.id}/chat?session=${other.id}`);
+      await input().waitFor();
+      assert.equal(await input().inputValue(), '', '引用污染另一聊天草稿');
+      await page.goto(link);
+      await message(text).waitFor();
+      assert.equal(await message(text).getAttribute('data-message-client-id'), sourceId);
+      assert.ok(await message(text).isVisible());
+      assert.match(await message(text).getAttribute('class'), /search-match-bg/, '消息链接没有高亮目标');
+      await page.reload();
+      await message(text).waitFor();
+      assert.equal(await message(text).getAttribute('data-message-client-id'), sourceId);
+    });
+  });
+
+  test(acc.case('D-1961', `共享多消息选择和复制图片，退出恢复输入（${engine}）`), weekly, async () => {
+    await fixture(engine, kind, async (ctx) => {
+      const text = accName('share-source');
+      await send(ctx, `只回复 ${text}，不要工具。`, text);
+      await message(text).hover();
+      await press(message(text).getByRole('button', { name: '分享为图片', exact: true }));
+      await page.getByText('分享对话', { exact: true }).waitFor();
+      const boxes = stream().getByRole('checkbox', { name: '选择这条消息', exact: true });
+      assert.ok(await boxes.count() >= 4, '已渲染的两轮消息没有共享选择框');
+      await press(page.getByRole('button', { name: '全选', exact: true }));
+      assert.ok((await boxes.evaluateAll((elements) => elements.every((element) => element.getAttribute('aria-checked') === 'true'))));
+      await scroller().evaluate((element) => { element.scrollTop = 0; });
+      await scroller().evaluate((element) => { element.scrollTop = element.scrollHeight; });
+      assert.ok((await boxes.evaluateAll((elements) => elements.every((element) => element.getAttribute('aria-checked') === 'true'))), '滚动丢失选择');
+      await press(page.getByRole('button', { name: '复制为图片', exact: true }));
+      await page.getByText('图片已复制', { exact: true }).last().waitFor({ timeout: 30_000 });
+      const image = await page.evaluate(async () => {
+        const items = await navigator.clipboard.read();
+        for (const item of items) if (item.types.includes('image/png')) {
+          const blob = await item.getType('image/png');
+          const bitmap = await createImageBitmap(blob);
+          return { size: blob.size, width: bitmap.width, height: bitmap.height };
+        }
+        return null;
+      });
+      assert.ok(image && image.size > 100 && image.width > 0 && image.height > 0, '剪贴板没有可解码的真实PNG');
+      await press(page.getByRole('button', { name: '取消', exact: true }).last());
+      assert.equal(await stream().getByRole('checkbox', { name: '选择这条消息', exact: true }).count(), 0);
+      await input().waitFor();
+      assert.ok(await input().isEditable());
+      const view = await openFloating(ctx);
+      assert.equal(await stream(view).getByRole('checkbox', { name: '选择这条消息', exact: true }).count(), 0, '分享状态泄漏到浮窗');
+    });
+  });
+}

@@ -79,7 +79,7 @@ async function teamFixture(engine, kind) {
   });
   await go(page, `#/team/${space.id}/chat?session=${chat.id}`);
   await input().waitFor();
-  return { mode: 'Team', engine, kind, space, chat };
+  return { mode: 'Team', engine, kind, space, employee, chat };
 }
 
 async function fixture(mode, engine, kind) {
@@ -132,9 +132,9 @@ async function edit(ctx, oldText, newText, answer) {
   await stream().getByText(oldText, { exact: true }).hover();
   const block = messageBlock(oldText, '编辑');
   await press(block.getByRole('button', { name: '编辑', exact: true }));
-  const box = ctx.mode === 'Team' ? block.locator('textarea') : stream().locator('textarea').first();
+  const box = stream().locator('textarea').first();
   await box.fill(newText);
-  await press((ctx.mode === 'Team' ? block : stream()).getByRole('button', { name: '发送', exact: true }).first());
+  await press(stream().getByRole('button', { name: '发送', exact: true }).first());
   await stream().getByText(answer, { exact: true }).waitFor({ timeout: 300_000 });
   await idle(ctx);
 }
@@ -181,9 +181,15 @@ async function review(ctx, data) {
   if (ctx.mode === 'Team') await press(panel.getByRole('button', { name: '移除', exact: true }));
 }
 
-async function fileBytes(chat, path) {
-  const access = await api('POST', `/team/v1/chats/${chat.id}/file-access`, { path });
-  const response = await fetch(`${access.node.url.replace(/\/$/, '')}/fs/download?path=${encodeURIComponent(access.path)}`, {
+async function fileBytes(ctx, chat, path) {
+  const { events } = await history(chat);
+  const runId = events.findLast((row) => row.event.type === 'team_run_finished')?.run_id;
+  assert.ok(runId, '聊天缺少完成运行，不能确定实际工作目录');
+  const access = await api('POST', `/team/v1/employees/${ctx.employee.id}/workspace-access`, { run_id: runId });
+  assert.ok(access.focus?.workspace && typeof access.focus.path === 'string', '工位票没有运行 cwd 的 focus');
+  const relativePath = [access.focus.path, path].filter((part) => part && part !== '.').join('/');
+  const query = new URLSearchParams({ workspace: access.focus.workspace, path: relativePath });
+  const response = await fetch(`${access.node.url.replace(/\/$/, '')}/fs/download?${query}`, {
     headers: { Authorization: `Bearer ${access.token}` }, signal: AbortSignal.timeout(30_000),
   });
   assert.equal(response.status, 200, '公共只读下载失败');
@@ -208,6 +214,28 @@ after(async () => {
 for (const engine of ['claude', 'codex']) for (const kind of ['awb', 'ssh']) {
   for (const mode of ['Solo', 'Team']) {
     const matrix = `${mode} · ${engine} · ${kind}`;
+    if (mode === 'Solo') test(acc.case('D-1958', `Solo 参照消息操作和真实收尾元数据（${matrix}）`), weekly, async () => {
+      const ctx = await fixture(mode, engine, kind);
+      for (let index = 0; index < 2; index++) {
+        const answer = accName('solo-metadata');
+        await send(ctx, `不要调用工具，只回复 ${answer}。`, answer);
+        const block = messageBlock(answer, '复制消息');
+        await stream().getByText(answer, { exact: true }).hover();
+        assert.equal(await block.getByRole('button', { name: '复制消息', exact: true }).count(), 1);
+        assert.equal(await block.locator('time[datetime]').count(), 1);
+        const usage = block.locator('span').filter({ hasText: /^(?:[\d.,KkMm]+ tokens|价值 |[$¥€£])/ }).last();
+        await usage.hover();
+        const tooltip = page.getByRole('tooltip').last();
+        await tooltip.waitFor();
+        assert.match(await tooltip.innerText(), /模型|model/i);
+        assert.match(await tooltip.innerText(), /token|输入|输出/i);
+        assert.match(await tooltip.innerText(), /耗时|用时|时长|duration/i);
+        await page.mouse.move(1, 1);
+        await reload(ctx);
+        await stream().getByText(answer, { exact: true }).waitFor();
+        assert.equal(await stream().getByText(answer, { exact: true }).count(), 1);
+      }
+    });
     test(acc.case('D-1952', `用户编辑在 before 边界重建上下文、两个暗号反证（${matrix}）`), weekly, async () => {
       const ctx = await fixture(mode, engine, kind);
       const keep = accName('retained');
@@ -248,9 +276,7 @@ for (const engine of ['claude', 'codex']) for (const kind of ['awb', 'ssh']) {
           .filter({ hasText: engine === 'claude' ? /读取|Read/i : /图片|image|读取|查看/i });
         assert.equal(await toolButtons.count(), 1, '原生图片读取行必须唯一');
         await press(toolButtons);
-        const overlay = mode === 'Team'
-          ? page.getByRole('dialog').filter({ has: page.locator('img') })
-          : page.locator('div[style*="z-index: 9999"]').filter({ has: page.locator('img') });
+        const overlay = page.locator('div[style*="z-index: 9999"]').filter({ has: page.locator('img') });
         await overlay.waitFor();
         const images = overlay.locator('img');
         await until(() => images.evaluateAll((nodes) => nodes.map((img) => img.complete && img.naturalWidth > 0)),
@@ -283,24 +309,36 @@ for (const engine of ['claude', 'codex']) for (const kind of ['awb', 'ssh']) {
     const baselineReply = accName('baseline-anchor');
     await send(ctx, `不要修改文件或调用工具，只回复 ${baselineReply}。`, baselineReply);
     const changedReply = await modify(ctx, data);
-    assert.deepEqual(await fileBytes(ctx.chat, data.filename), Buffer.from(data.after));
+    assert.deepEqual(await fileBytes(ctx, ctx.chat, data.filename), Buffer.from(data.after));
     const sourceHistory = await history(ctx.chat);
+    const sourceRun = sourceHistory.events.findLast((row) => row.event.type === 'team_run_finished')?.run_id;
+    const sourceFocus = (await api('POST', `/team/v1/employees/${ctx.employee.id}/workspace-access`, { run_id: sourceRun })).focus;
+    assert.ok(sourceFocus?.workspace);
+    await stream().getByText(changedReply, { exact: true }).hover();
     await press(messageBlock(changedReply, '开启一个新任务').getByRole('button', { name: '开启一个新任务', exact: true }));
     await until(() => page.url(), (url) => new URL(url).hash.includes('session=') && !url.includes(`session=${ctx.chat.id}`), '分叉没有切到新聊天');
     const target = { id: new URLSearchParams(page.url().split('?')[1]).get('session') };
     assert.ok(target.id);
+    const targetRows = await history(target);
+    const targetRun = targetRows.events.findLast((row) => row.event.type === 'team_run_finished')?.run_id;
+    assert.ok(targetRun && targetRun !== sourceRun, '分支必须拥有克隆运行');
+    const targetFocus = (await api('POST', `/team/v1/employees/${ctx.employee.id}/workspace-access`, { run_id: targetRun })).focus;
+    assert.ok(targetFocus?.workspace);
+    assert.notDeepEqual(targetFocus, sourceFocus, '分支必须定位独立cwd');
     await stream().getByText(baselineReply, { exact: true }).waitFor();
     await stream().getByText(changedReply, { exact: true }).waitFor();
     assert.equal(await card(data.filename.split('/').at(-1)).count(), data.previousCardCount + 1, '继承卡缺失或重复');
-    assert.deepEqual(await fileBytes(target, data.filename), Buffer.from(data.after));
-    await press(messageBlock(baselineReply, '回到此处').getByRole('button', { name: '回到此处', exact: true }));
+    assert.deepEqual(await fileBytes(ctx, target, data.filename), Buffer.from(data.after));
+    await stream().getByText(baselineReply, { exact: true }).hover();
+    await press(messageBlock(baselineReply, '更多消息操作').getByRole('button', { name: '更多消息操作', exact: true }));
+    await press(page.getByRole('menuitem', { name: '回到此处', exact: true }));
     await press(page.getByRole('alertdialog').getByRole('button', { name: '回到此处', exact: true }));
-    await until(() => fileBytes(target, data.filename), (bytes) => bytes.equals(Buffer.from(data.before)), '继承消息回退未恢复基线字节');
+    await until(() => fileBytes(ctx, target, data.filename), (bytes) => bytes.equals(Buffer.from(data.before)), '继承消息回退未恢复基线字节');
     await stream().getByText(changedReply, { exact: true }).waitFor({ state: 'detached' });
     await reload({ ...ctx, chat: target });
     await stream().getByText(baselineReply, { exact: true }).waitFor();
-    assert.deepEqual(await fileBytes(target, data.filename), Buffer.from(data.before));
-    assert.deepEqual(await fileBytes(ctx.chat, data.filename), Buffer.from(data.after), '目标回退污染源文件');
+    assert.deepEqual(await fileBytes(ctx, target, data.filename), Buffer.from(data.before));
+    assert.deepEqual(await fileBytes(ctx, ctx.chat, data.filename), Buffer.from(data.after), '目标回退污染源文件');
     assert.deepEqual(await history(ctx.chat), sourceHistory, '分支操作修改了源历史');
   });
 }
