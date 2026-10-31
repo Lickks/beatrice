@@ -27,6 +27,13 @@ import {
   clearWorkerAttention,
   useWorkerAttentionSnapshot,
 } from './lib/workerAttentionStore';
+import {
+  isLocalOrcaWorkerTask,
+  localOrcaWorkerSessionIds,
+  resolveOrcaWorkerTaskAttention,
+  useOrcaWorkerTaskAttentionKinds,
+} from './lib/orcaWorkerTaskAttention';
+import type { AttentionKind } from '@/lib/sessionAttentionStore';
 
 // Strip provider prefix: 'deepseek/deepseek-v4-pro' → 'deepseek-v4-pro'.
 // 通用代理网关返回的 model id 经常带 'provider/model' 形式, UI 里只显末段更清爽.
@@ -296,6 +303,7 @@ function WorkerSummary({
 }
 
 export interface RolePillDropdownProps {
+  leadSessionId?: string;
   worker: WorkerInfo | null;
   workers: WorkerInfo[];
   selectedWorkerId: string | null;
@@ -314,6 +322,20 @@ export interface RolePillDropdownProps {
 
 export interface WorkerListToolbarProps extends RolePillDropdownProps {
   trailingActions?: ReactNode;
+}
+
+export function resolveWorkerListAttention(
+  worker: Pick<WorkerInfo, 'status' | 'sessionId'>,
+  taskKind: AttentionKind | undefined,
+  focused: boolean,
+  hasUnread: boolean,
+  leadSessionId?: string,
+): AttentionKind | undefined {
+  const local = isLocalOrcaWorkerTask(worker, leadSessionId);
+  const localKind = local ? taskKind : undefined;
+  if (localKind === 'error' || (!local && worker.status === 'error')) return 'error';
+  if (localKind === 'awaiting') return 'awaiting';
+  return !focused && hasUnread ? 'done' : undefined;
 }
 
 function WorkerLayoutMenu({
@@ -445,12 +467,14 @@ function CreateWorkerTabButton({
 }
 
 function WorkerTabsList({
+  leadSessionId,
   workers,
   selectedWorkerId,
   onSwitchFocus,
   onArchiveWorker,
   clearAttentionWhenVisible = true,
 }: {
+  leadSessionId?: string;
   workers: WorkerInfo[];
   selectedWorkerId: string | null;
   onSwitchFocus: (workerId: string) => void;
@@ -462,6 +486,7 @@ function WorkerTabsList({
   const focusedTabRef = useRef<HTMLButtonElement | null>(null);
   const [scrollState, setScrollState] = useState({ left: false, right: false });
   const attention = useWorkerAttentionSnapshot();
+  const taskAttention = useOrcaWorkerTaskAttentionKinds(localOrcaWorkerSessionIds(workers, leadSessionId));
   const requestArchiveWorker = useRequestArchiveWorker(onArchiveWorker);
   const focusedWorkerId = selectedWorkerId ?? workers.find((worker) => worker.focused)?.workerId ?? null;
 
@@ -522,10 +547,17 @@ function WorkerTabsList({
       >
         {workers.map((worker) => {
           const selected = worker.workerId === focusedWorkerId;
-          const showAttentionDot = !selected && attention.has(worker.workerId);
+          const attentionKind = resolveWorkerListAttention(
+            worker,
+            taskAttention.get(worker.sessionId),
+            selected,
+            attention.has(worker.workerId),
+            leadSessionId,
+          );
+          const showAttentionDot = !selected && attentionKind === 'done';
           // error 终态整体描红: 选中态保留 accent 底 (标明当前 tab) 但换红边, 非选中态
           // 走软红底 + 红边 + 红字, 让出错 worker 的 tab 一眼可定位。
-          const isError = worker.status === 'error';
+          const isError = attentionKind === 'error';
           return (
             <Tip
               key={worker.workerId}
@@ -608,6 +640,7 @@ function WorkerTabsList({
 }
 
 export function WorkerListToolbar({
+  leadSessionId,
   worker,
   workers,
   selectedWorkerId,
@@ -661,6 +694,7 @@ export function WorkerListToolbar({
             onOpenCreate={onOpenCreate}
           />
           <WorkerTabsList
+            leadSessionId={leadSessionId}
             workers={workers}
             selectedWorkerId={selectedWorkerId}
             onSwitchFocus={onSwitchFocus}
@@ -671,6 +705,7 @@ export function WorkerListToolbar({
       ) : (
         <div className="min-w-0 flex-1">
           <RolePillDropdown
+            leadSessionId={leadSessionId}
             worker={worker}
             workers={workers}
             selectedWorkerId={selectedWorkerId}
@@ -693,6 +728,7 @@ export function WorkerListToolbar({
 }
 
 export function RolePillDropdown({
+  leadSessionId,
   worker,
   workers,
   selectedWorkerId,
@@ -716,6 +752,7 @@ export function RolePillDropdown({
   const hoverOpenTimerRef = useRef<number | null>(null);
   const hoverCloseTimerRef = useRef<number | null>(null);
   const attention = useWorkerAttentionSnapshot();
+  const taskAttention = useOrcaWorkerTaskAttentionKinds(localOrcaWorkerSessionIds(workers, leadSessionId));
   const requestArchiveWorker = useRequestArchiveWorker(onArchiveWorker);
   const open = openMode !== null;
 
@@ -802,8 +839,21 @@ export function RolePillDropdown({
   // 聚合出"存在非当前显示的出错 worker", 在 trigger 右上叠一个 error 角标(static,
   // 聚合未读语义, 同侧栏聚合入口)。当前 worker 自己出错已由药丸整体描红表达, 故这里
   // 排除当前 worker, 只提示"还有你没看到的错误"。
-  const hasHiddenWorkerError = workers.some(
-    (w) => w.status === 'error' && w.workerId !== worker.workerId,
+  const hasHiddenWorkerError = workers.some((w) =>
+    resolveWorkerListAttention(
+      w,
+      taskAttention.get(w.sessionId),
+      w.workerId === worker.workerId,
+      attention.has(w.workerId),
+      leadSessionId,
+    ) === 'error' && w.workerId !== worker.workerId,
+  );
+  const currentAttention = resolveWorkerListAttention(
+    worker,
+    taskAttention.get(worker.sessionId),
+    true,
+    false,
+    leadSessionId,
   );
 
   return (
@@ -819,7 +869,7 @@ export function RolePillDropdown({
           'inline-flex items-center gap-1.5 rounded-full border py-[3px] px-2.5',
           'text-11 leading-none',
           // focused worker 出错时 trigger 也描红(dropdown 布局下它是常驻可见的当前 worker)
-          worker.status === 'error'
+          currentAttention === 'error'
             ? 'border-[var(--error-border)] bg-[var(--error-bg)] hover:bg-[var(--error-bg)]'
             : cn(
                 'border-[var(--border-default)]',
@@ -839,7 +889,7 @@ export function RolePillDropdown({
         {/* 折叠入口错误徽章(内联, 而非溢出角标 —— trigger 处在会裁剪的容器里, 角标会被切)。
             两种情形都显: (1) 当前 focused worker 自己出错; (2) 有"当前没显示出来的"出错
             worker(折叠只显 focused, 描红盖不到隐藏的出错 worker)—— 满足可见性原则。 */}
-        {(worker.status === 'error' || hasHiddenWorkerError) && (
+        {(currentAttention === 'error' || hasHiddenWorkerError) && (
           <WorkerErrorBadge className="ml-0.5" />
         )}
         {open ? (
@@ -877,7 +927,14 @@ export function RolePillDropdown({
             {workers.map((w) => {
               const isFocused = w.workerId === selectedWorkerId || w.focused;
               // error 行整体描红(优先于 focused 高亮), 软红底 + 红左边, 与 tabs 布局一致。
-              const isError = w.status === 'error';
+              const rowAttention = resolveWorkerListAttention(
+                w,
+                taskAttention.get(w.sessionId),
+                w.workerId === selectedWorkerId || w.focused,
+                attention.has(w.workerId),
+                leadSessionId,
+              );
+              const isError = rowAttention === 'error';
               return (
                 <div key={w.workerId} className="group relative">
                   <button
@@ -900,7 +957,7 @@ export function RolePillDropdown({
                       <WorkerAvatar
                         agent={w.agent}
                         status={w.status}
-                        showAttentionDot={!isFocused && attention.has(w.workerId)}
+                        showAttentionDot={!isFocused && rowAttention === 'done'}
                       />
                       <span className="font-medium text-[var(--text-primary)]">{w.role}</span>
                       {shouldShowWorkerLabel(w.role, w.label) && (
