@@ -64,6 +64,8 @@ export interface TeamConversationReplayResult {
 export const TEAM_CONVERSATION_REPLAY_CHANNEL = 'team:replayConversation';
 
 export interface TeamConversationFileInput { chatId: string; path: string }
-export interface TeamConversationFileResult { dataUrl: string; mimeType: string; byteLength: number }
+export type TeamConversationFileResult =
+  | { kind?: 'image'; dataUrl: string; mimeType: string; byteLength: number; text?: never; fileName?: never }
+  | { kind: 'text'; text: string; fileName: string; mimeType: 'text/plain'; byteLength: number; dataUrl?: never };
 export const TEAM_CONVERSATION_READ_FILE_CHANNEL = 'team:readConversationFile';
 

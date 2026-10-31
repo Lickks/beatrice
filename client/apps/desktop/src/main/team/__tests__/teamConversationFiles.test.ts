@@ -99,6 +99,58 @@ describe('Team conversation file boundary', () => {
     clearTeamConversationMedia();
   });
 
+  it('安全源码副本用短引用取票下载，HTML和SVG只返回文本', async () => {
+    for (const fileName of ['result.ts', 'page.html', 'drawing.svg', '.gitignore', 'Dockerfile']) {
+      const h = harness();
+      h.ticket.path = `${root}/${fileName}`;
+      const text = '<svg onload="attack()">只读源码</svg>\n';
+      h.requestRaw.mockResolvedValueOnce({ status: 200, headers: { 'content-type': 'image/svg+xml' }, body: Buffer.from(text) });
+      const target = parseTeamProcessMediaUrl(`team-media://chats/chat/${encodeURIComponent(fileName)}`)!;
+      const result = await readTeamConversationFile(target, h.deps);
+      expect(result).toEqual({ kind: 'text', text, fileName, mimeType: 'text/plain', byteLength: Buffer.byteLength(text) });
+      expect(result.dataUrl).toBeUndefined();
+      expect(h.teamRequest).toHaveBeenCalledWith('POST', '/team/v1/chats/chat/file-access', { path: fileName });
+      const [, options] = h.requestRaw.mock.calls[0] as unknown as [string, Record<string, unknown>];
+      expect(options).toMatchObject({ maxResponseBytes: 1024 * 1024 });
+      expect(JSON.stringify(result)).not.toContain('fake-chat-ticket');
+    }
+  });
+
+  it('源码拒绝无效UTF-8、UTF-16、二进制控制符、未知扩展和超出1MiB', async () => {
+    for (const [fileName, body] of [
+      ['code.ts', Buffer.from([0xc3, 0x28])], ['code.ts', Buffer.from([0xff, 0xfe, 65, 0])],
+      ['code.ts', Buffer.from('a\0b')], ['code.ts', Buffer.from('a\x1bb')],
+      ['code.ts', Buffer.from('a\u0085b')], ['code.exe', Buffer.from('plain source')],
+      ['code.ts', Buffer.alloc(1024 * 1024 + 1, 65)],
+    ] as const) {
+      const h = harness(); h.ticket.path = `${root}/${fileName}`;
+      h.requestRaw.mockResolvedValueOnce({ status: 200, headers: {}, body });
+      await expect(readTeamConversationFile({ chatId: 'chat', path: fileName }, h.deps)).rejects.toThrow('Unsupported');
+    }
+  });
+
+  it('源码保留空文件与UTF-8 BOM，账号切换后拒绝回传内容', async () => {
+    for (const body of [Buffer.alloc(0), Buffer.from('\uFEFFconst 中文 = 1;\r\n')]) {
+      const h = harness(); h.ticket.path = `${root}/code.ts`;
+      h.requestRaw.mockResolvedValueOnce({ status: 200, headers: {}, body });
+      const result = await readTeamConversationFile({ chatId: 'chat', path: 'code.ts' }, h.deps);
+      expect(result.kind).toBe('text');
+      expect(result.text).toBe(body.length ? 'const 中文 = 1;\r\n' : '');
+    }
+    const h = harness(); h.ticket.path = `${root}/code.ts`;
+    h.requestRaw.mockImplementationOnce(async () => {
+      h.getScope.mockReturnValue('other-account');
+      return { status: 200, headers: {}, body: Buffer.from('secret') };
+    });
+    await expect(readTeamConversationFile({ chatId: 'chat', path: 'code.ts' }, h.deps)).rejects.toThrow('account changed');
+  });
+
+  it('文件入口不接受复制来源或额外授权路径', () => {
+    for (const key of ['sourcePath', 'copyPath', 'workspace', 'root']) {
+      expect(() => parseTeamConversationFileInput({ chatId: 'chat', path: 'safe.ts', [key]: '/other/secret.ts' })).toThrow();
+    }
+  });
+
   it('文件入口不接受节点URL、token和非法路径', () => {
     for (const input of [{ chatId: '../chat', path: 'x' }, { chatId: 'chat', path: 'x', token: 't' },
       { chatId: 'chat', path: 'x', nodeUrl: 'http://local' }, { chatId: 'chat', path: 'a\\b' }, { chatId: 'chat', path: 'a\0b' }]) {

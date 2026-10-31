@@ -12,8 +12,11 @@ export function conversationFileScope(): string {
   return credentials ? JSON.stringify([resolveAwbControlPlaneUrl(credentials), credentials.operator, credentials.user, credentials.nodeId]) : '';
 }
 
-/** 图片预览只驻内存，沿用 Team 预览字节上限；不新建媒体缓存或写本地库。 */
+/** 预览只驻内存，图片沿用 Team 字节上限；源码单独限制为 1 MiB。 */
 export const TEAM_CONVERSATION_FILE_MAX_BYTES = 30 * 1024 * 1024;
+export const TEAM_CONVERSATION_TEXT_MAX_BYTES = 1024 * 1024;
+const TEXT_EXTENSIONS = new Set(('.txt .md .mdx .rst .log .csv .tsv .json .jsonl .jsonc .yaml .yml .toml .ini .conf .cfg .xml .html .htm .svg .css .scss .less .js .jsx .mjs .cjs .ts .tsx .py .pyi .sh .bash .zsh .fish .ps1 .bat .cmd .sql .go .rs .java .kt .kts .c .h .cc .cpp .hpp .cs .rb .php .swift .vue .svelte .lua .r .dart .ex .exs .erl .hrl .hs .scala .clj .cljs .dockerfile .makefile .gitignore .gitattributes .editorconfig').split(' '));
+const TEXT_NAMES = new Set(['dockerfile', 'makefile', 'cmakelists.txt', 'license', 'readme']);
 interface ChatFileTicket { node: { url: string }; token: string; root: string; path: string }
 
 export function parseTeamConversationFileInput(raw: unknown): TeamConversationFileInput {
@@ -108,11 +111,19 @@ export async function readTeamConversationFile(input: TeamConversationFileInput,
   const url = new URL(`${endpoint.toString().replace(/\/+$/, '')}/fs/download`);
   url.searchParams.set('path', ticket.path);
   if (scope !== deps.getScope()) throw new Error('Team file account changed');
+  const fileName = path.posix.basename(input.path);
+  const textPath = TEXT_EXTENSIONS.has(path.posix.extname(fileName).toLowerCase()) || TEXT_EXTENSIONS.has(fileName.toLowerCase()) || TEXT_NAMES.has(fileName.toLowerCase());
   const response = await deps.requestRaw(url.toString(), { method: 'GET', headers: { Authorization: `Bearer ${ticket.token}` },
-    maxResponseBytes: TEAM_CONVERSATION_FILE_MAX_BYTES });
+    maxResponseBytes: textPath ? TEAM_CONVERSATION_TEXT_MAX_BYTES : TEAM_CONVERSATION_FILE_MAX_BYTES });
   if (scope !== deps.getScope()) throw new Error('Team file account changed');
   if (response.status !== 200 || response.body.length > TEAM_CONVERSATION_FILE_MAX_BYTES) throw new Error('Team conversation file unavailable');
   const mimeType = imageMime(response.body);
-  if (!mimeType) throw new Error('Unsupported Team conversation image');
-  return { mimeType, byteLength: response.body.length, dataUrl: `data:${mimeType};base64,${response.body.toString('base64')}` };
+  if (mimeType) return { mimeType, byteLength: response.body.length, dataUrl: `data:${mimeType};base64,${response.body.toString('base64')}` };
+  if (!textPath || response.body.length > TEAM_CONVERSATION_TEXT_MAX_BYTES) throw new Error('Unsupported Team conversation file');
+  let text: string;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(response.body); }
+  catch { throw new Error('Unsupported Team conversation text encoding'); }
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(text)) throw new Error('Unsupported Team conversation binary file');
+  // Renderer 只能将 text 交给只读源码组件，HTML/SVG 不生成可执行的 data URL。
+  return { kind: 'text', text, fileName, mimeType: 'text/plain', byteLength: response.body.length };
 }

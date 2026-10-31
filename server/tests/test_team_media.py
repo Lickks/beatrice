@@ -197,3 +197,127 @@ def test_posix_rejects_links_special_files_and_invalid_images(tmp_path, case):
         (Path(ctx["op"].personal_root) / "tmp").symlink_to(outside, target_is_directory=True)
     assert media.publish_media({"type": "image", "path": str(source)}, **ctx) == []
     assert not list(tmp_path.rglob("*.webp"))
+
+
+@pytest.mark.parametrize("name,data", [
+    ("code.ts", "const 中文 = 1;\r\n".encode()), ("page.html", b'<script>alert(1)</script>'),
+    ("drawing.svg", b'<svg onload="attack()"/>'), ("empty.txt", b""),
+    ("bom.py", b"\xef\xbb\xbfprint('ok')\n"), ("Dockerfile", b"FROM scratch\n"),
+])
+def test_source_type_and_utf8_validation(name, data):
+    assert media._text_extension(Path(name))
+    assert isinstance(media._text(data), str)
+
+
+@pytest.mark.parametrize("data", [b"a\x00b", b"a\x1bb", b"\xc3\x28", b"\xff\xfeA\x00",
+    "a\u0085b".encode(), b"x" * (media.MAX_TEXT_BYTES + 1)],
+    ids=["nul", "escape", "invalid-utf8", "utf16", "c1-control", "oversize"])
+def test_source_rejects_binary_invalid_encoding_and_oversize(data):
+    with pytest.raises(ValueError):
+        media._text(data)
+
+
+@pytest.mark.parametrize("kind", ["claude-read", "claude-write", "codex-patch", "tool-output"])
+def test_native_source_output_paths_publish_without_accepting_tool_input(tmp_path, monkeypatch, kind):
+    ctx = context(tmp_path)
+    if kind.startswith("claude"):
+        result = {"file": {"filePath": "code.ts"}} if kind == "claude-read" else {"filePath": "code.ts"}
+        event = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t"}]},
+                 "tool_use_result": result}
+    elif kind == "codex-patch":
+        event = {"method": "item/completed", "params": {"item": {"type": "fileChange", "status": "completed",
+                 "changes": [{"path": "code.ts", "kind": {"type": "update"}}]}}}
+    else:
+        event = claude_result({"paths": ["code.ts"]})  # Inline image must not suppress a separate text file.
+    original = copy.deepcopy(event)
+    monkeypatch.setattr(media, "_copy", lambda *a: (str(Path(ctx["chat_temp_dir"]) / "safe.ts"), "text/plain"))
+    published = media.publish_media(event, **ctx)
+    assert published == [{"type": "team_media", "source_path": "code.ts",
+                          "path": str(Path(ctx["chat_temp_dir"]) / "safe.ts"), "mime": "text/plain"}]
+    assert event == original
+    for unsafe in [
+        {"type": "tool_use", "name": "Read", "input": {"file_path": "code.ts"}},
+        {"type": "user", "tool_use_result": {"filePath": "code.ts"},
+         "message": {"content": [{"type": "tool_result", "is_error": True}]}},
+        {"method": "item/started", "params": {"item": {"type": "fileChange", "status": "inProgress",
+         "changes": [{"path": "code.ts"}]}}},
+    ]:
+        assert media.publish_media(unsafe, **ctx) == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="L2: real POSIX dir_fd, no-follow and ownership required")
+def test_source_publication_short_reference_download_and_fork_are_chat_scoped(tmp_path):
+    from awb_node.team.chat_files import chat_files_root, open_chat_file
+    ctx = context(tmp_path)
+    source = Path(ctx["cwd"]) / "report.ts"
+    data = "export const 中文 = '<script/>';\n".encode()
+    source.write_bytes(data)
+    publication = media.publish_media({"type": "tool_result", "path": "report.ts"}, **ctx)[0]
+    root = chat_files_root(ctx["op"], {"scope": "chat_files", "chat_id": ctx["chat_id"], "root": ctx["chat_temp_dir"]})
+    short_path = Path(publication["path"]).relative_to(root).as_posix()
+    assert len(short_path) < 128 and short_path.endswith(".ts") and publication["mime"] == "text/plain"
+    stream, size, name = open_chat_file(root, short_path, owner_uid=ctx["op"].unix_uid)
+    with stream:
+        assert stream.read() == data and size == len(data) and name == short_path
+    assert stat.S_IMODE(Path(publication["path"]).stat().st_mode) == 0o600
+    target_cwd = Path(ctx["cwd"]).parent / "fork"
+    target_cwd.mkdir()
+    copied = media.republish_chat_media(op=ctx["op"], source_cwd=ctx["cwd"], target_cwd=str(target_cwd),
+        source_chat_id=ctx["chat_id"], target_chat_id="fork-chat", source_mappings=[publication])[0]
+    assert copied["source"] == publication
+    target_root = Path(ctx["op"].personal_root) / "tmp/chats/fork-chat"
+    target = copied["event"]
+    assert target["source_path"] == "report.ts" and target["path"] != publication["path"]
+    stream, _, _ = open_chat_file(target_root, target["path"], owner_uid=ctx["op"].unix_uid)
+    with stream:
+        assert stream.read() == data
+    with pytest.raises(ValueError):
+        open_chat_file(target_root, publication["path"], owner_uid=ctx["op"].unix_uid)
+
+
+@pytest.mark.parametrize("case", ["other-chat", "workspace-path", "source-outside", "target-outside", "same-chat", "traversal", "backslash"])
+def test_fork_republishing_rejects_foreign_chat_or_workspace(tmp_path, monkeypatch, case):
+    from pathlib import PurePosixPath
+    monkeypatch.setattr(media, "Path", PurePosixPath)
+    op = SimpleNamespace(personal_root="/operators/employee", unix_uid=30003, unix_gid=30003)
+    source = {"source_path": "/operators/employee/workspaces/work/code.ts",
+              "path": "/operators/employee/tmp/chats/chat-1/safe.ts", "mime": "text/plain"}
+    args = dict(op=op, source_cwd="/operators/employee/workspaces/work", target_cwd="/operators/employee/workspaces/fork",
+                source_chat_id="chat-1", target_chat_id="fork-chat", source_mappings=[source])
+    if case == "other-chat": source["path"] = "/operators/employee/tmp/chats/foreign/safe.ts"
+    if case == "workspace-path": source["path"] = "/operators/employee/workspaces/work/safe.ts"
+    if case == "source-outside": source["source_path"] = "/other/secret.ts"
+    if case == "target-outside": args["target_cwd"] = "/foreign/workspaces/w"
+    if case == "same-chat": args["target_chat_id"] = "chat-1"
+    if case == "traversal": source["path"] = "/operators/employee/tmp/chats/chat-1/../foreign/safe.ts"
+    if case == "backslash": source["path"] = "/operators/employee/tmp/chats/chat-1/a\\b.ts"
+    monkeypatch.setattr(media, "_copy", lambda *a: pytest.fail("invalid fork mapping reached copy"))
+    with pytest.raises(ValueError):
+        media.republish_chat_media(**args)
+
+
+def test_fork_republishes_snapshot_not_mutated_workspace_and_remaps_absolute_source(tmp_path, monkeypatch):
+    from pathlib import PurePosixPath
+    # Node paths are POSIX wire paths, independently of this test's Windows host.
+    monkeypatch.setattr(media, "Path", PurePosixPath)
+    op = SimpleNamespace(personal_root="/operators/employee", unix_uid=30003, unix_gid=30003)
+    ctx = dict(op=op, cwd="/operators/employee/workspaces/work", chat_id="chat-1",
+               chat_temp_dir="/operators/employee/tmp/chats/chat-1")
+    target_cwd = PurePosixPath("/operators/employee/workspaces/fork")
+    old = {"type": "team_media", "source_path": str(PurePosixPath(ctx["cwd"]) / "src/code.ts"),
+           "path": str(PurePosixPath(ctx["chat_temp_dir"]) / "safe.ts"), "mime": "text/plain"}
+    opened = []
+    def copy_snapshot(source, root, target, uid, gid):
+        opened.append(source)
+        return str(target / "new.ts"), "text/plain"
+    monkeypatch.setattr(media, "_copy", copy_snapshot)
+    result = media.republish_chat_media(op=ctx["op"], source_cwd=ctx["cwd"], target_cwd=str(target_cwd),
+        source_chat_id=ctx["chat_id"], target_chat_id="fork-chat", source_mappings=[old])
+    assert opened == [PurePosixPath(old["path"])]
+    assert result[0]["event"]["source_path"] == str(target_cwd / "src/code.ts")
+    assert result[0]["event"]["path"] == "/operators/employee/tmp/chats/fork-chat/new.ts"
+    blob = {"source_path": "draw.png", "path": "", "mime": "image/png", "blob_id": "blob-123"}
+    result = media.republish_chat_media(op=ctx["op"], source_cwd=ctx["cwd"], target_cwd=str(target_cwd),
+        source_chat_id=ctx["chat_id"], target_chat_id="fork-chat", source_mappings=[blob])
+    assert result[0]["event"] == {"type": "team_media", **blob}
+    assert len(opened) == 1
