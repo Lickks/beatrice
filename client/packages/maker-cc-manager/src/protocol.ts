@@ -132,7 +132,7 @@ export const MIN_COMPATIBLE_PROTOCOL_VERSION = 5 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.31' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.32' as const;
 
 /**
  * 桌面能力 MCP 回连超时。listTools 是每轮开始必做的握手,桌面一抖不能把
@@ -489,6 +489,8 @@ export interface QueryToolGuard {
 
 export interface QueryStartResult {
   sessionId: string;
+  /** Confirmed SDK mode; null until observed, never inferred from requested options. */
+  executionPlanMode: boolean | null;
   /** SDK-assigned session UUID once the first message arrives. May be empty initially. */
   sdkSessionId?: string;
 }
@@ -575,6 +577,8 @@ export interface SessionAttachParams {
 
 export interface SessionAttachResult {
   sessionId: string;
+  /** Current confirmed SDK mode, independent of historical event replay. */
+  executionPlanMode: boolean | null;
   /** Highest seq currently buffered. Client should update its sinceSeq to this. */
   currentSeq: number;
   /** Whether the underlying Query is still alive (false = session has exited). */
@@ -1035,6 +1039,8 @@ export interface ApprovalRequestResult {
 
 export interface QueryEventNotification {
   sessionId: string;
+  /** Confirmed SDK mode at this seq; replay preserves the original snapshot. */
+  executionPlanMode: boolean | null;
   /** Manager-assigned monotonic seq within the session. Used for replay. */
   seq: number;
   /** ISO timestamp when manager observed this event. */

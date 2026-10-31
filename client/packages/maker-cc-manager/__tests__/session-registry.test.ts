@@ -43,6 +43,7 @@ function buildFakeFactory(opts: { sdkSessionId: string } = { sdkSessionId: 'fake
         session_id: opts.sdkSessionId,
         cwd: factoryOpts.cwd,
         model: factoryOpts.model,
+        permissionMode: factoryOpts.permissionMode,
       };
       for await (const userMsg of inputStream) {
         if (interrupted) {
@@ -82,6 +83,58 @@ function buildFakeFactory(opts: { sdkSessionId: string } = { sdkSessionId: 'fake
 }
 
 describe('SessionRegistry', () => {
+  it('updates only confirmed modes and replays original ordered mode snapshots', async () => {
+    const { factory } = buildFakeFactory();
+    let failControl = false;
+    const registry = new SessionRegistry({ sdkQueryFactory: (opts) => {
+      const q = factory(opts);
+      return { ...q, async setPermissionMode(mode) {
+        if (failControl) throw new Error('rejected');
+        await q.setPermissionMode(mode);
+      } };
+    } });
+    const session = registry.create({ sessionId: 's-mode', cwd: '/x', model: 'm', env: {}, permissionMode: 'plan' });
+    expect(registry.getExecutionPlanMode('s-mode')).toBeNull();
+    await waitFor(() => session.sdkSessionId !== null);
+    expect(registry.getExecutionPlanMode('s-mode')).toBe(true);
+    failControl = true;
+    await expect(registry.setPermissionMode('s-mode', 'default', 'ask')).rejects.toThrow('rejected');
+    expect(session.permissionMode).toBe('plan');
+    expect(session.hostPermissionMode).toBeNull();
+    failControl = false;
+    await registry.setPermissionMode('s-mode', 'default', 'ask');
+    const replay: Array<{ seq: number; executionPlanMode: boolean | null }> = [];
+    const attached = registry.attach('s-mode', (kind, event) => {
+      if (kind === 'event') replay.push(event as typeof replay[number]);
+    }, { sinceSeq: 0 });
+    expect(replay).toMatchObject([{ seq: 1, executionPlanMode: true }, { seq: 2, executionPlanMode: false }]);
+    expect(attached.executionPlanMode).toBe(false);
+    registry.sendMessage('s-mode', { type: 'user', text: 'implement' });
+    await waitFor(() => replay.length === 4);
+    expect(replay.at(-1)).toMatchObject({ executionPlanMode: false });
+    await registry.close('s-mode');
+    expect(registry.getExecutionPlanMode('s-mode')).toBeNull();
+  });
+
+  it('observes native SDK status permissionMode rather than the requested plan option', async () => {
+    const { factory } = buildFakeFactory();
+    const registry = new SessionRegistry({ sdkQueryFactory: (opts) => ({
+      ...factory(opts),
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'system', subtype: 'init', session_id: 'sdk-native', permissionMode: 'plan' };
+        for await (const _ of opts.inputStream) {
+          yield { type: 'system', subtype: 'status', status: null, permissionMode: 'default' };
+          yield { type: 'result', subtype: 'success' };
+        }
+      },
+    }) });
+    registry.create({ sessionId: 's-native', cwd: '/x', model: 'm', env: {}, permissionMode: 'plan' });
+    await waitFor(() => registry.getExecutionPlanMode('s-native') === true);
+    registry.sendMessage('s-native', { type: 'user', text: 'status' });
+    await waitFor(() => registry.getExecutionPlanMode('s-native') === false);
+    await registry.close('s-native');
+  });
+
   it('create + consume loop yields init + echo + result events', async () => {
     const { factory } = buildFakeFactory({ sdkSessionId: 'sdk-uuid-1' });
     const events: Array<{ kind: string; payload: unknown }> = [];

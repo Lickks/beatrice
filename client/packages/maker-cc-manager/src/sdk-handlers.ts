@@ -258,6 +258,7 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
       notifyAttachWaiters(session.sessionId, ctx as unknown as ClientCtx);
       const result: QueryStartResult = {
         sessionId: session.sessionId,
+        executionPlanMode: registry.getExecutionPlanMode(session.sessionId),
         ...(session.sdkSessionId ? { sdkSessionId: session.sdkSessionId } : {}),
       };
       return result;
@@ -409,6 +410,7 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
         currentSeq: r.currentSeq,
         alive: r.alive,
         replayLossy: r.replayLossy,
+        executionPlanMode: r.executionPlanMode,
         ...(r.contextUsage ? { contextUsage: r.contextUsage } : {}),
       };
       return result;
