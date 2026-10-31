@@ -243,6 +243,35 @@ export function newRuntimeState(): RuntimeState {
   };
 }
 
+/** Shared send boundary; retain execution-level result usage baselines. */
+export function beginClaudeConversationTurn(
+  turn: TurnState, rt: RuntimeState, tracker: UsageTracker,
+): void {
+  tracker.beginTurn();
+  resetClaudeGenerationTiming(rt.generation);
+  rt.mainOpenRequest = null;
+  turn.text = '';
+  turn.toolUses = 0;
+  turn.apiCalls = 0;
+  turn.sawCompactBoundary = false;
+  turn.hasEmittedText = false;
+  turn.uiEmittedText = '';
+  rt.streamStopTokenByKey.clear();
+  turn.pendingApiError = null;
+  turn.lastAssistantRequestId = undefined;
+  turn.lastAssistantMsgHadSubstance = true;
+  turn.generation += 1;
+}
+
+export function newClaudeTurnState(): TurnState {
+  return {
+    text: '', toolUses: 0, apiCalls: 0, sawCompactBoundary: false,
+    hasEmittedText: false, uiEmittedText: '', pendingApiError: null,
+    interruptRequested: false, generation: 0, interruptGeneration: 0,
+    lastAssistantMsgHadSubstance: true,
+  };
+}
+
 const CLAUDE_MAIN_USAGE_PARENT = '__main__';
 
 function isMainUsageSegmentId(segmentId: string | undefined): boolean {
@@ -654,7 +683,7 @@ interface TranslatorLog {
   warn(msg: string, ctx?: Record<string, unknown>): void;
 }
 
-interface TranslateContext {
+export interface TranslateContext {
   rt: RuntimeState;
   turn: TurnState;
   log: TranslatorLog;
@@ -2601,23 +2630,6 @@ function handleResult(
         : {}),
     });
   }
-  // turn end status: isRunning=false + status='Done'; 数值全部走 endSnapshot
-  queue.push({
-    type: 'status',
-    data: {
-      status: 'Done',
-      ...attachLiveGeneration(endSnapshot, {
-        tokenSpeed: liveGeneration.tokenSpeed.snapshot(),
-        outputTokens: liveTurnOutput,
-        durationMs: liveGeneration.outputDurationMs,
-        openStartedAt: null,
-        reliable: liveGeneration.reliable,
-      }),
-      cacheStats: endCacheStats,
-      isRunning: false,
-    },
-    source: 'claude-code',
-  });
   // silentStop 标记随 done 透传给 host: main 的自动续跑守卫据此决策(补发「继续」或
   // surface 耗尽提示)。data 为 unknown 形状、既有消费方(记账 / IM / orca)均按需
   // typeof 读字段, 加字段零影响; 不命中时 done 与现状逐字节一致。
@@ -2641,19 +2653,32 @@ function handleResult(
     usageSegmentsComplete,
     modelUsageCumulativeStartsAtZero: ctx.modelUsageCumulativeStartsAtZero?.() === true,
   };
-  queue.push({
-    type: 'done',
-    data:
-      isSilentStopTurn
-        ? { ...resultWithAssistantMessageId, silentStop: true }
-        : resultWithAssistantMessageId,
-    source: 'claude-code',
-  });
-  // reset turn 累积 (tracker 内部已经在 endTurn 里 reset 了 currentTurn,这里只清非 usage 状态)
+  finalizeClaudeTurn(queue, ctx,
+    {
+      status: 'Done',
+      ...attachLiveGeneration(endSnapshot, {
+        tokenSpeed: liveGeneration.tokenSpeed.snapshot(),
+        outputTokens: liveTurnOutput,
+        durationMs: liveGeneration.outputDurationMs,
+        openStartedAt: null,
+        reliable: liveGeneration.reliable,
+      }),
+      cacheStats: endCacheStats,
+      isRunning: false,
+    },
+    isSilentStopTurn ? { ...resultWithAssistantMessageId, silentStop: true } : resultWithAssistantMessageId,
+  );
+}
+
+/** Publish one Claude boundary and release its per-turn runtime resources. */
+export function finalizeClaudeTurn(
+  queue: EventQueue, ctx: TranslateContext, statusData: unknown, doneData: unknown,
+): void {
+  queue.push({ type: 'status', data: statusData, source: 'claude-code' });
+  queue.push({ type: 'done', data: doneData, source: 'claude-code' });
   resetTurnState(ctx.turn);
   ctx.rt.activeUsageSegmentByParent.clear();
   ctx.rt.mainRequestToolUseIds.clear();
   resetClaudeGenerationTiming(ctx.rt.generation);
-  // turn 结束钩子 — agent 用来清 turnInFlight 标记 (rewind preview/commit 前置守卫读它)
   ctx.onTurnEnd?.();
 }

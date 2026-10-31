@@ -24,7 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { structuredPatch } from 'diff';
+import { createCodexTurnDiffProjector } from './turn-diff.js';
 
 import {
   BaseAgent,
@@ -108,7 +108,8 @@ import {
 } from '../shared/auto-review-decision.js';
 import type { ReviewableAction } from '../shared/auto-review.js';
 import { UsageTracker } from '../shared/usage-tracker.js';
-import { attachLiveGeneration, sampleGenerationDuration } from '../shared/live-generation-snapshot.js';
+import { ingestCodexUsage, beginCodexConversationTurn, captureCodexDoneUsage, shouldIgnoreCodexTurnEvent, collabTerminalItemKey, allowLateCodexCollabTerminal, type CodexUsageCursor } from './conversation-state.js';
+import { attachLiveGeneration } from '../shared/live-generation-snapshot.js';
 import { getDefaultImageResizer } from '../shared/image-resizer.js';
 import { formatManagedImageReferences } from '../shared/managed-image-reference.js';
 import { REVIEW_SENSITIVE_CREDENTIAL_GLOB_PATTERNS } from '../shared/sensitive-credential-paths.js';
@@ -144,8 +145,6 @@ import {
   userFacingAppServerTransportErrorMessage,
   translateItemNotification,
   beginCodexGenerationTurn,
-  codexGenerationDurationMs,
-  finalizeCodexGenerationTurn,
   finishCodexSamplingTurn,
   pauseCodexGeneration,
   resetCodexGenerationTiming,
@@ -1674,269 +1673,6 @@ export async function toAppServerInput(
   return inputs;
 }
 
-interface ParsedTurnDiffHunk {
-  raw: string;
-  section: string;
-  oldStart: number;
-  oldCount: number;
-  newStart: number;
-  newCount: number;
-  lines: string[];
-  oldLines: string[];
-  newLines: string[];
-}
-
-type CanonicalTurnDiffHunk = ParsedTurnDiffHunk;
-
-interface ComposedTurnDiffBlock {
-  block: string;
-  complete: boolean;
-}
-
-const MAX_TURN_DIFF_COMPOSE_LINES = 20_000;
-const MAX_TURN_DIFF_COMPOSE_HUNKS = 512;
-const TURN_DIFF_COMPOSE_TIMEOUT_MS = 50;
-
-function parseTurnDiffHunk(raw: string): ParsedTurnDiffHunk | null {
-  const normalized = raw.replace(/\n+$/, '');
-  const lineBreak = normalized.indexOf('\n');
-  const header = lineBreak >= 0 ? normalized.slice(0, lineBreak) : normalized;
-  const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/.exec(header);
-  if (!match) return null;
-  const lines = lineBreak >= 0 ? normalized.slice(lineBreak + 1).split('\n') : [];
-  const oldLines: string[] = [];
-  const newLines: string[] = [];
-  for (const line of lines) {
-    if (line === '\\ No newline at end of file') continue;
-    if (line.startsWith('\\')) return null;
-    const prefix = line[0];
-    const content = line.slice(1);
-    if (prefix === ' ' || prefix === '-') oldLines.push(content);
-    if (prefix === ' ' || prefix === '+') newLines.push(content);
-    if (prefix !== ' ' && prefix !== '-' && prefix !== '+') return null;
-  }
-  const oldCount = match[2] === undefined ? 1 : Number(match[2]);
-  const newCount = match[4] === undefined ? 1 : Number(match[4]);
-  if (oldLines.length !== oldCount || newLines.length !== newCount) return null;
-  return {
-    raw: normalized,
-    section: match[5] ?? '',
-    oldStart: Number(match[1]),
-    oldCount,
-    newStart: Number(match[3]),
-    newCount,
-    lines,
-    oldLines,
-    newLines,
-  };
-}
-
-function formatTurnDiffRange(start: number, count: number): string {
-  return count === 1 ? String(start) : `${start},${count}`;
-}
-
-function serializeTurnDiffHunk(hunk: CanonicalTurnDiffHunk): string {
-  const header = `@@ -${formatTurnDiffRange(hunk.oldStart, hunk.oldCount)} +${formatTurnDiffRange(hunk.newStart, hunk.newCount)} @@${hunk.section}`;
-  return hunk.lines.length > 0 ? `${header}\n${hunk.lines.join('\n')}` : header;
-}
-
-function turnDiffHunksOverlap(
-  hunk: CanonicalTurnDiffHunk,
-  start: number,
-  count: number,
-): boolean {
-  const hunkEnd = hunk.newStart + hunk.newCount;
-  const incomingEnd = start + count;
-  if (count === 0) return start >= hunk.newStart && start <= hunkEnd;
-  if (hunk.newCount === 0) return hunk.newStart >= start && hunk.newStart <= incomingEnd;
-  return Math.max(hunk.newStart, start) < Math.min(hunkEnd, incomingEnd);
-}
-
-function mapCurrentTurnDiffPositionToBase(
-  position: number,
-  hunks: readonly CanonicalTurnDiffHunk[],
-): number {
-  let delta = 0;
-  for (const hunk of hunks) {
-    if (hunk.newStart + hunk.newCount <= position) {
-      delta += hunk.newCount - hunk.oldCount;
-    }
-  }
-  return position - delta;
-}
-
-function createCanonicalTurnDiffHunks(
-  oldLines: string[],
-  newLines: string[],
-  oldStart: number,
-  newStart: number,
-): CanonicalTurnDiffHunk[] | null {
-  if (oldLines.length + newLines.length > MAX_TURN_DIFF_COMPOSE_LINES) return null;
-  const patch = structuredPatch(
-    'a',
-    'b',
-    oldLines.length > 0 ? `${oldLines.join('\n')}\n` : '',
-    newLines.length > 0 ? `${newLines.join('\n')}\n` : '',
-    '',
-    '',
-    { context: 3, timeout: TURN_DIFF_COMPOSE_TIMEOUT_MS },
-  );
-  if (!patch) return null;
-  return patch.hunks.map((hunk) => {
-    const lines = [...hunk.lines];
-    const oldSide: string[] = [];
-    const newSide: string[] = [];
-    for (const line of lines) {
-      const content = line.slice(1);
-      if (line[0] === ' ' || line[0] === '-') oldSide.push(content);
-      if (line[0] === ' ' || line[0] === '+') newSide.push(content);
-    }
-    const canonical: CanonicalTurnDiffHunk = {
-      raw: '',
-      section: '',
-      oldStart: oldStart + hunk.oldStart - (hunk.oldLines === 0 ? 2 : 1),
-      oldCount: hunk.oldLines,
-      newStart: newStart + hunk.newStart - (hunk.newLines === 0 ? 2 : 1),
-      newCount: hunk.newLines,
-      lines,
-      oldLines: oldSide,
-      newLines: newSide,
-    };
-    canonical.raw = serializeTurnDiffHunk(canonical);
-    return canonical;
-  });
-}
-
-function applyTurnDiffHunk(
-  current: CanonicalTurnDiffHunk[],
-  incoming: ParsedTurnDiffHunk,
-  applyStart: number,
-): boolean {
-  const overlapping = current.filter((hunk) =>
-    turnDiffHunksOverlap(hunk, applyStart, incoming.oldCount));
-  const delta = incoming.newCount - incoming.oldCount;
-  if (overlapping.length === 0) {
-    const mappedOldStart = mapCurrentTurnDiffPositionToBase(applyStart, current);
-    for (const hunk of current) {
-      if (hunk.newStart >= applyStart + incoming.oldCount) hunk.newStart += delta;
-    }
-    current.push({
-      ...incoming,
-      oldStart: incoming.oldCount === 0 ? mappedOldStart - 1 : mappedOldStart,
-      newStart: incoming.newCount === 0 ? applyStart - 1 : applyStart,
-    });
-    return current.length <= MAX_TURN_DIFF_COMPOSE_HUNKS;
-  }
-
-  overlapping.sort((a, b) => a.newStart - b.newStart);
-  const overlappingSet = new Set(overlapping);
-  const regionStart = Math.min(applyStart, overlapping[0]!.newStart);
-  const regionEnd = Math.max(
-    applyStart + incoming.oldCount,
-    ...overlapping.map((hunk) => hunk.newStart + hunk.newCount),
-  );
-  const regionLength = regionEnd - regionStart;
-  if (regionLength > MAX_TURN_DIFF_COMPOSE_LINES) return false;
-  const currentRegion: Array<string | undefined> = new Array(regionLength);
-  const placeLines = (start: number, lines: readonly string[]): boolean => {
-    const offset = start - regionStart;
-    for (let index = 0; index < lines.length; index += 1) {
-      const position = offset + index;
-      if (position < 0 || position >= currentRegion.length) return false;
-      const existing = currentRegion[position];
-      if (existing !== undefined && existing !== lines[index]) return false;
-      currentRegion[position] = lines[index];
-    }
-    return true;
-  };
-  for (const hunk of overlapping) {
-    if (!placeLines(hunk.newStart, hunk.newLines)) return false;
-  }
-  if (!placeLines(applyStart, incoming.oldLines)) return false;
-  if (currentRegion.some((line) => line === undefined)) return false;
-  const knownCurrentRegion = currentRegion as string[];
-
-  const baseRegion: string[] = [];
-  let cursor = regionStart;
-  for (const hunk of overlapping) {
-    const gapEnd = hunk.newStart - regionStart;
-    baseRegion.push(...knownCurrentRegion.slice(cursor - regionStart, gapEnd));
-    baseRegion.push(...hunk.oldLines);
-    cursor = hunk.newStart + hunk.newCount;
-  }
-  baseRegion.push(...knownCurrentRegion.slice(cursor - regionStart));
-
-  const replacementOffset = applyStart - regionStart;
-  const finalRegion = [
-    ...knownCurrentRegion.slice(0, replacementOffset),
-    ...incoming.newLines,
-    ...knownCurrentRegion.slice(replacementOffset + incoming.oldCount),
-  ];
-  const oldStart = mapCurrentTurnDiffPositionToBase(
-    regionStart,
-    current.filter((hunk) => !overlappingSet.has(hunk)),
-  );
-  const composed = createCanonicalTurnDiffHunks(baseRegion, finalRegion, oldStart, regionStart);
-  if (!composed) return false;
-
-  const remaining = current.filter((hunk) => !overlappingSet.has(hunk));
-  for (const hunk of remaining) {
-    if (hunk.newStart >= regionEnd) hunk.newStart += delta;
-  }
-  current.splice(0, current.length, ...remaining, ...composed);
-  return current.length <= MAX_TURN_DIFF_COMPOSE_HUNKS;
-}
-
-function composeTurnDiffBlocks(
-  blocks: string[],
-  splitBlock: (block: string) => { header: string; hunks: string[] },
-): ComposedTurnDiffBlock {
-  const parsedBlocks = blocks.map(splitBlock);
-  const rawHunks = parsedBlocks.flatMap((block) => block.hunks);
-  if (
-    rawHunks.length > MAX_TURN_DIFF_COMPOSE_HUNKS
-    || rawHunks.reduce((sum, hunk) => sum + hunk.split('\n').length - 1, 0)
-      > MAX_TURN_DIFF_COMPOSE_LINES
-  ) return { block: '', complete: false };
-  const stripIndexLine = (header: string): string => header
-    .split('\n')
-    .filter((line) => !line.startsWith('index '))
-    .join('\n');
-  const header = stripIndexLine(parsedBlocks[0]?.header ?? '');
-  if (
-    !header
-    || parsedBlocks.some((block) =>
-      stripIndexLine(block.header) !== header || block.hunks.length === 0)
-  ) return { block: '', complete: false };
-  const firstHunks = parsedBlocks[0]!.hunks.map(parseTurnDiffHunk);
-  if (firstHunks.some((hunk) => hunk === null)) return { block: '', complete: false };
-  const canonical = firstHunks as CanonicalTurnDiffHunk[];
-  const seenHunks = new Set(canonical.map((hunk) => hunk.raw));
-  for (const block of parsedBlocks.slice(1)) {
-    let blockDelta = 0;
-    for (const rawHunk of block.hunks) {
-      const incoming = parseTurnDiffHunk(rawHunk);
-      if (incoming && seenHunks.has(incoming.raw)) {
-        blockDelta += incoming.newCount - incoming.oldCount;
-        continue;
-      }
-      const applyStart = incoming
-        ? incoming.oldStart + blockDelta + (incoming.oldCount === 0 ? 1 : 0)
-        : 0;
-      if (!incoming || !applyTurnDiffHunk(canonical, incoming, applyStart)) {
-        return { block: '', complete: false };
-      }
-      seenHunks.add(incoming.raw);
-      blockDelta += incoming.newCount - incoming.oldCount;
-    }
-  }
-  const body = canonical
-    .sort((a, b) => a.oldStart - b.oldStart || a.newStart - b.newStart)
-    .map(serializeTurnDiffHunk)
-    .join('\n');
-  return { block: `${header}${body ? `\n${body}` : ''}\n`, complete: true };
-}
-
 // ── Agent 实现 ────────────────────────────────────────────────────────────────
 
 export class CodexAgent extends BaseAgent {
@@ -3395,56 +3131,9 @@ export class CodexAgent extends BaseAgent {
     // different turn ids, but their changes belong to the active root turn;
     // retain each thread's latest snapshot and publish one merged diff.
     const turnDiffSnapshots = new Map<string, string>();
-    const splitTurnDiffBlocks = (diff: string): string[] => diff
-      .split(/(?=^diff --git )/m)
-      .filter((block) => block.startsWith('diff --git '));
-    const splitTurnDiffBlockHunks = (block: string): { header: string; hunks: string[] } => {
-      const normalized = block.endsWith('\n') ? block.slice(0, -1) : block;
-      const firstHunk = normalized.search(/^@@ /m);
-      if (firstHunk < 0) return { header: normalized, hunks: [] };
-      return {
-        header: normalized.slice(0, firstHunk).replace(/\n+$/, ''),
-        hunks: normalized.slice(firstHunk).split(/(?=^@@ )/m).filter(Boolean),
-      };
-    };
-    const mergeTurnDiffSnapshots = (): { diff: string; complete: boolean } => {
-      const blocks = new Map<string, string[]>();
-      for (const snapshot of turnDiffSnapshots.values()) {
-        for (const block of splitTurnDiffBlocks(snapshot)) {
-          const parsed = splitTurnDiffBlockHunks(block);
-          const key = parsed.header.split('\n', 1)[0] ?? parsed.header;
-          const existing = blocks.get(key) ?? [];
-          existing.push(block);
-          blocks.set(key, existing);
-        }
-      }
-      let complete = true;
-      let diff = '';
-      for (const fileBlocks of blocks.values()) {
-        if (fileBlocks.length === 1) {
-          diff += fileBlocks[0]!.endsWith('\n') ? fileBlocks[0] : `${fileBlocks[0]}\n`;
-          continue;
-        }
-        const composed = composeTurnDiffBlocks(fileBlocks, splitTurnDiffBlockHunks);
-        complete &&= composed.complete;
-        diff += composed.block;
-      }
-      return { diff, complete };
-    };
+    const turnDiffProjector = createCodexTurnDiffProjector(turnDiffSnapshots);
     const publishTurnDiff = (threadKey: string, turnId: string, diff: string): void => {
-      if (diff) turnDiffSnapshots.set(threadKey, diff);
-      else turnDiffSnapshots.delete(threadKey);
-      const merged = mergeTurnDiffSnapshots();
-      eventQueue.push({
-        type: 'turn_diff',
-        data: {
-          turnId,
-          diff: merged.diff,
-          cwd: opts.workingDir,
-          isComplete: merged.complete,
-        },
-        source: 'codex',
-      });
+      eventQueue.push(turnDiffProjector.project(threadKey, turnId, diff, opts.workingDir));
     };
     let isTurnInFlight = false;
     const yieldedExecCellsByTurnId = new Map<string, Map<string, YieldedExecCell[]>>();
@@ -4048,7 +3737,7 @@ export class CodexAgent extends BaseAgent {
     let usageExecutionGeneration = 0;
     const acceptedUsageTotalByThread = new Map<
       string,
-      { generation: number; total: TokenUsageBreakdown }
+      CodexUsageCursor
     >();
     const resetAcceptedUsageCursors = (reason: string): void => {
       usageExecutionGeneration += 1;
@@ -7531,12 +7220,9 @@ export class CodexAgent extends BaseAgent {
       interactionContinuation?.turnIds.add(turnId);
       if (!isNewTurn) return;
 
-      resetCodexGenerationTiming(translatorRt);
+      beginCodexConversationTurn(translatorRt);
       turnDiffSnapshots.clear();
-      translatorRt.samplingSegments.clear();
       proposedPlanText = null;
-      translatorRt.lastAuthErrorKey = null;
-      translatorRt.networkRetryNotice = null;
       turnRetryTracker.reset();
       turnStartGeneration += 1;
       if (reconnectStallTimer && reconnectStallTurnId === turnId) {
@@ -9290,26 +8976,12 @@ export class CodexAgent extends BaseAgent {
       });
     };
 
-    const shouldIgnoreStaleTurnEvent =(turnId: string | null | undefined): boolean => {
-      if (!turnId) return false;
-      if (completedTurnIds.has(turnId)) return true;
-      if (terminalErroredTurnIds.has(turnId)) return true;
-      // 缓冲隔离中的歧义 turn (codex R9 P2): id 只拦 turnStarted 不够 —
-      // 缓冲期间 currentTurnId 为 null, 孤儿 turn 的 item/usage/error 会穿透
-      // stale guard 被按当前 pending turn 处理 (旧输出显示在新消息下 / 用量
-      // 计错 turn / 孤儿 error 终结合法新 turn, greptile R10 P1)。其事件一律
-      // 忽略; 若响应证明合法 (id 一致)  buffer 已清空, 后续事件正常。
-      if (bufferedOrphanTurnIds.has(turnId)) return true;
-      // idle 孤儿 (codex R15 P1): 立墓碑 + 补 interrupt 并丢弃。interrupt 必须在这里发,
-      // 不能像早先那样留给 turnStarted 的孤儿分支 —— 那个分支跳过已落墓碑的 id, 而墓碑正是
-      // 这里刚落的; 事件先于迟到的 started 到达时谁都不发, 被接受的 turn 在 UI 已收口之后
-      // 继续跑工具 (review #844 codex P1)。
-      if (isIdleOrphanTurnId(turnId)) {
-        tombstoneIdleOrphanTurn(turnId, 'idle orphan event');
-        return true;
-      }
-      return currentTurnId !== null && turnId !== currentTurnId;
-    };
+    const shouldIgnoreStaleTurnEvent = (turnId: string | null | undefined): boolean =>
+      shouldIgnoreCodexTurnEvent(turnId, {
+        currentTurnId, completedTurnIds, terminalErroredTurnIds, bufferedOrphanTurnIds,
+        isIdleOrphanTurnId,
+        onIdleOrphan: (id) => tombstoneIdleOrphanTurn(id, 'idle orphan event'),
+      });
 
     // buffered turn 的事件入口闸 (greptile R11 P1 + codex R12 P1): 命中缓冲
     // 则把「重进本 handler」的闭包按到达序排进该 turn 的队列, 等对账 —
@@ -9454,22 +9126,6 @@ export class CodexAgent extends BaseAgent {
       return waitForBufferedTurnReconcile(turnId).then(
         (valid) => valid && !terminalErroredTurnIds.has(turnId) && !completedTurnIds.has(turnId),
       );
-    };
-
-    const collabTerminalItemKey = (
-      turnId: string | null | undefined,
-      item: unknown,
-    ): string | undefined => {
-      if (!turnId) return undefined;
-      if (!item || typeof item !== 'object') return undefined;
-      const candidate = item as { id?: unknown; type?: unknown; status?: unknown };
-      if (
-        candidate.type !== 'collabAgentToolCall' ||
-        (candidate.status !== 'completed' && candidate.status !== 'failed') ||
-        typeof candidate.id !== 'string' ||
-        candidate.id.length === 0
-      ) return undefined;
-      return `${turnId}:${candidate.id}`;
     };
 
     const collabItemHasRunningAgentState = (item: unknown): boolean => {
@@ -10007,31 +9663,7 @@ export class CodexAgent extends BaseAgent {
       // usage 用它, 不用 contextTokens 降级值 (那是整个上下文快照, 不是本 turn 增量)。
       // 必须在 endTurn 之前取: endTurn 会用降级 aggregate 覆盖后 reset。
       const realTurnUsage = usageTracker.getTurnUsage();
-      const realTurnUsageSegments = usageTracker.getTurnUsageSegments();
-      finalizeCodexGenerationTurn(translatorRt, turn.id);
-      translatorRt.tokenSpeed.stop();
-      const generationDurationMs = codexGenerationDurationMs(translatorRt);
-      const codexDoneUsage = {
-        promptTokens: realTurnUsage.input,
-        completionTokens: realTurnUsage.output,
-        reasoningTokens: realTurnUsageSegments.reduce(
-          (sum, segment) => sum + (segment.reasoningTokens ?? 0),
-          0,
-        ),
-        cachedTokens: realTurnUsage.cacheRead,
-        cacheCreationTokens: realTurnUsage.cacheCreate,
-        segments: realTurnUsageSegments,
-        // With usage, exclude post-output finalization. Without usage, retain
-        // the measured duration metadata (zero output cannot produce a rate).
-        ...(generationDurationMs !== undefined ? {
-          durationMs: realTurnUsage.output > 0
-            ? translatorRt.generationOutputDurationMs || undefined
-            : generationDurationMs,
-        } : {}),
-        ...(typeof turn.durationMs === 'number' && Number.isFinite(turn.durationMs)
-          ? { turnDurationMs: turn.durationMs }
-          : {}),
-      };
+      const codexDoneUsage = captureCodexDoneUsage(usageTracker, translatorRt, turn);
       usageTracker.endTurn({
         inputTokens: lastSnap.contextTokens ?? 0,
         outputTokens: 0,
@@ -11293,68 +10925,21 @@ export class CodexAgent extends BaseAgent {
         const last = params.tokenUsage?.last;
         if (!last) return;
         lastTurnTokenUsage = last;
-        const cached = last.cachedInputTokens ?? 0;
-        const cacheWrite = last.cacheWriteInputTokens ?? 0;
         const totalInput = last.inputTokens ?? 0;
-        const uncachedInput = Math.max(0, totalInput - cached - cacheWrite);
         const cumulativeTotal = params.tokenUsage?.total;
         if (!cumulativeTotal) return;
         const previousCursor = acceptedUsageTotalByThread.get(params.threadId);
         const previousTotal =
           previousCursor?.generation === usageExecutionGeneration ? previousCursor.total : undefined;
-        const hasBillableLast =
-          last.inputTokens > 0 ||
-          last.cachedInputTokens > 0 ||
-          cacheWrite > 0 ||
-          last.outputTokens > 0 ||
-          last.reasoningOutputTokens > 0;
-        // A lower cursor can be an out-of-order frame, so it is not sufficient
-        // evidence of a new execution generation. A genuinely new thread gets
-        // a distinct threadId and therefore a fresh map entry. Same-thread
-        // resets need an explicit host/process generation before they can be
-        // accepted safely; guessing here would double-charge delayed frames.
-        const isNewUsageSegment =
-          hasBillableLast &&
-          Number.isFinite(cumulativeTotal.totalTokens) &&
-          cumulativeTotal.totalTokens > 0 &&
-          (previousTotal === undefined || cumulativeTotal.totalTokens > previousTotal.totalTokens);
+        const turnServiceTier = turnOriginByTurnId.get(params.turnId)?.serviceTier;
+        const isNewUsageSegment = ingestCodexUsage(
+          params, usageTracker, translatorRt, acceptedUsageTotalByThread,
+          usageExecutionGeneration,
+          turnOriginByTurnId.get(params.turnId)?.model ?? activeTurnModel ?? mutableModel,
+          isFastServiceTier(turnServiceTier !== undefined ? turnServiceTier : mutableServiceTier)
+            ? 'priority' : 'standard',
+        );
         if (isNewUsageSegment) {
-          const turnServiceTier = turnOriginByTurnId.get(params.turnId)?.serviceTier;
-          acceptedUsageTotalByThread.set(params.threadId, {
-            generation: usageExecutionGeneration,
-            total: { ...cumulativeTotal },
-          });
-          usageTracker.ingestApiCallUsage({
-            inputTokens: uncachedInput,
-            // outputTokens already includes the reasoning subset. Adding
-            // reasoningOutputTokens again double-counts completion usage.
-            outputTokens: last.outputTokens ?? 0,
-            cacheReadTokens: cached,
-            cacheCreateTokens: cacheWrite,
-            reasoningTokens: last.reasoningOutputTokens ?? 0,
-            model: turnOriginByTurnId.get(params.turnId)?.model ?? activeTurnModel ?? mutableModel,
-            priceVariant: isFastServiceTier(
-              turnServiceTier !== undefined ? turnServiceTier : mutableServiceTier,
-            )
-              ? 'priority'
-              : 'standard',
-          });
-          // Input/cache-only segments still belong in the ledger, but cannot
-          // pair already reported output with a later generation denominator.
-          if (last.outputTokens > 0) {
-            translatorRt.generationOutputDurationMs = sampleGenerationDuration(
-              translatorRt.generationDurationMs,
-              translatorRt.generationStartedAt,
-            );
-            if (translatorRt.generationTimingReliable) {
-              translatorRt.tokenSpeed.recordUsage(
-                usageTracker.getTurnUsage().output,
-                translatorRt.generationOutputDurationMs,
-              );
-            } else {
-              translatorRt.tokenSpeed.invalidate();
-            }
-          }
           maybePushUsageRefresh();
           // Maker Memory flush 观察 (A 轻版: 只打日志). makerMemoryEnabled 关时 controller 为 null。
           if (memoryFlushController) {
@@ -11625,8 +11210,8 @@ export class CodexAgent extends BaseAgent {
           // guard would swallow the child's terminal item and leave its task card
           // running forever.
           if (
-            !collabTerminalKey
-            || (!completedTurnIds.has(params.turnId) && !terminalErroredTurnIds.has(params.turnId))
+            !allowLateCodexCollabTerminal(collabTerminalKey, params.turnId,
+              completedTurnIds, terminalErroredTurnIds)
           ) {
             discardPendingSpawnLineageIds(reservedChildThreadIds);
             return;

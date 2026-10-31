@@ -268,6 +268,7 @@ const CONSUMED_METHODS = new Set([
   'thread/tokenUsage/updated',
   'turn/started',
   'turn/completed',
+  'error',
 ]);
 
 const DEFAULT_MAX_TRACKED_CARDS = 64;
@@ -788,6 +789,11 @@ export function createSubagentLiveCardTracker(opts: {
         // turn 身份必须先留下，后续 usage 才不会被误判成 fork / resume 的恢复快照。
         if (thread.spawnFailed) return false;
         thread.status = 'running';
+        return true;
+      }
+      case 'error': {
+        if ((params as { willRetry?: boolean } | null)?.willRetry === true || thread.spawnFailed) return false;
+        thread.status = 'failed';
         return true;
       }
       case 'turn/completed': {

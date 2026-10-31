@@ -6,6 +6,11 @@
  */
 
 export const VERSION = '0.0.0';
+export { createTeamEngineAdapter } from './team-engine-adapter.js';
+export type {
+  TeamEngineAdapter, TeamEngineDiagnostic, TeamEngineStart, TeamEngineInput,
+  TeamEngineFinish, TeamRunIdentity, TeamEngine,
+} from './team-engine-adapter.js';
 
 // types
 export * from './types/index.js';

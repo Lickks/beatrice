@@ -161,7 +161,7 @@ import { normalizeClaudeSessionJsonlToolIds } from './jsonl-tool-id-normalize.js
 import { isReadOnlyBashCommand } from '@cindy/maker-shared/read-only-bash';
 import { normalizeQuotaRejection } from '@cindy/maker-shared/error-redaction';
 import { isClaudeResumeSessionNotFound } from './invalid-resume.js';
-import { translateSdkMessage, newRuntimeState, type TurnState, type RuntimeState } from './translator.js';
+import { translateSdkMessage, newRuntimeState, beginClaudeConversationTurn, newClaudeTurnState, type TurnState, type RuntimeState } from './translator.js';
 import { resetClaudeGenerationTiming } from './generation-timing.js';
 import type { Effort, PermissionMode } from '../../types/common.js';
 import type {
@@ -2578,38 +2578,12 @@ export class ClaudeCodeAgent extends BaseAgent {
     let remoteSendRejection: string | null = null;
     // 跨消息累积:一个 turn 内 SDK 会发多个 assistant message,这里把 text 拼起来,
     // 在 result 缺少正文时作为 finalText 兜底。
-    const turnState: TurnState = {
-      text: '',
-      toolUses: 0,
-      apiCalls: 0,
-      sawCompactBoundary: false,
-      hasEmittedText: false,
-      uiEmittedText: '',
-      pendingApiError: null,
-      interruptRequested: false,
-      generation: 0,
-      interruptGeneration: 0,
-      lastAssistantMsgHadSubstance: true,
-    };
+    const turnState: TurnState = newClaudeTurnState();
     const runtimeState: RuntimeState = newRuntimeState();
     const beginNewTurn = (): void => {
       // usageTracker.beginTurn() 只清 usage 桶；translator 的 turnState 也要在新 turn
       // 开始时清掉，避免上一轮 abnormal/abort 没走 result 时污染下一轮状态。
-      usageTracker.beginTurn();
-      resetClaudeGenerationTiming(runtimeState.generation);
-      runtimeState.mainOpenRequest = null;
-      turnState.text = '';
-      turnState.toolUses = 0;
-      turnState.apiCalls = 0;
-      turnState.sawCompactBoundary = false;
-      turnState.hasEmittedText = false;
-      turnState.uiEmittedText = '';
-      runtimeState.streamStopTokenByKey.clear();
-      turnState.pendingApiError = null;
-      turnState.lastAssistantRequestId = undefined;
-      turnState.lastAssistantMsgHadSubstance = true;
-      // 代际前进: 迟到的被打断 result 据此被 translator 识别为已被本 send 接管。
-      turnState.generation += 1;
+      beginClaudeConversationTurn(turnState, runtimeState, usageTracker);
       // interruptRequested **刻意不在这里清**: watchdog 先置
       // turnInFlight=false 再 q.interrupt(), 用户立刻 send 会让 beginNewTurn 抢在
       // 被打断的 ResultMessage(error_during_execution) drain 之前执行 —— 在此清掉
