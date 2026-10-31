@@ -10,11 +10,117 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import ts from 'typescript';
+import * as sessionIdentity from '@/lib/orcaSessionIdentity';
 
 const R = resolve(__dirname, '..');
 // Windows checkout(core.autocrlf)下源码是 CRLF;统一归一成 LF,含 \n 的多行片段断言才跨平台成立。
 const read = (rel: string) => readFileSync(resolve(R, rel), 'utf8').replace(/\r\n/g, '\n');
+
+// Execute the production effect callbacks without mounting the large chat subtree.
+const viewAst = ts.createSourceFile('CCAgentSessionView.tsx', read('features/cc-agent/CCAgentSessionView.tsx'),
+  ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const content = viewAst.statements.find((node): node is ts.FunctionDeclaration =>
+  ts.isFunctionDeclaration(node) && node.name?.text === 'CCAgentSessionView')!;
+function runViewEffect(marker: string, bindings: Record<string, unknown>): (() => void) | undefined {
+  const effect = content.body!.statements.find(node => ts.isExpressionStatement(node) &&
+    ts.isCallExpression(node.expression) && node.expression.expression.getText(viewAst) === 'useEffect' &&
+    node.expression.arguments[0].getText(viewAst).includes(marker)) as ts.ExpressionStatement;
+  const callback = (effect.expression as ts.CallExpression).arguments[0];
+  const code = ts.transpileModule(`return (${callback.getText(viewAst)})();`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  return new Function(...Object.keys(bindings), code)(...Object.values(bindings));
+}
+
+function workerEntryFixture() {
+  const searchJump = { sessionId: 'worker-1', messageId: 'anchor', messageClientId: 'anchor', messageIdKind: 'clientId' };
+  const location = { key: 'entry-1', search: '?device=remote-1&filter=unread', state: { searchJump, from: 'automations' } };
+  const navigate = vi.fn();
+  const clearSearchJumpState = vi.fn();
+  const requestFocusMessage = vi.fn();
+  const setWorkerRouteChecked = vi.fn();
+  const loadAroundMessageClientId = vi.fn(async () => ({ clientId: 'anchor' }));
+  const bindings = {
+    sessionId: 'worker-1', session: { id: 'worker-1', orcaRole: 'worker' }, searchJump,
+    location, navigate, ownsWindowRoute: true, isOrcaMode: false, isCompactRail: false,
+    isOrcaLeadSessionView: false, workerRouteChecked: null, setWorkerRouteChecked,
+    ...sessionIdentity, clearSearchJumpState, requestFocusMessage,
+    canFocusWithoutJumpLoad: () => true,
+    makerChatStore: { getSnapshot: () => ({ messages: [{ clientId: 'anchor' }] }), loadAroundMessageClientId },
+    toast: { error: vi.fn() }, t: (key: string) => key, log: { warn: vi.fn() },
+  };
+  return { bindings, location, navigate, clearSearchJumpState, requestFocusMessage, setWorkerRouteChecked };
+}
+
+// D-1931: Worker entry owns its device and message intent until the Lead accepts it.
+describe('Worker entry route and search jump behavior', () => {
+  it('waits for session identity before consuming a route-owned anchor', () => {
+    const f = workerEntryFixture();
+    runViewEffect('canFocusWithoutJumpLoad', { ...f.bindings, session: null });
+    expect(f.clearSearchJumpState).not.toHaveBeenCalled();
+    expect(f.requestFocusMessage).not.toHaveBeenCalled();
+  });
+
+  it('keeps the anchor during the workflow read and hands the original state and device to the Lead', async () => {
+    const f = workerEntryFixture();
+    let resolve!: (workflow: { leadSessionId: string }) => void;
+    const pending = new Promise<{ leadSessionId: string }>(done => { resolve = done; });
+    const cleanup = runViewEffect('.getByWorkerSession(', {
+      ...f.bindings, orcaWorkflowsFor: () => ({ getByWorkerSession: () => pending }),
+    });
+    runViewEffect('canFocusWithoutJumpLoad', f.bindings);
+    expect(f.clearSearchJumpState).not.toHaveBeenCalled();
+    expect(f.requestFocusMessage).not.toHaveBeenCalled();
+    expect(f.navigate).not.toHaveBeenCalled();
+    resolve({ leadSessionId: 'lead-1' });
+    await pending;
+    expect(f.navigate).toHaveBeenCalledWith('/cc-agent/lead-1?device=remote-1&filter=unread&worker=worker-1', {
+      replace: true, state: f.location.state,
+    });
+    expect(f.navigate.mock.calls[0][1].state).toBe(f.location.state);
+    cleanup?.();
+  });
+
+  it.each(['missing', 'failed'])('allows an orphan Worker to consume the anchor after a %s workflow read', async (result) => {
+    const f = workerEntryFixture();
+    const pending = result === 'missing' ? Promise.resolve(null) : Promise.reject(new Error('offline'));
+    runViewEffect('.getByWorkerSession(', {
+      ...f.bindings, orcaWorkflowsFor: () => ({ getByWorkerSession: () => pending }),
+    });
+    await pending.catch(() => undefined);
+    await Promise.resolve();
+    expect(f.setWorkerRouteChecked).toHaveBeenCalledWith('entry-1');
+    expect(f.navigate).not.toHaveBeenCalled();
+    runViewEffect('canFocusWithoutJumpLoad', { ...f.bindings, workerRouteChecked: 'entry-1' });
+    expect(f.requestFocusMessage).toHaveBeenCalledWith('anchor');
+    expect(f.clearSearchJumpState).toHaveBeenCalledOnce();
+  });
+
+  it('ignores a workflow result after the route was replaced', async () => {
+    const f = workerEntryFixture();
+    let resolve!: (workflow: { leadSessionId: string }) => void;
+    const pending = new Promise<{ leadSessionId: string }>(done => { resolve = done; });
+    const cleanup = runViewEffect('.getByWorkerSession(', {
+      ...f.bindings, orcaWorkflowsFor: () => ({ getByWorkerSession: () => pending }),
+    });
+    cleanup?.();
+    resolve({ leadSessionId: 'lead-old' });
+    await pending;
+    expect(f.navigate).not.toHaveBeenCalled();
+    expect(f.setWorkerRouteChecked).not.toHaveBeenCalled();
+  });
+
+  it.each([{ ownsWindowRoute: false }, { isCompactRail: true }, { isOrcaMode: true }])(
+    'lets embedded or compact Worker views consume their own anchor: %j', flags => {
+      const f = workerEntryFixture();
+      runViewEffect('canFocusWithoutJumpLoad', { ...f.bindings, ...flags });
+      expect(f.requestFocusMessage).toHaveBeenCalledWith('anchor');
+      expect(f.clearSearchJumpState).toHaveBeenCalledOnce();
+    },
+  );
+});
 
 const CONSUMERS = [
   'features/cc-agent/hooks/useWorkers.ts',

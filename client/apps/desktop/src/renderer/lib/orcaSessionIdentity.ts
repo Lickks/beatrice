@@ -31,6 +31,13 @@ export function getSessionRouteOwnerId(route: string): string | null {
   }
 }
 
+/** Keep entry query parameters when a Worker moves into its Lead's sidebar. */
+export function orcaWorkerSessionRoute(leadSessionId: string, workerSessionId: string, search = ''): string {
+  const params = new URLSearchParams(search);
+  params.set('worker', workerSessionId);
+  return `/cc-agent/${encodeURIComponent(leadSessionId)}?${params}`;
+}
+
 /**
  * Resolve the canonical chat route for a session before navigating from generic
  * entry points such as notifications, deep links, and sidebar clicks. Orca lead
@@ -51,7 +58,7 @@ export async function resolveSessionRoute(
     const workflow = await orcaWorkflowsFor(sessionId)
       .getByWorkerSession(sessionId)
       .catch(() => null);
-    return workflow ? `/cc-agent/${workflow.leadSessionId}?worker=${sessionId}` : '/cc-agent';
+    return workflow ? orcaWorkerSessionRoute(workflow.leadSessionId, sessionId) : '/cc-agent';
   }
 
   return `/cc-agent/${sessionId}`;

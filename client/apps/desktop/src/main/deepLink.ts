@@ -42,6 +42,11 @@ import path from 'node:path';
 import { createLogger } from './logger';
 import { registerWindowsDeepLinkName } from './deepLinkWindowsRegistration';
 import {
+  captureDataOwnerBroadcastScope,
+  isDataOwnerBroadcastScopeCurrent,
+  type DataOwnerBroadcastScope,
+} from './device-link/broadcast-tap';
+import {
   DEEP_LINK_PRIMARY_SCHEME,
   DEEP_LINK_SCHEMES,
   DEEP_LINK_URL_PREFIX,
@@ -217,6 +222,8 @@ export function buildFocusDeepLink(source: string): string {
 //   - mainWindow 已存在 + MainLayout 必然已 mount (用户已登录),dispatchDeepLink
 //     直接 webContents.send,不进 pending
 let pendingDeepLink: DeepLinkPayload | null = null;
+// Internal notifications belong to their producing owner; external URLs survive login.
+let pendingDeepLinkOwner: DataOwnerBroadcastScope | undefined;
 let mainWindowRef: BrowserWindow | null = null;
 
 export function setDeepLinkMainWindow(win: BrowserWindow | null): void {
@@ -325,10 +332,10 @@ export function openMainWindowVoiceSettings(tab: 'voice-input' | 'providers'): v
  * 前台 + renderer dispatch 通道,行为与用户点 beatrice://session/<id> 一致。
  */
 export function openMainWindowSession(sessionId: string): void {
-  dispatchDeepLink({ type: 'session', id: sessionId });
+  dispatchDeepLink({ type: 'session', id: sessionId }, captureDataOwnerBroadcastScope());
 }
 
-function dispatchDeepLink(payload: DeepLinkPayload): void {
+function dispatchDeepLink(payload: DeepLinkPayload, owner?: DataOwnerBroadcastScope): void {
   // 纯前台意图:main 进程内消化。冷启动时窗口还没建,app 启动流程本身会前台,直接丢弃。
   if (payload.type === 'focus') {
     focusMainWindow();
@@ -348,6 +355,7 @@ function dispatchDeepLink(payload: DeepLinkPayload): void {
       });
     }
     pendingDeepLink = payload;
+    pendingDeepLinkOwner = owner;
     log.debug('buffered pending deep link until renderer pull', payload);
     if (win && !win.isDestroyed()) {
       // 把窗口拉前台(用户点链接 / 右键的意图就是 focus app)
@@ -376,7 +384,10 @@ function dispatchDeepLink(payload: DeepLinkPayload): void {
 export function takePendingDeepLink(): DeepLinkPayload | null {
   if (!pendingDeepLink) return null;
   const payload = pendingDeepLink;
+  const owner = pendingDeepLinkOwner;
   pendingDeepLink = null;
+  pendingDeepLinkOwner = undefined;
+  if (owner && !isDataOwnerBroadcastScopeCurrent(owner)) return null;
   log.info('renderer pulled pending deep link', payload);
   return payload;
 }

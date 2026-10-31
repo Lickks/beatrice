@@ -545,10 +545,8 @@ export function MainLayout() {
   const navigateToSession = useCallback(
     (sessionId: string, messageClientId?: string) => {
       const seq = ++sessionNavigationSeqRef.current;
-      // device-link 远程会话本地无 row:resolveSessionRoute 内部的 sessionService.get
-      // 会 miss → 远程 Orca lead/worker 被当普通会话路由,CCAgentSessionView 再
-      // redirect 到 orca 路由时会丢 searchJump 锚点。传入远程镜像的 session 对象,
-      // 让 Orca 路由一步到位(Codex review P2,与 SessionLinkChip 同款处理)。
+      // 传入远程镜像的角色信息，让 Orca 会话直接进入目标路由；
+      // Worker 后续转到 Lead 时保留查询参数和 searchJump。
       const remoteSession =
         remoteProjectsStore.getMergedRemoteSessions().find((s) => s.id === sessionId) ?? null;
       void resolveSessionRoute(sessionId, remoteSession).then((target) => {

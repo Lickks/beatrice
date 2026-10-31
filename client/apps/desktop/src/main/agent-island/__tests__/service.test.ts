@@ -106,6 +106,8 @@ vi.mock('../layoutPreferenceStore.js', () => ({
 
 vi.mock('../../device-link/broadcast-tap.js', () => ({
   getSafeDataOwnerPushStamp: vi.fn(() => undefined),
+  captureDataOwnerBroadcastScope: vi.fn(() => ({})),
+  isDataOwnerBroadcastScopeCurrent: vi.fn(() => true),
   tapWindowBroadcast: mocks.tapWindowBroadcast,
 }));
 

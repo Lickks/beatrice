@@ -1,16 +1,9 @@
-/**
- * deepLink: argv 解析 + URL 解析 + 新增的 --open-folder 解析单测。
- *
- * 只覆盖 pure function:dispatch / pending buffer 依赖 Electron app + BrowserWindow,
- * 端到端"点链接 / 右键唤起"需要 packaged build 手验,本单测不涵盖。
- */
+/** deepLink URL/argv parsing, main-window navigation, and buffered notification ownership. */
 
 import { describe, it, expect } from 'vitest';
 import { app, type BrowserWindow } from 'electron';
 
-// vitest 跑测试时不会真的初始化 Electron app, 单 import 需要 mock electron。
-// deepLink.ts 只在 registerDeepLinkProtocol / dispatchDeepLink 用到 app /
-// BrowserWindow, 本单测只测 pure parse function 不会触达,给个最小 mock 满足 import。
+// vitest does not initialize Electron; provide only the app/window surface used below.
 vi.mock('electron', () => ({
   app: { focus: vi.fn(), setAsDefaultProtocolClient: () => {} },
   BrowserWindow: class {},
@@ -31,7 +24,14 @@ vi.mock('../deepLinkWindowsRegistration', () => ({
   registerWindowsDeepLinkName: nameRegistration.register,
 }));
 
-import { vi } from 'vitest';
+import { afterEach, beforeEach, vi } from 'vitest';
+
+const ownerBoundary = vi.hoisted(() => ({ key: 'owner-a:1', pending: false }));
+vi.mock('../appSessionState', () => ({
+  activeOwnerScopeKey: () => ownerBoundary.key,
+  isAppSessionBoundaryPending: () => ownerBoundary.pending,
+  getActiveDataOwnerPushStamp: () => ({ dataOwnerId: ownerBoundary.key, ownerGeneration: 1 }),
+}));
 import {
   registerDeepLinkProtocol,
   parseDeepLink,
@@ -47,8 +47,61 @@ import {
   OPEN_SHARE_FILE_FLAG,
   focusMainWindow,
   openMainWindowVoiceSettings,
+  openMainWindowSession,
+  handleIncomingDeepLink,
+  takePendingDeepLink,
   setDeepLinkMainWindow,
 } from '../deepLink';
+
+// D-1931: 内部通知属于产生时的数据归属；外部链接可跨登录后消费。
+describe('buffered session notification ownership', () => {
+  beforeEach(() => {
+    setDeepLinkMainWindow(null);
+    takePendingDeepLink();
+    ownerBoundary.key = 'owner-a:1';
+    ownerBoundary.pending = false;
+  });
+  afterEach(() => {
+    setDeepLinkMainWindow(null);
+    takePendingDeepLink();
+  });
+
+  it('consumes a same-owner notification only once', () => {
+    openMainWindowSession('session-a');
+    expect(takePendingDeepLink()).toEqual({ type: 'session', id: 'session-a' });
+    expect(takePendingDeepLink()).toBeNull();
+  });
+
+  it.each(['owner-b:2', 'owner-a:3'])('drops an internal notification after boundary %s', (key) => {
+    openMainWindowSession('session-a');
+    ownerBoundary.key = key;
+    expect(takePendingDeepLink()).toBeNull();
+    ownerBoundary.key = 'owner-a:1';
+    expect(takePendingDeepLink()).toBeNull();
+  });
+
+  it('drops a notification once owner teardown begins, before the owner key changes', () => {
+    openMainWindowSession('session-a');
+    ownerBoundary.pending = true;
+    expect(takePendingDeepLink()).toBeNull();
+  });
+
+  it('keeps external links through login and removes an overwritten internal owner scope', () => {
+    openMainWindowSession('session-a');
+    handleIncomingDeepLink('beatrice://session/external?message=anchor', 'open-url');
+    ownerBoundary.key = 'owner-b:2';
+    expect(takePendingDeepLink()).toEqual({
+      type: 'session', id: 'external', messageClientId: 'anchor',
+    });
+  });
+
+  it('binds a new internal notification even when it replaces an external link', () => {
+    handleIncomingDeepLink('beatrice://session/external', 'open-url');
+    openMainWindowSession('session-a');
+    ownerBoundary.key = 'owner-b:2';
+    expect(takePendingDeepLink()).toBeNull();
+  });
+});
 
 describe('registerDeepLinkProtocol', () => {
   it('writes the Windows display name only for schemes the OS accepted', () => {
