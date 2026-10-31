@@ -10,6 +10,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -25,6 +26,18 @@ def git(root: Path, *args: str) -> bytes:
     return subprocess.run(["git", *args], cwd=root, capture_output=True, check=True).stdout
 
 
+def _test_operator(personal_root: Path) -> SimpleNamespace:
+    if os.name == "posix":
+        import pwd
+
+        account = pwd.getpwuid(os.geteuid())
+        return SimpleNamespace(personal_root=str(personal_root), name=account.pw_name,
+                               unix_user=account.pw_name, unix_uid=account.pw_uid,
+                               unix_gid=os.getegid(), home_dir=account.pw_dir)
+    return SimpleNamespace(personal_root=str(personal_root), name="windows-test",
+                           unix_user=None, unix_uid=None, unix_gid=None, home_dir=None)
+
+
 class SnapshotExportTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -32,15 +45,16 @@ class SnapshotExportTests(unittest.TestCase):
         self.personal = Path(self.temp.name) / "operator"
         self.source = self.personal / "workspaces" / "team-chat-source"
         self.source.mkdir(parents=True)
-        self.op = SimpleNamespace(personal_root=str(self.personal), unix_uid=None, unix_gid=None,
-                                  unix_user=None, home_dir=None)
+        self.op = _test_operator(self.personal)
         git(self.source, "init", "-q")
         git(self.source, "config", "user.email", "test@example.invalid")
         git(self.source, "config", "user.name", "Test")
         (self.source / "hello.txt").write_bytes(b"selected\n")
         git(self.source, "add", "hello.txt")
         git(self.source, "commit", "-qm", "seed")
-        with patch.object(os, "chown", getattr(os, "chown", lambda *a, **k: None), create=True):
+        chown_compat = (patch.object(os, "chown", lambda *a, **k: None, create=True)
+                        if os.name == "nt" else nullcontext())
+        with chown_compat:
             self.snapshot = savepoints.capture(self.source, self.op, session_id="team-chat-source",
                                                kind="turn-start", anchor="run-selected")
         self.payload = {"chat_id": "source", "workspace": {"type": "scratch", "workspace": "team-chat-source"}}
@@ -145,7 +159,7 @@ class PosixForkTests(unittest.TestCase):
         self.root = self.personal / "workspaces"
         self.source = self.root / "team-chat-source"
         self.source.mkdir(parents=True)
-        self.op = SimpleNamespace(personal_root=str(self.personal), unix_uid=os.getuid(), unix_gid=os.getgid())
+        self.op = _test_operator(self.personal)
         self.payload = {"chat_id": "source", "run_id": "run-source", "workspace": {
             "type": "scratch", "workspace": self.source.name}}
         self.command = {"type": "fork", "target_chat_id": "tchat_123456789012", "anchor": {"run_id": "run-source"}}
@@ -159,9 +173,8 @@ class PosixForkTests(unittest.TestCase):
         return {"cwd": str(path), "workspace": SimpleNamespace(path=str(path))}
 
     def perform(self):
-        with patch.object(fork, "_identity", return_value=(os.getuid(), os.getgid())):
-            return fork.prepare_fork_workspace(op=self.op, payload=self.payload, command=self.command,
-                source_prepared=self.prepared, prepare_workspace=self.prepare)
+        return fork.prepare_fork_workspace(op=self.op, payload=self.payload, command=self.command,
+            source_prepared=self.prepared, prepare_workspace=self.prepare)
 
     def test_current_copy_is_independent_and_targets_followup_workspace(self):
         (self.source / "src").mkdir()
@@ -204,13 +217,12 @@ class PosixForkTests(unittest.TestCase):
     def test_snapshot_export_contains_selected_history_and_no_source_git(self):
         git(self.source, "init", "-q")
         (self.source / "x.txt").write_bytes(b"selected")
-        with patch.object(savepoints, "_identity", return_value=(os.getuid(), os.getgid())):
-            snapshot = savepoints.capture(self.source, self.op, session_id="team-chat-source",
-                                           kind="turn-start", anchor="run-source")
-            self.command["anchor"]["file_snapshot"] = {"session_id": "team-chat-source",
-                "run_id": "run-source", "commit": snapshot["commit"]}
-            (self.source / "x.txt").write_bytes(b"current")
-            result = self.perform()
+        snapshot = savepoints.capture(self.source, self.op, session_id="team-chat-source",
+                                       kind="turn-start", anchor="run-source")
+        self.command["anchor"]["file_snapshot"] = {"session_id": "team-chat-source",
+            "run_id": "run-source", "commit": snapshot["commit"]}
+        (self.source / "x.txt").write_bytes(b"current")
+        result = self.perform()
         target = Path(result["cwd"])
         self.assertEqual(result["file_state"], "snapshot")
         self.assertEqual((target / "x.txt").read_bytes(), b"selected")
