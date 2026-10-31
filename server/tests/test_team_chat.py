@@ -41,13 +41,33 @@ def poll(h, runs=()):
     r = h.client.post("/team/node/v1/poll", json={"runs": [{"run_id": i, "status": "running"} for i in runs]},
                       headers=h.default_node["headers"])
     assert r.status_code == 200, r.text
-    return r.json()["result"]["commands"]
+    commands = r.json()["result"]["commands"]
+    if not hasattr(h, "chat_dispatches"):
+        h.chat_dispatches = {}
+    for command in commands:
+        if command.get("type") == "run":
+            dispatch = command["run"]
+            h.chat_dispatches[dispatch["run_id"]] = dispatch
+    return commands
 
 
 def node(h, path, body):
-    r = h.client.post(f"/team/node/v1/{path}", json=body, headers=h.default_node["headers"])
+    run_id = path.split("/")[1]
+    dispatch = h.chat_dispatches[run_id]
+    r = h.client.post(f"/team/node/v1/{path}", json={"generation": dispatch["generation"], **body},
+                      headers=h.default_node["headers"])
     assert r.status_code == 200, r.text
     return r.json()["result"]
+
+
+def tool_output(h, run_id):
+    dispatch = h.chat_dispatches[run_id]
+    node(h, f"runs/{run_id}/raw-events", {"raw_events": [{
+        "chat_id": dispatch["chat_id"], "run_id": run_id, "generation": dispatch["generation"],
+        "engine": dispatch["engine"], "run_seq": 1, "direction": "inbound", "created_at": iso(),
+        "event": {"type": "assistant", "uuid": "tool-output", "message": {"content": [
+            {"type": "tool_use", "id": "read-1", "name": "Read", "input": {"file_path": "/w/file.txt"}}]}},
+    }]})
 
 
 def events(h, user_id=None, type_=None):
@@ -196,7 +216,7 @@ def test_stop_restores_unstarted_input_and_stopped_reply_when_output_exists() ->
     run2 = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "work"})["run_id"]
     poll(h)
     node(h, f"runs/{run2}/start", {})
-    node(h, f"runs/{run2}/messages", {"messages": [{"seq": 1, "type": "tool_use", "tool": "Read"}]})
+    tool_output(h, run2)
     api(h, "POST", f"/v1/runs/{run2}/cancel", x.alice)
     msgs = api(h, "GET", f"/v1/chats/{chat['id']}/messages", x.alice)["messages"]
     assert [(m["role"], m["content"]) for m in msgs] == [("user", "work"), ("assistant", "Stopped.")]
@@ -224,7 +244,7 @@ def test_draft_restore_is_durable_until_consumed() -> None:
     run2 = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "work"})["run_id"]
     poll(h)
     node(h, f"runs/{run2}/start", {})
-    node(h, f"runs/{run2}/messages", {"messages": [{"seq": 1, "type": "tool_use", "tool": "Read"}]})
+    tool_output(h, run2)
     queued = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "queued"})["run_id"]
     api(h, "DELETE", f"/v1/chats/{chat['id']}/queued?run_id={queued}", x.alice)
     api(h, "POST", f"/v1/runs/{run2}/cancel", x.alice)
