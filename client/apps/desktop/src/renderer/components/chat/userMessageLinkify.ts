@@ -1,3 +1,4 @@
+import { TEAM_CHAT_LINK_SOURCE, teamChatLinkRoute } from './TeamChatLink';
 import {
   BARE_HTTP_URL_RE_SOURCE,
   clipBareHttpAutolink,
@@ -66,6 +67,7 @@ export type LinkifyMatch =
   | { kind: 'url'; index: number; length: number; text: string }
   | { kind: 'img'; index: number; length: number; text: string }
   | ({ kind: 'session' } & DeepLinkMatchFields)
+  | ({ kind: 'team' } & DeepLinkMatchFields)
   | ({ kind: 'project' } & DeepLinkMatchFields);
 
 function pushUrlMatch(
@@ -88,6 +90,10 @@ function pushUrlMatch(
 
 export function findLinkifyMatches(text: string): LinkifyMatch[] {
   const matches: LinkifyMatch[] = [];
+  const teamLinks = new RegExp(TEAM_CHAT_LINK_SOURCE, 'g');
+  for (const match of text.matchAll(teamLinks)) {
+    if (teamChatLinkRoute(match[0])) matches.push({ kind: 'team', index: match.index!, length: match[0].length, text: match[0], href: match[0] });
+  }
   URL_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = URL_RE.exec(text)) !== null) {

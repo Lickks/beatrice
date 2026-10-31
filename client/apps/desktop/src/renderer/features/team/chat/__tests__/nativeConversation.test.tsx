@@ -5,7 +5,10 @@ import type { TeamConversationEvent, TeamConversationReplayResult } from '../../
 const bus = vi.hoisted(() => ({ emit: (_event: unknown) => {} }));
 vi.mock('../../events', () => ({ useTeamEvents: (handler: typeof bus.emit) => { bus.emit = handler; } }));
 import { createInitialState, reduceConversationEvent } from '@/lib/makerChatStore';
-import { conversationMessages, conversationTurnChangeSets, useTeamConversation } from '../useTeamConversation';
+import { conversationMessages, conversationTurnChangeSets, useTeamConversation, useConversationRunMetadata } from '../useTeamConversation';
+import { teamQueryClient } from '../../query/client';
+const runApi = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock('../../api', () => ({ teamApi: runApi }));
 
 const entry = (seq: number, event: TeamConversationEvent['event'], overrides: Partial<TeamConversationEvent> = {}): TeamConversationEvent => ({ event, persistId: `m${seq}`, createdAt: 1700000000000 + seq, runId: 'r1', seq, eventIndex: 0, generation: 'g1', engine: 'codex', ...overrides });
 const page = (events: TeamConversationEvent[], overrides: Partial<TeamConversationReplayResult> = {}): TeamConversationReplayResult => ({ events, anchors: [], media: [], turnChangeSets: [], visibleRunIds: ['r1'], next_cursor: Math.max(0, ...events.map((event) => event.seq)), high_watermark: Math.max(0, ...events.map((event) => event.seq)), generation: 'g1', revision: 1, ...overrides });
@@ -23,7 +26,7 @@ describe('Team raw conversation projection', () => {
       { id: 'real-cp-user', role: 'user', run_id: 'r1' },
       { id: 'other-user', role: 'user', run_id: 'r2' },
     ];
-    expect(conversationTurnChangeSets(hook.result.current, metadata as never)).toEqual([{ ...detail, anchorClientId: 'real-cp-user', isReversible: false }]);
+    expect(conversationTurnChangeSets(hook.result.current, metadata as never)).toEqual([{ ...detail, anchorClientId: 'real-cp-user', isReversible: true }]);
     expect(conversationTurnChangeSets(hook.result.current, [])).toEqual([]);
     replay.mockResolvedValueOnce(page([], { turnChangeSets: [], reset: true, generation: 'g2' }));
     act(() => bus.emit({ type: 'reset' }));
@@ -73,6 +76,52 @@ describe('Team raw conversation projection', () => {
     act(() => bus.emit({ type: 'reset' }));
     await waitFor(() => expect(hook.result.current.state?.messages.map((message) => message.content)).toEqual(['new']));
     hook.unmount();
+  });
+
+  it('reconciles a missed final notification automatically while the connection stays open (D-1963)', async () => {
+    vi.useFakeTimers();
+    const previousVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    replay.mockResolvedValueOnce(page([entry(1, { type: 'text', data: { text: 'partial', isFinal: false } })], { reset: true }))
+      .mockResolvedValue(page([entry(2, { type: 'text', data: { text: 'partial complete', isFinal: true, isFullText: true } }, { persistId: 'm1' }), entry(3, { type: 'done', data: {} })]));
+    const hook = renderHook(() => useTeamConversation('c1'));
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(hook.result.current.state?.messages[0].content).toBe('partial');
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(replay).toHaveBeenLastCalledWith({ chatId: 'c1', afterSeq: 1 });
+      expect(hook.result.current.state?.messages[0]).toMatchObject({ content: 'partial complete', isStreaming: false });
+      const calls = replay.mock.calls.length;
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      expect(replay).toHaveBeenCalledTimes(calls);
+      hook.unmount();
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      expect(replay).toHaveBeenCalledTimes(calls);
+    } finally {
+      hook.unmount();
+      if (previousVisibility) Object.defineProperty(document, 'visibilityState', previousVisibility);
+      vi.useRealTimers();
+    }
+  });
+
+  it('deduplicates run metadata across views and refreshes an active cached run through completion (D-1958)', async () => {
+    vi.useFakeTimers();
+    teamQueryClient.clear();
+    const running = { id: 'r1', model: 'model-a', status: 'running', completed_at: null, usage: { input_tokens: 2, output_tokens: 3, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 0 } };
+    runApi.get.mockResolvedValueOnce(running).mockResolvedValue({ ...running, status: 'completed', completed_at: '2026-10-31T00:00:01Z' });
+    const first = renderHook(({ active }) => useConversationRunMetadata(['r1', 'r1'], active), { initialProps: { active: 'r1' as string | null } });
+    const second = renderHook(() => useConversationRunMetadata(['r1'], 'r1'));
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      expect(runApi.get).toHaveBeenCalledTimes(1);
+      expect(first.result.current.get('r1')?.status).toBe('running');
+      first.rerender({ active: null });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+      expect(first.result.current.get('r1')?.status).toBe('completed');
+      expect(second.result.current.get('r1')?.completed_at).toBe('2026-10-31T00:00:01Z');
+    } finally { first.unmount(); second.unmount(); teamQueryClient.clear(); vi.useRealTimers(); }
   });
 
   it('keeps an empty branch mask authoritative while retaining optimistic and pending inputs', async () => {

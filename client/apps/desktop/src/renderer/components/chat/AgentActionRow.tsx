@@ -735,8 +735,8 @@ export interface AgentActionRowProps {
   status?: 'running' | 'done';
   conversation?: {
     renderContent: (content: string) => import('react').ReactNode;
-    renderMedia: (url: string, kind: string) => import('react').ReactNode;
-    onOpenFile: (path: string) => void;
+    renderMedia: (url: string, kind: string, messageClientId?: string) => import('react').ReactNode;
+    onOpenFile: (path: string, messageClientId?: string) => void;
   };
 }
 
@@ -951,8 +951,10 @@ export function AgentActionRow({
       return;
     }
     if (conversation && chipFilePath) {
-      if (isImagePath(chipFilePath)) conversation.onOpenFile(chipFilePath);
-      else { triggerRef.current = anchor; setLightbox({ kind: 'payload', payload: { kind: 'text', title: chipFilePath, text: userFacingToolResult || t('chat.lightbox.imagePreviewOnly') } }); }
+      if ((toolName === 'Read' || toolName === 'read') && !isImagePath(chipFilePath) && userFacingToolResult) {
+        triggerRef.current = anchor;
+        setLightbox({ kind: 'payload', payload: { kind: 'text', title: chipFilePath, text: userFacingToolResult } });
+      } else conversation.onOpenFile(chipFilePath, message.clientId);
       return;
     }
     triggerRef.current = anchor;
@@ -1161,7 +1163,7 @@ export function AgentActionRow({
       )}
       {processMedia.length > 0 && (
         <div className="flex min-w-0 flex-col gap-3 py-2 pl-8" data-tool-process-media="true">
-          {processMedia.map((media) => conversation ? <div key={media.url}>{conversation.renderMedia(media.url, media.kind)}</div> : media.kind === 'image'
+          {processMedia.map((media) => conversation ? <div key={media.url}>{conversation.renderMedia(media.url, media.kind, message.clientId)}</div> : media.kind === 'image'
             ? <ChatImageView key={media.url} src={media.url} variant="tool-output" sessionId={fileCtx.sessionId} filename={media.url.split('/').pop() ?? media.kind} />
             : <ChatVideoView key={media.url} src={media.url} variant="tool-output" sessionId={fileCtx.sessionId} filename={media.url.split('/').pop() ?? media.kind} />)}
         </div>

@@ -77,14 +77,14 @@ export function attachmentLinks(content: string): string {
   return content.replace(/\]\(attachment:\/\/([0-9A-Za-z_-]+)\)/g, `](${ATTACHMENT_HREF}$1)`);
 }
 
-function renderMentionLink(href: string, children: ReactNode): ReactNode {
+export function renderMentionLink(href: string, children: ReactNode): ReactNode {
   const file = ATTACHMENT_HREF_RE.exec(href);
   if (file) return <AttachmentFileLink blobId={file[1]} name={nodeText(children)} />;
   const m = CHIP_HREF_RE.exec(href);
   return m ? <MentionChip kind={m[1] as MentionKind} id={m[2]} label={nodeText(children)} /> : null;
 }
 
-function renderAttachmentImage(src: string, alt: string): ReactNode {
+export function renderAttachmentImage(src: string, alt: string): ReactNode {
   const m = ATTACHMENT_HREF_RE.exec(src);
   return m ? <AttachmentImage src={attachmentRef(m[1])} alt={alt} /> : null;
 }

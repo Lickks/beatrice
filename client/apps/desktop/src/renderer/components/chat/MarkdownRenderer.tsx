@@ -12,6 +12,8 @@
  */
 
 import { splitRichAnswer, richMediaSource, richMarkdown, richString, youtubeVideo, type RichNode } from '@cindy/maker-shared/rich-answer';
+import { useConversationMessageBackend } from './ConversationMessageBackend';
+import { TeamChatLink, teamChatLinkRoute } from './TeamChatLink';
 import { RichAnswer } from './RichAnswer';
 import { VideoSitePreview } from './VideoSitePreview';
 import { Tip } from '@/components/ui/tooltip';
@@ -342,6 +344,7 @@ const trustedUrlTransform: UrlTransform = (url, key) => {
 const previewSafeUrlTransform: UrlTransform = (url, key) => {
   if (key === 'src' && url === CODEX_GENERATED_IMAGE_PLACEHOLDER) return url;
   if (key === 'src') return /^https?:\/\//i.test(url) ? url : '';
+  if (teamChatLinkRoute(url)) return url;
   return defaultUrlTransform(url);
 };
 
@@ -1750,6 +1753,10 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
   renderCodeBlock,
   extraRemarkPlugins,
 }: MarkdownRendererProps) {
+  const backend = useConversationMessageBackend();
+  renderLink ??= backend?.renderLink;
+  renderImage ??= backend?.renderImage;
+  const markdownContent = backend?.transformMarkdown?.(content) ?? content;
   const remarkPlugins = useMemo(() => {
     const base = allowPrivilegedLinks ? REMARK_PLUGINS_PRIVILEGED : REMARK_PLUGINS;
     return extraRemarkPlugins ? [...base, ...extraRemarkPlugins] : base;
@@ -1757,7 +1764,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
   // Cap markdown re-parse + syntax highlight cost during streaming.
   // Static callers (TextLightbox) leave isStreaming undefined → false,
   // so the throttle is fully bypassed — same behavior as before.
-  const throttledContent = useStreamingThrottle(content, isStreaming);
+  const throttledContent = useStreamingThrottle(markdownContent, isStreaming);
   // 流式逐词淡入（DESIGN.md §14.4）：消息级 state 跨 parse / remount 保留，
   // 各稳定 Markdown 分片只维护自己的内容匹配状态，但共享同一条连续时间线。
   // isStreaming 翻 false 时整段回落到普通 Markdown，终版没有流式 span 包装。
@@ -1925,6 +1932,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
       //   image-local → ImageLightbox via file:// URL
       //   text-local  → TextLightbox with the absolute filesystem path
       a: ({ children, href, ...props }) => {
+        if (href && teamChatLinkRoute(href)) return <TeamChatLink href={href}>{children}</TeamChatLink>;
         const custom = href ? renderLink?.(href, children) : null;
         if (custom) return custom;
         // Strip className/node before spreading: react-markdown v10 doesn't

@@ -21,13 +21,17 @@
 import { parseTeamProcessMediaUrl, teamProcessMediaUrl } from '@cindy/maker-shared/tool-process-media';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Bot, MoreHorizontal, Pencil, Settings2, X } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { MessageStream, type ConversationStreamContract } from '@/components/chat/MessageStream';
-import { conversationMessages, conversationTurnChangeSets, isConversationMetadataReply, useTeamConversation } from './useTeamConversation';
+import { applyConversationRunMetadata, useConversationRunMetadata, conversationMessages, conversationTurnChangeSets, isConversationMetadataReply, useTeamConversation } from './useTeamConversation';
 import { TeamConversationInteractions } from './TeamConversationInteractions';
-import { TeamConversationActions } from './TeamConversationActions';
+import { useTeamConversationActions } from './TeamConversationActions';
+import { conversationCommand } from './conversationCommands';
+import { ShareSelectionBar } from '@/components/chat/ShareSelectionBar';
+import { useShareSelectionActive, shareSelectionStore } from '@/components/chat/shareSelectionStore';
+import { TopRightChipStackProvider } from '@/components/chat/TopRightChipStack';
 import { TeamConversationMedia } from './TeamConversationMedia';
 import { ReviewTabBody } from '@/features/right-sidebar/plugins/review/ReviewTabBody';
 import type { ReviewState } from '@/features/right-sidebar/plugins/review';
@@ -47,6 +51,7 @@ import { Skeleton } from '../components/LoadStates';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import type { TeamEmployee } from '../employees/types';
 import { AttachmentCards, PreviewSequenceProvider, type UploadedBlob } from '../issues/attachments';
+import { attachmentLinks, chipMentions, renderMentionLink, renderAttachmentImage } from '../issues/mentions';
 import { isThumbnailable } from '../issues/previewKind';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { RunFailureNotice, useFailure } from '../issues/detail/RunFailureNotice';
@@ -58,7 +63,7 @@ import { chatDetailKeys, chatMessagesOptions, chatPendingOptions, chatRestoresOp
 import { appendMessage } from '../query/chatSync';
 import { ChatComposer } from './ChatComposer';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
-import { LiveStatus, ReplyFooter, ReplyMarkdown, ReplySteps } from './ChatRunSteps';
+import { LiveStatus, ReplyMarkdown, ReplySteps } from './ChatRunSteps';
 import { StarterList, useShownStarters } from './StarterList';
 import {
   chatApi,
@@ -91,82 +96,6 @@ function appendLocal(chatId: string, message: ChatMessage) {
     appendMessage(prev ?? { messages: [], cursor: null }, message),
   );
 }
-
-const MessageBubble = memo(function MessageBubble({
-  m,
-  who,
-  onDetails,
-  onRetry,
-}: {
-  m: ChatMessage;
-  /** 回这条的数字员工：失败卡片按能不能改它给「换模型分组」或「复制给管理员」 */
-  who?: { id: string; name: string; canManage: boolean };
-  onDetails: (runId: string) => void;
-  /** 最后一条是失败回复、没有在跑的一轮时给：重跑这一轮（引用要稳定，气泡的 memo 才挡得住打字时的整窗重渲染） */
-  onRetry?: (runId: string) => void;
-}) {
-  const { t } = useTranslation('teamChat');
-  const failure = useFailure();
-  if (m.role === 'user') {
-    // Solo 的用户气泡：实底卡片、细边框、12px 圆角、15px 正文；开头的任务引用画成气泡上方的任务 chip
-    const { ref, text } = splitIssueRef(m.content);
-    const images = m.attachments.filter(isThumbnailable);
-    const files = m.attachments.filter((a) => !isThumbnailable(a));
-    return (
-      <div className="flex justify-end" data-message-id={m.id} data-role="user">
-        <div className="flex max-w-[min(488px,85%)] flex-col items-end gap-2">
-          {ref && (
-            <span className="max-w-full truncate text-13" data-chat-issue-ref={ref.id}>
-              <MentionChip kind="issue" id={ref.id} label={ref.label} />
-            </span>
-          )}
-          {/* 照 Solo 的用户消息：图片成一组、文件成一组，都在文字气泡上方靠右（AttachmentCards 自带的上边距和左对齐在这里去掉） */}
-          {images.length > 0 && (
-            <div className="max-w-full [&>div]:mt-0 [&>div]:justify-end" data-user-images>
-              <AttachmentCards attachments={images} />
-            </div>
-          )}
-          {files.length > 0 && (
-            <div className="max-w-full [&>div]:mt-0 [&>div]:justify-end" data-user-files>
-              <AttachmentCards attachments={files} />
-            </div>
-          )}
-          <div className="min-w-0 max-w-full rounded-xl border border-[var(--msg-user-border)] bg-[var(--msg-user-bg)] px-4 py-3 text-15 leading-[1.6] text-[var(--msg-user-text)] [overflow-wrap:anywhere]">
-            <ReplyMarkdown content={text} />
-          </div>
-        </div>
-      </div>
-    );
-  }
-  const failed = Boolean(m.failure_reason);
-  const stopped = m.content === 'Stopped.';
-  const f = failed ? failure(m.failure_reason, m.content) : null;
-  return (
-    <div className="group/reply flex min-w-0 flex-col gap-2" data-message-id={m.id} data-role="assistant">
-      {m.run_id && (
-        <ReplySteps runId={m.run_id} durationMs={m.elapsed_ms ?? undefined} reply={m.content} failed={failed} onDetails={onDetails} />
-      )}
-      {f ? (
-        <RunFailureNotice
-          data-chat-failure={m.failure_reason}
-          reason={m.failure_reason}
-          raw={m.content}
-          runId={m.run_id}
-          employee={{ id: who?.id ?? '', name: who?.name ?? '' }}
-          canManage={who?.canManage ?? false}
-          message={`${t('failure.generic')} · ${f.label}`}
-          onRetry={onRetry && m.run_id ? () => onRetry(m.run_id!) : undefined}
-        />
-      ) : stopped ? (
-        <p className="text-13 text-[var(--text-tertiary)]">{t('message.stopped')}</p>
-      ) : (
-        <ReplyMarkdown content={m.content} />
-      )}
-      <AttachmentCards attachments={m.attachments} />
-      {!stopped && !failed && <ReplyFooter elapsedMs={m.elapsed_ms} text={m.content} />}
-    </div>
-  );
-});
 
 /** 输入框：草稿订阅在这一层，打字只重渲染它自己，不牵动上面的整串消息 */
 function DraftChatComposer({
@@ -221,6 +150,7 @@ export function ChatWindow({
   windowChrome = true,
   headerStart,
   headerActions,
+  focusMessageClientId,
 }: {
   spaceId: string;
   chat: TeamChat | null;
@@ -250,6 +180,7 @@ export function ChatWindow({
   headerStart?: ReactNode;
   /** 头部最右侧的附加按钮（分栏的在对话页打开 / 关闭） */
   headerActions?: ReactNode;
+  focusMessageClientId?: string;
 }) {
   const { t } = useTranslation('teamChat');
   const navigate = useNavigate();
@@ -283,15 +214,6 @@ export function ChatWindow({
   /** 刚发出、服务端还没回的那条（乐观气泡） */
   const [optimistic, setOptimistic] = useState<string | null>(null);
   const [ref, setRef] = useState<IssueRef | null>(issueRef ?? null);
-  const scroller = useRef<HTMLDivElement | null>(null);
-  /** Virtuoso 的滚动容器（customScrollParent 要元素本身，不是 ref） */
-  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
-  const setScroller = useCallback((el: HTMLDivElement | null) => {
-    scroller.current = el;
-    setScrollEl(el);
-  }, []);
-  /** 用户没往上翻：内容长高（新消息、实时步骤）时贴底 */
-  const stuck = useRef(true);
   const headRun = pending?.run_id ?? null;
   const [loadingOlder, setLoadingOlder] = useState(false);
   const olderBusy = useRef(false);
@@ -345,23 +267,12 @@ export function ChatWindow({
   const empty = !showSkeleton && messages.length === 0 && !headRun && !optimistic;
   /** 任务引用只跟着第一条消息走 */
   const firstRef = empty ? ref : null;
-  useEffect(() => {
-    const el = scrollEl;
-    const content = el?.firstElementChild;
-    if (!el || !content || typeof ResizeObserver === 'undefined') return;
-    const follow = new ResizeObserver(() => {
-      if (stuck.current) el.scrollTop = el.scrollHeight;
-    });
-    follow.observe(el);
-    follow.observe(content);
-    return () => follow.disconnect();
-  }, [scrollEl, showSkeleton]);
 
   const native = useTeamConversation(chatId);
   const runMessages: never[] = [];
   /** 滚到顶自动补更早的一页（照 Multica startReached）；同一时刻只补一页 */
   const loadOlder = async () => {
-    if (!chatId || !cursor || olderBusy.current) return;
+    if (!chatId || !cursor || olderBusy.current) return false;
     olderBusy.current = true;
     setLoadingOlder(true);
     try {
@@ -369,19 +280,15 @@ export function ChatWindow({
       teamQueryClient.setQueryData<ChatMessagesData>(chatDetailKeys.messages(chatId), (prev) =>
         prev ? { messages: [...page.messages, ...prev.messages], cursor: page.has_more ? page.next_cursor : null } : prev,
       );
+      return page.messages.length > 0;
     } catch (e) {
       toast.error(decodeTeamError(e).message);
+      return false;
     } finally {
       olderBusy.current = false;
       setLoadingOlder(false);
     }
   };
-  // 一页消息还撑不满窗口（不会触发滚动）时接着补，直到能滚动或补完
-  useEffect(() => {
-    const el = scroller.current;
-    if (cursor && !showSkeleton && el && el.scrollHeight > 0 && el.scrollHeight <= el.clientHeight) void loadOlder();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cursor, messages, showSkeleton]);
 
   const blocked = chat
     ? chat.status === 'archived'
@@ -414,7 +321,6 @@ export function ChatWindow({
     setInput('');
     setAttachments([]);
     setError(null);
-    stuck.current = true;
     // 有一轮在跑时这条会进「排队中的消息」，不放气泡
     if (!headRun) setOptimistic(body);
     try {
@@ -481,8 +387,7 @@ export function ChatWindow({
   const retry = useCallback(
     async (runId: string) => {
       setError(null);
-      stuck.current = true;
-      try {
+        try {
         await chatApi.retry(runId);
         loadPending();
       } catch (e) {
@@ -542,16 +447,81 @@ export function ChatWindow({
   const [turnReview, setTurnReview] = useState<ReviewState | null>(null);
   const turnChangeSets = useMemo(() => conversationTurnChangeSets(native, messages), [native.turnChangeSets, messages]);
   const [filePreview, setFilePreview] = useState<string | null>(null);
-  const streamMessages = useMemo(() => conversationMessages(native, [...messages, ...(optimisticMessage ? [optimisticMessage] : [])], [headRun, ...(pending?.queued.map((entry) => entry.run_id) ?? [])].filter((id): id is string => Boolean(id))), [native.state, native.events, native.visibleRunIds, native.visibilityAuthoritative, native.loaded, messages, optimisticMessage, headRun, pending]);
+  const runMetadata = useConversationRunMetadata([...native.visibleRunIds, ...messages.flatMap((message) => message.run_id ? [message.run_id] : [])], headRun);
+  const projectedMessages = useMemo(() => conversationMessages(native, [...messages, ...(optimisticMessage ? [optimisticMessage] : [])], [headRun, ...(pending?.queued.map((entry) => entry.run_id) ?? [])].filter((id): id is string => Boolean(id))), [native.state, native.events, native.visibleRunIds, native.visibilityAuthoritative, native.loaded, messages, optimisticMessage, headRun, pending]);
+  const streamMessages = applyConversationRunMetadata(projectedMessages, native, messages, runMetadata);
+  const failure = useFailure();
   const canRetryLast = !headRun && !blocked;
-  const mediaUrl = (url: string) => {
+  const mediaUrl = (url: string, clientId?: string) => {
     const processMedia = parseTeamProcessMediaUrl(url);
-    if (processMedia) return url;
-    const mapped = native.media.find((entry) => entry.sourcePath === url);
-    return mapped?.blobId ? `attachment://${mapped.blobId}` : mapped?.path && chatId ? teamProcessMediaUrl(chatId, mapped.path) : url;
+    if (processMedia) return processMedia.chatId === chatId ? url : '';
+    const runId = clientId ? native.messageRuns[clientId] : undefined;
+    const source = clientId ? native.events.find((entry) => entry.persistId === clientId) : undefined;
+    const candidates = native.media.filter((entry) => entry.sourcePath === url && (!runId || entry.runId === runId));
+    const mapped = source ? candidates.find((entry) => entry.seq >= source.seq) : candidates.at(-1);
+    return mapped?.blobId ? `attachment://${mapped.blobId}` : mapped?.path && chatId ? teamProcessMediaUrl(chatId, mapped.path) : '';
   };
+  const metadataById = useMemo(() => new Map(streamMessages.map((message) => {
+    const runId = native.messageRuns[message.clientId];
+    const lastReply = runId ? native.state?.messages.findLast((entry) => isConversationMetadataReply(entry) && native.messageRuns[entry.clientId] === runId) : undefined;
+    return [message.clientId, messages.find((row) => row.id === message.clientId) ?? (lastReply?.clientId === message.clientId ? messages.find((row) => row.role === 'assistant' && row.run_id === runId) : undefined)] as const;
+  })), [streamMessages, messages, native.messageRuns, native.state]);
+  const link = useCallback((clientId: string) => `beatrice://team/${encodeURIComponent(spaceId)}/chat/${encodeURIComponent(chatId ?? '')}?message=${encodeURIComponent(clientId)}`, [spaceId, chatId]);
+  const addToChat = useCallback((clientId: string) => {
+    setInput((previous) => `${previous}${previous ? '\n\n' : ''}${link(clientId)}`);
+    setFocusRequest((value) => value + 1);
+  }, [setInput, link]);
+  const onFork = useCallback((target: string) => navigate(`${teamPath(spaceId, 'chat')}?session=${encodeURIComponent(target)}`), [navigate, spaceId]);
+  const actionAnchors = useMemo(() => [...native.anchors, ...messages.filter((message) => message.role === 'user').flatMap((message) => {
+    const anchor = native.anchors.find((entry) => entry.kind === 'user' && entry.runId === message.run_id);
+    return anchor ? [{ ...anchor, clientId: message.id }] : [];
+  })], [native.anchors, messages]);
+  const actions = useTeamConversationActions({ chatId, anchors: actionAnchors, revision: native.revision, onChanged: native.refresh, onFork, link, addToChat });
+  const [viewId] = useState(() => crypto.randomUUID());
+  const streamId = `team:${spaceId}:${chatId ?? 'new'}`;
+  const shareScope = `${streamId}:${viewId}`;
+  const sharing = useShareSelectionActive(shareScope);
   const conversation = useMemo<ConversationStreamContract>(() => ({
-    scrollParent: scrollEl,
+    shareScope,
+    actions,
+    transformMarkdown: (content) => attachmentLinks(chipMentions(content)),
+    renderLink: renderMentionLink,
+    renderImage: renderAttachmentImage,
+    quote: (quote) => { setInput((previous) => `${previous}${previous ? '\n\n' : ''}${quote.text.split('\n').map((line) => `> ${line}`).join('\n')}\n\n`); setFocusRequest((value) => value + 1); },
+    loadAround: async (clientId) => {
+      if (streamMessages.some((message) => message.clientId === clientId)) return true;
+      if (!chatId) return false;
+      for (let pageIndex = 0; pageIndex < 20; pageIndex++) {
+        const current = teamQueryClient.getQueryData<ChatMessagesData>(chatDetailKeys.messages(chatId));
+        if (current?.messages.some((message) => message.id === clientId)) return true;
+        if (!current?.cursor) return false;
+        const page = await chatApi.messages(chatId, current.cursor);
+        teamQueryClient.setQueryData<ChatMessagesData>(chatDetailKeys.messages(chatId), (previous) => previous ? { messages: [...page.messages.filter((message) => !previous.messages.some((entry) => entry.id === message.id)), ...previous.messages], cursor: page.has_more ? page.next_cursor : null } : previous);
+      }
+      return false;
+    },
+    renderAssistantPrefix: (clientId) => {
+      const metadata = metadataById.get(clientId);
+      return metadata?.run_id && !native.events.some((entry) => entry.runId === metadata.run_id)
+        ? <ReplySteps runId={metadata.run_id} durationMs={metadata.elapsed_ms ?? undefined} reply={metadata.content} failed={Boolean(metadata.failure_reason)} onDetails={openDetails} /> : null;
+    },
+    renderUserPrefix: (clientId) => {
+      const metadata = metadataById.get(clientId);
+      const issue = metadata ? splitIssueRef(metadata.content).ref : null;
+      return issue ? <span data-chat-issue-ref={issue.id}><MentionChip kind="issue" id={issue.id} label={issue.label} /></span> : null;
+    },
+    renderAttachments: (clientId) => {
+      const metadata = metadataById.get(clientId);
+      if (!metadata?.attachments.length) return null;
+      if (metadata.role !== 'user') return <AttachmentCards attachments={metadata.attachments} />;
+      const images = metadata.attachments.filter(isThumbnailable);
+      const files = metadata.attachments.filter((entry) => !isThumbnailable(entry));
+      return <>{images.length > 0 && <div data-user-images className="[&>div]:mt-0 [&>div]:justify-end"><AttachmentCards attachments={images} /></div>}{files.length > 0 && <div data-user-files className="[&>div]:mt-0 [&>div]:justify-end"><AttachmentCards attachments={files} /></div>}</>;
+    },
+    renderFailure: (clientId) => {
+      const metadata = metadataById.get(clientId);
+      return metadata ? <RunFailureNotice message={`${t('failure.generic')} · ${failure(metadata.failure_reason, metadata.content).label}`} reason={metadata.failure_reason} raw={metadata.content} runId={metadata.run_id} employee={{ id: empId ?? '', name }} canManage={Boolean(employee?.can_manage)} onRetry={metadata === lastMessage && canRetryLast && metadata.run_id ? () => void retry(metadata.run_id!) : undefined} /> : null;
+    },
     turnChangeSets,
     turnChangeActions: {
       openReview: (summary, selectedDiffId) => {
@@ -560,30 +530,26 @@ export function ChatWindow({
         const descriptor = { kind: 'turn-set' as const, changeSetIds: [detail.id], targetSessionId: detail.sessionId };
         setTurnReview({ descriptor, messageSnapshot: descriptor, jumpTarget: { diffId: selectedDiffId ?? null, path: null, nonce: Date.now() }, diffsExpanded: true, diffViewMode: 'unified', fileTreeVisible: false, wordWrap: false, wordDiff: false, hideWhitespace: false, richMarkdownPreview: false, branchBaseRef: null });
       },
-    },
-    renderMessage: (message) => {
-      const exactMeta = messages.find((row) => row.id === message.clientId);
-      const nativeRunId = native.messageRuns[message.clientId];
-      const lastNativeReply = nativeRunId ? native.state?.messages.findLast((entry) => isConversationMetadataReply(entry) && native.messageRuns[entry.clientId] === nativeRunId) : undefined;
-      const meta = exactMeta ?? (message.role === 'assistant' && lastNativeReply?.clientId === message.clientId ? messages.find((row) => row.role === 'assistant' && row.run_id === nativeRunId && !row.failure_reason) : undefined);
-      if (message.role === 'user' || message.role === 'assistant' || message.role === 'error') {
-        const row: ChatMessage = meta ? { ...meta, id: message.clientId, content: nativeRunId || (meta.run_id && native.events.some((entry) => entry.runId === meta.run_id)) ? message.content || (meta.content === 'Stopped.' ? meta.content : '') : meta.content } : { id: message.clientId, chat_id: chatId ?? '', role: message.role === 'user' ? 'user' : 'assistant', content: message.content, created_at: message.createdAt ?? '', run_id: null, failure_reason: message.role === 'error' ? message.errorReason ?? 'unknown' : null, elapsed_ms: null, attachments: [], quick_actions: [] };
-        const runId = meta?.run_id ?? native.messageRuns[message.clientId];
-        const anchor = native.anchors.find((entry) => entry.clientId === message.clientId) ?? (message.role === 'user' ? native.anchors.find((entry) => entry.kind === 'user' && entry.runId === runId) : undefined);
-        const nativeRow = meta && message.role !== 'user' && runId && native.events.some((entry) => entry.runId === runId);
-        const bubble = nativeRow ? { ...row, run_id: null } : row;
-        return <div className="flex flex-col gap-2"><MessageBubble m={bubble} who={who} onDetails={openDetails} onRetry={meta === lastMessage && row.failure_reason && canRetryLast ? retry : undefined} />{chatId && anchor?.sessionId && <TeamConversationActions chatId={chatId} role={message.role} anchor={anchor} revision={native.revision} content={message.content} onChanged={native.refresh} onFork={(target) => navigate(`${teamPath(spaceId, 'chat')}?session=${encodeURIComponent(target)}`)} />}</div>;
-      }
-      if (message.role === 'plan_review') return <ReplyMarkdown content={message.planReviewPlan ?? ''} />;
-      if (message.role === 'ask_user' && message.askUserStatus === 'answered') return <ReplyMarkdown content={message.askUserQuestions?.map((question) => `${question.question}\n\n${message.askUserAnswers?.[question.question] ?? ''}`).join('\n\n') ?? message.content} />;
-      return null;
+      apply: async (summary, action) => {
+        const detail = turnChangeSets.find((entry) => entry.id === summary.id);
+        if (!chatId || !detail?.anchorRunId || !detail.providerTurnId) throw new Error('Turn change identity unavailable');
+        await conversationCommand(chatId, { type: 'turn_change', expected_revision: native.revision, change_set: { run_id: detail.anchorRunId, native_turn_id: detail.providerTurnId }, action, expected_state: summary.workspaceState });
+        return undefined;
+      },
+      onRefresh: native.refresh,
+      busy: Boolean(headRun),
     },
     toolPresentation: {
       renderContent: (content) => <ReplyMarkdown content={content} />,
-      renderMedia: (url, kind) => <TeamConversationMedia chatId={chatId ?? ''} url={mediaUrl(url)} kind={kind} />,
-      onOpenFile: (path) => setFilePreview(mediaUrl(path)),
+      renderMedia: (url, kind, clientId) => <TeamConversationMedia chatId={chatId ?? ''} url={mediaUrl(url, clientId)} kind={kind} />,
+      onOpenFile: (path, clientId) => { const url = mediaUrl(path, clientId); if (url) setFilePreview(url); },
     },
-  }), [turnChangeSets, messages, who, openDetails, lastMessage, canRetryLast, retry, chatId, scrollEl, native.anchors, native.revision, native.messageRuns, native.events, native.refresh, native.media, navigate, spaceId, headRun]);
+  }), [shareScope, actions, setInput, streamMessages, metadataById, empId, name, employee?.can_manage, lastMessage, canRetryLast, retry, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun]);
+
+  useEffect(() => {
+    if (focusMessageClientId) void conversation.loadAround(focusMessageClientId).catch((error) => toast.error(decodeTeamError(error).message));
+  }, [focusMessageClientId, chatId, native.loaded]);
+  useEffect(() => () => { if (shareSelectionStore.isActive(shareScope)) shareSelectionStore.exit(); }, [shareScope]);
 
   const composer = (
     <DraftChatComposer
@@ -625,7 +591,7 @@ export function ChatWindow({
   );
 
   return (
-    <div className="flex h-full min-w-0 flex-1 flex-col">
+    <div className="flex h-full min-w-0 flex-1 flex-col [container-type:size]">
       <header
         className={cn(
           'flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-default)] px-4',
@@ -809,16 +775,8 @@ export function ChatWindow({
                 </span>
               </div>
             )}
-            <div
-              ref={setScroller}
-              className="min-h-0 flex-1 overflow-auto px-4 py-4"
-              aria-label={t('window.messages')}
-              onScroll={(e) => {
-                const el = e.currentTarget;
-                stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-                if (el.scrollTop < 80 && cursor && !showSkeleton) void loadOlder();
-              }}
-            >
+            <div className="min-h-0 flex-1 px-4" aria-label={t('window.messages')}>
+              <TopRightChipStackProvider>
               <PreviewSequenceProvider items={attachmentSequence}>
                 {showSkeleton ? (
                   <div className="mx-auto max-w-3xl">
@@ -827,18 +785,26 @@ export function ChatWindow({
                 ) : (
                   <MessageStream
                     key={chatId ?? 'new'}
-                    sessionId={chatId ?? undefined}
+                    sessionId={streamId}
+                    sessionTitle={title}
                     agentKind={native.state?.agentKind === 'codex' || (!native.state && employee?.engine === 'codex') ? 'codex' : 'cc'}
                     remoteHostId="awb"
                     workingDir=""
                     messages={streamMessages}
                     historyLoaded={native.loaded}
+                    bottomPadding={24}
+                    bottomCenterClearanceOffset={12}
+                    onLoadMore={loadOlder}
+                    hasMoreMessages={Boolean(cursor)}
+                    isLoadingMore={loadingOlder}
+                    focusMessageClientId={focusMessageClientId}
                     taskUpdates={native.state?.taskUpdates}
                     isSessionStreaming={Boolean(headRun)}
                     conversation={conversation}
                   />
                 )}
               </PreviewSequenceProvider>
+              </TopRightChipStackProvider>
             </div>
           </div>
 
@@ -890,7 +856,7 @@ export function ChatWindow({
               )}
               {pending?.run_id && <LiveStatus pending={pending} runMessages={runMessages} name={name} avatar={avatar} />}
               {chatId && <TeamConversationInteractions chatId={chatId} engine={employee?.engine} onChanged={native.refresh} />}
-              {composer}
+              {sharing ? <ShareSelectionBar sessionId={shareScope} contentWidth={768} barWidth={dock ? 400 : 768} /> : composer}
             </div>
           </div>
         </>
@@ -899,7 +865,7 @@ export function ChatWindow({
         <button type="button" className="self-end p-2" onClick={() => setTurnReview(null)} aria-label={t('queue.remove')}><X size={16} /></button>
         <ReviewTabBody state={turnReview} memoryTurnChangeSets={turnChangeSets} ctx={{ tabId: 'team-turn-review', sessionId: chatId, workdir: '', remoteHostId: null, patchState: (patch) => setTurnReview((current) => current ? { ...current, ...(patch as Partial<ReviewState>) } : null), onVisibilityChange: () => {}, setCloseInterceptor: () => () => {} }} />
       </div>}
-      {filePreview && chatId && <div role="dialog" className="absolute inset-4 z-50 overflow-auto rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4"><button type="button" onClick={() => setFilePreview(null)} aria-label={t('queue.remove')}><X size={16} /></button><TeamConversationMedia chatId={chatId} url={filePreview} /></div>}
+      {filePreview && chatId && <TeamConversationMedia chatId={chatId} url={filePreview} onClose={() => setFilePreview(null)} />}
       <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} />
     </div>
   );

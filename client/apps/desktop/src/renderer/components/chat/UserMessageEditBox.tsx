@@ -125,7 +125,7 @@ export function UserMessageEditBox({
   // 此时 preview 会被 SESSION_RUNNING 拒绝——等暂停(sessionRunning 翻 false)
   // 后重跑一次,提示才不会在"运行中进编辑→暂停→发送"的路径上缺失。
   useEffect(() => {
-    if (sessionRunning) return;
+    if (sessionRunning || onCommitOverride) return;
     let cancelled = false;
     rewindPreview(sessionId, messageClientId)
       .then((result) => {
@@ -143,7 +143,7 @@ export function UserMessageEditBox({
     return () => {
       cancelled = true;
     };
-  }, [sessionId, messageClientId, sessionRunning]);
+  }, [sessionId, messageClientId, sessionRunning, onCommitOverride]);
 
   // autofocus + 光标置尾(Codex 同款),只在 mount 时跑一次。
   useEffect(() => {

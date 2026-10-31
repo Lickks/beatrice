@@ -495,7 +495,7 @@ export function MessageActionBar({
 
   // Rewind、链接复制与单条删除收进 More 菜单；Fork 与复制同级外显。
   // 面板/行几何遵守 12px container + 8px inner-control 两档圆角。
-  const canRewind = Boolean(onRewind && align === 'right');
+  const canRewind = Boolean(onRewind);
   const moreMenu = (onAddToChat || copyLinkText || canRewind || onDelete) && (
     <DropdownMenu key="more" open={menuOpen} onOpenChange={setMenuOpen}>
       <DropdownMenuTrigger asChild>

@@ -650,11 +650,16 @@ export function MainLayout() {
     (
       payload:
         | { type: 'session'; id: string; messageClientId?: string }
+        | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
         | { type: 'project'; workingDir: string }
         | { type: 'new-session'; workingDir: string }
         | { type: 'share-import'; filePath: string }
         | { type: 'settings'; tab: 'voice-input' | 'providers' },
     ) => {
+      if (payload.type === 'team-chat') {
+        navigate(`/team/${encodeURIComponent(payload.spaceId)}/chat?session=${encodeURIComponent(payload.chatId)}${payload.messageClientId ? `&message=${encodeURIComponent(payload.messageClientId)}` : ''}`);
+        return;
+      }
       if (payload.type === 'session') {
         navigateToSession(payload.id, payload.messageClientId);
         return;

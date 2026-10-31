@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render as testingRender, screen, waitFor, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { Tooltip } from '@/components/ui/tooltip';
+const render = (ui: ReactNode) => testingRender(<Tooltip.Provider>{ui}</Tooltip.Provider>);
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -96,6 +99,7 @@ function serve(extra: Record<string, unknown>) {
   api.get.mockImplementation(async (path: string) => {
     if (path in routes) return routes[path];
     if (path.endsWith('/interactions')) return { interactions: [], generation: 'g1', revision: 0 };
+    if (/^\/team\/v1\/runs\/[^/]+$/.test(path)) return { id: path.split('/').at(-1), model: 'test-model', status: 'completed', started_at: '2026-10-01T00:00:00Z', completed_at: '2026-10-01T00:00:01Z', usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 0 } };
     if (path.startsWith('/team/v1/runs/')) return [];
     throw new Error(`unexpected ${path}`);
   });
@@ -123,6 +127,9 @@ function renderAt(url: string) {
 /** 对话缓存靠实时同步更新：emit 的事件也送给它 */
 let sync: RealtimeSync;
 beforeEach(() => {
+  vi.stubGlobal('CSS', { ...CSS, escape: (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, (character) => `\\${character}`) });
+  window.electronAPI = { ...window.electronAPI, onSelectionContextMenuAddToChat: vi.fn(() => () => {}), team: { ...window.electronAPI?.team, readConversationFile: vi.fn().mockResolvedValue({ dataUrl: 'data:image/png;base64,iVBORw0KGgo=', mimeType: 'image/png', byteLength: 8 }) } } as never;
+  Element.prototype.scrollTo ??= function (options: ScrollToOptions | number) { this.scrollTop = typeof options === 'number' ? options : options.top ?? this.scrollTop; };
   teamQueryClient.clear();
   sync = createRealtimeSync(teamQueryClient);
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
@@ -750,7 +757,7 @@ describe('ChatPage', () => {
     });
     const { container } = renderAt('/team/s1/chat?session=c1');
     await screen.findByText('first');
-    expect(container.querySelector('[aria-label="window.messages"] [data-virtuoso-stub]')).toBeTruthy();
+    expect(container.querySelector('[aria-label="window.messages"] [data-message-viewport]')).toBeTruthy();
     emit('chat:message', { chat_id: 'c1', message: msg('m2', 'assistant', 'pushed reply', 'r1', { quick_actions: [] }) });
     expect(await screen.findByText('pushed reply')).toBeTruthy();
     expect(api.get.mock.calls.filter((c) => String(c[0]).startsWith('/team/v1/chats/c1/messages'))).toHaveLength(1);
@@ -912,10 +919,10 @@ describe('ChatPage', () => {
     expect(await screen.findByText('final answer')).toBeTruthy();
     expect(container.querySelector('[data-chat-project="p1"]')).toBeTruthy();
     const reply = container.querySelector('[data-role="assistant"]') as HTMLElement;
-    expect(within(reply).getByText('message.replied')).toBeTruthy();
-    expect(within(reply).getByRole('button', { name: 'message.copy' })).toBeTruthy();
+    expect(reply.querySelector('time')).toBeTruthy();
+    expect(within(reply).getByRole('button', { name: 'chat.messageActionBar.copy' })).toBeTruthy();
     expect(api.get).not.toHaveBeenCalledWith('/team/v1/runs/r1/messages?after=0');
-    fireEvent.click(within(reply).getByRole('button', { expanded: false }));
+    fireEvent.click(within(reply).getAllByRole('button', { expanded: false })[0]);
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/runs/r1/messages?after=0'));
     expect(await within(reply).findByText('steps.none')).toBeTruthy();
     // 用户气泡是 Solo 的实底气泡
@@ -1044,7 +1051,7 @@ describe('ChatPage', () => {
     expect(card.textContent).toContain('failureHint.agent_error.provider_server_error');
     expect(card.textContent).not.toContain('upstream overloaded'); // 原文收在「错误详情」里
     expect(card.dataset.failureFix).toBe('retry');
-    const reply = container.querySelector('[data-role="assistant"]') as HTMLElement;
+    const reply = container.querySelector('[data-role="error"]') as HTMLElement;
     fireEvent.click(within(reply).getAllByRole('button', { expanded: false })[0]); // 「已工作」在失败卡片上面
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/runs/r1/messages?after=0'));
     expect(await within(reply).findByText('steps.details')).toBeTruthy(); // 跑完了才有「查看详情」
@@ -1122,10 +1129,11 @@ describe('ChatPage', () => {
     const { container } = renderAt('/team/s1/chat?session=c1');
     await screen.findByText('final answer');
     const reply = container.querySelector('[data-role="assistant"]') as HTMLElement;
-    expect(reply.className).toContain('group/reply');
-    const copy = within(reply).getByRole('button', { name: 'message.copy' });
-    expect(copy.className).toContain('opacity-0');
-    expect(copy.className).toContain('group-hover/reply:opacity-100');
+    const copy = within(reply).getByRole('button', { name: 'chat.messageActionBar.copy' });
+    expect(copy.parentElement?.className).toContain('opacity-0');
+    fireEvent.mouseEnter(reply.firstElementChild!);
+    await waitFor(() => expect(copy.parentElement?.className).toContain('opacity-100'));
+    expect(reply.querySelector('time')).toBeTruthy();
   });
 
   it('clicking the title renames it in place; the second line shows employee · description', async () => {

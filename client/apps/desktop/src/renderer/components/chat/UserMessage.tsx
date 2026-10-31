@@ -13,6 +13,8 @@ import { FileTypeIcon } from '@/components/ui/file-type-icon';
  * F-MSG-DOC: document paths rendered inline as @path chips in text content
  */
 
+import { TeamChatLink } from './TeamChatLink';
+import { useConversationMessageBackend } from './ConversationMessageBackend';
 import { CHAT_BODY_CLASS } from './chatChrome';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -434,6 +436,8 @@ function renderTextWithLinks(
           sessionId={sessionId}
         />,
       );
+    } else if (match.kind === 'team') {
+      result.push(<TeamChatLink key={`${keyPrefix}-team-${match.index}`} href={match.href}>{match.label ?? match.href}</TeamChatLink>);
     } else if (match.kind === 'session') {
       // 会话深链 → chip(显式 label / 标题 / 短 ID),点击跳会话、带锚点定位
       // 消息。`[标题](深链)` markdown 形式(输入框粘贴 chip 化的序列化产物)
@@ -529,6 +533,24 @@ function looksLikeCommand(word: string): boolean {
  *                          the clicked chip element (for focus restoration
  *                          when the lightbox closes — F6).
  */
+function ConversationUserReferences({ content, fallback, renderText }: { content: string; fallback: React.ReactNode; renderText: (text: string) => React.ReactNode }) {
+  const backend = useConversationMessageBackend();
+  if (!backend?.renderLink || !backend.transformMarkdown) return <>{fallback}</>;
+  const pattern = /\[([^\]]+)\]\(((?:mention|slash):\/\/[^\s)]+)\)/g;
+  const nodes: React.ReactNode[] = [];
+  let cursor = 0;
+  for (const match of content.matchAll(pattern)) {
+    const index = match.index!;
+    if (index > cursor) nodes.push(<span key={`text-${cursor}`}>{renderText(content.slice(cursor, index))}</span>);
+    const transformed = backend.transformMarkdown(match[0]);
+    const href = /\]\(([^)]+)\)/.exec(transformed)?.[1];
+    nodes.push(<span key={`ref-${index}`}>{href ? backend.renderLink(href, match[1]) : match[0]}</span>);
+    cursor = index + match[0].length;
+  }
+  if (cursor < content.length) nodes.push(<span key={`text-${cursor}`}>{renderText(content.slice(cursor))}</span>);
+  return <>{nodes}</>;
+}
+
 function renderContentWithoutPastedText(
   content: string,
   workingDir: string,
@@ -697,7 +719,7 @@ function renderContentWithoutPastedText(
       }
     }
   }
-  return nodes;
+  return [<ConversationUserReferences key="references" content={content} fallback={nodes} renderText={(text) => renderTextWithLinks(text, 'reference-text', onImageClick, sessionId, interactive)} />];
 }
 
 export type SentInlineToken =
@@ -966,6 +988,8 @@ export function UserMessage({
   blockedByGhost,
 }: UserMessageProps) {
   const { t } = useTranslation();
+  const backend = useConversationMessageBackend();
+  const backendActions = backend && messageClientId ? backend.actions(messageClientId) : undefined;
   // Capability gate: 没传 agentKind (调用方未升级) → 默认两者都允许 (兼容旧路径)
   // 传了 agentKind → 按 capabilities.fork/rewind.supported 决定 icon 显示
   // renderer 'cc' ↔ maker 'claude-code' 别名映射 (DB / Session 用 'cc', maker IPC 用 'claude-code')
@@ -982,7 +1006,7 @@ export function UserMessage({
     () => toRemoteMediaOrigin(sessionFileCtx.origin, sessionFileCtx.workingDir),
     [sessionFileCtx],
   );
-  const { capabilities } = useAgentCapabilities(makerKind, remoteDeviceId);
+  const { capabilities } = useAgentCapabilities(backend ? null : makerKind, remoteDeviceId);
   // Rewind 的两个引擎都在 AWB 节点侧落地：Claude 走 cc-mgr 原生
   // query/rewindFiles + checkpoint rebuild，Codex 按原生 turn 边界 thread/fork
   // （对话）+ 节点侧 savepoint RPC（文件，见 awb_node/git/savepoints.py）。
@@ -1178,24 +1202,25 @@ export function UserMessage({
     : copyBody;
   // 远程会话的消息深链把归属设备冻进 `?device=`(粘滞解析,relay 重连窗口不丢),
   // 复制/「加入对话」产出的链接在任何时刻发送都能路由回来源设备。
-  const messageDeepLink =
+  const messageDeepLink = backend ? backendActions?.copyLinkText :
     sessionId && messageClientId
       ? buildSessionMessageDeepLink(sessionId, messageClientId, {
           deviceId: getStickySessionDeviceId(sessionId),
         })
       : undefined;
   const handleAddToChat = useCallback(() => {
+    if (backend) { backendActions?.addToChat?.(); return; }
     if (!sessionId || !messageDeepLink) return;
     insertSessionLinkIntoComposer({ targetSessionId: sessionId, href: messageDeepLink });
-  }, [messageDeepLink, sessionId]);
+  }, [backend, backendActions, messageDeepLink, sessionId]);
 
   // 分享为图片:进入选择模式并预选本条(入口那条天然该已勾选,省一次点击)。
   const handleShareAsImage = useMemo(
     () =>
       sessionId && messageClientId
-        ? () => shareSelectionStore.enter(sessionId, messageClientId)
+        ? () => shareSelectionStore.enter(backend?.shareScope ?? sessionId, messageClientId)
         : undefined,
-    [messageClientId, sessionId],
+    [backend?.shareScope, messageClientId, sessionId],
   );
 
   // fork-from-here: only wire when both sessionId + messageClientId are
@@ -1221,7 +1246,7 @@ export function UserMessage({
   const navigationMode = useSessionNavigationMode();
   // 分叉在 AWB / SSH 上就是开辅助对话;辅助对话里不再开(不嵌套)。
   const isSideChatSession = useIsSideChatSession();
-  const canFork =
+  const canFork = backend ? Boolean(backendActions?.fork) :
     isInteractiveSessionNavigationMode(navigationMode) &&
     !isSideChatSession &&
     Boolean(sessionId && messageClientId) &&
@@ -1274,7 +1299,7 @@ export function UserMessage({
   // 第一条 user 消息没有可作为锚点的 prior assistant uuid → 后端必抛
   // NO_PRIOR_ASSISTANT。直接藏掉按钮，避免无效点击。
   // 同时按 capabilities.rewind.supported gate；Codex 入口还要用户显式开启 Git safety。
-  const canRewind =
+  const canRewind = backend ? Boolean(backendActions?.rewind) :
     Boolean(sessionId && messageClientId) &&
     !isFirstUserMessage &&
     rewindSupported &&
@@ -1291,7 +1316,7 @@ export function UserMessage({
   // 普通重发(onCommitOverride),故可编辑条件与 rewind 无关——只要有
   // session/clientId 就能改了重发。
   const isBlocked = Boolean(blockedByGhost);
-  const canEdit = isBlocked
+  const canEdit = backend ? Boolean(backendActions?.edit) : isBlocked
     ? Boolean(sessionId && messageClientId)
     : canRewind && Boolean(isLastUserMessage);
 
@@ -1320,13 +1345,14 @@ export function UserMessage({
   // 错乱时间线,不如让用户先发送/清空队列再编辑。点击时读快照即可(非响应式):
   // mid-edit 队列突增的竞态由 commitEditAndResend 的同名硬守卫兜底。
   const handleEdit = useCallback(() => {
+    if (backend) { backendActions?.beginEdit?.(); setEditing(true); return; }
     if (sessionId && makerChatStore.getSnapshot(sessionId).pendingQueue.length > 0) {
       toast.error(t('chat.userMessage.editQueueNotEmpty'));
       return;
     }
     if (sessionRunning) stopForEdit();
     setEditing(true);
-  }, [sessionId, sessionRunning, stopForEdit, t]);
+  }, [backend, backendActions, sessionId, sessionRunning, stopForEdit, t]);
 
   // 稳定引用:内联箭头会让 EditBox 的 doCommit(依赖 onSent)每次父组件
   // 重渲都重建,连带"等待停止接力" effect 无谓重跑(bot review 指出)。
@@ -1494,8 +1520,8 @@ export function UserMessage({
                 </span>
               </span>
             )}
-            {imageAttachmentNodes}
-            {fileAttachmentNodes}
+            {backend && messageClientId ? backend.renderUserPrefix?.(messageClientId) : null}
+            {backend && messageClientId ? backend.renderAttachments?.(messageClientId) : <>{imageAttachmentNodes}{fileAttachmentNodes}</>}
             {/* edit-last-message: 编辑态原地替换文本气泡 + 操作条(附件 chips 保持
             只读展示在上方);非编辑态走原有渲染。 */}
             {editing && sessionId && messageClientId ? (
@@ -1514,7 +1540,7 @@ export function UserMessage({
                 sessionRunning={sessionRunning}
                 onCancel={exitEditing}
                 onSent={exitEditing}
-                {...(isBlocked
+                {...(backendActions?.edit ? { onCommitOverride: ({ text }: { text: string }) => backendActions.edit!(text) } : isBlocked
                   ? {
                       onCommitOverride: (submission) =>
                         makerChatStore.resendBlockedMessage(
@@ -1781,12 +1807,12 @@ export function UserMessage({
                   copyLinkText={messageDeepLink}
                   align="right"
                   hovered={hovered}
-                  onFork={!isBlocked && canFork ? handleFork : undefined}
+                  onFork={!isBlocked && canFork ? backendActions?.fork ?? handleFork : undefined}
                   onAddToChat={!isBlocked && messageDeepLink ? handleAddToChat : undefined}
                   onShareAsImage={handleShareAsImage}
-                  onDelete={!isBlocked && sessionId && messageClientId ? handleDelete : undefined}
+                  onDelete={backend ? backendActions?.delete : !isBlocked && sessionId && messageClientId ? handleDelete : undefined}
                   onEdit={canEdit ? handleEdit : undefined}
-                  onRewind={!isBlocked && canRewind ? handleRewind : undefined}
+                  onRewind={!isBlocked && canRewind ? backend ? () => void backendActions?.rewind?.() : handleRewind : undefined}
                   rewindInFlight={rewindOpen}
                 />
               </>

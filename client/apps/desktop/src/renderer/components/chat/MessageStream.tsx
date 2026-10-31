@@ -88,7 +88,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useMessageNavRailPreference } from '@/hooks/useMessageNavRailPreference';
 import { HISTORY_GAP_SPLIT_MS } from '@/lib/historyGap';
 import { resolveToolFilePath, type KnownLocalFileRef } from '@/lib/localPathResolver';
-import { Virtuoso } from 'react-virtuoso';
+import { ConversationMessageBackendProvider, type ConversationMessageBackend } from './ConversationMessageBackend';
 import type { GeneratedFileRef } from '@/lib/generatedFiles';
 import { collectCachedGeneratedFiles } from './generatedFilesProjection';
 import {
@@ -2453,8 +2453,10 @@ function ShareableToolMedia({
   sessionId,
   selectionActive,
   presentation,
+  shareScope = sessionId,
 }: {
   shareId: string;
+  shareScope?: string;
   renderItemKey?: string;
   items: ToolMediaItem[];
   sessionId?: string;
@@ -2466,7 +2468,7 @@ function ShareableToolMedia({
     <div
       {...(renderItemKey ? { 'data-render-item-key': renderItemKey } : {})}
       {...(shareable && sessionId
-        ? { [SHARE_SESSION_ATTR]: sessionId, [SHARE_MESSAGE_ATTR]: shareId }
+        ? { [SHARE_SESSION_ATTR]: shareScope, [SHARE_MESSAGE_ATTR]: shareId }
         : {})}
       className={cn('flex flex-col gap-2', shareable && 'relative')}
     >
@@ -2742,6 +2744,7 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
                               items={item.media}
                               sessionId={sessionId}
                               selectionActive={shareSelectionActive}
+                            shareScope={conversation?.shareScope}
                             presentation={conversation?.toolPresentation}
                             />
                           ) : null}
@@ -2760,6 +2763,7 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
                           items={item.items}
                           sessionId={sessionId}
                           selectionActive={shareSelectionActive}
+                            shareScope={conversation?.shareScope}
                             presentation={conversation?.toolPresentation}
                         />
                       );
@@ -2797,9 +2801,11 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
                         key={item.key}
                         data-render-item-key={item.key}
                         data-message-client-id={msg.clientId}
+                        data-message-id={msg.clientId}
+                        data-role={msg.role}
                         {...(shareable
                           ? {
-                              [SHARE_SESSION_ATTR]: sessionId,
+                              [SHARE_SESSION_ATTR]: conversation?.shareScope ?? sessionId,
                               [SHARE_MESSAGE_ATTR]: msg.clientId,
                             }
                           : {})}
@@ -2860,7 +2866,7 @@ function SubagentMessageBody({ messages, result, context }: { messages: ChatMess
     turnFinalAssistantClientIds: new Set(),
     assistantsWithFollowingUserBoundary: new Set(),
     userTurnUsageDetailsByAssistantId: new Map(),
-    conversation: context.conversation ? { ...context.conversation, renderMessage: (message) => context.conversation!.toolPresentation.renderContent(message.content) } : undefined,
+    conversation: context.conversation,
   };
   return <>{items.map((item) => <MessageStreamItem key={item.key} item={item} context={childContext} />)}{result ? context.conversation?.toolPresentation.renderContent(result) ?? <div className="whitespace-pre-wrap text-13">{result}</div> : null}</>;
 }
@@ -2879,40 +2885,35 @@ function deriveMessageStreamMetadata(messages: ChatMessage[], hasMoreMessages = 
   };
 }
 
-export interface ConversationStreamContract {
-  /** Ordinary prose/attachments/failures only; system cards remain in the core. */
-  renderMessage: (message: ChatMessage) => ReactNode;
+export interface ConversationStreamContract extends ConversationMessageBackend {
   toolPresentation: NonNullable<import('./AgentActionRow').AgentActionRowProps['conversation']>;
   turnChangeSets?: readonly TurnChangeSetSummary[];
   turnChangeActions?: import('./TurnChangesCard').TurnChangesCardActions;
-  scrollParent?: HTMLElement | null;
+  loadAround: (clientId: string) => Promise<boolean>;
 }
 
-/** Backend IO is isolated from the shared item core. */
+/** Solo supplies its IO at the boundary; every backend uses the complete viewport. */
 export function MessageStream(props: MessageStreamProps & { conversation?: ConversationStreamContract; backend?: ConversationStreamContract }) {
-  const backend = props.conversation ?? props.backend;
-  return backend ? <BackendMessageViewport {...props} backend={backend} /> : <SoloMessageStream {...props} />;
+  const conversation = props.conversation ?? props.backend;
+  return conversation ? <CompleteMessageStream {...props} conversation={conversation} /> : <SoloMessageStreamAdapter {...props} />;
 }
 
-function BackendMessageViewport({ messages, workingDir, sessionId, sessionTitle, agentKind, remoteHostId, taskUpdates, subagentRunStatuses, historyLoaded, hasMoreMessages, historyWindowHasIsland, continuationTurnClientId = null, continuationInFlightProjectionCapability = 'supported', isSessionStreaming = false, backend }: MessageStreamProps & { backend: ConversationStreamContract }) {
-  const built = useMemo(() => buildRenderItems(messages, taskUpdates, undefined, { turnChangeSets: backend.turnChangeSets, workingDir, subagentRunStatuses, historyWindowIncomplete: !historyLoaded || Boolean(hasMoreMessages) || historyWindowHasIsland }), [messages, taskUpdates, backend.turnChangeSets, workingDir, subagentRunStatuses, historyLoaded, hasMoreMessages, historyWindowHasIsland]);
-  const items = useMemo(() => groupWorkRuns(built.items, isSessionStreaming), [built, isSessionStreaming]);
-  const metadata = useMemo(() => deriveMessageStreamMetadata(messages, Boolean(hasMoreMessages)), [messages, hasMoreMessages]);
-  const latestInlinePlan = items.findLast((item) => item.type === 'agent_plan');
-  const context = useMemo<MessageStreamItemContext>(() => ({
-    ...metadata,
-    workingDir, sessionId, sessionTitle, agentKind, remoteHostId, conversation: backend, conversationMessages: messages, isSessionStreaming,
-    continuationTurnClientId, continuationInFlightProjectionCapability,
-    localFileRefs: [], singleResultMap: built.singleResultMap,
-    lastMessageClientId: selectVisibleMessages(messages).at(-1)?.clientId,
-    latestInlinePlanBelongsToActiveTurn: latestInlinePlan ? planSessionBelongsToLatestUserTurn(messages, latestInlinePlan.sourceClientIds) : false,
-    latestInlinePlanKey: latestInlinePlan?.key ?? null,
-  }), [metadata, workingDir, sessionId, sessionTitle, agentKind, remoteHostId, backend, isSessionStreaming, messages, built, continuationTurnClientId, continuationInFlightProjectionCapability, latestInlinePlan]);
-  const renderEntry = (item: RenderItem) => <MessageStreamItem item={item} context={context} />;
-  return backend.scrollParent ? <Virtuoso className="mx-auto w-full max-w-3xl" customScrollParent={backend.scrollParent} data={items} computeItemKey={(_index, item) => item.key} initialTopMostItemIndex={{ index: 'LAST', align: 'end' }} followOutput={(atBottom) => atBottom ? 'auto' : false} increaseViewportBy={{ top: 400, bottom: 600 }} itemContent={(_index, item) => <div className="py-2.5">{renderEntry(item)}</div>} /> : <div className="msg-stream-items mx-auto flex w-full max-w-3xl flex-col gap-3.5" data-conversation-stream>{items.map((item) => <Fragment key={item.key}>{renderEntry(item)}</Fragment>)}</div>;
+function SoloMessageStreamAdapter(props: MessageStreamProps) {
+  const sessionFileValue = useChatSessionFileValue(props.sessionId, props.workingDir, props.remoteHostId);
+  const turnChangeSets = useTurnChangeSets(props.sessionId, props.workingDir, props.remoteHostId);
+  useEffect(() => { if (props.sessionId) ensureSessionCards(props.sessionId); }, [props.sessionId]);
+  useEffect(() => {
+    for (const message of props.messages) {
+      if (message.role !== 'tool_result') continue;
+      const id = extractGhostCardId(message.content);
+      if (id) ensureCard(id);
+    }
+  }, [props.messages]);
+  const loadAround = useCallback(async (clientId: string) => props.sessionId ? (await makerChatStore.loadAroundMessageClientId(props.sessionId, clientId, { radius: 60 })) !== null : false, [props.sessionId]);
+  return <CompleteMessageStream {...props} soloFileValue={sessionFileValue} soloTurnChangeSets={turnChangeSets} soloLoadAround={loadAround} />;
 }
 
-function SoloMessageStream({
+function CompleteMessageStream({
   sessionId,
   sessionTitle,
   agentKind,
@@ -2940,7 +2941,16 @@ function SoloMessageStream({
   isLocalUserSend,
   ownsHardwareScrollActions = true,
   onInlinePlanVisibilityChange,
-}: MessageStreamProps) {
+  conversation,
+  soloFileValue,
+  soloTurnChangeSets,
+  soloLoadAround,
+}: MessageStreamProps & {
+  conversation?: ConversationStreamContract;
+  soloFileValue?: ReturnType<typeof useChatSessionFileValue>;
+  soloTurnChangeSets?: readonly TurnChangeSetSummary[];
+  soloLoadAround?: (clientId: string) => Promise<boolean>;
+}) {
   // 右上角 chip 栈插槽 —— PrevMessageJumpChip 通过 portal 挂到这里,
   // 与 DiffPanelToggle 在同一栈中各占一行。Provider 不存在时返回 null,
   // 渲染处会兜底跳过(典型场景:其他视图直接用 MessageStream 但不需要栈)。
@@ -2949,10 +2959,10 @@ function SoloMessageStream({
   // 会话文件来源上下文(local / device-link / SSH):顶层构造一次,经
   // ChatSessionFileProvider 下发给整棵消息树;galleryDeviceId 也从这里同源取
   // (见 sessionImageSrcs 处注释)。
-  const sessionFileValue = useChatSessionFileValue(sessionId, workingDir, remoteHostId);
+  const sessionFileValue = useMemo(() => soloFileValue ?? { sessionId, workingDir, origin: { kind: 'awb' as const } }, [soloFileValue, sessionId, workingDir]);
 
   /** 分享选择模式:只驱动整列缩进(低频)。逐条的选中态由每个复选框自己订阅。 */
-  const shareSelectionActive = useShareSelectionActive(sessionId);
+  const shareSelectionActive = useShareSelectionActive(conversation?.shareScope ?? sessionId);
 
   // 滚动容器:原生 div + overflow-y-auto,样式由全局 .is-scrolling 体系接管
   // (lib/scrollbarAutoHide.ts 自动加/撤 .is-scrolling 类,globals.css 控制
@@ -3099,19 +3109,7 @@ function SoloMessageStream({
   // 出口钩子的 turn 级自绘卡,后者 callId = assistant 消息 clientId),让"该气泡
   // 被自绘替换"的判定在重启/回放后成立;再对 settled 消息里的 xdt_card_id 逐个
   // ensureCard 兜底(幂等,批量已 ready 者直接跳过)。
-  useEffect(() => {
-    if (sessionId) ensureSessionCards(sessionId);
-  }, [sessionId]);
-  useEffect(() => {
-    for (const m of messages) {
-      if (m.role === 'tool_result') {
-        const cardId = extractGhostCardId(m.content);
-        if (cardId) ensureCard(cardId);
-      }
-    }
-  }, [messages]);
-
-  const turnChangeSets = useTurnChangeSets(sessionId, workingDir, remoteHostId);
+  const turnChangeSets = conversation?.turnChangeSets ?? soloTurnChangeSets;
 
   // 「用户实际看得见的那份序列」。turn 边界与 last-user 这类**可见 UI 派生**统一吃它,
   // 否则被隐藏的子代理行会被当成 turn 边界或「最后一条 user 消息」,让可见气泡丢掉编辑
@@ -3741,6 +3739,7 @@ function SoloMessageStream({
     }
     const targetKey = renderItemKeyForClientId(allRenderItems, focusMessageClientId);
     if (!targetKey) {
+      if (conversation && !missingFocus) void conversation.loadAround(focusMessageClientId);
       lastMissingFocusRef.current = {
         clientId: focusMessageClientId,
         requestKey: focusRequestKey,
@@ -4089,10 +4088,8 @@ function SoloMessageStream({
         restoreLoadRef.current = found ? 'loaded' : 'failed';
         setRestoreRevision((value) => value + 1);
       };
-      void makerChatStore.loadAroundMessageClientId(sessionId, clientId, { radius: 60 }).then(
-        (row) => finish(row !== null),
-        () => finish(false),
-      );
+      const load = conversation ? conversation.loadAround(clientId) : soloLoadAround!(clientId);
+      void load.then(finish, () => finish(false));
       return;
     }
     // A deleted/non-displayable anchor must not leave the view stuck restoring.
@@ -4106,6 +4103,8 @@ function SoloMessageStream({
     visibleRenderItems,
     historyLoaded,
     sessionId,
+    soloLoadAround,
+    conversation,
     restoreRevision,
   ]);
 
@@ -5941,6 +5940,7 @@ function SoloMessageStream({
       turnFinalAssistantClientIds,
       subagentModelByToolUseId,
       userTurnUsageDetailsByAssistantId,
+      conversation,
     }),
     [
       workingDir,
@@ -5960,6 +5960,7 @@ function SoloMessageStream({
       turnFinalAssistantClientIds,
       subagentModelByToolUseId,
       userTurnUsageDetailsByAssistantId,
+      conversation,
     ],
   );
 
@@ -6056,6 +6057,7 @@ function SoloMessageStream({
   const ghostCallsByUserTurn = ghostCallsCacheRef.current;
 
   return (
+    <ConversationMessageBackendProvider value={conversation ?? null}>
     <ChatSessionFileProvider value={sessionFileValue}>
       <GhostFulfillmentContext.Provider value={ghostCallsByUserTurn}>
         <ImageGalleryContext.Provider value={sessionImageSrcs}>
@@ -6118,6 +6120,7 @@ function SoloMessageStream({
                   onProgrammaticScroll: () => handleScroll(),
                 }}>{messageViewport => <div
                   ref={itemsRef}
+                  data-message-viewport=""
                   data-share-selection-active={shareSelectionActive ? '' : undefined}
                   className={cn(
                     // #5406: normal layout avoids the row display-locking condition
@@ -6206,6 +6209,7 @@ function SoloMessageStream({
         </ImageGalleryContext.Provider>
       </GhostFulfillmentContext.Provider>
     </ChatSessionFileProvider>
+    </ConversationMessageBackendProvider>
   );
 }
 
@@ -6310,14 +6314,15 @@ const MessageItem = memo(function MessageItem({
   // [UI_ACTION_TRIGGER] 合成指令行:保留在 messages 里参与时序判定(error-tail
   // banner 的尾部判定不能忽视它,review P2),但不渲染任何气泡。
   if (message.isSyntheticTrigger) return null;
-  if (conversation && !message.systemCardType && ['user', 'assistant', 'error', 'ask_user', 'plan_review'].includes(message.role)) {
-    return <>{conversation.renderMessage(message)}</>;
+  if (conversation && message.role === 'error') {
+    return <>{conversation.renderAssistantPrefix?.(message.clientId)}{conversation.renderFailure?.(message.clientId) ?? <ErrorMessageCard message={message.content} reason={message.errorReason} />}</>;
   }
   switch (message.role) {
     case 'user':
       return (
         <UserMessage
           workingDir={workingDir}
+          allowPrivilegedLinks={!conversation}
           content={message.content}
           quotesEncoded={message.quotesEncoded}
           agentReferences={message.agentReferences}
@@ -6361,6 +6366,7 @@ const MessageItem = memo(function MessageItem({
       return (
         <AssistantMessage
           workingDir={workingDir}
+          allowPrivilegedLinks={!conversation}
           localFileRefs={localFileRefs}
           currentSessionId={sessionId}
           currentSessionTitle={sessionTitle}

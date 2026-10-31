@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQueries } from '@tanstack/react-query';
+import { buildTurnUsageDetails } from '../../../../shared/turnUsageDetails';
+import { teamApi } from '../api';
+import { teamQueryClient } from '../query/client';
+import { splitIssueRef } from './model';
 import { createInitialState, reduceConversationEvent, type SessionChatState, type ChatMessage as NativeMessage } from '@/lib/makerChatStore';
 import type { TeamConversationEvent, TeamConversationAnchor, TeamConversationMedia } from '../../../../shared/teamConversation';
 import type { TurnChangeSetDetail } from '../../../../shared/turnChangeSet';
@@ -71,7 +76,11 @@ export function useTeamConversation(chatId: string | null) {
     };
     refreshRef.current = (reset) => { void refresh(reset); };
     void refresh(true);
-    return () => { disposed = true; refreshRef.current = () => {}; };
+    const reconcile = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      void refresh();
+    }, 2000);
+    return () => { disposed = true; window.clearInterval(reconcile); refreshRef.current = () => {}; };
   }, [chatId]);
   useTeamEvents((event) => {
     if (event.type === 'reset' || (event.type === 'connection' && event.state === 'open')) refreshRef.current(true);
@@ -100,15 +109,52 @@ export function conversationMessages(native: NativeConversation, metadata: ChatM
       continue;
     }
     if (rows.some((row) => row.clientId === message.id)) continue;
-    rows.push({ clientId: message.id, role: message.failure_reason ? 'error' : message.role, content: message.content, createdAt: message.created_at, ...(message.failure_reason ? { errorReason: message.failure_reason } : {}) } as NativeMessage);
+    rows.push({ clientId: message.id, role: message.failure_reason ? 'error' : message.role, content: message.role === 'user' ? splitIssueRef(message.content).text : message.content, createdAt: message.created_at, ...(message.failure_reason ? { errorReason: message.failure_reason } : {}) } as NativeMessage);
   }
   return rows.sort((a, b) => Date.parse(a.createdAt ?? '') - Date.parse(b.createdAt ?? ''));
+}
+
+interface ConversationRunMetadata {
+  id: string;
+  model: string;
+  status: string;
+  started_at?: string | null;
+  completed_at?: string | null;
+  usage: { input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_creation_tokens: number; cost_usd: number };
+}
+
+/** Shared query cache deduplicates the same run across page, dock and floating views. */
+export function useConversationRunMetadata(runIds: readonly string[], activeRunId: string | null) {
+  const ids = [...new Set(runIds)].sort();
+  const queries = useQueries({ queries: ids.map((id) => ({
+    queryKey: ['team', 'conversation-run', id],
+    queryFn: () => teamApi.get<ConversationRunMetadata>(`/team/v1/runs/${encodeURIComponent(id)}`),
+    staleTime: 1000,
+    refetchInterval: (query: { state: { data?: ConversationRunMetadata } }) => id === activeRunId || !query.state.data?.completed_at ? 2000 : false,
+  })) }, teamQueryClient);
+  return new Map(ids.flatMap((id, index) => queries[index].data ? [[id, queries[index].data!] as const] : []));
+}
+
+export function applyConversationRunMetadata(messages: NativeMessage[], native: NativeConversation, metadata: ChatMessage[], runs: ReadonlyMap<string, ConversationRunMetadata>): NativeMessage[] {
+  const finals = new Map<string, string>();
+  for (const message of messages) {
+    const runId = native.messageRuns[message.clientId] ?? metadata.find((entry) => entry.id === message.clientId)?.run_id;
+    if (runId && isConversationMetadataReply(message)) finals.set(runId, message.clientId);
+  }
+  return messages.map((message) => {
+    const runId = native.messageRuns[message.clientId] ?? metadata.find((entry) => entry.id === message.clientId)?.run_id;
+    const run = runId ? runs.get(runId) : undefined;
+    if (!run || finals.get(runId!) !== message.clientId || !run.completed_at) return message;
+    const usage = run.usage;
+    const details = buildTurnUsageDetails({ inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, cacheReadTokens: usage.cache_read_tokens, cacheCreateTokens: usage.cache_creation_tokens, model: run.model, turnDurationMs: run.started_at ? Date.parse(run.completed_at) - Date.parse(run.started_at) : undefined });
+    return { ...message, turnUsageDetails: details ?? undefined, ...(usage.cost_usd > 0 ? { turnCostUsd: usage.cost_usd, turnCostIsEstimate: true } : {}) };
+  });
 }
 
 /** Only CP user metadata owns visible turn cards; replay row ids are not user ids. */
 export function conversationTurnChangeSets(native: NativeConversation, metadata: ChatMessage[]): TurnChangeSetDetail[] {
   return native.turnChangeSets.flatMap((detail) => {
     const owner = metadata.find((message) => message.role === 'user' && message.run_id === detail.anchorRunId);
-    return owner ? [{ ...detail, anchorClientId: owner.id, isReversible: false }] : [];
+    return owner ? [{ ...detail, anchorClientId: owner.id }] : [];
   });
 }

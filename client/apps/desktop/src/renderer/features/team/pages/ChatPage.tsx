@@ -125,6 +125,7 @@ export function ChatPage() {
           key={windowKey}
           spaceId={spaceId}
           chat={active}
+          focusMessageClientId={params.get('message') ?? undefined}
           employee={employee}
           employees={employees}
           onPickEmployee={(id) => open({ employee: id })}

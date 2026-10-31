@@ -30,6 +30,9 @@ const MAX_VISIBLE_FILES = 3;
 
 export interface TurnChangesCardActions {
   openReview: (summary: TurnChangeSetSummary, selectedDiffId?: string) => void;
+  apply?: (summary: TurnChangeSetSummary, action: 'undo' | 'reapply') => Promise<TurnChangeSetSummary['workspaceState'] | void>;
+  busy?: boolean;
+  onRefresh?: () => void;
 }
 
 function TurnChangeFileRow({
@@ -150,20 +153,14 @@ export function TurnChangesCard({
   };
 
   const applyTurnChange = async (): Promise<void> => {
-    if (actions || applying || !changeSet.isReversible) return;
+    if ((actions && !actions.apply) || applying || actions?.busy || !changeSet.isReversible) return;
     const action = workspaceState === 'undone' ? 'reapply' : 'undo';
     setApplying(true);
     try {
-      const result = await window.electronAPI.maker.applyTurnChangeSet(
-        sessionId,
-        changeSet.id,
-        action,
-      );
-      setWorkspaceStateOverride(
-        result.summary.workspaceState === latestWorkspaceStateRef.current
-          ? null
-          : result.summary.workspaceState,
-      );
+      const nextState = actions?.apply
+        ? await actions.apply(changeSet, action)
+        : (await window.electronAPI.maker.applyTurnChangeSet(sessionId, changeSet.id, action)).summary.workspaceState;
+      if (nextState) setWorkspaceStateOverride(nextState === latestWorkspaceStateRef.current ? null : nextState);
       toast.success(t(
         appliesCapturedSubset
           ? action === 'undo'
@@ -187,6 +184,7 @@ export function TurnChangesCard({
       toast.error(t(key));
     } finally {
       setApplying(false);
+      actions?.onRefresh?.();
     }
   };
 
@@ -224,10 +222,10 @@ export function TurnChangesCard({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {!actions && changeSet.isReversible && (
+          {(!actions || actions.apply) && changeSet.isReversible && (
             <button
               type="button"
-              disabled={applying}
+              disabled={applying || actions?.busy}
               title={appliesCapturedSubset
                 ? t('chat.turnChanges.partialActionHint')
                 : undefined}

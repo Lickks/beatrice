@@ -36,6 +36,7 @@
  *   直到 finally — 那个体验更差, 没有借鉴。
  */
 
+import { useConversationMessageBackend } from './ConversationMessageBackend';
 import { CHAT_BODY_CLASS } from './chatChrome';
 import { hasRichAnswer, richAnswerText } from '@cindy/maker-shared/rich-answer';
 import { memo, useCallback, useMemo, useState, useSyncExternalStore } from 'react';
@@ -244,6 +245,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   ghostReplyPending,
 }: AssistantMessageProps) {
   const { t } = useTranslation();
+  const backend = useConversationMessageBackend();
+  const backendActions = backend && messageClientId ? backend.actions(messageClientId) : undefined;
   const [hovered, setHovered] = useState(false);
   // 出口钩子自绘卡(will-assistant-message render):卡片以本消息 clientId 为键
   // 存在 ghostCardStore 里,存在即"该气泡被意识自绘替换"。原文仍在 content 里,
@@ -262,7 +265,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   // deviceId 取自 ChatSessionFileContext(MessageStream 顶层订阅式构造,见该文件注释)。
   const sessionFileOrigin = useSessionFileOrigin();
   const { capabilities } = useAgentCapabilities(
-    makerKind,
+    backend ? null : makerKind,
     currentSessionId ? originDeviceId(sessionFileOrigin) : undefined,
   );
   const isRemote = Boolean(remoteHostId);
@@ -288,14 +291,14 @@ export const AssistantMessage = memo(function AssistantMessage({
   const navigationMode = useSessionNavigationMode();
   // 分叉在 AWB / SSH 上就是开辅助对话;辅助对话里不再开(不嵌套)。
   const isSideChatSession = useIsSideChatSession();
-  const canFork =
+  const canFork = backend ? Boolean(backendActions?.fork) :
     isInteractiveSessionNavigationMode(navigationMode) &&
     !isSideChatSession &&
     Boolean(currentSessionId && messageClientId) &&
     forkSupported;
   // 远程会话的消息深链把归属设备冻进 `?device=`(粘滞解析,relay 重连窗口不丢),
   // 复制/「加入对话」产出的链接在任何时刻发送都能路由回来源设备。
-  const messageDeepLink = currentSessionId && messageClientId
+  const messageDeepLink = backend ? backendActions?.copyLinkText : currentSessionId && messageClientId
     ? buildSessionMessageDeepLink(currentSessionId, messageClientId, {
         deviceId: getStickySessionDeviceId(currentSessionId),
       })
@@ -304,17 +307,18 @@ export const AssistantMessage = memo(function AssistantMessage({
   const handleShareAsImage = useMemo(
     () =>
       currentSessionId && messageClientId
-        ? () => shareSelectionStore.enter(currentSessionId, messageClientId)
+        ? () => shareSelectionStore.enter(backend?.shareScope ?? currentSessionId, messageClientId)
         : undefined,
-    [currentSessionId, messageClientId],
+    [backend?.shareScope, currentSessionId, messageClientId],
   );
   const handleAddToChat = useCallback(() => {
+    if (backend) { backendActions?.addToChat?.(); return; }
     if (!currentSessionId || !messageDeepLink) return;
     insertSessionLinkIntoComposer({
       targetSessionId: currentSessionId,
       href: messageDeepLink,
     });
-  }, [currentSessionId, messageDeepLink]);
+  }, [backend, backendActions, currentSessionId, messageDeepLink]);
 
   // /goal:隐藏助手输出末尾由 goal 协议要求模型吐出的裁决 JSON 块(仅显示层剥离,
   // 原文仍保留在 DB / transcript)。pattern:末尾的 ```json {...goal_status...} ``` 围栏块。
@@ -329,6 +333,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
+      {backend && messageClientId ? backend.renderAssistantPrefix?.(messageClientId) : null}
       <div
         className={cn(
           // min-w-0: flex item 默认 min-width: auto 会被 <pre> 的固有宽度撑爆，
@@ -421,6 +426,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       </div>
       {/* Streaming → bar not mounted at all (V1.2 验收 "流式期间不挂载");
           非 turn 收尾正文(showActionBar=false)同样不挂,消息流保持紧凑 */}
+      {backend && messageClientId ? backend.renderAttachments?.(messageClientId) : null}
       {!isStreaming && showActionBar && (
         <MessageActionBar
           createdAt={createdAt}
@@ -428,10 +434,11 @@ export const AssistantMessage = memo(function AssistantMessage({
           copyLinkText={messageDeepLink}
           align="left"
           hovered={hovered}
-          onFork={canFork ? handleFork : undefined}
+          onFork={canFork ? backendActions?.fork ?? handleFork : undefined}
           onAddToChat={messageDeepLink ? handleAddToChat : undefined}
           onShareAsImage={handleShareAsImage}
-          onDelete={currentSessionId && messageClientId ? handleDelete : undefined}
+          onRewind={backendActions?.rewind ? () => void backendActions.rewind!() : undefined}
+          onDelete={backend ? backendActions?.delete : currentSessionId && messageClientId ? handleDelete : undefined}
           turnMoney={turnMoney}
           turnCostUsd={turnCostUsd}
           turnCostIsEstimate={turnCostIsEstimate}

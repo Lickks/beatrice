@@ -22,6 +22,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useConversationMessageBackend } from './ConversationMessageBackend';
 import { createPortal } from 'react-dom';
 import { MessageSquarePlus, MessagesSquare } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -185,6 +186,7 @@ export function SelectionQuoteButton({
   containerRef: React.RefObject<HTMLElement | null>;
 }) {
   const { t } = useTranslation();
+  const backend = useConversationMessageBackend();
   const [anchor, setAnchor] = useState<SelectionAnchor | null>(null);
   const anchorRef = useRef<SelectionAnchor | null>(null);
   anchorRef.current = anchor;
@@ -194,7 +196,7 @@ export function SelectionQuoteButton({
   const sideChatHostSessionId = useSidebarHostSessionId() ?? sessionId;
   const isSideChatSession = useIsSideChatSession();
   const canAskInSideChat =
-    !isSideChatSession && !isProjectDraftRightSidebarSessionId(sideChatHostSessionId);
+    !backend && !isSideChatSession && !isProjectDraftRightSidebarSessionId(sideChatHostSessionId);
 
   const buildQuote = useCallback((selectionAnchor: SelectionAnchor): ChatQuote => {
     const text =
@@ -206,10 +208,12 @@ export function SelectionQuoteButton({
   }, [getQuoteMetadata, sourcePath]);
 
   const commitQuote = useCallback((selectionAnchor: SelectionAnchor) => {
-    appendQuoteToDraft(sessionId, buildQuote(selectionAnchor));
+    const quote = buildQuote(selectionAnchor);
+    if (backend) backend.quote(quote);
+    else appendQuoteToDraft(sessionId, quote);
     window.getSelection()?.removeAllRanges();
     setAnchor(null);
-  }, [buildQuote, sessionId]);
+  }, [backend, buildQuote, sessionId]);
 
   const askInSideChat = (selectionAnchor: SelectionAnchor) => {
     void openSideChatTab(sideChatHostSessionId, { quote: buildQuote(selectionAnchor) }).catch(
