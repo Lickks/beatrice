@@ -10,7 +10,7 @@ describe('renderOrcaLeadSystemPrompt', () => {
   const channelDisclosureRule =
     'label every delegated task with its actual execution channel: Orca Worker or native subagent.';
   const toolSurfaceRule =
-    'Tools: get_workspace_info, create_worker, create_workers, send_to_worker, interrupt_worker, get_worker_queue_status, update_queued_message, cancel_queued_message, merge_queued_messages, steer_queued_message, move_queued_message, update_worker.';
+    'Tools: get_workspace_info, create_worker, create_workers, send_to_worker, list_worker_queue, update_queued_message, cancel_queued_message, steer_queued_message, move_queued_message.';
   const explicitCreationBoundary =
     'Use create_worker only when the user explicitly asks to open one new worker, and use create_workers only when the user explicitly asks to open multiple new workers.';
   const missingWorkerBoundary =
@@ -38,7 +38,16 @@ describe('renderOrcaLeadSystemPrompt', () => {
     expect(prompt).toContain('steer_queued_message inserts a queued message into the worker\'s current turn');
     expect(prompt).toContain('move_queued_message moves it to position 0 (front)');
     expect(prompt).toContain('delivery=steer instead of queueing');
-    expect(prompt).toContain('QUEUE_CHANGED from merge_queued_messages means the queue moved under you');
+    expect(prompt).toContain('A send_to_worker reply carrying steer_fallback_reason was queued, not steered');
+    expect(prompt).toContain('promote it with move_queued_message to position 0 before you end the turn');
+    expect(prompt).toContain('The one exception: a send_to_worker reply with steer_fallback_reason still needs the queue promotion above before you end.');
+    expect(prompt).toContain('Before ending, promote every send_to_worker reply carrying steer_fallback_reason with move_queued_message to position 0.');
+    expect(prompt).toContain('Use list_worker_queue to read the current queue before changing its order.');
+    for (const unsupported of ['interrupt_worker', 'get_worker_queue_status', 'merge_queued_messages', 'update_worker']) {
+      expect(prompt).not.toContain(unsupported);
+    }
+    const finalRule = prompt.split('\n').find((line) => line.startsWith('5. CRITICAL:'))!;
+    expect(finalRule).toContain('Except for the required steer-fallback queue promotion');
   });
   it('routes explicit Worker assignments through Orca before considering native subagents', () => {
     const prompt = renderOrcaLeadSystemPrompt(null);
