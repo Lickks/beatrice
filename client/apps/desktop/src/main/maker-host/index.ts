@@ -48,6 +48,7 @@ import { preparePersistedOrcaSessionStart } from '../maker-ipc/orcaSessionStartO
 import type { MakerSessionCreateOpts } from '../maker-ipc/sessionRequest.js';
 import {
   dispatchInterAgentMessage,
+  captureLocalWorkerReport,
   isSessionInTurn,
   releaseSessionBindingsForOwnerBoundary,
   wireSessionToIpc,
@@ -952,6 +953,7 @@ export function getMaker(): Maker {
       },
       orcaTeamStore: orcaTeamStoreAdapter,
       dispatchInterAgentMessage,
+      captureLocalWorkerReport,
     } satisfies OrcaBridgeMcpDeps;
     const orcaWorkerBridgeProvider = createOrcaWorkerBridgeMcpProvider(orcaBridgeDeps);
 

@@ -513,6 +513,7 @@ export function retainWorkerProjection(leadSessionId: string | undefined): () =>
       entry.queuedRefresh.resolve(failedWorkersResult(leadSessionId, entry));
       entry.queuedRefresh = null;
     }
+    emitEntry(entry);
   };
 }
 
@@ -582,6 +583,13 @@ export function subscribeAllWorkerProjections(listener: () => void): () => void 
   return () => {
     globalListeners.delete(listener);
   };
+}
+
+/** 只读取已有消费者持有的投影，不为展示派生创建订阅或发起请求。 */
+export function listRetainedWorkerProjections(): [string, WorkersSnapshot][] {
+  return [...entries].flatMap(([leadSessionId, entry]) =>
+    entry.ownerCount > 0 ? [[leadSessionId, entry.snapshot] as [string, WorkersSnapshot]] : [],
+  );
 }
 
 export function getAllWorkerProjectionVersion(): number {

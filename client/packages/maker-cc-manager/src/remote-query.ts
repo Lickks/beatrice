@@ -106,6 +106,8 @@ export interface RemoteQuery extends AsyncIterable<unknown> {
    * `hostPermissionMode` 是 ChatInput 档(含 ask);SDK 切 plan / Auto 回落时不要传,以免把 Ask 冲掉。
    */
   setPermissionMode(mode: string, hostPermissionMode?: string): Promise<void>;
+  /** Synchronous confirmed remote SDK mode. Unknown/disconnected/closed returns null. */
+  getExecutionPlanMode(): boolean | null;
   /** Forward to query/applyFlagSettings. */
   applyFlagSettings(settings: Record<string, unknown>): Promise<void>;
   /** Forward to query/getContextUsage. */
@@ -145,6 +147,8 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
 
   const messageQueue = createAsyncQueue<{ seq: number; message: unknown }>();
   let closed = false;
+  let executionPlanMode: boolean | null = null;
+  let connected = false;
   let latestContextUsageRevision = 0;
   // round-14: 所有内部 RPC 走同款 timeout 兜底, 跟 cc-manager-client 顶层 RPC
   // 一致 (greptile P2 finding remote-query.ts:172)。daemon hang 时 send/control
@@ -167,8 +171,10 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
   const onNotification = (n: { method: string; params: unknown }): void => {
     if (n.method === NOTIFICATIONS.QUERY_EVENT) {
       const evt = n.params as QueryEventNotification;
-      if (evt.sessionId === opts.sessionId) {
+      if (evt.sessionId === opts.sessionId && !closed) {
+        if (lastSeq !== undefined && evt.seq <= lastSeq) return;
         lastSeq = evt.seq;
+        executionPlanMode = typeof evt.executionPlanMode === 'boolean' ? evt.executionPlanMode : null;
         messageQueue.push({ seq: evt.seq, message: evt.message });
       }
       return;
@@ -234,6 +240,8 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
   // 例外:配了 `reopen` 的链路(AWB 跨洋 WebSocket 桥)先试着重连续传 —— 流断
   // 大多是网络抖动,daemon 侧会话还活着,判成结束会白丢用户正在出的那一轮。
   function handleStreamClose(): void {
+    connected = false;
+    executionPlanMode = null;
     if (closed) return;
     if (!opts.reopen) {
       endStream();
@@ -264,6 +272,11 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
             },
             rpcOpts,
           );
+          if (!closed && !client.isClosed() && (lastSeq === undefined || result.currentSeq >= lastSeq)) {
+            executionPlanMode = result.alive && typeof result.executionPlanMode === 'boolean'
+              ? result.executionPlanMode : null;
+            lastSeq = result.currentSeq;
+          }
           if (result.contextUsage) enqueueContextUsage(result.contextUsage);
           // 缓冲被冲掉 / 会话真没了 —— 续不上,别再重试。
           if (result.replayLossy) {
@@ -273,7 +286,10 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
           if (!result.alive) break;
           // 刚续上就又断了 → 不能 return(close 回调此刻被 reconnecting 挡着),
           // 继续下一轮退避。检查与 finally 之间没有 await,不存在竞态窗口。
-          if (!client.isClosed()) return;
+          if (!client.isClosed()) {
+            connected = true;
+            return;
+          }
         } catch {
           /* 这一轮没连上,退避后再试 */
         }
@@ -308,13 +324,22 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
         sessionId: opts.sessionId,
         ...opts.startParams,
       };
-      await client.request<QueryStartResult>(METHODS.QUERY_START, params, rpcOpts);
+      const result = await client.request<QueryStartResult>(METHODS.QUERY_START, params, rpcOpts);
+      // Init/status notifications may already be newer than the start response.
+      if (!closed && !client.isClosed() && lastSeq === undefined) {
+        executionPlanMode = typeof result.executionPlanMode === 'boolean' ? result.executionPlanMode : null;
+      }
     } else if (opts.attach) {
       const params = {
         sessionId: opts.sessionId,
         ...(opts.attach.sinceSeq !== undefined ? { sinceSeq: opts.attach.sinceSeq } : {}),
       };
       const result = await client.request<SessionAttachResult>(METHODS.SESSION_ATTACH, params, rpcOpts);
+      if (!closed && !client.isClosed() && (lastSeq === undefined || result.currentSeq >= lastSeq)) {
+        executionPlanMode = result.alive && typeof result.executionPlanMode === 'boolean'
+          ? result.executionPlanMode : null;
+        lastSeq = result.currentSeq;
+      }
       if (result.contextUsage) {
         enqueueContextUsage(result.contextUsage);
       }
@@ -333,6 +358,7 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
         messageQueue.end();
       }
     }
+    connected = !closed && !client.isClosed();
   } catch (err) {
     endStream();
     throw err;
@@ -433,6 +459,7 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
     send,
     setModel,
     setPermissionMode,
+    getExecutionPlanMode: () => closed || !connected || client.isClosed() ? null : executionPlanMode,
     applyFlagSettings,
     getContextUsage,
     interrupt,

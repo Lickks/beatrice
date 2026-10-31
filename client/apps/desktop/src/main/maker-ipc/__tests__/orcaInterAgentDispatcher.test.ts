@@ -2,6 +2,7 @@ import type { SessionSendOptions, SessionSendResult, UserMessage } from '@cindy/
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentInputQueuedMessage } from '../../../shared/agentInputQueue.js';
+import { AcceptedCallbackDispatchCancelled } from '../acceptedCallbackRunner.js';
 import {
   createOrcaInterAgentDispatcher,
   type OrcaInterAgentDispatcherDeps,
@@ -130,7 +131,8 @@ describe('sender-chosen steering into an active turn', () => {
   it('uses same-turn delivery with Orca identity and never runs turn-start callbacks', async () => {
     const h = setup();
     const accepted = vi.fn();
-    const result = await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({ ...steerReport, onAccepted: accepted });
+    const commit = vi.fn();
+    const result = await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({ ...steerReport, onAccepted: accepted, onAcceptedCommit: commit });
     expect(result).toMatchObject({ ok: true, mode: 'steered', clientId: 'client-1' });
     expect(result).not.toHaveProperty('steerFallbackReason');
     expect(h.steer).toHaveBeenCalledWith('target-session', expect.objectContaining({
@@ -140,6 +142,7 @@ describe('sender-chosen steering into an active turn', () => {
     }), { session: h.live, turnGeneration: 7 });
     // The message joined the running turn; accepted would claim a new turn's identity.
     expect(accepted).not.toHaveBeenCalled();
+    expect(commit).not.toHaveBeenCalled();
     const item = h.steer.mock.calls[0]?.[1];
     if (!item) throw new Error('expected steered item');
     expect(h.dispatcher.runQueuedOrcaInterAgentAcceptedCallback('target-session', item)).toBeUndefined();
@@ -176,14 +179,21 @@ describe('sender-chosen steering into an active turn', () => {
   it('acknowledges retained queue ownership without enqueueing a duplicate', async () => {
     const h = setup('queued');
     const accepted = vi.fn();
-    const result = await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({ ...steerReport, onAccepted: accepted });
+    const commit = vi.fn();
+    const result = await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({ ...steerReport, onAccepted: accepted, onAcceptedCommit: commit });
     expect(result).toMatchObject({ ok: true, mode: 'queued', clientId: 'client-1', steerFallbackReason: 'STEER_UNCERTAIN' });
     expect(accepted).not.toHaveBeenCalled();
+    expect(commit).not.toHaveBeenCalled();
     expect(h.deps.enqueueQueuedMessage).not.toHaveBeenCalled();
     const item = h.steer.mock.calls[0]?.[1];
     if (!item) throw new Error('expected retained report');
     await h.dispatcher.runQueuedOrcaInterAgentAcceptedCallback('target-session', item);
     expect(accepted).toHaveBeenCalledOnce();
+    expect(commit).not.toHaveBeenCalled();
+    await h.dispatcher.settleQueuedOrcaInterAgentAcceptedCallback('target-session', {
+      persistUserMessage: { clientId: item.clientId, content: item.persistedContent, delivery: 'turn' },
+    }, { kind: 'session-dispatch', source: 'maker-ipc', dispatched: true });
+    expect(commit).toHaveBeenCalledOnce();
   });
   it('fails a screening rejection instead of retrying it through the queue', async () => {
     const h = setup('rejected');
@@ -228,6 +238,191 @@ describe('sender-chosen steering into an active turn', () => {
       .toMatchObject({ ok: true, mode: 'queued', steerFallbackReason });
     expect(h.deps.enqueueQueuedMessage).toHaveBeenCalledOnce();
     expect(h.steer).toHaveBeenCalledTimes(steerCalls);
+  });
+});
+
+describe('Orca accepted commit lifecycle', () => {
+  const request = {
+    targetSessionId: 'target-session', rawContent: 'Implement feature', source: 'lead' as const,
+    senderLabel: 'Lead', meta: { source: 'orca', context: 'accepted-commit-regression' },
+  };
+  const sendOpts = { persistUserMessage: { clientId: 'client-1', content: 'task', delivery: 'turn' as const } };
+  const dispatched = { kind: 'session-dispatch' as const, source: 'maker-ipc', dispatched: true as const };
+
+  it('commits direct accepted side effects only after vendor dispatch succeeds', async () => {
+    const h = createHarness();
+    const commit = vi.fn(() => { h.order.push('commit'); });
+    expect(await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({
+      ...request, onAccepted: () => { h.order.push('accepted'); }, onAcceptedCommit: commit,
+    })).toMatchObject({ ok: true, mode: 'dispatched' });
+    expect(h.order).toEqual(['send-called', 'db', 'change-set', 'accepted', 'vendor-released', 'commit']);
+    expect(commit).toHaveBeenCalledOnce();
+  });
+
+  it('commits queued accepted side effects only after vendor dispatch succeeds and only once', async () => {
+    const h = createHarness({ shouldQueueNewTurn: () => true });
+    const accepted = vi.fn();
+    const commit = vi.fn();
+    const rollback = vi.fn();
+    expect(await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({
+      ...request, onAccepted: accepted, onAcceptedRollback: rollback, onAcceptedCommit: commit,
+    })).toMatchObject({ ok: true, mode: 'queued' });
+    expect(accepted).not.toHaveBeenCalled();
+    expect(commit).not.toHaveBeenCalled();
+    await h.dispatcher.runQueuedOrcaInterAgentAcceptedCallback('target-session', firstQueuedItem(h.queuedItems));
+    expect(accepted).toHaveBeenCalledOnce();
+    expect(commit).not.toHaveBeenCalled();
+    await h.dispatcher.settleQueuedOrcaInterAgentAcceptedCallback('target-session', sendOpts, dispatched);
+    await h.dispatcher.settleQueuedOrcaInterAgentAcceptedCallback('target-session', sendOpts, dispatched);
+    await h.dispatcher.rollbackQueuedOrcaInterAgentAcceptedCallback('target-session', 'client-1');
+    expect(commit).toHaveBeenCalledOnce();
+    expect(rollback).not.toHaveBeenCalled();
+  });
+
+  it('never commits queued side effects without a preceding accepted callback', async () => {
+    const h = createHarness({ shouldQueueNewTurn: () => true });
+    const commit = vi.fn();
+    await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({ ...request, onAccepted: vi.fn(), onAcceptedCommit: commit });
+    await h.dispatcher.settleQueuedOrcaInterAgentAcceptedCallback('target-session', sendOpts, dispatched);
+    expect(commit).not.toHaveBeenCalled();
+    expect(h.dispatcher.runQueuedOrcaInterAgentAcceptedCallback('target-session', firstQueuedItem(h.queuedItems))).toBeUndefined();
+  });
+
+  it('rolls back queued accepted side effects without commit when vendor dispatch fails', async () => {
+    const h = createHarness({ shouldQueueNewTurn: () => true });
+    const rollback = vi.fn();
+    const commit = vi.fn();
+    await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({ ...request, onAccepted: vi.fn(), onAcceptedRollback: rollback, onAcceptedCommit: commit });
+    await h.dispatcher.runQueuedOrcaInterAgentAcceptedCallback('target-session', firstQueuedItem(h.queuedItems));
+    await h.dispatcher.settleQueuedOrcaInterAgentAcceptedCallback('target-session', sendOpts, {
+      kind: 'session-dispatch', source: 'maker-ipc', dispatched: false, reason: 'cancelled-before-dispatch',
+      context: 'accepted-commit-regression', message: 'cancelled',
+    });
+    expect(rollback).toHaveBeenCalledOnce();
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('passes accepted cancellation through the queued boundary for rollback without commit', async () => {
+    const h = createHarness({ shouldQueueNewTurn: () => true });
+    const cancelled = new AcceptedCallbackDispatchCancelled('cancel task');
+    const rollback = vi.fn();
+    const commit = vi.fn();
+    await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({
+      ...request, onAccepted: () => { throw cancelled; }, onAcceptedRollback: rollback, onAcceptedCommit: commit,
+    });
+    await expect(h.dispatcher.runQueuedOrcaInterAgentAcceptedCallback('target-session', firstQueuedItem(h.queuedItems))).rejects.toBe(cancelled);
+    await h.dispatcher.rollbackQueuedOrcaInterAgentAcceptedCallback('target-session', 'client-1');
+    expect(rollback).toHaveBeenCalledOnce();
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it.each(['cancelled', 'throws', 'accepted-cancelled'] as const)('rolls back direct %s after accepted without commit', async (failure) => {
+    const h = createHarness();
+    const rollback = vi.fn();
+    const commit = vi.fn();
+    const vendor = vi.fn();
+    h.liveSession.send.mockImplementation(async (_message, opts) => {
+      await opts?.onAccepted?.();
+      vendor();
+      if (failure === 'throws') throw new Error('vendor dispatch failed');
+      return { accepted: false, reason: 'cancelled-before-dispatch' };
+    });
+    expect(await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({
+      ...request, onAccepted: () => {
+        if (failure === 'accepted-cancelled') throw new AcceptedCallbackDispatchCancelled('cancel task');
+      }, onAcceptedRollback: rollback, onAcceptedCommit: commit,
+    })).toMatchObject({ ok: false });
+    expect(rollback).toHaveBeenCalledOnce();
+    expect(commit).not.toHaveBeenCalled();
+    expect(h.deps.abortDirectTurnChangeSet).toHaveBeenCalledOnce();
+    expect(vendor).toHaveBeenCalledTimes(failure === 'accepted-cancelled' ? 0 : 1);
+  });
+
+  it('rolls back accepted side effects before requeueing a direct SESSION_RUNNING race', async () => {
+    const h = createHarness();
+    const accepted = vi.fn();
+    const rollback = vi.fn();
+    const commit = vi.fn();
+    h.liveSession.send.mockImplementation(async (_message, opts) => {
+      await opts?.onAccepted?.();
+      throw Object.assign(new Error('Session is running'), { code: 'SESSION_RUNNING' });
+    });
+    expect(await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({
+      ...request, onAccepted: accepted, onAcceptedRollback: rollback, onAcceptedCommit: commit,
+    })).toMatchObject({ ok: true, mode: 'queued' });
+    expect(accepted).toHaveBeenCalledOnce();
+    expect(rollback).toHaveBeenCalledOnce();
+    expect(commit).not.toHaveBeenCalled();
+    await h.dispatcher.runQueuedOrcaInterAgentAcceptedCallback('target-session', firstQueuedItem(h.queuedItems));
+    await h.dispatcher.settleQueuedOrcaInterAgentAcceptedCallback('target-session', sendOpts, dispatched);
+    expect(accepted).toHaveBeenCalledTimes(2);
+    expect(commit).toHaveBeenCalledOnce();
+  });
+
+  it.each(['resumed', 'already-active', 'created'] as const)('commits cold/lazy %s only after accepted and successful dispatch', async (wakeKind) => {
+    const h = createHarness({ getLiveSession: () => null });
+    const commit = vi.fn(() => { h.order.push('commit'); });
+    h.deps.sendToSessionInternal = vi.fn(async (params) => {
+      expect(params.onAcceptedCommit).toBe(commit);
+      await params.onAccepted?.();
+      expect(commit).not.toHaveBeenCalled();
+      h.order.push('vendor-released');
+      return { ok: true, targetSessionId: 'target-session', agentKind: 'codex', wakeKind, targetTitle: null, targetLastUserSendAt: null };
+    });
+    expect(await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({
+      ...request, onAccepted: () => { h.order.push('accepted'); }, onAcceptedCommit: commit,
+    })).toMatchObject({ ok: true, mode: 'dispatched' });
+    expect(h.order).toEqual(['accepted', 'vendor-released', 'commit']);
+    expect(commit).toHaveBeenCalledOnce();
+  });
+
+  it('defers cold/lazy queued commit until its later vendor dispatch', async () => {
+    const h = createHarness({ getLiveSession: () => null });
+    const accepted = vi.fn();
+    const rollback = vi.fn();
+    const commit = vi.fn();
+    h.deps.sendToSessionInternal = vi.fn(async (params) => {
+      expect(params.onAcceptedCommit).toBe(commit);
+      h.dispatcher.registerQueuedOrcaInterAgentAcceptedCallback(params.clientId, params.onAccepted!, params.onAcceptedRollback, params.onAcceptedCommit);
+      return { ok: true, targetSessionId: 'target-session', agentKind: 'codex', wakeKind: 'queued', targetTitle: null, targetLastUserSendAt: null };
+    });
+    expect(await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({
+      ...request, onAccepted: accepted, onAcceptedRollback: rollback, onAcceptedCommit: commit,
+    })).toMatchObject({ ok: true, mode: 'queued' });
+    expect(accepted).not.toHaveBeenCalled();
+    expect(commit).not.toHaveBeenCalled();
+    await h.dispatcher.runQueuedOrcaInterAgentAcceptedCallback('target-session', { clientId: 'client-1' } as AgentInputQueuedMessage);
+    expect(commit).not.toHaveBeenCalled();
+    await h.dispatcher.settleQueuedOrcaInterAgentAcceptedCallback('target-session', sendOpts, dispatched);
+    expect(accepted).toHaveBeenCalledOnce();
+    expect(commit).toHaveBeenCalledOnce();
+    expect(rollback).not.toHaveBeenCalled();
+  });
+
+  it('rolls back cold/lazy accepted state before a queued receipt without committing it', async () => {
+    const h = createHarness({ getLiveSession: () => null });
+    const rollback = vi.fn();
+    const commit = vi.fn();
+    h.deps.sendToSessionInternal = vi.fn(async (params) => {
+      await params.onAccepted?.();
+      return { ok: true, targetSessionId: 'target-session', agentKind: 'codex', wakeKind: 'queued', targetTitle: null, targetLastUserSendAt: null };
+    });
+    expect(await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({
+      ...request, onAccepted: vi.fn(), onAcceptedRollback: rollback, onAcceptedCommit: commit,
+    })).toMatchObject({ ok: true, mode: 'queued' });
+    expect(rollback).toHaveBeenCalledOnce();
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('logs an ordinary commit failure without rolling back a dispatched turn', async () => {
+    const h = createHarness();
+    const rollback = vi.fn();
+    expect(await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({
+      ...request, onAccepted: vi.fn(), onAcceptedRollback: rollback,
+      onAcceptedCommit: () => { throw new Error('commit failed'); },
+    })).toMatchObject({ ok: true, mode: 'dispatched' });
+    expect(rollback).not.toHaveBeenCalled();
+    expect(mocks.logger.warn).toHaveBeenCalledWith('accepted callback failed', expect.objectContaining({ err: 'commit failed' }));
   });
 });
 

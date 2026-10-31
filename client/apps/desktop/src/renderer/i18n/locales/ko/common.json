@@ -9852,7 +9852,8 @@
       "layoutTabs": "탭",
       "layoutDropdown": "드롭다운",
       "errorBadge": "오류",
-      "errorBadgeAria": "오류가 발생한 Worker 가 있습니다"
+      "errorBadgeAria": "오류가 발생한 Worker 가 있습니다",
+      "awaitingBadgeAria": "응답을 기다리는 Worker가 있습니다"
     },
     "split": {
       "leadLabel": "Lead ({{agent}})",

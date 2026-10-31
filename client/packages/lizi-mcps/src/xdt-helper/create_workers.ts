@@ -53,10 +53,15 @@ interface CreatedWorkerResult {
   status: 'created';
   worker_id: string;
   worker_session_id: string;
+  working_dir?: string;
+  worktree?: { path: string; branch: string };
+  worktree_source?: { source_branch: string; source: 'memory' | 'current' | 'explicit'; fallback_reason?: string };
   dispatched?: boolean;
   dispatch_outcome?: unknown;
   queued_message_id?: string;
   warning?: 'WORKER_LIMIT_SOFT_EXCEEDED';
+  defaults?: { source: 'memory' | 'original-policy' | 'explicit'; fallbackReason?: string };
+  resolved?: unknown;
 }
 
 interface FailedWorkerResult {
@@ -152,6 +157,11 @@ export function registerCreateWorkersTool(
           fast: worker.fast,
           label: worker.label,
           initialTask: worker.initial_task,
+          ...(worker.working_dir ? { workingDir: worker.working_dir } : {}),
+          ...(worker.new_worktree ? { worktree: {
+            name: worker.new_worktree.name ?? '',
+            ...(worker.new_worktree.source_branch ? { sourceBranch: worker.new_worktree.source_branch } : {}),
+          } } : {}),
         });
         limit = result.limit ?? limit;
 
@@ -159,9 +169,19 @@ export function registerCreateWorkersTool(
           successCount += 1;
           results.push({
             ...baseResult(worker),
+            agent: result.resolved?.agent ?? worker.agent,
+            ...(result.defaults ? { defaults: result.defaults } : {}),
+            ...(result.resolved ? { resolved: result.resolved } : {}),
             status: 'created',
             worker_id: result.workerId,
             worker_session_id: result.workerSessionId,
+            ...(result.workingDir !== undefined ? { working_dir: result.workingDir } : {}),
+            ...(result.worktree ? { worktree: result.worktree } : {}),
+            ...(result.worktreeSource ? { worktree_source: {
+              source_branch: result.worktreeSource.sourceBranch,
+              source: result.worktreeSource.source,
+              ...(result.worktreeSource.fallbackReason ? { fallback_reason: result.worktreeSource.fallbackReason } : {}),
+            } } : {}),
             ...(result.dispatched !== undefined ? { dispatched: result.dispatched } : {}),
             ...(result.dispatchOutcome ? { dispatch_outcome: result.dispatchOutcome } : {}),
             ...(result.queuedMessageId ? { queued_message_id: result.queuedMessageId } : {}),

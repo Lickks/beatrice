@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  clearWorkerCreationSelectionCache,
+  getWorkerCreationSelection,
+  setWorkerCreationSelection,
   getRemoteNewMakerDefaults,
   getRemoteNewMakerDefaultsByVendor,
   getWorkerDefaultsFromNewMaker,
@@ -8,6 +11,22 @@ import {
   setProviderModelMemoryCache,
   type NewMakerDraftSnapshot,
 } from '../newMakerDefaultsCache.js';
+
+describe('submitted Worker selection cache', () => {
+  it('validates unknown data, returns isolated snapshots and clears at owner teardown', () => {
+    const selection = { agent: 'codex', model: 'gpt-5.5', providerId: 'xd', agentDeviceId: null, effort: 'high', fast: true };
+    setWorkerCreationSelection(selection);
+    expect(getWorkerCreationSelection()).toEqual(selection);
+    const read = getWorkerCreationSelection()!;
+    read.model = 'changed';
+    expect(getWorkerCreationSelection()?.model).toBe('gpt-5.5');
+    setWorkerCreationSelection({ ...selection, providerId: 123 });
+    expect(getWorkerCreationSelection()).toBeNull();
+    setWorkerCreationSelection(selection);
+    clearWorkerCreationSelectionCache();
+    expect(getWorkerCreationSelection()).toBeNull();
+  });
+});
 
 // 模块级单例缓存,无 reset 导出 —— 每个用例先 set 一份已知快照再断言。
 function seed(snapshot: NewMakerDraftSnapshot): void {

@@ -69,6 +69,7 @@ import { SidebarTitleMarquee, type SessionItemProps } from './SessionItem';
 import { isRemoteSessionWriteBlocked } from '../lib/remoteSessionWriteGuard';
 import { prefetchDirtyWorktreeForRemoval } from '@/lib/worktreeRemovalWarning';
 import { useSessionAttentionKind } from '@/lib/sessionAttentionStore';
+import { mergeOrcaLeadAttentionKind, useOrcaLeadWorkerAttentionKind } from '../lib/orcaLeadWorkerAttention';
 import { useSessionAttentionUrgency } from '../contexts/SessionAttentionUrgencyContext';
 import { useRemoteSessionActivity } from '@/features/device-link/remoteSessionActivityStore';
 import { useSessionBoundSchedules } from '@/features/scheduler/lib/scheduleSessionBinding';
@@ -143,7 +144,9 @@ export const SessionCard = memo(function SessionCard({
   // list 变体与文字模式共用右侧状态优先级:
   // error > awaiting > running > done > time。远程会话由被控端活动镜像覆盖
   // 本地 attention 链路，与 SessionItem 完全一致。
-  const attentionKind = useSessionAttentionKind(session.id);
+  const ownAttentionKind = useSessionAttentionKind(session.id);
+  const orcaWorkerAttentionKind = useOrcaLeadWorkerAttentionKind(session.id);
+  const attentionKind = mergeOrcaLeadAttentionKind(ownAttentionKind, orcaWorkerAttentionKind);
   const isUrgentFromContext = useSessionAttentionUrgency(session.id);
   const remoteActivity = useRemoteSessionActivity(session.id);
   const sessionActivity = projectSidebarSessionActivity({
@@ -154,7 +157,7 @@ export const SessionCard = memo(function SessionCard({
     attentionKind,
     isUrgentFromContext,
     isRunning,
-    hasAttentionNotification,
+    hasAttentionNotification: hasAttentionNotification || orcaWorkerAttentionKind !== undefined,
   });
   const leftIconRunning = sessionActivity.currentTurnActive === true;
   const rightStatusKind = resolveSidebarRightStatus(sessionActivity);

@@ -392,7 +392,13 @@ describe('orca_worker_bridge MCP helpers', () => {
       logger,
       workerLink,
     });
+    const reportSettlements: boolean[] = [];
+    const capturedReports: string[] = [];
     const workerProvider = createOrcaWorkerBridgeMcpProvider({
+      captureLocalWorkerReport: (sessionId) => {
+        capturedReports.push(sessionId);
+        return async accepted => { reportSettlements.push(accepted); };
+      },
       dispatchInterAgentMessage,
       getMaker: () => base.maker as unknown as Maker,
       logger: logger as never,
@@ -420,6 +426,8 @@ describe('orca_worker_bridge MCP helpers', () => {
     });
     return {
       ...base,
+      reportSettlements,
+      capturedReports,
       seedExistingLeadResult: async () => {
         await server._registeredTools.read_lead.handler({ worker_id: 'worker-1' });
         lead.emit({ type: 'done', data: { result: 'Existing lead result' } } as AgentEvent);
@@ -475,9 +483,9 @@ describe('orca_worker_bridge MCP helpers', () => {
     expect(statusUpdates).toEqual([]);
   });
 
-  it('persists the report and marks the worker done after send_to_lead succeeds', async () => {
+  it('persists and settles the report without marking an executing worker done', async () => {
     const lead = makeSession('lead-1');
-    const { server, persisted, statusUpdates } = makeWorkerBridgeLeadHarness(lead);
+    const { server, persisted, statusUpdates, capturedReports, reportSettlements } = makeWorkerBridgeLeadHarness(lead);
     const result = await server._registeredTools.send_to_lead.handler({
       worker_id: 'worker-1',
       message: 'completed work',
@@ -492,8 +500,10 @@ describe('orca_worker_bridge MCP helpers', () => {
       sessionId: 'lead-1',
       content: JSON.stringify({ orcaSource: 'worker', content: 'completed work' }),
     }]);
-    expect(statusUpdates).toEqual([{ workerId: 'worker-1', status: 'done' }]);
+    expect(statusUpdates).toEqual([]);
     expect(lead.sent).toHaveLength(1);
+    expect(capturedReports).toEqual(['worker-session-1']);
+    expect(reportSettlements).toEqual([true]);
   });
 
   it.each(['dispatched', 'queued', 'steered'] as const)('settles host-owned %s reports without waiting for lead completion', async mode => {
@@ -516,11 +526,34 @@ describe('orca_worker_bridge MCP helpers', () => {
     expect(json).not.toHaveProperty('steer_fallback_reason');
     expect(lead.isTurnRunning()).toBe(true);
     expect(lead.sent).toEqual([]);
-    expect(h.statusUpdates).toEqual([{ workerId: 'worker-1', status: 'done' }]);
+    expect(h.statusUpdates).toEqual([]);
+    expect(h.capturedReports).toEqual(['worker-session-1']);
+    expect(h.reportSettlements).toEqual([true]);
     // A retained queue row can drain after the worker has received a new task.
     // Its old accepted callback must not settle that newer task again.
     await accepted?.();
-    expect(h.statusUpdates).toHaveLength(1);
+    expect(h.statusUpdates).toEqual([]);
+    expect(h.reportSettlements).toEqual([true]);
+  });
+
+  it.each(['rejected', 'thrown'] as const)('releases captured report ownership when host delivery is %s', async outcome => {
+    const gate = makeAsyncGate();
+    const dispatch = vi.fn<NonNullable<OrcaBridgeMcpDeps['dispatchInterAgentMessage']>>(async () => {
+      gate.markStarted();
+      await gate.wait;
+      if (outcome === 'thrown') throw new Error('host dispatch failed');
+      return { ok: false };
+    });
+    const h = makeWorkerBridgeLeadHarness(makeSession('lead-1'), dispatch);
+    const report = h.server._registeredTools.send_to_lead.handler({ worker_id: 'worker-1', message: 'final' });
+    await gate.started;
+    expect(h.capturedReports).toEqual(['worker-session-1']);
+    expect(h.reportSettlements).toEqual([]);
+    gate.release();
+    if (outcome === 'thrown') await expect(report).rejects.toThrow('host dispatch failed');
+    else expectToolError(await report);
+    expect(h.reportSettlements).toEqual([false]);
+    expect(h.statusUpdates).toEqual([]);
   });
 
   it('forwards explicit send_to_lead delivery and omits it when the worker keeps the default', async () => {
@@ -562,7 +595,9 @@ describe('orca_worker_bridge MCP helpers', () => {
       worker_id: 'worker-1',
       lead_session_id: 'lead-1',
     });
-    expect(h.statusUpdates).toEqual([{ workerId: 'worker-1', status: 'done' }]);
+    expect(h.statusUpdates).toEqual([]);
+    expect(h.capturedReports).toEqual(['worker-session-1']);
+    expect(h.reportSettlements).toEqual([true]);
   });
 
   it('does not settle the worker report when host dispatch is rejected', async () => {
@@ -1036,7 +1071,7 @@ describe('orca_worker_bridge MCP helpers', () => {
       result: 'Partial new answer',
     });
     expect(persisted).toHaveLength(1);
-    expect(statusUpdates).toEqual([{ workerId: 'worker-1', status: 'done' }]);
+    expect(statusUpdates).toEqual([]);
   });
 
   it('read_lead and lead_status stay running across claim-bearing continuation boundaries', async () => {
@@ -1284,7 +1319,7 @@ describe('orca_worker_bridge MCP helpers', () => {
       content: '{"orcaSource":"worker","content":"Done"}',
     }]);
     expect(lead.sent).toEqual([{ type: 'user', content: '[From Orca Worker]\nDone' }]);
-    expect(statusUpdates).toEqual([{ workerId: 'worker-1', status: 'done' }]);
+    expect(statusUpdates).toEqual([]);
     expect(wired).toEqual([]);
     expect(JSON.stringify(result)).toContain('\\"ok\\":true');
   });

@@ -1,3 +1,4 @@
+import type { OrcaWorkerCreateRequest } from './orcaWorkerDefaults.js';
 import type { AgentKind } from '@cindy/maker-core';
 
 import { createHostSendFailure } from '../maker-host/send-outcome.js';
@@ -80,7 +81,7 @@ export interface OrcaLifecycleDeps {
   createActiveTeam(leadSessionId: string): Promise<OrcaTeamSnapshot>;
   getWorkerPermissionMode(): OrcaWorkerPermissionMode;
   setWorkerPermissionMode(workerPermissionMode: OrcaWorkerPermissionMode): void;
-  createWorkerInTeam(params: OrcaWorkerCreateInTeamParams): Promise<OrcaWorkerCreationResult>;
+  createWorkerInTeam(params: Omit<OrcaWorkerCreateInTeamParams, 'agent'> & OrcaWorkerCreateRequest): Promise<OrcaWorkerCreationResult>;
   dispatchWorkerTask(params: {
     targetSessionId: string;
     message: string;
@@ -113,7 +114,7 @@ export interface OrcaLifecycleDeps {
 /** 协同生命周期入口，集中处理 start_team、enable_collab_mode 和 create_worker 的补偿顺序。 */
 export interface OrcaLifecycleService {
   startTeam(params: OrcaStartTeamParams): Promise<OrcaStartTeamResult>;
-  createWorker(params: OrcaWorkerCreateParams): Promise<OrcaWorkerCreationResult>;
+  createWorker(params: OrcaWorkerCreateRequest): Promise<OrcaWorkerCreationResult>;
   enableTeam(params: OrcaEnableTeamParams): Promise<OrcaEnableTeamResult>;
 }
 
@@ -208,7 +209,7 @@ export function createOrcaLifecycleService(deps: OrcaLifecycleDeps): OrcaLifecyc
     }
   }
 
-  async function createWorker(params: OrcaWorkerCreateParams): Promise<OrcaWorkerCreationResult> {
+  async function createWorker(params: OrcaWorkerCreateRequest): Promise<OrcaWorkerCreationResult> {
     const team = await deps.getActiveTeamByLead(params.leadSessionId);
     if (!team) {
       return { ok: false, errorCode: 'NOT_FOUND', message: 'no active team for this lead' };

@@ -1,3 +1,5 @@
+import { getDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
+import { normalizeWorkerCreationSelection, type WorkerCreationSelection } from '../../shared/workerCreationSelection';
 import type { Effort } from '@/lib/userPreferences.types';
 
 import {
@@ -21,6 +23,7 @@ export interface WorkerAgentPrefs {
 
 export interface WorkerCreationPrefs {
   lastAgent: WorkerAgentKind;
+  modelSelectionByHost: Record<string, WorkerCreationSelection>;
   codex: WorkerAgentPrefs;
   'claude-code': WorkerAgentPrefs;
   /** 新 Worker 的默认权限；UI 与 Orca tool 共用。 */
@@ -29,6 +32,7 @@ export interface WorkerCreationPrefs {
 
 export const DEFAULT_WORKER_CREATION_PREFS: WorkerCreationPrefs = {
   lastAgent: 'codex',
+  modelSelectionByHost: {},
   codex: { model: 'codex/gpt-5.5', effort: 'high', fast: false, providerId: null },
   'claude-code': { model: 'claude-opus-4-7', effort: 'high', fast: false, providerId: null },
   workerPermissionMode: DEFAULT_ORCA_WORKER_PERMISSION_MODE,
@@ -63,6 +67,7 @@ export function readWorkerCreationPrefs(): WorkerCreationPrefs {
     return {
       lastAgent:
         parsed.lastAgent === 'claude-code' ? 'claude-code' : 'codex',
+      modelSelectionByHost: normalizeSelections(parsed.modelSelectionByHost),
       codex: agentPrefs('codex'),
       'claude-code': agentPrefs('claude-code'),
       workerPermissionMode: resolveOrcaWorkerPermissionMode(parsed.workerPermissionMode),
@@ -70,6 +75,27 @@ export function readWorkerCreationPrefs(): WorkerCreationPrefs {
   } catch {
     return defaultPrefs();
   }
+}
+
+function normalizeSelections(raw: unknown): Record<string, WorkerCreationSelection> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return Object.fromEntries(Object.entries(raw).flatMap(([key, value]) => {
+    const selection = normalizeWorkerCreationSelection(value);
+    return selection ? [[key, selection]] : [];
+  }));
+}
+
+export function workerSelectionScope(owner: string | null, host: string | undefined): string {
+  return JSON.stringify([owner, host ?? 'local']);
+}
+
+export function readLocalWorkerCreationSelection(owner: string | null): WorkerCreationSelection | null {
+  const selection = readWorkerCreationPrefs().modelSelectionByHost[workerSelectionScope(owner, undefined)];
+  return selection?.agentDeviceId === null ? selection : null;
+}
+
+export function currentWorkerSelectionScope(host?: string): string {
+  return workerSelectionScope(getDataOwnerGeneration().dataOwnerId, host);
 }
 
 export function writeWorkerCreationPrefs(prefs: WorkerCreationPrefs): void {

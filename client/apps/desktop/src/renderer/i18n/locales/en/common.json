@@ -9907,7 +9907,8 @@
       "layoutTabs": "Tabs",
       "layoutDropdown": "Dropdown",
       "errorBadge": "ERR",
-      "errorBadgeAria": "A worker has an error"
+      "errorBadgeAria": "A worker has an error",
+      "awaitingBadgeAria": "A worker is awaiting your response"
     },
     "split": {
       "leadLabel": "Lead ({{agent}})",

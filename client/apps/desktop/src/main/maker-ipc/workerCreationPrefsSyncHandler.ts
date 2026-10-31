@@ -1,3 +1,5 @@
+import { isDataOwnerPushStamp, type DataOwnerPushStamp } from '../../shared/dataOwnerPush.js';
+import { normalizeWorkerCreationSelection, type WorkerCreationSelection } from '../../shared/workerCreationSelection.js';
 import {
   isOrcaWorkerPermissionMode,
   type OrcaWorkerPermissionMode,
@@ -5,7 +7,10 @@ import {
 
 interface WorkerCreationPrefsSyncDeps<TEvent> {
   assertTrustedSender: (event: TEvent) => void;
+  getCurrentOwner: () => DataOwnerPushStamp | undefined;
+  isBoundaryPending: () => boolean;
   setWorkerPermissionMode: (mode: OrcaWorkerPermissionMode) => void;
+  setCreationSelection?: (selection: WorkerCreationSelection | null) => void;
 }
 
 /**
@@ -19,9 +24,17 @@ export function createWorkerCreationPrefsSyncHandler<TEvent>(
 ): (event: TEvent, payload: unknown) => void {
   return (event, payload) => {
     deps.assertTrustedSender(event);
-    if (!payload || typeof payload !== 'object') return;
-    const mode = (payload as { workerPermissionMode?: unknown }).workerPermissionMode;
-    if (!isOrcaWorkerPermissionMode(mode)) return;
-    deps.setWorkerPermissionMode(mode);
+    if (deps.isBoundaryPending() || !isDataOwnerPushStamp(payload)) return;
+    const owner = deps.getCurrentOwner();
+    if (!owner || owner.dataOwnerId !== payload.dataOwnerId
+      || owner.ownerGeneration !== payload.ownerGeneration) return;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;
+    const prefs = payload as { workerPermissionMode?: unknown; lastSelection?: unknown };
+    if (isOrcaWorkerPermissionMode(prefs.workerPermissionMode)) {
+      deps.setWorkerPermissionMode(prefs.workerPermissionMode);
+    }
+    if (Object.prototype.hasOwnProperty.call(prefs, 'lastSelection')) {
+      deps.setCreationSelection?.(normalizeWorkerCreationSelection(prefs.lastSelection));
+    }
   };
 }

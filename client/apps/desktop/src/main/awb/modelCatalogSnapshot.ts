@@ -37,6 +37,32 @@ const modelIdsByAgent = new Map<AgentKind, string[]>();
 const contextWindowsByAgent = new Map<AgentKind, Map<string, number>>();
 /** 同一份目录里 Server 下发的各模型推理强度档位,按 agent 分桶;与窗口同载荷同覆盖。 */
 const effortsByAgent = new Map<AgentKind, Map<string, Effort[]>>();
+export interface AwbModelCapabilitiesSnapshot {
+  id: string;
+  efforts?: readonly string[];
+  defaultEffort?: string | null;
+  supportsFastMode?: boolean;
+}
+const capabilitiesByAgent = new Map<AgentKind, AwbModelCapabilitiesSnapshot[]>();
+
+export function getAwbModelCapabilitiesSnapshot(agent: AgentKind): AwbModelCapabilitiesSnapshot[] | null {
+  return capabilitiesByAgent.get(agent)?.map((model) => ({ ...model, ...(model.efforts ? { efforts: [...model.efforts] } : {}) })) ?? null;
+}
+
+function extractCapabilities(payload: unknown, ids: string[]): AwbModelCapabilitiesSnapshot[] {
+  const body = payload as { models?: unknown; availableModels?: unknown };
+  const entries = Array.isArray(body.models) ? body.models : Array.isArray(body.availableModels) ? body.availableModels : [];
+  return ids.map((id) => {
+    const row = entries.find((entry) => entry && typeof entry === 'object' && String(entry.id ?? '').trim() === id);
+    if (!row) return { id };
+    return {
+      id,
+      ...(Array.isArray(row.efforts) ? { efforts: row.efforts.filter((effort: unknown): effort is string => typeof effort === 'string') } : {}),
+      ...(typeof row.defaultEffort === 'string' || row.defaultEffort === null ? { defaultEffort: row.defaultEffort } : {}),
+      ...(typeof row.supportsFastMode === 'boolean' ? { supportsFastMode: row.supportsFastMode } : {}),
+    };
+  });
+}
 
 function extractAwbEfforts(payload: unknown): Map<string, Effort[]> {
   const out = new Map<string, Effort[]>();
@@ -115,6 +141,7 @@ export function recordAwbModelCatalog(payload: unknown, agent: AgentKind = 'clau
   const prev = modelIdsByAgent.get(agent) ?? null;
   const changed = prev === null || prev.join(' ') !== ids.join(' ');
   modelIdsByAgent.set(agent, ids);
+  capabilitiesByAgent.set(agent, extractCapabilities(payload, ids));
   // 窗口与 id 同一份载荷、同一次覆盖:agent_capabilities 这类不带窗口的回包会写入
   // 一张空表,读侧据此如实返回「不知道」,而不是留着上一次 model_list 的旧窗口。
   contextWindowsByAgent.set(agent, extractAwbContextWindows(payload));
@@ -163,4 +190,5 @@ export function resetAwbModelCatalogSnapshot(): void {
   modelIdsByAgent.clear();
   contextWindowsByAgent.clear();
   effortsByAgent.clear();
+  capabilitiesByAgent.clear();
 }

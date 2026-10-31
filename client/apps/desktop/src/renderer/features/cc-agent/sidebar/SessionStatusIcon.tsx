@@ -24,6 +24,7 @@ import { useComposerDraftPresence } from '@/hooks/useComposerDraftPresence';
 import { useSessionPausedQueue } from '@/hooks/useSessionPausedQueue';
 import { useGhostSessionBusy } from '@/beatrice-brain/ghostSessionActivityStore';
 import { useSessionAttentionKind } from '@/lib/sessionAttentionStore';
+import { mergeOrcaLeadAttentionKind, useOrcaLeadWorkerAttentionKind } from '../lib/orcaLeadWorkerAttention';
 import { useSessionAttentionUrgency } from '../contexts/SessionAttentionUrgencyContext';
 import { AttentionDot } from '@/components/sidebar/AttentionDot';
 import { VendorIcon, agentKindToVendor } from '@/components/sidebar/VendorIcon';
@@ -77,7 +78,9 @@ export function SessionStatusIcon({
   // 角标 tone:error(含定时任务失败的 urgency context)红 > awaiting 蓝 > 完成未读绿。
   // 两个 hook 都是按 sessionId 的 primitive 精准订阅(性能不变量,见 SessionItem 头注),
   // 本组件也被逐行挂载,禁止退回整表订阅。
-  const attentionKind = useSessionAttentionKind(session.id);
+  const ownAttentionKind = useSessionAttentionKind(session.id);
+  const orcaWorkerAttentionKind = useOrcaLeadWorkerAttentionKind(session.id);
+  const attentionKind = mergeOrcaLeadAttentionKind(ownAttentionKind, orcaWorkerAttentionKind);
   const isUrgentFromContext = useSessionAttentionUrgency(session.id);
   const attentionTone =
     attentionToneOverride ??
@@ -146,7 +149,7 @@ export function SessionStatusIcon({
           colorClassName={isActive ? 'text-[var(--sidebar-item-active-foreground)]' : undefined}
         />
       )}
-      {showAttentionDot && hasAttentionNotification && (
+      {showAttentionDot && (hasAttentionNotification || orcaWorkerAttentionKind !== undefined) && (
         <AttentionDot size={6} tone={attentionTone} className="absolute -top-0.5 -right-0.5" />
       )}
       {showDraftIndicator && (

@@ -55,7 +55,14 @@ function writePreferences(
 
 /** Canonical wire/store key. Callers validate that baseRepo is absolute first. */
 export function canonicalizeNewMakerWorktreeBaseRepo(baseRepo: string): string {
-  return path.resolve(baseRepo.trim());
+  const raw = baseRepo.trim();
+  if (raw.startsWith('awb://')) {
+    const match = /^awb:\/\/([^/]+)(?:\/(.*))?$/.exec(raw);
+    if (!match) return raw;
+    const relative = path.posix.normalize(match[2] || '.').replace(/\/$/, '');
+    return `awb://${match[1]}${relative === '.' ? '' : `/${relative}`}`;
+  }
+  return path.resolve(raw);
 }
 
 export function getNewMakerWorktreeBranchPreference(

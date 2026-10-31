@@ -2,6 +2,7 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -88,7 +89,12 @@ function model(id: string, efforts = ['high'], defaultEffort = 'high') {
   return { id, efforts, defaultEffort, supportsFastMode: true };
 }
 
-vi.mock('react-i18next', () => ({
+vi.mock('@/hooks/useProjectPickerOptions', () => ({
+  useProjectPickerOptions: () => [],
+}));
+
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
@@ -245,6 +251,30 @@ describe('CreateWorkerPopover', () => {
     resetProviderModelMemoryForTest();
   });
 
+  it('leaves project branch selection automatic and ignores the obsolete renderer branch memory', async () => {
+    window.localStorage.setItem('worker-worktree-branch:awb://project', 'stale-branch');
+    const onCreate = vi.fn();
+    render(<MemoryRouter><CreateWorkerPopover open workingDir="awb://project" onClose={vi.fn()} onCreate={onCreate} /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect((screen.getByPlaceholderText('源分支（留空按项目自动选择）') as HTMLInputElement).value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'orca.createWorker.submit' }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ worktree: { name: '' } })));
+  });
+
+  it('sends an explicitly typed source branch unchanged for host validation', async () => {
+    const onCreate = vi.fn();
+    render(<MemoryRouter><CreateWorkerPopover open workingDir="awb://project" onClose={vi.fn()} onCreate={onCreate} /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.change(screen.getByPlaceholderText('源分支（留空按项目自动选择）'), { target: { value: ' release ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'orca.createWorker.submit' }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ worktree: { name: '', sourceBranch: 'release' } })));
+  });
+
+  it('SSH projects do not offer unsupported worktree creation', () => {
+    render(<MemoryRouter><CreateWorkerPopover open sshRemote workingDir="ssh://host/srv/app" onClose={vi.fn()} onCreate={vi.fn()} /></MemoryRouter>);
+    expect(screen.queryByRole('checkbox')).toBeNull();
+  });
+
   it('centers the setup and keeps agent and model on one row without changing its size', () => {
     render(<CreateWorkerPopover open onClose={vi.fn()} onCreate={vi.fn()} />);
 
@@ -399,6 +429,16 @@ describe('CreateWorkerPopover', () => {
     );
     expect(JSON.parse(localStorage.getItem('workerCreationPrefs') ?? '{}')).toMatchObject({
       workerPermissionMode: 'bypassPermissions',
+      modelSelectionByHost: {
+        [JSON.stringify([null, 'local'])]: {
+          agent: onCreate.mock.calls[0][0].agent,
+          model: onCreate.mock.calls[0][0].model,
+          providerId: onCreate.mock.calls[0][0].providerId,
+          effort: onCreate.mock.calls[0][0].effort ?? '',
+          fast: onCreate.mock.calls[0][0].fast ?? false,
+          agentDeviceId: null,
+        },
+      },
     });
   });
 

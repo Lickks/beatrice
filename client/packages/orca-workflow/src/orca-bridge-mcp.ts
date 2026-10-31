@@ -122,6 +122,8 @@ export interface OrcaBridgeMcpDeps {
     makerMemoryEnabled?: boolean;
   }>;
   orcaTeamStore?: OrcaTeamStore;
+  /** Capture report ownership before dispatch; settle only that captured obligation. */
+  captureLocalWorkerReport?: (sessionId: string) => (accepted: boolean) => Promise<void>;
   dispatchInterAgentMessage?: (params: {
     targetSessionId: string;
     rawContent: string;
@@ -498,17 +500,6 @@ async function ensureSessionFromMeta(
   return session;
 }
 
-function updatePersistedWorkerStatus(
-  deps: OrcaBridgeMcpDeps,
-  workerId: string,
-  status: OrcaWorkerStatus,
-  log: Logger,
-): void {
-  deps.orcaTeamStore?.updateWorkerStatus(workerId, status).catch((err) => {
-    log.warn('update worker status failed', { err: String(err), workerId, status });
-  });
-}
-
 function readWorkerIdentity(
   vendorOptions: Record<string, unknown> | undefined,
   workerIdParam?: string,
@@ -717,88 +708,80 @@ export function createOrcaWorkerBridgeMcpProvider(deps: OrcaBridgeMcpDeps): McpP
             liveEntry.status = 'running';
             liveEntry.lastEventAt = Date.now();
           };
-          // worker 回报被 host 接收(直发 accept 或入队成功)即视为"已回报": 立刻标 done +
-          // Host 负责结清 auto-bridge pending。不能等排队消息 drain 到 lead 才清 —— lead 忙时 worker
-          // 自己的 turn 会先结束, turn-end 兜底看到 pending 还在会把它当"忘了回报"再补
-          // 一条桥接, lead 收到两条重复报告。幂等守卫同时防住 drain 时 hostOnAccepted
-          // 二次触发: 那时 worker 可能已被重新派活(running), 不能再改回 done。
-          let workerReportSettled = false;
-          const settleWorkerReport = () => {
-            if (workerReportSettled) return;
-            workerReportSettled = true;
-            updatePersistedWorkerStatus(deps, link.workerId, 'done', log);
-          };
-          const dispatchError = await dispatchOrcaToolMessage({
-            session: liveEntry.session,
-            message: { type: 'user', content: formatAgentMessage('worker', message) },
-            deps,
-            rawContent: message,
-            source: 'worker',
-            senderLabel: link.workerId,
-            ...(delivery ? { delivery } : {}),
-            log,
-            meta: {
-              source: 'mcp-tool',
-              entrypoint: 'orca_worker_bridge.send_to_lead',
-              sessionId: link.leadSessionId,
-              agentKind: link.leadSession.agentKind,
-              action: 'dispatch-to-lead',
-              context: makeOrcaSendContext(
-                'orca_worker_bridge.send_to_lead',
-                link.leadSessionId,
-                'dispatch-to-lead',
-              ),
-              workerId: link.workerId,
-              leadSessionId: link.leadSessionId,
-            },
-            getLogState: () => ({
-              workerStatus: liveEntry.status,
-              // 自动回报 pending 由 Host 管理；保留既有诊断字段。
-              autoBridgePending: false,
-            }),
-            onAccepted: markLeadDispatchAccepted,
-            hostOnAccepted: () => {
-              markLeadDispatchAccepted();
-              settleWorkerReport();
-            },
-          });
-          if (isHostOrcaDispatch(dispatchError)) {
-            // 排队与插话都视为已回报;直发仍由 hostOnAccepted 结清(settle 幂等)。
-            if (dispatchError.queued || dispatchError.steered) settleWorkerReport();
+          const finishReport = deps.captureLocalWorkerReport?.(link.workerSessionId);
+          let reportAccepted = false;
+          try {
+            const dispatchError = await dispatchOrcaToolMessage({
+              session: liveEntry.session,
+              message: { type: 'user', content: formatAgentMessage('worker', message) },
+              deps,
+              rawContent: message,
+              source: 'worker',
+              senderLabel: link.workerId,
+              ...(delivery ? { delivery } : {}),
+              log,
+              meta: {
+                source: 'mcp-tool',
+                entrypoint: 'orca_worker_bridge.send_to_lead',
+                sessionId: link.leadSessionId,
+                agentKind: link.leadSession.agentKind,
+                action: 'dispatch-to-lead',
+                context: makeOrcaSendContext(
+                  'orca_worker_bridge.send_to_lead',
+                  link.leadSessionId,
+                  'dispatch-to-lead',
+                ),
+                workerId: link.workerId,
+                leadSessionId: link.leadSessionId,
+              },
+              getLogState: () => ({
+                workerStatus: liveEntry.status,
+                // 自动回报 pending 由 Host 管理；保留既有诊断字段。
+                autoBridgePending: false,
+              }),
+              onAccepted: markLeadDispatchAccepted,
+              hostOnAccepted: markLeadDispatchAccepted,
+            });
+            if (isHostOrcaDispatch(dispatchError)) {
+              // Direct, queued and steered receipts all settle this captured report.
+              reportAccepted = true;
+              return text({
+                ok: true,
+                ...(dispatchError.steered ? { steered: true } : {}),
+                ...(dispatchError.queued ? { queued: true } : {}),
+                ...(dispatchError.queued && dispatchError.steerFallbackReason
+                  ? { steer_fallback_reason: dispatchError.steerFallbackReason }
+                  : {}),
+                worker_id: link.workerId,
+                lead_session_id: link.leadSessionId,
+              });
+            }
+            if (dispatchError) {
+              liveEntry.status = previousStatus;
+              liveEntry.finalText = previousFinalText;
+              liveEntry.lastEventAt = previousLastEventAt;
+              return dispatchError;
+            }
+            markLeadDispatchAccepted();
+            await deps.persistUserMessage(link.leadSessionId, {
+              clientId: randomUUID(),
+              content: formatOrcaCommunicationMessage('worker', message),
+            }).catch((err) => {
+              log.warn('persist lead message failed', {
+                err: String(err),
+                workerId: link.workerId,
+                leadSessionId: link.leadSessionId,
+              });
+            });
+            reportAccepted = true;
             return text({
               ok: true,
-              ...(dispatchError.steered ? { steered: true } : {}),
-              ...(dispatchError.queued ? { queued: true } : {}),
-              ...(dispatchError.queued && dispatchError.steerFallbackReason
-                ? { steer_fallback_reason: dispatchError.steerFallbackReason }
-                : {}),
               worker_id: link.workerId,
               lead_session_id: link.leadSessionId,
             });
+          } finally {
+            await finishReport?.(reportAccepted);
           }
-          if (dispatchError) {
-            liveEntry.status = previousStatus;
-            liveEntry.finalText = previousFinalText;
-            liveEntry.lastEventAt = previousLastEventAt;
-            return dispatchError;
-          }
-          markLeadDispatchAccepted();
-          await deps.persistUserMessage(link.leadSessionId, {
-            clientId: randomUUID(),
-            content: formatOrcaCommunicationMessage('worker', message),
-          }).catch((err) => {
-            log.warn('persist lead message failed', {
-              err: String(err),
-              workerId: link.workerId,
-              leadSessionId: link.leadSessionId,
-            });
-          });
-          settleWorkerReport();
-          return text({
-            ok: true,
-            worker_id: link.workerId,
-            lead_session_id: link.leadSessionId,
-          });
         },
       );
 

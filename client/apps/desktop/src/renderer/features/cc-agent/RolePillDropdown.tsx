@@ -17,6 +17,7 @@ import {
   EllipsisVertical,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { AttentionDot } from '@/components/sidebar/AttentionDot';
 import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Tip } from '@/components/ui/tooltip';
@@ -30,7 +31,6 @@ import {
 import {
   isLocalOrcaWorkerTask,
   localOrcaWorkerSessionIds,
-  resolveOrcaWorkerTaskAttention,
   useOrcaWorkerTaskAttentionKinds,
 } from './lib/orcaWorkerTaskAttention';
 import type { AttentionKind } from '@/lib/sessionAttentionStore';
@@ -83,24 +83,25 @@ function EffortBars({ effort }: { effort: string | null }) {
 //              (ERR 药丸) + tab 整体描红承担, 这里只图标染红, 不再叠红点
 //              (红点在多数 app 里=下级有新消息, 与"出错"语义不符, 故 error 不用点)
 //   - idle / done: 走 VendorIcon 默认 sidebar-muted 灰 (跟 sidebar idle 一致, 不 dim)
-//   - showAttentionDot=true: 右上叠 6×6 绿 dot(完成未读,全端统一色表:绿=完成未读,
-//     橙专职 running;跟 sidebar hasAttentionNotification 同款) —— done 未读用点是合适的
-//     (点=有新结果可看); 只有 error 不该用点
+//   - attentionKind=awaiting: 右上叠蓝点，选中后仍保持，交互处理完才消失。
+//   - attentionKind=done: 右上叠绿点，表示完成未读。
 function WorkerAvatar({
   agent,
   status,
-  showAttentionDot = false,
+  attentionKind,
   selected = false,
 }: {
   agent: WorkerInfo['agent'];
   status: WorkerInfo['status'];
-  showAttentionDot?: boolean;
+  attentionKind?: AttentionKind;
   selected?: boolean;
 }) {
   const { t } = useTranslation();
   const vendor = agentKindToVendor(agent);
+  const isError = attentionKind === 'error';
+  const dotTone = attentionKind === 'awaiting' || attentionKind === 'done' ? attentionKind : undefined;
   const selectedIdleClassName =
-    selected && status !== 'running' && status !== 'error'
+    selected && status !== 'running' && !isError
       ? 'text-[var(--surface-on-card)]'
       : undefined;
   return (
@@ -108,18 +109,17 @@ function WorkerAvatar({
       <VendorIcon
         vendor={vendor}
         size={vendor === 'cc' ? 14 : 13}
-        running={status === 'running'}
-        className={status === 'error' ? 'text-[var(--error-flat)]' : selectedIdleClassName}
+        running={status === 'running' && !isError}
+        className={isError ? 'text-[var(--error-flat)]' : selectedIdleClassName}
       />
-      {showAttentionDot && (
+      {dotTone && (
         <span
-          className="absolute -top-[1px] -right-[1px] inline-block h-[6px] w-[6px] rounded-full"
-          style={{
-            backgroundColor: 'var(--card-status-done)',
-            boxShadow: '0 0 0 1.5px var(--surface-elevated)',
-          }}
-          aria-label={t('orca.rolePill.unread')}
-        />
+          className="absolute -top-[1px] -right-[1px] inline-flex rounded-full"
+          style={{ boxShadow: '0 0 0 1.5px var(--surface-elevated)' }}
+          aria-label={t(dotTone === 'awaiting' ? 'orca.rolePill.awaitingBadgeAria' : 'orca.rolePill.unread')}
+        >
+          <AttentionDot size={6} tone={dotTone} />
+        </span>
       )}
     </span>
   );
@@ -238,12 +238,12 @@ function clearTimerRef(ref: { current: number | null }): void {
 
 function WorkerSummary({
   worker,
-  showAttentionDot,
+  attentionKind,
   selected = false,
   compact = false,
 }: {
   worker: WorkerInfo;
-  showAttentionDot?: boolean;
+  attentionKind?: AttentionKind;
   selected?: boolean;
   compact?: boolean;
 }) {
@@ -258,7 +258,7 @@ function WorkerSummary({
         <WorkerAvatar
           agent={worker.agent}
           status={worker.status}
-          showAttentionDot={showAttentionDot}
+          attentionKind={attentionKind}
           selected={selected}
         />
         <span
@@ -554,7 +554,6 @@ function WorkerTabsList({
             attention.has(worker.workerId),
             leadSessionId,
           );
-          const showAttentionDot = !selected && attentionKind === 'done';
           // error 终态整体描红: 选中态保留 accent 底 (标明当前 tab) 但换红边, 非选中态
           // 走软红底 + 红边 + 红字, 让出错 worker 的 tab 一眼可定位。
           const isError = attentionKind === 'error';
@@ -566,7 +565,7 @@ function WorkerTabsList({
               contentClassName="min-w-[220px] max-w-[260px] border-[var(--border-default)] bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-[var(--shadow-menu)]"
               text={
                 <div className="py-0.5">
-                  <WorkerSummary worker={worker} showAttentionDot={showAttentionDot} />
+                  <WorkerSummary worker={worker} attentionKind={attentionKind} />
                 </div>
               }
             >
@@ -590,7 +589,7 @@ function WorkerTabsList({
                 >
                   <WorkerSummary
                     worker={worker}
-                    showAttentionDot={showAttentionDot}
+                    attentionKind={attentionKind}
                     selected={selected}
                     compact
                   />
@@ -848,6 +847,11 @@ export function RolePillDropdown({
       leadSessionId,
     ) === 'error' && w.workerId !== worker.workerId,
   );
+  const hasHiddenWorkerAwaiting = workers.some((w) =>
+    w.workerId !== worker.workerId && resolveWorkerListAttention(
+      w, taskAttention.get(w.sessionId), false, attention.has(w.workerId), leadSessionId,
+    ) === 'awaiting',
+  );
   const currentAttention = resolveWorkerListAttention(
     worker,
     taskAttention.get(worker.sessionId),
@@ -884,13 +888,16 @@ export function RolePillDropdown({
           setOpenMode((mode) => (mode === 'pinned' ? null : 'pinned'));
         }}
       >
-        <WorkerAvatar agent={worker.agent} status={worker.status} />
+        <WorkerAvatar agent={worker.agent} status={worker.status} attentionKind={currentAttention} />
         <span className="font-medium text-[var(--text-primary)]">{worker.role}</span>
         {/* 折叠入口错误徽章(内联, 而非溢出角标 —— trigger 处在会裁剪的容器里, 角标会被切)。
             两种情形都显: (1) 当前 focused worker 自己出错; (2) 有"当前没显示出来的"出错
             worker(折叠只显 focused, 描红盖不到隐藏的出错 worker)—— 满足可见性原则。 */}
         {(currentAttention === 'error' || hasHiddenWorkerError) && (
           <WorkerErrorBadge className="ml-0.5" />
+        )}
+        {currentAttention !== 'error' && !hasHiddenWorkerError && hasHiddenWorkerAwaiting && currentAttention !== 'awaiting' && (
+          <span aria-label={t('orca.rolePill.awaitingBadgeAria')}><AttentionDot size={6} tone="awaiting" /></span>
         )}
         {open ? (
           <ChevronUp size={11} className="text-[var(--text-tertiary)]" />
@@ -957,7 +964,7 @@ export function RolePillDropdown({
                       <WorkerAvatar
                         agent={w.agent}
                         status={w.status}
-                        showAttentionDot={!isFocused && rowAttention === 'done'}
+                        attentionKind={rowAttention}
                       />
                       <span className="font-medium text-[var(--text-primary)]">{w.role}</span>
                       {shouldShowWorkerLabel(w.role, w.label) && (

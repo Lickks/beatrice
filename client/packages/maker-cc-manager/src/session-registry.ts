@@ -221,6 +221,7 @@ interface BufferedEvent {
   seq: number;
   ts: string;
   message: unknown;
+  executionPlanMode: boolean | null;
 }
 
 interface SessionState {
@@ -262,8 +263,8 @@ interface SessionState {
   toolGuardMcpServerNames: ReadonlySet<string>;
   /** Host-injected MCPs are non-harness sources even before SDK init. */
   toolGuardHostMcpServerNames: ReadonlySet<string>;
-  /** Last SDK permissionMode we pushed (ask 已映射成 default)。 */
-  permissionMode: string;
+  /** Last confirmed SDK mode from init/status or a successful control request. */
+  permissionMode: string | null;
   /** ChatInput 档位;未传则为 null,ask-mode 工具不短路。 */
   hostPermissionMode: string | null;
   /** daemon canUseTool 在 reverse-RPC 之前直接 allow 的工具。 */
@@ -620,6 +621,12 @@ export class SessionRegistry {
             return { behavior: 'deny', message: 'no client attached for approval' };
           }
           try {
+            // The desktop restores its exact underlying SDK mode while this reverse
+            // request is pending. Do not overwrite that confirmed mode on allow.
+            if (toolName === 'ExitPlanMode' && sessionRef) {
+              sessionRef.permissionMode = null;
+              this.publishPermissionMode(sessionRef);
+            }
             const result = await this.onApprovalRequest!(opts.sessionId, {
               sessionId: opts.sessionId,
               requestId: options.toolUseID,
@@ -821,7 +828,7 @@ export class SessionRegistry {
       quotaStop: null,
       toolGuardMcpServerNames: hostMcpServerNames,
       toolGuardHostMcpServerNames: hostMcpServerNames,
-      permissionMode: opts.permissionMode ?? 'acceptEdits',
+      permissionMode: null,
       hostPermissionMode: opts.hostPermissionMode ?? null,
       mcpSkipApprovalTools: new Set(opts.mcpSkipApprovalTools ?? []),
       mcpAskModeTools: new Set(opts.mcpAskModeTools ?? []),
@@ -922,9 +929,29 @@ export class SessionRegistry {
     hostPermissionMode?: string,
   ): Promise<void> {
     const s = this.get(sessionId);
-    s.permissionMode = mode;
+    const sdkMode = mode === 'ask' ? 'default' : mode;
+    await s.query.setPermissionMode(sdkMode);
+    s.permissionMode = sdkMode;
     if (hostPermissionMode) s.hostPermissionMode = hostPermissionMode;
-    await s.query.setPermissionMode(mode === 'ask' ? 'default' : mode);
+    this.publishPermissionMode(s);
+  }
+
+  getExecutionPlanMode(sessionId: string): boolean | null {
+    const s = this.get(sessionId);
+    return s.alive && !s.killing && s.permissionMode !== null
+      ? s.permissionMode === 'plan'
+      : null;
+  }
+
+  private publishPermissionMode(session: SessionState): void {
+    this.publishEvent(session, {
+      type: 'system',
+      subtype: 'status',
+      status: null,
+      ...(session.permissionMode !== null ? { permissionMode: session.permissionMode } : {}),
+      uuid: randomUUID(),
+      session_id: session.sdkSessionId ?? '',
+    });
   }
 
   async applyFlagSettings(sessionId: string, settings: Record<string, unknown>): Promise<void> {
@@ -1118,6 +1145,7 @@ export class SessionRegistry {
     alive: boolean;
     replayedCount: number;
     replayLossy: boolean;
+    executionPlanMode: boolean | null;
     contextUsage?: ContextUsageSnapshot;
   } {
     const s = this.get(sessionId);
@@ -1156,6 +1184,7 @@ export class SessionRegistry {
           seq: ev.seq,
           ts: ev.ts,
           message: ev.message,
+          executionPlanMode: ev.executionPlanMode,
         };
         try {
           notify('event', notification);
@@ -1174,6 +1203,7 @@ export class SessionRegistry {
       alive: s.alive,
       replayedCount,
       replayLossy,
+      executionPlanMode: this.getExecutionPlanMode(sessionId),
       ...(s.contextUsage ? { contextUsage: s.contextUsage } : {}),
     };
   }
@@ -1315,6 +1345,11 @@ export class SessionRegistry {
     }
     trackBackgroundTask(session.backgroundTasks, message);
     const type = (message as { type?: unknown } | null)?.type;
+    const state = message as { subtype?: unknown; permissionMode?: unknown } | null;
+    if (type === 'system' && (state?.subtype === 'init' || state?.subtype === 'status')
+      && typeof state.permissionMode === 'string') {
+      session.permissionMode = state.permissionMode;
+    }
     if (type === 'assistant' || type === 'stream_event') session.sdkTurnLive = true;
     if (isSdkTurnResult(message)) {
       session.sdkTurnLive = false;
@@ -1349,7 +1384,8 @@ export class SessionRegistry {
     }
 
     // Append to ring buffer for replay. Drop oldest when over capacity.
-    session.buffer.push({ seq, ts, message });
+    const executionPlanMode = this.getExecutionPlanMode(session.sessionId);
+    session.buffer.push({ seq, ts, message, executionPlanMode });
     if (session.buffer.length > session.bufferCapacity) {
       const dropped = session.buffer.shift();
       if (dropped) {
@@ -1362,6 +1398,7 @@ export class SessionRegistry {
       seq,
       ts,
       message,
+      executionPlanMode,
     };
     if (session.attachedNotify) {
       try {
@@ -1622,7 +1659,7 @@ function shouldSkipMcpApproval(session: SessionState | null, toolName: string): 
   if (!session.mcpAskModeTools.has(toolName)) return false;
   if (session.hostPermissionMode === null) return false;
   if (session.hostPermissionMode === 'ask' || session.hostPermissionMode === 'plan') return false;
-  if (session.permissionMode === 'plan') return false;
+  if (session.permissionMode === null || session.permissionMode === 'plan') return false;
   return (
     session.hostPermissionMode === 'default' ||
     session.hostPermissionMode === 'acceptEdits' ||

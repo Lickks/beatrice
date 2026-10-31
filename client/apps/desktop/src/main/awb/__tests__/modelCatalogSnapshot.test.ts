@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  getAwbModelCapabilitiesSnapshot,
   extractAwbModelIds,
   getAwbModelContextWindow,
   getAwbModelEfforts,
@@ -17,6 +18,15 @@ import {
 describe('modelCatalogSnapshot', () => {
   beforeEach(() => {
     resetAwbModelCatalogSnapshot();
+  });
+
+  it('caches complete tuning metadata without mixing agents and clears it on owner reset', () => {
+    recordAwbModelCatalog({ models: [{ id: 'gpt', efforts: ['high'], defaultEffort: 'high', supportsFastMode: true }] }, 'codex');
+    recordAwbModelCatalog({ availableModels: [{ id: 'claude', efforts: [], supportsFastMode: false }] }, 'claude-code');
+    expect(getAwbModelCapabilitiesSnapshot('codex')).toEqual([{ id: 'gpt', efforts: ['high'], defaultEffort: 'high', supportsFastMode: true }]);
+    expect(getAwbModelCapabilitiesSnapshot('claude-code')).toEqual([{ id: 'claude', efforts: [], supportsFastMode: false }]);
+    resetAwbModelCatalogSnapshot();
+    expect(getAwbModelCapabilitiesSnapshot('codex')).toBeNull();
   });
 
   it('extracts ordered ids from models[] and dedupes', () => {

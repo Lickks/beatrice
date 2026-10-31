@@ -37,6 +37,7 @@ import {
   setProviderModelFast,
 } from '@/state/providerModelMemory';
 import {
+  currentWorkerSelectionScope,
   DEFAULT_WORKER_CREATION_PREFS,
   readWorkerCreationPrefs,
   writeWorkerCreationPrefs,
@@ -65,7 +66,7 @@ export interface CreateWorkerForm {
   /** 显式选定的模型来源;null = 未显式,由 main 侧按默认路由解析。 */
   providerId: string | null;
   initialTask: string;
-  worktree?: { name: string; sourceBranch: string };
+  worktree?: { name: string; sourceBranch?: string };
   workingDir?: string;
   /** 本次 Worker 权限；提交后同时成为下一次创建 Worker 的默认值。 */
   workerPermissionMode?: OrcaWorkerPermissionMode;
@@ -124,14 +125,16 @@ export function CreateWorkerPopover({
   const projectOptions = useProjectPickerOptions();
   const [useWorktree, setUseWorktree] = useState(false);
   const [worktreeName, setWorktreeName] = useState('');
-  const [worktreeSourceBranch, setWorktreeSourceBranch] = useState('HEAD');
-  const worktreeBranchKey = workingDir ? `worker-worktree-branch:${workingDir}` : null;
+  const [worktreeSourceBranch, setWorktreeSourceBranch] = useState('');
   useEffect(() => {
-    if (!open || !worktreeBranchKey) return;
-    const remembered = window.localStorage.getItem(worktreeBranchKey);
-    if (remembered?.trim()) setWorktreeSourceBranch(remembered.trim());
-  }, [open, worktreeBranchKey]);
-  useEffect(() => { if (open) setProjectDir(workingDir ?? ''); }, [open, workingDir]);
+    if (open) {
+      setProjectDir(workingDir ?? '');
+      setWorktreeSourceBranch('');
+      setUseWorktree(false);
+      setWorktreeName('');
+    }
+  }, [open, workingDir]);
+  useEffect(() => { setWorktreeSourceBranch(''); }, [projectDir]);
   const [selectedWorkerPermissionMode, setSelectedWorkerPermissionMode] =
     useState<OrcaWorkerPermissionMode>(DEFAULT_ORCA_WORKER_PERMISSION_MODE);
   const [prefs, setPrefs] = useState<WorkerCreationPrefs>(DEFAULT_WORKER_CREATION_PREFS);
@@ -603,23 +606,6 @@ export function CreateWorkerPopover({
     setIsSubmitting(true);
     // 提交前对 (来源, 模型) 再收窄一次:收敛 effect 与提交之间目录可能已变化。
     const submitProviderId = narrowProviderSource(providerSource, model);
-    if (worktreeBranchKey && worktreeSourceBranch.trim()) window.localStorage.setItem(worktreeBranchKey, worktreeSourceBranch.trim());
-    const nextPrefs: WorkerCreationPrefs = {
-      ...prefs,
-      lastAgent: agent,
-      workerPermissionMode: supportsWorkerPermissionModeSelection
-        ? selectedWorkerPermissionMode
-        : prefs.workerPermissionMode,
-      [agent]: {
-        model,
-        effort,
-        fast,
-        // device-link 创建不覆盖本地来源记忆(远程面板没有来源维度)。
-        providerId: deviceId ? prefs[agent].providerId : submitProviderId,
-      },
-    };
-    setPrefs(nextPrefs);
-    writeWorkerCreationPrefs(nextPrefs);
     // 提交 effort 按**实际路由来源档位表**对账(codex/copilot review):恢复路径的
     // stale effort、以及路由来源条目无档而拍平条目有档的组合,直接把 live 值
     // explicit 下发会被 main 侧路由来源校验拒掉(INVALID_PARAMS 阻断创建)。条目
@@ -633,6 +619,26 @@ export function CreateWorkerPopover({
       : submitEfforts.includes(effort)
         ? effort
         : (submitEffortMeta?.defaultEffort ?? undefined);
+    const submitFast = currentModelSupportsFast && fast;
+    const nextPrefs: WorkerCreationPrefs = {
+      ...prefs,
+      lastAgent: agent,
+      workerPermissionMode: supportsWorkerPermissionModeSelection
+        ? selectedWorkerPermissionMode : prefs.workerPermissionMode,
+      [agent]: {
+        model, effort: submitEffort ?? '', fast: submitFast,
+        providerId: deviceId ? prefs[agent].providerId : submitProviderId,
+      },
+      modelSelectionByHost: {
+        ...readWorkerCreationPrefs().modelSelectionByHost,
+        [currentWorkerSelectionScope(deviceId)]: {
+          agent, model, effort: submitEffort ?? '', fast: submitFast,
+          providerId: submitProviderId, agentDeviceId: deviceId ?? null,
+        },
+      },
+    };
+    setPrefs(nextPrefs);
+    writeWorkerCreationPrefs(nextPrefs);
     try {
       await onCreate({
         role: activeRole,
@@ -644,7 +650,7 @@ export function CreateWorkerPopover({
         initialTask,
         ...(workingDir && projectDir !== workingDir ? { workingDir: projectDir } : {}),
         ...(useWorktree && !sshRemote && projectDir
-          ? { worktree: { name: worktreeName.trim() || `worker-${Date.now().toString(36)}`, sourceBranch: worktreeSourceBranch.trim() || 'HEAD' } }
+          ? { worktree: { name: worktreeName.trim(), ...(worktreeSourceBranch.trim() ? { sourceBranch: worktreeSourceBranch.trim() } : {}) } }
           : {}),
         ...(supportsWorkerPermissionModeSelection
           ? { workerPermissionMode: selectedWorkerPermissionMode }
@@ -674,7 +680,6 @@ export function CreateWorkerPopover({
     worktreeName,
     worktreeSourceBranch,
     workingDir,
-    worktreeBranchKey,
     projectDir,
     routeEffortMetaFor,
     selectedWorkerPermissionMode,
@@ -939,7 +944,7 @@ export function CreateWorkerPopover({
             {useWorktree && (
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <input className="rounded-lg border border-[var(--border-default)] bg-transparent px-2 py-1.5 text-12" placeholder="worktree 名称" value={worktreeName} onChange={(event) => setWorktreeName(event.target.value)} />
-                <input className="rounded-lg border border-[var(--border-default)] bg-transparent px-2 py-1.5 text-12" placeholder="源分支" value={worktreeSourceBranch} onChange={(event) => setWorktreeSourceBranch(event.target.value)} />
+                <input className="rounded-lg border border-[var(--border-default)] bg-transparent px-2 py-1.5 text-12" placeholder="源分支（留空按项目自动选择）" value={worktreeSourceBranch} onChange={(event) => setWorktreeSourceBranch(event.target.value)} />
               </div>
             )}
             <div className="mt-1 truncate text-10 text-[var(--text-tertiary)]" title={workingDir}>继承项目：{workingDir}</div>

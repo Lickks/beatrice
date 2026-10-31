@@ -9852,7 +9852,8 @@
       "layoutTabs": "タブ",
       "layoutDropdown": "ドロップダウン",
       "errorBadge": "エラー",
-      "errorBadgeAria": "エラーが発生した Worker があります"
+      "errorBadgeAria": "エラーが発生した Worker があります",
+      "awaitingBadgeAria": "対応を待っている Worker があります"
     },
     "split": {
       "leadLabel": "Lead ({{agent}})",

@@ -6,6 +6,7 @@ import {
   getSessionRouteOwnerId,
   isOrcaLeadSession,
   isOrcaWorkerSession,
+  orcaWorkerSessionRoute,
   resolveSessionRoute,
 } from '@/lib/orcaSessionIdentity';
 
@@ -97,6 +98,22 @@ describe('orcaSessionIdentity', () => {
     await expect(resolveSessionRoute('lead-2')).resolves.toBe('/cc-agent/lead-2');
 
     expect(api.localDb.sessions.get).toHaveBeenCalledWith('lead-2');
+  });
+
+  it('preserves the entry query and encodes Worker and Lead ids', () => {
+    const route = orcaWorkerSessionRoute('lead /1', 'worker /2', '?device=remote%2F1&worker=old&filter=unread');
+    const url = new URL(route, 'https://beatrice.test');
+    expect(url.pathname).toBe('/cc-agent/lead%20%2F1');
+    expect(url.searchParams.get('device')).toBe('remote/1');
+    expect(url.searchParams.getAll('worker')).toEqual(['worker /2']);
+    expect(url.searchParams.get('filter')).toBe('unread');
+  });
+
+  it('uses the encoded Worker route at generic entry points', async () => {
+    electronApiMock().localDb.orcaWorkflows.getByWorkerSession.mockResolvedValue({ leadSessionId: 'lead /1' });
+    await expect(resolveSessionRoute('worker /2', { orcaRole: 'worker' })).resolves.toBe(
+      '/cc-agent/lead%20%2F1?worker=worker+%2F2',
+    );
   });
 
   it('routes orphaned Orca workers back through the index fallback', async () => {

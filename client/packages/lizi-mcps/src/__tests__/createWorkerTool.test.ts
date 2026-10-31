@@ -50,6 +50,34 @@ function setupWorkerSession() {
 }
 
 describe('create_worker tool', () => {
+  it('returns actual checkout and source fallback metadata', async () => {
+    const registry = new XdtHelperToolRegistry();
+    registerCreateWorkerTool(registry, { sessionId: 'lead', createWorker: async () => ({ ok: true, workerId: 'worker', workerSessionId: 'session', workingDir: 'awb://project/.worktrees/worker/subdir', worktree: { path: 'awb://project/.worktrees/worker', branch: 'worker' }, worktreeSource: { sourceBranch: 'main', source: 'current', fallbackReason: 'saved branch unavailable' } }) });
+    expect(parse(await registry.call('create_worker', { role: 'developer', label: 'project' }))).toMatchObject({ working_dir: 'awb://project/.worktrees/worker/subdir', worktree: { branch: 'worker' }, worktree_source: { source_branch: 'main', source: 'current', fallback_reason: 'saved branch unavailable' } });
+  });
+
+  it('passes project and optional source branch through the actual tool handler', async () => {
+    const { registry, createWorker } = setup();
+    const result = await registry.call('create_worker', {
+      role: 'developer', agent: 'codex', label: 'project_worker',
+      working_dir: 'awb://project/checkout', new_worktree: { name: 'acc-project' },
+    });
+    expect(result.isError).toBeUndefined();
+    expect(createWorker).toHaveBeenCalledWith(expect.objectContaining({
+      workingDir: 'awb://project/checkout', worktree: { name: 'acc-project' },
+    }));
+  });
+
+  it('preserves an explicit source branch rather than replacing it with HEAD', async () => {
+    const { registry, createWorker } = setup();
+    await registry.call('create_worker', {
+      role: 'developer', agent: 'codex', label: 'project_worker',
+      new_worktree: { name: 'acc-project', source_branch: 'feature/current' },
+    });
+    expect(createWorker).toHaveBeenCalledWith(expect.objectContaining({
+      worktree: { name: 'acc-project', sourceBranch: 'feature/current' },
+    }));
+  });
   it('describes the subagent distinction before creating a worker', () => {
     const { registry } = setup();
 

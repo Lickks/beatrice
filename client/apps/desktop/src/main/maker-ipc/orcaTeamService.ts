@@ -1,4 +1,5 @@
 import type { AgentKind } from '@cindy/maker-core';
+import { AcceptedCallbackDispatchCancelled } from './acceptedCallbackRunner.js';
 
 import type { AgentInputQueuedMessage } from '../../shared/agentInputQueue.js';
 import { createHostSendFailure } from '../maker-host/send-outcome.js';
@@ -220,6 +221,8 @@ export interface OrcaManualInterruptSnapshot {
 export interface OrcaDeliveryPermissionBaseline {
   mode: string;
   planEnabled: boolean;
+  permissionGeneration?: number;
+  planGeneration?: number;
 }
 
 export interface OrcaDeliverySessionRowSnapshot {
@@ -230,8 +233,8 @@ export interface OrcaDeliverySessionRowSnapshot {
 }
 
 export interface OrcaDeliveryLiveSnapshot {
-  stablePermissionModeState: { mode: string | null } | null;
-  stablePlanModeState: { enabled: boolean } | null;
+  stablePermissionModeState: { mode: string | null; generation?: number } | null;
+  stablePlanModeState: { enabled: boolean; generation?: number } | null;
 }
 
 export type OrcaDeliveryVerdict = 'ok' | 'task-gone' | 'permissions-changing' | 'permissions-changed';
@@ -257,7 +260,12 @@ export function captureOrcaDeliveryBaselines(input: {
       ? { mode: input.row.permissionMode, planEnabled: input.row.planModeEnabled }
       : null,
     liveAtCapture: livePermission?.mode && livePlan
-      ? { mode: livePermission.mode, planEnabled: livePlan.enabled }
+      ? {
+          mode: livePermission.mode,
+          planEnabled: livePlan.enabled,
+          ...(livePermission.generation !== undefined ? { permissionGeneration: livePermission.generation } : {}),
+          ...(livePlan.generation !== undefined ? { planGeneration: livePlan.generation } : {}),
+        }
       : null,
   };
 }
@@ -278,7 +286,9 @@ export function evaluateOrcaDeliveryScope(input: {
     if (!permission?.mode || !plan) return 'permissions-changing';
     if (!input.liveAtCapture
       || permission.mode !== input.liveAtCapture.mode
-      || plan.enabled !== input.liveAtCapture.planEnabled) return 'permissions-changed';
+      || plan.enabled !== input.liveAtCapture.planEnabled
+      || permission.generation !== input.liveAtCapture.permissionGeneration
+      || plan.generation !== input.liveAtCapture.planGeneration) return 'permissions-changed';
     return 'ok';
   }
   if (!input.persistedAtCapture
@@ -310,6 +320,7 @@ export interface OrcaTeamServiceDeps {
   archiveWorkerSession(sessionId: string): Promise<void>;
   getManualInterrupt(sessionId: string): OrcaManualInterruptSnapshot | null;
   clearManualInterrupt(sessionId: string): void;
+  restoreManualInterrupt(sessionId: string, snapshot: OrcaManualInterruptSnapshot): void;
   /** 归档后清理手动中断跟踪，避免 stale mark 影响后续同 id 恢复。 */
   forgetWorkerSession?(sessionId: string): void;
   broadcastOrcaWorkerChanged(leadSessionId: string): void;
@@ -327,6 +338,7 @@ export interface OrcaTeamServiceDeps {
     };
     onAccepted?: () => void | Promise<void>;
     onAcceptedRollback?: () => void | Promise<void>;
+    onAcceptedCommit?: () => void | Promise<void>;
   }): Promise<DispatchWorkerMessageResult>;
   sendAutoBridgeToLead(leadSessionId: string, message: string, workerId: string): Promise<{ accepted: boolean }>;
   /**
@@ -404,18 +416,20 @@ export interface OrcaTeamService {
   /** Synchronous boundary: seal report ownership before a queued direct turn starts. */
   noteWorkerProductTerminal(capture: WorkerTerminalTurnCapture | undefined): void;
   clearAutoBridgeState(sessionId: string): void;
+  captureLocalWorkerReport(sessionId: string): (accepted: boolean) => Promise<void>;
   /** True while an accepted worker task still owes this Lead its report. */
   hasPendingWorkerReports(leadSessionId: string): boolean;
   handleWorkerTurnStarted(sessionId: string): Promise<void>;
   handleWorkerTerminalTurn(params: WorkerTerminalTurnParams): Promise<void>;
 }
 
-/** ready/inFlight/version 共同保证极速 terminal 与重派活不会重复 bridge 或删错状态。 */
+/** ready/inFlight 与对象身份 共同保证极速 terminal 与重派活不会重复 bridge 或删错状态。 */
 interface AutoBridgeState {
-  pending: true;
+  pending: boolean;
+  reportsInFlight: Set<Promise<void>>;
+  terminalObserved: boolean;
   ready: boolean;
   inFlight: boolean;
-  version: number;
   workerId: string;
   leadSessionId: string;
   capturedText: string;
@@ -447,6 +461,17 @@ export function findFocusTargetWorker<
 
 export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamService {
   const autoBridge = new Map<string, AutoBridgeState>();
+  type ProvisionalDispatchSettlement =
+    | { outcome: 'committed' }
+    | { outcome: 'rolled-back'; manualInterrupt: OrcaManualInterruptSnapshot | null };
+  interface ProvisionalDispatchState {
+    currentPending: AutoBridgeState;
+    previousPendingIdentity: AutoBridgeState | null;
+    previousManualInterrupt: OrcaManualInterruptSnapshot | null;
+    settlement: Promise<ProvisionalDispatchSettlement>;
+    resolveSettlement(settlement: ProvisionalDispatchSettlement): void;
+  }
+  const provisionalDispatches = new Map<string, ProvisionalDispatchState>();
   const queueControl = createSessionQueueControlService({
     getSnapshot: async (sessionId) => {
       const snapshot = await deps.getSessionQueueSnapshot(sessionId);
@@ -465,12 +490,6 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
   /** Active dispatch count stays positive from pre-resume reservation through host dispatch settlement. */
   const activeWorkerDispatches = new Map<string, number>();
   const deferredDoneAcknowledgements = new Map<string, { assertDeliveryCurrent?: () => Promise<void> }>();
-
-  const captureDeferredAuthority = async (
-    leadSessionId: string,
-  ): Promise<(() => Promise<void>) | undefined> => {
-    return deps.captureDeliveryAuthority?.(leadSessionId).catch(() => undefined);
-  };
 
   async function withWorkerTransition<T>(workerId: string, operation: () => Promise<T>): Promise<T> {
     const previous = workerTransitionTails.get(workerId) ?? Promise.resolve();
@@ -505,12 +524,12 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
   }
 
   function setPending(sessionId: string, input: { workerId: string; leadSessionId: string }): AutoBridgeState {
-    const previous = autoBridge.get(sessionId);
     const state: AutoBridgeState = {
       pending: true,
+      reportsInFlight: new Set(),
+      terminalObserved: false,
       ready: false,
       inFlight: false,
-      version: (previous?.version ?? 0) + 1,
       workerId: input.workerId,
       leadSessionId: input.leadSessionId,
       capturedText: '',
@@ -522,16 +541,16 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
 
   function hasPendingWorkerReports(leadSessionId: string): boolean {
     for (const state of autoBridge.values()) {
-      if (state.leadSessionId === leadSessionId) return true;
+      if (state.pending && state.leadSessionId === leadSessionId) return true;
     }
     return false;
   }
 
-  /** Every pending-report removal goes through here so the Lead's completion can settle. */
-  function deletePendingReport(sessionId: string): void {
-    const removed = autoBridge.get(sessionId);
-    if (!removed) return;
-    autoBridge.delete(sessionId);
+  function settlePendingReport(removed: AutoBridgeState): void {
+    if (!removed.pending) return;
+    removed.pending = false;
+    removed.deferred = undefined;
+    removed.retryAfterRejectedDelivery = false;
     if (hasPendingWorkerReports(removed.leadSessionId)) return;
     try {
       deps.onLeadWorkerReportsSettled?.(removed.leadSessionId);
@@ -543,9 +562,21 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     }
   }
 
+  function deletePendingReport(sessionId: string): void {
+    const removed = autoBridge.get(sessionId);
+    if (!removed) return;
+    autoBridge.delete(sessionId);
+    settlePendingReport(removed);
+  }
+
   function clearRuntimeState(sessionId: string): void {
     deletePendingReport(sessionId);
     deps.clearManualInterrupt(sessionId);
+    const provisional = provisionalDispatches.get(sessionId);
+    if (provisional) {
+      provisionalDispatches.delete(sessionId);
+      provisional.resolveSettlement({ outcome: 'committed' });
+    }
   }
 
   function captureWorkerTerminalTurn(sessionId: string): WorkerTerminalTurnCapture {
@@ -560,8 +591,11 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
 
   function noteWorkerProductTerminal(capture: WorkerTerminalTurnCapture | undefined): void {
     if (!capture?.runtime) return;
-    const state = autoBridge.get(capture.sessionId);
-    if (!state || state !== capture.autoBridgeIdentity) return;
+    const current = autoBridge.get(capture.sessionId);
+    const previous = provisionalDispatches.get(capture.sessionId)?.previousPendingIdentity;
+    const state = current === capture.autoBridgeIdentity ? current
+      : previous === capture.autoBridgeIdentity ? previous : undefined;
+    if (!state) return;
     state.productTerminal ??= {
       runtime: capture.runtime,
       turnGeneration: capture.turnGeneration,
@@ -576,6 +610,7 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     if (autoBridge.get(sessionId) !== current) return false;
     if (previous) {
       autoBridge.set(sessionId, previous);
+      settlePendingReport(current);
     } else {
       deletePendingReport(sessionId);
     }
@@ -588,53 +623,62 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     const deferred = current.deferred;
     current.deferred = undefined;
     if (deferred) {
-      await bridgeWorkerCompletion(sessionId, deferred);
+      await bridgeWorkerCompletion(sessionId, deferred, current);
     }
   }
 
   async function bridgeWorkerCompletion(
     sessionId: string,
-    turn: { status: 'done' | 'error'; finalText: string },
+    turn: { status: 'done' | 'error'; finalText: string; diagnostic?: string },
+    state: AutoBridgeState | undefined,
   ): Promise<'accepted' | 'deferred' | 'rejected' | 'skipped'> {
-    const state = autoBridge.get(sessionId);
     if (!state) return 'skipped';
-    if (!state.ready) {
-      state.deferred = turn;
-      return 'deferred';
+    // A manual report may be awaiting host acceptance. Never hold the transition lock
+    // across delivery: Lead acceptance can immediately dispatch another Worker turn.
+    for (;;) {
+      while (state.reportsInFlight.size) await Promise.all([...state.reportsInFlight]);
+      const decision = await withWorkerTransition(state.workerId, async () => {
+        if (autoBridge.get(sessionId) !== state || !state.pending) return 'skipped' as const;
+        // A report can begin while this transition is queued behind another mutation.
+        if (state.reportsInFlight.size) return 'wait' as const;
+        if (!state.ready) {
+          state.deferred = turn;
+          return 'deferred' as const;
+        }
+        if (state.inFlight) return 'skipped' as const;
+        state.inFlight = true;
+        state.retryAfterRejectedDelivery = false;
+        return 'send' as const;
+      });
+      if (decision === 'wait') continue;
+      if (decision !== 'send') return decision;
+      break;
     }
-    if (state.inFlight) return 'skipped';
-
-    state.inFlight = true;
-    state.retryAfterRejectedDelivery = false;
-    const version = state.version;
-    const finalText = turn.finalText || (state.capturedText.trim().length > 0 ? state.capturedText.trim() : '(no output captured)');
+    const finalText = turn.finalText.trim() || state.capturedText.trim()
+      || turn.diagnostic?.trim() || '(no output captured)';
     const header = turn.status === 'error'
       ? '[Auto-bridged: worker 异常终止]'
-      : '[Auto-bridged: worker 完成但未调 send_to_lead]';
-    const bridgeText = `${header}\n\n${finalText}`;
+      : '[Auto-bridged: worker 已完成，系统自动回传结果]';
+    let accepted = false;
     try {
-      const result = await deps.sendAutoBridgeToLead(state.leadSessionId, bridgeText, state.workerId);
-      const latest = autoBridge.get(sessionId);
-      if (latest !== state || latest.version !== version) return 'skipped';
-      if (result.accepted) {
-        deletePendingReport(sessionId);
-        return 'accepted';
-      }
-      latest.inFlight = false;
-      latest.retryAfterRejectedDelivery = true;
-      return 'rejected';
+      accepted = (await deps.sendAutoBridgeToLead(
+        state.leadSessionId, `${header}\n\n${finalText}`, state.workerId,
+      )).accepted;
     } catch (err) {
-      const latest = autoBridge.get(sessionId);
-      if (latest === state && latest.version === version) {
-        latest.inFlight = false;
-        latest.retryAfterRejectedDelivery = true;
-      }
       deps.log.warn('orca auto-bridge failed', {
-        sessionId,
-        err: err instanceof Error ? err.message : String(err),
+        sessionId, err: err instanceof Error ? err.message : String(err),
       });
-      return 'rejected';
     }
+    return withWorkerTransition(state.workerId, async () => {
+      if (autoBridge.get(sessionId) !== state) return 'skipped';
+      state.inFlight = false;
+      if (accepted || !state.pending) {
+        deletePendingReport(sessionId);
+        return accepted ? 'accepted' : 'skipped';
+      }
+      state.retryAfterRejectedDelivery = true;
+      return 'rejected';
+    });
   }
 
   function uniqueWorkers(workers: OrcaWorkerRecordSnapshot[]): OrcaWorkerRecordSnapshot[] {
@@ -702,11 +746,15 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     previousStatus: OrcaWorkerStatus;
     currentPending: AutoBridgeState | undefined;
     previousPending: AutoBridgeState | undefined;
+    previousManualInterrupt: OrcaManualInterruptSnapshot | null;
   }): Promise<void> {
     if (!params.currentPending) return;
     const didRollbackPending = rollbackPending(params.sessionId, params.currentPending, params.previousPending);
     if (!didRollbackPending) return;
 
+    if (!deps.getManualInterrupt(params.sessionId) && params.previousManualInterrupt) {
+      deps.restoreManualInterrupt(params.sessionId, params.previousManualInterrupt);
+    }
     const workers = await deps.listWorkersByLead(params.worker.leadSessionId);
     const currentWorker = workers.find((worker) => worker.id === params.worker.id);
     if (currentWorker?.status !== 'running') return;
@@ -782,24 +830,125 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
 
     await reserveWorkerDispatch(target.id);
     try {
-      let acceptedSnapshot: {
-        previousStatus: OrcaWorkerStatus;
-        previousPending: AutoBridgeState | undefined;
-      } | undefined;
+      const deliveryAuthority = await deps.captureDeliveryAuthority?.(link.leadSessionId);
+      let acceptedSnapshot:
+        | {
+            previousStatus: OrcaWorkerStatus;
+            previousPending: AutoBridgeState | undefined;
+            previousManualInterrupt: OrcaManualInterruptSnapshot | null;
+          }
+        | undefined;
       let currentPending: AutoBridgeState | undefined;
+      let currentProvisional: ProvisionalDispatchState | undefined;
       const rollbackAccepted = async (): Promise<void> => {
         if (!acceptedSnapshot) return;
-        await rollbackAcceptedDispatchState({
-          sessionId: params.targetSessionId,
-          worker: target,
-          previousStatus: acceptedSnapshot.previousStatus,
-          currentPending,
-          previousPending: acceptedSnapshot.previousPending,
+        const snapshot = acceptedSnapshot;
+        let settled: ProvisionalDispatchState | undefined;
+        let settlement: ProvisionalDispatchSettlement = { outcome: 'committed' };
+        try {
+          await withWorkerTransition(target.id, async () => {
+            // Ownership is decided synchronously before rollback starts. Even if a later DB write
+            // rejects, a waiter must wake against the runtime/manual identities already restored.
+            const ownsRollback =
+              currentPending !== undefined &&
+              autoBridge.get(target.sessionId) === currentPending;
+            try {
+              await rollbackAcceptedDispatchState({
+                sessionId: target.sessionId,
+                worker: target,
+                previousStatus: snapshot.previousStatus,
+                currentPending,
+                previousPending: snapshot.previousPending,
+                previousManualInterrupt: snapshot.previousManualInterrupt,
+              });
+            } finally {
+              if (
+                currentProvisional &&
+                provisionalDispatches.get(target.sessionId) === currentProvisional
+              ) {
+                provisionalDispatches.delete(target.sessionId);
+                settled = currentProvisional;
+                settlement = ownsRollback
+                  ? {
+                      outcome: 'rolled-back',
+                      manualInterrupt: deps.getManualInterrupt(target.sessionId),
+                    }
+                  : { outcome: 'committed' };
+              }
+            }
+          });
+        } finally {
+          settled?.resolveSettlement(settlement);
+        }
+      };
+      const commitAccepted = async (): Promise<void> => {
+        let settled: ProvisionalDispatchState | undefined;
+        await withWorkerTransition(target.id, async () => {
+          if (
+            currentProvisional &&
+            provisionalDispatches.get(target.sessionId) === currentProvisional
+          ) {
+            provisionalDispatches.delete(target.sessionId);
+            settled = currentProvisional;
+          }
         });
+        settled?.resolveSettlement({ outcome: 'committed' });
+      };
+      const onAccepted = async (): Promise<void> => {
+        // Fail closed: without a delivery guard, keep the round check instead of skipping it.
+        const assertAcceptedCurrent = deliveryAuthority;
+        try {
+          // Acceptance can land after the caller's turn ended (queued item, cold resume).
+          await assertAcceptedCurrent?.();
+          await withWorkerTransition(target.id, async () => {
+            const currentWorkers = await deps.listWorkersByLead(link.leadSessionId);
+            const currentWorker = currentWorkers.find((worker) => worker.id === target.id);
+            // The store lists only active teams and worker sessions: absence is a real
+            // revocation (team ended / worker archived), not a stale turn.
+            if (!currentWorker) throw new Error('worker no longer belongs to an active team');
+            acceptedSnapshot = {
+              previousStatus: currentWorker.status,
+              previousPending: autoBridge.get(target.sessionId),
+              previousManualInterrupt: deps.getManualInterrupt(target.sessionId),
+            };
+            deps.clearManualInterrupt(target.sessionId);
+            currentPending = setPending(target.sessionId, {
+              workerId: target.id,
+              leadSessionId: link.leadSessionId,
+            });
+            let resolveSettlement!: (settlement: ProvisionalDispatchSettlement) => void;
+            const settlement = new Promise<ProvisionalDispatchSettlement>((resolve) => {
+              resolveSettlement = resolve;
+            });
+            currentProvisional = {
+              currentPending,
+              previousPendingIdentity: acceptedSnapshot.previousPending ?? null,
+              previousManualInterrupt: acceptedSnapshot.previousManualInterrupt,
+              settlement,
+              resolveSettlement,
+            };
+            provisionalDispatches.set(target.sessionId, currentProvisional);
+            await deps.updateWorkerStatus(target.id, 'running');
+            deps.broadcastOrcaWorkerChanged(link.leadSessionId);
+          });
+          if (currentPending) await markPendingReady(target.sessionId, currentPending);
+          await assertAcceptedCurrent?.();
+        } catch (err) {
+          try {
+            await rollbackAccepted();
+          } catch (rollbackErr) {
+            deps.log.warn('orca accepted lifecycle rollback failed', {
+              workerId: target.id,
+              err: rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr),
+            });
+          }
+          throw new AcceptedCallbackDispatchCancelled(
+            `Orca worker accepted lifecycle failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
       };
 
       let result: DispatchWorkerMessageResult;
-      const deliveryAuthority = await deps.captureDeliveryAuthority?.(link.leadSessionId);
       const wasLiveBeforeDispatch = deps.getLiveSession(target.sessionId) !== null;
       try {
         // Runtime liveness is independent from the persisted worker status. After a restart a
@@ -815,25 +964,9 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
           ...(params.delivery ? { delivery: params.delivery } : {}),
           ...(params.imagePaths ? { imagePaths: params.imagePaths } : {}),
           dispatchMeta: params.dispatchMeta,
-          onAccepted: async () => {
-            await deliveryAuthority?.();
-            const currentWorkers = await deps.listWorkersByLead(link.leadSessionId);
-            const currentWorker = currentWorkers.find((worker) => worker.id === target.id);
-            if (!currentWorker) throw new Error('worker no longer belongs to an active team');
-            const previousPending = autoBridge.get(params.targetSessionId);
-            acceptedSnapshot = {
-              previousStatus: currentWorker.status,
-              previousPending,
-            };
-            await deps.updateWorkerStatus(target.id, 'running');
-            deps.broadcastOrcaWorkerChanged(link.leadSessionId);
-            currentPending = setPending(params.targetSessionId, {
-              workerId: target.id,
-              leadSessionId: link.leadSessionId,
-            });
-            await markPendingReady(params.targetSessionId, currentPending);
-          },
+          onAccepted,
           onAcceptedRollback: rollbackAccepted,
+          onAcceptedCommit: commitAccepted,
         });
       } catch (err) {
         await rollbackAccepted();
@@ -851,6 +984,7 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
         };
       }
 
+      if (result.mode === 'dispatched' || result.mode === 'steered') await commitAccepted();
       if (result.mode === 'queued') {
         return {
           dispatched: false,
@@ -932,7 +1066,11 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     };
   }
 
-  async function idleWorker(params: { callerLeadSessionId: string; workerId: string; expectedStatus?: 'done' }): Promise<OrcaOkResult> {
+  async function idleWorker(
+    params: { callerLeadSessionId: string; workerId: string; expectedStatus?: 'done' },
+    opts?: { deferredRetry?: boolean; assertCurrent?: () => Promise<void> },
+  ): Promise<OrcaOkResult> {
+    await opts?.assertCurrent?.();
     const found = await resolveWorkerRef(params.callerLeadSessionId, params.workerId);
     if (!found.ok) return workerRefFailureForControl(params.workerId, found);
 
@@ -951,6 +1089,7 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
         return { ok: false, errorCode: 'ALREADY_IDLE', message: `worker ${params.workerId} is already idle` };
       }
       if (params.expectedStatus && deps.getLiveSession(worker.sessionId)?.isTurnRunning()) {
+        if (!opts?.deferredRetry) deferredDoneAcknowledgements.set(worker.id, {});
         return {
           ok: false,
           errorCode: 'WORKER_STATE_CHANGED',
@@ -958,6 +1097,7 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
         };
       }
       if (params.expectedStatus && deps.hasSendToSessionLock(worker.sessionId)) {
+        if (!opts?.deferredRetry) deferredDoneAcknowledgements.set(worker.id, {});
         return {
           ok: false,
           errorCode: 'WORKER_STATE_CHANGED',
@@ -1011,6 +1151,7 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
       if (!params.expectedStatus) {
         await closeWorkerSessionBestEffort(worker.sessionId, 'idleWorker');
       }
+      deferredDoneAcknowledgements.delete(worker.id);
       deps.broadcastOrcaWorkerChanged(link.leadSessionId);
       return { ok: true, workerId: worker.id };
     };
@@ -1037,6 +1178,7 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     const { link, worker } = found;
 
     clearRuntimeState(worker.sessionId);
+    deferredDoneAcknowledgements.delete(worker.id);
     deps.forgetWorkerSession?.(worker.sessionId);
     await closeWorkerSessionBestEffort(worker.sessionId, 'archiveWorker');
     await deps.archiveWorkerSession(worker.sessionId);
@@ -1296,13 +1438,45 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     moveWorkerQueuedMessage,
     captureWorkerText(sessionId, text, opts) {
       const state = autoBridge.get(sessionId);
-      if (!state || text.length === 0) return;
+      if (!state?.pending || text.length === 0) return;
       state.capturedText = opts?.isFinal === true
         ? text.slice(-MAX_CAPTURED_TEXT)
         : (state.capturedText + text).slice(-MAX_CAPTURED_TEXT);
     },
     clearAutoBridgeState(sessionId) {
       clearRuntimeState(sessionId);
+    },
+    captureLocalWorkerReport(sessionId) {
+      const state = autoBridge.get(sessionId);
+      // Direct user turns have no Lead obligation. In particular, a late callback must
+      // not look up and settle a new assignment that did not exist at capture time.
+      if (!state) return async () => {};
+      const runtime = deps.getLiveSession(sessionId);
+      const generation = runtime?.getTurnGeneration?.();
+      if (state.productTerminal && (
+        state.productTerminal.runtime !== runtime
+        || state.productTerminal.turnGeneration !== generation
+      )) return async () => {};
+      // Capture before delivery: an already-started final report may be accepted
+      // after terminal capture or B's start and still belongs to A.
+      let release!: () => void;
+      const settled = new Promise<void>(resolve => { release = resolve; });
+      state.reportsInFlight.add(settled);
+      let finished = false;
+      return async (accepted) => {
+        if (finished) return;
+        finished = true;
+        try {
+          await withWorkerTransition(state.workerId, async () => {
+            const provisional = provisionalDispatches.get(sessionId);
+            if (accepted && (autoBridge.get(sessionId) === state
+              || provisional?.previousPendingIdentity === state)) settlePendingReport(state);
+          });
+        } finally {
+          state.reportsInFlight.delete(settled);
+          release();
+        }
+      };
     },
     captureWorkerTerminalTurn,
     noteWorkerProductTerminal,
@@ -1311,82 +1485,198 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
       const link = await deps.getWorkerLinkBySessionId(sessionId);
       if (!link) return;
 
-      const workers = await deps.listWorkersByLead(link.leadSessionId);
-      const worker = workers.find((item) => item.id === link.workerId);
-      if (!worker || worker.status === 'running') return;
+      // 新 turn 开始意味着旧 done 状态已被取代,悬置的补确认不再有意义(#3153)。
+      // 作废必须放在 transition 临界区内、running 提交之后:ack 的登记同样发生在
+      // 临界区内,若在临界区外提前 delete,旧 done 的 ack 可以插队在 delete 之后、
+      // running 提交之前重新登记(active-turn 守卫只看 live session,不看持久化
+      // status 是否已推进),脏 entry 会存活到新 turn 的 terminal 边界被消费,
+      // 绕过「done 保持到用户看到为止」的可见性语义直接 idle。
+      await withWorkerTransition(link.workerId, async () => {
+        const workers = await deps.listWorkersByLead(link.leadSessionId);
+        const worker = workers.find((item) => item.id === link.workerId);
+        if (!worker || worker.status === 'running') return;
 
-      await deps.updateWorkerStatus(link.workerId, 'running');
-      deps.broadcastOrcaWorkerChanged(link.leadSessionId);
+        await deps.updateWorkerStatus(link.workerId, 'running');
+        deps.broadcastOrcaWorkerChanged(link.leadSessionId);
+      });
+      // running 提交后旧 entry 已不可能被重新登记,此时清理才是可靠的。
+      deferredDoneAcknowledgements.delete(link.workerId);
     },
     async handleWorkerTerminalTurn(params) {
-      const capture = params.capture?.sessionId === params.sessionId
-        ? params.capture
-        : captureWorkerTerminalTurn(params.sessionId);
+      // The event adapter captures before it wakes queue drain or awaits the
+      // turn-start sequencer. Direct callers fall back to an immediate capture.
+      const capture =
+        params.capture?.sessionId === params.sessionId
+          ? params.capture
+          : captureWorkerTerminalTurn(params.sessionId);
+      noteWorkerProductTerminal(capture);
+      let manualInterruptOwnership = capture.manualInterrupt;
       const autoBridgeAtEntry = capture.autoBridgeIdentity;
       const ownsRuntime = () => !capture.runtime || (
-        deps.getLiveSession(params.sessionId) === capture.runtime &&
-        capture.runtime.getTurnGeneration?.() === capture.turnGeneration
+        deps.getLiveSession(params.sessionId) === capture.runtime
+        && capture.runtime.getTurnGeneration?.() === capture.turnGeneration
       );
       const link = await deps.getWorkerLinkBySessionId(params.sessionId);
       if (!link) return;
 
-      const workers = await deps.listWorkersByLead(link.leadSessionId);
-      const worker = workers.find((item) => item.id === link.workerId);
-      if (!worker) {
-        clearRuntimeState(params.sessionId);
-        return;
-      }
+      let retryAcknowledgeDone = false;
+      let retryAuthority: (() => Promise<void>) | undefined;
+      let manualInterruptSuppressed = false;
+      for (;;) {
+        const workers = await deps.listWorkersByLead(link.leadSessionId);
+        const worker = workers.find((item) => item.id === link.workerId);
+        let staleTerminal = false;
+        let completionState: AutoBridgeState | undefined;
+        let provisionalWait:
+          | {
+              settlement: Promise<ProvisionalDispatchSettlement>;
+              capturedIdentity: 'previous' | 'current';
+            }
+          | undefined;
+        await withWorkerTransition(link.workerId, async () => {
+          const currentAutoBridge = autoBridge.get(params.sessionId) ?? null;
+          const currentManualInterrupt = deps.getManualInterrupt(params.sessionId);
+          const provisional = provisionalDispatches.get(params.sessionId);
+          if (provisional) {
+            if (
+              autoBridgeAtEntry === provisional.previousPendingIdentity &&
+              manualInterruptOwnership === provisional.previousManualInterrupt
+            ) {
+              provisionalWait = {
+                settlement: provisional.settlement,
+                capturedIdentity: 'previous',
+              };
+              return;
+            }
+            if (
+              autoBridgeAtEntry === provisional.currentPending &&
+              manualInterruptOwnership === currentManualInterrupt
+            ) {
+              provisionalWait = {
+                settlement: provisional.settlement,
+                capturedIdentity: 'current',
+              };
+              return;
+            }
+          }
 
-      const state = autoBridge.get(params.sessionId);
-      // A direct user turn can reuse the same persisted worker assignment. A stale
-      // terminal must not update the new turn or clear its manual-interrupt state.
-      const currentAutoBridge = autoBridge.get(params.sessionId) ?? null;
-      if (currentAutoBridge !== autoBridgeAtEntry || !ownsRuntime()) {
-        if (!ownsRuntime() && state && state === autoBridgeAtEntry && state.retryAfterRejectedDelivery) {
-          await bridgeWorkerCompletion(params.sessionId, {
-            status: params.status,
-            finalText: params.finalText,
-          });
-        } else if (!ownsRuntime() && state && state === autoBridgeAtEntry) {
-          // The product terminal belongs to the previous turn; release its report debt
-          // without touching the direct user's new runtime state.
-          deletePendingReport(params.sessionId);
-        }
-        return;
-      }
-      if (worker.status === 'done' || worker.status === 'error' || worker.status === 'idle') {
-        if (state?.retryAfterRejectedDelivery === true) {
-          await bridgeWorkerCompletion(params.sessionId, {
-            status: params.status,
-            finalText: params.finalText,
-          });
+          // A newer Lead assignment owns a different report identity; preserve that path.
+          if (currentAutoBridge !== autoBridgeAtEntry) {
+            staleTerminal = true;
+            return;
+          }
+          if (!ownsRuntime()) {
+            // Direct-user B can reuse A's report identity. Settle only A's obligation:
+            // its old terminal must not write B's status or clear B's Stop/provisional state.
+            const state = autoBridge.get(params.sessionId);
+            if (state?.pending && !manualInterruptOwnership) completionState = state;
+            else if (state) deletePendingReport(params.sessionId);
+            return;
+          }
+          if (currentManualInterrupt !== manualInterruptOwnership) {
+            staleTerminal = true;
+            return;
+          }
+          if (!worker) {
+            deferredDoneAcknowledgements.delete(link.workerId);
+            clearRuntimeState(params.sessionId);
+            return;
+          }
+
+          const state = autoBridge.get(params.sessionId);
+          if (worker.status === 'done' || worker.status === 'error' || worker.status === 'idle') {
+            if (state?.pending && (state.terminalObserved || state.retryAfterRejectedDelivery)) {
+              completionState = state;
+              return;
+            }
+            // (#3153) done 的回报 settle 会先于本 turn 终止落库,renderer「看到 done
+            // 即 ack」在 active-turn 守卫处被拒后没有重试闭环,worker 会永久停在 done
+            // (runtime/attention 悬置)。这里在该 turn 的 terminal 边界补一次收口;
+            // 没登记过被拒确认的 done 保持原样(维持「done 保持到用户看到为止」语义)。
+            retryAuthority = deferredDoneAcknowledgements.get(link.workerId)?.assertDeliveryCurrent;
+            retryAcknowledgeDone =
+              worker.status === 'done' && deferredDoneAcknowledgements.delete(link.workerId);
+            clearRuntimeState(params.sessionId);
+            return;
+          }
+
+          if (manualInterruptOwnership) {
+            await deps.markWorkerIdle(link.workerId);
+            deps.broadcastOrcaWorkerChanged(link.leadSessionId);
+            clearRuntimeState(params.sessionId);
+            manualInterruptSuppressed = true;
+            return;
+          }
+
+          await deps.updateWorkerStatus(link.workerId, params.status);
+          if (state) state.terminalObserved = true;
+          deps.broadcastOrcaWorkerChanged(link.leadSessionId);
+          if (state && !state.pending) clearRuntimeState(params.sessionId);
+          else completionState = state;
+        });
+
+        if (provisionalWait) {
+          // Commit/rollback needs the same transition lock. Wait only after releasing it, then
+          // re-read durable/runtime state before deciding whether this captured terminal owns it.
+          const settlement = await provisionalWait.settlement;
+          if (
+            provisionalWait.capturedIdentity === 'previous' &&
+            settlement.outcome === 'rolled-back'
+          ) {
+            manualInterruptOwnership = settlement.manualInterrupt;
+            continue;
+          }
+          if (
+            provisionalWait.capturedIdentity === 'current' &&
+            settlement.outcome === 'committed'
+          ) {
+            continue;
+          }
           return;
         }
-        clearRuntimeState(params.sessionId);
-        return;
+        if (staleTerminal) return;
+        if (completionState) {
+          await bridgeWorkerCompletion(params.sessionId, params, completionState);
+          // Manual acceptance can win while terminal waits outside the lock.
+          await withWorkerTransition(link.workerId, async () => {
+            if (completionState && autoBridge.get(params.sessionId) === completionState && !completionState.pending) {
+              // A new direct-user turn may also start while delivery waits outside the lock.
+              if (ownsRuntime()) clearRuntimeState(params.sessionId);
+              else deletePendingReport(params.sessionId);
+            }
+          });
+        }
+        break;
       }
 
-      const manualInterrupt = deps.getManualInterrupt(params.sessionId);
-      if (manualInterrupt) {
-        await deps.markWorkerIdle(link.workerId);
-        deps.broadcastOrcaWorkerChanged(link.leadSessionId);
-        clearRuntimeState(params.sessionId);
+      if (manualInterruptSuppressed && manualInterruptOwnership) {
         deps.log.info('worker manual interrupt: suppressed auto-bridge', {
           workerId: link.workerId,
           leadSessionId: link.leadSessionId,
           sessionId: params.sessionId,
-          reason: manualInterrupt.reason,
+          reason: manualInterruptOwnership.reason,
           status: params.status,
         });
-        return;
       }
-
-      await deps.updateWorkerStatus(link.workerId, params.status);
-      deps.broadcastOrcaWorkerChanged(link.leadSessionId);
-      await bridgeWorkerCompletion(params.sessionId, {
-        status: params.status,
-        finalText: params.finalText,
-      });
+      if (!retryAcknowledgeDone) return;
+      const acknowledged = await idleWorker(
+        {
+          callerLeadSessionId: link.leadSessionId,
+          workerId: link.workerId,
+          expectedStatus: 'done',
+        },
+        // 补收口重试被拒时不得重新登记,保证 fire-once(见 idleWorker 的 opts 注释)。
+        { deferredRetry: true, assertCurrent: retryAuthority },
+      ).catch((err): OrcaOkResult => ({ ok: false, errorCode: 'INTERNAL', message: err instanceof Error ? err.message : String(err) }));
+      if (!acknowledged.ok) {
+        deps.log.info('orca deferred done acknowledgement skipped', {
+          workerId: link.workerId,
+          leadSessionId: link.leadSessionId,
+          sessionId: params.sessionId,
+          errorCode: acknowledged.errorCode,
+          message: acknowledged.message,
+        });
+      }
     },
   };
 }

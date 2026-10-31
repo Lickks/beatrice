@@ -2571,7 +2571,12 @@ export class ClaudeCodeAgent extends BaseAgent {
     // 释放 SDK Query → close ssh exec / nc / RpcClient。漏调这一步会让远端
     // session 继续跑(空耗 token), reattach 时还能撞到 alive 状态。本地 SDK
     // 分支不需要 — sdkQuery 是子进程, abortController.abort() 已经够。
-    let activeRemoteQuery: { close: () => Promise<void>; detach?: () => Promise<void> } | null = null;
+    const usesRemoteCcQuery = Boolean(opts.remoteHostId && this.deps.remoteCcQueryFactory);
+    let activeRemoteQuery: {
+      close: () => Promise<void>;
+      detach?: () => Promise<void>;
+      getExecutionPlanMode?: () => boolean | null;
+    } | null = null;
     // 远端 cc:Server 额度闸拒了 query/send 时记下 `[QUOTA_EXCEEDED] 提示` 信封。转发循环随后关掉
     // RemoteQuery,事件循环收尾时用它替换默认的「远端断开」——那条在界面上是静默的,
     // 不换的话用户只看到消息发出去没反应。
@@ -3289,6 +3294,19 @@ export class ClaudeCodeAgent extends BaseAgent {
                 return { kind: 'plan_review', behavior: 'deny', reason: 'resolver kind mismatch' };
               }
               if (decision.behavior === 'allow') {
+                // Restore the exact route-dependent SDK mode while the approval
+                // is still held. A failed control RPC must retain Plan protection
+                // rather than authorize implementation against an unknown mode.
+                try {
+                  await (remoteQuery as unknown as {
+                    setPermissionMode(mode: string, hostMode?: string): Promise<void>;
+                  }).setPermissionMode(toSdkPermissionMode(mutablePermissionMode), mutablePermissionMode);
+                } catch (err) {
+                  log.warn('remote Plan approval could not restore SDK permission mode', {
+                    error: String(err),
+                  });
+                  return { kind: 'plan_review', behavior: 'deny', reason: 'Could not restore execution permissions. Please retry plan approval.' };
+                }
                 planTurnActive = false;
                 sdkInPlanMode = false;
                 appendActiveCapabilitySelectionText(
@@ -3515,7 +3533,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           (startParams.permissionMode as SdkPermissionMode | undefined) ?? remotePermissionMode;
         sdkInPlanMode = finalRemotePermissionMode === 'plan';
         // 记入 closure: handle.close / U2 兜底需要 await remoteQuery.close()。
-        activeRemoteQuery = remoteQuery as unknown as { close: () => Promise<void>; detach?: () => Promise<void> };
+        activeRemoteQuery = remoteQuery as unknown as NonNullable<typeof activeRemoteQuery>;
 
         // Bridge inputQueue (maker-core push) → remoteQuery.send (RPC)。
         // 失败处理 (round-16 fix #2 P2): 之前只 warn → user message 永远不到
@@ -6842,6 +6860,17 @@ export class ClaudeCodeAgent extends BaseAgent {
 
       getPlanMode() {
         return mutablePlanMode;
+      },
+
+      getExecutionPlanMode() {
+        if (mutablePlanMode || planTurnActive) return true;
+        // A reattached AWB/SSH query may still execute Plan after the UI selection
+        // was consumed. Only the daemon snapshot knows its current SDK mode;
+        // unknown/disconnected snapshots must not fall back to local start params.
+        if (usesRemoteCcQuery) {
+          return activeRemoteQuery?.getExecutionPlanMode?.() ?? null;
+        }
+        return sdkInPlanMode;
       },
 
       async setExtraDirs(newDirs: string[]) {

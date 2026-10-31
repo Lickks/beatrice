@@ -401,6 +401,9 @@ import {
   getRemoteNewMakerDefaults,
   getRemoteNewMakerDefaultsByVendor,
   getWorkerDefaultsFromNewMaker,
+  getWorkerCreationSelection,
+  setWorkerCreationSelection,
+  clearWorkerCreationSelectionCache,
   getWorkerPermissionModeFromCreationPrefs,
   type NewMakerDraftSnapshot,
   type ProviderModelMemorySnapshot,
@@ -693,7 +696,7 @@ import {
   MODEL_UNAVAILABLE_REASON,
   resolveModelUnavailableReason,
 } from '../../shared/modelUnavailableError.js';
-import { getAwbModelIdsSnapshot } from '../awb/modelCatalogSnapshot.js';
+import { getAwbModelIdsSnapshot, getAwbModelCapabilitiesSnapshot } from '../awb/modelCatalogSnapshot.js';
 import { reconcileSessionModel } from '../awb/reconcileSessionModel.js';
 import { publishSessionModelDowngraded } from '../awb/applyModelChoiceReconcile.js';
 import { clearAwbUsageTurnGroup, takeAwbUsageTurnGroup } from '../awb/usageTurnGroup.js';
@@ -725,6 +728,8 @@ import {
   type SteerWorkerQueuedMessageResult,
   type WorkerQueuedMessageControlResult,
 } from './orcaTeamService.js';
+import { createOrcaWorkerProjectAdmission } from './orcaWorkerProjectAdmission.js';
+import { discardUnownedWorkerWorktree } from './orcaWorkerProject.js';
 import {
   createOrcaWorkerCreationService,
   normalizeOrcaWorkerLabel,
@@ -752,6 +757,7 @@ import {
   isKnownOrcaWorkerSession,
   markKnownOrcaWorkerSession,
   markManualInterrupt,
+  restoreManualInterrupt,
 } from './orcaManualInterrupt.js';
 import { tryInjectProjectContext } from './projectContextInject.js';
 import { registerMakerSessionCreateHandler } from './sessionCreateHandler.js';
@@ -1750,7 +1756,10 @@ interface OrcaCollabService {
   createWorker: (params: {
     leadSessionId: string;
     role: string;
-    agent: AgentKind;
+    agent?: AgentKind;
+    useCreationPrefs?: boolean;
+    workingDir?: string;
+    worktree?: { name: string; sourceBranch?: string };
     model?: string;
     effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
     fast?: boolean;
@@ -1762,6 +1771,11 @@ interface OrcaCollabService {
         ok: true;
         workerId: string;
         workerSessionId: string;
+        workingDir: string;
+        worktree?: { path: string; branch: string };
+        worktreeSource?: { sourceBranch: string; source: 'memory' | 'current' | 'explicit'; fallbackReason?: string };
+        defaults?: { source: 'memory' | 'original-policy' | 'explicit'; fallbackReason?: string };
+        resolved?: { agent: AgentKind; model: string; effort: string | null; fastMode: boolean; providerId: string | null };
         softLimitExceeded?: boolean;
         dispatched?: boolean;
         dispatchOutcome?: CollabDispatchOutcome;
@@ -1945,6 +1959,10 @@ interface EnableOrcaOptions {
 let orcaCollabServiceHolder: OrcaCollabService | null = null;
 // session event wiring 是模块级函数；service 在 registerMakerIpc 内构造后注入给事件回调。
 let orcaTeamServiceForEvents: OrcaTeamService | null = null;
+
+export function captureLocalWorkerReport(sessionId: string): (accepted: boolean) => Promise<void> {
+  return orcaTeamServiceForEvents?.captureLocalWorkerReport(sessionId) ?? (async () => {});
+}
 
 function markWorkerManualInterruptIfKnown(
   sessionId: string,
@@ -3269,6 +3287,7 @@ export interface SchedulerQueuedPromptRequest {
   onAccepted: () => void | Promise<void>;
   /** 派发已 accept 但最终未成为运行 turn(取消/回滚)时回调。 */
   onAcceptedRollback?: () => void | Promise<void>;
+  onAcceptedCommit?: () => void | Promise<void>;
   /** 排队项未派发即被丢弃(用户删除队列行 / stop 清队列 / 会话清理)时回调。 */
   onDiscarded?: () => void;
 }
@@ -6091,6 +6110,7 @@ function releaseWiredSessionRegistration(registration: WiredSessionRegistration)
  * 和中止边界,排队消息一直发不出去。只释放桌面侧簿记,不代表底层进程已退出。
  */
 export function releaseSessionBindingsForOwnerBoundary(): void {
+  clearWorkerCreationSelectionCache();
   for (const registration of [...wiredSessionsById.values()]) {
     releaseWiredSessionRegistration(registration);
   }
@@ -6291,13 +6311,15 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     broadcastNewMakerDraftChanged();
   });
 
-  // Worker 创建偏好与模型默认值同样以 renderer localStorage 为真源。main 只保留
-  // 权限模式镜像，供 Orca UI / MCP 创建路径读取。
+  // Worker 创建偏好与模型默认值以 renderer 的已提交选择为真源，Main 保存账号内镜像。
   ipcMain.on(
     MAKER_SEND.SYNC_WORKER_CREATION_PREFS,
     createWorkerCreationPrefsSyncHandler({
       assertTrustedSender: (event) =>
         assertTrustedAppRendererEvent(event as Parameters<typeof assertTrustedAppRendererEvent>[0]),
+      getCurrentOwner: getActiveDataOwnerPushStamp,
+      isBoundaryPending: isAppSessionBoundaryPending,
+      setCreationSelection: setWorkerCreationSelection,
       setWorkerPermissionMode: (workerPermissionMode) =>
         setWorkerCreationPrefsCache({ workerPermissionMode }),
     }),
@@ -7471,8 +7493,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       listWorkersByLead,
       getSessionStatus: orcaSessionStatus,
       readLatestAssistantMessage: readLatestWorkerAssistantMessage,
-      readLatestTurnError: async (workerSessionId: string) =>
-        remoteRuntime?.isRemote(workerSessionId) ? null : readLatestWorkerTurnError(workerSessionId),
+      readLatestTurnError: readLatestWorkerTurnError,
     };
   }
 
@@ -9634,6 +9655,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     execution?: SendToSessionExecutionOverrides;
     onAccepted?: () => void | Promise<void>;
     onAcceptedRollback?: () => void | Promise<void>;
+    onAcceptedCommit?: () => void | Promise<void>;
     origin?: AgentInputQueuedMessage['origin'];
     createDefaults?: SendToSessionCreateDefaults;
     /** 安全调用方可要求新会话不比来源会话拥有更高的权限。 */
@@ -9659,6 +9681,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       execution: executionOverrides,
       onAccepted,
       onAcceptedRollback,
+      onAcceptedCommit,
       origin,
       createDefaults,
       inheritSourcePermissionMode,
@@ -10025,6 +10048,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           dbRow,
           onAccepted,
           onAcceptedRollback,
+          onAcceptedCommit,
           origin: queuedOrigin,
         });
         return {
@@ -10075,6 +10099,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             dbRow,
             onAccepted,
             onAcceptedRollback,
+            onAcceptedCommit,
             origin: queuedOrigin,
           });
           return {
@@ -10200,6 +10225,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
               dbRow,
               onAccepted,
               onAcceptedRollback,
+              onAcceptedCommit,
               origin: queuedOrigin,
             });
             return {
@@ -10304,6 +10330,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             dbRow,
             onAccepted,
             onAcceptedRollback,
+            onAcceptedCommit,
             origin: queuedOrigin,
           });
           return {
@@ -10639,6 +10666,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     dbRow: NonNullable<Awaited<ReturnType<typeof getSessionRowSnapshot>>>;
     onAccepted?: () => void | Promise<void>;
     onAcceptedRollback?: () => void | Promise<void>;
+    onAcceptedCommit?: () => void | Promise<void>;
     origin?: AgentInputQueuedMessage['origin'];
     /** 定时跟进沿用目标任务当前的计划模式(派发前 send 事务再核验一次)。 */
     inheritTargetPlanMode?: true;
@@ -10652,6 +10680,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         params.clientId,
         params.onAccepted,
         params.onAcceptedRollback,
+        params.onAcceptedCommit,
       );
     }
     // 崩溃恢复排序:确保先读回持久化队列再追加本条(见 ensureQueueRestored)。
@@ -11005,11 +11034,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     const worktreeRequest = worktree
       ? {
           name: typeof worktree.name === 'string' ? worktree.name.trim() : '',
-          sourceBranch: typeof worktree.sourceBranch === 'string' ? worktree.sourceBranch.trim() : 'HEAD',
+          sourceBranch: typeof worktree.sourceBranch === 'string' && worktree.sourceBranch.trim()
+            ? worktree.sourceBranch.trim() : undefined,
         }
       : undefined;
-    if (worktreeRequest && (!worktreeRequest.name || worktreeRequest.name.length > 64)) {
-      throwIpcError('INVALID_PARAMS', 'worktree name must be 1-64 chars');
+    if (worktreeRequest && worktreeRequest.name.length > 20) {
+      throwIpcError('INVALID_PARAMS', 'worktree name must be at most 20 chars');
     }
     await assertLeadCollabProjectEnabled(b.leadSessionId);
     const result = await orcaLifecycleService.createWorker({
@@ -11036,6 +11066,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       ok: true,
       workerId: result.workerId,
       workerSessionId: result.workerSessionId,
+      workingDir: result.workingDir,
+      ...(result.worktree ? { worktree: result.worktree } : {}),
+      ...(result.worktreeSource ? { worktreeSource: result.worktreeSource } : {}),
+      ...(result.defaults ? { defaults: result.defaults } : {}),
+      resolved: result.resolved,
       softLimitExceeded: result.softLimitExceeded,
       ...(result.dispatched !== undefined ? { dispatched: result.dispatched } : {}),
       ...(result.dispatchOutcome ? { dispatchOutcome: result.dispatchOutcome } : {}),
@@ -11158,21 +11193,28 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           .limit(1);
         return row ?? null;
       };
+      const assertOwnerCurrent = () => {
+        if (epoch !== getCurrentDbClientSnapshot()) throw new Error('PERMISSION_DENIED: account changed');
+        if (isAppSessionBoundaryPending()) throw new Error('HOST_NOT_READY: account is switching');
+      };
       const sessionAtCapture = await readSessionRow();
+      assertOwnerCurrent();
       const teamAtCapture = await getActiveTeamByLead(leadSessionId);
+      assertOwnerCurrent();
       if (!teamAtCapture) throw new Error('Orca delivery authority expired: team is no longer active');
       const baselines = captureOrcaDeliveryBaselines({
         row: sessionAtCapture,
         live: maker.getSession(leadSessionId) ?? null,
       });
       return async () => {
-        if (epoch !== getCurrentDbClientSnapshot()) throw new Error('PERMISSION_DENIED: account changed');
-        if (isAppSessionBoundaryPending()) throw new Error('HOST_NOT_READY: account is switching');
+        assertOwnerCurrent();
         const currentTeam = await getActiveTeamByLead(leadSessionId);
+        assertOwnerCurrent();
         if (!currentTeam || currentTeam.id !== teamAtCapture.id) {
           throw new Error('PERMISSION_DENIED: Orca team ownership changed');
         }
         const row = await readSessionRow();
+        assertOwnerCurrent();
         const verdict = evaluateOrcaDeliveryScope({
           ...baselines,
           row,
@@ -11231,6 +11273,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     },
     getManualInterrupt,
     clearManualInterrupt,
+    restoreManualInterrupt,
     forgetWorkerSession: forgetKnownOrcaWorkerSession,
     broadcastOrcaWorkerChanged: (leadSessionId) => {
       broadcastToAllWindows(MAKER_PUSH.ORCA_WORKER_CHANGED, { leadSessionId });
@@ -11258,6 +11301,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       dispatchMeta,
       onAccepted,
       onAcceptedRollback,
+      onAcceptedCommit,
     }) => {
       const result = await dispatchOrEnqueueOrcaInterAgentMessage({
         targetSessionId,
@@ -11268,11 +11312,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         ...(delivery ? { delivery } : {}),
         ...(imagePaths ? { imagePaths } : {}),
         meta: dispatchMeta,
-        onAccepted: async () => {
-          clearManualInterrupt(targetSessionId);
-          await onAccepted?.();
-        },
+        onAccepted,
         onAcceptedRollback,
+        onAcceptedCommit,
       });
       if (!result.ok) {
         return {
@@ -11367,12 +11409,38 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       };
     },
     getWorkerDefaults: getWorkerDefaultsFromNewMaker,
+    validateWorkerProject: createOrcaWorkerProjectAdmission({
+      createAwbWorkspaceProbe,
+      isPluginEnabled: (pluginId, workingDir) => getPluginRegistry().isEnabled(pluginId, workingDir),
+      isManagedDialogueWorkspace: (workingDir) =>
+        matchDialogueWorkspacePath(workingDir, dialogueWorkspaceRootDir()) !== null,
+    }),
+    discardUnownedWorkerWorktree: async (sessionId) => {
+      const owner = getCurrentDbClientSnapshot();
+      if (!owner) throw new Error('HOST_NOT_READY: task storage unavailable');
+      await withSendToSessionLock(sessionId, async () => {
+        const canRemove = async () => {
+          if (owner !== getCurrentDbClientSnapshot() || isAppSessionBoundaryPending() || maker.getSession(sessionId)) return false;
+          const [row] = await owner.client.drizzle.select({ id: sessions.id })
+            .from(sessions).where(eq(sessions.id, sessionId)).limit(1);
+          return owner === getCurrentDbClientSnapshot() && !isAppSessionBoundaryPending()
+            && !maker.getSession(sessionId) && !row;
+        };
+        await discardUnownedWorkerWorktree(sessionId, canRemove);
+      });
+    },
+    getCreationSelection: getWorkerCreationSelection,
     getWorkerPermissionMode: getWorkerPermissionModeFromCreationPrefs,
     getAvailableModels: (agent) => maker.getCapabilities(agent).availableModels,
     getAwbCatalogModelIds: async (agent) => {
       if (agent !== 'claude-code' && agent !== 'codex') return null;
       await ensureAwbModelCatalogSnapshot(agent);
       return getAwbModelIdsSnapshot(agent);
+    },
+    getAwbCatalogModels: async (agent) => {
+      if (agent !== 'claude-code' && agent !== 'codex') return null;
+      await ensureAwbModelCatalogSnapshot(agent);
+      return getAwbModelCapabilitiesSnapshot(agent);
     },
     getProviderRoutingContext,
     readClaudeApiKey,
@@ -11382,7 +11450,6 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     createId,
     createSessionId: createBusinessSessionId,
     buildCreateOptsWithStderr,
-    createWorktree: async (request) => routedWorktree.createWorktree(request),
     ensureRemoteReadyForSessionStart: async (params) => {
       await ensureRemoteReadyForSessionStart({ createOpts: params.createOpts });
     },
@@ -11731,7 +11798,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     createWorker: async (params) => {
       try {
         await assertLeadCollabProjectEnabled(params.leadSessionId);
-        return await orcaLifecycleService.createWorker(params);
+        return await orcaLifecycleService.createWorker({ ...params, useCreationPrefs: true });
       } catch (err) {
         return {
           ok: false,

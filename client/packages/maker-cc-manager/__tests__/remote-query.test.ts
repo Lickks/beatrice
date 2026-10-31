@@ -20,6 +20,7 @@ import { ManagerServer } from '../src/server.js';
 import { SessionRegistry, type SdkQueryFactory, type SdkQueryLike } from '../src/session-registry.js';
 import { wireSdkHandlers } from '../src/sdk-handlers.js';
 import { createRemoteQuery, type RemoteQuery } from '../src/remote-query.js';
+import { SERVER_METHODS, type ApprovalRequestResult } from '../src/protocol.js';
 
 interface Ctx {
   server: ManagerServer;
@@ -51,6 +52,7 @@ function buildFakeFactory(): SdkQueryFactory {
         session_id: 'sdk-uuid-x',
         cwd: opts.cwd,
         model: opts.model,
+        permissionMode: opts.permissionMode,
       };
       for await (const userMsg of opts.inputStream) {
         yield {
@@ -135,6 +137,149 @@ afterEach(async () => {
 });
 
 describe('RemoteQuery', () => {
+  it('caches confirmed SDK modes through start, controls, attach and close', async () => {
+    const remote = await createRemoteQuery({
+      client: ctx!.client, sessionId: 's-mode',
+      startParams: { cwd: '/w', model: 'm', env: {}, permissionMode: 'plan' },
+    });
+    await collect(remote, 1);
+    expect(remote.getExecutionPlanMode()).toBe(true);
+    await remote.setPermissionMode('default', 'ask');
+    expect(remote.getExecutionPlanMode()).toBe(false);
+    await remote.detach();
+    expect(remote.getExecutionPlanMode()).toBeNull();
+    const socket = net.connect(ctx!.socketPath);
+    await new Promise<void>((resolve, reject) => {
+      socket.once('connect', resolve);
+      socket.once('error', reject);
+    });
+    const client = new RpcClient(socket);
+    await client.hello();
+    try {
+      const attached = await createRemoteQuery({ client, sessionId: 's-mode', attach: {} });
+      expect(attached.getExecutionPlanMode()).toBe(false);
+      await attached.setPermissionMode('plan');
+      expect(attached.getExecutionPlanMode()).toBe(true);
+      await attached.close();
+      expect(attached.getExecutionPlanMode()).toBeNull();
+    } finally {
+      client.dispose();
+      socket.destroy();
+    }
+  });
+
+  it.each([false, true])('handles permission control during pending plan approval without RPC deadlock (reject=%s)', async (reject) => {
+    let approvalPending = false;
+    const control = vi.fn(async () => {
+      expect(approvalPending).toBe(true);
+      if (reject) throw new Error('SDK mode rejected');
+    });
+    const registry = new SessionRegistry({
+      sdkQueryFactory: (opts) => {
+        const base = buildFakeFactory()(opts);
+        return {
+          ...base,
+          setPermissionMode: control,
+          async *[Symbol.asyncIterator]() {
+            yield { type: 'system', subtype: 'init', session_id: 'sdk-plan', permissionMode: 'plan' };
+            for await (const _ of opts.inputStream) {
+              approvalPending = true;
+              const decision = await opts.canUseTool!('ExitPlanMode', { plan: 'implement' }, { toolUseID: 'p1' });
+              approvalPending = false;
+              yield { type: 'result', subtype: 'success', decision };
+            }
+          },
+        };
+      },
+      onApprovalRequest: async (sessionId, params) => ctx!.server.sendRequest<ApprovalRequestResult>(
+        handlers.getAttachedClientCtx(sessionId)!, SERVER_METHODS.APPROVAL_REQUEST, params, { timeoutMs: 1000 },
+      ),
+    });
+    const handlers = wireSdkHandlers(ctx!.server, registry);
+    let remote: RemoteQuery;
+    ctx!.client.setRequestHandler(SERVER_METHODS.APPROVAL_REQUEST, async () => {
+      expect(remote.getExecutionPlanMode()).toBeNull();
+      try {
+        await remote.setPermissionMode('default', 'auto');
+        expect(remote.getExecutionPlanMode()).toBe(false);
+        return { kind: 'plan_review', behavior: 'allow' };
+      } catch {
+        return { kind: 'plan_review', behavior: 'deny', reason: 'restore failed' };
+      }
+    });
+    remote = await createRemoteQuery({
+      client: ctx!.client, sessionId: 's-approval', rpcTimeoutMs: 1000,
+      startParams: { cwd: '/w', model: 'm', env: {}, permissionMode: 'plan', hostPermissionMode: 'auto' },
+    });
+    await collect(remote, 1);
+    expect(remote.getExecutionPlanMode()).toBe(true);
+    await remote.send({ type: 'user', message: 'plan' });
+    const events: unknown[] = [];
+    await vi.waitFor(async () => {
+      expect(registry.get('s-approval').toolGuardTurnActive).toBe(false);
+    }, { timeout: 2000 });
+    for await (const message of remote) {
+      events.push(message);
+      if ((message as { type?: string }).type === 'result') break;
+    }
+    expect(events.at(-1)).toMatchObject({ decision: { behavior: reject ? 'deny' : 'allow' } });
+    expect(remote.getExecutionPlanMode()).toBe(reject ? null : false);
+    expect(control).toHaveBeenCalledTimes(1);
+    await remote.close();
+  });
+
+  it('does not infer actual mode from options and ignores stale or other-session events', async () => {
+    let notify: (n: { method: string; params: unknown }) => void = () => undefined;
+    const client = {
+      request: vi.fn(async () => ({ sessionId: 's-unknown', executionPlanMode: null })),
+      subscribe(callback: typeof notify) { notify = callback; return () => undefined; },
+      subscribeClose: () => () => undefined,
+      isClosed: () => false,
+    } as unknown as RpcClient;
+    const remote = await createRemoteQuery({
+      client, sessionId: 's-unknown', startParams: { cwd: '/w', model: 'm', env: {}, permissionMode: 'plan' },
+    });
+    expect(remote.getExecutionPlanMode()).toBeNull();
+    await remote.setPermissionMode('plan');
+    // An acknowledgement alone is not a mode observation.
+    expect(remote.getExecutionPlanMode()).toBeNull();
+    const event = (sessionId: string, seq: number, executionPlanMode: boolean | null) => notify({
+      method: 'query/event', params: { sessionId, seq, executionPlanMode, message: { type: 'result' } },
+    });
+    event('s-unknown', 2, true);
+    event('other', 3, false);
+    event('s-unknown', 1, false);
+    expect(remote.getExecutionPlanMode()).toBe(true);
+    event('s-unknown', 3, null);
+    expect(remote.getExecutionPlanMode()).toBeNull();
+    await remote.close();
+  });
+
+  it.each([true, false])('hydrates attach snapshots without letting replay or stale responses overwrite newer evidence (alive=%s)', async (alive) => {
+    let notify: (n: { method: string; params: unknown }) => void = () => undefined;
+    const client = {
+      request: vi.fn(async (method: string) => {
+        if (method === 'session/attach') {
+          notify({ method: 'query/event', params: {
+            sessionId: 's-hydrate', seq: 8, executionPlanMode: true, message: { type: 'result' },
+          } });
+          return { sessionId: 's-hydrate', currentSeq: 8, alive, replayLossy: false, executionPlanMode: false };
+        }
+        return { ok: true };
+      }),
+      subscribe(callback: typeof notify) { notify = callback; return () => undefined; },
+      subscribeClose: () => () => undefined,
+      isClosed: () => false,
+    } as unknown as RpcClient;
+    const remote = await createRemoteQuery({ client, sessionId: 's-hydrate', attach: { sinceSeq: 7 } });
+    expect(remote.getExecutionPlanMode()).toBe(alive ? false : null);
+    notify({ method: 'query/event', params: {
+      sessionId: 's-hydrate', seq: 7, executionPlanMode: true, message: { type: 'result' },
+    } });
+    expect(remote.getExecutionPlanMode()).toBe(alive ? false : null);
+    await remote.close();
+  });
+
   it('iterates init message after createRemoteQuery with startParams', async () => {
     const remote = await createRemoteQuery({
       client: ctx!.client,
@@ -269,6 +414,7 @@ describe('RemoteQuery', () => {
       subscribeClose() {
         return () => undefined;
       },
+      isClosed: () => false,
     } as unknown as RpcClient;
 
     const remote = await createRemoteQuery({
@@ -503,12 +649,15 @@ describe('RemoteQuery', () => {
 
     // init 事件先落袋 —— 这一步让 lastSeq 有值,重连才有断点可续。
     await collectAgent(remote, 1);
+    expect(remote.getExecutionPlanMode()).toBe(false);
 
     // 拔线:等价于 WebSocket 被 terminate 掉。
     extraSockets[0].destroy();
+    await vi.waitFor(() => expect(remote.getExecutionPlanMode()).toBeNull());
 
     // 退避第一档 1s,给到 10s 余量。
     await vi.waitFor(() => expect(current).not.toBe(first), { timeout: 10_000 });
+    await vi.waitFor(() => expect(remote.getExecutionPlanMode()).toBe(false));
 
     // 续上之后这一轮还能继续走:send 走的是换过的那条连接。
     await remote.send({ type: 'user', message: 'hi' });

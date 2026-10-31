@@ -9,6 +9,7 @@ import { WallpaperSettingsProvider } from '@/hooks/useWallpaperSettings';
 import { FontSettingsProvider } from '@/hooks/useFontSettings';
 import { LocaleProvider } from '@/hooks/useLocale';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
+import { getDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { AppShellCoverProvider, useAppShellCover } from '@/contexts/AppShellCoverContext';
 import { LoginHandoffProvider } from '@/contexts/LoginHandoffContext';
 import { EnvCheckProvider, EnvCheckGuard } from '@/contexts/EnvCheckContext';
@@ -63,6 +64,7 @@ import {
 } from '@/state/providerModelMemory';
 import {
   readWorkerCreationPrefs,
+  readLocalWorkerCreationSelection,
   setWorkerPermissionModePreference,
   subscribeWorkerCreationPrefs,
 } from '@/state/workerCreationPrefs';
@@ -95,6 +97,16 @@ function LoginHandoffHost({ children }: { children: React.ReactNode }) {
 
 function MakerBootstrap() {
   const { dataOwnerId, dataOwnerRecoveryEpoch } = useAuth();
+
+  useEffect(() => {
+    const owner = getDataOwnerGeneration();
+    window.electronAPI.syncWorkerCreationPrefs({
+      dataOwnerId: owner.dataOwnerId,
+      ownerGeneration: owner.generation,
+      workerPermissionMode: readWorkerCreationPrefs().workerPermissionMode,
+      lastSelection: readLocalWorkerCreationSelection(owner.dataOwnerId),
+    });
+  }, [dataOwnerId, dataOwnerRecoveryEpoch]);
 
   useEffect(() => {
     setPromptRecommendationOwner(`${dataOwnerId ?? 'signed-out'}:${dataOwnerRecoveryEpoch}`);
@@ -204,13 +216,17 @@ export function App() {
     return subscribeDraft(syncPrefs);
   }, []);
 
-  // Worker 创建偏好的真源是 renderer localStorage；main 只缓存权限默认值供
-  // Orca UI / agent tool 的创建路径读取。tool 显式改默认时再经 apply push 回写真源。
+  // Worker 创建偏好的真源是 renderer localStorage；main 缓存最后提交的完整选择和权限。
+  // tool 显式改权限默认时经 apply push 回写真源。
   useEffect(() => {
     const sync = () => {
       const prefs = readWorkerCreationPrefs();
+      const owner = getDataOwnerGeneration();
       window.electronAPI.syncWorkerCreationPrefs({
+        dataOwnerId: owner.dataOwnerId,
+        ownerGeneration: owner.generation,
         workerPermissionMode: prefs.workerPermissionMode,
+        lastSelection: readLocalWorkerCreationSelection(owner.dataOwnerId),
       });
     };
     sync();

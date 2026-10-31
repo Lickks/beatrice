@@ -53,6 +53,7 @@ function buildFakeFactory(): SdkQueryFactory {
         session_id: 'fake-sdk-uuid',
         cwd: opts.cwd,
         model: opts.model,
+        permissionMode: opts.permissionMode,
         mcp_servers: Object.keys(opts.mcpServers ?? {}).map((name) => ({
           name,
           status: 'connected',
@@ -182,19 +183,21 @@ describe('sdk-handlers end-to-end', () => {
   });
 
   it('query/start returns sessionId + emits init notification', async () => {
-    const result = await ctx!.client.request<{ sessionId: string }>('query/start', {
+    const result = await ctx!.client.request<{ sessionId: string; executionPlanMode: boolean | null }>('query/start', {
       sessionId: 'sess-1',
       cwd: '/tmp/work',
       model: 'claude-opus-4-7[1m]',
       env: {},
     });
     expect(result.sessionId).toBe('sess-1');
+    expect(result).toHaveProperty('executionPlanMode');
 
     await waitFor(() => ctx!.notifications.length >= 1);
     expect(ctx!.notifications[0].method).toBe(NOTIFICATIONS.QUERY_EVENT);
     expect(ctx!.notifications[0].params).toMatchObject({
       sessionId: 'sess-1',
       seq: 1,
+      executionPlanMode: false,
       message: expect.objectContaining({ type: 'system', subtype: 'init' }),
     });
   });
@@ -241,11 +244,12 @@ describe('sdk-handlers end-to-end', () => {
     const clientB = new RpcClient(socketB);
     try {
       await clientB.hello();
-      const result = await clientB.request<{ replayLossy: boolean }>('session/attach', {
+      const result = await clientB.request<{ replayLossy: boolean; executionPlanMode: boolean | null }>('session/attach', {
         sessionId: 's1',
         sinceSeq: 0,
       });
       expect(result.replayLossy).toBe(true);
+      expect(result.executionPlanMode).toBe(false);
     } finally {
       clientB.dispose();
       socketB.destroy();

@@ -142,6 +142,27 @@ describe('orca diagnostics read-only helpers', () => {
     });
   });
 
+  it('redacts every diagnostic field again at the read_worker exit', async () => {
+    const deps = createDeps({ readLatestTurnError: vi.fn(async () => ({
+      message: 'api_key=secret-value',
+      reason: 'token=secret-value',
+      sdkError: 'Bearer secret-value',
+      toolLoop: JSON.stringify({ nested: [{ token: 'secret-value', detail: 'password=secret-value' }] }),
+      createdAt: 1_770_000_000_000,
+    })) });
+    const result = await readOrcaWorkerOutputReadOnly(deps, 'lead-1', 'worker-1');
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain('secret-value');
+    expect(serialized).toContain('[REDACTED]');
+    expect(deps.readLatestTurnError).toHaveBeenCalledWith('worker-session-1');
+    expect(deps.readLatestAssistantMessage).toHaveBeenCalledWith('worker-session-1');
+  });
+
+  it('returns null turnError when there is no current error', async () => {
+    const deps = createDeps({ readLatestTurnError: vi.fn(async () => null) });
+    await expect(readOrcaWorkerOutputReadOnly(deps, 'lead-1', 'worker-1')).resolves.toMatchObject({ turnError: null });
+  });
+
   it('projects only usable string fields and redacts nested tool-loop details', () => {
     expect(projectOrcaTurnErrorSummary({
       message: 'boom key=sk-liveabcdef123456',
