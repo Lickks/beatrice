@@ -127,7 +127,6 @@ import type { Session } from '@/lib/ccAgent.types';
 import {
   clearSessionAttentionMany,
   clearSystemSessionAttention,
-  useSessionAttentionKinds,
   useSessionAttentionSnapshot,
 } from '@/lib/sessionAttentionStore';
 import { patchDraft as patchNewMakerDraft } from '@/state/newMakerDraft';
@@ -145,6 +144,7 @@ import { useProjectGroups } from './hooks/useProjectGroups';
 import { useProjectAliases } from './hooks/useProjectAliases';
 import { useCollapsedProjects } from './hooks/useCollapsedProjects';
 import { useOrcaLeadWorkerMap } from './hooks/useOrcaLeadWorkerMap';
+import { mergeOrcaLeadNotifications, useOrcaLeadWorkerAttention, useSessionAttentionKindsWithOrcaLeads } from './lib/orcaLeadWorkerAttention';
 import { useOrcaWorkerAttentionWatcher } from './hooks/useOrcaWorkerAttentionWatcher';
 import { usePublishedAutomationScheduleSessionIndex } from './hooks/useAutomationScheduleSessionIndex';
 import { markScheduleRunsReadAndSync } from '../scheduler/lib/scheduleRunReadSync';
@@ -503,7 +503,12 @@ export function CCAgentSidebarUpper() {
       ).map((session) => session.id),
     [searchProjectSessions, hiddenProjectKeys, localPlatform],
   );
-  const attentionNotifications = useSessionAttentionSnapshot();
+  const rawAttentionNotifications = useSessionAttentionSnapshot();
+  const orcaLeadWorkerAttention = useOrcaLeadWorkerAttention();
+  const attentionNotifications = useMemo(
+    () => mergeOrcaLeadNotifications(rawAttentionNotifications, orcaLeadWorkerAttention),
+    [rawAttentionNotifications, orcaLeadWorkerAttention],
+  );
   // Sidebar is rendered outside the :sessionId route, so useParams won't work.
   // Use useMatch to extract the active session id from the URL.
   const match = useMatch('/cc-agent/:sessionId');
@@ -1107,10 +1112,12 @@ function ExpandedView({
     }
     return next;
   }, [scheduleSessionIndex]);
+  const orcaLeadWorkerAttention = useOrcaLeadWorkerAttention();
   const sidebarNotifications = useMemo(() => {
-    if (unreadScheduleSessionIds.size === 0) return notifications;
-    return new Set([...notifications, ...unreadScheduleSessionIds]);
-  }, [notifications, unreadScheduleSessionIds]);
+    const withWorkers = mergeOrcaLeadNotifications(notifications, orcaLeadWorkerAttention);
+    if (unreadScheduleSessionIds.size === 0) return withWorkers;
+    return new Set([...withWorkers, ...unreadScheduleSessionIds]);
+  }, [notifications, orcaLeadWorkerAttention, unreadScheduleSessionIds]);
   const remoteActivityRevision = useRemoteSessionActivityRevision();
 
   const markAutomationSessionRunsRead = useCallback(
@@ -1174,7 +1181,7 @@ function ExpandedView({
     orcaLeadWorkerMap,
   ]);
   // 折叠项目行的汇总状态点要按整组子任务判定,这两份订阅是它的输入。
-  const attentionKinds = useSessionAttentionKinds();
+  const attentionKinds = useSessionAttentionKindsWithOrcaLeads();
   const urgentSet = useSessionAttentionUrgencySet();
   const collapsedAttentionToneFor = useCallback(
     (sessions: readonly Session[]) =>
@@ -3857,7 +3864,7 @@ function CollapsedView({
   const startingSessionIds = useStartingSessionIds(runningSessionIds);
   // 瓷砖未读点颜色按 attention kind(done 绿 / awaiting TapTap 蓝 / error 红);组件层
   // 取一次,renderItem 里查表(renderItem 非组件,不能 per-item 用 hook)。
-  const attentionKinds = useSessionAttentionKinds();
+  const attentionKinds = useSessionAttentionKindsWithOrcaLeads();
   // 失败 automation urgency 集合 —— rail 瓷砖也要按此把 failed schedule 涂红,不能
   // 让"失败的定时任务"落到默认绿色 done tone(否则和 SessionItem 不一致,
   // 折叠视图会把失败误传成"完成了")。
@@ -4141,7 +4148,7 @@ function RailPanels({
   // onOpenChange —— openSection 离开 projects 就同步清掉菜单状态,否则组件常驻
   // (只是 return null),下次打开面板旧菜单会按旧坐标复现并引用旧项目(review)。
   // 与下方 showAllProjects 的复位同构。
-  const attentionKinds = useSessionAttentionKinds();
+  const attentionKinds = useSessionAttentionKindsWithOrcaLeads();
   const urgentSet = useSessionAttentionUrgencySet();
   // 项目列表「显示全部」:面板关闭后复位(与 ProjectsSection 的段收起复位同语义)。
   const [showAllProjects, setShowAllProjects] = useState(false);

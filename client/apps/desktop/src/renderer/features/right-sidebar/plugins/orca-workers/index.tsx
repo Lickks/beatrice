@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { UsersRound } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
-import { AttentionDot } from '@/components/sidebar/AttentionDot';
+import { OrcaWorkersAttentionIcon } from './OrcaWorkersAttentionIcon';
 import { useCCSessions } from '@/hooks/useCCSessions';
 import { useRemoteProjectSessions } from '@/features/device-link/remoteProjectsStore';
 import { OrcaWorkerPanel } from '@/features/cc-agent/OrcaWorkerPanel';
@@ -19,11 +19,9 @@ import { useStopOrcaCollab } from '@/features/cc-agent/hooks/useStopOrcaCollab';
 import {
   revalidateActiveWorkerSettings,
   revalidateActiveWorkersProjection,
-  useWorkerProjection,
   useWorkerProjectionOwner,
 } from '@/features/cc-agent/hooks/workerProjectionStore';
 import { mergeSessionSources } from '@/features/cc-agent/lib/mergeSessionSources';
-import { useWorkerAttentionSnapshot } from '@/features/cc-agent/lib/workerAttentionStore';
 import { useDocumentVisible, useWindowVisible } from '@/hooks/useWindowVisible';
 import { isOrcaLeadSession } from '@/lib/orcaSessionIdentity';
 import { isSidebarWindow } from '@/lib/sidebarWindow';
@@ -56,29 +54,7 @@ function OrcaWorkersTabPillIcon({
   sessionId: string | null;
   active: boolean;
 }) {
-  return (
-    <span className="relative inline-flex">
-      <UsersRound size={13} />
-      {!active && sessionId && <OrcaWorkersAttentionDot sessionId={sessionId} />}
-    </span>
-  );
-}
-
-function OrcaWorkersAttentionDot({ sessionId }: { sessionId: string }) {
-  const attention = useWorkerAttentionSnapshot();
-  const projection = useWorkerProjection(sessionId);
-  const hasAttention = projection.workers.some((worker) => attention.has(worker.workerId));
-  if (!hasAttention) return null;
-
-  return (
-    <span
-      aria-label="unread"
-      className="absolute -right-[3px] -top-[3px] inline-flex rounded-full"
-      style={{ boxShadow: '0 0 0 1.5px var(--surface)' }}
-    >
-      <AttentionDot size={6} />
-    </span>
-  );
+  return <OrcaWorkersAttentionIcon sessionId={sessionId} active={active} />;
 }
 
 function OrcaWorkersTabBody({

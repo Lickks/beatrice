@@ -78,7 +78,7 @@ import {
   awbHideDialogueEntry,
   awbRequireRemoteWorkspace,
 } from '../../../../../shared/awbProductMode';
-import { useSessionAttentionKinds } from '@/lib/sessionAttentionStore';
+import { useSessionAttentionKindsWithOrcaLeads } from '../../lib/orcaLeadWorkerAttention';
 import {
   getRemoteSessionActivity,
   useRemoteSessionActivityRevision,
@@ -318,7 +318,7 @@ export function ProjectsSection({
   // 整表订阅仅限本聚合组件(store 头注的性能边界):本组件本就随 notifications
   // 整集变化重渲染,kinds 表与它同源同节拍,不额外放大。urgentSet 语义对齐
   // SessionItem 行内状态(isUrgentFromContext 视同 error)。
-  const attentionKinds = useSessionAttentionKinds();
+  const attentionKinds = useSessionAttentionKindsWithOrcaLeads();
   const urgentSet = useSessionAttentionUrgencySet();
   const remoteActivityRevision = useRemoteSessionActivityRevision();
   // 正在看的任务 id:files 路由下回落到被浏览文件所属任务。

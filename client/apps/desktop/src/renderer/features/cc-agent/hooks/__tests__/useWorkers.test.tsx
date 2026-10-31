@@ -34,6 +34,8 @@ import { clearWorkersCache, useWorkers } from '../useWorkers';
 import {
   __getWorkerProjectionOwnerCountForTest,
   __setWorkerProjectionCoalesceMsForTest,
+  listRetainedWorkerProjections,
+  subscribeAllWorkerProjections,
   retainWorkerProjection,
   revalidateActiveWorkerSettings,
   revalidateActiveWorkersProjection,
@@ -129,6 +131,21 @@ describe('useWorkers / worker projection store', () => {
     act(() => clearWorkersCache());
     __resetWorkerAttentionStoreForTest();
     vi.useRealTimers();
+  });
+
+  it('drops released projections from read-only aggregation and notifies derived consumers', async () => {
+    const release = retainWorkerProjection('lead-1');
+    await waitFor(() => expect(listRetainedWorkerProjections()[0]?.[1].workers).toHaveLength(1));
+    const listener = vi.fn();
+    const off = subscribeAllWorkerProjections(listener);
+    const requests = mocks.listWorkersByLeads.mock.calls.length;
+    try {
+      expect(listRetainedWorkerProjections().map(([id]) => id)).toEqual(['lead-1']);
+      expect(mocks.listWorkersByLeads).toHaveBeenCalledTimes(requests);
+      release();
+      expect(listRetainedWorkerProjections()).toEqual([]);
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally { off(); }
   });
 
   it('hydrates local N lead projections through one batch IPC', async () => {

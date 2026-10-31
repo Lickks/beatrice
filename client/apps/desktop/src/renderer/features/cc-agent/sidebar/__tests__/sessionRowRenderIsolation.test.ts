@@ -38,6 +38,13 @@ import { SPLIT_GROUP_SESSION_MIME } from '../../splitGroupDnd';
 
 // ── mocks:剥离与"渲染隔离"无关的重依赖,只留计数探针 ──────────────────────────
 
+const projection = vi.hoisted(() => ({ version: 0, retained: [] as Array<readonly [string, { workers: Array<{ sessionId: string }> }]> }));
+vi.mock('../../hooks/workerProjectionStore', () => ({
+  getAllWorkerProjectionVersion: () => projection.version,
+  listRetainedWorkerProjections: () => projection.retained,
+  subscribeAllWorkerProjections: () => () => {},
+}));
+
 const renderCounts = new Map<string, number>();
 const sessionStatusIconSource = readFileSync(
   resolve(__dirname, '..', 'SessionStatusIcon.tsx'),
@@ -100,9 +107,10 @@ vi.mock('@/lib/toast', () => ({
   toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock('@/lib/makerChatStore', () => ({
-  makerChatStore: { ensureInitialMessages: vi.fn() },
-}));
+vi.mock('@/lib/makerChatStore', () => {
+  const statuses = new Map();
+  return { makerChatStore: { ensureInitialMessages: vi.fn(), getRunningSnapshot: () => statuses, subscribeAll: () => () => {} } };
+});
 
 // mock 之后再 import,确保 SessionItem 拿到的是探针版依赖。
 import { SessionItem } from '../SessionItem';
@@ -164,6 +172,24 @@ afterEach(() => {
   // attention store 是模块级单例,测试间必须清干净,否则串台。
   clearSessionAttention('session-a');
   clearSessionAttention('session-b');
+  clearSessionAttention('worker-session');
+  projection.retained = [];
+  projection.version += 1;
+});
+
+it('Worker error changes only its Lead row, and dismissal restores the Lead without writing task attention', () => {
+  projection.retained = [['session-a', { workers: [{ sessionId: 'worker-session' }] }]];
+  projection.version += 1;
+  const view = render(rowsElement(BOTH, new Set()));
+  const beforeA = renderCounts.get('session-a') ?? 0;
+  const beforeB = renderCounts.get('session-b') ?? 0;
+  act(() => addSessionAttention('worker-session', 'error'));
+  expect(renderCounts.get('session-a')).toBeGreaterThan(beforeA);
+  expect(renderCounts.get('session-b')).toBe(beforeB);
+  expect(view.container.innerHTML).toContain('card-status-error');
+  act(() => clearSessionAttention('worker-session', { intent: 'explicit' }));
+  expect(view.container.innerHTML).not.toContain('card-status-error');
+  expect(renderCounts.get('session-b')).toBe(beforeB);
 });
 
 // ── 不变量 1:memo 包裹(结构断言 + 源码断言双保险) ──────────────────────────

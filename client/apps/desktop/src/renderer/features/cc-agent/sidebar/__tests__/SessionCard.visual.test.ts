@@ -29,6 +29,7 @@ vi.mock('react-i18next', () => ({
     init: () => {},
   },
   useTranslation: () => ({
+    i18n: { resolvedLanguage: 'zh-CN' },
     t: (key: string, options?: Record<string, unknown>) => {
       const count = Number(options?.count ?? 0);
       const dict: Record<string, string> = {
@@ -127,6 +128,11 @@ vi.mock('@/hooks/useComposerDraftPresence', () => ({
 
 vi.mock('@/hooks/useSessionPausedQueue', () => ({
   useSessionPausedQueue: () => false,
+}));
+
+vi.mock('../../lib/orcaLeadWorkerAttention', () => ({
+  useOrcaLeadWorkerAttentionKind: () => undefined,
+  mergeOrcaLeadAttentionKind: (own: unknown) => own,
 }));
 
 vi.mock('@/lib/sessionAttentionStore', () => ({

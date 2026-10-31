@@ -9888,7 +9888,8 @@
       "layoutTabs": "平铺",
       "layoutDropdown": "下拉",
       "errorBadge": "错误",
-      "errorBadgeAria": "有 Worker 出错"
+      "errorBadgeAria": "有 Worker 出错",
+      "awaitingBadgeAria": "有协作者正在等待你处理"
     },
     "split": {
       "leadLabel": "Lead ({{agent}})",
