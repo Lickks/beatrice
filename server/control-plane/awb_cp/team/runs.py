@@ -756,6 +756,20 @@ class RunService:
         if run.chat_id:
             chat = session.get(tm.TeamChat, run.chat_id)
             if chat and chat.session_id:
+                candidates = list(session.scalars(select(tm.TeamRun).where(
+                    tm.TeamRun.chat_id == chat.id, tm.TeamRun.employee_id == run.employee_id,
+                    tm.TeamRun.id != run.id, tm.TeamRun.session_id == chat.session_id)
+                    .order_by(tm.TeamRun.created_at.desc(), tm.TeamRun.id.desc())))
+                prior = next((candidate for candidate in candidates
+                              if not (candidate.context_json or {}).get("ancestry_run_id")), None)
+                if prior is not None:
+                    if (prior.engine != run.engine or prior.failure_reason in RESUME_UNSAFE
+                            or prior.retired_session_id == prior.session_id):
+                        return {"session_id": None, "work_dir": chat.work_dir}
+                    anchor = chat.resume_anchor_json or {}
+                    fresh = anchor.get("fresh") or ("assistant_uuid" in anchor and not anchor["assistant_uuid"])
+                    return {"session_id": None if fresh else chat.session_id, "work_dir": chat.work_dir,
+                            **({"resume_anchor": anchor} if anchor else {})}
                 for command in session.scalars(select(tm.TeamChatCommand).where(
                         tm.TeamChatCommand.chat_id == chat.id, tm.TeamChatCommand.status == "completed",
                         tm.TeamChatCommand.type.in_(("rollback", "edit_resend")))
@@ -774,10 +788,7 @@ class RunService:
                     fresh = anchor.get("fresh") or ("assistant_uuid" in anchor and not anchor["assistant_uuid"])
                     return {"session_id": None if fresh else chat.session_id, "work_dir": chat.work_dir,
                             **({"resume_anchor": anchor} if anchor else {})}
-                prior = session.scalar(select(tm.TeamRun).where(
-                    tm.TeamRun.chat_id == chat.id, tm.TeamRun.employee_id == run.employee_id,
-                    tm.TeamRun.id != run.id, tm.TeamRun.session_id == chat.session_id)
-                    .order_by(tm.TeamRun.created_at.desc(), tm.TeamRun.id.desc()).limit(1))
+                prior = candidates[0] if candidates else None
                 if prior is not None:
                     if (prior.engine != run.engine or prior.failure_reason in RESUME_UNSAFE
                             or prior.retired_session_id == prior.session_id):

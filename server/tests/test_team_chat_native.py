@@ -283,6 +283,37 @@ def test_control_ack_new_native_session_is_used_by_next_dispatch(kind):
         assert stored["session_id"] == "thread-B" and stored["source_run_id"] == rid
 
 
+@pytest.mark.parametrize("unsafe", ["failure", "retired"])
+def test_current_native_run_safety_overrides_old_control_provenance(unsafe):
+    h, x, chat, rid, dispatch = native_setup("codex")
+    report(h, rid, "start", {"generation": dispatch["generation"], "session_id": "thread-A"})
+    report(h, rid, "raw-events", {"raw_events": [envelope(chat, rid, dispatch, event={
+        "method": "turn/completed", "params": {"threadId": "thread-A", "turn": {"id": "turn-1"}}})]})
+    command = api(h, "POST", f"/v1/chats/{chat['id']}/commands", x.alice, {
+        "type": "rollback", "request_id": "new-thread", "expected_revision": 1,
+        "anchor": {"session_id": "thread-A", "run_id": rid, "seq": 1, "turn_id": "turn-1"}})
+    ack_command(h, command, {"session_id": "thread-B", "resume_anchor": {"session_id": "thread-B"}})
+    first = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "run on B"})["run_id"]
+    payload = next(c["run"] for c in poll(h) if c["type"] == "run")
+    assert payload["resume"]["session_id"] == "thread-B"
+    report(h, first, "start", {"generation": payload["generation"], "session_id": "thread-B"})
+    if unsafe == "failure":
+        report(h, first, "fail", {"generation": payload["generation"], "session_id": "thread-B",
+                                 "failure_reason": "agent_error.context_overflow", "error": "context full"})
+    else:
+        report(h, first, "complete", {"generation": payload["generation"], "session_id": "thread-B"})
+        with h.ctx.session() as s:
+            s.get(tm.TeamRun, first).retired_session_id = "thread-B"
+    api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "must start fresh"})
+    next_payload = next(c["run"] for c in poll(h) if c["type"] == "run")
+    assert next_payload["resume"]["session_id"] is None
+    assert "resume_anchor" not in next_payload["resume"]
+    with h.ctx.session() as s:
+        from awb_cp.team.runs import RESUME_UNSAFE
+        assert s.get(tm.TeamRun, rid).failure_reason not in RESUME_UNSAFE
+        assert s.get(tm.TeamChatCommand, command["command_id"]).result_json["session_provenance"]["session_id"] == "thread-B"
+
+
 @pytest.mark.parametrize("kind,seq,expected_mode,expected_commit", [
     ("rollback", 1, "before", "start-sha"),
     ("rollback", 2, "after", "end-sha"),
