@@ -266,13 +266,13 @@ export interface OrcaWorkerCreationDeps {
   ensureRemoteReadyForSessionStart?: (params: {
     createOpts: MakerSessionCreateOpts;
   }) => Promise<void>;
-  bootstrapSession(opts: MakerSessionCreateOpts): Promise<{
+  bootstrapSession(opts: MakerSessionCreateOpts, assertCurrent?: () => Promise<void>): Promise<{
     session: { id: string; agentKind: AgentKind };
     didInjectOrcaInstructions: boolean;
     didInjectProjectContext: boolean;
   }>;
-  addOrUpdateWorker(worker: OrcaWorkerRecordInput): Promise<void>;
-  markOrcaRoleIfNeeded(sessionId: string, role: 'worker'): Promise<void>;
+  addOrUpdateWorker(worker: OrcaWorkerRecordInput, assertCurrent?: () => Promise<void>): Promise<void>;
+  markOrcaRoleIfNeeded(sessionId: string, role: 'worker', assertCurrent?: () => Promise<void>): Promise<void>;
   closeWorkerSession(sessionId: string): Promise<void>;
   archiveWorkerSession(sessionId: string): Promise<void>;
   forgetWorkerSession(sessionId: string): void;
@@ -291,8 +291,8 @@ export interface OrcaWorkerCreationDeps {
 
 /** Orca worker 创建服务，只负责创建既有 team 下的新 worker，不负责 team lifecycle。 */
 export interface OrcaWorkerCreationService {
-  createWorker(params: OrcaWorkerCreateRequest): Promise<OrcaWorkerCreationResult>;
-  createWorkerInTeam(params: Omit<OrcaWorkerCreateInTeamParams, 'agent'> & OrcaWorkerCreateRequest): Promise<OrcaWorkerCreationResult>;
+  createWorker(params: OrcaWorkerCreateRequest, assertCurrent?: () => Promise<void>): Promise<OrcaWorkerCreationResult>;
+  createWorkerInTeam(params: Omit<OrcaWorkerCreateInTeamParams, 'agent'> & OrcaWorkerCreateRequest, assertCurrent?: () => Promise<void>): Promise<OrcaWorkerCreationResult>;
 }
 
 function toInternalFailure(err: unknown): Extract<OrcaWorkerCreationResult, { ok: false }> {
@@ -615,22 +615,43 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
     await deps.archiveWorkerSession(sessionId).catch(() => undefined);
   }
 
-  async function createWorker(params: OrcaWorkerCreateRequest): Promise<OrcaWorkerCreationResult> {
-    const team = await deps.getActiveTeamByLead(params.leadSessionId);
-    if (!team) {
-      return { ok: false, errorCode: 'NOT_FOUND', message: 'no active team for this lead' };
+  async function createWorker(params: OrcaWorkerCreateRequest, assertCurrent?: () => Promise<void>): Promise<OrcaWorkerCreationResult> {
+    try {
+      await assertCurrent?.();
+      const team = await deps.getActiveTeamByLead(params.leadSessionId);
+      await assertCurrent?.();
+      if (!team) {
+        return { ok: false, errorCode: 'NOT_FOUND', message: 'no active team for this lead' };
+      }
+      return await createWorkerInTeam({
+        ...params,
+        teamId: team.id,
+        workerPermissionMode:
+          params.workerPermissionMode === undefined
+            ? deps.getWorkerPermissionMode()
+            : resolveOrcaWorkerPermissionMode(params.workerPermissionMode),
+      }, assertCurrent);
+    } catch (error) {
+      return toInternalFailure(error);
     }
-    return createWorkerInTeam({
-      ...params,
-      teamId: team.id,
-      workerPermissionMode:
-        params.workerPermissionMode === undefined
-          ? deps.getWorkerPermissionMode()
-          : resolveOrcaWorkerPermissionMode(params.workerPermissionMode),
-    });
   }
 
-  async function createWorkerInTeam(input: Omit<OrcaWorkerCreateInTeamParams, 'agent'> & OrcaWorkerCreateRequest): Promise<OrcaWorkerCreationResult> {
+  async function createWorkerInTeam(input: Omit<OrcaWorkerCreateInTeamParams, 'agent'> & OrcaWorkerCreateRequest, assertCurrent?: () => Promise<void>): Promise<OrcaWorkerCreationResult> {
+    const guard = async () => {
+      await assertCurrent?.();
+      const team = await deps.getActiveTeamByLead(input.leadSessionId);
+      await assertCurrent?.();
+      if (team?.id !== input.teamId) throw new Error('Orca team is no longer active');
+    };
+    try {
+      await guard();
+      return await prepareWorkerInTeam(input, guard);
+    } catch (error) {
+      return toInternalFailure(error);
+    }
+  }
+
+  async function prepareWorkerInTeam(input: Omit<OrcaWorkerCreateInTeamParams, 'agent'> & OrcaWorkerCreateRequest, assertCurrent: () => Promise<void>): Promise<OrcaWorkerCreationResult> {
     // 先执行数量和重名准入，再读取目录或解析记忆。
     const role = normalizeRequiredText(input.role, 'role');
     if (!role.ok) return { ok: false, errorCode: 'INVALID_PARAMS', message: role.message };
@@ -678,7 +699,7 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
       if (awbLead && isAwbBackedSession(awbLead.workingDir, awbLead.remoteHostId)) {
         const awbResolved = await resolveAwbWorkerConfig(params, awbLead);
         if (!awbResolved.ok) return awbResolved;
-        return withDefaults(bootstrapWorker(params, role.value, label.value, settings, awbLead, awbResolved.config));
+        return withDefaults(bootstrapWorker(params, role.value, label.value, settings, awbLead, awbResolved.config, assertCurrent));
       }
     }
 
@@ -992,7 +1013,7 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
         ),
       };
     }
-    return withDefaults(bootstrapWorker(params, role.value, label.value, settings, lead, resolved));
+    return withDefaults(bootstrapWorker(params, role.value, label.value, settings, lead, resolved, assertCurrent));
   }
 
   /** 解析 AWB Lead 的 Worker 模型:Server 目录为准,本机供应商不参与。 */
@@ -1039,7 +1060,9 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
     settings: { workerSoftLimit: number; workerHardLimit: number },
     lead: OrcaLeadSessionSnapshot,
     resolved: OrcaWorkerResolvedConfig,
+    assertCurrent: () => Promise<void>,
   ): Promise<OrcaWorkerCreationResult> {
+    await assertCurrent();
     let targetDirectory = params.workingDir ?? lead.workingDir ?? '';
     if (params.workingDir !== undefined) {
       try {
@@ -1062,6 +1085,7 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
         return { ok: false, errorCode: 'INVALID_PARAMS', message: error instanceof Error ? error.message : 'Worker source branch is unavailable' };
       }
     }
+    await assertCurrent();
     const workerId = deps.createId();
     let reservation:
       | { ok: true; occupiedSlotsBefore: number }
@@ -1102,7 +1126,10 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
 
     let createdWorktreeSessionId: string | undefined;
     let sessionBootstrapped = false;
+    let createdSessionId: string | undefined;
+    let workerPersisted = false;
     try {
+      await assertCurrent();
       const workerSessionId = deps.createSessionId();
       let workerWorkingDir = targetDirectory;
       if (params.worktree) {
@@ -1110,6 +1137,7 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
           return { ok: false, errorCode: 'INVALID_PARAMS', message: 'Worker worktree is unavailable for this project' };
         }
         try {
+          await assertCurrent();
           createdWorktreeSessionId = workerSessionId;
           workerWorkingDir = await createWorkerWorktree(
             workerSessionId, workerWorkingDir, params.worktree.sourceBranch!, params.worktree.name,
@@ -1152,15 +1180,19 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
       try {
         // 远端 worker:创建前确保 SSH / agent / codex daemon MCP 注入就绪
         // (本地 lead 时 remoteHostId 为空, ensure 内部直接返回)。
+        await assertCurrent();
         if (lead.remoteHostId && deps.ensureRemoteReadyForSessionStart) {
           await deps.ensureRemoteReadyForSessionStart({ createOpts: workerOpts });
         }
-        const bootstrapped = await deps.bootstrapSession(workerOpts);
+        await assertCurrent();
+        const bootstrapped = await deps.bootstrapSession(workerOpts, assertCurrent);
         workerSession = bootstrapped.session;
+        createdSessionId = workerSession.id;
         sessionBootstrapped = true;
       } catch (err) {
         return toInternalFailure(err);
       }
+      await assertCurrent();
 
       const renewed = reservationValid
         ? await deps.renewWorkerCreationReservation(workerId, ORCA_WORKER_CREATION_RESERVATION_LEASE_MS).catch(() => false)
@@ -1170,6 +1202,7 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
         return { ok: false, errorCode: 'INTERNAL', message: 'worker creation reservation expired before persistence' };
       }
 
+      await assertCurrent();
       try {
         await deps.addOrUpdateWorker({
           id: workerId,
@@ -1179,7 +1212,7 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
           label,
           role,
           focused: false,
-        });
+        }, assertCurrent);
       } catch (err) {
         await cleanupBootstrappedWorkerSession(workerSession.id);
         if (isWorkerLabelConstraintError(err)) {
@@ -1188,14 +1221,19 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
         return toInternalFailure(err);
       }
 
+      workerPersisted = true;
+      await assertCurrent();
       try {
-        await deps.markOrcaRoleIfNeeded(workerSession.id, 'worker');
+        await deps.markOrcaRoleIfNeeded(workerSession.id, 'worker', assertCurrent);
       } catch (err) {
         await cleanupBootstrappedWorkerSession(workerSession.id);
         await deps.removeWorker(workerId).catch(() => undefined);
         return toInternalFailure(err);
       }
 
+      await assertCurrent();
+      const worktree = params.worktree ? await getWorkerOwnedWorktree(workerSession.id) : undefined;
+      await assertCurrent();
       return {
         ok: true,
         teamId: params.teamId,
@@ -1203,7 +1241,7 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
         workerSessionId: workerSession.id,
         workingDir: workerWorkingDir,
         ...(params.worktree ? {
-          worktree: await getWorkerOwnedWorktree(workerSession.id),
+          worktree,
           worktreeSource,
         } : {}),
         softLimitExceeded,
@@ -1218,6 +1256,10 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
           label,
         },
       };
+    } catch (error) {
+      if (createdSessionId) await cleanupBootstrappedWorkerSession(createdSessionId);
+      if (workerPersisted) await deps.removeWorker(workerId).catch(() => undefined);
+      return toInternalFailure(error);
     } finally {
       try {
         if (createdWorktreeSessionId && !sessionBootstrapped) {

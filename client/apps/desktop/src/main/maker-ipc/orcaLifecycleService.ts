@@ -81,7 +81,7 @@ export interface OrcaLifecycleDeps {
   createActiveTeam(leadSessionId: string): Promise<OrcaTeamSnapshot>;
   getWorkerPermissionMode(): OrcaWorkerPermissionMode;
   setWorkerPermissionMode(workerPermissionMode: OrcaWorkerPermissionMode): void;
-  createWorkerInTeam(params: Omit<OrcaWorkerCreateInTeamParams, 'agent'> & OrcaWorkerCreateRequest): Promise<OrcaWorkerCreationResult>;
+  createWorkerInTeam(params: Omit<OrcaWorkerCreateInTeamParams, 'agent'> & OrcaWorkerCreateRequest, assertCurrent?: () => Promise<void>): Promise<OrcaWorkerCreationResult>;
   dispatchWorkerTask(params: {
     targetSessionId: string;
     message: string;
@@ -89,7 +89,7 @@ export interface OrcaLifecycleDeps {
       source: string;
       context: string;
     };
-  }): Promise<DispatchWorkerTaskResult>;
+  }, assertCurrent?: () => Promise<void>): Promise<DispatchWorkerTaskResult>;
   markTeamEnded(teamId: string, status: 'completed' | 'cancelled' | 'failed'): Promise<void>;
   setSessionOrcaRole(sessionId: string, role: 'lead' | null): Promise<void>;
   clearKnownNonOrcaSession(sessionId: string): void;
@@ -105,7 +105,7 @@ export interface OrcaLifecycleDeps {
     agentKind: AgentKind;
     entrypoint: 'create_worker' | 'enable_collab_mode';
     context: string;
-  }): Promise<void>;
+  }, assertCurrent?: () => Promise<void>): Promise<void>;
   rollbackCreatedWorker(params: { workerId: string; workerSessionId: string }): Promise<void>;
   broadcastSessionCreated(sessionId: string): void;
   broadcastOrcaWorkerChanged(leadSessionId: string): void;
@@ -113,9 +113,9 @@ export interface OrcaLifecycleDeps {
 
 /** 协同生命周期入口，集中处理 start_team、enable_collab_mode 和 create_worker 的补偿顺序。 */
 export interface OrcaLifecycleService {
-  startTeam(params: OrcaStartTeamParams): Promise<OrcaStartTeamResult>;
-  createWorker(params: OrcaWorkerCreateRequest): Promise<OrcaWorkerCreationResult>;
-  enableTeam(params: OrcaEnableTeamParams): Promise<OrcaEnableTeamResult>;
+  startTeam(params: OrcaStartTeamParams, assertCurrent?: () => Promise<void>): Promise<OrcaStartTeamResult>;
+  createWorker(params: OrcaWorkerCreateRequest, assertCurrent?: () => Promise<void>): Promise<OrcaWorkerCreationResult>;
+  enableTeam(params: OrcaEnableTeamParams, assertCurrent?: () => Promise<void>): Promise<OrcaEnableTeamResult>;
 }
 
 function internalFailure(err: unknown): OrcaInternalFailure {
@@ -183,18 +183,21 @@ export function createOrcaLifecycleService(deps: OrcaLifecycleDeps): OrcaLifecyc
     workerSessionId: string;
     message: string | undefined;
     context: string;
-  }): Promise<DispatchWorkerTaskResult | undefined> {
+  }, assertCurrent?: () => Promise<void>): Promise<DispatchWorkerTaskResult | undefined> {
     if (!params.message) return undefined;
+    await assertCurrent?.();
     try {
-      return await deps.dispatchWorkerTask({
+      const request = {
         targetSessionId: params.workerSessionId,
         message: params.message,
         dispatchMeta: {
           source: dispatchSource,
           context: params.context,
         },
-      });
+      };
+      return await (assertCurrent ? deps.dispatchWorkerTask(request, assertCurrent) : deps.dispatchWorkerTask(request));
     } catch {
+      await assertCurrent?.();
       return {
         dispatched: false,
         dispatchOutcome: {
@@ -209,51 +212,41 @@ export function createOrcaLifecycleService(deps: OrcaLifecycleDeps): OrcaLifecyc
     }
   }
 
-  async function createWorker(params: OrcaWorkerCreateRequest): Promise<OrcaWorkerCreationResult> {
-    const team = await deps.getActiveTeamByLead(params.leadSessionId);
-    if (!team) {
-      return { ok: false, errorCode: 'NOT_FOUND', message: 'no active team for this lead' };
-    }
-    const initialTask = hasNonEmptyInitialTask(params.initialTask) ? params.initialTask : undefined;
-    const workerPermissionMode = workerPermissionModeForCreate(params.workerPermissionMode);
-    const created = await deps.createWorkerInTeam({
-      ...params,
-      teamId: team.id,
-      workerPermissionMode,
-    });
-    if (!created.ok) return created;
-
-    const dispatchResult = initialTask
-      ? await dispatchInitialTask({
-          workerSessionId: created.workerSessionId,
-          message: initialTask,
-          context: `create_worker/${created.workerSessionId}/initial_task`,
-        })
-      : undefined;
-    if (!initialTask) {
-      try {
-        await deps.sendWorkerReadyPlaceholder({
-          workerSessionId: created.workerSessionId,
-          agentKind: created.resolved.agent,
-          entrypoint: 'create_worker',
-          context: `create_worker/${created.workerSessionId}/worker-ready-placeholder`,
-        });
-      } catch (err) {
-        await deps.rollbackCreatedWorker({
-          workerId: created.workerId,
-          workerSessionId: created.workerSessionId,
-        }).catch(() => undefined);
-        return internalFailure(err);
+  async function createWorker(params: OrcaWorkerCreateRequest, assertCurrent?: () => Promise<void>): Promise<OrcaWorkerCreationResult> {
+    let created: Extract<OrcaWorkerCreationResult, { ok: true }> | undefined;
+    try {
+      await assertCurrent?.();
+      const team = await deps.getActiveTeamByLead(params.leadSessionId);
+      await assertCurrent?.();
+      if (!team) return { ok: false, errorCode: 'NOT_FOUND', message: 'no active team for this lead' };
+      const initialTask = hasNonEmptyInitialTask(params.initialTask) ? params.initialTask : undefined;
+      const request = { ...params, teamId: team.id, workerPermissionMode: workerPermissionModeForCreate(params.workerPermissionMode) };
+      const result = await (assertCurrent ? deps.createWorkerInTeam(request, assertCurrent) : deps.createWorkerInTeam(request));
+      if (!result.ok) return result;
+      created = result;
+      await assertCurrent?.();
+      const dispatchResult = initialTask
+        ? await dispatchInitialTask({ workerSessionId: created.workerSessionId, message: initialTask,
+            context: `create_worker/${created.workerSessionId}/initial_task` }, assertCurrent)
+        : undefined;
+      if (!initialTask) {
+        const ready = { workerSessionId: created.workerSessionId, agentKind: created.resolved.agent,
+          entrypoint: 'create_worker' as const, context: `create_worker/${created.workerSessionId}/worker-ready-placeholder` };
+        await (assertCurrent ? deps.sendWorkerReadyPlaceholder(ready, assertCurrent) : deps.sendWorkerReadyPlaceholder(ready));
       }
+      await assertCurrent?.();
+      deps.broadcastSessionCreated(created.workerSessionId);
+      deps.broadcastOrcaWorkerChanged(params.leadSessionId);
+      return {
+        ...created,
+        ...(initialTask ? { dispatched: dispatchResult?.dispatched ?? false } : {}),
+        ...(dispatchResult ? { dispatchOutcome: dispatchResult.dispatchOutcome } : {}),
+        ...(dispatchResult?.queued === true ? { queuedMessageId: dispatchResult.queuedMessageId } : {}),
+      };
+    } catch (error) {
+      if (created) await deps.rollbackCreatedWorker({ workerId: created.workerId, workerSessionId: created.workerSessionId }).catch(() => undefined);
+      return internalFailure(error);
     }
-    deps.broadcastSessionCreated(created.workerSessionId);
-    deps.broadcastOrcaWorkerChanged(params.leadSessionId);
-    return {
-      ...created,
-      ...(initialTask ? { dispatched: dispatchResult?.dispatched ?? false } : {}),
-      ...(dispatchResult ? { dispatchOutcome: dispatchResult.dispatchOutcome } : {}),
-      ...(dispatchResult?.queued === true ? { queuedMessageId: dispatchResult.queuedMessageId } : {}),
-    };
   }
 
   async function failCreatedTeam(params: {
@@ -292,125 +285,88 @@ export function createOrcaLifecycleService(deps: OrcaLifecycleDeps): OrcaLifecyc
   async function activateLeadTeam(params: {
     leadSessionId: string;
     teamId: string;
-  }): Promise<void> {
+  }, assertCurrent?: () => Promise<void>): Promise<void> {
+    await assertCurrent?.();
     await deps.setSessionOrcaRole(params.leadSessionId, 'lead');
+    await assertCurrent?.();
     deps.clearKnownNonOrcaSession(params.leadSessionId);
     await deps.setLeadVendorOptions({
       leadSessionId: params.leadSessionId,
       teamId: params.teamId,
     });
+    await assertCurrent?.();
   }
 
-  async function startTeam(params: OrcaStartTeamParams): Promise<OrcaStartTeamResult> {
-    const workerPermissionMode = workerPermissionModeForCreate(params.workerPermissionMode);
-    const existing = await deps.getActiveTeamByLead(params.leadSessionId);
-    if (existing) {
-      try {
-        await activateLeadTeam({ leadSessionId: params.leadSessionId, teamId: existing.id });
-      } catch (err) {
-        return internalFailure(err);
-      }
-      return { ok: true, teamId: existing.id, workerPermissionMode, reused: true };
-    }
-
-    const team = await deps.createActiveTeam(params.leadSessionId);
+  async function startTeam(params: OrcaStartTeamParams, assertCurrent?: () => Promise<void>): Promise<OrcaStartTeamResult> {
+    let createdTeam: OrcaTeamSnapshot | undefined;
     try {
-      await activateLeadTeam({ leadSessionId: params.leadSessionId, teamId: team.id });
+      await assertCurrent?.();
+      const existing = await deps.getActiveTeamByLead(params.leadSessionId);
+      await assertCurrent?.();
+      const workerPermissionMode = workerPermissionModeForCreate(params.workerPermissionMode);
+      if (existing) {
+        await activateLeadTeam({ leadSessionId: params.leadSessionId, teamId: existing.id }, assertCurrent);
+        return { ok: true, teamId: existing.id, workerPermissionMode, reused: true };
+      }
+      createdTeam = await deps.createActiveTeam(params.leadSessionId);
+      await activateLeadTeam({ leadSessionId: params.leadSessionId, teamId: createdTeam.id }, assertCurrent);
+      return { ok: true, teamId: createdTeam.id, workerPermissionMode };
     } catch (err) {
-      return failCreatedTeamOnly({ teamId: team.id, leadSessionId: params.leadSessionId, err });
+      return createdTeam
+        ? failCreatedTeamOnly({ teamId: createdTeam.id, leadSessionId: params.leadSessionId, err })
+        : internalFailure(err);
     }
-    return { ok: true, teamId: team.id, workerPermissionMode };
   }
 
-  async function enableTeam(params: OrcaEnableTeamParams): Promise<OrcaEnableTeamResult> {
-    const workerPermissionMode = workerPermissionModeForCreate(params.workerPermissionMode);
-    const normalized = normalizeEnableParams(params);
-    const validationFailure = validateEnableParams(normalized);
-    if (validationFailure) return validationFailure;
-
-    const existing = await deps.getActiveTeamByLead(params.leadSessionId);
-    if (existing) {
-      return {
-        ok: false,
-        errorCode: 'ALREADY_EXISTS',
-        message: `lead session already has active orca team ${existing.id}`,
-      };
-    }
-
-    const team = await deps.createActiveTeam(params.leadSessionId);
-    const created = await deps.createWorkerInTeam({
-      ...normalized,
-      teamId: team.id,
-      workerPermissionMode,
-    });
-    if (!created.ok) {
-      return failCreatedTeam({
-        teamId: team.id,
-        leadSessionId: params.leadSessionId,
-        failure: created,
-      });
-    }
-
+  async function enableTeam(params: OrcaEnableTeamParams, assertCurrent?: () => Promise<void>): Promise<OrcaEnableTeamResult> {
+    let team: OrcaTeamSnapshot | undefined;
+    let created: Extract<OrcaWorkerCreationResult, { ok: true }> | undefined;
     let leadVendorOptionsSet = false;
     try {
+      await assertCurrent?.();
+      const normalized = normalizeEnableParams(params);
+      const validationFailure = validateEnableParams(normalized);
+      if (validationFailure) return validationFailure;
+      const existing = await deps.getActiveTeamByLead(params.leadSessionId);
+      await assertCurrent?.();
+      if (existing) return { ok: false, errorCode: 'ALREADY_EXISTS', message: `lead session already has active orca team ${existing.id}` };
+      const workerPermissionMode = workerPermissionModeForCreate(params.workerPermissionMode);
+      team = await deps.createActiveTeam(params.leadSessionId);
+      await assertCurrent?.();
+      const request = { ...normalized, teamId: team.id, workerPermissionMode };
+      const result = await (assertCurrent ? deps.createWorkerInTeam(request, assertCurrent) : deps.createWorkerInTeam(request));
+      if (!result.ok) return failCreatedTeam({ teamId: team.id, leadSessionId: params.leadSessionId, failure: result });
+      created = result;
+      await assertCurrent?.();
       await deps.setSessionOrcaRole(params.leadSessionId, 'lead');
+      await assertCurrent?.();
       deps.clearKnownNonOrcaSession(params.leadSessionId);
-      await deps.setLeadVendorOptions({
-        leadSessionId: params.leadSessionId,
-        teamId: team.id,
-        workerId: created.workerId,
-        workerSessionId: created.workerSessionId,
-      });
+      await deps.setLeadVendorOptions({ leadSessionId: params.leadSessionId, teamId: team.id,
+        workerId: created.workerId, workerSessionId: created.workerSessionId });
       leadVendorOptionsSet = true;
-    } catch (err) {
-      return failCreatedTeam({
-        teamId: team.id,
-        leadSessionId: params.leadSessionId,
-        workerId: created.workerId,
-        workerSessionId: created.workerSessionId,
-        clearLeadVendorOptions: leadVendorOptionsSet,
-        err,
-      });
-    }
-
-    let dispatchResult: DispatchWorkerTaskResult | undefined;
-    if (normalized.initialTask) {
-      dispatchResult = await dispatchInitialTask({
-        workerSessionId: created.workerSessionId,
-        message: normalized.initialTask,
-        context: `enable_collab_mode/${created.workerSessionId}/delegate_task`,
-      });
-    } else {
-      try {
-        await deps.sendWorkerReadyPlaceholder({
-          workerSessionId: created.workerSessionId,
-          agentKind: created.resolved.agent,
-          entrypoint: 'enable_collab_mode',
-          context: `enable_collab_mode/${created.workerSessionId}/worker-ready-placeholder`,
-        });
-      } catch (err) {
-        return failCreatedTeam({
-          teamId: team.id,
-          leadSessionId: params.leadSessionId,
-          workerId: created.workerId,
-          workerSessionId: created.workerSessionId,
-          clearLeadVendorOptions: true,
-          err,
-        });
+      await assertCurrent?.();
+      const dispatchResult = normalized.initialTask
+        ? await dispatchInitialTask({ workerSessionId: created.workerSessionId, message: normalized.initialTask,
+            context: `enable_collab_mode/${created.workerSessionId}/delegate_task` }, assertCurrent)
+        : undefined;
+      if (!normalized.initialTask) {
+        const ready = { workerSessionId: created.workerSessionId, agentKind: created.resolved.agent,
+          entrypoint: 'enable_collab_mode' as const, context: `enable_collab_mode/${created.workerSessionId}/worker-ready-placeholder` };
+        await (assertCurrent ? deps.sendWorkerReadyPlaceholder(ready, assertCurrent) : deps.sendWorkerReadyPlaceholder(ready));
       }
+      await assertCurrent?.();
+      deps.broadcastSessionCreated(created.workerSessionId);
+      deps.broadcastOrcaWorkerChanged(params.leadSessionId);
+      return {
+        ok: true, teamId: team.id, workerSessionId: created.workerSessionId, workerId: created.workerId,
+        dispatched: dispatchResult?.dispatched ?? false, workerPermissionMode,
+        ...(dispatchResult ? { dispatchOutcome: dispatchResult.dispatchOutcome } : {}),
+      };
+    } catch (err) {
+      return team ? failCreatedTeam({ teamId: team.id, leadSessionId: params.leadSessionId,
+        workerId: created?.workerId, workerSessionId: created?.workerSessionId,
+        clearLeadVendorOptions: leadVendorOptionsSet, err }) : internalFailure(err);
     }
-
-    deps.broadcastSessionCreated(created.workerSessionId);
-    deps.broadcastOrcaWorkerChanged(params.leadSessionId);
-    return {
-      ok: true,
-      teamId: team.id,
-      workerSessionId: created.workerSessionId,
-      workerId: created.workerId,
-      dispatched: dispatchResult?.dispatched ?? false,
-      workerPermissionMode,
-      ...(dispatchResult ? { dispatchOutcome: dispatchResult.dispatchOutcome } : {}),
-    };
   }
 
   return {

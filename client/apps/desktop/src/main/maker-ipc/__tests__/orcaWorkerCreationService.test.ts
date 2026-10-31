@@ -205,6 +205,40 @@ function createDeps(overrides: Partial<OrcaWorkerCreationDeps> = {}) {
 }
 
 describe('OrcaWorkerCreationService', () => {
+  it('D1943 rejects authority revoked during bootstrap and compensates the new Worker', async () => {
+    let current = true;
+    const { service, deps } = createDeps({
+      bootstrapSession: vi.fn(async (opts) => {
+        current = false;
+        return { session: { id: opts.id!, agentKind: opts.agentKind }, didInjectOrcaInstructions: true, didInjectProjectContext: false };
+      }),
+    });
+    const result = await service.createWorker(
+      { leadSessionId: 'lead-1', agent: 'codex', role: 'developer', label: 'revoked' },
+      async () => { if (!current) throw new Error('account changed'); },
+    );
+    expect(result).toMatchObject({ ok: false, message: 'account changed' });
+    expect(deps.addOrUpdateWorker).not.toHaveBeenCalled();
+    expect(deps.closeWorkerSession).toHaveBeenCalledWith(WORKER_SESSION_ID);
+    expect(deps.archiveWorkerSession).toHaveBeenCalledWith(WORKER_SESSION_ID);
+    expect(deps.releaseWorkerCreationReservation).toHaveBeenCalledOnce();
+  });
+
+  it('D1943 stops a Worker creation when its active team changes during catalog resolution', async () => {
+    let active = true;
+    const { service, deps } = createDeps({
+      getActiveTeamByLead: vi.fn(async () => active ? { id: 'team-1', leadSessionId: 'lead-1' } : null),
+      getProviderRoutingContext: vi.fn(async () => {
+        active = false;
+        return providerRoutingContext({ codex: [{ id: 'xd', name: 'XD', models: ['gpt-5.5'] }] });
+      }),
+    });
+    expect(await service.createWorker({ leadSessionId: 'lead-1', agent: 'codex', role: 'developer', label: 'ended' }))
+      .toMatchObject({ ok: false });
+    expect(deps.bootstrapSession).not.toHaveBeenCalled();
+    expect(deps.addOrUpdateWorker).not.toHaveBeenCalled();
+  });
+
   const workerStatus = (status: OrcaWorkerStatus): OrcaWorkerStatus => status;
 
   it('uses the canonical project helper and keeps reservation around worktree creation', async () => {
@@ -371,7 +405,7 @@ describe('OrcaWorkerCreationService', () => {
 
     expect(deps.addOrUpdateWorker).toHaveBeenCalledWith(expect.objectContaining({
       label: 'reviewer_1',
-    }));
+    }), expect.any(Function));
   });
 
   it('allows only one full create lifecycle for concurrent case-insensitive labels', async () => {
@@ -1504,7 +1538,7 @@ describe('OrcaWorkerCreationService', () => {
       label: 'reviewer',
       role: 'reviewer',
       focused: false,
-    }));
+    }), expect.any(Function));
     expect(calls).toEqual([
       `bootstrapSession:${WORKER_SESSION_ID}`,
       'addOrUpdateWorker:worker-1',

@@ -116,6 +116,71 @@ function createDeps(overrides: Partial<OrcaLifecycleDeps> = {}) {
 }
 
 describe('OrcaLifecycleService', () => {
+  it('D1943 carries the same authority into the creation and ready-message send lock', async () => {
+    let current = true;
+    const guard = vi.fn(async () => { if (!current) throw new Error('permission changed in send lock'); });
+    const { service, deps } = createDeps({
+      getActiveTeamByLead: vi.fn(async () => activeTeam()),
+      sendWorkerReadyPlaceholder: vi.fn(async (_params, assertCurrent) => { current = false; await assertCurrent?.(); }),
+    });
+    await expect(service.createWorker({ leadSessionId: 'lead-1', agent: 'codex', role: 'developer', label: 'guarded' }, guard))
+      .resolves.toMatchObject({ ok: false, message: 'permission changed in send lock' });
+    expect(deps.createWorkerInTeam).toHaveBeenCalledWith(expect.any(Object), guard);
+    expect(deps.sendWorkerReadyPlaceholder).toHaveBeenCalledWith(expect.any(Object), guard);
+    expect(deps.rollbackCreatedWorker).toHaveBeenCalledOnce();
+    expect(deps.broadcastSessionCreated).not.toHaveBeenCalled();
+  });
+
+  it('D1943 carries authority into initial dispatch and does not turn revocation into a successful creation', async () => {
+    let current = true;
+    const guard = async () => { if (!current) throw new Error('initial dispatch revoked'); };
+    const { service, deps } = createDeps({
+      getActiveTeamByLead: vi.fn(async () => activeTeam()),
+      dispatchWorkerTask: vi.fn(async (_params, assertCurrent) => { current = false; await assertCurrent?.(); throw new Error('unreachable'); }),
+    });
+    await expect(service.createWorker({ leadSessionId: 'lead-1', agent: 'codex', role: 'developer', label: 'guarded', initialTask: 'task' }, guard))
+      .resolves.toMatchObject({ ok: false, message: 'initial dispatch revoked' });
+    expect(deps.dispatchWorkerTask).toHaveBeenCalledWith(expect.any(Object), guard);
+    expect(deps.rollbackCreatedWorker).toHaveBeenCalledOnce();
+    expect(deps.broadcastSessionCreated).not.toHaveBeenCalled();
+  });
+
+  it('D1943 rolls back the newly enabled team when authority changes during worker creation', async () => {
+    let current = true;
+    const { service, deps } = createDeps({ createWorkerInTeam: vi.fn(async () => { current = false; return createdWorker(); }) });
+    await expect(service.enableTeam({ leadSessionId: 'lead-1', workerAgent: 'codex', label: 'guarded' },
+      async () => { if (!current) throw new Error('enable revoked'); })).resolves.toMatchObject({ ok: false, message: 'enable revoked' });
+    expect(deps.rollbackCreatedWorker).toHaveBeenCalledOnce();
+    expect(deps.markTeamEnded).toHaveBeenCalledWith('team-1', 'failed');
+    expect(deps.setLeadVendorOptions).not.toHaveBeenCalled();
+    expect(deps.sendWorkerReadyPlaceholder).not.toHaveBeenCalled();
+  });
+  it('D1943 rolls back creation when authority is revoked before the ready placeholder', async () => {
+    let current = true;
+    const { service, deps } = createDeps({
+      getActiveTeamByLead: vi.fn(async () => activeTeam()),
+      createWorkerInTeam: vi.fn(async () => { current = false; return createdWorker(); }),
+    });
+    const result = await service.createWorker(
+      { leadSessionId: 'lead-1', agent: 'codex', role: 'developer', label: 'revoked' },
+      async () => { if (!current) throw new Error('account changed'); },
+    );
+    expect(result).toMatchObject({ ok: false, message: 'account changed' });
+    expect(deps.sendWorkerReadyPlaceholder).not.toHaveBeenCalled();
+    expect(deps.rollbackCreatedWorker).toHaveBeenCalledWith({ workerId: 'worker-1', workerSessionId: 'worker-session-1' });
+    expect(deps.broadcastSessionCreated).not.toHaveBeenCalled();
+  });
+
+  it('D1943 checks start-team authority after lookup before writing preferences or team state', async () => {
+    let current = true;
+    const { service, deps } = createDeps({ getActiveTeamByLead: vi.fn(async () => { current = false; return null; }) });
+    const result = await service.startTeam({ leadSessionId: 'lead-1', workerPermissionMode: 'bypassPermissions' },
+      async () => { if (!current) throw new Error('account changed'); });
+    expect(result).toMatchObject({ ok: false });
+    expect(deps.setWorkerPermissionMode).not.toHaveBeenCalled();
+    expect(deps.createActiveTeam).not.toHaveBeenCalled();
+  });
+
   it('starts a team without creating a worker and refreshes lead state', async () => {
     const { calls, service } = createDeps();
 
