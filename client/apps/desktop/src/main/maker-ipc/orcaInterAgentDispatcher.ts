@@ -63,6 +63,7 @@ export interface DispatchOrcaInterAgentMessageParams {
   imagePaths?: string[];
   onAccepted?: () => void | Promise<void>;
   onAcceptedRollback?: () => void | Promise<void>;
+  onAcceptedCommit?: () => void | Promise<void>;
   meta: {
     source: string;
     context: string;
@@ -130,6 +131,7 @@ export interface OrcaInterAgentSendToSessionInternalParams {
   clientId: string;
   onAccepted?: () => void | Promise<void>;
   onAcceptedRollback?: () => void | Promise<void>;
+  onAcceptedCommit?: () => void | Promise<void>;
   origin?: AgentInputQueuedMessage['origin'];
 }
 
@@ -187,6 +189,7 @@ export interface OrcaInterAgentDispatcherDeps<TSessionMeta> {
 interface QueuedOrcaInterAgentAcceptedCallback {
   accepted: () => void | Promise<void>;
   rollback?: () => void | Promise<void>;
+  commit?: () => void | Promise<void>;
   didRun: boolean;
 }
 
@@ -199,6 +202,7 @@ export interface OrcaInterAgentDispatcher {
     clientId: string,
     accepted: () => void | Promise<void>,
     rollback?: () => void | Promise<void>,
+    commit?: () => void | Promise<void>,
   ) => void;
   runQueuedOrcaInterAgentAcceptedCallback: (
     sessionId: string,
@@ -226,10 +230,12 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
     clientId: string,
     accepted: () => void | Promise<void>,
     rollback?: () => void | Promise<void>,
+    commit?: () => void | Promise<void>,
   ): void => {
     queuedOrcaInterAgentAcceptedCallbacks.set(clientId, {
       accepted,
       rollback,
+      commit,
       didRun: false,
     });
   };
@@ -256,6 +262,9 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
     if (!callback) return;
     if (result.kind === 'session-dispatch' && result.dispatched) {
       queuedOrcaInterAgentAcceptedCallbacks.delete(clientId);
+      if (callback.didRun) {
+        await runAcceptedCallback(callback.commit, sessionId, clientId, log);
+      }
       return;
     }
     if (callback.didRun) {
@@ -314,6 +323,11 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
       acceptedDidRun = true;
       await params.onAccepted?.();
     };
+    const rollbackAcceptedForRequeue = async (): Promise<void> => {
+      if (!acceptedDidRun) return;
+      await runAcceptedRollback(params.onAcceptedRollback, params.targetSessionId, clientId, log);
+      acceptedDidRun = false;
+    };
     const failureResult = async (dispatchOutcome: CollabDispatchFailureOutcome): Promise<DispatchOrcaInterAgentMessageResult> => {
       if (acceptedDidRun) {
         await runAcceptedRollback(params.onAcceptedRollback, params.targetSessionId, clientId, log);
@@ -333,7 +347,7 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
       }));
     }
     const agentMessageTextWithImages = async (): Promise<UserMessage> => {
-      const text = await buildAgentMessageText();
+      const text = agentMessageText;
       if (imageFiles.length === 0) return { type: 'user', content: text };
       return { type: 'user', content: [
         { type: 'text', text },
@@ -374,7 +388,7 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
         ...(imageFiles.length ? { files: imageFiles } : {}),
       });
       if (params.onAccepted) {
-        registerQueuedOrcaInterAgentAcceptedCallback(clientId, params.onAccepted, params.onAcceptedRollback);
+        registerQueuedOrcaInterAgentAcceptedCallback(clientId, params.onAccepted, params.onAcceptedRollback, params.onAcceptedCommit);
       }
       deps.enqueueQueuedMessage(params.targetSessionId, queued);
       log.info(logEvent, {
@@ -442,7 +456,7 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
               // The coordinator already owns this exact clientId in a paused queue. Enqueuing
               // again would duplicate it; its later drain starts a turn, so register there.
               if (params.onAccepted) {
-                registerQueuedOrcaInterAgentAcceptedCallback(clientId, params.onAccepted, params.onAcceptedRollback);
+                registerQueuedOrcaInterAgentAcceptedCallback(clientId, params.onAccepted, params.onAcceptedRollback, params.onAcceptedCommit);
               }
               return {
                 ok: true,
@@ -485,9 +499,13 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
           onAccepted: runAccepted,
         });
         if (result.dispatched) {
+          if (acceptedDidRun) {
+            await runAcceptedCallback(params.onAcceptedCommit, params.targetSessionId, clientId, log);
+          }
           return { ok: true, mode: 'dispatched', clientId, dispatchOutcome: result.dispatchOutcome, ...dispatchReceipt };
         }
         if (result.dispatchOutcome.kind === 'host-send' && result.dispatchOutcome.code === 'SESSION_RUNNING') {
+          await rollbackAcceptedForRequeue();
           return enqueueQueuedMessage('orca inter-agent message queued after SESSION_RUNNING race');
         }
         return failureResult(result.dispatchOutcome);
@@ -500,6 +518,7 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
         clientId,
         onAccepted: runAccepted,
         onAcceptedRollback: params.onAcceptedRollback,
+        onAcceptedCommit: params.onAcceptedCommit,
         origin: {
           kind: 'orca',
           senderLabel: await resolveSenderLabel(),
@@ -507,6 +526,13 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
         },
       });
       if (result.ok) {
+        if (result.wakeKind === 'queued') {
+          // accepted 后仍可能因 SESSION_RUNNING 转入队列，先撤销这次临时副作用。
+          await rollbackAcceptedForRequeue();
+        }
+        if (result.wakeKind !== 'queued' && acceptedDidRun) {
+          await runAcceptedCallback(params.onAcceptedCommit, params.targetSessionId, clientId, log);
+        }
         return {
           ok: true,
           mode: result.wakeKind === 'queued' ? 'queued' : 'dispatched',
