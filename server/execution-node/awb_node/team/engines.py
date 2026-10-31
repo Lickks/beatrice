@@ -813,8 +813,7 @@ class CodexTurn(NativeConversation):
             "error", "mcpServer/elicitation/request")
 
     def _answer_server_request(self, req_id: Any, method: str, params: dict[str, Any]) -> None:
-        if self.req.chat_id and method in ("item/tool/requestUserInput", "mcpServer/elicitation/request",
-                                          "item/plan/requestApproval", "plan_review"):
+        if self.req.chat_id and method in ("item/tool/requestUserInput", "mcpServer/elicitation/request"):
             self._hold(req_id, method, {"id": req_id, "method": method, "params": params})
             return
         if method == "account/chatgptAuthTokens/refresh":

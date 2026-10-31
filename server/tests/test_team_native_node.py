@@ -116,6 +116,16 @@ def test_codex_scopes_requests_before_interaction_and_hides_auth_frames():
     assert 'SECRET' not in json.dumps(sink.raw)
 
 
+@pytest.mark.parametrize('method', ['item/plan/requestApproval', 'plan_review', 'item/unknown/request'])
+def test_codex_unknown_server_request_is_rejected_without_interaction(method):
+    obj, sink, sent = turn('codex')
+    obj._on_message({'id': 'unknown-request', 'method': method, 'params': {'threadId': 'thread-1'}})
+    assert len(sent) == 1
+    assert sent[0]['id'] == 'unknown-request' and sent[0]['error']['code'] == -32601
+    assert 'result' not in sent[0]
+    assert not obj._waiting() and sink.interactions == []
+
+
 @pytest.mark.parametrize('engine', ['claude', 'codex'])
 def test_cancel_releases_interactions(engine):
     obj, sink, sent = turn(engine)
