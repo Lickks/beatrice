@@ -37,6 +37,10 @@ interface PlanViewerCardProps {
    * plan happens to contain (e.g. `apps/desktop/src/...`) resolve correctly.
    */
   workingDir: string;
+  /** Embedded chats size the viewer against their own query container. */
+  sizing?: 'viewport' | 'container';
+  /** Remote Team plans must not resolve local paths or privileged protocols. */
+  allowPrivilegedLinks?: boolean;
   /**
    * FP-5: the non-minimized state the user was in before minimizing. The "+"
    * restore button uses this as its target instead of hard-coding 'expanded',
@@ -82,6 +86,8 @@ export function PlanViewerCard({
   pending,
   viewerState,
   workingDir,
+  sizing = 'viewport',
+  allowPrivilegedLinks = true,
   onCancel,
   lastExpandedState,
   onStateChange,
@@ -194,9 +200,13 @@ export function PlanViewerCard({
   //                   Card. Reserved ~260px covers Action Card (90px) +
   //                   WorkDir row + vertical gaps + body top padding so the
   //                   card stops just under the toolbar.
-  const cardHeightClass = viewerState === 'half'
-    ? 'h-[280px]'
-    : 'h-[calc(100vh-260px)] min-h-[320px]';
+  const cardHeightClass = sizing === 'container'
+    ? viewerState === 'half'
+      ? 'h-[min(280px,45cqh)] min-h-0'
+      : 'h-[55cqh] min-h-0'
+    : viewerState === 'half'
+      ? 'h-[280px]'
+      : 'h-[calc(100vh-260px)] min-h-[320px]';
 
   const handleScrollToAnchor = (id: string) => {
     // Scope the lookup to this card's content column so multiple plan
@@ -375,6 +385,7 @@ export function PlanViewerCard({
             <MarkdownRenderer
               workingDir={workingDir}
               content={pending.plan}
+              allowPrivilegedLinks={allowPrivilegedLinks}
             />
           </div>
         </div>

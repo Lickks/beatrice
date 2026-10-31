@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AskUserQuestionPrompt } from '@/components/new-chat/AskUserQuestionPrompt';
 import { PlanActionCard } from '@/components/new-chat/PlanActionCard';
+import { PlanViewerCard } from '@/components/new-chat/PlanViewerCard';
+import type { PlanViewerState } from '@/lib/makerChatStore';
 import type { ComponentProps } from 'react';
 import { teamApi, decodeTeamError } from '../api';
 import { useTeamEvents } from '../events';
-import { ReplyMarkdown } from './ChatRunSteps';
 import { conversationCommand } from './conversationCommands';
 
 interface Interaction {
@@ -27,8 +28,6 @@ export function TeamConversationInteractions({ chatId, engine, onChanged }: { ch
   }
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [viewer, setViewer] = useState<'expanded' | 'minimized'>('expanded');
-  const [draft, setDraft] = useState<ComponentProps<typeof AskUserQuestionPrompt>['draft']>(null);
   const load = useCallback(async () => {
     const owner = lifecycle.current;
     if (!owner.active || owner.chatId !== chatId || owner.replying) return;
@@ -72,10 +71,9 @@ export function TeamConversationInteractions({ chatId, engine, onChanged }: { ch
   const questions = (input?.questions ?? []) as ComponentProps<typeof AskUserQuestionPrompt>['pending']['questions'];
   return <div className="mb-2 flex flex-col gap-2">
     {error && <p className="text-13 text-[var(--text-secondary)]">{error}</p>}
-    {pending && kind === 'ask_user_question' && <AskUserQuestionPrompt
-      key={`${pending.id}:${attempt}`}
+    {pending && kind === 'ask_user_question' && <TeamQuestionPrompt
+      key={`${chatId}:${pending.generation}:${pending.id}:${attempt}`}
       pending={{ requestId: String(pending.request_id), questions }}
-      viewerState={viewer} onViewerStateChange={setViewer} draft={draft} onDraftChange={setDraft}
       onAnswer={(_id, answers) => {
         if (engine === 'codex') {
           const native = Object.fromEntries(questions.map((question, index) => {
@@ -89,9 +87,59 @@ export function TeamConversationInteractions({ chatId, engine, onChanged }: { ch
         } else void reply({ kind: 'ask_user_question', answers });
       }}
     />}
-    {pending && kind === 'plan_review' && <div key={`${pending.id}:${attempt}`}>
-      <ReplyMarkdown content={String(input?.plan ?? request?.plan ?? '')} />
-      <PlanActionCard requestId={String(pending.request_id)} onRespond={(_id, approved, feedback) => void reply({ kind: 'plan_review', behavior: approved ? 'allow' : 'deny', ...(feedback ? { reason: feedback } : {}) })} onCancel={() => void reply({ kind: 'plan_review', behavior: 'deny', dismissed: true })} />
-    </div>}
+    {pending && kind === 'plan_review' && <TeamPlanReview
+      key={`${chatId}:${pending.generation}:${pending.id}`}
+      requestId={String(pending.request_id)}
+      plan={String(input?.plan ?? request?.plan ?? '')}
+      attempt={attempt}
+      onReply={(response) => void reply(response)}
+    />}
+  </div>;
+}
+
+/** Question state is scoped to its chat/generation key, never a previous chat's draft. */
+function TeamQuestionPrompt({ pending, onAnswer }: Pick<ComponentProps<typeof AskUserQuestionPrompt>, 'pending' | 'onAnswer'>) {
+  const [viewer, setViewer] = useState<'expanded' | 'minimized'>('expanded');
+  const [draft, setDraft] = useState<ComponentProps<typeof AskUserQuestionPrompt>['draft']>(null);
+  return <AskUserQuestionPrompt pending={pending} onAnswer={onAnswer}
+    viewerState={viewer} onViewerStateChange={setViewer} draft={draft} onDraftChange={setDraft} />;
+}
+
+/** Keep drafts with the native interaction, including across a failed command retry. */
+function TeamPlanReview({ requestId, plan, attempt, onReply }: {
+  requestId: string;
+  plan: string;
+  attempt: number;
+  onReply: (response: Record<string, unknown>) => void;
+}) {
+  const [viewerState, setViewerState] = useState<PlanViewerState>('expanded');
+  const [lastExpandedState, setLastExpandedState] = useState<'expanded' | 'half' | 'edit'>('expanded');
+  const [editedPlan, setEditedPlan] = useState<string | null>(null);
+  const cancel = () => onReply({ kind: 'plan_review', behavior: 'deny', dismissed: true });
+  return <div className="flex min-h-0 flex-col gap-2">
+    <PlanViewerCard
+      pending={{ requestId, plan: editedPlan ?? plan, planFilePath: '' }}
+      workingDir=""
+      sizing="container"
+      allowPrivilegedLinks={false}
+      viewerState={viewerState}
+      lastExpandedState={lastExpandedState}
+      onStateChange={(next) => {
+        setViewerState(next);
+        if (next !== 'minimized') setLastExpandedState(next);
+      }}
+      onPlanContentChange={(_id, _path, content) => setEditedPlan(content)}
+      onCancel={cancel}
+    />
+    <PlanActionCard
+      key={attempt}
+      requestId={requestId}
+      onRespond={(_id, approved, feedback) => onReply({
+        kind: 'plan_review', behavior: approved ? 'allow' : 'deny',
+        ...(feedback ? { reason: feedback } : {}),
+        ...(editedPlan !== null ? { editedPlan } : {}),
+      })}
+      onCancel={cancel}
+    />
   </div>;
 }
