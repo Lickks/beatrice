@@ -149,6 +149,42 @@ class SnapshotExportTests(unittest.TestCase):
                                    {**self.command, "history_snapshots": [snapshot]})
         self.assertFalse((target / ".git").exists())
 
+    def test_history_import_preserves_exact_safe_versions_across_engines_and_resources(self):
+        secret = "secret-source-token"
+        secret_path = self.source / ".env"
+        secret_path.write_text(secret, encoding="utf-8")
+        snapshots = [self.command["anchor"]["file_snapshot"]]
+        (self.source / "hello.txt").write_bytes(b"second snapshot\n")
+        newer = savepoints.capture(self.source, self.op, session_id="team-chat-source",
+                                  kind="after-edit", anchor="native-turn:second:after")
+        snapshots.append({"session_id": "team-chat-source", "run_id": "run-selected",
+                          "anchor_id": "native-turn:second:after", "commit": newer["commit"]})
+        head = git(self.source, "rev-parse", "HEAD")
+        refs = git(self.source, "show-ref")
+        index = (self.source / ".git" / "index").read_bytes()
+        secret_oid = git(self.source, "hash-object", ".env").decode().strip()
+        for engine in ("claude-code", "codex"):
+            for resource in ("git", "dir", "ssh", "scratch"):
+                with self.subTest(engine=engine, resource=resource):
+                    target = self.source.parent / f"history-{engine}-{resource}"
+                    target.mkdir()
+                    result = fork.inherit_snapshots(self.source, target, self.op,
+                        {**self.payload, "engine": engine, "workspace": {"type": resource}},
+                        {**self.command, "history_snapshots": snapshots})
+                    for mapping, expected in zip(result, (b"selected\n", b"second snapshot\n"), strict=True):
+                        registered = mapping["target"]
+                        self.assertEqual(registered["session_id"], "team-chat-" + self.command["target_chat_id"])
+                        self.assertEqual(git(target, "show", registered["commit"] + ":hello.txt"), expected)
+                        self.assertEqual(git(target, "ls-tree", "--name-only", registered["commit"]), b"hello.txt\n")
+                    self.assertNotEqual(subprocess.run(["git", "-C", str(target), "cat-file", "-e", secret_oid],
+                                                       capture_output=True).returncode, 0)
+                    self.assertEqual(git(target, "for-each-ref", "--format=%(refname)").decode().strip(),
+                                     savepoints.REF_NAMESPACE + result[0]["target"]["session_id"])
+                    self.assertEqual(git(self.source, "rev-parse", "HEAD"), head)
+                    self.assertEqual(git(self.source, "show-ref"), refs)
+                    self.assertEqual((self.source / ".git" / "index").read_bytes(), index)
+                    self.assertEqual((self.source / "hello.txt").read_bytes(), b"second snapshot\n")
+
     def test_snapshot_budget_rejects_before_loading_blob(self):
         entries = [(("huge.bin",), "a" * 40, 0o644)]
         with patch.object(savepoints, "_run_ok", return_value=str(fork._MAX_FILE_BYTES + 1).encode()) as run:
@@ -186,13 +222,14 @@ class TreeSafetyTests(unittest.TestCase):
         raw = b"".join(f"100644 blob {oid}\t{name}\0".encode() for name in names)
         self.assertEqual(fork._snapshot_entries(raw), [(("ok.txt",), oid, 0o644)])
 
-    def test_shared_projects_keep_original_prepared_without_preparer_or_identity(self):
-        for kind in ("git", "dir", "ssh"):
-            prepared = {"cwd": "project-cwd", "workspace": object()}
-            with patch.object(fork, "_identity", side_effect=AssertionError("identity not needed")):
-                result = fork.prepare_fork_workspace(op=None, payload={"workspace": {"type": kind}},
-                    command={}, source_prepared=prepared, prepare_workspace=lambda *a: self.fail("unexpected prepare"))
-            self.assertIs(result, prepared)
+    def test_all_resources_require_operator_identity_before_preparing_target(self):
+        for kind in ("scratch", "git", "dir", "ssh"):
+            with self.subTest(kind=kind), \
+                    patch.object(fork, "_identity", side_effect=fork.ForkWorkspaceError("identity required")):
+                with self.assertRaisesRegex(fork.ForkWorkspaceError, "identity required"):
+                    fork.prepare_fork_workspace(op=None, payload={"chat_id": "source", "workspace": {"type": kind}},
+                        command={"target_chat_id": "target"}, source_prepared={"cwd": "source"},
+                        prepare_workspace=lambda *a: self.fail("must validate identity before preparing"))
 
     def test_windows_requires_real_posix_identity_for_filesystem_boundary(self):
         if os.name != "nt":
@@ -221,7 +258,10 @@ class PosixForkTests(unittest.TestCase):
         self.calls.append(payload)
         path = self.root / payload["workspace"]["workspace"]
         path.mkdir(exist_ok=True)
-        return {"cwd": str(path), "workspace": SimpleNamespace(path=str(path))}
+        prepared = {"cwd": str(path), "workspace": SimpleNamespace(path=str(path))}
+        if payload["workspace"]["type"] == "ssh":
+            prepared["ssh"] = payload["workspace"]["ssh"]
+        return prepared
 
     def perform(self):
         return fork.prepare_fork_workspace(op=self.op, payload=self.payload, command=self.command,
@@ -279,6 +319,122 @@ class PosixForkTests(unittest.TestCase):
         self.assertEqual((target / "x.txt").read_bytes(), b"selected")
         self.assertFalse((target / ".git").exists())
         self.assertEqual((self.source / "x.txt").read_bytes(), b"current")
+
+    def test_resource_and_engine_matrix_exports_independent_current_or_exact_snapshot(self):
+        for engine in ("claude-code", "codex"):
+            for kind in ("scratch", "git", "dir", "ssh"):
+                for is_git in (False, True):
+                    with self.subTest(engine=engine, kind=kind, is_git=is_git):
+                        label = f"{engine}-{kind}-{int(is_git)}"
+                        # Git repos/worktrees may be nested below the assigned workspace.
+                        source = self.root / label / "repo" if kind == "git" else self.root / label
+                        source.mkdir(parents=True)
+                        (source / "hello.txt").write_bytes(b"selected")
+                        (source / ".env").write_bytes(b"secret")
+                        ssh = {"host_id": "server-1", "remote_path": "/external/do-not-write"}
+                        self.payload = {"chat_id": "source", "engine": engine, "run_id": "run-source",
+                                        "workspace": {"type": kind, "workspace": label}}
+                        if kind == "ssh":
+                            self.payload["workspace"]["ssh"] = ssh
+                        self.prepared = {"cwd": str(source), "workspace": SimpleNamespace(path=str(source))}
+                        if kind == "ssh":
+                            self.prepared["ssh"] = ssh
+                        self.command = {"target_chat_id": label, "anchor": {"run_id": "run-source"}}
+                        head = index = refs = None
+                        if is_git:
+                            git(source, "init", "-q")
+                            captured = savepoints.capture(source, self.op, session_id="team-chat-source",
+                                                          kind="turn-start", anchor="run-source")
+                            self.command["anchor"]["file_snapshot"] = {"session_id": "team-chat-source",
+                                "run_id": "run-source", "commit": captured["commit"]}
+                            (source / "hello.txt").write_bytes(b"current")
+                            (source / "later.txt").write_bytes(b"later")
+                            git(source, "add", "later.txt")
+                            head = git(source, "symbolic-ref", "HEAD")
+                            index = (source / ".git" / "index").read_bytes()
+                            refs = git(source, "show-ref")
+                        result = self.perform()
+                        target = Path(result["cwd"])
+                        self.assertNotEqual(target, source)
+                        self.assertEqual(result["workspace"].path, str(target))
+                        self.assertEqual(result["workspace_spec"], self.calls[-1]["workspace"])
+                        self.assertEqual(result["workspace_spec"]["type"], "ssh" if kind == "ssh" else "scratch")
+                        self.assertEqual(result["file_state"], "snapshot" if is_git else "current")
+                        self.assertEqual((target / "hello.txt").read_bytes(), b"selected")
+                        self.assertFalse((target / ".env").exists())
+                        self.assertFalse((target / ".git").exists())
+                        self.assertFalse((target / "later.txt").exists())
+                        self.assertEqual(result.get("ssh"), ssh if kind == "ssh" else None)
+                        (target / "hello.txt").write_bytes(b"fork change")
+                        self.assertEqual((source / "hello.txt").read_bytes(), b"current" if is_git else b"selected")
+                        if is_git:
+                            self.assertEqual(git(source, "symbolic-ref", "HEAD"), head)
+                            self.assertEqual((source / ".git" / "index").read_bytes(), index)
+                            self.assertEqual(git(source, "show-ref"), refs)
+                        info = (target / "hello.txt").stat()
+                        self.assertEqual((info.st_uid, info.st_gid), (self.op.unix_uid, self.op.unix_gid))
+                        self.assertEqual(info.st_mode & 0o777, 0o644)
+
+    def test_git_source_without_selected_snapshot_fails_before_preparing(self):
+        git(self.source, "init", "-q")
+        with self.assertRaisesRegex(fork.ForkWorkspaceError, "no selected file snapshot"):
+            self.perform()
+        self.assertEqual(self.calls, [])
+
+    def test_source_outside_workspace_or_through_symlink_is_refused(self):
+        outside = self.personal / "outside"
+        outside.mkdir()
+        (outside / "private.txt").write_bytes(b"private")
+        for source in (outside, self.root / "linked"):
+            if source.parent == self.root:
+                source.symlink_to(outside, target_is_directory=True)
+            self.prepared["cwd"] = str(source)
+            with self.subTest(source=source), self.assertRaises(fork.ForkWorkspaceError):
+                self.perform()
+        self.assertEqual(self.calls, [])
+        self.assertEqual((outside / "private.txt").read_bytes(), b"private")
+
+    @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() == 0, "requires root to verify operator access")
+    def test_root_export_is_readable_and_writable_as_operator(self):
+        import pwd
+
+        account = pwd.getpwnam("nobody")
+        uid, gid = account.pw_uid, account.pw_gid
+        self.op = SimpleNamespace(personal_root=str(self.personal), name=account.pw_name,
+                                  unix_user=account.pw_name, unix_uid=uid, unix_gid=gid,
+                                  home_dir=str(self.personal / "home"))
+        for directory in (self.personal, self.root, self.source):
+            os.chown(directory, uid, gid)
+            directory.chmod(0o700)
+        (self.source / "data.txt").write_bytes(b"operator data")
+        os.chown(self.source / "data.txt", uid, gid)
+
+        def prepare(op, payload):
+            prepared = self.prepare(op, payload)
+            os.chown(prepared["cwd"], uid, gid)
+            return prepared
+
+        result = fork.prepare_fork_workspace(op=self.op, payload=self.payload, command=self.command,
+                                             source_prepared=self.prepared, prepare_workspace=prepare)
+        target = Path(result["cwd"])
+        for entry, mode in ((target, 0o700), (target / "data.txt", 0o644)):
+            info = entry.stat()
+            self.assertEqual((info.st_uid, info.st_gid, info.st_mode & 0o777), (uid, gid, mode))
+
+        def demote():
+            os.setgroups([])
+            os.setgid(gid)
+            os.setuid(uid)
+
+        import sys
+
+        child = subprocess.run([sys.executable, "-I", "-c",
+            "from pathlib import Path; import sys; p=Path(sys.argv[1]); "
+            "assert p.read_bytes()==b'operator data'; p.write_bytes(b'operator wrote')", str(target / "data.txt")],
+            cwd="/", preexec_fn=demote, capture_output=True)
+        self.assertEqual(child.returncode, 0, child.stderr.decode())
+        self.assertEqual((target / "data.txt").read_bytes(), b"operator wrote")
+        self.assertEqual((self.source / "data.txt").read_bytes(), b"operator data")
 
     def test_foreign_owner_and_wrong_target_are_refused(self):
         with self.assertRaises(fork.ForkWorkspaceError):

@@ -1,8 +1,9 @@
-"""Prepare an independent scratch fork without restoring the source workspace.
+"""Export independent conversation workspaces and safe registered history.
 
-The command/anchor must come from the control plane. Project workspaces retain
-shared-directory semantics. Scratch forks export a registered savepoint, or copy
-the current files of a non-git workspace and report ``file_state='current'``.
+The command/anchor must come from the control plane. Every resource forks into
+an operator-owned workspace; SSH keeps its connection configuration while only
+the Server scratch files are exported. Git exports the selected savepoint and
+non-git sources report ``file_state='current'``.
 """
 from __future__ import annotations
 
@@ -306,12 +307,13 @@ def prepare_fork_workspace(*, op: Any, payload: dict[str, Any], command: dict[st
     """Return target ``cwd/workspace/file_state`` for a trusted CP fork command.
 
     Existing nonempty targets are refused, including retries after partial export;
-    no cleanup ever deletes a target's existing data. Non-scratch projects return
-    the original prepared dictionary, with their shared-directory semantics.
+    no cleanup ever deletes a target's existing data. ``workspace_spec`` is the
+    persisted dispatch override for the target conversation.
     """
     spec = payload.get("workspace") or {}
-    if (spec.get("type") or "scratch") != "scratch":
-        return source_prepared
+    kind = spec.get("type") or "scratch"
+    if kind not in ("scratch", "git", "dir", "ssh"):
+        raise ForkWorkspaceError("unsupported fork resource")
     target_id = command.get("target_chat_id")
     if (not isinstance(target_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", target_id) or
             target_id == payload.get("chat_id")):
@@ -321,14 +323,23 @@ def prepare_fork_workspace(*, op: Any, payload: dict[str, Any], command: dict[st
     source = Path(source_prepared["cwd"])
     name = "team-chat-" + target_id[-12:]
     target = root / name
-    if source.parent != root or source == target:
-        raise ForkWorkspaceError("scratch source must be a separate operator workspace")
+    try:
+        relative = source.relative_to(root)
+    except ValueError as error:
+        raise ForkWorkspaceError("source must belong to the operator workspaces") from error
+    if (not relative.parts or any(part in (".", "..") for part in relative.parts) or
+            _private(relative.parts) or source == target or target in source.parents):
+        raise ForkWorkspaceError("source must be a separate operator workspace")
     root_fd = _open_absolute(root)
     source_fd = target_fd = None
     try:
         _owned(os.fstat(root_fd), uid, gid)
-        source_fd = os.open(source.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
-        _owned(os.fstat(source_fd), uid, gid)
+        source_fd = os.dup(root_fd)
+        for part in relative.parts:
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=source_fd)
+            os.close(source_fd)
+            source_fd = child
+            _owned(os.fstat(source_fd), uid, gid)
         anchor = command.get("anchor") or {}
         entries = None
         if anchor.get("file_snapshot") is not None:
@@ -340,7 +351,7 @@ def prepare_fork_workspace(*, op: Any, payload: dict[str, Any], command: dict[st
                 if error.code != "not_a_git_repo":
                     raise
             else:
-                raise ForkWorkspaceError("git scratch fork has no selected file snapshot")
+                raise ForkWorkspaceError("git fork has no selected file snapshot")
         # Check before invoking the injected preparer as well as after it.
         try:
             existing = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
@@ -353,20 +364,26 @@ def prepare_fork_workspace(*, op: Any, payload: dict[str, Any], command: dict[st
                     raise ForkWorkspaceError("target workspace is not empty", "fork_workspace_not_empty")
             finally:
                 os.close(existing)
-        target_payload = {**payload, "chat_id": target_id,
-                          "workspace": {**spec, "workspace": name}}
+        workspace_spec = {"type": "ssh" if kind == "ssh" else "scratch", "workspace": name}
+        if kind == "ssh":
+            workspace_spec["ssh"] = dict(spec.get("ssh") or {})
+        target_payload = {**payload, "chat_id": target_id, "workspace": workspace_spec}
         prepared = prepare_workspace(op, target_payload)
-        if Path(prepared["cwd"]) != target or prepared.get("ssh"):
-            raise ForkWorkspaceError("prepared target is outside the assigned scratch workspace")
+        if (Path(prepared["cwd"]) != target or
+                (kind != "ssh" and prepared.get("ssh")) or
+                (kind == "ssh" and prepared.get("ssh") != workspace_spec["ssh"])):
+            raise ForkWorkspaceError("prepared target does not match the assigned workspace")
         target_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
         _owned(os.fstat(target_fd), uid, gid)
+        os.fchmod(target_fd, 0o700)
         if os.listdir(target_fd):
             raise ForkWorkspaceError("target workspace is not empty", "fork_workspace_not_empty")
         if entries is None:
             _copy_current(source_fd, target_fd, uid, gid)
         else:
             _export_snapshot(source, op, target_fd, entries, uid, gid)
-        return {**prepared, "file_state": "current" if entries is None else "snapshot"}
+        return {**prepared, "workspace_spec": workspace_spec,
+                "file_state": "current" if entries is None else "snapshot"}
     except (OSError, savepoints.SavepointError) as error:
         raise ForkWorkspaceError(str(error)) from error
     finally:
