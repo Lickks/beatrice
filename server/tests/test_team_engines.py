@@ -36,8 +36,11 @@ def req(**kw) -> TurnRequest:  # noqa: ANN003
 class FakeCcMgr:
     """最小 cc-mgr：hello / query/start / query/send / query/close，回放一轮 SDK 事件。"""
 
-    def __init__(self, *, steer_followup: bool = False, resume_error: bool = False) -> None:
+    def __init__(self, *, steer_followup: bool = False, resume_error: bool = False,
+                 partial_events: list[dict] | None = None) -> None:
         self.resume_error = resume_error
+        self.partial_events = partial_events or []
+        self.start_options: dict = {}
         self.tmp = tempfile.mkdtemp()
         self.path = Path(self.tmp) / "cc.sock"
         self.received: list[dict] = []
@@ -75,6 +78,7 @@ class FakeCcMgr:
                     continue
                 send({"type": "response", "id": msg["id"], "result": {"ok": True}})
                 if msg["method"] == "query/start":
+                    self.start_options = msg["params"].get("extraOptions", {})
                     event({"type": "system", "subtype": "init", "session_id": "sdk-123"})
                 if msg["method"] == "query/send":
                     sends += 1
@@ -84,6 +88,9 @@ class FakeCcMgr:
                                "session_id": "sdk-phantom", "usage": {}})
                         continue
                     if sends == 1:
+                        if self.start_options.get("includePartialMessages") is True:
+                            for partial in self.partial_events:
+                                event(partial)
                         send({"type": "request", "id": 900, "method": "approval/request",
                               "params": {"sessionId": "team-run1", "kind": "permission", "toolName": "Bash"}})
                         event({"type": "assistant", "message": {"content": [
@@ -117,6 +124,39 @@ def test_claude_turn_drives_ccmgr_and_collects_events() -> None:
     types = [m["type"] for m in sink.messages]
     assert types == ["text", "tool_use", "tool_result"] and sink.sessions == ["sdk-123"]
     assert any(m.get("method") == "query/close" for m in fake.received)
+
+
+def test_claude_chat_start_enables_partial_messages_and_preserves_stream_events() -> None:
+    partials = [
+        {"type": "stream_event", "uuid": "thinking-delta", "session_id": "sdk-123",
+         "parent_tool_use_id": None, "event": {"type": "content_block_delta", "index": 0,
+         "delta": {"type": "thinking_delta", "thinking": "思考" + "x" * 25000}}},
+        {"type": "stream_event", "uuid": "text-delta", "session_id": "sdk-123",
+         "parent_tool_use_id": None, "event": {"type": "content_block_delta", "index": 1,
+         "delta": {"type": "text_delta", "text": "增量正文"}}},
+        {"type": "stream_event", "uuid": "input-delta", "session_id": "sdk-123",
+         "parent_tool_use_id": None, "event": {"type": "content_block_delta", "index": 2,
+         "delta": {"type": "input_json_delta", "partial_json": '{"command":"pwd"}'}}},
+    ]
+
+    class NativeSink(Sink):
+        def __init__(self) -> None:
+            super().__init__()
+            self.raw: list[tuple[str, dict]] = []
+
+        def raw_event(self, event, *, direction="inbound") -> None:
+            self.raw.append((direction, event))
+
+    fake = FakeCcMgr(partial_events=partials)
+    sink = NativeSink()
+    request = req(chat_id="chat-1", extra_options={"includePartialMessages": False})
+    result = ClaudeTurn(ccmgr=fake, operator=SimpleNamespace(id="op"), req=request, sink=sink).run()
+    start = next(m for m in fake.received if m.get("method") == "query/start")["params"]
+    assert start["extraOptions"]["includePartialMessages"] is True
+    inbound = [event for direction, event in sink.raw if direction == "inbound"]
+    assert [event for event in inbound if event.get("type") == "stream_event"] == partials
+    assert inbound.index(partials[-1]) < next(i for i, event in enumerate(inbound) if event.get("type") == "result")
+    assert result.failure_reason is None and result.output == "final"
 
 
 def test_claude_steer_waits_for_followup_result() -> None:
