@@ -617,9 +617,17 @@ class CodexTurn(NativeConversation):
         self._last_activity_what = "turn/start"
         self._turn_started_at: float | None = None
         self._progress_seen = False
+        self._proposed_plan: str | None = None
+        self._completed_turns: set[str] = set()
+        self._turn_usage: dict[str, dict[str, int]] = {}
+        self._plan_followup: tuple[str, str] | None = None
+        self._plan_wake = threading.Event()
+        self._stopping = threading.Event()
 
     def _send(self, payload: dict[str, Any]) -> None:
         with self._send_lock:
+            if payload.get("method") == "turn/start" and self._stopping.is_set():
+                raise EngineError("stopped", "cancelled")
             self._ws.send(json.dumps(payload, ensure_ascii=False))
         if "method" not in payload and payload.get("id") in self._native_server_requests:
             self._native_server_requests.discard(payload["id"])
@@ -670,6 +678,10 @@ class CodexTurn(NativeConversation):
                 thread = (msg.get("result") or {}).get("thread") or {}
                 if called in ("thread/start", "thread/resume", "thread/fork") and thread.get("id"):
                     self._thread_id = str(thread["id"])
+                if called == "turn/start":
+                    turn_id = str(((msg.get("result") or {}).get("turn") or {}).get("id") or "")
+                    if turn_id and turn_id not in self._completed_turns:
+                        self._turn_id = turn_id
                 self._raw(_conversation_frame(msg))
             entry = self._pending.pop(msg.get("id"), None)
             if entry is not None:
@@ -718,21 +730,43 @@ class CodexTurn(NativeConversation):
         if thread_id in self._descendants:
             return
         self._observe(str(method or ""), params)
-        if method == "item/completed":
-            self._handle_item(params.get("item") or {})
+        event_turn_id = params.get("turnId") or (params.get("turn") or {}).get("id")
+        if self._done.is_set() or event_turn_id in self._completed_turns:
+            return
+        if method == "turn/started":
+            if event_turn_id:
+                self._turn_id = str(event_turn_id)
+        elif method == "item/completed":
+            if self._turn_id and event_turn_id not in (None, self._turn_id):
+                return
+            item = params.get("item") or {}
+            # Solo 的 proposed plan 是完整 plan item.text；checklist/delta 不构成提案。
+            if self.req.chat_id and thread_id == self._thread_id and item.get("type") == "plan" \
+                    and isinstance(item.get("text"), str):
+                self._proposed_plan = item["text"].strip() or None
+            self._handle_item(item)
         elif method == "thread/tokenUsage/updated":
             last = ((params.get("tokenUsage") or {}).get("last")) or {}
             if params.get("turnId") in (None, self._turn_id):
                 cached = int(last.get("cachedInputTokens") or 0)
-                self._usage["input_tokens"] += max(0, int(last.get("inputTokens") or 0) - cached)
-                self._usage["cache_read_tokens"] += cached
-                self._usage["cache_creation_tokens"] += int(last.get("cacheWriteInputTokens") or 0)
-                self._usage["output_tokens"] += int(last.get("outputTokens") or 0)
+                created = int(last.get("cacheWriteInputTokens") or 0)
+                snapshot = {"input_tokens": max(0, int(last.get("inputTokens") or 0) - cached - created),
+                            "cache_read_tokens": cached,
+                            "cache_creation_tokens": created,
+                            "output_tokens": int(last.get("outputTokens") or 0)}
+                key = str(event_turn_id or self._turn_id or "")
+                previous = self._turn_usage.get(key, {})
+                for name, value in snapshot.items():
+                    self._usage[name] += value - previous.get(name, 0)
+                self._turn_usage[key] = snapshot
         elif method == "turn/completed":
             turn = params.get("turn") or {}
-            if self._done.is_set() or (self._turn_id and turn.get("id") not in (None, self._turn_id)):
+            if self._turn_id and turn.get("id") not in (None, self._turn_id):
                 return
+            completed_id = str(turn.get("id") or self._turn_id or "")
+            self._completed_turns.add(completed_id)
             status = turn.get("status")
+            plan, self._proposed_plan = self._proposed_plan, None
             if status == "failed":
                 err = turn.get("error") or {}
                 text = str(err.get("message") or json.dumps(err, ensure_ascii=False))
@@ -741,6 +775,9 @@ class CodexTurn(NativeConversation):
                 self.sink.message("error", content=text[:4000])
             elif status == "interrupted":
                 self._result.interrupted = True
+            elif status == "completed" and plan and not self._stopping.is_set():
+                self._hold_plan(plan, completed_id)
+                return
             self._finish()
         elif method == "error":
             err = params.get("error") or {}
@@ -838,9 +875,12 @@ class CodexTurn(NativeConversation):
                     "error": {"code": -32601, "message": f"{method} unsupported in unattended run"}})
 
     def _finish(self) -> None:
+        if self._done.is_set():
+            return
         self._result.output = self._last_text
         self._result.usage = dict(self._usage)
         self._done.set()
+        self._plan_wake.set()
 
     def _fail(self, error: str, reason: str) -> None:
         if self._done.is_set():
@@ -880,6 +920,90 @@ class CodexTurn(NativeConversation):
         params["model"] = self.req.model
         return params
 
+    @staticmethod
+    def _host_plan(request: dict[str, Any]) -> bool:
+        return request.get("type") == "team_interaction_request" and request.get("kind") == "plan_review"
+
+    def _hold_plan(self, plan: str, turn_id: str) -> None:
+        # 宿主事件有独立类型和 ID 空间，绝不伪装 app-server 的 JSON-RPC request。
+        request_id = f"team-host:codex-plan-review:{uuid.uuid4()}"
+        request = {"type": "team_interaction_request", "request_id": request_id,
+                   "kind": "plan_review", "params": {"kind": "plan_review", "plan": plan,
+                   "threadId": self._thread_id, "turnId": turn_id}}
+        with self._interaction_lock:
+            if self._done.is_set() or self._stopping.is_set():
+                return
+            self._interactions[request_id] = request
+            self._raw(request)
+            self.sink.interaction(request_id, "plan_review", request, status="pending")
+
+    def reply(self, request_id: Any, response: Any) -> dict[str, Any]:
+        with self._interaction_lock:
+            request = self._interactions.get(request_id)
+            if request is None or not self._host_plan(request):
+                native = True
+            else:
+                native = False
+                if not isinstance(response, dict) or response.get("kind") != "plan_review" \
+                        or response.get("behavior") not in ("allow", "deny"):
+                    raise EngineError("invalid plan review decision", "invalid_interaction_response")
+                plan = request["params"]["plan"]
+                edited = str(response.get("editedPlan") or "").strip()
+                feedback = str(response.get("reason") or "").strip()
+                if response["behavior"] == "allow":
+                    text = "Implement the plan."
+                    if edited and edited != plan.strip():
+                        text += f" Follow this revised plan:\n\n{edited}"
+                    self._plan_followup = (text, "default")
+                elif not response.get("dismissed") and feedback and feedback not in {
+                    "no_listener_attached", "no_interaction_resolver", "interaction_resolver_error", "user_rejected"
+                }:
+                    self._plan_followup = (feedback, "plan")
+                else:
+                    self._finish()
+                self._interactions.pop(request_id)
+                self._raw({"type": "team_interaction_resolved", "request_id": request_id,
+                           "kind": "plan_review", "response": response}, "outbound")
+                self.sink.interaction(request_id, "plan_review", request, status="resolved")
+                self._last_activity = time.monotonic()
+                self._plan_wake.set()
+        if native:
+            return super().reply(request_id, response)
+        return {"session_id": self._result.session_id}
+
+    def _cancel_interactions(self) -> None:
+        with self._interaction_lock:
+            self._plan_followup = None
+            for request_id, request in list(self._interactions.items()):
+                if self._host_plan(request):
+                    self._interactions.pop(request_id)
+                    self._raw({"type": "team_interaction_resolved", "request_id": request_id,
+                               "kind": "plan_review", "response": {"kind": "plan_review", "behavior": "deny",
+                               "dismissed": True, "reason": "chat run cancelled"}}, "outbound")
+                    self.sink.interaction(request_id, "plan_review", request, status="resolved")
+        super()._cancel_interactions()
+        self._plan_wake.set()
+
+    def _waiting(self) -> bool:
+        with self._interaction_lock:
+            return bool(self._interactions) or self._plan_followup is not None
+
+    def _start_turn(self, text: str, mode: str | None = None) -> None:
+        self._turn_id = None
+        self._proposed_plan = None
+        self._last_text = ""
+        self._turn_started_at = None
+        self._progress_seen = False
+        self._last_activity = time.monotonic()
+        params: dict[str, Any] = {"threadId": self._thread_id, "input": [{"type": "text", "text": text}]}
+        if self.req.effort:
+            params["effort"] = self.req.effort
+        if mode:
+            params["collaborationMode"] = {"mode": mode, "settings": {"model": self.req.model,
+                "reasoning_effort": self.req.effort or None, "developer_instructions": None}}
+        # reader 在调用返回前就登记 turn ID，避免完成通知抢先抵达后被旧 ID 丢掉。
+        self._call("turn/start", params, 120)
+
     def _run_turn(self) -> None:
         self._call("initialize", {"clientInfo": {"name": "awb-team-runner", "version": "1"},
                                   "capabilities": {"experimentalApi": True}}, 30)
@@ -901,13 +1025,16 @@ class CodexTurn(NativeConversation):
             raise EngineError("codex returned no thread id")
         self._result.session_id = self._thread_id
         self.sink.session(self._thread_id)
-        turn_params: dict[str, Any] = {"threadId": self._thread_id, "input": [{"type": "text", "text": self.req.prompt}]}
-        if self.req.effort:
-            turn_params["effort"] = self.req.effort
-        started = self._call("turn/start", turn_params, 120)
-        self._turn_id = str(((started or {}).get("turn") or {}).get("id") or "") or None
-        self._last_activity = time.monotonic()
-        while not self._done.wait(1.0):
+        self._start_turn(self.req.prompt)
+        while not self._done.is_set():
+            self._plan_wake.wait(1.0)
+            with self._interaction_lock:
+                self._plan_wake.clear()
+                followup, self._plan_followup = self._plan_followup, None
+            if self._done.is_set() or self._stopping.is_set():
+                break
+            if followup:
+                self._start_turn(*followup)
             stalled = self._stalled()
             if stalled:
                 # 先记下停滞再打断：打断后回来的 turn/completed(interrupted) 不能把它改成「已停止」
@@ -988,8 +1115,11 @@ class CodexTurn(NativeConversation):
                 pass
 
     def interrupt(self) -> None:
+        with self._send_lock:
+            self._stopping.set()
         self._cancel_interactions()
-        self._interrupt_turn()
+        if self._turn_id not in self._completed_turns:
+            self._interrupt_turn()
         self._result.interrupted = True
         self._fail("stopped", "cancelled")
 

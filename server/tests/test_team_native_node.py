@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import queue
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -748,3 +749,251 @@ def test_codex_idle_control_uses_exact_native_turn_boundary(monkeypatch, first):
                                          'excludeTurns': True, 'cwd': '/w'})]
     assert result['session_id'] == 'actual-new-thread'
     assert not any(method == 'turn/start' for method, params in calls)
+
+
+class PlanAppServer:
+    """双向 JSON transport；run()、RPC correlation 和 reader 均走生产实现。"""
+    def __init__(self):
+        self.incoming = queue.Queue()
+        self.started = queue.Queue()
+        self.sent = []
+        self.next_turn = 0
+        self.eager_frames = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.incoming.put(None)
+
+    def recv(self):
+        while True:
+            value = self.incoming.get(timeout=5)
+            if value is None:
+                raise EOFError('closed')
+            if isinstance(value, threading.Event):
+                value.set()
+                continue
+            return value
+
+    def send(self, raw):
+        msg = json.loads(raw)
+        self.sent.append(msg)
+        method = msg.get('method')
+        if 'id' not in msg or not method:
+            return
+        result = {}
+        if method in ('thread/start', 'thread/resume'):
+            result = {'thread': {'id': 'thread-1'}}
+        elif method == 'turn/start':
+            self.next_turn += 1
+            result = {'turn': {'id': f'turn-{self.next_turn}'}}
+        self.incoming.put(json.dumps({'id': msg['id'], 'result': result}))
+        if method == 'turn/start':
+            self.note('turn/started', turn=result['turn'])
+            for frame in self.eager_frames:
+                self.incoming.put(json.dumps(frame))
+            self.started.put(msg)
+
+    def note(self, method, *, thread='thread-1', **params):
+        frame = {'method': method, 'params': {'threadId': thread, **params}}
+        self.incoming.put(json.dumps(frame))
+        return frame
+
+    def drain(self):
+        reached = threading.Event()
+        self.incoming.put(reached)
+        assert reached.wait(3), 'reader did not drain transport'
+
+    def complete(self, number=1, *, plan=None, text=None, status='completed', thread='thread-1'):
+        tid = f'turn-{number}'
+        if plan is not None:
+            self.note('item/completed', thread=thread, turnId=tid,
+                      item={'id': f'plan-{number}', 'type': 'plan', 'text': plan})
+        if text is not None:
+            self.note('item/completed', thread=thread, turnId=tid,
+                      item={'id': f'message-{number}', 'type': 'agentMessage', 'text': text})
+        self.note('turn/completed', thread=thread, turn={'id': tid, 'status': status})
+        self.drain()
+
+
+@pytest.fixture
+def codex_plan_run(monkeypatch):
+    from websockets.sync import client
+
+    runs = []
+
+    def start(*, resume=False, eager_frames=()):
+        req = TurnRequest(session_key='team-plan', cwd='/w', model='m', prompt='original task', brief='BRIEF',
+                          env={}, mcp_servers={}, chat_id='chat-1', resume_id='thread-1' if resume else None)
+        sink = Sink()
+        server = PlanAppServer()
+        server.eager_frames = eager_frames
+        monkeypatch.setattr(client, 'unix_connect', lambda *a, **kw: server)
+        obj = CodexTurn(codex=SimpleNamespace(ensure_daemon=lambda _: None, control_socket=lambda _: '/socket'),
+                        operator=SimpleNamespace(id='op'), req=req, sink=sink, shell_env={})
+        results = []
+        worker = threading.Thread(target=lambda: results.append(obj.run()), daemon=True)
+        runs.append((obj, worker))
+        worker.start()
+        server.started.get(timeout=3)
+        server.drain()
+        return obj, sink, server, worker, results
+
+    yield start
+    for obj, worker in runs:
+        if worker.is_alive():
+            obj.interrupt()
+        worker.join(4)
+        assert not worker.is_alive(), 'product run remained blocked'
+
+
+def host_plan(sink):
+    return next(value for value in reversed(sink.interactions) if value[1] == 'plan_review' and value[3] == 'pending')
+
+
+@pytest.mark.parametrize('edited', [None, 'edited plan'])
+def test_codex_host_plan_approve_runs_real_second_turn(codex_plan_run, edited):
+    obj, sink, server, worker, results = codex_plan_run(resume=True)
+    original = server.note('item/completed', turnId='turn-1',
+                           item={'id': 'p', 'type': 'plan', 'text': 'full plan', 'extra': 'preserved'})
+    server.note('thread/tokenUsage/updated', turnId='turn-1', tokenUsage={'last': {
+        'inputTokens': 30, 'cachedInputTokens': 10, 'cacheWriteInputTokens': 2, 'outputTokens': 7}})
+    server.complete()
+    rid, kind, request, _ = host_plan(sink)
+    assert isinstance(rid, str) and rid.startswith('team-host:')
+    assert request['type'] == 'team_interaction_request' and 'method' not in request and 'id' not in request
+    assert request['params']['plan'] == 'full plan'
+    assert obj._waiting() and worker.is_alive() and not results and not obj._done.is_set()
+    assert ('inbound', original) in sink.raw
+    obj._last_activity = obj._turn_started_at = -1000000000
+    assert obj._stalled() is None
+    # CP 的交互持久化与 raw SDK completed 独立，桌面离线时也保留 pending。
+    cp = CP()
+    persisted = RawEventSink(cp, {**payload(), 'engine': 'codex'})
+    persisted._stop.set()
+    persisted._wake.set()
+    persisted._thread.join(1)
+    try:
+        persisted.interaction(rid, kind, request, status='pending')
+        persisted.flush()
+        assert cp.calls[-1][1]['interactions'][0]['request'] == request
+    finally:
+        persisted.close()
+    # 重放完整原生完成/用量帧不能再次审批或加账。
+    server.note('thread/tokenUsage/updated', turnId='turn-1', tokenUsage={'last': {'inputTokens': 30,
+                'cachedInputTokens': 10, 'cacheWriteInputTokens': 2, 'outputTokens': 7}})
+    server.complete()
+    assert len(sink.interactions) == 1
+    obj.reply(rid, {'kind': 'plan_review', 'behavior': 'allow', 'editedPlan': edited})
+    second = server.started.get(timeout=3)
+    assert second['params']['threadId'] == 'thread-1'
+    expected = 'Implement the plan.' + (f' Follow this revised plan:\n\n{edited}' if edited else '')
+    assert second['params']['input'] == [{'type': 'text', 'text': expected}]
+    assert second['params']['collaborationMode'] == {'mode': 'default', 'settings': {
+        'model': 'm', 'reasoning_effort': None, 'developer_instructions': None}}
+    server.note('thread/tokenUsage/updated', turnId='turn-2', tokenUsage={'last': {'inputTokens': 40,
+                'cachedInputTokens': 4, 'cacheWriteInputTokens': 3, 'outputTokens': 9}})
+    server.note('thread/tokenUsage/updated', turnId='turn-2', tokenUsage={'last': {'inputTokens': 40,
+                'cachedInputTokens': 4, 'cacheWriteInputTokens': 3, 'outputTokens': 9}})
+    server.complete(2, text='implemented')
+    worker.join(3)
+    assert len(results) == 1 and results[0].output == 'implemented'
+    assert results[0].usage == {'input_tokens': 51, 'output_tokens': 16, 'cache_read_tokens': 14,
+                                'cache_creation_tokens': 5, 'cost_usd': 0.0}
+    assert [v[3] for v in sink.interactions] == ['pending', 'resolved']
+    assert not any(frame.get('id') == rid for frame in server.sent)
+    for frame in server.sent:
+        if frame.get('method') in ('turn/start', 'thread/resume'):
+            tapped = {**frame, 'params': {key: value for key, value in frame['params'].items() if key != 'config'}}
+            assert ('outbound', tapped) in sink.raw
+            assert any(direction == 'inbound' and event.get('id') == frame['id'] for direction, event in sink.raw)
+    thread = next(f for f in server.sent if f.get('method') == 'thread/resume')
+    assert thread['params']['approvalPolicy'] == 'never' and thread['params']['sandbox'] == 'danger-full-access'
+    assert thread['params']['developerInstructions'] == 'BRIEF'
+    with pytest.raises(EngineError, match='no longer pending'):
+        obj.reply(rid, {'kind': 'plan_review', 'behavior': 'allow'})
+
+
+def test_codex_host_plan_revision_reapproves_then_implements(codex_plan_run):
+    obj, sink, server, worker, results = codex_plan_run()
+    server.complete(plan='first plan')
+    rid = host_plan(sink)[0]
+    obj.reply(rid, {'kind': 'plan_review', 'behavior': 'deny', 'reason': 'change storage'})
+    revision = server.started.get(timeout=3)
+    assert revision['params']['input'] == [{'type': 'text', 'text': 'change storage'}]
+    assert revision['params']['collaborationMode']['mode'] == 'plan'
+    server.complete(2, plan='revised plan')
+    revised_id, _, revised, _ = host_plan(sink)
+    assert revised_id != rid and revised['params']['plan'] == 'revised plan'
+    assert worker.is_alive() and not results
+    obj.reply(revised_id, {'kind': 'plan_review', 'behavior': 'allow'})
+    implementation = server.started.get(timeout=3)
+    assert implementation['params']['collaborationMode']['mode'] == 'default'
+    server.complete(3, text='done')
+    worker.join(3)
+    assert len(results) == 1 and results[0].output == 'done'
+    assert all(f['params']['threadId'] == 'thread-1' for f in server.sent if f.get('method') == 'turn/start')
+    assert [v[3] for v in sink.interactions] == ['pending', 'resolved', 'pending', 'resolved']
+
+
+@pytest.mark.parametrize('decision', [
+    {'behavior': 'deny'}, {'behavior': 'deny', 'reason': 'user_rejected'},
+    {'behavior': 'deny', 'reason': 'system reason', 'dismissed': True},
+])
+def test_codex_host_plan_cancel_does_not_continue(codex_plan_run, decision):
+    obj, sink, server, worker, results = codex_plan_run()
+    server.complete(plan='proposal')
+    rid = host_plan(sink)[0]
+    obj.reply(rid, {'kind': 'plan_review', **decision})
+    worker.join(3)
+    assert len(results) == 1 and server.next_turn == 1
+    assert not obj._waiting() and sink.interactions[-1][3] == 'resolved'
+    assert not any(f.get('id') == rid for f in server.sent)
+
+
+def test_codex_host_plan_stop_settles_once_and_never_sends_host_id(codex_plan_run):
+    obj, sink, server, worker, results = codex_plan_run()
+    server.complete(plan='proposal')
+    rid = host_plan(sink)[0]
+    obj.interrupt()
+    obj.interrupt()
+    worker.join(3)
+    assert len(results) == 1 and results[0].interrupted and results[0].failure_reason == 'cancelled'
+    assert server.next_turn == 1 and [v[3] for v in sink.interactions] == ['pending', 'resolved']
+    assert not any(f.get('id') == rid or f.get('method') == 'turn/interrupt' for f in server.sent)
+    with pytest.raises(EngineError, match='no longer pending'):
+        obj.reply(rid, {'kind': 'plan_review', 'behavior': 'allow'})
+
+
+def test_codex_host_plan_ignores_checklists_partial_child_and_foreign(codex_plan_run):
+    obj, sink, server, worker, results = codex_plan_run()
+    server.note('turn/plan/updated', turnId='turn-1', plan=[{'step': 'do work', 'status': 'pending'}])
+    server.note('item/started', turnId='turn-1', item={'type': 'plan', 'text': 'partial'})
+    server.note('item/plan/delta', turnId='turn-1', delta='partial')
+    server.note('item/completed', turnId='turn-1', item={'type': 'plan', 'plan': [{'step': 'checklist'}]})
+    server.note('item/completed', turnId='turn-1', item={'type': 'collabAgentSpawn', 'agentThreadId': 'child'})
+    server.complete(plan='child proposal', thread='child')
+    server.complete(plan='foreign proposal', thread='foreign')
+    assert worker.is_alive() and not obj._waiting() and not sink.interactions
+    assert not any(event.get('params', {}).get('threadId') == 'foreign' for _, event in sink.raw)
+    assert any(event.get('params', {}).get('threadId') == 'child' for _, event in sink.raw)
+    server.complete(text='no proposal')
+    worker.join(3)
+    assert len(results) == 1 and not sink.interactions
+
+
+def test_codex_host_plan_eager_completion_and_invalid_decision(codex_plan_run):
+    frames = [
+        {'method': 'item/completed', 'params': {'threadId': 'thread-1', 'turnId': 'turn-1',
+          'item': {'type': 'plan', 'text': 'eager proposal'}}},
+        {'method': 'turn/completed', 'params': {'threadId': 'thread-1', 'turn': {'id': 'turn-1', 'status': 'completed'}}},
+    ]
+    obj, sink, server, worker, results = codex_plan_run(eager_frames=frames)
+    rid = host_plan(sink)[0]
+    with pytest.raises(EngineError, match='invalid plan review'):
+        obj.reply(rid, {'kind': 'permission', 'behavior': 'allow'})
+    assert obj._waiting() and worker.is_alive() and not results
+    obj.reply(rid, {'kind': 'plan_review', 'behavior': 'deny'})
+    worker.join(3)
+    assert len(results) == 1 and server.next_turn == 1
