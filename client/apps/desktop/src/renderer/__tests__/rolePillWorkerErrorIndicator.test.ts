@@ -13,7 +13,7 @@ const source = readFileSync(
  *  - error 用带 "ERR" 字样的药丸徽章(WorkerErrorBadge)+ tab 整体描红表达, 不用红点
  *    (红点在多数 app 里=下级有新消息, 与"出错"语义不符)。
  *  - 绿色"完成未读"点保留(点=有新结果, 语义正确)。
- *  - 信号统一走 worker.status === 'error'(持久终态), 不依赖 attention store。
+ *  - 本机 Worker 错误统一走任务 attention；远程 Worker 才回退到持久终态。
  */
 describe('RolePillDropdown worker error indicator', () => {
   it('WorkerErrorBadge 是带 ERR 文案的实心药丸(i18n + error token), 不是红点', () => {
@@ -50,7 +50,7 @@ describe('RolePillDropdown worker error indicator', () => {
       'function WorkerTabsList({',
       'export function WorkerListToolbar({',
     );
-    expect(tabsBlock).toContain("const isError = worker.status === 'error';");
+    expect(tabsBlock).toContain("const isError = attentionKind === 'error';");
     // 整体描红。
     expect(tabsBlock).toContain('var(--error-bg)');
     expect(tabsBlock).toContain('var(--error-border)');
@@ -60,7 +60,7 @@ describe('RolePillDropdown worker error indicator', () => {
 
   it('dropdown 布局: 出错行整体描红 + ERR 徽章', () => {
     const dropdownBlock = source.slice(source.indexOf('export function RolePillDropdown({'));
-    expect(dropdownBlock).toContain("const isError = w.status === 'error';");
+    expect(dropdownBlock).toContain("const isError = rowAttention === 'error';");
     expect(dropdownBlock).toContain('border-l-2 border-[var(--error-fg)]');
     expect(dropdownBlock).toContain('<WorkerErrorBadge');
   });
@@ -69,9 +69,9 @@ describe('RolePillDropdown worker error indicator', () => {
     const dropdownBlock = source.slice(source.indexOf('export function RolePillDropdown({'));
     // 聚合信号: 存在非当前显示的出错 worker(排除当前 worker, 它已由药丸描红表达)。
     expect(dropdownBlock).toContain('const hasHiddenWorkerError = workers.some(');
-    expect(dropdownBlock).toContain("w.status === 'error' && w.workerId !== worker.workerId");
+    expect(dropdownBlock).toContain(") === 'error' && w.workerId !== worker.workerId");
     // trigger 内联徽章: 当前 worker 出错 或 有隐藏出错 worker 都显示。
-    expect(dropdownBlock).toContain("worker.status === 'error' || hasHiddenWorkerError");
+    expect(dropdownBlock).toContain("currentAttention === 'error' || hasHiddenWorkerError");
     // 全组件不再用 attention 红点表达 error。
     expect(source).not.toContain('tone="error"');
   });
