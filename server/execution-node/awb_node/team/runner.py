@@ -237,6 +237,9 @@ class RawEventSink(MessageSink):
         self._flush_lock = threading.Lock()
         self.chat_temp_dir: str | None = None
         self.cancel_requested = False
+        #: CP 已永久拒绝本次投递；未确认队列仍留在内存，不算已送达。
+        self.delivery_error: CPError | None = None
+        self.on_delivery_error: Callable[[], None] | None = None
         self._raw_finished = False
         self.capture_files: Callable[[str, str], Any] | None = None
         self.register_files: Callable[[dict, str], dict] | None = None
@@ -349,9 +352,16 @@ class RawEventSink(MessageSink):
                 break
         return batch, budget
 
+    @staticmethod
+    def _delivery_rejected(error: CPError) -> bool:
+        # 不存在 / 已删除的目标和旧 generation 不会重新接收这批事件。
+        # 鉴权、限流、event gap、服务故障及未知错误保留重试，不能据此丢事件。
+        return error.status in (404, 410) or (
+            error.status == 409 and error.code == "team_chat_stale_generation")
+
     def flush(self) -> None:
         with self._flush_lock:
-            while True:
+            while self.delivery_error is None:
                 with self._lock:
                     batch, budget = self._batch_prefix(self._raw_buf, 1024 * 1024)
                     interactions, _ = self._batch_prefix(self._interaction_buf, max(0, budget))
@@ -360,6 +370,17 @@ class RawEventSink(MessageSink):
                 try:
                     response = self.cp.post(f"/node/v1/runs/{self.run_id}/raw-events",
                         {"generation": self.generation, "raw_events": batch, "interactions": interactions}) or {}
+                except CPError as error:
+                    if self._delivery_rejected(error):
+                        self.delivery_error = error
+                        self.cancel_requested = True
+                        log.error("team chat %s: raw event delivery rejected (HTTP %s, %s): %s",
+                                  self.run_id, error.status, error.code, error)
+                        if self.on_delivery_error is not None:
+                            # interrupt 可能等 reader；不能持投递锁同步进入引擎。
+                            threading.Thread(target=self.on_delivery_error, daemon=True,
+                                             name=f"team-delivery-stop-{self.run_id[-8:]}").start()
+                    return
                 except Exception:
                     # 原队头保留到确认成功，reader 新增内容只追加到队尾。
                     return
@@ -373,12 +394,15 @@ class RawEventSink(MessageSink):
         self._wake.set()
         self._thread.join(35)
         for delay in CLOSE_FLUSH_RETRY_SEC:
+            if self.delivery_error is not None:
+                return
             if delay:
                 time.sleep(delay)
             self.flush()
             if self.drained():
                 return
-        log.error("team chat %s: raw event delivery pending", self.run_id)
+        if self.delivery_error is None:
+            log.error("team chat %s: raw event delivery pending", self.run_id)
 
     def drained(self) -> bool:
         with self._lock:
@@ -448,6 +472,8 @@ class RunExecution(threading.Thread):
     def _run(self) -> None:
         sink = RawEventSink(self.runner.cp, self.payload) if self.payload.get("chat_id") else MessageSink(self.runner.cp, self.run_id)
         self.sink = sink
+        if isinstance(sink, RawEventSink):
+            sink.on_delivery_error = self.cancel
         result: TurnResult | None = None
         node_session_id: str | None = None
         cwd: str | None = None
@@ -543,9 +569,9 @@ class RunExecution(threading.Thread):
         assert result is not None
         if isinstance(sink, RawEventSink):
             # CP 短暂不可达时保留运行和完整队列；最后事件确认前不发 complete/fail。
-            while not sink.drained():
+            while not sink.drained() and sink.delivery_error is None:
                 sink.flush()
-                if not sink.drained():
+                if not sink.drained() and sink.delivery_error is None:
                     self.runner._stop.wait(1.0)
         try:
             self._wrap_up(op, result, sink, node_session_id=node_session_id, cwd=cwd, branch=branch,
@@ -577,6 +603,9 @@ class RunExecution(threading.Thread):
                 op, cwd, self.payload, repo=prepared.get("repo"), branch=branch, base_ref=prepared.get("base_ref")))
         if gc_dir is not None:
             guarded("workspace release", lambda: self.runner.gc.leave(op, self.payload, gc_dir))
+        if isinstance(sink, RawEventSink) and sink.delivery_error is not None:
+            # 本地记账 / 释放照常；不能把未确认的事件当作成功投递再报 complete/fail。
+            return
         body = {"session_id": result.session_id, "work_dir": cwd, "usage": result.usage, "branch_name": branch}
         if isinstance(sink, RawEventSink):
             body.update(generation=sink.generation, chat_temp_dir=sink.chat_temp_dir,
@@ -660,7 +689,8 @@ class TeamRunner:
             for run_id, execution in list(self.executions.items()):
                 if execution.status != "finished":
                     continue
-                if isinstance(execution.sink, RawEventSink) and not execution.sink.drained():
+                if (isinstance(execution.sink, RawEventSink) and not execution.sink.drained()
+                        and execution.sink.delivery_error is None):
                     threading.Thread(target=execution.sink.flush, daemon=True).start()
                     continue
                 self.executions.pop(run_id, None)
