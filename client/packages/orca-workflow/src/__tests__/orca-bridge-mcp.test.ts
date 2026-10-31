@@ -373,7 +373,7 @@ describe('orca_worker_bridge MCP helpers', () => {
     }))).toMatchObject({ lead_session_id: 'lead-1' });
   });
 
-  function makeWorkerBridgeLeadHarness(lead: FakeSession, dispatchInterAgentMessage?: OrcaBridgeMcpDeps['dispatchInterAgentMessage']) {
+  function makeWorkerBridgeLeadHarness(lead: FakeSession, dispatchInterAgentMessage?: OrcaBridgeMcpDeps['dispatchInterAgentMessage'], extra: Partial<OrcaBridgeMcpDeps> = {}) {
     const logger = makeLogger();
     const workerLink: OrcaWorkerLink = {
       workerId: 'worker-1',
@@ -414,6 +414,7 @@ describe('orca_worker_bridge MCP helpers', () => {
           base.statusUpdates.push({ workerId, status });
         },
       },
+      ...extra,
     });
     const server = getServer(workerProvider, {
       agentKind: 'claude-code',
@@ -436,6 +437,65 @@ describe('orca_worker_bridge MCP helpers', () => {
       workerLink,
     };
   }
+
+  it('captures history ownership before awaiting worker resolution and reads without waking the Lead', async () => {
+    const lead = makeSession('lead-1');
+    const order: string[] = [];
+    const page = { worker_id: 'worker-1', lead_session_id: 'lead-1', messages: [], next_cursor: null, has_more: false };
+    const reader = vi.fn(async () => { order.push('read'); return page; });
+    const h = makeWorkerBridgeLeadHarness(lead, undefined, {
+      captureLeadHistoryReader: () => { order.push('capture'); return reader; },
+      getMaker: () => { throw new Error('history must not create or resume a Lead'); },
+      orcaTeamStore: {
+        getWorkerLink: async () => { order.push('resolve'); await Promise.resolve(); return h.workerLink; },
+        updateWorkerStatus: async () => undefined,
+      },
+    });
+    const result = await h.server._registeredTools.read_lead_history.handler({ worker_id: 'worker-1', limit: 2, cursor: 'anchor' });
+    expect(parseToolJson(result)).toEqual(page);
+    expect(order).toEqual(['capture', 'resolve', 'read']);
+    expect(reader).toHaveBeenCalledWith({ workerId: 'worker-1', workerSessionId: 'worker-session-1', workflowId: 'workflow-1', leadSessionId: 'lead-1', limit: 2, cursor: 'anchor' });
+    expect(lead.sent).toEqual([]);
+    expect(h.persisted).toEqual([]);
+  });
+
+  it('rejects history for a forged worker before invoking the captured reader', async () => {
+    const reader = vi.fn();
+    const h = makeWorkerBridgeLeadHarness(makeSession('lead-1'), undefined, { captureLeadHistoryReader: () => reader });
+    expectToolError(await h.server._registeredTools.read_lead_history.handler({ worker_id: 'other-worker' }));
+    expect(reader).not.toHaveBeenCalled();
+  });
+
+  it('returns history owner and cursor failures as MCP errors without exposing stale content', async () => {
+    const h = makeWorkerBridgeLeadHarness(makeSession('lead-1'), undefined, {
+      captureLeadHistoryReader: () => async () => { throw new Error('Lead history owner changed'); },
+    });
+    expect(expectToolError(await h.server._registeredTools.read_lead_history.handler({ worker_id: 'worker-1' })))
+      .toEqual({ error: 'Lead history owner changed' });
+  });
+
+  it('clears captured output on a foreground UI turn and keeps terminal errors stronger than done', async () => {
+    const lead = makeSession('lead-1');
+    const h = makeWorkerBridgeLeadHarness(lead);
+    await h.seedExistingLeadResult();
+    lead.emit({ type: 'status', turnScope: 'background', data: { isRunning: true } } as AgentEvent);
+    expect(parseToolJson(await h.server._registeredTools.read_lead.handler({ worker_id: 'worker-1' })))
+      .toMatchObject({ status: 'done', result: 'Existing lead result' });
+    lead.emit({ type: 'status', data: { isRunning: true } } as AgentEvent);
+    expect(parseToolJson(await h.server._registeredTools.read_lead.handler({ worker_id: 'worker-1' })))
+      .toMatchObject({ status: 'running', result: '' });
+    lead.emit({ type: 'error', data: { message: 'failure' } } as AgentEvent);
+    lead.emit({ type: 'done', data: { result: 'partial' } } as AgentEvent);
+    expect(parseToolJson(await h.server._registeredTools.read_lead.handler({ worker_id: 'worker-1' })))
+      .toMatchObject({ status: 'error', result: 'partial' });
+  });
+
+  it('includes worker identity on the direct bridge fallback report', async () => {
+    const lead = makeSession('lead-1');
+    const h = makeWorkerBridgeLeadHarness(lead);
+    await h.server._registeredTools.send_to_lead.handler({ worker_id: 'worker-1', message: 'report' });
+    expect(lead.sent[0]).toMatchObject({ content: expect.stringContaining('worker_id=worker-1') });
+  });
 
   it('send_to_lead accepted false does not expose a running lead entry before accept', async () => {
     const leadSendGate = makeAsyncGate();
@@ -1318,7 +1378,7 @@ describe('orca_worker_bridge MCP helpers', () => {
       sessionId: 'lead-1',
       content: '{"orcaSource":"worker","content":"Done"}',
     }]);
-    expect(lead.sent).toEqual([{ type: 'user', content: '[From Orca Worker]\nDone' }]);
+    expect(lead.sent).toEqual([{ type: 'user', content: '[From Orca Worker]\n(Worker identity: worker_id=worker-1.)\nDone' }]);
     expect(statusUpdates).toEqual([]);
     expect(wired).toEqual([]);
     expect(JSON.stringify(result)).toContain('\\"ok\\":true');

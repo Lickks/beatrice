@@ -228,6 +228,7 @@ import {
 import { freezeSessionProviderAtStart, hydrateSessionProvider } from './session-provider-store.js';
 import { prepareLocalCodexCredentialModeSwitch } from './codex-credential-switch.js';
 import { createDesktopOrcaTeamStoreAdapter } from './orcaTeamStoreAdapter.js';
+import { captureOrcaLeadHistoryReader } from './orcaLeadHistoryReader.js';
 import { broadcastOrcaWorkerChanged } from './orcaWorkerBroadcast.js';
 import {
   getDesktopClaudeAllowedTools,
@@ -952,6 +953,7 @@ export function getMaker(): Maker {
         return { makerMemoryEnabled: createOpts.makerMemoryEnabled === true };
       },
       orcaTeamStore: orcaTeamStoreAdapter,
+      captureLeadHistoryReader: captureOrcaLeadHistoryReader,
       dispatchInterAgentMessage,
       captureLocalWorkerReport,
     } satisfies OrcaBridgeMcpDeps;

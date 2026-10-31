@@ -89,7 +89,28 @@ export interface OrcaWorkerVendorOptions extends Record<string, unknown> {
   orcaWorkerSessionId?: string;
 }
 
+export interface OrcaLeadHistoryReadParams {
+  workerId: string;
+  workerSessionId: string;
+  workflowId: string;
+  leadSessionId: string;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface OrcaLeadHistoryPage {
+  worker_id: string;
+  lead_session_id: string;
+  messages: { id: string; client_id: string; role: string; content: unknown; created_at: number }[];
+  next_cursor: string | null;
+  has_more: boolean;
+}
+
+export type OrcaLeadHistoryReader = (params: OrcaLeadHistoryReadParams) => Promise<OrcaLeadHistoryPage>;
+
 export interface OrcaBridgeMcpDeps {
+  /** Capture database ownership synchronously, before resolving the worker link. */
+  captureLeadHistoryReader?: () => OrcaLeadHistoryReader;
   getMaker: () => Maker;
   logger: Logger;
   persistUserMessage: (
@@ -399,19 +420,28 @@ export function formatOrcaCommunicationMessage(
   return JSON.stringify({ orcaSource, content });
 }
 
-export function formatAgentMessage(source: 'lead' | 'worker', content: string, workerId?: string): string {
+export function formatAgentMessage(source: 'lead' | 'worker', content: string, workerId?: string, workerRole?: string): string {
   const label = source === 'lead' ? '[From Orca Lead]' : '[From Orca Worker]';
   if (source === 'lead' && workerId) {
     return `${label}\n${content}\n\n---\n(Bridge note: your worker_id for tool calls is ${workerId}.)`;
   }
-  return `${label}\n${content}`;
+  const identity = source === 'worker' && workerId
+    ? `\n(Worker identity: worker_id=${workerId}${workerRole ? `, role=${workerRole}` : ''}.)`
+    : '';
+  return `${label}${identity}\n${content}`;
 }
 
 function captureSessionOutput(
   entry: Pick<CapturedSessionEntry, 'finalText' | 'lastEventAt' | 'status'>,
   ev: AgentEvent,
 ): void {
+  if (ev.turnScope === 'background') return;
   entry.lastEventAt = Date.now();
+  if (ev.type === 'status' && (ev.data as { isRunning?: unknown } | null)?.isRunning === true) {
+    if (entry.status !== 'running' && !isTurnContinuationBoundaryEvent(ev)) entry.finalText = '';
+    entry.status = 'running';
+    return;
+  }
   if (ev.type === 'text') {
     const data = ev.data as { text?: unknown; isFinal?: unknown } | null;
     if (typeof data?.text !== 'string') return;
@@ -425,7 +455,7 @@ function captureSessionOutput(
     if (typeof result === 'string' && result.length > 0) {
       entry.finalText = result;
     }
-    if (isProductTurnDoneEvent(ev)) entry.status = 'done';
+    if (isProductTurnDoneEvent(ev) && entry.status !== 'error') entry.status = 'done';
     return;
   }
   if (isTerminalAgentErrorEvent(ev) && !isTurnContinuationBoundaryEvent(ev)) {
@@ -713,7 +743,7 @@ export function createOrcaWorkerBridgeMcpProvider(deps: OrcaBridgeMcpDeps): McpP
           try {
             const dispatchError = await dispatchOrcaToolMessage({
               session: liveEntry.session,
-              message: { type: 'user', content: formatAgentMessage('worker', message) },
+              message: { type: 'user', content: formatAgentMessage('worker', message, link.workerId) },
               deps,
               rawContent: message,
               source: 'worker',
@@ -781,6 +811,35 @@ export function createOrcaWorkerBridgeMcpProvider(deps: OrcaBridgeMcpDeps): McpP
             });
           } finally {
             await finishReport?.(reportAccepted);
+          }
+        },
+      );
+
+      server.tool(
+        'read_lead_history',
+        'Read persisted visible Lead messages for task context without waking the Lead. Returns chronological pages, newest page first; pass next_cursor to read older messages. Never poll this tool for progress.',
+        {
+          worker_id: z.string().min(1),
+          limit: z.number().int().min(1).max(100).optional(),
+          cursor: z.string().min(1).optional(),
+        },
+        async ({ worker_id, limit, cursor }) => {
+          try {
+            const readHistory = deps.captureLeadHistoryReader?.();
+            if (!readHistory) return text({ error: 'Lead history reader unavailable' }, true);
+            const resolved = await resolveWorkerLink(deps, ctx, worker_id);
+            if (!resolved.ok) return text(resolved.error, true);
+            const { link } = resolved;
+            return text(await readHistory({
+              workerId: link.workerId,
+              workerSessionId: link.workerSessionId,
+              workflowId: link.workflowId,
+              leadSessionId: link.leadSessionId,
+              ...(limit !== undefined ? { limit } : {}),
+              ...(cursor !== undefined ? { cursor } : {}),
+            }));
+          } catch (error) {
+            return text({ error: error instanceof Error ? error.message : 'Lead history read failed' }, true);
           }
         },
       );
