@@ -38,6 +38,21 @@ export function redactSensitiveText(input: string): string {
   return output;
 }
 
+/** Recursively redact every string leaf while preserving arrays, objects, and primitive values. */
+export function redactSensitiveTextDeep(value: unknown): unknown {
+  if (typeof value === 'string') return redactSensitiveText(value);
+  if (Array.isArray(value)) return value.map((item) => redactSensitiveTextDeep(item));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+        key,
+        redactSensitiveTextDeep(item),
+      ]),
+    );
+  }
+  return value;
+}
+
 export interface NonSecretErrorSignals {
   errorStatus?: 401 | 429 | 529;
   usageLimit: boolean;

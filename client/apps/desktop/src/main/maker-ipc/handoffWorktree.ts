@@ -173,9 +173,20 @@ export async function prepareHandoffWorktree(
       sourceBranch = headSha ?? dispatcherWorktree.branch;
     }
   } else {
-    const { current } = await deps.listBranches(baseRepo);
+    // A lead may switch between two directories in the same repository (for
+    // example, the main checkout and a linked worktree). In that case the
+    // target directory's checked-out branch is the authoritative source; a
+    // repository-scoped remembered branch belongs to a different repository
+    // and must only be used as the fallback there.
+    const sameRepositoryAsDispatcher =
+      !!dispatcherWorktree && path.resolve(dispatcherWorktree.baseRepo) === path.resolve(baseRepo);
+    const { current } = await deps.listBranches(
+      sameRepositoryAsDispatcher ? workingDir : baseRepo,
+    );
     const fallback = current || 'HEAD';
-    sourceBranch = deps.resolveFreshSource
+    sourceBranch = sameRepositoryAsDispatcher
+      ? fallback
+      : deps.resolveFreshSource
       ? (await deps.resolveFreshSource(baseRepo, fallback)).sourceBranch
       : fallback;
   }

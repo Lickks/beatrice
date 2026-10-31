@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   getOrcaWorkspaceInfoReadOnly,
   getOrcaWorkerDiagnosticStatusReadOnly,
+  projectOrcaTurnErrorSummary,
   readOrcaWorkerOutputReadOnly,
   type OrcaDiagnosticsDeps,
 } from '../orcaDiagnostics';
@@ -119,5 +120,38 @@ describe('orca diagnostics read-only helpers', () => {
       result: 'latest assistant output',
     });
     expect(deps.readLatestAssistantMessage).toHaveBeenCalledWith('worker-session-1');
+  });
+
+  it('returns a redacted current-turn error with an ISO timestamp', async () => {
+    const deps = createDeps({
+      readLatestTurnError: vi.fn(async () => ({
+        message: 'provider refused key=sk-liveabcdef123456',
+        reason: 'provider-upstream-error',
+        sdkError: 'Bearer eyJhbGciOiJIUzI1NiJ9',
+        createdAt: 1_770_000_000_000,
+      })),
+    });
+
+    await expect(readOrcaWorkerOutputReadOnly(deps, 'lead-1', 'worker-1')).resolves.toMatchObject({
+      ok: true,
+      turnError: {
+        message: 'provider refused key=[REDACTED_KEY]',
+        sdkError: 'Bearer [REDACTED]',
+        createdAt: '2026-02-02T02:40:00.000Z',
+      },
+    });
+  });
+
+  it('projects only usable string fields and redacts nested tool-loop details', () => {
+    expect(projectOrcaTurnErrorSummary({
+      message: 'boom key=sk-liveabcdef123456',
+      reason: 42,
+      toolLoop: { detail: 'token=secret' },
+    }, 7)).toEqual({
+      message: 'boom key=[REDACTED_KEY]',
+      toolLoop: '{"detail":"token=[REDACTED]"}',
+      createdAt: 7,
+    });
+    expect(projectOrcaTurnErrorSummary({ reason: 'missing message' }, 7)).toBeNull();
   });
 });

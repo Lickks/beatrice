@@ -182,6 +182,29 @@ describe('prepareHandoffWorktree', () => {
     );
   });
 
+  it('同一仓库切到另一个目录时→使用目标目录当前分支,不套远端默认分支', async () => {
+    const sibling = path.join(BASE, 'packages', 'app');
+    const resolveFreshSource = vi.fn(async () => ({ sourceBranch: 'upstream/main' }));
+    const listBranches = vi.fn(async (repoDir: string) =>
+      repoDir === sibling
+        ? { branches: ['main', 'feature/lead'], current: 'feature/lead' }
+        : { branches: ['main'], current: 'main' },
+    );
+    const deps = makeDeps({
+      getForSession: vi.fn(() => meta()),
+      listBranches,
+      resolveFreshSource,
+    });
+
+    await prepareHandoffWorktree(deps, 'disp-1', sibling);
+
+    expect(resolveFreshSource).not.toHaveBeenCalled();
+    expect(listBranches).toHaveBeenCalledWith(sibling);
+    expect(deps.createWorktree).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceBranch: 'feature/lead' }),
+    );
+  });
+
   it('派生子任务且 dispatcher worktree 处于 detached HEAD → 用 rev-parse HEAD 的 SHA 为源', async () => {
     // rev-parse --abbrev-ref HEAD 在 detached 时返回字面量 "HEAD",不能当分支用;
     // 登记分支可能落后实际检出位置,必须跟随实际 HEAD 提交

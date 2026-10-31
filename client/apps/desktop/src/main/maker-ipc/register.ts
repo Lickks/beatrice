@@ -655,6 +655,7 @@ import {
   getOrcaWorkerDiagnosticStatusReadOnly,
   readOrcaWorkerOutputReadOnly,
 } from './orcaDiagnostics.js';
+import { readLatestWorkerTurnError } from './orcaTurnErrorQuery.js';
 import { startOrcaTeamWithPermissionGate } from './orcaStartTeamPermissionGate.js';
 import { createWorkerCreationPrefsSyncHandler } from './workerCreationPrefsSyncHandler.js';
 import { createMakerSendTransaction } from './makerSendTransaction.js';
@@ -1849,6 +1850,13 @@ interface OrcaCollabService {
         status: string;
         session_status: string;
         result: string;
+        turnError: {
+          message: string;
+          reason?: string;
+          sdkError?: string;
+          toolLoop?: string;
+          createdAt: string;
+        } | null;
       }
     | { ok: false; errorCode: string; message: string }
   >;
@@ -7463,6 +7471,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       listWorkersByLead,
       getSessionStatus: orcaSessionStatus,
       readLatestAssistantMessage: readLatestWorkerAssistantMessage,
+      readLatestTurnError: async (workerSessionId: string) =>
+        remoteRuntime?.isRemote(workerSessionId) ? null : readLatestWorkerTurnError(workerSessionId),
     };
   }
 
