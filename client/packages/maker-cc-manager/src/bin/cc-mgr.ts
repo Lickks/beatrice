@@ -456,7 +456,11 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
     // AWB 托管(--no-strip-env)才记账:记账文件和 socket 同在 operator 的 state 目录,
     // Server 节点定时导入。SSH 远端的 daemon 没人读,不写。
     ...(noStripEnv ? { usageLedgerPath: path.join(path.dirname(socketPath), 'usage-ledger.ndjson') } : {}),
-    onApprovalRequest: async (sessionId: string, params: ApprovalRequestParams): Promise<ApprovalRequestResult> => {
+    onApprovalRequest: async (
+      sessionId: string,
+      params: ApprovalRequestParams,
+      requestOptions?: { timeoutMs: number },
+    ): Promise<ApprovalRequestResult> => {
       let ctx = getAttachedClientCtx?.(sessionId);
       if (!ctx) {
         ctx = await waitForClientAttach?.(sessionId, noAttachedClientGraceMs);
@@ -468,10 +472,8 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
         ctx,
         SERVER_METHODS.APPROVAL_REQUEST,
         params,
-        // 30 分钟:与桌面 register.ts 的 permission 兜底同量级,让远端 Claude 与
-        // Codex 的卡片寿命一致。桌面侧 agent 层刻意设成 29 分钟先收口,所以这个
-        // 值只会作为"桌面没接住"时的最后一道网。
-        { timeoutMs: 30 * 60_000 },
+        // Team questions and plans wait on the server; disconnect still rejects the request.
+        requestOptions ?? { timeoutMs: 30 * 60_000 },
       );
     },
     onSubagentModelAccessRequest: async (

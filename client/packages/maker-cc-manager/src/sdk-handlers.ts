@@ -213,6 +213,9 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
         }
       }
     }
+    if (p.interactive !== undefined && typeof p.interactive !== 'boolean') {
+      throwInvalid('interactive must be a boolean');
+    }
     const toolGuards = validateToolGuards(p.toolGuards);
     const mcpSkipApprovalTools = validateToolNameList(p.mcpSkipApprovalTools, 'mcpSkipApprovalTools');
     const mcpAskModeTools = validateToolNameList(p.mcpAskModeTools, 'mcpAskModeTools');
@@ -225,6 +228,7 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
         ...(p.mcpServers ? { mcpServers: p.mcpServers } : {}),
         ...(p.permissionMode ? { permissionMode: p.permissionMode } : {}),
         ...(p.hostPermissionMode ? { hostPermissionMode: p.hostPermissionMode } : {}),
+        ...(p.interactive !== undefined ? { interactive: p.interactive } : {}),
         ...(p.systemPrompt !== undefined ? { systemPrompt: p.systemPrompt } : {}),
         ...(p.additionalDirectories ? { additionalDirectories: p.additionalDirectories } : {}),
         ...(p.allowedTools ? { allowedTools: p.allowedTools } : {}),

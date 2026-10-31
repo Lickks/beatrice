@@ -82,6 +82,35 @@ function buildFakeFactory(opts: { sdkSessionId: string } = { sdkSessionId: 'fake
 }
 
 describe('SessionRegistry', () => {
+  it('keeps Team questions and plans pending without changing Solo or permission timeouts', async () => {
+    for (const interactive of [false, true]) {
+      const { factory } = buildFakeFactory();
+      let captured: SdkQueryFactoryOptions | undefined;
+      const forwarded = vi.fn<NonNullable<ConstructorParameters<typeof SessionRegistry>[0]['onApprovalRequest']>>(async (_sessionId, request) => request.kind === 'ask_user_question'
+        ? { kind: 'ask_user_question' as const, answers: {} }
+        : request.kind === 'plan_review'
+          ? { kind: 'plan_review' as const, behavior: 'allow' as const }
+          : { kind: 'permission' as const, behavior: 'allow' as const });
+      const registry = new SessionRegistry({
+        sdkQueryFactory: (options) => {
+          captured = options;
+          return factory(options);
+        },
+        onApprovalRequest: forwarded,
+      });
+      const sessionId = `interactive-${interactive}`;
+      registry.create({ sessionId, cwd: '/x', model: 'm', env: {}, interactive });
+      registry.attach(sessionId, () => undefined);
+      for (const toolName of ['AskUserQuestion', 'ExitPlanMode', 'Bash']) {
+        await captured!.canUseTool!(toolName, {}, { toolUseID: toolName });
+        expect(forwarded.mock.lastCall?.[2]).toEqual(
+          interactive && toolName !== 'Bash' ? { timeoutMs: 0 } : undefined,
+        );
+      }
+      await registry.close(sessionId);
+    }
+  });
+
   it('create + consume loop yields init + echo + result events', async () => {
     const { factory } = buildFakeFactory({ sdkSessionId: 'sdk-uuid-1' });
     const events: Array<{ kind: string; payload: unknown }> = [];

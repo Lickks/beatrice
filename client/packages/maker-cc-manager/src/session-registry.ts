@@ -198,6 +198,7 @@ export interface CreateSessionOptions {
   permissionMode?: string;
   /** ChatInput 档位,含 SDK 没有的 ask。未传时 Ask 与 Auto 无法区分,ask-mode 工具 fail-closed 走回连。 */
   hostPermissionMode?: string;
+  interactive?: boolean;
   systemPrompt?: unknown;
   additionalDirectories?: string[];
   allowedTools?: string[];
@@ -342,6 +343,7 @@ export function trackBackgroundTask(tasks: Set<string>, message: unknown): void 
 export type ApprovalRequestForwarder = (
   sessionId: string,
   params: import('./protocol.js').ApprovalRequestParams,
+  options?: { timeoutMs: number },
 ) => Promise<import('./protocol.js').ApprovalRequestResult>;
 
 /**
@@ -639,7 +641,9 @@ export class SessionRegistry {
                 // from the provenance-less init payload.
                 capabilityRoutingChecked: true,
               },
-            });
+            }, ...(opts.interactive && (toolName === 'AskUserQuestion' || toolName === 'ExitPlanMode')
+              ? [{ timeoutMs: 0 }] as const
+              : [] as const));
             if (result.kind === 'ask_user_question') {
               return {
                 behavior: 'allow',

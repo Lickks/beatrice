@@ -71,6 +71,35 @@ afterEach(async () => {
 });
 
 describe('ManagerServer Phase 1 skeleton', () => {
+  it('keeps untimed server interactions pending until the client responds or disconnects', async () => {
+    let attached: Parameters<Parameters<ManagerServer['setHandler']>[1]>[1] | undefined;
+    ctx!.server.setHandler('test/attach', (_params, client) => {
+      attached = client;
+      return {};
+    });
+    await ctx!.client.hello();
+    await ctx!.client.request('test/attach', {});
+    let answer: ((value: Record<string, unknown>) => void) | undefined;
+    ctx!.client.setRequestHandler('approval/request', async () => await new Promise((resolve) => {
+      answer = resolve;
+    }));
+    let settled = false;
+    const pending = ctx!.server.sendRequest(attached!, 'approval/request', {}, { timeoutMs: 0 });
+    void pending.then(() => { settled = true; });
+    for (let i = 0; !answer && i < 100; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    expect(answer).toBeDefined();
+    expect(settled).toBe(false);
+    answer!({ kind: 'ask_user_question', answers: { question: 'answer' } });
+    await expect(pending).resolves.toMatchObject({ answers: { question: 'answer' } });
+
+    const disconnected = ctx!.server.sendRequest(attached!, 'approval/request', {}, { timeoutMs: 0 });
+    const rejected = expect(disconnected).rejects.toThrow(/disconnect|closed/i);
+    ctx!.socket.destroy();
+    await rejected;
+  });
+
   it('returns hello response with server version', async () => {
     const res = await ctx!.client.hello();
     expect(res.protocolVersion).toBe(PROTOCOL_VERSION);

@@ -422,6 +422,8 @@ export interface QueryStartParams {
    * permissionMode 映射成 default,daemon 必须靠这个字段区分 Ask 弹窗和静默放行。
    */
   hostPermissionMode?: 'ask' | 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions';
+  /** Server-owned conversations wait for question and plan replies until cancelled or disconnected. */
+  interactive?: boolean;
   /** SDK options.systemPrompt — string or { type: 'preset', preset: 'claude_code', append? }. */
   systemPrompt?: unknown;
   /** SDK options.additionalDirectories. */
