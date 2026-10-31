@@ -240,6 +240,7 @@ describe('Scenario 2 — U1 short session full two-stage trace (build → decide
       clientHeight: 1354,
       windowAtTop,
       hasMoreMessages: true,
+      historyLoaded: true,
       isLoadingMore: false,
       attemptCount: 0,
     });
@@ -274,6 +275,7 @@ describe('Scenario 2 — U1 short session full two-stage trace (build → decide
       clientHeight: 1354,
       windowAtTop,
       hasMoreMessages: true,
+      historyLoaded: true,
       isLoadingMore: false,
       attemptCount: 1, // 已经 load 过一次
     });
@@ -391,6 +393,7 @@ describe('Scenario 3 — U2 tail integration (mixed dropped types + valid msg)',
       clientHeight: 1354,
       windowAtTop,
       hasMoreMessages: true,
+      historyLoaded: true,
       isLoadingMore: false,
       attemptCount: 0,
     });
