@@ -225,6 +225,102 @@ class MessageSink:
         log.warning("team run %s: %d messages dropped", self.run_id, len(self._buf))
 
 
+class RawEventSink(MessageSink):
+    """Chat 原始事件独立排队，失败重发保留 run_seq，CP 分配 chat 序号。"""
+
+    def __init__(self, cp: CPClient, payload: dict[str, Any]) -> None:
+        self.payload = payload
+        self.generation = str(payload["generation"])
+        self._raw_buf: list[dict[str, Any]] = []
+        self._interaction_buf: list[dict[str, Any]] = []
+        self._flush_lock = threading.Lock()
+        self.chat_temp_dir: str | None = None
+        self.cancel_requested = False
+        self._raw_finished = False
+        super().__init__(cp, str(payload["run_id"]))
+
+    def message(self, type: str, **kwargs: Any) -> None:
+        # 简化消息只属于任务；chat 的 SDK / JSON-RPC 内容已经完整记录。
+        pass
+
+    def raw_event(self, event: dict[str, Any], *, direction: str = "inbound") -> None:
+        from datetime import datetime, timezone
+
+        with self._lock:
+            if self._raw_finished:
+                return
+            if event.get("type") == "team_run_finished":
+                self._raw_finished = True
+            self._seq += 1
+            self._raw_buf.append({"chat_id": self.payload["chat_id"], "run_id": self.run_id,
+                "engine": self.payload["engine"], "run_seq": self._seq, "generation": self.generation,
+                "direction": direction, "event": event,
+                "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")})
+        self._wake.set()
+
+    def interaction(self, request_id: Any, kind: str, request: dict[str, Any], *, status: str) -> None:
+        with self._lock:
+            self._interaction_buf.append({"request_id": request_id, "kind": kind, "request": request,
+                                          "status": status})
+        self._wake.set()
+
+    def session(self, session_id: str) -> None:
+        self.session_id = session_id
+        if self.on_session is not None:
+            self.on_session(session_id)
+        self.cp.post(f"/node/v1/runs/{self.run_id}/session", {"session_id": session_id,
+            "work_dir": self.work_dir, "generation": self.generation, "chat_temp_dir": self.chat_temp_dir})
+
+    @staticmethod
+    def _batch_prefix(queue: list[dict[str, Any]], budget: int) -> tuple[list[dict[str, Any]], int]:
+        batch: list[dict[str, Any]] = []
+        for item in queue[:100]:
+            size = len(json.dumps(item, ensure_ascii=False).encode("utf-8"))
+            # 单条原生事件不能截断；超过软预算时单独发送。
+            if batch and size > budget:
+                break
+            batch.append(item)
+            budget -= size
+            if budget <= 0:
+                break
+        return batch, budget
+
+    def flush(self) -> None:
+        with self._flush_lock:
+            while True:
+                with self._lock:
+                    batch, budget = self._batch_prefix(self._raw_buf, 1024 * 1024)
+                    interactions, _ = self._batch_prefix(self._interaction_buf, max(0, budget))
+                if not batch and not interactions:
+                    return
+                try:
+                    response = self.cp.post(f"/node/v1/runs/{self.run_id}/raw-events",
+                        {"generation": self.generation, "raw_events": batch, "interactions": interactions}) or {}
+                except Exception:
+                    # 原队头保留到确认成功，reader 新增内容只追加到队尾。
+                    return
+                with self._lock:
+                    del self._raw_buf[:len(batch)]
+                    del self._interaction_buf[:len(interactions)]
+                self.cancel_requested = self.cancel_requested or bool(response.get("cancel"))
+
+    def close(self) -> None:
+        self._stop.set()
+        self._wake.set()
+        self._thread.join(35)
+        for delay in CLOSE_FLUSH_RETRY_SEC:
+            if delay:
+                time.sleep(delay)
+            self.flush()
+            if self.drained():
+                return
+        log.error("team chat %s: raw event delivery pending", self.run_id)
+
+    def drained(self) -> bool:
+        with self._lock:
+            return not self._raw_buf and not self._interaction_buf
+
+
 class RunExecution(threading.Thread):
     def __init__(self, runner: "TeamRunner", payload: dict[str, Any]) -> None:
         super().__init__(name=f"team-run-{str(payload.get('run_id'))[-8:]}", daemon=True)
@@ -233,6 +329,8 @@ class RunExecution(threading.Thread):
         self.run_id = str(payload["run_id"])
         self.status = "dispatched"
         self.turn: Any = None
+        self.sink: Any = None
+        self.file_snapshot_end: dict[str, Any] | None = None
         self.cancelled = threading.Event()
         #: turn 建好前到的插话；和 turn 赋值共用一把锁，不会在「取走队列」和「turn 已赋值」之间丢一条
         self._steer_lock = threading.Lock()
@@ -274,7 +372,8 @@ class RunExecution(threading.Thread):
     # -- 执行 --
 
     def run(self) -> None:
-        sink = MessageSink(self.runner.cp, self.run_id)
+        sink = RawEventSink(self.runner.cp, self.payload) if self.payload.get("chat_id") else MessageSink(self.runner.cp, self.run_id)
+        self.sink = sink
         result: TurnResult | None = None
         node_session_id: str | None = None
         cwd: str | None = None
@@ -288,17 +387,28 @@ class RunExecution(threading.Thread):
             prepared = self.runner.prepare_workspace(op, self.payload)
             cwd, branch = prepared["cwd"], prepared.get("branch")
             sink.work_dir = cwd
+            if isinstance(sink, RawEventSink):
+                sink.chat_temp_dir = self.runner.prepare_chat_temp_dir(op, self.payload["chat_id"])
             node_session_id = self.runner.create_session(op, prepared["workspace"], self.payload)
             sink.on_session = lambda sid, op=op, nsid=node_session_id: self.runner.store.bind_usage_session(
                 op, nsid, sid)
             self.runner.ensure_quota(op)
             if self.cancelled.is_set():
                 raise EngineError("stopped", "cancelled")
+            file_snapshot = None
+            if isinstance(sink, RawEventSink):
+                file_snapshot = self.runner.capture_chat_files(op, cwd, self.payload, "turn-start")
             self.runner.cp.post(f"/node/v1/runs/{self.run_id}/start",
-                                {"node_session_id": node_session_id, "work_dir": cwd, "branch_name": branch})
+                                {"node_session_id": node_session_id, "work_dir": cwd, "branch_name": branch,
+                                 **({"generation": sink.generation, "chat_temp_dir": sink.chat_temp_dir,
+                                     "file_snapshot": file_snapshot}
+                                    if isinstance(sink, RawEventSink) else {})})
             self.status = "running"
             req = self.runner.build_turn_request(op, self.payload, cwd=cwd, node_session_id=node_session_id,
                                                  ssh=prepared.get("ssh"))
+            if isinstance(sink, RawEventSink):
+                sink.raw_event({"type": "team_run_started", "model": req.model,
+                                "fresh_execution": not bool(req.resume_id)})
             turn = make_turn(
                 self.payload["engine"], ccmgr=self.runner.ccmgr, codex=self.runner.codex, operator=op, req=req,
                 sink=sink, shell_env={**req.env},
@@ -312,6 +422,8 @@ class RunExecution(threading.Thread):
                 threading.Thread(target=self._steer_when_ready, args=(sup_id, text), daemon=True,
                                  name=f"team-steer-{self.run_id[-8:]}").start()
             result = self.turn.run()
+            if isinstance(sink, RawEventSink):
+                self.file_snapshot_end = self.runner.capture_chat_files(op, cwd, self.payload, "after-edit")
         except EngineError as error:
             result = TurnResult(failure_reason=error.reason, error=str(error))
         except CPError as error:
@@ -320,8 +432,21 @@ class RunExecution(threading.Thread):
             log.exception("team run %s crashed", self.run_id)
             result = TurnResult(failure_reason="environment_prepare_failed", error=str(error))
         finally:
+            if isinstance(sink, RawEventSink):
+                if not sink._seq:
+                    sink.raw_event({"type": "team_run_started", "fresh_execution": False})
+                status = "cancelled" if self.cancelled.is_set() or (result and result.interrupted) else (
+                    "failed" if result and result.failure_reason else "completed")
+                sink.raw_event({"type": "team_run_finished", "status": status,
+                                **({"error": result.error} if result and result.error else {})})
             sink.close()
         assert result is not None
+        if isinstance(sink, RawEventSink):
+            # CP 短暂不可达时保留运行和完整队列；最后事件确认前不发 complete/fail。
+            while not sink.drained():
+                sink.flush()
+                if not sink.drained():
+                    self.runner._stop.wait(1.0)
         try:
             self._wrap_up(op, result, sink, node_session_id=node_session_id, cwd=cwd, branch=branch,
                           prepared=prepared, gc_dir=gc_dir)
@@ -353,6 +478,9 @@ class RunExecution(threading.Thread):
         if gc_dir is not None:
             guarded("workspace release", lambda: self.runner.gc.leave(op, self.payload, gc_dir))
         body = {"session_id": result.session_id, "work_dir": cwd, "usage": result.usage, "branch_name": branch}
+        if isinstance(sink, RawEventSink):
+            body.update(generation=sink.generation, chat_temp_dir=sink.chat_temp_dir,
+                        file_snapshot_end=self.file_snapshot_end)
         if branch and cwd and op is not None:
             body.update(guarded("changed files", lambda: self.runner.changed_files(
                 op, cwd, base_ref=prepared.get("base_ref"))) or {})
@@ -369,6 +497,14 @@ class RunExecution(threading.Thread):
             log.exception("team run %s: final report failed", self.run_id)
 
 
+class _ControlSink:
+    def message(self, *args: Any, **kwargs: Any) -> None:
+        pass
+
+    def session(self, session_id: str) -> None:
+        pass
+
+
 class TeamRunner:
     def __init__(self, *, settings: Any, store: Any, ccmgr: Any, codex: Any, credential: str,
                  provision: Any = None) -> None:
@@ -383,6 +519,12 @@ class TeamRunner:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._command_lock = threading.Lock()
+        self._command_inflight: set[str] = set()
+        self._command_results: dict[str, dict[str, Any]] = {}
+        self._command_path = Path(getattr(settings, "data_dir", ".")) / "team-command-results.json"
+        if self._command_path.exists():
+            self._command_results = json.loads(self._command_path.read_text(encoding="utf-8"))
         #: 第 28 项：工位回收，也是运行在用目录的登记处
         self.gc = gc.TeamGC(settings=settings, store=store, cp=self.cp)
 
@@ -413,7 +555,12 @@ class TeamRunner:
 
     def _active(self) -> list[dict[str, str]]:
         with self._lock:
-            for run_id in [r for r, e in self.executions.items() if e.status == "finished"]:
+            for run_id, execution in list(self.executions.items()):
+                if execution.status != "finished":
+                    continue
+                if isinstance(execution.sink, RawEventSink) and not execution.sink.drained():
+                    threading.Thread(target=execution.sink.flush, daemon=True).start()
+                    continue
                 self.executions.pop(run_id, None)
             return [{"run_id": r, "status": e.status} for r, e in self.executions.items()]
 
@@ -421,7 +568,10 @@ class TeamRunner:
         backoff = 1.0
         while not self._stop.is_set():
             try:
-                result = self.cp.post("/node/v1/poll", {"runs": self._active(), "wait_sec": POLL_WAIT_SEC},
+                with self._command_lock:
+                    command_results = list(self._command_results.values())
+                result = self.cp.post("/node/v1/poll", {"runs": self._active(), "wait_sec": POLL_WAIT_SEC,
+                                                        "command_results": command_results},
                                       timeout=POLL_WAIT_SEC + 15)
                 backoff = 1.0
                 for command in (result or {}).get("commands") or []:
@@ -437,8 +587,18 @@ class TeamRunner:
             payload = command.get("run") or {}
             execution = RunExecution(self, payload)
             with self._lock:
+                if execution.run_id in self.executions:
+                    return
                 self.executions[execution.run_id] = execution
             execution.start()
+        elif kind == "chat_command":
+            command_id = str(command["command_id"])
+            with self._command_lock:
+                if command_id in self._command_results or command_id in self._command_inflight:
+                    return
+                self._command_inflight.add(command_id)
+            threading.Thread(target=self._chat_command, args=(command,), daemon=True,
+                             name=f"team-command-{command_id[-8:]}").start()
         elif kind == "cancel":
             with self._lock:
                 execution = self.executions.get(str(command.get("run_id")))
@@ -454,6 +614,150 @@ class TeamRunner:
             threading.Thread(target=execution.steer, daemon=True, name=f"team-steer-{execution.run_id[-8:]}",
                              args=(str(command.get("supplement_id")),
                                    str(command.get("text") or command.get("content") or ""))).start()
+
+    def _save_command_results(self) -> None:
+        self._command_path.parent.mkdir(parents=True, exist_ok=True)
+        temp = self._command_path.with_suffix(".tmp")
+        temp.write_text(json.dumps(self._command_results, ensure_ascii=False), encoding="utf-8")
+        temp.chmod(0o600)
+        os.replace(temp, self._command_path)
+
+    def _chat_command(self, envelope: dict[str, Any]) -> None:
+        command_id = str(envelope["command_id"])
+        ack: dict[str, Any] = {"command_id": command_id, "status": "failed"}
+        try:
+            with self._lock:
+                execution = self.executions.get(str(envelope["run_id"]))
+            command = envelope["command"]
+            payload = command.get("run") or (execution.payload if execution is not None else {})
+            if (str(payload.get("chat_id")) != str(envelope["chat_id"]) or
+                    str(payload.get("generation")) != str(envelope["generation"]) or
+                    int(payload.get("chat_revision", -1)) != int(envelope["revision"])):
+                raise EngineError("stale chat command", "stale_generation")
+            if command["type"] == "reply":
+                if execution is None or execution.turn is None:
+                    raise EngineError("chat interaction is not active", "interaction_not_pending")
+                result = execution.turn.reply(command["engine_request_id"], command.get("response"))
+                execution.sink.flush()
+            else:
+                if command["type"] not in ("rollback", "fork", "edit_resend"):
+                    raise EngineError("unsupported chat command", "invalid_command")
+                if command["type"] != "fork":
+                    with self._lock:
+                        old_runs = [run for run in self.executions.values()
+                                    if run.payload.get("chat_id") == envelope["chat_id"]]
+                    for old_run in old_runs:
+                        if old_run.is_alive():
+                            old_run.cancel()
+                    for old_run in old_runs:
+                        if old_run.is_alive():
+                            old_run.join(180)
+                        if old_run.is_alive():
+                            raise EngineError("old run did not stop", "control_timeout")
+                        if isinstance(old_run.sink, RawEventSink):
+                            old_run.sink.flush()
+                            if not old_run.sink.drained():
+                                raise EngineError("old raw events have not flushed", "raw_events_pending")
+                op = self.operator_for(payload)
+                prepared = self.prepare_workspace(op, payload)
+                if command["type"] == "fork":
+                    from awb_node.team.fork_workspace import prepare_fork_workspace
+
+                    prepared = prepare_fork_workspace(op=op, payload=payload, command=command,
+                        source_prepared=prepared, prepare_workspace=self.prepare_workspace)
+                req = self.build_turn_request(op, payload, cwd=prepared["cwd"],
+                    node_session_id=f"team-control-{command_id}", ssh=prepared.get("ssh"))
+                req.chat_id = None
+                req.session_key = f"team-control-{command_id}"
+                turn = make_turn(payload["engine"], ccmgr=self.ccmgr, codex=self.codex, operator=op,
+                    req=req, sink=_ControlSink(), shell_env=dict(req.env))
+                anchor = command.get("anchor") or {}
+                mode = anchor.get("mode", "before")
+                if command["type"] == "edit_resend":
+                    mode = "before"
+                    command = {**command, "anchor": {**anchor, "mode": mode}}
+                if mode not in ("before", "after"):
+                    raise EngineError("invalid file rewind mode", "invalid_anchor")
+                result = turn.control(command)
+                if command["type"] == "fork":
+                    result.update(work_dir=prepared["cwd"], target_chat_id=command.get("target_chat_id"))
+                    if prepared.get("file_state"):
+                        result["file_state"] = prepared["file_state"]
+                if command["type"] != "fork":
+                    if payload["engine"] == "codex" or mode == "after":
+                        result["files_restored"] = self.restore_chat_files(op, prepared["cwd"], payload,
+                                                                          {**anchor, "mode": mode})
+                    else:
+                        result["files_restored"] = True
+                    result["file_rewind"] = "restored" if result["files_restored"] else "conversation_only"
+            ack.update(status="completed", result=result)
+        except Exception as error:
+            ack["error"] = str(error)
+        finally:
+            with self._command_lock:
+                self._command_results[command_id] = ack
+                self._save_command_results()
+                self._command_inflight.discard(command_id)
+
+    @staticmethod
+    def capture_chat_files(op: Any, cwd: str, payload: dict[str, Any], kind: str) -> dict[str, Any] | None:
+        from awb_node.git import savepoints
+
+        sid = "team-chat-" + str(payload["chat_id"])
+        try:
+            captured = savepoints.capture(Path(cwd), op, session_id=sid, kind=kind, anchor=payload["run_id"])
+        except savepoints.SavepointError as error:
+            if error.code == "not_a_git_repo":
+                return None
+            raise
+        return {"session_id": sid, "commit": captured["commit"], "run_id": payload["run_id"]}
+
+    @staticmethod
+    def restore_chat_files(op: Any, cwd: str, payload: dict[str, Any], anchor: dict[str, Any]) -> bool:
+        from awb_node.git import savepoints
+
+        snapshot = anchor.get("file_snapshot")
+        if snapshot is None:
+            try:
+                savepoints.list_savepoints(Path(cwd), op, "team-chat-" + str(payload["chat_id"]))
+            except savepoints.SavepointError as error:
+                if error.code == "not_a_git_repo":
+                    return False
+                raise
+            raise EngineError("git rewind requires a registered file snapshot", "invalid_anchor")
+        sid = "team-chat-" + str(payload["chat_id"])
+        if snapshot.get("session_id") != sid or snapshot.get("run_id") != anchor.get("run_id"):
+            raise EngineError("file snapshot does not belong to chat anchor", "invalid_anchor")
+        registered = savepoints.list_savepoints(Path(cwd), op, sid)
+        expected_kind = "after-edit" if anchor.get("mode", "before") == "after" else "turn-start"
+        if not any(row.get("commit") == snapshot.get("commit") and row.get("kind") == expected_kind and
+                   row.get("anchor") == snapshot.get("run_id") for row in registered):
+            raise EngineError("file snapshot is not registered for this chat", "invalid_anchor")
+        savepoints.capture(Path(cwd), op, session_id=sid, kind="pre-rollback", anchor=anchor["run_id"])
+        savepoints.restore_paths(Path(cwd), op, session_id=sid, target_commit=snapshot["commit"])
+        return True
+
+    @staticmethod
+    def prepare_chat_temp_dir(op: Any, chat_id: str) -> str:
+        from awb_common.ownership import open_operator_dir
+
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", chat_id):
+            raise EngineError("invalid chat id", "invalid_chat_id")
+        import stat
+
+        if not os.path.isabs(op.personal_root) or any(value is None for value in (op.unix_uid, op.unix_gid)):
+            raise EngineError("chat temp directory requires operator identity", "environment_prepare_failed")
+        root = Path(op.personal_root)
+        fd = open_operator_dir(root, ("tmp", "chats", chat_id), uid=op.unix_uid, gid=op.unix_gid, mode=0o700)
+        try:
+            os.fchown(fd, int(op.unix_uid), int(op.unix_gid))
+            os.fchmod(fd, 0o700)
+            info = os.fstat(fd)
+            if (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != (int(op.unix_uid), int(op.unix_gid), 0o700):
+                raise EngineError("chat temp directory ownership mismatch", "environment_prepare_failed")
+        finally:
+            os.close(fd)
+        return str(root / "tmp" / "chats" / chat_id)
 
     # -- 准备 --
 
@@ -767,12 +1071,16 @@ class TeamRunner:
         elif allowed_hosts is not None:
             self._bind_ssh_target(op, node_session_id, "", "", allowed_hosts)
         resume = payload.get("resume") or {}
-        resume_id = resume.get("session_id") or None
+        anchor = resume.get("resume_anchor") or payload.get("resume_anchor") or {}
+        resume_id = resume.get("session_id") or anchor.get("session_id") or None
+        if payload.get("chat_id") and anchor and not anchor.get("assistant_uuid") and engine == "claude":
+            resume_id = None
         prompt = str(payload.get("prompt") or "")
         # Claude 的转录按工作目录存：任务换了项目、目录变了，旧会话在新目录里找不到。运行前就丢掉它，
         # 用完整提示词开新会话（Multica 在目录对不上时同样先丢会话、不先失败再重试）。Codex 的会话按线程号存，不看目录。
         prior_dir = resume.get("work_dir")
-        if resume_id and engine == "claude" and prior_dir and os.path.realpath(prior_dir) != os.path.realpath(cwd):
+        if (resume_id and engine == "claude" and prior_dir and
+                os.path.realpath(prior_dir) != os.path.realpath(cwd) and not anchor.get("fork_session")):
             log.info("team run %s: dropping claude session %s, work dir moved %s -> %s",
                      payload.get("run_id"), resume_id, prior_dir, cwd)
             resume_id, prompt = None, str(payload["fresh_prompt"])
@@ -787,6 +1095,8 @@ class TeamRunner:
             resume_id=resume_id,
             effort=str(payload.get("effort") or ""),
             extra_options=self._claude_options() if engine == "claude" else {},
+            chat_id=payload.get("chat_id"),
+            resume_anchor=anchor,
         )
 
     @staticmethod

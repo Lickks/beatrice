@@ -1,0 +1,740 @@
+"""Team chat 原生节点合同；transport / 系统调用用依赖替身，不启动 daemon。"""
+from __future__ import annotations
+
+import json
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from awb_node.team.engines import ClaudeTurn, CodexTurn, EngineError, TurnRequest, TurnResult
+from awb_node.team.runner import CPClient, RawEventSink, RunExecution, TeamRunner
+from awb_node.team.chat_files import chat_files_root, chat_file_target
+
+
+class CP:
+    def __init__(self):
+        self.calls = []
+        self.fail = False
+
+    def post(self, path, body, **kwargs):
+        if self.fail and path.endswith('/raw-events'):
+            raise RuntimeError('offline')
+        self.calls.append((path, json.loads(json.dumps(body))))
+        return {'status': 'running', 'cancel': False, 'generation': 'gen-1', 'revision': 3}
+
+
+def payload():
+    return {'run_id': 'run-1', 'chat_id': 'chat-1', 'engine': 'claude', 'generation': 'gen-1',
+            'chat_revision': 3, 'employee': {'user_id': 'employee'}}
+
+
+class Sink:
+    def __init__(self):
+        self.raw = []
+        self.interactions = []
+        self.sessions = []
+
+    def raw_event(self, event, *, direction='inbound'):
+        self.raw.append((direction, event))
+
+    def interaction(self, request_id, kind, request, *, status):
+        self.interactions.append((request_id, kind, request, status))
+
+    def message(self, *args, **kwargs):
+        pass
+
+    def session(self, sid):
+        self.sessions.append(sid)
+
+
+def turn(engine='claude'):
+    req = TurnRequest(session_key='team-run-1', cwd='/w', model='m', prompt='hello', brief='', env={},
+                      mcp_servers={}, chat_id='chat-1')
+    sink = Sink()
+    if engine == 'claude':
+        obj = ClaudeTurn(ccmgr=None, operator=SimpleNamespace(id='op'), req=req, sink=sink)
+    else:
+        obj = CodexTurn(codex=None, operator=SimpleNamespace(id='op'), req=req, sink=sink, shell_env={})
+        obj._thread_id = 'thread-1'
+    sent = []
+    obj._send = sent.append
+    return obj, sink, sent
+
+
+@pytest.mark.parametrize('kind', ['ask_user_question', 'plan_review'])
+def test_claude_reader_holds_question_and_replies_with_native_id(kind):
+    obj, sink, sent = turn()
+    obj._on_message({'type': 'request', 'id': 'native-id', 'method': 'approval/request',
+                     'params': {'sessionId': 'another', 'kind': kind}})
+    assert not sink.raw and not sent
+    request = {'type': 'request', 'id': 'native-id', 'method': 'approval/request',
+               'params': {'sessionId': 'team-run-1', 'kind': kind}}
+    obj._on_message(request)
+    assert obj._waiting() and not sent
+    # reader 未被问答阻塞，仍能接收完整 SDK 内容。
+    sdk = {'type': 'assistant', 'uuid': 'assistant-uuid', 'message': {'content': [
+        {'type': 'thinking', 'thinking': 'x' * 25000, 'signature': 'original'}]}}
+    obj._on_message({'type': 'notification', 'method': 'query/event',
+                     'params': {'sessionId': 'team-run-1', 'message': sdk}})
+    assert sink.raw[-1][1] == sdk
+    response = {'kind': kind, 'answers': {'question': 'answer'}}
+    obj.reply('native-id', response)
+    assert sent[-1] == {'type': 'response', 'id': 'native-id', 'result': response}
+    assert not obj._waiting() and sink.interactions[-1][-1] == 'resolved'
+
+
+def test_claude_sends_uuid_to_real_query_send_and_start_anchor_separately():
+    obj, sink, sent = turn()
+    calls = []
+    obj._call = lambda method, params, *args: calls.append((method, params))
+    obj.req.resume_id = 'sdk-source'
+    obj.req.resume_anchor = {'user_uuid': 'user-uuid', 'assistant_uuid': 'assistant-uuid', 'fork_session': True}
+    obj._start_query()
+    obj._send_user('text')
+    start = calls[0][1]
+    assert start['resumeSessionAt'] == 'assistant-uuid'
+    assert start['interactive'] is True and start['extraOptions']['enableFileCheckpointing'] is True
+    message = calls[1][1]['message']
+    assert message['uuid'] and sink.raw[-1] == ('outbound', message)
+
+
+def test_codex_scopes_requests_before_interaction_and_hides_auth_frames():
+    obj, sink, sent = turn('codex')
+    obj.codex = SimpleNamespace(_refreshed_tokens=lambda _: {'accessToken': 'SECRET'})
+    obj._on_message({'id': 'foreign', 'method': 'item/tool/requestUserInput', 'params': {'threadId': 'other'}})
+    assert not sent and not sink.raw
+    obj._on_message({'id': 'refresh', 'method': 'account/chatgptAuthTokens/refresh', 'params': {}})
+    assert sent[-1]['result']['accessToken'] == 'SECRET' and not sink.raw
+    obj._on_message({'method': 'config/updated', 'params': {'secret': 'SECRET'}})
+    obj._on_message({'id': 71, 'method': 'item/tool/requestUserInput', 'params': {'threadId': 'thread-1'}})
+    assert obj._waiting() and obj._stalled() is None
+    obj.reply(71, {'answers': {'q': {'answers': ['A']}}})
+    assert sent[-1] == {'id': 71, 'result': {'answers': {'q': {'answers': ['A']}}}}
+    assert not obj._waiting()
+    assert 'SECRET' not in json.dumps(sink.raw)
+
+
+@pytest.mark.parametrize('engine', ['claude', 'codex'])
+def test_cancel_releases_interactions(engine):
+    obj, sink, sent = turn(engine)
+    obj._hold('question', 'ask', {'method': 'ask', 'params': {}})
+    obj._interrupt_query = lambda: None
+    obj._interrupt_turn = lambda: None
+    obj.interrupt()
+    assert not obj._waiting() and sent[-1]['error']
+    assert sink.interactions[-1][-1] == 'resolved'
+
+
+def test_raw_sink_preserves_full_events_and_retries_same_seq():
+    cp = CP()
+    sink = RawEventSink(cp, payload())
+    sink._stop.set()
+    sink._wake.set()
+    sink._thread.join(1)
+    cp.fail = True
+    sink.raw_event({'type': 'team_run_started'})
+    sink.raw_event({'type': 'stream_event', 'data': 'x' * 40000})
+    sink.flush()
+    assert not sink.drained()
+    cp.fail = False
+    sink.close()
+    events = cp.calls[-1][1]['raw_events']
+    assert [e['run_seq'] for e in events] == [1, 2]
+    assert len(events[1]['event']['data']) == 40000
+    assert all(e['generation'] == 'gen-1' and e['created_at'].endswith('Z') for e in events)
+
+
+@pytest.mark.parametrize('failed_batch', [1, 2])
+def test_raw_backlog_over_cp_limit_drains_in_acknowledged_prefixes(failed_batch):
+    class LimitedCP(CP):
+        def __init__(self):
+            super().__init__()
+            self.attempts = []
+            self.reject = True
+
+        def post(self, path, body, **kwargs):
+            assert body['generation'] == 'gen-1'
+            assert len(body['raw_events']) <= 100 and len(body['interactions']) <= 100
+            self.attempts.append(json.loads(json.dumps(body)))
+            if self.reject and len(self.attempts) == failed_batch:
+                raise RuntimeError('disconnected')
+            return super().post(path, body, **kwargs)
+
+    cp = LimitedCP()
+    sink = RawEventSink(cp, payload())
+    sink._stop.set()
+    sink._wake.set()
+    sink._thread.join(1)
+    try:
+        for index in range(2001):
+            sink.raw_event({'type': 'stream_event', 'index': index})
+        sink.flush()
+        assert not sink.drained()
+        assert sink._raw_buf[0]['run_seq'] == (failed_batch - 1) * 100 + 1
+        failed = cp.attempts[-1]
+        cp.reject = False
+        sink.flush()
+        assert sink.drained()
+        assert cp.attempts[failed_batch] == failed
+        events = [event for _, body in cp.calls for event in body['raw_events']]
+        assert [event['run_seq'] for event in events] == list(range(1, 2002))
+    finally:
+        cp.reject = False
+        sink.close()
+
+
+def test_raw_batch_byte_budget_and_interactions_only_generation():
+    cp = CP()
+    sink = RawEventSink(cp, payload())
+    sink._stop.set()
+    sink._wake.set()
+    sink._thread.join(1)
+    try:
+        for index in range(5):
+            sink.raw_event({'type': 'stream_event', 'data': 'x' * 600000, 'index': index})
+        sink.flush()
+        assert len(cp.calls) == 5 and sink.drained()
+        assert all(len(body['raw_events']) == 1 for _, body in cp.calls)
+        sink.interaction(71, 'ask', {'method': 'ask'}, status='pending')
+        sink.flush()
+        assert cp.calls[-1][1]['raw_events'] == []
+        assert cp.calls[-1][1]['generation'] == 'gen-1' and sink.drained()
+    finally:
+        sink.close()
+
+
+@pytest.mark.parametrize(('engine', 'kind'), [
+    ('claude', 'ask_user_question'),
+    ('claude', 'plan_review'),
+    ('codex', 'item/tool/requestUserInput'),
+])
+def test_raw_then_interaction_split_flush_always_sends_generation(engine, kind):
+    cp = CP()
+    sink = RawEventSink(cp, {**payload(), 'engine': engine})
+    # 固定生产 reader 与后台 flush 可发生的交错，避免测试靠线程调度碰运气。
+    sink._stop.set()
+    sink._wake.set()
+    sink._thread.join(1)
+    obj, _, _ = turn(engine)
+    obj.sink = sink
+    request = {'id': 'native-question', 'method': 'approval/request' if engine == 'claude' else kind,
+               'params': {'kind': kind}}
+    try:
+        obj._raw(request)
+        sink.flush()
+        assert sink.drained()
+        obj._hold(request['id'], kind, request)
+        sink.flush()
+        assert sink.drained() and obj._waiting()
+        assert len(cp.calls) == 2
+        raw_batch, interaction_batch = [body for _, body in cp.calls]
+        assert raw_batch['generation'] == interaction_batch['generation'] == 'gen-1'
+        assert raw_batch['raw_events'][0]['event'] == request
+        assert raw_batch['interactions'] == []
+        assert interaction_batch['raw_events'] == []
+        assert interaction_batch['interactions'] == [{'request_id': 'native-question', 'kind': kind,
+                                                     'request': request, 'status': 'pending'}]
+    finally:
+        sink.close()
+
+
+@pytest.mark.parametrize('engine', ['claude', 'codex'])
+def test_production_run_wrapper_reports_start_raw_finish_then_complete(monkeypatch, engine):
+    from awb_node.team import runner as mod
+
+    cp = CP()
+    data = {**payload(), 'engine': engine}
+    req = TurnRequest(session_key='team-run-1', cwd='/w', model='m', prompt='p', brief='', env={},
+                      mcp_servers={}, chat_id='chat-1')
+    runner = SimpleNamespace(cp=cp, ccmgr=None, codex=None,
+        gc=SimpleNamespace(enter=lambda *a: '/w', leave=lambda *a: None),
+        store=SimpleNamespace(bind_usage_session=lambda *a: None),
+        operator_for=lambda _: SimpleNamespace(id='op'),
+        prepare_workspace=lambda *a: {'cwd': '/w', 'workspace': 'ws'},
+        prepare_chat_temp_dir=lambda *a: '/op/tmp/chats/chat-1',
+        capture_chat_files=lambda *a: None,
+        create_session=lambda *a: 'node-session', ensure_quota=lambda *a: None,
+        build_turn_request=lambda *a, **kw: req, record_usage=lambda *a: None)
+
+    def make(engine, *, sink, **kwargs):
+        def run():
+            sink.session('sdk-actual')
+            sink.raw_event({'type': 'assistant', 'uuid': 'real-sdk', 'content': 'x' * 40000})
+            return TurnResult(session_id='sdk-actual', output='done')
+        return SimpleNamespace(run=run)
+
+    monkeypatch.setattr(mod, 'make_turn', make)
+    execution = RunExecution(runner, data)
+    execution.run()
+    assert execution.status == 'finished'
+    assert cp.calls[0][0].endswith('/start')
+    assert cp.calls[0][1]['generation'] == 'gen-1'
+    events = [event for path, body in cp.calls if path.endswith('/raw-events') for event in body['raw_events']]
+    assert [e['run_seq'] for e in events] == list(range(1, len(events) + 1))
+    assert events[0]['event']['type'] == 'team_run_started'
+    assert events[-1]['event'] == {'type': 'team_run_finished', 'status': 'completed'}
+    assert cp.calls[-1][0].endswith('/complete') and cp.calls[-1][1]['generation'] == 'gen-1'
+    assert not any(path.endswith('/messages') for path, _ in cp.calls)
+
+
+def test_files_scope_rejects_other_chat_and_traversal(tmp_path):
+    op = SimpleNamespace(personal_root=tmp_path / 'op')
+    root = op.personal_root / 'tmp' / 'chats' / 'chat-1'
+    root.mkdir(parents=True)
+    claims = {'chat_id': 'chat-1', 'scope': 'chat_files', 'root': str(root)}
+    assert chat_files_root(op, claims) == root
+    assert chat_file_target(root, 'answer.txt') == root / 'answer.txt'
+    for path in ('../other/secret', str(root.parent / 'chat-2' / 'answer.txt')):
+        with pytest.raises(ValueError):
+            chat_file_target(root, path)
+    with pytest.raises(ValueError):
+        chat_files_root(op, {**claims, 'root': str(root.parent / 'chat-2')})
+
+
+def test_persistent_reply_ack_uses_engine_id_and_rejects_stale(tmp_path):
+    runner = TeamRunner(settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
+    calls = []
+    execution = SimpleNamespace(payload=payload(), turn=SimpleNamespace(
+        reply=lambda native_id, response: calls.append((native_id, response)) or {'session_id': 'sdk'}),
+        sink=SimpleNamespace(flush=lambda: None))
+    runner.executions['run-1'] = execution
+    envelope = {'command_id': 'command-1', 'run_id': 'run-1', 'chat_id': 'chat-1', 'generation': 'gen-1',
+        'revision': 3, 'command': {'type': 'reply', 'request_id': 'client-id', 'engine_request_id': 17,
+                                  'response': {'answers': {}}}}
+    runner._chat_command(envelope)
+    assert calls == [(17, {'answers': {}})]
+    restarted = TeamRunner(settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
+    assert restarted._command_results['command-1']['status'] == 'completed'
+    runner._chat_command({**envelope, 'command_id': 'command-2', 'generation': 'old'})
+    assert runner._command_results['command-2']['status'] == 'failed' and len(calls) == 1
+
+
+def test_download_production_dependencies_accept_only_scoped_ticket(monkeypatch, tmp_path):
+    # 直接编译生产嵌套依赖及route函数，替身仅代替store/router与签名后的声明。
+    # 不创建整台节点，避免启动daemon/数据库；依赖主体一字不改。
+    import ast
+    from fastapi import Depends, Header, HTTPException, Query, Request
+    from fastapi.responses import StreamingResponse
+    from starlette.testclient import TestClient
+    from fastapi import FastAPI
+    from awb_common.auth import extract_bearer
+    from awb_common.node_tokens import NodeTokenError
+    from awb_common.store.types import AuthContext
+    from awb_node.team import chat_files
+    from urllib.parse import quote
+
+    source = Path(__file__).parents[1] / 'execution-node' / 'awb_node' / 'app.py'
+    tree = ast.parse(source.read_text(encoding='utf-8'))
+    functions = {node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+    for name in ('download_auth', 'fs_download', 'workspace_auth'):
+        assert name in functions
+    root = tmp_path / 'op' / 'tmp' / 'chats' / 'chat-1'
+    root.mkdir(parents=True)
+    output = root / 'output.txt'
+    output.write_text('safe result', encoding='utf-8')
+    claims = {'sub': 'employee', 'actor': 'viewer', 'assignment_revision': 1, 'session_epoch': 1,
+              'scope': 'chat_files', 'chat_id': 'chat-1', 'root': str(root)}
+    op = SimpleNamespace(active=True, personal_root=root.parents[2], unix_uid=30003)
+
+    def reject(*args, **kwargs):
+        raise HTTPException(401)
+
+    def verify(token, **kwargs):
+        if token != 'chat-ticket':
+            raise NodeTokenError('invalid')
+        return claims
+
+    class RpcError(Exception):
+        def __init__(self, message, code, status):
+            self.message, self.code, self.http_status = message, code, status
+
+    class FsError(Exception):
+        def __init__(self, message, code):
+            self.message, self.code = message, code
+
+    from fastapi.responses import JSONResponse
+    namespace = dict(Request=Request, Header=Header, Depends=Depends, Query=Query, Any=object,
+        AuthContext=AuthContext, extract_bearer=extract_bearer, NodeTokenError=NodeTokenError,
+        HTTPException=HTTPException, verifier=SimpleNamespace(verify_chat_files_token=verify), node_id='node',
+        store=SimpleNamespace(get_operator=lambda _: op),
+        projections=SimpleNamespace(revision=lambda _: 1, epoch=lambda _: 1),
+        _execution_auth=reject, RpcError=RpcError, fsmod=SimpleNamespace(FsError=FsError),
+        StreamingResponse=StreamingResponse, quote=quote, JSONResponse=JSONResponse,
+        _error=lambda error: JSONResponse({'code': error.code}, status_code=error.http_status))
+    for name in ('workspace_auth', 'download_auth', 'fs_download'):
+        node = functions[name]
+        node.decorator_list = []
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), namespace)
+    app = FastAPI()
+    app.get('/fs/download')(namespace['fs_download'])
+
+    @app.post('/rpc')
+    def rpc(ctx=Depends(namespace['workspace_auth'])):
+        return {'bad': True}
+
+    def stream(root_, path, *, owner_uid):
+        assert owner_uid == op.unix_uid
+        target = chat_file_target(root_, path)
+        return target.open('rb'), target.stat().st_size, target.name
+
+    monkeypatch.setattr(chat_files, 'open_chat_file', stream)
+    client = TestClient(app)
+    headers = {'Authorization': 'Bearer chat-ticket'}
+    assert client.get('/fs/download', params={'path': 'output.txt'}, headers=headers).content == b'safe result'
+    assert client.post('/rpc', json={}, headers=headers).status_code == 401
+    for params in ({'path': '../chat-2/secret'}, {'path': 'output.txt', 'workspace': 'all'}):
+        assert client.get('/fs/download', params=params, headers=headers).status_code == 403
+
+
+def test_savepoint_capture_preserves_dirty_workspace_and_restores_registered_chat(monkeypatch, tmp_path):
+    import subprocess
+    from awb_node.git import savepoints
+
+    root = tmp_path / 'work'
+    root.mkdir()
+    subprocess.run(['git', 'init', str(root)], check=True, capture_output=True)
+    op = SimpleNamespace(personal_root=tmp_path / 'operator', unix_uid=None, unix_gid=None)
+    monkeypatch.setattr(savepoints, '_identity', lambda _: (None, None))
+    dirty = root / 'dirty.txt'
+    dirty.write_text('before dirty', encoding='utf-8')
+    snapshot = TeamRunner.capture_chat_files(op, str(root), payload(), 'turn-start')
+    assert dirty.read_text(encoding='utf-8') == 'before dirty'
+    dirty.write_text('after change', encoding='utf-8')
+    (root / 'new.txt').write_text('new', encoding='utf-8')
+    anchor = {'run_id': 'run-1', 'file_snapshot': snapshot}
+    TeamRunner.restore_chat_files(op, str(root), payload(), anchor)
+    # 通过相同的git文本路径读回，兼容本机Esafenet对git写入文件的透明加密。
+    restored = subprocess.run(['git', '-C', str(root), 'hash-object', str(dirty)],
+                              check=True, capture_output=True).stdout.strip()
+    expected = subprocess.run(['git', '-C', str(root), 'rev-parse', snapshot['commit'] + ':dirty.txt'],
+                              check=True, capture_output=True).stdout.strip()
+    assert restored == expected
+    assert not (root / 'new.txt').exists()
+    with pytest.raises(EngineError):
+        TeamRunner.restore_chat_files(op, str(root), {**payload(), 'chat_id': 'other'}, anchor)
+
+
+def test_codex_only_owned_descendants_are_raw_and_do_not_finish_root():
+    obj, sink, sent = turn('codex')
+    obj._on_message({'method': 'thread/started', 'params': {'thread': {'id': 'child', 'source': {
+        'subAgent': {'thread_spawn': {'parent_thread_id': 'thread-1'}}}}}})
+    obj._on_message({'method': 'thread/started', 'params': {'thread': {'id': 'stranger', 'source': {
+        'subAgent': {'thread_spawn': {'parent_thread_id': 'someone-else'}}}}}})
+    obj._on_message({'method': 'item/completed', 'params': {'threadId': 'child', 'item': {
+        'type': 'collabAgentToolCall', 'tool': 'spawnAgent', 'receiverThreadIds': ['grandchild']}}})
+    obj._on_message({'method': 'item/agentMessage/delta', 'params': {'threadId': 'grandchild', 'delta': 'child text'}})
+    obj._on_message({'method': 'thread/tokenUsage/updated', 'params': {'threadId': 'child',
+        'tokenUsage': {'last': {'inputTokens': 500, 'outputTokens': 200}}}})
+    obj._on_message({'method': 'turn/completed', 'params': {'threadId': 'grandchild',
+        'turn': {'id': 'child-turn', 'status': 'completed'}}})
+    obj._on_message({'method': 'item/agentMessage/delta', 'params': {'threadId': 'stranger', 'delta': 'secret'}})
+    assert obj._descendants == {'child', 'grandchild'}
+    assert not obj._done.is_set() and obj._usage['input_tokens'] == 0
+    assert 'child text' in json.dumps(sink.raw) and 'secret' not in json.dumps(sink.raw)
+
+
+@pytest.mark.parametrize('phase', ['item/started', 'item/completed'])
+def test_codex_v2_lineage_and_spawn_activity_keep_foreign_threads_out(phase):
+    obj, sink, sent = turn('codex')
+    obj._on_message({'method': 'thread/started', 'params': {'thread': {
+        'id': 'v2-child', 'parentThreadId': 'thread-1'}}})
+    obj._on_message({'method': phase, 'params': {'threadId': 'v2-child', 'item': {
+        'id': 'spawn', 'type': 'subAgentActivity', 'kind': 'started', 'agentThreadId': 'v2-grandchild'}}})
+    obj._on_message({'method': 'item/agentMessage/delta', 'params': {
+        'threadId': 'v2-grandchild', 'delta': 'owned child output'}})
+    obj._on_message({'method': 'thread/started', 'params': {'thread': {
+        'id': 'foreign-child', 'parentThreadId': 'foreign-root'}}})
+    obj._on_message({'method': phase, 'params': {'threadId': 'foreign-root', 'item': {
+        'id': 'foreign-spawn', 'type': 'subAgentActivity', 'kind': 'started', 'agentThreadId': 'foreign-grandchild'}}})
+    obj._on_message({'method': phase, 'params': {'threadId': 'v2-child', 'item': {
+        'id': 'not-spawn', 'type': 'subAgentActivity', 'kind': 'completed', 'agentThreadId': 'unclaimed'}}})
+    obj._on_message({'method': 'item/agentMessage/delta', 'params': {
+        'threadId': 'foreign-grandchild', 'delta': 'foreign secret'}})
+    obj._on_message({'method': 'turn/completed', 'params': {'threadId': 'v2-grandchild',
+        'turn': {'id': 'child-turn', 'status': 'completed'}}})
+    assert obj._descendants == {'v2-child', 'v2-grandchild'}
+    assert not obj._done.is_set() and obj._usage['input_tokens'] == 0
+    assert 'owned child output' in json.dumps(sink.raw) and 'foreign secret' not in json.dumps(sink.raw)
+
+
+@pytest.mark.parametrize('unsafe', ['foreign-owner', 'hardlink'])
+def test_chat_file_fstat_rejects_foreign_owner_or_hardlink(monkeypatch, unsafe):
+    import os
+    import stat
+    from awb_node.team import chat_files
+
+    # 执行生产 fd 校验分支；真实 POSIX open/chown 在下面的 L2 用例覆盖。
+    root = Path('/chat')
+    monkeypatch.setattr(chat_files, 'chat_file_target', lambda root_, path: Path('/chat/result.txt'))
+    closed = []
+    fake_os = SimpleNamespace(**{**vars(os), 'name': 'posix', 'O_NONBLOCK': getattr(os, 'O_NONBLOCK', 0),
+        'open': lambda *a, **kw: 70, 'close': closed.append,
+        'fstat': lambda _: SimpleNamespace(st_mode=stat.S_IFREG | 0o600,
+            st_uid=30004 if unsafe == 'foreign-owner' else 30003,
+            st_nlink=2 if unsafe == 'hardlink' else 1, st_size=10)})
+    monkeypatch.setattr(chat_files, 'os', fake_os)
+    with pytest.raises(ValueError, match='owner or link count'):
+        chat_files.open_chat_file(root, 'result.txt', owner_uid=30003)
+    assert closed
+
+
+@pytest.mark.skipif(__import__('os').name != 'posix', reason='L2: requires POSIX directory fds and file ownership')
+def test_chat_file_real_posix_owner_and_hardlink_scope(tmp_path):
+    import os
+    from awb_node.team.chat_files import open_chat_file
+
+    root = tmp_path / 'chat'
+    root.mkdir()
+    target = root / 'result.bin'
+    target.write_bytes(b'operator-owned')
+    uid = os.getuid()
+    stream, size, _ = open_chat_file(root, target.name, owner_uid=uid)
+    with stream:
+        assert stream.read() == b'operator-owned' and size == len(b'operator-owned')
+    with pytest.raises(ValueError, match='owner or link count'):
+        open_chat_file(root, target.name, owner_uid=uid + 1)
+    os.link(target, root / 'hardlink.bin')
+    with pytest.raises(ValueError, match='owner or link count'):
+        open_chat_file(root, 'hardlink.bin', owner_uid=uid)
+
+
+def test_media_mapping_precedes_unmodified_native_frame(monkeypatch):
+    from awb_node.team import media
+
+    obj, sink, sent = turn()
+    frame = {'type': 'user', 'message': {'content': [{'type': 'tool_result', 'path': 'image.png'}]}}
+    mapped = {'type': 'team_media', 'source_path': 'image.png', 'path': '/op/tmp/chats/chat-1/media.png'}
+    monkeypatch.setattr(media, 'publish_media', lambda *a, **kw: [mapped])
+    obj._raw(frame)
+    assert sink.raw == [('inbound', mapped), ('inbound', frame)]
+
+
+@pytest.mark.parametrize('kind', ['edit_resend', 'rollback', 'fork'])
+def test_controls_stop_all_chat_runs_but_fork_keeps_source(monkeypatch, tmp_path, kind):
+    from awb_node.team import runner as mod
+
+    runner = TeamRunner(settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
+    actions = []
+
+    class Execution:
+        def __init__(self, run_id):
+            self.payload = {**payload(), 'run_id': run_id}
+            self.live = True
+            self.sink = None
+
+        def is_alive(self):
+            return self.live
+
+        def cancel(self):
+            self.live = False
+            actions.append(('cancel', self.payload['run_id']))
+
+    runner.executions = {'run-1': Execution('run-1'), 'run-2': Execution('run-2')}
+    runner.operator_for = lambda _: SimpleNamespace()
+    runner.prepare_workspace = lambda *a: {'cwd': '/w'}
+    runner.build_turn_request = lambda *a, **kw: TurnRequest(session_key='original', cwd='/w', model='m',
+        prompt='no resend', brief='', env={}, mcp_servers={})
+    monkeypatch.setattr(mod, 'make_turn', lambda *a, **kw: SimpleNamespace(
+        control=lambda command: actions.append(('control', kw['req'].session_key)) or {'session_id': 'source'}))
+    if kind == 'fork':
+        from awb_node.team import fork_workspace
+        monkeypatch.setattr(fork_workspace, 'prepare_fork_workspace', lambda **kwargs: {
+            'cwd': '/target-workspace', 'workspace': 'target', 'file_state': 'snapshot'})
+    runner._chat_command({'command_id': 'command', 'run_id': 'run-1', 'chat_id': 'chat-1', 'generation': 'gen-1',
+        'revision': 3, 'command': {'type': kind, 'anchor': {}}})
+    assert runner._command_results['command']['status'] == 'completed'
+    assert actions[-1] == ('control', 'team-control-command')
+    cancellations = [run_id for action, run_id in actions if action == 'cancel']
+    assert cancellations == ([] if kind == 'fork' else ['run-1', 'run-2'])
+    if kind == 'fork':
+        assert runner._command_results['command']['result']['work_dir'] == '/target-workspace'
+        assert runner._command_results['command']['result']['file_state'] == 'snapshot'
+
+
+@pytest.mark.parametrize('engine', ['claude', 'codex'])
+@pytest.mark.parametrize('capture_fails', [False, True])
+def test_run_reports_actual_end_snapshot_or_failure(monkeypatch, engine, capture_fails):
+    from awb_node.team import runner as mod
+
+    cp = CP()
+    data = {**payload(), 'engine': engine}
+    req = TurnRequest(session_key='run', cwd='/w', model='m', prompt='p', brief='', env={}, mcp_servers={})
+    start = {'session_id': 'team-chat-chat-1', 'commit': 'start-sha', 'run_id': 'run-1'}
+    end = {**start, 'commit': 'end-sha'}
+
+    def capture(op, cwd, payload_, kind):
+        if kind == 'after-edit':
+            if capture_fails:
+                raise EngineError('snapshot failed', 'snapshot_failed')
+            return end
+        return start
+
+    runner = SimpleNamespace(cp=cp, ccmgr=None, codex=None,
+        gc=SimpleNamespace(enter=lambda *a: '/w', leave=lambda *a: None),
+        store=SimpleNamespace(bind_usage_session=lambda *a: None), operator_for=lambda _: SimpleNamespace(),
+        prepare_workspace=lambda *a: {'cwd': '/w', 'workspace': 'ws'},
+        prepare_chat_temp_dir=lambda *a: '/op/tmp/chats/chat-1', capture_chat_files=capture,
+        create_session=lambda *a: 'node', ensure_quota=lambda *a: None,
+        build_turn_request=lambda *a, **kw: req, record_usage=lambda *a: None)
+    monkeypatch.setattr(mod, 'make_turn', lambda *a, **kw: SimpleNamespace(
+        run=lambda: TurnResult(output='done', session_id='actual')))
+    RunExecution(runner, data).run()
+    assert cp.calls[0][1]['file_snapshot'] == start
+    assert cp.calls[-1][0].endswith('/fail' if capture_fails else '/complete')
+    assert cp.calls[-1][1]['file_snapshot_end'] == (None if capture_fails else end)
+
+
+@pytest.mark.parametrize('engine', ['claude', 'codex'])
+def test_after_rollback_restores_end_snapshot_for_both_engines(monkeypatch, tmp_path, engine):
+    from awb_node.team import runner as mod
+
+    runner = TeamRunner(settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
+    runner.operator_for = lambda _: SimpleNamespace()
+    runner.prepare_workspace = lambda *a: {'cwd': '/w'}
+    runner.build_turn_request = lambda *a, **kw: TurnRequest(session_key='run', cwd='/w', model='m',
+        prompt='', brief='', env={}, mcp_servers={})
+    snapshot = {'session_id': 'team-chat-chat-1', 'commit': 'end', 'run_id': 'run-1'}
+    restored = []
+    runner.restore_chat_files = lambda op, cwd, payload_, anchor: restored.append(anchor) or True
+    monkeypatch.setattr(mod, 'make_turn', lambda *a, **kw: SimpleNamespace(control=lambda c: {'session_id': 'actual'}))
+    runner._chat_command({'command_id': 'after', 'run_id': 'run-1', 'chat_id': 'chat-1', 'generation': 'gen-1',
+        'revision': 3, 'command': {'type': 'rollback', 'run': {**payload(), 'engine': engine},
+                                  'anchor': {'mode': 'after', 'file_snapshot': snapshot}}})
+    assert runner._command_results['after']['status'] == 'completed'
+    assert restored[0]['mode'] == 'after' and restored[0]['file_snapshot'] == snapshot
+    assert runner._command_results['after']['result']['files_restored'] is True
+
+
+def test_missing_git_snapshot_is_rejected_and_non_git_is_explicit(monkeypatch):
+    from awb_node.git import savepoints
+
+    monkeypatch.setattr(savepoints, 'list_savepoints', lambda *a: [])
+    with pytest.raises(EngineError, match='requires a registered'):
+        TeamRunner.restore_chat_files(SimpleNamespace(), '/w', payload(), {'mode': 'after'})
+    def non_git(*args):
+        raise savepoints.SavepointError('not git', 'not_a_git_repo')
+    monkeypatch.setattr(savepoints, 'list_savepoints', non_git)
+    assert TeamRunner.restore_chat_files(SimpleNamespace(), '/w', payload(), {'mode': 'after'}) is False
+
+
+def test_control_uses_current_cp_generation_for_retained_ancestor_run(monkeypatch, tmp_path):
+    from awb_node.team import runner as mod
+
+    runner = TeamRunner(settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
+    ancestor = SimpleNamespace(payload=payload(), sink=None, is_alive=lambda: False)
+    runner.executions['run-1'] = ancestor
+    runner.operator_for = lambda _: SimpleNamespace()
+    runner.prepare_workspace = lambda *a: {'cwd': '/w'}
+    runner.build_turn_request = lambda *a, **kw: TurnRequest(session_key='run', cwd='/w', model='m',
+        prompt='', brief='', env={}, mcp_servers={})
+    monkeypatch.setattr(mod, 'make_turn', lambda *a, **kw: SimpleNamespace(control=lambda c: {'session_id': 'actual'}))
+    canonical = {**payload(), 'generation': 'current-gen', 'chat_revision': 4}
+    runner._chat_command({'command_id': 'ancestor-control', 'run_id': 'run-1', 'chat_id': 'chat-1',
+        'generation': 'current-gen', 'revision': 4,
+        'command': {'type': 'rollback', 'run': canonical, 'anchor': {'mode': 'before'}}})
+    assert runner._command_results['ancestor-control']['status'] == 'completed'
+    assert ancestor.payload['generation'] == 'gen-1'
+
+
+def test_explicit_claude_fork_keeps_resume_across_workspace_change(monkeypatch, tmp_path):
+    from awb_node.session import operator_path
+
+    runner = TeamRunner(settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
+    monkeypatch.setattr(operator_path, 'resolve_operator_path', lambda *a, **kw: '/bin')
+    monkeypatch.setattr(runner, 'resolve_model', lambda *a: 'm')
+    monkeypatch.setattr(runner, '_claude_options', lambda: {})
+    anchor = {'session_id': 'source-sdk', 'assistant_uuid': 'selected-assistant', 'fork_session': True}
+    data = {**payload(), 'prompt': 'RESUMED', 'fresh_prompt': 'FRESH',
+        'resume': {'session_id': 'source-sdk', 'work_dir': '/source-work', 'resume_anchor': anchor}}
+    request = runner.build_turn_request(SimpleNamespace(), data, cwd='/target-work', node_session_id='target', ssh=None)
+    assert request.resume_id == 'source-sdk' and request.prompt == 'RESUMED'
+    assert request.resume_anchor == anchor and request.cwd == '/target-work'
+
+
+def test_snapshot_mode_matches_registered_turn_start_or_end(monkeypatch, tmp_path):
+    from awb_node.git import savepoints
+
+    snapshots = [
+        {'commit': 'start-sha', 'anchor': 'run-1', 'kind': 'turn-start'},
+        {'commit': 'end-sha', 'anchor': 'run-1', 'kind': 'after-edit'},
+    ]
+    monkeypatch.setattr(savepoints, 'list_savepoints', lambda *a: snapshots)
+    monkeypatch.setattr(savepoints, 'capture', lambda *a, **kw: None)
+    restored = []
+    monkeypatch.setattr(savepoints, 'restore_paths', lambda *a, **kw: restored.append(kw['target_commit']))
+    for mode, commit in [('before', 'start-sha'), ('after', 'end-sha')]:
+        snapshot = {'session_id': 'team-chat-chat-1', 'run_id': 'run-1', 'commit': commit}
+        assert TeamRunner.restore_chat_files(SimpleNamespace(), '/w', payload(),
+            {'run_id': 'run-1', 'mode': mode, 'file_snapshot': snapshot}) is True
+        with pytest.raises(EngineError, match='not registered'):
+            TeamRunner.restore_chat_files(SimpleNamespace(), '/w', payload(),
+                {'run_id': 'run-1', 'mode': 'after' if mode == 'before' else 'before', 'file_snapshot': snapshot})
+    assert restored == ['start-sha', 'end-sha']
+
+
+@pytest.mark.parametrize('assistant', [None, 'assistant-before-target'])
+@pytest.mark.parametrize('mode', ['before', 'after'])
+def test_claude_idle_control_separates_user_checkpoint_from_resume_anchor(monkeypatch, assistant, mode):
+    from awb_node.team import engines
+
+    obj, sink, sent = turn()
+    obj.req.chat_id = None
+    calls = []
+    obj.ccmgr = SimpleNamespace(ensure_daemon=lambda _: '/socket')
+    monkeypatch.setattr(engines.socket, 'AF_UNIX', 1, raising=False)
+    monkeypatch.setattr(engines.socket, 'socket', lambda *a: SimpleNamespace(connect=lambda _: None, close=lambda: None))
+    monkeypatch.setattr(obj, '_reader', lambda: None)
+
+    def call(method, params, *args):
+        calls.append((method, params))
+        return {'canRewind': True} if method == 'query/rewindFiles' else {}
+
+    obj._call = call
+    result = obj.control({'type': 'rollback', 'anchor': {'session_id': 'sdk-source', 'mode': mode,
+        'user_uuid': 'target-user', 'assistant_uuid': assistant}})
+    start = next(params for method, params in calls if method == 'query/start')
+    rewinds = [params for method, params in calls if method == 'query/rewindFiles']
+    assert start['extraOptions']['enableFileCheckpointing'] is True
+    assert 'resumeSessionAt' not in start
+    assert bool(rewinds) is (mode == 'before')
+    if rewinds:
+        assert rewinds[0]['userUuid'] == 'target-user'
+    assert result['session_id'] == 'sdk-source'
+    assert result['resume_anchor']['assistant_uuid'] == assistant
+    assert result['resume_anchor']['fresh'] is (assistant is None)
+    assert not any(method == 'query/send' for method, params in calls)
+
+
+@pytest.mark.parametrize('first', [False, True])
+def test_codex_idle_control_uses_exact_native_turn_boundary(monkeypatch, first):
+    from websockets.sync import client
+
+    obj, sink, sent = turn('codex')
+    obj.req.chat_id = None
+    calls = []
+    obj.codex = SimpleNamespace(ensure_daemon=lambda _: None, control_socket=lambda _: '/socket')
+
+    class Connection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr(client, 'unix_connect', lambda *a, **kw: Connection())
+    monkeypatch.setattr(obj, '_reader', lambda: None)
+    def call(method, params, *args):
+        calls.append((method, params))
+        return {'thread': {'id': 'actual-new-thread'}} if method.startswith('thread/') else {}
+    obj._call = call
+    anchor = {'session_id': 'source', **({'thread_start': True} if first else {'turn_id': 'completed-before-target'})}
+    result = obj.control({'type': 'rollback', 'anchor': anchor})
+    native = [(method, params) for method, params in calls if method.startswith('thread/')]
+    if first:
+        assert native[0][0] == 'thread/start'
+    else:
+        assert native == [('thread/fork', {'threadId': 'source', 'lastTurnId': 'completed-before-target',
+                                         'excludeTurns': True, 'cwd': '/w'})]
+    assert result['session_id'] == 'actual-new-thread'
+    assert not any(method == 'turn/start' for method, params in calls)

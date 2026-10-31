@@ -927,20 +927,67 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         except fsmod.FsError as e:
             return JSONResponse(status_code=400, content={"error": e.message, "code": e.code})
 
+    def download_auth(request: Request, authorization: str | None = Header(default=None)) -> AuthContext:
+        token = extract_bearer(authorization) or ""
+        if verifier is not None and node_id:
+            try:
+                claims = verifier.verify_chat_files_token(token, node_id=node_id)
+            except NodeTokenError:
+                claims = None
+            if claims is not None:
+                user_id = str(claims["sub"])
+                op = store.get_operator(user_id) or store.get_operator_by_name(user_id)
+                revision, epoch = projections.revision(user_id), projections.epoch(user_id)
+                if (op is None or not op.active or revision != claims["assignment_revision"] or
+                        not epoch or int(claims["session_epoch"]) < int(epoch)):
+                    raise HTTPException(status_code=401, detail={"code": "auth_chat_files_stale"})
+                from awb_node.team.chat_files import chat_files_root
+
+                try:
+                    request.state.chat_files_root = chat_files_root(op, claims)
+                except ValueError as error:
+                    raise HTTPException(status_code=403, detail={"code": "auth_chat_files_scope"}) from error
+                return AuthContext(kind="operator", operator=op, actor_id=str(claims["actor"]))
+        return workspace_auth(authorization)
+
     @app.get("/fs/download")
     def fs_download(
         request: Request,
         path: str = Query(...),
         workspace: str | None = Query(None),
-        ctx: AuthContext = Depends(workspace_auth),
+        ctx: AuthContext = Depends(download_auth),
     ) -> Any:
         try:
             if not path or path in (".", "/"):
                 raise fsmod.FsError("path required", "fs_path_invalid")
-            if ctx.actor_id and not workspace:
+            chat_root = getattr(request.state, "chat_files_root", None)
+            if chat_root is not None:
+                from awb_node.team.chat_files import open_chat_file
+
+                try:
+                    if workspace:
+                        raise ValueError("workspace is outside chat files scope")
+                    stream, size, filename = open_chat_file(chat_root, path, owner_uid=ctx.operator.unix_uid)
+                except FileNotFoundError as error:
+                    raise fsmod.FsError("path not found", "fs_not_found") from error
+                except (ValueError, OSError) as error:
+                    raise RpcError(str(error), "auth_chat_files_scope", 403) from error
+
+                def chunks():
+                    with stream:
+                        while block := stream.read(64 * 1024):
+                            yield block
+
+                from starlette.background import BackgroundTask
+
+                return StreamingResponse(chunks(), media_type="application/octet-stream",
+                    headers={"Content-Length": str(size),
+                             "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}"},
+                    background=BackgroundTask(stream.close))
+            elif ctx.actor_id and not workspace:
                 # 工位票只够得着工作区，HOME（~/.ssh、凭证）不给
                 raise RpcError("workspace required with a workspace ticket", "auth_workspace_scope", 403)
-            if workspace:
+            elif workspace:
                 root = router._workspace_root(ctx, {"workspace": workspace})
                 target = fsmod.resolve_under(root, path)
                 if ctx.operator:

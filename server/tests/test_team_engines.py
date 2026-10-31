@@ -147,7 +147,7 @@ def test_codex_turn_drives_app_server() -> None:
         for raw in ws:
             msg = json.loads(raw)
             received.append(msg)
-            if "method" not in msg:
+            if "method" not in msg or "id" not in msg:
                 continue
             method = msg["method"]
             result: dict = {}
@@ -205,7 +205,7 @@ def test_codex_resume_miss_is_resume_invalid_not_silent_fresh() -> None:
         for raw in ws:
             msg = json.loads(raw)
             received.append(msg)
-            if "method" in msg:
+            if "method" in msg and "id" in msg:
                 reply = ({"error": {"message": "no rollout found for thread id th-old"}}
                          if msg["method"] == "thread/resume" else {"result": {}})
                 ws.send(json.dumps({"jsonrpc": "2.0", "id": msg["id"], **reply}))
@@ -244,7 +244,7 @@ def _codex_server(after_turn_start):  # noqa: ANN001, ANN202
         for raw in ws:
             msg = json.loads(raw)
             received.append(msg)
-            if "method" not in msg:
+            if "method" not in msg or "id" not in msg:
                 continue
             result = {"thread/start": {"thread": {"id": "th-1"}}, "turn/start": {"turn": {"id": "turn-1"}}}.get(
                 msg["method"], {})

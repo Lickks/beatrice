@@ -20,6 +20,7 @@ import re
 import socket
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -63,6 +64,8 @@ class TurnRequest:
     effort: str = ""
     #: Claude 的 SDK 额外选项（如 pathToClaudeCodeExecutable）
     extra_options: dict[str, Any] = field(default_factory=dict)
+    chat_id: str | None = None
+    resume_anchor: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -150,12 +153,96 @@ def _tool_result_text(content: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
-class ClaudeTurn:
+class NativeConversation:
+    """仅 chat 输出原生内容；交互登记不等待，reader 可以继续处理控制响应。"""
+
+    def _native_init(self) -> None:
+        self._interactions: dict[Any, dict[str, Any]] = {}
+        self._interaction_lock = threading.Lock()
+        self._raw_calls: dict[Any, str] = {}
+        self._published_media: set[str] = set()
+
+    def _raw(self, event: dict[str, Any], direction: str = "inbound") -> None:
+        if self.req.chat_id:
+            if direction == "inbound":
+                from awb_node.team.media import publish_media
+
+                for media in publish_media(event, op=self.operator, cwd=self.req.cwd, chat_id=self.req.chat_id,
+                                           chat_temp_dir=getattr(self.sink, "chat_temp_dir", ""),
+                                           published=self._published_media):
+                    self.sink.raw_event(media, direction="inbound")
+            self.sink.raw_event(event, direction=direction)
+
+    def _hold(self, request_id: Any, kind: str, request: dict[str, Any]) -> None:
+        with self._interaction_lock:
+            self._interactions[request_id] = request
+        self.sink.interaction(request_id, kind, request, status="pending")
+
+    def reply(self, request_id: Any, response: Any) -> dict[str, Any]:
+        with self._interaction_lock:
+            if request_id not in self._interactions:
+                raise EngineError("interaction is no longer pending", "interaction_not_pending")
+            request = self._interactions[request_id]
+            payload = {"id": request_id, "result": response}
+            if isinstance(self, ClaudeTurn):
+                payload["type"] = "response"
+            if hasattr(self, "_native_server_requests"):
+                self._native_server_requests.discard(request_id)
+            self._send(payload)
+            self._raw(payload, "outbound")
+            self._interactions.pop(request_id)
+        self._last_event_at = self._last_activity = time.monotonic()
+        self._turn_started_at = time.monotonic()
+        self.sink.interaction(request_id, str((request.get("params") or {}).get("kind") or request.get("method")),
+                              request, status="resolved")
+        return {"session_id": self._result.session_id}
+
+    def _cancel_interactions(self) -> None:
+        with self._interaction_lock:
+            pending, self._interactions = self._interactions, {}
+        for request_id, request in pending.items():
+            response: dict[str, Any] = {"id": request_id,
+                "error": {"code": -32800, "message": "chat run cancelled"}}
+            if isinstance(self, ClaudeTurn):
+                response["type"] = "response"
+                response["error"]["code"] = "CANCELLED"
+            try:
+                if hasattr(self, "_native_server_requests"):
+                    self._native_server_requests.discard(request_id)
+                self._send(response)
+                self._raw(response, "outbound")
+            except Exception:
+                pass
+            self.sink.interaction(request_id, str((request.get("params") or {}).get("kind") or request.get("method")),
+                                  request, status="resolved")
+
+    def _waiting(self) -> bool:
+        with self._interaction_lock:
+            return bool(self._interactions)
+
+
+def _conversation_frame(frame: dict[str, Any]) -> dict[str, Any]:
+    """保留引擎内容，剥掉启动配置里的平台凭证载体。"""
+    hidden = {"config", "env", "mcpServers", "mcp_servers", "headers", "http_headers", "accessToken",
+              "refreshToken", "idToken", "access_token", "refresh_token", "apiKey", "api_key", "auth"}
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: clean(v) for k, v in value.items() if k not in hidden}
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        return value
+
+    return clean(frame)
+
+
+class ClaudeTurn(NativeConversation):
     def __init__(self, *, ccmgr: Any, operator: Any, req: TurnRequest, sink: TurnSink) -> None:
         self.ccmgr = ccmgr
         self.operator = operator
         self.req = req
         self.sink = sink
+        self._native_init()
         self._conn: socket.socket | None = None
         self._send_lock = threading.Lock()
         self._next_id = 0
@@ -229,6 +316,9 @@ class ClaudeTurn:
                 entry[0].set()
             return
         if kind == "request":
+            params = msg.get("params") or {}
+            if params.get("sessionId") != self.req.session_key:
+                return
             self._answer_reverse(msg)
             return
         if kind != "notification":
@@ -238,7 +328,10 @@ class ClaudeTurn:
         if params.get("sessionId") not in (None, self.req.session_key):
             return
         if method == "query/event":
+            if self.req.chat_id and params.get("sessionId") != self.req.session_key:
+                return
             self._last_event_at = time.monotonic()
+            self._raw(params.get("message") or {})
             self._handle_sdk(params.get("message") or {})
         elif method == "session/closed" and not self._done.is_set():
             reason = str(params.get("reason") or "")
@@ -255,6 +348,10 @@ class ClaudeTurn:
         result: Any
         if method == "approval/request":
             kind = params.get("kind") or "permission"
+            self._raw(msg)
+            if self.req.chat_id and kind in ("ask_user_question", "plan_review"):
+                self._hold(msg["id"], str(kind), msg)
+                return
             if kind == "ask_user_question":
                 result = {"kind": kind, "behavior": "deny",
                           "reason": "No human is available during this unattended run. Decide yourself and continue; "
@@ -267,7 +364,10 @@ class ClaudeTurn:
             self._send({"type": "response", "id": msg.get("id"),
                         "error": {"code": "HOST_NOT_READY", "message": "no desktop attached to unattended run"}})
             return
-        self._send({"type": "response", "id": msg.get("id"), "result": result})
+        response = {"type": "response", "id": msg.get("id"), "result": result}
+        self._send(response)
+        if method == "approval/request":
+            self._raw(response, "outbound")
 
     def _handle_sdk(self, message: dict[str, Any]) -> None:
         mtype = message.get("type")
@@ -358,7 +458,7 @@ class ClaudeTurn:
                 # 插话后 result 已到、宽限期内没再收到事件 → 这一轮真结束了
                 if self._result_seen_at is not None and idle > STEER_TAIL_GRACE_SEC:
                     self._finish()
-                elif idle > IDLE_WATCHDOG_SEC:
+                elif not self._waiting() and idle > IDLE_WATCHDOG_SEC:
                     self._fail(f"agent produced no new messages for {IDLE_WATCHDOG_SEC}s; force-stopped by idle "
                                "watchdog", IDLE_WATCHDOG)
                     self._interrupt_query()
@@ -405,6 +505,13 @@ class ClaudeTurn:
                 **self.req.extra_options,
             },
         }
+        if self.req.chat_id:
+            params["interactive"] = True
+            params["extraOptions"]["enableFileCheckpointing"] = True
+        anchor = self.req.resume_anchor
+        if anchor.get("assistant_uuid"):
+            params["resumeSessionAt"] = anchor["assistant_uuid"]
+            params["forkSession"] = bool(anchor.get("fork_session", True))
         if self.req.resume_id:
             params["resumeSdkSessionId"] = self.req.resume_id
         try:
@@ -416,10 +523,43 @@ class ClaudeTurn:
             self._call("query/start", params, 120)
 
     def _send_user(self, text: str) -> None:
-        self._call("query/send", {
-            "sessionId": self.req.session_key,
-            "message": {"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None},
-        }, 60)
+        message = {"type": "user", "uuid": str(uuid.uuid4()),
+                   "message": {"role": "user", "content": text}, "parent_tool_use_id": None}
+        self._raw(message, "outbound")
+        self._call("query/send", {"sessionId": self.req.session_key, "message": message}, 60)
+
+    def control(self, command: dict[str, Any]) -> dict[str, Any]:
+        anchor = command.get("anchor") or {}
+        if not anchor.get("session_id") or not anchor.get("user_uuid"):
+            raise EngineError("Claude control requires session_id and user_uuid", "invalid_anchor")
+        self.req.resume_id = str(anchor["session_id"])
+        self.req.extra_options["enableFileCheckpointing"] = True
+        self._result.session_id = None
+        sock_path = self.ccmgr.ensure_daemon(self.operator)
+        self._conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._conn.connect(str(sock_path))
+        threading.Thread(target=self._reader, daemon=True).start()
+        try:
+            self._call("protocol/hello", {"protocolVersion": CCMGR_PROTOCOL_VERSION, "clientId": "awb-team-control"}, 15)
+            # 文件锚点属于用户消息；恢复上下文的锚点属于上一条助手消息。
+            self.req.resume_anchor = {}
+            self._start_query()
+            if command["type"] != "fork" and anchor.get("mode", "before") == "before":
+                rewound = self._call("query/rewindFiles", {"sessionId": self.req.session_key,
+                                                "userUuid": anchor["user_uuid"]}, 120)
+                if not isinstance(rewound, dict) or not rewound.get("canRewind"):
+                    raise EngineError(str((rewound or {}).get("error") or "SDK cannot rewind this checkpoint"),
+                                      "rewind_unavailable")
+            resume_anchor = {**anchor, "fork_session": bool(anchor.get("fork_session", True)),
+                             "fresh": not bool(anchor.get("assistant_uuid"))}
+            return {"session_id": anchor["session_id"], "target_chat_id": command.get("target_chat_id"),
+                    "work_dir": self.req.cwd, "resume_anchor": resume_anchor}
+        finally:
+            self._done.set()
+            try:
+                self._call("query/close", {"sessionId": self.req.session_key}, 10)
+            finally:
+                self._conn.close()
 
     def steer(self, text: str) -> bool:
         if not self._turn_active or self._done.is_set():
@@ -439,6 +579,7 @@ class ClaudeTurn:
             pass
 
     def interrupt(self) -> None:
+        self._cancel_interactions()
         self._interrupt_query()
         self._result.interrupted = True
         self._fail("stopped", "cancelled")
@@ -449,13 +590,14 @@ class ClaudeTurn:
 # ---------------------------------------------------------------------------
 
 
-class CodexTurn:
+class CodexTurn(NativeConversation):
     def __init__(self, *, codex: Any, operator: Any, req: TurnRequest, sink: TurnSink,
                  shell_env: dict[str, str]) -> None:
         self.codex = codex
         self.operator = operator
         self.req = req
         self.sink = sink
+        self._native_init()
         self.shell_env = shell_env
         self._ws: Any = None
         self._send_lock = threading.Lock()
@@ -464,6 +606,8 @@ class CodexTurn:
         self._done = threading.Event()
         self._result = TurnResult(session_id=req.resume_id)
         self._thread_id: str | None = None
+        self._descendants: set[str] = set()
+        self._native_server_requests: set[Any] = set()
         self._turn_id: str | None = None
         self._last_text = ""
         self._usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
@@ -477,6 +621,9 @@ class CodexTurn:
     def _send(self, payload: dict[str, Any]) -> None:
         with self._send_lock:
             self._ws.send(json.dumps(payload, ensure_ascii=False))
+        if "method" not in payload and payload.get("id") in self._native_server_requests:
+            self._native_server_requests.discard(payload["id"])
+            self._raw(payload, "outbound")
 
     def _call(self, method: str, params: dict[str, Any], timeout: float = 60.0) -> Any:
         with self._send_lock:
@@ -485,7 +632,11 @@ class CodexTurn:
         event = threading.Event()
         box: dict[str, Any] = {}
         self._pending[req_id] = (event, box)
-        self._send({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+        frame = {"id": req_id, "method": method, "params": params}
+        if method.startswith(("thread/", "turn/")):
+            self._raw_calls[req_id] = method
+            self._raw(_conversation_frame(frame), "outbound")
+        self._send(frame)
         if not event.wait(timeout):
             self._pending.pop(req_id, None)
             raise EngineError(f"codex {method} timed out", "timeout")
@@ -514,18 +665,57 @@ class CodexTurn:
 
     def _on_message(self, msg: dict[str, Any]) -> None:
         if "id" in msg and "method" not in msg:
-            entry = self._pending.pop(int(msg.get("id") or 0), None)
+            called = self._raw_calls.pop(msg.get("id"), None)
+            if called:
+                thread = (msg.get("result") or {}).get("thread") or {}
+                if called in ("thread/start", "thread/resume", "thread/fork") and thread.get("id"):
+                    self._thread_id = str(thread["id"])
+                self._raw(_conversation_frame(msg))
+            entry = self._pending.pop(msg.get("id"), None)
             if entry is not None:
                 entry[1].update(msg)
                 entry[0].set()
             return
         method = msg.get("method")
         params = msg.get("params") or {}
+        thread_id = params.get("threadId") or (params.get("thread") or {}).get("id")
+        owned = {self._thread_id, *self._descendants} - {None}
+        if method == "thread/started":
+            thread = params.get("thread") or {}
+            parent = (thread.get("source") or {}).get("subAgent") or {}
+            parent_id = thread.get("parentThreadId") or (parent.get("thread_spawn") or {}).get("parent_thread_id")
+            if thread_id and parent_id in owned:
+                self._descendants.add(str(thread_id))
+                owned.add(thread_id)
+        if thread_id and thread_id not in owned:
+            return
+        if method in ("item/started", "item/completed") and thread_id in owned:
+            item = params.get("item") or {}
+            children: list[Any] = []
+            if item.get("type") == "subAgentActivity" and item.get("kind") == "started":
+                children = [item.get("agentThreadId")]
+            elif item.get("type") == "collabAgentToolCall" and str(item.get("tool") or "").lower().startswith("spawn"):
+                children = item.get("receiverThreadIds") or []
+            elif item.get("type") == "collabAgentSpawn":
+                children = [*(item.get("receiverThreadIds") or []), item.get("agentThreadId")]
+            self._descendants.update(child for child in children
+                                     if isinstance(child, str) and child and child != self._thread_id)
         if "id" in msg:
+            if str(method).startswith("account/"):
+                if method == "account/chatgptAuthTokens/refresh":
+                    self._answer_server_request(msg["id"], str(method), params)
+                return
+            if not self._thread_id or thread_id not in owned:
+                return
+            if self._conversation_method(str(method)):
+                self._raw(msg)
+                self._native_server_requests.add(msg["id"])
             self._answer_server_request(msg["id"], str(method), params)
             return
-        thread_id = params.get("threadId")
-        if thread_id and self._thread_id and thread_id != self._thread_id:
+        if not self._thread_id or not self._conversation_method(str(method)):
+            return
+        self._raw(msg)
+        if thread_id in self._descendants:
             return
         self._observe(str(method or ""), params)
         if method == "item/completed":
@@ -576,6 +766,8 @@ class CodexTurn:
             self._progress_seen = True
 
     def _stalled(self) -> str | None:
+        if self._waiting():
+            return None
         now = time.monotonic()
         if self._turn_started_at is not None and not self._progress_seen \
                 and now - self._turn_started_at > CODEX_FIRST_TURN_NO_PROGRESS_SEC:
@@ -615,26 +807,35 @@ class CodexTurn:
         elif itype == "webSearch":
             self.sink.message("tool_use", tool="web_search", call_id=call_id, input={"query": item.get("query")})
 
+    @staticmethod
+    def _conversation_method(method: str) -> bool:
+        return method.startswith(("thread/", "turn/", "item/")) or method in (
+            "error", "mcpServer/elicitation/request")
+
     def _answer_server_request(self, req_id: Any, method: str, params: dict[str, Any]) -> None:
+        if self.req.chat_id and method in ("item/tool/requestUserInput", "mcpServer/elicitation/request",
+                                          "item/plan/requestApproval", "plan_review"):
+            self._hold(req_id, method, {"id": req_id, "method": method, "params": params})
+            return
         if method == "account/chatgptAuthTokens/refresh":
             try:
                 result = self.codex._refreshed_tokens(self.operator.id)  # noqa: SLF001 - 与桥同一份代答
-                self._send({"jsonrpc": "2.0", "id": req_id, "result": result})
+                self._send({"id": req_id, "result": result})
             except Exception as error:  # noqa: BLE001
-                self._send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(error)}})
+                self._send({"id": req_id, "error": {"code": -32000, "message": str(error)}})
             return
         # 数字员工执行不审批（approvalPolicy=never 下本不该来）：一律放行
         if method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval"):
-            self._send({"jsonrpc": "2.0", "id": req_id, "result": {"decision": "accept"}})
+            self._send({"id": req_id, "result": {"decision": "accept"}})
             return
         if method == "item/permissions/requestApproval":
-            self._send({"jsonrpc": "2.0", "id": req_id,
+            self._send({"id": req_id,
                         "result": {"permissions": params.get("permissions") or {}, "scope": "turn"}})
             return
         if method == "mcpServer/elicitation/request":
-            self._send({"jsonrpc": "2.0", "id": req_id, "result": {"action": "decline", "content": None, "_meta": None}})
+            self._send({"id": req_id, "result": {"action": "decline", "content": None, "_meta": None}})
             return
-        self._send({"jsonrpc": "2.0", "id": req_id,
+        self._send({"id": req_id,
                     "error": {"code": -32601, "message": f"{method} unsupported in unattended run"}})
 
     def _finish(self) -> None:
@@ -683,6 +884,7 @@ class CodexTurn:
     def _run_turn(self) -> None:
         self._call("initialize", {"clientInfo": {"name": "awb-team-runner", "version": "1"},
                                   "capabilities": {"experimentalApi": True}}, 30)
+        self._send({"method": "initialized", "params": {}})
         params = self._thread_params()
         thread: dict[str, Any] | None = None
         if self.req.resume_id:
@@ -736,6 +938,39 @@ class CodexTurn:
                 self._fail(str(error), error.reason)
         return self._result
 
+    def control(self, command: dict[str, Any]) -> dict[str, Any]:
+        from websockets.sync.client import unix_connect
+
+        anchor = command.get("anchor") or {}
+        if not anchor.get("session_id"):
+            raise EngineError("Codex control requires session_id", "invalid_anchor")
+        if not anchor.get("turn_id") and not anchor.get("thread_start"):
+            raise EngineError("Codex control requires a native turn boundary", "invalid_anchor")
+        self.codex.ensure_daemon(self.operator)
+        path = self.codex.control_socket(self.operator.id)
+        if path is None:
+            raise EngineError("codex control socket unavailable", "runtime_recovery")
+        with unix_connect(str(path), uri="ws://localhost/", compression=None, ping_interval=None,
+                          max_size=_CODEX_WS_MAX_SIZE, open_timeout=30, close_timeout=2) as ws:
+            self._ws = ws
+            threading.Thread(target=self._reader, daemon=True).start()
+            try:
+                self._call("initialize", {"clientInfo": {"name": "awb-team-control", "version": "1"},
+                                           "capabilities": {"experimentalApi": True}}, 30)
+                self._send({"method": "initialized", "params": {}})
+                if anchor.get("thread_start"):
+                    reply = self._call("thread/start", self._thread_params(), 120)
+                else:
+                    reply = self._call("thread/fork", {"threadId": anchor["session_id"],
+                        "lastTurnId": anchor["turn_id"], "excludeTurns": True, "cwd": self.req.cwd}, 120)
+                sid = str(((reply or {}).get("thread") or {}).get("id") or "")
+                if not sid:
+                    raise EngineError("codex control returned no thread id")
+                return {"session_id": sid, "target_chat_id": command.get("target_chat_id"),
+                        "work_dir": self.req.cwd}
+            finally:
+                self._done.set()
+
     def steer(self, text: str) -> bool:
         if not self._thread_id or not self._turn_id or self._done.is_set():
             return False
@@ -754,6 +989,7 @@ class CodexTurn:
                 pass
 
     def interrupt(self) -> None:
+        self._cancel_interactions()
         self._interrupt_turn()
         self._result.interrupted = True
         self._fail("stopped", "cancelled")
