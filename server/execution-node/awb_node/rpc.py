@@ -1356,11 +1356,26 @@ class RpcRouter:
     # --- git worktree (Cindy-parity isolation inside a workspace) ---
 
     def worktree_detect(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """Probe the workspace root for git/worktree eligibility (DetectCwdResp)."""
-        root = self._workspace_root(ctx, params)
+        """Probe the requested checkout within the workspace."""
+        workspace = self._workspace_root(ctx, params)
+        root = self._savepoint_repo_root(ctx, params)
         uid, gid = self._owner_ids(ctx)
         try:
-            return worktree_mod.detect(root, uid=uid, gid=gid)
+            result = worktree_mod.detect(root, uid=uid, gid=gid)
+            if result["repo_root"]:
+                try:
+                    result["repo_rel"] = Path(result["repo_root"]).relative_to(workspace).as_posix()
+                    if result["repo_rel"] == ".":
+                        result["repo_rel"] = ""
+                except ValueError as e:
+                    raise RpcError("repository outside workspace", "fs_path_escape") from e
+            if result["base_repo_root"]:
+                try:
+                    base_rel = Path(result["base_repo_root"]).relative_to(workspace).as_posix()
+                    result["base_repo_rel"] = "" if base_rel == "." else base_rel
+                except ValueError as e:
+                    raise RpcError("base repository outside workspace", "fs_path_escape") from e
+            return result
         except worktree_mod.WorktreeError as e:
             raise RpcError(e.message, e.kind) from e
 
@@ -1375,7 +1390,7 @@ class RpcRouter:
             raise RpcError(e.message, e.kind) from e
 
     def worktree_suggest_name(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        root = self._workspace_root(ctx, params)
+        root = self._savepoint_repo_root(ctx, params)
         uid, gid = self._owner_ids(ctx)
         try:
             return {"name": worktree_mod.suggest_name(root, uid=uid, gid=gid)}
@@ -1384,7 +1399,8 @@ class RpcRouter:
 
     def worktree_create(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """Create a managed worktree ``<ws>/.beatrice-worktrees/<name>`` (branch beatrice/<name>)."""
-        root = self._workspace_root(ctx, params)
+        workspace = self._workspace_root(ctx, params)
+        root = self._savepoint_repo_root(ctx, params)
         name = str(params.get("name") or "").strip()
         source_branch = str(params.get("source_branch") or "").strip() or "HEAD"
         # git worktree add 会全量 checkout：已超限直接拒绝，避免瞬间写爆配额。
@@ -1394,6 +1410,7 @@ class RpcRouter:
             result = worktree_mod.create(root, name, source_branch, uid=uid, gid=gid)
         except worktree_mod.WorktreeError as e:
             raise RpcError(e.message, e.kind) from e
+        result["rel"] = Path(result["path"]).relative_to(workspace).as_posix()
         self._quota_invalidate(ctx)
         return result
 
@@ -1403,7 +1420,7 @@ class RpcRouter:
         ``dir`` is the managed container the worktree lives in (legacy worktrees
         stay under `.cindy-worktrees` / `.xdt-worktrees`).
         """
-        root = self._workspace_root(ctx, params)
+        root = self._savepoint_repo_root(ctx, params)
         name = str(params.get("name") or "").strip()
         if not name:
             raise RpcError("name required", "bad_params")

@@ -117,6 +117,7 @@ def detect(root: Path, *, uid: int | None = None, gid: int | None = None) -> dic
         "git_installed": True,
         "current_branch": None,
         "repo_root": None,
+        "base_repo_root": None,
     }
     try:
         _git(root, "--version", uid=uid, gid=gid)
@@ -150,6 +151,12 @@ def detect(root: Path, *, uid: int | None = None, gid: int | None = None) -> dic
         git_common = _git(root, "rev-parse", "--git-common-dir", uid=uid, gid=gid).stdout.strip()
         if git_dir and git_common and git_dir != git_common:
             out["is_inside_worktree"] = True
+    except WorktreeError:
+        pass
+    try:
+        listing = _git(root, "worktree", "list", "--porcelain", "-z", uid=uid, gid=gid).stdout
+        first = next((entry[9:] for entry in listing.split("\0") if entry.startswith("worktree ")), None)
+        out["base_repo_root"] = str(Path(first).resolve()) if first else out["repo_root"]
     except WorktreeError:
         pass
     return out
@@ -216,7 +223,7 @@ def create(
     running under isolation can write inside the worktree.
     """
     root = Path(root).resolve()
-    cwd_info = detect(root)
+    cwd_info = detect(root, uid=uid, gid=gid)
     if not cwd_info["git_installed"]:
         raise WorktreeError("git 未安装", "git_not_installed")
     if not cwd_info["is_git_repo"]:
@@ -235,12 +242,15 @@ def create(
     if name in taken:
         raise WorktreeError(f"worktree 名称已存在: {name}", "unknown")
 
+    if not isinstance(source_branch, str) or not source_branch.strip() or source_branch.startswith("-") or any(ord(c) < 32 for c in source_branch):
+        raise WorktreeError("源分支必须是有效的分支或提交", "unknown")
+    source_branch = source_branch.strip()
     # sourceBranch 必须是本地分支或可解析的 commit-ish。
     if source_branch and source_branch != "HEAD":
-        branches = list_branches(root)["branches"]
+        branches = list_branches(root, uid=uid, gid=gid)["branches"]
         if source_branch not in branches:
             try:
-                _git(root, "rev-parse", "--verify", f"{source_branch}^{{commit}}", uid=uid, gid=gid)
+                _git(root, "rev-parse", "--verify", "--end-of-options", f"{source_branch}^{{commit}}", uid=uid, gid=gid)
             except WorktreeError:
                 raise WorktreeError(f"源分支 {source_branch} 不存在", "unknown") from None
 
@@ -250,7 +260,7 @@ def create(
     # git worktree add 以 operator 身份在 wt_dir 下建目录；root 建的空壳要先交给 operator。
     chown_path_to_operator(wt_dir, uid=uid, gid=gid)
     branch = f"{BRANCH_PREFIX}/{name}"
-    # --no-checkout: 只建 worktree 元数据，全量 checkout 由 agent 第一次触碰时补。
+    # git performs checkout as the operator so the new tree is immediately usable.
     try:
         args = ["worktree", "add", "-b", branch, str(wt_path)]
         if source_branch and source_branch != "HEAD":

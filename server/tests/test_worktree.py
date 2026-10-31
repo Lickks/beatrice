@@ -175,6 +175,62 @@ def test_create_missing_source_branch(git_repo: Path) -> None:
         create(git_repo, "echo", "no-such-branch")
 
 
+def test_detect_subdirectory_and_linked_checkout_have_same_base(git_repo: Path) -> None:
+    subdir = git_repo / "packages" / "app"
+    subdir.mkdir(parents=True)
+    linked = Path(create(git_repo, "linked", "main")["path"])
+    main_info = detect(subdir)
+    linked_info = detect(linked)
+    assert main_info["repo_root"] == str(git_repo.resolve())
+    assert linked_info["repo_root"] == str(linked.resolve())
+    assert main_info["base_repo_root"] == linked_info["base_repo_root"] == str(git_repo.resolve())
+
+
+def test_create_from_detached_commit_preserves_actual_checkout(git_repo: Path) -> None:
+    _git(git_repo, "checkout", "--detach", "HEAD~1")
+    assert detect(git_repo)["current_branch"] is None
+    meta = create(git_repo, "detached", "HEAD")
+    assert not (Path(meta["path"]) / "feature.txt").exists()
+
+
+@pytest.mark.parametrize("source", ["-invalid", "bad\nref", ""])
+def test_create_rejects_unsafe_source(git_repo: Path, source: str) -> None:
+    from awb_node.workspace.worktree import WorktreeError
+
+    with pytest.raises(WorktreeError, match="有效"):
+        create(git_repo, "unsafe", source)
+    assert not (git_repo / ".beatrice-worktrees" / "unsafe").exists()
+
+
+def test_rpc_detect_preserves_target_checkout_and_main_repository(git_repo: Path) -> None:
+    from awb_node.rpc import RpcRouter
+
+    linked = Path(create(git_repo, "rpc-linked", "main")["path"])
+    router = RpcRouter(object(), settings=object())
+    router._workspace_root = lambda *_: git_repo
+    router._savepoint_repo_root = lambda *_: linked
+    router._owner_ids = lambda *_: (None, None)
+    result = router.worktree_detect(object(), {"workspace": "project", "cwd": ".beatrice-worktrees/rpc-linked"})
+    assert result["repo_rel"] == ".beatrice-worktrees/rpc-linked"
+    assert result["base_repo_rel"] == ""
+    assert result["current_branch"] == "beatrice/rpc-linked"
+
+
+def test_rpc_nested_repository_create_and_remove(git_repo: Path) -> None:
+    from awb_node.rpc import RpcRouter
+
+    workspace = git_repo.parent
+    router = RpcRouter(object(), settings=object())
+    router._workspace_root = lambda *_: workspace
+    router._savepoint_repo_root = lambda *_: git_repo
+    router._owner_ids = lambda *_: (None, None)
+    router._quota_check = lambda *_: None
+    router._quota_invalidate = lambda *_: None
+    meta = router.worktree_create(object(), {"workspace": "project", "cwd": "repo", "name": "rpc-nested", "source_branch": "main"})
+    assert meta["rel"] == "repo/.beatrice-worktrees/rpc-nested"
+    assert router.worktree_remove(object(), {"workspace": "project", "cwd": "repo", "name": "rpc-nested", "dir": ".beatrice-worktrees"}) == {"removed": True}
+
+
 def test_validate_worktree_name() -> None:
     assert validate_worktree_name("pensive-lederberg") is None
     assert validate_worktree_name("x") is None
