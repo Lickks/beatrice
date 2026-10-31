@@ -87,6 +87,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useMessageNavRailPreference } from '@/hooks/useMessageNavRailPreference';
 import { HISTORY_GAP_SPLIT_MS } from '@/lib/historyGap';
 import { resolveToolFilePath, type KnownLocalFileRef } from '@/lib/localPathResolver';
+import { Virtuoso } from 'react-virtuoso';
 import type { GeneratedFileRef } from '@/lib/generatedFiles';
 import { collectCachedGeneratedFiles } from './generatedFilesProjection';
 import {
@@ -2611,7 +2612,61 @@ export const WorkGroupRenderItemView = memo(function WorkGroupRenderItemView({
   );
 });
 
-export function MessageStream({
+export interface ConversationStreamContract {
+  renderMessage: (message: ChatMessage) => ReactNode;
+  renderTool: (message: ChatMessage, result?: string) => ReactNode;
+  renderThinking: (message: ChatMessage) => ReactNode;
+  scrollParent?: HTMLElement | null;
+  renderMedia?: (url: string, kind: string) => ReactNode;
+  renderAgentTask?: (item: Extract<RenderItem, { type: 'agent_task' }>) => ReactNode;
+}
+
+/** External backends provide display/actions and never mount the Solo session hooks. */
+export function MessageStream(props: MessageStreamProps & { conversation?: ConversationStreamContract }) {
+  return props.conversation
+    ? <ConversationMessageStream {...props} conversation={props.conversation} />
+    : <SoloMessageStream {...props} />;
+}
+
+function ConversationMessageStream({ messages, taskUpdates, isSessionStreaming = false, conversation }: MessageStreamProps & { conversation: ConversationStreamContract }) {
+  const built = useMemo(() => buildRenderItems(messages, taskUpdates), [messages, taskUpdates]);
+  const items = useMemo(() => groupWorkRuns(built.items, isSessionStreaming), [built, isSessionStreaming]);
+  const supplementalMedia = useMemo(() => messages.flatMap((message) => {
+    if (message.conversationMedia) return message.conversationMedia;
+    if (message.role !== 'tool_result') return [];
+    try {
+      const parsed = JSON.parse(message.content);
+      return [parsed.xdt_image_url, ...(Array.isArray(parsed.xdt_image_urls) ? parsed.xdt_image_urls : []), parsed.image_url, parsed.path].filter((url): url is string => typeof url === 'string' && (/^data:image\//.test(url) || /\.(png|jpe?g|gif|webp|avif)(?:\?|$)/i.test(url) || url.startsWith('attachment://'))).map((url) => ({ url, kind: 'image' }));
+    } catch { return []; }
+  }), [messages]);
+  const renderItem = (item: RenderItem): ReactNode => {
+    if (item.type === 'message') return item.message.role === 'tool_use' ? conversation.renderTool(item.message, built.singleResultMap.get(item.message.clientId)) : item.message.role === 'thinking' ? conversation.renderThinking(item.message) : conversation.renderMessage(item.message);
+    if (item.type === 'work_group') {
+      const children = (entries: typeof item.children): WorkGroupChild[] => entries.map((child): WorkGroupChild => {
+        if (child.type === 'work_group') return { kind: 'group', key: child.key, blockId: child.key, durationMs: child.durationMs, isStreaming: child.isStreaming, startedAtMs: child.startedAtMs, childItems: children(child.children) };
+        if (child.type === 'tool_segment') return { kind: 'tools', key: child.key, toolCalls: child.toolCalls, resultMap: child.resultMap, settledIds: child.settledIds };
+        if (child.type === 'message' && child.message.role === 'thinking') return { kind: 'thinking', key: child.key, message: child.message };
+        return { kind: 'rendered', key: child.key, renderNode: () => renderItem(child) };
+      });
+      return <WorkGroupBlock blockId={item.key} durationMs={item.durationMs} isStreaming={item.isStreaming} startedAtMs={item.startedAtMs} childItems={children(item.children)} renderTool={conversation.renderTool} renderThinking={conversation.renderThinking} />;
+    }
+    if (item.type === 'tool_segment') return <>{item.toolCalls.map((message) => <div key={message.clientId}>{conversation.renderTool(message, item.resultMap.get(message.clientId))}</div>)}</>;
+    if (item.type === 'agent_task') {
+      const owner = item.toolCall?.toolUseId ?? item.update?.parentToolUseId;
+      const children = owner ? messages.filter((message) => message.parentToolUseId === owner) : [];
+      return conversation.renderAgentTask ? conversation.renderAgentTask(item) : <div><AgentTaskCard toolCall={item.toolCall} update={item.update} result={item.result} persistedStatus={item.persistedStatus} durableStatus={item.durableStatus} />{(children.length > 0 || item.result) && <details className="mt-2 pl-4"><summary className="cursor-pointer text-13 text-[var(--text-secondary)]">{item.update?.description ?? item.toolCall?.toolName}</summary>{children.map((message) => <div key={message.clientId}>{message.role === 'tool_use' ? conversation.renderTool(message, children.find((result) => result.role === 'tool_result' && result.toolUseId === message.toolUseId)?.content) : message.role === 'thinking' ? conversation.renderThinking(message) : message.role === 'tool_result' ? null : conversation.renderMessage(message)}</div>)}{item.result && conversation.renderMessage({ clientId: `${item.key}:result`, role: 'assistant', content: item.result })}</details>}</div>;
+    }
+    if (item.type === 'tool_media') return <>{item.items.map((media) => <div key={media.url}>{conversation.renderMedia?.(media.url, media.kind)}</div>)}</>;
+    if (item.type === 'agent_plan') return <InlinePlanCard todos={item.todos} animated={isSessionStreaming} />;
+    return null;
+  };
+  const mediaItems: RenderItem[] = supplementalMedia.map((media, index) => ({ type: 'message', key: `team-media:${index}:${media.url.slice(0, 80)}`, message: { clientId: `team-media:${index}`, role: 'assistant', content: '', conversationMedia: [media] } }));
+  const visibleItems = [...items.filter((item) => item.type !== 'message' || !item.message.conversationMedia), ...mediaItems];
+  const renderEntry = (item: RenderItem) => item.type === 'message' && item.message.conversationMedia ? <>{item.message.conversationMedia.map((media, index) => <div key={index}>{conversation.renderMedia?.(media.url, media.kind)}</div>)}</> : renderItem(item);
+  return conversation.scrollParent ? <Virtuoso className="mx-auto w-full max-w-3xl" customScrollParent={conversation.scrollParent} data={visibleItems} computeItemKey={(_index, item) => item.key} initialTopMostItemIndex={{ index: 'LAST', align: 'end' }} followOutput={(atBottom) => atBottom ? 'auto' : false} increaseViewportBy={{ top: 400, bottom: 600 }} itemContent={(_index, item) => <div className="py-2.5" data-render-item-key={item.key}>{renderEntry(item)}</div>} /> : <div className="msg-stream-items mx-auto flex w-full max-w-3xl flex-col gap-3.5" data-conversation-stream>{visibleItems.map((item) => <div key={item.key} data-render-item-key={item.key}>{renderEntry(item)}</div>)}</div>;
+}
+
+function SoloMessageStream({
   sessionId,
   sessionTitle,
   agentKind,

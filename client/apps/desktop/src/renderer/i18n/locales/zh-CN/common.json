@@ -6814,6 +6814,7 @@
       "pathCopied": "路径已复制",
       "copied": "已复制",
       "contentCopied": "内容已复制",
+      "imagePreviewOnly": "这里只能预览本对话的图片，其他文件请从附件打开。",
       "clickToCopyPath": "点击复制路径",
       "clickToCopy": "点击复制",
       "copyContent": "复制内容",

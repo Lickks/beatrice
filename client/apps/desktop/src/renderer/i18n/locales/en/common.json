@@ -6821,6 +6821,7 @@
       "pathCopied": "Path copied",
       "copied": "Copied",
       "contentCopied": "Content copied",
+      "imagePreviewOnly": "Only images from this chat can be previewed here. Open other files from attachments.",
       "clickToCopyPath": "Click to copy path",
       "clickToCopy": "Click to copy",
       "copyContent": "Copy content",

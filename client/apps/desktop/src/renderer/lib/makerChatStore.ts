@@ -374,6 +374,7 @@ export interface AskUserQuestionItem {
 
 export interface ChatMessage {
   clientId: string;
+  conversationMedia?: Array<{ url: string; kind: string }>;
   /** Server message id when this row came from history; used as a pagination cursor. */
   id?: string;
   /** chat-text-quote:开头 blockquote 为引用功能产出(渲染判据),见 imageRef.ts。 */
@@ -2740,9 +2741,9 @@ export type SessionChatLightState = Pick<
 /** 没有孤岛的空模型(共享只读实例,避免无谓分配)。 */
 const EMPTY_WINDOW_ISLANDS: readonly LoadedWindowIsland[] = [];
 
-function createInitialState(): SessionChatState {
+export function createInitialState(agentKind: SessionChatState['agentKind'] = 'claude-code'): SessionChatState {
   return {
-    agentKind: 'claude-code',
+    agentKind,
     agentSwitchIntent: null,
     agentSwitchIntentRev: 0,
     contextUsageRevision: -1,
@@ -6697,6 +6698,73 @@ function mergeLiveGenerationStatus(
     return { ...merged, generationActive: false };
   }
   return merged;
+}
+
+/** Pure UI entry for external conversation backends. Never registers listeners or persists Solo data. */
+export function reduceConversationEvent(
+  state: SessionChatState,
+  envelope: import('../../shared/teamConversation').TeamConversationEvent,
+): SessionChatState {
+  const { event, createdAt, engine, persistId, resolvedContent } = envelope;
+  const agentKind = engine === 'codex' ? 'codex' : 'claude-code';
+  const current = state.agentKind === agentKind ? state : { ...state, agentKind };
+  const data = event.data as Record<string, unknown> | null;
+  let next: SessionChatState;
+  if (event.type === 'image') {
+    const url = typeof data?.url === 'string' ? data.url : typeof data?.dataUrl === 'string' ? data.dataUrl : typeof data?.path === 'string' ? data.path : typeof data?.savedPath === 'string' ? data.savedPath : typeof data?.data === 'string' ? `data:${String(data.mimeType ?? data.mime_type ?? 'image/png')};base64,${data.data}` : null;
+    return url ? { ...current, messages: [...current.messages, { clientId: persistId ?? `team-image:${envelope.seq}:${envelope.eventIndex}`, role: 'assistant', content: '', createdAt: new Date(createdAt).toISOString(), conversationMedia: [{ url, kind: 'image' }] }] } : current;
+  }
+  if (event.type === 'session_id') {
+    return { ...current, sdkSessionId: typeof event.data === 'string' ? event.data : typeof data?.sessionId === 'string' ? data.sessionId : null };
+  }
+  if (event.type === 'status') {
+    next = handleStatusUpdate(current, { sessionId: envelope.runId, ...data } as CCAgentStatusUpdate);
+    if (next.agentStatus.isRunning && !current.agentStatus.isRunning) {
+      next = { ...next, agentStatus: { ...next.agentStatus, startedAt: createdAt } };
+    }
+  } else if (event.type === 'context_usage') {
+    next = handleContextUsageUpdate(current, event.data);
+  } else {
+    let type = event.type as CCAgentStreamEvent['type'];
+    let payload = event.data;
+    if (event.type === 'interaction_request') {
+      const kind = data?.kind;
+      if (kind === 'permission') return current;
+      type = kind === 'ask_user_question' ? 'ask_user_question' : 'plan_review';
+      payload = data?.request ?? data;
+    } else if (event.type === 'interaction_dismissed') {
+      type = 'permission_dismissed';
+    } else if (event.type === 'thinking' && data?.stage === 'start') {
+      payload = { ...data, startedAt: createdAt };
+    } else if (event.type === 'agent_task_update') {
+      payload = { ...data, createdAt: data?.createdAt ?? new Date(createdAt).toISOString(), updatedAt: new Date(createdAt).toISOString() };
+    }
+    next = handleStreamEvent(current, {
+      ...event,
+      type,
+      data: payload,
+      sessionId: envelope.runId,
+      source: agentKind,
+      persistId,
+      resolvedContent,
+    } as CCAgentStreamEvent);
+  }
+  if (event.type === 'error' && next.error && !next.messages.some((message) => message.clientId === persistId)) {
+    next = { ...next, messages: [...next.messages, { clientId: persistId ?? `team-error:${envelope.generation}:${envelope.seq}:${envelope.eventIndex}`, role: 'error', content: next.error, errorReason: next.errorReason ?? undefined, createdAt: new Date(createdAt).toISOString() }] };
+  }
+  if (next === current) return current;
+  if (next.messages.length <= current.messages.length) return { ...next, historyLoaded: true };
+  const messages = [...next.messages];
+  for (let index = current.messages.length; index < messages.length; index++) {
+    const message = messages[index];
+    messages[index] = {
+      ...message,
+      createdAt: new Date(createdAt).toISOString(),
+      ...(message.role === 'thinking' && message.thinkingStartedAt != null
+        ? { thinkingStartedAt: createdAt - (message.thinkingDurationMs ?? 0) } : {}),
+    };
+  }
+  return { ...next, historyLoaded: true, messages };
 }
 
 function handleStatusUpdate(

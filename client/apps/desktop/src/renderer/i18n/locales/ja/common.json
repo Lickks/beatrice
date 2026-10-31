@@ -6792,6 +6792,7 @@
       "pathCopied": "パスをコピーしました",
       "copied": "コピーしました",
       "contentCopied": "内容をコピーしました",
+      "imagePreviewOnly": "ここではこのチャットの画像のみプレビューできます。その他のファイルは添付から開いてください。",
       "clickToCopyPath": "クリックでパスをコピー",
       "clickToCopy": "クリックでコピー",
       "copyContent": "内容をコピー",

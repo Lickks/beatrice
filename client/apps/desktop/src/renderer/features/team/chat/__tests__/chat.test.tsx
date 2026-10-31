@@ -95,6 +95,7 @@ function serve(extra: Record<string, unknown>) {
   };
   api.get.mockImplementation(async (path: string) => {
     if (path in routes) return routes[path];
+    if (path.endsWith('/interactions')) return { interactions: [], generation: 'g1', revision: 0 };
     if (path.startsWith('/team/v1/runs/')) return [];
     throw new Error(`unexpected ${path}`);
   });
@@ -535,6 +536,46 @@ describe('ChatPage', () => {
     // 附件组在文字气泡上方
     expect(images.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(files.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('keeps PDF and ZIP metadata on the last native reply even when CP and raw message ids differ', async () => {
+    const attachment = (id: string, filename: string, content_type: string) => ({ id, blob_id: `b-${id}`, issue_id: null, comment_id: null, filename, content_type, size_bytes: 10, uploader_type: 'employee', uploader_id: 'e1', embedded: false, created_at: '' });
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('cp-final', 'assistant', 'CP final must not duplicate', 'r1', { attachments: [attachment('pdf', 'result.pdf', 'application/pdf'), attachment('zip', 'source.zip', 'application/zip')], elapsed_ms: 4000 })], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    const previous = window.electronAPI;
+    window.electronAPI = { ...previous, team: { ...previous?.team, replayConversation: vi.fn().mockResolvedValue({ events: [{ event: { type: 'text', data: { text: 'Native final', isFinal: true } }, persistId: 'raw-final', createdAt: 1700000000000, runId: 'r1', seq: 1, eventIndex: 0, generation: 'g', engine: 'codex' }], anchors: [], visibleRunIds: ['r1'], media: [], next_cursor: 1, high_watermark: 1, generation: 'g', revision: 1, reset: true }) } } as never;
+    try {
+      const view = renderAt('/team/s1/chat?session=c1');
+      await screen.findByText('Native final');
+      expect(screen.queryByText('CP final must not duplicate')).toBeNull();
+      expect(view.container.querySelectorAll('[data-attachment-id="pdf"]')).toHaveLength(1);
+      expect(view.container.querySelectorAll('[data-attachment-id="zip"]')).toHaveLength(1);
+    } finally { window.electronAPI = previous; }
+  });
+
+  it.each(['onlyimage', 'onlychild'] as const)('keeps PDF metadata in a reply slot for %s runs without root prose', async (kind) => {
+    const attachment = { id: 'pdf', blob_id: 'b-pdf', issue_id: null, comment_id: null, filename: 'result.pdf', content_type: 'application/pdf', size_bytes: 10, uploader_type: 'employee', uploader_id: 'e1', embedded: false, created_at: '' };
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('cp-final', 'assistant', 'CP prose must not duplicate', 'r1', { attachments: [attachment], elapsed_ms: 4000 })], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    const event = kind === 'onlyimage'
+      ? { type: 'image', data: { url: 'data:image/png;base64,iVBORw0KGgo=' } }
+      : { type: 'text', data: { text: 'Child detail', isFinal: true }, agentMeta: { parentUuid: 'toolu_child' } };
+    const previous = window.electronAPI;
+    window.electronAPI = { ...previous, team: { ...previous?.team, replayConversation: vi.fn().mockResolvedValue({ events: [{ event, persistId: 'raw-only', createdAt: 1700000000000, runId: 'r1', seq: 1, eventIndex: 0, generation: 'g', engine: 'codex' }], anchors: [], visibleRunIds: ['r1'], media: [], next_cursor: 1, high_watermark: 1, generation: 'g', revision: 1, reset: true }) } } as never;
+    try {
+      const view = renderAt('/team/s1/chat?session=c1');
+      await waitFor(() => expect(view.container.querySelectorAll('[data-attachment-id="pdf"]')).toHaveLength(1));
+      await waitFor(() => expect(view.container.querySelector('[data-message-id="cp-final"]')).toBeTruthy());
+      expect(screen.queryByText('CP prose must not duplicate')).toBeNull();
+      expect(view.container.querySelectorAll('[data-attachment-id="pdf"]')).toHaveLength(1);
+      if (kind === 'onlyimage') expect(view.container.querySelector('img[src^="data:image/png"]')).toBeTruthy();
+    } finally { window.electronAPI = previous; }
   });
 
   it('a message without attachments has no attachment groups', async () => {

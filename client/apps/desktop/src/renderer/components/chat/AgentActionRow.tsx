@@ -738,6 +738,11 @@ export interface AgentActionRowProps {
    * isSessionStreaming 计算后传入;缺省按已完成渲染(历史消息路径)。
    */
   status?: 'running' | 'done';
+  conversation?: {
+    renderContent: (content: string) => import('react').ReactNode;
+    renderMedia: (url: string, kind: string) => import('react').ReactNode;
+    onOpenFile: (path: string) => void;
+  };
 }
 
 type LightboxState =
@@ -774,6 +779,7 @@ export function AgentActionRow({
   showRawCommand = false,
   intentOverride,
   status = 'done',
+  conversation,
 }: AgentActionRowProps) {
   const { t } = useTranslation();
   // delivered 的图由 tool_media 显示在消息流里,这里不重复。
@@ -793,7 +799,7 @@ export function AgentActionRow({
   // 意识召唤行(ghost_call):以意识身份渲染(「名字」· 工具名),
   // 两条触发路径($硬指令 / 花名册语义召回)在**调用点**获得统一可视化
   // ——语义召回时用户消息上没有任何标记,这里是唯一的看见处。
-  const installedGhosts = useInstalledGhosts();
+  const installedGhosts = useInstalledGhosts(!conversation);
   const ghostInfo = useMemo(() => {
     if (!isGhostCallToolName(toolName) || !inp) return null;
     const gid = typeof inp.ghost_id === 'string' ? inp.ghost_id : '';
@@ -949,6 +955,11 @@ export function AgentActionRow({
       setExpanded((prev) => !prev);
       return;
     }
+    if (conversation && chipFilePath) {
+      if (isImagePath(chipFilePath)) conversation.onOpenFile(chipFilePath);
+      else { triggerRef.current = anchor; setLightbox({ kind: 'payload', payload: { kind: 'text', title: chipFilePath, text: userFacingToolResult || t('chat.lightbox.imagePreviewOnly') } }); }
+      return;
+    }
     triggerRef.current = anchor;
     if ((toolName === 'Read' || toolName === 'read') && filePath) {
       // 模型可能给相对路径(runtime 按会话工作目录解析后 Read 照样成功),而
@@ -1053,14 +1064,14 @@ export function AgentActionRow({
   })();
 
   const onRowContextMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
-    if (!chipFilePath) return;
+    if (conversation || !chipFilePath) return;
     if (!(e.target instanceof Element)) return;
     if (!e.target.closest('[data-agent-action-file-chip="true"]')) return;
     fileChipMenu.onContextMenu(e);
   };
 
   const onRowKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
-    if (!chipFilePath) return;
+    if (conversation || !chipFilePath) return;
     if (e.key === 'Enter' || e.key === ' ') {
       activateInlineLinkFromKeyboard(e);
       return;
@@ -1080,11 +1091,11 @@ export function AgentActionRow({
         type="button"
         onClick={(e) => {
           const anchor = e.currentTarget;
-          if (chipFilePath) fileChipMenu.onActivate(e, () => onActivate(anchor));
+          if (chipFilePath && !conversation) fileChipMenu.onActivate(e, () => onActivate(anchor));
           else void onActivate(anchor);
         }}
         onAuxClick={(e) => {
-          if (e.button !== 1 || !chipFilePath) return;
+          if (e.button !== 1 || !chipFilePath || conversation) return;
           const anchor = e.currentTarget;
           fileChipMenu.onActivate(e, () => onActivate(anchor));
         }}
@@ -1155,12 +1166,12 @@ export function AgentActionRow({
       )}
       {processMedia.length > 0 && (
         <div className="flex min-w-0 flex-col gap-3 py-2 pl-8" data-tool-process-media="true">
-          {processMedia.map((media) => media.kind === 'image'
+          {processMedia.map((media) => conversation ? <div key={media.url}>{conversation.renderMedia(media.url, media.kind)}</div> : media.kind === 'image'
             ? <ChatImageView key={media.url} src={media.url} variant="tool-output" sessionId={fileCtx.sessionId} filename={media.url.split('/').pop() ?? media.kind} />
             : <ChatVideoView key={media.url} src={media.url} variant="tool-output" sessionId={fileCtx.sessionId} filename={media.url.split('/').pop() ?? media.kind} />)}
         </div>
       )}
-      {chipFilePath ? fileChipMenu.menu : null}
+      {chipFilePath && !conversation ? fileChipMenu.menu : null}
 
       {/* v10 就地展开内容:命令类工具(Bash/Grep/Glob/WebFetch/WebSearch/...)
           点击行/chevron 后展示 input + tool_result。Claude/Codex 文件编辑
@@ -1189,9 +1200,9 @@ export function AgentActionRow({
               {inlineInputText && (
                 <div className="my-2 h-px bg-[var(--msg-tool-card-chevron)]/20" />
               )}
-              <pre className="whitespace-pre-wrap break-words m-0 text-[var(--msg-tool-card-chevron)]">
+              {conversation ? conversation.renderContent(userFacingToolResult) : <pre className="whitespace-pre-wrap break-words m-0 text-[var(--msg-tool-card-chevron)]">
                 {userFacingToolResult}
-              </pre>
+              </pre>}
             </>
           )}
           {!inlineInputText && !userFacingToolResult && (
@@ -1222,6 +1233,7 @@ export function AgentActionRow({
       {lightbox.kind === 'payload' && (
         <ToolPayloadLightbox
           payload={lightbox.payload}
+          allowRevealFile={!conversation}
           triggerRef={triggerRef}
           onClose={closeLightbox}
         />

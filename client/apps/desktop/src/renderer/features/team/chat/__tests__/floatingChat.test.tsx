@@ -16,6 +16,7 @@ vi.mock('@/components/ui/confirm-dialog-provider', () => ({
   useConfirmDialog: () => ({ confirm: vi.fn(async () => true) }),
   useOptionalConfirmDialog: () => ({ confirm: vi.fn(async () => true) }),
 }));
+vi.mock('@/components/settings/QuotaRetrySection', () => ({ QuotaRetrySection: () => null }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
@@ -70,6 +71,7 @@ function serve(extra: Record<string, unknown> = {}) {
   };
   api.get.mockImplementation(async (path: string) => {
     if (path in routes) return routes[path];
+    if (path.endsWith('/interactions')) return { interactions: [], generation: 'g1', revision: 0 };
     if (path.startsWith('/team/v1/runs/')) return [];
     throw new Error(`unexpected ${path}`);
   });

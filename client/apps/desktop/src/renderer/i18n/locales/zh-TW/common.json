@@ -6818,6 +6818,7 @@
       "pathCopied": "路徑已複製",
       "copied": "已複製",
       "contentCopied": "內容已複製",
+      "imagePreviewOnly": "此處只能預覽本對話的圖片，其他檔案請從附件開啟。",
       "clickToCopyPath": "點選複製路徑",
       "clickToCopy": "點選複製",
       "copyContent": "複製內容",

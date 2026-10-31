@@ -115,9 +115,12 @@ export interface WorkGroupBlockProps {
    *  the first activity — falling back to the first activity timestamp. */
   startedAtMs?: number;
   childItems: WorkGroupChild[];
+  renderTool?: (message: ChatMessage, result?: string) => ReactNode;
+  renderThinking?: (message: ChatMessage) => ReactNode;
 }
 
-function ToolActivityRow({ activity }: { activity: ProjectedToolActivity }) {
+function ToolActivityRow({ activity, renderTool }: { activity: ProjectedToolActivity; renderTool?: WorkGroupBlockProps['renderTool'] }) {
+  if (renderTool) return <>{renderTool(activity.message, activity.toolResult)}</>;
   return (
     <div data-live-work-activity="tool" className="w-full min-w-0">
       <AgentActionRow
@@ -239,21 +242,25 @@ function ExpandedThinkingRow({ message }: { message: ChatMessage }) {
 function ExpandedWorkGroupChild({
   child,
   toolActivities,
+  renderTool,
+  renderThinking,
 }: {
   child: WorkGroupChild;
   toolActivities?: ProjectedToolActivity[];
+  renderTool?: WorkGroupBlockProps['renderTool'];
+  renderThinking?: WorkGroupBlockProps['renderThinking'];
 }) {
   if (child.kind === 'tools') {
     return (
       <>
         {toolActivities?.map((activity) => (
-          <ToolActivityRow key={activity.key} activity={activity} />
+          <ToolActivityRow key={activity.key} activity={activity} renderTool={renderTool} />
         ))}
       </>
     );
   }
   if (child.kind === 'thinking') {
-    return <ExpandedThinkingRow message={child.message} />;
+    return renderThinking ? <>{renderThinking(child.message)}</> : <ExpandedThinkingRow message={child.message} />;
   }
   if (child.kind === 'group') {
     return (
@@ -263,6 +270,8 @@ function ExpandedWorkGroupChild({
         isStreaming={child.isStreaming}
         startedAtMs={child.startedAtMs}
         childItems={child.childItems}
+        renderTool={renderTool}
+        renderThinking={renderThinking}
       />
     );
   }
@@ -275,6 +284,8 @@ export function WorkGroupBlock({
   isStreaming = false,
   startedAtMs,
   childItems,
+  renderTool,
+  renderThinking,
 }: WorkGroupBlockProps) {
   const { t } = useTranslation();
   const { expanded, setExpanded } = useExpandedBlockMemory(blockId);
@@ -427,9 +438,9 @@ export function WorkGroupBlock({
           >
             {liveActivities.map((activity) =>
               activity.kind === 'tool' ? (
-                <ToolActivityRow key={activity.key} activity={activity} />
+                <ToolActivityRow key={activity.key} activity={activity} renderTool={renderTool} />
               ) : (
-                <ThinkingActivityRow key={activity.key} activity={activity} />
+                renderThinking ? <Fragment key={activity.key}>{renderThinking({ clientId: activity.key, role: 'thinking', content: activity.rawContent })}</Fragment> : <ThinkingActivityRow key={activity.key} activity={activity} />
               ),
             )}
           </div>
@@ -448,6 +459,8 @@ export function WorkGroupBlock({
                 <Fragment key={child.key}>
                   <ExpandedWorkGroupChild
                     child={child}
+                    renderTool={renderTool}
+                    renderThinking={renderThinking}
                     toolActivities={
                       child.kind === 'tools'
                         ? activityProjection?.toolActivitiesByChildKey.get(child.key)

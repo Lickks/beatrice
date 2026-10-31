@@ -6792,6 +6792,7 @@
       "pathCopied": "경로를 복사했습니다",
       "copied": "복사했습니다",
       "contentCopied": "내용을 복사했습니다",
+      "imagePreviewOnly": "여기서는 이 채팅의 이미지만 미리 볼 수 있습니다. 다른 파일은 첨부 파일에서 여세요.",
       "clickToCopyPath": "클릭하여 경로 복사",
       "clickToCopy": "클릭하여 복사",
       "copyContent": "내용 복사",

@@ -23,7 +23,12 @@ import { ArrowLeft, Bot, MoreHorizontal, Pencil, Settings2, X } from 'lucide-rea
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { Virtuoso } from 'react-virtuoso';
+import { MessageStream, type ConversationStreamContract } from '@/components/chat/MessageStream';
+import { conversationMessages, isConversationMetadataReply, useTeamConversation } from './useTeamConversation';
+import { TeamConversationInteractions } from './TeamConversationInteractions';
+import { TeamConversationActions } from './TeamConversationActions';
+import { TeamConversationMedia } from './TeamConversationMedia';
+import { AgentActionRow } from '@/components/chat/AgentActionRow';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
@@ -42,7 +47,6 @@ import type { TeamEmployee } from '../employees/types';
 import { AttachmentCards, PreviewSequenceProvider, type UploadedBlob } from '../issues/attachments';
 import { isThumbnailable } from '../issues/previewKind';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
-import { useRunMessages } from '../issues/detail/runMessages';
 import { RunFailureNotice, useFailure } from '../issues/detail/RunFailureNotice';
 import type { TeamRun } from '../issues/types';
 import { EmployeeHoverCard } from '../members/MemberBits';
@@ -52,7 +56,7 @@ import { chatDetailKeys, chatMessagesOptions, chatPendingOptions, chatRestoresOp
 import { appendMessage } from '../query/chatSync';
 import { ChatComposer } from './ChatComposer';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
-import { LiveStatus, LiveSteps, ReplyFooter, ReplyMarkdown, ReplySteps } from './ChatRunSteps';
+import { LiveStatus, ReplyFooter, ReplyMarkdown, ReplySteps } from './ChatRunSteps';
 import { StarterList, useShownStarters } from './StarterList';
 import {
   chatApi,
@@ -78,11 +82,6 @@ type Row = { kind: 'msg'; m: ChatMessage } | { kind: 'optimistic'; m: ChatMessag
  */
 export const chatRowKey = (_index: number, row: Row) =>
   row.kind === 'live' ? `run:${row.runId}` : row.kind === 'optimistic' ? 'optimistic' : row.m.role === 'assistant' && row.m.run_id ? `run:${row.m.run_id}` : `msg:${row.m.id}`;
-
-/** 滚动列表预渲染的视口外余量（照 Multica chat-message-list） */
-const VIEWPORT_EXTRA = { top: 400, bottom: 600 };
-const FIRST_ITEM_INDEX = 1_000_000;
-const followOutput = (atBottom: boolean) => (atBottom ? ('auto' as const) : false);
 
 /** 刚发出的那条先写进缓存（新对话还没有缓存时用它起一份），随后的重取会校正 */
 function appendLocal(chatId: string, message: ChatMessage) {
@@ -356,7 +355,8 @@ export function ChatWindow({
     return () => follow.disconnect();
   }, [scrollEl, showSkeleton]);
 
-  const { messages: runMessages } = useRunMessages(headRun, true, Boolean(headRun));
+  const native = useTeamConversation(chatId);
+  const runMessages: never[] = [];
   /** 滚到顶自动补更早的一页（照 Multica startReached）；同一时刻只补一页 */
   const loadOlder = async () => {
     if (!chatId || !cursor || olderBusy.current) return;
@@ -530,19 +530,6 @@ export function ChatWindow({
   );
   const title = chat ? chat.title || t('untitled') : t('window.newChat');
 
-  // 往头部补更早的消息时，Virtuoso 靠 firstItemIndex 往前减来保持看着的那条不动
-  const indexBase = useRef<{ chatId: string | null; firstId: string | null; index: number }>({ chatId: null, firstId: null, index: FIRST_ITEM_INDEX });
-  const firstItemIndex = (() => {
-    const b = indexBase.current;
-    const first = messages[0]?.id ?? null;
-    if (b.chatId !== chatId) indexBase.current = { chatId, firstId: first, index: FIRST_ITEM_INDEX };
-    else if (first !== b.firstId) {
-      const at = b.firstId ? messages.findIndex((m) => m.id === b.firstId) : -1;
-      if (at > 0) b.index -= at;
-      b.firstId = first;
-    }
-    return indexBase.current.index;
-  })();
   const optimisticMessage = useMemo<ChatMessage | null>(
     () =>
       optimistic
@@ -550,34 +537,36 @@ export function ChatWindow({
         : null,
     [optimistic, chatId],
   );
-  const liveRunId = pending?.run_id ?? null;
-  const rows = useMemo<Row[]>(
-    () => [
-      ...messages.map((m): Row => ({ kind: 'msg', m })),
-      ...(optimisticMessage ? [{ kind: 'optimistic', m: optimisticMessage } as Row] : []),
-      ...(liveRunId ? [{ kind: 'live', runId: liveRunId } as Row] : []),
-    ],
-    [messages, optimisticMessage, liveRunId],
-  );
+  const [filePreview, setFilePreview] = useState<string | null>(null);
+  const streamMessages = useMemo(() => conversationMessages(native, [...messages, ...(optimisticMessage ? [optimisticMessage] : [])], [headRun, ...(pending?.queued.map((entry) => entry.run_id) ?? [])].filter((id): id is string => Boolean(id))), [native.state, native.events, native.visibleRunIds, native.visibilityAuthoritative, native.loaded, messages, optimisticMessage, headRun, pending]);
   const canRetryLast = !headRun && !blocked;
-  const renderRow = useCallback(
-    (_index: number, row: Row) => (
-      // 行与行之间的 20px 用上下内边距：Virtuoso 量不到外边距
-      <div className="py-2.5">
-        {row.kind === 'live' ? (
-          pending && <LiveSteps pending={pending} runMessages={runMessages} />
-        ) : (
-          <MessageBubble
-            m={row.m}
-            who={row.kind === 'msg' ? who : undefined}
-            onDetails={openDetails}
-            onRetry={row.kind === 'msg' && row.m === lastMessage && row.m.failure_reason && row.m.run_id && canRetryLast ? retry : undefined}
-          />
-        )}
-      </div>
-    ),
-    [pending, runMessages, who, openDetails, lastMessage, canRetryLast, retry],
-  );
+  const mediaUrl = (url: string) => {
+    const mapped = native.media.find((entry) => entry.sourcePath === url || url.includes(encodeURIComponent(entry.sourcePath)));
+    return mapped?.blobId ? `attachment://${mapped.blobId}` : mapped?.path || url;
+  };
+  const conversation = useMemo<ConversationStreamContract>(() => ({
+    scrollParent: scrollEl,
+    renderMessage: (message) => {
+      const exactMeta = messages.find((row) => row.id === message.clientId);
+      const nativeRunId = native.messageRuns[message.clientId];
+      const lastNativeReply = nativeRunId ? native.state?.messages.findLast((entry) => isConversationMetadataReply(entry) && native.messageRuns[entry.clientId] === nativeRunId) : undefined;
+      const meta = exactMeta ?? (message.role === 'assistant' && lastNativeReply?.clientId === message.clientId ? messages.find((row) => row.role === 'assistant' && row.run_id === nativeRunId && !row.failure_reason) : undefined);
+      if (message.role === 'user' || message.role === 'assistant' || message.role === 'error') {
+        const row: ChatMessage = meta ? { ...meta, id: message.clientId, content: nativeRunId || (meta.run_id && native.events.some((entry) => entry.runId === meta.run_id)) ? message.content || (meta.content === 'Stopped.' ? meta.content : '') : meta.content } : { id: message.clientId, chat_id: chatId ?? '', role: message.role === 'user' ? 'user' : 'assistant', content: message.content, created_at: message.createdAt ?? '', run_id: null, failure_reason: message.role === 'error' ? message.errorReason ?? 'unknown' : null, elapsed_ms: null, attachments: [], quick_actions: [] };
+        const runId = meta?.run_id ?? native.messageRuns[message.clientId];
+        const anchor = native.anchors.find((entry) => entry.clientId === message.clientId) ?? (message.role === 'user' ? native.anchors.find((entry) => entry.runId === runId && (entry.userUuid || entry.turnId)) : undefined);
+        const nativeRow = meta && message.role !== 'user' && runId && native.events.some((entry) => entry.runId === runId);
+        const bubble = nativeRow ? { ...row, run_id: null } : row;
+        return <div className="flex flex-col gap-2"><MessageBubble m={bubble} who={who} onDetails={openDetails} onRetry={meta === lastMessage && row.failure_reason && canRetryLast ? retry : undefined} />{chatId && anchor?.sessionId && <TeamConversationActions chatId={chatId} role={message.role} anchor={anchor} revision={native.revision} content={message.content} onChanged={native.refresh} onFork={(target) => navigate(`${teamPath(spaceId, 'chat')}?session=${encodeURIComponent(target)}`)} />}</div>;
+      }
+      if (message.role === 'plan_review') return <ReplyMarkdown content={message.planReviewPlan ?? ''} />;
+      if (message.role === 'ask_user' && message.askUserStatus === 'answered') return <ReplyMarkdown content={message.askUserQuestions?.map((question) => `${question.question}\n\n${message.askUserAnswers?.[question.question] ?? ''}`).join('\n\n') ?? message.content} />;
+      return null;
+    },
+    renderTool: (message, result) => <AgentActionRow message={message} toolResult={result} showRawCommand status={headRun && !result ? 'running' : 'done'} conversation={{ renderContent: (content) => <ReplyMarkdown content={content} />, renderMedia: (url, kind) => <TeamConversationMedia chatId={chatId ?? ''} url={mediaUrl(url)} kind={kind} />, onOpenFile: (path) => setFilePreview(mediaUrl(path)) }} />,
+    renderMedia: (url, kind) => <TeamConversationMedia chatId={chatId ?? ''} url={mediaUrl(url)} kind={kind} />,
+    renderThinking: (message) => <ReplyMarkdown content={message.content} />,
+  }), [messages, who, openDetails, lastMessage, canRetryLast, retry, chatId, scrollEl, native.anchors, native.revision, native.messageRuns, native.events, native.refresh, native.media, navigate, spaceId, headRun]);
 
   const composer = (
     <DraftChatComposer
@@ -819,20 +808,16 @@ export function ChatWindow({
                     <ChatMessageSkeleton />
                   </div>
                 ) : (
-                  scrollEl && (
-                    <Virtuoso
-                      key={chatId ?? 'new'}
-                      className="mx-auto w-full max-w-3xl"
-                      customScrollParent={scrollEl}
-                      data={rows}
-                      firstItemIndex={firstItemIndex}
-                      initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
-                      increaseViewportBy={VIEWPORT_EXTRA}
-                      computeItemKey={chatRowKey}
-                      followOutput={followOutput}
-                      itemContent={renderRow}
-                    />
-                  )
+                  <MessageStream
+                    key={chatId ?? 'new'}
+                    sessionId={chatId ?? undefined}
+                    workingDir=""
+                    messages={streamMessages}
+                    historyLoaded={native.loaded}
+                    taskUpdates={native.state?.taskUpdates}
+                    isSessionStreaming={Boolean(headRun)}
+                    conversation={conversation}
+                  />
                 )}
               </PreviewSequenceProvider>
             </div>
@@ -885,11 +870,13 @@ export function ChatWindow({
                 </div>
               )}
               {pending?.run_id && <LiveStatus pending={pending} runMessages={runMessages} name={name} avatar={avatar} />}
+              {chatId && <TeamConversationInteractions chatId={chatId} engine={employee?.engine} onChanged={native.refresh} />}
               {composer}
             </div>
           </div>
         </>
       )}
+      {filePreview && chatId && <div role="dialog" className="absolute inset-4 z-50 overflow-auto rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4"><button type="button" onClick={() => setFilePreview(null)} aria-label={t('queue.remove')}><X size={16} /></button><TeamConversationMedia chatId={chatId} url={filePreview} /></div>}
       <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} />
     </div>
   );

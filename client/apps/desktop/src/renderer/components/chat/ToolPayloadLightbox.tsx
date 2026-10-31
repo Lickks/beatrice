@@ -104,6 +104,7 @@ interface ToolPayloadLightboxProps {
   /** Opt-in editor for text payloads. Diff / JSON and ordinary text stay read-only. */
   textEdit?: ToolPayloadTextEditConfig;
   onClose: () => void;
+  allowRevealFile?: boolean;
 }
 
 export function ToolPayloadLightbox({
@@ -111,6 +112,7 @@ export function ToolPayloadLightbox({
   triggerRef,
   textEdit,
   onClose,
+  allowRevealFile = true,
 }: ToolPayloadLightboxProps) {
   const { t } = useTranslation();
   // 会话文件来源:remote 时 diff 的"定位文件"改为下载缓存副本后定位。
@@ -256,6 +258,7 @@ export function ToolPayloadLightbox({
   }
 
   async function showInFolder() {
+    if (!allowRevealFile) return;
     if (payload.kind !== 'diff' || payload.files.length !== 1) return;
     // 模型可能给相对路径(Claude file_path / Codex change path)—— 先按会话
     // workingDir 补成绝对路径,show-item-in-folder 只接受绝对路径。
@@ -363,7 +366,7 @@ export function ToolPayloadLightbox({
           </Tooltip.Root>
 
           <div className="flex items-center gap-1">
-            {payload.kind === 'diff' && singleDiffFile && (
+            {allowRevealFile && payload.kind === 'diff' && singleDiffFile && (
               <Tooltip.Root>
                 <Tooltip.Trigger asChild>
                   <button

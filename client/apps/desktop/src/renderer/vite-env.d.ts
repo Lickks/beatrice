@@ -1172,6 +1172,10 @@ interface ElectronAPI {
   };
   /** Team 模式：控制面 /team/v1/... 通道与实时事件（见 main/team/ipc.ts）。 */
   team: {
+    readConversationFile: (input: import('../shared/teamConversation').TeamConversationFileInput) => Promise<import('../shared/teamConversation').TeamConversationFileResult>;
+    replayConversation: (
+      input: import('../shared/teamConversation').TeamConversationReplayInput,
+    ) => Promise<import('../shared/teamConversation').TeamConversationReplayResult>;
     request: (method: string, path: string, body?: unknown) => Promise<unknown>;
     upload: (
       spaceId: string,
