@@ -9303,6 +9303,15 @@ export class CodexAgent extends BaseAgent {
         });
         return false;
       }
+      // 换路重投会替换这条 task 的原生线程;原生子代理还在跑就别为自动重投打断它们。
+      if (subagentLiveCards.hasRunning) {
+        log.info('codex WS body recovery retry skipped while native subagents are running', {
+          threadId,
+          deadTurnId,
+          reason,
+        });
+        return false;
+      }
       if (
         inFlightStarts.size > 0 ||
         state.timer !== null ||
@@ -12376,15 +12385,14 @@ export class CodexAgent extends BaseAgent {
               // 但 daemon 推回的 turnStarted / agentMessage / 任何 notification routing
               // 找不到 handler 全部 silent drop, UI 永远转圈 (currentTurnId 从未被 set,
               // isTurnInFlight 永远 false, token 流也没人消费)。
-              // 用同一个 handlers 对象 re-subscribe (host.subscribers.set 覆盖语义),
-              // 顶层 startSession 拿到的原 subscription 句柄仍能正确清理当前 entry,
-              // 无需在这里管理新返回的 subscription 句柄。
+              // 用同一个 handlers 对象 re-subscribe (host.subscribers.set 覆盖语义)。
+              // 保存当前订阅句柄,确保重建后的关闭路径仍会释放原生线程。
               assertCurrentHost('thread/resume retry subscribe');
               await host.ensureStartedWithTimeout(
                 CRITICAL_THREAD_RPC_TIMEOUT_MS,
                 'thread/resume after transport error',
               );
-              host.subscribeThread(threadId, handlers);
+              subscription = host.subscribeThread(threadId, handlers);
               subscriptionInvalidatedByTransport = false;
               const resumeModel = mutableModel;
               const resumeServiceTierGeneration = serviceTierMutationGeneration;
