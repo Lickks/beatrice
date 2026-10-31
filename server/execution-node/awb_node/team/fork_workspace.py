@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 import stat
+import tempfile
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -95,7 +96,7 @@ def _registered_snapshot(source: Path, op: Any, payload: dict[str, Any],
         raise ForkWorkspaceError("file snapshot does not belong to the chat anchor", "invalid_anchor")
     registered = savepoints.list_savepoints(source, op, sid)
     if not any(row.get("commit") == snapshot["commit"] and
-               row.get("anchor") == snapshot["run_id"] for row in registered):
+               row.get("anchor") == snapshot.get("anchor_id", snapshot["run_id"]) for row in registered):
         raise ForkWorkspaceError("file snapshot is not registered for this chat", "invalid_anchor")
     raw = savepoints._run_ok(source, ["ls-tree", "-rz", "--full-tree", snapshot["commit"]], op=op)
     return _snapshot_entries(raw)
@@ -244,6 +245,59 @@ def _export_snapshot(source: Path, op: Any, target_fd: int,
             _write_file(parent, parts[-1], (data,), mode, uid, gid)
         finally:
             os.close(parent)
+
+
+def inherit_snapshots(source: Path, target: Path, op: Any, payload: dict, command: dict) -> list[dict]:
+    """Import only CP-selected registered snapshots and register target-owned trees."""
+    snapshots = command.get("history_snapshots") or []
+    if not snapshots:
+        return []
+    source_sid = "team-chat-" + payload["chat_id"]
+    target_sid = "team-chat-" + command["target_chat_id"]
+    registered = savepoints.list_savepoints(source, op, source_sid)
+    trusted = []
+    for snapshot in snapshots:
+        anchor_id = snapshot.get("anchor_id", snapshot.get("run_id"))
+        match = next((r for r in registered if r.get("commit") == snapshot.get("commit") and
+                      r.get("anchor") == anchor_id), None)
+        if snapshot.get("session_id") != source_sid or match is None:
+            raise ForkWorkspaceError("inherited snapshot is not registered for source chat", "invalid_anchor")
+        entries = _snapshot_entries(savepoints._run_ok(source, ["ls-tree", "-rz", "--full-tree", snapshot["commit"]], op=op))
+        trusted.append((snapshot, match, entries))
+    same_repo = source.resolve() == target.resolve()
+    if not same_repo:
+        savepoints._run_ok(target, ["init", "--quiet"], op=op)
+        # Import only safe blobs, never a source commit/tree that could carry
+        # credentials or operator configuration hidden by the export filter.
+        objects = sorted({oid for _, _, entries in trusted for _, oid, _ in entries})
+        if objects:
+            pack = savepoints._run_ok(source, ["pack-objects", "--stdout"], op=op,
+                                      stdin=("\n".join(objects) + "\n").encode())
+            savepoints._run_ok(target, ["index-pack", "--stdin"], op=op, stdin=pack)
+    copied = []
+    for snapshot, match, entries in trusted:
+        source_commit = snapshot["commit"]
+        if not same_repo:
+            fd, index_path = tempfile.mkstemp(prefix="fork-index-", dir=str(savepoints._state_dir(op)))
+            os.close(fd)
+            os.unlink(index_path)
+            try:
+                env = {"GIT_INDEX_FILE": index_path}
+                savepoints._run_ok(target, ["read-tree", "--empty"], op=op, extra_env=env)
+                records = b"".join(f"{stat.S_IFREG | mode:o} {oid}\t{'/'.join(parts)}".encode() + b"\0"
+                                   for parts, oid, mode in entries)
+                savepoints._run_ok(target, ["update-index", "-z", "--index-info"], op=op,
+                                   extra_env=env, stdin=records)
+                tree = savepoints._run_ok(target, ["write-tree"], op=op, extra_env=env).decode().strip()
+                source_commit = savepoints._run_ok(target, ["commit-tree", tree], op=op,
+                                                   stdin=b"Fork workspace tree\n").decode().strip()
+            finally:
+                Path(index_path).unlink(missing_ok=True)
+        new = savepoints.register_snapshot(target, op, session_id=target_sid,
+            source_commit=source_commit, kind=match["kind"],
+            anchor=snapshot.get("anchor_id", snapshot["run_id"]))
+        copied.append({"source": snapshot, "target": {**snapshot, "session_id": target_sid, "commit": new["commit"]}})
+    return copied
 
 
 def prepare_fork_workspace(*, op: Any, payload: dict[str, Any], command: dict[str, Any],

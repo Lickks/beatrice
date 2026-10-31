@@ -173,6 +173,21 @@ class NativeConversation:
                     self.sink.raw_event(media, direction="inbound")
             self.sink.raw_event(event, direction=direction)
 
+    def _prepare_native_turn(self) -> None:
+        prepare = getattr(self.sink, "prepare_native_turn", None)
+        if self.req.chat_id and prepare:
+            prepare()
+
+    def _start_native_turn(self, turn_id: str) -> None:
+        start = getattr(self.sink, "start_native_turn", None)
+        if self.req.chat_id and start:
+            start(turn_id)
+
+    def _complete_native_turn(self, turn_id: str) -> None:
+        complete = getattr(self.sink, "complete_native_turn", None)
+        if self.req.chat_id and complete:
+            complete(turn_id)
+
     def _hold(self, request_id: Any, kind: str, request: dict[str, Any]) -> None:
         with self._interaction_lock:
             self._interactions[request_id] = request
@@ -258,6 +273,7 @@ class ClaudeTurn(NativeConversation):
         self._quota_stopped = False
         self._result_seen_at: float | None = None
         self._turn_active = False
+        self._native_user_ids: list[str] = []
 
     # -- wire --
 
@@ -401,6 +417,12 @@ class ClaudeTurn(NativeConversation):
                                           output=_clip(_tool_result_text(block.get("content"))))
             return
         if mtype == "result":
+            native_id = message.get("userUuid") or message.get("user_uuid")
+            if not native_id and self._native_user_ids:
+                native_id = self._native_user_ids[0]
+            if native_id in self._native_user_ids:
+                self._complete_native_turn(str(native_id))
+                self._native_user_ids.remove(native_id)
             usage = message.get("usage") or {}
             self._usage["input_tokens"] += int(usage.get("input_tokens") or 0)
             self._usage["output_tokens"] += int(usage.get("output_tokens") or 0)
@@ -507,6 +529,7 @@ class ClaudeTurn(NativeConversation):
         }
         if self.req.chat_id:
             params["interactive"] = True
+            params["captureFileChanges"] = True
             params["extraOptions"]["enableFileCheckpointing"] = True
         anchor = self.req.resume_anchor
         if anchor.get("assistant_uuid"):
@@ -525,7 +548,10 @@ class ClaudeTurn(NativeConversation):
     def _send_user(self, text: str) -> None:
         message = {"type": "user", "uuid": str(uuid.uuid4()),
                    "message": {"role": "user", "content": text}, "parent_tool_use_id": None}
+        self._prepare_native_turn()
+        self._native_user_ids.append(message["uuid"])
         self._raw(message, "outbound")
+        self._start_native_turn(message["uuid"])
         self._call("query/send", {"sessionId": self.req.session_key, "message": message}, 60)
 
     def control(self, command: dict[str, Any]) -> dict[str, Any]:
@@ -682,6 +708,7 @@ class CodexTurn(NativeConversation):
                     turn_id = str(((msg.get("result") or {}).get("turn") or {}).get("id") or "")
                     if turn_id and turn_id not in self._completed_turns:
                         self._turn_id = turn_id
+                        self._start_native_turn(turn_id)
                 self._raw(_conversation_frame(msg))
             entry = self._pending.pop(msg.get("id"), None)
             if entry is not None:
@@ -736,6 +763,7 @@ class CodexTurn(NativeConversation):
         if method == "turn/started":
             if event_turn_id:
                 self._turn_id = str(event_turn_id)
+                self._start_native_turn(self._turn_id)
         elif method == "item/completed":
             if self._turn_id and event_turn_id not in (None, self._turn_id):
                 return
@@ -765,6 +793,7 @@ class CodexTurn(NativeConversation):
                 return
             completed_id = str(turn.get("id") or self._turn_id or "")
             self._completed_turns.add(completed_id)
+            self._complete_native_turn(completed_id)
             status = turn.get("status")
             plan, self._proposed_plan = self._proposed_plan, None
             if status == "failed":
@@ -1002,6 +1031,7 @@ class CodexTurn(NativeConversation):
             params["collaborationMode"] = {"mode": mode, "settings": {"model": self.req.model,
                 "reasoning_effort": self.req.effort or None, "developer_instructions": None}}
         # reader 在调用返回前就登记 turn ID，避免完成通知抢先抵达后被旧 ID 丢掉。
+        self._prepare_native_turn()
         self._call("turn/start", params, 120)
 
     def _run_turn(self) -> None:

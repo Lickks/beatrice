@@ -194,7 +194,7 @@ class TurnChanges:
             oid = snapshot.get("commit")
             if not isinstance(oid, str) or not _OID.fullmatch(oid) or not any(
                 row.get("commit") == oid and row.get("kind") == kind and
-                row.get("anchor") == snapshot["run_id"] for row in records
+                row.get("anchor") == (snapshot.get("anchor_id") or snapshot["run_id"]) for row in records
             ):
                 raise _Incomplete("read-failed")
         return before["commit"], after["commit"]

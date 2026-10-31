@@ -98,6 +98,57 @@ class SnapshotExportTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[1][0:2], ["cat-file", "blob"])
 
 
+    def test_inherit_real_objects_restores_multiple_turns_without_source_credentials(self):
+        target = self.source.parent / "fork-target"
+        target.mkdir()
+        snapshots = []
+        for index in range(1, 4):
+            (self.source / "hello.txt").write_text(f"turn {index}\n", encoding="utf-8")
+            (self.source / ".codex").mkdir(exist_ok=True)
+            (self.source / ".codex" / "auth.json").write_text('credential-secret', encoding="utf-8")
+            captured = savepoints.capture(self.source, self.op, session_id="team-chat-source",
+                kind="after-edit", anchor=f"native-turn:t{index}:after")
+            snapshots.append({"session_id": "team-chat-source", "run_id": "run-selected",
+                              "commit": captured["commit"], "anchor_id": f"native-turn:t{index}:after"})
+        secret_oid = git(self.source, "hash-object", ".codex/auth.json").decode().strip()
+        mappings = fork.inherit_snapshots(self.source, target, self.op, self.payload,
+                                          {**self.command, "history_snapshots": snapshots})
+        self.assertEqual(len(mappings), 3)
+        git(target, "config", "user.name", "Target")
+        git(target, "config", "user.email", "target@example.invalid")
+        self.assertNotEqual(subprocess.run(["git", "-C", str(target), "cat-file", "-e", secret_oid],
+                                          capture_output=True).returncode, 0)
+        for index, mapping in enumerate(mappings, 1):
+            snapshot = mapping["target"]
+            self.assertEqual(snapshot["session_id"], "team-chat-" + self.command["target_chat_id"])
+            rows = savepoints.list_savepoints(target, self.op, snapshot["session_id"])
+            self.assertTrue(any(r["commit"] == snapshot["commit"] and r["anchor"] == snapshot["anchor_id"] for r in rows))
+            savepoints.restore_paths(target, self.op, session_id=snapshot["session_id"], target_commit=snapshot["commit"])
+            self.assertEqual((target / "hello.txt").read_text(encoding="utf-8"), f"turn {index}\n")
+            self.assertFalse((target / ".codex").exists())
+        self.assertEqual((self.source / "hello.txt").read_text(encoding="utf-8"), "turn 3\n")
+
+    def test_inherit_same_repo_registers_target_namespace_without_touching_files(self):
+        source_snapshot = self.command["anchor"]["file_snapshot"]
+        mappings = fork.inherit_snapshots(self.source, self.source, self.op, self.payload,
+                                          {**self.command, "history_snapshots": [source_snapshot]})
+        target = mappings[0]["target"]
+        self.assertNotEqual(target["commit"], source_snapshot["commit"])
+        rows = savepoints.list_savepoints(self.source, self.op, target["session_id"])
+        self.assertEqual(rows[0]["commit"], target["commit"])
+        self.assertEqual(git(self.source, "rev-parse", target["commit"] + "^{tree}"),
+                         git(self.source, "rev-parse", source_snapshot["commit"] + "^{tree}"))
+        self.assertEqual((self.source / "hello.txt").read_bytes(), b"selected\n")
+
+    def test_inherit_rejects_other_chat_before_importing_objects(self):
+        target = self.source.parent / "refused-target"
+        target.mkdir()
+        snapshot = {**self.command["anchor"]["file_snapshot"], "session_id": "team-chat-foreign"}
+        with self.assertRaises(fork.ForkWorkspaceError):
+            fork.inherit_snapshots(self.source, target, self.op, self.payload,
+                                   {**self.command, "history_snapshots": [snapshot]})
+        self.assertFalse((target / ".git").exists())
+
     def test_snapshot_budget_rejects_before_loading_blob(self):
         entries = [(("huge.bin",), "a" * 40, 0o644)]
         with patch.object(savepoints, "_run_ok", return_value=str(fork._MAX_FILE_BYTES + 1).encode()) as run:

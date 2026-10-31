@@ -321,6 +321,26 @@ def _commit_parent_count(root: Path, op: Operator, commit: str) -> int:
     return max(0, len(out.split()) - 1)
 
 
+def register_snapshot(root: Path, op: Operator, *, session_id: str, source_commit: str,
+                      kind: str, anchor: str) -> dict[str, Any]:
+    """Register an already trusted tree in a different conversation namespace."""
+    sid = _require_session_id(session_id)
+    if kind not in VALID_KINDS or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", source_commit):
+        raise SavepointError("invalid snapshot registration", "bad_params")
+    _ensure_ready(root, op)
+    tree = _run_ok(root, ["rev-parse", f"{source_commit}^{{tree}}"], op=op).decode().strip()
+    message = "Conversation snapshot\n\n" + build_trailer_block({
+        "sessionId": sid, "kind": kind, "anchor": anchor})
+    with _chain_lock(root.resolve(), sid):
+        for _ in range(_CAS_RETRIES):
+            parent = savepoint_tip(root, op, sid)
+            args = ["commit-tree", tree, *(["-p", parent] if parent else [])]
+            commit = _run_ok(root, args, op=op, stdin=message.encode()).decode().strip()
+            if _cas_update_ref(root, op, sid, commit, parent):
+                return {"commit": commit, "tree": tree}
+    raise SavepointError("snapshot registration changed concurrently", "git_error")
+
+
 def capture(
     root: Path,
     op: Operator,

@@ -997,3 +997,108 @@ def test_codex_host_plan_eager_completion_and_invalid_decision(codex_plan_run):
     obj.reply(rid, {'kind': 'plan_review', 'behavior': 'deny'})
     worker.join(3)
     assert len(results) == 1 and server.next_turn == 1
+
+
+def test_native_collectors_are_owned_by_turn_id_and_reset_between_queued_users():
+    cp = CP()
+    sink = RawEventSink(cp, payload())
+    sink._stop.set()
+    sink._wake.set()
+    sink._thread.join(1)
+    collectors = []
+    class Collector:
+        def __init__(self):
+            self.observed = []
+            self.completed = []
+        def observe(self, event):
+            self.observed.append(event)
+        def complete(self, turn_id, before, after):
+            self.completed.append((turn_id, before, after))
+            return {"type": "team_turn_change_set", "turnId": turn_id, "extraIncomplete": True}
+    def make():
+        collector = Collector()
+        collectors.append(collector)
+        return collector
+    sink.make_turn_changes = make
+    try:
+        sink.prepare_native_turn()
+        sink.start_native_turn("first")
+        sink.prepare_native_turn()
+        sink.start_native_turn("second")
+        sink.raw_event({"type": "assistant", "uuid": "first-output"})
+        sink.complete_native_turn("first")
+        sink.raw_event({"type": "assistant", "uuid": "second-output"})
+        sink.complete_native_turn("second")
+        sink.flush()
+        assert collectors[0].observed == [{"type": "assistant", "uuid": "first-output"}]
+        assert collectors[1].observed == [{"type": "assistant", "uuid": "second-output"}]
+        assert collectors[0].completed[0][0] == "first"
+        assert collectors[1].completed[0][0] == "second"
+        events = [item["event"] for _, body in cp.calls for item in body.get("raw_events", [])]
+        assert [e for e in events if e.get("type") == "team_turn_change_set"] == [
+            {"type": "team_turn_change_set", "turnId": "first", "extraIncomplete": True},
+            {"type": "team_turn_change_set", "turnId": "second", "extraIncomplete": True}]
+    finally:
+        sink.close()
+
+
+def test_claude_queued_result_completes_each_real_sent_user_in_order():
+    obj, sink, sent = turn()
+    completed = []
+    sink.complete_native_turn = completed.append
+    obj._call = lambda *a, **kw: None
+    obj._send_user("first")
+    obj._send_user("queued")
+    users = [event["uuid"] for direction, event in sink.raw if direction == "outbound"]
+    obj._handle_sdk({"type": "result", "subtype": "success", "result": "first"})
+    obj._handle_sdk({"type": "result", "subtype": "success", "result": "queued"})
+    assert completed == users and not obj._native_user_ids
+
+
+@pytest.mark.skipif(__import__("os").name != "posix", reason="real operator Git snapshots require POSIX")
+def test_native_runner_turn_changes_uses_real_native_snapshot_registration(tmp_path):
+    import os
+    import pwd
+    import subprocess
+    from awb_node.git import savepoints
+    from awb_node.team.turn_changes import TurnChanges
+    account = pwd.getpwuid(os.getuid())
+    personal = tmp_path / "operator"
+    cwd = personal / "workspaces" / "scratch"
+    cwd.mkdir(parents=True)
+    op = SimpleNamespace(personal_root=str(personal), unix_uid=os.getuid(), unix_gid=os.getgid(),
+                         unix_user=account.pw_name, home_dir=account.pw_dir, name=account.pw_name)
+    subprocess.run(["git", "init", "-q", str(cwd)], check=True, capture_output=True)
+    path = cwd / "file.txt"
+    path.write_text("before\n", encoding="utf-8")
+    cp = CP()
+    sink = RawEventSink(cp, payload())
+    sink._stop.set()
+    sink._wake.set()
+    sink._thread.join(1)
+    sink.make_turn_changes = lambda: TurnChanges(op, str(cwd))
+    sink.capture_files = lambda kind, anchor: TeamRunner.capture_chat_files(op, str(cwd), payload(), kind, anchor)
+    def register(snapshot, anchor):
+        result = savepoints.register_snapshot(cwd, op, session_id=snapshot["session_id"],
+            source_commit=snapshot["commit"], kind="turn-start", anchor=anchor)
+        return {**snapshot, "commit": result["commit"], "anchor_id": anchor}
+    sink.register_files = register
+    try:
+        sink.prepare_native_turn()
+        sink.raw_event({"type": "user", "uuid": "real-user"}, direction="outbound")
+        sink.start_native_turn("real-user")
+        sink.raw_event({"type": "x-beatrice-file-preimage", "data": {"path": str(path),
+                        "exists": True, "text": "before\n"}})
+        path.write_text("after\n", encoding="utf-8")
+        sink.complete_native_turn("real-user")
+        sink.flush()
+        events = [item["event"] for _, body in cp.calls for item in body.get("raw_events", [])]
+        changes = next(event for event in events if event.get("type") == "team_turn_change_set")
+        assert changes["isComplete"] is True and changes["incompleteReasons"] == []
+        assert "-before" in changes["diff"] and "+after" in changes["diff"]
+        boundaries = [event for event in events if event.get("type") in {
+            "team_native_turn_started", "team_native_turn_completed"}]
+        assert [event["file_snapshot"]["anchor_id"] for event in boundaries] == [
+            "native-turn:real-user:before", "native-turn:real-user:after"]
+    finally:
+        sink.close()

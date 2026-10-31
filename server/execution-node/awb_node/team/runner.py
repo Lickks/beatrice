@@ -17,6 +17,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any, Callable
 
@@ -237,7 +238,53 @@ class RawEventSink(MessageSink):
         self.chat_temp_dir: str | None = None
         self.cancel_requested = False
         self._raw_finished = False
+        self.capture_files: Callable[[str, str], Any] | None = None
+        self.register_files: Callable[[dict, str], dict] | None = None
+        self.turn_changes: Any = None
+        self.make_turn_changes: Callable[[], Any] | None = None
+        self._native_pending: list[tuple[Any, Any]] = []
+        self._native_collectors: dict[str, Any] = {}
+        self._active_native_turn: str | None = None
+        self._native_before: dict[str, Any] = {}
+        self._native_finished: set[str] = set()
         super().__init__(cp, str(payload["run_id"]))
+
+    def prepare_native_turn(self) -> None:
+        collector = self.make_turn_changes() if self.make_turn_changes else None
+        snapshot = self.capture_files("turn-start", "pending:" + uuid.uuid4().hex) if self.capture_files else None
+        self._native_pending.append((snapshot, collector))
+
+    def start_native_turn(self, turn_id: str) -> None:
+        if turn_id in self._native_before or turn_id in self._native_finished:
+            return
+        before, collector = self._native_pending.pop(0) if self._native_pending else (None, None)
+        self._native_collectors[turn_id] = collector
+        if self._active_native_turn is None:
+            self._active_native_turn = turn_id
+            self.turn_changes = collector
+        anchor_id = f"native-turn:{turn_id}:before"
+        if before is not None and self.register_files:
+            before = self.register_files(before, anchor_id)
+        self._native_before[turn_id] = before
+        self.raw_event({"type": "team_native_turn_started", "native_turn_id": turn_id,
+                        "file_snapshot": before})
+
+    def complete_native_turn(self, turn_id: str) -> None:
+        if turn_id in self._native_finished:
+            return
+        self._native_finished.add(turn_id)
+        after = self.capture_files("after-edit", f"native-turn:{turn_id}:after") if self.capture_files else None
+        before = self._native_before.pop(turn_id, None)
+        self.raw_event({"type": "team_native_turn_completed", "native_turn_id": turn_id,
+                        "file_snapshot": after})
+        collector = self._native_collectors.pop(turn_id, None)
+        if collector is not None:
+            changes = collector.complete(turn_id, before, after)
+            if changes is not None:
+                self.raw_event(changes)
+        if self._active_native_turn == turn_id:
+            self._active_native_turn = next(iter(self._native_collectors), None)
+            self.turn_changes = self._native_collectors.get(self._active_native_turn)
 
     def message(self, type: str, **kwargs: Any) -> None:
         # 简化消息只属于任务；chat 的 SDK / JSON-RPC 内容已经完整记录。
@@ -246,6 +293,8 @@ class RawEventSink(MessageSink):
     def raw_event(self, event: dict[str, Any], *, direction: str = "inbound") -> None:
         from datetime import datetime, timezone
 
+        if self.turn_changes is not None and not str(event.get("type", "")).startswith("team_"):
+            self.turn_changes.observe(event)
         with self._lock:
             if self._raw_finished:
                 return
@@ -388,7 +437,20 @@ class RunExecution(threading.Thread):
             cwd, branch = prepared["cwd"], prepared.get("branch")
             sink.work_dir = cwd
             if isinstance(sink, RawEventSink):
+                from awb_node.git import savepoints
+                from awb_node.team.turn_changes import TurnChanges
+
                 sink.chat_temp_dir = self.runner.prepare_chat_temp_dir(op, self.payload["chat_id"])
+                sink.capture_files = lambda kind, anchor: self.runner.capture_chat_files(
+                    op, cwd, self.payload, kind, anchor_id=anchor)
+                def register_files(snapshot, anchor):
+                    registered = savepoints.register_snapshot(Path(cwd), op,
+                        session_id=snapshot["session_id"], source_commit=snapshot["commit"],
+                        kind="turn-start", anchor=anchor)
+                    return {**snapshot, "commit": registered["commit"], "anchor_id": anchor}
+                sink.register_files = register_files
+                if self.payload["engine"] == "claude":
+                    sink.make_turn_changes = lambda: TurnChanges(op, cwd)
             node_session_id = self.runner.create_session(op, prepared["workspace"], self.payload)
             sink.on_session = lambda sid, op=op, nsid=node_session_id: self.runner.store.bind_usage_session(
                 op, nsid, sid)
@@ -661,10 +723,13 @@ class TeamRunner:
                 op = self.operator_for(payload)
                 prepared = self.prepare_workspace(op, payload)
                 if command["type"] == "fork":
-                    from awb_node.team.fork_workspace import prepare_fork_workspace
+                    from awb_node.team.fork_workspace import prepare_fork_workspace, inherit_snapshots
 
+                    source_cwd = prepared["cwd"]
                     prepared = prepare_fork_workspace(op=op, payload=payload, command=command,
                         source_prepared=prepared, prepare_workspace=self.prepare_workspace)
+                    prepared["snapshot_map"] = inherit_snapshots(Path(source_cwd), Path(prepared["cwd"]),
+                                                                  op, payload, command)
                 req = self.build_turn_request(op, payload, cwd=prepared["cwd"],
                     node_session_id=f"team-control-{command_id}", ssh=prepared.get("ssh"))
                 req.chat_id = None
@@ -680,7 +745,8 @@ class TeamRunner:
                     raise EngineError("invalid file rewind mode", "invalid_anchor")
                 result = turn.control(command)
                 if command["type"] == "fork":
-                    result.update(work_dir=prepared["cwd"], target_chat_id=command.get("target_chat_id"))
+                    result.update(work_dir=prepared["cwd"], target_chat_id=command.get("target_chat_id"),
+                                  snapshot_map=prepared.get("snapshot_map", []))
                     if prepared.get("file_state"):
                         result["file_state"] = prepared["file_state"]
                 if command["type"] != "fork":
@@ -700,17 +766,20 @@ class TeamRunner:
                 self._command_inflight.discard(command_id)
 
     @staticmethod
-    def capture_chat_files(op: Any, cwd: str, payload: dict[str, Any], kind: str) -> dict[str, Any] | None:
+    def capture_chat_files(op: Any, cwd: str, payload: dict[str, Any], kind: str,
+                           anchor_id: str | None = None) -> dict[str, Any] | None:
         from awb_node.git import savepoints
 
         sid = "team-chat-" + str(payload["chat_id"])
         try:
-            captured = savepoints.capture(Path(cwd), op, session_id=sid, kind=kind, anchor=payload["run_id"])
+            captured = savepoints.capture(Path(cwd), op, session_id=sid, kind=kind,
+                                          anchor=anchor_id or payload["run_id"])
         except savepoints.SavepointError as error:
             if error.code == "not_a_git_repo":
                 return None
             raise
-        return {"session_id": sid, "commit": captured["commit"], "run_id": payload["run_id"]}
+        return {"session_id": sid, "commit": captured["commit"], "run_id": payload["run_id"],
+                "anchor_id": anchor_id or payload["run_id"]}
 
     @staticmethod
     def restore_chat_files(op: Any, cwd: str, payload: dict[str, Any], anchor: dict[str, Any]) -> bool:
@@ -731,7 +800,7 @@ class TeamRunner:
         registered = savepoints.list_savepoints(Path(cwd), op, sid)
         expected_kind = "after-edit" if anchor.get("mode", "before") == "after" else "turn-start"
         if not any(row.get("commit") == snapshot.get("commit") and row.get("kind") == expected_kind and
-                   row.get("anchor") == snapshot.get("run_id") for row in registered):
+                   row.get("anchor") == snapshot.get("anchor_id", snapshot.get("run_id")) for row in registered):
             raise EngineError("file snapshot is not registered for this chat", "invalid_anchor")
         savepoints.capture(Path(cwd), op, session_id=sid, kind="pre-rollback", anchor=anchor["run_id"])
         savepoints.restore_paths(Path(cwd), op, session_id=sid, target_commit=snapshot["commit"])
