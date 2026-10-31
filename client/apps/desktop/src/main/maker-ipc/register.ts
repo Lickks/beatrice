@@ -4949,6 +4949,10 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         }
         // Worker turn 结束后交给 OrcaTeamService 处理 DB status、广播与 auto-bridge。
         if (!isContinuationBoundary) {
+          const workerTerminalCapture = orcaTeamServiceForEvents?.captureWorkerTerminalTurn(session.id);
+          // Seal the product terminal synchronously before the start barrier lets a queued
+          // direct-user turn reuse this session's report identity.
+          orcaTeamServiceForEvents?.noteWorkerProductTerminal(workerTerminalCapture);
           void (async () => {
             try {
               const doneData = event.data as { result?: unknown } | null;
@@ -4961,6 +4965,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
                 sessionId: session.id,
                 status: isTerminalTurnErrorEvent(event) ? 'error' : 'done',
                 finalText,
+                capture: workerTerminalCapture,
               });
             } catch {
               /* non-fatal */

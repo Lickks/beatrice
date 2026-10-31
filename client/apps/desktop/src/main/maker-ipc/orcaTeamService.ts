@@ -201,6 +201,15 @@ export interface WorkerTerminalTurnParams {
   sessionId: string;
   status: 'done' | 'error';
   finalText: string;
+  capture?: WorkerTerminalTurnCapture;
+}
+
+export interface WorkerTerminalTurnCapture {
+  sessionId: string;
+  manualInterrupt: OrcaManualInterruptSnapshot | null;
+  autoBridgeIdentity: object | null;
+  runtime?: { getTurnGeneration?(): number } | null;
+  turnGeneration?: number;
 }
 
 /** INPUT_STOP / ABORT_SESSION 记录的手动中断快照，用来让 terminal handler 静默收尾。 */
@@ -215,7 +224,7 @@ export interface OrcaTeamServiceDeps {
   getWorkerLinkBySessionId(workerSessionId: string): Promise<OrcaWorkerLinkSnapshot | null>;
   getWorkerLinkByWorkerId(workerId: string): Promise<OrcaWorkerLinkSnapshot | null>;
   listWorkersByLead(leadSessionId: string): Promise<OrcaWorkerRecordSnapshot[]>;
-  getLiveSession(sessionId: string): { isTurnRunning(): boolean } | null;
+  getLiveSession(sessionId: string): { isTurnRunning(): boolean; getTurnGeneration?(): number } | null;
   resumeWorkerSession(worker: OrcaWorkerRecordSnapshot, link: OrcaWorkerLinkSnapshot): Promise<void>;
   updateWorkerStatus(workerId: string, status: OrcaWorkerStatus): Promise<void>;
   markWorkerIdle(workerId: string): Promise<void>;
@@ -321,6 +330,9 @@ export interface OrcaTeamService {
     queuedMessageId: string;
   }): Promise<WorkerQueuedMessageControlResult>;
   captureWorkerText(sessionId: string, text: string, opts?: { isFinal?: boolean }): void;
+  captureWorkerTerminalTurn(sessionId: string): WorkerTerminalTurnCapture;
+  /** Synchronous boundary: seal report ownership before a queued direct turn starts. */
+  noteWorkerProductTerminal(capture: WorkerTerminalTurnCapture | undefined): void;
   clearAutoBridgeState(sessionId: string): void;
   /** True while an accepted worker task still owes this Lead its report. */
   hasPendingWorkerReports(leadSessionId: string): boolean;
@@ -338,6 +350,7 @@ interface AutoBridgeState {
   leadSessionId: string;
   capturedText: string;
   retryAfterRejectedDelivery: boolean;
+  productTerminal?: Pick<WorkerTerminalTurnCapture, 'runtime' | 'turnGeneration'>;
   deferred?: {
     status: 'done' | 'error';
     finalText: string;
@@ -456,6 +469,26 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
   function clearRuntimeState(sessionId: string): void {
     deletePendingReport(sessionId);
     deps.clearManualInterrupt(sessionId);
+  }
+
+  function captureWorkerTerminalTurn(sessionId: string): WorkerTerminalTurnCapture {
+    const runtime = deps.getLiveSession(sessionId);
+    return {
+      sessionId,
+      manualInterrupt: deps.getManualInterrupt(sessionId),
+      autoBridgeIdentity: autoBridge.get(sessionId) ?? null,
+      ...(runtime?.getTurnGeneration ? { runtime, turnGeneration: runtime.getTurnGeneration() } : {}),
+    };
+  }
+
+  function noteWorkerProductTerminal(capture: WorkerTerminalTurnCapture | undefined): void {
+    if (!capture?.runtime) return;
+    const state = autoBridge.get(capture.sessionId);
+    if (!state || state !== capture.autoBridgeIdentity) return;
+    state.productTerminal ??= {
+      runtime: capture.runtime,
+      turnGeneration: capture.turnGeneration,
+    };
   }
 
   function rollbackPending(
@@ -1194,6 +1227,8 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     clearAutoBridgeState(sessionId) {
       clearRuntimeState(sessionId);
     },
+    captureWorkerTerminalTurn,
+    noteWorkerProductTerminal,
     hasPendingWorkerReports,
     async handleWorkerTurnStarted(sessionId) {
       const link = await deps.getWorkerLinkBySessionId(sessionId);
@@ -1207,6 +1242,14 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
       deps.broadcastOrcaWorkerChanged(link.leadSessionId);
     },
     async handleWorkerTerminalTurn(params) {
+      const capture = params.capture?.sessionId === params.sessionId
+        ? params.capture
+        : captureWorkerTerminalTurn(params.sessionId);
+      const autoBridgeAtEntry = capture.autoBridgeIdentity;
+      const ownsRuntime = () => !capture.runtime || (
+        deps.getLiveSession(params.sessionId) === capture.runtime &&
+        capture.runtime.getTurnGeneration?.() === capture.turnGeneration
+      );
       const link = await deps.getWorkerLinkBySessionId(params.sessionId);
       if (!link) return;
 
@@ -1218,6 +1261,22 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
       }
 
       const state = autoBridge.get(params.sessionId);
+      // A direct user turn can reuse the same persisted worker assignment. A stale
+      // terminal must not update the new turn or clear its manual-interrupt state.
+      const currentAutoBridge = autoBridge.get(params.sessionId) ?? null;
+      if (currentAutoBridge !== autoBridgeAtEntry || !ownsRuntime()) {
+        if (!ownsRuntime() && state && state === autoBridgeAtEntry && state.retryAfterRejectedDelivery) {
+          await bridgeWorkerCompletion(params.sessionId, {
+            status: params.status,
+            finalText: params.finalText,
+          });
+        } else if (!ownsRuntime() && state && state === autoBridgeAtEntry) {
+          // The product terminal belongs to the previous turn; release its report debt
+          // without touching the direct user's new runtime state.
+          deletePendingReport(params.sessionId);
+        }
+        return;
+      }
       if (worker.status === 'done' || worker.status === 'error' || worker.status === 'idle') {
         if (state?.retryAfterRejectedDelivery === true) {
           await bridgeWorkerCompletion(params.sessionId, {
