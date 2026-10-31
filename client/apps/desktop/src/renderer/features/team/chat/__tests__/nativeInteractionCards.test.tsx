@@ -107,6 +107,54 @@ describe('Team production native interaction cards', () => {
     })));
   });
 
+  it('answers Claude questions from the original permission request input', async () => {
+    const data = pending('ask_user_question');
+    data.interactions[0].request = { params: {
+      subtype: 'can_use_tool', tool_name: 'AskUserQuestion',
+      input: { questions: [{ question: 'Which path?', options: [{ label: 'A' }, { label: 'B' }] }] },
+    } } as never;
+    api.get.mockReset().mockResolvedValueOnce(data).mockResolvedValue(empty);
+    show('claude');
+    fireEvent.click(await screen.findByRole('button', { name: /^A\s*1$/ }));
+    await waitFor(() => expect(api.command).toHaveBeenCalledExactlyOnceWith('chat', {
+      expected_revision: 7, type: 'reply', interaction_id: 'interaction',
+      response: { kind: 'ask_user_question', answers: { 'Which path?': 'A' } },
+    }));
+    expect(soloIO).not.toHaveBeenCalled();
+  });
+
+  it.each(['input', 'arguments'] as const)('answers nested native Codex questions from %s without Solo IO', async (field) => {
+    const data = pending('ask_user_question');
+    const questions = [
+      { id: 'stable-id', question: 'Which path?', options: [{ label: 'A' }, { label: 'B' }] },
+    ];
+    data.interactions[0].request = { params: { [field]: { questions } } } as never;
+    api.get.mockReset().mockResolvedValueOnce(data).mockResolvedValue(empty);
+    show('codex');
+    fireEvent.click(await screen.findByRole('button', { name: /^A\s*1$/ }));
+    await waitFor(() => expect(api.command).toHaveBeenCalledExactlyOnceWith('chat', {
+      expected_revision: 7, type: 'reply', interaction_id: 'interaction',
+      response: { answers: { 'stable-id': { answers: ['A'] } } },
+    }));
+    expect(soloIO).not.toHaveBeenCalled();
+  });
+
+  it('answers a dynamic question without a native id by its original question text', async () => {
+    const data = pending('ask_user_question');
+    data.interactions[0].request = { params: {
+      tool: 'cindy__ask_user_question',
+      arguments: { questions: [{ question: 'Which path?', options: [{ label: 'A' }, { label: 'B' }] }] },
+    } } as never;
+    api.get.mockReset().mockResolvedValueOnce(data).mockResolvedValue(empty);
+    show('codex');
+    fireEvent.click(await screen.findByRole('button', { name: /^A\s*1$/ }));
+    await waitFor(() => expect(api.command).toHaveBeenCalledExactlyOnceWith('chat', {
+      expected_revision: 7, type: 'reply', interaction_id: 'interaction',
+      response: { answers: { 'Which path?': { answers: ['A'] } } },
+    }));
+    expect(soloIO).not.toHaveBeenCalled();
+  });
+
   it('isolates edited source when switching to another chat with the same request id', async () => {
     api.get.mockReset().mockResolvedValue(pending());
     const view = show();
