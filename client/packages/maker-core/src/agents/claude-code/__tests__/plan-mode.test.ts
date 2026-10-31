@@ -290,6 +290,7 @@ describe('ClaudeCodeAgent plan mode', () => {
     handle.setInteractionResolver(resolver);
     await handle.send({ type: 'user', content: 'Plan the change.' });
     expect(handle.getPlanMode?.()).toBe(false);
+    expect(handle.getExecutionPlanMode?.()).toBe(true);
     for (const tool of ['Write', 'Bash', 'mcp__cindy__ghost_call']) {
       expect(await queryOptions.canUseTool!(tool, {}, { toolUseID: `plan-${tool}` })).toMatchObject({ behavior: 'deny' });
     }
@@ -297,6 +298,7 @@ describe('ClaudeCodeAgent plan mode', () => {
     expect(resolver).not.toHaveBeenCalled();
     expect(await queryOptions.canUseTool!('ExitPlanMode', { plan: 'Apply the change.' }, { toolUseID: 'plan-exit' })).toMatchObject({ behavior: 'allow' });
     expect(await queryOptions.canUseTool!('Write', {}, { toolUseID: 'after-plan-write' })).toMatchObject({ behavior: 'allow' });
+    expect(handle.getExecutionPlanMode?.()).toBe(false);
     await handle.close();
   });
 
@@ -1483,6 +1485,108 @@ describe('ClaudeCodeAgent plan mode', () => {
     expect(result.behavior).toBe('deny');
     expect(handle.getPlanMode?.()).toBe(true);
     expect(fakeQuery.setPermissionMode).not.toHaveBeenCalled();
+    await handle.close();
+  });
+
+  it.each(['awb', 'ssh-host'])('reads actual remote Plan state for %s without falling back from unknown', async (remoteHostId) => {
+    let execution: boolean | null = true;
+    const remoteQuery = Object.assign(createFakeQuery(), {
+      send: vi.fn(async () => undefined),
+      getExecutionPlanMode: vi.fn(() => execution),
+    });
+    process.env.CLAUDE_CONFIG_DIR = await makeTempDir();
+    const agent = new ClaudeCodeAgent(createDeps({
+      remoteCcQueryFactory: async () => remoteQuery as never,
+    }));
+    const remoteHandle = await agent.startSession({
+      sessionId: `remote-plan-${remoteHostId}`,
+      model: 'claude-opus-4-6', workingDir: await makeTempDir(),
+      remoteHostId, permissionMode: 'auto',
+    });
+    expect(remoteHandle.getPlanMode?.()).toBe(false);
+    expect(remoteHandle.getExecutionPlanMode?.()).toBe(true);
+    execution = null;
+    expect(remoteHandle.getExecutionPlanMode?.()).toBeNull();
+    execution = false;
+    expect(remoteHandle.getExecutionPlanMode?.()).toBe(false);
+    await remoteHandle.setPlanMode?.(true);
+    execution = null;
+    expect(remoteHandle.getExecutionPlanMode?.()).toBe(true);
+    await remoteHandle.send({ type: 'user', content: 'make a plan' });
+    expect(remoteHandle.getPlanMode?.()).toBe(false);
+    expect(remoteHandle.getExecutionPlanMode?.()).toBe(true);
+    await remoteHandle.close();
+  });
+
+  it.each(['awb', 'ssh-host'])('restores the latest exact SDK mode before remote Plan approval for %s', async (remoteHostId) => {
+    process.env.CLAUDE_CONFIG_DIR = await makeTempDir();
+    let approve!: NonNullable<Parameters<NonNullable<AgentDeps['remoteCcQueryFactory']>>[0]['onApprovalRequest']>;
+    let resolveRestore!: () => void;
+    const restoring = new Promise<void>((resolve) => { resolveRestore = resolve; });
+    const remoteQuery = Object.assign(createFakeQuery(), {
+      send: vi.fn(async () => undefined),
+      getExecutionPlanMode: () => false,
+    });
+    const agent = new ClaudeCodeAgent(createDeps({
+      remoteCcQueryFactory: async (opts) => { approve = opts.onApprovalRequest!; return remoteQuery as never; },
+    }));
+    const handle = await agent.startSession({
+      sessionId: 'remote-plan-restore', model: 'claude-opus-4-6',
+      workingDir: await makeTempDir(), remoteHostId,
+      permissionMode: 'acceptEdits', planMode: true,
+    });
+    handle.setInteractionResolver(async () => ({ kind: 'plan_review', behavior: 'allow' }));
+    await handle.send({ type: 'user', content: 'plan the change' });
+    await handle.setPermissionMode?.('ask');
+    remoteQuery.setPermissionMode.mockImplementationOnce(() => restoring);
+    let settled = false;
+    const approving = approve({ sessionId: 'remote-plan-restore', requestId: 'remote-approve',
+      kind: 'plan_review', plan: 'Change the file.' }).then((result) => { settled = true; return result; });
+    await vi.waitFor(() => expect(remoteQuery.setPermissionMode).toHaveBeenCalledWith('default', 'ask'));
+    expect(settled).toBe(false);
+    expect(handle.getExecutionPlanMode?.()).toBe(true);
+    resolveRestore();
+    await expect(approving).resolves.toMatchObject({ kind: 'plan_review', behavior: 'allow' });
+    expect(handle.getExecutionPlanMode?.()).toBe(false);
+    await handle.close();
+  });
+
+  it('denies remote Plan approval and retains protection when SDK restoration fails', async () => {
+    process.env.CLAUDE_CONFIG_DIR = await makeTempDir();
+    let approve!: NonNullable<Parameters<NonNullable<AgentDeps['remoteCcQueryFactory']>>[0]['onApprovalRequest']>;
+    const remoteQuery = Object.assign(createFakeQuery(), {
+      send: vi.fn(async () => undefined),
+      getExecutionPlanMode: () => null,
+    });
+    const agent = new ClaudeCodeAgent(createDeps({
+      remoteCcQueryFactory: async (opts) => { approve = opts.onApprovalRequest!; return remoteQuery as never; },
+    }));
+    const handle = await agent.startSession({
+      sessionId: 'remote-plan-restore-failure', model: 'claude-opus-4-6',
+      workingDir: await makeTempDir(), remoteHostId: 'awb',
+      permissionMode: 'acceptEdits', planMode: true,
+    });
+    handle.setInteractionResolver(async () => ({ kind: 'plan_review', behavior: 'allow' }));
+    await handle.send({ type: 'user', content: 'plan the change' });
+    remoteQuery.setPermissionMode.mockRejectedValueOnce(new Error('control RPC failed'));
+    await expect(approve({ sessionId: 'remote-plan-restore-failure', requestId: 'remote-approve-failed',
+      kind: 'plan_review', plan: 'Change the file.' })).resolves.toMatchObject({ kind: 'plan_review', behavior: 'deny' });
+    expect(handle.getPlanMode?.()).toBe(false);
+    expect(handle.getExecutionPlanMode?.()).toBe(true);
+    await handle.close();
+  });
+
+  it('fails closed for a remote Query without an actual execution snapshot', async () => {
+    process.env.CLAUDE_CONFIG_DIR = await makeTempDir();
+    const agent = new ClaudeCodeAgent(createDeps({
+      remoteCcQueryFactory: async () => createFakeQuery() as never,
+    }));
+    const handle = await agent.startSession({
+      sessionId: 'remote-plan-unknown', model: 'claude-opus-4-6',
+      workingDir: await makeTempDir(), remoteHostId: 'awb', permissionMode: 'auto',
+    });
+    expect(handle.getPlanMode?.()).toBe(false);
+    expect(handle.getExecutionPlanMode?.()).toBeNull();
     await handle.close();
   });
 

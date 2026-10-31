@@ -27358,6 +27358,7 @@ describe('CodexAgent plan mode', () => {
     expect(params.collaborationMode).toEqual({ mode: 'plan', settings: PLAN_SETTINGS });
     // 一次性语义: send 消耗武装态, 勾选自动熄灭(本轮循环由 planCycleActive 继续)。
     expect(handle.getPlanMode?.()).toBe(false);
+    expect(handle.getExecutionPlanMode?.()).toBe(true);
     await handle.close();
 
     // 常规会话逐字节不变: 不携带 collaborationMode 字段。
@@ -27372,6 +27373,7 @@ describe('CodexAgent plan mode', () => {
     const [, normalParams] = turnStartCalls(normalHost)[0] as [string, Record<string, unknown>];
     expect('collaborationMode' in normalParams).toBe(false);
     expect(normalHandle.getPlanMode?.()).toBe(false);
+    expect(normalHandle.getExecutionPlanMode?.()).toBe(false);
     await normalHandle.close();
   });
 
@@ -27566,6 +27568,7 @@ describe('CodexAgent plan mode', () => {
       settings: PLAN_SETTINGS,
     });
     expect(handle.getPlanMode?.()).toBe(false);
+    expect(handle.getExecutionPlanMode?.()).toBe(false);
 
     // plan_mode_changed 事件让 host 回写持久化。
     let sawPlanModeChanged = false;
@@ -28135,6 +28138,7 @@ describe('CodexAgent plan mode', () => {
     const agent = new CodexAgent(createDeps());
     const host = installTurnHost(agent);
     const handle = await startPlanSession(agent, host, 'session-plan-review-control-send');
+    expect(handle.getExecutionPlanMode?.()).toBe(true);
     const pendingDecision = deferred<InteractionDecision>();
     const seen: unknown[] = [];
     handle.setInteractionResolver(async (req) => {
@@ -28147,6 +28151,8 @@ describe('CodexAgent plan mode', () => {
     await vi.waitFor(() => {
       expect(seen).toHaveLength(1);
     });
+    expect(handle.getPlanMode?.()).toBe(false);
+    expect(handle.getExecutionPlanMode?.()).toBe(true);
 
     await handle.send({ type: 'user', content: 'control message' }, { planMode: false });
     const [, controlParams] = turnStartCalls(host)[1] as [string, Record<string, unknown>];
@@ -28215,6 +28221,8 @@ describe('CodexAgent plan mode', () => {
     await vi.waitFor(() => {
       expect(seen).toHaveLength(1);
     });
+    expect(handle.getPlanMode?.()).toBe(false);
+    expect(handle.getExecutionPlanMode?.()).toBe(true);
 
     await handle.send({ type: 'user', content: 'control message' }, { planMode: false });
     const [, controlParams] = turnStartCalls(host)[1] as [string, Record<string, unknown>];
