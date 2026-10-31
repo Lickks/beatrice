@@ -30,6 +30,7 @@ const daemon = vi.hoisted(() => ({
   callbackEnv: null as Record<string, string> | null,
   /** 每开一条桥记一个 socket,用来断言失败路径有没有收掉它。 */
   sockets: [] as Array<{ terminate: { mock: { calls: unknown[] } }; emit: (e: string, ...a: unknown[]) => boolean }>,
+  urls: [] as string[],
 }));
 
 // 工厂会被 vitest 提升到 import 之前执行,所以这里不能在类定义期引用顶层的
@@ -41,8 +42,9 @@ vi.mock('ws', async () => {
     readonly OPEN = 1;
     readyState = 1;
 
-    constructor() {
+    constructor(url: string) {
       super();
+      daemon.urls.push(url);
       daemon.sockets.push(this as never);
       queueMicrotask(() => this.emit('open'));
     }
@@ -221,6 +223,7 @@ beforeEach(() => {
   daemon.failMethod = null;
   daemon.callbackEnv = null;
   daemon.sockets = [];
+  daemon.urls = [];
 });
 
 const terminated = (index: number): boolean =>
@@ -337,6 +340,53 @@ describe('openAwbCcCallbackBridge releases bridges whose attach failed', () => {
     expect(daemon.sockets).toHaveLength(2);
     expect(terminated(1)).toBe(true);
     handle.dispose();
+  });
+
+  it('回连带 role=callback,首连和重连都一样;Claude 的桥不带', async () => {
+    daemon.callbackEnv = { [BEATRICE_HELPER_SOCK_ENV]: '/tmp/cc-mgr.sock' };
+    const { openAwbCcCallbackBridge, openAwbCcBridge } = await import('../ccBridge.js');
+    const handle = await openAwbCcCallbackBridge(callbackOpts() as never);
+    daemon.sockets[0]!.emit('close', 1006, Buffer.alloc(0));
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    handle.dispose();
+    await (await openAwbCcBridge()).dispose();
+
+    expect(daemon.urls).toEqual([
+      'ws://node.example/cc-mgr?role=callback',
+      'ws://node.example/cc-mgr?role=callback',
+      'ws://node.example/cc-mgr',
+    ]);
+  });
+
+  it('节点长时间起不来也不放弃,恢复后接回并停止重试', async () => {
+    const env = { [BEATRICE_HELPER_SOCK_ENV]: '/tmp/cc-mgr.sock' };
+    daemon.callbackEnv = env;
+    const { openAwbCcCallbackBridge } = await import('../ccBridge.js');
+    const handle = await openAwbCcCallbackBridge(callbackOpts() as never);
+
+    // openAwbCcBridge 里有动态 import,光推假时钟等不到它,每步让出一次真实事件循环。
+    const advance = async (ms: number): Promise<void> => {
+      for (let elapsed = 0; elapsed < ms; elapsed += 500) {
+        await vi.advanceTimersByTimeAsync(500);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      daemon.callbackEnv = null;
+      daemon.sockets[0]!.emit('close', 1006, Buffer.alloc(0));
+      await advance(5 * 60_000);
+      expect(daemon.sockets.length).toBeGreaterThan(6);
+
+      daemon.callbackEnv = env;
+      await advance(30_000);
+      const reconnected = daemon.sockets.length;
+      await advance(60_000);
+      expect(daemon.sockets).toHaveLength(reconnected);
+    } finally {
+      vi.useRealTimers();
+      handle.dispose();
+    }
   });
 });
 

@@ -518,7 +518,7 @@ def test_bridge_rejects_gated_request_and_passes_the_rest() -> None:
         + b"\n",
     ]
     host = ccmgr.CcMgrHost.__new__(ccmgr.CcMgrHost)
-    host.ensure_daemon = lambda _op: "/tmp/fake.sock"  # type: ignore[method-assign]
+    host.ensure_daemon = lambda _op, **_kw: "/tmp/fake.sock"  # type: ignore[method-assign]
 
     async def fake_open_unix_connection(_path: str):
         return _Reader(), _Writer()

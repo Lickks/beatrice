@@ -1,4 +1,4 @@
-"""Codex 订阅：X-01 ~ X-13（X-04 走不了端到端，见清单）。
+"""Codex 订阅：X-01 ~ X-14（X-04、X-15 走不了端到端，见清单）。
 
 平台的 ChatGPT token 只在节点与 codex daemon 之间走：agent（与 daemon 同 uid 同沙箱）
 和桌面（经 `/codex-app-server`）都拿不到。快档那几条在网关模式下验「连不上 / 拦得住」，
@@ -12,9 +12,10 @@ from typing import Iterator
 
 import pytest
 
-from bridge import BridgeError, CodexBridge, pick_cheap_model, retry_on_disconnect
+from bridge import BridgeError, ClaudeBridge, CodexBridge, pick_cheap_model, retry_on_disconnect
 from lab import Cp, Node, acc_name
 
+CLAUDE_BIN = "/usr/local/bin/claude"
 SSH_HOST_ID = "sshwalk-target"
 SSH_REMOTE_DIR = "/home/sshtest"
 
@@ -382,3 +383,76 @@ def test_x11_personal_quota_window_follows_codex_subscription(cp: Cp, tmp_accoun
     for method in ("codex_subscription_usage", "claude_subscription_usage"):
         my = node.must(method).get("myQuota") or {}
         assert my.get("resetsAt") == expected, f"{method} 的个人额度重置时间应跟 Codex 订阅 5 小时档一致: {my!r} vs {expected}"
+
+
+def _claude_mode(cp: Cp) -> str:
+    settings = cp.must("admin_platform_settings_get")
+    return ((settings.get("auth") or {}).get("engines") or {}).get("claude") or "gateway"
+
+
+def _assert_refused(node: Node, text: str) -> None:
+    """普通 `/cc-mgr` 被节点关闭，关闭原因带 ``text``。"""
+    bridge = ClaudeBridge(node.url, node.token)
+    try:
+        deadline = time.time() + 30
+        while not bridge.closed and time.time() < deadline:
+            time.sleep(0.1)
+        assert bridge.closed, "没有 Claude 凭证时普通 /cc-mgr 应被关闭"
+        assert text in (bridge.close_reason or ""), bridge.close_reason
+    finally:
+        bridge.close()
+
+
+@pytest.mark.case("X-14")
+def test_x14_callback_bridge_ignores_missing_claude_credential(cp: Cp, tmp_account) -> None:
+    assert _claude_mode(cp) == "gateway", "这条要从 Claude 网关模式起步，收尾放回网关"
+    acct = tmp_account()
+    node = acct.login()
+    status = cp.must("admin_node_claude_credential_status", {"node_id": str(node.login["node"]["id"])})
+    assert not status.get("ready"), "这条要在节点没有 Claude 登录时验（lab 只挂宿主 ~/.codex）"
+    session_id = acc_name("sess")
+
+    cp.must("admin_platform_settings_set", {"auth_mode": "claude_subscription"})
+    try:
+        _wait_settings_applied(cp)
+        callback = ClaudeBridge(node.url, node.token, path="/cc-mgr?role=callback")
+        try:
+            callback.hello()
+            env = callback.request("callback/attach", {"sessionId": session_id})["env"]
+            assert env["CC_MGR_SOCK"], env
+
+            _assert_refused(node, "订阅凭证未就绪")
+
+            assert callback.request("callback/attach", {"sessionId": session_id})["env"] == env
+        finally:
+            callback.close()
+    finally:
+        cp.must("admin_platform_settings_set", {"auth_mode": "gateway"})
+        _wait_settings_applied(cp)
+
+    workspace = acc_name("ws")
+    node.must("workspace_create", {"name": workspace})
+    try:
+        claude = ClaudeBridge(node.url, node.token)
+        try:
+            claude.hello()
+            claude.start(
+                session_id=acc_name("sess"),
+                cwd=_cwd_for(node, workspace),
+                model=pick_cheap_model(node, "claude"),
+                permission_mode="bypassPermissions",
+                extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
+            )
+            claude.send_text("Reply with exactly: ok")
+            assert claude.drain_turn(timeout=120)["text"].strip()
+        finally:
+            claude.close()
+    finally:
+        node.must("workspace_delete", {"name": workspace, "confirm_name": workspace})
+
+    callback = ClaudeBridge(node.url, node.token, path="/cc-mgr?role=callback")
+    try:
+        callback.hello()
+        assert callback.request("callback/attach", {"sessionId": session_id})["env"]["CC_MGR_SOCK"]
+    finally:
+        callback.close()

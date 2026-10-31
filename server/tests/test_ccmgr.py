@@ -169,7 +169,7 @@ def test_ensure_daemon_reuses_live_socket_without_kill() -> None:
         host._kill_stale_daemons = lambda operator_id, path: calls.append(  # type: ignore[method-assign]
             f"kill:{operator_id}"
         )
-        host._spawn_daemon = lambda operator_id, operator, path: calls.append("spawn") or path  # type: ignore[method-assign]
+        host._spawn_daemon = lambda operator_id, operator, path, **_kw: calls.append("spawn") or path  # type: ignore[method-assign]
 
         assert host.ensure_daemon(op) == sock
         assert calls == []
@@ -191,7 +191,7 @@ def test_ensure_daemon_kills_only_when_socket_dead() -> None:
         host._kill_stale_daemons = lambda operator_id, path: calls.append(  # type: ignore[method-assign]
             f"kill:{operator_id}"
         )
-        host._spawn_daemon = lambda operator_id, operator, path: calls.append("spawn") or path  # type: ignore[method-assign]
+        host._spawn_daemon = lambda operator_id, operator, path, **_kw: calls.append("spawn") or path  # type: ignore[method-assign]
 
         assert host.ensure_daemon(op) == sock
         assert calls == [f"stop:{op.id}", f"kill:{op.id}", "spawn"]
@@ -211,7 +211,7 @@ def _ensure_with_real_socket(root: Path, fake_daemon, reply: bytes | None) -> tu
     host._daemon_process_alive = lambda operator_id, path: False  # type: ignore[method-assign]
     host.stop_daemon = lambda operator_id: calls.append("stop") or False  # type: ignore[method-assign]
     host._kill_stale_daemons = lambda operator_id, path: calls.append("kill")  # type: ignore[method-assign]
-    host._spawn_daemon = lambda operator_id, operator, path: calls.append("spawn") or path  # type: ignore[method-assign]
+    host._spawn_daemon = lambda operator_id, operator, path, **_kw: calls.append("spawn") or path  # type: ignore[method-assign]
     assert host.ensure_daemon(op) == sock
     return calls, received
 
@@ -266,7 +266,7 @@ def test_ensure_daemon_waits_and_reuses_when_process_alive_but_socket_transientl
         host._kill_stale_daemons = lambda operator_id, path: calls.append(  # type: ignore[method-assign]
             f"kill:{operator_id}"
         )
-        host._spawn_daemon = lambda operator_id, operator, path: calls.append("spawn") or path  # type: ignore[method-assign]
+        host._spawn_daemon = lambda operator_id, operator, path, **_kw: calls.append("spawn") or path  # type: ignore[method-assign]
 
         assert host.ensure_daemon(op) == sock
         assert calls == [], "进程还活着、socket 等到了就该直接复用，不该杀/重建"
@@ -297,7 +297,7 @@ def test_ensure_daemon_rebuilds_immediately_when_process_is_gone(monkeypatch) ->
         host._kill_stale_daemons = lambda operator_id, path: calls.append(  # type: ignore[method-assign]
             f"kill:{operator_id}"
         )
-        host._spawn_daemon = lambda operator_id, operator, path: calls.append("spawn") or path  # type: ignore[method-assign]
+        host._spawn_daemon = lambda operator_id, operator, path, **_kw: calls.append("spawn") or path  # type: ignore[method-assign]
 
         assert host.ensure_daemon(op) == sock
         assert calls == [f"stop:{op.id}", f"kill:{op.id}", "spawn"]
@@ -330,7 +330,7 @@ def test_ensure_daemon_rebuilds_after_stuck_wait_budget_exceeded(monkeypatch, ca
         host._kill_stale_daemons = lambda operator_id, path: calls.append(  # type: ignore[method-assign]
             f"kill:{operator_id}"
         )
-        host._spawn_daemon = lambda operator_id, operator, path: calls.append("spawn") or path  # type: ignore[method-assign]
+        host._spawn_daemon = lambda operator_id, operator, path, **_kw: calls.append("spawn") or path  # type: ignore[method-assign]
 
         with caplog.at_level(logging.WARNING, logger="awb.ccmgr"):
             assert host.ensure_daemon(op) == sock
@@ -411,6 +411,120 @@ def test_spawn_daemon_gateway_mode_is_not_blocked_by_credential_check(monkeypatc
         else:
             raise AssertionError("expected ccmgr_spawn_failed")
         assert reached == [True]
+
+
+def _callback_host(root: Path, monkeypatch) -> tuple[_AlwaysEnabledHost, object, Path, list[str]]:
+    """daemon 正在跑的 host；spawn / stop 只记账。"""
+    bundle = root / "cc-mgr.mjs"
+    bundle.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+    host = _AlwaysEnabledHost(
+        Settings(data_dir=root, cc_mgr_bundle=bundle, cc_mgr_node="node", cc_mgr_enabled=True)
+    )
+    op = make_operator(
+        personal_root=str(root / "operators" / "alice"),
+        home_dir=str(root / "operators" / "alice" / "home"),
+    )
+    sock = host.socket_path(op.id, op)
+    sock.parent.mkdir(parents=True, exist_ok=True)
+    calls: list[str] = []
+    host._daemon_running = lambda _id, _op: True  # type: ignore[method-assign]
+    host._daemon_process_alive = lambda _id, _sock: False  # type: ignore[method-assign]
+    host.stop_daemon = lambda _id: calls.append("stop") or True  # type: ignore[method-assign]
+    host._kill_stale_daemons = lambda *_a, **_k: calls.append("kill")  # type: ignore[method-assign]
+    host._spawn_daemon = lambda _id, _op, path, **_kw: calls.append("spawn") or path  # type: ignore[method-assign]
+    return host, op, sock, calls
+
+
+def _set_claude_token(host: CcMgrHost, monkeypatch, token: str | None) -> None:
+    from awb_common.engine import engine_auth
+
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
+    env = {"CLAUDE_CODE_OAUTH_TOKEN": token} if token else {}
+    host._build_daemon_env = lambda _op, _id: dict(env)  # type: ignore[method-assign]
+
+
+def test_callback_spawn_without_claude_credential_leaves_marker(monkeypatch) -> None:
+    """Codex 回连不要 Claude 凭证：照样起 daemon，并标记它没带 token。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        host, op, sock, _ = _callback_host(root, monkeypatch)
+        del host._spawn_daemon  # 走真实的 _spawn_daemon
+        sock.parent.mkdir(parents=True, exist_ok=True)
+        _set_claude_token(host, monkeypatch, None)
+        monkeypatch.setattr("awb_node.session.ccmgr.ensure_os_tree", lambda *_a, **_k: None)
+        chowned: list[str] = []
+        monkeypatch.setattr("pwd.getpwnam", lambda _name: type("E", (), {"pw_uid": 1234, "pw_gid": 1234})())
+        monkeypatch.setattr("os.chown", lambda path, _uid, _gid: chowned.append(str(path)))
+
+        def _stop_at_spawn(*_a, **_k):
+            raise RuntimeError("stop before actually spawning a process")
+
+        monkeypatch.setattr("awb_node.session.ccmgr.spawn_as_operator", _stop_at_spawn)
+        with pytest.raises(CcMgrError) as err:
+            host._spawn_daemon(op.id, op, sock, for_claude=False)
+        assert err.value.code == "ccmgr_spawn_failed", "要走到 spawn，不被凭证闸挡下"
+        marker = host._no_credential_marker(sock)
+        assert marker.stat().st_mode & 0o777 == 0o600
+        assert str(marker) in chowned, "root 写进 operator 目录的文件要归 operator"
+
+
+def test_spawn_with_claude_credential_clears_marker(monkeypatch) -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        host, op, sock, _ = _callback_host(root, monkeypatch)
+        del host._spawn_daemon
+        host._no_credential_marker(sock).touch()
+        _set_claude_token(host, monkeypatch, "tok")
+        monkeypatch.setattr("awb_node.session.ccmgr.ensure_os_tree", lambda *_a, **_k: None)
+
+        def _stop_at_spawn(*_a, **_k):
+            raise RuntimeError("stop before actually spawning a process")
+
+        monkeypatch.setattr("awb_node.session.ccmgr.spawn_as_operator", _stop_at_spawn)
+        with pytest.raises(CcMgrError):
+            host._spawn_daemon(op.id, op, sock)
+        assert not host._no_credential_marker(sock).exists()
+
+
+def test_claude_is_refused_without_touching_callback_daemon(monkeypatch) -> None:
+    """节点没有 Claude 凭证：Claude 连上来要报错，但不能动 Codex 正在用的 daemon。"""
+    with tempfile.TemporaryDirectory() as td:
+        host, op, sock, calls = _callback_host(Path(td), monkeypatch)
+        host._no_credential_marker(sock).touch()
+        _set_claude_token(host, monkeypatch, None)
+        with pytest.raises(CcMgrError) as err:
+            host.ensure_daemon(op)
+        assert err.value.code == "ccmgr_credential_missing"
+        assert calls == []
+
+
+def test_claude_restarts_tokenless_daemon_once_credential_arrives(monkeypatch) -> None:
+    with tempfile.TemporaryDirectory() as td:
+        host, op, sock, calls = _callback_host(Path(td), monkeypatch)
+        host._no_credential_marker(sock).touch()
+        _set_claude_token(host, monkeypatch, "tok")
+        assert host.ensure_daemon(op) == sock
+        assert calls == ["stop", "kill", "spawn"]
+
+
+def test_callback_reuses_tokenless_daemon(monkeypatch) -> None:
+    with tempfile.TemporaryDirectory() as td:
+        host, op, sock, calls = _callback_host(Path(td), monkeypatch)
+        host._no_credential_marker(sock).touch()
+        _set_claude_token(host, monkeypatch, "tok")
+        assert host.ensure_daemon(op, for_claude=False) == sock
+        assert calls == []
+
+
+def test_callback_is_not_blocked_by_claude_update(monkeypatch) -> None:
+    """Claude 升级期间只拒 Claude，回连照常。"""
+    with tempfile.TemporaryDirectory() as td:
+        host, op, sock, _ = _callback_host(Path(td), monkeypatch)
+        host.update_gate = lambda: True
+        assert host.ensure_daemon(op, for_claude=False) == sock
+        with pytest.raises(CcMgrError) as err:
+            host.ensure_daemon(op)
+        assert err.value.code == "engine_updating"
 
 
 def test_ensure_daemon_raises_when_disabled() -> None:
@@ -612,7 +726,7 @@ def _run_bridge(monkeypatch, messages: list[dict], *, operator=None):
     monkeypatch.setattr(asyncio, "open_unix_connection", open_connection, raising=False)
     host = CcMgrHost.__new__(CcMgrHost)
     host._settings = Settings()
-    monkeypatch.setattr(host, "ensure_daemon", lambda operator: Path("/tmp/ccmgr.sock"))
+    monkeypatch.setattr(host, "ensure_daemon", lambda operator, **_kw: Path("/tmp/ccmgr.sock"))
     monkeypatch.setattr(
         "awb_node.session.ccmgr.resolve_operator_path",
         lambda *_args, **_kwargs: "/operator/bin:/usr/bin:/bin",
@@ -668,7 +782,7 @@ def _run_downstream(monkeypatch, chunks, *, secrets=(), on_refusal=None, on_read
     monkeypatch.setattr(asyncio, "open_unix_connection", open_connection, raising=False)
     monkeypatch.setattr("awb_node.secret_filter.collect_secret_values", lambda: secrets)
     host = CcMgrHost(Settings())
-    monkeypatch.setattr(host, "ensure_daemon", lambda _: Path("/tmp/ccmgr.sock"))
+    monkeypatch.setattr(host, "ensure_daemon", lambda _, **_kw: Path("/tmp/ccmgr.sock"))
     asyncio.run(host.bridge_websocket(ws, make_operator(), on_refusal=on_refusal))
     return ws.sent
 
@@ -746,7 +860,7 @@ def test_bridge_large_scrub_does_not_block_event_loop(monkeypatch):
     monkeypatch.setattr(asyncio, "open_unix_connection", open_connection, raising=False)
     monkeypatch.setattr("awb_node.secret_filter.collect_secret_values", lambda: ())
     host = CcMgrHost(Settings())
-    monkeypatch.setattr(host, "ensure_daemon", lambda _: Path("/tmp/ccmgr.sock"))
+    monkeypatch.setattr(host, "ensure_daemon", lambda _, **_kw: Path("/tmp/ccmgr.sock"))
 
     async def run():
         async def probe():
@@ -780,7 +894,7 @@ def test_bridge_fragmented_upstream_preserves_workdir_and_quota_order(monkeypatc
 
     monkeypatch.setattr(asyncio, "open_unix_connection", open_connection, raising=False)
     host = CcMgrHost(Settings())
-    monkeypatch.setattr(host, "ensure_daemon", lambda _: Path("/tmp/ccmgr.sock"))
+    monkeypatch.setattr(host, "ensure_daemon", lambda _, **_kw: Path("/tmp/ccmgr.sock"))
     asyncio.run(host.bridge_websocket(ws, make_operator(), send_gate=gate))
     assert writer.data == b""
     assert [json.loads(frame)["id"] for frame in ws.sent] == [9, 10]
@@ -811,7 +925,7 @@ def test_bridge_large_upstream_validation_does_not_block_loop(monkeypatch):
 
     monkeypatch.setattr(asyncio, "open_unix_connection", open_connection, raising=False)
     host = CcMgrHost(Settings())
-    monkeypatch.setattr(host, "ensure_daemon", lambda _: Path("/tmp/ccmgr.sock"))
+    monkeypatch.setattr(host, "ensure_daemon", lambda _, **_kw: Path("/tmp/ccmgr.sock"))
     ws = _BridgeWebSocket([{"type": "websocket.receive", "bytes": payload}])
 
     async def run():
@@ -849,7 +963,7 @@ def test_bridge_starts_daemon_off_the_event_loop_thread(monkeypatch) -> None:
     host._settings = Settings()
     seen: dict[str, int] = {}
 
-    def ensure(operator):
+    def ensure(operator, **_kw):
         seen["ensure"] = threading.get_ident()
         return Path("/tmp/ccmgr.sock")
 

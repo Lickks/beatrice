@@ -407,12 +407,15 @@ class CcMgrHost:
             child_env["AWB_OAUTH_REFRESH_SECRET"] = extra["AWB_OAUTH_REFRESH_SECRET"]
         return child_env
 
-    def ensure_daemon(self, operator: Operator | str) -> Path:
+    def ensure_daemon(self, operator: Operator | str, *, for_claude: bool = True) -> Path:
         """Idempotently start the operator's cc-mgr daemon; return socket path.
 
         Accepts either an ``Operator`` (product path: per-uid identity + env
         allowlist) or a bare operator id string (status/legacy path, runs as the
         server user with allowlisted env).
+
+        ``for_claude=False`` 给只借 daemon 转发桌面回连的 Codex 会话用：不过 Claude 的
+        升级闸和凭证闸，缺 Claude 凭证时起一个无 token 的 daemon 并留标记。
         """
         if isinstance(operator, str):
             op_id = operator
@@ -426,10 +429,9 @@ class CcMgrHost:
         # Serialize the check+spawn so concurrent WS bridges can't both decide
         # the daemon is missing and spawn a second listener on the same path.
         with self._spawn_locks.lock(op_id):
-            if self.update_gate is not None and self.update_gate():
+            if for_claude and self.update_gate is not None and self.update_gate():
                 raise CcMgrError("Claude Code is updating", "engine_updating")
-            if self._daemon_running(op_id, op):
-                return sock
+            running = self._daemon_running(op_id, op)
 
             # Socket didn't answer even after unix_socket_alive's own retries —
             # but that alone doesn't mean the daemon is dead. Its event loop may
@@ -439,29 +441,76 @@ class CcMgrHost:
             # that triggered this very probe. Check the *process* before
             # concluding it's dead: if it's still running, wait (bounded) for
             # the socket to come back instead of SIGTERMing it.
-            if self._daemon_process_alive(op_id, sock):
-                settled, waited_s = daemon_probe.wait_for_socket_alive(
+            if not running and self._daemon_process_alive(op_id, sock):
+                running, waited_s = daemon_probe.wait_for_socket_alive(
                     sock,
                     hello=_PROBE_HELLO,
                     process_alive=lambda: self._daemon_process_alive(op_id, sock),
                     budget_s=_STUCK_DAEMON_WAIT_SEC,
                     poll_interval_s=_STUCK_DAEMON_POLL_SEC,
                 )
-                if settled:
+                if not running:
+                    log.warning(
+                        "cc-mgr daemon socket unreachable after %.1fs (operator=%s); restarting",
+                        waited_s, op_id,
+                    )
+
+            if running:
+                if not for_claude or not self._no_credential_marker(sock).exists():
                     return sock
-                log.warning(
-                    "cc-mgr daemon socket unreachable after %.1fs (operator=%s); restarting",
-                    waited_s, op_id,
-                )
+                # 回连拉起的 daemon 没带 token，上面没有 Claude 会话。凭证还没来就原样拒绝，
+                # 不动它；来了才重起带上，Codex 的回连桥会自己接回来。
+                self._require_claude_credential(self._build_daemon_env(op, op_id))
 
             # Either the process is genuinely gone, or it's alive but wedged
-            # past the wait budget above. Only now tear down leftovers (this
-            # process's Popen, or a listener bound to a dead inode) and spawn.
-            # A connectable socket must not reach SIGTERM — that is the
-            # "two sessions die in the same second" path.
+            # past the wait budget above, or it must restart to pick up the Claude
+            # token. Only now tear down leftovers (this process's Popen, or a
+            # listener bound to a dead inode) and spawn. A connectable socket must
+            # not reach SIGTERM otherwise — that is the "two sessions die in the
+            # same second" path.
             self.stop_daemon(op_id)
             self._kill_stale_daemons(op_id, sock)
-            return self._spawn_daemon(op_id, op, sock)
+            return self._spawn_daemon(op_id, op, sock, for_claude=for_claude)
+
+    def _no_credential_marker(self, sock: Path) -> Path:
+        """标记当前 daemon 没带 Claude token。节点重启后接回的 daemon 不在内存里，要落盘。"""
+        return sock.with_name(f"{sock.stem}.no-claude-credential")
+
+    def _claude_credential_missing(self, child_env: dict[str, str]) -> bool:
+        from awb_common.engine import ENGINE_CLAUDE, engine_auth
+
+        return engine_auth.get_mode(ENGINE_CLAUDE) == engine_auth.MODE_SUBSCRIPTION and not child_env.get(
+            "CLAUDE_CODE_OAUTH_TOKEN"
+        )
+
+    def _require_claude_credential(self, child_env: dict[str, str]) -> None:
+        if self._claude_credential_missing(child_env):
+            # 订阅模式的凭证就是那个 OAuth token，finalize_child_env 拿不到就只会
+            # 把 ANTHROPIC_* 剥掉、不抛错——daemon 会带着零凭证正常起来，直到用户
+            # 发第一条消息才在 Claude SDK 内部认证失败，报错含糊也无法自愈。与
+            # codex_host._spawn_daemon 的 codex_subscription_not_configured 对齐：
+            # 直接拒绝，桌面下次连接会重试，凭证恢复后自愈。
+            raise CcMgrError(
+                "Claude 订阅凭证未就绪：平台没有可用的 OAuth token，拒绝启动 cc-mgr",
+                "ccmgr_credential_missing",
+            )
+
+    def _sync_no_credential_marker(self, sock: Path, op: Operator | None, *, missing: bool) -> None:
+        """在 spawn 之前落定标记，不留「daemon 无 token 但没标记」的窗口。"""
+        marker = self._no_credential_marker(sock)
+        try:
+            if not missing:
+                marker.unlink(missing_ok=True)
+                return
+            marker.touch(mode=0o600)
+            if op is not None and op.unix_user:
+                import pwd  # noqa: PLC0415
+
+                entry = pwd.getpwnam(op.unix_user)
+                os.chown(marker, entry.pw_uid, entry.pw_gid)
+                marker.chmod(0o600)
+        except (KeyError, OSError) as e:
+            raise CcMgrError(f"failed to update cc-mgr credential marker: {e}", "ccmgr_spawn_failed") from e
 
     def _stale_daemon_pattern(self, sock: Path) -> str:
         """按命令行匹配这个 operator 的 cc-mgr daemon——``_kill_stale_daemons``与
@@ -482,7 +531,9 @@ class CcMgrHost:
             return True
         return bool(daemon_probe.pgrep_pids(self._stale_daemon_pattern(sock)))
 
-    def _spawn_daemon(self, operator_id: str, op: Operator | None, sock: Path) -> Path:
+    def _spawn_daemon(
+        self, operator_id: str, op: Operator | None, sock: Path, *, for_claude: bool = True
+    ) -> Path:
         """Spawn a fresh cc-mgr daemon for the operator and wait for its socket.
 
         Called with the operator's spawn lock held (from ``ensure_daemon``) so two
@@ -536,21 +587,13 @@ class CcMgrHost:
         ensure_os_tree(op, self._settings)
         child_env = self._build_daemon_env(op, operator_id)
 
-        from awb_common.engine import ENGINE_CLAUDE, engine_auth
-
-        if engine_auth.get_mode(ENGINE_CLAUDE) == engine_auth.MODE_SUBSCRIPTION and not child_env.get(
-            "CLAUDE_CODE_OAUTH_TOKEN"
-        ):
-            # 订阅模式的凭证就是那个 OAuth token，finalize_child_env 拿不到就只会
-            # 把 ANTHROPIC_* 剥掉、不抛错——daemon 会带着零凭证正常起来，直到用户
-            # 发第一条消息才在 Claude SDK 内部认证失败，报错含糊也无法自愈。与
-            # codex_host._spawn_daemon 的 codex_subscription_not_configured 对齐：
-            # 直接拒绝 spawn，桌面下次连接会重试，凭证恢复后自愈。
+        try:
+            if for_claude:
+                self._require_claude_credential(child_env)
+            self._sync_no_credential_marker(sock, op, missing=self._claude_credential_missing(child_env))
+        except CcMgrError:
             log_handle.close()
-            raise CcMgrError(
-                "Claude 订阅凭证未就绪：平台没有可用的 OAuth token，拒绝启动 cc-mgr",
-                "ccmgr_credential_missing",
-            )
+            raise
 
         try:
             proc = spawn_as_operator(
@@ -676,8 +719,9 @@ class CcMgrHost:
             return True
 
     def stop_for_update(self, operators: list[Operator]) -> int:
-        # 拿齐所有 operator 的锁：等在途的 spawn 落定再停，之后的 ensure_daemon
-        # 进锁即被 update_gate 拒绝。
+        # 拿齐所有 operator 的锁：等在途的 spawn 落定再停，之后要跑 Claude 的
+        # ensure_daemon 进锁即被 update_gate 拒绝；回连连接可以起 daemon，它不碰
+        # Claude 二进制，query/start 也还被桥上的 send_gate 拦着。
         with self._spawn_locks.all([op.id for op in operators] + list(self._procs)):
             stopped = self.stop_all()
             for op in operators:
@@ -801,6 +845,7 @@ class CcMgrHost:
         *,
         send_gate: Callable[[], Awaitable[str | None]] | None = None,
         on_refusal: Callable[[dict[str, str]], Awaitable[None]] | None = None,
+        for_claude: bool = True,
     ) -> None:
         """Pipe bytes between a client WebSocket and the operator's cc-mgr socket.
 
@@ -823,7 +868,7 @@ class CcMgrHost:
         # "ASGI callable returned without completing handshake".
         await websocket.accept()
         # 冷启动 daemon 最长轮询十几秒，放到线程里，别卡住全节点共用的事件循环。
-        sock = await asyncio.to_thread(self.ensure_daemon, operator)
+        sock = await asyncio.to_thread(self.ensure_daemon, operator, for_claude=for_claude)
 
         # asyncio unix-socket reader/writer.
         reader, writer = await asyncio.open_unix_connection(str(sock))

@@ -226,13 +226,16 @@ function disposeBridgeQuietly(bridge: AwbCcBridge): void {
   }
 }
 
-export async function openAwbCcBridge(refreshed = false): Promise<AwbCcBridge> {
+export async function openAwbCcBridge(
+  path: '/cc-mgr' | '/cc-mgr?role=callback' = '/cc-mgr',
+  refreshed = false,
+): Promise<AwbCcBridge> {
   const credentials = readAwbSessionCredentials();
   if (!credentials) {
     throw new AwbCcBridgeError('AWB session not configured', 'not_configured');
   }
   const { WebSocket } = await import('ws');
-  const wsUrl = credentials.nodeUrl.replace(/^http/, 'ws').replace(/\/+$/, '') + '/cc-mgr';
+  const wsUrl = credentials.nodeUrl.replace(/^http/, 'ws').replace(/\/+$/, '') + path;
   const ws = new WebSocket(wsUrl, {
     headers: { Authorization: `Bearer ${credentials.nodeAccessToken}` },
   });
@@ -273,7 +276,7 @@ export async function openAwbCcBridge(refreshed = false): Promise<AwbCcBridge> {
       /* ignore */
     }
     await refreshAwbSession();
-    return openAwbCcBridge(true);
+    return openAwbCcBridge(path, true);
   };
 
   try {
@@ -383,6 +386,8 @@ export interface AwbCcCallbackBridgeHandle {
   dispose: () => void;
 }
 
+const CALLBACK_BRIDGE_PATH = '/cc-mgr?role=callback';
+
 /**
  * 只为「回连」开一条 cc-mgr 桥 —— 给 agent 不跑在 cc-mgr 上的会话用(当前:codex)。
  *
@@ -397,6 +402,9 @@ export interface AwbCcCallbackBridgeHandle {
  *
  * 掉线会自动重连并重新 attach:掉了不重连的表现不是报错,而是这个会话的桌面能力
  * 工具从某一刻起全部返回 HOST_NOT_READY。
+ *
+ * 连接带 `role=callback`:节点据此不过 Claude 的凭证闸和升级闸 —— 节点没有 Claude
+ * 订阅、或 Claude 正在升级,都不该影响 codex 的桌面工具。
  */
 export async function openAwbCcCallbackBridge(opts: {
   sessionId: string;
@@ -405,7 +413,7 @@ export async function openAwbCcCallbackBridge(opts: {
   onMcpStream: (params: McpStreamParams) => Promise<McpStreamResult>;
 }): Promise<AwbCcCallbackBridgeHandle> {
   let disposed = false;
-  let transport = await openAwbCcBridge();
+  let transport = await openAwbCcBridge(CALLBACK_BRIDGE_PATH);
 
   const wireHandlers = (client: RpcClient): void => {
     client.setRequestHandler(SERVER_METHODS.ISSUE_SUBMIT, async (params) => {
@@ -473,14 +481,15 @@ export async function openAwbCcCallbackBridge(opts: {
     current.ws.on('close', () => {
       if (disposed) return;
       void (async () => {
-        for (let attempt = 0; attempt < 5 && !disposed; attempt += 1) {
+        // 节点重启要好几分钟,重试不设上限:放弃了这个会话的桌面工具就再也回不来。
+        for (let attempt = 0; !disposed; attempt += 1) {
           await new Promise((r) => setTimeout(r, Math.min(1000 * 2 ** attempt, 15_000)));
           if (disposed) return;
           // 新桥 attach 成功之前不挂到 transport 上:这一轮失败、或期间 handle 被
           // dispose,都由这里收掉,否则它既没人回收,daemon 也会继续往它路由回连。
           let next: AwbCcBridge | null = null;
           try {
-            next = await openAwbCcBridge();
+            next = await openAwbCcBridge(CALLBACK_BRIDGE_PATH);
             if (!disposed) {
               wireHandlers(next.client);
               await attach(next.client);
@@ -501,11 +510,6 @@ export async function openAwbCcCallbackBridge(opts: {
               error: err instanceof Error ? err.message : String(err),
             });
           }
-        }
-        if (!disposed) {
-          log.error('awb cc-mgr callback bridge gave up reconnecting — 桌面能力工具将全部不可用', {
-            sessionId: opts.sessionId,
-          });
         }
       })();
     });

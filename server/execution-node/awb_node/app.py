@@ -1146,6 +1146,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                     operator,
                     send_gate=send_gate,
                     on_refusal=on_refusal,
+                    # Codex 会话只借这条连接转发桌面 MCP，不依赖 Claude 的凭证和升级状态。
+                    for_claude=websocket.query_params.get("role") != "callback",
                 )
         except CcMgrError as error:
             try:

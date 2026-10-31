@@ -60,9 +60,11 @@ class ClaudeBridge:
         b.close()
     """
 
-    def __init__(self, cp_url: str, token: str, *, connect_timeout: float = 20.0) -> None:
+    def __init__(
+        self, cp_url: str, token: str, *, connect_timeout: float = 20.0, path: str = "/cc-mgr"
+    ) -> None:
         self._ws = connect(
-            _ws_url(cp_url, "/cc-mgr"),
+            _ws_url(cp_url, path),
             additional_headers={"Authorization": f"Bearer {token}"},
             open_timeout=connect_timeout,
         )
@@ -76,6 +78,14 @@ class ClaudeBridge:
         self.session_id: Optional[str] = None
         self._recv_thread = threading.Thread(target=self._recv_loop, daemon=True)
         self._recv_thread.start()
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    @property
+    def close_reason(self) -> str | None:
+        return self._close_reason
 
     # -- wire -----------------------------------------------------------
     def _recv_loop(self) -> None:
