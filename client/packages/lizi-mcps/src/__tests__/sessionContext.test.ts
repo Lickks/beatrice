@@ -159,7 +159,7 @@ describe('dynamic lizi MCP session context', () => {
     const schemaKeys = Object.keys(
       tools(server).send_to_worker.inputSchema?.shape ?? {},
     );
-    expect(schemaKeys).toEqual(['target_session_id', 'message', 'delivery']);
+    expect(schemaKeys).toEqual(['target_session_id', 'message', 'delivery', 'images']);
   });
 
   it('forwards explicit send_to_worker delivery and reports steered or fallback receipts', async () => {
@@ -233,7 +233,7 @@ describe('dynamic lizi MCP session context', () => {
     }) as never);
     expect(result).toMatchObject({ ok: true, wake_kind: 'already-active' });
     expect(result).not.toHaveProperty('steer_fallback_reason');
-    expect(vi.mocked(deps.sendToWorker).mock.calls[0]?.[0]).not.toHaveProperty('delivery');
+    expect((deps.sendToWorker as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).not.toHaveProperty('delivery');
   });
 
   it('reads the caller own input queue when list_worker_queue omits worker_id', async () => {
@@ -267,7 +267,7 @@ describe('dynamic lizi MCP session context', () => {
       worker_session_id: 'lead-1',
       queue: [{ queued_message_id: 'report-1', source: 'worker' }],
     });
-    expect(vi.mocked(deps.listWorkerQueuedMessages).mock.calls[0]?.[0]).toEqual({
+    expect((deps.listWorkerQueuedMessages as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toEqual({
       callerLeadSessionId: 'lead-1',
     });
   });
