@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {
   acc, accName, admin, after, app, before, CP_URL, detach, ensureFixtureProject, go,
-  openNewDraftForProject, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY,
+  openNewDraftForProject, PASSWORD, press, SSH_BASE, TEAM_MODEL, test, USER, WEEKLY,
 } from './desktop.mjs';
 
 let page;
@@ -10,6 +10,21 @@ let token;
 const cleanup = [];
 const weekly = { skip: !WEEKLY && '每周档' };
 const engines = ['claude', 'codex'];
+
+function sshTarget() {
+  const password = process.env.ACC_SSH_PASSWORD;
+  assert.ok(password, 'SSH 矩阵运行前必须通过环境变量配置 ACC_SSH_PASSWORD');
+  const user = process.env.ACC_SSH_USER ?? 'sshtest';
+  const port = Number(process.env.ACC_SSH_PORT ?? 22);
+  assert.ok(Number.isInteger(port) && port > 0 && port <= 65535, 'ACC_SSH_PORT 必须是有效端口');
+  return {
+    host: process.env.ACC_SSH_HOST ?? 'beatrice-sshd-lab',
+    port,
+    user,
+    password,
+    dir: process.env.ACC_SSH_DIR ?? (process.env.ACC_SSH_USER ? `/home/${user}` : SSH_BASE),
+  };
+}
 
 async function api(method, path, body) {
   const response = await fetch(`${CP_URL}${path}`, {
@@ -34,6 +49,7 @@ async function until(read, matches, label, timeout = 15_000) {
 }
 
 async function fixture(engine, projectKind) {
+  const target = projectKind === 'ssh' ? sshTarget() : null;
   const name = accName('native');
   const space = await api('POST', '/team/v1/spaces', { name, slug: name });
   let employee;
@@ -58,9 +74,9 @@ async function fixture(engine, projectKind) {
     if (projectKind === 'ssh') {
       const hostId = accName('sshhost');
       await api('POST', `/team/v1/employees/${employee.id}/ssh-hosts`, {
-        id: hostId, host: 'beatrice-sshd-lab', port: 22, user: 'sshtest', auth: 'password', secret: 'sshtest123',
+        id: hostId, host: target.host, port: target.port, user: target.user, auth: 'password', secret: target.password,
       });
-      resource = { kind: 'ssh', ref: { host_id: hostId, dir: '/home/sshtest' } };
+      resource = { kind: 'ssh', ref: { host_id: hostId, dir: target.dir } };
     }
     await api('POST', `/team/v1/projects/${projectId}/resources`, resource);
   }
