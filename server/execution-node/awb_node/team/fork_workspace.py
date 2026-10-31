@@ -368,6 +368,13 @@ def prepare_fork_workspace(*, op: Any, payload: dict[str, Any], command: dict[st
         if kind == "ssh":
             workspace_spec["ssh"] = dict(spec.get("ssh") or {})
         target_payload = {**payload, "chat_id": target_id, "workspace": workspace_spec}
+        resume = payload.get("resume") or {}
+        resume_anchor = resume.get("resume_anchor") or {}
+        if "workspace_spec" in resume_anchor:
+            # The preparer prioritizes inherited workspace overrides. Replace
+            # only that routing hint; native source-session context stays intact.
+            target_payload["resume"] = {**resume, "resume_anchor": {
+                **resume_anchor, "workspace_spec": workspace_spec}}
         prepared = prepare_workspace(op, target_payload)
         if (Path(prepared["cwd"]) != target or
                 (kind != "ssh" and prepared.get("ssh")) or

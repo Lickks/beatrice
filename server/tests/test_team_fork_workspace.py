@@ -283,6 +283,61 @@ class PosixForkTests(unittest.TestCase):
         self.assertEqual((self.source / "src" / "main.py").read_bytes(), b"original")
         self.assertEqual((target / "src" / "main.py").stat().st_uid, os.getuid())
 
+    def test_second_fork_uses_real_preparer_and_keeps_native_source_context(self):
+        import copy
+        from awb_node.team.runner import TeamRunner
+
+        for engine in ("claude-code", "codex"):
+            for kind in ("scratch", "ssh"):
+                with self.subTest(engine=engine, kind=kind):
+                    source_name = f"first-fork-{engine}-{kind}"
+                    source = self.root / source_name
+                    source.mkdir()
+                    (source / "hello.txt").write_bytes(b"first fork content")
+                    source_spec = {"type": kind, "workspace": source_name}
+                    if kind == "ssh":
+                        source_spec["ssh"] = {"host_id": "server-1", "remote_path": "/external/source"}
+                    resume = {"session_id": "native-source-session", "engine": engine,
+                              "resume_anchor": {"workspace_spec": source_spec, "run_id": "source-run",
+                                                "turn_id": "native-source-turn"}}
+                    payload = {"chat_id": "source", "run_id": "fork-run", "engine": engine,
+                               "workspace": source_spec, "resume": resume}
+                    original = copy.deepcopy(payload)
+                    command = {"target_chat_id": f"next-{engine}-{kind}", "anchor": {"run_id": "source-run"}}
+                    prepared_payloads = []
+
+                    def workspace(op, name):
+                        target = self.root / name
+                        target.mkdir(exist_ok=True)
+                        return SimpleNamespace(path=str(target))
+
+                    # Exercise the production routing precedence, mocking only
+                    # skill provisioning and workspace registration side effects.
+                    runner = object.__new__(TeamRunner)
+                    with patch.object(runner, "materialize_skills"), \
+                            patch.object(runner, "apply_disabled_skills"), \
+                            patch.object(runner, "_workspace", side_effect=workspace) as get_workspace:
+                        def prepare(op, target_payload):
+                            prepared_payloads.append(target_payload)
+                            return runner.prepare_workspace(op, target_payload)
+
+                        result = fork.prepare_fork_workspace(op=self.op, payload=payload, command=command,
+                            source_prepared={"cwd": str(source)}, prepare_workspace=prepare)
+                    expected = self.root / ("team-chat-" + command["target_chat_id"][-12:])
+                    self.assertEqual(Path(result["cwd"]), expected)
+                    get_workspace.assert_called_once_with(self.op, expected.name)
+                    self.assertEqual((expected / "hello.txt").read_bytes(), b"first fork content")
+                    self.assertEqual(result.get("ssh"), source_spec.get("ssh"))
+                    prepared_resume = prepared_payloads[0]["resume"]
+                    self.assertEqual(prepared_resume["session_id"], "native-source-session")
+                    self.assertEqual(prepared_resume["engine"], engine)
+                    self.assertEqual(prepared_resume["resume_anchor"]["turn_id"], "native-source-turn")
+                    self.assertEqual(prepared_resume["resume_anchor"]["run_id"], "source-run")
+                    self.assertEqual(prepared_resume["resume_anchor"]["workspace_spec"], result["workspace_spec"])
+                    self.assertEqual(payload, original)
+                    (expected / "hello.txt").write_bytes(b"second fork change")
+                    self.assertEqual((source / "hello.txt").read_bytes(), b"first fork content")
+
     def test_existing_user_data_is_never_deleted(self):
         target = self.root / "team-chat-123456789012"
         target.mkdir()
