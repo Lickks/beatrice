@@ -1184,11 +1184,11 @@ export function ComputerUseSection({
             onRecover={() => void handleRecoverBrowserBackend()}
           />
         ) : null}
-        {browserBackendKind !== null ? (
+        {/* 拷贝登录文件只对独立浏览器有用,其它浏览器下一律隐藏;要删除拷贝时切回独立浏览器再关。 */}
+        {browserBackendKind === 'external' ? (
           <BrowserRealProfileSubsection
             enabled={useRealProfile}
             pending={useRealProfilePending}
-            available={browserBackendKind === 'external'}
             onToggle={(next) => void handleToggleRealProfile(next)}
           />
         ) : null}
