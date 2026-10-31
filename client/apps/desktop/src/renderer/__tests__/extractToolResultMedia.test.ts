@@ -97,6 +97,28 @@ describe('extractToolResultMedia', () => {
     expect(extractToolResultMedia(r)).toEqual([]);
   });
 
+  it('keeps delivery schemes distinct from HTTP process previews and from the other media kind', () => {
+    const result = JSON.stringify({
+      xdt_image_urls: ['https://example.com/a.png', 'file:///C:/private.png', 'xdt-video://wrong/a.png'],
+      xdt_video_urls: ['http://example.com/a.mp4', 'file:///C:/private.mp4', 'xdt-image://wrong/a.mp4'],
+    });
+    expect(extractToolResultMedia(result)).toEqual([]);
+  });
+
+  it('keeps scoped Team delivery and inline images without accepting malformed Team refs', () => {
+    const image = 'team-media://chats/chat-1/run-1%2Fimage.png';
+    const video = 'team-media://chats/chat-1/run-1%2Fvideo.mp4';
+    const inline = 'data:image/png;base64,aW1hZ2U=';
+    expect(extractToolResultMedia(JSON.stringify({
+      xdt_image_urls: [image, inline, 'team-media://chats/../bad'],
+      xdt_video_urls: [video, inline],
+    }))).toEqual([
+      { kind: 'image', url: image },
+      { kind: 'image', url: inline },
+      { kind: 'video', url: video },
+    ]);
+  });
+
   it('de-duplicates by url across image + video fields', () => {
     const r = JSON.stringify({
       xdt_image_urls: [

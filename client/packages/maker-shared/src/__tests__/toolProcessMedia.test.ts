@@ -3,6 +3,9 @@
 import { describe, it, expect } from "vitest";
 import {
   collectNativeToolMedia,
+  isDeliveredToolMediaUrl,
+  isProcessMediaUrl,
+  teamProcessMediaUrl,
   readToolProcessMedia,
   readToolProcessText,
   withToolProcessMedia,
@@ -82,6 +85,22 @@ it("budgets whole references and exposes the original multiline tool text", () =
 
 // Unit: delivered images reach the message stream through xdt_image_urls and survive a live/persisted merge.
 describe("delivered media", () => {
+  it.each(["image", "video"] as const)("keeps %s delivery stricter than process previews", (kind) => {
+    for (const url of ["http://example.com/a.png", "https://example.com/v.mp4"]) {
+      expect(isDeliveredToolMediaUrl(url, kind)).toBe(false);
+      expect(isProcessMediaUrl(url)).toBe(true);
+    }
+    for (const url of ["file:///etc/passwd", "javascript:alert(1)", "data:text/html;base64,eA=="]) {
+      expect(isDeliveredToolMediaUrl(url, kind)).toBe(false);
+    }
+    expect(isDeliveredToolMediaUrl(`xdt-${kind}://legacy/file`, kind)).toBe(true);
+    expect(isDeliveredToolMediaUrl(`xdt-${kind === "image" ? "video" : "image"}://legacy/file`, kind)).toBe(false);
+    expect(isDeliveredToolMediaUrl("cindy-media://blobs/legacy.png", kind)).toBe(true);
+    expect(isDeliveredToolMediaUrl(teamProcessMediaUrl("chat-1", "run-1/image.png"), kind)).toBe(true);
+    expect(isDeliveredToolMediaUrl("team-media://chats/../bad", kind)).toBe(false);
+    expect(isDeliveredToolMediaUrl("data:image/png;base64,aW1hZ2U=", kind)).toBe(kind === "image");
+  });
+
   const url = "cindy-media://blobs/" + "a".repeat(64) + ".png";
   const text = '{"ok": true, "paths": ["/w/a.png"]}\n[Image: source: /x/blob.png]';
 

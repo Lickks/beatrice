@@ -1,4 +1,4 @@
-import { isProcessMediaUrl, readToolProcessMedia, readToolProcessText } from '@cindy/maker-shared/tool-process-media';
+import { isDeliveredToolMediaUrl, readToolProcessMedia, readToolProcessText } from '@cindy/maker-shared/tool-process-media';
 import { ChatVideoView } from './ChatVideoView';
 import { ChatImageView } from './ChatImageView';
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
@@ -275,14 +275,13 @@ function parseAudioTracks(raw: unknown): ToolAudioTrack[] {
   return out;
 }
 
-/** Delivered image references use the shared media codec or an inline image payload. */
+/** Delivered media uses a kind-specific allowlist shared with both conversation backends. */
 function isToolImageUrl(url: string): boolean {
-  return isProcessMediaUrl(url) || /^data:image\/(?:png|jpeg|gif|webp|avif);base64,/i.test(url);
+  return isDeliveredToolMediaUrl(url, 'image');
 }
 
-/** Delivered video references use the same shared codec as process media. */
 function isToolVideoUrl(url: string): boolean {
-  return isProcessMediaUrl(url);
+  return isDeliveredToolMediaUrl(url, 'video');
 }
 
 /**

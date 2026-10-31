@@ -63,6 +63,15 @@ export function parseTeamProcessMediaUrl(value: string): { chatId: string; path:
   } catch { return null; }
 }
 
+export function isDeliveredToolMediaUrl(url: string, kind: "image" | "video"): boolean {
+  return (
+    url.startsWith(`xdt-${kind}://`) ||
+    url.startsWith("cindy-media://") ||
+    parseTeamProcessMediaUrl(url) !== null ||
+    (kind === "image" && /^data:image\/(?:png|jpeg|gif|webp|avif);base64,/i.test(url))
+  );
+}
+
 export function isProcessMediaUrl(url: string): boolean {
   return (
     parseTeamProcessMediaUrl(url) !== null ||
