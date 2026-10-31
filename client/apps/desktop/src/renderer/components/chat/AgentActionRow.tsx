@@ -1,4 +1,4 @@
-import { readToolProcessMedia, readToolProcessText } from '@cindy/maker-shared/tool-process-media';
+import { isProcessMediaUrl, readToolProcessMedia, readToolProcessText } from '@cindy/maker-shared/tool-process-media';
 import { ChatVideoView } from './ChatVideoView';
 import { ChatImageView } from './ChatImageView';
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
@@ -275,18 +275,14 @@ function parseAudioTracks(raw: unknown): ToolAudioTrack[] {
   return out;
 }
 
-/**
- * 图卡接受的取件协议:历史 xdt-image://(只读)+ 媒体总仓
- * cindy-media://(媒体总仓,内容寻址;意识 gen_image 等新链路的产物)。
- * cindy-media 是图还是视频由落盘后缀定,放进 xdt_image_urls 字段即当图渲染。
- */
+/** Delivered image references use the shared media codec or an inline image payload. */
 function isToolImageUrl(url: string): boolean {
-  return url.startsWith('xdt-image://') || url.startsWith('cindy-media://');
+  return isProcessMediaUrl(url) || /^data:image\/(?:png|jpeg|gif|webp|avif);base64,/i.test(url);
 }
 
-/** 视频卡接受的取件协议(与图卡同款双世界;cindy-media 后缀即视频的才会被塞进 xdt_video_urls)。 */
+/** Delivered video references use the same shared codec as process media. */
 function isToolVideoUrl(url: string): boolean {
-  return url.startsWith('xdt-video://') || url.startsWith('cindy-media://');
+  return isProcessMediaUrl(url);
 }
 
 /**

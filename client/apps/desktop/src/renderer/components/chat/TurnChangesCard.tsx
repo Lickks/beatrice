@@ -28,16 +28,22 @@ import { activateInlineLinkFromKeyboard } from './linkInteraction';
 
 const MAX_VISIBLE_FILES = 3;
 
+export interface TurnChangesCardActions {
+  openReview: (summary: TurnChangeSetSummary, selectedDiffId?: string) => void;
+}
+
 function TurnChangeFileRow({
   sessionId,
   cwd,
   file,
   onOpenReview,
+  readOnly = false,
 }: {
   sessionId: string;
   cwd: string;
   file: TurnChangeFileSummary;
   onOpenReview: () => void;
+  readOnly?: boolean;
 }) {
   const fileRowRef = useRef<HTMLButtonElement>(null);
   const [sourcePreviewOpen, setSourcePreviewOpen] = useState(false);
@@ -63,10 +69,10 @@ function TurnChangeFileRow({
         ref={fileRowRef}
         type="button"
         title={absolutePath}
-        onClick={(event) => contextMenu.onActivate(event, onOpenReview)}
-        onAuxClick={(event) => { if (event.button === 1) contextMenu.onActivate(event, onOpenReview); }}
+        onClick={(event) => readOnly ? onOpenReview() : contextMenu.onActivate(event, onOpenReview)}
+        onAuxClick={(event) => { if (event.button === 1 && !readOnly) contextMenu.onActivate(event, onOpenReview); }}
         onKeyDown={activateInlineLinkFromKeyboard}
-        onContextMenu={contextMenu.onContextMenu}
+        onContextMenu={readOnly ? (event) => event.preventDefault() : contextMenu.onContextMenu}
         className="flex h-9 w-full items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-[var(--surface-hover)]"
       >
         <FileTypeIcon name={file.path} size={15} className="shrink-0 text-[var(--text-secondary)]" />
@@ -82,8 +88,8 @@ function TurnChangeFileRow({
           )}
         </span>
       </button>
-      {contextMenu.menu}
-      {sourcePreviewOpen && (
+      {!readOnly && contextMenu.menu}
+      {!readOnly && sourcePreviewOpen && (
         <TextLightbox
           filePath={absolutePath}
           fileName={basename(absolutePath)}
@@ -99,10 +105,12 @@ export function TurnChangesCard({
   renderItemKey,
   sessionId,
   changeSet,
+  actions,
 }: {
   renderItemKey?: string;
   sessionId: string;
   changeSet: TurnChangeSetSummary;
+  actions?: TurnChangesCardActions;
 }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
@@ -134,6 +142,7 @@ export function TurnChangesCard({
   // 主实例 hostSessionId 为 null,openTurnReview 落到本会话桶,行为不变。
   const hostSessionId = useSidebarHostSessionId();
   const openReview = (selectedDiffId?: string): void => {
+    if (actions) { actions.openReview(changeSet, selectedDiffId); return; }
     void openTurnReview(sessionId, [changeSet.id], {
       selectedDiffId: selectedDiffId ?? null,
       hostSessionId,
@@ -141,7 +150,7 @@ export function TurnChangesCard({
   };
 
   const applyTurnChange = async (): Promise<void> => {
-    if (applying || !changeSet.isReversible) return;
+    if (actions || applying || !changeSet.isReversible) return;
     const action = workspaceState === 'undone' ? 'reapply' : 'undo';
     setApplying(true);
     try {
@@ -215,7 +224,7 @@ export function TurnChangesCard({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {changeSet.isReversible && (
+          {!actions && changeSet.isReversible && (
             <button
               type="button"
               disabled={applying}
@@ -272,6 +281,7 @@ export function TurnChangesCard({
               sessionId={sessionId}
               cwd={changeSet.cwd}
               file={file}
+              readOnly={Boolean(actions)}
               onOpenReview={() => openReview(file.id)}
             />
           ))}

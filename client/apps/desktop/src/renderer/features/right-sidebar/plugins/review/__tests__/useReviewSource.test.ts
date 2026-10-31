@@ -79,6 +79,28 @@ describe('useReviewSource', () => {
     vi.clearAllMocks();
   });
 
+  it('renders and refreshes memory turn diffs without any maker or git session IO', () => {
+    const recordedDiff = diff('src/team.ts');
+    const detail = { id: 'team-set', state: 'partial', diffs: [recordedDiff] };
+    const { result, rerender } = renderHook(({ snapshots }) => useReviewSource(
+      { kind: 'turn-set', targetSessionId: 'native-session', changeSetIds: ['team-set'] },
+      'cp-chat',
+      { memoryTurnChangeSets: snapshots, hideWhitespace: false, deviceLinkDeviceId: null, remoteHostId: null, workingDir: '' },
+    ), { initialProps: { snapshots: [detail] as never } });
+    expect(result.current.diffs).toEqual([recordedDiff]);
+    expect(result.current.loading).toBe(false);
+    expect(result.current.isPartial).toBe(true);
+    result.current.refresh();
+    expect(mocks.getTurnChangeSets).not.toHaveBeenCalled();
+    expect(mocks.useReviewGitState).toHaveBeenCalledWith(null, false, null);
+    expect(mocks.useReviewCommitDiff).toHaveBeenCalledWith(null, null, false, null);
+    expect(mocks.useReviewBranchDiff).toHaveBeenCalledWith(null, null, false, false, null);
+    expect(mocks.useReviewFileDiffs).toHaveBeenCalledWith(null, [], null);
+    rerender({ snapshots: [] as never });
+    expect(result.current.diffs).toEqual([]);
+    expect(result.current.loading).toBe(false);
+  });
+
   it('loads a turn-set through the historical source and skips every git source hook', async () => {
     const recordedDiff = diff('src/a.ts');
     mocks.getTurnChangeSets.mockResolvedValue([

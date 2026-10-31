@@ -113,6 +113,7 @@ export function useReviewSource(
   descriptor: ReviewSourceDescriptor,
   sessionId: string | null,
   opts: {
+    memoryTurnChangeSets?: readonly TurnChangeSetDetail[];
     hideWhitespace: boolean;
     deviceLinkDeviceId: string | null | undefined;
     remoteHostId: string | null;
@@ -122,7 +123,7 @@ export function useReviewSource(
 ): ReviewSourceData {
   const { hideWhitespace, deviceLinkDeviceId, remoteHostId, workingDir } = opts;
   const gitDeviceLinkDeviceId = deviceLinkDeviceId ?? null;
-  const gitSessionId = descriptor.kind === 'turn-set' ? null : sessionId;
+  const gitSessionId = opts.memoryTurnChangeSets || descriptor.kind === 'turn-set' ? null : sessionId;
   const branchBaseRef = descriptor.kind === 'branch' ? descriptor.baseRef : null;
   const commitOid = descriptor.kind === 'commit' ? descriptor.commitOid : null;
   const gitState = useReviewGitState(gitSessionId, hideWhitespace, gitDeviceLinkDeviceId);
@@ -233,7 +234,7 @@ export function useReviewSource(
     error: null,
   });
   useEffect(() => {
-    if (descriptor.kind !== 'turn-set' || !turnKey) return;
+    if (opts.memoryTurnChangeSets || descriptor.kind !== 'turn-set' || !turnKey) return;
     let cancelled = false;
     // AWB 会话的变更集由 Server 侧记录、经同一条 maker IPC 取回,和本机会话等价;
     // `ssh://host/dir` 项目同走那台 Server,判据必须与展示侧的
@@ -278,6 +279,7 @@ export function useReviewSource(
       cancelled = true;
     };
   }, [
+    opts.memoryTurnChangeSets,
     descriptor.kind,
     deviceLinkDeviceId,
     remoteHostId,
@@ -298,8 +300,9 @@ export function useReviewSource(
   }, [branchState, commitState, descriptor.kind, gitState, lastTurnHydratedState]);
 
   if (descriptor.kind === 'turn-set') {
-    const currentTurnState =
-      turnState.key === turnKey
+    const currentTurnState = opts.memoryTurnChangeSets
+      ? { key: turnKey, changeSets: opts.memoryTurnChangeSets.filter((entry) => descriptor.changeSetIds.includes(entry.id)), loading: false, error: null }
+      : turnState.key === turnKey
         ? turnState
         : { key: turnKey, changeSets: [], loading: true, error: null };
     const rawDiffs = currentTurnState.changeSets.flatMap((changeSet) => changeSet.diffs);

@@ -45,7 +45,7 @@ import {
   ACTIVITY_ROW_HOVER_SURFACE_CLASS,
   ACTIVITY_ROW_RADIUS_CLASS,
 } from './activityRowChrome';
-import { AgentActionRow } from './AgentActionRow';
+import { AgentActionRow, type AgentActionRowProps } from './AgentActionRow';
 import { ThinkingCard, formatDuration } from './ThinkingCard';
 import { ThinkingText } from './ThinkingText';
 import {
@@ -115,15 +115,14 @@ export interface WorkGroupBlockProps {
    *  the first activity — falling back to the first activity timestamp. */
   startedAtMs?: number;
   childItems: WorkGroupChild[];
-  renderTool?: (message: ChatMessage, result?: string) => ReactNode;
-  renderThinking?: (message: ChatMessage) => ReactNode;
+  toolPresentation?: AgentActionRowProps['conversation'];
 }
 
-function ToolActivityRow({ activity, renderTool }: { activity: ProjectedToolActivity; renderTool?: WorkGroupBlockProps['renderTool'] }) {
-  if (renderTool) return <>{renderTool(activity.message, activity.toolResult)}</>;
+function ToolActivityRow({ activity, toolPresentation }: { activity: ProjectedToolActivity; toolPresentation?: WorkGroupBlockProps['toolPresentation'] }) {
   return (
     <div data-live-work-activity="tool" className="w-full min-w-0">
       <AgentActionRow
+        conversation={toolPresentation}
         message={activity.message}
         toolResult={activity.toolResult}
         showRawCommand
@@ -242,25 +241,23 @@ function ExpandedThinkingRow({ message }: { message: ChatMessage }) {
 function ExpandedWorkGroupChild({
   child,
   toolActivities,
-  renderTool,
-  renderThinking,
+  toolPresentation,
 }: {
   child: WorkGroupChild;
   toolActivities?: ProjectedToolActivity[];
-  renderTool?: WorkGroupBlockProps['renderTool'];
-  renderThinking?: WorkGroupBlockProps['renderThinking'];
+  toolPresentation?: WorkGroupBlockProps['toolPresentation'];
 }) {
   if (child.kind === 'tools') {
     return (
       <>
         {toolActivities?.map((activity) => (
-          <ToolActivityRow key={activity.key} activity={activity} renderTool={renderTool} />
+          <ToolActivityRow key={activity.key} activity={activity} toolPresentation={toolPresentation} />
         ))}
       </>
     );
   }
   if (child.kind === 'thinking') {
-    return renderThinking ? <>{renderThinking(child.message)}</> : <ExpandedThinkingRow message={child.message} />;
+    return <ExpandedThinkingRow message={child.message} />;
   }
   if (child.kind === 'group') {
     return (
@@ -270,8 +267,7 @@ function ExpandedWorkGroupChild({
         isStreaming={child.isStreaming}
         startedAtMs={child.startedAtMs}
         childItems={child.childItems}
-        renderTool={renderTool}
-        renderThinking={renderThinking}
+        toolPresentation={toolPresentation}
       />
     );
   }
@@ -284,8 +280,7 @@ export function WorkGroupBlock({
   isStreaming = false,
   startedAtMs,
   childItems,
-  renderTool,
-  renderThinking,
+  toolPresentation,
 }: WorkGroupBlockProps) {
   const { t } = useTranslation();
   const { expanded, setExpanded } = useExpandedBlockMemory(blockId);
@@ -438,9 +433,9 @@ export function WorkGroupBlock({
           >
             {liveActivities.map((activity) =>
               activity.kind === 'tool' ? (
-                <ToolActivityRow key={activity.key} activity={activity} renderTool={renderTool} />
+                <ToolActivityRow key={activity.key} activity={activity} toolPresentation={toolPresentation} />
               ) : (
-                renderThinking ? <Fragment key={activity.key}>{renderThinking({ clientId: activity.key, role: 'thinking', content: activity.rawContent })}</Fragment> : <ThinkingActivityRow key={activity.key} activity={activity} />
+                <ThinkingActivityRow key={activity.key} activity={activity} />
               ),
             )}
           </div>
@@ -459,9 +454,8 @@ export function WorkGroupBlock({
                 <Fragment key={child.key}>
                   <ExpandedWorkGroupChild
                     child={child}
-                    renderTool={renderTool}
-                    renderThinking={renderThinking}
-                    toolActivities={
+                    toolPresentation={toolPresentation}
+                                toolActivities={
                       child.kind === 'tools'
                         ? activityProjection?.toolActivitiesByChildKey.get(child.key)
                         : undefined

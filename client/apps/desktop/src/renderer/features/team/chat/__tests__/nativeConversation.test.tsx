@@ -5,14 +5,33 @@ import type { TeamConversationEvent, TeamConversationReplayResult } from '../../
 const bus = vi.hoisted(() => ({ emit: (_event: unknown) => {} }));
 vi.mock('../../events', () => ({ useTeamEvents: (handler: typeof bus.emit) => { bus.emit = handler; } }));
 import { createInitialState, reduceConversationEvent } from '@/lib/makerChatStore';
-import { conversationMessages, useTeamConversation } from '../useTeamConversation';
+import { conversationMessages, conversationTurnChangeSets, useTeamConversation } from '../useTeamConversation';
 
 const entry = (seq: number, event: TeamConversationEvent['event'], overrides: Partial<TeamConversationEvent> = {}): TeamConversationEvent => ({ event, persistId: `m${seq}`, createdAt: 1700000000000 + seq, runId: 'r1', seq, eventIndex: 0, generation: 'g1', engine: 'codex', ...overrides });
-const page = (events: TeamConversationEvent[], overrides: Partial<TeamConversationReplayResult> = {}): TeamConversationReplayResult => ({ events, anchors: [], media: [], visibleRunIds: ['r1'], next_cursor: Math.max(0, ...events.map((event) => event.seq)), high_watermark: Math.max(0, ...events.map((event) => event.seq)), generation: 'g1', revision: 1, ...overrides });
+const page = (events: TeamConversationEvent[], overrides: Partial<TeamConversationReplayResult> = {}): TeamConversationReplayResult => ({ events, anchors: [], media: [], turnChangeSets: [], visibleRunIds: ['r1'], next_cursor: Math.max(0, ...events.map((event) => event.seq)), high_watermark: Math.max(0, ...events.map((event) => event.seq)), generation: 'g1', revision: 1, ...overrides });
 const replay = vi.fn();
 beforeEach(() => { replay.mockReset(); window.electronAPI = { team: { replayConversation: replay } } as never; });
 
 describe('Team raw conversation projection', () => {
+  it('replaces replay turn details and anchors each card to the actual CP user id for its run', async () => {
+    const detail = { id: 'set-1', anchorRunId: 'r1', anchorClientId: 'native-event-id', isReversible: true, diffs: [{ id: 'diff-1' }] };
+    replay.mockResolvedValueOnce(page([], { turnChangeSets: [detail as never] }));
+    const hook = renderHook(() => useTeamConversation('c1'));
+    await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+    const metadata = [
+      { id: 'assistant-metadata', role: 'assistant', run_id: 'r1' },
+      { id: 'real-cp-user', role: 'user', run_id: 'r1' },
+      { id: 'other-user', role: 'user', run_id: 'r2' },
+    ];
+    expect(conversationTurnChangeSets(hook.result.current, metadata as never)).toEqual([{ ...detail, anchorClientId: 'real-cp-user', isReversible: false }]);
+    expect(conversationTurnChangeSets(hook.result.current, [])).toEqual([]);
+    replay.mockResolvedValueOnce(page([], { turnChangeSets: [], reset: true, generation: 'g2' }));
+    act(() => bus.emit({ type: 'reset' }));
+    await waitFor(() => expect(hook.result.current.generation).toBe('g2'));
+    expect(hook.result.current.turnChangeSets).toEqual([]);
+    hook.unmount();
+  });
+
   it('consumes stable persist ids and server dates, calibrates final text, and replaces tool summary with full content', () => {
     let state = createInitialState('codex');
     state = reduceConversationEvent(state, entry(1, { type: 'text', data: { text: 'hel', isFinal: false } }));

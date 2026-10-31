@@ -18,17 +18,19 @@
  * 对话页和任务页「问员工」分栏都用它。分栏（dock）里头部只有「新对话」、标题（单行省略、不能点着改名）和右侧的「在对话页打开 / 关闭」，
  * 员工只在输入框的 pill 里出现（不带引擎名）。
  */
+import { parseTeamProcessMediaUrl, teamProcessMediaUrl } from '@cindy/maker-shared/tool-process-media';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Bot, MoreHorizontal, Pencil, Settings2, X } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { MessageStream, type ConversationStreamContract } from '@/components/chat/MessageStream';
-import { conversationMessages, isConversationMetadataReply, useTeamConversation } from './useTeamConversation';
+import { conversationMessages, conversationTurnChangeSets, isConversationMetadataReply, useTeamConversation } from './useTeamConversation';
 import { TeamConversationInteractions } from './TeamConversationInteractions';
 import { TeamConversationActions } from './TeamConversationActions';
 import { TeamConversationMedia } from './TeamConversationMedia';
-import { AgentActionRow } from '@/components/chat/AgentActionRow';
+import { ReviewTabBody } from '@/features/right-sidebar/plugins/review/ReviewTabBody';
+import type { ReviewState } from '@/features/right-sidebar/plugins/review';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
@@ -537,15 +539,28 @@ export function ChatWindow({
         : null,
     [optimistic, chatId],
   );
+  const [turnReview, setTurnReview] = useState<ReviewState | null>(null);
+  const turnChangeSets = useMemo(() => conversationTurnChangeSets(native, messages), [native.turnChangeSets, messages]);
   const [filePreview, setFilePreview] = useState<string | null>(null);
   const streamMessages = useMemo(() => conversationMessages(native, [...messages, ...(optimisticMessage ? [optimisticMessage] : [])], [headRun, ...(pending?.queued.map((entry) => entry.run_id) ?? [])].filter((id): id is string => Boolean(id))), [native.state, native.events, native.visibleRunIds, native.visibilityAuthoritative, native.loaded, messages, optimisticMessage, headRun, pending]);
   const canRetryLast = !headRun && !blocked;
   const mediaUrl = (url: string) => {
-    const mapped = native.media.find((entry) => entry.sourcePath === url || url.includes(encodeURIComponent(entry.sourcePath)));
-    return mapped?.blobId ? `attachment://${mapped.blobId}` : mapped?.path || url;
+    const processMedia = parseTeamProcessMediaUrl(url);
+    if (processMedia) return url;
+    const mapped = native.media.find((entry) => entry.sourcePath === url);
+    return mapped?.blobId ? `attachment://${mapped.blobId}` : mapped?.path && chatId ? teamProcessMediaUrl(chatId, mapped.path) : url;
   };
   const conversation = useMemo<ConversationStreamContract>(() => ({
     scrollParent: scrollEl,
+    turnChangeSets,
+    turnChangeActions: {
+      openReview: (summary, selectedDiffId) => {
+        const detail = turnChangeSets.find((entry) => entry.id === summary.id);
+        if (!detail) return;
+        const descriptor = { kind: 'turn-set' as const, changeSetIds: [detail.id], targetSessionId: detail.sessionId };
+        setTurnReview({ descriptor, messageSnapshot: descriptor, jumpTarget: { diffId: selectedDiffId ?? null, path: null, nonce: Date.now() }, diffsExpanded: true, diffViewMode: 'unified', fileTreeVisible: false, wordWrap: false, wordDiff: false, hideWhitespace: false, richMarkdownPreview: false, branchBaseRef: null });
+      },
+    },
     renderMessage: (message) => {
       const exactMeta = messages.find((row) => row.id === message.clientId);
       const nativeRunId = native.messageRuns[message.clientId];
@@ -554,7 +569,7 @@ export function ChatWindow({
       if (message.role === 'user' || message.role === 'assistant' || message.role === 'error') {
         const row: ChatMessage = meta ? { ...meta, id: message.clientId, content: nativeRunId || (meta.run_id && native.events.some((entry) => entry.runId === meta.run_id)) ? message.content || (meta.content === 'Stopped.' ? meta.content : '') : meta.content } : { id: message.clientId, chat_id: chatId ?? '', role: message.role === 'user' ? 'user' : 'assistant', content: message.content, created_at: message.createdAt ?? '', run_id: null, failure_reason: message.role === 'error' ? message.errorReason ?? 'unknown' : null, elapsed_ms: null, attachments: [], quick_actions: [] };
         const runId = meta?.run_id ?? native.messageRuns[message.clientId];
-        const anchor = native.anchors.find((entry) => entry.clientId === message.clientId) ?? (message.role === 'user' ? native.anchors.find((entry) => entry.runId === runId && (entry.userUuid || entry.turnId)) : undefined);
+        const anchor = native.anchors.find((entry) => entry.clientId === message.clientId) ?? (message.role === 'user' ? native.anchors.find((entry) => entry.kind === 'user' && entry.runId === runId) : undefined);
         const nativeRow = meta && message.role !== 'user' && runId && native.events.some((entry) => entry.runId === runId);
         const bubble = nativeRow ? { ...row, run_id: null } : row;
         return <div className="flex flex-col gap-2"><MessageBubble m={bubble} who={who} onDetails={openDetails} onRetry={meta === lastMessage && row.failure_reason && canRetryLast ? retry : undefined} />{chatId && anchor?.sessionId && <TeamConversationActions chatId={chatId} role={message.role} anchor={anchor} revision={native.revision} content={message.content} onChanged={native.refresh} onFork={(target) => navigate(`${teamPath(spaceId, 'chat')}?session=${encodeURIComponent(target)}`)} />}</div>;
@@ -563,10 +578,12 @@ export function ChatWindow({
       if (message.role === 'ask_user' && message.askUserStatus === 'answered') return <ReplyMarkdown content={message.askUserQuestions?.map((question) => `${question.question}\n\n${message.askUserAnswers?.[question.question] ?? ''}`).join('\n\n') ?? message.content} />;
       return null;
     },
-    renderTool: (message, result) => <AgentActionRow message={message} toolResult={result} showRawCommand status={headRun && !result ? 'running' : 'done'} conversation={{ renderContent: (content) => <ReplyMarkdown content={content} />, renderMedia: (url, kind) => <TeamConversationMedia chatId={chatId ?? ''} url={mediaUrl(url)} kind={kind} />, onOpenFile: (path) => setFilePreview(mediaUrl(path)) }} />,
-    renderMedia: (url, kind) => <TeamConversationMedia chatId={chatId ?? ''} url={mediaUrl(url)} kind={kind} />,
-    renderThinking: (message) => <ReplyMarkdown content={message.content} />,
-  }), [messages, who, openDetails, lastMessage, canRetryLast, retry, chatId, scrollEl, native.anchors, native.revision, native.messageRuns, native.events, native.refresh, native.media, navigate, spaceId, headRun]);
+    toolPresentation: {
+      renderContent: (content) => <ReplyMarkdown content={content} />,
+      renderMedia: (url, kind) => <TeamConversationMedia chatId={chatId ?? ''} url={mediaUrl(url)} kind={kind} />,
+      onOpenFile: (path) => setFilePreview(mediaUrl(path)),
+    },
+  }), [turnChangeSets, messages, who, openDetails, lastMessage, canRetryLast, retry, chatId, scrollEl, native.anchors, native.revision, native.messageRuns, native.events, native.refresh, native.media, navigate, spaceId, headRun]);
 
   const composer = (
     <DraftChatComposer
@@ -811,6 +828,8 @@ export function ChatWindow({
                   <MessageStream
                     key={chatId ?? 'new'}
                     sessionId={chatId ?? undefined}
+                    agentKind={native.state?.agentKind === 'codex' || (!native.state && employee?.engine === 'codex') ? 'codex' : 'cc'}
+                    remoteHostId="awb"
                     workingDir=""
                     messages={streamMessages}
                     historyLoaded={native.loaded}
@@ -876,6 +895,10 @@ export function ChatWindow({
           </div>
         </>
       )}
+      {turnReview && chatId && <div role="dialog" aria-label={t('chat.turnChanges.review', { ns: 'translation' })} className="absolute inset-4 z-50 flex flex-col overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)]">
+        <button type="button" className="self-end p-2" onClick={() => setTurnReview(null)} aria-label={t('queue.remove')}><X size={16} /></button>
+        <ReviewTabBody state={turnReview} memoryTurnChangeSets={turnChangeSets} ctx={{ tabId: 'team-turn-review', sessionId: chatId, workdir: '', remoteHostId: null, patchState: (patch) => setTurnReview((current) => current ? { ...current, ...(patch as Partial<ReviewState>) } : null), onVisibilityChange: () => {}, setCloseInterceptor: () => () => {} }} />
+      </div>}
       {filePreview && chatId && <div role="dialog" className="absolute inset-4 z-50 overflow-auto rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4"><button type="button" onClick={() => setFilePreview(null)} aria-label={t('queue.remove')}><X size={16} /></button><TeamConversationMedia chatId={chatId} url={filePreview} /></div>}
       <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} />
     </div>

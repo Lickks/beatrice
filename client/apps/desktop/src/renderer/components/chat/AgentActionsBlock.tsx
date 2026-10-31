@@ -41,10 +41,11 @@ import {
 } from '@/lib/agent-actions/verbAggregator';
 import { useExpandedBlockMemory } from '@/hooks/useExpandedBlockMemory';
 
-import { AgentActionRow } from './AgentActionRow';
+import { AgentActionRow, type AgentActionRowProps } from './AgentActionRow';
 
 export interface AgentActionsBlockProps {
   renderItemKey?: string;
+  toolPresentation?: AgentActionRowProps['conversation'];
   toolCalls: ChatMessage[];
   /** clientId of tool_use → string content of its tool_result. */
   resultMap: Map<string, string>;
@@ -63,6 +64,7 @@ export interface AgentActionsBlockProps {
 
 export function AgentActionsBlock({
   renderItemKey,
+  toolPresentation,
   toolCalls,
   resultMap,
   settledIds,
@@ -159,6 +161,7 @@ export function AgentActionsBlock({
           >
             {toolCalls.map((msg) => (
               <AgentActionRow
+                conversation={toolPresentation}
                 key={msg.clientId}
                 message={msg}
                 toolResult={resultMap.get(msg.clientId)}

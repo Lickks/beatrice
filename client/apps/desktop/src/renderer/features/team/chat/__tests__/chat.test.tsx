@@ -546,7 +546,7 @@ describe('ChatPage', () => {
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
     const previous = window.electronAPI;
-    window.electronAPI = { ...previous, team: { ...previous?.team, replayConversation: vi.fn().mockResolvedValue({ events: [{ event: { type: 'text', data: { text: 'Native final', isFinal: true } }, persistId: 'raw-final', createdAt: 1700000000000, runId: 'r1', seq: 1, eventIndex: 0, generation: 'g', engine: 'codex' }], anchors: [], visibleRunIds: ['r1'], media: [], next_cursor: 1, high_watermark: 1, generation: 'g', revision: 1, reset: true }) } } as never;
+    window.electronAPI = { ...previous, team: { ...previous?.team, replayConversation: vi.fn().mockResolvedValue({ events: [{ event: { type: 'text', data: { text: 'Native final', isFinal: true } }, persistId: 'raw-final', createdAt: 1700000000000, runId: 'r1', seq: 1, eventIndex: 0, generation: 'g', engine: 'codex' }], anchors: [], visibleRunIds: ['r1'], media: [], turnChangeSets: [], next_cursor: 1, high_watermark: 1, generation: 'g', revision: 1, reset: true }) } } as never;
     try {
       const view = renderAt('/team/s1/chat?session=c1');
       await screen.findByText('Native final');
@@ -563,11 +563,12 @@ describe('ChatPage', () => {
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('cp-final', 'assistant', 'CP prose must not duplicate', 'r1', { attachments: [attachment], elapsed_ms: 4000 })], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
-    const event = kind === 'onlyimage'
-      ? { type: 'image', data: { url: 'data:image/png;base64,iVBORw0KGgo=' } }
-      : { type: 'text', data: { text: 'Child detail', isFinal: true }, agentMeta: { parentUuid: 'toolu_child' } };
+    const events = kind === 'onlyimage' ? [
+      { event: { type: 'tool_use', data: { toolUseId: 'codex-image-native', toolName: 'imagegen', input: {} } }, persistId: 'native-use' },
+      { event: { type: 'tool_result_full', data: { toolUseId: 'codex-image-native' } }, persistId: 'native-result', resolvedContent: JSON.stringify({ ok: true, xdt_image_url: 'data:image/png;base64,iVBORw0KGgo=' }) },
+    ] : [{ event: { type: 'text', data: { text: 'Child detail', isFinal: true }, agentMeta: { parentUuid: 'toolu_child' } }, persistId: 'raw-only' }];
     const previous = window.electronAPI;
-    window.electronAPI = { ...previous, team: { ...previous?.team, replayConversation: vi.fn().mockResolvedValue({ events: [{ event, persistId: 'raw-only', createdAt: 1700000000000, runId: 'r1', seq: 1, eventIndex: 0, generation: 'g', engine: 'codex' }], anchors: [], visibleRunIds: ['r1'], media: [], next_cursor: 1, high_watermark: 1, generation: 'g', revision: 1, reset: true }) } } as never;
+    window.electronAPI = { ...previous, team: { ...previous?.team, replayConversation: vi.fn().mockResolvedValue({ events: events.map((entry, eventIndex) => ({ ...entry, createdAt: 1700000000000, runId: 'r1', seq: 1, eventIndex, generation: 'g', engine: 'codex' })), anchors: [], visibleRunIds: ['r1'], media: [], turnChangeSets: [], next_cursor: 1, high_watermark: 1, generation: 'g', revision: 1, reset: true }) } } as never;
     try {
       const view = renderAt('/team/s1/chat?session=c1');
       await waitFor(() => expect(view.container.querySelectorAll('[data-attachment-id="pdf"]')).toHaveLength(1));

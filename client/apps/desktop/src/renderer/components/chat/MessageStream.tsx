@@ -21,6 +21,7 @@ import { PAGE_TEXT_NAVIGATION_EVENT } from '@/lib/pageTextAccess';
  */
 
 import {
+  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -318,6 +319,7 @@ import { TurnChangesCard } from './TurnChangesCard';
 import { GeneratedFilesCard, generatedFilesCheckKey } from './GeneratedFilesCard';
 import { WorkGroupBlock, type WorkGroupChild } from './WorkGroupBlock';
 import {
+  AgentActionRow,
   extractAnchorCardId,
   extractGhostCardId,
   extractToolResultMedia,
@@ -1400,10 +1402,14 @@ export function isSubagentInternalMessage(message: ChatMessage): boolean {
  *
  * 没有子代理消息时返回同一个引用,useMemo 下游不产生额外重算。
  */
+function subagentMessagePredicate(messages: readonly ChatMessage[]) {
+  const owners = new Set(messages.filter((message) => message.role === 'tool_use' && isSubagentSpawnToolName(message.toolName ?? '')).map((message) => message.toolUseId));
+  return (message: ChatMessage) => isSubagentInternalMessage(message) || Boolean(message.parentToolUseId && owners.has(message.parentToolUseId));
+}
+
 export function selectVisibleMessages(messages: ChatMessage[]): ChatMessage[] {
-  return messages.some(isSubagentInternalMessage)
-    ? messages.filter((m) => !isSubagentInternalMessage(m))
-    : messages;
+  const isInternal = subagentMessagePredicate(messages);
+  return messages.some(isInternal) ? messages.filter((message) => !isInternal(message)) : messages;
 }
 
 export function buildRenderItems(
@@ -1436,14 +1442,15 @@ export function buildRenderItems(
   // 它们的去处是自己那张 AgentTaskCard(仍由 taskUpdates 正常渲染),不是主流。
   // 过滤放在最前面:后续所有 pass(tool_result lookup、段落配对、turn 边界、work-group)
   // 看到的都是同一份"用户可见"的消息序列,不会出现"查得到但不渲染"的半吊子状态。
-  const hasSubagentInternalMessages = allMessages.some(isSubagentInternalMessage);
+  const isInternalMessage = subagentMessagePredicate(allMessages);
+  const hasSubagentInternalMessages = allMessages.some(isInternalMessage);
   // 过滤后下标 → 原始下标。**产物**类派生(生成文件 chip、媒体卡)必须回到原始序列取
   // turn 切片:子代理用 Write / Bash 建的文件、出图出片工具返回的媒体都是真实产物,
   // 只是承载它们的工具行不该渲染;只喂过滤后的切片会让这些卡静默消失(review: codex P2)。
   const originalIndexByVisible: number[] = [];
   const messages = hasSubagentInternalMessages
     ? allMessages.filter((m, idx) => {
-        if (isSubagentInternalMessage(m)) return false;
+        if (isInternalMessage(m)) return false;
         originalIndexByVisible.push(idx);
         return true;
       })
@@ -1730,7 +1737,7 @@ export function buildRenderItems(
       const hiddenMedia: ToolMediaItem[] = [];
       const seenMediaUrls = new Set<string>();
       for (const message of originalTurnSlice(lo, hi)) {
-        if (message.role !== 'tool_result' || !isSubagentInternalMessage(message)) continue;
+        if (message.role !== 'tool_result' || !isInternalMessage(message)) continue;
         for (const item of extractToolResultMedia(message.content)) {
           if (seenMediaUrls.has(item.url)) continue;
           seenMediaUrls.add(item.url);
@@ -2369,7 +2376,7 @@ function renderItemKeyForClientId(items: readonly RenderItem[], clientId: string
  * 'tool_media' item(工具段外的产物流)与 'ghost_card' item 的回锚媒体
  * (卡正下方)。加新 kind 只需改 extractToolResultMedia + 这里加分支。
  */
-function ToolMediaList({ items, sessionId }: { items: ToolMediaItem[]; sessionId?: string }) {
+function ToolMediaList({ items, sessionId, presentation }: { items: ToolMediaItem[]; sessionId?: string; presentation?: ConversationStreamContract['toolPresentation'] }) {
   const mediaKeyCounts = new Map<string, number>();
   return (
     <>
@@ -2379,6 +2386,7 @@ function ToolMediaList({ items, sessionId }: { items: ToolMediaItem[]; sessionId
         mediaKeyCounts.set(mediaKeyBase, mediaKeyOccurrence + 1);
         const mediaKey =
           mediaKeyOccurrence === 0 ? mediaKeyBase : `${mediaKeyBase}-${mediaKeyOccurrence}`;
+        if (presentation) return <div key={mediaKey}>{presentation.renderMedia(m.url, m.kind)}</div>;
         if (m.kind === 'image') {
           return (
             <div key={mediaKey} className="flex flex-col gap-1.5">
@@ -2444,12 +2452,14 @@ function ShareableToolMedia({
   items,
   sessionId,
   selectionActive,
+  presentation,
 }: {
   shareId: string;
   renderItemKey?: string;
   items: ToolMediaItem[];
   sessionId?: string;
   selectionActive: boolean;
+  presentation?: ConversationStreamContract['toolPresentation'];
 }) {
   const shareable = Boolean(sessionId) && isShareableToolMedia(items);
   return (
@@ -2461,7 +2471,7 @@ function ShareableToolMedia({
       className={cn('flex flex-col gap-2', shareable && 'relative')}
     >
       {shareable && selectionActive ? <ShareMessageCheckbox clientId={shareId} /> : null}
-      <ToolMediaList items={items} sessionId={sessionId} />
+      <ToolMediaList items={items} sessionId={sessionId} presentation={presentation} />
     </div>
   );
 }
@@ -2483,6 +2493,8 @@ function renderWorkGroupChild(
     continuationTurnClientId: string | null;
     /** 旧端缺省 owner 字段时才启用兼容兜底。 */
     continuationInFlightProjectionCapability: ContinuationInFlightProjectionCapability;
+    conversation?: ConversationStreamContract;
+    conversationMessages?: readonly ChatMessage[];
     localFileRefs: readonly KnownLocalFileRef[];
     singleResultMap: Map<string, string>;
     assistantsWithFollowingUserBoundary: ReadonlySet<string>;
@@ -2491,51 +2503,7 @@ function renderWorkGroupChild(
     userTurnUsageDetailsByAssistantId: ReadonlyMap<string, TurnUsageDetails>;
   },
 ): ReactNode {
-  if (item.type === 'agent_task') {
-    return (
-      <AgentTaskCard
-        toolCall={item.toolCall}
-        update={item.update}
-        result={item.result}
-        persistedStatus={item.persistedStatus}
-        durableStatus={item.durableStatus}
-        {...(props.sessionId ? { sessionId: props.sessionId } : {})}
-        subagentModel={
-          item.toolCall?.toolUseId
-            ? props.subagentModelByToolUseId.get(item.toolCall.toolUseId)
-            : undefined
-        }
-      />
-    );
-  }
-
-  return (
-    <div data-message-client-id={item.message.clientId}>
-      <MessageItem
-        message={item.message}
-        toolResult={props.singleResultMap.get(item.message.clientId)}
-        workingDir={props.workingDir}
-        sessionId={props.sessionId}
-        sessionTitle={props.sessionTitle}
-        agentKind={props.agentKind}
-        remoteHostId={props.remoteHostId}
-        sessionRunning={props.isSessionStreaming}
-        assistantForkBlocked={shouldBlockAssistantFork(
-          props.isSessionStreaming,
-          item.message,
-          props.assistantsWithFollowingUserBoundary,
-        )}
-        assistantIsTurnFinal={props.turnFinalAssistantClientIds.has(item.message.clientId)}
-        userTurnUsageDetails={props.userTurnUsageDetailsByAssistantId.get(item.message.clientId)}
-        isFirstUserMessage={item.message.clientId === props.firstUserMessageClientId}
-        isLastUserMessage={item.message.clientId === props.lastUserMessageClientId}
-        isLastUserInput={item.message.clientId === props.lastUserInputClientId}
-        isContinuationTurnOwner={item.message.clientId === props.continuationTurnClientId}
-        continuationInFlightProjectionCapability={props.continuationInFlightProjectionCapability}
-        localFileRefs={props.localFileRefs}
-      />
-    </div>
-  );
+  return <MessageStreamItem item={item} context={props} />;
 }
 
 // agent 出图(art / 飞书拉图等)统一走 ChatImageView('tool-output' variant),
@@ -2607,63 +2575,341 @@ export const WorkGroupRenderItemView = memo(function WorkGroupRenderItemView({
         isStreaming={item.isStreaming}
         startedAtMs={item.startedAtMs}
         childItems={childItems}
+        toolPresentation={context.conversation?.toolPresentation}
       />
     </div>
   );
 });
 
-export interface ConversationStreamContract {
-  renderMessage: (message: ChatMessage) => ReactNode;
-  renderTool: (message: ChatMessage, result?: string) => ReactNode;
-  renderThinking: (message: ChatMessage) => ReactNode;
-  scrollParent?: HTMLElement | null;
-  renderMedia?: (url: string, kind: string) => ReactNode;
-  renderAgentTask?: (item: Extract<RenderItem, { type: 'agent_task' }>) => ReactNode;
+export interface MessageStreamItemContext extends WorkGroupRenderContext {
+  conversationMessages?: readonly ChatMessage[];
+  conversation?: ConversationStreamContract;
+  shareSelectionActive?: boolean;
+  highlightMessageClientId?: string | null;
+  lastMessageClientId?: string | null;
+  latestInlinePlanBelongsToActiveTurn?: boolean;
+  latestInlinePlanKey?: string | null;
+  onOpenForkOrigin?: () => void;
+  ghostCardSnapshot?: ReturnType<typeof getGhostCardSnapshot>;
 }
 
-/** External backends provide display/actions and never mount the Solo session hooks. */
-export function MessageStream(props: MessageStreamProps & { conversation?: ConversationStreamContract }) {
-  return props.conversation
-    ? <ConversationMessageStream {...props} conversation={props.conversation} />
-    : <SoloMessageStream {...props} />;
+/** One dispatcher for every viewport and for expanded work-group children. */
+export function MessageStreamItem({ item, context }: { item: RenderItem; context: MessageStreamItemContext }): ReactNode {
+  const {
+    workingDir, sessionId, sessionTitle, agentKind, remoteHostId, isSessionStreaming,
+    firstUserMessageClientId, lastUserMessageClientId, lastUserInputClientId,
+    continuationTurnClientId, continuationInFlightProjectionCapability, localFileRefs,
+    singleResultMap, assistantsWithFollowingUserBoundary, turnFinalAssistantClientIds,
+    subagentModelByToolUseId, userTurnUsageDetailsByAssistantId, conversation,
+    shareSelectionActive = false, highlightMessageClientId, lastMessageClientId,
+    latestInlinePlanBelongsToActiveTurn, latestInlinePlanKey, onOpenForkOrigin,
+    ghostCardSnapshot,
+  } = context;
+                    if (item.type === 'fork_origin') {
+                      return (
+                        <ForkOriginMarker
+                          renderItemKey={item.key}
+                          key={item.key}
+                          onClick={onOpenForkOrigin}
+                        />
+                      );
+                    }
+
+                    if (item.type === 'agent_plan') {
+                      return (
+                        <div
+                          key={item.key}
+                          data-render-item-key={item.key}
+                          data-inline-plan-key={item.key}
+                        >
+                          <InlinePlanCard
+                            todos={item.todos}
+                            animated={
+                              isSessionStreaming &&
+                              latestInlinePlanBelongsToActiveTurn &&
+                              item.key === latestInlinePlanKey
+                            }
+                          />
+                        </div>
+                      );
+                    }
+
+                    if (item.type === 'turn_changes') {
+                      if (!sessionId) return null;
+                      return (
+                        <TurnChangesCard
+                          key={item.key}
+                          renderItemKey={item.key}
+                          sessionId={sessionId}
+                          changeSet={item.changeSet}
+                          actions={conversation?.turnChangeActions}
+                        />
+                      );
+                    }
+
+                    if (item.type === 'generated_files') {
+                      return (
+                        <GeneratedFilesCard
+                          key={item.key}
+                          renderItemKey={item.key}
+                          files={item.files}
+                          turnStartMs={item.turnStartMs}
+                          turnEndMs={item.turnEndMs}
+                          turnSealed={item.turnSealed === true}
+                        />
+                      );
+                    }
+
+                    if (item.type === 'tool_segment') {
+                      return (
+                        <AgentActionsBlock
+                          key={item.key}
+                          renderItemKey={item.key}
+                          toolCalls={item.toolCalls}
+                          resultMap={item.resultMap}
+                          settledIds={item.settledIds}
+                          isSessionStreaming={isSessionStreaming}
+                          toolPresentation={conversation?.toolPresentation}
+                        />
+                      );
+                    }
+
+                    if (item.type === 'agent_task') {
+                      const owner = item.toolCall?.toolUseId ?? item.update?.parentToolUseId;
+                      const childMessages = owner ? context.conversationMessages?.filter((message) => message.parentToolUseId === owner) ?? [] : [];
+                      return (
+                        <AgentTaskCard
+                          key={item.key}
+                          renderItemKey={item.key}
+                          toolCall={item.toolCall}
+                          update={item.update}
+                          result={item.result}
+                          persistedStatus={item.persistedStatus}
+                          durableStatus={item.durableStatus}
+                          conversation={conversation || childMessages.length > 0 ? {
+                            hasDetails: childMessages.length > 0 || Boolean(item.result),
+                            children: <SubagentMessageBody messages={childMessages} result={item.result} context={context} />,
+                          } : undefined}
+                          {...(!conversation && sessionId ? { sessionId } : {})}
+                          subagentModel={
+                            item.toolCall?.toolUseId
+                              ? subagentModelByToolUseId.get(item.toolCall.toolUseId)
+                              : undefined
+                          }
+                        />
+                      );
+                    }
+
+                    if (item.type === 'work_group') {
+                      return (
+                        <WorkGroupRenderItemView
+                          key={item.key}
+                          item={item}
+                          context={context}
+                        />
+                      );
+                    }
+
+                    if (item.type === 'ghost_card') {
+                      // 卡槽③:卡体 html/height 渲染时从 store 现取(换海报 = 推送
+                      // bump version → 本组件重渲,GhostToolCard 原地更新 srcDoc)。
+                      // entry 不 ready(极端竞态:build 后被 reset)静默不渲染,
+                      // 下一次 store 变更自愈。
+                      const entry = ghostCardSnapshot?.byCallId.get(item.callId);
+                      if (!entry || entry.status !== 'ready') return null;
+                      // 常态包一层 div(结构稳定,回锚媒体到达时卡片 iframe 不重挂);
+                      // 回锚媒体(如 mivo 视频)挂卡正下方,与 tool_media 同款间距。
+                      return (
+                        <div
+                          key={item.key}
+                          data-render-item-key={item.key}
+                          className="flex flex-col gap-2"
+                        >
+                          <GhostToolCard
+                            callId={item.callId}
+                            ghostId={item.ghostId}
+                            toolName={item.tool}
+                            toolInput={item.toolCall.toolInput ?? null}
+                            html={entry.html}
+                            animatedHtml={entry.animatedHtml}
+                            height={entry.height}
+                            running={!item.settled && isSessionStreaming}
+                            sessionId={sessionId}
+                          />
+                          {item.media && item.media.length > 0 ? (
+                            <ShareableToolMedia
+                              shareId={`${item.key}:media`}
+                              items={item.media}
+                              sessionId={sessionId}
+                              selectionActive={shareSelectionActive}
+                            presentation={conversation?.toolPresentation}
+                            />
+                          ) : null}
+                        </div>
+                      );
+                    }
+
+                    if (item.type === 'tool_media') {
+                      // tool-result-media: 跳出 tool_segment 折叠卡片,渲染体在
+                      // ToolMediaList(与 ghost_card 回锚媒体共用单一来源)。
+                      return (
+                        <ShareableToolMedia
+                          key={item.key}
+                          renderItemKey={item.key}
+                          shareId={item.key}
+                          items={item.items}
+                          sessionId={sessionId}
+                          selectionActive={shareSelectionActive}
+                            presentation={conversation?.toolPresentation}
+                        />
+                      );
+                    }
+
+                    const msg = item.message;
+
+                    // v2: ThinkingCard manages its own expand state via
+                    // useExpandedBlockMemory; no need to thread isTurnActive.
+                    // Inline-rendered (not through MessageItem) so the live
+                    // isStreaming flag from the message reaches it directly.
+                    if (msg.role === 'thinking') {
+                      return (
+                        <ThinkingCard
+                          key={item.key}
+                          renderItemKey={item.key}
+                          blockKey={msg.clientId}
+                          content={msg.content}
+                          isStreaming={msg.isStreaming}
+                          startedAt={msg.thinkingStartedAt}
+                          durationMs={msg.thinkingDurationMs}
+                          isRedacted={msg.thinkingRedacted}
+                        />
+                      );
+                    }
+
+                    // 分享选择:复选框与光栅化定位属性都挂在这个**既有** wrapper 上,
+                    // 不新增 DOM 层级 —— 多包一层会让 AssistantMessage 子树在进出
+                    // 选择模式时 remount(mermaid 重渲、GhostToolCard iframe 重载)。
+                    const shareable =
+                      Boolean(sessionId) && Boolean(msg.clientId) && isShareableMessage(msg);
+
+                    return (
+                      <div
+                        key={item.key}
+                        data-render-item-key={item.key}
+                        data-message-client-id={msg.clientId}
+                        {...(shareable
+                          ? {
+                              [SHARE_SESSION_ATTR]: sessionId,
+                              [SHARE_MESSAGE_ATTR]: msg.clientId,
+                            }
+                          : {})}
+                        className={cn(
+                          'scroll-mt-20 transition-colors',
+                          shareable && 'relative',
+                          highlightMessageClientId === msg.clientId &&
+                            'rounded-xl bg-[hsl(var(--search-match-bg))] ring-1 ring-[var(--border-default)]',
+                        )}
+                      >
+                        {shareable && shareSelectionActive ? (
+                          <ShareMessageCheckbox clientId={msg.clientId} />
+                        ) : null}
+                        <MessageItem
+                          message={msg}
+                          toolResult={singleResultMap.get(msg.clientId)}
+                          workingDir={workingDir}
+                          sessionId={sessionId}
+                          sessionTitle={sessionTitle}
+                          agentKind={agentKind}
+                          remoteHostId={remoteHostId}
+                          sessionRunning={isSessionStreaming}
+                          assistantForkBlocked={shouldBlockAssistantFork(
+                            isSessionStreaming,
+                            msg,
+                            assistantsWithFollowingUserBoundary,
+                          )}
+                          assistantIsTurnFinal={turnFinalAssistantClientIds.has(msg.clientId)}
+                          userTurnUsageDetails={userTurnUsageDetailsByAssistantId.get(msg.clientId)}
+                          isFirstUserMessage={msg.clientId === firstUserMessageClientId}
+                          isLastUserMessage={msg.clientId === lastUserMessageClientId}
+                          isLastUserInput={msg.clientId === lastUserInputClientId}
+                          isContinuationTurnOwner={msg.clientId === continuationTurnClientId}
+                          continuationInFlightProjectionCapability={
+                            continuationInFlightProjectionCapability
+                          }
+                          isLastMessage={msg.clientId === lastMessageClientId}
+                          conversation={conversation}
+                          localFileRefs={localFileRefs}
+                        />
+                      </div>
+                    );
 }
 
-function ConversationMessageStream({ messages, taskUpdates, isSessionStreaming = false, conversation }: MessageStreamProps & { conversation: ConversationStreamContract }) {
-  const built = useMemo(() => buildRenderItems(messages, taskUpdates), [messages, taskUpdates]);
-  const items = useMemo(() => groupWorkRuns(built.items, isSessionStreaming), [built, isSessionStreaming]);
-  const supplementalMedia = useMemo(() => messages.flatMap((message) => {
-    if (message.conversationMedia) return message.conversationMedia;
-    if (message.role !== 'tool_result') return [];
-    try {
-      const parsed = JSON.parse(message.content);
-      return [parsed.xdt_image_url, ...(Array.isArray(parsed.xdt_image_urls) ? parsed.xdt_image_urls : []), parsed.image_url, parsed.path].filter((url): url is string => typeof url === 'string' && (/^data:image\//.test(url) || /\.(png|jpe?g|gif|webp|avif)(?:\?|$)/i.test(url) || url.startsWith('attachment://'))).map((url) => ({ url, kind: 'image' }));
-    } catch { return []; }
-  }), [messages]);
-  const renderItem = (item: RenderItem): ReactNode => {
-    if (item.type === 'message') return item.message.role === 'tool_use' ? conversation.renderTool(item.message, built.singleResultMap.get(item.message.clientId)) : item.message.role === 'thinking' ? conversation.renderThinking(item.message) : conversation.renderMessage(item.message);
-    if (item.type === 'work_group') {
-      const children = (entries: typeof item.children): WorkGroupChild[] => entries.map((child): WorkGroupChild => {
-        if (child.type === 'work_group') return { kind: 'group', key: child.key, blockId: child.key, durationMs: child.durationMs, isStreaming: child.isStreaming, startedAtMs: child.startedAtMs, childItems: children(child.children) };
-        if (child.type === 'tool_segment') return { kind: 'tools', key: child.key, toolCalls: child.toolCalls, resultMap: child.resultMap, settledIds: child.settledIds };
-        if (child.type === 'message' && child.message.role === 'thinking') return { kind: 'thinking', key: child.key, message: child.message };
-        return { kind: 'rendered', key: child.key, renderNode: () => renderItem(child) };
-      });
-      return <WorkGroupBlock blockId={item.key} durationMs={item.durationMs} isStreaming={item.isStreaming} startedAtMs={item.startedAtMs} childItems={children(item.children)} renderTool={conversation.renderTool} renderThinking={conversation.renderThinking} />;
-    }
-    if (item.type === 'tool_segment') return <>{item.toolCalls.map((message) => <div key={message.clientId}>{conversation.renderTool(message, item.resultMap.get(message.clientId))}</div>)}</>;
-    if (item.type === 'agent_task') {
-      const owner = item.toolCall?.toolUseId ?? item.update?.parentToolUseId;
-      const children = owner ? messages.filter((message) => message.parentToolUseId === owner) : [];
-      return conversation.renderAgentTask ? conversation.renderAgentTask(item) : <div><AgentTaskCard toolCall={item.toolCall} update={item.update} result={item.result} persistedStatus={item.persistedStatus} durableStatus={item.durableStatus} />{(children.length > 0 || item.result) && <details className="mt-2 pl-4"><summary className="cursor-pointer text-13 text-[var(--text-secondary)]">{item.update?.description ?? item.toolCall?.toolName}</summary>{children.map((message) => <div key={message.clientId}>{message.role === 'tool_use' ? conversation.renderTool(message, children.find((result) => result.role === 'tool_result' && result.toolUseId === message.toolUseId)?.content) : message.role === 'thinking' ? conversation.renderThinking(message) : message.role === 'tool_result' ? null : conversation.renderMessage(message)}</div>)}{item.result && conversation.renderMessage({ clientId: `${item.key}:result`, role: 'assistant', content: item.result })}</details>}</div>;
-    }
-    if (item.type === 'tool_media') return <>{item.items.map((media) => <div key={media.url}>{conversation.renderMedia?.(media.url, media.kind)}</div>)}</>;
-    if (item.type === 'agent_plan') return <InlinePlanCard todos={item.todos} animated={isSessionStreaming} />;
-    return null;
+function SubagentMessageBody({ messages, result, context }: { messages: ChatMessage[]; result?: string; context: MessageStreamItemContext }) {
+  const built = useMemo(() => buildRenderItems(messages.map((message) => ({ ...message, parentToolUseId: undefined }))), [messages]);
+  // Delivered child media belongs to the parent turn's single artifact region.
+  const items = useMemo(() => groupWorkRuns(built.items.filter((item) => item.type !== 'tool_media'), context.isSessionStreaming), [built, context.isSessionStreaming]);
+  const childContext: MessageStreamItemContext = {
+    ...context,
+    sessionId: undefined,
+    sessionTitle: undefined,
+    singleResultMap: built.singleResultMap,
+    firstUserMessageClientId: null,
+    lastUserMessageClientId: null,
+    lastUserInputClientId: null,
+    continuationTurnClientId: null,
+    turnFinalAssistantClientIds: new Set(),
+    assistantsWithFollowingUserBoundary: new Set(),
+    userTurnUsageDetailsByAssistantId: new Map(),
+    conversation: context.conversation ? { ...context.conversation, renderMessage: (message) => context.conversation!.toolPresentation.renderContent(message.content) } : undefined,
   };
-  const mediaItems: RenderItem[] = supplementalMedia.map((media, index) => ({ type: 'message', key: `team-media:${index}:${media.url.slice(0, 80)}`, message: { clientId: `team-media:${index}`, role: 'assistant', content: '', conversationMedia: [media] } }));
-  const visibleItems = [...items.filter((item) => item.type !== 'message' || !item.message.conversationMedia), ...mediaItems];
-  const renderEntry = (item: RenderItem) => item.type === 'message' && item.message.conversationMedia ? <>{item.message.conversationMedia.map((media, index) => <div key={index}>{conversation.renderMedia?.(media.url, media.kind)}</div>)}</> : renderItem(item);
-  return conversation.scrollParent ? <Virtuoso className="mx-auto w-full max-w-3xl" customScrollParent={conversation.scrollParent} data={visibleItems} computeItemKey={(_index, item) => item.key} initialTopMostItemIndex={{ index: 'LAST', align: 'end' }} followOutput={(atBottom) => atBottom ? 'auto' : false} increaseViewportBy={{ top: 400, bottom: 600 }} itemContent={(_index, item) => <div className="py-2.5" data-render-item-key={item.key}>{renderEntry(item)}</div>} /> : <div className="msg-stream-items mx-auto flex w-full max-w-3xl flex-col gap-3.5" data-conversation-stream>{visibleItems.map((item) => <div key={item.key} data-render-item-key={item.key}>{renderEntry(item)}</div>)}</div>;
+  return <>{items.map((item) => <MessageStreamItem key={item.key} item={item} context={childContext} />)}{result ? context.conversation?.toolPresentation.renderContent(result) ?? <div className="whitespace-pre-wrap text-13">{result}</div> : null}</>;
+}
+
+function deriveMessageStreamMetadata(messages: ChatMessage[], hasMoreMessages = false) {
+  const visible = selectVisibleMessages(messages);
+  const turnFinalAssistantClientIds = collectTurnFinalAssistantClientIds(visible);
+  return {
+    firstUserMessageClientId: findFirstUserMessageClientId(messages, hasMoreMessages),
+    lastUserMessageClientId: findLastUserMessageClientId(visible),
+    lastUserInputClientId: findLastUserInputClientId(visible),
+    assistantsWithFollowingUserBoundary: collectAssistantsWithFollowingUserBoundary(visible),
+    turnFinalAssistantClientIds,
+    subagentModelByToolUseId: buildSubagentModelMap(messages),
+    userTurnUsageDetailsByAssistantId: collectAssistantTurnUsageDetails(messages, turnFinalAssistantClientIds),
+  };
+}
+
+export interface ConversationStreamContract {
+  /** Ordinary prose/attachments/failures only; system cards remain in the core. */
+  renderMessage: (message: ChatMessage) => ReactNode;
+  toolPresentation: NonNullable<import('./AgentActionRow').AgentActionRowProps['conversation']>;
+  turnChangeSets?: readonly TurnChangeSetSummary[];
+  turnChangeActions?: import('./TurnChangesCard').TurnChangesCardActions;
+  scrollParent?: HTMLElement | null;
+}
+
+/** Backend IO is isolated from the shared item core. */
+export function MessageStream(props: MessageStreamProps & { conversation?: ConversationStreamContract; backend?: ConversationStreamContract }) {
+  const backend = props.conversation ?? props.backend;
+  return backend ? <BackendMessageViewport {...props} backend={backend} /> : <SoloMessageStream {...props} />;
+}
+
+function BackendMessageViewport({ messages, workingDir, sessionId, sessionTitle, agentKind, remoteHostId, taskUpdates, subagentRunStatuses, historyLoaded, hasMoreMessages, historyWindowHasIsland, continuationTurnClientId = null, continuationInFlightProjectionCapability = 'supported', isSessionStreaming = false, backend }: MessageStreamProps & { backend: ConversationStreamContract }) {
+  const built = useMemo(() => buildRenderItems(messages, taskUpdates, undefined, { turnChangeSets: backend.turnChangeSets, workingDir, subagentRunStatuses, historyWindowIncomplete: !historyLoaded || Boolean(hasMoreMessages) || historyWindowHasIsland }), [messages, taskUpdates, backend.turnChangeSets, workingDir, subagentRunStatuses, historyLoaded, hasMoreMessages, historyWindowHasIsland]);
+  const items = useMemo(() => groupWorkRuns(built.items, isSessionStreaming), [built, isSessionStreaming]);
+  const metadata = useMemo(() => deriveMessageStreamMetadata(messages, Boolean(hasMoreMessages)), [messages, hasMoreMessages]);
+  const latestInlinePlan = items.findLast((item) => item.type === 'agent_plan');
+  const context = useMemo<MessageStreamItemContext>(() => ({
+    ...metadata,
+    workingDir, sessionId, sessionTitle, agentKind, remoteHostId, conversation: backend, conversationMessages: messages, isSessionStreaming,
+    continuationTurnClientId, continuationInFlightProjectionCapability,
+    localFileRefs: [], singleResultMap: built.singleResultMap,
+    lastMessageClientId: selectVisibleMessages(messages).at(-1)?.clientId,
+    latestInlinePlanBelongsToActiveTurn: latestInlinePlan ? planSessionBelongsToLatestUserTurn(messages, latestInlinePlan.sourceClientIds) : false,
+    latestInlinePlanKey: latestInlinePlan?.key ?? null,
+  }), [metadata, workingDir, sessionId, sessionTitle, agentKind, remoteHostId, backend, isSessionStreaming, messages, built, continuationTurnClientId, continuationInFlightProjectionCapability, latestInlinePlan]);
+  const renderEntry = (item: RenderItem) => <MessageStreamItem item={item} context={context} />;
+  return backend.scrollParent ? <Virtuoso className="mx-auto w-full max-w-3xl" customScrollParent={backend.scrollParent} data={items} computeItemKey={(_index, item) => item.key} initialTopMostItemIndex={{ index: 'LAST', align: 'end' }} followOutput={(atBottom) => atBottom ? 'auto' : false} increaseViewportBy={{ top: 400, bottom: 600 }} itemContent={(_index, item) => <div className="py-2.5">{renderEntry(item)}</div>} /> : <div className="msg-stream-items mx-auto flex w-full max-w-3xl flex-col gap-3.5" data-conversation-stream>{items.map((item) => <Fragment key={item.key}>{renderEntry(item)}</Fragment>)}</div>;
 }
 
 function SoloMessageStream({
@@ -2933,21 +3179,11 @@ function SoloMessageStream({
     sessionId,
     streamProjection,
   ]);
-  const assistantsWithFollowingUserBoundary = useMemo(
-    () => collectAssistantsWithFollowingUserBoundary(visibleMetadataMessages),
-    [visibleMetadataMessages],
-  );
-  // action bar 只挂每个 turn 的收尾 assistant 正文(见 collectTurnFinalAssistantClientIds)。
-  const turnFinalAssistantClientIds = useMemo(
-    () => collectTurnFinalAssistantClientIds(visibleMetadataMessages),
-    [visibleMetadataMessages],
-  );
-  // subagent-model-chip: parentToolUseId(Agent/Task 行 id)→ 子代理模型,
-  // 供 AgentActionsBlock 给 Agent/Task 行反查并渲染模型 chip。
-  const subagentModelByToolUseId = useMemo(
-    () => buildSubagentModelMap(metadataMessages),
-    [metadataMessages],
-  );
+  const {
+    firstUserMessageClientId, lastUserMessageClientId, lastUserInputClientId,
+    assistantsWithFollowingUserBoundary, turnFinalAssistantClientIds,
+    subagentModelByToolUseId, userTurnUsageDetailsByAssistantId,
+  } = useMemo(() => deriveMessageStreamMetadata(metadataMessages, Boolean(hasMoreMessages)), [metadataMessages, hasMoreMessages]);
 
   // work-group pass:把最终回答前的工作过程折叠成 work_group,无最终回答时
   // 继续走旧的 tool_segment + thinking 折叠兼容路径。
@@ -5671,42 +5907,6 @@ function SoloMessageStream({
     root.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
   }, [railJumpRequest, allRenderItems, visibleRenderItems, beginChipJump]);
 
-  // 第一条 user 消息没有"上一条 assistant"作为 resumeSessionAt 锚点，
-  // rewind 必然抛 NO_PRIOR_ASSISTANT。直接在 UI 层把按钮藏掉，避免无效点击。
-  // 注意:这里要用全量 messages 而不是 visibleRenderItems —— "首条 user" 的语义
-  // 是整段对话的首条,不是当前窗口的首条;且 messages 本身也只是已加载的尾部
-  // 切片,还有老页未加载(hasMoreMessages)时不能把切片首条误判为对话首条
-  // (判定逻辑与陷阱见 findFirstUserMessageClientId 注释)。
-  const firstUserMessageClientId = useMemo(
-    () => findFirstUserMessageClientId(metadataMessages, Boolean(hasMoreMessages)),
-    [metadataMessages, hasMoreMessages],
-  );
-
-  // edit-last-message: 最后一条 user 消息才显示编辑入口(编辑 = rewind 到该条
-  // + 重发,更早的消息会连带丢弃后续轮次,v1 不开放)。与 first 同理用全量
-  // messages 判定,不受窗口分页影响。
-  // 走 visibleMessages:子代理内部的 user 行渲染不出来,让它成为"最后一条 user"
-  // 会把编辑入口从真实的最后一条可见气泡上抢走 —— 与该 helper 里 isSyntheticTrigger
-  // 那条同源(review: codex P2)。
-  const lastUserMessageClientId = useMemo(
-    () => findLastUserMessageClientId(visibleMetadataMessages),
-    [visibleMetadataMessages],
-  );
-  // 含合成行的"最后一条用户侧输入":自愈重连行据此判断自己是不是仍在飞(见 helper 注释)。
-  // 同样走可见序列:子代理内部的 user 行不是父会话某个 turn 的发起者,算进来会让
-  // 在飞的重连行被"夺走归属"、提前停转。
-  const lastUserInputClientId = useMemo(
-    () => findLastUserInputClientId(visibleMetadataMessages),
-    [visibleMetadataMessages],
-  );
-
-  // 刻意吃**原始** messages,不走 visibleMessages:子代理消耗的 token 是这个 turn 的
-  // 真实花费,过滤掉等于把子代理的账从用量里抹掉(成本失真,比显示问题更糟)。
-  // 归属键 turnFinalAssistantClientIds 已按可见序列算出,聚合区间仍落在正确的 turn 内。
-  const userTurnUsageDetailsByAssistantId = useMemo(() => {
-    return collectAssistantTurnUsageDetails(metadataMessages, turnFinalAssistantClientIds);
-  }, [metadataMessages, turnFinalAssistantClientIds]);
-
   // error-tail-banner:尾部未忽略的 error 行由输入框上方红条独家承载,流内需要
   // 知道"是不是最后一条"来跳过重复渲染。走可见序列:尾部挂着子代理内部行时,
   // 真实的最后一条可见 error 会因为"不是最后一条"而在流内重复渲染一遍。
@@ -5942,232 +6142,11 @@ function SoloMessageStream({
                         data-message-placeholder="" aria-hidden="true"
                         style={{ height: messageViewport.placeholderHeight(item.key), flexShrink: 0 }} />;
                     }
-                    if (item.type === 'fork_origin') {
-                      return (
-                        <ForkOriginMarker
-                          renderItemKey={item.key}
-                          key={item.key}
-                          onClick={onOpenForkOrigin}
-                        />
-                      );
-                    }
-
-                    if (item.type === 'agent_plan') {
-                      return (
-                        <div
-                          key={item.key}
-                          data-render-item-key={item.key}
-                          data-inline-plan-key={item.key}
-                        >
-                          <InlinePlanCard
-                            todos={item.todos}
-                            animated={
-                              isSessionStreaming &&
-                              latestInlinePlanBelongsToActiveTurn &&
-                              item.key === latestInlinePlanKey
-                            }
-                          />
-                        </div>
-                      );
-                    }
-
-                    if (item.type === 'turn_changes') {
-                      if (!sessionId) return null;
-                      return (
-                        <TurnChangesCard
-                          key={item.key}
-                          renderItemKey={item.key}
-                          sessionId={sessionId}
-                          changeSet={item.changeSet}
-                        />
-                      );
-                    }
-
-                    if (item.type === 'generated_files') {
-                      return (
-                        <GeneratedFilesCard
-                          key={item.key}
-                          renderItemKey={item.key}
-                          files={item.files}
-                          turnStartMs={item.turnStartMs}
-                          turnEndMs={item.turnEndMs}
-                          turnSealed={item.turnSealed === true}
-                        />
-                      );
-                    }
-
-                    if (item.type === 'tool_segment') {
-                      return (
-                        <AgentActionsBlock
-                          key={item.key}
-                          renderItemKey={item.key}
-                          toolCalls={item.toolCalls}
-                          resultMap={item.resultMap}
-                          settledIds={item.settledIds}
-                          isSessionStreaming={isSessionStreaming}
-                        />
-                      );
-                    }
-
-                    if (item.type === 'agent_task') {
-                      return (
-                        <AgentTaskCard
-                          key={item.key}
-                          renderItemKey={item.key}
-                          toolCall={item.toolCall}
-                          update={item.update}
-                          result={item.result}
-                          persistedStatus={item.persistedStatus}
-                          durableStatus={item.durableStatus}
-                          {...(sessionId ? { sessionId } : {})}
-                          subagentModel={
-                            item.toolCall?.toolUseId
-                              ? subagentModelByToolUseId.get(item.toolCall.toolUseId)
-                              : undefined
-                          }
-                        />
-                      );
-                    }
-
-                    if (item.type === 'work_group') {
-                      return (
-                        <WorkGroupRenderItemView
-                          key={item.key}
-                          item={item}
-                          context={workGroupRenderContext}
-                        />
-                      );
-                    }
-
-                    if (item.type === 'ghost_card') {
-                      // 卡槽③:卡体 html/height 渲染时从 store 现取(换海报 = 推送
-                      // bump version → 本组件重渲,GhostToolCard 原地更新 srcDoc)。
-                      // entry 不 ready(极端竞态:build 后被 reset)静默不渲染,
-                      // 下一次 store 变更自愈。
-                      const entry = ghostCardSnapshot.byCallId.get(item.callId);
-                      if (!entry || entry.status !== 'ready') return null;
-                      // 常态包一层 div(结构稳定,回锚媒体到达时卡片 iframe 不重挂);
-                      // 回锚媒体(如 mivo 视频)挂卡正下方,与 tool_media 同款间距。
-                      return (
-                        <div
-                          key={item.key}
-                          data-render-item-key={item.key}
-                          className="flex flex-col gap-2"
-                        >
-                          <GhostToolCard
-                            callId={item.callId}
-                            ghostId={item.ghostId}
-                            toolName={item.tool}
-                            toolInput={item.toolCall.toolInput ?? null}
-                            html={entry.html}
-                            animatedHtml={entry.animatedHtml}
-                            height={entry.height}
-                            running={!item.settled && isSessionStreaming}
-                            sessionId={sessionId}
-                          />
-                          {item.media && item.media.length > 0 ? (
-                            <ShareableToolMedia
-                              shareId={`${item.key}:media`}
-                              items={item.media}
-                              sessionId={sessionId}
-                              selectionActive={shareSelectionActive}
-                            />
-                          ) : null}
-                        </div>
-                      );
-                    }
-
-                    if (item.type === 'tool_media') {
-                      // tool-result-media: 跳出 tool_segment 折叠卡片,渲染体在
-                      // ToolMediaList(与 ghost_card 回锚媒体共用单一来源)。
-                      return (
-                        <ShareableToolMedia
-                          key={item.key}
-                          renderItemKey={item.key}
-                          shareId={item.key}
-                          items={item.items}
-                          sessionId={sessionId}
-                          selectionActive={shareSelectionActive}
-                        />
-                      );
-                    }
-
-                    const msg = item.message;
-
-                    // v2: ThinkingCard manages its own expand state via
-                    // useExpandedBlockMemory; no need to thread isTurnActive.
-                    // Inline-rendered (not through MessageItem) so the live
-                    // isStreaming flag from the message reaches it directly.
-                    if (msg.role === 'thinking') {
-                      return (
-                        <ThinkingCard
-                          key={item.key}
-                          renderItemKey={item.key}
-                          blockKey={msg.clientId}
-                          content={msg.content}
-                          isStreaming={msg.isStreaming}
-                          startedAt={msg.thinkingStartedAt}
-                          durationMs={msg.thinkingDurationMs}
-                          isRedacted={msg.thinkingRedacted}
-                        />
-                      );
-                    }
-
-                    // 分享选择:复选框与光栅化定位属性都挂在这个**既有** wrapper 上,
-                    // 不新增 DOM 层级 —— 多包一层会让 AssistantMessage 子树在进出
-                    // 选择模式时 remount(mermaid 重渲、GhostToolCard iframe 重载)。
-                    const shareable =
-                      Boolean(sessionId) && Boolean(msg.clientId) && isShareableMessage(msg);
-
-                    return (
-                      <div
-                        key={item.key}
-                        data-render-item-key={item.key}
-                        data-message-client-id={msg.clientId}
-                        {...(shareable
-                          ? {
-                              [SHARE_SESSION_ATTR]: sessionId,
-                              [SHARE_MESSAGE_ATTR]: msg.clientId,
-                            }
-                          : {})}
-                        className={cn(
-                          'scroll-mt-20 transition-colors',
-                          shareable && 'relative',
-                          highlightMessageClientId === msg.clientId &&
-                            'rounded-xl bg-[hsl(var(--search-match-bg))] ring-1 ring-[var(--border-default)]',
-                        )}
-                      >
-                        {shareable && shareSelectionActive ? (
-                          <ShareMessageCheckbox clientId={msg.clientId} />
-                        ) : null}
-                        <MessageItem
-                          message={msg}
-                          toolResult={singleResultMap.get(msg.clientId)}
-                          workingDir={workingDir}
-                          sessionId={sessionId}
-                          sessionTitle={sessionTitle}
-                          agentKind={agentKind}
-                          remoteHostId={remoteHostId}
-                          sessionRunning={isSessionStreaming}
-                          assistantForkBlocked={shouldBlockAssistantFork(
-                            isSessionStreaming,
-                            msg,
-                            assistantsWithFollowingUserBoundary,
-                          )}
-                          assistantIsTurnFinal={turnFinalAssistantClientIds.has(msg.clientId)}
-                          userTurnUsageDetails={userTurnUsageDetailsByAssistantId.get(msg.clientId)}
-                          isFirstUserMessage={msg.clientId === firstUserMessageClientId}
-                          isLastUserMessage={msg.clientId === lastUserMessageClientId}
-                          isLastUserInput={msg.clientId === lastUserInputClientId}
-                          isContinuationTurnOwner={msg.clientId === continuationTurnClientId}
-                          continuationInFlightProjectionCapability={
-                            continuationInFlightProjectionCapability
-                          }
-                          isLastMessage={msg.clientId === lastMessageClientId}
-                          localFileRefs={localFileRefs}
-                        />
-                      </div>
-                    );
+                    return <MessageStreamItem key={item.key} item={item} context={{
+                      ...workGroupRenderContext, conversationMessages: messages, shareSelectionActive, highlightMessageClientId,
+                      lastMessageClientId, latestInlinePlanBelongsToActiveTurn, latestInlinePlanKey,
+                      onOpenForkOrigin, ghostCardSnapshot,
+                    }} />;
                   })}
                 </div>}</MessageViewport>
               </div>
@@ -6258,8 +6237,10 @@ const MessageItem = memo(function MessageItem({
   continuationInFlightProjectionCapability,
   isLastMessage,
   localFileRefs,
+  conversation,
 }: {
   message: ChatMessage;
+  conversation?: ConversationStreamContract;
   toolResult?: string;
   workingDir: string;
   /** Forwarded to User/AssistantMessage so the Fork button can call the IPC. */
@@ -6329,6 +6310,9 @@ const MessageItem = memo(function MessageItem({
   // [UI_ACTION_TRIGGER] 合成指令行:保留在 messages 里参与时序判定(error-tail
   // banner 的尾部判定不能忽视它,review P2),但不渲染任何气泡。
   if (message.isSyntheticTrigger) return null;
+  if (conversation && !message.systemCardType && ['user', 'assistant', 'error', 'ask_user', 'plan_review'].includes(message.role)) {
+    return <>{conversation.renderMessage(message)}</>;
+  }
   switch (message.role) {
     case 'user':
       return (
@@ -6405,6 +6389,7 @@ const MessageItem = memo(function MessageItem({
         />
       );
     case 'tool_use':
+      if (conversation) return <AgentActionRow message={message} toolResult={toolResult} conversation={conversation.toolPresentation} />;
       return (
         <ToolCallCard
           toolName={message.toolName ?? ''}

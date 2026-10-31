@@ -1,3 +1,4 @@
+import { parseTeamProcessMediaUrl } from '@cindy/maker-shared/tool-process-media';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ImageLightbox } from '@/components/chat/ImageLightbox';
@@ -15,9 +16,12 @@ export function TeamConversationMedia({ chatId, url, kind = 'image' }: { chatId:
     setSrc(null); setError(null);
     if (/^data:image\/(?:png|jpeg|gif|webp|avif);base64,/i.test(url) || /^https?:\/\//i.test(url)) setSrc(url);
     else if (!url.startsWith('attachment://')) {
-      let path = url;
-      try { const parsed = new URL(url); path = parsed.searchParams.get('path') ?? decodeURIComponent(parsed.pathname); } catch { /* absolute or relative server path */ }
-      void window.electronAPI.team.readConversationFile({ chatId, path }).then((file) => { if (active) setSrc(file.dataUrl); }, (failure) => { if (active) setError(decodeTeamError(failure).message); });
+      const ref = parseTeamProcessMediaUrl(url);
+      if ((url.startsWith('team-media:') && !ref) || (ref && ref.chatId !== chatId) || (!ref && /^[a-z][a-z\d+.-]*:/i.test(url))) {
+        setError(t('state.error'));
+        return () => { active = false; };
+      }
+      void window.electronAPI.team.readConversationFile({ chatId, path: ref?.path ?? url }).then((file) => { if (active) setSrc(file.dataUrl); }, (failure) => { if (active) setError(decodeTeamError(failure).message); });
     }
     return () => { active = false; };
   }, [chatId, url]);

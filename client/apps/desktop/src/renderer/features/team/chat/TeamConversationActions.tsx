@@ -21,7 +21,7 @@ export function TeamConversationActions({ chatId, anchor, role, revision, conten
   const [text, setText] = useState(content);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const canEdit = role === 'user' && Boolean(anchor.sessionId && (anchor.engine === 'claude' ? anchor.userUuid : anchor.turnId || anchor.threadStart));
+  const canEdit = anchor.kind === 'user' && role === 'user' && Boolean(anchor.sessionId && (anchor.engine === 'claude' ? anchor.userUuid : anchor.turnId || anchor.threadStart));
   const canRestore = Boolean(anchor.sessionId && (anchor.engine === 'claude' ? anchor.assistantUuid : anchor.turnId || anchor.threadStart));
   const command = async (type: 'edit_resend' | 'rollback' | 'fork') => {
     if (type === 'edit_resend' ? !canEdit : !canRestore) return;
@@ -31,7 +31,7 @@ export function TeamConversationActions({ chatId, anchor, role, revision, conten
     try {
       const result = await conversationCommand(chatId, {
         expected_revision: revision, type,
-        anchor: { session_id: anchor.sessionId, user_uuid: anchor.userUuid, assistant_uuid: anchor.assistantUuid, turn_id: anchor.turnId, thread_start: anchor.threadStart, seq: anchor.seq, run_id: anchor.runId },
+        anchor: { kind: anchor.kind, session_id: anchor.sessionId, user_uuid: anchor.userUuid, assistant_uuid: anchor.assistantUuid, turn_id: anchor.turnId, thread_start: anchor.threadStart, seq: anchor.seq, run_id: anchor.runId },
         ...(type === 'edit_resend' ? { text } : {}),
       });
       if (result.result?.target_chat_id) onFork(result.result.target_chat_id);

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createInitialState, reduceConversationEvent, type SessionChatState, type ChatMessage as NativeMessage } from '@/lib/makerChatStore';
 import type { TeamConversationEvent, TeamConversationAnchor, TeamConversationMedia } from '../../../../shared/teamConversation';
+import type { TurnChangeSetDetail } from '../../../../shared/turnChangeSet';
 import { useTeamEvents } from '../events';
 import type { ChatMessage } from './model';
 
@@ -16,8 +17,9 @@ export interface NativeConversation {
   messageRuns: Record<string, string>;
   visibleRunIds: string[];
   media: TeamConversationMedia[];
+  turnChangeSets: TurnChangeSetDetail[];
 }
-const initial = (): NativeConversation => ({ state: null, generation: '', revision: 0, loaded: false, visibilityAuthoritative: false, error: null, events: [], anchors: [], messageRuns: {}, visibleRunIds: [], media: [] });
+const initial = (): NativeConversation => ({ state: null, generation: '', revision: 0, loaded: false, visibilityAuthoritative: false, error: null, events: [], anchors: [], messageRuns: {}, visibleRunIds: [], media: [], turnChangeSets: [] });
 
 /** A per-view cursor: reconnect invalidations are serialized and a missed notification is repaired by replay. */
 export function useTeamConversation(chatId: string | null) {
@@ -59,7 +61,7 @@ export function useTeamConversation(chatId: string | null) {
             events.push(entry);
           }
           cursor = page.next_cursor ?? page.high_watermark;
-          current = { state, events, anchors: page.anchors, visibleRunIds: page.visibleRunIds, media: page.media, messageRuns, generation: page.generation, revision: page.revision, loaded: true, visibilityAuthoritative: page.high_watermark > 0, error: null };
+          current = { state, events, anchors: page.anchors, visibleRunIds: page.visibleRunIds, media: page.media, turnChangeSets: page.turnChangeSets, messageRuns, generation: page.generation, revision: page.revision, loaded: true, visibilityAuthoritative: page.high_watermark > 0, error: null };
           setSnapshot(current);
           if (cursor < page.high_watermark) requested = true;
         }
@@ -81,7 +83,7 @@ export function useTeamConversation(chatId: string | null) {
 
 /** Only root prose reaches the reply renderer and can carry CP attachment metadata. */
 export function isConversationMetadataReply(message: NativeMessage): boolean {
-  return message.role === 'assistant' && !message.parentToolUseId && !message.conversationMedia;
+  return message.role === 'assistant' && !message.parentToolUseId && !message.systemCardType;
 }
 
 /** Metadata supplies user attachments/failures; raw events alone supply agent prose. */
@@ -101,4 +103,12 @@ export function conversationMessages(native: NativeConversation, metadata: ChatM
     rows.push({ clientId: message.id, role: message.failure_reason ? 'error' : message.role, content: message.content, createdAt: message.created_at, ...(message.failure_reason ? { errorReason: message.failure_reason } : {}) } as NativeMessage);
   }
   return rows.sort((a, b) => Date.parse(a.createdAt ?? '') - Date.parse(b.createdAt ?? ''));
+}
+
+/** Only CP user metadata owns visible turn cards; replay row ids are not user ids. */
+export function conversationTurnChangeSets(native: NativeConversation, metadata: ChatMessage[]): TurnChangeSetDetail[] {
+  return native.turnChangeSets.flatMap((detail) => {
+    const owner = metadata.find((message) => message.role === 'user' && message.run_id === detail.anchorRunId);
+    return owner ? [{ ...detail, anchorClientId: owner.id, isReversible: false }] : [];
+  });
 }

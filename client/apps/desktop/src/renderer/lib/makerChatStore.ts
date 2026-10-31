@@ -374,7 +374,6 @@ export interface AskUserQuestionItem {
 
 export interface ChatMessage {
   clientId: string;
-  conversationMedia?: Array<{ url: string; kind: string }>;
   /** Server message id when this row came from history; used as a pagination cursor. */
   id?: string;
   /** chat-text-quote:开头 blockquote 为引用功能产出(渲染判据),见 imageRef.ts。 */
@@ -5013,12 +5012,14 @@ function upsertToolResultMessage(
   persistId: string,
   content: string,
   toolUseId: string | undefined,
+  parentToolUseId?: string,
 ): SessionChatState {
+  const owner = parentToolUseId ?? (toolUseId ? state.messages.find((message) => message.role === 'tool_use' && message.toolUseId === toolUseId)?.parentToolUseId : undefined);
   const idx = state.messages.findIndex((m) => m.clientId === persistId && m.role === 'tool_result');
   if (idx >= 0) {
-    if (state.messages[idx].content === content) return state;
+    if (state.messages[idx].content === content && (!owner || state.messages[idx].parentToolUseId === owner)) return state;
     const next = state.messages.slice();
-    next[idx] = { ...next[idx], content };
+    next[idx] = { ...next[idx], content, ...(owner ? { parentToolUseId: owner } : {}) };
     return { ...state, messages: next };
   }
   return {
@@ -5030,6 +5031,7 @@ function upsertToolResultMessage(
         role: 'tool_result',
         content,
         toolUseId,
+        ...(owner ? { parentToolUseId: owner } : {}),
         isStreaming: false,
         createdAt: new Date().toISOString(),
       },
@@ -5769,6 +5771,7 @@ export function handleStreamEvent(
         event.persistId,
         typeof event.resolvedContent === 'string' ? event.resolvedContent : '',
         primaryToolUseId,
+        assistantMetaFields.parentToolUseId,
       );
     }
 
@@ -5783,6 +5786,7 @@ export function handleStreamEvent(
         event.persistId,
         typeof event.resolvedContent === 'string' ? event.resolvedContent : '',
         typeof toolUseId === 'string' ? toolUseId : undefined,
+        assistantMetaFields.parentToolUseId,
       );
     }
 
@@ -6710,10 +6714,6 @@ export function reduceConversationEvent(
   const current = state.agentKind === agentKind ? state : { ...state, agentKind };
   const data = event.data as Record<string, unknown> | null;
   let next: SessionChatState;
-  if (event.type === 'image') {
-    const url = typeof data?.url === 'string' ? data.url : typeof data?.dataUrl === 'string' ? data.dataUrl : typeof data?.path === 'string' ? data.path : typeof data?.savedPath === 'string' ? data.savedPath : typeof data?.data === 'string' ? `data:${String(data.mimeType ?? data.mime_type ?? 'image/png')};base64,${data.data}` : null;
-    return url ? { ...current, messages: [...current.messages, { clientId: persistId ?? `team-image:${envelope.seq}:${envelope.eventIndex}`, role: 'assistant', content: '', createdAt: new Date(createdAt).toISOString(), conversationMedia: [{ url, kind: 'image' }] }] } : current;
-  }
   if (event.type === 'session_id') {
     return { ...current, sdkSessionId: typeof event.data === 'string' ? event.data : typeof data?.sessionId === 'string' ? data.sessionId : null };
   }

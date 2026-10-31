@@ -137,7 +137,10 @@ import { REVIEW_TURN_LOCAL_ONLY_ERROR, useReviewSource } from './useReviewSource
 export { buildLastTurnCappedData, fileDiffToSummaryEntry } from './useReviewSource';
 import { useReviewCommits, useReviewFileDiff } from './useReviewGitState';
 
+import type { TurnChangeSetDetail } from '../../../../../shared/turnChangeSet';
+
 interface ReviewTabBodyProps {
+  memoryTurnChangeSets?: readonly TurnChangeSetDetail[];
   state: ReviewState;
   ctx: TabKindHostContext;
 }
@@ -470,7 +473,7 @@ export function descriptorForReviewSource(
   return { kind: source };
 }
 
-export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
+export function ReviewTabBody({ state, ctx, memoryTurnChangeSets }: ReviewTabBodyProps) {
   const { t } = useTranslation();
   const { confirm } = useConfirmDialog();
   // device-link 远程会话:session 行在被控设备的 DB 里,只读查询经 gitReviewTransport
@@ -495,9 +498,9 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
     return {
       ...sourceCapabilities,
       canSwitchSource:
-        descriptor.kind === 'turn-set' && crossSession ? false : sourceCapabilities.canSwitchSource,
+        memoryTurnChangeSets || (descriptor.kind === 'turn-set' && crossSession) ? false : sourceCapabilities.canSwitchSource,
     };
-  }, [crossSession, descriptor]);
+  }, [crossSession, descriptor, memoryTurnChangeSets]);
   const setDescriptor = useCallback(
     (nextDescriptor: ReviewSourceDescriptor) => {
       ctx.patchState(reviewSourceStatePatch(nextDescriptor));
@@ -515,6 +518,7 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
   }, [messageSnapshot, setDescriptor]);
   const sourceState = useReviewSource(descriptor, sessionId, {
     hideWhitespace,
+    memoryTurnChangeSets,
     deviceLinkDeviceId: ctx.deviceLinkDeviceId,
     remoteHostId: ctx.remoteHostId,
     workingDir: ctx.workdir,
@@ -653,7 +657,7 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
       }
     : null;
   const cappedFileDiffState = useReviewFileDiff(
-    sessionId,
+    memoryTurnChangeSets ? null : sessionId,
     cappedFileDiffRequest,
     reviewWriteVersion,
     deviceLinkDeviceId,
@@ -772,7 +776,7 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
   );
   const openReviewFile = useCallback(
     (diff: FileDiff) => {
-      if (!sessionId) return;
+      if (memoryTurnChangeSets || !sessionId) return;
       // Server 会话没有可由控制端 shell 打开的本机文件,改为在侧边栏文件浏览器里
       // 打开同一个 Server 文件(可编辑并回写),而不是打开一份下载的临时副本。
       const open = isAwbBackedSession(ctx.workdir, ctx.remoteHostId)
@@ -784,12 +788,12 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
         toast.error(t('rightSidebar.review.openFileFailed', { error: message }));
       });
     },
-    [ctx.remoteHostId, ctx.workdir, sessionId, t],
+    [ctx.remoteHostId, ctx.workdir, memoryTurnChangeSets, sessionId, t],
   );
   // device-link 与真远端主机都没有可由控制端 shell 打开的本机文件。
   const openFileHandler =
     capabilities.canOpenFile &&
-    shouldOfferReviewOpenFile(ctx.workdir, ctx.remoteHostId, deviceLinkDeviceId)
+    !memoryTurnChangeSets && shouldOfferReviewOpenFile(ctx.workdir, ctx.remoteHostId, deviceLinkDeviceId)
       ? openReviewFile
       : undefined;
   // 次级视图(提交 / 分支 / 单文件)错误串的 OVERSIZE 标记 → 可读文案;其余原样。
@@ -883,13 +887,13 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
   // 防抖重载」覆盖到这里, 我们把订阅收窄成了「只在一轮对话结束时重载」(避免流式期间
   // 反复刷面板), 撤销就落在了外面 —— 补回这一半, 收窄本身保留。
   useEffect(() => {
-    if (!sessionId) return;
+    if (memoryTurnChangeSets || !sessionId) return;
     return subscribeTurnChangeSetUpdated(sessionId, () => {
       // 已展开文件的 patch 按 reviewWriteVersion 缓存, 不推进就还是撤销前的内容。
       setReviewWriteVersion((version) => version + 1);
       refreshAll();
     });
-  }, [refreshAll, sessionId]);
+  }, [refreshAll, sessionId, memoryTurnChangeSets]);
 
   const messageFromOperationError = useCallback(
     (err: unknown): string => {
