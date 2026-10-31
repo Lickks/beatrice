@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AgentInputQueuedMessage } from '../../../shared/agentInputQueue';
 import {
   createOrcaTeamService,
+  captureOrcaDeliveryBaselines,
+  evaluateOrcaDeliveryScope,
   findFocusTargetWorker,
   type DispatchWorkerMessageResult,
   type OrcaTeamServiceDeps,
@@ -10,6 +12,52 @@ import {
   type OrcaWorkerStatus,
   type SendToWorkerResult,
 } from '../orcaTeamService';
+
+describe('Orca delivery authority pure contract', () => {
+  const row = {
+    status: 'active',
+    clearedAt: 100,
+    permissionMode: 'bypassPermissions',
+    planModeEnabled: false,
+  } as const;
+  const live = {
+    stablePermissionModeState: { mode: 'bypassPermissions' },
+    stablePlanModeState: { enabled: false },
+  } as const;
+
+  it('keeps persisted and live baselines independent across runtime rehydration', () => {
+    const baselines = captureOrcaDeliveryBaselines({ row, live });
+    expect(baselines).toEqual({
+      clearedAtAtCapture: 100,
+      persistedAtCapture: { mode: 'bypassPermissions', planEnabled: false },
+      liveAtCapture: { mode: 'bypassPermissions', planEnabled: false },
+    });
+    expect(evaluateOrcaDeliveryScope({ ...baselines, row, live: null })).toBe('ok');
+  });
+
+  it('fails closed for deleted, changing, or changed permissions', () => {
+    const baselines = captureOrcaDeliveryBaselines({ row, live });
+    expect(evaluateOrcaDeliveryScope({ ...baselines, row: null, live })).toBe('task-gone');
+    expect(evaluateOrcaDeliveryScope({
+      ...baselines,
+      row: { ...row, clearedAt: 200 },
+      live,
+    })).toBe('task-gone');
+    expect(evaluateOrcaDeliveryScope({
+      ...baselines,
+      live: { stablePermissionModeState: null, stablePlanModeState: null },
+      row,
+    })).toBe('permissions-changing');
+    expect(evaluateOrcaDeliveryScope({
+      ...baselines,
+      live: {
+        stablePermissionModeState: { mode: 'ask' },
+        stablePlanModeState: { enabled: false },
+      },
+      row,
+    })).toBe('permissions-changed');
+  });
+});
 
 function createWorker(overrides: Partial<OrcaWorkerRecordSnapshot> = {}): OrcaWorkerRecordSnapshot {
   return {

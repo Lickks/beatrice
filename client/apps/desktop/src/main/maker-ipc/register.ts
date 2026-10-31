@@ -194,6 +194,7 @@ import { materializeGeneratedImage } from '../cindy-media/generatedMedia.js';
 import { createGeneratedImageDelivery } from '../cindy-media/generatedImageDelivery.js';
 import {
   getDbClient,
+  getCurrentDbClientSnapshot,
   isDbClientNotReadyError,
 } from '../localDb/client/current.js';
 import { getMessagesForHistory } from '../localDb/chatHistoryReader.js';
@@ -712,6 +713,8 @@ import { createOrcaLifecycleService, ORCA_WORKER_READY_MESSAGE } from './orcaLif
 import { throwOrcaServiceFailure } from './orcaServiceFailure.js';
 import {
   createOrcaTeamService,
+  captureOrcaDeliveryBaselines,
+  evaluateOrcaDeliveryScope,
   findFocusTargetWorker,
   type ListWorkerQueuedMessagesResult,
   type MoveWorkerQueuedMessageResult,
@@ -11129,9 +11132,46 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   };
 
   const orcaTeamService = createOrcaTeamService({
-    captureDeliveryAuthority: async (leadSessionId) => async () => {
-      const team = await getActiveTeamByLead(leadSessionId);
-      if (!team) throw new Error('Orca delivery authority expired: team is no longer active');
+    captureDeliveryAuthority: async (leadSessionId) => {
+      const epoch = getCurrentDbClientSnapshot();
+      if (!epoch) throw new Error('HOST_NOT_READY: task storage unavailable');
+      const readSessionRow = async () => {
+        const [row] = await epoch.client.drizzle
+          .select({
+            status: sessions.status,
+            clearedAt: sessions.clearedAt,
+            permissionMode: sessions.permissionMode,
+            planModeEnabled: sessions.planModeEnabled,
+          })
+          .from(sessions)
+          .where(eq(sessions.id, leadSessionId))
+          .limit(1);
+        return row ?? null;
+      };
+      const sessionAtCapture = await readSessionRow();
+      const teamAtCapture = await getActiveTeamByLead(leadSessionId);
+      if (!teamAtCapture) throw new Error('Orca delivery authority expired: team is no longer active');
+      const baselines = captureOrcaDeliveryBaselines({
+        row: sessionAtCapture,
+        live: maker.getSession(leadSessionId) ?? null,
+      });
+      return async () => {
+        if (epoch !== getCurrentDbClientSnapshot()) throw new Error('PERMISSION_DENIED: account changed');
+        if (isAppSessionBoundaryPending()) throw new Error('HOST_NOT_READY: account is switching');
+        const currentTeam = await getActiveTeamByLead(leadSessionId);
+        if (!currentTeam || currentTeam.id !== teamAtCapture.id) {
+          throw new Error('PERMISSION_DENIED: Orca team ownership changed');
+        }
+        const row = await readSessionRow();
+        const verdict = evaluateOrcaDeliveryScope({
+          ...baselines,
+          row,
+          live: maker.getSession(leadSessionId) ?? null,
+        });
+        if (verdict === 'task-gone') throw new Error('PERMISSION_DENIED: Orca task is no longer deliverable');
+        if (verdict === 'permissions-changing') throw new Error('PERMISSION_DENIED: Task permissions are changing');
+        if (verdict === 'permissions-changed') throw new Error('PERMISSION_DENIED: Task permissions changed before delivery');
+      };
     },
     getWorkerLinkBySessionId: (workerSessionId) => getWorkerLink({ workerSessionId }),
     getWorkerLinkByWorkerId: (workerId) => getWorkerLink({ workerId }),
