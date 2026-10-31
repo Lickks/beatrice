@@ -113,7 +113,7 @@ describe('renderOrcaLeadSystemPrompt', () => {
     const prompt = renderOrcaLeadSystemPrompt(null);
 
     expect(prompt).toContain(
-      'If create_worker or send_to_worker fails or lacks those dispatch signals, report the result immediately instead of ending silently.',
+      'If create_worker, send_to_worker, or interrupt_worker fails or lacks those dispatch signals, report the result immediately instead of ending silently.',
     );
     expect(prompt).toContain(
       'Silence is tied to the concrete dispatch signals above, not merely to calling a tool.',
