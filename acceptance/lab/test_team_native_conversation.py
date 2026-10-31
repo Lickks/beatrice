@@ -72,25 +72,69 @@ def wait_finished(node: Node, cid: str, rid: str) -> dict[str, Any]:
     raise AssertionError(f"没收到 {rid} 的 team_run_finished")
 
 
+def ssh_exec_output(result: dict[str, Any]) -> str | None:
+    """beatrice_ssh.ssh_exec 的成功载荷；命令参数、报错、截断输出均不能作证。"""
+    if result.get("isError"):
+        return None
+    content = result.get("content")
+    if not isinstance(content, list) or len(content) != 1:
+        return None
+    block = content[0]
+    if not isinstance(block, dict) or block.get("type") != "text" or not isinstance(block.get("text"), str):
+        return None
+    try:
+        payload = json.loads(block["text"])
+    except ValueError:
+        return None
+    if (not isinstance(payload, dict) or payload.get("ok") is not True
+            or type(payload.get("exitCode")) is not int or payload["exitCode"] != 0
+            or payload.get("truncated") or not isinstance(payload.get("stdout"), str)
+            or not isinstance(payload.get("stderr"), str)):
+        return None
+    return payload["stdout"] + payload["stderr"]
+
+
 def tool_outputs(rows: list[dict[str, Any]], engine: str) -> list[str]:
-    """只取原生工具结果，不能把提示词 / 命令中出现的标记当成执行输出。"""
+    """只取成功的原生命令输出，不能把提示词 / 命令中的标记当成结果。"""
     out = []
+    calls = {block["id"]: block.get("name") for row in rows if row["direction"] == "inbound"
+             and row["event"].get("type") == "assistant"
+             for block in (row["event"].get("message") or {}).get("content", [])
+             if block.get("type") == "tool_use" and block.get("id")}
     for row in rows:
+        if row["direction"] != "inbound":
+            continue
         event = row["event"]
         if engine == "claude" and event.get("type") == "user":
             content = (event.get("message") or {}).get("content")
             if isinstance(content, list):
                 for block in content:
-                    if block.get("type") == "tool_result":
-                        value = block.get("content")
+                    if block.get("type") != "tool_result" or block.get("is_error"):
+                        continue
+                    tool = calls.get(block.get("tool_use_id"))
+                    value = block.get("content")
+                    if tool == "mcp__beatrice_ssh__ssh_exec":
+                        output = ssh_exec_output({"content": value} if isinstance(value, list)
+                                                 else {"content": [{"type": "text", "text": value}]})
+                        if output is not None:
+                            out.append(output)
+                    elif tool == "Bash":
                         if isinstance(value, str):
                             out.append(value)
                         elif isinstance(value, list):
                             out.append("".join(b.get("text", "") for b in value if isinstance(b, dict)))
         if engine == "codex" and event.get("method") == "item/completed":
             item = (event.get("params") or {}).get("item") or {}
-            if item.get("type") == "commandExecution":
+            if item.get("status") != "completed":
+                continue
+            if item.get("type") == "commandExecution" and type(item.get("exitCode")) is int and item["exitCode"] == 0:
                 out.append(item.get("aggregatedOutput") or "")
+            elif (item.get("type") == "mcpToolCall" and item.get("server") == "beatrice_ssh"
+                  and item.get("tool") == "ssh_exec" and not item.get("error")
+                  and isinstance(item.get("result"), dict)):
+                output = ssh_exec_output(item["result"])
+                if output is not None:
+                    out.append(output)
     return out
 
 
@@ -205,10 +249,10 @@ def native_answer(engine: str, interaction: dict[str, Any], answer: str) -> dict
     request = interaction["request"]
     params = request["params"]
     if engine == "claude":
-        questions = params["questions"]
+        questions = params["input"]["questions"]
         return {"kind": "ask_user_question", "answers": {q["question"]: answer for q in questions}}
-    questions = params["questions"]
-    return {"answers": {q["id"]: {"answers": [answer]} for q in questions}}
+    questions = params["arguments"]["questions"] if request.get("method") == "item/tool/call" else params["questions"]
+    return {"answers": {q.get("id") or q["question"]: {"answers": [answer]} for q in questions}}
 
 
 @pytest.mark.case("W-1002")
@@ -218,7 +262,7 @@ def native_answer(engine: str, interaction: dict[str, Any], answer: str) -> dict
 def test_question_survives_reopen_native_reply_is_idempotent_and_reanswer_conflicts(cp: Cp, me: Node, engine: str) -> None:
     with team_space(cp, me, engine) as (sid, emp):
         cid = new_chat(me, sid, emp)["id"]
-        tool = "AskUserQuestion" if engine == "claude" else "request_user_input"
+        tool = "AskUserQuestion" if engine == "claude" else "cindy__ask_user_question"
         rid = send(me, cid, f"必须调用原生 {tool} 向用户提问：选择颜色，选项 Red 和 Blue。"
                    "必须等待用户回答；不要代用户选择，不要改用文本问题。收到回答后只回复所选颜色。")["run_id"]
         read = lambda: must(team("GET", f"/chats/{cid}/interactions", me), "读交互")
@@ -261,10 +305,27 @@ def assistant_text(rows: list[dict[str, Any]], rid: str, engine: str) -> str:
     return "\n".join(texts)
 
 
-def anchor_from(rows: list[dict[str, Any]], engine: str, session_id: str,
-                kind: str = "user") -> dict[str, Any]:
-    """从公共原始根事件选消息；用户保留前一完成轮，助手保留自身完成轮。"""
+def anchor_from(rows: list[dict[str, Any]], engine: str, kind: str = "user") -> dict[str, Any]:
+    """从公共原始根事件选 session 和消息；用户保留前一轮，助手保留自身轮。"""
     assert kind in {"user", "assistant"}
+    root_users = [r for r in rows if r["direction"] == "outbound" and r["engine"] == engine
+                  and ((engine == "claude" and r["event"].get("type") == "user"
+                        and not r["event"].get("parent_tool_use_id"))
+                       or (engine == "codex" and r["event"].get("method") == "turn/start"))]
+    assert root_users, "原始事件缺少根用户消息"
+    run_id = root_users[-1]["run_id"]
+    if engine == "claude":
+        sessions = {r["event"]["session_id"] for r in rows if r["run_id"] == run_id
+                    and r["direction"] == "inbound" and not r["event"].get("parent_tool_use_id")
+                    and (r["event"].get("type") in {"assistant", "result"}
+                         or (r["event"].get("type") == "system" and r["event"].get("subtype") == "init"))
+                    and isinstance(r["event"].get("session_id"), str) and r["event"]["session_id"]}
+    else:
+        sessions = {r["event"]["params"]["threadId"] for r in root_users if r["run_id"] == run_id
+                    and isinstance(r["event"].get("params", {}).get("threadId"), str)
+                    and r["event"]["params"]["threadId"]}
+    assert len(sessions) == 1, f"原始事件必须提供唯一根 session: {sessions!r}"
+    session_id = sessions.pop()
     if engine == "claude":
         users = [r for r in rows if r["direction"] == "outbound"
                  and r["event"].get("type") == "user" and not r["event"].get("parent_tool_use_id")
@@ -322,9 +383,8 @@ def test_native_control_waits_for_node_ack_and_can_continue(cp: Cp, me: Node, en
         second = send(me, cid, "只回复 acc-control-second，不要调用工具。")["run_id"]
         wait_finished(me, cid, second)
         rows, before = replay(me, cid)
-        run = must(team("GET", f"/runs/{second}", me), "读原生 session")
         body = {"request_id": acc_name("control"), "expected_revision": before["revision"], "type": kind,
-                "anchor": anchor_from(rows, engine, run["session_id"], "user" if kind == "edit_resend" else "assistant")}
+                "anchor": anchor_from(rows, engine, "user" if kind == "edit_resend" else "assistant")}
         target = acc_name("fork") if kind == "fork" else cid
         if kind == "fork":
             body["target_chat_id"] = target

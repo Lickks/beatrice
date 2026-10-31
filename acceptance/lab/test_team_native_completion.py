@@ -94,8 +94,9 @@ def test_text_media_mapping_exact_utf8_and_active_content_stays_source(cp: Cp, m
         cid = new_chat(me, sid, emp, project_id=project)["id"]
         prefix = acc_name("media")
         text = "中文与 emoji 🐈\n" + acc_name("utf8") + "\n"
-        html = '<html><script>globalThis.accUnsafe=true</script><body>acc-source</body></html>'
-        svg = '<svg xmlns="http://www.w3.org/2000/svg" onload="globalThis.accUnsafe=true"/>'
+        # Write / apply_patch 都输入带终止 LF 的完整文本；发布与源文件仍逐字节比较。
+        html = '<html><script>globalThis.accUnsafe=true</script><body>acc-source</body></html>\n'
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" onload="globalThis.accUnsafe=true"/>\n'
         valid = {prefix + ".txt": text, prefix + ".html": html, prefix + ".svg": svg}
         png = prefix + ".png"
         png_base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
@@ -200,10 +201,9 @@ def test_turn_change_ack_bytes_state_conflicts_and_fork_isolation(cp: Cp, me: No
                 "action": action, "expected_state": expected})
             assert stale.status == 409, stale.body
         history, snapshot = replay(me, cid)
-        run = must(team("GET", f"/runs/{modified}", me), "读源session")
         target = acc_name("fork")
         command(me, cid, {"request_id": acc_name("fork-command"), "expected_revision": snapshot["revision"], "type": "fork",
-            "target_chat_id": target, "anchor": anchor_from(history, engine, run["session_id"], "assistant")})
+            "target_chat_id": target, "anchor": anchor_from(history, engine, "assistant")})
         target_states = change_states(me, target)
         assert target_states, "分支没有继承改动状态"
         inherited = next(s for s in reversed(target_states) if s["event"]["native_turn_id"] == event["native_turn_id"])
