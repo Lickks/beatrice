@@ -167,6 +167,8 @@ export interface OrcaInterAgentDispatcherDeps<TSessionMeta> {
     sessionId: string,
     meta: TSessionMeta,
   ) => Promise<AgentInputCreateOpts>;
+  ensureQueueRestored?: (sessionId: string) => Promise<boolean>;
+  reserveNextInput?: (sessionId: string, item: AgentInputQueuedMessage) => void;
   enqueueQueuedMessage: (sessionId: string, item: AgentInputQueuedMessage) => void;
   sendToSessionInternal: (
     params: OrcaInterAgentSendToSessionInternalParams,
@@ -195,6 +197,7 @@ interface QueuedOrcaInterAgentAcceptedCallback {
 
 /** Orca lead/worker 派发协调器，集中管理直发、排队、accepted 副作用和回滚生命周期。 */
 export interface OrcaInterAgentDispatcher {
+  reserveNextOrcaInterAgentMessage: (params: DispatchOrcaInterAgentMessageParams & { beforeReserve?: () => Promise<void>; onReserved?: () => void | Promise<void> }) => Promise<DispatchOrcaInterAgentMessageResult>;
   dispatchOrEnqueueOrcaInterAgentMessage: (
     params: DispatchOrcaInterAgentMessageParams,
   ) => Promise<DispatchOrcaInterAgentMessageResult>;
@@ -316,7 +319,10 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
     }
 
     const clientId = deps.createId();
-    const agentMessageText = formatAgentMessage(params.source, params.rawContent, params.workerId);
+    const senderLabel = params.source === 'worker' && params.workerId
+      ? await deps.resolveWorkerSenderLabel(params.workerId, params.senderLabel).catch(() => params.senderLabel)
+      : params.senderLabel;
+    const agentMessageText = formatAgentMessage(params.source, params.rawContent, params.workerId, senderLabel);
     const persistedContent = formatOrcaCommunicationMessage(params.source, params.rawContent);
     let acceptedDidRun = false;
     const runAccepted = async (): Promise<void> => {
@@ -362,14 +368,7 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
         : null,
     };
     // senderLabel 口径 = worker 的 role。包侧路径只有 workerId 可传, host 这里反查 role 覆盖。
-    const resolveSenderLabel = async (): Promise<string> => {
-      if (params.source !== 'worker' || !params.workerId) return params.senderLabel;
-      try {
-        return await deps.resolveWorkerSenderLabel(params.workerId, params.senderLabel);
-      } catch {
-        return params.senderLabel;
-      }
-    };
+    const resolveSenderLabel = async (): Promise<string> => senderLabel;
     let steerFallbackReason: OrcaSteerFallbackReason | undefined;
     // 请求了插话却落进队列时，回执必须说明原因；没请求插话时不带。
     const queuedSteerFallback = (): { steerFallbackReason?: OrcaSteerFallbackReason } =>
@@ -426,6 +425,7 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
             rawContent: params.rawContent,
             senderLabel: await resolveSenderLabel(),
             createOpts,
+            ...(imageFiles.length ? { files: imageFiles } : {}),
           });
           if (
             deps.getLiveSession(params.targetSessionId) === liveTurn &&
@@ -563,7 +563,36 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
     }
   };
 
+  const reserveNextOrcaInterAgentMessage: OrcaInterAgentDispatcher['reserveNextOrcaInterAgentMessage'] = async params => {
+    await params.beforeReserve?.();
+    const meta = await deps.getSessionMeta(params.targetSessionId);
+    await params.beforeReserve?.();
+    const row = await deps.getSessionRowSnapshot(params.targetSessionId);
+    await params.beforeReserve?.();
+    if (!meta || !row || row.status === 'archived' || row.status === 'deleted' || !deps.reserveNextInput) {
+      return { ok: false, dispatchOutcome: { ...createHostSendFailure('SEND_FAILED', 'target unavailable for reserved input'), source: params.meta.source, context: params.meta.context } };
+    }
+    const restored = await deps.ensureQueueRestored?.(params.targetSessionId);
+    await params.beforeReserve?.();
+    if (restored === false) {
+      return { ok: false, dispatchOutcome: { ...createHostSendFailure('SEND_FAILED', 'input queue restoration failed'), source: params.meta.source, context: params.meta.context } };
+    }
+    const createOpts = await deps.buildCreateOptsForQueuedSession(params.targetSessionId, meta);
+    await params.beforeReserve?.();
+    const senderLabel = params.source === 'worker' && params.workerId
+      ? await deps.resolveWorkerSenderLabel(params.workerId, params.senderLabel) : params.senderLabel;
+    await params.beforeReserve?.();
+    const clientId = deps.createId();
+    const item = buildQueuedOrcaInterAgentMessage({ clientId, agentMessageText: formatAgentMessage(params.source, params.rawContent, params.workerId), persistedContent: formatOrcaCommunicationMessage(params.source, params.rawContent), rawContent: params.rawContent, senderLabel, createOpts });
+    if (params.onAccepted) registerQueuedOrcaInterAgentAcceptedCallback(clientId, params.onAccepted, params.onAcceptedRollback, params.onAcceptedCommit);
+    try { deps.reserveNextInput(params.targetSessionId, item); }
+    catch (error) { discardQueuedOrcaInterAgentAcceptedCallback(clientId); throw error; }
+    await params.onReserved?.();
+    return { ok: true, mode: 'queued', clientId, dispatchOutcome: makeQueuedDispatchOutcome(params.meta.source), targetTitle: row.title, targetLastUserSendAt: row.userSendAt === null ? null : new Date(row.userSendAt).toISOString() };
+  };
+
   return {
+    reserveNextOrcaInterAgentMessage,
     dispatchOrEnqueueOrcaInterAgentMessage,
     registerQueuedOrcaInterAgentAcceptedCallback,
     runQueuedOrcaInterAgentAcceptedCallback,

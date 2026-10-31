@@ -17,6 +17,14 @@ function createDeps() {
 }
 
 describe('Orca worker control IPC handlers', () => {
+  it('rejects an untrusted renderer before parsing payloads or invoking services', async () => {
+    const harness = new IpcHarness();
+    const deps = { ...createDeps(), assertTrustedSender: vi.fn(() => { throw new Error('untrusted sender'); }) };
+    registerOrcaWorkerControlHandlers(harness, deps);
+    await expect(harness.invoke(MAKER_INVOKE.WORKER_IDLE, { leadSessionId: 'lead-1', workerId: 'worker-1' })).rejects.toThrow('untrusted sender');
+    await expect(harness.invoke(MAKER_INVOKE.WORKER_QUEUE_LIST, { leadSessionId: 'lead-1' })).rejects.toThrow('untrusted sender');
+    expect(deps.idleWorker).not.toHaveBeenCalled();
+  });
   it('rejects idle requests without leadSessionId before calling service', async () => {
     const harness = new IpcHarness();
     const deps = createDeps();

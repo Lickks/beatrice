@@ -10113,3 +10113,45 @@ describe('Goal input boundary', () => {
     expect(await gate.ensureGoalInputReady('goal-task')).toBe(true);
   });
 });
+
+
+describe('AgentInputCoordinator atomic collaboration controls', () => {
+  it('reserves replacement first without dispatch or releasing a paused queue', async () => {
+    const h = createHarness();
+    const sid = 'reserve-replacement';
+    await h.coordinator.ensureQueueRestored(sid);
+    h.coordinator.reserveNextInput(sid, makeItem('tail', 'old pending'));
+    h.coordinator.reserveNextInput(sid, makeItem('replacement', 'new task'));
+    expect(h.coordinator.getQueueControlSnapshot(sid).pendingQueue.map(row => row.clientId)).toEqual(['replacement', 'tail']);
+    await flush();
+    expect(h.sendToAgent).not.toHaveBeenCalled();
+    expect(h.persistQueueSnapshot.mock.calls.at(-1)?.[1].map(row => row.clientId)).toEqual(['replacement', 'tail']);
+  });
+
+  it('merges consecutive messages once, retaining earliest identity and settling only removed callbacks', async () => {
+    const h = createHarness();
+    const sid = 'merge-atomic';
+    await h.coordinator.ensureQueueRestored(sid);
+    h.setRunning(true);
+    for (const id of ['first', 'second', 'tail']) h.coordinator.enqueue(sid, makeItem(id, id));
+    const rows = h.coordinator.getQueueControlSnapshot(sid).pendingQueue;
+    const first = rows[0]!;
+    expect(h.coordinator.mergeQueuedMessages(sid, ['first', 'second'], { ...first, text: 'combined' }, rows.slice(0, 2))).toBe(true);
+    expect(h.coordinator.getQueueControlSnapshot(sid).pendingQueue.map(row => [row.clientId, row.text])).toEqual([['first', 'combined'], ['tail', 'tail']]);
+    expect(h.onDiscardedQueuedMessage.mock.calls.map(call => call[1].clientId)).toEqual(['second']);
+    expect(h.coordinator.getQueueControlSnapshot(sid).pendingQueue[0]?.hostAcceptedAtMs).toBe(first.hostAcceptedAtMs);
+  });
+
+  it('rejects a concurrent edit or non-consecutive selection without partial changes or callback settlement', () => {
+    const h = createHarness();
+    const sid = 'merge-cas';
+    h.setRunning(true);
+    for (const id of ['first', 'middle', 'last']) h.coordinator.enqueue(sid, makeItem(id, id));
+    const rows = h.coordinator.getQueueControlSnapshot(sid).pendingQueue;
+    h.coordinator.replaceQueuedMessage(sid, 'middle', makeItem('middle', 'edited'));
+    expect(h.coordinator.mergeQueuedMessages(sid, ['first', 'middle'], makeItem('first', 'merged'), rows.slice(0, 2))).toBe(false);
+    expect(h.coordinator.mergeQueuedMessages(sid, ['first', 'last'], makeItem('first', 'merged'))).toBe(false);
+    expect(h.coordinator.getQueueControlSnapshot(sid).pendingQueue.map(row => row.text)).toEqual(['first', 'edited', 'last']);
+    expect(h.onDiscardedQueuedMessage).not.toHaveBeenCalled();
+  });
+});

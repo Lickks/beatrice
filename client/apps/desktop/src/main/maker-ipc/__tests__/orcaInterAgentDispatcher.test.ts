@@ -111,6 +111,40 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+describe('reserved replacement input', () => {
+  const replacement = {
+    targetSessionId: 'target-session', rawContent: 'replacement', source: 'lead' as const,
+    senderLabel: 'Lead', workerId: 'worker-1', meta: { source: 'orca', context: 'interrupt' },
+  };
+
+  it('restores pending input before reserving and never dispatches the replacement directly', async () => {
+    const events: string[] = [];
+    const h = createHarness({
+      ensureQueueRestored: async () => { events.push('restore'); return true; },
+      reserveNextInput: (_sessionId, item) => { events.push('reserve'); expect(item.origin?.displayText).toBe('replacement'); },
+    });
+    await expect(h.dispatcher.reserveNextOrcaInterAgentMessage({ ...replacement,
+      onReserved: () => { events.push('reserved'); },
+    })).resolves.toMatchObject({ ok: true, mode: 'queued', clientId: 'client-1' });
+    expect(events).toEqual(['restore', 'reserve', 'reserved']);
+    expect(h.liveSession.send).not.toHaveBeenCalled();
+    expect(h.deps.sendToSessionInternal).not.toHaveBeenCalled();
+    expect(h.deps.enqueueQueuedMessage).not.toHaveBeenCalled();
+  });
+
+  it('does not reserve when queue restoration fails or authority is revoked during restoration', async () => {
+    let current = true;
+    const reserve = vi.fn();
+    const h = createHarness({ ensureQueueRestored: async () => false, reserveNextInput: reserve });
+    await expect(h.dispatcher.reserveNextOrcaInterAgentMessage(replacement)).resolves.toMatchObject({ ok: false });
+    h.deps.ensureQueueRestored = async () => { current = false; return true; };
+    await expect(h.dispatcher.reserveNextOrcaInterAgentMessage({ ...replacement,
+      beforeReserve: async () => { if (!current) throw new Error('revoked'); },
+    })).rejects.toThrow('revoked');
+    expect(reserve).not.toHaveBeenCalled();
+  });
+});
+
 describe('sender-chosen steering into an active turn', () => {
   const report = {
     targetSessionId: 'target-session', rawContent: 'Completed work', source: 'worker' as const,
@@ -128,6 +162,24 @@ describe('sender-chosen steering into an active turn', () => {
     });
     return { ...h, live, steer };
   }
+  it('includes resolved role and worker_id in the model-visible report', async () => {
+    const h = setup();
+    await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage(steerReport);
+    expect(h.steer.mock.calls[0]?.[1].text).toContain('role=reviewer');
+    expect(h.steer.mock.calls[0]?.[1].text).toContain('worker_id=worker-1');
+  });
+  it.each(['steered', 'queued'] as const)('preserves image files when steer is %s', async outcome => {
+    const h = setup(outcome);
+    h.deps.validateImageAttachments = async () => ({ ok: true, images: [
+      { path: 'C:\\image.png', name: 'image.png', ext: 'png', size: 12, mimeType: 'image/png' },
+    ] });
+    const result = await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({ ...steerReport, imagePaths: ['C:\\image.png'] });
+    expect(result).toMatchObject({ ok: true, mode: outcome });
+    expect(h.steer.mock.calls[0]?.[1].files).toEqual([expect.objectContaining({
+      path: 'C:\\image.png', mimeType: 'image/png', pathOrigin: 'desktop-host', category: 'image',
+    })]);
+    expect(h.deps.enqueueQueuedMessage).not.toHaveBeenCalled();
+  });
   it('uses same-turn delivery with Orca identity and never runs turn-start callbacks', async () => {
     const h = setup();
     const accepted = vi.fn();
@@ -699,7 +751,7 @@ describe('Orca lead/worker dispatcher', () => {
     });
     expect(h.queuedItems[0]).toMatchObject({
       clientId: 'client-1',
-      text: '[From Orca Worker]\nDone',
+      text: '[From Orca Worker]\n(Worker identity: worker_id=worker-1, role=Reviewer.)\nDone',
       persistedContent: '{"orcaSource":"worker","content":"Done"}',
       origin: {
         kind: 'orca',

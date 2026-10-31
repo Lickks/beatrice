@@ -3067,6 +3067,46 @@ export class AgentInputCoordinator {
     return true;
   }
 
+  /** Reserve the next input synchronously without waking drain before graceful stop is requested. */
+  reserveNextInput(sessionId: string, item: AgentInputQueuedMessage): AgentInputProjection {
+    const state = this.getState(sessionId);
+    if (this.isDuplicateEnqueueClientId(state, item.clientId)) return this.getProjection(sessionId);
+    item = stampHostAcceptedAt(captureOriginalSyntheticTrigger(item), state.clearBoundaryMs);
+    this.rememberEnqueuedClientId(state, item.clientId);
+    this.prependQueueHeadIfMissing(state, item);
+    if (state.credentialSwitchWait && state.credentialSwitchWait.clientId !== item.clientId) this.clearCredentialSwitchWait(state);
+    this.emit(sessionId);
+    // No immediate drain: stop's terminal boundary (or an explicit resume) owns the wakeup.
+    return this.getProjection(sessionId);
+  }
+
+  /** One synchronous compare-and-swap; retained identity and callbacks belong to the earliest row. */
+  mergeQueuedMessages(sessionId: string, clientIds: string[], next: AgentInputQueuedMessage, expectedEntries?: readonly AgentInputQueuedMessage[]): boolean {
+    const state = this.getState(sessionId);
+    if (clientIds.length < 2 || new Set(clientIds).size !== clientIds.length) return false;
+    const selected = state.pendingQueue.filter(entry => clientIds.includes(entry.clientId));
+    if (selected.length !== clientIds.length) return false;
+    const first = selected[0]!;
+    const start = state.pendingQueue.indexOf(first);
+    if (next.clientId !== first.clientId || next.chatMessage.clientId !== first.clientId) return false;
+    if (selected.some((entry, index) => state.pendingQueue[start + index] !== entry
+      || state.steeringQueueClientIds.includes(entry.clientId)
+      || state.queueEditLocks.includes(entry.clientId)
+      || state.recovery?.clientId === entry.clientId
+      || (expectedEntries && expectedEntries[index] !== entry))) return false;
+    const replacement = this.preserveRestoredQueueProvenance(first, { ...next, hostAcceptedAtMs: first.hostAcceptedAtMs });
+    state.pendingQueue = [...state.pendingQueue.slice(0, start), replacement, ...state.pendingQueue.slice(start + selected.length)];
+    const removedIds = new Set(selected.slice(1).map(entry => entry.clientId));
+    state.recentEnqueuedClientIds = state.recentEnqueuedClientIds.filter(id => !removedIds.has(id));
+    for (const entry of selected.slice(1)) {
+      this.removePendingCompactWaitClientId(state, entry.clientId);
+      this.deps.onDiscardedQueuedMessage?.(sessionId, entry);
+    }
+    this.emit(sessionId);
+    this.scheduleDrain(sessionId, 'queue-merged');
+    return true;
+  }
+
   move(sessionId: string, clientId: string, targetIndex: number): AgentInputProjection {
     const state = this.getState(sessionId);
     if (state.steeringQueueClientIds.includes(clientId)) return this.getProjection(sessionId);

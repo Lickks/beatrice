@@ -324,13 +324,15 @@ export async function addOrUpdateWorker(input: {
   role?: string;
   focused?: boolean;
   idleSince?: number | null;
-}): Promise<OrcaWorkerRecord> {
+}, assertCurrent?: () => Promise<void>): Promise<OrcaWorkerRecord> {
+  await assertCurrent?.();
   const team =
     input.teamId
       ? await getTeamById(input.teamId)
       : input.leadSessionId
         ? await createOrGetTeamForLead({ leadSessionId: input.leadSessionId })
         : null;
+  await assertCurrent?.();
   if (!team) {
     throwIpcError('INVALID_PARAMS', 'teamId or leadSessionId is required to add an Orca worker');
   }
@@ -340,6 +342,7 @@ export async function addOrUpdateWorker(input: {
   // clear-focus + select + upsert 需要原子性 —— DbClient.drizzle 是 worker-thread
   // 异步代理, 不支持同步 db.transaction, 故走命名事务在 worker 内一个事务里执行。
   // 可选字段为 undefined 表示 "保留 existing 当前值", 与原 drizzle 写法语义一致。
+  await assertCurrent?.();
   await getDbClient().tx('orca.upsertWorker', {
     id: input.id,
     teamId: team.id,
@@ -352,7 +355,9 @@ export async function addOrUpdateWorker(input: {
     idleSince: input.idleSince,
     now,
   });
+  await assertCurrent?.();
   await setSessionOrcaRole(input.sessionId, 'worker');
+  await assertCurrent?.();
   const workers = await listWorkersByLead(team.leadSessionId);
   const worker = workers.find((w) => w.id === input.id || w.sessionId === input.sessionId);
   if (!worker) throwIpcError('INTERNAL', `Orca worker ${input.id} was not found after save`);
@@ -486,8 +491,8 @@ export type OrcaWorkerIdentityUpdateResult =
 /** 更新 Worker 展示身份；执行引擎、模型和会话保持不变。 */
 export async function updateWorkerIdentity(input: {
   workerId: string;
-  role: string;
-  label: string | null;
+  role?: string;
+  label?: string | null;
 }): Promise<OrcaWorkerIdentityUpdateResult> {
   const db = getDbClient().drizzle;
   const [existing] = await db
@@ -497,17 +502,19 @@ export async function updateWorkerIdentity(input: {
     .limit(1);
   if (!existing) return { ok: false, errorCode: 'NOT_FOUND', message: 'worker not found' };
   try {
-    await db
+    const [updated] = await db
       .update(orcaWorkers)
-      .set({ role: input.role, label: input.label, updatedAt: Date.now() })
-      .where(eq(orcaWorkers.id, input.workerId));
+      .set({ ...(input.role !== undefined ? { role: input.role } : {}), ...(input.label !== undefined ? { label: input.label } : {}), updatedAt: Date.now() })
+      .where(eq(orcaWorkers.id, input.workerId))
+      .returning({ role: orcaWorkers.role, label: orcaWorkers.label });
+    if (!updated) return { ok: false, errorCode: 'NOT_FOUND', message: 'worker not found' };
+    return { ok: true, workerId: input.workerId, role: updated.role, label: updated.label };
   } catch (error) {
     if (error instanceof Error && error.message.includes('uniq_orca_workers_team_label')) {
       return { ok: false, errorCode: 'DUPLICATE_LABEL', message: 'label already used in this team' };
     }
     throw error;
   }
-  return { ok: true, workerId: input.workerId, role: input.role, label: input.label };
 }
 
 export async function updateWorkerStatus(

@@ -43,6 +43,41 @@ describe('orcaTeamStore', () => {
     rawDb = null;
   });
 
+  it('does not upsert a worker when authority expires while resolving its team', async () => {
+    const { addOrUpdateWorker } = await import('../orcaTeamStore.js');
+    const client = createTestDbClient();
+    setCurrentDbClient(client, 'test-user');
+    await seedOrcaWorkers(client);
+    const transaction = vi.spyOn(client, 'tx');
+    let checks = 0;
+    await expect(addOrUpdateWorker({ id: 'worker-1', teamId: 'team-1', sessionId: 'worker-session-1', role: 'changed' }, async () => {
+      if (++checks > 1) throw new Error('revoked');
+    })).rejects.toThrow('revoked');
+    expect(transaction).not.toHaveBeenCalled();
+    expect(await client.queryOne('SELECT role FROM orca_workers WHERE id = ?', ['worker-1']))
+      .toEqual({ role: 'developer' });
+  });
+
+  it('patches worker identity without clearing omitted fields and returns persisted values', async () => {
+    const { updateWorkerIdentity } = await import('../orcaTeamStore.js');
+    const client = createTestDbClient();
+    setCurrentDbClient(client, 'test-user');
+    await seedOrcaWorkers(client);
+    await client.exec('UPDATE orca_workers SET label = ? WHERE id = ?', ['review', 'worker-1']);
+
+    await expect(updateWorkerIdentity({ workerId: 'worker-1', role: 'reviewer' })).resolves.toEqual({
+      ok: true, workerId: 'worker-1', role: 'reviewer', label: 'review',
+    });
+    await expect(updateWorkerIdentity({ workerId: 'worker-1', label: null })).resolves.toEqual({
+      ok: true, workerId: 'worker-1', role: 'reviewer', label: null,
+    });
+    await expect(updateWorkerIdentity({ workerId: 'missing', role: 'reviewer' })).resolves.toMatchObject({
+      ok: false, errorCode: 'NOT_FOUND',
+    });
+    expect(await client.queryOne('SELECT role, label FROM orca_workers WHERE id = ?', ['worker-1']))
+      .toEqual({ role: 'reviewer', label: null });
+  });
+
   it('requires workerId and workerSessionId to match the same row when both are supplied', async () => {
     const { getWorkerLink } = await import('../orcaTeamStore.js');
     const client = createTestDbClient();

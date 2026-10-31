@@ -56,6 +56,7 @@ type BaseControlParams = {
   sessionId: string;
   queuedMessageId: string;
   authorize: SessionQueueAuthorization;
+  assertCurrent?: () => Promise<void>;
 };
 
 /**
@@ -69,6 +70,7 @@ export function createSessionQueueControlService(deps: SessionQueueControlDeps) 
     { ok: true; item: AgentInputQueuedMessage } | Exclude<SessionQueueControlResult, { ok: true }>
   > {
     const snapshot = await deps.getSnapshot(params.sessionId);
+    await params.assertCurrent?.();
     if (snapshot.consumingClientIds.includes(params.queuedMessageId)) {
       return consumingFailure(params.queuedMessageId);
     }
@@ -109,6 +111,7 @@ export function createSessionQueueControlService(deps: SessionQueueControlDeps) 
       }
       const resolved = await resolve(params);
       if (!resolved.ok) return resolved;
+      await params.assertCurrent?.();
       const next = params.rebuild(resolved.item, params.message);
       if (
         next.clientId !== params.queuedMessageId ||
@@ -123,15 +126,18 @@ export function createSessionQueueControlService(deps: SessionQueueControlDeps) 
       if (!deps.replaceQueuedMessage(params.sessionId, params.queuedMessageId, next)) {
         return classifyLostRace(params.sessionId, params.queuedMessageId);
       }
+      await params.assertCurrent?.();
       return { ok: true, queuedMessageId: params.queuedMessageId };
     },
 
     async cancel(params: BaseControlParams): Promise<SessionQueueControlResult> {
       const resolved = await resolve(params);
       if (!resolved.ok) return resolved;
+      await params.assertCurrent?.();
       if (!deps.removeQueuedMessage(params.sessionId, params.queuedMessageId)) {
         return classifyLostRace(params.sessionId, params.queuedMessageId);
       }
+      await params.assertCurrent?.();
       return { ok: true, queuedMessageId: params.queuedMessageId };
     },
 
@@ -139,7 +145,9 @@ export function createSessionQueueControlService(deps: SessionQueueControlDeps) 
     async steer(params: BaseControlParams): Promise<SessionQueueSteerResult> {
       const resolved = await resolve(params);
       if (!resolved.ok) return resolved;
+      await params.assertCurrent?.();
       const outcome = await deps.steerQueuedMessage(params.sessionId, params.queuedMessageId);
+      await params.assertCurrent?.();
       if (outcome.kind === 'gone') return classifyLostRace(params.sessionId, params.queuedMessageId);
       return outcome.kind === 'steered'
         ? { ok: true, queuedMessageId: params.queuedMessageId, delivery: 'steered' }
@@ -157,6 +165,7 @@ export function createSessionQueueControlService(deps: SessionQueueControlDeps) 
       }
       const resolved = await resolve(params);
       if (!resolved.ok) return resolved;
+      await params.assertCurrent?.();
       const position = deps.moveQueuedMessage(
         params.sessionId,
         params.queuedMessageId,
@@ -170,6 +179,7 @@ export function createSessionQueueControlService(deps: SessionQueueControlDeps) 
           message: `queued message ${params.queuedMessageId} is being edited and cannot be moved now`,
         };
       }
+      await params.assertCurrent?.();
       return { ok: true, queuedMessageId: params.queuedMessageId, position };
     },
   };

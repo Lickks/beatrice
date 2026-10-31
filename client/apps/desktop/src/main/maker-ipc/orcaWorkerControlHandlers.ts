@@ -22,14 +22,23 @@ export interface OrcaWorkerControlHandlerDeps {
   cancelWorkerQueuedMessage(params: { callerLeadSessionId: string; workerRef: string; queuedMessageId: string }): Promise<WorkerQueuedMessageControlResult>;
   steerWorkerQueuedMessage(params: { callerLeadSessionId: string; workerRef?: string; queuedMessageId: string }): Promise<SteerWorkerQueuedMessageResult>;
   moveWorkerQueuedMessage(params: { callerLeadSessionId: string; workerRef?: string; queuedMessageId: string; position: number }): Promise<MoveWorkerQueuedMessageResult>;
+  assertTrustedSender?(event: unknown): void;
   logInfo(message: string, fields?: Record<string, unknown>): void;
 }
 
 /** WORKER_IDLE / WORKER_ARCHIVE 只做 IPC 参数校验和错误码翻译，业务归属检查留在 OrcaTeamService。 */
 export function registerOrcaWorkerControlHandlers(
-  registry: IpcHandlerRegistry,
+  rawRegistry: IpcHandlerRegistry,
   deps: OrcaWorkerControlHandlerDeps,
 ): void {
+  const registry = {
+    handle(channel: string, handler: Parameters<IpcHandlerRegistry['handle']>[1]) {
+      rawRegistry.handle(channel, (event, ...args) => {
+        deps.assertTrustedSender?.(event);
+        return handler(event, ...args);
+      });
+    },
+  };
   const handleIdle = async (body: unknown, forcedExpectedStatus?: IdleWorkerExpectedStatus) => {
     const b = readWorkerControlPayload(body);
 

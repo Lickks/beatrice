@@ -283,6 +283,100 @@ function createDeps(overrides: Partial<OrcaTeamServiceDeps> = {}) {
   };
 }
 
+describe('OrcaTeamService complete collaboration controls', () => {
+  it('passes the current control guard into cold resume before dispatch', async () => {
+    const guard = vi.fn(async () => {});
+    const h = createDeps();
+    await h.service.sendToWorker({ callerLeadSessionId: 'lead-1', targetSessionId: 'worker-1', message: 'assignment' }, guard);
+    expect(h.deps.resumeWorkerSession).toHaveBeenCalledWith(expect.any(Object), expect.any(Object), guard);
+  });
+
+  it.each(['idleWorker', 'archiveWorker'] as const)('cancels background wakeups before %s mutates or closes a worker', async action => {
+    const events: string[] = [];
+    const h = createDeps({ cancelWorkerResume: () => { events.push('cancel'); },
+      markWorkerIdle: async () => { events.push('idle'); },
+      closeWorkerSession: async () => { events.push('close'); },
+      archiveWorkerSession: async () => { events.push('archive'); },
+    });
+    h.setWorker(createWorker({ status: 'done' }));
+    await expect(h.service[action]({ callerLeadSessionId: 'lead-1', workerId: 'worker-1' })).resolves.toMatchObject({ ok: true });
+    expect(events[0]).toBe('cancel');
+  });
+  it('returns complete busy/paused queue status including in-flight inspection rows', async () => {
+    const h = createDeps({ getSessionQueueSnapshot: async () => ({ pendingQueue: [], steeringClientIds: [], consumingClientIds: ['active'], isWorking: true, willQueue: true, queuePaused: true, inspectionMessages: [{ queuedMessageId: 'active', position: 0, source: 'lead', content: 'running input', consuming: true }] }) });
+    await expect(h.service.listWorkerQueuedMessages({ callerLeadSessionId: 'lead-1', workerRef: 'worker-1' })).resolves.toMatchObject({ status: 'idle', isWorking: true, willQueue: true, queuePaused: true, messages: [{ queuedMessageId: 'active', consuming: true }] });
+  });
+
+  it.each(['requested', 'unsupported', 'unconfirmed'] as const)('reserves replacement before stop and retains it when stop=%s', async stopOutcome => {
+    const events: string[] = [];
+    const h = createDeps();
+    h.deps.reserveWorkerMessage = vi.fn(async params => {
+      await params.beforeReserve?.();
+      events.push('reserved');
+      await params.onReserved?.();
+      return { ok: true, mode: 'queued', clientId: 'replacement', dispatchOutcome: { kind: 'queued', source: 'test', dispatched: false }, targetTitle: 'Worker', targetLastUserSendAt: null } as DispatchWorkerMessageResult;
+    });
+    h.deps.requestWorkerInterrupt = vi.fn(async () => { events.push('stop'); if (stopOutcome === 'unconfirmed') throw new Error('transport lost'); return { stopOutcome, queuePaused: false }; });
+    h.deps.getWorkerQueuePaused = () => false;
+    await expect(h.service.interruptWorker({ callerLeadSessionId: 'lead-1', targetSessionId: 'worker-1', message: 'replacement' })).resolves.toMatchObject({ ok: true, queuedMessageId: 'replacement', stopOutcome });
+    expect(events).toEqual(['reserved', 'stop']);
+    expect(h.deps.resumeWorkerSession).not.toHaveBeenCalled();
+    expect(h.deps.closeWorkerSession).not.toHaveBeenCalled();
+  });
+
+  it('activates the reserved replacement lifecycle only when its queued accepted callback runs', async () => {
+    const h = createDeps();
+    let callbacks: Parameters<NonNullable<OrcaTeamServiceDeps['reserveWorkerMessage']>>[0] | undefined;
+    h.deps.reserveWorkerMessage = vi.fn(async params => {
+      callbacks = params;
+      return { ok: true, mode: 'queued', clientId: 'replacement', dispatchOutcome: { kind: 'queued', source: 'test', dispatched: false }, targetTitle: 'Worker', targetLastUserSendAt: null };
+    });
+    h.deps.requestWorkerInterrupt = async () => ({ stopOutcome: 'requested', queuePaused: false });
+    await expect(h.service.interruptWorker({ callerLeadSessionId: 'lead-1', targetSessionId: 'worker-1', message: 'replacement' })).resolves.toMatchObject({ ok: true });
+    expect(h.deps.updateWorkerStatus).not.toHaveBeenCalled();
+    expect(callbacks?.onAccepted).toBeTypeOf('function');
+    await callbacks!.onAccepted!();
+    await callbacks!.onAcceptedCommit!();
+    expect(h.deps.updateWorkerStatus).toHaveBeenCalledWith('worker-1', 'running');
+    expect(h.service.hasPendingWorkerReports('lead-1')).toBe(true);
+  });
+
+  it('does not stop when reservation fails or authority expires before reservation', async () => {
+    const h = createDeps();
+    h.deps.reserveWorkerMessage = vi.fn(async params => { await params.beforeReserve?.(); throw new Error('reserve failed'); });
+    h.deps.requestWorkerInterrupt = vi.fn();
+    await expect(h.service.interruptWorker({ callerLeadSessionId: 'lead-1', targetSessionId: 'worker-1', message: 'replacement' })).resolves.toMatchObject({ ok: false });
+    expect(h.deps.requestWorkerInterrupt).not.toHaveBeenCalled();
+    await expect(h.service.interruptWorker({ callerLeadSessionId: 'lead-1', targetSessionId: 'worker-1', message: 'replacement' }, async () => { throw new Error('revoked'); })).rejects.toThrow('revoked');
+    expect(h.deps.requestWorkerInterrupt).not.toHaveBeenCalled();
+  });
+
+  it('updates only provided identity fields and permits clearing label', async () => {
+    const h = createDeps();
+    h.deps.updateWorkerIdentity = vi.fn(async patch => ({ ok: true, workerId: patch.workerId, role: patch.role ?? 'Researcher', label: patch.label === undefined ? 'research' : patch.label }));
+    await expect(h.service.updateWorker({ callerLeadSessionId: 'lead-1', workerId: 'worker-1', role: ' Reviewer ' })).resolves.toMatchObject({ ok: true, role: 'Reviewer', label: 'research' });
+    expect(h.deps.updateWorkerIdentity).toHaveBeenLastCalledWith({ workerId: 'worker-1', role: 'Reviewer' });
+    await h.service.updateWorker({ callerLeadSessionId: 'lead-1', workerId: 'worker-1', label: null });
+    expect(h.deps.updateWorkerIdentity).toHaveBeenLastCalledWith({ workerId: 'worker-1', label: null });
+  });
+
+  it('rejects queue merging without edits when persisted input cannot be restored', async () => {
+    const h = createDeps({ ensureWorkerQueueRestored: async () => false, mergeQueuedMessages: vi.fn() });
+    await expect(h.service.mergeWorkerQueuedMessages({ callerLeadSessionId: 'lead-1', workerRef: 'worker-1', queuedMessageIds: ['a', 'b'], message: 'merged' })).resolves.toMatchObject({ ok: false, errorCode: 'INTERNAL' });
+    expect(h.deps.mergeQueuedMessages).not.toHaveBeenCalled();
+    expect(h.deps.getSessionQueueSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('returns QUEUE_CHANGED without partial edits when atomic merge fails', async () => {
+    const h = createDeps();
+    h.deps.ensureWorkerQueueRestored = async () => true;
+    h.deps.mergeQueuedMessages = vi.fn(() => false);
+    await expect(h.service.mergeWorkerQueuedMessages({ callerLeadSessionId: 'lead-1', workerRef: 'worker-1', queuedMessageIds: ['a', 'b'], message: 'merged' })).resolves.toMatchObject({ ok: false, errorCode: 'QUEUE_CHANGED', messages: [] });
+    expect(h.deps.replaceQueuedMessage).not.toHaveBeenCalled();
+    expect(h.deps.removeQueuedMessage).not.toHaveBeenCalled();
+  });
+});
+
 describe('OrcaTeamService delivery and report races', () => {
   const task = { targetSessionId: 'worker-session-1', message: 'assignment A', dispatchMeta: { source: 'test', context: 'delivery-report' } };
 
@@ -512,6 +606,7 @@ describe('OrcaTeamService', () => {
         session: expect.objectContaining({ permissionMode: 'auto' }),
       }),
       expect.objectContaining({ workerSessionId: 'worker-session-1' }),
+      undefined,
     );
     expect(vi.mocked(deps.resumeWorkerSession).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(deps.dispatchWorkerMessage).mock.invocationCallOrder[0]!,
@@ -1562,7 +1657,7 @@ describe('OrcaTeamService', () => {
       message: 'worker worker-1 has queued input',
     });
 
-    expect(deps.markWorkerIdleIfStatus).toHaveBeenCalledWith('worker-1', 'done');
+    expect(deps.markWorkerIdleIfStatus).toHaveBeenCalledWith('worker-1', 'done', expect.any(Function));
     expect(deps.restoreWorkerDoneIfIdle).toHaveBeenCalledWith('worker-1');
     expect(deps.closeWorkerSessionIfIdle).not.toHaveBeenCalled();
     expect(deps.broadcastOrcaWorkerChanged).toHaveBeenCalledTimes(1);
@@ -1598,7 +1693,7 @@ describe('OrcaTeamService', () => {
       workerId: 'worker-1',
     });
 
-    expect(deps.markWorkerIdle).toHaveBeenCalledWith('worker-1');
+    expect(deps.markWorkerIdle).toHaveBeenCalledWith('worker-1', expect.any(Function));
     expect(calls).toEqual([
       'markWorkerIdle',
       'closeWorkerSession:worker-session-1',
