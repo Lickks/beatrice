@@ -55,6 +55,29 @@ function hardLimitFailure(hardLimit: number) {
 }
 
 describe('create_workers tool', () => {
+  it('returns actual directory and source metadata for each created worker', async () => {
+    const registry = setup(async ({ label }) => ({ ...created(1, 8), workingDir: `awb://project/${label}`, worktree: { path: `awb://project/${label}`, branch: label }, worktreeSource: { sourceBranch: 'main', source: 'memory', fallbackReason: 'source note' } }));
+    const result = parse(await registry.call('create_workers', { workers: [worker(1), worker(2)] }));
+    expect(result.results).toEqual(expect.arrayContaining([expect.objectContaining({ label: 'worker_1', working_dir: 'awb://project/worker_1', worktree: { path: 'awb://project/worker_1', branch: 'worker_1' }, worktree_source: { source_branch: 'main', source: 'memory', fallback_reason: 'source note' } })]));
+  });
+
+  it('preserves each project and worktree source in a batch', async () => {
+    const createWorker = vi.fn<CreateWorkerDeps['createWorker']>(async () => created(1, 8));
+    const registry = setup(createWorker);
+    const result = await registry.call('create_workers', {
+      workers: [
+        { ...worker(1), working_dir: 'awb://project/checkout', new_worktree: { name: 'acc-first' } },
+        { ...worker(2), working_dir: 'awb://other', new_worktree: { name: 'acc-second', source_branch: 'feature/source' } },
+      ],
+    });
+    expect(result.isError).toBeUndefined();
+    expect(createWorker).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      workingDir: 'awb://project/checkout', worktree: { name: 'acc-first' },
+    }));
+    expect(createWorker).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      workingDir: 'awb://other', worktree: { name: 'acc-second', sourceBranch: 'feature/source' },
+    }));
+  });
   it('routes multi-worker requests to one deterministic batch tool', () => {
     const createWorker = vi.fn<CreateWorkerDeps['createWorker']>();
     const registry = setup(createWorker);

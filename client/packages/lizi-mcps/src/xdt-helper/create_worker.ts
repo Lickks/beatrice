@@ -31,10 +31,15 @@ type CreateWorkerErrorCode =
 interface CreateWorkerSuccessData {
   workerId: string;
   workerSessionId: string;
+  workingDir?: string;
+  worktree?: { path: string; branch: string };
+  worktreeSource?: { sourceBranch: string; source: 'memory' | 'current' | 'explicit'; fallbackReason?: string };
   softLimitExceeded?: boolean;
   dispatched?: boolean;
   dispatchOutcome?: ControlDispatchOutcome;
   queuedMessageId?: string;
+  defaults?: { source: 'memory' | 'original-policy' | 'explicit'; fallbackReason?: string };
+  resolved?: { agent: ControlWorkerAgent; model: string; effort: string | null; fastMode: boolean; providerId: string | null };
 }
 
 export type CreateWorkerControlResult = ControlResult<CreateWorkerSuccessData, CreateWorkerErrorCode> & {
@@ -51,12 +56,14 @@ export interface CreateWorkerDeps {
   createWorker: (params: {
     leadSessionId: string;
     role: string;
-    agent: ControlWorkerAgent;
+    agent?: ControlWorkerAgent;
     model?: string;
     effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
     fast?: boolean;
     label: string;
     initialTask?: string;
+    workingDir?: string;
+    worktree?: { name: string; sourceBranch?: string };
   }) => Promise<CreateWorkerControlResult>;
 }
 
@@ -69,7 +76,8 @@ export const createWorkerSpecSchema = z.object({
     .describe('worker 角色: developer / reviewer / tester / merger 或自定义 string'),
   agent: z
     .enum(['claude-code', 'codex', 'pi'])
-    .describe('worker agent 类型'),
+    .optional()
+    .describe('可选，未指定时复用 Worker 面板最后提交的完整有效选择；无法确定时要求指定 agent'),
   model: z
     .string()
     .optional()
@@ -89,6 +97,13 @@ export const createWorkerSpecSchema = z.object({
     .max(32)
     .regex(WORKER_LABEL_PATTERN)
     .describe('worker 短标识, 1-32 chars, 只能含字母、数字、-、_, 同 workflow 内唯一'),
+  working_dir: z.string().trim().min(1).optional()
+    .describe('可选，Worker 的目标项目目录；不传使用 Lead 的目录'),
+  new_worktree: z.object({
+    name: z.string().trim().max(20).optional(),
+    source_branch: z.string().trim().min(1).optional(),
+  }).strict().optional()
+    .describe('可选，创建独立 worktree；同仓库默认跟随目标 checkout，source_branch 显式覆盖'),
   initial_task: z
     .string()
     .min(1)
@@ -116,7 +131,7 @@ const DESCRIPTION = [
   '',
   '参数:',
   '- role: worker 角色 (developer / reviewer / tester / merger 或自定义 string)',
-  '- agent: worker agent 类型 (codex / claude-code / pi)',
+  '- agent: 可选，worker agent 类型 (codex / claude-code / pi)；省略时复用面板最后提交的完整有效选择',
   '- model: 可选, worker 使用的模型 id; 不传走 host 端默认 fallback',
   '- effort: 可选, reasoning/thinking 强度 (low / medium / high / xhigh / max / ultra)。Codex: 映射 OpenAI reasoning effort(max/ultra 仅部分模型如 GPT-5.6 Sol 支持); Claude Code: 映射 extended thinking token 预算(无 ultra,自动降级为 max)。显式传入时必须匹配所选 model 能力；当前 worker 模型都不把 minimal 作为可选思考档。',
   '- fast: 可选 boolean, 是否给 worker 开启 Fast 模式 (更快输出)。用户明确说「fast / 快速 / 开/关 fast」时显式传。对 codex 与 pi worker 生效 (且需所选模型声明 supportsFastMode; 否则自动降级为关); claude-code worker 忽略此参数 (其 fast mode 在 agent 层为 no-op)。不传则继承默认 (New Maker 面板默认或 lead session 的 fastMode)。',
@@ -144,7 +159,7 @@ export function registerCreateWorkerTool(
     category: 'control',
     description: DESCRIPTION,
     inputShape: createWorkerSpecSchema.shape,
-    handler: async ({ role, agent, model, effort, fast, label, initial_task }) => {
+    handler: async ({ role, agent, model, effort, fast, label, initial_task, working_dir, new_worktree }) => {
       const ctx = deps.getSessionContext?.() ?? deps;
       if (!ctx.sessionId) {
         return errorPayload('LEAD_NOT_SUPPORTED', '当前 session 类型不支持作为 Lead。');
@@ -164,6 +179,11 @@ export function registerCreateWorkerTool(
         fast,
         label,
         initialTask: initial_task,
+        ...(working_dir ? { workingDir: working_dir } : {}),
+        ...(new_worktree ? { worktree: {
+          name: new_worktree.name ?? '',
+          ...(new_worktree.source_branch ? { sourceBranch: new_worktree.source_branch } : {}),
+        } } : {}),
       });
       if (!result.ok) {
         if (result.errorCode === 'HOST_NOT_READY') {
@@ -176,9 +196,18 @@ export function registerCreateWorkerTool(
       return okPayload({
         worker_id: result.workerId,
         worker_session_id: result.workerSessionId,
+        ...(result.workingDir !== undefined ? { working_dir: result.workingDir } : {}),
+        ...(result.worktree ? { worktree: result.worktree } : {}),
+        ...(result.worktreeSource ? { worktree_source: {
+          source_branch: result.worktreeSource.sourceBranch,
+          source: result.worktreeSource.source,
+          ...(result.worktreeSource.fallbackReason ? { fallback_reason: result.worktreeSource.fallbackReason } : {}),
+        } } : {}),
         role,
-        agent,
+        agent: result.resolved?.agent ?? agent,
         label,
+        ...(result.resolved ? { resolved: result.resolved } : {}),
+        ...(result.defaults ? { defaults: result.defaults } : {}),
         ...(result.dispatched !== undefined ? { dispatched: result.dispatched } : {}),
         ...(result.dispatchOutcome ? { dispatch_outcome: result.dispatchOutcome } : {}),
         ...(result.queuedMessageId ? { queued_message_id: result.queuedMessageId } : {}),

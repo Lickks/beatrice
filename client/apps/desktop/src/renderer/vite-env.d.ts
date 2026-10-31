@@ -2315,6 +2315,9 @@ interface ElectronAPI {
   /** Renderer localStorage workerCreationPrefs → main 内存镜像。 */
   syncWorkerCreationPrefs: (snapshot: {
     workerPermissionMode: 'auto' | 'bypassPermissions';
+    lastSelection: import('../shared/workerCreationSelection').WorkerCreationSelection | null;
+    dataOwnerId: string | null;
+    ownerGeneration: number;
   }) => void;
 
   /** 被控端 renderer → 自身 main:providerModelMemory 全量快照镜像(草稿列表行真实读源)。 */

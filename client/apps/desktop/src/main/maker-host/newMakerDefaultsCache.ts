@@ -1,3 +1,4 @@
+import { normalizeWorkerCreationSelection, type WorkerCreationSelection } from '../../shared/workerCreationSelection.js';
 import {
   DEFAULT_ORCA_WORKER_PERMISSION_MODE,
   resolveOrcaWorkerPermissionMode,
@@ -52,6 +53,19 @@ export interface WorkerCreationPrefsSnapshot {
 }
 
 let workerCreationPrefsCache: WorkerCreationPrefsSnapshot | null = null;
+let workerCreationSelection: WorkerCreationSelection | null = null;
+
+export function setWorkerCreationSelection(raw: unknown): void {
+  workerCreationSelection = normalizeWorkerCreationSelection(raw);
+}
+
+export function getWorkerCreationSelection(): WorkerCreationSelection | null {
+  return workerCreationSelection ? { ...workerCreationSelection } : null;
+}
+
+export function clearWorkerCreationSelectionCache(): void {
+  workerCreationSelection = null;
+}
 
 /**
  * providerModelMemory 全量快照镜像(renderer 经 SYNC_PROVIDER_MODEL_MEMORY 推)。

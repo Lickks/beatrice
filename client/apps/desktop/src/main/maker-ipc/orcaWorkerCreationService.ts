@@ -1,4 +1,7 @@
 import type { AgentKind } from '@cindy/maker-core';
+import { createWorkerWorktree, getWorkerOwnedWorktree, resolveWorkerWorktreeSourceSelection, type WorkerWorktreeSourceSelection } from './orcaWorkerProject.js';
+import type { WorkerCreationSelection } from '../../shared/workerCreationSelection.js';
+import { resolveWorkerCreationDefaults, type OrcaWorkerCreateRequest, type WorkerDefaultsResolution } from './orcaWorkerDefaults.js';
 import type { AuthStrategy } from '@cindy/model-providers';
 
 import { isCredentialModeSwitchBusyError } from '../maker-host/codex-credential-switch.js';
@@ -156,12 +159,16 @@ export type OrcaWorkerCreationResult =
       teamId: string;
       workerId: string;
       workerSessionId: string;
+      workingDir: string;
+      worktree?: { path: string; branch: string };
+      worktreeSource?: WorkerWorktreeSourceSelection;
       softLimitExceeded?: boolean;
       dispatched?: boolean;
       dispatchOutcome?: DispatchWorkerTaskResult['dispatchOutcome'];
       /** initial_task 入队(未直发)时回传:排队消息的可寻址句柄,供 lead 查看/修改/撤回。 */
       queuedMessageId?: string;
       limit?: OrcaWorkerLimitSnapshot;
+      defaults?: WorkerDefaultsResolution;
       resolved: {
         agent: AgentKind;
         model: string;
@@ -199,7 +206,7 @@ export interface OrcaWorkerCreateParams {
   /** 显式值用于本次创建；缺省读取全局 Worker 创建偏好。 */
   workerPermissionMode?: OrcaWorkerPermissionMode;
   /** 为 Worker 使用独立 worktree；baseRepo 取 Lead 当前工作目录。 */
-  worktree?: { name: string; sourceBranch: string };
+  worktree?: { name: string; sourceBranch?: string };
   workingDir?: string;
 }
 
@@ -217,10 +224,14 @@ export interface OrcaWorkerCreationDeps {
   readCollaborationSettings(): { workerSoftLimit: number; workerHardLimit: number };
   getLeadSessionRow(leadSessionId: string): Promise<OrcaLeadSessionSnapshot | null>;
   getWorkerDefaults(agent: AgentKind): OrcaWorkerDefaultsSnapshot;
+  getCreationSelection?: () => WorkerCreationSelection | null;
+  validateWorkerProject?: (directory: string, lead: OrcaLeadSessionSnapshot) => Promise<string>;
+  discardUnownedWorkerWorktree?: (sessionId: string) => Promise<void>;
   getWorkerPermissionMode(): OrcaWorkerPermissionMode;
   getAvailableModels(agent: AgentKind): OrcaWorkerModelCapabilities[];
   /** AWB Lead 用:该引擎在 Server 目录里的模型 id;读不到返回 null。 */
   getAwbCatalogModelIds(agent: AgentKind): Promise<string[] | null>;
+  getAwbCatalogModels?: (agent: AgentKind) => Promise<OrcaWorkerModelCapabilities[] | null>;
   /**
    * 从同一次 provider registry 读取构造 Worker 路由上下文。
    * availability 只保留已连接 provider 的最小视图；显式 model 的默认来源解析复用
@@ -280,8 +291,8 @@ export interface OrcaWorkerCreationDeps {
 
 /** Orca worker 创建服务，只负责创建既有 team 下的新 worker，不负责 team lifecycle。 */
 export interface OrcaWorkerCreationService {
-  createWorker(params: OrcaWorkerCreateParams): Promise<OrcaWorkerCreationResult>;
-  createWorkerInTeam(params: OrcaWorkerCreateInTeamParams): Promise<OrcaWorkerCreationResult>;
+  createWorker(params: OrcaWorkerCreateRequest): Promise<OrcaWorkerCreationResult>;
+  createWorkerInTeam(params: Omit<OrcaWorkerCreateInTeamParams, 'agent'> & OrcaWorkerCreateRequest): Promise<OrcaWorkerCreationResult>;
 }
 
 function toInternalFailure(err: unknown): Extract<OrcaWorkerCreationResult, { ok: false }> {
@@ -604,7 +615,7 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
     await deps.archiveWorkerSession(sessionId).catch(() => undefined);
   }
 
-  async function createWorker(params: OrcaWorkerCreateParams): Promise<OrcaWorkerCreationResult> {
+  async function createWorker(params: OrcaWorkerCreateRequest): Promise<OrcaWorkerCreationResult> {
     const team = await deps.getActiveTeamByLead(params.leadSessionId);
     if (!team) {
       return { ok: false, errorCode: 'NOT_FOUND', message: 'no active team for this lead' };
@@ -619,16 +630,17 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
     });
   }
 
-  async function createWorkerInTeam(params: OrcaWorkerCreateInTeamParams): Promise<OrcaWorkerCreationResult> {
-    const role = normalizeRequiredText(params.role, 'role');
+  async function createWorkerInTeam(input: Omit<OrcaWorkerCreateInTeamParams, 'agent'> & OrcaWorkerCreateRequest): Promise<OrcaWorkerCreationResult> {
+    // 先执行数量和重名准入，再读取目录或解析记忆。
+    const role = normalizeRequiredText(input.role, 'role');
     if (!role.ok) return { ok: false, errorCode: 'INVALID_PARAMS', message: role.message };
     if (role.value.length > 32) {
       return { ok: false, errorCode: 'INVALID_PARAMS', message: 'role must be 1-32 chars' };
     }
-    const label = normalizeOrcaWorkerLabel(params.label);
+    const label = normalizeOrcaWorkerLabel(input.label);
     if (!label.ok) return { ok: false, errorCode: 'INVALID_PARAMS', message: label.message };
 
-    const existing = await deps.listWorkersByLead(params.leadSessionId);
+    const existing = await deps.listWorkersByLead(input.leadSessionId);
     if (existing.some((worker) => worker.label?.toLowerCase() === label.value)) {
       return { ok: false, errorCode: 'DUPLICATE_LABEL', message: `label "${label.value}" already used in this team` };
     }
@@ -644,13 +656,29 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
       };
     }
 
+    const needsSelectionResolution = input.useCreationPrefs || input.agent === undefined;
+    const defaultsLead = needsSelectionResolution || isAwbProductModeEnabled()
+      ? await deps.getLeadSessionRow(input.leadSessionId) : null;
+    if ((needsSelectionResolution || isAwbProductModeEnabled()) && !defaultsLead) {
+      return { ok: false, errorCode: 'NOT_FOUND', message: `lead session ${input.leadSessionId} not found` };
+    }
+    const selection = defaultsLead
+      ? await resolveWorkerCreationDefaults(input, defaultsLead, deps)
+      : { ok: true as const, params: { ...input, agent: input.agent! }, defaults: { source: input.model !== undefined ? 'explicit' as const : 'original-policy' as const }, routing: undefined };
+    if (!selection.ok) return selection;
+    const params: OrcaWorkerCreateInTeamParams = { ...input, ...selection.params };
+    const withDefaults = async (result: Promise<OrcaWorkerCreationResult>): Promise<OrcaWorkerCreationResult> => {
+      const created = await result;
+      return created.ok ? { ...created, defaults: selection.defaults } : created;
+    };
+
     // 产品模式的 AWB / SSH 项目:模型只来自 Server 目录,本机供应商与路由在这里不适用。
     if (isAwbProductModeEnabled()) {
-      const awbLead = await deps.getLeadSessionRow(params.leadSessionId);
+      const awbLead = defaultsLead;
       if (awbLead && isAwbBackedSession(awbLead.workingDir, awbLead.remoteHostId)) {
         const awbResolved = await resolveAwbWorkerConfig(params, awbLead);
         if (!awbResolved.ok) return awbResolved;
-        return bootstrapWorker(params, role.value, label.value, settings, awbLead, awbResolved.config);
+        return withDefaults(bootstrapWorker(params, role.value, label.value, settings, awbLead, awbResolved.config));
       }
     }
 
@@ -662,7 +690,7 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
       typeof params.providerId === 'string' && params.providerId.trim().length > 0
         ? params.providerId.trim()
         : null;
-    const providerRouting = await deps.getProviderRoutingContext();
+    const providerRouting = selection.routing ?? await deps.getProviderRoutingContext();
     const providerAvailability = providerRouting.availability;
     const agentProviders = providerAvailability[params.agent] ?? [];
     const explicitModelResolution = params.model !== undefined
@@ -702,7 +730,7 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
       };
     }
 
-    const lead = await deps.getLeadSessionRow(params.leadSessionId);
+    const lead = defaultsLead ?? await deps.getLeadSessionRow(params.leadSessionId);
     if (!lead) {
       return { ok: false, errorCode: 'NOT_FOUND', message: `lead session ${params.leadSessionId} not found` };
     }
@@ -804,6 +832,7 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
               ? (inheritedDefaultProvider?.requiresExplicitRoute ? inheritedDefaultProvider.id : null)
               : resolvedConfig.providerId,
     };
+    if (selection.defaults.source === 'memory') resolved.fastMode = params.fast === true;
     // Fast 与 effort 都按**实际路由来源**自己的模型条目判定(显式来源、defaults 缓存
     // 来源、spawn 默认来源统一)—— getAvailableModels 是跨来源拍平清单(首来源 wins,
     // 且不含连接态),同 id 模型的 supportsFastMode / efforts 在不同来源可分叉:首来源
@@ -817,7 +846,7 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
     // 只有该来源确实带了 Fast 元数据才覆盖;无元数据(旧组装方)保留拍平解析。
     if (routeProvider?.fastModels) {
       const providerSupportsFast = routeProvider.fastModels.includes(resolved.model);
-      const requestedFast = agentConsumesExplicitFast(params.agent) && params.fast !== undefined
+      const requestedFast = (selection.defaults.source === 'memory' || agentConsumesExplicitFast(params.agent)) && params.fast !== undefined
         ? params.fast
         : (defaults.fastMode ?? !!lead.fastMode);
       resolved.fastMode = providerSupportsFast && requestedFast === true;
@@ -963,7 +992,7 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
         ),
       };
     }
-    return bootstrapWorker(params, role.value, label.value, settings, lead, resolved);
+    return withDefaults(bootstrapWorker(params, role.value, label.value, settings, lead, resolved));
   }
 
   /** 解析 AWB Lead 的 Worker 模型:Server 目录为准,本机供应商不参与。 */
@@ -1011,6 +1040,28 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
     lead: OrcaLeadSessionSnapshot,
     resolved: OrcaWorkerResolvedConfig,
   ): Promise<OrcaWorkerCreationResult> {
+    let targetDirectory = params.workingDir ?? lead.workingDir ?? '';
+    if (params.workingDir !== undefined) {
+      try {
+        if (!deps.validateWorkerProject) throw new Error('Worker project validation is unavailable');
+        targetDirectory = await deps.validateWorkerProject(params.workingDir, lead);
+      } catch (error) {
+        return { ok: false, errorCode: 'INVALID_PARAMS', message: error instanceof Error ? error.message : 'Worker project is unavailable' };
+      }
+    }
+    let worktreeSource: WorkerWorktreeSourceSelection | undefined;
+    if (params.worktree) {
+      try {
+        const source = await resolveWorkerWorktreeSourceSelection(
+          targetDirectory, params.worktree.sourceBranch,
+          undefined, lead.workingDir ?? undefined,
+        );
+        worktreeSource = source;
+        params.worktree = { ...params.worktree, sourceBranch: source.sourceBranch };
+      } catch (error) {
+        return { ok: false, errorCode: 'INVALID_PARAMS', message: error instanceof Error ? error.message : 'Worker source branch is unavailable' };
+      }
+    }
     const workerId = deps.createId();
     let reservation:
       | { ok: true; occupiedSlotsBefore: number }
@@ -1049,23 +1100,26 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
     }, Math.floor(ORCA_WORKER_CREATION_RESERVATION_LEASE_MS / 3));
     renewalTimer.unref?.();
 
+    let createdWorktreeSessionId: string | undefined;
+    let sessionBootstrapped = false;
     try {
       const workerSessionId = deps.createSessionId();
-      let workerWorkingDir = params.workingDir?.trim() || lead.workingDir || '';
+      let workerWorkingDir = targetDirectory;
       if (params.worktree) {
-        if (!deps.createWorktree || !workerWorkingDir || (lead.remoteHostId && !isAwbBackedSession(workerWorkingDir, lead.remoteHostId))) {
+        if (!workerWorkingDir || (lead.remoteHostId && !isAwbBackedSession(workerWorkingDir, lead.remoteHostId))) {
           return { ok: false, errorCode: 'INVALID_PARAMS', message: 'Worker worktree is unavailable for this project' };
         }
-        const worktreeResult = await deps.createWorktree({
-          sessionId: workerSessionId,
-          baseRepo: workerWorkingDir,
-          name: params.worktree.name,
-          sourceBranch: params.worktree.sourceBranch || 'HEAD',
-        });
-        if (!worktreeResult.ok) {
-          return { ok: false, errorCode: 'INVALID_PARAMS', message: worktreeResult.error?.message ?? 'Worker worktree creation failed' };
+        try {
+          createdWorktreeSessionId = workerSessionId;
+          workerWorkingDir = await createWorkerWorktree(
+            workerSessionId, workerWorkingDir, params.worktree.sourceBranch!, params.worktree.name,
+          );
+          if (deps.validateWorkerProject) {
+            workerWorkingDir = await deps.validateWorkerProject(workerWorkingDir, lead);
+          }
+        } catch (error) {
+          return { ok: false, errorCode: 'INVALID_PARAMS', message: error instanceof Error ? error.message : 'Worker worktree creation failed' };
         }
-        workerWorkingDir = worktreeResult.meta.path;
       }
       const workerVendorOptions = {
         orcaRole: 'worker' as const,
@@ -1103,6 +1157,7 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
         }
         const bootstrapped = await deps.bootstrapSession(workerOpts);
         workerSession = bootstrapped.session;
+        sessionBootstrapped = true;
       } catch (err) {
         return toInternalFailure(err);
       }
@@ -1146,6 +1201,11 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
         teamId: params.teamId,
         workerId,
         workerSessionId: workerSession.id,
+        workingDir: workerWorkingDir,
+        ...(params.worktree ? {
+          worktree: await getWorkerOwnedWorktree(workerSession.id),
+          worktreeSource,
+        } : {}),
         softLimitExceeded,
         limit: limitSnapshot(settings.workerHardLimit, reservation.occupiedSlotsBefore + 1),
         resolved: {
@@ -1159,8 +1219,14 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
         },
       };
     } finally {
-      clearInterval(renewalTimer);
-      await deps.releaseWorkerCreationReservation(workerId).catch(() => undefined);
+      try {
+        if (createdWorktreeSessionId && !sessionBootstrapped) {
+          await deps.discardUnownedWorkerWorktree?.(createdWorktreeSessionId);
+        }
+      } finally {
+        clearInterval(renewalTimer);
+        await deps.releaseWorkerCreationReservation(workerId).catch(() => undefined);
+      }
     }
   }
 

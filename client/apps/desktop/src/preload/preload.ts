@@ -2399,6 +2399,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Renderer localStorage workerCreationPrefs → main 内存镜像。 */
   syncWorkerCreationPrefs: (snapshot: {
     workerPermissionMode: 'auto' | 'bypassPermissions';
+    lastSelection: import('../shared/workerCreationSelection').WorkerCreationSelection | null;
+    dataOwnerId: string | null;
+    ownerGeneration: number;
   }): void => ipcRenderer.send('maker:sync-worker-creation-prefs', snapshot),
 
   /**

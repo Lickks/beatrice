@@ -1,6 +1,16 @@
 import type { AgentKind } from '@cindy/maker-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+const project = vi.hoisted(() => ({
+  resolveSource: vi.fn(async () => ({ sourceBranch: 'remembered', source: 'memory' })),
+  create: vi.fn(async () => '/repo/.worktrees/worker/subdir'),
+}));
+vi.mock('../orcaWorkerProject', () => ({
+  resolveWorkerWorktreeSourceSelection: project.resolveSource,
+  createWorkerWorktree: project.create,
+  getWorkerOwnedWorktree: vi.fn(async () => ({ path: '/repo/.worktrees/worker', branch: 'worker' })),
+}));
+
 const productMode = vi.hoisted(() => ({ on: false }));
 vi.mock('../../../shared/awbProductMode', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../shared/awbProductMode')>()),
@@ -99,6 +109,8 @@ function createDeps(overrides: Partial<OrcaWorkerCreationDeps> = {}) {
       remoteHostId: null,
     })),
     getWorkerDefaults: vi.fn(() => ({})),
+    validateWorkerProject: vi.fn(async (directory) => directory),
+    discardUnownedWorkerWorktree: vi.fn(async () => undefined),
     getWorkerPermissionMode: vi.fn(() => 'auto' as const),
     getAwbCatalogModelIds: vi.fn(async (): Promise<string[] | null> => null),
     getAvailableModels: vi.fn((agent: AgentKind) => (
@@ -194,6 +206,85 @@ function createDeps(overrides: Partial<OrcaWorkerCreationDeps> = {}) {
 
 describe('OrcaWorkerCreationService', () => {
   const workerStatus = (status: OrcaWorkerStatus): OrcaWorkerStatus => status;
+
+  it('uses the canonical project helper and keeps reservation around worktree creation', async () => {
+    project.resolveSource.mockClear();
+    project.create.mockClear();
+    const { service, deps } = createDeps();
+    const result = await service.createWorker({ leadSessionId: 'lead-1', agent: 'codex', role: 'developer', label: 'linked', workingDir: '/repo/linked/subdir', worktree: { name: '' } });
+    expect(result).toMatchObject({ ok: true, workingDir: '/repo/.worktrees/worker/subdir', worktree: { path: '/repo/.worktrees/worker', branch: 'worker' }, worktreeSource: { sourceBranch: 'remembered', source: 'memory' } });
+    expect(project.resolveSource).toHaveBeenCalledWith('/repo/linked/subdir', undefined, undefined, 'C:\\repo');
+    expect(project.create).toHaveBeenCalledWith(WORKER_SESSION_ID, '/repo/linked/subdir', 'remembered', '');
+    expect(deps.buildCreateOptsWithStderr).toHaveBeenCalledWith(expect.objectContaining({ workingDir: '/repo/.worktrees/worker/subdir' }));
+    expect(deps.reserveWorkerCreation).toHaveBeenCalledOnce();
+    expect(deps.releaseWorkerCreationReservation).toHaveBeenCalledOnce();
+    expect(project.resolveSource.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(deps.reserveWorkerCreation).mock.invocationCallOrder[0]);
+    expect(vi.mocked(deps.reserveWorkerCreation).mock.invocationCallOrder[0]).toBeLessThan(project.create.mock.invocationCallOrder[0]);
+  });
+
+  it('rejects an invalid target project before reservation or worktree effects', async () => {
+    const { service, deps } = createDeps({ validateWorkerProject: vi.fn(async () => { throw new Error('target project disabled'); }) });
+    expect(await service.createWorker({ leadSessionId: 'lead-1', agent: 'codex', role: 'developer', label: 'invalid-target', workingDir: '/disabled', worktree: { name: '' } })).toMatchObject({ ok: false, errorCode: 'INVALID_PARAMS', message: 'target project disabled' });
+    expect(deps.reserveWorkerCreation).not.toHaveBeenCalled();
+    expect(deps.bootstrapSession).not.toHaveBeenCalled();
+  });
+
+  it('discards an unowned worktree after bootstrap failure while still holding the reservation', async () => {
+    const { service, deps } = createDeps({ bootstrapSession: vi.fn(async () => { throw new Error('bootstrap failed'); }) });
+    expect(await service.createWorker({ leadSessionId: 'lead-1', agent: 'codex', role: 'developer', label: 'failed-tree', worktree: { name: '' } })).toMatchObject({ ok: false });
+    expect(deps.discardUnownedWorkerWorktree).toHaveBeenCalledWith(WORKER_SESSION_ID);
+    expect(vi.mocked(deps.discardUnownedWorkerWorktree!).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(deps.releaseWorkerCreationReservation).mock.invocationCallOrder[0]);
+  });
+
+  it('preserves a bootstrapped session worktree when later persistence fails', async () => {
+    const { service, deps } = createDeps({ addOrUpdateWorker: vi.fn(async () => { throw new Error('persist failed'); }) });
+    expect(await service.createWorker({ leadSessionId: 'lead-1', agent: 'codex', role: 'developer', label: 'persist-tree', worktree: { name: '' } })).toMatchObject({ ok: false });
+    expect(deps.discardUnownedWorkerWorktree).not.toHaveBeenCalled();
+    expect(deps.archiveWorkerSession).toHaveBeenCalled();
+  });
+
+  it('reuses the complete submitted selection, including a different agent and tuning', async () => {
+    const { service, deps } = createDeps({
+      getCreationSelection: () => ({ agent: 'claude-code', model: 'claude-sonnet-4-6', providerId: 'xd', agentDeviceId: null, effort: 'high', fast: false }),
+    });
+    const result = await service.createWorker({ leadSessionId: 'lead-1', role: 'reviewer', label: 'saved', useCreationPrefs: true });
+    expect(result).toMatchObject({ ok: true, defaults: { source: 'memory' }, resolved: { agent: 'claude-code', model: 'claude-sonnet-4-6', providerId: 'xd', effort: 'high', fastMode: false } });
+    expect(deps.reserveWorkerCreation).toHaveBeenCalledOnce();
+  });
+
+  it('keeps saved Claude Fast distinct from unrelated Lead/default Fast values', async () => {
+    const { service } = createDeps({
+      getCreationSelection: () => ({ agent: 'claude-code', model: 'claude-sonnet-4-6', providerId: 'xd', agentDeviceId: null, effort: 'high', fast: true }),
+      getAvailableModels: vi.fn(() => [{ id: 'claude-sonnet-4-6', efforts: ['high'], supportsFastMode: true }]),
+    });
+    expect(await service.createWorker({ leadSessionId: 'lead-1', role: 'reviewer', label: 'cc-fast', useCreationPrefs: true })).toMatchObject({ ok: true, defaults: { source: 'memory' }, resolved: { agent: 'claude-code', fastMode: true } });
+  });
+
+  it('drops the whole stale saved route and reports fallback for an explicitly chosen agent', async () => {
+    const { service } = createDeps({
+      getCreationSelection: () => ({ agent: 'codex', model: 'gpt-5.4', providerId: 'gone', agentDeviceId: null, effort: 'low', fast: true }),
+    });
+    const result = await service.createWorker({ leadSessionId: 'lead-1', role: 'reviewer', agent: 'codex', label: 'stale', useCreationPrefs: true });
+    expect(result).toMatchObject({ ok: true, defaults: { source: 'original-policy', fallbackReason: expect.stringContaining('unavailable') }, resolved: { model: 'gpt-5.5', effort: 'medium', fastMode: false } });
+  });
+
+  it('keeps explicit model and effort ahead of the submitted selection', async () => {
+    const { service } = createDeps({
+      getCreationSelection: () => ({ agent: 'claude-code', model: 'claude-sonnet-4-6', providerId: 'gone', agentDeviceId: null, effort: 'low', fast: true }),
+    });
+    expect(await service.createWorker({ leadSessionId: 'lead-1', role: 'reviewer', label: 'explicit', agent: 'codex', model: 'gpt-5.4', effort: 'xhigh', useCreationPrefs: true })).toMatchObject({ ok: true, defaults: { source: 'explicit' }, resolved: { agent: 'codex', model: 'gpt-5.4', effort: 'xhigh' } });
+  });
+
+  it('rejects duplicate labels before reading a saved selection or any catalog', async () => {
+    const { service, deps } = createDeps({
+      listWorkersByLead: vi.fn(async () => [{ id: 'existing', label: 'saved', status: 'idle' }]),
+      getCreationSelection: vi.fn(() => null),
+    });
+    expect(await service.createWorker({ leadSessionId: 'lead-1', role: 'reviewer', label: 'saved', useCreationPrefs: true })).toMatchObject({ ok: false, errorCode: 'DUPLICATE_LABEL' });
+    expect(deps.getCreationSelection).not.toHaveBeenCalled();
+    expect(deps.getProviderRoutingContext).not.toHaveBeenCalled();
+    expect(deps.getAwbCatalogModelIds).not.toHaveBeenCalled();
+  });
 
   it('returns NOT_FOUND without side effects when the lead has no active team', async () => {
     const { deps, service } = createDeps();
@@ -2438,6 +2529,34 @@ describe('AWB-backed lead in product mode', () => {
       providerId: null,
       orcaRole: 'worker',
     }));
+  });
+
+  it.each([
+    ['awb://demo', 'claude-code'], ['awb://demo', 'codex'],
+    ['ssh://web-1/srv/app', 'claude-code'], ['ssh://web-1/srv/app', 'codex'],
+  ] as const)('%s / %s: restores a submitted Server selection despite remoteHostId', async (workingDir, agent) => {
+    productMode.on = true;
+    const model = agent === 'codex' ? 'gpt-6-sol' : 'claude-sonnet-5-5';
+    const { service, deps } = createDeps({
+      getLeadSessionRow: awbLead(workingDir),
+      getCreationSelection: () => ({ agent, model, providerId: null, agentDeviceId: null, effort: 'low', fast: true }),
+      getAwbCatalogModels: vi.fn(async () => [{ id: model, efforts: ['low', 'high'], supportsFastMode: true }]),
+      getAwbCatalogModelIds: vi.fn(async () => [model]),
+      getProviderRoutingContext: noLocalProviders(),
+    });
+    expect(await service.createWorker({ leadSessionId: 'lead-1', role: 'reviewer', label: 'memory', useCreationPrefs: true })).toMatchObject({ ok: true, defaults: { source: 'memory' }, resolved: { agent, model, effort: 'low', fastMode: true, providerId: null } });
+    expect(deps.getProviderRoutingContext).not.toHaveBeenCalled();
+  });
+
+  it.each(['effort', 'fast'] as const)('drops an entire Server memory when saved %s is invalid', async (invalid) => {
+    productMode.on = true;
+    const { service } = createDeps({
+      getLeadSessionRow: awbLead('awb://demo', 'codex'),
+      getCreationSelection: () => ({ agent: 'codex', model: 'saved', providerId: null, agentDeviceId: null, effort: invalid === 'effort' ? 'ultra' : 'high', fast: invalid === 'fast' }),
+      getAwbCatalogModels: vi.fn(async () => [{ id: 'saved', efforts: ['high'], supportsFastMode: false }]),
+      getAwbCatalogModelIds: vi.fn(async () => ['fallback', 'saved']),
+    });
+    expect(await service.createWorker({ leadSessionId: 'lead-1', role: 'reviewer', label: 'invalid', agent: 'codex', useCreationPrefs: true })).toMatchObject({ ok: true, defaults: { source: 'original-policy', fallbackReason: expect.stringContaining('unavailable') }, resolved: { model: 'fallback', effort: null, fastMode: false } });
   });
 
   it('显式模型不在 Server 目录里时拒绝,并列出可选项', async () => {
