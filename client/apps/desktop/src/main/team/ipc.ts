@@ -158,7 +158,7 @@ export function registerTeamIpc(): void {
       const target = media?.path || input.path;
       return await readTeamConversationFile({ chatId: input.chatId, path: target });
     }
-    catch { return throwIpcError('INTERNAL', 'Unable to read Team conversation image'); }
+    catch { return throwIpcError('INTERNAL', 'Unable to read Team conversation file'); }
   });
 
   ipcMain.handle(TEAM_CONVERSATION_REPLAY_CHANNEL, async (event, raw: unknown) => {
