@@ -9,6 +9,7 @@ import {
   isKnownOrcaWorkerSession,
   markKnownOrcaWorkerSession,
   markManualInterrupt,
+  restoreManualInterrupt,
   ORCA_MANUAL_INTERRUPT_TTL_MS,
 } from '../orcaManualInterrupt';
 
@@ -34,6 +35,28 @@ describe('orcaManualInterrupt', () => {
     clearManualInterrupt('session-1');
 
     expect(getManualInterrupt('session-1', 1001)).toBeNull();
+  });
+
+  it('restores the same stop identity after a rejected dispatch without replacing a newer stop', () => {
+    const now = Date.now();
+    markManualInterrupt('session-1', 'input_stop', now);
+    const previous = getManualInterrupt('session-1', now)!;
+    clearManualInterrupt('session-1');
+
+    restoreManualInterrupt('session-1', previous);
+    expect(getManualInterrupt('session-1', now)).toBe(previous);
+
+    markManualInterrupt('session-1', 'abort_session', now + 1);
+    restoreManualInterrupt('session-1', previous);
+    expect(getManualInterrupt('session-1', now + 1)).toEqual({ markedAt: now + 1, reason: 'abort_session' });
+  });
+
+  it('does not restore an expired stop after a rejected dispatch', () => {
+    restoreManualInterrupt('session-1', {
+      markedAt: Date.now() - ORCA_MANUAL_INTERRUPT_TTL_MS - 1,
+      reason: 'input_stop',
+    });
+    expect(getManualInterrupt('session-1')).toBeNull();
   });
 
   it('expires stale marks with ttl cleanup', () => {

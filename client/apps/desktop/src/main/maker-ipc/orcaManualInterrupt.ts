@@ -36,6 +36,12 @@ export function clearManualInterrupt(sessionId: string): void {
   manualInterrupts.delete(sessionId);
 }
 
+export function restoreManualInterrupt(sessionId: string, mark: OrcaManualInterruptMark): void {
+  const now = Date.now();
+  if (now - mark.markedAt > ORCA_MANUAL_INTERRUPT_TTL_MS) return;
+  if (!getManualInterrupt(sessionId, now)) manualInterrupts.set(sessionId, mark);
+}
+
 export function clearExpiredManualInterrupts(now = Date.now()): number {
   let cleared = 0;
   for (const [sessionId, mark] of manualInterrupts) {
