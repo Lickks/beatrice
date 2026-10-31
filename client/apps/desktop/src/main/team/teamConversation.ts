@@ -6,7 +6,7 @@ import { detailTurnChangeSet, projectTurnChangeSet } from '../turn-change-set/pr
 import type { TurnChangeSetDetail, TurnChangeIncompleteReason } from '../../shared/turnChangeSet.js';
 import type { TeamConversationAnchor, TeamConversationEvent, TeamConversationMedia, TeamConversationReplayInput, TeamConversationReplayResult } from '../../shared/teamConversation.js';
 
-/** CP 私有聊天流的原始事件；只能由 main 的受控 HTTP 入口提供。 */
+/** CP 私有聊天流的原始事件；只能由 main 的受控 HTTP / SSE 入口提供。 */
 export interface TeamRawConversationEvent {
   chat_id: string;
   run_id: string;
@@ -59,10 +59,15 @@ interface ChatState {
   nativeTurnIds: Map<string, string>;
   textBlocks: Map<string, string>;
   turnChangeSets: Map<string, { seq: number; detail: TurnChangeSetDetail }>;
+  turnChangeStates: Map<string, { seq: number; recordId: string; digest: string; workspaceState: 'applied' | 'undone'; isReversible: boolean; incompleteReasons: TurnChangeIncompleteReason[] }>;
   userAnchors: Map<string, TeamConversationAnchor>;
   nativeSnapshots: Map<string, TeamConversationAnchor['fileSnapshot']>;
   epoch: number;
   queue: Promise<unknown>;
+  hydrated: boolean;
+  needsSync: boolean;
+  syncVersion: number;
+  pendingLive: number;
 }
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -88,6 +93,7 @@ export class TeamConversationReplayService {
     fetchPage: (chatId: string, afterSeq: number) => Promise<TeamRawConversationPage>;
     /** 包含账号和端点，不包含会随续期轮换的访问票。 */
     getScope: () => string;
+    preferCache?: boolean;
     clearMedia?: (chatId?: string) => void;
     resolveMedia?: (chatId: string, runId: string, items: NativeToolMedia[], mappings: readonly TeamConversationMedia[]) => Promise<ProcessMediaRef[]>;
   }) {}
@@ -98,14 +104,15 @@ export class TeamConversationReplayService {
     this.deps.clearMedia?.();
   }
 
-  replay(input: TeamConversationReplayInput): Promise<TeamConversationReplayResult> {
+  /** main-only hint: a caught-up caller still performs HTTP reconciliation. */
+  replay(input: TeamConversationReplayInput, options: { preferCache?: boolean } = {}): Promise<TeamConversationReplayResult> {
     const scope = this.deps.getScope();
     if (!scope) return Promise.reject(new Error('Team conversation requires a signed-in account'));
     if (scope !== this.scope) { this.dispose(); this.scope = scope; }
     let chat = this.chats.get(input.chatId);
     if (!chat) {
       chat = { adapter: this.deps.createAdapter(), cursor: 0, generation: '', revision: 0, highWatermark: 0,
-        events: [], anchors: [], media: [], runAnchors: new Map(), codexAnchors: new Map(), visibleRuns: new Map(), branchRevision: 0, resetSeq: 0, runs: new Set(), runSeqs: new Map(), results: new Map(), resultMedia: new Map(), knownTools: new Map(), toolNames: new Map(), nativeTurnIds: new Map(), textBlocks: new Map(), turnChangeSets: new Map(), userAnchors: new Map(), nativeSnapshots: new Map(), epoch: 0, queue: Promise.resolve() };
+        events: [], anchors: [], media: [], runAnchors: new Map(), codexAnchors: new Map(), visibleRuns: new Map(), branchRevision: 0, resetSeq: 0, runs: new Set(), runSeqs: new Map(), results: new Map(), resultMedia: new Map(), knownTools: new Map(), toolNames: new Map(), nativeTurnIds: new Map(), textBlocks: new Map(), turnChangeSets: new Map(), turnChangeStates: new Map(), userAnchors: new Map(), nativeSnapshots: new Map(), epoch: 0, queue: Promise.resolve(), hydrated: false, needsSync: true, syncVersion: 0, pendingLive: 0 };
       this.chats.set(input.chatId, chat);
     }
     const state = chat;
@@ -117,21 +124,27 @@ export class TeamConversationReplayService {
       let reset = !state.generation || after > state.cursor || (input.reset === true && requestedEpoch === state.epoch);
       let replaced = requestedEpoch !== state.epoch;
       try {
-        if (reset) { this.deps.clearMedia?.(input.chatId); this.clear(state); }
-        const page = await this.deps.fetchPage(input.chatId, state.cursor);
-        this.assertScope(scope, input.chatId, state);
-        this.validatePage(page, input.chatId);
-        if (state.generation && (page.generation !== state.generation || page.revision < state.revision ||
-            page.high_watermark < state.cursor || !this.isContiguous(state, page))) {
-          reset = true;
-          replaced = true;
-          this.deps.clearMedia?.(input.chatId);
-          this.clear(state);
-          await this.rebuild(input.chatId, state, scope);
-        } else if (reset) {
-          await this.rebuild(input.chatId, state, scope, page);
-        } else {
-          await this.consume(state, page, page.high_watermark);
+        const cached = (options.preferCache ?? this.deps.preferCache) === true && !reset && state.hydrated && !state.needsSync && after > 0 && after < state.cursor;
+        if (!cached) {
+          if (reset) { this.deps.clearMedia?.(input.chatId); this.clear(state); }
+          const syncVersion = state.syncVersion;
+          const page = await this.deps.fetchPage(input.chatId, state.cursor);
+          this.assertScope(scope, input.chatId, state);
+          this.validatePage(page, input.chatId);
+          if (state.generation && (page.generation !== state.generation || page.revision < state.revision ||
+              page.high_watermark < state.cursor || !this.isContiguous(state, page))) {
+            reset = true;
+            replaced = true;
+            this.deps.clearMedia?.(input.chatId);
+            this.clear(state);
+            await this.rebuild(input.chatId, state, scope);
+          } else if (reset) {
+            await this.rebuild(input.chatId, state, scope, page);
+          } else {
+            await this.consume(state, page, page.high_watermark);
+          }
+          state.hydrated = true;
+          state.needsSync = state.syncVersion !== syncVersion || state.cursor < state.highWatermark;
         }
         this.assertScope(scope, input.chatId, state);
         // 多窗口同时要求 reset 时，后到的窗口仍取完整快照，但不会再次喂入同一批事件。
@@ -144,12 +157,57 @@ export class TeamConversationReplayService {
           revision: state.revision, ...(reset ? { reset: true as const } : {}) };
       } catch (error) {
         // translator 可能已消费部分页；失败后整份丢弃，重试必须从完整边界开始。
-        this.clear(state);
+        if (scope === this.deps.getScope() && this.chats.get(input.chatId) === state) this.clear(state);
         throw error;
       }
     });
     state.queue = work.catch(() => undefined);
     return work;
+  }
+
+  /** The stream owns raw events; unopened/cold chats never retain them. */
+  acceptLive(value: unknown): Promise<void> {
+    if (!record(value) || typeof value.chat_id !== 'string') return Promise.resolve();
+    const scope = this.deps.getScope();
+    if (!scope || scope !== this.scope) return Promise.resolve();
+    const state = this.chats.get(value.chat_id);
+    if (!state) return Promise.resolve();
+    // Bound both cold hydration and slow async media projection. HTTP owns anything dropped here.
+    if (!state.hydrated || state.needsSync || state.pendingLive >= 200) {
+      state.needsSync = true; state.syncVersion++;
+      return Promise.resolve();
+    }
+    const raw = value as unknown as TeamRawConversationEvent;
+    const epoch = state.epoch;
+    state.pendingLive++;
+    const work = state.queue.then(async () => {
+      this.assertScope(scope, raw.chat_id, state);
+      if (state.epoch !== epoch || !state.hydrated || state.needsSync) {
+        state.needsSync = true; state.syncVersion++;
+        return;
+      }
+      const page: TeamRawConversationPage = { events: [raw], next_cursor: raw.seq, high_watermark: raw.seq,
+        generation: raw.generation, revision: state.revision };
+      this.validatePage(page, raw.chat_id);
+      if (raw.generation !== state.generation) { state.needsSync = true; state.syncVersion++; return; }
+      if (raw.seq <= state.cursor) return;
+      if (!this.isContiguous(state, page)) { state.needsSync = true; state.syncVersion++; return; }
+      await this.consume(state, page, raw.seq);
+      this.assertScope(scope, raw.chat_id, state);
+    }).catch(() => {
+      // Never publish a partially consumed projection; the next replay rebuilds it over HTTP.
+      if (scope === this.deps.getScope() && this.chats.get(raw.chat_id) === state) {
+        this.clear(state);
+        state.syncVersion++;
+      }
+    }).finally(() => { state.pendingLive--; });
+    state.queue = work;
+    return work;
+  }
+
+  /** Called synchronously when an SSE connection loses continuity. */
+  invalidateLive(): void {
+    for (const state of this.chats.values()) { state.needsSync = true; state.syncVersion++; }
   }
 
   private assertScope(scope: string, chatId: string, state: ChatState): void {
@@ -158,8 +216,9 @@ export class TeamConversationReplayService {
 
   private clear(state: ChatState): void {
     state.adapter.reset();
+    state.hydrated = false; state.needsSync = true;
     state.cursor = 0; state.generation = ''; state.revision = 0; state.highWatermark = 0; state.resetSeq = 0;
-    state.turnChangeSets.clear(); state.userAnchors.clear(); state.nativeSnapshots.clear();
+    state.turnChangeSets.clear(); state.turnChangeStates.clear(); state.userAnchors.clear(); state.nativeSnapshots.clear();
     state.events = []; state.anchors = []; state.media = []; state.runAnchors.clear(); state.codexAnchors.clear(); state.visibleRuns.clear(); state.runs.clear(); state.runSeqs.clear(); state.results.clear(); state.resultMedia.clear(); state.knownTools.clear(); state.toolNames.clear(); state.nativeTurnIds.clear(); state.textBlocks.clear(); state.epoch++;
   }
 
@@ -224,6 +283,12 @@ export class TeamConversationReplayService {
         state.anchors = state.anchors.filter(anchor => keep(anchor.seq));
         state.media = state.media.filter(media => keep(media.seq));
         for (const [id, value] of state.turnChangeSets) if (!keep(value.seq)) state.turnChangeSets.delete(id);
+        for (const [id, value] of state.turnChangeStates) if (!keep(value.seq)) state.turnChangeStates.delete(id);
+        for (const [id, value] of state.turnChangeSets) {
+          const authorization = state.turnChangeStates.get(id);
+          value.detail = { ...value.detail, workspaceState: authorization?.workspaceState ?? 'applied',
+            isReversible: authorization?.isReversible === true };
+        }
         for (const [id, anchor] of state.userAnchors) if (!keep(anchor.seq)) state.userAnchors.delete(id);
         state.nativeSnapshots.clear();
         for (const [runId, seq] of state.visibleRuns) {
@@ -242,6 +307,11 @@ export class TeamConversationReplayService {
             (!path && (typeof blob_id !== 'string' || !blob_id))) throw new Error('Invalid Team media event');
         state.media.push({ runId: raw.run_id, seq: raw.seq, sourcePath: source_path, path, mime,
           ...(typeof blob_id === 'string' && blob_id ? { blobId: blob_id } : {}) });
+        state.cursor = raw.seq; state.runSeqs.set(raw.run_id, raw.run_seq);
+        continue;
+      }
+      if (raw.event.type === 'team_turn_change_state') {
+        this.captureTurnChangeState(state, raw);
         state.cursor = raw.seq; state.runSeqs.set(raw.run_id, raw.run_seq);
         continue;
       }
@@ -310,21 +380,58 @@ export class TeamConversationReplayService {
     }
   }
 
+  private turnChangeId(raw: TeamRawConversationEvent, turnId: string): string {
+    return `team:${raw.chat_id}:${raw.generation}:${raw.run_id}:changes:${turnId}`;
+  }
+
+  private captureTurnChangeState(state: ChatState, raw: TeamRawConversationEvent): void {
+    const data = raw.event;
+    if (raw.direction !== 'inbound' || typeof data.native_turn_id !== 'string' || !data.native_turn_id ||
+        typeof data.record_id !== 'string' || !data.record_id || typeof data.digest !== 'string' || !data.digest ||
+        (data.workspace_state !== 'applied' && data.workspace_state !== 'undone') || typeof data.is_reversible !== 'boolean' ||
+        !Array.isArray(data.incomplete_reasons)) throw new Error('Invalid Team turn change state');
+    const id = this.turnChangeId(raw, data.native_turn_id);
+    const current = state.turnChangeStates.get(id);
+    // A command updates the registered record; an alias must first register its own identity.
+    if (data.command_id !== undefined && (typeof data.command_id !== 'string' || !data.command_id ||
+        !current || current.recordId !== data.record_id || current.digest !== data.digest)) {
+      throw new Error('Unregistered Team turn change state');
+    }
+    const authorization = { seq: raw.seq, recordId: data.record_id, digest: data.digest,
+      workspaceState: data.workspace_state, isReversible: data.is_reversible,
+      incompleteReasons: this.turnChangeReasons(data.incomplete_reasons) };
+    state.turnChangeStates.set(id, authorization);
+    const value = state.turnChangeSets.get(id);
+    if (value) {
+      const incompleteReasons = [...new Set([...value.detail.incompleteReasons, ...authorization.incompleteReasons])];
+      value.detail = { ...value.detail, workspaceState: authorization.workspaceState,
+        isReversible: authorization.isReversible, incompleteReasons,
+        state: incompleteReasons.length ? 'partial' : value.detail.state };
+    }
+  }
+
+  private turnChangeReasons(values: unknown): TurnChangeIncompleteReason[] {
+    const known = new Set<TurnChangeIncompleteReason>(['opaque-tool', 'outside-workspace', 'remote-session', 'file-too-large',
+      'binary-file', 'sensitive-file', 'read-failed', 'diff-too-large', 'provider-diff-conflict', 'turn-failed', 'concurrent-workspace']);
+    return Array.isArray(values) ? values.filter((value): value is TurnChangeIncompleteReason =>
+      typeof value === 'string' && known.has(value as TurnChangeIncompleteReason)) : [];
+  }
+
   private captureTurnChanges(state: ChatState, raw: TeamRawConversationEvent, data: Record<string, unknown>, provider: 'codex' | 'claude-code'): void {
     const turnId = provider === 'codex' ? data.turnId : data.native_turn_id;
     if (typeof turnId !== 'string' || !turnId || typeof data.diff !== 'string' || typeof data.cwd !== 'string' || !data.cwd) return;
-    const id = `team:${raw.chat_id}:${raw.generation}:${raw.run_id}:changes:${turnId}`;
-    const knownReasons = new Set<TurnChangeIncompleteReason>(['opaque-tool', 'outside-workspace', 'remote-session', 'file-too-large',
-      'binary-file', 'sensitive-file', 'read-failed', 'diff-too-large', 'provider-diff-conflict', 'turn-failed', 'concurrent-workspace']);
-    const reasons = Array.isArray(data.incompleteReasons) ? data.incompleteReasons.filter((value): value is TurnChangeIncompleteReason =>
-      typeof value === 'string' && knownReasons.has(value as TurnChangeIncompleteReason)) : [];
+    const id = this.turnChangeId(raw, turnId);
+    const authorization = state.turnChangeStates.get(id);
+    const reasons = this.turnChangeReasons(data.incompleteReasons);
+    for (const reason of authorization?.incompleteReasons ?? []) if (!reasons.includes(reason)) reasons.push(reason);
     if (data.isComplete === false && !reasons.includes('provider-diff-conflict')) reasons.push('provider-diff-conflict');
     if (data.hasOpaqueWrite === true && !reasons.includes('opaque-tool')) reasons.push('opaque-tool');
     const previous = state.turnChangeSets.get(id)?.detail;
     const value = projectTurnChangeSet({ id, sessionId: raw.chat_id, anchorClientId: raw.run_id, provider,
       providerTurnId: turnId, cwd: data.cwd, unifiedDiff: data.diff, incompleteReasons: reasons,
       createdAt: previous?.createdAt ?? Date.parse(raw.created_at), completedAt: Date.parse(raw.created_at), terminalState: 'complete' }, 'posix');
-    state.turnChangeSets.set(id, { seq: raw.seq, detail: { ...detailTurnChangeSet(value, 'applied', false), anchorRunId: raw.run_id } });
+    state.turnChangeSets.set(id, { seq: raw.seq, detail: { ...detailTurnChangeSet(value,
+      authorization?.workspaceState ?? 'applied', authorization?.isReversible === true), anchorRunId: raw.run_id } });
   }
 
   private captureNativeTurn(state: ChatState, raw: TeamRawConversationEvent): void {

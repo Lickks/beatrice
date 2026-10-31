@@ -7,6 +7,7 @@ import { teamRequest } from './teamHttp.js';
 /** 单个 main 进程共用的 Team 投影；身份和权限仍由 CP 每次请求裁决。 */
 export const teamConversationReplay = new TeamConversationReplayService({
   createAdapter: createTeamEngineAdapter,
+  preferCache: true,
   resolveMedia: resolveTeamToolProcessMedia,
   clearMedia: clearTeamConversationMedia,
   fetchPage: (chatId, afterSeq) => teamRequest('GET',

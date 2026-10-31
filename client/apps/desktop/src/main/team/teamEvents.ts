@@ -15,6 +15,7 @@ import { BrowserWindow } from 'electron';
 import { refreshAwbSession } from '../awb/controlPlane.js';
 import { onAwbSessionCredentialsChanged, readAwbSessionCredentials } from '../awb/store.js';
 import { currentTeamEndpoint } from './teamHttp.js';
+import { teamConversationReplay } from './teamConversationRuntime.js';
 
 export const TEAM_EVENT_CHANNEL = 'team:event';
 
@@ -38,6 +39,14 @@ function broadcast(frame: Frame): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) win.webContents.send(TEAM_EVENT_CHANNEL, safe);
   }
+}
+
+/** The same main cache is populated before any window can request its notified cursor. */
+export async function projectTeamEngineFrame(frame: Frame, isCurrent: () => boolean = () => true): Promise<void> {
+  if (!isCurrent()) return;
+  const payload = frame.payload && typeof frame.payload === 'object' ? frame.payload as Frame : frame;
+  await teamConversationReplay.acceptLive(payload);
+  if (isCurrent()) broadcast(frame);
 }
 
 /** 解析 SSE 文本流；纯函数，便于单测。返回剩余未完成的缓冲。 */
@@ -83,6 +92,7 @@ class TeamEventStream {
 
   private reconnect(delayMs: number): void {
     this.needsReset = true;
+    teamConversationReplay.invalidateLive();
     this.generation += 1;
     this.req?.destroy();
     this.req = null;
@@ -129,12 +139,16 @@ class TeamEventStream {
       res.setEncoding('utf8');
       res.on('data', (chunk: string) => {
         buffer = parseSseChunk(buffer + chunk, (frame) => {
+          if (gen !== this.generation) return;
           if (frame.type === 'ready') {
             if (this.needsReset) broadcast({ type: 'reset' });
             this.needsReset = false;
             return;
           }
-          broadcast(frame);
+          if (frame.type === 'reset') teamConversationReplay.invalidateLive();
+          if (frame.type === 'chat:engine_event') {
+            void projectTeamEngineFrame(frame, () => gen === this.generation);
+          } else broadcast(frame);
         });
       });
       res.on('end', () => this.scheduleRetry(gen));

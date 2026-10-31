@@ -399,6 +399,63 @@ describe('Team replay boundary', () => {
     expect(result.anchors.find(anchor => anchor.clientId === orphan.persistId)).toMatchObject({ assistantUuid: 'A', kind: 'assistant' });
   });
 
+  it.each(['claude', 'codex'] as const)('production %s turn变更仅匹配节点record授权，状态先后顺序都保持冷回放一致', async engine => {
+    const diff = 'diff --git a/file.ts b/file.ts\n--- a/file.ts\n+++ b/file.ts\n@@ -1 +1 @@\n-old\n+new\n';
+    const diffEvent = (turn: string) => engine === 'claude'
+      ? { type: 'team_turn_change_set', native_turn_id: turn, cwd: '/work', diff, isComplete: true }
+      : { method: 'turn/diff/updated', params: { threadId: 'thread', turnId: turn, diff } };
+    // Codex uses the actual adapter's root thread / cwd metadata before its turn diff.
+    const start = engine === 'codex' ? { method: 'thread/started', params: { thread: { id: 'thread', cwd: '/work' } } }
+      : { type: 'team_run_started' };
+    const state = (turn: string, workspace: 'applied' | 'undone', enabled: boolean, command = false) => ({
+      type: 'team_turn_change_state', native_turn_id: turn, record_id: `record-${turn}`, digest: `digest-${turn}`,
+      workspace_state: workspace, is_reversible: enabled, incomplete_reasons: [], ...(command ? { command_id: 'command' } : {}),
+    });
+    const rows = [raw(1, start, { engine }), raw(2, state('first', 'applied', true), { engine }),
+      raw(3, diffEvent('first'), { engine }), raw(4, diffEvent('second'), { engine }),
+      raw(5, state('second', 'applied', false), { engine }), raw(6, state('first', 'undone', true, true), { engine })];
+    const fetchPage = vi.fn(async () => page(rows.slice(0, 4)));
+    const service = new TeamConversationReplayService({ createAdapter: createTeamEngineAdapter, fetchPage, getScope: () => 'account', preferCache: true });
+    const initial = await service.replay({ chatId: 'chat' });
+    expect(initial.turnChangeSets.find(value => value.providerTurnId === 'first')).toMatchObject({ anchorRunId: 'run', isReversible: true, workspaceState: 'applied' });
+    expect(initial.turnChangeSets.find(value => value.providerTurnId === 'second')?.isReversible).toBe(false);
+    await service.acceptLive(rows[4]);
+    await service.acceptLive(rows[5]);
+    const live = await service.replay({ chatId: 'chat', afterSeq: 4 });
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    expect(live.turnChangeSets.find(value => value.providerTurnId === 'first')).toMatchObject({ isReversible: true, workspaceState: 'undone' });
+    expect(live.turnChangeSets.find(value => value.providerTurnId === 'second')?.isReversible).toBe(false);
+    const cold = new TeamConversationReplayService({ createAdapter: createTeamEngineAdapter, fetchPage: async () => page(rows), getScope: () => 'account' });
+    expect((await cold.replay({ chatId: 'chat' })).turnChangeSets).toEqual(live.turnChangeSets);
+    service.dispose(); cold.dispose();
+  });
+
+  it('production 节点不完整原因先于或晚于diff都投影partial', async () => {
+    const diff = { type: 'team_turn_change_set', native_turn_id: 'turn', cwd: '/work',
+      diff: 'diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new\n' };
+    const status = { type: 'team_turn_change_state', native_turn_id: 'turn', record_id: 'record', digest: 'digest',
+      workspace_state: 'applied', is_reversible: false, incomplete_reasons: ['concurrent-workspace'] };
+    for (const events of [[status, diff], [diff, status]]) {
+      const h = harness([page(events.map((event, index) => raw(index + 1, event)))]);
+      expect((await h.service.replay({ chatId: 'chat' })).turnChangeSets[0]).toMatchObject({
+        state: 'partial', incompleteReasons: ['concurrent-workspace'], isReversible: false,
+      });
+    }
+  });
+
+  it('production turn变更拒绝跨run授权、outbound伪状态和缺少record/digest的状态', async () => {
+    const diff = { type: 'team_turn_change_set', native_turn_id: 'turn', cwd: '/work',
+      diff: 'diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new\n' };
+    const status = { type: 'team_turn_change_state', native_turn_id: 'turn', record_id: 'record', digest: 'digest',
+      workspace_state: 'applied', is_reversible: true, incomplete_reasons: [] };
+    const h = harness([page([raw(1, diff), raw(2, status, { run_id: 'other', run_seq: 1 })])]);
+    expect((await h.service.replay({ chatId: 'chat' })).turnChangeSets[0].isReversible).toBe(false);
+    for (const invalid of [raw(1, status, { direction: 'outbound' }), raw(1, { ...status, record_id: '' }),
+      raw(1, { ...status, digest: '' }), raw(1, { ...status, command_id: 'unregistered' })]) {
+      await expect(harness([page([invalid])]).service.replay({ chatId: 'chat' })).rejects.toThrow('Team turn change state');
+    }
+  });
+
   it('过滤账号和SDK会话事件，不截断对话正文', async () => {
     const text = 'x'.repeat(10000);
     const h = harness([page([raw(1)])], () => [

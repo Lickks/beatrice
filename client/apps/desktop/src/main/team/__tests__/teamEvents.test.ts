@@ -16,6 +16,7 @@ vi.mock('../../awb/store.js', () => ({
   readAwbSessionCredentials: () => ({ user: 'u1' }),
   resolveAwbControlPlaneUrl: () => 'http://cp',
 }));
+vi.mock('../teamConversationRuntime.js', () => ({ teamConversationReplay: { acceptLive: vi.fn(async () => {}), invalidateLive: vi.fn() } }));
 vi.mock('../teamHttp.js', () => ({ currentTeamEndpoint: () => ({ baseUrl: 'http://cp', token: 't' }) }));
 vi.mock('node:http', () => {
   const request = (url: URL) => {
