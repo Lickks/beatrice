@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render as testingRender, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
+import { Tooltip } from '@/components/ui/tooltip';
+import { ConfirmDialogProvider } from '@/components/ui/confirm-dialog-provider';
+const wrap = (ui: ReactNode) => <MemoryRouter><Tooltip.Provider><ConfirmDialogProvider>{ui}</ConfirmDialogProvider></Tooltip.Provider></MemoryRouter>;
+const render = (ui: ReactNode) => testingRender(ui, { wrapper: ({ children }) => wrap(children) });
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { teamProcessMediaUrl, withToolProcessMedia } from '@cindy/maker-shared/tool-process-media';
@@ -10,6 +16,7 @@ import { TeamConversationReplayService } from '../../../../../main/team/teamConv
 import { createInitialState, reduceConversationEvent, type ChatMessage } from '@/lib/makerChatStore';
 import { buildRenderItems, MessageStream, type ConversationStreamContract } from '@/components/chat/MessageStream';
 import { AgentActionRow } from '@/components/chat/AgentActionRow';
+import { TurnChangesCard } from '@/components/chat/TurnChangesCard';
 import { TeamConversationMedia } from '../TeamConversationMedia';
 vi.mock('react', async (original) => {
   const react = await original<typeof import('react')>();
@@ -18,21 +25,29 @@ vi.mock('react', async (original) => {
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }), initReactI18next: { type: '3rdParty', init: () => {} } }));
 vi.mock('@/hooks/useStableTranslation', () => ({ useStableTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/components/chat/ToolPayloadLightbox', () => ({ ToolPayloadLightbox: ({ payload, allowRevealFile }: { payload: unknown; allowRevealFile?: boolean }) => <div data-testid="diff" data-allow-reveal={String(allowRevealFile)}>{JSON.stringify(payload)}</div> }));
-const io = vi.hoisted(() => ({ turnChangeSets: [] as unknown[], solo: vi.fn(), read: vi.fn() }));
-vi.mock('@/components/chat/UserMessage', () => ({ UserMessage: ({ content, sessionId }: { content: string; sessionId?: string }) => <div data-user-session={sessionId}>{content}</div> }));
-vi.mock('@/components/chat/AssistantMessage', () => ({ AssistantMessage: ({ content }: { content: string }) => <div>{content}</div> }));
+const io = vi.hoisted(() => ({ turnChangeSets: [] as unknown[], solo: vi.fn(), read: vi.fn(), subscribe: vi.fn(() => () => {}) }));
 vi.mock('@/components/chat/useTurnChangeSets', () => ({ useTurnChangeSets: () => io.turnChangeSets }));
 vi.mock('@/components/chat/ChatImageView', () => ({ ChatImageView: ({ src }: { src: string }) => <img src={src} alt="" /> }));
 vi.mock('@/components/chat/ChatSessionFileContext', async (original) => ({ ...await original<typeof import('@/components/chat/ChatSessionFileContext')>(), useChatSessionFileValue: () => ({ origin: { kind: 'local' } }) }));
+class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
 beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+  // Chromium supplies CSS.escape; fixture client ids use only safe characters.
+  vi.stubGlobal('CSS', { escape: (value: string) => value });
+  Element.prototype.scrollIntoView ??= () => {};
+  Element.prototype.scrollTo ??= function (options: ScrollToOptions | number) { this.scrollTop = typeof options === 'number' ? options : options.top ?? this.scrollTop; };
+  io.subscribe.mockClear();
   io.turnChangeSets = [];
   io.solo.mockReset();
   io.read.mockReset().mockResolvedValue({ dataUrl: 'data:image/png;base64,iVBORw0KGgo=', mimeType: 'image/png', byteLength: 8 });
-  window.electronAPI = { platform: 'win32', team: { readConversationFile: io.read }, maker: new Proxy({}, { get: () => io.solo }), gitReview: new Proxy({}, { get: () => io.solo }), showItemInFolder: io.solo, openPath: io.solo } as never;
+  window.electronAPI = { platform: 'win32', onSelectionContextMenuAddToChat: io.subscribe, team: { readConversationFile: io.read }, maker: new Proxy({}, { get: () => io.solo }), gitReview: new Proxy({}, { get: () => io.solo }), showItemInFolder: io.solo, openPath: io.solo } as never;
 });
 afterEach(cleanup);
 const display: ConversationStreamContract = {
-  renderMessage: (message) => <div>{message.content}</div>,
+  shareScope: 'team:space:chat:rich',
+  actions: () => ({}),
+  quote: vi.fn(),
+  loadAround: async () => false,
   toolPresentation: {
     renderContent: (text) => <div>{text}</div>,
     renderMedia: (url, kind) => <TeamConversationMedia chatId="chat" url={url} kind={kind} />,
@@ -94,7 +109,7 @@ describe('Team shared rich stream', () => {
     let state = createInitialState('codex');
     replayed.events.forEach((entry) => { state = reduceConversationEvent(state, entry); });
     const read = vi.fn().mockResolvedValue({ dataUrl: 'data:image/png;base64,iVBORw0KGgo=', mimeType: 'image/png', byteLength: 8 });
-    window.electronAPI = { team: { readConversationFile: read } } as never;
+    window.electronAPI = { ...window.electronAPI, team: { readConversationFile: read } } as never;
     const view = show(state.messages);
     await waitFor(() => expect(view.container.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo='));
     expect(read).toHaveBeenCalledWith({ chatId: 'chat', path: '/tmp/generated.png' });
@@ -155,8 +170,8 @@ describe('production Solo and Team viewport parity', () => {
     ];
     io.turnChangeSets = [changeSet];
     const props = { sessionId: 'chat', agentKind, remoteHostId: 'awb', workingDir: '', historyLoaded: true, messages };
-    const soloHtml = renderToStaticMarkup(<MessageStream {...props} />);
-    const teamHtml = renderToStaticMarkup(<MessageStream {...props} conversation={{ ...display, turnChangeSets: [changeSet], turnChangeActions: { openReview: vi.fn() } }} />);
+    const soloHtml = renderToStaticMarkup(wrap(<MessageStream {...props} />));
+    const teamHtml = renderToStaticMarkup(wrap(<MessageStream {...props} conversation={{ ...display, turnChangeSets: [changeSet], turnChangeActions: { openReview: vi.fn() } }} />));
     const dom = (html: string) => { const node = document.createElement('div'); node.innerHTML = html; return node; };
     const solo = dom(soloHtml);
     const team = dom(teamHtml);
@@ -173,6 +188,15 @@ describe('production Solo and Team viewport parity', () => {
     expect(io.solo).not.toHaveBeenCalled();
   });
 
+  it('hides undo and reapply when the backend supplies no apply capability', () => {
+    render(<TurnChangesCard sessionId="chat" changeSet={{ ...changeSet, isReversible: true }} actions={{ openReview: vi.fn() }} />);
+    expect(screen.queryByRole('button', { name: 'chat.turnChanges.undoAria' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'chat.turnChanges.reapplyAria' })).toBeNull();
+    expect(screen.queryByText('chat.turnChanges.undo')).toBeNull();
+    expect(screen.queryByText('chat.turnChanges.reapply')).toBeNull();
+    expect(io.solo).not.toHaveBeenCalled();
+  });
+
   it('mounts Team work/tools/media, compact, task children and review actions without Solo IO', async () => {
     const openReview = vi.fn();
     const messages: ChatMessage[] = [
@@ -185,17 +209,26 @@ describe('production Solo and Team viewport parity', () => {
     ];
     const view = render(<MessageStream sessionId="chat" agentKind="codex" remoteHostId="awb" workingDir="" historyLoaded messages={messages} conversation={{ ...display, turnChangeSets: [changeSet], turnChangeActions: { openReview } }} />);
     for (let index = 0; index < 8; index++) {
-      const closed = view.container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
+      const closed = view.container.querySelector<HTMLButtonElement>('button[data-scroll-disclosure-header][aria-expanded="false"]');
       if (!closed) break;
       fireEvent.click(closed);
     }
+    const childDetails = view.container.querySelector('details');
+    const childSummary = childDetails?.querySelector('summary');
+    expect(childSummary).toBeTruthy();
+    fireEvent.click(childSummary!);
     const readButton = view.container.querySelector<HTMLButtonElement>('[data-message-client-id="read"] button');
     expect(readButton).toBeTruthy();
     fireEvent.click(readButton!);
     await waitFor(() => expect(io.read).toHaveBeenCalledWith({ chatId: 'chat', path: '/repo/step.png' }));
     expect(view.container.querySelector('img')?.getAttribute('src')).toContain('data:image/png;base64,');
     expect(view.container.textContent).not.toContain('not prose');
-    expect(screen.getAllByText('Detailed child finding')).toHaveLength(1);
+    // The real streaming body splits words into spans; assert the complete readable paragraph once.
+    const childParagraphs = [...view.container.querySelectorAll('details [data-role="assistant"] p')]
+      .filter((paragraph) => paragraph.textContent === 'Detailed child finding');
+    expect(childParagraphs).toHaveLength(1);
+    expect(childParagraphs[0].querySelectorAll('.stream-word')).toHaveLength(3);
+    expect(childParagraphs[0].textContent).toBe('Detailed child finding');
     fireEvent.click(screen.getByRole('button', { name: 'chat.turnChanges.review' }));
     expect(openReview).toHaveBeenCalledWith(changeSet, undefined);
     fireEvent.contextMenu(screen.getByRole('button', { name: /src\/parity.ts/ }));
@@ -221,7 +254,7 @@ describe('production Solo and Team viewport parity', () => {
     const props = { sessionId: 'chat', agentKind, remoteHostId: 'awb', workingDir: '', historyLoaded: true, messages };
     for (const conversation of [undefined, display]) {
       const teamDisplay = conversation ? { ...conversation, toolPresentation: { ...conversation.toolPresentation, renderMedia: (src: string) => <img src={src} alt="" /> } } : undefined;
-      const html = renderToStaticMarkup(<MessageStream {...props} conversation={teamDisplay} />);
+      const html = renderToStaticMarkup(wrap(<MessageStream {...props} conversation={teamDisplay} />));
       const node = document.createElement('div'); node.innerHTML = html;
       for (const details of node.querySelectorAll('details')) details.open = true;
       expect(node.querySelectorAll('img')).toHaveLength(1);
