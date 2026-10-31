@@ -55,6 +55,17 @@ describe('newMakerWorktreeBranchPreferenceCache', () => {
     expect(getNewMakerWorktreeBranchPreference('/tmp/other')).toBeNull();
   });
 
+  it('keeps AWB repository keys as logical URIs and isolates workspace and subrepository memories', () => {
+    const saved = applyNewMakerWorktreeBranchPreference({
+      baseRepo: 'awb://project/repo/./',
+      sourceBranch: 'release',
+    });
+    expect(saved.baseRepo).toBe('awb://project/repo');
+    expect(getNewMakerWorktreeBranchPreference('awb://project/repo')).toEqual(saved);
+    expect(getNewMakerWorktreeBranchPreference('awb://project')).toBeNull();
+    expect(getNewMakerWorktreeBranchPreference('awb://other/repo')).toBeNull();
+  });
+
   it('increments a per-repository revision even when the value is unchanged', () => {
     const first = applyNewMakerWorktreeBranchPreference({
       baseRepo: '/tmp/repo-a',
@@ -85,10 +96,12 @@ describe('newMakerWorktreeBranchPreferenceCache', () => {
     _setNewMakerWorktreeBranchPreferenceStoreForTest(null);
 
     expect(getNewMakerWorktreeBranchPreference('/tmp/repo-a')).toEqual(first);
-    expect(applyNewMakerWorktreeBranchPreference({
-      baseRepo: '/tmp/repo-a',
-      sourceBranch: 'feature/next',
-    })).toMatchObject({
+    expect(
+      applyNewMakerWorktreeBranchPreference({
+        baseRepo: '/tmp/repo-a',
+        sourceBranch: 'feature/next',
+      }),
+    ).toMatchObject({
       sourceBranch: 'feature/next',
       revision: 2,
     });

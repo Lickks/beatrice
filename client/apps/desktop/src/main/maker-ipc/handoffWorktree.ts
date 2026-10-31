@@ -42,12 +42,12 @@ export interface HandoffWorktreeDeps {
   resolveCommit?: (repoDir: string, ref: string) => Promise<string | null>;
   createWorktree: (req: CreateWorktreeReq) => Promise<CreateWorktreeResp>;
   createId: () => string;
-  /**
-   * 新任务基底解析(worktree/freshBase.ts 的 resolveFreshSourceBranch):fetch 基准
-   * remote 默认分支并返回 `<remote>/<默认分支>`,失败回退 fallback。不注入时保持
-   * 旧行为(直接用 baseRepo 当前分支)——仅用于测试或明确要跟随本地状态的调用方。
-   */
-  resolveFreshSource?: (baseRepo: string, fallback: string) => Promise<{ sourceBranch: string }>;
+  /** Canonical main checkout for linked worktrees not registered by this app. */
+  resolveBaseRepo?: (directory: string) => Promise<string | null>;
+  resolveSourceSelection?: (
+    directory: string,
+    leadDirectory: string,
+  ) => Promise<{ sourceBranch: string }>;
 }
 
 export type PrepareHandoffWorktreeResult =
@@ -75,7 +75,7 @@ function isSamePathOrUnder(a: string, b: string): boolean {
 
 /** 解析 dispatcher workingDir 对应的 base repo;解析不出时返回 null + 原因。 */
 export async function resolveHandoffBaseRepo(
-  deps: Pick<HandoffWorktreeDeps, 'getForSession' | 'listAll' | 'detectCwd'>,
+  deps: Pick<HandoffWorktreeDeps, 'getForSession' | 'listAll' | 'detectCwd' | 'resolveBaseRepo'>,
   dispatcherSessionId: string | undefined,
   workingDir: string,
 ): Promise<{ baseRepo: string } | { baseRepo: null; message: string }> {
@@ -102,6 +102,8 @@ export async function resolveHandoffBaseRepo(
   // 情况 3:在别人的 worktree 里 → 按路径反查登记表。
   const owner = deps.listAll().find((m) => isSamePathOrUnder(workingDir, m.path));
   if (owner) return { baseRepo: owner.baseRepo };
+  const probedBase = await deps.resolveBaseRepo?.(workingDir);
+  if (probedBase) return { baseRepo: probedBase };
   return {
     baseRepo: null,
     message: `workingDir 位于一个未登记的 git worktree 内,无法定位 base repo: ${workingDir}`,
@@ -138,12 +140,8 @@ export function shouldRecycleHandoffWorktreeOnFailure(sessionCreated: boolean): 
  * 为新 session 预建 worktree:解析 baseRepo → 生成不冲突的名字 → 选源分支建 worktree。
  * 返回预生成的 sessionId(调用方必须用它作为新 session 的 id,worktreeStore 绑定已按它登记)。
  *
- * 源分支语义(2026-08-02 起):
- *  - dispatcher 自己是 worktree session 且 workingDir 在其下 → 视为「派生子任务」:
- *    以 dispatcher worktree 当前检出的分支为源,跟随其在途工作。
- *  - 其它情况(从主仓 / 未绑定目录派发)→ 视为「新任务」:经 resolveFreshSource 取
- *    fetch 后的远端默认分支为源。主仓 checkout 常年停在旧工作分支时,旧行为切出的
- *    工作区可落后上游上千 commit(实踩),这是本分支语义的直接动因。
+ * 源分支跟随目标 checkout；主检出、子目录和 linked worktree 共用项目源选择器。
+ * detached HEAD 使用实际提交；不从主检出自动 fetch 另一条默认分支。
  */
 export async function prepareHandoffWorktree(
   deps: HandoffWorktreeDeps,
@@ -159,7 +157,13 @@ export async function prepareHandoffWorktree(
   const continuingDispatcherWork =
     !!dispatcherWorktree && isSamePathOrUnder(workingDir, dispatcherWorktree.path);
   let sourceBranch: string;
-  if (continuingDispatcherWork) {
+  if (deps.resolveSourceSelection) {
+    try {
+      sourceBranch = (await deps.resolveSourceSelection(workingDir, workingDir)).sourceBranch;
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) };
+    }
+  } else if (continuingDispatcherWork) {
     // 派生子任务:源分支取 dispatcher worktree 里当前检出的分支——baseRepo 主 checkout
     // 的 current 可能是另一条分支,用它会丢 dispatcher 分支上的在途提交。
     const { current } = await deps.listBranches(dispatcherWorktree.path);
@@ -173,22 +177,11 @@ export async function prepareHandoffWorktree(
       sourceBranch = headSha ?? dispatcherWorktree.branch;
     }
   } else {
-    // A lead may switch between two directories in the same repository (for
-    // example, the main checkout and a linked worktree). In that case the
-    // target directory's checked-out branch is the authoritative source; a
-    // repository-scoped remembered branch belongs to a different repository
-    // and must only be used as the fallback there.
-    const sameRepositoryAsDispatcher =
-      !!dispatcherWorktree && path.resolve(dispatcherWorktree.baseRepo) === path.resolve(baseRepo);
-    const { current } = await deps.listBranches(
-      sameRepositoryAsDispatcher ? workingDir : baseRepo,
-    );
-    const fallback = current || 'HEAD';
-    sourceBranch = sameRepositoryAsDispatcher
-      ? fallback
-      : deps.resolveFreshSource
-      ? (await deps.resolveFreshSource(baseRepo, fallback)).sourceBranch
-      : fallback;
+    const { current } = await deps.listBranches(workingDir);
+    sourceBranch =
+      current && current !== 'HEAD'
+        ? current
+        : ((await deps.resolveCommit?.(workingDir, 'HEAD')) ?? 'HEAD');
   }
   const sessionId = deps.createId();
   const resp = await deps.createWorktree({ sessionId, baseRepo, name, sourceBranch });

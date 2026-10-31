@@ -106,7 +106,7 @@ export async function awbDetectCwd(cwd: string): Promise<DetectCwdResp> {
       supportsRecoveryKeyDiscard: false,
     };
   }
-  const { workspace } = parseAwbWorkdirParts(cwd);
+  const { workspace, rel } = parseAwbWorkdirParts(cwd);
   const client = requireAwbClient();
   const res = await client.rpc<{
     is_git_repo?: boolean;
@@ -114,24 +114,46 @@ export async function awbDetectCwd(cwd: string): Promise<DetectCwdResp> {
     git_installed?: boolean;
     current_branch?: string | null;
     repo_root?: string | null;
-  }>('worktree_detect', { workspace });
+    repo_rel?: string | null;
+    base_repo_rel?: string | null;
+  }>('worktree_detect', { workspace, ...(rel ? { cwd: rel } : {}) });
   return {
     isGitRepo: res.is_git_repo === true,
     isInsideWorktree: res.is_inside_worktree === true,
     gitInstalled: res.git_installed !== false,
     currentBranch: res.current_branch || undefined,
-    // Logical repo root: the workspace itself. A worktree session's baseRepo is
-    // `awb://<ws>` — the Server creates worktrees under that workspace.
-    repoRoot: res.is_git_repo ? `awb://${workspace}` : undefined,
+    repoRoot:
+      res.is_git_repo && typeof res.repo_rel === 'string'
+        ? `awb://${workspace}${res.repo_rel ? `/${res.repo_rel}` : ''}`
+        : undefined,
     supportsRecoveryKeyDiscard: false,
   };
 }
 
-type AwbSessionHead = { kind: 'branch' | 'detached'; branch: string | null; shortSha: string | null };
+/** Canonical main checkout reported by the execution node, including unregistered linked worktrees. */
+export async function awbResolveBaseRepo(directory: string): Promise<string | null> {
+  if (isSshProjectInput(directory)) throw new Error(SSH_PROJECT_WORKTREE_MESSAGE);
+  const { workspace, rel } = parseAwbWorkdirParts(directory);
+  const result = await requireAwbClient().rpc<{ base_repo_rel?: string }>('worktree_detect', {
+    workspace,
+    ...(rel ? { cwd: rel } : {}),
+  });
+  return typeof result.base_repo_rel === 'string'
+    ? `awb://${workspace}${result.base_repo_rel ? `/${result.base_repo_rel}` : ''}`
+    : null;
+}
+
+type AwbSessionHead = {
+  kind: 'branch' | 'detached';
+  branch: string | null;
+  shortSha: string | null;
+};
 
 type ReadSessionReviewScope = (
   sessionId: string,
-) => Promise<Pick<ReviewScope, 'repoRoot' | 'branch' | 'headOid' | 'isDetached' | 'disabledReason'>>;
+) => Promise<
+  Pick<ReviewScope, 'repoRoot' | 'branch' | 'headOid' | 'isDetached' | 'disabledReason'>
+>;
 
 async function readSessionReviewScope(sessionId: string) {
   const { withSessionReviewExecution } = await import('../git-review/sshReviewBackend.js');
@@ -201,9 +223,12 @@ export async function awbListBranches(repoDir: string): Promise<ListBranchesResp
 /** `worktree:suggest-name` for `awb://` baseRepo. */
 export async function awbSuggestName(baseRepo: string): Promise<SuggestNameResp> {
   if (isSshProjectInput(baseRepo)) throw new Error(SSH_PROJECT_WORKTREE_MESSAGE);
-  const { workspace } = parseAwbWorkdirParts(baseRepo);
+  const { workspace, rel } = parseAwbWorkdirParts(baseRepo);
   const client = requireAwbClient();
-  const res = await client.rpc<{ name?: string }>('worktree_suggest_name', { workspace });
+  const res = await client.rpc<{ name?: string }>('worktree_suggest_name', {
+    workspace,
+    ...(rel ? { cwd: rel } : {}),
+  });
   return { name: res.name || '' };
 }
 
@@ -243,7 +268,9 @@ export async function awbResolveFreshSource(
       ...(opts?.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
     });
     if (res.exitCode !== 0) {
-      throw new Error(`git ${args.join(' ')} failed with exit code ${res.exitCode}: ${res.stderr.trim()}`);
+      throw new Error(
+        `git ${args.join(' ')} failed with exit code ${res.exitCode}: ${res.stderr.trim()}`,
+      );
     }
     return { stdout: res.stdout.toString('utf8') };
   };
@@ -261,7 +288,7 @@ export async function awbCreateWorktree(req: CreateWorktreeReq): Promise<CreateW
   if (isSshProjectInput(req.baseRepo)) {
     return { ok: false, error: { kind: 'unknown', message: SSH_PROJECT_WORKTREE_MESSAGE } };
   }
-  const { workspace } = parseAwbWorkdirParts(req.baseRepo);
+  const { workspace, rel } = parseAwbWorkdirParts(req.baseRepo);
   const client = requireAwbClient();
   try {
     const res = await client.rpc<{
@@ -272,6 +299,7 @@ export async function awbCreateWorktree(req: CreateWorktreeReq): Promise<CreateW
       base_repo?: string;
     }>('worktree_create', {
       workspace,
+      ...(rel ? { cwd: rel } : {}),
       name: req.name,
       source_branch: req.sourceBranch || 'HEAD',
     });
@@ -284,7 +312,7 @@ export async function awbCreateWorktree(req: CreateWorktreeReq): Promise<CreateW
       sessionId: req.sessionId,
       name,
       path: logicalPath,
-      baseRepo: `awb://${workspace}`,
+      baseRepo: req.baseRepo,
       branch: res.branch,
       sourceBranch: req.sourceBranch || 'HEAD',
       createdAt: new Date().toISOString(),
@@ -306,18 +334,33 @@ export async function awbCreateWorktree(req: CreateWorktreeReq): Promise<CreateW
  * recycle chain when the registered meta.path is an AWB logical path — the
  * desktop cannot run git against it locally, so the Server does the removal.
  */
-export async function awbRemoveWorktree(meta: Pick<WorktreeMeta, 'path'>): Promise<void> {
+export async function awbRemoveWorktree(
+  meta: Pick<WorktreeMeta, 'path'>,
+  options: { strict?: boolean; canRemove?: () => Promise<boolean> } = {},
+): Promise<void> {
   const { workspace, rel } = parseAwbWorkdirParts(meta.path);
   const segments = rel.split('/').filter(Boolean);
-  if (segments.length < 2 || !isManagedWorktreeDirectoryName(segments[0])) {
+  const managedIndex = segments.findIndex(isManagedWorktreeDirectoryName);
+  if (managedIndex < 0 || managedIndex !== segments.length - 2) {
     log.warn('[awb worktree remove] not a managed AWB worktree path', { path: meta.path });
+    if (options.strict) throw new Error('Cannot remove an unmanaged AWB worktree path');
     return;
   }
-  const dir = segments[0];
-  const name = segments.slice(1).join('/');
+  const dir = segments[managedIndex];
+  const name = segments[managedIndex + 1];
+  const cwd = segments.slice(0, managedIndex).join('/');
   const client = requireAwbClient();
   try {
-    await client.rpc<{ removed?: boolean }>('worktree_remove', { workspace, dir, name });
+    if (options.canRemove && !(await options.canRemove())) return;
+    const result = await client.rpc<{ removed?: boolean }>('worktree_remove', {
+      workspace,
+      ...(cwd ? { cwd } : {}),
+      dir,
+      name,
+    });
+    if (options.strict && result?.removed !== true) {
+      throw new Error('AWB worktree removal was not confirmed by the execution node');
+    }
   } catch (err) {
     log.warn('[awb worktree remove] RPC failed', {
       workspace,

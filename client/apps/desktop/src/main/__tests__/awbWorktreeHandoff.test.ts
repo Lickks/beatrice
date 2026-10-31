@@ -39,6 +39,8 @@ vi.mock('../worktree/worktreeStore', () => ({ set: storeSetMock }));
 
 import {
   awbCreateWorktree,
+  awbDetectCwd,
+  awbResolveBaseRepo,
   awbListBranches,
   awbRemoveWorktree,
   awbResolveFreshSource,
@@ -60,6 +62,32 @@ beforeEach(() => {
   rpcMock.mockReset();
   gitExecMock.mockReset();
   storeSetMock.mockClear();
+});
+
+describe('AWB checkout detection', () => {
+  it('passes the target subdirectory and maps the returned checkout root to an AWB URI', async () => {
+    rpcMock.mockResolvedValue({
+      is_git_repo: true,
+      is_inside_worktree: true,
+      repo_rel: 'repo/.beatrice-worktrees/lead',
+      base_repo_rel: 'repo',
+      current_branch: 'feature',
+    });
+    await expect(
+      awbDetectCwd('awb://proj/repo/.beatrice-worktrees/lead/sub'),
+    ).resolves.toMatchObject({
+      repoRoot: 'awb://proj/repo/.beatrice-worktrees/lead',
+      currentBranch: 'feature',
+      isInsideWorktree: true,
+    });
+    await expect(awbResolveBaseRepo('awb://proj/repo/.beatrice-worktrees/lead/sub')).resolves.toBe(
+      'awb://proj/repo',
+    );
+    expect(rpcMock).toHaveBeenCalledWith('worktree_detect', {
+      workspace: 'proj',
+      cwd: 'repo/.beatrice-worktrees/lead/sub',
+    });
+  });
 });
 
 describe('awbListBranches', () => {
@@ -94,6 +122,38 @@ describe('awbCreateWorktree', () => {
     expect(storeSetMock).toHaveBeenCalledWith('s1', expect.objectContaining({ sessionId: 's1' }));
   });
 
+  it('preserves a nested repository when creating and removing its managed worktree', async () => {
+    rpcMock.mockResolvedValue({
+      name: 'nested',
+      branch: 'beatrice/nested',
+      rel: 'repo/.beatrice-worktrees/nested',
+    });
+    await expect(
+      awbCreateWorktree({
+        sessionId: 's1',
+        baseRepo: 'awb://proj/repo',
+        name: 'nested',
+        sourceBranch: 'feature',
+      }),
+    ).resolves.toMatchObject({
+      ok: true,
+      meta: { baseRepo: 'awb://proj/repo', path: 'awb://proj/repo/.beatrice-worktrees/nested' },
+    });
+    expect(rpcMock).toHaveBeenCalledWith('worktree_create', {
+      workspace: 'proj',
+      cwd: 'repo',
+      name: 'nested',
+      source_branch: 'feature',
+    });
+    await awbRemoveWorktree({ path: 'awb://proj/repo/.beatrice-worktrees/nested' });
+    expect(rpcMock).toHaveBeenCalledWith('worktree_remove', {
+      workspace: 'proj',
+      cwd: 'repo',
+      dir: '.beatrice-worktrees',
+      name: 'nested',
+    });
+  });
+
   it('Server 没返回 rel → 失败,不登记', async () => {
     rpcMock.mockResolvedValue({ name: 'calm-turing', branch: 'beatrice/calm-turing' });
     const res = await awbCreateWorktree({
@@ -114,7 +174,11 @@ describe('awbRemoveWorktree', () => {
   ])('%s:删除时带上所在的托管目录', async (_label, dir) => {
     rpcMock.mockResolvedValue({ removed: true });
     await awbRemoveWorktree({ path: `awb://proj/${dir}/wt1` });
-    expect(rpcMock).toHaveBeenCalledWith('worktree_remove', { workspace: 'proj', dir, name: 'wt1' });
+    expect(rpcMock).toHaveBeenCalledWith('worktree_remove', {
+      workspace: 'proj',
+      dir,
+      name: 'wt1',
+    });
   });
 
   it('不在托管目录下 → 不发 RPC', async () => {

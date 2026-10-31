@@ -111,6 +111,20 @@ describe('resolveHandoffBaseRepo', () => {
     if (res.baseRepo === null) expect(res.message).toContain('未登记');
   });
 
+  it('未登记 linked worktree 可通过项目探测找到主检出', async () => {
+    const deps = makeDeps({
+      detectCwd: vi.fn(async () => ({
+        isGitRepo: true,
+        gitInstalled: true,
+        isInsideWorktree: true,
+        repoRoot: WT,
+      })),
+      resolveBaseRepo: vi.fn(async () => BASE),
+    });
+    await expect(resolveHandoffBaseRepo(deps, undefined, WT)).resolves.toEqual({ baseRepo: BASE });
+    expect(deps.resolveBaseRepo).toHaveBeenCalledWith(WT);
+  });
+
   it('git 未装 / 非 git 仓库 → baseRepo=null', async () => {
     for (const det of [
       { isGitRepo: false, isInsideWorktree: false, gitInstalled: false },
@@ -150,18 +164,16 @@ describe('prepareHandoffWorktree', () => {
     );
   });
 
-  it('注入 resolveFreshSource 且非 dispatcher worktree 派发 → 以 fetch 后的远端默认分支为源', async () => {
-    const resolveFreshSource = vi.fn(async () => ({ sourceBranch: 'upstream/main' }));
-    const deps = makeDeps({ resolveFreshSource });
+  it('主检出派发跟随目标 checkout，不自动取远端默认分支', async () => {
+    const deps = makeDeps();
     await prepareHandoffWorktree(deps, undefined, BASE);
-    expect(resolveFreshSource).toHaveBeenCalledWith(BASE, 'main');
+    expect(deps.listBranches).toHaveBeenCalledWith(BASE);
     expect(deps.createWorktree).toHaveBeenCalledWith(
-      expect.objectContaining({ sourceBranch: 'upstream/main' }),
+      expect.objectContaining({ sourceBranch: 'main' }),
     );
   });
 
-  it('dispatcher 是 worktree session(派生子任务)→ 不走 resolveFreshSource,跟随 dispatcher worktree 当前分支', async () => {
-    const resolveFreshSource = vi.fn(async () => ({ sourceBranch: 'upstream/main' }));
+  it('dispatcher 是 worktree session → 跟随 dispatcher worktree 当前分支', async () => {
     // baseRepo 主 checkout 停在 main,dispatcher worktree 检出的是 xdt/auto-x1:
     // 派生子任务必须拿到后者,否则丢 dispatcher 分支上的在途提交。
     const listBranches = vi.fn(async (repoDir: string) =>
@@ -172,10 +184,8 @@ describe('prepareHandoffWorktree', () => {
     const deps = makeDeps({
       getForSession: vi.fn(() => meta()),
       listBranches,
-      resolveFreshSource,
     });
     await prepareHandoffWorktree(deps, 'disp-1', path.join(WT, 'sub'));
-    expect(resolveFreshSource).not.toHaveBeenCalled();
     expect(listBranches).toHaveBeenCalledWith(WT);
     expect(deps.createWorktree).toHaveBeenCalledWith(
       expect.objectContaining({ sourceBranch: 'xdt/auto-x1' }),
@@ -184,7 +194,6 @@ describe('prepareHandoffWorktree', () => {
 
   it('同一仓库切到另一个目录时→使用目标目录当前分支,不套远端默认分支', async () => {
     const sibling = path.join(BASE, 'packages', 'app');
-    const resolveFreshSource = vi.fn(async () => ({ sourceBranch: 'upstream/main' }));
     const listBranches = vi.fn(async (repoDir: string) =>
       repoDir === sibling
         ? { branches: ['main', 'feature/lead'], current: 'feature/lead' }
@@ -193,12 +202,10 @@ describe('prepareHandoffWorktree', () => {
     const deps = makeDeps({
       getForSession: vi.fn(() => meta()),
       listBranches,
-      resolveFreshSource,
     });
 
     await prepareHandoffWorktree(deps, 'disp-1', sibling);
 
-    expect(resolveFreshSource).not.toHaveBeenCalled();
     expect(listBranches).toHaveBeenCalledWith(sibling);
     expect(deps.createWorktree).toHaveBeenCalledWith(
       expect.objectContaining({ sourceBranch: 'feature/lead' }),
@@ -236,9 +243,38 @@ describe('prepareHandoffWorktree', () => {
     );
   });
 
+  it('shared source selection resolves the actual target checkout before creation', async () => {
+    const target = path.join(BASE, 'packages', 'app');
+    const resolveSourceSelection = vi.fn(async () => ({ sourceBranch: 'actual-detached-sha' }));
+    const deps = makeDeps({ resolveSourceSelection });
+    await prepareHandoffWorktree(deps, undefined, target);
+    expect(resolveSourceSelection).toHaveBeenCalledWith(target, target);
+    expect(deps.listBranches).not.toHaveBeenCalled();
+    expect(deps.createWorktree).toHaveBeenCalledWith(
+      expect.objectContaining({ baseRepo: BASE, sourceBranch: 'actual-detached-sha' }),
+    );
+  });
+
+  it('source selection errors do not create a checkout', async () => {
+    const deps = makeDeps({
+      resolveSourceSelection: vi.fn(async () => {
+        throw new Error('repository has no commit');
+      }),
+    });
+    await expect(prepareHandoffWorktree(deps, undefined, BASE)).resolves.toEqual({
+      ok: false,
+      message: 'repository has no commit',
+    });
+    expect(deps.createWorktree).not.toHaveBeenCalled();
+  });
+
   it('baseRepo 解析失败 → ok=false 带原因,不调 createWorktree', async () => {
     const deps = makeDeps({
-      detectCwd: vi.fn(async () => ({ isGitRepo: false, isInsideWorktree: false, gitInstalled: true })),
+      detectCwd: vi.fn(async () => ({
+        isGitRepo: false,
+        isInsideWorktree: false,
+        gitInstalled: true,
+      })),
     });
     const res = await prepareHandoffWorktree(deps, undefined, '/not-a-repo');
     expect(res).toMatchObject({ ok: false });
@@ -299,18 +335,15 @@ describe('AWB 逻辑路径', () => {
         ? { branches: ['main', 'beatrice/pensive-turing'], current: 'beatrice/pensive-turing' }
         : { branches: ['main', 'beatrice/pensive-turing'], current: 'main' },
     );
-    const resolveFreshSource = vi.fn(async () => ({ sourceBranch: 'refs/remotes/origin/main' }));
     const deps = makeDeps({
       getForSession: vi.fn(() =>
         meta({ path: AWB_WT, baseRepo: AWB_BASE, branch: 'beatrice/pensive-turing' }),
       ),
       listBranches,
-      resolveFreshSource,
     });
     const res = await prepareHandoffWorktree(deps, 'disp-1', `${AWB_WT}/src`);
     expect(res.ok).toBe(true);
     expect(deps.detectCwd).not.toHaveBeenCalled();
-    expect(resolveFreshSource).not.toHaveBeenCalled();
     expect(deps.createWorktree).toHaveBeenCalledWith(
       expect.objectContaining({ baseRepo: AWB_BASE, sourceBranch: 'beatrice/pensive-turing' }),
     );
@@ -330,8 +363,7 @@ describe('AWB 逻辑路径', () => {
     expect(deps.detectCwd).toHaveBeenCalledWith(`${AWB_WT}-2`);
   });
 
-  it('从 AWB 工作区主检出派发 → 新任务走 resolveFreshSource', async () => {
-    const resolveFreshSource = vi.fn(async () => ({ sourceBranch: 'refs/remotes/origin/main' }));
+  it('从 AWB 工作区主检出派发 → 使用主检出当前分支', async () => {
     const deps = makeDeps({
       detectCwd: vi.fn(async () => ({
         isGitRepo: true,
@@ -339,12 +371,11 @@ describe('AWB 逻辑路径', () => {
         gitInstalled: true,
         repoRoot: AWB_BASE,
       })),
-      resolveFreshSource,
     });
     await prepareHandoffWorktree(deps, 'disp-1', AWB_BASE);
-    expect(resolveFreshSource).toHaveBeenCalledWith(AWB_BASE, 'main');
+    expect(deps.listBranches).toHaveBeenCalledWith(AWB_BASE);
     expect(deps.createWorktree).toHaveBeenCalledWith(
-      expect.objectContaining({ baseRepo: AWB_BASE, sourceBranch: 'refs/remotes/origin/main' }),
+      expect.objectContaining({ baseRepo: AWB_BASE, sourceBranch: 'main' }),
     );
   });
 });
