@@ -127,7 +127,7 @@ after(async () => {
 
 for (const engine of engines) {
   for (const projectKind of ['awb', 'ssh']) {
-  test(acc.case('D-1930', `原生聊天实时文字只出现一份，重载冷重放不重复、不显示控制事件（${engine} · ${projectKind}）`), weekly, async () => {
+  test(acc.case('D-1936', `原生聊天实时文字只出现一份，重载冷重放不重复、不显示控制事件（${engine} · ${projectKind}）`), weekly, async () => {
     const { space, chat } = await fixture(engine, projectKind);
     const answer = accName('native-answer');
     await open(space, chat);
@@ -144,7 +144,7 @@ for (const engine of engines) {
   });
   }
 
-  test(acc.case('D-1931', `任务引用与文本附件送入原生聊天，引擎读取两处暗号，重载后正文和附件可见（${engine}）`), weekly, async () => {
+  test(acc.case('D-1937', `任务引用与文本附件送入原生聊天，引擎读取两处暗号，重载后正文和附件可见（${engine}）`), weekly, async () => {
     const { space, employee } = await fixture(engine);
     const issueCode = accName('issue-secret');
     const fileCode = accName('file-secret');
@@ -172,7 +172,7 @@ for (const engine of engines) {
     assert.equal(await stream().getByText(expected, { exact: true }).count(), 1);
   });
 
-  test(acc.case('D-1932', `原生聊天运行中排队，编辑回草稿，切换隔离，恢复后仍只发送一轮（${engine}）`), weekly, async () => {
+  test(acc.case('D-1938', `原生聊天运行中排队，编辑回草稿，切换隔离，恢复后仍只发送一轮（${engine}）`), weekly, async () => {
     const { space, employee, chat } = await fixture(engine);
     const other = await api('POST', `/team/v1/spaces/${space.id}/chats`, { employee_id: employee.id, title: accName('other') });
     const draft = `只回复 ${accName('queue-answer')}`;
@@ -209,7 +209,7 @@ for (const engine of engines) {
     }
   });
 
-  test(acc.case('D-1934', `模型不可用时原生聊天有可见失败，重载仍保留本轮输入（${engine}）`), weekly, async () => {
+  test(acc.case('D-1940', `模型不可用时原生聊天有可见失败，重载仍保留本轮输入（${engine}）`), weekly, async () => {
     const { space, employee, chat } = await fixture(engine);
     await api('PATCH', `/team/v1/employees/${employee.id}`, { model: 'acc-no-such-native-model' });
     await open(space, chat);
@@ -227,7 +227,7 @@ for (const engine of engines) {
     assert.equal(await stream().getByText(text, { exact: true }).count(), 1, '失败输入重放重复');
   });
 
-  test(acc.case('D-1933', `Team 对话不出现在 Solo 会话列表，原有 Solo 会话行仍在（${engine}）`), weekly, async () => {
+  test(acc.case('D-1939', `Team 对话不出现在 Solo 会话列表，原有 Solo 会话行仍在（${engine}）`), weekly, async () => {
     const project = await ensureFixtureProject(page);
     await openNewDraftForProject(page, project);
     await page.locator('[data-sidebar-session-row="true"]').first().waitFor();
