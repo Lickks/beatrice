@@ -54,6 +54,8 @@ export interface TurnChangeSetSummary {
 }
 
 export interface TurnChangeSetDetail extends TurnChangeSetSummary {
+  /** Team CP run owning the user message; renderer resolves its CP message id. */
+  anchorRunId?: string;
   diffs: FileDiff[];
 }
 

@@ -1,4 +1,5 @@
 import { materializeToolProcessMedia } from './cindy-media/toolProcessMedia.js';
+import { flushPendingToolResults, mergeToolProcessMedia, projectToolResult, projectToolProcessMedia, type PendingToolResult } from '../shared/conversationProjection.js';
 import { withToolProcessMedia, type ProcessMediaRef, type NativeToolMedia } from '@cindy/maker-shared/tool-process-media';
 /**
  * messagePersistBroadcaster — 把 agent 消息的持久化从 renderer 收口到 main 单点。
@@ -343,6 +344,12 @@ type OwnerScope = ReturnType<typeof broadcastTap.captureDataOwnerBroadcastScope>
  * clearSessionPersistState 时清理。
  */
 const dbAgentKindBySession = new Map<string, 'cc' | 'codex' | 'pi'>();
+const toolMediaOriginBySession = new Map<string, import('./cindy-media/toolProcessMedia').ToolMediaOrigin>();
+
+/** Registered by the owning host session, independent of the active renderer. */
+export function noteSessionToolMediaOrigin(sessionId: string, origin: import('./cindy-media/toolProcessMedia').ToolMediaOrigin): void {
+  toolMediaOriginBySession.set(sessionId, { ...origin });
+}
 
 export function noteSessionAgentKind(sessionId: string, dbAgentKind: 'cc' | 'codex' | 'pi'): void {
   dbAgentKindBySession.set(sessionId, dbAgentKind);
@@ -1056,7 +1063,7 @@ interface BackgroundTurnPersistState {
   pendingToolUseIds: Set<string>;
   toolUseCreatedAt: Map<string, number>;
   toolResultIdByToolUseId: Map<string, string>;
-  pendingFullTextByToolUseId: Map<string, { text: string; createdAt: number }>;
+  pendingFullTextByToolUseId: Map<string, PendingToolResult>;
   toolResultContentByClientId: Map<string, string>;
 }
 
@@ -1562,7 +1569,7 @@ export function onThinkingEvent(
 //   pendingFullTextByToolUseId: toolUseId → 早到的全文 buffer(对应 tool_result/tool_use 还没到)
 //   toolResultContentByClientId: persistId → 当前已解析内容(判断是否需要 update / 是否变化)
 const toolResultIdByToolUseId = new Map<string, Map<string, string>>();
-const pendingFullTextByToolUseId = new Map<string, Map<string, { text: string; createdAt: number }>>();
+const pendingFullTextByToolUseId = new Map<string, Map<string, PendingToolResult>>();
 const toolResultContentByClientId = new Map<string, Map<string, string>>();
 // Tied to the exact turn's content map; pending imports keep their old map alive
 // without polluting the next turn or retaining completed sessions globally.
@@ -1624,11 +1631,10 @@ function persistableToolResultContent(sessionId: string, fullText: string): stri
  */
 export function onToolResultEvent(
   sessionId: string,
-  data: { summary?: unknown; toolUseIds?: unknown },
+  data: { summary?: unknown; toolUseIds?: unknown; processMedia?: unknown },
   agentMeta: AgentMeta | null,
   scope: 'turn' | 'background' = 'turn',
-): { persistId: string; content: string } | null {
-  const summary = typeof data.summary === 'string' ? data.summary : '';
+): { persistId: string; content: string; processMedia?: NativeToolMedia[] } | null {
   const ids = Array.isArray(data.toolUseIds)
     ? data.toolUseIds.filter((x): x is string => typeof x === 'string' && x.length > 0)
     : [];
@@ -1649,73 +1655,37 @@ export function onToolResultEvent(
   const contentMap = backgroundState?.toolResultContentByClientId ??
     getOrCreateSessionMap(toolResultContentByClientId, sessionId);
   const createdAtMap = backgroundState?.toolUseCreatedAt ?? toolUseCreatedAtBySession.get(sessionId);
-  let createdAt = Date.now();
-  let usedBufferedContent = false;
-
-  // 摘要 vs buffer 全文:取更长者;消费 buffer。
-  let content = summary;
-  for (const id of ids) {
-    const buffered = pending.get(id);
-    if (buffered && buffered.text.length > content.length) {
-      content = buffered.text;
-      createdAt = clampAfterToolUse(sessionId, id, buffered.createdAt, createdAtMap);
-      usedBufferedContent = true;
-    }
-    pending.delete(id);
-  }
-  if (usedBufferedContent) {
+  const projection = projectToolResult({ ids: idMap, pending, contents: contentMap }, 'tool_result', data, {
+    createId, now: Date.now(),
+  });
+  if (!projection) return null;
+  const { persistId, content, previousContent } = projection;
+  let createdAt = projection.createdAt;
+  if (projection.bufferedToolUseId) {
+    createdAt = clampAfterToolUse(sessionId, projection.bufferedToolUseId, createdAt, createdAtMap);
     createdAt = clampAfterLatestToolUse(sessionId, ids, createdAt, createdAtMap);
   }
-  const primaryToolUseId = ids[0];
-
-  // 已有映射(多 toolUseId 归并到同一条)?
-  let existing: string | undefined;
-  for (const id of ids) {
-    const c = idMap.get(id);
-    if (c) {
-      existing = c;
-      break;
-    }
-  }
-
-  if (existing) {
-    for (const id of ids) idMap.set(id, existing);
-    const prev = contentMap.get(existing);
-    // 内容没增长 → 不写库;renderer 已显示该条,返回现有内容即可(upsert 命中后无变化)。
-    if (prev === undefined || content.length <= prev.length) {
-      if (backgroundState) releaseBackgroundStateForToolUses(sessionId, backgroundState, ids);
-      return { persistId: existing, content: contentWithProcessMedia(contentMap, existing, prev ?? content) };
-    }
-    // contentMap 存全文(增长比较与 renderer 显示都要它);DB 只落有界内容。
-    // 截断后内容没变(全文都在 8KB 之外增长)就跳过 UPDATE——省掉重复写同一
-    // 前缀,也省掉 messages 表 UPDATE 附带的 FTS 触发器开销。
-    const cappedPrev = capToolResultTextForPersist(prev);
-    contentMap.set(existing, content);
+  if (projection.created) {
+    enqueueVisibleDbMessage(`tool_result:${sessionId}:${persistId}`, sessionId, {
+      clientId: persistId,
+      role: 'tool_result',
+      content: persistableToolResultContent(sessionId, content),
+      toolUseId: ids[0],
+      agentMeta: backgroundState ? backgroundState.agentMeta : toolResultMeta(sessionId, agentMeta),
+      createdAt,
+    });
+  } else if (projection.changed) {
     const capped = persistableToolResultContent(sessionId, content);
-    if (capped !== cappedPrev) {
-      enqueueWrite(sessionId, `tool_result_update:${sessionId}:${existing}`, () =>
-        updateDbMessageContent(sessionId, existing!, contentWithProcessMedia(contentMap, existing!, capped)),
+    if (capped !== (previousContent === undefined ? undefined : capToolResultTextForPersist(previousContent))) {
+      enqueueWrite(sessionId, `tool_result_update:${sessionId}:${persistId}`, () =>
+        updateDbMessageContent(sessionId, persistId, contentWithProcessMedia(contentMap, persistId, capped)),
       );
     }
-    if (scope !== 'background') notePersistedMessage(sessionId, 'tool_result', existing);
-    if (backgroundState) releaseBackgroundStateForToolUses(sessionId, backgroundState, ids);
-    return { persistId: existing, content: contentWithProcessMedia(contentMap, existing, content) };
   }
-
-  const persistId = createId();
-  for (const id of ids) idMap.set(id, persistId);
-  contentMap.set(persistId, content);
-  enqueueVisibleDbMessage(`tool_result:${sessionId}:${persistId}`, sessionId, {
-    clientId: persistId,
-    role: 'tool_result',
-    content: persistableToolResultContent(sessionId, content),
-    toolUseId: primaryToolUseId,
-    agentMeta: backgroundState ? backgroundState.agentMeta : toolResultMeta(sessionId, agentMeta),
-    createdAt,
-  });
-  if (scope !== 'background') notePersistedMessage(sessionId, 'tool_result', persistId);
+  if (scope !== 'background' && (projection.created || projection.changed)) notePersistedMessage(sessionId, 'tool_result', persistId);
   if (backgroundState) releaseBackgroundStateForToolUses(sessionId, backgroundState, ids);
-  return { persistId, content };
+  return { persistId, content: contentWithProcessMedia(contentMap, persistId, content),
+    ...(projection.processMedia ? { processMedia: projection.processMedia } : {}) };
 }
 
 export function toolNameForToolUse(sessionId: string, toolUseId: unknown): string | undefined {
@@ -1750,16 +1720,18 @@ export async function persistToolProcessMedia(
   try {
     assertStillValid();
     const db = getDbClient().drizzle;
-    let media = await materializeToolProcessMedia(items, db, assertStillValid, origin);
-    if (!media.length && fallback.length) {
-      media = await materializeToolProcessMedia(fallback, db, assertStillValid, origin);
-    }
-    assertStillValid();
-    if (!media.length) return;
     let mediaMap = processMediaByContentMap.get(contentMap);
     if (!mediaMap) processMediaByContentMap.set(contentMap, mediaMap = new Map());
-    mediaMap.set(persistId, [...new Map([...(mediaMap.get(persistId) ?? []), ...media]
-      .map(item => [item.kind + ':' + item.url, item])).values()]);
+    const projected = await projectToolProcessMedia(text, items,
+      media => materializeToolProcessMedia(media, db, assertStillValid, origin),
+      incoming => {
+        assertStillValid();
+        const merged = mergeToolProcessMedia(mediaMap.get(persistId) ?? [], incoming);
+        mediaMap.set(persistId, merged);
+        return merged;
+      }, fallback);
+    assertStillValid();
+    if (!projected.resolvedIncoming) return;
     enqueueWrite(sessionId, `tool_media:${sessionId}:${persistId}`, async () => {
       assertStillValid();
       const content = contentWithProcessMedia(contentMap, persistId, contentMap.get(persistId) ?? text);
@@ -1769,11 +1741,6 @@ export async function persistToolProcessMedia(
   } catch (error) {
     if (!isOwnerScopeSupersededError(error)) log.warn('Native tool media persistence failed', { sessionId, persistId });
   }
-}
-
-function markFailedToolResultText(text: string, isError: boolean): string {
-  if (!isError || text.includes('<tool_use_error>')) return text;
-  return `<tool_use_error>${text}</tool_use_error>`;
 }
 
 /**
@@ -1786,15 +1753,12 @@ function markFailedToolResultText(text: string, isError: boolean): string {
  */
 export function onToolResultFullEvent(
   sessionId: string,
-  data: { toolUseId?: unknown; fullText?: unknown; isError?: unknown },
+  data: { toolUseId?: unknown; fullText?: unknown; isError?: unknown; processMedia?: unknown },
   agentMeta: AgentMeta | null,
   scope: 'turn' | 'background' = 'turn',
-): { persistId: string; content: string } | null {
+): { persistId: string; content: string; processMedia?: NativeToolMedia[] } | null {
   const toolUseId = typeof data.toolUseId === 'string' ? data.toolUseId : '';
-  const rawText = typeof data.fullText === 'string' ? data.fullText : null;
-  const fullText =
-    rawText === null ? null : markFailedToolResultText(rawText, data.isError === true);
-  if (!toolUseId || fullText === null) return null; // guard,对齐老 renderer
+  if (!toolUseId || typeof data.fullText !== 'string') return null;
 
   const backgroundState = scope === 'background'
     ? backgroundStateForToolUse(sessionId, [toolUseId])
@@ -1810,52 +1774,30 @@ export function onToolResultFullEvent(
     getOrCreateSessionMap(pendingFullTextByToolUseId, sessionId);
   const contentMap = backgroundState?.toolResultContentByClientId ??
     getOrCreateSessionMap(toolResultContentByClientId, sessionId);
-  const createdAt = Date.now();
-
-  const target = idMap.get(toolUseId);
-  if (!target) {
-    const known = backgroundState?.knownToolUseIds ?? knownToolUseIdsBySession.get(sessionId);
-    if (known?.has(toolUseId)) {
-      // tool_use 已到但还没 tool_result 摘要 → 直接建一条带全文的 tool_result。
-      const persistId = createId();
-      idMap.set(toolUseId, persistId);
-      pending.delete(toolUseId);
-      contentMap.set(persistId, fullText);
-      enqueueVisibleDbMessage(`tool_result_eager:${sessionId}:${persistId}`, sessionId, {
-        clientId: persistId,
-        role: 'tool_result',
-        content: persistableToolResultContent(sessionId, fullText),
-        toolUseId,
-        agentMeta: backgroundState ? backgroundState.agentMeta : toolResultMeta(sessionId, agentMeta),
-        createdAt: clampAfterToolUse(
-          sessionId,
-          toolUseId,
-          createdAt,
-          backgroundState?.toolUseCreatedAt ?? toolUseCreatedAtBySession.get(sessionId),
-        ),
-      });
-      if (scope !== 'background') notePersistedMessage(sessionId, 'tool_result', persistId);
-      return { persistId, content: fullText };
+  const projection = projectToolResult({ ids: idMap, pending, contents: contentMap }, 'tool_result_full', data, {
+    createId, now: Date.now(), knownToolUseIds: backgroundState?.knownToolUseIds ?? knownToolUseIdsBySession.get(sessionId),
+  });
+  if (!projection) return null;
+  const { persistId, content, previousContent } = projection;
+  if (projection.created) {
+    enqueueVisibleDbMessage(`tool_result_eager:${sessionId}:${persistId}`, sessionId, {
+      clientId: persistId, role: 'tool_result',
+      content: persistableToolResultContent(sessionId, content), toolUseId,
+      agentMeta: backgroundState ? backgroundState.agentMeta : toolResultMeta(sessionId, agentMeta),
+      createdAt: clampAfterToolUse(sessionId, toolUseId, projection.createdAt,
+        backgroundState?.toolUseCreatedAt ?? toolUseCreatedAtBySession.get(sessionId)),
+    });
+  } else {
+    const capped = persistableToolResultContent(sessionId, content);
+    if (capped !== (previousContent === undefined ? undefined : capToolResultTextForPersist(previousContent))) {
+      enqueueWrite(sessionId, `tool_result_full:${sessionId}:${persistId}`, () =>
+        updateDbMessageContent(sessionId, persistId, contentWithProcessMedia(contentMap, persistId, capped)),
+      );
     }
-    // tool_use 也没到 → buffer,等 tool_result 摘要 / done 兜底消费;renderer 不显示。
-    pending.set(toolUseId, { text: fullText, createdAt });
-    return null;
   }
-
-  const prev = contentMap.get(target);
-  if (prev === fullText) return null; // 幂等:内容没变,renderer 无需更新。
-  // 同 onToolResultEvent 增长分支:contentMap 存全文,DB 只落有界内容,截断后
-  // 内容不变则跳过 UPDATE(renderer 仍拿全文刷新显示)。
-  const cappedPrev = prev === undefined ? undefined : capToolResultTextForPersist(prev);
-  contentMap.set(target, fullText);
-  const capped = persistableToolResultContent(sessionId, fullText);
-  if (capped !== cappedPrev) {
-    enqueueWrite(sessionId, `tool_result_full:${sessionId}:${target}`, () =>
-      updateDbMessageContent(sessionId, target, contentWithProcessMedia(contentMap, target, capped)),
-    );
-  }
-  if (scope !== 'background') notePersistedMessage(sessionId, 'tool_result', target);
-  return { persistId: target, content: contentWithProcessMedia(contentMap, target, fullText) };
+  if (scope !== 'background') notePersistedMessage(sessionId, 'tool_result', persistId);
+  return { persistId, content: contentWithProcessMedia(contentMap, persistId, content),
+    ...(projection.processMedia ? { processMedia: projection.processMedia } : {}) };
 }
 
 /**
@@ -2004,8 +1946,8 @@ export function flushOrphanToolResults(sessionId: string, agentMeta: AgentMeta |
   const idMap = getOrCreateSessionMap(toolResultIdByToolUseId, sessionId);
   const contentMap = getOrCreateSessionMap(toolResultContentByClientId, sessionId);
   const meta = toolResultMeta(sessionId, agentMeta);
-  const persistOrphan = (toolUseId: string, text: string, createdAt: number): void => {
-    const persistId = createId();
+  const persistOrphan = (toolUseId: string, text: string, createdAt: number, projectedId?: string): string => {
+    const persistId = projectedId ?? createId();
     idMap.set(toolUseId, persistId);
     contentMap.set(persistId, text);
     enqueueVisibleDbMessage(`tool_result_orphan:${sessionId}:${persistId}`, sessionId, {
@@ -2017,14 +1959,16 @@ export function flushOrphanToolResults(sessionId: string, agentMeta: AgentMeta |
       createdAt: clampAfterToolUse(sessionId, toolUseId, createdAt),
     });
     notePersistedMessage(sessionId, 'tool_result', persistId);
+    return persistId;
   };
 
   const pending = pendingFullTextByToolUseId.get(sessionId);
   if (pending && pending.size > 0) {
-    for (const [toolUseId, fullText] of pending) {
-      persistOrphan(toolUseId, fullText.text, fullText.createdAt);
+    for (const { toolUseId, projection } of flushPendingToolResults({ ids: idMap, pending, contents: contentMap }, { createId, now: Date.now() })) {
+      persistOrphan(toolUseId, projection.content, projection.createdAt, projection.persistId);
+      if (projection.processMedia?.length) void persistToolProcessMedia(sessionId, projection.persistId, projection.content,
+        projection.processMedia, toolMediaOriginBySession.get(sessionId));
     }
-    pending.clear();
   }
 
   // 媒体 echo 兜底:本 turn 已落库 tool_use、但 echo(tool_result/full)始终没到
@@ -2817,6 +2761,7 @@ export function clearSessionPersistState(sessionId: string): void {
   lastAssistantTranscriptUuidBySession.delete(sessionId);
   finalizedInteractionPersistIdsBySession.delete(sessionId);
   dbAgentKindBySession.delete(sessionId);
+  toolMediaOriginBySession.delete(sessionId);
   _turnStartedAtBySession.delete(sessionId);
   _turnAttemptTokenBySession.delete(sessionId);
   _turnDedupIdBySession.delete(sessionId);

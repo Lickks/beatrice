@@ -1,4 +1,9 @@
 import type { AgentEvent, createTeamEngineAdapter } from '@cindy/maker-core';
+import type { NativeToolMedia, ProcessMediaRef } from '@cindy/maker-shared/tool-process-media';
+import { createToolResultProjectionState, flushPendingToolResults, generatedImageMedia, mergeToolProcessMedia, projectToolResult, projectToolProcessMedia, type ToolResultProjection, type ToolResultProjectionState } from '../../shared/conversationProjection.js';
+import { projectGeneratedImageDelivery } from '../cindy-media/generatedImageDelivery.js';
+import { detailTurnChangeSet, projectTurnChangeSet } from '../turn-change-set/projection.js';
+import type { TurnChangeSetDetail, TurnChangeIncompleteReason } from '../../shared/turnChangeSet.js';
 import type { TeamConversationAnchor, TeamConversationEvent, TeamConversationMedia, TeamConversationReplayInput, TeamConversationReplayResult } from '../../shared/teamConversation.js';
 
 /** CP 私有聊天流的原始事件；只能由 main 的受控 HTTP 入口提供。 */
@@ -27,6 +32,8 @@ interface CodexAnchorState {
   rootThreadId?: string;
   pendingThreads: Map<string | number, string>;
   children: Set<string>;
+  completedTurnId?: string;
+  userSeq?: number;
 }
 
 interface ChatState {
@@ -45,8 +52,15 @@ interface ChatState {
   resetSeq: number;
   runs: Set<string>;
   runSeqs: Map<string, number>;
-  results: Map<string, { id: string; fullText?: string; summary?: string }>;
+  results: Map<string, ToolResultProjectionState>;
+  resultMedia: Map<string, ProcessMediaRef[]>;
+  knownTools: Map<string, Set<string>>;
+  toolNames: Map<string, string>;
+  nativeTurnIds: Map<string, string>;
   textBlocks: Map<string, string>;
+  turnChangeSets: Map<string, { seq: number; detail: TurnChangeSetDetail }>;
+  userAnchors: Map<string, TeamConversationAnchor>;
+  nativeSnapshots: Map<string, TeamConversationAnchor['fileSnapshot']>;
   epoch: number;
   queue: Promise<unknown>;
 }
@@ -74,11 +88,14 @@ export class TeamConversationReplayService {
     fetchPage: (chatId: string, afterSeq: number) => Promise<TeamRawConversationPage>;
     /** 包含账号和端点，不包含会随续期轮换的访问票。 */
     getScope: () => string;
+    clearMedia?: (chatId?: string) => void;
+    resolveMedia?: (chatId: string, runId: string, items: NativeToolMedia[], mappings: readonly TeamConversationMedia[]) => Promise<ProcessMediaRef[]>;
   }) {}
 
   dispose(): void {
     for (const chat of this.chats.values()) chat.adapter.dispose();
     this.chats.clear();
+    this.deps.clearMedia?.();
   }
 
   replay(input: TeamConversationReplayInput): Promise<TeamConversationReplayResult> {
@@ -88,7 +105,7 @@ export class TeamConversationReplayService {
     let chat = this.chats.get(input.chatId);
     if (!chat) {
       chat = { adapter: this.deps.createAdapter(), cursor: 0, generation: '', revision: 0, highWatermark: 0,
-        events: [], anchors: [], media: [], runAnchors: new Map(), codexAnchors: new Map(), visibleRuns: new Map(), branchRevision: 0, resetSeq: 0, runs: new Set(), runSeqs: new Map(), results: new Map(), textBlocks: new Map(), epoch: 0, queue: Promise.resolve() };
+        events: [], anchors: [], media: [], runAnchors: new Map(), codexAnchors: new Map(), visibleRuns: new Map(), branchRevision: 0, resetSeq: 0, runs: new Set(), runSeqs: new Map(), results: new Map(), resultMedia: new Map(), knownTools: new Map(), toolNames: new Map(), nativeTurnIds: new Map(), textBlocks: new Map(), turnChangeSets: new Map(), userAnchors: new Map(), nativeSnapshots: new Map(), epoch: 0, queue: Promise.resolve() };
       this.chats.set(input.chatId, chat);
     }
     const state = chat;
@@ -100,7 +117,7 @@ export class TeamConversationReplayService {
       let reset = !state.generation || after > state.cursor || (input.reset === true && requestedEpoch === state.epoch);
       let replaced = requestedEpoch !== state.epoch;
       try {
-        if (reset) this.clear(state);
+        if (reset) { this.deps.clearMedia?.(input.chatId); this.clear(state); }
         const page = await this.deps.fetchPage(input.chatId, state.cursor);
         this.assertScope(scope, input.chatId, state);
         this.validatePage(page, input.chatId);
@@ -108,12 +125,13 @@ export class TeamConversationReplayService {
             page.high_watermark < state.cursor || !this.isContiguous(state, page))) {
           reset = true;
           replaced = true;
+          this.deps.clearMedia?.(input.chatId);
           this.clear(state);
           await this.rebuild(input.chatId, state, scope);
         } else if (reset) {
           await this.rebuild(input.chatId, state, scope, page);
         } else {
-          this.consume(state, page, page.high_watermark);
+          await this.consume(state, page, page.high_watermark);
         }
         this.assertScope(scope, input.chatId, state);
         // 多窗口同时要求 reset 时，后到的窗口仍取完整快照，但不会再次喂入同一批事件。
@@ -121,6 +139,7 @@ export class TeamConversationReplayService {
         reset ||= input.reset === true || after === 0 || replaced || after < state.resetSeq || branchRevision !== state.branchRevision;
         return { events: reset ? state.events.slice() : state.events.filter(event => event.seq > after), anchors: state.anchors.slice(),
           visibleRunIds: [...state.visibleRuns.keys()], media: state.media.slice(),
+          turnChangeSets: [...state.turnChangeSets.values()].map(value => value.detail),
           next_cursor: state.cursor, high_watermark: state.highWatermark, generation: state.generation,
           revision: state.revision, ...(reset ? { reset: true as const } : {}) };
       } catch (error) {
@@ -140,7 +159,8 @@ export class TeamConversationReplayService {
   private clear(state: ChatState): void {
     state.adapter.reset();
     state.cursor = 0; state.generation = ''; state.revision = 0; state.highWatermark = 0; state.resetSeq = 0;
-    state.events = []; state.anchors = []; state.media = []; state.runAnchors.clear(); state.codexAnchors.clear(); state.visibleRuns.clear(); state.runs.clear(); state.runSeqs.clear(); state.results.clear(); state.textBlocks.clear(); state.epoch++;
+    state.turnChangeSets.clear(); state.userAnchors.clear(); state.nativeSnapshots.clear();
+    state.events = []; state.anchors = []; state.media = []; state.runAnchors.clear(); state.codexAnchors.clear(); state.visibleRuns.clear(); state.runs.clear(); state.runSeqs.clear(); state.results.clear(); state.resultMedia.clear(); state.knownTools.clear(); state.toolNames.clear(); state.nativeTurnIds.clear(); state.textBlocks.clear(); state.epoch++;
   }
 
   private validatePage(page: TeamRawConversationPage, chatId: string): void {
@@ -183,7 +203,7 @@ export class TeamConversationReplayService {
         throw new Error('Team conversation changed or has an incomplete run; retry from zero');
       }
       const before = state.cursor;
-      this.consume(state, page, target);
+      await this.consume(state, page, target);
       if (state.cursor >= target) return;
       if (state.cursor === before) throw new Error('Team conversation replay did not advance');
       page = await this.deps.fetchPage(chatId, state.cursor);
@@ -191,7 +211,7 @@ export class TeamConversationReplayService {
     }
   }
 
-  private consume(state: ChatState, page: TeamRawConversationPage, target: number): void {
+  private async consume(state: ChatState, page: TeamRawConversationPage, target: number): Promise<void> {
     state.generation = page.generation; state.revision = page.revision; state.highWatermark = target;
     for (const raw of page.events) {
       if (raw.seq <= state.cursor || raw.seq > target) continue;
@@ -203,10 +223,13 @@ export class TeamConversationReplayService {
         state.events = state.events.filter(event => keep(event.seq));
         state.anchors = state.anchors.filter(anchor => keep(anchor.seq));
         state.media = state.media.filter(media => keep(media.seq));
+        for (const [id, value] of state.turnChangeSets) if (!keep(value.seq)) state.turnChangeSets.delete(id);
+        for (const [id, anchor] of state.userAnchors) if (!keep(anchor.seq)) state.userAnchors.delete(id);
+        state.nativeSnapshots.clear();
         for (const [runId, seq] of state.visibleRuns) {
           if (!keep(seq) || (raw.event.mode === 'before' && runId === raw.event.anchor_run_id)) state.visibleRuns.delete(runId);
         }
-        state.adapter.reset(); state.runs.clear(); state.results.clear(); state.textBlocks.clear(); state.runAnchors.clear(); state.codexAnchors.clear();
+        state.adapter.reset(); state.runs.clear(); state.results.clear(); state.resultMedia.clear(); state.knownTools.clear(); state.toolNames.clear(); state.nativeTurnIds.clear(); state.textBlocks.clear(); state.runAnchors.clear(); state.codexAnchors.clear();
         for (const anchor of state.anchors) state.runAnchors.set(JSON.stringify([anchor.generation, anchor.runId]), anchor);
         state.branchRevision++; state.resetSeq = raw.seq;
         state.cursor = raw.seq; state.runSeqs.set(raw.run_id, raw.run_seq);
@@ -222,10 +245,20 @@ export class TeamConversationReplayService {
         state.cursor = raw.seq; state.runSeqs.set(raw.run_id, raw.run_seq);
         continue;
       }
+      if (raw.event.type === 'team_turn_change_set') {
+        this.captureTurnChanges(state, raw, raw.event, 'claude-code');
+        state.cursor = raw.seq; state.runSeqs.set(raw.run_id, raw.run_seq);
+        continue;
+      }
+      if (raw.event.type === 'team_native_turn_started' || raw.event.type === 'team_native_turn_completed') {
+        this.captureNativeTurn(state, raw);
+        state.cursor = raw.seq; state.runSeqs.set(raw.run_id, raw.run_seq);
+        continue;
+      }
       const firstEvent = state.events.length;
       if (raw.event.type === 'team_history_message') {
         // 存量已经翻译好的记录单独投影，绝不包装成虚构的 SDK 消息。
-        for (const event of this.legacyEvents(raw)) this.project(state, raw, event);
+        for (const event of this.legacyEvents(raw)) await this.project(state, raw, event);
         this.indexEvents(state, firstEvent);
         state.cursor = raw.seq;
         state.runSeqs.set(raw.run_id, raw.run_seq);
@@ -250,7 +283,7 @@ export class TeamConversationReplayService {
         events.push(...state.adapter.accept({ engine: raw.engine, run_id: raw.run_id, generation: raw.generation,
           direction: raw.direction, event: raw.event }));
       }
-      for (const event of events) this.project(state, raw, event);
+      for (const event of events) await this.project(state, raw, event);
       this.indexEvents(state, firstEvent);
       state.cursor = raw.seq;
       state.runSeqs.set(raw.run_id, raw.run_seq);
@@ -277,13 +310,66 @@ export class TeamConversationReplayService {
     }
   }
 
+  private captureTurnChanges(state: ChatState, raw: TeamRawConversationEvent, data: Record<string, unknown>, provider: 'codex' | 'claude-code'): void {
+    const turnId = provider === 'codex' ? data.turnId : data.native_turn_id;
+    if (typeof turnId !== 'string' || !turnId || typeof data.diff !== 'string' || typeof data.cwd !== 'string' || !data.cwd) return;
+    const id = `team:${raw.chat_id}:${raw.generation}:${raw.run_id}:changes:${turnId}`;
+    const knownReasons = new Set<TurnChangeIncompleteReason>(['opaque-tool', 'outside-workspace', 'remote-session', 'file-too-large',
+      'binary-file', 'sensitive-file', 'read-failed', 'diff-too-large', 'provider-diff-conflict', 'turn-failed', 'concurrent-workspace']);
+    const reasons = Array.isArray(data.incompleteReasons) ? data.incompleteReasons.filter((value): value is TurnChangeIncompleteReason =>
+      typeof value === 'string' && knownReasons.has(value as TurnChangeIncompleteReason)) : [];
+    if (data.isComplete === false && !reasons.includes('provider-diff-conflict')) reasons.push('provider-diff-conflict');
+    if (data.hasOpaqueWrite === true && !reasons.includes('opaque-tool')) reasons.push('opaque-tool');
+    const previous = state.turnChangeSets.get(id)?.detail;
+    const value = projectTurnChangeSet({ id, sessionId: raw.chat_id, anchorClientId: raw.run_id, provider,
+      providerTurnId: turnId, cwd: data.cwd, unifiedDiff: data.diff, incompleteReasons: reasons,
+      createdAt: previous?.createdAt ?? Date.parse(raw.created_at), completedAt: Date.parse(raw.created_at), terminalState: 'complete' }, 'posix');
+    state.turnChangeSets.set(id, { seq: raw.seq, detail: { ...detailTurnChangeSet(value, 'applied', false), anchorRunId: raw.run_id } });
+  }
+
+  private captureNativeTurn(state: ChatState, raw: TeamRawConversationEvent): void {
+    const key = JSON.stringify([raw.generation, raw.run_id]);
+    const snapshot = raw.event.file_snapshot;
+    let fileSnapshot: TeamConversationAnchor['fileSnapshot'] = null;
+    if (record(snapshot) && ['session_id', 'run_id', 'commit', 'anchor_id'].every(field => typeof snapshot[field] === 'string' && snapshot[field])) {
+      fileSnapshot = { sessionId: snapshot.session_id as string, runId: snapshot.run_id as string,
+        commit: snapshot.commit as string, anchorId: snapshot.anchor_id as string };
+    }
+    const completed = raw.event.type === 'team_native_turn_completed';
+    const nativeKey = JSON.stringify([key, raw.event.native_turn_id, completed]);
+    state.nativeSnapshots.set(nativeKey, fileSnapshot);
+    if (!completed) {
+      if (typeof raw.event.native_turn_id === 'string') state.nativeTurnIds.set(key, raw.event.native_turn_id);
+      const user = state.userAnchors.get(key);
+      if (user) this.upsertAnchor(state, { ...user, fileSnapshot });
+      return;
+    }
+    const current = state.runAnchors.get(key);
+    if (!current || typeof raw.event.native_turn_id !== 'string') return;
+    const anchor = { ...current, kind: 'assistant' as const, seq: raw.seq, fileSnapshot,
+      ...(raw.engine === 'codex' ? { turnId: raw.event.native_turn_id, threadStart: false } : {}) };
+    state.runAnchors.set(key, anchor);
+    this.upsertAnchor(state, anchor);
+    for (const existing of [...state.anchors]) if (existing.runId === raw.run_id && existing.generation === raw.generation && existing.kind === 'assistant' && existing.clientId && existing.turnId === raw.event.native_turn_id) {
+      this.upsertAnchor(state, { ...existing, turnId: anchor.turnId, fileSnapshot });
+    }
+  }
+
+  private upsertAnchor(state: ChatState, anchor: TeamConversationAnchor): void {
+    const index = state.anchors.findIndex(existing => anchor.clientId ? existing.clientId === anchor.clientId :
+      !existing.clientId && existing.runId === anchor.runId && existing.generation === anchor.generation && existing.kind === anchor.kind && existing.seq === anchor.seq);
+    if (index >= 0) state.anchors[index] = anchor;
+    else state.anchors.push(anchor);
+    if (anchor.kind === 'user') state.userAnchors.set(JSON.stringify([anchor.generation, anchor.runId]), anchor);
+  }
+
   private captureAnchor(state: ChatState, raw: TeamRawConversationEvent): void {
     const event = raw.event;
     const key = JSON.stringify([raw.generation, raw.run_id]);
     const fresh = event.type === 'team_run_started' && event.fresh_execution === true;
     const previous = fresh ? undefined : state.runAnchors.get(key) ?? [...state.runAnchors.values()].reverse()
       .find(anchor => anchor.generation === raw.generation && anchor.engine === raw.engine);
-    const anchor: TeamConversationAnchor = { ...previous, runId: raw.run_id, seq: raw.seq,
+    const anchor: TeamConversationAnchor = { ...previous, kind: 'assistant', runId: raw.run_id, seq: raw.seq,
       generation: raw.generation, engine: raw.engine };
     if (fresh || previous) state.runAnchors.set(key, anchor);
     let observed = false;
@@ -301,7 +387,10 @@ export class TeamConversationReplayService {
       if ((event.type === 'user' || event.type === 'assistant') && !toolReply && typeof event.uuid === 'string' && event.uuid && !event.parent_tool_use_id) {
         if (event.type === 'user') {
           anchor.userUuid = event.uuid;
+          anchor.turnId = event.uuid;
           anchor.threadStart = !anchor.assistantUuid;
+          if (raw.direction === 'outbound') this.upsertAnchor(state, { ...anchor, kind: 'user',
+            fileSnapshot: state.nativeSnapshots.get(JSON.stringify([key, event.uuid, false])) });
         } else {
           anchor.assistantUuid = event.uuid;
           anchor.threadStart = false;
@@ -315,8 +404,16 @@ export class TeamConversationReplayService {
       const turn = record(params.turn) ? params.turn : record(result.turn) ? result.turn : {};
       let tracking = state.codexAnchors.get(key);
       if (!tracking || fresh) {
-        tracking = { rootThreadId: previous?.sessionId, pendingThreads: new Map(), children: new Set() };
+        tracking = { rootThreadId: previous?.sessionId, completedTurnId: fresh ? undefined : [...state.codexAnchors.values()].reverse()
+          .find(value => value.rootThreadId === previous?.sessionId)?.completedTurnId, pendingThreads: new Map(), children: new Set() };
         state.codexAnchors.set(key, tracking);
+      }
+      if (raw.direction === 'outbound' && event.method === 'turn/start') {
+        tracking.userSeq = raw.seq;
+        const user: TeamConversationAnchor = { kind: 'user', runId: raw.run_id, seq: raw.seq, generation: raw.generation,
+          engine: raw.engine, sessionId: tracking.rootThreadId, threadStart: !tracking.completedTurnId,
+          ...(tracking.completedTurnId ? { turnId: tracking.completedTurnId } : {}) };
+        this.upsertAnchor(state, user);
       }
       const rpcId = event.id;
       if (raw.direction === 'outbound' && (typeof rpcId === 'string' || typeof rpcId === 'number')) {
@@ -345,6 +442,7 @@ export class TeamConversationReplayService {
       if (typeof turn.id === 'string' && turn.id && ['turn/started', 'turn/completed'].includes(String(event.method))) {
         anchor.turnId = turn.id;
         anchor.threadStart = false;
+        if (event.method === 'turn/completed') tracking.completedTurnId = turn.id;
         observed = true;
       } else if (event.method === 'thread/started' && !anchor.turnId) {
         anchor.threadStart = true;
@@ -353,7 +451,8 @@ export class TeamConversationReplayService {
     }
     if (observed) {
       state.runAnchors.set(key, anchor);
-      state.anchors.push(anchor);
+      if (anchor.userUuid && raw.engine === 'claude' && event.type === 'user' && raw.direction === 'outbound') return;
+      this.upsertAnchor(state, anchor);
     }
   }
 
@@ -369,14 +468,60 @@ export class TeamConversationReplayService {
       // 子线程的输出不能获得父会话的回退/分叉动作。
       if (!root || (threadId !== undefined && threadId !== root)) return;
     }
-    const updated = { ...anchor, seq: raw.seq, clientId };
+    const updated = { ...anchor, seq: raw.seq, clientId,
+      ...(state.nativeTurnIds.has(key) ? { turnId: state.nativeTurnIds.get(key) } : {}) };
     const index = state.anchors.findIndex(existing => existing.clientId === clientId);
     if (index >= 0) state.anchors[index] = updated;
     else state.anchors.push(updated);
   }
 
-  private project(state: ChatState, raw: TeamRawConversationEvent, incoming: AgentEvent): void {
+  private async presentToolResult(state: ChatState, raw: TeamRawConversationEvent, event: AgentEvent, projected: ToolResultProjection, prefix: string, toolId?: unknown): Promise<void> {
+    const persistId = projected.persistId;
+    const nativeItems = projected.processMedia ?? [];
+    const generated = event.type === 'tool_result_full' || nativeItems.length
+      ? generatedImageMedia(state.toolNames.get(`${prefix}:${toolId}`), projected.content) : [];
+    const media = await projectToolProcessMedia(projected.content, generated.length ? generated : nativeItems,
+      values => this.deps.resolveMedia?.(raw.chat_id, raw.run_id, values, state.media) ?? Promise.resolve([]),
+      incoming => {
+        const merged = mergeToolProcessMedia(state.resultMedia.get(persistId) ?? [], incoming);
+        state.resultMedia.set(persistId, merged);
+        return merged;
+      }, generated.length ? nativeItems : []);
+    state.resultMedia.set(persistId, media.media);
+    // Native bytes remain only in the raw CP stream and pending projection; IPC carries references.
+    const { processMedia: _bytes, ...data } = record(event.data) ? event.data : {};
+    const presented = { ...event, data };
+    this.attachAnchor(state, raw, persistId);
+    state.events.push({ event: presented, persistId, resolvedContent: media.content, createdAt: projected.createdAt,
+      runId: raw.run_id, seq: raw.seq, eventIndex: 0, generation: raw.generation, engine: raw.engine });
+  }
+
+  private async project(state: ChatState, raw: TeamRawConversationEvent, incoming: AgentEvent): Promise<void> {
     // 不把账号用量、SDK 会话身份、内部生命周期令牌混进聊天展示通道。
+    if (incoming.type === 'image' && incoming.source === 'codex' && record(incoming.data) && incoming.data.kind === 'generation') {
+      const data = incoming.data;
+      const key = `${raw.generation}:${raw.run_id}:image:${data.blockId}`;
+      if (state.textBlocks.has(key)) return;
+      let item: NativeToolMedia | undefined;
+      if (typeof data.url === 'string' && data.url.startsWith('data:')) {
+        const match = /^data:(image\/[\w.+-]+);base64,([A-Za-z\d+/=\s]+)$/.exec(data.url);
+        if (match) item = { kind: 'image', data: match[2], mimeType: match[1], delivered: true };
+      } else if (typeof data.path === 'string' || typeof data.url === 'string') {
+        item = { kind: 'image', ...(typeof data.path === 'string' ? { path: data.path } : { url: data.url as string }), delivered: true };
+      }
+      const media = item ? await this.deps.resolveMedia?.(raw.chat_id, raw.run_id, [item], state.media) : [];
+      if (!media?.[0]) return;
+      const filename = typeof data.path === 'string' ? data.path.split('/').at(-1)! : `${data.blockId}.png`;
+      const projection = projectGeneratedImageDelivery(incoming, { url: media[0].url, filename });
+      if (!projection) return;
+      state.textBlocks.set(key, 'published');
+      for (const projected of projection.events) await this.project(state, raw, projected.event);
+      return;
+    }
+    if (incoming.type === 'turn_diff') {
+      if (incoming.source === 'codex' && record(incoming.data)) this.captureTurnChanges(state, raw, incoming.data, 'codex');
+      return;
+    }
     if (['account_usage', 'session_id', 'unreported_usage'].includes(incoming.type)) return;
     const event: AgentEvent = { type: incoming.type, data: incoming.data,
       ...(incoming.source ? { source: incoming.source } : {}), ...(incoming.agentMeta ? { agentMeta: incoming.agentMeta } : {}) };
@@ -384,27 +529,24 @@ export class TeamConversationReplayService {
     const prefix = `team:${raw.chat_id}:${raw.generation}:${raw.run_id}`;
     let persistId: string | undefined;
     let resolvedContent: string | undefined;
+    let resultState = state.results.get(prefix);
+    if (!resultState) state.results.set(prefix, resultState = createToolResultProjectionState());
+    let known = state.knownTools.get(prefix);
+    if (!known) state.knownTools.set(prefix, known = new Set());
     if (event.type === 'tool_result' || event.type === 'tool_result_full') {
-      const ids = typeof data.toolUseId === 'string' ? [data.toolUseId] :
-        Array.isArray(data.toolUseIds) ? data.toolUseIds.filter((id): id is string => typeof id === 'string' && !!id) : [];
-      if (!ids.length) return;
-      for (const id of ids) {
-        const key = JSON.stringify([raw.generation, raw.run_id, id]);
-        let result = state.results.get(key);
-        if (!result) { result = { id: `${prefix}:result:${id}` }; state.results.set(key, result); }
-        if (event.type === 'tool_result_full' && typeof data.fullText === 'string') result.fullText = data.fullText;
-        if (event.type === 'tool_result') {
-          const summary = data.summary ?? data.text ?? data.content;
-          if (typeof summary === 'string') result.summary = summary;
-        }
-        this.attachAnchor(state, raw, result.id);
-        state.events.push({ event: { ...event, data: { ...data, toolUseId: id, toolUseIds: [id] } },
-          persistId: result.id, resolvedContent: result.fullText ?? result.summary ?? '', createdAt: Date.parse(raw.created_at),
-          runId: raw.run_id, seq: raw.seq, eventIndex: 0, generation: raw.generation, engine: raw.engine });
-      }
+      const projected = projectToolResult(resultState, event.type, data, {
+        createId: () => `${prefix}:result:${typeof data.toolUseId === 'string' ? data.toolUseId :
+          Array.isArray(data.toolUseIds) ? data.toolUseIds[0] : raw.seq}`,
+        now: Date.parse(raw.created_at), knownToolUseIds: known,
+      });
+      if (!projected) return;
+      const toolId = typeof data.toolUseId === 'string' ? data.toolUseId : Array.isArray(data.toolUseIds) ? data.toolUseIds[0] : undefined;
+      await this.presentToolResult(state, raw, event, projected, prefix, toolId);
       return;
     }
     if (event.type === 'tool_use' && typeof data.toolUseId === 'string') {
+      known.add(data.toolUseId);
+      if (typeof data.toolName === 'string') state.toolNames.set(`${prefix}:${data.toolUseId}`, data.toolName);
       persistId = `${prefix}:tool:${data.toolUseId}`;
       state.textBlocks.delete(prefix);
     } else if (event.type === 'text') {
@@ -417,6 +559,12 @@ export class TeamConversationReplayService {
       persistId = `${prefix}:thinking:${data.blockId}`;
       event.data = { ...data, blockId: persistId };
     } else if (event.type === 'done' || event.type === 'error') {
+      let orphanIndex = 0;
+      for (const { toolUseId, projection } of flushPendingToolResults(resultState, {
+        createId: () => `${prefix}:orphan:${raw.seq}:${orphanIndex++}`, now: Date.parse(raw.created_at),
+      })) {
+        await this.presentToolResult(state, raw, { type: 'tool_result_full', data: { toolUseId, fullText: projection.content } }, projection, prefix, toolUseId);
+      }
       persistId = `${prefix}:${event.type}:${raw.seq}`;
       state.textBlocks.delete(prefix);
     }

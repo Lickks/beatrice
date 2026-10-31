@@ -1,4 +1,7 @@
 import { materializeToolProcessMedia } from '../cindy-media/toolProcessMedia.js';
+import { TeamConversationReplayService, type TeamRawConversationEvent } from '../team/teamConversation.js';
+import type { AgentEvent, TeamEngineAdapter } from '@cindy/maker-core';
+import { readToolProcessMedia, readToolProcessText } from '@cindy/maker-shared/tool-process-media';
 vi.mock('../cindy-media/toolProcessMedia.js', () => ({ materializeToolProcessMedia: vi.fn(async () => [
   { kind: 'image', url: 'cindy-media://blobs/' + 'a'.repeat(64) + '.png' },
 ]) }));
@@ -161,6 +164,7 @@ import {
   markAssistantTurnFailed,
   noteSessionClearBoundary,
   noteSessionAgentKind,
+  noteSessionToolMediaOrigin,
   noteAgentMeta,
   enqueueDurableWrite,
   drainPersistQueueForSession,
@@ -170,6 +174,106 @@ import {
   preserveTurnPersistStateForBackground,
   redactToolInputForUntrustedBoundary,
 } from '../messagePersistBroadcaster.js';
+
+describe('Solo and Team production tool projection parity', () => {
+  it.each(['summary-first', 'full-first', 'buffered-full'] as const)('%s uses the same result state and media envelope', async order => {
+    const tool: AgentEvent = { type: 'tool_use', data: { toolUseId: 'parity-tool', toolName: 'Read', input: {} } };
+    const summary: AgentEvent = { type: 'tool_result', data: { toolUseIds: ['parity-tool'], summary: 'short' } };
+    const full: AgentEvent = { type: 'tool_result_full', data: { toolUseId: 'parity-tool', fullText: 'full result '.repeat(100),
+      processMedia: [{ kind: 'image', data: 'iVBORw0KGgoAAA==', mimeType: 'image/png' }] } };
+    const sequence = order === 'summary-first' ? [tool, summary, full, summary] : order === 'full-first' ? [tool, full, summary] : [full, tool, summary];
+    const solo: { persistId: string; content: string }[] = [];
+    for (const event of sequence) {
+      const data = event.data as Record<string, unknown>;
+      if (event.type === 'tool_use') { onToolUseEvent(SESSION, data, null); continue; }
+      const projected = event.type === 'tool_result'
+        ? onToolResultEvent(SESSION, data, null) : onToolResultFullEvent(SESSION, data, null);
+      if (!projected) continue;
+      if (projected.processMedia?.length) {
+        await persistToolProcessMedia(SESSION, projected.persistId, projected.content, projected.processMedia);
+      }
+      await drainPersistQueue();
+      // Production broadcasts expose the materialized envelope on the next result update.
+      const latest = vi.mocked(updateMessageContent).mock.calls.filter(([, id]) => id === projected.persistId).at(-1);
+      solo.push({ persistId: projected.persistId, content: latest ? latest[2] as string : projected.content });
+    }
+    expect(materializeToolProcessMedia).toHaveBeenCalledTimes(1);
+    const rows: TeamRawConversationEvent[] = sequence.map((_, index) => ({ chat_id: 'parity', run_id: 'run', engine: 'claude',
+      generation: 'generation', seq: index + 1, run_seq: index + 1, direction: 'inbound',
+      created_at: new Date(1000 + index).toISOString(), event: { index } }));
+    const adapter: TeamEngineAdapter = { start: () => [], finish: () => [], reset: () => {}, dispose: () => {},
+      accept: input => [sequence[Number(input.event.index)]!] };
+    const service = new TeamConversationReplayService({ createAdapter: () => adapter, getScope: () => 'account',
+      fetchPage: async () => ({ events: rows, next_cursor: rows.length, high_watermark: rows.length, generation: 'generation', revision: 1 }),
+      resolveMedia: async (_chatId, _runId, items) => materializeToolProcessMedia(items, {} as never, () => {}) });
+    const replay = await service.replay({ chatId: 'parity' });
+    const normalize = (values: { persistId?: string; content: string }[]) => {
+      const ids = new Map<string, number>();
+      return values.map(value => {
+        if (value.persistId && !ids.has(value.persistId)) ids.set(value.persistId, ids.size);
+        return { id: value.persistId ? ids.get(value.persistId) : undefined,
+          text: readToolProcessText(value.content), media: readToolProcessMedia(value.content) };
+      });
+    };
+    expect(normalize(replay.events.filter(row => row.event.type.startsWith('tool_result'))
+      .map(row => ({ persistId: row.persistId, content: row.resolvedContent! })))).toEqual(normalize(solo));
+    expect(materializeToolProcessMedia).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(createMessage).mock.calls.filter(([, message]) => message.role === 'tool_result')).toHaveLength(1);
+    service.dispose();
+  });
+});
+
+describe('production media merge and orphan completion', () => {
+  it('merges two in-flight imports against latest accepted refs instead of overwriting', async () => {
+    onToolUseEvent(SESSION, { toolUseId: 'race', toolName: 'Read', input: {} }, null);
+    const result = onToolResultFullEvent(SESSION, { toolUseId: 'race', fullText: 'images' }, null)!;
+    let resolveA!: (value: import('@cindy/maker-shared/tool-process-media').ProcessMediaRef[]) => void;
+    let resolveB!: (value: import('@cindy/maker-shared/tool-process-media').ProcessMediaRef[]) => void;
+    vi.mocked(materializeToolProcessMedia).mockImplementationOnce(() => new Promise(resolve => { resolveA = resolve; }))
+      .mockImplementationOnce(() => new Promise(resolve => { resolveB = resolve; }));
+    const a = persistToolProcessMedia(SESSION, result.persistId, result.content, [{ kind: 'image', path: '/a.png' }]);
+    const b = persistToolProcessMedia(SESSION, result.persistId, result.content, [{ kind: 'image', path: '/b.png' }]);
+    const first = { kind: 'image' as const, url: `cindy-media://blobs/${'a'.repeat(64)}.png` };
+    const second = { kind: 'image' as const, url: `cindy-media://blobs/${'b'.repeat(64)}.png` };
+    resolveA([first]); resolveB([second]);
+    await Promise.all([a, b]); await drainPersistQueue();
+    const content = vi.mocked(updateMessageContent).mock.calls.filter(([, id]) => id === result.persistId).at(-1)![2] as string;
+    expect(readToolProcessMedia(content)).toEqual([first, second]);
+    expect(materializeToolProcessMedia).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['awb://workspace/root', 'ssh://host/remote/root'])('orphan remote origin follows owning host session %s instead of active UI', async workdir => {
+    const origin = { workdir, remoteHostId: 'awb' };
+    noteSessionToolMediaOrigin(SESSION, origin);
+    noteSessionToolMediaOrigin('other-visible-session', { workdir: 'C:/visible/local', remoteHostId: null });
+    expect(onToolResultFullEvent(SESSION, { toolUseId: 'remote-orphan', fullText: 'remote image',
+      processMedia: [{ kind: 'image', path: '/data/operators/user/work/image.png' }] }, null)).toBeNull();
+    flushOrphanToolResults(SESSION, null);
+    await new Promise(resolve => setTimeout(resolve, 0)); await drainPersistQueue();
+    expect(materializeToolProcessMedia).toHaveBeenCalledExactlyOnceWith(
+      [{ kind: 'image', path: '/data/operators/user/work/image.png' }], expect.anything(), expect.any(Function), origin);
+    clearSessionPersistState(SESSION);
+    expect(onToolResultFullEvent(SESSION, { toolUseId: 'cleared-orphan', fullText: 'local image',
+      processMedia: [{ kind: 'image', path: '/local/image.png' }] }, null)).toBeNull();
+    flushOrphanToolResults(SESSION, null);
+    await new Promise(resolve => setTimeout(resolve, 0)); await drainPersistQueue();
+    expect(vi.mocked(materializeToolProcessMedia).mock.calls.at(-1)![3]).toBeUndefined();
+    clearSessionPersistState('other-visible-session');
+  });
+
+  it('flushes early full result media exactly once on the real orphan production entry', async () => {
+    expect(onToolResultFullEvent(SESSION, { toolUseId: 'orphan-media', fullText: 'orphan',
+      processMedia: [{ kind: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' }] }, null)).toBeNull();
+    flushOrphanToolResults(SESSION, null);
+    await new Promise(resolve => setTimeout(resolve, 0)); await drainPersistQueue();
+    const row = vi.mocked(createMessage).mock.calls.find(([, message]) => message.role === 'tool_result')![1];
+    const content = vi.mocked(updateMessageContent).mock.calls.find(([, id]) => id === row.clientId)![2] as string;
+    expect(readToolProcessText(content)).toBe('orphan');
+    expect(readToolProcessMedia(content)).toHaveLength(1);
+    flushOrphanToolResults(SESSION, null); await drainPersistQueue();
+    expect(materializeToolProcessMedia).toHaveBeenCalledTimes(1);
+  });
+});
 
 const SESSION = 'sess-tr';
 const FULL =

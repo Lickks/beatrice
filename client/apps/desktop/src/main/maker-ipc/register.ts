@@ -10,7 +10,6 @@
  * 老的 cc-agent:* / codex:* IPC handler 完全不动，新链路与老链路并行。
  */
 
-import type { NativeToolMedia } from '@cindy/maker-shared/tool-process-media';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -464,6 +463,7 @@ import {
   markAssistantTurnFailed,
   noteAgentMeta,
   noteSessionAgentKind,
+  noteSessionToolMediaOrigin,
   noteSessionClearBoundary,
   noteTurnStarted,
   onAgentTaskUpdateEvent,
@@ -4082,6 +4082,10 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
   // session-agent-switch:登记本会话当前引擎,broadcaster / user 行落库据此逐行
   // stamp messages.agent_kind(切换后历史行的 agent_meta 必须按写入时引擎解析)。
   noteSessionAgentKind(session.id, makerToDbAgentKind(session.agentKind));
+  noteSessionToolMediaOrigin(session.id, {
+    workdir: typeof session.workDir === 'string' ? session.workDir : '',
+    remoteHostId: session.remoteHostId ?? null,
+  });
 
   // 订阅槽①旁听 tap(独立监听,叠加在主转发之外互不干扰):AgentEvent →
   // did-turn-*。资格(用户主会话)与自动化轮次过滤都在 tap 内部,这里零逻辑。
@@ -4137,6 +4141,10 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
   // 让 renderer chat store 不必扫所有 vendor-raw 找它。
   registration.disposers.push(
     session.onEvent((event: AgentEvent) => {
+      noteSessionToolMediaOrigin(session.id, {
+        workdir: typeof session.workDir === 'string' ? session.workDir : '',
+        remoteHostId: session.remoteHostId ?? null,
+      });
       // Exact patches are main-owned durable data. They have a dedicated summary push and
       // on-demand detail IPC; forwarding the raw diff through maker:event would duplicate a
       // potentially multi-megabyte payload to every renderer and device-link controller.
@@ -4602,28 +4610,15 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           event.backgroundTurnStartedAt,
           event.turnAttemptToken,
         );
-      } else if (event.type === 'tool_result') {
-        const r = onToolResultEvent(
-          session.id,
-          event.data as { summary?: unknown; toolUseIds?: unknown },
-          eventAgentMeta,
-          event.turnScope === 'background' ? 'background' : 'turn',
-        );
+      } else if (event.type === 'tool_result' || event.type === 'tool_result_full') {
+        const scope = event.turnScope === 'background' ? 'background' : 'turn';
+        const r = event.type === 'tool_result'
+          ? onToolResultEvent(session.id, event.data as { summary?: unknown; toolUseIds?: unknown; processMedia?: unknown }, eventAgentMeta, scope)
+          : onToolResultFullEvent(session.id, event.data as { toolUseId?: unknown; fullText?: unknown; isError?: unknown; processMedia?: unknown }, eventAgentMeta, scope);
         persistId = r?.persistId;
         resolvedContent = r?.content;
-      } else if (event.type === 'tool_result_full') {
-        const r = onToolResultFullEvent(
-          session.id,
-          event.data as { toolUseId?: unknown; fullText?: unknown; isError?: unknown },
-          eventAgentMeta,
-          event.turnScope === 'background' ? 'background' : 'turn',
-        );
-        persistId = r?.persistId;
-        resolvedContent = r?.content;
-        // 工具结果里的原生图片 / 视频(MCP 截图、Codex view_image)落媒体库,挂回这一条工具结果。
-        const rawMedia = (event.data as { processMedia?: NativeToolMedia[] }).processMedia;
-        const processMedia = Array.isArray(rawMedia) ? rawMedia : [];
-        const generated = r
+        const processMedia = r?.processMedia ?? [];
+        const generated = r && (event.type === 'tool_result_full' || processMedia.length > 0)
           ? generatedImageMedia(toolNameForToolUse(session.id, (event.data as { toolUseId?: unknown }).toolUseId), r.content)
           : [];
         const items = generated.length ? generated : processMedia;
@@ -4631,7 +4626,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           void persistToolProcessMedia(session.id, r.persistId, r.content, items, {
             workdir: typeof session.workDir === 'string' ? session.workDir : '',
             remoteHostId: session.remoteHostId ?? null,
-          }, event.turnScope === 'background' ? 'background' : 'turn', generated.length ? processMedia : []);
+          }, scope, generated.length ? processMedia : []);
         }
       } else if (event.type === 'thinking') {
         // thinking final/redacted 落库收口 main;clientId=blockId(renderer 同源),无需

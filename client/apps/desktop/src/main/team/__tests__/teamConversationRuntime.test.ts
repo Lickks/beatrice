@@ -20,6 +20,7 @@ vi.mock('../../awb/folderZip.js', () => ({}));
 vi.mock('../../awb/importLocalFolder.js', () => ({}));
 vi.mock('../../mcp-apps/sandboxProtocol.js', () => ({}));
 vi.mock('../../awb/store.js', () => ({
+  onAwbSessionCredentialsChanged: vi.fn(() => () => {}),
   readAwbSessionCredentials: () => ({ operator: 'fake-operator', user: 'fake-user', nodeId: 'fake-node' }),
   resolveAwbControlPlaneUrl: () => 'https://cp.example',
 }));

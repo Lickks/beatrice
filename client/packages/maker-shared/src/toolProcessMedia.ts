@@ -48,8 +48,24 @@ export function collectNativeToolMedia(content: unknown): NativeToolMedia[] {
   return result;
 }
 
+export function teamProcessMediaUrl(chatId: string, mediaPath: string): string {
+  return `team-media://chats/${encodeURIComponent(chatId)}/${encodeURIComponent(mediaPath)}`;
+}
+
+export function parseTeamProcessMediaUrl(value: string): { chatId: string; path: string } | null {
+  const match = /^team-media:\/\/chats\/([^/]+)\/([^/]+)$/.exec(value);
+  if (!match) return null;
+  try {
+    const chatId = decodeURIComponent(match[1]!);
+    const path = decodeURIComponent(match[2]!);
+    return /^[\w-]{1,128}$/.test(chatId) && path.length > 0 && path.length <= 8192 && !/[\x00-\x1f\\]/.test(path)
+      ? { chatId, path } : null;
+  } catch { return null; }
+}
+
 export function isProcessMediaUrl(url: string): boolean {
   return (
+    parseTeamProcessMediaUrl(url) !== null ||
     /^cindy-media:\/\/blobs\/[a-f0-9]{64}\.(?:png|jpg|jpeg|gif|webp|mp4|webm|mov)$/.test(
       url,
     ) ||

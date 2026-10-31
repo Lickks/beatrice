@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { teamProcessMediaUrl, type NativeToolMedia, type ProcessMediaRef } from '@cindy/maker-shared/tool-process-media';
+import type { TeamConversationMedia } from '../../shared/teamConversation.js';
 import path from 'node:path';
 import type { TeamConversationFileInput, TeamConversationFileResult } from '../../shared/teamConversation.js';
 import { readAwbSessionCredentials, resolveAwbControlPlaneUrl } from '../awb/store.js';
@@ -33,10 +36,64 @@ function imageMime(bytes: Buffer): string | undefined {
   return undefined;
 }
 
+const inlineMedia = new Map<string, Map<string, { bytes: Buffer; mimeType: string }>>();
+let inlineScope = '';
+let inlineBytes = 0;
+
+export function clearTeamConversationMedia(chatId?: string): void {
+  if (chatId) {
+    for (const media of inlineMedia.get(chatId)?.values() ?? []) inlineBytes -= media.bytes.length;
+    inlineMedia.delete(chatId);
+  } else { inlineMedia.clear(); inlineScope = ''; inlineBytes = 0; }
+}
+
+function currentInlineMedia(chatId: string, scope: string): Map<string, { bytes: Buffer; mimeType: string }> {
+  if (scope !== inlineScope) { clearTeamConversationMedia(); inlineScope = scope; }
+  let values = inlineMedia.get(chatId);
+  if (!values) inlineMedia.set(chatId, values = new Map());
+  return values;
+}
+
+/** 图片字节只驻 main 内存；原始路径只经 CP 票读取，引用不携带票或节点地址。 */
+export async function resolveTeamToolProcessMedia(chatId: string, runId: string, items: NativeToolMedia[], mappings: readonly TeamConversationMedia[]): Promise<ProcessMediaRef[]> {
+  const scope = conversationFileScope();
+  if (!scope) throw new Error('Team media requires a signed-in account');
+  const refs: ProcessMediaRef[] = [];
+  for (const item of items) {
+    if (item.kind !== 'image') continue;
+    let target = item.path;
+    if (typeof item.data === 'string') {
+      if (item.data.length > Math.ceil(TEAM_CONVERSATION_FILE_MAX_BYTES / 3) * 4) continue;
+      const bytes = Buffer.from(item.data, 'base64');
+      if (!bytes.length || bytes.length > TEAM_CONVERSATION_FILE_MAX_BYTES) continue;
+      const mimeType = imageMime(bytes);
+      if (!mimeType) continue;
+      target = `inline/${createHash('sha256').update(bytes).digest('hex')}`;
+      const values = currentInlineMedia(chatId, scope);
+      if (!values.has(target)) {
+        if (inlineBytes + bytes.length > TEAM_CONVERSATION_FILE_MAX_BYTES) continue;
+        values.set(target, { mimeType, bytes });
+        inlineBytes += bytes.length;
+      }
+    } else if (!target && typeof item.url === 'string' && !/^[a-z][a-z\d+.-]*:/i.test(item.url)) target = item.url;
+    if (!target) continue;
+    const mapping = [...mappings].reverse().find(media => media.runId === runId && (media.sourcePath === target || media.path === target));
+    refs.push({ kind: item.kind, url: teamProcessMediaUrl(chatId, mapping?.path || target),
+      ...(item.delivered ? { delivered: true } : {}) });
+  }
+  return refs;
+}
+
 /** 只有 CP 签发的聊天根目录票能访问节点固定下载端点，票和节点 URL 不出 main。 */
 export async function readTeamConversationFile(input: TeamConversationFileInput, deps = { teamRequest, requestRaw, getScope: conversationFileScope }): Promise<TeamConversationFileResult> {
   const scope = deps.getScope();
   if (!scope) throw new Error('Team file requires a signed-in account');
+  if (input.path.startsWith('inline/')) {
+    const media = currentInlineMedia(input.chatId, scope).get(input.path);
+    if (!media) throw new Error('Team inline image unavailable');
+    return { mimeType: media.mimeType, byteLength: media.bytes.length,
+      dataUrl: `data:${media.mimeType};base64,${media.bytes.toString('base64')}` };
+  }
   const ticket = await deps.teamRequest<ChatFileTicket>('POST', `/team/v1/chats/${encodeURIComponent(input.chatId)}/file-access`, { path: input.path });
   if (!ticket || typeof ticket.root !== 'string' || !ticket.root.startsWith('/') ||
       typeof ticket.path !== 'string' || !ticket.path.startsWith(ticket.root.replace(/\/+$/, '') + '/') ||

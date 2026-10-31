@@ -22,7 +22,7 @@ import type {
 } from '../../shared/turnChangeSet.js';
 import { TURN_CHANGE_SET_MAX_DIFF_BYTES } from '../../shared/turnChangeSet.js';
 import type { FileDiff } from '../../shared/gitReviewWire.js';
-import { parseGitDiffs } from '../git-review/diffParser.js';
+import { parseDiffs, summarizeDiffs, filterSensitiveDiffBlocks, safeRelativeTarget, MAX_SUMMARY_FILES, projectTurnChangeSet, summarizeTurnChangeSet, detailTurnChangeSet } from './projection.js';
 import { GitRunError, runGit } from '../git-review/gitRunner.js';
 import { awbGitExec, awbGitExecBatch, type AwbGitExecRequest } from '../awb/gitExec.js';
 import { awbWorkdirScope } from '../awb/fsBridge.js';
@@ -45,7 +45,6 @@ const log = createLogger('turn-change-set');
 const MAX_LIST_ROWS = 100;
 const MAX_DETAIL_IDS = 16;
 const MAX_CAPTURED_FILES = 200;
-const MAX_SUMMARY_FILES = 50;
 const MAX_CAPTURE_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_CAPTURE_TOTAL_BYTES = 12 * 1024 * 1024;
 // Bounds the whole copy-on-write cycle, including both preimages and after-images.
@@ -210,63 +209,6 @@ function detailPath(sessionId: string, id: string): string {
   return path.join(sessionDir(sessionId), `${id}.json`);
 }
 
-function normalizedStatus(diff: FileDiff): FileDiff['status'] {
-  if (diff.status !== 'unknown') return diff.status;
-  return diff.hunks.length > 0 || diff.isBinary ? 'modified' : 'unknown';
-}
-
-function parseDiffs(idPrefix: string, unifiedDiff: string): FileDiff[] {
-  return parseGitDiffs(unifiedDiff, { source: 'turn', idPrefix })
-    .map((diff) => ({ ...diff, status: normalizedStatus(diff) }));
-}
-
-function summarizeDiffs(diffs: FileDiff[]): TurnChangeFileSummary[] {
-  return diffs.map((diff) => ({
-    id: diff.id,
-    path: diff.path,
-    oldPath: diff.oldPath,
-    status: diff.status,
-    additions: diff.additions,
-    deletions: diff.deletions,
-  }));
-}
-
-function filterSensitiveDiffBlocks(
-  pending: PendingTurnChangeSet,
-  unifiedDiff: string,
-): string {
-  const blocks = unifiedDiff.split(/(?=^diff --git )/m).filter(Boolean);
-  if (blocks.length === 0) return unifiedDiff;
-  const safeBlocks: string[] = [];
-  for (const block of blocks) {
-    const files = parseDiffs(pending.id, block);
-    // Diff payloads are persisted in the sidecar before any Undo/Reapply
-    // validation runs.  Fail closed here so malformed or out-of-workspace
-    // paths can never be written to userData or exposed by the review UI.
-    if (
-      files.length !== 1
-      || files.some((file) => (
-        !file.path
-        || !safeRelativeTarget(pending.cwd, file.path)
-        || (file.oldPath !== null && (!file.oldPath || !safeRelativeTarget(pending.cwd, file.oldPath)))
-      ))
-    ) {
-      addIncompleteReason(pending, 'outside-workspace');
-      continue;
-    }
-    const isSensitive = files.some((file) =>
-      detectSensitivePath(file.path, { allowEnvTemplates: true })
-      || (file.oldPath && detectSensitivePath(file.oldPath, { allowEnvTemplates: true })),
-    );
-    if (isSensitive) {
-      addIncompleteReason(pending, 'sensitive-file');
-    } else {
-      safeBlocks.push(block);
-    }
-  }
-  return safeBlocks.join('');
-}
-
 function isReversiblePatch(value: PersistedTurnChangeSetV1): boolean {
   if (
     value.reversibleFormat !== 'exact-text-v1'
@@ -314,24 +256,7 @@ function toSummary(
   value: PersistedTurnChangeSetV1,
   workspaceState: TurnChangeWorkspaceState = 'applied',
 ): TurnChangeSetSummary {
-  return {
-    id: value.id,
-    sessionId: value.sessionId,
-    anchorClientId: value.anchorClientId,
-    provider: value.provider,
-    providerTurnId: value.providerTurnId,
-    cwd: value.cwd,
-    state: value.state,
-    workspaceState,
-    isReversible: isReversiblePatch(value),
-    incompleteReasons: value.incompleteReasons,
-    createdAt: value.createdAt,
-    completedAt: value.completedAt,
-    files: value.files.slice(0, MAX_SUMMARY_FILES),
-    fileCount: value.files.length,
-    additions: value.files.reduce((sum, file) => sum + file.additions, 0),
-    deletions: value.files.reduce((sum, file) => sum + file.deletions, 0),
-  };
+  return summarizeTurnChangeSet(value, workspaceState, isReversiblePatch(value));
 }
 
 function isFiniteNonNegative(value: unknown): value is number {
@@ -837,50 +762,14 @@ export function ingestRemoteTurnChangeSet(
   input: IngestRemoteTurnChangeSetInput,
 ): Promise<void> {
   return enqueueSessionWrite(input.sessionId, async () => {
-    const pending: PendingTurnChangeSet = {
-      id: createId(),
-      ownerScope: broadcastTap.captureDataOwnerBroadcastScope(),
-      provider: input.provider,
-      providerTurnId: input.providerTurnId,
-      cwd: input.cwd,
-      createdAt: input.createdAt,
-      anchorClientId: input.anchorClientId,
-      nativeDiff: undefined,
-      nativeFiles: [],
-      capturedFiles: new Map(),
-      captureTasks: new Map(),
-      capturedBytes: 0,
-      incompleteReasons: new Set(input.incompleteReasons ?? []),
-    };
-    if (input.terminalState === 'partial') addIncompleteReason(pending, 'turn-failed');
-    const safeDiff = filterSensitiveDiffBlocks(pending, input.unifiedDiff);
-    if (byteLength(safeDiff) > TURN_CHANGE_SET_MAX_DIFF_BYTES) {
-      addIncompleteReason(pending, 'diff-too-large');
-    }
-    const unifiedDiff = byteLength(safeDiff) <= TURN_CHANGE_SET_MAX_DIFF_BYTES ? safeDiff : '';
-    const files = unifiedDiff ? summarizeDiffs(parseDiffs(pending.id, unifiedDiff)) : [];
-    if (files.length === 0) return;
-    const incompleteReasons = [...pending.incompleteReasons];
-    const value: PersistedTurnChangeSetV1 = {
-      version: 1,
-      reversibleFormat: input.reversibleFormat,
-      id: pending.id,
-      sessionId: input.sessionId,
-      anchorClientId: input.anchorClientId,
-      provider: input.provider,
-      providerTurnId: input.providerTurnId,
-      cwd: input.cwd,
-      state: input.terminalState === 'complete' && incompleteReasons.length === 0
-        ? 'complete'
-        : 'partial',
-      incompleteReasons,
-      createdAt: input.createdAt,
+    const ownerScope = broadcastTap.captureDataOwnerBroadcastScope();
+    const value = projectTurnChangeSet({ ...input, id: createId(),
+      unifiedDiff: input.unifiedDiff, incompleteReasons: input.incompleteReasons ?? [],
       completedAt: input.completedAt ?? Date.now(),
-      unifiedDiff,
-      files,
-    };
+    });
+    if (value.files.length === 0) return;
     await persistValue(value);
-    broadcastUpdated({ sessionId: input.sessionId, summary: toSummary(value) }, pending.ownerScope);
+    broadcastUpdated({ sessionId: input.sessionId, summary: toSummary(value) }, ownerScope);
   });
 }
 
@@ -965,20 +854,6 @@ function addIncompleteReason(
   reason: TurnChangeIncompleteReason,
 ): void {
   pending.incompleteReasons.add(reason);
-}
-
-function safeRelativeTarget(cwd: string, targetPath: string): { absolutePath: string; relativePath: string } | null {
-  if (!cwd || !targetPath) return null;
-  const root = path.resolve(cwd);
-  const absolutePath = path.resolve(root, targetPath);
-  const relativePath = path.relative(root, absolutePath);
-  if (
-    relativePath === ''
-    || relativePath === '..'
-    || relativePath.startsWith(`..${path.sep}`)
-    || path.isAbsolute(relativePath)
-  ) return null;
-  return { absolutePath, relativePath: relativePath.split(path.sep).join('/') };
 }
 
 function captureFileKey(absolutePath: string): string {
@@ -1684,7 +1559,7 @@ export async function getTurnChangeSets(
       const detailIdentity = { ...detailSummary, workspaceState: 'applied' as const, isReversible: false };
       const summaryIdentity = { ...summary, workspaceState: 'applied' as const, isReversible: false };
       if (!isDeepStrictEqual(detailIdentity, summaryIdentity)) continue;
-      details.push({ ...detailSummary, diffs: parseDiffs(value.id, value.unifiedDiff) });
+      details.push(detailTurnChangeSet(value, summary.workspaceState, detailSummary.isReversible));
     } catch (error) {
       log.warn('turn change-set detail read failed', { sessionId, id, error });
     }

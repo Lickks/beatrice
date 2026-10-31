@@ -14,25 +14,7 @@ export interface ToolMediaOrigin {
   remoteHostId: string | null;
 }
 
-const GENERATED_IMAGE_TOOL = /^mcp__beatrice_image__/;
-
-/**
- * `beatrice_image` 的结果:工作区里的原图,作为成果显示在消息流里。image 块只给模型看,
- * 已被 Claude Code 压缩;结果文本第一行是工具写的 JSON,后面可能跟 CLI 追加的
- * `[Image: source: …]`。
- */
-export function generatedImageMedia(toolName: string | undefined, text: string): NativeToolMedia[] {
-  if (!toolName || !GENERATED_IMAGE_TOOL.test(toolName)) return [];
-  try {
-    const parsed = JSON.parse(text.split('\n', 1)[0] ?? '') as { paths?: unknown } | null;
-    if (!Array.isArray(parsed?.paths)) return [];
-    return parsed.paths
-      .filter((path): path is string => typeof path === 'string' && path.startsWith('/'))
-      .map((path) => ({ kind: 'image', path, delivered: true }));
-  } catch {
-    return [];
-  }
-}
+export { generatedImageMedia } from '../../shared/conversationProjection.js';
 
 /** Native bytes never enter chat history. Store one managed copy for all clients. */
 export async function materializeToolProcessMedia(

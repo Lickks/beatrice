@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createTeamEngineAdapter } from '@cindy/maker-core';
 import type { AgentEvent, TeamEngineAdapter } from '@cindy/maker-core';
+import { safeRelativeTarget } from '../../turn-change-set/projection.js';
+import { createGeneratedImageDelivery } from '../../cindy-media/generatedImageDelivery.js';
 import { parseTeamConversationReplayInput, TeamConversationReplayService, type TeamRawConversationEvent, type TeamRawConversationPage } from '../teamConversation';
 
 const at = '2026-10-30T12:00:00.000Z';
@@ -258,6 +260,143 @@ describe('Team replay boundary', () => {
     ]));
     expect(result.events.find(row => row.event.type === 'text')?.event.data).toMatchObject({ text: 'codex answer' });
     service.dispose();
+  });
+
+  it('生成图由两个生产入口生成相同工具事件，Team只含短URI且不写Solo库', async () => {
+    const image: AgentEvent = { type: 'image', source: 'codex', data: { kind: 'generation', blockId: 'block',
+      path: '/work/cat.png', revisedPrompt: 'cat', status: 'completed' } };
+    const url = 'team-media://chats/chat/%2Fwork%2Fcat.png';
+    const published: { event: AgentEvent; resolvedContent?: string }[] = [];
+    const delivery = createGeneratedImageDelivery({ materialize: async () => ({ url, filename: 'cat.png' }),
+      readSession: async () => ({ status: 'active', clearedAt: null }), createMessage: vi.fn(async () => ({})),
+      commitMedia: async () => {}, broadcastMessageRow: () => {},
+      publish: (_session, event, _id, resolvedContent) => { published.push({ event, ...(resolvedContent ? { resolvedContent } : {}) }); } });
+    await delivery.deliver('solo', image);
+    const adapter: TeamEngineAdapter = { start: () => [], finish: () => [], reset: () => {}, dispose: () => {}, accept: () => [image] };
+    const resolveMedia = vi.fn(async () => [{ kind: 'image' as const, url }]);
+    const service = new TeamConversationReplayService({ createAdapter: () => adapter, getScope: () => 'account',
+      resolveMedia, fetchPage: async () => page([raw(1), raw(2)]) });
+    const result = await service.replay({ chatId: 'chat' });
+    expect(result.events.map(row => ({ event: row.event, ...(row.resolvedContent ? { resolvedContent: row.resolvedContent } : {}) }))).toEqual(published);
+    expect(resolveMedia).toHaveBeenCalledTimes(1);
+    expect(new Set(result.events.map(row => row.persistId)).size).toBe(2);
+  });
+
+  it('Claude控制变更复用敏感过滤和diff parser，带CP run锚点且不可撤销', async () => {
+    const diff = (name: string) => `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -1 +1 @@\n-old\n+new\n`;
+    const h = harness([page([raw(1, { type: 'team_turn_change_set', native_turn_id: 'native', provider: 'claude-code',
+      cwd: '/data/operators/user/work', diff: diff('file.ts') + diff('.env'), phase: 'completed', isComplete: true,
+      hasOpaqueWrite: true, incompleteReasons: [] })])]);
+    const result = await h.service.replay({ chatId: 'chat' });
+    expect(result.events).toEqual([]);
+    expect(h.adapter.accept).not.toHaveBeenCalled();
+    expect(result.turnChangeSets).toHaveLength(1);
+    expect(result.turnChangeSets[0]).toMatchObject({ anchorRunId: 'run', provider: 'claude-code', providerTurnId: 'native',
+      state: 'partial', isReversible: false, fileCount: 1, incompleteReasons: ['opaque-tool', 'sensitive-file'] });
+    expect(result.turnChangeSets[0].diffs[0].path).toBe('file.ts');
+    for (const target of ['../secret', 'C:/secret', 'C:\\secret', '/data/other/secret']) expect(safeRelativeTarget('/data/operators/user/work', target, 'posix')).toBeNull();
+  });
+
+  it('Codex用户锚点指向前一完成轮次，当前assistant和文件快照不污染user', async () => {
+    const codex = (seq: number, event: Record<string, unknown>, direction: 'inbound' | 'outbound' = 'inbound') => raw(seq, event, { engine: 'codex', direction });
+    const snapshot = { session_id: 's', run_id: 'run', commit: 'commit', anchor_id: 'before' };
+    const h = harness([page([
+      codex(1, { method: 'thread/started', params: { thread: { id: 'root' } } }),
+      codex(2, { method: 'turn/start', params: { threadId: 'root' } }, 'outbound'),
+      codex(3, { method: 'turn/started', params: { threadId: 'root', turn: { id: 'first' } } }),
+      codex(4, { type: 'team_native_turn_started', native_turn_id: 'first', file_snapshot: snapshot }),
+      codex(5, { method: 'turn/completed', params: { threadId: 'root', turn: { id: 'first' } } }),
+      codex(6, { method: 'turn/start', params: { threadId: 'root' } }, 'outbound'),
+      codex(7, { method: 'turn/started', params: { threadId: 'root', turn: { id: 'second' } } }),
+      codex(8, { type: 'team_native_turn_completed', native_turn_id: 'second', file_snapshot: null }),
+    ])]);
+    const result = await h.service.replay({ chatId: 'chat' });
+    expect(result.anchors.find(anchor => anchor.kind === 'user' && anchor.seq === 6)).toMatchObject({ seq: 6, turnId: 'first', threadStart: false });
+    expect(result.anchors.some(anchor => anchor.kind === 'user' && anchor.turnId === 'second')).toBe(false);
+    expect(result.anchors.find(anchor => anchor.kind === 'assistant' && anchor.seq === 8)).toMatchObject({ turnId: 'second', fileSnapshot: null });
+    expect(vi.mocked(h.adapter.accept).mock.calls.every(([input]) => !String(input.event.type).startsWith('team_native_'))).toBe(true);
+  });
+
+  it('同run两轮Claude完成快照只更新本轮assistant，用户保留真实发送序号', async () => {
+    const snapshot = (turn: string) => ({ session_id: 'session', run_id: 'run', commit: turn, anchor_id: turn });
+    const h = harness([page([
+      raw(1, { type: 'user', uuid: 'U1', session_id: 'session' }, { direction: 'outbound' }),
+      raw(2, { type: 'team_native_turn_started', native_turn_id: 'U1', file_snapshot: snapshot('before1') }),
+      raw(3, { type: 'assistant', uuid: 'A1', session_id: 'session' }),
+      raw(4, { type: 'team_native_turn_completed', native_turn_id: 'U1', file_snapshot: snapshot('after1') }),
+      raw(5, { type: 'user', uuid: 'U2', session_id: 'session' }, { direction: 'outbound' }),
+      raw(6, { type: 'team_native_turn_started', native_turn_id: 'U2', file_snapshot: snapshot('before2') }),
+      raw(7, { type: 'assistant', uuid: 'A2', session_id: 'session' }),
+      raw(8, { type: 'team_native_turn_completed', native_turn_id: 'U2', file_snapshot: snapshot('after2') }),
+    ])], event => event.type === 'assistant' ? [{ type: 'text', data: { text: String(event.uuid), isFinal: true } }] : []);
+    const result = await h.service.replay({ chatId: 'chat' });
+    for (const [index, turn] of ['U1', 'U2'].entries()) {
+      const row = result.events.find(row => (row.event.data as { text?: string }).text === `A${index + 1}`)!;
+      expect(result.anchors.find(anchor => anchor.clientId === row.persistId)).toMatchObject({ turnId: turn,
+        fileSnapshot: { commit: `after${index + 1}` } });
+      expect(result.anchors.find(anchor => anchor.kind === 'user' && anchor.userUuid === turn)).toMatchObject({ seq: index * 4 + 1,
+        fileSnapshot: { commit: `before${index + 1}` } });
+    }
+  });
+
+  it('MCP生成图与Solo使用同workspace原图识别和成果envelope', async () => {
+    const events: AgentEvent[] = [
+      { type: 'tool_use', data: { toolUseId: 'gen', toolName: 'mcp__beatrice_image__image_generate', input: {} } },
+      { type: 'tool_result_full', data: { toolUseId: 'gen', fullText: '{"paths":["/work/original.png"]}',
+        processMedia: [{ kind: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' }] } },
+    ];
+    const adapter: TeamEngineAdapter = { start: () => [], finish: () => [], reset: () => {}, dispose: () => {},
+      accept: input => [events[Number(input.event.index)]!] };
+    const resolveMedia = vi.fn(async () => [{ kind: 'image' as const, url: 'team-media://chats/chat/%2Fwork%2Foriginal.png', delivered: true }]);
+    const service = new TeamConversationReplayService({ createAdapter: () => adapter, getScope: () => 'account', resolveMedia,
+      fetchPage: async () => page(events.map((_, index) => raw(index + 1, { index }))) });
+    const result = await service.replay({ chatId: 'chat' });
+    expect(resolveMedia).toHaveBeenCalledWith('chat', 'run', [{ kind: 'image', path: '/work/original.png', delivered: true }], []);
+    expect(JSON.parse(result.events.find(row => row.event.type === 'tool_result_full')!.resolvedContent!)).toMatchObject({
+      cindy_process_media: [{ delivered: true }], xdt_image_urls: ['team-media://chats/chat/%2Fwork%2Foriginal.png'] });
+  });
+
+  it('two pending orphans have distinct stable IDs across cold replay and keep their own media', async () => {
+    const events = [raw(1, { type: 'result', id: 'A' }), raw(2, { type: 'result', id: 'B' }),
+      raw(3, { type: 'team_run_finished', status: 'completed' })];
+    const adapter = (): TeamEngineAdapter => ({ start: () => [], reset: () => {}, dispose: () => {},
+      accept: input => [{ type: 'tool_result_full', data: { toolUseId: String(input.event.id),
+        fullText: `result ${input.event.id}`, processMedia: [{ kind: 'image', path: `/${input.event.id}.png` }] } }],
+      finish: () => [{ type: 'done', data: {} }] });
+    const create = () => new TeamConversationReplayService({ createAdapter: adapter, getScope: () => 'account',
+      fetchPage: async () => page(events), resolveMedia: async (_chat, _run, items) => items.map(item => ({ kind: item.kind,
+        url: `team-media://chats/chat/${encodeURIComponent(item.path!)}` })) });
+    const first = create();
+    const replay = await first.replay({ chatId: 'chat' });
+    const results = replay.events.filter(row => row.event.type === 'tool_result_full');
+    expect(results).toHaveLength(2);
+    expect(new Set(results.map(row => row.persistId)).size).toBe(2);
+    expect(results.map(row => JSON.parse(row.resolvedContent!))).toEqual([
+      { text: 'result A', cindy_process_media: [{ kind: 'image', url: 'team-media://chats/chat/%2FA.png' }] },
+      { text: 'result B', cindy_process_media: [{ kind: 'image', url: 'team-media://chats/chat/%2FB.png' }] },
+    ]);
+    first.dispose();
+    const cold = create();
+    expect((await cold.replay({ chatId: 'chat' })).events).toEqual(replay.events);
+    cold.dispose();
+  });
+
+  it('early全文无tool_use或摘要时finish收口媒体，IPC不含原生bytes且结果保留锚点', async () => {
+    const encoded = 'iVBORw0KGgo=';
+    const adapter: TeamEngineAdapter = { start: () => [], reset: () => {}, dispose: () => {},
+      accept: input => input.event.type === 'result' ? [{ type: 'tool_result_full', data: { toolUseId: 'early', fullText: 'orphan',
+        processMedia: [{ kind: 'image', data: encoded, mimeType: 'image/png' }] } }] : [],
+      finish: () => [{ type: 'done', data: {} }] };
+    const resolveMedia = vi.fn(async () => [{ kind: 'image' as const, url: 'team-media://chats/chat/inline%2Fhash' }]);
+    const service = new TeamConversationReplayService({ createAdapter: () => adapter, getScope: () => 'account', resolveMedia,
+      fetchPage: async () => page([raw(1, { type: 'assistant', uuid: 'A', session_id: 'session' }), raw(2, { type: 'result' }),
+        raw(3, { type: 'team_run_finished', status: 'completed' })]) });
+    const result = await service.replay({ chatId: 'chat' });
+    const orphan = result.events.find(row => row.event.type === 'tool_result_full')!;
+    expect(orphan.resolvedContent).toContain('team-media://');
+    expect(JSON.stringify(result)).not.toContain(encoded);
+    expect(resolveMedia).toHaveBeenCalledTimes(1);
+    expect(result.anchors.find(anchor => anchor.clientId === orphan.persistId)).toMatchObject({ assistantUuid: 'A', kind: 'assistant' });
   });
 
   it('过滤账号和SDK会话事件，不截断对话正文', async () => {

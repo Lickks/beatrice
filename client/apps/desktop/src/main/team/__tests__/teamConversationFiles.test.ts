@@ -3,7 +3,8 @@ vi.mock('../teamHttp.js', () => ({}));
 const credentials = vi.hoisted(() => ({ current: { operator: 'operator', user: 'user', nodeId: 'node', nodeAccessToken: 'old-token' } }));
 vi.mock('../../awb/store.js', () => ({ readAwbSessionCredentials: () => credentials.current,
   resolveAwbControlPlaneUrl: () => 'https://cp.example' }));
-import { conversationFileScope, parseTeamConversationFileInput, readTeamConversationFile, TEAM_CONVERSATION_FILE_MAX_BYTES } from '../teamConversationFiles';
+import { clearTeamConversationMedia, resolveTeamToolProcessMedia, conversationFileScope, parseTeamConversationFileInput, readTeamConversationFile, TEAM_CONVERSATION_FILE_MAX_BYTES } from '../teamConversationFiles';
+import { parseTeamProcessMediaUrl, withToolProcessMedia } from '@cindy/maker-shared/tool-process-media';
 
 const root = '/srv/employee/tmp/chats/chat';
 function harness() {
@@ -65,6 +66,37 @@ describe('Team conversation file boundary', () => {
       return { status: 200, headers: {}, body: h.png };
     });
     await expect(readTeamConversationFile({ chatId: 'chat', path: 'image.png' }, deps)).rejects.toThrow('account changed');
+  });
+
+  it('大inline图片仅用短URI进入8KB展示，reader先查main registry且reset/换账号不可读', async () => {
+    clearTeamConversationMedia();
+    const h = harness();
+    const bytes = Buffer.concat([h.png, Buffer.alloc(16 * 1024, 1)]);
+    const refs = await resolveTeamToolProcessMedia('inline-chat', 'run', [{ kind: 'image', data: bytes.toString('base64'), mimeType: 'image/png' }], []);
+    expect(Buffer.byteLength(withToolProcessMedia('image', refs))).toBeLessThan(8192);
+    const target = parseTeamProcessMediaUrl(refs[0].url)!;
+    const deps = { ...h.deps, getScope: conversationFileScope };
+    expect((await readTeamConversationFile(target, deps)).byteLength).toBe(bytes.length);
+    expect(h.teamRequest).not.toHaveBeenCalled();
+    clearTeamConversationMedia('inline-chat');
+    await expect(readTeamConversationFile(target, deps)).rejects.toThrow('unavailable');
+    await resolveTeamToolProcessMedia('inline-chat', 'run', [{ kind: 'image', data: bytes.toString('base64') }], []);
+    credentials.current.user = 'new-owner';
+    await expect(readTeamConversationFile(target, deps)).rejects.toThrow('unavailable');
+    credentials.current.user = 'user';
+    clearTeamConversationMedia();
+  });
+
+  it('main全部聊天inline字节合计上限30MB，清理聊天释放容量', async () => {
+    clearTeamConversationMedia();
+    const h = harness();
+    const large = Buffer.concat([h.png, Buffer.alloc(TEAM_CONVERSATION_FILE_MAX_BYTES / 2 + 1)]).toString('base64');
+    const items = [{ kind: 'image' as const, data: large }];
+    expect(await resolveTeamToolProcessMedia('one', 'run', items, [])).toHaveLength(1);
+    expect(await resolveTeamToolProcessMedia('two', 'run', items, [])).toEqual([]);
+    clearTeamConversationMedia('one');
+    expect(await resolveTeamToolProcessMedia('two', 'run', items, [])).toHaveLength(1);
+    clearTeamConversationMedia();
   });
 
   it('文件入口不接受节点URL、token和非法路径', () => {

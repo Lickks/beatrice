@@ -72,6 +72,27 @@ function stableImageIds(blockId: string): { toolUseId: string; useClientId: stri
   };
 }
 
+export function projectGeneratedImageDelivery(event: AgentEvent, materialized: { url: string; filename: string }) {
+  if (!isGenerationEvent(event)) return null;
+  const data = event.data;
+  const ids = stableImageIds(data.blockId as string);
+  const input = {
+    ...(typeof data.revisedPrompt === 'string' ? { prompt: data.revisedPrompt } : {}),
+    ...(typeof data.status === 'string' ? { status: data.status } : {}),
+  };
+  const content = JSON.stringify({ ok: true, kind: 'generation', text: 'image generated',
+    xdt_image_url: materialized.url, filename: materialized.filename,
+    ...(typeof data.revisedPrompt === 'string' ? { revised_prompt: data.revisedPrompt } : {}),
+    ...(typeof data.status === 'string' ? { status: data.status } : {}) });
+  const useData = { toolUseId: ids.toolUseId, toolName: 'imagegen', input };
+  const wrap = (type: AgentEvent['type'], data: unknown): AgentEvent => ({ type, source: 'codex', agentMeta: event.agentMeta, data });
+  return { ...ids, content, useData, events: [
+    { event: wrap('tool_use', useData), persistId: ids.useClientId },
+    { event: wrap('tool_result_full', { toolUseId: ids.toolUseId, fullText: content, isError: false }), persistId: ids.resultClientId, resolvedContent: content },
+    { event: wrap('tool_result', { summary: 'image generated', toolUseIds: [ids.toolUseId] }), persistId: ids.resultClientId, resolvedContent: content },
+  ] };
+}
+
 /**
  * Turns a Codex native image event into the same durable tool-result contract as
  * MCP image tools. The media reference is committed before any live event is
@@ -114,23 +135,10 @@ export function createGeneratedImageDelivery(deps: GeneratedImageDeliveryDeps) {
       current.clearedAt !== before.clearedAt
     ) return;
 
-    const blockId = data.blockId as string;
-    const { toolUseId, useClientId, resultClientId } = stableImageIds(blockId);
+    const projection = projectGeneratedImageDelivery(event, materialized)!;
+    const { toolUseId, useClientId, resultClientId, content, useData } = projection;
     const createdAt = Date.now();
     const ownerScope = deps.getOwnerScope?.() ?? deps.ownerScope;
-    const input = {
-      ...(typeof data.revisedPrompt === 'string' ? { prompt: data.revisedPrompt } : {}),
-      ...(typeof data.status === 'string' ? { status: data.status } : {}),
-    };
-    const content = JSON.stringify({
-      ok: true,
-      kind: 'generation',
-      text: 'image generated',
-      xdt_image_url: materialized.url,
-      filename: materialized.filename,
-      ...(typeof data.revisedPrompt === 'string' ? { revised_prompt: data.revisedPrompt } : {}),
-      ...(typeof data.status === 'string' ? { status: data.status } : {}),
-    });
     const meta = event.agentMeta ?? null;
     const shouldBroadcast = () => false;
     const writeOptions = {
@@ -144,7 +152,7 @@ export function createGeneratedImageDelivery(deps: GeneratedImageDeliveryDeps) {
       {
         clientId: useClientId,
         role: 'tool_use',
-        content: { toolUseId, toolName: 'imagegen', input },
+        content: useData,
         toolUseId,
         agentKind: 'codex',
         agentMeta: meta,
@@ -182,42 +190,9 @@ export function createGeneratedImageDelivery(deps: GeneratedImageDeliveryDeps) {
 
     deps.broadcastMessageRow(sessionId, useMessage, ownerScope);
     deps.broadcastMessageRow(sessionId, resultMessage, ownerScope);
-    deps.publish(
-      sessionId,
-      {
-        type: 'tool_use',
-        source: 'codex',
-        agentMeta: event.agentMeta,
-        data: { toolUseId, toolName: 'imagegen', input },
-      },
-      useClientId,
-      undefined,
-      ownerScope,
-    );
-    deps.publish(
-      sessionId,
-      {
-        type: 'tool_result_full',
-        source: 'codex',
-        agentMeta: event.agentMeta,
-        data: { toolUseId, fullText: content, isError: false },
-      },
-      resultClientId,
-      content,
-      ownerScope,
-    );
-    deps.publish(
-      sessionId,
-      {
-        type: 'tool_result',
-        source: 'codex',
-        agentMeta: event.agentMeta,
-        data: { summary: 'image generated', toolUseIds: [toolUseId] },
-      },
-      resultClientId,
-      content,
-      ownerScope,
-    );
+    for (const projected of projection.events) {
+      deps.publish(sessionId, projected.event, projected.persistId, projected.resolvedContent, ownerScope);
+    }
     published.add(key);
   }
 

@@ -1,4 +1,5 @@
 import type { AgentEvent } from '@cindy/maker-core';
+import type { TurnChangeSetDetail } from './turnChangeSet.js';
 
 /** Team 的独立展示事件；标识只用于内存投影，不对应本地消息数据库。 */
 export interface TeamConversationEvent {
@@ -22,6 +23,8 @@ export interface TeamConversationReplayInput {
 
 /** 原引擎的定位锚点，供分叉/回溯选择真实 SDK 位置，不能用展示 ID 替代。 */
 export interface TeamConversationAnchor {
+  kind: 'user' | 'assistant';
+  fileSnapshot?: { sessionId: string; runId: string; commit: string; anchorId: string } | null;
   runId: string;
   seq: number;
   generation: string;
@@ -49,6 +52,7 @@ export interface TeamConversationReplayResult {
   anchors: TeamConversationAnchor[];
   visibleRunIds: string[];
   media: TeamConversationMedia[];
+  turnChangeSets: TurnChangeSetDetail[];
   next_cursor: number;
   high_watermark: number;
   generation: string;
