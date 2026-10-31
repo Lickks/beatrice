@@ -38,7 +38,7 @@ export function redactSensitiveText(input: string): string {
   return output;
 }
 
-/** Recursively redact every string leaf while preserving arrays, objects, and primitive values. */
+/** Recursively redact credential fields and string leaves without changing diagnostic structure. */
 export function redactSensitiveTextDeep(value: unknown): unknown {
   if (typeof value === 'string') return redactSensitiveText(value);
   if (Array.isArray(value)) return value.map((item) => redactSensitiveTextDeep(item));
@@ -46,7 +46,9 @@ export function redactSensitiveTextDeep(value: unknown): unknown {
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>).map(([key, item]) => [
         key,
-        redactSensitiveTextDeep(item),
+        /^(?:authorization|proxy[-_]?authorization|www[-_]?authenticate|set[-_]?cookie|cookie|x[-_]?api[-_]?key|api[-_ ]?key|access[-_ ]?token|refresh[-_ ]?token|id[-_ ]?token|proxy[-_ ]?token|client[-_ ]?secret|key|secret|password|passwd|token)$/i.test(key)
+          ? '[REDACTED]'
+          : redactSensitiveTextDeep(item),
       ]),
     );
   }

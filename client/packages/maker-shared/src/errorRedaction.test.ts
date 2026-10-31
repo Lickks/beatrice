@@ -7,6 +7,7 @@ import {
   parseAgentErrorCode,
   parseQuotaRejection,
   redactSensitiveText,
+  redactSensitiveTextDeep,
 } from './errorRedaction.js';
 
 describe('matchesDeterministicUsageExhaustionText', () => {
@@ -43,6 +44,20 @@ describe('matchesDeterministicUsageExhaustionText', () => {
     'exceeded retry limit, last status: 429 Too Many Requests',
   ])('does not treat transient or retry exhaustion as usage exhaustion: %s', (message) => {
     expect(matchesDeterministicUsageExhaustionText(message)).toBe(false);
+  });
+});
+
+describe('redactSensitiveTextDeep', () => {
+  it('redacts sensitive field values through nested objects and arrays without losing diagnostics', () => {
+    const input = { status: 401, nested: [{ token: 'secret-value', detail: 'request failed' }],
+      headers: { Authorization: 'Basic opaque-value', 'set-cookie': 'sid=private' },
+      credentials: { apiKey: 'opaque-key', refresh_token: 'opaque-refresh' }, enabled: false };
+    const result = redactSensitiveTextDeep(input);
+    expect(result).toEqual({ status: 401, nested: [{ token: '[REDACTED]', detail: 'request failed' }],
+      headers: { Authorization: '[REDACTED]', 'set-cookie': '[REDACTED]' },
+      credentials: { apiKey: '[REDACTED]', refresh_token: '[REDACTED]' }, enabled: false });
+    expect(input.nested[0]!.token).toBe('secret-value');
+    expect(redactSensitiveTextDeep(result)).toEqual(result);
   });
 });
 
