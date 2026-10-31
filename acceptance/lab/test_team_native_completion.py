@@ -1,7 +1,9 @@
 """W-1007/W-1008：真实引擎、公共 HTTP 原始事件和节点工位票；不导入产品代码。"""
 from __future__ import annotations
 
+import base64
 import json
+from contextlib import contextmanager
 import posixpath
 from typing import Any
 from urllib.parse import urlencode
@@ -11,7 +13,36 @@ import pytest
 from lab import Cp, Node, acc_name
 from test_team_chat import new_chat, send
 from test_team_native_conversation import anchor_from, chat_project, eventually, page, replay, wait_finished
-from test_team_tools import ENGINES, must, team, team_space
+from test_team_employees import lab_model
+from test_team_tools import ENGINES, must, team
+
+
+@contextmanager
+def team_space(cp: Cp, owner: Node, engine: str):
+    name = acc_name("completion")
+    space = must(team("POST", "/spaces", owner, {"name": name, "slug": name}), "建空间")
+    employee = None
+    try:
+        employee = must(team("POST", f"/spaces/{space['id']}/employees", owner, {
+            "name": acc_name("employee"), "engine": engine, "access": "space",
+            "model": lab_model(owner, space["id"], engine)}), "建数字员工")
+        yield space["id"], employee
+    finally:
+        actions = [lambda: must(team("DELETE", f"/spaces/{space['id']}", owner), "删除空间")]
+        if employee is not None:
+            actions.extend([
+                lambda: must(cp.admin("admin_operator_node_data_cleanup", {
+                    "name": employee["username"], "scopes": ["runtime", "sessions", "workspaces", "isolation"]},
+                    timeout=120), "清理员工节点数据"),
+                lambda: must(cp.admin("admin_operator_delete", {"name": employee["username"]}), "删除员工账号"),
+            ])
+        errors = []
+        for action in actions:
+            try:
+                action()
+            except Exception as error:
+                errors.append(error)
+        assert not errors, f"验收清理失败: {errors!r}"
 
 
 def workspace_file(me: Node, employee: dict[str, Any], run_id: str, path: str) -> bytes:
@@ -67,9 +98,11 @@ def test_text_media_mapping_exact_utf8_and_active_content_stays_source(cp: Cp, m
         svg = '<svg xmlns="http://www.w3.org/2000/svg" onload="globalThis.accUnsafe=true"/>'
         valid = {prefix + ".txt": text, prefix + ".html": html, prefix + ".svg": svg}
         png = prefix + ".png"
+        png_base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        png_bytes = base64.b64decode(png_base64)
         instruction = (
             f"只在 Server 当前工作目录操作（不要写 SSH 靶机）。必须用原生{'Write' if engine == 'claude' else 'apply_patch'}创建这些UTF8文件，内容必须完全一致：{json.dumps(valid, ensure_ascii=False)}。"
-            f"创建 {png}，base64为iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==。"
+            f"创建 {png}，base64为{png_base64}。"
             f"必须逐一调用原生 {'Read' if engine == 'claude' else 'view_image读取PNG；文本必须由apply_patch真实创建并产生fileChange完成事件'}读取上述文件。"
             "不要把路径只放在最终文字里，不使用外部URL或用户附件。完成只回复 acc-media-done。")
         rid = send(me, cid, instruction)["run_id"]
@@ -89,9 +122,35 @@ def test_text_media_mapping_exact_utf8_and_active_content_stays_source(cp: Cp, m
             assert workspace_file(me, emp, rid, name) == content.encode("utf-8")
             assert team("POST", f"/chats/{cid}/file-access", me, {"path": "../" + name}).status == 403
         # 无法稳定从原生工具产生结构化输出的恶意字节，按清单由定向边界测试覆盖。
-        assert any((r["event"].get("type") == "user" and "image" in json.dumps(r["event"]))
-                   if engine == "claude" else r["event"].get("method") == "item/completed" and
-                   "image" in json.dumps(r["event"]).lower() for r in rows), "原生图片读取未成功"
+        if engine == "claude":
+            reads = {block["id"] for row in rows if row["run_id"] == rid and row["direction"] == "inbound"
+                     and row["event"].get("type") == "assistant"
+                     for block in (row["event"].get("message") or {}).get("content", [])
+                     if block.get("type") == "tool_use" and block.get("name") == "Read"
+                     and posixpath.basename((block.get("input") or {}).get("file_path", "")) == png}
+            images = [image for row in rows if row["run_id"] == rid and row["direction"] == "inbound"
+                      and row["event"].get("type") == "user"
+                      for result in (row["event"].get("message") or {}).get("content", [])
+                      if result.get("type") == "tool_result" and result.get("tool_use_id") in reads
+                      and not result.get("is_error") and isinstance(result.get("content"), list)
+                      for image in result["content"] if image.get("type") == "image"]
+            assert any(image.get("source", {}).get("type") == "base64"
+                       and image["source"].get("media_type") == "image/png"
+                       and base64.b64decode(image["source"]["data"], validate=True) == png_bytes
+                       for image in images), "Read成功结果缺少实际PNG字节"
+        else:
+            viewed = [row["event"]["params"]["item"] for row in rows if row["run_id"] == rid
+                      and row["direction"] == "inbound" and row["event"].get("method") == "item/completed"
+                      and row["event"].get("params", {}).get("item", {}).get("type") == "imageView"]
+            assert any(posixpath.basename(item.get("path", "")) == png for item in viewed), "缺少真实imageView完成结果"
+            published = [item for item in media if posixpath.basename(item["source_path"]) == png]
+            assert len(published) == 1 and published[0]["mime"] == "image/png", published
+            access = must(team("POST", f"/chats/{cid}/file-access", me,
+                               {"path": published[0]["path"]}), "申请发布图片票")
+            downloaded = Node(access["node"]["url"], access["token"]).get(
+                "/fs/download?" + urlencode({"path": access["path"]}))
+            assert downloaded.status == 200 and downloaded.body == png_bytes, "发布图片字节不符"
+        assert workspace_file(me, emp, rid, png) == png_bytes
         cold, _ = replay(Node(me.url, me.token), cid, limit=2)
         assert cold == rows, "冷回放修改或丢失媒体映射"
 

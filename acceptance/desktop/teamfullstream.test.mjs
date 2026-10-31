@@ -208,63 +208,108 @@ for (const engine of ['claude', 'codex']) for (const kind of ['awb', 'ssh']) {
         const range = document.createRange(); range.selectNodeContents(element);
         const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
         document.dispatchEvent(new Event('selectionchange'));
+        element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
       });
       await press(page.getByRole('button', { name: '添加到当前任务', exact: true }).last());
-      assert.ok((await input().inputValue()).includes(text), '选中正文没有进入当前草稿');
+      assert.ok((await input().innerText()).includes(text), '选中正文没有进入当前草稿');
       await menu(text);
       await press(page.getByRole('menuitem', { name: '添加到当前任务', exact: true }));
-      assert.ok((await input().inputValue()).includes(`message=${encodeURIComponent(sourceId)}`), '消息菜单没有添加原消息链接');
+      const expectedLink = `beatrice://team/${ctx.space.id}/chat/${ctx.chat.id}?message=${encodeURIComponent(sourceId)}`;
+      assert.ok((await input().innerText()).includes(expectedLink), '消息菜单没有添加原消息链接');
       await menu(text);
       await press(page.getByRole('menuitem', { name: '复制当前消息链接', exact: true }));
       const link = await page.evaluate(() => navigator.clipboard.readText());
-      assert.ok(link.includes(`session=${ctx.chat.id}`) && link.includes(`message=${encodeURIComponent(sourceId)}`));
+      assert.equal(link, expectedLink);
       const quoted = accName('quote-accepted');
-      await input().fill(`${await input().inputValue()}\n只回复 ${quoted}，不要工具。`);
+      await input().fill(`${await input().innerText()}\n只回复 ${quoted}，不要工具。`);
       await press(page.getByRole('button', { name: '发送', exact: true }));
       await stream().getByText(quoted, { exact: true }).waitFor({ timeout: 300_000 });
       await idle(ctx.chat);
       const other = await api('POST', `/spaces/${ctx.space.id}/chats`, { employee_id: ctx.employee.id, title: accName('other-quote') });
       await go(page, `#/team/${ctx.space.id}/chat?session=${other.id}`);
       await input().waitFor();
-      assert.equal(await input().inputValue(), '', '引用污染另一聊天草稿');
-      await page.goto(link);
-      await message(text).waitFor();
-      assert.equal(await message(text).getAttribute('data-message-client-id'), sourceId);
-      assert.ok(await message(text).isVisible());
-      assert.match(await message(text).getAttribute('class'), /search-match-bg/, '消息链接没有高亮目标');
-      await page.reload();
-      await message(text).waitFor();
-      assert.equal(await message(text).getAttribute('data-message-client-id'), sourceId);
+      assert.equal((await input().innerText()).trim(), '', '引用污染另一聊天草稿');
+      const destination = accName('link-destination');
+      await send({ ...ctx, chat: other }, `${link}\n不要调用工具，只回复 ${destination}。`, destination);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await go(page, `#/team/${ctx.space.id}/chat?session=${other.id}`);
+        if (attempt) await page.reload();
+        const renderedLink = stream().locator('a').filter({ hasText: link });
+        await renderedLink.waitFor();
+        assert.equal(await renderedLink.getAttribute('href'), link);
+        await press(renderedLink);
+        await until(() => new URL(page.url()).hash,
+          (hash) => hash.includes(`session=${ctx.chat.id}`) && hash.includes(`message=${encodeURIComponent(sourceId)}`),
+          '真实消息链接没有定位源聊天');
+        await message(text).waitFor();
+        assert.equal(await message(text).getAttribute('data-message-client-id'), sourceId);
+        assert.ok(await message(text).isVisible());
+        assert.match(await message(text).getAttribute('class'), /search-match-bg/, '消息链接没有高亮目标');
+      }
     });
   });
 
   test(acc.case('D-1961', `共享多消息选择和复制图片，退出恢复输入（${engine}）`), weekly, async () => {
     await fixture(engine, kind, async (ctx) => {
-      const text = accName('share-source');
+      const text = `${accName('share-source')}-${'W'.repeat(80)}`;
       await send(ctx, `只回复 ${text}，不要工具。`, text);
+      async function copySelection() {
+        await page.evaluate(() => navigator.clipboard.writeText(''));
+        await press(page.getByRole('button', { name: '复制为图片', exact: true }));
+        await page.getByText('分享对话', { exact: true }).waitFor({ state: 'detached' });
+        const image = await page.evaluate(async () => {
+          const items = await navigator.clipboard.read();
+          for (const item of items) if (item.types.includes('image/png')) {
+            const blob = await item.getType('image/png');
+            const bitmap = await createImageBitmap(blob);
+            const canvas = document.createElement('canvas');
+            canvas.width = bitmap.width; canvas.height = bitmap.height;
+            const context = canvas.getContext('2d');
+            context.drawImage(bitmap, 0, 0);
+            const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+            let edges = 0;
+            for (let offset = 4; offset < pixels.length; offset += 4) {
+              if (Math.abs(pixels[offset] - pixels[offset - 4])
+                + Math.abs(pixels[offset + 1] - pixels[offset - 3])
+                + Math.abs(pixels[offset + 2] - pixels[offset - 2]) > 80) edges++;
+            }
+            const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', pixels))]
+              .map((value) => value.toString(16).padStart(2, '0')).join('');
+            const result = { size: blob.size, width: bitmap.width, height: bitmap.height, edges, digest };
+            bitmap.close();
+            return result;
+          }
+          return null;
+        });
+        assert.ok(image && image.size > 100 && image.width > 0 && image.height > 0 && image.edges > 100,
+          '剪贴板没有包含可见内容的真实PNG');
+        return image;
+      }
+      await message(text).hover();
+      await press(message(text).getByRole('button', { name: '分享为图片', exact: true }));
+      await page.getByText('分享对话', { exact: true }).waitFor();
+      const singleBoxes = stream().getByRole('checkbox', { name: '选择这条消息', exact: true });
+      assert.equal(await singleBoxes.evaluateAll((elements) => elements.filter((element) => element.getAttribute('aria-checked') === 'true').length), 1);
+      const single = await copySelection();
       await message(text).hover();
       await press(message(text).getByRole('button', { name: '分享为图片', exact: true }));
       await page.getByText('分享对话', { exact: true }).waitFor();
       const boxes = stream().getByRole('checkbox', { name: '选择这条消息', exact: true });
       assert.ok(await boxes.count() >= 4, '已渲染的两轮消息没有共享选择框');
-      await press(page.getByRole('button', { name: '全选', exact: true }));
+      const selectAll = page.getByRole('checkbox', { name: '全选', exact: true });
+      await press(selectAll);
+      assert.equal(await selectAll.getAttribute('aria-checked'), 'true');
       assert.ok((await boxes.evaluateAll((elements) => elements.every((element) => element.getAttribute('aria-checked') === 'true'))));
       await scroller().evaluate((element) => { element.scrollTop = 0; });
       await scroller().evaluate((element) => { element.scrollTop = element.scrollHeight; });
       assert.ok((await boxes.evaluateAll((elements) => elements.every((element) => element.getAttribute('aria-checked') === 'true'))), '滚动丢失选择');
-      await press(page.getByRole('button', { name: '复制为图片', exact: true }));
-      await page.getByText('图片已复制', { exact: true }).last().waitFor({ timeout: 30_000 });
-      const image = await page.evaluate(async () => {
-        const items = await navigator.clipboard.read();
-        for (const item of items) if (item.types.includes('image/png')) {
-          const blob = await item.getType('image/png');
-          const bitmap = await createImageBitmap(blob);
-          return { size: blob.size, width: bitmap.width, height: bitmap.height };
-        }
-        return null;
-      });
-      assert.ok(image && image.size > 100 && image.width > 0 && image.height > 0, '剪贴板没有可解码的真实PNG');
-      await press(page.getByRole('button', { name: '取消', exact: true }).last());
+      const all = await copySelection();
+      assert.equal(all.width, single.width, '相同分享宽度不应随选择改变');
+      assert.ok(all.height > single.height, '全选图片必须包含比单条更多的消息内容');
+      assert.notEqual(all.digest, single.digest, '不同消息选择导出了相同像素');
+      assert.ok(all.edges > single.edges, '全选图片没有增加正文像素');
+      await page.getByText('分享对话', { exact: true }).waitFor({ state: 'detached' });
+      await selectAll.waitFor({ state: 'detached' });
       assert.equal(await stream().getByRole('checkbox', { name: '选择这条消息', exact: true }).count(), 0);
       await input().waitFor();
       assert.ok(await input().isEditable());

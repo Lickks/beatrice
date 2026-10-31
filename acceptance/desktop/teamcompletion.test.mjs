@@ -179,9 +179,21 @@ for (const engine of ['claude', 'codex']) for (const kind of ['awb', 'ssh']) {
       const source = `<script>globalThis.accTeamExecuted='${accName('unsafe')}'</script><p>acc-source</p>`;
       const done = accName('files-read');
       await send(ctx, `只在Server当前工作目录操作，必须用原生${engine === 'claude' ? 'Write' : 'apply_patch'}创建两个文本文件：${filename} UTF8内容严格为${JSON.stringify(content)}；${htmlName} 内容严格为${JSON.stringify(source)}；另创建${imageName} base64为${PNG}。然后必须使用原生${engine === 'claude' ? 'Read逐一读取这三个文件' : 'view_image读取PNG；文本创建必须产生真实fileChange完成事件'}。不要写SSH靶机、不要Markdown或外部URL，只回复${done}。`, done);
+      const result = await history(ctx.chat);
+      const publishedName = (sourceName) => {
+        const mappings = result.events.filter((row) => row.event.type === 'team_media'
+          && row.event.source_path?.split('/').at(-1) === sourceName && row.event.mime === 'text/plain');
+        assert.equal(mappings.length, 1, '文本必须拥有唯一公共发布映射');
+        const path = mappings[0].event.path;
+        assert.ok(path && path.includes(`/tmp/chats/${ctx.chat.id}/`), '文本入口必须来自当前聊天发布目录');
+        return path.split('/').at(-1);
+      };
       await openGroups();
       for (const [name, expected] of [[filename, content], [htmlName, source]]) {
-        const chip = stream().getByRole('button').filter({ hasText: name }).first();
+        // 发布副本用独立文件名；原路径按钮可能只打开 Write/apply_patch 的本地 diff。
+        const chip = stream().getByRole('button', { name: publishedName(name), exact: true });
+        await chip.waitFor();
+        assert.equal(await chip.count(), 1, '公共文件桥发布文本入口必须唯一');
         await press(chip);
         const overlay = lightbox();
         await overlay.waitFor();
@@ -200,7 +212,7 @@ for (const engine of ['claude', 'codex']) for (const kind of ['awb', 'ssh']) {
       await page.reload();
       await stream().getByText(done, { exact: true }).waitFor();
       await openGroups();
-      await press(stream().getByRole('button').filter({ hasText: filename }).first());
+      await press(stream().getByRole('button', { name: publishedName(filename), exact: true }));
       await lightbox().getByRole('textbox').first().waitFor();
       assert.equal(await lightbox().getByRole('textbox').first().inputValue(), content);
       await press(lightbox().getByRole('button', { name: '关闭', exact: true }).first());

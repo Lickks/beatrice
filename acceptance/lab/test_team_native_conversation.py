@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import base64
 import json
 import time
 from datetime import datetime
@@ -389,14 +390,24 @@ def test_chat_file_ticket_is_local_to_its_temp_directory(cp: Cp, me: Node, engin
     name, marker = acc_name("file") + ".txt", acc_name("file-body")
     with team_space(cp, me, engine) as (sid, emp):
         cid, other = new_chat(me, sid, emp)["id"], new_chat(me, sid, emp)["id"]
+        first = send(me, cid, "不要调用工具，只回复 acc-file-root-ready。")["run_id"]
+        wait_finished(me, cid, first)
         destination = must(team("POST", f"/chats/{cid}/file-access", me, {"path": name}), "取得聊天临时目录写入目标")
+        assert destination["root"].endswith(f"/tmp/chats/{cid}")
+        assert destination["path"] == destination["root"] + "/" + name
         rid = send(me, cid, f"在 Server 创建文件 {destination['path']}，内容严格是 {marker}。"
                    f"然后必须使用 {'Read' if engine == 'claude' else '命令行读取'} 读取该绝对路径，确认内容后只回复 acc-file-ready。")["run_id"]
         wait_finished(me, cid, rid)
         access = must(team("POST", f"/chats/{cid}/file-access", me, {"path": name}), "申请只读文件票")
         assert access["root"].endswith(f"/tmp/chats/{cid}")
+        assert access["root"] == destination["root"]
         assert access["path"] == access["root"] + "/" + name
-        assert datetime.fromisoformat(access["expires_at"].replace("Z", "+00:00")).tzinfo is not None
+        expires_at = datetime.fromisoformat(access["expires_at"].replace("Z", "+00:00"))
+        assert expires_at.tzinfo is not None
+        claims = json.loads(base64.urlsafe_b64decode(access["token"].split(".")[1] + "==="))
+        assert claims["exp"] - claims["iat"] == 300
+        assert expires_at.timestamp() == claims["exp"]
+        assert claims["root"] == access["root"] and claims["chat_id"] == cid
         for path in ("../acc-outside", "/etc/passwd", f"{access['root']}/../{other}/{name}"):
             denied = team("POST", f"/chats/{cid}/file-access", me, {"path": path})
             assert denied.status == 403, (path, denied.body)
