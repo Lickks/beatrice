@@ -12,8 +12,6 @@ export interface AsyncQueue<T> extends AsyncIterable<T> {
   clear(): void;
   /** 未被消费者取走的排队项数量。0 = 空; >0 = 消费者拿完当前 item 后立即有下一个。 */
   readonly pending: number;
-  /** 同步消费者用于一次性回放已结束的事件队列。 */
-  drain?(): T[];
 }
 
 export function createAsyncQueue<T>(): AsyncQueue<T> {
@@ -64,9 +62,6 @@ export function createAsyncQueue<T>(): AsyncQueue<T> {
     clear,
     get pending() {
       return items.length;
-    },
-    drain() {
-      return items.splice(0, items.length);
     },
     [Symbol.asyncIterator]: () => iterate(),
   };

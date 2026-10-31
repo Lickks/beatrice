@@ -33,7 +33,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { ErrorNotice } from '@/components/ui/error-notice';
 import type { ChatMessage } from '@/lib/makerChatStore';
-import { translateTeamRawEvent } from '@cindy/maker-core';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -572,21 +571,6 @@ export function buildTranscript(messages: TeamRunMessage[], run: TeamRun | null,
   const ordered = messages.every((m, i) => i === 0 || messages[i - 1].seq <= m.seq) ? messages : [...messages].sort((a, b) => a.seq - b.seq);
   for (const m of ordered) {
     const at = m.created_at;
-    // Team chat 的原始事件由对话渲染链路消费；执行日志仍只展示任务运行的摘要事件。
-    if (m.type === 'raw_event') {
-      const raw = m.raw_event;
-      const engine = (m as TeamRunMessage & { engine?: string }).engine === 'codex' ? 'codex' : 'claude';
-      if (!raw) continue;
-      for (const event of translateTeamRawEvent(engine, raw)) {
-        const data = (event.data && typeof event.data === 'object' ? event.data : {}) as Record<string, unknown>;
-        if (event.type === 'text' && typeof data.text === 'string') out.push({ seq: m.seq, kind: 'text', at, content: data.text });
-        else if (event.type === 'thinking' && typeof data.thinking === 'string') out.push({ seq: m.seq, kind: 'thinking', at, content: data.thinking });
-        else if (event.type === 'tool_use') out.push({ seq: m.seq, kind: 'tool', at, toolName: String(data.toolName ?? 'tool'), input: data.input });
-        else if ((event.type === 'tool_result' || event.type === 'tool_result_full') && typeof data.output === 'string') out.push({ seq: m.seq, kind: 'tool', at, toolName: 'tool_result', input: null, output: data.output });
-        else if (event.type === 'error' && typeof data.message === 'string') out.push({ seq: m.seq, kind: 'error', at, content: data.message });
-      }
-      continue;
-    }
     if (m.type === 'tool_use') {
       const item: TranscriptItem = { seq: m.seq, kind: 'tool', at, ...normalizeTool(m.tool ?? '', m.input, t) };
       if (m.call_id) byCall.set(m.call_id, item);

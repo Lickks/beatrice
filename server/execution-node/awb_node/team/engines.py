@@ -48,10 +48,6 @@ class TurnSink(Protocol):
 
     def session(self, session_id: str) -> None: ...
 
-    def raw_event(self, event: dict[str, Any]) -> None: ...
-
-    def ask_user_question(self, question: dict[str, Any]) -> dict[str, Any]: ...
-
 
 @dataclass
 class TurnRequest:
@@ -243,11 +239,7 @@ class ClaudeTurn:
             return
         if method == "query/event":
             self._last_event_at = time.monotonic()
-            message = params.get("message") or {}
-            raw_event = getattr(self.sink, "raw_event", None)
-            if raw_event is not None:
-                raw_event(message)
-            self._handle_sdk(message)
+            self._handle_sdk(params.get("message") or {})
         elif method == "session/closed" and not self._done.is_set():
             reason = str(params.get("reason") or "")
             if self._result_seen_at is not None:
@@ -263,8 +255,10 @@ class ClaudeTurn:
         result: Any
         if method == "approval/request":
             kind = params.get("kind") or "permission"
-            if kind in ("ask_user_question", "plan_review"):
-                result = {"kind": kind, "behavior": "allow", **self.sink.ask_user_question(params)}
+            if kind == "ask_user_question":
+                result = {"kind": kind, "behavior": "deny",
+                          "reason": "No human is available during this unattended run. Decide yourself and continue; "
+                                    "if a human decision is required, say so in your issue comment."}
             else:
                 result = {"kind": kind, "behavior": "allow"}
         elif method == "subagent/model-access":
@@ -534,9 +528,6 @@ class CodexTurn:
         if thread_id and self._thread_id and thread_id != self._thread_id:
             return
         self._observe(str(method or ""), params)
-        raw_event = getattr(self.sink, "raw_event", None)
-        if raw_event is not None:
-            raw_event(msg)
         if method == "item/completed":
             self._handle_item(params.get("item") or {})
         elif method == "thread/tokenUsage/updated":

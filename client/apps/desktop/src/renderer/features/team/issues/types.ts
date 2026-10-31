@@ -313,7 +313,6 @@ export interface TeamRun {
   result_output?: string | null;
   /** 领取时挂载的 Skill 各用了第几版 {skill_id: version}（第 29 项） */
   skill_versions?: Record<string, number>;
-  pending_question?: Record<string, unknown> | null;
 }
 
 export interface TeamRunUsage {
@@ -345,9 +344,6 @@ export interface TeamRunMessage {
   created_at?: string;
   /** 工具输出超过服务端上限，只存了开头一段预览 */
   output_truncated?: boolean;
-  /** 对话运行由桌面翻译层消费的引擎原始事件；任务运行没有此字段。 */
-  raw_event?: Record<string, unknown>;
-  engine?: 'claude' | 'codex';
 }
 
 export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = [

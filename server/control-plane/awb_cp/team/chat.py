@@ -394,8 +394,7 @@ def pending_view(session: Session, chat: tm.TeamChat) -> dict[str, Any]:
         queued.append({"run_id": run.id, "status": run.status, "created_at": run.created_at,
                        "message_id": msgs[0].id if msgs else None, "content": "\n\n".join(m.content for m in msgs)})
     return {"run_id": head.id, "status": head.status, "created_at": head.created_at,
-            "started_at": head.started_at, "wait_reason": head.wait_reason,
-            "pending_question": (head.context_json or {}).get("pending_question"), "queued": queued}
+            "started_at": head.started_at, "wait_reason": head.wait_reason, "queued": queued}
 
 
 def history_page(session: Session, chat_id: str, *, before: str | None, limit: int) -> dict[str, Any]:
@@ -470,7 +469,7 @@ class ChatService:
         self._qa_chats: set[str] = set()
 
     def send(self, session: Session, chat: tm.TeamChat, user_id: str, content: str,
-             attachment_ids: Any = None, *, force_fresh_session: bool = False) -> dict[str, Any]:
+             attachment_ids: Any = None) -> dict[str, Any]:
         """Multica SendDirectChatMessage：同一事务里复核、判断是否排在前一轮后面、入队、写用户消息。"""
         if chat.status != "active":
             raise TeamConflict("chat is archived", "team_chat_archived")
@@ -490,8 +489,7 @@ class ChatService:
         _bind_attachments(session, chat, message, attachment_ids, uploader_type=ACTOR_MEMBER, uploader_id=user_id)
         session.flush()
         result = runs.enqueue(session, employee_id=chat.employee_id, kind="chat", chat_id=chat.id,
-                              trigger_source="chat", originator_user_id=user_id,
-                              force_fresh_session=force_fresh_session)
+                              trigger_source="chat", originator_user_id=user_id)
         if not result.get("run_id"):
             raise TeamConflict("this digital employee cannot take the message right now",
                                result.get("reason") or "team_chat_blocked")
@@ -508,22 +506,6 @@ class ChatService:
         _publish_chat(session, chat, "chat:session_updated")
         return {"message": view, "run_id": result["run_id"], "queued": queued,
                 "title_seed": (title_seed, employee.user_id, employee.engine) if title_seed else None}
-
-    def fork(self, session: Session, chat: tm.TeamChat, user_id: str, from_run_id: str, content: str) -> dict[str, Any]:
-        """从一轮对话分叉出新的 Team 对话；新对话不复用旧引擎会话，由节点 runner 起 fresh turn。"""
-        source = session.get(tm.TeamRun, from_run_id)
-        if source is None or source.chat_id != chat.id:
-            raise TeamNotFound("run not found", "team_run_not_found")
-        if source.status not in TERMINAL:
-            raise TeamConflict("only a completed run can be forked", "team_run_not_forkable")
-        now = iso()
-        forked = tm.TeamChat(id=new_id("tch"), space_id=chat.space_id, employee_id=chat.employee_id,
-                             user_id=user_id, title=f"{chat.title} · fork"[:TITLE_MAX], project_id=chat.project_id,
-                             status="active", created_at=now, updated_at=now)
-        session.add(forked)
-        session.flush()
-        _publish_chat(session, forked, "chat:session_created")
-        return {"chat": chat_view(session, forked), **self.send(session, forked, user_id, content)}
 
     # ---------------- 标题 ----------------
 
@@ -1004,40 +986,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             chat = own_chat(session, chat_id, user["id"])
             result = service.send(session, chat, user["id"], content, body.get("attachment_ids"))
-        seed = result.pop("title_seed")
-        if seed:
-            title, employee_id, engine = seed
-            service.generate_title_async(chat_id, employee_id, engine, title, plain_mentions(content))
-        return ok(result)
-
-    @router.post("/v1/chats/{chat_id}/fork")
-    def fork_chat(chat_id: str, body: dict[str, Any] = Body(default_factory=dict),
-                  user: dict = Depends(current_user)) -> Any:
-        content = _str(body.get("content"), "content", MAX_CONTENT, required=True)
-        from_run_id = _str(body.get("from_run_id"), "from_run_id", 128, required=True)
-        with ctx.session() as session:
-            chat = own_chat(session, chat_id, user["id"])
-            result = service.fork(session, chat, user["id"], from_run_id, content)
-        seed = result.pop("title_seed")
-        if seed:
-            title, employee_id, engine = seed
-            service.generate_title_async(result["chat"]["id"], employee_id, engine, title, plain_mentions(content))
-        return ok(result)
-
-    @router.post("/v1/chats/{chat_id}/messages/{message_id}/edit")
-    def edit_message(chat_id: str, message_id: str, body: dict[str, Any] = Body(default_factory=dict),
-                     user: dict = Depends(current_user)) -> Any:
-        content = _str(body.get("content"), "content", MAX_CONTENT, required=True)
-        with ctx.session() as session:
-            chat = own_chat(session, chat_id, user["id"])
-            message = session.get(tm.TeamChatMessage, message_id)
-            if message is None or message.chat_id != chat.id or message.role != "user":
-                raise TeamNotFound("message not found", "team_chat_message_not_found")
-            if message.run_id:
-                run = session.get(tm.TeamRun, message.run_id)
-                if run is not None and run.status not in TERMINAL:
-                    raise TeamConflict("message is still running", "team_chat_message_active")
-            result = service.send(session, chat, user["id"], content, force_fresh_session=True)
         seed = result.pop("title_seed")
         if seed:
             title, employee_id, engine = seed

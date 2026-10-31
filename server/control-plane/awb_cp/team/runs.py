@@ -65,10 +65,6 @@ from awb_cp.team.statuses import PRIORITY_INT, effective_status
 
 log = logging.getLogger("awb.cp.team.runs")
 
-
-def _raw_event_key(run_id: str, seq: int) -> str:
-    return f"team-run-events/{run_id}/{seq:012d}.json"
-
 PENDING = ("queued", "deferred")
 ACTIVE = ("dispatched", "running", "waiting_local_directory")
 TERMINAL = ("completed", "failed", "cancelled")
@@ -190,7 +186,6 @@ def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
         "model": run.model,
         "branch_name": run.branch_name,
         "wait_reason": run.wait_reason,
-        "pending_question": (run.context_json or {}).get("pending_question"),
         "failure_reason": run.failure_reason,
         "error": run.error,
         "cancelled_by_type": run.cancelled_by_type,
@@ -211,8 +206,8 @@ def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
     }
 
 
-def message_view(row: tm.TeamRunMessage, objects: Any = None) -> dict[str, Any]:
-    view = {
+def message_view(row: tm.TeamRunMessage) -> dict[str, Any]:
+    return {
         "run_id": row.run_id,
         "seq": row.seq,
         "type": row.type,
@@ -224,21 +219,6 @@ def message_view(row: tm.TeamRunMessage, objects: Any = None) -> dict[str, Any]:
         "output_truncated": bool(row.output_truncated),
         "created_at": row.created_at,
     }
-    if row.type == "raw_event" and isinstance(row.input_json, dict):
-        if "raw_event" in row.input_json:
-            view["raw_event"] = row.input_json["raw_event"]
-        if row.input_json.get("object_key"):
-            view["raw_event_object_key"] = row.input_json["object_key"]
-            if "raw_event" not in view and objects is not None:
-                try:
-                    raw = json.loads(objects.get_bytes(row.input_json["object_key"]))
-                    if isinstance(raw, dict):
-                        view["raw_event"] = raw
-                except Exception:  # noqa: BLE001 - missing archive falls back to the live payload
-                    pass
-        if row.input_json.get("engine"):
-            view["engine"] = row.input_json["engine"]
-    return view
 
 
 def supplement_view(row: tm.TeamRunSupplement) -> dict[str, Any]:
@@ -871,22 +851,10 @@ class RunService:
                 if seq in existing:
                     continue
                 existing.add(seq)
-                raw_event = msg.get("raw_event") if str(msg.get("type") or "") == "raw_event" else None
-                raw_meta: dict[str, Any] | None = None
-                if isinstance(raw_event, dict):
-                    key = _raw_event_key(run_id, seq)
-                    raw_meta = {"object_key": key, "engine": run.engine}
-                    try:
-                        self.ctx.objects.put_bytes(key, json.dumps(raw_event, ensure_ascii=False, separators=(",", ":")).encode(),
-                                                  content_type="application/json")
-                    except Exception:  # noqa: BLE001 - 单测 / 无对象存储的开发环境仍可用数据库回放
-                        raw_meta["raw_event"] = raw_event
-                        log.warning("raw event archive unavailable for %s/%s", run_id, seq, exc_info=True)
                 row = tm.TeamRunMessage(
                     run_id=run_id, seq=seq, type=str(msg.get("type") or "text")[:32],
                     tool=str(msg.get("tool") or "")[:256], call_id=str(msg.get("call_id") or "")[:256],
-                    content=str(msg.get("content") or ""),
-                    input_json=raw_meta or msg.get("input"),
+                    content=str(msg.get("content") or ""), input_json=msg.get("input"),
                     output=str(msg.get("output") or ""), output_truncated=bool(msg.get("output_truncated")),
                     created_at=msg.get("created_at") or iso(),
                 )
@@ -894,13 +862,8 @@ class RunService:
                 fresh.append(row)
             # 照 Multica task:message：整批一次入库，每条新消息一个事件，payload 带全文，不在服务端再截断
             for row in sorted(fresh, key=lambda r: r.seq):
-                payload = {**message_view(row), "issue_id": run.issue_id, "chat_id": run.chat_id}
-                if row.type == "raw_event" and isinstance(row.input_json, dict) and "raw_event" not in payload:
-                    # 对象存储是历史真源，实时帧仍把刚收到的原文送给桌面。
-                    raw = next((m.get("raw_event") for m in messages if int(m.get("seq") or 0) == row.seq), None)
-                    if isinstance(raw, dict):
-                        payload["raw_event"] = raw
-                _publish_run(session, "run:message", payload, run)
+                _publish_run(session, "run:message",
+                             {**message_view(row), "issue_id": run.issue_id, "chat_id": run.chat_id}, run)
             return {"status": run.status, "cancel": run.status == "cancelled"}
 
     def report_session(self, node_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -912,28 +875,6 @@ class RunService:
                 run.work_dir = str(body["work_dir"])
             run.last_seen_at = iso()
             return {"status": run.status, "cancel": run.status == "cancelled"}
-
-    def report_question(self, node_id: str, run_id: str, question: dict[str, Any]) -> dict[str, Any]:
-        with self.ctx.session() as session:
-            run = self._node_run(session, node_id, run_id)
-            context = dict(run.context_json or {})
-            context["pending_question"] = question
-            context.pop("question_answer", None)
-            run.context_json = context
-            run.last_seen_at = iso()
-            _publish_run(session, "run:question", {"run_id": run.id, "question": question}, run)
-            return {"status": run.status}
-
-    def poll_question(self, node_id: str, run_id: str) -> dict[str, Any]:
-        with self.ctx.session() as session:
-            run = self._node_run(session, node_id, run_id)
-            context = dict(run.context_json or {})
-            answer = context.pop("question_answer", None)
-            if answer is None:
-                return {"answer": None}
-            context.pop("pending_question", None)
-            run.context_json = context
-            return {"answer": answer}
 
     @staticmethod
     def _apply_report(run: tm.TeamRun, body: dict[str, Any]) -> None:
@@ -1380,11 +1321,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 .order_by(tm.TeamRunMessage.seq)
                 .limit(2000)
             ).all()
-            try:
-                objects = ctx.objects
-            except Exception:  # noqa: BLE001 - SQLite harness has no object-store connection
-                objects = None
-            return ok([message_view(r, objects) for r in rows])
+            return ok([message_view(r) for r in rows])
 
     @router.post("/v1/runs/{run_id}/cancel")
     def cancel_run(run_id: str, user: dict = Depends(current_user)) -> Any:
@@ -1399,21 +1336,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                                         "team_employee_access_forbidden")
             service.cancel(session, run.id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok(run_view(session, run))
-
-    @router.post("/v1/runs/{run_id}/question")
-    def answer_run_question(run_id: str, body: dict, user: dict = Depends(current_user)) -> Any:
-        """回答数字员工运行中的提问；权限与查看该运行相同，答案经节点长轮询取走。"""
-        with ctx.session() as session:
-            run = _visible_run(session, run_id, user["id"])
-            context = dict(run.context_json or {})
-            if "pending_question" not in context:
-                raise TeamError("run has no pending question", "team_question_not_pending", status=409)
-            if "answer" not in (body or {}):
-                raise TeamError("answer is required", "team_question_answer_required")
-            context["question_answer"] = body.get("answer")
-            run.context_json = context
-            _publish_run(session, "run:question_answered", {"run_id": run.id}, run)
-            return ok({"run_id": run.id, "accepted": True})
 
     @router.post("/v1/employees/{employee_id}/cancel-tasks")
     def cancel_employee_runs(employee_id: str, user: dict = Depends(current_user)) -> Any:
@@ -1485,14 +1407,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.post("/node/v1/runs/{run_id}/session")
     def node_session(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
         return ok(service.report_session(_node(request, authorization), run_id, body or {}))
-
-    @router.post("/node/v1/runs/{run_id}/question")
-    def node_question(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
-        return ok(service.report_question(_node(request, authorization), run_id, dict((body or {}).get("question") or {})))
-
-    @router.get("/node/v1/runs/{run_id}/question")
-    def node_question_poll(run_id: str, request: Request, authorization: str | None = Header(default=None)) -> Any:
-        return ok(service.poll_question(_node(request, authorization), run_id))
 
     @router.post("/node/v1/runs/{run_id}/complete")
     def node_complete(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:

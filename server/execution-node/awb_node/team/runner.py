@@ -95,22 +95,6 @@ class CPClient:
             raise CPError(f"control plane unreachable: {error}", "cp_unreachable") from error
         return payload.get("result") if isinstance(payload, dict) else payload
 
-    def get(self, path: str, *, timeout: float = 30.0) -> Any:
-        request = urllib.request.Request(f"{self.base}/team{path}", headers=self._headers(), method="GET")
-        try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                payload = json.loads(response.read() or b"{}")
-        except urllib.error.HTTPError as error:
-            try:
-                payload = json.loads(error.read() or b"{}")
-            except ValueError:
-                payload = {}
-            raise CPError(str(payload.get("error") or f"HTTP {error.code}"), str(payload.get("code") or ""), error.code,
-                          payload.get("data")) from error
-        except (urllib.error.URLError, OSError) as error:
-            raise CPError(f"control plane unreachable: {error}", "cp_unreachable") from error
-        return payload.get("result") if isinstance(payload, dict) else payload
-
     def download(self, path: str, target: Path, *, timeout: float = 300.0) -> None:
         request = urllib.request.Request(f"{self.base}/team{path}", headers=self._headers(), method="GET")
         try:
@@ -148,11 +132,9 @@ class MessageSink:
     """执行日志批量回报，照 Multica daemon：约每 0.5 秒一批，第一条消息立即发；连续的 text / thinking
     先拼成一条，类型切换或 flush 时才封 seq；工具输出超 8192 字节只回报预览。会话 id 一拿到就回报（停在半路也能续接）。"""
 
-    def __init__(self, cp: CPClient, run_id: str, *, raw_events: bool = False) -> None:
+    def __init__(self, cp: CPClient, run_id: str) -> None:
         self.cp = cp
         self.run_id = run_id
-        # 对话运行把引擎通知原样交给桌面翻译层；任务运行保留既有摘要协议。
-        self.raw_events = raw_events
         self._buf: list[dict[str, Any]] = []
         #: 还没封 seq 的连续 text / thinking：[type, 已拼内容]
         self._pending: list[str] | None = None
@@ -179,8 +161,6 @@ class MessageSink:
 
     def message(self, type: str, *, tool: str = "", call_id: str = "", content: str = "",
                 input: Any = None, output: str = "") -> None:
-        if self.raw_events:
-            return
         with self._lock:
             if type in _MERGEABLE:
                 if not content:
@@ -200,29 +180,6 @@ class MessageSink:
             if not self._first_visible:
                 self._first_visible = True
                 self._wake.set()
-
-    def raw_event(self, event: dict[str, Any]) -> None:
-        """记录一条引擎原始通知，不合并、不截断、不改写字段。"""
-        if not self.raw_events:
-            return
-        with self._lock:
-            self._seq += 1
-            self._buf.append({"seq": self._seq, "type": "raw_event", "raw_event": event,
-                              "tool": "", "call_id": "", "content": "", "input": None,
-                              "output": "", "output_truncated": False})
-            self._first_visible = True
-            self._wake.set()
-
-    def ask_user_question(self, question: dict[str, Any]) -> dict[str, Any]:
-        """把引擎反向提问交给控制面，等待桌面回答；节点离线时由调用方按运行恢复。"""
-        self.cp.post(f"/node/v1/runs/{self.run_id}/question", {"question": question})
-        deadline = time.monotonic() + 30 * 60
-        while time.monotonic() < deadline:
-            result = self.cp.get(f"/node/v1/runs/{self.run_id}/question", timeout=35) or {}
-            if result.get("answer") is not None:
-                return {"answer": result["answer"]}
-            time.sleep(1.0)
-        return {"answer": None, "reason": "question_timeout"}
 
     def session(self, session_id: str) -> None:
         self.session_id = session_id
@@ -317,7 +274,7 @@ class RunExecution(threading.Thread):
     # -- 执行 --
 
     def run(self) -> None:
-        sink = MessageSink(self.runner.cp, self.run_id, raw_events=self.payload.get("kind") == "chat")
+        sink = MessageSink(self.runner.cp, self.run_id)
         result: TurnResult | None = None
         node_session_id: str | None = None
         cwd: str | None = None
