@@ -31,6 +31,11 @@ import { assertMcpAppDocumentCaller, removeMcpAppDocument, supplyMcpAppDocument 
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { openTeamIssueInNewWindow } from '../secondary-windows.js';
 import { employeeSshHome, openEmployeeWorkspace } from './employeeWorkspace.js';
+import { TEAM_CONVERSATION_READ_FILE_CHANNEL, TEAM_CONVERSATION_REPLAY_CHANNEL } from '../../shared/teamConversation.js';
+import { parseTeamConversationFileInput, readTeamConversationFile } from './teamConversationFiles.js';
+import { throwIpcError } from '../utils/ipcValidate.js';
+import { parseTeamConversationReplayInput } from './teamConversation.js';
+import { teamConversationReplay } from './teamConversationRuntime.js';
 import { teamEventStream } from './teamEvents.js';
 import {
   TEAM_METHODS,
@@ -142,12 +147,50 @@ export function registerTeamIpc(): void {
   if (registered) return;
   registered = true;
 
+  ipcMain.handle(TEAM_CONVERSATION_READ_FILE_CHANNEL, async (event, raw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    let input;
+    try { input = parseTeamConversationFileInput(raw); }
+    catch { return throwIpcError('INVALID_PARAMS', 'Invalid Team conversation file input'); }
+    try {
+      const snapshot = await teamConversationReplay.replay({ chatId: input.chatId });
+      const media = [...snapshot.media].reverse().find(item => item.sourcePath === input.path || item.path === input.path);
+      const target = media?.path || input.path;
+      return await readTeamConversationFile({ chatId: input.chatId, path: target });
+    }
+    catch { return throwIpcError('INTERNAL', 'Unable to read Team conversation image'); }
+  });
+
+  ipcMain.handle(TEAM_CONVERSATION_REPLAY_CHANNEL, async (event, raw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    let input;
+    try {
+      input = parseTeamConversationReplayInput(raw);
+    } catch {
+      return throwIpcError('INVALID_PARAMS', 'Invalid Team conversation replay input');
+    }
+    try {
+      return await teamConversationReplay.replay(input);
+    } catch {
+      // CP 错误和 SDK 诊断可能含原始内容或内部路径；边界只返回固定错误。
+      return throwIpcError('INTERNAL', 'Unable to replay Team conversation');
+    }
+  });
+
   ipcMain.handle('team:request', async (event, methodRaw: unknown, pathRaw: unknown, body: unknown) => {
     assertTrustedAppRendererEvent(event);
     const method = String(methodRaw).toUpperCase() as TeamMethod;
     try {
       if (!TEAM_METHODS.includes(method)) throw new TeamHttpError('invalid method', 'invalid_method', 400);
-      return await teamRequest(method, assertTeamPath(pathRaw), body ?? undefined);
+      const target = assertTeamPath(pathRaw);
+      const endpoint = decodeURIComponent(target.split(/[?#]/)[0]).replace(/\/+$/, '');
+      if (/^\/team\/v1\/chats\/[^/]+\/events$/.test(endpoint)) {
+        return throwIpcError('INVALID_PARAMS', 'Use Team conversation replay for conversation events');
+      }
+      if (/^\/team\/v1\/chats\/[^/]+\/file-access$/.test(endpoint)) {
+        return throwIpcError('INVALID_PARAMS', 'Use Team conversation image reader for file access');
+      }
+      return await teamRequest(method, target, body ?? undefined);
     } catch (error) {
       rethrow(error);
     }

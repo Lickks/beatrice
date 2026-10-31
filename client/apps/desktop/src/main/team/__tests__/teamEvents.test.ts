@@ -26,7 +26,7 @@ vi.mock('node:http', () => {
   return { default: { request }, request };
 });
 
-import { parseSseChunk, teamEventStream } from '../teamEvents';
+import { parseSseChunk, rendererTeamFrame, teamEventStream } from '../teamEvents';
 
 function respond(index: number, ...frames: string[]): EventEmitter {
   const res = Object.assign(new EventEmitter(), { statusCode: 200, setEncoding: vi.fn(), resume: vi.fn(), destroy: vi.fn() });
@@ -44,6 +44,15 @@ describe('parseSseChunk', () => {
     );
     expect(frames).toEqual([{ type: 'ready' }, { type: 'issue:created' }]);
     expect(rest).toBe('data: {"ty');
+  });
+});
+
+describe('Team conversation invalidation', () => {
+  it('raw私有事件只通知replay，不向窗口转发SDK正文或账号字段', () => {
+    expect(rendererTeamFrame({ type: 'chat:engine_event', user_id: 'user', payload: {
+      chat_id: 'chat', seq: 4, generation: 'generation', event: { token: 'do-not-forward', text: 'raw sdk' },
+    } })).toEqual({ type: 'chat:engine_event', payload: { chat_id: 'chat', seq: 4, generation: 'generation' } });
+    expect(rendererTeamFrame({ type: 'chat:engine_event', payload: { event: {} } })).toBeNull();
   });
 });
 

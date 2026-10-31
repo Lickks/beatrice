@@ -55,7 +55,7 @@ export function currentTeamEndpoint(): TeamEndpoint {
 
 export function requestRaw(
   url: string,
-  options: { method: string; headers?: Record<string, string>; body?: Buffer | null; timeoutMs?: number },
+  options: { method: string; headers?: Record<string, string>; body?: Buffer | null; timeoutMs?: number; maxResponseBytes?: number },
 ): Promise<RawResponse> {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
@@ -68,7 +68,7 @@ export function requestRaw(
         let size = 0;
         res.on('data', (chunk: Buffer) => {
           size += chunk.length;
-          if (size > MAX_RESPONSE_BYTES) {
+          if (size > Math.min(options.maxResponseBytes ?? MAX_RESPONSE_BYTES, MAX_RESPONSE_BYTES)) {
             req.destroy(new TeamHttpError('response too large', 'response_too_large'));
             return;
           }

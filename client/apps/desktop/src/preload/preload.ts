@@ -1,3 +1,5 @@
+import type { TeamConversationFileInput, TeamConversationFileResult, TeamConversationReplayInput, TeamConversationReplayResult } from '../shared/teamConversation';
+import { TEAM_CONVERSATION_READ_FILE_CHANNEL, TEAM_CONVERSATION_REPLAY_CHANNEL } from '../shared/teamConversation';
 import { createAccessibilitySupportBridge } from './accessibilitySupport';
 import { invokeOpenPath } from './openPath';
 import { COPY_PNG_TO_CLIPBOARD_CHANNEL, type CopyPngToClipboardParams } from '../shared/pngClipboard';
@@ -1111,6 +1113,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   /** Team 模式：控制面 /team/v1/... 通道与实时事件（见 main/team/ipc.ts）。 */
   team: {
+    readConversationFile: (input: TeamConversationFileInput): Promise<TeamConversationFileResult> =>
+      ipcRenderer.invoke(TEAM_CONVERSATION_READ_FILE_CHANNEL, input),
+    replayConversation: (input: TeamConversationReplayInput): Promise<TeamConversationReplayResult> =>
+      ipcRenderer.invoke(TEAM_CONVERSATION_REPLAY_CHANNEL, input),
     request: (method: string, path: string, body?: unknown): Promise<unknown> =>
       ipcRenderer.invoke('team:request', method, path, body ?? null),
     upload: (

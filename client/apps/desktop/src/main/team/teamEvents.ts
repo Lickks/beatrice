@@ -20,9 +20,23 @@ export const TEAM_EVENT_CHANNEL = 'team:event';
 
 type Frame = Record<string, unknown>;
 
+/** raw SDK 事件只在 main 获取；SSE 对 Renderer 只广播聊天失效提示。 */
+export function rendererTeamFrame(frame: Frame): Frame | null {
+  if (frame.type !== 'chat:engine_event') return frame;
+  const payload = frame.payload && typeof frame.payload === 'object' ? frame.payload as Frame : frame;
+  if (typeof payload.chat_id !== 'string' || !/^[\w-]{1,128}$/.test(payload.chat_id)) return null;
+  return { type: 'chat:engine_event', payload: {
+    chat_id: payload.chat_id,
+    ...(typeof payload.seq === 'number' ? { seq: payload.seq } : {}),
+    ...(typeof payload.generation === 'string' ? { generation: payload.generation } : {}),
+  } };
+}
+
 function broadcast(frame: Frame): void {
+  const safe = rendererTeamFrame(frame);
+  if (!safe) return;
   for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) win.webContents.send(TEAM_EVENT_CHANNEL, frame);
+    if (!win.isDestroyed()) win.webContents.send(TEAM_EVENT_CHANNEL, safe);
   }
 }
 
