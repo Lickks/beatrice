@@ -1,0 +1,662 @@
+"""私人对话原始事件、交互与控制命令。对象批次不可变，数据库游标在同一事务提交。"""
+from __future__ import annotations
+
+import json
+import posixpath
+import uuid
+from types import SimpleNamespace
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import APIRouter, Body, Depends, Header, Query, Request
+from sqlalchemy import event, func, select
+from sqlalchemy.orm import Session
+
+from awb_cp.team import models as tm
+from awb_cp.team.core import (ACTOR_MEMBER, TeamConflict, TeamContext, TeamError, TeamNotFound,
+                              authenticate_node, iso, new_id, ok, user_dependency)
+
+
+_UPLOADS = "team_native_chat_uploads"
+
+
+@event.listens_for(Session, "after_soft_rollback")
+def _rollback_uploads(session, previous_transaction):
+    pending = session.info.get(_UPLOADS, [])
+    retained = []
+    for store, key, chain in pending:
+        if previous_transaction in chain or (previous_transaction.parent is None and not chain):
+            store.delete(key)
+        else:
+            retained.append((store, key, chain))
+    session.info[_UPLOADS] = retained
+
+
+@event.listens_for(Session, "after_commit")
+def _commit_uploads(session):
+    # 保存点 release 也发 after_commit；外层还可能回滚，因此只在根事务提交时清空。
+    if session.get_nested_transaction() is None:
+        session.info.pop(_UPLOADS, None)
+
+
+def locked_chat(session, chat_id: str) -> tm.TeamChat:
+    chat = session.get(tm.TeamChat, chat_id, with_for_update=True, populate_existing=True)
+    if chat is None:
+        raise TeamNotFound("chat not found", "team_chat_not_found")
+    if not chat.generation:
+        chat.generation = uuid.uuid4().hex
+    return chat
+
+
+def run_generation(run: tm.TeamRun) -> str | None:
+    return (run.context_json or {}).get("generation")
+
+
+def validate_report(session, run: tm.TeamRun, body: dict) -> tm.TeamChat | None:
+    if not run.chat_id:
+        return None
+    chat = locked_chat(session, run.chat_id)
+    generation = body.get("generation")
+    if not isinstance(generation, str) or not generation:
+        raise TeamError("generation is required", "team_chat_generation_required")
+    if generation != chat.generation or generation != run_generation(run):
+        raise TeamConflict("chat generation changed", "team_chat_stale_generation")
+    if "chat_temp_dir" in body:
+        root = body["chat_temp_dir"]
+        suffix = "/tmp/chats/" + chat.id
+        if not isinstance(root, str) or not root.startswith("/") or posixpath.normpath(root) != root or not root.endswith(suffix):
+            raise TeamError("invalid chat_temp_dir", "team_chat_invalid_root")
+        # 归属节点经鉴权上报其实际 personal_root；root 只在该节点的专属只读接口使用。
+        chat.chat_temp_dir = root
+    return chat
+
+
+def visible_event(envelope: dict) -> bool:
+    if envelope.get("direction") != "inbound":
+        return False
+    event = envelope.get("event") or {}
+    kind = event.get("type", "")
+    method = event.get("method", "")
+    if kind in {"system", "team_run_started", "team_run_finished", "result", "control_request", "control_response"}:
+        return False
+    if kind == "team_history_message":
+        return event.get("message", {}).get("type") in {"text", "thinking", "tool_use", "tool_result", "error"}
+    if kind == "user":
+        content = (event.get("message") or {}).get("content")
+        return isinstance(content, list) and any(isinstance(c, dict) and c.get("type") == "tool_result" for c in content)
+    if kind in {"assistant", "stream_event"}:
+        return bool(event.get("message") or event.get("event"))
+    return method in {"item/started", "item/completed", "item/agentMessage/delta", "item/reasoning/textDelta",
+                      "item/commandExecution/outputDelta", "item/fileChange/outputDelta"}
+
+
+def _publish(session, chat, name, payload):
+    from awb_cp.team.chat import _publish_chat
+    _publish_chat(session, chat, name, payload)
+
+
+def _write_batch(ctx, session, chat, run, envelopes):
+    if not envelopes:
+        return
+    first = int(chat.high_watermark or 0) + 1
+    for seq, envelope in enumerate(envelopes, first):
+        envelope["seq"] = seq
+    key = f"team/chat-events/{chat.id}/{first}-{uuid.uuid4().hex}.json"
+    ctx.objects.put_bytes(key, json.dumps(envelopes, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                          content_type="application/json")
+    chain, transaction = [], session.get_nested_transaction() or session.get_transaction()
+    while transaction is not None:
+        chain.append(transaction)
+        transaction = transaction.parent
+    session.info.setdefault(_UPLOADS, []).append((ctx.objects, key, chain))
+    session.add(tm.TeamChatEventBatch(
+        chat_id=chat.id, first_seq=first, last_seq=envelopes[-1]["seq"], run_id=run.id,
+        first_run_seq=envelopes[0]["run_seq"], last_run_seq=envelopes[-1]["run_seq"], object_key=key,
+        visible_output=any(visible_event(e) for e in envelopes), created_at=iso()))
+    chat.high_watermark = envelopes[-1]["seq"]
+    for envelope in envelopes:
+        _publish(session, chat, "chat:engine_event", envelope)
+    session.flush()
+
+
+def migrate_history(ctx, session, chat):
+    """首次回放迁移旧数据，明确标识历史投影，不把投影冒充 SDK 消息。"""
+    if chat.raw_migrated:
+        return
+    runs = {r.id: r for r in session.scalars(select(tm.TeamRun).where(tm.TeamRun.chat_id == chat.id))
+            if not run_generation(r)}
+    counts: dict[str, int] = {}
+    legacy = list(session.scalars(select(tm.TeamChatMessage).where(tm.TeamChatMessage.chat_id == chat.id)
+                                  .order_by(tm.TeamChatMessage.created_at, tm.TeamChatMessage.id)))
+    logs = {rid: list(session.scalars(select(tm.TeamRunMessage).where(tm.TeamRunMessage.run_id == rid)
+                                     .order_by(tm.TeamRunMessage.seq))) for rid in runs}
+    migrated_logs = set()
+    for message in legacy:
+        run = runs.get(message.run_id)
+        if run is None:
+            continue
+        items = []
+        # 用户消息在前；有执行输出时最终文本留在原表，不重复加入回放。
+        if message.role == "user" or not logs[run.id]:
+            items.append((message.role == "user", {"role": message.role, "content": message.content,
+                          "type": "text", "id": message.id}, message.created_at))
+        if message.role == "assistant" and run.id not in migrated_logs:
+            items.extend((False, {"type": m.type, "tool": m.tool, "call_id": m.call_id,
+                                  "content": m.content, "input": m.input_json, "output": m.output,
+                                  "output_truncated": m.output_truncated}, m.created_at) for m in logs[run.id])
+            migrated_logs.add(run.id)
+        envelopes = []
+        for inbound, data, created in items:
+            counts[run.id] = counts.get(run.id, 0) + 1
+            envelopes.append({"chat_id": chat.id, "run_id": run.id, "engine": run.engine,
+                              "run_seq": counts[run.id], "generation": run_generation(run) or chat.generation,
+                              "direction": "outbound" if inbound else "inbound",
+                              "event": {"type": "team_history_message", "message": data}, "created_at": created})
+        _write_batch(ctx, session, chat, run, envelopes)
+    for rid, rows in logs.items():
+        if rid in migrated_logs or not rows:
+            continue
+        run = runs[rid]
+        envelopes = []
+        for row in rows:
+            counts[rid] = counts.get(rid, 0) + 1
+            envelopes.append({"chat_id": chat.id, "run_id": rid, "engine": run.engine,
+                              "run_seq": counts[rid], "generation": run_generation(run) or chat.generation,
+                              "direction": "inbound", "created_at": row.created_at,
+                              "event": {"type": "team_history_message", "message": {
+                                  "type": row.type, "content": row.content, "input": row.input_json,
+                                  "tool": row.tool, "call_id": row.call_id, "output": row.output,
+                                  "output_truncated": row.output_truncated}}})
+        _write_batch(ctx, session, chat, run, envelopes)
+    chat.raw_migrated = True
+    session.flush()
+
+
+def event_page(ctx, session, chat, after_seq=0, limit=200):
+    migrate_history(ctx, session, chat)
+    rows = session.scalars(select(tm.TeamChatEventBatch).where(
+        tm.TeamChatEventBatch.chat_id == chat.id, tm.TeamChatEventBatch.last_seq > after_seq)
+        .order_by(tm.TeamChatEventBatch.first_seq).limit(limit))
+    events = []
+    for row in rows:
+        batch = json.loads(ctx.objects.get_bytes(row.object_key))
+        events.extend(e for e in batch if e["seq"] > after_seq)
+        if len(events) >= limit:
+            break
+    events = events[:limit]
+    return {"events": events, "next_cursor": events[-1]["seq"] if events else after_seq,
+            "high_watermark": int(chat.high_watermark or 0), "generation": chat.generation,
+            "revision": chat.revision, "branch_visible_run_ids": sorted({e["run_id"] for e in
+                branch_events(all_events(ctx, session, chat.id))}), "resume_anchor": chat.resume_anchor_json}
+
+
+def all_events(ctx, session, chat_id):
+    events = []
+    for row in session.scalars(select(tm.TeamChatEventBatch).where(tm.TeamChatEventBatch.chat_id == chat_id)
+                               .order_by(tm.TeamChatEventBatch.first_seq)):
+        events.extend(json.loads(ctx.objects.get_bytes(row.object_key)))
+    return events
+
+
+def branch_events(events):
+    visible = []
+    for envelope in events:
+        event = envelope["event"]
+        if event.get("type") == "team_branch_reset":
+            cutoff = event["cutoff_seq"]
+            before = event["mode"] == "before"
+            visible = [e for e in visible if e["seq"] < cutoff or (e["seq"] == cutoff and not before)]
+        else:
+            visible.append(envelope)
+    return visible
+
+
+def anchor_mode(ctx, session, chat_id, command):
+    if command["type"] == "edit_resend":
+        return "before"
+    anchor = command["anchor"]
+    selected = next((e for e in branch_events(all_events(ctx, session, chat_id))
+                     if e["seq"] == anchor["seq"]), None)
+    if selected is None:
+        raise TeamConflict("anchor is no longer visible", "team_chat_invalid_anchor")
+    event_body = selected["event"]
+    if event_body.get("type") == "user" or (selected["direction"] == "outbound"
+            and event_body.get("method") == "turn/start"):
+        return "before"
+    return "after"
+
+
+def interaction_view(row):
+    return {"id": row.id, "chat_id": row.chat_id, "run_id": row.run_id, "generation": row.generation,
+            "request_id": row.request_id_json, "kind": row.kind, "request": row.request_json,
+            "status": row.status, "created_at": row.created_at}
+
+
+def command_view(row, chat):
+    return {"command_id": row.id, "status": row.status, "revision": chat.revision, "generation": chat.generation}
+
+
+class NativeChatService:
+    def __init__(self, ctx):
+        self.ctx = ctx
+
+    def report(self, node_id, run_id, body):
+        with self.ctx.session() as session:
+            run = self.ctx.services["runs"]._node_run(session, node_id, run_id)
+            if not run.chat_id:
+                raise TeamError("raw events require a chat run", "team_chat_required")
+            raw = body.get("raw_events")
+            if not isinstance(raw, list) or len(raw) > 2000:
+                raise TeamError("raw_events must be an array of at most 2000 events")
+            generation = body.get("generation")
+            if generation is None and raw:
+                generation = raw[0].get("generation") if isinstance(raw[0], dict) else None
+            chat = validate_report(session, run, {**body, "generation": generation})
+            migrate_history(self.ctx, session, chat)
+            last = int(session.scalar(select(func.max(tm.TeamChatEventBatch.last_run_seq)).where(
+                tm.TeamChatEventBatch.run_id == run.id)) or 0)
+            fresh = []
+            for item in raw:
+                if not isinstance(item, dict) or not isinstance(item.get("event"), dict):
+                    raise TeamError("each raw event must contain a complete event object")
+                seq = item.get("run_seq")
+                if type(seq) is not int or seq < 1:
+                    raise TeamError("run_seq must be a positive integer")
+                if item.get("engine") != run.engine or item.get("direction") not in {"inbound", "outbound"}:
+                    raise TeamError("invalid raw event engine or direction")
+                if item.get("generation") != chat.generation:
+                    raise TeamConflict("chat generation changed", "team_chat_stale_generation")
+                if item.get("run_id", run.id) != run.id or item.get("chat_id", chat.id) != chat.id:
+                    raise TeamError("raw event belongs to another run or chat")
+                try:
+                    stamp = datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
+                    if stamp.utcoffset() != timezone.utc.utcoffset(stamp):
+                        raise ValueError()
+                except (KeyError, AttributeError, TypeError, ValueError):
+                    raise TeamError("created_at must be an ISO8601 UTC timestamp")
+                if seq <= last:
+                    continue
+                if seq != last + 1:
+                    raise TeamConflict("raw event run_seq has a gap", "team_chat_event_gap")
+                last = seq
+                fresh.append({"chat_id": chat.id, "run_id": run.id, "engine": run.engine,
+                              "run_seq": seq, "generation": chat.generation, "direction": item["direction"],
+                              "event": item["event"], "created_at": item["created_at"]})
+            _write_batch(self.ctx, session, chat, run, fresh)
+            interactions = body.get("interactions", [])
+            if not isinstance(interactions, list):
+                raise TeamError("interactions must be an array")
+            for item in interactions:
+                rid = item.get("request_id") if isinstance(item, dict) else None
+                if type(rid) not in (str, int) or (isinstance(rid, str) and not rid):
+                    raise TeamError("interaction request_id must be a string or integer")
+                key = json.dumps(rid, ensure_ascii=False, separators=(",", ":"))
+                if len(key) > 512 or not isinstance(item.get("request"), dict) or not isinstance(item.get("kind"), str):
+                    raise TeamError("invalid interaction")
+                status = item.get("status", "pending")
+                if status not in {"pending", "resolved"}:
+                    raise TeamError("invalid interaction status")
+                row = session.scalar(select(tm.TeamChatInteraction).where(
+                    tm.TeamChatInteraction.run_id == run.id, tm.TeamChatInteraction.request_key == key))
+                if row is None:
+                    row = tm.TeamChatInteraction(id=new_id("tci"), chat_id=chat.id, run_id=run.id,
+                        generation=chat.generation, request_key=key, request_id_json=rid,
+                        kind=item["kind"], request_json=item["request"], status="pending", created_at=iso())
+                    session.add(row)
+                if status == "resolved" or run.status in {"completed", "failed", "cancelled"}:
+                    row.status = "replied"
+                session.flush()
+                _publish(session, chat, "chat:interaction", interaction_view(row))
+            run.last_seen_at = iso()
+            return {"status": run.status, "cancel": run.status == "cancelled", "events": fresh,
+                    "next_cursor": int(chat.high_watermark or 0), "generation": chat.generation,
+                    "revision": chat.revision}
+
+    def enqueue(self, session, chat, body):
+        request_id = body.get("request_id")
+        if not isinstance(request_id, str) or not request_id or len(request_id) > 256:
+            raise TeamError("request_id must be a nonempty client idempotency key")
+        prior = session.scalar(select(tm.TeamChatCommand).where(
+            tm.TeamChatCommand.chat_id == chat.id, tm.TeamChatCommand.request_id == request_id))
+        if prior is not None:
+            if prior.body_json != body:
+                raise TeamConflict("request_id was used for a different command", "team_chat_command_conflict")
+            return command_view(prior, chat)
+        if type(body.get("expected_revision")) is not int or body["expected_revision"] != chat.revision:
+            raise TeamConflict("chat revision changed", "team_chat_revision_conflict")
+        kind = body.get("type")
+        if kind not in {"reply", "edit_resend", "rollback", "fork"}:
+            raise TeamError("invalid chat command type")
+        if session.scalar(select(tm.TeamChatCommand.id).where(tm.TeamChatCommand.chat_id == chat.id,
+                tm.TeamChatCommand.status == "pending", tm.TeamChatCommand.type != "reply")):
+            raise TeamConflict("a chat control command is pending", "team_chat_command_pending")
+        if kind == "reply":
+            interaction = session.get(tm.TeamChatInteraction, body.get("interaction_id"))
+            if interaction is None or interaction.chat_id != chat.id or interaction.generation != chat.generation:
+                raise TeamNotFound("interaction not found", "team_chat_interaction_not_found")
+            if interaction.status != "pending":
+                raise TeamConflict("interaction was already replied", "team_chat_interaction_replied")
+            if not isinstance(body.get("response"), dict):
+                raise TeamError("response must be a native response object")
+            run = session.get(tm.TeamRun, interaction.run_id)
+        else:
+            anchor = body.get("anchor")
+            if not isinstance(anchor, dict) or not isinstance(anchor.get("session_id"), str) or not anchor["session_id"]:
+                raise TeamError("anchor.session_id is required")
+            if kind == "edit_resend" and (not isinstance(body.get("text"), str) or not body["text"].strip()):
+                raise TeamError("text is required for edit_resend")
+            migrate_history(self.ctx, session, chat)
+            seq = anchor.get("seq")
+            history = branch_events(all_events(self.ctx, session, chat.id))
+            selected = next((e for e in history if e["seq"] == seq), None) if type(seq) is int else None
+            if selected is None or selected["run_id"] != anchor.get("run_id", selected["run_id"]):
+                raise TeamError("anchor.seq must identify an event on the current chat branch", "team_chat_invalid_anchor")
+            anchor_run = session.get(tm.TeamRun, selected["run_id"])
+            allowed_sessions = ({anchor_run.session_id, *((anchor_run.context_json or {}).get("ancestry_session_ids") or [])}
+                                if anchor_run is not None else set())
+            if anchor_run is None or anchor_run.chat_id != chat.id or anchor["session_id"] not in allowed_sessions:
+                raise TeamError("anchor does not belong to this native session", "team_chat_invalid_anchor")
+            run = anchor_run
+            native = selected["event"]
+            prior_events = []
+            for envelope in history:
+                if envelope["seq"] > seq or envelope["engine"] != selected["engine"]:
+                    continue
+                event_body = envelope["event"]
+                event_run = session.get(tm.TeamRun, envelope["run_id"])
+                event_session = event_body.get("session_id") or (event_run.session_id if event_run else None)
+                if event_session == anchor["session_id"]:
+                    prior_events.append(envelope)
+            for field, role in (("user_uuid", "user"), ("assistant_uuid", "assistant")):
+                if field not in anchor:
+                    continue
+                candidates = []
+                for envelope in prior_events:
+                    candidate = envelope["event"]
+                    if candidate.get("type") != role or candidate.get("parent_tool_use_id"):
+                        continue
+                    content = (candidate.get("message") or {}).get("content")
+                    if role == "user" and isinstance(content, list) and any(
+                            isinstance(block, dict) and block.get("type") == "tool_result" for block in content):
+                        continue
+                    candidates.append(candidate.get("uuid"))
+                actual = candidates[-1] if candidates else None
+                if anchor[field] and anchor[field] != actual:
+                    raise TeamError("native anchor identifier does not match event", "team_chat_invalid_anchor")
+            params = native.get("params") or {}
+            turn_id = params.get("turnId") or (params.get("turn") or {}).get("id")
+            if "turn_id" in anchor and turn_id is not None and anchor["turn_id"] != turn_id:
+                raise TeamError("native turn does not match event", "team_chat_invalid_anchor")
+        if run is None or not run.node_id or not (run.context_json or {}).get("chat_dispatch"):
+            raise TeamConflict("chat runtime is not available", "team_chat_runtime_unavailable")
+        dispatch = (run.context_json or {})["chat_dispatch"]
+        if (run.chat_id != chat.id or run.employee_id != chat.employee_id
+                or dispatch.get("chat_id") != chat.id or dispatch.get("run_id") != run.id
+                or dispatch.get("engine") != run.engine):
+            raise TeamConflict("chat runtime binding is invalid", "team_chat_runtime_unavailable")
+        if kind == "reply" and run_generation(run) != chat.generation:
+            raise TeamConflict("chat runtime belongs to an old generation", "team_chat_stale_generation")
+        if kind == "fork":
+            target_id = body.get("target_chat_id") or new_id("tchat")
+            if not isinstance(target_id, str) or len(target_id) > 64 or session.get(tm.TeamChat, target_id):
+                raise TeamConflict("target chat already exists", "team_chat_fork_target_exists")
+            target = tm.TeamChat(id=target_id, space_id=chat.space_id, employee_id=chat.employee_id,
+                user_id=chat.user_id, title=chat.title, project_id=chat.project_id,
+                status="active", created_at=iso(), updated_at=iso(), raw_migrated=True)
+            session.add(target)
+            session.flush()
+            target_id_for_node = target.id
+        else:
+            target_id_for_node = None
+        row = tm.TeamChatCommand(id=new_id("tcc"), chat_id=chat.id, run_id=run.id, node_id=run.node_id,
+            request_id=request_id, generation=chat.generation, revision=chat.revision, type=kind,
+            body_json=dict(body), status="pending", created_at=iso())
+        if target_id_for_node:
+            row.result_json = {"target_chat_id": target_id_for_node}
+        session.add(row)
+        session.flush()
+        return command_view(row, chat)
+
+    def commands(self, session, node_id):
+        out = []
+        for row in session.scalars(select(tm.TeamChatCommand).where(
+                tm.TeamChatCommand.node_id == node_id, tm.TeamChatCommand.status == "pending")
+                .order_by(tm.TeamChatCommand.created_at, tm.TeamChatCommand.id)):
+            run = session.get(tm.TeamRun, row.run_id)
+            chat = session.get(tm.TeamChat, row.chat_id)
+            if run is None or chat is None or row.generation != chat.generation:
+                row.status, row.error, row.completed_at = "failed", "chat generation changed", iso()
+                continue
+            command = dict(row.body_json)
+            command["run"] = {**(run.context_json or {})["chat_dispatch"],
+                              "generation": row.generation, "chat_revision": row.revision}
+            if row.type != "reply":
+                command["anchor"] = {k: v for k, v in command["anchor"].items() if k not in {"file_snapshot", "commit"}}
+                command["anchor"]["run_id"] = run.id
+                mode = anchor_mode(self.ctx, session, chat.id, row.body_json)
+                command["anchor"]["mode"] = mode
+                snapshot_field = "file_snapshot" if mode == "before" else "file_snapshot_end"
+                command["anchor"]["file_snapshot"] = (run.context_json or {}).get(snapshot_field)
+            if row.type == "reply":
+                interaction = session.get(tm.TeamChatInteraction, command["interaction_id"])
+                command["engine_request_id"] = interaction.request_id_json
+            elif row.type == "fork":
+                command["target_chat_id"] = row.result_json["target_chat_id"]
+            out.append({"type": "chat_command", "command_id": row.id, "run_id": run.id,
+                        "chat_id": chat.id, "generation": row.generation, "revision": row.revision,
+                        "command": command})
+        return out
+
+    def acknowledge(self, node_id, results):
+        if not isinstance(results, list):
+            raise TeamError("command_results must be an array")
+        for item in results:
+            if not isinstance(item, dict) or item.get("status") not in {"completed", "failed"}:
+                raise TeamError("invalid command result")
+            with self.ctx.session() as session:
+                row = session.get(tm.TeamChatCommand, item.get("command_id"), with_for_update=True, populate_existing=True)
+                if row is None:
+                    # 已删除对话的节点持久 ACK 可以重复到达；无记录时没有可变更的数据。
+                    continue
+                if row.node_id != node_id:
+                    raise TeamNotFound("command not found", "team_chat_command_not_found")
+                if row.status != "pending":
+                    continue
+                chat = locked_chat(session, row.chat_id)
+                if row.generation != chat.generation or row.revision != chat.revision:
+                    row.status, row.error, row.completed_at = "failed", "chat revision changed", iso()
+                    continue
+                result = item.get("result") or {}
+                if not isinstance(result, dict):
+                    raise TeamError("command result must be an object")
+                if item["status"] == "completed":
+                    row.status = "completed"
+                    session.flush()
+                    self._commit_command(session, row, chat, result)
+                row.status = item["status"]
+                row.result_json = {**(row.result_json or {}), **result}
+                row.error = str(item.get("error") or "") or None
+                row.completed_at = iso()
+                _publish(session, chat, "chat:command_result", {**command_view(row, chat), "result": row.result_json,
+                                                         "error": row.error})
+
+    def _commit_command(self, session, row, chat, result):
+        from awb_cp.team.chat import _publish_chat
+        if row.type == "reply":
+            interaction = session.get(tm.TeamChatInteraction, row.body_json["interaction_id"])
+            interaction.status = "replied"
+            _publish(session, chat, "chat:interaction", interaction_view(interaction))
+            return
+        runs = self.ctx.services["runs"]
+        anchor = row.body_json["anchor"]
+        if row.type == "fork":
+            target_id = row.result_json["target_chat_id"]
+            sid = result.get("session_id")
+            resume_anchor = result.get("resume_anchor")
+            if result.get("target_chat_id") != target_id or not isinstance(sid, str) or not sid:
+                raise TeamError("fork ACK requires session_id and the assigned target_chat_id")
+            target = locked_chat(session, target_id)
+            target.session_id = sid
+            target.work_dir = result.get("work_dir")
+            target.resume_anchor_json = resume_anchor or {"session_id": sid}
+            history = [dict(e) for e in branch_events(all_events(self.ctx, session, chat.id))
+                       if e["seq"] <= anchor["seq"]]
+            selected_runs = {e["run_id"] for e in history}
+            run_map = {}
+            for source_id in selected_runs:
+                source = session.get(tm.TeamRun, source_id)
+                if source is None:
+                    continue
+                cloned_id = new_id("trn")
+                values = {column.name: getattr(source, column.name) for column in tm.TeamRun.__table__.columns}
+                dispatch = dict((source.context_json or {}).get("chat_dispatch") or {})
+                dispatch.update(run_id=cloned_id, chat_id=target.id, generation=target.generation,
+                                chat_revision=target.revision, resume={"session_id": sid, "work_dir": target.work_dir,
+                                                                    "resume_anchor": target.resume_anchor_json})
+                workspace = dict(dispatch.get("workspace") or {})
+                if workspace.get("type") == "scratch":
+                    workspace["workspace"] = "team-chat-" + target.id[-12:]
+                dispatch["workspace"] = workspace
+                values.update(id=cloned_id, chat_id=target.id, session_id=sid, status="completed",
+                              work_dir=target.work_dir, node_session_id=None, lock_key=None,
+                              context_json={**(source.context_json or {}), "generation": target.generation,
+                                            "chat_revision": target.revision, "chat_dispatch": dispatch,
+                                            "ancestry_run_id": source_id,
+                                            "ancestry_session_ids": sorted({s for s in [source.session_id,
+                                                *((source.context_json or {}).get("ancestry_session_ids") or [])] if s}),
+                                            "file_snapshot": None, "file_snapshot_end": None})
+                session.add(tm.TeamRun(**values))
+                run_map[source_id] = cloned_id
+            session.flush()
+            for envelope in history:
+                envelope["chat_id"] = target.id
+                envelope["run_id"] = run_map.get(envelope["run_id"], envelope["run_id"])
+                envelope["generation"] = target.generation
+                _write_batch(self.ctx, session, target, SimpleNamespace(id=envelope["run_id"]), [envelope])
+            for message in session.scalars(select(tm.TeamChatMessage).where(
+                    tm.TeamChatMessage.chat_id == chat.id, tm.TeamChatMessage.run_id.in_(selected_runs))
+                    .order_by(tm.TeamChatMessage.created_at, tm.TeamChatMessage.id)):
+                session.add(tm.TeamChatMessage(id=new_id("tcmsg"), chat_id=target.id, role=message.role,
+                    content=message.content, run_id=run_map.get(message.run_id), failure_reason=message.failure_reason,
+                    elapsed_ms=message.elapsed_ms, quick_actions_json=message.quick_actions_json,
+                    created_at=message.created_at))
+            _publish_chat(session, target, "chat:session_created")
+            return
+        # 节点先停止并 flush；现在旧代际彻底封口，排队中的旧轮次也不能再被领取。
+        for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.chat_id == chat.id,
+                tm.TeamRun.status.in_(("queued", "deferred", "dispatched", "running", "waiting_local_directory")))):
+            run.context_json = {**(run.context_json or {}), "chat_control_retired": True}
+            runs.cancel(session, run.id, actor_type="system", actor_id="")
+        for interaction in session.scalars(select(tm.TeamChatInteraction).where(
+                tm.TeamChatInteraction.chat_id == chat.id, tm.TeamChatInteraction.generation == chat.generation)):
+            interaction.status = "replied"
+        mode = anchor_mode(self.ctx, session, chat.id, row.body_json)
+        chat.generation, chat.revision = uuid.uuid4().hex, chat.revision + 1
+        run = session.get(tm.TeamRun, row.run_id)
+        marker_run = SimpleNamespace(id="tctrl_" + row.id)
+        _write_batch(self.ctx, session, chat, marker_run, [{
+            "chat_id": chat.id, "run_id": marker_run.id, "engine": run.engine, "run_seq": 1,
+            "generation": chat.generation, "direction": "inbound", "created_at": iso(),
+            "event": {"type": "team_branch_reset", "cutoff_seq": anchor["seq"],
+                      "anchor_run_id": row.run_id, "mode": mode}}])
+        chat.session_id = result.get("session_id") or anchor["session_id"]
+        chat.work_dir = result.get("work_dir") or chat.work_dir
+        chat.resume_anchor_json = result.get("resume_anchor") or anchor
+        provenance = {"session_id": chat.session_id, "engine": run.engine, "generation": chat.generation,
+                      "revision": chat.revision, "source_run_id": run.id, "command_id": row.id}
+        result["session_provenance"] = provenance
+        row.result_json = {**(row.result_json or {}), "session_id": chat.session_id,
+                           "session_provenance": provenance}
+        session.flush()
+        if row.type == "edit_resend":
+            self.ctx.services["chat"].send(session, chat, chat.user_id, row.body_json["text"])
+        chat.updated_at = iso()
+        _publish_chat(session, chat, "chat:session_updated")
+
+
+def cleanup_chat(ctx, session, chat_id):
+    from sqlalchemy import delete, event
+    keys = list(session.scalars(select(tm.TeamChatEventBatch.object_key).where(
+        tm.TeamChatEventBatch.chat_id == chat_id)))
+    for model in (tm.TeamChatEventBatch, tm.TeamChatInteraction, tm.TeamChatCommand):
+        session.execute(delete(model).where(model.chat_id == chat_id))
+    if keys:
+        store = ctx.objects
+        def remove_objects(_session):
+            for key in keys:
+                store.delete(key)
+        event.listen(session, "after_commit", remove_objects, once=True)
+
+
+def register(router: APIRouter, ctx: TeamContext):
+    service = NativeChatService(ctx)
+    ctx.services["chat_native"] = service
+    def space_deleted(session, space_id, **_):
+        for chat_id in session.scalars(select(tm.TeamChat.id).where(tm.TeamChat.space_id == space_id)):
+            cleanup_chat(ctx, session, chat_id)
+    ctx.bus.on("space.deleted", space_deleted)
+    current_user = user_dependency(ctx)
+
+    def own(session, chat_id, user_id):
+        from awb_cp.team.chat import own_chat
+        own_chat(session, chat_id, user_id)
+        return locked_chat(session, chat_id)
+
+    @router.get("/v1/chats/{chat_id}/events")
+    def events(chat_id: str, after_seq: int = Query(default=0, ge=0), limit: int = Query(default=200, ge=1, le=2000),
+               user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            return ok(event_page(ctx, session, own(session, chat_id, user["id"]), after_seq, limit))
+
+    @router.get("/v1/chats/{chat_id}/interactions")
+    def interactions(chat_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            chat = own(session, chat_id, user["id"])
+            rows = session.scalars(select(tm.TeamChatInteraction).where(
+                tm.TeamChatInteraction.chat_id == chat.id, tm.TeamChatInteraction.generation == chat.generation)
+                .order_by(tm.TeamChatInteraction.created_at, tm.TeamChatInteraction.id))
+            return ok({"interactions": [interaction_view(r) for r in rows],
+                       "generation": chat.generation, "revision": chat.revision})
+
+    @router.post("/v1/chats/{chat_id}/commands")
+    def commands(chat_id: str, body: dict = Body(), user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            return ok(service.enqueue(session, own(session, chat_id, user["id"]), body))
+
+    @router.get("/v1/chats/{chat_id}/commands/{command_id}")
+    def command_status(chat_id: str, command_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            chat = own(session, chat_id, user["id"])
+            row = session.get(tm.TeamChatCommand, command_id)
+            if row is None or row.chat_id != chat.id:
+                raise TeamNotFound("command not found", "team_chat_command_not_found")
+            return ok({**command_view(row, chat), "result": row.result_json, "error": row.error})
+
+    @router.post("/node/v1/runs/{run_id}/raw-events")
+    def raw_events(run_id: str, request: Request, body: dict = Body(), authorization: str | None = Header(default=None)):
+        return ok(service.report(authenticate_node(ctx, request, authorization), run_id, body))
+
+    @router.post("/v1/chats/{chat_id}/file-access")
+    def file_access(chat_id: str, body: dict = Body(), user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            chat = own(session, chat_id, user["id"])
+            root, path = chat.chat_temp_dir, body.get("path")
+            if not root:
+                raise TeamConflict("chat file directory is not confirmed by the node", "team_chat_files_unavailable")
+            if not isinstance(path, str) or "\x00" in path or "\\" in path or not path:
+                raise TeamError("path is required")
+            absolute = posixpath.normpath(path if path.startswith("/") else posixpath.join(root, path))
+            if absolute != root and not absolute.startswith(root + "/"):
+                raise TeamError("path is outside this chat directory", "team_chat_file_forbidden", status=403)
+            employee = ctx.store.get_user(chat.employee_id)
+            assignment = ctx.store.get_user_assignment(chat.employee_id)
+            if not employee or not assignment:
+                raise TeamConflict("employee has no execution node", "team_chat_files_unavailable")
+            node = ctx.store.get_node(assignment["node_id"])
+            if not node:
+                raise TeamConflict("execution node is unavailable", "team_chat_files_unavailable")
+            token, expires = ctx.signer.issue_chat_files_token(user_id=chat.employee_id, actor_id=user["id"],
+                node_id=node["id"], chat_id=chat.id, root=root, ttl_seconds=300,
+                assignment_revision=int(assignment["revision"]), session_epoch=int(employee.get("session_epoch") or 1))
+            return ok({"node": {"id": node["id"], "url": node["public_url"]}, "token": token,
+                       "expires_at": ctx.service._timestamp(expires), "root": root, "path": absolute})

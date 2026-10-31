@@ -17,6 +17,7 @@ NODE_ADMIN_AUDIENCE = "node-admin"
 #: 管理者代数字员工操作工位的票：只认文件和终端接口，见 ADR-0028。单独一个 audience，
 #: 换票、登出和其它节点接口按 node-access 验票，天然不认它。
 NODE_WORKSPACE_AUDIENCE = "node-workspace"
+NODE_CHAT_FILES_AUDIENCE = "node-chat-files"
 TOKEN_ISSUER = "beatrice-control-plane"
 TOKEN_VERSION = 1
 
@@ -150,6 +151,25 @@ class NodeTokenSigner:
             now=now,
         )
 
+    def issue_chat_files_token(
+        self, *, user_id: str, actor_id: str, node_id: str, chat_id: str, root: str,
+        ttl_seconds: int, assignment_revision: int, session_epoch: int, now: int | None = None,
+    ) -> tuple[str, int]:
+        import posixpath
+        if not actor_id or not chat_id or not user_id:
+            raise ValueError("user_id, actor_id and chat_id required")
+        if (not root.startswith("/") or posixpath.normpath(root) != root
+                or not root.endswith("/tmp/chats/" + chat_id)):
+            raise ValueError("invalid chat files root")
+        if assignment_revision < 1 or session_epoch < 1:
+            raise ValueError("assignment_revision and session_epoch must be positive")
+        return self._issue(
+            audience=NODE_CHAT_FILES_AUDIENCE, subject=user_id, node_id=node_id,
+            extra_claims={"actor": actor_id, "chat_id": chat_id, "root": root, "scope": "chat_files",
+                          "assignment_revision": assignment_revision, "session_epoch": session_epoch},
+            ttl_seconds=ttl_seconds, now=now,
+        )
+
     def issue_admin_token(self, *, node_id: str, ttl_seconds: int, now: int | None = None) -> tuple[str, int]:
         return self._issue(
             audience=NODE_ADMIN_AUDIENCE,
@@ -218,6 +238,18 @@ class NodeTokenVerifier:
         self._require_access_claims(claims)
         if not isinstance(claims.get("actor"), str) or not claims["actor"]:
             raise NodeTokenError("workspace token has no actor")
+        return claims
+
+    def verify_chat_files_token(self, token: str, *, node_id: str, now: int | None = None) -> dict[str, Any]:
+        import posixpath
+        claims = self._verify(token, audience=NODE_CHAT_FILES_AUDIENCE, node_id=node_id, now=now)
+        self._require_access_claims(claims)
+        if any(not isinstance(claims.get(k), str) or not claims[k] for k in ("actor", "chat_id", "root", "sub")):
+            raise NodeTokenError("chat files token has missing claims")
+        root = claims["root"]
+        if (claims.get("scope") != "chat_files" or not root.startswith("/")
+                or posixpath.normpath(root) != root or not root.endswith("/tmp/chats/" + claims["chat_id"])):
+            raise NodeTokenError("chat files token has invalid scope or root")
         return claims
 
     def verify_user_token(

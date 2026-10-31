@@ -167,6 +167,9 @@ def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
         "kind": run.kind,
         "issue_id": run.issue_id,
         "chat_id": run.chat_id,
+        "generation": (run.context_json or {}).get("generation"),
+        "file_snapshot": (run.context_json or {}).get("file_snapshot"),
+        "file_snapshot_end": (run.context_json or {}).get("file_snapshot_end"),
         "autopilot_run_id": run.autopilot_run_id,
         "status": run.status,
         "trigger_source": run.trigger_source,
@@ -311,6 +314,15 @@ class RunService:
         if employee is None or employee.archived_at:
             return {"status": "blocked", "run_id": None, "reason": "target_unavailable"}
         context = dict(context or {})
+        if chat_id:
+            from awb_cp.team.chat_native import locked_chat
+            chat = locked_chat(session, chat_id)
+            if session.scalar(select(tm.TeamChatCommand.id).where(
+                    tm.TeamChatCommand.chat_id == chat_id, tm.TeamChatCommand.status == "pending",
+                    tm.TeamChatCommand.type != "reply")) and not context.get("chat_command_commit"):
+                raise TeamConflict("a chat control command is pending", "team_chat_command_pending")
+            context.update(generation=chat.generation, chat_revision=chat.revision)
+            context.pop("chat_dispatch", None)
         thread_id = ""
         summary = ""
         if trigger_comment_id:
@@ -627,6 +639,10 @@ class RunService:
                 run = session.get(tm.TeamRun, run.id, with_for_update=True, populate_existing=True)
                 if run is None or run.status not in ("queued", "waiting_local_directory"):
                     continue
+                if run.chat_id and session.scalar(select(tm.TeamChatCommand.id).where(
+                        tm.TeamChatCommand.chat_id == run.chat_id, tm.TeamChatCommand.status == "pending",
+                        tm.TeamChatCommand.type != "reply")):
+                    continue
                 spec = self._workspace_spec(session, run)
                 why = self._claimable(session, run, spec.get("lock"))
                 if why == "lock":
@@ -684,7 +700,7 @@ class RunService:
         from awb_cp.team.vcs import space_gitlab_hosts
 
         ssh_hosts = effective_ssh_hosts(session, run.goal_id)
-        return {
+        payload = {
             # 目标委托单限定的 SSH 主机名单（节点写进 ssh target，beatrice_ssh 只认这些主机）；不限时不带
             **({"ssh_allowed_hosts": ssh_hosts} if ssh_hosts is not None else {}),
             # 团队空间连过的 GitLab：节点检出 Git 项目时把员工的 GITLAB_TOKEN 发给这些主机
@@ -715,6 +731,13 @@ class RunService:
             # 分配且启用的空间库条目 + 它自己的配置（同名以自己的为准）
             "mcp_servers": employee_mcp_servers(session, employee),
         }
+        if run.chat_id:
+            from awb_cp.team.chat_native import locked_chat
+            chat = locked_chat(session, run.chat_id)
+            payload.update(generation=chat.generation, chat_revision=chat.revision)
+            run.context_json = {**(run.context_json or {}), "generation": chat.generation,
+                                "chat_revision": chat.revision, "chat_dispatch": payload}
+        return payload
 
     def _prior_session(self, session: Session, run: tm.TeamRun) -> dict[str, Any] | None:
         """续接键：同一数字员工同一任务（或对话）最近一次有会话 id 的结束运行（Multica GetLastTaskSession）。
@@ -730,6 +753,40 @@ class RunService:
             if parent is not None and (parent.session_id or parent.work_dir):
                 sid = None if (parent.failure_reason in RESUME_UNSAFE or parent.engine != run.engine) else parent.session_id
                 return {"session_id": sid, "work_dir": parent.work_dir}
+        if run.chat_id:
+            chat = session.get(tm.TeamChat, run.chat_id)
+            if chat and chat.session_id:
+                for command in session.scalars(select(tm.TeamChatCommand).where(
+                        tm.TeamChatCommand.chat_id == chat.id, tm.TeamChatCommand.status == "completed",
+                        tm.TeamChatCommand.type.in_(("rollback", "edit_resend")))
+                        .order_by(tm.TeamChatCommand.created_at.desc(), tm.TeamChatCommand.id.desc())):
+                    provenance = (command.result_json or {}).get("session_provenance") or {}
+                    if (provenance.get("session_id") != chat.session_id
+                            or provenance.get("generation") != chat.generation
+                            or provenance.get("revision") != chat.revision):
+                        continue
+                    source = session.get(tm.TeamRun, command.run_id)
+                    if (source is None or source.chat_id != chat.id or source.employee_id != run.employee_id
+                            or source.engine != run.engine or provenance.get("engine") != run.engine
+                            or source.failure_reason in RESUME_UNSAFE or source.retired_session_id == source.session_id):
+                        return {"session_id": None, "work_dir": chat.work_dir}
+                    anchor = chat.resume_anchor_json or {}
+                    fresh = anchor.get("fresh") or ("assistant_uuid" in anchor and not anchor["assistant_uuid"])
+                    return {"session_id": None if fresh else chat.session_id, "work_dir": chat.work_dir,
+                            **({"resume_anchor": anchor} if anchor else {})}
+                prior = session.scalar(select(tm.TeamRun).where(
+                    tm.TeamRun.chat_id == chat.id, tm.TeamRun.employee_id == run.employee_id,
+                    tm.TeamRun.id != run.id, tm.TeamRun.session_id == chat.session_id)
+                    .order_by(tm.TeamRun.created_at.desc(), tm.TeamRun.id.desc()).limit(1))
+                if prior is not None:
+                    if (prior.engine != run.engine or prior.failure_reason in RESUME_UNSAFE
+                            or prior.retired_session_id == prior.session_id):
+                        return {"session_id": None, "work_dir": chat.work_dir}
+                    anchor = chat.resume_anchor_json or {}
+                    fresh = anchor.get("fresh") or ("assistant_uuid" in anchor and not anchor["assistant_uuid"])
+                    return {"session_id": None if fresh else chat.session_id, "work_dir": chat.work_dir,
+                            **({"resume_anchor": anchor} if anchor else {})}
+                return {"session_id": None, "work_dir": chat.work_dir}
         q = select(tm.TeamRun).where(
             tm.TeamRun.employee_id == run.employee_id,
             tm.TeamRun.engine == run.engine,
@@ -827,6 +884,15 @@ class RunService:
     def report_start(self, node_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
         with self.ctx.session() as session:
             run = self._node_run(session, node_id, run_id)
+            from awb_cp.team.chat_native import validate_report
+            validate_report(session, run, body)
+            if run.chat_id and "file_snapshot" in body:
+                snapshot = body["file_snapshot"]
+                if snapshot is not None and (not isinstance(snapshot, dict) or snapshot.get("run_id") != run.id
+                        or snapshot.get("session_id") != "team-chat-" + run.chat_id
+                        or not isinstance(snapshot.get("commit"), str)):
+                    raise TeamError("invalid file_snapshot")
+                run.context_json = {**(run.context_json or {}), "file_snapshot": snapshot}
             if run.status in TERMINAL:
                 return {"status": run.status, "cancel": run.status == "cancelled"}
             run.node_session_id = body.get("node_session_id") or run.node_session_id
@@ -841,6 +907,8 @@ class RunService:
     def report_messages(self, node_id: str, run_id: str, messages: list[dict[str, Any]]) -> dict[str, Any]:
         with self.ctx.session() as session:
             run = self._node_run(session, node_id, run_id)
+            if run.chat_id:
+                raise TeamError("chat runs must report raw-events", "team_chat_raw_events_required")
             run.last_seen_at = iso()
             batch_seqs = {int(m.get("seq") or 0) for m in messages}
             existing = set(session.scalars(select(tm.TeamRunMessage.seq).where(
@@ -869,10 +937,17 @@ class RunService:
     def report_session(self, node_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
         with self.ctx.session() as session:
             run = self._node_run(session, node_id, run_id)
+            from awb_cp.team.chat_native import validate_report
+            chat = validate_report(session, run, body)
             if body.get("session_id"):
                 run.session_id = str(body["session_id"])
+                if chat is not None:
+                    chat.session_id = run.session_id
+                    chat.resume_anchor_json = None
             if body.get("work_dir"):
                 run.work_dir = str(body["work_dir"])
+                if chat is not None:
+                    chat.work_dir = run.work_dir
             run.last_seen_at = iso()
             return {"status": run.status, "cancel": run.status == "cancelled"}
 
@@ -880,6 +955,13 @@ class RunService:
     def _apply_report(run: tm.TeamRun, body: dict[str, Any]) -> None:
         """complete / fail 共用：用量、会话、改动文件。"""
         RunService._apply_usage(run, body.get("usage"))
+        if run.chat_id and "file_snapshot_end" in body:
+            snapshot = body["file_snapshot_end"]
+            if snapshot is not None and (not isinstance(snapshot, dict) or snapshot.get("run_id") != run.id
+                    or snapshot.get("session_id") != "team-chat-" + run.chat_id
+                    or not isinstance(snapshot.get("commit"), str)):
+                raise TeamError("invalid file_snapshot_end")
+            run.context_json = {**(run.context_json or {}), "file_snapshot_end": snapshot}
         if body.get("session_id"):
             run.session_id = str(body["session_id"])
         files = body.get("changed_files")
@@ -898,6 +980,8 @@ class RunService:
     def report_complete(self, node_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
         with self.ctx.session() as session:
             run = self._node_run(session, node_id, run_id)
+            from awb_cp.team.chat_native import validate_report
+            validate_report(session, run, body)
             self._apply_report(run, body)
             if body.get("work_dir"):
                 run.work_dir = str(body["work_dir"])
@@ -915,6 +999,8 @@ class RunService:
     def report_fail(self, node_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
         with self.ctx.session() as session:
             run = self._node_run(session, node_id, run_id)
+            from awb_cp.team.chat_native import validate_report
+            validate_report(session, run, body)
             self._apply_report(run, body)
             if run.status in TERMINAL:
                 return {"status": run.status}
@@ -1114,6 +1200,9 @@ class RunService:
 
     def poll(self, node_id: str, body: dict[str, Any]) -> dict[str, Any]:
         self.node_seen[node_id] = time.monotonic()
+        native = self.ctx.services.get("chat_native")
+        if native:
+            native.acknowledge(node_id, body.get("command_results", []))
         reported = {str(r.get("run_id")): str(r.get("status") or "") for r in body.get("runs") or [] if r.get("run_id")}
         wait = max(0.0, min(float(body.get("wait_sec") or 0), 30.0))
         deadline = time.monotonic() + wait
@@ -1121,6 +1210,10 @@ class RunService:
         while True:
             try:
                 commands = self._commands(node_id, reported)
+                native = self.ctx.services.get("chat_native")
+                if native:
+                    with self.ctx.session() as session:
+                        commands.extend(native.commands(session, node_id))
             except StaleDataError:
                 # 运行行在这一轮中途被删（任务 / 团队空间被删）：这一轮作废，下一轮重来
                 commands = []

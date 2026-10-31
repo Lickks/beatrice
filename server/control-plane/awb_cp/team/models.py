@@ -16,6 +16,7 @@ DDL 由 ``deploy/production/sql`` 里的脚本同步（``tests/test_team_schema_
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 from sqlalchemy import (
@@ -886,6 +887,12 @@ class TeamChat(ControlBase):
     title: Mapped[str] = mapped_column(String(256), nullable=False, default="")
     project_id: Mapped[str | None] = _id(nullable=True)
     session_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    generation: Mapped[str] = mapped_column(String(64), nullable=False, default=lambda: uuid.uuid4().hex, server_default=text("''"))
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    high_watermark: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default=text("0"))
+    raw_migrated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("0"))
+    chat_temp_dir: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    resume_anchor_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     work_dir: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     #: active / archived
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
@@ -893,6 +900,56 @@ class TeamChat(ControlBase):
     last_read_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamChatEventBatch(ControlBase):
+    """不可变对象批次；数据库只保留游标与可见产出索引。"""
+    __tablename__ = "team_chat_event_batches"
+    __table_args__ = (Index("idx_team_chat_batches_run", "run_id", "last_run_seq"), {**_TABLE_ARGS})
+    chat_id: Mapped[str] = _id(primary=True)
+    first_seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    last_seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    run_id: Mapped[str] = _id()
+    first_run_seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    last_run_seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    object_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    visible_output: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamChatInteraction(ControlBase):
+    __tablename__ = "team_chat_interactions"
+    __table_args__ = (UniqueConstraint("run_id", "request_key", name="uq_team_chat_interaction_request"), {**_TABLE_ARGS})
+    id: Mapped[str] = _id(primary=True)
+    chat_id: Mapped[str] = _id()
+    run_id: Mapped[str] = _id()
+    generation: Mapped[str] = mapped_column(String(64), nullable=False)
+    request_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    request_id_json: Mapped[Any] = mapped_column(JSON, nullable=False)
+    kind: Mapped[str] = mapped_column(String(64), nullable=False)
+    request_json: Mapped[Any] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamChatCommand(ControlBase):
+    __tablename__ = "team_chat_commands"
+    __table_args__ = (UniqueConstraint("chat_id", "request_id", name="uq_team_chat_command_request"),
+                      Index("idx_team_chat_commands_node", "node_id", "status"), {**_TABLE_ARGS})
+    id: Mapped[str] = _id(primary=True)
+    chat_id: Mapped[str] = _id()
+    run_id: Mapped[str] = _id()
+    node_id: Mapped[str] = _id()
+    request_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    generation: Mapped[str] = mapped_column(String(64), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    type: Mapped[str] = mapped_column(String(32), nullable=False)
+    body_json: Mapped[Any] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    result_json: Mapped[Any] = mapped_column(JSON, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    completed_at: Mapped[str | None] = mapped_column(TS, nullable=True)
 
 
 class TeamChatMessage(ControlBase):

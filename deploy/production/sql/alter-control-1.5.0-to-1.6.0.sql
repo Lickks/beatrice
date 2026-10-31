@@ -290,3 +290,76 @@ ALTER TABLE team_goal_kr_changes MODIFY COLUMN prev_value DOUBLE NOT NULL;
 ALTER TABLE team_goal_kr_changes MODIFY COLUMN value DOUBLE NOT NULL;
 ALTER TABLE team_user_profiles ADD COLUMN solo_quota_auto_resume BOOL NOT NULL DEFAULT 1;
 ALTER TABLE team_user_profiles ADD COLUMN team_quota_auto_retry BOOL NOT NULL DEFAULT 1;
+
+-- BEGIN NATIVE CHAT SCHEMA
+
+SET @db := DATABASE();
+
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_chats' AND COLUMN_NAME = 'generation') = 0, 'ALTER TABLE team_chats ADD COLUMN generation VARCHAR(64) NOT NULL DEFAULT ''''', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_chats' AND COLUMN_NAME = 'revision') = 0, 'ALTER TABLE team_chats ADD COLUMN revision INTEGER NOT NULL DEFAULT 1', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_chats' AND COLUMN_NAME = 'high_watermark') = 0, 'ALTER TABLE team_chats ADD COLUMN high_watermark BIGINT NOT NULL DEFAULT 0', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_chats' AND COLUMN_NAME = 'raw_migrated') = 0, 'ALTER TABLE team_chats ADD COLUMN raw_migrated BOOL NOT NULL DEFAULT 0', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_chats' AND COLUMN_NAME = 'chat_temp_dir') = 0, 'ALTER TABLE team_chats ADD COLUMN chat_temp_dir VARCHAR(1024)', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_chats' AND COLUMN_NAME = 'resume_anchor_json') = 0, 'ALTER TABLE team_chats ADD COLUMN resume_anchor_json JSON', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+CREATE TABLE IF NOT EXISTS team_chat_commands (
+	id VARCHAR(64) NOT NULL,
+	chat_id VARCHAR(64) NOT NULL,
+	run_id VARCHAR(64) NOT NULL,
+	node_id VARCHAR(64) NOT NULL,
+	request_id VARCHAR(256) NOT NULL,
+	generation VARCHAR(64) NOT NULL,
+	revision INTEGER NOT NULL,
+	type VARCHAR(32) NOT NULL,
+	body_json JSON NOT NULL,
+	status VARCHAR(16) NOT NULL,
+	result_json JSON,
+	error TEXT,
+	created_at VARCHAR(40) NOT NULL,
+	completed_at VARCHAR(40),
+	PRIMARY KEY (id),
+	CONSTRAINT uq_team_chat_command_request UNIQUE (chat_id, request_id),
+	KEY idx_team_chat_commands_node (node_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_chat_event_batches (
+	chat_id VARCHAR(64) NOT NULL,
+	first_seq BIGINT NOT NULL,
+	last_seq BIGINT NOT NULL,
+	run_id VARCHAR(64) NOT NULL,
+	first_run_seq INTEGER NOT NULL,
+	last_run_seq INTEGER NOT NULL,
+	object_key VARCHAR(512) NOT NULL,
+	visible_output BOOL NOT NULL,
+	created_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (chat_id, first_seq),
+	KEY idx_team_chat_batches_run (run_id, last_run_seq)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_chat_interactions (
+	id VARCHAR(64) NOT NULL,
+	chat_id VARCHAR(64) NOT NULL,
+	run_id VARCHAR(64) NOT NULL,
+	generation VARCHAR(64) NOT NULL,
+	request_key VARCHAR(512) NOT NULL,
+	request_id_json JSON NOT NULL,
+	kind VARCHAR(64) NOT NULL,
+	request_json JSON NOT NULL,
+	status VARCHAR(16) NOT NULL,
+	created_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (id),
+	CONSTRAINT uq_team_chat_interaction_request UNIQUE (run_id, request_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- END NATIVE CHAT SCHEMA

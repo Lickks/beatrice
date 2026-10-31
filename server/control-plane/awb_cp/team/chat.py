@@ -301,6 +301,12 @@ def message_views(session: Session, rows: list[tm.TeamChatMessage]) -> list[dict
         "id": r.id, "chat_id": r.chat_id, "role": r.role, "content": r.content, "run_id": r.run_id,
         "failure_reason": r.failure_reason, "elapsed_ms": r.elapsed_ms, "created_at": r.created_at,
         "attachments": atts.get(r.id, []), "quick_actions": r.quick_actions_json or [],
+        "file_snapshot": ((session.get(tm.TeamRun, r.run_id).context_json or {}).get("file_snapshot")
+                          if r.run_id and session.get(tm.TeamRun, r.run_id) else None),
+        "file_snapshot_end": ((session.get(tm.TeamRun, r.run_id).context_json or {}).get("file_snapshot_end")
+                              if r.run_id and session.get(tm.TeamRun, r.run_id) else None),
+        "native_output": bool(r.run_id and session.scalar(select(tm.TeamChatEventBatch.run_id).where(
+            tm.TeamChatEventBatch.run_id == r.run_id).limit(1))),
     } for r in rows]
 
 
@@ -328,6 +334,10 @@ def chat_view(session: Session, chat: tm.TeamChat) -> dict[str, Any]:
         "user_id": chat.user_id,
         "title": chat.title,
         "project_id": chat.project_id,
+        "generation": chat.generation,
+        "resume_anchor": chat.resume_anchor_json,
+        "revision": chat.revision,
+        "high_watermark": int(chat.high_watermark or 0),
         "issue_id": leading_issue_id(first),
         "status": chat.status,
         "pinned": bool(chat.pinned_at),
@@ -621,6 +631,11 @@ class ChatService:
         chat = session.get(tm.TeamChat, run.chat_id)
         if chat is None:
             return
+        if (run.context_json or {}).get("chat_control_retired"):
+            return
+        from awb_cp.team.chat_native import run_generation
+        if run_generation(run) and run_generation(run) != chat.generation:
+            return
         if prev_status is None:
             if run.retry_of_run_id:  # 自动重试：这一轮的输入挪给重试那次（每轮说明读自己那几条用户消息）
                 for msg in _user_messages_of(session, run.retry_of_run_id):
@@ -628,6 +643,11 @@ class ChatService:
             return
         if run.status not in TERMINAL or prev_status in TERMINAL:
             return
+        for interaction in session.scalars(select(tm.TeamChatInteraction).where(
+                tm.TeamChatInteraction.run_id == run.id, tm.TeamChatInteraction.status == "pending")):
+            interaction.status = "replied"
+            from awb_cp.team.chat_native import interaction_view
+            _publish_chat(session, chat, "chat:interaction", interaction_view(interaction))
         if run.status == "failed" and will_retry(run):
             return  # 失败不是最终结果，等重试那次的结局
         if run.session_id:
@@ -666,7 +686,8 @@ class ChatService:
                 self._bind_reply_files(session, chat, run, reply)
             session.flush()
             view = message_views(session, [reply])[0]
-            _publish_chat(session, chat, "chat:message", {"chat_id": chat.id, "message": view})
+            if not view.get("native_output"):
+                _publish_chat(session, chat, "chat:message", {"chat_id": chat.id, "message": view})
         _touch(chat)
         # 正常回复配下一句预测：占位先告诉桌面，提交后再在后台生成（生成要读到这条回复）
         suggest = _is_plain_reply(reply) and run.status == "completed"
@@ -690,8 +711,9 @@ class ChatService:
             return False
         if not run.started_at:
             return True
-        return not session.scalar(select(func.count()).select_from(tm.TeamRunMessage)
-                                  .where(tm.TeamRunMessage.run_id == run.id))
+        return not session.scalar(select(func.count()).select_from(tm.TeamChatEventBatch)
+                                  .where(tm.TeamChatEventBatch.run_id == run.id,
+                                         tm.TeamChatEventBatch.visible_output.is_(True)))
 
     @staticmethod
     def _bind_reply_files(session: Session, chat: tm.TeamChat, run: tm.TeamRun, reply: tm.TeamChatMessage) -> None:
@@ -746,6 +768,8 @@ class ChatService:
         runs = self.ctx.services.get("runs")
         alive = chat_runs(session, chat.id, PENDING + ACTIVE)
         user = chat.user_id
+        from awb_cp.team.chat_native import cleanup_chat
+        cleanup_chat(self.ctx, session, chat.id)
         message_ids = list(session.scalars(select(tm.TeamChatMessage.id).where(tm.TeamChatMessage.chat_id == chat.id)))
         for row in session.scalars(select(tm.TeamChatDraftRestore).where(tm.TeamChatDraftRestore.chat_id == chat.id)):
             session.delete(row)

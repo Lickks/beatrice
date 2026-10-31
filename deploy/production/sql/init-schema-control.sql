@@ -275,6 +275,26 @@ CREATE TABLE IF NOT EXISTS team_blobs (
 	KEY idx_team_blobs_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_chat_commands (
+	id VARCHAR(64) NOT NULL,
+	chat_id VARCHAR(64) NOT NULL,
+	run_id VARCHAR(64) NOT NULL,
+	node_id VARCHAR(64) NOT NULL,
+	request_id VARCHAR(256) NOT NULL,
+	generation VARCHAR(64) NOT NULL,
+	revision INTEGER NOT NULL,
+	type VARCHAR(32) NOT NULL,
+	body_json JSON NOT NULL,
+	status VARCHAR(16) NOT NULL,
+	result_json JSON,
+	error TEXT,
+	created_at VARCHAR(40) NOT NULL,
+	completed_at VARCHAR(40),
+	PRIMARY KEY (id),
+	CONSTRAINT uq_team_chat_command_request UNIQUE (chat_id, request_id),
+	KEY idx_team_chat_commands_node (node_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_chat_draft_restores (
 	id VARCHAR(64) NOT NULL, 
 	chat_id VARCHAR(64) NOT NULL, 
@@ -283,6 +303,35 @@ CREATE TABLE IF NOT EXISTS team_chat_draft_restores (
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
 	KEY idx_team_chat_draft_restores_chat (chat_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_chat_event_batches (
+	chat_id VARCHAR(64) NOT NULL,
+	first_seq BIGINT NOT NULL,
+	last_seq BIGINT NOT NULL,
+	run_id VARCHAR(64) NOT NULL,
+	first_run_seq INTEGER NOT NULL,
+	last_run_seq INTEGER NOT NULL,
+	object_key VARCHAR(512) NOT NULL,
+	visible_output BOOL NOT NULL,
+	created_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (chat_id, first_seq),
+	KEY idx_team_chat_batches_run (run_id, last_run_seq)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_chat_interactions (
+	id VARCHAR(64) NOT NULL,
+	chat_id VARCHAR(64) NOT NULL,
+	run_id VARCHAR(64) NOT NULL,
+	generation VARCHAR(64) NOT NULL,
+	request_key VARCHAR(512) NOT NULL,
+	request_id_json JSON NOT NULL,
+	kind VARCHAR(64) NOT NULL,
+	request_json JSON NOT NULL,
+	status VARCHAR(16) NOT NULL,
+	created_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (id),
+	CONSTRAINT uq_team_chat_interaction_request UNIQUE (run_id, request_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS team_chat_messages (
@@ -309,20 +358,26 @@ CREATE TABLE IF NOT EXISTS team_chat_pinned_employees (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS team_chats (
-	id VARCHAR(64) NOT NULL, 
-	space_id VARCHAR(64) NOT NULL, 
-	employee_id VARCHAR(64) NOT NULL, 
-	user_id VARCHAR(64) NOT NULL, 
-	title VARCHAR(256) NOT NULL, 
-	project_id VARCHAR(64), 
-	session_id VARCHAR(256), 
-	work_dir VARCHAR(1024), 
-	status VARCHAR(16) NOT NULL, 
-	pinned_at VARCHAR(40), 
-	last_read_at VARCHAR(40), 
-	created_at VARCHAR(40) NOT NULL, 
-	updated_at VARCHAR(40) NOT NULL, 
-	PRIMARY KEY (id), 
+	id VARCHAR(64) NOT NULL,
+	space_id VARCHAR(64) NOT NULL,
+	employee_id VARCHAR(64) NOT NULL,
+	user_id VARCHAR(64) NOT NULL,
+	title VARCHAR(256) NOT NULL,
+	project_id VARCHAR(64),
+	session_id VARCHAR(256),
+	generation VARCHAR(64) NOT NULL DEFAULT '',
+	revision INTEGER NOT NULL DEFAULT 1,
+	high_watermark BIGINT NOT NULL DEFAULT 0,
+	raw_migrated BOOL NOT NULL DEFAULT 0,
+	chat_temp_dir VARCHAR(1024),
+	resume_anchor_json JSON,
+	work_dir VARCHAR(1024),
+	status VARCHAR(16) NOT NULL,
+	pinned_at VARCHAR(40),
+	last_read_at VARCHAR(40),
+	created_at VARCHAR(40) NOT NULL,
+	updated_at VARCHAR(40) NOT NULL,
+	PRIMARY KEY (id),
 	KEY idx_team_chats_user (space_id, user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
