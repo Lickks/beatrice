@@ -282,8 +282,8 @@ def republish_chat_media(*, op: Any, source_cwd: str, target_cwd: str, source_ch
     if source_chat_id == target_chat_id:
         raise ValueError("fork media requires a distinct target chat")
     root = Path(op.personal_root)
-    _, source_work, source_temp = _scope(op, source_cwd, source_chat_id, str(root / "tmp/chats" / source_chat_id))
-    _, target_work, target_temp = _scope(op, target_cwd, target_chat_id, str(root / "tmp/chats" / target_chat_id))
+    _, _, source_temp = _scope(op, source_cwd, source_chat_id, str(root / "tmp/chats" / source_chat_id))
+    _, _, target_temp = _scope(op, target_cwd, target_chat_id, str(root / "tmp/chats" / target_chat_id))
     uid, gid = int(op.unix_uid), int(op.unix_gid)
     if uid < 0 or gid < 0:
         raise ValueError("invalid operator identity")
@@ -293,10 +293,11 @@ def republish_chat_media(*, op: Any, source_cwd: str, target_cwd: str, source_ch
         if not isinstance(raw, str) or not raw or len(raw) > 4096 or re.search(r"[\x00-\x1f\\]", raw):
             raise ValueError("invalid fork media source")
         original = Path(raw)
-        if ".." in original.parts:
-            raise ValueError("parent traversal in fork media source")
-        relative = original.relative_to(source_work) if original.is_absolute() else original
-        relocated = str(target_work / relative) if original.is_absolute() else raw
+        if ".." in original.parts or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", raw):
+            raise ValueError("invalid fork media lookup path")
+        # source_path is the original SDK lookup key, including across repeated
+        # forks. Only the published path below grants a source-chat file read.
+        lookup = raw
         blob = mapping.get("blob_id")
         if blob is not None:
             if not isinstance(blob, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", blob) or published_path != "":
@@ -304,7 +305,7 @@ def republish_chat_media(*, op: Any, source_cwd: str, target_cwd: str, source_ch
             mime = _EXT_MIME.get(original.suffix.lower())
             if mime is None:
                 raise ValueError("unsupported fork blob type")
-            event = {"type": "team_media", "source_path": relocated, "path": "", "mime": mime, "blob_id": blob}
+            event = {"type": "team_media", "source_path": lookup, "path": "", "mime": mime, "blob_id": blob}
         else:
             if not isinstance(published_path, str) or not published_path or re.search(r"[\x00-\x1f\\]", published_path):
                 raise ValueError("invalid fork media publication")
@@ -313,6 +314,6 @@ def republish_chat_media(*, op: Any, source_cwd: str, target_cwd: str, source_ch
                 raise ValueError("invalid fork media path")
             source.relative_to(source_temp)
             copied, mime = _copy(source, root, target_temp, uid, gid)
-            event = {"type": "team_media", "source_path": relocated, "path": copied, "mime": mime}
+            event = {"type": "team_media", "source_path": lookup, "path": copied, "mime": mime}
         results.append({"source": mapping, "event": event})
     return results

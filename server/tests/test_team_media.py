@@ -275,7 +275,7 @@ def test_source_publication_short_reference_download_and_fork_are_chat_scoped(tm
         open_chat_file(target_root, publication["path"], owner_uid=ctx["op"].unix_uid)
 
 
-@pytest.mark.parametrize("case", ["other-chat", "workspace-path", "source-outside", "target-outside", "same-chat", "traversal", "backslash"])
+@pytest.mark.parametrize("case", ["other-chat", "workspace-path", "lookup-url", "target-outside", "same-chat", "traversal", "backslash"])
 def test_fork_republishing_rejects_foreign_chat_or_workspace(tmp_path, monkeypatch, case):
     from pathlib import PurePosixPath
     monkeypatch.setattr(media, "Path", PurePosixPath)
@@ -286,7 +286,7 @@ def test_fork_republishing_rejects_foreign_chat_or_workspace(tmp_path, monkeypat
                 source_chat_id="chat-1", target_chat_id="fork-chat", source_mappings=[source])
     if case == "other-chat": source["path"] = "/operators/employee/tmp/chats/foreign/safe.ts"
     if case == "workspace-path": source["path"] = "/operators/employee/workspaces/work/safe.ts"
-    if case == "source-outside": source["source_path"] = "/other/secret.ts"
+    if case == "lookup-url": source["source_path"] = "file:///other/secret.ts"
     if case == "target-outside": args["target_cwd"] = "/foreign/workspaces/w"
     if case == "same-chat": args["target_chat_id"] = "chat-1"
     if case == "traversal": source["path"] = "/operators/employee/tmp/chats/chat-1/../foreign/safe.ts"
@@ -296,7 +296,54 @@ def test_fork_republishing_rejects_foreign_chat_or_workspace(tmp_path, monkeypat
         media.republish_chat_media(**args)
 
 
-def test_fork_republishes_snapshot_not_mutated_workspace_and_remaps_absolute_source(tmp_path, monkeypatch):
+@pytest.mark.skipif(os.name != "posix", reason="L2: real POSIX dir_fd, no-follow and ownership required")
+def test_fork_preserves_tmp_source_lookup_but_downloads_only_target_chat_copy(tmp_path):
+    from awb_node.team.chat_files import chat_files_root, open_chat_file
+    ctx = context(tmp_path)
+    source_root = Path(ctx["chat_temp_dir"])
+    source_root.mkdir(parents=True)
+    lookup = source_root / "original.png"
+    published = source_root / "published.png"
+    lookup.write_bytes(b"not the approved snapshot")
+    published.write_bytes(PNG)
+    mapping = {"type": "team_media", "source_path": str(lookup), "path": str(published), "mime": "image/png"}
+    original = copy.deepcopy(mapping)
+    target_cwd = Path(ctx["cwd"]).parent / "fork"
+    target_cwd.mkdir()
+    result = media.republish_chat_media(op=ctx["op"], source_cwd=ctx["cwd"], target_cwd=str(target_cwd),
+        source_chat_id=ctx["chat_id"], target_chat_id="fork-chat", source_mappings=[mapping])[0]
+    assert result["source"] == original and mapping == original
+    event = result["event"]
+    assert event["source_path"] == str(lookup)
+    target_root = Path(ctx["op"].personal_root) / "tmp/chats/fork-chat"
+    claims = {"scope": "chat_files", "chat_id": "fork-chat", "root": str(target_root)}
+    authorized_root = chat_files_root(ctx["op"], claims)
+    short_path = Path(event["path"]).relative_to(authorized_root).as_posix()
+    stream, size, _ = open_chat_file(authorized_root, short_path, owner_uid=ctx["op"].unix_uid)
+    with stream:
+        assert stream.read() == PNG and size == len(PNG)
+    for foreign_path in (str(lookup), str(published)):
+        with pytest.raises(ValueError):
+            open_chat_file(authorized_root, foreign_path, owner_uid=ctx["op"].unix_uid)
+    with pytest.raises(ValueError):
+        chat_files_root(ctx["op"], {**claims, "root": str(source_root)})
+    # A second fork still resolves the untouched native lookup from the first chat.
+    second_cwd = Path(ctx["cwd"]).parent / "second-fork"
+    second_cwd.mkdir()
+    second = media.republish_chat_media(op=ctx["op"], source_cwd=str(target_cwd), target_cwd=str(second_cwd),
+        source_chat_id="fork-chat", target_chat_id="second-chat", source_mappings=[event])[0]["event"]
+    assert second["source_path"] == str(lookup)
+    second_root = Path(ctx["op"].personal_root) / "tmp/chats/second-chat"
+    stream, _, _ = open_chat_file(second_root, second["path"], owner_uid=ctx["op"].unix_uid)
+    with stream:
+        assert stream.read() == PNG
+    for prior_path in (str(lookup), str(published), event["path"]):
+        with pytest.raises(ValueError):
+            open_chat_file(second_root, prior_path, owner_uid=ctx["op"].unix_uid)
+
+
+@pytest.mark.parametrize("source_path", ["/operators/employee/workspaces/work/src/code.ts", "/operators/employee/tmp/chats/chat-1/original.ts", "/operators/employee/tmp/chats/ancestor-chat/original.ts"])
+def test_fork_republishes_snapshot_not_mutated_lookup_and_preserves_original_source(tmp_path, monkeypatch, source_path):
     from pathlib import PurePosixPath
     # Node paths are POSIX wire paths, independently of this test's Windows host.
     monkeypatch.setattr(media, "Path", PurePosixPath)
@@ -304,7 +351,7 @@ def test_fork_republishes_snapshot_not_mutated_workspace_and_remaps_absolute_sou
     ctx = dict(op=op, cwd="/operators/employee/workspaces/work", chat_id="chat-1",
                chat_temp_dir="/operators/employee/tmp/chats/chat-1")
     target_cwd = PurePosixPath("/operators/employee/workspaces/fork")
-    old = {"type": "team_media", "source_path": str(PurePosixPath(ctx["cwd"]) / "src/code.ts"),
+    old = {"type": "team_media", "source_path": source_path,
            "path": str(PurePosixPath(ctx["chat_temp_dir"]) / "safe.ts"), "mime": "text/plain"}
     opened = []
     def copy_snapshot(source, root, target, uid, gid):
@@ -314,7 +361,8 @@ def test_fork_republishes_snapshot_not_mutated_workspace_and_remaps_absolute_sou
     result = media.republish_chat_media(op=ctx["op"], source_cwd=ctx["cwd"], target_cwd=str(target_cwd),
         source_chat_id=ctx["chat_id"], target_chat_id="fork-chat", source_mappings=[old])
     assert opened == [PurePosixPath(old["path"])]
-    assert result[0]["event"]["source_path"] == str(target_cwd / "src/code.ts")
+    assert result[0]["source"] == old
+    assert result[0]["event"]["source_path"] == old["source_path"]
     assert result[0]["event"]["path"] == "/operators/employee/tmp/chats/fork-chat/new.ts"
     blob = {"source_path": "draw.png", "path": "", "mime": "image/png", "blob_id": "blob-123"}
     result = media.republish_chat_media(op=ctx["op"], source_cwd=ctx["cwd"], target_cwd=str(target_cwd),
