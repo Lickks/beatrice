@@ -321,7 +321,7 @@ export interface AgentInputCoordinatorDeps {
    */
   createUserMessage?: typeof createDbMessage;
   /** Hide a user row that was written after `/clear` won the persistence race. */
-  rewindPersistedUserMessageAfterClear?: (sessionId: string, clientId: string) => Promise<void>;
+  rewindPersistedUserMessageAfterClear?: (sessionId: string, clientId: string, options?: { discard?: boolean }) => Promise<void>;
   /**
    * interrupted-turn-resume:判断某条已派发 user 消息之后 agent 是否已产出内容
    * (assistant / tool_use / thinking 持久化行)。retryLastError 用它决定语义:
@@ -4253,6 +4253,7 @@ export class AgentInputCoordinator {
    * 只有确认在准备阶段就被拒的定时跟进,才能抹掉已落库的跟进行:派发前被取消,
    * 或排队以来会话 / 权限 / 计划模式变了(send 事务 PRECONDITION_FAILED)。
    * 结果不明的派发与用户自己的消息保留原样。
+   * 该行直接删除而不是留墓碑:顺延重试会换新 clientId,留墓碑每次尝试都会多一份隐藏副本。
    */
   private async rewindSchedulerPreparationFailure(
     sessionId: string,
@@ -4271,7 +4272,7 @@ export class AgentInputCoordinator {
       (failure?.code === 'PRECONDITION_FAILED' && message.includes(SCHEDULED_MODES_CHANGED_MESSAGE));
     if (!preparationRejected) return false;
     try {
-      await this.deps.rewindPersistedUserMessageAfterClear(sessionId, item.clientId);
+      await this.deps.rewindPersistedUserMessageAfterClear(sessionId, item.clientId, { discard: true });
       return true;
     } catch (err) {
       log.warn('scheduled preparation rollback failed; retaining failure presentation', {
