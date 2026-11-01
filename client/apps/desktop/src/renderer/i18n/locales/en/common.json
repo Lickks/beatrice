@@ -53,6 +53,10 @@
     "details": "Error details"
   },
   "localDbFatal": {
+    "passiveCorrupt": {
+      "title": "Shared database can't be recovered",
+      "description": "The shared database is in use by another instance, so Beatrice will not automatically recover or modify its schema while that instance is running. Close the passive instance sharing this userData and retry, or use --isolated."
+    },
     "databaseCleanup": {
       "interruptedTitle": "Database Cleanup Was Interrupted",
       "interruptedDescription": "Database cleanup stopped unexpectedly. Restart Beatrice so it can recover safely from the saved maintenance state.",

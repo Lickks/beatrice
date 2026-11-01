@@ -53,6 +53,10 @@
     "details": "エラー詳細"
   },
   "localDbFatal": {
+    "passiveCorrupt": {
+      "title": "共有データベースを復旧できません",
+      "description": "共有データベースは別のインスタンスが使用中のため、Beatrice はそのインスタンスの実行中にスキーマを自動復旧・変更しません。この userData を共有している passive インスタンスを閉じてから再試行するか、--isolated を使用してください。"
+    },
     "databaseCleanup": {
       "interruptedTitle": "データベースのクリーンアップが中断されました",
       "interruptedDescription": "データベースのクリーンアップが予期せず中断されました。Beatrice を再起動してください。保存されたメンテナンス状態に基づいて安全に復旧します。",

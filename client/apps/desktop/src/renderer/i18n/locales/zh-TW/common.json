@@ -10593,6 +10593,10 @@
     "failedDescription": "本次資料遷移未能完成。你可以繼續使用 {{appName}}，下次登入時會自動重試。"
   },
   "localDbFatal": {
+    "passiveCorrupt": {
+      "title": "共享資料庫無法復原",
+      "description": "共享資料庫目前由其他執行個體使用，Beatrice 不會在其執行期間自動復原或修改 schema。請關閉共用該 userData 的 passive 執行個體後重試，或改用 --isolated。"
+    },
     "databaseCleanup": {
       "interruptedTitle": "資料庫清理中斷",
       "recoveryFailedDescription": "資料庫清理復原失敗，Beatrice 已停止開啟本地資料庫，以避免覆寫原始資料。",

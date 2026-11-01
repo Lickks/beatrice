@@ -53,6 +53,10 @@
     "details": "错误详情"
   },
   "localDbFatal": {
+    "passiveCorrupt": {
+      "title": "共享数据库无法恢复",
+      "description": "共享数据库当前由其它实例使用，Beatrice 不会在其运行期间自动恢复或修改 schema。请关闭共享该 userData 的 passive 实例后重试，或改用 --isolated。"
+    },
     "databaseCleanup": {
       "interruptedTitle": "数据库清理中断",
       "interruptedDescription": "数据库清理异常中断。请重新启动 Beatrice，系统会根据维护记录安全恢复。",
