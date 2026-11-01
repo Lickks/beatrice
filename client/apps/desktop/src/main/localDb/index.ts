@@ -26,11 +26,11 @@
 import type Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { app, dialog, BrowserWindow } from 'electron';
-import path from 'node:path';
+import { isCindyPersonalRuntime } from '../cindy-make/versionRuntimeIdentity.js';
 import fs from 'node:fs';
-import { BRAND_IDENTITY } from '@cindy/maker-shared/brand-identity';
 
 import { createBetterSqliteDatabase } from './betterSqliteFactory';
+import { ensureCjkFtsTempTriggersInstalled } from './registerCjkSeg';
 import {
   getDrizzleDir,
   prepareBackupDiskSpace,
@@ -44,6 +44,8 @@ import { reconcileKnownEquivalentMigrationHashes } from './schemaDriftCompatibil
 import { cleanupStaleOrcaLeadIndex, hasStaleOrcaLeadIndex } from './orcaStaleIndexCleanup';
 import { reconcileStrandedOrcaLeads } from './orcaStrandedLeadReconcile';
 import { initializeCodexHistoryPromptState } from './codexHistoryPromptInit';
+import { dialogueWorkspaceRoots } from './dialogueWorkspace';
+import { repairManagedDialogueWorkspaceSessions } from './managedDialogueWorkspaceRepair';
 import * as schema from './schema';
 import { loadSqliteVec, resetSqliteVecState } from './sqliteVecLoader';
 import {
@@ -64,6 +66,7 @@ import {
 import { shouldShowNativeFatalDialog, type EnsureReadyErrorCode } from './fatalDialogPolicy';
 import { runPendingDbSlimmingAtStartup } from './dbSlimmingStartup';
 import { deferReleaseUntilDbSlimmingWorkerTermination } from './dbSlimmingWorkerClient';
+import { ownerDatabasePath, prepareModelDefaultsProfile } from './modelDefaultsProfile';
 
 import { createLogger } from '../logger';
 import { recordDesktopDevLocalDbStartupResult } from '../devStartupStatus';
@@ -104,7 +107,7 @@ export function getCurrentUserId(): string | null {
 }
 
 function dbPath(userId: string): string {
-  return path.join(app.getPath('userData'), `${BRAND_IDENTITY.dbFilePrefix}-${userId}.db`);
+  return ownerDatabasePath(app.getPath('userData'), userId);
 }
 
 export function getDbPathForUser(userId: string): string {
@@ -153,7 +156,7 @@ export async function ensureReady(userId: string): Promise<EnsureReadyResult> {
   }
 
   const filePath = dbPath(userId);
-  const passiveSharedUserData = !app.isPackaged && process.env.XDT_PASSIVE_SHARED_USER_DATA === '1';
+  const passiveSharedUserData = (isCindyPersonalRuntime() && fs.existsSync(filePath)) || (!app.isPackaged && process.env.XDT_PASSIVE_SHARED_USER_DATA === '1');
   // A packaged release may be launched while a shared passive dev instance is still
   // open.  The passive reader lease must continue to block schema writes, but an
   // already-compatible database does not need any startup DDL; let the release use
@@ -237,20 +240,22 @@ export async function ensureReady(userId: string): Promise<EnsureReadyResult> {
   }
 
   try {
+    if (startupLease.kind === 'writer') prepareModelDefaultsProfile(filePath);
     _db = openWithPragmas(filePath);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const errCode = (err as { code?: string }).code ?? '';
     if (errCode === 'SQLITE_CORRUPT' || /corrupt/i.test(message)) {
       if (passiveSharedUserData || schemaMaintenanceReadOnly) {
-        const readOnlyStartupMessage =
-          '共享数据库当前由其它实例使用，Beatrice 不会在其运行期间自动恢复或修改 schema。' +
-          '请关闭共享该 userData 的 passive 实例后重试，或改用 --isolated。';
-        showFatalDialog('共享数据库无法恢复', readOnlyStartupMessage, 'DB_CORRUPT_NO_BACKUP');
+        // 经 i18n 取文案：该 message 会原样带回 renderer 的 LocalDbFatalScreen（retry-local-db 视图），
+        // 硬编码中文会在 en/ja/ko/zh-TW 下与已本地化的标题和按钮混排。
+        const readOnlyStartupMessage = t('localDbFatal.passiveCorrupt.description');
+        // 本进程是只读/passive，从未检查过备份：不能报「无可用备份」，按「被占用，关闭后重试」处理。
+        showFatalDialog(t('localDbFatal.passiveCorrupt.title'), readOnlyStartupMessage, 'DB_SCHEMA_LOCKED');
         releaseSchemaLeasesAfterFailure();
         return {
           ready: false,
-          error: { code: 'DB_CORRUPT_NO_BACKUP', message: readOnlyStartupMessage },
+          error: { code: 'DB_SCHEMA_LOCKED', message: readOnlyStartupMessage },
         };
       }
       const restored = tryRestoreWithFallback(filePath);
@@ -401,6 +406,32 @@ export async function ensureReady(userId: string): Promise<EnsureReadyResult> {
   }
 
   try {
+    const repaired = dialogueWorkspaceRoots().reduce(
+      (count, root) => count + repairManagedDialogueWorkspaceSessions(db, root), 0,
+    );
+    if (repaired > 0) {
+      log.info(
+        JSON.stringify({
+          event: 'localDb.ensureReady.managedDialogueWorkspaceRepair',
+          userId,
+          dbPath: filePath,
+          repaired,
+        }),
+      );
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    log.warn(
+      JSON.stringify({
+        event: 'localDb.ensureReady.managedDialogueWorkspaceRepairFailed',
+        userId,
+        dbPath: filePath,
+        message,
+      }),
+    );
+  }
+
+  try {
     initializeCodexHistoryPromptState(db);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -419,6 +450,12 @@ export async function ensureReady(userId: string): Promise<EnsureReadyResult> {
   // 见 orcaStrandedLeadReconcile.ts。同样必须在 migration / drift-repair 之后跑(依赖 orca_teams)。
   reconcileStrandedOrcaLeads(db);
 
+  // #3841：openWithPragmas 时三表可能还不存在（全新库），ensure 会早退。
+  // migration / drift-repair 建完表后必须再收口一次，否则 in-proc 回退走这条
+  // 主连接写 messages 时，持久触发器因 cjk_seg 已注册而跳过、TEMP 又不在，
+  // 增量消息继续漏 FTS。已挂则是 no-op。
+  ensureCjkFtsTempTriggersInstalled(db);
+
   // 启动 optimize: 0x10002 mask 会强制对从未 ANALYZE 过的表跑一次,
   // 之后挂 24h 周期任务按需更新统计。详见 runOptimize 注释。
   runOptimize(0x10002);
@@ -429,22 +466,38 @@ export async function ensureReady(userId: string): Promise<EnsureReadyResult> {
 }
 
 function openWithPragmas(filePath: string): Database.Database {
+  // 顺序硬约束（#3841）：`temp_store` 一旦变更会立即删除连接上所有已存在的 TEMP
+  // 对象（SQLite 文档化语义），而工厂内部会注册 cjk_seg 并挂 TEMP 触发器。
+  // 理想顺序是「pragma → 工厂」，但工厂承担 native binding 解析与权限收紧，
+  // 不宜绕开；故保持「工厂 → pragma」，由 ensureCjkFtsTempTriggersInstalled
+  // 在 pragma 清掉刚挂的触发器后重挂收口。新增 pragma 时禁止挪到收口之后。
   const db = createBetterSqliteDatabase(filePath);
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
-  // 性能/并发相关 (社区生产推荐组合):
-  //   synchronous=NORMAL  WAL 下安全; fsync 大幅减少, 仅掉电时可能丢最近一笔事务,
-  //                       进程崩溃不丢
-  //   temp_store=MEMORY   临时表/排序/中间结果走 RAM
-  //   mmap_size=256MB     读热数据零拷贝, 降低系统调用开销
-  //   cache_size=-65536   page cache 64MB (负值=KB)
-  //   busy_timeout=5000   多 writer 时自动重试而非立刻抛 SQLITE_BUSY
-  db.pragma('synchronous = NORMAL');
-  db.pragma('temp_store = MEMORY');
-  db.pragma('mmap_size = 268435456');
-  db.pragma('cache_size = -65536');
-  db.pragma('busy_timeout = 5000');
-  return db;
+  try {
+    db.pragma('journal_mode = WAL');
+    db.pragma('foreign_keys = ON');
+    // 性能/并发相关 (社区生产推荐组合):
+    //   synchronous=NORMAL  WAL 下安全; fsync 大幅减少, 仅掉电时可能丢最近一笔事务,
+    //                       进程崩溃不丢
+    //   temp_store=MEMORY   临时表/排序/中间结果走 RAM
+    //   mmap_size=256MB     读热数据零拷贝, 降低系统调用开销
+    //   cache_size=-65536   page cache 64MB (负值=KB)
+    //   busy_timeout=5000   多 writer 时自动重试而非立刻抛 SQLITE_BUSY
+    db.pragma('synchronous = NORMAL');
+    db.pragma('temp_store = MEMORY');
+    db.pragma('mmap_size = 268435456');
+    db.pragma('cache_size = -65536');
+    db.pragma('busy_timeout = 5000');
+    // temp_store 切换刚清掉了工厂挂的 TEMP 触发器；收口重挂（#3841）。
+    ensureCjkFtsTempTriggersInstalled(db);
+    return db;
+  } catch (err) {
+    try {
+      db.close();
+    } catch {
+      // 初始化失败后关闭连接是 best-effort，原始错误更重要。
+    }
+    throw err;
+  }
 }
 
 /**
@@ -752,7 +805,7 @@ function promptDevNukeOnResidual(
 
 function showFatalDialog(title: string, detail: string, code: EnsureReadyErrorCode): void {
   // showMessageBoxSync blocks the main process until a person dismisses it. Report
-  // first so an agent waiting in `bun run restart:desktop:*` receives the concrete
+  // first so an agent waiting in `pnpm restart:desktop:*` receives the concrete
   // database failure without depending on UI interaction.
   recordDesktopDevLocalDbStartupResult({
     ready: false,

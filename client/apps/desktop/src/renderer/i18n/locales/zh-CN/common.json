@@ -53,6 +53,20 @@
     "details": "错误详情"
   },
   "localDbFatal": {
+    "passiveCorrupt": {
+      "title": "共享数据库无法恢复",
+      "description": "当前以只读／共享模式运行，Beatrice 不会自动恢复或修改该共享数据库。若另有实例在使用同一份 userData，请先关闭后重试；也可改用 --isolated 启动。"
+    },
+    "initFailed": {
+      "title": "本地数据库启动失败",
+      "description": "本地数据库未能正常启动。请先重试；若持续失败，请将下方技术细节反馈给开发团队。",
+      "retry": "重试启动数据库"
+    },
+    "corrupt": {
+      "title": "本地数据库无法打开",
+      "description": "本地数据库可能已损坏，也可能正被共用同一份数据的其他 Beatrice 实例占用。若已打开其他实例，请先关闭后重试；若仍失败，说明没有可用备份能够自动恢复，请复制技术细节并反馈给开发团队，以获取数据恢复协助。",
+      "copy": "复制技术细节"
+    },
     "databaseCleanup": {
       "interruptedTitle": "数据库清理中断",
       "interruptedDescription": "数据库清理异常中断。请重新启动 Beatrice，系统会根据维护记录安全恢复。",
