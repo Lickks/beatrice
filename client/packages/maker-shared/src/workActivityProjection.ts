@@ -13,6 +13,7 @@ import {
 } from './commandIntent';
 import {
   describeToolUse,
+  humanizeToolToken,
   type ToolUseDescriptor,
 } from './toolUseDescriptor';
 
