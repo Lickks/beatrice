@@ -1,4 +1,4 @@
-// 辅助对话换引擎：D-1969 主任务跑完一轮后开辅助对话，把它切成另一个引擎再发消息 →
+// 辅助对话换引擎：D-1971 主任务跑完一轮后开辅助对话，把它切成另一个引擎再发消息 →
 // 正常回复，不出现 `no rollout found` / LAZY_CREATE_FAILED。
 //
 // 病根（2026-11-02 实报）：辅助对话首启会从宿主任务分叉上下文，而宿主的转录标识是它
@@ -127,7 +127,7 @@ async function sendInSideChat(text) {
 }
 
 for (const [hostEngine, targetEngine] of [['Claude', 'Codex'], ['Codex', 'Claude']]) {
-  test(acc.case('D-1969', `主任务 ${hostEngine} 跑完一轮后开辅助对话切成 ${targetEngine} 再发消息 → 正常回复，不报 no rollout found`),
+  test(acc.case('D-1971', `主任务 ${hostEngine} 跑完一轮后开辅助对话切成 ${targetEngine} 再发消息 → 正常回复，不报 no rollout found`),
     { skip: process.env.ACC_WEEKLY !== '1' && '每周档' }, async () => {
       // 宿主先真跑完一轮：辅助对话的分叉来源要有可用转录。
       await openNewDraftForProject(page, WS);
