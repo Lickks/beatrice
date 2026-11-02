@@ -477,6 +477,63 @@ export async function clearAwbServerResumeBinding(
 }
 
 /**
+ * 把 Server 会话行的引擎改成切换后的目标引擎（同一会话中途换引擎）。
+ *
+ * 不调这个的后果不是报错，是**静默丢账**：`usage_bind` 按会话行派生 engine，
+ * 于是新引擎的会话号被绑到旧引擎名下；节点记账按 (engine, 会话号) 精确匹配永远
+ * 查不到，一直挂到 TTL 过期丢组；而 `usage_report` 又因为「这条会话有绑定」被
+ * 短路成 server_metered 不再计 token —— 两头都不记，用量和额度完全不动。
+ *
+ * 真实触发路径：记忆把默认引擎选成这台节点没有可用模型的那个，会话行先按它建好，
+ * 用户切到有模型的那个再发消息。
+ *
+ * 与 `/clear` 的 `clearAwbServerResumeBindingForSession` 同取向：先用内存绑定、
+ * 再回落到本地 DB 绑定，**绝不重新建行**（此刻重读会拿到刚改过的 agentKind，按新
+ * 引擎建出一条重复会话）。没有绑定就什么都不做。resume_id 由服务端一并清空。
+ */
+export async function syncAwbServerSessionEngineForSession(
+  desktopSessionId: string,
+  engine: AwbSessionEngine,
+): Promise<void> {
+  try {
+    const awbSessionId = await resolveBoundAwbSessionId(desktopSessionId);
+    if (!awbSessionId) return;
+    const res = await client().rpc<{ updated?: boolean; previous_engine?: string | null }>(
+      'session_set_engine',
+      { session_id: awbSessionId, engine },
+    );
+    log.info('synced AWB Server session engine', {
+      desktopSessionId,
+      awbSessionId,
+      engine,
+      previousEngine: res?.previous_engine ?? null,
+      updated: res?.updated !== false,
+    });
+  } catch (err) {
+    // 同步失败只让这条会话继续记不上账（旧行为），不该让整次切换失败。
+    // 但必须留日志：这正是「聊了一整天额度不动」的成因，静默会把现场抹掉。
+    log.warn('syncAwbServerSessionEngine failed (non-fatal); this session may stop metering', {
+      desktopSessionId,
+      engine,
+      err: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/**
+ * 已经把 Server 会话建出来的那条绑定（内存优先、回落到本地 DB），不新建。
+ *
+ * `agent-switch` 用：此刻本地 DB 的 `agent_kind` 已是目标引擎，任何会「查不到就
+ * 建」的入口都会按新引擎再建一条会话行。
+ */
+async function resolveBoundAwbSessionId(desktopSessionId: string): Promise<string | null> {
+  const cached = sessionMap.get(desktopSessionId);
+  if (cached?.awbSessionId) return cached.awbSessionId;
+  const binding = await readDesktopAwbBinding(desktopSessionId);
+  return binding.awbSessionId ?? null;
+}
+
+/**
  * `/clear` unbind helper that resolves the Server session itself so callers
  * don't need to plumb it through. Returns early for sessions with no binding.
  *

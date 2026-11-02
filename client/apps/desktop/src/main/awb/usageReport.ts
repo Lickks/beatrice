@@ -199,8 +199,14 @@ export function reportAwbTurnUsage(payload: AwbUsageReportPayload): void {
       // 之前打回就直接丢, 用量对不上账; 补报一次吃掉突发。
       for (let attempt = 0; ; attempt += 1) {
         try {
-          await createAwbNodeClient().rpc('usage_report', params);
+          const res = await createAwbNodeClient().rpc<{
+            recorded?: boolean;
+            reason?: string;
+          }>('usage_report', params);
           // info 级: 用户反馈「用量没统计」时, 默认日志里就要能看出这一轮报没报。
+          // Server 的返回也要记:`recorded:false / reason:server_metered` 表示这一份
+          // 不计 token、由节点读引擎调用记录入账。只记「上报成功」会在节点没记上时
+          // 给出完全错误的印象——账两头都没落,日志里却一片 ok。
           log.info('awb usage_report ok', {
             sessionId: payload.desktopSessionId,
             sdkSessionId,
@@ -210,6 +216,8 @@ export function reportAwbTurnUsage(payload: AwbUsageReportPayload): void {
             cost,
             model: payload.model,
             turnGroup: payload.turnGroup,
+            recorded: res?.recorded !== false,
+            reason: res?.reason,
           });
           return;
         } catch (err) {

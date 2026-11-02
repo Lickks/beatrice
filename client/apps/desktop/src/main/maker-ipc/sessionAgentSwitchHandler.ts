@@ -183,6 +183,16 @@ export interface MakerSessionAgentSwitchHandlerDeps {
    */
   clearAwbServerResumeBinding?(sessionId: string): Promise<void>;
   /**
+   * 把 AWB Server `sessions.engine` 改成切换后的目标引擎。
+   *
+   * 那一列只在建行时写一次，`clearAwbServerResumeBinding` 那条注释说的「切换后
+   * 从不更新」就是这里要补的。不改的后果是**静默丢账**：`usage_bind` 按会话行派生
+   * engine，新引擎的会话号会被绑到旧引擎名下；节点记账按 (engine, 会话号) 精确匹配
+   * 永远查不到，而 `usage_report` 又因为「有绑定就跳过」不再计 token —— 两头都不记。
+   * 缺省（测试最小 harness / 非 AWB 会话）= 不调用。
+   */
+  syncAwbServerSessionEngine?(sessionId: string, engine: 'claude' | 'codex'): Promise<void>;
+  /**
    * 新的跨引擎选择淘汰较早的 deferred model/provider 选择。后者可能正在等待
    * close 完成，必须先清登记，避免它在新 agent route 提交后回写旧 provider。
    */
@@ -574,19 +584,44 @@ export async function performSessionAgentSwitch(
     // 不清的后果是硬失败(不是丢上下文):那一列紧接着会被目标引擎的取 resume
     // 回读,bad id 被当成本引擎的原生会话 id 交出去 —— Codex threadId 交给
     // Claude `--resume` 就是实报的 "No conversation found" 整轮失败。清在这里
-    // 而不是读侧:读侧拿不到「这一列是哪个引擎写的」,Server 的 engine 列建行
-    // 后再不更新,按它判会把切换后的合法 resume 一并拦死。
-    // 放在 DB 提交之后:提交前 abort 不留副作用,提交后这次切换已成事实。
-    if (deps.clearAwbServerResumeBinding && isAwbBackedSession(row.workingDir, row.remoteHostId)) {
-      try {
-        await deps.clearAwbServerResumeBinding(sessionId);
-      } catch (err) {
-        // 与 /clear 同取向:清不掉只留下一个坏 id(下一次切换再清),不该让整次
-        // 切换失败。但它是上面那种硬失败的成因,所以必须留日志而不是静默。
-        deps.log.warn('agent-switch: clear AWB server resume binding failed', {
-          sessionId,
-          err: err instanceof Error ? err.message : String(err),
-        });
+    // 而不是读侧:读侧拿不到「这一列是哪个引擎写的」,按它判会把切换后的合法
+    // resume 一并拦死。放在 DB 提交之后:提交前 abort 不留副作用,提交后这次
+    // 切换已成事实。
+    //
+    // engine 列也在这一步一起改:它同样是建行时写死的,而记账两条路都以它为准
+    // (见下面 syncAwbServerSessionEngine)。改了它之后,这里按 `session_set_engine`
+    // 清 resume 就不必再单独发一次 `session_set_resume` —— 服务端在同一次写入里
+    // 把 resume_id 置空。engine 同步失败才回落到单独清 resume。
+    if (isAwbBackedSession(row.workingDir, row.remoteHostId)) {
+      let engineSynced = false;
+      if (deps.syncAwbServerSessionEngine && toDbKind !== 'pi') {
+        try {
+          await deps.syncAwbServerSessionEngine(
+            sessionId,
+            toDbKind === 'codex' ? 'codex' : 'claude',
+          );
+          engineSynced = true;
+        } catch (err) {
+          // 非致命:没同步成时这条会话会继续按旧引擎记账(丢账,不是报错),
+          // 所以必须留日志;下面还会回落到单独清 resume,把硬失败那条先挡住。
+          deps.log.warn('agent-switch: sync AWB server session engine failed', {
+            sessionId,
+            toDbKind,
+            err: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+      if (!engineSynced && deps.clearAwbServerResumeBinding) {
+        try {
+          await deps.clearAwbServerResumeBinding(sessionId);
+        } catch (err) {
+          // 与 /clear 同取向:清不掉只留下一个坏 id(下一次切换再清),不该让整次
+          // 切换失败。但它是上面那种硬失败的成因,所以必须留日志而不是静默。
+          deps.log.warn('agent-switch: clear AWB server resume binding failed', {
+            sessionId,
+            err: err instanceof Error ? err.message : String(err),
+          });
+        }
       }
     }
 

@@ -16,6 +16,7 @@ const rpc = vi.fn();
 // usage_bind 单独一个 spy:下面原有断言只关心 usage_report。
 const bindRpc = vi.fn();
 const logWarn = vi.hoisted(() => vi.fn());
+const logInfo = vi.hoisted(() => vi.fn());
 const readAwbSessionIdBinding = vi.hoisted(() => vi.fn());
 
 vi.mock('../controlPlane.js', () => ({
@@ -28,7 +29,7 @@ vi.mock('../store.js', () => ({
   readAwbSessionCredentials: () => ({ token: 't', baseUrl: 'http://node' }),
 }));
 vi.mock('../../logger.js', () => ({
-  createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: logWarn, error: vi.fn() }),
+  createLogger: () => ({ debug: vi.fn(), info: logInfo, warn: logWarn, error: vi.fn() }),
 }));
 // 绑定链路在 chatTransport(进程内 sessionMap → 本地 DB `awb:` 标记),mock 掉,
 // 由每个用例给定「有没有绑定」。sessionMap 优先读法本身的行为(含 Codex 那一列
@@ -53,8 +54,34 @@ describe('reportAwbTurnUsage', () => {
     bindRpc.mockReset();
     bindRpc.mockResolvedValue({ metered: true });
     logWarn.mockReset();
+    logInfo.mockReset();
     readAwbSessionIdBinding.mockReset();
     readAwbSessionIdBinding.mockResolvedValue('sess_default');
+  });
+
+  /**
+   * Server 的返回必须进日志。`recorded:false / reason:server_metered` 表示这一份不计
+   * token、由节点读引擎调用记录入账 —— 线上就是这里在节点没记上时给出「一切正常」的
+   * 假象：日志一片 `usage_report ok`，账却两头都没落，用户只能靠额度不动反推。
+   */
+  it('把 Server 的 recorded/reason 记进日志', async () => {
+    rpc.mockResolvedValue({ recorded: false, reason: 'server_metered' });
+    reportAwbTurnUsage({ desktopSessionId: 's1', inputTokens: 10, model: 'claude-opus-5' });
+    await flush();
+    expect(logInfo).toHaveBeenCalledWith(
+      'awb usage_report ok',
+      expect.objectContaining({ recorded: false, reason: 'server_metered' }),
+    );
+  });
+
+  it('真记了一笔时日志里 recorded 为 true', async () => {
+    rpc.mockResolvedValue({ recorded: true, turn_id: 'turn_1' });
+    reportAwbTurnUsage({ desktopSessionId: 's1', inputTokens: 10, model: 'claude-opus-5' });
+    await flush();
+    expect(logInfo).toHaveBeenCalledWith(
+      'awb usage_report ok',
+      expect.objectContaining({ recorded: true }),
+    );
   });
 
   it('每条模型行各带自己的 token 和同一个 turn_group', async () => {

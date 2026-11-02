@@ -14,6 +14,13 @@ _SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
+# awb_common.ownership 在 import 时就取 POSIX 专用 flags，Windows 上会 AttributeError。
+# 这里给 os 补上缺失的常量**并保持住**（with 块内 patch 会在退出时撤销，而常量是
+# import 期读走的，撤销后本模块后续再 import 其它子模块照样炸）。不改产品代码。
+for _name in ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK"):
+    if not hasattr(os, _name):
+        setattr(os, _name, 0)
+
 from awb_common.store.models import TurnRow  # noqa: E402
 from awb_common.store.usage_metering import MeteredCall  # noqa: E402
 from awb_common.store.types import AuthContext  # noqa: E402
@@ -312,3 +319,112 @@ def test_idle_operators_are_only_scanned_in_the_full_pass(store, tmp_path: Path)
     assert meter.scan_once()["recorded"] == 0  # daemon 没在跑：等全量那一轮
     meter._last_full = 0.0
     assert meter.scan_once()["recorded"] == 1
+
+
+# -- 换引擎后的记账归属 --------------------------------------------------------
+
+
+def test_set_session_engine_rewrites_row_and_clears_resume(store) -> None:
+    op, sid = _setup(store, "codex")
+    ctx = AuthContext(kind="operator", operator=op)
+    _rpc(store).usage_bind(ctx, {"session_id": sid, "engine_session_id": THREAD})
+    assert store.get_session(op, sid)["resume_id"] == THREAD
+
+    out = _rpc(store).session_set_engine(ctx, {"session_id": sid, "engine": "claude"})
+    assert out["updated"] is True and out["previous_engine"] == "codex"
+    row = store.get_session(op, sid)
+    assert row["engine"] == "claude"
+    # 上一引擎的原生会话号必须一起清：按新引擎解释它指向一条不存在的 transcript。
+    assert row["resume_id"] is None
+
+
+def test_set_session_engine_is_noop_when_unchanged(store) -> None:
+    op, sid = _setup(store, "claude")
+    ctx = AuthContext(kind="operator", operator=op)
+    _rpc(store).usage_bind(ctx, {"session_id": sid, "engine_session_id": CLI_UUID})
+    out = _rpc(store).session_set_engine(ctx, {"session_id": sid, "engine": "claude"})
+    assert out["updated"] is False
+    assert store.get_session(op, sid)["resume_id"] == CLI_UUID
+
+
+def test_set_session_engine_rejects_missing_and_unknown_engine(store) -> None:
+    from awb_node.rpc import RpcError
+
+    op, sid = _setup(store, "codex")
+    ctx = AuthContext(kind="operator", operator=op)
+    with pytest.raises(RpcError):
+        _rpc(store).session_set_engine(ctx, {"session_id": sid})
+    with pytest.raises(RpcError):
+        _rpc(store).session_set_engine(ctx, {"session_id": sid, "engine": "cODEX"})
+    with pytest.raises(RpcError):
+        _rpc(store).session_set_engine(ctx, {"session_id": "sess_nope", "engine": "claude"})
+
+
+def test_usage_bind_reconciles_stale_engine_and_resumes_metering(store) -> None:
+    """会话行停在旧引擎、实际跑新引擎：usage_bind 按实际引擎自愈，节点重新记得上账。
+
+    复现的就是线上那条：会话按没有可用模型的引擎建了行，用户切到另一个引擎再发消息。
+    不自愈时绑定落成 (codex, Claude 的 uuid)，节点按 (claude, uuid) 永远查不到、挂到
+    TTL 过期，而 usage_report 只按 session_id 判「有绑定」就短路 —— 两头都不记，
+    额度完全不动。
+    """
+    op, sid = _setup(store, "codex")
+    router = _rpc(store)
+    ctx = AuthContext(kind="operator", operator=op)
+
+    router.usage_bind(ctx, {"session_id": sid, "engine_session_id": CLI_UUID, "agent": "claude-code"})
+
+    # 会话行被校正，绑定也落在新引擎下，节点这才认得出来。
+    assert store.get_session(op, sid)["engine"] == "claude"
+    assert store.metered_session_ids(op.id, {("claude", CLI_UUID)}) == {("claude", CLI_UUID): sid}
+    # 记账归属交回节点，客户端这份不再计 token（原行为）。
+    out = router.usage_report(
+        ctx, {"session_id": sid, "resume_id": CLI_UUID, "usage": {"input_tokens": 42}}
+    )
+    assert out == {"recorded": False, "reason": "server_metered"}
+
+
+def test_usage_bind_without_agent_keeps_session_engine(store) -> None:
+    """旧客户端不带 agent：不猜引擎，行为与从前一致（会话行、绑定都不动）。"""
+    op, sid = _setup(store, "codex")
+    router = _rpc(store)
+    ctx = AuthContext(kind="operator", operator=op)
+    router.usage_bind(ctx, {"session_id": sid, "engine_session_id": THREAD})
+    assert store.get_session(op, sid)["engine"] == "codex"
+    assert store.metered_session_ids(op.id, {("codex", THREAD)}) == {("codex", THREAD): sid}
+
+
+def test_usage_bind_ignores_unknown_agent(store) -> None:
+    """引擎名拼错 / 不认识：不猜、不改，保持现状。"""
+    op, sid = _setup(store, "codex")
+    _rpc(store).usage_bind(
+        AuthContext(kind="operator", operator=op),
+        {"session_id": sid, "engine_session_id": THREAD, "agent": "cODEX"},
+    )
+    assert store.get_session(op, sid)["engine"] == "codex"
+
+
+def test_usage_report_skips_when_binding_matches_engine(store) -> None:
+    """绑定与引擎一致时仍走节点记账，客户端这份不计 token（原行为不变）。"""
+    op, sid = _setup(store, "claude")
+    router = _rpc(store)
+    ctx = AuthContext(kind="operator", operator=op)
+    router.usage_bind(ctx, {"session_id": sid, "engine_session_id": CLI_UUID})
+    out = router.usage_report(
+        ctx, {"session_id": sid, "resume_id": CLI_UUID, "usage": {"input_tokens": 42}}
+    )
+    assert out == {"recorded": False, "reason": "server_metered"}
+    assert _turns(store) == []
+
+
+def test_switch_then_bind_resumes_metering(store) -> None:
+    """切引擎（session_set_engine）后按新引擎绑定，节点就能认出来并正常入账。"""
+    op, sid = _setup(store, "codex")
+    ctx = AuthContext(kind="operator", operator=op)
+    _rpc(store).session_set_engine(ctx, {"session_id": sid, "engine": "claude"})
+    _rpc(store).usage_bind(ctx, {"session_id": sid, "engine_session_id": CLI_UUID})
+    assert store.metered_session_ids(op.id, {("claude", CLI_UUID)}) == {("claude", CLI_UUID): sid}
+    out = _rpc(store).usage_report(
+        ctx, {"session_id": sid, "resume_id": CLI_UUID, "usage": {"input_tokens": 42}}
+    )
+    assert out == {"recorded": False, "reason": "server_metered"}

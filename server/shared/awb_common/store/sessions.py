@@ -175,6 +175,25 @@ class SessionMixin:
                 "operator": op_name,
             }
 
+    def set_session_engine(self, operator: Operator, session_id: str, engine: str) -> bool:
+        """改会话行的引擎，并清掉上一引擎留下来的 ``resume_id``。
+
+        只在同一会话中途换引擎时用（桌面 agent-switch）。``resume_id`` 必须一起清：
+        它存的是刚离开那个引擎的原生会话标识，格式与新引擎的合法值同形（两边都是裸
+        uuid），读侧分不出来，交出去就是 "No conversation found" 整轮失败。
+
+        返回是否命中（会话不存在或不属于该 operator 时为 False）。engine 合法性由
+        调用方按 ``VALID_ENGINES`` 校验——这里不做第二道判断，与 ``create_session``
+        同一分工。
+        """
+        with self._session() as s:
+            rowcount = s.execute(
+                update(SessionRow)
+                .where(SessionRow.id == session_id, SessionRow.operator_id == operator.id)
+                .values(engine=engine, resume_id=None, updated_at=_now())
+            ).rowcount
+        return bool(rowcount)
+
     def update_session(
         self,
         session_id: str,

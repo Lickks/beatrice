@@ -941,6 +941,84 @@ describe('跨引擎切换清掉 Server 的 resume 绑定', () => {
     });
   });
 
+  /**
+   * Server `sessions.engine` 也只在建行时写一次。不同步的后果不是报错,是**静默丢账**:
+   * `usage_bind` 按会话行派生 engine,新引擎的会话号被绑到旧引擎名下;节点记账按
+   * (engine, 会话号) 精确匹配永远查不到,挂到 TTL 过期丢组;而 `usage_report` 又因为
+   * 「有绑定」被短路成 server_metered —— 两头都不记,用量和额度完全不动。
+   *
+   * 线上触发路径:记忆把默认引擎选成这台节点没有可用模型的那个,会话行先按它建好,
+   * 用户切到有模型的那个再发消息。
+   */
+  describe('同步 Server 会话的 engine', () => {
+    it('AWB 会话:按目标引擎同步,且同步过就不再单独清 resume', async () => {
+      const { deps, calls } = makeDeps({
+        getSessionRow: vi.fn(async () => makeRow(AWB_ROW)),
+        syncAwbServerSessionEngine: vi.fn(async () => {
+          calls.push('sync-engine');
+        }),
+        clearAwbServerResumeBinding: vi.fn(async () => {
+          calls.push('clear-resume');
+        }),
+      });
+      await performSessionAgentSwitch(deps, validParams);
+      expect(deps.syncAwbServerSessionEngine).toHaveBeenCalledWith('s1', 'codex');
+      // 服务端在改 engine 的同一次写入里清 resume,不必再发一次。
+      expect(deps.clearAwbServerResumeBinding).not.toHaveBeenCalled();
+      // 提交前 abort 不该留副作用:同步必须排在 db 之后。
+      expect(calls.indexOf('sync-engine')).toBeGreaterThan(calls.indexOf('db'));
+    });
+
+    it('ssh:// 项目同样同步(按 host id 判会整类漏掉)', async () => {
+      const { deps } = makeDeps({
+        getSessionRow: vi.fn(async () => makeRow(SSH_ROW)),
+        syncAwbServerSessionEngine: vi.fn(async () => {}),
+      });
+      await performSessionAgentSwitch(deps, validParams);
+      expect(deps.syncAwbServerSessionEngine).toHaveBeenCalledWith('s1', 'codex');
+    });
+
+    it('切到 Claude 时传 claude(不是 db 的 cc)', async () => {
+      const { deps } = makeDeps({
+        getSessionRow: vi.fn(async () => makeRow({ ...AWB_ROW, agentKind: 'codex' })),
+        syncAwbServerSessionEngine: vi.fn(async () => {}),
+      });
+      await performSessionAgentSwitch(deps, {
+        ...validParams,
+        targetAgentKind: 'claude-code',
+        applyNow: true,
+      });
+      expect(deps.syncAwbServerSessionEngine).toHaveBeenCalledWith('s1', 'claude');
+    });
+
+    it('本机会话不同步:没有 Server 会话行可改', async () => {
+      const { deps } = makeDeps({
+        getSessionRow: vi.fn(async () => makeRow({ remoteHostId: null, workingDir: '/home/dev/app' })),
+        syncAwbServerSessionEngine: vi.fn(async () => {}),
+      });
+      await performSessionAgentSwitch(deps, validParams);
+      expect(deps.syncAwbServerSessionEngine).not.toHaveBeenCalled();
+    });
+
+    it('同步失败:回落到单独清 resume,切换照常完成并留 warn', async () => {
+      const { deps } = makeDeps({
+        getSessionRow: vi.fn(async () => makeRow(AWB_ROW)),
+        syncAwbServerSessionEngine: vi.fn(async () => {
+          throw new Error('rpc down');
+        }),
+        clearAwbServerResumeBinding: vi.fn(async () => {}),
+      });
+      const result = await performSessionAgentSwitch(deps, validParams);
+      expect(result).toMatchObject({ switched: true });
+      // 没同步成时至少把坏 resume 挡住,不让它变成 "No conversation found"。
+      expect(deps.clearAwbServerResumeBinding).toHaveBeenCalledWith('s1');
+      expect(vi.mocked(deps.log.warn)).toHaveBeenCalledWith(
+        'agent-switch: sync AWB server session engine failed',
+        expect.objectContaining({ sessionId: 's1' }),
+      );
+    });
+  });
+
   it('驻泊快照是 AWB 绑定串时不算可续接:回落全量交接 + 全新会话', async () => {
     // AWB 会话的本地 sdk_session_id 每次 attach 都被写成 `awb:<serverId>` 绑定串。
     // 认它 = 交接退化成只补增量,而原生会话起不来(新建),增量之前的历史用户看不到。

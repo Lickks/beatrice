@@ -9292,6 +9292,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       const { clearAwbServerResumeBindingForSession } = await import('../awb/chatTransport.js');
       await clearAwbServerResumeBindingForSession(sessionId);
     },
+    // Server 会话行的 engine 只在建行时写,换引擎不同步就会让记账两头都记不上
+    // (会话行说旧引擎、实际跑新引擎)。这一条与上面的清 resume 配套。
+    syncAwbServerSessionEngine: async (sessionId, engine) => {
+      const { syncAwbServerSessionEngineForSession } = await import('../awb/chatTransport.js');
+      await syncAwbServerSessionEngineForSession(sessionId, engine);
+    },
     supersedePendingCredentialSwitch: clearPendingCredentialSwitchForSession,
     insertBoundaryMessage: async (sessionId, content) => {
       const clientId = `agent-switch:${createId()}`;
