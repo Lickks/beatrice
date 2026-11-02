@@ -339,3 +339,62 @@ describe('两种额度都用完', () => {
     q.dispose();
   });
 });
+
+/**
+ * D-1920：Solo 与 Team 分开配置的额度自动重试开关。
+ *
+ * Solo 这边关闭时（`solo_quota_auto_resume=false`）不该排任何待续项 —— 既不在被叫停时
+ * 排，也不在发送被拒时排，重启后恢复的排程同样不续。开关是**每账号**配置，读的是
+ * `/team/v1/me`；这里只锁「关掉就真的不排、不续」，界面开关本身走体检式界面核对。
+ */
+describe('Solo 额度自动继续开关', () => {
+  it('关掉时被叫停不排续跑', async () => {
+    const { deps, db } = makeDeps({ isAutoResumeEnabled: vi.fn(async () => false) });
+    const q = new QuotaAutoResume(deps);
+    await q.onQuotaStop('s1', NOW + 60 * 60_000);
+    expect(db.size).toBe(0);
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60_000);
+    expect(deps.sendContinue).not.toHaveBeenCalled();
+    q.dispose();
+  });
+
+  it('关掉时发送被拒也不排重发', async () => {
+    const { deps, db } = makeDeps({ isAutoResumeEnabled: vi.fn(async () => false) });
+    const q = new QuotaAutoResume(deps);
+    await q.onSendRejected('s1');
+    expect(db.size).toBe(0);
+    q.dispose();
+  });
+
+  it('关掉时重启后已有的排程也不续', async () => {
+    const { deps } = makeDeps({
+      isAutoResumeEnabled: vi.fn(async () => false),
+      loadPending: vi.fn(async () => [{ sessionId: 's1', resumeAt: 0, mode: 'continue' as const }]),
+    });
+    const q = new QuotaAutoResume(deps);
+    await q.start();
+    await q.poll();
+    expect(deps.sendContinue).not.toHaveBeenCalled();
+    q.dispose();
+  });
+
+  it('打开时照常排（开关只由它自己决定，不影响别的账号配置）', async () => {
+    const { deps, db } = makeDeps({ isAutoResumeEnabled: vi.fn(async () => true) });
+    const q = new QuotaAutoResume(deps);
+    await q.onQuotaStop('s1', null);
+    expect(db.get('s1')).toEqual({ resumeAt: 0, mode: 'continue' });
+    q.dispose();
+  });
+
+  it('开关读不到时按打开处理（与实现里 catch 回落一致）', async () => {
+    const { deps, db } = makeDeps({
+      isAutoResumeEnabled: vi.fn(async () => {
+        throw new Error('me unavailable');
+      }),
+    });
+    const q = new QuotaAutoResume(deps);
+    await q.onQuotaStop('s1', null);
+    expect(db.get('s1')).toEqual({ resumeAt: 0, mode: 'continue' });
+    q.dispose();
+  });
+});
