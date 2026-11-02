@@ -615,6 +615,9 @@ button.op-card:hover:not(:disabled) { background: var(--hover-soft); border-colo
 .release-preview-intro, .release-preview-topic p { margin: 0; color: var(--t3); font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; white-space: normal; }
 .release-preview-intro { padding-top: 14px; }
 .release-preview-topic { padding-top: 16px; }
+.release-preview-topic--marked { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 8px; }
+.release-preview-bullet { color: var(--t3); font-size: 14px; line-height: 1.7; }
+.release-preview-topic-body { min-width: 0; }
 .release-preview-group { padding-top: 18px; }
 .release-preview-group-title { font-size: 13px; font-weight: 500; padding-bottom: 2px; }
 .release-preview-group .release-preview-topic { padding-top: 10px; }

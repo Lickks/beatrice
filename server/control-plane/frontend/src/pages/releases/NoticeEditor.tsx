@@ -42,12 +42,27 @@ function TopicHead({ topic }: { topic: NoticeTopic }) {
 function Preview({ version, date, content }: { version: string; date: string; content: LocalizedContent }) {
   const topics = renderableTopics(content);
   const categorized = topics.length > 0 && topics.every((topic) => topic.category);
-  const topicNode = (topic: NoticeTopic, index: number) => (
-    <section className="release-preview-topic" key={topic.id || index}>
-      <TopicHead topic={topic} />
-      {topic.text?.trim() && <p>{topic.text.trim()}</p>}
-    </section>
-  );
+  // Mirrors the client: pre-1.2 notices already carry an emoji marker per
+  // entry, so only title-only entries get the list bullet.
+  const topicNode = (topic: NoticeTopic, index: number) => {
+    const marked = !topic.emoji?.trim();
+    return (
+      <section
+        className={marked ? "release-preview-topic release-preview-topic--marked" : "release-preview-topic"}
+        key={topic.id || index}
+      >
+        {marked && (
+          <span className="release-preview-bullet" aria-hidden="true">
+            •
+          </span>
+        )}
+        <div className="release-preview-topic-body">
+          <TopicHead topic={topic} />
+          {topic.text?.trim() && <p>{topic.text.trim()}</p>}
+        </div>
+      </section>
+    );
+  };
   return (
     <div className="release-preview-shell">
       <div className="release-preview-title">更新公告</div>
