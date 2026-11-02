@@ -4013,6 +4013,29 @@ export class CodexAgent extends BaseAgent {
      * 终态即清,与 terminalDescendantTurnIds 同口径。
      */
     const liveTurnIdByDescendantThreadId = new Map<string, string>();
+    // 保留原根轮归属：停止后才收到 spawn / turn 身份的后代也必须一起停。
+    const stoppedRootTurnIds = new Set<string>();
+    const interruptDescendantTurn = async (childThreadId: string, childTurnId: string): Promise<void> => {
+      if (closed || skipIfStaleHost('turn/interrupt descendant')) return;
+      try {
+        await host.request(Method.TurnInterrupt, { threadId: childThreadId, turnId: childTurnId });
+      } catch (error) {
+        log.warn('descendant turn/interrupt threw', {
+          threadId: childThreadId,
+          turnId: childTurnId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    };
+    // 同一轮重复通知不会再发一次:调用方都以 turn 身份变化为条件(见下面两处
+    // previous 判据),这里不另建去重表。
+    const interruptStoppedDescendant = (childThreadId: string): void => {
+      const rootTurnId = rootTurnIdByDescendantThreadId.get(childThreadId);
+      const childTurnId = liveTurnIdByDescendantThreadId.get(childThreadId);
+      if (rootTurnId && stoppedRootTurnIds.has(rootTurnId) && childTurnId) {
+        void interruptDescendantTurn(childThreadId, childTurnId);
+      }
+    };
 
     /**
      * 记下/清掉子线程的当前 turn。清理只认它记着的那一轮:终态通知与下一轮的
@@ -4032,7 +4055,9 @@ export class CodexAgent extends BaseAgent {
       visited.add(parentThreadId);
       for (const [childThreadId, parent] of descendantParentThreadByThreadId) {
         if (parent !== parentThreadId) continue;
+        const previousRootTurnId = rootTurnIdByDescendantThreadId.get(childThreadId);
         rootTurnIdByDescendantThreadId.set(childThreadId, rootTurnId);
+        if (previousRootTurnId !== rootTurnId) interruptStoppedDescendant(childThreadId);
         propagateRootTurnToDescendants(childThreadId, rootTurnId, visited);
       }
     };
@@ -5098,7 +5123,9 @@ export class CodexAgent extends BaseAgent {
       const inheritedRootTurnId = rootTurnId
         ?? rootTurnIdByDescendantThreadId.get(parentThreadId);
       if (inheritedRootTurnId) {
+        const previousRootTurnId = rootTurnIdByDescendantThreadId.get(childThreadId);
         rootTurnIdByDescendantThreadId.set(childThreadId, inheritedRootTurnId);
+        if (previousRootTurnId !== inheritedRootTurnId) interruptStoppedDescendant(childThreadId);
         // A grandchild lineage may have arrived before the root spawn item.
         // Backfill the whole known subtree before host registration replays its
         // buffered notifications synchronously.
@@ -5137,11 +5164,15 @@ export class CodexAgent extends BaseAgent {
      * child 通知会在 AppServerHost 的 5s TTL 内过期。这里允许在归属尚未对账时先做
      * 幂等路由登记,卡片 tracker 与 translator 仍严格留在原队列顺序里处理。
      */
-    const reserveSubagentSpawnLineage = (item: unknown): string[] => {
+    const reserveSubagentSpawnLineage = (item: unknown, rootTurnId: string): string[] => {
       const registration = readCodexSubagentSpawnRegistration(item);
       if (!registration) return [];
       for (const childThreadId of registration.childThreadIds) {
-        reserveDescendantThreadRouting(childThreadId, threadId);
+        if (stoppedRootTurnIds.has(rootTurnId)) {
+          registerDescendantThreadRouting(childThreadId, threadId, rootTurnId);
+        } else {
+          reserveDescendantThreadRouting(childThreadId, threadId);
+        }
       }
       return registration.childThreadIds;
     };
@@ -5200,7 +5231,11 @@ export class CodexAgent extends BaseAgent {
       // 见 liveTurnIdByDescendantThreadId)。已终态的 turn 不再回写:0.145 常见
       // turn/completed 先到、后台收尾的 item/completed 后到,迟到 item 不得把 id 复活。
       if (turnId && !descendantTurnIsTerminal) {
+        const previousTurnId = liveTurnIdByDescendantThreadId.get(childThreadId);
         liveTurnIdByDescendantThreadId.set(childThreadId, turnId);
+        if (method !== 'turn/completed' && method !== 'error' && previousTurnId !== turnId) {
+          interruptStoppedDescendant(childThreadId);
+        }
       }
 
       if (method === 'turn/started') {
@@ -5339,6 +5374,7 @@ export class CodexAgent extends BaseAgent {
       capabilitySelectionTextByThreadId.clear();
       descendantParentThreadByThreadId.clear();
       rootTurnIdByDescendantThreadId.clear();
+      stoppedRootTurnIds.clear();
       terminalDescendantTurnIds.clear();
       liveTurnIdByDescendantThreadId.clear();
       // 与 close() 同规:handle 被终止后子代理卡不会再有消费者。同样先收终态再清 ——
@@ -10744,6 +10780,7 @@ export class CodexAgent extends BaseAgent {
         capabilitySelectionTextByThreadId.clear();
         descendantParentThreadByThreadId.clear();
         rootTurnIdByDescendantThreadId.clear();
+        stoppedRootTurnIds.clear();
         terminalDescendantTurnIds.clear();
         liveTurnIdByDescendantThreadId.clear();
         stopActiveRolloutPlanFallback();
@@ -11025,7 +11062,7 @@ export class CodexAgent extends BaseAgent {
         // 血缘不能跟着 turn 对账队列一起迟到:AppServerHost 只为未知 child 缓冲 5s。
         // 卡片/翻译仍在队列内,这里只保留 provisional claim；父 turn 被接受后
         // 重放 item 才 commit root route，孤儿则 discard。
-        const reservedChildThreadIds = reserveSubagentSpawnLineage(params.item);
+        const reservedChildThreadIds = reserveSubagentSpawnLineage(params.item, params.turnId);
         if (enqueueIfBufferedTurn(params.turnId, () => handlers.itemStarted?.(params), {
           modelWork: itemRepresentsModelWork(params.item),
         })) {
@@ -11143,7 +11180,7 @@ export class CodexAgent extends BaseAgent {
         if (replayedSubagentUpdate) emitSubagentCardUpdate(replayedSubagentUpdate);
       },
       itemUpdated: (params) => {
-        const reservedChildThreadIds = reserveSubagentSpawnLineage(params.item);
+        const reservedChildThreadIds = reserveSubagentSpawnLineage(params.item, params.turnId);
         if (enqueueIfBufferedTurn(params.turnId, () => handlers.itemUpdated?.(params), {
           modelWork: itemRepresentsModelWork(params.item),
         })) {
@@ -11190,7 +11227,7 @@ export class CodexAgent extends BaseAgent {
         }
       },
       itemCompleted: (params) => {
-        const reservedChildThreadIds = reserveSubagentSpawnLineage(params.item);
+        const reservedChildThreadIds = reserveSubagentSpawnLineage(params.item, params.turnId);
         if (enqueueIfBufferedTurn(params.turnId, () => handlers.itemCompleted?.(params), {
           modelWork: itemRepresentsModelWork(params.item),
         })) {
@@ -11418,6 +11455,7 @@ export class CodexAgent extends BaseAgent {
           capabilitySelectionTextByThreadId.clear();
           descendantParentThreadByThreadId.clear();
           rootTurnIdByDescendantThreadId.clear();
+          stoppedRootTurnIds.clear();
           terminalDescendantTurnIds.clear();
           liveTurnIdByDescendantThreadId.clear();
           submittedUserInputByTurn.clear();
@@ -11751,6 +11789,7 @@ export class CodexAgent extends BaseAgent {
       capabilitySelectionTextByThreadId.clear();
       descendantParentThreadByThreadId.clear();
       rootTurnIdByDescendantThreadId.clear();
+      stoppedRootTurnIds.clear();
       terminalDescendantTurnIds.clear();
       liveTurnIdByDescendantThreadId.clear();
       // 会话收口后子代理卡不再有消费者。清状态**之前**必须先把仍在跑的卡收成终态:
@@ -12842,6 +12881,20 @@ export class CodexAgent extends BaseAgent {
       },
 
       async abort() {
+        // 必须在父轮可能为空 / 重投提前收口之前发出；各线程互不等待 RPC 回执。
+        if (!closed) {
+          // 只记这一代:当前轮 + 仍在跑的后代所属根轮。上一代的迟到 spawn 已经走完,
+          // 留着只会让集合跟着会话寿命无限涨。
+          stoppedRootTurnIds.clear();
+          if (currentTurnId) stoppedRootTurnIds.add(currentTurnId);
+          for (const childThreadId of liveTurnIdByDescendantThreadId.keys()) {
+            const rootTurnId = rootTurnIdByDescendantThreadId.get(childThreadId);
+            if (rootTurnId) stoppedRootTurnIds.add(rootTurnId);
+          }
+        }
+        const descendantInterrupts = closed ? [] : [...liveTurnIdByDescendantThreadId].map(
+          ([childThreadId, childTurnId]) => interruptDescendantTurn(childThreadId, childTurnId),
+        );
         const cancelledInteraction = cancelInteractionContinuation('turn_interrupted', true);
         if (cancelledInteraction) dismissAllPendingUserInput('turn_interrupted');
         const cancelledYield = cancelActiveYieldContinuation('aborted');
@@ -12865,6 +12918,7 @@ export class CodexAgent extends BaseAgent {
           overloadRetryPending(retryState) &&
           settleStoppedOverloadRetry(retryState, 'stopped while an automatic retry was pending')
         ) {
+          await Promise.all(descendantInterrupts);
           return;
         }
         discardOverloadRetry('aborted');
@@ -12876,7 +12930,10 @@ export class CodexAgent extends BaseAgent {
           turnInterruptOrigins.set(currentTurnId, { source: 'user-stop' });
         }
         dismissAllPending('turn_interrupted', 'deny');
-        if (!currentTurnId) return;
+        if (!currentTurnId) {
+          await Promise.all(descendantInterrupts);
+          return;
+        }
         if (skipIfStaleHost('turn/interrupt')) return;
         // 中断已在进行:收 idle 表,别让 watchdog 在收口窗口里再开一次火。
         resetUpstreamIdleForTurnEnd();
@@ -12886,6 +12943,7 @@ export class CodexAgent extends BaseAgent {
         } catch (e) {
           log.warn('turn/interrupt threw', { error: String(e) });
         }
+        await Promise.all(descendantInterrupts);
       },
 
       getCurrentTurnId() {
@@ -12908,20 +12966,7 @@ export class CodexAgent extends BaseAgent {
         for (const childThreadId of childThreadIds) {
           const childTurnId = liveTurnIdByDescendantThreadId.get(childThreadId);
           if (!childTurnId) continue;
-          if (skipIfStaleHost('turn/interrupt descendant')) return;
-          try {
-            await host.request(Method.TurnInterrupt, {
-              threadId: childThreadId,
-              turnId: childTurnId,
-            });
-          } catch (e) {
-            // 真失败不抛:卡片仍显示 running,用户可以再点一次;这里只留痕。
-            log.warn('descendant turn/interrupt threw', {
-              threadId: childThreadId,
-              turnId: childTurnId,
-              error: e instanceof Error ? e.message : String(e),
-            });
-          }
+          await interruptDescendantTurn(childThreadId, childTurnId);
         }
       },
 

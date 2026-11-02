@@ -866,7 +866,8 @@ class PlanAppServer:
             self.started.put(msg)
 
     def note(self, method, *, thread='thread-1', **params):
-        frame = {'method': method, 'params': {'threadId': thread, **params}}
+        frame = {'method': method, 'params': ({'thread': thread, **params} if isinstance(thread, dict)
+                                             else {'threadId': thread, **params})}
         self.incoming.put(json.dumps(frame))
         return frame
 
@@ -1034,6 +1035,138 @@ def test_codex_host_plan_stop_settles_once_and_never_sends_host_id(codex_plan_ru
     assert not any(f.get('id') == rid or f.get('method') == 'turn/interrupt' for f in server.sent)
     with pytest.raises(EngineError, match='no longer pending'):
         obj.reply(rid, {'kind': 'plan_review', 'behavior': 'allow'})
+
+
+def test_codex_stop_interrupts_only_active_owned_descendant_turns(codex_plan_run):
+    obj, sink, server, worker, results = codex_plan_run()
+    server.note('thread/started', thread={'id': 'child', 'parentThreadId': 'thread-1'})
+    server.note('item/completed', thread='child', item={
+        'type': 'collabAgentToolCall', 'tool': 'spawnAgent', 'receiverThreadIds': ['grandchild']})
+    server.note('item/completed', item={'type': 'subAgentActivity', 'kind': 'started', 'agentThreadId': 'background'})
+    server.note('thread/started', thread={'id': 'idle', 'parentThreadId': 'thread-1'})
+    server.note('thread/started', thread={'id': 'foreign', 'parentThreadId': 'someone-else'})
+    for thread, tid in [('child', 'child-old'), ('grandchild', 'grand-turn'),
+                        ('background', 'background-turn'), ('idle', 'idle-turn'), ('foreign', 'foreign-turn')]:
+        server.note('turn/started', thread=thread, turn={'id': tid})
+    server.note('turn/completed', thread='child', turn={'id': 'child-old', 'status': 'completed'})
+    server.note('turn/started', thread='child', turn={'id': 'child-new'})
+    # 旧终态晚于新轮开始，不能把新轮的活动记录清掉。
+    server.note('turn/completed', thread='child', turn={'id': 'child-old', 'status': 'completed'})
+    server.note('turn/completed', thread='idle', turn={'id': 'idle-turn', 'status': 'completed'})
+    server.drain()
+    original_send = server.send
+    def send(raw):
+        original_send(raw)
+        frame = json.loads(raw)
+        if frame.get('method') == 'turn/interrupt':
+            p = frame['params']
+            server.note('turn/completed', thread=p['threadId'], turn={'id': p['turnId'], 'status': 'interrupted'})
+    server.send = send
+    obj.interrupt()
+    worker.join(3)
+    actual = {(f['params']['threadId'], f['params']['turnId']) for f in server.sent
+              if f.get('method') == 'turn/interrupt'}
+    assert actual == {('thread-1', 'turn-1'), ('child', 'child-new'),
+                      ('grandchild', 'grand-turn'), ('background', 'background-turn')}
+    assert len(results) == 1 and results[0].interrupted
+    assert not worker.is_alive() and server.next_turn == 1
+    assert not obj._descendant_turns
+    # 后续新运行仍能正常开始/结束，不复用停止状态。
+    again, _, next_server, next_worker, next_results = codex_plan_run(resume=True)
+    next_server.complete(text='continued')
+    next_worker.join(3)
+    assert len(next_results) == 1 and next_results[0].output == 'continued'
+
+
+def test_codex_stop_collects_late_descendant_turn_without_blocking_reader(codex_plan_run):
+    obj, sink, server, worker, results = codex_plan_run()
+    server.note('thread/started', thread={'id': 'child', 'parentThreadId': 'thread-1'})
+    server.note('turn/started', thread='child', turn={'id': 'child-turn'})
+    server.drain()
+    original_send = server.send
+    def send(raw):
+        frame = json.loads(raw)
+        if frame.get('method') == 'turn/interrupt':
+            p = frame['params']
+            if p['threadId'] == 'thread-1':
+                server.note('thread/started', thread={'id': 'late-child', 'parentThreadId': 'child'})
+                server.note('turn/started', thread='late-child', turn={'id': 'late-turn'})
+            # 终态比RPC确认先到达，父完成不能先关掉连接。
+            server.note('turn/completed', thread=p['threadId'], turn={'id': p['turnId'], 'status': 'interrupted'})
+        original_send(raw)
+    server.send = send
+    stopper = threading.Thread(target=obj.interrupt, daemon=True)
+    stopper.start()
+    stopper.join(3)
+    worker.join(3)
+    assert not stopper.is_alive(), 'interrupt deadlocked on its own reader'
+    assert not worker.is_alive() and len(results) == 1
+    actual = {(f['params']['threadId'], f['params']['turnId']) for f in server.sent
+              if f.get('method') == 'turn/interrupt'}
+    assert actual == {('thread-1', 'turn-1'), ('child', 'child-turn'), ('late-child', 'late-turn')}
+    assert not obj._descendant_turns
+
+
+def test_codex_stop_sends_every_interrupt_before_waiting_for_any_reply(codex_plan_run):
+    obj, sink, server, worker, results = codex_plan_run()
+    for child, parent, tid in [('child', 'thread-1', 'child-turn'), ('grandchild', 'child', 'grand-turn')]:
+        server.note('thread/started', thread={'id': child, 'parentThreadId': parent})
+        server.note('turn/started', thread=child, turn={'id': tid})
+    server.drain()
+    original_send = server.send
+    def send(raw):
+        if json.loads(raw).get('method') == 'turn/interrupt':
+            # 所有中断RPC都不确认；仍须先发全，再等终态。
+            server.sent.append(json.loads(raw))
+        else:
+            original_send(raw)
+    server.send = send
+    stopper = threading.Thread(target=obj.interrupt, daemon=True)
+    stopper.start()
+    reached = threading.Event()
+    # 用生产reader排空队列作调度屏障，不靠长sleep等串行RPC超时。
+    for _ in range(100):
+        calls = [f for f in server.sent if f.get('method') == 'turn/interrupt']
+        if len(calls) == 3:
+            reached.set()
+            break
+        threading.Event().wait(0.01)
+    assert reached.is_set(), '一个无响应RPC挡住了其余父/子/孙中断'
+    assert {(f['params']['threadId'], f['params']['turnId']) for f in calls} == {
+        ('thread-1', 'turn-1'), ('child', 'child-turn'), ('grandchild', 'grand-turn')}
+    assert stopper.is_alive() and worker.is_alive(), '真实终态前不应关连接'
+    for f in calls:
+        server.note('turn/completed', thread=f['params']['threadId'],
+                    turn={'id': f['params']['turnId'], 'status': 'interrupted'})
+    stopper.join(3)
+    worker.join(3)
+    assert not stopper.is_alive() and not worker.is_alive() and len(results) == 1
+
+
+def test_codex_stop_does_not_wait_for_a_descendant_error_terminal(codex_plan_run):
+    obj, sink, server, worker, results = codex_plan_run()
+    server.note('thread/started', thread={'id': 'child', 'parentThreadId': 'thread-1'})
+    server.note('turn/started', thread='child', turn={'id': 'child-turn'})
+    server.drain()
+    original_send = server.send
+    def send(raw):
+        frame = json.loads(raw)
+        if frame.get('method') == 'turn/interrupt':
+            # 子代理以 error 收尾、不再补 turn/completed；停主任务不该等满预算。
+            if frame['params']['threadId'] == 'child':
+                server.note('error', thread='child', turnId='child-turn',
+                            error={'message': 'child gave up'})
+            else:
+                server.note('turn/completed', thread=frame['params']['threadId'],
+                            turn={'id': frame['params']['turnId'], 'status': 'interrupted'})
+        original_send(raw)
+    server.send = send
+    stopper = threading.Thread(target=obj.interrupt, daemon=True)
+    stopper.start()
+    stopper.join(3)
+    worker.join(3)
+    assert not stopper.is_alive(), 'error 收尾的子代理让停止等满了 10s 预算'
+    assert not worker.is_alive() and len(results) == 1 and results[0].interrupted
 
 
 def test_codex_host_plan_ignores_checklists_partial_child_and_foreign(codex_plan_run):

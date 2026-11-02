@@ -726,6 +726,8 @@ class CodexTurn(NativeConversation):
         self._result = TurnResult(session_id=req.resume_id)
         self._thread_id: str | None = None
         self._descendants: set[str] = set()
+        self._descendant_turns: dict[str, str] = {}
+        self._descendant_changed = threading.Condition()
         self._native_server_requests: set[Any] = set()
         self._turn_id: str | None = None
         self._last_text = ""
@@ -851,6 +853,19 @@ class CodexTurn(NativeConversation):
             return
         self._raw(msg)
         if thread_id in self._descendants:
+            with self._descendant_changed:
+                descendant_turn_id = params.get("turnId") or (params.get("turn") or {}).get("id")
+                before = self._descendant_turns.get(thread_id)
+                if method == "turn/started" and descendant_turn_id:
+                    self._descendant_turns[thread_id] = str(descendant_turn_id)
+                elif method == "turn/completed" and before == descendant_turn_id:
+                    self._descendant_turns.pop(thread_id, None)
+                elif method == "error" and not params.get("willRetry"):
+                    # 子代理以 error 收尾时不一定再补 turn/completed;不摘掉这一条,
+                    # 停止就白等满 10s 预算。
+                    self._descendant_turns.pop(thread_id, None)
+                if self._descendant_turns.get(thread_id) != before:
+                    self._descendant_changed.notify_all()
             return
         self._observe(str(method or ""), params)
         event_turn_id = params.get("turnId") or (params.get("turn") or {}).get("id")
@@ -889,6 +904,8 @@ class CodexTurn(NativeConversation):
                 return
             completed_id = str(turn.get("id") or self._turn_id or "")
             self._completed_turns.add(completed_id)
+            with self._descendant_changed:
+                self._descendant_changed.notify_all()
             self._complete_native_turn(completed_id)
             status = turn.get("status")
             plan, self._proposed_plan = self._proposed_plan, None
@@ -903,7 +920,8 @@ class CodexTurn(NativeConversation):
             elif status == "completed" and plan and not self._stopping.is_set():
                 self._hold_plan(plan, completed_id)
                 return
-            self._finish()
+            if not self._stopping.is_set():
+                self._finish()
         elif method == "error":
             err = params.get("error") or {}
             text = str(err.get("message") or "")
@@ -1207,8 +1225,10 @@ class CodexTurn(NativeConversation):
             with self._interaction_lock:
                 self._plan_wake.clear()
                 followup, self._plan_followup = self._plan_followup, None
-            if self._done.is_set() or self._stopping.is_set():
+            if self._done.is_set():
                 break
+            if self._stopping.is_set():
+                continue
             if followup:
                 self._start_turn(*followup)
             stalled = self._stalled()
@@ -1290,12 +1310,42 @@ class CodexTurn(NativeConversation):
             except Exception:  # noqa: BLE001
                 pass
 
+    def _interrupt_active_turns(self) -> None:
+        # 先把整批 interrupt 发出去,再等真实终态:谁先回都不影响其他线程被通知到。
+        # 不发 _call,因为它在调用线程上等回执,一个不回的 RPC 会吃掉 10s 预算;
+        # 这里只登记 _raw_calls 让回包走 reader 的转发路径。
+        deadline = time.monotonic() + 10
+        interrupted: set[tuple[str, str]] = set()
+        while time.monotonic() < deadline:
+            with self._descendant_changed:
+                active = set(self._descendant_turns.items())
+                if self._thread_id and self._turn_id and self._turn_id not in self._completed_turns:
+                    active.add((self._thread_id, self._turn_id))
+                if not active:
+                    return
+                pending = active - interrupted
+                if not pending:
+                    self._descendant_changed.wait(max(0, deadline - time.monotonic()))
+                    continue
+            for thread_id, turn_id in pending:
+                interrupted.add((thread_id, turn_id))
+                with self._send_lock:
+                    self._next_id += 1
+                    req_id = self._next_id
+                frame = {"id": req_id, "method": "turn/interrupt",
+                         "params": {"threadId": thread_id, "turnId": turn_id}}
+                self._raw_calls[req_id] = "turn/interrupt"
+                self._raw(_conversation_frame(frame), "outbound")
+                try:
+                    self._send(frame)
+                except Exception:  # noqa: BLE001 - 断连时仍然收尾停止
+                    self._raw_calls.pop(req_id, None)
+
     def interrupt(self) -> None:
         with self._send_lock:
             self._stopping.set()
         self._cancel_interactions()
-        if self._turn_id not in self._completed_turns:
-            self._interrupt_turn()
+        self._interrupt_active_turns()
         self._result.interrupted = True
         self._fail("stopped", "cancelled")
 

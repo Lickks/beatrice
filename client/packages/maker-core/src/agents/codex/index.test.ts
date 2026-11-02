@@ -2648,6 +2648,119 @@ describe('CodexAgent descendant stop', () => {
     await handle.close();
   });
 
+  it.each([false, true])('main abort stops all live descendants concurrently (idle parent: %s)', async (idleParent) => {
+    const agent = new CodexAgent(createDeps());
+    const { host, handle, handlers } = await startWithStopHost(agent);
+    const events: AgentEvent[] = [];
+    void (async () => { for await (const event of handle.events()) events.push(event); })();
+    for (const id of ['child-a', 'child-b', 'finished-child']) {
+      handlers.itemStarted({
+        threadId: 'start-thread-id', turnId: 'root-stop-turn',
+        item: { id: `spawn-${id}`, type: 'subAgentActivity', kind: 'started', agentThreadId: id },
+      });
+      handlers.descendantNotification(id, 'turn/started', { turn: { id: `turn-${id}` } });
+    }
+    handlers.descendantNotification('child-b', 'item/started', {
+      turnId: 'turn-child-b',
+      item: { id: 'spawn-nested', type: 'subAgentActivity', kind: 'started', agentThreadId: 'grandchild' },
+    });
+    handlers.descendantNotification('grandchild', 'turn/started', { turn: { id: 'turn-grandchild' } });
+    handlers.descendantNotification('finished-child', 'turn/completed', {
+      turn: { id: 'turn-finished-child', status: 'completed' },
+    });
+    if (idleParent) {
+      host.getThreadHandlers()!.turnCompleted?.({
+        threadId: 'start-thread-id', turn: { id: 'root-stop-turn', status: 'completed' },
+      });
+      await vi.waitFor(() => expect(handle.getCurrentTurnId!()).toBeNull());
+    }
+    const pendingInterrupt = deferred<unknown>();
+    const originalRequest = host.request.getMockImplementation()!;
+    host.request.mockImplementation(async (method, params) => {
+      if (method === Method.TurnInterrupt && (params as { threadId: string }).threadId === 'child-a') {
+        return pendingInterrupt.promise;
+      }
+      return originalRequest(method, params);
+    });
+    const stopping = handle.abort();
+    await vi.waitFor(() => {
+      const targets = host.request.mock.calls.filter(([method]) => method === Method.TurnInterrupt).map(([, params]) => params);
+      expect(targets).toEqual(expect.arrayContaining([
+        { threadId: 'child-a', turnId: 'turn-child-a' },
+        { threadId: 'child-b', turnId: 'turn-child-b' },
+        { threadId: 'grandchild', turnId: 'turn-grandchild' },
+        ...(!idleParent ? [{ threadId: 'start-thread-id', turnId: 'root-stop-turn' }] : []),
+      ]));
+      expect(targets).toHaveLength(idleParent ? 3 : 4);
+    });
+    // RPC 回执不伪造终态；只有原生 turn/completed 能停卡片。
+    expect(events.filter((event) => event.type === 'agent_task_update'
+      && (event.data as { status: string }).status === 'stopped')).toHaveLength(0);
+    pendingInterrupt.resolve({});
+    await stopping;
+    for (const id of ['child-a', 'child-b', 'grandchild']) {
+      handlers.descendantNotification(id, 'turn/completed', {
+        turn: { id: `turn-${id}`, status: 'interrupted' },
+      });
+    }
+    await vi.waitFor(() => expect(events.some((event) => event.type === 'agent_task_update'
+      && (event.data as { taskId: string; status: string }).taskId === 'spawn-child-b'
+      && (event.data as { status: string }).status === 'stopped')).toBe(true));
+    await handle.close();
+  });
+
+  it('stops late descendants of an aborted root, isolates another session, and accepts a new send', async () => {
+    const { host, handle, handlers } = await startWithStopHost(new CodexAgent(createDeps()));
+    const other = await startWithStopHost(new CodexAgent(createDeps()), undefined, 'other-stop-session');
+    other.handlers.descendantNotification('unrelated-child', 'turn/started', { turn: { id: 'other-child-turn' } });
+    await handle.abort();
+    host.getThreadHandlers()!.turnCompleted?.({
+      threadId: 'start-thread-id', turn: { id: 'root-stop-turn', status: 'interrupted' },
+    });
+    await vi.waitFor(() => expect(handle.getCurrentTurnId!()).toBeNull());
+    // spawn 已被 provider 接受，归属通知却晚于主停止。
+    host.getThreadHandlers()!.itemCompleted?.({
+      threadId: 'start-thread-id', turnId: 'root-stop-turn',
+      item: { id: 'spawn-late', type: 'subAgentActivity', kind: 'started', agentThreadId: 'late-child' },
+    });
+    handlers.descendantNotification('late-child', 'turn/started', { turn: { id: 'late-child-turn' } });
+    // 相同根归属及同 turn 的后续通知不应反复发 interrupt。
+    host.getThreadHandlers()!.itemUpdated?.({
+      threadId: 'start-thread-id', turnId: 'root-stop-turn',
+      item: { id: 'spawn-late', type: 'subAgentActivity', kind: 'started', agentThreadId: 'late-child' },
+    });
+    handlers.descendantNotification('late-child', 'item/started', {
+      turnId: 'late-child-turn', item: { id: 'late-tool', type: 'commandExecution' },
+    });
+    handlers.descendantNotification('late-child', 'item/started', {
+      turnId: 'late-child-turn',
+      item: { id: 'late-nested-spawn', type: 'subAgentActivity', kind: 'started', agentThreadId: 'late-grandchild' },
+    });
+    handlers.descendantNotification('late-grandchild', 'turn/started', { turn: { id: 'late-grandchild-turn' } });
+    await vi.waitFor(() => {
+      const interrupts = host.request.mock.calls.filter(([method]) => method === Method.TurnInterrupt).map(([, params]) => params);
+      expect(interrupts).toEqual([
+        { threadId: 'start-thread-id', turnId: 'root-stop-turn' },
+        { threadId: 'late-child', turnId: 'late-child-turn' },
+        { threadId: 'late-grandchild', turnId: 'late-grandchild-turn' },
+      ]);
+    });
+    expect(other.host.request).not.toHaveBeenCalledWith(Method.TurnInterrupt, expect.anything());
+    const originalRequest = host.request.getMockImplementation()!;
+    host.request.mockImplementation(async (method, params) => method === Method.TurnStart
+      ? { turn: { id: 'new-root-turn' } } : originalRequest(method, params));
+    await handle.send({ type: 'user', content: 'continue normally' });
+    handlers.itemStarted({
+      threadId: 'start-thread-id', turnId: 'new-root-turn',
+      item: { id: 'spawn-new', type: 'subAgentActivity', kind: 'started', agentThreadId: 'new-child' },
+    });
+    handlers.descendantNotification('new-child', 'turn/started', { turn: { id: 'new-child-turn' } });
+    expect(handle.getCurrentTurnId!()).toBe('new-root-turn');
+    expect(host.request).not.toHaveBeenCalledWith(Method.TurnInterrupt, { threadId: 'new-child', turnId: 'new-child-turn' });
+    await handle.close();
+    await other.handle.close();
+  });
+
   it('is not offered by the session when descendant stop is unavailable', async () => {
     // 会话层仍按 handle 是否实现决定能力(未实现 → NotSupportedError),这条钉住
     // 本次新增确实挂到了 codex handle 上。
