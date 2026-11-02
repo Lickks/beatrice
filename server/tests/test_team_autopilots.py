@@ -258,16 +258,49 @@ def test_unavailable_executor_is_skipped() -> None:
     assert e.raw("POST", f"/autopilots/{ap['id']}/trigger").status_code == 400
 
 
-def test_create_issue_run_follows_issue_and_task() -> None:
+def test_create_issue_run_settles_from_its_dispatch_task() -> None:
+    """MUL-8200：create_issue 运行跟的是自动化自己的派发，不是任务的业务结论。
+
+    - 派发任务跑完 → 运行完成；之后任务再被标 blocked / cancelled 都不回头。
+    - ``in_review`` 来了但派发还在排队 → 等着，由任务结果决定。
+    - ``blocked`` 不再是失败：评审受阻是正常结果，算失败还会推高失败率触发自动暂停。
+    - 派发被取消后再交付 → 按任务状态完成（不会再有任务结果了）。
+    """
     e = Env()
     ap = e.autopilot()
+    runs = e.h.ctx.services["runs"]
+
     first = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    # 中途标 in_review 不结算：派发任务还排在队里
     e.call("PATCH", f"/issues/{first['issue_id']}", json={"status": "in_review"})
+    assert e.runs(ap["id"])[0]["status"] == "issue_created"
+    with e.h.ctx.session() as s:
+        runs._set_status(s, s.get(tm.TeamRun, first["run_id"]), "completed")
     assert e.runs(ap["id"])[0]["status"] == "completed"
-    e.call("PATCH", f"/autopilots/{ap['id']}", json={"issue_title_template": "Second"})
-    second = e.call("POST", f"/autopilots/{ap['id']}/trigger")
-    e.call("PATCH", f"/issues/{second['issue_id']}", json={"status": "blocked"})
-    assert e.runs(ap["id"])[0]["status"] == "failed" and e.runs(ap["id"])[0]["failure_reason"] == "issue blocked"
+    # 完成后任务再被标 blocked，运行不回头
+    e.call("PATCH", f"/issues/{first['issue_id']}", json={"status": "blocked"})
+    assert e.runs(ap["id"])[0]["status"] == "completed"
+
+    # 只标 blocked：不结算（不是失败，也不是完成）
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"issue_title_template": "Blocked only"})
+    blocked = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    e.call("PATCH", f"/issues/{blocked['issue_id']}", json={"status": "blocked"})
+    assert e.runs(ap["id"])[0]["status"] == "issue_created"
+
+    # 派发被取消后交付：不会再有任务结果，按任务状态完成
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"issue_title_template": "Cancelled dispatch"})
+    stopped = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    e.call("POST", f"/runs/{stopped['run_id']}/cancel")
+    e.call("PATCH", f"/issues/{stopped['issue_id']}", json={"status": "in_review"})
+    assert e.runs(ap["id"])[0]["status"] == "completed"
+
+    # 派发任务终态失败 → 运行失败，原因取任务上的报错
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"issue_title_template": "Crashed"})
+    crashed = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    with e.h.ctx.session() as s:
+        runs.fail(s, s.get(tm.TeamRun, crashed["run_id"]), "agent_error.unknown", "crashed hard")
+    assert e.runs(ap["id"])[0]["status"] == "failed" and e.runs(ap["id"])[0]["failure_reason"] == "crashed hard"
+
     # 任务运行失败：会自动重试时不动，最后一次失败才判失败
     e.call("PATCH", f"/autopilots/{ap['id']}", json={"issue_title_template": "Third"})
     third = e.call("POST", f"/autopilots/{ap['id']}/trigger")
@@ -281,13 +314,16 @@ def test_create_issue_run_follows_issue_and_task() -> None:
         runs.fail(s, s.get(tm.TeamRun, retry_id), "agent_error.unknown", "crashed")
     assert e.runs(ap["id"])[0]["status"] == "failed" and e.runs(ap["id"])[0]["failure_reason"] == "crashed"
     # 失败分类取任务上最后一次失败的运行（客户端用任务页同一套文案）；不是任务运行失败的没有分类
-    assert e.runs(ap["id"])[0]["failure_code"] == "agent_error.unknown"
-    assert e.runs(ap["id"])[1]["failure_code"] is None
-    # 列表「上次运行」带失败原因和任务；运行历史的「重试」用任务上最后失败的那次运行
+    history = e.runs(ap["id"])
+    assert history[0]["failure_code"] == "agent_error.unknown"
+    assert history[0]["retry_run_id"] == retry_id
+    # 还挂着的运行（只标过 blocked）没有失败分类，也没有可重试的任务运行
+    still_open = next(r for r in history if r["issue_id"] == blocked["issue_id"])
+    assert (still_open["status"], still_open["failure_code"], still_open["retry_run_id"]) == ("issue_created", None, None)
+    # 列表「上次运行」带失败原因和任务
     view = e.call("GET", f"/autopilots/{ap['id']}")
     assert (view["last_run_status"], view["last_run_failure_code"], view["last_run_issue_id"]) == (
         "failed", "agent_error.unknown", third["issue_id"])
-    assert e.runs(ap["id"])[0]["retry_run_id"] == retry_id and e.runs(ap["id"])[1]["retry_run_id"] is None
     # 重试后这次运行回到「已创建任务」，重试也失败才再判失败
     e.call("POST", f"/runs/{retry_id}/retry")
     reopened = e.runs(ap["id"])[0]
@@ -297,6 +333,43 @@ def test_create_issue_run_follows_issue_and_task() -> None:
         rerun = s.scalars(select(tm.TeamRun).where(tm.TeamRun.rerun_of_run_id == retry_id)).one()
         runs.fail(s, rerun, "agent_error.unknown", "again")
     assert e.runs(ap["id"])[0]["status"] == "failed" and e.runs(ap["id"])[0]["failure_reason"] == "again"
+
+
+def test_create_issue_run_ignores_tasks_outside_its_dispatch() -> None:
+    """MUL-8200：只有自动化自己的派发（和它的重试 / 重跑）结算运行；同一任务上 @ 出来的运行不算。"""
+    e = Env()
+    ap = e.autopilot()
+    runs = e.h.ctx.services["runs"]
+    first = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+
+    # 同一任务上被 @ 出来的另一个员工的运行失败：不影响这次自动化运行
+    other = e.employee(name="Guest")
+    with e.h.ctx.session() as s:
+        mention = runs.enqueue(s, employee_id=other, trigger_source="mention",
+                               issue_id=first["issue_id"])["run_id"]
+        runs.fail(s, s.get(tm.TeamRun, mention), "agent_error.unknown", "mention crashed")
+    assert e.runs(ap["id"])[0]["status"] == "issue_created"
+
+    # 派发任务自己跑完才算完成
+    with e.h.ctx.session() as s:
+        runs._set_status(s, s.get(tm.TeamRun, first["run_id"]), "completed")
+    assert e.runs(ap["id"])[0]["status"] == "completed"
+
+
+def test_create_issue_run_waits_for_pending_retry() -> None:
+    """MUL-8200：派发失败但还会自动重试时运行继续等；重试那次成功就完成，不再翻成失败。"""
+    e = Env()
+    ap = e.autopilot()
+    runs = e.h.ctx.services["runs"]
+    first = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    with e.h.ctx.session() as s:
+        retry = runs.fail(s, s.get(tm.TeamRun, first["run_id"]), "timeout", "first try timed out")
+        assert retry is not None
+        retry_id = retry.id
+    assert e.runs(ap["id"])[0]["status"] == "issue_created"
+    with e.h.ctx.session() as s:
+        runs._set_status(s, s.get(tm.TeamRun, retry_id), "completed")
+    assert e.runs(ap["id"])[0]["status"] == "completed"
 
 
 def test_retry_comes_back_to_run_history_and_list() -> None:

@@ -1078,6 +1078,7 @@ class AutopilotService:
             tm.TeamAutopilotRun.issue_id == issue_id, tm.TeamAutopilotRun.status.in_(OPEN_RUN)).limit(1)).first()
 
     def on_run_status_changed(self, session: Session, run: tm.TeamRun, prev_status: str | None = None, **_: Any) -> None:
+        """SyncRunFromTask（仅运行）/ SyncRunFromLinkedIssueTask（创建任务）。"""
         if prev_status is None and run.rerun_of_run_id and run.issue_id:
             self._reopen_for_rerun(session, run.issue_id)
             return
@@ -1090,17 +1091,54 @@ class AutopilotService:
                 self._finish(session, row, "completed" if run.status == "completed" else "failed",
                              None if run.status == "completed" else reason)
             return
-        if run.status != "failed" or not run.issue_id:  # SyncRunFromLinkedIssueTask（创建任务）
+        if not run.issue_id:  # SyncRunFromLinkedIssueTask（创建任务）
             return
         row = self._open_run_for_issue(session, run.issue_id)
         if row is None:
             return
-        retrying = (run.failure_reason in RETRYABLE and run.attempt < retry_ceiling(run.failure_reason, run.max_attempts)
-                    and run.kind != "autopilot")
-        others = session.scalar(select(func.count()).select_from(tm.TeamRun).where(
-            tm.TeamRun.issue_id == run.issue_id, tm.TeamRun.id != run.id, tm.TeamRun.status.in_(ACTIVE + PENDING)))
-        if not retrying and not others:
+        # 只认这次自动化自己的派发链（含自动重试）：同一任务上的 @mention、评论回复不说明自动化跑得怎么样
+        chain = self._dispatch_chain(session, row)
+        if not any(t.id == run.id for t in chain):
+            return
+        if run.status == "failed":
+            # 这条运行会自己重试（重试刚入队、或还在延迟里），或链上还有别的尝试在跑：等最后一次
+            retrying = (run.failure_reason in RETRYABLE and run.kind != "autopilot"
+                        and run.attempt < retry_ceiling(run.failure_reason, run.max_attempts))
+            if retrying or any(t.id != run.id and t.status in PENDING + ACTIVE for t in chain):
+                return
             self._finish(session, row, "failed", reason)
+            return
+        if run.status == "completed":
+            # 派发任务跑完了：这就是运行成功。之后的 blocked / cancelled 不再动它。
+            self._finish(session, row, "completed")
+
+    def _dispatch_chain(self, session: Session, row: tm.TeamAutopilotRun) -> list[tm.TeamRun]:
+        """这次运行自己的派发链：建任务时记下的那次运行，加上它的自动重试后代（按时间从旧到新）。
+
+        Multica loadDispatchChain。根缺失时（旧数据，或补派发发生在记录之前）退回到「执行者在这个任务上最早的那次
+        非重试运行」——执行者就是建任务时的数字员工 / 小队 leader，其他人被 @ 进来的运行永远不是根。
+        """
+        if not row.issue_id:
+            return []
+        tasks = list(session.scalars(select(tm.TeamRun).where(tm.TeamRun.issue_id == row.issue_id)
+                                     .order_by(tm.TeamRun.created_at, tm.TeamRun.id)))
+        root_id = row.run_id
+        if not root_id:
+            issue = session.get(tm.TeamIssue, row.issue_id)
+            emp_id = issue.assignee_id if issue is not None else None
+            if not emp_id:
+                return []
+            root = next((t for t in tasks if t.retry_of_run_id is None and t.employee_id == emp_id), None)
+            if root is None:
+                return []
+            root_id = root.id
+            row.run_id = root_id  # 记回去，后面的查询就稳定了
+        chain, seen = [], set()
+        for t in tasks:
+            if t.id == root_id or (t.retry_of_run_id and t.retry_of_run_id in seen) or (t.rerun_of_run_id and t.rerun_of_run_id in seen):
+                seen.add(t.id)
+                chain.append(t)
+        return chain
 
     def _reopen_for_rerun(self, session: Session, issue_id: str) -> None:
         """有人在任务页或运行历史里点「重试」：这次失败的运行回到「已创建任务」，成败照重试的结果再算，
@@ -1116,7 +1154,16 @@ class AutopilotService:
             _touch(session, ap)
 
     def on_issue_updated(self, session: Session, issue: tm.TeamIssue, changes: set[str] | None = None, **_: Any) -> None:
-        """SyncRunFromIssue：done / in_review → 完成；cancelled / blocked → 失败。自定义状态只认终态语义。"""
+        """SyncRunFromIssue：只有「没人会再被派发」时才按任务状态结算（MUL-8200）。
+
+        create_issue 运行跟的是自动化自己的执行，不是任务的业务结论：派发任务顺利跑完，这次运行就算完成。所以
+        ``blocked`` 不再是失败 —— 评审把任务标成受阻是正常结果，不是自动化出错，算成失败还会推高失败率触发自动
+        暂停。这里只剩两种任务状态会结算还在跑的运行：
+
+        - ``done`` / ``in_review``：东西交付了。派发任务还在飞（或还没入队）时等着，由任务结果决定；任务已终态就
+          用它的成败。只有不会再有派发的任务（改派给人、或派发被取消）才直接用任务状态完成。
+        - ``cancelled``：任务在任何任务跑完前就被取消了，运行跟着失败，免得一直挂着。
+        """
         if issue.origin_type != "autopilot" or "status" not in (changes or set()):
             return
         row = self._open_run_for_issue(session, issue.id)
@@ -1124,8 +1171,23 @@ class AutopilotService:
             return
         status = effective_status(session, issue.space_id, issue.status)
         if status in ("done", "in_review"):
+            chain = self._dispatch_chain(session, row)
+            if any(t.status in PENDING + ACTIVE for t in chain):
+                return  # 派发还在飞（多半是数字员工自己中途标的），等任务结果
+            if chain:
+                last = chain[-1]
+                if last.status == "completed":
+                    self._finish(session, row, "completed")
+                elif last.status == "failed":
+                    self._finish(session, row, "failed", _task_failure_reason(last))
+                else:
+                    # 派发被取消了：不会再有任务结果，按任务状态完成
+                    self._finish(session, row, "completed")
+                return
+            if issue.assignee_type in (ACTOR_EMPLOYEE, ACTOR_SQUAD):
+                return  # 还没派发出来（建任务早于入队）或正在补派发，等它的结果
             self._finish(session, row, "completed")
-        elif status in ("cancelled", "blocked"):
+        elif status == "cancelled":
             self._finish(session, row, "failed", f"issue {issue.status}")
 
     # ------------------------------------------------------------------
@@ -1404,6 +1466,11 @@ def _member_ref(session: Session, space_id: str, ref: str) -> str:
     if len(hits) == 1:
         return hits[0]
     raise TeamNotFound(f"member not found: {ref}", "team_member_not_found")
+
+
+def _task_failure_reason(run: tm.TeamRun) -> str:
+    """任务运行上的失败原因（Multica taskFailureReasonForAutopilotRun）。"""
+    return ((run.error or "").strip() or (run.failure_reason or "").strip() or "task failed")[:256]
 
 
 def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
