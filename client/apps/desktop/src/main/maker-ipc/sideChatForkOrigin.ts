@@ -12,9 +12,23 @@
  *
  * 两边共享同一条不变量:**要么真分叉、要么不动**。一旦 resume 了宿主却没成功 fork,
  * 辅助对话的消息会写进主任务转录 —— 不可逆。
+ *
+ * 另一条不变量:**两边引擎必须相同**。宿主的转录标识是它自己引擎的 id(Claude 是
+ * resume uuid,Codex 是 threadId),换引擎后拿它去做另一种引擎的分叉原语必失败 ——
+ * 辅助对话切成 Codex 后发第一条消息,Claude uuid 会被当成 threadId 交给 `thread/fork`,
+ * 节点上没有这条 rollout,整条会话卡在 `no rollout found`(2026-11-02 实报)。
  */
 
 import { claudeResumeSessionId } from '../../shared/awbProfile.js';
+import { normalizeDbAgentKind } from '../../shared/agentKindConversion.js';
+
+/**
+ * 引擎比对口径:统一落到 DB 形态('cc' | 'codex' | 'pi')。
+ * 缺省成 'cc' 与 sessions 表 default 一致 —— 老会话行没有 agent_kind 时就是 Claude。
+ */
+function normalizeEngine(kind: string | null | undefined): 'cc' | 'codex' | 'pi' {
+  return normalizeDbAgentKind(kind);
+}
 
 /** createOpts 里本模块唯一会碰的字段。结构型别,不绑具体 CreateOpts 定义。 */
 export interface SideChatForkTarget {
@@ -27,8 +41,9 @@ export interface SideChatForkRow {
   parentSessionId?: string | null;
   sdkSessionId?: string | null;
   /**
-   * 宿主引擎。'codex' 走 tail-turn 分叉,其余(含缺省)走 Claude 的 uuid 锚点分叉。
-   * 缺省成 Claude 是为了向后兼容既有调用点与测试(历史上只有 Claude 走这条)。
+   * 本会话自己的引擎。'codex' 走 tail-turn 分叉,其余(含缺省)走 Claude 的 uuid
+   * 锚点分叉。缺省成 Claude 是为了向后兼容既有调用点与测试(历史上只有 Claude 走
+   * 这条)。它决定分叉原语,也必须与宿主引擎一致 —— 见 applySideChatForkOrigin。
    */
   agentKind?: string | null;
   /** 在宿主会话的哪条消息处分叉(messages.client_id)。空 = 从最新处。 */
@@ -105,6 +120,21 @@ export function withSideChatForkOrigin(
   return { ...(vendorOptions ?? {}), forkFromSdkSessionId };
 }
 
+/** 宿主会话的转录标识 + 它属于哪个引擎(DB 侧形态:'cc' | 'codex' | 'pi')。 */
+export interface HostResumeTarget {
+  resumeId: string;
+  /** 宿主的 DB agentKind。真实主任务恒有值;读不到时按未知处理,不分叉。 */
+  agentKind?: string | null;
+}
+
+/** 本次分叉的处置结果,供调用方留日志(静默跳过会让同类故障无从排查)。 */
+export interface SideChatForkOutcome {
+  forkFrom?: string;
+  skipped?: 'not-applicable' | 'host-transcript-missing' | 'engine-mismatch';
+  /** 跳过时的宿主引擎,便于对照本会话引擎。 */
+  hostAgentKind?: string | null;
+}
+
 /**
  * 把分叉来源写进 createOpts。宿主没有可用转录(从没跑过)时什么都不做 —— 侧边
  * 对话照常以空白会话起,比拿一个坏 resume id 去 spawn 要好。
@@ -113,7 +143,7 @@ export async function applySideChatForkOrigin(
   row: SideChatForkRow,
   co: SideChatForkTarget,
   deps: {
-    resolveHostResumeId: (hostSessionId: string) => Promise<string | undefined>;
+    resolveHostResumeId: (hostSessionId: string) => Promise<HostResumeTarget | undefined>;
     /** 读宿主会话的消息(时间正序),用于定位分叉锚点。没有分叉点时不会被调用。 */
     loadHostMessages?: (hostSessionId: string) => Promise<readonly HostTranscriptMessage[]>;
     /**
@@ -126,22 +156,29 @@ export async function applySideChatForkOrigin(
       forkAtMessageClientId: string,
     ) => Promise<number | undefined>;
   },
-): Promise<void> {
-  if (!shouldForkFromHostSession(row)) return;
+): Promise<SideChatForkOutcome> {
+  if (!shouldForkFromHostSession(row)) return { skipped: 'not-applicable' };
   const hostSessionId = row.parentSessionId as string;
-  const hostResumeId = await deps.resolveHostResumeId(hostSessionId);
-  if (!hostResumeId) return;
+  const host = await deps.resolveHostResumeId(hostSessionId);
+  if (!host?.resumeId) return { skipped: 'host-transcript-missing' };
+  // 宿主的转录标识只有它自己那个引擎认得:换过引擎(辅助对话切 Claude↔Codex)后
+  // 拿着宿主 id 去做新引擎的分叉原语,必然在节点侧找不到对应的原生会话。
+  // 上下文由切换事务的交接文本承接,这里不再分叉。
+  if (normalizeEngine(host.agentKind) !== normalizeEngine(row.agentKind)) {
+    return { skipped: 'engine-mismatch', hostAgentKind: host.agentKind ?? null };
+  }
+  const hostResumeId = host.resumeId;
 
   if (row.agentKind === 'codex') {
     // Codex:分叉原语是 forkFrom(宿主 threadId) + 要裁掉的尾部 turn 数。桌面这边
     // 只算 tail-turn;真正的原生 turn 边界 thread/fork 在 agent.startSession 里做。
     co.vendorOptions = withSideChatForkOrigin(co.vendorOptions, hostResumeId);
     // 没指定分叉点(从最新处)时不传 turn 数 —— agent 侧默认裁 0 个,即 fork 到最新。
-    if (!row.forkedAtMessageId || !deps.resolveCodexForkTailTurns) return;
+    if (!row.forkedAtMessageId || !deps.resolveCodexForkTailTurns) return { forkFrom: hostResumeId };
     const tailTurns = await deps.resolveCodexForkTailTurns(hostSessionId, row.forkedAtMessageId);
-    if (tailTurns === undefined) return;
+    if (tailTurns === undefined) return { forkFrom: hostResumeId };
     co.vendorOptions = { ...co.vendorOptions, forkTailTurnsToDrop: tailTurns };
-    return;
+    return { forkFrom: hostResumeId };
   }
 
   // Claude:forkFrom + uuid 锚点(见文件头)。
@@ -149,10 +186,11 @@ export async function applySideChatForkOrigin(
 
   // 从某条消息处分叉:再给一个锚点。锚点定不出来就退回"从最新处",
   // 上一行的 forkFromSdkSessionId 已经保证了上下文本身不会丢。
-  if (!row.forkedAtMessageId || !deps.loadHostMessages) return;
+  if (!row.forkedAtMessageId || !deps.loadHostMessages) return { forkFrom: hostResumeId };
   const anchor = resolveForkAnchorUuid(
     await deps.loadHostMessages(hostSessionId),
     row.forkedAtMessageId,
   );
   if (anchor) co.vendorOptions = { ...co.vendorOptions, resumeSessionAt: anchor };
+  return { forkFrom: hostResumeId };
 }

@@ -112,7 +112,7 @@ describe('applySideChatForkOrigin', () => {
       { parentSessionId: 'host-1', sdkSessionId: null, forkedAtMessageId: 'm3' },
       co,
       {
-        resolveHostResumeId: async () => 'host-sdk-id',
+        resolveHostResumeId: async () => ({ resumeId: 'host-sdk-id', agentKind: 'cc' }),
         loadHostMessages: async () => [
           { clientId: 'm1', role: 'user' },
           { clientId: 'm2', role: 'assistant', uuid: 'u2' },
@@ -129,7 +129,7 @@ describe('applySideChatForkOrigin', () => {
 
   it('宿主有转录：写进 createOpts', async () => {
     const co: { vendorOptions?: Record<string, unknown> } = {};
-    await applySideChatForkOrigin(row, co, { resolveHostResumeId: async () => 'host-sdk-id' });
+    await applySideChatForkOrigin(row, co, { resolveHostResumeId: async () => ({ resumeId: 'host-sdk-id', agentKind: 'cc' }) });
 
     expect(co.vendorOptions).toEqual({ forkFromSdkSessionId: 'host-sdk-id' });
   });
@@ -143,7 +143,7 @@ describe('applySideChatForkOrigin', () => {
   });
 
   it('不该分叉时连宿主都不去查', async () => {
-    const resolveHostResumeId = vi.fn(async () => 'host-sdk-id');
+    const resolveHostResumeId = vi.fn(async () => ({ resumeId: 'host-sdk-id', agentKind: 'cc' }));
     const co: { vendorOptions?: Record<string, unknown> } = {};
     await applySideChatForkOrigin({ ...row, sdkSessionId: 'own-sdk' }, co, {
       resolveHostResumeId,
@@ -156,7 +156,7 @@ describe('applySideChatForkOrigin', () => {
   it('指定了分叉点：连锚点一起写进去', async () => {
     const co: { vendorOptions?: Record<string, unknown> } = {};
     await applySideChatForkOrigin({ ...row, forkedAtMessageId: 'm3' }, co, {
-      resolveHostResumeId: async () => 'host-sdk-id',
+      resolveHostResumeId: async () => ({ resumeId: 'host-sdk-id', agentKind: 'cc' }),
       loadHostMessages: async () => [
         { clientId: 'm1', role: 'user' },
         { clientId: 'm2', role: 'assistant', uuid: 'u2' },
@@ -173,7 +173,7 @@ describe('applySideChatForkOrigin', () => {
   it('锚点定不出来：退回从最新处分叉，上下文本身不丢', async () => {
     const co: { vendorOptions?: Record<string, unknown> } = {};
     await applySideChatForkOrigin({ ...row, forkedAtMessageId: 'm1' }, co, {
-      resolveHostResumeId: async () => 'host-sdk-id',
+      resolveHostResumeId: async () => ({ resumeId: 'host-sdk-id', agentKind: 'cc' }),
       loadHostMessages: async () => [{ clientId: 'm1', role: 'user' }],
     });
 
@@ -184,7 +184,7 @@ describe('applySideChatForkOrigin', () => {
     const loadHostMessages = vi.fn(async () => []);
     const co: { vendorOptions?: Record<string, unknown> } = {};
     await applySideChatForkOrigin(row, co, {
-      resolveHostResumeId: async () => 'host-sdk-id',
+      resolveHostResumeId: async () => ({ resumeId: 'host-sdk-id', agentKind: 'cc' }),
       loadHostMessages,
     });
 
@@ -197,7 +197,7 @@ describe('applySideChatForkOrigin', () => {
     it('写 forkFromSdkSessionId + forkTailTurnsToDrop，不写 resumeSessionAt', async () => {
       const co: { vendorOptions?: Record<string, unknown> } = {};
       await applySideChatForkOrigin({ ...codexRow, forkedAtMessageId: 'm3' }, co, {
-        resolveHostResumeId: async () => 'host-thread-id',
+        resolveHostResumeId: async () => ({ resumeId: 'host-thread-id', agentKind: 'codex' }),
         // Codex 不该走 uuid 锚点这条路。
         loadHostMessages: async () => {
           throw new Error('codex 分支不应读宿主消息算 uuid 锚点');
@@ -219,7 +219,7 @@ describe('applySideChatForkOrigin', () => {
       const resolveCodexForkTailTurns = vi.fn(async () => 5);
       const co: { vendorOptions?: Record<string, unknown> } = {};
       await applySideChatForkOrigin(codexRow, co, {
-        resolveHostResumeId: async () => 'host-thread-id',
+        resolveHostResumeId: async () => ({ resumeId: 'host-thread-id', agentKind: 'codex' }),
         resolveCodexForkTailTurns,
       });
 
@@ -235,6 +235,53 @@ describe('applySideChatForkOrigin', () => {
       });
 
       expect(co.vendorOptions).toBeUndefined();
+    });
+  });
+
+  describe('辅助对话换过引擎：不分叉', () => {
+    // 2026-11-02 实报：辅助对话从 Claude 切到 Codex 后发第一条消息，宿主的 Claude
+    // uuid 被当成 threadId 交给 `thread/fork`，节点上没这条 rollout →
+    // LAZY_CREATE_FAILED: codex app-server thread/fork error -32600: no rollout found。
+    // 切换事务已经生成交接文本，此时再分叉还会把同一段上下文叠一遍。
+    it('Claude 宿主 + Codex 辅助对话：不写 vendorOptions，也不去算 tail-turn', async () => {
+      const resolveCodexForkTailTurns = vi.fn(async () => 2);
+      const loadHostMessages = vi.fn(async () => []);
+      const co: { vendorOptions?: Record<string, unknown> } = {};
+      const outcome = await applySideChatForkOrigin(
+        { ...row, agentKind: 'codex', forkedAtMessageId: 'm3' },
+        co,
+        {
+          resolveHostResumeId: async () => ({ resumeId: 'claude-uuid', agentKind: 'cc' }),
+          loadHostMessages,
+          resolveCodexForkTailTurns,
+        },
+      );
+
+      expect(co.vendorOptions).toBeUndefined();
+      expect(resolveCodexForkTailTurns).not.toHaveBeenCalled();
+      expect(loadHostMessages).not.toHaveBeenCalled();
+      expect(outcome).toEqual({ skipped: 'engine-mismatch', hostAgentKind: 'cc' });
+    });
+
+    it('Codex 宿主 + Claude 辅助对话：同理不分叉（反向同一个病）', async () => {
+      const co: { vendorOptions?: Record<string, unknown> } = {};
+      const outcome = await applySideChatForkOrigin(row, co, {
+        resolveHostResumeId: async () => ({ resumeId: 'codex-thread-id', agentKind: 'codex' }),
+        loadHostMessages: async () => [{ clientId: 'm3', role: 'user' }],
+      });
+
+      expect(co.vendorOptions).toBeUndefined();
+      expect(outcome).toEqual({ skipped: 'engine-mismatch', hostAgentKind: 'codex' });
+    });
+
+    it('引擎一致时照常分叉', async () => {
+      const co: { vendorOptions?: Record<string, unknown> } = {};
+      const outcome = await applySideChatForkOrigin(row, co, {
+        resolveHostResumeId: async () => ({ resumeId: 'claude-uuid', agentKind: 'cc' }),
+      });
+
+      expect(co.vendorOptions).toEqual({ forkFromSdkSessionId: 'claude-uuid' });
+      expect(outcome).toEqual({ forkFrom: 'claude-uuid' });
     });
   });
 });

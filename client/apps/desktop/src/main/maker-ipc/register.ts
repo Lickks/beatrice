@@ -9169,7 +9169,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       // 辅助对话首启:让跑在 Server 上的 agent 从宿主任务的转录分叉出自己的一条。
       // 放在 resume 校正之后 —— 两者都以 DB 行为真源,顺序上先定自己的 resume,
       // 再决定要不要改成"分叉宿主"。
-      await applySideChatForkOrigin(row, co, {
+      const sideChatFork = await applySideChatForkOrigin(row, co, {
         resolveHostResumeId: async (hostSessionId) => {
           const [host] = await db
             .select({
@@ -9184,24 +9184,29 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           if (!host) return undefined;
           // 两个引擎的"宿主转录标识"不同:Claude 是 `--resume` uuid,Codex 是 threadId。
           // 必须按宿主的 agentKind 取,否则 codex 宿主会被拿去当 Claude 转录解析。
+          // 宿主的 agentKind 一并返回:辅助对话可能已经换了引擎,那种情况下这个 id
+          // 对不上本会话的分叉原语,调用方据此放弃分叉。
           const hostIsCodex = host.agentKind === 'codex';
           // 与上面同一条判据:宿主是 ssh:// 项目时,它的 resume 标识同样只在
           // Server 上,按 host id 判会让辅助对话分叉不到宿主转录(静默开白板)。
-          if (isAwbBackedSession(host.workingDir, host.remoteHostId)) {
-            const { resolveAwbClaudeResumeId, resolveAwbCodexResumeId } =
-              await import('../awb/chatTransport.js');
-            const hostWorkdir =
-              reconstructSshProjectWorkingDir(host.workingDir, host.remoteHostId) ??
-              host.workingDir;
-            return hostIsCodex
-              ? resolveAwbCodexResumeId(hostSessionId, hostWorkdir, host.sdkSessionId)
-              : resolveAwbClaudeResumeId(hostSessionId, hostWorkdir, host.sdkSessionId);
-          }
-          // 本机宿主:Claude 走 claudeResumeSessionId 过滤(剔掉 awb:/占位串);
-          // Codex 的 threadId 直接取,不能用 Claude 那套过滤(它是为 uuid 形态写的)。
-          return hostIsCodex
-            ? (host.sdkSessionId ?? undefined)
-            : claudeResumeSessionId(host.sdkSessionId);
+          const resumeId = isAwbBackedSession(host.workingDir, host.remoteHostId)
+            ? await (async () => {
+                const { resolveAwbClaudeResumeId, resolveAwbCodexResumeId } =
+                  await import('../awb/chatTransport.js');
+                const hostWorkdir =
+                  reconstructSshProjectWorkingDir(host.workingDir, host.remoteHostId) ??
+                  host.workingDir;
+                return hostIsCodex
+                  ? resolveAwbCodexResumeId(hostSessionId, hostWorkdir, host.sdkSessionId)
+                  : resolveAwbClaudeResumeId(hostSessionId, hostWorkdir, host.sdkSessionId);
+              })()
+            // 本机宿主:Claude 走 claudeResumeSessionId 过滤(剔掉 awb:/占位串);
+            // Codex 的 threadId 直接取,不能用 Claude 那套过滤(它是为 uuid 形态写的)。
+            : hostIsCodex
+              ? (host.sdkSessionId ?? undefined)
+              : claudeResumeSessionId(host.sdkSessionId);
+          if (!resumeId) return undefined;
+          return { resumeId, agentKind: host.agentKind };
         },
         loadHostMessages: async (hostSessionId) => {
           const rows = await db
@@ -9240,6 +9245,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         parentSessionId: row.parentSessionId,
         forkedAtMessageId: row.forkedAtMessageId,
         agentKind: row.agentKind,
+        skipped: sideChatFork.skipped ?? null,
+        hostAgentKind: sideChatFork.hostAgentKind ?? null,
         vendorOptions: co.vendorOptions ? Object.keys(co.vendorOptions) : null,
       });
     } catch (error) {
