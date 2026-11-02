@@ -334,7 +334,7 @@ test(acc.case('D-665', '对话输入框粘贴超过 4000 字：变成 pasted-tex
   assert.equal(await input.textContent(), '', '长文本还留在了输入框里');
 });
 
-test(acc.case('D-1966', '对话：只挂附件、正文留空也能发送；空框粘贴超长文本折成 pasted-text.txt 后同样能发；正文和附件都没有时发送钮不可用'), async () => {
+test(acc.case('D-1968', '对话：只挂附件、正文留空也能发送；空框粘贴超长文本折成 pasted-text.txt 后同样能发；正文和附件都没有时发送钮不可用'), async () => {
   const { space, emp } = await spaceWithEmployee();
   const chat = await openChat(space, emp, accName('att-only'));
   const composer = page.locator('[data-chat-composer]');
@@ -374,7 +374,7 @@ test(acc.case('D-1966', '对话：只挂附件、正文留空也能发送；空�
   }, '服务端没有收到长粘贴折成的附件消息');
 });
 
-test(acc.case('D-1967', '对话：一轮还没产出内容就停止 → 那条消息从对话里撤回，正文和附件一起回到输入框；切走再回来也能取回'), async () => {
+test(acc.case('D-1969', '对话：一轮还没产出内容就停止 → 那条消息从对话里撤回，正文和附件一起回到输入框；切走再回来也能取回'), async () => {
   const { space, emp } = await spaceWithEmployee();
   const chat = await openChat(space, emp, accName('stop-restore'));
   const blob = await uploadBlob(space, 'acc-restore.txt');
@@ -403,7 +403,7 @@ test(acc.case('D-1967', '对话：一轮还没产出内容就停止 → 那条�
   }, '停止未产出的一轮后，那条消息不该留在对话里');
 });
 
-test(acc.case('D-1968', '对话：编辑排队消息把正文和附件一起放回输入框；「全部清空」只撤掉队列、不把附件塞进输入框'), async () => {
+test(acc.case('D-1970', '对话：编辑排队消息把正文和附件一起放回输入框；「全部清空」只撤掉队列、不把附件塞进输入框'), async () => {
   const { space, emp } = await spaceWithEmployee();
   const chat = await openChat(space, emp, accName('queue-edit'));
   const first = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: 'acc 先运行 `sleep 60`，结束后只回复 OK' } });
