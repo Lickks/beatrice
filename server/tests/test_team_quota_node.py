@@ -22,10 +22,12 @@ def _runner() -> TeamRunner:
 
 def test_window_exhausted_is_its_own_reason_with_resets_at(monkeypatch) -> None:
     def deny(op, store):  # noqa: ANN001
-        raise token_quota.TokenQuotaError("本档 token 额度已用完（120 / 100），15:00 重置，请等待额度重置或联系管理员调整上限")
+        raise token_quota.TokenQuotaError(
+            "本档 token 额度已用完（120 / 100），15:00 重置，请等待额度重置或联系管理员调整上限",
+            resets_at=RESETS_AT,
+        )
 
     monkeypatch.setattr(token_quota, "ensure_can_send", deny)
-    monkeypatch.setattr(token_quota, "current_window", lambda snapshot=None: ("2026-10-26T10:00:00+08:00", RESETS_AT))
     with pytest.raises(EngineError) as info:
         _runner().ensure_quota(SimpleNamespace(id="op_1"))
     assert info.value.reason == "quota.window_exhausted"
@@ -36,10 +38,10 @@ def test_window_exhausted_is_its_own_reason_with_resets_at(monkeypatch) -> None:
     assert "provider_quota_limit" not in str(info.value)
 
 
-def test_rolling_window_has_no_resets_at(monkeypatch) -> None:
+def test_exhausted_without_reset_time_has_no_tail(monkeypatch) -> None:
+    """报错自己没带重置时刻时尾巴不带 resets_at（额度已用完但窗口边界不明）。"""
     monkeypatch.setattr(token_quota, "ensure_can_send",
                         lambda op, store: (_ for _ in ()).throw(token_quota.TokenQuotaError("used up")))
-    monkeypatch.setattr(token_quota, "current_window", lambda snapshot=None: ("2026-10-26T10:00:00+08:00", None))
     with pytest.raises(EngineError) as info:
         _runner().ensure_quota(SimpleNamespace(id="op_1"))
     assert info.value.reason == "quota.window_exhausted"

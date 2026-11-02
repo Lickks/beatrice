@@ -78,10 +78,10 @@ def _parse(ts: str | None) -> datetime | None:
 
 
 def _same_window(prev: str | None, cur: str) -> bool:
-    """同一窗口：起点相差不到 5 小时。对齐窗口相邻两档正好差 5 小时；滚动窗口（起点 = 现在 - 5h）
-    也就是告警后 5 小时内不再提醒。"""
+    """同一窗口：起点逐字相同。窗口是固定起点的（跟订阅档，或这个人的首次使用时刻），
+    相邻两档的起点至少差 5 小时，所以按相等判断就够，不需要容差。"""
     a, b = _parse(prev), _parse(cur)
-    return bool(a and b) and abs(b - a) < WINDOW  # type: ignore[operator]
+    return bool(a and b and a == b)
 
 
 def _hhmm(resets_at: str | None) -> str:
@@ -153,9 +153,11 @@ class QuotaAlerts:
                 return
             if error is not None:
                 resets_at = q["resets_at"] or parse_resets_at(error)
+                # 窗口起点 = 恢复时刻 - 5 小时：节点取不到时只能从报错尾巴倒推，倒推不出来
+                # 就没法判断「是不是同一档」，宁可不发也不重复打扰。
                 window_start = q["window_start"] or (
                     (_parse(resets_at) - WINDOW).isoformat(timespec="seconds") if _parse(resets_at)
-                    else (datetime.now(_TZ) - WINDOW).isoformat(timespec="seconds"))
+                    else None)
                 alert(session, self.ctx, emp, kind="exhausted", window_start=window_start, resets_at=resets_at,
                       used_pct=q["used_pct"])
             elif q["used_pct"] is not None and q["used_pct"] >= WARN_PCT:

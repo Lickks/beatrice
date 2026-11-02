@@ -1545,11 +1545,13 @@ class ControlPlaneService:
         额度存在账号归属的那台执行节点上（CP 只存平台默认值），所以按节点扇出。
         逐台失败不影响其余：一台离线不该让整张额度表打不开。还没下发到节点的账号
         照样列出来，只是没有覆盖值也没有用量。
+
+        窗口是按行的：每个账号跟自己的订阅档，或者跟自己的首次使用时刻，没有全表
+        共用的那个重置点。
         """
         users = self.store.list_users()
         by_node: dict[str, dict[str, Any]] = {}
         errors: list[dict[str, str]] = []
-        resets_at: int | None = None
         for node in self._nodes_for_aggregation():
             node_id = str(node.get("id") or "")
             if not node_id:
@@ -1561,7 +1563,6 @@ class ControlPlaneService:
                     {"node_id": node_id, "node_name": str(node.get("name") or node_id), "error": str(error)}
                 )
                 continue
-            resets_at = resets_at or result.get("resets_at")
             for row in result.get("operators") or []:
                 if isinstance(row, dict) and row.get("name"):
                     by_node.setdefault(node_id, {})[str(row["name"])] = row
@@ -1582,10 +1583,11 @@ class ControlPlaneService:
                     "token_quota_limit": (node_row or {}).get("token_quota_limit"),
                     "token_quota_used": (node_row or {}).get("token_quota_used") or 0,
                     "token_quota_used_percent": (node_row or {}).get("token_quota_used_percent"),
+                    "token_quota_resets_at": (node_row or {}).get("token_quota_resets_at"),
                 }
             )
         rows.sort(key=lambda r: (-(r["token_quota_used_percent"] or 0), -r["token_quota_used"], r["username"]))
-        return {"operators": rows, "resets_at": resets_at, "errors": errors}
+        return {"operators": rows, "errors": errors}
 
     def usage_overview(
         self, params: dict[str, Any], fetch_usage: Callable[[str, str, str], Any]

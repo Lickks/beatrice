@@ -646,11 +646,12 @@ export type TokenQuotaRow = {
   token_quota_limit?: number | null;
   token_quota_used: number;
   token_quota_used_percent?: number | null;
+  /** 本档重置时刻（epoch 秒）；这一段还没用过、也没有订阅档时为空 */
+  token_quota_resets_at?: number | null;
 };
 
 export type TokenQuotaList = {
   operators: TokenQuotaRow[];
-  resets_at?: number | null;
   errors?: Array<{ node_id: string; node_name?: string; error: string }>;
 };
 

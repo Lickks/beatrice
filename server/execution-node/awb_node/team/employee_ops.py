@@ -97,7 +97,7 @@ def admin_handlers(node_ops: Any) -> dict[str, Callable[[dict[str, Any]], Any]]:
             "used": status["used"],
             "utilization": status["utilization"],
             "window_start": status["windowStart"],
-            # 滚动窗口（订阅快照里没有重置点）时为 None
+            # 这一段还没用过（没有活动窗口，订阅档也给不出）时为 None
             "resets_at": datetime.fromtimestamp(resets_at, token_quota._TZ).isoformat(timespec="seconds")  # noqa: SLF001
             if resets_at else None,
         }

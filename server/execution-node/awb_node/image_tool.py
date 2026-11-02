@@ -205,7 +205,7 @@ def generate(
     tokens = QUOTA_TOKENS_PER_IMAGE * len(results)
     try:
         store.record_usage(current, output_tokens=tokens, model=IMAGE_MODEL, session_id=sess_id)
-        token_quota.record(current, store, tokens=tokens, window_start=token_quota.current_window()[0])
+        token_quota.record(current, tokens=tokens)
     except Exception:  # noqa: BLE001 —— 图已经出了，记账失败不让这次调用失败
         log.exception("image usage record failed: operator=%s session=%s", current.id, sess_id)
     return {"images": results}

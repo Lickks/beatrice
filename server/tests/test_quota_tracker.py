@@ -1,7 +1,7 @@
 """A3：Node 唯一 quota tracker（内存态桶 + singleflight 冷加载，零 MySQL 依赖）。
 
-判定稳态只读进程内桶做比较（零 SQL）；冷加载（桶缺失 / 窗口翻转 / 额度修改）
-才各做一次窗口 SUM；记账提交后 ``record()`` 条件增量并入。桶状态经
+判定稳态只读进程内桶做比较（零 SQL）；冷加载（桶缺失 / 窗口过期 / 订阅翻档）
+才做一次窗口 SUM；记账提交后 ``record()`` 增量并入。桶状态经
 ``platform_settings``（``usage.send_bucket.<operator_id>``）写穿持久化，
 重启 / 迁移走冷加载重建。
 """
@@ -113,6 +113,23 @@ def test_并发首次判定只做一次冷加载() -> None:
     assert len(usage.calls) == 1
 
 
+def _stale_window(op: Operator, *, used: int) -> Any:
+    """把持久层与内存里的桶都换成已经过期的一档（模拟闲置跨过重置点）。"""
+    import time
+
+    from awb_common.quota.token import _BUCKET_LOCK, _BUCKETS, _Bucket
+
+    stale = _Bucket(
+        window_start=token_mod._iso(time.time() - token_mod.WINDOW_SEC - 60),
+        used=used,
+        limit_ref=1000,
+    )
+    platset._write(token_mod.bucket_key(op.id), dict(stale.__dict__), actor="test")
+    with _BUCKET_LOCK:
+        _BUCKETS[op.id] = stale
+    return stale
+
+
 def test_提交后下一判定即拒绝() -> None:
     """A3 mutation 判据：提交后下一 send 即拒绝。
 
@@ -123,9 +140,8 @@ def test_提交后下一判定即拒绝() -> None:
 
     token_mod.ensure_can_send(op, usage)  # 冷加载 used=0
     assert len(usage.calls) == 1
-    window_start, _ = token_mod.current_window()
 
-    token_mod.record(op, usage, tokens=1000, window_start=window_start)
+    token_mod.record(op, tokens=1000)
 
     calls_before = len(usage.calls)
     with pytest.raises(token_mod.TokenQuotaError) as err:
@@ -133,47 +149,48 @@ def test_提交后下一判定即拒绝() -> None:
     assert err.value.code == "token_quota_exceeded"
     assert len(usage.calls) == calls_before, "拒绝路径不得再做窗口 SUM"
 
-    # record 前的轮次窗口对不上时增量被丢弃（下一判定冷加载重新 SUM，不双算）。
-    token_mod.record(op, usage, tokens=999999, window_start="2020-01-01T00:00:00+08:00")
-    with pytest.raises(token_mod.TokenQuotaError):
-        token_mod.ensure_can_send(op, usage)
+    # 桶换成过期窗口后记账丢弃（下一判定按这一次使用开新档，不双算）。
+    _stale_window(op, used=0)
+    token_mod.record(op, tokens=999999)
+    assert token_mod.status(op, usage)["windowStart"] is None
 
 
-def test_窗口翻转后重新SUM() -> None:
-    """桶记旧窗口：窗口翻转后（起点不一致）旧桶作废，对新窗口重新 SUM 一次。"""
+def test_窗口过期后重新SUM() -> None:
+    """桶记旧窗口：过期后（结束点已过）旧桶作废，按这一次使用开新档并 SUM 一次。"""
     usage_old = _FakeUsageStore(999)
     op = _op()
     token_mod.ensure_can_send(op, usage_old)  # 旧窗口桶建立
     assert len(usage_old.calls) == 1
 
-    # 手工把持久层与内存桶都改成旧窗口起点。
-    from awb_common.quota.token import _BUCKET_LOCK, _BUCKETS, _Bucket
-
-    stale = _Bucket(window_start="2020-01-01T00:00:00+08:00", used=999, limit_ref=1000)
-    platset._write(token_mod.bucket_key(op.id), dict(stale.__dict__), actor="test")
-    with _BUCKET_LOCK:
-        _BUCKETS[op.id] = stale
+    stale = _stale_window(op, used=999)
 
     usage_new = _FakeUsageStore(42)
     token_mod.ensure_can_send(op, usage_new)
-    assert len(usage_new.calls) == 1, "翻转后对新窗口重新 SUM 恰一次"
+    assert len(usage_new.calls) == 1, "过期后对新窗口重新 SUM 恰一次"
     rebuilt = token_mod._load_bucket(op.id)
     assert rebuilt is not None
-    assert rebuilt.window_start == token_mod.current_window()[0]
+    assert rebuilt.window_start != stale.window_start
     assert rebuilt.used == 42
 
 
-def test_额度修改后桶作废重建() -> None:
-    """resolved_limit 变化（个人覆盖被改）时旧桶作废，按新上限重建。"""
+def test_额度修改后保留窗口与用量() -> None:
+    """上限被改时**不**重建窗口：起点和已用量都留着，只换基准。
+
+    改额度不是新一档；把起点推到现在会让用户已经烧掉的用量凭空清零。
+    """
     usage = _FakeUsageStore(500)
     op = _op()
     token_mod.ensure_can_send(op, usage)  # limit=1000 桶建立
+    before = token_mod._load_bucket(op.id)
 
     op_limited = _op(token_quota_5h=600)
-    token_mod.ensure_can_send(op_limited, usage)  # limit_ref 不同 → 重建
-    assert len(usage.calls) == 2
+    token_mod.ensure_can_send(op_limited, usage)
+    assert len(usage.calls) == 1, "改上限不该再 SUM 一次"
     rebuilt = token_mod._load_bucket(op.id)
-    assert rebuilt is not None and rebuilt.limit_ref == 600
+    assert rebuilt is not None
+    assert rebuilt.limit_ref == 600
+    assert rebuilt.window_start == before.window_start  # type: ignore[union-attr]
+    assert rebuilt.used == 500
 
 
 def test_无上限账号零查询() -> None:
@@ -200,12 +217,12 @@ def test_桶状态写穿platform_settings可重建() -> None:
 
 
 def test_record_无桶时安全_no_op() -> None:
-    """记账先于判定到达（无桶）：丢弃增量，下次判定冷加载 SUM 会算对。"""
+    """记账先于判定到达（无桶）：丢弃增量，**不建窗**；下次判定按那一次使用开档。"""
     usage = _FakeUsageStore(0)
     op = _op()
-    window_start, _ = token_mod.current_window()
-    token_mod.record(op, usage, tokens=500, window_start=window_start)
+    token_mod.record(op, tokens=500)
     assert usage.calls == []
+    assert token_mod.status(op, usage)["windowStart"] is None
     # 随后的判定正常冷加载：SUM 里包含那轮用量（假库返回 0 简化），放行。
     token_mod.ensure_can_send(op, usage)
     assert len(usage.calls) == 1
@@ -277,10 +294,9 @@ def test_并发记账不丢增量() -> None:
     usage = _FakeUsageStore(0)
     op = _op()
     token_mod.ensure_can_send(op, usage)  # 建桶 used=0
-    window_start, _ = token_mod.current_window()
 
     def _commit() -> None:
-        token_mod.record(op, usage, tokens=100, window_start=window_start)
+        token_mod.record(op, tokens=100)
 
     threads = [threading.Thread(target=_commit) for _ in range(20)]
     for t in threads:

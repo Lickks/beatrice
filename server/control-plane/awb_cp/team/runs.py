@@ -82,7 +82,7 @@ RETRYABLE = {
 #: Beatrice 账号额度用完。Multica 把额度失败交给人手动重试（要去充值）；Beatrice 的额度
 #: 到点自己重置，不用人处理，所以排到重置时刻自动重跑，也不占重试次数（ADR-0024 第 24 条）。
 QUOTA_EXHAUSTED = "quota.window_exhausted"
-#: 节点给不出重置时刻（滚动窗口）时，隔多久再试一次。
+#: 节点给不出重置时刻时，隔多久再试一次。
 QUOTA_RETRY_FALLBACK_SEC = 15 * 60
 #: 会污染会话、不能再续接的失败（Multica ResumeUnsafeFailure）
 RESUME_UNSAFE = {

@@ -150,7 +150,7 @@ def test_quota_exhausted_defers_retry_to_reset_without_using_attempts() -> None:
     node(h, f"runs/{retry_id}/fail", {"failure_reason": "quota.window_exhausted", "error": "x [quota.window_exhausted]"})
     with h.ctx.session() as s:
         again = s.query(tm.TeamRun).filter(tm.TeamRun.retry_of_run_id == retry_id).one()
-        # 没有恢复时间（滚动窗口）：15 分钟后再试
+        # 没有恢复时间：15 分钟后再试
         wait = parse_iso(again.fire_at).timestamp() - datetime.now(ZoneInfo("Asia/Shanghai")).timestamp()
         assert again.status == "deferred" and 14 * 60 < wait <= 15 * 60
 

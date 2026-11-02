@@ -89,7 +89,7 @@ QUOTA_WINDOW_EXHAUSTED = "quota.window_exhausted"
 
 
 def window_exhausted_error(message: str, resets_at: int | None) -> str:
-    """额度用尽的报错：人话 + 可解析的尾巴 ``[quota.window_exhausted resets_at=<ISO>]``（滚动窗口没有重置点时不带）。"""
+    """额度用尽的报错：人话 + 可解析的尾巴 ``[quota.window_exhausted resets_at=<ISO>]``（拿不到重置时刻时不带）。"""
     from datetime import datetime
     from zoneinfo import ZoneInfo
 

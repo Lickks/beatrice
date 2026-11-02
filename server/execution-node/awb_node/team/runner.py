@@ -1135,12 +1135,12 @@ class TeamRunner:
     def ensure_quota(self, op: Any) -> None:
         """Beatrice 自己的 5 小时额度闸（和 Solo 同一个桶，两个引擎共用）。用尽是 ``quota.window_exhausted``，
         和供应商余额不足（``agent_error.provider_quota_limit``）分开；报错尾巴带 ``resets_at=<ISO>``，桌面据此显示几点恢复。"""
-        from awb_common.quota.token import TokenQuotaError, current_window, ensure_can_send
+        from awb_common.quota.token import TokenQuotaError, ensure_can_send
 
         try:
             ensure_can_send(op, self.store)
         except TokenQuotaError as error:
-            raise EngineError(window_exhausted_error(str(error), current_window()[1]), QUOTA_WINDOW_EXHAUSTED) from error
+            raise EngineError(window_exhausted_error(str(error), error.resets_at), QUOTA_WINDOW_EXHAUSTED) from error
 
     def mark_quota_stop(self, op: Any, result: TurnResult) -> bool:
         """节点因额度叫停了这次运行：把结果改成 ``quota.window_exhausted``（报错尾巴带恢复时间），
@@ -1148,7 +1148,6 @@ class TeamRunner:
 
         额度没用完就原样不动：Codex 被打断但不是额度的原因，照旧按完成处理。
         """
-        from awb_common.quota.token import current_window
         from awb_node.quota_stop import exceeded
 
         try:
@@ -1158,8 +1157,9 @@ class TeamRunner:
             hit = None
         if hit is None:
             return False
+        message, reset_at_ms = hit
         result.failure_reason = QUOTA_WINDOW_EXHAUSTED
-        result.error = window_exhausted_error(hit[0], current_window()[1])
+        result.error = window_exhausted_error(message, reset_at_ms // 1000 if reset_at_ms else None)
         result.interrupted = False
         return True
 
@@ -1349,9 +1349,9 @@ class TeamRunner:
                 total_cost_usd=float(usage.get("cost_usd") or 0) or None, model=str(payload.get("model") or "") or None,
                 session_id=node_session_id, resume_id=result.session_id,
             )
-            from awb_common.quota.token import current_window, record
+            from awb_common.quota.token import record
 
-            record(op, self.store, tokens=tokens, window_start=current_window()[0])
+            record(op, tokens=tokens)
         except Exception:  # noqa: BLE001 - 记账失败不影响回报
             log.exception("team run %s: usage record failed", payload.get("run_id"))
 

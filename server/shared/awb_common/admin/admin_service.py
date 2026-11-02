@@ -637,16 +637,18 @@ class AdminService:
         return self.store.operator_counts()
 
     def list_operator_quotas(self) -> dict[str, Any]:
-        """本节点全部账号的 5 小时额度与本档用量。管理端额度总表用。"""
+        """本节点全部账号的 5 小时额度与本档用量。管理端额度总表用。
+
+        每个账号的窗口起点各不相同（跟各自的订阅档，或者各自的首次使用时刻），所以
+        窗口是按行的，没有全表共用的那个重置点。
+        """
         from awb_common.admin import platform_settings as platset
         from awb_common.quota import token as token_quota_mod
 
-        window_start, resets_at = token_quota_mod.current_window()
-        used_by_id = self.store.token_usage_since_all(window_start)
         rows = []
         for op in self.store.list_operators():
             limit = token_quota_mod.resolved_limit(op)
-            used = used_by_id.get(op.id, 0)
+            status = token_quota_mod.status(op, self.store)
             rows.append(
                 {
                     "id": op.id,
@@ -655,14 +657,14 @@ class AdminService:
                     "kind": op.kind,
                     "token_quota_5h": op.token_quota_5h,
                     "token_quota_limit": limit,
-                    "token_quota_used": used,
-                    "token_quota_used_percent": round(used * 100.0 / limit, 1) if limit else None,
+                    "token_quota_used": status["used"],
+                    "token_quota_used_percent": status["utilization"],
+                    "token_quota_window_start": status["windowStart"],
+                    "token_quota_resets_at": status["resetsAt"],
                 }
             )
         return {
             "operators": rows,
-            "window_start": window_start,
-            "resets_at": resets_at,
             "default_limit": platset.token_quota_5h(),
             "employee_default_limit": platset.employee_token_quota_5h(),
         }

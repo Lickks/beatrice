@@ -400,9 +400,9 @@ class UsageMeter:
 
     def _record_quota(self, op: Operator, tokens: int) -> None:
         try:
-            from awb_common.quota.token import current_window, record
+            from awb_common.quota.token import record
 
-            record(op, self._store, tokens=tokens, window_start=current_window()[0])
+            record(op, tokens=tokens)
         except Exception:  # noqa: BLE001 — 增量失败不影响记账，冷加载 SUM 本就算得对
             pass
     def _codex_rows(self, op: Operator, root: Path) -> list[MeteredRow]:

@@ -371,6 +371,8 @@ class RpcRouter:
                 "severity": None,
                 "used": status["used"],
                 "limit": status["limit"],
+                # 个人额度这一档的起点；订阅档给不出重置点时是这个人首次发消息的时刻。
+                "windowStart": status["windowStart"],
             }
             if status["limit"]
             else None
@@ -402,6 +404,8 @@ class RpcRouter:
                 "severity": None,
                 "used": status["used"],
                 "limit": status["limit"],
+                # 与 claude_subscription_usage 的 myQuota 同形，桌面两张卡片解析同一条路。
+                "windowStart": status["windowStart"],
             }
             if status["limit"]
             else None
@@ -1571,17 +1575,18 @@ class RpcRouter:
             )
 
     def quota_status(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """本账号这一档的额度：``{limit, used, resetsAt(epoch 秒), exceeded}``。
+        """本账号这一档的额度：``{limit, used, windowStart, resetsAt(epoch 秒), exceeded}``。
 
         桌面在 agent 因额度被叫停后轮询它，恢复了（到点重置 / 管理员调高上限）就自动续跑。
-        只读内存里的记账桶，不查订阅、不发网络请求。
+        只读内存里的记账桶，不查订阅、不发网络请求；没有活动窗口时 ``windowStart`` /
+        ``resetsAt`` 都是 None（这一段还没用过，调它不会开一档）。
         """
         require_operator(ctx)
         assert ctx.operator is not None
         from awb_common.quota import token as token_quota
 
         status = token_quota.status(ctx.operator, self.store)
-        return {k: status[k] for k in ("limit", "used", "resetsAt", "exceeded")}
+        return {k: status[k] for k in ("limit", "used", "windowStart", "resetsAt", "exceeded")}
 
     def _operator_home(self, ctx: AuthContext) -> Path:
         """Operator personal HOME (skills default install target)."""
@@ -2632,16 +2637,15 @@ class RpcRouter:
         except ValueError as e:
             raise RpcError(str(e), "bad_params") from e
 
-        # 记账成功立即增量记账桶（A3）：额度闸下一判定不再 SUM。窗口翻走的
-        # 增量被 tracker 安全丢弃，冷加载 SUM 本就算得对。
+        # 记账成功立即增量记账桶（A3）：额度闸下一判定不再 SUM。窗口已翻 / 没有
+        # 活动窗口时 tracker 安全丢弃，冷加载 SUM 本就算得对。
         try:
-            from awb_common.quota.token import current_window, record
+            from awb_common.quota.token import record
 
             record(
                 ctx.operator,
                 self.store,
                 tokens=input_tokens + output_tokens + cache_read + cache_create,
-                window_start=current_window()[0],
             )
         except Exception:  # noqa: BLE001 —— 增量失败不影响记账返回
             pass

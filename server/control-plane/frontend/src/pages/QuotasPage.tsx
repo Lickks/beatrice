@@ -80,7 +80,6 @@ export default function QuotasPage() {
   }, [load]);
 
   const rows = data?.operators || [];
-  const resetsAt = data?.resets_at ?? null;
 
   const shown = useMemo(() => {
     const k = query.trim().toLowerCase();
@@ -184,7 +183,6 @@ export default function QuotasPage() {
       return next;
     });
 
-  const resetNote = resetText(resetsAt);
   const bulkValid = bulkM.trim() !== "" && Number(bulkM) > 0;
   const clearPicked = () => {
     setPicked(new Set());
@@ -197,7 +195,7 @@ export default function QuotasPage() {
       <PageHeader
         title="额度"
         count={rows.length || undefined}
-        desc={<>每档 5 小时{resetNote ? <> · 本档 {resetNote} 重置</> : ""}</>}
+        desc="每档 5 小时 · 每人一档，从首次使用起算"
         busy={loading}
         actions={<button type="button" className="secondary" disabled={loading || busy} onClick={() => void load()}><IconRefresh />刷新</button>}
       />
@@ -278,6 +276,7 @@ export default function QuotasPage() {
                 </th>
                 <th>账号</th>
                 <th>本档用量</th>
+                <th>本档重置</th>
                 <th>上限</th>
                 <th>来源</th>
               </tr>
@@ -304,6 +303,9 @@ export default function QuotasPage() {
                         <span className="mp-used"><Meter value={ratio} fill warnAt={79} badAt={99} /><span>{tokens(row.token_quota_used)}</span></span>
                       )}
                     </td>
+                    <td className="sub">
+                      {row.node_missing ? "" : resetText(row.token_quota_resets_at ?? null) || "—"}
+                    </td>
                     <td>
                       {row.node_missing ? (
                         <span className="muted">未下发到节点</span>
@@ -326,7 +328,7 @@ export default function QuotasPage() {
                   </tr>
                 );
               })}
-              {!shown.length && <tr><td colSpan={5}><EmptyState loading={data === null && !error}>{rows.length ? "没有符合条件的账号" : "还没有账号"}</EmptyState></td></tr>}
+              {!shown.length && <tr><td colSpan={6}><EmptyState loading={data === null && !error}>{rows.length ? "没有符合条件的账号" : "还没有账号"}</EmptyState></td></tr>}
             </tbody>
           </table>
           </div>

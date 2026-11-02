@@ -15,9 +15,10 @@
 额度没设上限的账号、没超额的账号零开销：判定只读内存里的记账桶。叫停之后被停的轮次
 不再产生用量，下一轮也就不再看这个账号。
 
-额度窗口跟订阅的 5 小时档对齐，边界来自订阅余量缓存。``WindowRefresher`` 让节点自己
-刷新这份缓存，不靠桌面开着去拉：重置点一过就去拿下一档，有带上限的账号在烧额度时
-按缓存的有效期续着。
+额度窗口跟订阅的 5 小时档对齐，边界来自订阅余量缓存（拿不到订阅档时是各人自己的
+活动窗口，见 ``awb_common.quota.token``）。``WindowRefresher`` 让节点自己刷新这份
+缓存，不靠桌面开着去拉：重置点一过就去拿下一档，有带上限的账号在烧额度时按缓存的
+有效期续着。
 """
 
 from __future__ import annotations
@@ -33,15 +34,17 @@ log = logging.getLogger("awb.quota_stop")
 
 
 def exceeded(op: "Operator", store: Any) -> tuple[str, int | None] | None:
-    """超额就返回 ``(给用户看的说明, 重置时刻 unix ms)``；没超额 / 不限额返回 None。"""
+    """超额就返回 ``(给用户看的说明, 重置时刻 unix ms)``；没超额 / 不限额返回 None。
+
+    只读：叫停不替账号开窗口，没有活动窗口就当没超额。
+    """
     from awb_common.quota import token as token_quota
 
-    try:
-        token_quota.ensure_can_send(op, store)
+    hit = token_quota.check_exceeded(op, store)
+    if hit is None:
         return None
-    except token_quota.TokenQuotaError as err:
-        resets_at = token_quota.current_window()[1]
-        return str(err), (resets_at * 1000 if resets_at else None)
+    message, resets_at = hit
+    return message, (resets_at * 1000 if resets_at else None)
 
 
 class QuotaEnforcer:
@@ -127,11 +130,6 @@ class WindowRefresher:
             self._refresh(force=False)
         else:
             return
-        try:
-            token_quota.current_window()  # 记下新拿到的重置点
-            token_quota.save_last_reset()
-        except Exception:  # noqa: BLE001
-            log.warning("quota window: save last reset failed", exc_info=True)
 
     @staticmethod
     def _refresh(*, force: bool) -> None:

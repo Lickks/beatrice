@@ -158,7 +158,7 @@ def test_reference_images_use_edits(upstream: list) -> None:
 
 def test_usage_is_charged_per_image_to_the_session(upstream: list, monkeypatch: pytest.MonkeyPatch) -> None:
     recorded: list[int] = []
-    monkeypatch.setattr(image_tool.token_quota, "record", lambda op, store, *, tokens, window_start: recorded.append(tokens))
+    monkeypatch.setattr(image_tool.token_quota, "record", lambda op, *, tokens: recorded.append(tokens))
     monkeypatch.setattr(image_tool, "_post", lambda *a: (200, json.dumps(
         {"data": [{"b64_json": PNG_B64}, {"b64_json": PNG_B64}]}).encode()))
     store = Store()
