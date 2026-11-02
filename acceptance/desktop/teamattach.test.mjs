@@ -74,6 +74,31 @@ async function uploadBlob(space, name, type = 'text/plain', body = Buffer.from(n
   return json.result.id;
 }
 
+/** 团队空间 + 一个「整个团队空间」可调用的数字员工；收尾先删空间，再删数字员工的 AI 账号。 */
+async function spaceWithEmployee() {
+  const name = accName('team');
+  const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
+  let emp = null;
+  cleanups.push(async () => {
+    await api('DELETE', `/team/v1/spaces/${space.id}`);
+    if (emp) {
+      await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+      await admin('admin_operator_delete', { name: emp.username });
+    }
+  });
+  emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
+  });
+  return { space, emp };
+}
+
+async function openChat(space, emp, title) {
+  const chat = await api('POST', `/team/v1/spaces/${space.id}/chats`, { body: { employee_id: emp.id, title } });
+  await go(page, `#/team/${space.id}/chat?session=${chat.id}`);
+  await page.locator(`[data-chat-id="${chat.id}"]`).waitFor();
+  return chat;
+}
+
 async function until(pred, label, timeoutMs = 15_000) {
   const deadline = Date.now() + timeoutMs;
   let last;
@@ -307,4 +332,101 @@ test(acc.case('D-665', '对话输入框粘贴超过 4000 字：变成 pasted-tex
   const chip = page.locator('[data-chat-composer]').getByRole('button', { name: '移除 pasted-text.txt', exact: true });
   await chip.waitFor();
   assert.equal(await input.textContent(), '', '长文本还留在了输入框里');
+});
+
+test(acc.case('D-1966', '对话：只挂附件、正文留空也能发送；空框粘贴超长文本折成 pasted-text.txt 后同样能发；正文和附件都没有时发送钮不可用'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  const chat = await openChat(space, emp, accName('att-only'));
+  const composer = page.locator('[data-chat-composer]');
+  const input = composer.getByRole('textbox', { name: '消息', exact: true });
+  await input.waitFor();
+  const send = composer.getByRole('button', { name: '发送', exact: true });
+  const stop = composer.getByRole('button', { name: '停止', exact: true });
+
+  // 空输入框：发送钮不可用
+  await until(async () => !(await send.isEnabled()), '正文和附件都没有时发送钮仍然是可点的');
+
+  // 只挂附件：发送钮可用，发出去的消息气泡带着这个附件
+  await dispatchFiles(input, 'drop', [{ name: 'acc-only.txt', type: 'text/plain', text: 'only attachment' }]);
+  const chip = composer.getByRole('button', { name: '移除 acc-only.txt', exact: true });
+  await chip.waitFor();
+  assert.equal(await input.textContent(), '', '只挂附件时输入框里不该有字');
+  await until(async () => await send.isEnabled(), '只挂了附件，发送钮仍然不可用');
+  await press(send);
+  await page.locator('[data-role="user"]').getByText('acc-only.txt').first().waitFor({ timeout: 60_000 });
+  await until(async () => {
+    const page1 = await api('GET', `/team/v1/chats/${chat.id}/messages?limit=50`);
+    const sent = page1.messages.find((m) => m.role === 'user' && m.attachments.some((a) => a.filename === 'acc-only.txt'));
+    return Boolean(sent && sent.content === '');
+  }, '服务端没有收到这条纯附件消息');
+
+  // 空框粘贴超长文本：折成 pasted-text.txt，正文还是空的，同样能发
+  await until(async () => (await stop.count()) === 0, '上一轮还在跑，等它结束再发下一条', 180_000);
+  await dispatchFiles(input, 'paste', [], 'x'.repeat(4001));
+  await composer.getByRole('button', { name: '移除 pasted-text.txt', exact: true }).waitFor();
+  assert.equal(await input.textContent(), '', '长文本还留在了输入框里');
+  await until(async () => await send.isEnabled(), '长文本折成附件后发送钮仍然不可用');
+  await press(send);
+  await page.locator('[data-role="user"]').getByText('pasted-text.txt').first().waitFor({ timeout: 60_000 });
+  await until(async () => {
+    const page1 = await api('GET', `/team/v1/chats/${chat.id}/messages?limit=50`);
+    return page1.messages.some((m) => m.role === 'user' && m.attachments.some((a) => a.filename === 'pasted-text.txt'));
+  }, '服务端没有收到长粘贴折成的附件消息');
+});
+
+test(acc.case('D-1967', '对话：一轮还没产出内容就停止 → 那条消息从对话里撤回，正文和附件一起回到输入框；切走再回来也能取回'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  const chat = await openChat(space, emp, accName('stop-restore'));
+  const blob = await uploadBlob(space, 'acc-restore.txt');
+  const run = await api('POST', `/team/v1/chats/${chat.id}/messages`, {
+    body: { content: 'acc 先运行 `sleep 60`，结束后只回复 OK', attachment_ids: [blob] },
+  });
+  cleanups.unshift(() => api('POST', `/team/v1/runs/${run.run_id}/cancel`).catch(() => {}));
+  const composer = page.locator('[data-chat-composer]');
+  const input = composer.getByRole('textbox', { name: '消息', exact: true });
+  await input.waitFor();
+
+  // 还没出字就停：界面把这句话和附件一起放回输入框
+  await press(composer.getByRole('button', { name: '停止', exact: true }));
+  await until(async () => (await input.textContent()).includes('acc 先运行'), '停止后正文没有回到输入框', 120_000);
+  await composer.getByRole('button', { name: '移除 acc-restore.txt', exact: true }).waitFor();
+
+  // 清空后切走：服务端记录还在，回来再取一次
+  await composer.getByRole('button', { name: '移除 acc-restore.txt', exact: true }).click();
+  await input.fill('');
+  await go(page, `#/team/${space.id}/chat`);
+  await go(page, `#/team/${space.id}/chat?session=${chat.id}`);
+  await page.locator(`[data-chat-id="${chat.id}"]`).waitFor();
+  await until(async () => {
+    const msgs = await api('GET', `/team/v1/chats/${chat.id}/messages?limit=50`);
+    return msgs.messages.length === 0;
+  }, '停止未产出的一轮后，那条消息不该留在对话里');
+});
+
+test(acc.case('D-1968', '对话：编辑排队消息把正文和附件一起放回输入框；「全部清空」只撤掉队列、不把附件塞进输入框'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  const chat = await openChat(space, emp, accName('queue-edit'));
+  const first = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: 'acc 先运行 `sleep 60`，结束后只回复 OK' } });
+  cleanups.unshift(() => api('POST', `/team/v1/runs/${first.run_id}/cancel`).catch(() => {}));
+  const blob = await uploadBlob(space, 'acc-queued.txt');
+  const queued = await api('POST', `/team/v1/chats/${chat.id}/messages`, {
+    body: { content: 'acc 排队带附件', attachment_ids: [blob] },
+  });
+  assert.equal(queued.queued, true, '第二条没有排在第一条后面');
+
+  const queue = page.locator('[aria-label="排队中的消息"]');
+  await queue.getByText('acc 排队带附件').waitFor();
+  await press(queue.getByRole('button', { name: '编辑（放回输入框）', exact: true }));
+  const composer = page.locator('[data-chat-composer]');
+  const input = composer.getByRole('textbox', { name: '消息', exact: true });
+  await until(async () => (await input.textContent()).includes('acc 排队带附件'), '编辑排队消息后正文没有回到输入框');
+  await composer.getByRole('button', { name: '移除 acc-queued.txt', exact: true }).waitFor();
+
+  // 全部清空：队列空了，输入框不该多出内容
+  const again = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: 'acc 再排一条' } });
+  assert.equal(again.queued, true, '第三条没有排队');
+  await queue.getByText('acc 再排一条').waitFor();
+  await press(queue.getByRole('button', { name: '全部清空', exact: true }));
+  await queue.waitFor({ state: 'detached' });
+  assert.ok(!(await input.textContent()).includes('acc 再排一条'), '「全部清空」不该把消息放回输入框');
 });
