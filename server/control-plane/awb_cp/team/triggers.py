@@ -185,11 +185,47 @@ class TriggerService:
         return "invocation_not_allowed"
 
     @staticmethod
-    def _has_run(session: Session, issue_id: str, employee_id: str, statuses: tuple[str, ...]) -> bool:
-        return session.scalar(
-            select(tm.TeamRun.id).where(tm.TeamRun.issue_id == issue_id, tm.TeamRun.employee_id == employee_id,
-                                        tm.TeamRun.status.in_(statuses)).limit(1)
-        ) is not None
+    def _has_run(session: Session, issue_id: str, employee_id: str, statuses: tuple[str, ...],
+                 head_sha: str = "") -> bool:
+        """这个 (任务, 员工) 上是否已有待处理运行。
+
+        排除带着 ``wakeup_id`` 的排队运行：那是唤醒自己的补齐任务，不该挡住状态 / 交接触发的正常入队。
+        给了 ``head_sha`` 时按它去重（TEN-356）：只和入队时盖了同一个 SHA 的待处理运行合并，HEAD 前进之后
+        新一轮评审照常入队；没给 SHA（任务没有关联 PR）就退回 (issue_id, employee_id) 的旧口径。
+        """
+        rows = session.scalars(
+            select(tm.TeamRun).where(tm.TeamRun.issue_id == issue_id, tm.TeamRun.employee_id == employee_id,
+                                      tm.TeamRun.status.in_(statuses))
+            .order_by(tm.TeamRun.created_at.desc())
+        )
+        for run in rows:
+            context = run.context_json or {}
+            if context.get("wakeup_id"):
+                continue
+            if head_sha and str(context.get("head_sha") or "") != head_sha:
+                continue
+            return True
+        return False
+
+    @staticmethod
+    def review_head_sha(session: Session, issue: tm.TeamIssue) -> str:
+        """这个任务「当前在评审的提交」的 head SHA，没有关联 PR 时为空（Multica ResolveIssueReviewSHA）。
+
+        取最近更新的关联 PR：优先还在 open / draft 的，其次退到最新的有 SHA 的那一个——这样早先合并掉的兄弟 PR
+        不会遮住真正在评审的目标。只用来做去重键，不参与任何业务判断。
+        """
+        rows = session.execute(
+            select(tm.TeamPullRequest)
+            .join(tm.TeamIssuePullRequest, tm.TeamIssuePullRequest.pull_request_id == tm.TeamPullRequest.id)
+            .where(tm.TeamIssuePullRequest.issue_id == issue.id, tm.TeamIssuePullRequest.excluded.is_(False),
+                   tm.TeamPullRequest.head_sha != "")
+        ).scalars().all()
+        if not rows:
+            return ""
+        live = [pr for pr in rows if pr.state in ("open", "draft")]
+        pool = live or rows
+        best = max(pool, key=lambda pr: (pr.pr_updated_at or pr.updated_at or "", pr.created_at or "", pr.number))
+        return best.head_sha or ""
 
     # ------------------------------------------------------------------
     # 任务写入 → 运行（WillEnqueueRun）
@@ -235,7 +271,8 @@ class TriggerService:
                 and self._has_run(session, issue.id, emp.user_id, UNFINISHED_RUN)):
             return None  # 数字员工给自己认领、这对 (任务, 员工) 已有未结束的运行：不重复入队
         if (source == "status" or change.entered_handoff_step) and issue.id and \
-                self._has_run(session, issue.id, emp.user_id, PENDING_RUN):
+                self._has_run(session, issue.id, emp.user_id, PENDING_RUN,
+                             self.review_head_sha(session, issue)):
             return None
         return Target(emp, source, squad_id, [(issue.assignee_type, issue.assignee_id)])
 
@@ -258,6 +295,8 @@ class TriggerService:
             originator_user_id=self.originator(session, change.actor_type, change.actor_id, change.run_id),
             # 第 27 项：数字员工在运行里分配 / 移出 backlog 出来的运行，最终失败时回传给这次运行
             delegated_from_run_id=change.run_id if change.actor_type == ACTOR_EMPLOYEE else None,
+            # 盖住这次运行的目标提交：去重才能区分「同一提交再触发」和「HEAD 前进后要重审」(TEN-356)
+            context=({"head_sha": head_sha} if (head_sha := self.review_head_sha(session, change.issue)) else None),
         )
         for target_type, target_id in decision.names:
             outcomes.append(_outcome(target_type, target_id, result["status"], result["reason"]))

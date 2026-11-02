@@ -73,6 +73,10 @@ class Env:
             s.expunge_all()
             return rows
 
+    def queued(self, issue_id: str) -> list[tm.TeamRun]:
+        """还排着队的运行（去重看的是这个，不是历史条数）。"""
+        return self.runs_of(issue_id, status="queued")
+
     def cancel_all(self, issue_id: str) -> None:
         with self.h.ctx.session() as s:
             self.runs.cancel_for(s, issue_id=issue_id)
@@ -342,6 +346,74 @@ def test_steer_into_running_turn() -> None:
     # 运行已结束：不插话，照常入队
     e.set_run(run.id, status="completed")
     assert e.comment(issue["id"], "and Z", steer_run_ids=[run.id])["trigger_outcomes"][0]["status"] == "queued"
+
+
+
+def test_pending_dedup_keys_on_review_head_sha() -> None:
+    """TEN-356：待处理运行的合并键带上「当前在评审的提交」。
+
+    同一个 SHA 上重复触发仍合并；HEAD 前进后新一轮评审照常入队。没有关联 PR 的任务退回 (issue, employee)。
+    """
+    e = Env()
+    emp = e.employee()
+    issue = e.issue(assignee_type="employee", assignee_id=emp)
+    e.cancel_all(issue["id"])
+
+    def add_pr(sha: str, number: int, state: str = "open", updated_at: str = "2026-10-01T00:00:00Z") -> None:
+        with e.h.ctx.session() as s:
+            s.add(tm.TeamPullRequest(id=f"tpr_{number}", space_id=e.space, connection_id="tvcs", repo="r/r",
+                                     number=number, title="MR", body="", state=state,
+                                     html_url=f"https://git.example/r/r/-/merge_requests/{number}",
+                                     branch="b", head_sha=sha, author_login="bot", ci_state="", ci_url="",
+                                     ci_sha="", pr_updated_at=updated_at,
+                                     created_at="2026-10-01T00:00:00Z", updated_at="2026-10-01T00:00:00Z"))
+            s.add(tm.TeamIssuePullRequest(issue_id=issue["id"], pull_request_id=f"tpr_{number}",
+                                          linked_by_type="system", linked_by_id="", close_intent=False,
+                                          excluded=False, linked_at="2026-10-01T00:00:00Z"))
+            s.flush()
+
+    def from_backlog(**body: Any) -> None:
+        """状态触发只在「上一状态是 backlog」时发生（停放后的放行）。"""
+        e.patch(issue["id"], status="backlog")
+        e.patch(issue["id"], **body)
+
+    # 没有 PR：状态触发照 (issue, employee) 合并
+    from_backlog(status="todo")
+    assert [r.trigger_source for r in e.queued(issue["id"])] == ["status"]
+    from_backlog(status="todo")
+    assert len(e.queued(issue["id"])) == 1  # 还排着队，不重复入队
+
+    # 加上 PR aaaa：评审目标从「没有」变成 aaaa，旧的无 SHA 排队任务不再是同一目标 → 照常入队
+    add_pr("aaaa", 1)
+    from_backlog(status="todo")
+    assert len(e.queued(issue["id"])) == 2
+    assert e.queued(issue["id"])[-1].context_json == {"head_sha": "aaaa"}
+    # 同一个 SHA 上再触发仍合并：这条已经是针对 aaaa 的排队任务
+    from_backlog(status="todo")
+    assert len(e.queued(issue["id"])) == 2
+
+    # HEAD 前进到 bbbb：新一轮评审照常入队，旧提交那次不再挡路
+    add_pr("bbbb", 2)
+    from_backlog(status="todo")
+    assert len(e.queued(issue["id"])) == 3
+    assert e.queued(issue["id"])[-1].context_json == {"head_sha": "bbbb"}
+
+
+def test_pending_wakeup_run_does_not_block_status_trigger() -> None:
+    """唤醒自己的排队任务不该挡住状态 / 交接触发：它只是一条补齐任务，不是这一轮的评审。"""
+    e = Env()
+    emp = e.employee()
+    issue = e.issue(assignee_type="employee", assignee_id=emp)
+    e.cancel_all(issue["id"])
+    e.patch(issue["id"], status="backlog")
+
+    # 一条带 wakeup_id 的排队运行
+    with e.h.ctx.session() as s:
+        e.runs.enqueue(s, employee_id=emp, trigger_source="wakeup", issue_id=issue["id"],
+                       context={"wakeup_id": "twu_1"})
+    e.patch(issue["id"], status="todo")
+    # wakeup 那条不算「待处理评审」，状态触发照常入队
+    assert [r.trigger_source for r in e.queued(issue["id"])] == ["wakeup", "status"]
 
 
 def test_child_done_wakes_parent_assignee_per_stage_once() -> None:

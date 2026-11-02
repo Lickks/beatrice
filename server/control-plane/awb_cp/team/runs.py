@@ -339,6 +339,9 @@ class RunService:
             priority = PRIORITY_INT.get(issue.priority, 0) if issue else (2 if kind == "chat" else 0)
 
         if issue_id and not rerun_of_run_id:
+            # 合并同一 (任务, 员工, 话题) 上还排着队的运行。但带着不同 head_sha 的不合并：HEAD 前进之后的那次
+            # 评审是新目标，不能被旧提交的排队任务吞掉（TEN-356）。
+            head_sha = str(context.get("head_sha") or "")
             pending = session.scalars(
                 select(tm.TeamRun)
                 .where(
@@ -349,6 +352,8 @@ class RunService:
                 )
                 .order_by(tm.TeamRun.created_at.desc())
             ).first()
+            if pending is not None and str((pending.context_json or {}).get("head_sha") or "") != head_sha:
+                pending = None
             if pending is not None:
                 if trigger_comment_id and trigger_comment_id != pending.trigger_comment_id:
                     coalesced = [c for c in (pending.coalesced_comment_ids_json or []) if c != trigger_comment_id]
