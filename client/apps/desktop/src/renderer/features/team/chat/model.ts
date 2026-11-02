@@ -2,6 +2,7 @@
 import { qs, teamApi } from '../api';
 import { MENTION_RE, mentionMarkdown, SLASH_SKILL_RE } from '../issues/mentions';
 import type { StatusCategory, TeamAttachment, TeamRun, TeamRunMessage } from '../issues/types';
+import type { UploadedBlob } from '../issues/attachments';
 
 export interface TeamChat {
   id: string;
@@ -29,6 +30,14 @@ export interface TeamChat {
 export interface ChatProject {
   id: string;
   title: string;
+}
+
+/** 被取消、要退回输入框的一条输入（服务端形状，见 chat.py 的 draft-restores） */
+export interface ChatDraftRestore {
+  id: string;
+  content: string;
+  /** 这条消息原来的附件，退回时和正文一起放回输入框 */
+  attachments: UploadedBlob[];
 }
 
 export interface ChatMessage {
@@ -106,13 +115,15 @@ export const chatApi = {
   read: (id: string) => teamApi.post<TeamChat>(`/team/v1/chats/${id}/read`),
   pending: (id: string) => teamApi.get<ChatPending>(`/team/v1/chats/${id}/pending`),
   cancelQueued: (id: string, runId?: string) =>
-    teamApi.del<{ cancelled: { run_id: string; content: string }[] }>(`/team/v1/chats/${id}/queued${qs({ run_id: runId })}`),
+    teamApi.del<{ cancelled: { run_id: string; content: string; attachments: UploadedBlob[] }[] }>(
+      `/team/v1/chats/${id}/queued${qs({ run_id: runId })}`,
+    ),
   /** 「引导」：把这条排队消息提到队首，返回当前正在跑、要被打断的那一轮（调用方接着 stop 它） */
   prioritizeQueued: (id: string, runId: string) =>
     teamApi.post<{ run_id: string; active_run_id: string }>(`/team/v1/chats/${id}/queued/${encodeURIComponent(runId)}/prioritize`),
-  /** 被取消、要退回输入框的输入（放进输入框后 consumeDraftRestore） */
+  /** 被取消、要退回输入框的输入（放进输入框后 consumeDraftRestore）；attachments 是这条消息原来的附件 */
   draftRestores: (id: string) =>
-    teamApi.get<{ restores: { id: string; content: string }[] }>(`/team/v1/chats/${id}/draft-restores`),
+    teamApi.get<{ restores: ChatDraftRestore[] }>(`/team/v1/chats/${id}/draft-restores`),
   consumeDraftRestore: (id: string, restoreId: string) =>
     teamApi.del(`/team/v1/chats/${id}/draft-restores/${encodeURIComponent(restoreId)}`),
   stop: (runId: string) => teamApi.post<TeamRun>(`/team/v1/runs/${runId}/cancel`),

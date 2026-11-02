@@ -667,12 +667,17 @@ class ChatService:
                                        failure_reason=(run.failure_reason or "agent_error.unknown")[:64],
                                        elapsed_ms=elapsed, created_at=iso())
         elif self._restorable(session, run, chat):
-            # 发起人停掉一轮还没产出内容的：输入还给输入框（Multica draft restore）
+            # 发起人停掉一轮还没产出内容的：输入还给输入框（Multica draft restore），附件一起还
             for msg in _user_messages_of(session, run.id):
+                attachments = [attachment_view(att) for att in session.scalars(
+                    select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id == msg.id)
+                    .order_by(tm.TeamAttachment.created_at))]
                 row = tm.TeamChatDraftRestore(id=new_id("tcdr"), chat_id=chat.id, run_id=run.id,
-                                              content=msg.content, created_at=iso())
+                                              content=msg.content, attachments_json=attachments or None,
+                                              created_at=iso())
                 session.add(row)
-                restored.append({"id": row.id, "message_id": msg.id, "content": msg.content})
+                restored.append({"id": row.id, "message_id": msg.id, "content": msg.content,
+                                 "attachments": attachments})
                 for att in session.scalars(select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id == msg.id)):
                     session.delete(att)
                 session.delete(msg)
@@ -739,8 +744,12 @@ class ChatService:
         out = []
         for run in targets:
             msgs = _user_messages_of(session, run.id)
+            # 附件跟着一起还（照 Multica：编辑排队消息会把附件放回输入框）
+            attachments = [attachment_view(att) for att in session.scalars(
+                select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id.in_([m.id for m in msgs]))
+                .order_by(tm.TeamAttachment.created_at))] if msgs else []
             item = {"run_id": run.id, "message_id": msgs[0].id if msgs else None,
-                    "content": "\n\n".join(m.content for m in msgs)}
+                    "content": "\n\n".join(m.content for m in msgs), "attachments": attachments}
             if runs is not None and runs.cancel(session, run.id, actor_type=ACTOR_MEMBER, actor_id=user_id):
                 out.append(item)
                 # 内容已随这次响应还给调用方，不再留待恢复的记录
@@ -1006,10 +1015,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.post("/v1/chats/{chat_id}/messages")
     def send_message(chat_id: str, body: dict[str, Any] = Body(default_factory=dict),
                      user: dict = Depends(current_user)) -> Any:
-        content = _str(body.get("content"), "content", MAX_CONTENT, required=True)
+        # 正文和附件至少有一个（照 Multica：长文本粘贴折成附件后正文可以是空的）
+        content = _str(body.get("content"), "content", MAX_CONTENT)
+        attachment_ids = body.get("attachment_ids")
+        if not content and not attachment_ids:
+            raise TeamError("content or attachment_ids is required", "team_invalid")
         with ctx.session() as session:
             chat = own_chat(session, chat_id, user["id"])
-            result = service.send(session, chat, user["id"], content, body.get("attachment_ids"))
+            result = service.send(session, chat, user["id"], content, attachment_ids)
         seed = result.pop("title_seed")
         if seed:
             title, employee_id, engine = seed
@@ -1088,7 +1101,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 if made and now and (now - made).total_seconds() > DRAFT_RESTORE_TTL_S:
                     session.delete(row)
                 else:
-                    fresh.append({"id": row.id, "run_id": row.run_id, "content": row.content, "created_at": row.created_at})
+                    fresh.append({"id": row.id, "run_id": row.run_id, "content": row.content,
+                                  "attachments": row.attachments_json or [], "created_at": row.created_at})
             return ok({"restores": fresh})
 
     @router.delete("/v1/chats/{chat_id}/draft-restores/{restore_id}")

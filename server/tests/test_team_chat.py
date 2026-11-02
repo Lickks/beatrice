@@ -251,6 +251,56 @@ def test_draft_restore_is_durable_until_consumed() -> None:
     assert api(h, "GET", f"/v1/chats/{chat['id']}/draft-restores", x.alice)["restores"] == []
 
 
+def upload_blob(h, space_id: str, user: dict, filename: str = "log.txt") -> dict:
+    r = h.client.post(f"/team/v1/spaces/{space_id}/blobs", content=b"data",
+                      headers={**user["headers"], "X-Filename": filename, "Content-Type": "text/plain"})
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_send_accepts_attachment_only_message() -> None:
+    """正文可以为空，长文本粘贴折成 pasted-text.txt 后就是这种消息（照 Solo 输入框的判空）。"""
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x)
+    blob = upload_blob(h, "tsp", x.alice)
+    sent = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice,
+               {"content": "", "attachment_ids": [blob["id"]]})
+    assert sent["message"]["content"] == ""
+    assert [a["blob_id"] for a in sent["message"]["attachments"]] == [blob["id"]]
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, sent["run_id"]) is not None
+    # 正文和附件都没有仍然拒绝
+    api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "   "}, status=400)
+
+
+def test_stop_restores_attachments_with_the_draft() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x)
+    blob = upload_blob(h, "tsp", x.alice)
+    run_id = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice,
+                 {"content": "看图", "attachment_ids": [blob["id"]]})["run_id"]
+    api(h, "POST", f"/v1/runs/{run_id}/cancel", x.alice)
+    done = [p for _, _, p in events(h, type_="chat:done") if p["run_id"] == run_id][0]
+    assert [(a["blob_id"], a["filename"]) for a in done["restored"][0]["attachments"]] == [(blob["id"], "log.txt")]
+    got = api(h, "GET", f"/v1/chats/{chat['id']}/draft-restores", x.alice)["restores"]
+    assert [(r["content"], [a["blob_id"] for a in r["attachments"]]) for r in got] == [("看图", [blob["id"]])]
+
+
+def test_cancel_queued_returns_attachments_for_restore() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x)
+    head = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "a"})["run_id"]
+    blob = upload_blob(h, "tsp", x.alice, "spec.pdf")
+    b = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice,
+            {"content": "", "attachment_ids": [blob["id"]]})["run_id"]
+    out = api(h, "DELETE", f"/v1/chats/{chat['id']}/queued?run_id={b}", x.alice)["cancelled"]
+    assert [(i["run_id"], i["content"], [a["blob_id"] for a in i["attachments"]]) for i in out] == [
+        (b, "", [blob["id"]])]
+
+
 def test_cancel_queued_returns_contents_for_restore() -> None:
     h = TeamHarness()
     x = setup(h)

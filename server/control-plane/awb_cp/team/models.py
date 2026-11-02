@@ -980,6 +980,8 @@ class TeamChatDraftRestore(ControlBase):
     chat_id: Mapped[str] = _id()
     run_id: Mapped[str] = _id()
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    #: 这条消息原来的附件 ``[{blob_id, filename, content_type, size_bytes}]``，退回时和正文一起放回输入框
+    attachments_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 

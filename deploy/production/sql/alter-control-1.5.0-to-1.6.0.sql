@@ -16,6 +16,7 @@
 --                                               「没有委托单」照旧运行（合并审批默认开、版本 1）
 --     team_goal_updates 新增 abandoned          进展汇报里「试过、放弃的方案」
 --     team_runs 新增 changed_files_json         运行结束时任务分支改了哪些文件（核对不许改的文件）
+--     team_chat_draft_restores 新增 attachments_json  停止 / 撤回时退回输入框的那条消息原带的附件；存量记录为空
 --     team_goal_checks / team_goal_contract_versions / team_merge_requests  新表：完成条件检查、委托单版本、合并申请
 --     team_employees 新增 system_key            内置员工的固定标识（团队助手 Beatrice 为 beatrice）；存量员工为空
 --     排序位置与关键结果数值列 FLOAT → DOUBLE  单精度只有约 7 位有效数字：大数存错、同值反复判成「变了」、
@@ -31,6 +32,9 @@
 --   执行前请备份；回滚 = 删掉本文件新增的列和三张新表（team_events 表不再使用，无需重建）。
 --
 -- 校验
+--   SELECT COUNT(*) FROM information_schema.COLUMNS
+--    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_chat_draft_restores'
+--      AND COLUMN_NAME = 'attachments_json';                                -- 应为 1
 --   SELECT COUNT(*) FROM information_schema.COLUMNS
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_run_messages'
 --      AND COLUMN_NAME = 'output_truncated';                                  -- 应为 1
@@ -51,6 +55,14 @@ SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_run_messages' AND COLUMN_NAME = 'output_truncated') = 0,
     'ALTER TABLE team_run_messages ADD COLUMN output_truncated BOOL NOT NULL DEFAULT 0 COMMENT ''output 只是前 8192 字节预览，后面的节点没有上传'' AFTER output',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_chat_draft_restores' AND COLUMN_NAME = 'attachments_json') = 0,
+    'ALTER TABLE team_chat_draft_restores ADD COLUMN attachments_json JSON NULL COMMENT ''停止或撤回时退回输入框的消息原带附件'' AFTER content',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

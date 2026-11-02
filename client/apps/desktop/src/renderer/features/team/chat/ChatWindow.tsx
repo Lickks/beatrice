@@ -131,6 +131,9 @@ function ChatMessageSkeleton() {
 /** 已放进输入框的待恢复记录（放之前先记，事件和停止同时取到也只放一次；窗口重挂也不重放） */
 const appliedRestores = new Set<string>();
 
+/** 只有测试用：模块级记忆跨用例会串（同一个 restore id 第二次就放不进去）。 */
+export const __resetAppliedRestoresForTest = () => appliedRestores.clear();
+
 export function ChatWindow({
   spaceId,
   chat,
@@ -238,12 +241,20 @@ export function ChatWindow({
   const loadError = messagesQuery.error ? decodeTeamError(messagesQuery.error).message : null;
 
   const restores = restoresQuery.data;
+  /** 把退回的输入放回输入框；附件也一起回来（照 Multica draft restore 的 attachments） */
+  const restore = useCallback((items: { content: string; attachments?: UploadedBlob[] }[]) => {
+    const text = items.map((item) => item.content).filter(Boolean).join('\n\n');
+    if (text) setInput((prev) => (prev.trim() ? `${text}\n\n${prev}` : text));
+    const files = items.flatMap((item) => item.attachments ?? []);
+    if (files.length) setAttachments((prev) => [...files, ...prev]);
+    if (text || files.length) setFocusRequest((n) => n + 1);
+  }, [setInput, setAttachments]);
   useEffect(() => {
     if (!chatId || !restores) return;
     for (const r of restores) {
       if (appliedRestores.has(r.id)) continue;
       appliedRestores.add(r.id);
-      setInput((prev) => (prev.trim() ? `${r.content}\n\n${prev}` : r.content));
+      restore([r]);
       void (async () => {
         try {
           await chatApi.consumeDraftRestore(chatId, r.id);
@@ -254,7 +265,7 @@ export function ChatWindow({
         }
       })();
     }
-  }, [chatId, restores, setInput]);
+  }, [chatId, restores, restore]);
 
   useEffect(() => {
     if (chatId && chat?.has_unread) void chatApi.read(chatId).catch(() => {});
@@ -306,17 +317,14 @@ export function ChatWindow({
           ? 'noAccess'
           : null;
 
-  const restore = (contents: string[]) => {
-    const text = contents.filter(Boolean).join('\n\n');
-    if (text) setInput((prev) => (prev.trim() ? `${text}\n\n${prev}` : text));
-  };
-
   const send = async () => {
     const draft = commentDrafts.get(draftKeyRef.current);
     const content = draft.content.trim();
-    if (!content || sending || blocked) return;
-    const body = firstRef ? withIssueRef(firstRef, content) : content;
     const files = draft.attachments;
+    // 正文或附件有一个就能发（照 Solo ChatInput 的 hasComposerPayload）；长粘贴折成
+    // pasted-text.txt 后正文是空的，这时发的是纯附件消息。
+    if ((!content && files.length === 0) || sending || blocked) return;
+    const body = firstRef && content ? withIssueRef(firstRef, content) : content;
     setSending(true);
     setInput('');
     setAttachments([]);
@@ -338,8 +346,7 @@ export function ChatWindow({
       onSent(target);
     } catch (e) {
       setError(decodeTeamError(e).message);
-      restore([content]);
-      setAttachments((now) => [...files, ...now]);
+      restore([{ content, attachments: files }]);
     } finally {
       setOptimistic(null);
       setSending(false);
@@ -362,7 +369,7 @@ export function ChatWindow({
     if (!chatId) return;
     try {
       const { cancelled } = await chatApi.cancelQueued(chatId, runId);
-      if (edit) restore(cancelled.map((c) => c.content));
+      if (edit) restore(cancelled);
       reload();
     } catch (e) {
       setError(decodeTeamError(e).message);

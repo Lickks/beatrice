@@ -300,6 +300,7 @@ CREATE TABLE IF NOT EXISTS team_chat_draft_restores (
 	chat_id VARCHAR(64) NOT NULL, 
 	run_id VARCHAR(64) NOT NULL, 
 	content TEXT NOT NULL, 
+	attachments_json JSON, 
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
 	KEY idx_team_chat_draft_restores_chat (chat_id, created_at)

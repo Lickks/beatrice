@@ -52,6 +52,7 @@ import { issueChatLayout } from '../../pages/IssueDetailPage';
 import { IssueChatDock } from '../IssueChatDock';
 import { parseRawError } from '../../issues/detail/RunFailureNotice';
 import { formatChatTime, groupChats, pickStage, splitIssueRef, toPreview, withIssueRef, type TeamChat } from '../model';
+import { __resetAppliedRestoresForTest } from '../ChatWindow';
 
 /** 对话输入框是富文本编辑器（contenteditable），Tiptap 把 editor 挂在 DOM 节点上：测试经它读写 */
 type Box = HTMLElement & { editor: { getText: () => string; commands: { clearContent: (emit?: boolean) => void; insertContent: (t: string) => void } } };
@@ -140,6 +141,7 @@ beforeEach(() => {
   toasts.error.mockClear();
   localStorage.clear();
   resetCommentDraftsForTest();
+  __resetAppliedRestoresForTest();
   expandedBlocks.reset(); // 「已工作」的展开记忆是模块级的，不能带到下一条用例
 });
 
@@ -595,6 +597,53 @@ describe('ChatPage', () => {
     const { container } = renderAt('/team/s1/chat?session=c1');
     await screen.findByText('plain');
     expect(container.querySelector('[data-user-images], [data-user-files]')).toBeNull();
+  });
+
+  it('stopping an unstarted turn also restores the attachments', async () => {
+    const att = { id: 'a1', blob_id: 'b1', issue_id: null, comment_id: null, filename: 'spec.pdf',
+      content_type: 'application/pdf', size_bytes: 10, uploader_type: 'member', uploader_id: 'u1', embedded: false, created_at: '' };
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'see this', 'r1', { attachments: [att] })], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: 'r1', status: 'queued', queued: [] },
+    });
+    api.post.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/runs/r1/cancel') {
+        routes['/team/v1/chats/c1/messages?limit=50'] = { messages: [], has_more: false, next_cursor: null };
+        routes['/team/v1/chats/c1/pending'] = { run_id: null, status: null, queued: [] };
+        routes['/team/v1/chats/c1/draft-restores'] = { restores: [{ id: 'd1', content: 'see this', attachments: [att] }] };
+        return {};
+      }
+      throw new Error(`unexpected post ${path}`);
+    });
+    renderAt('/team/s1/chat?session=c1');
+    await screen.findByText('see this');
+    fireEvent.click(screen.getByRole('button', { name: 'input.stop' }));
+    // 文字回到输入框，附件也跟着回来
+    await waitFor(() => expect(boxText(screen.getByRole('textbox', { name: 'input.label' }) as Box)).toBe('see this'));
+    await waitFor(() => expect(screen.getByText('spec.pdf')).toBeTruthy());
+  });
+
+  it('sends an attachment-only message (long paste folded into a file)', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    api.post.mockResolvedValue({ message: msg('m1', 'user', '', 'r1'), run_id: 'r1', queued: false });
+    renderAt('/team/s1/chat?session=c1');
+    await screen.findByRole('textbox', { name: 'input.label' });
+    await waitFor(() => expect(document.querySelector('[data-skeleton]')).toBeNull());
+    // 长粘贴折成 pasted-text.txt 后正文是空的，只剩附件
+    act(() => {
+      commentDrafts.setAttachments(draftKeys.chat('s1', 'c1'), [
+        { id: 'b1', filename: 'pasted-text.txt', size_bytes: 5000, content_type: 'text/plain' },
+      ]);
+    });
+    await waitFor(() => expect(screen.getByText('pasted-text.txt')).toBeTruthy());
+    // 只有附件也能发（照 Solo 的判空）
+    fireEvent.click(await screen.findByRole('button', { name: 'input.send' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: '', attachment_ids: ['b1'] }));
   });
 
   it('sends with Enter in an existing chat', async () => {

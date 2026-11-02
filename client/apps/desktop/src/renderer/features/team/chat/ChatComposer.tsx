@@ -204,8 +204,10 @@ export function ChatComposer({
 
   const project = projects.find((p) => p.id === projectId);
   const shortName = name.slice(0, NAME_MAX);
-  const empty = !value.trim();
-  // 运行中输入框空着 = 停止；有字 = 发出去排队（照 Multica SubmitButton）
+  // 正文或附件有一个就能发（照 Solo ChatInput 的 hasComposerPayload）。长粘贴折成
+  // pasted-text.txt 后正文是空的，靠附件这一半才算有内容。
+  const empty = !value.trim() && attachments.length === 0;
+  // 运行中输入框空着 = 停止；有字或附件 = 发出去排队（照 Multica SubmitButton）
   const stopMode = running && empty;
   const shownPrediction = prediction && !value && !disabled ? prediction : null;
   const acceptPrediction = () => {
