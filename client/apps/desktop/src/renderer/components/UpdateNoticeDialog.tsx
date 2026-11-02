@@ -272,32 +272,55 @@ function IntroParagraph({ intro }: { intro: string }) {
 }
 
 function TopicEntry({ topic }: { topic: ReleaseNoteTopic }) {
+  // Pre-1.2 notices carry an emoji per entry; a bullet in front of that would
+  // read as two markers for one line. Only the title-only notices (1.2.0 and
+  // later) get the list marker.
+  const marked = !topic.emoji;
   return (
-    <div className={cn(CONTENT_COLUMN, topic.text ? 'py-3' : 'py-1.5')}>
-      {/* flex-wrap + min-w-0: long titles shrink/wrap and an overlong
-          contributor list drops to its own right-aligned line instead of
-          overflowing the dialog at narrow widths. */}
-      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        {topic.emoji && <span className="text-15 leading-none">{topic.emoji}</span>}
+    <div
+      className={cn(
+        CONTENT_COLUMN,
+        // Two columns when marked so the body paragraph lines up with the
+        // title instead of hanging off the bullet.
+        marked && 'grid grid-cols-[auto_minmax(0,1fr)] gap-x-2',
+        topic.text ? 'py-3' : 'py-1.5',
+      )}
+    >
+      {marked && (
         <span
-          className={cn(
-            'min-w-0 break-words text-15 font-medium leading-[1.5] tracking-tight',
-            'text-[var(--msg-assistant-text)]',
-          )}
+          aria-hidden
+          data-notice-bullet
+          className="text-15 leading-[1.5] text-[var(--settings-section-desc)]"
         >
-          {topic.title}
+          &bull;
         </span>
-        {topic.contributors.length > 0 && (
-          <span className="ml-auto max-w-full break-words text-right text-12 text-[var(--cmd-palette-item-meta)]">
-            {topic.contributors.join(' · ')}
+      )}
+      <div className="min-w-0">
+        {/* flex-wrap + min-w-0: long titles shrink/wrap and an overlong
+            contributor list drops to its own right-aligned line instead of
+            overflowing the dialog at narrow widths. */}
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          {topic.emoji && <span className="text-15 leading-none">{topic.emoji}</span>}
+          <span
+            className={cn(
+              'min-w-0 break-words text-15 font-medium leading-[1.5] tracking-tight',
+              'text-[var(--msg-assistant-text)]',
+            )}
+          >
+            {topic.title}
           </span>
+          {topic.contributors.length > 0 && (
+            <span className="ml-auto max-w-full break-words text-right text-12 text-[var(--cmd-palette-item-meta)]">
+              {topic.contributors.join(' · ')}
+            </span>
+          )}
+        </div>
+        {topic.text && (
+          <div className="mt-1 text-sm leading-[1.7] break-words text-[var(--msg-assistant-text)]">
+            {topic.text}
+          </div>
         )}
       </div>
-      {topic.text && (
-        <div className="mt-1 text-sm leading-[1.7] break-words text-[var(--msg-assistant-text)]">
-          {topic.text}
-        </div>
-      )}
     </div>
   );
 }

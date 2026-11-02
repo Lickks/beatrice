@@ -247,6 +247,45 @@ describe('UpdateNoticeDialog 单栏版式', () => {
     expect(screen.queryByText(i18n.t('update.notice.improvements'))).toBeNull();
     expect(screen.getByText(i18n.t('update.notice.bugFixes'))).toBeTruthy();
   });
+
+  it('无 emoji 的条目行首有圆点,带 emoji 的老条目不重复加', () => {
+    const notes: ReleaseNotes = {
+      version: '0.1.34',
+      date: '2026-08-08',
+      contributors: [],
+      sections: [],
+      categorized: true,
+      topics: [
+        { emoji: undefined, title: '支持 PDF 预览', category: 'feature', contributors: [] },
+        { emoji: '🛠️', title: '后台任务面板', category: 'improvement', contributors: [] },
+      ],
+    };
+    renderDialog([notes]);
+    // Radix 弹窗走 portal,内容不在 render() 返回的 container 里。
+    const bullets = document.querySelectorAll('[data-notice-bullet]');
+    // 只有无 emoji 的那条带圆点;老公告的 emoji 本身就是标记。
+    expect(bullets).toHaveLength(1);
+    expect(within(bullets[0].parentElement as HTMLElement).getByText('支持 PDF 预览')).toBeTruthy();
+    expect(within(bullets[0].parentElement as HTMLElement).queryByText('后台任务面板')).toBeNull();
+  });
+
+  it('圆点是装饰性的,朗读只读标题', () => {
+    const notes: ReleaseNotes = {
+      version: '0.1.35',
+      date: '2026-08-08',
+      contributors: [],
+      sections: [],
+      topics: [
+        { emoji: undefined, title: '支持 PDF 预览', text: '正文一段。', contributors: [] },
+      ],
+    };
+    renderDialog([notes]);
+    const bullet = document.querySelector('[data-notice-bullet]') as HTMLElement;
+    expect(bullet.getAttribute('aria-hidden')).toBe('true');
+    // 正文与标题同列,不能悬在圆点下面。
+    const body = screen.getByText('正文一段。');
+    expect(bullet.parentElement).toBe(body.parentElement?.parentElement);
+  });
 });
 
 describe('UpdateNoticeDialog 关闭方式', () => {
