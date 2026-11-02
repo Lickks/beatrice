@@ -18,7 +18,7 @@ beforeEach(() => {
 });
 async function open(workerRef: string | undefined) {
   render(<WorkerQueuePopover leadSessionId="lead" workerRef={workerRef} />);
-  fireEvent.click(screen.getByRole('button', { name: '排队消息' }));
+  fireEvent.click(screen.getByRole('button', { name: 'orca.queue.title' }));
   await screen.findByText('draft');
 }
 describe('WorkerQueuePopover', () => {
@@ -26,13 +26,13 @@ describe('WorkerQueuePopover', () => {
     if (mode === 'reject') mocks.update.mockRejectedValueOnce(new Error('retry'));
     else mocks.update.mockResolvedValueOnce({ ok: false, message: 'retry' });
     await open('worker');
-    fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+    fireEvent.click(screen.getByRole('button', { name: 'orca.queue.edit' }));
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'keep this draft' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     await waitFor(() => expect(mocks.error).toHaveBeenCalledWith('retry'));
     expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('keep this draft');
-    expect((screen.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect((screen.getByRole('button', { name: 'common.save' }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
     expect(mocks.update).toHaveBeenLastCalledWith({ callerLeadSessionId: 'lead', workerRef: 'worker', queuedMessageId: 'draft', message: 'keep this draft' });
   });
@@ -42,11 +42,11 @@ describe('WorkerQueuePopover', () => {
     for (const id of ['report', 'consuming', 'steering']) {
       expect(within(screen.getByText(id).parentElement!).queryAllByRole('button')).toHaveLength(0);
     }
-    expect(screen.getByRole('button', { name: '编辑' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'orca.queue.edit' })).toBeTruthy();
   });
   it('does not expose Worker controls for the Lead own queue', async () => {
     await open(undefined);
-    expect(screen.queryByRole('button', { name: '编辑' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '插话' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'orca.queue.edit' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'orca.queue.steer' })).toBeNull();
   });
 });

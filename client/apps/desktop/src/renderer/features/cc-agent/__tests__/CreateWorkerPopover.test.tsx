@@ -284,7 +284,7 @@ describe('CreateWorkerPopover', () => {
     const onCreate = vi.fn();
     render(<MemoryRouter><CreateWorkerPopover open workingDir="awb://project" onClose={vi.fn()} onCreate={onCreate} /></MemoryRouter>);
     fireEvent.click(screen.getByRole('checkbox'));
-    expect((screen.getByPlaceholderText('源分支（留空按项目自动选择）') as HTMLInputElement).value).toBe('');
+    expect((screen.getByPlaceholderText('orca.worktreeSourceBranchPlaceholder') as HTMLInputElement).value).toBe('');
     fireEvent.click(screen.getByRole('button', { name: 'orca.createWorker.submit' }));
     await waitFor(() => expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ worktree: { name: '' } })));
   });
@@ -293,7 +293,7 @@ describe('CreateWorkerPopover', () => {
     const onCreate = vi.fn();
     render(<MemoryRouter><CreateWorkerPopover open workingDir="awb://project" onClose={vi.fn()} onCreate={onCreate} /></MemoryRouter>);
     fireEvent.click(screen.getByRole('checkbox'));
-    fireEvent.change(screen.getByPlaceholderText('源分支（留空按项目自动选择）'), { target: { value: ' release ' } });
+    fireEvent.change(screen.getByPlaceholderText('orca.worktreeSourceBranchPlaceholder'), { target: { value: ' release ' } });
     fireEvent.click(screen.getByRole('button', { name: 'orca.createWorker.submit' }));
     await waitFor(() => expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ worktree: { name: '', sourceBranch: 'release' } })));
   });

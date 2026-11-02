@@ -1,145 +1,145 @@
 {
-  "untitled": "New chat",
+  "untitled": "新しい会話",
   "list": {
-    "title": "Chats",
-    "new": "New chat",
-    "pinned": "Pinned",
-    "unread": "Unread",
-    "menu": "More actions for {{title}}",
-    "archived": "Archived",
-    "pinnedGroup": "Pinned",
-    "recent": "Recent",
+    "title": "会話",
+    "new": "新しい会話",
+    "pinned": "ピン留め済み",
+    "unread": "未読",
+    "menu": "{{title}} のその他の操作",
+    "archived": "アーカイブ済み",
+    "pinnedGroup": "ピン留め",
+    "recent": "最近",
     "empty": "まだチャットはありません",
-    "typing": "Replying…",
-    "you": "You: ",
-    "noMessages": "No messages yet",
-    "failed": "Reply failed",
-    "noEmployees": "This space has no AI employees yet",
-    "createEmployee": "Create an AI employee",
-    "back": "Back to chats",
+    "typing": "返信中…",
+    "you": "あなた：",
+    "noMessages": "メッセージはまだありません",
+    "failed": "返信に失敗しました",
+    "noEmployees": "このスペースにはまだデジタル社員がいません",
+    "createEmployee": "デジタル社員を作成",
+    "back": "会話一覧に戻る",
     "needEmployee": "先にデジタル社員を作成してください",
     "issueChat": "タスクについてのチャット",
     "quickBar": "よく使うデジタル社員",
     "addPinned": "よく使うデジタル社員を追加",
     "unpinEmployee": "よく使うから外す",
-    "stopAria": "Stop the current run",
-    "stop": "Stop",
-    "stopTitle": "Stop this run?",
-    "stopKeep": "Keep running",
-    "stopConfirm": "Stop run",
+    "stopAria": "現在の実行を停止",
+    "stop": "停止",
+    "stopTitle": "この実行を停止しますか？",
+    "stopKeep": "実行を続ける",
+    "stopConfirm": "実行を停止",
     "deleteTitle": "チャットを削除",
     "deleteCancel": "キャンセル",
     "deleting": "削除中…"
   },
   "menu": {
-    "rename": "Rename",
-    "pin": "Pin",
-    "unpin": "Unpin",
-    "archive": "Archive",
-    "unarchive": "Unarchive",
-    "delete": "Delete"
+    "rename": "名前を変更",
+    "pin": "ピン留め",
+    "unpin": "ピン留めを解除",
+    "archive": "アーカイブ",
+    "unarchive": "アーカイブを解除",
+    "delete": "削除"
   },
   "delete": {
-    "title": "Delete this chat?",
-    "description": "\"{{title}}\" and all its messages will be permanently deleted, and any unfinished run is stopped. This cannot be undone.",
-    "confirm": "Delete"
+    "title": "この会話を削除しますか？",
+    "description": "「{{title}}」とそのすべてのメッセージが完全に削除され、未完了の実行も停止します。この操作は元に戻せません。",
+    "confirm": "削除"
   },
   "failure": {
-    "generic": "This turn failed"
+    "generic": "このターンは失敗しました"
   },
   "message": {
-    "stopped": "Stopped.",
-    "replied": "Replied in {{duration}}",
-    "copy": "Copy reply",
-    "copied": "Copied"
+    "stopped": "停止しました。",
+    "replied": "{{duration}} で返信しました",
+    "copy": "返信をコピー",
+    "copied": "コピーしました"
   },
   "status": {
-    "label": "Run status"
+    "label": "実行ステータス"
   },
   "steps": {
-    "loading": "Loading steps…",
-    "none": "No intermediate steps in this turn",
-    "details": "View details",
+    "loading": "ステップを読み込み中…",
+    "none": "このターンには中間ステップがありません",
+    "details": "詳細を表示",
     "failed": "ステップを読み込めませんでした",
     "retry": "再試行"
   },
   "stage": {
-    "retrying": "Retrying",
-    "queued": "Queued",
-    "waiting": "Waiting for the working directory",
-    "starting": "Starting up",
-    "thinking": "Thinking",
-    "typing": "Writing a reply"
+    "retrying": "再試行中",
+    "queued": "キュー待ち",
+    "waiting": "作業ディレクトリを待機中",
+    "starting": "起動中",
+    "thinking": "思考中",
+    "typing": "返信を作成中"
   },
   "tool": {
-    "command": "Running a command",
-    "reading": "Reading files",
-    "searching": "Searching code",
-    "editing": "Making edits",
-    "web": "Searching the web",
-    "tool": "Using {{name}}"
+    "command": "コマンドを実行中",
+    "reading": "ファイルを読み取り中",
+    "searching": "コードを検索中",
+    "editing": "ファイルを編集中",
+    "web": "ウェブを検索中",
+    "tool": "{{name}} を使用中"
   },
   "window": {
-    "newChat": "New chat",
-    "menu": "Chat actions",
-    "messages": "Messages",
-    "notFound": "This chat does not exist or is not yours.",
-    "emptyHint": "A private chat. Only you can see it.",
+    "newChat": "新しい会話",
+    "menu": "会話の操作",
+    "messages": "メッセージ",
+    "notFound": "この会話は存在しないか、あなたのものではありません。",
+    "emptyHint": "非公開の会話です。あなただけが閲覧できます。",
     "noEmployees": "会話を始めるには、まずデジタル社員を作成してください。",
-    "loadingOlder": "Loading older messages…",
-    "renameHint": "Click to rename"
+    "loadingOlder": "以前のメッセージを読み込み中…",
+    "renameHint": "クリックして名前を変更"
   },
   "project": {
-    "label": "Project context",
-    "none": "No project"
+    "label": "プロジェクトコンテキスト",
+    "none": "プロジェクトなし"
   },
   "starters": {
-    "title": "Conversation starters",
+    "title": "会話スターター",
     "capabilities": {
-      "label": "What can you help with?",
-      "prompt": "What are you best at helping with? Give me a concise overview."
+      "label": "どんなことを手伝えますか？",
+      "prompt": "あなたが最も得意なサポートは何ですか？簡潔に教えてください。"
     },
     "firstTask": {
-      "label": "Suggest a first issue",
-      "prompt": "Suggest three useful issues I could assign to you."
+      "label": "最初のタスクを提案",
+      "prompt": "あなたに割り当てられる有用なタスクを 3 つ提案してください。"
     },
     "recommend": {
-      "label": "Recommend an action",
-      "prompt": "Review what you know about my team space and recommend a useful first action."
+      "label": "操作を提案",
+      "prompt": "あなたが知っている私のチームスペースの情報を確認し、最初にやるべき有用な操作を提案してください。"
     },
-    "customize": "Customize conversation starters"
+    "customize": "会話スターターをカスタマイズ"
   },
   "blocked": {
-    "archived": "This chat is archived and read-only. Unarchive it to keep chatting.",
-    "employeeArchived": "{{name}} has been archived and can no longer take messages.",
-    "noAccess": "You no longer have permission to work with {{name}}.",
-    "noEmployee": "This digital employee is not available."
+    "archived": "この会話はアーカイブ済みで読み取り専用です。続けて送信するにはアーカイブを解除してください。",
+    "employeeArchived": "{{name}} はアーカイブ済みのため、メッセージを受け取れません。",
+    "noAccess": "{{name}} を利用する権限がありません。",
+    "noEmployee": "このデジタル社員は利用できません。"
   },
   "queue": {
-    "title": "Queued messages",
-    "clear": "Clear all",
-    "edit": "Edit (move back to the input)",
-    "remove": "Remove",
-    "steer": "Steer",
-    "steerHint": "Interrupt the current turn and handle this one first",
-    "steerWaiting": "Steer is available after the current reply starts",
-    "steerFailed": "Steer is unavailable. Refreshing the queue."
+    "title": "キュー内のメッセージ",
+    "clear": "すべてクリア",
+    "edit": "編集（入力欄に戻す）",
+    "remove": "削除",
+    "steer": "割り込み指示",
+    "steerHint": "現在のターンを中断して、このメッセージを先に処理します",
+    "steerWaiting": "現在の返信が始まると割り込み指示が使えます",
+    "steerFailed": "割り込み指示を利用できません。キューを更新しています。"
   },
   "slash": {
     "label": "スキルを選択",
     "group": "スキル"
   },
   "input": {
-    "label": "Message",
-    "placeholder": "Message {{name}}…",
-    "disabled": "Sending is not available",
-    "stop": "Stop",
-    "send": "Send",
-    "add": "Add",
-    "attach": "Attachment",
-    "uploading": "Uploading…",
-    "removeProject": "Remove project context",
-    "removeAttachment": "Remove {{name}}",
+    "label": "メッセージ",
+    "placeholder": "{{name}} にメッセージ…",
+    "disabled": "現在は送信できません",
+    "stop": "停止",
+    "send": "送信",
+    "add": "追加",
+    "attach": "添付ファイル",
+    "uploading": "アップロード中…",
+    "removeProject": "プロジェクトコンテキストを削除",
+    "removeAttachment": "{{name}} を削除",
     "switchEmployee": "デジタル社員を切り替え",
     "employeeLocked": "このチャットはこの社員に紐づいています",
     "removeIssueRef": "タスク参照を削除"

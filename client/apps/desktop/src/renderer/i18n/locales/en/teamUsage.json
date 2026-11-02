@@ -63,7 +63,12 @@
     "archived": "Archived",
     "failed": "Failed",
     "openEmployee": "Open the AI employee",
-    "quota": "5-hour quota"
+    "quota": "5-hour quota",
+    "relative": "Relative usage",
+    "sortLabel": "Compare by",
+    "showAll": "Show all",
+    "showLess": "Show less",
+    "countHint": "Showing {{visible}} / {{total}} digital employees"
   },
   "empty": {
     "title": "No usage yet",

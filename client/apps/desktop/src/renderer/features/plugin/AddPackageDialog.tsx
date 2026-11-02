@@ -6,6 +6,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowLeft, ChevronRight, Download, FolderOpen, HardDrive, Plus, X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
@@ -19,37 +20,46 @@ type Method = 'chooser' | 'manual' | 'local' | 'url' | 'machine';
 type AddParams = Parameters<Window['electronAPI']['awb']['addPackage']>[0];
 type LocalPackage = Awaited<ReturnType<Window['electronAPI']['awb']['listLocalPackages']>>[number];
 
+/** 手动创建 Skill 时预填的 SKILL.md 骨架；结构由产品定，不随界面语言变。 */
 const SKILL_TEMPLATE =
   '## 适用场景\n\n什么时候用这个 Skill。\n\n## 开始前检查\n\n- \n\n## 执行步骤\n\n1. \n\n## 交付形式\n\n结果以什么形式提交。\n\n## 何时停下确认\n\n遇到哪些情况先停下来问人。\n';
 
-function texts(kind: Kind, agent?: Agent) {
+/** 两种 kind 的文案差异只在引擎名与 manifest 上，统一走 addPackage.* key。 */
+function usePackageTexts(kind: Kind, agent?: Agent) {
+  const { t } = useTranslation();
   const engine = agent === 'codex' ? 'Codex' : 'Claude Code';
   const manifest = agent === 'codex' ? '.codex-plugin/plugin.json' : '.claude-plugin/plugin.json';
-  return kind === 'skill'
-    ? {
-        noun: 'Skill',
-        title: '添加 Skill',
-        subtitle: '装到你在 Server 上的个人目录，Claude Code 和 Codex 都能用。',
-        local: '选择包含 SKILL.md 的文件夹，或 .zip 压缩包。',
-        url: '从 GitHub、Skills.sh 或 ClawHub 导入已发布的 Skill。',
-        urlHint: '支持 github.com（某个 Skill 文件夹）、skills.sh、clawhub.ai。需要 Server 能访问外网。',
-        urlPlaceholder: 'https://github.com/owner/repo/tree/main/skills/my-skill',
-        machine: '把这台电脑上 Claude Code / Codex 已装好的 Skill 复制一份到个人目录。',
-        machineBody: '列出这台电脑 ~/.claude/skills、~/.codex/skills、~/.agents/skills 下的 Skill。复制的是当时的快照，之后本机的修改不会同步。',
-        machineEmpty: '这台电脑上没有找到 Skill。',
-      }
-    : {
-        noun: '插件',
-        title: `添加 ${engine} 插件`,
-        subtitle: `装到你在 Server 上的个人目录，供 ${engine} 使用。`,
-        local: `选择包含 ${manifest} 的文件夹，或 .zip 压缩包。`,
-        url: `从 GitHub 导入包含 ${manifest} 的插件目录。`,
-        urlHint: '支持 github.com 上的插件文件夹；仓库里有多个插件时，贴其中一个插件文件夹的链接。需要 Server 能访问外网。',
-        urlPlaceholder: 'https://github.com/owner/repo/tree/main/plugins/my-plugin',
-        machine: `把这台电脑上 ${engine} 已装好的插件复制一份到个人目录。`,
-        machineBody: `列出这台电脑上 ${engine} 已安装的插件。复制的是当时的快照，之后本机的修改不会同步。`,
-        machineEmpty: `这台电脑上没有找到 ${engine} 插件。`,
-      };
+  return {
+    engine,
+    noun: kind === 'skill' ? 'Skill' : t('addPackage.nounPlugin'),
+    title: kind === 'skill'
+      ? t('addPackage.skillTitle')
+      : t('addPackage.pluginTitle', { engine }),
+    subtitle: kind === 'skill'
+      ? t('addPackage.skillSubtitle')
+      : t('addPackage.pluginSubtitle', { engine }),
+    local: kind === 'skill'
+      ? t('addPackage.skillLocal')
+      : t('addPackage.pluginLocal', { manifest }),
+    url: kind === 'skill'
+      ? t('addPackage.skillUrl')
+      : t('addPackage.pluginUrl', { manifest }),
+    urlHint: kind === 'skill'
+      ? t('addPackage.skillUrlHint')
+      : t('addPackage.pluginUrlHint'),
+    urlPlaceholder: kind === 'skill'
+      ? 'https://github.com/owner/repo/tree/main/skills/my-skill'
+      : 'https://github.com/owner/repo/tree/main/plugins/my-plugin',
+    machine: kind === 'skill'
+      ? t('addPackage.skillMachine')
+      : t('addPackage.pluginMachine', { engine }),
+    machineBody: kind === 'skill'
+      ? t('addPackage.skillMachineBody')
+      : t('addPackage.pluginMachineBody', { engine }),
+    machineEmpty: kind === 'skill'
+      ? t('addPackage.skillMachineEmpty')
+      : t('addPackage.pluginMachineEmpty', { engine }),
+  };
 }
 
 export function AddPackageDialog({
@@ -68,8 +78,9 @@ export function AddPackageDialog({
   onLocalImport: (mode: 'folder' | 'file') => void;
   onAdded: () => void;
 }) {
+  const { t } = useTranslation();
   const [method, setMethod] = useState<Method>('chooser');
-  const tx = texts(kind, agent);
+  const tx = usePackageTexts(kind, agent);
   const close = (next: boolean) => {
     if (!next) setMethod('chooser');
     onOpenChange(next);
@@ -79,10 +90,10 @@ export function AddPackageDialog({
     onAdded();
   };
   const titles: Record<Exclude<Method, 'chooser'>, string> = {
-    manual: '手动创建',
-    local: '从本地导入',
-    url: '从 URL 导入',
-    machine: '从本机复制',
+    manual: t('addPackage.methodManual'),
+    local: t('addPackage.methodLocal'),
+    url: t('addPackage.methodUrl'),
+    machine: t('addPackage.methodMachine'),
   };
   const form = { kind, agent, onDone: done, onChanged: onAdded, onCancel: () => close(false) };
 
@@ -99,7 +110,7 @@ export function AddPackageDialog({
             <div className="min-w-0 flex-1">
               <Dialog.Title className="flex items-center gap-2 text-lg font-medium">
                 {method !== 'chooser' && (
-                  <Button size="xs" variant="secondary" tone="quiet" compact aria-label="返回"
+                  <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('addPackage.back')}
                     onClick={() => setMethod('chooser')}>
                     <ArrowLeft size={14} />
                   </Button>
@@ -113,7 +124,7 @@ export function AddPackageDialog({
               )}
             </div>
             <Dialog.Close asChild>
-              <Button size="xs" variant="secondary" tone="quiet" compact aria-label="关闭">
+              <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('addPackage.close')}>
                 <X size={14} />
               </Button>
             </Dialog.Close>
@@ -123,7 +134,7 @@ export function AddPackageDialog({
               <Chooser
                 items={[
                   ...(kind === 'skill'
-                    ? [{ key: 'manual' as const, icon: <Plus size={16} />, hint: '从模板开始编写 SKILL.md。' }]
+                    ? [{ key: 'manual' as const, icon: <Plus size={16} />, hint: t('addPackage.manualHint') }]
                     : []),
                   { key: 'local', icon: <FolderOpen size={16} />, hint: tx.local },
                   { key: 'url', icon: <Download size={16} />, hint: tx.url },
@@ -139,10 +150,10 @@ export function AddPackageDialog({
                 <p className="text-13 text-[var(--text-secondary)]">{tx.local}</p>
                 <div className="mt-4 flex flex-wrap gap-2">
                   <Button variant="secondary" size="sm" onClick={() => { close(false); onLocalImport('folder'); }}>
-                    选择文件夹…
+                    {t('addPackage.pickFolder')}
                   </Button>
                   <Button variant="secondary" size="sm" onClick={() => { close(false); onLocalImport('file'); }}>
-                    选择 .zip…
+                    {t('addPackage.pickZip')}
                   </Button>
                 </div>
               </>
@@ -199,10 +210,11 @@ function ipcErrorText(e: unknown): string {
 
 /** 安装请求 + 同名处理：节点回同名时展示「覆盖 / 取消」，覆盖就带 overwrite 重发。 */
 function useAdd({ kind, agent, onDone }: FormProps) {
+  const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState<{ name: string; params: AddParams } | null>(null);
-  const noun = kind === 'skill' ? 'Skill' : '插件';
+  const noun = kind === 'skill' ? 'Skill' : t('addPackage.nounPlugin');
 
   const run = async (params: Omit<AddParams, 'kind' | 'agent'>, overwrite = false) => {
     const full: AddParams = { ...params, kind, ...(kind === 'plugin' ? { agent } : {}), overwrite };
@@ -215,7 +227,7 @@ function useAdd({ kind, agent, onDone }: FormProps) {
         setConflict({ name: res.name, params: full });
         return;
       }
-      toast.success(`已安装${noun} ${res.name}`);
+      toast.success(t('addPackage.installed', { noun, name: res.name }));
       onDone();
     } catch (e) {
       setError(ipcErrorText(e));
@@ -226,10 +238,14 @@ function useAdd({ kind, agent, onDone }: FormProps) {
 
   const panel = conflict && (
     <div className="mt-3 flex flex-col gap-2 rounded-lg border border-[var(--border-default)] p-3" role="alert">
-      <p className="text-13">个人目录里已有同名{noun}{conflict.name ? `「${conflict.name}」` : ''}，覆盖后原来的内容会被替换。</p>
+      <p className="text-13">
+        {conflict.name
+          ? t('addPackage.conflictOne', { noun, name: conflict.name })
+          : t('addPackage.conflictMany', { noun, names: '' })}
+      </p>
       <div className="flex flex-wrap gap-2">
-        <Button size="xs" variant="secondary" onClick={() => void run(conflict.params, true)}>覆盖</Button>
-        <Button size="xs" variant="secondary" onClick={() => setConflict(null)}>取消</Button>
+        <Button size="xs" variant="secondary" onClick={() => void run(conflict.params, true)}>{t('addPackage.overwrite')}</Button>
+        <Button size="xs" variant="secondary" onClick={() => setConflict(null)}>{t('addPackage.cancel')}</Button>
       </div>
     </div>
   );
@@ -239,9 +255,10 @@ function useAdd({ kind, agent, onDone }: FormProps) {
 function Footer({ onCancel, submit, busy, disabled, label }: {
   onCancel: () => void; submit: () => void; busy: boolean; disabled: boolean; label: string;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="mt-4 flex items-center justify-end gap-2">
-      <Button type="button" variant="secondary" onClick={onCancel}>取消</Button>
+      <Button type="button" variant="secondary" onClick={onCancel}>{t('addPackage.cancel')}</Button>
       <Button type="button" variant="primary" loading={busy} disabled={disabled || busy} onClick={submit}>
         {label}
       </Button>
@@ -254,6 +271,7 @@ function ErrorLine({ text }: { text: string }) {
 }
 
 function ManualForm(props: FormProps) {
+  const { t } = useTranslation();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [content, setContent] = useState(SKILL_TEMPLATE);
@@ -262,11 +280,11 @@ function ManualForm(props: FormProps) {
   return (
     <>
       <div className="flex flex-col gap-4">
-        <FormField label="名称" hint="小写字母、数字和连字符，例如 code-review。"
-          error={name.trim() && !validName ? '只能用小写字母、数字和连字符，且不能以连字符开头' : undefined}>
+        <FormField label={t('addPackage.fieldName')} hint={t('addPackage.fieldNameHint')}
+          error={name.trim() && !validName ? t('addPackage.fieldNameError') : undefined}>
           {(control) => <Input {...control} autoFocus value={name} maxLength={128} onChange={setName} />}
         </FormField>
-        <FormField label="描述" hint="说清什么时候该用它，Agent 靠这句话决定要不要调用。">
+        <FormField label={t('addPackage.fieldDescription')} hint={t('addPackage.fieldDescriptionHint')}>
           {(control) => <Input {...control} value={description} onChange={setDescription} />}
         </FormField>
         <FormField label="SKILL.md">
@@ -277,7 +295,7 @@ function ManualForm(props: FormProps) {
       </div>
       <ErrorLine text={add.error} />
       {add.panel}
-      <Footer onCancel={props.onCancel} busy={add.busy} label="创建"
+      <Footer onCancel={props.onCancel} busy={add.busy} label={t('addPackage.submitCreate')}
         disabled={!validName || !description.trim() || !content.trim()}
         submit={() => void add.run({ source: 'manual', name: name.trim(), description: description.trim(), content })} />
     </>
@@ -285,16 +303,18 @@ function ManualForm(props: FormProps) {
 }
 
 function UrlForm(props: FormProps & { hint: string; placeholder: string }) {
+  const { t } = useTranslation();
   const [url, setUrl] = useState('');
   const add = useAdd(props);
   return (
     <>
-      <FormField label="链接" hint={props.hint}>
+      <FormField label={t('addPackage.fieldUrl')} hint={props.hint}>
         {(control) => <Input {...control} autoFocus value={url} onChange={setUrl} placeholder={props.placeholder} />}
       </FormField>
       <ErrorLine text={add.error} />
       {add.panel}
-      <Footer onCancel={props.onCancel} busy={add.busy} disabled={!url.trim()} label={add.busy ? '导入中…' : '导入'}
+      <Footer onCancel={props.onCancel} busy={add.busy} disabled={!url.trim()}
+        label={add.busy ? t('addPackage.submitImporting') : t('addPackage.submitImport')}
         submit={() => void add.run({ source: 'url', url: url.trim() })} />
     </>
   );
@@ -307,8 +327,9 @@ interface CopyOutcome {
 }
 
 function MachineForm(props: FormProps & { body: string; empty: string }) {
+  const { t } = useTranslation();
   const { kind, agent, onDone, onChanged } = props;
-  const noun = kind === 'skill' ? 'Skill' : '插件';
+  const noun = kind === 'skill' ? 'Skill' : t('addPackage.nounPlugin');
   const [list, setList] = useState<LocalPackage[] | null>(null);
   const [listError, setListError] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
@@ -357,9 +378,12 @@ function MachineForm(props: FormProps & { body: string; empty: string }) {
     if (nextConflicts.length) return;
     // 只装了一个、没跳过也没失败时和其他添加方式一样提示「已安装」
     const summary = installed.length === 1 && !skipped && !nextFailed.length
-      ? `已安装${noun} ${installed[0]}`
-      : [`已复制 ${installed.length} 个${noun}`, skipped ? `跳过 ${skipped} 个` : '', nextFailed.length ? `失败 ${nextFailed.length} 个` : '']
-        .filter(Boolean).join('，');
+      ? t('addPackage.installed', { noun, name: installed[0] })
+      : [
+        t('addPackage.copied', { count: installed.length, noun }),
+        skipped ? t('addPackage.skippedCount', { count: skipped }) : '',
+        nextFailed.length ? t('addPackage.failedCount', { count: nextFailed.length }) : '',
+      ].filter(Boolean).join('，');
     if (nextFailed.length) {
       if (installed.length) {
         toast.success(summary);
@@ -391,7 +415,7 @@ function MachineForm(props: FormProps & { body: string; empty: string }) {
   return (
     <>
       <p className="text-13 text-[var(--text-secondary)]">{props.body}</p>
-      {list === null && !listError && <p className="mt-3 text-13 text-[var(--text-secondary)]">正在扫描…</p>}
+      {list === null && !listError && <p className="mt-3 text-13 text-[var(--text-secondary)]">{t('addPackage.scanning')}</p>}
       {list && list.length === 0 && <p className="mt-3 text-13 text-[var(--text-secondary)]">{props.empty}</p>}
       {list && list.length > 0 && (
         <div className="mt-3 rounded-lg border border-[var(--border-default)]">
@@ -401,7 +425,7 @@ function MachineForm(props: FormProps & { body: string; empty: string }) {
                 if (el) el.indeterminate = picked.length > 0 && !allPicked;
               }}
               onChange={() => setPicked(allPicked ? [] : list.map((p) => p.path))} />
-            <span className="text-12 text-[var(--text-secondary)]">全选（{list.length} 个）</span>
+            <span className="text-12 text-[var(--text-secondary)]">{t('addPackage.selectAll', { count: list.length })}</span>
           </label>
           <ul className="max-h-60 overflow-auto">
             {list.map((p) => (
@@ -430,18 +454,22 @@ function MachineForm(props: FormProps & { body: string; empty: string }) {
       {conflicts.length > 0 && (
         <div className="mt-3 flex flex-col gap-2 rounded-lg border border-[var(--border-default)] p-3" role="alert">
           <p className="text-13">
-            个人目录里已有同名{noun}：{conflicts.map((c) => `「${c.name}」`).join('、')}。覆盖后原来的内容会被替换。
+            {t('addPackage.conflictMany', {
+              noun,
+              names: conflicts.map((c) => `「${c.name}」`).join('、'),
+            })}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button size="xs" variant="secondary" disabled={busy}
-              onClick={() => void run(conflicts, true, done, failed)}>全部覆盖</Button>
+              onClick={() => void run(conflicts, true, done, failed)}>{t('addPackage.overwriteAll')}</Button>
             <Button size="xs" variant="secondary" disabled={busy}
-              onClick={() => settle(done, [], failed, conflicts.length)}>全部跳过</Button>
+              onClick={() => settle(done, [], failed, conflicts.length)}>{t('addPackage.skipAll')}</Button>
           </div>
         </div>
       )}
       <Footer onCancel={props.onCancel} busy={busy} disabled={!picked.length || conflicts.length > 0}
-        label={picked.length > 1 ? `复制 ${picked.length} 个` : '复制'} submit={start} />
+        label={picked.length > 1 ? t('addPackage.submitCopyCount', { count: picked.length }) : t('addPackage.submitCopy')}
+        submit={start} />
     </>
   );
 }

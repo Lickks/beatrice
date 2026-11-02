@@ -75,7 +75,7 @@ export function WorkerQueuePopover({
     <div className="relative">
       <button
         type="button"
-        aria-label={t('orca.queue.title', { defaultValue: '排队消息' })}
+        aria-label={t('orca.queue.title')}
         title={t('orca.queue.title', { defaultValue: '排队消息' })}
         className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
         onClick={() => setOpen((value) => !value)}
@@ -87,12 +87,12 @@ export function WorkerQueuePopover({
           <div className="mb-1 flex items-center justify-between px-2 py-1 text-12 font-medium text-[var(--text-primary)]">
             <span>{t('orca.queue.title', { defaultValue: '排队消息' })}</span>
             <button type="button" className="text-11 text-[var(--text-tertiary)]" onClick={() => void load()}>
-              {t('common.refresh', { defaultValue: '刷新' })}
+              {t('common.refresh')}
             </button>
           </div>
           {messages.length === 0 ? (
             <div className="px-2 py-5 text-center text-12 text-[var(--text-tertiary)]">
-              {t('orca.queue.empty', { defaultValue: '没有排队消息' })}
+              {t('orca.queue.empty')}
             </div>
           ) : (
             <div className="max-h-[320px] space-y-1 overflow-y-auto">
@@ -109,21 +109,21 @@ export function WorkerQueuePopover({
                       <span>#{item.position + 1} · {item.source}</span>
                       <span className="flex items-center gap-0.5">
                         {editing === item.queuedMessageId && canEdit ? (
-                          <button type="button" disabled={busy} onClick={() => saveEdit(item.queuedMessageId)} className="rounded px-1.5 py-1 hover:bg-[var(--surface-hover)]">{t('common.save', { defaultValue: '保存' })}</button>
+                          <button type="button" disabled={busy} onClick={() => saveEdit(item.queuedMessageId)} className="rounded px-1.5 py-1 hover:bg-[var(--surface-hover)]">{t('common.save')}</button>
                         ) : canEdit ? (
-                          <button type="button" disabled={busy} onClick={() => { setEditing(item.queuedMessageId); setDraft(item.content); }} aria-label="编辑"><Edit3 size={12} /></button>
+                          <button type="button" disabled={busy} onClick={() => { setEditing(item.queuedMessageId); setDraft(item.content); }} aria-label={t('orca.queue.edit')}><Edit3 size={12} /></button>
                         ) : null}
                         {canEdit && (
-                          <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).steerWorkerQueuedMessage({ callerLeadSessionId: leadSessionId, workerRef, queuedMessageId: item.queuedMessageId }))} aria-label="插话"><Zap size={12} /></button>
+                          <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).steerWorkerQueuedMessage({ callerLeadSessionId: leadSessionId, workerRef, queuedMessageId: item.queuedMessageId }))} aria-label={t('orca.queue.steer')}><Zap size={12} /></button>
                         )}
                         {canEdit && (
-                          <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).cancelWorkerQueuedMessage({ callerLeadSessionId: leadSessionId, workerRef, queuedMessageId: item.queuedMessageId }))} aria-label="撤回"><Trash2 size={12} /></button>
+                          <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).cancelWorkerQueuedMessage({ callerLeadSessionId: leadSessionId, workerRef, queuedMessageId: item.queuedMessageId }))} aria-label={t('orca.queue.withdraw')}><Trash2 size={12} /></button>
                         )}
                         {canEdit && item.position > 0 && (
-                          <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).moveWorkerQueuedMessage({ callerLeadSessionId: leadSessionId, workerRef, queuedMessageId: item.queuedMessageId, position: item.position - 1 }))} aria-label="上移"><ArrowUp size={12} /></button>
+                          <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).moveWorkerQueuedMessage({ callerLeadSessionId: leadSessionId, workerRef, queuedMessageId: item.queuedMessageId, position: item.position - 1 }))} aria-label={t('orca.queue.moveUp')}><ArrowUp size={12} /></button>
                         )}
                         {canEdit && item.position < messages.length - 1 && (
-                          <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).moveWorkerQueuedMessage({ callerLeadSessionId: leadSessionId, workerRef, queuedMessageId: item.queuedMessageId, position: item.position + 1 }))} aria-label="下移"><ArrowDown size={12} /></button>
+                          <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).moveWorkerQueuedMessage({ callerLeadSessionId: leadSessionId, workerRef, queuedMessageId: item.queuedMessageId, position: item.position + 1 }))} aria-label={t('orca.queue.moveDown')}><ArrowDown size={12} /></button>
                         )}
                       </span>
                     </div>

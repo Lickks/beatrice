@@ -1,56 +1,56 @@
 {
   "switcher": {
-    "label": "Switch mode",
-    "solo": "Solo",
-    "team": "Team",
-    "spaces": "Team spaces",
-    "createSpace": "New team space",
-    "unreadInSpace": "{{name}}: {{count}} unread"
+    "label": "モードを切り替え",
+    "solo": "ソロ",
+    "team": "チーム",
+    "spaces": "チームスペース",
+    "createSpace": "新しいチームスペース",
+    "unreadInSpace": "{{name}}：未読 {{count}} 件"
   },
   "nav": {
-    "ariaLabel": "Team navigation",
-    "inbox": "Inbox",
-    "myIssues": "My issues",
-    "chat": "Chat",
+    "ariaLabel": "チームナビゲーション",
+    "inbox": "受信トレイ",
+    "myIssues": "自分のタスク",
+    "chat": "会話",
     "goals": "目標",
-    "issues": "Issues",
-    "projects": "Projects",
-    "autopilots": "Autopilots",
-    "employees": "Digital employees",
-    "squads": "Squads",
+    "issues": "タスク",
+    "projects": "プロジェクト",
+    "autopilots": "自動化",
+    "employees": "デジタル社員",
+    "squads": "スクワッド",
     "skills": "Skills",
-    "usage": "Usage",
-    "settings": "Settings",
+    "usage": "使用量",
+    "settings": "設定",
     "unpin": "ピン留めを外す",
     "showMorePins": "あと {{count}} 件を表示…",
     "showFewerPins": "表示を減らす",
     "groups": {
-      "work": "Work",
-      "aiTeam": "AI team",
-      "pinned": "Pinned"
+      "work": "ワーク",
+      "aiTeam": "AI チーム",
+      "pinned": "ピン留め"
     }
   },
   "settings": {
-    "general": "General",
-    "members": "Members",
-    "templates": "Templates",
-    "labels": "Labels",
-    "properties": "Properties",
-    "workflows": "Statuses & workflows",
-    "quick-actions": "Quick actions",
-    "wakeups": "Wakeups",
-    "profile": "Profile",
-    "notifications": "Notifications",
-    "code": "Code",
-    "mcp": "MCP servers",
+    "general": "一般",
+    "members": "メンバー",
+    "templates": "チームテンプレート",
+    "labels": "ラベル",
+    "properties": "プロパティ",
+    "workflows": "ステータスとワークフロー",
+    "quick-actions": "クイックアクション",
+    "wakeups": "ウェイクアップ",
+    "profile": "プロフィール",
+    "notifications": "通知",
+    "code": "コード",
+    "mcp": "MCP サーバー",
     "groups": {
-      "workspace": "Team space",
-      "issues": "Issues & workflows",
-      "personal": "Personal",
-      "connections": "Connections"
+      "workspace": "チームスペース",
+      "issues": "タスクとワークフロー",
+      "personal": "個人",
+      "connections": "接続"
     },
     "resizeAside": "ドラッグでサイドパネルの幅を変更、ダブルクリックで元に戻す",
-    "comments": "Comments",
+    "comments": "コメント",
     "preferences": "環境設定",
     "search": "設定を検索",
     "searchClear": "検索をクリア",
@@ -72,37 +72,41 @@
       "saving": "保存中…",
       "saved": "保存しました",
       "error": "保存に失敗しました"
+    },
+    "run": {
+      "title": "実行",
+      "description": "デジタル社員の実行が失敗したときの自動処理。"
     }
   },
   "search": {
-    "trigger": "Search",
-    "placeholder": "Type a command or search…",
-    "empty": "No results",
+    "trigger": "検索",
+    "placeholder": "コマンドを入力するか検索…",
+    "empty": "結果がありません",
     "failed": "検索に失敗しました。しばらくしてからもう一度お試しください",
-    "typeToSearch": "Type to search issues and projects",
+    "typeToSearch": "タスクとプロジェクトを検索するには入力してください",
     "groups": {
-      "pages": "Pages",
-      "commands": "Commands",
+      "pages": "ページ",
+      "commands": "コマンド",
       "members": "メンバー",
-      "spaces": "Team spaces",
-      "projects": "Projects",
-      "issues": "Issues",
-      "cancelled": "Cancelled",
-      "recent": "Recent"
+      "spaces": "チームスペース",
+      "projects": "プロジェクト",
+      "issues": "タスク",
+      "cancelled": "キャンセル済み",
+      "recent": "最近"
     },
     "commands": {
-      "newIssue": "New issue",
-      "newProject": "New project",
-      "copyIdentifier": "Copy identifier ({{identifier}})",
+      "newIssue": "新しいタスク",
+      "newProject": "新しいプロジェクト",
+      "copyIdentifier": "識別子をコピー（{{identifier}}）",
       "foldAllComments": "すべてのコメントを折りたたむ",
       "unfoldAllComments": "すべてのコメントを展開",
-      "light": "Switch to light theme",
-      "dark": "Switch to dark theme",
-      "system": "Use system theme",
-      "currentTheme": "Current theme",
+      "light": "ライトテーマに切り替え",
+      "dark": "ダークテーマに切り替え",
+      "system": "システムテーマを使用",
+      "currentTheme": "現在のテーマ",
       "copyLink": "Issue リンクをコピー"
     },
-    "copied": "Copied {{identifier}}",
+    "copied": "{{identifier}} をコピーしました",
     "linkCopied": "Issue リンクをコピーしました。コメントや説明に貼り付けると Issue カードになります。"
   },
   "list": {
@@ -128,6 +132,7 @@
   "state": {
     "loading": "読み込み中",
     "loadFailed": "読み込みに失敗しました",
-    "retry": "再試行"
+    "retry": "再試行",
+    "error": "読み込めませんでした"
   }
 }

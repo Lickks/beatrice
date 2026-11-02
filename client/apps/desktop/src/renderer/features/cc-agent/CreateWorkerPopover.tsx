@@ -921,7 +921,7 @@ export function CreateWorkerPopover({
 
         {workingDir && (
           <div className="mb-4 rounded-xl border border-[var(--border-default)] px-3.5 py-3">
-            <div className="mb-2 text-12 font-medium uppercase tracking-[0.5px] text-[var(--text-tertiary)]">Worker 项目目录</div>
+            <div className="mb-2 text-12 font-medium uppercase tracking-[0.5px] text-[var(--text-tertiary)]">{t('orca.workerProjectDir')}</div>
             <FolderPickerPopover
               open={projectPickerOpen}
               onOpenChange={setProjectPickerOpen}
@@ -935,7 +935,7 @@ export function CreateWorkerPopover({
                 <span className="truncate">{projectDir || workingDir}</span>
               </button>
             </FolderPickerPopover>
-            <div className="mt-1 truncate text-10 text-[var(--text-tertiary)]" title={projectDir || workingDir}>默认继承 Lead 项目：{workingDir}</div>
+            <div className="mt-1 truncate text-10 text-[var(--text-tertiary)]" title={projectDir || workingDir}>{t('orca.inheritLeadProject', { path: workingDir })}</div>
           </div>
         )}
 
@@ -943,15 +943,15 @@ export function CreateWorkerPopover({
           <div className="mb-4 rounded-xl border border-[var(--border-default)] px-3.5 py-3">
             <label className="flex items-center gap-2 text-12 text-[var(--text-secondary)]">
               <input type="checkbox" checked={useWorktree} onChange={(event) => setUseWorktree(event.target.checked)} />
-              <span>为 Worker 创建独立 worktree</span>
+              <span>{t('orca.createWorktree')}</span>
             </label>
             {useWorktree && (
               <div className="mt-2 grid grid-cols-2 gap-2">
-                <input className="rounded-lg border border-[var(--border-default)] bg-transparent px-2 py-1.5 text-12" placeholder="worktree 名称" value={worktreeName} onChange={(event) => setWorktreeName(event.target.value)} />
-                <input className="rounded-lg border border-[var(--border-default)] bg-transparent px-2 py-1.5 text-12" placeholder="源分支（留空按项目自动选择）" value={worktreeSourceBranch} onChange={(event) => setWorktreeSourceBranch(event.target.value)} />
+                <input className="rounded-lg border border-[var(--border-default)] bg-transparent px-2 py-1.5 text-12" placeholder={t('orca.worktreeNamePlaceholder')} value={worktreeName} onChange={(event) => setWorktreeName(event.target.value)} />
+                <input className="rounded-lg border border-[var(--border-default)] bg-transparent px-2 py-1.5 text-12" placeholder={t('orca.worktreeSourceBranchPlaceholder')} value={worktreeSourceBranch} onChange={(event) => setWorktreeSourceBranch(event.target.value)} />
               </div>
             )}
-            <div className="mt-1 truncate text-10 text-[var(--text-tertiary)]" title={workingDir}>继承项目：{workingDir}</div>
+            <div className="mt-1 truncate text-10 text-[var(--text-tertiary)]" title={workingDir}>{t('orca.inheritProject', { path: workingDir })}</div>
           </div>
         )}
 

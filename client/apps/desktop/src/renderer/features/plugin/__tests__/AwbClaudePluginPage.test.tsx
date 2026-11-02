@@ -6,8 +6,15 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AwbClaudePluginPage } from '../AwbClaudePluginPage';
 import { toast } from '@/lib/toast';
 
+// 断言按 i18n key 走（不锁死具体译文）；插值变量按 `key::name=value` 附在后面，
+// 让需要区分参数的断言（如「复制 2 个」）仍能定位。
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, vars?: Record<string, unknown>) =>
+      vars && typeof vars === 'object'
+        ? `${key}::${Object.entries(vars).map(([k, v]) => `${k}=${String(v)}`).join(',')}`
+        : key,
+  }),
 }));
 
 vi.mock('react-router-dom', () => ({
@@ -93,22 +100,22 @@ describe('AwbClaudePluginPage', () => {
 
     render(<AwbClaudePluginPage />);
     fireEvent.click(screen.getByRole('tab', { name: 'Codex' }));
-    await waitFor(() => expect(screen.getByLabelText('查看 pony 详情')).toBeTruthy());
-    fireEvent.click(screen.getByLabelText('查看 pony 详情'));
+    await waitFor(() => expect(screen.getByLabelText(/awbPlugin\.viewDetail/)).toBeTruthy());
+    fireEvent.click(screen.getByLabelText(/awbPlugin\.viewDetail/));
 
     // daemon 没在跑：开关照样落库，但不能说成已经生效。
     setPluginEnabled.mockResolvedValue({ name: 'pony', enabled: true, appliedLive: false });
-    fireEvent.click(screen.getByLabelText('启用 pony'));
+    fireEvent.click(screen.getByLabelText(/awbPlugin\.enableAria/));
     await waitFor(() => {
-      expect(toast.success).toHaveBeenCalledWith('已启用 pony，下次开始新对话时生效');
+      expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/^awbPlugin\.enabledNextChat/));
     });
 
     (toast.success as unknown as ReturnType<typeof vi.fn>).mockClear();
     // daemon 活着：服务端已经推过去了，当场生效。
     setPluginEnabled.mockResolvedValue({ name: 'pony', enabled: true, appliedLive: true });
-    fireEvent.click(screen.getByLabelText('启用 pony'));
+    fireEvent.click(screen.getByLabelText(/awbPlugin\.enableAria/));
     await waitFor(() => {
-      expect(toast.success).toHaveBeenCalledWith('已启用 pony');
+      expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/^awbPlugin\.enabledToast/));
     });
   });
 
@@ -120,18 +127,18 @@ describe('AwbClaudePluginPage', () => {
 
     render(<AwbClaudePluginPage />);
     fireEvent.click(screen.getByRole('tab', { name: 'Codex' }));
-    fireEvent.click(screen.getByRole('button', { name: '添加插件' }));
-    expect(screen.queryByText('手动创建')).toBeNull(); // 插件没有手动创建
-    fireEvent.click(screen.getByText('从 URL 导入'));
-    fireEvent.change(screen.getByLabelText('链接'), { target: { value: ' https://github.com/a/b ' } });
-    fireEvent.click(screen.getByRole('button', { name: '导入' }));
+    fireEvent.click(screen.getByRole('button', { name: 'awbPlugin.addPlugin' }));
+    expect(screen.queryByText('addPackage.methodManual')).toBeNull(); // 插件没有手动创建
+    fireEvent.click(screen.getByText('addPackage.methodUrl'));
+    fireEvent.change(screen.getByLabelText('addPackage.fieldUrl'), { target: { value: ' https://github.com/a/b ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'addPackage.submitImport' }));
 
-    await waitFor(() => expect(screen.getByText(/已有同名插件「fmt」/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/^addPackage\.conflictOne/)).toBeTruthy());
     expect(addPackage).toHaveBeenLastCalledWith({
       source: 'url', url: 'https://github.com/a/b', kind: 'plugin', agent: 'codex', overwrite: false,
     });
-    fireEvent.click(screen.getByRole('button', { name: '覆盖' }));
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('已安装插件 fmt'));
+    fireEvent.click(screen.getByRole('button', { name: 'addPackage.overwrite' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/^addPackage\.installed/)));
     expect(addPackage).toHaveBeenLastCalledWith(expect.objectContaining({ agent: 'codex', overwrite: true }));
   });
 
@@ -139,9 +146,9 @@ describe('AwbClaudePluginPage', () => {
     listPlugins.mockResolvedValue({ plugins: [], commands: [] });
     importPlugin.mockResolvedValue({ canceled: true });
     render(<AwbClaudePluginPage />);
-    fireEvent.click(screen.getByRole('button', { name: '添加插件' }));
-    fireEvent.click(screen.getByText('从本地导入'));
-    fireEvent.click(screen.getByRole('button', { name: '选择 .zip…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'awbPlugin.addPlugin' }));
+    fireEvent.click(screen.getByText('addPackage.methodLocal'));
+    fireEvent.click(screen.getByRole('button', { name: 'addPackage.pickZip' }));
     await waitFor(() => expect(importPlugin).toHaveBeenCalledWith({ agent: 'claude-code', mode: 'file' }));
   });
 
@@ -158,14 +165,17 @@ describe('AwbClaudePluginPage', () => {
     setPluginEnabled.mockClear();
 
     render(<AwbClaudePluginPage />);
-    await waitFor(() => expect(screen.getByLabelText('查看 plain 详情')).toBeTruthy());
-    fireEvent.click(screen.getByLabelText('查看 plain 详情'));
-    expect(screen.queryByRole('button', { name: '从来源更新' })).toBeNull(); // 没有来源的不显示
-    fireEvent.click(screen.getByRole('button', { name: /返回插件列表/ }));
-    fireEvent.click(screen.getByLabelText('查看 fmt 详情'));
-    fireEvent.click(screen.getByRole('button', { name: '从来源更新' }));
+    // plain 没有 sourceUrl：进它的详情时不该出现「从来源更新」
+    // 列表顺序是 fmt、plain：[0] 有 sourceUrl，[1] 没有
+    await waitFor(() => expect(screen.getAllByLabelText(/^awbPlugin\.viewDetail/).length).toBe(2));
+    fireEvent.click(screen.getAllByLabelText(/^awbPlugin\.viewDetail/)[1]);
+    expect(screen.queryByRole('button', { name: 'awbPlugin.refreshFromSource' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /awbPlugin\.backToList/ }));
+    await waitFor(() => expect(screen.getAllByLabelText(/^awbPlugin\.viewDetail/).length).toBe(2));
+    fireEvent.click(screen.getAllByLabelText(/^awbPlugin\.viewDetail/)[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'awbPlugin.refreshFromSource' }));
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('已从来源更新 fmt'));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/^awbPlugin\.refreshed/)));
     expect(addPackage).toHaveBeenCalledWith({
       kind: 'plugin', agent: 'claude-code', source: 'url', url: 'https://github.com/a/b/tree/main/fmt', overwrite: true,
     });
@@ -186,24 +196,25 @@ describe('AwbClaudePluginPage', () => {
 
     render(<AwbClaudePluginPage />);
     const pick = async () => {
-      fireEvent.click(screen.getByRole('button', { name: '添加插件' }));
-      fireEvent.click(screen.getByText('从本机复制'));
-      await waitFor(() => expect(screen.getByLabelText(/^a/)).toBeTruthy());
-      fireEvent.click(screen.getByLabelText(/^a/));
-      fireEvent.click(screen.getByLabelText(/^b/));
-      fireEvent.click(screen.getByRole('button', { name: '复制 2 个' }));
-      await waitFor(() => expect(screen.getByText(/已有同名插件：「a」/)).toBeTruthy());
+      fireEvent.click(screen.getByRole('button', { name: 'awbPlugin.addPlugin' }));
+      fireEvent.click(screen.getByText('addPackage.methodMachine'));
+      // 列表里第一个是「全选」，之后按顺序是 a/b/c 三个条目
+      await waitFor(() => expect(screen.getAllByRole('checkbox').length).toBe(4));
+      fireEvent.click(screen.getAllByRole('checkbox')[1]);
+      fireEvent.click(screen.getAllByRole('checkbox')[2]);
+      fireEvent.click(screen.getByRole('button', { name: /addPackage\.submitCopyCount/ }));
+      await waitFor(() => expect(screen.getByText(/addPackage\.conflictMany/)).toBeTruthy());
     };
 
     await pick();
-    fireEvent.click(screen.getByRole('button', { name: '全部跳过' }));
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('已复制 1 个插件，跳过 1 个'));
+    fireEvent.click(screen.getByRole('button', { name: 'addPackage.skipAll' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('addPackage.copied')));
     expect(addPackage.mock.calls.map(([p]) => [p.path, p.overwrite])).toEqual([['/p/a', false], ['/p/b', false]]);
 
     addPackage.mockClear();
     await pick();
-    fireEvent.click(screen.getByRole('button', { name: '全部覆盖' }));
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('已复制 2 个插件'));
+    fireEvent.click(screen.getByRole('button', { name: 'addPackage.overwriteAll' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/^addPackage\.copied/)));
     expect(addPackage.mock.calls.map(([p]) => [p.path, p.overwrite])).toEqual([
       ['/p/a', false], ['/p/b', false], ['/p/a', true],
     ]);
@@ -218,12 +229,13 @@ describe('AwbClaudePluginPage', () => {
       { name: 'b', description: '', path: '/p/b', source: 'm' },
     ]);
     render(<AwbClaudePluginPage />);
-    fireEvent.click(screen.getByRole('button', { name: '添加插件' }));
-    fireEvent.click(screen.getByText('从本机复制'));
-    fireEvent.click(await screen.findByLabelText('全选（2 个）'));
-    expect(screen.getByRole('button', { name: '复制 2 个' })).toBeTruthy();
-    fireEvent.click(screen.getByLabelText('全选（2 个）'));
-    expect((screen.getByLabelText(/^a/) as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'awbPlugin.addPlugin' }));
+    fireEvent.click(screen.getByText('addPackage.methodMachine'));
+    fireEvent.click(await screen.findByLabelText(/addPackage\.selectAll/));
+    expect(screen.getByRole('button', { name: /addPackage\.submitCopyCount/ })).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(/addPackage\.selectAll/));
+    // 第一个 checkbox 是「全选」，之后按顺序是 a/b
+    expect((screen.getAllByRole('checkbox')[1] as HTMLInputElement).checked).toBe(false);
   });
 });
 

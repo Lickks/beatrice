@@ -80,9 +80,9 @@
     "autopilot_paused": "자동화 일시 중지",
     "autopilot_quota_exceeded": "자동화 실행 횟수 소진",
     "children_done": "하위 작업 모두 종료",
-    "unblock_request": "Waiting on you",
-    "quota_warning": "5-hour quota running low",
-    "quota_exhausted": "5-hour quota used up",
+    "unblock_request": "확인 대기 중",
+    "quota_warning": "5시간 할당량 거의 소진",
+    "quota_exhausted": "5시간 할당량 소진",
     "goal_stalled": "목표가 정체됨",
     "goal_decision": "목표가 결정을 기다리는 중",
     "goal_plan_submitted": "목표 계획 확인 대기",
@@ -108,11 +108,11 @@
     "children_done_stage": "{{stage}}단계 하위 작업이 모두 종료됨",
     "children_done_total": "하위 작업 {{total}}개가 모두 종료됨",
     "children_done_stage_total": "{{stage}}단계 하위 작업 {{total}}개가 모두 종료됨",
-    "unblock_request": "Waiting on you: {{ask}}",
-    "quota_warning": "{{pct}}% of the Beatrice 5-hour quota used, resets at {{time}}",
-    "quota_warning_soon": "{{pct}}% of the Beatrice 5-hour quota used",
-    "quota_exhausted": "Beatrice 5-hour quota used up, resets at {{time}}",
-    "quota_exhausted_soon": "Beatrice 5-hour quota used up, resets soon",
+    "unblock_request": "확인 대기: {{ask}}",
+    "quota_warning": "Beatrice 5시간 할당량 {{pct}}% 사용, {{time}}에 초기화",
+    "quota_warning_soon": "Beatrice 5시간 할당량 {{pct}}% 사용",
+    "quota_exhausted": "Beatrice 5시간 할당량 소진, {{time}}에 초기화",
+    "quota_exhausted_soon": "Beatrice 5시간 할당량 소진, 곧 초기화",
     "goal_paused": {
       "budget": "토큰 한도 소진",
       "failures": "연속 실패",
@@ -186,9 +186,9 @@
       }
     },
     "system": {
-      "title": "System notifications",
-      "description": "Show system notifications when Beatrice is in the background.",
-      "label": "Show system notifications"
+      "title": "시스템 알림",
+      "description": "Beatrice가 백그라운드에 있을 때 시스템 알림을 표시합니다.",
+      "label": "시스템 알림 표시"
     }
   },
   "toast": {
@@ -204,8 +204,8 @@
     "repo": "저장소를 가져오지 못함",
     "timeout": "실행 시간 초과",
     "generic": "실행 실패, 작업 활동에서 자세히 보기",
-    "window": "Beatrice 5-hour quota used up, resets at {{time}}",
-    "window_soon": "Beatrice 5-hour quota used up, resets soon"
+    "window": "Beatrice 5시간 할당량 소진, {{time}}에 초기화",
+    "window_soon": "Beatrice 5시간 할당량 소진, 곧 초기화"
   },
   "actions": {
     "reply": "답장",

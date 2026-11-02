@@ -415,7 +415,16 @@
     "awb": {
       "title": "Beatrice Server",
       "catalog": {
-        "title": "モデルカタログ"
+        "title": "モデルカタログ",
+        "source": "ソース",
+        "loading": "モデルカタログを取得しています…",
+        "loadFailed": "モデルカタログの取得に失敗しました。Beatrice Server に接続しているか確認してください。",
+        "empty": "Server から利用可能なモデルが返されませんでした。",
+        "modelColumn": "モデル",
+        "contextColumn": "コンテキスト",
+        "effortColumn": "推論強度",
+        "engineLabel": "エンジン",
+        "stale": "前回取得したカタログを表示しています。最新でない可能性があります。"
       },
       "testFailed": "接続失敗",
       "loggedOut": "Beatrice Server からログアウトしました"
@@ -694,7 +703,7 @@
       },
       "copyUserId": {
         "action": "ユーザー ID をコピー",
-        "display": "ID: {{id}}",
+        "display": "ID：{{id}}",
         "success": "ユーザー ID をコピーしました",
         "failed": "ユーザー ID をコピーできませんでした"
       },
@@ -2075,7 +2084,7 @@
           "body": "Discord Developer Portal で Application を作成し、Bot ページで Reset Token を使って Bot Token を生成します。"
         },
         "step2": {
-          "title": "Privileged Intent",
+          "title": "特権インテント",
           "body": "P1 の DM 機能では Privileged Intent を有効にする必要はありません。"
         },
         "step3": {
@@ -2943,7 +2952,7 @@
             "agentKind": "既定 Agent: {{current}} → {{fallback}}",
             "permissionMode": "権限モード: {{current}} → {{fallback}}"
           },
-          "legacyDefaultsRowAgent": "{{agent}}: {{fields}}",
+          "legacyDefaultsRowAgent": "{{agent}}：{{fields}}",
           "legacyDefaultsField": {
             "model": "モデル {{current}} → {{fallback}}",
             "effort": "思考の強度 {{current}} → {{fallback}}",
@@ -4485,7 +4494,19 @@
       "REGION_MISMATCH": "ログインサービスの地域がこのアプリと一致しません。"
     },
     "awb": {
-      "serverUrlPlaceholder": "サーバーアドレス"
+      "serverUrlPlaceholder": "サーバーアドレス",
+      "restoring": "前回のログインを復元しています…",
+      "subtitle": "アカウントとパスワードを入力",
+      "savedSessionSubtitle": "前回のログインを記憶しています。サーバーが復旧したら続行できます。パスワードの再入力は不要です。",
+      "offlineSubtitle": "サーバーに接続できません。アプリには入れますが、復旧後に再試行することもできます。",
+      "offlineHint": "サーバーに接続できなくてもログアウトされません。復旧後に再試行してください。",
+      "enterOffline": "そのまま入る",
+      "sessionExpired": "ログインの有効期限が切れました。パスワードを再入力してください。",
+      "operatorPlaceholder": "アカウント",
+      "passwordPlaceholder": "パスワード",
+      "invalidCredentials": "アカウントまたはパスワードが正しくありません",
+      "rateLimited": "試行回数が多すぎます。しばらくしてから再試行してください。",
+      "bridgeUnavailable": "AWB ブリッジを利用できません"
     }
   },
   "legacyMigration": {
@@ -5266,7 +5287,7 @@
         "tooLarge": "画像 {{size}} は {{maxSize}} を超えているため、プレビューを読み込みませんでした。",
         "loadFailed": "画像プレビューの読み込みに失敗しました",
         "missing": "画像を利用できません",
-        "alt": "{{label}}: {{path}}"
+        "alt": "{{label}}：{{path}}"
       },
       "richPreview": {
         "loading": "プレビューを読み込み中…",
@@ -5622,7 +5643,9 @@
   },
   "common": {
     "dismiss": "閉じる",
-    "close": "閉じる"
+    "close": "閉じる",
+    "save": "保存",
+    "refresh": "更新"
   },
   "commonUi": {
     "crossAgentConvert": {
@@ -6145,7 +6168,7 @@
     "collaboration": {
       "pillLabel": "協同",
       "modeLabel": "協同モード",
-      "workerPrefix": "Worker ({{worker}})",
+      "workerPrefix": "Worker（{{worker}}）",
       "popoverTitle": "Worker を呼ぶ",
       "startButton": "協同を開始",
       "startFailed": "協同の開始に失敗しました",
@@ -6314,7 +6337,8 @@
       "alwaysAllowScopedHint": "このセッション全体に適用され、ここに挙げた範囲にのみ及びます。",
       "alwaysAllowSessionHint": "この 1 回のリクエストだけでなく、このセッション全体に適用されます。",
       "ruleSeparator": "、",
-      "submissionFailed": "確認結果を受信できませんでした。接続を確認し、確認ダイアログが残っている場合はもう一度クリックしてください。"
+      "submissionFailed": "確認結果を受信できませんでした。接続を確認し、確認ダイアログが残っている場合はもう一度クリックしてください。",
+      "autoReviewUnavailable": "自動承認を完了できませんでした。この操作を許可するか確認してください。"
     },
     "deviceSwitcher": {
       "label": "デバイス",
@@ -7241,15 +7265,27 @@
       "REMOTE_PROVIDER_UNSUPPORTED": "リモートのタスクでは、まだこのモデルプロバイダーを使えません。別のプロバイダーに変えるか、このパソコン上のタスクで使ってください。",
       "REMOTE_PROVIDER_UPDATING": "このモデルプロバイダーの認証情報を更新しています。しばらくしてからもう一度お試しください。",
       "REMOTE_WORKDIR_UNAVAILABLE": "リモートの作業ディレクトリを今は使えません。そのパソコンにフォルダがまだあるか確認してから、再試行してください。",
-      "REMOTE_OPTIMISTIC_SESSION_STATE_UNAVAILABLE": "パソコン側で、このメッセージが送信済みかまだ確認できません。少し待ってから再試行し、同じメッセージを重ねて送らないでください。"
+      "REMOTE_OPTIMISTIC_SESSION_STATE_UNAVAILABLE": "パソコン側で、このメッセージが送信済みかまだ確認できません。少し待ってから再試行し、同じメッセージを重ねて送らないでください。",
+      "AUTO_REVIEW_CONFIRM_UNDELIVERED": "自動承認が完了せず、確認リクエストも届いていないか、押されていません。この拒否はあなたが操作したものではありません。"
     },
     "generatedFiles": {
       "title": "このメッセージで作成されたファイル",
       "showMore": "さらに {{count}} 件表示",
       "showLess": "折りたたむ",
       "artifactLabel": "成果物",
-      "formats": { "pdf": "PDF", "docx": "Word", "pptx": "PPT", "xlsx": "Excel" },
-      "summary": { "pages": "{{count}} ページ", "slides": "{{count}} 枚のスライド", "sheets": "{{count}} シート", "rows": "{{count}} 行", "bytes": "{{count}}" }
+      "formats": {
+        "pdf": "PDF",
+        "docx": "Word",
+        "pptx": "PPT",
+        "xlsx": "Excel"
+      },
+      "summary": {
+        "pages": "{{count}} ページ",
+        "slides": "{{count}} 枚のスライド",
+        "sheets": "{{count}} シート",
+        "rows": "{{count}} 行",
+        "bytes": "{{count}}"
+      }
     },
     "turnChanges": {
       "title": "{{count}} ファイルを変更",
@@ -7466,7 +7502,8 @@
       "backToReviewSource": "元のタスクに戻る",
       "waitForReply": "ドキュメント領域での返信を待っています…",
       "modelSwitchedFastModeOff": "モデルを切り替えました。Fast Mode は無効になりました",
-      "awbLearnWorkspaceEnded": "学習タスクは終了し、一時ワークスペースは削除されました。履歴は閲覧できますが、これ以上修正できません。"
+      "awbLearnWorkspaceEnded": "学習タスクは終了し、一時ワークスペースは削除されました。履歴は閲覧できますが、これ以上修正できません。",
+      "awbForeignWorkspace": "このワークスペースは現在のアカウントのものではありません。履歴は見られますが、会話は続けられません。"
     },
     "handoff": {
       "card": {
@@ -7484,7 +7521,7 @@
         "unnamedSession": "名称未設定セッション",
         "wake": {
           "resumed": "RESUMED",
-          "alreadyActive": "ALREADY ACTIVE",
+          "alreadyActive": "すでにアクティブ",
           "created": "NEW"
         }
       },
@@ -7509,7 +7546,9 @@
       "remoteProjectBanner": "{{device}} の {{project}} で新しいセッションを作成",
       "remoteDialogueBanner": "{{device}} で新しい対話（プロジェクトなし）",
       "noSshHostsYet": "SSH ホストがまだありません。先に「リモート接続」でホストを追加してください。",
-      "sshHostListFailed": "SSH ホストの読み込みに失敗しました。しばらくしてから再試行してください。"
+      "sshHostListFailed": "SSH ホストの読み込みに失敗しました。しばらくしてから再試行してください。",
+      "localWorkspaceDisabled": "ローカルプロジェクトは無効です。「新しいプロジェクト」で AWB にアップロードするか、SSH リモートプロジェクトを追加してください。",
+      "dialogueDisabled": "ワークスペースなしの対話は無効です。「新しいプロジェクト」で AWB にアップロードするか、SSH リモートプロジェクトを追加してください。"
     },
     "jumpSession": {
       "emptyId": "移動先の sessionId を入力してください",
@@ -7939,7 +7978,14 @@
       "addProjectRemote": "リモート接続",
       "awbImportPacking": "フォルダをローカルで圧縮中…",
       "awbImportUploading": "アーカイブをアップロード中…",
-      "awbImportExtracting": "サーバーで展開中…"
+      "awbImportExtracting": "サーバーで展開中…",
+      "awbBridgeUnavailable": "AWB ブリッジを利用できません",
+      "awbNotConfigured": "先に Beatrice にログインしてください",
+      "awbImporting": "ワークスペースを AWB にアップロードしています…",
+      "awbImportProgress": "アップロード中 {{done}}/{{total}}…",
+      "awbImportDone": "AWB プロジェクトのタスクをアップロードして開きました",
+      "awbImportDonePartial": "AWB プロジェクトは作成しましたが、{{skipped}} 件はインポートされませんでした（{{uploaded}} ファイルをアップロード）",
+      "dialogueDisabled": "ワークスペースなしの対話は無効です。「新しいプロジェクト」で AWB にアップロードするか、SSH リモートプロジェクトを追加してください。"
     },
     "rename": {
       "aiRename": "AIで名前を再生成",
@@ -7956,7 +8002,7 @@
       "moreActions": "その他の操作"
     },
     "gitContext": {
-      "detached": "Detached HEAD",
+      "detached": "detached HEAD",
       "branchAria": "現在のブランチ {{branch}}",
       "branchTooltip": "現在のブランチ：{{branch}}",
       "pr": {
@@ -8235,8 +8281,24 @@
         "custom": "カスタム"
       },
       "weekday": {
-        "full": { "0": "日曜日", "1": "月曜日", "2": "火曜日", "3": "水曜日", "4": "木曜日", "5": "金曜日", "6": "土曜日" },
-        "short": { "0": "日", "1": "月", "2": "火", "3": "水", "4": "木", "5": "金", "6": "土" }
+        "full": {
+          "0": "日曜日",
+          "1": "月曜日",
+          "2": "火曜日",
+          "3": "水曜日",
+          "4": "木曜日",
+          "5": "金曜日",
+          "6": "土曜日"
+        },
+        "short": {
+          "0": "日",
+          "1": "月",
+          "2": "火",
+          "3": "水",
+          "4": "木",
+          "5": "金",
+          "6": "土"
+        }
       },
       "time": {
         "last": "前回 {{value}}",
@@ -8738,17 +8800,17 @@
         "nightly-test-heal": {
           "name": "夜間セルフヒーリングテスト",
           "description": "毎晩テストを実行し、失敗項目を分離ワークツリーで最小修正",
-        "prompt": "プロジェクトのテストスイートを実行し、失敗があれば隔離された worktree で最小限の修正を試みてください。\n制約：\n- リポジトリのドキュメントまたは package スクリプトから標準のテストコマンドを特定してから、テストスイート全体を実行する\n- 明確な失敗の証拠がある問題だけを修正し、影響範囲が最小の変更を優先して、ついでのリファクタリングは避ける\n- 修正後は関連テストを再実行して成功を確認し、diff 全体をレビューする\n- リポジトリのワークフローに従って修正を提出する（例：ブランチを作成して PR を開く）。main ブランチを直接変更しない\n- 安全に修正できない失敗については、原因、疑わしいファイル、推奨する調査手順を報告する"
+          "prompt": "プロジェクトのテストスイートを実行し、失敗があれば隔離された worktree で最小限の修正を試みてください。\n制約：\n- リポジトリのドキュメントまたは package スクリプトから標準のテストコマンドを特定してから、テストスイート全体を実行する\n- 明確な失敗の証拠がある問題だけを修正し、影響範囲が最小の変更を優先して、ついでのリファクタリングは避ける\n- 修正後は関連テストを再実行して成功を確認し、diff 全体をレビューする\n- リポジトリのワークフローに従って修正を提出する（例：ブランチを作成して PR を開く）。main ブランチを直接変更しない\n- 安全に修正できない失敗については、原因、疑わしいファイル、推奨する調査手順を報告する"
         },
         "pr-gatekeeper": {
           "name": "PR ゲートキーパー",
           "description": "平日にオープン PR の新規変更を事前レビューし、重大度別にリスクを報告",
-        "prompt": "リポジトリで現在オープンな PR を確認し、新しい変更を事前レビューしてください。\n制約：\n- 過去 24 時間以内に新しいコミットがあるオープン PR を 1 件ずつ確認する（月曜日は週末全体を対象）。PR 番号、ファイルパス、具体的な diff を引用する\n- 正確性、セキュリティ、データ損失、互換性の問題に重点を置き、深刻度別に分類する\n- 証拠で裏付けられる問題だけを報告し、失敗シナリオを説明する。スタイル上の好みだけで指摘しない\n- ユーザーが明示的に許可しない限り、レビュー結果のみを出力し、PR へのコメントやコード変更は行わない"
+          "prompt": "リポジトリで現在オープンな PR を確認し、新しい変更を事前レビューしてください。\n制約：\n- 過去 24 時間以内に新しいコミットがあるオープン PR を 1 件ずつ確認する（月曜日は週末全体を対象）。PR 番号、ファイルパス、具体的な diff を引用する\n- 正確性、セキュリティ、データ損失、互換性の問題に重点を置き、深刻度別に分類する\n- 証拠で裏付けられる問題だけを報告し、失敗シナリオを説明する。スタイル上の好みだけで指摘しない\n- ユーザーが明示的に許可しない限り、レビュー結果のみを出力し、PR へのコメントやコード変更は行わない"
         },
         "domain-radar": {
           "name": "分野レーダー",
           "description": "注目分野の最新動向を定期収集し、見解付きサマリーを出力",
-        "prompt": "テーマ「{{topic}}」について過去 24 時間の最新動向（月曜日は週末全体）を収集し、見解を含むダイジェストを作成してください。\n制約：\n- Web 検索を使い、複数の情報源で照合してから採用し、各項目に出典リンクを付ける\n- リリース、研究、政策、重要な議論など実質的な進展を優先し、宣伝記事や転載を除外する\n- リンクを並べるだけでなく、各動向に「なぜ注目すべきか」を 1 文で示す\n- 情報が少ない場合や情報源に疑義がある場合は率直に明記し、推測で補わない",
+          "prompt": "テーマ「{{topic}}」について過去 24 時間の最新動向（月曜日は週末全体）を収集し、見解を含むダイジェストを作成してください。\n制約：\n- Web 検索を使い、複数の情報源で照合してから採用し、各項目に出典リンクを付ける\n- リリース、研究、政策、重要な議論など実質的な進展を優先し、宣伝記事や転載を除外する\n- リンクを並べるだけでなく、各動向に「なぜ注目すべきか」を 1 文で示す\n- 情報が少ない場合や情報源に疑義がある場合は率直に明記し、推測で補わない",
           "params": {
             "topic": {
               "label": "注目テーマ",
@@ -8759,7 +8821,7 @@
         "competitor-watch": {
           "name": "競合ウォッチ",
           "description": "競合の製品・市場動向を週次でまとめ、自社への影響を分析",
-        "prompt": "次の競合の過去 1 週間の動向を追跡してください：{{competitors}}。\n制約：\n- Web 検索で製品更新、リリース、価格変更、市場動向、ユーザー評価を調べ、出典を示す\n- 公式情報と第三者による情報を区別し、未確認の噂は明示する\n- 重要な動向ごとに、それが自社に何を意味するかを分析し、対応案を示す\n- 実質的な動きがない場合は、水増しせず率直にその旨を伝える",
+          "prompt": "次の競合の過去 1 週間の動向を追跡してください：{{competitors}}。\n制約：\n- Web 検索で製品更新、リリース、価格変更、市場動向、ユーザー評価を調べ、出典を示す\n- 公式情報と第三者による情報を区別し、未確認の噂は明示する\n- 重要な動向ごとに、それが自社に何を意味するかを分析し、対応案を示す\n- 実質的な動きがない場合は、水増しせず率直にその旨を伝える",
           "params": {
             "competitors": {
               "label": "競合リスト",
@@ -8770,12 +8832,12 @@
         "weekly-work-draft": {
           "name": "週報ドラフトアシスタント",
           "description": "作業ディレクトリのドキュメントから今週の作業を整理し、週報ドラフトを生成",
-        "prompt": "作業ディレクトリ内で今週変更されたドキュメント、メモ、成果物を基に、週報の下書きを作成してください。\n制約：\n- 作業ディレクトリ内に実際の変更履歴がある内容だけを根拠とし、対応するファイルを示す\n- 「今週完了 / 進行中 / 来週の予定 / 調整が必要」の構成で、そのまま提出できる簡潔な文章にする\n- 実質的な進捗と定常作業を区別し、価値のある成果を強調する\n- 判断材料が足りない箇所には説明付きのプレースホルダーを残し、ユーザーが追記できるようにする"
+          "prompt": "作業ディレクトリ内で今週変更されたドキュメント、メモ、成果物を基に、週報の下書きを作成してください。\n制約：\n- 作業ディレクトリ内に実際の変更履歴がある内容だけを根拠とし、対応するファイルを示す\n- 「今週完了 / 進行中 / 来週の予定 / 調整が必要」の構成で、そのまま提出できる簡潔な文章にする\n- 実質的な進捗と定常作業を区別し、価値のある成果を強調する\n- 判断材料が足りない箇所には説明付きのプレースホルダーを残し、ユーザーが追記できるようにする"
         },
         "knowledge-freshness": {
           "name": "ナレッジベース鮮度チェック",
           "description": "毎月ドキュメントを点検し、古い内容や矛盾を洗い出す",
-        "prompt": "作業ディレクトリ内のドキュメントを点検し、更新が必要な内容を見つけてください。\n制約：\n- 古い情報（過去の日付、無効なリンク、廃止された手順やツール）、矛盾、重複を確認する\n- 各問題についてファイルパスと具体的な場所を示し、判断理由を説明する\n- 「更新を推奨 / 統合を推奨 / 削除を推奨」に分類し、修正チェックリストを作成する\n- 点検レポートだけを出力し、ドキュメント自体は変更しない"
+          "prompt": "作業ディレクトリ内のドキュメントを点検し、更新が必要な内容を見つけてください。\n制約：\n- 古い情報（過去の日付、無効なリンク、廃止された手順やツール）、矛盾、重複を確認する\n- 各問題についてファイルパスと具体的な場所を示し、判断理由を説明する\n- 「更新を推奨 / 統合を推奨 / 削除を推奨」に分類し、修正チェックリストを作成する\n- 点検レポートだけを出力し、ドキュメント自体は変更しない"
         }
       }
     }
@@ -8933,7 +8995,6 @@
     "duplicate": {
       "marked": "重複としてマークしました",
       "bannerPrefix": "この Issue は",
-      "bannerSuffix": "の重複です",
       "bannerTitleWrap": "「{{title}}」",
       "checkPanel": {
         "ariaLabel": "類似 Issue を発見",
@@ -9130,7 +9191,12 @@
       "importFailed": "スキルのインポートに失敗しました",
       "importFolder": "フォルダを取り込み",
       "importZip": "ZIP を取り込み",
-      "importFolderAria": "フォルダからスキルを取り込む"
+      "importFolderAria": "フォルダからスキルを取り込む",
+      "remotePersonal": "リモート個人 Skill",
+      "remotePersonalEmpty": "リモート個人の Skill はまだありません",
+      "sourceRemotePersonal": "リモート個人",
+      "descriptionRemotePersonal": "このアカウントのリモート個人ディレクトリにある Skill を管理します。",
+      "addSkill": "Skill を追加"
     },
     "common": {
       "openFolderFailed": "フォルダを開けませんでした",
@@ -9379,7 +9445,7 @@
       "projects": "プロジェクト",
       "loadingProjects": "読み込み中…",
       "noProjects": "プロジェクト記録なし",
-      "symlinkHint": "link → Claude + Codex",
+      "symlinkHint": "リンク → Claude + Codex",
       "remotePersonal": "リモート個人",
       "remotePersonalPath": "このアカウント ~/.claude/skills/{name}"
     },
@@ -9533,7 +9599,7 @@
       },
       "CANCELLED": {
         "title": "キャンセル済み",
-        "message": ""
+        "message": "今回は何も公開されていません。いつでも再公開できます。"
       },
       "INTERNAL": {
         "title": "サーバーエラー",
@@ -9638,7 +9704,8 @@
     "marketEdit": {
       "saved": "マーケット表示情報を保存しました",
       "displayNameRequired": "表示名を入力してください"
-    }
+    },
+    "refreshFromSource": "ソースから更新"
   },
   "makerExperimental": {
     "workingDirRequired": "作業ディレクトリが必要です",
@@ -9856,12 +9923,38 @@
       "awaitingBadgeAria": "対応を待っている Worker があります"
     },
     "split": {
-      "leadLabel": "Lead ({{agent}})",
-      "workerLabel": "Worker ({{agent}})",
+      "leadLabel": "リード（{{agent}}）",
+      "workerLabel": "Worker（{{agent}}）",
       "leadNotFound": "Orca lead session が見つかりません",
       "waitingForWorker": "Worker を待機中",
       "closeAria": "閉じる"
-    }
+    },
+    "editWorker": {
+      "title": "Worker を編集",
+      "closeAria": "Worker 編集ダイアログを閉じる",
+      "labelLabel": "識別子",
+      "labelHint": "チーム内で一意の識別子です。1〜32 文字の小文字英数字・ハイフン・アンダースコアのみ使えます。",
+      "labelHintAria": "識別子について",
+      "labelPlaceholder": "worker-id",
+      "labelInvalid": "1〜32 文字の小文字英数字・ハイフン・アンダースコアのみ使えます",
+      "submit": "保存",
+      "saveFailed": "Worker の保存に失敗しました"
+    },
+    "queue": {
+      "title": "キュー内のメッセージ",
+      "empty": "キュー内のメッセージはありません",
+      "edit": "編集",
+      "steer": "介入",
+      "withdraw": "取り消す",
+      "moveUp": "上へ移動",
+      "moveDown": "下へ移動"
+    },
+    "workerProjectDir": "Worker プロジェクトディレクトリ",
+    "inheritLeadProject": "既定では Lead プロジェクトを継承します: {{path}}",
+    "inheritProject": "継承するプロジェクト: {{path}}",
+    "createWorktree": "この Worker 用に独立した worktree を作成",
+    "worktreeNamePlaceholder": "worktree 名",
+    "worktreeSourceBranchPlaceholder": "ソースブランチ（空欄なら自動選択）"
   },
   "splitGroup": {
     "closeAria": "「{{title}}」のペインを閉じる",
@@ -10459,7 +10552,7 @@
       "title": "Agent / harness 別",
       "subtitle": "直近 30 日",
       "col": {
-        "agent": "Agent / harness",
+        "agent": "エージェント / Harness",
         "total": "直近 30 日のトークン",
         "totalInRange": "{{range}}のトークン",
         "share": "割合",
@@ -10516,5 +10609,117 @@
     "appName": "MCP App",
     "cardTitle": "{{title}} · $t(mcpApps.appName)",
     "exitFullscreen": "全画面表示を終了"
+  },
+  "awbOffline": {
+    "banner": "AWB Server に接続できません。ログイン状態は保持されています。復旧後に再試行してください。",
+    "retry": "再試行"
+  },
+  "addPackage": {
+    "back": "戻る",
+    "close": "閉じる",
+    "skillTitle": "Skill を追加",
+    "pluginTitle": "{{engine}} プラグインを追加",
+    "skillSubtitle": "Server 上の個人ディレクトリにインストールします。Claude Code と Codex の両方で使えます。",
+    "pluginSubtitle": "Server 上の個人ディレクトリにインストールし、{{engine}} で使います。",
+    "skillLocal": "SKILL.md を含むフォルダか .zip アーカイブを選択してください。",
+    "pluginLocal": "{{manifest}} を含むフォルダか .zip アーカイブを選択してください。",
+    "skillUrl": "GitHub、Skills.sh、ClawHub から公開済みの Skill をインポートします。",
+    "pluginUrl": "GitHub から {{manifest}} を含むプラグインフォルダをインポートします。",
+    "skillUrlHint": "github.com（Skill フォルダ）、skills.sh、clawhub.ai に対応。Server が外部ネットワークに接続できる必要があります。",
+    "pluginUrlHint": "github.com 上のプラグインフォルダに対応。リポジトリに複数のプラグインがある場合は、そのうち 1 つのプラグインフォルダのリンクを貼ってください。Server が外部ネットワークに接続できる必要があります。",
+    "skillMachine": "このコンピューターで Claude Code / Codex にインストール済みの Skill を個人ディレクトリにコピーします。",
+    "pluginMachine": "このコンピューターで {{engine}} にインストール済みのプラグインを個人ディレクトリにコピーします。",
+    "skillMachineBody": "このコンピューターの ~/.claude/Skills、~/.codex/Skills、~/.Agents/Skills 配下の Skill を一覧します。コピーはその時点のスナップショットで、以降のローカル変更は同期されません。",
+    "pluginMachineBody": "このコンピューターで {{engine}} にインストール済みのプラグインを一覧します。コピーはその時点のスナップショットで、以降のローカル変更は同期されません。",
+    "skillMachineEmpty": "このコンピューターに Skill が見つかりません。",
+    "pluginMachineEmpty": "このコンピューターに {{engine}} プラグインが見つかりません。",
+    "methodManual": "手動で作成",
+    "methodLocal": "ローカルからインポート",
+    "methodUrl": "URL からインポート",
+    "methodMachine": "このコンピューターからコピー",
+    "manualHint": "テンプレートから SKILL.md を書き始めます。",
+    "pickFolder": "フォルダを選択…",
+    "pickZip": ".zip を選択…",
+    "fieldName": "名前",
+    "fieldNameHint": "小文字英数字とハイフン（例: code-review）。",
+    "fieldNameError": "小文字英数字とハイフンのみ使用でき、ハイフンで始めることはできません",
+    "fieldDescription": "説明",
+    "fieldDescriptionHint": "どんなときに使うかを書いてください。Agent はこの一文で呼び出すか判断します。",
+    "fieldUrl": "リンク",
+    "submitCreate": "作成",
+    "submitImport": "インポート",
+    "submitImporting": "インポート中…",
+    "submitCopy": "コピー",
+    "submitCopyCount": "{{count}} 件コピー",
+    "cancel": "キャンセル",
+    "overwrite": "上書き",
+    "overwriteAll": "すべて上書き",
+    "skipAll": "すべてスキップ",
+    "scanning": "スキャン中…",
+    "selectAll": "すべて選択（{{count}} 件）",
+    "conflictOne": "個人ディレクトリに同名の{{noun}}「{{name}}」が既にあります。上書きすると現在の内容が置き換わります。",
+    "conflictMany": "個人ディレクトリに同名の{{noun}}が既にあります: {{names}}。上書きすると現在の内容が置き換わります。",
+    "installed": "{{noun}} {{name}} をインストールしました",
+    "copied": "{{count}} 件の{{noun}}をコピーしました",
+    "skippedCount": "{{count}} 件スキップ",
+    "failedCount": "{{count}} 件失敗",
+    "nounPlugin": "プラグイン"
+  },
+  "awbPlugin": {
+    "pageTitle": "プラグイン",
+    "pageSubtitle": "Beatrice の機能を拡張するツールと連携。",
+    "engineSwitchAria": "プラグインエンジンの切り替え",
+    "searchPlaceholder": "プラグインを検索",
+    "clearSearch": "検索をクリア",
+    "installedCount": "{{count}} 件インストール済み",
+    "addPlugin": "プラグインを追加",
+    "loadingRemote": "リモートプラグインを読み込んでいます…",
+    "emptyCodex": "Codex プラグインはまだインストールされていません。「プラグインを追加」からローカル、GitHub、またはこのコンピューターからインポートできます。",
+    "emptyClaude": "Claude Code プラグインはまだインストールされていません。「プラグインを追加」からローカル、GitHub、またはこのコンピューターからインポートできます。",
+    "viewDetail": "{{name}} の詳細を表示",
+    "uninstallAria": "{{name}} をアンインストール",
+    "sourceRemotePersonal": "リモート個人",
+    "disabled": "無効",
+    "loadFailed": "プラグインの読み込みに失敗しました",
+    "installedToast": "{{name}} をリモート個人にインストールしました",
+    "installFailed": "インストールに失敗しました",
+    "uninstallTitle": "プラグインをアンインストール",
+    "uninstallConfirm": "リモート個人ディレクトリから {{name}} を削除しますか？",
+    "uninstallAction": "アンインストール",
+    "uninstallDone": "{{name}} をアンインストールしました",
+    "uninstallFailed": "アンインストールに失敗しました",
+    "enabledToast": "{{name}} を有効にしました",
+    "disabledToast": "{{name}} を無効にしました",
+    "disabledNextChat": "{{name}} を無効にしました。次に新しい会話を始めたときに反映されます",
+    "enabledNextChat": "{{name}} を有効にしました。次に新しい会話を始めたときに反映されます",
+    "toggleFailed": "操作に失敗しました",
+    "refreshed": "{{name}} をソースから更新しました",
+    "refreshFailed": "更新に失敗しました",
+    "backToList": "プラグイン一覧に戻る",
+    "copied": "{{label}} をコピーしました",
+    "copyFailed": "コピーに失敗しました",
+    "installLedger": "台帳インストール",
+    "installDirectory": "ディレクトリインポート",
+    "installUnknown": "不明",
+    "enabled": "有効",
+    "disabledLabel": "無効",
+    "disableAria": "{{name}} を無効にする",
+    "enableAria": "{{name}} を有効にする",
+    "refreshFromSource": "ソースから更新",
+    "uninstall": "アンインストール",
+    "noDescription": "説明はありません。",
+    "exportedCommands": "エクスポートされたコマンド ({{count}})",
+    "kindCommand": "コマンド",
+    "noCommandsEnabled": "このプラグインはコマンドも Skill もエクスポートしていません。",
+    "noCommandsDisabled": "プラグインが無効なため、コマンドは読み込まれません。",
+    "declaredSurface": "宣言されたサーフェス",
+    "noManifestSurface": "manifest に tools / hooks が宣言されていません。",
+    "details": "詳細",
+    "factVersion": "バージョン",
+    "factSource": "ソース",
+    "factSourceUrl": "ソースリンク",
+    "factPluginId": "プラグイン ID",
+    "factPath": "インストールパス",
+    "copyPath": "インストールパスをコピー"
   }
 }

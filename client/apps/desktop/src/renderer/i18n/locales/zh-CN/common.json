@@ -5643,7 +5643,9 @@
   },
   "common": {
     "dismiss": "关闭",
-    "close": "关闭"
+    "close": "关闭",
+    "save": "保存",
+    "refresh": "刷新"
   },
   "commonUi": {
     "crossAgentConvert": {
@@ -7271,8 +7273,19 @@
       "showMore": "显示另外 {{count}} 个",
       "showLess": "收起",
       "artifactLabel": "成品",
-      "formats": { "pdf": "PDF", "docx": "Word", "pptx": "PPT", "xlsx": "Excel" },
-      "summary": { "pages": "{{count}} 页", "slides": "{{count}} 张幻灯片", "sheets": "{{count}} 个工作表", "rows": "{{count}} 行", "bytes": "{{count}}" }
+      "formats": {
+        "pdf": "PDF",
+        "docx": "Word",
+        "pptx": "PPT",
+        "xlsx": "Excel"
+      },
+      "summary": {
+        "pages": "{{count}} 页",
+        "slides": "{{count}} 张幻灯片",
+        "sheets": "{{count}} 个工作表",
+        "rows": "{{count}} 行",
+        "bytes": "{{count}}"
+      }
     },
     "turnChanges": {
       "title": "已更改 {{count}} 个文件",
@@ -8268,8 +8281,24 @@
         "custom": "自定义"
       },
       "weekday": {
-        "full": { "0": "星期日", "1": "星期一", "2": "星期二", "3": "星期三", "4": "星期四", "5": "星期五", "6": "星期六" },
-        "short": { "0": "日", "1": "一", "2": "二", "3": "三", "4": "四", "5": "五", "6": "六" }
+        "full": {
+          "0": "星期日",
+          "1": "星期一",
+          "2": "星期二",
+          "3": "星期三",
+          "4": "星期四",
+          "5": "星期五",
+          "6": "星期六"
+        },
+        "short": {
+          "0": "日",
+          "1": "一",
+          "2": "二",
+          "3": "三",
+          "4": "四",
+          "5": "五",
+          "6": "六"
+        }
       },
       "time": {
         "last": "上次 {{value}}",
@@ -8966,7 +8995,6 @@
     "duplicate": {
       "marked": "已标记为重复",
       "bannerPrefix": "此 Issue 是",
-      "bannerSuffix": "的重复",
       "bannerTitleWrap": "「{{title}}」",
       "checkPanel": {
         "ariaLabel": "发现相似 Issue",
@@ -9167,7 +9195,8 @@
       "importFailed": "导入 Skill 失败",
       "importFolder": "导入文件夹",
       "importZip": "导入压缩包",
-      "importFolderAria": "从本地文件夹导入 Skill"
+      "importFolderAria": "从本地文件夹导入 Skill",
+      "addSkill": "添加 Skill"
     },
     "common": {
       "openFolderFailed": "打开文件夹失败",
@@ -9570,7 +9599,7 @@
       },
       "CANCELLED": {
         "title": "已取消",
-        "message": ""
+        "message": "这次没有发布任何内容，随时可以重新发布。"
       },
       "INTERNAL": {
         "title": "服务器错误",
@@ -9675,7 +9704,8 @@
     "marketEdit": {
       "saved": "市场展示信息已保存",
       "displayNameRequired": "显示名不能为空"
-    }
+    },
+    "refreshFromSource": "从来源更新"
   },
   "makerExperimental": {
     "workingDirRequired": "需要工作目录",
@@ -9898,7 +9928,33 @@
       "leadNotFound": "找不到 Orca lead 任务",
       "waitingForWorker": "等待 Worker",
       "closeAria": "关闭"
-    }
+    },
+    "editWorker": {
+      "title": "编辑 Worker",
+      "closeAria": "关闭编辑 Worker 对话框",
+      "labelLabel": "标识",
+      "labelHint": "团队内唯一的标识，只能用 1-32 位小写字母、数字、连字符和下划线",
+      "labelHintAria": "关于标识",
+      "labelPlaceholder": "worker-id",
+      "labelInvalid": "只能用 1-32 位小写字母、数字、连字符和下划线",
+      "submit": "保存",
+      "saveFailed": "保存 Worker 失败"
+    },
+    "queue": {
+      "title": "排队消息",
+      "empty": "没有排队消息",
+      "edit": "编辑",
+      "steer": "插话",
+      "withdraw": "撤回",
+      "moveUp": "上移",
+      "moveDown": "下移"
+    },
+    "workerProjectDir": "Worker 项目目录",
+    "inheritLeadProject": "默认继承 Lead 项目：{{path}}",
+    "inheritProject": "继承项目：{{path}}",
+    "createWorktree": "为 Worker 创建独立 worktree",
+    "worktreeNamePlaceholder": "worktree 名称",
+    "worktreeSourceBranchPlaceholder": "源分支（留空按项目自动选择）"
   },
   "splitGroup": {
     "closeAria": "关闭任务“{{title}}”的分栏",
@@ -10557,5 +10613,113 @@
     "appName": "MCP App",
     "cardTitle": "{{title}} · $t(mcpApps.appName)",
     "exitFullscreen": "退出全屏"
+  },
+  "addPackage": {
+    "back": "返回",
+    "close": "关闭",
+    "skillTitle": "添加 Skill",
+    "pluginTitle": "添加 {{engine}} 插件",
+    "skillSubtitle": "装到你在 Server 上的个人目录，Claude Code 和 Codex 都能用。",
+    "pluginSubtitle": "装到你在 Server 上的个人目录，供 {{engine}} 使用。",
+    "skillLocal": "选择包含 SKILL.md 的文件夹，或 .zip 压缩包。",
+    "pluginLocal": "选择包含 {{manifest}} 的文件夹，或 .zip 压缩包。",
+    "skillUrl": "从 GitHub、Skills.sh 或 ClawHub 导入已发布的 Skill。",
+    "pluginUrl": "从 GitHub 导入包含 {{manifest}} 的插件目录。",
+    "skillUrlHint": "支持 github.com（某个 Skill 文件夹）、skills.sh、clawhub.ai。需要 Server 能访问外网。",
+    "pluginUrlHint": "支持 github.com 上的插件文件夹；仓库里有多个插件时，贴其中一个插件文件夹的链接。需要 Server 能访问外网。",
+    "skillMachine": "把这台电脑上 Claude Code / Codex 已装好的 Skill 复制一份到个人目录。",
+    "pluginMachine": "把这台电脑上 {{engine}} 已装好的插件复制一份到个人目录。",
+    "skillMachineBody": "列出这台电脑 ~/.claude/Skills、~/.codex/Skills、~/.Agents/Skills 下的 Skill。复制的是当时的快照，之后本机的修改不会同步。",
+    "pluginMachineBody": "列出这台电脑上 {{engine}} 已安装的插件。复制的是当时的快照，之后本机的修改不会同步。",
+    "skillMachineEmpty": "这台电脑上没有找到 Skill。",
+    "pluginMachineEmpty": "这台电脑上没有找到 {{engine}} 插件。",
+    "methodManual": "手动创建",
+    "methodLocal": "从本地导入",
+    "methodUrl": "从 URL 导入",
+    "methodMachine": "从本机复制",
+    "manualHint": "从模板开始编写 SKILL.md。",
+    "pickFolder": "选择文件夹…",
+    "pickZip": "选择 .zip…",
+    "fieldName": "名称",
+    "fieldNameHint": "小写字母、数字和连字符，例如 code-review。",
+    "fieldNameError": "只能用小写字母、数字和连字符，且不能以连字符开头",
+    "fieldDescription": "描述",
+    "fieldDescriptionHint": "说清什么时候该用它，Agent 靠这句话决定要不要调用。",
+    "fieldUrl": "链接",
+    "submitCreate": "创建",
+    "submitImport": "导入",
+    "submitImporting": "导入中…",
+    "submitCopy": "复制",
+    "submitCopyCount": "复制 {{count}} 个",
+    "cancel": "取消",
+    "overwrite": "覆盖",
+    "overwriteAll": "全部覆盖",
+    "skipAll": "全部跳过",
+    "scanning": "正在扫描…",
+    "selectAll": "全选（{{count}} 个）",
+    "conflictOne": "个人目录里已有同名{{noun}}「{{name}}」，覆盖后原来的内容会被替换。",
+    "conflictMany": "个人目录里已有同名{{noun}}：{{names}}。覆盖后原来的内容会被替换。",
+    "installed": "已安装{{noun}} {{name}}",
+    "copied": "已复制 {{count}} 个{{noun}}",
+    "skippedCount": "跳过 {{count}} 个",
+    "failedCount": "失败 {{count}} 个",
+    "nounPlugin": "插件"
+  },
+  "awbPlugin": {
+    "pageTitle": "插件",
+    "pageSubtitle": "扩展 Beatrice 能力的工具与集成。",
+    "engineSwitchAria": "插件引擎切换",
+    "searchPlaceholder": "搜索插件",
+    "clearSearch": "清除搜索",
+    "installedCount": "已安装 {{count}}",
+    "addPlugin": "添加插件",
+    "loadingRemote": "正在读取远程插件…",
+    "emptyCodex": "还没有安装 Codex 插件。点「添加插件」从本地、GitHub 或这台电脑导入。",
+    "emptyClaude": "还没有安装 Claude Code 插件。点「添加插件」从本地、GitHub 或这台电脑导入。",
+    "viewDetail": "查看 {{name}} 详情",
+    "uninstallAria": "卸载 {{name}}",
+    "sourceRemotePersonal": "远程个人",
+    "disabled": "已停用",
+    "loadFailed": "加载插件失败",
+    "installedToast": "已安装 {{name}} 到远程个人",
+    "installFailed": "安装失败",
+    "uninstallTitle": "卸载插件",
+    "uninstallConfirm": "从远程个人目录删除 {{name}}？",
+    "uninstallAction": "卸载",
+    "uninstallDone": "已卸载 {{name}}",
+    "uninstallFailed": "卸载失败",
+    "enabledToast": "已启用 {{name}}",
+    "disabledToast": "已停用 {{name}}",
+    "disabledNextChat": "已停用 {{name}}，下次开始新对话时生效",
+    "enabledNextChat": "已启用 {{name}}，下次开始新对话时生效",
+    "toggleFailed": "操作失败",
+    "refreshed": "已从来源更新 {{name}}",
+    "refreshFailed": "更新失败",
+    "backToList": "返回插件列表",
+    "copied": "已复制 {{label}}",
+    "copyFailed": "复制失败",
+    "installLedger": "台账安装",
+    "installDirectory": "目录导入",
+    "installUnknown": "未知",
+    "enabled": "已启用",
+    "disabledLabel": "已停用",
+    "disableAria": "停用 {{name}}",
+    "enableAria": "启用 {{name}}",
+    "refreshFromSource": "从来源更新",
+    "uninstall": "卸载",
+    "noDescription": "未提供描述。",
+    "exportedCommands": "导出的命令 ({{count}})",
+    "kindCommand": "命令",
+    "noCommandsEnabled": "该插件未导出命令或 Skill。",
+    "noCommandsDisabled": "插件已停用，命令不加载。",
+    "declaredSurface": "声明面",
+    "noManifestSurface": "manifest 未声明 tools / hooks。",
+    "details": "详细信息",
+    "factVersion": "版本",
+    "factSource": "来源",
+    "factSourceUrl": "来源链接",
+    "factPluginId": "插件 ID",
+    "factPath": "安装路径",
+    "copyPath": "复制安装路径"
   }
 }

@@ -1,5 +1,6 @@
 import { RefreshCw } from 'lucide-react';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
@@ -8,6 +9,7 @@ import { refresh } from '../hooks/useSkillhub';
 
 /** AWB 个人目录里从 URL 导入的技能：重新拉来源链接覆盖安装。开关状态按名字记，覆盖后保持原样。 */
 export function SkillRefreshFromSource({ skill }: { skill: SkillhubSkill }) {
+  const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   if (skill.kind !== 'skill' || !skill.sourceUrl) return null;
   const run = async () => {
@@ -21,9 +23,13 @@ export function SkillRefreshFromSource({ skill }: { skill: SkillhubSkill }) {
         overwrite: true,
       });
       await refresh();
-      toast.success(`已从来源更新 ${res.name || skill.name}`);
+      toast.success(t('awbPlugin.refreshed', { name: res.name || skill.name }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : '更新失败');
+      toast.error(
+        err instanceof Error
+          ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+          : t('awbPlugin.refreshFailed'),
+      );
     } finally {
       setBusy(false);
     }
@@ -44,7 +50,7 @@ export function SkillRefreshFromSource({ skill }: { skill: SkillhubSkill }) {
         )}
       >
         <RefreshCw size={14} className={cn('shrink-0', busy && 'animate-spin')} />
-        <span>从来源更新</span>
+        <span>{t('skillhub.refreshFromSource')}</span>
       </button>
     </Tip>
   );

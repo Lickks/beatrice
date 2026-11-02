@@ -1,105 +1,105 @@
 {
   "page": {
-    "title": "Quick actions",
-    "description": "Save a frequent request — who should do it and what to ask — and reuse it on any issue from the sidebar or with / in the comment box.",
-    "search": "Search quick actions",
-    "new": "New quick action",
-    "noResults": "No matching quick actions.",
-    "emptyTitle": "No quick actions yet",
-    "emptyHint": "Create one for requests you make often, such as a code review or a progress summary."
+    "title": "クイックアクション",
+    "description": "よく使う依頼（誰に何を頼むか）を保存し、タスクのサイドバーやコメント欄で / を入力して再利用できます。",
+    "search": "クイックアクションを検索",
+    "new": "新しいクイックアクション",
+    "noResults": "一致するクイックアクションがありません。",
+    "emptyTitle": "クイックアクションはまだありません",
+    "emptyHint": "よく行う依頼（コードレビューや進捗のまとめなど）用に作成してください。"
   },
   "table": {
-    "name": "Name",
-    "target": "Executor",
-    "visibility": "Visible to",
-    "usage": "Usage",
-    "updated": "Updated",
-    "archived": "Archived",
-    "targetMissing": "Executor unavailable",
-    "targetPrivate": "not shared with the team",
-    "neverUsed": "Never used",
-    "usedCount": "Used {{count}}×",
-    "actions": "Actions for {{name}}",
-    "edit": "Edit",
-    "archive": "Archive",
-    "restore": "Restore",
-    "delete": "Delete"
+    "name": "名前",
+    "target": "実行者",
+    "visibility": "公開範囲",
+    "usage": "使用状況",
+    "updated": "更新日時",
+    "archived": "アーカイブ済み",
+    "targetMissing": "実行者を利用できません",
+    "targetPrivate": "チームに非公開",
+    "neverUsed": "未使用",
+    "usedCount": "{{count}} 回使用",
+    "actions": "{{name}} の操作",
+    "edit": "編集",
+    "archive": "アーカイブ",
+    "restore": "復元",
+    "delete": "削除"
   },
   "visibility": {
-    "private": "Only me",
-    "public": "Team"
+    "private": "自分のみ",
+    "public": "チーム"
   },
   "executor": {
-    "employee": "Digital employee",
-    "squad": "Squad",
-    "none": "No target"
+    "employee": "デジタル社員",
+    "squad": "スクワッド",
+    "none": "対象なし"
   },
   "dialog": {
-    "createTitle": "New quick action",
-    "editTitle": "Edit quick action",
-    "description": "The prompt is posted as a comment exactly as written. Using it never changes the issue's assignee or status.",
-    "name": "Name",
-    "namePlaceholder": "e.g. Code review",
-    "descriptionLabel": "Description (optional)",
-    "descriptionPlaceholder": "What this action is for",
-    "visibility": "Visible to",
-    "visibilityHint": "Team actions appear for every member of the team space.",
-    "visibilityMemberHint": "Only owners and admins can create team actions.",
-    "executor": "Executor",
-    "executorPublicHint": "Team actions need an employee every member can invoke (for a squad, its leader).",
-    "target": "Target",
-    "targetPlaceholder": "Choose…",
-    "noTargets": "No eligible targets",
-    "noneHint": "Posts the prompt as a plain comment without mentioning anyone — handy for checklists and canned replies.",
-    "prompt": "Prompt",
-    "promptHint": "Sent verbatim. The employee already sees the issue, so there's no need to repeat it. Variables and @mentions aren't supported.",
-    "promptPlaceholder": "Please review the changes on this issue, check for bugs or missing tests, and reply here with what you find.",
-    "templateToken": "Remove {{token}} — template variables aren't supported.",
-    "create": "Create"
+    "createTitle": "新しいクイックアクション",
+    "editTitle": "クイックアクションを編集",
+    "description": "プロンプトはそのままコメントとして投稿されます。使用してもタスクの担当者やステータスは変わりません。",
+    "name": "名前",
+    "namePlaceholder": "例: コードレビュー",
+    "descriptionLabel": "説明（任意）",
+    "descriptionPlaceholder": "このアクションの用途",
+    "visibility": "公開範囲",
+    "visibilityHint": "チームのアクションはチームスペースのすべてのメンバーに表示されます。",
+    "visibilityMemberHint": "チームのアクションを作成できるのは owner と admin のみです。",
+    "executor": "実行者",
+    "executorPublicHint": "チームのアクションには、全メンバーが呼び出せるデジタル社員を選択してください（スクワッドの場合はリーダー）。",
+    "target": "対象",
+    "targetPlaceholder": "選択…",
+    "noTargets": "選択できる対象がありません",
+    "noneHint": "誰もメンションせずにコメントだけを投稿します。チェックリストや定型返信の保存に便利です。",
+    "prompt": "プロンプト",
+    "promptHint": "そのまま送信されます。デジタル社員はすでにタスクを参照できるため、内容を繰り返す必要はありません。変数と @メンションは使用できません。",
+    "promptPlaceholder": "このタスクの変更をレビューし、バグやテストの不足がないか確認して、見つかった問題をここに返信してください。",
+    "templateToken": "{{token}} を削除してください。テンプレート変数は使用できません。",
+    "create": "作成"
   },
   "common": {
-    "cancel": "Cancel",
-    "save": "Save"
+    "cancel": "キャンセル",
+    "save": "保存"
   },
   "toast": {
-    "created": "Quick action created",
-    "saved": "Quick action saved",
-    "deleted": "Quick action deleted"
+    "created": "クイックアクションを作成しました",
+    "saved": "クイックアクションを保存しました",
+    "deleted": "クイックアクションを削除しました"
   },
   "delete": {
-    "title": "Delete \"{{name}}\"?",
-    "description": "The saved action is removed. Comments and runs it already produced are kept. Archive it instead if you may need it again.",
-    "confirm": "Delete"
+    "title": "「{{name}}」を削除しますか？",
+    "description": "保存したアクションを削除します。すでに投稿されたコメントと実行履歴は残ります。後でまた使う可能性がある場合はアーカイブしてください。",
+    "confirm": "削除"
   },
   "section": {
-    "title": "Quick actions",
-    "more": "{{count}} more",
-    "targetFallback": "the executor",
-    "runsAs": "Handled by {{name}}",
-    "blockedTitle": "You can't run this quick action",
-    "blockedBody": "\"{{name}}\" is handled by a digital employee you aren't allowed to invoke. Ask an admin to share that employee with the team, or rebind the action to a shared one.",
-    "blockedOk": "Got it"
+    "title": "クイックアクション",
+    "more": "他 {{count}} 件",
+    "targetFallback": "実行者",
+    "runsAs": "{{name}} が処理",
+    "blockedTitle": "このクイックアクションは実行できません",
+    "blockedBody": "「{{name}}」は、あなたが呼び出せないデジタル社員が処理します。管理者にそのデジタル社員をチームに共有してもらうか、共有されているデジタル社員に紐づけ直してください。",
+    "blockedOk": "了解"
   },
   "run": {
-    "queued": "{{name}} started working on it",
-    "coalesced": "Added to {{name}}'s pending run",
-    "steered": "Sent to {{name}}'s current run",
-    "deferred": "{{name}} will pick it up later",
-    "blocked": "Couldn't trigger {{name}}",
-    "posted": "Comment posted"
+    "queued": "{{name}} が処理を開始しました",
+    "coalesced": "{{name}} の保留中の実行に追加しました",
+    "steered": "{{name}} の現在の実行に割り込みました",
+    "deferred": "{{name}} が後で処理します",
+    "blocked": "{{name}} を起動できませんでした",
+    "posted": "コメントを投稿しました"
   },
   "card": {
-    "used": "used a quick action",
-    "usedFor": "asked {{name}} via a quick action"
+    "used": "クイックアクションを使用しました",
+    "usedFor": "クイックアクションで {{name}} に依頼"
   },
   "errors": {
-    "generic": "Something went wrong. Please try again.",
-    "team_admin_required": "Only owners and admins can manage team quick actions.",
-    "team_quick_action_limit": "A team space can have at most 30 active quick actions. Archive one first.",
-    "team_quick_action_archived": "This quick action is archived.",
-    "team_quick_action_not_found": "This quick action no longer exists.",
-    "team_quick_action_forbidden": "Only the creator can delete a private quick action.",
-    "target_unavailable": "The quick action's employee or squad is no longer available.",
-    "invocation_not_allowed": "You aren't allowed to invoke this quick action's employee."
+    "generic": "エラーが発生しました。もう一度お試しください。",
+    "team_admin_required": "チームのクイックアクションを管理できるのは owner と admin のみです。",
+    "team_quick_action_limit": "1 つのチームスペースに有効なクイックアクションは最大 30 個です。先に 1 つアーカイブしてください。",
+    "team_quick_action_archived": "このクイックアクションはアーカイブされています。",
+    "team_quick_action_not_found": "このクイックアクションは存在しません。",
+    "team_quick_action_forbidden": "プライベートのクイックアクションは作成者のみ削除できます。",
+    "target_unavailable": "このクイックアクションのデジタル社員またはスクワッドは利用できなくなりました。",
+    "invocation_not_allowed": "このクイックアクションのデジタル社員を呼び出す権限がありません。"
   }
 }

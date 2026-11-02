@@ -1,145 +1,145 @@
 {
-  "untitled": "New chat",
+  "untitled": "새 대화",
   "list": {
-    "title": "Chats",
-    "new": "New chat",
-    "pinned": "Pinned",
-    "unread": "Unread",
-    "menu": "More actions for {{title}}",
-    "archived": "Archived",
-    "pinnedGroup": "Pinned",
-    "recent": "Recent",
+    "title": "대화",
+    "new": "새 대화",
+    "pinned": "고정됨",
+    "unread": "읽지 않음",
+    "menu": "{{title}} 추가 작업",
+    "archived": "보관됨",
+    "pinnedGroup": "고정됨",
+    "recent": "최근",
     "empty": "아직 대화가 없습니다",
-    "typing": "Replying…",
-    "you": "You: ",
-    "noMessages": "No messages yet",
-    "failed": "Reply failed",
-    "noEmployees": "This space has no AI employees yet",
-    "createEmployee": "Create an AI employee",
-    "back": "Back to chats",
+    "typing": "답변 작성 중…",
+    "you": "나: ",
+    "noMessages": "아직 메시지가 없습니다",
+    "failed": "답변 실패",
+    "noEmployees": "이 스페이스에는 아직 AI 직원이 없습니다",
+    "createEmployee": "AI 직원 만들기",
+    "back": "대화 목록으로",
     "needEmployee": "먼저 디지털 직원을 만드세요",
     "issueChat": "작업 관련 대화",
     "quickBar": "자주 쓰는 디지털 직원",
     "addPinned": "자주 쓰는 디지털 직원 추가",
     "unpinEmployee": "자주 쓰기에서 제거",
-    "stopAria": "Stop the current run",
-    "stop": "Stop",
-    "stopTitle": "Stop this run?",
-    "stopKeep": "Keep running",
-    "stopConfirm": "Stop run",
+    "stopAria": "현재 실행 중지",
+    "stop": "중지",
+    "stopTitle": "이 실행을 중지할까요?",
+    "stopKeep": "계속 실행",
+    "stopConfirm": "실행 중지",
     "deleteTitle": "대화 삭제",
     "deleteCancel": "취소",
     "deleting": "삭제 중…"
   },
   "menu": {
-    "rename": "Rename",
-    "pin": "Pin",
-    "unpin": "Unpin",
-    "archive": "Archive",
-    "unarchive": "Unarchive",
-    "delete": "Delete"
+    "rename": "이름 바꾸기",
+    "pin": "고정",
+    "unpin": "고정 해제",
+    "archive": "보관",
+    "unarchive": "보관 해제",
+    "delete": "삭제"
   },
   "delete": {
-    "title": "Delete this chat?",
-    "description": "\"{{title}}\" and all its messages will be permanently deleted, and any unfinished run is stopped. This cannot be undone.",
-    "confirm": "Delete"
+    "title": "이 대화를 삭제할까요?",
+    "description": "“{{title}}” 및 모든 메시지가 영구 삭제되고, 완료되지 않은 실행은 중지됩니다. 되돌릴 수 없습니다.",
+    "confirm": "삭제"
   },
   "failure": {
-    "generic": "This turn failed"
+    "generic": "이번 턴이 실패했습니다"
   },
   "message": {
-    "stopped": "Stopped.",
-    "replied": "Replied in {{duration}}",
-    "copy": "Copy reply",
-    "copied": "Copied"
+    "stopped": "중지되었습니다.",
+    "replied": "{{duration}} 만에 답변",
+    "copy": "답변 복사",
+    "copied": "복사됨"
   },
   "status": {
-    "label": "Run status"
+    "label": "실행 상태"
   },
   "steps": {
-    "loading": "Loading steps…",
-    "none": "No intermediate steps in this turn",
-    "details": "View details",
+    "loading": "단계를 불러오는 중…",
+    "none": "이번 턴에는 중간 단계가 없습니다",
+    "details": "상세 보기",
     "failed": "단계를 불러오지 못했습니다",
     "retry": "다시 시도"
   },
   "stage": {
-    "retrying": "Retrying",
-    "queued": "Queued",
-    "waiting": "Waiting for the working directory",
-    "starting": "Starting up",
-    "thinking": "Thinking",
-    "typing": "Writing a reply"
+    "retrying": "재시도 중",
+    "queued": "대기 중",
+    "waiting": "작업 디렉터리 대기 중",
+    "starting": "시작 중",
+    "thinking": "생각 중",
+    "typing": "답변 작성 중"
   },
   "tool": {
-    "command": "Running a command",
-    "reading": "Reading files",
-    "searching": "Searching code",
-    "editing": "Making edits",
-    "web": "Searching the web",
-    "tool": "Using {{name}}"
+    "command": "명령 실행",
+    "reading": "파일 읽기",
+    "searching": "코드 검색",
+    "editing": "파일 수정",
+    "web": "웹 검색",
+    "tool": "{{name}} 사용"
   },
   "window": {
-    "newChat": "New chat",
-    "menu": "Chat actions",
-    "messages": "Messages",
-    "notFound": "This chat does not exist or is not yours.",
-    "emptyHint": "A private chat. Only you can see it.",
+    "newChat": "새 대화",
+    "menu": "대화 작업",
+    "messages": "메시지",
+    "notFound": "이 대화가 존재하지 않거나 내 대화가 아닙니다.",
+    "emptyHint": "비공개 대화입니다. 나만 볼 수 있습니다.",
     "noEmployees": "대화를 시작하려면 먼저 디지털 직원을 만드세요.",
-    "loadingOlder": "Loading older messages…",
-    "renameHint": "Click to rename"
+    "loadingOlder": "이전 메시지를 불러오는 중…",
+    "renameHint": "클릭하여 이름 바꾸기"
   },
   "project": {
-    "label": "Project context",
-    "none": "No project"
+    "label": "프로젝트 컨텍스트",
+    "none": "프로젝트 없음"
   },
   "starters": {
-    "title": "Conversation starters",
+    "title": "대화 시작 제안",
     "capabilities": {
-      "label": "What can you help with?",
-      "prompt": "What are you best at helping with? Give me a concise overview."
+      "label": "무엇을 도와줄 수 있나요?",
+      "prompt": "가장 잘 도와줄 수 있는 일은 무엇인가요? 간단히 알려 주세요."
     },
     "firstTask": {
-      "label": "Suggest a first issue",
-      "prompt": "Suggest three useful issues I could assign to you."
+      "label": "첫 이슈 제안",
+      "prompt": "나에게 맡길 만한 유용한 이슈 세 가지를 제안해 주세요."
     },
     "recommend": {
-      "label": "Recommend an action",
-      "prompt": "Review what you know about my team space and recommend a useful first action."
+      "label": "작업 추천",
+      "prompt": "내 팀 스페이스에 대해 알고 있는 내용을 바탕으로 유용한 첫 작업을 추천해 주세요."
     },
-    "customize": "Customize conversation starters"
+    "customize": "대화 시작 제안 사용자 지정"
   },
   "blocked": {
-    "archived": "This chat is archived and read-only. Unarchive it to keep chatting.",
-    "employeeArchived": "{{name}} has been archived and can no longer take messages.",
-    "noAccess": "You no longer have permission to work with {{name}}.",
-    "noEmployee": "This digital employee is not available."
+    "archived": "이 대화는 보관되어 읽기 전용입니다. 보관을 해제하면 계속 대화할 수 있습니다.",
+    "employeeArchived": "{{name}}은(는) 보관되어 더 이상 메시지를 받을 수 없습니다.",
+    "noAccess": "{{name}}과(와) 함께 작업할 권한이 없습니다.",
+    "noEmployee": "이 디지털 직원은 사용할 수 없습니다."
   },
   "queue": {
-    "title": "Queued messages",
-    "clear": "Clear all",
-    "edit": "Edit (move back to the input)",
-    "remove": "Remove",
-    "steer": "Steer",
-    "steerHint": "Interrupt the current turn and handle this one first",
-    "steerWaiting": "Steer is available after the current reply starts",
-    "steerFailed": "Steer is unavailable. Refreshing the queue."
+    "title": "대기 중인 메시지",
+    "clear": "모두 지우기",
+    "edit": "편집(입력창으로 이동)",
+    "remove": "제거",
+    "steer": "개입",
+    "steerHint": "현재 턴을 중단하고 이 메시지를 먼저 처리합니다",
+    "steerWaiting": "현재 답변이 시작된 후에 개입할 수 있습니다",
+    "steerFailed": "지금은 개입할 수 없습니다. 대기열을 새로 고치는 중입니다."
   },
   "slash": {
     "label": "스킬 선택",
     "group": "스킬"
   },
   "input": {
-    "label": "Message",
-    "placeholder": "Message {{name}}…",
-    "disabled": "Sending is not available",
-    "stop": "Stop",
-    "send": "Send",
-    "add": "Add",
-    "attach": "Attachment",
-    "uploading": "Uploading…",
-    "removeProject": "Remove project context",
-    "removeAttachment": "Remove {{name}}",
+    "label": "메시지",
+    "placeholder": "{{name}}에게 메시지 보내기…",
+    "disabled": "지금은 보낼 수 없습니다",
+    "stop": "중지",
+    "send": "보내기",
+    "add": "추가",
+    "attach": "첨부",
+    "uploading": "업로드 중…",
+    "removeProject": "프로젝트 컨텍스트 제거",
+    "removeAttachment": "{{name}} 제거",
     "switchEmployee": "디지털 직원 전환",
     "employeeLocked": "이 대화는 이 직원에게 연결되어 있습니다",
     "removeIssueRef": "작업 참조 제거"

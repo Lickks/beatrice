@@ -5645,7 +5645,9 @@
   },
   "common": {
     "dismiss": "Dismiss",
-    "close": "Close"
+    "close": "Close",
+    "save": "Save",
+    "refresh": "Refresh"
   },
   "commonUi": {
     "crossAgentConvert": {
@@ -5932,7 +5934,6 @@
       "retryRemoteModels": "Reload models",
       "remoteEmpty": "This device has no available models",
       "effortLabel": "Reasoning Effort",
-      "thinking": "Thinking",
       "edit": "Edit",
       "options": "Options",
       "priceTip": "Input {{input}} · Output {{output}} per 1M tokens",
@@ -7278,8 +7279,19 @@
       "showMore": "Show {{count}} more",
       "showLess": "Show less",
       "artifactLabel": "Artifact",
-      "formats": { "pdf": "PDF", "docx": "Word", "pptx": "PPT", "xlsx": "Excel" },
-      "summary": { "pages": "{{count}} pages", "slides": "{{count}} slides", "sheets": "{{count}} sheets", "rows": "{{count}} rows", "bytes": "{{count}}" }
+      "formats": {
+        "pdf": "PDF",
+        "docx": "Word",
+        "pptx": "PPT",
+        "xlsx": "Excel"
+      },
+      "summary": {
+        "pages": "{{count}} pages",
+        "slides": "{{count}} slides",
+        "sheets": "{{count}} sheets",
+        "rows": "{{count}} rows",
+        "bytes": "{{count}}"
+      }
     },
     "turnChanges": {
       "title": "Changed {{count}} files",
@@ -8284,8 +8296,24 @@
         "custom": "Custom"
       },
       "weekday": {
-        "full": { "0": "Sunday", "1": "Monday", "2": "Tuesday", "3": "Wednesday", "4": "Thursday", "5": "Friday", "6": "Saturday" },
-        "short": { "0": "Su", "1": "Mo", "2": "Tu", "3": "We", "4": "Th", "5": "Fr", "6": "Sa" }
+        "full": {
+          "0": "Sunday",
+          "1": "Monday",
+          "2": "Tuesday",
+          "3": "Wednesday",
+          "4": "Thursday",
+          "5": "Friday",
+          "6": "Saturday"
+        },
+        "short": {
+          "0": "Su",
+          "1": "Mo",
+          "2": "Tu",
+          "3": "We",
+          "4": "Th",
+          "5": "Fr",
+          "6": "Sa"
+        }
       },
       "time": {
         "last": "Last {{value}}",
@@ -8983,7 +9011,6 @@
     "duplicate": {
       "marked": "Marked as duplicate",
       "bannerPrefix": "This issue is a duplicate of",
-      "bannerSuffix": "",
       "bannerTitleWrap": "\"{{title}}\"",
       "checkPanel": {
         "ariaLabel": "Similar issues found",
@@ -9184,7 +9211,8 @@
       "importFailed": "Failed to import skill",
       "importFolder": "Import folder",
       "importZip": "Import zip",
-      "importFolderAria": "Import a skill from a local folder"
+      "importFolderAria": "Import a skill from a local folder",
+      "addSkill": "Add Skill"
     },
     "common": {
       "openFolderFailed": "Failed to open folder",
@@ -9587,7 +9615,7 @@
       },
       "CANCELLED": {
         "title": "Cancelled",
-        "message": ""
+        "message": "Nothing was published. You can publish again whenever you want."
       },
       "INTERNAL": {
         "title": "Server error",
@@ -9692,7 +9720,8 @@
     "marketEdit": {
       "saved": "Market info saved",
       "displayNameRequired": "Display name is required"
-    }
+    },
+    "refreshFromSource": "Update from source"
   },
   "makerExperimental": {
     "workingDirRequired": "Working directory is required",
@@ -9916,7 +9945,33 @@
       "leadNotFound": "Orca lead session not found",
       "waitingForWorker": "Waiting for worker",
       "closeAria": "Close"
-    }
+    },
+    "editWorker": {
+      "title": "Edit worker",
+      "closeAria": "Close edit worker dialog",
+      "labelLabel": "Worker ID",
+      "labelHint": "A unique id for this worker within the team. Lowercase letters, numbers, hyphens and underscores only.",
+      "labelHintAria": "About worker ID",
+      "labelPlaceholder": "worker-id",
+      "labelInvalid": "Only lowercase letters, numbers, hyphens and underscores, 1-32 characters",
+      "submit": "Save",
+      "saveFailed": "Failed to save worker"
+    },
+    "queue": {
+      "title": "Queued messages",
+      "empty": "No queued messages",
+      "edit": "Edit",
+      "steer": "Steer",
+      "withdraw": "Withdraw",
+      "moveUp": "Move up",
+      "moveDown": "Move down"
+    },
+    "workerProjectDir": "Worker project directory",
+    "inheritLeadProject": "Inherits the Lead project by default: {{path}}",
+    "inheritProject": "Inherited project: {{path}}",
+    "createWorktree": "Create a separate worktree for this Worker",
+    "worktreeNamePlaceholder": "worktree name",
+    "worktreeSourceBranchPlaceholder": "Source branch (leave empty to pick automatically)"
   },
   "splitGroup": {
     "closeAria": "Close Pane for “{{title}}”",
@@ -10575,5 +10630,113 @@
     "appName": "MCP App",
     "cardTitle": "{{title}} · $t(mcpApps.appName)",
     "exitFullscreen": "Exit Fullscreen"
+  },
+  "addPackage": {
+    "back": "Back",
+    "close": "Close",
+    "skillTitle": "Add Skill",
+    "pluginTitle": "Add {{engine}} plugin",
+    "skillSubtitle": "Installs into your personal directory on the Server. Works with both Claude Code and Codex.",
+    "pluginSubtitle": "Installs into your personal directory on the Server for {{engine}}.",
+    "skillLocal": "Choose a folder containing SKILL.md, or a .zip archive.",
+    "pluginLocal": "Choose a folder containing {{manifest}}, or a .zip archive.",
+    "skillUrl": "Import a published Skill from GitHub, Skills.sh or ClawHub.",
+    "pluginUrl": "Import a plugin folder containing {{manifest}} from GitHub.",
+    "skillUrlHint": "Supports github.com (a Skill folder), skills.sh and clawhub.ai. The Server needs internet access.",
+    "pluginUrlHint": "Supports plugin folders on github.com. If the repo has several plugins, paste the link to one plugin folder. The Server needs internet access.",
+    "skillMachine": "Copy a Skill already installed for Claude Code / Codex on this computer into your personal directory.",
+    "pluginMachine": "Copy a plugin already installed for {{engine}} on this computer into your personal directory.",
+    "skillMachineBody": "Lists Skills under ~/.claude/Skills, ~/.codex/Skills and ~/.Agents/Skills on this computer. The copy is a snapshot; later local changes are not synced.",
+    "pluginMachineBody": "Lists plugins installed for {{engine}} on this computer. The copy is a snapshot; later local changes are not synced.",
+    "skillMachineEmpty": "No Skill found on this computer.",
+    "pluginMachineEmpty": "No {{engine}} plugin found on this computer.",
+    "methodManual": "Write manually",
+    "methodLocal": "Import from local",
+    "methodUrl": "Import from URL",
+    "methodMachine": "Copy from this computer",
+    "manualHint": "Start from a template and write SKILL.md.",
+    "pickFolder": "Choose folder…",
+    "pickZip": "Choose .zip…",
+    "fieldName": "Name",
+    "fieldNameHint": "Lowercase letters, numbers and hyphens, e.g. code-review.",
+    "fieldNameError": "Only lowercase letters, numbers and hyphens, and it cannot start with a hyphen",
+    "fieldDescription": "Description",
+    "fieldDescriptionHint": "Say when it should be used — the Agent decides whether to call it from this sentence.",
+    "fieldUrl": "Link",
+    "submitCreate": "Create",
+    "submitImport": "Import",
+    "submitImporting": "Importing…",
+    "submitCopy": "Copy",
+    "submitCopyCount": "Copy {{count}}",
+    "cancel": "Cancel",
+    "overwrite": "Overwrite",
+    "overwriteAll": "Overwrite all",
+    "skipAll": "Skip all",
+    "scanning": "Scanning…",
+    "selectAll": "Select all ({{count}})",
+    "conflictOne": "Your personal directory already has a {{noun}} named \"{{name}}\". Overwriting replaces its current contents.",
+    "conflictMany": "Your personal directory already has {{noun}}s named {{names}}. Overwriting replaces their current contents.",
+    "installed": "Installed {{noun}} {{name}}",
+    "copied": "Copied {{count}} {{noun}}",
+    "skippedCount": "{{count}} skipped",
+    "failedCount": "{{count}} failed",
+    "nounPlugin": "plugin"
+  },
+  "awbPlugin": {
+    "pageTitle": "Plugins",
+    "pageSubtitle": "Tools and integrations that extend Beatrice.",
+    "engineSwitchAria": "Switch plugin engine",
+    "searchPlaceholder": "Search plugins",
+    "clearSearch": "Clear search",
+    "installedCount": "{{count}} installed",
+    "addPlugin": "Add plugin",
+    "loadingRemote": "Reading remote plugins…",
+    "emptyCodex": "No Codex plugins installed yet. Click \"Add plugin\" to import from local, GitHub or this computer.",
+    "emptyClaude": "No Claude Code plugins installed yet. Click \"Add plugin\" to import from local, GitHub or this computer.",
+    "viewDetail": "View {{name}} details",
+    "uninstallAria": "Uninstall {{name}}",
+    "sourceRemotePersonal": "Remote personal",
+    "disabled": "Disabled",
+    "loadFailed": "Failed to load plugins",
+    "installedToast": "Installed {{name}} to remote personal",
+    "installFailed": "Install failed",
+    "uninstallTitle": "Uninstall plugin",
+    "uninstallConfirm": "Delete {{name}} from the remote personal directory?",
+    "uninstallAction": "Uninstall",
+    "uninstallDone": "Uninstalled {{name}}",
+    "uninstallFailed": "Uninstall failed",
+    "enabledToast": "Enabled {{name}}",
+    "disabledToast": "Disabled {{name}}",
+    "disabledNextChat": "Disabled {{name}}; takes effect on the next new chat",
+    "enabledNextChat": "Enabled {{name}}; takes effect on the next new chat",
+    "toggleFailed": "Operation failed",
+    "refreshed": "Updated {{name}} from source",
+    "refreshFailed": "Update failed",
+    "backToList": "Back to plugin list",
+    "copied": "Copied {{label}}",
+    "copyFailed": "Copy failed",
+    "installLedger": "Ledger install",
+    "installDirectory": "Directory import",
+    "installUnknown": "Unknown",
+    "enabled": "Enabled",
+    "disabledLabel": "Disabled",
+    "disableAria": "Disable {{name}}",
+    "enableAria": "Enable {{name}}",
+    "refreshFromSource": "Update from source",
+    "uninstall": "Uninstall",
+    "noDescription": "No description provided.",
+    "exportedCommands": "Exported commands ({{count}})",
+    "kindCommand": "Command",
+    "noCommandsEnabled": "This plugin exports no commands or Skills.",
+    "noCommandsDisabled": "The plugin is disabled, so its commands are not loaded.",
+    "declaredSurface": "Declared surface",
+    "noManifestSurface": "The manifest declares no tools or hooks.",
+    "details": "Details",
+    "factVersion": "Version",
+    "factSource": "Source",
+    "factSourceUrl": "Source link",
+    "factPluginId": "Plugin ID",
+    "factPath": "Install path",
+    "copyPath": "Copy install path"
   }
 }

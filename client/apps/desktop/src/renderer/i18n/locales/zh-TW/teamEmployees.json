@@ -47,7 +47,7 @@
     "label": "數位員工資料卡",
     "detailLink": "詳情 →",
     "engineModel": "引擎 · 模型",
-    "skills": "Skills",
+    "skills": "Skill",
     "owner": "所有者",
     "unavailable": "數位員工無法使用",
     "archived": "已歸檔"
@@ -182,7 +182,7 @@
     "sectionRuntime": "執行",
     "modelHint": "和 Solo 新建工作階段同一份模型目錄。",
     "modelLoadFailed": "模型目錄讀取失敗，稍後再試。",
-    "skills": "Skills",
+    "skills": "Skill",
     "skillsHint": "從團隊空間裡挑它要用的 Skill，建好後也能在「Skill 與 MCP」頁籤裡改。",
     "skillsEmpty": "團隊空間裡還沒有 Skill，建好後可以在「Skill 與 MCP」頁籤新增。",
     "skillSearch": "搜尋 skill…",
@@ -289,7 +289,7 @@
     "openTranscript": "查看執行記錄",
     "stop": "停止運行",
     "stopping": "正在停止…",
-    "tokensInline": "{{value}} tokens",
+    "tokensInline": "{{value}} Token",
     "filter": "依狀態篩選",
     "filters": {
       "all": "全部",
@@ -304,7 +304,7 @@
       "status": "狀態",
       "trigger": "觸發方式",
       "duration": "耗時",
-      "tokens": "Tokens",
+      "tokens": "Token",
       "time": "時間"
     },
     "openChat": "打開對話"
@@ -375,7 +375,7 @@
       "access_members": "指定成員名單",
       "owner": "擁有者",
       "custom_env": "環境變數",
-      "skills": "Skills",
+      "skills": "Skill",
       "runtime_skills": "停用的工位 Skill"
     },
     "unset": "（未設定）",
@@ -440,7 +440,7 @@
     "nextRun": "改動從下一次執行起生效。",
     "transport": {
       "stdio": "STDIO",
-      "http": "Streamable HTTP",
+      "http": "可串流 HTTP",
       "sse": "SSE",
       "unknown": "未知"
     },

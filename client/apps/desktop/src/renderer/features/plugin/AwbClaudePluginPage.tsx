@@ -5,6 +5,7 @@
  * 不合并成一份列表。
  */
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Plus, Trash2 } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
@@ -43,6 +44,7 @@ function useAwbPluginEngineSection(
   confirm: ReturnType<typeof useConfirmDialog>['confirm'],
   clearSelection: (name: string) => void,
 ): AwbPluginEngineState {
+  const { t } = useTranslation();
   const [plugins, setPlugins] = useState<AwbDetailPlugin[]>([]);
   const [commands, setCommands] = useState<AwbDetailPluginCommand[]>([]);
   const [loading, setLoading] = useState(true);
@@ -55,13 +57,13 @@ function useAwbPluginEngineSection(
       setPlugins(Array.isArray(res.plugins) ? res.plugins : []);
       setCommands(Array.isArray(res.commands) ? res.commands : []);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : '加载插件失败');
+      toast.error(err instanceof Error ? err.message : t('awbPlugin.loadFailed'));
       setPlugins([]);
       setCommands([]);
     } finally {
       setLoading(false);
     }
-  }, [agent]);
+  }, [agent, t]);
 
   useEffect(() => {
     void reload();
@@ -74,39 +76,39 @@ function useAwbPluginEngineSection(
       try {
         const res = await window.electronAPI.awb.importPlugin({ agent, mode });
         if (res.canceled) return;
-        toast.success(`已安装 ${res.name ?? '插件'} 到远程个人`);
+        toast.success(t('awbPlugin.installedToast', { name: res.name ?? t('addPackage.nounPlugin') }));
         await reload();
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : '安装失败');
+        toast.error(err instanceof Error ? err.message : t('awbPlugin.installFailed'));
       } finally {
         setBusy(false);
       }
     },
-    [agent, busy, reload],
+    [agent, busy, reload, t],
   );
 
   const handleUninstall = useCallback(
     async (name: string, marketplace?: string) => {
       const ok = await confirm({
-        title: '卸载插件',
-        description: `从远程个人目录删除 ${name}？`,
-        confirmText: '卸载',
-        cancelText: '取消',
+        title: t('awbPlugin.uninstallTitle'),
+        description: t('awbPlugin.uninstallConfirm', { name }),
+        confirmText: t('awbPlugin.uninstallAction'),
+        cancelText: t('addPackage.cancel'),
       });
       if (!ok) return;
       setBusy(true);
       try {
         await window.electronAPI.awb.uninstallPlugin(name, agent, marketplace);
-        toast.success(`已卸载 ${name}`);
+        toast.success(t('awbPlugin.uninstallDone', { name }));
         clearSelection(name);
         await reload();
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : '卸载失败');
+        toast.error(err instanceof Error ? err.message : t('awbPlugin.uninstallFailed'));
       } finally {
         setBusy(false);
       }
     },
-    [agent, clearSelection, confirm, reload],
+    [agent, clearSelection, confirm, reload, t],
   );
 
   const handleToggleEnabled = useCallback(
@@ -118,16 +120,19 @@ function useAwbPluginEngineSection(
         // codex 会把开关推给活着的 daemon 当场生效（不重启、不断别人的会话）；没在
         // 跑时留给下次 spawn。Claude 那边没有这个字段，按"已生效"说即可。
         const live = agent === 'codex' ? res.appliedLive : true;
-        const verb = enabled ? '已启用' : '已停用';
-        toast.success(live ? `${verb} ${name}` : `${verb} ${name}，下次开始新对话时生效`);
+        toast.success(
+          live
+            ? t(enabled ? 'awbPlugin.enabledToast' : 'awbPlugin.disabledToast', { name })
+            : t(enabled ? 'awbPlugin.enabledNextChat' : 'awbPlugin.disabledNextChat', { name }),
+        );
         await reload();
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : '操作失败');
+        toast.error(err instanceof Error ? err.message : t('awbPlugin.toggleFailed'));
       } finally {
         setBusy(false);
       }
     },
-    [agent, busy, reload],
+    [agent, busy, reload, t],
   );
 
   // 重新拉来源链接覆盖安装；重装会把插件设回启用，原来停用的再停回去
@@ -146,15 +151,19 @@ function useAwbPluginEngineSection(
         if (plugin.enabled === false) {
           await window.electronAPI.awb.setPluginEnabled(res.name || plugin.name, false, agent, plugin.marketplace);
         }
-        toast.success(`已从来源更新 ${res.name || plugin.name}`);
+        toast.success(t('awbPlugin.refreshed', { name: res.name || plugin.name }));
         await reload();
       } catch (err) {
-        toast.error(err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : '更新失败');
+        toast.error(
+          err instanceof Error
+            ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+            : t('awbPlugin.refreshFailed'),
+        );
       } finally {
         setBusy(false);
       }
     },
-    [agent, busy, reload],
+    [agent, busy, reload, t],
   );
 
   return {
@@ -182,6 +191,7 @@ function AwbPluginEngineSection({
   state: AwbPluginEngineState;
   onSelect: (name: string) => void;
 }) {
+  const { t } = useTranslation();
   const { agent, plugins, loading, busy, reload, handleImport, handleUninstall } = state;
   const [adding, setAdding] = useState(false);
   const visible = query
@@ -195,7 +205,7 @@ function AwbPluginEngineSection({
     <section className="plugin-motion-page-section min-w-0">
       <div className="mb-3 flex items-center justify-between gap-4">
         <div className="text-13 font-medium text-[var(--text-secondary)]">
-          已安装 {visible.length}
+          {t('awbPlugin.installedCount', { count: visible.length })}
         </div>
         <button
           type="button"
@@ -209,7 +219,7 @@ function AwbPluginEngineSection({
           )}
         >
           <Plus size={13} strokeWidth={1.8} aria-hidden="true" />
-          <span>添加插件</span>
+          <span>{t('awbPlugin.addPlugin')}</span>
         </button>
         <AddPackageDialog
           open={adding}
@@ -222,7 +232,7 @@ function AwbPluginEngineSection({
       </div>
       {loading ? (
         <div className="rounded-[12px] border-[0.5px] border-[var(--border-default)] px-4 py-5 text-13 text-[var(--text-secondary)]">
-          正在读取远程插件…
+          {t('awbPlugin.loadingRemote')}
         </div>
       ) : visible.length === 0 ? (
         <div className="rounded-[12px] border-[0.5px] border-[var(--border-default)] px-4 py-5 text-13 leading-5 text-[var(--text-secondary)]">
@@ -237,7 +247,7 @@ function AwbPluginEngineSection({
                 key={plugin.name}
                 role="button"
                 tabIndex={0}
-                aria-label={`查看 ${plugin.name} 详情`}
+                aria-label={t('awbPlugin.viewDetail', { name: plugin.name })}
                 onClick={() => onSelect(plugin.name)}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' || event.key === ' ') {
@@ -270,18 +280,18 @@ function AwbPluginEngineSection({
                       void handleUninstall(plugin.name, plugin.marketplace);
                     }}
                     className="shrink-0 rounded-full p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface-hover-soft)] hover:text-[var(--text-primary)] disabled:opacity-50"
-                    aria-label={`卸载 ${plugin.name}`}
+                    aria-label={t('awbPlugin.uninstallAria', { name: plugin.name })}
                   >
                     <Trash2 size={14} />
                   </button>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="truncate text-11 text-[var(--cmd-palette-item-meta)]">
-                    {plugin.version ? `v${plugin.version} · ` : ''}远程个人
+                    {plugin.version ? `v${plugin.version} · ` : ''}{t('awbPlugin.sourceRemotePersonal')}
                   </span>
                   {!enabled ? (
                     <span className="shrink-0 rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-11 text-[var(--text-tertiary)]">
-                      已停用
+                      {t('awbPlugin.disabled')}
                     </span>
                   ) : null}
                 </div>
@@ -295,6 +305,7 @@ function AwbPluginEngineSection({
 }
 
 export function AwbClaudePluginPage() {
+  const { t } = useTranslation();
   const { confirm } = useConfirmDialog();
   const [selected, setSelected] = useState<{ agent: AwbPluginAgent; name: string } | null>(null);
   const [activeEngine, setActiveEngine] = useState<AwbPluginAgent>('claude-code');
@@ -335,22 +346,22 @@ export function AwbClaudePluginPage() {
       activeTab="plugins"
       query={query}
       onQueryChange={setQuery}
-      searchPlaceholder="搜索插件"
-      clearSearchLabel="清除搜索"
+      searchPlaceholder={t('awbPlugin.searchPlaceholder')}
+      clearSearchLabel={t('awbPlugin.clearSearch')}
     >
       <main className="app-wallpaper-surface relative h-full w-full overflow-x-hidden overflow-y-auto bg-[var(--surface)] [scrollbar-gutter:stable_both-edges]">
         <PluginManagementPage className="gap-10">
           <header className="plugin-motion-page-header flex items-start justify-between gap-4">
             <div className="min-w-0 pt-1">
-              <h1 className="text-28 font-medium leading-tight text-[var(--text-primary)]">插件</h1>
+              <h1 className="text-28 font-medium leading-tight text-[var(--text-primary)]">{t('awbPlugin.pageTitle')}</h1>
               <p className="mt-2 max-w-2xl text-14 leading-6 text-[var(--text-secondary)]">
-                扩展 Beatrice 能力的工具与集成。
+                {t('awbPlugin.pageSubtitle')}
               </p>
             </div>
             <div
               className="mt-2 flex shrink-0 items-center gap-4"
               role="tablist"
-              aria-label="插件引擎切换"
+              aria-label={t('awbPlugin.engineSwitchAria')}
             >
               <button
                 type="button"
@@ -386,8 +397,8 @@ export function AwbClaudePluginPage() {
           <AwbPluginEngineSection
             emptyHint={
               activeEngine === 'codex'
-                ? '还没有安装 Codex 插件。点「添加插件」从本地、GitHub 或这台电脑导入。'
-                : '还没有安装 Claude Code 插件。点「添加插件」从本地、GitHub 或这台电脑导入。'
+                ? t('awbPlugin.emptyCodex')
+                : t('awbPlugin.emptyClaude')
             }
             query={q}
             state={activeState}

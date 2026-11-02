@@ -121,7 +121,7 @@ export function PreferencesSettings() {
       </SettingsSection>
       <CreateFieldsMatrix />
       <FloatingChatSection />
-      <SettingsSection title="运行" description="数字员工运行失败后的自动处理方式。">
+      <SettingsSection title={t('settings.run.title')} description={t('settings.run.description')}>
         <QuotaRetrySection mode="team" />
       </SettingsSection>
     </SettingsTab>

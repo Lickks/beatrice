@@ -28,10 +28,10 @@
     "issueDisabled": "此任務合併後不改狀態",
     "issueDisabledAction": "恢復",
     "state": {
-      "open": "Open",
-      "draft": "Draft",
-      "merged": "Merged",
-      "closed": "Closed"
+      "open": "開放中",
+      "draft": "草稿",
+      "merged": "已合併",
+      "closed": "已關閉"
     },
     "ci": {
       "passed": "CI 通過",
@@ -76,7 +76,7 @@
     "autoLinkDesc": "分支名或標題含任務編號、或描述裡關閉語句後寫了任務編號的 MR，會關聯到對應任務。",
     "prSidebar": "MR 側欄",
     "prSidebarDesc": "在任務詳情側欄裡顯示關聯的 MR。關掉只是不顯示，關聯關係和合併後改狀態照常生效。",
-    "coAuthor": "Co-authored-by",
+    "coAuthor": "共同作者",
     "coAuthorDesc": "數字員工提交的 commit 末尾加一行觸發這次運行的成員的 Co-authored-by（如 Co-authored-by: Alice <alice@beatrice.invalid>）。自動駕駛、系統喚醒這類沒有成員觸發的運行不加。",
     "mergeStatus": "MR 合併後，任務狀態改為",
     "mergeStatusDesc": "關聯的 MR 全部合併後生效，只影響之後合併的 MR。",

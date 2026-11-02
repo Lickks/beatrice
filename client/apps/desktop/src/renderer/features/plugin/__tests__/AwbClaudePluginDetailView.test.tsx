@@ -77,8 +77,8 @@ describe('AwbClaudePluginDetailView', () => {
     renderDetail();
     expect(screen.getByRole('heading', { name: 'demo-plugin' })).toBeTruthy();
     expect(screen.getAllByText('v1.2.3').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('远程个人').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('目录导入').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('awbPlugin.sourceRemotePersonal').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('awbPlugin.installDirectory').length).toBeGreaterThan(0);
     expect(screen.getByText('Demo CC plugin')).toBeTruthy();
   });
 
@@ -86,7 +86,7 @@ describe('AwbClaudePluginDetailView', () => {
     renderDetail();
     expect(screen.getByText('/plugin-cmd')).toBeTruthy();
     expect(screen.getByText('plugin-skill')).toBeTruthy();
-    expect(screen.getByText('命令')).toBeTruthy();
+    expect(screen.getByText('awbPlugin.kindCommand')).toBeTruthy();
     expect(screen.getByText('Skill')).toBeTruthy();
   });
 
@@ -102,20 +102,20 @@ describe('AwbClaudePluginDetailView', () => {
   it('toggles enable state with the next value', () => {
     const onToggle = vi.fn();
     renderDetail({ onToggle });
-    fireEvent.click(screen.getByRole('button', { name: '停用 demo-plugin' }));
+    fireEvent.click(screen.getByRole('button', { name: 'awbPlugin.disableAria' }));
     expect(onToggle).toHaveBeenCalledWith('demo-plugin', false, undefined);
   });
 
   it('calls onUninstall from the hero action', () => {
     const onUninstall = vi.fn();
     renderDetail({ onUninstall });
-    fireEvent.click(screen.getByRole('button', { name: '卸载' }));
+    fireEvent.click(screen.getByRole('button', { name: 'awbPlugin.uninstall' }));
     expect(onUninstall).toHaveBeenCalledWith('demo-plugin', undefined);
   });
 
   it('copies the install path', () => {
     renderDetail();
-    fireEvent.click(screen.getByRole('button', { name: '复制安装路径' }));
+    fireEvent.click(screen.getByRole('button', { name: 'awbPlugin.copyPath' }));
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
       '/home/op/.claude/plugins/demo-plugin',
     );
@@ -123,11 +123,11 @@ describe('AwbClaudePluginDetailView', () => {
 
   it('shows a hint when the plugin exports no commands', () => {
     renderDetail({ cmds: [] });
-    expect(screen.getByText('该插件未导出命令或 Skill。')).toBeTruthy();
+    expect(screen.getByText('awbPlugin.noCommandsEnabled')).toBeTruthy();
   });
 
   it('shows a disabled-state hint for commands when the plugin is off', () => {
     renderDetail({ p: { ...plugin, enabled: false }, cmds: [] });
-    expect(screen.getByText('插件已停用，命令不加载。')).toBeTruthy();
+    expect(screen.getByText('awbPlugin.noCommandsDisabled')).toBeTruthy();
   });
 });

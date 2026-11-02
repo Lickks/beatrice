@@ -18,7 +18,7 @@
     "autopilots": "自動化",
     "employees": "數位員工",
     "squads": "小隊",
-    "skills": "Skills",
+    "skills": "Skill",
     "usage": "用量",
     "settings": "設定",
     "unpin": "取消置頂",
@@ -72,6 +72,10 @@
       "saving": "儲存中…",
       "saved": "已儲存",
       "error": "儲存失敗"
+    },
+    "run": {
+      "title": "執行",
+      "description": "數字員工執行失敗後的自動處理方式。"
     }
   },
   "search": {
@@ -128,6 +132,7 @@
   "state": {
     "loading": "載入中",
     "loadFailed": "載入失敗",
-    "retry": "重試"
+    "retry": "重試",
+    "error": "載入失敗"
   }
 }

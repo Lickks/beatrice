@@ -381,7 +381,17 @@
     "granted": "Access granted",
     "ownerNote": "The creator and team space owners / admins always have access."
   },
-  "tzCity": {},
+  "tzCity": {
+    "Asia_Shanghai": "Shanghai",
+    "Asia_Hong_Kong": "Hong Kong",
+    "Asia_Taipei": "Taipei",
+    "Asia_Tokyo": "Tokyo",
+    "Asia_Seoul": "Seoul",
+    "Asia_Singapore": "Singapore",
+    "Europe_London": "London",
+    "America_New_York": "New York",
+    "America_Los_Angeles": "Los Angeles"
+  },
   "runReason": {
     "cancelled": "The run was stopped",
     "issueBlocked": "The issue was marked blocked",

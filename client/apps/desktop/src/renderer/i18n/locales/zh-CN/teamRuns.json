@@ -129,7 +129,7 @@
   "teamServer": "团队",
   "teamTool": {
     "phrase": "{{verb}}{{noun}}",
-    "joiner": "",
+    "joiner": "、",
     "listTools": "查看可用工具",
     "name": {
       "issue_status": "修改任务状态",

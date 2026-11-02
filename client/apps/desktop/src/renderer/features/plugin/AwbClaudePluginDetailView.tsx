@@ -7,6 +7,7 @@
  */
 import { Copy, RefreshCw, Trash2, Wrench, Radio } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
@@ -66,17 +67,9 @@ function DetailSectionHeader({ id, title }: { id: string; title: string }) {
   );
 }
 
-function copyText(text: string, label: string) {
-  void navigator.clipboard.writeText(text).then(
-    () => toast.success(`已复制 ${label}`),
-    () => toast.error('复制失败'),
-  );
-}
-
-function installLabel(install: string | undefined): string {
-  if (install === 'ledger') return '台账安装';
-  if (install === 'directory') return '目录导入';
-  return install ?? '未知';
+/** 复制到剪贴板：成功/失败文案由调用方给（要 t()，不能放在模块级）。 */
+function copyText(text: string, onCopied: () => void, onFailed: () => void) {
+  void navigator.clipboard.writeText(text).then(onCopied, onFailed);
 }
 
 export function AwbClaudePluginDetailView({
@@ -88,14 +81,20 @@ export function AwbClaudePluginDetailView({
   onUninstall,
   onRefreshFromSource,
 }: AwbClaudePluginDetailViewProps) {
+  const { t } = useTranslation();
   const { scrolled, onScroll } = usePluginDetailScrolled();
+  const installLabel = (install: string | undefined): string => {
+    if (install === 'ledger') return t('awbPlugin.installLedger');
+    if (install === 'directory') return t('awbPlugin.installDirectory');
+    return install ?? t('awbPlugin.installUnknown');
+  };
   const enabled = plugin.enabled !== false;
   const initial = plugin.name.trim().charAt(0).toUpperCase() || '?';
   // "beatrice-local" 是 Codex 插件走本地导入时的内部 marketplace 占位符
   // (fs.py _CODEX_PLUGIN_LOCAL_MARKETPLACE)，不是用户认得出来的来源名。
   const rawMarketplace = plugin.marketplace?.trim();
   const sourceLabel =
-    rawMarketplace && rawMarketplace !== 'beatrice-local' ? rawMarketplace : '远程个人';
+    rawMarketplace && rawMarketplace !== 'beatrice-local' ? rawMarketplace : t('awbPlugin.sourceRemotePersonal');
   const tools = plugin.manifestSummary?.tools ?? [];
   const hooks = plugin.manifestSummary?.hooks ?? [];
   const hasDeclaredSurface = tools.length > 0 || hooks.length > 0;
@@ -112,24 +111,24 @@ export function AwbClaudePluginDetailView({
       ? [
           {
             key: 'version',
-            label: '版本',
+            label: t('awbPlugin.factVersion'),
             value: `v${plugin.version}`,
           },
         ]
       : []),
     {
       key: 'source',
-      label: '来源',
+      label: t('awbPlugin.factSource'),
       value: sourceLabel,
     },
     ...(plugin.sourceUrl
-      ? [{ key: 'sourceUrl', label: '来源链接', value: plugin.sourceUrl, monospace: true, fullWidth: true }]
+      ? [{ key: 'sourceUrl', label: t('awbPlugin.factSourceUrl'), value: plugin.sourceUrl, monospace: true, fullWidth: true }]
       : []),
     ...(plugin.pluginId && plugin.pluginId !== plugin.name
       ? [
           {
             key: 'identifier',
-            label: '插件 ID',
+            label: t('awbPlugin.factPluginId'),
             value: plugin.pluginId,
             monospace: true,
           },
@@ -139,16 +138,20 @@ export function AwbClaudePluginDetailView({
       ? [
           {
             key: 'location',
-            label: '安装路径',
+            label: t('awbPlugin.factPath'),
             value: plugin.path,
             monospace: true,
             fullWidth: true,
             action: (
               <button
                 type="button"
-                onClick={() => copyText(plugin.path ?? '', '安装路径')}
-                title="复制安装路径"
-                aria-label="复制安装路径"
+                onClick={() => copyText(
+                  plugin.path ?? '',
+                  () => toast.success(t('awbPlugin.copied', { label: t('awbPlugin.factPath') })),
+                  () => toast.error(t('awbPlugin.copyFailed')),
+                )}
+                title={t('awbPlugin.copyPath')}
+                aria-label={t('awbPlugin.copyPath')}
                 className="grid size-7 shrink-0 place-items-center rounded-md text-[var(--text-tertiary)] transition-colors hover:bg-[var(--surface-hover-soft)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
               >
                 <Copy size={14} aria-hidden="true" />
@@ -164,7 +167,7 @@ export function AwbClaudePluginDetailView({
       className="app-wallpaper-surface plugin-motion-root h-full min-h-0 w-full overflow-y-auto bg-[var(--surface)] [scrollbar-gutter:stable_both-edges]"
       onScroll={onScroll}
     >
-      <PluginDetailTopBar label="返回插件列表" onBack={onBack} scrolled={scrolled} />
+      <PluginDetailTopBar label={t('awbPlugin.backToList')} onBack={onBack} scrolled={scrolled} />
       <article className="plugin-detail-frame mx-auto w-full max-w-[824px] px-8 pb-16 pt-5 max-[760px]:px-6">
         <header>
           <div className="plugin-detail-hero grid grid-cols-[64px_minmax(0,1fr)_auto] items-center gap-3">
@@ -196,7 +199,9 @@ export function AwbClaudePluginDetailView({
                 }}
                 disabled={busy}
                 aria-pressed={enabled}
-                aria-label={enabled ? `停用 ${plugin.name}` : `启用 ${plugin.name}`}
+                aria-label={enabled
+                  ? t('awbPlugin.disableAria', { name: plugin.name })
+                  : t('awbPlugin.enableAria', { name: plugin.name })}
                 className={cn(
                   'flex shrink-0 items-center gap-2 rounded-full py-1 pl-3 pr-1 transition-colors duration-150',
                   'hover:bg-[var(--surface-hover-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
@@ -209,7 +214,7 @@ export function AwbClaudePluginDetailView({
                     enabled ? 'text-[var(--text-secondary)]' : 'text-[var(--text-tertiary)]',
                   )}
                 >
-                  {enabled ? '已启用' : '已停用'}
+                  {enabled ? t('awbPlugin.enabled') : t('awbPlugin.disabledLabel')}
                 </span>
                 <Switch
                   checked={enabled}
@@ -235,7 +240,7 @@ export function AwbClaudePluginDetailView({
                   )}
                 >
                   <RefreshCw size={15} aria-hidden="true" />
-                  从来源更新
+                  {t('awbPlugin.refreshFromSource')}
                 </button>
               ) : null}
               <button
@@ -253,14 +258,14 @@ export function AwbClaudePluginDetailView({
                 )}
               >
                 <Trash2 size={15} aria-hidden="true" />
-                卸载
+                {t('awbPlugin.uninstall')}
               </button>
             </div>
           </div>
 
           <div className="mt-5">
             <p className="text-14 leading-[1.571] text-[var(--text-secondary)]">
-              {plugin.description || '未提供描述。'}
+              {plugin.description || t('awbPlugin.noDescription')}
             </p>
           </div>
         </header>
@@ -268,7 +273,7 @@ export function AwbClaudePluginDetailView({
         <section className={DETAIL_SECTION_CLASS} aria-labelledby="awb-plugin-commands-title">
           <DetailSectionHeader
             id="awb-plugin-commands-title"
-            title={`导出的命令 (${commands.length})`}
+            title={t('awbPlugin.exportedCommands', { count: commands.length })}
           />
           <div className={cn(DETAIL_SECTION_CONTENT_CLASS)}>
             {commands.length > 0 ? (
@@ -286,7 +291,7 @@ export function AwbClaudePluginDetailView({
                       </span>
                       {command.kind ? (
                         <span className="shrink-0 rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-11 text-[var(--text-tertiary)]">
-                          {command.kind === 'command' ? '命令' : 'Skill'}
+                          {command.kind === 'command' ? t('awbPlugin.kindCommand') : 'Skill'}
                         </span>
                       ) : null}
                     </div>
@@ -305,14 +310,14 @@ export function AwbClaudePluginDetailView({
                   'rounded-xl px-5 py-4 text-13 leading-5 text-[var(--text-secondary)]',
                 )}
               >
-                {enabled ? '该插件未导出命令或 Skill。' : '插件已停用，命令不加载。'}
+                {enabled ? t('awbPlugin.noCommandsEnabled') : t('awbPlugin.noCommandsDisabled')}
               </div>
             )}
           </div>
         </section>
 
         <section className={DETAIL_SECTION_CLASS} aria-labelledby="awb-plugin-surface-title">
-          <DetailSectionHeader id="awb-plugin-surface-title" title="声明面" />
+          <DetailSectionHeader id="awb-plugin-surface-title" title={t('awbPlugin.declaredSurface')} />
           <div className={cn(DETAIL_SECTION_CONTENT_CLASS)}>
             {hasDeclaredSurface ? (
               <div
@@ -369,14 +374,14 @@ export function AwbClaudePluginDetailView({
                   'rounded-xl px-5 py-4 text-13 leading-5 text-[var(--text-secondary)]',
                 )}
               >
-                manifest 未声明 tools / hooks。
+                {t('awbPlugin.noManifestSurface')}
               </div>
             )}
           </div>
         </section>
 
         <section className={DETAIL_SECTION_CLASS} aria-labelledby="awb-plugin-details-title">
-          <DetailSectionHeader id="awb-plugin-details-title" title="详细信息" />
+          <DetailSectionHeader id="awb-plugin-details-title" title={t('awbPlugin.details')} />
           <div className={cn(DETAIL_SECTION_CONTENT_CLASS, 'grid grid-cols-3 gap-x-10 gap-y-7')}>
             {facts.map((fact) => (
               <div key={fact.key} className={cn('min-w-0', fact.fullWidth && 'col-span-full')}>

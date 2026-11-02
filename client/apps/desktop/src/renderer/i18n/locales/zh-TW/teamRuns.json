@@ -79,7 +79,7 @@
     "started": "開始於 {{time}}",
     "took": "耗時 {{duration}}",
     "events": "{{count}} 個事件",
-    "tokens": "{{tokens}} tokens"
+    "tokens": "{{tokens}} Token"
   },
   "filter": {
     "label": "篩選",
@@ -129,7 +129,7 @@
   "teamServer": "團隊",
   "teamTool": {
     "phrase": "{{verb}}{{noun}}",
-    "joiner": "",
+    "joiner": "、",
     "listTools": "查看可用工具",
     "name": {
       "issue_status": "修改任務狀態",

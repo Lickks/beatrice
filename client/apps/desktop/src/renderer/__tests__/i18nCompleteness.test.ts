@@ -30,17 +30,32 @@ const PLURAL_SUFFIXES = ['_zero', '_one', '_two', '_few', '_many', '_other'] as 
 const KNOWN_MISSING: ReadonlySet<string> = new Set([
 ]);
 
+/**
+ * 把每个 locale 的全部命名空间合成一棵树（key 不带 ns 前缀），再额外挂一份
+ * `ns:key` 形式的扁平索引 —— 源码里 `t('team:settings.search')` 这种显式带
+ * 命名空间的写法要能被解析到，否则 team* 模块整片假红。
+ */
 function loadLocales(): Record<string, unknown>[] {
   const dirs = readdirSync(LOCALES_DIR, { withFileTypes: true })
     .filter((d) => d.isDirectory())
     .map((d) => d.name);
-  return dirs.map(
-    (d) =>
-      JSON.parse(readFileSync(resolve(LOCALES_DIR, d, 'common.json'), 'utf8')) as Record<
+  return dirs.map((d) => {
+    const tree: Record<string, unknown> = {};
+    for (const file of readdirSync(resolve(LOCALES_DIR, d))) {
+      if (!file.endsWith('.json')) continue;
+      const ns = file.slice(0, -'.json'.length);
+      const parsed = JSON.parse(readFileSync(resolve(LOCALES_DIR, d, file), 'utf8')) as Record<
         string,
         unknown
-      >,
-  );
+      >;
+      if (ns === 'common') {
+        Object.assign(tree, parsed);
+      } else {
+        tree[ns] = parsed;
+      }
+    }
+    return tree;
+  });
 }
 
 function localeNames(): string[] {
@@ -49,7 +64,7 @@ function localeNames(): string[] {
     .map((d) => d.name);
 }
 
-/** 复数感知的 key 存在性判定。 */
+/** 复数感知的 key 存在性判定（tree 是全命名空间合并后的树）。 */
 function present(tree: Record<string, unknown>, key: string): boolean {
   const parts = key.split('.');
   let cur: unknown = tree;
@@ -77,6 +92,36 @@ function present(tree: Record<string, unknown>, key: string): boolean {
   return cur !== undefined;
 }
 
+/**
+ * 跨命名空间存在性判定。
+ *
+ * 源码里的 `t('peek.page')` 没有写命名空间，实际归属取决于所在组件的
+ * `useTranslation('teamIssues')`。测试不做作用域分析，改为「合并后的树里任一路径
+ * 找到即算存在」—— 未加命名空间前缀的 key 在各 ns 顶层同名段合并，加了 `ns:` 前缀
+ * 的按该 ns 查。这样只会在跨 ns 同名 key 上略微宽松，不会假红。
+ */
+function presentAnywhere(tree: Record<string, unknown>, key: string): boolean {
+  const i = key.indexOf(':');
+  if (i !== -1) {
+    const ns = key.slice(0, i);
+    const rest = key.slice(i + 1);
+    const bucket = tree[ns];
+    return (
+      bucket !== undefined &&
+      typeof bucket === 'object' &&
+      present(bucket as Record<string, unknown>, rest)
+    );
+  }
+  if (present(tree, key)) return true;
+  for (const [name, bucket] of Object.entries(tree)) {
+    if (name === 'common') continue;
+    if (bucket && typeof bucket === 'object' && present(bucket as Record<string, unknown>, key)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 interface Scan {
   used: Set<string>;
   withDefault: Set<string>;
@@ -88,23 +133,39 @@ async function scanSource(): Promise<Scan> {
   const withDefault = new Set<string>();
   let templateCount = 0;
 
-  // 静态 t('a.b') / t("a.b");捕获 key 与其后是否紧跟逗号(可能是默认值)。
-  const keyRe = /\bt\(\s*['"]([A-Za-z0-9_][A-Za-z0-9_.]*)['"]\s*(,)?/g;
+  // 静态 t('a.b') / t("a.b") / t('ns:a.b');捕获 key 与其后是否紧跟逗号(可能是默认值)。
+  // 末段必须以字母/数字收尾：排除 `t('settings.x.options.' + id)` 这类动态拼接前缀。
+  const keyTail = "['\"]([A-Za-z0-9_][A-Za-z0-9_.]*[A-Za-z0-9_])['\"]";
+  const keyRe = new RegExp(`\\bt\\(\\s*${keyTail}\\s*(,)?`, 'g');
   // 位置参默认:t('k', '默认')
-  const posDefaultRe = /\bt\(\s*['"]([A-Za-z0-9_][A-Za-z0-9_.]*)['"]\s*,\s*['"]/g;
+  const posDefaultRe = new RegExp(`\\bt\\(\\s*${keyTail}\\s*,\\s*['\"]`, 'g');
   // 选项默认:t('k', { ... defaultValue ... })
-  const optDefaultRe = /\bt\(\s*['"]([A-Za-z0-9_][A-Za-z0-9_.]*)['"]\s*,\s*\{[^}]*defaultValue/g;
+  const optDefaultRe = new RegExp(`\\bt\\(\\s*${keyTail}\\s*,\\s*\\{[^}]*defaultValue`, 'g');
   const templateRe = /\bt\(\s*`/g;
+  // 行注释与块注释：注释里的示例写法（LoadStates 的 `t('xxx.loadFailed')`）不是真 key。
+  const stripComments = (s: string) =>
+    s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+
+  /** 局部重定义 `const t = (channel: string) => ...` 的文件里，t() 不是 i18n。 */
+  const redefinesT = (s: string) => /\bconst\s+t\s*=/.test(s) && /channel|IPC|invoke/.test(s);
 
   for await (const entry of glob('**/*.{ts,tsx}', { cwd: RENDERER })) {
     if (entry.includes('__tests__') || entry.startsWith('i18n/')) continue;
-    const txt = readFileSync(resolve(RENDERER, entry), 'utf8');
+    const raw = readFileSync(resolve(RENDERER, entry), 'utf8');
+    const txt = stripComments(raw);
+    if (redefinesT(txt)) continue;
     for (const m of txt.matchAll(keyRe)) used.add(m[1]);
     for (const m of txt.matchAll(posDefaultRe)) withDefault.add(m[1]);
     for (const m of txt.matchAll(optDefaultRe)) withDefault.add(m[1]);
     templateCount += [...txt.matchAll(templateRe)].length;
   }
   return { used, withDefault, templateCount };
+}
+
+/** 去掉 key 上的显式命名空间前缀（`team:a.b` → `a.b`）。 */
+function stripNs(key: string): string {
+  const i = key.indexOf(':');
+  return i === -1 ? key : key.slice(i + 1);
 }
 
 describe('i18n completeness (static keys present in all locales)', () => {
@@ -119,7 +180,7 @@ describe('i18n completeness (static keys present in all locales)', () => {
 
     const failures: string[] = [];
     for (const key of required) {
-      const missingIn = locales.filter((_, i) => !present(trees[i], key));
+      const missingIn = locales.filter((_, i) => !presentAnywhere(trees[i], key));
       if (missingIn.length > 0) failures.push(`${key} → missing in [${missingIn.join(', ')}]`);
     }
 

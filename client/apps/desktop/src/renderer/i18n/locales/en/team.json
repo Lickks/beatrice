@@ -72,6 +72,10 @@
       "saving": "Saving…",
       "saved": "Saved",
       "error": "Save failed"
+    },
+    "run": {
+      "title": "Run",
+      "description": "How failed digital-employee runs are handled automatically."
     }
   },
   "search": {
@@ -130,6 +134,7 @@
   "state": {
     "loading": "Loading",
     "loadFailed": "Failed to load",
-    "retry": "Retry"
+    "retry": "Retry",
+    "error": "Couldn't load this item"
   }
 }

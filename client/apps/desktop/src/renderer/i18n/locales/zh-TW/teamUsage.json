@@ -34,7 +34,7 @@
     "daily": "按天",
     "weekly": "按週",
     "cost": "費用",
-    "tokens": "Tokens",
+    "tokens": "Token",
     "time": "時長",
     "runs": "運行",
     "series": {
@@ -54,7 +54,7 @@
     "empty": "這段時間沒有運行。",
     "employee": "數字員工",
     "cost": "費用",
-    "tokens": "Tokens",
+    "tokens": "Token",
     "time": "運行時長",
     "runs": "運行",
     "restricted": "受限的數字員工",
@@ -63,7 +63,12 @@
     "archived": "已歸檔",
     "failed": "失敗",
     "openEmployee": "打開數位員工詳情",
-    "quota": "5 小時額度"
+    "quota": "5 小時額度",
+    "relative": "相對用量",
+    "sortLabel": "對比指標",
+    "showAll": "顯示全部",
+    "showLess": "收起",
+    "countHint": "顯示 {{visible}} / {{total}} 位數字員工"
   },
   "empty": {
     "title": "還沒有用量",
@@ -138,7 +143,7 @@
   "employee": {
     "title": "用量",
     "cost": "費用",
-    "tokens": "Tokens",
+    "tokens": "Token",
     "runs": "運行",
     "time": "運行時長",
     "failed": "失敗 {{count}}",
