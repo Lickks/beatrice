@@ -6535,6 +6535,7 @@
     },
     "imageMissing": {
       "title": "Image missing",
+      "unavailable": "Image Unavailable",
       "loading": "Loading image…"
     },
     "newMessageIndicator": {

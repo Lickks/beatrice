@@ -6536,6 +6536,7 @@
     },
     "imageMissing": {
       "title": "圖片已丟失",
+      "unavailable": "圖片暫時無法顯示",
       "loading": "正在載入圖片…"
     },
     "newMessageIndicator": {
