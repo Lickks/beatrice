@@ -19,7 +19,6 @@ vi.mock('react-i18next', () => ({
         'quotaCard.weeklyLabel': '周限',
         'sidebarQuota.title': '账号额度',
         'sidebarQuota.label': '额度',
-        'sidebarQuota.noSubscription': '没有订阅余量',
       };
       if (key === 'sidebarQuota.fiveHour') return `5h ${options.percent}%`;
       if (key === 'sidebarQuota.weekly') return `周 ${options.percent}%`;
@@ -100,7 +99,7 @@ describe('SidebarQuotaEntry', () => {
     expect(state.refreshes).toBe(2);
   });
 
-  it('引擎没有订阅时那一段写明没有订阅余量，我的额度照常显示', () => {
+  it('引擎没有订阅时整段不出现，我的额度照常显示', () => {
     state.codexAuthMode = 'gateway';
     state.claude = {
       ...(state.claude as object),
@@ -118,11 +117,51 @@ describe('SidebarQuotaEntry', () => {
     render(<SidebarQuotaEntry />);
     expect(within(screen.getByTestId('sidebar-quota-entry')).getByText('5h 77%')).toBeTruthy();
     fireEvent.click(screen.getByTestId('sidebar-quota-entry'));
-    const [claude, codex] = within(screen.getByTestId('quota-hover-card')).getAllByTestId(
-      'quota-account-section',
-    );
-    expect(within(claude).getByText('没有订阅余量')).toBeTruthy();
-    expect(within(codex).getByText('没有订阅余量')).toBeTruthy();
+    const card = screen.getByTestId('quota-hover-card');
+    expect(within(card).queryByText('Claude')).toBeNull();
+    expect(within(card).queryByText('Codex')).toBeNull();
+    expect(within(card).queryAllByTestId('quota-account-section')).toHaveLength(0);
+    expect(within(card).queryByText(/没有订阅余量/)).toBeNull();
     expect(state.refreshes).toBe(0);
+  });
+
+  it('只有 Codex 订阅时 Claude 整段不出现', () => {
+    state.claude = {
+      ...(state.claude as object),
+      snapshot: {
+        fiveHour: null,
+        sevenDay: null,
+        scoped: [],
+        myQuota: null,
+        extraUsage: null,
+        subscriptionType: null,
+        source: null,
+        updatedAt: null,
+      },
+    };
+    render(<SidebarQuotaEntry />);
+    fireEvent.click(screen.getByTestId('sidebar-quota-entry'));
+    const card = screen.getByTestId('quota-hover-card');
+    expect(within(card).getByText('Codex')).toBeTruthy();
+    expect(within(card).queryByText('Claude')).toBeNull();
+  });
+
+  it('一段都没有时整个入口都不出现', () => {
+    state.codexAuthMode = 'gateway';
+    state.claude = {
+      ...(state.claude as object),
+      snapshot: {
+        fiveHour: null,
+        sevenDay: null,
+        scoped: [],
+        myQuota: null,
+        extraUsage: null,
+        subscriptionType: null,
+        source: null,
+        updatedAt: null,
+      },
+    };
+    render(<SidebarQuotaEntry />);
+    expect(screen.queryByTestId('sidebar-quota-entry')).toBeNull();
   });
 });

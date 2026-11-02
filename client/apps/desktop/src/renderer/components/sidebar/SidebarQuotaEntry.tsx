@@ -4,7 +4,8 @@
  * 会话底栏的 TodaySpendChip 只在会话里出现;账号额度本身与会话无关,这里在任何页面都能看:
  *   - 行上常驻两个数:所有 5 小时窗口(我的额度 + 两个引擎)和所有周限里剩余最少的那个。
  *   - 点开 / 悬停弹出 QuotaHoverCard:「我的额度」单独一段(两个引擎共用一份每人 5 小时预算),
- *     下面 Claude、Codex 各一段;引擎走网关、没有订阅时如实写「没有订阅余量」。
+ *     下面 Claude、Codex 各一段,只画真的有窗口的那些 —— 引擎走网关、没开过额度档或者
+ *     暂时取不到余量时整段不出现,不留「没有订阅余量」这类空壳;一段都没有时连入口也不出现。
  * 数据与会话 chip 同源:Claude 走 useAwbClaudeSubscriptionUsage 的共享 store(节点代查,
  * 3 分钟共享轮询);Codex 订阅余量读 useAccountUsage 的账号快照,挂载 / 打开时请 main 经
  * 节点 RPC `codex_subscription_usage` 补一次。本任务已用 / 最近一轮仍只在任务底栏。
@@ -50,7 +51,15 @@ function maxUtilization(
   return max;
 }
 
-export function SidebarQuotaEntry(): React.JSX.Element {
+/**
+ * 没有窗口的段整段不画:引擎没订阅、没开过额度档、或者当下取不到余量,都不留空壳。
+ * 判据只看投影出来的窗口 —— 卡片标题和 emptyText 不参与,免得又长出提示语。
+ */
+function visibleAccount(card: UsageCardAccount | null): UsageCardAccount | null {
+  return card && card.windows.length > 0 ? card : null;
+}
+
+export function SidebarQuotaEntry(): React.JSX.Element | null {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const [open, setOpen] = React.useState(false);
@@ -74,25 +83,17 @@ export function SidebarQuotaEntry(): React.JSX.Element {
 
   const nowMs = Date.now();
   const sharedNote = t('quotaCard.sharedNodeNote');
-  const noSubscription = t('sidebarQuota.noSubscription');
   const mine = myQuotaWindow(claude.snapshot?.myQuota, t);
-  const mineAccount: UsageCardAccount = {
-    title: t('sidebarQuota.title'),
-    windows: mine ? [mine] : [],
-  };
+  const mineAccount: UsageCardAccount | null = mine
+    ? { title: t('sidebarQuota.title'), windows: [mine] }
+    : null;
   const claudeSnapshot = claude.snapshot;
-  const claudeHasSubscription = Boolean(
-    claudeSnapshot &&
-      (claudeSnapshot.fiveHour || claudeSnapshot.sevenDay || (claudeSnapshot.scoped?.length ?? 0) > 0),
+  // myQuota 已经单独成段,这里不重复投影进 Claude 段。
+  const claudeAccount = visibleAccount(
+    claudeSnapshot ? buildClaudeUsageCard({ ...claudeSnapshot, myQuota: null }, t, sharedNote) : null,
   );
-  const claudeAccount: UsageCardAccount =
-    claude.status === 'idle'
-      ? buildClaudeUsageCard(null, t, sharedNote)
-      : claudeHasSubscription && claudeSnapshot
-        ? buildClaudeUsageCard({ ...claudeSnapshot, myQuota: null }, t, sharedNote)
-        : { title: 'Claude', windows: [], emptyText: noSubscription };
-  const codexAccount: UsageCardAccount = codexSubscription
-    ? {
+  const codexAccount = codexSubscription
+    ? visibleAccount({
         ...buildCodexUsageCard(
           // credits 是平台账号的加购点数,用户充不了也用不上,与会话卡片一样不展示。
           codexUsage ? { ...codexUsage, credits: undefined } : null,
@@ -103,13 +104,14 @@ export function SidebarQuotaEntry(): React.JSX.Element {
         ),
         title: 'Codex',
         note: sharedNote,
-      }
-    : {
-        title: 'Codex',
-        windows: [],
-        emptyText: codexCatalog.loading ? t('quotaCard.waiting') : noSubscription,
-      };
-  const accounts = [mineAccount, claudeAccount, codexAccount];
+      })
+    : null;
+  // 一段都没有时整行入口也不画:点开只会是一张空卡。
+  const [primary, ...extras] = [mineAccount, claudeAccount, codexAccount].filter(
+    (account): account is UsageCardAccount => account !== null,
+  );
+  if (!primary) return null;
+  const accounts = [primary, ...extras];
 
   const fiveHourLabel = t('quotaCard.fiveHourLabel');
   const weeklyLabel = t('quotaCard.weeklyLabel');
@@ -177,8 +179,8 @@ export function SidebarQuotaEntry(): React.JSX.Element {
           onMouseLeave={() => hoverTo(false)}
         >
           <QuotaHoverCard
-            account={mineAccount}
-            extraAccounts={[claudeAccount, codexAccount]}
+            account={primary}
+            extraAccounts={extras}
             nowMs={nowMs}
           />
         </PopoverContent>

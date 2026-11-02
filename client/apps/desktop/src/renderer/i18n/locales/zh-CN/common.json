@@ -4697,8 +4697,7 @@
     "label": "额度",
     "entryLabel": "查看账号额度",
     "fiveHour": "5h {{percent}}%",
-    "weekly": "周 {{percent}}%",
-    "noSubscription": "没有订阅余量（节点走网关或暂时取不到）"
+    "weekly": "周 {{percent}}%"
   },
   "usageDetails": {
     "durationSeconds": "{{value}}秒",

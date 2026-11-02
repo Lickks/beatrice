@@ -4699,8 +4699,7 @@
     "label": "Limits",
     "entryLabel": "View account limits",
     "fiveHour": "5h {{percent}}%",
-    "weekly": "Wk {{percent}}%",
-    "noSubscription": "No subscription allowance to show (node uses the gateway or it's temporarily unavailable)"
+    "weekly": "Wk {{percent}}%"
   },
   "usageDetails": {
     "durationSeconds": "{{value}}s",

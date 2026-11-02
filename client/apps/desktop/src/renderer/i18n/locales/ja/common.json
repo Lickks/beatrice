@@ -4676,8 +4676,7 @@
     "label": "利用上限",
     "entryLabel": "アカウントの利用上限を表示",
     "fiveHour": "5h {{percent}}%",
-    "weekly": "週 {{percent}}%",
-    "noSubscription": "サブスクリプションの残りを表示できません（ノードがゲートウェイ経由、または一時的に取得できません）"
+    "weekly": "週 {{percent}}%"
   },
   "usageDetails": {
     "durationSeconds": "{{value}}秒",
