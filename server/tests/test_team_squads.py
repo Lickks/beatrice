@@ -324,6 +324,37 @@ def test_leader_briefing_sections_and_roster() -> None:
             "\nMembers: (none — you are the only member of this squad)\n")
 
 
+def test_squad_leader_in_project_workflow_moves_by_workflow_commands() -> None:
+    """MUL-8145：任务在项目工作流里时，leader 的第 6 条改成按 ``[Project workflow]`` 的命令走。
+
+    交接授权与「派发不等于交付」都保留，但不能再点名内置的 ``in_progress`` / ``in_review`` —— 工作流可能不含它们，
+    而且进入带交接的步骤会把任务交给别人。没有工作流的小队一切照旧。
+    """
+    from awb_cp.team.squads import STATUS_OWNED, STATUS_OWNED_WORKFLOW
+
+    e = Env()
+    lead = e.employee(name="Lead")
+    sq = e.squad(lead)["id"]
+    with e.h.ctx.session() as s:
+        squad = s.get(tm.TeamSquad, sq)
+        workflow_text = build_briefing(s, squad, True, has_project_workflow=True)
+        plain_text = build_briefing(s, squad, True)
+        guest_text = build_briefing(s, squad, False, has_project_workflow=True)
+    for gone in ("move the parent to", "`issue_status {issue_id, status: \"in_review\"}`"):
+        assert gone not in workflow_text, gone
+    assert "Own the parent issue status — through its project workflow." in workflow_text
+    # 授权与派发规则都在
+    assert "run that block's Step done command" in workflow_text
+    assert "do it even when no comment asked you to" in workflow_text
+    flat = " ".join(workflow_text.split())
+    assert "The parent stays at its current step while members work" in flat
+    # 没工作流 / 只是被 @ 进来的 leader：各自的原样
+    assert STATUS_OWNED.splitlines()[0] in plain_text and "in_progress" in plain_text
+    assert STATUS_OWNED_WORKFLOW.splitlines()[0] not in plain_text
+    assert "Do NOT change this issue's status" in guest_text
+    assert "Step done" not in guest_text
+
+
 def test_assigned_squad_leader_loop() -> None:
     e = Env()
     lead, worker = e.employee(name="Lead"), e.employee(name="Worker")

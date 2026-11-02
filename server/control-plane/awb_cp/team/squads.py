@@ -427,6 +427,21 @@ STATUS_OWNED = """6. **Own the parent issue status.** This issue is assigned to 
    message gives the exact mention), leads with the conclusion, then lists
    the deliverables and anything the reporter has to decide."""
 
+STATUS_OWNED_WORKFLOW = """6. **Own the parent issue status — through its project workflow.** This issue
+   is assigned to your squad and follows its project workflow, so its status
+   is yours to move (unless Agent Identity forbids status changes), using only
+   the commands in `[Project workflow]`. The parent stays at its current step
+   while members work — a successful dispatch is not completion. On later
+   turns, do not move it for routine progress updates. When you confirm the
+   overall goal is met, run that block's Step done command — this
+   responsibility is itself the standing instruction that authorizes that
+   change, so do it even when no comment asked you to. Leave `done` to a human
+   reviewer or existing integrations (for example a PR with close intent that
+   merges). The turn that runs that command is the delivery: its one comment
+   @mentions the issue's reporter for acceptance (the per-turn message gives
+   the exact mention), leads with the conclusion, then lists the deliverables
+   and anything the reporter has to decide."""
+
 STATUS_NOT_OWNED = """6. **Do NOT change this issue's status.** This issue is not assigned to your
    squad — you were pulled in by an @mention (or this is a quick-create turn,
    where the issue does not exist yet). Its status belongs to its own
@@ -523,8 +538,16 @@ def build_roster(session: Session, squad: tm.TeamSquad) -> str:
     return out + "\nMembers:\n" + "".join(rows)
 
 
-def build_briefing(session: Session, squad: tm.TeamSquad, owns_issue_status: bool) -> str:
-    out = PROTOCOL_HEADER + "\n" + (STATUS_OWNED if owns_issue_status else STATUS_NOT_OWNED) + "\n\n" + HARD_RULES
+def build_briefing(session: Session, squad: tm.TeamSquad, owns_issue_status: bool,
+                   has_project_workflow: bool = False) -> str:
+    """leader 简报。``has_project_workflow`` 时第 6 条改按 ``[Project workflow]`` 的命令走（MUL-8145）：
+    内置的 ``in_progress`` / ``in_review`` 可能不在工作流里（服务器会 400），进入带交接的步骤还会把任务交给别人。
+    """
+    if owns_issue_status and has_project_workflow:
+        status = STATUS_OWNED_WORKFLOW
+    else:
+        status = STATUS_OWNED if owns_issue_status else STATUS_NOT_OWNED
+    out = PROTOCOL_HEADER + "\n" + status + "\n\n" + HARD_RULES
     out += "\n\n" + build_roster(session, squad)
     instructions = (squad.instructions or "").strip()
     if instructions:
@@ -548,7 +571,9 @@ def brief_extension(session: Session, run: tm.TeamRun) -> str | None:
         return None
     issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
     owns = issue is not None and issue.assignee_type == ACTOR_SQUAD and issue.assignee_id == squad.id
-    return build_briefing(session, squad, owns)
+    from awb_cp.team.workflows import has_project_workflow
+
+    return build_briefing(session, squad, owns, has_project_workflow(session, run))
 
 
 def turn_extension(session: Session, run: tm.TeamRun) -> str | None:

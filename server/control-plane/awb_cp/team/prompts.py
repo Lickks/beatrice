@@ -112,6 +112,16 @@ class _Facts:
         user = self.session.get(cm.User, actor_id)
         return (user.display_name or user.username) if user else ""
 
+    def has_workflow(self) -> bool:
+        """这次运行是否带 ``[Project workflow]`` 块 —— 与 ``workflows.turn_block`` 同一个判据（MUL-8145）。
+
+        块在，状态只认块里的命令，brief 就不能再教内置的 ``in_progress`` / ``in_review``（工作流可能没有这两个
+        key，服务器会 400）；块不在，才回落到内置状态规则。
+        """
+        from awb_cp.team.workflows import has_project_workflow
+
+        return has_project_workflow(self.session, self.run)
+
     def custom_statuses(self) -> list[tm.TeamStatus]:
         return list(self.session.scalars(
             select(tm.TeamStatus)
@@ -212,6 +222,14 @@ def _workspace_context(f: _Facts) -> str:
 
 
 def _issue_status_command(f: _Facts) -> str:
+    """状态命令的参考行。
+
+    有 ``[Project workflow]`` 时一个 key 都不列：那块已经是这份任务的状态契约，内置 key 在工作流里可能不被接受，
+    列出来只会互相打架。其余任务照旧按自定义 / 内置分档，非法值也会在报错里带回完整清单（MUL-8145）。
+    """
+    if f.has_workflow():
+        return ("- `issue_status {issue_id, status}` — flip status. This issue's statuses and commands are in "
+                "`[Project workflow]`; for other issues, an invalid status errors with the full valid list.\n")
     customs = f.custom_statuses()
     if not customs:
         return (
@@ -465,16 +483,23 @@ def _workflow_issue(f: _Facts, has_custom_statuses: bool) -> str:
         "run that read instead of the scan. Only those explicit reports waive it — a message that simply says nothing "
         "about the rest of the issue has not checked, and you still run the scan, and when you do, its "
         "`last_activity_at` is what shows you which threads moved.\n"
-        "3. If any part of what this turn will produce is what the issue itself asks for, set `in_progress` FIRST "
-        "(skip when the issue is already `in_progress`, or when your Agent Identity forbids status writes): the board "
-        "should show the issue being worked while you work, not only after. The kind of activity — research, design, "
-        "planning, review — never decides this; only whether the output is part of THIS issue's ask. Then complete "
+    )
+    step3_rest = (
         "the task within your Agent Identity boundaries (`## Instruction Precedence` lists the actions Agent Identity "
         "can forbid). If your role is delegation-only, perform the allowed delegation work and stop once that outcome "
         "is delivered. Before assigning work, check the target issue's current assignee and comment history. Do not "
         "repeat an assignment for work that has already been handed off or is being handled by the intended "
         "assignee.\n"
     )
+    if f.has_workflow():
+        out += "3. Complete " + step3_rest
+    else:
+        out += (
+            "3. If any part of what this turn will produce is what the issue itself asks for, set `in_progress` FIRST "
+            "(skip when the issue is already `in_progress`, or when your Agent Identity forbids status writes): the board "
+            "should show the issue being worked while you work, not only after. The kind of activity — research, design, "
+            "planning, review — never decides this; only whether the output is part of THIS issue's ask. Then complete "
+        )
     if f.leader:
         out += (
             "4. **Post your final results as a comment** (unless your outcome is `no_action` — see the no_action rule "
@@ -492,40 +517,13 @@ def _workflow_issue(f: _Facts, has_custom_statuses: bool) -> str:
             "lists several threads, post one reply per thread. With no triggering comment, post a new top-level "
             "comment. `## Output` states why this call is the only delivery channel.\n"
         )
-    out += (
-        "5. Before exiting, confirm the status still matches where things actually stand.\n\n"
-        "**Issue status — write the state the issue is in, whenever it changes** (skip any status call your Agent "
-        "Identity forbids)\n\n"
-        "Status reflects the state the ISSUE is in, not your run's lifecycle — keep it true at every point in the "
-        "turn, not only at checkpoints: write the new value the moment your work changes it, mid-turn included. Write "
-        "only when the new value differs from the current one, whoever the assignee is:\n\n"
-        "- You delivered what the issue itself asks for and it awaits acceptance → `in_review`. Delivering an issue "
-        "assigned to you — including a sub-issue in a chain or stage — always lands here; stage barriers and parent "
-        "notifications depend on that signal. `done` stays human.\n"
-        "- The issue's work continues beyond this turn — you dispatched sub-issues, or delivered one part with more "
-        "underway → `in_progress`.\n"
-        "- You cannot proceed without something you are missing → `blocked`, and post a comment explaining the "
-        "blocker unless your Agent Identity forbids issue comments. A blocked status must name who unblocks it and "
-        "what they must do (`unblock_owner_type` + `unblock_owner_id` + `unblock_ask`), or the issue it waits on "
-        "(`waiting_issue_id`); a reason alone is rejected.\n"
-    )
-    if f.leader:
+    if f.has_workflow():
         out += (
-            "- Squad leader: dispatching members is not delivery — a dispatch turn leaves the parent `in_progress`, and "
-            "it moves to `in_review` only on the later turn (a member update or stage-barrier re-trigger) where you "
-            "confirm the overall goal is met.\n"
+            "5. Before exiting, confirm the issue sits where things actually stand: you ran the matching command from "
+            "`[Project workflow]`, or you left it at its current step on purpose because its work continues.\n\n"
         )
-    if has_custom_statuses:
-        out += (
-            "- The workflow rules above refer to exact built-in status keys, not categories. Custom statuses share "
-            "lifecycle semantics only, not built-in automation behavior.\n"
-        )
-    out += (
-        "- Your turn produced none of the issue's own deliverable — you answered a question or consulted on work "
-        "owned elsewhere → write nothing, at any point; questions, discussion, and acknowledgements never touch "
-        "status. This no-write default is what keeps concurrent runs from flapping the board.\n\n"
-    )
-    return out
+        return out + _issue_status_for_workflow(f)
+    return out + _issue_status_builtin(f, has_custom_statuses)
 
 
 def _sub_issue_creation() -> str:
@@ -1253,3 +1251,74 @@ class PromptService:
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.services["prompts"] = PromptService()
+
+
+def _issue_status_builtin(f: _Facts, has_custom_statuses: bool) -> str:
+    """没有项目工作流时的内置状态规则（Multica writeWorkflowIssue 第 5 步之后那半段）。"""
+    out = (
+        "5. Before exiting, confirm the status still matches where things actually stand.\n\n"
+        "**Issue status — write the state the issue is in, whenever it changes** (skip any status call your Agent "
+        "Identity forbids)\n\n"
+        "Status reflects the state the ISSUE is in, not your run's lifecycle — keep it true at every point in the "
+        "turn, not only at checkpoints: write the new value the moment your work changes it, mid-turn included. Write "
+        "only when the new value differs from the current one, whoever the assignee is:\n\n"
+        "- You delivered what the issue itself asks for and it awaits acceptance → `in_review`. Delivering an issue "
+        "assigned to you — including a sub-issue in a chain or stage — always lands here; stage barriers and parent "
+        "notifications depend on that signal. `done` stays human.\n"
+        "- The issue's work continues beyond this turn — you dispatched sub-issues, or delivered one part with more "
+        "underway → `in_progress`.\n"
+        "- You cannot proceed without something you are missing → `blocked`, and post a comment explaining the "
+        "blocker unless your Agent Identity forbids issue comments. A blocked status must name who unblocks it and "
+        "what they must do (`unblock_owner_type` + `unblock_owner_id` + `unblock_ask`), or the issue it waits on "
+        "(`waiting_issue_id`); a reason alone is rejected.\n"
+    )
+    if f.leader:
+        out += (
+            "- Squad leader: dispatching members is not delivery — a dispatch turn leaves the parent `in_progress`, and "
+            "it moves to `in_review` only on the later turn (a member update or stage-barrier re-trigger) where you "
+            "confirm the overall goal is met.\n"
+        )
+    if has_custom_statuses:
+        out += (
+            "- The workflow rules above refer to exact built-in status keys, not categories. Custom statuses share "
+            "lifecycle semantics only, not built-in automation behavior.\n"
+        )
+    out += (
+        "- Your turn produced none of the issue's own deliverable — you answered a question or consulted on work "
+        "owned elsewhere → write nothing, at any point; questions, discussion, and acknowledgements never touch "
+        "status. This no-write default is what keeps concurrent runs from flapping the board.\n\n"
+    )
+    return out
+
+
+def _issue_status_for_workflow(f: _Facts) -> str:
+    """有项目工作流时的状态段（Multica writeIssueStatusRulesForWorkflow）。
+
+    ``[Project workflow]`` 就是这份任务的状态契约：它列出状态、当前步骤和结束该步骤的命令。工作流可能不含
+    ``in_progress`` / ``in_review``，进入带交接的步骤还会把任务交给别人，所以这里只说明「契约在哪」（MUL-8145）。
+    """
+    out = (
+        "**Issue status — this issue follows its project workflow** (skip any status call your Agent Identity "
+        "forbids)\n\n"
+        "`[Project workflow]` in the per-turn message is this issue's status contract: its statuses, the step it is "
+        "at, and the commands that finish that step. Move this issue only with its commands.\n\n"
+        "- You finished the work of your step → run its Step done command. Entering a step that hands off reassigns "
+        "the issue and starts that handler's run.\n"
+        "- What you received needs rework at an earlier step → run its Needs changes command, when it has one.\n"
+        "- The issue's work continues beyond this turn — you dispatched sub-issues, or delivered one part with more "
+        "underway → leave it at its current step.\n"
+        "- You cannot proceed without something you are missing → follow its Can't proceed line, and post a comment "
+        "explaining the blocker unless your Agent Identity forbids issue comments.\n"
+    )
+    if f.leader:
+        out += (
+            "- Squad leader: dispatching members is not delivery — a dispatch turn leaves the parent at its current "
+            "step, and you run Step done only on the later turn (a member update or stage-barrier re-trigger) where "
+            "you confirm the overall goal is met.\n"
+        )
+    out += (
+        "- Your turn produced none of the issue's own deliverable — you answered a question or consulted on work "
+        "owned elsewhere → write nothing, at any point; questions, discussion, and acknowledgements never touch "
+        "status. This no-write default is what keeps concurrent runs from flapping the board.\n\n"
+    )
+    return out

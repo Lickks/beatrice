@@ -320,7 +320,9 @@ def test_employee_run_step_moved_and_turn_block() -> None:
     assert "[Project workflow]\nThis project's workflow — Delivery (Proj)" in prompt
     assert 'You are handling the "Todo" step' in prompt and "never `in_review`" not in prompt
     assert 'call_tool(name=\\"issue_status\\"' in prompt or 'call_tool(name="issue_status"' in prompt
-    assert "Can't proceed  → this workflow has no blocked status" in prompt
+    # 上游 MUL-8145：不再解释「这个工作流没有 blocked 状态」，直接说该按哪条动作走
+    assert "Can't proceed  → comment why and leave the status as it is" in prompt
+    assert "Your moves:" in prompt and "The system does not advance the status" in prompt
     # 运行自己推进：步骤跟着走，之后还能继续改
     e.emp_status(issue["id"], builder, run.id, "in_progress")
     with e.h.ctx.session() as s:
@@ -346,6 +348,79 @@ def test_employee_run_step_moved_and_turn_block() -> None:
     (loose_run,) = e.runs_of(loose["id"])
     with e.h.ctx.session() as s:
         assert "[Project workflow]" not in e.h.ctx.services["prompts"].build(s, s.get(tm.TeamRun, loose_run.id))["prompt"]
+
+
+def test_workflow_prompt_drops_builtin_status_rules() -> None:
+    """MUL-8145：有 ``[Project workflow]`` 块时，brief 不再教内置状态（工作流可能不含那两个 key），状态命令也不列 key。
+
+    判据 ``has_project_workflow`` 必须和 ``turn_block`` 渲染的条件完全一致：块在，内置规则整段让位；块不在，一切照旧。
+    """
+    from awb_cp.team.workflows import has_project_workflow
+
+    e = Env()
+    builder = e.employee("Builder")
+    # 工作流不含 in_progress / in_review：照内置规则写就会被 check_status 拒掉
+    wf = e.workflow([{"status_key": "qa", "new_status": {"name": "QA", "category": "started"}}], name="Review only")
+    project = e.project()
+    e.use(project, wf["id"])
+    issue = e.issue(project_id=project, status="todo", assignee_type="employee", assignee_id=builder)
+    (run,) = e.runs_of(issue["id"])
+
+    with e.h.ctx.session() as s:
+        runner = s.get(tm.TeamRun, run.id)
+        assert has_project_workflow(s, runner) is True
+        built = e.h.ctx.services["prompts"].build(s, runner)
+    brief, prompt = built["brief"], built["prompt"]
+    assert "[Project workflow]" in prompt
+    # 内置状态规则整段让位
+    for gone in ("set `in_progress` FIRST", "awaits acceptance → `in_review`", "a dispatch turn leaves the parent `in_progress`",
+                 "5. Before exiting, confirm the status still matches where things actually stand."):
+        assert gone not in brief, gone
+    # 换成工作流口径的契约段
+    assert "**Issue status — this issue follows its project workflow**" in brief
+    assert "Move this issue only with its commands." in brief
+    assert "3. Complete the task within your Agent Identity boundaries" in brief
+    # 状态命令不再列任何 key（内置和自定义都不列）
+    assert "(todo / in_progress / in_review / done / blocked / backlog / cancelled)" not in brief
+    assert "Available statuses by lifecycle category" not in brief
+    assert "This issue's statuses and commands are in `[Project workflow]`" in brief
+    assert brief.count("**Issue status") == 1
+    # 提问型回合不写状态的默认还在
+    assert "questions, discussion, and acknowledgements never touch status" in brief
+
+    # 同一团队空间里没有工作流的任务：内置规则与 key 列表照旧
+    loose = e.issue(assignee_type="employee", assignee_id=builder)
+    (loose_run,) = e.runs_of(loose["id"])
+    with e.h.ctx.session() as s:
+        assert has_project_workflow(s, s.get(tm.TeamRun, loose_run.id)) is False
+        plain = e.h.ctx.services["prompts"].build(s, s.get(tm.TeamRun, loose_run.id))["brief"]
+    assert "set `in_progress` FIRST" in plain and "awaits acceptance → `in_review`" in plain
+    # 这个空间有自定义状态 qa，所以落回「按分类列内置 + 自定义」，而不是那行清单
+    assert "Available statuses by lifecycle category" in plain and "`qa` (QA)" in plain
+    assert "This issue's statuses and commands are in `[Project workflow]`" not in plain
+    assert "follows its project workflow" not in plain
+
+
+def test_workflow_prompt_gate_matches_turn_block() -> None:
+    """判据与渲染块同生共死：Default 且全程不交接 → 既没有块，也不改 brief；只要出了一次交接就两者都有。"""
+    from awb_cp.team.workflows import has_project_workflow, turn_block
+
+    e = Env()
+    emp = e.employee("Sentinel")
+    emp2 = e.employee("Other")
+    # 两个项目各自一份工作流状态，互不影响：plain 用 Default（无交接），handed 用带交接的命名工作流
+    plain_project, handoff_project = e.project(), e.project(title="Handoff")
+    plain = e.issue(project_id=plain_project, assignee_type="employee", assignee_id=emp)
+    handoff = e.workflow([{"status_key": "in_review", "handler": {"type": "employee", "id": emp2}}], name="Handoff")
+    e.use(handoff_project, handoff["id"])
+    handed = e.issue(project_id=handoff_project, assignee_type="employee", assignee_id=emp)
+
+    with e.h.ctx.session() as s:
+        for issue, want in ((plain, False), (handed, True)):
+            runner = s.get(tm.TeamRun, e.runs_of(issue["id"])[0].id)
+            assert has_project_workflow(s, runner) is want, issue["id"]
+            # 判据与渲染块必须一致
+            assert want is (turn_block(s, runner) is not None), issue["id"]
 
 
 def test_brief_preview() -> None:

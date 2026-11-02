@@ -508,6 +508,11 @@ def brief(
     flow: Flow, *, project_name: str, status_key: str, ident: str, status_name: Callable[[str], str],
     handler_name: Callable[[dict[str, Any]], str] | None, observer: bool = False, assignee_name: str = "",
 ) -> str:
+    """工作流说明（Multica issueworkflow.Brief）。
+
+    运行时说明已经把内置状态规则换成「状态只认本块的命令」（MUL-8145），所以这页不再声明自己取代谁，也不再点名
+    ``in_progress`` / ``in_review`` —— 工作流可能压根没有这两个 key。
+    """
     step = flow.step(status_key) or normalize_step({"status_key": status_key})
 
     def name(key: str) -> str:
@@ -516,9 +521,7 @@ def brief(
     title = _brief_line(flow.name)
     if project := _brief_line(project_name):
         title = f"{title} ({project})"
-    out = [f"This project's workflow — {title}\n",
-           "This workflow replaces the status rules in your runtime instructions: use only the status keys below"
-           + ("" if flow.has("in_review") else ", never `in_review`") + ".\n"]
+    out = [f"This project's workflow — {title}\n"]
     if observer:
         who = _brief_line(assignee_name)
         out.append(f'{ident} is at the "{name(status_key)}" step and '
@@ -542,20 +545,28 @@ def brief(
         out.append("\nMoving the issue into a step that hands off reassigns it to that step's handler and starts "
                    "their run.\n")
         return "".join(out)
-    out.append("\nHand off by changing the status — moving the issue into a step that hands off reassigns it to that "
-               "step's handler and starts their run:\n")
+
+    def hands_off_to(key: str) -> str:
+        """这条动作会把任务交给谁（Multica Brief 的 handsOffTo）。"""
+        target = flow.step(key)
+        if target is None or not hands_off(target) or handler_name is None:
+            return ""
+        who = _brief_line(handler_name(target))
+        return f" — hands off to {who}" if who else ""
+
+    # 每条动作自己带「交给谁」，所以不再需要一段讲交接的开场白
+    out.append("\nYour moves:\n")
     if nxt := flow.next_status(status_key):
-        out.append(f"Step done      → {_status_cmd(ident, nxt)}\n")
+        out.append(f"Step done      → {_status_cmd(ident, nxt)}{hands_off_to(nxt)}\n")
     if back := step.get("back_status_key"):
-        out.append(f"Needs changes  → {_status_cmd(ident, back)}\n")
+        out.append(f"Needs changes  → {_status_cmd(ident, back)}{hands_off_to(back)}\n")
     if flow.has("blocked"):
         out.append(f"Can't proceed  → {_status_cmd(ident, 'blocked')} plus who unblocks it and what they must do "
                    "(unblock_owner_type / unblock_owner_id / unblock_ask) or waiting_issue_id, then comment why\n")
     elif back:
-        out.append("Can't proceed  → this workflow has no blocked status: comment why, then use the \"Needs changes\" "
-                   "command above\n")
+        out.append("Can't proceed  → comment why, then run Needs changes\n")
     else:
-        out.append("Can't proceed  → this workflow has no blocked status: comment why and leave the status as it is\n")
+        out.append("Can't proceed  → comment why and leave the status as it is\n")
     out.append("The system does not advance the status when your run ends.\n")
     out.append("When the issue enters a step you handle, you get a run automatically — do not add a wakeup for that. "
                "Wakeups for anything else (a time, a PR, another issue, a step someone else handles) are fine.\n")
@@ -600,15 +611,28 @@ def _runs_for_assignee(issue: tm.TeamIssue, run: tm.TeamRun) -> bool:
     return False
 
 
-def turn_block(session: Session, run: tm.TeamRun) -> str | None:
-    """每轮 prompt 的 ``[Project workflow]`` 块（Multica claimProjectWorkflow + buildProjectWorkflowBlock）。"""
+def has_project_workflow(session: Session, run: tm.TeamRun) -> bool:
+    """这次运行是否带 ``[Project workflow]`` 块（Multica taskHasProjectWorkflow）。
+
+    提示词里「先标 in_progress」「交付标 in_review」这些内置状态句子必须和这个块同生共死：块在，状态只认块里的
+    命令（工作流可能根本不含那两个 key，服务器会 400）；块不在，才回落到内置状态规则。判据只写这一处，免得以后
+    一边改了另一边没跟上（MUL-8145）。
+    """
     issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
     project = session.get(tm.TeamProject, issue.project_id) if issue and issue.project_id else None
     if project is None:
-        return None
+        return False
     flow = flow_for_project(session, project)
-    if flow.is_default and not flow.hands_off_anywhere():
+    return not (flow.is_default and not flow.hands_off_anywhere())
+
+
+def turn_block(session: Session, run: tm.TeamRun) -> str | None:
+    """每轮 prompt 的 ``[Project workflow]`` 块（Multica claimProjectWorkflow + buildProjectWorkflowBlock）。"""
+    if not has_project_workflow(session, run):
         return None
+    issue = session.get(tm.TeamIssue, run.issue_id)
+    project = session.get(tm.TeamProject, issue.project_id)
+    flow = flow_for_project(session, project)
     text = issue_brief(session, flow, project, issue, status_key=issue.status,
                        observer=not _runs_for_assignee(issue, run))
     return "[Project workflow]\n" + text.strip()
