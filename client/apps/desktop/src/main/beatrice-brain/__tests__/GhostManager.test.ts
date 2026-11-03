@@ -367,7 +367,7 @@ describe('GhostManager · install', () => {
     await expectRejection(await manager.install(cindy), 'file-invalid');
   });
 
-  it.each(['.disabled', '.cindy-trust.json', '.BEATRICE-TRUST.JSON'])(
+  it.each(['.disabled', '.cindy-trust.json', '.CINDY-TRUST.JSON'])(
     '包不能自带主机保留文件 %s',
     async (reservedFile) => {
       const cindy = await makeCindy('reserved.cindy', goodManifest(), {

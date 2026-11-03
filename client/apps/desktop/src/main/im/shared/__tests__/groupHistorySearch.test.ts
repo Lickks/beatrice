@@ -129,6 +129,18 @@ describe('group history FTS', () => {
 
     const hits = await searchGroupHistory({ lane: LANE, query: 'rollback' });
     expect(hits.map((hit) => hit.messageId)).toEqual(['allowed']);
+    // MATCH 可用时 LIKE 兜底要排除 MATCH 已命中的行，排除子查询同样按 lane 收窄。
+    const exclusionQuery = holder.queries.findLast(({ sql }) => sql.includes('NOT IN'));
+    expect(exclusionQuery?.sql).toContain('matched.provider = ?');
+    expect(exclusionQuery?.sql).toContain('matched.chat_id = ?');
+    expect(exclusionQuery?.sql).toContain('matched.thread_id = ?');
+    expect(exclusionQuery?.params.slice(-5)).toEqual([
+      '"rollback"',
+      LANE.provider,
+      LANE.chatId,
+      LANE.threadId,
+      8,
+    ]);
 
     insertRaw({ messageId: 'allowed-cjk', text: '发布边界核验说明' });
     insertRaw({
@@ -149,15 +161,18 @@ describe('group history FTS', () => {
     const cjkHits = await searchGroupHistory({ lane: LANE, query: '边界' });
     expect(cjkHits.map((hit) => hit.messageId)).toEqual(['allowed-cjk']);
     expect(cjkHits[0]?.source).toBe('like');
-    const likeQuery = holder.queries.findLast(({ sql }) => sql.includes('NOT IN'));
-    expect(likeQuery?.sql).toContain('matched.provider = ?');
-    expect(likeQuery?.sql).toContain('matched.chat_id = ?');
-    expect(likeQuery?.sql).toContain('matched.thread_id = ?');
-    expect(likeQuery?.params.slice(-5)).toEqual([
-      '"边界"',
+    // 两字 CJK 不足 trigram 长度，不走 MATCH，只走 LIKE；LIKE 本身按 lane 收窄。
+    const likeQuery = holder.queries.at(-1);
+    expect(likeQuery?.sql).toContain('m.provider = ?');
+    expect(likeQuery?.sql).toContain('m.chat_id = ?');
+    expect(likeQuery?.sql).toContain('m.thread_id = ?');
+    expect(likeQuery?.params).toEqual([
       LANE.provider,
       LANE.chatId,
       LANE.threadId,
+      '%边界%',
+      '%边界%',
+      '%边界%',
       8,
     ]);
 
