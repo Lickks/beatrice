@@ -26,7 +26,7 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
 import { matchesPinyin } from '../../employees/activity';
-import { ActorAvatar } from '../../inbox/ActorAvatar';
+import { ActorAvatar } from '../../avatar/ActorAvatar';
 import { ROLE_ICON } from '../../members/MemberBits';
 import { useTeamSpaceId } from '../../nav';
 import { teamQueryClient } from '../../query/client';
@@ -92,7 +92,7 @@ function AddMember({ spaceId, onAdded }: { spaceId: string; onAdded: () => void 
           {found.length === 0 && <li className="px-2 py-2 text-13 text-[var(--text-tertiary)]">{t('members.noCandidates')}</li>}
           {found.map((c) => (
             <li key={c.user_id} className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-[var(--surface-hover)]">
-              <ActorAvatar type="member" name={c.display_name} avatar={c.avatar} />
+              <ActorAvatar size="md" type="member" name={c.display_name} avatar={c.avatar} />
               <span className="min-w-0 flex-1 truncate text-13">
                 {c.display_name}
               </span>

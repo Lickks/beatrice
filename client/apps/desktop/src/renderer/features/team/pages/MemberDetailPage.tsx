@@ -15,13 +15,14 @@ import { cn } from '@/lib/utils';
 
 import { Skeleton, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
-import { EmployeeAvatar } from '../employees/EmployeeAvatar';
+import { Avatar } from '../avatar/Avatar';
+import { ZoomableAvatar } from '../avatar/ZoomableAvatar';
 import { EmptyState } from '../inbox/EmptyState';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
 import { IssuesView } from '../issues/IssuesView';
-import { MemberFace, RoleBadge, useOwnedEmployees } from '../members/MemberBits';
+import { RoleBadge, useOwnedEmployees } from '../members/MemberBits';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { useTeamMe } from '../useTeamMe';
 
@@ -58,7 +59,7 @@ function MemberDetail({ spaceId }: { spaceId: string }) {
       <span className="shrink-0 text-[var(--text-tertiary)]" aria-hidden>
         /
       </span>
-      {member && <MemberFace avatar={member.avatar} name={name} className="h-5 w-5 text-10" />}
+      {member && <Avatar kind="member" avatar={member.avatar} name={name} size="sm" />}
       <span className="truncate" title={name}>
         {name || t('member.breadcrumb')}
       </span>
@@ -95,7 +96,7 @@ function MemberDetail({ spaceId }: { spaceId: string }) {
   return (
     <TeamPage title={title}>
       <header className="flex min-w-0 items-start gap-4 px-6 pt-6" data-testid="member-detail">
-        <MemberFace avatar={member.avatar} name={name} className="h-14 w-14 text-18" />
+        <ZoomableAvatar kind="member" avatar={member.avatar} name={name} />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             <h2 className="min-w-0 truncate text-20 font-semibold text-[var(--settings-section-title)]" title={name}>
@@ -114,7 +115,7 @@ function MemberDetail({ spaceId }: { spaceId: string }) {
                   className="inline-flex max-w-48 items-center gap-1 rounded-full bg-[var(--surface-chip)] py-0.5 pl-0.5 pr-2 text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                   onClick={() => navigate(teamPath(spaceId, `employees/${encodeURIComponent(e.id)}`))}
                 >
-                  <EmployeeAvatar avatar={e.avatar} name={e.name} size={18} />
+                  <Avatar kind="employee" avatar={e.avatar} name={e.name} size="sm" />
                   <span className="truncate">{e.name}</span>
                 </button>
               ))}

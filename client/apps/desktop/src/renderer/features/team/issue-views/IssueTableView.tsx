@@ -17,20 +17,8 @@ import { useIssueCatalog } from '../issues/catalog';
 import { groupStatuses, PriorityIcon, StatusIcon } from '../issues/icons';
 import { SELECTED, useScrollEdges } from '../issues/IssueViews';
 import { TABLE_VIRTUALIZE_THRESHOLD } from '../issues/virtual';
-import {
-  ActorAvatar,
-  AssigneePicker,
-  DateChip,
-  LabelChips,
-  LabelPicker,
-  PriorityPicker,
-  ProjectPicker,
-  PropertyButton,
-  PropertyEditor,
-  StatusPicker,
-  type HandoffChoice,
-  useStatusLabel,
-} from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
+import { AssigneePicker, DateChip, LabelChips, LabelPicker, PriorityPicker, ProjectPicker, PropertyButton, PropertyEditor, StatusPicker, type HandoffChoice, useStatusLabel } from '../issues/pickers';
 import type { ActorType, TeamIssue, TeamProperty, TeamStatus } from '../issues/types';
 import { ChildProgress } from './display';
 import { sortForColumn, type TableColumn, type TableGrouping, type ViewConfig } from './viewConfig';

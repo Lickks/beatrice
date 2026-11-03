@@ -143,20 +143,10 @@
       "assistant": "帮助团队规划和撰写项目"
     }
   },
-  "avatarCrop": {
-    "title": "编辑头像",
-    "zoom": "缩放",
-    "zoomIn": "放大",
-    "zoomOut": "缩小",
-    "save": "保存",
-    "loadFailed": "图片加载失败"
-  },
   "form": {
     "name": "名称",
     "namePlaceholder": "团队空间内唯一",
     "avatar": "头像",
-    "avatarUpload": "上传",
-    "avatarNotImage": "请选择图片文件。",
     "description": "描述",
     "descriptionHint": "只给团队成员看，不会发给模型。",
     "instructions": "指令",

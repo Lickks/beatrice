@@ -5,7 +5,7 @@
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { ChevronDown, UserPlus } from 'lucide-react';
-import { useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -17,9 +17,10 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { DialogHeader } from '../issues/DialogHeader';
-import { ActorAvatar, OptionsPicker, type PickerOption } from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
+import { OptionsPicker, type PickerOption } from '../issues/pickers';
 import type { SpaceMember } from '../spaces/useSpace';
-import { readAvatarFile, SquadAvatar } from './SquadAvatar';
+import { AvatarControl } from '../avatar/AvatarControl';
 import { squadErrorText, squadPath, squadsPath, type Squad, type TeamEmployeeLite } from './squadData';
 
 /** 队长 / 成员选择器的触发框，和名称输入框（Input lg + ivory 底，Solo 弹窗里的输入框）同高、同底、同胶囊圆角 */
@@ -53,7 +54,6 @@ export function CreateSquadDialog({
   const [avatar, setAvatar] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const fileRef = useRef<HTMLInputElement>(null);
 
   const reset = () => {
     setName('');
@@ -69,7 +69,7 @@ export function CreateSquadDialog({
     value: `employee:${e.id}`,
     label: e.name,
     group,
-    icon: <ActorAvatar name={e.name} type="employee" id={e.id} className="h-5 w-5 text-10" />,
+    icon: <ActorAvatar name={e.name} type="employee" id={e.id} size="sm" />,
   });
   const leaderOptions = [
     ...leaders.filter((e) => e.owner_id === myId).map((e) => employeeOption(e, t('create.myEmployees'))),
@@ -84,7 +84,7 @@ export function CreateSquadDialog({
           value: `member:${m.user_id}`,
           label,
           group: t('addMember.members'),
-          icon: <ActorAvatar name={label} className="h-5 w-5 text-10" />,
+          icon: <ActorAvatar name={label} size="sm" />,
         };
       }),
     ...leaders.filter((e) => e.id !== leaderId).map((e) => employeeOption(e, t('addMember.employees'))),
@@ -139,15 +139,8 @@ export function CreateSquadDialog({
               <FormField label={t('create.name')}>
                 {(control) => (
                   <div className="flex items-center gap-3">
-                    <button type="button" className="shrink-0 rounded-md" aria-label={t('create.avatar')}
-                      onClick={() => fileRef.current?.click()}>
-                      <SquadAvatar avatar={avatar} name={name} size={40} />
-                    </button>
-                    <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = '';
-                      if (file) void readAvatarFile(file).then(setAvatar).catch(() => setError(t('errors.avatar')));
-                    }} />
+                    <AvatarControl kind="squad" size="xl" value={avatar} name={name} onChange={setAvatar}
+                      onReset={() => setAvatar('')} ariaLabel={t('create.avatar')} />
                     <Input {...control} autoFocus surface="ivory" className="min-w-0 flex-1" value={name} maxLength={128}
                       placeholder={t('create.namePlaceholder')} onChange={setName} />
                   </div>
@@ -177,7 +170,7 @@ export function CreateSquadDialog({
                     trigger={(
                       <button type="button" id={control.id} aria-describedby={control['aria-describedby']} className={FIELD_BOX}>
                         {leader
-                          ? <ActorAvatar name={leader.name} type="employee" id={leader.id} className="h-5 w-5 text-10" />
+                          ? <ActorAvatar name={leader.name} type="employee" id={leader.id} size="sm" />
                           : <UserPlus size={15} className="shrink-0 text-[var(--text-tertiary)]" />}
                         <span className={cn('min-w-0 flex-1 truncate', !leader && 'text-[var(--text-tertiary)]')}>
                           {leader?.name ?? t('create.leaderPlaceholder')}

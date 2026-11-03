@@ -8,8 +8,8 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
-import { Plus, Trash2, Upload } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import { useEffect, useId, useMemo, useState, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ModelSelector } from '@/components/new-chat/ModelSelector';
@@ -29,8 +29,7 @@ import { teamQueryClient } from '../query/client';
 import { skillListOptions } from '../query/pageQueries';
 import { filterSkills, type TeamSkill } from '../skills/skills';
 import { ACCESS_ICON, ACCESS_LEVELS } from './EmployeeBits';
-import { AvatarCropDialog } from './AvatarCropDialog';
-import { AVATAR_PRESETS, EmployeeAvatar } from './EmployeeAvatar';
+import { AvatarControl } from '../avatar/AvatarControl';
 import {
   ENGINE_LABEL,
   ENGINES,
@@ -98,64 +97,6 @@ export function Field({
         {hint && <span className={SETTINGS_ROW_HINT_CLASS}>{hint}</span>}
       </div>
       <div className="min-w-0">{children}</div>
-    </div>
-  );
-}
-
-export function AvatarPicker({ value, name, onChange }: { value: string; name: string; onChange: (v: string) => void }) {
-  const { t } = useTranslation('teamEmployees');
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [error, setError] = useState('');
-  const [cropping, setCropping] = useState<File | null>(null);
-  const onFile = (file: File | undefined) => {
-    if (!file) return;
-    if (!file.type.startsWith('image/')) return setError(t('form.avatarNotImage'));
-    setError('');
-    setCropping(file);
-  };
-  return (
-    <div role="group" aria-label={t('form.avatar')} className="flex flex-wrap items-center gap-1.5">
-      <EmployeeAvatar avatar={value} name={name || '?'} size={36} />
-      <span className="mx-1 h-6 w-px bg-[var(--border-default)]" />
-      {Object.entries(AVATAR_PRESETS).map(([key, url]) => (
-        <button
-          key={key}
-          type="button"
-          aria-label={key}
-          aria-pressed={value === `icon:${key}`}
-          onClick={() => onChange(`icon:${key}`)}
-          className={cn(
-            'flex size-7 items-center justify-center rounded-md p-0.5 hover:bg-[var(--surface-hover)]',
-            value === `icon:${key}` && 'bg-[var(--surface-chip)]',
-          )}
-        >
-          <img src={url} alt="" className="size-full rounded-sm object-cover" />
-        </button>
-      ))}
-      <Button type="button" variant="secondary" size="xs" compact onClick={() => fileRef.current?.click()}>
-        <Upload size={13} />
-        {t('form.avatarUpload')}
-      </Button>
-      <input
-        ref={fileRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        data-testid="avatar-file"
-        onChange={(e) => {
-          onFile(e.target.files?.[0]);
-          e.target.value = '';
-        }}
-      />
-      <AvatarCropDialog
-        file={cropping}
-        onCancel={() => setCropping(null)}
-        onConfirm={(dataUrl) => {
-          setCropping(null);
-          onChange(dataUrl);
-        }}
-      />
-      {error && <span className="w-full text-xs text-[var(--error-fg)]">{error}</span>}
     </div>
   );
 }
@@ -497,7 +438,7 @@ export function IdentityFields({
   return (
     <>
       <Field label={t('form.avatar')}>
-        <AvatarPicker value={value.avatar} name={value.name} onChange={(avatar) => onChange({ avatar })} />
+        <AvatarControl kind="employee" library value={value.avatar} name={value.name} onChange={(avatar) => onChange({ avatar })} />
       </Field>
       <Field label={t('form.name')}>
         <Input

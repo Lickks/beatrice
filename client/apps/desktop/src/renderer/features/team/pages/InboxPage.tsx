@@ -52,7 +52,7 @@ import { useReportNavigating } from '../components/motion';
 import { useScrollRestore } from '../components/scrollRestore';
 import { TeamTip } from '../components/TeamTip';
 import { formatResetsAt, parseQuotaResetsAt } from '../employees/EmployeeQuota';
-import { ActorAvatar } from '../inbox/ActorAvatar';
+import { ActorAvatar } from '../avatar/ActorAvatar';
 import { EmptyState } from '../inbox/EmptyState';
 import {
   EMPTY_FILTERS,

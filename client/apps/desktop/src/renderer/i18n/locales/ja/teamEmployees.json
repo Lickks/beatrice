@@ -143,20 +143,10 @@
       "assistant": "チームのプロジェクト計画と文書作成を支援する"
     }
   },
-  "avatarCrop": {
-    "title": "アバターを編集",
-    "zoom": "ズーム",
-    "zoomIn": "拡大",
-    "zoomOut": "縮小",
-    "save": "保存",
-    "loadFailed": "画像の読み込みに失敗しました"
-  },
   "form": {
     "name": "名前",
     "namePlaceholder": "チームスペース内で一意",
     "avatar": "アイコン画像",
-    "avatarUpload": "アップロード",
-    "avatarNotImage": "画像ファイルを選択してください。",
     "description": "説明",
     "descriptionHint": "チームメンバーにのみ表示され、モデルには送信されません。",
     "instructions": "指示",

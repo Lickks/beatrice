@@ -143,7 +143,6 @@
   },
   "errors": {
     "generic": "出錯了，請重試。",
-    "avatar": "無法讀取這張圖片。",
     "team_squad_name_required": "名稱不能為空。",
     "team_squad_leader_required": "請選擇隊長。",
     "team_squad_employee_invalid": "這個數字員工不可用（已歸檔或不在本團隊空間）。",

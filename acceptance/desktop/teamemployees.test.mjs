@@ -5,7 +5,7 @@
 // D-345 归档横幅与「恢复」、已归档列表；D-346 重名不分大小写；D-347 未保存确认框 Ctrl+Enter 是继续编辑；
 // D-462 删除已归档的员工（确认框写释放多少磁盘）；D-690「工作」页签；D-691 列表统计列、排序、列显隐；D-692 拼音搜索、模型筛选；
 // D-693 批量归档 / 恢复；D-694 概览成功率、平均耗时；D-695 开场建议预览与对话里的「自定义开场建议」；D-600 停一次运行、停止全部运行。
-// D-1525 手填的新建表单离开再回来还在；D-1526 头像上传先裁剪；D-1527 选 Skill 的两处列表可搜索；D-1528 运行列表行自带任务编号和标题、可键盘打开；
+// D-1525 手填的新建表单离开再回来还在；D-1526 头像上传先裁剪；D-1982 头像弹层悬停预览、点击选中、看大图；D-1983 头像形状与头像库只给数字员工；D-1527 选 Skill 的两处列表可搜索；D-1528 运行列表行自带任务编号和标题、可键盘打开；
 // D-1529 执行记录搜索与类型过滤多选并记住；D-1530 设置页自动存。
 // D-1675 新建时「指令」是富文本编辑器、Markdown 原样存；D-1805 模型和思考强度一开始就是具体值，没有「引擎默认」。
 // 团队空间、临时账号经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
@@ -515,7 +515,7 @@ test(acc.case('D-332', '指令改了没保存就离开会先问，保存后按�
   await waitFor(async () => (await page.getByRole('textbox', { name: '指令', exact: true }).inputValue()) === 'acc 改过', '放弃后指令不是保存过的内容');
 });
 
-test(acc.case('D-333', '新建时头像一开始就定好，Skills 能直接勾'), async () => {
+test(acc.case('D-333', '新建时头像一开始就从头像库定好一张，Skills 能直接勾'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const skill = await must('POST', `/team/v1/spaces/${space.id}/skills`, { token: me.token, body: { name: accName('skill'), content: '# acc' } });
@@ -524,17 +524,22 @@ test(acc.case('D-333', '新建时头像一开始就定好，Skills 能直接勾'
   await openEmployees(space);
   await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
   await press(page.getByText('从空白开始', { exact: true }));
-  const picked = page.getByRole('group', { name: '头像', exact: true }).locator('button[aria-pressed="true"]');
-  await seen(picked, '头像一栏没有选中的图标');
-  assert.equal(await picked.count(), 1, '头像一栏选中的不止一个');
-  const icon = await picked.getAttribute('aria-label');
+  const trigger = page.getByRole('button', { name: '更换头像', exact: true });
+  await trigger.waitFor();
+  const preset = await trigger.locator('[data-avatar-preset]').getAttribute('data-avatar-preset');
+  assert.ok(preset, '头像一开始没有定好头像库里的一张');
+  await press(trigger);
+  const picked = page.locator('[data-avatar-popover] button[aria-pressed="true"]');
+  await seen(picked, '头像弹层里没有选中的那张');
+  assert.equal(await picked.count(), 1, '头像弹层里选中的不止一个');
+  await page.keyboard.press('Escape');
   await page.getByRole('group', { name: 'Skills', exact: true }).getByRole('switch', { name: new RegExp(skill.name) }).check();
   await page.getByLabel('名称', { exact: true }).fill(name);
   await press(page.getByRole('button', { name: '创建', exact: true }));
   const id = await employeeIdFromHash(space);
   const emp = await must('GET', `/team/v1/employees/${id}`, { token: me.token });
   aiUsers.push(emp.username);
-  assert.equal(emp.avatar, `icon:${icon}`, '建好后的头像不是表单里选中的那个');
+  assert.equal(emp.avatar, `preset:${preset}`, '建好后的头像不是表单里定好的那张');
   assert.deepEqual(emp.skills.map((s) => s.id), [skill.id], '建好后没有挂上勾选的 skill');
 
   await press(page.getByRole('tab', { name: 'Skill 与 MCP', exact: true }));
@@ -1177,9 +1182,9 @@ test(acc.case('D-1526', '头像上传先裁剪：关闭不改头像，保存后�
   await openEmployees(space);
   await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
   await press(page.getByText('从空白开始', { exact: true }));
-  const avatar = page.getByRole('group', { name: '头像', exact: true });
-  await avatar.waitFor();
-  const before = await avatar.locator('button[aria-pressed="true"]').getAttribute('aria-label');
+  const face = page.getByRole('button', { name: '更换头像', exact: true }).locator('[data-avatar]');
+  await face.waitFor();
+  const before = await face.getAttribute('data-avatar-preset');
   const pick = () => page.getByTestId('avatar-file').setInputFiles({ name: 'acc-avatar.png', mimeType: 'image/png', buffer: png });
 
   await pick();
@@ -1188,14 +1193,13 @@ test(acc.case('D-1526', '头像上传先裁剪：关闭不改头像，保存后�
   await seen(dialog.locator('[data-avatar-crop-view] img'), '裁剪框里没有图片');
   await press(dialog.getByRole('button', { name: '关闭', exact: true }));
   await dialog.waitFor({ state: 'detached' });
-  assert.equal(await avatar.locator('button[aria-pressed="true"]').getAttribute('aria-label'), before, '关闭裁剪框后头像变了');
-  assert.equal(await avatar.locator('img').count(), 0, '关闭裁剪框后头像换成了图片');
+  assert.equal(await face.getAttribute('data-avatar-preset'), before, '关闭裁剪框后头像变了');
 
   await pick();
   await seen(dialog.locator('[data-avatar-crop-view] img'), '再次选图后裁剪框里没有图片');
   await press(dialog.getByRole('button', { name: '保存', exact: true }));
   await dialog.waitFor({ state: 'detached' });
-  await seen(avatar.locator('img'), '保存后头像没有换成裁好的图');
+  await seen(face.locator('img[src^="data:image/"]'), '保存后头像没有换成裁好的图');
   await page.getByLabel('名称', { exact: true }).fill(accName('emp'));
   await press(page.getByRole('button', { name: '创建', exact: true }));
   const id = await employeeIdFromHash(space);
@@ -1203,6 +1207,75 @@ test(acc.case('D-1526', '头像上传先裁剪：关闭不改头像，保存后�
   aiUsers.push(emp.username);
   assert.ok(emp.avatar.startsWith('data:image/'), `服务端头像不是图片：${emp.avatar.slice(0, 30)}`);
   assert.ok(emp.avatar.length < 256 * 1024, '存下来的不是裁小后的图');
+});
+
+test(acc.case('D-1982', '头像弹层：停在一张预设上先在顶部预览，点了才换；建好后存的是这张；详情页点头像看大图'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  await openEmployees(space);
+  await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
+  await press(page.getByText('从空白开始', { exact: true }));
+  const trigger = page.getByRole('button', { name: '更换头像', exact: true });
+  await trigger.waitFor();
+  // 先换到海猫的一张，保证接下来停在命运石之门的 Kurisu 上之前不是她
+  await press(trigger);
+  const pop = page.locator('[data-avatar-popover]');
+  await press(pop.getByRole('tab', { name: '海猫鸣泣之时', exact: true }));
+  await press(pop.getByRole('button', { name: 'Battler', exact: true }));
+  await pop.waitFor({ state: 'detached' });
+  assert.equal(await trigger.locator('[data-avatar]').getAttribute('data-avatar-preset'), 'umineko/battler', '点 Battler 后头像没换成他');
+
+  await press(trigger);
+  await press(pop.getByRole('tab', { name: '命运石之门', exact: true }));
+  const kurisu = pop.getByRole('button', { name: 'Kurisu', exact: true });
+  await kurisu.hover();
+  const preview = pop.locator('[data-avatar-preview]');
+  await seen(preview.getByText('Kurisu', { exact: true }), '停在 Kurisu 上顶部预览没换成她');
+  await seen(preview.getByText('命运石之门', { exact: true }), '预览里没写所属系列');
+  assert.equal(await trigger.locator('[data-avatar]').getAttribute('data-avatar-preset'), 'umineko/battler', '只是停在上面头像就换了');
+  await press(kurisu);
+  await pop.waitFor({ state: 'detached' });
+  assert.equal(await trigger.locator('[data-avatar]').getAttribute('data-avatar-preset'), 'steins-gate/kurisu', '点 Kurisu 后头像没换成她');
+
+  await page.getByLabel('名称', { exact: true }).fill(accName('emp'));
+  await press(page.getByRole('button', { name: '创建', exact: true }));
+  const id = await employeeIdFromHash(space);
+  const emp = await must('GET', `/team/v1/employees/${id}`, { token: me.token });
+  aiUsers.push(emp.username);
+  assert.equal(emp.avatar, 'preset:steins-gate/kurisu', '建好后服务端存的不是选中的那张');
+
+  await press(page.getByRole('button', { name: '查看大图', exact: true }));
+  const zoom = page.locator('[data-avatar-zoom] [data-avatar]');
+  await seen(zoom, '点详情页头像没有弹出大图');
+  const box = await zoom.boundingBox();
+  assert.equal(Math.round(box.width), 256, `大图不是 256px：${box.width}`);
+  await page.keyboard.press('Escape');
+  await zoom.waitFor({ state: 'detached' });
+});
+
+test(acc.case('D-1983', '头像形状：数字员工是圆角方形、真人是圆形；个人资料的头像弹层没有头像库，只有上传'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const emp = await createEmployee(me.token, space.id, { avatar: 'preset:steins-gate/okabe' });
+  await go(page, `#/team/${space.id}/employees/${emp.id}`);
+  const radius = (locator) => locator.evaluate((el) => {
+    const r = parseFloat(getComputedStyle(el).borderTopLeftRadius);
+    return r / el.getBoundingClientRect().width;
+  });
+  const empFace = page.getByRole('button', { name: '查看大图', exact: true }).locator('[data-avatar="employee"]');
+  await seen(empFace, '员工详情标题区没有员工头像');
+  const empRatio = await radius(empFace);
+  assert.ok(empRatio > 0.15 && empRatio < 0.3, `数字员工头像不是圆角方形：圆角 / 边长 = ${empRatio}`);
+
+  await go(page, `#/team/${space.id}/settings?tab=profile`);
+  const trigger = page.getByRole('button', { name: '点击更换头像', exact: true });
+  await trigger.waitFor();
+  assert.ok((await radius(trigger.locator('[data-avatar="member"]'))) >= 0.5, '个人资料的头像不是圆形');
+  await press(trigger);
+  const pop = page.locator('[data-avatar-popover]');
+  await seen(pop.getByText('上传图片', { exact: true }), '个人资料的头像弹层没有「上传图片」');
+  assert.equal(await pop.getByRole('tablist').count(), 0, '个人资料的头像弹层出现了头像库');
+  await page.keyboard.press('Escape');
 });
 
 test(acc.case('D-1527', '选 Skill 的两处列表：新建表单和「添加 Skill」弹窗都能按名称、说明搜'), async () => {

@@ -143,20 +143,10 @@
       "assistant": "Help the team plan and write up projects"
     }
   },
-  "avatarCrop": {
-    "title": "Edit avatar",
-    "zoom": "Zoom",
-    "zoomIn": "Zoom in",
-    "zoomOut": "Zoom out",
-    "save": "Save",
-    "loadFailed": "Failed to load image"
-  },
   "form": {
     "name": "Name",
     "namePlaceholder": "Unique within this team space",
     "avatar": "Avatar",
-    "avatarUpload": "Upload",
-    "avatarNotImage": "Choose an image file.",
     "description": "Description",
     "descriptionHint": "Shown to teammates only; not sent to the model.",
     "instructions": "Instructions",

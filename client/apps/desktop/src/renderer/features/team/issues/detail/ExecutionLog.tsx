@@ -42,7 +42,7 @@ import { decodeTeamError, teamApi } from '../../api';
 import { teamPath } from '../../nav';
 import { useIssueCatalog } from '../catalog';
 import { TeamMarkdown } from '../mentions';
-import { ActorAvatar } from '../pickers';
+import { ActorAvatar } from '../../avatar/ActorAvatar';
 import { teamQueryClient } from '../../query/client';
 import { runDetailOptions } from '../../query/issueDetail';
 import { isActiveRun, latestFailedRun, type TeamRun, type TeamRunMessage } from '../types';
@@ -910,7 +910,7 @@ export function RunTranscriptDialog({
             <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-xs font-medium', statusTone)} data-status={view.status}>
               {t(`status.${view.status}`, { defaultValue: view.status })}
             </span>
-            <ActorAvatar name={view.employee_name} type="employee" id={view.employee_id} working={view.status === 'running'} hoverCard className="h-5 w-5" />
+            <ActorAvatar name={view.employee_name} type="employee" id={view.employee_id} working={view.status === 'running'} hoverCard size="sm" />
             <Dialog.Title aria-label={t('transcriptTitle', { name: view.employee_name })} className="min-w-0 truncate text-sm font-medium">
               {view.employee_name}
               {view.trigger_source && (

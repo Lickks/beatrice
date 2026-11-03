@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
 import { ShimmerText } from '../components/motion';
-import { EmployeeAvatar } from '../employees/EmployeeAvatar';
+import { Avatar } from '../avatar/Avatar';
 import { buildTranscript, summarizeTeamResult, type TranscriptItem } from '../issues/detail/ExecutionLog';
 import { useRunMessages } from '../issues/detail/runMessages';
 import { TeamMarkdown } from '../issues/mentions';
@@ -197,7 +197,7 @@ export function LiveStatus({
       <div className="flex min-w-0 items-center gap-1.5 text-14 text-[var(--text-secondary)]">
         {name && (
           <>
-            <EmployeeAvatar avatar={avatar} name={name} size={18} />
+            <Avatar kind="employee" avatar={avatar} name={name} size="sm" />
             <span className="min-w-0 max-w-[200px] truncate font-medium text-[var(--text-primary)]" title={name}>
               {name}
             </span>

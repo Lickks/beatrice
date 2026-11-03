@@ -14,7 +14,8 @@ import { isOverdue } from '../DatePicker';
 import { IssueActionsMenu } from '../IssueActionsMenu';
 import { PriorityIcon, StatusIcon } from '../icons';
 import { CardDate, CustomProps, SELECTED, WorkingBadge, type CardDisplay } from '../IssueViews';
-import { ActorAvatar, AssigneePicker, LabelChips, StatusPicker, type HandoffChoice } from '../pickers';
+import { ActorAvatar } from '../../avatar/ActorAvatar';
+import { AssigneePicker, LabelChips, StatusPicker, type HandoffChoice } from '../pickers';
 import type { ActorType, TeamIssue } from '../types';
 
 export function SubIssueRow({
@@ -128,7 +129,7 @@ export function SubIssueRow({
           trigger={
             <button type="button" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full" title={assignee || undefined}>
               {issue.assignee_type ? (
-                <ActorAvatar name={assignee} type={issue.assignee_type} id={issue.assignee_id} hoverCard className="h-5 w-5 text-[11px]" />
+                <ActorAvatar name={assignee} type={issue.assignee_type} id={issue.assignee_id} hoverCard size="sm" />
               ) : (
                 <span aria-hidden className="h-5 w-5 rounded-full border border-dashed border-[var(--text-tertiary)] opacity-60" />
               )}

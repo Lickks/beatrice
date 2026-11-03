@@ -37,10 +37,10 @@ import { teamQueryClient } from '../query/client';
 import { squadKeys, squadWithArchivedOptions } from '../query/pageQueries';
 import { EmptyState } from '../inbox/EmptyState';
 import { IssueCatalogProvider } from '../issues/catalog';
-import { ActorAvatar } from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { CreateSquadDialog } from '../squads/CreateSquadDialog';
-import { SquadAvatar } from '../squads/SquadAvatar';
+import { Avatar } from '../avatar/Avatar';
 import {
   formatDate,
   squadErrorText,
@@ -112,7 +112,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
       const counts = countBy(scopeRows, DIMS[dim]);
       return [...counts].map(([id, n]) => {
         const label = name(scopeRows.find((s) => DIMS[dim](s) === id)!);
-        return { value: id, label, icon: <ActorAvatar name={label} type={type} id={id} className="h-5 w-5 text-10" />, trailing: countTrailing(n) };
+        return { value: id, label, icon: <ActorAvatar name={label} type={type} id={id} size="sm" />, trailing: countTrailing(n) };
       });
     };
     return [
@@ -265,7 +265,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
                         >
                           <td className="w-full max-w-0 py-2.5 pl-4 pr-3">
                             <div className="flex min-w-0 items-center gap-2.5">
-                              <SquadAvatar avatar={s.avatar} name={s.name} size={28} />
+                              <Avatar kind="squad" avatar={s.avatar} name={s.name} size="lg" />
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1.5">
                                   <span className="truncate font-medium text-[var(--text-primary)]">{s.name}</span>
@@ -283,7 +283,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
                           </td>
                           <td className="whitespace-nowrap px-3">
                             <span className="flex max-w-44 items-center gap-1.5">
-                              <ActorAvatar name={s.leader_name} type="employee" id={s.leader_id} hoverCard className="h-5 w-5 text-10" />
+                              <ActorAvatar name={s.leader_name} type="employee" id={s.leader_id} hoverCard size="sm" />
                               <span className="truncate">{s.leader_name}</span>
                             </span>
                           </td>
@@ -359,7 +359,7 @@ function MemberStack({ squad, label }: { squad: Squad; label: string }) {
         {squad.member_preview.map((m) => (
           <span key={`${m.member_type}:${m.member_id}`}
             className="inline-flex rounded-full bg-[var(--settings-theme-card-bg)] ring-2 ring-[var(--settings-theme-card-bg)]">
-            <ActorAvatar name={m.name} type={m.member_type} id={m.member_id} hoverCard className="h-6 w-6 rounded-full text-10" />
+            <ActorAvatar name={m.name} type={m.member_type} id={m.member_id} hoverCard size="md" />
           </span>
         ))}
         {squad.member_count > squad.member_preview.length && (

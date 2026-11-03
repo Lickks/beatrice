@@ -56,7 +56,7 @@ vi.mock('../../issues/detail/ExecutionLog', () => ({
 }));
 
 import { EmployeeDetailPage } from '../../pages/EmployeeDetailPage';
-import { avatarFallback } from '../EmployeeAvatar';
+import { fallbackPreset, presetLabel, presetOf } from '../../avatar/library';
 import { plainSummary, splitRuns } from '../EmployeeRuns';
 import { EmployeesPage } from '../../pages/EmployeesPage';
 import { TeamApiError } from '../../api';
@@ -363,11 +363,11 @@ describe('EmployeesPage', () => {
     expect(screen.getByRole('button', { name: 'form.model' })).toBeTruthy();
     expect(submit.disabled).toBe(true);
     expect(screen.getByText('create.needName')).toBeTruthy();
-    // 一打开就定好一个预设头像（选中态），建好后就是它
+    // 一打开就从头像库随机定好一张（点开头像是选中态），建好后就是它
+    fireEvent.click(screen.getByRole('button', { name: 'avatar.change' }));
     const picked = screen.getAllByRole('button', { pressed: true });
     expect(picked).toHaveLength(1);
     fireEvent.click(picked[0]);
-    expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(1);
     fireEvent.click(await screen.findByRole('switch', { name: /review/ }));
     fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Bot' } });
     expect(submit.disabled).toBe(false);
@@ -375,7 +375,7 @@ describe('EmployeesPage', () => {
     fireEvent.click(submit);
     await waitFor(() => expect(api.post).toHaveBeenCalled());
     const body = api.post.mock.calls[0][1];
-    expect(body.avatar).toBe(`icon:${picked[0].getAttribute('aria-label')}`);
+    expect(presetLabel(presetOf(body.avatar)!)).toBe(picked[0].getAttribute('aria-label'));
     expect(body.skill_ids).toEqual(['sk1']);
     // 模型、思考强度一开始就是目录第一个模型和它的推荐档，没有「默认」
     expect(body).toMatchObject({ engine: 'claude', model: 'claude-code-m', effort: 'medium' });
@@ -1067,10 +1067,10 @@ describe('EmployeeDetailPage · runs and actions', () => {
 
 describe('employee helpers', () => {
   it('gives same-prefix names different fallback avatars', () => {
-    const a = avatarFallback('acc-ux-前端助手');
-    const b = avatarFallback('acc-ux-后端工程师');
+    const a = fallbackPreset('acc-ux-前端助手').key;
+    const b = fallbackPreset('acc-ux-后端工程师').key;
     expect(a).not.toEqual(b);
-    expect(avatarFallback('acc-ux-前端助手')).toEqual(a);
+    expect(fallbackPreset('acc-ux-前端助手').key).toEqual(a);
   });
 
   it('puts running before queued and sorts finished runs newest first', () => {

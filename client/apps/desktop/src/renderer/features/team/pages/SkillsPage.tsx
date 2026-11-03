@@ -46,7 +46,7 @@ import { useContextMenu } from '../components/contextMenu';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { matchesPinyin } from '../employees/activity';
-import { EmployeeAvatar } from '../employees/EmployeeAvatar';
+import { Avatar } from '../avatar/Avatar';
 import type { Engine } from '../employees/types';
 import { EmptyState } from '../inbox/EmptyState';
 import { LabelChips, OptionsPicker } from '../issues/pickers';
@@ -89,7 +89,7 @@ function UsedBy({ employees, count }: { employees: SkillEmployeeLite[]; count: n
     const e = employees[0];
     return (
       <span className="flex max-w-48 items-center gap-1.5 text-13 text-[var(--text-primary)]" title={names}>
-        <EmployeeAvatar avatar={e.avatar} name={e.name} size={20} />
+        <Avatar kind="employee" avatar={e.avatar} name={e.name} size="sm" />
         <span className="truncate">{e.name}</span>
       </span>
     );
@@ -100,7 +100,7 @@ function UsedBy({ employees, count }: { employees: SkillEmployeeLite[]; count: n
       <span className="sr-only">{names}</span>
       {shown.map((e) => (
         <span key={e.id} className="-ml-1.5 rounded-md ring-2 ring-[var(--settings-theme-card-bg)] first:ml-0">
-          <EmployeeAvatar avatar={e.avatar} name={e.name} size={20} />
+          <Avatar kind="employee" avatar={e.avatar} name={e.name} size="sm" />
         </span>
       ))}
       {employees.length > shown.length && (
@@ -174,7 +174,7 @@ export function SkillsPage() {
         key: 'employee',
         label: t('table.usedBy'),
         options: staff.filter((e) => employee.has(e.id)).map((e) => ({
-          value: e.id, label: e.name, icon: <EmployeeAvatar avatar={e.avatar} name={e.name} size={18} />, trailing: countTrailing(employee.get(e.id)),
+          value: e.id, label: e.name, icon: <Avatar kind="employee" avatar={e.avatar} name={e.name} size="sm" />, trailing: countTrailing(employee.get(e.id)),
         })),
       },
       {
@@ -286,7 +286,7 @@ export function SkillsPage() {
             const has = (e.skills ?? []).some((x) => x.id === s.id);
             return (
               <DropdownMenuItem key={e.id} disabled={has} onSelect={() => void attachTo(e.id, [s])}>
-                <EmployeeAvatar avatar={e.avatar ?? ''} name={e.name} size={18} />
+                <Avatar kind="employee" avatar={e.avatar ?? ''} name={e.name} size="sm" />
                 <span className="min-w-0 flex-1 truncate">{e.name}</span>
                 {has && <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{t('batch.attachedAll')}</span>}
               </DropdownMenuItem>
@@ -476,7 +476,7 @@ export function SkillsPage() {
                   label: e.name,
                   disabled: all,
                   hint: all ? t('batch.attachedAll') : undefined,
-                  icon: <EmployeeAvatar avatar={e.avatar ?? ''} name={e.name} size={18} />,
+                  icon: <Avatar kind="employee" avatar={e.avatar ?? ''} name={e.name} size="sm" />,
                   trailing: (
                     <span className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--text-tertiary)]">
                       {has > 0 && !all && t('batch.attachedSome', { has, total: picked.length })}

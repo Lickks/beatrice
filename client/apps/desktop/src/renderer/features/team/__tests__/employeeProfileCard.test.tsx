@@ -29,7 +29,7 @@ vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 
 import { resetEmployeeProfileCache } from '../employees/EmployeeProfileCard';
 import { IssueCatalogProvider } from '../issues/catalog';
-import { ActorAvatar } from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
 
 const EMP = {
   id: 'e1',

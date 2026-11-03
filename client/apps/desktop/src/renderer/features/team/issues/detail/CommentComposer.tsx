@@ -42,7 +42,7 @@ import { useQuickActionSlash } from '../../quick-actions/useQuickActionSlash';
 import { FileDropOverlay, FileUploadButton, LegacyDraftAttachments, uploadFiles, useFileDropZone } from '../attachments';
 import { useIssueCatalog } from '../catalog';
 import { isNote, mentionMarkdown } from '../mentions';
-import { ActorAvatar } from '../pickers';
+import { ActorAvatar } from '../../avatar/ActorAvatar';
 import type { TeamComment, TeamIssue, TeamRun, TriggerOutcome } from '../types';
 import { isImeComposing } from './mentionOptions';
 import { useMentionPicker } from './useMentionPicker';

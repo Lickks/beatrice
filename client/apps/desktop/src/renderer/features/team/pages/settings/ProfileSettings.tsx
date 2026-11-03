@@ -5,7 +5,7 @@
  * 「关于你」在你是所有者的数字员工每次运行时带给它（最多 2000 字），失焦自动保存。
  * 时区用于 Team 里的唤醒时间、用量按天统计，以及新建自动化 / 唤醒的默认时区；「跟随系统」就用这台电脑的时区。
  */
-import { Globe, RotateCcw } from 'lucide-react';
+import { Globe } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -20,13 +20,12 @@ import { useAuth } from '@/contexts/AuthContext';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-import { TeamTip } from '../../components/TeamTip';
 import { decodeTeamError } from '../../api';
 import { timezoneCity, timezoneOffset } from '../../autopilots/autopilotData';
 import { FieldButton, useTimezoneOptions } from '../../autopilots/ScheduleEditor';
 import { OptionsPicker } from '../../issues/pickers';
 import { systemTimezone } from '../../timezone';
-import { MemberFace } from '../../members/MemberBits';
+import { AvatarControl } from '../../avatar/AvatarControl';
 import { saveTeamMe, useTeamMe, type TeamMe } from '../../useTeamMe';
 import { SettingsSaveState, SettingsSection, SettingsTab, useSaveStatus } from './SettingsLayout';
 
@@ -104,24 +103,12 @@ export function ProfileSettings() {
               <p className={cn(SETTINGS_ROW_HINT_CLASS, 'mt-1')}>{t('profile.identityHint')}</p>
             </div>
             <div className="flex min-w-0 items-center gap-3">
-              <TeamTip text={t('profile.changeAvatar')}>
-                <button type="button" aria-label={t('profile.changeAvatar')} onClick={() => void chooseAvatar()}
-                  className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
-                  <MemberFace avatar={user?.avatar ?? undefined} name={name} className="h-9 w-9 text-14" />
-                </button>
-              </TeamTip>
+              <AvatarControl kind="member" size="xl" value={user?.avatar ?? ''} name={name} ariaLabel={t('profile.changeAvatar')}
+                onPickFile={() => void chooseAvatar()}
+                onReset={() => void saveIdentity({ name: null, avatar: { type: 'reset' } })} />
               <Input className="min-w-0 flex-1" size="sm" ariaLabel={t('profile.identity')} maxLength={40}
                 value={nameDraft ?? name} onChange={setNameDraft} onBlur={saveName}
                 onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
-              {user?.avatar && (
-                <TeamTip text={tc('settings.userProfile.edit.resetAvatar')}>
-                  <button type="button" aria-label={tc('settings.userProfile.edit.resetAvatar')}
-                    onClick={() => void saveIdentity({ name: null, avatar: { type: 'reset' } })}
-                    className="shrink-0 rounded-full p-1 text-[var(--text-tertiary)] hover:text-[var(--text-primary)]">
-                    <RotateCcw size={14} />
-                  </button>
-                </TeamTip>
-              )}
             </div>
           </div>
           <div className={SETTINGS_ROW_DIVIDER_CLASS} />

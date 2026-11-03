@@ -14,7 +14,8 @@ import { Textarea } from '@/components/ui/input';
 
 import { teamPath } from '../../nav';
 import { useIssueCatalog } from '../catalog';
-import { ActorAvatar, AssigneePicker, PropertyButton } from '../pickers';
+import { ActorAvatar } from '../../avatar/ActorAvatar';
+import { AssigneePicker, PropertyButton } from '../pickers';
 import type { ActorType, TeamIssue } from '../types';
 import { isBlocked, unblockPayload, unblockText } from '../unblock';
 

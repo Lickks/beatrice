@@ -7,7 +7,7 @@
  */
 import { ChevronRight, MoreHorizontal, Users } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 
@@ -19,17 +19,17 @@ import { Textarea } from '@/components/ui/input';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError, teamApi } from '../api';
 import { InstructionsEditor } from '../components/InstructionsEditor';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { IssueCatalogProvider } from '../issues/catalog';
-import { ActorAvatar } from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { squadDetailOptions, squadKeys, squadMembersOptions, squadStatusOptions } from '../query/pageQueries';
-import { readAvatarFile, SquadAvatar } from '../squads/SquadAvatar';
+import { AvatarControl } from '../avatar/AvatarControl';
+import { ZoomableAvatar } from '../avatar/ZoomableAvatar';
 import { SquadMembersTab } from '../squads/SquadMembersTab';
 import {
   formatDate,
@@ -115,7 +115,6 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
   const [tab, setTab] = useState<Tab>('members');
   const [descDraft, setDescDraft] = useState<string | null>(null);
   const [instructions, setInstructions] = useState<string | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
 
   const base = squadPath(squadId);
   /** 改完让这个小队的详情、成员、状态和列表一起重取 */
@@ -244,25 +243,11 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
         <aside className={cn(SQUAD_CARD, 'flex shrink-0 flex-col lg:w-[300px] lg:overflow-y-auto')}>
           <div className="flex flex-col gap-3 border-b border-[var(--settings-theme-card-border)] p-5">
             {canManage ? (
-              <>
-                <TeamTip text={t('detail.changeAvatar')}>
-                  <button type="button" className="self-start rounded-lg" aria-label={t('detail.changeAvatar')}
-                    onClick={() => fileRef.current?.click()}>
-                    <SquadAvatar avatar={squad.avatar} name={squad.name} size={48} className="rounded-lg" />
-                  </button>
-                </TeamTip>
-                <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (file) {
-                    void readAvatarFile(file)
-                      .then((avatar) => patch({ avatar }, t('detail.saved')))
-                      .catch(() => toast.error(t('errors.avatar')));
-                  }
-                }} />
-              </>
+              <AvatarControl kind="squad" value={squad.avatar} name={squad.name} ariaLabel={t('detail.changeAvatar')}
+                onChange={(avatar) => void patch({ avatar }, t('detail.saved'))}
+                onReset={() => void patch({ avatar: '' }, t('detail.saved'))} />
             ) : (
-              <SquadAvatar avatar={squad.avatar} name={squad.name} size={48} className="rounded-lg" />
+              <ZoomableAvatar kind="squad" avatar={squad.avatar} name={squad.name} />
             )}
             <div className="flex min-w-0 flex-col gap-1">
               <InlineName value={squad.name} editable={canManage} label={t('detail.rename')}
@@ -301,12 +286,12 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
             <div className="mb-1 text-11 font-medium text-[var(--text-tertiary)]">{t('detail.details')}</div>
             <dl className="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-2 text-13">
               <Prop label={t('detail.leader')}>
-                <ActorAvatar name={squad.leader_name} type="employee" id={squad.leader_id} hoverCard className="h-5 w-5 text-10" />
+                <ActorAvatar name={squad.leader_name} type="employee" id={squad.leader_id} hoverCard size="sm" />
                 <span className="truncate">{squad.leader_name}</span>
               </Prop>
               <Prop label={t('detail.members')}>{squad.member_count}</Prop>
               <Prop label={t('detail.creator')}>
-                <ActorAvatar name={squad.creator_name} type="member" id={squad.creator_id} hoverCard className="h-5 w-5 text-10" />
+                <ActorAvatar name={squad.creator_name} type="member" id={squad.creator_id} hoverCard size="sm" />
                 <span className="truncate">{squad.creator_name}</span>
               </Prop>
               <Prop label={t('detail.created')}>{formatDate(squad.created_at, i18n.language)}</Prop>

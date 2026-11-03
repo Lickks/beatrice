@@ -30,7 +30,7 @@ import { IssueCatalogProvider } from '../issues/catalog';
 import { foldAllThreads, unfoldAllThreads } from '../issues/detail/threadFold';
 import { StatusIcon } from '../issues/icons';
 import type { StatusCategory } from '../issues/types';
-import { MemberFace } from '../members/MemberBits';
+import { Avatar } from '../avatar/Avatar';
 import { teamPath } from '../nav';
 import { NAV_ROW_CLASS, UnreadBadge } from '../NavBits';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
@@ -167,7 +167,7 @@ function AssigneeFace({ type, id, members }: { type?: string | null; id?: string
   if (type === 'employee') return <span aria-hidden className={box}><Bot size={10} strokeWidth={1.8} /></span>;
   if (type === 'squad') return <span aria-hidden className={box}><Users size={10} strokeWidth={1.8} /></span>;
   const m = members.find((x) => x.user_id === id);
-  return <MemberFace avatar={m?.avatar} name={m?.display_name || m?.username || ''} className="h-4 w-4 text-[9px]" />;
+  return <Avatar kind="member" avatar={m?.avatar} name={m?.display_name || m?.username || ''} size="xs" />;
 }
 
 const isCancelled = (category?: string | null) => category === 'closed';
@@ -369,7 +369,7 @@ export function TeamSearch({
       ...commands.filter((c) => matchesRow(c.label, c.keywords, q)).map((c) => ({ ...c, group: 'commands' })),
       ...filterMembers(members, q).map((m) => ({
         key: `member:${m.user_id}`, group: 'members', label: m.display_name || m.username,
-        icon: <MemberFace avatar={m.avatar} name={m.display_name || m.username} className="h-4 w-4 text-[9px]" />,
+        icon: <Avatar kind="member" avatar={m.avatar} name={m.display_name || m.username} size="xs" />,
         run: go(`members/${encodeURIComponent(m.user_id)}`),
       })),
       ...spaces

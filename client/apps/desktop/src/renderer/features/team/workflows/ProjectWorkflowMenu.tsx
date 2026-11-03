@@ -26,7 +26,7 @@ import {
 import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
-import { ActorAvatar } from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
 import { teamPath } from '../nav';
 import { HandoffForm, useHandlerName } from './ColumnHandoff';
 import { NEVER_HANDS_OFF, stepHandlerActor, type TeamProjectLite, type Workflow } from './model';
@@ -168,7 +168,7 @@ export function WorkflowFlowPanel({
                     <span className="min-w-0 flex-1 font-medium"><StatusLabel statusKey={key} statusOf={data.statusOf} /></span>
                     {label ? (
                       <span className="flex min-w-0 items-center gap-1 text-12 text-muted-foreground">
-                        {actor && <ActorAvatar name={data.actorName(actor.type, actor.id)} type={actor.type} id={actor.id} className="h-4 w-4 text-[10px]" />}
+                        {actor && <ActorAvatar name={data.actorName(actor.type, actor.id)} type={actor.type} id={actor.id} size="xs" />}
                         <span className="truncate">{label}</span>
                       </span>
                     ) : (

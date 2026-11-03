@@ -61,7 +61,7 @@ import {
 import { useContextMenu } from '../components/contextMenu';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
-import { ActorAvatar } from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { autopilotKeys, autopilotListOptions } from '../query/pageQueries';

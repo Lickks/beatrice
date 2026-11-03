@@ -90,10 +90,13 @@ describe('ProfileSettings', () => {
     expect(profileUpdate).toHaveBeenCalledTimes(1);
     await screen.findByText('settings.saveState.saved');
 
+    // 头像点开是弹层：上传走主进程选图，恢复默认在同一个弹层里
     fireEvent.click(screen.getByRole('button', { name: 'profile.changeAvatar' }));
+    fireEvent.click(await screen.findByText('avatar.upload'));
     await waitFor(() => expect(profileUpdate).toHaveBeenLastCalledWith({ name: null, avatar: { type: 'set', filePath: '/tmp/a.png' } }));
     profileUpdate.mockResolvedValueOnce({ ok: true, synced: false });
-    fireEvent.click(screen.getByRole('button', { name: 'settings.userProfile.edit.resetAvatar' }));
+    fireEvent.click(screen.getByRole('button', { name: 'profile.changeAvatar' }));
+    fireEvent.click(await screen.findByText('avatar.reset'));
     await waitFor(() => expect(profileUpdate).toHaveBeenLastCalledWith({ name: null, avatar: { type: 'reset' } }));
     await waitFor(() => expect(toast.warning).toHaveBeenCalledWith('settings.userProfile.edit.savedLocally'));
     profileUpdate.mockRejectedValueOnce(new Error('x'));

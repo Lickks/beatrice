@@ -32,11 +32,12 @@ import { teamApi } from '../api';
 import { useContextMenu } from '../components/contextMenu';
 import { DashedEmpty, PropertyGrid, PropertyRow } from '../components/PropertyRow';
 import { TeamPage } from '../components/TeamPage';
-import { EmployeeAvatar } from '../employees/EmployeeAvatar';
+import { Avatar } from '../avatar/Avatar';
 import type { Engine } from '../employees/types';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
-import { ActorAvatar, OptionsPicker } from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
+import { OptionsPicker } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { skillDetailOptions } from '../query/pageQueries';
@@ -856,7 +857,7 @@ function AttachPicker({ employees, label, trigger, onAttach }: {
         value: e.id,
         label: e.name,
         hint: e.name,
-        icon: <EmployeeAvatar avatar={e.avatar ?? ''} name={e.name} size={18} />,
+        icon: <Avatar kind="employee" avatar={e.avatar ?? ''} name={e.name} size="sm" />,
         trailing: (
           <span aria-hidden>
             <VendorIcon vendor={agentKindToVendor(e.engine)} size={12} />
@@ -921,7 +922,7 @@ function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, employees
             </PropertyRow>
             <PropertyRow label={t('detail.creator')}>
               <span className="flex min-w-0 items-center gap-1.5">
-                <ActorAvatar name={skill.created_by_name} type={creatorType} id={skill.created_by} hoverCard className="h-5 w-5" />
+                <ActorAvatar name={skill.created_by_name} type={creatorType} id={skill.created_by} hoverCard size="sm" />
                 <span className="truncate">{skill.created_by_name}</span>
               </span>
             </PropertyRow>
@@ -956,7 +957,7 @@ function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, employees
                     <button type="button" title={e.name}
                       className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left"
                       onClick={() => navigate(teamPath(spaceId, `employees/${encodeURIComponent(e.id)}`))}>
-                      <EmployeeAvatar avatar={e.avatar ?? ''} name={e.name} size={24} />
+                      <Avatar kind="employee" avatar={e.avatar ?? ''} name={e.name} size="md" />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium text-[var(--text-primary)]">{e.name}</span>
                         {description && <span className="block truncate text-[var(--text-secondary)]">{description}</span>}

@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 
 import { useIssueCatalog } from '../catalog';
-import { ActorAvatar } from '../pickers';
+import { ActorAvatar } from '../../avatar/ActorAvatar';
 import type { TeamComment } from '../types';
 import { jumpToTimelineComment } from './timelineNav';
 
@@ -213,7 +213,7 @@ export function ThreadMinimap({ threads, scroller }: { threads: MinimapThread[];
                     onPointerEnter={() => setPreview(i)}
                     onClick={() => jump(it)}
                   >
-                    <ActorAvatar type={it.comment.author_type} id={it.comment.author_id} name={name(it.comment)} className="h-4 w-4 text-[9px]" />
+                    <ActorAvatar type={it.comment.author_type} id={it.comment.author_id} name={name(it.comment)} size="xs" />
                     <span className="min-w-0 flex-1 truncate">{title(it.comment)}</span>
                   </button>
                 </div>
@@ -236,7 +236,7 @@ export function ThreadMinimap({ threads, scroller }: { threads: MinimapThread[];
                   </span>
                   <span className="flex shrink-0 -space-x-1.5" aria-hidden>
                     {people.slice(0, 3).map((c) => (
-                      <ActorAvatar key={`${c.author_type}:${c.author_id}`} type={c.author_type} id={c.author_id} name={name(c)} className="h-5 w-5 text-[10px] ring-2 ring-[hsl(var(--popover))]" />
+                      <ActorAvatar key={`${c.author_type}:${c.author_id}`} type={c.author_type} id={c.author_id} name={name(c)} size="sm" className="ring-2 ring-[hsl(var(--popover))]" />
                     ))}
                     {people.length > 3 && (
                       <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--surface-chip)] px-0.5 text-[10px] tabular-nums ring-2 ring-[hsl(var(--popover))]">

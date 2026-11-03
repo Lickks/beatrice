@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
-import { ActorAvatar } from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
 import { useHandlerName } from './ColumnHandoff';
 import { stepHandlerActor } from './model';
 import { StatusLabel } from './parts';
@@ -61,7 +61,7 @@ export function IssueFlowCard({
                 <span className="min-w-0 flex-1"><StatusLabel statusKey={step.status_key} statusOf={data.statusOf} /></span>
                 {label && (
                   <span className="flex min-w-0 items-center gap-1 text-12 font-normal text-muted-foreground">
-                    {actor && <ActorAvatar name={data.actorName(actor.type, actor.id)} type={actor.type} id={actor.id} className="h-4 w-4 text-[10px]" />}
+                    {actor && <ActorAvatar name={data.actorName(actor.type, actor.id)} type={actor.type} id={actor.id} size="xs" />}
                     <span className="truncate">{label}</span>
                   </span>
                 )}

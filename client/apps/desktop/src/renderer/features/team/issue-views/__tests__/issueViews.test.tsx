@@ -620,7 +620,7 @@ describe('IssueBoardView cards', () => {
     const badge = card.querySelector('[data-testid="working-badge"]') as HTMLElement;
     expect(badge.getAttribute('aria-label')).toBe('working.who');
     expect(badge.textContent).toContain('working.badge'); // 扫光文字多一份 aria-hidden 的高光副本
-    expect(badge.querySelector('svg')).not.toBeNull(); // 数字员工头像是机器人，不是首字母
+    expect(badge.querySelector('[data-avatar="employee"] img')).not.toBeNull(); // 数字员工显示自己的头像（没设时按名字取头像库里的一张），不是首字母
     expect(badge.className).toContain('warning-accent');
     expect(badge.querySelector('.session-status-breathing')).not.toBeNull();
     expect(card.textContent).toContain('Alice');

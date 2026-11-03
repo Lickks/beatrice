@@ -8,7 +8,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 import { AvatarCropDialog, clampOffset, cropRect } from '../AvatarCropDialog';
-import { AvatarPicker } from '../EmployeeForm';
+import { AvatarControl } from '../AvatarControl';
 
 beforeEach(() => {
   URL.createObjectURL = vi.fn(() => 'blob:x');
@@ -33,29 +33,38 @@ describe('头像裁剪', () => {
 
   it('选中图片后弹出裁剪框，取消后不改头像；超过 256 KB 的图片也能选', () => {
     const onChange = vi.fn();
-    render(<AvatarPicker value="icon:bot" name="a" onChange={onChange} />);
+    render(<AvatarControl kind="employee" library value="" name="a" onChange={onChange} />);
     const big = new File([new Uint8Array(512 * 1024)], 'big.png', { type: 'image/png' });
     fireEvent.change(screen.getByTestId('avatar-file'), { target: { files: [big] } });
     expect(screen.getByRole('dialog')).toBeTruthy();
-    expect(screen.getByText('avatarCrop.title')).toBeTruthy();
-    expect(screen.queryByText('form.avatarTooLarge')).toBeNull();
-    fireEvent.click(screen.getByText('common.cancel'));
+    expect(screen.getByText('avatar.crop.title')).toBeTruthy();
+    fireEvent.click(screen.getByText('avatar.crop.cancel'));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(onChange).not.toHaveBeenCalled();
   });
 
   it('图片加载失败时提示且不能保存', () => {
-    const { container } = render(<AvatarCropDialog file={new File(['x'], 'a.png', { type: 'image/png' })} onCancel={() => {}} onConfirm={() => {}} />);
+    const { container } = render(<AvatarCropDialog kind="employee" file={new File(['x'], 'a.png', { type: 'image/png' })} onCancel={() => {}} onConfirm={() => {}} />);
     fireEvent.error(document.body.querySelector('img')!);
-    expect(screen.getByText('avatarCrop.loadFailed')).toBeTruthy();
-    expect((screen.getByText('avatarCrop.save') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('avatar.crop.loadFailed')).toBeTruthy();
+    expect((screen.getByText('avatar.crop.save') as HTMLButtonElement).disabled).toBe(true);
     void container;
   });
 
+  it('取景框和头像同形：数字员工是圆角方形，成员是圆形', () => {
+    const file = new File(['x'], 'a.png', { type: 'image/png' });
+    const { unmount } = render(<AvatarCropDialog kind="employee" file={file} onCancel={() => {}} onConfirm={() => {}} />);
+    const frame = () => document.body.querySelector<HTMLElement>('[data-avatar-crop-view] > div:last-child')!;
+    expect(frame().style.borderRadius).toBe('53px');
+    unmount();
+    render(<AvatarCropDialog kind="member" file={file} onCancel={() => {}} onConfirm={() => {}} />);
+    expect(frame().style.borderRadius).toBe('9999px');
+  });
+
   it('非图片文件直接提示，不弹裁剪框', () => {
-    render(<AvatarPicker value="icon:bot" name="a" onChange={() => {}} />);
+    render(<AvatarControl kind="employee" library value="" name="a" onChange={() => {}} />);
     fireEvent.change(screen.getByTestId('avatar-file'), { target: { files: [new File(['x'], 'a.txt', { type: 'text/plain' })] } });
-    expect(screen.getByText('form.avatarNotImage')).toBeTruthy();
+    expect(screen.getByText('avatar.notImage')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

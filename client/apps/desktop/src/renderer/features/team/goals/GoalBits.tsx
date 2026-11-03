@@ -9,7 +9,8 @@ import { cn } from '@/lib/utils';
 import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
 import type { TeamStatus } from '../issues/types';
-import { ActorAvatar, OptionsPicker, PropertyButton, type PickerOption } from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
+import { OptionsPicker, PropertyButton, type PickerOption } from '../issues/pickers';
 import { GOAL_STATUS_LOOK, type GoalStatus, sparkPoints, useGoals } from './model';
 
 export function GoalStatusIcon({ status, className }: { status: GoalStatus; className?: string }) {

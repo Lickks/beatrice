@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 
 import { matchesPinyin } from '../employees/activity';
 import { DialogHeader } from '../issues/DialogHeader';
-import { ActorAvatar } from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
 import type { SpaceMember } from '../spaces/useSpace';
 import type { SquadMemberType, TeamEmployeeLite } from './squadData';
 
@@ -78,7 +78,7 @@ export function AddSquadMemberDialog({
             className={cn('flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-13 hover:bg-[var(--surface-hover)]',
               picked?.id === c.id && picked.type === c.type && 'bg-[var(--surface-hover)]')}
             onClick={() => setPicked(c)}>
-            <ActorAvatar name={c.name} type={c.type} id={c.id} className="h-5 w-5 text-10" />
+            <ActorAvatar name={c.name} type={c.type} id={c.id} size="sm" />
             <span className="truncate">{c.name}</span>
           </li>
         ))}

@@ -59,7 +59,8 @@ import { AttachmentCards, useAttachmentRemoval } from '../attachments';
 import { useIssueCatalog } from '../catalog';
 import { PriorityIcon, StatusIcon } from '../icons';
 import { displayMentions, TeamMarkdown } from '../mentions';
-import { ActorAvatar, useStatusLabel } from '../pickers';
+import { ActorAvatar } from '../../avatar/ActorAvatar';
+import { useStatusLabel } from '../pickers';
 import type { ActivityEntry, TeamComment, TeamIssue, TeamRun, TeamSupplement, TimelineEntry } from '../types';
 import { CommentComposer } from './CommentComposer';
 import { LazyReplyComposer } from './LazyReplyComposer';
@@ -718,7 +719,7 @@ const CommentCard = memo(function CommentCard({
         )}
         data-comment-header
       >
-        <ActorAvatar type={comment.author_type} id={comment.author_id} name={name} working={working} hoverCard className="h-6 w-6 text-xs" />
+        <ActorAvatar type={comment.author_type} id={comment.author_id} name={name} working={working} hoverCard size="md" />
         <span className="min-w-0 truncate text-14 font-medium text-[var(--text-primary)]">{name}</span>
         {kind === 'progress_update' && (
           <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1 text-[var(--text-secondary)]">{t('comment.progress')}</span>
@@ -1079,7 +1080,7 @@ const Thread = memo(function Thread({
                     id={catalog.me?.user_id}
                     name={catalog.me?.display_name || catalog.me?.username || ''}
                     hoverCard
-                    className="mt-1 h-6 w-6 text-xs"
+                    size="md" className="mt-1"
                   />
                   <div className="min-w-0 flex-1">
                     <LazyReplyComposer

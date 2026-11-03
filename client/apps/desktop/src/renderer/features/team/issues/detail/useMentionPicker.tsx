@@ -20,7 +20,8 @@ import { recentIssues } from '../../search/recentIssues';
 import { useIssueCatalog } from '../catalog';
 import { StatusIcon } from '../icons';
 import { mentionMarkdown, mentionText } from '../mentions';
-import { ActorAvatar, squadBlocked } from '../pickers';
+import { ActorAvatar } from '../../avatar/ActorAvatar';
+import { squadBlocked } from '../pickers';
 import type { TeamIssue } from '../types';
 import {
   isClosedIssue,

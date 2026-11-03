@@ -143,7 +143,6 @@
   },
   "errors": {
     "generic": "エラーが発生しました。もう一度お試しください。",
-    "avatar": "この画像を読み込めませんでした。",
     "team_squad_name_required": "名前は必須です。",
     "team_squad_leader_required": "リーダーを選択してください。",
     "team_squad_employee_invalid": "このデジタル社員は利用できません（アーカイブ済み、またはこのチームスペースに属していません）。",

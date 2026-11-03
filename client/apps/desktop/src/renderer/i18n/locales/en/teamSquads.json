@@ -144,7 +144,6 @@
   },
   "errors": {
     "generic": "Something went wrong. Please try again.",
-    "avatar": "Couldn't read that image.",
     "team_squad_name_required": "Name is required.",
     "team_squad_leader_required": "Choose a leader.",
     "team_squad_employee_invalid": "That digital employee is unavailable (archived or not in this team space).",

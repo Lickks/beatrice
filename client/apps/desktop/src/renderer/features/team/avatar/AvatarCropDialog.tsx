@@ -1,6 +1,6 @@
 /**
- * 员工头像裁剪（照 Multica AvatarCropDialog）：选完图片弹出，图片在固定的圆形取景框下拖动、缩放，
- * 取景框外压暗；保存时按取景框截出正方形、缩到 128px（和小队头像同一档）存成 data URL，所以任意大小的图片都能用。
+ * 头像裁剪（照 Multica AvatarCropDialog）：选完图片弹出，图片在取景框下拖动、缩放，取景框和最终头像同形，框外压暗；
+ * 保存时按取景框截出正方形、缩到 256px 存成 WebP data URL，所以任意大小的图片都能用。
  * 没装 react-easy-crop，拖动 / 缩放自己写（pointer 事件 + canvas）；不做旋转。
  */
 import * as Dialog from '@radix-ui/react-dialog';
@@ -12,10 +12,11 @@ import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 
 import { DialogHeader } from '../issues/DialogHeader';
+import { avatarRadius, type AvatarKind } from './Avatar';
 
-/** 取景框边长（px）和输出边长（与 SquadAvatar.readAvatarFile 的 128px 一致） */
+/** 取景框边长（px）和输出边长（2xl 档在高分屏上看大图也够清楚） */
 const VIEW = 240;
-const OUTPUT = 128;
+const OUTPUT = 256;
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 3;
 
@@ -38,16 +39,18 @@ export function cropRect(offset: { x: number; y: number }, size: { w: number; h:
 }
 
 export function AvatarCropDialog({
+  kind,
   file,
   onCancel,
   onConfirm,
 }: {
+  kind: AvatarKind;
   /** 选中的图片；null 时不显示 */
   file: File | null;
   onCancel: () => void;
   onConfirm: (dataUrl: string) => void;
 }) {
-  const { t } = useTranslation('teamEmployees');
+  const { t } = useTranslation('team');
   const [url, setUrl] = useState<string | null>(null);
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const [zoom, setZoom] = useState(MIN_ZOOM);
@@ -89,7 +92,7 @@ export function AvatarCropDialog({
     canvas.width = OUTPUT;
     canvas.height = OUTPUT;
     canvas.getContext('2d')?.drawImage(img, sx, sy, side, side, 0, 0, OUTPUT, OUTPUT);
-    onConfirm(canvas.toDataURL('image/png'));
+    onConfirm(canvas.toDataURL('image/webp', 0.9));
   };
 
   const scale = size ? (VIEW / Math.min(size.w, size.h)) * zoom : 1;
@@ -102,7 +105,7 @@ export function AvatarCropDialog({
           style={WINDOW_NO_DRAG_STYLE}
           aria-describedby={undefined}
         >
-          <DialogHeader title={t('avatarCrop.title')} />
+          <DialogHeader title={t('avatar.crop.title')} />
           <div className="flex flex-col items-center gap-4 px-6 pb-2 pt-2">
             <div
               data-avatar-crop-view
@@ -115,7 +118,7 @@ export function AvatarCropDialog({
             >
               {failed ? (
                 <p className="absolute inset-0 flex items-center justify-center px-4 text-center text-13 text-[var(--error-fg)]">
-                  {t('avatarCrop.loadFailed')}
+                  {t('avatar.crop.loadFailed')}
                 </p>
               ) : (
                 url && (
@@ -140,13 +143,13 @@ export function AvatarCropDialog({
                   />
                 )
               )}
-              {/* 圆形取景框：框外压暗 */}
-              <div className="pointer-events-none absolute inset-0 rounded-full shadow-[0_0_0_999px_rgba(0,0,0,0.45)]" />
+              {/* 取景框和头像同形（人是圆、AI 是圆角方形），框外压暗 */}
+              <div className="pointer-events-none absolute inset-0 shadow-[0_0_0_999px_rgba(0,0,0,0.45)]" style={{ borderRadius: avatarRadius(kind, VIEW) }} />
             </div>
             <div className="flex w-full items-center gap-2">
               <button
                 type="button"
-                aria-label={t('avatarCrop.zoomOut')}
+                aria-label={t('avatar.crop.zoomOut')}
                 disabled={!size || zoom <= MIN_ZOOM}
                 onClick={() => changeZoom(zoom - 0.1)}
                 className="flex size-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
@@ -155,7 +158,7 @@ export function AvatarCropDialog({
               </button>
               <input
                 type="range"
-                aria-label={t('avatarCrop.zoom')}
+                aria-label={t('avatar.crop.zoom')}
                 min={MIN_ZOOM}
                 max={MAX_ZOOM}
                 step={0.01}
@@ -166,7 +169,7 @@ export function AvatarCropDialog({
               />
               <button
                 type="button"
-                aria-label={t('avatarCrop.zoomIn')}
+                aria-label={t('avatar.crop.zoomIn')}
                 disabled={!size || zoom >= MAX_ZOOM}
                 onClick={() => changeZoom(zoom + 0.1)}
                 className="flex size-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
@@ -177,10 +180,10 @@ export function AvatarCropDialog({
           </div>
           <footer className="flex justify-end gap-2 px-6 pb-5 pt-2">
             <Button type="button" variant="secondary" size="md" compact onClick={onCancel}>
-              {t('common.cancel')}
+              {t('avatar.crop.cancel')}
             </Button>
             <Button type="button" variant="cta" size="md" compact disabled={!size || failed} onClick={save}>
-              {t('avatarCrop.save')}
+              {t('avatar.crop.save')}
             </Button>
           </footer>
         </Dialog.Content>

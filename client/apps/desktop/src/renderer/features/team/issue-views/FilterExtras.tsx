@@ -13,7 +13,8 @@ import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
 import { useIssueCatalog } from '../issues/catalog';
-import { ActorAvatar, useStatusLabel, useSubmenu } from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
+import { useStatusLabel, useSubmenu } from '../issues/pickers';
 import type { PropertyType, TeamIssue, TeamProperty, TeamRun } from '../issues/types';
 import type { PropertyFilterOp, PropertyFilterValue } from '../issues/useIssues';
 import { runErrorDetail } from '../projects/model';
@@ -521,7 +522,7 @@ export function RunsChip({
               <button key={row.issue.id} type="button" className={ROW} data-run-row="working" onClick={() => onOpenIssue(row.issue)}>
                 <span className="flex shrink-0 -space-x-1" aria-hidden>
                   {row.employees.slice(0, 2).map((e) => (
-                    <ActorAvatar key={e.id} name={e.name} type="employee" id={e.id} className="h-5 w-5 text-[11px] ring-1 ring-[var(--surface-elevated)]" />
+                    <ActorAvatar key={e.id} name={e.name} type="employee" id={e.id} size="sm" className="ring-1 ring-[var(--surface-elevated)]" />
                   ))}
                 </span>
                 <span className="max-w-[8em] shrink-0 truncate text-xs font-medium">{row.employees.map((e) => e.name).join('、')}</span>

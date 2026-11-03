@@ -66,8 +66,9 @@ import { TeamPage } from '../components/TeamPage';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { autopilotDetailOptions, autopilotKeys, autopilotRunsOptions } from '../query/pageQueries';
-import { ActorAvatar, OptionsPicker } from '../issues/pickers';
-import { MemberFace } from '../members/MemberBits';
+import { ActorAvatar } from '../avatar/ActorAvatar';
+import { OptionsPicker } from '../issues/pickers';
+import { Avatar } from '../avatar/Avatar';
 import type { SpaceMember } from '../employees/types';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import type { TeamRun } from '../issues/types';
@@ -111,7 +112,7 @@ function Prop({ label, children }: { label: string; children: ReactNode }) {
 function PersonChip({ userId, name, members, note }: { userId: string; name: string; members: SpaceMember[]; note?: string }) {
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
-      <MemberFace avatar={members.find((m) => m.user_id === userId)?.avatar} name={name} className="h-5 w-5 text-10" />
+      <Avatar kind="member" avatar={members.find((m) => m.user_id === userId)?.avatar} name={name} size="sm" />
       <span className="truncate">{note ?? name}</span>
     </span>
   );

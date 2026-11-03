@@ -44,8 +44,9 @@ import { resolveIssueRef } from '../issues/detail/CommentComposer';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { useMentionPicker } from '../issues/detail/useMentionPicker';
 import { DIALOG_ICON_BUTTON } from '../issues/DialogHeader';
-import { ActorAvatar, OptionsPicker } from '../issues/pickers';
-import { EmployeeAvatar } from '../employees/EmployeeAvatar';
+import { ActorAvatar } from '../avatar/ActorAvatar';
+import { OptionsPicker } from '../issues/pickers';
+import { Avatar } from '../avatar/Avatar';
 import { teamQueryClient } from '../query/client';
 import { projectListOptions, squadListOptions } from '../query/queries';
 import type { SpaceMember } from '../spaces/useSpace';
@@ -353,7 +354,7 @@ export function AutopilotDialog({
   const assigneeName = aType === 'squad'
     ? data.squads.find((s) => s.id === aId)?.name
     : data.employees.find((e) => e.id === aId)?.name ?? (editing ? editing.assignee_name : undefined);
-  const employeeAvatar = (e: TeamEmployeeLite) => <EmployeeAvatar avatar={e.avatar || ''} name={e.name} size={16} />;
+  const employeeAvatar = (e: TeamEmployeeLite) => <Avatar kind="employee" avatar={e.avatar || ''} name={e.name} size="xs" />;
   const assigneeOptions = [
     ...invocable.map((e) => ({ value: `employee:${e.id}`, label: e.name, group: t('dialog.employees'), icon: employeeAvatar(e) })),
     ...data.squads.map((s) => ({ value: `squad:${s.id}`, label: s.name, group: t('dialog.squads'),

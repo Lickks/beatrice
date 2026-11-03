@@ -166,6 +166,6 @@ test(acc.case('D-1282', 'Ctrl+K 搜索：任务描述里命中的词在结果里
   for (const text of await marks.allInnerTexts()) assert.equal(text.toLowerCase(), word.toLowerCase(), `标黄的不是命中词：${text}`);
   assert.equal(await row.locator('svg.lucide-file-text').count(), 1, '描述片段前没有文档图标');
   assert.equal(await row.locator('svg.lucide-message-square').count(), 1, '评论片段前没有评论图标');
-  assert.equal(await row.locator('.rounded-full').count(), 1, '任务行尾没有负责人头像');
+  assert.equal(await row.locator('[data-avatar="member"]').count(), 1, '任务行尾没有负责人头像');
   assert.ok((await row.innerText()).replace(/\s+/g, '').includes(`${word}title`), '加了高亮后任务标题的文字被拆坏了');
 });

@@ -4,7 +4,7 @@
  */
 import { useTranslation } from 'react-i18next';
 
-import { ActorAvatar } from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
 import { useIssueStatuses } from './useIssueStatuses';
 
 export function CreateHandoffHint({ spaceId, projectId, status }: { spaceId: string; projectId: string | null; status: string }) {

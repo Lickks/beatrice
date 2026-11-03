@@ -22,7 +22,7 @@ import { cn } from '@/lib/utils';
 import { useContextMenu } from '../components/contextMenu';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
-import { EmployeeAvatar } from '../employees/EmployeeAvatar';
+import { Avatar } from '../avatar/Avatar';
 import { ACCESS_LEVELS, AccessBadge, EmployeeMenu, FilterMenu, WORKLOAD_DOT, WorkloadBadge, useEmployeeActions } from '../employees/EmployeeBits';
 import {
   COLUMN_KEYS,
@@ -44,7 +44,7 @@ import { EmployeeBatchBar, ListDisplayMenu, MultiFilterMenu, Sparkline } from '.
 import { ENGINE_LABEL, ENGINES, workloadOf, type Access, type Engine, type TeamEmployee } from '../employees/types';
 import { useEmployees, useSpaceMembers } from '../employees/useEmployees';
 import { EmptyState } from '../inbox/EmptyState';
-import { EmployeeHoverCard, MemberFace } from '../members/MemberBits';
+import { EmployeeHoverCard } from '../members/MemberBits';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { CreateEmployeePage } from './CreateEmployeePage';
 
@@ -245,7 +245,7 @@ function EmployeeList() {
       case 'owner':
         return (
           <span className="flex min-w-0 items-center gap-1.5">
-            <MemberFace avatar={members.find((m) => m.user_id === e.owner_id)?.avatar} name={e.owner_name} className="h-4 w-4 text-10" />
+            <Avatar kind="member" avatar={members.find((m) => m.user_id === e.owner_id)?.avatar} name={e.owner_name} size="xs" />
             <span className="truncate text-xs text-[var(--text-secondary)]" title={e.owner_name}>
               {e.owner_name}
             </span>
@@ -401,7 +401,7 @@ function EmployeeList() {
                         {/* 状态点在头像右下角（照 Multica showStatusDot）；已归档的头像置灰、没有状态点 */}
                         <span className="relative inline-flex shrink-0">
                           <span className={cn('inline-flex', e.archived_at && 'opacity-50 grayscale')}>
-                            <EmployeeAvatar avatar={e.avatar} name={e.name} />
+                            <Avatar size="lg" kind="employee" avatar={e.avatar} name={e.name} />
                           </span>
                           {!e.archived_at && (
                             <span

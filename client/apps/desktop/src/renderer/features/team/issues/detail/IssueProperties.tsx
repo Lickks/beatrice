@@ -32,21 +32,8 @@ import { IssueFlowCard } from '../../workflows/IssueFlowCard';
 import { useIssueCatalog } from '../catalog';
 import { isOverdue } from '../DatePicker';
 import { PriorityIcon, StatusIcon } from '../icons';
-import {
-  ActorAvatar,
-  AssigneePicker,
-  type HandoffChoice,
-  DateChip,
-  DateField,
-  LabelChips,
-  LabelPicker,
-  PriorityPicker,
-  ProjectPicker,
-  PropertyButton,
-  PropertyEditor,
-  StageField,
-  StatusPicker,
-} from '../pickers';
+import { ActorAvatar } from '../../avatar/ActorAvatar';
+import { AssigneePicker, type HandoffChoice, DateChip, DateField, LabelChips, LabelPicker, PriorityPicker, ProjectPicker, PropertyButton, PropertyEditor, StageField, StatusPicker } from '../pickers';
 import type { TeamIssue, TeamRun } from '../types';
 import { isBlocked } from '../unblock';
 import { BlockedOnField } from './BlockedOn';

@@ -28,7 +28,7 @@ import { TeamTip } from '../components/TeamTip';
 import { timezoneOffset } from '../autopilots/autopilotData';
 import { LoadFailed, Skeleton } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
-import { EmployeeAvatar } from '../employees/EmployeeAvatar';
+import { Avatar } from '../avatar/Avatar';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
@@ -366,7 +366,7 @@ function EmployeeName({ id, name, avatar, archived }: { id: string; name: string
           <Lock size={13} />
         </span>
       ) : (
-        <EmployeeAvatar avatar={avatar} name={name} size={24} />
+        <Avatar kind="employee" avatar={avatar} name={name} size="md" />
       )}
       <span className={cn('min-w-0 truncate', restricted && 'italic text-[var(--text-secondary)]')} title={label}>{label}</span>
       {archived && <span className="shrink-0 text-11 text-[var(--text-tertiary)]">{t('leaderboard.archived')}</span>}

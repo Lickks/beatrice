@@ -27,7 +27,7 @@ import { decodeTeamError } from '../api';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { DashedEmpty, PropertyGrid, PropertyRow } from '../components/PropertyRow';
 import { TeamPage } from '../components/TeamPage';
-import { EmployeeAvatar } from '../employees/EmployeeAvatar';
+import { ZoomableAvatar } from '../avatar/ZoomableAvatar';
 import { AccessBadge, EmployeeMenu, WorkloadBadge, useEmployeeActions } from '../employees/EmployeeBits';
 import { RevisionsTab } from '../employees/EmployeeRevisions';
 import { RunsOverview, RunsTab } from '../employees/EmployeeRuns';
@@ -205,7 +205,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
     >
       <header className="flex flex-wrap items-start gap-x-6 gap-y-3 px-6 pt-6">
         <div className="flex min-w-0 flex-1 basis-[420px] items-start gap-4">
-          <EmployeeAvatar avatar={employee.avatar} name={employee.name} size={52} />
+          <ZoomableAvatar kind="employee" avatar={employee.avatar} name={employee.name} />
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
               <h2 className="min-w-0 truncate text-20 font-semibold text-[var(--settings-section-title)]" title={employee.name}>

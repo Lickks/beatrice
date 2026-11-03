@@ -32,7 +32,7 @@ import { cn } from '@/lib/utils';
 import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError } from '../api';
 import { CommentEditor, EDITOR_DEBOUNCE_MS, type CommentEditorHandle } from '../comments/CommentEditor';
-import { EmployeeAvatar } from '../employees/EmployeeAvatar';
+import { Avatar } from '../avatar/Avatar';
 import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
 import {
   AttachmentPreviewLayer,
@@ -478,7 +478,7 @@ function EmployeePill({
       options={employees.map((e) => ({
         value: e.id,
         label: e.name,
-        icon: <EmployeeAvatar avatar={e.avatar} name={e.name} size={18} />,
+        icon: <Avatar kind="employee" avatar={e.avatar} name={e.name} size="sm" />,
         trailing: <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{ENGINE_LABEL[e.engine]}</span>,
       }))}
       selected={employeeId ? [employeeId] : []}
@@ -486,7 +486,7 @@ function EmployeePill({
       trigger={
         <TeamTip text={t('input.switchEmployee')}>
           <button type="button" className={EMPLOYEE_PILL} data-chat-employee-pill>
-            <EmployeeAvatar avatar={avatar} name={name} size={18} />
+            <Avatar kind="employee" avatar={avatar} name={name} size="sm" />
             <span className="min-w-0 max-w-[160px] truncate font-medium text-[var(--text-primary)]" title={name} data-chat-identity>
               {name}
             </span>

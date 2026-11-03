@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { useInRouterContext, useNavigate } from 'react-router-dom';
 
 import { teamPath } from '../nav';
-import { EmployeeAvatar } from './EmployeeAvatar';
+import { Avatar } from '../avatar/Avatar';
 import { WorkloadBadge } from './EmployeeBits';
 import {
   employeeApi,
@@ -69,7 +69,7 @@ export function EmployeeProfileCard({ employeeId }: { employeeId: string }) {
   return (
     <div className="group flex flex-col gap-3 text-left" data-hover-card="employee">
       <div className="flex items-start gap-3">
-        <EmployeeAvatar avatar={emp.avatar} name={emp.name} size={40} />
+        <Avatar kind="employee" avatar={emp.avatar} name={emp.name} size="xl" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className="truncate text-13 font-semibold text-[var(--text-primary)]">

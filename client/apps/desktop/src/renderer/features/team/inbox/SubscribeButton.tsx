@@ -24,7 +24,7 @@ import { teamQueryClient } from '../query/client';
 import { issueChildrenOptions, issueDetailKeys, issueSubscribersOptions } from '../query/issueDetail';
 import { employeeListOptions } from '../query/queries';
 import { useSpace } from '../spaces/useSpace';
-import { ActorAvatar } from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
 
 export interface IssueSubscriber {
   issue_id: string;
@@ -145,7 +145,7 @@ export function SubscribeButton({
         >
           {on && <Check size={11} strokeWidth={3} />}
         </span>
-        <ActorAvatar type={type} id={id} name={name} working={working?.has(id)} className="h-5 w-5 text-10" />
+        <ActorAvatar type={type} id={id} name={name} working={working?.has(id)} size="sm" />
         <span className="min-w-0 flex-1 truncate">{name}</span>
       </button>
     );
@@ -207,7 +207,7 @@ export function SubscribeButton({
                     id={s.user_id}
                     name={s.name}
                     working={working?.has(s.user_id)}
-                    className="h-6 w-6 text-11 ring-2 ring-[var(--surface-elevated,var(--background))]"
+                    size="md" className="ring-2 ring-[var(--surface-elevated,var(--background))]"
                   />
                 ))}
                 {subscribers.length > 4 && (

@@ -50,20 +50,8 @@ import { TeamTip } from '../components/TeamTip';
 import { DIALOG_ICON_BUTTON, DialogHeader } from './DialogHeader';
 import { hasWords, issueDrafts, manualWords, type SpaceDraft } from './draftStore';
 import { PriorityIcon, StatusIcon } from './icons';
-import {
-  ActorAvatar,
-  AssigneePicker,
-  DateChip,
-  LabelPicker,
-  OptionsPicker,
-  PriorityPicker,
-  ProjectPicker,
-  PropertyButton,
-  squadBlocked,
-  StageField,
-  StatusPicker,
-  useStatusLabel,
-} from './pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
+import { AssigneePicker, DateChip, LabelPicker, OptionsPicker, PriorityPicker, ProjectPicker, PropertyButton, squadBlocked, StageField, StatusPicker, useStatusLabel } from './pickers';
 import type { ActorType, IssuePriority, SourceContextPreview, TeamIssue } from './types';
 import { useIssues } from './useIssues';
 

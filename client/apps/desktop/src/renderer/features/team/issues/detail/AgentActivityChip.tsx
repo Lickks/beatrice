@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 
 import { HoverCard } from '../../components/HoverCard';
 import { ShimmerText } from '../../components/motion';
-import { ActorAvatar } from '../pickers';
+import { ActorAvatar } from '../../avatar/ActorAvatar';
 import { isActiveRun, type TeamRun } from '../types';
 import { EXECUTION_LOG_ID, runElapsedMs, useNow } from './runTime';
 

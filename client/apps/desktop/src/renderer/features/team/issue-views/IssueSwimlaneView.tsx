@@ -21,7 +21,7 @@ import { cn } from '@/lib/utils';
 
 import { useIssueCatalog } from '../issues/catalog';
 import { IssueBoardView } from '../issues/IssueViews';
-import { ActorAvatar } from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
 import type { TeamIssue, TeamStatus } from '../issues/types';
 import type { CardDisplay } from '../issues/IssueViews';
 import { EMPTY_VIRTUOSO_COMPONENTS, useIssueScrollParent, VIRTUOSO_SEED_COUNT, VirtuosoSeed } from '../issues/virtual';

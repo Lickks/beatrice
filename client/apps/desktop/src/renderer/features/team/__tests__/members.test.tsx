@@ -37,7 +37,7 @@ vi.mock('../issues/CreateIssueDialog', () => ({
 }));
 
 import { IssueCatalogProvider } from '../issues/catalog';
-import { ActorAvatar } from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
 import { MemberHoverCard } from '../members/MemberBits';
 import { MemberDetailPage } from '../pages/MemberDetailPage';
 import { filterMembers, TeamSearch } from '../search/TeamSearch';

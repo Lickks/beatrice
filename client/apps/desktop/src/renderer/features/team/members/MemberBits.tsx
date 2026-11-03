@@ -13,7 +13,7 @@ import { useInRouterContext, useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 
 import { HoverCard } from '../components/HoverCard';
-import { EmployeeAvatar } from '../employees/EmployeeAvatar';
+import { Avatar } from '../avatar/Avatar';
 import { EmployeeProfileCard } from '../employees/EmployeeProfileCard';
 import { useIssueCatalog } from '../issues/catalog';
 import type { TeamMember } from '../issues/types';
@@ -27,36 +27,6 @@ export const memberPath = (spaceId: string, userId: string) =>
 /** 头像在这些控件里时，点击归外层控件（照 Multica PROFILE_LINK_CONTROL_SELECTOR） */
 const CONTROL_SELECTOR =
   'button, [role^="menuitem"], [role="option"], [role="tab"], [role="link"], [role="combobox"]';
-
-/** 圆形头像：有 Server 上的头像就用图，没有用名字首字 */
-export function MemberFace({
-  avatar,
-  name,
-  className,
-}: {
-  avatar?: string;
-  name: string;
-  className?: string;
-}) {
-  return avatar?.startsWith('data:image/') ? (
-    <img
-      src={avatar}
-      alt=""
-      aria-hidden
-      className={cn('shrink-0 rounded-full object-cover', className)}
-    />
-  ) : (
-    <span
-      aria-hidden
-      className={cn(
-        'flex shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] font-medium text-[var(--text-secondary)]',
-        className,
-      )}
-    >
-      {(name || '?').slice(0, 1).toUpperCase()}
-    </span>
-  );
-}
 
 export function MemberLink({ userId, children }: { userId: string; children: ReactNode }) {
   // 没有路由（单测、路由外的弹层）就只是头像
@@ -197,7 +167,7 @@ export function MemberProfileCard({ userId }: { userId: string }) {
   return (
     <div className="flex flex-col gap-3 text-left" data-hover-card="member">
       <div className="flex items-center gap-3">
-        <MemberFace avatar={member.avatar} name={name} className="h-10 w-10 text-15" />
+        <Avatar kind="member" avatar={member.avatar} name={name} size="xl" />
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <span className="truncate text-13 font-semibold text-[var(--text-primary)]">{name}</span>
           <RoleBadge role={member.role} className="px-1.5 text-11" />
@@ -235,7 +205,7 @@ type Owned = ReturnType<typeof useOwnedEmployees>[number];
 function OwnedEmployeeBody({ employee }: { employee: Owned }) {
   return (
     <>
-      <EmployeeAvatar avatar={employee.avatar} name={employee.name} size={18} />
+      <Avatar kind="employee" avatar={employee.avatar} name={employee.name} size="sm" />
       <span className="min-w-0 flex-1">
         <span className="block truncate font-medium text-[var(--text-primary)]">
           {employee.name}

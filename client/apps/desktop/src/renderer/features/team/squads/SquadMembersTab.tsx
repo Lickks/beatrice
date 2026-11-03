@@ -19,7 +19,7 @@ import { TeamTip } from '../components/TeamTip';
 import { useContextMenu } from '../components/contextMenu';
 import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
-import { ActorAvatar } from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
 import { revealBottom } from '../components/scrollFollow';
 import { teamPath } from '../nav';
 import type { SpaceMember } from '../spaces/useSpace';
@@ -154,7 +154,7 @@ export function SquadMembersTab({
               } : undefined}
               className="group flex items-start gap-3 rounded-lg border border-[var(--settings-theme-card-border)] p-3">
               <ActorAvatar name={m.name} type={m.member_type} id={m.member_id} hoverCard working={st?.status === 'working'}
-                className="h-8 w-8 text-12" />
+                size="lg" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   {isEmployee ? (

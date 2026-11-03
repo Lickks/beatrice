@@ -18,7 +18,7 @@ import { teamQueryClient } from '../../query/client';
 import { issueDuplicatesOptions, type IssueDuplicates } from '../../query/issueDetail';
 import { useIssueCatalog } from '../catalog';
 import { StatusIcon } from '../icons';
-import { ActorAvatar } from '../pickers';
+import { ActorAvatar } from '../../avatar/ActorAvatar';
 import type { TeamIssue } from '../types';
 import { IssueSearchList } from './IssueSearchList';
 import { SidebarSectionHeader } from './SidebarSectionHeader';

@@ -11,7 +11,8 @@ import { cn } from '@/lib/utils';
 import { TeamTip } from '../components/TeamTip';
 import { DeferredPopup } from '../components/DeferredPopup';
 import { PriorityIcon, StatusIcon } from '../issues/icons';
-import { ActorAvatar, OptionsPicker, type PickerOption, PropertyButton } from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
+import { OptionsPicker, type PickerOption, PropertyButton } from '../issues/pickers';
 import type { StatusCategory } from '../issues/types';
 import { type Actor, PROJECT_PRIORITIES, PROJECT_STATUSES, type ProjectPriority, type ProjectStatus } from './model';
 

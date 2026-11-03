@@ -29,7 +29,7 @@ import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { DraftChat } from '../employees/DraftChat';
 import { DraftExamples, useElapsedSeconds } from '../employees/DraftExamples';
-import { randomAvatar } from '../employees/EmployeeAvatar';
+import { randomPresetValue } from '../avatar/library';
 import {
   EmployeeForm,
   EngineSwitch,
@@ -86,7 +86,7 @@ export function CreateEmployeePage() {
   // 地址里的 ?duplicate=<id>：复制模式，直接进表单
   const duplicateId = new URLSearchParams(location.search).get('duplicate');
   const [step, setStep] = useState<Step>(duplicateId ? 'form' : 'choose');
-  const [draft, setDraft] = useState<EmployeeDraft>(() => ({ ...EMPTY_DRAFT, avatar: randomAvatar() }));
+  const [draft, setDraft] = useState<EmployeeDraft>(() => ({ ...EMPTY_DRAFT, avatar: randomPresetValue() }));
   const [idea, setIdea] = useState('');
   const [ideaEngine, setIdeaEngine] = useState<Engine>('claude');
   const [busy, setBusy] = useState(false);

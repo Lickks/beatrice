@@ -124,7 +124,7 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
       Multica 认的旧容器是 `mcp`。
 29. **名字和头像**：照 Multica PATCH /api/me 由本人改，存 Server，团队空间里所有真人头像都用它、没设才用首字母。差别：
     - 头像存成 `users.avatar` 里的 data URL（客户端裁成 128 像素正方形，Server 限 256 KB、只收图片），Multica 先传文件存储、存 URL。接口是 `PATCH /team/v1/me/profile`，和「关于你」/ 时区的 `/team/v1/me` 分开：Solo 也用它。
-    - 入口是应用设置「通用」顶部的资料卡（Solo、Team 共用，Multica 在账号设置），Team 设置「个人 → 个人资料」第一行照 Multica 原地改：名字输入框失焦 / 回车就存，点头像选图就存，有自定义头像时旁边有「恢复默认头像」，写的是同一份资料。
+    - 入口是应用设置「通用」顶部的资料卡（Solo、Team 共用，Multica 在账号设置），Team 设置「个人 → 个人资料」第一行照 Multica 原地改：名字输入框失焦 / 回车就存，点头像打开头像弹层（见第 43 条），「上传图片」选图就存，有自定义头像时弹层里有「恢复默认」，写的是同一份资料。
     - Server 连不上时先存本机、提示一句，下次打开 Beatrice 自动补写；每次启动 / 登录和 Server 对一次账（Multica 是网页，没有本机这份）。
     - 改了给本人所在的每个团队空间推 `member:updated`，名册和头像跟着刷新（Multica 改资料不推，只在改角色时推）。
     - 管理端照旧能改显示名；本人这边下次启动 / 登录时跟过来。
@@ -199,7 +199,7 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
     - **不做**：Multica CLI 里与本机运行时有关的（`runtime`、`--runtime-id`、`--daemon-id`、`--local-path`）、登录与配置
       （`auth`、`login`、`setup`、`config`、`update`、`version`、`workspace switch`），以及 `skill import --file`（文件在 CLI
       所在机器上，Solo 会话里用 `attachment_upload` 加 `skill_create` 组合）。
-41. **内置团队助手 Beatrice（Multica 的 Mika）。** 照 Mika：每个团队空间最多一个，靠 `team_employees.system_key='beatrice'` 认、
+41. **内置团队助手 Amadeus（Multica 的 Mika）。** 照 Mika：每个团队空间最多一个，靠 `team_employees.system_key='beatrice'` 认、
     改名不影响；产品提示词随 Server 发版（`awb_cp/team/builtin/beatrice.md`，行为照 Mika 的 INSTRUCTIONS：聊天里只理解意图、出方案、
     协调，要动手的活建任务派出去，建员工 / 小队 / 自动化和外部、花钱、权限、破坏性操作先给预览等确认），空间自己写的 instructions
     接在后面当「团队空间说明」；按需建（「有就返回、没有才建」，并发只建一个），建的人是所有者、落在他的归属节点，用量记在 Beatrice
@@ -260,6 +260,12 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
     - **权限与模型仍由员工配置决定。** Team 对话没有 Solo 的权限卡和对话内模型选择器：Claude Code
       用 `bypassPermissions`，Codex 用完全访问；引擎与模型从员工配置读取。
       原始事件、投影、文件票、命令及命令状态均遵守私人对话鉴权，不因空间管理或员工管理权限开放。
+43. **头像体系：AI 是圆角方形，数字员工用头像库，不做 emoji。** Multica 所有头像一律圆形（`ActorAvatar` 把形状写成不变量），智能体 / 小队 / 工作区可以选 emoji。这里（`features/team/avatar/`）：
+    - **形状表示身份**：成员是圆形；数字员工、小队、系统是圆角方形，圆角取边长的 22%，各档尺寸同一个形。原因是头像库的图人物偏左、按方形构图，套圆框会裁掉左边的头发、右侧只剩留白。
+    - **尺寸档位照 Multica**：xs 16 / sm 20 / md 24 / lg 32 / xl 40 / 2xl 56，调用点写档位不写像素；整个 Team 只有 `Avatar` 一处画头像。
+    - **头像库替代 emoji，只给数字员工**：`assets/avatars/<系列>/<序号>-<名字>.webp`，一个文件夹一个系列（页签），存 `preset:<系列>/<名字>`；没设头像按名字取一张。小队、个人资料只能上传。
+    - **编辑弹层多一个大预览**：照 Multica AvatarUploadControl 点头像开弹层，顶部预览鼠标停着的那张，点击才选中。员工、小队上传在客户端裁成 256px WebP，取景框和头像同形；个人资料仍走主进程选图上传（第 29 条）。
+    - **详情页主头像能看大图**：有图时点开显示 256px（Multica 没有）。
 
 ### 五、额度
 

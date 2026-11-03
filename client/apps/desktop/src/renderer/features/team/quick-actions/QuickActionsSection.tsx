@@ -13,7 +13,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
-import { ActorAvatar } from '../inbox/ActorAvatar';
+import { ActorAvatar } from '../avatar/ActorAvatar';
 import { revealTimelineEnd } from '../issues/detail/reveal';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import {

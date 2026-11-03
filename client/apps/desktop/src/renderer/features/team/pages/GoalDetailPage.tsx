@@ -51,7 +51,8 @@ import {
 } from '../goals/model';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
-import { ActorAvatar, useStatusLabel } from '../issues/pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
+import { useStatusLabel } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { goalDetailOptions, goalKeys } from '../query/pageQueries';

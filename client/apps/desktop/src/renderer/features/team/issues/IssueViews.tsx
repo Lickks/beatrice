@@ -43,7 +43,8 @@ import {
   type DropResult,
   type DndGroup,
 } from './issueDnd';
-import { ActorAvatar, AssigneePicker, LabelChips, LabelDot, PriorityPicker, useStatusLabel } from './pickers';
+import { ActorAvatar } from '../avatar/ActorAvatar';
+import { AssigneePicker, LabelChips, LabelDot, PriorityPicker, useStatusLabel } from './pickers';
 import type { TeamIssue, TeamProperty, TeamRun, TeamStatus } from './types';
 import { activityState, GROUP_PAGE, type GroupPaging, type RunningRun } from './useIssues';
 import { useBoardDragPan } from './useBoardDragPan';
@@ -187,7 +188,7 @@ export function WorkingBadge({ names, runs }: { names?: string[]; runs?: Running
               const state = activityState(r);
               return (
                 <li key={i} className="flex items-center gap-2" data-run-state={state ?? undefined}>
-                  <ActorAvatar name={r.employee_name} type="employee" className="h-5 w-5 text-[11px]" />
+                  <ActorAvatar name={r.employee_name} type="employee" size="sm" />
                   <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">{r.employee_name}</span>
                   <span className={state === 'running' ? 'text-[var(--warning-accent)]' : 'text-[var(--text-tertiary)]'}>
                     {state === 'queued' ? t('activity.queued') : t('activity.running')}
@@ -787,7 +788,7 @@ export const IssueRow = memo(function IssueRow({
         {card.assignee && !hideAssignee && (
           <span className="flex w-5 shrink-0 justify-end" title={assignee || undefined}>
             {issue.assignee_type && (
-              <ActorAvatar name={assignee} type={issue.assignee_type} id={issue.assignee_id} hoverCard className="h-5 w-5 text-[11px]" />
+              <ActorAvatar name={assignee} type={issue.assignee_type} id={issue.assignee_id} hoverCard size="sm" />
             )}
           </span>
         )}
@@ -849,7 +850,7 @@ export function groupColumns(
         order: type ? (ASSIGNEE_ORDER[type] ?? 3) : 3,
         header: (
           <>
-            {type && <ActorAvatar name={name} type={type} className="h-4 w-4 text-[10px]" />}
+            {type && <ActorAvatar name={name} type={type} size="xs" />}
             {name}
           </>
         ),
@@ -1628,7 +1629,7 @@ const IssueCard = memo(function IssueCard({
           <AssigneeSlot issue={issue} onEdit={onEdit}>
             {assignee ? (
               <>
-                <ActorAvatar name={assignee.name} type={assignee.type} id={assignee.id} hoverCard className="h-5 w-5 text-[11px]" />
+                <ActorAvatar name={assignee.name} type={assignee.type} id={assignee.id} hoverCard size="sm" />
                 <span className="min-w-[4em] flex-1 basis-0 truncate leading-5">{assignee.name}</span>
               </>
             ) : (
