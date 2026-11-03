@@ -85,6 +85,7 @@ export interface OrcaLifecycleDeps {
   dispatchWorkerTask(params: {
     targetSessionId: string;
     message: string;
+    imagePaths?: string[];
     dispatchMeta: {
       source: string;
       context: string;
@@ -182,6 +183,7 @@ export function createOrcaLifecycleService(deps: OrcaLifecycleDeps): OrcaLifecyc
   async function dispatchInitialTask(params: {
     workerSessionId: string;
     message: string | undefined;
+    imagePaths?: string[];
     context: string;
   }, assertCurrent?: () => Promise<void>): Promise<DispatchWorkerTaskResult | undefined> {
     if (!params.message) return undefined;
@@ -190,6 +192,7 @@ export function createOrcaLifecycleService(deps: OrcaLifecycleDeps): OrcaLifecyc
       const request = {
         targetSessionId: params.workerSessionId,
         message: params.message,
+        ...(params.imagePaths ? { imagePaths: params.imagePaths } : {}),
         dispatchMeta: {
           source: dispatchSource,
           context: params.context,
@@ -220,6 +223,10 @@ export function createOrcaLifecycleService(deps: OrcaLifecycleDeps): OrcaLifecyc
       await assertCurrent?.();
       if (!team) return { ok: false, errorCode: 'NOT_FOUND', message: 'no active team for this lead' };
       const initialTask = hasNonEmptyInitialTask(params.initialTask) ? params.initialTask : undefined;
+      // 图片只能随首条任务发送;没有任务时显式报错,不静默丢图。
+      if (params.initialTaskImages?.length && !initialTask) {
+        return { ok: false, errorCode: 'INVALID_ARGS', message: 'initial task images require a non-empty initial_task' };
+      }
       const request = { ...params, teamId: team.id, workerPermissionMode: workerPermissionModeForCreate(params.workerPermissionMode) };
       const result = await (assertCurrent ? deps.createWorkerInTeam(request, assertCurrent) : deps.createWorkerInTeam(request));
       if (!result.ok) return result;
@@ -227,6 +234,7 @@ export function createOrcaLifecycleService(deps: OrcaLifecycleDeps): OrcaLifecyc
       await assertCurrent?.();
       const dispatchResult = initialTask
         ? await dispatchInitialTask({ workerSessionId: created.workerSessionId, message: initialTask,
+            ...(params.initialTaskImages?.length ? { imagePaths: params.initialTaskImages } : {}),
             context: `create_worker/${created.workerSessionId}/initial_task` }, assertCurrent)
         : undefined;
       if (!initialTask) {

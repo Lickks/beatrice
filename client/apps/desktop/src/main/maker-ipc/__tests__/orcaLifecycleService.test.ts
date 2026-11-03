@@ -365,6 +365,53 @@ describe('OrcaLifecycleService', () => {
     ]);
   });
 
+  it('forwards create_worker initial task images to the first dispatch', async () => {
+    const { deps, service } = createDeps({
+      getActiveTeamByLead: vi.fn(async () => activeTeam()),
+    });
+
+    await expect(
+      service.createWorker({
+        leadSessionId: 'lead-1',
+        role: 'reviewer',
+        agent: 'codex' as AgentKind,
+        label: 'reviewer',
+        initialTask: 'review the screenshot',
+        initialTaskImages: ['/abs/shot.png'],
+      }),
+    ).resolves.toMatchObject({ ok: true, dispatched: true });
+
+    expect(deps.dispatchWorkerTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetSessionId: 'worker-session-1',
+        message: 'review the screenshot',
+        imagePaths: ['/abs/shot.png'],
+      }),
+    );
+  });
+
+  it('rejects create_worker images that have no initial task to ride on', async () => {
+    const { deps, service } = createDeps({
+      getActiveTeamByLead: vi.fn(async () => activeTeam()),
+    });
+
+    await expect(
+      service.createWorker({
+        leadSessionId: 'lead-1',
+        role: 'reviewer',
+        agent: 'codex' as AgentKind,
+        label: 'reviewer',
+        initialTaskImages: ['/abs/shot.png'],
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      errorCode: 'INVALID_ARGS',
+      message: 'initial task images require a non-empty initial_task',
+    });
+
+    expect(deps.createWorkerInTeam).not.toHaveBeenCalled();
+  });
+
   it('uses the saved Worker creation preference for later create_worker calls', async () => {
     const { deps, service } = createDeps({
       getActiveTeamByLead: vi.fn(async () => activeTeam()),

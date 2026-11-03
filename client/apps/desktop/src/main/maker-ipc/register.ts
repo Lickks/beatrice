@@ -1774,6 +1774,7 @@ interface OrcaCollabService {
     workerPermissionMode?: OrcaWorkerPermissionMode;
     label: string;
     initialTask?: string;
+    initialTaskImages?: string[];
   }) => Promise<
     | {
         ok: true;
@@ -11114,6 +11115,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     if (worktreeRequest && worktreeRequest.name.length > 20) {
       throwIpcError('INVALID_PARAMS', 'worktree name must be at most 20 chars');
     }
+    // 图片只做形状校验,存在性与本机限定由派发器的 validateImageAttachments 负责。
+    if (b.initialTaskImages !== undefined && (!Array.isArray(b.initialTaskImages) || b.initialTaskImages.some((item) => typeof item !== 'string'))) {
+      throwIpcError('INVALID_PARAMS', 'initialTaskImages must be an array of strings');
+    }
+    const initialTaskImagesRequest = Array.isArray(b.initialTaskImages) && b.initialTaskImages.length > 0
+      ? (b.initialTaskImages as string[])
+      : undefined;
     const assertCurrent = await captureOrcaTaskAuthority(b.leadSessionId);
     await assertLeadCollabProjectEnabled(b.leadSessionId);
     await assertCurrent();
@@ -11135,6 +11143,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       label: label.value,
       initialTask:
         typeof b.initialTask === 'string' && b.initialTask.length > 0 ? b.initialTask : undefined,
+      initialTaskImages: initialTaskImagesRequest,
     }, assertCurrent);
     if (!result.ok) throwOrcaServiceFailure(result);
     return {

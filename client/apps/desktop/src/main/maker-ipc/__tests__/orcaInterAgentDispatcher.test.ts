@@ -761,3 +761,48 @@ describe('Orca lead/worker dispatcher', () => {
     });
   });
 });
+
+describe('Orca image attachments', () => {
+  const request = {
+    targetSessionId: 'target-session', rawContent: 'look at this', source: 'lead' as const,
+    senderLabel: 'Lead', meta: { source: 'orca', context: 'image-attachments' },
+    imagePaths: ['/abs/shot.png'],
+  };
+  const validatedImage = {
+    ok: true as const,
+    images: [{ path: '/abs/shot.png', name: 'shot.png', ext: 'png', size: 10, mimeType: 'image/png' }],
+  };
+
+  it('queues an image message for a target without a live session instead of dropping the image', async () => {
+    const h = createHarness({
+      getLiveSession: () => null,
+      validateImageAttachments: vi.fn(async () => validatedImage),
+    });
+
+    await expect(h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage(request))
+      .resolves.toMatchObject({ ok: true, mode: 'queued' });
+    expect(h.deps.sendToSessionInternal).not.toHaveBeenCalled();
+    expect(firstQueuedItem(h.queuedItems).files).toEqual([
+      expect.objectContaining({ path: '/abs/shot.png', category: 'image', pathOrigin: 'desktop-host' }),
+    ]);
+  });
+
+  it('rejects image attachments for SSH remote targets without sending anything', async () => {
+    const h = createHarness({
+      getSessionRowSnapshot: async () => ({
+        title: 'Target Session',
+        status: 'active',
+        userSendAt: Date.parse('2026-06-12T01:02:03.000Z'),
+        remoteHostId: 'ssh-host-1',
+      }),
+      validateImageAttachments: vi.fn(async () => validatedImage),
+    });
+
+    const result = await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage(request);
+    expect(result.ok).toBe(false);
+    expect(JSON.stringify(result)).toContain('SSH remote targets are not supported');
+    expect(h.liveSession.send).not.toHaveBeenCalled();
+    expect(h.deps.sendToSessionInternal).not.toHaveBeenCalled();
+    expect(h.deps.enqueueQueuedMessage).not.toHaveBeenCalled();
+  });
+});

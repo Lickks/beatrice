@@ -157,6 +157,7 @@ export function registerCreateWorkersTool(
           fast: worker.fast,
           label: worker.label,
           initialTask: worker.initial_task,
+          ...(worker.images ? { initialTaskImages: worker.images } : {}),
           ...(worker.working_dir ? { workingDir: worker.working_dir } : {}),
           ...(worker.new_worktree ? { worktree: {
             name: worker.new_worktree.name ?? '',

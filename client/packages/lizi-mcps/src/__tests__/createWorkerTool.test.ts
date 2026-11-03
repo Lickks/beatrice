@@ -176,6 +176,24 @@ describe('create_worker tool', () => {
     });
   });
 
+  it('passes create_worker images to the host as initialTaskImages alongside the first task', async () => {
+    const { registry, createWorker } = setup();
+
+    const res = await registry.call('create_worker', {
+      role: 'reviewer',
+      agent: 'codex',
+      label: 'reviewer_img',
+      initial_task: 'review the screenshot',
+      images: ['cindy-media://blobs/shot.png'],
+    });
+
+    expect(res.isError).toBeUndefined();
+    expect(createWorker).toHaveBeenCalledWith(expect.objectContaining({
+      initialTask: 'review the screenshot',
+      initialTaskImages: ['cindy-media://blobs/shot.png'],
+    }));
+  });
+
   it('accepts pi as a first-class worker agent and passes it through to host', async () => {
     const { registry, createWorker } = setup();
 

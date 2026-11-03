@@ -62,6 +62,7 @@ export interface CreateWorkerDeps {
     fast?: boolean;
     label: string;
     initialTask?: string;
+    initialTaskImages?: string[];
     workingDir?: string;
     worktree?: { name: string; sourceBranch?: string };
   }) => Promise<CreateWorkerControlResult>;
@@ -109,6 +110,11 @@ export const createWorkerSpecSchema = z.object({
     .min(1)
     .optional()
     .describe('可选, 创建后立即派给 worker 的第一条消息'),
+  images: z
+    .array(z.string())
+    .max(8)
+    .optional()
+    .describe('可选, 随 initial_task 发给 worker 的图片路径或受管图片 URI(最多 8 张); 仅本机 worker 支持; 必须与 initial_task 一起传'),
 }).strict();
 
 export type CreateWorkerSpec = z.infer<typeof createWorkerSpecSchema>;
@@ -137,6 +143,7 @@ const DESCRIPTION = [
   '- fast: 可选 boolean, 是否给 worker 开启 Fast 模式 (更快输出)。用户明确说「fast / 快速 / 开/关 fast」时显式传。对 codex 与 pi worker 生效 (且需所选模型声明 supportsFastMode; 否则自动降级为关); claude-code worker 忽略此参数 (其 fast mode 在 agent 层为 no-op)。不传则继承默认 (New Maker 面板默认或 lead session 的 fastMode)。',
   '- label: worker 短标识, 1-32 chars, 只能含字母、数字、-、_, 同 workflow 内唯一, 用于 switch_focus 定位',
   "- initial_task: 可选, 创建后立即派给 worker 的第一条消息；dispatch_outcome.wakeKind=queued 表示首条任务已成功入队(此时回传 queued_message_id, 被消费前可用 get_worker_queue_status / update_queued_message / cancel_queued_message 管理)；dispatch_outcome.kind='session-dispatch' 且 dispatched=false，或 kind='host-send' 且 accepted=false，表示 worker 已创建但首条任务未送达 / 派发失败",
+  '- images: 可选, 随 initial_task 发的图片(最多 8 张, 仅本机 worker)。用户在对话里贴的图, 把上下文 <cindy-host-image-references> 里的 uri 原样传入; Lead 自己落盘的文件传本机绝对路径。',
   '',
   '【硬边界】',
   '- worker 数量达软上限 → 创建仍成功, payload.warning = WORKER_LIMIT_SOFT_EXCEEDED',
@@ -159,7 +166,7 @@ export function registerCreateWorkerTool(
     category: 'control',
     description: DESCRIPTION,
     inputShape: createWorkerSpecSchema.shape,
-    handler: async ({ role, agent, model, effort, fast, label, initial_task, working_dir, new_worktree }) => {
+    handler: async ({ role, agent, model, effort, fast, label, initial_task, images, working_dir, new_worktree }) => {
       const ctx = deps.getSessionContext?.() ?? deps;
       if (!ctx.sessionId) {
         return errorPayload('LEAD_NOT_SUPPORTED', '当前 session 类型不支持作为 Lead。');
@@ -179,6 +186,7 @@ export function registerCreateWorkerTool(
         fast,
         label,
         initialTask: initial_task,
+        ...(images ? { initialTaskImages: images } : {}),
         ...(working_dir ? { workingDir: working_dir } : {}),
         ...(new_worktree ? { worktree: {
           name: new_worktree.name ?? '',

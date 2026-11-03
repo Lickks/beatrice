@@ -342,10 +342,41 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
     };
     let imageFiles: AgentInputSerializedFile[] = [];
     if (params.imagePaths?.length) {
-      if (dbRow.remoteHostId && dbRow.remoteHostId !== 'awb') throw new Error('image attachments are not supported for SSH remote workers');
-      if (!deps.validateImageAttachments) throw new Error('image attachments are not supported by this host');
+      // AWB 会话的引擎在本机 Server 侧，图片与本机会话同口径；SSH 远端目标在入口拒绝。
+      if (dbRow.remoteHostId && dbRow.remoteHostId !== 'awb') {
+        return {
+          ok: false,
+          dispatchOutcome: {
+            ...createHostSendFailure(
+              'SEND_FAILED',
+              'image attachments are only supported for local sessions; SSH remote targets are not supported',
+            ),
+            source: params.meta.source,
+            context: params.meta.context,
+          },
+        };
+      }
+      if (!deps.validateImageAttachments) {
+        return {
+          ok: false,
+          dispatchOutcome: {
+            ...createHostSendFailure('SEND_FAILED', 'image attachments are not supported by this host'),
+            source: params.meta.source,
+            context: params.meta.context,
+          },
+        };
+      }
       const validated = await deps.validateImageAttachments(params.imagePaths);
-      if (!validated.ok) throw new Error(validated.message);
+      if (!validated.ok) {
+        return {
+          ok: false,
+          dispatchOutcome: {
+            ...createHostSendFailure('SEND_FAILED', validated.message),
+            source: params.meta.source,
+            context: params.meta.context,
+          },
+        };
+      }
       imageFiles = validated.images.map((image) => ({
         id: deps.createId(), name: image.name, path: image.path, ext: image.ext,
         size: image.size, category: 'image', mimeType: image.mimeType,
@@ -511,6 +542,11 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
         return failureResult(result.dispatchOutcome);
       }
 
+      // 带图 no-live(换窗/重建中)与纯文本排队语义对齐:携 files 入队,
+      // drain 经 sendToAgent 用 createOpts 重建 session 后送达,不静默丢图。
+      if (imageFiles.length > 0) {
+        return enqueueQueuedMessage('orca inter-agent message queued for no-live target with images');
+      }
       const result = await deps.sendToSessionInternal({
         targetSessionId: params.targetSessionId,
         message: agentMessageText,
