@@ -19,7 +19,6 @@ from bridge import (
     retry_on_disconnect,
 )
 from lab import Node, acc_name
-from test_server_metering import _claude_engine_session_id
 
 CLAUDE_BIN = "/usr/local/bin/claude"
 
@@ -260,6 +259,8 @@ def _resume_id_after_bind(me: Node, sid: str, engine_session_id: str) -> str:
 
 @pytest.mark.case("T-20")
 def test_t20_claude_resume_without_usage_report(me: Node, workspace: str) -> None:
+    from test_server_metering import _claude_engine_session_id
+
     cwd = _cwd_for(me, workspace)
     sentinel = acc_name("t20").upper()
     model = pick_cheap_model(me, "claude-code")
