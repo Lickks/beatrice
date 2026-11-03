@@ -136,8 +136,8 @@ export const ENDPOINT_MANIFEST_DIALOG_COPY: Record<
     quitButton: 'Beatrice を終了',
   },
   ko: {
-    networkTitle: 'Cindy에 일시적으로 연결할 수 없습니다',
-    configTitle: 'Cindy를 일시적으로 시작할 수 없습니다',
+    networkTitle: 'Beatrice에 일시적으로 연결할 수 없습니다',
+    configTitle: 'Beatrice를 일시적으로 시작할 수 없습니다',
     networkBody:
       '시작하는 동안 Beatrice 서비스에 연결하지 못했습니다. 기기가 네트워크에 연결되어 있는지 확인한 후 다시 시작해 보세요. 프록시나 회사 네트워크를 사용 중이라면 다른 네트워크로 전환해 보세요.',
     configBody:
