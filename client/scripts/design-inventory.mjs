@@ -7,7 +7,7 @@
  * --check 只比对 GENERATED 区块，并报告孤儿人工行（只报告不删除）。
  *
  * 用法:
- *   node scripts/design-inventory.mjs          # 生成（root: pnpm design:inventory）
+ *   node scripts/design-inventory.mjs          # 生成（root: bun run design:inventory）
  *   node scripts/design-inventory.mjs --check  # 只校验 GENERATED 是否最新，不写盘
  *   CINDY_INVENTORY_DOC=<path> 覆盖台账写读路径（测试用：指向临时目录拷贝，
  *   不改真实 docs/design-rules/design-inventory.md）
@@ -56,7 +56,7 @@ const RENDERER_INDEX_PATH = path.join(repoRoot, ...RENDERER_INDEX_REL_PATH.split
  * 生成模式用当天日期快照计数事实；--check 用文件里已有日期重渲染，避免跨日假红。
  * 日期只在生成时求值（不进 shared 纯函数），保证同一天内连续两次生成字节一致。
  */
-const GENERATE_COMMAND = 'pnpm design:inventory';
+const GENERATE_COMMAND = 'bun run design:inventory';
 
 const checkOnly = process.argv.includes('--check');
 
@@ -284,7 +284,7 @@ if (checkOnly) {
     }
     console.error(
       '[design-inventory] ❌ GENERATED 区块与源码不同步。\n' +
-        '  运行 pnpm design:inventory 重新生成。\n' +
+        '  运行 bun run design:inventory 重新生成。\n' +
         '  分歧 surface 统计对比:\n' +
         (diffLines.length > 0 ? diffLines.join('\n') : '  (主表行一致,差异在其他段落)'),
     );

@@ -11,7 +11,7 @@ Desktop 已接管设计数值的 DTCG 编辑源。Terrazzo **2.7.1** 在构建�
 
 `src/{build-layers,snapshot,dtcg}.ts` 保留 DS-3 历史导入/测试 oracle；不在生产生成器依赖图中。`classification.json` 是冻结基线的历史分类，不再把其中“候选/未建模”误读为当前接管状态；当前逐项范围以 `desktop-bindings.json` 为准。
 
-生成保护已由本包 `production.test.ts` 纳入 required unit workspace，在 Linux/Windows 单测分片执行；未单列快速 CI 步骤不表示没有保护。只需快速定位过期产物时运行 `pnpm --filter @cindy/design-tokens check:generated`。合法改值仍要按上面的生成、独立预期与设计裁决路径，不直接编辑产物。
+生成保护已由本包 `production.test.ts` 纳入 required unit workspace，在 Linux/Windows 单测分片执行；未单列快速 CI 步骤不表示没有保护。只需快速定位过期产物时运行 `bun run --filter @cindy/design-tokens check:generated`。合法改值仍要按上面的生成、独立预期与设计裁决路径，不直接编辑产物。
 
 间距尺度的事实源是 `src/desktop-bindings.json` 的 foundations.spacing 与 foundations.css 映射；例如 `p-4` 消费 `--space-4`。审计也从同一绑定读取，不维护第二份变量白名单；合法源引用不代替具体组件用途判断。
 

@@ -3,13 +3,13 @@
 > 台账真相正本。机器事实在 GENERATED 区块；人工决策（owner / 迁移状态 / protected / 目标道路 / 下一动作）在其后，按 surface ID 对齐。
 > schema 见 [`design-governance.md`](./design-governance.md) §2.1。生成器只重写 GENERATED 区块。
 
-重新生成：`pnpm design:inventory`。校验：`pnpm check:design-inventory`。
+重新生成：`bun run design:inventory`。校验：`bun run check:design-inventory`。
 <!-- BEGIN GENERATED: surface-facts -->
 
 本区块由 `scripts/design-inventory.mjs` 生成，请勿手改。
-重新生成：`pnpm design:inventory`；校验：`pnpm check:design-inventory`。
+重新生成：`bun run design:inventory`；校验：`bun run check:design-inventory`。
 
-计数快照日期：2026-10-08。生成命令：`pnpm design:inventory`。裸颜色匹配与 `scripts/hardcoded-color-audit.mjs` 共用 `scripts/shared/hardcoded-color-match.mjs`（HEX / RGB / HSL / OKLCH 等字面通道），两者在共享 matcher 内统一排除纯语义包装、注释及 PR 编号；数值颜色函数还需位于样式属性、CSS 声明/函数或任意值语境，普通文案字符串里的颜色函数文本不计入；字面 fallback 仍计入——语义 token 消费与注释引用不是迁移债务；裸圆角为粗粒度（`rounded*` class、`border-radius:` 与 React style 对象的 `borderRadius:`）。Token 计数为样式源里 `var(--token)` / `hsl(var(--token)` 的去重 ID 数。
+计数快照日期：2026-10-08。生成命令：`bun run design:inventory`。裸颜色匹配与 `scripts/hardcoded-color-audit.mjs` 共用 `scripts/shared/hardcoded-color-match.mjs`（HEX / RGB / HSL / OKLCH 等字面通道），两者在共享 matcher 内统一排除纯语义包装、注释及 PR 编号；数值颜色函数还需位于样式属性、CSS 声明/函数或任意值语境，普通文案字符串里的颜色函数文本不计入；字面 fallback 仍计入——语义 token 消费与注释引用不是迁移债务；裸圆角为粗粒度（`rounded*` class、`border-radius:` 与 React style 对象的 `borderRadius:`）。Token 计数为样式源里 `var(--token)` / `hsl(var(--token)` 的去重 ID 数。
 
 登记 surface 数：32。平台仅 Desktop（本仓无移动端）；静态入口发现不表示已迁移或已实机验证。
 
@@ -50,7 +50,7 @@
 
 ### 生产路由覆盖
 
-纯 `<Navigate>` 与运行期跳转组件不算 surface。布局壳（ProtectedRoute / GuestRoute / feature layout）不出现在下表。新增或删除一条生产路由会改变本表，使 `pnpm check:design-inventory` 失败。
+纯 `<Navigate>` 与运行期跳转组件不算 surface。布局壳（ProtectedRoute / GuestRoute / feature layout）不出现在下表。新增或删除一条生产路由会改变本表，使 `bun run check:design-inventory` 失败。
 
 | 路由 | 组件 | surface ID |
 | --- | --- | --- |

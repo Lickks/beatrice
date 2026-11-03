@@ -3,8 +3,8 @@
 Run from a task worktree on macOS with an installed, OS-authorized cua-driver and an unlocked desktop:
 
 ```sh
-CINDY_CUA_SMOKE=1 XDT_CDP_PORT=9237 pnpm restart:desktop:remote -- --region=global --isolated=@worktree --isolated-auth
-pnpm desktop:whoami --all
+CINDY_CUA_SMOKE=1 XDT_CDP_PORT=9237 bun run restart:desktop:remote -- --region=global --isolated=@worktree --isolated-auth
+bun run desktop:whoami --all
 ```
 
 Use an unused CDP port when other development instances are running. Startup must

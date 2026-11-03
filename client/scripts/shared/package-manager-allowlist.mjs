@@ -112,6 +112,46 @@ export const PACKAGE_MANAGER_ALLOWLIST = [
     reason: "历史发版记录，不改历史叙事",
   },
   {
+    pattern: "client/docs/design-evidence/**",
+    reason: "上游设计迁移的历史采证记录，原样保留当时跑过的命令，不驱动本仓链路",
+  },
+  {
+    pattern: "client/apps/desktop/src/renderer/i18n/locales/*/teamAutopilots.json",
+    reason: "自动任务模板给数字员工的提示词：在**用户自己的项目**里跑依赖审计，与本仓包管理链无关",
+  },
+  {
+    pattern: "client/packages/opencli-vendor/**",
+    reason: "原样引入的第三方 CLI：它自己给用户机器上的插件装依赖，不驱动本仓链路",
+  },
+  {
+    pattern: "server/control-plane/awb_cp/app.py",
+    reason: "执行节点按官方 npm 分发包安装 / 升级引擎 CLI（Claude Code、Codex），是节点运行时的引擎更新链路，与本仓包管理链无关",
+  },
+  {
+    pattern: "server/control-plane/awb_cp/static/admin/assets/*",
+    reason: "执行节点按官方 npm 分发包安装 / 升级引擎 CLI（Claude Code、Codex），是节点运行时的引擎更新链路，与本仓包管理链无关（管理端构建产物里的进度文案）",
+  },
+  {
+    pattern: "server/control-plane/frontend/src/pages/nodes/engineProgress.ts",
+    reason: "执行节点按官方 npm 分发包安装 / 升级引擎 CLI（Claude Code、Codex），是节点运行时的引擎更新链路，与本仓包管理链无关（管理端进度文案）",
+  },
+  {
+    pattern: "server/tests/test_engine_update.py",
+    reason: "执行节点按官方 npm 分发包安装 / 升级引擎 CLI（Claude Code、Codex），是节点运行时的引擎更新链路，与本仓包管理链无关（单测）",
+  },
+  {
+    pattern: "acceptance/用例清单.md",
+    reason: "执行节点按官方 npm 分发包安装 / 升级引擎 CLI（Claude Code、Codex），是节点运行时的引擎更新链路，与本仓包管理链无关（验收用例描述）",
+  },
+  {
+    pattern: "docs/release/发版公告-*.json",
+    reason: "已发布的历史公告：说的是用户自己配置的 npx 型 MCP，不改历史叙事",
+  },
+  {
+    pattern: "docs/plans/Cindy上游接入清单-*.md",
+    reason: "上游接入清单：转述上游 Cindy 提交里的命令，用来说明为什么不接，不驱动本仓链路",
+  },
+  {
     pattern: "client/apps/desktop/drizzle/0022_curvy_luckman.sql",
     reason:
       "已被 drizzle/migration-baseline.json 按 SHA256 冻结（改一个字节 db:validate 就红）；且这段只描述 mr-21 时期一次性 dev 情形",
@@ -192,6 +232,14 @@ export const FOREIGN_CONFIG_REFERENCE_ALLOWLIST = [
   {
     pattern: "client/scripts/__tests__/windows-bun-contract.test.mjs",
     reason: "门禁自己：断言说明里必须写出文件名才能讲清这条规则",
+  },
+  {
+    pattern: "client/packages/design-tokens/src/paths.ts",
+    reason: "注释：说明本仓用 bun workspaces、没有 pnpm-workspace.yaml，是在否认而不是当哨兵",
+  },
+  {
+    pattern: "server/tests/test_team_goal_contract.py",
+    reason: "测试夹具：任务分支改动文件清单里的任意文件名，验的是委托单的路径匹配",
   },
   {
     pattern: "client/docs/dev-rules/engineering-conventions.md",
