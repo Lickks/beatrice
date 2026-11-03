@@ -486,3 +486,25 @@ def test_collaboration_lead_and_workers_are_metered_once(store, engine: str, wor
     finally:
         quota.invalidate(op.id)
         platform_settings.configure(store=None, settings=None)
+
+
+@pytest.mark.parametrize(("engine", "esid"), [("claude", CLI_UUID), ("codex", THREAD)])
+def test_team_completion_does_not_repeat_node_metered_tokens(store, engine: str, esid: str) -> None:
+    from awb_node.team.engines import TurnResult
+    from awb_node.team.runner import TeamRunner
+
+    op, sid = _setup(store, engine)
+    assert store.session_is_metered(op.id, sid) is False
+    _rpc(store).usage_bind(AuthContext(kind="operator", operator=op), {
+        "session_id": sid, "engine_session_id": esid,
+    })
+    assert store.session_is_metered(op.id, sid) is True
+    store.ingest_metered_calls(op, [_call(sid, engine=engine, esid=esid)])
+    runner = TeamRunner.__new__(TeamRunner)
+    runner.store = store
+    runner.record_usage(op, sid, {"engine": engine, "run_id": "r1"},
+        TurnResult(session_id=esid, usage={"input_tokens": 100, "output_tokens": 5}))
+    turns = _turns(store)
+    assert len(turns) == 1
+    assert (turns[0].input_tokens, turns[0].output_tokens) == (100, 5)
+    assert store.get_session(op, sid)["resume_id"] == esid

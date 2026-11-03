@@ -130,6 +130,20 @@ class UsageMeteringMixin:
                         out[(engine, esid)] = sid
         return out
 
+    def session_is_metered(self, operator_id: str, session_id: str) -> bool:
+        with self._session() as s:
+            return (
+                s.execute(
+                    select(UsageBindingRow.session_id)
+                    .where(
+                        UsageBindingRow.operator_id == operator_id,
+                        UsageBindingRow.session_id == session_id,
+                    )
+                    .limit(1)
+                ).first()
+                is not None
+            )
+
     def ingest_metered_calls(self, operator: Operator, calls: list[MeteredCall]) -> tuple[int, int]:
         """把一批调用累加进 turns，入过账的跳过。
 
