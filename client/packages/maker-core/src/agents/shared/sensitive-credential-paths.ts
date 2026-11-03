@@ -37,7 +37,8 @@ export const SENSITIVE_CREDENTIAL_PATH_PATTERN_SPECS = [
   },
   { source: String.raw`/proc/[^\s]*/environ\b`, flags: "i" },
   {
-    source: String.raw`\bid_rsa\b|\bid_ed25519\b|\bid_ecdsa\b|\bid_dsa\b|\.pem\b|\.p12\b`,
+    // .key 是 TLS 私钥的常见扩展名，.pfx 是 Windows 上的 PKCS#12。
+    source: String.raw`\bid_rsa\b|\bid_ed25519\b|\bid_ecdsa\b|\bid_dsa\b|\.pem\b|\.p12\b|\.pfx\b|\.key\b`,
     flags: "i",
   },
 ] as const;
@@ -113,6 +114,8 @@ export const SENSITIVE_CREDENTIAL_GLOB_PATTERNS = [
   "**/environ",
   "**/*.pem",
   "**/*.p12",
+  "**/*.pfx",
+  "**/*.key",
   "**/id_rsa",
   "**/id_ed25519",
   "**/id_ecdsa",
