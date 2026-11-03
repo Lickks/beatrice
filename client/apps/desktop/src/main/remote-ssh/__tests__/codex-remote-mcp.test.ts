@@ -1171,6 +1171,8 @@ describe('codex-connector R21 regressions', () => {
 
 describe('hasPendingRemoteMcpDrift (R23 P1 lightweight live-send gate)', () => {
   const base = { collabEnabled: true, makerMemoryEnabled: false, token: 'tok', bridgeInstanceId: 'bridge-1' };
+  // 默认桥上除协同外还常驻内置的 beatrice_helper；drift 的期望集合按「白名单 provider 都已注册」算。
+  const BRIDGE_SERVERS = [...SERVERS, 'beatrice_helper'];
 
   it('is true when the host was never injected (no applied fingerprint)', () => {
     expect(hasPendingRemoteMcpDrift('host-drift-new', base)).toBe(true);
@@ -1179,7 +1181,7 @@ describe('hasPendingRemoteMcpDrift (R23 P1 lightweight live-send gate)', () => {
   it('is false once the applied fingerprint matches the full desired state', async () => {
     const { host } = fakeHost('host-drift-match', '');
     await ensureRemoteCodexMcpBridge(host, {
-      ensureBridgeStarted: async () => ({ port: 38080, serverNames: SERVERS, bridgeInstanceId: 'bridge-1' }),
+      ensureBridgeStarted: async () => ({ port: 38080, serverNames: BRIDGE_SERVERS, bridgeInstanceId: 'bridge-1' }),
       hasLiveTurnOnHost: () => false,
     });
     expect(hasPendingRemoteMcpDrift('host-drift-match', {
@@ -1199,7 +1201,7 @@ describe('hasPendingRemoteMcpDrift (R23 P1 lightweight live-send gate)', () => {
   it('is true after a bridge shutdown strip (applied cleared) when collab stays enabled', async () => {
     const { host } = fakeHost('host-drift-strip', '');
     await ensureRemoteCodexMcpBridge(host, {
-      ensureBridgeStarted: async () => ({ port: 38080, serverNames: SERVERS, bridgeInstanceId: 'bridge-1' }),
+      ensureBridgeStarted: async () => ({ port: 38080, serverNames: BRIDGE_SERVERS, bridgeInstanceId: 'bridge-1' }),
       hasLiveTurnOnHost: () => false,
     });
     await stripRemoteCodexMcpConfig(host, { hasLiveTurnOnHost: () => false });
@@ -1211,23 +1213,25 @@ describe('hasPendingRemoteMcpDrift (R23 P1 lightweight live-send gate)', () => {
     })).toBe(true);
   });
 
-  it('follows cleanup semantics when both gates are off or token is missing', async () => {
+  it('follows cleanup semantics when the token is missing', async () => {
     const { host } = fakeHost('host-drift-collab-off', '');
     await ensureRemoteCodexMcpBridge(host, {
-      ensureBridgeStarted: async () => ({ port: 38080, serverNames: SERVERS, bridgeInstanceId: 'bridge-1' }),
+      ensureBridgeStarted: async () => ({ port: 38080, serverNames: BRIDGE_SERVERS, bridgeInstanceId: 'bridge-1' }),
       hasLiveTurnOnHost: () => false,
     });
     expect(hasPendingRemoteMcpDrift('host-drift-collab-off', { ...base, collabEnabled: false })).toBe(true);
     expect(hasPendingRemoteMcpDrift('host-drift-collab-off', { ...base, token: null })).toBe(true);
     await stripRemoteCodexMcpConfig(host, { hasLiveTurnOnHost: () => false });
-    expect(hasPendingRemoteMcpDrift('host-drift-collab-off', { ...base, collabEnabled: false })).toBe(false);
+    expect(hasPendingRemoteMcpDrift('host-drift-collab-off', { ...base, token: null })).toBe(false);
+    // 协同关了 helper 仍要注入：剥完不算收敛，等下一次 ensure 只注入 helper。
+    expect(hasPendingRemoteMcpDrift('host-drift-collab-off', { ...base, collabEnabled: false })).toBe(true);
   });
 
   it('treats a Maker Memory toggle as drift (server set is part of the desired state)', async () => {
     const { host } = fakeHost('host-drift-memory', '');
     // 注入时 memory 关 → applied 只含协同集合。
     await ensureRemoteCodexMcpBridge(host, {
-      ensureBridgeStarted: async () => ({ port: 38080, serverNames: SERVERS, bridgeInstanceId: 'bridge-1' }),
+      ensureBridgeStarted: async () => ({ port: 38080, serverNames: BRIDGE_SERVERS, bridgeInstanceId: 'bridge-1' }),
       hasLiveTurnOnHost: () => false,
     });
     const opts = {
@@ -1238,6 +1242,21 @@ describe('hasPendingRemoteMcpDrift (R23 P1 lightweight live-send gate)', () => {
     expect(hasPendingRemoteMcpDrift('host-drift-memory', { ...opts, makerMemoryEnabled: false })).toBe(false);
     // 用户打开 Maker Memory → desired 集合多出 beatrice_memory → 判 drift。
     expect(hasPendingRemoteMcpDrift('host-drift-memory', { ...opts, makerMemoryEnabled: true })).toBe(true);
+  });
+
+  it('keeps the helper-only injection steady when collab and Maker Memory are both off', async () => {
+    const { host } = fakeHost('host-drift-helper-only', '');
+    await ensureRemoteCodexMcpBridge(host, {
+      ensureBridgeStarted: async () => ({ port: 38080, serverNames: BRIDGE_SERVERS, bridgeInstanceId: 'bridge-1' }),
+      hasLiveTurnOnHost: () => false,
+      isCollabEnabled: () => false,
+    });
+    expect(hasPendingRemoteMcpDrift('host-drift-helper-only', {
+      collabEnabled: false,
+      makerMemoryEnabled: false,
+      token: 'test-persistent-token',
+      bridgeInstanceId: 'bridge-1',
+    })).toBe(false);
   });
 });
 

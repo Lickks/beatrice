@@ -662,7 +662,15 @@ export function hasPendingRemoteMcpDrift(
   },
 ): boolean {
   const applied = readPortPrefs()[hostId]?.appliedFingerprint ?? null;
-  if ((!opts.collabEnabled && !opts.makerMemoryEnabled) || !opts.token) {
+  // desired 集合与 ensure 的注入集合靠 selectRemoteInjectableServerNames 构造
+  // 同源;available 传白名单全集 = 「provider 恒注册」假设 (keepOrcaProviderStable,
+  // memory 侧由调用方按活跃 bridge 快照预钳制)。协同和 memory 都关时 helper
+  // 仍会注入，所以「要不要清理」也按这份集合判，不单看两个开关。
+  const serverNames = selectRemoteInjectableServerNames([...REMOTE_ALLOWED_SERVER_NAMES], {
+    collabEnabled: opts.collabEnabled,
+    memoryEnabled: opts.makerMemoryEnabled,
+  });
+  if (serverNames.length === 0 || !opts.token) {
     // 清理语义:applied 存在 = 待清理 (strip / 清理路径未跑过)。
     return applied !== null;
   }
@@ -670,17 +678,11 @@ export function hasPendingRemoteMcpDrift(
     return true;
   }
   const remotePort = readPortPrefs()[hostId]?.remotePort ?? DEFAULT_REMOTE_PORT_START;
-  // desired 集合与 ensure 的注入集合靠 selectRemoteInjectableServerNames 构造
-  // 同源;available 传白名单全集 = 「provider 恒注册」假设 (keepOrcaProviderStable,
-  // memory 侧由调用方按活跃 bridge 快照预钳制)。
   const desired = computeRemoteMcpFingerprint({
     token: opts.token,
     bridgeInstanceId: opts.bridgeInstanceId,
     remotePort,
-    serverNames: selectRemoteInjectableServerNames([...REMOTE_ALLOWED_SERVER_NAMES], {
-      collabEnabled: opts.collabEnabled,
-      memoryEnabled: opts.makerMemoryEnabled,
-    }),
+    serverNames,
   });
   return desired !== applied;
 }
