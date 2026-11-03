@@ -23,6 +23,9 @@ from awb_common.isolation import (
 from awb_common.store.base import Store
 from awb_common.store.types import UNCHANGED, Operator
 
+# 修复标记只信 root 写的（uid, gid）；非 root 的开发工作区由 conftest 换成当前身份。
+REPAIR_MARKER_OWNER = (0, 0)
+
 log = logging.getLogger("awb.admin")
 
 #: 停用 / 删号 / 清数据前，先让节点上还在替这个账号干活的组件收尾（如 Team 运行线程），
@@ -99,7 +102,7 @@ class AdminService:
             info = path.stat()
             parent = path.parent.stat()
             if os.name == "posix" and (
-                info.st_uid != 0 or parent.st_uid != 0
+                info.st_uid != REPAIR_MARKER_OWNER[0] or parent.st_uid != REPAIR_MARKER_OWNER[0]
                 or info.st_mode & 0o077 or parent.st_mode & 0o077
             ):
                 return False
@@ -124,12 +127,12 @@ class AdminService:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         directory.chmod(0o700)
         if os.name == "posix":
-            os.chown(directory, 0, 0, follow_symlinks=False)
+            os.chown(directory, *REPAIR_MARKER_OWNER, follow_symlinks=False)
         fd, temporary = tempfile.mkstemp(prefix=path.name, suffix=".tmp", dir=directory)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 if os.name == "posix":
-                    os.fchown(stream.fileno(), 0, 0)
+                    os.fchown(stream.fileno(), *REPAIR_MARKER_OWNER)
                     os.fchmod(stream.fileno(), 0o600)
                 json.dump(value, stream, sort_keys=True)
                 stream.flush()

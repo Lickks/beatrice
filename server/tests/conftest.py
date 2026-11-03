@@ -103,6 +103,16 @@ def object_store(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _repair_marker_owned_by_test_user(monkeypatch):
+    """修复标记要求 root 属主；开发工作区不是 root，chown 到 0 直接 EPERM。
+    换成当前身份后属主、权限位校验照样真跑。"""
+    if os.name == "posix" and os.geteuid() != 0:
+        from awb_common.admin import admin_service
+
+        monkeypatch.setattr(admin_service, "REPAIR_MARKER_OWNER", (os.geteuid(), os.getegid()))
+
+
+@pytest.fixture(autouse=True)
 def _windows_has_no_chown(monkeypatch):
     """Windows 的 ``os`` 模块**没有** ``chown``：``os.chown(...)`` 抛的是
     ``AttributeError``，不是 ``OSError``——产品代码里 ``except OSError`` 兜不住，
