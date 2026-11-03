@@ -532,8 +532,8 @@ import {
   setGoalIdleObserver,
   setGoalStopObserver,
   setGoalAskAnswerObserver,
-  withSendToSessionLock,
 } from './maker-ipc/register.js';
+import { withSendToSessionLock } from './maker-ipc/sendToSessionLock.js';
 import { cleanupActiveReviewArtifactSnapshots } from './reviewer/reviewArtifactSnapshot.js';
 import { MAKER_INVOKE as MAKER_IPC_INVOKE, MAKER_PUSH, MAKER_SEND } from './maker-ipc/channels.js';
 import {

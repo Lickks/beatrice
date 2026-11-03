@@ -39,9 +39,9 @@ import {
   getPendingCredentialSwitchTarget,
   isSessionInTurn,
   registerPendingCredentialSwitchForSession,
-  withSendToSessionLock,
   wakeSessionInputAfterCredentialSwitch,
 } from '../../maker-ipc/register';
+import { withSendToSessionLock } from '../../maker-ipc/sendToSessionLock';
 import { applyRuntimeSetModelChange } from '../../maker-ipc/runtimeSetModel';
 import { getDesktopCcPrefs, type DesktopCcPrefs } from '../index';
 import {
