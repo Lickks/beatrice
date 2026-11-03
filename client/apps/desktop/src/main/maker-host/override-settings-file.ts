@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 
 import { withCrossProcessLock } from '../device-link/crossProcessLock.js';
+import { replaceFileSync } from '../utils/replaceFile.js';
 
 interface Logger {
   info(message: string, meta?: Record<string, unknown>): void;
@@ -253,7 +254,7 @@ export function createOverrideSettingsFile<T>(options: {
     }
     fs.mkdirSync(pathDirname(file), { recursive: true });
     fs.writeFileSync(tmp, serialized, 'utf-8');
-    fs.renameSync(tmp, file);
+    replaceFileSync(tmp, file);
     cachedFileMtimeMs = statFileMtimeMs();
     const next = options.normalize({ ...defaults(), ...overrides });
     cached = {

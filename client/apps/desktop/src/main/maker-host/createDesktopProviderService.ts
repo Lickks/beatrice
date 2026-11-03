@@ -174,6 +174,8 @@ interface CatalogLkgEnvelope {
 interface CatalogLkgFileIo {
   rename(from: string, to: string): Promise<void>;
   rm(target: string, options: { force: boolean }): Promise<void>;
+  /** EXDEV（过滤驱动拒绝同目录 rename）时的复制兜底；缺省用 fs/promises。 */
+  copyFile?(from: string, to: string): Promise<void>;
 }
 
 const catalogLkgWriteTails = new Map<string, Promise<void>>();
@@ -235,6 +237,11 @@ async function replaceCatalogLkgFile(
     return;
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'EXDEV') {
+      // 过滤驱动拒绝同目录 rename：复制落位（不再原子），见 utils/replaceFile.ts。
+      await (fileIo.copyFile ?? fsp.copyFile)(temporary, file);
+      return;
+    }
     if (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY' && code !== 'EEXIST') throw err;
   }
 

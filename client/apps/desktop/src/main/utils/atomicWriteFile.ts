@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
+import { copyReplaceFileSync, isCrossDeviceRenameError } from './replaceFile.js';
+
 /**
  * Windows 上 AV / 索引器 / 云同步会短暂占用刚落地的文件,rename 抛
  * EBUSY / EACCES,而不是 POSIX 直觉里的 EPERM / EEXIST。这些是瞬时锁,短退避
@@ -137,6 +139,11 @@ export function atomicWriteFileSync(filePath: string, contents: string): void {
       renameSyncWithRetry(tempPath, filePath);
       return;
     } catch (error) {
+      // 过滤驱动拒绝同目录 rename(EXDEV):退回复制落位，见 replaceFile.ts。
+      if (isCrossDeviceRenameError(error)) {
+        copyReplaceFileSync(tempPath, filePath);
+        return;
+      }
       const code =
         error && typeof error === 'object' && 'code' in error
           ? (error as NodeJS.ErrnoException).code

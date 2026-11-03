@@ -61,6 +61,7 @@ import type { LogUploadMeta, LogUploadTarget } from './types';
 import { AutoUploadCursor, type CursorFs } from './uploadCursor';
 import { deriveDailyUploadCode, dailyUploadSeed, generateUploadCode } from './uploadCode';
 import { runUpload, type UploadOutcome } from './uploadRunner';
+import { replaceFileSync } from '../utils/replaceFile.js';
 
 const log = createLogger('log-upload');
 
@@ -100,7 +101,7 @@ const cursorFs: CursorFs = {
   writeFileAtomic: (file, data) => {
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, data);
-    fs.renameSync(tmp, file);
+    replaceFileSync(tmp, file);
   },
 };
 
