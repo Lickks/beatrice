@@ -1,7 +1,7 @@
 // 桌面打包参数解析与产物架构命名的单测（apps/desktop/scripts/ci/package-lib.mjs）。
 //
 // 这层是「能打出哪个包、包叫什么名字」的唯一判定点，错了会直接顶着错误的架构后缀
-// 发出安装包。桌面端产品面已收窄为 win32-x64：参数层只认 win32/x64，其它一律拒绝。
+// 发出安装包。打包目标跟随宿主（Windows 上 win32-x64，Linux 上 linux-x64），不交叉打包。
 // 用 node 内置 test runner，不依赖 vitest。被测逻辑以纯函数为主，版本占位契约
 // 包含少量仓库内文件 IO。
 import { test } from 'node:test';
@@ -25,34 +25,35 @@ test('Desktop 默认版本与 versionless 打包哨兵一致', () => {
   assert.equal(desktopPackageJson.version, VERSIONLESS_VERSION);
 });
 
-// 唯一目标:Windows x64。改成别的等于承诺一个已经不存在的打包链路。
-test('打包目标恒为 win32-x64', () => {
-  assert.equal(TARGET_PLATFORM, 'win32');
+const HOST = process.platform === 'linux' ? 'linux' : 'win32';
+
+test('打包目标跟随宿主,架构恒为 x64', () => {
+  assert.equal(TARGET_PLATFORM, HOST);
   assert.equal(TARGET_ARCH, 'x64');
-  assert.equal(TARGET_PLATFORM_KEY, 'win32-x64');
+  assert.equal(TARGET_PLATFORM_KEY, `${HOST}-x64`);
 });
 
-test('parsePackageArgs: 缺省即 win32-x64', () => {
+test('parsePackageArgs: 缺省即宿主平台 x64', () => {
   const out = parsePackageArgs([]);
-  assert.equal(out.platform, 'win32');
+  assert.equal(out.platform, HOST);
   assert.deepEqual(out.archs, ['x64']);
   assert.equal(out.region, 'global');
   assert.equal(out.versionSpec, null);
 });
 
-test('parsePackageArgs: 显式传 win32/x64 放行', () => {
-  const out = parsePackageArgs(['--platform', 'win32', '--arch', 'x64']);
-  assert.equal(out.platform, 'win32');
+test('parsePackageArgs: 显式传宿主平台/x64 放行', () => {
+  const out = parsePackageArgs(['--platform', HOST, '--arch', 'x64']);
+  assert.equal(out.platform, HOST);
   assert.deepEqual(out.archs, ['x64']);
 });
 
-// 关键约束:macOS / Linux 打包链路已移除。放行只会在 forge 阶段或 smoke 启动时
+// 关键约束:不交叉打包,macOS 链路已移除。放行只会在 forge 阶段或 smoke 启动时
 // 才炸,烧掉整个 package 流程。必须在参数解析就 fail closed。
-test('parsePackageArgs: 拒绝非 win32 平台', () => {
-  for (const platform of ['darwin', 'linux', 'freebsd']) {
+test('parsePackageArgs: 拒绝非宿主平台', () => {
+  for (const platform of ['darwin', 'freebsd', HOST === 'linux' ? 'win32' : 'linux']) {
     assert.throws(
       () => parsePackageArgs(['--platform', platform]),
-      /桌面端只支持 win32/,
+      new RegExp(`桌面端只支持 ${HOST}`),
     );
   }
 });

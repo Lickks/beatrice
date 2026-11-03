@@ -14,7 +14,7 @@ import {
 	globToRegExp,
 } from "../shared/package-manager-allowlist.mjs";
 
-// 客户端是 Windows x64 单平台产品，本仓的 JS/TS 包管理只有 bun。
+// 客户端打 Windows x64（正式发版）和 Linux x64 两种包，本仓的 JS/TS 包管理只有 bun。
 // 这份契约测试把这两条钉成机器门禁：锁文件唯一、安装目标唯一、打包入口不经过
 // npm runner、活跃命令里不出现真实的本仓包管理调用。
 //
@@ -260,9 +260,9 @@ test("the lockfile resolves the security floors that overrides cannot express", 
 	}
 });
 
-test("the Windows package target is the only accepted one", () => {
+test("the package target follows the host: win32-x64 or linux-x64", () => {
 	const packageLib = read("apps/desktop/scripts/ci/package-lib.mjs");
-	assert.match(packageLib, /TARGET_PLATFORM\s*=\s*['"]win32['"]/);
+	assert.match(packageLib, /TARGET_PLATFORM\s*=\s*process\.platform === ['"]linux['"] \? ['"]linux['"] : ['"]win32['"]/);
 	assert.match(packageLib, /TARGET_ARCH\s*=\s*['"]x64['"]/);
 	assert.doesNotMatch(
 		packageLib,
@@ -272,11 +272,11 @@ test("the Windows package target is the only accepted one", () => {
 
 	const packageDesktop = read("apps/desktop/scripts/package-desktop.mjs");
 	assert.doesNotMatch(packageDesktop, /\bnpx\b/, "打包入口不得调用 npx");
-	assert.doesNotMatch(packageDesktop, /darwin|linux|\.dmg|\.deb/, "打包入口不得再出现退役平台分支");
+	assert.doesNotMatch(packageDesktop, /darwin|\.dmg/, "打包入口不得再出现 macOS 分支");
 	// forge 只能由 bun 解析到的本地 bin 拉起，不经 npm runner。
-	assert.match(packageDesktop, /execFileSync\(\s*'bun'/);
+	assert.match(packageDesktop, /resolveBunInvocation\(\s*\/\/[^\n]*\n\s*\['run', '--cwd'/);
 	assert.match(packageDesktop, /'run', '--cwd'/);
-	assert.match(packageDesktop, /'electron-forge', 'make'/);
+	assert.match(packageDesktop, /'electron-forge', TARGET_PLATFORM === 'linux' \? 'package' : 'make'/);
 	assert.match(packageDesktop, /TARGET_PLATFORM/);
 	assert.match(packageDesktop, /TARGET_ARCH/);
 	// packaged 目录名是 <appName>-<platform>-<arch>（appName 由 region 派生），
@@ -285,21 +285,23 @@ test("the Windows package target is the only accepted one", () => {
 		.split(/\r?\n/)
 		.filter((line) => /const packagedDir = path\.join\(DESKTOP_ROOT, 'out'/.test(line));
 	assert.ok(packagedDirLines.length >= 2, "打包脚本必须显式校验 packaged 目录存在");
+	// Linux 分支先取 `const appName = packagedAppName(region)` 再拼，同样由 region 派生。
+	const appNameFromRegion = /const appName = packagedAppName\(region\);/.test(packageDesktop);
 	for (const line of packagedDirLines) {
 		assert.match(
 			line,
-			/packagedAppName\(region\)/,
+			appNameFromRegion ? /packagedAppName\(region\)|\$\{appName\}/ : /packagedAppName\(region\)/,
 			`packaged 目录必须由 region 派生的应用名拼出，不能只用平台键：${line.trim()}`,
 		);
 	}
 });
 
-test("the forge config only builds and validates Windows x64", () => {
+test("the forge config only builds and validates Windows / Linux x64", () => {
 	const forge = read("apps/desktop/forge.config.ts");
 	assert.doesNotMatch(forge, /MakerDeb|MakerZIP/, "非 Windows maker 不得留在 forge 配置里");
 	assert.doesNotMatch(forge, /ios-simulator|android-platform-tools/, "退役平台资源不得留在 forge 配置里");
 	assert.doesNotMatch(forge, /swiftc|\bnpx\b/, "macOS Swift 构建链与 npm runner 不得回到 forge 配置里");
-	assert.match(forge, /assertWindowsX64Target/);
+	assert.match(forge, /assertPackageTarget/);
 });
 
 test("only the product-building workflow may pin a runner", () => {
@@ -380,8 +382,8 @@ test("the tracked tree carries no retired platform product path", () => {
 		);
 		assert.doesNotMatch(
 			file,
-			/^apps\/desktop\/native\/sqlite-vec\/(darwin|linux)/,
-			`非 Windows 的 sqlite-vec 二进制不得被跟踪：${file}`,
+			/^apps\/desktop\/native\/sqlite-vec\/darwin/,
+			`macOS 的 sqlite-vec 二进制不得被跟踪：${file}`,
 		);
 	}
 });
