@@ -65,6 +65,8 @@ export default defineConfig({
       // original-fs is provided by Electron at runtime. Unit tests run in Node,
       // where the standard fs module has the same physical-filesystem semantics.
       'original-fs': 'node:fs',
+      // vite.renderer.config.ts 在 test 模式下用 upstream 版登录页，单测与之一致。
+      '@beatrice/login-page': path.resolve(__dirname, 'src/renderer/components/login/LoginPage.upstream.tsx'),
     },
   },
   test: {
