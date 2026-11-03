@@ -182,7 +182,7 @@ export function RichBubbleMenu({
             value={href}
             aria-label={t('editor.url')}
             placeholder="https://"
-            className="h-7 w-64 rounded bg-transparent px-2 text-sm outline-none placeholder:text-[var(--text-tertiary)]"
+            className="h-7 w-64 rounded bg-transparent px-2 text-sm outline-none placeholder:text-[var(--text-placeholder)]"
             onChange={(e) => setHref(e.target.value)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;

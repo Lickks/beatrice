@@ -262,7 +262,7 @@ export function useCommentAnnotations({
                   rows={Math.min(4, Math.max(1, editing.note.split('\n').length))}
                   aria-label={t('annotation.noteLabel')}
                   placeholder={t('annotation.notePlaceholder')}
-                  className="w-full resize-none rounded bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-[var(--text-tertiary)]"
+                  className="w-full resize-none rounded bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-[var(--text-placeholder)]"
                   onChange={(e) => {
                     setEditor({ ...editor!, annotation: { ...editing, note: e.target.value } });
                     setError(null);

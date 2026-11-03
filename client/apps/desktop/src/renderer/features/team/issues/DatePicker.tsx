@@ -114,7 +114,7 @@ export function DatePicker({
                   onClick={() => pick(iso)}
                   className={cn(
                     'h-8 rounded-md tabular-nums hover:bg-[var(--surface-hover)]',
-                    d.getMonth() !== month && 'text-[var(--text-tertiary)] opacity-60',
+                    d.getMonth() !== month && 'text-[var(--text-placeholder)]',
                     iso === today && !isSel && 'bg-[var(--surface-hover)] font-medium',
                     isSel && 'bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)] hover:bg-[var(--accent-cta-bg)]',
                   )}

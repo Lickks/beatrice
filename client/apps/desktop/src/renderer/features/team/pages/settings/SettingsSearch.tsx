@@ -62,7 +62,7 @@ export function SettingsSearch({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={onKeyDown}
-          className="h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] pl-8 pr-8 text-13 text-[var(--text-primary)] outline-none placeholder:text-[var(--text-tertiary)] focus:border-[var(--text-tertiary)]"
+          className="h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] pl-8 pr-8 text-13 text-[var(--text-primary)] outline-none placeholder:text-[var(--text-placeholder)] focus:border-[var(--text-tertiary)]"
         />
         {hasQuery && (
           <button type="button" aria-label={t('team:settings.searchClear')} onClick={() => setQuery('')}

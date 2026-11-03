@@ -161,7 +161,7 @@ export function NewChatButton({
         aria-label={t('list.new')}
         className={cn(
           'flex h-7 w-7 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]',
-          none ? 'text-[var(--text-tertiary)] opacity-60' : 'text-[var(--text-secondary)]',
+          none ? 'text-[var(--text-placeholder)]' : 'text-[var(--text-secondary)]',
         )}
       >
         <Plus size={15} strokeWidth={1.8} />

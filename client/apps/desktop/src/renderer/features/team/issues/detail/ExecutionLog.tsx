@@ -937,7 +937,7 @@ export function RunTranscriptDialog({
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t('search.placeholder')}
                 aria-label={t('search.placeholder')}
-                className="min-w-0 flex-1 bg-transparent text-xs text-[var(--text-primary)] outline-none placeholder:text-[var(--text-tertiary)]"
+                className="min-w-0 flex-1 bg-transparent text-xs text-[var(--text-primary)] outline-none placeholder:text-[var(--text-placeholder)]"
               />
             </label>
             <DropdownMenu>

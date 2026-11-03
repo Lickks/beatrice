@@ -189,7 +189,7 @@ function CodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
             spellCheck={false}
             aria-label={t('codeBlock.language')}
             placeholder={t('codeBlock.language')}
-            className="h-7 w-24 rounded-md bg-transparent px-1.5 text-right text-xs text-[var(--text-tertiary)] outline-none placeholder:text-[var(--text-tertiary)] focus:bg-[var(--surface-hover)] focus:text-[var(--text-primary)]"
+            className="h-7 w-24 rounded-md bg-transparent px-1.5 text-right text-xs text-[var(--text-tertiary)] outline-none placeholder:text-[var(--text-placeholder)] focus:bg-[var(--surface-hover)] focus:text-[var(--text-primary)]"
             onKeyDown={(e) => {
               e.stopPropagation();
               if (e.key === 'Enter') {

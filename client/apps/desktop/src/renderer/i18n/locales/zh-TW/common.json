@@ -2939,7 +2939,7 @@
       },
       "statusAria": "飛書 / Lark 機器人狀態：{{status}}",
       "appSecretPlaceholder": "sec_xxxxxxxxxxxxxxxxxx",
-      "appSecretLabel": "應用程式密鑰",
+      "appSecretLabel": "應用程式金鑰",
       "createLinkSuffix": "，建立完成後填入",
       "description": "透過飛書或 Lark 機器人隨時隨地連線 {{appName}} 進行工作。",
       "hideSecret": "隱藏金鑰",
@@ -3044,7 +3044,7 @@
         "error": "連線失敗",
         "needsConfig": "需要配置"
       },
-      "appSecretLabel": "用戶端密鑰",
+      "appSecretLabel": "用戶端金鑰",
       "errorHint": "連線失敗，請檢查憑證、Stream 模式和網路後重試。",
       "appKeyLabel": "用戶端 ID",
       "connect": "連線",
@@ -4012,7 +4012,7 @@
     },
     "wecomBot": {
       "saveFailed": "儲存失敗：{{message}}",
-      "secretLabel": "密鑰",
+      "secretLabel": "金鑰",
       "disconnectConfirm": {
         "description": "本機儲存的 Bot ID、Secret 和 owner 繫結會被清除。",
         "cancel": "取消",
