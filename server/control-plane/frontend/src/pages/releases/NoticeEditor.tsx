@@ -1,232 +1,276 @@
-// 更新公告编辑：两种语言各一组主题；编辑 / 预览同一份数据；JSON 导入导出与模板。
-import { useRef, useState, type ChangeEvent } from "react";
-import { Segmented, useToast } from "../../ui";
-import { parseReleaseNoticeJson, releaseNoticeJson, releaseNoticeTemplate } from "../../releaseNoticeJson";
+// 更新公告：语言切换、主题编辑、客户端预览、JSON 导入导出。
+import { ChangeEvent, useState } from "react";
+import { Segmented } from "../../components/ui";
+import { IconDownload, IconPlus, IconUpload, IconX } from "../../icons";
 import {
-  contentFromDraft,
-  draftFromContent,
+  parseReleaseNoticeJson,
+  releaseNoticeJson,
+  releaseNoticeTemplate,
+  type ReleaseNoticeCategory,
+} from "../../releaseNoticeJson";
+import { errText } from "../insights/format";
+import {
+  CATEGORY_LABELS,
+  CATEGORY_ORDER,
+  LOCALE_LABELS,
+  NOTICE_LOCALES,
+  downloadJson,
+  editableContent,
   emptyTopic,
-  isNoticeComplete,
-  parseContributors,
-  type Notice,
-  type NoticeDraft,
-} from "./noticeDraft";
+  nextTopicId,
+  noticeComplete,
+  renderableTopics,
+  serializeAll,
+  type LocalizedContent,
+  type NoticeContent,
+  type NoticeLocale,
+  type NoticeTopic,
+} from "./model";
 
-import { CATEGORY_LABEL, CATEGORY_ORDER, LOCALES, saveText, type Category, type Locale } from "./releaseUtil";
+function TopicHead({ topic }: { topic: NoticeTopic }) {
+  return (
+    <div className="release-preview-topic-head">
+      {topic.emoji?.trim() && <span>{topic.emoji.trim()}</span>}
+      <strong>{topic.title.trim()}</strong>
+      {Boolean(topic.contributors?.length) && (
+        <span className="release-preview-contributors">{topic.contributors?.filter(Boolean).join(" · ")}</span>
+      )}
+    </div>
+  );
+}
 
-const PLACEHOLDER: Record<Locale, { intro: string; title: string }> = {
-  "zh-CN": { intro: "概括本次更新最重要的变化", title: "用户能感知的变化" },
-  en: { intro: "Summarize the most important changes", title: "User-facing change" },
-};
+function Preview({ version, date, content }: { version: string; date: string; content: LocalizedContent }) {
+  const topics = renderableTopics(content);
+  const categorized = topics.length > 0 && topics.every((topic) => topic.category);
+  // Mirrors the client: pre-1.2 notices already carry an emoji marker per
+  // entry, so only title-only entries get the list bullet.
+  const topicNode = (topic: NoticeTopic, index: number) => {
+    const marked = !topic.emoji?.trim();
+    return (
+      <section
+        className={marked ? "release-preview-topic release-preview-topic--marked" : "release-preview-topic"}
+        key={topic.id || index}
+      >
+        {marked && (
+          <span className="release-preview-bullet" aria-hidden="true">
+            •
+          </span>
+        )}
+        <div className="release-preview-topic-body">
+          <TopicHead topic={topic} />
+          {topic.text?.trim() && <p>{topic.text.trim()}</p>}
+        </div>
+      </section>
+    );
+  };
+  return (
+    <div className="release-preview-shell">
+      <div className="release-preview-title">更新公告</div>
+      <div className="release-preview-content">
+        <div className="release-preview-meta">
+          <span className="release-preview-version">v{version.trim() || "0.0.0"}</span>
+          <span>{date || "发布日期"}</span>
+        </div>
+        {content.intro?.trim() && <p className="release-preview-intro">{content.intro.trim()}</p>}
+        {categorized
+          ? CATEGORY_ORDER.map((category) => {
+              const group = topics.filter((topic) => topic.category === category);
+              if (!group.length) return null;
+              return (
+                <div key={category} className="release-preview-group">
+                  <div className="release-preview-group-title">{CATEGORY_LABELS[category]}</div>
+                  {group.map(topicNode)}
+                </div>
+              );
+            })
+          : topics.map(topicNode)}
+        {!topics.length && <div className="release-preview-empty">填写主题标题后可预览。</div>}
+      </div>
+    </div>
+  );
+}
 
-export function NoticeEditor({
-  notice,
-  readOnly,
+export default function NoticeEditor({
   version,
   date,
+  content,
   onChange,
-  guard,
+  readOnly = false,
 }: {
-  notice: Notice;
-  readOnly: boolean;
   version: string;
   date: string;
-  onChange: (next: Notice) => void;
-  /** 会覆盖未保存编辑的动作先过这里（有未保存修改时由调用方先确认） */
-  guard: (run: () => void) => void;
+  content: NoticeContent;
+  onChange: (next: NoticeContent) => void;
+  readOnly?: boolean;
 }) {
-  const toast = useToast();
-  const [locale, setLocale] = useState<Locale>("zh-CN");
-  const [mode, setMode] = useState<"edit" | "preview">("edit");
-  const fileRef = useRef<HTMLInputElement>(null);
-  const cur = notice[locale];
-  const setCur = (d: NoticeDraft) => onChange({ ...notice, [locale]: d });
-  const setTopic = (key: number, patch: Partial<NoticeDraft["topics"][number]>) =>
-    setCur({ ...cur, topics: cur.topics.map((t) => (t.key === key ? { ...t, ...patch } : t)) });
-  const validCount = (d: NoticeDraft) => d.topics.filter((t) => t.title.trim()).length;
-  const exportable = LOCALES.every((l) => isNoticeComplete(notice[l.key]));
+  const [locale, setLocale] = useState<NoticeLocale>("zh-CN");
+  // 主区窄时编辑和预览二选一（样式里按容器宽度切换），宽时并排
+  const [pane, setPane] = useState<"edit" | "preview">("edit");
+  const [importMsg, setImportMsg] = useState("");
+  const [importErr, setImportErr] = useState("");
+  const active = content[locale];
+  const exportable = NOTICE_LOCALES.every((l) => noticeComplete(content[l]));
 
-  const addTopic = () => {
-    const next = Math.max(0, ...cur.topics.map((t) => t.key)) + 1;
-    setCur({ ...cur, topics: [...cur.topics, emptyTopic(next)] });
-  };
-  const removeTopic = (key: number) => {
-    const rest = cur.topics.filter((t) => t.key !== key);
-    // 删到最后一个时保留一个空主题
-    setCur({ ...cur, topics: rest.length ? rest : [emptyTopic(Math.max(0, key) + 1)] });
-  };
-
-  const exportJson = () => {
-    const text = releaseNoticeJson({
-      "zh-CN": contentFromDraft(notice["zh-CN"]),
-      en: contentFromDraft(notice.en),
+  const update = (fn: (c: LocalizedContent) => LocalizedContent) => onChange({ ...content, [locale]: fn(active) });
+  const updateTopic = (index: number, patch: Partial<NoticeTopic>) =>
+    update((c) => ({ ...c, topics: (c.topics ?? []).map((t, i) => (i === index ? { ...t, ...patch } : t)) }));
+  const addTopic = () =>
+    update((c) => {
+      const topics = c.topics ?? [];
+      return { ...c, topics: [...topics, { ...emptyTopic(), id: nextTopicId(topics) }] };
     });
-    saveText(`beatrice-release-notice-${version.trim() || "draft"}.json`, text);
-  };
-  const downloadTemplate = () => {
-    saveText("beatrice-release-notice-template.json", releaseNoticeJson(releaseNoticeTemplate().contentByLocale));
-  };
+  const removeTopic = (index: number) =>
+    update((c) => {
+      const topics = (c.topics ?? []).filter((_, i) => i !== index);
+      return { ...c, topics: topics.length ? topics : [emptyTopic()] };
+    });
 
-  const onFile = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
+  const importJson = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
     if (!file) return;
+    setImportErr("");
+    setImportMsg("");
+    if (!file.name.toLowerCase().endsWith(".json")) return setImportErr("导入失败：请选择 JSON 文件");
+    if (file.size > 1024 * 1024) return setImportErr("导入失败：JSON 文件不能超过 1 MB");
     try {
-      if (!/\.json$/i.test(file.name)) throw new Error("只接受 .json 文件");
-      if (file.size > 1024 * 1024) throw new Error("文件不能超过 1 MB");
       const doc = parseReleaseNoticeJson(await file.text());
-      const zh = doc.contentByLocale["zh-CN"];
-      const en = doc.contentByLocale.en;
-      guard(() => {
-        onChange({ "zh-CN": draftFromContent(zh), en: draftFromContent(en) });
-        setLocale("zh-CN");
-        toast({
-          text: `已导入 ${zh.topics.length} 个中文主题和 ${en.topics.length} 个英文主题，请确认预览后保存草稿。`,
-        });
+      onChange({
+        "zh-CN": editableContent(doc.contentByLocale["zh-CN"]),
+        en: editableContent(doc.contentByLocale.en),
       });
-    } catch (err) {
-      toast({ text: `导入失败：${(err as Error).message}`, tone: "error" });
+      setLocale("zh-CN");
+      setImportMsg(
+        `已导入 ${doc.contentByLocale["zh-CN"].topics.length} 个中文主题和 ${doc.contentByLocale.en.topics.length} 个英文主题，请确认预览后保存草稿。`
+      );
+    } catch (error) {
+      setImportErr(`导入失败：${errText(error)}`);
     }
   };
 
-  const groups = CATEGORY_ORDER.map((c) => ({
-    c,
-    items: cur.topics.filter((t) => t.title.trim() && t.category === c),
-  })).filter((g) => g.items.length);
-
   return (
-    <div className="notice">
-      <div className="notice-top">
-        <Segmented<Locale>
-          label="公告语言"
-          value={locale}
-          options={LOCALES.map((l) => ({ value: l.key, label: `${l.label} · ${validCount(notice[l.key])} 个主题` }))}
-          onChange={setLocale}
-        />
-        <Segmented<"edit" | "preview">
-          label="查看方式"
-          value={mode}
-          options={[
-            { value: "edit", label: "编辑" },
-            { value: "preview", label: "预览" },
-          ]}
-          onChange={setMode}
-        />
+    <div className="rel-notice">
+      <div className="rel-notice-bar">
+        <div className="release-notice-tabs" role="tablist" aria-label="公告语言">
+          {NOTICE_LOCALES.map((l) => (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={locale === l}
+              className={locale === l ? "active" : ""}
+              onClick={() => setLocale(l)}
+              key={l}
+            >
+              {LOCALE_LABELS[l]}
+              <span>{renderableTopics(content[l]).length}</span>
+            </button>
+          ))}
+        </div>
+        <div className="release-notice-tools">
+          <button
+            type="button"
+            className="secondary sm"
+            onClick={() => downloadJson("beatrice-release-notice-template.json", releaseNoticeJson(releaseNoticeTemplate().contentByLocale))}
+          >
+            <IconDownload />
+            下载 JSON 模板
+          </button>
+          {!readOnly && (
+            <label className="btn secondary sm file-button" title="文件不超过 1 MB；导入后请确认预览再保存草稿">
+              <IconUpload />
+              导入 JSON
+              <input type="file" accept=".json,application/json" onChange={(e) => void importJson(e)} />
+            </label>
+          )}
+          <button
+            type="button"
+            className="secondary sm"
+            onClick={() => downloadJson(`beatrice-release-notice-${version.trim() || "draft"}.json`, releaseNoticeJson(serializeAll(content)))}
+            disabled={!exportable}
+            title={!exportable ? "中英文主题填写完整后可导出" : undefined}
+          >
+            <IconDownload />
+            导出当前公告
+          </button>
+        </div>
       </div>
+      {importMsg && <p className="ok release-notice-feedback">{importMsg}</p>}
+      {importErr && <p className="err release-notice-feedback">{importErr}</p>}
 
-      {mode === "edit" ? (
-        <>
-          <label className="field">
-            <span>版本导语（可选）</span>
+      <div className="rel-pane-switch">
+        <Segmented options={[{ value: "edit", label: "编辑" }, { value: "preview", label: "预览" }]} value={pane} onChange={setPane} />
+      </div>
+      <div className="release-notice-workspace" data-pane={pane}>
+        <fieldset className="release-notice-editor rel-fieldset" disabled={readOnly}>
+          <label>
+            版本导语 <span className="faint">可选</span>
             <textarea
-              className="notice-intro"
-              rows={2}
-              placeholder={PLACEHOLDER[locale].intro}
-              value={cur.intro}
-              disabled={readOnly}
-              onChange={(e) => setCur({ ...cur, intro: e.target.value })}
+              value={active.intro || ""}
+              onChange={(e) => update((c) => ({ ...c, intro: e.target.value }))}
+              rows={3}
+              placeholder={locale === "zh-CN" ? "概括本次更新最重要的变化" : "Summarize the most important changes"}
             />
           </label>
-          <ol className="topic-list">
-            {cur.topics.map((t) => (
-              <li key={t.key} className="topic">
-                <div className="topic-head">
-                  <span className="topic-no">{t.key}</span>
-                  <select
-                    aria-label={`主题 ${t.key} 分类`}
-                    value={t.category}
-                    disabled={readOnly}
-                    onChange={(e) => setTopic(t.key, { category: e.target.value as Category })}
+          <div className="release-topic-list">
+            {(active.topics ?? []).map((topic, index) => (
+              <fieldset className="release-topic-editor" key={topic.id || index}>
+                <legend>主题 {index + 1}</legend>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    className="icon-btn release-topic-remove"
+                    aria-label={`删除主题 ${index + 1}`}
+                    title="删除主题"
+                    onClick={() => removeTopic(index)}
                   >
-                    {CATEGORY_ORDER.map((c) => (
-                      <option key={c} value={c}>
-                        {CATEGORY_LABEL[c]}
-                      </option>
-                    ))}
-                  </select>
-                  {!readOnly && (
-                    <button type="button" className="btn btn-ghost" onClick={() => removeTopic(t.key)}>
-                      删除主题
-                    </button>
-                  )}
+                    <IconX />
+                  </button>
+                )}
+                <div className="release-topic-title-row">
+                  <label>
+                    分类
+                    <select
+                      value={topic.category || "feature"}
+                      onChange={(e) => updateTopic(index, { category: e.target.value as ReleaseNoticeCategory })}
+                    >
+                      {CATEGORY_ORDER.map((c) => (
+                        <option key={c} value={c}>
+                          {CATEGORY_LABELS[c]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    标题
+                    <input
+                      value={topic.title}
+                      onChange={(e) => updateTopic(index, { title: e.target.value })}
+                      placeholder={locale === "zh-CN" ? "用户能感知的变化" : "User-facing change"}
+                    />
+                  </label>
                 </div>
-                <input
-                  className="input"
-                  aria-label={`主题 ${t.key} 标题`}
-                  placeholder={PLACEHOLDER[locale].title}
-                  value={t.title}
-                  disabled={readOnly}
-                  onChange={(e) => setTopic(t.key, { title: e.target.value })}
-                />
-                <input
-                  className="input"
-                  aria-label={`主题 ${t.key} 贡献者`}
-                  placeholder="Marcus, Cindy"
-                  value={t.contributors}
-                  disabled={readOnly}
-                  onChange={(e) => setTopic(t.key, { contributors: e.target.value })}
-                />
-              </li>
+                <label>
+                  贡献者 <span className="faint">可选，用逗号分隔</span>
+                  <input
+                    value={(topic.contributors ?? []).join(", ")}
+                    onChange={(e) => updateTopic(index, { contributors: e.target.value.split(/[,，]/).map((n) => n.trim()) })}
+                    placeholder="Marcus, Cindy"
+                  />
+                </label>
+              </fieldset>
             ))}
-          </ol>
+          </div>
           {!readOnly && (
-            <button type="button" className="btn" onClick={addTopic}>
+            <button type="button" className="secondary release-add-topic" onClick={addTopic}>
+              <IconPlus />
               添加主题
             </button>
           )}
-        </>
-      ) : (
-        <div className="notice-preview" aria-label="客户端预览">
-          <p className="muted-line">客户端预览 · 简体中文 / English</p>
-          <h3>更新公告</h3>
-          <p className="notice-ver">
-            v{version.trim() || "0.0.0"} · {date || "发布日期"}
-          </p>
-          {cur.intro.trim() && <p className="notice-intro-view">{cur.intro}</p>}
-          {groups.length === 0 ? (
-            <p className="muted-line">填写主题标题后可预览。</p>
-          ) : (
-            groups.map((g) => (
-              <section key={g.c}>
-                <h4>{CATEGORY_LABEL[g.c]}</h4>
-                <ul>
-                  {g.items.map((t) => {
-                    const names = parseContributors(t.contributors);
-                    return (
-                      <li key={t.key}>
-                        {t.emoji ? `${t.emoji} ` : ""}
-                        {t.title.trim()}
-                        {names.length > 0 && <span className="muted-line"> · {names.join(" · ")}</span>}
-                        {t.text && <div className="muted-line">{t.text}</div>}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            ))
-          )}
+        </fieldset>
+        <div className="release-notice-preview" aria-label={`${LOCALE_LABELS[locale]}公告预览`}>
+          <div className="release-preview-label">客户端预览 · {LOCALE_LABELS[locale]}</div>
+          <Preview version={version} date={date} content={active} />
         </div>
-      )}
-
-      <div className="notice-tools">
-        {!readOnly && (
-          <button type="button" className="btn" onClick={() => fileRef.current?.click()}>
-            导入 JSON
-          </button>
-        )}
-        <button
-          type="button"
-          className="btn"
-          disabled={!exportable}
-          onClick={exportJson}
-        >
-          导出 JSON
-        </button>
-        <button type="button" className="btn btn-ghost" onClick={downloadTemplate}>
-          下载 JSON 模板
-        </button>
-        {!exportable && <span className="muted-line">中英文主题填写完整后可导出</span>}
-        <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={onFile} />
       </div>
     </div>
   );

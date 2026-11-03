@@ -1,0 +1,490 @@
+/**
+ * 用量 —— 跨节点聚合的 Token / 费用。
+ * 查询条：时间 / 节点 / 账号。结果：四格汇总 → 趋势（按日 / 按小时）→ 按账号 / 按节点 / 按模型三张表。
+ * 一个节点读不到只让它自己那一行报错，不影响其余节点。
+ */
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { rpc } from "../api";
+import { useAuth } from "../auth";
+import { AccountLabel, accountName, accountSpace, isAiAccount, useAccountIndex } from "../components/AccountLabel";
+import { EmptyState, ErrorBar, PageBody, PageHeader, Section, Segmented, Stat, Stats, StatusDot, type Tone } from "../components/ui";
+import { IconRefresh } from "../icons";
+import "../styles/insights.css";
+import { DataGrid, type Col } from "./insights/DataGrid";
+import { engineLabel, errText, fmt, fmtCacheHitRate, fmtCost, fmtExact, fmtParts, todayISO } from "./insights/format";
+import { MiniTrend, TokenMeter, TrendCard, type DailyRow } from "./insights/parts";
+import { Chip, OptionList, QueryBar, RangeChip, resolveRange, useRangeQuery, useUrlParams, type RangeKey } from "./insights/query";
+
+// 其他页面历史上从这里取格式化函数，保留导出。
+export { addDaysISO, fmt, fmtExact, fmtParts, todayISO } from "./insights/format";
+
+type ModelRow = { engine: string; model: string; total_tokens: number; total_cost_usd: number; turns: number };
+type OpRow = {
+  operator: string;
+  operator_id?: string;
+  total_tokens: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_tokens?: number;
+  cache_creation_tokens?: number;
+  total_cost_usd: number;
+  turns: number;
+  node_count?: number;
+  daily: DailyRow[];
+};
+type Totals = {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_tokens?: number;
+  cache_creation_tokens?: number;
+  total_tokens?: number;
+  total_cost_usd?: number;
+  turns?: number;
+  operators?: number;
+};
+type NodeRow = {
+  node_id: string;
+  name: string;
+  status?: string;
+  error?: string;
+  totals: Totals;
+  daily: DailyRow[];
+  models: ModelRow[];
+  per_operator: OpRow[];
+};
+type Overview = {
+  days: number;
+  start_date: string;
+  end_date: string;
+  granularity: "day" | "hour";
+  totals: Totals;
+  daily: DailyRow[];
+  models: ModelRow[];
+  per_operator: OpRow[];
+  per_node: NodeRow[];
+};
+
+type Tab = "account" | "space" | "node" | "model";
+const RANGES: RangeKey[] = ["today", "7", "30", "90", "custom"];
+
+type SpaceRow = { key: string; spaceId?: string; name: string; accounts: number; total_tokens: number; total_cost_usd: number; turns: number };
+
+function totalsFromOp(row?: OpRow | null): Totals {
+  if (!row) return {};
+  return { ...row, operators: 1 };
+}
+
+function nodeStatusLabel(status?: string) {
+  return status === "online" ? "在线" : status === "degraded" ? "降级" : status === "offline" ? "离线" : status || "未知";
+}
+function nodeStatusTone(status?: string, error?: string): Tone {
+  return error ? "bad" : status === "online" ? "ok" : status === "degraded" ? "warn" : "off";
+}
+
+/** 顶部关键数字，加下面单独一块「Token 构成」。 */
+function Summary({ totals }: { totals: Totals }) {
+  const turns = totals.turns || 0;
+  const tokens = fmtParts(totals.total_tokens || 0);
+  const parts = [
+    { key: "input", label: "输入", value: totals.input_tokens || 0, shade: "var(--t1)" },
+    { key: "cache_read", label: "缓存命中", value: totals.cache_read_tokens || 0, shade: "color-mix(in srgb, var(--t1) 58%, transparent)" },
+    { key: "cache_creation", label: "缓存写入", value: totals.cache_creation_tokens || 0, shade: "color-mix(in srgb, var(--t1) 34%, transparent)" },
+    { key: "output", label: "输出", value: totals.output_tokens || 0, shade: "color-mix(in srgb, var(--t1) 18%, transparent)" },
+  ];
+  const sum = parts.reduce((acc, p) => acc + p.value, 0);
+  return (
+    <>
+      <Section>
+        <Stats>
+          <Stat label="费用（美元）" value={fmtCost(totals.total_cost_usd || 0)} />
+          <Stat
+            label="总 Token"
+            value={<span title={fmtExact(totals.total_tokens || 0)}>{tokens.num}</span>}
+            unit={tokens.unit}
+            sub={`${turns} 轮${turns > 0 ? ` · 平均每轮 ${fmt((totals.total_tokens || 0) / turns)}` : ""}`}
+          />
+          <Stat label="活跃账号" value={totals.operators || 0} />
+          <Stat label="缓存命中率" value={fmtCacheHitRate(totals)} />
+        </Stats>
+      </Section>
+      <Section title="Token 构成">
+        <div className="ins-split-bar">
+          {parts.map((p) => (
+            <div key={p.key} style={{ width: sum > 0 ? `${(p.value / sum) * 100}%` : "0%", background: p.shade }} title={`${p.label} ${fmtExact(p.value)}`} />
+          ))}
+        </div>
+        <div className="ins-split-legend">
+          {parts.map((p) => (
+            <span key={p.key} className="it" title={fmtExact(p.value)}>
+              <i style={{ background: p.shade }} />
+              <span className="k">{p.label}</span>
+              <b>{fmt(p.value)}</b>
+              <em>{sum > 0 ? `${((p.value / sum) * 100).toFixed(1)}%` : "—"}</em>
+            </span>
+          ))}
+        </div>
+      </Section>
+    </>
+  );
+}
+
+export default function UsagePage() {
+  const { token } = useAuth();
+  const [sp, patch] = useUrlParams();
+  const [rangeState, setRange] = useRangeQuery("usage", "7", RANGES);
+  const nodeId = sp.get("node") || "";
+  const op = sp.get("op") || "";
+  const tabParam = sp.get("tab") as Tab | null;
+
+  const accounts = useAccountIndex();
+  const { start, end, days } = resolveRange(rangeState);
+  const [data, setData] = useState<Overview | null>(null);
+  const [err, setErr] = useState("");
+  const [loading, setLoading] = useState(true);
+  const seq = useRef(0);
+
+  const load = async () => {
+    if (!token) return;
+    const mine = ++seq.current;
+    setLoading(true);
+    setErr("");
+    try {
+      const r = await rpc<Overview>(token, "admin_usage_overview", { days, start_date: start, end_date: end });
+      if (mine === seq.current) setData(r);
+    } catch (e) {
+      if (mine === seq.current) setErr(errText(e));
+    } finally {
+      if (mine === seq.current) setLoading(false);
+    }
+  };
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, days, start, end]);
+
+  const nodes = data?.per_node || [];
+  const selectedNode = nodes.find((n) => n.node_id === nodeId) || null;
+  const failedNodes = nodes.filter((n) => n.error);
+  const granularity = data?.granularity || "day";
+
+  const view = useMemo(() => {
+    if (!data) return null;
+    const opRows = selectedNode ? selectedNode.per_operator : data.per_operator;
+    const opRow = op ? opRows.find((r) => r.operator === op) || null : null;
+    if (op) {
+      return {
+        totals: totalsFromOp(opRow),
+        daily: opRow?.daily || [],
+        accounts: [] as OpRow[],
+        models: [] as ModelRow[],
+        opMissing: !opRow,
+      };
+    }
+    const src = selectedNode || data;
+    return {
+      totals: (selectedNode ? selectedNode.totals : data.totals) || {},
+      daily: src.daily || [],
+      accounts: opRows,
+      models: src.models || [],
+      opMissing: false,
+    };
+  }, [data, selectedNode, op]);
+
+  // 每个节点上「当前筛选」的用量：op 筛选时是该账号在各节点的用量，否则是节点整体
+  const nodeRows = useMemo(
+    () =>
+      nodes.map((n) => {
+        if (!op) return { ...n, shown: { totals: n.totals || {}, daily: n.daily || [] } };
+        const row = n.per_operator.find((r) => r.operator === op);
+        return { ...n, shown: { totals: totalsFromOp(row), daily: row?.daily || [] } };
+      }),
+    [nodes, op],
+  );
+  // 账号用量按所在团队空间汇总：数字员工归各自空间，真人合成一行。口径就是上面的节点用量，不另取数。
+  const spaceRows = useMemo(() => {
+    const by = new Map<string, SpaceRow>();
+    for (const r of view?.accounts || []) {
+      const a = accounts.get(r.operator_id || r.operator);
+      const key = !a ? "__unknown" : !isAiAccount(a) ? "__human" : a.employee ? a.employee.space_id : "__orphan";
+      const cur =
+        by.get(key) ||
+        {
+          key,
+          spaceId: a?.employee?.space_id,
+          name: !a ? "未识别账号" : !isAiAccount(a) ? "真人账号" : a.employee ? a.employee.space_name : "团队空间已删除",
+          accounts: 0,
+          total_tokens: 0,
+          total_cost_usd: 0,
+          turns: 0,
+        };
+      cur.accounts += 1;
+      cur.total_tokens += r.total_tokens || 0;
+      cur.total_cost_usd += r.total_cost_usd || 0;
+      cur.turns += r.turns || 0;
+      by.set(key, cur);
+    }
+    return [...by.values()];
+  }, [view, accounts]);
+  const maxSpace = Math.max(1, ...spaceRows.map((r) => r.total_tokens));
+  const maxNode = Math.max(1, ...nodeRows.map((n) => n.shown.totals.total_tokens || 0));
+  const maxAcc = Math.max(1, ...(view?.accounts || []).map((r) => r.total_tokens || 0));
+  const maxModel = Math.max(1, ...(view?.models || []).map((r) => r.total_tokens || 0));
+
+  const tabs: { key: Tab; label: string }[] = op
+    ? [{ key: "node", label: "按节点" }]
+    : selectedNode
+      ? [{ key: "account", label: "按账号" }, { key: "space", label: "按团队空间" }, { key: "model", label: "按模型" }]
+      : [{ key: "account", label: "按账号" }, { key: "space", label: "按团队空间" }, { key: "node", label: "按节点" }, { key: "model", label: "按模型" }];
+  const tab = tabs.find((t) => t.key === tabParam)?.key || tabs[0].key;
+
+  const opLink = (row: OpRow) => (
+    <div className="name">
+      <div className="t">
+        {row.operator_id ? (
+          <Link className="link" to={`/operators/${encodeURIComponent(row.operator_id)}`} onClick={(e) => e.stopPropagation()}>
+            <b><AccountLabel op={accounts.get(row.operator_id || row.operator)} fallback={row.operator} /></b>
+          </Link>
+        ) : (
+          <b><AccountLabel op={accounts.get(row.operator)} fallback={row.operator} /></b>
+        )}
+      </div>
+    </div>
+  );
+
+  const accountCols: Col<OpRow>[] = [
+    { key: "op", label: "账号", w: "1.4fr", sort: (r) => r.operator, render: opLink },
+    { key: "tok", label: "Token", w: "2fr", sort: (r) => r.total_tokens || 0, render: (r) => <TokenMeter value={r.total_tokens} max={maxAcc} /> },
+    { key: "cost", label: "费用", w: "100px", align: "r", sort: (r) => r.total_cost_usd || 0, render: (r) => <span className="c r num">{fmtCost(r.total_cost_usd)}</span> },
+    { key: "turns", label: "轮次", w: "80px", align: "r", sort: (r) => r.turns || 0, render: (r) => <span className="c r num">{r.turns || 0}</span> },
+    ...(selectedNode
+      ? []
+      : [{ key: "nc", label: "节点数", w: "80px", align: "r" as const, sort: (r: OpRow) => r.node_count || 0, render: (r: OpRow) => <span className="c r num">{r.node_count || 0}</span> }]),
+    {
+      key: "drill",
+      label: "",
+      w: "90px",
+      align: "r",
+      render: (r) => (
+        <button type="button" className="quiet sm" onClick={() => patch({ op: r.operator, tab: undefined })}>
+          拆到节点
+        </button>
+      ),
+    },
+  ];
+
+  const spaceCols: Col<SpaceRow>[] = [
+    {
+      key: "space",
+      label: "团队空间",
+      w: "1.4fr",
+      sort: (r) => r.name,
+      render: (r) => (
+        <div className="name">
+          <div className="t">
+            {r.spaceId ? <Link className="link" to={`/teams/${encodeURIComponent(r.spaceId)}`}><b>{r.name}</b></Link> : <b>{r.name}</b>}
+          </div>
+        </div>
+      ),
+    },
+    { key: "tok", label: "Token", w: "2fr", sort: (r) => r.total_tokens, render: (r) => <TokenMeter value={r.total_tokens} max={maxSpace} /> },
+    { key: "cost", label: "费用", w: "100px", align: "r", sort: (r) => r.total_cost_usd, render: (r) => <span className="c r num">{fmtCost(r.total_cost_usd)}</span> },
+    { key: "turns", label: "轮次", w: "80px", align: "r", sort: (r) => r.turns, render: (r) => <span className="c r num">{r.turns}</span> },
+    { key: "n", label: "账号", w: "70px", align: "r", sort: (r) => r.accounts, render: (r) => <span className="c r num">{r.accounts}</span> },
+  ];
+
+  type NodeShown = (typeof nodeRows)[number];
+  const nodeCols: Col<NodeShown>[] = [
+    {
+      key: "name",
+      label: "节点",
+      w: "1.4fr",
+      sort: (n) => n.name,
+      render: (n) => (
+        <div className="name"><div className="t"><Link className="link" to={`/nodes/${encodeURIComponent(n.node_id)}`}><b>{n.name}</b></Link></div></div>
+      ),
+    },
+    { key: "st", label: "状态", w: "90px", render: (n) => <StatusDot tone={nodeStatusTone(n.status, n.error)}>{n.error ? "失败" : nodeStatusLabel(n.status)}</StatusDot> },
+    { key: "tok", label: "Token", w: "2fr", sort: (n) => n.shown.totals.total_tokens || 0, render: (n) => <TokenMeter value={n.shown.totals.total_tokens || 0} max={maxNode} /> },
+    { key: "trend", label: "趋势", w: "120px", render: (n) => <MiniTrend daily={n.shown.daily} granularity={granularity} /> },
+    { key: "cost", label: "费用", w: "100px", align: "r", sort: (n) => n.shown.totals.total_cost_usd || 0, render: (n) => <span className="c r num">{fmtCost(n.shown.totals.total_cost_usd || 0)}</span> },
+    { key: "turns", label: "轮次", w: "80px", align: "r", sort: (n) => n.shown.totals.turns || 0, render: (n) => <span className="c r num">{n.shown.totals.turns || 0}</span> },
+    ...(op ? [] : [{ key: "ops", label: "账号", w: "70px", align: "r" as const, sort: (n: NodeShown) => n.shown.totals.operators || 0, render: (n: NodeShown) => <span className="c r num">{n.shown.totals.operators || 0}</span> }]),
+    {
+      key: "only",
+      label: "",
+      w: "80px",
+      align: "r",
+      render: (n) =>
+        n.error ? null : (
+          <button type="button" className="quiet sm" onClick={() => patch({ node: n.node_id, tab: undefined })}>
+            仅看
+          </button>
+        ),
+    },
+  ];
+
+  const modelCols: Col<ModelRow>[] = [
+    { key: "m", label: "模型", w: "1.6fr", sort: (r) => r.model, render: (r) => <div className="name"><div className="t"><b>{r.model}</b></div></div> },
+    { key: "e", label: "引擎", w: "90px", sort: (r) => r.engine, render: (r) => <span className="c">{engineLabel(r.engine)}</span> },
+    { key: "tok", label: "Token", w: "2fr", sort: (r) => r.total_tokens || 0, render: (r) => <TokenMeter value={r.total_tokens} max={maxModel} /> },
+    { key: "cost", label: "费用", w: "100px", align: "r", sort: (r) => r.total_cost_usd || 0, render: (r) => <span className="c r num">{fmtCost(r.total_cost_usd)}</span> },
+    { key: "turns", label: "轮次", w: "80px", align: "r", sort: (r) => r.turns || 0, render: (r) => <span className="c r num">{r.turns || 0}</span> },
+  ];
+
+  // 「这笔钱烧在哪个引擎上」：按引擎汇总模型行
+  const engineSummary = useMemo(() => {
+    const by = new Map<string, number>();
+    for (const m of view?.models || []) by.set(m.engine, (by.get(m.engine) || 0) + (m.total_tokens || 0));
+    return [...by.entries()].sort((a, b) => b[1] - a[1]).map(([e, t]) => `${engineLabel(e)} ${fmt(t)}`).join(" · ");
+  }, [view]);
+
+
+  // 按小时 / 按日：后端只在单日范围给小时数据
+  const setGranularity = (g: "day" | "hour") => {
+    if (g === granularity) return;
+    if (g === "hour") setRange(end === todayISO() ? { range: "today", from: "", to: "" } : { range: "custom", from: end, to: end });
+    else setRange({ range: "7", from: "", to: "" });
+  };
+
+  const tabSwitch = tabs.length > 1 ? <Segmented value={tab} onChange={(k) => patch({ tab: k })} options={tabs.map((t) => ({ value: t.key, label: t.label }))} /> : undefined;
+
+  const nameOf = (username: string) => {
+    const a = accounts.get(username);
+    return a && isAiAccount(a) ? `${accountName(a)} · ${accountSpace(a)}` : username;
+  };
+  const accOptions = (selectedNode ? selectedNode.per_operator : data?.per_operator || []).map((r) => ({
+    value: r.operator,
+    label: nameOf(r.operator),
+    text: nameOf(r.operator),
+    hint: fmt(r.total_tokens || 0),
+  }));
+  const hasFilter = !!(nodeId || op);
+
+  return (
+    <>
+      <PageHeader
+        title="用量"
+        busy={loading && !!data}
+        actions={
+          <button type="button" className="icon-btn" title="刷新" onClick={() => void load()}>
+            <IconRefresh />
+          </button>
+        }
+      />
+      <PageBody>
+        <QueryBar onClear={hasFilter ? () => patch({ node: undefined, op: undefined, tab: undefined }) : undefined}>
+          <RangeChip state={rangeState} onChange={setRange} ranges={RANGES} />
+          <Chip label="节点" value={nodeId ? selectedNode?.name || nodeId : undefined} onClear={() => patch({ node: undefined })}>
+            {(close) => (
+              <OptionList
+                value={nodeId}
+                empty={data ? "没有节点" : "加载中…"}
+                options={nodes.map((n) => ({ value: n.node_id, label: n.name, text: n.name, hint: n.error ? "拉取失败" : fmt(n.totals?.total_tokens || 0) }))}
+                onPick={(v) => {
+                  patch({ node: v });
+                  close();
+                }}
+              />
+            )}
+          </Chip>
+          <Chip label="账号" value={op ? nameOf(op) : undefined} onClear={() => patch({ op: undefined, tab: undefined })}>
+            {(close) => (
+              <OptionList
+                value={op}
+                empty={data ? "所选范围内没有账号用量" : "加载中…"}
+                options={accOptions}
+                onPick={(v) => {
+                  patch({ op: v, tab: undefined });
+                  close();
+                }}
+              />
+            )}
+          </Chip>
+        </QueryBar>
+
+        {err && <ErrorBar onRetry={() => void load()}>{err}</ErrorBar>}
+        {!selectedNode && failedNodes.length > 0 && (
+          <p className="resource-warning">
+            已计入 {nodes.length - failedNodes.length}/{nodes.length} 个节点。读不到：{failedNodes.map((n) => n.name).join("、")}。
+          </p>
+        )}
+
+        {!data || !view ? (
+          err ? null : <Section><EmptyState loading /></Section>
+        ) : selectedNode?.error ? (
+          <Section><EmptyState>该节点用量不可用：{selectedNode.error}</EmptyState></Section>
+        ) : (
+          <>
+            <Summary totals={view.totals} />
+            {view.opMissing ? (
+              <Section title="趋势"><EmptyState>所选范围内{selectedNode ? "该节点上" : ""}账号「{nameOf(op)}」没有用量</EmptyState></Section>
+            ) : (
+              <TrendCard
+                title={granularity === "hour" ? "按小时趋势" : "按日趋势"}
+                desc={granularity === "hour" ? `${data.start_date} 每小时` : `${data.start_date} 至 ${data.end_date}`}
+                actions={
+                  <Segmented
+                    value={granularity}
+                    onChange={setGranularity}
+                    options={[{ value: "day", label: "按日" }, { value: "hour", label: "按小时" }]}
+                  />
+                }
+                daily={view.daily}
+                granularity={granularity}
+              />
+            )}
+
+            {tab === "account" && (
+              <DataGrid
+                title="明细"
+                actions={tabSwitch}
+                cols={accountCols}
+                rows={view.accounts}
+                rowKey={(r) => r.operator}
+                empty={selectedNode ? "该节点暂无账号用量" : "暂无账号用量"}
+                defaultSort={{ key: "tok", dir: "desc" }}
+              />
+            )}
+            {tab === "space" && (
+              <DataGrid
+                title="明细"
+                desc="数字员工按所在团队空间汇总，真人账号合为一行"
+                actions={tabSwitch}
+                cols={spaceCols}
+                rows={spaceRows}
+                rowKey={(r) => r.key}
+                empty="暂无账号用量"
+                defaultSort={{ key: "tok", dir: "desc" }}
+              />
+            )}
+            {tab === "node" && (
+              <DataGrid
+                title="明细"
+                actions={tabSwitch}
+                cols={nodeCols}
+                rows={nodeRows}
+                rowKey={(n) => n.node_id}
+                empty="尚未注册 Execution Node"
+                defaultSort={{ key: "tok", dir: "desc" }}
+                spanRest={{ from: 2, when: (n) => (n.error ? <span title={n.error}>{n.error}</span> : null) }}
+              />
+            )}
+            {tab === "model" && (
+              <DataGrid
+                title="明细"
+                actions={tabSwitch}
+                cols={modelCols}
+                rows={view.models}
+                desc={engineSummary}
+                rowKey={(r) => `${r.engine}:${r.model}`}
+                empty="暂无模型用量"
+                defaultSort={{ key: "tok", dir: "desc" }}
+              />
+            )}
+          </>
+        )}
+      </PageBody>
+    </>
+  );
+}

@@ -1623,17 +1623,6 @@ class ControlStore:
             ).first()
             return self._public_migration(row) if row else None
 
-    def running_migrations(self) -> list[dict[str, Any]]:
-        """所有进行中的迁移，带用户名，管理端全局「进行中」带用。"""
-        with self._session() as session:
-            rows = session.execute(
-                select(m.OperatorMigration, m.User.username)
-                .join(m.User, m.User.id == m.OperatorMigration.user_id, isouter=True)
-                .where(m.OperatorMigration.state == "running")
-                .order_by(m.OperatorMigration.created_at)
-            ).all()
-            return [{**self._public_migration(row), "username": username} for row, username in rows]
-
     def users_migrating_off(self, node_id: str) -> set[str]:
         """以 ``node_id`` 为源、已冻结且还没翻归属的迁移涉及的用户。
 

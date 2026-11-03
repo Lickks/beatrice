@@ -1,0 +1,153 @@
+/* 节点 / 升级与引擎区域专用样式。全局规则见 ../styles.css，信息层次组件（Section / Fields / Stats）的样式也在那里。
+ * nw-* 是节点列表页 / 详情页与升级页；nd-cred 是凭据弹窗。 */
+
+/* ── 通用小件 ── */
+.nw-sub { font-size: 12px; color: var(--t3); }
+.nw-sub.bad { color: var(--bad-fg); }
+.nw-upd { margin-left: 6px; font-size: 12px; color: var(--blue); }
+.nw-note { margin: 0; font-size: 12px; line-height: 1.6; color: var(--t3); }
+.nw-note.warn { color: var(--t2); }
+.nw-note.bad { color: var(--bad-fg); }
+.nw-note + .nw-note, .fields + .nw-note, .nw-note + .fields { margin-top: 16px; }
+.nw-note.pad { padding: 16px 0 0; }
+.nw-ver { white-space: nowrap; font-size: 13px; color: var(--t3); }
+
+/* 凭据弹窗 */
+.nd-cred { margin: 0; padding: 12px 16px; border-radius: 8px; background: var(--chip); font-size: 13px; user-select: all; word-break: break-all; white-space: pre-wrap; }
+.nd-cred-note { margin: 8px 0 12px; font-size: 13px; }
+
+/* ── 节点列表页 ── */
+.nw-reg { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 12px 4px; border-bottom: 1px solid var(--line-soft); }
+.nw-reg:last-child { border-bottom: 0; }
+.nw-reg-name { display: flex; align-items: center; gap: 8px; width: 220px; }
+.nw-reg-name input { height: 28px; flex: 1; min-width: 0; }
+.nw-reg-meta { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 240px; font-size: 12px; color: var(--t3); overflow-wrap: anywhere; }
+.nw-reg-acts { display: flex; justify-content: flex-end; gap: 6px; margin-left: auto; }
+.ltable tr.off { opacity: 0.65; }
+.ltable .meter { min-width: 0; width: 76px; }
+.ltable td .nw-sub { max-width: 240px; white-space: normal; }
+.ltable th button.sortb { min-height: 0; height: 20px; padding: 0; border: 0; background: none; color: inherit; font-size: inherit; font-weight: 500; gap: 2px; justify-content: flex-start; }
+.ltable th button.sortb:hover:not(:disabled) { background: none; color: var(--t1); }
+
+/* ── 表格（镜像 / 模型目录 / 引擎）── */
+.nw-tw { overflow-x: auto; }
+.nw-table { min-width: 640px; }
+.nw-table th, .nw-table td { padding-left: 10px; padding-right: 10px; white-space: nowrap; vertical-align: middle; }
+.nw-table td { height: 56px; padding-top: 10px; padding-bottom: 10px; font-size: 13px; color: var(--t3); }
+.nw-table td.main { font-size: 14px; color: var(--t1); }
+.nw-table tbody tr:last-child td { border-bottom: 0; }
+.nw-table th.r, .nw-table td.r { text-align: right; font-variant-numeric: tabular-nums; }
+.nw-table tr.clickable { cursor: pointer; }
+.nw-table tr.clickable:hover { background: var(--hover-soft); }
+.nw-table tr.off { opacity: 0.65; }
+.nw-table .meter { min-width: 0; width: 76px; }
+.nw-table td .nw-sub { max-width: 240px; white-space: normal; }
+.nw-table th button.sortb { min-height: 0; height: 20px; padding: 0; border: 0; background: none; color: inherit; font-size: inherit; font-weight: 400; gap: 2px; justify-content: flex-start; }
+.nw-table th button.sortb:hover:not(:disabled) { background: none; color: var(--t1); }
+.nw-acts { text-align: right; }
+.nw-acts button + button { margin-left: 6px; }
+
+/* 会话表（节点会话 / 账号会话共用，SessionTable 引入本文件）*/
+.table-wrap.session-tbl { margin: 0; }
+.session-tbl td { height: 48px; padding-top: 10px; padding-bottom: 10px; }
+.session-tbl tbody tr:last-child td { border-bottom: 0; }
+
+/* ── 节点详情 ── */
+.nw-backrow { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.nw-backrow-acts { display: flex; align-items: center; gap: 8px; }
+.nw-dh { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.nw-dh-main { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.nw-dh-acts { display: flex; align-items: center; gap: 8px; }
+.nw-name { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0; font-size: 22px; font-weight: 600; line-height: 30px; color: var(--t1); }
+.nw-name .dot { margin-right: 6px; }
+.nw-name .status { font-size: 13px; font-weight: 400; color: var(--t3); }
+.nw-addr { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--t3); }
+.nw-addr-url { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.nw-addr-url .copyable { font-size: 12px; color: var(--t3); }
+.nw-name .inline-text { font-size: inherit; }
+.detail-aside .nw-note { margin-top: 8px; }
+.nw-notes { display: flex; flex-direction: column; gap: 12px; margin-bottom: -8px; }
+.nw-tab-n { margin-left: 6px; font-size: 12px; color: var(--t4); }
+.nw-tab { display: flex; flex-direction: column; gap: 28px; padding-top: 4px; }
+.nw-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.nw-bar .sp { flex: 1; }
+.nw-bar-search { width: 220px; }
+.nw-switch { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; font-weight: 400; color: var(--t1); }
+.stat-s .meter { margin-bottom: 4px; }
+.stat-s .meter .v { display: none; }
+.stat-s .meter .bar { min-width: 0; }
+
+
+/* 账号表：整行可点进账号详情，守护进程两个引擎合成一格 */
+.ltable td.acct { font-size: 14px; }
+.ltable th.r button.sortb { justify-content: flex-end; }
+.nw-dm { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.nw-dm .st + .st::before { content: "·"; margin-right: 2px; color: var(--t4); }
+
+/* 引擎与认证：两个引擎左右并排，窄屏叠成一列 */
+.nw-eng-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 32px 40px; align-items: start; }
+@media (max-width: 1099px) { .nw-eng-cols { grid-template-columns: minmax(0, 1fr); } }
+.nw-eng-ver { margin-left: 10px; font-size: 13px; font-weight: 400; color: var(--t3); }
+.nw-eng .section-actions { gap: 6px; }
+.nw-eng .nw-q { grid-template-columns: 88px minmax(60px, 1fr); gap: 4px 12px; }
+.nw-eng .nw-q-r { grid-column: 2; }
+.nw-quota { display: flex; flex-direction: column; gap: 12px; }
+.nw-q { display: grid; grid-template-columns: 140px minmax(120px, 280px) auto; gap: 16px; align-items: center; font-size: 13px; color: var(--t1); }
+.nw-q-r { font-size: 12px; color: var(--t3); }
+.nw-q-t { grid-column: 2 / -1; }
+.nw-q .meter .v { min-width: 40px; color: var(--t2); }
+
+/* ── 升级页 ── */
+.nw-desc-row { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+
+/* 引擎矩阵：行 = 节点，列 = 引擎 */
+.nw-mx-wrap { overflow-x: auto; }
+.nw-mx { display: grid; grid-template-columns: 28px minmax(140px, 0.8fr) minmax(260px, 1.5fr) minmax(260px, 1.5fr); gap: 12px; align-items: center; min-width: 780px; min-height: 64px; padding: 8px 4px; border-bottom: 1px solid var(--line-soft); }
+.nw-mx:last-child { border-bottom: 0; }
+.nw-mx.th { min-height: 0; padding: 10px 4px; border-bottom-color: var(--line); font-size: 12px; color: var(--t3); align-items: start; }
+.nw-mx.hl { background: var(--hover-soft); }
+.nw-mx-col { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.nw-mx-col b { font-weight: 500; color: var(--t1); font-size: 13px; }
+.nw-mx-node { display: flex; flex-direction: column; gap: 2px; }
+.nw-mx-node .st { font-size: 12px; color: var(--t3); }
+.nw-mx-node b { font-size: 14px; font-weight: 500; color: var(--t1); }
+.nw-mx-cell { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 8px; }
+.nw-mx-cell:has(input:checked) { background: var(--hover); }
+.nw-mx-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.nw-mx-ver { font-size: 14px; color: var(--t1); }
+.nw-mx-acts { display: flex; gap: 4px; }
+
+/* 镜像 */
+.nw-drop { display: flex; align-items: center; justify-content: center; padding: 14px 16px; border: 1px dashed var(--line-strong); border-radius: var(--r-card); font-size: 12px; color: var(--t3); text-align: center; transition: background 0.15s, border-color 0.15s; }
+.nw-drop.on { background: var(--hover); border-color: var(--t3); color: var(--t1); }
+.nw-upload { display: flex; flex-direction: column; align-items: center; gap: 6px; width: min(420px, 100%); }
+.nw-track { display: block; width: 100%; height: 6px; border-radius: 3px; background: var(--chip); overflow: hidden; }
+.nw-track i { display: block; height: 100%; background: var(--cta); transition: width 0.2s; }
+.nw-track i.ind { width: 35%; animation: nw-ind 1.4s ease-in-out infinite; }
+@keyframes nw-ind { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+.nw-job { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.nw-job-nodes { display: flex; gap: 20px; flex-wrap: wrap; margin-top: 12px; font-size: 13px; }
+.nw-log { margin: 16px 0 0; padding: 12px 16px; max-height: 18rem; overflow: auto; white-space: pre-wrap; background: var(--card-soft); border-radius: 8px; font-size: 12px; line-height: 1.6; }
+
+/* 升级向导 */
+.nw-wiz { display: flex; flex-direction: column; gap: 14px; min-width: min(520px, 80vw); }
+.nw-steps { display: flex; gap: 16px; margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--t4); }
+.nw-steps li { display: inline-flex; align-items: center; gap: 6px; }
+.nw-steps li span { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line-strong); font-size: 11px; }
+.nw-steps li.on { color: var(--t1); font-weight: 500; }
+.nw-steps li.on span { background: var(--cta); border-color: var(--cta); color: var(--cta-fg); }
+.nw-steps li.done { color: var(--t2); }
+.nw-steps li.done span { border-color: var(--ok); color: var(--ok); }
+.nw-pick { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow: auto; }
+.nw-pick-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.nw-opt { flex-direction: row; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--t1); font-size: 13px; font-weight: 400; cursor: pointer; }
+.nw-opt:hover { background: var(--hover); }
+.nw-opt.on { border-color: var(--t1); }
+.nw-confirm ul { margin: 6px 0 12px; padding-left: 18px; font-size: 13px; line-height: 1.7; }
+.nw-confirm p { margin: 0 0 6px; font-size: 13px; }
+.nw-warns { padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); border-radius: 10px; background: var(--card-soft); }
+.nw-warns p { margin: 0 0 4px; font-size: 12px; color: var(--t2); }
+.nw-warns p:last-child { margin-bottom: 0; }
+.nw-ack { flex-direction: row; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; font-weight: 400; color: var(--t1); }
+/* 节点详情「账号」页签：主区让出属性栏后列多，收窄格内边距 */
+.nw-tab .ltable th, .nw-tab .ltable td { padding-left: 8px; padding-right: 8px; }

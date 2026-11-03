@@ -242,26 +242,3 @@ def test_migration_keeps_usage_history_on_the_source_node(cp: Cp, tmp_account, m
 
     cp.must("admin_operator_migrate_cleanup_source", {"name": acct.username, "migration_id": migration_id})
     assert _node_tokens(cp, acct.username) == expected, "清理源节点数据不能带走旧节点的历史用量"
-
-
-@pytest.mark.case("C-31")
-@pytest.mark.weekly
-def test_running_migrations_list_shows_the_migration_until_it_ends(cp: Cp, tmp_account, migrated_cleanup) -> None:
-    acct = tmp_account("node_a")
-    node = acct.login()
-    ws = acc_name("ws")
-    node.must("workspace_create", {"name": ws})
-    r = node.must("workspace_exec", {"workspace": ws, "cmd": "head -c 536870912 /dev/urandom > acc-big.bin"}, timeout=300)
-    assert r["exitCode"] == 0, r
-
-    migration_id = _start(cp, acct.username)
-    running = cp.must("admin_operator_migrations_running", {})["migrations"]
-    mine = [m for m in running if m["id"] == migration_id]
-    assert mine, f"迁移刚启动，进行中列表里却没有它：{running}"
-    assert mine[0]["username"] == acct.username
-    assert (mine[0]["source_node_id"], mine[0]["target_node_id"]) == ("node_a", _TARGET)
-
-    migration = _wait(cp, migration_id)
-    assert migration["state"] == "succeeded", migration
-    migrated_cleanup.append((acct.username, migration_id))
-    assert migration_id not in {m["id"] for m in cp.must("admin_operator_migrations_running", {})["migrations"]}

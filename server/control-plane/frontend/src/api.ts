@@ -1,10 +1,3 @@
-/** 凭证失效（任何 RPC 返回 401）时通知订阅者；外壳据此提示重新登录，不自动登出。 */
-const authExpiredListeners = new Set<() => void>();
-export function onAuthExpired(fn: () => void) {
-  authExpiredListeners.add(fn);
-  return () => void authExpiredListeners.delete(fn);
-}
-
 export async function rpc<T = any>(
   token: string,
   method: string,
@@ -19,7 +12,6 @@ export async function rpc<T = any>(
     body: JSON.stringify({ method, params }),
   });
   const body = await r.json().catch(() => ({}));
-  if (r.status === 401) authExpiredListeners.forEach((fn) => fn());
   if (!r.ok) {
     const err = body?.detail?.error || body?.error || r.statusText;
     const code = body?.detail?.code || body?.code || String(r.status);
@@ -435,11 +427,6 @@ export function getOperatorMigrationStatus(
 }
 
 /** 取消一个还没冻结账号的迁移；目标节点上已传的暂存一并删掉。 */
-/** 所有进行中的账号迁移（带用户名），全局「进行中」带用。 */
-export function listRunningMigrations(token: string) {
-  return rpc<{ migrations: (OperatorMigration & { username: string | null })[] }>(token, "admin_operator_migrations_running");
-}
-
 export function cancelOperatorMigration(token: string, migrationId: string) {
   return rpc<{ migration: OperatorMigration }>(token, "admin_operator_migrate_cancel", { migration_id: migrationId });
 }
