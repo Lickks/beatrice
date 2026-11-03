@@ -36,13 +36,9 @@ import { ToastContainer } from '@/components/ui/toast';
 import { useDeviceLinkRemoteProjects } from '@/features/device-link/useDeviceLinkRemoteProjects';
 import { onRequestRightSidebarVisibility } from '@/features/right-sidebar/lib/sidebarCommands';
 import { executeSidebarCommand } from '@/features/right-sidebar/lib/executeSidebarCommand';
+import { mergeSidebarWindowBack } from '@/features/right-sidebar/lib/mergeSidebarWindowBack';
 import { pinSidebarWindowContext } from '@/features/right-sidebar/lib/sidebarWindowContextPin';
-import {
-  closeTab,
-  getBucket,
-  getTabSnapshot,
-  importTabSnapshot,
-} from '@/features/right-sidebar/store';
+import { closeTab, getBucket, importTabSnapshot } from '@/features/right-sidebar/store';
 import { WindowControls } from '@/components/title-bar/WindowControls';
 import { useAppShortcut } from '@/hooks/useAppShortcut';
 import { useCloseShortcutShellOwner } from '@/hooks/useCloseWindowShortcut';
@@ -189,9 +185,7 @@ function WholeSidebarWindowLayout() {
           <button
             type="button"
             onClick={() => {
-              const snapshot = getTabSnapshot(sessionId);
-              const handoff = snapshot ? { snapshots: [snapshot] } : undefined;
-              void window.electronAPI.rightSidebarWindow.setDetached(false, handoff).catch((err) => {
+              void mergeSidebarWindowBack(sessionId).catch((err) => {
                 log.warn('merge back failed', err);
               });
             }}

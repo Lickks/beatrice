@@ -9946,6 +9946,8 @@
       "workerLabel": "Worker ({{agent}})",
       "leadNotFound": "Orca lead session not found",
       "waitingForWorker": "Waiting for worker",
+      "workerHiddenInSeparateWindow": "Worker conversations aren't shown in a separate window",
+      "viewWorkerInMainWindow": "View in main window",
       "closeAria": "Close"
     },
     "editWorker": {

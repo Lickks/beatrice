@@ -114,7 +114,7 @@ describe('resolveAgentIslandVisibleSessionIdFromPath', () => {
     expect(mainLayoutSource).toContain('if (isAgentIslandVisibleSessionOwnedByWorkdirBrowseRoute(location.pathname)) return;');
     expect(workdirBrowseRouteSource).toContain('window.electronAPI?.agentIsland?.setVisibleSession?.(agentIslandVisibleSessionId)');
     expect(orcaWorkerPanelSource).toContain('window.electronAPI?.agentIsland?.setVisibleSession?.(visibleSessionIds)');
-    expect(orcaWorkerPanelSource).toContain('viewVisible && workerSessionId && workerSessionId !== leadSessionId');
+    expect(orcaWorkerPanelSource).toContain('workerConversationVisible && workerSessionId && workerSessionId !== leadSessionId');
   });
 
   it('通知点击跳转后无条件上报台前会话,收起灵动岛/抑制绿点', () => {

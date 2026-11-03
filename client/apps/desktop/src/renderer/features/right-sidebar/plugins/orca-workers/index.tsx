@@ -6,7 +6,7 @@
  * disableOrca；body 未挂载时 onBeforeClose fail-closed,拒绝误关协同。
  */
 
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { UsersRound } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
@@ -31,11 +31,13 @@ import { SidebarHostSessionProvider } from '../../lib/sidebarHostSession';
 import { registerTabKind } from '../../registry';
 import { hasTabCloseInterceptor } from '../../store';
 import type { TabKindPlugin } from '../../types';
+import { mergeSidebarWindowBack } from '../../lib/mergeSidebarWindowBack';
 import {
   clearOrcaWorkersSelectionIntent,
   consumeOrcaWorkersFocusHint,
   consumeOrcaWorkersSearchJump,
   hydrateOrcaWorkersState,
+  writeOrcaWorkersFocusIntent,
   type OrcaWorkersState,
 } from './actions';
 import { getOrcaWorkersCloseDecision } from './closeDecision';
@@ -105,8 +107,12 @@ function OrcaWorkersTabBody({
     void revalidateActiveWorkerSettings(ctx.sessionId);
   }, [active, ctx.sessionId, shellVisible, windowVisible]);
 
+  // 分离窗合并回主窗期间，本窗不消费刚写入的 Worker 意图：消费会把意图清掉并落库，
+  // 主窗重新水合时就读不到要选中的 Worker 了。
+  const mergingBackRef = useRef(false);
   const handleFocusWorkerSessionIdConsumed = useCallback(
     (revision: number) => {
+      if (mergingBackRef.current) return;
       // 消费 string 只清 payload、不递增 revision；hook 因而保留刚建立的 pin。
       // 外部显式 null 会经 actions 递增 revision，mounted hook 才会立即清 pin。
       void consumeOrcaWorkersFocusHint(ctx.sessionId, ctx.tabId, revision).catch((err) => {
@@ -114,6 +120,27 @@ function OrcaWorkersTabBody({
       });
     },
     [ctx],
+  );
+  const handleViewWorkerInMainWindow = useCallback(
+    (workerSessionId: string) => {
+      if (mergingBackRef.current) return;
+      mergingBackRef.current = true;
+      void (async () => {
+        let revision: number | null = null;
+        try {
+          // 先等意图写完(可持久化会话落库)，再交接；主窗收回后据此选中该 Worker。
+          revision = await writeOrcaWorkersFocusIntent(ctx.sessionId, ctx.tabId, workerSessionId);
+          await mergeSidebarWindowBack(ctx.sessionId);
+        } catch (err) {
+          mergingBackRef.current = false;
+          log.warn('view worker in main window failed', err);
+          // 本窗的选择 hook 对同一 revision 只回调一次消费，合并期间那次被跳过了；
+          // 合并失败时补消费，免得这条意图留在 tab 状态里，下次挂载又被重放。
+          if (revision !== null) handleFocusWorkerSessionIdConsumed(revision);
+        }
+      })();
+    },
+    [ctx, handleFocusWorkerSessionIdConsumed],
   );
   const handleSearchJumpConsumed = useCallback(() => {
     void consumeOrcaWorkersSearchJump(
@@ -152,6 +179,7 @@ function OrcaWorkersTabBody({
       onFocusWorkerSessionIdConsumed={handleFocusWorkerSessionIdConsumed}
       onSelectionIntentCleared={handleSelectionIntentCleared}
       onSearchJumpConsumed={handleSearchJumpConsumed}
+      onViewWorkerInMainWindow={handleViewWorkerInMainWindow}
     />
     </SidebarHostSessionProvider>
   );

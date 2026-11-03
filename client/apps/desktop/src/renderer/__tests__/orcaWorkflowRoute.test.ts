@@ -370,7 +370,9 @@ describe('OrcaWorkflowRoute source invariants', () => {
   it('reports the visible right-sidebar collaboration worker sessions to Agent Island', () => {
     // 上报不带平台门:非 mac 侧栏完成绿点的抑制靠它(见 agentIslandVisibleSessionRoute.test)。
     expect(workerPanelSource).not.toContain('isAgentIslandSupported');
-    expect(workerPanelSource).toContain('viewVisible && workerSessionId && workerSessionId !== leadSessionId');
+    expect(workerPanelSource).toContain('workerConversationVisible && workerSessionId && workerSessionId !== leadSessionId');
+    // 分离窗只显示占位,不能把 Worker 上报为可见。
+    expect(workerPanelSource).toContain('const workerConversationVisible = viewVisible && !isSidebarWindow();');
     expect(workerPanelSource).toContain('[leadSessionId, workerSessionId]');
     expect(workerPanelSource).toContain('window.electronAPI?.agentIsland?.setVisibleSession?.(visibleSessionIds)');
   });
@@ -378,6 +380,9 @@ describe('OrcaWorkflowRoute source invariants', () => {
   it('does not navigate the detached sidebar window to settings from the worker toolbar', () => {
     expect(workerPanelSource).toContain("import { isSidebarWindow } from '@/lib/sidebarWindow';");
     expect(workerPanelSource).toContain('settingsEnabled={!isSidebarWindow()}');
+    // 分离窗的协同 tab 不嵌入 Worker 对话，改为占位 + 「在主窗口查看」。
+    expect(workerPanelSource).toContain("t('orca.split.viewWorkerInMainWindow')");
+    expect(workerPanelSource).toContain("t('orca.split.workerHiddenInSeparateWindow')");
   });
 
   it('marks the collaboration worker chat as sidebar-embedded so it cannot replace the host route', () => {
@@ -433,16 +438,23 @@ describe('OrcaWorkflowRoute source invariants', () => {
       sessionViewSource.indexOf('const prevCollabEnabledRef'),
       sessionViewSource.indexOf('// F-COLLAB: 关闭协同复用'),
     );
-    const mountGuard = edgeEffect.indexOf('if (prevCollabEnabledRef.current === null) {');
+    // 边沿判定(同任务、数据已就绪)见 collabEnabledEdge 的单测；这里只钉住接线。
+    const knownGuard = edgeEffect.indexOf(
+      'const knownCollabEnabled = session?.id === collabSessionId ? collabEnabled : null;',
+    );
+    const edgeCall = edgeEffect.indexOf('nextCollabEnabledEdge(');
+    const mountGuard = edgeEffect.indexOf('if (!edge) return;');
     const compactGuard = edgeEffect.indexOf('if (isCompactRail) return;');
-    const revealEdge = edgeEffect.indexOf('if (!prev && collabEnabled) {');
+    const revealEdge = edgeEffect.indexOf("if (edge === 'enabled') {");
     const revealCall = edgeEffect.indexOf('revealOrcaWorkersTab(collabSessionId)');
-    const closeEdge = edgeEffect.indexOf('if (prev && !collabEnabled) {');
+    const closeEdge = edgeEffect.indexOf("if (edge === 'disabled') {");
     const closeCall = edgeEffect.indexOf('closeOrcaWorkersTabAfterTeamEnd(collabSessionId)');
 
-    expect(mountGuard).toBeGreaterThanOrEqual(0);
+    expect(knownGuard).toBeGreaterThanOrEqual(0);
+    expect(edgeCall).toBeGreaterThan(knownGuard);
+    expect(edgeEffect.slice(edgeCall, mountGuard)).toContain('knownCollabEnabled');
+    expect(mountGuard).toBeGreaterThan(edgeCall);
     expect(compactGuard).toBeGreaterThan(mountGuard);
-    expect(edgeEffect.slice(mountGuard, compactGuard)).toContain('return;');
     expect(revealEdge).toBeGreaterThan(compactGuard);
     expect(revealCall).toBeGreaterThan(revealEdge);
     expect(edgeEffect.slice(revealCall, closeEdge)).toContain('return;');

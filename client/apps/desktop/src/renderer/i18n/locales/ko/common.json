@@ -9929,6 +9929,8 @@
       "workerLabel": "Worker ({{agent}})",
       "leadNotFound": "Orca lead session 을 찾을 수 없습니다",
       "waitingForWorker": "Worker 대기 중",
+      "workerHiddenInSeparateWindow": "별도 창에서는 Worker 대화를 표시하지 않습니다",
+      "viewWorkerInMainWindow": "메인 창에서 보기",
       "closeAria": "닫기"
     },
     "editWorker": {

@@ -9929,6 +9929,8 @@
       "workerLabel": "Worker ({{agent}})",
       "leadNotFound": "找不到 Orca lead 任务",
       "waitingForWorker": "等待 Worker",
+      "workerHiddenInSeparateWindow": "独立窗口中不显示 Worker 对话",
+      "viewWorkerInMainWindow": "在主窗口查看",
       "closeAria": "关闭"
     },
     "editWorker": {

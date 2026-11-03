@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   setCreateOpen: vi.fn(),
   toastError: vi.fn(),
   selectedWorker: null as null | { workerId: string; sessionId: string; role: string; label: string; status: string },
+  sidebarWindow: false,
+  workerSessionId: null as string | null,
   updateIdentity: vi.fn(),
   transportFor: vi.fn(),
 }));
@@ -22,7 +24,7 @@ vi.mock('@/lib/makerTransport', () => ({
 
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('@/lib/sidebarWindow', () => ({ isSidebarWindow: () => false }));
+vi.mock('@/lib/sidebarWindow', () => ({ isSidebarWindow: () => mocks.sidebarWindow }));
 vi.mock('@/lib/toast', () => ({ toast: { error: mocks.toastError } }));
 vi.mock('../CCAgentSessionView', () => ({ CCAgentSessionView: () => null }));
 vi.mock('../CreateWorkerPopover', () => ({ CreateWorkerPopover: () => null }));
@@ -38,7 +40,7 @@ vi.mock('../hooks/useOrcaWorkerSelection', () => ({
     refreshCreationState: mocks.refreshCreationState,
     selectedWorkerRecord: mocks.selectedWorker,
     selectedWorkerId: mocks.selectedWorker?.workerId ?? null,
-    workerSessionId: null,
+    workerSessionId: mocks.workerSessionId,
     createOpen: false,
     setCreateOpen: mocks.setCreateOpen,
     handleCreateWorker: vi.fn(),
@@ -63,6 +65,8 @@ describe('OrcaWorkerPanel New Maker shortcut', () => {
     mocks.setCreateOpen.mockReset();
     mocks.toastError.mockReset();
     mocks.selectedWorker = null;
+    mocks.sidebarWindow = false;
+    mocks.workerSessionId = null;
     mocks.updateIdentity.mockReset().mockResolvedValue({ ok: true });
     mocks.transportFor.mockReset();
   });
@@ -132,6 +136,23 @@ describe('OrcaWorkerPanel New Maker shortcut', () => {
     expect(mocks.toastError).toHaveBeenCalledWith(
       'newChat.collaboration.createWorkerRefreshFailed',
     );
+  });
+
+  it('shows a placeholder with a main-window handoff instead of the Worker conversation in the detached sidebar', () => {
+    mocks.sidebarWindow = true;
+    mocks.workerSessionId = 'worker-session-1';
+    const onViewWorkerInMainWindow = vi.fn();
+    render(
+      <OrcaWorkerPanel
+        leadSessionId="lead-1"
+        viewVisible
+        onViewWorkerInMainWindow={onViewWorkerInMainWindow}
+      />,
+    );
+
+    expect(screen.getByText('orca.split.workerHiddenInSeparateWindow')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'orca.split.viewWorkerInMainWindow' }));
+    expect(onViewWorkerInMainWindow).toHaveBeenCalledWith('worker-session-1');
   });
 
   it('does not retain an in-flight shortcut after the visible panel unmounts', async () => {
