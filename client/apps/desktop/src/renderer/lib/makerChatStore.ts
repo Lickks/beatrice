@@ -5727,6 +5727,8 @@ export function handleStreamEvent(
           messages,
         };
       }
+      // 同一 tool_use 会经 live 推送与回放重复到达，按 clientId 幂等，避免列表出现重复 key。
+      if (finalized.messages.some((m) => m.clientId === clientId)) return finalized;
 
       return {
         ...finalized,

@@ -827,6 +827,22 @@ describe('makerChatStore text delta batching', () => {
     });
   });
 
+  it('does not append a duplicate tool_use row when the same persistId arrives twice', () => {
+    const event = {
+      sessionId: SESSION_ID,
+      event: {
+        type: 'tool_use',
+        source: 'codex',
+        data: { toolUseId: 'exec-dup', toolName: 'imagegen', input: {} },
+      },
+      persistId: 'codex-image-exec-dup-use',
+    };
+    onEvent?.(event);
+    onEvent?.(event);
+    const messages = makerChatStore.getSnapshot(SESSION_ID).messages;
+    expect(messages.filter((m) => m.clientId === 'codex-image-exec-dup-use')).toHaveLength(1);
+  });
+
   it('refreshes the plan update timestamp when update_plan completes in place', () => {
     const startedAt = 1_700_000_000_000;
     vi.setSystemTime(startedAt);
