@@ -147,7 +147,7 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
       原因：复用现有辅助调用通道，不另起模型调用；两个引擎走同一条路。
     - 草稿存 `team_employee_draft_sessions`（对话 + 当前表单内容，按人私有，别人读写一律 404）；Multica 草稿挂在载体会话上，建好后归档会话，我们建好或丢弃就直接删。
     - 会话在第一轮 AI 成功后才建，失败不留空会话；没有 Multica 的 `applied_message_id`（我们每轮带当前表单内容，不需要对账哪条回复已套用）。
-    - 续接入口：新建起点页顶部的提示条，只有一份直接接着做，多份时在提示条里挑；Multica 多份时开弹窗。
+    - 续接入口：新建数字员工页左栏对话还没开口时顶部的提示条，只有一份直接接着做，多份时在提示条里挑；Multica 多份时开弹窗。
 33. **数字员工经工具管理数字员工**：Multica 的 `multica agent create / copy / archive / restore` 谁用都行（agent 带着所在成员的令牌，按那个成员的权限）。
     归档、恢复、改头像（`employee_archive` / `employee_restore` / `employee_avatar`）照抄：所有数字员工都有，令牌所属的人能管目标才行（团队空间 owner / admin，或目标的所有者），只能操作同一个团队空间里的员工。差别：
     - **新建、复制（`employee_create` / `employee_copy`）要先打开该员工的「允许管理员工」开关**，默认关，只有团队空间 owner / admin 能改（员工设置页，改动进配置改动记录）。

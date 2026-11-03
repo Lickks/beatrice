@@ -154,8 +154,8 @@ describe('复制数字员工：先进预填好的新建表单', () => {
     // 编辑器是懒加载的，等它挂上来
     await waitFor(() => expect(screen.getByLabelText('form.instructions').textContent).toBe('只审不改'), { timeout: 8000 });
     expect(screen.getByText('create.duplicateNotice')).toBeTruthy();
-    expect(screen.queryByText('create.chooseTitle')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'create.back' })).toBeNull();
+    // 复制也是同一个页面：左边对话栏照常在
+    expect(screen.getByRole('complementary', { name: 'create.chat.title' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
     const [path, body] = api.post.mock.calls[0];
@@ -199,7 +199,6 @@ describe('AI 起草：示例、停止、等待提示', () => {
     api.post.mockImplementation(async (_p: string, body: { message: string }) => turn(body.message));
     api.put.mockResolvedValue({ saved: true });
     at('/team/s1/employees?new=1');
-    fireEvent.click(await screen.findByText('create.ai'));
     expect(['review', 'research', 'assistant'].map((k) => screen.getByRole('button', { name: `create.examples.${k}` }))).toHaveLength(3);
     fireEvent.click(screen.getByRole('button', { name: 'create.examples.review' }));
     expect(((await screen.findByLabelText('form.name')) as HTMLInputElement).value).toBe('PR 审查');
@@ -215,18 +214,17 @@ describe('AI 起草：示例、停止、等待提示', () => {
       return new Promise((resolve) => (finish = resolve));
     });
     at('/team/s1/employees?new=1');
-    fireEvent.click(await screen.findByText('create.ai'));
-    fireEvent.change(screen.getByLabelText('create.aiDescribe'), { target: { value: '审 PR' } });
-    fireEvent.click(screen.getByRole('button', { name: 'create.generate' }));
+    fireEvent.change(await screen.findByLabelText('create.chat.input'), { target: { value: '审 PR' } });
+    fireEvent.click(screen.getByRole('button', { name: 'create.chat.send' }));
     fireEvent.click(await screen.findByRole('button', { name: 'create.stop' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'create.generate' })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'create.chat.send' })).toBeTruthy());
     const draftCall = api.post.mock.calls.find(([p]) => p.endsWith('/employees/draft'))!;
     const cancelCall = api.post.mock.calls.find(([p]) => p.endsWith('/employees/draft/cancel'))!;
     expect(cancelCall[1]).toEqual({ turn_id: draftCall[1].turn_id });
-    expect((screen.getByLabelText('create.aiDescribe') as HTMLTextAreaElement).value).toBe('审 PR');
+    expect((screen.getByLabelText('create.chat.input') as HTMLTextAreaElement).value).toBe('审 PR');
     finish(turn('审 PR'));
     await new Promise((r) => setTimeout(r, 20));
-    expect(screen.queryByLabelText('form.name')).toBeNull();
+    expect(((screen.getByLabelText('form.name')) as HTMLInputElement).value).toBe('');
     expect(api.put).not.toHaveBeenCalled();
   });
 
@@ -236,10 +234,9 @@ describe('AI 起草：示例、停止、等待提示', () => {
     api.post.mockImplementationOnce(async () => turn('帮我审 PR'));
     api.put.mockResolvedValue({ saved: true });
     at('/team/s1/employees?new=1');
-    fireEvent.click(await screen.findByText('create.ai'));
-    fireEvent.change(screen.getByLabelText('create.aiDescribe'), { target: { value: '帮我审 PR' } });
-    fireEvent.click(screen.getByRole('button', { name: 'create.generate' }));
-    await screen.findByLabelText('form.name');
+    fireEvent.change(await screen.findByLabelText('create.chat.input'), { target: { value: '帮我审 PR' } });
+    fireEvent.click(screen.getByRole('button', { name: 'create.chat.send' }));
+    await screen.findByText('好');
     api.post.mockImplementation(async (path: string) => {
       if (path.endsWith('/draft/cancel')) return { cancelled: true };
       return new Promise((resolve) => (finish = resolve));

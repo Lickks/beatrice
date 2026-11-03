@@ -1,5 +1,5 @@
 /**
- * 「新建数字员工」起点页上没建完的 AI 起草（照 Multica unfinished-drafts）：只有一份就一键接着做，
+ * 「新建数字员工」对话栏还没开口时，列出没建完的 AI 起草（照 Multica unfinished-drafts）：只有一份就一键接着做，
  * 多份展开成列表，每行显示名称和最后一句，点哪份接哪份。
  */
 import { ChevronRight, MessageSquare } from 'lucide-react';

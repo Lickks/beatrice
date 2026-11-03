@@ -1,6 +1,6 @@
 /**
  * AI 起草的示例（照 Multica Agent Builder 的三条示例）：点一下就把这句话交给 AI。
- * 「让 AI 起草」第一步的输入框下面和对话栏还没有对话时各放一份。
+ * 新建数字员工的对话栏还没有对话时放一份。
  */
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';

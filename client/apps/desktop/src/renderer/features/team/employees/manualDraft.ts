@@ -1,6 +1,6 @@
 /**
  * 手动新建员工的表单草稿（照 Multica use-manual-draft-sync）：按「团队空间 + 当前用户」存在 localStorage，
- * 填到一半切走、关掉窗口，回来点「从空白开始」还是刚才填的；创建成功才清掉。AI 起草的表单另存在 Server，不走这里。
+ * 填到一半切走、关掉窗口，回来还是刚才填的；创建成功才清掉。和 AI 对话起草的表单另存在 Server，不走这里。
  */
 import { EMPTY_DRAFT, type EmployeeDraft } from './types';
 

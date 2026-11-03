@@ -242,14 +242,13 @@ describe('EmployeesPage', () => {
     at('/team/s1/employees');
     await screen.findByText('emptyTitle');
     fireEvent.click(screen.getByRole('button', { name: /new/ }));
-    fireEvent.click(await screen.findByText('create.ai'));
-    fireEvent.change(screen.getByLabelText('create.aiDescribe'), { target: { value: '帮我审 PR' } });
     fireEvent.click(screen.getByRole('radio', { name: 'Codex' }));
-    fireEvent.click(screen.getByRole('button', { name: 'create.generate' }));
+    fireEvent.change(await screen.findByLabelText('create.chat.input'), { target: { value: '帮我审 PR' } });
+    fireEvent.click(screen.getByRole('button', { name: 'create.chat.send' }));
     const name = (await screen.findByLabelText('form.name')) as HTMLInputElement;
-    expect(name.value).toBe('PR 审查');
+    await waitFor(() => expect(name.value).toBe('PR 审查'));
     await expectInstructions('只审不改');
-    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/employees/draft', { message: '帮我审 PR', engine: 'codex', turn_id: expect.any(String) });
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/employees/draft', expect.objectContaining({ message: '帮我审 PR', engine: 'codex', turn_id: expect.any(String) }));
     expect(screen.getByText('先给你一版')).toBeTruthy();
     fireEvent.change(name, { target: { value: 'PR 审查员' } });
     fireEvent.click(screen.getByRole('radio', { name: 'access.space' }));
@@ -298,9 +297,10 @@ describe('EmployeesPage', () => {
     at('/team/s1/employees');
     await screen.findByText('emptyTitle');
     fireEvent.click(screen.getByRole('button', { name: /new/ }));
-    fireEvent.click(await screen.findByText('create.ai'));
-    fireEvent.change(screen.getByLabelText('create.aiDescribe'), { target: { value: '帮我审 PR' } });
-    fireEvent.click(screen.getByRole('button', { name: 'create.generate' }));
+    fireEvent.change(await screen.findByLabelText('create.chat.input'), { target: { value: '帮我审 PR' } });
+    fireEvent.click(screen.getByRole('button', { name: 'create.chat.send' }));
+    // 等第一版回来再手改，免得它晚到把手改的名字盖掉
+    await screen.findByText('先给你一版');
     const name = (await screen.findByLabelText('form.name')) as HTMLInputElement;
     fireEvent.change(name, { target: { value: '我改的名字' } });
     fireEvent.change(screen.getByLabelText('create.chat.input'), { target: { value: '只审不改' } });
@@ -316,10 +316,10 @@ describe('EmployeesPage', () => {
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/employee-draft-sessions/d1/draft', { draft: expect.objectContaining({ name: '我改的名字', instructions: '只审不改' }) }));
     fireEvent.click(screen.getByRole('button', { name: 'create.chat.discard' }));
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/employee-draft-sessions/d1'));
-    expect(await screen.findByText('create.chooseTitle')).toBeTruthy();
+    expect(await screen.findByText('create.ai')).toBeTruthy();
   });
 
-  it('lists unfinished AI drafts on the start page and resumes one with its conversation and edits', async () => {
+  it('lists unfinished AI drafts in the empty chat column and resumes one with its conversation and edits', async () => {
     routes({
       '/team/v1/spaces/s1/employees/draft-sessions': [
         { id: 'd1', engine: 'codex', name: '审查员', last_message: '好，已改指令', updated_at: '2026-10-02T00:00:00Z' },
@@ -356,8 +356,7 @@ describe('EmployeesPage', () => {
     at('/team/s1/employees');
     expect(await screen.findByText('emptyTitle')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /new/ }));
-    expect(await screen.findByText('create.recommended')).toBeTruthy();
-    fireEvent.click(screen.getByText('create.blank'));
+    await screen.findByLabelText('form.name');
     const submit = screen.getByRole('button', { name: 'create.submit' }) as HTMLButtonElement;
     expect(screen.getByRole('radio', { name: 'Claude Code' }).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByRole('button', { name: 'form.model' })).toBeTruthy();
@@ -390,7 +389,7 @@ describe('EmployeesPage', () => {
     });
     api.post.mockImplementation(async (_path: string, body: Record<string, unknown>) => emp({ ...(body as Partial<TeamEmployee>), id: 'e9' }));
     at('/team/s1/employees?new');
-    fireEvent.click(await screen.findByText('create.blank'));
+    await screen.findByLabelText('form.name');
     const submit = screen.getByRole('button', { name: 'create.submit' }) as HTMLButtonElement;
     fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Bot' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'form.model' }).textContent).toBe('claude-code-m'));
@@ -413,15 +412,16 @@ describe('EmployeesPage', () => {
     });
     api.post.mockImplementation(async (_path: string, body: Record<string, unknown>) => emp({ ...(body as Partial<TeamEmployee>), id: 'e9' }));
     at('/team/s1/employees?new');
-    fireEvent.click(await screen.findByText('create.blank'));
+    await screen.findByLabelText('form.name');
     expect(localStorage.length).toBe(0);
     fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Draftie' } });
     await typeInstructions('只审不改');
     expect(localStorage.getItem('team.employeeDraft.s1.awb%3Aalice')).toContain('Draftie');
-    // 退回起点再进空白表单：刚才填的还在
-    fireEvent.click(screen.getByRole('button', { name: 'create.back' }));
-    fireEvent.click(await screen.findByText('create.blank'));
-    expect((screen.getByLabelText('form.name') as HTMLInputElement).value).toBe('Draftie');
+    // 离开再回来：刚才填的还在
+    cleanup();
+    teamQueryClient.clear();
+    at('/team/s1/employees?new=1');
+    expect(((await screen.findByLabelText('form.name')) as HTMLInputElement).value).toBe('Draftie');
     await expectInstructions('只审不改');
     fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
     await waitFor(() => expect(api.post).toHaveBeenCalled());
@@ -440,7 +440,7 @@ describe('EmployeesPage', () => {
       new TeamApiError("a digital employee named 'Hidden' already exists in this team space", 'team_employee_name_taken', 409),
     );
     at('/team/s1/employees?new');
-    fireEvent.click(await screen.findByText('create.blank'));
+    await screen.findByLabelText('form.name');
     const name = screen.getByLabelText('form.name') as HTMLInputElement;
     const submit = screen.getByRole('button', { name: 'create.submit' }) as HTMLButtonElement;
     fireEvent.change(name, { target: { value: ' TAKEN ' } });
@@ -462,7 +462,7 @@ describe('EmployeesPage', () => {
     routes({ '/team/v1/spaces/s1/employees': [], '/team/v1/spaces/s1/members': MEMBERS, '/team/v1/spaces/s1/skills': [] });
     api.post.mockRejectedValue(new TeamApiError('your account has no home execution node', 'team_no_home_node', 400));
     at('/team/s1/employees?new');
-    fireEvent.click(await screen.findByText('create.blank'));
+    await screen.findByLabelText('form.name');
     fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Bot' } });
     fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
     const alert = await screen.findByRole('alert');
