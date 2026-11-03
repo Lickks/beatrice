@@ -399,28 +399,6 @@ function assistantText(text: string, parentToolUseId?: string): Record<string, u
   };
 }
 
-function assistantWithUsage(
-  id: string,
-  usage: Record<string, number>,
-  parentToolUseId: string | null = null,
-): Record<string, unknown> {
-  return {
-    type: 'assistant',
-    parent_tool_use_id: parentToolUseId,
-    message: {
-      id,
-      model: 'claude-opus-5-5',
-      role: 'assistant',
-      content: [{ type: 'text', text: `call ${id}` }],
-      usage,
-    },
-  };
-}
-
-function unreportedUsageEvents(events: AgentEvent[]): AgentEvent[] {
-  return events.filter((event) => event.type === 'unreported_usage');
-}
-
 /** 等待条件成立(事件经 AsyncQueue 异步 fan-out,不能同步断言)。 */
 async function waitFor(cond: () => boolean, label: string): Promise<void> {
   const deadline = Date.now() + 2000;
@@ -2162,75 +2140,6 @@ describe('ClaudeCodeAgent abort stops background wake tasks', () => {
     await waitFor(() => events.filter(isProductTerminal).length === 2, 'fresh terminal observed');
 
     stream.end();
-    await handle.close().catch(() => undefined);
-  });
-
-  it('Stop 关掉 Query 时，没被任何 result 覆盖的调用（含后台子 agent）补报为 unreported_usage', async () => {
-    const { handle, stream, events, fakeQuery } = await startSessionWithStream();
-
-    await handle.send({ type: 'user', content: 'foreground turn with wake task' });
-    stream.emit(taskStarted('task-bg', 'local_agent'));
-    stream.emit(assistantWithUsage('msg-main', { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 300 }));
-    stream.emit(assistantWithUsage('msg-sub', { input_tokens: 1, output_tokens: 2, cache_creation_input_tokens: 40 }, 'tu-task-bg'));
-    await waitFor(() => taskEvents(events).length >= 1, 'wake task observed');
-
-    await handle.abort();
-    expect(fakeQuery.close).toHaveBeenCalledTimes(1);
-    // 关掉之后才到的残留同样烧了 token,被屏蔽也要入账。
-    stream.emit(assistantWithUsage('msg-late', { input_tokens: 0, output_tokens: 5 }, 'tu-task-bg'));
-    stream.end();
-    await waitFor(() => unreportedUsageEvents(events).length === 1, 'unreported usage observed');
-
-    const event = unreportedUsageEvents(events)[0]!;
-    expect(event.turnScope).toBe('background');
-    expect(event.data).toEqual({
-      reason: 'claude_query_ended',
-      rows: [{
-        model: 'claude-opus-5-5',
-        inputTokens: 11,
-        outputTokens: 27,
-        cacheReadTokens: 300,
-        cacheCreateTokens: 40,
-      }],
-    });
-    await handle.close().catch(() => undefined);
-  });
-
-  it('已转发的 result 覆盖了此前所有调用：流正常结束时不补报', async () => {
-    const { handle, stream, events } = await startSessionWithStream();
-
-    await handle.send({ type: 'user', content: 'ordinary turn' });
-    stream.emit(assistantWithUsage('msg-1', { input_tokens: 10, output_tokens: 20 }));
-    stream.emit(turnResult('done'));
-    await waitFor(() => events.filter(isProductTerminal).length === 1, 'turn terminal observed');
-    stream.end();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-
-    expect(unreportedUsageEvents(events)).toHaveLength(0);
-    await handle.close().catch(() => undefined);
-  });
-
-  it('result 之后后台子 agent 继续烧的调用只补报那一段，同一调用按最后一条 usage 计', async () => {
-    const { handle, stream, events } = await startSessionWithStream();
-
-    await handle.send({ type: 'user', content: 'spawn background work' });
-    stream.emit(taskStarted('task-bg', 'local_agent'));
-    stream.emit(assistantWithUsage('msg-main', { input_tokens: 10, output_tokens: 20 }));
-    stream.emit(turnResult('waiting'));
-    await waitFor(() => events.some((event) => event.type === 'done'), 'boundary observed');
-    // 同一次调用按内容块拆成两条,共用 message.id,后一条是最终值。
-    stream.emit(assistantWithUsage('msg-sub', { input_tokens: 3, output_tokens: 1 }, 'tu-task-bg'));
-    stream.emit(assistantWithUsage('msg-sub', { input_tokens: 3, output_tokens: 9 }, 'tu-task-bg'));
-    stream.end();
-    await waitFor(() => unreportedUsageEvents(events).length === 1, 'unreported usage observed');
-
-    expect((unreportedUsageEvents(events)[0]!.data as { rows: unknown[] }).rows).toEqual([{
-      model: 'claude-opus-5-5',
-      inputTokens: 3,
-      outputTokens: 9,
-      cacheReadTokens: 0,
-      cacheCreateTokens: 0,
-    }]);
     await handle.close().catch(() => undefined);
   });
 

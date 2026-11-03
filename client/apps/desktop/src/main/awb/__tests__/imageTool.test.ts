@@ -1,19 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const rpc = vi.hoisted(() => vi.fn());
-const resolveAwbSessionIdForReport = vi.hoisted(() => vi.fn());
+const readAwbSessionIdBinding = vi.hoisted(() => vi.fn());
 
 vi.mock('../../logger.js', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 vi.mock('../controlPlane.js', () => ({ createAwbNodeClient: () => ({ rpc }) }));
-vi.mock('../usageReport.js', () => ({ resolveAwbSessionIdForReport }));
+vi.mock('../chatTransport.js', () => ({ readAwbSessionIdBinding }));
 
 import { attachImageTool } from '../imageTool';
 
 beforeEach(() => {
   rpc.mockReset().mockResolvedValue({ available: true });
-  resolveAwbSessionIdForReport.mockReset().mockResolvedValue('sess_1');
+  readAwbSessionIdBinding.mockReset().mockResolvedValue('sess_1');
 });
 
 describe('attachImageTool', () => {
@@ -23,7 +23,7 @@ describe('attachImageTool', () => {
       '--session',
       'sess_1',
     ]);
-    expect(resolveAwbSessionIdForReport).toHaveBeenCalledWith('desktop-1');
+    expect(readAwbSessionIdBinding).toHaveBeenCalledWith('desktop-1');
     expect(rpc).toHaveBeenCalledWith('image_tool_attach', {});
   });
 
@@ -33,7 +33,7 @@ describe('attachImageTool', () => {
   });
 
   it('没有 Server 会话绑定: 不挂,也不问节点', async () => {
-    resolveAwbSessionIdForReport.mockResolvedValue(null);
+    readAwbSessionIdBinding.mockResolvedValue(null);
     await expect(attachImageTool('desktop-1')).resolves.toBeNull();
     expect(rpc).not.toHaveBeenCalled();
   });

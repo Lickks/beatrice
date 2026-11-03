@@ -18,7 +18,6 @@ from awb_node.session.ccmgr import CcMgrError, CcMgrHost
 from awb_common.engine import VALID_ENGINES
 from awb_common.resume_id import normalize_claude_resume_id, normalize_codex_resume_id
 from awb_common.store.base import Store
-from awb_common.store.usage import USER_TURN_SOURCE
 from awb_node.workspace import worktree as worktree_mod
 
 log = logging.getLogger("awb.rpc")
@@ -198,7 +197,6 @@ class RpcRouter:
             "worktree_suggest_name": self.worktree_suggest_name,
             "worktree_create": self.worktree_create,
             "worktree_remove": self.worktree_remove,
-            "usage_report": self.usage_report,
             "operator_usage": self.operator_usage,
             "claude_subscription_usage": self.claude_subscription_usage,
             "codex_subscription_usage": self.codex_subscription_usage,
@@ -1489,8 +1487,7 @@ class RpcRouter:
         （记忆默认选中了这台节点没有模型的那个引擎，用户手动切走）时调。不调的后
         果不是报错而是**静默丢账**：``usage_bind`` 按会话行派生 engine，于是新引擎
         的会话号被绑到旧引擎名下；节点记账按 (engine, 会话号) 精确匹配永远查不到，
-        一直挂到 TTL 过；而 ``usage_report`` 又因为「有绑定就跳过」不再计 token，
-        两头都不记。
+        一直挂到 TTL 过期，随后丢弃。
 
         ``resume_id`` 一并清空：它存的是刚离开那个引擎的原生会话标识，按新引擎解释
         会指向一条不存在的 transcript（实测 "No conversation found" 整轮失败）。
@@ -1524,21 +1521,10 @@ class RpcRouter:
         return {"id": sid, "engine": engine, "previous_engine": prev, "updated": True}
 
     def usage_bind(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """把引擎会话号（Claude CLI session uuid / Codex 根 threadId）绑到会话行。
+        """登记 Claude CLI session uuid / Codex 根 threadId，供节点采集用量。
 
-        绑定之后这条会话由节点从引擎自己的调用记录记账（``awb_node.usage_meter``），
-        桌面不在场、一轮不结束也照样入账；它的 ``usage_report`` 不再计 token。桌面一拿到
-        引擎会话号就调；旧节点没有这个方法，桌面照旧靠 ``usage_report``。
-
-        ``resume_id`` 同时落到会话行：第一轮中途断掉时 ``usage_report`` 发不出来，这里是
-        冷启动 resume 唯一拿得到的引擎会话号。
-
-        ``agent``（可选）：调用方实际在跑的桌面引擎名（``claude-code`` / ``codex``）。
-        给了就顺便校正会话行的 engine —— 同一会话中途换过引擎时，会话行还停在建行
-        那一刻的旧值，而记账两条路都以它为准：绑定会落成旧引擎 + 新引擎的会话号，
-        节点按 (engine, 会话号) 精确匹配永远查不到，一直挂到 TTL 丢组，``usage_report``
-        又因为「有绑定」被短路 —— 两头都不记，用量和额度完全不动，且没有任何报错。
-        这里按实际引擎自愈，不必等桌面那次 agent-switch 同步。
+        同步 resume_id，保证第一轮中途断开后仍能恢复。
+        agent 可携带实际引擎，校正换引擎后滞留的会话 engine。
         """
         require_operator(ctx)
         assert ctx.operator is not None
@@ -2530,126 +2516,6 @@ class RpcRouter:
             raise RpcError(e.message, e.code) from e
         self._quota_invalidate(ctx)
         return result
-
-    def usage_report(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """Operator reports one product turn's model usage (cc-mgr / desktop path)."""
-        require_operator(ctx)
-        assert ctx.operator is not None
-
-        def _int(v: Any) -> int:
-            try:
-                n = int(v or 0)
-                return n if n >= 0 else 0
-            except (TypeError, ValueError):
-                return 0
-
-        def _float(v: Any) -> float | None:
-            if v is None or v == "":
-                return None
-            try:
-                return float(v)
-            except (TypeError, ValueError):
-                return None
-
-        usage = params.get("usage") if isinstance(params.get("usage"), dict) else params
-        input_tokens = _int(
-            usage.get("input_tokens")
-            if isinstance(usage, dict)
-            else None
-        ) or _int(usage.get("inputTokens") if isinstance(usage, dict) else None)
-        output_tokens = _int(
-            usage.get("output_tokens") if isinstance(usage, dict) else None
-        ) or _int(usage.get("outputTokens") if isinstance(usage, dict) else None)
-        cache_read = _int(
-            usage.get("cache_read_input_tokens") if isinstance(usage, dict) else None
-        ) or _int(usage.get("cacheReadInputTokens") if isinstance(usage, dict) else None)
-        cache_create = _int(
-            usage.get("cache_creation_input_tokens") if isinstance(usage, dict) else None
-        ) or _int(
-            usage.get("cacheCreationInputTokens") if isinstance(usage, dict) else None
-        )
-        cost = _float(params.get("total_cost_usd"))
-        if cost is None and isinstance(usage, dict):
-            cost = _float(usage.get("total_cost_usd")) or _float(usage.get("costUsd"))
-        model = params.get("model") or (usage.get("model") if isinstance(usage, dict) else None)
-        if isinstance(model, str):
-            model = model.strip()[:128] or None
-        else:
-            model = None
-        # 同一轮拆出的多条模型行共用它；轮次统计按它去重，不然一轮多模型会把请求数放大。
-        # 空用量短路在最前：占位轮不进绑定解析，也不给记账层添噪音。
-        if (
-            input_tokens == 0
-            and output_tokens == 0
-            and cache_read == 0
-            and cache_create == 0
-            and cost is None
-        ):
-            return {"recorded": False, "reason": "empty_usage"}
-
-        turn_group = str(params.get("turn_group") or params.get("turnGroup") or "").strip()[:64] or None
-        session_id = str(params.get("session_id") or params.get("awb_session_id") or "").strip() or None
-        # 来源决定用户口径（用量页可见性 + 5 小时额度），所以不听客户端的：改过的
-        # 客户端每轮报一个内部来源就能白嫖额度。客户端上报的一律是用户对话。
-        source = USER_TURN_SOURCE
-        # 绑定与引擎都归 record_usage 派生：客户端两引擎都直报已绑定的 sess_*，
-        # Server 以它为唯一鉴权关联（绑定不到拒绝记账），engine 以绑定会话行为准，
-        # 不听客户端、也没有 title/兜底路径可走。
-
-        # 会话的 resume 标识(admin 展示 + compact 用)。两个引擎的口径不同:
-        # Claude 是 CLI --resume 的 uuid,codex 是 app-server 的 threadId。归一化
-        # 由 record_usage 按派生的 engine 选函数，这里原样透传。
-        resume_id = (
-            params.get("resume_id")
-            or params.get("resumeId")
-            or params.get("sdk_session_id")
-            or params.get("sdkSessionId")
-            or params.get("claude_session_id")
-            or params.get("claudeSessionId")
-        )
-
-        if session_id and self.store.session_is_metered(ctx.operator.id, session_id):
-            # 节点自己在给这条会话记账：客户端报的这份不再计 token，只同步 resume 标识。
-            # 报上来的引擎会话号顺手绑上——它是这条会话的新进程 / 新 thread，绑上之后
-            # 节点那边暂存的调用记录才有归属。
-            sess = self.store.get_session(ctx.operator, session_id)
-            if sess:
-                engine = str(sess.get("engine") or "")
-                resume = self.store.sync_session_resume(ctx.operator, session_id, engine, resume_id)
-                if resume:
-                    self.store.bind_usage_session(ctx.operator, session_id, resume)
-            return {"recorded": False, "reason": "server_metered"}
-
-        try:
-            row = self.store.record_usage(
-                ctx.operator,
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                cache_read_tokens=cache_read,
-                cache_creation_tokens=cache_create,
-                total_cost_usd=cost,
-                model=model,
-                session_id=session_id,
-                source=source,
-                resume_id=resume_id,
-                turn_group=turn_group,
-            )
-        except ValueError as e:
-            raise RpcError(str(e), "bad_params") from e
-
-        # 记账成功立即增量记账桶（A3）：额度闸下一判定不再 SUM。窗口已翻 / 没有
-        # 活动窗口时 tracker 安全丢弃，冷加载 SUM 本就算得对。
-        try:
-            from awb_common.quota.token import record
-
-            record(
-                ctx.operator,
-                self.store,
-                tokens=input_tokens + output_tokens + cache_read + cache_create,
-            )
-        except Exception:  # noqa: BLE001 —— 增量失败不影响记账返回
-            pass
-        return {"recorded": True, **row}
 
     def ccmgr_status(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         if not self.ccmgr:

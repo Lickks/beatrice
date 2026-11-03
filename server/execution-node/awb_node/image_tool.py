@@ -182,7 +182,7 @@ def generate(
         or not all(isinstance(i, str) and i.startswith("data:image/") for i in images)
     ):
         raise ImageToolError("images must be a non-empty list of image data URLs", "bad_params", 400)
-    # 额度只数绑得上会话的用量（usage_report 同一条规矩），绑不上就不能白出图。
+    # 额度只数绑得上会话的用量，绑不上就不能白出图。
     sess_id = str(session_id or "").strip()
     if not sess_id or store.get_session(operator, sess_id) is None:
         raise ImageToolError(f"unknown session: {sess_id!r}", "bad_params", 400)

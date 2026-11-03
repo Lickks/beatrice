@@ -258,7 +258,7 @@ def _resume_id_after_bind(me: Node, sid: str, engine_session_id: str) -> str:
 
 
 @pytest.mark.case("T-20")
-def test_t20_claude_resume_without_usage_report(me: Node, workspace: str) -> None:
+def test_t20_claude_resume_uses_bound_engine_session(me: Node, workspace: str) -> None:
     from test_server_metering import _claude_engine_session_id
 
     cwd = _cwd_for(me, workspace)
@@ -300,7 +300,7 @@ def test_t20_claude_resume_without_usage_report(me: Node, workspace: str) -> Non
 
 
 @pytest.mark.case("T-20")
-def test_t20_codex_resume_without_usage_report(me: Node, workspace: str) -> None:
+def test_t20_codex_resume_uses_bound_engine_session(me: Node, workspace: str) -> None:
     cwd = _cwd_for(me, workspace)
     sentinel = acc_name("t20").upper()
     model = pick_cheap_model(me, "codex")
@@ -469,71 +469,12 @@ def test_t06_usage_increases_and_matches_admin_view(me: Node, cp, workspace: str
 
     before = total_tokens_of(me.must("operator_usage", {"days": 1}))
 
-    if engine == "claude":
-        model = pick_cheap_model(me, "claude-code")
+    from metering import metered_turn
 
-        def run() -> dict:
-            b = ClaudeBridge(me.url, me.token)
-            try:
-                b.hello()
-                b.start(
-                    session_id=session_id,
-                    cwd=cwd,
-                    model=model,
-                    permission_mode="bypassPermissions",
-                    extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
-                )
-                b.send_text("Reply with exactly OK and nothing else.")
-                turn = b.drain_turn(timeout=60.0)
-                b.close_query()
-                return turn
-            finally:
-                b.close()
-
-        turn = retry_on_disconnect(run)
-        result = turn["result"] or {}
-        usage = result.get("usage") or {}
-        me.must(
-            "usage_report",
-            {
-                "session_id": session_id,
-                "model": result.get("result_model") or model,
-                "total_cost_usd": result.get("total_cost_usd"),
-                "usage": usage,
-            },
-        )
-    else:
-        model = pick_cheap_model(me, "codex")
-
-        def run() -> dict:
-            b = CodexBridge(me.url, me.token)
-            try:
-                b.initialize()
-                b.thread_start(cwd=cwd, model=model, approval_policy="never", sandbox="danger-full-access")
-                b.turn_start("Reply with exactly OK and nothing else. Do not run any commands.")
-                return b.drain_turn(timeout=90.0)
-            finally:
-                b.close()
-
-        turn = retry_on_disconnect(run)
-        tu = turn.get("token_usage") or {}
-        usage = {
-            "input_tokens": tu.get("inputTokens"),
-            "output_tokens": tu.get("outputTokens"),
-            "cache_read_input_tokens": tu.get("cachedInputTokens"),
-        }
-        assert tu, f"codex 这一轮没有收到 thread/tokenUsage/updated 通知：{turn['notifications']!r:.500}"
-        me.must(
-            "usage_report",
-            {
-                "session_id": session_id,
-                "model": model,
-                "usage": usage,
-            },
-        )
+    metered_turn(me, engine, session_id, cwd)
 
     after = total_tokens_of(me.must("operator_usage", {"days": 1}))
-    assert after > before, f"usage_report 之后 operator_usage 总用量没有增加：{before} -> {after}"
+    assert after > before, f"节点采集后 operator_usage 总用量没有增加：{before} -> {after}"
 
     admin_view = cp.must("admin_operator_node_usage", {"name": "marcus", "days": 1})
     admin_after = total_tokens_of(admin_view)

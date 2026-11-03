@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from lab import Cp, acc_name
+from metering import metered_turn
 from test_admin import _wait_settings_applied
 
 
@@ -26,9 +27,10 @@ def test_t11_usage_records_auth_mode_per_turn(cp: Cp, tmp_account) -> None:
     cc = node.must("session_create", {"workspace": ws, "title": "acc-t11-cc", "engine": "claude"})
     cx = node.must("session_create", {"workspace": ws, "title": "acc-t11-cx", "engine": "codex"})
 
+    cwd = f"{node.must('whoami')['personal_root']}/workspaces/{ws}"
     before = _engine_modes(cp)
-    for sess in (cc, cx):
-        node.must("usage_report", {"session_id": sess["id"], "model": "acc-t11", "usage": {"input_tokens": 10}})
+    for engine, sess in (("claude", cc), ("codex", cx)):
+        metered_turn(node, engine, sess["id"], cwd)
     modes = _task_modes(node)
     assert modes.get(cc["id"]) == before["claude"], f"Claude 会话应记下当时的模式 {before['claude']}：{modes}"
     assert modes.get(cx["id"]) == before["codex"], f"Codex 会话应记下当时的模式 {before['codex']}：{modes}"
@@ -38,8 +40,8 @@ def test_t11_usage_records_auth_mode_per_turn(cp: Cp, tmp_account) -> None:
     try:
         cp.must("admin_platform_settings_set", {"codex_auth_mode": other})
         _wait_settings_applied(cp)
-        node.must("usage_report", {"session_id": cx["id"], "model": "acc-t11", "usage": {"input_tokens": 10}})
-        node.must("usage_report", {"session_id": cc["id"], "model": "acc-t11", "usage": {"input_tokens": 10}})
+        metered_turn(node, "codex", cx["id"], cwd)
+        metered_turn(node, "claude", cc["id"], cwd)
         modes = _task_modes(node)
         assert modes.get(cx["id"]) == other, f"切换后 Codex 会话最后一轮应记 {other}：{modes}"
         assert modes.get(cc["id"]) == before["claude"], f"只切了 Codex，Claude 应仍是 {before['claude']}：{modes}"

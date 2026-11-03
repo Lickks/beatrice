@@ -256,7 +256,7 @@ export type AwbSessionEngine = 'claude' | 'codex';
  * 3. only then session_create (and persist the binding)
  *
  * `engine` 只在第 3 步(真正新建)生效,但每个调用方都必须给:Server 的
- * `usage_report` 按这条会话行派生 `turns.engine`,建行时不带引擎就全落 claude,
+ * 节点按这条会话行匹配引擎会话,建行时不带引擎就全落 claude,
  * codex 会话的 token 在管理端被记到 Claude 头上。
  */
 export async function ensureAwbServerSession(
@@ -481,8 +481,7 @@ export async function clearAwbServerResumeBinding(
  *
  * 不调这个的后果不是报错，是**静默丢账**：`usage_bind` 按会话行派生 engine，
  * 于是新引擎的会话号被绑到旧引擎名下；节点记账按 (engine, 会话号) 精确匹配永远
- * 查不到，一直挂到 TTL 过期丢组；而 `usage_report` 又因为「这条会话有绑定」被
- * 短路成 server_metered 不再计 token —— 两头都不记，用量和额度完全不动。
+ * 查不到，一直挂到 TTL 过期丢组，用量和额度完全不动。
  *
  * 真实触发路径：记忆把默认引擎选成这台节点没有可用模型的那个，会话行先按它建好，
  * 用户切到有模型的那个再发消息。

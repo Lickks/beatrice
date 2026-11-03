@@ -629,7 +629,7 @@ export class TeamConversationReplayService {
       if (incoming.source === 'codex' && record(incoming.data)) this.captureTurnChanges(state, raw, incoming.data, 'codex');
       return;
     }
-    if (['account_usage', 'session_id', 'unreported_usage'].includes(incoming.type)) return;
+    if (['account_usage', 'session_id'].includes(incoming.type)) return;
     const event: AgentEvent = { type: incoming.type, data: incoming.data,
       ...(incoming.source ? { source: incoming.source } : {}), ...(incoming.agentMeta ? { agentMeta: incoming.agentMeta } : {}) };
     const data = record(event.data) ? event.data : {};

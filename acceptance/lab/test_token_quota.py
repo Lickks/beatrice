@@ -1,7 +1,7 @@
 """个人 5 小时 token 额度：T-10 [双][临时号]。
 
-两个引擎烧同一份每人额度：用量（这里用 Codex 会话报）超过上限后，Claude 和 Codex
-都开不了新一轮，个人额度卡片的接口显示已超额。只走到「开新一轮」的闸门，不真调模型。
+两个引擎烧同一份每人额度：引擎实际用量超过上限后，Claude 和 Codex
+都开不了新一轮，个人额度卡片的接口显示已超额。只走到「开新一轮」的闸门，通过真实调用产生用量。
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import pytest
 
 from bridge import BridgeError, ClaudeBridge, CodexBridge, pick_cheap_model
 from lab import Cp, Node, acc_name
+from metering import metered_turn
 
 CLAUDE_BIN = "/usr/local/bin/claude"
 LIMIT = 1_000
@@ -45,7 +46,7 @@ def _codex_thread_start(node: Node, cwd: str, model: str) -> None:
 def test_t10_personal_token_quota_blocks_both_engines(cp: Cp, tmp_account) -> None:
     acct = tmp_account()
     node = acct.login()
-    cp.must("admin_operator_node_quota_set", {"user_id": acct.user_id, "token_quota_5h": LIMIT})
+    cp.must("admin_operator_node_quota_set", {"user_id": acct.user_id, "token_quota_5h": 1_000_000})
 
     ws = acc_name("ws")
     node.must("workspace_create", {"name": ws})
@@ -58,10 +59,9 @@ def test_t10_personal_token_quota_blocks_both_engines(cp: Cp, tmp_account) -> No
     _codex_thread_start(node, cwd, codex_model)
 
     session = node.must("session_create", {"workspace": ws, "title": "acc-t10", "engine": "codex"})
-    node.must(
-        "usage_report",
-        {"session_id": session["id"], "model": codex_model, "usage": {"input_tokens": LIMIT + 500, "output_tokens": 10}},
-    )
+    used = metered_turn(node, "codex", session["id"], cwd)
+    limit = min(LIMIT, used - 1)
+    cp.must("admin_operator_node_quota_set", {"user_id": acct.user_id, "token_quota_5h": limit})
 
     with pytest.raises(BridgeError) as claude_err:
         _claude_start(node, cwd, claude_model)
@@ -76,4 +76,4 @@ def test_t10_personal_token_quota_blocks_both_engines(cp: Cp, tmp_account) -> No
 
     for method in ("claude_subscription_usage", "codex_subscription_usage"):
         my = node.must(method).get("myQuota") or {}
-        assert my.get("limit") == LIMIT and int(my.get("used") or 0) >= LIMIT + 510, f"{method} 的个人额度不对：{my!r}"
+        assert my.get("limit") == limit and int(my.get("used") or 0) >= used, f"{method} 的个人额度不对：{my!r}"

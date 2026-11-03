@@ -95,7 +95,6 @@ import type {
   ForkSdkSessionResult,
 } from '../../types/events.js';
 import { isTerminalAgentErrorEvent } from '../../types/events.js';
-import { UnreportedCallLedger } from './unreportedUsage.js';
 import type { UserMessage } from '../../types/common.js';
 import {
   capabilitySelectionAddedByPlanEdit,
@@ -4728,12 +4727,9 @@ export class ClaudeCodeAgent extends BaseAgent {
       hostAutoCompactInFlight = false;
       runningBackgroundTasks.clear();
       terminalBackgroundTaskIds.clear();
-      const unreportedCalls = new UnreportedCallLedger();
       void (async () => {
         try {
           for await (const rawMsg of currentQ) {
-            // 先入账再走各种丢弃分支:被屏蔽的取消残尾、关闭后的残留同样烧了 token。
-            unreportedCalls.note(rawMsg);
             if (closed) break;
             const rawType = (rawMsg as { type?: string } | null)?.type;
             // daemon 侧 turn-change 捕获的合成事件 —— 消费掉,不进翻译层/chat。
@@ -4884,7 +4880,6 @@ export class ClaudeCodeAgent extends BaseAgent {
               (resumeValidationPending ||
                 (freshSessionValidationPending && !!sdkSessionId && isClaudeResumeSessionNotFound(rawMsg, sdkSessionId)));
             if (shouldCorrelateResumeFailure) deferResumeFailureBoundary = true;
-            if (rawType === 'result') unreportedCalls.clear();
             translateSdkMessage(rawMsg, forwardEventSink, {
               rt: runtimeState,
               turn: turnState,
@@ -5144,17 +5139,6 @@ export class ClaudeCodeAgent extends BaseAgent {
             teardownDeadHandle('crash teardown');
           }
         } finally {
-          // 这个 Query 的流到此为止,没被任何已转发 result 覆盖的调用只能在这里补报。
-          const rows = unreportedCalls.take();
-          if (rows.length > 0) {
-            log.info('claude query ended with usage no result covered', { rows: rows.length });
-            eventQueue.push({
-              type: 'unreported_usage',
-              data: { reason: 'claude_query_ended', rows },
-              source: 'claude-code',
-              turnScope: 'background',
-            });
-          }
           if (closed || isCurrentQuery(currentQ)) {
             clearUpstreamResponseIdle();
             pendingToolIds.clear();

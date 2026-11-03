@@ -557,7 +557,6 @@ import {
   computePriceQuoteTurnMoney,
   estimateClaudeSubscriptionTurnValue,
   isAnthropicModel,
-  isDeepSeekModelId,
   normalizeModelIdForPricing,
   resolveClaudeTurnCostSinks,
   type BillingRoute,
@@ -700,8 +699,6 @@ import {
 import { getAwbModelIdsSnapshot, getAwbModelCapabilitiesSnapshot } from '../awb/modelCatalogSnapshot.js';
 import { reconcileSessionModel } from '../awb/reconcileSessionModel.js';
 import { publishSessionModelDowngraded } from '../awb/applyModelChoiceReconcile.js';
-import { clearAwbUsageTurnGroup, takeAwbUsageTurnGroup } from '../awb/usageTurnGroup.js';
-import { reportUnreportedUsage } from '../awb/unreportedUsageReport.js';
 import {
   noteAwbQuotaEvent,
   noteAwbQuotaSendRejected,
@@ -4150,11 +4147,6 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
       // on-demand detail IPC; forwarding the raw diff through maker:event would duplicate a
       // potentially multi-megabyte payload to every renderer and device-link controller.
       if (event.type === 'turn_diff') return;
-      // 只供平台记账补报,不是聊天内容,不转给 renderer / 对端设备。
-      if (event.type === 'unreported_usage') {
-        reportUnreportedUsage(session, event);
-        return;
-      }
       if (
         event.turnScope === 'background' &&
         Object.prototype.hasOwnProperty.call(event, 'backgroundTurnStartedAt') &&
@@ -4170,6 +4162,11 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           sessionInstanceId: event.sessionInstanceId ?? null,
         });
         return;
+      }
+      if (event.type === 'done' && isAwbBackedSession(session.workDir, session.remoteHostId)) {
+        void import('../awb/usageBinding.js')
+          .then(({ bindAwbUsageSession }) => bindAwbUsageSession(session.id, session.sdkSessionId))
+          .catch(() => undefined);
       }
       // 自动续跑的 pending 不能只靠 status(isRunning=true) 清理：Pi/Claude 的
       // terminal-only 路径可能首个事件就是 error。Session 已把 host-owned token
@@ -5072,135 +5069,6 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           lastReportedModelUsageBySession.set(session.id, next);
           modelUsageDeltas = deltas;
         }
-        // AWB backed (remoteHostId='awb' 与 ssh:// 项目): product chat is cc-mgr, not
-        // Server turn_start. Push per-turn usage so admin accounting can attribute spend
-        // to the operator. Prefer modelUsageDeltas (true per-turn); fall back to doneData.usage.
-        //
-        // 一轮里每个模型各报一条 —— 子 agent 常跑主线之外的模型 (Task 子进程内累计也在
-        // modelUsage 里), 压成一条会把它们的 token 记到主模型名下, Server 的按模型统计
-        // 就永远看不到子 agent 模型。同轮各条共用 turnGroup, Server 按它去重数轮次。
-        //
-        // 续跑边界 (后台子 agent 还在跑) 的 done 也要报: 上面已经把这次的累计值写进
-        // 基线, 不报这一段用量就永远丢了。同一产品轮的各段共用一个 turnGroup。
-        if (session.remoteHostId && typeof session.remoteHostId === 'string') {
-          const turnGroupForAwb = takeAwbUsageTurnGroup(session.id, isContinuationBoundary);
-          const deltasForAwb = modelUsageDeltas;
-          const usageForAwb = doneData?.usage;
-          const costForAwb =
-            typeof doneData?.total_cost_usd === 'number' ? doneData.total_cost_usd : null;
-          // Capture prev cost BEFORE the map is updated below (async would race).
-          const prevCostForAwb = lastReportedCostUsdBySession.get(session.id) ?? 0;
-          const turnCostForAwb =
-            typeof costForAwb === 'number' && costForAwb >= 0
-              ? Math.max(0, costForAwb - prevCostForAwb)
-              : null;
-          void (async () => {
-            try {
-              const { decodeAwbSdkSessionId } = await import('../awb/chatTransport.js');
-              const { isAwbBackedSession } = await import('../../shared/awbProfile.js');
-              // ssh:// 项目的 Claude 同样跑在 Server 的 cc-mgr 上、烧同一份订阅,
-              // 只按 remoteHostId==='awb' 判会把它整类漏掉 (用量页里是一片空白)。
-              if (!isAwbBackedSession(session.workDir, session.remoteHostId)) return;
-              const { reportAwbTurnUsage, isReportableClaudeSessionId } = await import(
-                '../awb/usageReport.js'
-              );
-              type AwbUsageRow = {
-                model: string | null;
-                input: number;
-                output: number;
-                cacheRead: number;
-                cacheCreate: number;
-              };
-              const rows: AwbUsageRow[] = [];
-              if (deltasForAwb && deltasForAwb.length > 0) {
-                for (const d of deltasForAwb) {
-                  rows.push({
-                    model: d.model ? String(d.model) : null,
-                    input: Number(d.inputTokensDelta) || 0,
-                    output: Number(d.outputTokensDelta) || 0,
-                    cacheRead: Number(d.cacheReadTokensDelta) || 0,
-                    cacheCreate: Number(d.cacheCreateTokensDelta) || 0,
-                  });
-                }
-              } else if (usageForAwb) {
-                rows.push({
-                  model: null,
-                  input: Number(usageForAwb.input_tokens) || 0,
-                  output: Number(usageForAwb.output_tokens) || 0,
-                  cacheRead: Number(usageForAwb.cache_read_input_tokens) || 0,
-                  cacheCreate: Number(usageForAwb.cache_creation_input_tokens) || 0,
-                });
-              }
-              // 罕见地 done 只带 total_cost_usd、没有任何 token 明细 —— 仍要把费用记上,
-              // 否则这一轮在 Server 账上整轮消失。
-              if (rows.length === 0) {
-                if (!turnCostForAwb) return;
-                rows.push({ model: null, input: 0, output: 0, cacheRead: 0, cacheCreate: 0 });
-              }
-              // 只有「没有 modelUsage、走 doneData.usage 兜底」的那一条才需要回退到
-              // 会话所选模型; deltas 自带模型名, 不能再拿主线模型去覆盖子 agent 那条。
-              if (rows.length === 1 && !rows[0].model) {
-                try {
-                  rows[0].model = await modelPromise;
-                } catch {
-                  rows[0].model = null;
-                }
-              }
-              // 与卡片 buildClaudeTurnUsageDetails 同口径: DeepSeek 网关的 input 已含
-              // 命中, 减去避免 Server 侧把同一批 token 按输入价再计一遍。
-              for (const row of rows) {
-                if (isDeepSeekModelId(row.model) && row.cacheRead > 0 && row.input > 0) {
-                  row.input = Math.max(0, row.input - row.cacheRead);
-                }
-              }
-              // Prefer live handle id (real Claude SDK session). DB may hold awb:sess_*
-              // binding marker which is not a Claude resume target.
-              const liveSdk =
-                typeof session.sdkSessionId === 'string' ? session.sdkSessionId : null;
-              let awbSessionId: string | null = decodeAwbSdkSessionId(liveSdk);
-              let claudeSessionId: string | null = isReportableClaudeSessionId(liveSdk)
-                ? liveSdk.trim()
-                : null;
-              if (!claudeSessionId || !awbSessionId) {
-                try {
-                  const { getDbClient } = await import('../localDb/client/current.js');
-                  const { sessions } = await import('../localDb/schema.js');
-                  const { eq } = await import('drizzle-orm');
-                  const rows = await getDbClient()
-                    .drizzle.select({ sdkSessionId: sessions.sdkSessionId })
-                    .from(sessions)
-                    .where(eq(sessions.id, session.id))
-                    .limit(1);
-                  const stored =
-                    typeof rows[0]?.sdkSessionId === 'string' ? rows[0].sdkSessionId : null;
-                  if (!awbSessionId) awbSessionId = decodeAwbSdkSessionId(stored);
-                  if (!claudeSessionId && isReportableClaudeSessionId(stored)) {
-                    claudeSessionId = stored.trim();
-                  }
-                } catch {
-                  /* best-effort */
-                }
-              }
-              rows.forEach((row, index) => {
-                reportAwbTurnUsage({
-                  desktopSessionId: session.id,
-                  sdkSessionId: claudeSessionId,
-                  awbSessionId,
-                  inputTokens: row.input,
-                  outputTokens: row.output,
-                  cacheReadTokens: row.cacheRead,
-                  cacheCreationTokens: row.cacheCreate,
-                  // 费用是整轮的累计差, 拆不到模型上 —— 只挂第一条, 求和口径不变。
-                  totalCostUsd: index === 0 ? turnCostForAwb : null,
-                  model: row.model,
-                  turnGroup: turnGroupForAwb,
-                });
-              });
-            } catch {
-              /* never break the event loop for admin accounting */
-            }
-          })();
-        }
         const outputLagTiming = claudeOutputLagTimingGuard.evaluate(
           session.id,
           modelUsageDeltas ?? [],
@@ -5532,57 +5400,6 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         turnModelPromiseBySession.delete(session.id);
         const usage = (event.data as { usage?: unknown } | undefined)?.usage;
         if (usage) recordCodexTurnUsage(usage);
-        // AWB backed (awb:// 工作区与 ssh:// 项目): 往 Server 推一次平台侧计量。
-        // 下面那一大段全是**本机账本**(聊天框费用角标、daily_model_usage、调度器
-        // 成本), 跟管理端用量是两条独立管道 —— 只有 usage_report 会进 Server 的
-        // turns 表。少了它, codex 出字一切正常但管理端一条 codex 记录都没有。
-        // Claude 侧的同一件事在上面 `event.source === 'claude-code'` 那个分支里。
-        // 续跑边界的 done 同样是一个真实结束的 codex turn, 照报, 与收尾共用 turnGroup。
-        const codexTurnGroupForAwb = session.remoteHostId
-          ? takeAwbUsageTurnGroup(session.id, isContinuationBoundary)
-          : null;
-        void (async () => {
-          try {
-            const { buildAwbCodexUsageReport, buildAwbCodexDescendantUsageReports } = await import(
-              './codexUsageReporting.js'
-            );
-            const reportCtx = {
-              sessionId: session.id,
-              workDir: session.workDir,
-              remoteHostId: session.remoteHostId,
-              sdkSessionId:
-                typeof session.sdkSessionId === 'string' ? session.sdkSessionId : null,
-            };
-            const report = buildAwbCodexUsageReport({ ...reportCtx, usage });
-            const descendantReports = buildAwbCodexDescendantUsageReports(
-              reportCtx,
-              (event.data as { descendantUsage?: unknown } | undefined)?.descendantUsage,
-            );
-            if (!report && descendantReports.length === 0) return;
-            const { reportAwbTurnUsage } = await import('../awb/usageReport.js');
-            const turnModel = await modelPromise.catch(() => null);
-            const turnGroup = codexTurnGroupForAwb;
-            // 子代理与主线程同属这一轮:共用 turnGroup,Server 数轮次时只算一轮。
-            for (const extra of descendantReports) {
-              reportAwbTurnUsage({ ...extra, model: extra.model ?? turnModel, turnGroup });
-            }
-            if (!report) return;
-            reportAwbTurnUsage({
-              ...report,
-              // report 不带 awbSessionId(codex 走桌面直连 /codex-app-server 桥,
-              // 手上没有现成 sess_*)。入口(resolveAwbSessionIdForReport)从绑定
-              // 链路解析:codex 会话的本地 DB sdkSessionId 这一列存的是 app-server
-              // threadId、不是 `awb:` 绑定(冷启动 resume 全靠它),thread 一回填
-              // threadId 就会把绑定盖掉,读 DB 常年落空 —— 入口优先查进程内
-              // sessionMap(本轮 attach 已经写过,不受这一列被覆盖影响),不是
-              // 绑定真的丢了。
-              model: turnModel,
-              turnGroup,
-            });
-          } catch {
-            /* never break the event loop for admin accounting */
-          }
-        })();
         // 按模型记账: codex done.data.usage 是 **per-turn 增量语义** (maker-core
         // codexDoneUsage 契约: promptTokens=本 turn 未命中输入, completionTokens=输出+推理
         // 合并, cachedTokens=命中缓存; 整 turn 没收到 tokenUsage/updated 时全 0)。
@@ -6035,7 +5852,6 @@ function releaseWiredSessionRegistration(registration: WiredSessionRegistration)
     knownNonOrcaSessionIds.delete(session.id);
     lastReportedCostUsdBySession.delete(session.id);
     lastReportedModelUsageBySession.delete(session.id);
-    clearAwbUsageTurnGroup(session.id);
     turnModelPromiseBySession.delete(session.id);
     productTurnWallClockTracker.clear(session.id);
     productTurnUsageTargetTracker.clear(session.id);
@@ -7971,7 +7787,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       (createOpts as { workingDir?: string }).workingDir = sshCwd;
     }
     if (isAwbRemoteHostId(remoteHostIdToEnsure) || sshCwd) {
-      // Server 会话行的 engine。`usage_report` 按这条行派生 turns.engine —— 建行时
+      // Server 会话行的 engine。节点采集用量时按它匹配引擎会话 —— 建行时
       // 不带引擎,codex 会话的每一轮都会记到 Claude 头上,管理端拆不出归属。
       // agentKind 三个来源与 lazy-create 的 reconcile 同源:live 快照 → createOpts
       // → DB 行(另一个窗口切过 agent 时前两者会过期)。Server 的枚举只有

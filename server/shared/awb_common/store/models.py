@@ -245,8 +245,7 @@ class UsageBindingRow(NodeBase):
     """引擎会话 → Server 会话的记账绑定：有绑定的会话由 Server 自己记账。
 
     引擎会话号是 Claude CLI 的 session uuid、Codex 的根 threadId。桌面一拿到就经
-    ``usage_bind`` 报上来；节点从引擎自己的调用记录入账时按它找会话行。没绑定的
-    会话仍走客户端 ``usage_report``（旧客户端），两条路不会同时记一份。
+    ``usage_bind`` 登记；节点从引擎自己的调用记录入账时按它找会话行。
     """
 
     __tablename__ = "usage_bindings"

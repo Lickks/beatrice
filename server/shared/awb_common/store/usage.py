@@ -39,8 +39,7 @@ from awb_common.store.usage_compaction import USAGE_RETENTION_DAYS, usage_high_w
 #: 模型答的，所以辅助模型换成任何一档都不影响口径。
 USER_TURN_SOURCE = "cc-mgr"
 
-#: 服务端自己写的辅助调用来源（``model_oneshot``）。客户端不得自称——来源决定要不要
-#: 扣额度，rpc.usage_report 因此忽略客户端传的来源。
+#: 服务端辅助调用来源（``model_oneshot``），不计入个人对话额度。
 INTERNAL_ONESHOT_SOURCE = "oneshot"
 
 #: 无会话记账的合成桶标题前缀：辅助调用（``model_oneshot`` 等）不带会话号，落进
@@ -782,12 +781,12 @@ class UsageMixin:
             bound = self.get_session(operator, sess_id)
             if not bound:
                 raise ValueError(
-                    f"usage_report: session {sess_id!r} not found for operator "
+                    f"record_usage: session {sess_id!r} not found for operator "
                     f"{operator.name!r}; refusing to record usage without a bound session"
                 )
         elif source == USER_TURN_SOURCE:
             raise ValueError(
-                "usage_report: session_id is required for user turns; "
+                "record_usage: session_id is required for user turns; "
                 "refusing to record usage into the synthetic bucket"
             )
 
@@ -799,12 +798,12 @@ class UsageMixin:
             derived = str(bound.get("engine") or "").strip()
             if not derived:
                 raise ValueError(
-                    f"usage_report: bound session {sess_id!r} has no engine; refusing to guess"
+                    f"record_usage: bound session {sess_id!r} has no engine; refusing to guess"
                 )
             engine = derived
         elif engine is None:
             raise ValueError(
-                "usage_report: engine is required when recording sessionless internal usage"
+                "record_usage: engine is required when recording sessionless internal usage"
             )
         if engine not in VALID_ENGINES:
             raise ValueError(f"unknown engine: {engine!r}; expected one of {VALID_ENGINES}")

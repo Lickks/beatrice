@@ -25585,11 +25585,6 @@ describe('CodexAgent turn lifecycle', () => {
         status: 'completed',
       },
     });
-    // turn-1 的终态早已按 error 交付,迟到的 completed 只能把它的用量补报出来。
-    expect(await nextEvent(iterator)).toMatchObject({
-      type: 'unreported_usage',
-      data: { reason: 'codex_turn_completed_after_terminal' },
-    });
     expect(await nextEvent(iterator)).toMatchObject({
       type: 'status',
       data: { status: 'Done', isRunning: false },
@@ -25657,14 +25652,6 @@ describe('CodexAgent turn lifecycle', () => {
     });
 
     await handle.send({ type: 'user', content: 'next turn' });
-    // turn-a 没等到 completed 就开了新一轮:它的用量在桶被清掉前补报。
-    expect(await nextEvent(iterator)).toMatchObject({
-      type: 'unreported_usage',
-      data: {
-        reason: 'codex_turn_abandoned',
-        rows: [expect.objectContaining({ inputTokens: 60, outputTokens: 7, cacheReadTokens: 20 })],
-      },
-    });
     expect(await nextEvent(iterator)).toMatchObject({
       type: 'status',
       data: { isRunning: true, tokenUsage: 0 },
@@ -25813,14 +25800,6 @@ describe('CodexAgent turn lifecycle', () => {
     });
 
     const sendPromise = handle.send({ type: 'user', content: 'next turn' });
-    // turn-a 没等到 completed 就开了新一轮:它的用量在桶被清掉前补报。
-    expect(await nextEvent(iterator)).toMatchObject({
-      type: 'unreported_usage',
-      data: {
-        reason: 'codex_turn_abandoned',
-        rows: [expect.objectContaining({ inputTokens: 60, outputTokens: 7, cacheReadTokens: 20 })],
-      },
-    });
     expect(await nextEvent(iterator)).toMatchObject({
       type: 'status',
       data: { isRunning: true, tokenUsage: 0 },
@@ -32201,82 +32180,5 @@ describe('turn/start rejected by AWB token quota', () => {
     });
     expect(handle.isTurnRunning?.()).toBe(false);
     await handle.close();
-  });
-});
-
-describe('CodexAgent unreported_usage', () => {
-  async function startUsageSession(sessionId: string) {
-    const agent = new CodexAgent(createDeps());
-    const host = installFakeHost(agent, (method) => {
-      if (method === Method.TurnStart) return { turn: { id: 'turn-usage' } };
-      return undefined;
-    });
-    const handle = await agent.startSession({ sessionId, model: 'gpt-5.4', workingDir: '/repo' });
-    const events: AgentEvent[] = [];
-    void (async () => {
-      for await (const event of handle.events()) events.push(event);
-    })();
-    await handle.send({ type: 'user', content: 'burn tokens' });
-    const handlers = host.getThreadHandlers();
-    if (!handlers?.turnStarted || !handlers.tokenUsageUpdated || !handlers.turnCompleted || !handlers.error) {
-      throw new Error('expected usage handlers');
-    }
-    handlers.turnStarted({ threadId: 'start-thread-id', turn: { id: 'turn-usage' } });
-    handlers.tokenUsageUpdated({
-      threadId: 'start-thread-id',
-      turnId: 'turn-usage',
-      tokenUsage: {
-        total: { totalTokens: 30, inputTokens: 20, outputTokens: 10, cachedInputTokens: 0 },
-        last: { totalTokens: 30, inputTokens: 20, outputTokens: 10, cachedInputTokens: 0 },
-      },
-    });
-    return { handle, handlers, events };
-  }
-
-  const unreported = (events: AgentEvent[]) => events.filter((event) => event.type === 'unreported_usage');
-  const turnRow = { model: 'gpt-5.4', inputTokens: 20, outputTokens: 10, cacheReadTokens: 0, cacheCreateTokens: 0 };
-
-  it('关闭还在跑的会话时，这一轮已烧掉的用量补报', async () => {
-    const { handle, events } = await startUsageSession('session-unreported-close');
-
-    await handle.close();
-    await waitForExpectation(() => expect(unreported(events)).toHaveLength(1));
-    expect(unreported(events)[0]!.data).toEqual({ reason: 'codex_session_closed', rows: [turnRow] });
-    expect(unreported(events)[0]!.turnScope).toBe('background');
-  });
-
-  it('终态 error 之后迟到的 turn/completed 被压制时补报这一轮，之后关闭不再重复', async () => {
-    const { handle, handlers, events } = await startUsageSession('session-unreported-suppressed');
-
-    handlers.error!({
-      threadId: 'start-thread-id',
-      turnId: 'turn-usage',
-      willRetry: false,
-      error: { message: 'upstream exploded' },
-    });
-    handlers.turnCompleted!({
-      threadId: 'start-thread-id',
-      turn: { id: 'turn-usage', status: 'failed', error: { message: 'upstream exploded' } },
-    });
-    await waitForExpectation(() => expect(unreported(events)).toHaveLength(1));
-    expect(unreported(events)[0]!.data).toEqual({
-      reason: 'codex_turn_completed_after_terminal',
-      rows: [turnRow],
-    });
-    expect(events.some((event) => event.type === 'done')).toBe(false);
-
-    await handle.close();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(unreported(events)).toHaveLength(1);
-  });
-
-  it('正常 turn/completed 收口的用量随 done 上报，关闭时不补报', async () => {
-    const { handle, handlers, events } = await startUsageSession('session-unreported-normal');
-
-    handlers.turnCompleted!({ threadId: 'start-thread-id', turn: { id: 'turn-usage', status: 'completed' } });
-    await waitForExpectation(() => expect(events.some((event) => event.type === 'done')).toBe(true));
-    await handle.close();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(unreported(events)).toHaveLength(0);
   });
 });

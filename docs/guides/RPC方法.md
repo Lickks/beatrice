@@ -140,7 +140,6 @@ CP `admin_*` RPC 分组：
 
 | method | params | result / notes |
 |---|---|---|
-| `usage_report` | `session_id` 等会话标识、`model`、`usage`、`total_cost_usd?` | 客户端上报一轮产品对话的模型用量（cc-mgr / 桌面路径）。来源固定记成用户对话，客户端不能自选——来源决定要不要扣额度。会话已经 `usage_bind` 过时只同步 resume 标识、不计 token（返回 `reason: server_metered`），用量由节点从引擎调用记录入账 |
 | `usage_bind` | `session_id`, `engine_session_id` | 把引擎会话号（Claude CLI session uuid / Codex 根 threadId）绑到会话行；绑定后节点自己记这条会话的用量。同时把引擎会话号写进 `resume_id`，第一轮中途断掉也能 resume |
 | `operator_usage` | `days?`（缺省 30）、`slim?` | 登录 operator 只读自己的用量。`slim` 是桌面用量页口径：只回 `daily` / `daily_by_model`（收窄到 30 天）/ `hourly` / `hourly_by_model`，跳过 totals、models、recent_turns 三条扫满 `days` 的聚合。管理员口径是 CP 的 `admin_operator_usage` |
 | `claude_subscription_usage` | `refresh?` / `force?` | 这个用户分到的 Claude 订阅账号的余量（5h / 周限）；token 不出节点。另带 `myQuota`：平台自己的每人 5 小时 token 额度，`{used, limit, utilization, resetsAt}`。窗口拿得到订阅重置点就跟订阅档，拿不到就是个人活动窗口（首次发消息时开、到点整档作废，不用不开窗），见 `quota_status` |

@@ -25,7 +25,6 @@ from awb_common.engine import (  # noqa: E402
     VALID_ENGINES,
 )
 from awb_common.store.base import Store  # noqa: E402
-from awb_common.store.usage import USER_TURN_SOURCE  # noqa: E402
 from awb_common.store.models import (  # noqa: E402
     NODE_INDEXES,
     ComplianceDailyRow,
@@ -217,114 +216,6 @@ def test_production_sql_matches_python_schema() -> None:
     assert "CREATE INDEX idx_turn_created ON turns (created_at)" in alter_text
 
 
-class _StubStore:
-    """只实现 usage_report 新契约会碰到的方法（A2：session_id 是唯一鉴权关联）。
-
-    ``list_sessions`` / ``find_session_by_desktop_id`` 被故意做成**会炸的哨兵**：
-    记账热路径只要碰它们（title 扫描 / desktop id 兜底）测试就红。
-    """
-
-    def __init__(self, rows: list[dict[str, object]]) -> None:
-        self.rows = rows
-        self.recorded: dict[str, object] = {}
-
-    def list_sessions(self, _operator: Operator) -> list[dict[str, object]]:
-        raise AssertionError("usage_report 热路径不得全量拉会话列表")
-
-    def find_session_by_desktop_id(
-        self, _operator: Operator, _desktop_session_id: str
-    ) -> dict[str, object] | None:
-        raise AssertionError("usage_report 不得再做 desktop id 兜底")
-
-    def get_session(self, _operator: Operator, session_id: str) -> dict[str, object] | None:
-        return next((r for r in self.rows if r["id"] == session_id), None)
-
-    def session_is_metered(self, _operator_id: str, _session_id: str) -> bool:
-        return False
-
-    def record_usage(self, _operator: Operator, **kwargs: object) -> dict[str, object]:
-        # 忠实模拟 Store.record_usage 的鉴权契约（真实拒绝逻辑在
-        # test_usage_session_binding 用真 store 验）：用户轮缺 session_id、或绑不到
-        # 会话都拒绝，RPC 层只负责把它包成 RpcError。
-        if kwargs.get("source") == USER_TURN_SOURCE and not kwargs.get("session_id"):
-            raise ValueError("usage_report: session_id is required for user turns")
-        sid = kwargs.get("session_id")
-        if sid and not any(r["id"] == sid for r in self.rows):
-            raise ValueError(f"usage_report: session {sid!r} not found")
-        self.recorded = kwargs
-        return {"id": "turn_1", "engine": "stub"}
-
-
-def _usage_report(rows: list[dict[str, object]], params: dict[str, object]) -> _StubStore:
-    from awb_node.rpc import RpcRouter
-
-    router = RpcRouter.__new__(RpcRouter)
-    store = _StubStore(rows)
-    router.store = store  # type: ignore[attr-defined]
-    operator, _ = _operator_and_workspace()
-    router.usage_report(AuthContext(kind="operator", operator=operator), params)
-    return store
-
-
-def test_usage_report_forwards_session_id_verbatim() -> None:
-    """两引擎显式上报 sess_* 后，usage_report 把 session_id 原样交给记账层。
-
-    engine 派生已下沉到 record_usage（绑定会话行是唯一真源，见
-    test_usage_session_binding），RPC 层只透传，不做任何引擎猜测。
-    """
-    rows = [{"id": "sess_codex", "engine": ENGINE_CODEX}]
-    store = _usage_report(
-        rows,
-        {
-            "session_id": "sess_codex",
-            "usage": {"input_tokens": 100, "output_tokens": 20},
-        },
-    )
-    assert store.recorded["session_id"] == "sess_codex"
-    assert "engine" not in store.recorded, "RPC 层不得再传 engine，派生归记账层"
-    assert "desktop_session_id" not in store.recorded
-
-
-def test_usage_report_without_session_id_records_nothing() -> None:
-    """A2：session_id 缺失时拒绝记账，没有任何 desktop id / title 兜底。
-
-    哨兵 store 的 list_sessions / find_session_by_desktop_id 一碰就炸；缺
-    session_id 的用户轮在 record_usage 内部被拒绝，RPC 层包成 RpcError 向上抛。
-    desktop_session_id 参数即使被改过的客户端塞进来也进不了记账。
-    """
-    import pytest
-
-    from awb_node.rpc import RpcError
-
-    with pytest.raises(RpcError) as excinfo:
-        _usage_report(
-            [],
-            {
-                "desktop_session_id": "e644299e-5cb9-422b-9729-82ec9c09ff65",
-                "usage": {"input_tokens": 100},
-            },
-        )
-    assert excinfo.value.code == "bad_params"
-
-
-def test_usage_report_rejects_unbound_session_with_rpc_error() -> None:
-    """绑定不到会话（session 不存在）时报 bad_params 类 RPC 错误，不静默落桶。"""
-    import pytest
-
-    from awb_node.rpc import RpcError
-
-    rows: list[dict[str, object]] = []
-    with pytest.raises(RpcError) as excinfo:
-        _usage_report(
-            rows,
-            {
-                "session_id": "sess_missing",
-                "usage": {"input_tokens": 100, "output_tokens": 1},
-            },
-        )
-    assert excinfo.value.code == "bad_params"
-
-
 def test_find_session_by_desktop_id_is_gone() -> None:
     """A2 直接删除 title 扫描：旧实现（全量拉会话逐行比对 title 前缀）不允许
     以任何形式残留。"""
@@ -379,8 +270,6 @@ if __name__ == "__main__":
     test_create_session_rejects_unknown_engine_before_touching_db()
     test_turns_engine_column_declared_migrated_and_written()
     test_production_sql_matches_python_schema()
-    test_usage_report_forwards_session_id_verbatim()
-    test_usage_report_without_session_id_records_nothing()
     test_session_create_requires_engine()
     test_find_session_by_desktop_id_is_gone()
     test_client_passes_engine_on_session_create()

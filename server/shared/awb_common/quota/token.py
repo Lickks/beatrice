@@ -435,7 +435,7 @@ def check_exceeded(op: "Operator", store: "Store") -> tuple[str, int | None] | N
 
 
 def record(op: "Operator", *, tokens: int) -> None:
-    """一轮记账提交后并入桶用量（usage_report 的落库侧调用）。
+    """节点记账提交后并入桶用量。
 
     只往**当前存着且未过期**的窗口里加，不判断该不该开新窗：一轮跑过窗口边界就
     不再计入（旧档的用量不该顶到新档，新档冷加载的 SUM 会算对）。没桶（这轮发送

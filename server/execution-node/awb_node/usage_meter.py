@@ -1,8 +1,6 @@
 """节点自己记账：定时把引擎自己的调用记录导进 turns 表。
 
-桌面只在一轮收尾时上报用量：桌面关着 / 重启 / 断网时结束的一轮整轮丢，goal 这类
-一跑几小时的长轮要等结束才一次性入账，期间 5 小时额度也拦不住。改为节点直接读
-两个引擎落在 Server 上的记录，按调用入账：
+节点直接读两个引擎落在 Server 上的记录，按调用入账：
 
 * **Claude**：cc-mgr daemon 逐条看 SDK 消息，按调用记账后追加写
   ``<personal_root>/state/ccmgr/usage-ledger.ndjson``（见
@@ -15,8 +13,7 @@
 
 两边都按引擎会话号找绑定（``usage_bind``，一个账号一轮一次批量查），按 10 分钟累加进
 turns、按记录键去重（见 ``store/usage_metering.py``）。还没绑定的记录按会话号整组留在内存
-里，超过 :data:`PENDING_TTL_SEC` 还没绑定就整组丢掉——那是旧客户端的会话，用量由它自己
-``usage_report``。
+里，超过 :data:`PENDING_TTL_SEC` 还没绑定就整组丢掉。
 
 每 :data:`SCAN_INTERVAL_SEC` 只扫有 daemon 在跑的账号，全部账号每 :data:`FULL_SCAN_SEC`
 扫一遍，兜住 daemon 已经退出、记录还没读完的账号。

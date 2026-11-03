@@ -159,7 +159,7 @@ export class DesktopSessionStorage implements SessionStorage {
       // 引擎会话号一出来就登记给 Server(两个引擎都走这里):之后这条会话由 Server
       // 按调用记账,桌面中途关掉、重启也不丢。
       if (current && isAwbBackedSession(current.workDir, current.remoteHostId)) {
-        void import('../awb/usageReport.js')
+        void import('../awb/usageBinding.js')
           .then(({ bindAwbUsageSession }) => bindAwbUsageSession(id, nextId))
           .catch(() => undefined);
       }

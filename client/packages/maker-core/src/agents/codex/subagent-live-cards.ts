@@ -144,8 +144,8 @@ export interface SubagentLiveCardTracker {
    * 取走自上次调用以来子线程 live 用量的增量,按子线程模型分组。
    *
    * 子线程的 tokenUsage 只走这条子代理通道,不进主线程 usage tracker(那份还驱动上下文
-   * 圆环),所以平台计量(Server 的个人额度、用量页)要靠调用方在主 turn 收口时取走这份
-   * 一并上报。恢复帧(fork / resume 重放的父线程历史)只立基线,不计入。`clear()` 不清它:
+   * 圆环)。调用方在主 turn 收口时取走这份。恢复帧(fork / resume 重放的父线程历史)
+   * 只立基线,不计入。`clear()` 不清它:
    * 会话收口前最后一轮的子代理用量仍要能被那一轮的 done 带走。
    */
   drainUsage(): SubagentUsage[];

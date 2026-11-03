@@ -6,7 +6,6 @@
  */
 import { createLogger } from '../logger.js';
 import { createAwbNodeClient } from './controlPlane.js';
-import { resolveAwbSessionIdForReport } from './usageReport.js';
 
 const log = createLogger('awb/imageTool');
 
@@ -21,7 +20,8 @@ export const BEATRICE_IMAGE_MCP_SCRIPT = '/opt/awb/libexec/awb-image-mcp.py';
  */
 export async function attachImageTool(sessionId: string): Promise<string[] | null> {
   try {
-    const awbSessionId = await resolveAwbSessionIdForReport(sessionId);
+    const { readAwbSessionIdBinding } = await import('./chatTransport.js');
+    const awbSessionId = await readAwbSessionIdBinding(sessionId);
     if (!awbSessionId) return null;
     const { available } = await createAwbNodeClient().rpc<{ available: boolean }>(
       'image_tool_attach',

@@ -13,7 +13,7 @@ describe('AWB durable desktop→server session binding', () => {
     expect(decodeAwbSdkSessionId('  awb:sess_xyz  ')).toBe('sess_xyz');
   });
 
-  describe('readAwbSessionIdBinding (A2: usage 上报的 sess_* 解析口径)', () => {
+  describe('readAwbSessionIdBinding (Server 会话绑定解析)', () => {
     it('prefers the live binding over the DB row', async () => {
       const live = await readAwbSessionIdBinding('ds1', {
         live: 'awb:sess_live',

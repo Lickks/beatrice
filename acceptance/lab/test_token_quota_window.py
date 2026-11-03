@@ -14,6 +14,7 @@ import pytest
 
 from bridge import ClaudeBridge, CodexBridge, pick_cheap_model
 from lab import Cp, Node, acc_name
+from metering import metered_turn
 
 CLAUDE_BIN = "/usr/local/bin/claude"
 LIMIT = 1_000_000
@@ -84,12 +85,9 @@ def test_t22_personal_quota_uses_activity_fixed_window(cp: Cp, tmp_account) -> N
     _claude_start(node, cwd, claude_model)
     assert _window(node)[:2] == (start1, resets1)
 
-    # 用量上报进这一档：已用量跟着涨，窗口不变。
+    # 真实引擎调用入账：已用量跟着涨，窗口不变。
     session = node.must("session_create", {"workspace": ws, "title": "acc-t22", "engine": "codex"})
-    node.must(
-        "usage_report",
-        {"session_id": session["id"], "model": codex_model, "usage": {"input_tokens": 5_000, "output_tokens": 10}},
-    )
+    metered = metered_turn(node, "codex", session["id"], cwd)
     start3, resets3, used3 = _window(node)
     assert (start3, resets3) == (start1, resets1), "记账不该改窗口"
-    assert used3 >= 5_010, f"窗口内用量应记进这一档：used={used3}"
+    assert used3 >= metered, f"窗口内用量应记进这一档：used={used3}"

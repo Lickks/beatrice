@@ -5,9 +5,7 @@
 ``awb_node.usage_meter``），这里提供三件事：
 
 * **绑定**：引擎会话号（Claude CLI session uuid / Codex 根 threadId）归属哪条 Server
-  会话。桌面一拿到引擎会话号就经 ``usage_bind`` 报上来。只有绑定过的会话由节点记账；
-  它们的客户端 ``usage_report`` 只同步 resume 标识、不再计 token，两条路不会记两份。
-  没绑定的会话（旧客户端、直接调接口的脚本）照旧走 ``usage_report``。
+  会话。桌面一拿到引擎会话号就经 ``usage_bind`` 登记；节点只按引擎调用记录记账。
 * **累加入账**：同一个「引擎会话 + 线程 + 轮次 + 模型 + 10 分钟」只占 turns 一行，
   后到的用量累加进去——行数和以前一轮一报在同一个量级，长轮也只每 10 分钟多一行。
   Codex 子 agent 是单独的线程，单独一行。
@@ -131,20 +129,6 @@ class UsageMeteringMixin:
                     if (engine, esid) in wanted:
                         out[(engine, esid)] = sid
         return out
-
-    def session_is_metered(self, operator_id: str, session_id: str) -> bool:
-        with self._session() as s:
-            return (
-                s.execute(
-                    select(UsageBindingRow.session_id)
-                    .where(
-                        UsageBindingRow.operator_id == operator_id,
-                        UsageBindingRow.session_id == session_id,
-                    )
-                    .limit(1)
-                ).first()
-                is not None
-            )
 
     def ingest_metered_calls(self, operator: Operator, calls: list[MeteredCall]) -> tuple[int, int]:
         """把一批调用累加进 turns，入过账的跳过。

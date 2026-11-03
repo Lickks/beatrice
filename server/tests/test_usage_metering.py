@@ -1,4 +1,4 @@
-"""节点自己记账：绑定、幂等入账、已绑定会话忽略客户端 token、两个引擎的记录文件解析。"""
+"""节点自己记账：绑定、幂等入账、两个引擎的记录文件解析。"""
 
 from __future__ import annotations
 
@@ -142,26 +142,9 @@ def _rpc(store):
     return router
 
 
-def test_usage_report_on_metered_session_records_no_tokens(store) -> None:
-    op, sid = _setup(store, "claude")
-    router = _rpc(store)
-    ctx = AuthContext(kind="operator", operator=op)
-    # 未绑定：照旧记账（旧客户端、直接调接口的脚本）。
-    assert router.usage_report(ctx, {"session_id": sid, "usage": {"input_tokens": 7}})["recorded"] is True
-    router.usage_bind(ctx, {"session_id": sid, "engine_session_id": CLI_UUID})
-    out = router.usage_report(
-        ctx, {"session_id": sid, "resume_id": "99999999-2222-3333-4444-555555555555", "usage": {"input_tokens": 7}}
-    )
-    assert out == {"recorded": False, "reason": "server_metered"}
-    assert len(_turns(store)) == 1
-    # 报上来的新引擎会话号顺手绑上，resume 照旧同步。
-    assert store.metered_session_ids(op.id, {("claude", "99999999-2222-3333-4444-555555555555")})
-    assert store.get_session(op, sid)["resume_id"] == "99999999-2222-3333-4444-555555555555"
-
-
 @pytest.mark.parametrize(("engine", "engine_session_id"), [("claude", CLI_UUID), ("codex", THREAD)])
-def test_usage_bind_writes_resume_id_without_usage_report(store, engine: str, engine_session_id: str) -> None:
-    # 第一轮中途断掉时 usage_report 发不出来，resume 只能靠 usage_bind 这一次写入。
+def test_usage_bind_writes_resume_id(store, engine: str, engine_session_id: str) -> None:
+    # 第一轮中途断掉时，冷启动也能拿到 usage_bind 写入的引擎会话号。
     op, sid = _setup(store, engine)
     ctx = AuthContext(kind="operator", operator=op)
     _rpc(store).usage_bind(ctx, {"session_id": sid, "engine_session_id": engine_session_id})
@@ -173,7 +156,7 @@ def test_usage_bind_writes_resume_id_without_usage_report(store, engine: str, en
 
 def _write(path: Path, lines: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as f:
+    with path.open("a", newline="\n") as f:
         for obj in lines:
             f.write(json.dumps(obj) + "\n")
 
@@ -211,8 +194,22 @@ def test_claude_ledger_ignores_symlink_outside_operator_tree(tmp_path: Path) -> 
     outside = tmp_path / "outside"
     _write(outside / "usage-ledger.1.ingest", [_claude_line("x", 1)])
     (root / "state").mkdir(parents=True)
-    os.symlink(outside, root / "state" / "ccmgr")
+    try:
+        os.symlink(outside, root / "state" / "ccmgr")
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+        # Windows 无符号链接权限时用真实目录联接，仍验证越界目标不可读取。
+        import subprocess
+
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(root / "state" / "ccmgr"), str(outside)], check=True, capture_output=True)
     assert take_claude_ledger(root / "state" / "ccmgr", root) == ([], [])
+
+
+def test_claude_ledger_rejects_directory_outside_operator_tree(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    _write(outside / "usage-ledger.1.ingest", [_claude_line("x", 1)])
+    assert take_claude_ledger(outside, tmp_path / "op") == ([], [])
 
 
 def _rollout_lines() -> list[dict]:
@@ -365,8 +362,7 @@ def test_usage_bind_reconciles_stale_engine_and_resumes_metering(store) -> None:
 
     复现的就是线上那条：会话按没有可用模型的引擎建了行，用户切到另一个引擎再发消息。
     不自愈时绑定落成 (codex, Claude 的 uuid)，节点按 (claude, uuid) 永远查不到、挂到
-    TTL 过期，而 usage_report 只按 session_id 判「有绑定」就短路 —— 两头都不记，
-    额度完全不动。
+    TTL 过期后丢弃，额度完全不动。
     """
     op, sid = _setup(store, "codex")
     router = _rpc(store)
@@ -377,11 +373,6 @@ def test_usage_bind_reconciles_stale_engine_and_resumes_metering(store) -> None:
     # 会话行被校正，绑定也落在新引擎下，节点这才认得出来。
     assert store.get_session(op, sid)["engine"] == "claude"
     assert store.metered_session_ids(op.id, {("claude", CLI_UUID)}) == {("claude", CLI_UUID): sid}
-    # 记账归属交回节点，客户端这份不再计 token（原行为）。
-    out = router.usage_report(
-        ctx, {"session_id": sid, "resume_id": CLI_UUID, "usage": {"input_tokens": 42}}
-    )
-    assert out == {"recorded": False, "reason": "server_metered"}
 
 
 def test_usage_bind_without_agent_keeps_session_engine(store) -> None:
@@ -404,19 +395,6 @@ def test_usage_bind_ignores_unknown_agent(store) -> None:
     assert store.get_session(op, sid)["engine"] == "codex"
 
 
-def test_usage_report_skips_when_binding_matches_engine(store) -> None:
-    """绑定与引擎一致时仍走节点记账，客户端这份不计 token（原行为不变）。"""
-    op, sid = _setup(store, "claude")
-    router = _rpc(store)
-    ctx = AuthContext(kind="operator", operator=op)
-    router.usage_bind(ctx, {"session_id": sid, "engine_session_id": CLI_UUID})
-    out = router.usage_report(
-        ctx, {"session_id": sid, "resume_id": CLI_UUID, "usage": {"input_tokens": 42}}
-    )
-    assert out == {"recorded": False, "reason": "server_metered"}
-    assert _turns(store) == []
-
-
 def test_switch_then_bind_resumes_metering(store) -> None:
     """切引擎（session_set_engine）后按新引擎绑定，节点就能认出来并正常入账。"""
     op, sid = _setup(store, "codex")
@@ -424,7 +402,87 @@ def test_switch_then_bind_resumes_metering(store) -> None:
     _rpc(store).session_set_engine(ctx, {"session_id": sid, "engine": "claude"})
     _rpc(store).usage_bind(ctx, {"session_id": sid, "engine_session_id": CLI_UUID})
     assert store.metered_session_ids(op.id, {("claude", CLI_UUID)}) == {("claude", CLI_UUID): sid}
-    out = _rpc(store).usage_report(
-        ctx, {"session_id": sid, "resume_id": CLI_UUID, "usage": {"input_tokens": 42}}
-    )
-    assert out == {"recorded": False, "reason": "server_metered"}
+    assert store.ingest_metered_calls(op, [_call(sid)]) == (1, 105)
+    assert _turns(store)[0].session_id == sid
+
+
+@pytest.mark.parametrize("bound", [False, True])
+def test_client_token_report_rpc_is_unavailable(store, bound: bool) -> None:
+    from awb_node.rpc import RpcError, RpcRouter
+
+    op, sid = _setup(store, "claude")
+    router = RpcRouter(store)
+    ctx = AuthContext(kind="operator", operator=op)
+    if bound:
+        router.dispatch(ctx, "usage_bind", {"session_id": sid, "engine_session_id": CLI_UUID})
+    with pytest.raises(RpcError, match="unknown method") as exc:
+        router.dispatch(ctx, "usage_report", {"session_id": sid, "usage": {"input_tokens": 999}})
+    assert exc.value.code == "unknown_method"
+    assert _turns(store) == []
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+@pytest.mark.parametrize("workspace", ["default", "ssh-scratch"])
+def test_collaboration_lead_and_workers_are_metered_once(store, engine: str, workspace: str) -> None:
+    from datetime import datetime, timezone
+    from awb_common.admin import platform_settings
+    from awb_common.quota import token as quota
+
+    op = store.create_operator("collab", "Collaboration")
+    store.update_operator(op.id, token_quota_5h=10000)
+    op = store.get_operator(op.id)
+    ws = store.create_workspace(op, workspace)
+    root = Path(op.personal_root)
+    home, ledger = root / "home" / "codex-home", root / "state" / "ccmgr"
+    now = datetime.now(timezone.utc).isoformat()
+    expected = {}
+    pairs = []
+    platform_settings.configure(store=store, settings=None)
+    try:
+        quota.ensure_can_send(op, store)
+        for i, role in enumerate(("lead", "worker-1", "worker-2"), 1):
+            sid = store.create_session(op, ws, title=role, engine=engine)["id"]
+            esid = f"{i:08d}-2222-3333-4444-555555555555"
+            _rpc(store).usage_bind(AuthContext(kind="operator", operator=op), {
+                "session_id": sid, "engine_session_id": esid,
+            })
+            pairs.append((engine, esid))
+            if engine == "claude":
+                row = {**_claude_line(f"call-{i}", i * 10), "engineSessionId": esid, "ts": now}
+                _write(ledger / LEDGER_NAME, [row])
+                expected[sid] = i * 10 + 1
+            else:
+                rows = _rollout_lines()
+                rows[1]["timestamp"] = now
+                rows[1]["payload"].update(session_id=esid, thread_id=esid, response_id=f"resp-{i}",
+                    usage={"input_tokens": i * 100, "cached_input_tokens": 40, "cache_write_input_tokens": 10, "output_tokens": 5})
+                expected[sid] = i * 100 + 5
+                if role == "worker-2":
+                    # 引擎子线程属于这个 Worker，使用另一模型，不混入 Lead。
+                    rows += [{"type": "turn_context", "payload": {"turn_id": "child-turn", "model": "gpt-child"}},
+                        {"timestamp": now, "type": "token_usage_record", "payload": {
+                            "session_id": esid, "thread_id": "child", "turn_id": "child-turn", "response_id": "resp-child",
+                            "usage": {"input_tokens": 30, "output_tokens": 1}}}]
+                    expected[sid] += 31
+                _write(home / "sessions" / f"rollout-{esid}.jsonl", rows)
+
+        def meter():
+            return UsageMeter(store, codex_home=lambda _: home, ccmgr_dir=lambda _: ledger, live_operator_ids=lambda: [op.id])
+
+        collector = meter()
+        collector.scan_once()
+        collector.scan_once()
+        assert store.metered_session_ids(op.id, pairs) == dict(zip(pairs, expected))
+        report = store.operator_usage(op.name, days=1, slim=True, history=True)
+        by_session = {r["session_id"]: int(r["total_tokens"]) for r in report["task_daily"]}
+        assert by_session == expected
+        total = sum(expected.values())
+        assert store.token_usage_since(op.id, now[:10]) == total
+        assert quota.status(op, store)["used"] == total
+        assert collector.scan_once()["recorded"] == 0
+        assert meter().scan_once()["recorded"] == 0
+        assert quota.status(op, store)["used"] == total
+        assert sum(t.input_tokens + t.output_tokens + t.cache_read_tokens + t.cache_creation_tokens for t in _turns(store)) == total
+    finally:
+        quota.invalidate(op.id)
+        platform_settings.configure(store=None, settings=None)
