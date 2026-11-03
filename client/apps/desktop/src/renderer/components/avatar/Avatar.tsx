@@ -71,7 +71,7 @@ export function AvatarFace({
     >
       <span
         className="flex size-full items-center justify-center overflow-hidden bg-[var(--surface-chip)] font-medium text-[var(--text-secondary)]"
-        style={{ borderRadius: radius, fontSize: Math.max(9, Math.round(px * (text ? 0.55 : 0.45))) }}
+        style={{ borderRadius: radius, fontSize: Math.max(10, Math.round(px * (text ? 0.55 : 0.45))) }}
       >
         {shown ? (
           <img src={shown} alt="" referrerPolicy="no-referrer" className="size-full object-cover" onError={() => setBroken(true)} />

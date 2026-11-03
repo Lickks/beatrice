@@ -101,8 +101,9 @@ export function AvatarCropDialog({
           className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit w-[360px] max-w-[calc(100vw-32px)] flex-col"
           style={WINDOW_NO_DRAG_STYLE}
           aria-describedby={undefined}
+          onPointerDownOutside={(e) => e.preventDefault()}
         >
-          <Dialog.Title className="px-6 pb-2 pt-5 text-[22px] font-normal leading-tight text-[var(--msg-assistant-text)]">
+          <Dialog.Title className="px-6 pb-2 pt-5 text-20 font-normal leading-tight text-[var(--msg-assistant-text)]">
             {t('avatar.crop.title')}
           </Dialog.Title>
           <div className="flex flex-col items-center gap-4 px-6 pb-2 pt-2">

@@ -25,7 +25,7 @@ const SIDE_DRAWERS = new Set([
 ]);
 
 // 点头像看大图的灯箱:只有遮罩和一张放大的图,没有面板,点任意处关闭。
-const LIGHTBOXES = new Set(['features/team/avatar/ZoomableAvatar.tsx']);
+const LIGHTBOXES = new Set(['components/avatar/ZoomableAvatar.tsx']);
 
 // 不经过 Radix、自己写遮罩和面板的弹窗:每个都必须同时挂着 modal-scrim 与 modal-panel,
 // 删掉其中一个(改回独立底色 / 圆角)就会报出来。新增手写弹窗时登记到这里。

@@ -115,6 +115,8 @@ describe('dialog scrim dismissal', () => {
     // Team 模式的交互以 Multica 为准(CONTEXT.md):Multica 的弹窗点外部即关闭,Team 下照搬。
     const offenders = rendererComponentFiles(RENDERER_ROOT)
       .filter((path) => !rendererLabel(path).startsWith('features/team/'))
+      // 灯箱(点头像看大图)不是模态表单,点任意处关闭(DESIGN.md §4 media viewers)。
+      .filter((path) => rendererLabel(path) !== 'components/avatar/ZoomableAvatar.tsx')
       .flatMap((path) => unguardedDialogContents(rendererLabel(path), readFileSync(path, 'utf8')));
     expect(offenders).toEqual([]);
   });
