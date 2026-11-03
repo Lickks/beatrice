@@ -9,7 +9,7 @@ const team = vi.hoisted(() => ({
 }));
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string, args?: { name?: string }) => (args?.name ? `${key} ${args.name}` : key) }),
 }));
 vi.mock('@/features/team/useTeamMe', () => ({
   useTeamMe: () => team.me,
@@ -17,9 +17,9 @@ vi.mock('@/features/team/useTeamMe', () => ({
 }));
 vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn() } }));
 
-import { SoloTeamToolsSection } from '../SoloTeamToolsSection';
+import { SoloTeamToolRow } from '../SoloTeamToolRow';
 
-describe('SoloTeamToolsSection', () => {
+describe('SoloTeamToolRow', () => {
   beforeEach(() => {
     team.saveTeamMe.mockReset().mockResolvedValue({});
   });
@@ -27,14 +27,14 @@ describe('SoloTeamToolsSection', () => {
 
   it('还没拿到用户信息时不渲染', () => {
     team.me = null;
-    const { container } = render(<SoloTeamToolsSection />);
+    const { container } = render(<SoloTeamToolRow divider={false} />);
     expect(container.firstChild).toBeNull();
   });
 
   it('服务端没给值按默认开; 关掉写回 solo_team_tools=false', () => {
     team.me = {};
-    render(<SoloTeamToolsSection />);
-    const sw = screen.getByRole('switch', { name: 'settings.soloTeamTools.toggleAria' });
+    render(<SoloTeamToolRow divider={false} />);
+    const sw = screen.getByRole('switch', { name: 'settings.builtinTools.toggleAria settings.soloTeamTools.name' });
     expect(sw.getAttribute('aria-checked')).toBe('true');
     fireEvent.click(sw);
     expect(team.saveTeamMe).toHaveBeenCalledWith({ solo_team_tools: false });
@@ -42,8 +42,8 @@ describe('SoloTeamToolsSection', () => {
 
   it('已关: 开关为关, 点一下写回 true', () => {
     team.me = { solo_team_tools: false };
-    render(<SoloTeamToolsSection />);
-    const sw = screen.getByRole('switch', { name: 'settings.soloTeamTools.toggleAria' });
+    render(<SoloTeamToolRow divider={false} />);
+    const sw = screen.getByRole('switch', { name: 'settings.builtinTools.toggleAria settings.soloTeamTools.name' });
     expect(sw.getAttribute('aria-checked')).toBe('false');
     fireEvent.click(sw);
     expect(team.saveTeamMe).toHaveBeenCalledWith({ solo_team_tools: true });

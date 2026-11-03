@@ -39,6 +39,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { DefaultOverrideControls } from './DefaultOverrideControls';
+import { SoloTeamToolRow } from './SoloTeamToolRow';
 
 const log = createLogger('BuiltinToolsSection');
 
@@ -236,6 +237,7 @@ export function BuiltinToolsSection({ workingDir }: BuiltinToolsSectionProps) {
             onClearOverride={handleClearOverride}
           />
         ))}
+        {awbProductMode && <SoloTeamToolRow divider={plugins.length > 0} />}
 
         {plugins.length === 0 && (
           <div className="flex items-center justify-center px-4 py-10">

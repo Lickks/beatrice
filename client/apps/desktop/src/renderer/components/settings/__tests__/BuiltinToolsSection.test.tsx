@@ -15,11 +15,14 @@ vi.mock('@/lib/recentWorkdirsStore', () => ({
   recentWorkdirsStore: { subscribe: () => () => {}, get: () => null, ensure: async () => [] },
 }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+const team = vi.hoisted(() => ({ me: null as { solo_team_tools?: boolean } | null }));
+vi.mock('@/features/team/useTeamMe', () => ({ useTeamMe: () => team.me, saveTeamMe: vi.fn() }));
 
 import { BuiltinToolsSection } from '../BuiltinToolsSection';
 
 beforeEach(() => {
   vi.clearAllMocks();
+  team.me = null;
   api.list.mockResolvedValue(['browser', 'docs', 'collab', 'host-exec', 'ssh'].map((id) => ({
     id, name: id, description: id, source: 'builtin', essential: false,
     effectiveEnabled: true, productDefaultEnabled: true,
@@ -55,4 +58,12 @@ it('本机命令的机器级自定义状态也能恢复默认', async () => {
   render(<BuiltinToolsSection />);
   fireEvent.click(await screen.findByRole('button', { name: 'settings.defaults.restore' }));
   await waitFor(() => expect(api.clearEnabled).toHaveBeenCalledWith('host-exec'));
+});
+
+it('AWB 工具页在内置工具列表末尾列出「团队空间」，开关读账号上的 solo_team_tools', async () => {
+  team.me = { solo_team_tools: false };
+  render(<BuiltinToolsSection />);
+  const sw = await screen.findByRole('switch', { name: 'settings.builtinTools.toggleAria settings.soloTeamTools.name' });
+  expect(sw.getAttribute('aria-checked')).toBe('false');
+  expect(screen.getAllByRole('switch')).toHaveLength(6);
 });

@@ -22,7 +22,9 @@ test(acc.case('D-1972', '工具页五项开关保存，浏览器与自动操作�
   const { page } = await app();
   await go(page, TOOLS);
   await toggle(page, 'SSH 远程命令').waitFor();
-  assert.equal(await page.locator('#settings-panel-builtin-tools').getByRole('switch').count(), 5);
+  // 五项本机内置工具 + 跟账号走的「团队空间」（D-1800 覆盖）
+  assert.equal(await page.locator('#settings-panel-builtin-tools').getByRole('switch').count(), 6);
+  await page.getByRole('switch', { name: label('团队空间'), exact: true }).waitFor();
   const original = [];
   for (const name of names) original.push({
     name,

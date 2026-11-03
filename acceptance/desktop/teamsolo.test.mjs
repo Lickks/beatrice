@@ -1,5 +1,5 @@
 // Team · Solo 会话以用户本人身份操作团队空间（桌面）。
-// D-1800 设置里的开关能切换并持久（服务端 /team/v1/me 的 solo_team_tools）。
+// D-1800 设置 → 工具 → 内置工具里的「团队空间」开关能切换并持久（服务端 /team/v1/me 的 solo_team_tools）。
 // D-1801 Solo 会话里让 AI 建任务，Team 里出现这条任务、创建人是登录账号本人 [双][A/S]。
 // 团队空间、任务经控制面对外接口准备，收尾经接口删空间、删会话。
 import assert from 'node:assert/strict';
@@ -56,11 +56,11 @@ after(async () => {
 
 const soloTools = async () => (await api('GET', '/team/v1/me', { token: me.token })).solo_team_tools;
 
-test(acc.case('D-1800', '设置里「Solo 会话可以操作团队空间」默认开，切换后服务端设置跟着变，重新打开设置页仍是切换后的状态'), async () => {
+test(acc.case('D-1800', '设置 → 工具里的「团队空间」默认开，切换后服务端设置跟着变，重新打开设置页仍是切换后的状态'), async () => {
   await api('PATCH', '/team/v1/me', { token: me.token, body: { solo_team_tools: true } });
   await closeMenus(page);
-  await go(page, '#/settings?tab=personalization');
-  const sw = page.getByRole('switch', { name: '开启或关闭 Solo 会话操作团队空间' });
+  await go(page, '#/settings?tab=builtin-tools');
+  const sw = page.getByRole('switch', { name: '切换 团队空间 工具', exact: true });
   await sw.waitFor({ timeout: 15_000 });
   assert.equal(await sw.getAttribute('aria-checked'), 'true', '默认应是开');
   await press(sw);
@@ -68,8 +68,8 @@ test(acc.case('D-1800', '设置里「Solo 会话可以操作团队空间」默�
   while ((await soloTools()) !== false && Date.now() < deadline) await page.waitForTimeout(300);
   assert.equal(await soloTools(), false, '点关后服务端 solo_team_tools 应为 false');
   await go(page, '#/cc-agent');
-  await go(page, '#/settings?tab=personalization');
-  const again = page.getByRole('switch', { name: '开启或关闭 Solo 会话操作团队空间' });
+  await go(page, '#/settings?tab=builtin-tools');
+  const again = page.getByRole('switch', { name: '切换 团队空间 工具', exact: true });
   await again.waitFor({ timeout: 15_000 });
   assert.equal(await again.getAttribute('aria-checked'), 'false', '重新打开设置页应仍是关');
   await press(again);
