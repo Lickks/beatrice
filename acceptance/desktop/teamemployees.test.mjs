@@ -1287,7 +1287,7 @@ test(acc.case('D-1983', '头像形状：数字员工和真人都是圆角方形�
   await page.keyboard.press('Escape');
 });
 
-test(acc.case('D-1989', 'Solo 设置·通用的资料卡：编辑弹窗里点头像只有上传，选图先裁剪，保存后服务端和侧栏账号头像都换成裁好的图，头像是圆角方形'), async () => {
+test(acc.case('D-1989', 'Solo 设置·通用的资料卡：编辑弹窗里点头像只有上传，选图先裁剪，保存后服务端和侧栏账号头像都换成裁好的图；资料卡头像是圆角方形，左下角账号头像是圆形'), async () => {
   const me = await login(USER, PASSWORD);
   const profile = () => must('GET', '/team/v1/me/profile', { token: me.token });
   const original = (await profile()).avatar;
@@ -1321,11 +1321,11 @@ test(acc.case('D-1989', 'Solo 设置·通用的资料卡：编辑弹窗里点头
     await go(page, '#/cc-agent/new');
     const sidebar = page.getByRole('link', { name: /^应用设置，当前用户/ }).locator('[data-avatar="member"]');
     await seen(sidebar.locator('img[src^="data:image/"]'), '侧栏底部的账号头像没有换成新图');
-    for (const [where, face] of [['侧栏账号', sidebar], ['资料卡', card]]) {
-      if (where === '资料卡') await go(page, '#/settings?tab=general');
-      const ratio = await radiusRatio(face);
-      assert.ok(ratio > 0.15 && ratio < 0.3, `${where}头像不是圆角方形：圆角 / 边长 = ${ratio}`);
-    }
+    const sidebarRatio = await radiusRatio(sidebar);
+    assert.ok(sidebarRatio >= 0.5, `左下角账号头像不是圆形：圆角 / 边长 = ${sidebarRatio}`);
+    await go(page, '#/settings?tab=general');
+    const cardRatio = await radiusRatio(card);
+    assert.ok(cardRatio > 0.15 && cardRatio < 0.3, `资料卡头像不是圆角方形：圆角 / 边长 = ${cardRatio}`);
   } finally {
     // 公用账号：没有头像就在界面里恢复默认（本机副本跟着清掉），原来有头像就经接口写回去
     if (!original) {

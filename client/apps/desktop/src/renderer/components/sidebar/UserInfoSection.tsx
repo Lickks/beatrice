@@ -43,7 +43,7 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
   // 未登录(跳过登录)态没有身份可展示:头像兜底用中性人形图标,而不是拿状态文案
   // 取首字——那会渲染成「未」/「N」这类无意义字符,且四语各不相同。
   const showNotSignedInGlyph = !user && isLocal;
-  const avatar = <Avatar kind="member" name={showNotSignedInGlyph ? '' : displayName} avatar={user?.avatar} size={isCollapsed ? 'lg' : 'md'} />;
+  const avatar = <Avatar kind="member" name={showNotSignedInGlyph ? '' : displayName} avatar={user?.avatar} size={isCollapsed ? 'lg' : 'md'} round />;
   const appDisplayVersion = window.electronAPI.appDisplayVersion;
   const appDisplayVersionDetail = window.electronAPI.appDisplayVersionDetail;
   // 版本行的区域前缀。「哪些区域要标」只有 CINDY_REGION_CODE 一个事实源(issue

@@ -1,7 +1,7 @@
 /**
  * Beatrice 里所有头像的唯一画法（Solo 和 Team 一起：账号本人、成员、技能作者、数字员工、小队、系统、团队空间）。
  *
- * - 一律圆角方形，圆角取边长的 22%，所以 16px 和 56px 是同一个形。这和 Multica「一律圆形」不同（ADR-0024）：
+ * - 一律圆角方形（唯一例外是左下角账号卡，仍是圆形），圆角取边长的 22%，所以 16px 和 56px 是同一个形。这和 Multica「一律圆形」不同（ADR-0024）：
  *   头像库的图人物偏左、按方形构图，套圆框会裁掉头发、右侧留空；人和 AI 靠画风和名字区分，不靠形状。
  * - 尺寸只有 6 档（照 Multica 的语义档位），调用点写档位不写像素。
  * - 兜底：数字员工按名字取头像库里的一张；人取名字首字，没有名字（未登录）是人形图标；
@@ -41,6 +41,7 @@ export function AvatarFace({
   name,
   avatar,
   px,
+  round,
   className,
   children,
 }: {
@@ -48,6 +49,8 @@ export function AvatarFace({
   name: string;
   avatar?: string | null;
   px: number;
+  /** 画成圆形（只有左下角账号卡用） */
+  round?: boolean;
   className?: string;
   children?: ReactNode;
 }) {
@@ -59,7 +62,7 @@ export function AvatarFace({
   const shown = uploaded ?? preset?.url;
   // 小队、空间存的表情 / 文字
   const text = (kind === 'squad' || kind === 'space') && avatar && !IMAGE_RE.test(avatar) ? avatar : '';
-  const radius = avatarRadius(px);
+  const radius = round ? '9999px' : avatarRadius(px);
   const icon = Math.round(px * 0.55);
   return (
     <span
@@ -97,6 +100,7 @@ export function Avatar({
   name,
   avatar,
   size = 'sm',
+  round,
   className,
   children,
 }: {
@@ -104,12 +108,14 @@ export function Avatar({
   name: string;
   avatar?: string | null;
   size?: AvatarSize;
+  /** 画成圆形（只有左下角账号卡用） */
+  round?: boolean;
   className?: string;
   /** 叠在头像上的东西（工作中绿点、灰度角标这类），不被裁切 */
   children?: ReactNode;
 }) {
   return (
-    <AvatarFace kind={kind} name={name} avatar={avatar} px={AVATAR_SIZE_PX[size]} className={className}>
+    <AvatarFace kind={kind} name={name} avatar={avatar} px={AVATAR_SIZE_PX[size]} round={round} className={className}>
       {children}
     </AvatarFace>
   );

@@ -50,6 +50,9 @@ describe('Avatar', () => {
     expect(face(member.container).style.borderRadius).toBe('7px');
     expect(face(member.container).textContent).toBe('A');
     member.unmount();
+    const round = render(<Avatar kind="member" name="alice" size="md" round />);
+    expect(face(round.container).style.borderRadius).toBe('9999px');
+    round.unmount();
     const anonymous = render(<Avatar kind="member" name="" />);
     expect(face(anonymous.container).querySelector('svg')).toBeTruthy();
   });
