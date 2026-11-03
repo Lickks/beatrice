@@ -31,9 +31,11 @@ DESCRIPTIONS = {
           "or member, and keeps you posted.",
 }
 STARTERS = {
-    "zh": ["这个团队空间现在有哪些进行中的任务？", "帮我把一个目标拆成几个任务并分派下去", "哪个数字员工最适合做代码评审？"],
-    "en": ["What issues are in progress in this team space?", "Break a goal into issues and assign them",
-           "Which digital employee is best for code review?"],
+    "zh": [{"label": s, "prompt": s} for s in (
+        "这个团队空间现在有哪些进行中的任务？", "帮我把一个目标拆成几个任务并分派下去", "哪个数字员工最适合做代码评审？")],
+    "en": [{"label": s, "prompt": s} for s in (
+        "What issues are in progress in this team space?", "Break a goal into issues and assign them",
+        "Which digital employee is best for code review?")],
 }
 
 
