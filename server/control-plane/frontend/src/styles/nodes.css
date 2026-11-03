@@ -58,7 +58,7 @@
 .nw-dh { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .nw-dh-main { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .nw-dh-acts { display: flex; align-items: center; gap: 8px; }
-.nw-name { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0; font-size: 26px; font-weight: 600; line-height: 34px; color: var(--t1); }
+.nw-name { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0; font-size: 22px; font-weight: 600; line-height: 30px; color: var(--t1); }
 .nw-name .dot { margin-right: 6px; }
 .nw-name .status { font-size: 13px; font-weight: 400; color: var(--t3); }
 .nw-addr { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--t3); }

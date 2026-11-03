@@ -363,7 +363,8 @@ export function RelTime({ value, empty = "—" }: { value?: string | number | nu
 export function relTime(d: Date, now = new Date()): string {
   const s = Math.round((now.getTime() - d.getTime()) / 1000);
   const hm = d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
-  if (s < 0) return d.toLocaleString("zh-CN", { hour12: false });
+  // 节点和浏览器时钟差几秒时心跳会落在「未来」，一分钟以内照样算刚刚
+  if (s < -60) return d.toLocaleString("zh-CN", { hour12: false });
   if (s < 60) return "刚刚";
   if (s < 3600) return `${Math.floor(s / 60)} 分钟前`;
   const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
@@ -461,7 +462,8 @@ export function Stat({ label, value, unit, sub, onClick }: { label: ReactNode; v
     <>
       <div className="stat-l">{label}</div>
       <div className="stat-v">
-        {value}
+        {/* 数值变了就换 key，重放一次轻跳（styles.css .stat-num） */}
+        <span key={String(value)} className="stat-num">{value}</span>
         {unit && <small>{unit}</small>}
       </div>
       {sub && <div className="stat-s">{sub}</div>}

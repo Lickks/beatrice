@@ -22,7 +22,7 @@ import {
 } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { EmptyState, ErrorBar, PageBody, PageHeader, RelTime, Segmented, StatusDot, Toolbar, usePersistedState } from "../components/ui";
+import { EmptyState, ErrorBar, MoreMenu, PageBody, PageHeader, RelTime, Segmented, StatusDot, Toolbar, usePersistedState } from "../components/ui";
 import { IconPlus, IconRefresh, IconSearch } from "../icons";
 import { enumLabel } from "../labels";
 import Drawer from "./models/Drawer";
@@ -319,7 +319,6 @@ export default function ModelsPage() {
         actions={
           <>
             <Segmented options={MODEL_ENGINES.map((e) => ({ value: e, label: MODEL_ENGINE_LABELS[e] }))} value={engine} onChange={switchEngine} />
-            <button type="button" className="quiet" disabled={probing || !hasCatalog} onClick={clearProbe} hidden={isSubscription}>清除探测结果</button>
             <button
               type="button"
               className="secondary"
@@ -332,6 +331,9 @@ export default function ModelsPage() {
             <button type="button" className="secondary" disabled={refreshing[engine]} onClick={() => void refreshCatalog()}>
               <IconRefresh />{refreshing[engine] ? "刷新中…" : "刷新目录"}
             </button>
+            {!isSubscription && (
+              <MoreMenu items={[{ key: "clear-probe", label: "清除探测结果", disabled: probing || !hasCatalog, onClick: clearProbe }]} />
+            )}
           </>
         }
       />
@@ -378,9 +380,13 @@ export default function ModelsPage() {
                         </td>
                         <td>{v.window?.toLocaleString() || "-"}</td>
                         <td>
-                          {efforts.length ? efforts.map((effort) => (
-                            <span key={effort} className={`effort-chip${effort === m.default_effort ? " on" : ""}`}>{MODEL_EFFORT_LABELS[effort] || effort}</span>
-                          )) : "-"}
+                          {efforts.length ? (
+                            <span className="efforts">
+                              {efforts.map((effort) => (
+                                <span key={effort} className={effort === m.default_effort ? "on" : undefined} title={effort === m.default_effort ? "默认档" : undefined}>{MODEL_EFFORT_LABELS[effort] || effort}</span>
+                              ))}
+                            </span>
+                          ) : "-"}
                         </td>
                         <td>{effortSourceBadge(m.effort_source)}</td>
                         <td>{v.overridden ? "手动配置" : catalog?.source ? enumLabel(catalog.source) : "-"}</td>

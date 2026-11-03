@@ -3,7 +3,7 @@
 
 .set-shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); margin: 0 -40px; min-height: 100%; }
 .set-nav { position: sticky; top: 0; align-self: start; padding: 28px 16px 0 28px; }
-.set-nav h1 { font-size: 26px; font-weight: 600; line-height: 34px; letter-spacing: -0.01em; margin: 0 0 18px; padding: 0 12px; }
+.set-nav h1 { font-size: 18px; font-weight: 600; line-height: 28px; letter-spacing: -0.01em; margin: 0 0 18px; padding: 0 12px; }
 .set-nav .grp { margin-bottom: 0; }
 .set-nav .nav { height: 34px; }
 .set-nav .nav.on, .set-nav .nav.on:hover:not(:disabled) { background: var(--sel); color: var(--t1); }

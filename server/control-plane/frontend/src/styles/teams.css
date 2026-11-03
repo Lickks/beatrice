@@ -5,7 +5,7 @@
 .team-head .ava.lg { width: 48px; height: 48px; font-size: 20px; }
 .team-head-id { min-width: 0; flex: 1 1 240px; }
 .team-head-act { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-.team-title { margin: 0; font-size: 26px; font-weight: 600; line-height: 34px; color: var(--t1); overflow-wrap: anywhere; }
+.team-title { margin: 0; font-size: 22px; font-weight: 600; line-height: 30px; color: var(--t1); overflow-wrap: anywhere; }
 .team-meta { display: flex; flex-wrap: wrap; margin-top: 4px; font-size: 13px; color: var(--t3); }
 .team-meta > span + span::before { content: "·"; margin: 0 8px; color: var(--t4); }
 .team-risk-box { display: flex; flex-direction: column; gap: 8px; }

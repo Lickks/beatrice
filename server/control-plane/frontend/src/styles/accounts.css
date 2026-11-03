@@ -41,7 +41,7 @@
 
 /* ── 详情页：账号名是页面级大标题 */
 .acc-op { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
-.acc-op .acc-head-id h2 { font-size: 26px; font-weight: 600; line-height: 34px; }
+.acc-op .acc-head-id h2 { font-size: 22px; font-weight: 600; line-height: 30px; }
 
 /* ── 详情头 */
 .acc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }

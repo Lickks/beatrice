@@ -1,13 +1,14 @@
 /**
- * 概览 —— 只读的全局数字与趋势，没有待办、没有任何写操作。
+ * 概览 —— 值班台：最上面是「待处理」（要管理员去处理的事，每条直达对应页面），下面是全局数字、节点健康和消耗排行。没有任何写操作。
  *
  * 每个数据块独立加载、独立失败：一块读不到只在那一块里显示原因，不连累别的块。
- * 时间范围只影响 Token 相关的块（Token 总量、趋势、Top 账号、模型占比）。
- * 只用只读 RPC：admin_node_list / admin_operator_list / admin_team_space_list / admin_usage_overview / admin_node_runtime_snapshot（不带 refresh）。
+ * 时间范围只影响 Token 相关的块（Token 总量与迷你趋势、消耗排行、模型占比）。
+ * 只用只读 RPC：admin_node_list / admin_operator_list / admin_team_space_list / admin_usage_overview / admin_node_runtime_snapshot（不带 refresh）
+ * / admin_node_registration_list / admin_compliance_overview。
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { getNodeRuntimeSnapshot, listNodes, listOperators, listTeamSpaces, rpc, type ControlPlaneNode } from "../api";
+import { getNodeRuntimeSnapshot, listNodeRegistrations, listNodes, listOperators, listTeamSpaces, rpc, type ControlPlaneNode } from "../api";
 import { useAuth } from "../auth";
 import { list, normalizeUser } from "../components/nodeResources";
 import { EmptyState, Meter, PageBody, PageHeader, RelTime, Section, Segmented, Stat, Stats, StatusDot, usePersistedState, type Tone } from "../components/ui";
@@ -15,7 +16,7 @@ import { IconRefresh } from "../icons";
 import "../styles/insights.css";
 import { DataGrid, type Col } from "./insights/DataGrid";
 import { addDaysISO, engineLabel, errText, fmt, fmtExact, fmtParts, todayISO } from "./insights/format";
-import { TrendCard, type DailyRow } from "./insights/parts";
+import { MiniTrend, type DailyRow } from "./insights/parts";
 
 // UsagePage 曾经导出这些，保持从概览入口也能拿到。
 export { addDaysISO, fmt, fmtExact, fmtParts, todayISO } from "./insights/format";
@@ -63,6 +64,11 @@ const nodeLabel = (s: string) => (s === "online" ? "在线" : s === "offline" ? 
 function blockState<T>(b: Block<T>) {
   return b.data ? null : b.err ? <EmptyState>读取失败：{b.err}</EmptyState> : <EmptyState loading />;
 }
+
+type Attention = { key: string; tone: Tone; text: string; to: string; action: string };
+const DISK_WARN = 75;
+const DISK_BAD = 90;
+const MEM_BAD = 90;
 
 const pctOf = (v?: number | null) => (v === null || v === undefined ? null : v);
 function ResMeter({ v }: { v?: number | null }) {
@@ -130,7 +136,14 @@ export default function OverviewPage() {
     tick,
   );
 
-  const blocks = [nodes, operators, teams, usage, sessions];
+  const registrations = useBlock(() => listNodeRegistrations(t), [t], tick);
+  const compliance = useBlock(
+    () => rpc<{ per_operator?: { recent_hits: number }[] }>(t, "admin_compliance_overview", { days: 7 }).then((d) => (d.per_operator || []).reduce((a, r) => a + (r.recent_hits || 0), 0)),
+    [t],
+    tick,
+  );
+
+  const blocks = [nodes, operators, teams, usage, sessions, registrations, compliance];
   const lastAt = Math.max(0, ...blocks.map((b) => b.at));
   const ago = lastAt ? Math.max(0, Math.round((now - lastAt) / 1000)) : 0;
   const refresh = useCallback(() => setTick((x) => x + 1), []);
@@ -148,6 +161,39 @@ export default function OverviewPage() {
     failed: spaceList.reduce((a, s) => a + s.failed_runs_7d, 0),
     risky: spaceList.filter((s) => s.no_active_owner || s.stuck_employee_count > 0).length,
   };
+  // 待处理：只列要管理员动手的事；严重的排前面。读不到的块单独列一条，免得「一切正常」是假的。
+  const attention = useMemo(() => {
+    const out: Attention[] = [];
+    const pending = registrations.data?.length || 0;
+    if (pending) out.push({ key: "reg", tone: "warn", text: `${pending} 个节点等待批准接入`, to: "/nodes", action: "去批准" });
+    for (const nd of nodes.data || []) {
+      const to = `/nodes/${encodeURIComponent(nd.id)}`;
+      if (nd.status === "offline") out.push({ key: `off:${nd.id}`, tone: "bad", text: `${nd.name} 离线`, to, action: "查看" });
+      const disk = nd.resource?.disk_percent;
+      if (disk != null && disk > DISK_WARN)
+        out.push({ key: `disk:${nd.id}`, tone: disk > DISK_BAD ? "bad" : "warn", text: `${nd.name} 磁盘已用 ${Math.round(disk)}%`, to, action: "查看" });
+      const mem = nd.resource?.memory_percent;
+      if (mem != null && mem > MEM_BAD) out.push({ key: `mem:${nd.id}`, tone: "bad", text: `${nd.name} 内存已用 ${Math.round(mem)}%`, to, action: "查看" });
+    }
+    if (sessions.data?.failed) out.push({ key: "snap", tone: "warn", text: `${sessions.data.failed} 台在线节点读不到运行状态`, to: "/nodes", action: "查看" });
+    const failed = (teams.data || []).reduce((a, s) => a + s.failed_runs_7d, 0);
+    if (failed) out.push({ key: "runs", tone: "bad", text: `近 7 天团队任务运行失败 ${failed} 次`, to: "/teams", action: "查看" });
+    const risky = (teams.data || []).filter((s) => s.no_active_owner || s.stuck_employee_count > 0).length;
+    if (risky) out.push({ key: "risky", tone: "warn", text: `${risky} 个团队空间没有在职负责人或有卡住的数字员工`, to: "/teams", action: "查看" });
+    if (compliance.data) out.push({ key: "comp", tone: "warn", text: `近 7 天合规规则命中 ${compliance.data} 次`, to: "/compliance", action: "去审查" });
+    const unread = [
+      [nodes, "节点"],
+      [teams, "团队空间"],
+      [registrations, "节点注册"],
+      [compliance, "合规审查"],
+    ] as const;
+    for (const [b, name] of unread) if (!b.data && b.err) out.push({ key: `err:${name}`, tone: "off", text: `${name}读取失败：${b.err}`, to: "", action: "" });
+    const rank: Record<Tone, number> = { bad: 0, warn: 1, off: 2, ok: 3 };
+    return out.sort((a, b) => rank[a.tone] - rank[b.tone]);
+  }, [registrations, nodes, sessions, teams, compliance]);
+  const attentionLoading = [registrations, nodes, teams, compliance].some((b) => b.loading && !b.data && !b.err);
+  const [rankTab, setRankTab] = usePersistedState<"account" | "model">("overview.rank", "account");
+
   const tokenTotal = fmtParts(usage.data?.totals?.total_tokens || 0);
 
   const top = useMemo(() => [...(usage.data?.per_operator || [])].sort((a, b) => (b.total_tokens || 0) - (a.total_tokens || 0)).slice(0, 8), [usage.data]);
@@ -186,8 +232,54 @@ export default function OverviewPage() {
         return <span className="c r num">{v === undefined || v === null ? "—" : v}</span>;
       },
     },
-    { key: "hb", label: "心跳", w: "110px", render: (n) => <span className="c"><RelTime value={n.last_heartbeat_at} /></span> },
+    { key: "hb", label: "心跳", w: "120px", align: "r", render: (n) => <span className="c r"><RelTime value={n.last_heartbeat_at} /></span> },
   ];
+
+  const rankBody =
+    rankTab === "account"
+      ? blockState(usage) ||
+        (top.length ? (
+          <div className="ins-rank">
+            {top.map((r) => {
+              const body = (
+                <>
+                  <span className="n">{r.operator}</span>
+                  <span className="track"><i style={{ width: `${Math.max(2, (r.total_tokens / maxTop) * 100)}%` }} /></span>
+                  <span className="v" title={`${fmtExact(r.total_tokens)} Token`}>{fmt(r.total_tokens)}</span>
+                </>
+              );
+              return r.operator_id ? (
+                <Link key={r.operator} className="ins-row" to={`/operators/${encodeURIComponent(r.operator_id)}`}>
+                  {body}
+                </Link>
+              ) : (
+                <div key={r.operator} className="ins-row">{body}</div>
+              );
+            })}
+          </div>
+        ) : (
+          <EmptyState>所选范围内暂无用量</EmptyState>
+        ))
+      : blockState(usage) ||
+        (modelShare.total > 0 ? (
+          <div className="ins-rank">
+            {modelShare.rows.map((m) => {
+              const pct = (m.tokens / modelShare.total) * 100;
+              return (
+                <div className="ins-row" key={m.name} title={`${fmtExact(m.tokens)} Token`}>
+                  <span className="n">
+                    {m.name}
+                    {m.engine && <em>{engineLabel(m.engine)}</em>}
+                  </span>
+                  <span className="track"><i style={{ width: `${Math.max(pct, 1)}%` }} /></span>
+                  <span className="v">{pct.toFixed(1)}%</span>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <EmptyState>所选范围内暂无用量</EmptyState>
+        ));
 
   return (
     <>
@@ -205,129 +297,101 @@ export default function OverviewPage() {
         }
       />
       <PageBody>
-        <Section>
-          <Stats>
-            <Stat
-              label="在线节点"
-              value={nodes.data ? onlineCount : "—"}
-              unit={nodes.data ? `/ ${nodeList.length}` : undefined}
-              sub={nodes.data ? (offlineCount ? `${offlineCount} 台离线` : "全部在线") : nodes.err ? "读取失败" : "加载中"}
-              onClick={() => navigate("/nodes")}
-            />
-            <Stat
-              label="活跃真人"
-              value={operators.data ? activeHumans : "—"}
-              sub={operators.data ? undefined : operators.err ? "读取失败" : "加载中"}
-              onClick={() => navigate("/operators")}
-            />
-            <Stat
-              label="活跃数字员工"
-              value={operators.data ? activeAi : "—"}
-              sub={operators.data ? undefined : operators.err ? "读取失败" : "加载中"}
-              onClick={() => navigate("/operators")}
-            />
-            <Stat
-              label="团队空间"
-              value={teams.data ? spaceList.length : "—"}
-              sub={
-                teams.data
-                  ? `${spaceTotals.employees} 员工 · 近 7 天运行 ${spaceTotals.runs}（失败 ${spaceTotals.failed}）${spaceTotals.risky ? ` · ${spaceTotals.risky} 个有风险` : ""}`
-                  : teams.err
-                    ? "读取失败"
-                    : "加载中"
-              }
-              onClick={() => navigate("/teams")}
-            />
-            <Stat
-              label={`Token · ${rangeLabel}`}
-              value={usage.data ? tokenTotal.num : "—"}
-              unit={usage.data ? tokenTotal.unit : undefined}
-              sub={usage.data ? fmtExact(usage.data.totals?.total_tokens || 0) : usage.err ? "读取失败" : "加载中"}
-              onClick={() => navigate(`/usage?range=${RANGE_QUERY[days] || "7"}`)}
-            />
-            <Stat
-              label="运行中会话"
-              value={sessions.data ? sessions.data.claude + sessions.data.codex : "—"}
-              sub={
-                sessions.data
-                  ? `Claude ${sessions.data.claude} · Codex ${sessions.data.codexKnown ? sessions.data.codex : "不可用"}${sessions.data.failed ? ` · ${sessions.data.failed} 台节点读不到` : ""}`
-                  : sessions.err
-                    ? "读取失败"
-                    : "加载中"
-              }
-              onClick={() => navigate("/nodes")}
-            />
-          </Stats>
-        </Section>
-
-        <TrendCard
-          title="Token 趋势"
-          desc={`按日 · ${start} 至 ${end}`}
-          daily={usage.data?.daily || []}
-          loading={!usage.data && !usage.err}
-          error={!usage.data ? usage.err : undefined}
-        />
-
-        <DataGrid
-          title="节点健康"
-          actions={<Link className="link" to="/nodes">全部节点</Link>}
-          cols={cols}
-          rows={nodeList}
-          rowKey={(n) => n.id}
-          rowTo={(n) => `/nodes/${encodeURIComponent(n.id)}`}
-          loading={nodes.loading && !nodes.data}
-          empty={nodes.err ? `读取失败：${nodes.err}` : "尚未注册 Execution Node"}
-          minWidth={760}
-        />
-
-        <div className="ins-pair">
-          <Section title="消耗最多的账号" actions={<Link className="link" to={usageTo("account")}>全部用量</Link>}>
-            {blockState(usage) ||
-              (top.length ? (
-                <div className="ins-rank">
-                  {top.map((r) => {
-                    const body = (
-                      <>
-                        <span className="n">{r.operator}</span>
-                        <span className="track"><i style={{ width: `${Math.max(2, (r.total_tokens / maxTop) * 100)}%` }} /></span>
-                        <span className="v" title={`${fmtExact(r.total_tokens)} Token`}>{fmt(r.total_tokens)}</span>
-                      </>
-                    );
-                    return r.operator_id ? (
-                      <Link key={r.operator} className="ins-row" to={`/operators/${encodeURIComponent(r.operator_id)}`}>
-                        {body}
-                      </Link>
-                    ) : (
-                      <div key={r.operator} className="ins-row">{body}</div>
-                    );
-                  })}
-                </div>
+        <section className="att" aria-label="待处理">
+          <header className="att-head">
+            <h2>待处理</h2>
+            {attention.length > 0 && <span className="att-n">{attention.length}</span>}
+          </header>
+          {attention.length === 0 ? (
+            <div className="att-row calm">
+              <StatusDot tone={attentionLoading ? "off" : "ok"}>{attentionLoading ? "正在检查…" : "一切正常，没有要处理的事"}</StatusDot>
+            </div>
+          ) : (
+            attention.map((a) =>
+              a.to ? (
+                <Link key={a.key} className="att-row" to={a.to}>
+                  <StatusDot tone={a.tone}>{a.text}</StatusDot>
+                  <span className="att-go">{a.action} →</span>
+                </Link>
               ) : (
-                <EmptyState>所选范围内暂无用量</EmptyState>
-              ))}
-          </Section>
-
-          <Section title="模型占比" actions={<Link className="link" to={usageTo("model")}>模型明细</Link>}>
-            {blockState(usage) ||
-              (modelShare.total > 0 ? (
-                <div className="ins-rank">
-                  {modelShare.rows.map((m) => {
-                    const pct = (m.tokens / modelShare.total) * 100;
-                    return (
-                      <div className="ins-row" key={m.name} title={`${fmtExact(m.tokens)} Token`}>
-                        <span className="n">
-                          {m.name}
-                          {m.engine && <em>{engineLabel(m.engine)}</em>}
-                        </span>
-                        <span className="track"><i style={{ width: `${Math.max(pct, 1)}%` }} /></span>
-                        <span className="v">{pct.toFixed(1)}% · {fmt(m.tokens)}</span>
-                      </div>
-                    );
-                  })}
+                <div key={a.key} className="att-row">
+                  <StatusDot tone={a.tone}>{a.text}</StatusDot>
                 </div>
-              ) : (
-                <EmptyState>所选范围内暂无用量</EmptyState>
-              ))}
+              ),
+            )
+          )}
+        </section>
+
+        <Stats>
+          <Stat
+            label="在线节点"
+            value={nodes.data ? onlineCount : "—"}
+            unit={nodes.data ? `/ ${nodeList.length}` : undefined}
+            sub={nodes.data ? (offlineCount ? `${offlineCount} 台离线` : "全部在线") : nodes.err ? "读取失败" : "加载中"}
+            onClick={() => navigate("/nodes")}
+          />
+          <Stat
+            label="活跃真人"
+            value={operators.data ? activeHumans : "—"}
+            sub={operators.data ? undefined : operators.err ? "读取失败" : "加载中"}
+            onClick={() => navigate("/operators")}
+          />
+          <Stat
+            label="活跃数字员工"
+            value={operators.data ? activeAi : "—"}
+            sub={operators.data ? undefined : operators.err ? "读取失败" : "加载中"}
+            onClick={() => navigate("/operators")}
+          />
+          <Stat
+            label="团队空间"
+            value={teams.data ? spaceList.length : "—"}
+            sub={teams.data ? `${spaceTotals.employees} 员工 · 7 天运行 ${spaceTotals.runs}` : teams.err ? "读取失败" : "加载中"}
+            onClick={() => navigate("/teams")}
+          />
+          <Stat
+            label={`Token · ${rangeLabel}`}
+            value={usage.data ? tokenTotal.num : "—"}
+            unit={usage.data ? tokenTotal.unit : undefined}
+            sub={usage.data ? (n > 1 ? <MiniTrend daily={usage.data.daily || []} /> : fmtExact(usage.data.totals?.total_tokens || 0)) : usage.err ? "读取失败" : "加载中"}
+            onClick={() => navigate(`/usage?range=${RANGE_QUERY[days] || "7"}`)}
+          />
+          <Stat
+            label="运行中会话"
+            value={sessions.data ? sessions.data.claude + sessions.data.codex : "—"}
+            sub={sessions.data ? `Claude ${sessions.data.claude} · Codex ${sessions.data.codexKnown ? sessions.data.codex : "不可用"}` : sessions.err ? "读取失败" : "加载中"}
+            onClick={() => navigate("/nodes")}
+          />
+        </Stats>
+
+        <div className="ov-main">
+          <DataGrid
+            title="节点健康"
+            actions={<Link className="link" to="/nodes">全部节点</Link>}
+            cols={cols}
+            rows={nodeList}
+            rowKey={(n) => n.id}
+            rowTo={(n) => `/nodes/${encodeURIComponent(n.id)}`}
+            loading={nodes.loading && !nodes.data}
+            empty={nodes.err ? `读取失败：${nodes.err}` : "尚未注册 Execution Node"}
+            minWidth={620}
+          />
+          <Section
+            title={`消耗排行 · ${rangeLabel}`}
+            actions={
+              <>
+                <Segmented
+                  value={rankTab}
+                  onChange={setRankTab}
+                  options={[
+                    { value: "account", label: "账号" },
+                    { value: "model", label: "模型" },
+                  ]}
+                />
+                <Link className="link" to={usageTo(rankTab)}>明细</Link>
+              </>
+            }
+          >
+            {rankBody}
           </Section>
         </div>
       </PageBody>
