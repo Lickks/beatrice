@@ -85,13 +85,15 @@ const FormulaCellSchema = z.object({
     .describe('公式的计算结果(缓存值)。必填 —— 没有它,打开文件重算前这格是空的。'),
 });
 
-const CellSchema = z.union([
-  CellTextSchema,
-  z.number(),
-  z.boolean(),
-  z.null(),
-  FormulaCellSchema,
-]);
+// 联合体整体判失败时 zod 只报一句 "Invalid input",看不出是公式格缺 result,
+// 所以在联合体上给一句说明,让模型一眼知道要补 result。
+const CellSchema = z.union(
+  [CellTextSchema, z.number(), z.boolean(), z.null(), FormulaCellSchema],
+  {
+    error:
+      '单元格须是文本、数字、布尔、null，或 { formula, result } 公式格（result 必填）',
+  },
+);
 
 const SheetSchema = z.object({
   name: z
