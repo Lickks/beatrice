@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import base64
-import hashlib
 from typing import Any
 
-from awb_cp.team import beatrice
 from awb_cp.team import models as tm
 from awb_cp.team.beatrice import SYSTEM_KEY, compose_instructions
 from awb_cp.team.core import ACTOR_EMPLOYEE, RunIdentity
-from awb_cp.team.employees import backfill_beatrice_identity, backfill_beatrice_starters
+from awb_cp.team.employees import backfill_beatrice_starters
 from awb_cp.team.tools import _owner_role
 from team_harness import TeamHarness
 
@@ -71,32 +68,6 @@ def test_starters_are_label_prompt_objects_and_legacy_string_rows_get_backfilled
     backfill_beatrice_starters(h.ctx)
     with h.store._session() as session:  # noqa: SLF001
         assert session.get(tm.TeamEmployee, emp["id"]).starters_json == [{"label": "旧版本的开场建议", "prompt": "旧版本的开场建议"}]
-
-
-def test_legacy_beatrice_row_is_renamed_and_reavatared_but_user_edits_are_kept(monkeypatch) -> None:
-    h = _harness()
-    alice = h.add_user("alice")
-    sid = _space(h, alice)
-    emp_id = _enable(h, alice, sid).json()["result"]["id"]
-    old_avatar = b"old-beatrice-avatar-bytes"
-    monkeypatch.setattr(beatrice, "LEGACY_AVATAR_SHA256", hashlib.sha256(old_avatar).hexdigest())
-    legacy = "data:image/webp;base64," + base64.b64encode(old_avatar).decode()
-
-    with h.store._session() as session:  # noqa: SLF001
-        row = session.get(tm.TeamEmployee, emp_id)
-        row.name, row.avatar = beatrice.LEGACY_NAME, legacy
-    backfill_beatrice_identity(h.ctx)
-    with h.store._session() as session:  # noqa: SLF001
-        row = session.get(tm.TeamEmployee, emp_id)
-        assert (row.name, row.avatar) == (beatrice.DEFAULT_NAME, beatrice.avatar())
-
-    with h.store._session() as session:  # noqa: SLF001
-        row = session.get(tm.TeamEmployee, emp_id)
-        row.name, row.avatar = "小贝", legacy
-    backfill_beatrice_identity(h.ctx)
-    with h.store._session() as session:  # noqa: SLF001
-        row = session.get(tm.TeamEmployee, emp_id)
-        assert row.name == "小贝" and row.avatar == beatrice.avatar(), "用户改过的名字保留，旧头像照样换"
 
 
 def test_product_prompt_uses_current_name_and_appends_space_notes() -> None:

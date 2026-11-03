@@ -850,26 +850,6 @@ def backfill_beatrice_starters(ctx: TeamContext) -> None:
             _publish(session, "employee:updated", row, row.owner_id)
 
 
-def backfill_beatrice_identity(ctx: TeamContext) -> None:
-    """改名前建的内置助手还叫 Beatrice、头像还是旧的：名字是默认名就换成 Amadeus，头像对得上旧图就换成新的。
-    用户自己改过的名字或头像不动；换完不再匹配，每轮扫到也不会重复写。"""
-    from awb_cp.team import beatrice
-
-    with ctx.session() as session:
-        for row in session.scalars(select(tm.TeamEmployee).where(
-                tm.TeamEmployee.system_key == beatrice.SYSTEM_KEY, tm.TeamEmployee.deleted_at.is_(None))):
-            name_legacy = row.name == beatrice.LEGACY_NAME
-            avatar_legacy = beatrice.is_legacy_avatar(row.avatar)
-            if not (name_legacy or avatar_legacy):
-                continue
-            if name_legacy:
-                row.name = beatrice.DEFAULT_NAME
-            if avatar_legacy:
-                row.avatar = beatrice.avatar()
-            row.updated_at = iso()
-            _publish(session, "employee:updated", row, row.owner_id)
-
-
 #: PATCH 能改的配置（Access 另行处理，只有所有者能改；环境变量走 /env）
 EDITABLE_FIELDS = ("name", "avatar", "description", "instructions", "starters", "engine", "model", "effort",
                    "memory_enabled", "max_concurrent", "allow_manage_employees", "mcp_config")
@@ -1071,7 +1051,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.services["employees"] = sys.modules[__name__]
     ctx.jobs.add("team-employee-model-backfill", 60.0, lambda: backfill_models(ctx))
     ctx.jobs.add("team-beatrice-starters-backfill", 60.0, lambda: backfill_beatrice_starters(ctx))
-    ctx.jobs.add("team-beatrice-identity-backfill", 60.0, lambda: backfill_beatrice_identity(ctx))
 
     # ------------------------------------------------------------------ 列表、新建
 

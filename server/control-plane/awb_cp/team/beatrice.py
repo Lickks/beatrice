@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import base64
-import hashlib
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -23,9 +22,6 @@ from awb_cp.team import models as tm
 
 SYSTEM_KEY = "beatrice"
 DEFAULT_NAME = "Amadeus"
-#: 改名前的默认名和旧头像（sha256）。存量内置助手对得上才换成新默认，用户自己改过的名字和头像不动
-LEGACY_NAME = "Beatrice"
-LEGACY_AVATAR_SHA256 = "f7191e52d9faad378be50911d1d4aeeabfed5d1bd8073873c0bc5cd92ebaf674"
 _BUILTIN = Path(__file__).with_name("builtin")
 _NAME_PLACEHOLDER = "{{AGENT_NAME}}"
 
@@ -51,13 +47,6 @@ def _prompt() -> str:
 @lru_cache(maxsize=1)
 def avatar() -> str:
     return "data:image/webp;base64," + base64.b64encode((_BUILTIN / "amadeus-avatar.webp").read_bytes()).decode()
-
-
-def is_legacy_avatar(value: str | None) -> bool:
-    prefix = "data:image/webp;base64,"
-    if not value or not value.startswith(prefix):
-        return False
-    return hashlib.sha256(base64.b64decode(value[len(prefix):])).hexdigest() == LEGACY_AVATAR_SHA256
 
 
 def is_beatrice(employee: tm.TeamEmployee | None) -> bool:
