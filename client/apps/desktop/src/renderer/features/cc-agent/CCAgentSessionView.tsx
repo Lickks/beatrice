@@ -2639,7 +2639,7 @@ export function CCAgentSessionView({
     setCollabWorker(form.agent === 'codex' ? 'codex' : 'cc');
     setCreateWorkerOpen(false);
     try {
-      await makerApiFor(sessionId).enableOrca(sessionId, {
+      await makerApiForSticky(sessionId).enableOrca(sessionId, {
         workerAgent: form.agent,
         role: form.role,
         label: createWorkerLabel(form.role, []),
