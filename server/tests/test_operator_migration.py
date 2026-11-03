@@ -306,6 +306,21 @@ def test_start_migration_blocks_when_running(tmp_path: Path) -> None:
     assert "already running" in str(exc.value)
 
 
+def test_running_migrations_lists_only_running_with_username(tmp_path: Path) -> None:
+    service = _service(FakeTransport(), data_dir=tmp_path)
+    ctx = _seed(service)
+    other = service.create_user(username="bob", password="pw-123456", display_name="Bob", node_id=ctx["nodes"]["a"])
+    running = service.store.create_migration(ctx["user"]["id"], ctx["nodes"]["a"], ctx["nodes"]["b"])
+    done = service.store.create_migration(other["user"]["id"], ctx["nodes"]["a"], ctx["nodes"]["b"])
+    service.store.update_migration(done["id"], state="succeeded")
+
+    rows = service.running_operator_migrations()["migrations"]
+
+    assert [r["id"] for r in rows] == [running["id"]]
+    assert rows[0]["username"] == ctx["user"]["username"]
+    assert rows[0]["source_node_id"] == ctx["nodes"]["a"]
+
+
 def test_cleanup_source_refuses_while_still_assigned(tmp_path: Path) -> None:
     transport = FakeTransport()
     service = _service(transport, data_dir=tmp_path)

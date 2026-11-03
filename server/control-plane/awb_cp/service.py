@@ -1208,6 +1208,9 @@ class ControlPlaneService:
             "migration": self.store.latest_migration_for_user(user_id),
         }
 
+    def running_operator_migrations(self) -> dict[str, Any]:
+        return {"migrations": self.store.running_migrations()}
+
     def cleanup_migrated_source(self, params: dict[str, Any]) -> dict[str, Any]:
         """删掉源节点上某用户的账号和数据，只留本节点的历史用量（迁移成功后的显式收尾）。
 

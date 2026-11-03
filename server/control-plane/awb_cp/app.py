@@ -1571,6 +1571,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_operator_migration_plan": lambda p: service.operator_migration_plan(p),
         "admin_operator_migrate": _migrate,
         "admin_operator_migration_status": lambda p: service.operator_migration_status(p),
+        "admin_operator_migrations_running": lambda p: service.running_operator_migrations(),
         "admin_operator_migrate_cleanup_source": lambda p: service.cleanup_migrated_source(p),
         "admin_operator_migrate_cancel": lambda p: service.cancel_operator_migration(p),
         "admin_operator_migrate_discard": lambda p: service.discard_migration_staging(p),
