@@ -1,6 +1,6 @@
-"""Team · 内置团队助手 Beatrice（ADR-0024 第 41 条）：W-996、W-997、W-999。只经控制面 /team/v1 对外接口。
+"""Team · 内置团队助手 Amadeus（ADR-0024 第 41 条）：W-996、W-997、W-999。只经控制面 /team/v1 对外接口。
 
-Beatrice 不能经接口删，收尾跟别的数字员工一样：删团队空间，再删它的 AI 账号和节点数据（space_with_employees 负责）。
+Amadeus 不能经接口删，收尾跟别的数字员工一样：删团队空间，再删它的 AI 账号和节点数据（space_with_employees 负责）。
 """
 
 from __future__ import annotations
@@ -26,14 +26,14 @@ def test_enable_is_one_per_space_and_cannot_be_deleted(cp: Cp, me: Node, tmp_acc
     member = acct.login()
     with space_with_employees(cp, me) as (sid, made):
         add_member(me, sid, acct.user_id)
-        bea = must(enable(me, sid), "启用 Beatrice")
+        bea = must(enable(me, sid), "启用 Amadeus")
         made.append(bea)
-        assert bea["created"] is True and bea["system_key"] == "beatrice" and bea["name"] == "Beatrice", bea
+        assert bea["created"] is True and bea["system_key"] == "beatrice" and bea["name"] == "Amadeus", bea
         assert bea["owner_id"] == me.login["user"]["id"] and bea["access"] == "space", bea
         assert bea["avatar"].startswith("data:image/") and bea["model"], "没带头像，或没取到默认模型"
 
         again = must(enable(member, sid, engine="codex"), "成员再启用一次")
-        assert again["id"] == bea["id"] and again["created"] is False, "一个空间只该有一个 Beatrice"
+        assert again["id"] == bea["id"] and again["created"] is False, "一个空间只该有一个 Amadeus"
         listed = [e for e in must(team("GET", f"/spaces/{sid}/employees", member), "列数字员工")
                   if e.get("system_key") == "beatrice"]
         assert [e["id"] for e in listed] == [bea["id"]] and listed[0]["can_invoke"] is True, listed
@@ -54,7 +54,7 @@ def test_member_asks_beatrice_to_create_an_issue(cp: Cp, me: Node, tmp_account, 
     title = acc_name("bea-issue")
     with space_with_employees(cp, me) as (sid, made):
         add_member(me, sid, acct.user_id)
-        bea = must(enable(me, sid, engine=engine, model=lab_model(me, sid, engine)), "启用 Beatrice")
+        bea = must(enable(me, sid, engine=engine, model=lab_model(me, sid, engine)), "启用 Amadeus")
         made.append(bea)
         cid = new_chat(member, sid, bea)["id"]
         send(member, cid, f"请在这个团队空间新建一个任务，标题就是「{title}」，不用分配给任何人。建好后只回复任务编号。")
@@ -65,7 +65,7 @@ def test_member_asks_beatrice_to_create_an_issue(cp: Cp, me: Node, tmp_account, 
             found = [i for i in must(team("GET", f"/spaces/{sid}/issues?q={title}", member), "搜任务")["issues"]
                      if i["title"] == title]
             time.sleep(0 if found else 3)
-        assert len(found) == 1, f"Beatrice 没建出任务：{reply['content']!r:.300}"
+        assert len(found) == 1, f"Amadeus 没建出任务：{reply['content']!r:.300}"
         assert (found[0]["creator_type"], found[0]["creator_id"]) == ("employee", bea["id"]), found[0]
 
 
@@ -75,7 +75,7 @@ def test_beatrice_cannot_be_archived_and_survives_its_owner_leaving(cp: Cp, me: 
     member = acct.login()
     with space_with_employees(cp, me) as (sid, made):
         add_member(me, sid, acct.user_id)
-        bea = must(enable(member, sid), "临时号启用 Beatrice")
+        bea = must(enable(member, sid), "临时号启用 Amadeus")
         made.append(bea)
         assert bea["owner_id"] == acct.user_id, bea
 
@@ -83,7 +83,7 @@ def test_beatrice_cannot_be_archived_and_survives_its_owner_leaving(cp: Cp, me: 
         assert (r.status, r.code) == (409, "team_employee_builtin"), r.body
 
         must(team("DELETE", f"/spaces/{sid}/members/{acct.user_id}", me), "移出临时号")
-        after = must(team("GET", f"/employees/{bea['id']}", me), "读 Beatrice")
+        after = must(team("GET", f"/employees/{bea['id']}", me), "读 Amadeus")
         assert after["archived_at"] is None and after["owner_id"] == acct.user_id, after
         listed = [e["id"] for e in must(team("GET", f"/spaces/{sid}/employees", me), "列数字员工")]
-        assert bea["id"] in listed, "所有者离开后 Beatrice 不该从员工列表里消失"
+        assert bea["id"] in listed, "所有者离开后 Amadeus 不该从员工列表里消失"
