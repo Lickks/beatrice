@@ -10,8 +10,7 @@
  * 的 provider,而不是另写一份 schema。因此本机会话与 AWB 会话看到的工具、描述、
  * 参数校验逐字相同,recipe 目录也不必往节点上搬。
  *
- * 闸门在桌面这一侧:每次调用都重新问一次 provider.isEnabled —— 节点上的请求
- * 不可信,用户在设置里关掉浏览器自动化后,已经起着的会话也必须立刻被拒。
+ * 五项可选工具的供给清单在会话启动时冻结；调用只允许该会话已获供给的工具。
  */
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -48,6 +47,20 @@ const log = createLogger('mcp/desktopMcpProxy');
  * 这里。
  */
 const ORCA_MCP_SERVERS: ReadonlySet<string> = new Set([ORCA_CONTROL_MCP_SERVER, ORCA_WORKER_BRIDGE_MCP_SERVER]);
+const SESSION_SCOPED_SERVERS: ReadonlySet<string> = new Set([
+  BEATRICE_BROWSER_MCP_SERVER, BEATRICE_DOCS_MCP_SERVER, BEATRICE_HOST_MCP_SERVER,
+  ...ORCA_MCP_SERVERS,
+]);
+const sessionServers = new Map<string, ReadonlySet<string>>();
+
+export function setDesktopMcpProxySessionServers(sessionId: string, servers: readonly string[]): void {
+  sessionServers.set(sessionId, new Set(servers));
+}
+
+/** undefined 表示尚无远端运行实例，本地会话继续使用自己的项目策略。 */
+export function desktopMcpProxySessionHasServer(sessionId: string, server: string): boolean | undefined {
+  return sessionServers.get(sessionId)?.has(server);
+}
 
 const PROXYABLE_SERVERS: ReadonlySet<string> = new Set([
   BEATRICE_BROWSER_MCP_SERVER,
@@ -89,11 +102,11 @@ function isProxyableServer(server: string): boolean {
 /** 能力被关时给模型的话术。按 server 分开写 —— 用户要去点的开关不是同一个。 */
 const DISABLED_HINTS: Record<string, string> = {
   [BEATRICE_BROWSER_MCP_SERVER]:
-    '用户当前关闭了浏览器自动化(设置 →「自动操作」→「自动操作浏览器」)。请如实转告用户,不要重试。',
+    '本会话未提供浏览器工具。在设置 → 工具中开启后，新建或重启会话才能使用。不要重试。',
   [BEATRICE_COMPUTER_MCP_SERVER]:
     '用户当前关闭了电脑自动化(设置 →「自动操作」→「自动操作电脑」)。这项默认就是关的,需要用户手动打开并授权。请如实转告用户,不要重试。',
   [BEATRICE_HOST_MCP_SERVER]:
-    '用户当前关闭了本机命令执行(设置 →「内置工具」→「本机命令执行」)。请如实转告用户,不要重试。',
+    '本会话未提供本机命令执行工具。在设置 → 工具中开启后，新建或重启会话才能使用。不要重试。',
   [BEATRICE_MEMORY_MCP_SERVER]:
     '用户当前关闭了 Beatrice 记忆(设置 →「个性化」→「记忆」)。请如实转告用户,不要重试。',
   // scheduler / xdt_helper 是 essential plugin(见 plugins/types.ts),用户没有
@@ -104,21 +117,21 @@ const DISABLED_HINTS: Record<string, string> = {
   [BEATRICE_HELPER_MCP_SERVER]:
     '会话查询能力当前不可用(桌面端未就绪)。请如实转告用户,不要重试。',
   [BEATRICE_DOCS_MCP_SERVER]:
-    '用户当前关闭了文档工坊(设置 →「内置工具」→「文档工坊」)。请如实转告用户,不要重试。',
+    '本会话未提供文档工坊。在设置 → 工具中开启后，新建或重启会话才能使用。不要重试。',
   // 自定义 MCP 管理跟 scheduler / xdt_helper 一样是 essential(这套 CRUD 本来就没有
   // 独立开关,配了就生效),用户没有关它的开关 —— 这条正常打不到,只在 registry
   // 异常时兜底,同样不能写成「去设置里打开」。
   [ORCA_CONTROL_MCP_SERVER]:
-    '用户当前关闭了协同模式(设置 →「内置工具」→「协同模式」)。请如实转告用户,不要重试。',
+    '本会话未提供协同模式。在设置 → 工具中开启后，新建或重启会话才能使用。不要重试。',
   [ORCA_WORKER_BRIDGE_MCP_SERVER]:
-    '用户当前关闭了协同模式(设置 →「内置工具」→「协同模式」)。请如实转告用户,不要重试。',
+    '本会话未提供协同模式。在设置 → 工具中开启后，新建或重启会话才能使用。不要重试。',
   [BEATRICE_MCP_MANAGEMENT_MCP_SERVER]:
     '自定义 MCP 管理能力当前不可用(桌面端未就绪)。请如实转告用户,不要重试。',
 };
 
 /**
- * 协同的开关闸门。provider 层为本机会话保工具面稳定(keepOrcaProviderStable),
- * isEnabled 恒真,不反映开关;透传以这里为准,与 SSH 远端会话同口径只读用户级开关
+ * 协同的启动供给闸门。provider 层为本机会话保工具面稳定(keepOrcaProviderStable),
+ * isEnabled 恒真,不反映开关;启动供给以这里为准,只读用户级开关
  * (awb:// 工作目录不在本机 fs 上,项目级配置无从读起)。未注册时视为关。
  */
 let isCollabEnabled: () => boolean = () => false;
@@ -323,8 +336,10 @@ export async function handleDesktopMcpProxy(
     return failure('HOST_NOT_READY', `desktop provider not registered: ${server}`);
   }
   const ctx = buildSessionContext(sessionId, opts);
-  // 每次调用现问一次闸门:用户中途关掉浏览器自动化, 已存活的会话也要立刻被拒。
-  if (!isServerGateOpen(provider, server, ctx)) {
+  const enabled = SESSION_SCOPED_SERVERS.has(server)
+    ? desktopMcpProxySessionHasServer(sessionId, server) === true
+    : isServerGateOpen(provider, server, ctx);
+  if (!enabled) {
     return failure(
       'CAPABILITY_DISABLED',
       DISABLED_HINTS[server] ?? `用户当前关闭了这项能力(${server})。请如实转告用户,不要重试。`,
@@ -396,6 +411,7 @@ export async function handleDesktopMcpProxy(
 
 /** 会话结束时关掉它的内存客户端与 server 实例(浏览器标签页归属随之释放)。 */
 export function disposeDesktopMcpProxySession(sessionId: string): void {
+  sessionServers.delete(sessionId);
   const prefix = `${sessionId}::`;
   for (const [key, pending] of [...entries.entries()]) {
     if (!key.startsWith(prefix)) continue;

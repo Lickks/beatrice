@@ -2,8 +2,7 @@
  * desktopMcpProxy.test.ts —— 节点透传落回桌面执行的闸门与转发语义。
  *
  * 三条不变量:
- *   1. 闸门在桌面这一侧, 且每次调用现问 —— 用户中途关掉浏览器自动化, 已存活的
- *      AWB 会话必须立刻被拒(节点侧的请求不可信)。
+ *   1. 五项可选工具仅供给给启动时开启的会话，已有会话使用启动时的清单。
  *   2. 工具面来自桌面 provider 本身, 不是这里另写的一份 schema。
  *   3. 会话结束要收掉实例, 否则浏览器标签页的会话归属会一直挂着。
  */
@@ -38,6 +37,8 @@ import {
   handleDesktopMcpProxy,
   isDesktopMcpProxyEnabled,
   setDesktopMcpProxyCollabGate,
+  setDesktopMcpProxySessionServers,
+  desktopMcpProxySessionHasServer,
   setDesktopMcpProxyProviderResolver,
   setProxyableCustomMcpIds,
 } from '../desktopMcpProxy.js';
@@ -89,6 +90,9 @@ beforeEach(() => {
   setProxyableCustomMcpIds(() => new Set());
   setDesktopMcpProxyCollabGate(() => false);
   orcaRole.current = {};
+  for (const id of ['s-1', 's-2', 's-3', 's-long', 's-5', 's-hang', 's-6', 's-orca-role', 's-orca-caller']) {
+    setDesktopMcpProxySessionServers(id, ['beatrice_browser', 'beatrice_host', 'cindy_orca']);
+  }
 });
 
 describe('handleDesktopMcpProxy', () => {
@@ -169,7 +173,7 @@ describe('handleDesktopMcpProxy', () => {
     }
   });
 
-  it('能力关着时拒绝,并且每次调用都重新问闸门', async () => {
+  it('浏览器中途关闭后，已有会话继续使用启动时的工具', async () => {
     let enabled = true;
     const { provider } = buildProvider({ enabled: () => enabled });
     setDesktopMcpProxyProviderResolver(() => provider as never);
@@ -180,16 +184,14 @@ describe('handleDesktopMcpProxy', () => {
     );
     expect(first.ok).toBe(true);
 
-    // 用户中途在设置里关掉:已经建好的实例不能再被使用。
     enabled = false;
     const second = await handleDesktopMcpProxy(
       { sessionId: 's-3', server: 'beatrice_browser', op: 'listTools' },
       { workingDir: 'awb://demo', agentKind: 'claude-code', remoteHostId: 'awb' },
     );
-    expect(second.ok).toBe(false);
-    if (second.ok) throw new Error('unreachable');
-    expect(second.errorCode).toBe('CAPABILITY_DISABLED');
+    expect(second.ok).toBe(true);
     disposeDesktopMcpProxySession('s-3');
+    expect(desktopMcpProxySessionHasServer('s-3', 'beatrice_browser')).toBeUndefined();
   });
 
   it('beatrice_computer 与浏览器走同一条路,按各自的 provider 解析', async () => {
@@ -304,6 +306,7 @@ describe('handleDesktopMcpProxy', () => {
     expect(instances).toHaveLength(1);
 
     disposeDesktopMcpProxySession('s-6');
+    setDesktopMcpProxySessionServers('s-6', ['beatrice_browser']);
     await call();
     expect(instances).toHaveLength(2);
     disposeDesktopMcpProxySession('s-6');
@@ -396,6 +399,39 @@ describe('AWB / SSH 会话的异步提问经透传落回桌面', () => {
 });
 
 describe('isDesktopMcpProxyEnabled', () => {
+  it.each(['claude-code', 'codex'].flatMap((agentKind) =>
+    ['awb://demo', 'ssh://web-1/srv/app'].flatMap((workingDir) =>
+      ['beatrice_browser', 'beatrice_docs', 'beatrice_host', 'cindy_orca', 'orca_worker_bridge']
+        .map((server) => ({ agentKind, workingDir, server })),
+    ),
+  ))('$agentKind $workingDir $server:供给冻结，关闭不影响旧会话，开启不改变未供给的会话', async ({ agentKind, workingDir, server }) => {
+    const sessionId = 'policy-session';
+    const nextSessionId = 'policy-next';
+    const identity = { agentKind, workingDir, remoteHostId: 'awb' };
+    let enabled = true;
+    const { provider } = buildProvider({ enabled: () => enabled, name: server });
+    setDesktopMcpProxyProviderResolver(() => provider as never);
+    setDesktopMcpProxyCollabGate(() => enabled);
+    const offer = (id: string) => setDesktopMcpProxySessionServers(id,
+      isDesktopMcpProxyEnabled(server, { sessionId: id, ...identity }) ? [server] : []);
+    const list = (id: string) => handleDesktopMcpProxy({ sessionId: id, server, op: 'listTools' }, identity);
+    try {
+      offer(sessionId);
+      enabled = false;
+      offer(nextSessionId);
+      expect((await list(sessionId)).ok).toBe(true);
+      expect((await list(nextSessionId)).ok).toBe(false);
+      enabled = true;
+      expect((await list(nextSessionId)).ok).toBe(false);
+      disposeDesktopMcpProxySession(nextSessionId);
+      offer(nextSessionId);
+      expect((await list(nextSessionId)).ok).toBe(true);
+    } finally {
+      disposeDesktopMcpProxySession(sessionId);
+      disposeDesktopMcpProxySession(nextSessionId);
+    }
+  });
+
   it('按 provider 闸门决定要不要给会话注入 bundle', () => {
     let enabled = false;
     const { provider } = buildProvider({ enabled: () => enabled });
@@ -498,6 +534,7 @@ describe('记忆 scope key 与提示词侧同源', () => {
       setDesktopMcpProxyProviderResolver(() => provider as never);
 
       const sessionId = `scope-${c.label}`;
+      setDesktopMcpProxySessionServers(sessionId, ['beatrice_browser']);
       const result = await handleDesktopMcpProxy(
         { sessionId, server: 'beatrice_browser', op: 'listTools' },
         { workingDir: c.workingDir, agentKind: c.agentKind, remoteHostId: c.remoteHostId },

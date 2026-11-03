@@ -53,10 +53,18 @@ vi.mock('../../awb/fsBridge.js', async () => {
 
 vi.mock('../../awb/ccBridge.js', () => ({ openAwbCcManagerSession }));
 vi.mock('../../awb/modelCatalogSnapshot.js', () => ({ recordAwbModelCatalog: vi.fn() }));
+const isProxyEnabled = vi.fn(() => false);
+const setSessionServers = vi.fn();
 vi.mock('../../mcp-integrations/desktopMcpProxy.js', () => ({
+  setDesktopMcpProxySessionServers: setSessionServers,
   disposeDesktopMcpProxySession: vi.fn(),
   handleDesktopMcpProxy: vi.fn(),
-  isDesktopMcpProxyEnabled: vi.fn(() => false),
+  isDesktopMcpProxyEnabled: isProxyEnabled,
+}));
+const appliedServers = new Map<string, string[]>();
+vi.mock('../awb-cc-mcp-servers.js', () => ({
+  readAwbCcMcpServers: (id: string) => appliedServers.get(id),
+  writeAwbCcMcpServers: (id: string, servers: string[]) => appliedServers.set(id, servers),
 }));
 const attachSoloTeamTools = vi.fn();
 vi.mock('../../awb/soloTeam.js', () => ({
@@ -110,11 +118,15 @@ async function openSession(
   // 能力 MCP 的 ctx,压错值会让记忆 scope key 与提示词侧分叉。
   remoteHostId: string | undefined = 'awb',
   model = 'claude-opus-4-6',
+  attached = false,
 ): Promise<StartParams> {
   rpc.mockImplementation(rpcRouter(workspacePath));
-  openAwbCcManagerSession.mockResolvedValue({
+  openAwbCcManagerSession.mockImplementation(async (opts) => {
+    opts.onSessionResolved(attached);
+    return {
     remoteQuery: {},
     dispose: vi.fn(async () => {}),
+    };
   });
   const { openAwbCcQueryFactory } = await import('../awb-cc.js');
   await openAwbCcQueryFactory({
@@ -143,12 +155,44 @@ beforeEach(() => {
   openAwbCcManagerSession.mockReset();
   isPluginEnabled.mockReset().mockReturnValue(true);
   appliedModels.clear();
+  appliedServers.clear();
+  appliedServers.set('sess-1', []);
+  isProxyEnabled.mockReset().mockReturnValue(false);
+  setSessionServers.mockClear();
   soloTeamMounted.clear();
   attachSoloTeamTools.mockReset().mockResolvedValue(false);
   attachImageTool.mockReset().mockResolvedValue(null);
 });
 
 describe('openAwbCcQueryFactory', () => {
+  it.each(['awb://myws', 'ssh://web-1/srv/app'])('%s: 关闭的能力不供给，重新启动按最新开关供给', async (cwd) => {
+    const servers = ['beatrice_browser', 'beatrice_docs', 'beatrice_host', 'cindy_orca', 'orca_worker_bridge'];
+    const path = cwd.startsWith('ssh://')
+      ? '/data/operators/marcus/workspaces/ssh-web-1-srv-app'
+      : '/data/operators/marcus/workspaces/myws';
+    const disabled = await openSession(cwd, path);
+    for (const server of servers) expect(disabled.mcpServers).not.toHaveProperty(server);
+    expect(setSessionServers).toHaveBeenLastCalledWith('sess-1', []);
+    isProxyEnabled.mockReturnValue(true);
+    const enabled = await openSession(cwd, path);
+    for (const server of servers) expect(enabled.mcpServers).toHaveProperty(server);
+    expect(appliedServers.get('sess-1')).toEqual(expect.arrayContaining(servers));
+    expect(setSessionServers).toHaveBeenLastCalledWith('sess-1', appliedServers.get('sess-1'));
+  });
+
+  it('桌面重连旧 daemon 时恢复旧供给，不受最新开关影响', async () => {
+    appliedServers.set('sess-1', ['beatrice_docs', 'cindy_orca']);
+    await openSession('awb://myws', '/data/operators/marcus/workspaces/myws', 'awb', 'claude-opus-4-6', true);
+    expect(setSessionServers).toHaveBeenLastCalledWith('sess-1', ['beatrice_docs', 'cindy_orca']);
+    expect(appliedServers.get('sess-1')).toEqual(['beatrice_docs', 'cindy_orca']);
+  });
+
+  it('缺少旧供给记录时先重启 daemon，使供给与代理一致', async () => {
+    appliedServers.clear();
+    await openSession('awb://myws', '/data/operators/marcus/workspaces/myws');
+    expect(openAwbCcManagerSession.mock.calls.at(-1)?.[0].forceFreshQuery).toBe(true);
+    expect(appliedServers.get('sess-1')).toEqual([]);
+  });
   it('awb:// 工作区:cwd 换成 Server 真实路径,不绑 ssh_target、不加远程主机提示', async () => {
     const startParams = await openSession(
       'awb://myws',

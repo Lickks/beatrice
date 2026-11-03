@@ -41,6 +41,15 @@ function setup(overrides: Partial<OrcaWorkerProjectAdmissionDeps> = {}) {
 }
 
 describe('Orca Worker target project admission', () => {
+  it.each([awbLead, sshLead])('远端 Lead 沿用启动时的协同供给，不受后来关闭的用户默认影响', async (lead) => {
+    const h = setup({ isPluginEnabled: () => false, isSessionCollabEnabled: () => true });
+    expect(await h.validate('awb://target', lead)).toBe('awb://target');
+  });
+
+  it('启动时未供给协同的远端 Lead 不会因用户后来开启而获得权限', async () => {
+    const h = setup({ isSessionCollabEnabled: () => false });
+    await expect(h.validate('awb://target', awbLead)).rejects.toThrow('collaboration is disabled');
+  });
   it('accepts and normalizes an existing absolute non-Git local directory using the target policy', async () => {
     const h = setup();
     const target = path.join(temporaryRoot, 'target');

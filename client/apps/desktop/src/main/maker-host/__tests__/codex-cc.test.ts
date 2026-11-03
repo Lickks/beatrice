@@ -34,6 +34,7 @@ const isProxyEnabledMock = vi.fn(
   },
 );
 const disposeProxySessionMock = vi.fn();
+const setSessionServers = vi.fn();
 /** 默认没有用户自定义的本机 stdio MCP —— 各用例按需 mockReturnValue 覆盖。 */
 const listCustomStdioMcpIdsMock = vi.fn((): string[] => []);
 
@@ -62,6 +63,8 @@ vi.mock('../awb-cc.js', () => ({
     'beatrice_helper',
     'beatrice_docs',
     'beatrice_mcp',
+    'cindy_orca',
+    'orca_worker_bridge',
   ],
   beatriceMemoryMcpArgs: (scopeKey: string) => [
     '--no-warnings',
@@ -86,6 +89,7 @@ vi.mock('../../awb/ccBridge.js', () => ({
 }));
 
 vi.mock('../../mcp-integrations/desktopMcpProxy.js', () => ({
+  setDesktopMcpProxySessionServers: setSessionServers,
   isDesktopMcpProxyEnabled: isProxyEnabledMock,
   handleDesktopMcpProxy: vi.fn(),
   disposeDesktopMcpProxySession: disposeProxySessionMock,
@@ -99,6 +103,7 @@ const disposeBridgeMock = vi.fn();
 
 beforeEach(() => {
   isPluginEnabled.mockReset().mockReturnValue(true);
+  setSessionServers.mockClear();
   rpcMock.mockClear();
   rpcMock.mockResolvedValue({});
   disposeBridgeMock.mockClear();
@@ -122,6 +127,7 @@ function serversOf(config: Record<string, unknown>): string[] {
     ...new Set(
       Object.keys(config)
         .filter((k) => k.startsWith('mcp_servers.'))
+        .filter((k) => config[k] !== false)
         .map((k) => k.split('.')[1])
         .filter((n): n is string => Boolean(n)),
     ),
@@ -174,6 +180,26 @@ describe('buildAwbCodexMcpServersConfig', () => {
     const enabled = buildAwbCodexMcpServersConfig({ ...base, workingDir, callbackEnv: CALLBACK_ENV });
     expect(enabled['mcp_servers.beatrice_ssh.enabled']).toBe(true);
     expect(enabled['mcp_servers.beatrice_ssh.command']).toBe('node');
+  });
+
+  it.each(['awb://ws', 'ssh://box/srv/app'])('%s: 桌面能力关闭时不供给，重启读取新开关', async (workingDir) => {
+    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
+    const names = ['beatrice_browser', 'beatrice_docs', 'beatrice_host', 'cindy_orca', 'orca_worker_bridge'];
+    isProxyEnabledMock.mockReturnValue(false);
+    const disabled = buildAwbCodexMcpServersConfig({ ...base, workingDir, callbackEnv: CALLBACK_ENV });
+    for (const name of names) {
+      expect(disabled[`mcp_servers.${name}.enabled`]).toBe(false);
+      expect(disabled).not.toHaveProperty(`mcp_servers.${name}.command`);
+    }
+    expect(setSessionServers).toHaveBeenLastCalledWith('s1', []);
+    isProxyEnabledMock.mockReturnValue(true);
+    const enabled = buildAwbCodexMcpServersConfig({ ...base, workingDir, callbackEnv: CALLBACK_ENV });
+    for (const name of names) {
+      expect(enabled[`mcp_servers.${name}.enabled`]).toBe(true);
+      expect(enabled[`mcp_servers.${name}.command`]).toBe('node');
+      expect(disabled[`mcp_servers.${name}.enabled`]).toBe(false);
+    }
+    expect(setSessionServers).toHaveBeenLastCalledWith('s1', expect.arrayContaining(names));
   });
 
   it('回连可用时把 beatrice_issue 与七个桌面能力代理一起下发', async () => {

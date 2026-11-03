@@ -576,6 +576,8 @@ export async function openAwbCcManagerSession(opts: {
    * query, 续用同一条流。
    */
   forceFreshQuery?: boolean;
+  /** 在 start/attach 前恢复与 daemon 实例一致的桌面 MCP 供给。 */
+  onSessionResolved?: (attached: boolean) => void;
   /**
    * 强制 fresh start 时,等旧 session 真正退出(consume loop 结束)的预算上限。
    * 仅供测试注入;生产走默认 30s。
@@ -828,6 +830,7 @@ export async function openAwbCcManagerSession(opts: {
 
     existing =
       listedSession?.alive && !killAliveForFresh ? listedSession : undefined;
+    opts.onSessionResolved?.(existing !== undefined);
     remoteQuery = existing
       ? await createRemoteQuery({
           client: transport.client,

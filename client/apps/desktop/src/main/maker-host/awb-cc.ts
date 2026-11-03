@@ -54,6 +54,7 @@ import { createAwbNodeClient } from '../awb/controlPlane.js';
 import { recordAwbModelCatalog } from '../awb/modelCatalogSnapshot.js';
 import { resolveDaemonModelWindow } from './awb-model-window.js';
 import { readAwbCcAppliedModel, writeAwbCcAppliedModel } from './awb-cc-applied-model.js';
+import { readAwbCcMcpServers, writeAwbCcMcpServers } from './awb-cc-mcp-servers.js';
 import { wasAwbCcSoloTeamMounted, writeAwbCcSoloTeamMounted } from './awb-cc-solo-team-mounted.js';
 import {
   BEATRICE_TEAM_MCP_COMMAND,
@@ -77,6 +78,7 @@ import {
   disposeDesktopMcpProxySession,
   handleDesktopMcpProxy,
   isDesktopMcpProxyEnabled,
+  setDesktopMcpProxySessionServers,
 } from '../mcp-integrations/desktopMcpProxy.js';
 import {
   disposeCustomMcpStreamSession,
@@ -588,6 +590,7 @@ export async function openAwbCcQueryFactory(opts: {
         remoteHostId: opts.remoteHostId,
       })
     ) {
+      delete incomingMcp[capability];
       continue;
     }
     incomingMcp[capability] = {
@@ -667,13 +670,19 @@ export async function openAwbCcQueryFactory(opts: {
     log.info('awb cc-mgr: beatrice_team newly enabled, forcing fresh query', { sessionId });
   }
 
+  const previousServers = readAwbCcMcpServers(sessionId);
   const { remoteQuery, dispose } = await openAwbCcManagerSession({
     sessionId,
     startParams: startParamsForDaemon,
     claudeBinaryPath: claudeBin,
-    ...(opts.forceFreshQuery === true || modelDrifted || soloTeamNeedsFresh
+    ...(opts.forceFreshQuery === true || modelDrifted || soloTeamNeedsFresh || previousServers === undefined
       ? { forceFreshQuery: true }
       : {}),
+    onSessionResolved: (attached) => {
+      const servers = attached ? previousServers! : injectedCapabilities;
+      setDesktopMcpProxySessionServers(sessionId, servers);
+      if (!attached) writeAwbCcMcpServers(sessionId, servers);
+    },
     onApprovalRequest: onApprovalRequest as
       ((params: ApprovalRequestParams) => Promise<ApprovalRequestResult>) | undefined,
     onOAuthRefresh: onOAuthRefresh as

@@ -49,7 +49,9 @@ vi.mock('../../awb/fsBridge.js', async () => {
 
 vi.mock('../../awb/ccBridge.js', () => ({ openAwbCcManagerSession: vi.fn() }));
 vi.mock('../../awb/modelCatalogSnapshot.js', () => ({ recordAwbModelCatalog: vi.fn() }));
+vi.mock('../awb-cc-mcp-servers.js', () => ({ readAwbCcMcpServers: vi.fn(), writeAwbCcMcpServers: vi.fn() }));
 vi.mock('../../mcp-integrations/desktopMcpProxy.js', () => ({
+  setDesktopMcpProxySessionServers: vi.fn(),
   disposeDesktopMcpProxySession: vi.fn(),
   handleDesktopMcpProxy: vi.fn(),
   isDesktopMcpProxyEnabled: vi.fn(() => false),

@@ -23,6 +23,7 @@ export interface OrcaWorkerProjectAdmissionDeps {
   /** SSH project filesystem probe, not the agent's AWB scratch workspace. */
   sshStat?(workdir: string, relPath: string): Promise<{ type: 'file' | 'directory' }>;
   isPluginEnabled(pluginId: 'collab', workingDir?: string): boolean;
+  isSessionCollabEnabled?(sessionId: string): boolean | undefined;
   isManagedDialogueWorkspace(workingDir: string): boolean;
 }
 
@@ -66,7 +67,8 @@ export function createOrcaWorkerProjectAdmission(deps: OrcaWorkerProjectAdmissio
       workingDir: normalizeWorkingDirForProjectSettings(normalized) ?? normalized,
       remoteHostId,
       agentKind: lead.agentKind,
-    }, deps.isPluginEnabled, deps.isManagedDialogueWorkspace);
+    }, (...args) => (remoteHostId ? deps.isSessionCollabEnabled?.(lead.id) : undefined)
+      ?? deps.isPluginEnabled(...args), deps.isManagedDialogueWorkspace);
     return normalized;
   };
 }

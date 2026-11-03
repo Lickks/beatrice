@@ -42,6 +42,7 @@ import {
   disposeDesktopMcpProxySession,
   handleDesktopMcpProxy,
   isDesktopMcpProxyEnabled,
+  setDesktopMcpProxySessionServers,
 } from '../mcp-integrations/desktopMcpProxy.js';
 import {
   disposeCustomMcpStreamSession,
@@ -161,6 +162,7 @@ export function buildAwbCodexMcpServersConfig(opts: {
   soloTeam: boolean;
 }): Record<string, unknown> {
   const sshEnabled = createPluginRegistry().isEnabled('ssh');
+  const providedServers: string[] = [];
   const config: Record<string, unknown> = {
     [`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.enabled`]: sshEnabled,
   };
@@ -184,7 +186,13 @@ export function buildAwbCodexMcpServersConfig(opts: {
     config[`mcp_servers.${BEATRICE_TEAM_MCP_SERVER}.tool_timeout_sec`] = AWB_CODEX_MCP_TOOL_TIMEOUT_SEC;
   }
   const { callbackEnv } = opts;
-  if (!callbackEnv) return config;
+  for (const capability of PROXIED_DESKTOP_CAPABILITIES) {
+    config[`mcp_servers.${capability}.enabled`] = false;
+  }
+  if (!callbackEnv) {
+    setDesktopMcpProxySessionServers(opts.sessionId, providedServers);
+    return config;
+  }
   // 记忆读写不靠回连;带上坐标只为 session_search 回桌面搜本机聊天记录。
   if (opts.memoryScopeKey !== null) {
     config[`mcp_servers.${BEATRICE_MEMORY_MCP_SERVER}.env`] = { ...callbackEnv };
@@ -208,6 +216,8 @@ export function buildAwbCodexMcpServersConfig(opts: {
       agentKind: 'codex',
       remoteHostId: opts.remoteHostId,
     })) continue;
+    providedServers.push(capability);
+    config[`mcp_servers.${capability}.enabled`] = true;
     addCallbackServer(capability, BEATRICE_PROXY_NODE_BIN, [
       BEATRICE_PROXY_BUNDLE_PATH,
       '--server',
@@ -222,6 +232,7 @@ export function buildAwbCodexMcpServersConfig(opts: {
   for (const id of listAwbCustomStdioMcpIds()) {
     addCallbackServer(id, BEATRICE_PROXY_NODE_BIN, [BEATRICE_PROXY_BUNDLE_PATH, '--server', id]);
   }
+  setDesktopMcpProxySessionServers(opts.sessionId, providedServers);
   return config;
 }
 

@@ -692,6 +692,7 @@ import {
 import { AWB_PROVIDER_ID, toAwbCatalogAgent } from '../../shared/awbRemoteCatalog.js';
 import { ensureAwbModelCatalogSnapshot, fetchAwbAgentModels } from '../awb/serverAgentModels.js';
 import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
+import { desktopMcpProxySessionHasServer } from '../mcp-integrations/desktopMcpProxy.js';
 import {
   MODEL_UNAVAILABLE_REASON,
   resolveModelUnavailableReason,
@@ -9836,7 +9837,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         remoteHostId: lead?.remoteHostId ?? leadRow?.remoteHostId,
         agentKind: lead?.agentKind ?? leadRow?.agentKind ?? null,
       },
-      (pluginId, workingDir) => getPluginRegistry().isEnabled(pluginId, workingDir),
+      (pluginId, workingDir) => desktopMcpProxySessionHasServer(leadSessionId, 'cindy_orca')
+        ?? getPluginRegistry().isEnabled(pluginId, workingDir),
       (workingDir) => matchDialogueWorkspacePath(workingDir, dialogueWorkspaceRootDir()) !== null,
     );
   }
@@ -11744,6 +11746,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     validateWorkerProject: createOrcaWorkerProjectAdmission({
       createAwbWorkspaceProbe,
       isPluginEnabled: (pluginId, workingDir) => getPluginRegistry().isEnabled(pluginId, workingDir),
+      isSessionCollabEnabled: (sessionId) => desktopMcpProxySessionHasServer(sessionId, 'cindy_orca'),
       isManagedDialogueWorkspace: (workingDir) =>
         matchDialogueWorkspacePath(workingDir, dialogueWorkspaceRootDir()) !== null,
     }),
@@ -16305,7 +16308,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     // Ordinary plugins are user defaults: existing sessions keep their frozen
     // policy and only new sessions observe changes, so no shared environment
     // refresh is needed.
-    if (!GLOBAL_PLUGIN_IDS.has(id) && id !== 'browser') {
+    if ((!GLOBAL_PLUGIN_IDS.has(id) && id !== 'browser')
+      || (isAwbProductModeEnabled() && (id === 'browser' || id === 'host-exec'))) {
       return { codexMcpRefreshed: true };
     }
     // Machine-wide tools keep their existing lifecycle. The preference is
@@ -16329,7 +16333,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     if (!ok) {
       throwIpcError('PERMISSION_DENIED', `Cannot modify essential plugin: ${id}`);
     }
-    if (!GLOBAL_PLUGIN_IDS.has(id) && id !== 'browser') {
+    if ((!GLOBAL_PLUGIN_IDS.has(id) && id !== 'browser')
+      || (isAwbProductModeEnabled() && (id === 'browser' || id === 'host-exec'))) {
       return { codexMcpRefreshed: true };
     }
     return refreshCodexMcpEnvironment({

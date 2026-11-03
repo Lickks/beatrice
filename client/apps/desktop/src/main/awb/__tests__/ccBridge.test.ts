@@ -235,7 +235,9 @@ describe('openAwbCcManagerSession forced fresh start', () => {
     // alive。此时 attach 会丢 resumeSessionAt / forkSession, 且旧流随后退出把
     // 新 attach 的流切断 → [REMOTE_DAEMON_CLOSED]。必须 kill + 等死 + start。
     const { openAwbCcManagerSession } = await import('../ccBridge.js');
-    const handle = await openAwbCcManagerSession({ ...openOpts(), forceFreshQuery: true });
+    const onSessionResolved = vi.fn();
+    const handle = await openAwbCcManagerSession({ ...openOpts(), forceFreshQuery: true, onSessionResolved });
+    expect(onSessionResolved).toHaveBeenCalledWith(false);
 
     const seen = methodsSeen();
     expect(seen).toContain(METHODS.SESSION_KILL);
@@ -249,7 +251,9 @@ describe('openAwbCcManagerSession forced fresh start', () => {
 
   it('不带 forceFreshQuery:alive session 仍走 attach (app 重启接回活着的会话)', async () => {
     const { openAwbCcManagerSession } = await import('../ccBridge.js');
-    const handle = await openAwbCcManagerSession(openOpts());
+    const onSessionResolved = vi.fn();
+    const handle = await openAwbCcManagerSession({ ...openOpts(), onSessionResolved });
+    expect(onSessionResolved).toHaveBeenCalledWith(true);
 
     const seen = methodsSeen();
     expect(seen).toContain(METHODS.SESSION_ATTACH);
