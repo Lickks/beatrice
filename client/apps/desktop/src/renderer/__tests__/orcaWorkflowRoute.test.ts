@@ -169,13 +169,15 @@ describe('OrcaWorkflowRoute source invariants', () => {
     expect(sessionStatusIconSource).toContain("'text-[var(--cmd-palette-item-meta)]'");
   });
 
-  it('hides the collaboration menu entry from ChatInput while keeping ChatInput wiring available', () => {
-    // 「+」菜单入口已隐藏：会话/草稿不再传 collaboration prop。
-    expect(sessionViewSource).toContain('不再向 ChatInput 传 collaboration');
-    expect(sessionViewSource).not.toMatch(/collaboration=\{\s*allowCollabToggle/);
-    expect(draftRouteSource).toContain('协同模式入口已从「+」菜单隐藏');
-    expect(draftRouteSource).not.toMatch(/collaboration=\{\s*collabPolicyEligible/);
-    // ChatInput 仍保留 controlled collaboration API，便于以后恢复入口。
+  it('opens the create-worker popover from the「+」collaboration entry in draft and session', () => {
+    // 「+」→协同 OFF 态点击先打开「开启协同」富弹窗，不直接开启；确认后才拉起 Worker。
+    expect(draftRouteSource).toContain('onOpenDetails: () => setCreateWorkerOpen(true)');
+    expect(draftRouteSource).toMatch(/<CreateWorkerPopover[\s\S]*?open=\{createWorkerOpen\}/);
+    expect(draftRouteSource).toContain('workerConfig: {');
+    expect(sessionViewSource).toContain('if (!collabEnabled && !collabToggleBusy) setCreateWorkerOpen(true);');
+    expect(sessionViewSource).not.toMatch(/onOpenDetails: \(\) => \{\s*if \(!collabEnabled\) void toggleCollaboration/);
+    expect(sessionViewSource).toMatch(/<CreateWorkerPopover[\s\S]*?onCreate=\{requestEnableCollab\}/);
+    // ChatInput 保留 controlled collaboration API。
     expect(chatInputSource).toContain('if (collaboration) {');
     expect(chatInputSource).toContain('const policyDisabled = collaboration.disabled === true;');
     expect(chatInputSource).toContain('disabledReason: collaboration.disabledReason');
@@ -251,16 +253,16 @@ describe('OrcaWorkflowRoute source invariants', () => {
     );
   });
 
-  it('keeps CreateWorkerPopover available outside the hidden composer menu', () => {
-    // 会话「+」菜单不再挂 CreateWorkerPopover；侧栏 Orca worker 面板仍复用。
-    expect(sessionViewSource).not.toContain('<CreateWorkerPopover');
+  it('shares CreateWorkerPopover between the「+」entry and the sidebar worker panel', () => {
+    // 会话「+」→协同与侧栏 Orca worker 面板复用同一个开启协同弹窗。
+    expect(sessionViewSource).toContain('<CreateWorkerPopover');
     expect(workerPanelSource).toContain('<CreateWorkerPopover');
     expect(chatInputSource).toContain('if (collaboration) {');
     expect(chatInputSource).toContain('collaboration.onOpenDetails();');
   });
 
   it('maps collaboration start failures through i18n instead of raw IPC messages', () => {
-    // 菜单手动 enable 已隐藏；pending 远程交接失败仍走统一 i18n mapper。
+    // 「开启协同」弹窗与 pending 远程交接失败都走统一 i18n mapper。
     expect(sessionViewSource).toContain('getCollaborationStartErrorMessage(err, t, {');
     expect(sessionViewSource).toContain('remoteDevice: true');
     expect(sessionViewSource).toContain('continueAsSingleSession: true');

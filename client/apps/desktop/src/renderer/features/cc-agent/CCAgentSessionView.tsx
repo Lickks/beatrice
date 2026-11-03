@@ -277,6 +277,8 @@ import { getCollaborationStartErrorMessage } from './collaborationErrors';
 import { useStopOrcaCollab } from './hooks/useStopOrcaCollab';
 import { useCollabProjectPolicy } from './hooks/useCollabProjectPolicy';
 import { COLLAB_NOT_ELIGIBLE, resolveCollabEntryPolicy } from './collabEntryPolicy';
+import { CreateWorkerPopover, type CreateWorkerForm } from './CreateWorkerPopover';
+import { createWorkerLabel } from './workerLabel';
 import { consumePendingRemoteCollab } from './remoteCollabHandoff';
 import { shouldDeferPendingFirstMessage } from './pendingFirstMessageGate';
 import { shouldFallbackVendorModel } from './lib/vendorModelFallback';
@@ -2442,6 +2444,8 @@ export function CCAgentSessionView({
     session?.agentKind === 'claude-code' ? 'codex' : 'cc',
   );
   const [collabToggleBusy, setCollabToggleBusy] = useState(false);
+  // 「开启协同」富弹窗(CreateWorkerPopover):「+」→协同 OFF 态点击打开,确认后走 requestEnableCollab。
+  const [createWorkerOpen, setCreateWorkerOpen] = useState(false);
   const showOrcaLeadIdentityBar = ownsRoute && collabEnabled;
   const leadAgentKind = normalizeOrcaDisplayAgentKind(session?.agentKind);
   const leadVendor = orcaVendorForAgentKind(leadAgentKind);
@@ -2616,16 +2620,35 @@ export function CCAgentSessionView({
     leadSessionId: sessionId,
     navigateOnSuccess: false,
   });
-  const toggleCollaboration = useCallback(async (enabled: boolean) => {
+  const stopCollaboration = useCallback(async () => {
     if (!sessionId || collabToggleBusy) return;
     setCollabToggleBusy(true);
     try {
-      if (!enabled) {
-        await requestStopCollab();
-        return;
-      }
+      await requestStopCollab();
+    } catch (err) {
+      toast.error(getCollaborationStartErrorMessage(err, t));
+    } finally {
+      setCollabToggleBusy(false);
+    }
+  }, [collabToggleBusy, requestStopCollab, sessionId, t]);
+  // 「开启协同」富弹窗确认后调用:按弹窗里的角色 / Agent / 模型 / 初始任务拉起首个 Worker。
+  const requestEnableCollab = useCallback(async (form: CreateWorkerForm) => {
+    if (!sessionId || collabToggleBusy) return;
+    setCollabToggleBusy(true);
+    setCollabWorker(form.agent === 'codex' ? 'codex' : 'cc');
+    setCreateWorkerOpen(false);
+    try {
       await makerApiFor(sessionId).enableOrca(sessionId, {
-        workerAgent: collabWorker === 'cc' ? 'claude-code' : 'codex',
+        workerAgent: form.agent,
+        role: form.role,
+        label: createWorkerLabel(form.role, []),
+        model: form.model,
+        effort: form.effort,
+        fast: form.fast,
+        // null(未显式选来源)不传字段:IPC 侧只认非空 string 为显式来源。
+        providerId: form.providerId ?? undefined,
+        delegateTask: form.initialTask || undefined,
+        workerPermissionMode: form.workerPermissionMode,
       });
       await sessionsStore.forceRefresh('active');
       await revealOrcaWorkersTab(sessionId);
@@ -2634,7 +2657,7 @@ export function CCAgentSessionView({
     } finally {
       setCollabToggleBusy(false);
     }
-  }, [collabToggleBusy, collabWorker, requestStopCollab, sessionId, t]);
+  }, [collabToggleBusy, sessionId, t]);
   // 把 sessionId 抽出来给 useEffect 用 (linter 偏好稳定的标量依赖)
   const collabSessionId = sessionId;
   const collabProjectionLeadId = collabEnabled ? collabSessionId : undefined;
@@ -5058,11 +5081,11 @@ export function CCAgentSessionView({
                           enabled: collabEnabled,
                           worker: collabWorker,
                           onChange: (next) => {
-                            setCollabWorker(next.worker);
-                            void toggleCollaboration(next.enabled);
+                            // 开启走 onOpenDetails 打开弹窗,这里只处理关闭。
+                            if (!next.enabled) void stopCollaboration();
                           },
                           onOpenDetails: () => {
-                            if (!collabEnabled) void toggleCollaboration(true);
+                            if (!collabEnabled && !collabToggleBusy) setCreateWorkerOpen(true);
                           },
                           onDisabledActivate: collabPolicy.unavailable
                             ? () => void collabPolicy.refresh()
@@ -5076,6 +5099,16 @@ export function CCAgentSessionView({
                         }
                       : undefined
                   }
+                />
+                <CreateWorkerPopover
+                  open={createWorkerOpen}
+                  onClose={() => setCreateWorkerOpen(false)}
+                  onCreate={requestEnableCollab}
+                  title={t('orca.createWorker.enableCollabTitle')}
+                  submitLabel={t('orca.createWorker.enableCollabSubmit')}
+                  requireWorkerPermissionModeSupport
+                  deviceId={remoteDeviceId}
+                  sshRemote={!!session?.remoteHostId}
                 />
                 </>
               )}

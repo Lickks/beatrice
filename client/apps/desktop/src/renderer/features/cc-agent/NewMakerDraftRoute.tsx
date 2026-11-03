@@ -40,6 +40,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { NEW_MAKER_DRAFT_KEY } from './newMakerDraftKeys';
 import { createWorkerLabel } from './workerLabel';
+import { CreateWorkerPopover, type CreateWorkerForm } from './CreateWorkerPopover';
 import { createAwbDraftWarmupSlot } from './awbDraftWarmup';
 import { HomeSuggestionList } from './HomeSuggestionList';
 import { type HomeSuggestionId, homeSuggestionPromptKey } from './homeSuggestions';
@@ -743,6 +744,8 @@ export function NewMakerDraftRoute() {
   const pageDragCounterRef = useRef(0);
   const [pageDragOver, setPageDragOver] = useState(false);
   const [wtCreating, setWtCreating] = useState(false);
+  // 「开启协同」富弹窗(CreateWorkerPopover):「+」→协同 OFF 态点击打开,确认后写入 draft.collab.workerConfig。
+  const [createWorkerOpen, setCreateWorkerOpen] = useState(false);
   // 首页「+」→「新建目标」弹窗开关 + 打开时输入框已有文字(作默认目标内容)。
   const [newGoalOpen, setNewGoalOpen] = useState(false);
   const [newGoalInitialObjective, setNewGoalInitialObjective] = useState('');
@@ -5394,6 +5397,8 @@ export function NewMakerDraftRoute() {
                       enabled: next.enabled,
                       worker: next.worker === 'cc' ? 'cc' : 'codex',
                     }),
+                    // OFF 态点击先打开「开启协同」富弹窗(role/agent/model/初始任务),与会话内一致。
+                    onOpenDetails: () => setCreateWorkerOpen(true),
                     disabled: collabPolicy.loading || collabPolicy.unavailable || collabPolicy.unsupported,
                     disabledReason: collabPolicy.unsupported
                       ? t('newChat.collaboration.unsupportedRemoteHint')
@@ -5518,6 +5523,35 @@ export function NewMakerDraftRoute() {
           </div>
         </main>
       </div>
+
+      {/* 「开启协同」富弹窗:确认后把角色/Agent/模型/初始任务写进 draft.collab.workerConfig,
+          createSession 后由 draftEnableOrcaOptions 透传给 enableOrca。不写 workingDir/worktree:
+          草稿的 Worker 配置不承载这两项,传了会被静默丢弃,Worker 沿用 Lead 的工作目录。 */}
+      <CreateWorkerPopover
+        open={createWorkerOpen}
+        onClose={() => setCreateWorkerOpen(false)}
+        onCreate={(form: CreateWorkerForm) => {
+          patchCollab({
+            enabled: true,
+            worker: form.agent === 'codex' ? 'codex' : 'cc',
+            workerConfig: {
+              role: form.role,
+              model: form.model,
+              effort: form.effort,
+              fast: form.fast,
+              providerId: form.providerId,
+              initialTask: form.initialTask || undefined,
+              workerPermissionMode: form.workerPermissionMode,
+            },
+          });
+          setCreateWorkerOpen(false);
+        }}
+        title={t('orca.createWorker.enableCollabTitle')}
+        submitLabel={t('orca.createWorker.enableCollabSubmit')}
+        requireWorkerPermissionModeSupport
+        deviceId={effectiveDeviceLinkDeviceId}
+        sshRemote={!!effectiveRemoteHostId}
+      />
 
       {/* 跨 Agent 工作区互转 (5 项独立判断 + 步骤式进度) —— send 流程会 await 等它关闭 */}
       <CrossAgentConvertDialog
