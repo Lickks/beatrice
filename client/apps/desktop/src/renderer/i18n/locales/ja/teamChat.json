@@ -141,7 +141,6 @@
     "removeProject": "プロジェクトコンテキストを削除",
     "removeAttachment": "{{name}} を削除",
     "switchEmployee": "デジタル社員を切り替え",
-    "employeeLocked": "このチャットはこの社員に紐づいています",
     "removeIssueRef": "タスク参照を削除"
   },
   "dock": {
@@ -149,7 +148,11 @@
     "new": "新しいチャット",
     "expand": "チャットページで開く",
     "close": "閉じる",
-    "resize": "ドラッグして幅を調整"
+    "resize": "ドラッグして幅を調整",
+    "history": "チャット履歴",
+    "newReply": "新しい返信",
+    "othersRunning": "ほかに {{count}} 件のチャットが返信中",
+    "othersUnread": "ほかに {{count}} 件のチャットに新しい返信"
   },
   "floating": {
     "title": "チャット",

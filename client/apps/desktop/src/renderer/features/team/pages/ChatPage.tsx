@@ -128,7 +128,8 @@ export function ChatPage() {
           focusMessageClientId={params.get('message') ?? undefined}
           employee={employee}
           employees={employees}
-          onPickEmployee={(id) => open({ employee: id })}
+          // 新对话里换员工就地换（输入框里的字留着）；已有对话里换员工 = 开这个员工的新对话（照 Multica handleSelectAgent）
+          onPickEmployee={(id) => (active ? startNew(id) : open({ employee: id }))}
           projects={projects}
           onCreate={(projectId) =>
             chatApi.create(spaceId, { employee_id: draftEmployee ?? '', project_id: projectId }).then((c) => {

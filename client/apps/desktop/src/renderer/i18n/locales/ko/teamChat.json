@@ -141,7 +141,6 @@
     "removeProject": "프로젝트 컨텍스트 제거",
     "removeAttachment": "{{name}} 제거",
     "switchEmployee": "디지털 직원 전환",
-    "employeeLocked": "이 대화는 이 직원에게 연결되어 있습니다",
     "removeIssueRef": "작업 참조 제거"
   },
   "dock": {
@@ -149,7 +148,11 @@
     "new": "새 대화",
     "expand": "대화 페이지에서 열기",
     "close": "닫기",
-    "resize": "드래그하여 너비 조정"
+    "resize": "드래그하여 너비 조정",
+    "history": "대화 기록",
+    "newReply": "새 답장",
+    "othersRunning": "다른 대화 {{count}}개 답장 중",
+    "othersUnread": "다른 대화 {{count}}개에 새 답장"
   },
   "floating": {
     "title": "대화",

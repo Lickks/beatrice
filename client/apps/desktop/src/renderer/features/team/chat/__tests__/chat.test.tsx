@@ -932,6 +932,7 @@ describe('ChatPage', () => {
 
   it('the composer footer pill shows only the employee name, and the + menu attaches a project', async () => {
     serve({
+      '/team/v1/spaces/s1/employees?include_archived=true': [emp, emp2],
       '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'hi', 'r1')], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
@@ -941,16 +942,25 @@ describe('ChatPage', () => {
     await screen.findByText('hi');
     const identity = container.querySelector('[data-chat-identity]') as HTMLElement; // 底栏员工 pill 只写员工名，不带引擎（照 Multica）
     expect(identity.textContent).toBe('Eve');
-    // 对话已经建好：pill 置灰，不能再换员工
+    // 员工按钮紧跟在「+」后面（照 Multica：左下角）
     const pill = container.querySelector('[data-chat-employee-pill]') as HTMLElement;
-    expect(pill.dataset.chatEmployeePill).toBe('locked');
-    expect(pill.getAttribute('title')).toBe('input.employeeLocked');
+    expect(screen.getByRole('button', { name: 'input.add' }).compareDocumentPosition(pill) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(pill.compareDocumentPosition(screen.getByRole('button', { name: 'input.send' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(pill.className).not.toContain('border');
     // 输入框的自动聚焦落定以后再操作（它晚到会把刚开的菜单 / 改名框顶掉）
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'input.label' })));
     fireEvent.click(screen.getByRole('button', { name: 'input.add' }));
     fireEvent.click(await screen.findByRole('button', { name: 'project.label' }));
     fireEvent.click(within(await screen.findByRole('listbox', { name: 'project.label' })).getByRole('option', { name: 'Chip' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/chats/c1', { project_id: 'p1' }));
+    // 已有对话里也能换员工：选同一个员工不动，选别人 = 开这个员工的新对话
+    fireEvent.click(screen.getByRole('button', { name: 'input.switchEmployee' }));
+    fireEvent.click(within(await screen.findByRole('listbox', { name: 'input.switchEmployee' })).getByRole('option', { name: /Eve/ }));
+    expect(location).toBe('/team/s1/chat?session=c1');
+    fireEvent.click(screen.getByRole('button', { name: 'input.switchEmployee' }));
+    fireEvent.click(within(await screen.findByRole('listbox', { name: 'input.switchEmployee' })).getByRole('option', { name: /Max/ }));
+    await waitFor(() => expect(location).toBe('/team/s1/chat?employee=e2'));
+    await waitFor(() => expect(document.querySelector('header [data-chat-title]')?.textContent).toBe('window.newChat'));
   });
 
   it('a finished reply has a collapsed steps row above, loaded on expand, and a replied-in footer with copy', async () => {
@@ -1329,18 +1339,18 @@ describe('IssueChatDock', () => {
     });
     const { container } = renderDock();
     const input = (await screen.findByRole('textbox', { name: 'input.label' })) as Box;
-    // 分栏里名字最宽 160px、pill 不被任务引用挤没
+    // 名字最宽 160px、员工按钮不被任务引用挤没
     expect(container.querySelector('[data-chat-identity]')?.textContent).toBe('Max');
     expect((container.querySelector('[data-chat-employee-pill]') as HTMLElement).className).toContain('shrink-0');
-    // 头部：新对话、标题（单行省略，新对话写「新对话」）、在对话页打开、关闭；不再挂员工名
+    // 头部：新对话、「标题 ▾」历史对话下拉（单行省略，新对话写「新对话」）、在对话页打开、关闭；不再挂员工名
     const header = container.querySelector('header') as HTMLElement;
     const title = header.querySelector('[data-chat-title]') as HTMLElement;
     expect(title.textContent).toBe('window.newChat');
-    expect(title.className).toContain('flex-1');
     expect(title.className).toContain('truncate');
     expect(header.querySelector('[data-chat-employee]')).toBeNull();
     expect(within(header).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
       'dock.new',
+      'dock.history',
       'dock.expand',
       'dock.close',
     ]);

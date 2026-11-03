@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -275,6 +275,69 @@ describe('floating chat panel', () => {
     renderAt('/team/s1/issues');
     fireEvent.click(fab()!);
     await screen.findByRole('textbox', { name: 'input.label' });
+    expect(document.querySelector('[data-chat-identity]')?.textContent).toBe('Max');
+  });
+
+  const twoChats = () => {
+    api.post.mockResolvedValue({}); // 打开有未读的对话会标已读
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [
+        chat('c1', { updated_at: '2026-10-03T00:00:00Z', has_unread: true }),
+        chat('c2', { updated_at: '2026-10-02T00:00:00Z' }),
+        chat('c3', { status: 'archived' }),
+      ],
+      '/team/v1/spaces/s1/chats/pending': [{ run_id: 'r1', status: 'running', chat_id: 'c1' }],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+      '/team/v1/chats/c2/messages?limit=50': { messages: [], has_more: false, next_cursor: null },
+      '/team/v1/chats/c2/pending': { run_id: null, status: null, queued: [] },
+    });
+  };
+  const title = () => document.querySelector('header [data-chat-title]')?.textContent;
+
+  it('头部「标题 ▾」列出历史对话（不含归档），汇总别的对话在跑 / 未读，选一段就切过去并记住', async () => {
+    twoChats();
+    localStorage.setItem(LAST_CHAT, 'c2');
+    renderAt('/team/s1/issues');
+    fireEvent.click(fab()!);
+    await waitFor(() => expect(title()).toBe('Chat c2'));
+    await waitFor(() => expect(document.querySelector('[data-chat-history-others-running]')?.textContent).toBe('1'));
+    expect(document.querySelector('[data-chat-history-others-unread]')?.textContent).toBe('1');
+    fireEvent.click(screen.getByRole('button', { name: 'dock.history' }));
+    const rows = [...document.querySelectorAll('[data-chat-history-row]')].map((r) => r.getAttribute('data-chat-history-row'));
+    expect(rows).toEqual(['c1', 'c2']);
+    expect(document.querySelector('[data-chat-history-row="c1"] [data-chat-typing]')).toBeTruthy();
+    expect(document.querySelector('[data-chat-history-row="c2"]')?.getAttribute('aria-current')).toBe('true');
+    fireEvent.click(document.querySelector('[data-chat-history-row="c1"]')!);
+    await waitFor(() => expect(title()).toBe('Chat c1'));
+    expect(document.querySelector('[data-chat-history-list]')).toBeNull();
+    expect(localStorage.getItem(LAST_CHAT)).toBe('c1');
+  });
+
+  it('历史里归档正在看的对话：切到相邻的那段', async () => {
+    twoChats();
+    api.patch.mockImplementation(async () => chat('c2', { status: 'archived' }));
+    localStorage.setItem(LAST_CHAT, 'c2');
+    renderAt('/team/s1/issues');
+    fireEvent.click(fab()!);
+    await waitFor(() => expect(title()).toBe('Chat c2'));
+    fireEvent.click(screen.getByRole('button', { name: 'dock.history' }));
+    fireEvent.click(document.querySelector('[data-chat-history-row="c2"] [data-chat-history-archive]')!);
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/chats/c2/archive', { archived: true }));
+    await waitFor(() => expect(title()).toBe('Chat c1'));
+  });
+
+  it('已有对话里换员工 = 开这个员工的新对话', async () => {
+    twoChats();
+    localStorage.setItem(LAST_CHAT, 'c2');
+    renderAt('/team/s1/issues');
+    fireEvent.click(fab()!);
+    await waitFor(() => expect(title()).toBe('Chat c2'));
+    const textbox = await screen.findByRole('textbox', { name: 'input.label' });
+    await waitFor(() => expect(document.activeElement).toBe(textbox));
+    fireEvent.click(screen.getByRole('button', { name: 'input.switchEmployee' }));
+    fireEvent.click(within(await screen.findByRole('listbox', { name: 'input.switchEmployee' })).getByRole('option', { name: /Max/ }));
+    await waitFor(() => expect(title()).toBe('window.newChat'));
     expect(document.querySelector('[data-chat-identity]')?.textContent).toBe('Max');
   });
 });

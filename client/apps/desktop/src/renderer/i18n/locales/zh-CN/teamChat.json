@@ -141,7 +141,6 @@
     "removeProject": "移除项目上下文",
     "removeAttachment": "移除 {{name}}",
     "switchEmployee": "切换数字员工",
-    "employeeLocked": "对话已绑定此员工",
     "removeIssueRef": "移除任务引用"
   },
   "dock": {
@@ -149,7 +148,11 @@
     "new": "新对话",
     "expand": "在对话页打开",
     "close": "关闭",
-    "resize": "拖动调整宽度"
+    "resize": "拖动调整宽度",
+    "history": "历史对话",
+    "newReply": "新回复",
+    "othersRunning": "另有 {{count}} 个对话在回复",
+    "othersUnread": "另有 {{count}} 个对话有新回复"
   },
   "floating": {
     "title": "对话",

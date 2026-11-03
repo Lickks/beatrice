@@ -1,11 +1,9 @@
 /**
  * 对话输入框：外观照 Solo 会话的 composer（ChatInput）——实底卡片、1px 边框、12px 圆角、聚焦描边，
- * 底栏左边「+」（附件、项目上下文，照 Multica chat-add-menu），挂了项目 / 带着任务引用时在「+」旁显示 chip
- * （任务 chip 只放状态图标 + 编号，标题在悬停提示里）；
- * 右边是 Solo 同款带边框的员工 pill（头像 + 名字 + ▾，照 Multica AgentDropdown 不写引擎；最多占底栏一半，名字先截、悬停看全名）：
- * 第一条消息前点开换员工，之后置灰、tooltip 写「对话已绑定此员工」；
- * 任务页分栏里（compact）名字最宽 160px，不被任务引用 chip 挤没；
- * 再右边是同一个圆形发送钮（SendButton），运行中且输入框空着时原位变停止。
+ * 底栏左边「+」（附件、项目上下文，照 Multica chat-add-menu），紧跟着员工按钮（照 Multica AgentDropdown：无边框的头像 + 名字 + ▾，
+ * 悬停才有底色，不写引擎；名字最宽 160px、悬停看全名）：新对话里换员工，已有对话里换员工由调用方开一段新对话；
+ * 挂了项目 / 带着任务引用时再往右显示 chip（任务 chip 只放状态图标 + 编号，标题在悬停提示里）；
+ * 最右边是同一个圆形发送钮（SendButton），运行中且输入框空着时原位变停止。
  * 输入框是富文本编辑器（CommentEditor，照 Multica chat-input 的 ContentEditor）：`@` 选人 / 员工 / 小队 / 项目 / 任务，`/` 选这个员工启用着的技能，
  * 发送键跟随应用设置，Shift+Enter 换行。
  * 文件可以拖到框上或直接粘贴（粘贴 / 拖进编辑器的也一样），都进输入框上方的待发条（缩略图，照 Solo 输入框），不嵌进正文；粘贴超过 4000 字的纯文本变成 pasted-text.txt 附件（照 Multica chat-input 的 pasteAsFileThreshold），
@@ -63,9 +61,9 @@ const MENU_ROW = 'flex h-8 w-full items-center gap-2 rounded-md px-2 text-left t
 /** 「+」旁的项目 / 任务引用 chip */
 const CHIP =
   'flex h-[26px] min-w-0 max-w-[200px] items-center gap-1 rounded-full border border-[var(--chat-input-chip-border)] bg-[var(--chat-input-chip-bg)] pl-2 pr-1 text-12 text-[var(--chat-input-chip-text)]';
-/** 员工 pill：Solo composer 选引擎 / 模型的那颗常驻外框的胶囊 */
+/** 员工按钮（照 Multica AgentDropdown 的触发器）：静息无框无底，悬停 / 展开时加底色 */
 const EMPLOYEE_PILL =
-  'flex h-[30px] min-w-0 max-w-[50%] items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--composer-pill-bg,#FCFCFC)] pl-1.5 pr-2 text-13 dark:bg-[var(--composer-pill-bg,#393838)]';
+  'flex h-[30px] min-w-0 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-13 transition-colors hover:bg-[var(--surface-hover)] aria-expanded:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-50';
 /** 占位符里的名字太长就截断（不加省略号，句尾已经有一个），占位符保持一行 */
 const NAME_MAX = 16;
 
@@ -121,7 +119,6 @@ export function ChatComposer({
   onRemoveIssueRef,
   menuSide = 'top',
   tall = false,
-  compact = false,
   disabled,
   disabledText,
   action,
@@ -146,10 +143,9 @@ export function ChatComposer({
   name: string;
   avatar: string;
   employeeId?: string;
-  /** 员工 pill 下拉里能换的数字员工 */
+  /** 员工按钮下拉里能换的数字员工 */
   employees: TeamEmployee[];
-  /** 给了 = 还能换员工（第一条消息前）；没给 = 对话已绑定员工，pill 置灰 */
-  onPickEmployee?: (employeeId: string) => void;
+  onPickEmployee: (employeeId: string) => void;
   /** 第一条消息带上的任务引用 */
   issueRef?: IssueRef | null;
   onRemoveIssueRef?: () => void;
@@ -157,8 +153,6 @@ export function ChatComposer({
   menuSide?: 'top' | 'bottom';
   /** 新对话页：和 Solo 新会话页一样高 */
   tall?: boolean;
-  /** 任务页分栏：员工 pill 不让位（名字最宽 160px），由任务引用 chip 先截 */
-  compact?: boolean;
   /** 归档、没权限等：整框只读 */
   disabled: boolean;
   /** 只读时占位里写的原因 */
@@ -390,6 +384,7 @@ export function ChatComposer({
             />
           </PopoverContent>
         </Popover>
+        {name && <EmployeePill {...{ name, avatar, employeeId, employees, onPickEmployee }} />}
         {issueRef && (
           // 只放状态图标 + 编号（窄了也不会只剩「UX-16 示…」），完整标题在悬停提示里
           <span className={cn(CHIP, 'shrink-0')} data-chat-issue-ref={issueRef.id} title={`${issueRef.identifier} ${issueRef.title}`}>
@@ -438,7 +433,6 @@ export function ChatComposer({
         <span className="min-w-0 flex-1 truncate px-1 text-12 text-[var(--error-fg)]" title={shownError ?? undefined}>
           {shownError}
         </span>
-        {name && <EmployeePill {...{ name, avatar, employeeId, employees, onPickEmployee, compact }} />}
         {disabled && action ? (
           action
         ) : (
@@ -468,42 +462,18 @@ function EmployeePill({
   employeeId,
   employees,
   onPickEmployee,
-  compact,
 }: {
   name: string;
   avatar: string;
   employeeId?: string;
   employees: TeamEmployee[];
-  onPickEmployee?: (employeeId: string) => void;
-  compact: boolean;
+  onPickEmployee: (employeeId: string) => void;
 }) {
   const { t } = useTranslation('teamChat');
-  const pill = cn(EMPLOYEE_PILL, compact && 'max-w-none shrink-0');
-  const body = (
-    <>
-      <EmployeeAvatar avatar={avatar} name={name} size={18} />
-      <span
-        className={cn('min-w-0 truncate text-[var(--text-primary)]', compact && 'max-w-[160px]')}
-        title={name}
-        data-chat-identity
-      >
-        {name}
-      </span>
-      <ChevronDown size={12} className="shrink-0 text-[var(--model-trigger-meta)]" />
-    </>
-  );
-  if (!onPickEmployee) {
-    // 发出第一条后对话绑定了员工：保持 pill 外观但置灰
-    return (
-      <span className={cn(pill, 'cursor-default opacity-60')} title={t('input.employeeLocked')} data-chat-employee-pill="locked">
-        {body}
-      </span>
-    );
-  }
   return (
     <OptionsPicker
       ariaLabel={t('input.switchEmployee')}
-      align="end"
+      align="start"
       width="w-72"
       options={employees.map((e) => ({
         value: e.id,
@@ -515,12 +485,12 @@ function EmployeePill({
       onSelect={onPickEmployee}
       trigger={
         <TeamTip text={t('input.switchEmployee')}>
-          <button
-            type="button"
-            className={cn(pill, 'transition-colors hover:bg-[var(--surface-hover)]')}
-            data-chat-employee-pill="open"
-          >
-            {body}
+          <button type="button" className={EMPLOYEE_PILL} data-chat-employee-pill>
+            <EmployeeAvatar avatar={avatar} name={name} size={18} />
+            <span className="min-w-0 max-w-[160px] truncate font-medium text-[var(--text-primary)]" title={name} data-chat-identity>
+              {name}
+            </span>
+            <ChevronDown size={12} className="shrink-0 text-[var(--model-trigger-meta)]" />
           </button>
         </TeamTip>
       }

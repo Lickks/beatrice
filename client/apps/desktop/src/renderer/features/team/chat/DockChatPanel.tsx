@@ -1,6 +1,8 @@
 /**
  * 停靠 / 浮动面板里的对话（任务页「问员工」分栏 IssueChatDock 和右下角浮动对话 FloatingChat 共用）：
- * 头部左边「新对话」，右边「在对话页打开」「关闭」，中间是 ChatWindow 的分栏形态；员工只在输入框的 pill 里换。
+ * 头部左边「新对话」+「标题 ▾」历史对话下拉（ChatHistoryMenu，照 Multica），右边「在对话页打开」「关闭」，中间是 ChatWindow 的分栏形态；
+ * 员工只在输入框的员工按钮里换，已有对话里换员工 = 开这个员工的新对话。
+ * - 历史里选一段 = 切过去接着聊；归档的是正在看的那段 → 切到列表里相邻的，没有就是新对话
  * 面板外壳（停靠 / 抽屉 / 浮窗）由调用方画，这里只管里面：
  * - 对话列表回来后按 `pickChat` 选一段接着聊，选不到就是新对话
  * - 新对话的员工：`preferredEmployee`（能用的话），否则 defaultChatEmployee
@@ -19,8 +21,9 @@ import { TeamTip } from '../components/TeamTip';
 import { commentDrafts, draftKeys } from '../comments/drafts';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { BeatriceOffer } from './BeatriceOffer';
+import { ChatHistoryMenu } from './ChatHistoryMenu';
 import { ChatWindow } from './ChatWindow';
-import { chatApi, type TeamChat } from './model';
+import { chatApi, groupChats, type TeamChat } from './model';
 import { defaultChatEmployee, rememberEmployee, usableEmployees, useChatData } from './useChatData';
 
 export const DOCK_ICON_BUTTON =
@@ -49,7 +52,7 @@ export function DockChatPanel({
   const { t } = useTranslation('teamChat');
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
-  const { chats, setChats, employees, employeesLoaded, projects, loaded, loadChats } = useChatData(spaceId);
+  const { chats, setChats, employees, employeesLoaded, running, projects, loaded, loadChats } = useChatData(spaceId);
   /** undefined：对话列表还没回来，还不知道要不要接着上次的对话 */
   const [chatId, setChatId] = useState<string | null | undefined>(undefined);
   const [picked, setPicked] = useState<string | null>(null);
@@ -80,6 +83,15 @@ export function DockChatPanel({
     setChatId(null);
     setPicked(null);
     setDraftGen((g) => g + 1);
+  };
+  const archived = (c: TeamChat) => {
+    if (c.id !== chatId) return;
+    const g = groupChats(chats);
+    const list = [...g.pinned, ...g.recent];
+    const i = list.findIndex((x) => x.id === c.id);
+    const next = list[i + 1] ?? list[i - 1];
+    if (next) setChatId(next.id);
+    else startNew();
   };
   const close = (
     <TeamTip text={t('dock.close')}>
@@ -124,7 +136,10 @@ export function DockChatPanel({
         chat={chat}
         employee={employee}
         employees={employees}
-        onPickEmployee={setPicked}
+        onPickEmployee={(id) => {
+          if (chat) startNew();
+          setPicked(id);
+        }}
         issueRef={issueRef}
         projects={projects}
         onCreate={(projectId) =>
@@ -154,6 +169,19 @@ export function DockChatPanel({
               <SquarePen size={15} />
             </button>
           </TeamTip>
+        }
+        headerTitle={
+          <ChatHistoryMenu
+            chats={chats}
+            running={running}
+            activeId={chat?.id ?? null}
+            title={chat ? chat.title || t('untitled') : t('window.newChat')}
+            onSelect={(c) => {
+              setChatId(c.id);
+              setPicked(null);
+            }}
+            onArchived={archived}
+          />
         }
         headerActions={
           <>

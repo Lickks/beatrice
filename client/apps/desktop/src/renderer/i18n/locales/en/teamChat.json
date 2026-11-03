@@ -141,7 +141,6 @@
     "removeProject": "Remove project context",
     "removeAttachment": "Remove {{name}}",
     "switchEmployee": "Switch digital employee",
-    "employeeLocked": "This chat is bound to this employee",
     "removeIssueRef": "Remove issue reference"
   },
   "dock": {
@@ -149,7 +148,11 @@
     "new": "New chat",
     "expand": "Open in Chat",
     "close": "Close",
-    "resize": "Drag to resize"
+    "resize": "Drag to resize",
+    "history": "Chat history",
+    "newReply": "New reply",
+    "othersRunning": "{{count}} other chats replying",
+    "othersUnread": "{{count}} other chats with new replies"
   },
   "floating": {
     "title": "Chat",

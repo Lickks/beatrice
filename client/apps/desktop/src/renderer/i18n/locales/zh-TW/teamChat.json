@@ -141,7 +141,6 @@
     "removeProject": "移除項目上下文",
     "removeAttachment": "移除 {{name}}",
     "switchEmployee": "切換數位員工",
-    "employeeLocked": "對話已綁定此員工",
     "removeIssueRef": "移除任務引用"
   },
   "dock": {
@@ -149,7 +148,11 @@
     "new": "新對話",
     "expand": "在對話頁開啟",
     "close": "關閉",
-    "resize": "拖曳調整寬度"
+    "resize": "拖曳調整寬度",
+    "history": "歷史對話",
+    "newReply": "新回覆",
+    "othersRunning": "另有 {{count}} 個對話在回覆",
+    "othersUnread": "另有 {{count}} 個對話有新回覆"
   },
   "floating": {
     "title": "對話",

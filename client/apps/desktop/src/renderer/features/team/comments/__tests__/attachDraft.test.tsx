@@ -160,6 +160,7 @@ describe('chat composer paste', () => {
         name="Eve"
         avatar=""
         employees={[]}
+        onPickEmployee={() => {}}
         disabled={false}
         running={false}
         sending={false}

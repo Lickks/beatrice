@@ -44,7 +44,7 @@ import { usableEmployees } from './useChatData';
 import { TeamTip } from '../components/TeamTip';
 
 /** 行内确认条（照 Multica ConfirmRow）：替换预览那一行，不遮挡别的行；停止和删除共用 */
-function ConfirmRow({
+export function ConfirmRow({
   label,
   cancelText,
   confirmText,
@@ -90,7 +90,7 @@ function ConfirmRow({
 }
 
 /** 悬停时出现在行尾的图标钮（TeamTip 提示，不用原生 title） */
-function RowIcon({
+export function RowIcon({
   label,
   onClick,
   children,
