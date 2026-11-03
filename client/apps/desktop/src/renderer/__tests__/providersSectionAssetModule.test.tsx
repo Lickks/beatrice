@@ -16,6 +16,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ProviderView } from '@cindy/model-providers';
 
+// 下面的账号可见性断言是原版云 SaaS 口径(cloud + personal 才看得到余额)。AWB 产品模式默认
+// 开启时计费面对所有身份都可达(canAccessBillingSettings 直接放行),所以这里显式关掉产品模式。
+process.env.AWB_PRODUCT_MODE = '0';
+
 const { providersState, authState, creditUsageState, modelAccessState, apiKeyState } = vi.hoisted(
   () => ({
     providersState: { providers: [] as unknown[], order: [] as string[] },

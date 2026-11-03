@@ -88,12 +88,13 @@ describe('CCAgentSessionView 接线不变式', () => {
     );
     expect(sessionViewSrc).not.toContain('if (remoteSessionUnavailable) return false');
     expect(sessionViewSrc).not.toContain('remoteSessionUnavailableRef');
-    expect(sessionViewSrc).toContain('if (!remoteDeviceId) {');
+    // AWB / SSH 项目同样跑在 Server 上,放行口径与 usesAwbNodeCatalog 一致。
+    expect(sessionViewSrc).toContain('if (!remoteDeviceId && !usesAwbNodeCatalog) {');
     expect(sessionViewSrc).not.toContain('beforeEnqueue: checkVendorReady');
     // device-link 远程交接期间仍要禁用(见 remoteHandoffPreparing):那几段 await
     // 可能数十秒,不禁用的话用户补发的消息会插到草稿提交的首条之前。
-    expect(sessionViewSrc).toContain(
-      "disabled={remoteHandoffPreparing || session?.source === 'review'}",
+    expect(sessionViewSrc).toMatch(
+      /disabled=\{\s*remoteHandoffPreparing \|\|\s+session\?\.source === 'review' \|\|\s+awbWorkspaceForeign\s*\}/,
     );
   });
   it('补选目录后的续发保持 delivery mode，并按本地/远端策略清理原 composer', () => {
@@ -114,8 +115,8 @@ describe('CCAgentSessionView 接线不变式', () => {
     );
   });
   it('已有远程 session 断线时跳过来源门禁，远程草稿与本地任务仍保留门禁', () => {
-    expect(chatInputSrc).toContain(
-      'const enforceConnectedSourceGate = !sessionId || !deviceLinkDeviceId;',
+    expect(chatInputSrc).toMatch(
+      /const enforceConnectedSourceGate =\s*!isAwbSession && \(!sessionId \|\| !deviceLinkDeviceId\);/,
     );
     expect(chatInputSrc).toMatch(
       /const noConnectedSource =\s*enforceConnectedSourceGate &&\s*!!currentModelAgentKind/,

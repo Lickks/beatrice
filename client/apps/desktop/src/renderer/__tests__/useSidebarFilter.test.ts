@@ -276,8 +276,8 @@ describe('loadProjectOrder', () => {
   beforeEach(() => installMemoryLocalStorage());
   afterEach(() => uninstallLocalStorage());
 
-  it("defaults to 'activity' when storage is empty", () => {
-    expect(loadProjectOrder()).toBe('activity');
+  it("defaults to 'custom' when storage is empty (Beatrice 默认项目排序是自定义)", () => {
+    expect(loadProjectOrder()).toBe('custom');
   });
 
   it('returns persisted project order', () => {

@@ -99,7 +99,8 @@ const SOURCE_CONSUMERS: ReadonlyArray<{
 }> = [
   {
     label: '登录页标题旁区域徽标',
-    file: 'components/login/LoginPage.tsx',
+    // 登录页 facade(LoginPage.tsx)只转发 @beatrice/login-page,徽标 key 映射在 upstream 变体里。
+    file: 'components/login/LoginPage.upstream.tsx',
     keyPathFor: (region) => `login.regionPill.${region}`,
   },
   {

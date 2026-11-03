@@ -59,6 +59,10 @@ vi.mock('@/components/sidebar/MobileDownloadDialog', () => ({
     ) : null,
 }));
 
+// 下载手机版入口只在非 AWB 产品模式出现(产品模式默认开启,AWB 下整组隐藏)。
+// 下面的用例覆盖的是原版 Cindy 入口,显式关掉产品模式;AWB 隐藏另有单独用例。
+process.env.AWB_PRODUCT_MODE = '0';
+
 import { UserInfoSection } from '@/components/sidebar/UserInfoSection';
 
 beforeEach(() => {
@@ -75,6 +79,16 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('UserInfoSection mobile download entry', () => {
+  it('AWB 产品模式下整组隐藏:没有下载按钮', () => {
+    process.env.AWB_PRODUCT_MODE = '1';
+    try {
+      render(<UserInfoSection isCollapsed={false} />);
+      expect(screen.queryByRole('button', { name: 'sidebar.user.downloadMobile' })).toBeNull();
+    } finally {
+      process.env.AWB_PRODUCT_MODE = '0';
+    }
+  });
+
   it.each([
     ['expanded', false],
     ['collapsed', true],

@@ -7,6 +7,10 @@ const source = readFileSync(
   resolve(__dirname, '..', 'features', 'cc-agent', 'RolePillDropdown.tsx'),
   'utf8',
 ).replace(/\r\n?/g, '\n');
+const attentionDotSource = readFileSync(
+  resolve(__dirname, '..', 'components', 'sidebar', 'AttentionDot.tsx'),
+  'utf8',
+).replace(/\r\n?/g, '\n');
 
 /**
  * 守护 worker tab 的 error 提示:
@@ -35,13 +39,15 @@ describe('RolePillDropdown worker error indicator', () => {
       'function WorkerAvatar({',
       'function WorkerErrorBadge({',
     );
-    // 绿点保留(done 未读)。
-    expect(avatarBlock).toContain('var(--card-status-done)');
+    // 绿点保留(done 未读):头像只决定用哪种点,绿色 token 由共享的 AttentionDot 落地。
+    expect(avatarBlock).toContain("attentionKind === 'done'");
+    expect(avatarBlock).toContain('<AttentionDot size={6} tone={dotTone} />');
+    expect(attentionDotSource).toContain("done: 'bg-[var(--card-status-done)]'");
     // error 不再用状态点表达(不出现红色状态点 token / showErrorDot 逻辑)。
     expect(avatarBlock).not.toContain('var(--card-status-error)');
     expect(avatarBlock).not.toContain('showErrorDot');
     // 图标染红作为背景强化仍保留。
-    expect(avatarBlock).toContain("status === 'error' ? 'text-[var(--error-flat)]'");
+    expect(avatarBlock).toContain("isError ? 'text-[var(--error-flat)]'");
   });
 
   it('tabs 布局: 出错 tab 整体描红 + ERR 徽章', () => {

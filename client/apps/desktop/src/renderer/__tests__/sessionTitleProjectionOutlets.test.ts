@@ -116,8 +116,12 @@ describe('desktop 会话标题投影出口', () => {
   });
 
   it('系统通知 / 飞书 / 手机推送的标题过投影,且语言走 ref 不被钉在首次渲染', () => {
+    // 投影在通知解析里做(lib),侧栏只把 ref 里的语言标签递进去。
     expect(sidebarUpper).toContain(
-      'const title = projectDraftSessionTitle(session?.title, unnamedLabelRef.current);',
+      'resolveSessionEventNotification(session, kind, sources, unnamedLabelRef.current)',
+    );
+    expect(read('lib/sessionEventNotification.ts')).toContain(
+      'const title = projectDraftSessionTitle(session?.title, unnamedLabel);',
     );
     expect(sidebarUpper).toContain("unnamedLabelRef.current = t('ccAgent.common.unnamedSession');");
   });

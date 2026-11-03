@@ -27,8 +27,8 @@ describe('upload progress closed-loop structure', () => {
     for (const source of [docSidebar, rightSidebar]) {
       expect(source).toContain('<UploadProgressRow progress={uploadProgress} />');
       expect(source).toContain('disabled={isUploading}');
-      expect(source).toContain('onUploadFiles={isUploading ? undefined : handleUploadFiles}');
-      expect(source).toContain('onUploadFolder={isUploading ? undefined : handleUploadFolder}');
+      expect(source).toContain('onUploadFiles={isUploading || !canWriteRemote ? undefined : handleUploadFiles}');
+      expect(source).toContain('onUploadFolder={isUploading || !canWriteRemote ? undefined : handleUploadFolder}');
     }
   });
 });

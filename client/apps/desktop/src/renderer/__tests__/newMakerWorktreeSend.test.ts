@@ -22,7 +22,7 @@ describe('NewMakerDraftRoute AWB send auth gate', () => {
 
     const sendBody = source.slice(sendStart, goalStart);
     const goalBody = source.slice(goalStart);
-    const awbSkip = 'if (!isAwbRemoteHostId(effectiveRemoteHostId)) {';
+    const awbSkip = 'if (!usesAwbNodeCatalog) {';
 
     expect(sendBody).toContain(awbSkip);
     expect(goalBody).toContain(awbSkip);

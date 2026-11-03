@@ -99,6 +99,10 @@ const orcaWorkersPluginSource = readTextLf(
   resolve(__dirname, '..', 'features', 'right-sidebar', 'plugins', 'orca-workers', 'index.tsx'),
   'utf8',
 );
+const orcaWorkersAttentionIconSource = readTextLf(
+  resolve(__dirname, '..', 'features', 'right-sidebar', 'plugins', 'orca-workers', 'OrcaWorkersAttentionIcon.tsx'),
+  'utf8',
+);
 const messageStreamSource = readTextLf(
   resolve(__dirname, '..', 'components', 'chat', 'MessageStream.tsx'),
   'utf8',
@@ -161,7 +165,8 @@ describe('OrcaWorkflowRoute worker session lookup contract', () => {
 describe('OrcaWorkflowRoute source invariants', () => {
   it('uses the right-sidebar UsersRound mark for every collaboration entry point', () => {
     expect(rightSidebarTabBarSource).toContain("'orca-workers': UsersRound");
-    expect(orcaWorkersPluginSource).toContain('<UsersRound size={13} />');
+    expect(orcaWorkersAttentionIconSource).toContain('<UsersRound size={13} />');
+    expect(orcaWorkersPluginSource).toContain('<OrcaWorkersAttentionIcon');
     expect(atMentionPanelSource).toContain('collaboration: UsersRound');
     expect(atMentionPanelSource).not.toContain('<Puzzle');
     expect(sessionStatusIconSource).toContain('<UsersRound');

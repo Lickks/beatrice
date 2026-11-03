@@ -377,6 +377,7 @@ describe('decideAutoFillAction (二段式编排)', () => {
         windowAtTop: true,
         hasMoreMessages: true,
         isLoadingMore: false,
+        historyLoaded: true,
         attemptCount: 0,
       }),
     ).toBe('none');
@@ -391,6 +392,7 @@ describe('decideAutoFillAction (二段式编排)', () => {
         windowAtTop: true,
         hasMoreMessages: false,
         isLoadingMore: false,
+        historyLoaded: true,
         attemptCount: 0,
       }),
     ).toBe('none');
@@ -407,12 +409,27 @@ describe('decideAutoFillAction (二段式编排)', () => {
         windowAtTop: false,
         hasMoreMessages: true,
         isLoadingMore: false,
+        historyLoaded: true,
         attemptCount: 0,
       }),
     ).toBe('expand-window');
   });
 
   // ── Stage 2 触发 ──
+  it("returns 'none' before the first history page has loaded (hasMoreMessages is only an assumption)", () => {
+    expect(
+      decideAutoFillAction({
+        scrollHeight: 1354,
+        clientHeight: 1354,
+        windowAtTop: true,
+        hasMoreMessages: true,
+        isLoadingMore: false,
+        historyLoaded: false,
+        attemptCount: 0,
+      }),
+    ).toBe('none');
+  });
+
   it("returns 'load-from-db' when window at top AND load-eligible", () => {
     // 内存全显 + DB 还有 + 不在 loading + 未达 cap
     expect(
@@ -422,6 +439,7 @@ describe('decideAutoFillAction (二段式编排)', () => {
         windowAtTop: true,
         hasMoreMessages: true,
         isLoadingMore: false,
+        historyLoaded: true,
         attemptCount: 0,
       }),
     ).toBe('load-from-db');
@@ -438,6 +456,7 @@ describe('decideAutoFillAction (二段式编排)', () => {
         windowAtTop: false,
         hasMoreMessages: true,
         isLoadingMore: false,
+        historyLoaded: true,
         attemptCount: MAX_AUTO_LOAD_ATTEMPTS,
       }),
     ).toBe('expand-window');
@@ -453,6 +472,7 @@ describe('decideAutoFillAction (二段式编排)', () => {
         windowAtTop: true,
         hasMoreMessages: true,
         isLoadingMore: false,
+        historyLoaded: true,
         attemptCount: MAX_AUTO_LOAD_ATTEMPTS,
       }),
     ).toBe('none');
@@ -470,6 +490,7 @@ describe('decideAutoFillAction (二段式编排)', () => {
         windowAtTop: true,
         hasMoreMessages: true,
         isLoadingMore: true,
+        historyLoaded: true,
         attemptCount: 0,
       }),
     ).toBe('none');
@@ -485,6 +506,7 @@ describe('decideAutoFillAction (二段式编排)', () => {
         windowAtTop: false,
         hasMoreMessages: true,
         isLoadingMore: true,
+        historyLoaded: true,
         attemptCount: 0,
       }),
     ).toBe('expand-window');
@@ -504,6 +526,7 @@ describe('decideAutoFillAction (二段式编排)', () => {
           windowAtTop: true, // visibleRenderItems.length === allRenderItems.length
           hasMoreMessages: true,
           isLoadingMore: false,
+          historyLoaded: true,
           attemptCount: 1,
         }),
       ).toBe('load-from-db');
@@ -519,6 +542,7 @@ describe('decideAutoFillAction (二段式编排)', () => {
           windowAtTop: true,
           hasMoreMessages: true,
           isLoadingMore: false,
+          historyLoaded: true,
           attemptCount: 1,
         }),
       ).toBe('load-from-db');
@@ -534,6 +558,7 @@ describe('decideAutoFillAction (二段式编排)', () => {
           windowAtTop: false,
           hasMoreMessages: true,
           isLoadingMore: false,
+          historyLoaded: true,
           attemptCount: 2,
         }),
       ).toBe('expand-window');
@@ -548,6 +573,7 @@ describe('decideAutoFillAction (二段式编排)', () => {
           windowAtTop: true,
           hasMoreMessages: true,
           isLoadingMore: false,
+          historyLoaded: true,
           attemptCount: 2,
         }),
       ).toBe('load-from-db');
@@ -562,6 +588,7 @@ describe('decideAutoFillAction (二段式编排)', () => {
           windowAtTop: true,
           hasMoreMessages: true,
           isLoadingMore: false,
+          historyLoaded: true,
           attemptCount: 3,
         }),
       ).toBe('none');
@@ -577,6 +604,7 @@ describe('decideAutoFillAction (二段式编排)', () => {
         windowAtTop: false,
         hasMoreMessages: true,
         isLoadingMore: false,
+        historyLoaded: true,
         attemptCount: 0,
       }),
     ).toBe('expand-window');
@@ -590,6 +618,7 @@ describe('decideAutoFillAction (二段式编排)', () => {
         windowAtTop: true,
         hasMoreMessages: true,
         isLoadingMore: false,
+        historyLoaded: true,
         attemptCount: 0,
       }),
     ).toBe('load-from-db');
@@ -603,6 +632,7 @@ describe('decideAutoFillAction (二段式编排)', () => {
         windowAtTop: false,
         hasMoreMessages: true,
         isLoadingMore: false,
+        historyLoaded: true,
         attemptCount: 0,
       }),
     ).toBe('none');

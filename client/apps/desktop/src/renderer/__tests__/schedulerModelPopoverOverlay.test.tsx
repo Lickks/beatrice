@@ -8,6 +8,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key,
   }),
+  initReactI18next: { type: '3rdParty', init: vi.fn() },
 }));
 
 vi.mock('@/components/ui/popover', () => {
@@ -130,6 +131,10 @@ vi.mock('@/hooks/useAgentCapabilities', () => ({
 vi.mock('@/hooks/useProviders', () => ({
   useProviders: () => ({ providers: [] }),
 }));
+
+// 下面的 trigger 文案按非 AWB 口径(useAgentCapabilities 提供模型)解析;AWB 产品模式默认开启时
+// 改走 Server catalog(本用例未 mock),所以显式关掉产品模式。
+process.env.AWB_PRODUCT_MODE = '0';
 
 import { AgentTabs, ModelEffortChip } from '@/features/scheduler/components/ScheduleChips';
 

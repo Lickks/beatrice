@@ -153,7 +153,7 @@ describe('Shared create project picker', () => {
     expect(scheduleChipsSource).toContain('FolderPickerPopover');
     expect(scheduleChipsSource).toContain('projectOptions={projectOptions}');
     expect(scheduleChipsSource).toContain("source === 'dialogue'");
-    expect(scheduleChipsSource).toContain("getProjectPickerEmptyLabelKey('generic')");
+    expect(scheduleChipsSource).toContain("getProjectPickerEmptyLabelKey('dialogue')");
     expect(scheduleChipsSource).toContain('hideLocalWorkspaceActions={isAwbProductModeEnabled()}');
     expect(scheduleChipsSource).not.toContain('importLocalFolderAsWorkspace');
   });
@@ -1550,9 +1550,7 @@ describe('Shared create project picker', () => {
   // 会被静默丢掉、或撞上对端同名的无关目录 —— chip 显示的并不是真实授予的上下文。
   // AWB 会话同样隐藏(Server workspace 不认控制端本机路径)。
   it('hides the reference-directory picker on remote drafts', () => {
-    expect(newMakerDraftRouteSource).toContain(
-      'isDeviceLinkDraft || isAwbRemoteHostId(effectiveRemoteHostId)',
-    );
+    expect(newMakerDraftRouteSource).toContain('isDeviceLinkDraft || usesAwbNodeCatalog');
     // 统一建议面板的契约:没有 onExtraDirsChange 就不装配添加/移除引用目录能力。
     expect(chatInputSource).toContain('if (onExtraDirsChange) {');
     expect(chatInputSource).toContain(

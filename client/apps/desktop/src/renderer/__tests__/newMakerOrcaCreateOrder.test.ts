@@ -137,8 +137,8 @@ describe('NewMakerDraftRoute Orca worker create order', () => {
     );
     expect(sessionViewSource).toContain('if (sessionHandoffPreparing) return false;');
     expect(sessionViewSource).not.toContain('if (worktreePreparing) return false;');
-    expect(sessionViewSource).toContain(
-      "disabled={remoteHandoffPreparing || session?.source === 'review'}",
+    expect(sessionViewSource).toMatch(
+      /disabled=\{\s*remoteHandoffPreparing \|\|\s+session\?\.source === 'review' \|\|\s+awbWorkspaceForeign\s*\}/,
     );
   });
 
@@ -249,7 +249,8 @@ describe('NewMakerDraftRoute Orca worker create order', () => {
     expect(fn).toContain('const preferredAgent');
     // 按目标设备目录判断:首选 agent 无已连接供应商时,从三种 agent 中找可用回退。
     expect(fn).toContain('connectedProvidersForAgent(providers, preferredAgent).length > 0');
-    expect(fn).toContain("(['claude-code', 'codex', 'pi'] as const).find(");
+    // Worker 只会是 claude-code / codex(草稿菜单与 CreateWorkerPopover 都不产出 pi)。
+    expect(fn).toContain("(['claude-code', 'codex'] as const).find(");
     expect(fn).toContain(
       'agent !== preferredAgent && connectedProvidersForAgent(providers, agent).length > 0',
     );
@@ -286,7 +287,8 @@ describe('NewMakerDraftRoute Orca worker create order', () => {
     // 创建路径仍把 unsupported 当终态错误（toast/throw），不走「稍后重试」。
     expect(source).toContain("t('newChat.collaboration.unsupportedRemoteHint')");
     expect(source).toContain('collabPolicy.unsupported');
-    expect(source).not.toContain('onDisabledActivate:');
+    // 菜单重试入口只挂在 unavailable 上;unsupported 是终态,不给重试。
+    expect(source).toContain('onDisabledActivate: collabPolicy.unavailable');
     // Send 路径 toast 三元优先 policyUnsupported，再 policyUnavailable。
     const sendToastBranch = source.slice(
       source.indexOf("policyUnsupported\n              ? 'newChat.collaboration.unsupportedRemoteHint'"),
@@ -301,11 +303,13 @@ describe('NewMakerDraftRoute Orca worker create order', () => {
     );
   });
 
-  it('surfaces initial policy loading on draft creation without a menu toggle', () => {
-    // 「+」菜单协同项已隐藏；loading / unavailable 只在创建路径拦下 enableOrca。
+  it('surfaces initial policy loading on draft creation', () => {
+    // 「+」菜单协同项在策略加载中禁用;创建路径再兜底 toast 并主动 refresh。
     expect(source).toContain("toast.warning(t('newChat.collaboration.loadingHint'))");
     expect(source).toContain('const refreshed = await collabPolicy.refresh()');
-    expect(source).not.toContain('onDisabledActivate:');
+    expect(source).toContain(
+      'disabled: collabPolicy.loading || collabPolicy.unavailable || collabPolicy.unsupported,',
+    );
   });
 
   // 远程交接期间用户输入必须有第二份副本(greptile P1 + codex P1)。

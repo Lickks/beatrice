@@ -139,7 +139,7 @@ export interface UseSidebarFilterReturn {
   groupDevice: boolean;
   /** Sidebar 主列表任务排序。默认 'recency'。 */
   sortBy: FilterSortBy;
-  /** 按项目分组时的项目行顺序。默认 'activity'。 */
+  /** 按项目分组时的项目行顺序。默认 'custom'。 */
   projectOrder: FilterProjectOrder;
   /** Project 分组自定义顺序。元素为 normalized workingDir。 */
   manualProjectOrder: readonly string[];
