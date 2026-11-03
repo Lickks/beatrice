@@ -50,8 +50,8 @@ export type EngineUpdateEntry = {
   retry_at?: number;
 };
 
-export function checkEngineUpdates(token: string) {
-  return rpc<{ versions: Record<string, string>; checked_at?: string }>(token, "admin_engine_update_check");
+export function checkEngineUpdates(token: string, force = false) {
+  return rpc<{ versions: Record<string, string>; checked_at?: string }>(token, "admin_engine_update_check", { force });
 }
 
 export function startEngineUpdates(token: string, scope: { engines?: EngineKey[]; nodeIds?: string[] } = {}) {

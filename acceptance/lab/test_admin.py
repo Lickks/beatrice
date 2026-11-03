@@ -1,4 +1,4 @@
-"""管理端：C-01 ~ C-15、C-23、C-24，以及模型目录 M-01。
+"""管理端：C-01 ~ C-15、C-23、C-24、C-31，以及模型目录 M-01。
 
 只经 CP 的对外 `/rpc`（管理员 token）与几个专用 HTTP 路由驱动，不 import 产品代码。
 """
@@ -197,6 +197,18 @@ def test_node_delete_requires_disabled(cp: Cp) -> None:
 # ---------------------------------------------------------------------------
 # C-02 SSH 上传开关
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.case("C-31")
+def test_engine_latest_check_is_cached_until_forced(cp: Cp) -> None:
+    first = cp.must("admin_engine_update_check", {"force": True})
+    started = time.monotonic()
+    second = cp.must("admin_engine_update_check")
+    assert time.monotonic() - started < 1.0, "第二次查最新版本没走缓存"
+    assert second == first
+    time.sleep(1.1)  # checked_at 精确到秒
+    forced = cp.must("admin_engine_update_check", {"force": True})
+    assert forced["checked_at"] != first["checked_at"]
 
 
 @pytest.mark.case("C-02")

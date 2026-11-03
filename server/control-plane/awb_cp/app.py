@@ -1411,21 +1411,34 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             nodes[node_id] = entries
         return {**state, "nodes": nodes}
 
+    #: npm 查最新版要好几秒，管理端每进一次节点页都会调；10 分钟内复用，``force`` 才重查。
+    ENGINE_LATEST_TTL_SEC = 600.0
+    engine_latest_cache: dict[str, Any] = {}
+
+    def _engine_latest(engine: str, package: str) -> str:
+        try:
+            request = urllib.request.Request(
+                f"https://registry.npmjs.org/-/package/{package}/dist-tags",
+                headers={"User-Agent": "beatrice-control-plane"},
+            )
+            with _NODE_DIRECT_OPENER.open(request, timeout=30) as response:
+                payload = json.loads(response.read() or b"{}")
+            return str(payload["latest"])
+        except Exception as error:  # noqa: BLE001
+            raise ControlPlaneError(f"{engine} latest version unavailable: {error}") from error
+
     def _engine_update_check(params: dict[str, Any]) -> dict[str, Any]:
         """Resolve exact official versions once; nodes never choose their own latest."""
-        versions: dict[str, str] = {}
-        for engine, package in (("claude", "@anthropic-ai%2fclaude-code"), ("codex", "@openai%2fcodex")):
-            try:
-                request = urllib.request.Request(
-                    f"https://registry.npmjs.org/-/package/{package}/dist-tags",
-                    headers={"User-Agent": "beatrice-control-plane"},
-                )
-                with _NODE_DIRECT_OPENER.open(request, timeout=30) as response:
-                    payload = json.loads(response.read() or b"{}")
-                versions[engine] = str(payload["latest"])
-            except Exception as error:  # noqa: BLE001
-                raise ControlPlaneError(f"{engine} latest version unavailable: {error}") from error
-        return {"versions": versions, "checked_at": iso_utc()}
+        cached = engine_latest_cache.get("result")
+        if cached and not params.get("force") and time.monotonic() - engine_latest_cache["at"] < ENGINE_LATEST_TTL_SEC:
+            return cached
+        packages = (("claude", "@anthropic-ai%2fclaude-code"), ("codex", "@openai%2fcodex"))
+        with ThreadPoolExecutor(max_workers=len(packages)) as pool:
+            futures = {engine: pool.submit(_engine_latest, engine, package) for engine, package in packages}
+            versions = {engine: future.result() for engine, future in futures.items()}
+        result = {"versions": versions, "checked_at": iso_utc()}
+        engine_latest_cache.update(result=result, at=time.monotonic())
+        return result
 
     def _engine_update_running(engine: str | None = None) -> bool:
         return any(
@@ -1455,7 +1468,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         if engines is not None and not set(engines) <= {"claude", "codex"}:
             raise ControlPlaneError("engines must be claude or codex")
         node_ids = _engine_update_node_ids(params)
-        checked = _engine_update_check(params)
+        checked = _engine_update_check({"force": True})
         with engine_update_lock:
             if _engine_update_running():
                 raise ControlPlaneError("engine update still running; wait for completion before starting another")

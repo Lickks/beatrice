@@ -511,6 +511,22 @@ def test_control_plane_check_returns_latest_versions(tmp_path: Path) -> None:
     assert result["checked_at"]
 
 
+def test_control_plane_check_reuses_latest_versions_until_forced(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    def urlopen(request, timeout=None):  # noqa: ANN001
+        calls.append(request.full_url)
+        return _Response({"latest": f"{len(calls)}.0.0"})
+
+    with _control_plane(tmp_path, urlopen) as (rpc, _):
+        first = rpc("admin_engine_update_check")
+        assert rpc("admin_engine_update_check") == first
+        assert len(calls) == 2
+        forced = rpc("admin_engine_update_check", {"force": True})
+    assert len(calls) == 4
+    assert forced["versions"] != first["versions"]
+
+
 def test_control_plane_node_versions_probe_online_nodes_only(tmp_path: Path) -> None:
     calls: list[str] = []
 

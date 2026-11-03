@@ -59,8 +59,9 @@ export default function NodesWorkbench() {
     } catch (reason) { setError(message(reason)); } finally { setLoading(false); inFlight.current = false; }
   }, [token, snapshotOf]);
 
+  // 进页只读心跳快照：直打 probe 要等最慢那台，离线节点会把整张列表拖到超时。
   useEffect(() => {
-    void load(true);
+    void load();
     if (paused) return;
     const id = window.setInterval(() => { if (!document.hidden) void load(); }, POLL_MS);
     return () => window.clearInterval(id);
@@ -82,7 +83,7 @@ export default function NodesWorkbench() {
       setUpdated(new Date());
     } finally { setCollecting(false); }
   }, [snapshotOf]);
-  const collectAll = () => { void load(true); void reloadVersions(); };
+  const collectAll = () => { void load(true); void reloadVersions(true); };
 
   // 选中节点时只采这一台，避免点一下就让所有节点各被 probe 一遍。
   const selected = rows.find((row) => row.node.id === nodeId);

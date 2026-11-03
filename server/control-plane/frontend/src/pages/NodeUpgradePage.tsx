@@ -30,7 +30,7 @@ export default function NodeUpgradePage() {
   const setTab = (next: Tab) => setParams((current) => {
     const copy = new URLSearchParams(current); copy.set("tab", next); copy.delete("action"); return copy;
   }, { replace: true });
-  const refresh = () => { setError(""); void loadNodes(); void reload(); };
+  const refresh = () => { setError(""); void loadNodes(); void reload(true); };
 
   return <>
     <PageHeader
@@ -46,7 +46,7 @@ export default function NodeUpgradePage() {
       </nav>
       {tab === "engines"
         ? <EngineMatrix nodes={nodes} latest={latest} versions={versions} checking={checking} preselect={{ nodeId, engine: params.get("engine") || "" }}
-          onCheck={() => void reload()} onReloadVersions={reload} onError={setError} />
+          onCheck={() => void reload(true)} onReloadVersions={reload} onError={setError} />
         : <NodeImages nodes={nodes} preselect={{ nodeId, open: params.get("action") === "image" }} onError={setError} />}
     </PageBody>
   </>;

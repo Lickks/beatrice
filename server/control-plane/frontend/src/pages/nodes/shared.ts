@@ -48,11 +48,12 @@ export function useEngineVersions(token: string | null | undefined) {
   const [failure, setFailure] = useState("");
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
-  const reload = useCallback(async () => {
+  /** force：绕过控制面 10 分钟的最新版本缓存，给「检查更新」「立即采集」这类手动按钮用。 */
+  const reload = useCallback(async (force = false) => {
     if (!token) return;
     setChecking(true);
     try {
-      const [checked, installed] = await Promise.allSettled([checkEngineUpdates(token), getEngineNodeVersions(token)]);
+      const [checked, installed] = await Promise.allSettled([checkEngineUpdates(token, force), getEngineNodeVersions(token)]);
       if (!alive.current) return;
       if (checked.status === "fulfilled") setLatest(checked.value.versions);
       if (installed.status === "fulfilled") setVersions(installed.value.nodes);
