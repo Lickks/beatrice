@@ -106,17 +106,16 @@ CP 每次启动都会先自检 MinIO：配置缺项、连不上或密钥不对�
 
 ## 2. 已有机器升级
 
-本包仅支持 1.4.0 升到 1.5.0。升级必须遵守[总览 3.2 的全平台顺序](部署手册-生产总览.md#32-每版改表结构)，由 CP、全部 Node 主机与 DBA 共同确认停写及一致备份。
+本包仅支持 1.5.0 升到 1.6.0。升级必须遵守[总览 3.2 的全平台顺序](部署手册-生产总览.md#32-每版改表结构)，由 CP、全部 Node 主机与 DBA 共同确认停写及一致备份。
 
 CP 主机的操作：
 
-1. `docker load -i images/beatrice-control-plane-1.5.0.tar`，记录旧镜像 tag 和当前环境、挂载配置。
+1. `docker load -i images/beatrice-control-plane-1.6.0.tar`，记录旧镜像 tag 和当前环境、挂载配置。
 2. 暂停全平台用户访问和自动任务，停旧 CP；等待**全部 Node 同时停服**，逐台确认容器及 agent 子进程退出，DBA 确认所有应用库停止写入。
-3. 在全平台持续停写期间，与全部 Node 一起备份：CP 的 `beatrice_control`、持久化 `/data` 与 MinIO 专用桶必须来自同一停写时间点，并记录对应旧镜像 tag。新版本里 MinIO 专用桶是新建的，升级前它还是空的，这一步只需确认桶已建好、账号权限到位（见 1.2）。没有可恢复的一致备份不要继续。
-4. DBA 核对 `beatrice_control` 的 schema 为 v13、全部 Node 库为 v7，然后对 `beatrice_control` 执行 `sql/alter-control-1.4.0-to-1.5.0.sql`，确认落到 v14（账号表加一列、新建 `team_*` 各表，见[总览 3.2](部署手册-生产总览.md#32-每版改表结构)）。
-5. 用 `beatrice-control-plane:1.5.0` 起容器，**环境变量、挂载、端口沿用原配置，另外按 1.2 加上 `AWB_OBJECT_STORE_*` 五项**，仍保持用户访问关闭。这次要改用管理端一键升级 Node 的，环境变量里按第 3 节加上 `AWB_UPGRADER_TOKEN`，CP 就绪后再起执行器；本版 Node 库有 ALTER，发起一键升级前由 DBA 先执行完 Node 库的 ALTER（不要求 Node 先停服），见 Node 篇 3.2。
-6. 首次启动时 CP 会先把旧版本放在 `/data` 里的客户端安装包、Node 镜像包、团队附件和上传的项目压缩包搬进 MinIO，并把库里存的头像图片转存过去，搬完才开始对外服务。数据量大时要多等一会，进度写在容器日志里；中途停掉再起会接着搬，不会重复也不会丢。每个文件搬完都会核对大小；MinIO 写不进去或大小对不上时 CP 会退出，修好后重新启动即可。数据库里有记录、磁盘上文件已经不在的，会在日志里记一条警告并跳过。客户端上报的日志原来落在各 Node 的磁盘上，每台 Node 新版启动后会自己把 `/data/client-logs/` 里的旧上报推给 CP 存进 MinIO，CP 或 Node 一时联不上时每 5 分钟重试，日志里能看到 `legacy client logs: moved=… failed=…`。
-7. 等 `/ready` 返回 `ready`，强刷管理端确认界面更新；核对模型分组、模型显示名、上下文窗口、辅助模型与手工模型仍在。全部新版 Node 启动、全平台验收通过后再恢复访问和自动任务。
+3. 在全平台持续停写期间，与全部 Node 一起备份：CP 的 `beatrice_control`、持久化 `/data` 与 MinIO 专用桶必须来自同一停写时间点，并记录对应旧镜像 tag。没有可恢复的一致备份不要继续。
+4. DBA 核对 `beatrice_control` 的 schema 为 v14、全部 Node 库为 v8，然后对 `beatrice_control` 执行 `sql/alter-control-1.5.0-to-1.6.0.sql`，确认仍为 v14（只动 `team_*` 各表，见[总览 3.2](部署手册-生产总览.md#32-每版改表结构)）。
+5. 用 `beatrice-control-plane:1.6.0` 起容器，**环境变量、挂载、端口沿用原配置**，仍保持用户访问关闭。这次要改用管理端一键升级 Node 的，环境变量里按第 3 节加上 `AWB_UPGRADER_TOKEN`，CP 就绪后再起执行器；本版 Node 库有 ALTER，发起一键升级前由 DBA 先执行完 Node 库的 ALTER（不要求 Node 先停服），见 Node 篇 3.2。
+6. 等 `/ready` 返回 `ready`，强刷管理端确认界面更新；核对模型分组、模型显示名、上下文窗口、辅助模型与手工模型仍在。全部新版 Node 启动、全平台验收通过后再恢复访问和自动任务。
 
 注意事项：
 

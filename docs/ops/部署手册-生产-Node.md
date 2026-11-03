@@ -311,15 +311,15 @@ curl -s -X POST http://127.0.0.1:8788/rpc \
 
 ## 3. 已有机器升级
 
-本包仅支持 1.4.0 升到 1.5.0，使用[总览 3.2 的全平台升级顺序](部署手册-生产总览.md#32-每版改表结构)。本版 Node 库有 ALTER（`alter-node-1.4.0-to-1.5.0.sql`），按本节第 4 步执行 ALTER 后，Node 既可以按第 5 步手工起新版，也可以在 CP 升到 1.5.0 并部署好执行器后走 [3.2](#32-管理端一键升级-node) 在管理端一键升级。Node 库的 ALTER 不要求 Node 先停服。
+本包仅支持 1.5.0 升到 1.6.0，使用[总览 3.2 的全平台升级顺序](部署手册-生产总览.md#32-每版改表结构)。本版 Node 库有 ALTER（`alter-node-1.5.0-to-1.6.0.sql`），按本节第 4 步执行 ALTER 后，Node 既可以按第 5 步手工起新版，也可以在 CP 升到 1.6.0 并部署好执行器后走 [3.2](#32-管理端一键升级-node) 在管理端一键升级。Node 库的 ALTER 不要求 Node 先停服。
 
 手工升级时，每台 Node 主机按以下步骤参与同一个变更窗口：
 
-1. `docker load -i images/beatrice-execution-node-1.5.0.tar`，记录旧镜像 tag 和原环境、挂载配置。
+1. `docker load -i images/beatrice-execution-node-1.6.0.tar`，记录旧镜像 tag 和原环境、挂载配置。
 2. 暂停全平台用户访问和自动任务，停这台主机上的全部 Node 容器；等待 CP 与**所有其他 Node**停服，逐台确认容器及 agent 子进程退出，DBA 确认全部应用库停止写入。
 3. 在全平台持续停写期间，备份该主机每个 Node 的数据库与持久化 `/data`；与 CP 和其他 Node 的备份保持同一停写时间点，记录对应旧镜像 tag，保管宿主 Claude 登录目录等外部凭据挂载。没有可恢复的一致备份不要继续。
-4. DBA 核对该主机每个 Node 库的 schema 为 v7，然后对每个 Node 库执行 `sql/alter-node-1.4.0-to-1.5.0.sql`，确认落到 v8。
-5. 新版 CP 就绪后，用 `beatrice-execution-node:1.5.0` 起各 Node，**环境变量、挂载、端口保持不变**，`/data` 沿用同一个卷，仍保持用户访问关闭。
+4. DBA 核对该主机每个 Node 库的 schema 为 v8，然后对每个 Node 库执行 `sql/alter-node-1.5.0-to-1.6.0.sql`，确认落到 v9。
+5. 新版 CP 就绪后，用 `beatrice-execution-node:1.6.0` 起各 Node，**环境变量、挂载、端口保持不变**，`/data` 沿用同一个卷，仍保持用户访问关闭。
 6. 等全部 Node `/ready` 返回 `ready`，在 CP 管理端确认全部节点在线、认证配置沿用，验收账号走通会话、模型、文件和终端后统一恢复访问与自动任务。
 
 本次升级不采用逐台滚动：不能一台已备份或已迁移，其他旧 CP / Node 仍在写入。

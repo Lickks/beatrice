@@ -375,3 +375,7 @@ CREATE TABLE IF NOT EXISTS team_chat_interactions (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- END NATIVE CHAT SCHEMA
+
+INSERT INTO schema_meta(component, version, updated_at)
+VALUES ('control-plane', 14, UTC_TIMESTAMP())
+ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);
