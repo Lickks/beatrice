@@ -2858,6 +2858,8 @@ export class CodexAgent extends BaseAgent {
         model: opts?.model ?? 'gpt-5.4-mini',
         approvalPolicy: 'never',
         sandbox: 'read-only', // kebab-case (v2.rs SandboxMode)
+        // Auxiliary title/summary calls must not start a native Goal loop either.
+        config: { 'features.goals': false },
       } as ThreadStartParams);
       const threadId = startResp.thread.id;
 
