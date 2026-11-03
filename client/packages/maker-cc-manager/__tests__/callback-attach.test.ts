@@ -124,7 +124,7 @@ describe('callback/attach', () => {
       seen.push(params);
       return {
         ok: true,
-        result: { tools: [{ name: 'browser_open' }] },
+        payload: { tools: [{ name: 'browser_open' }] },
       } satisfies McpProxyResult as unknown as Record<string, unknown>;
     });
     await desktop.client.request(METHODS.CALLBACK_ATTACH, { sessionId: 'codex-3' });
@@ -137,7 +137,7 @@ describe('callback/attach', () => {
       op: 'listTools',
     });
 
-    expect(out).toMatchObject({ ok: true, result: { tools: [{ name: 'browser_open' }] } });
+    expect(out).toMatchObject({ ok: true, payload: { tools: [{ name: 'browser_open' }] } });
     expect(seen).toEqual([
       { sessionId: 'codex-3', server: 'beatrice_browser', op: 'listTools', params: undefined },
     ]);

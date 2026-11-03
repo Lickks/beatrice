@@ -38,6 +38,7 @@ import { readAwbSessionCredentials } from '../awb/store.js';
 import { refreshAwbSession } from '../awb/controlPlane.js';
 import { isAwbBackedWorkdir } from '../../shared/awbProfile.js';
 import { resolveAwbWorkspacePath } from './awb-cc.js';
+import { ensureAwbServerSession } from '../awb/chatTransport.js';
 
 import type {
   CodexAppServerCloseHandler as CloseHandler,
@@ -145,6 +146,16 @@ export async function translateWorkdirLine(line: string): Promise<string> {
   const p = params as Record<string, unknown>;
 
   let changed = false;
+  const config = p.config as Record<string, unknown> | undefined;
+  if (config && typeof config.beatrice_client_session_id === 'string') {
+    p.awbSessionId = await ensureAwbServerSession(
+      config.beatrice_client_session_id,
+      typeof p.cwd === 'string' ? p.cwd : undefined,
+      'codex',
+    );
+    delete config.beatrice_client_session_id;
+    changed = true;
+  }
   for (const key of WORKDIR_STRING_FIELDS) {
     if (typeof p[key] === 'string') {
       p[key] = await translateWorkdir(p[key] as string);

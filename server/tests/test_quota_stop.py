@@ -212,14 +212,14 @@ def test_team_runner_relabels_interrupted_run_only_when_over_quota(monkeypatch: 
     assert result.error == "用完了 [quota.window_exhausted resets_at=2027-01-15T16:00:00+08:00]"
 
 
-def test_team_runner_skips_usage_record_for_metered_session() -> None:
+def test_team_runner_only_binds_native_session_at_completion() -> None:
     from awb_node.team.runner import TeamRunner
 
     calls: list[tuple] = []
 
     class Store:
-        def session_is_metered(self, op_id: str, sid: str) -> bool:
-            return True
+        def bind_usage_session(self, *a: Any, **k: Any) -> None:
+            calls.append(("bind", *a[1:], k["engine"]))
 
         def sync_session_resume(self, *a: Any) -> None:
             calls.append(("sync", *a[1:]))
@@ -231,7 +231,7 @@ def test_team_runner_skips_usage_record_for_metered_session() -> None:
     runner.store = Store()
     runner.record_usage(_op(), "sess_1", {"engine": "claude", "run_id": "r"},
                         TurnResult(session_id="sdk-1", usage={"input_tokens": 5}))
-    assert calls == [("sync", "sess_1", "claude", "sdk-1")]
+    assert calls == [("bind", "sess_1", "sdk-1", "claude"), ("sync", "sess_1", "claude", "sdk-1")]
 
 
 def test_window_refresher_refreshes_after_reset_and_while_quota_in_use(monkeypatch: pytest.MonkeyPatch) -> None:

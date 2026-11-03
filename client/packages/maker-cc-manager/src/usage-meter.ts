@@ -2,10 +2,6 @@
  * AWB 托管 daemon 自己记账:逐条看 SDK 消息,按模型调用把用量追加写进记账文件,
  * Server 节点定时导入(`awb_node/usage_meter.py`)。
  *
- * 以前用量靠桌面在一轮收尾时上报:桌面关着 / 重启 / 断网时结束的一轮整轮丢;goal
- * 这类一跑几小时的长轮要等结束才入账。daemon 不管桌面在不在都在消费 SDK 流,
- * 在这里记就不依赖桌面。
- *
  * 两路来源:
  * - **assistant 消息**:每次 API 调用一条 `message.id`,按内容块拆成多条消息时
  *   共用 id、usage 逐条变大。按 id 记已记过的量,只记增量 —— 一次调用的用量
@@ -17,7 +13,7 @@
  *
  * 写盘:每 {@link FLUSH_INTERVAL_MS}、每个 result、会话结束时把攒着的按模型合并成
  * 行追加写。每行一个随机 id,节点按它去重。文件在 operator 自己的 state 目录,
- * 与 agent 同 uid —— 和以前「桌面报多少记多少」是同一个信任级别。
+ * 与 agent 同 uid。
  */
 import { appendFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -30,6 +26,7 @@ export interface UsageLedgerRow {
   id: string;
   ts: string;
   engineSessionId: string;
+  awbSessionId?: string;
   model: string | null;
   input: number;
   output: number;
@@ -100,16 +97,24 @@ export class SessionUsageMeter {
   private readonly calls = new Map<string, Tokens>();
   private pending = new Map<string, Tokens>();
   private pendingCost = 0;
+  private unwritten: UsageLedgerRow[] = [];
+  private bindingPending = false;
   private sinceResult = new Map<string, Tokens>();
   private baseline: Map<string, Tokens> | null;
   private baselineCost: number | null;
 
   constructor(
     private readonly write: (rows: UsageLedgerRow[]) => void,
-    opts: { cumulativeStartsAtZero: boolean },
+    private readonly opts: { cumulativeStartsAtZero: boolean; awbSessionId?: string },
   ) {
     this.baseline = opts.cumulativeStartsAtZero ? new Map() : null;
     this.baselineCost = opts.cumulativeStartsAtZero ? 0 : null;
+  }
+
+  bindSession(sessionId: string): void {
+    this.opts.awbSessionId = sessionId;
+    this.bindingPending = true;
+    this.flush();
   }
 
   /** 收到一条用户输入:之后的调用算新的一轮。 */
@@ -125,9 +130,11 @@ export class SessionUsageMeter {
       // 会话号变了(fork 出新会话):先把旧会话号名下攒的写掉,别记到新的头上。
       this.flush();
       this.engineSessionId = sid;
+      this.bindingPending = true;
     }
     if (m.type === 'assistant') this.observeCall(m);
     else if (m.type === 'result') this.observeResult(m);
+    if (this.bindingPending && this.opts.awbSessionId) this.flush();
   }
 
   flush(): void {
@@ -146,9 +153,20 @@ export class SessionUsageMeter {
       }
       rows[0].costUsd = this.pendingCost;
     }
+    if (this.bindingPending && this.opts.awbSessionId && rows.length === 0) {
+      rows.push({ id: randomUUID(), ts, engineSessionId: esid, model: null, ...ZERO, turnGroup });
+    }
+    this.unwritten.push(...rows.map((row) => ({ ...row,
+      ...(this.opts.awbSessionId ? { awbSessionId: this.opts.awbSessionId } : {}),
+    })));
     this.pending = new Map();
     this.pendingCost = 0;
-    if (rows.length > 0) this.write(rows);
+    this.bindingPending = false;
+    if (this.unwritten.length === 0) return;
+    try {
+      this.write(this.unwritten);
+      this.unwritten = [];
+    } catch { /* 保留原记录 id；部分追加成功后重试也能按 id 去重。 */ }
   }
 
   private observeCall(m: Record<string, unknown>): void {
@@ -216,5 +234,5 @@ export class SessionUsageMeter {
 
 /** 追加写记账文件。每次「打开-写-关」:节点改名轮转时正在写的这一行落进改名后的文件。 */
 export function appendUsageLedger(path: string, rows: UsageLedgerRow[]): void {
-  appendFileSync(path, rows.map((r) => JSON.stringify(r)).join('\n') + '\n', { mode: 0o600 });
+  appendFileSync(path, rows.map((r) => JSON.stringify(r)).join('\n') + '\n', { mode: 0o600, flush: true });
 }

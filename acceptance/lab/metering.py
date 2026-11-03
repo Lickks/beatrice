@@ -51,16 +51,14 @@ def _start_claude(me: Node, session_id: str, cwd: str, prompt: str) -> tuple[Cla
     )
     b.send_text(prompt)
     esid = _claude_engine_session_id(b)
-    me.must("usage_bind", {"session_id": session_id, "engine_session_id": esid})
     return b, esid
 
 
 def _start_codex(me: Node, session_id: str, cwd: str, prompt: str) -> tuple[CodexBridge, str]:
     b = CodexBridge(me.url, me.token)
     b.initialize()
-    b.thread_start(cwd=cwd, model=pick_cheap_model(me, "codex"), approval_policy="never", sandbox="danger-full-access")
+    b.thread_start(awb_session_id=session_id, cwd=cwd, model=pick_cheap_model(me, "codex"), approval_policy="never", sandbox="danger-full-access")
     assert b.thread_id, "thread/start 没给出 threadId"
-    me.must("usage_bind", {"session_id": session_id, "engine_session_id": b.thread_id})
     b.turn_start(prompt)
     return b, b.thread_id
 

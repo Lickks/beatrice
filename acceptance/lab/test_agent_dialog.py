@@ -246,20 +246,25 @@ def test_t03_resume_recalls_previous_turn(me: Node, workspace: str, engine: str)
 
 
 # =============================================================================
-# T-20 [快][双] —— 只登记引擎会话号、不发用量上报 → resume_id 已写入，能 resume 回来。
+# T-20 [快][双] —— 服务端自动记录引擎会话号 → resume_id 已写入，能 resume 回来。
 # =============================================================================
 
 
-def _resume_id_after_bind(me: Node, sid: str, engine_session_id: str) -> str:
-    me.must("usage_bind", {"session_id": sid, "engine_session_id": engine_session_id})
-    resume_id = me.must("session_get", {"session_id": sid}).get("resume_id")
-    assert resume_id == engine_session_id, f"usage_bind 后 resume_id 应是引擎会话号：{resume_id!r}"
+def _wait_resume_id(me: Node, sid: str, engine_session_id: str) -> str:
+    deadline = time.monotonic() + 90
+    resume_id = None
+    while time.monotonic() < deadline:
+        resume_id = me.must("session_get", {"session_id": sid}).get("resume_id")
+        if resume_id == engine_session_id:
+            break
+        time.sleep(2)
+    assert resume_id == engine_session_id, f"执行后 resume_id 应是引擎会话号：{resume_id!r}"
     return resume_id
 
 
 @pytest.mark.case("T-20")
 def test_t20_claude_resume_uses_bound_engine_session(me: Node, workspace: str) -> None:
-    from test_server_metering import _claude_engine_session_id
+    from metering import _claude_engine_session_id
 
     cwd = _cwd_for(me, workspace)
     sentinel = acc_name("t20").upper()
@@ -273,7 +278,7 @@ def test_t20_claude_resume_uses_bound_engine_session(me: Node, workspace: str) -
             b.start(session_id=sid, cwd=cwd, model=model, permission_mode="bypassPermissions",
                     extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN})
             b.send_text(f"Remember this reference code for later: {sentinel}. Reply with exactly OK and nothing else.")
-            resume_id = _resume_id_after_bind(me, sid, _claude_engine_session_id(b))
+            resume_id = _wait_resume_id(me, sid, _claude_engine_session_id(b))
             b.drain_turn(timeout=60.0)
             b.close_query()
             return resume_id
@@ -310,8 +315,8 @@ def test_t20_codex_resume_uses_bound_engine_session(me: Node, workspace: str) ->
         b = CodexBridge(me.url, me.token)
         try:
             b.initialize()
-            b.thread_start(cwd=cwd, model=model, approval_policy="never", sandbox="danger-full-access")
-            resume_id = _resume_id_after_bind(me, sid, b.thread_id)
+            b.thread_start(awb_session_id=sid, cwd=cwd, model=model, approval_policy="never", sandbox="danger-full-access")
+            resume_id = _wait_resume_id(me, sid, b.thread_id)
             b.turn_start(
                 f"Remember this reference code for later: {sentinel}. Reply with exactly OK and nothing else. "
                 "Do not run any commands."

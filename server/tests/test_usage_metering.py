@@ -107,13 +107,6 @@ def test_codex_subagent_thread_gets_its_own_row(store) -> None:
     assert len(_turns(store)) == 2
 
 
-def test_prune_drops_old_applied_keys(store) -> None:
-    op, sid = _setup(store, "claude")
-    store.ingest_metered_calls(op, [_call(sid, key="old")])
-    assert store.prune_meter_applied("2000-01-01T00:00:00+08:00") == 0
-    assert store.prune_meter_applied("2999-01-01T00:00:00+08:00") == 1
-
-
 def test_bind_rejects_placeholder_and_foreign_session(store) -> None:
     op, sid = _setup(store, "codex")
     with pytest.raises(ValueError):
@@ -142,13 +135,11 @@ def _rpc(store):
     return router
 
 
-@pytest.mark.parametrize(("engine", "engine_session_id"), [("claude", CLI_UUID), ("codex", THREAD)])
-def test_usage_bind_writes_resume_id(store, engine: str, engine_session_id: str) -> None:
-    # 第一轮中途断掉时，冷启动也能拿到 usage_bind 写入的引擎会话号。
-    op, sid = _setup(store, engine)
-    ctx = AuthContext(kind="operator", operator=op)
-    _rpc(store).usage_bind(ctx, {"session_id": sid, "engine_session_id": engine_session_id})
-    assert store.get_session(op, sid)["resume_id"] == engine_session_id
+def _bind(store, op, sid, native, engine=None):
+    engine = engine or store.get_session(op, sid)["engine"]
+    store.prepare_usage_session(op, sid, engine)
+    store.bind_usage_session(op, sid, native, engine=engine)
+    store.sync_session_resume(op, sid, engine, native)
 
 
 # -- 记录文件 ------------------------------------------------------------------
@@ -324,7 +315,7 @@ def test_idle_operators_are_only_scanned_in_the_full_pass(store, tmp_path: Path)
 def test_set_session_engine_rewrites_row_and_clears_resume(store) -> None:
     op, sid = _setup(store, "codex")
     ctx = AuthContext(kind="operator", operator=op)
-    _rpc(store).usage_bind(ctx, {"session_id": sid, "engine_session_id": THREAD})
+    _bind(store, op, sid, THREAD)
     assert store.get_session(op, sid)["resume_id"] == THREAD
 
     out = _rpc(store).session_set_engine(ctx, {"session_id": sid, "engine": "claude"})
@@ -338,7 +329,7 @@ def test_set_session_engine_rewrites_row_and_clears_resume(store) -> None:
 def test_set_session_engine_is_noop_when_unchanged(store) -> None:
     op, sid = _setup(store, "claude")
     ctx = AuthContext(kind="operator", operator=op)
-    _rpc(store).usage_bind(ctx, {"session_id": sid, "engine_session_id": CLI_UUID})
+    _bind(store, op, sid, CLI_UUID)
     out = _rpc(store).session_set_engine(ctx, {"session_id": sid, "engine": "claude"})
     assert out["updated"] is False
     assert store.get_session(op, sid)["resume_id"] == CLI_UUID
@@ -357,42 +348,14 @@ def test_set_session_engine_rejects_missing_and_unknown_engine(store) -> None:
         _rpc(store).session_set_engine(ctx, {"session_id": "sess_nope", "engine": "claude"})
 
 
-def test_usage_bind_reconciles_stale_engine_and_resumes_metering(store) -> None:
-    """会话行停在旧引擎、实际跑新引擎：usage_bind 按实际引擎自愈，节点重新记得上账。
-
-    复现的就是线上那条：会话按没有可用模型的引擎建了行，用户切到另一个引擎再发消息。
-    不自愈时绑定落成 (codex, Claude 的 uuid)，节点按 (claude, uuid) 永远查不到、挂到
-    TTL 过期后丢弃，额度完全不动。
-    """
-    op, sid = _setup(store, "codex")
-    router = _rpc(store)
-    ctx = AuthContext(kind="operator", operator=op)
-
-    router.usage_bind(ctx, {"session_id": sid, "engine_session_id": CLI_UUID, "agent": "claude-code"})
-
-    # 会话行被校正，绑定也落在新引擎下，节点这才认得出来。
-    assert store.get_session(op, sid)["engine"] == "claude"
-    assert store.metered_session_ids(op.id, {("claude", CLI_UUID)}) == {("claude", CLI_UUID): sid}
-
-
-def test_usage_bind_without_agent_keeps_session_engine(store) -> None:
-    """旧客户端不带 agent：不猜引擎，行为与从前一致（会话行、绑定都不动）。"""
-    op, sid = _setup(store, "codex")
-    router = _rpc(store)
-    ctx = AuthContext(kind="operator", operator=op)
-    router.usage_bind(ctx, {"session_id": sid, "engine_session_id": THREAD})
-    assert store.get_session(op, sid)["engine"] == "codex"
-    assert store.metered_session_ids(op.id, {("codex", THREAD)}) == {("codex", THREAD): sid}
-
-
-def test_usage_bind_ignores_unknown_agent(store) -> None:
-    """引擎名拼错 / 不认识：不猜、不改，保持现状。"""
-    op, sid = _setup(store, "codex")
-    _rpc(store).usage_bind(
-        AuthContext(kind="operator", operator=op),
-        {"session_id": sid, "engine_session_id": THREAD, "agent": "cODEX"},
-    )
-    assert store.get_session(op, sid)["engine"] == "codex"
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_execution_context_validates_operator_and_reconciles_engine(store, engine):
+    op, sid = _setup(store, "codex" if engine == "claude" else "claude")
+    other = store.create_operator("other", "Other")
+    with pytest.raises(ValueError):
+        store.prepare_usage_session(other, sid, engine)
+    _bind(store, op, sid, CLI_UUID if engine == "claude" else THREAD, engine)
+    assert store.get_session(op, sid)["engine"] == engine
 
 
 def test_switch_then_bind_resumes_metering(store) -> None:
@@ -400,23 +363,24 @@ def test_switch_then_bind_resumes_metering(store) -> None:
     op, sid = _setup(store, "codex")
     ctx = AuthContext(kind="operator", operator=op)
     _rpc(store).session_set_engine(ctx, {"session_id": sid, "engine": "claude"})
-    _rpc(store).usage_bind(ctx, {"session_id": sid, "engine_session_id": CLI_UUID})
+    _bind(store, op, sid, CLI_UUID)
     assert store.metered_session_ids(op.id, {("claude", CLI_UUID)}) == {("claude", CLI_UUID): sid}
     assert store.ingest_metered_calls(op, [_call(sid)]) == (1, 105)
     assert _turns(store)[0].session_id == sid
 
 
 @pytest.mark.parametrize("bound", [False, True])
-def test_client_token_report_rpc_is_unavailable(store, bound: bool) -> None:
+@pytest.mark.parametrize("method", ["usage_report", "usage_bind"])
+def test_client_token_report_rpc_is_unavailable(store, bound: bool, method: str) -> None:
     from awb_node.rpc import RpcError, RpcRouter
 
     op, sid = _setup(store, "claude")
     router = RpcRouter(store)
     ctx = AuthContext(kind="operator", operator=op)
     if bound:
-        router.dispatch(ctx, "usage_bind", {"session_id": sid, "engine_session_id": CLI_UUID})
+        _bind(store, op, sid, CLI_UUID)
     with pytest.raises(RpcError, match="unknown method") as exc:
-        router.dispatch(ctx, "usage_report", {"session_id": sid, "usage": {"input_tokens": 999}})
+        router.dispatch(ctx, method, {"session_id": sid, "usage": {"input_tokens": 999}})
     assert exc.value.code == "unknown_method"
     assert _turns(store) == []
 
@@ -443,9 +407,7 @@ def test_collaboration_lead_and_workers_are_metered_once(store, engine: str, wor
         for i, role in enumerate(("lead", "worker-1", "worker-2"), 1):
             sid = store.create_session(op, ws, title=role, engine=engine)["id"]
             esid = f"{i:08d}-2222-3333-4444-555555555555"
-            _rpc(store).usage_bind(AuthContext(kind="operator", operator=op), {
-                "session_id": sid, "engine_session_id": esid,
-            })
+            _bind(store, op, sid, esid)
             pairs.append((engine, esid))
             if engine == "claude":
                 row = {**_claude_line(f"call-{i}", i * 10), "engineSessionId": esid, "ts": now}
@@ -494,11 +456,7 @@ def test_team_completion_does_not_repeat_node_metered_tokens(store, engine: str,
     from awb_node.team.runner import TeamRunner
 
     op, sid = _setup(store, engine)
-    assert store.session_is_metered(op.id, sid) is False
-    _rpc(store).usage_bind(AuthContext(kind="operator", operator=op), {
-        "session_id": sid, "engine_session_id": esid,
-    })
-    assert store.session_is_metered(op.id, sid) is True
+    _bind(store, op, sid, esid)
     store.ingest_metered_calls(op, [_call(sid, engine=engine, esid=esid)])
     runner = TeamRunner.__new__(TeamRunner)
     runner.store = store
@@ -508,3 +466,189 @@ def test_team_completion_does_not_repeat_node_metered_tokens(store, engine: str,
     assert len(turns) == 1
     assert (turns[0].input_tokens, turns[0].output_tokens) == (100, 5)
     assert store.get_session(op, sid)["resume_id"] == esid
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+@pytest.mark.parametrize("failure", ["unbound", "lookup", "commit", "ack"])
+def test_pending_usage_survives_restart_and_long_outage(store, monkeypatch, engine, failure):
+    import time
+    from awb_node import usage_meter as mod
+
+    op, sid = _setup(store, engine)
+    root = Path(op.personal_root)
+    home, ledger = root / "home" / "codex-home", root / "state" / "ccmgr"
+    path = (ledger / "usage-ledger.1.ingest" if engine == "claude" else
+            home / "sessions" / f"rollout-x-{THREAD}.jsonl")
+    _write(path, [_claude_line("durable", 10)] if engine == "claude" else _rollout_lines())
+    def meter():
+        return UsageMeter(store, codex_home=lambda _: home, ccmgr_dir=lambda _: ledger,
+                          live_operator_ids=lambda: [op.id])
+    if failure != "unbound":
+        store.bind_usage_session(op, sid, CLI_UUID if engine == "claude" else THREAD)
+    real_ingest = store.ingest_metered_calls
+    def unavailable(*args):
+        raise RuntimeError("database unavailable")
+    with monkeypatch.context() as patch:
+        if failure == "lookup":
+            patch.setattr(store, "metered_session_ids", unavailable)
+        elif failure == "commit":
+            patch.setattr(store, "ingest_metered_calls", unavailable)
+        elif failure == "ack":
+            def commit_then_fail(*args):
+                real_ingest(*args)
+                raise RuntimeError("lost acknowledgement")
+            patch.setattr(store, "ingest_metered_calls", commit_then_fail)
+        meter().scan_once()
+    store.bind_usage_session(op, sid, CLI_UUID if engine == "claude" else THREAD)
+    time_now = time.time()
+    monkeypatch.setattr(mod.time, "time", lambda: time_now + 10 * 86400)
+    recovered = meter()
+    recovered.scan_once()
+    recovered.scan_once()
+    rows = _turns(store)
+    assert len(rows) == 1
+    assert sum(r.input_tokens + r.output_tokens + r.cache_read_tokens + r.cache_creation_tokens
+               for r in rows) == (11 if engine == "claude" else 1050)
+    assert meter().scan_once()["recorded"] == 0
+
+
+def test_claude_ledger_recovers_server_binding_without_desktop(store):
+    op, sid = _setup(store, "claude")
+    root = Path(op.personal_root)
+    ledger = root / "state" / "ccmgr"
+    row = {**_claude_line("server-owned", 10), "awbSessionId": sid}
+    _write(ledger / "usage-ledger.1.ingest", [row])
+    meter = UsageMeter(store, codex_home=lambda _: root / "none", ccmgr_dir=lambda _: ledger,
+                       live_operator_ids=lambda: [])
+    assert meter.scan_once()["recorded"] == 1
+    assert store.get_session(op, sid)["resume_id"] == CLI_UUID
+    assert _turns(store)[0].session_id == sid
+
+
+def test_codex_context_binds_each_multiplexed_thread_before_turn(store):
+    from awb_node.session.usage_context import CodexUsageContext
+    op, lead = _setup(store, "codex")
+    worker = store.create_session(op, store.get_workspace(op, "default"), title="worker", engine="codex")["id"]
+    bridge = CodexUsageContext(store, op)
+    for request, sid in [(1, lead), ("1", worker)]:
+        frame = {"id": request, "method": "thread/start", "params": {"awbSessionId": sid}}
+        bridge.prepare(frame)
+        assert "awbSessionId" not in frame["params"]
+    # Responses can arrive in the reverse order, with distinct string and numeric ids.
+    worker_thread = "22222222-2222-3333-4444-555555555555"
+    bridge.observe({"id": "1", "result": {"thread": {"id": worker_thread}}})
+    bridge.observe({"id": 1, "result": {"thread": {"id": THREAD}}})
+    assert store.metered_session_ids(op.id, [("codex", THREAD), ("codex", worker_thread)]) == {
+        ("codex", THREAD): lead, ("codex", worker_thread): worker}
+    for native in (THREAD, worker_thread):
+        bridge.prepare({"method": "turn/start", "params": {"threadId": native}})
+    with pytest.raises(ValueError):
+        bridge.prepare({"id": 2, "method": "turn/start", "params": {"threadId": "unbound"}})
+    with pytest.raises(ValueError):
+        bridge.prepare({"id": 3, "method": "thread/start", "params": {}})
+    other = store.create_operator("outsider", "Outsider")
+    with pytest.raises(ValueError):
+        CodexUsageContext(store, other).prepare({"id": 4, "method": "thread/start", "params": {"awbSessionId": lead}})
+
+
+def test_claude_context_requires_account_session_before_send_and_reattach(store):
+    from awb_node.session.usage_context import ClaudeUsageContext
+    op, sid = _setup(store, "claude")
+    bridge = ClaudeUsageContext(store, op)
+    send = {"method": "query/send", "params": {"sessionId": "local-worker"}}
+    with pytest.raises(ValueError):
+        bridge.prepare(send)
+    frame = {"method": "query/start", "params": {"sessionId": "local-worker", "awbSessionId": sid}}
+    bridge.prepare(frame)
+    bridge.prepare(send)
+    reconnect = ClaudeUsageContext(store, op, sid)
+    attach = {"method": "session/attach", "params": {"sessionId": "local-worker"}}
+    reconnect.prepare(attach)
+    assert attach["params"]["awbSessionId"] == sid
+    reconnect.prepare(send)
+
+
+def test_late_old_engine_ledger_does_not_overwrite_new_resume_id(store):
+    op, sid = _setup(store, "claude")
+    _bind(store, op, sid, THREAD, "codex")
+    store.bind_usage_session(op, sid, CLI_UUID, engine="claude")
+    store.sync_session_resume(op, sid, "claude", CLI_UUID)
+    assert store.get_session(op, sid)["resume_id"] == THREAD
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+@pytest.mark.parametrize("failed_checkpoint", [1, 2])
+def test_checkpoint_failure_never_discards_usage(store, monkeypatch, engine, failed_checkpoint):
+    import time
+    from awb_node import usage_meter as mod
+
+    op, sid = _setup(store, engine)
+    root = Path(op.personal_root)
+    home, ledger = root / "home" / "codex-home", root / "state" / "ccmgr"
+    def meter():
+        return UsageMeter(store, codex_home=lambda _: home, ccmgr_dir=lambda _: ledger,
+                          live_operator_ids=lambda: [op.id])
+    collector = meter()
+    collector.scan_once()
+    store.bind_usage_session(op, sid, CLI_UUID if engine == "claude" else THREAD)
+    path = (ledger / "usage-ledger.1.ingest" if engine == "claude" else
+            home / "sessions" / f"rollout-x-{THREAD}.jsonl")
+    _write(path, [_claude_line("checkpoint", 10)] if engine == "claude" else _rollout_lines())
+    real_checkpoint = collector._checkpoint
+    attempts = 0
+    def fail_checkpoint(*args):
+        nonlocal attempts
+        attempts += 1
+        if attempts == failed_checkpoint:
+            raise OSError("disk unavailable")
+        real_checkpoint(*args)
+    collector._checkpoint = fail_checkpoint
+    collector.scan_once()
+    if failed_checkpoint == 1:
+        assert path.exists()
+        assert not _turns(store)
+    else:
+        assert len(_turns(store)) == 1
+    now = time.time()
+    monkeypatch.setattr(mod.time, "time", lambda: now + 10 * 86400)
+    assert meter().scan_once()["recorded"] == (1 if failed_checkpoint == 1 else 0)
+    assert meter().scan_once()["recorded"] == 0
+    assert sum(r.input_tokens + r.output_tokens + r.cache_read_tokens + r.cache_creation_tokens
+               for r in _turns(store)) == (11 if engine == "claude" else 1050)
+
+
+def test_missing_claude_session_does_not_block_other_usage(store):
+    op, sid = _setup(store, "claude")
+    root = Path(op.personal_root)
+    ledger = root / "state" / "ccmgr"
+    _write(ledger / "usage-ledger.1.ingest", [
+        {**_claude_line("orphan", 10), "awbSessionId": "sess_missing"},
+        {**_claude_line("valid", 20), "awbSessionId": sid,
+         "engineSessionId": "22222222-2222-3333-4444-555555555555"},
+    ])
+    meter = UsageMeter(store, codex_home=lambda _: root / "none", ccmgr_dir=lambda _: ledger,
+                       live_operator_ids=lambda: [])
+    assert meter.scan_once() == {"recorded": 1, "pending": 1}
+    assert sum(r.input_tokens + r.output_tokens for r in _turns(store)) == 21
+    assert meter.scan_once() == {"recorded": 0, "pending": 1}
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+def test_claude_bridge_establishes_context_before_forwarding(store, monkeypatch, allowed):
+    from dataclasses import replace
+    from test_ccmgr import _run_bridge
+
+    op, sid = _setup(store, "claude")
+    op = replace(op, personal_root="/data/operators/alice")
+    frame = {"type": "request", "id": 1, "method": "query/start", "params": {
+        "sessionId": "worker", "cwd": "/data/operators/alice/workspaces/default",
+        "model": "claude-opus-5-5", "env": {}}}
+    forwarded, replies = _run_bridge(monkeypatch,
+        [{"type": "websocket.receive", "bytes": (json.dumps(frame) + "\n").encode()}],
+        operator=op, store=store, session_id=sid if allowed else None)
+    if allowed:
+        assert json.loads(forwarded)["params"]["awbSessionId"] == sid
+        assert not replies
+    else:
+        assert not forwarded
+        assert json.loads(replies[0])["error"]["code"] == "INVALID_PARAMS"

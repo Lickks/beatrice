@@ -15,7 +15,7 @@
 -- 说明
 --   CREATE TABLE IF NOT EXISTS，重复跑不会报错。
 --   Node 应用启动时也会自动建这张表，本脚本用于 DBA 自行控制变更的现场。
---   执行前请备份；回滚 = 删掉 usage_bindings（之后会话回到桌面上报记账）。
+--   执行前请备份。
 --
 -- 校验
 --   SELECT version FROM schema_meta WHERE component = 'execution-node';   -- 应返回 8

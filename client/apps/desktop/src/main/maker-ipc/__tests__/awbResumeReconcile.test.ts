@@ -3,7 +3,7 @@
  *
  * AWB-backed 会话的本地 `sessions.sdk_session_id` 会被写成 `awb:<serverSessionId>`
  * 绑定(attach 每次 send 都写),真正的 Claude `--resume` uuid 只在 Server 的
- * `sessions.resume_id` 上(引擎会话号一出来由 usage_bind 写入)。所以这一列停在绑定上时,
+ * `sessions.resume_id` 上(执行节点记录引擎会话号时写入)。所以这一列停在绑定上时,
  * resume 只能回 Server 取 —— 本地那行 claudeResumeSessionId 必然过滤成 undefined。
  *
  * 这里钉的是「按什么判要不要回 Server 取」:必须是 isAwbBackedSession,不能是

@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { SessionRegistry, type SdkQueryFactory, type SdkQueryLike } from '../src/session-registry.js';
 import { SessionUsageMeter, type UsageLedgerRow } from '../src/usage-meter.js';
@@ -120,18 +120,45 @@ describe('SessionRegistry 记账文件', () => {
     };
     try {
       const registry = new SessionRegistry({ sdkQueryFactory: factory, usageLedgerPath: ledger });
-      registry.create({ sessionId: 's1', cwd: dir, model: 'claude-opus-5-5', env: {} });
+      registry.create({ sessionId: 's1', awbSessionId: 'sess-detached', cwd: dir, model: 'claude-opus-5-5', env: {} });
       registry.sendMessage('s1', { type: 'user', message: { role: 'user', content: 'hi' } });
-      let text = '';
-      for (let i = 0; i < 50 && !text; i++) {
-        await new Promise((r) => setTimeout(r, 10));
-        text = await readFile(ledger, 'utf8').catch(() => '');
-      }
-      const rows = text.trim().split('\n').map((l) => JSON.parse(l) as UsageLedgerRow);
-      expect(rows).toHaveLength(1);
-      expect(rows[0]).toMatchObject({ engineSessionId: SID, input: 3, output: 7 });
+      await vi.waitFor(async () => {
+        const text = await readFile(ledger, 'utf8');
+        const rows = text.trim().split('\n').map((l) => JSON.parse(l) as UsageLedgerRow);
+        expect(rows).toHaveLength(2);
+        expect(rows[0]).toMatchObject({ awbSessionId: 'sess-detached', engineSessionId: SID, input: 0, output: 0 });
+        expect(rows[1]).toMatchObject({ awbSessionId: 'sess-detached', engineSessionId: SID, input: 3, output: 7 });
+      });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });
+});
+
+
+it('writes validated session context on init before any desktop observes usage', () => {
+  const rows: UsageLedgerRow[] = [];
+  const m = new SessionUsageMeter((r) => rows.push(...r), { cumulativeStartsAtZero: true, awbSessionId: 'sess-worker' });
+  m.observe({ type: 'system', subtype: 'init', session_id: SID });
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ awbSessionId: 'sess-worker', engineSessionId: SID, input: 0, output: 0 });
+  m.observe(assistant('call', { input_tokens: 10, output_tokens: 3 }));
+  m.flush();
+  expect(rows[1]).toMatchObject({ awbSessionId: 'sess-worker', input: 10, output: 3 });
+});
+
+it('retries a failed append with the same record ids and retains new deltas', () => {
+  const attempts: UsageLedgerRow[][] = [];
+  const m = new SessionUsageMeter((r) => {
+    attempts.push([...r]);
+    if (attempts.length === 1) throw new Error('disk unavailable');
+  }, { cumulativeStartsAtZero: true });
+  m.observe(assistant('call-1', { input_tokens: 10 }));
+  m.flush();
+  m.observe(assistant('call-2', { input_tokens: 4 }));
+  m.flush();
+  expect(attempts[1][0]).toEqual(attempts[0][0]);
+  expect(sum(attempts[1], 'input')).toBe(14);
+  m.flush();
+  expect(attempts).toHaveLength(2);
 });

@@ -22,6 +22,7 @@
  * 硬连接式：没有「环境不满足就跳过」的分支；任何一步不成立都非零退出。
  */
 
+import { createExecutionSession } from './awb_execution_session.mjs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,6 +37,8 @@ if (!serverUrl || !token || !cwd) {
   console.error('usage: smoke_awb_codex_turn.mjs <server-url> <access-token> <cwd> [model]');
   process.exit(2);
 }
+
+const awbSessionId = await createExecutionSession(serverUrl, token, cwd, 'codex');
 
 const SENTINEL = `BEATRICE-CODEX-TURN-${Date.now()}`;
 const PROBE_FILE = 'beatrice-codex-smoke.txt';
@@ -134,6 +137,7 @@ function handle(frame) {
     }
     console.log('INITIALIZE_OK', JSON.stringify({ codexHome: home }));
     send(2, 'thread/start', {
+      awbSessionId,
       cwd,
       ...(modelArg ? { model: modelArg } : {}),
       approvalPolicy: 'never',

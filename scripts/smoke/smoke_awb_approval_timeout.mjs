@@ -18,6 +18,7 @@
  * 硬连接式：任何一步不成立都非零退出。
  */
 
+import { createExecutionSession } from './awb_execution_session.mjs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +44,8 @@ if (!Number.isFinite(waitSec) || waitSec <= 0) {
   console.error('SMOKE_FAIL --wait must be a positive number of seconds');
   process.exit(2);
 }
+
+const awbSessionId = await createExecutionSession(serverUrl, token, cwd, 'claude');
 
 /** 旧行为的上限：审批在 120s（daemon RPC 超时）就会被 deny 掉。 */
 const OLD_TIMEOUT_MS = 120_000;
@@ -208,6 +211,7 @@ async function main() {
 
   const sessionId = `smoke-approval-${Date.now()}`;
   const start = await request('query/start', {
+    awbSessionId,
     sessionId,
     cwd,
     model: process.env.AWB_SMOKE_MODEL || 'deepseek-v4-flash',

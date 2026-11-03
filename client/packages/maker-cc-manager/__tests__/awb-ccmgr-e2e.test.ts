@@ -90,7 +90,6 @@ describe('AWB cc-mgr real turn (original path, E2E)', () => {
         client,
         sessionId,
         startParams: {
-          sessionId,
           cwd,
           model,
           env: {},

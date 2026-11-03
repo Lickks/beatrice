@@ -1414,7 +1414,7 @@ describe('节点记忆 bundle 的坐标注入', () => {
     expect(injected.beatrice_memory.env).toMatchObject({
       CC_MGR_SOCK: '/run/awb/op-7.sock',
       CC_MGR_SESSION_ID: 's1',
-      HOME: process.env.HOME,
+      ...(process.env.HOME ? { HOME: process.env.HOME } : {}),
     });
   });
 

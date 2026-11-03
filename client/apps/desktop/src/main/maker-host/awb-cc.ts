@@ -44,6 +44,8 @@ import {
   type QueryStartParams,
 } from '@cindy/maker-cc-manager';
 
+import { ensureAwbServerSession } from '../awb/chatTransport.js';
+
 import { resolveMemoryScopeKey } from '@cindy/maker-core';
 
 import { createLogger } from '../logger.js';
@@ -625,6 +627,7 @@ export async function openAwbCcQueryFactory(opts: {
   await bindSshSessionTarget(sessionId, cwd);
   const startParamsForDaemon: QueryStartParams = {
     ...(startParams as unknown as QueryStartParams),
+    awbSessionId: await ensureAwbServerSession(sessionId, cwd, 'claude'),
     cwd: realCwd,
     env: safeEnv,
     ...(modelForDaemon ? { model: modelForDaemon } : {}),

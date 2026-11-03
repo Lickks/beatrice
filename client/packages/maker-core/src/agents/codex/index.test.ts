@@ -31799,6 +31799,7 @@ describe('CodexAgent AWB-backed sessions', () => {
     const params = threadStartParams(createdTransports[0]);
     expect(params.config).toMatchObject({
       'mcp_servers.beatrice_ssh.command': 'node',
+      beatrice_client_session_id: 'session-awb-no-desktop-auth',
     });
     expect(params.developerInstructions).toContain('项目文件在远程主机上');
 
@@ -32136,7 +32137,7 @@ describe('Codex native model context overrides', () => {
       return request?.params?.config;
     };
     let handle = await agent.startSession(options);
-    expect(lastLifecycleConfig()).toMatchObject({ model_context_window: 100_000, model_auto_compact_token_limit: 90_000 });
+    expect(lastLifecycleConfig()).toMatchObject({ model_context_window: 100_000, model_auto_compact_token_limit: 90_000, beatrice_client_session_id: options.sessionId });
     await handle.close();
     expect(transport.closed).toBe(false);
     budget = null;

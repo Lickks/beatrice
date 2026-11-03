@@ -1,16 +1,7 @@
 """节点自己记账：引擎会话绑定 + 按 10 分钟累加入账。
 
-桌面只在一轮收尾时上报用量，桌面不在场（关机、重启、断网）、一轮迟迟不结束（goal、
-后台子 agent）时用量就晚到或丢掉。节点改为直接读引擎自己的调用记录入账（见
-``awb_node.usage_meter``），这里提供三件事：
-
-* **绑定**：引擎会话号（Claude CLI session uuid / Codex 根 threadId）归属哪条 Server
-  会话。桌面一拿到引擎会话号就经 ``usage_bind`` 登记；节点只按引擎调用记录记账。
-* **累加入账**：同一个「引擎会话 + 线程 + 轮次 + 模型 + 10 分钟」只占 turns 一行，
-  后到的用量累加进去——行数和以前一轮一报在同一个量级，长轮也只每 10 分钟多一行。
-  Codex 子 agent 是单独的线程，单独一行。
-* **去重**：每笔调用记录的键先查 ``usage_meter_applied``，入过账的跳过；新键和累加
-  在同一个事务里提交。节点重启重读、记账文件重导都不会重复记。
+执行节点在引擎执行入口确认会话归属，直接读取引擎调用记录入账。
+调用记录键与用量累加在同一个事务里提交，去重键持续保留以支持长时间故障后的重放。
 """
 
 from __future__ import annotations
@@ -20,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Iterable
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from awb_common.engine.engine_auth import get_mode
@@ -77,22 +68,30 @@ def _chunks(items: list[str]) -> Iterable[list[str]]:
 
 
 class UsageMeteringMixin:
+    def prepare_usage_session(self, operator: Operator, session_id: str, engine: str) -> None:
+        """执行入口以认证账号确认会话，并校正实际执行引擎。"""
+        session = self.get_session(operator, session_id)
+        if not session:
+            raise ValueError("execution session not found for operator")
+        if session.get("engine") != engine:
+            self.set_session_engine(operator, session_id, engine)
+
     def bind_usage_session(
-        self, operator: Operator, session_id: str, engine_session_id: Any
+        self, operator: Operator, session_id: str, engine_session_id: Any, *, engine: str | None = None
     ) -> dict[str, Any]:
-        """把引擎会话号绑到 operator 名下的会话行；引擎以会话行为准。
+        """把引擎会话号绑到 operator 名下的会话行；可显式指定产生记录的引擎。
 
         同一个引擎会话号改绑到另一条会话时以最后一次为准（桌面重建了 Server 会话）。
         """
         sess = self.get_session(operator, session_id)
         if not sess:
-            raise ValueError(f"usage_bind: session {session_id!r} not found for operator {operator.name!r}")
-        engine = str(sess.get("engine") or "").strip()
+            raise ValueError(f"usage session: session {session_id!r} not found for operator {operator.name!r}")
+        engine = engine or str(sess.get("engine") or "").strip()
         if not engine:
-            raise ValueError(f"usage_bind: session {session_id!r} has no engine")
+            raise ValueError(f"usage session: session {session_id!r} has no engine")
         esid = _normalize_engine_session_id(engine, engine_session_id)
         if not esid:
-            raise ValueError(f"usage_bind: engine_session_id {engine_session_id!r} is not a real {engine} session id")
+            raise ValueError(f"usage session: engine_session_id {engine_session_id!r} is not a real {engine} session id")
         key = {"operator_id": operator.id, "engine": engine, "engine_session_id": esid}
         try:
             with self._session() as s:
@@ -129,20 +128,6 @@ class UsageMeteringMixin:
                     if (engine, esid) in wanted:
                         out[(engine, esid)] = sid
         return out
-
-    def session_is_metered(self, operator_id: str, session_id: str) -> bool:
-        with self._session() as s:
-            return (
-                s.execute(
-                    select(UsageBindingRow.session_id)
-                    .where(
-                        UsageBindingRow.operator_id == operator_id,
-                        UsageBindingRow.session_id == session_id,
-                    )
-                    .limit(1)
-                ).first()
-                is not None
-            )
 
     def ingest_metered_calls(self, operator: Operator, calls: list[MeteredCall]) -> tuple[int, int]:
         """把一批调用累加进 turns，入过账的跳过。
@@ -232,10 +217,3 @@ class UsageMeteringMixin:
                     row.total_cost_usd = float(row.total_cost_usd or 0.0) + b["total_cost_usd"]
                 row.finished_at = max(str(row.finished_at or ""), b["finished_at"])
         return len(fresh), added
-
-    def prune_meter_applied(self, before: str) -> int:
-        """清掉早于 ``before`` 的去重键（超过节点回看窗口，不会再被重读）。"""
-        with self._session() as s:
-            return int(
-                s.execute(delete(UsageMeterAppliedRow).where(UsageMeterAppliedRow.created_at < before)).rowcount or 0
-            )

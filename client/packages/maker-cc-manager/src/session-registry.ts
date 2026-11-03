@@ -191,6 +191,7 @@ export type SdkQueryFactory = (opts: SdkQueryFactoryOptions) => SdkQueryLike;
 
 export interface CreateSessionOptions {
   sessionId: string;
+  awbSessionId?: string;
   cwd: string;
   model: string;
   env: Record<string, string>;
@@ -840,6 +841,7 @@ export class SessionRegistry {
       usageMeter: this.usageLedgerPath
         ? new SessionUsageMeter((rows) => this.writeUsage(rows), {
             cumulativeStartsAtZero: !opts.resumeSdkSessionId,
+            awbSessionId: opts.awbSessionId,
           })
         : null,
       backgroundTasks: new Set(),
@@ -1139,7 +1141,7 @@ export class SessionRegistry {
   attach(
     sessionId: string,
     notify: AttachedNotify,
-    opts: { sinceSeq?: number } = {},
+    opts: { sinceSeq?: number; awbSessionId?: string } = {},
   ): {
     currentSeq: number;
     alive: boolean;
@@ -1149,6 +1151,7 @@ export class SessionRegistry {
     contextUsage?: ContextUsageSnapshot;
   } {
     const s = this.get(sessionId);
+    if (opts.awbSessionId) s.usageMeter?.bindSession(opts.awbSessionId);
     if (s.attachedNotify && s.attachedNotify !== notify) {
       const replacedNotify = s.attachedNotify;
       // Switch to new client first, then notify the old one (avoid race).
@@ -1331,6 +1334,7 @@ export class SessionRegistry {
         rows: rows.length,
         error: (err as Error).message,
       });
+      throw err;
     }
   }
 

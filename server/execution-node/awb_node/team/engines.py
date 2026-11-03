@@ -61,6 +61,7 @@ class TurnRequest:
     #: name -> {"command", "args", "env"}（stdio）或 {"type": "http"|"sse", "url", "headers"}（远程）
     mcp_servers: dict[str, dict[str, Any]]
     resume_id: str | None = None
+    awb_session_id: str | None = None
     effort: str = ""
     #: Claude 的 SDK 额外选项（如 pathToClaudeCodeExecutable）
     extra_options: dict[str, Any] = field(default_factory=dict)
@@ -514,6 +515,7 @@ class ClaudeTurn(NativeConversation):
         }
         params: dict[str, Any] = {
             "sessionId": self.req.session_key,
+            **({"awbSessionId": self.req.awb_session_id} if self.req.awb_session_id else {}),
             "cwd": self.req.cwd,
             "model": self.req.model,
             "env": dict(self.req.env),

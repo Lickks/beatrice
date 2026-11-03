@@ -1,6 +1,6 @@
 """账号额度用完时 Server 叫停正在跑的 agent：T-19 [双][临时号]。
 
-临时号的 5 小时额度设成 1000 tokens，会话像桌面一样登记引擎会话号（节点按调用记账），
+临时号的 5 小时额度设成 1000 tokens，执行入口确认会话归属，节点按调用记账，
 开一轮要跑好几分钟的活。第一次模型调用就会超额：
 节点入账（10 秒一轮，Claude daemon 20 秒落一次账）后叫停这一轮，并在流里留一条带
 重置时刻的额度错误——桌面据此显示提示、额度恢复后自动续跑。
@@ -51,7 +51,6 @@ def test_t19_claude_turn_stopped_when_quota_runs_out(cp, tmp_account) -> None:
         b.start(session_id=sid, cwd=cwd, model=pick_cheap_model(node, "claude-code"),
                 permission_mode="bypassPermissions", extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN})
         b.send_text(LONG_TASK)
-        node.must("usage_bind", {"session_id": sid, "engine_session_id": _claude_engine_session_id(b)})
         started = time.monotonic()
         turn = b.drain_turn(timeout=STOP_WAIT)
         took = time.monotonic() - started
@@ -77,9 +76,8 @@ def test_t19_codex_turn_stopped_when_quota_runs_out(cp, tmp_account) -> None:
     b = CodexBridge(node.url, node.token)
     try:
         b.initialize()
-        b.thread_start(cwd=cwd, model=pick_cheap_model(node, "codex"), approval_policy="never",
+        b.thread_start(awb_session_id=sid, cwd=cwd, model=pick_cheap_model(node, "codex"), approval_policy="never",
                        sandbox="danger-full-access")
-        node.must("usage_bind", {"session_id": sid, "engine_session_id": b.thread_id})
         b.turn_start(LONG_TASK)
         deadline = time.monotonic() + STOP_WAIT
         stop_error: dict | None = None

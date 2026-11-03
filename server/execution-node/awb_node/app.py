@@ -1191,6 +1191,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 await ccmgr.bridge_websocket(
                     websocket,
                     operator,
+                    store=store,
+                    usage_session_id=websocket.query_params.get("session_id"),
                     send_gate=send_gate,
                     on_refusal=on_refusal,
                     # Codex 会话只借这条连接转发桌面 MCP，不依赖 Claude 的凭证和升级状态。
@@ -1248,6 +1250,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 await codex_host.bridge_websocket(
                     websocket,
                     operator,
+                    store=store,
                     send_gate=send_gate,
                     on_refusal=on_refusal,
                 )

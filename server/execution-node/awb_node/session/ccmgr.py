@@ -843,6 +843,8 @@ class CcMgrHost:
         websocket: WebSocket,
         operator: Operator,
         *,
+        store: Any = None,
+        usage_session_id: str | None = None,
         send_gate: Callable[[], Awaitable[str | None]] | None = None,
         on_refusal: Callable[[dict[str, str]], Awaitable[None]] | None = None,
         for_claude: bool = True,
@@ -864,6 +866,10 @@ class CcMgrHost:
         拦下来、原地回一个 JSON-RPC error，不转发给 daemon——审批回包、中断这些
         不烧 token 的请求一律直接放行。
         """
+        from awb_node.session.usage_context import ClaudeUsageContext
+
+        usage_context = ClaudeUsageContext(store, operator, usage_session_id) if store is not None else None
+
         # Accept first so spawn failures become a WS close, not HTTP 500
         # "ASGI callable returned without completing handshake".
         await websocket.accept()
@@ -883,7 +889,14 @@ class CcMgrHost:
                 if blocked is not None:
                     await websocket.send_bytes(blocked)
                     continue
-                line = await _with_operator_path(line)
+                try:
+                    line = await _with_operator_path(line)
+                except ValueError as error:
+                    msg = json.loads(line)
+                    reply = {"type": "response", "id": msg.get("id"), "error": {
+                        "code": "INVALID_PARAMS", "message": str(error)}}
+                    await websocket.send_bytes((json.dumps(reply) + "\n").encode())
+                    continue
                 writer.write(line)
                 await writer.drain()
 
@@ -893,7 +906,11 @@ class CcMgrHost:
                 msg = await _bridge_work(len(line), json.loads, line)
             except (ValueError, UnicodeDecodeError):
                 return line
-            if not isinstance(msg, dict) or msg.get("method") != "query/start":
+            if not isinstance(msg, dict):
+                return line
+            if usage_context is not None:
+                await asyncio.to_thread(usage_context.prepare, msg)
+            if msg.get("method") not in ("query/start", "session/attach"):
                 return line
             params = msg.get("params")
             if not isinstance(params, dict):
@@ -907,7 +924,8 @@ class CcMgrHost:
                 operator,
                 engine="claude",
             )
-            params["env"] = {**env, "PATH": resolved}
+            if msg.get("method") == "query/start":
+                params["env"] = {**env, "PATH": resolved}
             def encode() -> bytes:
                 return json.dumps(msg, separators=(",", ":"), ensure_ascii=False).encode("utf-8") + b"\n"
 

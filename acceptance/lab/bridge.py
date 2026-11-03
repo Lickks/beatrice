@@ -16,6 +16,7 @@ import threading
 import time
 from typing import Any, Callable, Optional
 
+from lab import Node, acc_name
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 
@@ -23,6 +24,25 @@ from websockets.sync.client import connect
 # 抄错/漂了的表现就是 hello 报 INVALID_PROTOCOL_VERSION —— 这本身也是我们要能
 # 看懂的一种黑盒失败信号，不是要去校验协议实现本身。
 CLAUDE_PROTOCOL_VERSION = 5
+
+
+# 验收客户端与桌面一样，在执行前准备产品会话；按明确的会话号保存恢复关系。
+_EXECUTION_SESSIONS: dict[tuple[str, str, str], str] = {}
+
+
+def _execution_params(node: Node, method: str, params: dict) -> dict:
+    native = params.get("resumeSdkSessionId") or params.get("threadId") or params.get("sessionId")
+    sid = params.get("awbSessionId") or _EXECUTION_SESSIONS.get((node.url, node.token, native))
+    if not sid and isinstance(native, str) and native.startswith("sess_"):
+        sid = node.must("session_get", {"session_id": native})["id"]
+    if not sid:
+        cwd = params.get("cwd") or ""
+        workspace = cwd.split("/workspaces/", 1)[-1].split("/", 1)[0] if "/workspaces/" in cwd else "default"
+        sid = node.must("session_create", {"workspace": workspace, "title": acc_name("bridge"),
+            "engine": "claude" if method in ("query/start", "session/attach") else "codex"})["id"]
+    if native:
+        _EXECUTION_SESSIONS[node.url, node.token, native] = sid
+    return {**params, "awbSessionId": sid}
 
 
 class BridgeTimeout(RuntimeError):
@@ -63,6 +83,7 @@ class ClaudeBridge:
     def __init__(
         self, cp_url: str, token: str, *, connect_timeout: float = 20.0, path: str = "/cc-mgr"
     ) -> None:
+        self._node = Node(cp_url, token)
         self._ws = connect(
             _ws_url(cp_url, path),
             additional_headers={"Authorization": f"Bearer {token}"},
@@ -135,6 +156,9 @@ class ClaudeBridge:
         if t == "notification":
             method = msg.get("method")
             if method == "query/event":
+                native = ((msg.get("params") or {}).get("message") or {}).get("session_id")
+                if native and getattr(self, "_execution_session", None):
+                    _EXECUTION_SESSIONS[self._node.url, self._node.token, native] = self._execution_session
                 self._events.put({"type": "x-query-event", "message": (msg.get("params") or {}).get("message")})
             elif method == "session/closed":
                 self._events.put({"type": "x-session-closed", **(msg.get("params") or {})})
@@ -146,6 +170,9 @@ class ClaudeBridge:
         self._ws.send(json.dumps(obj) + "\n")
 
     def request(self, method: str, params: dict, *, timeout: float = 30.0) -> Any:
+        if method in ("query/start", "session/attach", "thread/start", "thread/resume"):
+            params = _execution_params(self._node, method, params)
+            self._execution_session = params["awbSessionId"]
         if self._closed:
             raise BridgeError(f"{method}: 连接已经断开（{self._close_reason}）", code="CONN_CLOSED")
         with self._id_lock:
@@ -162,7 +189,12 @@ class ClaudeBridge:
         if msg.get("error"):
             err = msg["error"]
             raise BridgeError(f"{method} 失败: {err}", code=err.get("code"), raw=err)
-        return msg.get("result")
+        result = msg.get("result")
+        if method in ("thread/start", "thread/resume"):
+            native = result.get("threadId") or (result.get("thread") or {}).get("id")
+            if native:
+                _EXECUTION_SESSIONS[self._node.url, self._node.token, native] = params["awbSessionId"]
+        return result
 
     # -- high level -------------------------------------------------------
     def hello(self, *, timeout: float = 15.0) -> dict:
@@ -298,6 +330,7 @@ class CodexBridge:
     """一条到 `/codex-app-server` 的 JSON-RPC-like 连接（每帧一条消息）。"""
 
     def __init__(self, cp_url: str, token: str, *, connect_timeout: float = 20.0) -> None:
+        self._node = Node(cp_url, token)
         self._ws = connect(
             _ws_url(cp_url, "/codex-app-server"),
             additional_headers={"Authorization": f"Bearer {token}"},
@@ -371,6 +404,9 @@ class CodexBridge:
         self._ws.send(json.dumps(obj))
 
     def request(self, method: str, params: dict, *, timeout: float = 30.0) -> Any:
+        if method in ("query/start", "session/attach", "thread/start", "thread/resume"):
+            params = _execution_params(self._node, method, params)
+            self._execution_session = params["awbSessionId"]
         if self._closed:
             raise BridgeError(f"{method}: 连接已经断开（{self._close_reason}）", code="CONN_CLOSED")
         with self._id_lock:
@@ -387,7 +423,12 @@ class CodexBridge:
         if msg.get("error"):
             err = msg["error"]
             raise BridgeError(f"{method} 失败: {err}", code=str(err.get("code")) if isinstance(err, dict) else None, raw=err)
-        return msg.get("result")
+        result = msg.get("result")
+        if method in ("thread/start", "thread/resume"):
+            native = result.get("threadId") or (result.get("thread") or {}).get("id")
+            if native:
+                _EXECUTION_SESSIONS[self._node.url, self._node.token, native] = params["awbSessionId"]
+        return result
 
     def initialize(self, *, timeout: float = 20.0) -> dict:
         return self.request(
@@ -404,6 +445,7 @@ class CodexBridge:
         approval_policy: str = "never",
         sandbox: str = "workspace-write",
         config: dict | None = None,
+        awb_session_id: str | None = None,
         timeout: float = 30.0,
     ) -> dict:
         params: dict[str, Any] = {"cwd": cwd, "approvalPolicy": approval_policy, "sandbox": sandbox}
@@ -411,6 +453,8 @@ class CodexBridge:
             params["model"] = model
         if config:
             params["config"] = config
+        if awb_session_id:
+            params["awbSessionId"] = awb_session_id
         result = self.request("thread/start", params, timeout=timeout)
         self.thread_id = result.get("threadId") or (result.get("thread") or {}).get("id")
         if not self.thread_id:

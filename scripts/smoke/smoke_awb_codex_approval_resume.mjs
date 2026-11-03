@@ -20,6 +20,7 @@
  * 硬连接式：没有「环境不满足就跳过」的分支；任何一步不成立都非零退出。
  */
 
+import { createExecutionSession } from './awb_execution_session.mjs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,6 +35,8 @@ if (!serverUrl || !token || !cwd) {
   console.error('usage: smoke_awb_codex_approval_resume.mjs <server-url> <token> <cwd> [model]');
   process.exit(2);
 }
+
+const awbSessionId = await createExecutionSession(serverUrl, token, cwd, 'codex');
 
 const SECRET = `SECRET-${Date.now().toString(36).toUpperCase()}`;
 const PROBE_FILE = 'beatrice-codex-approval-probe.txt';
@@ -116,7 +119,7 @@ const phase1 = await session((frame, send, done) => {
   }
 
   if (frame.id === 1) {
-    send({ id: 2, method: 'thread/start', params: {
+    send({ id: 2, method: 'thread/start', params: { awbSessionId,
       cwd,
       ...(modelArg ? { model: modelArg } : {}),
       approvalPolicy: 'untrusted',
@@ -162,7 +165,7 @@ await session((frame, send, done) => {
     return;
   }
   if (frame.id === 1) {
-    send({ id: 2, method: 'thread/resume', params: {
+    send({ id: 2, method: 'thread/resume', params: { awbSessionId,
       threadId: phase1.thread,
       cwd,
       approvalPolicy: 'never',

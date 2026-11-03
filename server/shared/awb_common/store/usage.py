@@ -865,10 +865,10 @@ class UsageMixin:
         )
         session_resume = normalize_resume(resume_id)
         if session_resume and sess_id:
-            prev = None
             bound = self.get_session(operator, sess_id)
-            if bound:
-                prev = normalize_resume(bound.get("resume_id"))
+            if not bound or bound.get("engine") != engine:
+                return session_resume
+            prev = normalize_resume(bound.get("resume_id"))
             if prev != session_resume:
                 self.update_session(sess_id, resume_id=session_resume)
         return session_resume

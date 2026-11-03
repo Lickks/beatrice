@@ -1252,6 +1252,7 @@ class TeamRunner:
             resume_id, prompt = None, str(payload["fresh_prompt"])
         return TurnRequest(
             session_key=f"team-{payload['run_id']}",
+            awb_session_id=node_session_id,
             cwd=cwd,
             model=self.resolve_model(op, engine, str(payload.get("model") or "")),
             prompt=prompt,
@@ -1328,32 +1329,9 @@ class TeamRunner:
             os.close(dir_fd)
 
     def record_usage(self, op: Any, node_session_id: str, payload: dict[str, Any], result: TurnResult) -> None:
-        if self.store.session_is_metered(op.id, node_session_id):
-            # 引擎会话号绑过了：用量由节点按调用记（usage_meter），这里只同步 resume 标识。
-            if result.session_id:
-                try:
-                    self.store.sync_session_resume(op, node_session_id, payload["engine"], result.session_id)
-                except Exception:  # noqa: BLE001
-                    log.exception("team run %s: resume sync failed", payload.get("run_id"))
-            return
-        usage = result.usage or {}
-        tokens = sum(int(usage.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_tokens",
-                                                       "cache_creation_tokens"))
-        if not tokens:
-            return
-        try:
-            self.store.record_usage(
-                op, input_tokens=int(usage.get("input_tokens") or 0), output_tokens=int(usage.get("output_tokens") or 0),
-                cache_read_tokens=int(usage.get("cache_read_tokens") or 0),
-                cache_creation_tokens=int(usage.get("cache_creation_tokens") or 0),
-                total_cost_usd=float(usage.get("cost_usd") or 0) or None, model=str(payload.get("model") or "") or None,
-                session_id=node_session_id, resume_id=result.session_id,
-            )
-            from awb_common.quota.token import record
-
-            record(op, tokens=tokens)
-        except Exception:  # noqa: BLE001 - 记账失败不影响回报
-            log.exception("team run %s: usage record failed", payload.get("run_id"))
+        if result.session_id:
+            self.store.bind_usage_session(op, node_session_id, result.session_id, engine=payload["engine"])
+            self.store.sync_session_resume(op, node_session_id, payload["engine"], result.session_id)
 
     def changed_files(self, op: Any, cwd: str, *, base_ref: str | None) -> dict[str, Any]:
         """任务分支相对基点 merge-base 的改动文件（改名按两边各算一条）。算不出就返回空字典，不挡上报。"""

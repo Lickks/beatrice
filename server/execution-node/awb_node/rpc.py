@@ -39,9 +39,6 @@ PROTECTED_WORKSPACE_NAMES = frozenset({"default"})
 #: ``claude-code``。凡是「这条请求是哪个引擎的」都用这一套，且一律必填。
 AGENT_KINDS = ("claude-code", "codex")
 
-#: 桌面 agent 名 → ``sessions.engine`` 的落库值。两套字面量只在入口这一处转换。
-AGENT_KINDS_TO_ENGINE = {"claude-code": "claude", "codex": "codex"}
-
 #: Kill the remote file-service daemon (pidfile + identity check, never pkill)
 #: then drop ``$HOME/.beatrice-fs``. Used by ``ssh_host_remove`` even when the
 #: platform switch is off — uninstall is cleanup, not install.
@@ -186,7 +183,6 @@ class RpcRouter:
             "session_get": self.session_get,
             "session_set_resume": self.session_set_resume,
             "session_set_engine": self.session_set_engine,
-            "usage_bind": self.usage_bind,
             "quota_status": self.quota_status,
             "workflow_progress_get": self.workflow_progress_get,
             "task_output_get": self.task_output_get,
@@ -1483,19 +1479,7 @@ class RpcRouter:
     def session_set_engine(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """切换会话的引擎，并让记账层跟着改口。
 
-        会话行建出来时引擎就定死了，之后只剩这条路径能改：桌面在同一会话里换引擎
-        （记忆默认选中了这台节点没有模型的那个引擎，用户手动切走）时调。不调的后
-        果不是报错而是**静默丢账**：``usage_bind`` 按会话行派生 engine，于是新引擎
-        的会话号被绑到旧引擎名下；节点记账按 (engine, 会话号) 精确匹配永远查不到，
-        一直挂到 TTL 过期，随后丢弃。
-
-        ``resume_id`` 一并清空：它存的是刚离开那个引擎的原生会话标识，按新引擎解释
-        会指向一条不存在的 transcript（实测 "No conversation found" 整轮失败）。
-        清掉后新引擎从全新原生会话开始，上下文由交接文本承载。
-
-        绑定行不动：engine 改对之后，桌面随后的 ``usage_bind`` 会按新引擎重新登记，
-        旧的错绑行留在表里无害——记账按 (engine, 会话号) 精确匹配，匹配不上的行
-        本来就不会被任何一侧用到。
+        桌面主动切换引擎时同步会话展示与恢复信息；执行入口也按实际引擎确认归属。
         """
         require_operator(ctx)
         assert ctx.operator is not None
@@ -1519,46 +1503,6 @@ class RpcRouter:
         if not updated:
             raise RpcError("session not found", "not_found", 404)
         return {"id": sid, "engine": engine, "previous_engine": prev, "updated": True}
-
-    def usage_bind(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """登记 Claude CLI session uuid / Codex 根 threadId，供节点采集用量。
-
-        同步 resume_id，保证第一轮中途断开后仍能恢复。
-        agent 可携带实际引擎，校正换引擎后滞留的会话 engine。
-        """
-        require_operator(ctx)
-        assert ctx.operator is not None
-        sid = str(params.get("session_id") or "").strip()
-        if not sid:
-            raise RpcError("session_id required", "bad_params")
-        self._reconcile_session_engine(ctx, sid, params.get("agent"))
-        try:
-            bound = self.store.bind_usage_session(ctx.operator, sid, params.get("engine_session_id"))
-        except ValueError as e:
-            raise RpcError(str(e), "bad_params") from e
-        self.store.sync_session_resume(ctx.operator, sid, bound["engine"], bound["engine_session_id"])
-        return bound
-
-    def _reconcile_session_engine(self, ctx: AuthContext, sid: str, raw_agent: Any) -> None:
-        """``usage_bind`` 携带实际引擎时校正会话行（换引擎后会话行停在旧值）。
-
-        没带 ``agent``（旧客户端）就什么都不做；带了但引擎相同是最常见的一步，
-        直接返回。非 AWB 引擎名（含空串、拼错）不猜，保持现状。
-        """
-        agent = str(raw_agent or "").strip()
-        engine = AGENT_KINDS_TO_ENGINE.get(agent)
-        if not engine:
-            return
-        sess = self.store.get_session(ctx.operator, sid)
-        if not sess or str(sess.get("engine") or "").strip() == engine:
-            return
-        if self.store.set_session_engine(ctx.operator, sid, engine):
-            log.info(
-                "usage_bind reconciled session engine sess=%s %s -> %s",
-                sid,
-                sess.get("engine"),
-                engine,
-            )
 
     def quota_status(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """本账号这一档的额度：``{limit, used, windowStart, resetsAt(epoch 秒), exceeded}``。

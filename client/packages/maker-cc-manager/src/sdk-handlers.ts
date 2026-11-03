@@ -199,6 +199,7 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
   /* ----------------------------- query/start ----------------------------- */
   const queryStart: MethodHandler = async (params, ctx) => {
     const p = (params ?? {}) as Partial<QueryStartParams>;
+    if (p.awbSessionId !== undefined) requireString(p.awbSessionId, 'awbSessionId');
     requireString(p.sessionId, 'sessionId');
     requireString(p.cwd, 'cwd');
     requireString(p.model, 'model');
@@ -222,6 +223,7 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
     try {
       const session = registry.create({
         sessionId: p.sessionId!,
+        ...(p.awbSessionId ? { awbSessionId: p.awbSessionId } : {}),
         cwd: p.cwd!,
         model: p.model!,
         env: prepareRemoteClaudeEnv(p.env as Record<string, string>),
@@ -395,6 +397,7 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
   /* ----------------------------- session/attach ----------------------------- */
   const sessionAttach: MethodHandler = async (params, ctx) => {
     const p = (params ?? {}) as Partial<SessionAttachParams>;
+    if (p.awbSessionId !== undefined) requireString(p.awbSessionId, 'awbSessionId');
     requireString(p.sessionId, 'sessionId');
     try {
       // Reject any in-flight approval requests bound to the old ctx before replacing.
@@ -404,6 +407,7 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
       }
       const notify = makeNotify(ctx as never);
       const r = registry.attach(p.sessionId!, notify, {
+        ...(p.awbSessionId ? { awbSessionId: p.awbSessionId } : {}),
         ...(p.sinceSeq !== undefined ? { sinceSeq: p.sinceSeq } : {}),
       });
       getSubs(ctx as never).bySession.set(p.sessionId!, notify);

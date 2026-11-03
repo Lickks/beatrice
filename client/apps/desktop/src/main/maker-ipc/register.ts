@@ -4163,11 +4163,6 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         });
         return;
       }
-      if (event.type === 'done' && isAwbBackedSession(session.workDir, session.remoteHostId)) {
-        void import('../awb/usageBinding.js')
-          .then(({ bindAwbUsageSession }) => bindAwbUsageSession(session.id, session.sdkSessionId))
-          .catch(() => undefined);
-      }
       // 自动续跑的 pending 不能只靠 status(isRunning=true) 清理：Pi/Claude 的
       // terminal-only 路径可能首个事件就是 error。Session 已把 host-owned token
       // 盖到事件上，首个匹配 token 的事件即视为 provider accepted。

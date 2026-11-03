@@ -5477,6 +5477,7 @@ export class CodexAgent extends BaseAgent {
     > {
       const { approvalPolicy, approvalsReviewer, sandbox } = currentApprovalConfig();
       const config = {
+        ...(awbBacked ? { beatrice_client_session_id: sid } : {}),
         ...capabilityRoutingConfig,
         ...(contextLimit === null ? {} : {
           model_context_window: contextLimit,

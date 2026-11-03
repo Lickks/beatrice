@@ -13,6 +13,10 @@ import { EventEmitter } from 'node:events';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('../../awb/chatTransport.js', () => ({
+  ensureAwbServerSession: async (sid: string) => 'server-' + sid,
+}));
+
 import { createAwbCodexTransport } from '../awb-codex-transport.js';
 
 class FakeWebSocket extends EventEmitter {
@@ -385,4 +389,16 @@ describe('工作目录翻译 (thread/start · thread/resume)', () => {
       '/data/operators/marcus/workspaces/ssh-scratch',
     );
   });
+});
+
+
+it('carries independent product sessions through the shared thread transport', async () => {
+  const { translateWorkdirLine } = await import('../awb-codex-transport.js');
+  for (const sid of ['lead', 'worker-1', 'worker-2']) {
+    const frame = JSON.parse(await translateWorkdirLine(JSON.stringify({ id: sid, method: 'thread/start',
+      params: { cwd: 'awb://project', config: { beatrice_client_session_id: sid } } })));
+    expect(frame.params.awbSessionId).toBe('server-' + sid);
+    expect(frame.params.config).not.toHaveProperty('beatrice_client_session_id');
+    expect(frame.params.cwd).toBe('/data/operators/marcus/workspaces/project');
+  }
 });

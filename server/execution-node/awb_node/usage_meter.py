@@ -11,9 +11,9 @@
   （``$CODEX_HOME/sessions`` 与 ``archived_sessions``），带唯一的 ``response_id``；
   子 agent 的记录也带根 thread（``payload.session_id``）。按文件记读到的偏移增量读。
 
-两边都按引擎会话号找绑定（``usage_bind``，一个账号一轮一次批量查），按 10 分钟累加进
-turns、按记录键去重（见 ``store/usage_metering.py``）。还没绑定的记录按会话号整组留在内存
-里，超过 :data:`PENDING_TTL_SEC` 还没绑定就整组丢掉。
+两边都按引擎会话号找服务端绑定，按 10 分钟累加进 turns、按记录键去重。
+读取偏移和待入账记录先原子落盘，再删除已读取的 Claude 文件；数据库提交成功后才确认
+待入账记录。归属未知或数据库不可用时持续重试，节点重启不会丢掉待入账记录。
 
 每 :data:`SCAN_INTERVAL_SEC` 只扫有 daemon 在跑的账号，全部账号每 :data:`FULL_SCAN_SEC`
 扫一遍，兜住 daemon 已经退出、记录还没读完的账号。
@@ -28,8 +28,9 @@ import json
 import logging
 import os
 import stat
+import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -40,18 +41,14 @@ log = logging.getLogger("awb.usage_meter")
 
 #: 扫描间隔。额度闸看的是 turns 表，间隔就是长轮里用量最多晚到多久。
 SCAN_INTERVAL_SEC = 10.0
-#: 没绑定的记录最多等多久。正常情况桌面拿到引擎会话号就绑，几秒内的事。
-PENDING_TTL_SEC = 3600.0
+#: 归属仍未知超过多久后记录告警，原始用量继续保留。
+PENDING_WARN_SEC = 3600.0
 #: 全部账号（含 daemon 没在跑的）多久扫一遍。
 FULL_SCAN_SEC = 600.0
-#: 冷启动（节点重启，偏移丢了）时回看多久以内改过的 rollout。重读的记录靠去重表跳过。
-COLD_START_HORIZON_SEC = 2 * 86400.0
-#: 去重键留多久：比回看窗口长，回看重读到的都还在表里。
-APPLIED_KEEP_SEC = 8 * 86400.0
-#: 多久清一次过期去重键。
-PRUNE_INTERVAL_SEC = 3600.0
 #: 单个文件每轮最多读这么多字节，剩下的下一轮接着读。
 MAX_READ_BYTES = 32 * 1024 * 1024
+#: 首次升级没有读取游标时沿用原有两天回看范围；此后靠持久化游标恢复。
+BOOTSTRAP_LOOKBACK_SEC = 2 * 86400.0
 
 LEDGER_NAME = "usage-ledger.ndjson"
 LEDGER_INGEST_PREFIX = "usage-ledger."
@@ -75,7 +72,8 @@ class MeteredRow:
     cache_creation_tokens: int = 0
     total_cost_usd: float | None = None
     turn_group: str | None = None
-    first_seen: float = field(default_factory=time.monotonic)
+    awb_session_id: str | None = None
+    first_seen: float = field(default_factory=time.time)
 
     @property
     def tokens(self) -> int:
@@ -165,6 +163,7 @@ def claude_row(obj: dict[str, Any]) -> MeteredRow | None:
     cost = obj.get("costUsd")
     return MeteredRow(
         key=key,
+        awb_session_id=obj.get("awbSessionId") if isinstance(obj.get("awbSessionId"), str) else None,
         engine="claude",
         engine_session_id=esid,
         thread=esid,
@@ -179,11 +178,12 @@ def claude_row(obj: dict[str, Any]) -> MeteredRow | None:
     )
 
 
-def take_claude_ledger(ledger_dir: Path, personal_root: Path, now_ms: int | None = None) -> tuple[list[MeteredRow], list[Path]]:
+def take_claude_ledger(ledger_dir: Path, personal_root: Path, now_ms: int | None = None, *, offsets: dict[str, int] | None = None) -> tuple[list[MeteredRow], list[Path]]:
     """读出上一轮改名留下的记账文件，再把当前文件改名留给下一轮。
 
-    返回 (记录, 读完可以删的文件)。删文件交给调用方，入账成功之后再删。
+    返回 (记录, 读完可以删的文件)。删文件交给调用方，待入账记录持久化之后再删。
     """
+    offsets = offsets if offsets is not None else {}
     rows: list[MeteredRow] = []
     done: list[Path] = []
     if not ledger_dir.is_dir() or ledger_dir.is_symlink() or not _inside(ledger_dir, personal_root):
@@ -196,16 +196,16 @@ def take_claude_ledger(ledger_dir: Path, personal_root: Path, now_ms: int | None
         if not (name.startswith(LEDGER_INGEST_PREFIX) and name.endswith(LEDGER_INGEST_SUFFIX)):
             continue
         path = ledger_dir / name
-        got = _read_regular(path, 0, MAX_READ_BYTES)
+        offset = offsets.get(name, 0)
+        got = _read_regular(path, offset, MAX_READ_BYTES)
         if got is None:
             continue
-        done.append(path)
-        if got[1] > MAX_READ_BYTES:
-            # daemon 每 30 秒每模型才写一行，正常积压几十天也到不了这个量级——超了是
-            # 被人往里灌东西，整份丢掉，不让节点把它读进内存。
-            log.warning("usage meter: oversized claude ledger dropped path=%s size=%d", path, got[1])
-            continue
-        lines, _ = _complete_lines(got[0] + b"\n")
+        data, size = got
+        complete = offset + len(data) >= size
+        lines, used = _complete_lines(data + (b"\n" if complete else b""))
+        offsets[name] = min(size, offset + used)
+        if complete:
+            done.append(path)
         rows.extend(r for r in (claude_row(o) for o in _json_lines(lines)) if r)
     current = ledger_dir / LEDGER_NAME
     try:
@@ -294,11 +294,8 @@ class UsageMeter:
         # 返回当前有 daemon 在跑的 operator id。
         self._live_operator_ids = live_operator_ids
         self._rollouts: dict[str, _RolloutState] = {}
-        #: operator id → (引擎, 引擎会话号) → 还没绑定的记录
-        self._pending: dict[str, dict[tuple[str, str], list[MeteredRow]]] = {}
-        self._started = time.time()
+        self._pending: set[str] = set()
         self._last_full = 0.0
-        self._last_prune = 0.0
         #: 上一轮新入账了用量的账号——还有东西在烧额度，额度叫停只看它们（见 ``quota_stop``）。
         self.charged: list[Operator] = []
 
@@ -329,13 +326,6 @@ class UsageMeter:
                 continue
             totals["recorded"] += got["recorded"]
             totals["pending"] += got["pending"]
-        if now - self._last_prune >= PRUNE_INTERVAL_SEC:
-            self._last_prune = now
-            try:
-                before = datetime.fromtimestamp(now - APPLIED_KEEP_SEC, _TZ).isoformat(timespec="seconds")
-                self._store.prune_meter_applied(before)
-            except Exception:  # noqa: BLE001
-                log.warning("usage meter: prune applied keys failed", exc_info=True)
         return totals
 
     # -- 单个 operator ----------------------------------------------------
@@ -344,20 +334,48 @@ class UsageMeter:
         from awb_common.store.usage_metering import MeteredCall
 
         root = Path(op.personal_root)
-        groups = self._pending.pop(op.id, {})
-        ledger_rows, done = take_claude_ledger(Path(self._ccmgr_dir(op)), root)
-        for row in [*ledger_rows, *self._codex_rows(op, root)]:
+        checkpoint = Path(self._store.operators_root) / ".usage-meter" / f"{op.id}.json"
+        try:
+            saved = json.loads(checkpoint.read_bytes())
+        except FileNotFoundError:
+            saved = {}
+        self._bootstrap = not saved
+        self._rollouts = {k: _RolloutState(**v) for k, v in saved.get("rollouts", {}).items()}
+        offsets = saved.get("ledgers", {})
+        groups: dict[tuple[str, str], list[MeteredRow]] = {}
+        ledger_rows, done = take_claude_ledger(Path(self._ccmgr_dir(op)), root, offsets=offsets)
+        rows = [*(MeteredRow(**r) for r in saved.get("pending", [])), *ledger_rows, *self._codex_rows(op, root)]
+        # 删除失败的账本会重读；同一笔只需在待入账队列里留一份。
+        for row in {(r.engine, r.key): r for r in rows}.values():
             groups.setdefault((row.engine, row.engine_session_id), []).append(row)
+        self._pending.add(op.id)
+        self._checkpoint(checkpoint, groups, offsets)
+        for path in done:
+            try:
+                os.unlink(path)
+            except OSError:
+                continue
+            offsets.pop(path.name, None)
 
+        contexts = {(r.awb_session_id, r.engine, r.engine_session_id) for rows in groups.values()
+                    for r in rows if r.awb_session_id}
+        for sid, engine, native_id in contexts:
+            try:
+                self._store.bind_usage_session(op, sid, native_id, engine=engine)
+                self._store.sync_session_resume(op, sid, engine, native_id)
+            except ValueError:
+                log.warning("usage meter: unresolved session operator=%s session=%s", op.id, sid, exc_info=True)
         bound = self._store.metered_session_ids(op.id, groups) if groups else {}
         calls: list[MeteredCall] = []
         keep: dict[tuple[str, str], list[MeteredRow]] = {}
-        now = time.monotonic()
+        now = time.time()
         for pair, rows in groups.items():
             session_id = bound.get(pair)
             if session_id is None:
-                if now - min(r.first_seen for r in rows) < PENDING_TTL_SEC:
-                    keep[pair] = rows
+                keep[pair] = rows
+                if now - min(r.first_seen for r in rows) >= PENDING_WARN_SEC:
+                    log.warning("usage meter: attribution pending operator=%s engine=%s session=%s rows=%d",
+                                op.id, *pair, len(rows))
                 continue
             calls.extend(
                 MeteredCall(
@@ -375,25 +393,42 @@ class UsageMeter:
                     total_cost_usd=r.total_cost_usd,
                     turn_group=r.turn_group,
                 )
-                for r in rows
+                for r in rows if r.tokens or r.total_cost_usd
             )
-        try:
-            recorded, tokens = self._store.ingest_metered_calls(op, calls) if calls else (0, 0)
-        except Exception:
-            # 库写失败：这批原样挂回去下一轮再试（Codex 的读取偏移已经往前走了，丢了就找不回来）。
-            self._pending[op.id] = groups
-            raise
-        if keep:
-            self._pending[op.id] = keep
-        for path in done:
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
+        recorded, tokens = self._store.ingest_metered_calls(op, calls) if calls else (0, 0)
         if tokens:
             self._record_quota(op, tokens)
             self.charged.append(op)
+        self._checkpoint(checkpoint, keep, offsets)
+        if keep:
+            self._pending.add(op.id)
+        else:
+            self._pending.discard(op.id)
         return {"recorded": recorded, "pending": sum(len(v) for v in keep.values())}
+
+    def _checkpoint(self, path: Path, groups: dict, offsets: dict[str, int]) -> None:
+        data = json.dumps({
+            "pending": [asdict(r) for rows in groups.values() for r in rows],
+            "rollouts": {k: asdict(v) for k, v in self._rollouts.items()},
+            "ledgers": offsets,
+        }).encode()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as out:
+                out.write(data)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(temp, path)
+            if os.name != "nt":
+                directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+        finally:
+            if os.path.exists(temp):
+                os.unlink(temp)
 
     def _record_quota(self, op: Operator, tokens: int) -> None:
         try:
@@ -402,10 +437,10 @@ class UsageMeter:
             record(op, tokens=tokens)
         except Exception:  # noqa: BLE001 — 增量失败不影响记账，冷加载 SUM 本就算得对
             pass
+
     def _codex_rows(self, op: Operator, root: Path) -> list[MeteredRow]:
         home = Path(self._codex_home(op))
         out: list[MeteredRow] = []
-        horizon = self._started - COLD_START_HORIZON_SEC
         for sub in ("sessions", "archived_sessions"):
             top = home / sub
             if not top.is_dir() or top.is_symlink() or not _inside(top, root):
@@ -414,10 +449,10 @@ class UsageMeter:
                 for name in filenames:
                     if not (name.startswith("rollout-") and name.endswith(".jsonl")):
                         continue
-                    out.extend(self._read_rollout(Path(dirpath) / name, horizon))
+                    out.extend(self._read_rollout(Path(dirpath) / name))
         return out
 
-    def _read_rollout(self, path: Path, horizon: float) -> list[MeteredRow]:
+    def _read_rollout(self, path: Path) -> list[MeteredRow]:
         # 归档会把文件从 sessions/ 挪到 archived_sessions/：按文件名（含 threadId）记偏移，
         # 挪过去也接着读，不从头再来。
         key = path.name
@@ -429,9 +464,9 @@ class UsageMeter:
             return []
         state = self._rollouts.get(key)
         if state is None:
-            if st.st_mtime < horizon:
-                return []
             state = self._rollouts[key] = _RolloutState()
+            if self._bootstrap and st.st_mtime < time.time() - BOOTSTRAP_LOOKBACK_SEC:
+                state.offset = st.st_size
         if st.st_size < state.offset:
             # 文件被截短 / 重写：从头再读，重复的靠确定性 id 去重。
             state.offset = 0

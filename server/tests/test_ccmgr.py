@@ -716,7 +716,7 @@ class _BridgeWriter:
         return None
 
 
-def _run_bridge(monkeypatch, messages: list[dict], *, operator=None):
+def _run_bridge(monkeypatch, messages: list[dict], *, operator=None, store=None, session_id=None):
     """跑一遍上行桥，返回 (转给 daemon 的字节, 回给桌面的帧)。"""
     writer = _BridgeWriter()
 
@@ -732,7 +732,7 @@ def _run_bridge(monkeypatch, messages: list[dict], *, operator=None):
         lambda *_args, **_kwargs: "/operator/bin:/usr/bin:/bin",
     )
     ws = _BridgeWebSocket(messages)
-    asyncio.run(host.bridge_websocket(ws, operator or make_operator()))
+    asyncio.run(host.bridge_websocket(ws, operator or make_operator(), store=store, usage_session_id=session_id))
     return writer.data, ws.sent
 
 

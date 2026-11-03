@@ -16,6 +16,8 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('../../awb/chatTransport.js', () => ({ ensureAwbServerSession: vi.fn(async () => 'sess-server') }));
+
 const rpc = vi.fn();
 const openAwbCcManagerSession = vi.fn();
 const isPluginEnabled = vi.fn(() => true);

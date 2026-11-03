@@ -244,8 +244,7 @@ class ComplianceHitRow(NodeBase):
 class UsageBindingRow(NodeBase):
     """引擎会话 → Server 会话的记账绑定：有绑定的会话由 Server 自己记账。
 
-    引擎会话号是 Claude CLI 的 session uuid、Codex 的根 threadId。桌面一拿到就经
-    ``usage_bind`` 登记；节点从引擎自己的调用记录入账时按它找会话行。
+    引擎会话号是 Claude CLI 的 session uuid、Codex 的根 threadId，由执行节点登记；节点从引擎自己的调用记录入账时按它找会话行。
     """
 
     __tablename__ = "usage_bindings"
@@ -262,8 +261,7 @@ class UsageMeterAppliedRow(NodeBase):
     """节点已经入账过的引擎调用记录（去重用）。
 
     节点按 10 分钟把调用用量累加进 turns 的同一行，累加本身不幂等；导入前先按这里的
-    键跳过已经入过账的记录，节点重启重读、记账文件重导都不会重复记。超过回看窗口的
-    键定期清掉。
+    键跳过已经入过账的记录，节点重启重读、记账文件重导都不会重复记。
     """
 
     __tablename__ = "usage_meter_applied"

@@ -411,7 +411,7 @@ export function resolveAwbClaudeResumeId(
  *
  * 本地那份靠不住:AWB 会话每次 attach 都会把 `sessions.sdk_session_id` 写成
  * `awb:<serverSessionId>` 绑定,codex 的 threadId 会被盖掉,冷启动只剩 Server
- * 这一份(引擎会话号一出来由 usage_bind 写入)。
+ * 这一份(执行节点记录引擎会话号时写入)。
  */
 export function resolveAwbCodexResumeId(
   desktopSessionId: string,
@@ -478,13 +478,6 @@ export async function clearAwbServerResumeBinding(
 
 /**
  * 把 Server 会话行的引擎改成切换后的目标引擎（同一会话中途换引擎）。
- *
- * 不调这个的后果不是报错，是**静默丢账**：`usage_bind` 按会话行派生 engine，
- * 于是新引擎的会话号被绑到旧引擎名下；节点记账按 (engine, 会话号) 精确匹配永远
- * 查不到，一直挂到 TTL 过期丢组，用量和额度完全不动。
- *
- * 真实触发路径：记忆把默认引擎选成这台节点没有可用模型的那个，会话行先按它建好，
- * 用户切到有模型的那个再发消息。
  *
  * 与 `/clear` 的 `clearAwbServerResumeBindingForSession` 同取向：先用内存绑定、
  * 再回落到本地 DB 绑定，**绝不重新建行**（此刻重读会拿到刚改过的 agentKind，按新

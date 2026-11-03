@@ -227,7 +227,7 @@ function disposeBridgeQuietly(bridge: AwbCcBridge): void {
 }
 
 export async function openAwbCcBridge(
-  path: '/cc-mgr' | '/cc-mgr?role=callback' = '/cc-mgr',
+  path: string = '/cc-mgr',
   refreshed = false,
 ): Promise<AwbCcBridge> {
   const credentials = readAwbSessionCredentials();
@@ -605,7 +605,8 @@ export async function openAwbCcManagerSession(opts: {
    * 当前这条桥。断线重连会整条换掉(新 WebSocket + 新 RpcClient),所以后面
    * 一律走 `transport.client`,不要把它解构成常量。
    */
-  let transport = await openAwbCcBridge();
+  const bridgePath = `/cc-mgr?session_id=${encodeURIComponent(opts.startParams.awbSessionId ?? '')}`;
+  let transport = await openAwbCcBridge(bridgePath);
 
   const startParamsWithBinary: QueryStartParams = {
     ...opts.startParams,
@@ -733,7 +734,7 @@ export async function openAwbCcManagerSession(opts: {
     if (abandoned) throw new Error('awb cc-mgr session abandoned; not reconnecting');
     log.warn('awb cc-mgr bridge dropped, reconnecting', { sessionId: opts.sessionId });
     disposeBridgeQuietly(transport);
-    const next = await openAwbCcBridge();
+    const next = await openAwbCcBridge(bridgePath);
     if (abandoned) {
       disposeBridgeQuietly(next);
       throw new Error('awb cc-mgr session abandoned; not reconnecting');

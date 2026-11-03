@@ -132,7 +132,7 @@ export const MIN_COMPATIBLE_PROTOCOL_VERSION = 5 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.32' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.33' as const;
 
 /**
  * 桌面能力 MCP 回连超时。listTools 是每轮开始必做的握手,桌面一抖不能把
@@ -401,6 +401,8 @@ export interface HelloResult {
  */
 export interface QueryStartParams {
   sessionId: string;
+  /** 执行节点验证后的产品会话归属。 */
+  awbSessionId?: string;
   /**
    * Resume an existing SDK session by its UUID (the SDK's internal session_id,
    * NOT our manager sessionId). Optional.
@@ -573,6 +575,7 @@ export interface QueryCloseParams {
 
 export interface SessionAttachParams {
   sessionId: string;
+  awbSessionId?: string;
   /** If set, manager replays events with seq > sinceSeq before switching to live. */
   sinceSeq?: number;
 }

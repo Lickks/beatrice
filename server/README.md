@@ -44,7 +44,7 @@ server/
   execution-node/
     awb_node/
       app.py            Node 应用
-      rpc.py            whoami / workspace_* / fs_* / session_* / usage_bind
+      rpc.py            whoami / workspace_* / fs_* / session_*
       workspace/        Personal Root / workspace 沙箱、文件监听、命令执行、worktree
       session/          cc-mgr host、终端、workflow 进度
       git/              审查面板的 git 执行、状态、探针与证据

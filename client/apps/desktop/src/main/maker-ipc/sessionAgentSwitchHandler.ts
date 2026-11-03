@@ -185,11 +185,7 @@ export interface MakerSessionAgentSwitchHandlerDeps {
   /**
    * 把 AWB Server `sessions.engine` 改成切换后的目标引擎。
    *
-   * 那一列只在建行时写一次，`clearAwbServerResumeBinding` 那条注释说的「切换后
-   * 从不更新」就是这里要补的。不改的后果是**静默丢账**：`usage_bind` 按会话行派生
-   * engine，新引擎的会话号会被绑到旧引擎名下；节点记账按 (engine, 会话号) 精确匹配
-   * 永远查不到，用量和额度完全不动。
-   * 缺省（测试最小 harness / 非 AWB 会话）= 不调用。
+   * 会话展示与恢复必须和实际引擎一致。
    */
   syncAwbServerSessionEngine?(sessionId: string, engine: 'claude' | 'codex'): Promise<void>;
   /**

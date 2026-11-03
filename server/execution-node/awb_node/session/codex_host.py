@@ -1458,6 +1458,7 @@ class CodexHost:
         websocket: WebSocket,
         operator: Operator,
         *,
+        store: Any = None,
         send_gate: Callable[[], Awaitable[str | None]] | None = None,
         on_refusal: Callable[[dict[str, str]], Awaitable[None]] | None = None,
     ) -> None:
@@ -1529,6 +1530,10 @@ class CodexHost:
         # codex 发来的 token 续期请求（key 同上）：节点自己应答，不下发桌面。
         refresh_ids: set[str] = set()
         refresh_tasks: set[asyncio.Task[None]] = set()
+
+        from awb_node.session.usage_context import CodexUsageContext
+
+        usage_context = CodexUsageContext(store, operator) if store is not None else None
 
         async def answer_token_refresh(request_id: Any) -> None:
             try:
@@ -1658,6 +1663,14 @@ class CodexHost:
                             )
                         )
                         return
+            if usage_context is not None:
+                try:
+                    await asyncio.to_thread(usage_context.prepare, frame)
+                except ValueError as error:
+                    await websocket.send_text(json.dumps({"id": frame.get("id"), "error": {
+                        "code": -32602, "message": str(error), "data": {"code": "usage_session_required"}}}))
+                    return
+                text = json.dumps(frame, separators=(",", ":"), ensure_ascii=False)
             params = frame.get("params")
             thread_id = params.get("threadId") if isinstance(params, dict) else None
             if frame.get("method") in _CODEX_TAP_METHODS and isinstance(thread_id, str) and thread_id:
@@ -1715,6 +1728,8 @@ class CodexHost:
                         # 结构化脱敏用不上;codex 协议目前也不预期走二进制帧。
                         await websocket.send_bytes(bytes(raw))
                         continue
+                    if usage_context is not None:
+                        await asyncio.to_thread(usage_context.observe, json.loads(raw))
                     if _TOKEN_REFRESH_METHOD in raw:
                         try:
                             frame = json.loads(raw)
