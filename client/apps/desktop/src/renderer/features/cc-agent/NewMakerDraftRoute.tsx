@@ -3450,6 +3450,11 @@ export function NewMakerDraftRoute() {
           return false;
         }
       }
+      // Pi 只在本地运行,SSH 远程项目上建 Pi 会话注定起不来,在发送入口直接拦下。
+      if (persistedAgentKind === 'pi' && isSshRemoteProjectDraft) {
+        toast.error(t('ccAgent.draft.piRemoteUnsupported'));
+        return false;
+      }
       if (effectiveCollab.enabled && collabPolicy.loading) {
         toast.warning(t('newChat.collaboration.loadingHint'));
         return false;
