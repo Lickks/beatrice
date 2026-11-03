@@ -130,7 +130,7 @@ test('extractRouterFacts: 真实 router.tsx 的三类去向逐条钉死', () => 
   ]);
 
   assert.deepEqual(redirects.map((row) => `${row.path} -> ${row.to}`), [
-    '/ -> /cc-agent',
+    '/ -> (runtime mode redirect)',
     '/billing -> /settings?tab=billing',
     '/cc-agent -> (runtime session redirect)',
     '/cc-agent/new-dialogue -> /cc-agent/new',

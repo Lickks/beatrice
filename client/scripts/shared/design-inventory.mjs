@@ -39,6 +39,7 @@ const LAYOUT_ROUTE_COMPONENTS = new Set([
 /** 运行期跳转组件：与 <Navigate> 同类，不是 surface。 */
 const RUNTIME_REDIRECT_COMPONENTS = new Map([
   ['CCAgentIndexRedirect', '(runtime session redirect)'],
+  ['ModeIndexRedirect', '(runtime mode redirect)'],
 ]);
 
 const SCAN_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.css', '.mjs', '.cjs', '.html']);
