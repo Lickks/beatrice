@@ -225,7 +225,8 @@ describe('setSessionsStatusInDb', () => {
     });
 
     expect(h.withSendToSessionLock).toHaveBeenCalledWith('s1', expect.any(Function));
-    expect(h.isSessionStillRemovable).toHaveBeenCalledTimes(5);
+    // 外层预检 1 次 + quiesce 内 close 前、close 后、最终返回各 1 次（见 sessionRemovalOperations.test.ts）。
+    expect(h.isSessionStillRemovable).toHaveBeenCalledTimes(4);
     expect(h.recycleWorktreeForRemovedSession).toHaveBeenCalledWith(
       's1',
       expect.objectContaining({
@@ -363,7 +364,8 @@ describe('recycleSessionWorktreeForStatusChange', () => {
     await recycleSessionWorktreeForStatusChange('s1', 'deleted');
 
     expect(h.withSendToSessionLock).toHaveBeenCalledWith('s1', expect.any(Function));
-    expect(h.isSessionStillRemovable).toHaveBeenCalledTimes(5);
+    // 外层预检 1 次 + quiesce 内 close 前、close 后、最终返回各 1 次（见 sessionRemovalOperations.test.ts）。
+    expect(h.isSessionStillRemovable).toHaveBeenCalledTimes(4);
     expect(h.closeSession).toHaveBeenCalledWith('s1');
     expect(h.removeSessionRefs).toHaveBeenCalledWith('s1', h.drizzle);
     expect(h.recycleWorktreeForRemovedSession).toHaveBeenCalledWith(
