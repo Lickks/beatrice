@@ -22,7 +22,7 @@ export function ZoomableAvatar({
   avatar?: string | null;
   size?: AvatarSize;
 }) {
-  const { t } = useTranslation('team');
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   if (!avatarImage(kind, avatar, name)) return <Avatar kind={kind} name={name} avatar={avatar} size={size} />;
   return (
@@ -32,7 +32,7 @@ export function ZoomableAvatar({
         aria-label={t('avatar.view')}
         onClick={() => setOpen(true)}
         className="shrink-0 cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-primary)]"
-        style={{ borderRadius: avatarRadius(kind, AVATAR_SIZE_PX[size]) }}
+        style={{ borderRadius: avatarRadius(AVATAR_SIZE_PX[size]) }}
       >
         <Avatar kind={kind} name={name} avatar={avatar} size={size} />
       </button>

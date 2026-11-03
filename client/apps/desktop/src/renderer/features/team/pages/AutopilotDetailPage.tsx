@@ -68,7 +68,7 @@ import { teamQueryClient } from '../query/client';
 import { autopilotDetailOptions, autopilotKeys, autopilotRunsOptions } from '../query/pageQueries';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { OptionsPicker } from '../issues/pickers';
-import { Avatar } from '../avatar/Avatar';
+import { Avatar } from '@/components/avatar/Avatar';
 import type { SpaceMember } from '../employees/types';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import type { TeamRun } from '../issues/types';

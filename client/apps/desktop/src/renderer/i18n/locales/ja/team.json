@@ -134,27 +134,5 @@
     "loadFailed": "読み込みに失敗しました",
     "retry": "再試行",
     "error": "読み込めませんでした"
-  },
-  "avatar": {
-    "change": "アバターを変更",
-    "current": "現在のアバター",
-    "library": "アバターライブラリ",
-    "upload": "画像をアップロード",
-    "reset": "デフォルトに戻す",
-    "view": "拡大表示",
-    "notImage": "画像ファイルを選択してください。",
-    "series": {
-      "steins-gate": "シュタインズ・ゲート",
-      "umineko": "うみねこのなく頃に"
-    },
-    "crop": {
-      "title": "アバターを編集",
-      "zoom": "ズーム",
-      "zoomIn": "拡大",
-      "zoomOut": "縮小",
-      "save": "保存",
-      "loadFailed": "画像の読み込みに失敗しました",
-      "cancel": "キャンセル"
-    }
   }
 }

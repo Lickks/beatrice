@@ -46,7 +46,7 @@ import { useMentionPicker } from '../issues/detail/useMentionPicker';
 import { DIALOG_ICON_BUTTON } from '../issues/DialogHeader';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { OptionsPicker } from '../issues/pickers';
-import { Avatar } from '../avatar/Avatar';
+import { Avatar } from '@/components/avatar/Avatar';
 import { teamQueryClient } from '../query/client';
 import { projectListOptions, squadListOptions } from '../query/queries';
 import type { SpaceMember } from '../spaces/useSpace';

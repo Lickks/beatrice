@@ -11,8 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 
-import { DialogHeader } from '../issues/DialogHeader';
-import { avatarRadius, type AvatarKind } from './Avatar';
+import { avatarRadius } from './Avatar';
 
 /** 取景框边长（px）和输出边长（2xl 档在高分屏上看大图也够清楚） */
 const VIEW = 240;
@@ -39,18 +38,16 @@ export function cropRect(offset: { x: number; y: number }, size: { w: number; h:
 }
 
 export function AvatarCropDialog({
-  kind,
   file,
   onCancel,
   onConfirm,
 }: {
-  kind: AvatarKind;
   /** 选中的图片；null 时不显示 */
   file: File | null;
   onCancel: () => void;
   onConfirm: (dataUrl: string) => void;
 }) {
-  const { t } = useTranslation('team');
+  const { t } = useTranslation();
   const [url, setUrl] = useState<string | null>(null);
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const [zoom, setZoom] = useState(MIN_ZOOM);
@@ -105,7 +102,9 @@ export function AvatarCropDialog({
           style={WINDOW_NO_DRAG_STYLE}
           aria-describedby={undefined}
         >
-          <DialogHeader title={t('avatar.crop.title')} />
+          <Dialog.Title className="px-6 pb-2 pt-5 text-[22px] font-normal leading-tight text-[var(--msg-assistant-text)]">
+            {t('avatar.crop.title')}
+          </Dialog.Title>
           <div className="flex flex-col items-center gap-4 px-6 pb-2 pt-2">
             <div
               data-avatar-crop-view
@@ -143,8 +142,8 @@ export function AvatarCropDialog({
                   />
                 )
               )}
-              {/* 取景框和头像同形（人是圆、AI 是圆角方形），框外压暗 */}
-              <div className="pointer-events-none absolute inset-0 shadow-[0_0_0_999px_rgba(0,0,0,0.45)]" style={{ borderRadius: avatarRadius(kind, VIEW) }} />
+              {/* 取景框和头像同形（圆角方形），框外压暗 */}
+              <div className="pointer-events-none absolute inset-0 shadow-[0_0_0_999px_rgba(0,0,0,0.45)]" style={{ borderRadius: avatarRadius(VIEW) }} />
             </div>
             <div className="flex w-full items-center gap-2">
               <button

@@ -25,7 +25,7 @@ import { timezoneCity, timezoneOffset } from '../../autopilots/autopilotData';
 import { FieldButton, useTimezoneOptions } from '../../autopilots/ScheduleEditor';
 import { OptionsPicker } from '../../issues/pickers';
 import { systemTimezone } from '../../timezone';
-import { AvatarControl } from '../../avatar/AvatarControl';
+import { AvatarControl } from '@/components/avatar/AvatarControl';
 import { saveTeamMe, useTeamMe, type TeamMe } from '../../useTeamMe';
 import { SettingsSaveState, SettingsSection, SettingsTab, useSaveStatus } from './SettingsLayout';
 
@@ -84,15 +84,6 @@ export function ProfileSettings() {
     setNameDraft(null);
     if (next && next !== name) void saveIdentity({ name: next, avatar: { type: 'keep' } });
   };
-  const chooseAvatar = async () => {
-    try {
-      const picked = await window.electronAPI.profileChooseAvatar();
-      if (picked.canceled || !picked.filePath) return;
-      await saveIdentity({ name: null, avatar: { type: 'set', filePath: picked.filePath } });
-    } catch {
-      toast.error(tc('settings.userProfile.edit.avatarInvalid'));
-    }
-  };
   return (
     <SettingsTab>
       <SettingsSection title={t('profile.section')} description={t('profile.sectionHint')} action={<SettingsSaveState status={saving.status} />}>
@@ -104,7 +95,7 @@ export function ProfileSettings() {
             </div>
             <div className="flex min-w-0 items-center gap-3">
               <AvatarControl kind="member" size="xl" value={user?.avatar ?? ''} name={name} ariaLabel={t('profile.changeAvatar')}
-                onPickFile={() => void chooseAvatar()}
+                onChange={(dataUrl) => void saveIdentity({ name: null, avatar: { type: 'set', dataUrl } })}
                 onReset={() => void saveIdentity({ name: null, avatar: { type: 'reset' } })} />
               <Input className="min-w-0 flex-1" size="sm" ariaLabel={t('profile.identity')} maxLength={40}
                 value={nameDraft ?? name} onChange={setNameDraft} onBlur={saveName}

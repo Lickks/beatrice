@@ -39,14 +39,19 @@ describe('头像库', () => {
 });
 
 describe('Avatar', () => {
-  it('形状表示身份：成员是圆，数字员工 / 小队是按边长 22% 的圆角方形', () => {
-    const member = render(<Avatar kind="member" name="Alice" size="lg" />);
-    expect(face(member.container).style.borderRadius).toBe('9999px');
+  it('所有身份都是按边长 22% 的圆角方形；人没有名字时是人形图标', () => {
+    for (const kind of ['member', 'employee', 'squad', 'system', 'space'] as const) {
+      const { container, unmount } = render(<Avatar kind={kind} name="Alice" size="2xl" />);
+      expect(face(container).style.borderRadius).toBe('12px');
+      expect(face(container).style.width).toBe('56px');
+      unmount();
+    }
+    const member = render(<Avatar kind="member" name="alice" size="lg" />);
+    expect(face(member.container).style.borderRadius).toBe('7px');
     expect(face(member.container).textContent).toBe('A');
     member.unmount();
-    const squad = render(<Avatar kind="squad" name="前端组" size="2xl" />);
-    expect(face(squad.container).style.borderRadius).toBe('12px');
-    expect(face(squad.container).style.width).toBe('56px');
+    const anonymous = render(<Avatar kind="member" name="" />);
+    expect(face(anonymous.container).querySelector('svg')).toBeTruthy();
   });
 
   it('数字员工：存的预设、库里没有时按名字兜底，上传的图加载失败也落到兜底', () => {
@@ -62,10 +67,13 @@ describe('Avatar', () => {
     expect(face(uploaded.container).dataset.avatarPreset).toBe(fallbackPreset('Bot').key);
   });
 
-  it('小队存的 emoji 原样显示，成员的图加载失败退回首字', () => {
+  it('小队、空间存的表情 / 文字原样显示，空间没设时用名称首字，图加载失败退回首字', () => {
     const squad = render(<Avatar kind="squad" name="前端组" avatar="🚀" />);
     expect(face(squad.container).textContent).toBe('🚀');
     squad.unmount();
+    const space = render(<Avatar kind="space" name="演示空间" avatar="" />);
+    expect(face(space.container).textContent).toBe('演');
+    space.unmount();
     const member = render(<Avatar kind="member" name="bob" avatar="https://example.invalid/a.png" />);
     fireEvent.error(member.container.querySelector('img')!);
     expect(face(member.container).textContent).toBe('B');
@@ -95,20 +103,37 @@ describe('AvatarControl', () => {
     expect(popover()).toBeNull();
   });
 
-  it('不给头像库时只有上传；个人资料的上传交给 onPickFile，恢复默认只在有值时出现', () => {
-    const onPickFile = vi.fn();
+  it('人只有上传，没有页签；恢复默认只在有值时出现', () => {
     const onReset = vi.fn();
-    const { rerender } = render(<AvatarControl kind="member" value="" name="a" onPickFile={onPickFile} onReset={onReset} />);
-    expect(screen.queryByTestId('avatar-file')).toBeNull();
+    const { rerender } = render(<AvatarControl kind="member" value="" name="a" onReset={onReset} />);
     open();
     expect(within(popover()!).queryByRole('tablist')).toBeNull();
     expect(within(popover()!).queryByText('avatar.reset')).toBeNull();
+    const pick = vi.spyOn(screen.getByTestId('avatar-file'), 'click');
     fireEvent.click(within(popover()!).getByText('avatar.upload'));
-    expect(onPickFile).toHaveBeenCalledTimes(1);
-    rerender(<AvatarControl kind="member" value="https://example.invalid/a.png" name="a" onPickFile={onPickFile} onReset={onReset} />);
+    expect(pick).toHaveBeenCalledTimes(1);
+    rerender(<AvatarControl kind="member" value="https://example.invalid/a.png" name="a" onReset={onReset} />);
     open();
     fireEvent.click(within(popover()!).getByText('avatar.reset'));
     expect(onReset).toHaveBeenCalledTimes(1);
+  });
+
+  it('空间：表情页签悬停预览、点击选中；写 1～2 个字回车选中', () => {
+    const onChange = vi.fn();
+    render(<AvatarControl kind="space" value="" name="演示空间" emojis={['🚀', '🎯']} onChange={onChange} />);
+    open();
+    const pop = within(popover()!);
+    expect(pop.getByRole('tab', { name: 'avatar.emoji' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.mouseEnter(pop.getByRole('button', { name: '🎯' }));
+    expect(popover()!.querySelector('[data-avatar]')!.textContent).toBe('🎯');
+    fireEvent.click(pop.getByRole('button', { name: '🚀' }));
+    expect(onChange).toHaveBeenLastCalledWith('🚀');
+    open();
+    const input = within(popover()!).getByRole('textbox', { name: 'avatar.text' });
+    fireEvent.change(input, { target: { value: ' 前端组 ' } });
+    expect(popover()!.querySelector('[data-avatar]')!.textContent).toBe('前端');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onChange).toHaveBeenLastCalledWith('前端');
   });
 });
 

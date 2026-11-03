@@ -692,7 +692,6 @@
     },
     "userProfile": {
       "fallbackName": "ユーザー",
-      "avatarAlt": "{{name}} のアバター",
       "local": {
         "exitFailed": "未ログイン状態の終了に失敗しました。もう一度お試しください",
         "name": "未ログイン",
@@ -720,12 +719,9 @@
         "title": "プロフィールを編集",
         "nameLabel": "名前",
         "nameHint": "空欄にすると現在の名前を維持します",
-        "changeAvatar": "アバターを変更",
-        "resetAvatar": "デフォルトのアバターに戻す",
         "save": "保存",
         "cancel": "キャンセル",
         "syncHint": "名前とアバターはアカウントに保存され、すべてのデバイスに同期されます。",
-        "avatarInvalid": "5MB 以下の PNG / JPG / WebP 画像を選択してください",
         "saveFailed": "保存に失敗しました。もう一度お試しください",
         "savedLocally": "この端末に保存しました。Beatrice Server に接続できないため、次回 Beatrice を開いたときに同期します"
       }
@@ -10725,5 +10721,29 @@
     "factPluginId": "プラグイン ID",
     "factPath": "インストールパス",
     "copyPath": "インストールパスをコピー"
+  },
+  "avatar": {
+    "change": "アバターを変更",
+    "current": "現在のアバター",
+    "library": "アバターライブラリ",
+    "upload": "画像をアップロード",
+    "reset": "デフォルトに戻す",
+    "view": "拡大表示",
+    "notImage": "画像ファイルを選択してください。",
+    "series": {
+      "steins-gate": "シュタインズ・ゲート",
+      "umineko": "うみねこのなく頃に"
+    },
+    "crop": {
+      "title": "アバターを編集",
+      "zoom": "ズーム",
+      "zoomIn": "拡大",
+      "zoomOut": "縮小",
+      "save": "保存",
+      "loadFailed": "画像の読み込みに失敗しました",
+      "cancel": "キャンセル"
+    },
+    "emoji": "絵文字",
+    "text": "または 1～2 文字を入力"
   }
 }

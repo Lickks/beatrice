@@ -47,7 +47,7 @@
   "general": {
     "title": "일반",
     "icon": "아이콘",
-    "iconHint": "아이콘을 클릭해 이모지를 고르거나 1~2자를 입력하세요. 없으면 이름 첫 글자를 씁니다. 왼쪽 위 공간 전환기에 표시됩니다.",
+    "iconHint": "아이콘을 클릭해 이모지를 고르거나 1~2자를 입력하거나 이미지를 업로드하세요. 없으면 이름 첫 글자를 씁니다. 왼쪽 위 공간 전환기에 표시됩니다.",
     "name": "이름",
     "description": "설명",
     "descriptionPlaceholder": "이 팀 스페이스는 무엇을 위한 곳인가요?",
@@ -79,9 +79,6 @@
     "deleteConfirmDesc": "\"{{name}}\"의 모든 내용이 모든 멤버에게서 영구 삭제됩니다.",
     "deleteTypeLabel": "확인하려면 \"{{name}}\"을(를) 입력하세요",
     "details": "스페이스 정보",
-    "iconChange": "아이콘 변경",
-    "iconDefault": "이름 첫 글자 사용",
-    "iconCustom": "또는 1~2자 입력",
     "descriptionHint": "멤버를 위한 한 줄 소개로 여기에만 표시되고 AI 직원에게는 보내지지 않습니다. AI 직원이 알아야 할 내용은 아래 '컨텍스트'에 쓰세요.",
     "copySlug": "URL 복사",
     "slugCopied": "URL을 복사했습니다",

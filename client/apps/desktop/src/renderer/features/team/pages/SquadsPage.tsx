@@ -1,6 +1,6 @@
 /**
  * 小队列表（照 Multica squads-page）：页头照 Solo 自动化页（图标 + 标题 + 共 N 个 + 深色「新建小队」），
- * 「我的 / 全部 / 已归档」切换（页头的「共 N 个」跟着当前切换），表格放在设置卡片同款底上：小队（头像 + 名称 + 描述）| 队长 | 成员（圆形头像叠放 + N 人）|
+ * 「我的 / 全部 / 已归档」切换（页头的「共 N 个」跟着当前切换），表格放在设置卡片同款底上：小队（头像 + 名称 + 描述）| 队长 | 成员（头像叠放 + N 人）|
  * 创建者 | 创建时间；页面窄时收起创建者、创建时间两列。没有小队时是带说明的空状态。行菜单归档（创建者与 owner/admin）。
  * 工具条照 Multica squads-page：按队长 / 创建者筛选，「显示」里排序（名称 / 成员数 / 创建时间）和列开关，表头也能点着排；
  * Multica 小队列表没有多选，这里也没有。
@@ -40,7 +40,7 @@ import { IssueCatalogProvider } from '../issues/catalog';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { CreateSquadDialog } from '../squads/CreateSquadDialog';
-import { Avatar } from '../avatar/Avatar';
+import { Avatar } from '@/components/avatar/Avatar';
 import {
   formatDate,
   squadErrorText,
@@ -351,19 +351,19 @@ function SquadsList({ spaceId }: { spaceId: string }) {
   );
 }
 
-/** 成员列：前三个圆形头像叠放（垫卡片底色、2px 底色描边，半透明的头像底不会透出下面那个），人数超过三个再叠一个「+N」圆标（照 Multica），后面写「N 人」；悬停看全部名字。 */
+/** 成员列：前三个头像叠放（垫卡片底色、2px 底色描边，半透明的头像底不会透出下面那个），人数超过三个再叠一个同形的「+N」标（照 Multica），后面写「N 人」；悬停看全部名字。 */
 function MemberStack({ squad, label }: { squad: Squad; label: string }) {
   return (
     <span className="flex items-center gap-2" title={squad.member_preview.map((m) => m.name).join('、')}>
       <span className="flex items-center -space-x-1.5">
         {squad.member_preview.map((m) => (
           <span key={`${m.member_type}:${m.member_id}`}
-            className="inline-flex rounded-full bg-[var(--settings-theme-card-bg)] ring-2 ring-[var(--settings-theme-card-bg)]">
+            className="inline-flex rounded-[5px] bg-[var(--settings-theme-card-bg)] ring-2 ring-[var(--settings-theme-card-bg)]">
             <ActorAvatar name={m.name} type={m.member_type} id={m.member_id} hoverCard size="md" />
           </span>
         ))}
         {squad.member_count > squad.member_preview.length && (
-          <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--surface-chip)] text-10 font-medium text-[var(--text-secondary)] ring-2 ring-[var(--settings-theme-card-bg)]">
+          <span className="inline-flex h-6 w-6 items-center justify-center rounded-[5px] bg-[var(--surface-chip)] text-10 font-medium text-[var(--text-secondary)] ring-2 ring-[var(--settings-theme-card-bg)]">
             +{squad.member_count - squad.member_preview.length}
           </span>
         )}

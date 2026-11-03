@@ -3058,17 +3058,14 @@
     },
     "userProfile": {
       "edit": {
-        "resetAvatar": "恢復預設頭像",
         "cancel": "取消",
         "title": "編輯個人資料",
         "saveFailed": "儲存失敗，請重試",
         "open": "編輯名字和頭像",
         "savedLocally": "已儲存在本機。Beatrice Server 暫時連不上，下次開啟 Beatrice 時自動同步",
         "nameHint": "留空則保持當前名字",
-        "changeAvatar": "更換頭像",
         "save": "儲存",
         "syncHint": "名字和頭像儲存在你的帳號中，所有裝置同步生效。",
-        "avatarInvalid": "請選擇 5MB 以內的 PNG / JPG / WebP 圖片",
         "nameLabel": "名字"
       },
       "organization": {
@@ -3093,8 +3090,7 @@
         "exit": "退出未登入狀態",
         "signIn": "登入 Beatrice"
       },
-      "fallbackName": "使用者",
-      "avatarAlt": "{{name}} 的頭像"
+      "fallbackName": "使用者"
     },
     "contacts": {
       "detail": {
@@ -10731,5 +10727,29 @@
     "weekly": "週 {{percent}}%",
     "label": "額度",
     "title": "帳號額度"
+  },
+  "avatar": {
+    "change": "更換頭像",
+    "current": "目前頭像",
+    "library": "頭像庫",
+    "upload": "上傳圖片",
+    "reset": "恢復預設",
+    "view": "查看大圖",
+    "notImage": "請選擇圖片檔案。",
+    "series": {
+      "steins-gate": "命運石之門",
+      "umineko": "海貓鳴泣之時"
+    },
+    "crop": {
+      "title": "編輯頭像",
+      "zoom": "縮放",
+      "zoomIn": "放大",
+      "zoomOut": "縮小",
+      "save": "儲存",
+      "loadFailed": "圖片載入失敗",
+      "cancel": "取消"
+    },
+    "emoji": "表情",
+    "text": "或寫 1～2 個字"
   }
 }

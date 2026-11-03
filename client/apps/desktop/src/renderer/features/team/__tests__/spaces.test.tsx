@@ -235,14 +235,14 @@ describe('GeneralSettings', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('chip'));
   });
 
-  it('picks an emoji icon from the round logo and saves it right away', async () => {
+  it('picks an emoji icon from the avatar popover and saves it right away', async () => {
     serve('owner');
     api.patch.mockResolvedValue({});
     renderIt();
     expect(await screen.findByLabelText('general.name')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'general.save' })).toBeNull();
-    fireEvent.click(await screen.findByRole('button', { name: 'general.iconChange' }));
-    fireEvent.click(await screen.findByRole('option', { name: '🚀' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'avatar.change' }));
+    fireEvent.click(await screen.findByRole('button', { name: '🚀' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { icon: '🚀' }));
   });
 

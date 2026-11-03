@@ -1,10 +1,10 @@
-import { Button } from '@/components/ui/button';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { AvatarControl } from '@/components/avatar/AvatarControl';
 
 /**
  * ProfileEditDialog — 设置页用户卡片的「编辑名字 / 头像」弹窗。
@@ -16,7 +16,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
  * 写 Beatrice Server(main/awb/profile.ts),团队空间里的人看到同一份;Server 连不上时
  * 先存本机(返回 synced: false),这里提示一句。
  *
- * 头像动作三态:keep(没动)/ set(选了新图,预览用 data URL)/ reset(清除
+ * 头像动作三态:keep(没动)/ set(选图并裁好的 256px data URL)/ reset(清除
  * 自定义头像,回落产品默认)。名字输入预填当前名字,留空 = 不改名
  * (服务端不允许清空名字)。
  */
@@ -27,7 +27,7 @@ interface ProfileEditDialogProps {
 
 type AvatarDraft =
   | { type: 'keep' }
-  | { type: 'set'; filePath: string; previewDataUrl: string }
+  | { type: 'set'; dataUrl: string }
   | { type: 'reset' };
 
 interface ProfileState {
@@ -67,20 +67,6 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
     };
   }, [open, onOpenChange]);
 
-  const handleChooseAvatar = useCallback(async () => {
-    try {
-      const result = await window.electronAPI.profileChooseAvatar();
-      if (result.canceled || !result.filePath || !result.previewDataUrl) return;
-      setAvatarDraft({
-        type: 'set',
-        filePath: result.filePath,
-        previewDataUrl: result.previewDataUrl,
-      });
-    } catch {
-      toast.error(t('settings.userProfile.edit.avatarInvalid'));
-    }
-  }, [t]);
-
   const handleSave = useCallback(async () => {
     if (!state || savingRef.current) return;
     savingRef.current = true; // await 之前同步置位,拦住 Radix Action 的同步关闭
@@ -90,9 +76,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
       const result = await window.electronAPI.profileUpdate({
         name: trimmed === '' ? null : trimmed,
         avatar:
-          avatarDraft.type === 'set'
-            ? { type: 'set', filePath: avatarDraft.filePath }
-            : { type: avatarDraft.type },
+          avatarDraft.type === 'set' ? { type: 'set', dataUrl: avatarDraft.dataUrl } : { type: avatarDraft.type },
       });
       if (result?.synced === false) toast.warning(t('settings.userProfile.edit.savedLocally'));
       savingRef.current = false;
@@ -110,16 +94,12 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
   // 预览优先级:新选的图 > 现有头像(reset 时回首字母兜底)。
   const previewUrl =
     avatarDraft.type === 'set'
-      ? avatarDraft.previewDataUrl
+      ? avatarDraft.dataUrl
       : avatarDraft.type === 'reset'
         ? null
         : state.avatarUrl;
   const effectiveName =
     name.trim() !== '' ? name.trim() : state.name || t('settings.userProfile.fallbackName');
-  const initial = effectiveName.charAt(0).toUpperCase();
-  const canResetAvatar =
-    avatarDraft.type === 'set' || (avatarDraft.type === 'keep' && state.avatarUrl !== null);
-
   return (
     <ConfirmDialog
       open={open}
@@ -135,54 +115,14 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
       onConfirm={() => void handleSave()}
       content={
         <div className="flex flex-col gap-4">
-          {/* 头像行:预览 + 更换 / 清除自定义 */}
-          <div className="flex items-center gap-4">
-            {previewUrl ? (
-              <img
-                src={previewUrl}
-                alt={effectiveName}
-                className={cn(
-                  'h-[52px] w-[52px] shrink-0 rounded-full object-cover',
-                  'border border-[var(--settings-profile-card-border)]',
-                )}
-              />
-            ) : (
-              <div
-                className={cn(
-                  'flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-full',
-                  'bg-[var(--settings-profile-avatar-bg)]',
-                  'border border-[var(--settings-profile-card-border)]',
-                  'text-18 font-medium text-[var(--settings-profile-avatar-text)]',
-                )}
-              >
-                {initial}
-              </div>
-            )}
-            <div className="flex flex-col items-start gap-1.5">
-              <Button
-                variant="secondary"
-                size="sm"
-                compact
-                type="button"
-                onClick={() => void handleChooseAvatar()}
-              >
-                {t('settings.userProfile.edit.changeAvatar')}
-              </Button>
-              {canResetAvatar && (
-                <button
-                  type="button"
-                  onClick={() => setAvatarDraft({ type: 'reset' })}
-                  className={cn(
-                    'px-1 text-12 text-[var(--text-tertiary)] transition-colors',
-                    'hover:text-[var(--text-primary)]',
-                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-soft)]',
-                  )}
-                >
-                  {t('settings.userProfile.edit.resetAvatar')}
-                </button>
-              )}
-            </div>
-          </div>
+          {/* 头像:点开弹层上传(裁剪)或恢复默认,保存时一起提交 */}
+          <AvatarControl
+            kind="member"
+            name={effectiveName}
+            value={previewUrl ?? ''}
+            onChange={(dataUrl) => setAvatarDraft({ type: 'set', dataUrl })}
+            onReset={() => setAvatarDraft({ type: 'reset' })}
+          />
 
           {/* 名字行:预填当前名字,留空 = 不改名 */}
           <label className="flex flex-col gap-1.5">

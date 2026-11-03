@@ -47,7 +47,7 @@
   "general": {
     "title": "通用",
     "icon": "图标",
-    "iconHint": "点图标换一个表情，或写 1～2 个字；不设就用名称首字。显示在左上角的空间切换器里。",
+    "iconHint": "点图标选一个表情、写 1～2 个字或上传图片；不设就用名称首字。显示在左上角的空间切换器里。",
     "name": "名称",
     "description": "描述",
     "descriptionPlaceholder": "这个团队空间是做什么的？",
@@ -79,9 +79,6 @@
     "deleteConfirmDesc": "「{{name}}」里的一切将对所有成员永久删除。",
     "deleteTypeLabel": "输入「{{name}}」以确认",
     "details": "空间信息",
-    "iconChange": "更换图标",
-    "iconDefault": "用名称首字",
-    "iconCustom": "或写 1～2 个字",
     "descriptionHint": "给成员看的一句话简介，只显示在这里，不会发给数字员工；要让数字员工知道的写进下面的「上下文」。",
     "copySlug": "复制 URL",
     "slugCopied": "已复制 URL",

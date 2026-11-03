@@ -75,6 +75,39 @@ def test_update_settings_admin_only_and_slug_immutable() -> None:
     assert "space:updated" in [e["type"] for e in _events(h, carol)]
 
 
+def test_space_icon_text_or_uploaded_image(object_store) -> None:
+    """空间图标：表情 / 短文字原样存；上传的图转存对象存储（列里只留引用），读回仍是 data URL；不收外链。"""
+    import base64
+    import hashlib
+
+    from sqlalchemy import Text, type_coerce
+
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    sid = _new(h, alice)["id"]
+    url = f"/team/v1/spaces/{sid}"
+
+    def patch(icon: str) -> Any:
+        return h.client.patch(url, json={"icon": icon}, headers=alice["headers"])
+
+    assert patch("🚀").json()["result"]["icon"] == "🚀"
+    image = b"RIFF\x00\x00\x00\x00WEBPVP8 icon"
+    data_url = "data:image/webp;base64," + base64.b64encode(image).decode()
+    assert patch(data_url).json()["result"]["icon"] == data_url
+    assert h.client.get("/team/v1/spaces", headers=alice["headers"]).json()["result"][0]["icon"] == data_url
+    sha = hashlib.sha256(image).hexdigest()
+    assert object_store.objects[f"avatars/{sha}"][0] == image
+    with h.ctx.session() as session:
+        raw = session.scalar(select(type_coerce(tm.TeamSpace.icon, Text)).where(tm.TeamSpace.id == sid))
+    assert raw == f"avatar:{sha}"
+
+    assert patch("https://example.invalid/a.png").json()["code"] == "team_icon_invalid"
+    assert patch("data:text/html;base64,PGI+").json()["code"] == "team_icon_invalid"
+    too_big = "data:image/png;base64," + base64.b64encode(b"x" * (256 * 1024 + 3)).decode()
+    assert patch(too_big).json()["code"] == "team_icon_too_large"
+    assert patch("").json()["result"]["icon"] == ""
+
+
 def test_outsider_gets_404_everywhere() -> None:
     h = TeamHarness()
     alice, eve = h.add_user("alice"), h.add_user("eve")

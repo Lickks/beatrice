@@ -134,27 +134,5 @@
     "loadFailed": "載入失敗",
     "retry": "重試",
     "error": "載入失敗"
-  },
-  "avatar": {
-    "change": "更換頭像",
-    "current": "目前頭像",
-    "library": "頭像庫",
-    "upload": "上傳圖片",
-    "reset": "恢復預設",
-    "view": "查看大圖",
-    "notImage": "請選擇圖片檔案。",
-    "series": {
-      "steins-gate": "命運石之門",
-      "umineko": "海貓鳴泣之時"
-    },
-    "crop": {
-      "title": "編輯頭像",
-      "zoom": "縮放",
-      "zoomIn": "放大",
-      "zoomOut": "縮小",
-      "save": "儲存",
-      "loadFailed": "圖片載入失敗",
-      "cancel": "取消"
-    }
   }
 }

@@ -13,7 +13,7 @@ import re
 from functools import lru_cache
 from typing import Any
 
-from sqlalchemy import Text, TypeDecorator, type_coerce, update
+from sqlalchemy import String, Text, TypeDecorator, type_coerce, update
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
 
 from awb_common import objectstore
@@ -36,11 +36,15 @@ class AvatarText(TypeDecorator):
     impl = Text
     cache_ok = True
 
-    def __init__(self, medium: bool = False) -> None:
+    def __init__(self, medium: bool = False, length: int | None = None) -> None:
+        """``length``：沿用已有的 ``VARCHAR(length)`` 列（引用只有 71 个字符），不用改表。"""
         super().__init__()
         self.medium = medium
+        self.length = length
 
     def load_dialect_impl(self, dialect: Any) -> Any:
+        if self.length:
+            return dialect.type_descriptor(String(self.length))
         if self.medium and dialect.name == "mysql":
             return dialect.type_descriptor(MEDIUMTEXT())
         return dialect.type_descriptor(Text())

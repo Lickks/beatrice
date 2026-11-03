@@ -211,13 +211,13 @@ export function SubscribeButton({
                   />
                 ))}
                 {subscribers.length > 4 && (
-                  <span className="flex size-6 items-center justify-center rounded-full bg-sidebar-item-hover text-10 text-muted-foreground">
+                  <span className="flex size-6 items-center justify-center rounded-[5px] bg-sidebar-item-hover text-10 text-muted-foreground">
                     +{subscribers.length - 4}
                   </span>
                 )}
               </span>
             ) : (
-              <span className="flex size-6 items-center justify-center rounded-full border border-dashed border-muted-foreground/40 text-muted-foreground">
+              <span className="flex size-6 items-center justify-center rounded-[5px] border border-dashed border-muted-foreground/40 text-muted-foreground">
                 <Users size={12} />
               </span>
             )}

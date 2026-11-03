@@ -41,7 +41,7 @@ vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 import { ModeSwitcher } from '../ModeSwitcher';
 import { loadMode, loadRoute, saveRoute, teamMode } from '../modeStore';
 import { issueDrafts } from '../issues/draftStore';
-import { spaceColor, UnreadBadge } from '../NavBits';
+import { UnreadBadge } from '../NavBits';
 import { TeamLayout } from '../TeamLayout';
 import { scrollFadeStyle } from '../useScrollFade';
 import type { TeamSpacesState } from '../useTeamSpaces';
@@ -266,7 +266,7 @@ describe('ModeSwitcher', () => {
   });
 });
 
-describe('UnreadBadge / spaceColor', () => {
+describe('UnreadBadge', () => {
   it('hides zero, caps at 99+, and inverts on the selected row', () => {
     const { container, rerender } = render(<UnreadBadge count={0} />);
     expect(container.textContent).toBe('');
@@ -277,11 +277,6 @@ describe('UnreadBadge / spaceColor', () => {
     expect(container.firstElementChild?.className).toContain('accent-cta-bg-pure');
     rerender(<UnreadBadge count={3} inverted />);
     expect(container.firstElementChild?.className).toContain('bg-[var(--sidebar-item-active-foreground)]');
-  });
-
-  it('gives different space ids stable, distinct colors', () => {
-    expect(spaceColor('s1')).toBe(spaceColor('s1'));
-    expect(new Set(['s1', 's2', 's3', 's4'].map(spaceColor)).size).toBeGreaterThan(1);
   });
 });
 

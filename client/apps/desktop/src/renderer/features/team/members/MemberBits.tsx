@@ -13,7 +13,7 @@ import { useInRouterContext, useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 
 import { HoverCard } from '../components/HoverCard';
-import { Avatar } from '../avatar/Avatar';
+import { Avatar } from '@/components/avatar/Avatar';
 import { EmployeeProfileCard } from '../employees/EmployeeProfileCard';
 import { useIssueCatalog } from '../issues/catalog';
 import type { TeamMember } from '../issues/types';
@@ -83,7 +83,7 @@ function ProfileLinkIn({
       role="link"
       tabIndex={-1}
       {...{ [`data-${kind}-link`]: id }}
-      className="inline-flex shrink-0 cursor-pointer rounded-full"
+      className="inline-flex shrink-0 cursor-pointer"
       onClick={go}
       onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && go(e)}
     >

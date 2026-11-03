@@ -2009,14 +2009,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     name: string;
     avatarUrl: string | null;
   }> => ipcRenderer.invoke('profile:get-state'),
-  profileChooseAvatar: (): Promise<{
-    canceled: boolean;
-    filePath?: string;
-    previewDataUrl?: string;
-  }> => ipcRenderer.invoke('profile:choose-avatar'),
   profileUpdate: (params: {
     name: string | null;
-    avatar: { type: 'keep' } | { type: 'set'; filePath: string } | { type: 'reset' };
+    avatar: { type: 'keep' } | { type: 'set'; dataUrl: string } | { type: 'reset' };
     // synced: false = Beatrice Server 账号的资料只存在了本机（Server 连不上），下次启动补写
   }): Promise<{ ok: true; synced?: boolean }> => ipcRenderer.invoke('profile:update', params),
   onAuthStateChange: fanOutAuthStateChange,

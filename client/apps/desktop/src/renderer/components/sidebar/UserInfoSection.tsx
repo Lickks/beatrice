@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Flame, Shield, Smartphone, UserRound } from 'lucide-react';
+import { Flame, Shield, Smartphone } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
+import { Avatar } from '@/components/avatar/Avatar';
 import { useAuth } from '@/contexts/AuthContext';
 import { useUpdateStatus } from '@/hooks/useUpdateStatus';
 import { useUpdateBannerDismiss } from '@/hooks/useUpdateBannerDismiss';
@@ -21,7 +22,6 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
   const { user, mode, isCanary } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const [avatarError, setAvatarError] = useState(false);
   const [mobileDownloadOpen, setMobileDownloadOpen] = useState(false);
   const mobileDownloadButtonRef = useRef<HTMLButtonElement>(null);
   const { t } = useTranslation();
@@ -35,21 +35,15 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
   const hasPendingUpdate = status === 'ready' || status === 'superseding';
   const isFlameReopen = hasPendingUpdate && dismissed;
 
-  // 头像地址变化(设置页改头像 / 服务端资料更新)时重置加载失败标记,
-  // 让新地址有机会渲染,而不是永远停在首字母兜底。
   const isLocal = mode === 'local';
   const displayName = user?.name ?? (isLocal ? t('settings.userProfile.local.name') : '');
-  const avatarUrl = user?.avatar ?? null;
-  useEffect(() => {
-    setAvatarError(false);
-  }, [avatarUrl]);
 
   if (!user && !isLocal) return null;
 
-  const initial = displayName.charAt(0).toUpperCase();
   // 未登录(跳过登录)态没有身份可展示:头像兜底用中性人形图标,而不是拿状态文案
   // 取首字——那会渲染成「未」/「N」这类无意义字符,且四语各不相同。
   const showNotSignedInGlyph = !user && isLocal;
+  const avatar = <Avatar kind="member" name={showNotSignedInGlyph ? '' : displayName} avatar={user?.avatar} size={isCollapsed ? 'lg' : 'md'} />;
   const appDisplayVersion = window.electronAPI.appDisplayVersion;
   const appDisplayVersionDetail = window.electronAPI.appDisplayVersionDetail;
   // 版本行的区域前缀。「哪些区域要标」只有 CINDY_REGION_CODE 一个事实源(issue
@@ -122,30 +116,10 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
             className="flex min-w-0 items-center justify-center text-left"
           >
             <div
-              className="relative h-9 w-9 shrink-0"
+              className="relative size-8 shrink-0"
               title={isCanary ? t('sidebar.user.canaryBadge') : undefined}
             >
-              {user?.avatar && !avatarError ? (
-                <img
-                  src={user.avatar}
-                  alt={displayName}
-                  className="h-9 w-9 rounded-full object-cover"
-                  onError={() => setAvatarError(true)}
-                />
-              ) : (
-                <div
-                  className={cn(
-                    'flex h-9 w-9 items-center justify-center rounded-full',
-                    'border border-sidebar-border bg-sidebar-item-hover text-base font-medium text-foreground',
-                  )}
-                >
-                  {showNotSignedInGlyph ? (
-                    <UserRound aria-hidden="true" size={18} strokeWidth={1.75} />
-                  ) : (
-                    initial
-                  )}
-                </div>
-              )}
+              {avatar}
               {isCanary && (
                 <span
                   aria-label={t('sidebar.user.canaryBadge')}
@@ -194,32 +168,12 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
           aria-label={t('sidebar.user.settingsLink', { name: displayName })}
           className={cn('flex min-w-0 flex-1 items-center gap-[10px]', 'text-left')}
         >
-          {/* Avatar — admin 用户加 1.5px 反色描边 + 右下角盾牌角标 */}
+          {/* 头像 — 灰度用户右下角加盾牌角标 */}
           <div
-            className="relative h-[27px] w-[27px] shrink-0"
+            className="relative size-6 shrink-0"
             title={isCanary ? t('sidebar.user.canaryBadge') : undefined}
           >
-            {user?.avatar && !avatarError ? (
-              <img
-                src={user.avatar}
-                alt={displayName}
-                className={cn('h-[27px] w-[27px] rounded-full object-cover')}
-                onError={() => setAvatarError(true)}
-              />
-            ) : (
-              <div
-                className={cn(
-                  'flex h-[27px] w-[27px] items-center justify-center rounded-full',
-                  'border border-[var(--sidebar-user-card-border)] bg-[var(--sidebar-user-card-bg)] text-14 font-medium text-[var(--sidebar-user-card-text)]',
-                )}
-              >
-                {showNotSignedInGlyph ? (
-                  <UserRound aria-hidden="true" size={15} strokeWidth={1.75} />
-                ) : (
-                  initial
-                )}
-              </div>
-            )}
+            {avatar}
             {isCanary && (
               // ring-2 ring-sidebar 用 sidebar 背景色作为分隔环，避免角标和头像糊在一起
               <span

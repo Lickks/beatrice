@@ -33,9 +33,10 @@ import { useSearchParams } from 'react-router-dom';
 import { SelectField } from '@/components/ui/select';
 import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
+import { Avatar } from '@/components/avatar/Avatar';
 
 import { TeamTip } from '../components/TeamTip';
-import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, SpaceAvatar, UserAvatar } from '../NavBits';
+import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS } from '../NavBits';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamSpaceId } from '../nav';
 import { useSpace } from '../spaces/useSpace';
@@ -199,7 +200,7 @@ export function SettingsPage() {
     if (!named) return title;
     return (
       <>
-        {id === 'personal' ? <UserAvatar name={myName} avatar={user?.avatar} /> : <SpaceAvatar space={space!} />}
+        {id === 'personal' ? <Avatar kind="member" name={myName} avatar={user?.avatar} /> : <Avatar kind="space" name={space!.name} avatar={space!.icon} />}
         <span className="min-w-0 truncate text-[var(--text-secondary)]">{named}</span>
         <span className="ml-auto shrink-0">{title}</span>
       </>

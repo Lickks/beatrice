@@ -44,21 +44,17 @@ describe('头像裁剪', () => {
   });
 
   it('图片加载失败时提示且不能保存', () => {
-    const { container } = render(<AvatarCropDialog kind="employee" file={new File(['x'], 'a.png', { type: 'image/png' })} onCancel={() => {}} onConfirm={() => {}} />);
+    const { container } = render(<AvatarCropDialog file={new File(['x'], 'a.png', { type: 'image/png' })} onCancel={() => {}} onConfirm={() => {}} />);
     fireEvent.error(document.body.querySelector('img')!);
     expect(screen.getByText('avatar.crop.loadFailed')).toBeTruthy();
     expect((screen.getByText('avatar.crop.save') as HTMLButtonElement).disabled).toBe(true);
     void container;
   });
 
-  it('取景框和头像同形：数字员工是圆角方形，成员是圆形', () => {
-    const file = new File(['x'], 'a.png', { type: 'image/png' });
-    const { unmount } = render(<AvatarCropDialog kind="employee" file={file} onCancel={() => {}} onConfirm={() => {}} />);
-    const frame = () => document.body.querySelector<HTMLElement>('[data-avatar-crop-view] > div:last-child')!;
-    expect(frame().style.borderRadius).toBe('53px');
-    unmount();
-    render(<AvatarCropDialog kind="member" file={file} onCancel={() => {}} onConfirm={() => {}} />);
-    expect(frame().style.borderRadius).toBe('9999px');
+  it('取景框和头像同形：圆角方形', () => {
+    render(<AvatarCropDialog file={new File(['x'], 'a.png', { type: 'image/png' })} onCancel={() => {}} onConfirm={() => {}} />);
+    const frame = document.body.querySelector<HTMLElement>('[data-avatar-crop-view] > div:last-child')!;
+    expect(frame.style.borderRadius).toBe('53px');
   });
 
   it('非图片文件直接提示，不弹裁剪框', () => {

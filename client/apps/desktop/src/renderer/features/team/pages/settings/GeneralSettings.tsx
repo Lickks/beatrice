@@ -3,7 +3,7 @@
  * 左边名称和说明、右边控件；没有「保存」按钮，改完自动存（照 Multica use-auto-save）：
  * 名称、描述、上下文离开输入框时存（名称里回车也存），图标选一下就存；名称不能空，清空后离开会恢复成原来的名称；存失败弹 toast、字段恢复成服务端的值。
  * 任务前缀平时只读，旁边「修改前缀…」开弹窗填新前缀、看清编号怎么变，确认后单独保存（照 Multica prefix dialog）。
- * 图标照 Multica Workspace logo 是右边一个圆形头像，点开选表情或写 1～2 个字（服务端图标字段存的是短文本，存不了图片）。
+ * 图标照 Multica Workspace logo 是右边一个头像（统一头像组件，圆角方形），点开选表情、写 1～2 个字或上传图片（裁成 256px，服务端存对象存储）。
  * 卡片行距收紧，常见窗口高度下危险区整块在第一屏。
  * owner/admin 可改，member 只读。危险区：离开（最后一个 owner 不能离开）、删除（仅 owner，输入名称确认）。
  */
@@ -25,15 +25,14 @@ import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { FormField } from '@/components/ui/form-field';
 import { Input, Textarea } from '@/components/ui/input';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
+import { AvatarControl } from '@/components/avatar/AvatarControl';
 
 import { TeamTip } from '../../components/TeamTip';
 import { teamApi } from '../../api';
 import { commentDrafts } from '../../comments/drafts';
 import { DialogHeader } from '../../issues/DialogHeader';
-import { spaceColor } from '../../NavBits';
 import { useTeamSpaceId } from '../../nav';
 import { normalizePrefix, spaceErrorText } from '../../spaces/spaceForm';
 import { useSpace, type SpaceDetail } from '../../spaces/useSpace';
@@ -81,82 +80,6 @@ function Row({
 const Divider = () => <div className={SETTINGS_ROW_DIVIDER_CLASS} />;
 
 const SPACE_ICONS = ['🚀', '🎯', '🧩', '🛠️', '🧪', '📦', '📝', '📊', '💡', '🔬', '🌐', '🔒', '🎨', '📚', '🧠', '⚡', '🐞', '⭐', '🏠', '🌱', '🔥', '🤖', '💼', '🎮'];
-/** 切换器里的头像只放得下 1～2 个字 */
-const shortIcon = (v: string) => Array.from(v.trim()).slice(0, 2).join('');
-
-/**
- * 空间图标：圆形头像（底色同切换器里的空间头像），点开选一个表情、写 1～2 个字，或回到名称首字。
- * 点表情 / 默认头像立即存；自定义文字离开输入框或回车时存。
- */
-function SpaceIconPicker({ id, spaceId, name, value, disabled, onChange, onCommit }: {
-  id: string;
-  spaceId: string;
-  name: string;
-  value: string;
-  disabled: boolean;
-  onChange: (icon: string) => void;
-  onCommit: (icon: string) => void;
-}) {
-  const { t } = useTranslation('teamSpaces');
-  const [open, setOpen] = useState(false);
-  const letter = name.trim().slice(0, 1).toUpperCase() || '?';
-  const pick = (icon: string) => {
-    onChange(icon);
-    onCommit(icon);
-    setOpen(false);
-  };
-  const face = (icon: string, size: 'lg' | 'sm') => (
-    <span
-      aria-hidden
-      className={cn(
-        'flex shrink-0 items-center justify-center rounded-full font-semibold text-white',
-        size === 'lg' ? 'size-11 text-18' : 'size-8 text-13',
-      )}
-      style={{ backgroundColor: spaceColor(spaceId) }}
-    >
-      {icon || letter}
-    </span>
-  );
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <TeamTip text={disabled ? null : t('general.iconChange')}>
-        <PopoverTrigger asChild disabled={disabled}>
-          <button id={id} type="button" aria-label={t('general.iconChange')}
-            className="rounded-full outline-none transition-[box-shadow,opacity] enabled:hover:opacity-90 enabled:hover:ring-2 enabled:hover:ring-[var(--border-default)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-soft)] disabled:cursor-default">
-            {face(value, 'lg')}
-          </button>
-        </PopoverTrigger>
-      </TeamTip>
-      <PopoverContent align="end" className="z-[10001] w-auto p-2">
-        <div role="listbox" aria-label={t('general.iconChange')} className="grid grid-cols-6 gap-1">
-          <TeamTip text={t('general.iconDefault')}>
-            <button type="button" role="option" aria-selected={!value} aria-label={t('general.iconDefault')}
-              className={cn('flex size-9 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]', !value && 'bg-[var(--surface-chip)]')}
-              onClick={() => pick('')}>
-              {face('', 'sm')}
-            </button>
-          </TeamTip>
-          {SPACE_ICONS.map((icon) => (
-            <button key={icon} type="button" role="option" aria-selected={icon === value} aria-label={icon}
-              className={cn('flex size-9 items-center justify-center rounded-md text-18 hover:bg-[var(--surface-hover)]',
-                icon === value && 'bg-[var(--surface-chip)]')}
-              onClick={() => pick(icon)}>
-              {icon}
-            </button>
-          ))}
-        </div>
-        <Input className="mt-2 w-full" value={SPACE_ICONS.includes(value) ? '' : value} placeholder={t('general.iconCustom')}
-          ariaLabel={t('general.iconCustom')} onChange={(v) => onChange(shortIcon(v))}
-          onBlur={() => onCommit(value)}
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
-            onCommit(value);
-            setOpen(false);
-          }} />
-      </PopoverContent>
-    </Popover>
-  );
-}
 
 /**
  * 修改任务前缀（照 Multica prefix dialog）：填新前缀，看 `旧-123 → 新-123`，提醒外面的旧编号不会跟着改；
@@ -347,9 +270,9 @@ export function GeneralSettings() {
       <SettingsSection title={t('general.details')} description={t('general.detailsDescription')}>
         <div className={SETTINGS_CARD_CLASS}>
           <Row anchor="icon" label={t('general.icon')} hint={canManage ? t('general.iconHint') : undefined} align="end">
-            {(control) => (
-              <SpaceIconPicker id={control.id} spaceId={space.id} name={draft.name || space.name} value={draft.icon}
-                disabled={!canManage} onChange={(icon) => set({ icon })} onCommit={(icon) => void commit({ icon })} />
+            {() => (
+              <AvatarControl kind="space" size="xl" name={draft.name || space.name} value={draft.icon} emojis={SPACE_ICONS}
+                disabled={!canManage} onChange={(icon) => void commit({ icon })} onReset={() => void commit({ icon: '' })} />
             )}
           </Row>
           <Divider />

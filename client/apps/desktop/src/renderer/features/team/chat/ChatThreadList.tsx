@@ -35,7 +35,7 @@ import { decodeTeamError } from '../api';
 import { useContextMenu } from '../components/contextMenu';
 import { EmployeeHoverCard } from '../members/MemberBits';
 import { useTeamSpaceId } from '../nav';
-import { Avatar } from '../avatar/Avatar';
+import { Avatar } from '@/components/avatar/Avatar';
 import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
 import { OptionsPicker } from '../issues/pickers';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';

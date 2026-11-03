@@ -692,7 +692,6 @@
     },
     "userProfile": {
       "fallbackName": "User",
-      "avatarAlt": "{{name}} avatar",
       "local": {
         "exitFailed": "Failed to exit the not-signed-in state, please try again",
         "name": "Not signed in",
@@ -720,12 +719,9 @@
         "title": "Edit profile",
         "nameLabel": "Name",
         "nameHint": "Leave empty to keep the current name",
-        "changeAvatar": "Change avatar",
-        "resetAvatar": "Restore default avatar",
         "save": "Save",
         "cancel": "Cancel",
         "syncHint": "Your name and avatar are saved to your account and sync across all devices.",
-        "avatarInvalid": "Please choose a PNG / JPG / WebP image under 5MB",
         "saveFailed": "Failed to save, please try again",
         "savedLocally": "Saved on this device. Beatrice Server can't be reached right now; it will sync the next time you open Beatrice"
       }
@@ -10742,5 +10738,29 @@
     "factPluginId": "Plugin ID",
     "factPath": "Install path",
     "copyPath": "Copy install path"
+  },
+  "avatar": {
+    "change": "Change avatar",
+    "current": "Current avatar",
+    "library": "Avatar library",
+    "upload": "Upload image",
+    "reset": "Reset to default",
+    "view": "View larger",
+    "notImage": "Choose an image file.",
+    "series": {
+      "steins-gate": "Steins;Gate",
+      "umineko": "Umineko"
+    },
+    "crop": {
+      "title": "Edit avatar",
+      "zoom": "Zoom",
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "save": "Save",
+      "loadFailed": "Failed to load image",
+      "cancel": "Cancel"
+    },
+    "emoji": "Emoji",
+    "text": "Or type 1–2 characters"
   }
 }

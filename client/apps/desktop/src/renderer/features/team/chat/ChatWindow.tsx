@@ -48,7 +48,7 @@ import { decodeTeamError } from '../api';
 import { commentDrafts, draftKeys, useCommentDraft } from '../comments/drafts';
 import { MentionChip } from '../comments/MentionChip';
 import { Skeleton } from '../components/LoadStates';
-import { Avatar } from '../avatar/Avatar';
+import { Avatar } from '@/components/avatar/Avatar';
 import type { TeamEmployee } from '../employees/types';
 import { AttachmentCards, PreviewSequenceProvider, type UploadedBlob } from '../issues/attachments';
 import { attachmentLinks, chipMentions, renderMentionLink, renderAttachmentImage } from '../issues/mentions';

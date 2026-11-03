@@ -331,7 +331,7 @@ test(acc.case('D-371', '设置导航按组分（个人在最上、组头带头�
   });
 });
 
-test(acc.case('D-379', '设置·通用：改完自动存，没有「保存」按钮：点圆形图标选表情就存；描述、名称离开输入框就存；名称清空会恢复'), async () => {
+test(acc.case('D-379', '设置·通用：改完自动存，没有「保存」按钮：点图标选表情就存；描述、名称离开输入框就存；名称清空会恢复'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const remote = () => api('GET', `/team/v1/spaces/${space.id}`, { token: me.token });
@@ -339,8 +339,8 @@ test(acc.case('D-379', '设置·通用：改完自动存，没有「保存」按
   await seen(page.getByText(/不会发给数字员工/), '「描述」下面没有说明它显示在哪');
   assert.equal(await page.getByRole('button', { name: '保存', exact: true }).count(), 0, '通用页还留着「保存」按钮');
 
-  await press(page.getByRole('button', { name: '更换图标', exact: true }));
-  await press(page.getByRole('option', { name: '🚀', exact: true }));
+  await press(page.getByRole('button', { name: '更换头像', exact: true }));
+  await press(page.locator('[data-avatar-popover]').getByRole('button', { name: '🚀', exact: true }));
   await until(async () => (await remote()).icon === '🚀', '选的图标没有自动保存到服务端');
 
   const nav = page.getByRole('navigation', { name: '设置', exact: true });
@@ -358,6 +358,36 @@ test(acc.case('D-379', '设置·通用：改完自动存，没有「保存」按
   await desc.focus();
   await until(async () => (await name.inputValue()) === original, '名称清空后没有恢复成原来的名称');
   assert.equal((await remote()).name, original, '空名称被存到了服务端');
+});
+
+/** 1×1 的 PNG：裁剪框能读出尺寸，存下来的是裁成 256px 的 WebP */
+const TINY_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
+/** 圆角 / 边长：圆角方形约 0.22，圆是 0.5 */
+const radiusRatio = (locator) => locator.evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius) / el.getBoundingClientRect().width);
+
+test(acc.case('D-1988', '设置·通用：空间图标能上传图片，裁剪后自动存；左上角切换器里空间头像换成这张图，是圆角方形'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const remote = () => api('GET', `/team/v1/spaces/${space.id}`, { token: me.token });
+  await openSettings(space, 'general');
+  await press(page.getByRole('button', { name: '更换头像', exact: true }));
+  const pop = page.locator('[data-avatar-popover]');
+  await seen(pop.getByRole('tab', { name: '表情', exact: true }), '空间头像弹层没有「表情」页签');
+  await seen(pop.getByText('上传图片', { exact: true }), '空间头像弹层没有「上传图片」');
+  await page.keyboard.press('Escape');
+
+  await page.getByTestId('avatar-file').setInputFiles({ name: 'acc-space.png', mimeType: 'image/png', buffer: TINY_PNG });
+  const dialog = page.getByRole('dialog', { name: '编辑头像' });
+  await seen(dialog.locator('[data-avatar-crop-view] img'), '选完图片没有弹出裁剪框');
+  await press(dialog.getByRole('button', { name: '保存', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+  await until(async () => (await remote()).icon.startsWith('data:image/'), '上传的空间图标没有自动保存到服务端');
+
+  const face = switcher().locator('[data-avatar="space"]');
+  await seen(face.locator('img[src^="data:image/"]'), '左上角切换器里的空间头像没有换成上传的图');
+  const ratio = await radiusRatio(face);
+  assert.ok(ratio > 0.15 && ratio < 0.3, `切换器里的空间头像不是圆角方形：圆角 / 边长 = ${ratio}`);
 });
 
 test(acc.case('D-380', '窄于 768 的设置页：导航换成按分组排的下拉，选一项就切过去'), async () => {

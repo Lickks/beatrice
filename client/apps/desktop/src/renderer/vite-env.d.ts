@@ -2095,14 +2095,9 @@ interface ElectronAPI {
     name: string;
     avatarUrl: string | null;
   }>;
-  profileChooseAvatar: () => Promise<{
-    canceled: boolean;
-    filePath?: string;
-    previewDataUrl?: string;
-  }>;
   profileUpdate: (params: {
     name: string | null;
-    avatar: { type: 'keep' } | { type: 'set'; filePath: string } | { type: 'reset' };
+    avatar: { type: 'keep' } | { type: 'set'; dataUrl: string } | { type: 'reset' };
   }) => Promise<{ ok: true; synced?: boolean }>;
 
   // Slack 官方 MCP(slackOfficial)已于 2026-07-15 退役(能力迁入内置意识 cindy-slack);

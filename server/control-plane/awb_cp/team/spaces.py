@@ -160,9 +160,17 @@ def _text(raw: Any, field: str) -> str:
 
 
 def _icon(raw: Any) -> str:
+    """空间图标：表情 / 短文字，或上传的图片 data URL（入库时转存对象存储）。
+    不收外链地址：客户端会把 http(s) 开头的值当图片加载，进别人的 <img>。"""
     icon = str(raw or "")
-    if len(icon) > MAX_ICON:
-        raise TeamError(f"icon must be at most {MAX_ICON} characters", "team_icon_invalid")
+    if icon.startswith("data:"):
+        if not AVATAR_RE.match(icon):
+            raise TeamError("icon must be an image data URL", "team_icon_invalid")
+        if (len(icon) - icon.find(",") - 1) * 3 // 4 > MAX_AVATAR_BYTES:
+            raise TeamError("icon exceeds 256 KB", "team_icon_too_large")
+        return icon
+    if len(icon) > MAX_ICON or re.match(r"^https?:", icon, re.I):
+        raise TeamError(f"icon must be an image or at most {MAX_ICON} characters of text", "team_icon_invalid")
     return icon
 
 

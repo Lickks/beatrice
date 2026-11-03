@@ -28,7 +28,7 @@ import { decodeTeamError, teamApi } from '../api';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { DraftChat } from '../employees/DraftChat';
-import { randomPresetValue } from '../avatar/library';
+import { randomPresetValue } from '@/components/avatar/library';
 import { EmployeeForm, employeeError, isNameTaken, type EmployeeError } from '../employees/EmployeeForm';
 import {
   EMPTY_DRAFT,

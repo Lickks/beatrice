@@ -56,7 +56,7 @@ vi.mock('../../issues/detail/ExecutionLog', () => ({
 }));
 
 import { EmployeeDetailPage } from '../../pages/EmployeeDetailPage';
-import { fallbackPreset, presetLabel, presetOf } from '../../avatar/library';
+import { fallbackPreset, presetLabel, presetOf } from '@/components/avatar/library';
 import { plainSummary, splitRuns } from '../EmployeeRuns';
 import { EmployeesPage } from '../../pages/EmployeesPage';
 import { TeamApiError } from '../../api';

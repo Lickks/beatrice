@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { useInRouterContext, useNavigate } from 'react-router-dom';
 
 import { teamPath } from '../nav';
-import { Avatar } from '../avatar/Avatar';
+import { Avatar } from '@/components/avatar/Avatar';
 import { WorkloadBadge } from './EmployeeBits';
 import {
   employeeApi,

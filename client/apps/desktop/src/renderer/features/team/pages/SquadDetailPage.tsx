@@ -28,8 +28,8 @@ import { ActorAvatar } from '../avatar/ActorAvatar';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { squadDetailOptions, squadKeys, squadMembersOptions, squadStatusOptions } from '../query/pageQueries';
-import { AvatarControl } from '../avatar/AvatarControl';
-import { ZoomableAvatar } from '../avatar/ZoomableAvatar';
+import { AvatarControl } from '@/components/avatar/AvatarControl';
+import { ZoomableAvatar } from '@/components/avatar/ZoomableAvatar';
 import { SquadMembersTab } from '../squads/SquadMembersTab';
 import {
   formatDate,

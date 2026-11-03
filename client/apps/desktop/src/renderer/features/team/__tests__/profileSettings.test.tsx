@@ -12,6 +12,11 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:bob', name: 'Bob', avatar: 'data:image/png;base64,AA' } }) }));
+// 裁剪框在 jsdom 里画不出图：换成一个直接交出裁好图片的按钮
+vi.mock('@/components/avatar/AvatarCropDialog', () => ({
+  AvatarCropDialog: ({ file, onConfirm }: { file: File | null; onConfirm: (dataUrl: string) => void }) =>
+    file ? <button type="button" onClick={() => onConfirm('data:image/webp;base64,AAAA')}>crop-ok</button> : null,
+}));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
 import { toast } from '@/lib/toast';
@@ -70,11 +75,10 @@ describe('ProfileSettings', () => {
     expect(teamTimezone()).toBe('Asia/Tokyo');
   });
 
-  it('名字失焦 / 回车就存，没改或清空不存；点头像选图就存，恢复默认头像直接存；Server 连不上给黄色提示', async () => {
+  it('名字失焦 / 回车就存，没改或清空不存；选图裁好就存，恢复默认头像直接存；Server 连不上给黄色提示', async () => {
     api.get.mockResolvedValue({ id: 'u-bob', username: 'bob', display_name: 'Bob', profile_description: '', timezone: '' });
     const profileUpdate = vi.fn().mockResolvedValue({ ok: true });
-    const profileChooseAvatar = vi.fn().mockResolvedValue({ canceled: false, filePath: '/tmp/a.png', previewDataUrl: 'data:' });
-    vi.stubGlobal('window', Object.assign(window, { electronAPI: { profileUpdate, profileChooseAvatar } }));
+    vi.stubGlobal('window', Object.assign(window, { electronAPI: { profileUpdate } }));
     render(<ProfileSettings />);
     const name = (await screen.findByLabelText('profile.identity')) as HTMLInputElement;
     expect(name.value).toBe('Bob');
@@ -90,10 +94,10 @@ describe('ProfileSettings', () => {
     expect(profileUpdate).toHaveBeenCalledTimes(1);
     await screen.findByText('settings.saveState.saved');
 
-    // 头像点开是弹层：上传走主进程选图，恢复默认在同一个弹层里
-    fireEvent.click(screen.getByRole('button', { name: 'profile.changeAvatar' }));
-    fireEvent.click(await screen.findByText('avatar.upload'));
-    await waitFor(() => expect(profileUpdate).toHaveBeenLastCalledWith({ name: null, avatar: { type: 'set', filePath: '/tmp/a.png' } }));
+    // 头像点开是弹层：上传后裁剪（裁剪框见 avatarCrop 测试，这里直接给裁好的图），恢复默认在同一个弹层里
+    fireEvent.change(screen.getByTestId('avatar-file'), { target: { files: [new File(['x'], 'a.png', { type: 'image/png' })] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'crop-ok' }));
+    await waitFor(() => expect(profileUpdate).toHaveBeenLastCalledWith({ name: null, avatar: { type: 'set', dataUrl: 'data:image/webp;base64,AAAA' } }));
     profileUpdate.mockResolvedValueOnce({ ok: true, synced: false });
     fireEvent.click(screen.getByRole('button', { name: 'profile.changeAvatar' }));
     fireEvent.click(await screen.findByText('avatar.reset'));

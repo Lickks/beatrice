@@ -62,7 +62,8 @@ class TeamSpace(ControlBase):
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: 每次执行都带给数字员工的团队空间上下文（Multica workspace.context）
     context: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    icon: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    #: 表情 / 1～2 个字，或上传的图片（存对象存储，列里只留 ``avatar:<sha256>`` 引用）
+    icon: Mapped[str] = mapped_column(AvatarText(length=256), nullable=False, default="")
     issue_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
     issue_counter: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     #: system_wakeup_child_done(bool) / system_wakeup_child_done_instruction /

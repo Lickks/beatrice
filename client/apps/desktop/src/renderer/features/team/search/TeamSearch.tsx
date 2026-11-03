@@ -30,7 +30,7 @@ import { IssueCatalogProvider } from '../issues/catalog';
 import { foldAllThreads, unfoldAllThreads } from '../issues/detail/threadFold';
 import { StatusIcon } from '../issues/icons';
 import type { StatusCategory } from '../issues/types';
-import { Avatar } from '../avatar/Avatar';
+import { Avatar } from '@/components/avatar/Avatar';
 import { teamPath } from '../nav';
 import { NAV_ROW_CLASS, UnreadBadge } from '../NavBits';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';

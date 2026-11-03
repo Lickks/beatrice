@@ -239,7 +239,7 @@ export function ThreadMinimap({ threads, scroller }: { threads: MinimapThread[];
                       <ActorAvatar key={`${c.author_type}:${c.author_id}`} type={c.author_type} id={c.author_id} name={name(c)} size="sm" className="ring-2 ring-[hsl(var(--popover))]" />
                     ))}
                     {people.length > 3 && (
-                      <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--surface-chip)] px-0.5 text-[10px] tabular-nums ring-2 ring-[hsl(var(--popover))]">
+                      <span className="flex h-5 min-w-5 items-center justify-center rounded-[4px] bg-[var(--surface-chip)] px-0.5 text-[10px] tabular-nums ring-2 ring-[hsl(var(--popover))]">
                         +{people.length - 3}
                       </span>
                     )}

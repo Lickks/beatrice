@@ -5,7 +5,7 @@
  */
 import { useIssueCatalog } from '../issues/catalog';
 import { EmployeeHoverCard, EmployeeLink, MemberHoverCard, MemberLink } from '../members/MemberBits';
-import { Avatar, type AvatarKind, type AvatarSize } from './Avatar';
+import { Avatar, type AvatarKind, type AvatarSize } from '@/components/avatar/Avatar';
 
 export function ActorAvatar({
   name,

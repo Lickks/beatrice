@@ -1,7 +1,7 @@
 /**
  * profileEdit.test.ts — 个人资料编辑业务体单测(规则 14:全依赖注入,内存直测)。
  * 覆盖:未登录 / 非法参数拒绝、名字收敛(留空/一致 = 不改)、头像三态
- * (keep / set / reset)的 OSS 直传与 PATCH 组装、体积与扩展名校验、
+ * (keep / set / reset)的 OSS 直传与 PATCH 组装、体积与格式校验、
  * 上传 / PATCH 失败的错误码映射、无变化零请求。
  */
 
@@ -9,7 +9,6 @@ import { describe, it, expect, vi } from 'vitest';
 
 import {
   AVATAR_MAX_BYTES,
-  chooseAvatarFile,
   cleanupLegacyProfileOverride,
   getProfileEditState,
   updateProfile,
@@ -29,8 +28,6 @@ function makeDeps(overrides: Partial<ProfileEditDeps> = {}): {
   const deps: ProfileEditDeps = {
     getCurrentUserId: () => 'u1',
     getServerProfile: () => ({ name: 'Server Name', avatar: null }),
-    showAvatarOpenDialog: vi.fn(async () => null),
-    readFile: vi.fn(async () => Buffer.from([1, 2, 3])),
     uploadAvatar: vi.fn(async () => ({ ok: true as const, publicUrl: PUBLIC_URL })),
     patchProfile: vi.fn(async (patch: ProfilePatch) => {
       patches.push(patch);
@@ -42,14 +39,16 @@ function makeDeps(overrides: Partial<ProfileEditDeps> = {}): {
   return { deps, patches };
 }
 
+const dataUrl = (mime: string, bytes: Buffer = Buffer.from([1, 2, 3])) =>
+  `data:${mime};base64,${bytes.toString('base64')}`;
+
 const ipcCode = (err: unknown): string | undefined =>
   (err as { code?: string } | null)?.code;
 
 describe('登录态与参数守卫', () => {
-  it('未登录:三个入口都抛 PRECONDITION_FAILED', async () => {
+  it('未登录:两个入口都抛 PRECONDITION_FAILED', async () => {
     const { deps } = makeDeps({ getCurrentUserId: () => null });
     expect(() => getProfileEditState(deps)).toThrowError();
-    await expect(chooseAvatarFile(deps)).rejects.toSatisfy((e) => ipcCode(e) === 'PRECONDITION_FAILED');
     await expect(updateProfile(deps, { name: null, avatar: { type: 'keep' } })).rejects.toSatisfy(
       (e) => ipcCode(e) === 'PRECONDITION_FAILED',
     );
@@ -103,19 +102,19 @@ describe('名字收敛(留空 / 与当前一致 = 不改名)', () => {
 });
 
 describe('头像三态', () => {
-  it('set:读文件 → OSS 直传 → PATCH avatarUrl=publicUrl', async () => {
+  it('set:界面裁好的 data URL → OSS 直传 → PATCH avatarUrl=publicUrl', async () => {
     const { deps, patches } = makeDeps();
-    await updateProfile(deps, { name: null, avatar: { type: 'set', filePath: 'C:\\pics\\me.PNG' } });
+    await updateProfile(deps, { name: null, avatar: { type: 'set', dataUrl: dataUrl('image/webp') } });
     expect(deps.uploadAvatar).toHaveBeenCalledWith({
-      buffer: expect.any(Buffer),
-      mimeType: 'image/png',
+      buffer: Buffer.from([1, 2, 3]),
+      mimeType: 'image/webp',
     });
     expect(patches).toEqual([{ avatarUrl: PUBLIC_URL }]);
   });
 
   it('set + 改名:一次 PATCH 同时带两个字段', async () => {
     const { deps, patches } = makeDeps();
-    await updateProfile(deps, { name: 'Lizi', avatar: { type: 'set', filePath: '/a/b.webp' } });
+    await updateProfile(deps, { name: 'Lizi', avatar: { type: 'set', dataUrl: dataUrl('image/webp') } });
     expect(patches).toEqual([{ displayName: 'Lizi', avatarUrl: PUBLIC_URL }]);
   });
 
@@ -126,25 +125,19 @@ describe('头像三态', () => {
     expect(deps.uploadAvatar).not.toHaveBeenCalled();
   });
 
-  it('set:扩展名不在白名单(含已退役的 gif)/ 超限 / 空文件 → INVALID_PARAMS,不触发上传', async () => {
+  it('set:格式不在白名单(含 gif / svg)/ 不是 data URL / 超限 / 空图 → INVALID_PARAMS,不触发上传', async () => {
     const { deps } = makeDeps();
-    for (const filePath of ['/a/b.svg', '/a/b.gif']) {
+    for (const bad of [
+      dataUrl('image/svg+xml'),
+      dataUrl('image/gif'),
+      'C:\\pics\\me.png',
+      dataUrl('image/png', Buffer.alloc(AVATAR_MAX_BYTES + 1)),
+      'data:image/png;base64,',
+    ]) {
       await expect(
-        updateProfile(deps, { name: null, avatar: { type: 'set', filePath } }),
+        updateProfile(deps, { name: null, avatar: { type: 'set', dataUrl: bad } }),
       ).rejects.toSatisfy((e) => ipcCode(e) === 'INVALID_PARAMS');
     }
-
-    (deps.readFile as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
-      Buffer.alloc(AVATAR_MAX_BYTES + 1),
-    );
-    await expect(
-      updateProfile(deps, { name: null, avatar: { type: 'set', filePath: '/a/b.png' } }),
-    ).rejects.toSatisfy((e) => ipcCode(e) === 'INVALID_PARAMS');
-
-    (deps.readFile as ReturnType<typeof vi.fn>).mockResolvedValueOnce(Buffer.alloc(0));
-    await expect(
-      updateProfile(deps, { name: null, avatar: { type: 'set', filePath: '/a/b.png' } }),
-    ).rejects.toSatisfy((e) => ipcCode(e) === 'INVALID_PARAMS');
 
     expect(deps.uploadAvatar).not.toHaveBeenCalled();
   });
@@ -158,7 +151,7 @@ describe('头像三态', () => {
       })),
     });
     await expect(
-      updateProfile(deps, { name: null, avatar: { type: 'set', filePath: '/a/b.png' } }),
+      updateProfile(deps, { name: null, avatar: { type: 'set', dataUrl: dataUrl('image/png') } }),
     ).rejects.toSatisfy((e) => ipcCode(e) === 'PROFILE_AVATAR_UPLOAD_FAILED');
     expect(deps.patchProfile).not.toHaveBeenCalled();
   });
@@ -170,33 +163,6 @@ describe('头像三态', () => {
     await expect(
       updateProfile(deps, { name: 'Lizi', avatar: { type: 'keep' } }),
     ).rejects.toSatisfy((e) => ipcCode(e) === 'PROFILE_UPDATE_FAILED');
-  });
-});
-
-describe('chooseAvatarFile(选图预校验,不上传)', () => {
-  it('取消选择返回 canceled,不读文件', async () => {
-    const { deps } = makeDeps();
-    await expect(chooseAvatarFile(deps)).resolves.toEqual({ canceled: true });
-    expect(deps.readFile).not.toHaveBeenCalled();
-  });
-
-  it('合法图片返回路径 + data URL 预览;不触发上传', async () => {
-    const { deps } = makeDeps({
-      showAvatarOpenDialog: vi.fn(async () => '/pics/me.webp'),
-      readFile: vi.fn(async () => Buffer.from('abc')),
-    });
-    const result = await chooseAvatarFile(deps);
-    expect(result.canceled).toBe(false);
-    expect(result.filePath).toBe('/pics/me.webp');
-    expect(result.previewDataUrl).toBe(`data:image/webp;base64,${Buffer.from('abc').toString('base64')}`);
-    expect(deps.uploadAvatar).not.toHaveBeenCalled();
-  });
-
-  it('白名单外扩展名拒绝(gif 已随 OSS 场景白名单退役)', async () => {
-    for (const filePath of ['/pics/me.bmp', '/pics/me.gif']) {
-      const { deps } = makeDeps({ showAvatarOpenDialog: vi.fn(async () => filePath) });
-      await expect(chooseAvatarFile(deps)).rejects.toSatisfy((e) => ipcCode(e) === 'INVALID_PARAMS');
-    }
   });
 });
 

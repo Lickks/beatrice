@@ -46,7 +46,7 @@ import { useContextMenu } from '../components/contextMenu';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { matchesPinyin } from '../employees/activity';
-import { Avatar } from '../avatar/Avatar';
+import { Avatar } from '@/components/avatar/Avatar';
 import type { Engine } from '../employees/types';
 import { EmptyState } from '../inbox/EmptyState';
 import { LabelChips, OptionsPicker } from '../issues/pickers';

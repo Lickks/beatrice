@@ -1262,29 +1262,82 @@ test(acc.case('D-1982', '头像弹层：停在一张预设上先在顶部预览�
   await zoom.waitFor({ state: 'detached' });
 });
 
-test(acc.case('D-1983', '头像形状：数字员工是圆角方形、真人是圆形；个人资料的头像弹层没有头像库，只有上传'), async () => {
+/** 圆角 / 边长：圆角方形约 0.22，圆是 0.5 */
+const radiusRatio = (locator) => locator.evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius) / el.getBoundingClientRect().width);
+
+test(acc.case('D-1983', '头像形状：数字员工和真人都是圆角方形；个人资料的头像弹层没有头像库，只有上传'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const emp = await createEmployee(me.token, space.id, { avatar: 'preset:steins-gate/okabe' });
   await go(page, `#/team/${space.id}/employees/${emp.id}`);
-  const radius = (locator) => locator.evaluate((el) => {
-    const r = parseFloat(getComputedStyle(el).borderTopLeftRadius);
-    return r / el.getBoundingClientRect().width;
-  });
   const empFace = page.getByRole('button', { name: '查看大图', exact: true }).locator('[data-avatar="employee"]');
   await seen(empFace, '员工详情标题区没有员工头像');
-  const empRatio = await radius(empFace);
+  const empRatio = await radiusRatio(empFace);
   assert.ok(empRatio > 0.15 && empRatio < 0.3, `数字员工头像不是圆角方形：圆角 / 边长 = ${empRatio}`);
 
   await go(page, `#/team/${space.id}/settings?tab=profile`);
   const trigger = page.getByRole('button', { name: '点击更换头像', exact: true });
   await trigger.waitFor();
-  assert.ok((await radius(trigger.locator('[data-avatar="member"]'))) >= 0.5, '个人资料的头像不是圆形');
+  const meRatio = await radiusRatio(trigger.locator('[data-avatar="member"]'));
+  assert.ok(meRatio > 0.15 && meRatio < 0.3, `个人资料的头像不是圆角方形：圆角 / 边长 = ${meRatio}`);
   await press(trigger);
   const pop = page.locator('[data-avatar-popover]');
   await seen(pop.getByText('上传图片', { exact: true }), '个人资料的头像弹层没有「上传图片」');
   assert.equal(await pop.getByRole('tablist').count(), 0, '个人资料的头像弹层出现了头像库');
   await page.keyboard.press('Escape');
+});
+
+test(acc.case('D-1989', 'Solo 设置·通用的资料卡：编辑弹窗里点头像只有上传，选图先裁剪，保存后服务端和侧栏账号头像都换成裁好的图，头像是圆角方形'), async () => {
+  const me = await login(USER, PASSWORD);
+  const profile = () => must('GET', '/team/v1/me/profile', { token: me.token });
+  const original = (await profile()).avatar;
+  const editDialog = page.getByRole('alertdialog', { name: '编辑个人资料' });
+  const openEdit = async () => {
+    await go(page, '#/settings?tab=general');
+    await press(page.getByRole('button', { name: '编辑名字和头像', exact: true }));
+    await seen(editDialog, '点资料卡头像没有弹出「编辑个人资料」');
+  };
+  try {
+    await openEdit();
+    await press(editDialog.getByRole('button', { name: '更换头像', exact: true }));
+    const pop = page.locator('[data-avatar-popover]');
+    await seen(pop.getByText('上传图片', { exact: true }), '资料编辑的头像弹层没有「上传图片」');
+    assert.equal(await pop.getByRole('tablist').count(), 0, '资料编辑的头像弹层出现了头像库');
+    await page.keyboard.press('Escape');
+
+    await page.getByTestId('avatar-file').setInputFiles({ name: 'acc-me.png', mimeType: 'image/png', buffer: noisePng(64) });
+    const crop = page.getByRole('dialog', { name: '编辑头像' });
+    await seen(crop.locator('[data-avatar-crop-view] img'), '选完图片没有弹出裁剪框');
+    await press(crop.getByRole('button', { name: '保存', exact: true }));
+    await crop.waitFor({ state: 'detached' });
+    await seen(editDialog.locator('[data-avatar="member"] img[src^="data:image/"]'), '裁剪后编辑弹窗里的头像没有换成裁好的图');
+    await press(editDialog.getByRole('button', { name: '保存', exact: true }));
+    await editDialog.waitFor({ state: 'detached' });
+    const saved = (await profile()).avatar;
+    assert.ok(saved.startsWith('data:image/') && saved !== original, '保存后服务端的头像没有换成新图');
+
+    const card = page.getByRole('button', { name: '编辑名字和头像', exact: true }).locator('[data-avatar="member"]');
+    await seen(card.locator('img[src^="data:image/"]'), '资料卡上的头像没有换成新图');
+    await go(page, '#/cc-agent/new');
+    const sidebar = page.getByRole('link', { name: /^应用设置，当前用户/ }).locator('[data-avatar="member"]');
+    await seen(sidebar.locator('img[src^="data:image/"]'), '侧栏底部的账号头像没有换成新图');
+    for (const [where, face] of [['侧栏账号', sidebar], ['资料卡', card]]) {
+      if (where === '资料卡') await go(page, '#/settings?tab=general');
+      const ratio = await radiusRatio(face);
+      assert.ok(ratio > 0.15 && ratio < 0.3, `${where}头像不是圆角方形：圆角 / 边长 = ${ratio}`);
+    }
+  } finally {
+    // 公用账号：没有头像就在界面里恢复默认（本机副本跟着清掉），原来有头像就经接口写回去
+    if (!original) {
+      await openEdit();
+      await press(editDialog.getByRole('button', { name: '更换头像', exact: true }));
+      const reset = page.locator('[data-avatar-popover]').getByText('恢复默认', { exact: true });
+      if (await reset.count()) await press(reset);
+      await press(editDialog.getByRole('button', { name: '保存', exact: true }));
+      await editDialog.waitFor({ state: 'detached' });
+    }
+    await must('PATCH', '/team/v1/me/profile', { token: me.token, body: { avatar: original } });
+  }
 });
 
 test(acc.case('D-1527', '选 Skill 的两处列表：新建表单和「添加 Skill」弹窗都能按名称、说明搜'), async () => {

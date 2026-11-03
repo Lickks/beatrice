@@ -4572,14 +4572,6 @@ const registerIpcHandlers = () => {
   const profileEditDeps: profileEdit.ProfileEditDeps = {
     getCurrentUserId: () => authManager.getCurrentUserId(),
     getServerProfile: () => authManager.getServerProfile(),
-    showAvatarOpenDialog: async () => {
-      const result = await showOpenDialog(null, {
-        properties: ['openFile'],
-        filters: [{ name: 'Images', extensions: profileEdit.AVATAR_FILE_EXTENSIONS }],
-      });
-      return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
-    },
-    readFile: (filePath) => fs.promises.readFile(filePath),
     uploadAvatar: async ({ buffer, mimeType }) => {
       const result = await uploadPublicAsset(
         {
@@ -4611,11 +4603,6 @@ const registerIpcHandlers = () => {
   ipcMain.handle('profile:get-state', async () => {
     requireCloudProfile();
     return profileEdit.getProfileEditState(profileEditDeps);
-  });
-
-  ipcMain.handle('profile:choose-avatar', async () => {
-    requireCloudProfile();
-    return profileEdit.chooseAvatarFile(profileEditDeps);
   });
 
   ipcMain.handle('profile:update', async (_event, params: unknown) => {

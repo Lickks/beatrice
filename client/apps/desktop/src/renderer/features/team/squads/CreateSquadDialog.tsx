@@ -20,7 +20,7 @@ import { DialogHeader } from '../issues/DialogHeader';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { OptionsPicker, type PickerOption } from '../issues/pickers';
 import type { SpaceMember } from '../spaces/useSpace';
-import { AvatarControl } from '../avatar/AvatarControl';
+import { AvatarControl } from '@/components/avatar/AvatarControl';
 import { squadErrorText, squadPath, squadsPath, type Squad, type TeamEmployeeLite } from './squadData';
 
 /** 队长 / 成员选择器的触发框，和名称输入框（Input lg + ivory 底，Solo 弹窗里的输入框）同高、同底、同胶囊圆角 */

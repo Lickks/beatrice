@@ -136,27 +136,5 @@
     "loadFailed": "Failed to load",
     "retry": "Retry",
     "error": "Couldn't load this item"
-  },
-  "avatar": {
-    "change": "Change avatar",
-    "current": "Current avatar",
-    "library": "Avatar library",
-    "upload": "Upload image",
-    "reset": "Reset to default",
-    "view": "View larger",
-    "notImage": "Choose an image file.",
-    "series": {
-      "steins-gate": "Steins;Gate",
-      "umineko": "Umineko"
-    },
-    "crop": {
-      "title": "Edit avatar",
-      "zoom": "Zoom",
-      "zoomIn": "Zoom in",
-      "zoomOut": "Zoom out",
-      "save": "Save",
-      "loadFailed": "Failed to load image",
-      "cancel": "Cancel"
-    }
   }
 }

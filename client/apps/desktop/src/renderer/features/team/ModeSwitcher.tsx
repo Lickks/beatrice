@@ -23,12 +23,13 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
+import { Avatar } from '@/components/avatar/Avatar';
 
 import { TeamTip } from './components/TeamTip';
 import { modeSpaceId, resolveModePath, saveMode, saveRoute, teamMode, type AppMode } from './modeStore';
 import { needsOnboarding, ONBOARDING_PATH } from './onboarding/onboardingCommon';
 import { teamPath } from './nav';
-import { SpaceAvatar, UnreadBadge, UserAvatar } from './NavBits';
+import { UnreadBadge } from './NavBits';
 import { CreateSpaceDialog } from './pages/CreateSpaceDialog';
 import { loadTeamMe } from './useTeamMe';
 import { teamQueryClient } from './query/client';
@@ -63,7 +64,7 @@ export function ModeSwitcher({
   const currentSpaceId = modeSpaceId(current);
   const currentSpace = state.spaces.find((s) => s.id === currentSpaceId);
   const soloName = t('switcher.solo');
-  const soloAvatar = <UserAvatar name={user?.name} avatar={user?.avatar} />;
+  const soloAvatar = <Avatar kind="member" name={user?.name ?? ''} avatar={user?.avatar} />;
   const currentName = currentSpaceId ? (currentSpace?.name ?? t('switcher.team')) : soloName;
   const elsewhere = state.spaces.filter((s) => s.id !== currentSpaceId && (state.unread[s.id] ?? 0) > 0);
   const otherUnread = elsewhere.reduce((sum, s) => sum + state.unread[s.id], 0);
@@ -101,7 +102,7 @@ export function ModeSwitcher({
               )}
             >
               {currentSpaceId ? (
-                <SpaceAvatar space={currentSpace ?? { id: currentSpaceId, name: '?', icon: null }} />
+                <Avatar kind="space" name={currentSpace?.name ?? '?'} avatar={currentSpace?.icon} />
               ) : (
                 soloAvatar
               )}
@@ -140,7 +141,7 @@ export function ModeSwitcher({
                 )
               }
             >
-              <SpaceAvatar space={space} />
+              <Avatar kind="space" name={space.name} avatar={space.icon} />
               <span className="ml-2 flex-1 truncate">{space.name}</span>
               {space.id === currentSpaceId ? (
                 <Check size={14} className="ml-2 shrink-0" />

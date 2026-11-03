@@ -29,7 +29,7 @@ import { teamQueryClient } from '../query/client';
 import { skillListOptions } from '../query/pageQueries';
 import { filterSkills, type TeamSkill } from '../skills/skills';
 import { ACCESS_ICON, ACCESS_LEVELS } from './EmployeeBits';
-import { AvatarControl } from '../avatar/AvatarControl';
+import { AvatarControl } from '@/components/avatar/AvatarControl';
 import {
   ENGINE_LABEL,
   ENGINES,

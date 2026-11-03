@@ -1,9 +1,9 @@
 /**
  * 数字员工头像库：`assets/avatars/<系列>/<序号>-<名字>.webp`，一个文件夹是一个系列（选择器里的一个页签），
  * 序号只管排序。存进员工的值是 `preset:<系列>/<名字>`；上传的图存 data URL。
- * 图是按方形构图画的（人物从左边探进画面），只配圆角方形，所以库只给数字员工用。
+ * 库里都是 AI 角色，只给数字员工用；人只能上传自己的图。
  */
-const FILES = import.meta.glob<string>('../../../assets/avatars/*/*.webp', {
+const FILES = import.meta.glob<string>('../../assets/avatars/*/*.webp', {
   eager: true,
   query: '?url',
   import: 'default',

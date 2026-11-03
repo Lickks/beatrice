@@ -692,7 +692,6 @@
     },
     "userProfile": {
       "fallbackName": "사용자",
-      "avatarAlt": "{{name}} 아바타",
       "local": {
         "exitFailed": "로그인하지 않은 상태를 종료하지 못했습니다. 다시 시도해 주세요",
         "name": "로그인하지 않음",
@@ -720,12 +719,9 @@
         "title": "프로필 편집",
         "nameLabel": "이름",
         "nameHint": "비워 두면 현재 이름이 유지됩니다",
-        "changeAvatar": "아바타 변경",
-        "resetAvatar": "기본 아바타로 복원",
         "save": "저장",
         "cancel": "취소",
         "syncHint": "이름과 아바타는 계정에 저장되어 모든 기기에서 동기화됩니다.",
-        "avatarInvalid": "5MB 이하의 PNG / JPG / WebP 이미지를 선택해 주세요",
         "saveFailed": "저장에 실패했습니다. 다시 시도해 주세요",
         "savedLocally": "이 기기에 저장했습니다. Beatrice Server에 연결할 수 없어 다음에 Beatrice를 열 때 동기화합니다"
       }
@@ -10725,5 +10721,29 @@
     "factPluginId": "플러그인 ID",
     "factPath": "설치 경로",
     "copyPath": "설치 경로 복사"
+  },
+  "avatar": {
+    "change": "아바타 변경",
+    "current": "현재 아바타",
+    "library": "아바타 라이브러리",
+    "upload": "이미지 업로드",
+    "reset": "기본값으로 되돌리기",
+    "view": "크게 보기",
+    "notImage": "이미지 파일을 선택하세요.",
+    "series": {
+      "steins-gate": "슈타인즈 게이트",
+      "umineko": "괭이갈매기 울 적에"
+    },
+    "crop": {
+      "title": "아바타 편집",
+      "zoom": "확대/축소",
+      "zoomIn": "확대",
+      "zoomOut": "축소",
+      "save": "저장",
+      "loadFailed": "이미지를 불러오지 못했습니다",
+      "cancel": "취소"
+    },
+    "emoji": "이모지",
+    "text": "또는 1~2자 입력"
   }
 }

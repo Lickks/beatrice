@@ -27,7 +27,7 @@ import { decodeTeamError } from '../api';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { DashedEmpty, PropertyGrid, PropertyRow } from '../components/PropertyRow';
 import { TeamPage } from '../components/TeamPage';
-import { ZoomableAvatar } from '../avatar/ZoomableAvatar';
+import { ZoomableAvatar } from '@/components/avatar/ZoomableAvatar';
 import { AccessBadge, EmployeeMenu, WorkloadBadge, useEmployeeActions } from '../employees/EmployeeBits';
 import { RevisionsTab } from '../employees/EmployeeRevisions';
 import { RunsOverview, RunsTab } from '../employees/EmployeeRuns';

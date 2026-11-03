@@ -15,8 +15,8 @@ import { cn } from '@/lib/utils';
 
 import { Skeleton, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
-import { Avatar } from '../avatar/Avatar';
-import { ZoomableAvatar } from '../avatar/ZoomableAvatar';
+import { Avatar } from '@/components/avatar/Avatar';
+import { ZoomableAvatar } from '@/components/avatar/ZoomableAvatar';
 import { EmptyState } from '../inbox/EmptyState';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';

@@ -85,7 +85,7 @@ describe('UserInfoSection — version label', () => {
 describe('UserInfoSection — Canary avatar badge', () => {
   it('shows only the shield decoration when isCanary is true', () => {
     expect(source).toContain(
-      "import { Flame, Shield, Smartphone, UserRound } from 'lucide-react';",
+      "import { Flame, Shield, Smartphone } from 'lucide-react';",
     );
     expect(source).toContain('const { user, mode, isCanary } = useAuth();');
     expect(source).toContain('{isCanary && (');
@@ -101,27 +101,23 @@ describe('UserInfoSection — 未登录态头像兜底', () => {
     // 状态名四语各不相同(未登录 / Not signed in / 未ログイン / 로그인하지 않음),
     // 取首字会渲染成「未」/「N」这类无意义字符,所以这里必须走图标分支。
     expect(source).toContain('const showNotSignedInGlyph = !user && isLocal;');
-    // 折叠 rail(36px 圆)与展开胶囊(27px 圆)两处兜底都要接上
-    expect(source).toMatch(
-      /showNotSignedInGlyph \? \(\s*\n\s*<UserRound aria-hidden="true" size=\{18\}/,
-    );
-    expect(source).toMatch(
-      /showNotSignedInGlyph \? \(\s*\n\s*<UserRound aria-hidden="true" size=\{15\}/,
-    );
+    // 不给名字时统一头像组件画人形图标;折叠 rail(lg)与展开胶囊(md)用的是同一个头像
+    expect(source).toContain("name={showNotSignedInGlyph ? '' : displayName}");
+    expect(source.match(/\{avatar\}/g)).toHaveLength(2);
   });
 
   it('已登录用户仍使用姓名首字兜底', () => {
     expect(source).toContain(
       "const displayName = user?.name ?? (isLocal ? t('settings.userProfile.local.name') : '');",
     );
-    expect(source).toContain('const initial = displayName.charAt(0).toUpperCase();');
+    expect(source).toContain('<Avatar kind="member" name={showNotSignedInGlyph ? \'\' : displayName} avatar={user?.avatar}');
   });
 });
 
 describe('UserInfoSection — mobile download entry', () => {
   it('uses the local Lucide Smartphone icon in a matching 22x22 capsule action', () => {
     expect(source).toContain(
-      "import { Flame, Shield, Smartphone, UserRound } from 'lucide-react';",
+      "import { Flame, Shield, Smartphone } from 'lucide-react';",
     );
     expect(source).toMatch(/'mobile-download-btn',\s*\n\s*'flex h-\[22px\] w-\[22px\]/);
     expect(source).toContain("!isCollapsed && 'mr-1'");

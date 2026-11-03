@@ -32,7 +32,7 @@ import { teamApi } from '../api';
 import { useContextMenu } from '../components/contextMenu';
 import { DashedEmpty, PropertyGrid, PropertyRow } from '../components/PropertyRow';
 import { TeamPage } from '../components/TeamPage';
-import { Avatar } from '../avatar/Avatar';
+import { Avatar } from '@/components/avatar/Avatar';
 import type { Engine } from '../employees/types';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';

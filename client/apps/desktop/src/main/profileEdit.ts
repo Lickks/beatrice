@@ -7,7 +7,7 @@
  * 2026-07 起资料**直写服务端**(auth-server PATCH /api/me/profile),跨设备
  * 生效;旧的"本地覆写 + cindy-media 头像入仓"方案(profileOverrideStore)
  * 已整体退役。头像字节不落本地媒体总仓:选图后经 oss-server 预签名直传
- * 公开读 bucket(ossPublicUpload),拿 publicUrl 提交 PATCH,登录态由
+ * 公开读 bucket(ossPublicUpload;图在界面里已裁成 256px),拿 publicUrl 提交 PATCH,登录态由
  * authManager.updateServerProfile 就地更新并广播。
  */
 
@@ -15,25 +15,16 @@ import { throwIpcError } from './utils/ipcValidate';
 
 // ── 常量 ────────────────────────────────────────────────────────────────────
 
-/** 头像源文件体积上限——与 oss-server avatar 场景的 5MB 上限对齐。 */
+/** 头像体积上限——与 oss-server avatar 场景的 5MB 上限对齐(界面已裁成 256px,正常只有几十 KB)。 */
 export const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 /** 显示名长度上限(码点数;服务端上限 100,客户端收紧到 40 保持既有体验)。 */
 export const NAME_MAX_LENGTH = 40;
 
 /**
- * 头像允许的扩展名(含点)→ mime。**必须是 oss-server avatar 场景 MIME
- * 白名单(jpeg/png/webp)的子集**——白名单外的类型 presign 直接 400;
- * gif 已随本地覆写方案退役(服务端场景表不收)。
+ * 头像 data URL。mime **必须是 oss-server avatar 场景 MIME 白名单(jpeg/png/webp)的子集**——
+ * 白名单外的类型 presign 直接 400。
  */
-const AVATAR_MIME_BY_EXT: Record<string, string> = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-};
-
-/** 文件选择器 filter 用的扩展名清单(不含点)。 */
-export const AVATAR_FILE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp'];
+const AVATAR_DATA_URL_RE = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/;
 
 // ── 依赖注入面 ──────────────────────────────────────────────────────────────
 
@@ -42,10 +33,6 @@ export interface ProfileEditDeps {
   getCurrentUserId(): string | null;
   /** 当前展示资料(authManager.getServerProfile,弹窗预填 + 改名去重用)。 */
   getServerProfile(): { name: string; avatar: string | null } | null;
-  /** 弹系统文件选择器,返回所选路径;取消返回 null。 */
-  showAvatarOpenDialog(): Promise<string | null>;
-  /** 读文件字节(fs.promises.readFile)。 */
-  readFile(filePath: string): Promise<Buffer>;
   /** 头像直传 OSS(ossPublicUpload.uploadPublicAsset 的 avatar 场景特化)。 */
   uploadAvatar(params: { buffer: Uint8Array; mimeType: string }): Promise<
     | { ok: true; publicUrl: string }
@@ -67,16 +54,10 @@ export interface ProfileEditState {
   avatarUrl: string | null;
 }
 
-export interface ChooseAvatarResult {
-  canceled: boolean;
-  filePath?: string;
-  /** 弹窗内预览用 data URL(一次性,不落任何缓存)。 */
-  previewDataUrl?: string;
-}
-
 export type AvatarAction =
   | { type: 'keep' }
-  | { type: 'set'; filePath: string }
+  /** 界面里裁好的图(256px WebP data URL) */
+  | { type: 'set'; dataUrl: string }
   | { type: 'reset' };
 
 export interface UpdateProfileParams {
@@ -87,12 +68,6 @@ export interface UpdateProfileParams {
 
 // ── 内部工具 ────────────────────────────────────────────────────────────────
 
-function avatarMimeForPath(filePath: string): string | null {
-  const dot = filePath.lastIndexOf('.');
-  if (dot < 0) return null;
-  return AVATAR_MIME_BY_EXT[filePath.slice(dot).toLowerCase()] ?? null;
-}
-
 function requireUserId(deps: ProfileEditDeps): string {
   const userId = deps.getCurrentUserId();
   if (!userId) throwIpcError('PRECONDITION_FAILED', 'not logged in');
@@ -101,11 +76,11 @@ function requireUserId(deps: ProfileEditDeps): string {
 
 function parseAvatarAction(value: unknown): AvatarAction | null {
   if (value === null || typeof value !== 'object') return null;
-  const action = value as { type?: unknown; filePath?: unknown };
+  const action = value as { type?: unknown; dataUrl?: unknown };
   if (action.type === 'keep') return { type: 'keep' };
   if (action.type === 'reset') return { type: 'reset' };
-  if (action.type === 'set' && typeof action.filePath === 'string' && action.filePath !== '') {
-    return { type: 'set', filePath: action.filePath };
+  if (action.type === 'set' && typeof action.dataUrl === 'string' && action.dataUrl !== '') {
+    return { type: 'set', dataUrl: action.dataUrl };
   }
   return null;
 }
@@ -118,34 +93,6 @@ export function getProfileEditState(deps: ProfileEditDeps): ProfileEditState {
   const profile = deps.getServerProfile();
   if (!profile) throwIpcError('PRECONDITION_FAILED', 'not logged in');
   return { name: profile.name, avatarUrl: profile.avatar };
-}
-
-/**
- * 选头像文件:系统选择器 → 扩展名 / 体积校验 → 返回路径 + 预览 data URL。
- * 这里**不**上传——用户点「保存」才走 OSS 直传,取消弹窗零副作用。
- */
-export async function chooseAvatarFile(deps: ProfileEditDeps): Promise<ChooseAvatarResult> {
-  requireUserId(deps);
-  const filePath = await deps.showAvatarOpenDialog();
-  if (!filePath) return { canceled: true };
-  const mime = avatarMimeForPath(filePath);
-  if (!mime) {
-    throwIpcError('INVALID_PARAMS', `unsupported avatar file type: ${filePath}`);
-  }
-  let buffer: Buffer;
-  try {
-    buffer = await deps.readFile(filePath);
-  } catch {
-    throwIpcError('INVALID_PARAMS', 'avatar file is not readable');
-  }
-  if (buffer.byteLength === 0 || buffer.byteLength > AVATAR_MAX_BYTES) {
-    throwIpcError('INVALID_PARAMS', `avatar file size out of range: ${buffer.byteLength}`);
-  }
-  return {
-    canceled: false,
-    filePath,
-    previewDataUrl: `data:${mime};base64,${buffer.toString('base64')}`,
-  };
 }
 
 /**
@@ -187,16 +134,12 @@ export async function updateProfile(
   // ── 头像收敛(set 时先直传 OSS 拿公开地址) ──
   let nextAvatarUrl: string | null | undefined;
   if (avatarAction.type === 'set') {
-    const mime = avatarMimeForPath(avatarAction.filePath);
-    if (!mime) {
-      throwIpcError('INVALID_PARAMS', `unsupported avatar file type: ${avatarAction.filePath}`);
+    const match = AVATAR_DATA_URL_RE.exec(avatarAction.dataUrl);
+    if (!match) {
+      throwIpcError('INVALID_PARAMS', 'avatar must be a png / jpeg / webp data URL');
     }
-    let buffer: Buffer;
-    try {
-      buffer = await deps.readFile(avatarAction.filePath);
-    } catch {
-      throwIpcError('INVALID_PARAMS', 'avatar file is not readable');
-    }
+    const mime = match[1];
+    const buffer = Buffer.from(match[2], 'base64');
     if (buffer.byteLength === 0 || buffer.byteLength > AVATAR_MAX_BYTES) {
       throwIpcError('INVALID_PARAMS', `avatar file size out of range: ${buffer.byteLength}`);
     }

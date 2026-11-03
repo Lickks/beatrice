@@ -32,7 +32,7 @@ import { cn } from '@/lib/utils';
 import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError } from '../api';
 import { CommentEditor, EDITOR_DEBOUNCE_MS, type CommentEditorHandle } from '../comments/CommentEditor';
-import { Avatar } from '../avatar/Avatar';
+import { Avatar } from '@/components/avatar/Avatar';
 import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
 import {
   AttachmentPreviewLayer,
