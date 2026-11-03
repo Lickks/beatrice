@@ -69,13 +69,13 @@ export function GraphRowInner({
         {commit.parents.length > 1 && (
           <GitMerge size={12} className="shrink-0 text-[var(--git-renamed)]" />
         )}
-        <span className="min-w-0 truncate text-[13px] text-[var(--text-primary)]">
+        <span className="min-w-0 truncate text-13 text-[var(--text-primary)]">
           {commit.subject || commit.hash.slice(0, 7)}
         </span>
       </span>
       <span
         className={textCell(cn(
-          'truncate border-l border-transparent text-[13px] text-[var(--text-secondary)]',
+          'truncate border-l border-transparent text-13 text-[var(--text-secondary)]',
           selected && 'border-[var(--border-default)]',
         ))}
         style={textCellStyle}
@@ -84,7 +84,7 @@ export function GraphRowInner({
       </span>
       <span
         className={textCell(cn(
-          'truncate border-l border-transparent text-[13px] font-medium text-[var(--text-secondary)]',
+          'truncate border-l border-transparent text-13 font-medium text-[var(--text-secondary)]',
           selected && 'border-[var(--border-default)]',
         ))}
         style={textCellStyle}
@@ -93,7 +93,7 @@ export function GraphRowInner({
       </span>
       <span
         className={textCell(cn(
-          'truncate border-l border-transparent font-mono text-[13px] text-[var(--text-secondary)]',
+          'truncate border-l border-transparent font-mono text-13 text-[var(--text-secondary)]',
           selected && 'border-[var(--border-default)]',
         ))}
         style={textCellStyle}
@@ -119,7 +119,7 @@ function RefChip({ refInfo, wide = false }: { refInfo: ReviewGitGraphCommit['ref
   return (
     <span
       className={cn(
-        'inline-flex h-5 min-w-0 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface)] px-1.5 text-[13px] text-[var(--text-secondary)]',
+        'inline-flex h-5 min-w-0 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface)] px-1.5 text-13 text-[var(--text-secondary)]',
         refInfo.kind === 'head' && 'border-[var(--git-descendant)] text-[var(--text-primary)]',
         refInfo.kind === 'tag' && 'border-[var(--git-added)]',
       )}

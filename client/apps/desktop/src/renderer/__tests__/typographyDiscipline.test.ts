@@ -132,6 +132,8 @@ const SKIP_FILES = [
   // loginSkinLayout.ts):字面量只许进这里,消费组件仍被全量扫描。
   /^src\/renderer\/components\/login\/loginDesignTokens\.ts$/,
   /^src\/renderer\/vendor\//,
+  // Team 模式的界面细节照 Multica(CONTEXT.md、DESIGN.md §3 豁免表),字号沿用 Multica 的取值。
+  /^src\/renderer\/features\/team\//,
 ];
 
 interface Exemption {

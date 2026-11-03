@@ -157,7 +157,7 @@ export function GitGraphDialog({
         role="dialog"
         aria-labelledby="git-graph-title"
         aria-describedby="git-graph-desc"
-        className="relative flex h-[min(78vh,720px)] w-[min(100%-2rem,64rem)] max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--border-default)] bg-background text-[13px] text-[var(--text-primary)] shadow-[var(--shadow-menu)]"
+        className="relative flex h-[min(78vh,720px)] w-[min(100%-2rem,64rem)] max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--border-default)] bg-background text-13 text-[var(--text-primary)] shadow-[var(--shadow-menu)]"
       >
         <h2 id="git-graph-title" className="sr-only">{t('rightSidebar.review.graph.title')}</h2>
         <p id="git-graph-desc" className="sr-only">{t('rightSidebar.review.graph.dialogDescription')}</p>
@@ -175,7 +175,7 @@ export function GitGraphDialog({
           </div>
         ) : error && !data ? (
           <div className="flex h-full items-center justify-center bg-[var(--panel-bg)] p-6">
-            <div className="flex max-w-md items-start gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--surface)] p-4 text-[13px]">
+            <div className="flex max-w-md items-start gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--surface)] p-4 text-13">
               <AlertTriangle size={16} className="mt-0.5 shrink-0 text-[var(--warning-fg)]" />
               <p className="break-words text-[var(--text-secondary)]">
                 {t('rightSidebar.review.graph.error', { error })}
@@ -188,7 +188,7 @@ export function GitGraphDialog({
               <div className="flex min-w-0 items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2">
                   <GitBranch size={14} className="shrink-0 text-[var(--text-primary)]" />
-                  <span className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                  <span className="truncate text-13 font-medium text-[var(--text-primary)]">
                     {t('rightSidebar.review.graph.title')}
                   </span>
                 </div>
@@ -206,10 +206,10 @@ export function GitGraphDialog({
               <div className="flex min-h-0 flex-1 items-center justify-center p-6">
                 <div className="max-w-sm text-center">
                   <GitBranch size={32} className="mx-auto text-[var(--text-tertiary)]" />
-                  <p className="mt-3 text-[13px] font-medium text-[var(--text-primary)]">
+                  <p className="mt-3 text-13 font-medium text-[var(--text-primary)]">
                     {t('rightSidebar.review.graph.emptyTitle')}
                   </p>
-                  <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
+                  <p className="mt-1 text-13 text-[var(--text-secondary)]">
                     {t('rightSidebar.review.graph.emptyDesc')}
                   </p>
                 </div>
@@ -219,7 +219,7 @@ export function GitGraphDialog({
                 <div className="min-h-0 flex-1 overflow-auto bg-[var(--panel-bg)]" ref={scrollerRefCb} onScroll={handleScroll}>
                   <div className="min-w-[760px]">
                     <div className="grid" style={{ gridTemplateColumns: gridTemplate }}>
-                      <div className="border-b border-r border-[var(--border-default)] bg-[var(--surface)] px-3 py-2 text-[13px] font-medium text-[var(--text-secondary)]">
+                      <div className="border-b border-r border-[var(--border-default)] bg-[var(--surface)] px-3 py-2 text-13 font-medium text-[var(--text-secondary)]">
                         {t('rightSidebar.review.graph.column.graph')}
                       </div>
                       <HeaderCell label={t('rightSidebar.review.graph.column.description')} rule />
@@ -312,7 +312,7 @@ export function GitGraphDialog({
                         type="button"
                         disabled={loadingMore}
                         onClick={() => void load('append')}
-                        className="flex h-10 w-full items-center border-b border-[var(--border-default)] px-3 text-[13px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-60"
+                        className="flex h-10 w-full items-center border-b border-[var(--border-default)] px-3 text-13 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-60"
                       >
                         {loadingMore ? t('rightSidebar.review.graph.loadMoreLoading') : t('rightSidebar.review.graph.loadMore')}
                       </button>
@@ -352,7 +352,7 @@ function relatedHashes(
 function HeaderCell({ label, rule = false }: { label: string; rule?: boolean }) {
   return (
     <div className={cn(
-      'border-b border-[var(--border-default)] bg-[var(--surface)] px-3 py-2 text-[13px] font-medium text-[var(--text-secondary)]',
+      'border-b border-[var(--border-default)] bg-[var(--surface)] px-3 py-2 text-13 font-medium text-[var(--text-secondary)]',
       rule && 'border-r',
     )}
     >
@@ -376,7 +376,7 @@ function RefChip({ refInfo, wide = false }: { refInfo: ReviewGitGraphRef; wide?:
   return (
     <span
       className={cn(
-        'inline-flex h-5 min-w-0 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface)] px-1.5 text-[13px] text-[var(--text-secondary)]',
+        'inline-flex h-5 min-w-0 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface)] px-1.5 text-13 text-[var(--text-secondary)]',
         refInfo.kind === 'head' && 'border-[var(--git-descendant)] text-[var(--text-primary)]',
         refInfo.kind === 'tag' && 'border-[var(--git-added)]',
       )}
@@ -392,12 +392,12 @@ function Inspector({ commit, locale }: { commit: ReviewGitGraphData['commits'][n
   const { t } = useTranslation();
   return (
     <div className="border-t border-[var(--border-default)] bg-[color-mix(in_srgb,var(--surface)_45%,transparent)] px-3 py-3">
-      <div className="grid gap-3 text-[13px] text-[var(--text-secondary)] md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+      <div className="grid gap-3 text-13 text-[var(--text-secondary)] md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <div className="min-w-0">
-          <div className="mb-1 text-[13px] font-medium text-[var(--text-secondary)]">
+          <div className="mb-1 text-13 font-medium text-[var(--text-secondary)]">
             {t('rightSidebar.review.graph.detail.subject')}
           </div>
-          <div className="break-words text-[13px] text-[var(--text-primary)]">
+          <div className="break-words text-13 text-[var(--text-primary)]">
             {commit.subject || commit.hash.slice(0, 7)}
           </div>
           {commit.refs.length > 0 && (
@@ -444,8 +444,8 @@ function InspectorField({
 }) {
   return (
     <div className="min-w-0">
-      <div className="text-[13px] text-[var(--text-tertiary)]">{label}</div>
-      <div className={cn('truncate text-[13px] text-[var(--text-primary)]', mono && 'font-mono')}>{value}</div>
+      <div className="text-13 text-[var(--text-tertiary)]">{label}</div>
+      <div className={cn('truncate text-13 text-[var(--text-primary)]', mono && 'font-mono')}>{value}</div>
     </div>
   );
 }

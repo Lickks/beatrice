@@ -61,7 +61,7 @@ html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden
 .pet.out{animation:out .18s ease-in both}
 img{width:200px;height:200px;object-fit:contain;user-select:none;filter:drop-shadow(0 10px 18px rgba(0,0,0,.28))}
 .caption{max-width:200px;padding:7px 12px;border-radius:999px;background:rgba(43,40,40,.88);color:#f4f4f2;text-align:center;box-shadow:0 8px 20px rgba(0,0,0,.18)}
-.title{font-size:12px;font-weight:650;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.title{font-size:12px;font-weight:600;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .body{margin-top:2px;font-size:11px;line-height:1.2;opacity:.78;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @keyframes in{from{opacity:0;transform:translateY(14px) scale(.96)}to{opacity:1;transform:none}}
 @keyframes out{from{opacity:1}to{opacity:0;transform:translateY(10px) scale(.98)}}

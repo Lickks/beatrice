@@ -1425,7 +1425,7 @@ const FileTreeRow = memo(function FileTreeRow({
       {gitKind && gitKind !== 'ignored' ? (
         <span
           className={cn(
-            'ml-auto inline-flex shrink-0 justify-center font-mono font-bold leading-none',
+            'ml-auto inline-flex shrink-0 justify-center font-mono font-semibold leading-none',
             GIT_KIND_LETTER_CLASS[gitKind],
           )}
           title={t(GIT_KIND_I18N[gitKind])}

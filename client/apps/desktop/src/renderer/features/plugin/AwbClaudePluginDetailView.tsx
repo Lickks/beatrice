@@ -171,7 +171,7 @@ export function AwbClaudePluginDetailView({
       <article className="plugin-detail-frame mx-auto w-full max-w-[824px] px-8 pb-16 pt-5 max-[760px]:px-6">
         <header>
           <div className="plugin-detail-hero grid grid-cols-[64px_minmax(0,1fr)_auto] items-center gap-3">
-            <div className="grid size-16 shrink-0 select-none place-items-center rounded-[16px] border border-[var(--border-default)] bg-[var(--surface-elevated)] text-xl font-semibold text-[var(--text-secondary)]">
+            <div className="grid size-16 shrink-0 select-none place-items-center rounded-[16px] border border-[var(--border-default)] bg-[var(--surface-elevated)] text-20 font-semibold text-[var(--text-secondary)]">
               {initial}
             </div>
             <div className="min-w-0">
