@@ -6,7 +6,7 @@
  * notification paths as user-created sessions, with only a small source marker.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 
 import {
@@ -36,6 +36,15 @@ import {
   isAutomationGeneratedSession,
   isScheduledSession,
 } from '@/features/cc-agent/lib/scheduledSessionGrouping';
+// SchedulerPage 的依赖链里 useAwbRemoteCatalog 在模块顶层读 window.electronAPI(node 环境无 window),
+// 这里只需要它的导出不在加载时报错，与 schedulerTemplateEntry.test.ts 的做法一致。
+vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
+  useAwbRemoteCatalog: () => ({
+    active: false, providers: [], capabilities: null, startModel: null,
+    loading: false, error: null, source: null, authMode: null, refetch: () => {},
+  }),
+}));
+
 import { getFocusedScheduleStatusFilter } from '@/features/scheduler/SchedulerPage';
 import {
   isUnreadFailedScheduleRun,
@@ -1053,7 +1062,8 @@ describe('automation-generated sessions', () => {
     expect(unreadCountsHookSource).not.toContain('listRuns(');
     expect(storageSource).toContain('listSidebarIndexRuns');
     expect(storageSource).toContain('isNotNull(scheduleRuns.sessionId)');
-    expect(storageSource).toContain('UNREAD_TERMINAL_RUN_STATUSES');
+    expect(storageSource).toContain('unreadTerminalRunWhere()');
+    expect(storageSource).toContain("IN ('success', 'failed', 'aborted', 'interrupted')");
     expect(storageSource).toContain('nextFireAt: schedules.nextFireAt');
     expect(storageSource).toContain('listSchedulesByLegacyKey(db)');
     expect(storageSource).toContain('legacyScheduleNameFromSessionTitle(session.title)');

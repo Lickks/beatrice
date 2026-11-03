@@ -20,10 +20,10 @@ const expectedXiaohongshuDescriptions: Record<string, string> = {
 
 describe('Settings About social links', () => {
   it('hides Cindy social and legal links in AWB product mode', () => {
-    expect(aboutSource).toContain('const showCindyExternalLinks = !isAwbProductModeEnabled();');
-    expect(aboutSource).toContain('{showCindyExternalLinks && <SocialLinksPanel />}');
+    expect(aboutSource).toContain('const showUpstreamCindyRows = !isAwbProductModeEnabled();');
+    expect(aboutSource).toContain('{showUpstreamCindyRows && <SocialLinksPanel />}');
     expect(aboutSource).toMatch(
-      /showCindyExternalLinks && \(\s*<>\s*<Divider \/>\s*<LegalLinksRows \/>/,
+      /showUpstreamCindyRows && \(\s*<>\s*<Divider \/>\s*<LegalLinksRows \/>/,
     );
   });
 

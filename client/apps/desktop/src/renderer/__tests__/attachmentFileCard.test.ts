@@ -88,8 +88,10 @@ describe('Attachment thumbnail — non-image file card (attachment-file-card)', 
     );
     // isImageThumb 必须与渲染分支同条件:缓存写失败的图片(无 url / base64)
     // 会落到文件卡分支,宽度也得跟着走文件卡的规则。
-    expect(block).toMatch(
-      /const isImageThumb = file\.category === 'image' && Boolean\(file\.url \|\| file\.base64\)/,
+    expect(block).toMatch(/const imageSrc = composerImageSrc\(file\);\s*const isImageThumb = Boolean\(imageSrc\);/);
+    expect(block).toMatch(/\{imageSrc \? \(/);
+    expect(chatInput).toMatch(
+      /function composerImageSrc\(file: AttachedFile\): string \| null \{\s*if \(file\.category !== 'image'\) return null;/,
     );
   });
 });

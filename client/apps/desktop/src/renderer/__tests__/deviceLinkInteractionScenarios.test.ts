@@ -1074,15 +1074,16 @@ describe('远程交互接线不变式', () => {
     const start = src.indexOf('const handleEditFast =');
     expect(start).toBeGreaterThan(-1);
     const body = src.slice(start, start + 1000);
+    // 选中分支以 early-return 结束(原 if/else 结构已改写),modelMemory 写入只能在它之后的非选中路径。
     const activeBranch = body.indexOf('if (editingIsActive) {');
     const onFastModeChange = body.indexOf('void onFastModeChange?.(enabled);');
-    const elseBranch = body.indexOf('} else {', onFastModeChange);
-    const modelMemorySetFast = body.indexOf('modelMemory?.setFast', elseBranch);
+    const activeReturn = body.indexOf('return;', onFastModeChange);
+    const modelMemorySetFast = body.indexOf('modelMemory?.setFast', activeReturn);
     expect(activeBranch).toBeGreaterThan(-1);
     expect(onFastModeChange).toBeGreaterThan(activeBranch);
-    expect(elseBranch).toBeGreaterThan(onFastModeChange);
-    expect(modelMemorySetFast).toBeGreaterThan(elseBranch);
-    expect(body.slice(activeBranch, elseBranch)).not.toContain('modelMemory?.setFast');
+    expect(activeReturn).toBeGreaterThan(onFastModeChange);
+    expect(modelMemorySetFast).toBeGreaterThan(activeReturn);
+    expect(body.slice(activeBranch, activeReturn)).not.toContain('modelMemory?.setFast');
   });
 
   it('ChatInput 远程切模型优先原子提交 model/effort/fast,旧 host 才走兼容链', () => {
@@ -1418,16 +1419,25 @@ describe('远程交互接线不变式', () => {
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     const body = src.slice(start, end);
-    const runtimeGate = body.indexOf(
+    // 只看本地分支:AWB 分支自己走 sessionService.update 且先于本地分支更新 UI。
+    const localStart = body.indexOf('// 本地 model-only 切换也可能跨 Codex credential family');
+    const localEnd = body.indexOf('// 草稿态:全本地生效', localStart);
+    expect(localStart).toBeGreaterThan(-1);
+    expect(localEnd).toBeGreaterThan(localStart);
+    const localBranch = body.slice(localStart, localEnd);
+    const runtimeGate = localBranch.indexOf(
       'const setModelResult = await window.electronAPI.maker.setModel(',
     );
-    const atomicSelection = body.indexOf('{ effort: newEffort, fastMode: atomicFast }', runtimeGate);
-    const applyUi = body.indexOf('onModelDidChange?.(newModelId)');
+    const atomicSelection = localBranch.indexOf(
+      '{ effort: newEffort, fastMode: atomicFast }',
+      runtimeGate,
+    );
+    const applyUi = localBranch.indexOf('onModelDidChange?.(newModelId)');
     expect(runtimeGate).toBeGreaterThan(-1);
     expect(atomicSelection).toBeGreaterThan(runtimeGate);
     expect(applyUi).toBeGreaterThan(-1);
     expect(atomicSelection).toBeLessThan(applyUi);
-    expect(body).not.toContain('await sessionService.update(sessionId, {');
+    expect(localBranch).not.toContain('await sessionService.update(sessionId, {');
   });
 
   // 多端收敛核心:resolve interaction 必须广播 INTERACTION_DISMISSED,否则其它 renderer

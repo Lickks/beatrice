@@ -15,7 +15,7 @@ const source = ts.createSourceFile('MessageStream.tsx', readFileSync(
   resolve(__dirname, '../components/chat/MessageStream.tsx'), 'utf8',
 ), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const component = source.statements.find((node): node is ts.FunctionDeclaration =>
-  ts.isFunctionDeclaration(node) && node.name?.text === 'MessageStream')!;
+  ts.isFunctionDeclaration(node) && node.name?.text === 'CompleteMessageStream')!;
 const names = ['measureViewportTop', 'scrollMessageToViewportTop'];
 const statements = component.body!.statements.filter(node => ts.isVariableStatement(node) &&
   node.declarationList.declarations.some(d => names.includes(d.name.getText(source))));
@@ -112,6 +112,8 @@ it('finishes a required forward-window expansion in the layout commit before pai
       restoreCancelledRef: { current: false }, sessionId: 'reading', restoreRevision: 0,
       allRenderItems, visibleRenderItems: allRenderItems.slice(0, count),
       restoreClientIdFromKey: () => 'source', resolveSavedViewportKey: () => 'row-0',
+      // 依赖数组里引用的读取源;本用例走已解析到 key 的分支,不会真正调用。
+      conversation: undefined, soloLoadAround: undefined,
       setFirstVisibleItemKey: () => { throw new Error('Anchor was already mounted'); },
       setAnchoredForwardItems: setCount,
       applyRestoreRef: { current: () => {

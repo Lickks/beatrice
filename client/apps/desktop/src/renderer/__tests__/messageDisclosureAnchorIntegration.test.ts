@@ -11,7 +11,7 @@ const source = ts.createSourceFile('MessageStream.tsx', readFileSync(
   resolve(__dirname, '../components/chat/MessageStream.tsx'), 'utf8',
 ), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const component = source.statements.find((node): node is ts.FunctionDeclaration =>
-  ts.isFunctionDeclaration(node) && node.name?.text === 'MessageStream');
+  ts.isFunctionDeclaration(node) && node.name?.text === 'CompleteMessageStream');
 const effect = component?.body?.statements.find((node) =>
   ts.isExpressionStatement(node) && ts.isCallExpression(node.expression) &&
   node.expression.expression.getText(source) === 'useEffect' &&

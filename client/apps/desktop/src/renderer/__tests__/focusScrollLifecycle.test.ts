@@ -335,7 +335,7 @@ describe('MessageStream focus cancellation wiring', () => {
   it('tracks the message navigation rail smooth scroll before moving to its target', () => {
     const railJumpEffect = sourceBetween(
       'useLayoutEffect(() => {\n    if (!railJumpRequest) return;',
-      '// 第一条 user 消息没有',
+      '}, [railJumpRequest, allRenderItems, visibleRenderItems, beginChipJump]);',
     );
     const beginIndex = railJumpEffect.indexOf('beginChipJump({');
     const smoothScrollIndex = railJumpEffect.indexOf(

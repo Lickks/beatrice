@@ -234,6 +234,8 @@ describe('messageAttachmentPayload', () => {
         type: 'image',
         path: burnedUrl,
         mimeType: 'image/png',
+        // 图片块恒带 desktop-host:path 是桌面本机缓存,Server 侧据此上传而不是当 Server 路径读。
+        pathOrigin: 'desktop-host',
         originalName: 'annotated-1.png',
         originalPath: 'uploads/shot.png',
       },

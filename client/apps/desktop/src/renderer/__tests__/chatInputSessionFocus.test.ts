@@ -32,7 +32,7 @@ describe('ChatInput session switch focus contract', () => {
     const restoreNextDraftBlock = extractBetween(
       chatInputSource,
       'const restoreNextDraft = () => {',
-      'const pendingStopAndSend = voiceInputStopAndSendPromiseRef.current;',
+      'restoreNextDraft();',
     );
     const firstMountHydrationBlock = extractBetween(
       chatInputSource,
@@ -78,8 +78,11 @@ describe('ChatInput session switch focus contract', () => {
     );
 
     expect(projectScopeEffect).toContain('if (!ownsRoute) return;');
-    expect(projectScopeEffect).toContain('setLastWorkingDir(session.workingDir);');
-    expect(projectScopeEffect).toContain('setLastWorkingDir(null);');
+    // projectScopeDir 已在 effect 外算好(对话 / 远程会话为 null),清空走 `|| null`。
+    expect(projectScopeEffect).toContain('setLastWorkingDir(projectScopeDir || null);');
+    expect(sessionViewSource).toContain(
+      'session && !isDialogueSession(session) && !isRemoteSession ? session.workingDir : null;',
+    );
   });
 
   it('keeps deferred editor mount autofocus at the draft end', () => {
@@ -334,7 +337,8 @@ expect(capabilitySelectionBlock).toContain('!ghost?.enabled');
     expect(chatInputSource).toContain('getOrCreateRemoteOptimisticTransitionCheckpoint(');
     expect(chatInputSource).toContain('saveComposerTextAfterAsyncTransition(');
     expect(chatInputSource).toContain('recoveryCheckpoint!');
-    expect(chatInputSource).toContain('if (pendingStopAndSend || voiceInputBusyRef.current)');
+    // ChatInput 已去掉语音 UI(见 AWB-隐藏清单),不再有语音忙碌态参与 checkpoint 清理。
+    expect(chatInputSource).not.toContain('voiceInputBusyRef');
     expect(chatInputSource).toContain('}, [editor, storageKey]);');
     expect(chatInputSource).not.toContain('}, [editor, storageKey, voiceInput.isBusy]);');
     expect(chatInputSource.match(/storageKeyTransitionRecoveryRef\.current = null;/g)).toHaveLength(

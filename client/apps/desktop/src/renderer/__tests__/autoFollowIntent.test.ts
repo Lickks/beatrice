@@ -808,7 +808,7 @@ describe('MessageStream send-window handoff wiring', () => {
       readFileSync(resolve(__dirname, '../components/chat/MessageStream.tsx'), 'utf8'),
       ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const component = source.statements.find((node): node is ts.FunctionDeclaration =>
-      ts.isFunctionDeclaration(node) && node.name?.text === 'MessageStream');
+      ts.isFunctionDeclaration(node) && node.name?.text === 'CompleteMessageStream');
     const declaration = component?.body?.statements
       .filter(ts.isVariableStatement)
       .flatMap((node) => Array.from(node.declarationList.declarations))

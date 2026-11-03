@@ -86,9 +86,10 @@ describe('buildMainListEntries — 混排(recency)', () => {
       groupBy: 'project',
       groupDialogue: false,
       sortBy: 'recency',
+      projectOrder: 'activity',
       manualProjectOrder: [],
     });
-    // 两分钟前活跃的对话排在昨天的项目上面——项目不是特权层级。
+    // 两分钟前活跃的对话排在昨天的项目上面——项目不是特权层级(仅 projectOrder=activity 时成立)。
     expect(labels(entries)).toEqual(['p:alpha', 's:mid-dlg', 'p:beta']);
   });
 
@@ -102,6 +103,7 @@ describe('buildMainListEntries — 混排(recency)', () => {
       groupBy: 'project',
       groupDialogue: true,
       sortBy: 'recency',
+      projectOrder: 'activity',
       manualProjectOrder: [],
     });
     // 对话组按组内最新活动(dlgA)参与排序 → 排在项目前。

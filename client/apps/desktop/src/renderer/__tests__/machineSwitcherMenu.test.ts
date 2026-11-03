@@ -88,7 +88,8 @@ describe('远程机器切换入口并入 SidebarTopNav(置顶段上方,固定不
     expect(scrollableRowsIdx).toBeGreaterThan(scrollRefIdx);
     // 搜索打开时搜索行作为滚动容器直接子项 sticky;打开查询时记下并复位滚动,
     // 清查询时还原,不再用 overlay 盖住输入框。
-    expect(topNavSource).toContain("const pinSearch = section === 'scrollable' && search.query.trim().length > 0");
+    expect(topNavSource).toContain("const searching = search.query.trim().length > 0;");
+    expect(topNavSource).toContain("const pinSearch = section === 'scrollable' && searching;");
     expect(topNavSource).toContain("pinSearch && 'sticky top-0 z-30 bg-[var(--cmd-palette-bg)]'");
     expect(topNavSource).toContain('if (section === \'scrollable\')');
     expect(sidebarUpperSource).toContain('lastListScrollTopRef.current = el.scrollTop');

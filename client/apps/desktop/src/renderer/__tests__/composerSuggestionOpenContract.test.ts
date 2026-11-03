@@ -51,7 +51,7 @@ describe('composer synthetic suggestion open contract', () => {
     expect(scanner).toContain('if (isRemoteSession && !isAwbSession) {');
     expect(scanner).toContain('const remoteDeviceId = isAwbSession');
     expect(scanner).toContain('includeLocalContext: !remoteDeviceId && !isAwbSession');
-    expect(scanner).toContain('isAwbSession, sessionId, deviceLinkDeviceId, t');
+    expect(scanner).toMatch(/isAwbSession,\s*sessionId,\s*deviceLinkDeviceId,\s*t,?\s*\n?\s*\]/);
   });
 
   it('synthetic 查询使用映射后的独立范围，typed @ 才向后扫描完整 run', () => {

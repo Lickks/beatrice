@@ -39,10 +39,10 @@ describe('composer morph scope', () => {
     expect(extraDirsButton).toContain('<MorphPopover');
   });
 
-  it('语音录音展开:会话内与新建对话框共用(expandable 恒真),呼吸动画尊重 reduced-motion', () => {
-    expect(chatInput).toContain('const expandable = true;');
-    expect(chatInput).toContain('return () => window.clearInterval(id);');
-    expect(chatInput).toContain('inline-flex animate-pulse motion-reduce:animate-none');
+  it('ChatInput 已去掉语音 UI(AWB-隐藏清单),不再有语音录音展开态与呼吸动画', () => {
+    expect(chatInput).not.toMatch(/from '[^']*voice-input/);
+    expect(chatInput).not.toContain('const expandable = true;');
+    expect(chatInput).not.toContain('inline-flex animate-pulse motion-reduce:animate-none');
   });
 });
 

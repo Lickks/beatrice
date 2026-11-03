@@ -35,7 +35,7 @@ const source = ts.createSourceFile(
 );
 const component = source.statements.find(
   (node): node is ts.FunctionDeclaration =>
-    ts.isFunctionDeclaration(node) && node.name?.text === 'MessageStream',
+    ts.isFunctionDeclaration(node) && node.name?.text === 'CompleteMessageStream',
 );
 if (!component?.body) throw new Error('MessageStream component not found');
 const callbackNames = new Set([

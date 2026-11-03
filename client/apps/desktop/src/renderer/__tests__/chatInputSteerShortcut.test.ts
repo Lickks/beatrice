@@ -26,18 +26,16 @@ describe('ChatInput steer shortcut contract', () => {
     const windowKeydownBlock = extractBetween(
       chatInputSource,
       'const handleKeyDown = (event: KeyboardEvent) => {',
-      'const handleKeyUp = (event: KeyboardEvent) => {',
+      "window.addEventListener('keydown', handleKeyDown, true);",
     );
     const editorEnterBlock = extractBetween(
       chatInputSource,
       '// Resolve the configurable send shortcut after structured list handling.',
       'return false;\n      },\n    },',
     );
-    const windowComposerCaptureBlock = extractBetween(
-      windowKeydownBlock,
-      'const enterIntent = resolveComposerEnterIntent(',
-      "if (\n        currentState === 'listening'",
-    );
+    const enterIntentAt = windowKeydownBlock.indexOf('const enterIntent = resolveComposerEnterIntent(');
+    expect(enterIntentAt).toBeGreaterThan(-1);
+    const windowComposerCaptureBlock = windowKeydownBlock.slice(enterIntentAt);
     expect(chatInputSource).toContain('const composerCanSubmitRef = useRef(false);');
     expect(chatInputSource).toContain('composerCanSubmitRef.current = !sendButtonDisabled;');
     expect(windowKeydownBlock).toContain('showStopButtonRef.current');
@@ -49,14 +47,12 @@ describe('ChatInput steer shortcut contract', () => {
       'const isModifiedEnter = hasComposerModifier(event, platform);',
     );
     expect(windowKeydownBlock).toContain("(enterIntent === 'queue' || enterIntent === 'steer')");
-    expect(windowKeydownBlock).toContain("currentState !== 'listening'");
-    expect(windowKeydownBlock).toContain('void voiceInputStopAndSendRef.current(enterIntent);');
+    expect(windowKeydownBlock).toContain('void dispatchSendRef.current(enterIntent);');
+    expect(windowKeydownBlock).not.toContain('voiceInputStopAndSendRef');
     const paletteGuard = windowComposerCaptureBlock.indexOf(
       'panelBridgeRef.current?.captureKey(event)',
     );
-    const modifiedSend = windowComposerCaptureBlock.indexOf(
-      'void voiceInputStopAndSendRef.current(enterIntent);',
-    );
+    const modifiedSend = windowComposerCaptureBlock.indexOf('void dispatchSendRef.current(enterIntent);');
     expect(paletteGuard).toBeGreaterThan(-1);
     expect(paletteGuard).toBeLessThan(modifiedSend);
     expect(chatInputSource).toContain("'Alt-Enter': () => this.editor.commands.setHardBreak()");
@@ -69,7 +65,7 @@ describe('ChatInput steer shortcut contract', () => {
     expect(editorEnterBlock).toContain('platform: window.electronAPI?.platform');
     expect(editorEnterBlock).toContain("if (enterIntent === 'native') return false;");
     expect(editorEnterBlock).toContain("if (enterIntent === 'ignore')");
-    expect(editorEnterBlock).toContain('void voiceInputStopAndSendRef.current(enterIntent);');
+    expect(editorEnterBlock).toContain('void dispatchSendRef.current(enterIntent);');
     // Tiptap's document is current before React's send-button effect updates
     // composerCanSubmitRef. The resolver must not use that lagging UI mirror.
     expect(windowComposerCaptureBlock).not.toContain('composerCanSubmitRef.current');
