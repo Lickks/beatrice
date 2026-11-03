@@ -1773,8 +1773,8 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                     "id": "op_1", "name": alice_id, "lifecycle": "active",
                     "token_quota_5h": 200, "token_quota_limit": 200,
                     "token_quota_used": 100, "token_quota_used_percent": 50.0,
+                    "token_quota_resets_at": 1_800_000_000,
                 }],
-                "resets_at": 1_800_000_000,
                 "default_limit": 1000,
             })
 
@@ -1806,7 +1806,8 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
         self.assertFalse(rows["alice"]["node_missing"])
         self.assertTrue(rows["bob"]["node_missing"])
         self.assertTrue(rows["carol"]["node_missing"])
-        self.assertEqual(result["resets_at"], 1_800_000_000)
+        self.assertEqual(rows["alice"]["token_quota_resets_at"], 1_800_000_000)
+        self.assertIsNone(rows["carol"]["token_quota_resets_at"])
         self.assertEqual(result["errors"][0]["node_id"], nodes["node-b"]["id"])
         # 用量高的排前面，管理员一眼看见谁快超了。
         self.assertEqual(result["operators"][0]["username"], "alice")

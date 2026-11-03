@@ -402,22 +402,6 @@ def ensure_can_send(op: "Operator", store: "Store") -> None:
     )
 
 
-def check_exceeded(op: "Operator") -> tuple[str, int | None] | None:
-    """**只读**判定：超额返回 ``(提示文案, 重置时刻 epoch 秒)``，否则 None。
-
-    节点每轮记账后叫停在跑的轮次用它——那不是「发消息」，不该替账号开新窗口。
-    没有活动窗口（这一段没用过 / 已过期）就当没超额：那一档已经结束，没有东西可停。
-    """
-    limit = resolved_limit(op)
-    if not limit:
-        return None
-    bucket = _read_bucket(op.id, time.time())
-    if bucket is None or bucket.used < limit:
-        return None
-    resets_at = _resets_at(bucket)
-    return exceeded_message(bucket.used, limit, resets_at), resets_at
-
-
 def check_exceeded(op: "Operator", store: "Store") -> tuple[str, int | None] | None:
     """**只读**判定：超额返回 ``(提示文案, 重置时刻 epoch 秒)``，否则 None。
 

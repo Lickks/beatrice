@@ -273,7 +273,7 @@ class ClaudePoolTests(_PoolCase):
 
         now = int(time.time())
         snapshot = {"available": True, "fiveHour": {"utilization": 5, "resetsAt": now + 600}}
-        self.assertIsNone(token_quota._snapshot_resets_at(snapshot))  # type: ignore[attr-defined]
+        self.assertIsNone(token_quota._claude_resets_at(snapshot))  # type: ignore[attr-defined]
 
 
 class RefreshSecretTests(unittest.TestCase):
