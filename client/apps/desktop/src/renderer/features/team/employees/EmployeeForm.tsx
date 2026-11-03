@@ -30,7 +30,7 @@ import { skillListOptions } from '../query/pageQueries';
 import { filterSkills, type TeamSkill } from '../skills/skills';
 import { ACCESS_ICON, ACCESS_LEVELS } from './EmployeeBits';
 import { AvatarCropDialog } from './AvatarCropDialog';
-import { AVATAR_ICONS, EmployeeAvatar } from './EmployeeAvatar';
+import { AVATAR_PRESETS, EmployeeAvatar } from './EmployeeAvatar';
 import {
   ENGINE_LABEL,
   ENGINES,
@@ -117,7 +117,7 @@ export function AvatarPicker({ value, name, onChange }: { value: string; name: s
     <div role="group" aria-label={t('form.avatar')} className="flex flex-wrap items-center gap-1.5">
       <EmployeeAvatar avatar={value} name={name || '?'} size={36} />
       <span className="mx-1 h-6 w-px bg-[var(--border-default)]" />
-      {Object.entries(AVATAR_ICONS).map(([key, Icon]) => (
+      {Object.entries(AVATAR_PRESETS).map(([key, url]) => (
         <button
           key={key}
           type="button"
@@ -125,11 +125,11 @@ export function AvatarPicker({ value, name, onChange }: { value: string; name: s
           aria-pressed={value === `icon:${key}`}
           onClick={() => onChange(`icon:${key}`)}
           className={cn(
-            'flex size-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
-            value === `icon:${key}` && 'bg-[var(--surface-chip)] text-[var(--text-primary)]',
+            'flex size-7 items-center justify-center rounded-md p-0.5 hover:bg-[var(--surface-hover)]',
+            value === `icon:${key}` && 'bg-[var(--surface-chip)]',
           )}
         >
-          <Icon size={15} strokeWidth={1.8} />
+          <img src={url} alt="" className="size-full rounded-sm object-cover" />
         </button>
       ))}
       <Button type="button" variant="secondary" size="xs" compact onClick={() => fileRef.current?.click()}>

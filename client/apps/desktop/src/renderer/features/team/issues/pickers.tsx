@@ -29,7 +29,7 @@ import { DeferredPopup } from '../components/DeferredPopup';
 import { TeamTip } from '../components/TeamTip';
 import { movePicker } from '../components/pickerKeys';
 import { matchesPinyin } from '../employees/activity';
-import { AVATAR_ICONS, avatarFallback } from '../employees/EmployeeAvatar';
+import { AVATAR_PRESETS, avatarFallback } from '../employees/EmployeeAvatar';
 import { EmployeeHoverCard, EmployeeLink, MemberHoverCard, MemberLink } from '../members/MemberBits';
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
@@ -416,13 +416,14 @@ export function ActorAvatar({
             id ? m.user_id === id : (m.display_name || m.username) === name,
           )?.avatar || ''
         : '';
-  // 数字员工没设头像时和员工页同一个兜底（按名字取图标和底色），同一个员工到处长得一样
-  const fallback = type === 'employee' && !avatar ? avatarFallback(name) : null;
-  const Icon = fallback
-    ? AVATAR_ICONS[fallback.icon]
-    : avatar.startsWith('icon:')
-      ? AVATAR_ICONS[avatar.slice(5)]
-      : undefined;
+  // 数字员工没设头像、或设的预设已不在库里时和员工页同一个兜底（按名字取预设），同一个员工到处长得一样
+  const presetKey =
+    avatar.startsWith('icon:') && AVATAR_PRESETS[avatar.slice(5)]
+      ? avatar.slice(5)
+      : type === 'employee' && !avatar.startsWith('data:image/')
+        ? avatarFallback(name)
+        : undefined;
+  const presetUrl = presetKey ? AVATAR_PRESETS[presetKey] : undefined;
   const face = (
     <span
       className={cn(
@@ -433,21 +434,13 @@ export function ActorAvatar({
       )}
       aria-hidden
       data-avatar={type || 'member'}
-      style={
-        fallback
-          ? {
-              background: `hsl(${fallback.hue} 70% 55% / 0.18)`,
-              color: `hsl(${fallback.hue} 55% 48%)`,
-            }
-          : undefined
-      }
     >
       {type === 'squad' ? (
         <Users className="h-[62%] w-[62%]" />
       ) : avatar.startsWith('data:image/') ? (
         <img src={avatar} alt="" className="h-full w-full rounded-[inherit] object-cover" />
-      ) : Icon ? (
-        <Icon className="h-[62%] w-[62%]" strokeWidth={1.8} />
+      ) : presetUrl ? (
+        <img src={presetUrl} alt="" className="h-full w-full rounded-[inherit] object-cover" />
       ) : (
         (name || '?').slice(0, 1).toUpperCase()
       )}
