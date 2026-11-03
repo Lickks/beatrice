@@ -114,6 +114,9 @@ _CHILD_TABLES = (
     (tm.TeamAutopilotRun, "autopilot_id", tm.TeamAutopilot, "id"),
     (tm.TeamWakeupReceipt, "wakeup_id", tm.TeamWakeup, "id"),
     (tm.TeamChatDraftRestore, "chat_id", tm.TeamChat, "id"),
+    (tm.TeamChatEventBatch, "chat_id", tm.TeamChat, "id"),
+    (tm.TeamChatInteraction, "chat_id", tm.TeamChat, "id"),
+    (tm.TeamChatCommand, "chat_id", tm.TeamChat, "id"),
     (tm.TeamGoalKeyResultChange, "goal_id", tm.TeamGoal, "id"),
     (tm.TeamIssuePullRequest, "issue_id", tm.TeamIssue, "id"),
     (tm.TeamSkillLabel, "skill_id", tm.TeamSkill, "id"),
@@ -450,6 +453,8 @@ def delete_space_flow(ctx: TeamContext, space_id: str, *, actor_type: str, actor
         # 别的项先收尾（如数字员工的 AI 用户、节点上的工位）；未订阅时无事发生
         ctx.bus.emit(session, "space.deleted", space_id=space_id, actor_id=actor_id, actor_type=actor_type)
         blob_ids = list(session.scalars(select(tm.TeamBlob.id).where(tm.TeamBlob.space_id == space_id)))
+        batch_keys = list(session.scalars(select(tm.TeamChatEventBatch.object_key).where(
+            tm.TeamChatEventBatch.chat_id.in_(select(tm.TeamChat.id).where(tm.TeamChat.space_id == space_id)))))
         for child, column, parent, parent_key in _CHILD_TABLES:
             parent_ids = select(getattr(parent, parent_key)).where(parent.space_id == space_id)
             session.execute(delete(child).where(getattr(child, column).in_(parent_ids)))
@@ -462,6 +467,8 @@ def delete_space_flow(ctx: TeamContext, space_id: str, *, actor_type: str, actor
                     actor_type=actor_type, actor_id=actor_id)
     for blob_id in blob_ids:
         delete_blob_object(ctx, blob_id)
+    for key in batch_keys:
+        ctx.objects.delete(key)
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:

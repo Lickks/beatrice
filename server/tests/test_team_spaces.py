@@ -240,15 +240,22 @@ def test_delete_space_removes_rows_and_notifies(object_store) -> None:
                                  created_by=alice["id"], created_at="t", updated_at="t"))
         session.add(tm.TeamSkillFile(id="tsf_1", skill_id="tsk_1", path="a", content="", created_at="t",
                                      updated_at="t"))
+        session.add(tm.TeamChat(id="tch_1", space_id=sid, employee_id="emp", user_id=alice["id"],
+                                created_at="t", updated_at="t"))
+        session.add(tm.TeamChatEventBatch(chat_id="tch_1", first_seq=1, last_seq=1, run_id="run_1", first_run_seq=1,
+                                          last_run_seq=1, object_key="acc-batch-1", created_at="t"))
+    object_store.put_bytes("acc-batch-1", b"[]")
     assert h.client.delete(f"/team/v1/spaces/{sid}", headers=alice["headers"]).status_code == 200
     with h.ctx.session() as session:
         for model in (tm.TeamMember, tm.TeamStatus, tm.TeamBlob, tm.TeamSkill):
             assert session.scalar(select(func.count()).select_from(model).where(model.space_id == sid)) == 0
         assert session.get(tm.TeamSkillFile, "tsf_1") is None
+        assert session.scalar(select(func.count()).select_from(tm.TeamChatEventBatch)) == 0
         assert session.get(tm.TeamSpace, sid) is None
         assert session.scalar(select(func.count()).select_from(tm.TeamStatus)
                               .where(tm.TeamStatus.space_id == keep)) == 7
     assert f"team-blobs/{blob['id']}" not in object_store.objects
+    assert "acc-batch-1" not in object_store.objects
     assert "space:deleted" in [e["type"] for e in _events(h, bob)]
     assert h.client.get("/team/v1/spaces", headers=bob["headers"]).json()["result"] == []
 
