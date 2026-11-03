@@ -17,7 +17,11 @@ vi.mock('../../right-sidebar/TabOverview', () => ({
 }));
 
 import { TerminalDockHost } from '../TerminalDockHost';
+import { __setBucketForTesting } from '../store';
 import { __resetTerminalDockForTesting, showTerminal } from '../useTerminalDock';
+
+// 横条只在能解析成终端工作区的 workdir 下渲染（AWB 工作区）；本机绝对路径不挂终端。
+const WORKDIR = 'awb://drag-ws';
 
 /**
  * 底部横条拖高 —— E11c。
@@ -83,13 +87,19 @@ function renderWithCommitCounter() {
   let commits = 0;
   const view = render(
     <Profiler id="dock" onRender={() => { commits += 1; }}>
-      <TerminalDockHost workdir="D:/w" remoteHostId={null} />
+      <TerminalDockHost workdir={WORKDIR} remoteHostId={null} />
     </Profiler>,
   );
   return { view, commitsSince: () => commits };
 }
 
 beforeEach(() => {
+  // 横条需要至少一个已 hydrated 的页签，否则整块不渲染（TerminalDockHost 的空态分支）。
+  __setBucketForTesting(WORKDIR, {
+    hydrated: true,
+    tabs: [{ id: 't1', createdAt: 0, state: null }],
+    activeTabId: 't1',
+  });
   pendingRafCallbacks = [];
   vi.stubGlobal('requestAnimationFrame', (cb: (time: number) => void) => {
     pendingRafCallbacks.push(cb);

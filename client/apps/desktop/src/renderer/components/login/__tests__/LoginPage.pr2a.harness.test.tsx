@@ -53,6 +53,9 @@ vi.mock('@/components/title-bar/WindowControls', () => ({ WindowControls: () => 
 
 import { LoginPage } from '../LoginPage';
 
+// 登录页的 product 模式默认开(awbProductMode 默认 true),这里测的是云账号登录路径,显式关掉。
+vi.stubEnv('AWB_PRODUCT_MODE', '0');
+
 function scenarioClient(scenario: string, region: 'cn' | 'global' = 'cn') {
   return new CindyAuthClient({
     baseUrl: 'https://auth.scenario.invalid',

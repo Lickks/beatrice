@@ -785,7 +785,8 @@ describe('IssueBoardView cards', () => {
     expect(card.textContent).toContain('先 看 @Eve 的 日志 第二行');
     expect(card.textContent).toContain('card.unassigned');
     expect(card.getAttribute('data-failed')).toBe('true');
-    expect(card.className).toContain('border-l-2');
+    // 失败卡片是整圈淡红边框(b853b1855f 去掉左侧竖条)
+    expect(card.className).toContain('border-[color-mix(in_srgb,var(--error-fg)_40%,transparent)]');
     // 运行失败时底部不再写「x 分钟前更新」
     expect(card.textContent).not.toContain('card.updatedAgo');
     const tag = card.querySelector('[data-failed-run-tag="r1"]') as HTMLElement;

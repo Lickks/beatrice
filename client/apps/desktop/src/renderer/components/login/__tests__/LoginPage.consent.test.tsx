@@ -42,6 +42,9 @@ vi.mock('@/hooks/useLogin', () => ({ useLogin: () => loginHook.value }));
 vi.mock('@/components/title-bar/WindowControls', () => ({ WindowControls: () => null }));
 
 import { LoginPage } from '../LoginPage';
+
+// 登录页的 product 模式默认开(awbProductMode 默认 true),这里测的是云账号登录路径,显式关掉。
+vi.stubEnv('AWB_PRODUCT_MODE', '0');
 import { parseLegalSegments } from '../LoginControls';
 import { LEGAL_LINKS } from '../../../../shared/legalLinks';
 

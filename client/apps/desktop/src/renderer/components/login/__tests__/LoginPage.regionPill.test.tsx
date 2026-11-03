@@ -47,6 +47,9 @@ vi.mock('@/components/title-bar/WindowControls', () => ({ WindowControls: () => 
 
 import { LoginPage } from '../LoginPage';
 
+// 登录页的 product 模式默认开(awbProductMode 默认 true),这里测的是云账号登录路径,显式关掉。
+vi.stubEnv('AWB_PRODUCT_MODE', '0');
+
 /**
  * identifier 屏状态。徽标只挂在 identifier 屏的标题块上,且其渲染只取决于构建
  * 区域、与服务端下发的 providers 无关,所以三档区域共用同一份 cn scenario 状态。

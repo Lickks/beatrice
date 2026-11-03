@@ -406,6 +406,8 @@ describe('MyIssuesPage', () => {
     return <p data-testid="search">{useLocation().search}</p>;
   }
   it('keeps the tab in ?scope= and offers "new issue" when the list is empty', async () => {
+    // 「我的任务」默认是看板(7b88e49459),看板不画空态;空态只在列表视图里出现,这里切到列表。
+    localStorage.setItem('team.issues.view.s1.my', 'list');
     render(
       <MemoryRouter initialEntries={['/team/s1/my-issues?scope=created']}>
         <Routes>
@@ -428,6 +430,7 @@ describe('MyIssuesPage', () => {
     await screen.findByText('my.empty.assigned');
     fireEvent.click(screen.getByRole('button', { name: 'create.button' }));
     expect(await screen.findByRole('dialog')).toBeTruthy();
+    localStorage.removeItem('team.issues.view.s1.my');
   });
 
   it('has an 「all」 tab that asks the my-issues API for scope=all', async () => {

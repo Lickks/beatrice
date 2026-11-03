@@ -463,7 +463,9 @@ describe('SessionCard review regressions', () => {
 
   it('keeps list-mode marks on the text-mode color and size', () => {
     expect(sessionCardSource).toContain('size={11}');
-    expect(sessionItemSource).toContain('size={12}');
+    // list 行自动化标记与 text 行同尺寸(10),状态图标共用 SessionStatusIcon 默认尺寸
+    expect(sessionCardSource).toContain('renderAutomationMeta(10)');
+    expect(sessionItemSource).toContain('<AutomationSessionButton sessionId={session.id} size={10}');
     expect(sessionItemSource).toContain(": 'text-sidebar-action-icon'");
   });
 

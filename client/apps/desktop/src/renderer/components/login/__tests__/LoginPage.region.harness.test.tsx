@@ -86,6 +86,8 @@ const acceptPrivacyConsent = vi.fn(async () => ({
 beforeEach(() => {
   // isGlobalBuild 在渲染时读 import.meta.env,必须在 render 前置好
   vi.stubEnv('VITE_CINDY_AUTH_REGION', 'global');
+  // 登录页的 product 模式默认开(awbProductMode 默认 true),这里测的是云账号登录路径,显式关掉。
+  vi.stubEnv('AWB_PRODUCT_MODE', '0');
   openExternal.mockClear();
   authEnterLocal.mockClear();
   acceptPrivacyConsent.mockClear();

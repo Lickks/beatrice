@@ -77,6 +77,9 @@ import { AuthProvider, useAuth } from '../AuthContext';
 import { LoginBrandStage } from '@/components/login/LoginBrandStage';
 import { SplashScreen } from '@/components/splash/SplashScreen';
 import { LoginPage } from '@/components/login/LoginPage';
+
+// AWB 产品模式默认开(awbProductMode 默认 true),这里测的是 Cindy 云账号的可见性规则,显式关掉。
+vi.stubEnv('AWB_PRODUCT_MODE', '0');
 import {
   brandPlacement,
   panelPlacement,
