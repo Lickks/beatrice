@@ -96,9 +96,8 @@ export interface BrandIdentity {
   /** 历史 scheme,永久保持注册 + 解析兼容(存量链接不能死)。只增不减。 */
   readonly legacySchemes: readonly string[];
   /**
-   * Electron 默认派生的 userData 目录名(= package.json productName)。已发布的
-   * cn 构建沿用该目录；global 继续使用历史独立目录 `CindyGlobal`，避免启动时
-   * 改名或搬迁用户数据。
+   * Electron 默认派生的 userData 目录名(= package.json productName)。global 用独立的
+   * `BeatriceGlobal`(见 userDataDirNameByRegion)；旧 Cindy 目录按 legacyUserDataDirNames 迁移。
    */
   readonly userDataDirName: string;
   /** 按区域派生的 userData 目录名。 */
