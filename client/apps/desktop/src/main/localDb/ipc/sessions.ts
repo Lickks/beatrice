@@ -310,11 +310,21 @@ export async function recycleSessionWorktreeForStatusChange(
         const shouldRecycle = await quiesceSessionBeforeWorktreeRecycle(targetSessionId, {
           isOwnerCurrent: ownerIsCurrent,
           isSessionStillRemovable: isStillRemovable,
+          // 目标会话关不掉（agent 还活着）就整段放弃：不删媒体引用、不回收 worktree。
+          // 扫到的 owner 会话照旧吞错继续回收，它们只是共用 worktree 的旁支。
           closeSession: async (id) => {
-            await mh
-              .getMakerIfReady()
-              ?.closeSession(id)
-              .catch(() => undefined);
+            const closing = mh.getMakerIfReady()?.closeSession(id);
+            if (!scanOwners) {
+              await closing?.catch(() => undefined);
+              return;
+            }
+            try {
+              await closing;
+            } catch (err) {
+              // 没回收也要让界面刷新这条会话的 worktree 状态。
+              if (recycle.hasRegisteredWorktreeForSession(id)) affectedWorktreeSessionIds.add(id);
+              throw err;
+            }
           },
         });
         if (!shouldRecycle || !ownerIsCurrent()) return;
