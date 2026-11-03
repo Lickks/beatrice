@@ -104,6 +104,7 @@ export function AddPackageDialog({
         <Dialog.Content
           className="modal-panel fixed inset-0 z-[10000] m-auto h-fit max-h-[calc(100vh-64px)] w-[520px] max-w-[calc(100vw-32px)] overflow-auto p-5"
           style={WINDOW_NO_DRAG_STYLE}
+          onPointerDownOutside={(e) => e.preventDefault()}
           {...(method === 'chooser' ? {} : { 'aria-describedby': undefined })}
         >
           <div className="flex items-start gap-2">

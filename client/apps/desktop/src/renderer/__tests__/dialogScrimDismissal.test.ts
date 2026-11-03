@@ -112,9 +112,10 @@ function rendererLabel(path: string): string {
 
 describe('dialog scrim dismissal', () => {
   it('every Radix Dialog.Content ignores clicks outside the dialog', () => {
-    const offenders = rendererComponentFiles(RENDERER_ROOT).flatMap((path) =>
-      unguardedDialogContents(rendererLabel(path), readFileSync(path, 'utf8')),
-    );
+    // Team 模式的交互以 Multica 为准(CONTEXT.md):Multica 的弹窗点外部即关闭,Team 下照搬。
+    const offenders = rendererComponentFiles(RENDERER_ROOT)
+      .filter((path) => !rendererLabel(path).startsWith('features/team/'))
+      .flatMap((path) => unguardedDialogContents(rendererLabel(path), readFileSync(path, 'utf8')));
     expect(offenders).toEqual([]);
   });
 

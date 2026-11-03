@@ -21,7 +21,11 @@ const SIDE_DRAWERS = new Set([
   'features/bots/BotGroupSettingsDrawer.tsx',
   'features/bots/BotSettingsDrawer.tsx',
   'features/bots/ChatThreadPanel.tsx',
+  'features/team/workflows/ProjectWorkflowMenu.tsx',
 ]);
+
+// 点头像看大图的灯箱:只有遮罩和一张放大的图,没有面板,点任意处关闭。
+const LIGHTBOXES = new Set(['features/team/avatar/ZoomableAvatar.tsx']);
 
 // 不经过 Radix、自己写遮罩和面板的弹窗:每个都必须同时挂着 modal-scrim 与 modal-panel,
 // 删掉其中一个(改回独立底色 / 圆角)就会报出来。新增手写弹窗时登记到这里。
@@ -142,7 +146,7 @@ function offenders(path: string): string[] {
         const extra = tokens.filter((token) => SCRIM_OVERRIDE.test(bare(token)) || /^animate-/.test(bare(token)));
         if (extra.length) found.push(`${at} 遮罩自带 ${extra.join(' ')}`);
         if (stylesSurface(node, sourceFile)) found.push(`${at} 遮罩用内联样式改颜色`);
-      } else if (isContent(tag) && !SIDE_DRAWERS.has(file)) {
+      } else if (isContent(tag) && !SIDE_DRAWERS.has(file) && !LIGHTBOXES.has(file)) {
         const tokens = classTokens(node, sourceFile) ?? [];
         if (!tokens.includes('modal-panel')) found.push(`${at} 面板缺少 modal-panel`);
         const extra = tokens.filter((token) => PANEL_OVERRIDE.test(bare(token)) || /^animate-/.test(bare(token)));
