@@ -241,11 +241,13 @@ const pricingRef = vi.hoisted(() => {
       },
     },
   };
-  return { DEFAULT_PRICING, pricing: DEFAULT_PRICING as unknown, renderCalls: 0 };
+  return { DEFAULT_PRICING, pricing: DEFAULT_PRICING as unknown, renderCalls: 0, contentCalls: 0 };
 });
 vi.mock('@/hooks/useModelPricing', () => ({
   useGatewayModelPricing: () => {
     pricingRef.renderCalls += 1;
+    // 自己取定价的 ModelSelectorContent 包装层(不是 ModelSelectorContentView)。
+    if (/\bat ModelSelectorContent \(/.test(new Error().stack ?? '')) pricingRef.contentCalls += 1;
     return pricingRef.pricing;
   },
   useReferenceModelPricing: () => pricingRef.pricing,
@@ -1451,12 +1453,14 @@ describe('ModelSelector trigger variants', () => {
     expect(pricingRef.renderCalls).toBe(1);
 
     pricingRef.renderCalls = 0;
+    pricingRef.contentCalls = 0;
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /Current: Opus 4\.8/ }));
     });
-    // Opening and the discovery-pending settle each re-render the parent once. The content must
-    // reuse that parent's pricing snapshot; calling useModelPricing inside it would double this.
-    expect(pricingRef.renderCalls).toBe(2);
+    // Opening re-renders the parent, which reads pricing again. The content must reuse that
+    // parent's pricing snapshot instead of calling useModelPricing itself.
+    expect(pricingRef.renderCalls).toBeGreaterThan(0);
+    expect(pricingRef.contentCalls).toBe(0);
   });
 
   it('does not show Gateway promotions in the selected-model trigger', () => {
