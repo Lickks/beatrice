@@ -4426,8 +4426,8 @@
     "ssoOrgDetected": "Choose a single sign-on connection for \"{{org}}\"",
     "realmConsent": {
       "title": "Connect to your enterprise region",
-      "bodyCn": "Your enterprise is in Mainland China.\nContinue to connect Beatrice to this region.",
-      "bodyGlobal": "Your enterprise is in the Global region.\nContinue to connect Beatrice to this region.",
+      "bodyCn": "Your enterprise is in Mainland China.\nContinue to link Beatrice to this region.",
+      "bodyGlobal": "Your enterprise is in the Global region.\nContinue to link Beatrice to this region.",
       "agree": "Continue sign-in",
       "disagree": "Cancel"
     },
