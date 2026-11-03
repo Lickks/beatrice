@@ -24,6 +24,7 @@ import {
   BEATRICE_SSH_BUNDLE_PATH,
   BEATRICE_SSH_MCP_SERVER,
   BEATRICE_SSH_NODE_BIN,
+  SSH_TOOL_DISABLED_NOTE,
   PROXIED_DESKTOP_CAPABILITIES,
   beatriceMemoryMcpArgs,
   listAwbCustomStdioMcpIds,
@@ -54,6 +55,7 @@ import {
   beatriceTeamMcpArgs,
 } from '../awb/soloTeam.js';
 import { createLogger } from '../logger.js';
+import { createPluginRegistry } from './plugins/index.js';
 
 const log = createLogger('maker-host/codex-cc');
 
@@ -158,15 +160,19 @@ export function buildAwbCodexMcpServersConfig(opts: {
   /** Solo 团队工具令牌已就绪(attachSoloTeamTools);false = 开关关了,不挂。 */
   soloTeam: boolean;
 }): Record<string, unknown> {
+  const sshEnabled = createPluginRegistry().isEnabled('ssh');
   const config: Record<string, unknown> = {
-    [`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.command`]: BEATRICE_SSH_NODE_BIN,
-    [`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.args`]: [
+    [`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.enabled`]: sshEnabled,
+  };
+  if (sshEnabled) {
+    config[`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.command`] = BEATRICE_SSH_NODE_BIN;
+    config[`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.args`] = [
       BEATRICE_SSH_BUNDLE_PATH,
       '--session',
       opts.sessionId,
-    ],
-    [`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.tool_timeout_sec`]: AWB_CODEX_MCP_TOOL_TIMEOUT_SEC,
-  };
+    ];
+    config[`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.tool_timeout_sec`] = AWB_CODEX_MCP_TOOL_TIMEOUT_SEC;
+  }
   if (opts.memoryScopeKey !== null) {
     config[`mcp_servers.${BEATRICE_MEMORY_MCP_SERVER}.command`] = BEATRICE_SSH_NODE_BIN;
     config[`mcp_servers.${BEATRICE_MEMORY_MCP_SERVER}.args`] = beatriceMemoryMcpArgs(opts.memoryScopeKey);
@@ -249,14 +255,16 @@ async function bindSshSessionTarget(sessionId: string, cwd: string | undefined):
  * 工具名按 codex 的工具面写: 它没有 Claude 那套 Read / Write / Edit / Glob / Grep,
  * 命令走 `shell`、改文件走 `apply_patch`, 读文件也是用 `shell` 跑 cat/sed/rg。
  */
-function sshProjectNote(cwd: string | undefined): string {
+function sshProjectNote(cwd: string | undefined, sshEnabled: boolean): string {
   const target = parseSshProjectWorkingDir(cwd);
   if (!target) return '';
   const { host, dir } = target;
   return (
     `本项目的文件在远程主机 ${host} 的 ${dir} 目录下，不在你的当前工作目录里。\n` +
-    '读写这些文件必须用 beatrice_ssh 的 ssh_read / ssh_write / ssh_edit / ssh_list / ' +
-    'ssh_glob / ssh_grep，命令用 ssh_exec；这些工具已经默认指向本项目的主机和目录。\n' +
+    (sshEnabled
+      ? '读写这些文件必须用 beatrice_ssh 的 ssh_read / ssh_write / ssh_edit / ssh_list / ' +
+        'ssh_glob / ssh_grep，命令用 ssh_exec；这些工具已经默认指向本项目的主机和目录。\n'
+      : SSH_TOOL_DISABLED_NOTE) +
     '你自己的 shell 与 apply_patch 作用在服务端的一个临时目录上，对本项目文件无效 —— ' +
     '用它们不会报错，但改不到任何东西。临时目录只适合放草稿和下载的文件。\n' +
     '用户在对话框里拖入或粘贴的附件会上传到这个临时目录的 uploads/ 下，' +
@@ -351,7 +359,10 @@ export async function openAwbCodexSession(opts: {
   // Codex 子代理在 AWB 下由 Server 侧「智能调配」统一负责(扩展目录 + 模型清单提示,
   // 见 awb_node/session/codex_host.py),桌面不再注入任何 `agents.*` 或 multi-agent
   // 提示 —— 桌面注入的 `multi_agent_mode_hint_text` 会盖掉 Server 那份模型清单提示。
-  const developerInstructionsAppend = sshProjectNote(opts.workingDir);
+  const developerInstructionsAppend = sshProjectNote(
+    opts.workingDir,
+    config[`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.enabled`] === true,
+  );
   // 报「工具面上真有没有」而不是「该不该有」。maker-core 据此同步撤回提示词里的
   // 记忆规则。
   const makerMemoryAvailable = Object.prototype.hasOwnProperty.call(

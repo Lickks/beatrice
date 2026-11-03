@@ -7,7 +7,7 @@
  *   2. `ssh://` 项目要绑 ssh_target、要注入「文件在远程主机上」的系统提示；
  *      `awb://` 工作区两样都不做
  *   3. 桌面的鉴权 env 一个都不能过去（AWB 的网关配置在 Server 容器里）
- *   4. beatrice_ssh / beatrice_issue 两个 MCP 无条件注入
+ *   4. beatrice_ssh 按用户默认开关注入，beatrice_issue 无条件注入
  *   5. beatrice_team（Solo 以用户本人身份操作团队空间）只在控制面签出令牌时挂；
  *      开关刚打开时旧 daemon query 补不上，要强制重起
  *
@@ -18,6 +18,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const rpc = vi.fn();
 const openAwbCcManagerSession = vi.fn();
+const isPluginEnabled = vi.fn(() => true);
+vi.mock('../plugins/index.js', () => ({
+  createPluginRegistry: () => ({ isEnabled: isPluginEnabled }),
+}));
 
 vi.mock('../../awb/store.js', () => ({
   readAwbSessionCredentials: () => ({
@@ -137,6 +141,7 @@ async function openSession(
 beforeEach(() => {
   rpc.mockReset();
   openAwbCcManagerSession.mockReset();
+  isPluginEnabled.mockReset().mockReturnValue(true);
   appliedModels.clear();
   soloTeamMounted.clear();
   attachSoloTeamTools.mockReset().mockResolvedValue(false);
@@ -264,6 +269,26 @@ describe('openAwbCcQueryFactory', () => {
       expect(Object.keys(servers)).toContain('beatrice_ssh');
       expect(Object.keys(servers)).toContain('beatrice_issue');
     }
+  });
+
+  it.each([
+    ['awb://myws', '/data/operators/marcus/workspaces/myws'],
+    ['ssh://web-1/srv/app', '/data/operators/marcus/workspaces/ssh-web-1-srv-app'],
+  ])('%s: SSH 关闭后不注入，重新打开后恢复', async (cwd, path) => {
+    isPluginEnabled.mockReturnValue(false);
+    const disabled = await openSession(cwd, path);
+    expect(disabled.mcpServers).not.toHaveProperty('beatrice_ssh');
+    expect(disabled.mcpServers).toHaveProperty('beatrice_issue');
+    expect(isPluginEnabled).toHaveBeenCalledWith('ssh');
+    if (cwd.startsWith('ssh://')) {
+      expect(disabled.systemPrompt).toContain('关闭「SSH 远程命令」');
+      expect(disabled.systemPrompt).not.toContain('这些工具已经默认指向');
+      expect(disabled.systemPrompt).toContain('临时目录');
+    }
+
+    isPluginEnabled.mockReturnValue(true);
+    const enabled = await openSession(cwd, path);
+    expect(enabled.mcpServers).toHaveProperty('beatrice_ssh');
   });
 
   it('记忆开着时两种前缀都注入节点上的 beatrice_memory, --scope 是提示词侧同一个分区键', async () => {

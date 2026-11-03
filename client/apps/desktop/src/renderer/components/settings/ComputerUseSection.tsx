@@ -34,6 +34,7 @@ import accessibilityPermissionIcon from '@/assets/system-settings/accessibility-
 import screenRecordingPermissionIcon from '@/assets/system-settings/screen-recording-icon.png';
 import { toast } from '@/lib/toast';
 import { Switch } from '@/components/ui/switch';
+import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import { Spinner } from '@/components/ui/spinner';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { createLogger } from '@/lib/logger';
@@ -167,6 +168,7 @@ export function ComputerUseSection({
   workingDir,
 }: ComputerUseSectionProps) {
   const { t, i18n } = useTranslation();
+  const awbProductMode = isAwbProductModeEnabled();
   // null = not loaded yet (blank, no flash). After load, all resolve.
   const [browserEnabled, setBrowserEnabled] = useState<boolean | null>(null);
   const [computerEnabled, setComputerEnabled] = useState<boolean | null>(null);
@@ -431,10 +433,8 @@ export function ComputerUseSection({
     })();
     void (async () => {
       const [browserState, computerState, avail, backendState] = await Promise.all([
-        // `browser` is hidden from plugins.list() (HOSTED_ELSEWHERE), so read its
-        // enable state directly by id — list().find() would always be undefined
-        // and the toggle would wrongly reset to enabled on every remount.
-        window.electronAPI.maker.plugins.getState(BROWSER_PLUGIN_ID, workingDir).catch((err) => {
+        // 项目级 browser 不在工具列表里；按 id 查询，与工具页共用用户默认值。
+        window.electronAPI.maker.plugins.getState(BROWSER_PLUGIN_ID, awbProductMode ? undefined : workingDir).catch((err) => {
           log.warn('plugins.getState(browser) failed', err);
           return null;
         }),
@@ -477,7 +477,7 @@ export function ComputerUseSection({
     return () => {
       cancelled = true;
     };
-  }, [workingDir]);
+  }, [workingDir, awbProductMode]);
 
   // Phase 5: 用户点 segmented chip 切换 backend。乐观更新 + IPC 失败回滚。
   const handleSelectBackend = useCallback(
@@ -827,10 +827,14 @@ export function ComputerUseSection({
 
   const handleToggleBrowser = useCallback(
     async (next: boolean) => {
-      if (!workingDir) return;
+      if (!workingDir && !awbProductMode) return;
       setTogglePending(true);
       try {
-        await window.electronAPI.maker.plugins.setProjectEnabled(workingDir, BROWSER_PLUGIN_ID, next);
+        if (workingDir && !awbProductMode) {
+          await window.electronAPI.maker.plugins.setProjectEnabled(workingDir, BROWSER_PLUGIN_ID, next);
+        } else {
+          await window.electronAPI.maker.plugins.setEnabled(BROWSER_PLUGIN_ID, next);
+        }
         setBrowserEnabled(next);
         toast.success(
           next
@@ -844,7 +848,7 @@ export function ComputerUseSection({
         setTogglePending(false);
       }
     },
-    [t, workingDir],
+    [t, workingDir, awbProductMode],
   );
 
   const handleToggleComputer = useCallback(
@@ -1162,7 +1166,7 @@ export function ComputerUseSection({
           </div>
           <Switch
             checked={browserEnabled}
-            disabled={togglePending || !workingDir}
+            disabled={togglePending || (!workingDir && !awbProductMode)}
             onCheckedChange={handleToggleBrowser}
             aria-label={t('settings.computerUse.browser.toggleAria')}
           />
@@ -1227,7 +1231,7 @@ export function ComputerUseSection({
         </p>
       ) : null}
       <p className="text-12 leading-[1.5] text-[var(--settings-section-desc)]">
-        {workingDir
+        {workingDir || awbProductMode
           ? t('settings.computerUse.browser.toggleHint')
           : t('settings.computerUse.browser.noProjectHint')}
       </p>

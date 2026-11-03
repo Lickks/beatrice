@@ -12,6 +12,10 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 const rpcMock = vi.fn(async () => ({}));
+const isPluginEnabled = vi.fn(() => true);
+vi.mock('../plugins/index.js', () => ({
+  createPluginRegistry: () => ({ isEnabled: isPluginEnabled }),
+}));
 const openCallbackBridgeMock = vi.fn();
 /** 桌面能力开关的桩:全部能力默认开。签名与真实实现同形,便于需要时收窄。 */
 const isProxyEnabledMock = vi.fn(
@@ -45,6 +49,7 @@ vi.mock('../awb-cc.js', () => ({
   BEATRICE_SSH_MCP_SERVER: 'beatrice_ssh',
   BEATRICE_SSH_BUNDLE_PATH: '/opt/awb/cc-mgr/beatrice-ssh.cjs',
   BEATRICE_SSH_NODE_BIN: 'node',
+  SSH_TOOL_DISABLED_NOTE: '用户已在设置 → 工具关闭「SSH 远程命令」，当前无法操作远程项目文件。',
   BEATRICE_HELPER_BUNDLE_PATH: '/opt/awb/cc-mgr/beatrice-helper.cjs',
   BEATRICE_HELPER_NODE_BIN: 'node',
   BEATRICE_PROXY_BUNDLE_PATH: '/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs',
@@ -93,6 +98,7 @@ vi.mock('../../logger.js', () => ({
 const disposeBridgeMock = vi.fn();
 
 beforeEach(() => {
+  isPluginEnabled.mockReset().mockReturnValue(true);
   rpcMock.mockClear();
   rpcMock.mockResolvedValue({});
   disposeBridgeMock.mockClear();
@@ -153,6 +159,21 @@ describe('buildAwbCodexMcpServersConfig', () => {
       '--session',
       's1',
     ]);
+  });
+
+  it.each(['awb://ws', 'ssh://box/srv/app'])('%s: SSH 关闭时显式禁用，打开后恢复', async (workingDir) => {
+    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
+    isPluginEnabled.mockReturnValue(false);
+    const disabled = buildAwbCodexMcpServersConfig({ ...base, workingDir, callbackEnv: null });
+    expect(disabled['mcp_servers.beatrice_ssh.enabled']).toBe(false);
+    expect(disabled).not.toHaveProperty('mcp_servers.beatrice_ssh.command');
+    expect(disabled['mcp_servers.beatrice_memory.command']).toBe('node');
+    expect(isPluginEnabled).toHaveBeenCalledWith('ssh');
+
+    isPluginEnabled.mockReturnValue(true);
+    const enabled = buildAwbCodexMcpServersConfig({ ...base, workingDir, callbackEnv: CALLBACK_ENV });
+    expect(enabled['mcp_servers.beatrice_ssh.enabled']).toBe(true);
+    expect(enabled['mcp_servers.beatrice_ssh.command']).toBe('node');
   });
 
   it('回连可用时把 beatrice_issue 与七个桌面能力代理一起下发', async () => {
@@ -468,6 +489,18 @@ describe('openAwbCodexSession', () => {
     for (const call of isProxyEnabledMock.mock.calls) {
       expect(call[1]).toMatchObject({ agentKind: 'codex', remoteHostId: 'box' });
     }
+  });
+
+  it('SSH 关闭时项目提示同步撤回工具承诺，仍明确区分远程文件与临时目录', async () => {
+    const { openAwbCodexSession } = await import('../codex-cc.js');
+    isPluginEnabled.mockReturnValue(false);
+    const out = await openAwbCodexSession({
+      ...base, sessionId: 'ssh-disabled', workingDir: 'ssh://box/srv/app', remoteHostId: 'box',
+    });
+    expect(out.config['mcp_servers.beatrice_ssh.enabled']).toBe(false);
+    expect(out.developerInstructionsAppend).toContain('关闭「SSH 远程命令」');
+    expect(out.developerInstructionsAppend).not.toContain('这些工具已经默认指向');
+    expect(out.developerInstructionsAppend).toContain('临时目录');
   });
 
   // 拆解走 awbProfile 的 parseSshProjectWorkingDir 正本。手抄版不去尾斜杠、也不拒

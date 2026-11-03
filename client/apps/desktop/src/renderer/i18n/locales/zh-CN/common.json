@@ -2808,6 +2808,7 @@
     "builtinTools": {
       "title": "内置工具",
       "description": "设置 Agent 会话默认值，或为指定项目添加覆盖。项目设置优先于用户默认值。",
+      "descriptionAwb": "选择新建 Agent 会话可使用的内置工具。",
       "empty": "暂无可用的工具。",
       "toggleAria": "切换 {{name}} 工具",
       "toggleHint": "变更仅对新建或重启的 Agent 会话生效，正在运行的 Agent 会话不受影响。",
@@ -2832,9 +2833,13 @@
         "cannotModifyEssential": "{{name}} 是基础设施工具，不可关闭。"
       },
       "plugins": {
+        "browser": {
+          "name": "浏览器",
+          "description": "浏览网页、读取页面、截图和操作网页。"
+        },
         "ssh": {
-          "name": "SSH 远程",
-          "description": "在已配置的 SSH 主机上执行命令，走内置连接池（主机别名、ssh-agent / 密钥），远端不需要装任何东西。"
+          "name": "SSH 远程命令",
+          "description": "在已配置的 SSH 主机上执行命令。"
         },
         "host-exec": {
           "name": "本机命令执行",

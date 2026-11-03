@@ -69,9 +69,8 @@ export const ESSENTIAL_PLUGIN_IDS: ReadonlySet<string> = new Set([
 
 /** Plugin ids that have a dedicated Settings home and should NOT appear in the
  *  generic「内置工具」list — but remain user-toggleable (unlike essential ids).
- *  `browser` and `computer` live under Settings →「电脑使用 / Computer Use」,
- *  which owns their enable toggles plus capability-specific guidance, so a duplicate
- *  toggle in the builtin-tools list would confuse users. */
+ *  `browser` and `computer` have dedicated「自动操作」settings. Browser is also
+ *  listed in the user-default scope of「工具」; its project override stays here. */
 export const HOSTED_ELSEWHERE_PLUGIN_IDS: ReadonlySet<string> = new Set([
   'browser',
   'computer',

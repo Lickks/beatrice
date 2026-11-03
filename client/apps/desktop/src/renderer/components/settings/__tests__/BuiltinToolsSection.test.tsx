@@ -1,0 +1,58 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+const api = vi.hoisted(() => ({ list: vi.fn(), setEnabled: vi.fn(), setProjectEnabled: vi.fn(), clearEnabled: vi.fn() }));
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: translate }),
+}));
+function translate(key: string, args?: { defaultValue?: string; name?: string }) {
+  return args?.defaultValue ?? (args?.name ? `${key} ${args.name}` : key);
+}
+vi.mock('../../../../shared/awbProductMode', () => ({ isAwbProductModeEnabled: () => true }));
+vi.mock('@/lib/recentWorkdirsStore', () => ({
+  recentWorkdirsStore: { subscribe: () => () => {}, get: () => null, ensure: async () => [] },
+}));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+import { BuiltinToolsSection } from '../BuiltinToolsSection';
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.list.mockResolvedValue(['browser', 'docs', 'collab', 'host-exec', 'ssh'].map((id) => ({
+    id, name: id, description: id, source: 'builtin', essential: false,
+    effectiveEnabled: true, productDefaultEnabled: true,
+  })));
+  api.setEnabled.mockResolvedValue(undefined);
+  api.clearEnabled.mockResolvedValue(undefined);
+  Object.defineProperty(window, 'electronAPI', {
+    configurable: true,
+    value: { maker: { plugins: api } },
+  });
+});
+afterEach(cleanup);
+
+it.each([undefined, 'awb://demo', 'ssh://box/srv/app'])(
+  '%s: AWB 工具页始终读写用户默认，不向本机写远端项目设置', async (workingDir) => {
+    render(<BuiltinToolsSection workingDir={workingDir} />);
+    await waitFor(() => expect(screen.getAllByRole('switch')).toHaveLength(5));
+    expect(api.list).toHaveBeenCalledWith(undefined);
+    expect(screen.queryByRole('button', { name: 'settings.builtinTools.scopePicker.ariaLabel' })).toBeNull();
+    for (const id of ['browser', 'docs', 'collab', 'host-exec', 'ssh']) {
+      fireEvent.click(screen.getByRole('switch', { name: `settings.builtinTools.toggleAria ${id}` }));
+      await waitFor(() => expect(api.setEnabled).toHaveBeenCalledWith(id, false));
+    }
+    expect(api.setProjectEnabled).not.toHaveBeenCalled();
+  },
+);
+
+it('本机命令的机器级自定义状态也能恢复默认', async () => {
+  api.list.mockResolvedValue([{
+    id: 'host-exec', name: 'host-exec', description: '', effectiveEnabled: false,
+    globalOverride: { enabled: false }, productDefaultEnabled: true,
+  }]);
+  render(<BuiltinToolsSection />);
+  fireEvent.click(await screen.findByRole('button', { name: 'settings.defaults.restore' }));
+  await waitFor(() => expect(api.clearEnabled).toHaveBeenCalledWith('host-exec'));
+});

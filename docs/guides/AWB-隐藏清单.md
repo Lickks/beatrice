@@ -24,7 +24,7 @@
 | 关于 | Cindy 服务条款、隐私协议与社交渠道 | `AboutSection` 产品模式不渲染法律和社交入口 |
 | 远程控制 | 「我的设备」（device-link） | AWB 编译 flavor 不装载 device-link runtime 与 IPC |
 | 远程控制 · SSH | 读本机 `~/.ssh` 的 RemoteSection | `isAwbProductModeEnabled()` 时 `RemoteControlSection` 渲染 `AwbRemoteHostsSection`（读写 Server 当前 operator 的 `$HOME/.ssh`），不读本机桌面 `~/.ssh` |
-| 连接 · 内置工具 | 飞书机器人 / Personal WeChat / Slack / SSH Remote(`cindy_ssh`) | `builtin-plugins.ts` 的 `AWB_HIDDEN_PLUGIN_IDS`：产品模式下这四个既不进 registry（工具列表里没有），也不进 `BUILTIN_LIZI_MCP_IDS`（MCP provider 根本不构造）。SSH Remote 这个开关本来就不控制 AWB 会话——两个引擎的 AWB 接线都无条件注入 `beatrice_ssh`，不读这个开关，藏掉的是一个原本就没用的假开关 |
+| 连接 · 内置工具 | 飞书机器人 / Personal WeChat / Slack | `builtin-plugins.ts` 的 `AWB_HIDDEN_PLUGIN_IDS`：产品模式下这三个既不进 registry（工具列表里没有），也不进 `BUILTIN_LIZI_MCP_IDS`（MCP provider 根本不构造） |
 | 设置搜索 | 上表产品模式不渲染的分区（Agent 资源、Git 安全点、实验功能、保持唤醒、通讯录、终端 Shell、我的设备、读本机 `~/.ssh` 的 SSH）与「添加供应商」 | 各分区旁 `*.settings-search.ts` 的条目用 `isVisible: () => !isAwbProductModeEnabled()` 剔除；藏新分区时同步给它的搜索条目加这条门禁，否则能搜到、跳过去是空的 |
 
 ## 其它入口

@@ -2808,6 +2808,7 @@
     "builtinTools": {
       "title": "기본 제공 도구",
       "description": "새 세션의 기본값을 설정하거나 프로젝트별로 재정의합니다. 프로젝트 설정이 우선합니다.",
+      "descriptionAwb": "새 Agent 세션에서 사용할 내장 도구를 선택하세요.",
       "empty": "사용 가능한 도구가 없습니다.",
       "toggleAria": "{{name}} 도구 전환",
       "toggleHint": "변경 사항은 새로 만들거나 다시 시작한 Agent 세션에만 적용되며, 실행 중인 세션에는 영향을 주지 않습니다.",
@@ -2832,9 +2833,13 @@
         "cannotModifyEssential": "{{name}}은(는) 필수 도구이므로 비활성화할 수 없습니다."
       },
       "plugins": {
+        "browser": {
+          "name": "브라우저",
+          "description": "웹사이트 탐색, 페이지 읽기, 스크린샷 촬영 및 페이지 조작을 수행합니다."
+        },
         "ssh": {
-          "name": "SSH 원격",
-          "description": "내장 연결 풀(별칭, ssh-agent / 키)을 통해 설정된 SSH 호스트에서 명령을 실행합니다. 원격에 설치할 것은 없습니다."
+          "name": "SSH 원격 명령",
+          "description": "설정된 SSH 호스트에서 명령을 실행합니다."
         },
         "host-exec": {
           "name": "로컬 명령 실행",

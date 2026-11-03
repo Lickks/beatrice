@@ -25,17 +25,11 @@ import { isAwbProductModeEnabled } from '../../../shared/awbProductMode.js';
  *
  *   feishu_bot / wechat — Cindy 的 IM 出站通道, Beatrice 没有对应服务
  *   slack — 依赖 Cindy 中心 slack-hook-server 与其 Slack App, Beatrice 没有
- *   ssh — 这个开关只控制 cindy_ssh(本机 ConnectionPool + 桌面 ~/.ssh), AWB
- *         会话根本不构造它: 两个引擎的 AWB 接线(awb-cc.ts /
- *         awb-codex-transport.ts)都无条件注入 beatrice_ssh(Server operator
- *         的 $HOME/.ssh), 不读这个开关。留着只会让用户以为拨它能控制 SSH
- *         能力, 其实拨了也没用(2026-09 隐藏)。
  */
 export const AWB_HIDDEN_PLUGIN_IDS: ReadonlySet<PluginId> = new Set([
   'feishu_bot',
   'wechat',
   'slack',
-  'ssh',
 ]);
 
 interface BuiltinPluginMeta {
@@ -196,5 +190,7 @@ const PLUGIN_ID_TO_MCP_ID: Record<PluginId, LiziMcpId | undefined> = {
 
 /** createLiziMcpProviders `enabled` 数组使用的有序 LiziMcpId。模块加载时计算一次，运行期不变。 */
 export const BUILTIN_LIZI_MCP_IDS: readonly LiziMcpId[] = BUILTIN_META
+  // AWB 的 ssh 开关控制节点上的 beatrice_ssh，不构造读取桌面 ~/.ssh 的 cindy_ssh。
+  .filter((m) => !isAwbProductModeEnabled() || m.id !== 'ssh')
   .map((m) => PLUGIN_ID_TO_MCP_ID[m.id])
   .filter((id): id is LiziMcpId => id !== undefined);

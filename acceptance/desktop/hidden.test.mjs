@@ -48,18 +48,19 @@ test(acc.case('D-20', '产品模式下 AWB 隐藏清单列出的入口都看不�
     text = await bodyText(page);
     assert.equal(text.includes('我的设备'), false, '设置·远程连接 不应出现本机 device-link 的「我的设备」');
 
-    // 设置 · 工具（内置插件）：飞书机器人 / 企业微信 / Slack / 协同模式 / SSH Remote 都不在列表。
+    // 设置 · 工具（内置插件）：飞书机器人 / 个人微信 / Slack 不在列表，SSH 可开关。
     // 用整段文字精确匹配而不是子串——右下角悬浮的帮助助手回答里恰好提到过"连接...Slack..."
     // 这类产品介绍文案，子串匹配会把它误判成插件列表里真的有 Slack。
     await go(page, '#/settings?tab=builtin-tools');
     await page.waitForTimeout(500);
-    for (const hidden of ['飞书机器人', 'Personal WeChat', 'Slack', 'SSH Remote']) {
+    for (const hidden of ['飞书机器人', 'Personal WeChat', 'Slack']) {
       assert.equal(
         await page.getByText(hidden, { exact: true }).count(),
         0,
         `设置·工具 插件列表不应出现「${hidden}」`,
       );
     }
+    await page.getByRole('switch', { name: '切换 SSH 远程命令 工具', exact: true }).waitFor();
 
     // 新建草稿页：麦克风按钮不在输入框里；「连接供应商」引导条不出现。
     await go(page, '#/cc-agent/new');

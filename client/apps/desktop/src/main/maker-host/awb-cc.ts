@@ -47,6 +47,7 @@ import {
 import { resolveMemoryScopeKey } from '@cindy/maker-core';
 
 import { createLogger } from '../logger.js';
+import { createPluginRegistry } from './plugins/index.js';
 import { openAwbCcManagerSession } from '../awb/ccBridge.js';
 import { AwbHttpClient, AwbHttpError } from '../awb/httpClient.js';
 import { createAwbNodeClient } from '../awb/controlPlane.js';
@@ -103,6 +104,8 @@ const DEFAULT_CLAUDE_BIN = '/usr/bin/claude';
 export const BEATRICE_SSH_MCP_SERVER = 'beatrice_ssh';
 export const BEATRICE_SSH_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-ssh.cjs';
 export const BEATRICE_SSH_NODE_BIN = 'node';
+export const SSH_TOOL_DISABLED_NOTE =
+  '用户已在设置 → 工具关闭「SSH 远程命令」，当前无法操作远程项目文件。需要操作时请告知用户开启开关并新建或重启会话。\n';
 
 /**
  * beatrice_memory MCP: 与 beatrice_ssh 同样在节点上以 operator 身份干活, 记忆就存在
@@ -208,14 +211,16 @@ async function bindSshSessionTarget(sessionId: string, cwd: string | undefined):
  * Tell Claude where an SSH project's files actually are. Returns null for
  * ordinary AWB sessions.
  */
-function sshProjectNote(cwd: string | undefined): string | null {
+function sshProjectNote(cwd: string | undefined, sshEnabled: boolean): string | null {
   const target = parseSshProjectWorkingDir(cwd);
   if (!target) return null;
   const { host, dir } = target;
   return (
     `本项目的文件在远程主机 ${host} 的 ${dir} 目录下，不在你的当前工作目录里。\n` +
-    '读写这些文件必须用 beatrice_ssh 的 ssh_read / ssh_write / ssh_edit / ssh_list / ' +
-    'ssh_glob / ssh_grep，命令用 ssh_exec；这些工具已经默认指向本项目的主机和目录。\n' +
+    (sshEnabled
+      ? '读写这些文件必须用 beatrice_ssh 的 ssh_read / ssh_write / ssh_edit / ssh_list / ' +
+        'ssh_glob / ssh_grep，命令用 ssh_exec；这些工具已经默认指向本项目的主机和目录。\n'
+      : SSH_TOOL_DISABLED_NOTE) +
     '你自己的 Read / Write / Edit / Glob / Grep / Bash 作用在服务端的一个临时目录上，' +
     '对本项目文件无效 —— 用它们不会报错，但改不到任何东西。临时目录只适合放草稿和下载的文件。\n' +
     '用户在对话框里拖入或粘贴的附件会上传到这个临时目录的 uploads/ 下，' +
@@ -507,25 +512,23 @@ export async function openAwbCcQueryFactory(opts: {
       ? { ...(startParams.mcpServers as Record<string, unknown>) }
       : {};
   // beatrice_ssh MCP: per-operator SSH tool running as a stdio server on the
-  // node. We always inject it: the bundle reads the operator's own $HOME/.ssh,
-  // so isolation is by construction.
+  // node. The user's SSH tool default controls injection for both AWB and SSH projects.
   // Approval for ssh_exec flows through the same cc-mgr reverse-RPC as other
   // MCP tools (canUseTool → onApprovalRequest).
   // --session lets the bundle read this session's bound SSH target, so
   // ssh_* tools can default their host / cwd instead of making the user
   // re-state the machine in every prompt.
-  const beatriceSshArgs = [BEATRICE_SSH_BUNDLE_PATH, '--session', sessionId];
-  incomingMcp[BEATRICE_SSH_MCP_SERVER] = {
-    type: 'stdio',
-    command: BEATRICE_SSH_NODE_BIN,
-    args: beatriceSshArgs,
-  };
-  log.info('awb beatrice_ssh MCP injected', {
-    sessionId,
-    server: BEATRICE_SSH_MCP_SERVER,
-    command: BEATRICE_SSH_NODE_BIN,
-    args: beatriceSshArgs,
-  });
+  const sshEnabled = createPluginRegistry().isEnabled('ssh');
+  if (sshEnabled) {
+    incomingMcp[BEATRICE_SSH_MCP_SERVER] = {
+      type: 'stdio',
+      command: BEATRICE_SSH_NODE_BIN,
+      args: [BEATRICE_SSH_BUNDLE_PATH, '--session', sessionId],
+    };
+  } else {
+    delete incomingMcp[BEATRICE_SSH_MCP_SERVER];
+  }
+  log.info('awb beatrice_ssh MCP injection decided', { sessionId, enabled: sshEnabled });
   // beatrice_issue MCP: /issue 的 submit_feedback。与 beatrice_ssh 一样是节点上
   // 的 stdio bundle,但它不在节点上干活 —— 工具被调用后原样转发回 cc-mgr daemon,
   // daemon 再 reverse-RPC 桌面弹确认卡。确认卡、脱敏、客户端版本/OS/界面语言只存
@@ -615,7 +618,7 @@ export async function openAwbCcQueryFactory(opts: {
     };
   }
 
-  const projectNote = sshProjectNote(cwd);
+  const projectNote = sshProjectNote(cwd, sshEnabled);
   await bindSshSessionTarget(sessionId, cwd);
   const startParamsForDaemon: QueryStartParams = {
     ...(startParams as unknown as QueryStartParams),

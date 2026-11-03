@@ -160,10 +160,9 @@ export class PluginRegistry {
     const results: PluginListItem[] = [];
     for (const plugin of this.plugins) {
       if (ESSENTIAL_PLUGIN_IDS.has(plugin.id)) continue;
-      // Toggleable but surfaced in a dedicated Settings section (e.g. browser
-      // under「电脑使用」), so omit from the generic project list — a second
-      // toggle here can show a different state than the one users actually set.
-      if (HOSTED_ELSEWHERE_PLUGIN_IDS.has(plugin.id)) continue;
+      // 浏览器的用户默认与原版一致，也在工具页管理；项目覆盖仍在自动操作页。
+      if (HOSTED_ELSEWHERE_PLUGIN_IDS.has(plugin.id)
+        && !(workingDir === undefined && plugin.id === 'browser')) continue;
       const state = await this.getEnableState(plugin.id, workingDir);
       results.push({
         id: plugin.id,

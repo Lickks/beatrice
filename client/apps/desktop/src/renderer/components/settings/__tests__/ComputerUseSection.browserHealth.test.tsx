@@ -99,6 +99,15 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('ComputerUseSection browser backend health loading', () => {
+  it.each([undefined, 'awb://demo', 'ssh://box/srv/app'])('%s: 浏览器开关与工具页共用用户默认', async (workingDir) => {
+    render(<ComputerUseSection workingDir={workingDir} />);
+    const toggle = await screen.findByRole('switch', { name: 'settings.computerUse.browser.toggleAria' });
+    expect(api.getPluginState).toHaveBeenCalledWith('browser', undefined);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(api.setPluginEnabled).toHaveBeenCalledWith('browser', false));
+    expect(window.electronAPI.maker.plugins.setProjectEnabled).not.toHaveBeenCalled();
+  });
+
   it('renders other settings while computer permission detection is pending', async () => {
     const initialComputer = deferred<ComputerDriverStatus>();
     api.getComputerStatus.mockReturnValueOnce(initialComputer.promise);

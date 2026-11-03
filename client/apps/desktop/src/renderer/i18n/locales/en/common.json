@@ -2809,6 +2809,7 @@
     "builtinTools": {
       "title": "Built-in Tools",
       "description": "Set defaults for new sessions or override them for a project. Project settings take priority.",
+      "descriptionAwb": "Choose the built-in tools available to new agent sessions.",
       "empty": "No tools available.",
       "toggleAria": "Toggle {{name}} tool",
       "toggleHint": "Changes apply only to new or restarted agent sessions. Running sessions are not affected.",
@@ -2833,9 +2834,13 @@
         "cannotModifyEssential": "{{name}} is an essential tool and cannot be disabled."
       },
       "plugins": {
+        "browser": {
+          "name": "Browser",
+          "description": "Browse websites, read pages, take screenshots, and interact with pages."
+        },
         "ssh": {
-          "name": "SSH Remote",
-          "description": "Run commands on configured SSH hosts via the built-in connection pool (aliases, ssh-agent/keys) — nothing installed remotely"
+          "name": "SSH Remote Commands",
+          "description": "Run commands on configured SSH hosts."
         },
         "host-exec": {
           "name": "Local Command Execution",

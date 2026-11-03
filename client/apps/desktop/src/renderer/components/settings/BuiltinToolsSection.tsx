@@ -31,6 +31,7 @@ import { createLogger } from '@/lib/logger';
 import { extractIpcError } from '@/utils/ipcError';
 import { recentWorkdirsStore, type RecentWorkdirEntry } from '@/lib/recentWorkdirsStore';
 import { normalizeWorkingDirForProjectSettings } from '../../../shared/workingDir';
+import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -95,6 +96,7 @@ function useRecentWorkdirs(): RecentWorkdirEntry[] {
 
 export function BuiltinToolsSection({ workingDir }: BuiltinToolsSectionProps) {
   const { t } = useTranslation();
+  const awbProductMode = isAwbProductModeEnabled();
   const [plugins, setPlugins] = useState<PluginListItem[] | null>(null);
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
   // undefined means the user has not picked a scope yet, so follow workingDir
@@ -104,11 +106,13 @@ export function BuiltinToolsSection({ workingDir }: BuiltinToolsSectionProps) {
   const recentWorkdirs = useRecentWorkdirs();
   const activeProjectWorkingDir =
     normalizeWorkingDirForProjectSettings(workingDir) ?? undefined;
-  const effectiveWorkingDir =
+  const selectedWorkingDir =
     normalizeWorkingDirForProjectSettings(
       selectedScope === undefined ? workingDir : selectedScope,
     ) ??
     undefined;
+  // Server 项目不在桌面磁盘上；工具默认值与两条 AWB 引擎接线都读用户设置。
+  const effectiveWorkingDir = awbProductMode ? undefined : selectedWorkingDir;
 
   const reload = useCallback(async () => {
     try {
@@ -203,15 +207,15 @@ export function BuiltinToolsSection({ workingDir }: BuiltinToolsSectionProps) {
             {t('settings.builtinTools.title')}
           </h2>
           <p className="text-13 leading-[1.5] text-[var(--settings-section-desc)]">
-            {t('settings.builtinTools.description')}
+            {t(awbProductMode ? 'settings.builtinTools.descriptionAwb' : 'settings.builtinTools.description')}
           </p>
         </div>
-        <ScopePicker
+        {!awbProductMode && <ScopePicker
           effectiveWorkingDir={effectiveWorkingDir}
           activeSessionWorkingDir={activeProjectWorkingDir}
           recentWorkdirs={recentWorkdirs}
           onPick={setSelectedScope}
-        />
+        />}
       </div>
 
       <div
@@ -269,10 +273,11 @@ function PluginRow({
   const { t } = useTranslation();
   const { name, description } = useLocalizedPlugin(plugin);
   const hasProjectOverride = plugin.projectOverride != null;
-  const isCustomized = projectScope ? hasProjectOverride : plugin.userOverride != null;
+  const hasUserOverride = plugin.userOverride != null || plugin.globalOverride != null;
+  const isCustomized = plugin.globalOverride != null || (projectScope ? hasProjectOverride : hasUserOverride);
   const sourceKey = projectScope && hasProjectOverride
     ? 'project'
-    : plugin.userOverride != null
+    : hasUserOverride
       ? 'user'
       : 'product';
 

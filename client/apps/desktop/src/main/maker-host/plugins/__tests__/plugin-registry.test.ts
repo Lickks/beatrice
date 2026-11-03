@@ -57,7 +57,7 @@ function createRegistry(userDataPath = tmpDir()): PluginRegistry {
 /** 本次运行实际供给的 provider name(产品模式下不含 AWB_HIDDEN_PLUGIN_IDS)。 */
 function knownProviderNames(): KnownProviderName[] {
   return (Object.keys(PROVIDER_NAME_TO_PLUGIN_ID) as KnownProviderName[]).filter(
-    (name) => !AWB_HIDDEN_PLUGIN_IDS.has(PROVIDER_NAME_TO_PLUGIN_ID[name]),
+    (name) => !AWB_HIDDEN_PLUGIN_IDS.has(PROVIDER_NAME_TO_PLUGIN_ID[name]) && name !== 'cindy_ssh',
   );
 }
 
@@ -123,6 +123,18 @@ describe('PluginRegistry — scoped priority', () => {
 
   it('returns true by default with workingDir', () => {
     expect(registry.isEnabled('ssh', workingDir)).toBe(true);
+  });
+
+  it.each(['browser', 'docs', 'collab', 'host-exec', 'ssh'])('%s: 用户默认持久化且可恢复', async (id) => {
+    await registry.setEnabled(id, false);
+    registry = createRegistry(workingDir);
+    expect(registry.isEnabled(id)).toBe(false);
+    expect((await registry.listPlugins()).find((item) => item.id === id)?.effectiveEnabled).toBe(false);
+    await registry.clearEnabled(id);
+    expect(registry.isEnabled(id)).toBe(true);
+    const state = await registry.getEnableState(id);
+    expect(state.userOverride).toBeFalsy();
+    expect(state.globalOverride).toBeNull();
   });
 
   // ── 第 2 层：项目设置 ──────────────────────────────────────────────────
@@ -240,12 +252,13 @@ describe('PluginRegistry — scoped priority', () => {
     expect(registry.isEnabled('computer', workingDir)).toBe(false);
   });
 
-  it('listPlugins hides hosted-elsewhere plugins in the user-default scope too', async () => {
+  it('lists the five optional AWB tools in the user-default scope', async () => {
     const list = await registry.listPlugins();
 
-    expect(list.find((item) => item.id === 'browser')).toBeUndefined();
+    expect(list.map((item) => item.id).sort()).toEqual(['browser', 'collab', 'docs', 'host-exec', 'ssh']);
     expect(list.find((item) => item.id === 'computer')).toBeUndefined();
     expect(list.find((item) => item.id === 'contacts')).toBeUndefined();
+    expect(realBuiltinProviderNames()).not.toContain('cindy_ssh');
   });
   it('setProjectEnabled writes explicit true for a default-disabled plugin', async () => {
     await registry.setProjectEnabled('computer', workingDir, true);
@@ -372,12 +385,12 @@ describe('PluginRegistry — scoped priority', () => {
     expect(registry.isEnabled('docs', workingDir)).toBe(false);
   });
 
-  // 「电脑使用」页独占 browser / computer 的开关,通用列表(含用户默认
-  // 作用域)不得再出现第二个 —— 两处状态可能不一致,用户不知道自己改的是哪个。
-  it('listPlugins hides hosted-elsewhere plugins in the user-default scope too', async () => {
+  it('the browser user default is shared with its dedicated settings page', async () => {
+    await registry.setEnabled('browser', false);
     const list = await registry.listPlugins();
 
-    expect(list.find((item) => item.id === 'browser')).toBeUndefined();
+    expect(list.find((item) => item.id === 'browser')?.effectiveEnabled).toBe(false);
+    expect((await registry.getEnableState('browser')).effectiveEnabled).toBe(false);
     expect(list.find((item) => item.id === 'computer')).toBeUndefined();
     expect(list.find((item) => item.id === 'contacts')).toBeUndefined();
   });
@@ -479,9 +492,6 @@ describe('isEnabled wrap integration (provider → registry gate)', () => {
   }
 
   it('provider beatrice_docs disabled via project override → isEnabled false', () => {
-    // 不用 cindy_ssh 举例:'ssh' 现在是 AWB_HIDDEN_PLUGIN_IDS 成员,isEnabled 对
-    // 隐藏 plugin id 走 fail-open(见 plugin-registry.ts 的「Tier 0 — unknown
-    // plugin」),关掉的项目设置永远读不到——这不是本测试想验证的东西。
     writeProjectSettings(workingDir, { docs: false });
     registry = createRegistry();
 
