@@ -48,6 +48,8 @@ class ReleaseFixture:
         self.manifest = root / "accepted manifest.json"
         self.env = os.environ.copy()
         self.env.update(FAKE_BIN=shell_path(self.bin), FAKE_LOG=shell_path(self.log))
+        # BASH_ENV 指向的 rc 会在 bash 启动时改 PATH，把真 bun / docker 排到假命令前面。
+        self.env.pop("BASH_ENV", None)
         self.repo.mkdir()
         write(self.repo / "deploy/production/offline/export-release.sh", EXPORTER.read_text(encoding="utf-8"))
         write(self.repo / "deploy/docker/Dockerfile", "ARG CLAUDE_CODE_VERSION=2.1.280\nARG CODEX_VERSION=0.145.0\n")
