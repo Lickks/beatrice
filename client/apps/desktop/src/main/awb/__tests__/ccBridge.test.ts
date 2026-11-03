@@ -386,7 +386,9 @@ describe('openAwbCcCallbackBridge releases bridges whose attach failed', () => {
       await advance(30_000);
       const reconnected = daemon.sockets.length;
       await advance(60_000);
-      expect(daemon.sockets).toHaveLength(reconnected);
+      // 快照时可能还有一次已发起、尚未落地的尝试(动态 import 走真实事件循环);
+      // 若恢复后仍在重试,退避上限 15s 下 60s 内会多出不止一个连接。
+      expect(daemon.sockets.length).toBeLessThanOrEqual(reconnected + 1);
     } finally {
       vi.useRealTimers();
       handle.dispose();

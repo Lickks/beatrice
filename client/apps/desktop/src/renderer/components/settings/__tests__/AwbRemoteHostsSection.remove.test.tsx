@@ -54,11 +54,14 @@ describe('AwbRemoteHostsSection 删除主机', () => {
 
     await clickDelete();
 
-    await waitFor(() =>
-      expect(rpc).toHaveBeenCalledWith('ssh_host_remove', { id: 'web-1' }),
+    // 全量单测并发时组件挂载与确认链偶尔超过 waitFor 默认的 1s。
+    await waitFor(
+      () => expect(rpc).toHaveBeenCalledWith('ssh_host_remove', { id: 'web-1' }),
+      { timeout: 5_000 },
     );
-    await waitFor(() =>
-      expect(toastMocks.success).toHaveBeenCalledWith('settings.remoteControl.awbHosts.removed'),
+    await waitFor(
+      () => expect(toastMocks.success).toHaveBeenCalledWith('settings.remoteControl.awbHosts.removed'),
+      { timeout: 5_000 },
     );
     expect(toastMocks.error).not.toHaveBeenCalled();
   });

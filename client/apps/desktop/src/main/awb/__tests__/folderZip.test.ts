@@ -166,17 +166,21 @@ describe('packLocalFolderToZip', () => {
     expect(packed.errors).toEqual([]);
     const zip = await loadZip(packed.archivePath);
     expect(Object.values(zip.files).filter((entry) => !entry.dir)).toHaveLength(fileCount);
-  });
+    // 5001 个文件的真实读写打包:全量单测并发时 5s 默认超时不够。
+  }, 30_000);
 
   it('rejects when packed zip would exceed maxZipBytes', async () => {
     const root = await makeTempDir();
     await writeFile(path.join(root, 'big.bin'), Buffer.alloc(64 * 1024, 7));
+    // threads 池里别的用例与本用例同 pid,只看本次打包新建的临时目录。
+    const zipDirs = async () =>
+      (await readdir(os.tmpdir())).filter((d) => d.startsWith(`awb-folder-zip-${process.pid}-`));
+    const before = new Set(await zipDirs());
     const err = await packLocalFolderToZip(root, { maxZipBytes: 32 }).catch((e: unknown) => e);
     expect(err).toMatchObject({ code: 'FS_TOO_LARGE', limit: 32, oversized: [] });
     expect((err as { packedBytes: number }).packedBytes).toBeGreaterThan(32);
-    // 失败出口已清理: 本 pid 的临时目录无残留。
-    const dirs = await readdir(os.tmpdir());
-    expect(dirs.filter((d) => d.startsWith(`awb-folder-zip-${process.pid}-`))).toHaveLength(0);
+    // 失败出口已清理: 本次打包的临时目录无残留。
+    expect((await zipDirs()).filter((d) => !before.has(d))).toHaveLength(0);
   });
 
   // An oversize file must abort the pack, not get dropped: a tree that packs
