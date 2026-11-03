@@ -86,7 +86,8 @@ export function formatModelShort(id: string): string {
     .replace(/\[[^\]]*\]\s*$/, '') // 去 [1m] 等 SDK 路由后缀
     .replace(/-\d{6,8}$/, '')      // 去尾部日期 -YYYYMMDD / -YYMMDD
     .replace(/^codex\//, '');      // 去预算路由前缀
-  const claude = s.match(/^claude-(opus|sonnet|haiku)-(\d+)(?:-(\d+))?$/i);
+  // 家族用通用词匹配,与 modelShortLabel 一致(fable 等新族也要缩写,不退回原始 id)
+  const claude = s.match(/^claude-([a-z]+)-(\d+)(?:-(\d+))?$/i);
   if (claude) {
     const family = claude[1][0].toUpperCase() + claude[1].slice(1).toLowerCase();
     return claude[3] ? `${family} ${claude[2]}.${claude[3]}` : `${family} ${claude[2]}`;
