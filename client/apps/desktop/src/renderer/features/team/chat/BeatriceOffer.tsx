@@ -1,5 +1,5 @@
 /**
- * 浮动对话顶部的「启用 Beatrice」条：团队空间还没有内置助手时出（照 Multica「Start with Mika」，按需建，不自动建）。
+ * 浮动对话顶部的「启用 Amadeus」条：团队空间还没有内置助手时出（照 Multica「Start with Mika」，按需建，不自动建）。
  * 选引擎后点「启用」，服务端以我为所有者建好（已有就原样返回）；建好就切到它开新对话。
  */
 import { Sparkles } from 'lucide-react';

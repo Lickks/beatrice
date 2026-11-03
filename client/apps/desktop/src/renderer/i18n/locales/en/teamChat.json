@@ -161,9 +161,9 @@
     "settingHint": "Show a chat button in the bottom-right corner of every team space page so you can talk to an employee anytime. Stored on this computer only."
   },
   "beatrice": {
-    "title": "Enable Beatrice, your team assistant",
+    "title": "Enable Amadeus, your team assistant",
     "hint": "Tell it a goal and it breaks it into issues and routes them to the right digital employee or member. It acts with your permissions; its usage is recorded under itself.",
-    "engine": "Engine for Beatrice",
+    "engine": "Engine for Amadeus",
     "enable": "Enable"
   }
 }

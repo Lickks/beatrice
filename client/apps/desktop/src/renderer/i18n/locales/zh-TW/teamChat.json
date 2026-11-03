@@ -161,9 +161,9 @@
     "settingHint": "在團隊空間每個頁面的右下角顯示對話按鈕，隨時找數字員工對話。只存在這台電腦上。"
   },
   "beatrice": {
-    "title": "啟用團隊助手 Beatrice",
+    "title": "啟用團隊助手 Amadeus",
     "hint": "跟它說目標，它幫你拆成任務、派給合適的數字員工或成員。它用你的權限辦事，用量記在它自己名下。",
-    "engine": "Beatrice 使用的引擎",
+    "engine": "Amadeus 使用的引擎",
     "enable": "啟用"
   }
 }

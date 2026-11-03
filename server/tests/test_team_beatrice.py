@@ -1,13 +1,16 @@
-"""团队空间内置助手 Beatrice（ADR-0024 第 41 条）：按需建、一个空间一个、不能删、产品提示词、替谁干活用谁的权限。"""
+"""团队空间内置助手 Amadeus（ADR-0024 第 41 条）：按需建、一个空间一个、不能删、产品提示词、替谁干活用谁的权限。"""
 
 from __future__ import annotations
 
+import base64
+import hashlib
 from typing import Any
 
+from awb_cp.team import beatrice
 from awb_cp.team import models as tm
 from awb_cp.team.beatrice import SYSTEM_KEY, compose_instructions
 from awb_cp.team.core import ACTOR_EMPLOYEE, RunIdentity
-from awb_cp.team.employees import backfill_beatrice_starters
+from awb_cp.team.employees import backfill_beatrice_identity, backfill_beatrice_starters
 from awb_cp.team.tools import _owner_role
 from team_harness import TeamHarness
 
@@ -40,7 +43,7 @@ def test_enable_creates_one_per_space_owned_by_caller_and_cannot_be_deleted() ->
     r = _enable(h, alice, sid)
     assert r.status_code == 200, r.text
     emp = r.json()["result"]
-    assert emp["created"] is True and emp["system_key"] == SYSTEM_KEY and emp["name"] == "Beatrice"
+    assert emp["created"] is True and emp["system_key"] == SYSTEM_KEY and emp["name"] == "Amadeus"
     assert emp["owner_id"] == alice["id"] and emp["access"] == "space" and emp["engine"] == "codex"
     assert (emp["model"], emp["effort"]) == ("m-default", "high"), "没传模型时用所有者目录里的默认模型"
     assert emp["avatar"].startswith("data:image/webp;base64,") and emp["allow_manage_employees"] is True
@@ -68,6 +71,32 @@ def test_starters_are_label_prompt_objects_and_legacy_string_rows_get_backfilled
     backfill_beatrice_starters(h.ctx)
     with h.store._session() as session:  # noqa: SLF001
         assert session.get(tm.TeamEmployee, emp["id"]).starters_json == [{"label": "旧版本的开场建议", "prompt": "旧版本的开场建议"}]
+
+
+def test_legacy_beatrice_row_is_renamed_and_reavatared_but_user_edits_are_kept(monkeypatch) -> None:
+    h = _harness()
+    alice = h.add_user("alice")
+    sid = _space(h, alice)
+    emp_id = _enable(h, alice, sid).json()["result"]["id"]
+    old_avatar = b"old-beatrice-avatar-bytes"
+    monkeypatch.setattr(beatrice, "LEGACY_AVATAR_SHA256", hashlib.sha256(old_avatar).hexdigest())
+    legacy = "data:image/webp;base64," + base64.b64encode(old_avatar).decode()
+
+    with h.store._session() as session:  # noqa: SLF001
+        row = session.get(tm.TeamEmployee, emp_id)
+        row.name, row.avatar = beatrice.LEGACY_NAME, legacy
+    backfill_beatrice_identity(h.ctx)
+    with h.store._session() as session:  # noqa: SLF001
+        row = session.get(tm.TeamEmployee, emp_id)
+        assert (row.name, row.avatar) == (beatrice.DEFAULT_NAME, beatrice.avatar())
+
+    with h.store._session() as session:  # noqa: SLF001
+        row = session.get(tm.TeamEmployee, emp_id)
+        row.name, row.avatar = "小贝", legacy
+    backfill_beatrice_identity(h.ctx)
+    with h.store._session() as session:  # noqa: SLF001
+        row = session.get(tm.TeamEmployee, emp_id)
+        assert row.name == "小贝" and row.avatar == beatrice.avatar(), "用户改过的名字保留，旧头像照样换"
 
 
 def test_product_prompt_uses_current_name_and_appends_space_notes() -> None:
@@ -115,7 +144,7 @@ def test_beatrice_cannot_be_archived_and_survives_its_owner_leaving() -> None:
     r = h.client.delete(f"/team/v1/spaces/{sid}/members/{bob['id']}", headers=alice["headers"])
     assert r.status_code == 200, r.text
     view = h.client.get(f"/team/v1/employees/{bea['id']}", headers=alice["headers"]).json()["result"]
-    assert view["archived_at"] is None and view["owner_id"] == bob["id"], "所有者离开不该带走团队空间的 Beatrice"
+    assert view["archived_at"] is None and view["owner_id"] == bob["id"], "所有者离开不该带走团队空间的 Amadeus"
 
     # 删团队空间不被它挡住：员工档案随空间清掉，AI 账号停用，管理端按普通 AI 账号删
     assert h.client.delete(f"/team/v1/spaces/{sid}", headers=alice["headers"]).status_code == 200

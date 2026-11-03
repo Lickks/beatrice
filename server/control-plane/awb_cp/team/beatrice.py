@@ -1,8 +1,8 @@
-"""团队空间的内置助手 Beatrice（照 Multica 的 Mika，见 ADR-0024 第 41 条）。
+"""团队空间的内置助手 Amadeus（照 Multica 的 Mika，见 ADR-0024 第 41 条）。
 
 - 每个团队空间最多一个，靠 ``team_employees.system_key = 'beatrice'`` 认，不靠名字（名字能改）
 - 按需建：首次引导最后一步、或右下角浮动对话里点「启用」时建（Multica 在首次引导 / 运行时页的「设置 Mika」建），
-  已有就原样返回；点的人是所有者，落在他的归属节点，用量记在 Beatrice 自己名下
+  已有就原样返回；点的人是所有者，落在他的归属节点，用量记在 Amadeus 自己名下
 - 产品提示词随 Server 发版（``builtin/beatrice.md``），不写进行；空间自己写的 instructions 作为「团队空间说明」接在后面
 - 替谁干活就用谁的权限：有真人发起的运行，工具按发起人的身份和角色判（tools._owner_role）；没有真人时按所有者
 - 能改名、改头像、改引擎和模型；照 Multica 不能归档、不能删，所有者离开团队空间也不跟着归档（团队空间删了才归档）
@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,10 @@ from sqlalchemy.orm import Session
 from awb_cp.team import models as tm
 
 SYSTEM_KEY = "beatrice"
-DEFAULT_NAME = "Beatrice"
+DEFAULT_NAME = "Amadeus"
+#: 改名前的默认名和旧头像（sha256）。存量内置助手对得上才换成新默认，用户自己改过的名字和头像不动
+LEGACY_NAME = "Beatrice"
+LEGACY_AVATAR_SHA256 = "f7191e52d9faad378be50911d1d4aeeabfed5d1bd8073873c0bc5cd92ebaf674"
 _BUILTIN = Path(__file__).with_name("builtin")
 _NAME_PLACEHOLDER = "{{AGENT_NAME}}"
 
@@ -46,7 +50,14 @@ def _prompt() -> str:
 
 @lru_cache(maxsize=1)
 def avatar() -> str:
-    return "data:image/webp;base64," + base64.b64encode((_BUILTIN / "beatrice-avatar.webp").read_bytes()).decode()
+    return "data:image/webp;base64," + base64.b64encode((_BUILTIN / "amadeus-avatar.webp").read_bytes()).decode()
+
+
+def is_legacy_avatar(value: str | None) -> bool:
+    prefix = "data:image/webp;base64,"
+    if not value or not value.startswith(prefix):
+        return False
+    return hashlib.sha256(base64.b64decode(value[len(prefix):])).hexdigest() == LEGACY_AVATAR_SHA256
 
 
 def is_beatrice(employee: tm.TeamEmployee | None) -> bool:

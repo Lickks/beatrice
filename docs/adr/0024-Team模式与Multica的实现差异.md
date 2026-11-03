@@ -213,7 +213,7 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
     - **不能归档、不能删**（照 Multica）：归档和删除接口都返回 409 `team_employee_builtin`（Multica 归档返回 400，且没有删除接口），
       员工页不出这两项、批量归档跳过它；所有者离开团队空间时照 Multica 不跟着归档，由团队空间 owner/admin 转交；
       只有整个团队空间删了才随之归档、清掉。
-    - **名字和头像**：默认叫 Beatrice，头像是 Amadeus 形象（`builtin/beatrice-avatar.webp`），都能改。
+    - **名字和头像**：默认叫 Amadeus，头像是白大褂的 Kurisu 形象（`builtin/amadeus-avatar.webp`），都能改。
     - 新对话默认员工：上次用过的仍可用就用它，其次 Beatrice，再次第一个能用的（对话页、「问员工」、浮动对话同一套）。
 42. **私人对话的完整流、文件预览与逐轮文件撤销。** 对照 Multica `chat.zh.mdx`（本轮参照 `e8ae72c9d`）：
     对话只对创建者可见，包括空间 owner / admin 在内的其他人不能读取；任务执行日志仍按任务的共享与回放契约处理。

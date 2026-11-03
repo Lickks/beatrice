@@ -266,7 +266,7 @@ def _resolve_actor(session: Session, space_id: str, ref: Any) -> tuple[str, str]
 
 def _owner_role(session: Session, ident: RunIdentity) -> tuple[str, str | None]:
     """令牌背后的人（Multica task_token.user_id = 运行时所有者）：这里是数字员工的所有者；Solo 会话里就是用户本人。
-    内置助手 Beatrice 替谁干活就用谁：有真人发起的运行按发起人（不再在空间里就没有角色），没有才按所有者。"""
+    内置助手 Amadeus 替谁干活就用谁：有真人发起的运行按发起人（不再在空间里就没有角色），没有才按所有者。"""
     if ident.actor_type == ACTOR_MEMBER:
         return ident.employee_id, member_role(session, ident.space_id, ident.employee_id)
     me = session.get(tm.TeamEmployee, ident.employee_id)

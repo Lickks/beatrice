@@ -279,10 +279,10 @@ describe('floating chat panel', () => {
   });
 });
 
-describe('Beatrice', () => {
-  const bea = { ...emp, id: 'b1', name: 'Beatrice', system_key: 'beatrice' };
+describe('Amadeus', () => {
+  const bea = { ...emp, id: 'b1', name: 'Amadeus', system_key: 'beatrice' };
 
-  it('空间里还没有 Beatrice：浮动面板顶部出「启用」，选引擎启用后切到它开新对话，「启用」条消失', async () => {
+  it('空间里还没有 Amadeus：浮动面板顶部出「启用」，选引擎启用后切到它开新对话，「启用」条消失', async () => {
     serve();
     api.post.mockImplementation(async () => {
       serve({ '/team/v1/spaces/s1/employees?include_archived=true': [emp, emp2, bea] });
@@ -296,7 +296,7 @@ describe('Beatrice', () => {
     await waitFor(() => expect(document.querySelector('[data-beatrice-offer]')).toBeNull());
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/employees/beatrice', { engine: 'codex', language: 'zh' });
     await waitFor(() =>
-      expect(document.querySelector('[data-chat-employee-pill] [data-chat-identity]')?.textContent).toMatch(/^Beatrice/),
+      expect(document.querySelector('[data-chat-employee-pill] [data-chat-identity]')?.textContent).toMatch(/^Amadeus/),
     );
   });
 
