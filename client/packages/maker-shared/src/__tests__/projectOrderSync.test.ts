@@ -64,12 +64,13 @@ describe('project order key remap', () => {
 });
 
 describe('parseSyncedProjectOrderSnapshot', () => {
-  it('fails closed to a non-authoritative activity snapshot', () => {
+  // Beatrice 默认项目排序是自定义（与主进程 projectOrderStore 的默认一致）。
+  it('fails closed to a non-authoritative custom snapshot', () => {
     expect(parseSyncedProjectOrderSnapshot(null)).toEqual({
       authoritative: false,
       available: true,
       manualProjectOrder: [],
-      projectOrder: 'activity',
+      projectOrder: 'custom',
     });
   });
 

@@ -102,10 +102,11 @@ export function resolveDisplayedProjectOrder(
       manualProjectOrder: [...viewer.manualProjectOrder],
     };
   }
-  if (hostSnapshot?.authoritative && hostSnapshot.projectOrder === 'custom') {
+  // 单机且主机权威:按主机账本的模式显示(activity 时菜单与列表都是活动排序)。
+  if (hostSnapshot?.authoritative) {
     return {
-      projectOrder: 'custom',
-      manualProjectOrder: [...hostManualProjectOrder],
+      projectOrder: hostSnapshot.projectOrder,
+      manualProjectOrder: hostSnapshot.projectOrder === 'custom' ? [...hostManualProjectOrder] : [],
     };
   }
   return { projectOrder: 'custom', manualProjectOrder: [] };
