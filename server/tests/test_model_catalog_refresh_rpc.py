@@ -407,7 +407,9 @@ class ModelCatalogRefreshRpcTests(unittest.TestCase):
             body = json.loads(request.data)
             if (body.get("params") or {}).get("engine") == "codex":
                 return _NodeResponse(_catalog_result("codex-model", engine="codex"))
-            claude_calls += 1
+            # opener 是模块级 patch：别的用例没收尾的后台刷新线程也会打进来，只数本用例的节点。
+            if "//empty-" in request.full_url:
+                claude_calls += 1
             return _NodeResponse(_catalog_result(""))
 
         with self._app_client(store, urlopen) as (client, service):
