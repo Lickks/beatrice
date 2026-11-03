@@ -1,0 +1,495 @@
+/* 外壳：左侧导航 220px，窄于 1000px 收成 56px 图标栏；底部进行中带只占主区宽度。 */
+
+.app {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.auth-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--bad);
+  background: var(--surface);
+  color: var(--bad);
+}
+
+.app-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* ---------- 侧栏 ---------- */
+
+.sidebar {
+  width: 220px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 8px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 10px;
+  font-weight: 600;
+}
+
+.brand-mark {
+  width: 24px;
+  height: 24px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid var(--ink);
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.search-entry {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--ink-2);
+}
+
+kbd {
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font: 11px ui-monospace, Menlo, Consolas, monospace;
+}
+
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 12px;
+}
+
+.nav-group-title {
+  padding: 0 8px 2px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.nav-item {
+  position: relative;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px 0 12px;
+  border-radius: 4px;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+
+.nav-item:hover {
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.nav-item.is-active {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.nav-item.is-active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  background: var(--accent);
+}
+
+.nav-count {
+  font-size: 12px;
+  color: var(--warn);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 图标：16px，次要色；选中项墨色。文字在图标右侧。 */
+.ico {
+  flex: none;
+  display: block;
+  color: var(--ink-2);
+}
+
+.nav-item .ico {
+  color: var(--ink-2);
+}
+
+.nav-item.is-active .ico {
+  color: var(--ink);
+}
+
+.nav-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.search-entry .lbl {
+  flex: 1;
+  text-align: left;
+}
+
+.sidebar-foot {
+  margin-top: auto;
+  padding-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.sidebar-foot .foot-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.sidebar-foot .btn {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+/* ---------- 主区 ---------- */
+
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px 24px;
+}
+
+.bottom-stack {
+  position: relative;
+  flex: none;
+}
+
+/* 进行中带：36px 一行，无进行中时整块不渲染。 */
+.band {
+  display: flex;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.band-label {
+  flex: none;
+  width: 96px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  border-right: 1px solid var(--line);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.band-rows {
+  flex: 1;
+  min-width: 0;
+}
+
+.band-row {
+  width: 100%;
+  height: 36px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  text-align: left;
+}
+
+.band-row:last-child {
+  border-bottom: 0;
+}
+
+.band-row:hover {
+  background: var(--bg);
+}
+
+.band-open {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+
+.band-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.band-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--track);
+  overflow: hidden;
+}
+
+.band-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 300ms linear;
+}
+
+.band-state {
+  white-space: nowrap;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.band-cancel {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+
+/* 结果提示：右下角，位于进行中带之上。 */
+.toast {
+  position: absolute;
+  right: 16px;
+  bottom: calc(100% + 8px);
+  z-index: 20;
+  min-width: 240px;
+  max-width: 420px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
+}
+
+.toast-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---------- 登录 ---------- */
+
+.login {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.login-card {
+  width: 360px;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.login-card .brand {
+  padding: 0 0 8px;
+}
+
+/* ---------- 窄屏 < 1000px：图标栏 ---------- */
+
+@media (max-width: 999px) {
+  .sidebar {
+    width: 56px;
+    align-items: center;
+    padding: 12px 6px;
+  }
+
+  .sidebar .lbl,
+  .sidebar .brand-name,
+  .nav-label,
+  .nav-group-title,
+  .foot-user,
+  .search-entry kbd,
+  .search-entry .lbl {
+    display: none;
+  }
+
+  .sidebar .search-entry {
+    width: 40px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .sidebar .brand {
+    padding: 4px 0 10px;
+  }
+
+  .sidebar .nav-group {
+    align-items: center;
+    width: 100%;
+  }
+
+  /* 图标栏里组与组之间用分隔线代替组名 */
+  .sidebar .nav-group + .nav-group {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+  }
+
+  .sidebar .nav-item {
+    width: 40px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .sidebar .nav-item.is-active::before {
+    left: -6px;
+  }
+
+  /* 计数收成小标记 */
+  .nav-count {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    width: 6px;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--warn);
+    font-size: 0;
+  }
+
+  .sidebar .sidebar-foot {
+    flex-direction: column;
+    align-items: center;
+    padding-top: 8px;
+  }
+
+  .sidebar .sidebar-foot .foot-actions {
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .sidebar .sidebar-foot .btn {
+    width: 40px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .content {
+    padding: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------- 登录字段 / 命令面板 ---------- */
+
+.login-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.palette-layer {
+  place-items: start center;
+  padding-top: 12vh;
+}
+
+.palette {
+  width: min(560px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
+}
+
+.palette-input {
+  height: 40px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+
+.palette-list {
+  max-height: 60vh;
+  overflow: auto;
+  padding: 4px 0 6px;
+}
+
+.palette-group {
+  padding: 8px 12px 2px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.palette-item {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px;
+  cursor: pointer;
+}
+
+.palette-item.is-active {
+  background: var(--sel);
+}
+
+.palette-item > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

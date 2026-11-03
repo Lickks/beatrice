@@ -1,0 +1,30 @@
+/* 额度页（/quotas）。键数字区在页头读数位置，两项默认值可就地改。 */
+
+.quotas-page .pq-value {
+  font: inherit;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.quotas-page .pq-input {
+  width: 110px;
+  height: 28px;
+  font-variant-numeric: tabular-nums;
+}
+
+.quotas-page .pq-search {
+  width: 220px;
+}
+
+.quotas-page .pq-batch {
+  margin: 8px 0;
+}
+
+.quotas-table .pq-meter-cell {
+  min-width: 180px;
+}
+
+.quotas-table tr.is-selected td {
+  background: var(--sel);
+}

@@ -1,0 +1,299 @@
+/* 设计系统：颜色变量、排版、基础控件。直角 4px 以内、1px 线、无阴影（浮层除外）。 */
+
+:root {
+  color-scheme: light;
+  --bg: #EEEDE8;
+  --surface: #F8F7F3;
+  --ink: #1E2225;
+  --ink-2: #5F6663;
+  --line: #D6D4CC;
+  --accent: #2D7470;
+  --sel: #DCEAE7;
+  --disabled: #B3B2AB;
+  --warn: #8A5A0B;
+  --bad: #B0412E;
+  --ok: #3B7A55;
+  --off: #7F8581;
+  --fill: #A7A59D;
+  --track: #E4E2DB;
+  --on-ink: #F8F7F3;
+  --cta: #1E2225;
+  --line-strong: #9C9A92;
+  --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%235F6663' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
+}
+
+/* 跟随系统深色；用户手动选过则以 data-theme 为准（见下一条规则的 :not）。 */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --bg: #15191B;
+    --surface: #1E2427;
+    --ink: #E4E4DE;
+    --ink-2: #9CA3A0;
+    --line: #323A3D;
+    --accent: #5FB5AB;
+    --sel: #1C3B39;
+    --disabled: #545C5E;
+    --warn: #E0A243;
+    --bad: #E0735D;
+    --ok: #6DBE8A;
+    --off: #7D8584;
+    --fill: #5B6568;
+    --track: #2A3235;
+    --on-ink: #15191B;
+    --cta: #E4E4DE;
+    --line-strong: #6B7478;
+    --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%239CA3A0' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
+  }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #15191B;
+  --surface: #1E2427;
+  --ink: #E4E4DE;
+  --ink-2: #9CA3A0;
+  --line: #323A3D;
+  --accent: #5FB5AB;
+  --sel: #1C3B39;
+  --disabled: #545C5E;
+  --warn: #E0A243;
+  --bad: #E0735D;
+  --ok: #6DBE8A;
+  --off: #7D8584;
+  --fill: #5B6568;
+  --track: #2A3235;
+  --on-ink: #15191B;
+  --cta: #E4E4DE;
+  --line-strong: #6B7478;
+  --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%239CA3A0' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 13px/1.5 "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2 {
+  margin: 0;
+  font-weight: 600;
+}
+
+h1 {
+  font-size: 20px;
+  line-height: 28px;
+}
+
+h2 {
+  font-size: 15px;
+  line-height: 22px;
+}
+
+p {
+  margin: 0;
+}
+
+ul {
+  margin: 0;
+  padding: 0 0 0 18px;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+/* 链接：继承文字色，1px 线色下划线，hover 下划线变墨色。 */
+a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 2px;
+}
+
+a:hover {
+  text-decoration-color: var(--ink);
+}
+
+/* 勾选框、单选用墨色。 */
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--cta);
+}
+
+/* 原生下拉：和 .input 同高、同线、同圆角，右侧小箭头。 */
+select {
+  height: 32px;
+  min-width: 0;
+  padding: 0 28px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface) var(--chev) no-repeat right 8px center / 12px 12px;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+select:focus {
+  outline: none;
+  border-color: var(--ink);
+}
+
+select:disabled {
+  color: var(--ink-2);
+}
+
+:focus-visible {
+  outline: 1px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.muted {
+  color: var(--ink-2);
+}
+
+.mono,
+code {
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+/* 控件语法：32px 高、4px 圆角、1px 线。主按钮实心墨色，次按钮描边，危险按钮只在影响单与单步确认里用。 */
+.btn {
+  height: 32px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.btn:disabled {
+  color: var(--disabled);
+  background: var(--bg);
+}
+
+.btn-primary {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--on-ink);
+}
+
+.btn-primary:disabled {
+  background: var(--line);
+  border-color: var(--line);
+  color: var(--surface);
+}
+
+.btn-danger {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: var(--surface);
+}
+
+.btn-danger:disabled {
+  background: var(--line);
+  border-color: var(--line);
+  color: var(--surface);
+}
+
+.btn-ghost {
+  border-color: transparent;
+  background: transparent;
+}
+
+.btn-icon {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.link:disabled {
+  color: var(--disabled);
+}
+
+.input {
+  height: 32px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--ink);
+}
+
+.input:disabled {
+  color: var(--ink-2);
+}
+
+/* 状态色：形状 + 文字。进行中只用青（accent），正常只用绿。 */
+.tone-ok {
+  color: var(--ok);
+}
+
+.tone-warn {
+  color: var(--warn);
+}
+
+.tone-bad {
+  color: var(--bad);
+}
+
+.tone-busy {
+  color: var(--accent);
+}
+
+.tone-off {
+  color: var(--ink-2);
+}

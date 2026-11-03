@@ -1,0 +1,92 @@
+/* 模型分组页（/model-groups）。矩阵横向滚动，首列固定。 */
+
+.groups-matrix-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.groups-matrix {
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.groups-matrix th,
+.groups-matrix td {
+  height: 36px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.groups-matrix thead th {
+  height: auto;
+  padding: 8px 10px;
+  font-weight: 600;
+}
+
+.groups-matrix td input[type='checkbox'] {
+  margin: 0;
+}
+
+.groups-matrix .gm-model {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 220px;
+  background: var(--surface);
+  font-weight: 400;
+}
+
+.groups-matrix thead .gm-model {
+  z-index: 2;
+}
+
+.groups-matrix .gm-head {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 140px;
+}
+
+.groups-matrix .gm-name {
+  grid-column: 1 / 2;
+}
+
+.groups-matrix .gm-head .muted {
+  grid-column: 1 / 2;
+  font-size: 12px;
+}
+
+.groups-matrix .gm-head .more {
+  grid-row: 1 / 3;
+  grid-column: 2 / 3;
+}
+
+.groups-member-list {
+  list-style: none;
+  max-height: 360px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.groups-member-list li {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.groups-member-list li:last-child {
+  border-bottom: 0;
+}
+
+.groups-page .groups-acct-search {
+  width: 240px;
+}

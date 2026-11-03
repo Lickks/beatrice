@@ -1,0 +1,291 @@
+/* 概览专用样式。颜色只用 base.css 的变量。 */
+
+.ov {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ov .page-readout {
+  width: 100%;
+}
+
+.ov .reading-sub {
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+.ov-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+@media (max-width: 999px) {
+  .ov-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ov-left,
+.ov-right {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.ov-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 32px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ov-sec-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ov-count {
+  font-size: 12px;
+  color: var(--ink-2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-detail {
+  margin-left: auto;
+}
+
+.ov-sec-head .link:last-child:not(.ov-detail) {
+  margin-left: auto;
+}
+
+.ov-allclear,
+.ov-empty {
+  padding: 10px 0;
+  color: var(--ink-2);
+}
+
+.ov-pending {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ov-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 4px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  text-align: left;
+}
+
+.ov-item:hover {
+  background: var(--bg);
+}
+
+.ov-item .mark {
+  flex: 1;
+  min-width: 0;
+}
+
+.ov-item-go {
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.ov-item {
+  color: var(--ink);
+}
+
+.ov-item-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+}
+
+.ov-glyph {
+  display: inline-block;
+  width: 14px;
+  margin-right: 6px;
+}
+
+.ov-obs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 32px;
+  font-size: 12px;
+}
+
+.ov-rank {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ov-rank-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) 56px 72px;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ov-rank-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.ov-rank-pct,
+.ov-rank-tokens {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.ov-bar {
+  display: block;
+  height: 6px;
+  background: var(--track);
+}
+
+.ov-bar i {
+  display: block;
+  height: 100%;
+  background: var(--fill);
+}
+
+.ov-nodes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ov-node {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  text-align: left;
+}
+
+.ov-node:hover {
+  background: var(--bg);
+}
+
+.ov-node-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ov-node-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ov-node-meta {
+  margin-left: auto;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.ov-node-meters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ov-normal,
+.ov-more {
+  padding: 8px 0;
+  font-size: 12px;
+}
+
+/* ---- 评审后：待处理为首屏主角，排行降为次要 ---- */
+.ov-sec-main .ov-sec-head h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.ov-sec-sub .ov-sec-head h2 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.ov-sec-main .ov-item {
+  min-height: 40px;
+  font-size: 14px;
+  padding: 0 8px;
+}
+
+.ov-sec-sub .ov-rank {
+  color: var(--ink-2);
+}
+
+.ov-sec-sub .ov-bar {
+  height: 4px;
+}
+
+.ov-sec-sub .ov-bar i {
+  background: var(--off);
+}
+
+/* 「查看 →」「明细 →」「全部节点 →」同一种链接样式：无下划线，hover 下划线。 */
+.ov .ov-linkish {
+  color: var(--ink);
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.ov .ov-linkish:hover,
+.ov-item:hover .ov-item-go {
+  text-decoration: underline;
+}
+
+.ov-item-go {
+  text-decoration: none;
+}
+
+.ov-right .ov-sec-head .ov-linkish {
+  margin-left: auto;
+}
+
+.ov-node-top {
+  font-size: 13px;
+}
+
+.ov-node-top .tone-bad {
+  color: var(--bad);
+}
+
+.ov-node-top .tone-warn {
+  color: var(--warn);
+}

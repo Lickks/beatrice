@@ -1,369 +1,100 @@
-import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { Navigate, NavLink, Route, Routes, useNavigate, useSearchParams } from "react-router-dom";
-import { listNodeRegistrations, listNodes, listOperators, listTeamSpaces, rpc } from "./api";
-import { useAuth } from "./auth";
-import { Toast } from "./components/ui";
+import type { ReactNode } from "react";
 import {
-  IconBox,
-  IconFile,
-  IconHome,
-  IconLayers,
-  IconLogout,
-  IconMoon,
-  IconSearch,
-  IconServer,
-  IconSettings,
-  IconShield,
-  IconSpark,
-  IconSun,
-  IconUpload,
-  IconUsage,
-  IconUsers,
-} from "./icons";
-import { toggleTheme } from "./theme";
-import ClientReleasesPage from "./pages/ClientReleasesPage";
-import CompliancePage from "./pages/CompliancePage";
-import LoginPage from "./pages/LoginPage";
-import LogsPage from "./pages/LogsPage";
-import ModelGroupsPage from "./pages/ModelGroupsPage";
-import ModelsPage from "./pages/ModelsPage";
-import NodeDetailPage from "./pages/NodeDetailPage";
-import NodeUpgradePage from "./pages/NodeUpgradePage";
-import OperatorDetailPage from "./pages/OperatorDetailPage";
-import OperatorsPage from "./pages/OperatorsPage";
-import OverviewPage from "./pages/OverviewPage";
-import QuotasPage from "./pages/QuotasPage";
-import ResourcesPage from "./pages/ResourcesPage";
-import SettingsPage from "./pages/SettingsPage";
-import TeamSpacesPage from "./pages/TeamSpacesPage";
-import UsagePage from "./pages/UsagePage";
+  Navigate,
+  Route,
+  RouterProvider,
+  createBrowserRouter,
+  createRoutesFromElements,
+  useLocation,
+} from "react-router-dom";
+import { useAuth } from "./auth";
+import { Shell } from "./shell/Shell";
+import { LoginPage } from "./pages/login/LoginPage";
+import { OverviewPage } from "./pages/overview/OverviewPage";
+import { OperatorsPage } from "./pages/operators/OperatorsPage";
+import { OperatorDetailPage } from "./pages/operators/OperatorDetailPage";
+import { TeamSpacesPage } from "./pages/teams/TeamSpacesPage";
+import { TeamSpaceDetailPage } from "./pages/teams/TeamSpaceDetailPage";
+import { NodesPage } from "./pages/nodes/NodesPage";
+import { NodeDetailPage } from "./pages/nodes/NodeDetailPage";
+import { UpgradesPage } from "./pages/upgrades/UpgradesPage";
+import { ModelsPage } from "./pages/models/ModelsPage";
+import { ModelGroupsPage } from "./pages/model-groups/ModelGroupsPage";
+import { QuotasPage } from "./pages/quotas/QuotasPage";
+import { UsagePage } from "./pages/usage/UsagePage";
+import { CompliancePage } from "./pages/compliance/CompliancePage";
+import { LogsPage } from "./pages/logs/LogsPage";
+import { ClientReleasesPage } from "./pages/releases/ClientReleasesPage";
+import { SettingsPage } from "./pages/settings/SettingsPage";
 
-/** 额度：仪表盘弧线 + 指针（icons.tsx 里没有现成的）。 */
-function IconQuota() {
-  return (
-    <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M4 17a8 8 0 1 1 16 0" />
-      <path d="M12 17l4-5" />
-    </svg>
-  );
-}
-
-/** 团队空间：四宫格。 */
-function IconTeamSpace() {
-  return (
-    <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <rect x="4" y="4" width="7" height="7" rx="1.5" />
-      <rect x="13" y="4" width="7" height="7" rx="1.5" />
-      <rect x="4" y="13" width="7" height="7" rx="1.5" />
-      <rect x="13" y="13" width="7" height="7" rx="1.5" />
-    </svg>
-  );
-}
-
-type NavItem = { to: string; label: string; icon: ReactNode; badge?: "nodes" | "compliance" };
-const NAV: { title?: string; items: NavItem[] }[] = [
-  { items: [{ to: "/overview", label: "概览", icon: <IconHome /> }] },
-  {
-    title: "人员与算力",
-    items: [
-      { to: "/operators", label: "账号", icon: <IconUsers /> },
-      { to: "/teams", label: "团队空间", icon: <IconTeamSpace /> },
-      { to: "/nodes", label: "节点", icon: <IconServer />, badge: "nodes" },
-      { to: "/upgrades", label: "引擎与升级", icon: <IconUpload /> },
-    ],
-  },
-  {
-    title: "模型",
-    items: [
-      { to: "/models", label: "模型目录", icon: <IconSpark /> },
-      { to: "/model-groups", label: "模型分组", icon: <IconLayers /> },
-      { to: "/quotas", label: "额度", icon: <IconQuota /> },
-    ],
-  },
-  {
-    title: "观测",
-    items: [
-      { to: "/usage", label: "用量", icon: <IconUsage /> },
-      { to: "/compliance", label: "合规审查", icon: <IconShield />, badge: "compliance" },
-      { to: "/logs", label: "日志", icon: <IconFile /> },
-    ],
-  },
-  {
-    title: "发布与系统",
-    items: [
-      { to: "/client-releases", label: "客户端发版", icon: <IconBox /> },
-      { to: "/settings", label: "平台设置", icon: <IconSettings /> },
-    ],
-  },
-];
-const NAV_FLAT = NAV.flatMap((g) => g.items);
-
-type Hit = { key: string; group: string; label: string; sub?: string; to: string; icon: ReactNode };
-
-function Palette({ onClose }: { onClose: () => void }) {
+/** 没有凭证就去登录页，并记住原地址。 */
+function RequireAuth({ children }: { children: ReactNode }) {
   const { token } = useAuth();
-  const nav = useNavigate();
-  const [q, setQ] = useState("");
-  const [idx, setIdx] = useState(0);
-  const [people, setPeople] = useState<Hit[]>([]);
-  const listRef = useRef<HTMLDivElement>(null);
-
-  // 打开时才拉账号 / 团队空间 / 节点；失败就只剩页面入口，不弹错。
-  useEffect(() => {
-    if (!token) return;
-    let alive = true;
-    Promise.allSettled([listOperators(token), listNodes(token), listTeamSpaces(token)]).then(([ops, nodes, spaces]) => {
-      if (!alive) return;
-      const out: Hit[] = [];
-      if (ops.status === "fulfilled")
-        for (const o of ops.value)
-          out.push({
-            key: `op:${o.id}`,
-            group: "账号",
-            label: o.username,
-            sub: o.display_name || undefined,
-            to: `/operators/${encodeURIComponent(o.id)}`,
-            icon: <IconUsers />,
-          });
-      if (spaces.status === "fulfilled")
-        for (const sp of spaces.value)
-          out.push({
-            key: `space:${sp.id}`,
-            group: "团队空间",
-            label: sp.name,
-            sub: sp.owners.map((o) => o.name).join("、") || undefined,
-            to: `/teams/${encodeURIComponent(sp.id)}`,
-            icon: <IconTeamSpace />,
-          });
-      if (nodes.status === "fulfilled")
-        for (const n of nodes.value)
-          out.push({
-            key: `node:${n.id}`,
-            group: "节点",
-            label: n.name,
-            sub: n.public_url || undefined,
-            to: `/nodes/${encodeURIComponent(n.id)}`,
-            icon: <IconServer />,
-          });
-      setPeople(out);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [token]);
-
-  const hits = useMemo(() => {
-    const all: Hit[] = [
-      ...NAV_FLAT.map((n) => ({ key: n.to, group: "页面", label: n.label, to: n.to, icon: n.icon })),
-      ...people,
-    ];
-    const s = q.trim().toLowerCase();
-    const f = s ? all.filter((h) => `${h.label} ${h.sub || ""}`.toLowerCase().includes(s)) : all;
-    return f.slice(0, 60);
-  }, [q, people]);
-
-  useEffect(() => setIdx(0), [q]);
-  useEffect(() => {
-    listRef.current?.querySelector(".mi.on")?.scrollIntoView({ block: "nearest" });
-  }, [idx]);
-
-  const run = (h?: Hit) => {
-    if (!h) return;
-    onClose();
-    nav(h.to);
-  };
-  const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setIdx((i) => Math.min(i + 1, hits.length - 1));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setIdx((i) => Math.max(i - 1, 0));
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      run(hits[idx]);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      onClose();
-    }
-  };
-
-  let lastGroup = "";
-  return (
-    <div className="pal-backdrop" onMouseDown={onClose}>
-      <div className="palette" role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}>
-        <input
-          autoFocus
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={onKey}
-          placeholder="搜索页面、账号、团队空间、节点…"
-          autoComplete="off"
-          spellCheck={false}
-        />
-        <div className="pal-list" ref={listRef}>
-          {hits.length === 0 && <div className="pal-empty">没有匹配项</div>}
-          {hits.map((h, i) => {
-            const head = h.group !== lastGroup ? <div className="pal-group">{h.group}</div> : null;
-            lastGroup = h.group;
-            return (
-              <div key={h.key}>
-                {head}
-                <button
-                  type="button"
-                  className={`mi${i === idx ? " on" : ""}`}
-                  onMouseMove={() => setIdx(i)}
-                  onClick={() => run(h)}
-                >
-                  {h.icon}
-                  {h.label}
-                  {h.sub && <span>{h.sub}</span>}
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
+  const location = useLocation();
+  if (!token) {
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  }
+  return <>{children}</>;
 }
 
-/** 侧栏角标：待批准的节点注册（琥珀点）、近 7 天合规命中数。拿不到就不显示。 */
-function useBadges(token: string | null) {
-  const [pending, setPending] = useState(0);
-  const [hits, setHits] = useState(0);
-  useEffect(() => {
-    if (!token) return;
-    let alive = true;
-    const load = () => {
-      listNodeRegistrations(token).then((r) => alive && setPending(r.length), () => {});
-      rpc<{ per_operator?: { recent_hits: number }[] }>(token, "admin_compliance_overview", { days: 7 }).then(
-        (d) => alive && setHits((d.per_operator || []).reduce((a, r) => a + (r.recent_hits || 0), 0)),
-        () => {}
-      );
-    };
-    load();
-    const t = setInterval(load, 60_000);
-    return () => {
-      alive = false;
-      clearInterval(t);
-    };
-  }, [token]);
-  return { pending, hits };
-}
-
-function Shell({ children }: { children: ReactNode }) {
-  const { token, logout } = useAuth();
-  const [palette, setPalette] = useState(false);
-  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === "dark" ||
-    (!document.documentElement.dataset.theme && window.matchMedia("(prefers-color-scheme: dark)").matches));
-  const { pending, hits } = useBadges(token);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setPalette((v) => !v);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  return (
-    <div className="app">
-      <aside className="side">
-        <div className="brand">
-          <span className="logo">B</span>
-          <span>Beatrice</span>
-          <span className="brand-sub">管理端</span>
-        </div>
-        <button type="button" className="find" title="搜索（Ctrl K）" aria-label="搜索" onClick={() => setPalette(true)}>
-          <IconSearch />
-          <span className="find-l">搜索</span>
-          <kbd>Ctrl K</kbd>
-        </button>
-        {NAV.map((g, gi) => (
-          <nav className="grp" key={gi}>
-            {g.title && <div className="grp-t">{g.title}</div>}
-            {g.items.map((n) => (
-              <NavLink key={n.to} to={n.to} title={n.label} className={({ isActive }) => `nav${isActive ? " on" : ""}`}>
-                {n.icon}
-                <span className="nav-l">{n.label}</span>
-                {n.badge === "nodes" && pending > 0 && <i className="pip" title={`${pending} 个节点等待批准`} />}
-                {n.badge === "compliance" && hits > 0 && <span className="n" title={`近 7 天 ${hits} 次合规命中`}>{hits}</span>}
-              </NavLink>
-            ))}
-          </nav>
-        ))}
-        <div className="side-foot">
-          <span>Admin</span>
-          <span className="sp" />
-          <button
-            type="button"
-            className="iconb"
-            aria-label="切换外观"
-            title="切换外观"
-            onClick={() => setDark(toggleTheme() === "dark")}
-          >
-            {dark ? <IconSun /> : <IconMoon />}
-          </button>
-          <button type="button" className="iconb" aria-label="退出登录" title="退出登录" onClick={logout}>
-            <IconLogout />
-          </button>
-        </div>
-      </aside>
-      <main className="main">{children}</main>
-      {palette && <Palette onClose={() => setPalette(false)} />}
-      <Toast />
-    </div>
-  );
-}
-
-function Private({ children }: { children: ReactNode }) {
+/** 已登录再进登录页：回到登录前的地址（默认 /）。 */
+function LoginRoute() {
   const { token } = useAuth();
-  if (!token) return <Navigate to="/login" replace />;
-  return <Shell>{children}</Shell>;
+  const location = useLocation();
+  if (token) {
+    const from = (location.state as { from?: string } | null)?.from ?? "/";
+    return <Navigate to={from} replace />;
+  }
+  return <LoginPage />;
 }
 
-const page = (el: ReactNode) => <Private>{el}</Private>;
-
-/** 老链接 /models?section=groups|quota 分别落到新页面。 */
-function ModelsRoute() {
-  const [params] = useSearchParams();
-  const section = params.get("section");
-  if (section === "groups") return <Navigate to="/model-groups" replace />;
-  if (section === "quota") return <Navigate to="/quotas" replace />;
-  return page(<ModelsPage />);
+/** 旧地址重定向，保留查询串。 */
+function Legacy({ to }: { to: string }) {
+  const location = useLocation();
+  return <Navigate to={{ pathname: to, search: location.search }} replace />;
 }
 
-export default function App() {
-  return (
-    <Routes>
-      <Route path="/login" element={<LoginPage />} />
-      <Route path="/" element={<Navigate to="/overview" replace />} />
-      <Route path="/overview" element={page(<OverviewPage />)} />
-      <Route path="/operators" element={page(<OperatorsPage />)} />
-      <Route path="/operators/:name" element={page(<OperatorDetailPage />)} />
-      <Route path="/teams" element={page(<TeamSpacesPage />)} />
-      <Route path="/teams/:spaceId" element={page(<TeamSpacesPage />)} />
-      <Route path="/nodes" element={page(<ResourcesPage />)} />
-      <Route path="/nodes/:nodeId" element={page(<NodeDetailPage />)} />
-      <Route path="/resources" element={<Navigate to="/nodes" replace />} />
-      <Route path="/upgrades" element={page(<NodeUpgradePage />)} />
-      <Route path="/node-upgrades" element={<Navigate to="/upgrades" replace />} />
-      <Route path="/models" element={<ModelsRoute />} />
-      <Route path="/model-groups" element={page(<ModelGroupsPage />)} />
-      <Route path="/quotas" element={page(<QuotasPage />)} />
-      <Route path="/usage" element={page(<UsagePage />)} />
-      <Route path="/compliance" element={page(<CompliancePage />)} />
-      <Route path="/logs" element={page(<LogsPage />)} />
-      {/* 旧入口并入「日志」页，保留重定向免得书签/外链失效。 */}
-      <Route path="/client-logs" element={<Navigate to="/logs" replace />} />
-      <Route path="/service-logs" element={<Navigate to="/logs" replace />} />
-      <Route path="/client-releases" element={page(<ClientReleasesPage />)} />
-      <Route path="/settings" element={page(<SettingsPage />)} />
-      <Route path="*" element={<Navigate to="/overview" replace />} />
-    </Routes>
-  );
+// data router：useBlocker（有未保存修改时拦截离开）需要它。basename 固定为 /admin。
+const router = createBrowserRouter(
+  createRoutesFromElements(
+    <>
+      <Route path="/login" element={<LoginRoute />} />
+      <Route
+        element={
+          <RequireAuth>
+            <Shell />
+          </RequireAuth>
+        }
+      >
+        <Route path="/" element={<Navigate to="/overview" replace />} />
+        <Route path="/overview" element={<OverviewPage />} />
+        <Route path="/operators" element={<OperatorsPage />} />
+        <Route path="/operators/:id" element={<OperatorDetailPage />} />
+        <Route path="/teams" element={<TeamSpacesPage />} />
+        <Route path="/teams/:spaceId" element={<TeamSpaceDetailPage />} />
+        <Route path="/nodes" element={<NodesPage />} />
+        <Route path="/nodes/:nodeId" element={<NodeDetailPage />} />
+        <Route path="/upgrades" element={<UpgradesPage />} />
+        <Route path="/models" element={<ModelsPage />} />
+        <Route path="/model-groups" element={<ModelGroupsPage />} />
+        <Route path="/quotas" element={<QuotasPage />} />
+        <Route path="/usage" element={<UsagePage />} />
+        <Route path="/compliance" element={<CompliancePage />} />
+        <Route path="/logs" element={<LogsPage />} />
+        <Route path="/client-releases" element={<ClientReleasesPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
+
+        <Route path="/resources" element={<Legacy to="/nodes" />} />
+        <Route path="/node-upgrades" element={<Legacy to="/upgrades" />} />
+        <Route path="/client-logs" element={<Legacy to="/logs" />} />
+        <Route path="/service-logs" element={<Legacy to="/logs" />} />
+        <Route path="*" element={<Navigate to="/overview" replace />} />
+      </Route>
+    </>
+  ),
+  { basename: "/admin" }
+);
+
+export function App() {
+  return <RouterProvider router={router} />;
 }
