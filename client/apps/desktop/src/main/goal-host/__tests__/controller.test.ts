@@ -33,7 +33,7 @@ import type {
 const registerSource = readFileSync(new URL('../../maker-ipc/register.ts', import.meta.url), 'utf8');
 const steerSource = registerSource.slice(
   registerSource.indexOf('  const steerToAgentAccepted = async ('),
-  registerSource.indexOf('  // AWB sessions use the same send path as local/SSH'),
+  registerSource.indexOf('  // MCP App cards: `ui/message` from a card reaches its task'),
 );
 const compiledSteer = transpileModule(`${steerSource}\nreturn steerToAgentAccepted;`, {
   compilerOptions: { target: ScriptTarget.ES2022 },

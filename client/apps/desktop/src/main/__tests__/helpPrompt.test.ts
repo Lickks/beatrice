@@ -73,9 +73,10 @@ describe('buildHelpPrompt', () => {
     expect(buildHelpPrompt(history, 'ja', 'claude-code', [])).toContain('Japanese');
   });
 
-  it('lists every allowed tab id', () => {
+  it('lists every settings tab that has a KB doc', () => {
+    // 菜单只从 KB 文档的 tab 派生;im-bot / voice-input 在 AWB 隐藏且 KB 不写,故不列入。
     const p = buildHelpPrompt(history, 'en', 'claude-code', []);
-    for (const tab of ['import', 'providers', 'im-bot', 'voice-input', 'personalization']) {
+    for (const tab of ['import', 'providers', 'personalization']) {
       expect(p).toContain(tab);
     }
   });

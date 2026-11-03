@@ -118,7 +118,7 @@ describe('neutral callback copy (demo CALLBACK.neutral verbatim)', () => {
     });
     expect(getOAuthNeutralResultCopy('ko', 'Beatrice')).toEqual({
       title: '추가 작업 필요',
-      body: 'Cindy로 돌아가 현재 워크스페이스 설치를 완료하세요.',
+      body: 'Beatrice로 돌아가 현재 워크스페이스 설치를 완료하세요.',
     });
   });
 

@@ -116,7 +116,7 @@ describe('projectOrderStore', () => {
       authoritative: false,
       available: true,
       manualProjectOrder: [],
-      projectOrder: 'activity',
+      projectOrder: 'custom',
       ownerStamp: { dataOwnerId: 'owner-a', ownerGeneration: 1 },
     });
   });

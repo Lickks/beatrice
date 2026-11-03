@@ -208,9 +208,9 @@ describe('reapClaudeOrphansSync', () => {
     const { buildClaudePathMarkers } = await importReaper({ platform: 'win32' });
     const markers = buildClaudePathMarkers(['Beatrice', 'xdt-maker']);
     expect(markers).toEqual([
-      'appdata\\roaming\\cindy\\claude-code\\',
-      'appdata/roaming/cindy/claude-code/',
-      '/library/application support/cindy/claude-code/',
+      'appdata\\roaming\\beatrice\\claude-code\\',
+      'appdata/roaming/beatrice/claude-code/',
+      '/library/application support/beatrice/claude-code/',
       'appdata\\roaming\\xdt-maker\\claude-code\\',
       'appdata/roaming/xdt-maker/claude-code/',
       '/library/application support/xdt-maker/claude-code/',

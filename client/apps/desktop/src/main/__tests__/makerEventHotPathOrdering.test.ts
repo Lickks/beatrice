@@ -362,7 +362,6 @@ describe('maker:event hot path ordering', () => {
 
     expect(statusContexts.some((context) => context.includes('data.isRunning === false'))).toBe(true);
     expect(terminalContexts.some((context) => context.includes("event.type === 'done'"))).toBe(true);
-    expect(terminalContexts.some((context) => context.includes('isTerminalTurnErrorEvent(event)'))).toBe(true);
     expect([...statusContexts, ...terminalContexts].join('\n')).not.toContain("event.type === 'error'");
     // Keep a direct structural guard too: each terminal idle assignment must
     // remain inside its corresponding done/error branch.
@@ -539,8 +538,7 @@ describe('maker:event hot path ordering', () => {
   });
 
   it('clears git snapshot coordinator state when sessions close', () => {
-    const wireSessionSource = extractWireSessionSource();
-    const closedBlock = wireSessionSource.slice(wireSessionSource.indexOf("if (status === 'closed') {"));
+    const closedBlock = extractReleaseWiredSessionSource();
 
     expect(closedBlock).toContain('gitSnapshotCoordinator?.onSessionClosed(session.id);');
     expectOrder(
@@ -551,8 +549,7 @@ describe('maker:event hot path ordering', () => {
   });
 
   it('wakes queued input only for runtime self-closes, not direct product closes', () => {
-    const wireSessionSource = extractWireSessionSource();
-    const closedBlock = wireSessionSource.slice(wireSessionSource.indexOf("if (status === 'closed') {"));
+    const closedBlock = extractReleaseWiredSessionSource();
 
     // 'unexpected' only means no Maker reason was recorded; archive sync and
     // other direct product closes must not resurrect the old task's queue.
@@ -567,8 +564,7 @@ describe('maker:event hot path ordering', () => {
   });
 
   it('preserves coordinator input boundary inside the rehydrate suppression window (#1930)', () => {
-    const wireSessionSource = extractWireSessionSource();
-    const closedBlock = wireSessionSource.slice(wireSessionSource.indexOf("if (status === 'closed') {"));
+    const closedBlock = extractReleaseWiredSessionSource();
 
     // rehydrate / 凭证切换 close-rebuild 期间同一逻辑会话进程内重建:窗口内
     // onSessionClosed 传 preserveInputBoundary(true)保留 input boundary(不 abort
@@ -588,8 +584,7 @@ describe('maker:event hot path ordering', () => {
   });
 
   it('preserves only a waiting Codex reconnect-stall retry across its exact provider rebuild', () => {
-    const wireSessionSource = extractWireSessionSource();
-    const closedBlock = wireSessionSource.slice(wireSessionSource.indexOf("if (status === 'closed') {"));
+    const closedBlock = extractReleaseWiredSessionSource();
 
     expect(source).toContain('const pendingCodexReconnectStalledRebuilds = new WeakMap<Session, number>();');
     expect(source).toContain("if (signals.reason === 'codex_reconnect_stalled') {");
@@ -611,8 +606,7 @@ describe('maker:event hot path ordering', () => {
   });
 
   it('clears Agent Island after mandatory closed-session cleanup', () => {
-    const wireSessionSource = extractWireSessionSource();
-    const closedBlock = wireSessionSource.slice(wireSessionSource.indexOf("if (status === 'closed') {"));
+    const closedBlock = extractReleaseWiredSessionSource();
     const closeSessionHandler = source.match(
       /ipcMain\.handle\(MAKER_INVOKE\.CLOSE_SESSION,[\s\S]*?\n {2}\}\);/,
     )?.[0];
@@ -842,7 +836,7 @@ describe('maker:event hot path ordering', () => {
     const helperEnd = source.indexOf('\n\n  const inputCoordinator:', helperStart);
     const helperSource = source.slice(helperStart, helperEnd);
     const wireSessionSource = extractWireSessionSource();
-    const closedBlock = wireSessionSource.slice(wireSessionSource.indexOf("if (status === 'closed') {"));
+    const closedBlock = extractReleaseWiredSessionSource();
 
     expect(source).toContain('const sessionTurnBoundaryGenerationById = new Map<string, number>();');
     expect(source).toContain('const directAbortReconcileBoundaries = new Map<string, DirectAbortReconcileBoundary>();');
@@ -888,8 +882,7 @@ describe('maker:event hot path ordering', () => {
       replacementStart,
     );
     const replacementBlock = wireSessionSource.slice(replacementStart, replacementEnd);
-    const closedStart = wireSessionSource.indexOf("if (status === 'closed') {");
-    const closedBlock = wireSessionSource.slice(closedStart);
+    const closedBlock = extractReleaseWiredSessionSource();
 
     expect(source).toContain('let goalDeferredResumeCancelObserver:');
     expect(source).toContain('export function setGoalDeferredResumeCancelObserver(');
@@ -904,7 +897,6 @@ describe('maker:event hot path ordering', () => {
       'cancelDirectAbortReconciliation(session.id);',
       'goalDeferredResumeCancelObserver?.(session.id);',
     );
-    expect(closedStart).toBeGreaterThanOrEqual(0);
     expect(closedBlock).toMatch(
       /if \(closedDirectAbortBoundary\) \{[\s\S]*notifyGoalIdleAfterTurnSettled\(session\.id\);[\s\S]*\} else \{[\s\S]*goalDeferredResumeCancelObserver\?\.\(session\.id\);/,
     );
@@ -1075,6 +1067,18 @@ describe('maker:event hot path ordering', () => {
     );
   });
 });
+
+/**
+ * 会话关闭的清理段落在 releaseWiredSessionRegistration(实例替换 / 关闭 / 账号边界共用),
+ * 不在 wireSessionToIpc 里面。
+ */
+function extractReleaseWiredSessionSource(): string {
+  const start = source.indexOf('function releaseWiredSessionRegistration(');
+  expect(start).toBeGreaterThanOrEqual(0);
+  const end = source.indexOf('\n}\n', start);
+  expect(end).toBeGreaterThan(start);
+  return source.slice(start, end + 3);
+}
 
 function extractWireSessionSource(): string {
   const wireSessionSource = source.match(

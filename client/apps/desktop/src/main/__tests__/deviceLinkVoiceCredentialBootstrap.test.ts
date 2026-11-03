@@ -18,7 +18,7 @@ describe('mobile voice credential sync desktop bootstrap path', () => {
   it('starts device-link service from Electron bootstrap', () => {
     const bootstrap = readFileSync(resolve(mainRoot, 'bootstrap-electron.ts'), 'utf8');
 
-    expect(bootstrap).toMatch(/import \{[^}]*\binitDeviceLinkService\b[^}]*\} from '\.\/device-link';/);
+    expect(bootstrap).toMatch(/import \{[^}]*\binitDeviceLinkService\b[^}]*\} from '@beatrice\/device-link-bootstrap';/);
     const serviceInit = bootstrap.search(/\binitDeviceLinkService\s*\(\s*\{/);
     const ipcRegistration = bootstrap.search(/\bregisterDeviceLinkIpc\s*\(\s*\)\s*;/);
     expect(serviceInit).toBeGreaterThanOrEqual(0);

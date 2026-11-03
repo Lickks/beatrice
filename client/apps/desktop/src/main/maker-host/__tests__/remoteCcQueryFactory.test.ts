@@ -226,7 +226,10 @@ describe('remoteCcQueryFactory threads the maker-core rebuild flag to the AWB br
     expect(passDown).toBeLessThan(sshBranch);
 
     // awb-cc 必须继续往 ccBridge 传。
-    expect(awbCcSource).toContain('...(opts.forceFreshQuery === true ? { forceFreshQuery: true } : {})');
+    // 条件已扩成 modelDrifted / soloTeamNeedsFresh / 首次挂载等多路触发,opts 的透传是其中一支。
+    expect(awbCcSource).toMatch(
+      /\.\.\.\(opts\.forceFreshQuery === true \|\|[^()]*\?\s*\{ forceFreshQuery: true \}\s*:\s*\{\}\)/,
+    );
   });
 });
 

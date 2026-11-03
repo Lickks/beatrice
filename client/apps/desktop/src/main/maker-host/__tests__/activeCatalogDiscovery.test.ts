@@ -455,7 +455,9 @@ describe('anthropic 发现条目的 modelRegistry 元数据基线', () => {
       anthro('claude-haiku-4-5', 'Claude Haiku 4.5', 8),
       anthro('claude-sonnet-4-5', 'Claude Sonnet 4.5', 9),
     ]);
+    // 目录里还有只存在于 bundled registry 的条目(sortOrder -1 / 无 sortOrder),同样参与排序。
     expect(anthropicList().map((m) => [m.id, m.name])).toEqual([
+      ['claude-opus-5-5', 'Opus 5.5'],
       ['claude-opus-5', 'Opus 5'],
       ['claude-fable-5', 'Fable 5'],
       ['claude-opus-4-8', 'Opus 4.8'],
@@ -466,6 +468,7 @@ describe('anthropic 发现条目的 modelRegistry 元数据基线', () => {
       ['claude-sonnet-4-6', 'Sonnet 4.6'],
       ['claude-sonnet-4-5', 'Sonnet 4.5'],
       ['claude-haiku-4-5', 'Haiku 4.5'],
+      ['claude-fable-5-1', 'Fable 5.1'],
     ]);
     expect(anthropicList('codex')).toEqual(
       anthropicList('claude-code').map((model) => ({

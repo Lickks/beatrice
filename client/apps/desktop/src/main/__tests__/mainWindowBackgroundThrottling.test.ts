@@ -195,6 +195,13 @@ describe('窗口可见性广播（装饰动画闸门的兜底信号）', () => {
       // 需要跑的布局与字体加载会被拖慢甚至卡到超时。窗口即用即毁，节流关闭不会常驻耗电。
       '离屏 PDF 排版窗从不显示、不加载 Cindy Renderer，装饰动画闸门不适用',
     ],
+    [
+      'sessionChibiToast.ts',
+      // 会话终态角落 Q 版:壳是 data: HTML(sessionChibiToastHtml.ts),不加载 index.html、
+      // 不挂 Cindy Renderer,闸门在 renderer 顶层安装,这条链上没有它。视图里只有入场/出场
+      // 各一次的 .22s 动画(每条 toast 重放),没有常驻装饰动画;展示完即 hide。
+      'Q 版壳是 data: HTML 无 Cindy Renderer，只有一次性入场/出场动画，装饰动画闸门不适用',
+    ],
   ]);
 
   it('关闭了 backgroundThrottling 的窗口要么装广播，要么显式登记豁免', () => {

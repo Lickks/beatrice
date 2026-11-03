@@ -471,7 +471,7 @@ describe('词典同步落盘 —— 第七轮收口', () => {
     const peerAfterDelete = deleteTerms(
       peer.state,
       { ...peer.clock, nodeId: peer.nodeId },
-      { termKeys: ['cindy'], nowMs: Date.now() + 1_000 },
+      { termKeys: ['beatrice'], nowMs: Date.now() + 1_000 },
     );
 
     fs.rmSync(ownerPath(SYNC_FILE));

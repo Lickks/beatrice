@@ -283,7 +283,9 @@ describe('voice input global shortcut registration', () => {
 
     const result = await updateShortcut?.({}, bareRightOption);
 
-    expect(result).toMatchObject({ ok: false, errorCode: 'unavailable' });
+    // 主进程这条分支只返回 error 文案、不带 errorCode(渲染端也只读 error)。
+    expect(result).toMatchObject({ ok: false });
+    expect((result as { error?: string }).error).toMatch(/only available on macOS/);
     expect(mocks.updateSettings).not.toHaveBeenCalled();
   });
 
@@ -450,9 +452,13 @@ describe('voice input global shortcut registration', () => {
       mocks.isSecondaryAppWindow.mockReturnValue(true);
       await registerIpc();
 
-      const result = await mocks.handlers.get(channel)?.(mocks.secondaryAppWindowEvent);
-
-      expect(result).toMatchObject({ ok: false, errorCode: 'unavailable' });
+      // 通过发送方闸之后才到平台判断:Windows 上没有输入监控授权,两条的平台分支不同。
+      const call = mocks.handlers.get(channel)?.(mocks.secondaryAppWindowEvent);
+      if (channel === 'voice-input:request-input-monitoring-permission') {
+        await expect(call).rejects.toThrow('[UNSUPPORTED_CAPABILITY]');
+      } else {
+        await expect(call).resolves.toMatchObject({ ok: false, errorCode: 'unavailable' });
+      }
     });
 
     it(`rejects ${channel} from a top-level window that is not an app shell window`, async () => {

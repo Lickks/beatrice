@@ -11,8 +11,8 @@ describe('findCindyFileInArgv · 双击 .cindy 的启动参数识别', () => {
 
   it('packaged 常见形态:中间夹着 --flag,取末尾文件参数;大小写后缀都认', () => {
     expect(
-      findCindyFileInArgv(['app.exe', '--allow-file-access', 'D:\\carts\\Tool.BEATRICE']),
-    ).toBe('D:\\carts\\Tool.BEATRICE');
+      findCindyFileInArgv(['app.exe', '--allow-file-access', 'D:\\carts\\Tool.CINDY']),
+    ).toBe('D:\\carts\\Tool.CINDY');
   });
 
   it('argv[0](exe 自身)不参与匹配 —— 防止 exe 恰好叫 *.cindy 的荒诞误判', () => {

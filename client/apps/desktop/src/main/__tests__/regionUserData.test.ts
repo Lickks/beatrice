@@ -2,17 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { resolveRegionUserDataDirName } from '../regionUserData';
 
 /**
- * 同机双装的核心不变量:保持已发布的 cn=Beatrice、global=CindyGlobal 映射，数据库 /
+ * 同机双装的核心不变量:cn=Beatrice、global=BeatriceGlobal 映射(旧 CindyGlobal 由首登 legacy 迁移承接)，数据库 /
  * 登录态 / 单实例锁 / sessionData 随 userData 目录天然隔离。此模块跑在 main 入口
  * 最早期，回归 = 两个区域的包共库串台(P0)，所以把所有象限全部锁死。
  */
 describe('resolveRegionUserDataDirName', () => {
   const ARGV = ['Beatrice.exe'] as const;
 
-  it('packaged + global → 覆写为 CindyGlobal(与 cn 分库)', () => {
+  it('packaged + global → 覆写为 BeatriceGlobal(与 cn 分库)', () => {
     expect(
       resolveRegionUserDataDirName({ isPackaged: true, region: 'global', argv: ARGV }),
-    ).toBe('CindyGlobal');
+    ).toBe('BeatriceGlobal');
   });
 
   it('packaged + cn → null(区域目录名 = productName 默认,保持原生行为)', () => {
@@ -27,10 +27,10 @@ describe('resolveRegionUserDataDirName', () => {
     ).toBeNull();
     expect(
       resolveRegionUserDataDirName({ isPackaged: false, region: 'global', argv: ARGV }),
-    ).toBe('CindyGlobal');
+    ).toBe('BeatriceGlobal');
     expect(
       resolveRegionUserDataDirName({ isPackaged: false, region: 'dev', argv: ARGV }),
-    ).toBe('CindyDev');
+    ).toBe('BeatriceDev');
   });
 
   it('显式 Chromium --user-data-dir 时不覆写,尊重调用方', () => {
@@ -58,6 +58,6 @@ describe('resolveRegionUserDataDirName', () => {
         argv: ARGV,
         envUserDataDir: '/tmp/custom-profile',
       }),
-    ).toBe('CindyGlobal');
+    ).toBe('BeatriceGlobal');
   });
 });

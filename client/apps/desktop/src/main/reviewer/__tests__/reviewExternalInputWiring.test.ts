@@ -77,8 +77,10 @@ describe('Review external input wiring', () => {
     // When the change set IS the evidence, its files are bound: Git evidence
     // hashes identity, status and patches, so an ignored deliverable built by
     // the reviewed turn is covered by neither fingerprint otherwise.
+    // AWB 源用服务端 workspaceFingerprint, 本地源才绑定这组路径(三元分支)。
+    expect(registerSource).toContain('const artifactPaths = sourceIsAwb');
     expect(registerSource).toContain(
-      'const artifactPaths = [...new Set([...reviewReadPaths, ...changeSetContent.paths])];',
+      ': [...new Set([...reviewReadPaths, ...changeSetContent.paths])];',
     );
     // A change set that cannot account for its own files is not a usable
     // baseline; publishing against it would skip the truncated remainder.
@@ -96,11 +98,12 @@ describe('Review external input wiring', () => {
     expect(registerSource).toContain('if (changeSetContent.truncated) {');
     // The workspace fingerprint pins HEAD, not the base being compared against,
     // so both gates must recheck the branch baseline as well.
+    // 两道闸(提交 / 发布前)各自先 await 再判:结果存进变量后 if (!...) 收口。
     expect(
-      registerSource.match(
-        /if \(!\(await reviewBranchBaselineIsCurrent\(source\.id, evidence\.branch\)\)\)/g,
-      ),
+      registerSource.match(/await reviewBranchBaselineIsCurrent\(source\.id, evidence\.branch\);/g),
     ).toHaveLength(2);
+    expect(registerSource).toContain('if (!branchBaselineCurrent) {');
+    expect(registerSource).toContain('if (!branchBaselineCurrentPublish) {');
     expect(registerSource).not.toContain(
       'if (changeSetContent.truncated && !evidence.workspaceFingerprint) {',
     );
@@ -109,11 +112,12 @@ describe('Review external input wiring', () => {
     );
     expect(registerSource).toContain('const artifactFingerprintIsCurrent = async');
     expect(registerSource).toContain('const completeArtifactFingerprintIsCurrent = ()');
+    // AWB 源不走本地文件指纹,闸门前带 !sourceIsAwb 短路;两道闸(启动 / 发布)各一次。
     expect(
-      registerSource.match(/if \(!\(await completeArtifactFingerprintIsCurrent\(\)\)\)/g),
+      registerSource.match(/!sourceIsAwb && !\(await completeArtifactFingerprintIsCurrent\(\)\)/g),
     ).toHaveLength(2);
     expect(
-      registerSource.indexOf('if (!(await completeArtifactFingerprintIsCurrent()))'),
+      registerSource.indexOf('!sourceIsAwb && !(await completeArtifactFingerprintIsCurrent())'),
     ).toBeLessThan(registerSource.indexOf('verifyBeforePublish: async'));
   });
 

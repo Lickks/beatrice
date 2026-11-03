@@ -31,7 +31,7 @@ describe('Orca provider routing snapshot wiring', () => {
   });
 
   it('validates explicit execution config before allocating a handoff worktree', () => {
-    const start = registerSource.indexOf('async function sendToSessionInternal(params: {');
+    const start = registerSource.indexOf('async function sendToSessionWithoutAutoTitle(params: {');
     const end = registerSource.indexOf('const newTitle =', start);
     expect(start).toBeGreaterThanOrEqual(0);
     expect(end).toBeGreaterThan(start);

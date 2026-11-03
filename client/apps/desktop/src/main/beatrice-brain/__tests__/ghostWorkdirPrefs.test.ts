@@ -15,8 +15,8 @@ const { __testing } = await import('../ghostWorkdirPrefs');
 
 describe('normalizeWorkdirKey(纯字符串归一化,不碰 fs)', () => {
   it('Windows 形态:统一反斜杠、去尾分隔符、小写折叠', () => {
-    expect(__testing.normalizeWorkdirKey('E:\\Beatrice\\Beatrice-Moved\\')).toBe('e:\\cindy\\cindy-moved');
-    expect(__testing.normalizeWorkdirKey('E:/Beatrice/Beatrice-Moved')).toBe('e:\\cindy\\cindy-moved');
+    expect(__testing.normalizeWorkdirKey('E:\\Beatrice\\Beatrice-Moved\\')).toBe('e:\\beatrice\\beatrice-moved');
+    expect(__testing.normalizeWorkdirKey('E:/Beatrice/Beatrice-Moved')).toBe('e:\\beatrice\\beatrice-moved');
     expect(__testing.normalizeWorkdirKey('C:\\')).toBe('c:\\');
   });
 

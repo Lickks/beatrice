@@ -42,7 +42,7 @@ describe('filterPrStatusQueriesForRefs', () => {
           { owner: 'MakeCindy', repo: 'Beatrice', prNumber: 85 },
           { owner: 'private', repo: 'secret', prNumber: 1 },
         ],
-        [{ owner: 'makecindy', repo: 'cindy', prNumber: 85 }],
+        [{ owner: 'makecindy', repo: 'beatrice', prNumber: 85 }],
       ),
     ).toEqual([{ owner: 'MakeCindy', repo: 'Beatrice', prNumber: 85 }]);
   });
