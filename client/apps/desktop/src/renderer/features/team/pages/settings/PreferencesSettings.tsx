@@ -121,7 +121,7 @@ export function PreferencesSettings() {
       </SettingsSection>
       <CreateFieldsMatrix />
       <FloatingChatSection />
-      <SettingsSection title={t('settings.run.title')} description={t('settings.run.description')}>
+      <SettingsSection title={t('settings.run.title', { ns: 'team' })} description={t('settings.run.description', { ns: 'team' })}>
         <QuotaRetrySection mode="team" />
       </SettingsSection>
     </SettingsTab>
