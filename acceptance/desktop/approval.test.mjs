@@ -1,10 +1,11 @@
-// 审批：D-14 运行中切到「默认权限」后下一次越界操作弹审批；D-15 审批卡显示工具与参数，Enter 允许 / Esc 拒绝分别生效。[双]
+// 审批：D-14 运行中切到「默认权限」后下一次越界操作弹审批；D-15 审批卡显示工具与参数，Enter 允许 / Esc 拒绝分别生效；
+// D-2010 定时任务只读查询不弹审批、建任务每次都要确认。[双]
 // 触发审批的操作：让 agent 在家目录（工作区外）写文件；结果经节点接口读家目录独立核对。
 import assert from 'node:assert/strict';
 import {
-  WEEKLY, acc, accName, after, app, before, chooseEngine, chooseModel, choosePermission, currentEngine,
-  deleteSession, detach, ensureFixtureProject, node, openNewDraftForProject, sendChatMessage, test,
-  waitSessionIdle,
+  WEEKLY, acc, accAutomations, accName, after, app, before, chooseEngine, chooseModel, choosePermission,
+  currentEngine, deleteAutomation, deleteSession, detach, ensureFixtureProject, node,
+  openNewDraftForProject, sendChatMessage, test, waitSessionIdle,
 } from './desktop.mjs';
 
 const FAST_MODEL = 'glm-5.3-flash';
@@ -93,5 +94,41 @@ for (const engine of ['Claude', 'Codex']) {
     const b = 1000 + Math.floor(Math.random() * 8000);
     await sendChatMessage(page, `请计算 ${a} 加 ${b}，只回复结果数字，不要任何其他内容。`);
     await page.getByText(String(a + b)).first().waitFor({ timeout: 120_000 });
+  });
+
+  test(acc.case('D-2010', `「默认权限」下查定时任务不弹审批，建定时任务每次都要确认（${engine}）`), async () => {
+    const name = accName('auto');
+    try {
+      const id = await newSessionWith(engine, '默认权限',
+        '请调用 beatrice_scheduler 的 schedule_list 工具查一下定时任务，查完只回复 LISTED，不要做别的。');
+      // 只读查询：这一轮不弹审批卡就跑完。
+      const deadline = Date.now() + 180_000;
+      while (!(await page.getByText('LISTED', { exact: true }).count())) {
+        assert.equal(await approvalCard().count(), 0, 'schedule_list 是只读查询，不应弹审批卡');
+        assert.ok(Date.now() < deadline, '180 秒内没等到 LISTED');
+        await page.waitForTimeout(500);
+      }
+      await waitSessionIdle(page, id);
+
+      const args = {
+        name, prompt: 'acc：请只回复 OK', kind: 'cron', cronExpr: '0 3 1 1 *', timezone: 'Asia/Shanghai',
+        recurring: true, agentKind: engine === 'Claude' ? 'claude-code' : 'codex', bindToCurrentSession: true,
+        useWorktree: false, notify: { desktop: false, feishu: false },
+      };
+      await sendChatMessage(page, `请调用 beatrice_scheduler 的 schedule_create 工具建一个自动化任务，参数原样用这个 JSON：${JSON.stringify(args)}。`
+        + '只调用一次，被拒绝就不要重试，直接回复 DENIED。');
+      await approvalCard().waitFor({ timeout: 120_000 });
+      const card = approvalCard().locator('xpath=ancestor::div[.//pre][1]');
+      await card.getByText(/schedule_create/).first().waitFor();
+      assert.equal(await card.getByRole('button', { name: /总是允许|都允许/ }).count(), 0,
+        '建定时任务每次都要确认，卡上不该有「本任务总是允许」');
+      await page.keyboard.press('Escape');
+      while (await approvalCard().waitFor({ timeout: 5000 }).then(() => true, () => false)) await page.keyboard.press('Escape');
+      await waitSessionIdle(page, id);
+
+      assert.ok(!(await accAutomations(page)).includes(name), '拒绝后自动化页里不应出现这条自动化');
+    } finally {
+      await deleteAutomation(page, name);
+    }
   });
 }

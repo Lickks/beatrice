@@ -92,8 +92,8 @@ def test_r02_agent_writes_memory_without_desktop(tmp_account, engine: str) -> No
     sentinel = "ACC-R02-" + secrets.token_hex(4).upper()
     slug = f"acc-r02-{secrets.token_hex(3)}"
     prompt = (
-        "You have an MCP server named beatrice_memory with tools list_tools and call_tool. "
-        "Call its call_tool tool with name='memory_write' and args="
+        "You have an MCP server named beatrice_memory. "
+        "Call its memory_write tool once with these arguments: "
         f'{{"type": "feedback", "name": "{slug}", "title": "{sentinel}", '
         f'"description": "{sentinel} code word", "body": "The code word is {sentinel}."}}. '
         "Then reply with exactly DONE and nothing else."
