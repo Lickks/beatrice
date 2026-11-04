@@ -57,6 +57,8 @@ import {
   type AgentTaskRenderItem,
   type ForkOriginRenderItem,
 } from './messageWorkGroups';
+/** 消息内容列的默认封顶宽；Team 输入框按它算宽（+20px），两边取同一个值。 */
+export const DEFAULT_CONTENT_MAX_WIDTH = 880;
 export { groupWorkRuns } from './messageWorkGroups';
 export type { RenderItem, WorkChildItem } from './messageWorkGroups';
 import { useTranslation } from 'react-i18next';
@@ -6063,7 +6065,7 @@ function CompleteMessageStream({
                   // Match the input overlay's width so chat content + input box
                   // share the same horizontal bounds. Falls back to 880 only if
                   // the parent forgot to pass contentWidth.
-                  maxWidth: contentWidth ?? 880,
+                  maxWidth: contentWidth ?? DEFAULT_CONTENT_MAX_WIDTH,
                 }}
               >
                 {historyLoaded && historyCleared && (
@@ -6154,7 +6156,7 @@ function CompleteMessageStream({
               <MessageNavRail
                 entries={navRailEntries}
                 scrollRef={scrollRef}
-                contentMaxWidth={contentWidth ?? 880}
+                contentMaxWidth={contentWidth ?? DEFAULT_CONTENT_MAX_WIDTH}
                 bottomOffset={resolvedBottomPadding}
                 onJump={handleNavRailJump}
                 onNavCoverageChange={setNavRailCoversNav}

@@ -24,7 +24,7 @@ import { ArrowLeft, Bot, MoreHorizontal, Pencil, Settings2, X } from 'lucide-rea
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { MessageStream, type ConversationStreamContract } from '@/components/chat/MessageStream';
+import { DEFAULT_CONTENT_MAX_WIDTH, MessageStream, type ConversationStreamContract } from '@/components/chat/MessageStream';
 import { applyConversationRunMetadata, useConversationRunMetadata, conversationMessages, conversationTurnChangeSets, isConversationMetadataReply, useTeamConversation } from './useTeamConversation';
 import { TeamConversationInteractions } from './TeamConversationInteractions';
 import { useTeamConversationActions } from './TeamConversationActions';
@@ -97,6 +97,11 @@ function appendLocal(chatId: string, message: ChatMessage) {
     appendMessage(prev ?? { messages: [], cursor: null }, message),
   );
 }
+
+/** 输入框每侧比消息流宽 10px，与 Solo 的 useProportionalWidth（INPUT_OUTSET=20）一致 */
+const COMPOSER_OUTSET = 10;
+/** 输入框宽 = 消息流宽 + 两侧 outset；消息流宽 = min(880, 容器宽)，所以这里写成 min(...) + calc(100% + ...) */
+const COMPOSER_WIDTH = `min(${DEFAULT_CONTENT_MAX_WIDTH + 2 * COMPOSER_OUTSET}px, calc(100% + ${2 * COMPOSER_OUTSET}px))`;
 
 /** 输入框：草稿订阅在这一层，打字只重渲染它自己，不牵动上面的整串消息 */
 function DraftChatComposer({
@@ -740,7 +745,7 @@ export function ChatWindow({
       {empty && empId ? (
         // 照 Solo 新会话：说明、输入框、开场建议整组放在页面中部
         <div className="flex min-h-0 flex-1 flex-col overflow-auto px-4">
-          <div className="m-auto flex w-full max-w-3xl flex-col py-8" aria-label={t('starters.title')}>
+          <div className="m-auto flex w-full flex-col py-8" style={{ maxWidth: DEFAULT_CONTENT_MAX_WIDTH }} aria-label={t('starters.title')}>
             <div className="mb-4 flex items-center gap-3">
               <EmployeeHoverCard employeeId={empId}><ActorFace type="employee" id={empId} name={name} size="xl" /></EmployeeHoverCard>
               <div className="min-w-0">
@@ -793,7 +798,7 @@ export function ChatWindow({
               <TopRightChipStackProvider>
               <PreviewSequenceProvider items={attachmentSequence}>
                 {showSkeleton ? (
-                  <div className="mx-auto max-w-3xl">
+                  <div className="mx-auto" style={{ maxWidth: DEFAULT_CONTENT_MAX_WIDTH }}>
                     <ChatMessageSkeleton />
                   </div>
                 ) : (
@@ -823,7 +828,7 @@ export function ChatWindow({
           </div>
 
           <div className="shrink-0 px-4 pb-4">
-            <div className="mx-auto max-w-3xl">
+            <div className="mx-auto" style={{ width: COMPOSER_WIDTH }}>
               {pending && pending.queued.length > 0 && (
                 <div
                   className="mb-2 rounded-md border border-[var(--border-default)] bg-[var(--chat-input-bg)]"
@@ -870,7 +875,7 @@ export function ChatWindow({
               )}
               {pending?.run_id && <LiveStatus pending={pending} runMessages={runMessages} name={name} employeeId={empId} />}
               {chatId && <TeamConversationInteractions chatId={chatId} engine={employee?.engine} onChanged={native.refresh} />}
-              {sharing ? <ShareSelectionBar sessionId={shareScope} contentWidth={768} barWidth={dock ? 400 : 768} /> : composer}
+              {sharing ? <ShareSelectionBar sessionId={shareScope} contentWidth={DEFAULT_CONTENT_MAX_WIDTH} barWidth={dock ? 400 : DEFAULT_CONTENT_MAX_WIDTH + 2 * COMPOSER_OUTSET} /> : composer}
             </div>
           </div>
         </>
