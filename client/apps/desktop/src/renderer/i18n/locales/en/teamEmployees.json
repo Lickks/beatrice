@@ -167,8 +167,8 @@
     "modelHint": "Same model catalog as a new Solo session.",
     "modelLoadFailed": "Couldn't load the model catalog. Try again later.",
     "skills": "Skills",
-    "skillsHint": "Pick team space skills for it. You can change them later on the Skills & MCP tab.",
-    "skillsEmpty": "No skills in this team space yet. You can add them on the Skills & MCP tab later.",
+    "skillsHint": "Pick team space skills for it. You can change them later under Capabilities → Skills.",
+    "skillsEmpty": "No skills in this team space yet. You can add them under Capabilities → Skills later.",
     "skillSearch": "Search skills…",
     "skillNoMatch": "No matching skills.",
     "nameTaken": "This team space already has a digital employee named \"{{name}}\". Pick another name.",
@@ -177,15 +177,17 @@
   },
   "tabs": {
     "overview": "Overview",
+    "work": "Work",
+    "capabilities": "Capabilities",
     "instructions": "Instructions",
-    "skills": "Skills & MCP",
+    "skills": "Skills",
+    "mcp": "MCP",
     "workspace": "Workspace",
+    "settings": "Settings",
+    "general": "General",
     "env": "Environment",
     "ssh": "SSH hosts",
-    "settings": "Settings",
-    "runs": "Runs",
-    "history": "Change history",
-    "work": "Work"
+    "history": "Change history"
   },
   "detail": {
     "notFound": "This digital employee doesn't exist or you can't see it.",
@@ -235,12 +237,13 @@
     "manageEmployeesAdminOnly": "Only team space owners and admins can change this switch.",
     "concurrencyHint": "Runs beyond this limit wait in the queue (1–50).",
     "mcp": "MCP configuration",
-    "mcpHint": "Advanced: edit this employee’s own MCP servers as one JSON document (the same data as the list above). May contain tokens; only the owner and team space owners/admins can see it.",
+    "mcpHint": "This employee’s own MCP servers as one JSON document (the same data as the list). May contain tokens; only the owner and team space owners/admins can see it.",
     "mcpRedacted": "Configured (visible to the owner and team space owners/admins only).",
     "mcpInvalid": "MCP configuration must be a JSON object.",
     "nameTaken": "Name is taken; changes save once you pick another",
     "needName": "Name can't be empty; changes save automatically once it's filled in",
-    "needModel": "Pick a model; changes save automatically"
+    "needModel": "Pick a model; changes save automatically",
+    "mcpEditJson": "Edit JSON"
   },
   "transfer": {
     "title": "Transfer {{name}}",
@@ -290,7 +293,8 @@
       "tokens": "Tokens",
       "time": "Time"
     },
-    "openChat": "Open chat"
+    "openChat": "Open chat",
+    "backToOverview": "Back to overview"
   },
   "instructions": {
     "markdownNote": "Markdown is supported."
@@ -431,7 +435,6 @@
     },
     "own": {
       "title": "MCP servers",
-      "hint": "This digital employee’s own MCP servers. May contain tokens; only the owner and team space owners/admins can see them.",
       "empty": "No MCP servers yet.",
       "added": "MCP server added",
       "updated": "MCP server updated",
@@ -442,7 +445,6 @@
     },
     "space": {
       "title": "Team space MCP servers",
-      "hint": "MCP servers shared in team space settings. Once assigned, you can turn one off for this employee and keep the assignment.",
       "add": "Add from team space",
       "added": "Assigned to this digital employee",
       "removed": "Removed from this digital employee",
@@ -454,7 +456,6 @@
     },
     "local": {
       "title": "From its workspace",
-      "hint": "MCP servers already in its workspace’s user config (Claude Code .claude.json, Codex config.toml). Read-only; a same-named server above wins.",
       "refresh": "Refresh",
       "failed": "Couldn’t read the MCP servers in its workspace. Refresh later.",
       "empty": "No MCP servers in its workspace’s user config.",
@@ -463,7 +464,7 @@
     },
     "library": {
       "title": "Shared MCP servers",
-      "intro": "MCP servers shared by the team space. Adding one gives it to no digital employee; assign it on the employee’s “Skills & MCP” tab.",
+      "intro": "MCP servers shared by the team space. Adding one gives it to no digital employee; assign it under the employee’s Capabilities → MCP.",
       "writeOnly": "To protect tokens, a saved config is never shown again. To change it, enter a complete new config; renaming doesn’t affect the config or assignments.",
       "empty": "No shared MCP servers yet",
       "assignedCount": "Assigned to {{count}} digital employees",

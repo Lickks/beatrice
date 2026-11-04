@@ -165,7 +165,6 @@
     "createdOn": "作成日"
   },
   "employeeTab": {
-    "intro": "このデジタル社員が使用するチームスペースの Skill です。使わない間は割り当てを解除せずに無効にできます。",
     "add": "Skill を追加",
     "addTitle": "Skill を追加",
     "addSubmit": "追加（{{count}}）",
@@ -176,7 +175,6 @@
     "enabled": "{{name}} を有効にしました",
     "remove": "{{name}} の割り当てを解除",
     "localTitle": "ワークスペース内の Skill",
-    "localIntro": "このデジタル社員のワークスペースに既にある Skill（~/.claude/skills、~/.codex/skills、~/.agents/skills）です。オフにすると次回の実行からこの社員には表示されません。",
     "localEmpty": "ワークスペースに Skill はありません",
     "localEnabled": "{{name}} を有効にする",
     "title": "チームスペースの Skill"

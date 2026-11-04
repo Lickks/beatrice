@@ -83,6 +83,9 @@ describe('EmployeeWorkspaceTab', () => {
     expect(screen.getByText('workspace.idle:1 hour ago')).toBeTruthy();
 
     expect(screen.getByText('workspace.runningWarning')).toBeTruthy();
+    // 左栏已标明选的是哪个，右侧文件树上方不再重复「标题 + 路径」
+    expect(screen.queryByTitle(/ · team-acme-1$/)).toBeNull();
+    expect(document.body.textContent?.split('ACME-1 修登录team-acme-1')).toHaveLength(2); // 只在左栏出现一次
     const browser = screen.getByTestId('browser');
     expect(browser.dataset.workdir).toBe('awb://team-acme-1');
     expect(browser.dataset.host).toBe(HOST);

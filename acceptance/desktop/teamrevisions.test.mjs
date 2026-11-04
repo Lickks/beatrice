@@ -92,6 +92,7 @@ async function waitFor(pred, label, timeout = 15_000) {
 
 async function openHistory(space, emp) {
   await go(page, `#/team/${space.id}/employees/${emp.id}`);
+  await press(page.getByRole('tab', { name: '设置', exact: true }));
   await press(page.getByRole('tab', { name: '改动记录', exact: true }));
 }
 
@@ -131,6 +132,7 @@ test(acc.case('D-416', '改环境变量只显示键名；打开环境变量页�
   await press(page.getByRole('tab', { name: '环境变量', exact: true }));
   await waitFor(async () => (await must('GET', `/team/v1/employees/${emp.id}/revisions`, { token: me.token }))
     .revisions.some((r) => r.action === 'env_read'), '打开环境变量页签后服务端没有读取记录');
+  await press(page.getByRole('tab', { name: '设置', exact: true }));
   await press(page.getByRole('tab', { name: '改动记录', exact: true }));
   const read = page.locator('li[data-revision-action="env_read"]').first();
   await seen(read, '读取环境变量后没有读取记录', 15_000);

@@ -1,14 +1,14 @@
 // Team · 数字员工：D-207 手动新建 + 登记 SSH 主机；D-208 AI 起草后修改保存；D-1090 起草后继续和 AI 对话改；D-1091 没建完的 AI 草稿接着做、丢弃；D-209 Access 指定成员；D-210 转交所有者；
-// D-307 顶栏「对话 / 分配任务 / ⋯」；D-308 概览「进行中 / 最近完成」与「运行」页签；D-314 新建直接是左栏对话与右栏表单、表单默认值；D-1984 新建页只有一个页面、不发话也能直接建；
-// D-315 指令页签直接改、保留换行；D-331「运行」页签的任务 / 对话链接；D-332 未保存提醒与「已保存」；
-// D-333 新建时头像不预设、选好才能建，勾 Skills；D-334 详情标题区；D-340 名称重名（新建、改名）；D-344 设置页整页自动存、MCP 在「Skill 与 MCP」；
+// D-307 顶栏「对话 / 分配任务 / ⋯」；D-308 概览「进行中 / 最近完成」与完整运行列表；D-314 新建直接是左栏对话与右栏表单、表单默认值；D-1984 新建页只有一个页面、不发话也能直接建；
+// D-315 指令页签直接改、保留换行；D-331 完整运行列表的任务 / 对话链接；D-332 未保存提醒与「已保存」；
+// D-333 新建时头像不预设、选好才能建，勾 Skills；D-334 详情标题区；D-340 名称重名（新建、改名）；D-344 设置页整页自动存、整段 MCP JSON 在「能力 → MCP」；
 // D-345 归档横幅与「恢复」、已归档列表；D-346 重名不分大小写；D-347 未保存确认框 Ctrl+Enter 是继续编辑；
 // D-462 删除已归档的员工（确认框写释放多少磁盘）；D-690「工作」页签；D-691 列表统计列、排序、列显隐；D-692 拼音搜索、模型筛选；
 // D-693 批量归档 / 恢复；D-694 概览成功率、平均耗时；D-695 开场建议预览与对话里的「自定义开场建议」；D-600 停一次运行、停止全部运行。
 // D-1525 手填的新建表单离开再回来还在；D-1526 头像上传先裁剪；D-1982 头像弹层悬停预览、点击选中、看大图；D-1983 头像形状与头像库只给数字员工；D-2001 头像按钮和头像一样大；D-1527 选 Skill 的两处列表可搜索；D-1528 运行列表行自带任务编号和标题、可键盘打开；
 // D-1529 执行记录搜索与类型过滤多选并记住；D-1530 设置页自动存。
 // D-1675 新建时「指令」是富文本编辑器、Markdown 原样存；D-1805 模型和思考强度一开始就是具体值，没有「引擎默认」；
-// D-2002 新建页面包屑「数字员工」点得动、底栏按钮不被右下角浮动对话钮盖住。
+// D-2002 新建页面包屑「数字员工」点得动、底栏按钮不被右下角浮动对话钮盖住；D-2005 详情页签分「能力」「设置」两组、Skill / MCP 卡片不带说明。
 // 团队空间、临时账号经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
@@ -162,6 +162,7 @@ test(acc.case('D-207', '手动新建数字员工，并在它的配置页登记 S
   assert.ok((await mineNames()).some((t) => t.includes(name)), '列表「我的」里没有刚建的数字员工');
 
   await openDetail(space, emp);
+  await press(page.getByRole('tab', { name: '设置', exact: true }));
   await press(page.getByRole('tab', { name: 'SSH 主机', exact: true }));
   await press(page.getByRole('button', { name: '添加', exact: true }));
   await page.getByLabel('别名', { exact: true }).fill(hostId);
@@ -437,7 +438,7 @@ test(acc.case('D-308', '运行失败后，员工概览的「最近完成」和�
   await seen(page.getByRole('dialog', { name: /执行记录/ }), '点这一行没有打开执行记录');
   await page.keyboard.press('Escape');
 
-  await press(page.getByRole('tab', { name: '运行', exact: true }));
+  await press(page.getByRole('button', { name: /^查看全部/ }));
   await press(page.getByRole('radio', { name: /^失败/ }));
   const tableRow = page.locator(`tr[data-run-id="${run.id}"]`);
   await seen(tableRow, '「运行」页签筛「失败」后没有这条运行');
@@ -480,7 +481,7 @@ test(acc.case('D-315', '指令页签直接在大框里改，保存后换行还�
   const next = 'acc 第一行\nacc 第二行';
 
   await openDetail(space, emp);
-  await press(page.getByRole('tab', { name: '指令', exact: true }));
+  await press(page.getByRole('tab', { name: '能力', exact: true }));
   const box = page.getByRole('textbox', { name: '指令', exact: true });
   await box.waitFor();
   assert.equal(await page.getByRole('button', { name: '编辑', exact: true }).count(), 0, '指令页还有「编辑」按钮');
@@ -489,7 +490,7 @@ test(acc.case('D-315', '指令页签直接在大框里改，保存后换行还�
   await waitFor(async () => (await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token })).instructions === next, '保存后指令不是两行');
 
   await openDetail(space, emp);
-  await press(page.getByRole('tab', { name: '指令', exact: true }));
+  await press(page.getByRole('tab', { name: '能力', exact: true }));
   await waitFor(async () => (await page.getByRole('textbox', { name: '指令', exact: true }).inputValue()) === next, '重新打开后换行没了');
 });
 
@@ -526,7 +527,7 @@ test(acc.case('D-331', '「运行」页签的任务标题和私聊对话标题�
   await must('POST', `/team/v1/chats/${chat.id}/messages`, { token: me.token, body: { content: '只回复 OK' } });
 
   await openDetail(space, emp);
-  await press(page.getByRole('tab', { name: '运行', exact: true }));
+  await press(page.getByRole('button', { name: /^查看全部/ }));
   const chatRow = page.locator('tr[data-run-id]', { hasText: chatTitle }).first();
   await seen(chatRow, '「运行」页签没有私聊对话那一行', 15_000);
   assert.ok((await chatRow.innerText()).includes('对话'), '私聊那一行的触发方式不是「对话」');
@@ -538,7 +539,7 @@ test(acc.case('D-331', '「运行」页签的任务标题和私聊对话标题�
   await waitFor(async () => (await hash()).startsWith(`#/team/${space.id}/chat?session=${chat.id}`), '点对话标题没有进到这段对话');
 
   await openDetail(space, emp);
-  await press(page.getByRole('tab', { name: '运行', exact: true }));
+  await press(page.getByRole('button', { name: /^查看全部/ }));
   await press(page.locator('tr[data-run-id]', { hasText: issue.identifier }).first().getByRole('link', { name: title }));
   await waitFor(async () => (await hash()) === `#/team/${space.id}/issues/${issue.id}`, '点任务标题没有进到任务详情');
 });
@@ -549,7 +550,7 @@ test(acc.case('D-332', '指令改了没保存就离开会先问，保存后按�
   const emp = await createEmployee(me.token, space.id, { instructions: 'acc 原文' });
 
   await openDetail(space, emp);
-  await press(page.getByRole('tab', { name: '指令', exact: true }));
+  await press(page.getByRole('tab', { name: '能力', exact: true }));
   const box = page.getByRole('textbox', { name: '指令', exact: true });
   await box.fill('acc 改过');
   await press(page.getByRole('tab', { name: '概览', exact: true }));
@@ -568,7 +569,7 @@ test(acc.case('D-332', '指令改了没保存就离开会先问，保存后按�
     async () => (await page.getByRole('tab', { name: '概览', exact: true }).getAttribute('aria-selected')) === 'true',
     '点「放弃修改」后没有切到概览',
   );
-  await press(page.getByRole('tab', { name: '指令', exact: true }));
+  await press(page.getByRole('tab', { name: '能力', exact: true }));
   await waitFor(async () => (await page.getByRole('textbox', { name: '指令', exact: true }).inputValue()) === 'acc 改过', '放弃后指令不是保存过的内容');
 });
 
@@ -601,7 +602,8 @@ test(acc.case('D-333', '新建时头像不预设：没选头像时创建按不�
   assert.equal(emp.avatar, `preset:${preset}`, '建好后的头像不是选中的那张');
   assert.deepEqual(emp.skills.map((s) => s.id), [skill.id], '建好后没有挂上勾选的 skill');
 
-  await press(page.getByRole('tab', { name: 'Skill 与 MCP', exact: true }));
+  await press(page.getByRole('tab', { name: '能力', exact: true }));
+  await press(page.getByRole('tab', { name: 'Skill', exact: true }));
   await seen(page.getByRole('region', { name: '团队空间 Skill', exact: true }).getByText(skill.name, { exact: true }), '详情 Skills 页签没有这个 skill');
 });
 
@@ -680,7 +682,7 @@ test(acc.case('D-347', '指令改了没保存就离开，确认框按 Ctrl+Enter
   const emp = await createEmployee(me.token, space.id, { instructions: 'acc 原文' });
 
   await openDetail(space, emp);
-  await press(page.getByRole('tab', { name: '指令', exact: true }));
+  await press(page.getByRole('tab', { name: '能力', exact: true }));
   const box = page.getByRole('textbox', { name: '指令', exact: true });
   await box.fill('acc 改过');
   await press(page.getByRole('tab', { name: '概览', exact: true }));
@@ -721,7 +723,7 @@ test(acc.case('D-345', '归档的数字员工：列表工作负载写「—」�
   assert.equal(await page.getByText('已归档：不能被分配或 @，历史记录保留。', { exact: true }).count(), 0, '恢复后横幅还在');
 });
 
-test(acc.case('D-344', '设置页签整页自动存，谁能用一起存；MCP 配置在「Skill 与 MCP」页签'), async () => {
+test(acc.case('D-344', '设置页签整页自动存，谁能用一起存；整段 MCP JSON 在「能力 → MCP」的「编辑 JSON」里'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const emp = await createEmployee(me.token, space.id);
@@ -742,14 +744,51 @@ test(acc.case('D-344', '设置页签整页自动存，谁能用一起存；MCP �
   assert.equal(saved.name, name);
   await seen(page.getByRole('status').getByText('已保存', { exact: true }), '存好后页顶没有「已保存」');
 
-  await press(page.getByRole('tab', { name: 'Skill 与 MCP', exact: true }));
-  const mcp = page.getByRole('region', { name: 'MCP 配置', exact: true });
+  await press(page.getByRole('tab', { name: '能力', exact: true }));
+  await press(page.getByRole('tab', { name: 'MCP', exact: true }));
+  assert.equal(await page.getByRole('textbox', { name: 'MCP 配置', exact: true }).count(), 0, 'MCP 页上还直接摊着整段 JSON 输入框');
+  await press(page.getByRole('button', { name: '编辑 JSON', exact: true }));
+  const mcp = page.getByRole('dialog', { name: 'MCP 配置' });
   await mcp.getByRole('textbox', { name: 'MCP 配置', exact: true }).fill('{"mcpServers":{}}');
   await press(mcp.getByRole('button', { name: '保存', exact: true }));
+  await mcp.waitFor({ state: 'hidden' });
   await waitFor(
     async () => JSON.stringify((await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token })).mcp_config) === '{"mcpServers":{}}',
     'MCP 配置没有保存到服务端',
   );
+});
+
+test(acc.case('D-2005', '详情顶部页签是概览 / 工作 / 能力 / 工位 / 设置，能力和设置各有左侧小导航，Skill / MCP 卡片不带说明'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const emp = await createEmployee(me.token, space.id);
+
+  await openDetail(space, emp);
+  const top = page.locator('nav[role="tablist"]', { has: page.getByRole('tab', { name: '概览', exact: true }) });
+  const sub = page.locator('nav[role="tablist"][aria-orientation="vertical"]');
+  const names = async (loc) => (await loc.getByRole('tab').allInnerTexts()).map((t) => t.trim());
+  assert.deepEqual(await names(top), ['概览', '工作', '能力', '工位', '设置'], '顶部页签不对');
+
+  await press(top.getByRole('tab', { name: '能力', exact: true }));
+  assert.deepEqual(await names(sub), ['指令', 'Skill', 'MCP'], '「能力」的小导航不对');
+  assert.equal(await sub.getByRole('tab', { name: '指令', exact: true }).getAttribute('aria-selected'), 'true', '点「能力」没有停在「指令」');
+
+  await press(sub.getByRole('tab', { name: 'Skill', exact: true }));
+  await seen(page.getByRole('region', { name: '团队空间 Skill', exact: true }), '没有「团队空间 Skill」卡片');
+  await seen(page.getByRole('region', { name: '工位自带的 Skill', exact: true }), '没有「工位自带的 Skill」卡片');
+  assert.equal(await page.getByText(/暂时不用可以停用|工位里本来就有的 Skill/).count(), 0, 'Skill 卡片上还有说明');
+
+  await press(sub.getByRole('tab', { name: 'MCP', exact: true }));
+  for (const card of ['MCP Server', '团队空间 MCP Server', '工位自带']) {
+    await seen(page.getByRole('region', { name: card, exact: true }), `没有「${card}」卡片`);
+  }
+  assert.equal(await page.getByText(/可能含令牌|分配给它后可以单独停用|只读；和上面同名/).count(), 0, 'MCP 卡片上还有说明');
+  assert.equal(await page.getByRole('textbox', { name: 'MCP 配置', exact: true }).count(), 0, 'MCP 页上还摊着整段 JSON 输入框');
+  await seen(page.getByRole('button', { name: '编辑 JSON', exact: true }), 'MCP 页没有「编辑 JSON」');
+
+  await press(top.getByRole('tab', { name: '设置', exact: true }));
+  assert.deepEqual(await names(sub), ['常规', '环境变量', 'SSH 主机', '改动记录'], '「设置」的小导航不对');
+  assert.equal(await sub.getByRole('tab', { name: '常规', exact: true }).getAttribute('aria-selected'), 'true', '点「设置」没有停在「常规」');
 });
 
 test(acc.case('D-462', '已归档的数字员工能删除：确认框写着将释放多少磁盘，删掉后「已归档」里也没有'), async () => {
@@ -1417,7 +1456,8 @@ test(acc.case('D-1527', '选 Skill 的两处列表：新建表单和「添加 Sk
 
   const emp = await createEmployee(me.token, space.id);
   await openDetail(space, emp);
-  await press(page.getByRole('tab', { name: 'Skill 与 MCP', exact: true }));
+  await press(page.getByRole('tab', { name: '能力', exact: true }));
+  await press(page.getByRole('tab', { name: 'Skill', exact: true }));
   await press(page.getByRole('button', { name: '添加 Skill', exact: true }).first());
   const dialog = page.getByRole('dialog', { name: '添加 Skill' });
   await dialog.getByRole('textbox', { name: '搜索 skill…', exact: true }).fill(wordA);
@@ -1454,7 +1494,7 @@ test(acc.case('D-1528', '运行页签：每行一出现就带任务编号和标�
   page.on('request', onRequest);
   try {
     await openDetail(space, emp);
-    await press(page.getByRole('tab', { name: '运行', exact: true }));
+    await press(page.getByRole('button', { name: /^查看全部/ }));
     const tableRow = page.locator(`tr[data-run-id="${run.id}"]`);
     await seen(tableRow, '「运行」页签没有这条运行', 15_000);
     const text = await tableRow.innerText();
@@ -1492,7 +1532,7 @@ test(acc.case('D-1529', '执行记录：搜索只剩命中的步骤，类型过�
 
   const openRecord = async () => {
     await openDetail(space, emp);
-    await press(page.getByRole('tab', { name: '运行', exact: true }));
+    await press(page.getByRole('button', { name: /^查看全部/ }));
     await press(page.locator(`tr[data-run-id="${run.id}"]`).getByRole('button', { name: '查看记录' }));
     const dialog = page.getByRole('dialog', { name: /执行记录/ });
     await seen(dialog, '没有打开执行记录');

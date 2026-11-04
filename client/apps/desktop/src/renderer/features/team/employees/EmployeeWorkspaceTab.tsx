@@ -370,10 +370,6 @@ function recordEvent(employeeId: string, action: 'dir' | 'terminal', location: L
   });
 }
 
-function locationLabel(location: Location): string {
-  return 'workspace' in location ? location.workspace : `${location.ssh.host}:${location.ssh.dir}`;
-}
-
 function WorkspaceBody({
   employeeId,
   entry,
@@ -416,14 +412,10 @@ function WorkspaceBody({
 
   return (
     <div className="flex min-w-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--border-default)] px-3 py-1.5 text-12">
-        <span className="min-w-0 truncate font-medium text-[var(--text-primary)]" title={`${title} · ${locationLabel(location)}`}>
-          {title}
-          <span className="ml-2 font-normal text-[var(--text-tertiary)]">{locationLabel(location)}</span>
-        </span>
-        {entry?.ssh && entry.scratch && (
+      {/* 左栏已经标明选的是哪个任务 / 对话 / 主机，这里不再重复标题和路径，只在 SSH 项目上放「远程 / 临时」切换 */}
+      {entry?.ssh && entry.scratch && (
+        <div className="flex justify-end border-b border-[var(--border-default)] px-3 py-1.5">
           <SegmentedControl<Side>
-            className="ml-auto"
             value={side}
             onValueChange={onSide}
             aria-label={t('workspace.sideLabel')}
@@ -434,8 +426,8 @@ function WorkspaceBody({
               { value: 'scratch', label: t('workspace.scratch') },
             ]}
           />
-        )}
-      </div>
+        </div>
+      )}
       {entry?.running && (
         <p className="border-b border-[var(--border-default)] px-3 py-1.5 text-12 text-[var(--warning-fg)]">{t('workspace.runningWarning')}</p>
       )}

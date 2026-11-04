@@ -539,10 +539,15 @@ describe('EmployeeDetailPage', () => {
     expect(screen.queryByRole('menuitem', { name: /actions.archive/ })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: /actions.delete/ })).toBeNull();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
-    fireEvent.click(screen.getByRole('tab', { name: 'tabs.instructions' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.settings' }));
+    expect(screen.queryByRole('tab', { name: 'tabs.env' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'tabs.history' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.capabilities' }));
+    expect(screen.getByRole('tab', { name: 'tabs.instructions' }).getAttribute('aria-selected')).toBe('true');
     expect(screen.queryByRole('textbox', { name: 'form.instructions' })).toBeNull();
-    fireEvent.click(screen.getByRole('tab', { name: 'tabs.skills' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.mcp' }));
     expect(screen.getByText('settings.mcpRedacted')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'settings.mcpEditJson' })).toBeNull();
   });
 
   it('env values are masked and saved as a map', async () => {
@@ -554,7 +559,8 @@ describe('EmployeeDetailPage', () => {
     });
     api.put.mockResolvedValue({ env: { GITLAB_TOKEN: 'glpat-new' } });
     at('/team/s1/employees/e1');
-    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.env' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.env' }));
     const value = (await screen.findByDisplayValue('glpat-secret')) as HTMLInputElement;
     expect(value.type).toBe('password');
     const save = screen.getByRole('button', { name: 'common.save' }) as HTMLButtonElement;
@@ -674,7 +680,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
       '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
     });
     at('/team/s1/employees/e1');
-    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.runs' }));
+    fireEvent.click(await screen.findByRole('button', { name: /runs.showAll/ }));
     expect(document.querySelectorAll('tr[data-run-id]')).toHaveLength(3);
     expect(screen.getByText(/^1\.5k$/i)).toBeTruthy();
     fireEvent.click(screen.getByRole('radio', { name: /runs.filters.failed/ }));
@@ -694,7 +700,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
       '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
     });
     const router = at('/team/s1/employees/e1');
-    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.runs' }));
+    fireEvent.click(await screen.findByRole('button', { name: /runs.showAll/ }));
     expect(api.get).toHaveBeenCalledWith(expect.stringContaining('include_chats=true'));
     const chatRow = document.querySelector('tr[data-run-id="r-chat"]') as HTMLElement;
     // 窄窗口时收起的「触发方式 · tokens」在标题下一行
@@ -705,7 +711,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect(router.state.location.search).toBe('?session=c1&employee=e1');
 
     await router.navigate('/team/s1/employees/e1');
-    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.runs' }));
+    fireEvent.click(await screen.findByRole('button', { name: /runs.showAll/ }));
     const done = await waitFor(() => {
       const row = document.querySelector('tr[data-run-id="r-done"]') as HTMLElement;
       within(row).getByText('演示 sleep');
@@ -725,7 +731,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
       '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
     });
     at('/team/s1/employees/e1');
-    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.runs' }));
+    fireEvent.click(await screen.findByRole('button', { name: /runs.showAll/ }));
     const row = document.querySelector('tr[data-run-id="r-done"]') as HTMLElement;
     expect(row.tabIndex).toBe(0);
     fireEvent.keyDown(row, { key: 'Enter' });
@@ -761,7 +767,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
     });
     api.patch.mockResolvedValue(emp({ instructions: '第一行\n第二行' }));
     at('/team/s1/employees/e1');
-    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.instructions' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.capabilities' }));
     const box = screen.getByRole('textbox', { name: 'form.instructions' });
     const save = screen.getByRole('button', { name: 'common.save' }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
@@ -903,7 +909,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect(api.patch.mock.calls[0][1]).not.toHaveProperty('allow_manage_employees');
   });
 
-  it('MCP config lives on the Skills & MCP tab with its own save', async () => {
+  it('the whole MCP JSON opens from 「能力 → MCP」 and saves on its own', async () => {
     routes({
       '/team/v1/employees/e1/skills': [],
       '/team/v1/employees/e1/local-skills': [],
@@ -916,8 +922,11 @@ describe('EmployeeDetailPage · runs and actions', () => {
     at('/team/s1/employees/e1');
     fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
     expect(screen.queryByRole('textbox', { name: 'settings.mcp' })).toBeNull();
-    fireEvent.click(screen.getByRole('tab', { name: 'tabs.skills' }));
-    const card = screen.getByRole('region', { name: 'settings.mcp' });
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.capabilities' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.mcp' }));
+    expect(screen.queryByRole('textbox', { name: 'settings.mcp' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'settings.mcpEditJson' }));
+    const card = await screen.findByRole('dialog');
     const save = within(card).getByRole('button', { name: 'common.save' }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     const box = within(card).getByRole('textbox', { name: 'settings.mcp' });
@@ -928,6 +937,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
     fireEvent.change(box, { target: { value: '{"mcpServers":{}}' } });
     fireEvent.click(save);
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/employees/e1', { mcp_config: { mcpServers: {} } }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('an archived employee says so under the header and restores from there', async () => {
@@ -1037,7 +1047,8 @@ describe('EmployeeDetailPage · runs and actions', () => {
       '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
     });
     at('/team/s1/employees/e1');
-    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.history' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.history' }));
     const env = await screen.findByText('revisions.envRead');
     expect(env.closest('[data-revision-action="env_read"]')?.textContent).toContain('GITLAB_TOKEN');
     const model = document.querySelector('[data-revision-field="model"]') as HTMLElement;
@@ -1067,7 +1078,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
       return answers.shift()!;
     };
     at('/team/s1/employees/e1');
-    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.instructions' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.capabilities' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'form.instructions' }), { target: { value: '改了没存' } });
     // 主按钮「继续编辑」：留在指令页，改动还在
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.overview' }));
@@ -1079,7 +1090,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect(asked).toHaveLength(2);
     // 没改动时不问
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.settings' }));
-    fireEvent.click(screen.getByRole('tab', { name: 'tabs.runs' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.history' }));
     expect(asked).toHaveLength(2);
   });
 });

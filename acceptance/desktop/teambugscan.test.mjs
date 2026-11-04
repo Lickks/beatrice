@@ -359,7 +359,7 @@ test(acc.case('D-1909', '员工「指令」里打了字不保存，期间接口�
   const space = await createSpace();
   const emp = await createEmployee(space, { instructions: 'acc 原指令' });
   await go(page, `#/team/${space.id}/employees/${emp.id}`);
-  await press(page.getByRole('tab', { name: '指令', exact: true }));
+  await press(page.getByRole('tab', { name: '能力', exact: true }));
   const box = page.getByRole('textbox', { name: '指令', exact: true });
   await box.waitFor();
   const typed = 'acc 刚打还没保存的指令';

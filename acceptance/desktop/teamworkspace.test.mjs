@@ -167,6 +167,7 @@ async function registerTarget(emp) {
 }
 
 async function revisionTexts() {
+  await press(page.getByRole('tab', { name: '设置', exact: true }));
   await press(page.getByRole('tab', { name: '改动记录', exact: true }));
   const rows = page.locator('[data-revision-action^="workspace_"]');
   await rows.first().waitFor({ timeout: 15_000 });

@@ -1,9 +1,10 @@
 /**
- * 数字员工详情「Skills 与 MCP」页签的 Skills 部分（照 Multica agents/components/tabs/skills-tab + skill-add-dialog）：
+ * 数字员工详情「能力 → Skill」（照 Multica agents/components/tabs/skills-tab + skill-add-dialog）：
  * 已挂的团队空间 skill 与启用开关、卸载；「添加 Skill」从团队空间里挑没挂的。
  * 下面是它工位里自带的 skill（~/.claude/skills、~/.codex/skills、~/.agents/skills），可以对这个数字员工停用。
  * 能不能改看 `canManage`（数字员工所有者、空间 owner/admin，即员工视图的 can_manage）；改动从下一次运行生效。
- * 两块各是一张 Solo 设置页那种卡片：标题行右边放「添加」，列表在卡片里。
+ * 两块各是一张 Solo 设置页那种卡片：只有标题，右边放「添加」，列表在卡片里；不写说明（照 Multica：没人读完一段话再去按按钮），
+ * 「从下一次运行生效」在页面底部只写一次。
  *
  *   <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} canManage={employee.can_manage} />
  */
@@ -20,6 +21,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { teamPath } from '../nav';
@@ -58,7 +60,7 @@ export function EmployeeSkillsTab({ spaceId, employeeId, canManage }: {
   return (
     <div className="flex flex-col gap-5">
       <section className={SETTINGS_CARD_CLASS} aria-label={t('employeeTab.title')}>
-        <CardHead title={t('employeeTab.title')} hint={t('employeeTab.intro')}>
+        <CardHead title={t('employeeTab.title')}>
           {canManage && (
             <Button size="sm" variant="secondary" compact onClick={() => setAdding(true)}>
               <Plus size={14} />
@@ -90,11 +92,9 @@ export function EmployeeSkillsTab({ spaceId, employeeId, canManage }: {
             ))}
           </ul>
         )}
-        {skills.length > 0 && (
-          <p className="border-t border-[var(--settings-theme-card-border)] px-4 py-2 text-12 text-[var(--text-secondary)]">{t('detail.nextRun')}</p>
-        )}
       </section>
       <LocalSkills spaceId={spaceId} employeeId={employeeId} canManage={canManage} />
+      {canManage && <p className="text-12 text-[var(--text-secondary)]">{t('detail.nextRun')}</p>}
       {adding && (
         <AddSkillsDialog spaceId={spaceId} attached={new Set(skills.map((s) => s.id))} onClose={() => setAdding(false)}
           onAdd={(ids) => call(() => teamApi.post<EmployeeSkill[]>(`${base}/add`, { skill_ids: ids }))} />
@@ -105,12 +105,12 @@ export function EmployeeSkillsTab({ spaceId, employeeId, canManage }: {
 
 const LIST_CLASS = 'divide-y divide-[var(--settings-theme-card-border)] border-t border-[var(--settings-theme-card-border)]';
 
-export function CardHead({ title, hint, children }: { title: string; hint: string; children?: ReactNode }) {
+export function CardHead({ title, hint, children }: { title: string; hint?: string; children?: ReactNode }) {
   return (
-    <div className="flex items-start gap-3 px-4 pb-3 pt-3.5">
+    <div className={cn('flex gap-3 px-4 pb-3 pt-3.5', hint ? 'items-start' : 'items-center')}>
       <div className="min-w-0 flex-1">
         <h2 className="text-14 font-medium text-[var(--settings-section-title)]">{title}</h2>
-        <p className="text-12 leading-[1.4] text-[var(--text-secondary)]">{hint}</p>
+        {hint && <p className="text-12 leading-[1.4] text-[var(--text-secondary)]">{hint}</p>}
       </div>
       {children}
     </div>
@@ -134,7 +134,7 @@ function LocalSkills({ spaceId, employeeId, canManage }: { spaceId: string; empl
   };
   return (
     <section className={SETTINGS_CARD_CLASS} aria-label={t('employeeTab.localTitle')}>
-      <CardHead title={t('employeeTab.localTitle')} hint={t('employeeTab.localIntro')} />
+      <CardHead title={t('employeeTab.localTitle')} />
       {error ? (
         <p className="px-4 pb-3.5 text-12 text-[var(--error-fg)]" role="alert">{skillErrorText(t, error)}</p>
       ) : !loading && rows.length === 0 ? (

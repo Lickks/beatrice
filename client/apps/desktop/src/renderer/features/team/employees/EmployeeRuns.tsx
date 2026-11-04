@@ -262,21 +262,16 @@ export function RunsOverview({
         {active.length ? list(active, true) : <EmptyLine>{loaded ? t('runs.nowEmpty') : t('common.loading')}</EmptyLine>}
       </RunCard>
       <RunCard title={t('runs.recent')}>
-        {recent.length ? (
-          <>
-            {list(recent)}
-            {done.length > recent.length && (
-              <button
-                type="button"
-                onClick={onShowAll}
-                className="w-full border-t border-[var(--settings-theme-card-border)] px-4 py-2 text-left text-12 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-              >
-                {t('runs.showAll', { count: done.length })}
-              </button>
-            )}
-          </>
-        ) : (
-          <EmptyLine>{loaded ? t('runs.recentEmpty') : t('common.loading')}</EmptyLine>
+        {recent.length ? list(recent) : <EmptyLine>{loaded ? t('runs.recentEmpty') : t('common.loading')}</EmptyLine>}
+        {/* 完整列表（带筛选、用量、时长）只从这里进：有运行（含进行中的）就留着入口 */}
+        {runs.length > 0 && (
+          <button
+            type="button"
+            onClick={onShowAll}
+            className="w-full border-t border-[var(--settings-theme-card-border)] px-4 py-2 text-left text-12 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+          >
+            {t('runs.showAll', { count: runs.length })}
+          </button>
         )}
       </RunCard>
     </>

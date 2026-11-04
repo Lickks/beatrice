@@ -79,7 +79,8 @@ async function waitFor(pred, label, timeout = 15_000) {
 
 async function openMcpTab(space, emp) {
   await go(page, `#/team/${space.id}/employees/${emp.id}`);
-  await press(page.getByRole('tab', { name: 'Skill 与 MCP', exact: true }));
+  await press(page.getByRole('tab', { name: '能力', exact: true }));
+  await press(page.getByRole('tab', { name: 'MCP', exact: true }));
   await page.getByRole('region', { name: 'MCP Server', exact: true }).waitFor();
 }
 
@@ -168,8 +169,10 @@ test(acc.case('D-871', '数字员工自己的 MCP 按条添加、编辑、重命
   await press(card.getByRole('button', { name: `删除 ${renamed}`, exact: true }));
   await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
   await waitFor(async () => !(renamed in (await config())), '服务端还有这一条');
-  const json = page.getByRole('region', { name: 'MCP 配置', exact: true });
-  await seen(json.getByRole('textbox', { name: 'MCP 配置', exact: true }), '下面没有整段 JSON 的「MCP 配置」输入框');
+  await press(card.getByRole('button', { name: '编辑 JSON', exact: true }));
+  const json = page.getByRole('dialog', { name: 'MCP 配置' });
+  await seen(json.getByRole('textbox', { name: 'MCP 配置', exact: true }), '「编辑 JSON」没有打开整段 JSON 的「MCP 配置」');
+  await page.keyboard.press('Escape');
 });
 
 test(acc.case('D-872', '把空间库的 MCP 分配给数字员工、启停、移除；工位自带卡片'), async () => {

@@ -165,7 +165,6 @@
     "createdOn": "创建于"
   },
   "employeeTab": {
-    "intro": "这名数字员工使用的团队空间 Skill。暂时不用可以停用，不必卸载。",
     "add": "添加 Skill",
     "addTitle": "添加 Skill",
     "addSubmit": "添加（{{count}}）",
@@ -176,7 +175,6 @@
     "enabled": "启用 {{name}}",
     "remove": "卸载 {{name}}",
     "localTitle": "工位自带的 Skill",
-    "localIntro": "这个数字员工工位里本来就有的 Skill（~/.claude/skills、~/.codex/skills、~/.agents/skills）。关掉后从下一次运行起对它隐藏。",
     "localEmpty": "工位里没有自带的 Skill",
     "localEnabled": "启用 {{name}}",
     "title": "团队空间 Skill"

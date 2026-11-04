@@ -1,11 +1,12 @@
 /**
  * 数字员工详情（照 Multica agent-detail-page）：标题区左边头像、名字 + 带底色的工作状态（运行中 n / 并发上限）、描述、
  * 元信息一行（引擎 · 模型 · 谁能用 · 所有者 · 更新时间），右边「对话」+ 实心「分配任务」+「⋯」（编辑 / 复制 / 转交所有者 / 归档）；
- * 页签（概览、工作、运行、指令、Skills 与 MCP、环境变量、SSH 主机、设置、改动记录）撑满详情页宽度；「工作」照 Multica ActorIssuesPanel：
+ * 顶部页签照 Multica agent-overview-pane：概览、工作、能力、工位、设置；「能力」（指令 / Skill / MCP）和「设置」（常规 / 环境变量 / SSH 主机 /
+ * 改动记录）里左侧再一列小导航。概览里「查看全部」就地换成完整运行列表（带筛选）。「工作」照 Multica ActorIssuesPanel：
  * 「已分配 / 已创建」两档，下面是任务页同一个列表（只有列表视图，按负责人 / 创建者定死这名员工）；右侧属性栏只放标题区没有的字段、可以收起，
- * 下面照 Multica Agent 卡列出挂了几个 Skill、叫什么，点了去「Skills 与 MCP」页签。
+ * 下面照 Multica Agent 卡列出挂了几个 Skill、叫什么，点了去「能力 → Skill」。
  * 已归档时标题区下面一条横幅说明归档意味着什么，右侧「恢复」。
- * 指令、MCP、设置有没保存的修改时，切页签或离开页面先问：主按钮（Ctrl+Enter）是「继续编辑」，「放弃修改」是次要按钮。按 can_manage 控制可编辑。
+ * 指令、设置有没保存的修改时，切页签或离开页面先问：主按钮（Ctrl+Enter）是「继续编辑」，「放弃修改」是次要按钮。按 can_manage 控制可编辑。
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
@@ -32,7 +33,7 @@ import { ZoomableAvatar } from '@/components/avatar/ZoomableAvatar';
 import { AccessBadge, EmployeeMenu, WorkloadBadge, useEmployeeActions } from '../employees/EmployeeBits';
 import { RevisionsTab } from '../employees/EmployeeRevisions';
 import { RunsOverview, RunsTab } from '../employees/EmployeeRuns';
-import { EnvTab, InstructionsTab, McpCard, SettingsTab, SshTab, StartersCard, TAB_BODY, type DetailTab } from '../employees/EmployeeTabs';
+import { EnvTab, InstructionsTab, SettingsTab, SshTab, StartersCard, TAB_BODY, type DetailTab } from '../employees/EmployeeTabs';
 import { ENGINE_LABEL, employeeApi, workloadOf, type EmployeeRun, type SpaceMember, type TeamEmployee } from '../employees/types';
 import { useSpaceMembers } from '../employees/useEmployees';
 import { teamQueryClient } from '../query/client';
@@ -98,6 +99,20 @@ function useDiscardGuard(dirty: boolean) {
 
 const NO_RUNS: EmployeeRun[] = [];
 
+type Section = 'overview' | 'work' | 'capabilities' | 'workspace' | 'settings';
+
+/** 顶部页签下的各页；只有一页的页签没有左侧小导航。工位、环境变量、SSH 主机只给能管它的人 */
+function sectionViews(section: Section, manage: boolean): DetailTab[] {
+  if (section === 'capabilities') return ['instructions', 'skills', 'mcp'];
+  if (section === 'settings') return manage ? ['general', 'env', 'ssh', 'history'] : ['general', 'history'];
+  return [section];
+}
+
+const sectionOf = (view: DetailTab): Section =>
+  view === 'instructions' || view === 'skills' || view === 'mcp' ? 'capabilities'
+    : view === 'general' || view === 'env' || view === 'ssh' || view === 'history' ? 'settings'
+      : view;
+
 function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const { t, i18n } = useTranslation('teamEmployees');
   const { employeeId = '' } = useParams<{ employeeId: string }>();
@@ -121,9 +136,10 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   // `?tab=settings`：失败卡片「换模型分组」直接打开设置页签
   const [params] = useSearchParams();
   // `?tab=workspace&run=<id>`：运行记录上的「打开工位」直接定位到那次运行的目录
-  const landingTab: DetailTab = params.get('tab') === 'settings' ? 'settings' : params.get('tab') === 'workspace' ? 'workspace' : 'overview';
+  const landingTab: DetailTab = params.get('tab') === 'settings' ? 'general' : params.get('tab') === 'workspace' ? 'workspace' : 'overview';
   const focusRun = params.get('run');
   const [tab, setTab] = useState<DetailTab>(landingTab);
+  const [allRuns, setAllRuns] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const [transferring, setTransferring] = useState(false);
@@ -140,6 +156,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const back = () => navigate(teamPath(spaceId, 'employees'));
   const crumb = (leaf?: ReactNode) => <TeamBreadcrumb segments={[{ label: t('title'), to: teamPath(spaceId, 'employees') }]} leaf={leaf} />;
   const switchTab = (next: DetailTab) => {
+    setAllRuns(false);
     if (next === tab) return;
     const go = () => {
       setDirty(false);
@@ -182,10 +199,13 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const manage = Boolean(employee.can_manage);
   const archived = Boolean(employee.archived_at);
   const invocable = Boolean(employee.can_invoke) && !archived;
-  const tabs: DetailTab[] = ['overview', 'work', 'runs', 'instructions', 'skills', ...(manage ? (['workspace', 'env', 'ssh'] as DetailTab[]) : []), 'settings', 'history'];
+  const sections: Section[] = ['overview', 'work', 'capabilities', ...(manage ? (['workspace'] as Section[]) : []), 'settings'];
   const updated = new Date(employee.updated_at);
-  // 地址里的 ?tab= 不在可见页签里（非管理员的 workspace）时显示概览
-  const current: DetailTab = tabs.includes(tab) ? tab : 'overview';
+  // 地址里的 ?tab= 不在可见页里（非管理员的 workspace）时显示概览
+  const visible = sections.flatMap((s) => sectionViews(s, manage));
+  const current: DetailTab = visible.includes(tab) ? tab : 'overview';
+  const section = sectionOf(current);
+  const subViews = sectionViews(section, manage);
 
   return (
     <TeamPage
@@ -268,7 +288,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
             employee={employee}
             actions={actions}
             workload={workloadOf(runs, employee.id)}
-            onEdit={() => switchTab('settings')}
+            onEdit={() => switchTab('general')}
             onTransfer={() => setTransferring(true)}
           />
         </div>
@@ -285,42 +305,66 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
         </div>
       )}
       <nav role="tablist" className="mt-4 flex gap-1 overflow-x-auto border-b border-[var(--border-default)] px-6">
-        {tabs.map((id) => (
+        {sections.map((id) => (
           <button
             key={id}
             type="button"
             role="tab"
-            aria-selected={current === id}
-            onClick={() => switchTab(id)}
+            aria-selected={section === id}
+            onClick={() => switchTab(sectionViews(id, manage)[0])}
             className={cn(
               '-mb-px shrink-0 border-b-2 px-2.5 py-2 text-sm text-[var(--text-secondary)]',
-              current === id ? 'border-[var(--text-primary)] font-medium text-[var(--text-primary)]' : 'border-transparent hover:text-[var(--text-primary)]',
+              section === id ? 'border-[var(--text-primary)] font-medium text-[var(--text-primary)]' : 'border-transparent hover:text-[var(--text-primary)]',
             )}
           >
             {t(`tabs.${id}`)}
           </button>
         ))}
       </nav>
-      <div className="px-6 py-5">
-        <div className={TAB_BODY}>
-          {current === 'overview' && (
+      <div className="flex flex-col gap-4 px-6 py-5 md:flex-row md:gap-6">
+        {subViews.length > 1 && (
+          <nav role="tablist" aria-orientation="vertical" aria-label={t(`tabs.${section}`)}
+            className="flex shrink-0 gap-1 overflow-x-auto md:w-40 md:flex-col">
+            {subViews.map((id) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={current === id}
+                onClick={() => switchTab(id)}
+                className={cn(
+                  'flex h-8 shrink-0 items-center rounded-md px-2.5 text-left text-13',
+                  current === id
+                    ? 'bg-[var(--settings-menu-bg-selected)] font-medium text-[var(--text-primary)]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--settings-menu-bg-hover)] hover:text-[var(--text-primary)]',
+                )}
+              >
+                {t(`tabs.${id}`)}
+              </button>
+            ))}
+          </nav>
+        )}
+        <div className={cn(TAB_BODY, 'min-w-0')}>
+          {current === 'overview' && !allRuns && (
             <>
-              <RunsOverview runs={runs} loaded={runsLoaded} spaceId={spaceId} onOpen={setTranscript} onShowAll={() => setTab('runs')} />
+              <RunsOverview runs={runs} loaded={runsLoaded} spaceId={spaceId} onOpen={setTranscript} onShowAll={() => setAllRuns(true)} />
               <StartersCard employee={employee} />
               <EmployeeUsageCard employeeId={employee.id} />
             </>
           )}
-          {current === 'work' && <WorkTab spaceId={spaceId} employeeId={employee.id} />}
-          {current === 'runs' && <RunsTab runs={runs} loaded={runsLoaded} spaceId={spaceId} onOpen={setTranscript} />}
-          {current === 'instructions' && <InstructionsTab employee={employee} onSaved={setEmployee} onDirtyChange={setDirty} />}
-          {current === 'skills' && (
+          {current === 'overview' && allRuns && (
             <>
-              <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} canManage={manage} />
-              <EmployeeMcpTab employee={employee} onSaved={setEmployee} />
-              {/* 看不到配置的人在上面的卡片里已经看到「已配置」，整段 JSON 的高级入口不再重复一遍 */}
-              {employee.mcp_config !== null && <McpCard employee={employee} onSaved={setEmployee} onDirtyChange={setDirty} />}
+              <button type="button" onClick={() => setAllRuns(false)}
+                className="self-start text-13 text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                ← {t('runs.backToOverview')}
+              </button>
+              <RunsTab runs={runs} loaded={runsLoaded} spaceId={spaceId} onOpen={setTranscript} />
             </>
           )}
+          {current === 'work' && <WorkTab spaceId={spaceId} employeeId={employee.id} />}
+          {current === 'instructions' && <InstructionsTab employee={employee} onSaved={setEmployee} onDirtyChange={setDirty} />}
+          {current === 'skills' && <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} canManage={manage} />}
+          {current === 'mcp' && <EmployeeMcpTab employee={employee} onSaved={setEmployee} />}
           {current === 'workspace' && manage && (
             <Suspense fallback={null}>
               <EmployeeWorkspaceTab employee={employee} runId={focusRun} />
@@ -329,7 +373,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
           {current === 'env' && manage && <EnvTab employee={employee} />}
           {current === 'ssh' && manage && <SshTab employee={employee} />}
           {current === 'history' && <RevisionsTab employeeId={employee.id} spaceId={spaceId} />}
-          {current === 'settings' && <SettingsTab employee={employee} members={members} onSaved={setEmployee} onDirtyChange={setDirty} />}
+          {current === 'general' && <SettingsTab employee={employee} members={members} onSaved={setEmployee} onDirtyChange={setDirty} />}
         </div>
       </div>
 

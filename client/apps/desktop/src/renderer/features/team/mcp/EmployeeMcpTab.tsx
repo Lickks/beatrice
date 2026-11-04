@@ -1,15 +1,15 @@
 /**
- * 数字员工详情「Skill 与 MCP」页签的 MCP 部分（照 Multica agents/components/tabs/mcp-config-tab.tsx），三张卡片：
+ * 数字员工详情「能力 → MCP」（照 Multica agents/components/tabs/mcp-config-tab.tsx），三张卡片，只有标题不写说明：
  *
- * 1. 它自己的 MCP server：一行一条，重命名 / 编辑配置（弹窗，可视化或 JSON）/ 删除，「添加 MCP Server」。存在
- *    `mcp_config` 里，可能含令牌，只有能管它的人看得到（别人看到「已配置」）
+ * 1. 它自己的 MCP server：一行一条，重命名 / 编辑配置（弹窗，可视化或 JSON）/ 删除，「添加 MCP Server」；「编辑 JSON」
+ *    打开整段 JSON（EmployeeTabs 的 McpJsonDialog）。存在 `mcp_config` 里，可能含令牌，只有能管它的人看得到（别人看到「已配置」）
  * 2. 团队空间 MCP Server：从空间库分配给它，按它启停（停用保留分配）、移除；配置在空间设置里，这里看不到
  * 3. 工位自带：它工位用户级配置里已有的 MCP（Claude `.claude.json`、Codex `config.toml`），只读；
  *    和上面两类同名的标「已覆盖」（派发时上面两类的同名条目替掉它）
  *
- * 改动都立即保存，从下一次运行生效。整段 JSON 的「MCP 配置」卡片（EmployeeTabs 的 McpCard）留在下面作高级入口。
+ * 改动都立即保存，从下一次运行生效，这句在页面底部只写一次。
  */
-import { Pencil, Plus, RefreshCw, Settings2, Trash2, X } from 'lucide-react';
+import { Braces, Pencil, Plus, RefreshCw, Settings2, Trash2, X } from 'lucide-react';
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -28,6 +28,7 @@ import { toast } from '@/lib/toast';
 
 import { TeamTip } from '../components/TeamTip';
 import { employeeError } from '../employees/EmployeeForm';
+import { McpJsonDialog } from '../employees/EmployeeTabs';
 import { employeeApi, type TeamEmployee } from '../employees/types';
 import { CardHead } from '../skills/EmployeeSkillsTab';
 import { mcpAssignedOptions, mcpLibraryOptions, mcpLocalOptions } from '../query/pageQueries';
@@ -138,6 +139,7 @@ export function RowActions({ name, configureLabel, onRename, onConfigure, onRemo
 }
 
 export function EmployeeMcpTab({ employee, onSaved }: { employee: TeamEmployee; onSaved: (e: TeamEmployee) => void }) {
+  const { t } = useTranslation('teamEmployees');
   const editable = Boolean(employee.can_manage) && !employee.archived_at;
   const own = useMemo(() => listOwnMcpServers(employee.mcp_config), [employee.mcp_config]);
   const assigned = useTeamQuery<LibraryMcpServer[]>(mcpAssignedOptions(employee.space_id, employee.id), []);
@@ -151,6 +153,7 @@ export function EmployeeMcpTab({ employee, onSaved }: { employee: TeamEmployee; 
       <SpaceServers employee={employee} rows={assignedRows} editable={editable} ownNames={new Set(own.map((s) => s.name))}
         loading={assigned.loading} error={assigned.loadError} setRows={assigned.setData} refresh={assigned.refresh} />
       <LocalServers spaceId={employee.space_id} employeeId={employee.id} effective={effective} />
+      {editable && <p className="text-12 text-[var(--text-secondary)]">{t('mcp.nextRun')}</p>}
     </div>
   );
 }
@@ -166,6 +169,7 @@ function OwnServers({ employee, servers, editable, onSaved }: {
   const [editing, setEditing] = useState<OwnMcpServer | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [jsonOpen, setJsonOpen] = useState(false);
   const names = useMemo(() => new Set(servers.map((s) => s.name)), [servers]);
   const redacted = employee.mcp_config === null;
 
@@ -190,7 +194,13 @@ function OwnServers({ employee, servers, editable, onSaved }: {
 
   return (
     <section className={SETTINGS_CARD_CLASS} aria-label={t('mcp.own.title')}>
-      <CardHead title={t('mcp.own.title')} hint={t('mcp.own.hint')}>
+      <CardHead title={t('mcp.own.title')}>
+        {!redacted && (
+          <Button size="sm" variant="secondary" tone="quiet" compact onClick={() => setJsonOpen(true)}>
+            <Braces size={13} />
+            {t('settings.mcpEditJson')}
+          </Button>
+        )}
         {editable && !redacted && (
           <Button size="sm" variant="secondary" compact onClick={() => { setRenaming(null); setEditing(null); setDialogOpen(true); }}>
             <Plus size={14} />
@@ -228,9 +238,7 @@ function OwnServers({ employee, servers, editable, onSaved }: {
           ))}
         </ul>
       )}
-      {(servers.length > 0 || editable) && !redacted && (
-        <p className="border-t border-[var(--settings-theme-card-border)] px-4 py-2 text-12 text-[var(--text-secondary)]">{t('mcp.nextRun')}</p>
-      )}
+      <McpJsonDialog employee={employee} open={jsonOpen} onOpenChange={setJsonOpen} onSaved={onSaved} />
       <McpServerDialog open={dialogOpen} server={editing} existingNames={names} hideNameWhenEditing onOpenChange={setDialogOpen}
         onSave={(name, config) => save(upsertOwnMcpServer(employee.mcp_config, editing, name, config),
           editing ? t('mcp.own.updated') : t('mcp.own.added'))} />
@@ -266,7 +274,7 @@ function SpaceServers({ employee, rows, editable, ownNames, loading, error, setR
   };
   return (
     <section className={SETTINGS_CARD_CLASS} aria-label={t('mcp.space.title')}>
-      <CardHead title={t('mcp.space.title')} hint={t('mcp.space.hint')}>
+      <CardHead title={t('mcp.space.title')}>
         {editable && available.length > 0 && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -322,7 +330,7 @@ function LocalServers({ spaceId, employeeId, effective }: { spaceId: string; emp
   const rows = Array.isArray(data) ? data : [];
   return (
     <section className={SETTINGS_CARD_CLASS} aria-label={t('mcp.local.title')}>
-      <CardHead title={t('mcp.local.title')} hint={t('mcp.local.hint')}>
+      <CardHead title={t('mcp.local.title')}>
         <Button size="sm" variant="secondary" tone="quiet" compact disabled={loading} onClick={refresh}>
           <RefreshCw size={13} />
           {t('mcp.local.refresh')}

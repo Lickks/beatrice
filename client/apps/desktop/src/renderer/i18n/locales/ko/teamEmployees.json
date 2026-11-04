@@ -167,8 +167,8 @@
     "modelHint": "Solo 새 작업과 같은 모델 카탈로그입니다.",
     "modelLoadFailed": "모델 카탈로그를 불러오지 못했습니다. 잠시 후 다시 시도하세요.",
     "skills": "Skills",
-    "skillsHint": "팀 스페이스에서 사용할 Skill을 고르세요. 만든 뒤에도 \"Skill 및 MCP\" 탭에서 변경할 수 있습니다.",
-    "skillsEmpty": "팀 스페이스에 아직 Skill이 없습니다. 만든 뒤 \"Skill 및 MCP\" 탭에서 추가할 수 있습니다.",
+    "skillsHint": "팀 스페이스에서 사용할 Skill을 고르세요. 만든 뒤에도 \"기능 → Skills\"에서 변경할 수 있습니다.",
+    "skillsEmpty": "팀 스페이스에 아직 Skill이 없습니다. 만든 뒤 \"기능 → Skills\"에서 추가할 수 있습니다.",
     "skillSearch": "skill 검색…",
     "skillNoMatch": "일치하는 skill이 없습니다.",
     "nameTaken": "이 팀 스페이스에 이미 「{{name}}」(이)라는 디지털 직원이 있습니다. 다른 이름을 쓰세요.",
@@ -177,15 +177,17 @@
   },
   "tabs": {
     "overview": "개요",
+    "work": "업무",
+    "capabilities": "기능",
     "instructions": "지시",
-    "skills": "Skills 및 MCP",
+    "skills": "Skills",
+    "mcp": "MCP",
     "workspace": "작업 공간",
+    "settings": "설정",
+    "general": "일반",
     "env": "환경 변수",
     "ssh": "SSH 호스트",
-    "settings": "설정",
-    "runs": "실행",
-    "history": "변경 기록",
-    "work": "업무"
+    "history": "변경 기록"
   },
   "detail": {
     "notFound": "이 디지털 직원이 없거나 볼 수 있는 권한이 없습니다.",
@@ -235,12 +237,13 @@
     "manageEmployeesAdminOnly": "팀 스페이스의 owner / admin만 이 스위치를 바꿀 수 있습니다.",
     "concurrencyHint": "이 한도를 넘는 실행은 대기열에서 기다립니다(1–50).",
     "mcp": "MCP 구성",
-    "mcpHint": "고급: 이 직원의 MCP 서버를 JSON 문서 하나로 직접 편집합니다(위 목록과 같은 데이터). 토큰이 포함될 수 있으며, 소유자와 팀 스페이스 owner / admin만 볼 수 있습니다.",
+    "mcpHint": "이 직원의 MCP 서버 전체를 JSON 문서 하나로 편집합니다(목록과 같은 데이터). 토큰이 포함될 수 있으며, 소유자와 팀 스페이스 owner / admin만 볼 수 있습니다.",
     "mcpRedacted": "구성됨(소유자와 팀 스페이스 owner / admin만 볼 수 있음).",
     "mcpInvalid": "MCP 구성은 JSON 객체여야 합니다.",
     "nameTaken": "이름이 중복되었습니다. 바꾸면 자동 저장됩니다",
     "needName": "이름을 비울 수 없습니다. 입력하면 자동 저장됩니다",
-    "needModel": "모델을 선택하면 자동 저장됩니다"
+    "needModel": "모델을 선택하면 자동 저장됩니다",
+    "mcpEditJson": "JSON 편집"
   },
   "transfer": {
     "title": "{{name}} 소유권 이전",
@@ -290,7 +293,8 @@
       "tokens": "Tokens",
       "time": "시간"
     },
-    "openChat": "대화 열기"
+    "openChat": "대화 열기",
+    "backToOverview": "개요로 돌아가기"
   },
   "instructions": {
     "markdownNote": "Markdown을 지원합니다."
@@ -431,7 +435,6 @@
     },
     "own": {
       "title": "MCP 서버",
-      "hint": "이 디지털 직원 전용 MCP 서버입니다. 토큰이 포함될 수 있으며, 소유자와 팀 스페이스 owner / admin만 볼 수 있습니다.",
       "empty": "아직 MCP 서버가 없습니다.",
       "added": "MCP 서버를 추가했습니다.",
       "updated": "MCP 서버를 업데이트했습니다.",
@@ -442,7 +445,6 @@
     },
     "space": {
       "title": "팀 스페이스 MCP 서버",
-      "hint": "팀 스페이스 설정에서 공유하는 MCP입니다. 할당한 뒤에는 이 직원에 대해서만 끌 수 있고, 할당은 유지됩니다.",
       "add": "팀 스페이스에서 추가",
       "added": "이 디지털 직원에게 할당됨",
       "removed": "이 디지털 직원에서 제거됨",
@@ -454,7 +456,6 @@
     },
     "local": {
       "title": "작업 공간 제공",
-      "hint": "작업 공간의 사용자 구성(Claude Code의 .claude.json, Codex의 config.toml)에 이미 있는 MCP입니다. 읽기 전용이며, 위에 같은 이름의 서버가 있으면 위쪽이 우선합니다.",
       "refresh": "새로고침",
       "failed": "작업 공간의 MCP 서버를 읽지 못했습니다. 나중에 새로고침하세요.",
       "empty": "작업 공간의 사용자 구성에 MCP 서버가 없습니다.",
@@ -463,7 +464,7 @@
     },
     "library": {
       "title": "공유 MCP 서버",
-      "intro": "팀 스페이스에서 공유하는 MCP입니다. 추가해도 어떤 디지털 직원에게도 자동 할당되지 않으며, 디지털 직원의 \"Skill 및 MCP\" 탭에서 할당합니다.",
+      "intro": "팀 스페이스에서 공유하는 MCP입니다. 추가해도 어떤 디지털 직원에게도 자동 할당되지 않으며, 디지털 직원의 \"기능 → MCP\"에서 할당합니다.",
       "writeOnly": "토큰 보호를 위해 저장된 구성은 다시 표시되지 않습니다. 변경하려면 전체 새 구성을 입력하세요. 이름만 바꾸면 구성과 할당에는 영향이 없습니다.",
       "empty": "아직 공유 MCP 서버가 없습니다.",
       "assignedCount": "디지털 직원 {{count}}명에게 할당됨",

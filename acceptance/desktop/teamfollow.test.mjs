@@ -169,6 +169,7 @@ test(acc.case('D-1814', '数字员工的环境变量页签：连点「添加变�
   const space = await createSpace();
   const emp = await createEmployee(space);
   await go(page, `#/team/${space.id}/employees/${emp.id}`);
+  await press(page.getByRole('tab', { name: '设置', exact: true }));
   await press(page.getByRole('tab', { name: '环境变量' }));
   const add = page.getByRole('button', { name: '添加变量', exact: true });
   await seen(add, '环境变量页签没有「添加变量」');

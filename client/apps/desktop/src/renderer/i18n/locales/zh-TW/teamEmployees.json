@@ -167,8 +167,8 @@
     "modelHint": "和 Solo 新建工作階段同一份模型目錄。",
     "modelLoadFailed": "模型目錄讀取失敗，稍後再試。",
     "skills": "Skill",
-    "skillsHint": "從團隊空間裡挑它要用的 Skill，建好後也能在「Skill 與 MCP」頁籤裡改。",
-    "skillsEmpty": "團隊空間裡還沒有 Skill，建好後可以在「Skill 與 MCP」頁籤新增。",
+    "skillsHint": "從團隊空間裡挑它要用的 Skill，建好後也能在「能力 → Skill」裡改。",
+    "skillsEmpty": "團隊空間裡還沒有 Skill，建好後可以在「能力 → Skill」裡新增。",
     "skillSearch": "搜尋 skill…",
     "skillNoMatch": "沒有符合的 skill。",
     "nameTaken": "這個團隊空間裡已經有叫「{{name}}」的數位員工了，換個名字吧。",
@@ -177,15 +177,17 @@
   },
   "tabs": {
     "overview": "概覽",
+    "work": "工作",
+    "capabilities": "能力",
     "instructions": "指令",
-    "skills": "Skill 與 MCP",
+    "skills": "Skill",
+    "mcp": "MCP",
     "workspace": "工位",
+    "settings": "設置",
+    "general": "一般",
     "env": "環境變量",
     "ssh": "SSH 主機",
-    "settings": "設置",
-    "runs": "執行",
-    "history": "改動記錄",
-    "work": "工作"
+    "history": "改動記錄"
   },
   "detail": {
     "notFound": "這名數字員工不存在，或你看不到它。",
@@ -235,12 +237,13 @@
     "manageEmployeesAdminOnly": "只有團隊空間的 owner / admin 能改這個開關。",
     "concurrencyHint": "超出上限的運行排隊等待（1–50）。",
     "mcp": "MCP 配置",
-    "mcpHint": "進階：直接編輯它自己的 MCP 的整段 JSON（上面逐條改的就是這一份）。可能含令牌，只有擁有者和團隊空間 owner / admin 能看到。",
+    "mcpHint": "它自己的 MCP 的整段 JSON，和清單裡逐條改的是同一份。可能含令牌，只有擁有者和團隊空間 owner / admin 能看到。",
     "mcpRedacted": "已配置（仅所有者和團隊空間 owner / admin 可见）。",
     "mcpInvalid": "MCP 配置必須是 JSON 對象。",
     "nameTaken": "名稱重複，改一下才會儲存",
     "needName": "名稱不能為空，填好後自動儲存",
-    "needModel": "選好模型後自動儲存"
+    "needModel": "選好模型後自動儲存",
+    "mcpEditJson": "編輯 JSON"
   },
   "transfer": {
     "title": "轉交 {{name}}",
@@ -290,7 +293,8 @@
       "tokens": "Token",
       "time": "時間"
     },
-    "openChat": "打開對話"
+    "openChat": "打開對話",
+    "backToOverview": "返回概覽"
   },
   "instructions": {
     "markdownNote": "支援 Markdown。"
@@ -430,7 +434,6 @@
     },
     "own": {
       "title": "MCP Server",
-      "hint": "這名數位員工自己的 MCP。可能含令牌，只有擁有者和團隊空間 owner / admin 能看到。",
       "empty": "還沒有 MCP Server。",
       "added": "已新增 MCP Server",
       "updated": "已更新 MCP Server",
@@ -441,7 +444,6 @@
     },
     "space": {
       "title": "團隊空間 MCP Server",
-      "hint": "團隊空間設定裡共享的 MCP，分配給它後可以單獨停用，停用保留分配。",
       "add": "從團隊空間新增",
       "added": "已分配給這名數位員工",
       "removed": "已從這名數位員工移除",
@@ -453,7 +455,6 @@
     },
     "local": {
       "title": "工位內建",
-      "hint": "它工位使用者層級設定裡已有的 MCP（Claude Code 的 .claude.json、Codex 的 config.toml），唯讀；和上面同名的以上面為準。",
       "refresh": "重新整理",
       "failed": "沒讀到工位裡的 MCP，請稍後重新整理。",
       "empty": "工位的使用者設定裡沒有 MCP Server。",
@@ -462,7 +463,7 @@
     },
     "library": {
       "title": "共享 MCP Server",
-      "intro": "團隊空間共享的 MCP。新增後不會給任何數位員工，要在數位員工的「Skill 與 MCP」分頁裡分配。",
+      "intro": "團隊空間共享的 MCP。新增後不會給任何數位員工，要在數位員工的「能力 → MCP」裡分配。",
       "writeOnly": "為保護令牌，設定儲存後不再顯示。要調整就填一份完整的新設定；只改名稱不影響設定和分配。",
       "empty": "還沒有共享的 MCP Server",
       "assignedCount": "已分配給 {{count}} 名數位員工",
