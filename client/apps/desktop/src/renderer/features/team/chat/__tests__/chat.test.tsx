@@ -26,6 +26,7 @@ vi.mock('@/components/ui/confirm-dialog-provider', () => ({
   useOptionalConfirmDialog: () => ({ confirm }),
 }));
 vi.mock('@/lib/toast', () => ({ toast: toasts }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({
   MarkdownRenderer: ({ content }: { content: string }) => {
     mdRenders.n += 1;
@@ -47,6 +48,7 @@ vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api'
 
 import { __test_internals as expandedBlocks } from '@/hooks/useExpandedBlockMemory';
 import { commentDrafts, draftKeys, resetCommentDraftsForTest } from '../../comments/drafts';
+import { SpaceCatalogProvider } from '../../issues/catalog';
 import { ChatPage } from '../../pages/ChatPage';
 import { issueChatLayout } from '../../pages/IssueDetailPage';
 import { IssueChatDock } from '../IssueChatDock';
@@ -76,7 +78,7 @@ class ResizeObserverStub {
 }
 
 const chat = (id: string, extra: Partial<TeamChat> = {}): TeamChat => ({
-  id, space_id: 's1', employee_id: 'e1', employee_name: 'Eve', employee_avatar: '', employee_archived: false,
+  id, space_id: 's1', employee_id: 'e1', employee_name: 'Eve', employee_archived: false,
   can_invoke: true, user_id: 'u1', title: `Chat ${id}`, project_id: null, issue_id: null, status: 'active', pinned: false,
   pinned_at: null, has_unread: false, unread_count: 0, last_message: null, created_at: '2026-10-01T00:00:00Z',
   updated_at: '2026-10-01T00:00:00Z', ...extra,
@@ -95,6 +97,13 @@ function serve(extra: Record<string, unknown>) {
     '/team/v1/spaces/s1/projects': [{ id: 'p1', title: 'Chip' }],
     '/team/v1/spaces/s1/chats?status=all': [],
     '/team/v1/spaces/s1/chats/pending': [],
+    '/team/v1/spaces/s1/statuses': [],
+    '/team/v1/spaces/s1/labels': [],
+    '/team/v1/spaces/s1/properties': [],
+    '/team/v1/spaces/s1/members': [],
+    '/team/v1/spaces/s1/squads': [],
+    '/team/v1/spaces/s1/squads?include_archived=true': [],
+    '/team/v1/spaces/s1/assignee-frequency': [],
     ...extra,
   };
   api.get.mockImplementation(async (path: string) => {
@@ -117,7 +126,7 @@ function renderAt(url: string) {
   return render(
     <MemoryRouter initialEntries={[url]}>
       <Routes>
-        <Route path="/team/:spaceId/chat" element={<><ChatPage /><Where /></>} />
+        <Route path="/team/:spaceId/chat" element={<SpaceCatalogProvider><ChatPage /><Where /></SpaceCatalogProvider>} />
         <Route path="/team/:spaceId/employees" element={<Where />} />
         <Route path="/team/:spaceId/employees/:employeeId" element={<Where />} />
       </Routes>
@@ -1322,7 +1331,7 @@ describe('IssueChatDock', () => {
         <Routes>
           <Route
             path="/team/:spaceId/issues/:issueId"
-            element={<><IssueChatDock issue={issue} drawer={drawer} maxWidth={600} onClose={() => {}} /><Where /></>}
+            element={<SpaceCatalogProvider><IssueChatDock issue={issue} drawer={drawer} maxWidth={600} onClose={() => {}} /><Where /></SpaceCatalogProvider>}
           />
           <Route path="/team/:spaceId/chat" element={<Where />} />
         </Routes>

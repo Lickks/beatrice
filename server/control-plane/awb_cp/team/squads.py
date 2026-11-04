@@ -63,22 +63,20 @@ def _member_rows(session: Session, squad: tm.TeamSquad) -> list[tm.TeamSquadMemb
     return sorted(rows, key=lambda m: not (m.member_type == ACTOR_EMPLOYEE and m.member_id == squad.leader_id))
 
 
-def _who(session: Session, member_type: str, member_id: str) -> tuple[str, str]:
+def _who(session: Session, member_type: str, member_id: str) -> str:
     if member_type == ACTOR_EMPLOYEE:
         emp = session.get(tm.TeamEmployee, member_id)
-        return (emp.name, emp.avatar) if emp else ("", "")
-    return display_name(session, member_id), ""
+        return emp.name if emp else ""
+    return display_name(session, member_id)
 
 
 def member_view(session: Session, row: tm.TeamSquadMember) -> dict[str, Any]:
-    name, avatar = _who(session, row.member_type, row.member_id)
     return {"squad_id": row.squad_id, "member_type": row.member_type, "member_id": row.member_id, "role": row.role,
-            "name": name, "avatar": avatar, "created_at": row.created_at}
+            "name": _who(session, row.member_type, row.member_id), "created_at": row.created_at}
 
 
 def squad_view(session: Session, squad: tm.TeamSquad) -> dict[str, Any]:
     members = _member_rows(session, squad)
-    leader_name, leader_avatar = _who(session, ACTOR_EMPLOYEE, squad.leader_id)
     return {
         "id": squad.id,
         "space_id": squad.space_id,
@@ -87,8 +85,7 @@ def squad_view(session: Session, squad: tm.TeamSquad) -> dict[str, Any]:
         "instructions": squad.instructions,
         "avatar": squad.avatar,
         "leader_id": squad.leader_id,
-        "leader_name": leader_name,
-        "leader_avatar": leader_avatar,
+        "leader_name": _who(session, ACTOR_EMPLOYEE, squad.leader_id),
         "creator_id": squad.creator_id,
         "creator_name": display_name(session, squad.creator_id),
         "created_at": squad.created_at,

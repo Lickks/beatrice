@@ -75,7 +75,7 @@ import { GoalDetailEmbed, IssueDetailEmbed } from '../inbox/IssueDetailEmbed';
 import { useActiveIssueIds, type IssueActivity } from '../inbox/useActiveIssueIds';
 import { useInboxList, type ArchivedFacets } from '../inbox/useInboxList';
 import { GoalStatusIcon } from '../goals/GoalBits';
-import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
+import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
 import { EMPTY_VIRTUOSO_COMPONENTS, VIRTUOSO_SEED_COUNT, VirtuosoSeed } from '../issues/virtual';
 import { useStatusLabel } from '../issues/pickers';
@@ -559,13 +559,7 @@ const BULK = [
 ] as const;
 
 export function InboxPage() {
-  const spaceId = useTeamSpaceId();
-  // 行上的状态图标取状态库的颜色（和「我的任务」同一套）
-  return (
-    <IssueCatalogProvider spaceId={spaceId}>
-      <InboxBody />
-    </IssueCatalogProvider>
-  );
+  return <InboxBody />;
 }
 
 const inboxKey = (_: number, item: InboxItem) => item.id;

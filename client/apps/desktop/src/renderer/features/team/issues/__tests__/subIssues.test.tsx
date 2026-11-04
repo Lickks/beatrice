@@ -29,6 +29,7 @@ const STATUSES = [
 vi.mock('../catalog', async (orig) => ({
   ...((await orig()) as object),
   useIssueCatalog: () => ({
+    actorAvatar: () => undefined,
     spaceId: 's1',
     statuses: STATUSES,
     labels: [],

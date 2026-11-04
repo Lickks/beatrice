@@ -44,7 +44,7 @@ import { issueDetailOptions } from '../query/issueDetail';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { SubscribeButton } from '../inbox/SubscribeButton';
 import { PreviewSequenceProvider } from '../issues/attachments';
-import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
+import { useIssueCatalog } from '../issues/catalog';
 import { CreateIssueDialog } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
 import { CommentComposer } from '../issues/detail/CommentComposer';
@@ -710,11 +710,8 @@ export function IssueDetailPage({
   back,
   highlightCommentId,
 }: { extraActions?: ReactNode; onDone?: () => void; back?: BackLink; highlightCommentId?: string } = {}) {
-  const spaceId = useTeamSpaceId();
   const { issueId = '' } = useParams<{ issueId: string }>();
   return (
-    <IssueCatalogProvider spaceId={spaceId}>
-      <IssueDetailBody key={issueId} issueId={issueId} extraActions={extraActions} onDone={onDone} back={back} highlightCommentId={highlightCommentId} />
-    </IssueCatalogProvider>
+    <IssueDetailBody key={issueId} issueId={issueId} extraActions={extraActions} onDone={onDone} back={back} highlightCommentId={highlightCommentId} />
   );
 }

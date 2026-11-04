@@ -15,6 +15,7 @@ vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => null }));
 
+import { SpaceCatalogProvider } from '../../issues/catalog';
 import { GoalDetailPage } from '../../pages/GoalDetailPage';
 import { GoalsPage } from '../../pages/GoalsPage';
 import {
@@ -155,8 +156,8 @@ function renderAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
-        <Route path="/team/:spaceId/goals" element={<GoalsPage />} />
-        <Route path="/team/:spaceId/goals/:goalId" element={<GoalDetailPage />} />
+        <Route path="/team/:spaceId/goals" element={<SpaceCatalogProvider><GoalsPage /></SpaceCatalogProvider>} />
+        <Route path="/team/:spaceId/goals/:goalId" element={<SpaceCatalogProvider><GoalDetailPage /></SpaceCatalogProvider>} />
         <Route path="*" element={null} />
       </Routes>
       <Where />

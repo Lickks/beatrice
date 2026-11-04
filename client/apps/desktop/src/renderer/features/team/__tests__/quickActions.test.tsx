@@ -21,6 +21,7 @@ vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()),
 vi.mock('../issues/mentions', () => ({ TeamMarkdown: ({ content }: { content: string }) => <div data-testid="md">{content}</div> }));
 
 import { TeamApiError } from '../api';
+import { IssueCatalogProvider } from '../issues/catalog';
 import { teamQueryClient } from '../query/client';
 import { QuickActionsSettings } from '../pages/settings/QuickActionsSettings';
 import { QuickActionCommentCard, splitQuickActionContent } from '../quick-actions/QuickActionCommentCard';
@@ -52,6 +53,7 @@ function serve(role: string, actions: unknown[]) {
       { id: 'e2', name: 'Mine', access: 'private', can_invoke: true, archived_at: null },
     ];
     if (path.startsWith('/team/v1/spaces/s1/squads')) return [];
+    if (/\/team\/v1\/spaces\/s1\/(statuses|labels|properties|projects|assignee-frequency)$/.test(path)) return [];
     throw new Error(`unexpected ${path}`);
   });
 }
@@ -98,7 +100,7 @@ describe('QuickActionsSection', () => {
   it('runs on click and reports the trigger outcome', async () => {
     serve('member', [qa('q1', 'Review')]);
     api.post.mockResolvedValue({ id: 'c1', trigger_outcomes: [{ target_type: 'employee', target_id: 'e1', status: 'queued', reason_code: 'queued' }] });
-    render(<QuickActionsSection spaceId="s1" issueId="i1" />);
+    render(<IssueCatalogProvider spaceId="s1"><QuickActionsSection spaceId="s1" issueId="i1" /></IssueCatalogProvider>);
     fireEvent.click(await screen.findByText('Review'));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/quick-actions/q1/run'));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('run.queued:Reviewer'));
@@ -107,7 +109,7 @@ describe('QuickActionsSection', () => {
   it('only the running row is disabled; other actions stay clickable', async () => {
     serve('member', [qa('q1', 'Review'), qa('q2', 'Summary')]);
     api.post.mockReturnValue(new Promise(() => {}));
-    render(<QuickActionsSection spaceId="s1" issueId="i1" />);
+    render(<IssueCatalogProvider spaceId="s1"><QuickActionsSection spaceId="s1" issueId="i1" /></IssueCatalogProvider>);
     fireEvent.click(await screen.findByText('Review'));
     await waitFor(() => expect((screen.getByText('Review').closest('button') as HTMLButtonElement).disabled).toBe(true));
     expect((screen.getByText('Summary').closest('button') as HTMLButtonElement).disabled).toBe(false);
@@ -116,14 +118,14 @@ describe('QuickActionsSection', () => {
   it('explains a refusal and hides itself when there is nothing to run', async () => {
     serve('member', [qa('q1', 'Review')]);
     api.post.mockRejectedValue(new TeamApiError('no', 'invocation_not_allowed', 403));
-    render(<QuickActionsSection spaceId="s1" issueId="i1" />);
+    render(<IssueCatalogProvider spaceId="s1"><QuickActionsSection spaceId="s1" issueId="i1" /></IssueCatalogProvider>);
     fireEvent.click(await screen.findByText('Review'));
     expect(await screen.findByText('section.blockedTitle')).toBeTruthy();
     expect(toast.error).not.toHaveBeenCalled();
     cleanup();
     teamQueryClient.clear();
     serve('member', []);
-    const { container } = render(<QuickActionsSection spaceId="s1" issueId="i1" />);
+    const { container } = render(<IssueCatalogProvider spaceId="s1"><QuickActionsSection spaceId="s1" issueId="i1" /></IssueCatalogProvider>);
     await waitFor(() => expect(api.get).toHaveBeenCalled());
     expect(container.textContent).toBe('');
   });

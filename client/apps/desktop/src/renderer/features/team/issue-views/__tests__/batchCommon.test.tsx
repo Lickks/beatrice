@@ -36,6 +36,7 @@ vi.mock('../../issues/catalog', async (orig) => ({
     refresh: () => {},
     status: (k: string) => STATUSES.find((s) => s.key === k),
     actorName: (t: string, id: string) => (t === 'member' ? ({ u1: 'Alice', u2: 'Bob' } as Record<string, string>)[id] ?? '' : ''),
+    actorAvatar: () => undefined,
   }),
 }));
 

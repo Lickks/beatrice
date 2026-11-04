@@ -8,6 +8,11 @@ import type { EditorView } from '@tiptap/pm/view';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
+vi.mock('../../api', async (orig) => {
+  const m = await orig<typeof import('../../api')>();
+  return { ...m, teamApi: { ...m.teamApi, get: vi.fn().mockResolvedValue([]) } };
+});
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({ t: (key: string) => key }),
@@ -15,6 +20,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
 
 import { ComposerBulletList, ComposerListItem, ComposerOrderedList } from '@/components/new-chat/ComposerListNodes';
 
+import { IssueCatalogProvider } from '../../issues/catalog';
 import { TeamMarkdown } from '../../issues/mentions';
 import { CommentEditor, fragmentToMarkdown, markdownToDoc, TeamMention } from '../CommentEditor';
 import { RICH_EXTENSIONS, richToMarkdown } from '../richMarkdown';
@@ -95,7 +101,7 @@ describe('CommentEditor lists（任务描述）', () => {
     expect(md).toBe('要检查：\n- 列表视图\n- 看板拖拽\n- 表格批量\n\n命令示例：`bun run`\n\n第二段\n\n```\ngit fetch\n```\n\n收尾');
 
     const editorShape = shape(dom);
-    const rendered = render(<TeamMarkdown content={md} />);
+    const rendered = render(<IssueCatalogProvider spaceId="s1"><TeamMarkdown content={md} /></IssueCatalogProvider>);
     expect(shape(rendered.container)).toEqual(editorShape);
     expect(editorShape).toEqual([
       'p:要检查：',

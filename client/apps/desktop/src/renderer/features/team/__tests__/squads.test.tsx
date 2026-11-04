@@ -25,6 +25,7 @@ vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()),
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
 import { TeamApiError } from '../api';
+import { IssueCatalogProvider, SpaceCatalogProvider } from '../issues/catalog';
 import { CreateSquadDialog } from '../squads/CreateSquadDialog';
 import { SquadDetailPage } from '../pages/SquadDetailPage';
 import { SquadsPage } from '../pages/SquadsPage';
@@ -97,7 +98,7 @@ describe('SquadsPage', () => {
       '/team/v1/spaces/s1/employees?include_archived=true': [],
     });
     api.del.mockResolvedValue({});
-    render(<MemoryRouter><SquadsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><SquadsPage /></SpaceCatalogProvider></MemoryRouter>);
     expect(await screen.findByText('Theirs')).toBeTruthy();
     expect(screen.queryByText('Old')).toBeNull();
     // 只有自己建的那行有菜单（普通成员）
@@ -127,7 +128,7 @@ describe('SquadsPage', () => {
       '/team/v1/spaces/s1/squads?include_archived=true': [squad('q1', 'Beta', 'u-bob', { member_count: 5, member_preview: preview })],
       '/team/v1/spaces/s1/employees': [],
     });
-    render(<MemoryRouter><SquadsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><SquadsPage /></SpaceCatalogProvider></MemoryRouter>);
     await screen.findByText('Beta');
     expect(screen.getByText('+2')).toBeTruthy();
   });
@@ -140,7 +141,7 @@ describe('SquadsPage', () => {
       ],
       '/team/v1/spaces/s1/employees?include_archived=true': [],
     });
-    render(<MemoryRouter><SquadsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><SquadsPage /></SpaceCatalogProvider></MemoryRouter>);
     await screen.findByText('Alpha');
     const names = () => screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[0].textContent);
     // 默认按名称升序
@@ -166,7 +167,7 @@ describe('SquadsPage', () => {
 
   it('shows an explained empty state with a create button when there are no squads', async () => {
     serve('member', { '/team/v1/spaces/s1/squads?include_archived=true': [], '/team/v1/spaces/s1/employees?include_archived=true': [] });
-    render(<MemoryRouter><SquadsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><SquadsPage /></SpaceCatalogProvider></MemoryRouter>);
     expect(await screen.findByText('page.emptyHint')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'page.new' })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'page.new' }));
@@ -182,7 +183,7 @@ describe('SquadsPage', () => {
       if (fail) throw new TeamApiError('node busy', 'x', 500);
       return [squad('q1', 'Core', 'u-bob')];
     });
-    render(<MemoryRouter><SquadsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><SquadsPage /></SpaceCatalogProvider></MemoryRouter>);
     expect(await screen.findByText('page.loadFailedTitle', {}, { timeout: 4000 })).toBeTruthy();
     expect(screen.queryByText('page.emptyHint')).toBeNull();
     fail = false;
@@ -195,9 +196,9 @@ describe('CreateSquadDialog', () => {
   it('picks a leader and extra members in the dialog, then adds the members after creating', async () => {
     api.post.mockImplementation(async (path: string) => (path.endsWith('/squads') ? squad('q9', 'Core', 'u-bob') : {}));
     const onCreated = vi.fn();
-    render(<CreateSquadDialog open onOpenChange={() => {}} spaceId="s1" myId="u-bob" onCreated={onCreated}
+    render(<IssueCatalogProvider spaceId="s1"><CreateSquadDialog open onOpenChange={() => {}} spaceId="s1" myId="u-bob" onCreated={onCreated}
       members={[member('alice', 'owner') as SpaceMember]}
-      leaders={[emp('e1', 'Mine', 'u-bob'), emp('e2', 'Shared', 'u-alice')]} />);
+      leaders={[emp('e1', 'Mine', 'u-bob'), emp('e2', 'Shared', 'u-alice')]} /></IssueCatalogProvider>);
     expect(screen.getByRole('button', { name: 'create.submit' })).toHaveProperty('disabled', true);
     fireEvent.change(screen.getByLabelText('create.name'), { target: { value: ' Core ' } });
 
@@ -241,14 +242,14 @@ describe('SquadDetailPage', () => {
   });
   const renderIt = () => render(
     <MemoryRouter initialEntries={['/team/s1/squads/q1']}>
-      <Routes><Route path="/team/:spaceId/squads/:squadId" element={<SquadDetailPage />} /></Routes>
+      <Routes><Route path="/team/:spaceId/squads/:squadId" element={<SpaceCatalogProvider><SquadDetailPage /></SpaceCatalogProvider>} /></Routes>
     </MemoryRouter>,
   );
 
   it('详情页：404 显示「未找到」页并能回列表；其他失败显示原因和重试', async () => {
     const at = () => render(
       <MemoryRouter initialEntries={['/team/s1/squads/q1']}>
-        <Routes><Route path="/team/:spaceId/squads/:squadId" element={<SquadDetailPage />} /></Routes>
+        <Routes><Route path="/team/:spaceId/squads/:squadId" element={<SpaceCatalogProvider><SquadDetailPage /></SpaceCatalogProvider>} /></Routes>
       </MemoryRouter>,
     );
     let status = 404;

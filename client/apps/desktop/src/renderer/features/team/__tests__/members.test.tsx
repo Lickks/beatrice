@@ -36,7 +36,7 @@ vi.mock('../issues/CreateIssueDialog', () => ({
     open ? <div role="dialog" aria-label="create-issue">{JSON.stringify(defaults)}</div> : null,
 }));
 
-import { IssueCatalogProvider } from '../issues/catalog';
+import { IssueCatalogProvider, SpaceCatalogProvider } from '../issues/catalog';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { MemberHoverCard } from '../members/MemberBits';
 import { MemberDetailPage } from '../pages/MemberDetailPage';
@@ -136,7 +136,7 @@ describe('成员详情页', () => {
     render(
       <MemoryRouter initialEntries={[`/team/s1/members/${userId}`]}>
         <Routes>
-          <Route path="/team/:spaceId/members/:userId" element={<MemberDetailPage />} />
+          <Route path="/team/:spaceId/members/:userId" element={<SpaceCatalogProvider><MemberDetailPage /></SpaceCatalogProvider>} />
         </Routes>
       </MemoryRouter>,
     );
@@ -204,14 +204,16 @@ describe('命令面板「成员」组', () => {
   it('开始输入时取名册，选中成员进成员详情', async () => {
     render(
       <MemoryRouter>
-        <TeamSearch spaceId="s1" pages={[]} />
+        <IssueCatalogProvider spaceId="s1">
+          <TeamSearch spaceId="s1" pages={[]} />
+        </IssueCatalogProvider>
       </MemoryRouter>,
     );
     act(() => {
       fireEvent.keyDown(window, { key: 'k', code: 'KeyK', ctrlKey: true });
     });
     const input = await screen.findByRole('combobox');
-    expect(api.get).not.toHaveBeenCalledWith('/team/v1/spaces/s1/members');
+    // 字典（IssueCatalogProvider）挂载时已取过一次名册，这里不再卡「没取过」，只看输入后搜索真的要到名册
     fireEvent.change(input, { target: { value: 'bob' } });
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/members'));
     expect(await screen.findByText('search.groups.members')).toBeTruthy();

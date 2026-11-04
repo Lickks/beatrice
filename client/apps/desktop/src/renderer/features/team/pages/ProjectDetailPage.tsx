@@ -26,7 +26,6 @@ import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { TeamTip } from '../components/TeamTip';
 import { ProjectGoals } from '../goals/ProjectGoals';
-import { IssueCatalogProvider } from '../issues/catalog';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { IssuesView } from '../issues/IssuesView';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
@@ -392,7 +391,7 @@ export function ProjectDetailPage() {
   );
 
   return (
-    <IssueCatalogProvider spaceId={spaceId}>
+    <>
       <TeamPage
         title={breadcrumb}
         actions={
@@ -470,6 +469,6 @@ export function ProjectDetailPage() {
         defaults={{ ...creating, project_id: projectId }}
         onCreated={(issue) => setCreated(issue.id)}
       />
-    </IssueCatalogProvider>
+    </>
   );
 }

@@ -47,6 +47,7 @@ vi.mock('../../issues/catalog', async (orig) => ({
     refresh: () => {},
     status: (k: string) => STATUSES.find((s) => s.key === k),
     actorName: (t: string, id: string) => (t === 'member' && id === 'u1' ? 'Alice' : ''),
+    actorAvatar: () => undefined,
   }),
 }));
 
@@ -292,7 +293,7 @@ describe('「工作中」悬停卡', () => {
         ],
       ],
     ]);
-    render(<IssueBoardView onOpen={onOpen} onMove={() => {}} reorderable={false} issues={[issue('a')]} marks={{ working: new Map([['a', ['Bot']]]), activity: activity as never }} />);
+    render(<IssueBoardView onOpen={onOpen} onMove={() => {}} reorderable={false} issues={[issue('a')]} marks={{ working: new Map([['a', [{ id: 'e-bot', name: 'Bot' }]]]), activity: activity as never }} />);
     fireEvent.mouseEnter(screen.getByTestId('working-badge').parentElement as HTMLElement);
     act(() => void vi.advanceTimersByTime(899));
     expect(screen.queryByTestId('working-hover')).toBeNull();

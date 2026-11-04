@@ -365,16 +365,23 @@ describe('StatusPicker with a project workflow', () => {
   });
 });
 
+/** 团队外壳会挂字典；直接渲染这些组件时自己挂一份（名字、头像从字典取） */
+function Catalog({ children }: { children: ReactNode }) {
+  return <IssueCatalogProvider spaceId="s1">{children}</IssueCatalogProvider>;
+}
+
 /** 项目看板的列头 / 工作流菜单：和 IssuesView 一样从 useIssueStatuses 拿数据 */
 function Board({ projectId, status, admin = true }: { projectId: string; status: string; admin?: boolean }) {
   const flow = useIssueStatuses('s1', projectId);
   if (!flow.workflow || !flow.project) return null;
   return (
-    <MemoryRouter>
-      <ColumnHandoff data={flow.data} workflow={flow.workflow} project={flow.project} status={status} isAdmin={admin} />
-      <ProjectWorkflowMenu spaceId="s1" data={flow.data} workflow={flow.workflow} project={flow.project} isAdmin={admin}
-        canManage={admin} />
-    </MemoryRouter>
+    <Catalog>
+      <MemoryRouter>
+        <ColumnHandoff data={flow.data} workflow={flow.workflow} project={flow.project} status={status} isAdmin={admin} />
+        <ProjectWorkflowMenu spaceId="s1" data={flow.data} workflow={flow.workflow} project={flow.project} isAdmin={admin}
+          canManage={admin} />
+      </MemoryRouter>
+    </Catalog>
   );
 }
 
@@ -458,16 +465,16 @@ describe('CreateHandoffHint and IssueFlowCard', () => {
     const get = api.get.getMockImplementation()!;
     api.get.mockImplementation(async (path: string) =>
       (path === '/team/v1/spaces/s1/workflows' ? { workflows: [DEFAULT, leadTodo], total: 2 } : get(path)));
-    const { rerender } = render(<CreateHandoffHint spaceId="s1" projectId="p1" status="todo" />);
+    const { rerender } = render(<Catalog><CreateHandoffHint spaceId="s1" projectId="p1" status="todo" /></Catalog>);
     expect(await screen.findByText('createHandoffHint:handler.projectLeadNamed:Bob')).toBeTruthy();
-    rerender(<CreateHandoffHint spaceId="s1" projectId="p1" status="in_progress" />);
+    rerender(<Catalog><CreateHandoffHint spaceId="s1" projectId="p1" status="in_progress" /></Catalog>);
     expect(screen.queryByTestId('create-handoff-hint')).toBeNull();
-    rerender(<CreateHandoffHint spaceId="s1" projectId={null} status="todo" />);
+    rerender(<Catalog><CreateHandoffHint spaceId="s1" projectId={null} status="todo" /></Catalog>);
     expect(screen.queryByTestId('create-handoff-hint')).toBeNull();
   });
 
   it('shows the read-only flow the issue follows, marking where it is', async () => {
-    render(<IssueFlowCard spaceId="s1" projectId="p1" currentStatus="in_review" />);
+    render(<Catalog><IssueFlowCard spaceId="s1" projectId="p1" currentStatus="in_review" /></Catalog>);
     fireEvent.click(await screen.findByRole('button', { name: /Delivery/ }));
     const current = await screen.findByRole('listitem', { current: 'step' });
     expect(current.textContent).toContain('Sentinel');

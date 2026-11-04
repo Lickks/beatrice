@@ -40,14 +40,11 @@ vi.mock('../issues/CreateIssueDialog', () => ({
   CreateIssueDialog: ({ open, defaults }: { open: boolean; defaults?: Record<string, unknown> }) =>
     open ? <div data-testid="create-issue">{JSON.stringify(defaults)}</div> : null,
 }));
-vi.mock('../issues/catalog', async (orig) => ({
-  ...(await orig<typeof import('../issues/catalog')>()),
-  IssueCatalogProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-}));
 
 import { TeamApiError } from '../api';
 import { ProjectDetailPage } from '../pages/ProjectDetailPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
+import { IssueCatalogProvider, SpaceCatalogProvider } from '../issues/catalog';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
 import { gitUrlProblem, resourceFailure, resourceTitle, runErrorDetail, splitGitUrlRef, usePinnedProjects } from '../projects/model';
 import { ResourceDialog } from '../projects/ResourceDialog';
@@ -106,8 +103,8 @@ function renderAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
-        <Route path="/team/:spaceId/projects" element={<ProjectsPage />} />
-        <Route path="/team/:spaceId/projects/:projectId" element={<ProjectDetailPage />} />
+        <Route path="/team/:spaceId/projects" element={<SpaceCatalogProvider><ProjectsPage /></SpaceCatalogProvider>} />
+        <Route path="/team/:spaceId/projects/:projectId" element={<SpaceCatalogProvider><ProjectDetailPage /></SpaceCatalogProvider>} />
         <Route path="*" element={null} />
       </Routes>
       <Where />
@@ -695,7 +692,11 @@ describe('CreateProjectDialog', () => {
     respond();
     api.post.mockResolvedValue({ ...PROJECT, id: 'p9' });
     const onCreated = vi.fn();
-    render(<CreateProjectDialog open onOpenChange={() => {}} spaceId="s1" actors={[]} onCreated={onCreated} />);
+    render(
+      <IssueCatalogProvider spaceId="s1">
+        <CreateProjectDialog open onOpenChange={() => {}} spaceId="s1" actors={[]} onCreated={onCreated} />
+      </IssueCatalogProvider>,
+    );
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Chip' } });
     fireEvent.click(screen.getByRole('button', { name: /resource\.add/ }));
     const form = screen.getByRole('group', { name: 'resource.add' });
@@ -719,7 +720,11 @@ describe('CreateProjectDialog', () => {
   it('a resource filled in but not 「done」 is created with the project; a malformed git url blocks 「create」', async () => {
     respond();
     api.post.mockResolvedValue({ ...PROJECT, id: 'p9' });
-    render(<CreateProjectDialog open onOpenChange={() => {}} spaceId="s1" actors={[]} onCreated={() => {}} />);
+    render(
+      <IssueCatalogProvider spaceId="s1">
+        <CreateProjectDialog open onOpenChange={() => {}} spaceId="s1" actors={[]} onCreated={() => {}} />
+      </IssueCatalogProvider>,
+    );
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Chip' } });
     fireEvent.click(screen.getByRole('button', { name: /resource\.add/ }));
     const url = within(screen.getByRole('group', { name: 'resource.add' })).getByLabelText('resource.gitUrl');

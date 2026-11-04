@@ -20,6 +20,7 @@ vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ cont
 vi.mock('../catalog', async (orig) => ({
   ...((await orig()) as object),
   useIssueCatalog: () => ({
+    actorAvatar: () => undefined,
     spaceId: 's1',
     statuses: [],
     labels: [],

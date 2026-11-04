@@ -27,9 +27,10 @@ vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()),
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:alice' } }) }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 
-import { resetEmployeeProfileCache } from '../employees/EmployeeProfileCard';
 import { IssueCatalogProvider } from '../issues/catalog';
+import { TeamApiError } from '../api';
 import { ActorAvatar } from '../avatar/ActorAvatar';
+import { teamQueryClient } from '../query/client';
 
 const EMP = {
   id: 'e1',
@@ -52,7 +53,7 @@ let employee = EMP;
 beforeEach(() => {
   nav.mockReset();
   api.get.mockReset();
-  resetEmployeeProfileCache();
+  teamQueryClient.clear();
   employee = EMP;
   api.get.mockImplementation(async (path: string) => {
     if (path === '/team/v1/employees/e1') return employee;
@@ -150,7 +151,7 @@ describe('数字员工头像', () => {
 
   it('取不到员工时写不可用', async () => {
     api.get.mockImplementation(async (path: string) => {
-      if (path === '/team/v1/employees/e1') throw new Error('404');
+      if (path === '/team/v1/employees/e1') throw new TeamApiError('gone', 'not_found', 404);
       return [];
     });
     inSpace(<ActorAvatar name="Zed" type="employee" id="e1" hoverCard />);

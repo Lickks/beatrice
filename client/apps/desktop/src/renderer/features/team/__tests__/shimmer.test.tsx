@@ -17,7 +17,7 @@ vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => null }));
 vi.mock('../issues/catalog', async (orig) => ({
   ...((await orig()) as object),
-  useIssueCatalog: () => ({ spaceId: 's1', statuses: [], labels: [], properties: [], members: [], employees: [], squads: [], projects: [], loaded: true, me: null, refresh: () => {}, status: () => undefined, actorName: () => '' }),
+  useIssueCatalog: () => ({ spaceId: 's1', statuses: [], labels: [], properties: [], members: [], employees: [], squads: [], projects: [], loaded: true, me: null, refresh: () => {}, status: () => undefined, actorName: () => '', actorAvatar: () => undefined }),
 }));
 vi.mock('../workflows/useIssueStatuses', () => ({
   useIssueStatuses: () => ({ loaded: false, statuses: [], workflow: null, handlerLabel: () => '', handlerLabelFor: () => '' }),
@@ -57,7 +57,7 @@ describe('ShimmerText', () => {
 
 describe('任务卡片 / 列表行上的「工作中」', () => {
   it('有人在跑时文字扫光', () => {
-    const { getByTestId } = render(<WorkingBadge names={['Eve']} />);
+    const { getByTestId } = render(<WorkingBadge employees={[{ id: 'e1', name: 'Eve' }]} />);
     expect(shimmer(getByTestId('working-badge'))).toBe(1);
   });
 
@@ -95,7 +95,7 @@ describe('子任务标题旁的「N 个数字员工在工作」', () => {
 });
 
 describe('Team 对话里的任务状态行', () => {
-  const live = (status: string) => render(<LiveStatus pending={{ run_id: 'r1', status, queued: [] } as never} runMessages={[]} name="Eve" avatar="" />);
+  const live = (status: string) => render(<LiveStatus pending={{ run_id: 'r1', status, queued: [] } as never} runMessages={[]} name="Eve" employeeId="e1" />);
 
   it('排队、准备、执行中都扫光', () => {
     for (const status of ['queued', 'dispatched', 'running']) {

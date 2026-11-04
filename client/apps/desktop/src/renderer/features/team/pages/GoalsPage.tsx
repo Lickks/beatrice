@@ -15,7 +15,6 @@ import { CreateGoalDialog } from '../goals/CreateGoalDialog';
 import { GoalStalledTag, GoalStatusIcon } from '../goals/GoalBits';
 import { goalProgress, groupGoals, useGoals } from '../goals/model';
 import { EmptyState } from '../inbox/EmptyState';
-import { IssueCatalogProvider } from '../issues/catalog';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { ProgressBar } from '../projects/controls';
@@ -23,9 +22,7 @@ import { ProgressBar } from '../projects/controls';
 export function GoalsPage() {
   const spaceId = useTeamSpaceId();
   return (
-    <IssueCatalogProvider spaceId={spaceId}>
-      <Goals spaceId={spaceId} />
-    </IssueCatalogProvider>
+    <Goals spaceId={spaceId} />
   );
 }
 

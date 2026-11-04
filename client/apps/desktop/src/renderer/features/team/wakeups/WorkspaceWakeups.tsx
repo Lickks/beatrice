@@ -22,7 +22,6 @@ import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
-import { IssueCatalogProvider } from '../issues/catalog';
 import { useConditionNames } from './useConditionNames';
 import { IssueSearchList } from '../issues/detail/IssueSearchList';
 import { OptionsPicker } from '../issues/pickers';
@@ -194,7 +193,7 @@ function WorkspaceWakeupCreate({ spaceId, onCreated }: { spaceId: string; onCrea
         aria-label={t('create.title')}
         className="z-[10001] w-[420px] max-w-[calc(100vw-32px)] p-4"
       >
-        <IssueCatalogProvider spaceId={spaceId}>
+        <>
           {issue ? (
             <div className="flex flex-col gap-2">
               <button
@@ -222,7 +221,7 @@ function WorkspaceWakeupCreate({ spaceId, onCreated }: { spaceId: string; onCrea
               <IssueSearchList spaceId={spaceId} excludeIds={[]} onPick={setIssue} />
             </div>
           )}
-        </IssueCatalogProvider>
+        </>
       </PopoverContent>
     </Popover>
   );
@@ -230,12 +229,7 @@ function WorkspaceWakeupCreate({ spaceId, onCreated }: { spaceId: string; onCrea
 
 /** onTotal：当前范围共几条（自动化页页头「共 N 条」跟着它走） */
 export function WorkspaceWakeups(props: { onTotal?: (total: number) => void } = {}) {
-  const spaceId = useTeamSpaceId();
-  return (
-    <IssueCatalogProvider spaceId={spaceId}>
-      <WorkspaceWakeupsList {...props} />
-    </IssueCatalogProvider>
-  );
+  return <WorkspaceWakeupsList {...props} />;
 }
 
 function WorkspaceWakeupsList({ onTotal }: { onTotal?: (total: number) => void }) {

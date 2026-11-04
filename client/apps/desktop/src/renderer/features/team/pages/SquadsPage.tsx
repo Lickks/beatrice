@@ -36,11 +36,9 @@ import { TeamPage } from '../components/TeamPage';
 import { teamQueryClient } from '../query/client';
 import { squadKeys, squadWithArchivedOptions } from '../query/pageQueries';
 import { EmptyState } from '../inbox/EmptyState';
-import { IssueCatalogProvider } from '../issues/catalog';
-import { ActorAvatar } from '../avatar/ActorAvatar';
+import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { CreateSquadDialog } from '../squads/CreateSquadDialog';
-import { Avatar } from '@/components/avatar/Avatar';
 import { AvatarStack } from '@/components/avatar/AvatarStack';
 import {
   formatDate,
@@ -70,9 +68,7 @@ const SHOW_META_WIDTH = 720;
 export function SquadsPage() {
   const spaceId = useTeamSpaceId();
   return (
-    <IssueCatalogProvider spaceId={spaceId}>
-      <SquadsList spaceId={spaceId} />
-    </IssueCatalogProvider>
+    <SquadsList spaceId={spaceId} />
   );
 }
 
@@ -266,7 +262,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
                         >
                           <td className="w-full max-w-0 py-2.5 pl-4 pr-3">
                             <div className="flex min-w-0 items-center gap-2.5">
-                              <Avatar kind="squad" avatar={s.avatar} name={s.name} size="lg" />
+                              <ActorFace type="squad" id={s.id} name={s.name} avatar={s.avatar} size="lg" />
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1.5">
                                   <span className="truncate font-medium text-[var(--text-primary)]">{s.name}</span>

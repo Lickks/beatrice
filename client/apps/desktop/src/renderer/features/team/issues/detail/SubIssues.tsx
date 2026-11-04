@@ -28,7 +28,7 @@ import { teamPath } from '../../nav';
 import { useIssueCatalog } from '../catalog';
 import { CreateIssueDialog } from '../CreateIssueDialog';
 import type { CardDisplay } from '../IssueViews';
-import { ActorAvatar } from '../../avatar/ActorAvatar';
+import { ActorFace } from '../../avatar/ActorAvatar';
 import { type HandoffChoice } from '../pickers';
 import { useIssueWriter } from '../runConfirm';
 import type { ChildrenResult, TeamIssue } from '../types';
@@ -125,7 +125,7 @@ function WorkingChip({ employees }: { employees: { id: string; name: string }[] 
       <span className="flex" aria-hidden>
         <AvatarStack size="xs">
           {employees.slice(0, 3).map((e) => (
-            <ActorAvatar key={e.id} name={e.name} type="employee" />
+            <ActorFace key={e.id} name={e.name} type="employee" id={e.id} />
           ))}
         </AvatarStack>
       </span>

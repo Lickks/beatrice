@@ -263,6 +263,8 @@ export interface TeamEmployeeLite {
 export interface TeamSquadLite {
   id: string;
   name: string;
+  /** 表情 / 文字 / 上传的图 */
+  avatar: string;
   leader_id?: string;
   archived_at?: string | null;
 }

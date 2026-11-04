@@ -44,6 +44,7 @@ import { TeamApiError } from '../api';
 import { AutopilotDetailPage } from '../pages/AutopilotDetailPage';
 import { AutopilotsPage } from '../pages/AutopilotsPage';
 import { ScheduleEditor, type ScheduleValue } from '../autopilots/ScheduleEditor';
+import { SpaceCatalogProvider } from '../issues/catalog';
 
 class ResizeObserverStub {
   observe() {}
@@ -178,7 +179,7 @@ describe('countdown and default timezone', () => {
 describe('AutopilotsPage', () => {
   it('offers templates when empty and creates from one with a schedule trigger', async () => {
     serve({ '/team/v1/spaces/s1/autopilots': [] });
-    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
     fireEvent.click(await screen.findByText('templates.daily_news.title'));
     const dialog = await screen.findByRole('dialog');
     expect((within(dialog).getByLabelText('dialog.name') as HTMLInputElement).value).toBe('templates.daily_news.title');
@@ -204,7 +205,7 @@ describe('AutopilotsPage', () => {
 
   it('builds a yearly schedule from the repeat picker and asks before throwing away edits', async () => {
     serve({ '/team/v1/spaces/s1/autopilots': [autopilot()] });
-    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: /page\.new/ }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'schedule.repeat' }));
@@ -237,7 +238,7 @@ describe('AutopilotsPage', () => {
 
   it('lists autopilots and has an autopilots / wakeups tab switch', async () => {
     serve({ '/team/v1/spaces/s1/autopilots': [autopilot()] });
-    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
     const row = (await screen.findByText('Digest')).closest('tr')!;
     expect(within(row).getByText('Bot')).toBeTruthy();
     expect(within(row).getByText('mode.run_only')).toBeTruthy();
@@ -256,7 +257,7 @@ describe('AutopilotsPage', () => {
       last_run_at: '2026-10-24T00:00:00Z', last_run_status: 'failed', last_run_issue_id: 'i1',
       last_run_failure_code: 'environment_prepare_failed', last_run_failure_reason: 'fatal: unable to access',
     })] });
-    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
     const row = (await screen.findByText('Digest')).closest('tr')!;
     const last = row.querySelector('[data-last-run="failed"]')!;
     expect(last.textContent).toMatch(/^runStatus\.failed · /);
@@ -270,7 +271,7 @@ describe('AutopilotsPage', () => {
 
   it('keeps the header "new" button on an empty space', async () => {
     serve({ '/team/v1/spaces/s1/autopilots': [] });
-    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
     expect(await screen.findByText('page.emptyTitle')).toBeTruthy();
     expect(screen.getByRole('button', { name: /page\.new/ })).toBeTruthy();
   });
@@ -280,7 +281,7 @@ describe('AutopilotsPage', () => {
       '/team/v1/spaces/s1/autopilots': [autopilot()],
       '/team/v1/spaces/s1/wakeups?scope=active&offset=0&limit=50': { wakeups: [], total: 0, counts: { active: 0, paused: 0, ended: 0 } },
     });
-    render(<MemoryRouter initialEntries={['/?tab=wakeups']}><AutopilotsPage /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/?tab=wakeups']}><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
     expect(await screen.findByTestId('workspace-wakeups')).toBeTruthy();
     expect(await screen.findByText('page.count')).toBeTruthy();
   });
@@ -288,7 +289,7 @@ describe('AutopilotsPage', () => {
   it('folds executor and schedule under the name and keeps only the switch on a narrow window', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
     serve({ '/team/v1/spaces/s1/autopilots': [autopilot()] });
-    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
     const row = (await screen.findByText('Digest')).closest('tr')!;
     expect(row.querySelectorAll('td')).toHaveLength(3);
     expect(within(row).getByText(/Bot ·/).textContent).toContain('schedule.describe.at');
@@ -300,7 +301,7 @@ describe('AutopilotsPage', () => {
   it('writes a failed last run in red under the name on a narrow window, not just a dot', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
     serve({ '/team/v1/spaces/s1/autopilots': [autopilot({ last_run_at: '2026-10-24T00:00:00Z', last_run_status: 'failed' })] });
-    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
     const row = (await screen.findByText('Digest')).closest('tr')!;
     const last = row.querySelector('[data-last-run="failed"]')!;
     expect(last.closest('td')).toBe(row.querySelector('td'));
@@ -310,7 +311,7 @@ describe('AutopilotsPage', () => {
   it('shows a retried last run as running', async () => {
     serve({ '/team/v1/spaces/s1/autopilots': [autopilot({
       last_run_at: '2026-10-24T00:52:00Z', last_run_status: 'issue_created', last_run_active: true })] });
-    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
     const row = (await screen.findByText('Digest')).closest('tr')!;
     expect(row.querySelector('[data-last-run-active]')!.textContent).toMatch(/^runStatus\.running · /);
   });
@@ -326,7 +327,7 @@ describe('AutopilotsPage', () => {
 
   it('scopes all / active / paused, filters by assignee / creator / mode / trigger and sorts (Multica autopilot-list-toolbar)', async () => {
     serve({ '/team/v1/spaces/s1/autopilots': LIST });
-    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
     await screen.findByText('Audit');
     // 默认按上次运行倒序，没跑过的最后
     expect(titles()).toEqual(['Locked', 'Audit', 'Digest']);
@@ -358,7 +359,7 @@ describe('AutopilotsPage', () => {
     serve({ '/team/v1/spaces/s1/autopilots': LIST });
     api.patch.mockResolvedValue({});
     api.del.mockResolvedValue({});
-    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
     await screen.findByText('Audit');
     fireEvent.click(screen.getByRole('checkbox', { name: 'list.selectAll' }));
     const bar = screen.getByRole('toolbar', { name: 'list.selected' });
@@ -378,7 +379,7 @@ describe('AutopilotsPage', () => {
 function renderDetail() {
   return render(
     <MemoryRouter initialEntries={['/team/s1/autopilots/a1']}>
-      <Routes><Route path="/team/:spaceId/autopilots/:autopilotId" element={<AutopilotDetailPage />} /></Routes>
+      <Routes><Route path="/team/:spaceId/autopilots/:autopilotId" element={<SpaceCatalogProvider><AutopilotDetailPage /></SpaceCatalogProvider>} /></Routes>
     </MemoryRouter>,
   );
 }
@@ -747,7 +748,7 @@ describe('AutopilotsPage load states and row menu', () => {
     serve({});
     const base = api.get.getMockImplementation()!;
     api.get.mockImplementation((path: string) => (path === '/team/v1/spaces/s1/autopilots' ? new Promise((r) => { answer = r; }) : base(path)));
-    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
     expect(await screen.findByRole('status')).toBeTruthy();
     expect(screen.queryByText('templates.daily_news.title')).toBeNull();
     answer([]);
@@ -764,7 +765,7 @@ describe('AutopilotsPage load states and row menu', () => {
       if (fail) throw new Error('boom');
       return [autopilot()];
     });
-    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
     const retry = await screen.findByRole('button', { name: 'state.retry' }, { timeout: 4000 });
     expect(screen.queryByText('templates.daily_news.title')).toBeNull();
     fail = false;
@@ -777,7 +778,7 @@ describe('AutopilotsPage load states and row menu', () => {
     serve({ '/team/v1/spaces/s1/autopilots': [autopilot(), paused] });
     api.patch.mockResolvedValue({});
     api.del.mockResolvedValue({});
-    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
     await screen.findByText('Audit');
     const rowOf = (title: string) => screen.getByText(title).closest('tr')!;
     openMenu(within(rowOf('Digest')).getByRole('button', { name: 'page.rowMenu' }));
@@ -798,7 +799,7 @@ describe('AutopilotsPage load states and row menu', () => {
       autopilot({ id: 'a2', title: 'Audit', status: 'paused' }), autopilot({ id: 'a3', title: 'Locked', can_write: false })] });
     api.patch.mockResolvedValue({});
     api.del.mockResolvedValue({});
-    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
     fireEvent.contextMenu(await screen.findByText('Audit'), { clientX: 5, clientY: 5 });
     expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['batch.resume', 'batch.delete']);
     fireEvent.click(screen.getByRole('menuitem', { name: 'batch.resume' }));
@@ -817,7 +818,7 @@ describe('AutopilotsPage load states and row menu', () => {
 
   it('keeps the row when the delete confirm is declined', async () => {
     serve({ '/team/v1/spaces/s1/autopilots': [autopilot()] });
-    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
     confirm.mockResolvedValueOnce(false);
     fireEvent.contextMenu(await screen.findByText('Digest'), { clientX: 5, clientY: 5 });
     fireEvent.click(await screen.findByRole('menuitem', { name: 'batch.delete' }));

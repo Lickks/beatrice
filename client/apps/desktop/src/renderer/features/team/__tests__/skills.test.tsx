@@ -34,6 +34,7 @@ vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()),
 
 import { TeamApiError } from '../api';
 import { teamQueryClient } from '../query/client';
+import { IssueCatalogProvider, SpaceCatalogProvider } from '../issues/catalog';
 import { mockViewport } from './virtualViewport';
 import { SkillDetailPage } from '../pages/SkillDetailPage';
 import { SkillsPage } from '../pages/SkillsPage';
@@ -82,7 +83,7 @@ describe('SkillsPage', () => {
     api.get.mockImplementation(async (path: string) => (path.includes('/employees')
       ? [{ id: 'e1', name: 'Eve', avatar: '', skills: [{ id: 'sk1' }] }, { id: 'e2', name: 'Bob', avatar: '', skills: [] }]
       : [SKILL, { ...SKILL, id: 'sk2', name: 'lint', description: '', employee_count: 0, origin: { type: 'runtime_local' } }]));
-    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><SkillsPage /></IssueCatalogProvider></MemoryRouter>);
     expect(await screen.findByText('review')).toBeTruthy();
     expect(await screen.findByText('Eve')).toBeTruthy();  // 挂了它的数字员工写名字，没挂的写 0
     expect(screen.getByRole('cell', { name: '0' })).toBeTruthy();
@@ -111,7 +112,7 @@ describe('SkillsPage', () => {
 
   it('filters by usage / source / employee / label and sorts (Multica skill-list-toolbar)', async () => {
     serveList();
-    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><SkillsPage /></IssueCatalogProvider></MemoryRouter>);
     await screen.findByText('lint');
     // 默认按更新时间倒序
     expect(names()).toEqual(['lint', 'review']);
@@ -137,7 +138,7 @@ describe('SkillsPage', () => {
   it('batch attaches the selected skills to one employee (only the missing ones), skipping fully-attached employees', async () => {
     serveList();
     api.post.mockResolvedValue({});
-    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><SkillsPage /></IssueCatalogProvider></MemoryRouter>);
     await screen.findByText('lint');
     fireEvent.click(screen.getByRole('checkbox', { name: 'table.selectAll' }));
     fireEvent.click(within(screen.getByRole('toolbar')).getByRole('button', { name: 'detail.attachTo' }));
@@ -152,7 +153,7 @@ describe('SkillsPage', () => {
   it('batch delete asks once and deletes one by one; disabled when any selected skill is not manageable', async () => {
     serveList([...LIST, { ...SKILL, id: 'sk3', name: 'theirs', can_manage: false, labels: [] }]);
     api.del.mockResolvedValue({});
-    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><SkillsPage /></IssueCatalogProvider></MemoryRouter>);
     await screen.findByText('theirs');
     fireEvent.click(screen.getByRole('checkbox', { name: 'table.selectAll' }));
     const bar = screen.getByRole('toolbar');
@@ -169,7 +170,7 @@ describe('SkillsPage', () => {
     serveList([...LIST, { ...SKILL, id: 'sk3', name: 'theirs', can_manage: false, labels: [] }]);
     api.del.mockResolvedValue({});
     api.post.mockResolvedValue({});
-    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><SkillsPage /></IssueCatalogProvider></MemoryRouter>);
     await screen.findByText('theirs');
     // 不能管的那行没有删除
     const menus = screen.getAllByRole('button', { name: 'table.rowMenu' });
@@ -192,7 +193,7 @@ describe('SkillsPage', () => {
       ? []
       : [{ ...SKILL, origin: { type: 'github', source_url: 'https://github.com/a/b' } },
          { ...SKILL, id: 'sk2', name: 'lint', origin: { type: 'github', source_url: 'https://evil.example/github.com' } }]));
-    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><SkillsPage /></IssueCatalogProvider></MemoryRouter>);
     await screen.findByText('review');
     const links = screen.getAllByRole('link', { name: 'origin.github' });
     expect(links).toHaveLength(1);
@@ -222,7 +223,7 @@ describe('SkillsPage', () => {
       if (fail) throw new TeamApiError('node busy', 'x', 500);
       return [SKILL];
     });
-    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><SkillsPage /></IssueCatalogProvider></MemoryRouter>);
     expect(await screen.findByText('loadFailedTitle', {}, { timeout: 4000 })).toBeTruthy();
     expect(screen.queryByText('empty.title')).toBeNull();
     fail = false;
@@ -233,7 +234,7 @@ describe('SkillsPage', () => {
   it('Skill 很多时只渲染可视区附近的行，列表高度仍按全部算', async () => {
     const many = Array.from({ length: 300 }, (_, i) => ({ ...SKILL, id: `sk${i}`, name: `skill-${String(i).padStart(3, '0')}` }));
     api.get.mockImplementation(async (path: string) => (path.includes('/employees') ? [] : many));
-    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><SkillsPage /></IssueCatalogProvider></MemoryRouter>);
     await screen.findByText('skill-000');
     const rendered = screen.getAllByRole('row').length;
     expect(rendered).toBeGreaterThan(5);
@@ -242,7 +243,7 @@ describe('SkillsPage', () => {
 
   it('shows the empty state with a create button', async () => {
     api.get.mockResolvedValue([]);
-    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><SkillsPage /></IssueCatalogProvider></MemoryRouter>);
     expect(await screen.findByText('empty.title')).toBeTruthy();
   });
 });
@@ -407,7 +408,7 @@ describe('SkillDetailPage', () => {
   function renderDetail() {
     // 详情页用 useBlocker 拦「有没保存的修改就离开」，要数据路由
     const router = createMemoryRouter(
-      [{ path: '/team/:spaceId/skills/:skillId', element: <SkillDetailPage /> }, { path: '*', element: <p>left</p> }],
+      [{ path: '/team/:spaceId/skills/:skillId', element: <SpaceCatalogProvider><SkillDetailPage /></SpaceCatalogProvider> }, { path: '*', element: <p>left</p> }],
       { initialEntries: ['/team/s1/skills/sk1'] },
     );
     render(<RouterProvider router={router} />);
@@ -708,7 +709,7 @@ describe('Skill labels, bulk update and workspace skills', () => {
       if (path.includes('/b/')) throw new TeamApiError('upstream', 'team_skill_import_fetch_failed', 502);
       return {};
     });
-    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><SkillsPage /></IssueCatalogProvider></MemoryRouter>);
     expect(await screen.findByText('infra')).toBeTruthy();
     fireEvent.click(screen.getByRole('checkbox', { name: 'table.selectAll' }));
     expect(screen.getByRole('toolbar', { name: 'list.selected' })).toBeTruthy();
@@ -728,7 +729,7 @@ describe('Skill labels, bulk update and workspace skills', () => {
     });
     api.del.mockResolvedValue([]);
     render(<RouterProvider router={createMemoryRouter(
-      [{ path: '/team/:spaceId/skills/:skillId', element: <SkillDetailPage /> }], { initialEntries: ['/team/s1/skills/sk1'] })} />);
+      [{ path: '/team/:spaceId/skills/:skillId', element: <SpaceCatalogProvider><SkillDetailPage /></SpaceCatalogProvider> }], { initialEntries: ['/team/s1/skills/sk1'] })} />);
     fireEvent.click(await screen.findByRole('button', { name: 'labels.remove' }));
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/skills/sk1/labels/l1'));
   });

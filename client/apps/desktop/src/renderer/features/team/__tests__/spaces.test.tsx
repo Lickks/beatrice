@@ -19,6 +19,7 @@ vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1' }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
 import { TeamApiError } from '../api';
+import { IssueCatalogProvider } from '../issues/catalog';
 import { GeneralSettings } from '../pages/settings/GeneralSettings';
 import { LabelsSettings } from '../pages/settings/LabelsSettings';
 import { MembersSettings } from '../pages/settings/MembersSettings';
@@ -328,7 +329,7 @@ describe('MembersSettings', () => {
   it('admin manages members but not owners or themselves', async () => {
     serve('admin', [member('owner1', 'owner'), member('alice', 'admin'), member('bob', 'member')]);
     api.patch.mockResolvedValue({});
-    render(<MembersSettings />);
+    render(<IssueCatalogProvider spaceId="s1"><MembersSettings /></IssueCatalogProvider>);
     expect(await screen.findByText('BOB')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'members.actions' })).toBeTruthy();
     // 只有 bob 那行有菜单：owner 归 owner 管，自己那行不给
@@ -349,7 +350,7 @@ describe('MembersSettings', () => {
   it('adds a searched user with the chosen role', async () => {
     serve('owner', [member('alice', 'owner')], [{ user_id: 'u-carol', username: 'carol', display_name: 'Carol' }]);
     api.post.mockResolvedValue({});
-    render(<MembersSettings />);
+    render(<IssueCatalogProvider spaceId="s1"><MembersSettings /></IssueCatalogProvider>);
     // 常驻的添加卡片：不用先点按钮展开
     expect(await screen.findByRole('region', { name: 'members.addTitle' })).toBeTruthy();
     expect(screen.queryByText(/@carol/)).toBeNull();
@@ -360,7 +361,7 @@ describe('MembersSettings', () => {
 
   it('filters the roster by name or username', async () => {
     serve('member', [member('owner1', 'owner'), member('alice', 'member'), member('bob', 'member')]);
-    render(<MembersSettings />);
+    render(<IssueCatalogProvider spaceId="s1"><MembersSettings /></IssueCatalogProvider>);
     expect(await screen.findByText('BOB')).toBeTruthy();
     const search = screen.getByLabelText('members.filterPlaceholder');
     fireEvent.change(search, { target: { value: ' Bo ' } });
@@ -373,7 +374,7 @@ describe('MembersSettings', () => {
 
   it('a member sees the roster read-only', async () => {
     serve('member', [member('owner1', 'owner'), member('alice', 'member')]);
-    render(<MembersSettings />);
+    render(<IssueCatalogProvider spaceId="s1"><MembersSettings /></IssueCatalogProvider>);
     expect(await screen.findByText('ALICE')).toBeTruthy();
     expect(screen.queryByText(/@alice/)).toBeNull();
     expect(screen.queryByRole('region', { name: 'members.addTitle' })).toBeNull();

@@ -16,10 +16,10 @@ import { cn } from '@/lib/utils';
 import { Skeleton, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
-import { Avatar } from '@/components/avatar/Avatar';
+import { ActorFace } from '../avatar/ActorAvatar';
 import { ZoomableAvatar } from '@/components/avatar/ZoomableAvatar';
 import { EmptyState } from '../inbox/EmptyState';
-import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
+import { useIssueCatalog } from '../issues/catalog';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
 import { IssuesView } from '../issues/IssuesView';
@@ -32,9 +32,7 @@ type WorkScope = 'assigned' | 'created';
 export function MemberDetailPage() {
   const spaceId = useTeamSpaceId();
   return (
-    <IssueCatalogProvider spaceId={spaceId}>
-      <MemberDetail spaceId={spaceId} />
-    </IssueCatalogProvider>
+    <MemberDetail spaceId={spaceId} />
   );
 }
 
@@ -54,7 +52,7 @@ function MemberDetail({ spaceId }: { spaceId: string }) {
       leaf={
         member && (
           <>
-            <Avatar kind="member" avatar={member.avatar} name={name} size="sm" />
+            <ActorFace type="member" id={member.user_id} name={name} size="sm" />
             <span className="truncate" title={name}>
               {name}
             </span>
@@ -113,7 +111,7 @@ function MemberDetail({ spaceId }: { spaceId: string }) {
                   className="inline-flex max-w-48 items-center gap-1 rounded-full bg-[var(--surface-chip)] py-0.5 pl-0.5 pr-2 text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                   onClick={() => navigate(teamPath(spaceId, `employees/${encodeURIComponent(e.id)}`))}
                 >
-                  <Avatar kind="employee" avatar={e.avatar} name={e.name} size="sm" />
+                  <ActorFace type="employee" id={e.id} name={e.name} size="sm" />
                   <span className="truncate">{e.name}</span>
                 </button>
               ))}

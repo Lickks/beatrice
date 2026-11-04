@@ -13,6 +13,7 @@ vi.mock('../api', async (orig) => ({ ...((await orig()) as object), teamApi: api
 vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 
+import { IssueCatalogProvider } from '../issues/catalog';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
 
 type Ed = HTMLElement & { editor: { commands: { focus: (at: string) => void; insertContent: (t: string) => void }; getText: () => string } };
@@ -31,7 +32,12 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const create = () => screen.getByRole('button', { name: 'action.create' }) as HTMLButtonElement;
-const open = () => render(<CreateProjectDialog open onOpenChange={() => {}} spaceId="s1" actors={[]} onCreated={() => {}} />);
+const open = () =>
+  render(
+    <IssueCatalogProvider spaceId="s1">
+      <CreateProjectDialog open onOpenChange={() => {}} spaceId="s1" actors={[]} onCreated={() => {}} />
+    </IssueCatalogProvider>,
+  );
 const paste = (target: Element, files: File[]) => {
   const event = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown };
   event.clipboardData = { files, types: ['Files'], getData: () => '' };

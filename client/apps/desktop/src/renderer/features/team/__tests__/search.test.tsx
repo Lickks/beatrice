@@ -19,6 +19,7 @@ vi.mock('@/hooks/useTheme', () => ({ useTheme: () => theme }));
 
 import { Settings } from 'lucide-react';
 
+import { IssueCatalogProvider } from '../issues/catalog';
 import { teamQueryClient } from '../query/client';
 import { recentItems, rememberRecent } from '../search/recent';
 import { matchesRow, parseQuery, partitionResults, splitHighlight, splitKeys, TeamSearch } from '../search/TeamSearch';
@@ -39,6 +40,7 @@ const PAGES = [{ page: 'settings', label: 'settings', icon: Settings }];
 
 beforeEach(() => {
   api.get.mockReset();
+  api.get.mockResolvedValue([]); // 字典 + 当前用户的查询也走这里，没专门 mock 的路径回空
   nav.mockReset();
   theme.setTheme.mockReset();
   localStorage.clear();
@@ -47,7 +49,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const open = async () => {
-  render(<MemoryRouter><TeamSearch spaceId="s1" pages={PAGES} /></MemoryRouter>);
+  render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><TeamSearch spaceId="s1" pages={PAGES} /></IssueCatalogProvider></MemoryRouter>);
   act(() => {
     fireEvent.keyDown(window, { key: 'k', code: 'KeyK', ctrlKey: true });
   });
@@ -137,7 +139,9 @@ describe('TeamSearch', () => {
     const row = await screen.findByRole('option', { name: /a login comment/ });
     expect([...row.querySelectorAll('mark')].map((m) => m.textContent)).toEqual(['login', 'login', 'login']);
     expect(row.querySelectorAll('svg.lucide-file-text, svg.lucide-message-square')).toHaveLength(2);
-    expect(row.querySelector('svg.lucide-bot')).toBeTruthy();
+    // 负责人头像按字典画（员工没设头像时是预设头像），不再是机器人图标
+    expect(row.querySelector('[data-avatar="employee"]')).toBeTruthy();
+    expect(row.querySelector('svg.lucide-bot')).toBeNull();
   });
 
   it('jumps to a page and runs commands without asking the server', async () => {

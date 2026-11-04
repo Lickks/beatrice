@@ -185,7 +185,7 @@ def by_employee(session: Session, runs: list[tm.TeamRun], space_id: str, user_id
     rows = []
     for emp_id, acc in buckets.items():
         emp = session.get(tm.TeamEmployee, emp_id) if emp_id != RESTRICTED else None
-        rows.append({"employee_id": emp_id, "name": emp.name if emp else "", "avatar": emp.avatar if emp else "",
+        rows.append({"employee_id": emp_id, "name": emp.name if emp else "",
                      "archived": bool(emp and emp.archived_at), **_done(acc)})
     return sorted(rows, key=lambda r: (-r["cost_usd"], -r["run_count"], r["name"]))
 

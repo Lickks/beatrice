@@ -130,7 +130,6 @@ class Target:
     employee: tm.TeamEmployee | None = None
     #: 展示名（小队绑定显示小队名，提及也写小队）
     name: str = ""
-    avatar: str = ""
     mention_type: str = ""
     mention_id: str = ""
 
@@ -151,11 +150,11 @@ def resolve_target(session: Session, space_id: str, target_type: str, target_id:
         leader = live_employee(squad.leader_id)
         if leader is None:
             return Target(False)
-        return Target(True, leader, squad.name, squad.avatar, ACTOR_SQUAD, squad.id)
+        return Target(True, leader, squad.name, ACTOR_SQUAD, squad.id)
     emp = live_employee(target_id)
     if emp is None:
         return Target(False)
-    return Target(True, emp, emp.name, emp.avatar, ACTOR_EMPLOYEE, emp.user_id)
+    return Target(True, emp, emp.name, ACTOR_EMPLOYEE, emp.user_id)
 
 
 def _public(emp: tm.TeamEmployee | None) -> bool:
@@ -192,7 +191,6 @@ def quick_action_view(session: Session, qa: tm.TeamQuickAction) -> dict[str, Any
         "created_at": qa.created_at,
         "updated_at": qa.updated_at,
         "target_name": target.name,
-        "target_avatar": target.avatar,
         "target_public": not qa.target_type or (target.found and _public(target.employee)),
         "target_missing": not target.found,
     }

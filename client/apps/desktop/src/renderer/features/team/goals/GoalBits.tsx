@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
 import type { TeamStatus } from '../issues/types';
-import { ActorAvatar } from '../avatar/ActorAvatar';
+import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
 import { OptionsPicker, PropertyButton, type PickerOption } from '../issues/pickers';
 import { GOAL_STATUS_LOOK, type GoalStatus, sparkPoints, useGoals } from './model';
 
@@ -61,8 +61,8 @@ export function OwnerPicker({ value, onChange }: { value: string; onChange: (key
   const options: PickerOption[] = [
     ...catalog.employees
       .filter((e) => !e.archived_at)
-      .map((e) => ({ value: `employee:${e.id}`, label: e.name, group: t('field.employees'), icon: <ActorAvatar name={e.name} type="employee" id={e.id} /> })),
-    ...catalog.squads.map((s) => ({ value: `squad:${s.id}`, label: s.name, group: t('field.squads'), icon: <ActorAvatar name={s.name} type="squad" /> })),
+      .map((e) => ({ value: `employee:${e.id}`, label: e.name, group: t('field.employees'), icon: <ActorFace name={e.name} type="employee" id={e.id} /> })),
+    ...catalog.squads.map((s) => ({ value: `squad:${s.id}`, label: s.name, group: t('field.squads'), icon: <ActorFace name={s.name} type="squad" id={s.id} /> })),
   ];
   const at = value.indexOf(':');
   const name = at > 0 ? catalog.actorName(value.slice(0, at), value.slice(at + 1)) : '';

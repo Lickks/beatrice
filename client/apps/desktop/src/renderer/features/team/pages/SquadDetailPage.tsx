@@ -23,7 +23,6 @@ import { InstructionsEditor } from '../components/InstructionsEditor';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
-import { IssueCatalogProvider } from '../issues/catalog';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
@@ -92,9 +91,7 @@ const NO_STATUSES: SquadMemberStatus[] = [];
 export function SquadDetailPage() {
   const spaceId = useTeamSpaceId();
   return (
-    <IssueCatalogProvider spaceId={spaceId}>
-      <SquadDetail spaceId={spaceId} />
-    </IssueCatalogProvider>
+    <SquadDetail spaceId={spaceId} />
   );
 }
 

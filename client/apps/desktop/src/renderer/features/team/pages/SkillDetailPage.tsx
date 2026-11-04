@@ -32,11 +32,10 @@ import { useContextMenu } from '../components/contextMenu';
 import { DashedEmpty, PropertyGrid, PropertyRow } from '../components/PropertyRow';
 import { TeamPage } from '../components/TeamPage';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
-import { Avatar } from '@/components/avatar/Avatar';
 import type { Engine } from '../employees/types';
-import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
+import { useIssueCatalog } from '../issues/catalog';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
-import { ActorAvatar } from '../avatar/ActorAvatar';
+import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
 import { OptionsPicker } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
@@ -118,9 +117,7 @@ export function SkillDetailPage() {
   if (!skill) return <TeamPage title={<TeamBreadcrumb segments={[{ label: t('title'), to: teamPath(spaceId, 'skills') }]} />} />;
   // 侧栏的创建者 / 使用者头像、描述从空间字典取
   return (
-    <IssueCatalogProvider spaceId={spaceId}>
-      <SkillDetail key={skill.id} skill={skill} path={path} refresh={refresh} setData={setData} />
-    </IssueCatalogProvider>
+    <SkillDetail key={skill.id} skill={skill} path={path} refresh={refresh} setData={setData} />
   );
 }
 
@@ -844,7 +841,7 @@ function AttachPicker({ employees, label, trigger, onAttach }: {
         value: e.id,
         label: e.name,
         hint: e.name,
-        icon: <Avatar kind="employee" avatar={e.avatar ?? ''} name={e.name} size="sm" />,
+        icon: <ActorFace type="employee" id={e.id} name={e.name} size="sm" />,
         trailing: (
           <span aria-hidden>
             <VendorIcon vendor={agentKindToVendor(e.engine)} size={12} />
@@ -944,7 +941,7 @@ function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, employees
                     <button type="button" title={e.name}
                       className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left"
                       onClick={() => navigate(teamPath(spaceId, `employees/${encodeURIComponent(e.id)}`))}>
-                      <Avatar kind="employee" avatar={e.avatar ?? ''} name={e.name} size="md" />
+                      <ActorFace type="employee" id={e.id} name={e.name} size="md" />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium text-[var(--text-primary)]">{e.name}</span>
                         {description && <span className="block truncate text-[var(--text-secondary)]">{description}</span>}

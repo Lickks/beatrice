@@ -36,6 +36,7 @@ vi.mock('../catalog', async (orig) => ({
     refresh: () => {},
     status: () => undefined,
     actorName: (_t: string, id: string) => ({ e0: 'Locked', e1: 'Eve' })[id] ?? '',
+    actorAvatar: () => undefined,
   }),
 }));
 

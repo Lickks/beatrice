@@ -14,7 +14,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
-import { Avatar } from '@/components/avatar/Avatar';
+import { ActorFace } from '../avatar/ActorAvatar';
 import { RenameInput } from './ChatMenu';
 import { ConfirmRow, RowIcon } from './ChatThreadList';
 import { chatApi, formatChatTime, groupChats, type TeamChat } from './model';
@@ -79,7 +79,7 @@ export function ChatHistoryMenu({
           onSelect(chat);
         }}
       >
-        <Avatar kind="employee" avatar={chat.employee_avatar} name={chat.employee_name} size="sm" />
+        <ActorFace type="employee" id={chat.employee_id} name={chat.employee_name} size="sm" />
         {stopping ? (
           <ConfirmRow
             data-chat-stop-confirm

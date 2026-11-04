@@ -18,6 +18,7 @@ vi.mock('@/components/ui/confirm-dialog-provider', () => ({
 }));
 vi.mock('@/components/settings/QuotaRetrySection', () => ({ QuotaRetrySection: () => null }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('../../nav', async (orig) => ({ ...(await orig<typeof import('../../nav')>()), useTeamSpaceId: () => 's1' }));
@@ -25,6 +26,7 @@ vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api'
 
 import { resetCommentDraftsForTest } from '../../comments/drafts';
 import { PreferencesSettings } from '../../pages/settings/PreferencesSettings';
+import { SpaceCatalogProvider } from '../../issues/catalog';
 import { FloatingChat } from '../FloatingChat';
 import {
   isFloatingChatRouteSuppressed,
@@ -49,7 +51,7 @@ for (const proto of [Range.prototype, Element.prototype] as unknown as Record<st
 }
 
 const chat = (id: string, extra: Partial<TeamChat> = {}): TeamChat => ({
-  id, space_id: 's1', employee_id: 'e1', employee_name: 'Eve', employee_avatar: '', employee_archived: false,
+  id, space_id: 's1', employee_id: 'e1', employee_name: 'Eve', employee_archived: false,
   can_invoke: true, user_id: 'u1', title: `Chat ${id}`, project_id: null, issue_id: null, status: 'active', pinned: false,
   pinned_at: null, has_unread: false, unread_count: 0, last_message: null, created_at: '2026-10-01T00:00:00Z',
   updated_at: '2026-10-01T00:00:00Z', ...extra,
@@ -67,6 +69,13 @@ function serve(extra: Record<string, unknown> = {}) {
     '/team/v1/spaces/s1/chats?status=all': [],
     '/team/v1/spaces/s1/chats/pending': [],
     '/team/v1/spaces/s1/chats/unread-count': { count: 0, by_chat: {} },
+    '/team/v1/spaces/s1/statuses': [],
+    '/team/v1/spaces/s1/labels': [],
+    '/team/v1/spaces/s1/properties': [],
+    '/team/v1/spaces/s1/members': [],
+    '/team/v1/spaces/s1/squads': [],
+    '/team/v1/spaces/s1/squads?include_archived=true': [],
+    '/team/v1/spaces/s1/assignee-frequency': [],
     ...extra,
   };
   api.get.mockImplementation(async (path: string) => {
@@ -81,7 +90,7 @@ function renderAt(url: string) {
   return render(
     <MemoryRouter initialEntries={[url]}>
       <Routes>
-        <Route path="/team/:spaceId/*" element={<FloatingChat />} />
+        <Route path="/team/:spaceId/*" element={<SpaceCatalogProvider><FloatingChat /></SpaceCatalogProvider>} />
       </Routes>
     </MemoryRouter>,
   );

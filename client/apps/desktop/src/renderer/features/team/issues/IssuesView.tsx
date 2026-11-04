@@ -69,7 +69,7 @@ import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { useIssueCatalog } from './catalog';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { IssueBoardView, IssueListView } from './IssueViews';
-import { ActorAvatar } from '../avatar/ActorAvatar';
+import { ActorFace } from '../avatar/ActorAvatar';
 import { type HandoffChoice, LabelDot, OptionsPicker, PRIORITIES, type PickerOption, useStatusLabel } from './pickers';
 import { IssueScrollParentContext } from './virtual';
 import { IssuePeekHost, useIssuePeek, useIssuePeekClick } from './peek';
@@ -472,20 +472,20 @@ export function IssuesView({
       value: `member:${m.user_id}`,
       label: m.display_name || m.username,
       group: t('assignee.members'),
-      icon: <ActorAvatar name={m.display_name || m.username} />,
+      icon: <ActorFace name={m.display_name || m.username} type="member" id={m.user_id} />,
     })),
     ...catalog.employees.map((e) => ({
       value: `employee:${e.id}`,
       label: e.name,
       group: t('assignee.employees'),
-      icon: <ActorAvatar name={e.name} type="employee" />,
+      icon: <ActorFace name={e.name} type="employee" id={e.id} />,
     })),
     ...(withNone
       ? catalog.squads.map((s) => ({
           value: `squad:${s.id}`,
           label: s.name,
           group: t('assignee.squads'),
-          icon: <ActorAvatar name={s.name} type="squad" />,
+          icon: <ActorFace name={s.name} type="squad" id={s.id} />,
         }))
       : []),
   ];

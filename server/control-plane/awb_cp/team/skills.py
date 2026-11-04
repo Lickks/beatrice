@@ -674,7 +674,7 @@ def skill_view(
         view["content"] = row.content
         view["files"] = [file_view(f) for f in _files(session, row.id)]
         view["employees"] = [
-            {"id": emp.user_id, "name": emp.name, "avatar": emp.avatar, "enabled": bool(link.enabled),
+            {"id": emp.user_id, "name": emp.name, "enabled": bool(link.enabled),
              **({"can_manage": can_manage_employee(session, emp, viewer_id)} if viewer_id is not None else {})}
             for link, emp in links
         ]

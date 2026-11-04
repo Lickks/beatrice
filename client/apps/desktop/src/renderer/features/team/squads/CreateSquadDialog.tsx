@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { DialogHeader } from '../issues/DialogHeader';
-import { ActorAvatar } from '../avatar/ActorAvatar';
+import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
 import { OptionsPicker, type PickerOption } from '../issues/pickers';
 import type { SpaceMember } from '../spaces/useSpace';
 import { AvatarControl } from '@/components/avatar/AvatarControl';
@@ -84,7 +84,7 @@ export function CreateSquadDialog({
           value: `member:${m.user_id}`,
           label,
           group: t('addMember.members'),
-          icon: <ActorAvatar name={label} size="sm" />,
+          icon: <ActorFace name={label} type="member" id={m.user_id} size="sm" />,
         };
       }),
     ...leaders.filter((e) => e.id !== leaderId).map((e) => employeeOption(e, t('addMember.employees'))),

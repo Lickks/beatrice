@@ -32,6 +32,7 @@ vi.mock('../catalog', async (orig) => {
       refresh: () => {},
       status: () => undefined,
       actorName: (t: string, id: string) => (({ 'employee:e1': 'Eve', 'member:u1': 'Alice' }) as Record<string, string>)[`${t}:${id}`] ?? '',
+      actorAvatar: () => undefined,
     }),
   };
 });

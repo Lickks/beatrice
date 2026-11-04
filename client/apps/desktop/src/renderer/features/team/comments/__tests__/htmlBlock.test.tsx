@@ -8,10 +8,12 @@ vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { mountHtml, unmountHtml } }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { mountHtml, unmountHtml, get: vi.fn().mockResolvedValue([]) } }));
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 
+import { IssueCatalogProvider } from '../../issues/catalog';
 import { TeamMarkdown } from '../../issues/mentions';
 import { HTML_BLOCK_MAX_PX, HTML_BLOCK_MIN_PX, readHeightMessage, withHeightBridge } from '../../issues/preview';
 import { fenceTitle } from '../HtmlBlock';
@@ -29,7 +31,7 @@ afterEach(cleanup);
 
 describe('```html block in Team markdown', () => {
   it('renders a titled block with a sandboxed frame hosted by main, and a source view', async () => {
-    const { unmount } = render(<TeamMarkdown content={`before\n\n${FENCE}\n\nafter`} />);
+    const { unmount } = render(<IssueCatalogProvider spaceId="s1"><TeamMarkdown content={`before\n\n${FENCE}\n\nafter`} /></IssueCatalogProvider>);
     const block = document.querySelector('[data-html-block]') as HTMLElement;
     expect(block).toBeTruthy();
     expect(block.textContent).toContain('acc 图表');
@@ -55,7 +57,7 @@ describe('```html block in Team markdown', () => {
   });
 
   it('grows the frame to the height its own document reports, within bounds', async () => {
-    render(<TeamMarkdown content={FENCE} />);
+    render(<IssueCatalogProvider spaceId="s1"><TeamMarkdown content={FENCE} /></IssueCatalogProvider>);
     const frame = await waitFor(() => {
       const f = document.querySelector('[data-html-block] iframe');
       expect(f).toBeTruthy();
@@ -77,7 +79,7 @@ describe('```html block in Team markdown', () => {
   });
 
   it('leaves other languages as normal code blocks', () => {
-    render(<TeamMarkdown content={'```js\nconst a = 1;\n```'} />);
+    render(<IssueCatalogProvider spaceId="s1"><TeamMarkdown content={'```js\nconst a = 1;\n```'} /></IssueCatalogProvider>);
     expect(document.querySelector('[data-html-block]')).toBeNull();
     expect(document.querySelector('pre code')?.textContent).toContain('const a = 1;');
   });

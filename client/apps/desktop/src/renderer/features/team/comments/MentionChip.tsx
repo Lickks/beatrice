@@ -4,7 +4,8 @@
  * 照 Multica：人和小队显示写评论那一刻的名字（label）；任务实时取状态、编号和标题，项目实时取图标和名称，取不到时显示 label。
  * 任务、项目、数字员工、成员停一会儿弹悬停卡片（MentionHoverCard）。
  */
-import { useEffect, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { useInRouterContext, useNavigate, useParams } from 'react-router-dom';
 
 import { cn } from '@/lib/utils';
@@ -13,12 +14,12 @@ import { HoverCard } from '../components/HoverCard';
 import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
 import type { MentionKind } from '../issues/mentions';
-import type { TeamIssue } from '../issues/types';
 import { teamPath } from '../nav';
 import { ProjectIcon } from '../projects/pickers';
-import { loadIssue, mentionCard } from './MentionHoverCard';
+import { teamQueryClient } from '../query/client';
+import { issueDetailOptions } from '../query/issueDetail';
+import { mentionCard } from './MentionHoverCard';
 
-export { resetMentionCache as resetIssueChipCacheForTest } from './mentionCache';
 
 const PAGE: Partial<Record<MentionKind, string>> = {
   employee: 'employees',
@@ -39,15 +40,8 @@ type ChipProps = { kind: MentionKind; id: string; label: string; className?: str
 
 function IssueChipContent({ id, label }: { id: string; label: string }) {
   const catalog = useIssueCatalog();
-  const [issue, setIssue] = useState<TeamIssue | null>(null);
-  useEffect(() => {
-    let alive = true;
-    void loadIssue(id).then((v) => alive && setIssue(v));
-    return () => {
-      alive = false;
-    };
-  }, [id]);
-  if (!issue) return <>{label}</>;
+  const issue = useQuery(issueDetailOptions(id), teamQueryClient).data;
+  if (!issue?.id) return <>{label}</>;
   return (
     <span className="inline-flex max-w-[24rem] items-center gap-1 align-bottom">
       <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />

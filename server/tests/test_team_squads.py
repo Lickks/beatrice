@@ -110,7 +110,7 @@ def test_create_permissions_and_leader_membership() -> None:
     assert (sq["leader_id"], sq["creator_id"], sq["member_count"], sq["leader_name"]) == (open_, e.bob["id"], 1, "Lead")
     assert sq["member_preview"][0] | {"created_at": None} == {
         "squad_id": sq["id"], "member_type": "employee", "member_id": open_, "role": "leader", "name": "Lead",
-        "avatar": "", "created_at": None}
+        "created_at": None}
     assert [x["type"] for x in e.events("squad:")] == ["squad:created"]
     # 普通成员不能用自己调用不了的员工当 leader；owner/admin 可以（Multica memberCanWireAgent）
     r = e.raw("POST", f"/spaces/{e.space}/squads", e.bob, json={"name": "X", "leader_id": private_carol})

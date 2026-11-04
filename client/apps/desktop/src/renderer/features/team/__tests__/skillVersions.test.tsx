@@ -27,6 +27,7 @@ vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()),
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
 import { TeamApiError } from '../api';
+import { SpaceCatalogProvider } from '../issues/catalog';
 import { teamQueryClient } from '../query/client';
 import { SkillDetailPage } from '../pages/SkillDetailPage';
 import { RunSkillVersions } from '../skills/RunSkillVersions';
@@ -89,7 +90,7 @@ describe('snapshotChanges', () => {
 });
 
 function renderDetail() {
-  const router = createMemoryRouter([{ path: '/team/:spaceId/skills/:skillId', element: <SkillDetailPage /> }],
+  const router = createMemoryRouter([{ path: '/team/:spaceId/skills/:skillId', element: <SpaceCatalogProvider><SkillDetailPage /></SpaceCatalogProvider> }],
     { initialEntries: ['/team/s1/skills/sk1'] });
   render(<RouterProvider router={router} />);
 }

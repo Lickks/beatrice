@@ -19,7 +19,6 @@ export interface SquadMember {
   member_id: string;
   role: string;
   name: string;
-  avatar: string;
   created_at: string;
 }
 
@@ -32,7 +31,6 @@ export interface Squad {
   avatar: string;
   leader_id: string;
   leader_name: string;
-  leader_avatar: string;
   creator_id: string;
   creator_name: string;
   created_at: string;

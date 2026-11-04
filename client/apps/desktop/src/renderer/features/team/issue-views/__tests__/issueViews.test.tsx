@@ -104,6 +104,7 @@ vi.mock('../../issues/catalog', async (orig) => ({
     refresh: () => {},
     status: (k: string) => STATUSES.find((s) => s.key === k),
     actorName: (t: string, id: string) => (t === 'member' && id === 'u1' ? 'Alice' : ''),
+    actorAvatar: () => undefined,
   }),
 }));
 
@@ -613,7 +614,7 @@ describe('IssueBoardView cards', () => {
         {...props}
         issues={[busy, issue('b', { project_id: 'pr1' })]}
         display={{ card: { assignee: true, project: false } }}
-        marks={{ working: new Map([['a', ['Bot']]]) }}
+        marks={{ working: new Map([['a', [{ id: 'e-bot', name: 'Bot' }]]]) }}
       />,
     );
     const card = document.querySelector('[data-issue-id="a"]') as HTMLElement;

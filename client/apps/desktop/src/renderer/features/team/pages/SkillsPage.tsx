@@ -46,7 +46,7 @@ import { useContextMenu } from '../components/contextMenu';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { matchesPinyin } from '../employees/activity';
-import { Avatar } from '@/components/avatar/Avatar';
+import { ActorFace } from '../avatar/ActorAvatar';
 import { AvatarStack } from '@/components/avatar/AvatarStack';
 import type { Engine } from '../employees/types';
 import { EmptyState } from '../inbox/EmptyState';
@@ -90,7 +90,7 @@ function UsedBy({ employees, count }: { employees: SkillEmployeeLite[]; count: n
     const e = employees[0];
     return (
       <span className="flex max-w-48 items-center gap-1.5 text-13 text-[var(--text-primary)]" title={names}>
-        <Avatar kind="employee" avatar={e.avatar} name={e.name} size="sm" />
+        <ActorFace type="employee" id={e.id} name={e.name} size="sm" />
         <span className="truncate">{e.name}</span>
       </span>
     );
@@ -101,7 +101,7 @@ function UsedBy({ employees, count }: { employees: SkillEmployeeLite[]; count: n
       <span className="sr-only">{names}</span>
       <AvatarStack size="sm">
         {shown.map((e) => (
-          <Avatar key={e.id} kind="employee" avatar={e.avatar} name={e.name} size="sm" />
+          <ActorFace key={e.id} type="employee" id={e.id} name={e.name} size="sm" />
         ))}
       </AvatarStack>
       {employees.length > shown.length && (
@@ -175,7 +175,7 @@ export function SkillsPage() {
         key: 'employee',
         label: t('table.usedBy'),
         options: staff.filter((e) => employee.has(e.id)).map((e) => ({
-          value: e.id, label: e.name, icon: <Avatar kind="employee" avatar={e.avatar} name={e.name} size="sm" />, trailing: countTrailing(employee.get(e.id)),
+          value: e.id, label: e.name, icon: <ActorFace type="employee" id={e.id} name={e.name} size="sm" />, trailing: countTrailing(employee.get(e.id)),
         })),
       },
       {
@@ -287,7 +287,7 @@ export function SkillsPage() {
             const has = (e.skills ?? []).some((x) => x.id === s.id);
             return (
               <DropdownMenuItem key={e.id} disabled={has} onSelect={() => void attachTo(e.id, [s])}>
-                <Avatar kind="employee" avatar={e.avatar ?? ''} name={e.name} size="sm" />
+                <ActorFace type="employee" id={e.id} name={e.name} size="sm" />
                 <span className="min-w-0 flex-1 truncate">{e.name}</span>
                 {has && <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{t('batch.attachedAll')}</span>}
               </DropdownMenuItem>
@@ -477,7 +477,7 @@ export function SkillsPage() {
                   label: e.name,
                   disabled: all,
                   hint: all ? t('batch.attachedAll') : undefined,
-                  icon: <Avatar kind="employee" avatar={e.avatar ?? ''} name={e.name} size="sm" />,
+                  icon: <ActorFace type="employee" id={e.id} name={e.name} size="sm" />,
                   trailing: (
                     <span className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--text-tertiary)]">
                       {has > 0 && !all && t('batch.attachedSome', { has, total: picked.length })}

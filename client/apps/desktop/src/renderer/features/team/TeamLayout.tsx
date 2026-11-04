@@ -59,6 +59,7 @@ import { useInboxBanner } from './inbox/useInboxBanner';
 import { issueDrafts, useHasIssueDraft } from './issues/draftStore';
 import { ModeSwitcher } from './ModeSwitcher';
 import { saveRoute, teamMode } from './modeStore';
+import { SpaceCatalogProvider } from './issues/catalog';
 import { teamPath, useTeamSpaceId } from './nav';
 import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, UnreadBadge } from './NavBits';
 import { needsOnboarding, ONBOARDING_PATH } from './onboarding/onboardingCommon';
@@ -287,7 +288,10 @@ function useCommentDraftCleanup() {
 export function TeamLayout() {
   return (
     <TeamQueryProvider>
-      <TeamShell />
+      {/* 团队字典挂在外壳上：所有页面、侧栏、浮动对话按 id 取名字、头像都从这一份来，页面不再自己包 */}
+      <SpaceCatalogProvider>
+        <TeamShell />
+      </SpaceCatalogProvider>
     </TeamQueryProvider>
   );
 }

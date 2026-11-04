@@ -48,7 +48,6 @@ import { decodeTeamError } from '../api';
 import { commentDrafts, draftKeys, useCommentDraft } from '../comments/drafts';
 import { MentionChip } from '../comments/MentionChip';
 import { Skeleton } from '../components/LoadStates';
-import { Avatar } from '@/components/avatar/Avatar';
 import type { TeamEmployee } from '../employees/types';
 import { AttachmentCards, PreviewSequenceProvider, type UploadedBlob } from '../issues/attachments';
 import { attachmentLinks, chipMentions, renderMentionLink, renderAttachmentImage } from '../issues/mentions';
@@ -63,6 +62,7 @@ import { chatDetailKeys, chatMessagesOptions, chatPendingOptions, chatRestoresOp
 import { appendMessage } from '../query/chatSync';
 import { ChatComposer } from './ChatComposer';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
+import { ActorFace, useActorFace } from '../avatar/ActorAvatar';
 import { LiveStatus, ReplyMarkdown, ReplySteps } from './ChatRunSteps';
 import { StarterList, useShownStarters } from './StarterList';
 import {
@@ -427,9 +427,9 @@ export function ChatWindow({
     if (!chat) setDraftProject(next);
     else void act(() => chatApi.update(chat.id, { project_id: next }));
   };
-  const name = chat?.employee_name ?? employee?.name ?? '';
-  const avatar = chat?.employee_avatar ?? employee?.avatar ?? '';
   const empId = chat?.employee_id ?? employee?.id;
+  // 名字按 id 从字典取（改名后跟着变），字典里没有（员工已删除）才用对话上记的
+  const name = useActorFace('employee', empId, chat?.employee_name ?? employee?.name).name;
   const { starters: shownStarters } = useShownStarters(employee?.starters);
   const openDetails = useCallback(
     (runId: string) =>
@@ -570,7 +570,6 @@ export function ChatWindow({
       prediction={prediction}
       onAttachments={setAttachments}
       name={name}
-      avatar={avatar}
       employeeId={empId}
       employees={usableEmployees(employees)}
       onPickEmployee={(id) => id !== empId && onPickEmployee(id)}
@@ -636,7 +635,7 @@ export function ChatWindow({
           </>
         ) : (
           <>
-            {empId ? <EmployeeHoverCard employeeId={empId}><Avatar kind="employee" avatar={avatar} name={name} size="md" /></EmployeeHoverCard> : <Bot size={18} />}
+            {empId ? <EmployeeHoverCard employeeId={empId}><ActorFace type="employee" id={empId} name={name} size="md" /></EmployeeHoverCard> : <Bot size={18} />}
             {/* 两行：标题（点一下原地改名）+「数字员工 · 简介」（点员工名去员工详情），「···」在右边 */}
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               <div className="flex min-w-0 flex-1 flex-col justify-center">
@@ -736,7 +735,7 @@ export function ChatWindow({
         <div className="flex min-h-0 flex-1 flex-col overflow-auto px-4">
           <div className="m-auto flex w-full max-w-3xl flex-col py-8" aria-label={t('starters.title')}>
             <div className="mb-4 flex items-center gap-3">
-              <EmployeeHoverCard employeeId={empId}><Avatar kind="employee" avatar={avatar} name={name} size="xl" /></EmployeeHoverCard>
+              <EmployeeHoverCard employeeId={empId}><ActorFace type="employee" id={empId} name={name} size="xl" /></EmployeeHoverCard>
               <div className="min-w-0">
                 <div className="truncate text-xl font-semibold" title={name}>
                   {name}
@@ -862,7 +861,7 @@ export function ChatWindow({
                   ))}
                 </div>
               )}
-              {pending?.run_id && <LiveStatus pending={pending} runMessages={runMessages} name={name} avatar={avatar} />}
+              {pending?.run_id && <LiveStatus pending={pending} runMessages={runMessages} name={name} employeeId={empId} />}
               {chatId && <TeamConversationInteractions chatId={chatId} engine={employee?.engine} onChanged={native.refresh} />}
               {sharing ? <ShareSelectionBar sessionId={shareScope} contentWidth={768} barWidth={dock ? 400 : 768} /> : composer}
             </div>

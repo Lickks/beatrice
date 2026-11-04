@@ -61,7 +61,6 @@ export interface SkillFile {
 export interface SkillEmployee {
   id: string;
   name: string;
-  avatar: string;
   enabled: boolean;
   can_manage: boolean;
 }

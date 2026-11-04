@@ -11,7 +11,7 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('../catalog', async (orig) => ({
   ...((await orig()) as object),
-  useIssueCatalog: () => ({ employees: [], members: [], actorName: () => '' }),
+  useIssueCatalog: () => ({ employees: [], members: [], actorName: () => '', actorAvatar: () => undefined }),
 }));
 
 import { activeEmployees, AgentActivityChip } from '../detail/AgentActivityChip';

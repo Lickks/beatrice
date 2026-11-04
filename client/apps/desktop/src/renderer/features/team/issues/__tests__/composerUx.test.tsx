@@ -18,6 +18,7 @@ vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ cont
 vi.mock('../catalog', async (orig) => ({
   ...((await orig()) as object),
   useIssueCatalog: () => ({
+    actorAvatar: () => undefined,
     spaceId: 's1',
     statuses: [],
     labels: [],
@@ -34,8 +35,8 @@ vi.mock('../catalog', async (orig) => ({
   }),
 }));
 
-import { MentionChip, resetIssueChipCacheForTest } from '../../comments/MentionChip';
-import { resetEmployeeProfileCache } from '../../employees/EmployeeProfileCard';
+import { MentionChip } from '../../comments/MentionChip';
+import { teamQueryClient } from '../../query/client';
 import { resetComposerPrefsForTest, setComposerPrefs } from '../../comments/composerPrefs';
 import { resetCommentDraftsForTest } from '../../comments/drafts';
 import { CommentComposer } from '../detail/CommentComposer';
@@ -65,8 +66,7 @@ beforeEach(() => {
   localStorage.clear();
   resetCommentDraftsForTest();
   resetComposerPrefsForTest();
-  resetIssueChipCacheForTest();
-  resetEmployeeProfileCache();
+  teamQueryClient.clear();
   post.mockReset();
   get.mockReset();
   patch.mockReset();

@@ -14,6 +14,7 @@ import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { WindowControls } from '@/components/title-bar/WindowControls';
 import { toast } from '@/lib/toast';
 
+import { SpaceCatalogProvider } from './issues/catalog';
 import { TeamQueryProvider } from './query/TeamQueryProvider';
 
 /** `/team/<空间>/issues/<任务>`，不含收件箱等嵌套 */
@@ -23,7 +24,9 @@ const ISSUE_LIST_PATH = /^\/team\/[^/]+\/issues\/?$/;
 export function TeamIssueWindowLayout() {
   return (
     <TeamQueryProvider>
-      <IssueWindow />
+      <SpaceCatalogProvider>
+        <IssueWindow />
+      </SpaceCatalogProvider>
     </TeamQueryProvider>
   );
 }

@@ -253,9 +253,9 @@ export function useProjectRunSignals(spaceId: string): Map<string, ProjectRunSig
       const s = at(id);
       if (s) s.failed += 1;
     }
-    for (const [id, names] of working.byIssue) {
+    for (const [id, who] of working.byIssue) {
       const s = at(id);
-      if (s) for (const n of names) if (!s.working.includes(n)) s.working.push(n);
+      if (s) for (const w of who) if (!s.working.includes(w.name)) s.working.push(w.name);
     }
     return out;
   }, [projectOf, failedRuns, working]);

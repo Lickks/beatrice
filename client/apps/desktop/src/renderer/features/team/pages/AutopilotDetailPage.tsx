@@ -67,10 +67,8 @@ import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { autopilotDetailOptions, autopilotKeys, autopilotRunsOptions } from '../query/pageQueries';
-import { ActorAvatar } from '../avatar/ActorAvatar';
+import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
 import { OptionsPicker } from '../issues/pickers';
-import { Avatar } from '@/components/avatar/Avatar';
-import type { SpaceMember } from '../employees/types';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import type { TeamRun } from '../issues/types';
 import { TeamMarkdown } from '../issues/mentions';
@@ -110,11 +108,11 @@ function Prop({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** 头像 + 名字（头像取成员资料里的；`note` 有值时整句替换名字，数字员工代建的「X（代 Y 创建）」） */
-function PersonChip({ userId, name, members, note }: { userId: string; name: string; members: SpaceMember[]; note?: string }) {
+/** 头像 + 名字（头像按 id 从团队字典取；`note` 有值时整句替换名字，数字员工代建的「X（代 Y 创建）」） */
+function PersonChip({ userId, name, note }: { userId: string; name: string; note?: string }) {
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
-      <Avatar kind="member" avatar={members.find((m) => m.user_id === userId)?.avatar} name={name} size="sm" />
+      <ActorFace type="member" id={userId} name={name} size="sm" />
       <span className="truncate">{note ?? name}</span>
     </span>
   );
@@ -441,7 +439,7 @@ export function AutopilotDetailPage() {
               </button>
             </Prop>
             <Prop label={t('detail.creator')}>
-              <PersonChip userId={ap.created_by} name={ap.creator_name} members={members}
+              <PersonChip userId={ap.created_by} name={ap.creator_name}
                 note={ap.created_via_employee_name
                   ? t('detail.createdVia', { employee: ap.created_via_employee_name, creator: ap.creator_name })
                   : undefined} />
@@ -461,7 +459,7 @@ export function AutopilotDetailPage() {
             <Prop label={t('detail.subscribers')}>
               {ap.subscribers.length ? (
                 <span className="flex flex-wrap gap-x-3 gap-y-1">
-                  {ap.subscribers.map((s) => <PersonChip key={s.user_id} userId={s.user_id} name={s.name} members={members} />)}
+                  {ap.subscribers.map((s) => <PersonChip key={s.user_id} userId={s.user_id} name={s.name} />)}
                 </span>
               ) : t('detail.none')}
             </Prop>
@@ -685,7 +683,7 @@ export function AutopilotDetailPage() {
           <ul className="flex flex-col gap-1">
             {ap.collaborators.map((c) => (
               <li key={c.user_id} className="flex items-center gap-2 text-13">
-                <ActorAvatar name={c.name} />
+                <ActorAvatar name={c.name} type="member" id={c.user_id} />
                 <span className="flex-1">{c.name}</span>
                 {ap.can_manage_access && !archived && (
                   <button type="button" aria-label={t('access.remove', { name: c.name })}
@@ -701,7 +699,7 @@ export function AutopilotDetailPage() {
           {ap.can_manage_access && !archived && (
             <OptionsPicker ariaLabel={t('access.add')} width="w-64"
               options={grantable.map((m) => ({ value: m.user_id, label: m.display_name || m.username,
-                icon: <ActorAvatar name={m.display_name || m.username} /> }))}
+                icon: <ActorFace name={m.display_name || m.username} type="member" id={m.user_id} /> }))}
               selected={[]}
               onSelect={(userId) => void act(() => teamApi.post(`${base}/collaborators`, { user_id: userId }), t('access.granted'))}
               trigger={

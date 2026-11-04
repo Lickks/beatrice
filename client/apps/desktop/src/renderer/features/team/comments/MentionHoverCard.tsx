@@ -9,6 +9,7 @@
  * 卡片内容只在打开时才挂载，打开前不发请求。
  */
 import { Copy, ExternalLink } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -24,29 +25,11 @@ import { isOverdue } from '../issues/DatePicker';
 import { PriorityIcon, StatusIcon } from '../issues/icons';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { useStatusLabel } from '../issues/pickers';
-import type { TeamIssue } from '../issues/types';
 import { MemberProfileCard } from '../members/MemberBits';
 import { ProjectIcon } from '../projects/pickers';
-import type { TeamProject } from '../projects/model';
-import { cached } from './mentionCache';
-
-export const loadIssue = (id: string) =>
-  cached<TeamIssue>(`/team/v1/issues/${encodeURIComponent(id)}`);
-const loadProject = (id: string) =>
-  cached<TeamProject>(`/team/v1/projects/${encodeURIComponent(id)}`);
-
-function useLoaded<T>(load: () => Promise<T | null>, key: string): T | null | undefined {
-  const [value, setValue] = useState<T | null | undefined>(undefined);
-  useEffect(() => {
-    let alive = true;
-    void load().then((v) => alive && setValue(v));
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-  return value;
-}
+import { teamQueryClient } from '../query/client';
+import { issueDetailOptions } from '../query/issueDetail';
+import { projectDetailOptions } from '../query/pageQueries';
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -82,8 +65,10 @@ function IssueCard({ id, label }: { id: string; label: string }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const statusLabel = useStatusLabel();
-  const issue = useLoaded(() => loadIssue(id), id);
-  if (issue === undefined) return <Loading />;
+  // 和任务详情页同一份缓存，任务改状态 / 标题的实时事件一到就跟着变
+  const q = useQuery(issueDetailOptions(id), teamQueryClient);
+  if (q.isPending) return <Loading />;
+  const issue = q.data?.id ? q.data : null;
   if (!issue) return <Missing label={label} />;
   const status = catalog.status(issue.status);
   const assignee =
@@ -141,8 +126,9 @@ function ProjectCard({ id, label }: { id: string; label: string }) {
   const { t } = useTranslation('teamIssues');
   const { t: tp } = useTranslation('teamProjects');
   const catalog = useIssueCatalog();
-  const project = useLoaded(() => loadProject(id), id);
-  if (project === undefined) return <Loading />;
+  const q = useQuery(projectDetailOptions(catalog.spaceId, id), teamQueryClient);
+  if (q.isPending) return <Loading />;
+  const project = q.data?.id ? q.data : null;
   if (!project) return <Missing label={label} />;
   const lead =
     project.lead_type && project.lead_id

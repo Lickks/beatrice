@@ -21,14 +21,15 @@ vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: 
 vi.mock('../../query/pins', () => ({ usePinList: () => pins, patchPins, refreshPins }));
 
 import { TeamApiError } from '../../api';
-import { cached, resetMentionCache } from '../../comments/mentionCache';
+import { teamQueryClient } from '../../query/client';
+import { issueDetailOptions } from '../../query/issueDetail';
 import { uploadFiles } from '../attachments';
 import { useIssuePin } from '../IssueActionsMenu';
 import { StageField } from '../pickers';
 
 beforeEach(() => {
   for (const m of [upload, get, post, del, patchPins, refreshPins]) m.mockReset();
-  resetMentionCache();
+  teamQueryClient.clear();
   pins.data = undefined;
 });
 afterEach(cleanup);
@@ -56,8 +57,8 @@ describe('uploadFiles', () => {
 describe('mention card cache', () => {
   it('does not keep a failed fetch, the next hover fetches again', async () => {
     get.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ id: 'i1' });
-    expect(await cached('/team/v1/issues/i1')).toBeNull();
-    expect(await cached('/team/v1/issues/i1')).toEqual({ id: 'i1' });
+    await expect(teamQueryClient.fetchQuery({ ...issueDetailOptions('i1'), retry: false })).rejects.toThrow('offline');
+    expect(await teamQueryClient.fetchQuery(issueDetailOptions('i1'))).toEqual({ id: 'i1' });
     expect(get).toHaveBeenCalledTimes(2);
   });
 });

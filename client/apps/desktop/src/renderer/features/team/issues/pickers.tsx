@@ -30,7 +30,7 @@ import { movePicker } from '../components/pickerKeys';
 import { matchesPinyin } from '../employees/activity';
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
-import { ActorAvatar } from '../avatar/ActorAvatar';
+import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
 import { useIssueCatalog } from './catalog';
 import { DatePicker } from './DatePicker';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
@@ -631,7 +631,7 @@ function AssigneePickerImpl({
       value: `member:${m.user_id}`,
       label: name,
       group: t('assignee.members'),
-      icon: <ActorAvatar name={name} id={m.user_id} />,
+      icon: <ActorAvatar name={name} type="member" id={m.user_id} />,
     });
   }
   for (const e of byUse(
@@ -653,7 +653,7 @@ function AssigneePickerImpl({
       value: `squad:${s.id}`,
       label: s.name,
       group: t('assignee.squads'),
-      icon: <ActorAvatar name={s.name} type="squad" />,
+      icon: <ActorFace name={s.name} type="squad" id={s.id} />,
       disabled: blocked,
       hint: blocked ? t('assignee.noAccess') : undefined,
     });
@@ -1171,7 +1171,7 @@ export function PropertyEditor({
           options={catalog.members.map((m) => ({
             value: `member:${m.user_id}`,
             label: m.display_name || m.username,
-            icon: <ActorAvatar name={m.display_name || m.username} />,
+            icon: <ActorFace name={m.display_name || m.username} type="member" id={m.user_id} />,
           }))}
           selected={sel}
           onSelect={(ref) => {

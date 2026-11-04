@@ -13,8 +13,6 @@ import { useTranslation } from 'react-i18next';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { clearWorkersCache } from '@/features/cc-agent/hooks/useWorkers';
 import { commentDrafts } from '@/features/team/comments/drafts';
-import { resetMentionCache } from '@/features/team/comments/mentionCache';
-import { resetEmployeeProfileCache } from '@/features/team/employees/EmployeeProfileCard';
 import { teamQueryClient } from '@/features/team/query/client';
 import { setSelectedMachineOwner } from '@/features/device-link/selectedMachineStore';
 import { createLogger } from '@/lib/logger';
@@ -122,11 +120,9 @@ function publishDataOwnerGeneration(
   if (previousOwnerId !== dataOwnerId) invalidateProvidersSnapshot();
 }
 
-/** 换账号 / 登出：Team 的查询缓存和模块级缓存属于上一个账号，全部丢掉 */
+/** 换账号 / 登出：Team 的查询缓存属于上一个账号，全部丢掉（Team 的服务端数据只缓存在这一处） */
 function clearTeamCaches() {
   teamQueryClient.clear();
-  resetMentionCache();
-  resetEmployeeProfileCache();
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {

@@ -40,7 +40,10 @@ vi.mock('@/components/new-chat/ModelSelector', () => ({
     </button>
   ),
 }));
-vi.mock('../../issues/catalog', () => ({ IssueCatalogProvider: ({ children }: { children: unknown }) => children }));
+vi.mock('../../issues/catalog', () => ({
+  IssueCatalogProvider: ({ children }: { children: unknown }) => children,
+  useIssueCatalog: () => ({ spaceId: 's1', employees: [], actorName: () => '', actorAvatar: () => undefined, status: () => undefined }),
+}));
 vi.mock('../../issues/CreateIssueDialog', () => ({
   CreateIssueDialog: ({ defaults }: { defaults: Record<string, unknown> }) => (
     <div role="dialog" aria-label="create-issue">

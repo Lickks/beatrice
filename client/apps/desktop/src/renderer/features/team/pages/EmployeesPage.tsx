@@ -22,7 +22,7 @@ import { cn } from '@/lib/utils';
 import { useContextMenu } from '../components/contextMenu';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
-import { Avatar } from '@/components/avatar/Avatar';
+import { ActorFace } from '../avatar/ActorAvatar';
 import { ACCESS_LEVELS, AccessBadge, EmployeeMenu, FilterMenu, WORKLOAD_DOT, WorkloadBadge, useEmployeeActions } from '../employees/EmployeeBits';
 import {
   COLUMN_KEYS,
@@ -42,7 +42,7 @@ import {
 } from '../employees/activity';
 import { EmployeeBatchBar, ListDisplayMenu, MultiFilterMenu, Sparkline } from '../employees/EmployeeListControls';
 import { ENGINE_LABEL, ENGINES, workloadOf, type Access, type Engine, type TeamEmployee } from '../employees/types';
-import { useEmployees, useSpaceMembers } from '../employees/useEmployees';
+import { useEmployees } from '../employees/useEmployees';
 import { EmptyState } from '../inbox/EmptyState';
 import { EmployeeHoverCard } from '../members/MemberBits';
 import { teamPath, useTeamSpaceId } from '../nav';
@@ -86,7 +86,6 @@ function EmployeeList() {
   const { employees, activeRuns, loaded, error, refresh } = useEmployees(spaceId);
   const { activity, runCounts } = useEmployeeStats(spaceId);
   const actions = useEmployeeActions(spaceId, refresh);
-  const members = useSpaceMembers(spaceId);
   // 行上右键弹「⋯」那份菜单：整张表一份，记住右键的是哪位
   const ctx = useContextMenu();
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -245,7 +244,7 @@ function EmployeeList() {
       case 'owner':
         return (
           <span className="flex min-w-0 items-center gap-1.5">
-            <Avatar kind="member" avatar={members.find((m) => m.user_id === e.owner_id)?.avatar} name={e.owner_name} size="xs" />
+            <ActorFace type="member" id={e.owner_id} name={e.owner_name} size="xs" />
             <span className="truncate text-xs text-[var(--text-secondary)]" title={e.owner_name}>
               {e.owner_name}
             </span>
@@ -401,7 +400,7 @@ function EmployeeList() {
                         {/* 状态点在头像右下角（照 Multica showStatusDot）；已归档的头像置灰、没有状态点 */}
                         <span className="relative inline-flex shrink-0">
                           <span className={cn('inline-flex', e.archived_at && 'opacity-50 grayscale')}>
-                            <Avatar size="lg" kind="employee" avatar={e.avatar} name={e.name} />
+                            <ActorFace size="lg" type="employee" id={e.id} name={e.name} />
                           </span>
                           {!e.archived_at && (
                             <span

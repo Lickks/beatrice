@@ -19,6 +19,7 @@ vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ cont
 vi.mock('../../issues/catalog', async (orig) => ({
   ...((await orig()) as object),
   useIssueCatalog: () => ({
+    actorAvatar: () => undefined,
     spaceId: 's1',
     statuses: [],
     labels: [],
@@ -158,7 +159,6 @@ describe('chat composer paste', () => {
         attachments={[]}
         onAttachments={onAttachments}
         name="Eve"
-        avatar=""
         employees={[]}
         onPickEmployee={() => {}}
         disabled={false}
@@ -181,7 +181,9 @@ describe('chat composer paste', () => {
     const input = screen.getByRole('textbox', { name: 'input.label' });
     fireEvent.paste(input, { clipboardData: { files: [], getData: () => 'short' } });
     expect(upload).not.toHaveBeenCalled();
-    onChange.mockClear(); // 短文本进了编辑器
+    // 短文本进了编辑器：等它的 onChange 到了再清，负载高时它会晚到，落在后面的断言里
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    onChange.mockClear();
     fireEvent.paste(input, { clipboardData: { files: [], getData: () => 'x'.repeat(4001) } });
     await waitFor(() => expect(onAttachments).toHaveBeenCalledWith([blob('t1', 'pasted-text.txt')]));
     expect(upload).toHaveBeenCalledWith('s1', expect.objectContaining({ filename: 'pasted-text.txt', contentType: 'text/plain' }));

@@ -32,7 +32,7 @@ import { cn } from '@/lib/utils';
 import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError } from '../api';
 import { CommentEditor, EDITOR_DEBOUNCE_MS, type CommentEditorHandle } from '../comments/CommentEditor';
-import { Avatar } from '@/components/avatar/Avatar';
+import { ActorFace } from '../avatar/ActorAvatar';
 import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
 import {
   AttachmentPreviewLayer,
@@ -111,7 +111,6 @@ export function ChatComposer({
   attachments,
   onAttachments,
   name,
-  avatar,
   employeeId,
   employees,
   onPickEmployee,
@@ -141,7 +140,6 @@ export function ChatComposer({
   attachments: UploadedBlob[];
   onAttachments: (v: UploadedBlob[]) => void;
   name: string;
-  avatar: string;
   employeeId?: string;
   /** 员工按钮下拉里能换的数字员工 */
   employees: TeamEmployee[];
@@ -384,7 +382,7 @@ export function ChatComposer({
             />
           </PopoverContent>
         </Popover>
-        {name && <EmployeePill {...{ name, avatar, employeeId, employees, onPickEmployee }} />}
+        {name && <EmployeePill {...{ name, employeeId, employees, onPickEmployee }} />}
         {issueRef && (
           // 只放状态图标 + 编号（窄了也不会只剩「UX-16 示…」），完整标题在悬停提示里
           <span className={cn(CHIP, 'shrink-0')} data-chat-issue-ref={issueRef.id} title={`${issueRef.identifier} ${issueRef.title}`}>
@@ -458,13 +456,11 @@ export function ChatComposer({
 
 function EmployeePill({
   name,
-  avatar,
   employeeId,
   employees,
   onPickEmployee,
 }: {
   name: string;
-  avatar: string;
   employeeId?: string;
   employees: TeamEmployee[];
   onPickEmployee: (employeeId: string) => void;
@@ -478,7 +474,7 @@ function EmployeePill({
       options={employees.map((e) => ({
         value: e.id,
         label: e.name,
-        icon: <Avatar kind="employee" avatar={e.avatar} name={e.name} size="sm" />,
+        icon: <ActorFace type="employee" id={e.id} name={e.name} size="sm" />,
         trailing: <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{ENGINE_LABEL[e.engine]}</span>,
       }))}
       selected={employeeId ? [employeeId] : []}
@@ -486,7 +482,7 @@ function EmployeePill({
       trigger={
         <TeamTip text={t('input.switchEmployee')}>
           <button type="button" className={EMPLOYEE_PILL} data-chat-employee-pill>
-            <Avatar kind="employee" avatar={avatar} name={name} size="sm" />
+            <ActorFace type="employee" id={employeeId} name={name} size="sm" />
             <span className="min-w-0 max-w-[160px] truncate font-medium text-[var(--text-primary)]" title={name} data-chat-identity>
               {name}
             </span>

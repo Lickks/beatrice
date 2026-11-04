@@ -11,7 +11,7 @@
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
-import { Bot, Check, ChevronsDownUp, ChevronsUpDown, Clock, Copy, FileText, Link2, MessageCircle, MessageSquare, Monitor, Moon, Plus, Search, SquarePen, Sun, Users, Zap, type LucideIcon } from 'lucide-react';
+import { Check, ChevronsDownUp, ChevronsUpDown, Clock, Copy, FileText, Link2, MessageCircle, MessageSquare, Monitor, Moon, Plus, Search, SquarePen, Sun, Users, Zap, type LucideIcon } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -32,11 +32,10 @@ import { matchesPinyin } from '../employees/activity';
 import { employeeApi, type SpaceMember } from '../employees/types';
 import { CreateIssueDialog } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
-import { IssueCatalogProvider } from '../issues/catalog';
 import { foldAllThreads, unfoldAllThreads } from '../issues/detail/threadFold';
 import { StatusIcon } from '../issues/icons';
 import type { StatusCategory } from '../issues/types';
-import { Avatar } from '@/components/avatar/Avatar';
+import { ActorFace } from '../avatar/ActorAvatar';
 import { teamPath } from '../nav';
 import { NAV_ROW_CLASS, UnreadBadge } from '../NavBits';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
@@ -191,14 +190,10 @@ function Highlight({ text, query }: { text: string; query: string }) {
   );
 }
 
-/** 负责人头像：成员取名册里的头像 / 首字，数字员工机器人，小队多人图标（搜索面板在任务目录之外，名字不额外取） */
-function AssigneeFace({ type, id, members }: { type?: string | null; id?: string | null; members: SpaceMember[] }) {
+/** 负责人头像：和其他页面一样按 id 从团队字典取 */
+function AssigneeFace({ type, id }: { type?: string | null; id?: string | null }) {
   if (!type || !id) return null;
-  const box = 'flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--text-secondary)]';
-  if (type === 'employee') return <span aria-hidden className={box}><Bot size={10} strokeWidth={1.8} /></span>;
-  if (type === 'squad') return <span aria-hidden className={box}><Users size={10} strokeWidth={1.8} /></span>;
-  const m = members.find((x) => x.user_id === id);
-  return <Avatar kind="member" avatar={m?.avatar} name={m?.display_name || m?.username || ''} size="xs" />;
+  return <ActorFace type={type} id={id} />;
 }
 
 const isCancelled = (category?: string | null) => category === 'closed';
@@ -261,9 +256,7 @@ function TypeHint({ children }: { children: ReactNode }) {
 export function NewIssueDialog({ spaceId, onClose }: { spaceId: string; onClose: () => void }) {
   const onCreated = useIssueCreatedToast(spaceId);
   return (
-    <IssueCatalogProvider spaceId={spaceId}>
-      <CreateIssueDialog spaceId={spaceId} open onOpenChange={(v) => !v && onClose()} onCreated={onCreated} />
-    </IssueCatalogProvider>
+    <CreateIssueDialog spaceId={spaceId} open onOpenChange={(v) => !v && onClose()} onCreated={onCreated} />
   );
 }
 
@@ -388,7 +381,7 @@ export function TeamSearch({
       icon: <StatusIcon category={(i.status_category ?? undefined) as StatusCategory | undefined} />,
       trailing: group === 'recent'
         ? typeHint('issue')
-        : <AssigneeFace type={(i as IssueHit).assignee_type} id={(i as IssueHit).assignee_id} members={members} />,
+        : <AssigneeFace type={(i as IssueHit).assignee_type} id={(i as IssueHit).assignee_id} />,
       disabled,
       run: go(`issues/${i.id}`),
       openWindow: () =>
@@ -412,7 +405,7 @@ export function TeamSearch({
     });
     const employeeItem = (e: { id: string; name: string; avatar: string }, group: string): Item => ({
       key: `${group}:employee:${e.id}`, group, label: e.name,
-      icon: <Avatar kind="employee" avatar={e.avatar} name={e.name} size="xs" />,
+      icon: <ActorFace type="employee" id={e.id} name={e.name} />,
       trailing: group === 'recent' ? typeHint('employee') : undefined,
       run: go(`employees/${e.id}`),
     });
@@ -497,7 +490,7 @@ export function TeamSearch({
     if (!q) return [];
     const memberRows = filterMembers(members, q).map((m) => ({
       key: `member:${m.user_id}`, group: 'members', label: m.display_name || m.username,
-      icon: <Avatar kind="member" avatar={m.avatar} name={m.display_name || m.username} size="xs" />,
+      icon: <ActorFace type="member" id={m.user_id} name={m.display_name || m.username} />,
       run: go(`members/${encodeURIComponent(m.user_id)}`),
     }));
     const employeeRows = (employeeList ?? [])
@@ -509,7 +502,7 @@ export function TeamSearch({
       .slice(0, OBJECT_LIMIT)
       .map((sq): Item => ({
         key: `squad:${sq.id}`, group: 'squads', label: sq.name,
-        icon: <Avatar kind="squad" avatar={null} name={sq.name} size="xs" />,
+        icon: <ActorFace type="squad" id={sq.id} name={sq.name} />,
         run: go(`squads/${sq.id}`),
       }));
     if (scope === 'people') return [...memberRows, ...employeeRows, ...squadRows];

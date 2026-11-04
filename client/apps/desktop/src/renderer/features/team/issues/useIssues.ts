@@ -323,8 +323,14 @@ export function useIssues(
  * `activityByIssue` 是每条任务上在跑 + 排队的运行（在跑的在前），给「工作中」悬停卡和排队徽标用；
  * 「工作中」筛选 / 计数只看 `byIssue` / `runsByIssue` / `employees`，不含排队的。
  */
+/** 正在跑某条任务的数字员工：头像按 id 从字典取，名字只在字典里查不到时兜底 */
+export interface WorkingEmployee {
+  id: string;
+  name: string;
+}
+
 export interface WorkingRuns {
-  byIssue: Map<string, string[]>;
+  byIssue: Map<string, WorkingEmployee[]>;
   runsByIssue: Map<string, RunningRun[]>;
   activityByIssue: Map<string, RunningRun[]>;
   employees: { id: string; name: string }[];
@@ -354,7 +360,7 @@ export function activityState(run: Pick<RunningRun, 'status'>): 'running' | 'que
 export function useWorkingRuns(spaceId: string): WorkingRuns {
   const runs = useQuery(activeRunsOptions(spaceId), teamQueryClient).data ?? NO_RUNS;
   return useMemo(() => {
-    const byIssue = new Map<string, string[]>();
+    const byIssue = new Map<string, WorkingEmployee[]>();
     const runsByIssue = new Map<string, RunningRun[]>();
     const activityByIssue = new Map<string, RunningRun[]>();
     const employees = new Map<string, string>();
@@ -366,9 +372,9 @@ export function useWorkingRuns(spaceId: string): WorkingRuns {
       if (!r.issue_id) continue;
       activityByIssue.set(r.issue_id, [...(activityByIssue.get(r.issue_id) ?? []), r]);
       if (state !== 'running') continue;
-      const names = byIssue.get(r.issue_id) ?? [];
-      if (!names.includes(r.employee_name)) names.push(r.employee_name);
-      byIssue.set(r.issue_id, names);
+      const who = byIssue.get(r.issue_id) ?? [];
+      if (!who.some((w) => w.id === r.employee_id)) who.push({ id: r.employee_id, name: r.employee_name });
+      byIssue.set(r.issue_id, who);
       runsByIssue.set(r.issue_id, [...(runsByIssue.get(r.issue_id) ?? []), r]);
     }
     return { byIssue, runsByIssue, activityByIssue, employees: [...employees].map(([id, name]) => ({ id, name })) };

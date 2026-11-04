@@ -53,6 +53,7 @@ vi.mock('../catalog', async (orig) => ({
     refresh: () => {},
     status: (k: string) => STATUSES.find((s) => s.key === k),
     actorName: (t: string, id: string) => (t === 'employee' && id === 'e1' ? 'Eve' : ''),
+    actorAvatar: () => undefined,
   }),
 }));
 

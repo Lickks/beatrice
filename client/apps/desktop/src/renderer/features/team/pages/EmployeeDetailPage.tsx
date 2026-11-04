@@ -41,7 +41,6 @@ import { employeeDetailOptions, employeeKeys, employeeRunsOptions } from '../que
 import { EmptyState } from '../inbox/EmptyState';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
-import { IssueCatalogProvider } from '../issues/catalog';
 import { IssuesView } from '../issues/IssuesView';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
@@ -59,9 +58,7 @@ const EmployeeWorkspaceTab = lazy(() =>
 export function EmployeeDetailPage() {
   const spaceId = useTeamSpaceId();
   return (
-    <IssueCatalogProvider spaceId={spaceId}>
-      <EmployeeDetail spaceId={spaceId} />
-    </IssueCatalogProvider>
+    <EmployeeDetail spaceId={spaceId} />
   );
 }
 

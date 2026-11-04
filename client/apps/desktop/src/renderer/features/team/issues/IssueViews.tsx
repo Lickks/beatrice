@@ -44,10 +44,10 @@ import {
   type DropResult,
   type DndGroup,
 } from './issueDnd';
-import { ActorAvatar } from '../avatar/ActorAvatar';
+import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
 import { AssigneePicker, LabelChips, LabelDot, PriorityPicker, useStatusLabel } from './pickers';
 import type { TeamIssue, TeamProperty, TeamRun, TeamStatus } from './types';
-import { activityState, GROUP_PAGE, type GroupPaging, type RunningRun } from './useIssues';
+import { activityState, GROUP_PAGE, type GroupPaging, type RunningRun, type WorkingEmployee } from './useIssues';
 import { useBoardDragPan } from './useBoardDragPan';
 import {
   BOARD_CARD_ESTIMATED_HEIGHT,
@@ -79,8 +79,8 @@ const DEFAULT_DISPLAY: CardDisplay = { card: { priority: true, assignee: true, d
 
 /** 视图上和任务一起显示的运行时信息：谁在干活、哪些运行失败了、选中了哪些、刚建的是哪条 */
 export interface IssueMarks {
-  /** 任务 id → 正在运行的数字员工名字 */
-  working?: Map<string, string[]>;
+  /** 任务 id → 正在运行的数字员工 */
+  working?: Map<string, WorkingEmployee[]>;
   /** 任务 id → 在跑 + 排队的运行（在跑的在前），「工作中」悬停卡和「排队中」标记用 */
   activity?: Map<string, RunningRun[]>;
   /** 任务 id → 最近一次失败的运行（之后成功过或正在跑的不在里面） */
@@ -164,14 +164,18 @@ function Elapsed({ since }: { since?: string | null }) {
  * 只有排队的运行时显示灰色的「排队中」。悬停 0.9 秒弹出卡片：每次运行一行（员工、正在工作 / 排队中、已跑多久）。
  * 做成和列头同一字号的浅橙底胶囊（Solo 侧栏「运行中」的 --warning-accent + 呼吸点），扫一眼就能认出来。
  */
-export function WorkingBadge({ names, runs }: { names?: string[]; runs?: RunningRun[] }) {
+export function WorkingBadge({ employees, runs }: { employees?: WorkingEmployee[]; runs?: RunningRun[] }) {
   const { t } = useTranslation('teamIssueViews');
-  const working = !!names?.length;
-  const rows: Pick<RunningRun, 'employee_name' | 'status' | 'started_at' | 'created_at'>[] = runs?.length
+  const catalog = useIssueCatalog();
+  const working = !!employees?.length;
+  const rows: Pick<RunningRun, 'employee_id' | 'employee_name' | 'status' | 'started_at' | 'created_at'>[] = runs?.length
     ? runs
-    : (names ?? []).map((employee_name) => ({ employee_name, status: 'running' }));
+    : (employees ?? []).map((e) => ({ employee_id: e.id, employee_name: e.name, status: 'running' }));
   if (!working && !rows.length) return null;
-  const shown = working ? names! : [...new Set(rows.map((r) => r.employee_name))];
+  const shown: WorkingEmployee[] = working
+    ? employees!
+    : [...new Map(rows.map((r) => [r.employee_id, { id: r.employee_id, name: r.employee_name }])).values()];
+  const nameOf = (id: string, fallback: string) => catalog.actorName('employee', id) || fallback;
   const label = working ? t('working.badge') : t('activity.queued');
   const running = rows.filter((r) => activityState(r) === 'running').length;
   const header = running
@@ -189,8 +193,8 @@ export function WorkingBadge({ names, runs }: { names?: string[]; runs?: Running
               const state = activityState(r);
               return (
                 <li key={i} className="flex items-center gap-2" data-run-state={state ?? undefined}>
-                  <ActorAvatar name={r.employee_name} type="employee" size="sm" />
-                  <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">{r.employee_name}</span>
+                  <ActorFace name={r.employee_name} type="employee" id={r.employee_id} size="sm" />
+                  <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">{nameOf(r.employee_id, r.employee_name)}</span>
                   <span className={state === 'running' ? 'text-[var(--warning-accent)]' : 'text-[var(--text-tertiary)]'}>
                     {state === 'queued' ? t('activity.queued') : t('activity.running')}
                   </span>
@@ -209,13 +213,13 @@ export function WorkingBadge({ names, runs }: { names?: string[]; runs?: Running
             ? 'bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)] text-[var(--warning-accent)]'
             : 'bg-[var(--surface-hover-soft)] text-[var(--text-tertiary)]',
         )}
-        aria-label={t(working ? 'working.who' : 'activity.queuedWho', { names: shown.join('、') })}
+        aria-label={t(working ? 'working.who' : 'activity.queuedWho', { names: shown.map((e) => nameOf(e.id, e.name)).join('、') })}
         data-testid={working ? 'working-badge' : 'queued-badge'}
       >
         <span className="flex" aria-hidden>
           <AvatarStack size="xs">
-            {shown.slice(0, 3).map((n) => (
-              <ActorAvatar key={n} name={n} type="employee" />
+            {shown.slice(0, 3).map((e) => (
+              <ActorFace key={e.id} name={e.name} type="employee" id={e.id} />
             ))}
           </AvatarStack>
         </span>
@@ -681,7 +685,7 @@ export const IssueRow = memo(function IssueRow({
   hideAssignee?: boolean;
   /** 给运行状态（工作中 / 运行失败）留一列固定宽度，没有的行留空位 */
   runColumn?: boolean;
-  working?: string[];
+  working?: WorkingEmployee[];
   failed?: TeamRun;
   onOpenRun?: (run: TeamRun) => void;
   selected?: boolean;
@@ -774,7 +778,7 @@ export const IssueRow = memo(function IssueRow({
         )}
         {(runColumn || !!working?.length || !!activity?.length || !!failed) && (
           <span className={cn('flex shrink-0 justify-end', runColumn && 'w-[104px]')} data-testid="row-run">
-            <WorkingBadge names={working} runs={activity} />
+            <WorkingBadge employees={working} runs={activity} />
             <FailedRunTag run={failed} onOpen={onOpenRun} />
           </span>
         )}
@@ -853,7 +857,7 @@ export function groupColumns(
         order: type ? (ASSIGNEE_ORDER[type] ?? 3) : 3,
         header: (
           <>
-            {type && <ActorAvatar name={name} type={type} size="xs" />}
+            {type && <ActorFace name={name} type={type} id={i.assignee_id} size="xs" />}
             {name}
           </>
         ),
@@ -1525,7 +1529,7 @@ const IssueCard = memo(function IssueCard({
   display?: CardDisplay;
   showProject: boolean;
   showAssignee: boolean;
-  working?: string[];
+  working?: WorkingEmployee[];
   activity?: RunningRun[];
   failed?: TeamRun;
   onOpenRun?: (run: TeamRun) => void;
@@ -1592,7 +1596,7 @@ const IssueCard = memo(function IssueCard({
           ))}
         {issue.identifier}
         <span className="flex-1" />
-        <WorkingBadge names={working} runs={activity} />
+        <WorkingBadge employees={working} runs={activity} />
       </span>
       <span className="line-clamp-3 break-words text-15 font-medium leading-snug" title={issue.title}>
         {issue.title}

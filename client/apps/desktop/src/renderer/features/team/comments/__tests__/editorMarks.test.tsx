@@ -11,6 +11,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock('@/lib/toast', () => ({ toast }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
+vi.mock('../../api', async (orig) => {
+  const m = await orig<typeof import('../../api')>();
+  return { ...m, teamApi: { ...m.teamApi, get: vi.fn().mockResolvedValue([]) } };
+});
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({ t: (key: string, o?: Record<string, string>) => (o?.identifier ? `${key}:${o.identifier}` : key) }),
@@ -18,6 +23,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
 
 import { ComposerBulletList, ComposerListItem, ComposerOrderedList } from '@/components/new-chat/ComposerListNodes';
 
+import { IssueCatalogProvider } from '../../issues/catalog';
 import { TeamMarkdown } from '../../issues/mentions';
 import { CommentEditor, markdownToDoc, TeamMention } from '../CommentEditor';
 import { RICH_EXTENSIONS, richToMarkdown } from '../richMarkdown';
@@ -44,7 +50,7 @@ afterEach(cleanup);
 
 type Dom = HTMLElement & { editor?: { view: EditorView } };
 async function mount(ui: React.ReactElement) {
-  const { container } = render(ui);
+  const { container } = render(<IssueCatalogProvider spaceId="s1">{ui}</IssueCatalogProvider>);
   const dom = await waitFor(() => {
     const el = container.querySelector('[aria-label="desc"]') as Dom | null;
     if (!el?.editor) throw new Error('editor not ready');
@@ -137,7 +143,7 @@ describe('编辑器输入', () => {
 
 describe('只读渲染', () => {
   it('TeamMarkdown 把 ==字== 显示成高亮，代码里的不动', () => {
-    const { container } = render(<TeamMarkdown content={'前 ==亮== 后 ==**粗**== `==代码==`\n\n```\n==块==\n```\n\n== 不是 =='} />);
+    const { container } = render(<IssueCatalogProvider spaceId="s1"><TeamMarkdown content={'前 ==亮== 后 ==**粗**== `==代码==`\n\n```\n==块==\n```\n\n== 不是 =='} /></IssueCatalogProvider>);
     expect([...container.querySelectorAll('mark')].map((m) => m.textContent)).toEqual(['亮', '粗']);
     expect(container.querySelector('mark strong')?.textContent).toBe('粗');
     expect(container.textContent).toContain('==代码==');

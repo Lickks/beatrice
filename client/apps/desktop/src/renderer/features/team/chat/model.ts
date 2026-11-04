@@ -9,7 +9,6 @@ export interface TeamChat {
   space_id: string;
   employee_id: string;
   employee_name: string;
-  employee_avatar: string;
   employee_archived: boolean;
   can_invoke: boolean;
   user_id: string;

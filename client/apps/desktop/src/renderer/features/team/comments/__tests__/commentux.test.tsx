@@ -31,6 +31,7 @@ vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ cont
 vi.mock('../../issues/catalog', async (orig) => ({
   ...((await orig()) as object),
   useIssueCatalog: () => ({
+    actorAvatar: () => undefined,
     spaceId: 's1',
     statuses: [],
     labels: [],
@@ -55,7 +56,8 @@ import type { TeamComment, TeamIssue, TimelineEntry } from '../../issues/types';
 import { useInboxBanner } from '../../inbox/useInboxBanner';
 import { NotificationsSettings } from '../../pages/settings/NotificationsSettings';
 import { commentDrafts, draftKeys, resetCommentDraftsForTest } from '../drafts';
-import { MentionChip, resetIssueChipCacheForTest } from '../MentionChip';
+import { MentionChip } from '../MentionChip';
+import { teamQueryClient } from '../../query/client';
 import { commentLandingTarget } from '../../issues/detail/commentFocus';
 
 const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1' } as TeamIssue;
@@ -312,7 +314,7 @@ describe('mention chips', () => {
   });
 
   it('keeps the written name for people but shows the live identifier and title for issues', async () => {
-    resetIssueChipCacheForTest();
+    teamQueryClient.clear();
     get.mockImplementation(async (path: string) =>
       path === '/team/v1/issues/i2' ? { id: 'i2', identifier: 'ACM-9', title: 'Renamed', status: 'todo', status_category: 'unstarted' } : [],
     );

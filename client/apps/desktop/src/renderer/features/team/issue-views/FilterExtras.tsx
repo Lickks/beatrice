@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
 import { useIssueCatalog } from '../issues/catalog';
-import { ActorAvatar } from '../avatar/ActorAvatar';
+import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
 import { useStatusLabel, useSubmenu } from '../issues/pickers';
 import type { PropertyType, TeamIssue, TeamProperty, TeamRun } from '../issues/types';
 import type { PropertyFilterOp, PropertyFilterValue } from '../issues/useIssues';
@@ -368,7 +368,7 @@ export function WorkingToggle({
               <span className="flex" aria-hidden>
                 <AvatarStack size="xs">
                   {employees.slice(0, 3).map((e) => (
-                    <ActorAvatar key={e.id} name={e.name} type="employee" />
+                    <ActorFace key={e.id} name={e.name} type="employee" id={e.id} />
                   ))}
                 </AvatarStack>
               </span>

@@ -13,7 +13,6 @@ import { TeamPage } from '../components/TeamPage';
 import { EmptyState } from '../inbox/EmptyState';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
-import { IssueCatalogProvider } from '../issues/catalog';
 import { IssuesView } from '../issues/IssuesView';
 import type { TeamIssue } from '../issues/types';
 import { useTeamSpaceId } from '../nav';
@@ -50,7 +49,7 @@ export function IssuesPage() {
     />
   );
   return (
-    <IssueCatalogProvider spaceId={spaceId}>
+    <>
       <TeamPage
         title={t('page.issues')}
         icon={ListTodo}
@@ -72,6 +71,6 @@ export function IssuesPage() {
         defaults={creating ?? undefined}
         onCreated={onCreated}
       />
-    </IssueCatalogProvider>
+    </>
   );
 }

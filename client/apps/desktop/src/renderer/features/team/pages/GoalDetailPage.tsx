@@ -49,7 +49,7 @@ import {
   parseContractUpdate,
   usageTokens,
 } from '../goals/model';
-import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
+import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { useStatusLabel } from '../issues/pickers';
@@ -90,9 +90,7 @@ const fmtTime = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
 export function GoalDetailPage({ extraActions, back }: { extraActions?: ReactNode; back?: BackLink } = {}) {
   const spaceId = useTeamSpaceId();
   return (
-    <IssueCatalogProvider spaceId={spaceId}>
-      <GoalDetailView spaceId={spaceId} extraActions={extraActions} back={back} />
-    </IssueCatalogProvider>
+    <GoalDetailView spaceId={spaceId} extraActions={extraActions} back={back} />
   );
 }
 
@@ -249,7 +247,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
         </PropRow>
         <PropRow label={t('field.proposer')}>
           <span className="flex min-w-0 items-center gap-1.5">
-            <ActorAvatar name={goal.proposer_name} type="member" />
+            <ActorAvatar name={goal.proposer_name} type="member" id={goal.proposer_id} />
             <span className="truncate">{goal.proposer_name}</span>
           </span>
         </PropRow>

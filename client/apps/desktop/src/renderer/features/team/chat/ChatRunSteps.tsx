@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
 import { ShimmerText } from '../components/motion';
-import { Avatar } from '@/components/avatar/Avatar';
+import { ActorFace } from '../avatar/ActorAvatar';
 import { buildTranscript, summarizeTeamResult, type TranscriptItem } from '../issues/detail/ExecutionLog';
 import { useRunMessages } from '../issues/detail/runMessages';
 import { TeamMarkdown } from '../issues/mentions';
@@ -178,12 +178,12 @@ export function LiveStatus({
   pending,
   runMessages,
   name,
-  avatar,
+  employeeId,
 }: {
   pending: ChatPending;
   runMessages: TeamRunMessage[];
   name: string;
-  avatar: string;
+  employeeId: string | undefined;
 }) {
   const { t: tc } = useTranslation('teamChat');
   const { stage, tool, toolName } = pickStage(pending.status, runMessages);
@@ -197,7 +197,7 @@ export function LiveStatus({
       <div className="flex min-w-0 items-center gap-1.5 text-14 text-[var(--text-secondary)]">
         {name && (
           <>
-            <Avatar kind="employee" avatar={avatar} name={name} size="sm" />
+            <ActorFace type="employee" id={employeeId} name={name} size="sm" />
             <span className="min-w-0 max-w-[200px] truncate font-medium text-[var(--text-primary)]" title={name}>
               {name}
             </span>

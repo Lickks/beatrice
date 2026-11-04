@@ -31,7 +31,7 @@ export interface UsageTotals {
 }
 
 export type DailyUsage = UsageTotals & { date: string };
-export type EmployeeUsage = UsageTotals & { employee_id: string; name: string; avatar: string; archived: boolean };
+export type EmployeeUsage = UsageTotals & { employee_id: string; name: string; archived: boolean };
 
 export interface FailureDaily {
   date: string;

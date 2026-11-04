@@ -13,7 +13,7 @@ import { useInRouterContext, useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 
 import { HoverCard } from '../components/HoverCard';
-import { Avatar } from '@/components/avatar/Avatar';
+import { ActorFace } from '../avatar/ActorAvatar';
 import { EmployeeProfileCard } from '../employees/EmployeeProfileCard';
 import { useIssueCatalog } from '../issues/catalog';
 import type { TeamMember } from '../issues/types';
@@ -167,7 +167,7 @@ export function MemberProfileCard({ userId }: { userId: string }) {
   return (
     <div className="flex flex-col gap-3 text-left" data-hover-card="member">
       <div className="flex items-center gap-3">
-        <Avatar kind="member" avatar={member.avatar} name={name} size="xl" />
+        <ActorFace type="member" id={member.user_id} name={name} size="xl" />
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <span className="truncate text-13 font-semibold text-[var(--text-primary)]">{name}</span>
           <RoleBadge role={member.role} className="px-1.5 text-11" />
@@ -205,7 +205,7 @@ type Owned = ReturnType<typeof useOwnedEmployees>[number];
 function OwnedEmployeeBody({ employee }: { employee: Owned }) {
   return (
     <>
-      <Avatar kind="employee" avatar={employee.avatar} name={employee.name} size="sm" />
+      <ActorFace type="employee" id={employee.id} name={employee.name} size="sm" />
       <span className="min-w-0 flex-1">
         <span className="block truncate font-medium text-[var(--text-primary)]">
           {employee.name}

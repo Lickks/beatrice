@@ -8,12 +8,15 @@ vi.mock('react-i18next', async (importOriginal) => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
+vi.mock('../../useTeamMe', () => ({ useTeamMe: () => ({ id: 'u-alice', username: 'alice', display_name: 'alice' }) }));
+
 const get = vi.fn();
 vi.mock('../../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api')>()),
   teamApi: { get: (...a: unknown[]) => get(...a) },
 }));
 
+import { SpaceCatalogProvider } from '../catalog';
 import { findIssueIdentifiers, linkIssueIdentifiers, resetIssueRefCacheForTest } from '../issueRefs';
 import { TeamMarkdown } from '../mentions';
 
@@ -47,7 +50,7 @@ describe('TeamMarkdown bare identifiers', () => {
     render(
       <MemoryRouter initialEntries={['/team/s1/issues']}>
         <Routes>
-          <Route path="/team/:spaceId/*" element={<TeamMarkdown content={content} />} />
+          <Route path="/team/:spaceId/*" element={<SpaceCatalogProvider><TeamMarkdown content={content} /></SpaceCatalogProvider>} />
         </Routes>
       </MemoryRouter>,
     );

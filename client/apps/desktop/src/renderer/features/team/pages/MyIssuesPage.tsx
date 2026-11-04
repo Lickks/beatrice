@@ -14,7 +14,6 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 
 import { TeamPage } from '../components/TeamPage';
 import { EmptyState } from '../inbox/EmptyState';
-import { IssueCatalogProvider } from '../issues/catalog';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
 import { IssuesView } from '../issues/IssuesView';
@@ -66,7 +65,7 @@ export function MyIssuesPage() {
     </span>
   );
   return (
-    <IssueCatalogProvider spaceId={spaceId}>
+    <>
       <TeamPage title={title} refreshing={refreshing}>
         <div className="h-full">
           <IssuesView
@@ -101,6 +100,6 @@ export function MyIssuesPage() {
         defaults={creating ?? undefined}
         onCreated={onCreated}
       />
-    </IssueCatalogProvider>
+    </>
   );
 }

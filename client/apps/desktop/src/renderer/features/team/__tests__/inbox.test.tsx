@@ -24,7 +24,10 @@ vi.mock('@/lib/toast', () => ({ toast: toasts }));
 vi.mock('../issues/catalog', () => ({
   IssueCatalogProvider: ({ children }: { children: ReactNode }) => children,
   useIssueCatalog: () => ({
+    spaceId: 's1',
     employees: [],
+    actorName: () => '',
+    actorAvatar: () => undefined,
     status: (key: string) =>
       key === 'todo' ? { key, name: 'Todo', category: 'unstarted', color: '#999', is_system: true }
         : key === 'in_review' ? { key, name: '待验收', category: 'started', color: '#0a0', is_system: false } : undefined,

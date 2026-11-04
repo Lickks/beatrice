@@ -28,7 +28,7 @@ import { TeamTip } from '../components/TeamTip';
 import { timezoneOffset } from '../autopilots/autopilotData';
 import { LoadFailed, Skeleton } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
-import { Avatar } from '@/components/avatar/Avatar';
+import { ActorFace } from '../avatar/ActorAvatar';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
@@ -355,7 +355,7 @@ const SORT_VALUE: Record<SortKey, (r: EmployeeUsage) => number> = {
 const NUM_TH = 'whitespace-nowrap border-b border-[var(--border-default)] pb-2 pl-3 text-right text-12 font-medium';
 const NUM_TD = 'whitespace-nowrap border-b border-[var(--border-default)] py-2 pl-3 text-right text-13 tabular-nums';
 /** 卡片内容区窄于这个宽度时：数字列收到 72px、名字列最少 120px，全是「—」的费用列不显示 */
-function EmployeeName({ id, name, avatar, archived }: { id: string; name: string; avatar: string; archived?: boolean }) {
+function EmployeeName({ id, name, archived }: { id: string; name: string; archived?: boolean }) {
   const { t } = useTranslation('teamUsage');
   const restricted = id === RESTRICTED;
   const label = restricted ? t('leaderboard.restricted') : name || t('leaderboard.deleted');
@@ -366,7 +366,7 @@ function EmployeeName({ id, name, avatar, archived }: { id: string; name: string
           <Lock size={13} />
         </span>
       ) : (
-        <Avatar kind="employee" avatar={avatar} name={name} size="md" />
+        <ActorFace type="employee" id={id} name={name} size="md" />
       )}
       <span className={cn('min-w-0 truncate', restricted && 'italic text-[var(--text-secondary)]')} title={label}>{label}</span>
       {archived && <span className="shrink-0 text-11 text-[var(--text-tertiary)]">{t('leaderboard.archived')}</span>}
@@ -428,7 +428,7 @@ function Leaderboard({ rows, unpriced }: { rows: EmployeeUsage[]; unpriced: bool
                 tabIndex={open ? 0 : undefined} onKeyDown={open ? (ev) => ev.key === 'Enter' && open() : undefined}
                 className={cn(open && 'cursor-pointer outline-none hover:bg-[var(--surface-hover)] focus-visible:bg-[var(--surface-hover)]')}>
                 <td className="border-b border-[var(--border-default)] py-2 text-13">
-                  <EmployeeName id={r.employee_id} name={r.name} avatar={r.avatar} archived={r.archived} />
+                  <EmployeeName id={r.employee_id} name={r.name} archived={r.archived} />
                 </td>
                 <td className="border-b border-[var(--border-default)] py-2 pl-3"><div className="flex items-center gap-2"><div className="h-1.5 min-w-[90px] flex-1 overflow-hidden rounded-full bg-[var(--surface-chip)]"><div className="h-full rounded-full bg-[var(--usage-model-1)]" style={{ width: `${share * 100}%` }} /></div><span className="w-9 text-right text-11 tabular-nums text-[var(--text-tertiary)]">{Math.round(share * 100)}%</span></div></td>
                 {showCost && (
@@ -499,7 +499,6 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
       byEmployee: [...emps.entries()].filter(([, e]) => e.failed > 0).sort((a, b) => b[1].failed - a[1].failed),
     };
   }, [data.failuresDaily, data.failuresByEmployee]);
-  const avatarOf = useMemo(() => new Map(data.byEmployee.map((e) => [e.employee_id, e.avatar])), [data.byEmployee]);
   const offenders = useMemo(() => sortFailures(byEmployee, offenderSort), [byEmployee, offenderSort]);
   const mix = useMemo(() => failureMix(byReason), [byReason]);
 
@@ -622,7 +621,7 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
                       <td className={td}>
                         <span className="flex min-w-0 items-center gap-1.5">
                           {chevron(props['aria-expanded'])}
-                          <EmployeeName id={id} name={e.name} avatar={avatarOf.get(id) ?? ''} />
+                          <EmployeeName id={id} name={e.name} />
                         </span>
                         {top && <div className="ml-[52px] truncate text-12 text-[var(--text-tertiary)]">{reasonLabel(t, top[0])}</div>}
                       </td>

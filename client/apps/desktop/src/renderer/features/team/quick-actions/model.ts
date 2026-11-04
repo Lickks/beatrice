@@ -29,7 +29,6 @@ export interface QuickAction {
   created_at: string;
   updated_at: string;
   target_name: string;
-  target_avatar: string;
   target_public: boolean;
   target_missing: boolean;
 }

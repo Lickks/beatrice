@@ -50,7 +50,7 @@ import { TeamTip } from '../components/TeamTip';
 import { DIALOG_ICON_BUTTON, DialogHeader } from './DialogHeader';
 import { hasWords, issueDrafts, manualWords, type SpaceDraft } from './draftStore';
 import { PriorityIcon, StatusIcon } from './icons';
-import { ActorAvatar } from '../avatar/ActorAvatar';
+import { ActorFace } from '../avatar/ActorAvatar';
 import { AssigneePicker, DateChip, LabelPicker, OptionsPicker, PriorityPicker, ProjectPicker, PropertyButton, squadBlocked, StageField, StatusPicker, useStatusLabel } from './pickers';
 import type { ActorType, IssuePriority, SourceContextPreview, TeamIssue } from './types';
 import { useIssues } from './useIssues';
@@ -148,7 +148,7 @@ function CreateRunHint({ spaceId, draft }: { spaceId: string; draft: IssueDraft 
     : t(type === 'squad' ? 'runConfirm.createWillStartSquad' : 'runConfirm.createWillStart', { name });
   return (
     <div aria-live="polite" data-testid="create-run-hint" className="flex shrink-0 items-center gap-1.5 px-6 pb-1 text-xs text-[var(--text-secondary)]">
-      <ActorAvatar name={name} type={type as ActorType} />
+      <ActorFace name={name} type={type as ActorType} id={id} />
       <span className="truncate">{text}</span>
     </div>
   );
@@ -165,7 +165,7 @@ function QuickActorPicker({ value, onChange }: { value: QuickActor | null; onCha
         value: `employee:${e.id}`,
         label: e.name,
         group: t('assignee.employees'),
-        icon: <ActorAvatar name={e.name} type="employee" />,
+        icon: <ActorFace name={e.name} type="employee" id={e.id} />,
         disabled: e.can_invoke === false,
         hint: e.can_invoke === false ? t('assignee.noAccess') : undefined,
       })),
@@ -175,7 +175,7 @@ function QuickActorPicker({ value, onChange }: { value: QuickActor | null; onCha
         value: `squad:${s.id}`,
         label: s.name,
         group: t('assignee.squads'),
-        icon: <ActorAvatar name={s.name} type="squad" />,
+        icon: <ActorFace name={s.name} type="squad" id={s.id} />,
         disabled: squadBlocked(catalog.employees, s),
         hint: squadBlocked(catalog.employees, s) ? t('assignee.noAccess') : undefined,
       })),
@@ -192,7 +192,7 @@ function QuickActorPicker({ value, onChange }: { value: QuickActor | null; onCha
       }}
       trigger={
         <PropertyButton
-          icon={value ? <ActorAvatar name={name} type={value.type} /> : undefined}
+          icon={value ? <ActorFace name={name} type={value.type} id={value.id} /> : undefined}
           label={name || undefined}
           placeholder={t('quick.pickActor')}
         />

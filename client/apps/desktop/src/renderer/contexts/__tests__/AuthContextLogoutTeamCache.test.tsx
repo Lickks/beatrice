@@ -3,7 +3,7 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/** 登出：Team 的 react-query 缓存和模块级缓存（提及悬停卡片、员工资料卡）属于上一个账号，都要清掉。 */
+/** 登出：Team 的 react-query 缓存属于上一个账号，要清掉（Team 的服务端数据只缓存在这一处）。 */
 
 const mocks = vi.hoisted(() => ({
   service: {
@@ -14,8 +14,6 @@ const mocks = vi.hoisted(() => ({
     dispatchLoginAction: vi.fn(async () => ({ ok: true, state: null })),
     logout: vi.fn(async () => {}),
   },
-  resetMention: vi.fn(),
-  resetEmployee: vi.fn(),
 }));
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -27,8 +25,6 @@ vi.mock('@/lib/makerChatStore', () => ({
 vi.mock('@/lib/sessionsStore', () => ({ sessionsStore: { reset: vi.fn() } }));
 vi.mock('@/features/cc-agent/hooks/useWorkers', () => ({ clearWorkersCache: vi.fn() }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm: vi.fn(async () => {}) }) }));
-vi.mock('@/features/team/comments/mentionCache', () => ({ resetMentionCache: mocks.resetMention }));
-vi.mock('@/features/team/employees/EmployeeProfileCard', () => ({ resetEmployeeProfileCache: mocks.resetEmployee }));
 
 import { teamQueryClient } from '@/features/team/query/client';
 
@@ -49,7 +45,7 @@ afterEach(() => {
 });
 
 describe('AuthContext logout 清 Team 缓存', () => {
-  it('react-query 缓存、提及卡片缓存、员工资料卡缓存都被清掉', async () => {
+  it('react-query 缓存被清掉', async () => {
     render(
       <AuthProvider>
         <Grab />
@@ -63,7 +59,5 @@ describe('AuthContext logout 清 Team 缓存', () => {
       await logout();
     });
     expect(teamQueryClient.getQueryData(['issues', 'S', 'list'])).toBeUndefined();
-    expect(mocks.resetMention).toHaveBeenCalled();
-    expect(mocks.resetEmployee).toHaveBeenCalled();
   });
 });

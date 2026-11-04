@@ -327,7 +327,6 @@ def chat_view(session: Session, chat: tm.TeamChat) -> dict[str, Any]:
         "space_id": chat.space_id,
         "employee_id": chat.employee_id,
         "employee_name": employee.name if employee else "",
-        "employee_avatar": employee.avatar if employee else "",
         "employee_archived": bool(employee is None or employee.archived_at),
         "can_invoke": bool(employee) and can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER,
                                                              actor_id=chat.user_id),

@@ -496,7 +496,7 @@ def test_previews_match_real_paths() -> None:
                      json={"content": content, **body})
 
     p = preview("hello")
-    assert p["employees"] == [{"id": emp, "name": "Eve", "avatar": "", "source": "issue_assignee",
+    assert p["employees"] == [{"id": emp, "name": "Eve", "source": "issue_assignee",
                                "reason": "Current issue assignment will trigger this employee."}]
     assert preview("/note hello")["employees"] == [] and preview("")["employees"] == []
     p = preview(f"{m('employee', private)} {m('employee', emp)}", e.bob)

@@ -553,7 +553,7 @@ class TriggerService:
             prev_content=editing.content if editing else None, run_id=run_id,
         )
         return {
-            "employees": [{"id": t.employee.user_id, "name": t.employee.name, "avatar": t.employee.avatar,
+            "employees": [{"id": t.employee.user_id, "name": t.employee.name,
                            "source": t.source, "reason": REASONS.get(t.source, "")} for t in targets],
             "blocked": [b for b in blocked if b["status"] == "blocked"],
         }

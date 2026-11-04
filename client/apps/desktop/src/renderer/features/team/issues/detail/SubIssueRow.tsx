@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils';
 import { useContextMenu } from '../../components/contextMenu';
 import { ProgressRing } from '../../issue-views/display';
 import { useIssueCatalog } from '../catalog';
+import type { WorkingEmployee } from '../useIssues';
 import { isOverdue } from '../DatePicker';
 import { IssueActionsMenu } from '../IssueActionsMenu';
 import { PriorityIcon, StatusIcon } from '../icons';
@@ -30,7 +31,7 @@ export function SubIssueRow({
   issue: TeamIssue;
   display: CardDisplay;
   /** 正在跑这条子任务的数字员工 */
-  working?: string[];
+  working?: WorkingEmployee[];
   selected: boolean;
   onSelect: (on: boolean) => void;
   onOpen: (issue: TeamIssue) => void;
@@ -87,7 +88,7 @@ export function SubIssueRow({
       />
       <button type="button" data-issue-open className="flex h-full min-w-0 flex-1 items-center gap-2 overflow-hidden text-left" onClick={() => onOpen(issue)}>
         <span className="w-16 shrink-0 truncate text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>
-        <WorkingBadge names={working} />
+        <WorkingBadge employees={working} />
         <span className={cn('min-w-[120px] flex-1 truncate', finished && 'text-[var(--text-tertiary)]')} title={issue.title}>
           {issue.title}
         </span>

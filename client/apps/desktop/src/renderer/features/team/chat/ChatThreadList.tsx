@@ -35,7 +35,7 @@ import { decodeTeamError } from '../api';
 import { useContextMenu } from '../components/contextMenu';
 import { EmployeeHoverCard } from '../members/MemberBits';
 import { useTeamSpaceId } from '../nav';
-import { Avatar } from '@/components/avatar/Avatar';
+import { ActorFace } from '../avatar/ActorAvatar';
 import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
 import { OptionsPicker } from '../issues/pickers';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
@@ -184,7 +184,7 @@ export function NewChatButton({
       options={usable.map((e) => ({
         value: e.id,
         label: e.name,
-        icon: <Avatar kind="employee" avatar={e.avatar} name={e.name} size="sm" />,
+        icon: <ActorFace type="employee" id={e.id} name={e.name} size="sm" />,
         trailing: <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{ENGINE_LABEL[e.engine]}</span>,
       }))}
       selected={[]}
@@ -241,7 +241,7 @@ export function QuickEmployeeBar({ employees, onStart }: { employees: TeamEmploy
           }}
           data-chat-quick-employee={e.id}
         >
-          <EmployeeHoverCard employeeId={e.id}><Avatar kind="employee" avatar={e.avatar} name={e.name} size="lg" /></EmployeeHoverCard>
+          <EmployeeHoverCard employeeId={e.id}><ActorFace type="employee" id={e.id} name={e.name} size="lg" /></EmployeeHoverCard>
         </button>
         </TeamTip>
       ))}
@@ -251,7 +251,7 @@ export function QuickEmployeeBar({ employees, onStart }: { employees: TeamEmploy
           options={addable.map((e) => ({
             value: e.id,
             label: e.name,
-            icon: <Avatar kind="employee" avatar={e.avatar} name={e.name} size="sm" />,
+            icon: <ActorFace type="employee" id={e.id} name={e.name} size="sm" />,
             trailing: <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{ENGINE_LABEL[e.engine]}</span>,
           }))}
           selected={[]}
@@ -386,7 +386,7 @@ export function ChatThreadList({
           ctx.onContextMenu(e);
         }}
       >
-        <EmployeeHoverCard employeeId={chat.employee_id}><Avatar kind="employee" avatar={chat.employee_avatar} name={chat.employee_name} size="lg" /></EmployeeHoverCard>
+        <EmployeeHoverCard employeeId={chat.employee_id}><ActorFace type="employee" id={chat.employee_id} name={chat.employee_name} size="lg" /></EmployeeHoverCard>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             {renaming === chat.id ? (

@@ -19,6 +19,7 @@ vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('../catalog', async (orig) => ({
   ...(await orig<typeof import('../catalog')>()),
   useIssueCatalog: () => ({
+    actorAvatar: () => undefined,
     members: [],
     employees: [],
     squads: [],

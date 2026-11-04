@@ -21,6 +21,7 @@ vi.mock('../../workflows/useIssueStatuses', () => ({
 vi.mock('../catalog', async (orig) => ({
   ...((await orig()) as object),
   useIssueCatalog: () => ({
+    actorAvatar: () => undefined,
     spaceId: 's1',
     statuses: [],
     labels: [],

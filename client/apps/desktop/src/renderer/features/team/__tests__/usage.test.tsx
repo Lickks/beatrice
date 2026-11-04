@@ -10,7 +10,9 @@ vi.mock('react-i18next', () => ({
     t: (k: string, o?: Record<string, unknown>) => (o ? `${k}${JSON.stringify(o)}` : k),
     i18n: { language: 'en' },
   }),
+  initReactI18next: { type: '3rdParty', init: () => {} },
 }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('../projects/pickers', () => ({ ProjectIcon: ({ value }: { value: string }) => <span data-testid="project-icon">{value}</span> }));
 vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
 vi.mock('../issues/detail/ExecutionLog', () => ({
@@ -18,6 +20,7 @@ vi.mock('../issues/detail/ExecutionLog', () => ({
 }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
+import { IssueCatalogProvider } from '../issues/catalog';
 import { teamQueryClient } from '../query/client';
 import { UsagePage } from '../pages/UsagePage';
 import { SelectField } from '@/components/ui/select';
@@ -40,6 +43,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   api.get.mockReset();
+  api.get.mockResolvedValue([]); // 字典 + 当前用户的查询也走这里，没专门 mock 的路径回空
   teamQueryClient.clear();
 });
 
@@ -129,7 +133,7 @@ describe('UsagePage', () => {
       ];
       throw new Error(`unexpected ${path}`);
     });
-    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
     expect(await screen.findByText('$3.50')).toBeTruthy();
     expect(api.get.mock.calls.some(([p]) => String(p).includes('days=30') && String(p).includes('tz='))).toBe(true);
     expect(screen.getByText('Coder')).toBeTruthy();
@@ -203,7 +207,7 @@ describe('UsagePage failure mix and offender sort', () => {
       if (path.startsWith('/team/v1/spaces/s1/usage/failures/runs')) return { runs: [], hidden: [] };
       throw new Error(`unexpected ${path}`);
     });
-    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
     fireEvent.click(await screen.findByRole('tab', { name: 'tabs.errors' }));
     const mix = await screen.findByRole('list', { name: 'errors.mix' });
     expect(within(mix).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['errors.class.provider4', 'errors.class.auth3']);
@@ -222,7 +226,7 @@ describe('UsagePage unpriced', () => {
       if (path.startsWith('/team/v1/spaces/s1/usage/daily')) return [{ date: today, ...totals({ input_tokens: 2000, run_count: 1 }) }];
       return [];
     });
-    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
     expect(await screen.findByText('kpi.unpriced')).toBeTruthy();
     expect(screen.getByText('kpi.unpricedHint')).toBeTruthy();
     expect(screen.queryByText('$0.00')).toBeNull();
@@ -237,7 +241,7 @@ describe('UsagePage project filter', () => {
       if (path.startsWith('/team/v1/spaces/s1/usage/daily') && !path.includes('project_id')) return [{ date: today, ...totals({ input_tokens: 10, run_count: 1 }) }];
       return [];
     });
-    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
     await screen.findByText('kpi.unpriced');
     fireEvent.keyDown(screen.getByRole('combobox', { name: 'page.project' }), { key: 'ArrowDown', code: 'ArrowDown' });
     fireEvent.click(await screen.findByRole('option', { name: 'Quiet' }));
@@ -254,7 +258,7 @@ describe('UsagePage project filter', () => {
       ];
       return [];
     });
-    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
     await screen.findByText('Coder');
     expect(screen.queryByText('$0.00')).toBeNull();
     expect(screen.queryByText('kpi.unpriced')).toBeNull();
@@ -271,7 +275,7 @@ describe('UsagePage 加载态', () => {
           pending.push(() => resolve([]));
         }),
     );
-    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
     expect(screen.getByRole('status', { name: 'state.loading' })).toBeTruthy();
     expect(screen.queryByText('page.timezoneUpdated', { exact: false })).toBeNull();
     pending.forEach((r) => r());
@@ -287,7 +291,7 @@ describe('UsagePage 加载态', () => {
       if (fail && path.includes('/usage/daily')) throw new Error('boom');
       return [];
     });
-    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
     expect(await screen.findByRole('alert', {}, { timeout: 4000 })).toBeTruthy();
     expect(screen.queryByText('page.timezoneUpdated', { exact: false })).toBeNull();
     fail = false;
@@ -297,7 +301,7 @@ describe('UsagePage 加载态', () => {
 
   it('项目下拉里每项带项目图标', async () => {
     api.get.mockImplementation(async (path: string) => (path === '/team/v1/spaces/s1/projects' ? [{ id: 'p1', title: 'Chip', icon: '🚀' }] : []));
-    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
     await waitFor(() => expect(screen.queryByRole('status', { name: 'state.loading' })).toBeNull());
     fireEvent.keyDown(screen.getByRole('combobox', { name: 'page.project' }), { key: 'ArrowDown', code: 'ArrowDown' });
     const option = await screen.findByRole('option', { name: /Chip/ });
@@ -332,7 +336,7 @@ describe('UsagePage drill-down', () => {
     const { container } = render(
       <MemoryRouter initialEntries={['/team/s1/usage']}>
         <Routes>
-          <Route path="/team/:spaceId/usage" element={<UsagePage />} />
+          <Route path="/team/:spaceId/usage" element={<IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider>} />
           <Route path="/team/:spaceId/issues/:issueId" element={<p>issue page</p>} />
           <Route path="/team/:spaceId/employees/:employeeId" element={<p>employee page</p>} />
         </Routes>
@@ -371,7 +375,7 @@ describe('UsagePage drill-down', () => {
     render(
       <MemoryRouter initialEntries={['/team/s1/usage']}>
         <Routes>
-          <Route path="/team/:spaceId/usage" element={<UsagePage />} />
+          <Route path="/team/:spaceId/usage" element={<IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider>} />
           <Route path="/team/:spaceId/employees/:employeeId" element={<p>employee page</p>} />
         </Routes>
       </MemoryRouter>,
@@ -401,7 +405,7 @@ describe('UsagePage failed runs outside issues', () => {
       };
       return [];
     });
-    render(<MemoryRouter initialEntries={['/team/s1/usage?tab=errors']}><UsagePage /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/team/s1/usage?tab=errors']}><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
     const byEmployee = await screen.findByRole('region', { name: 'errors.byEmployee' });
     // 全列得出来：失败数旁不提示
     expect(within(byEmployee).queryByTitle(/errors.visibleOf/)).toBeNull();
@@ -424,7 +428,7 @@ describe('UsagePage trend', () => {
       if (path.startsWith('/team/v1/spaces/s1/usage/daily')) return [{ date: today, ...totals({ run_count: 11, failed_count: 10 }) }];
       return [];
     });
-    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
     await screen.findByText('kpi.runs{"count":30}');
     // Tokens、费用、时长全是 0：默认看「运行」，按成功 / 失败分色
     expect(screen.getByRole('radio', { name: 'trend.runs' }).getAttribute('aria-checked')).toBe('true');

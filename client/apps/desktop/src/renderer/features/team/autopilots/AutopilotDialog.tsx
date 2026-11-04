@@ -41,12 +41,10 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { resolveIssueRef } from '../issues/detail/CommentComposer';
-import { IssueCatalogProvider } from '../issues/catalog';
 import { useMentionPicker } from '../issues/detail/useMentionPicker';
 import { DIALOG_ICON_BUTTON } from '../issues/DialogHeader';
-import { ActorAvatar } from '../avatar/ActorAvatar';
+import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
 import { OptionsPicker } from '../issues/pickers';
-import { Avatar } from '@/components/avatar/Avatar';
 import { teamQueryClient } from '../query/client';
 import { projectListOptions, squadListOptions } from '../query/queries';
 import type { SpaceMember } from '../spaces/useSpace';
@@ -354,11 +352,11 @@ export function AutopilotDialog({
   const assigneeName = aType === 'squad'
     ? data.squads.find((s) => s.id === aId)?.name
     : data.employees.find((e) => e.id === aId)?.name ?? (editing ? editing.assignee_name : undefined);
-  const employeeAvatar = (e: TeamEmployeeLite) => <Avatar kind="employee" avatar={e.avatar || ''} name={e.name} size="xs" />;
+  const employeeAvatar = (e: TeamEmployeeLite) => <ActorFace type="employee" id={e.id} name={e.name} />;
   const assigneeOptions = [
     ...invocable.map((e) => ({ value: `employee:${e.id}`, label: e.name, group: t('dialog.employees'), icon: employeeAvatar(e) })),
     ...data.squads.map((s) => ({ value: `squad:${s.id}`, label: s.name, group: t('dialog.squads'),
-      icon: <ActorAvatar name={s.name} type="squad" /> })),
+      icon: <ActorFace name={s.name} type="squad" id={s.id} /> })),
   ];
   const selectedEmployee = aType === 'employee' ? data.employees.find((e) => e.id === aId) : undefined;
   const project = data.projects.find((p) => p.id === form.projectId);
@@ -429,9 +427,7 @@ export function AutopilotDialog({
                   <div role="group" aria-label={t('dialog.runbook')}
                     className="min-h-0 flex-1 overflow-y-auto rounded-xl border border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] px-4 py-3 focus-within:border-[var(--settings-source-meta)]">
                     <Suspense fallback={<div className="min-h-[180px]" />}>
-                      <IssueCatalogProvider spaceId={spaceId}>
-                        <RunbookEditor key={editorKey} spaceId={spaceId} initial={form.runbook} onChange={(md) => set('runbook', md)} />
-                      </IssueCatalogProvider>
+                      <RunbookEditor key={editorKey} spaceId={spaceId} initial={form.runbook} onChange={(md) => set('runbook', md)} />
                     </Suspense>
                   </div>
                 </div>
@@ -446,7 +442,7 @@ export function AutopilotDialog({
                     width={TRIGGER_WIDTH} onSelect={(v) => set('assignee', v)}
                     trigger={
                       <FieldButton placeholder={!assigneeName}
-                        icon={aType === 'squad' ? <ActorAvatar name={assigneeName ?? ''} type="squad" />
+                        icon={aType === 'squad' ? <ActorFace name={assigneeName ?? ''} type="squad" id={aId} />
                           : selectedEmployee ? employeeAvatar(selectedEmployee) : undefined}
                         label={assigneeName || t('dialog.assigneePlaceholder')} />
                     } />
@@ -487,7 +483,7 @@ export function AutopilotDialog({
                         {subscribed.map((m) => (
                           <span key={m.user_id}
                             className="inline-flex h-7 items-center gap-1.5 rounded-full bg-[var(--chat-input-chip-bg)] pl-1.5 pr-1 text-12">
-                            <ActorAvatar name={memberName(m)} />
+                            <ActorAvatar name={memberName(m)} type="member" id={m.user_id} />
                             {memberName(m)}
                             <button type="button" aria-label={t('dialog.removeSubscriber', { name: memberName(m) })}
                               className="rounded-full p-0.5 text-[var(--text-tertiary)] hover:text-[var(--text-primary)]"
@@ -498,7 +494,7 @@ export function AutopilotDialog({
                         ))}
                         <OptionsPicker ariaLabel={t('dialog.addSubscriber')} multiple width="w-64"
                           selected={form.subscribers}
-                          options={data.members.map((m) => ({ value: m.user_id, label: memberName(m), icon: <ActorAvatar name={memberName(m)} /> }))}
+                          options={data.members.map((m) => ({ value: m.user_id, label: memberName(m), icon: <ActorFace name={memberName(m)} type="member" id={m.user_id} /> }))}
                           onSelect={(id) => set('subscribers', form.subscribers.includes(id)
                             ? form.subscribers.filter((x) => x !== id) : [...form.subscribers, id])}
                           trigger={

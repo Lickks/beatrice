@@ -28,6 +28,7 @@ vi.mock('../../issues/catalog', async (orig) => ({
     refresh: () => {},
     status: () => undefined,
     actorName: () => '',
+    actorAvatar: () => undefined,
   }),
 }));
 

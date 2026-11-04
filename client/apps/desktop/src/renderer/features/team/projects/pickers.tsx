@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils';
 import { TeamTip } from '../components/TeamTip';
 import { DeferredPopup } from '../components/DeferredPopup';
 import { PriorityIcon, StatusIcon } from '../issues/icons';
-import { ActorAvatar } from '../avatar/ActorAvatar';
+import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
 import { customIcon, ProjectIcon } from './ProjectIcon';
 import { OptionsPicker, type PickerOption, PropertyButton } from '../issues/pickers';
 import type { StatusCategory } from '../issues/types';
@@ -101,7 +101,7 @@ export function LeadPicker({ actors, value, onChange, trigger }: { actors: Actor
                 value: `${type}:${a.id}`,
                 label: a.name,
                 group: t(type === 'member' ? 'lead.members' : 'lead.employees'),
-                icon: <ActorAvatar name={a.name} type={type} />,
+                icon: <ActorFace name={a.name} type={type} id={a.id} />,
               })),
           ),
         ];

@@ -13,7 +13,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
-import { ActorAvatar } from '../avatar/ActorAvatar';
+import { ActorFace } from '../avatar/ActorAvatar';
 import { revealTimelineEnd } from '../issues/detail/reveal';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import {
@@ -80,7 +80,7 @@ export function QuickActionsSection({ spaceId, issueId }: { spaceId: string; iss
                 )}
                 <span className="min-w-0 flex-1 truncate">{action.name}</span>
                 {action.target_type && action.target_name && (
-                  <ActorAvatar size="sm" type={action.target_type} name={action.target_name} />
+                  <ActorFace size="sm" type={action.target_type} id={action.target_id} name={action.target_name} />
                 )}
               </button>
             </TeamTip>

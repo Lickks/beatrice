@@ -5,7 +5,7 @@
  *
  *   <WakeupsSection issueId={issue.id} closed={isTerminal} defaultEmployeeId={assigneeEmployeeId} />
  *
- * 要放在 <IssueCatalogProvider> 里（新建表单从字典取数字员工与成员）。
+ * 新建表单从团队字典取数字员工与成员（字典挂在团队外壳上）。
  */
 import { Bell, ChevronRight, CircleDot, Clock3, GitPullRequest, Link2, ListChecks, Play } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
