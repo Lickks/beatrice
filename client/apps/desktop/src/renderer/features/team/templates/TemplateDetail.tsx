@@ -1,7 +1,8 @@
 /**
  * 团队模板的展示件，设置·团队模板和新建团队空间页共用，两边看到的同一个模板长得一样：
- * - `TemplateRow`：列表里的一行（模板库列表、新建页侧栏）
- * - `TemplateDetail`：取详情接口的快照，上面是名称、描述、发布信息和各类数量（点了跳到对应分类），
+ * - `TemplateRow`：模板库列表里的一行
+ * - `HeroCard`：页面顶部的身份卡（模板详情、新建页的空白空间共用）
+ * - `TemplateDetail`：取详情接口的快照，上面是身份卡（名称、描述、发布信息和各类数量），
  *   下面按数字员工 / 小队 / Skill / 项目 / 自动化 / 目标逐类列出模板里的每一项
  */
 import { LayoutTemplate } from 'lucide-react';
@@ -9,12 +10,13 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Avatar } from '@/components/avatar/Avatar';
-import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
+import { SETTINGS_CARD_CLASS, SETTINGS_ROW_LABEL_CLASS } from '@/components/settings/settingsRowClasses';
 import { cn } from '@/lib/utils';
 
 import { scheduleSummary } from '../autopilots/autopilotData';
 import { LoadFailed } from '../components/LoadStates';
 import { useStatusLabel } from '../issues/pickers';
+import { SettingsSection } from '../pages/settings/SettingsLayout';
 import { ProjectIcon } from '../projects/ProjectIcon';
 import {
   useTemplateDetail,
@@ -57,23 +59,8 @@ export function useCountLine() {
       .join(' · ');
 }
 
-/** 侧栏选中：和主侧栏一样的反色胶囊。行里写死颜色的字要加 PICK_INHERIT，否则深色主题下是浅底浅字 */
-export const PICK_SELECTED =
-  'aria-selected:bg-sidebar-item-active aria-selected:text-[var(--sidebar-item-active-foreground)] aria-selected:opacity-100';
-export const PICK_INHERIT = 'group-aria-selected:text-inherit';
-export const PICK_INHERIT_DIM = 'group-aria-selected:text-inherit group-aria-selected:opacity-60';
-
-/**
- * 列表里的一行。`detail` 时（模板库）第二行写描述、右侧写数量和来源；否则（新建页侧栏）第二行只写数量。
- * 选中态由调用方给属性：`aria-selected`（新建页侧栏）是和主侧栏同款的反色胶囊，里面的字跟着反色；
- * `aria-current`（模板库，正在看详情的那行）只加一层浅底。
- */
-export function TemplateRow({
-  template,
-  detail,
-  className,
-  ...rest
-}: { template: TeamTemplate; detail?: boolean } & ButtonHTMLAttributes<HTMLButtonElement>) {
+/** 模板库列表里的一行：第二行写描述，右侧写数量和来源；`aria-current` 标出正在看详情的那行 */
+export function TemplateRow({ template, className, ...rest }: { template: TeamTemplate } & ButtonHTMLAttributes<HTMLButtonElement>) {
   const { t } = useTranslation('teamTemplates');
   const countLine = useCountLine();
   return (
@@ -81,82 +68,70 @@ export function TemplateRow({
       type="button"
       aria-label={template.name}
       className={cn(
-        'group flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors',
-        'enabled:[&:not([aria-selected=true])]:hover:bg-[var(--surface-hover)] disabled:cursor-default disabled:opacity-40',
-        PICK_SELECTED,
-        'aria-[current=true]:bg-[var(--surface-chip)]',
+        'flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors',
+        'enabled:hover:bg-[var(--surface-hover)] aria-[current=true]:bg-[var(--surface-chip)]',
         className,
       )}
       {...rest}
     >
-      <TemplateIcon className={PICK_INHERIT} />
+      <TemplateIcon />
       <span className="min-w-0 flex-1">
-        <span className={cn('block truncate text-13 font-medium text-[var(--text-primary)]', PICK_INHERIT)}>{template.name}</span>
-        <span className={cn('block truncate text-12 text-[var(--text-tertiary)]', PICK_INHERIT_DIM)}>
-          {detail ? template.description || countLine(template) : countLine(template)}
-        </span>
+        <span className="block truncate text-13 font-medium text-[var(--text-primary)]">{template.name}</span>
+        <span className="block truncate text-12 text-[var(--text-tertiary)]">{template.description || countLine(template)}</span>
       </span>
-      {detail && (
-        <span className="hidden shrink-0 flex-col items-end text-12 text-[var(--text-tertiary)] sm:flex">
-          <span>{countLine(template)}</span>
-          {template.source_space_name && <span>{t('card.from', { name: template.source_space_name })}</span>}
-        </span>
-      )}
+      <span className="hidden shrink-0 flex-col items-end text-12 text-[var(--text-tertiary)] sm:flex">
+        <span>{countLine(template)}</span>
+        {template.source_space_name && <span>{t('card.from', { name: template.source_space_name })}</span>}
+      </span>
     </button>
   );
 }
 
-/** 模板头部：头像叠图、名称、描述、发布人 / 来源 / 装过几次，各类数量做成跳转到对应分类的小按钮 */
-function TemplateHero({ template, content, idPrefix }: { template: TeamTemplate; content?: TemplateContent; idPrefix: string }) {
+/** 页面顶部的身份卡（和设置页顶部的用户卡同款）：图标、名称、说明、一行灰字 */
+export function HeroCard({ icon, title, description, meta }: { icon: ReactNode; title: string; description?: string; meta?: string }) {
+  return (
+    <div className="flex w-full items-center gap-[14px] rounded-xl border border-[var(--settings-profile-card-border)] bg-[var(--settings-profile-card-bg)] p-5">
+      {icon}
+      <div className="min-w-0 flex-1">
+        <h2 className="truncate text-18 font-medium leading-[1.2] text-[var(--settings-profile-name)]">{title}</h2>
+        {description && <p className="mt-1 text-13 text-[var(--text-secondary)]">{description}</p>}
+        {meta && <p className="mt-1 text-12 text-[var(--text-tertiary)]">{meta}</p>}
+      </div>
+    </div>
+  );
+}
+
+/** 模板头部：头像叠图、名称、描述，一行灰字写发布人 / 来源 / 装过几次 / 各类数量 */
+function TemplateHero({ template, content }: { template: TeamTemplate; content?: TemplateContent }) {
   const { t } = useTranslation('teamTemplates');
+  const countLine = useCountLine();
   const faces = (content?.employees ?? []).slice(0, 3);
   const meta = [
     template.published_by_name && t('card.by', { name: template.published_by_name }),
     template.source_space_name && t('card.from', { name: template.source_space_name }),
     t('card.installs', { count: template.install_count ?? 0 }),
+    countLine(template),
   ].filter(Boolean);
-  return (
-    <div className="flex items-start gap-4 border-b border-[var(--settings-theme-card-border)] pb-5">
-      {faces.length ? (
-        <span className="relative size-12 shrink-0" aria-hidden>
-          {faces.map((e, i) => (
-            <span
-              key={e.key}
-              className={cn(
-                'absolute rounded-lg ring-2 ring-content-area',
-                i === 0 && 'left-0 top-0',
-                i === 1 && 'right-0 top-[18%]',
-                i === 2 && 'bottom-0 left-[18%]',
-              )}
-            >
-              <Avatar kind="employee" name={e.name} avatar={e.avatar} size="sm" />
-            </span>
-          ))}
+  const icon = faces.length ? (
+    <span className="relative size-12 shrink-0" aria-hidden>
+      {faces.map((e, i) => (
+        <span
+          key={e.key}
+          className={cn(
+            'absolute rounded-lg ring-2 ring-[var(--settings-profile-card-bg)]',
+            i === 0 && 'left-0 top-0',
+            i === 1 && 'right-0 top-[18%]',
+            i === 2 && 'bottom-0 left-[18%]',
+          )}
+        >
+          <Avatar kind="employee" name={e.name} avatar={e.avatar} size="sm" />
         </span>
-      ) : (
-        <TemplateIcon size={48} />
-      )}
-      <div className="min-w-0 flex-1">
-        <h2 className="text-20 font-semibold text-[var(--text-primary)]">{template.name}</h2>
-        {template.description && <p className="mt-1 text-13 text-[var(--text-secondary)]">{template.description}</p>}
-        <p className="mt-1.5 text-12 text-[var(--text-tertiary)]">{meta.join(' · ')}</p>
-        {content && (
-          <div className="mt-2.5 flex flex-wrap gap-1.5">
-            {SECTIONS.filter(({ field }) => content[field]?.length).map(({ kind, field }) => (
-              <button
-                key={kind}
-                type="button"
-                className="rounded-full bg-[var(--surface-chip)] px-2.5 py-0.5 text-12 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                onClick={() => document.getElementById(`${idPrefix}-${kind}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-              >
-                {t(`count.${kind}`, { count: content[field]?.length ?? 0 })}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
+      ))}
+    </span>
+  ) : (
+    <TemplateIcon size={48} />
   );
+  return <HeroCard icon={icon} title={template.name} description={template.description} meta={meta.join(' · ')} />;
 }
 
 function Chip({ children, warn }: { children: ReactNode; warn?: boolean }) {
@@ -197,7 +172,7 @@ const Meta = ({ children }: { children: ReactNode }) => (
 );
 
 /** 快照里每一类逐项列出 */
-function TemplateContents({ content, idPrefix, narrow }: { content: TemplateContent; idPrefix: string; narrow?: boolean }) {
+function TemplateContents({ content, narrow }: { content: TemplateContent; narrow?: boolean }) {
   const { t } = useTranslation('teamTemplates');
   const { t: ta } = useTranslation('teamAutopilots');
   const statusLabel = useStatusLabel();
@@ -365,13 +340,13 @@ function TemplateContents({ content, idPrefix, narrow }: { content: TemplateCont
   };
 
   return (
-    <div className="flex flex-col">
+    <div className="flex flex-col gap-5">
       {SECTIONS.filter(({ field }) => content[field]?.length).map(({ kind, field }) => (
-        <section key={kind} id={`${idPrefix}-${kind}`} aria-label={t(`kinds.${kind}`)} className="scroll-mt-3 pt-5">
-          <h3 className="mb-2.5 flex items-baseline gap-2 text-13 font-semibold text-[var(--text-primary)]">
+        <section key={kind} aria-label={t(`kinds.${kind}`)}>
+          <h4 className={cn(SETTINGS_ROW_LABEL_CLASS, 'mb-2 flex items-baseline gap-2')}>
             {t(`kinds.${kind}`)}
             <span className="text-12 font-normal text-[var(--text-tertiary)]">{content[field]?.length}</span>
-          </h3>
+          </h4>
           {render[kind]()}
         </section>
       ))}
@@ -380,42 +355,43 @@ function TemplateContents({ content, idPrefix, narrow }: { content: TemplateCont
 }
 
 /**
- * 一个模板的完整详情：先用列表里已有的字段画头部，快照取回来后补上各类内容。
- * `idPrefix` 区分同一页里的两份详情（分类锚点用），`narrow` 时数字员工排一列（抽屉里）。
- * `children` 插在头部和内容之间（新建团队空间页把名称、团队助手放在这里），`contentsTitle` 给内容加个总标题。
+ * 一个模板的完整详情：先用列表里已有的字段画头部，快照取回来后补上各类内容。`narrow` 时数字员工排一列（抽屉里）。
+ * `children` 插在头部和内容之间（新建团队空间页把名称、团队助手放在这里）；给了 `contentsTitle` 时内容做成带标题的一节。
  */
 export function TemplateDetail({
   template,
-  idPrefix,
   narrow,
   contentsTitle,
+  contentsHint,
   children,
 }: {
   template: TeamTemplate;
-  idPrefix: string;
   narrow?: boolean;
-  contentsTitle?: ReactNode;
+  contentsTitle?: string;
+  contentsHint?: string;
   children?: ReactNode;
 }) {
   const { t } = useTranslation('teamTemplates');
   const { template: detail, loading, loadError, refresh } = useTemplateDetail(template.id);
   const content = detail?.content;
+  const body = loadError ? (
+    <LoadFailed onRetry={refresh} />
+  ) : loading || !content ? (
+    <p className="text-13 text-[var(--text-secondary)]">{t('loading')}</p>
+  ) : (
+    <TemplateContents content={content} narrow={narrow} />
+  );
   return (
-    <div>
-      <TemplateHero template={detail ?? template} content={content} idPrefix={idPrefix} />
+    <div className="flex flex-col gap-6">
+      <TemplateHero template={detail ?? template} content={content} />
       {children}
-      <div className={cn(contentsTitle !== undefined && 'pt-7')}>
-        {contentsTitle}
-        {loadError ? (
-          <div className="pt-5">
-            <LoadFailed onRetry={refresh} />
-          </div>
-        ) : loading || !content ? (
-          <p className="pt-5 text-13 text-[var(--text-secondary)]">{t('loading')}</p>
-        ) : (
-          <TemplateContents content={content} idPrefix={idPrefix} narrow={narrow} />
-        )}
-      </div>
+      {contentsTitle ? (
+        <SettingsSection title={contentsTitle} description={contentsHint}>
+          {body}
+        </SettingsSection>
+      ) : (
+        body
+      )}
     </div>
   );
 }

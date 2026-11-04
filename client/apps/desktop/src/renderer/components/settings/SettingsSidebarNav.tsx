@@ -27,10 +27,10 @@ import { cn } from '@/lib/utils';
 import { TAB_LABEL_KEY, type SettingsTab } from '@/lib/tabLabels';
 import { SettingsSearchBox } from './SettingsSearchBox';
 
-const NAV_ITEM_CLASS = 'flex h-9 items-center gap-2.5 rounded-full px-3 text-sm transition-colors';
-const NAV_ITEM_IDLE_CLASS =
+export const NAV_ITEM_CLASS = 'flex h-9 items-center gap-2.5 rounded-full px-3 text-sm transition-colors';
+export const NAV_ITEM_IDLE_CLASS =
   'border border-transparent text-[var(--settings-menu-text)] hover:bg-sidebar-item-hover';
-const NAV_ITEM_ACTIVE_CLASS =
+export const NAV_ITEM_ACTIVE_CLASS =
   'border border-[var(--sidebar-item-active-border)] bg-sidebar-item-active font-medium text-[var(--sidebar-item-active-foreground)]';
 
 const TAB_ICON: Record<SettingsTab, ComponentType<LucideProps>> = {

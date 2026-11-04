@@ -43,7 +43,7 @@ export function TemplateDrawer({
                 </Dialog.Close>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto px-7 pb-7">
-                <TemplateDetail template={template} idPrefix="template-drawer" narrow />
+                <TemplateDetail template={template} narrow />
               </div>
               {(hint || actions) && (
                 <div className="flex items-center gap-2.5 border-t border-[var(--settings-theme-card-border)] px-7 py-3">

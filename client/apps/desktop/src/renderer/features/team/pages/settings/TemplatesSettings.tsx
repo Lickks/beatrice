@@ -118,7 +118,7 @@ export function TemplatesSettings() {
         ) : (
           <div className={cn(SETTINGS_CARD_CLASS, 'gap-0.5 p-1.5')}>
             {shown.map((tpl) => (
-              <TemplateRow key={tpl.id} template={tpl} detail aria-current={viewing?.id === tpl.id} onClick={() => setViewing(tpl)} />
+              <TemplateRow key={tpl.id} template={tpl} aria-current={viewing?.id === tpl.id} onClick={() => setViewing(tpl)} />
             ))}
           </div>
         )}
