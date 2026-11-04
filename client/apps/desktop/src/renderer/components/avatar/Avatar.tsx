@@ -8,6 +8,8 @@
  *   小队、团队空间显示存的表情 / 文字，没有时小队是人群图标、空间是名称首字；系统是齿轮。图片加载失败也落到兜底。
  * - 头像不画描边、不垫底色（只有首字 / 图标兜底时有底色）：用户的图背景什么颜色都有，任何写死颜色的边或底
  *   换个底色（悬停行、选中行、弹层）就成了一圈框。要和别的东西分开时挖透明缝（工作中绿点、`AvatarStack`）。
+ * - 盒子和头像一样大：头像按 align-middle 排，不在文字基线下面多留几像素；包着头像的按钮用 inline-flex，
+ *   不然按钮比头像高一截，悬停遮罩、焦点框会多出一条。
  */
 import { Cog, User, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -72,7 +74,7 @@ export function AvatarFace({
       aria-hidden
       data-avatar={kind}
       data-avatar-preset={preset?.key}
-      className={cn('relative inline-flex shrink-0', className)}
+      className={cn('relative inline-flex shrink-0 align-middle', className)}
       style={{ width: px, height: px, borderRadius: radius }}
     >
       <span

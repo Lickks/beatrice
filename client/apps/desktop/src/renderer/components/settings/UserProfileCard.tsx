@@ -129,7 +129,7 @@ export function UserProfileCard() {
         aria-label={t('settings.userProfile.edit.open')}
         title={t('settings.userProfile.edit.open')}
         className={cn(
-          'shrink-0 cursor-pointer rounded-[12px] transition-opacity hover:opacity-80',
+          'inline-flex shrink-0 cursor-pointer rounded-[12px] transition-opacity hover:opacity-80',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-soft)]',
         )}
       >

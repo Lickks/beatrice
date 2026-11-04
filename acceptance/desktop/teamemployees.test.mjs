@@ -5,7 +5,7 @@
 // D-345 归档横幅与「恢复」、已归档列表；D-346 重名不分大小写；D-347 未保存确认框 Ctrl+Enter 是继续编辑；
 // D-462 删除已归档的员工（确认框写释放多少磁盘）；D-690「工作」页签；D-691 列表统计列、排序、列显隐；D-692 拼音搜索、模型筛选；
 // D-693 批量归档 / 恢复；D-694 概览成功率、平均耗时；D-695 开场建议预览与对话里的「自定义开场建议」；D-600 停一次运行、停止全部运行。
-// D-1525 手填的新建表单离开再回来还在；D-1526 头像上传先裁剪；D-1982 头像弹层悬停预览、点击选中、看大图；D-1983 头像形状与头像库只给数字员工；D-1527 选 Skill 的两处列表可搜索；D-1528 运行列表行自带任务编号和标题、可键盘打开；
+// D-1525 手填的新建表单离开再回来还在；D-1526 头像上传先裁剪；D-1982 头像弹层悬停预览、点击选中、看大图；D-1983 头像形状与头像库只给数字员工；D-2001 头像按钮和头像一样大；D-1527 选 Skill 的两处列表可搜索；D-1528 运行列表行自带任务编号和标题、可键盘打开；
 // D-1529 执行记录搜索与类型过滤多选并记住；D-1530 设置页自动存。
 // D-1675 新建时「指令」是富文本编辑器、Markdown 原样存；D-1805 模型和思考强度一开始就是具体值，没有「引擎默认」。
 // 团队空间、临时账号经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
@@ -1583,4 +1583,38 @@ test(acc.case('D-1805', '新建数字员工时模型和思考强度一开始就�
   assert.equal(emp.engine, 'codex');
   assert.ok(emp.model, '创建后服务端的模型是空的');
   assert.ok(emp.effort, '创建后服务端的思考强度是空的');
+});
+
+/** 按钮外框和里面头像的宽高差（px） */
+const boxGap = (button) => button.evaluate((el) => {
+  const b = el.getBoundingClientRect();
+  const a = el.querySelector('[data-avatar]').getBoundingClientRect();
+  return { w: Math.abs(b.width - a.width), h: Math.abs(b.height - a.height), top: Math.abs(b.top - a.top) };
+});
+
+test(acc.case('D-2001', '头像按钮和头像一样大：换头像、看大图、Solo 资料卡的按钮外框不比头像高，悬停遮罩不多出一条'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const emp = await createEmployee(me.token, space.id, { avatar: 'preset:steins-gate/kurisu' });
+  const checks = [
+    ['团队空间个人资料的换头像按钮', `#/team/${space.id}/settings?tab=profile`, page.getByRole('button', { name: '点击更换头像', exact: true })],
+    ['数字员工详情的查看大图按钮', `#/team/${space.id}/employees/${emp.id}`, page.getByRole('button', { name: '查看大图', exact: true })],
+    ['Solo 资料卡的编辑名字和头像按钮', '#/settings?tab=general', page.getByRole('button', { name: '编辑名字和头像', exact: true })],
+  ];
+  for (const [where, hash, button] of checks) {
+    await go(page, hash);
+    await seen(button.locator('[data-avatar]'), `${where}里没有头像`);
+    const gap = await boxGap(button);
+    assert.ok(gap.w < 1 && gap.h < 1 && gap.top < 1, `${where}比头像大：宽差 ${gap.w}、高差 ${gap.h}、上沿差 ${gap.top}`);
+  }
+  await go(page, `#/team/${space.id}/settings?tab=profile`);
+  const trigger = page.getByRole('button', { name: '点击更换头像', exact: true });
+  await trigger.hover();
+  const overlay = await trigger.evaluate((el) => {
+    const a = el.querySelector('[data-avatar]').getBoundingClientRect();
+    const o = [...el.querySelectorAll('span')].find((s) => getComputedStyle(s).position === 'absolute')?.getBoundingClientRect();
+    return o && { w: Math.abs(o.width - a.width), h: Math.abs(o.height - a.height) };
+  });
+  assert.ok(overlay, '悬停换头像按钮没有出现遮罩');
+  assert.ok(overlay.w < 1 && overlay.h < 1, `悬停遮罩比头像大：宽差 ${overlay.w}、高差 ${overlay.h}`);
 });

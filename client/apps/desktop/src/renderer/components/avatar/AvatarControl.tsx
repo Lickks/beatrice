@@ -131,7 +131,7 @@ export function AvatarControl({
             disabled={disabled}
             aria-label={ariaLabel ?? t('avatar.change')}
             data-avatar-control
-            className="group relative shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-primary)] disabled:cursor-default"
+            className="group relative inline-flex shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-primary)] disabled:cursor-default"
             style={{ borderRadius: radius }}
           >
             {unset ? <PendingFace px={AVATAR_SIZE_PX[size]} /> : <Avatar kind={kind} name={name} avatar={value} size={size} />}

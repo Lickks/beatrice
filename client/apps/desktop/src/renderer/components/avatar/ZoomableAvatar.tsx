@@ -31,7 +31,7 @@ export function ZoomableAvatar({
         type="button"
         aria-label={t('avatar.view')}
         onClick={() => setOpen(true)}
-        className="shrink-0 cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-primary)]"
+        className="inline-flex shrink-0 cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-primary)]"
         style={{ borderRadius: avatarRadius(AVATAR_SIZE_PX[size]) }}
       >
         <Avatar kind={kind} name={name} avatar={avatar} size={size} />
