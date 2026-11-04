@@ -24,6 +24,7 @@ const DIRECT_AVATAR_ALLOWED = new Map<string, string>([
   ['ModeSwitcher.tsx', '本人账号头像取登录资料；Solo 侧栏也用它，那里没有团队字典'],
   ['pages/SettingsPage.tsx', '设置页侧栏组头是本人账号头像，取登录资料'],
   ['onboarding/TeamOnboarding.tsx', '新建空间引导页不在团队外壳里，这时还没有员工'],
+  ['templates/TemplateDetail.tsx', '模板里的员工 / 小队是模板自带的定义，不是空间里的对象，没有 id；新建空间引导页（外壳外）也用它'],
 ]);
 
 const CATALOG_SHELLS = new Set(['TeamLayout.tsx', 'TeamIssueWindowLayout.tsx', 'issues/catalog.tsx']);

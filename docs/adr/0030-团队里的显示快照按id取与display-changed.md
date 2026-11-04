@@ -39,7 +39,7 @@ react-query 缓存（`employeeDetailOptions`、`issueDetailOptions`、`projectDe
 
 - 客户端契约测试 `features/team/__tests__/actorAvatarContract.test.ts`：团队页面里直接 `<Avatar kind="employee|member|squad">`、
   `ActorAvatar` / `ActorFace` 缺 `type` 或 `id`、页面自己挂字典 Provider、新增名字带 `cache` 的模块级 Map，都会失败。
-  例外各自写了原因：本人账号头像（`ModeSwitcher` 在 Solo 也用、`SettingsPage`）、新建空间引导页（在外壳外）、
+  例外各自写了原因：本人账号头像（`ModeSwitcher` 在 Solo 也用、`SettingsPage`）、新建空间引导页（在外壳外）、模板里自带的员工 / 小队定义（`TemplateDetail`，不是空间里的对象）、
   本地偏好 / 编号映射 / 编辑器高亮这类不是服务端数据的缓存。
 - 服务端 `tests/test_team_display_changed.py`：真改了才发、发到对的空间、回滚不发。
 
