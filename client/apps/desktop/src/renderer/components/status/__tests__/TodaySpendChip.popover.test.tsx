@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   codexSnapshot: null as RateLimitSnapshot | null,
   codexQuotaSource: undefined as unknown,
   awbClaudeAvailable: false,
+  awbClaudeSnapshot: null as ClaudeSubscriptionUsageSnapshot | null,
   codexMyQuota: null as { utilization: number; resetsAt: number | null; used: number; limit: number } | null,
   awbClaudeRefresh: vi.fn(),
   awbCodexAuthMode: 'gateway' as string | null,
@@ -139,7 +140,7 @@ vi.mock('@/hooks/useCodexRateLimits', () => ({
 }));
 vi.mock('@/hooks/useAwbClaudeSubscriptionUsage', () => ({
   useAwbClaudeSubscriptionUsage: () => ({
-    snapshot: null,
+    snapshot: mocks.awbClaudeSnapshot,
     available: mocks.awbClaudeAvailable,
     reason: null,
     status: 'idle',
@@ -255,6 +256,7 @@ beforeEach(() => {
   mocks.codexSnapshot = null;
   mocks.awbCodexAuthMode = 'gateway';
   mocks.awbClaudeAvailable = false;
+  mocks.awbClaudeSnapshot = null;
   mocks.codexMyQuota = null;
   mocks.xaiRateLimit = null;
   mocks.gatewaySnapshot = null;
@@ -1123,6 +1125,45 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
         .getAllByRole('progressbar')
         .map((bar) => bar.getAttribute('aria-valuenow')),
     ).toEqual(['60', '78']);
+  });
+
+  it('订阅模式：chip 的 5h 段显示个人额度，周限段仍是引擎窗口', () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    mocks.awbCodexAuthMode = 'claude_subscription';
+    mocks.codexSnapshot = {
+      planType: 'plus',
+      primary: { usedPercent: 22, windowMinutes: 300, resetsAt: nowSec + 2 * 3600 },
+      secondary: { usedPercent: 34, windowMinutes: 10_080 },
+    };
+    mocks.codexMyQuota = { utilization: 40, resetsAt: nowSec + 3 * 3600, used: 4000, limit: 10000 };
+    const { container } = renderAwbCodexChip();
+    expect(container.textContent).toContain('剩余 60%');
+    expect(container.textContent).not.toContain('剩余 78%');
+    expect(container.textContent).toContain('剩余 66%');
+  });
+
+  it('AWB Claude 订阅：有个人额度时 chip 的 5h 段显示个人额度，周限段仍是引擎窗口', () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    mocks.awbClaudeAvailable = true;
+    mocks.awbClaudeSnapshot = {
+      source: 'oauth-endpoint',
+      fiveHour: { utilization: 12, resetsAt: nowSec + 2 * 3600 },
+      sevenDay: { utilization: 25 },
+      myQuota: { utilization: 40, resetsAt: nowSec + 3 * 3600, used: 4000, limit: 10000 },
+    };
+    const { container } = render(
+      <TodaySpendChip
+        vendorKey="cc"
+        providerId={null}
+        modelId="claude-opus-5[1m]"
+        sessionId="session-awb-claude"
+        remoteHostId="awb"
+        workingDir="awb://default"
+      />,
+    );
+    expect(container.textContent).toContain('剩余 60%');
+    expect(container.textContent).not.toContain('剩余 88%');
+    expect(container.textContent).toContain('剩余 75%');
   });
 
   it('订阅模式：窗口过了重置点就向节点催额度，不等下一轮', () => {

@@ -61,6 +61,7 @@ import {
   isClaudeSubscriptionAlerting,
   isClaudeUsageWindowAlerting,
   matchScopedWindowForModel,
+  type ClaudeMyQuotaWindow,
   type ClaudeUsageWindow,
 } from '../../../shared/claudeSubscriptionUsage';
 import { isAwbBackedSession } from '../../../shared/awbProfile';
@@ -377,26 +378,52 @@ function toCodexChipWindow(
   };
 }
 
-/** chip 段素材 (Codex 订阅): label 是距 reset 的倒计时(最后一分钟逐秒走动)。 */
+/**
+ * 个人额度(AWB 节点下发,两个引擎共用的每人 5 小时 token 份额)的 5h 段:
+ * 与引擎 5h 窗口同口径(倒计时 label、告警判定),身份 key 与引擎窗口区分。
+ */
+function toMyQuotaChipWindow(
+  myQuota: ClaudeMyQuotaWindow,
+  t: TFunction,
+  nowMs: number,
+): ChipWindowSegment | null {
+  if (!Number.isFinite(myQuota.utilization)) return null;
+  const countdown = formatCompactTimeUntilReset(myQuota.resetsAt, nowMs, t, FIVE_HOUR_WINDOW_MINUTES);
+  const resetsAtMs = toEpochMs(myQuota.resetsAt);
+  return {
+    key: 'codex-my-quota',
+    label: countdown ?? '5h',
+    remainingPercent: 100 - clampPercent(myQuota.utilization),
+    resetsAtMs,
+    resetPending: isResetPending(resetsAtMs, nowMs),
+    alerting: isClaudeUsageWindowAlerting(myQuota),
+  };
+}
+
+/**
+ * chip 段素材 (Codex 订阅): label 是距 reset 的倒计时(最后一分钟逐秒走动)。
+ * 有个人额度时 5h 段换成它,周限段仍是引擎的。
+ */
 function getCodexChipWindows(
   snapshot: RateLimitSnapshot | null,
+  myQuota: ClaudeMyQuotaWindow | null,
   t: TFunction,
   nowMs: number,
 ): ChipWindowSegment[] {
-  if (!snapshot) return [];
-  return [
-    toCodexChipWindow('primary', snapshot.primary, t, nowMs),
-    toCodexChipWindow('secondary', snapshot.secondary, t, nowMs),
-  ]
+  if (!snapshot && !myQuota) return [];
+  const fiveHour = myQuota
+    ? toMyQuotaChipWindow(myQuota, t, nowMs)
+    : toCodexChipWindow('primary', snapshot?.primary, t, nowMs);
+  return [fiveHour, toCodexChipWindow('secondary', snapshot?.secondary, t, nowMs)]
     .filter((v): v is ChipWindowSegment => Boolean(v))
     .map((window) => ({
       ...window,
       // 相同长度的窗口也可能属于不同账号、数据源或模型桶,不能跨额度比较。
       key: JSON.stringify([
         window.key,
-        snapshot.accountId ?? null,
-        snapshot.source ?? null,
-        snapshot.limitId ?? null,
+        snapshot?.accountId ?? null,
+        snapshot?.source ?? null,
+        snapshot?.limitId ?? null,
       ]),
     }));
 }
@@ -461,7 +488,9 @@ function getClaudeChipWindows(
 ): ChipWindowSegment[] {
   if (!snapshot) return [];
   const windows: ChipWindowSegment[] = [];
-  const fiveHour = snapshot.fiveHour;
+  // 有个人额度(AWB 节点下发)时 5h 段显示它:两个引擎共用的每人 5 小时份额,
+  // 没有则回退引擎自己的 5 小时窗口。
+  const fiveHour = snapshot.myQuota ?? snapshot.fiveHour;
   if (
     fiveHour &&
     typeof fiveHour.utilization === 'number' &&
@@ -475,7 +504,7 @@ function getClaudeChipWindows(
     );
     const resetsAtMs = toEpochMs(fiveHour.resetsAt);
     windows.push({
-      key: 'claude-5h',
+      key: snapshot.myQuota ? 'claude-my-quota' : 'claude-5h',
       label: countdown ?? '5h',
       remainingPercent: 100 - clampPercent(fiveHour.utilization),
       resetsAtMs,
@@ -1224,10 +1253,15 @@ export function TodaySpendChip({
     [codexRateLimits, windowLabelNowMs],
   );
 
+  // AWB 节点共享的 Claude 订阅没有随轮推送的额度(Codex 有 account/rateLimits/updated),
+  // 每收尾一轮向节点要一次;节点缓存 3 分钟内直接复用,和上游本机订阅的节流一致。
+  const latestTurnKey = latestTurnUsage?.turnKey ?? null;
+  // AWB Codex 订阅的个人额度只能问节点,chip 的 5h 段要用它,所以挪到窗口计算之前。
+  const awbCodexMyQuota = useAwbCodexMyQuota(isAwbCodexSession && usesCodexQuotaForm, latestTurnKey);
   // 当前形态下 chip 展示的限额窗口段 (Codex 订阅 / Claude 订阅共用结构);
   // 其它形态为空数组, 两个 rollup slot 空转。
   const chipWindows: ChipWindowSegment[] = usesCodexQuotaForm
-    ? getCodexChipWindows(accountUsage, t, windowLabelNowMs)
+    ? getCodexChipWindows(accountUsage, awbCodexMyQuota, t, windowLabelNowMs)
     : isClaudeSubscription
       ? getClaudeChipWindows(claudeSubscriptionUsage, modelId, t, windowLabelNowMs)
       : [];
@@ -1349,10 +1383,6 @@ export function TodaySpendChip({
   //     代查并记进这个槽, 可以催(节点缓存遇已过重置点的窗口会重取);
   //   - Claude 订阅形态催订阅端点(AWB 节点共享订阅催节点代查,不催本机端点)。
   const hasPendingResetWindow = chipWindows.some((window) => window.resetPending);
-  // AWB 节点共享的 Claude 订阅没有随轮推送的额度(Codex 有 account/rateLimits/updated),
-  // 每收尾一轮向节点要一次;节点缓存 3 分钟内直接复用,和上游本机订阅的节流一致。
-  const latestTurnKey = latestTurnUsage?.turnKey ?? null;
-  const awbCodexMyQuota = useAwbCodexMyQuota(isAwbCodexSession && usesCodexQuotaForm, latestTurnKey);
   const seenTurnKeyRef = React.useRef(latestTurnKey);
   const refreshAwbClaudeUsage = awbClaudeUsage.refresh;
   React.useEffect(() => {
