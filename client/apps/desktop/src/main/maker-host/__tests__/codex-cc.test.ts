@@ -127,11 +127,20 @@ function serversOf(config: Record<string, unknown>): string[] {
     ...new Set(
       Object.keys(config)
         .filter((k) => k.startsWith('mcp_servers.'))
-        .filter((k) => config[k] !== false)
         .map((k) => k.split('.')[1])
         .filter((n): n is string => Boolean(n)),
     ),
   ];
+}
+
+/** codex 拒绝加载缺 transport 的条目(哪怕只写 enabled=false),整个会话起不来。 */
+function expectEveryServerHasTransport(config: Record<string, unknown>): void {
+  for (const name of serversOf(config)) {
+    const hasTransport =
+      typeof config[`mcp_servers.${name}.command`] === 'string'
+      || typeof config[`mcp_servers.${name}.url`] === 'string';
+    expect(hasTransport, `mcp_servers.${name} 缺 command/url`).toBe(true);
+  }
 }
 
 const ALL_CALLBACK_SERVERS = [
@@ -167,12 +176,12 @@ describe('buildAwbCodexMcpServersConfig', () => {
     ]);
   });
 
-  it.each(['awb://ws', 'ssh://box/srv/app'])('%s: SSH 关闭时显式禁用，打开后恢复', async (workingDir) => {
+  it.each(['awb://ws', 'ssh://box/srv/app'])('%s: SSH 关闭时整条不下发，打开后恢复', async (workingDir) => {
     const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
     isPluginEnabled.mockReturnValue(false);
     const disabled = buildAwbCodexMcpServersConfig({ ...base, workingDir, callbackEnv: null });
-    expect(disabled['mcp_servers.beatrice_ssh.enabled']).toBe(false);
-    expect(disabled).not.toHaveProperty('mcp_servers.beatrice_ssh.command');
+    expect(serversOf(disabled)).not.toContain('beatrice_ssh');
+    expectEveryServerHasTransport(disabled);
     expect(disabled['mcp_servers.beatrice_memory.command']).toBe('node');
     expect(isPluginEnabled).toHaveBeenCalledWith('ssh');
 
@@ -182,24 +191,30 @@ describe('buildAwbCodexMcpServersConfig', () => {
     expect(enabled['mcp_servers.beatrice_ssh.command']).toBe('node');
   });
 
-  it.each(['awb://ws', 'ssh://box/srv/app'])('%s: 桌面能力关闭时不供给，重启读取新开关', async (workingDir) => {
+  it.each(['awb://ws', 'ssh://box/srv/app'])('%s: 桌面能力关闭时整条不下发，重启读取新开关', async (workingDir) => {
     const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
-    const names = ['beatrice_browser', 'beatrice_docs', 'beatrice_host', 'beatrice_orca', 'orca_worker_bridge'];
+    const names = ['beatrice_browser', 'beatrice_computer', 'beatrice_docs', 'beatrice_host', 'beatrice_orca', 'orca_worker_bridge'];
     isProxyEnabledMock.mockReturnValue(false);
     const disabled = buildAwbCodexMcpServersConfig({ ...base, workingDir, callbackEnv: CALLBACK_ENV });
-    for (const name of names) {
-      expect(disabled[`mcp_servers.${name}.enabled`]).toBe(false);
-      expect(disabled).not.toHaveProperty(`mcp_servers.${name}.command`);
-    }
+    for (const name of names) expect(serversOf(disabled)).not.toContain(name);
+    expectEveryServerHasTransport(disabled);
     expect(setSessionServers).toHaveBeenLastCalledWith('s1', []);
     isProxyEnabledMock.mockReturnValue(true);
     const enabled = buildAwbCodexMcpServersConfig({ ...base, workingDir, callbackEnv: CALLBACK_ENV });
     for (const name of names) {
       expect(enabled[`mcp_servers.${name}.enabled`]).toBe(true);
       expect(enabled[`mcp_servers.${name}.command`]).toBe('node');
-      expect(disabled[`mcp_servers.${name}.enabled`]).toBe(false);
     }
+    expectEveryServerHasTransport(enabled);
     expect(setSessionServers).toHaveBeenLastCalledWith('s1', expect.arrayContaining(names));
+  });
+
+  it('回连不可用、SSH 与桌面能力全关时，不留任何缺 transport 的条目', async () => {
+    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
+    isPluginEnabled.mockReturnValue(false);
+    isProxyEnabledMock.mockReturnValue(false);
+    expectEveryServerHasTransport(buildAwbCodexMcpServersConfig({ ...base, callbackEnv: null }));
+    expectEveryServerHasTransport(buildAwbCodexMcpServersConfig({ ...base, callbackEnv: CALLBACK_ENV }));
   });
 
   it('回连可用时把 beatrice_issue 与七个桌面能力代理一起下发', async () => {
@@ -523,7 +538,7 @@ describe('openAwbCodexSession', () => {
     const out = await openAwbCodexSession({
       ...base, sessionId: 'ssh-disabled', workingDir: 'ssh://box/srv/app', remoteHostId: 'box',
     });
-    expect(out.config['mcp_servers.beatrice_ssh.enabled']).toBe(false);
+    expect(serversOf(out.config)).not.toContain('beatrice_ssh');
     expect(out.developerInstructionsAppend).toContain('关闭「SSH 远程命令」');
     expect(out.developerInstructionsAppend).not.toContain('这些工具已经默认指向');
     expect(out.developerInstructionsAppend).toContain('临时目录');

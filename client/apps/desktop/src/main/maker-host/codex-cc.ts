@@ -161,12 +161,14 @@ export function buildAwbCodexMcpServersConfig(opts: {
   /** Solo 团队工具令牌已就绪(attachSoloTeamTools);false = 开关关了,不挂。 */
   soloTeam: boolean;
 }): Record<string, unknown> {
+  // 每个 `mcp_servers.<name>` 条目都必须带 command / url:codex 加载配置时,缺 transport
+  // 的条目(哪怕只写了 enabled=false)会让整个 thread/start、thread/resume 报
+  // "invalid transport" 起不来。关着的能力整条不写,codex 里自然就没有它。
   const sshEnabled = createPluginRegistry().isEnabled('ssh');
   const providedServers: string[] = [];
-  const config: Record<string, unknown> = {
-    [`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.enabled`]: sshEnabled,
-  };
+  const config: Record<string, unknown> = {};
   if (sshEnabled) {
+    config[`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.enabled`] = true;
     config[`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.command`] = BEATRICE_SSH_NODE_BIN;
     config[`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.args`] = [
       BEATRICE_SSH_BUNDLE_PATH,
@@ -186,9 +188,6 @@ export function buildAwbCodexMcpServersConfig(opts: {
     config[`mcp_servers.${BEATRICE_TEAM_MCP_SERVER}.tool_timeout_sec`] = AWB_CODEX_MCP_TOOL_TIMEOUT_SEC;
   }
   const { callbackEnv } = opts;
-  for (const capability of PROXIED_DESKTOP_CAPABILITIES) {
-    config[`mcp_servers.${capability}.enabled`] = false;
-  }
   if (!callbackEnv) {
     setDesktopMcpProxySessionServers(opts.sessionId, providedServers);
     return config;
