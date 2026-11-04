@@ -659,6 +659,8 @@
   "datePicker": {
     "noDate": "日付なし",
     "prevMonth": "前の月",
-    "nextMonth": "次の月"
+    "nextMonth": "次の月",
+    "hour": "時",
+    "minute": "分"
   }
 }

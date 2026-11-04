@@ -30,7 +30,7 @@ import { GoalPicker } from '../../goals/GoalBits';
 import { teamPath } from '../../nav';
 import { IssueFlowCard } from '../../workflows/IssueFlowCard';
 import { useIssueCatalog } from '../catalog';
-import { isOverdue } from '../DatePicker';
+import { isOverdue } from '@/components/ui/date-picker';
 import { PriorityIcon, StatusIcon } from '../icons';
 import { ActorAvatar } from '../../avatar/ActorAvatar';
 import { AssigneePicker, type HandoffChoice, DateChip, DateField, LabelChips, LabelPicker, PriorityPicker, ProjectPicker, PropertyButton, PropertyEditor, StageField, StatusPicker } from '../pickers';

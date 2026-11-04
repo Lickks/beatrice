@@ -1,12 +1,15 @@
 /**
- * 自绘日历浮层（照 Multica 的 DateOnlyPicker）：顶上一行「无日期」（没填时带勾，点它清掉），下面是月历。
- * 日期是 YYYY-MM-DD 的日历日，不带时区；点哪天就是哪天。属性栏、卡片、子任务行共用这一个。
+ * 全局日期控件（照 Multica 的 DateOnlyPicker）。日期是 YYYY-MM-DD 的日历日，不带时区；点哪天就是哪天。
+ * - DatePicker：自绘月历浮层，顶上一行「无日期」（没填时带勾，点它清掉），可限定可选区间。
+ * - DateField：按钮形态的日期框，议题属性、子任务、用量历史、唤醒、筛选都用它，不用浏览器原生 date 控件。
+ * - DateTimeField：日期 + 时分，值是 YYYY-MM-DDTHH:mm（本机时区）。
  */
-import { Check, ChevronLeft, ChevronRight } from 'lucide-react';
+import { CalendarDays, Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { SelectField } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -18,7 +21,7 @@ export function isOverdue(due: string | null | undefined, statusCategory?: strin
   return due.slice(0, 10) < today;
 }
 
-function parse(value: string | null): Date | null {
+function parse(value: string | null | undefined): Date | null {
   const m = value && /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
   return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
 }
@@ -35,6 +38,8 @@ export function DatePicker({
   trigger,
   emptyLabel,
   defaultOpen,
+  min,
+  max,
 }: {
   value: string | null;
   onChange: (v: string | null) => void;
@@ -43,6 +48,9 @@ export function DatePicker({
   /** 顶上「无日期」那一行的字，默认「无日期」 */
   emptyLabel?: string;
   defaultOpen?: boolean;
+  /** 可选区间（含端点，YYYY-MM-DD）：区间外的日子置灰不可点 */
+  min?: string;
+  max?: string;
 }) {
   const { t, i18n } = useTranslation('teamIssues');
   const [open, setOpen] = useState(!!defaultOpen);
@@ -105,15 +113,17 @@ export function DatePicker({
             {days.map((d) => {
               const iso = toDateOnly(d);
               const isSel = iso === value?.slice(0, 10);
+              const blocked = (min !== undefined && iso < min) || (max !== undefined && iso > max);
               return (
                 <button
                   key={iso}
                   type="button"
                   data-date={iso}
                   aria-pressed={isSel}
+                  disabled={blocked}
                   onClick={() => pick(iso)}
                   className={cn(
-                    'h-8 rounded-md tabular-nums hover:bg-[var(--surface-hover)]',
+                    'h-8 rounded-md tabular-nums hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent',
                     d.getMonth() !== month && 'text-[var(--text-placeholder)]',
                     iso === today && !isSel && 'bg-[var(--surface-hover)] font-medium',
                     isSel && 'bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)] hover:bg-[var(--accent-cta-bg)]',
@@ -127,5 +137,106 @@ export function DatePicker({
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** 按钮形态的日期框：显示本地化日期，没填显示「无日期」。 */
+export function DateField({
+  value,
+  onChange,
+  ariaLabel,
+  min,
+  max,
+  disabled,
+  className,
+}: {
+  value: string | null;
+  onChange: (v: string | null) => void;
+  ariaLabel: string;
+  min?: string;
+  max?: string;
+  disabled?: boolean;
+  className?: string;
+}) {
+  const { t, i18n } = useTranslation('teamIssues');
+  const selected = parse(value);
+  const text = selected
+    ? new Intl.DateTimeFormat(i18n?.language, { year: 'numeric', month: '2-digit', day: '2-digit' }).format(selected)
+    : t('datePicker.noDate');
+  return (
+    <DatePicker
+      value={value}
+      onChange={onChange}
+      min={min}
+      max={max}
+      trigger={
+        <button
+          type="button"
+          aria-label={ariaLabel}
+          disabled={disabled}
+          className={cn(
+            'flex h-8 w-full min-w-0 items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 text-left text-13 disabled:opacity-50',
+            className,
+          )}
+        >
+          <CalendarDays className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />
+          <span className={cn('min-w-0 flex-1 truncate tabular-nums', !selected && 'text-[var(--text-placeholder)]')}>{text}</span>
+        </button>
+      }
+    />
+  );
+}
+
+const HOUR_OPTIONS = Array.from({ length: 24 }, (_, i) => ({ value: pad(i), label: pad(i) }));
+const MINUTE_OPTIONS = Array.from({ length: 60 }, (_, i) => ({ value: pad(i), label: pad(i) }));
+
+/**
+ * 日期 + 时分，值是 YYYY-MM-DDTHH:mm（没填为空串）。清掉日期整体清空；只填了时或分时，日期补今天，
+ * 没选的时分补 09:00 / 00。
+ */
+export function DateTimeField({
+  value,
+  onChange,
+  ariaLabel,
+  className,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  /** 日期部分的 aria-label；时、分下拉用 datePicker.hour / datePicker.minute */
+  ariaLabel: string;
+  className?: string;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const day = value.slice(0, 10) || null;
+  const hour = value.slice(11, 13);
+  const minute = value.slice(14, 16);
+  const emit = (p: { day?: string | null; hour?: string; minute?: string }) => {
+    if ('day' in p && !p.day) return onChange('');
+    const d = 'day' in p ? p.day : (day ?? toDateOnly(new Date()));
+    onChange(`${d}T${p.hour ?? (hour || '09')}:${p.minute ?? (minute || '00')}`);
+  };
+  return (
+    <div className={cn('flex min-w-0 items-center gap-1.5', className)}>
+      <div className="min-w-0 flex-1">
+        <DateField value={day} onChange={(d) => emit({ day: d })} ariaLabel={ariaLabel} />
+      </div>
+      <SelectField
+        ariaLabel={t('datePicker.hour')}
+        className="w-[72px]"
+        value={hour}
+        placeholder="--"
+        onValueChange={(h) => emit({ hour: h })}
+        options={HOUR_OPTIONS}
+      />
+      <span className="text-[var(--text-tertiary)]">:</span>
+      <SelectField
+        ariaLabel={t('datePicker.minute')}
+        className="w-[72px]"
+        value={minute}
+        placeholder="--"
+        onValueChange={(m) => emit({ minute: m })}
+        options={MINUTE_OPTIONS}
+      />
+    </div>
   );
 }

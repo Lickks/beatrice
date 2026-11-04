@@ -7,7 +7,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
 }));
 
-import { DatePicker, isOverdue, monthGrid, toDateOnly } from '../DatePicker';
+import { DatePicker, DateTimeField, isOverdue, monthGrid, toDateOnly } from '@/components/ui/date-picker';
 
 afterEach(cleanup);
 
@@ -38,8 +38,8 @@ describe('monthGrid', () => {
 });
 
 describe('DatePicker', () => {
-  const open = (value: string | null, onChange = vi.fn()) => {
-    render(<DatePicker value={value} onChange={onChange} trigger={<button type="button">go</button>} />);
+  const open = (value: string | null, onChange = vi.fn(), range: { min?: string; max?: string } = {}) => {
+    render(<DatePicker value={value} onChange={onChange} {...range} trigger={<button type="button">go</button>} />);
     fireEvent.click(document.querySelector('button')!);
     return onChange;
   };
@@ -64,5 +64,32 @@ describe('DatePicker', () => {
     expect(q('[data-date-month]')?.textContent).toContain('April');
     fireEvent.click(q('[data-date="2030-04-15"]')!);
     expect(onChange).toHaveBeenCalledWith('2030-04-15');
+  });
+
+  it('min / max 区间外的日子置灰，点了也不回传', () => {
+    const onChange = open('2030-03-10', undefined, { min: '2030-03-05', max: '2030-03-20' });
+    expect((q('[data-date="2030-03-04"]') as HTMLButtonElement).disabled).toBe(true);
+    expect((q('[data-date="2030-03-21"]') as HTMLButtonElement).disabled).toBe(true);
+    expect((q('[data-date="2030-03-20"]') as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(q('[data-date="2030-03-04"]')!);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('DateTimeField', () => {
+  it('没填时在日历里点一天，补成 09:00；清掉日期整体清空', () => {
+    const onChange = vi.fn();
+    const today = toDateOnly(new Date());
+    const { unmount } = render(<DateTimeField value="" onChange={onChange} ariaLabel="when" />);
+    fireEvent.click(document.querySelector('button[aria-label="when"]')!);
+    fireEvent.click(q(`[data-date="${today}"]`)!);
+    expect(onChange).toHaveBeenLastCalledWith(`${today}T09:00`);
+    unmount();
+
+    const cleared = vi.fn();
+    render(<DateTimeField value="2030-03-01T14:30" onChange={cleared} ariaLabel="when" />);
+    fireEvent.click(document.querySelector('button[aria-label="when"]')!);
+    fireEvent.click(q('[data-date-empty]')!);
+    expect(cleared).toHaveBeenLastCalledWith('');
   });
 });

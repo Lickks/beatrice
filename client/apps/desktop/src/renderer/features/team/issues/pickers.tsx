@@ -32,7 +32,7 @@ import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
 import { useIssueCatalog } from './catalog';
-import { DatePicker } from './DatePicker';
+import { DatePicker } from '@/components/ui/date-picker';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import type {
   ActorType,

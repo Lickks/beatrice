@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { cleanup, fireEvent, render, type RenderResult } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { UsageHistoryPayload } from '@/hooks/useUsageHistory';
 import { UsageHistorySection } from '../UsageHistorySection';
@@ -32,6 +32,28 @@ vi.mock('../UsageBreakdownTables', () => ({
   ),
 }));
 afterEach(cleanup);
+// 日期框是按钮 + 自绘日历浮层：浮层没开就先点开，再点具体日子（data-date）或「无日期」（data-date-empty）
+const trigger = (view: RenderResult) => view.getByLabelText('usageHistory.range.date') as HTMLButtonElement;
+const ensureOpen = (view: RenderResult) => {
+  if (!document.querySelector('[data-date-picker]')) fireEvent.click(trigger(view));
+};
+// 浮层打开时停在已选日期所在月（没选则停在本机当月），先翻到目标月份再点
+const showMonthOf = (view: RenderResult, day: string) => {
+  ensureOpen(view);
+  const anchor = document.querySelectorAll("[data-date-picker] [data-date]")[15].getAttribute('data-date')!;
+  let delta =
+    (Number(day.slice(0, 4)) - Number(anchor.slice(0, 4))) * 12 + (Number(day.slice(5, 7)) - Number(anchor.slice(5, 7)));
+  for (; delta < 0; delta++) fireEvent.click(document.querySelector('button[aria-label="datePicker.prevMonth"]')!);
+  for (; delta > 0; delta--) fireEvent.click(document.querySelector('button[aria-label="datePicker.nextMonth"]')!);
+};
+const pickDay = (view: RenderResult, day: string) => {
+  showMonthOf(view, day);
+  fireEvent.click(document.querySelector(`[data-date-picker] [data-date="${day}"]`)!);
+};
+const clearDay = (view: RenderResult) => {
+  ensureOpen(view);
+  fireEvent.click(document.querySelector('[data-date-empty]')!);
+};
 const money = {
   amount: 0,
   currency: 'USD' as const,
@@ -85,20 +107,21 @@ describe('Usage history selection behavior', () => {
   it('waits for the history date anchor before accepting a day, then rejects future dates', () => {
     state.history = null;
     const view = render(<UsageHistorySection />);
-    const date = view.getByLabelText('usageHistory.range.date') as HTMLInputElement;
-    expect(date.disabled).toBe(true);
-    fireEvent.change(date, { target: { value: '2099-12-31' } });
+    expect(trigger(view).disabled).toBe(true);
+    fireEvent.click(trigger(view));
+    expect(document.querySelector('[data-date-picker]')).toBeNull();
     expect(state.taskRange).toBe('30d');
 
     state.history = history();
     view.rerender(<UsageHistorySection />);
-    expect(date.disabled).toBe(false);
-    expect(date.max).toBe(state.history.todayKey);
-    expect(date.value).toBe('');
-    fireEvent.change(date, { target: { value: '2099-12-31' } });
-    expect(state.taskRange).toBe('30d');
-    fireEvent.change(date, { target: { value: '2026-08-21' } });
+    expect(trigger(view).disabled).toBe(false);
+    expect(trigger(view).textContent).toContain('datePicker.noDate');
+    pickDay(view, '2026-08-21');
     expect(state.taskRange).toBe('day:2026-08-21');
+    // 今天（todayKey）之后的日子在日历里置灰
+    ensureOpen(view);
+    expect((document.querySelector('[data-date="2026-08-22"]') as HTMLButtonElement).disabled).toBe(false);
+    expect((document.querySelector('[data-date="2026-08-23"]') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('registers every historical model even when absent from the 30-day chart window', () => {
@@ -138,22 +161,23 @@ describe('Usage history selection behavior', () => {
       ['summary', 'agents', 'models'].map((id) => view.getByTestId(id).textContent);
     expect(state.taskRange).toBe('30d');
     expect(view.container.querySelector('[aria-pressed="true"]')).toBeNull();
-    const date = view.getByLabelText('usageHistory.range.date') as HTMLInputElement;
-    expect(date.type).toBe('date');
-    expect(date.max).toBe(state.history.todayKey);
+    const date = trigger(view);
+    expect(date.textContent).toContain('datePicker.noDate');
     const dayTargets = () => view.getAllByRole('button', { name: /Aug 21, 2026/ });
     expect(dayTargets()).toHaveLength(2);
     fireEvent.click(dayTargets()[0]);
     expect(state.taskRange).toBe('day:2026-08-21');
     const heatmapResult = snapshot();
-    expect(date.value).toBe('2026-08-21');
-    fireEvent.change(date, { target: { value: '2026-08-20' } });
+    expect(date.textContent).toContain('08/21/2026');
+    pickDay(view, '2026-08-20');
     expect(state.taskRange).toBe('day:2026-08-20');
-    fireEvent.change(date, { target: { value: '2026-08-21' } });
+    pickDay(view, '2026-08-21');
     expect(snapshot()).toEqual(heatmapResult);
-    fireEvent.change(date, { target: { value: '' } });
-    expect(state.taskRange).toBe('30d');
-    fireEvent.change(date, { target: { value: '2026-08-23' } });
+    ensureOpen(view);
+    expect((document.querySelector('[data-date="2026-08-23"]') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(document.querySelector('[data-date="2026-08-23"]')!);
+    expect(state.taskRange).toBe('day:2026-08-21');
+    clearDay(view);
     expect(state.taskRange).toBe('30d');
     fireEvent.click(view.getAllByRole('button', { name: /Aug 20, 2026/ })[0]);
     fireEvent.click(dayTargets()[1]);
@@ -168,7 +192,8 @@ describe('Usage history selection behavior', () => {
     fireEvent.click(oldestTarget);
     expect(state.taskRange).toMatch(/^day:/);
     expect(oldestTarget.getAttribute('aria-pressed')).toBe('true');
-    expect(date.value).toBe(state.taskRange.slice(4));
+    ensureOpen(view);
+    expect(document.querySelector(`[data-date="${state.taskRange.slice(4)}"]`)?.getAttribute('aria-pressed')).toBe('true');
     expect(marks()).toEqual(initialMarks);
   });
 });

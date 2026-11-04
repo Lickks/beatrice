@@ -29,7 +29,7 @@ import { useIssueCatalog } from './catalog';
 import { useFailure } from './detail/RunFailureNotice';
 import { IssueActionsMenu } from './IssueActionsMenu';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
-import { DatePicker, isOverdue } from './DatePicker';
+import { DatePicker, isOverdue } from '@/components/ui/date-picker';
 import {
   DropZone,
   IssueDndContext,

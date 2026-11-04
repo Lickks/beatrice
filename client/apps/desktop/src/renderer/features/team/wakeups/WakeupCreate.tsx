@@ -8,6 +8,7 @@ import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
+import { DateField, DateTimeField } from '@/components/ui/date-picker';
 import { Textarea } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { SelectField } from '@/components/ui/select';
@@ -31,8 +32,6 @@ import {
   type WakeupDraft,
 } from './model';
 import { ConditionParams, Row } from './ConditionParams';
-
-const DATE_INPUT = 'h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 text-13';
 
 export function WakeupCreateForm({
   issueId,
@@ -138,12 +137,11 @@ export function WakeupCreateForm({
               ]}
             />
             {draft.atPreset === 'custom' && (
-              <input
-                type="datetime-local"
-                aria-label={t('create.at_custom')}
-                className={DATE_INPUT}
+              <DateTimeField
+                ariaLabel={t('create.at_custom')}
+                className="w-full"
                 value={draft.atCustom}
-                onChange={(e) => set({ atCustom: e.target.value })}
+                onChange={(v) => set({ atCustom: v })}
               />
             )}
           </Row>
@@ -165,12 +163,11 @@ export function WakeupCreateForm({
               />
             </Row>
             <Row label={t('create.until')}>
-              <input
-                type="date"
-                aria-label={t('create.until')}
-                className={DATE_INPUT}
-                value={draft.until}
-                onChange={(e) => set({ until: e.target.value })}
+              <DateField
+                ariaLabel={t('create.until')}
+                className="w-full"
+                value={draft.until || null}
+                onChange={(v) => set({ until: v ?? '' })}
               />
             </Row>
           </>

@@ -11,7 +11,7 @@ import { useContextMenu } from '../../components/contextMenu';
 import { ProgressRing } from '../../issue-views/display';
 import { useIssueCatalog } from '../catalog';
 import type { WorkingEmployee } from '../useIssues';
-import { isOverdue } from '../DatePicker';
+import { isOverdue } from '@/components/ui/date-picker';
 import { IssueActionsMenu } from '../IssueActionsMenu';
 import { PriorityIcon, StatusIcon } from '../icons';
 import { CardDate, CustomProps, SELECTED, WorkingBadge, type CardDisplay } from '../IssueViews';

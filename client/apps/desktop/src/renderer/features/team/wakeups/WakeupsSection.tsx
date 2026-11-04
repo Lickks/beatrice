@@ -13,6 +13,7 @@ import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
+import { DateTimeField } from '@/components/ui/date-picker';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Textarea } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -219,14 +220,8 @@ export function Control({
           {t('reschedule')}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-64 space-y-2 p-3">
-        <input
-          type="datetime-local"
-          aria-label={t('reschedule')}
-          className="h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 text-13"
-          value={at}
-          onChange={(e) => setAt(e.target.value)}
-        />
+      <PopoverContent align="end" className="w-80 space-y-2 p-3">
+        <DateTimeField ariaLabel={t('reschedule')} className="w-full" value={at} onChange={setAt} />
         <Button
           size="xs"
           variant="primary"

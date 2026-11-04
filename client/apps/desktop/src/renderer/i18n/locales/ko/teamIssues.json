@@ -659,6 +659,8 @@
   "datePicker": {
     "noDate": "날짜 없음",
     "prevMonth": "이전 달",
-    "nextMonth": "다음 달"
+    "nextMonth": "다음 달",
+    "hour": "시",
+    "minute": "분"
   }
 }

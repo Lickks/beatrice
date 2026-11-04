@@ -26,7 +26,7 @@ import * as Select from '@radix-ui/react-select';
 import { Check, ChevronDown, RefreshCw } from 'lucide-react';
 
 import { Spinner } from '@/components/ui/spinner';
-import { Input } from '@/components/ui/input';
+import { DateField } from '@/components/ui/date-picker';
 import { useAwbUsageHistory } from '@/hooks/useAwbUsageHistory';
 import { UsageHeatmap } from '@/components/new-chat/UsageHeatmap';
 import { usageModelKey } from '@/components/new-chat/usagePalette';
@@ -189,25 +189,21 @@ export function UsageHistorySection(): React.JSX.Element {
             </Select.Content>
           </Select.Portal>
         </Select.Root>
-        <label className="flex min-w-0 items-center gap-2 text-13 text-[var(--text-secondary-mid)]">
-          {t('usageHistory.range.date')}
-          <Input
-            type="date"
-            size="md"
+        <div className="flex min-w-0 items-center gap-2 text-13 text-[var(--text-secondary-mid)]">
+          <span>{t('usageHistory.range.date')}</span>
+          <DateField
+            ariaLabel={t('usageHistory.range.date')}
             className="w-[180px] max-w-full"
-            value={selectedDay ?? ''}
+            value={selectedDay}
             max={history?.todayKey}
             disabled={!history?.todayKey}
             onChange={(day) => {
               if (!history?.todayKey) return;
-              if (/^\d{4}-\d{2}-\d{2}$/.test(day) && day <= history.todayKey) {
-                handleDayClick(day);
-              } else if (!day) {
-                setRange('30d');
-              }
+              if (day) handleDayClick(day);
+              else setRange('30d');
             }}
           />
-        </label>
+        </div>
         </div>
       </div>
 

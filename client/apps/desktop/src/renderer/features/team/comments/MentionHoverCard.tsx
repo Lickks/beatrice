@@ -21,7 +21,7 @@ import { TeamTip } from '../components/TeamTip';
 import { useHoverOpen } from '../components/HoverCard';
 import { EmployeeProfileCard } from '../employees/EmployeeProfileCard';
 import { useIssueCatalog } from '../issues/catalog';
-import { isOverdue } from '../issues/DatePicker';
+import { isOverdue } from '@/components/ui/date-picker';
 import { PriorityIcon, StatusIcon } from '../issues/icons';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { useStatusLabel } from '../issues/pickers';

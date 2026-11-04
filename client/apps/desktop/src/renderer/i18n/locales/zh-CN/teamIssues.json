@@ -659,6 +659,8 @@
   "datePicker": {
     "noDate": "无日期",
     "prevMonth": "上个月",
-    "nextMonth": "下个月"
+    "nextMonth": "下个月",
+    "hour": "小时",
+    "minute": "分钟"
   }
 }

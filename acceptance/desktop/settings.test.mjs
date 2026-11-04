@@ -102,6 +102,23 @@ async function openUsage() {
   await usageCard('概览').waitFor();
 }
 
+/** 用量历史的日期框是自绘日历：点开，返回浮层定位。 */
+async function openUsageCalendar() {
+  await page.getByRole('button', { name: '日期', exact: true }).click();
+  const cal = page.locator('[data-date-picker]');
+  await cal.waitFor();
+  return cal;
+}
+
+/** 翻到目标月份再点那一天（浮层默认停在本月）。 */
+async function pickUsageDay(day) {
+  const cal = await openUsageCalendar();
+  for (let i = 0; i < 24 && !(await cal.locator(`[data-date="${day}"]`).count()); i++) {
+    await cal.locator('button[aria-label="上个月"]').click();
+  }
+  await cal.locator(`[data-date="${day}"]`).click();
+}
+
 test(acc.case('D-27', '设置页用量历史与 Server 接口返回的一致'), async () => {
   const total = (h) => [...sumBy((h.daily_by_engine_model ?? []).filter((r) => inLast30(r.day)), () => 'all').values()][0] ?? 0;
   const byEngine = (h) => sumBy((h.daily_by_engine_model ?? []).filter((r) => inLast30(r.day)), (r) => r.engine);
@@ -131,12 +148,29 @@ test(acc.case('D-60', '用量历史选定某一天，概览显示那一天的 to
   const day = [...days.keys()].filter((d) => d < today && days.get(d) > 0).sort().pop();
   assert.ok(day, '准备失败：marcus 在 Server 上今天以前没有任何用量');
   await openUsage();
-  await page.locator('input[type="date"]').fill(day);
+  await pickUsageDay(day);
   const label = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' })
     .format(new Date(`${day}T12:00:00`));
   await page.getByText(`${label} token`, { exact: true }).first().waitFor();
   // 过去的某一天不会再有新用量，前后两次读数相同。
   assertShows(await statValue(`${label} token`), days.get(day), days.get(day), `${day} 的 token`);
+});
+
+test(acc.case('D-2017', '用量历史的日期框是自绘日历：今天之后的日子置灰点不了，选中的日子显示在框里，「无日期」清掉它'), async () => {
+  await openUsage();
+  const cal = await openUsageCalendar();
+  const future = dayKey(new Date(Date.now() + 86_400_000));
+  for (let i = 0; i < 2 && !(await cal.locator(`[data-date="${future}"]`).count()); i++) {
+    await cal.locator('button[aria-label="下个月"]').click();
+  }
+  assert.ok(await cal.locator(`[data-date="${future}"]`).isDisabled(), `${future} 没有置灰`);
+  const past = dayKey(new Date(Date.now() - 86_400_000));
+  await pickUsageDay(past);
+  const trigger = page.getByRole('button', { name: '日期', exact: true });
+  assert.ok((await trigger.textContent()).includes(past.replaceAll('-', '/')), '选中的日子没显示在日期框里');
+  await openUsageCalendar();
+  await page.locator('[data-date-empty]').click();
+  assert.ok((await trigger.textContent()).includes('无日期'), '「无日期」没有清掉选中的日子');
 });
 
 test(acc.case('D-61', '用量历史「最耗 token 的任务」与 Server 按会话的用量一致'), async () => {

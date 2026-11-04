@@ -8,6 +8,7 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { AvatarStack } from '@/components/avatar/AvatarStack';
+import { DateField } from '@/components/ui/date-picker';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
@@ -302,16 +303,15 @@ export function DateFilterMenu({
           ))}
         </div>
         {(['from', 'to'] as const).map((k) => (
-          <label key={k} className="flex items-center gap-2 text-xs">
+          <div key={k} className="flex items-center gap-2 text-xs">
             <span className="w-8 text-[var(--text-tertiary)]">{t(`filter.${k}`)}</span>
-            <input
-              type="date"
-              aria-label={t(`filter.${k}`)}
-              className="h-7 flex-1 rounded-md border border-[var(--border-default)] bg-transparent px-1.5 text-sm"
-              value={cur[k] ?? ''}
-              onChange={(e) => onChange({ ...cur, [k]: e.target.value || undefined })}
+            <DateField
+              ariaLabel={t(`filter.${k}`)}
+              className="h-7 flex-1 text-xs"
+              value={cur[k] ?? null}
+              onChange={(v) => onChange({ ...cur, [k]: v ?? undefined })}
             />
-          </label>
+          </div>
         ))}
         {on && (
           <button
