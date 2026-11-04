@@ -25,7 +25,7 @@ import type { Squad, SquadMember, SquadMemberStatus } from '../squads/squadData'
 import { mcpApi } from '../mcp/mcp';
 import type { EmployeeSkill, LocalSkill, SkillVersion, SkillVersionDetail, TeamSkill, TeamSkillDetail } from '../skills/skills';
 import type { QuickAction } from '../quick-actions/model';
-import type { TeamTemplate } from '../templates/model';
+import type { InstallRecord, TeamTemplate } from '../templates/model';
 import type { VcsConnection } from '../vcs/types';
 import type { TeamProperty } from '../issues/types';
 
@@ -131,6 +131,7 @@ export const templateKeys = {
   all: () => ['templates'] as const,
   list: () => ['templates', 'list'] as const,
   detail: (id: string) => ['templates', 'detail', id] as const,
+  installs: (spaceId: string) => ['templates', 'installs', spaceId] as const,
 };
 export const templateListOptions = () =>
   queryOptions({
@@ -139,12 +140,22 @@ export const templateListOptions = () =>
     // 模板库是公司级的全局 key，事件只推给来源空间：每次打开都重取，别的空间改了才看得到
     staleTime: 0,
   });
-/** 模板详情（带快照 content）；快照发布后不再变，撤回由列表那边失效 */
+/** 模板详情（带快照 content）；发布新版本发 `template:updated`，和撤回一样由 `template:` 前缀失效 */
 export const templateDetailOptions = (id: string) =>
   queryOptions({
     queryKey: templateKeys.detail(id),
     queryFn: () => teamApi.get<TeamTemplate>(`/team/v1/templates/${encodeURIComponent(id)}`),
     enabled: !!id,
+  });
+/** 本团队空间的模板安装记录（每项现在还在不在）；`template:installed|install_undone` 发到本空间 */
+export const templateInstallsOptions = (spaceId: string) =>
+  queryOptions({
+    queryKey: templateKeys.installs(spaceId),
+    queryFn: async () =>
+      array(await teamApi.get<InstallRecord[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/template-installs`)),
+    enabled: !!spaceId,
+    // 每项「还在不在」随别处的删除、归档变，打开就重取
+    staleTime: 0,
   });
 
 export interface LabelRow {

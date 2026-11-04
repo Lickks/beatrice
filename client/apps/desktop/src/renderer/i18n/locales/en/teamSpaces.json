@@ -282,7 +282,7 @@
     "runtimeTemplateOnly": "This engine and model are for the template's digital employees. You can change each one after installing.",
     "amadeusLater": "You can also enable it later from the chat in the bottom-right corner.",
     "templateContents": "What's in the template",
-    "templateContentsHint": "Everything can be changed after installing",
+    "templateContentsHint": "Untick anything you don't want; everything can be changed after installing",
     "unnamed": "Untitled team space",
     "summaryEmployees_one": "{{count}} digital employee",
     "summaryEmployees_other": "{{count}} digital employees",

@@ -55,6 +55,7 @@ const DETAIL = {
     autopilots: [{ key: 'a1', title: 'Nightly', assignee: { type: 'employee', key: 'e1' }, triggers: [{ cron_expression: '0 2 * * *', timezone: 'UTC' }] }],
     goals: [{ key: 'g1', title: 'Ship it', owner: { type: 'employee', key: 'e1' }, key_results: [{ name: 'Pass rate', comparator: 'gte', target_value: 98, unit: '%' }] }],
   },
+  needs: { q1: ['e1'], a1: ['e1'], g1: ['e1'] },
 };
 
 function Where() {
@@ -87,6 +88,20 @@ const pickStart = async (name: string) => {
 };
 const pickTemplate = () => pickStart('Starter kit');
 const RUNTIME = { engine: 'codex', model: 'm-codex', effort: 'high' };
+/** 模板里全部新建、用模板里的名字；员工用「团队助手」那一套运行设置 */
+const ALL_ITEMS = {
+  s1: { action: 'create', name: 'lint rules' },
+  e1: { action: 'create', name: 'Ada', ...RUNTIME, env: {} },
+  q1: { action: 'create', name: 'Core' },
+  p1: { action: 'create', name: 'Website' },
+  a1: { action: 'create', name: 'Nightly' },
+  g1: { action: 'create', name: 'Ship it' },
+};
+/** 选好模板、等快照到了（每项前面有勾） */
+const pickTemplateLoaded = async () => {
+  await pickTemplate();
+  await screen.findByLabelText('detail.include(Ada)');
+};
 const BEA = (sid: string) => `/team/v1/spaces/${sid}/employees/beatrice`;
 
 /** 建空间成功；`install` 决定装模板的结果 */
@@ -180,7 +195,7 @@ describe('TeamOnboarding', () => {
     renderFlow();
     fillName();
     expect(startPicker().textContent).toBe('onboarding.blank');
-    await pickTemplate();
+    await pickTemplateLoaded();
     expect(startPicker().textContent).toBe('Starter kit');
     expect(screen.queryByRole('listbox')).toBeNull();
     expect(screen.getByText('onboarding.runtimeShared')).toBeTruthy();
@@ -189,20 +204,20 @@ describe('TeamOnboarding', () => {
     pickRuntime();
     create();
     await waitFor(() => expect(where()).toBe('/team/s9/chat?employee=b1'));
-    expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/install', { space_id: 's9', ...RUNTIME, renames: {} });
+    expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/install', { space_id: 's9', items: ALL_ITEMS });
     expect(api.post).toHaveBeenCalledWith(BEA('s9'), { ...RUNTIME, language: 'zh' });
   });
 
   it('from a template with Amadeus off: still asks for the engine and model, installs, then opens issues', async () => {
     renderFlow();
     fillName();
-    await pickTemplate();
+    await pickTemplateLoaded();
     fireEvent.click(screen.getByRole('switch', { name: 'onboarding.amadeus.enable' }));
     expect(createButton()).toHaveProperty('disabled', true);
     pickRuntime();
     create();
     await waitFor(() => expect(where()).toBe('/team/s9/issues'));
-    expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/install', { space_id: 's9', ...RUNTIME, renames: {} });
+    expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/install', { space_id: 's9', items: ALL_ITEMS });
     expect(api.post).not.toHaveBeenCalledWith(BEA('s9'), expect.anything());
   });
 
@@ -214,7 +229,7 @@ describe('TeamOnboarding', () => {
 
   it('a picked template shows everything in it, not only the digital employees', async () => {
     renderFlow();
-    await pickTemplate();
+    await pickTemplateLoaded();
     const section = async (kind: string) => within(await screen.findByRole('region', { name: `kinds.${kind}` }));
     const emp = await section('employee');
     expect(emp.getByText('Ada')).toBeTruthy();
@@ -232,6 +247,30 @@ describe('TeamOnboarding', () => {
     expect(screen.getByTestId('onboarding-summary').textContent).toBe(
       'onboarding.unnamed · onboarding.summaryEmployees(2) · onboarding.summaryTemplate(Starter kit) · onboarding.destChat',
     );
+  });
+
+  it('unticking an employee also unticks what cannot work without it; only the ticked items get created', async () => {
+    renderFlow();
+    fillName();
+    await pickTemplateLoaded();
+    fireEvent.click(screen.getByLabelText('detail.include(Ada)'));
+    for (const name of ['Ada', 'Core', 'Nightly', 'Ship it'])
+      expect(screen.getByLabelText(`detail.include(${name})`)).toHaveProperty('checked', false);
+    expect(screen.getByLabelText('detail.include(Website)')).toHaveProperty('checked', true);
+    // 勾回小队：它离不开的队长 Ada 一起勾回来
+    fireEvent.click(screen.getByLabelText('detail.include(Core)'));
+    expect(screen.getByLabelText('detail.include(Ada)')).toHaveProperty('checked', true);
+    fireEvent.click(screen.getByLabelText('detail.include(Ada)'));
+    fireEvent.click(screen.getByLabelText('detail.include(lint rules)'));
+    expect(screen.getByTestId('onboarding-summary').textContent).toContain('onboarding.summaryEmployees(1)');
+    pickRuntime();
+    create();
+    await waitFor(() => expect(where()).toBe('/team/s9/chat?employee=b1'));
+    const skip = { action: 'skip' };
+    expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/install', {
+      space_id: 's9',
+      items: { s1: skip, e1: skip, q1: skip, p1: ALL_ITEMS.p1, a1: skip, g1: skip },
+    });
   });
 
   it('searches the library once it has six or more templates', async () => {
@@ -253,7 +292,7 @@ describe('TeamOnboarding', () => {
     });
     renderFlow();
     fillName();
-    await pickTemplate();
+    await pickTemplateLoaded();
     pickRuntime();
     create();
     const alert = await screen.findByRole('alert');
@@ -299,7 +338,7 @@ describe('TeamOnboarding', () => {
     });
     renderFlow();
     fillName();
-    await pickTemplate();
+    await pickTemplateLoaded();
     pickRuntime();
     create();
     fireEvent.click(await screen.findByRole('button', { name: 'onboarding.enterSpace' }));

@@ -16,7 +16,7 @@
  * - 创建完成、进入团队空间、取消都调 completeOnboarding 按人记在服务端（照 Multica onboarded_at）
  */
 import { ArrowLeft, ChevronDown, LayoutTemplate, Plus } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
@@ -41,7 +41,16 @@ import { SettingsSection } from '../pages/settings/SettingsLayout';
 import { teamQueryClient } from '../query/client';
 import { spaceListOptions } from '../query/queries';
 import { SpaceFields, useSpaceDraft } from '../spaces/SpaceFields';
-import { templatesApi, useTemplates, type TeamTemplate } from '../templates/model';
+import {
+  applyChoice,
+  contentItems,
+  createAllChoices,
+  templatesApi,
+  useTemplateDetail,
+  useTemplates,
+  type Choice,
+  type TeamTemplate,
+} from '../templates/model';
 import { TemplateDetail } from '../templates/TemplateDetail';
 import type { TeamSpace } from '../useTeamSpaces';
 import { finish } from './onboardingCommon';
@@ -120,6 +129,26 @@ export function TeamOnboarding() {
   const [busy, setBusy] = useState(false);
   const isMac = window.electronAPI?.platform === 'darwin';
   const template = templates.find((tpl) => tpl.id === templateId) ?? null;
+  /** 选了模板时模板里要装的项（模板内 key），默认全选；取消一项时离不开它的一起取消，勾回时它离不开的一起勾上 */
+  const { template: detail } = useTemplateDetail(templateId);
+  const content = detail?.id === templateId ? detail.content : undefined;
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  useEffect(() => setSelected(new Set(contentItems(content).map((i) => i.key))), [content]);
+  const toggle = (key: string, on: boolean) =>
+    setSelected((cur) => {
+      const choices: Record<string, Choice> = Object.fromEntries(
+        contentItems(content).map((i) => [i.key, cur.has(i.key) ? { action: 'create', name: i.name } : { action: 'skip' }]),
+      );
+      const next = applyChoice(choices, detail?.needs ?? {}, key, on ? { action: 'create', name: '' } : { action: 'skip' }, (k) => ({
+        action: 'create',
+        name: k,
+      }));
+      return new Set(Object.keys(next).filter((k) => next[k].action !== 'skip'));
+    });
+  const pickedEmployees = useMemo(
+    () => contentItems(content).filter((i) => i.kind === 'employee' && selected.has(i.key)).length,
+    [content, selected],
+  );
 
   const done = (path: string) => void finish().then(() => navigate(path, { replace: true }));
 
@@ -133,9 +162,11 @@ export function TeamOnboarding() {
     setSpace(created);
   };
 
-  const needsInstall = templateId !== '' && !installed;
+  const needsInstall = templateId !== '' && !installed && selected.size > 0;
   const needsRuntime = needsInstall || amadeusOn;
-  const canSubmit = !busy && (space !== null || draft.valid) && (!needsRuntime || runtime.model !== '');
+  // 选了模板就等快照到了再建（要按勾选装）
+  const canSubmit =
+    !busy && (space !== null || draft.valid) && (!needsRuntime || runtime.model !== '') && (templateId === '' || !!content);
 
   const submit = async () => {
     if (!canSubmit) return;
@@ -150,7 +181,7 @@ export function TeamOnboarding() {
       }
       if (needsInstall) {
         try {
-          await templatesApi.install(templateId, { space_id: target.id, ...runtime, renames: {} });
+          await templatesApi.install(templateId, target.id, createAllChoices(content, runtime, selected));
           setInstalled(true);
         } catch (e) {
           const reason = tt(`errors.${decodeTeamError(e).code}`, { defaultValue: tt('errors.generic') });
@@ -174,12 +205,12 @@ export function TeamOnboarding() {
 
   const locked = busy || space !== null;
   const leave = () => (space ? done(teamPath(space.id, 'issues')) : done(back));
-  const employeeCount = (amadeusOn ? 1 : 0) + (template?.summary?.employees ?? 0);
+  const employeeCount = (amadeusOn ? 1 : 0) + (template ? pickedEmployees : 0);
   const name = draft.name.trim() || space?.name || '';
   const summary = [
     name || t('onboarding.unnamed'),
     employeeCount ? t('onboarding.summaryEmployees', { count: employeeCount }) : t('onboarding.summaryNoEmployees'),
-    template && t('onboarding.summaryTemplate', { name: template.name }),
+    template && selected.size > 0 && t('onboarding.summaryTemplate', { name: template.name }),
     t(amadeusOn ? 'onboarding.destChat' : 'onboarding.destIssues'),
   ].filter(Boolean);
 
@@ -282,6 +313,7 @@ export function TeamOnboarding() {
               template={template}
               contentsTitle={t('onboarding.templateContents')}
               contentsHint={t('onboarding.templateContentsHint')}
+              selection={{ selected, onToggle: toggle, disabled: locked }}
             >
               {form}
             </TemplateDetail>

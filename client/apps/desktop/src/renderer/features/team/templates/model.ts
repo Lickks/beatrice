@@ -3,7 +3,8 @@
  * 快照、预览、安装结果的字段以契约描述为准，读的时候一律容错：缺字段不崩、复数 / 单数的 kind 都认。
  */
 import { teamApi } from '../api';
-import { templateDetailOptions, templateListOptions } from '../query/pageQueries';
+import type { Engine } from '../employees/types';
+import { templateDetailOptions, templateInstallsOptions, templateListOptions } from '../query/pageQueries';
 import { useTeamQuery } from '../query/useTeamQuery';
 
 export const TEMPLATE_KINDS = ['employee', 'skill', 'squad', 'project', 'autopilot', 'goal'] as const;
@@ -34,11 +35,17 @@ export interface TeamTemplate {
   /** `{employees: n, skills: n, ...}` */
   summary?: Partial<Record<string, number>>;
   install_count?: number;
+  /** 每次「发布新版本」加 1 */
+  version?: number;
   /** 服务端算好的「我能不能撤回」（发布人或来源团队空间 owner / admin）；没给就按「是不是我发布的」 */
   can_withdraw?: boolean;
   created_at?: string;
   /** 详情接口才有：发布时的快照 */
   content?: TemplateContent;
+  /** 详情接口才有：模板内 key → 缺了就装不起来的 key（小队的队长、自动化的执行方、目标的负责人和委托单里的项目） */
+  needs?: Record<string, string[]>;
+  /** 详情接口才有：发布时在来源团队空间里选的对象 `{employee_ids: [...]}`，「发布新版本」预先勾上 */
+  source_ids?: Partial<Record<string, string[]>>;
 }
 
 /** 快照里互相引用用 key（`e1`、`s2`…），不是团队空间里的 id */
@@ -51,6 +58,7 @@ export interface TemplateEmployee {
   skill_keys?: string[];
   /** 只有变量名，值不进模板 */
   env_keys?: string[];
+  engine?: string;
 }
 export interface TemplateSkill {
   key: string;
@@ -119,6 +127,65 @@ export interface PreviewItem {
   /** 建议名：没撞名时等于 name */
   new_name: string;
   conflict: boolean;
+  /** 撞名时本空间那个同名的对象（可以直接接上） */
+  existing_id: string | null;
+  /** 缺了就装不起来的 key */
+  needs: string[];
+  /** 数字员工：模板里的引擎、要填的环境变量名 */
+  engine?: string;
+  env_keys?: string[];
+}
+
+export interface ExistingOption {
+  id: string;
+  name: string;
+}
+/** 能「用本空间已有的」接上的种类；自动化、目标只能新建或不装 */
+export const USABLE_KINDS = ['employee', 'skill', 'squad', 'project'] as const satisfies readonly TemplateKind[];
+export type UsableKind = (typeof USABLE_KINDS)[number];
+export const isUsable = (kind: TemplateKind): kind is UsableKind => (USABLE_KINDS as readonly string[]).includes(kind);
+
+export interface Preview {
+  version: number;
+  items: PreviewItem[];
+  existing: Record<UsableKind, ExistingOption[]>;
+}
+
+export interface Runtime {
+  engine: Engine;
+  model: string;
+  effort: string;
+}
+
+/** 每一项怎么装：新建（员工另带运行设置和环境变量）、用本空间已有的、不装 */
+export type Choice =
+  | { action: 'create'; name: string; runtime?: Runtime; env?: Record<string, string> }
+  | { action: 'use'; id: string }
+  | { action: 'skip' };
+
+export interface InstallRecordItem {
+  kind: TemplateKind;
+  key: string;
+  id: string;
+  name: string;
+  /** 现在还在不在（删了、归档了算不在） */
+  present: boolean;
+}
+export interface InstallRecord {
+  id: string;
+  template_id: string;
+  template_name: string;
+  template_version: number;
+  /** 模板还在库里时它现在的版本；比装的新就是「有新版本」 */
+  latest_version: number | null;
+  installed_by_name?: string;
+  created_at: string;
+  status: 'installed' | 'undone';
+  items: InstallRecordItem[];
+}
+export interface UndoResult extends InstallRecord {
+  removed: { kind: string; id: string; name: string }[];
+  kept: { kind: string; id: string; name: string; reason: string }[];
 }
 
 export interface CreatedItem {
@@ -131,11 +198,37 @@ export const templatesApi = {
   publish: (spaceId: string, body: Record<string, unknown>) =>
     teamApi.post<TeamTemplate>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/templates`, body),
   withdraw: (id: string) => teamApi.post(`/team/v1/templates/${encodeURIComponent(id)}/withdraw`, {}),
+  publishVersion: (id: string, body: Record<string, unknown>) =>
+    teamApi.post<TeamTemplate>(`/team/v1/templates/${encodeURIComponent(id)}/versions`, body),
   preview: (id: string, spaceId: string) =>
-    teamApi.post<{ items?: unknown[] }>(`/team/v1/templates/${encodeURIComponent(id)}/preview`, { space_id: spaceId }),
-  install: (id: string, body: { space_id: string; engine: string; model: string; effort: string; renames: Record<string, string> }) =>
-    teamApi.post<{ created?: unknown }>(`/team/v1/templates/${encodeURIComponent(id)}/install`, body),
+    teamApi.post<unknown>(`/team/v1/templates/${encodeURIComponent(id)}/preview`, { space_id: spaceId }),
+  install: (id: string, spaceId: string, choices: Record<string, Choice>) =>
+    teamApi.post<{ created?: unknown }>(`/team/v1/templates/${encodeURIComponent(id)}/install`, {
+      space_id: spaceId,
+      items: installItems(choices),
+    }),
+  undo: (installId: string) => teamApi.post<UndoResult>(`/team/v1/template-installs/${encodeURIComponent(installId)}/undo`, {}),
 };
+
+/** 安装接口的 items：员工的运行设置摊平成 engine / model / effort */
+export function installItems(choices: Record<string, Choice>): Record<string, Record<string, unknown>> {
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const [key, c] of Object.entries(choices)) {
+    if (c.action !== 'create') out[key] = { ...c };
+    else {
+      const item: Record<string, unknown> = { action: 'create', name: c.name.trim() };
+      if (c.runtime) Object.assign(item, c.runtime, { env: c.env ?? {} });
+      out[key] = item;
+    }
+  }
+  return out;
+}
+
+/** 本团队空间装过的模板（新的在前）；`template:` 事件由 `pageRealtime.ts` 一起失效 */
+export function useTemplateInstalls(spaceId: string) {
+  const res = useTeamQuery<InstallRecord[]>(templateInstallsOptions(spaceId), []);
+  return { ...res, installs: res.data };
+}
 
 /** 全公司已发布的模板；`template:` 事件（和 reset）由 `pageRealtime.ts` 失效 */
 export function useTemplates() {
@@ -167,9 +260,35 @@ export function normalizePreview(raw: unknown): PreviewItem[] {
     const key = str(r.key);
     if (!kind || !key) continue;
     const name = str(r.name);
-    out.push({ kind, key, name, new_name: str(r.new_name) || name, conflict: Boolean(r.conflict) });
+    out.push({
+      kind,
+      key,
+      name,
+      new_name: str(r.new_name) || name,
+      conflict: Boolean(r.conflict),
+      existing_id: str(r.existing_id) || null,
+      needs: Array.isArray(r.needs) ? r.needs.map(str).filter(Boolean) : [],
+      ...(kind === 'employee' && {
+        engine: str(r.engine),
+        env_keys: Array.isArray(r.env_keys) ? r.env_keys.map(str).filter(Boolean) : [],
+      }),
+    });
   }
   return out;
+}
+
+export function normalizeFullPreview(raw: unknown): Preview {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const ex = (r.existing && typeof r.existing === 'object' ? r.existing : {}) as Record<string, unknown>;
+  const existing = Object.fromEntries(
+    USABLE_KINDS.map((kind) => [
+      kind,
+      (Array.isArray(ex[kind]) ? (ex[kind] as Record<string, unknown>[]) : [])
+        .map((o) => ({ id: str(o?.id), name: str(o?.name) }))
+        .filter((o) => o.id),
+    ]),
+  ) as Record<UsableKind, ExistingOption[]>;
+  return { version: Number(r.version) || 1, items: normalizePreview(r.items), existing };
 }
 
 /**
@@ -205,31 +324,104 @@ export function normalizeCreated(raw: unknown, preview: PreviewItem[] = [], rena
 
 export type RenameProblem = 'empty' | 'taken' | 'duplicate';
 
-/** 撞名的那几行最后用什么名字：改过的用改的，没改的用建议名 */
-export const finalName = (item: PreviewItem, edits: Record<string, string>) => edits[item.key] ?? item.new_name;
+/** 目标空间里的 Engine：模板里记的引擎认得就用它，认不得用 claude */
+export const templateEngine = (raw: string | undefined): Engine => (raw === 'codex' ? 'codex' : 'claude');
 
 /**
- * 改名检查（只看撞名的行）：空的不行；改回原名（还是撞）不行；和同类的另一项同名不行（不分大小写、去首尾空格）。
+ * 预览拿到后每一项的默认处理：撞名的 Skill 直接用本空间同名的那个（多半就是同一个），其余新建、撞名的用建议名；
+ * 员工的运行设置用模板里的引擎、模型留空（选择器按目录补上默认模型）。
  */
-export function renameProblems(items: PreviewItem[], edits: Record<string, string>): Record<string, RenameProblem> {
+export function defaultChoices(items: PreviewItem[]): Record<string, Choice> {
+  const out: Record<string, Choice> = {};
+  for (const item of items) {
+    if (item.kind === 'skill' && item.existing_id) out[item.key] = { action: 'use', id: item.existing_id };
+    else if (item.kind === 'employee')
+      out[item.key] = { action: 'create', name: item.new_name, runtime: { engine: templateEngine(item.engine), model: '', effort: '' }, env: {} };
+    else out[item.key] = { action: 'create', name: item.new_name };
+  }
+  return out;
+}
+
+/** 依赖图：`needs` 是 key → 它要的 key */
+const dependents = (needs: Record<string, string[]>, key: string) =>
+  Object.keys(needs).filter((k) => needs[k]?.includes(key));
+
+/**
+ * 改一项的处理并带上依赖：改成「不装」时，离不开它的项（层层往上）一起不装；从「不装」改回来时，它离不开的
+ * 项（层层往下）要是不装，就改回新建（`revive` 给出新建时的默认值）。
+ */
+export function applyChoice(
+  choices: Record<string, Choice>,
+  needs: Record<string, string[]>,
+  key: string,
+  next: Choice,
+  revive: (key: string) => Choice,
+): Record<string, Choice> {
+  const out = { ...choices, [key]: next };
+  const walk = (start: string, step: (k: string) => string[], fix: (k: string) => void) => {
+    const seen = new Set([start]);
+    const queue = [start];
+    while (queue.length) {
+      for (const k of step(queue.shift()!)) {
+        if (seen.has(k) || !(k in out)) continue;
+        seen.add(k);
+        fix(k);
+        queue.push(k);
+      }
+    }
+  };
+  if (next.action === 'skip') walk(key, (k) => dependents(needs, k), (k) => (out[k] = { action: 'skip' }));
+  else
+    walk(key, (k) => needs[k] ?? [], (k) => {
+      if (out[k]?.action === 'skip') out[k] = revive(k);
+    });
+  return out;
+}
+
+/**
+ * 新建项的名字检查：空的不行；撞了本空间现有的（预览里撞名且名字没改开）不行；和同类另一项新建的同名不行
+ * （不分大小写、去首尾空格）。
+ */
+export function nameProblems(items: PreviewItem[], choices: Record<string, Choice>): Record<string, RenameProblem> {
   const norm = (s: string) => s.trim().toLowerCase();
   const problems: Record<string, RenameProblem> = {};
+  const nameOf = (item: PreviewItem) => {
+    const c = choices[item.key];
+    return c?.action === 'create' ? norm(c.name) : null;
+  };
   for (const item of items) {
-    if (!item.conflict) continue;
-    const name = norm(finalName(item, edits));
+    const name = nameOf(item);
+    if (name === null) continue;
     if (!name) problems[item.key] = 'empty';
-    else if (name === norm(item.name)) problems[item.key] = 'taken';
-    else if (items.some((o) => o.key !== item.key && o.kind === item.kind && norm(o.conflict ? finalName(o, edits) : o.name) === name))
-      problems[item.key] = 'duplicate';
+    else if (item.conflict && name === norm(item.name)) problems[item.key] = 'taken';
+    else if (items.some((o) => o.key !== item.key && o.kind === item.kind && nameOf(o) === name)) problems[item.key] = 'duplicate';
   }
   return problems;
 }
 
-/** 安装接口的 renames：撞名的每一项都带上最后的名字（含没改过的建议名），不撞名的不带 */
-export function buildRenames(items: PreviewItem[], edits: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const item of items) if (item.conflict) out[item.key] = finalName(item, edits).trim();
+/** 全部新建、用模板里的名字（新建团队空间时：空间是空的，不会撞名） */
+export function createAllChoices(content: TemplateContent | undefined, runtime: Runtime, selected: Set<string>): Record<string, Choice> {
+  const out: Record<string, Choice> = {};
+  for (const item of contentItems(content)) {
+    if (!selected.has(item.key)) out[item.key] = { action: 'skip' };
+    else out[item.key] = item.kind === 'employee' ? { action: 'create', name: item.name, runtime, env: {} } : { action: 'create', name: item.name };
+  }
   return out;
+}
+
+/** 快照里的每一项（按种类顺序） */
+export function contentItems(content: TemplateContent | undefined): { kind: TemplateKind; key: string; name: string }[] {
+  if (!content) return [];
+  const pick = <T extends { key: string }>(kind: TemplateKind, list: T[] | undefined, name: (o: T) => string) =>
+    (list ?? []).map((o) => ({ kind, key: o.key, name: name(o) }));
+  return [
+    ...pick('skill', content.skills, (o) => o.name),
+    ...pick('employee', content.employees, (o) => o.name),
+    ...pick('squad', content.squads, (o) => o.name),
+    ...pick('project', content.projects, (o) => o.title),
+    ...pick('autopilot', content.autopilots, (o) => o.title),
+    ...pick('goal', content.goals, (o) => o.title),
+  ];
 }
 
 /** 撤回按钮：服务端说了算；没说就看是不是我发布的 */

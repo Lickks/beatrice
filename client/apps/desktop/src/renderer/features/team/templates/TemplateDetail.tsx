@@ -150,9 +150,25 @@ function ListCard({ children }: { children: ReactNode }) {
   return <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)] overflow-hidden')}>{children}</div>;
 }
 
-function Item({ icon, title, badge, children }: { icon: ReactNode; title: string; badge?: ReactNode; children?: ReactNode }) {
+function Item({
+  icon,
+  title,
+  badge,
+  lead,
+  className,
+  children,
+}: {
+  icon: ReactNode;
+  title: string;
+  badge?: ReactNode;
+  /** 最前面的勾（挑着装时） */
+  lead?: ReactNode;
+  className?: string | false;
+  children?: ReactNode;
+}) {
   return (
-    <div className="flex items-start gap-3 px-3.5 py-3">
+    <div className={cn('flex items-start gap-3 px-3.5 py-3', className)}>
+      {lead && <span className="flex h-8 items-center">{lead}</span>}
       <span className="flex size-8 shrink-0 items-center justify-center">{icon}</span>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2 text-13 font-medium text-[var(--text-primary)]">
@@ -170,9 +186,28 @@ const Meta = ({ children }: { children: ReactNode }) => (
   <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-12 text-[var(--text-tertiary)]">{children}</div>
 );
 
+/** 挑着装时每项前面的勾：`selected` 不给就不画 */
+export interface TemplateSelection {
+  selected: Set<string>;
+  onToggle: (key: string, on: boolean) => void;
+  disabled?: boolean;
+}
+
 /** 快照里每一类逐项列出 */
-function TemplateContents({ content, narrow }: { content: TemplateContent; narrow?: boolean }) {
+function TemplateContents({ content, narrow, selection }: { content: TemplateContent; narrow?: boolean; selection?: TemplateSelection }) {
   const { t } = useTranslation('teamTemplates');
+  const pick = (key: string, name: string) =>
+    selection ? (
+      <input
+        type="checkbox"
+        className="shrink-0"
+        aria-label={t('detail.include', { name })}
+        checked={selection.selected.has(key)}
+        disabled={selection.disabled}
+        onChange={(e) => selection.onToggle(key, e.target.checked)}
+      />
+    ) : null;
+  const dim = (key: string) => !!selection && !selection.selected.has(key) && 'opacity-60';
   const { t: ta } = useTranslation('teamAutopilots');
   const statusLabel = useStatusLabel();
   const employees = content.employees ?? [];
@@ -195,8 +230,9 @@ function TemplateContents({ content, narrow }: { content: TemplateContent; narro
     employee: () => (
       <div className={cn('grid gap-2.5', !narrow && 'sm:grid-cols-2')}>
         {employees.map((e) => (
-          <div key={e.key} className={cn(SETTINGS_CARD_CLASS, 'gap-2 p-3.5')} data-testid="template-employee">
+          <div key={e.key} className={cn(SETTINGS_CARD_CLASS, 'gap-2 p-3.5', dim(e.key))} data-testid="template-employee">
             <div className="flex items-center gap-2.5">
+              {pick(e.key, e.name)}
               <Avatar kind="employee" name={e.name} avatar={e.avatar} size="md" />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-13 font-medium text-[var(--text-primary)]">{e.name}</div>
@@ -229,7 +265,7 @@ function TemplateContents({ content, narrow }: { content: TemplateContent; narro
         {(content.squads ?? []).map((q) => {
           const members = (q.members ?? []).map((m) => byKey.get(m.employee_key ?? '')).filter(Boolean) as TemplateEmployee[];
           return (
-            <Item key={q.key} icon={<Avatar kind="squad" name={q.name} avatar={q.avatar} size="sm" />} title={q.name}>
+            <Item key={q.key} lead={pick(q.key, q.name)} className={dim(q.key)} icon={<Avatar kind="squad" name={q.name} avatar={q.avatar} size="sm" />} title={q.name}>
               <Desc text={q.description} />
               <Meta>
                 {q.leader_key && (
@@ -249,7 +285,7 @@ function TemplateContents({ content, narrow }: { content: TemplateContent; narro
         {(content.skills ?? []).map((s) => {
           const users = employees.filter((e) => e.skill_keys?.includes(s.key));
           return (
-            <Item key={s.key} icon={<TemplateIcon size={28} />} title={s.name}>
+            <Item key={s.key} lead={pick(s.key, s.name)} className={dim(s.key)} icon={<TemplateIcon size={28} />} title={s.name}>
               <Desc text={s.description} />
               {(s.files?.length || users.length > 0) && (
                 <Meta>
@@ -267,7 +303,7 @@ function TemplateContents({ content, narrow }: { content: TemplateContent; narro
         {(content.projects ?? []).map((p) => {
           const wf = p.workflow_key ? workflows.get(p.workflow_key) : undefined;
           return (
-            <Item key={p.key} icon={<ProjectIcon value={p.icon ?? ''} size={18} />} title={p.title}>
+            <Item key={p.key} lead={pick(p.key, p.title)} className={dim(p.key)} icon={<ProjectIcon value={p.icon ?? ''} size={18} />} title={p.title}>
               <Desc text={p.description} />
               {(p.lead_key || wf) && (
                 <Meta>
@@ -297,7 +333,7 @@ function TemplateContents({ content, narrow }: { content: TemplateContent; narro
     autopilot: () => (
       <ListCard>
         {(content.autopilots ?? []).map((a) => (
-          <Item key={a.key} icon={<TemplateIcon size={28} />} title={a.title} badge={<Chip warn>{t('detail.paused')}</Chip>}>
+          <Item key={a.key} lead={pick(a.key, a.title)} className={dim(a.key)} icon={<TemplateIcon size={28} />} title={a.title} badge={<Chip warn>{t('detail.paused')}</Chip>}>
             <Desc text={a.description} />
             <Meta>
               {(a.triggers ?? []).map((tr) => scheduleSummary(ta, tr.cron_expression ?? null, tr.timezone ?? null)).filter(Boolean).join('；')}
@@ -314,7 +350,7 @@ function TemplateContents({ content, narrow }: { content: TemplateContent; narro
     goal: () => (
       <ListCard>
         {(content.goals ?? []).map((g) => (
-          <Item key={g.key} icon={<TemplateIcon size={28} />} title={g.title}>
+          <Item key={g.key} lead={pick(g.key, g.title)} className={dim(g.key)} icon={<TemplateIcon size={28} />} title={g.title}>
             <Desc text={g.description} />
             {actor(g.owner) && (
               <Meta>
@@ -362,10 +398,13 @@ export function TemplateDetail({
   narrow,
   contentsTitle,
   contentsHint,
+  selection,
   children,
 }: {
   template: TeamTemplate;
   narrow?: boolean;
+  /** 给了就每项前面画勾，挑着装（新建团队空间页） */
+  selection?: TemplateSelection;
   contentsTitle?: string;
   contentsHint?: string;
   children?: ReactNode;
@@ -378,7 +417,7 @@ export function TemplateDetail({
   ) : loading || !content ? (
     <p className="text-13 text-[var(--text-secondary)]">{t('loading')}</p>
   ) : (
-    <TemplateContents content={content} narrow={narrow} />
+    <TemplateContents content={content} narrow={narrow} selection={selection} />
   );
   return (
     <div className="flex flex-col gap-6">

@@ -46,6 +46,7 @@ import { useEmployees } from '../employees/useEmployees';
 import { EmptyState } from '../inbox/EmptyState';
 import { EmployeeHoverCard } from '../members/MemberBits';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { InstallFromTemplateButton } from '../templates/InstallFromTemplate';
 import { CreateEmployeePage } from './CreateEmployeePage';
 
 type Scope = 'mine' | 'all' | 'archived';
@@ -200,10 +201,13 @@ function EmployeeList() {
       return next;
     });
   const newButton = (
-    <Button variant="cta" size="md" compact onClick={create}>
-      <Plus className="h-3.5 w-3.5" />
-      {t('new')}
-    </Button>
+    <div className="flex items-center gap-2">
+      <InstallFromTemplateButton spaceId={spaceId} />
+      <Button variant="cta" size="md" compact onClick={create}>
+        <Plus className="h-3.5 w-3.5" />
+        {t('new')}
+      </Button>
+    </div>
   );
   const header = (key: ColumnKey | 'name', label: ReactNode, right = false) => {
     const field = SORTABLE[key];

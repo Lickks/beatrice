@@ -48,7 +48,11 @@
     "addDeps": "一起勾上",
     "excluded": "这些不会进模板：环境变量的值（只保留变量名）、MCP 配置、GitLab 令牌、SSH 主机、项目资源（仓库、目录）、记忆；「指定成员」的使用名单也会清空。",
     "submit": "发布",
-    "done": "已发布「{{name}}」"
+    "done": "已发布「{{name}}」",
+    "versionTitle": "发布「{{name}}」的新版本",
+    "versionHint": "按本空间现在的样子重新勾选，发布后版本号加 1。已经装过的团队空间不受影响，会看到「有新版本」。",
+    "versionSubmit": "发布新版本",
+    "versionDone": "已发布「{{name}}」第 {{version}} 版"
   },
   "library": {
     "title": "模板库",
@@ -60,14 +64,15 @@
     "withdrawn": "已撤回「{{name}}」",
     "description": "全公司发布的模板，点开看里面有什么。所有者 / 管理员可以装进当前团队空间。",
     "search": "搜模板、描述或发布人",
-    "noMatch": "没有匹配的模板"
+    "noMatch": "没有匹配的模板",
+    "newVersion": "发布新版本"
   },
   "install": {
     "title": "安装「{{name}}」",
     "pickTitle": "从模板安装",
     "pick": "选这个",
-    "previewTitle": "将新建",
-    "previewHint": "下面每一项都会在本团队空间新建一份。和现有的重名的，已经给了建议名，可以改。",
+    "previewTitle": "要装的东西",
+    "previewHint": "每一项可以新建、用本空间已有的，或者不装。某项不装时，离不开它的项会一起不装。",
     "conflict": "已有同名",
     "renameLabel": "「{{name}}」改名为",
     "problem": {
@@ -76,7 +81,7 @@
       "duplicate": "和本次要建的另一项重名"
     },
     "runtimeTitle": "运行",
-    "runtimeHint": "新建的数字员工都用这里选的引擎和模型，装好后可以逐个改。",
+    "runtimeHint": "新建的数字员工默认用这一套，个别员工可以单独设置；装好后也能逐个改。",
     "fixNames": "先把标红的名称改好",
     "back": "换一个模板",
     "submit": "安装",
@@ -85,12 +90,30 @@
     "open": "打开",
     "openItem": "打开「{{name}}」",
     "autopilotsPaused": "自动化已暂停，需要时到自动化页手动启用。",
-    "fillEnv": "数字员工的环境变量只带来了变量名，需要你到数字员工设置里补填值。",
-    "finish": "完成"
+    "finish": "完成",
+    "action": {
+      "create": "新建",
+      "skip": "不装",
+      "use": "用已有的「{{name}}」",
+      "useGroup": "用本空间已有的"
+    },
+    "actionLabel": "「{{name}}」怎么装",
+    "skippedBecause": "离不开的「{{names}}」不装，它也装不了",
+    "envLabel": "「{{name}}」的 {{key}}",
+    "envPlaceholder": "环境变量的值，可以先留空",
+    "customRuntime": "单独设置引擎和模型",
+    "nothing": "没有要新建的：每一项都是不装或用已有的",
+    "submitCount_other": "安装 {{count}} 项",
+    "undoHint": "没填的环境变量到数字员工设置里补填。装错了可以到设置·团队模板的「本空间装过的模板」里撤销。",
+    "fromTemplate": "从模板安装"
   },
   "errors": {
     "generic": "操作失败，请稍后再试",
-    "template_incomplete": "模板还需要包含：{{names}}。已帮你勾上，确认后再发布一次"
+    "template_incomplete": "模板还需要包含：{{names}}。已帮你勾上，确认后再发布一次",
+    "template_dependency_skipped": "有的项离不开被设成不装的项，先调整再装",
+    "template_nothing_to_install": "没有要新建的东西",
+    "template_name_taken": "名字和本空间现有的重名，换一个",
+    "template_install_undone": "这次安装已经撤销过了"
   },
   "detail": {
     "close": "关闭",
@@ -106,7 +129,34 @@
     "paused": "装好后先暂停",
     "assignee": "交给",
     "owner": "负责人",
-    "installHint": "装的时候会先预览，撞名的可以改名。",
-    "memberHint": "所有者 / 管理员可以把它装进本团队空间。"
+    "installHint": "装的时候可以逐项选新建、用已有的或不装。",
+    "memberHint": "所有者 / 管理员可以把它装进本团队空间。",
+    "include": "装「{{name}}」"
+  },
+  "installs": {
+    "title": "本空间装过的模板",
+    "description": "每次安装一行，划掉的是已经删掉或归档的。撤销只删这次装进来、还没被用起来的东西。",
+    "empty": "还没有从模板装过东西。",
+    "version": "第 {{version}} 版",
+    "undoneBadge": "已撤销",
+    "newer": "有新版本：第 {{version}} 版",
+    "meta": "{{name}} 装于 {{time}}",
+    "gone": "已经不在了",
+    "viewNewer": "看看新版本",
+    "undo": "撤销",
+    "undoTitle": "撤销「{{name}}」的这次安装？",
+    "undoDesc": "这次装进来、还没被用起来的东西会删掉（自动化会归档）；已经有任务、跑过的会留下。用本空间已有的那些不受影响。",
+    "undone_other": "已撤销，删掉了 {{count}} 项",
+    "undoneKept": "已撤销，删掉了 {{removed}} 项；这些留下了：{{kept}}",
+    "keptItem": "「{{name}}」（{{reason}}）",
+    "reason": {
+      "started": "目标已经开始推进",
+      "has_runs": "已经跑过",
+      "has_issues": "已经有任务",
+      "in_use": "还有别的在用它",
+      "leads_squad": "还在带小队",
+      "delete_failed": "没删完，已归档，可以稍后到数字员工页再删"
+    },
+    "unknownTemplate": "已删除的模板"
   }
 }

@@ -277,7 +277,7 @@
     "runtimeTemplateOnly": "這套引擎和模型給範本裡的數位員工用，裝好後可以逐個修改。",
     "amadeusLater": "不啟用也可以，之後能在右下角的對話裡啟用。",
     "templateContents": "範本裡有什麼",
-    "templateContentsHint": "裝好後都可以修改",
+    "templateContentsHint": "取消勾選的不裝，裝好後都可以修改",
     "unnamed": "未命名團隊空間",
     "summaryEmployees_other": "{{count}} 名數位員工",
     "summaryNoEmployees": "不建立數位員工",

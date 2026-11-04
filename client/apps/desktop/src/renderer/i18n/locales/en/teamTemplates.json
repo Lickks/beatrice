@@ -55,7 +55,11 @@
     "addDeps": "Check them too",
     "excluded": "Never included: environment variable values (only names are kept), MCP config, GitLab tokens, SSH hosts, project resources (repos, directories) and memory. \"Specific members\" access lists are cleared.",
     "submit": "Publish",
-    "done": "Published \"{{name}}\""
+    "done": "Published \"{{name}}\"",
+    "versionTitle": "Publish a new version of \"{{name}}\"",
+    "versionHint": "Pick again from how this team space looks now. The version goes up by 1; team spaces that installed it are not changed and will see \"New version\".",
+    "versionSubmit": "Publish new version",
+    "versionDone": "Published \"{{name}}\" version {{version}}"
   },
   "library": {
     "title": "Template library",
@@ -67,14 +71,15 @@
     "withdrawn": "Withdrew \"{{name}}\"",
     "description": "Templates published across the company. Open one to see what is inside; owners and admins can install it into this team space.",
     "search": "Search templates, descriptions or publishers",
-    "noMatch": "No matching templates"
+    "noMatch": "No matching templates",
+    "newVersion": "Publish new version"
   },
   "install": {
     "title": "Install \"{{name}}\"",
     "pickTitle": "Install from a template",
     "pick": "Choose",
-    "previewTitle": "Will create",
-    "previewHint": "Each item below is created as a new copy in this team space. Name clashes get a suggested name you can change.",
+    "previewTitle": "What to install",
+    "previewHint": "For each item, create a new one, use one already in this team space, or skip it. Skipping an item also skips anything that can't work without it.",
     "conflict": "Name taken",
     "renameLabel": "Rename \"{{name}}\" to",
     "problem": {
@@ -83,7 +88,7 @@
       "duplicate": "Clashes with another item in this install"
     },
     "runtimeTitle": "Runtime",
-    "runtimeHint": "New employees use this engine and model; you can change each one afterwards.",
+    "runtimeHint": "New employees use this engine and model unless set individually; you can change each one afterwards.",
     "fixNames": "Fix the names marked in red first",
     "back": "Pick another template",
     "submit": "Install",
@@ -93,12 +98,31 @@
     "open": "Open",
     "openItem": "Open \"{{name}}\"",
     "autopilotsPaused": "Autopilots are paused; enable them on the Autopilots page when needed.",
-    "fillEnv": "Employees came with environment variable names only; fill in the values in each employee's settings.",
-    "finish": "Done"
+    "finish": "Done",
+    "action": {
+      "create": "Create new",
+      "skip": "Skip",
+      "use": "Use existing \"{{name}}\"",
+      "useGroup": "Already in this team space"
+    },
+    "actionLabel": "How to install \"{{name}}\"",
+    "skippedBecause": "Skipped because it needs \"{{names}}\", which is skipped",
+    "envLabel": "{{key}} for \"{{name}}\"",
+    "envPlaceholder": "Value (can be left empty for now)",
+    "customRuntime": "Choose its own engine and model",
+    "nothing": "Nothing to create: every item is skipped or uses an existing one",
+    "submitCount_one": "Install {{count}} item",
+    "submitCount_other": "Install {{count}} items",
+    "undoHint": "Fill in any empty environment variables in each employee's settings. To undo, go to Settings · Team templates · Installed in this team space.",
+    "fromTemplate": "Install from template"
   },
   "errors": {
     "generic": "Something went wrong. Try again later.",
-    "template_incomplete": "The template also needs: {{names}}. They are now ticked. Check them and publish again."
+    "template_incomplete": "The template also needs: {{names}}. They are now ticked. Check them and publish again.",
+    "template_dependency_skipped": "Some items need an item you skipped; adjust them first",
+    "template_nothing_to_install": "Nothing to create",
+    "template_name_taken": "That name is already taken in this team space",
+    "template_install_undone": "This install was already undone"
   },
   "detail": {
     "close": "Close",
@@ -115,7 +139,35 @@
     "paused": "Paused after install",
     "assignee": "Assigned to",
     "owner": "Owner",
-    "installHint": "You get a preview first and can rename anything that clashes.",
-    "memberHint": "Owners and admins can install it into this team space."
+    "installHint": "When installing you choose, item by item, to create, use an existing one, or skip.",
+    "memberHint": "Owners and admins can install it into this team space.",
+    "include": "Install \"{{name}}\""
+  },
+  "installs": {
+    "title": "Installed in this team space",
+    "description": "One row per install; struck-through items have been deleted or archived. Undo only removes what this install created and nobody has used yet.",
+    "empty": "Nothing has been installed from a template yet.",
+    "version": "v{{version}}",
+    "undoneBadge": "Undone",
+    "newer": "New version: v{{version}}",
+    "meta": "Installed by {{name}} on {{time}}",
+    "gone": "No longer here",
+    "viewNewer": "See new version",
+    "undo": "Undo",
+    "undoTitle": "Undo this install of \"{{name}}\"?",
+    "undoDesc": "Things this install created that nobody has used yet are deleted (autopilots are archived); anything with tasks or runs is kept. Existing items it was mapped onto are not touched.",
+    "undone_one": "Undone; removed {{count}} item",
+    "undone_other": "Undone; removed {{count}} items",
+    "undoneKept": "Undone; removed {{removed}}. Kept: {{kept}}",
+    "keptItem": "\"{{name}}\" ({{reason}})",
+    "reason": {
+      "started": "goal already in progress",
+      "has_runs": "has run",
+      "has_issues": "has tasks",
+      "in_use": "still used by others",
+      "leads_squad": "still leads a squad",
+      "delete_failed": "not fully deleted, archived; delete it from the Employees page later"
+    },
+    "unknownTemplate": "Deleted template"
   }
 }

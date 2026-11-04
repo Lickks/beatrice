@@ -23,8 +23,10 @@ import {
   normalizeKind,
   templatesApi,
   TEMPLATE_KINDS,
+  useTemplateDetail,
   type Dependency,
   type Selection,
+  type TeamTemplate,
   type TemplateKind,
 } from './model';
 
@@ -120,19 +122,37 @@ export function PublishDialog({
   open,
   onOpenChange,
   onPublished,
+  template,
 }: {
   spaceId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPublished?: () => void;
+  /** 给了就是给这个模板发布新版本：名称、描述预填，发布时选过的（还在本空间的）预先勾上 */
+  template?: TeamTemplate | null;
 }) {
   const { t } = useTranslation('teamTemplates');
   const { loading, failed, retry, options, deps } = useSpaceCatalog(spaceId, open);
+  const { template: detail } = useTemplateDetail(open && template ? template.id : '');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [selection, setSelection] = useState<Selection>(emptySelection);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  // 新版本：等模板详情和本空间目录都到了再预填，只勾还在本空间的
+  useEffect(() => {
+    if (!open || !template || !detail || detail.id !== template.id || loading) return;
+    setName(detail.name);
+    setDescription(detail.description ?? '');
+    const next = emptySelection();
+    for (const kind of TEMPLATE_KINDS) {
+      const alive = new Set(options[kind].map((o) => o.id));
+      next[kind] = (detail.source_ids?.[kindField(kind)] ?? []).filter((id) => alive.has(id));
+    }
+    setSelection(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, template?.id, detail, loading]);
 
   const close = (next: boolean) => {
     if (!next) {
@@ -157,8 +177,13 @@ export function PublishDialog({
     try {
       const body: Record<string, unknown> = { name: name.trim(), description: description.trim() };
       for (const kind of TEMPLATE_KINDS) body[kindField(kind)] = selection[kind];
-      await templatesApi.publish(spaceId, body);
-      toast.success(t('publish.done', { name: name.trim() }));
+      if (template) {
+        const next = await templatesApi.publishVersion(template.id, body);
+        toast.success(t('publish.versionDone', { name: name.trim(), version: next?.version ?? '' }));
+      } else {
+        await templatesApi.publish(spaceId, body);
+        toast.success(t('publish.done', { name: name.trim() }));
+      }
       onPublished?.();
       close(false);
     } catch (e) {
@@ -175,7 +200,13 @@ export function PublishDialog({
   };
 
   return (
-    <Modal open={open} onOpenChange={close} title={t('publish.title')} description={t('publish.hint')} width={640}>
+    <Modal
+      open={open}
+      onOpenChange={close}
+      title={template ? t('publish.versionTitle', { name: template.name }) : t('publish.title')}
+      description={template ? t('publish.versionHint') : t('publish.hint')}
+      width={640}
+    >
       <FormField label={t('publish.name')}>
         {(control) => <Input {...control} autoFocus value={name} maxLength={128} placeholder={t('publish.namePlaceholder')} onChange={setName} />}
       </FormField>
@@ -246,7 +277,7 @@ export function PublishDialog({
           {t('cancel')}
         </Button>
         <Button variant="cta" onClick={() => void publish()} disabled={!!blockedReason || busy} loading={busy}>
-          {t('publish.submit')}
+          {template ? t('publish.versionSubmit') : t('publish.submit')}
         </Button>
       </div>
     </Modal>

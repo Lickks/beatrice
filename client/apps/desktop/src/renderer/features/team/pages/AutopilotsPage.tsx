@@ -63,6 +63,7 @@ import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { InstallFromTemplateButton } from '../templates/InstallFromTemplate';
 import { teamQueryClient } from '../query/client';
 import { autopilotKeys, autopilotListOptions } from '../query/pageQueries';
 import { useSpace } from '../spaces/useSpace';
@@ -335,10 +336,13 @@ export function AutopilotsPage() {
   const count = tab === 'autopilots' ? rows?.length : wakeupCount;
   const td = 'truncate whitespace-nowrap px-3 py-2.5';
   const newButton = (
-    <Button variant="cta" size="md" compact onClick={() => setDialog({ template: null })}>
-      <Plus className="h-3.5 w-3.5" />
-      {t('page.new')}
-    </Button>
+    <div className="flex items-center gap-2">
+      {tab === 'autopilots' && <InstallFromTemplateButton spaceId={spaceId} />}
+      <Button variant="cta" size="md" compact onClick={() => setDialog({ template: null })}>
+        <Plus className="h-3.5 w-3.5" />
+        {t('page.new')}
+      </Button>
+    </div>
   );
 
   return (

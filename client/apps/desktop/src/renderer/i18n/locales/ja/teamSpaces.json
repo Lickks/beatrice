@@ -277,7 +277,7 @@
     "runtimeTemplateOnly": "このエンジンとモデルはテンプレートのデジタル社員が使います。インストール後に個別に変更できます。",
     "amadeusLater": "あとで右下のチャットから有効にすることもできます。",
     "templateContents": "テンプレートの中身",
-    "templateContentsHint": "インストール後にすべて変更できます",
+    "templateContentsHint": "チェックを外したものはインストールしません。インストール後にすべて変更できます",
     "unnamed": "名前のないチームスペース",
     "summaryEmployees_other": "デジタル社員 {{count}} 名",
     "summaryNoEmployees": "デジタル社員なし",

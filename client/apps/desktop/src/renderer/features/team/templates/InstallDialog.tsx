@@ -1,40 +1,60 @@
 /**
- * 把一个团队模板装进团队空间：（没指定模板时先从库里挑）→ 预览要新建的东西，撞名的给建议名、可改 → 选引擎和模型
- * （模型来自 Server 目录，和新建数字员工同一个选择器）→ 安装 → 结果页列出新建的东西、点了跳过去，
- * 并提醒自动化已暂停、数字员工的环境变量要补填。设置·团队模板里从模板详情点「装进本空间」打开；新建团队空间页直接调同一个安装接口。
+ * 把一个团队模板装进团队空间：（没指定模板时先从库里挑）→ 预览模板里的每一项，逐项选「新建 / 用本空间已有的 / 不装」
+ * （撞名的 Skill 默认接上同名的那个；改成不装时离不开它的项一起不装，改回来时它离不开的项一起装回来）→ 新建的项撞名
+ * 可改名，数字员工默认用「运行」一节的引擎和模型、可以单独设置，环境变量当场填 → 安装 → 结果页列出新建的东西、点了跳过去。
+ * 设置·团队模板、数字员工页、自动化页的「从模板安装」都打开它；新建团队空间页直接调同一个安装接口。
  */
 import { ArrowRight, CircleCheck, Info } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
+import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { SelectField } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
 import { LoadFailed } from '../components/LoadStates';
 import { EngineModelFields, FormSection } from '../employees/EmployeeForm';
-import type { Engine } from '../employees/types';
 import { teamPath } from '../nav';
 import { Modal } from '../workflows/parts';
 import {
-  buildRenames,
-  finalName,
+  applyChoice,
+  defaultChoices,
+  isUsable,
   KIND_ROUTE,
+  nameProblems,
   normalizeCreated,
-  normalizePreview,
-  renameProblems,
+  normalizeFullPreview,
+  templateEngine,
   templatesApi,
   TEMPLATE_KINDS,
   useTemplates,
+  type Choice,
   type CreatedItem,
+  type Preview,
   type PreviewItem,
+  type RenameProblem,
+  type Runtime,
   type TeamTemplate,
 } from './model';
 import { TemplateCard } from './TemplateCard';
 
 type Step = 'pick' | 'preview' | 'result';
+
+const NEW_RUNTIME: Runtime = { engine: 'claude', model: '', effort: '' };
+
+/** 模板里员工最多的那个引擎（一样多取先出现的）当「运行」一节的默认 */
+function commonEngine(items: PreviewItem[]): Runtime['engine'] {
+  const counts = new Map<string, number>();
+  for (const i of items) if (i.kind === 'employee') counts.set(templateEngine(i.engine), (counts.get(templateEngine(i.engine)) ?? 0) + 1);
+  let best: Runtime['engine'] = 'claude';
+  let n = 0;
+  for (const [engine, c] of counts) if (c > n) [best, n] = [engine as Runtime['engine'], c];
+  return best;
+}
 
 export function InstallDialog({
   spaceId,
@@ -51,35 +71,44 @@ export function InstallDialog({
   const { t } = useTranslation('teamTemplates');
   const navigate = useNavigate();
   const [picked, setPicked] = useState<TeamTemplate | null>(template);
-  const [items, setItems] = useState<PreviewItem[] | null>(null);
-  const [edits, setEdits] = useState<Record<string, string>>({});
-  const [engine, setEngine] = useState<Engine>('claude');
-  const [model, setModel] = useState('');
-  const [effort, setEffort] = useState('');
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [choices, setChoices] = useState<Record<string, Choice>>({});
+  /** 单独设置运行的员工 key；其余新建的员工用 `shared` */
+  const [custom, setCustom] = useState<Set<string>>(new Set());
+  const [shared, setShared] = useState<Runtime>(NEW_RUNTIME);
   const [created, setCreated] = useState<CreatedItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const tpl = picked ?? template;
   const step: Step = created.length ? 'result' : tpl ? 'preview' : 'pick';
+  const items = preview?.items ?? null;
 
   const fail = (e: unknown) => {
     const err = decodeTeamError(e);
     setError(t(`errors.${err.code}`, { defaultValue: t('errors.generic') }));
   };
 
-  // 选定模板后取预览（换空间、换模板重取）
+  // 选定模板后取预览（换空间、换模板重取），按预览给每项默认处理
   useEffect(() => {
     if (!open || !tpl) return;
     let alive = true;
-    setItems(null);
-    setEdits({});
+    setPreview(null);
+    setChoices({});
     setError('');
     templatesApi
       .preview(tpl.id, spaceId)
-      .then((res) => alive && setItems(normalizePreview(res?.items)))
+      .then((res) => {
+        if (!alive) return;
+        const pv = normalizeFullPreview(res);
+        const engine = commonEngine(pv.items);
+        setPreview(pv);
+        setChoices(defaultChoices(pv.items));
+        setShared({ ...NEW_RUNTIME, engine });
+        setCustom(new Set(pv.items.filter((i) => i.kind === 'employee' && templateEngine(i.engine) !== engine).map((i) => i.key)));
+      })
       .catch((e) => {
         if (!alive) return;
-        setItems([]);
+        setPreview({ version: 1, items: [], existing: { employee: [], skill: [], squad: [], project: [] } });
         fail(e);
       });
     return () => {
@@ -90,29 +119,51 @@ export function InstallDialog({
 
   const close = () => {
     setPicked(null);
-    setItems(null);
-    setEdits({});
+    setPreview(null);
+    setChoices({});
+    setCustom(new Set());
+    setShared(NEW_RUNTIME);
     setCreated([]);
-    setEngine('claude');
-    setModel('');
-    setEffort('');
     setError('');
     onOpenChange(false);
   };
 
-  const problems = items ? renameProblems(items, edits) : {};
+  const needs = useMemo(() => Object.fromEntries((items ?? []).map((i) => [i.key, i.needs])), [items]);
+  const byKey = useMemo(() => new Map((items ?? []).map((i) => [i.key, i])), [items]);
+  const fresh = useMemo(() => (items ? defaultChoices(items) : {}), [items]);
+  const revive = (key: string): Choice => {
+    const base = fresh[key];
+    return base?.action === 'use' ? { action: 'create', name: byKey.get(key)?.new_name ?? '' } : base ?? { action: 'skip' };
+  };
+  const choose = (key: string, next: Choice) => setChoices((c) => applyChoice(c, needs, key, next, revive));
+  const patchCreate = (key: string, patch: Partial<Extract<Choice, { action: 'create' }>>) =>
+    setChoices((c) => {
+      const cur = c[key];
+      return cur?.action === 'create' ? { ...c, [key]: { ...cur, ...patch } } : c;
+    });
+
+  const problems = items ? nameProblems(items, choices) : {};
   const hasProblems = Object.keys(problems).length > 0;
+  const creating = (items ?? []).filter((i) => choices[i.key]?.action === 'create');
+  const sharedUsed = creating.some((i) => i.kind === 'employee' && !custom.has(i.key));
+  const modelsReady =
+    (!sharedUsed || !!shared.model) &&
+    creating.every((i) => i.kind !== 'employee' || !custom.has(i.key) || !!(choices[i.key] as { runtime?: Runtime }).runtime?.model);
 
   const install = async () => {
     if (!tpl || !items) return;
     setBusy(true);
     setError('');
-    const renames = buildRenames(items, edits);
+    // 没单独设置的员工用「运行」一节的那套
+    const final: Record<string, Choice> = {};
+    for (const [key, c] of Object.entries(choices))
+      final[key] = c.action === 'create' && c.runtime && !custom.has(key) ? { ...c, runtime: shared } : c;
+    const names = Object.fromEntries(Object.entries(final).flatMap(([k, c]) => (c.action === 'create' ? [[k, c.name.trim()]] : [])));
     try {
-      const res = await templatesApi.install(tpl.id, { space_id: spaceId, engine, model, effort, renames });
-      const list = normalizeCreated(res?.created, items, renames);
-      // 服务端没回 created 也算装好：结果页至少列出预览里的东西（没法跳）
-      setCreated(list.length ? list : items.map((i) => ({ kind: i.kind, id: '', name: finalName(i, edits) })));
+      const res = await templatesApi.install(tpl.id, spaceId, final);
+      const list = normalizeCreated(res?.created, items, names);
+      // 服务端没回 created 也算装好：结果页至少列出新建的那些（没法跳）
+      setCreated(list.length ? list : creating.map((i) => ({ kind: i.kind, id: '', name: names[i.key] ?? i.name })));
     } catch (e) {
       fail(e);
     } finally {
@@ -129,7 +180,7 @@ export function InstallDialog({
     step === 'result' ? t('install.doneTitle') : tpl ? t('install.title', { name: tpl.name }) : t('install.pickTitle');
 
   return (
-    <Modal open={open} onOpenChange={(next) => !next && !busy && close()} title={title} width={640}>
+    <Modal open={open} onOpenChange={(next) => !next && !busy && close()} title={title} width={680}>
       {step === 'pick' && <PickStep onPick={setPicked} />}
 
       {step === 'preview' && (
@@ -142,33 +193,47 @@ export function InstallDialog({
               <p className="text-12 text-[var(--text-secondary)]">{t('install.previewHint')}</p>
               <ul className="flex flex-col divide-y divide-[var(--settings-theme-card-border)] rounded-lg border border-[var(--settings-theme-card-border)]">
                 {TEMPLATE_KINDS.flatMap((kind) => items.filter((i) => i.kind === kind)).map((item) => (
-                  <PreviewRow
+                  <ChoiceRow
                     key={item.key}
                     item={item}
-                    value={finalName(item, edits)}
+                    choice={choices[item.key] ?? { action: 'skip' }}
+                    existing={isUsable(item.kind) ? preview!.existing[item.kind] : []}
+                    skippedNeeds={item.needs.filter((k) => choices[k]?.action === 'skip').map((k) => byKey.get(k)?.name ?? k)}
                     problem={problems[item.key]}
-                    onChange={(v) => setEdits((e) => ({ ...e, [item.key]: v }))}
+                    custom={custom.has(item.key)}
+                    disabled={busy}
+                    onChoose={(next) => choose(item.key, next)}
+                    onPatch={(patch) => patchCreate(item.key, patch)}
+                    onCustom={(on) =>
+                      setCustom((s) => {
+                        const next = new Set(s);
+                        if (on) next.add(item.key);
+                        else next.delete(item.key);
+                        return next;
+                      })
+                    }
                   />
                 ))}
               </ul>
             </section>
           )}
-          <FormSection title={t('install.runtimeTitle')} hint={t('install.runtimeHint')}>
-            <EngineModelFields
-              engine={engine}
-              model={model}
-              effort={effort}
-              disabled={busy}
-              onChange={(p) => {
-                if (p.engine) setEngine(p.engine);
-                if (p.model !== undefined) setModel(p.model);
-                if (p.effort !== undefined) setEffort(p.effort);
-              }}
-            />
-          </FormSection>
+          {sharedUsed && (
+            <FormSection title={t('install.runtimeTitle')} hint={t('install.runtimeHint')}>
+              <EngineModelFields
+                engine={shared.engine}
+                model={shared.model}
+                effort={shared.effort}
+                disabled={busy}
+                onChange={(p) => setShared((v) => ({ ...v, ...p }))}
+              />
+            </FormSection>
+          )}
           <div className="flex flex-wrap items-center justify-end gap-2">
             {error && <span role="alert" className="mr-auto text-13 text-[var(--error-fg)]">{error}</span>}
             {!error && hasProblems && <span className="mr-auto text-12 text-[var(--error-fg)]">{t('install.fixNames')}</span>}
+            {!error && !hasProblems && items && items.length > 0 && creating.length === 0 && (
+              <span className="mr-auto text-12 text-[var(--text-secondary)]">{t('install.nothing')}</span>
+            )}
             {!template && (
               <Button variant="secondary" onClick={() => setPicked(null)} disabled={busy}>
                 {t('install.back')}
@@ -177,8 +242,13 @@ export function InstallDialog({
             <Button variant="secondary" onClick={close} disabled={busy}>
               {t('cancel')}
             </Button>
-            <Button variant="cta" onClick={() => void install()} disabled={!items?.length || hasProblems || !model || busy} loading={busy}>
-              {t('install.submit')}
+            <Button
+              variant="cta"
+              onClick={() => void install()}
+              disabled={!creating.length || hasProblems || !modelsReady || busy}
+              loading={busy}
+            >
+              {creating.length ? t('install.submitCount', { count: creating.length }) : t('install.submit')}
             </Button>
           </div>
         </>
@@ -210,7 +280,7 @@ export function InstallDialog({
                 <p className="flex gap-1.5"><Info size={14} aria-hidden className="mt-0.5 shrink-0 text-[var(--warning-fg)]" />{t('install.autopilotsPaused')}</p>
               )}
               {created.some((c) => c.kind === 'employee') && (
-                <p className="flex gap-1.5"><Info size={14} aria-hidden className="mt-0.5 shrink-0 text-[var(--warning-fg)]" />{t('install.fillEnv')}</p>
+                <p className="flex gap-1.5"><Info size={14} aria-hidden className="mt-0.5 shrink-0 text-[var(--warning-fg)]" />{t('install.undoHint')}</p>
               )}
             </div>
           )}
@@ -225,34 +295,113 @@ export function InstallDialog({
   );
 }
 
-function PreviewRow({
+/** 一项的处理：下拉选新建 / 不装 / 用已有的；新建时撞名或改过名给名字框，员工给环境变量和单独的运行设置 */
+function ChoiceRow({
   item,
-  value,
+  choice,
+  existing,
+  skippedNeeds,
   problem,
-  onChange,
+  custom,
+  disabled,
+  onChoose,
+  onPatch,
+  onCustom,
 }: {
   item: PreviewItem;
-  value: string;
-  problem?: string;
-  onChange: (v: string) => void;
+  choice: Choice;
+  existing: { id: string; name: string }[];
+  /** 它离不开、但被设成不装的项（它因此也不装） */
+  skippedNeeds: string[];
+  problem?: RenameProblem;
+  custom: boolean;
+  disabled: boolean;
+  onChoose: (next: Choice) => void;
+  onPatch: (patch: Partial<Extract<Choice, { action: 'create' }>>) => void;
+  onCustom: (on: boolean) => void;
 }) {
   const { t } = useTranslation('teamTemplates');
+  const value = choice.action === 'use' ? `use:${choice.id}` : choice.action;
+  const options = [
+    { value: 'create', label: t('install.action.create') },
+    { value: 'skip', label: t('install.action.skip') },
+    ...existing.map((o) => ({ value: `use:${o.id}`, label: t('install.action.use', { name: o.name }), group: t('install.action.useGroup') })),
+  ];
+  const pick = (v: string) =>
+    onChoose(
+      v === 'skip'
+        ? { action: 'skip' }
+        : v.startsWith('use:')
+          ? { action: 'use', id: v.slice(4) }
+          : item.kind === 'employee'
+            ? { action: 'create', name: item.new_name, runtime: { engine: templateEngine(item.engine), model: '', effort: '' }, env: {} }
+            : { action: 'create', name: item.new_name },
+    );
+  const create = choice.action === 'create' ? choice : null;
+  const showName = !!create && (item.conflict || create.name !== item.name);
+  const envKeys = item.env_keys ?? [];
   return (
-    <li data-testid="template-preview-row" className="flex flex-col gap-1.5 px-3 py-2 text-13">
+    <li data-testid="template-preview-row" data-key={item.key} className="flex flex-col gap-2 px-3 py-2 text-13">
       <div className="flex items-center gap-3">
         <span className="w-20 shrink-0 text-12 text-[var(--text-tertiary)]">{t(`kinds.${item.kind}`)}</span>
-        <span className={cn('min-w-0 flex-1 truncate', item.conflict && 'text-[var(--text-secondary)]')}>{item.name}</span>
-        {item.conflict && <span className="shrink-0 text-12 text-[var(--warning-fg)]">{t('install.conflict')}</span>}
+        <span className={cn('min-w-0 flex-1 truncate', choice.action === 'skip' && 'text-[var(--text-tertiary)] line-through')}>{item.name}</span>
+        {item.conflict && choice.action === 'create' && <span className="shrink-0 text-12 text-[var(--warning-fg)]">{t('install.conflict')}</span>}
+        <SelectField
+          size="sm"
+          className="w-44 shrink-0"
+          value={value}
+          options={options}
+          disabled={disabled}
+          ariaLabel={t('install.actionLabel', { name: item.name })}
+          onValueChange={pick}
+        />
       </div>
-      {item.conflict && (
-        <div className="flex flex-col gap-1 pl-[92px]">
-          <Input
-            aria-label={t('install.renameLabel', { name: item.name })}
-            value={value}
-            maxLength={128}
-            onChange={onChange}
-          />
-          {problem && <span className="text-12 text-[var(--error-fg)]">{t(`install.problem.${problem}`)}</span>}
+      {choice.action === 'skip' && skippedNeeds.length > 0 && (
+        <p className="pl-[92px] text-12 text-[var(--text-tertiary)]">{t('install.skippedBecause', { names: skippedNeeds.join('、') })}</p>
+      )}
+      {create && (showName || item.kind === 'employee') && (
+        <div className="flex flex-col gap-2 pl-[92px]">
+          {showName && (
+            <div className="flex flex-col gap-1">
+              <Input
+                aria-label={t('install.renameLabel', { name: item.name })}
+                value={create.name}
+                maxLength={128}
+                disabled={disabled}
+                onChange={(name) => onPatch({ name })}
+              />
+              {problem && <span className="text-12 text-[var(--error-fg)]">{t(`install.problem.${problem}`)}</span>}
+            </div>
+          )}
+          {envKeys.map((key) => (
+            <label key={key} className="flex items-center gap-2 text-12 text-[var(--text-secondary)]">
+              <code className="w-40 shrink-0 truncate font-mono">{key}</code>
+              <Input
+                aria-label={t('install.envLabel', { name: item.name, key })}
+                value={create.env?.[key] ?? ''}
+                placeholder={t('install.envPlaceholder')}
+                disabled={disabled}
+                onChange={(v) => onPatch({ env: { ...create.env, [key]: v } })}
+              />
+            </label>
+          ))}
+          {item.kind === 'employee' && (
+            <label className="flex items-center gap-2 text-12 text-[var(--text-secondary)]">
+              <input type="checkbox" checked={custom} disabled={disabled} onChange={(e) => onCustom(e.target.checked)} />
+              {t('install.customRuntime')}
+            </label>
+          )}
+          {item.kind === 'employee' && custom && create.runtime && (
+            <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)] overflow-hidden')}>
+              <EngineModelFields
+                engine={create.runtime.engine}
+                model={create.runtime.model}
+                effort={create.runtime.effort}
+                disabled={disabled}
+                onChange={(p) => onPatch({ runtime: { ...create.runtime!, ...p } })}
+              />
+            </div>
+          )}
         </div>
       )}
     </li>

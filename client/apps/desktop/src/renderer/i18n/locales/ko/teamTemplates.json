@@ -55,7 +55,11 @@
     "addDeps": "함께 선택",
     "excluded": "다음 항목은 템플릿에 포함되지 않습니다: 환경 변수 값(이름만 유지), MCP 구성, GitLab 토큰, SSH 호스트, 프로젝트 리소스(저장소, 디렉터리), 메모리. “지정된 멤버” 액세스 목록도 비워집니다.",
     "submit": "게시",
-    "done": "“{{name}}” 게시 완료"
+    "done": "“{{name}}” 게시 완료",
+    "versionTitle": "“{{name}}”의 새 버전 게시",
+    "versionHint": "이 팀 스페이스의 현재 상태에서 다시 고릅니다. 게시하면 버전이 1 올라갑니다. 이미 설치한 팀 스페이스는 바뀌지 않고 “새 버전”이 표시됩니다.",
+    "versionSubmit": "새 버전 게시",
+    "versionDone": "“{{name}}” 버전 {{version}}을(를) 게시했습니다"
   },
   "library": {
     "title": "템플릿 라이브러리",
@@ -67,14 +71,15 @@
     "withdrawn": "“{{name}}” 철회 완료",
     "description": "회사 전체에 게시된 템플릿입니다. 열어서 구성을 볼 수 있고, 소유자 / 관리자는 현재 팀 스페이스에 설치할 수 있습니다.",
     "search": "템플릿·설명·게시자 검색",
-    "noMatch": "일치하는 템플릿이 없습니다"
+    "noMatch": "일치하는 템플릿이 없습니다",
+    "newVersion": "새 버전 게시"
   },
   "install": {
     "title": "“{{name}}” 설치",
     "pickTitle": "템플릿에서 설치",
     "pick": "선택",
-    "previewTitle": "생성될 항목",
-    "previewHint": "아래 각 항목이 이 팀 스페이스에 새 복사본으로 만들어집니다. 기존 항목과 이름이 겹치면 변경할 수 있는 추천 이름이 제공됩니다.",
+    "previewTitle": "설치할 항목",
+    "previewHint": "항목마다 새로 만들기, 이 팀 스페이스에 이미 있는 것 사용, 설치 안 함 중에서 고를 수 있습니다. 설치하지 않는 항목에 의존하는 항목도 함께 설치되지 않습니다.",
     "conflict": "이름 중복",
     "renameLabel": "“{{name}}”의 새 이름",
     "problem": {
@@ -83,7 +88,7 @@
       "duplicate": "이번 설치의 다른 항목과 이름이 겹칩니다"
     },
     "runtimeTitle": "런타임",
-    "runtimeHint": "새 디지털 직원은 여기서 선택한 엔진과 모델을 사용합니다. 설치 후 각각 변경할 수 있습니다.",
+    "runtimeHint": "새 디지털 직원은 따로 설정하지 않으면 이 엔진과 모델을 사용합니다. 설치 후에도 각각 바꿀 수 있습니다.",
     "fixNames": "빨간색으로 표시된 이름을 먼저 수정하세요",
     "back": "다른 템플릿 선택",
     "submit": "설치",
@@ -93,12 +98,30 @@
     "open": "열기",
     "openItem": "“{{name}}” 열기",
     "autopilotsPaused": "자동화가 일시 중지되었습니다. 필요하면 자동화 페이지에서 활성화하세요.",
-    "fillEnv": "디지털 직원은 환경 변수 이름만 함께 가져왔습니다. 각 디지털 직원 설정에서 값을 입력하세요.",
-    "finish": "완료"
+    "finish": "완료",
+    "action": {
+      "create": "새로 만들기",
+      "skip": "설치 안 함",
+      "use": "기존 “{{name}}” 사용",
+      "useGroup": "이 팀 스페이스에 있는 것"
+    },
+    "actionLabel": "“{{name}}” 설치 방법",
+    "skippedBecause": "필요한 “{{names}}”을(를) 설치하지 않아 이것도 설치할 수 없습니다",
+    "envLabel": "“{{name}}”의 {{key}}",
+    "envPlaceholder": "환경 변수 값(비워 둬도 됩니다)",
+    "customRuntime": "엔진과 모델 따로 설정",
+    "nothing": "새로 만들 항목이 없습니다: 모두 설치 안 함이거나 기존 것을 사용합니다",
+    "submitCount_other": "{{count}}개 항목 설치",
+    "undoHint": "비어 있는 환경 변수는 각 디지털 직원 설정에서 입력하세요. 되돌리려면 설정 · 팀 템플릿의 “이 스페이스에 설치한 템플릿”에서 취소할 수 있습니다.",
+    "fromTemplate": "템플릿에서 설치"
   },
   "errors": {
     "generic": "문제가 발생했습니다. 나중에 다시 시도하세요.",
-    "template_incomplete": "템플릿에 다음도 포함해야 합니다: {{names}}. 체크해 두었으니 확인한 뒤 다시 게시하세요."
+    "template_incomplete": "템플릿에 다음도 포함해야 합니다: {{names}}. 체크해 두었으니 확인한 뒤 다시 게시하세요.",
+    "template_dependency_skipped": "설치하지 않는 항목에 의존하는 항목이 있습니다. 먼저 조정하세요",
+    "template_nothing_to_install": "새로 만들 항목이 없습니다",
+    "template_name_taken": "이 팀 스페이스에 이미 있는 이름입니다",
+    "template_install_undone": "이 설치는 이미 취소되었습니다"
   },
   "detail": {
     "close": "닫기",
@@ -114,7 +137,34 @@
     "paused": "설치 후 일시 중지",
     "assignee": "담당",
     "owner": "담당자",
-    "installHint": "설치 전에 미리보기가 나오고, 이름이 겹치는 항목은 바꿀 수 있습니다.",
-    "memberHint": "소유자 / 관리자가 이 팀 스페이스에 설치할 수 있습니다."
+    "installHint": "설치할 때 항목마다 새로 만들기, 기존 것 사용, 설치 안 함을 고를 수 있습니다.",
+    "memberHint": "소유자 / 관리자가 이 팀 스페이스에 설치할 수 있습니다.",
+    "include": "“{{name}}” 설치"
+  },
+  "installs": {
+    "title": "이 스페이스에 설치한 템플릿",
+    "description": "설치마다 한 줄입니다. 취소선은 삭제되었거나 보관된 항목입니다. 취소하면 이번 설치로 만들어졌고 아직 사용되지 않은 것만 삭제됩니다.",
+    "empty": "아직 템플릿에서 설치한 것이 없습니다.",
+    "version": "버전 {{version}}",
+    "undoneBadge": "취소됨",
+    "newer": "새 버전: {{version}}",
+    "meta": "{{name}} 님이 {{time}}에 설치",
+    "gone": "더 이상 없음",
+    "viewNewer": "새 버전 보기",
+    "undo": "취소",
+    "undoTitle": "“{{name}}”의 이번 설치를 취소할까요?",
+    "undoDesc": "이번 설치로 만들어졌고 아직 사용되지 않은 것은 삭제됩니다(자동화는 보관). 작업이나 실행 기록이 있는 것은 남습니다. 기존 것을 사용한 항목에는 영향이 없습니다.",
+    "undone_other": "취소했습니다. {{count}}개 항목을 삭제했습니다",
+    "undoneKept": "취소했습니다. {{removed}}개를 삭제했고 다음은 남겼습니다: {{kept}}",
+    "keptItem": "“{{name}}”({{reason}})",
+    "reason": {
+      "started": "목표가 이미 진행 중",
+      "has_runs": "실행 기록 있음",
+      "has_issues": "작업 있음",
+      "in_use": "다른 곳에서 사용 중",
+      "leads_squad": "스쿼드를 이끄는 중",
+      "delete_failed": "삭제가 끝나지 않아 보관했습니다. 나중에 디지털 직원 페이지에서 삭제하세요"
+    },
+    "unknownTemplate": "삭제된 템플릿"
   }
 }

@@ -13,7 +13,7 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'en' },
   }),
 }));
-vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm }) }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 // 弹窗外壳借 workflows/parts，它顺带引的任务选择器会拉起整套 i18n，这里不需要
@@ -37,19 +37,22 @@ import { teamQueryClient } from '../query/client';
 import { InstallDialog } from '../templates/InstallDialog';
 import {
   addMissing,
-  buildRenames,
+  applyChoice,
   canWithdraw,
+  defaultChoices,
   emptySelection,
+  installItems,
   missingDeps,
+  nameProblems,
   normalizeCreated,
   normalizePreview,
-  renameProblems,
+  type Choice,
   type PreviewItem,
 } from '../templates/model';
 import { PublishDialog } from '../templates/PublishDialog';
 
 const item = (over: Partial<PreviewItem>): PreviewItem => ({
-  kind: 'employee', key: 'k1', name: 'Ada', conflict: false, ...over, new_name: over.new_name ?? over.name ?? 'Ada',
+  kind: 'employee', key: 'k1', name: 'Ada', conflict: false, existing_id: null, needs: [], ...over, new_name: over.new_name ?? over.name ?? 'Ada',
 });
 
 beforeEach(() => {
@@ -68,42 +71,82 @@ describe('template model', () => {
   it('reads preview items tolerantly (plural kinds, missing new_name, junk rows)', () => {
     expect(
       normalizePreview([
-        { kind: 'employees', key: 'e1', name: 'Ada', conflict: true, new_name: 'Ada 2' },
-        { kind: 'skill', key: 's1', name: 'lint' },
+        { kind: 'employees', key: 'e1', name: 'Ada', conflict: true, new_name: 'Ada 2', engine: 'codex', env_keys: ['TOKEN'] },
+        { kind: 'skill', key: 's1', name: 'lint', existing_id: 'sk9' },
+        { kind: 'squad', key: 'q1', name: 'Core', needs: ['e1'] },
         { kind: 'unknown', key: 'x' },
         null,
         { kind: 'squad' },
       ]),
     ).toEqual([
-      { kind: 'employee', key: 'e1', name: 'Ada', new_name: 'Ada 2', conflict: true },
-      { kind: 'skill', key: 's1', name: 'lint', new_name: 'lint', conflict: false },
+      { kind: 'employee', key: 'e1', name: 'Ada', new_name: 'Ada 2', conflict: true, existing_id: null, needs: [], engine: 'codex', env_keys: ['TOKEN'] },
+      { kind: 'skill', key: 's1', name: 'lint', new_name: 'lint', conflict: false, existing_id: 'sk9', needs: [] },
+      { kind: 'squad', key: 'q1', name: 'Core', new_name: 'Core', conflict: false, existing_id: null, needs: ['e1'] },
     ]);
     expect(normalizePreview(undefined)).toEqual([]);
   });
 
-  it('flags empty, still-taken and duplicate renames; untouched suggestions are fine', () => {
+  it('defaults: a same-named Skill is reused, everything else is created under the suggested name', () => {
     const items = [
-      item({ key: 'a', name: 'Ada', new_name: 'Ada 2', conflict: true }),
-      item({ key: 'b', name: 'Bob', new_name: 'Bob 2', conflict: true }),
-      item({ key: 'c', name: 'Cy', new_name: 'Cy', conflict: false }),
-      item({ key: 'd', kind: 'skill', name: 'Bob', new_name: 'Bob', conflict: false }),
+      item({ key: 's1', kind: 'skill', name: 'lint', conflict: true, new_name: 'lint (2)', existing_id: 'sk9' }),
+      item({ key: 'e1', name: 'Ada', engine: 'codex' }),
+      item({ key: 'p1', kind: 'project', name: 'Site', conflict: true, new_name: 'Site (2)', existing_id: 'p9' }),
     ];
-    expect(renameProblems(items, {})).toEqual({});
-    expect(renameProblems(items, { a: '  ' })).toEqual({ a: 'empty' });
-    expect(renameProblems(items, { a: ' ada ' })).toEqual({ a: 'taken' });
-    // 和同类的另一项（含不撞名的）重名才算；不同类（skill 的 Bob）不算
-    expect(renameProblems(items, { a: 'cy' })).toEqual({ a: 'duplicate' });
-    expect(renameProblems(items, { a: 'Bob 2' })).toEqual({ a: 'duplicate', b: 'duplicate' });
-    expect(renameProblems(items, { b: 'Bob' })).toEqual({ b: 'taken' });
+    expect(defaultChoices(items)).toEqual({
+      s1: { action: 'use', id: 'sk9' },
+      e1: { action: 'create', name: 'Ada', runtime: { engine: 'codex', model: '', effort: '' }, env: {} },
+      p1: { action: 'create', name: 'Site (2)' },
+    });
   });
 
-  it('sends a rename for every conflicting item, with the suggestion when untouched', () => {
+  it('skipping an item skips what cannot work without it; bringing one back brings back what it needs', () => {
+    const needs = { q1: ['e1'], a1: ['q1'], g1: ['e2'] };
+    const all: Record<string, Choice> = Object.fromEntries(['e1', 'e2', 'q1', 'a1', 'g1'].map((k) => [k, { action: 'create', name: k }]));
+    const revive = (k: string): Choice => ({ action: 'create', name: `new ${k}` });
+    const skipped = applyChoice(all, needs, 'e1', { action: 'skip' }, revive);
+    expect(Object.entries(skipped).filter(([, c]) => c.action === 'skip').map(([k]) => k)).toEqual(['e1', 'q1', 'a1']);
+    const back = applyChoice(skipped, needs, 'a1', { action: 'create', name: 'a1' }, revive);
+    expect(back.q1).toEqual({ action: 'create', name: 'new q1' });
+    expect(back.e1).toEqual({ action: 'create', name: 'new e1' });
+    // 改成用已有的也算「装」：离不开它的不动、它离不开的拉回来
+    const used = applyChoice(skipped, needs, 'q1', { action: 'use', id: 'sq9' }, revive);
+    expect(used.e1).toEqual({ action: 'create', name: 'new e1' });
+    expect(used.a1).toEqual({ action: 'skip' });
+  });
+
+  it('flags empty, still-taken and duplicate names of created items only', () => {
     const items = [
       item({ key: 'a', name: 'Ada', new_name: 'Ada 2', conflict: true }),
       item({ key: 'b', name: 'Bob', new_name: 'Bob 2', conflict: true }),
-      item({ key: 'c', name: 'Cy', conflict: false }),
+      item({ key: 'c', name: 'Cy' }),
+      item({ key: 'd', kind: 'skill', name: 'Bob' }),
     ];
-    expect(buildRenames(items, { b: ' Robert ', c: 'ignored' })).toEqual({ a: 'Ada 2', b: 'Robert' });
+    const make = (names: Record<string, string>): Record<string, Choice> =>
+      Object.fromEntries(items.map((i) => [i.key, { action: 'create', name: names[i.key] ?? i.new_name }]));
+    expect(nameProblems(items, make({}))).toEqual({});
+    expect(nameProblems(items, make({ a: '  ' }))).toEqual({ a: 'empty' });
+    expect(nameProblems(items, make({ a: ' ada ' }))).toEqual({ a: 'taken' });
+    // 和同类的另一项重名才算；不同类（skill 的 Bob）不算
+    expect(nameProblems(items, make({ a: 'cy' }))).toEqual({ a: 'duplicate', c: 'duplicate' });
+    expect(nameProblems(items, make({ b: 'Bob' }))).toEqual({ b: 'taken' });
+    // 不装、用已有的不查名字
+    expect(nameProblems(items, { ...make({ a: '' }), a: { action: 'skip' } })).toEqual({});
+  });
+
+  it('install items flatten the employee runtime and trim names', () => {
+    expect(
+      installItems({
+        e1: { action: 'create', name: ' Ada ', runtime: { engine: 'codex', model: 'gpt-x', effort: 'low' }, env: { TOKEN: 'v' } },
+        s1: { action: 'use', id: 'sk9' },
+        p1: { action: 'create', name: 'Site' },
+        a1: { action: 'skip' },
+      }),
+    ).toEqual({
+      e1: { action: 'create', name: 'Ada', engine: 'codex', model: 'gpt-x', effort: 'low', env: { TOKEN: 'v' } },
+      s1: { action: 'use', id: 'sk9' },
+      p1: { action: 'create', name: 'Site' },
+      a1: { action: 'skip' },
+    });
   });
 
   it('reads the install result in all three shapes', () => {
@@ -206,6 +249,84 @@ describe('TemplatesSettings', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Mine' })).toBeNull());
   });
 
+  it('lists installs into this space, flags a newer version and undoes after confirming', async () => {
+    const installs = [
+      {
+        id: 'i1', template_id: 't1', template_name: 'Mine', template_version: 1, latest_version: 2, installed_by_name: 'Me',
+        created_at: '2026-11-01T08:00:00Z', status: 'installed',
+        items: [{ kind: 'employee', key: 'e1', id: 'u1', name: 'Ada', present: true }, { kind: 'project', key: 'p1', id: 'p1', name: 'Site', present: false }],
+      },
+      { id: 'i0', template_id: 't2', template_name: 'Theirs', template_version: 1, latest_version: 1, created_at: '2026-10-01T08:00:00Z', status: 'undone', items: [] },
+    ];
+    api.get.mockImplementation(async (path: string) =>
+      path === '/team/v1/templates' ? templates : path === '/team/v1/spaces/s1/template-installs' ? installs : path === '/team/v1/templates/t1' ? detail : {});
+    api.post.mockResolvedValue({ removed: [{ kind: 'employee', id: 'u1', name: 'Ada' }], kept: [{ kind: 'project', id: 'p1', name: 'Site', reason: 'has_issues' }] });
+    renderPage();
+    const rows = await screen.findAllByTestId('template-install-row');
+    expect(rows).toHaveLength(2);
+    const first = within(rows[0]);
+    expect(first.getByText('installs.newer(2)')).toBeTruthy();
+    expect(first.getByText('Site').closest('span')?.className).toContain('line-through');
+    // 撤销过的那条：没有「撤销」、标着已撤销
+    expect(within(rows[1]).getByText('installs.undoneBadge')).toBeTruthy();
+    expect(within(rows[1]).queryByRole('button', { name: 'installs.undo' })).toBeNull();
+    // 看新版本 → 打开模板详情
+    fireEvent.click(first.getByRole('button', { name: 'installs.viewNewer' }));
+    expect(await screen.findByRole('dialog', { name: 'Mine' })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    confirm.mockResolvedValueOnce(false);
+    fireEvent.click(first.getByRole('button', { name: 'installs.undo' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.click(first.getByRole('button', { name: 'installs.undo' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/template-installs/i1/undo', {}));
+    const { toast } = await import('@/lib/toast');
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('installs.keptItem(Site,installs.reason.has_issues')));
+  });
+
+  it('members see installs but cannot undo', async () => {
+    space.role = 'member';
+    api.get.mockImplementation(async (path: string) =>
+      path === '/team/v1/spaces/s1/template-installs'
+        ? [{ id: 'i1', template_id: 't1', template_name: 'Mine', template_version: 1, latest_version: 1, created_at: '', status: 'installed', items: [{ kind: 'employee', key: 'e1', id: 'u1', name: 'Ada', present: true }] }]
+        : []);
+    renderPage();
+    const [rec] = await screen.findAllByTestId('template-install-row');
+    expect(within(rec).queryByRole('button', { name: 'installs.undo' })).toBeNull();
+  });
+
+  it('a new version is offered only in the template\'s source space, prefilled from what was published', async () => {
+    const mine = { ...templates[0], source_space_id: 's1' };
+    const theirs = { ...templates[1], source_space_id: 's2', can_withdraw: true };
+    const full = { ...mine, description: 'old', content: {}, source_ids: { employee_ids: ['e1', 'gone'] } };
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/templates') return [mine, theirs];
+      if (path === '/team/v1/templates/t1') return full;
+      if (path.endsWith('/employees')) return [{ id: 'e1', name: 'Ada' }, { id: 'e2', name: 'Bob' }];
+      return [];
+    });
+    api.post.mockResolvedValue({ ...full, version: 2 });
+    renderPage();
+    const other = await open('Theirs');
+    expect(other.queryByRole('button', { name: 'library.newVersion' })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const drawer = await open('Mine');
+    fireEvent.click(drawer.getByRole('button', { name: 'library.newVersion' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'publish.versionTitle(Mine)' }));
+    await waitFor(() => expect(dialog.getByRole('checkbox', { name: 'Ada' })).toHaveProperty('checked', true));
+    expect(dialog.getByRole('checkbox', { name: 'Bob' })).toHaveProperty('checked', false);
+    expect(dialog.getByLabelText('publish.name')).toHaveProperty('value', 'Mine');
+    fireEvent.click(dialog.getByRole('button', { name: 'publish.versionSubmit' }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/versions', {
+        name: 'Mine', description: 'old', employee_ids: ['e1'], skill_ids: [], squad_ids: [], project_ids: [], autopilot_ids: [], goal_ids: [],
+      }),
+    );
+  });
+
   it('searches the library once it has six or more templates', async () => {
     serveLibrary(Array.from({ length: 6 }, (_, i) => ({ id: `x${i}`, name: `Kit ${i}`, description: i === 3 ? 'chip team' : '' })));
     renderPage();
@@ -279,13 +400,28 @@ describe('PublishDialog failures', () => {
 });
 
 describe('InstallDialog', () => {
-  it('previews, renames a clash, picks the engine, installs and links to the new employee', async () => {
+  // Radix Select 打开时把选中项滚进视野，jsdom 没有 scrollIntoView
+  Element.prototype.scrollIntoView ??= () => {};
+  const row = (key: string) => within(document.querySelector(`[data-testid="template-preview-row"][data-key="${key}"]`) as HTMLElement);
+  const choose = async (label: string, option: string) => {
+    fireEvent.keyDown(screen.getByRole('combobox', { name: label }), { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: option }));
+  };
+
+  it('previews each item, reuses, skips with its dependents, renames, fills env and installs', async () => {
     api.post.mockImplementation(async (path: string) => {
       if (path.endsWith('/preview'))
-        return { items: [
-          { kind: 'employee', key: 'e1', name: 'Ada', new_name: 'Ada 2', conflict: true },
-          { kind: 'autopilot', key: 'a1', name: 'Nightly', new_name: 'Nightly', conflict: false },
-        ] };
+        return {
+          version: 2,
+          items: [
+            { kind: 'skill', key: 's1', name: 'lint', new_name: 'lint (2)', conflict: true, existing_id: 'sk9' },
+            { kind: 'employee', key: 'e1', name: 'Ada', new_name: 'Ada (2)', conflict: true, engine: 'claude', env_keys: ['TOKEN'] },
+            { kind: 'employee', key: 'e2', name: 'Bob', new_name: 'Bob', conflict: false, engine: 'claude' },
+            { kind: 'squad', key: 'q1', name: 'Core', new_name: 'Core', conflict: false, needs: ['e2'] },
+            { kind: 'autopilot', key: 'a1', name: 'Nightly', new_name: 'Nightly', conflict: false, needs: ['e1'] },
+          ],
+          existing: { employee: [{ id: 'u-old', name: 'Ada' }], skill: [{ id: 'sk9', name: 'lint' }], squad: [], project: [] },
+        };
       if (path.endsWith('/install')) return { created: { employees: { e1: 'u-new' }, autopilots: [{ id: 'ap-new', title: 'Nightly' }] } };
       return {};
     });
@@ -295,24 +431,81 @@ describe('InstallDialog', () => {
       </MemoryRouter>,
     );
     const rename = await screen.findByLabelText('install.renameLabel(Ada)');
-    expect(rename).toHaveProperty('value', 'Ada 2');
+    expect(rename).toHaveProperty('value', 'Ada (2)');
     expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/preview', { space_id: 's1' });
+    // 撞名的 Skill 默认接上同名的那个，不出改名框
+    expect(screen.getByRole('combobox', { name: 'install.actionLabel(lint)' }).textContent).toContain('install.action.use(lint)');
+    expect(screen.queryByLabelText('install.renameLabel(lint)')).toBeNull();
 
     fireEvent.change(rename, { target: { value: 'Ada' } });
     expect(screen.getByText('install.problem.taken')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'install.submit' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'install.submitCount(4)' })).toHaveProperty('disabled', true);
     fireEvent.change(rename, { target: { value: 'Ada Lovelace' } });
+    fireEvent.change(screen.getByLabelText('install.envLabel(Ada,TOKEN)'), { target: { value: 'glpat-x' } });
 
+    // Bob 不装 → 离不开他的小队一起不装，并写明原因
+    await choose('install.actionLabel(Bob)', 'install.action.skip');
+    expect(screen.getByRole('combobox', { name: 'install.actionLabel(Core)' }).textContent).toContain('install.action.skip');
+    expect(screen.getByText('install.skippedBecause(Bob)')).toBeTruthy();
+
+    // 默认那套没选好模型前装不了；选好后按钮写着要装几项
+    const installButton = screen.getByRole('button', { name: 'install.submitCount(2)' });
+    expect(installButton).toHaveProperty('disabled', true);
     fireEvent.click(screen.getByRole('button', { name: 'pick-codex' }));
-    fireEvent.click(screen.getByRole('button', { name: 'install.submit' }));
+    fireEvent.click(installButton);
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/install', {
-        space_id: 's1', engine: 'codex', model: 'gpt-x', effort: '', renames: { e1: 'Ada Lovelace' },
+        space_id: 's1',
+        items: {
+          s1: { action: 'use', id: 'sk9' },
+          e1: { action: 'create', name: 'Ada Lovelace', engine: 'codex', model: 'gpt-x', effort: '', env: { TOKEN: 'glpat-x' } },
+          e2: { action: 'skip' },
+          q1: { action: 'skip' },
+          a1: { action: 'create', name: 'Nightly' },
+        },
       }),
     );
     expect(await screen.findByRole('button', { name: 'install.openItem(Ada Lovelace)' })).toBeTruthy();
     expect(screen.getByText('install.autopilotsPaused')).toBeTruthy();
-    expect(screen.getByText('install.fillEnv')).toBeTruthy();
+    expect(screen.getByText('install.undoHint')).toBeTruthy();
+  });
+
+  it('an employee mapped onto an existing one sends its id; one with its own runtime keeps it', async () => {
+    api.post.mockImplementation(async (path: string) => {
+      if (path.endsWith('/preview'))
+        return {
+          items: [
+            { kind: 'employee', key: 'e1', name: 'Ada', new_name: 'Ada', engine: 'claude' },
+            { kind: 'employee', key: 'e2', name: 'Bob', new_name: 'Bob', engine: 'codex' },
+            { kind: 'autopilot', key: 'a1', name: 'Nightly', new_name: 'Nightly', needs: ['e1'] },
+          ],
+          existing: { employee: [{ id: 'u-old', name: 'Old hand' }] },
+        };
+      return { created: {} };
+    });
+    render(
+      <MemoryRouter>
+        <InstallDialog spaceId="s1" template={{ id: 't1', name: 'Crew' }} open onOpenChange={() => {}} />
+      </MemoryRouter>,
+    );
+    await screen.findByRole('combobox', { name: 'install.actionLabel(Ada)' });
+    // 模板里两种引擎：多数那个当默认，另一名员工默认单独设置
+    expect(row('e1').getByRole('checkbox', { name: 'install.customRuntime' })).toHaveProperty('checked', false);
+    expect(row('e2').getByRole('checkbox', { name: 'install.customRuntime' })).toHaveProperty('checked', true);
+    await choose('install.actionLabel(Ada)', 'install.action.use(Old hand)');
+    const [own] = screen.getAllByRole('button', { name: 'pick-codex' });
+    fireEvent.click(own);
+    fireEvent.click(screen.getByRole('button', { name: 'install.submitCount(2)' }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/install', {
+        space_id: 's1',
+        items: {
+          e1: { action: 'use', id: 'u-old' },
+          e2: { action: 'create', name: 'Bob', engine: 'codex', model: 'gpt-x', effort: '', env: {} },
+          a1: { action: 'create', name: 'Nightly' },
+        },
+      }),
+    );
   });
 
   it('without a template it starts from the library', async () => {
