@@ -154,4 +154,24 @@ describe('@ candidate list', () => {
     fireEvent.keyDown(box, { key: 'Enter' });
     await waitFor(() => expect(box.querySelector('[data-mention="member"]')).toBeTruthy());
   });
+
+  it('scrolls the highlighted candidate into view as the arrow keys move it', async () => {
+    // jsdom 没有 scrollIntoView：这里装一个桩，只看高亮行是不是被滚到了
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      render(<CommentComposer issue={ISSUE} runs={[]} />);
+      const box = typeInto('@');
+      await screen.findByRole('option', { name: /张三/ });
+      scroll.mockClear();
+      fireEvent.keyDown(box, { key: 'ArrowDown' });
+      await act(async () => {});
+      const selected = document.querySelector('[role="option"][aria-selected="true"]');
+      expect(selected).not.toBeNull();
+      expect(scroll).toHaveBeenLastCalledWith({ block: 'nearest' });
+      expect(scroll.mock.contexts.at(-1)).toBe(selected);
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
 });

@@ -35,3 +35,8 @@ export function movePicker(e: KeyLike, current: number, length: number): number 
   e.stopPropagation();
   return step === 1 ? (current + 1) % length : current > 0 ? current - 1 : length - 1;
 }
+
+/** 高亮行（`aria-selected="true"`）滚进候选框可视区：键盘移到框外时跟着动，已经看得见就不动。 */
+export function scrollPickerRowIntoView(list: HTMLElement | null): void {
+  list?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
+}

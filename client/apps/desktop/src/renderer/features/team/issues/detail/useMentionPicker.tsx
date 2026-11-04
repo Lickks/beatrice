@@ -13,7 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
-import { movePicker } from '../../components/pickerKeys';
+import { movePicker, scrollPickerRowIntoView } from '../../components/pickerKeys';
 import type { CommentEditorHandle, ComposerTrigger } from '../../comments/CommentEditor';
 import { ProjectIcon } from '../../projects/pickers';
 import { recentIssues } from '../../search/recent';
@@ -112,6 +112,8 @@ export function useMentionPicker({ spaceId, issueId, placement = 'above' }: { sp
   const searching = Boolean(mention?.query) && hitsFor !== mention?.query;
   // 候选变少时（搜索回来、成员变动）active 可能越界：用夹过的下标
   const activeIndex = Math.min(active, Math.max(options.length - 1, 0));
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => scrollPickerRowIntoView(listRef.current), [activeIndex]);
 
   const insert = (o: MentionOption) => {
     if (!mention) return;
@@ -145,6 +147,7 @@ export function useMentionPicker({ spaceId, issueId, placement = 'above' }: { sp
   const popup =
     mention && (options.length > 0 || mention.query) ? (
       <div
+        ref={listRef}
         role="listbox"
         data-picker-keys=""
         aria-label={t('mention.label')}

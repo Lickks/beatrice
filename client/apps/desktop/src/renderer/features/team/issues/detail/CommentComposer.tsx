@@ -33,7 +33,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../../api';
-import { movePicker } from '../../components/pickerKeys';
+import { movePicker, scrollPickerRowIntoView } from '../../components/pickerKeys';
 import { composeAnnotatedReply, hasReplyIntent } from '../../comments/annotations';
 import { useComposerPrefs } from '../../comments/composerPrefs';
 import { commentDrafts, draftKeys, useCommentDraft } from '../../comments/drafts';
@@ -286,6 +286,8 @@ export function CommentComposer({
   const quick = useQuickActionSlash(issue.space_id, issue.id);
   const slashAt = picker.trigger?.char === '/' ? picker.trigger : null;
   const slashItems = slashAt ? quick.candidates(slashAt.query) : [];
+  const slashListRef = useRef<HTMLDivElement>(null);
+  useEffect(() => scrollPickerRowIntoView(slashListRef.current), [slashActive]);
   const prefix = issue.identifier.split('-')[0] ?? '';
 
   // 编辑时内容和原文一样就不存草稿（刷新后按原文打开）
@@ -522,7 +524,7 @@ export function CommentComposer({
       />
       {picker.popup}
       {slashAt && slashItems.length > 0 && (
-        <div role="listbox" data-picker-keys="" aria-label={t('quickAction.label')} className="absolute bottom-full left-2 z-[10001] mb-1 w-72 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
+        <div ref={slashListRef} role="listbox" data-picker-keys="" aria-label={t('quickAction.label')} className="absolute bottom-full left-2 z-[10001] mb-1 w-72 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
           {slashItems.map((a, i) => (
             <button
               key={a.id}

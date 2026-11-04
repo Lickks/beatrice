@@ -7,12 +7,13 @@
  *   {slash.popup}
  */
 import { Sparkles } from 'lucide-react';
-import { useMemo, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 
 import type { CommentEditorHandle, ComposerTrigger } from '../comments/CommentEditor';
+import { scrollPickerRowIntoView } from '../components/pickerKeys';
 import type { EmployeeSkill } from '../skills/skills';
 import { filterSkills } from '../skills/skills';
 import { isImeComposing } from '../issues/detail/mentionOptions';
@@ -32,6 +33,8 @@ export function useSkillSlash({
   const [active, setActive] = useState(0);
   const slash = trigger?.char === '/' ? trigger : null;
   const items = useMemo(() => (slash ? filterSkills(skills.filter((s) => s.enabled), slash.query) : []), [slash, skills]);
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => scrollPickerRowIntoView(listRef.current), [active]);
 
   const insert = (s: EmployeeSkill) => {
     if (!slash) return;
@@ -61,6 +64,7 @@ export function useSkillSlash({
 
   const popup = items.length ? (
     <div
+      ref={listRef}
       role="listbox"
       aria-label={t('slash.label')}
       className={cn(

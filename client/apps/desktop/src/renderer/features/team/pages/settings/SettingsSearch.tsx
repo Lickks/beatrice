@@ -3,11 +3,12 @@
  * 没有搜索词时渲染 children（左栏的分组导航）；输入法拼字中的回车不算选中。
  */
 import { Search, X } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 
+import { scrollPickerRowIntoView } from '../../components/pickerKeys';
 import { buildSettingsDocs, searchSettings, type SettingsSearchDoc } from './searchIndex';
 
 export function SettingsSearch({
@@ -26,6 +27,8 @@ export function SettingsSearch({
   const results = useMemo(() => searchSettings(docs, query), [docs, query]);
   const hasQuery = query.trim().length > 0;
   useEffect(() => setActive(0), [query]);
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => scrollPickerRowIntoView(listRef.current), [active]);
 
   const pick = (doc: SettingsSearchDoc) => {
     setQuery('');
@@ -78,7 +81,7 @@ export function SettingsSearch({
       ) : (
         <>
           <div role="status" className="px-3 pb-1 text-12 text-[var(--text-tertiary)]">{t('team:settings.searchResults', { count: results.length })}</div>
-          <div id="team-settings-search-results" role="listbox" aria-label={t('team:settings.search')} className="flex flex-col gap-0.5">
+          <div ref={listRef} id="team-settings-search-results" role="listbox" aria-label={t('team:settings.search')} className="flex flex-col gap-0.5">
             {results.map((doc, i) => (
               <button
                 key={doc.id}
