@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import uuid
 from typing import Any
 
 import pytest
 from sqlalchemy import select
 
 from awb_cp.team import models as tm
-from awb_cp.team.core import iso, new_id
+from awb_cp.team.core import iso, iso_after, new_id, new_token, sha256_hex
 from team_harness import TeamHarness
 
 SECRETS = ("glpat-ENV-SECRET", "mcp-SECRET-value", "whsec-SECRET-0123456789", "oauth2-RES-SECRET")
@@ -78,6 +79,33 @@ class Env:
         return {"skill": skill, "lead": lead, "dev": dev, "squad": squad, "project": project, "autopilot": ap,
                 "goal": goal, "workflow": wf["id"]}
 
+    def items(self, tpl_id: str, user: dict | None = None, *, space: str | None = None, engine: str = "claude",
+              model: str = "m1", effort: str = "", **over: Any) -> dict[str, Any]:
+        """按预览给的建议名全部新建，``over`` 按 key 覆盖。"""
+        pv = self.req("POST", f"/templates/{tpl_id}/preview", user, json={"space_id": space or self.dst})
+        out: dict[str, Any] = {}
+        for it in pv["items"]:
+            item: dict[str, Any] = {"action": "create", "name": it["new_name"]}
+            if it["kind"] == "employee":
+                item.update(engine=engine, model=model, effort=effort)
+            out[it["key"]] = over.get(it["key"], item)
+        return out
+
+    def token(self, employee_id: str, space_id: str) -> str:
+        run_id, token = f"trun_{uuid.uuid4().hex}", new_token("trt")
+        with self.h.ctx.session() as s:
+            s.add(tm.TeamRun(id=run_id, space_id=space_id, employee_id=employee_id, kind="issue", status="running",
+                             trigger_source="assign", coalesced_comment_ids_json=[], delivered_comment_ids_json=[],
+                             context_json={}, issue_snapshot_json={}, engine="claude",
+                             originator_user_id=self.carol["id"], created_at=iso()))
+            s.add(tm.TeamRunToken(token_hash=sha256_hex(token), run_id=run_id, employee_id=employee_id,
+                                  space_id=space_id, expires_at=iso_after(3600), created_at=iso()))
+        return token
+
+    def tool(self, token: str, name: str, args: dict) -> Any:
+        return self.h.client.post("/team/node/v1/tool", json={"token": token, "name": name, "args": args},
+                                  headers=self.h.default_node["headers"])
+
     def publish(self, ids: dict[str, str], user: dict | None = None, **extra: Any) -> Any:
         body = {"name": "Starter team", "description": "all of it", "skill_ids": [ids["skill"]],
                 "employee_ids": [ids["lead"], ids["dev"]], "squad_ids": [ids["squad"]],
@@ -111,7 +139,7 @@ def test_publish_list_withdraw_permissions(env: Env) -> None:
     assert env.call("GET", f"/templates/{tpl['id']}", user=env.dave).status_code == 404
     assert [t["id"] for t in env.req("GET", "/templates?mine=1")] == [tpl["id"]]
     assert env.call("POST", f"/templates/{tpl['id']}/install", user=env.carol,
-                    json={"space_id": env.dst, "engine": "claude", "model": "m1"}).status_code == 404
+                    json={"space_id": env.dst, "items": {}}).status_code == 404
 
 
 def test_snapshot_never_carries_credentials(env: Env) -> None:
@@ -168,13 +196,17 @@ def test_preview_suggests_names_on_conflict(env: Env) -> None:
 def test_install_creates_everything_owned_by_installer(env: Env) -> None:
     ids = env.build()
     tpl = env.publish(ids).json()["result"]
-    body = {"space_id": env.dst, "engine": "codex", "model": "gpt-x", "effort": "low", "renames": {"q1": "Core team"}}
+    items = env.items(tpl["id"], env.carol, engine="codex", model="gpt-x", effort="low")
+    items["q1"]["name"] = "Core team"
+    body = {"space_id": env.dst, "items": items}
     assert env.call("POST", f"/templates/{tpl['id']}/install", user=env.bob, json=body).status_code == 403
     assert env.call("POST", f"/templates/{tpl['id']}/install", user=env.dave, json=body).status_code == 404
-    bad = env.call("POST", f"/templates/{tpl['id']}/install", user=env.carol, json={**body, "engine": "gpt"})
+    bad = env.call("POST", f"/templates/{tpl['id']}/install", user=env.carol,
+                   json={**body, "items": {**items, "e1": {**items["e1"], "engine": "gpt"}}})
     assert bad.status_code == 400
-    no_model = {k: v for k, v in body.items() if k != "model"}
-    assert env.call("POST", f"/templates/{tpl['id']}/install", user=env.carol, json=no_model).status_code == 400
+    no_model = {**items, "e1": {k: v for k, v in items["e1"].items() if k != "model"}}
+    assert env.call("POST", f"/templates/{tpl['id']}/install", user=env.carol,
+                    json={**body, "items": no_model}).status_code == 400
     out = env.req("POST", f"/templates/{tpl['id']}/install", env.carol, json=body)
     made = {kind: {c["key"]: c["id"] for c in rows} for kind, rows in out["created"].items()}
     lead_id, dev_id = made["employees"]["e1"], made["employees"]["e2"]
@@ -204,15 +236,216 @@ def test_install_creates_everything_owned_by_installer(env: Env) -> None:
         assert (kr.name, kr.target_value, kr.current_value) == ("coverage", 80, 40)
         assert s.get(tm.TeamTemplate, tpl["id"]).install_count == 1
         record = s.scalars(select(tm.TeamTemplateInstall)).one()
-        assert (record.installed_by, record.engine, record.created_json["employees"]["e1"]) == (
-            env.carol["id"], "codex", lead_id)
+        assert (record.installed_by, record.template_version, record.created_json["employees"]["e1"]) == (
+            env.carol["id"], 1, lead_id)
+        assert record.created_json["workflows"]["w1"] == project["workflow_id"]
     types = {e["type"] for e in env.h.delivered if e["space_id"] == env.dst}
     assert {"employee:created", "skill:created", "squad:created", "project:created", "autopilot:created",
             "goal:created"} <= types
     # 新 AI 用户推给了归属节点
     assert {u["id"] for _n, u in env.h.pushed} >= {lead_id, dev_id}
     # 改名撞了 → 409，整笔回滚
-    r = env.call("POST", f"/templates/{tpl['id']}/install", user=env.carol, json={**body, "renames": {"e1": "Dev"}})
+    r = env.call("POST", f"/templates/{tpl['id']}/install", user=env.carol,
+                 json={**body, "items": {**items, "e1": {**items["e1"], "name": "Dev"}}})
     assert (r.status_code, r.json()["code"]) == (409, "template_name_taken")
     with env.h.ctx.session() as s:
         assert s.get(tm.TeamTemplate, tpl["id"]).install_count == 1
+
+
+def test_preview_lists_existing_needs_and_employee_runtime(env: Env) -> None:
+    ids = env.build()
+    tpl = env.publish(ids).json()["result"]
+    skill = env.req("POST", f"/spaces/{env.dst}/skills", json={"name": "review"})["id"]
+    pv = env.req("POST", f"/templates/{tpl['id']}/preview", env.bob, json={"space_id": env.dst})
+    items = {i["key"]: i for i in pv["items"]}
+    assert pv["version"] == 1
+    assert items["s1"]["existing_id"] == skill and items["e2"]["existing_id"] is None
+    assert (items["e1"]["engine"], items["e1"]["env_keys"]) == ("claude", ["GITLAB_TOKEN"])
+    assert items["q1"]["needs"] == ["e1"] and items["a1"]["needs"] == ["q1"] and items["g1"]["needs"] == ["q1"]
+    assert [o["id"] for o in pv["existing"]["skill"]] == [skill] and pv["existing"]["employee"] == []
+    detail = env.req("GET", f"/templates/{tpl['id']}", env.dave)
+    assert detail["needs"]["q1"] == ["e1"] and detail["source_ids"]["employee_ids"] == [ids["lead"], ids["dev"]]
+
+
+def test_install_items_are_validated(env: Env) -> None:
+    ids = env.build()
+    tpl = env.publish(ids).json()["result"]
+    other = env.req("POST", f"/spaces/{env.src}/skills", json={"name": "elsewhere"})["id"]
+    items = env.items(tpl["id"], env.carol)
+
+    def code(**over: Any) -> tuple[int, str]:
+        r = env.call("POST", f"/templates/{tpl['id']}/install", user=env.carol,
+                     json={"space_id": env.dst, "items": {**items, **over}})
+        return r.status_code, r.json()["code"]
+
+    missing = {k: v for k, v in items.items() if k != "g1"}
+    r = env.call("POST", f"/templates/{tpl['id']}/install", user=env.carol, json={"space_id": env.dst, "items": missing})
+    assert (r.status_code, r.json()["code"]) == (400, "template_invalid")
+    assert code(x9={"action": "skip"}) == (400, "template_invalid")
+    assert code(a1={"action": "use", "id": ids["autopilot"]}) == (400, "template_invalid")
+    assert code(s1={"action": "use", "id": other}) == (400, "template_invalid")  # 别的空间的
+    assert code(s1={"action": "skip", "name": "x"}) == (400, "template_invalid")
+    assert code(p1={"action": "create", "name": "P", "model": "m1"}) == (400, "template_invalid")
+    assert code(e1={**items["e1"], "env": {"OTHER": "v"}}) == (400, "template_invalid")
+    r = env.call("POST", f"/templates/{tpl['id']}/install", user=env.carol,
+                 json={"space_id": env.dst, "items": {**items, "e1": {"action": "skip"}}})
+    assert (r.status_code, r.json()["code"], r.json()["data"]) == (
+        400, "template_dependency_skipped", {"key": "q1", "needs": ["e1"]})
+    assert code(**{k: {"action": "skip"} for k in items}) == (400, "template_nothing_to_install")
+    with env.h.ctx.session() as s:
+        assert s.scalars(select(tm.TeamTemplateInstall)).all() == []
+
+
+def test_selective_install_maps_onto_existing_and_skips(env: Env) -> None:
+    ids = env.build()
+    tpl = env.publish(ids).json()["result"]
+    skill = env.req("POST", f"/spaces/{env.dst}/skills", json={"name": "review"})["id"]
+    mine = env.req("POST", f"/spaces/{env.dst}/employees", json={"name": "Mine", "engine": "claude", "model": "m1"})
+    items = env.items(tpl["id"], env.carol, **{
+        "s1": {"action": "use", "id": skill},
+        "e1": {"action": "create", "name": "Lead", "engine": "claude", "model": "m1", "effort": "high",
+               "env": {"GITLAB_TOKEN": "glpat-new"}},
+        "e2": {"action": "use", "id": mine["id"]},
+        "p1": {"action": "skip"}, "g1": {"action": "skip"}})
+    items["e1"]["engine"] = "claude"
+    out = env.req("POST", f"/templates/{tpl['id']}/install", env.carol, json={"space_id": env.dst, "items": items})
+    made = {kind: {c["key"]: c["id"] for c in rows} for kind, rows in out["created"].items()}
+    assert made["skills"] == {} and made["projects"] == {} and made["goals"] == {}
+    lead_id = made["employees"]["e1"]
+    assert list(made["employees"]) == ["e1"]
+    lead = env.req("GET", f"/employees/{lead_id}", env.carol)
+    assert [sk["id"] for sk in lead["skills"]] == [skill] and lead["effort"] == "high"
+    assert env.req("GET", f"/employees/{lead_id}/env", env.carol)["env"] == {"GITLAB_TOKEN": "glpat-new"}
+    members = env.req("GET", f"/squads/{made['squads']['q1']}/members", env.carol)
+    assert [(m["member_id"], m["role"]) for m in members] == [(lead_id, "leader"), (mine["id"], "builder")]
+    ap = env.req("GET", f"/autopilots/{made['autopilots']['a1']}", env.carol)
+    assert ap["project_id"] is None and ap["status"] == "paused"
+    with env.h.ctx.session() as s:
+        assert len(s.scalars(select(tm.TeamSkill).where(tm.TeamSkill.space_id == env.dst)).all()) == 1
+        assert s.scalars(select(tm.TeamWorkflow).where(tm.TeamWorkflow.space_id == env.dst,
+                                                       tm.TeamWorkflow.is_default.is_(False))).all() == []
+        assert s.scalars(select(tm.TeamTemplateInstall)).one().created_json["workflows"] == {}
+    assert {"template:installed"} <= {e["type"] for e in env.h.delivered if e["space_id"] == env.dst}
+
+
+def test_undo_removes_unused_and_keeps_used(env: Env) -> None:
+    ids = env.build()
+    tpl = env.publish(ids).json()["result"]
+    out = env.req("POST", f"/templates/{tpl['id']}/install", env.carol,
+                  json={"space_id": env.dst, "items": env.items(tpl["id"], env.carol)})
+    made = {kind: {c["key"]: c["id"] for c in rows} for kind, rows in out["created"].items()}
+    # 项目里已经有任务：留下
+    env.req("POST", f"/spaces/{env.dst}/issues", env.carol, json={"title": "t", "project_id": made["projects"]["p1"]})
+    [rec] = env.req("GET", f"/spaces/{env.dst}/template-installs", env.bob)
+    assert (rec["template_name"], rec["status"], rec["template_version"], rec["latest_version"]) == (
+        "Starter team", "installed", 1, 1)
+    assert all(i["present"] for i in rec["items"]) and len(rec["items"]) == 7
+    assert env.call("POST", f"/template-installs/{rec['id']}/undo", user=env.bob).status_code == 403
+    res = env.req("POST", f"/template-installs/{rec['id']}/undo", env.carol)
+    assert [(k["kind"], k["reason"]) for k in res["kept"]] == [("project", "has_issues")]
+    assert {r["kind"] for r in res["removed"]} == {"goal", "autopilot", "squad", "employee", "skill"}
+    assert res["status"] == "undone"
+    present = {i["key"]: i["present"] for i in res["items"]}
+    assert present == {"s1": False, "e1": False, "e2": False, "q1": False, "p1": True, "a1": False, "g1": False}
+    with env.h.ctx.session() as s:
+        assert s.get(tm.TeamGoal, made["goals"]["g1"]) is None and s.get(tm.TeamSkill, made["skills"]["s1"]) is None
+        assert s.get(tm.TeamAutopilot, made["autopilots"]["a1"]).status == "archived"
+        assert s.get(tm.TeamEmployee, made["employees"]["e1"]).deleted_at
+        # 项目还在、还在用装出来的工作流
+        assert s.get(tm.TeamProject, made["projects"]["p1"]).workflow_id
+    r = env.call("POST", f"/template-installs/{rec['id']}/undo", user=env.carol)
+    assert (r.status_code, r.json()["code"]) == (409, "template_install_undone")
+    # 名字让出来了：再装一次不撞名
+    items = {i["key"]: i for i in env.req("POST", f"/templates/{tpl['id']}/preview", env.carol,
+                                          json={"space_id": env.dst})["items"]}
+    assert (items["e1"]["conflict"], items["p1"]["conflict"]) == (False, True)
+
+
+def test_undo_keeps_employee_with_runs(env: Env) -> None:
+    ids = env.build()
+    tpl = env.publish(ids, employee_ids=[ids["dev"]], skill_ids=[], squad_ids=[], project_ids=[],
+                      autopilot_ids=[], goal_ids=[]).json()["result"]
+    out = env.req("POST", f"/templates/{tpl['id']}/install", env.carol,
+                  json={"space_id": env.dst, "items": env.items(tpl["id"], env.carol)})
+    dev = out["created"]["employees"][0]["id"]
+    env.token(dev, env.dst)  # 跑过一次
+    res = env.req("POST", f"/template-installs/{out['install_id']}/undo", env.carol)
+    assert (res["removed"], [(k["id"], k["reason"]) for k in res["kept"]]) == ([], [(dev, "has_runs")])
+
+
+def test_publish_new_version(env: Env) -> None:
+    ids = env.build()
+    tpl = env.publish(ids).json()["result"]
+    assert tpl["version"] == 1
+    env.req("POST", f"/templates/{tpl['id']}/install", env.carol,
+            json={"space_id": env.dst, "items": env.items(tpl["id"], env.carol)})
+    body = {"name": "Starter v2", "description": "just the project", "project_ids": [ids["project"]]}
+    assert env.call("POST", f"/templates/{tpl['id']}/versions", user=env.carol, json=body).status_code == 404
+    assert env.call("POST", f"/templates/{tpl['id']}/versions", user=env.bob, json=body).status_code == 403
+    assert env.call("POST", f"/templates/{tpl['id']}/versions",
+                    json={"name": "x"}).json()["code"] == "template_empty"
+    v2 = env.req("POST", f"/templates/{tpl['id']}/versions", json=body)
+    assert (v2["version"], v2["name"], v2["summary"]["projects"], v2["summary"]["employees"]) == (
+        2, "Starter v2", 1, 0)
+    assert v2["source_ids"]["project_ids"] == [ids["project"]] and v2["install_count"] == 1
+    assert "template:updated" in {e["type"] for e in env.h.delivered if e["space_id"] == env.src}
+    [rec] = env.req("GET", f"/spaces/{env.dst}/template-installs", env.carol)
+    assert (rec["template_version"], rec["latest_version"], rec["template_name"]) == (1, 2, "Starter v2")
+    env.req("POST", f"/templates/{tpl['id']}/withdraw")
+    assert env.call("POST", f"/templates/{tpl['id']}/versions", json=body).status_code == 404
+    [rec] = env.req("GET", f"/spaces/{env.dst}/template-installs", env.carol)
+    assert rec["latest_version"] is None
+
+
+def test_employee_tools_install_and_undo(env: Env) -> None:
+    ids = env.build()
+    tpl = env.publish(ids, employee_ids=[ids["dev"]], skill_ids=[], squad_ids=[], project_ids=[ids["project"]],
+                      autopilot_ids=[], goal_ids=[]).json()["result"]
+    helper = env.req("POST", f"/spaces/{env.dst}/employees", env.carol,
+                     json={"name": "Helper", "engine": "claude", "model": "m1"})["id"]
+    token = env.token(helper, env.dst)
+    listed = env.tool(token, "template_list", {}).json()["result"]["templates"]
+    assert [t["id"] for t in listed] == [tpl["id"]]
+    pv = env.tool(token, "template_preview", {"template_id": tpl["id"]}).json()["result"]
+    assert {i["key"] for i in pv["items"]} == {"e1", "p1"}
+    # 没开「允许管理数字员工」看不到安装工具
+    r = env.tool(token, "template_install", {"template_id": tpl["id"], "engine": "codex", "model": "gpt-x"})
+    assert (r.status_code, r.json()["code"]) == (404, "UNKNOWN_TOOL")
+    with env.h.ctx.session() as s:
+        s.get(tm.TeamEmployee, helper).allow_manage_employees = True
+    r = env.tool(token, "template_install", {"template_id": tpl["id"], "engine": "codex", "model": "gpt-x",
+                                             "skip": ["p1"], "names": {"e1": "Dev 2"}})
+    assert r.status_code == 200, r.text
+    created = r.json()["result"]["created"]
+    assert [c["name"] for c in created["employees"]] == ["Dev 2"] and created["projects"] == []
+    emp = env.req("GET", f"/employees/{created['employees'][0]['id']}", env.carol)
+    assert (emp["owner_id"], emp["engine"]) == (env.carol["id"], "codex")
+    [rec] = env.tool(token, "template_installs_list", {}).json()["result"]["installs"]
+    r = env.tool(token, "template_install_undo", {"install_id": rec["id"]})
+    assert r.status_code == 200, r.text
+    assert [x["name"] for x in r.json()["result"]["removed"]] == ["Dev 2"]
+
+
+def test_startup_drops_retired_install_columns() -> None:
+    """旧库的安装记录表带 NOT NULL 的 engine / model：启动时删掉，新记录才插得进去；存量行补上版本和状态。"""
+    from sqlalchemy import inspect, text
+
+    from team_harness import sqlite_control_store
+
+    store = sqlite_control_store()
+    with store.engine.begin() as conn:
+        conn.execute(text("DROP TABLE team_template_installs"))
+        conn.execute(text("CREATE TABLE team_template_installs (id VARCHAR(64) PRIMARY KEY, template_id VARCHAR(64) "
+                          "NOT NULL, space_id VARCHAR(64) NOT NULL, installed_by VARCHAR(64) NOT NULL, engine "
+                          "VARCHAR(16) NOT NULL, model VARCHAR(256) NOT NULL, created_json JSON NOT NULL, "
+                          "created_at VARCHAR(40) NOT NULL)"))
+        conn.execute(text("INSERT INTO team_template_installs VALUES ('ttpi_old', 't', 's', 'u', 'claude', 'm', "
+                          "'{}', '2026-01-01T00:00:00Z')"))
+    store._add_missing_team_columns()
+    cols = {c["name"] for c in inspect(store.engine).get_columns("team_template_installs")}
+    assert {"engine", "model"}.isdisjoint(cols) and {"template_version", "status", "undone_at"} <= cols
+    with store._session() as s:
+        old = s.get(tm.TeamTemplateInstall, "ttpi_old")
+        assert (old.template_version, old.status) == (1, "installed")
+        s.add(tm.TeamTemplateInstall(id="ttpi_new", template_id="t", space_id="s", installed_by="u",
+                                     created_json={}, created_at=iso()))

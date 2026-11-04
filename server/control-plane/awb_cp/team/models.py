@@ -1383,6 +1383,10 @@ class TeamTemplate(ControlBase):
     #: {"employees": n, ...} 列表卡片用
     summary_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     install_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    #: 每次「发布新版本」加 1
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    #: 发布时在来源团队空间里选的对象 {"employee_ids": [...], ...}，发布新版本时预先勾上；存量模板为空
+    source_ids_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     withdrawn_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     withdrawn_by: Mapped[str | None] = _id(nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
@@ -1397,10 +1401,14 @@ class TeamTemplateInstall(ControlBase):
     template_id: Mapped[str] = _id()
     space_id: Mapped[str] = _id()
     installed_by: Mapped[str] = _id()
-    engine: Mapped[str] = mapped_column(String(16), nullable=False)
-    model: Mapped[str] = mapped_column(String(256), nullable=False, default="")
-    #: {"employees": {模板内 key: 新 id}, "skills": {...}, ...}
+    #: 装的是模板的第几版
+    template_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    #: {"employees": {模板内 key: 新 id}, "skills": {...}, "workflows": {...}}：只有这次新建的，「用已有的」不在里面
     created_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    #: installed / undone
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default=text("'installed'"))
+    undone_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    undone_by: Mapped[str | None] = _id(nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 

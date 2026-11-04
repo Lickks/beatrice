@@ -38,7 +38,8 @@ from awb_cp.team.core import (
 SOLO_TOKEN_PREFIX = "tst_"  # 令牌形如 tst_<随机串>，工具入口据此区分运行令牌
 SOLO_TOKEN_TTL_SEC = 7 * 24 * 3600
 #: 不针对某个团队空间的工具：不要 ``space`` 参数，也不用先选空间
-SPACELESS_TOOLS = frozenset({"space_list", "space_create", "user_profile_get", "user_profile_update"})
+SPACELESS_TOOLS = frozenset({"space_list", "space_create", "user_profile_get", "user_profile_update", "template_list",
+                             "template_get"})
 
 
 def solo_enabled(session: Session, user_id: str) -> bool:

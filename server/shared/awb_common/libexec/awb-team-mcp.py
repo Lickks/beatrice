@@ -38,11 +38,11 @@ TIMEOUT_SEC = 120
 GIT_TIMEOUT_SEC = 600
 MAX_FILE_BYTES = 20 * 1024 * 1024
 CATEGORIES = ["issue", "comment", "project", "label", "property", "space", "employee", "skill", "squad",
-              "autopilot", "wakeup", "attachment", "chat", "repo", "goal", "mcp", "user"]
+              "autopilot", "wakeup", "attachment", "chat", "repo", "goal", "template", "mcp", "user"]
 
 LIST_TOOLS_DESC = (
     "Discover Beatrice team tools (issues, comments, projects, labels, properties, team space, digital employees, "
-    "attachments, repositories ...). Without category: every category with its tool count. With category: that "
+    "attachments, repositories, team templates ...). Without category: every category with its tool count. With category: that "
     "category's tools with name, description and input_schema. Then run one with call_tool({name, args})."
 )
 CALL_TOOL_DESC = (

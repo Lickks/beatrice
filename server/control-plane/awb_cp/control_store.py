@@ -37,8 +37,13 @@ MIGRATION_UNFROZEN_PHASES = ("preflight", "provision", "precopy")
 #: rowcount，要么另开一个 Session 重新读，没有任何在途 ORM 实例需要保持一致。
 _NO_SYNC = {"synchronize_session": False}
 
-#: 已从 team_* ORM 删掉、启动时从旧库上删掉的列（表名, 列名, 一并删掉的改动记录字段）
-_RETIRED_TEAM_COLUMNS = (("team_employees", "custom_args_json", "custom_args"),)
+#: 已从 team_* ORM 删掉、启动时从旧库上删掉的列（表名, 列名, 一并删掉的改动记录字段；不是员工的列为 None）
+_RETIRED_TEAM_COLUMNS = (
+    ("team_employees", "custom_args_json", "custom_args"),
+    # 模板安装改成每名数字员工各选引擎、模型，安装记录上的一套不再有意义
+    ("team_template_installs", "engine", None),
+    ("team_template_installs", "model", None),
+)
 #: 已从 team_* ORM 删掉、启动时从旧库上删掉的整张表（实时事件改为只在内存里推送）
 _RETIRED_TEAM_TABLES = ("team_events",)
 
@@ -369,11 +374,15 @@ class ControlStore:
                         ddl = ddl.replace(" NOT NULL", "")
                     session.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {ddl}"))
             # 已从 ORM 删掉的列：留着的 NOT NULL JSON 列会让 MySQL 插入失败
+            # 先把要删的列都查出来再动手：SQLite 上 inspector 和 session 共用连接，中途再查会回滚前面的 DELETE
+            retired_cols = {t: {c["name"] for c in inspector.get_columns(t)}
+                            for t in {t for t, _c, _f in _RETIRED_TEAM_COLUMNS} if t in tables}
             for table_name, column_name, revision_field in _RETIRED_TEAM_COLUMNS:
-                if table_name in tables and column_name in {c["name"] for c in inspector.get_columns(table_name)}:
+                if column_name in retired_cols.get(table_name, set()):
                     session.execute(text(f"ALTER TABLE {table_name} DROP COLUMN {column_name}"))
-                    session.execute(text("DELETE FROM team_employee_revisions WHERE field = :f"),
-                                    {"f": revision_field})
+                    if revision_field:
+                        session.execute(text("DELETE FROM team_employee_revisions WHERE field = :f"),
+                                        {"f": revision_field})
             for table_name in _RETIRED_TEAM_TABLES:
                 if table_name in tables:
                     session.execute(text(f"DROP TABLE {table_name}"))
