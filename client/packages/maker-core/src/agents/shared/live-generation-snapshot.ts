@@ -1,9 +1,6 @@
-import type { TokenSpeedSnapshot } from '@cindy/maker-shared/usage-format';
 import type { UsageSnapshot } from '../../types/events.js';
 
 export interface LiveGenerationTiming {
-  /** Pi-extension speed measurement; independent of the usage-paired timing below. */
-  tokenSpeed?: TokenSpeedSnapshot;
   /** Turn-cumulative output tokens, including reasoning. */
   outputTokens: number;
   /** Duration captured with outputTokens; sparse usage must not include later in-flight time. */
@@ -29,11 +26,7 @@ export function attachLiveGeneration(
     typeof timing.outputTokens === 'number' && Number.isFinite(timing.outputTokens)
       ? Math.max(0, timing.outputTokens)
       : 0;
-  const next: UsageSnapshot = {
-    ...snapshot,
-    outputTokens,
-    ...(timing.tokenSpeed ? { tokenSpeed: timing.tokenSpeed } : {}),
-  };
+  const next: UsageSnapshot = { ...snapshot, outputTokens };
   if (!timing.reliable) {
     return {
       ...next,

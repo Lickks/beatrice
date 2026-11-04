@@ -44,9 +44,6 @@ export function ingestCodexUsage(
   });
   if (last.outputTokens > 0) {
     rt.generationOutputDurationMs = sampleGenerationDuration(rt.generationDurationMs, rt.generationStartedAt);
-    if (rt.generationTimingReliable) {
-      rt.tokenSpeed.recordUsage(tracker.getTurnUsage().output, rt.generationOutputDurationMs);
-    } else rt.tokenSpeed.invalidate();
   }
   return true;
 }
@@ -67,7 +64,6 @@ export function captureCodexDoneUsage(
   const usage = tracker.getTurnUsage();
   const segments = tracker.getTurnUsageSegments();
   finalizeCodexGenerationTurn(rt, turn.id);
-  rt.tokenSpeed.stop();
   const duration = codexGenerationDurationMs(rt);
   return {
     promptTokens: usage.input,
