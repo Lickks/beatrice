@@ -1,6 +1,6 @@
 // Team 外壳：D-201 切换器与团队布局；D-202 回到上次所在模式；D-203 个人模式下看得到各团队空间待处理数量；
 // D-259 导航收起、新建任务入口、分组折叠和账号栏；D-260 在团队空间之间切换时停在同类页面；
-// D-276 切模式回到各自上次的页面，记的任务被删了就回收件箱；D-287 切换按钮上的未读数，点有未读的空间进收件箱；
+// D-276 切模式回到各自上次的页面，记的任务被删了就回收件箱；D-287 切换按钮上的未读数，点有未读的空间进收件箱；D-2000 未读数到两位数照常显示；
 // D-288 导航收起后顶栏的头像切换按钮；D-290 收起的分组标题标出当前页；D-465 切换器是侧栏抬头；
 // D-466 两种模式侧栏前几行逐行对齐；D-467 个人模式的 C / Ctrl+K 快捷键；
 // D-1360 ~ D-1363 置顶区折叠 / 取消置顶、新建任务草稿小圆点、没填标题的创建按钮提示。
@@ -283,8 +283,8 @@ test(acc.case('D-287', '个人模式切换按钮上显示团队空间未读数�
   await freshSolo();
   await page.waitForTimeout(2000); // 等切换器取完空间列表和未读数
   const beforeText = await buttonCount();
-  const before = beforeText === '9+' ? 9 : Number(beforeText || 0);
-  const expected = before + 1 > 9 ? '9+' : String(before + 1);
+  const before = beforeText === '99+' ? 99 : Number(beforeText || 0);
+  const expected = before + 1 > 99 ? '99+' : String(before + 1);
   await api('POST', `/team/v1/spaces/${space.id}/issues`, {
     token: other.token,
     body: { title: 'acc-待我处理', assignee_type: 'member', assignee_id: me.userId },
@@ -305,6 +305,36 @@ test(acc.case('D-287', '个人模式切换按钮上显示团队空间未读数�
   await openSwitcher();
   await press(page.getByRole('menuitem', { name: new RegExp(space.name) }));
   await waitHash((h) => h === `#/team/${space.id}/inbox`, '点有未读的团队空间应进收件箱，而不是上次的「项目」页');
+});
+
+test(acc.case('D-2000', '个人模式切换按钮上未读数超过 9 仍显示两位数：一次派 10 个任务给我 → 按钮上的数比之前多 10，不再显示 9+'), async () => {
+  const me = await login(USER, PASSWORD);
+  const other = await tempUser();
+  const space = await createSpace(other.token);
+  await api('POST', `/team/v1/spaces/${space.id}/members`, { token: other.token, body: { user_id: me.userId, role: 'member' } });
+
+  // 公用账号在别的团队空间可能本来就有未读：按钮上的数是总数，比派任务前多 10
+  const buttonCount = async () => (await switcher().innerText()).replace(/\s+/g, '').replace('个人', '');
+  await freshSolo();
+  await page.waitForTimeout(2000); // 等切换器取完空间列表和未读数
+  const beforeText = await buttonCount();
+  const before = beforeText === '99+' ? 99 : Number(beforeText || 0);
+  const expected = before + 10 > 99 ? '99+' : String(before + 10);
+  for (let i = 1; i <= 10; i += 1) {
+    await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+      token: other.token,
+      body: { title: `acc-待我处理 ${i}`, assignee_type: 'member', assignee_id: me.userId },
+    });
+  }
+  await freshSolo();
+  const deadline = Date.now() + 20_000;
+  let count = '';
+  while (Date.now() < deadline) {
+    count = await buttonCount();
+    if (count === expected) break;
+    await page.waitForTimeout(1000);
+  }
+  assert.equal(count, expected, `切换按钮上的未读数应从 ${before} 变成 ${expected}`);
 });
 
 test(acc.case('D-288', '团队导航收起后，左上角仍有只显示头像的切换按钮，能切回个人'), async () => {

@@ -218,7 +218,7 @@ describe('ModeSwitcher', () => {
     await waitFor(() => expect(where()).toBe('/team/s2/inbox'));
   });
 
-  it('the button counts unread in other spaces (9+), with a tooltip line per space', async () => {
+  it('the button counts unread in other spaces (11), with a tooltip line per space', async () => {
     const { container, rerender } = render(
       <MemoryRouter>
         <ModeSwitcher current="team:s1" state={state()} />
@@ -231,7 +231,7 @@ describe('ModeSwitcher', () => {
         <ModeSwitcher current="solo" state={state({ unread: { s1: 3, s2: 8 } })} />
       </MemoryRouter>,
     );
-    expect(trigger().textContent).toBe('switcher.solo9+');
+    expect(trigger().textContent).toBe('switcher.solo11');
     fireEvent.focus(trigger());
     expect((await screen.findByRole('tooltip')).textContent).toBe('switcher.unreadInSpace\nswitcher.unreadInSpace');
   });

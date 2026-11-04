@@ -109,13 +109,13 @@ export function ModeSwitcher({
               {compact ? (
                 otherUnread > 0 && (
                   <span className="absolute -right-1.5 -top-0.5 flex">
-                    <UnreadBadge count={otherUnread} max={9} className="h-[14px] min-w-[14px] px-1 text-10" />
+                    <UnreadBadge count={otherUnread} className="h-[14px] min-w-[14px] px-1 text-10" />
                   </span>
                 )
               ) : (
                 <>
                   <span className="min-w-0 flex-1 truncate text-left font-medium">{currentName}</span>
-                  <UnreadBadge count={otherUnread} max={9} />
+                  <UnreadBadge count={otherUnread} />
                   <ChevronDown size={13} className="shrink-0 text-muted-foreground" />
                 </>
               )}
