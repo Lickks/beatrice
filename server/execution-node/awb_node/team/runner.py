@@ -25,6 +25,7 @@ from awb_node.team import gc
 from awb_node.team.engines import (
     QUOTA_WINDOW_EXHAUSTED, EngineError, TurnRequest, TurnResult, make_turn, window_exhausted_error,
 )
+from awb_node.team.reply_images import encode_upload, inline_local_images
 
 log = logging.getLogger("awb.team.runner")
 
@@ -621,9 +622,24 @@ class RunExecution(threading.Thread):
                 self.runner.cp.post(f"/node/v1/runs/{self.run_id}/fail",
                                     {**body, "failure_reason": result.failure_reason, "error": result.error or ""})
             else:
-                self.runner.cp.post(f"/node/v1/runs/{self.run_id}/complete", {**body, "output": result.output})
+                # 正文里的本地图先换成团队附件：路径只在工作区里有效，团队里的人读不到
+                output = guarded("inline reply images", lambda: inline_local_images(
+                    result.output, root=Path(cwd), upload=self._upload_reply_image)) if cwd else None
+                self.runner.cp.post(f"/node/v1/runs/{self.run_id}/complete",
+                                    {**body, "output": result.output if output is None else output})
         except Exception:  # noqa: BLE001 - 报不上去：CP 会按节点没报判 runtime_recovery 重试
             log.exception("team run %s: final report failed", self.run_id)
+
+    def _upload_reply_image(self, name: str, data: bytes, ctype: str) -> str | None:
+        """经控制面团队工具传一张图，身份认这一轮的运行令牌；传不上去返回 None，正文里的路径原样保留。"""
+        try:
+            result = self.runner.cp.post("/node/v1/tool", {
+                "token": str(self.payload.get("run_token") or ""), "name": "attachment_upload",
+                "args": encode_upload(name, data, ctype)}, timeout=120)
+        except CPError:
+            log.exception("team run %s: upload reply image %s failed", self.run_id, name)
+            return None
+        return str(result.get("blob_id") or "") or None
 
 
 class _ControlSink:

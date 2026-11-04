@@ -24,6 +24,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -167,6 +168,36 @@ def prepare_upload(args: dict) -> dict:
     return out
 
 
+#: 评论正文里的本地图（``![名](相对路径)``）：工作目录里能读到的先传成附件，换成 ``attachment://``；其余原样
+LOCAL_IMAGE = re.compile(r"!\[([^\]\n]*)\]\(([^)\s]+)\)")
+SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+
+
+def inline_local_images(text: str) -> str:
+    def swap(match) -> str:
+        alt, src = match.group(1), match.group(2)
+        ctype = IMAGE_TYPES.get(os.path.splitext(src)[1].lower())
+        if SCHEME.match(src) or ctype is None:
+            return match.group(0)
+        try:
+            with open(os.path.abspath(src), "rb") as fh:
+                data = fh.read(MAX_FILE_BYTES + 1)
+        except OSError:
+            return match.group(0)
+        if len(data) > MAX_FILE_BYTES:
+            return match.group(0)
+        name = os.path.basename(src)
+        try:
+            blob = post("tool", {"name": "attachment_upload", "args": {
+                "filename": name, "content_base64": base64.b64encode(data).decode("ascii"), "content_type": ctype}})
+        except ToolError:
+            return match.group(0)
+        return f"![{alt}](attachment://{blob['blob_id']})" if blob.get("blob_id") else match.group(0)
+
+    return LOCAL_IMAGE.sub(swap, text)
+
+
 def save_download(args: dict, result):
     if not isinstance(result, dict) or "content_base64" not in result:
         return result
@@ -246,6 +277,8 @@ def call_tool(arguments: dict):
         args = prepare_upload(args)
         if name == "employee_avatar":
             args.pop("filename", None)  # 头像不收文件名
+    if name == "issue_comment_add" and isinstance(args.get("content"), str):
+        args = {**args, "content": inline_local_images(args["content"])}
     result = post("tool", {"name": name, "args": args})
     if name == "attachment_download":
         result = save_download(args, result)
