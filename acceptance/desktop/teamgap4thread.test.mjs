@@ -175,7 +175,7 @@ test(acc.case('D-1483', 'Ctrl+K 命令面板在任务详情里有「收起全部
   await openIssue(space, issue);
   await seen(card(replies[1]), '回复没显示');
 
-  const input = page.getByRole('combobox', { name: '输入命令或关键词搜索…' });
+  const input = page.getByRole('combobox', { name: '搜索，或输入要做的事…' });
   await page.keyboard.press('Control+K');
   await input.waitFor();
   await press(page.getByRole('option', { name: '收起全部评论', exact: true }));

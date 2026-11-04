@@ -20,8 +20,8 @@ vi.mock('@/hooks/useTheme', () => ({ useTheme: () => theme }));
 import { Settings } from 'lucide-react';
 
 import { teamQueryClient } from '../query/client';
-import { rememberIssue } from '../search/recentIssues';
-import { matchesRow, partitionResults, splitHighlight, TeamSearch } from '../search/TeamSearch';
+import { recentItems, rememberRecent } from '../search/recent';
+import { matchesRow, parseQuery, partitionResults, splitHighlight, splitKeys, TeamSearch } from '../search/TeamSearch';
 import { useTeamMe } from '../useTeamMe';
 
 const RESULT = {
@@ -110,6 +110,13 @@ describe('TeamSearch', () => {
     expect(selected()).toBe(4);
   });
 
+  it('快捷键显示形拆成键帽', () => {
+    expect(splitKeys('Ctrl+J')).toEqual(['Ctrl', 'J']);
+    expect(splitKeys('⌘⇧J')).toEqual(['⌘', '⇧', 'J']);
+    expect(splitKeys('C')).toEqual(['C']);
+    expect(splitKeys('+')).toEqual(['+']);
+  });
+
   it('splits the hit words for highlighting, whole query first then each word', () => {
     expect(splitHighlight('abc', ' ')).toEqual([{ text: 'abc', hit: false }]);
     expect(splitHighlight('Fix Login page', 'login')).toEqual([
@@ -144,13 +151,78 @@ describe('TeamSearch', () => {
     expect(theme.setTheme).toHaveBeenCalledWith('dark');
   });
 
-  it('with an empty query offers New issue and the recently viewed issues', async () => {
-    rememberIssue('s1', { id: 'i9', identifier: 'ACM-9', title: 'Seen before', status_category: 'started' });
+  it('空查询：「新建」组是新建任务和和数字员工对话（行尾带快捷键），「最近」混排任务、项目、数字员工、自动化并写类型', async () => {
+    rememberRecent('s1', { type: 'issue', id: 'i9', identifier: 'ACM-9', title: 'Seen before', status_category: 'started' });
+    rememberRecent('s1', { type: 'employee', id: 'e1', name: 'Old name', avatar: '' });
+    rememberRecent('s1', { type: 'employee', id: 'e2', name: 'Gone', avatar: '' });
+    rememberRecent('s1', { type: 'project', id: 'p1', title: 'Roadmap', icon: '🚀' });
+    rememberRecent('s1', { type: 'autopilot', id: 'a1', title: 'Nightly' });
+    api.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/employees?include_archived=true'))
+        return [{ id: 'e1', name: 'Eve', avatar: '', archived_at: null }, { id: 'e2', name: 'Gone', avatar: '', archived_at: '2026-01-01' }];
+      if (url.endsWith('/projects')) return [{ id: 'p1', title: 'Roadmap', icon: '🚀', status: 'planned' }];
+      if (url.endsWith('/autopilots')) return [{ id: 'a1', title: 'Nightly' }];
+      return [];
+    });
     await open();
-    expect(options()).toEqual(['search.commands.newIssue', 'ACM-9Seen before']);
+    expect(screen.getByText('search.groups.new')).toBeTruthy();
+    // 员工换成最新的名字，归档的不列
+    await waitFor(() => expect(options()).toEqual([
+      'search.commands.newIssueC',
+      'search.commands.chatCtrlJ',
+      'Nightlysearch.types.autopilot',
+      '🚀Roadmapsearch.types.project',
+      'Evesearch.types.employee',
+      'ACM-9Seen beforesearch.types.issue',
+    ]));
     fireEvent.click(screen.getByText('Seen before'));
     expect(nav).toHaveBeenCalledWith('/team/s1/issues/i9');
     expect(api.get).not.toHaveBeenCalledWith(expect.stringContaining('/search?'));
+  });
+
+  it('只记任务时存下的最近记录第一次读到就搬过来', () => {
+    localStorage.setItem('team.recentIssues.s1', JSON.stringify([{ id: 'i9', identifier: 'ACM-9', title: 'Seen before' }]));
+    expect(recentItems('s1')).toEqual([{ type: 'issue', id: 'i9', identifier: 'ACM-9', title: 'Seen before' }]);
+    expect(localStorage.getItem('team.recentIssues.s1')).toBeNull();
+    expect(recentItems('s1')).toHaveLength(1);
+  });
+
+  it('范围前缀：> 只列页面和命令，@ 只列成员、数字员工和小队，# 只搜任务；都不带前缀问服务端', async () => {
+    api.get.mockImplementation(async (url: string) => {
+      if (url.includes('/search?')) return RESULT;
+      if (url.endsWith('/members')) return [{ user_id: 'u1', display_name: 'Login Lee', username: 'lee', role: 'member', kind: 'human' }];
+      if (url.endsWith('/employees?include_archived=true')) return [{ id: 'e1', name: 'Login bot', avatar: '', archived_at: null }];
+      if (url.endsWith('/squads')) return [{ id: 'q1', name: 'Login squad' }];
+      return [];
+    });
+    expect(parseQuery('  #login ')).toEqual({ scope: 'issues', text: 'login' });
+    expect(parseQuery('a#b')).toEqual({ scope: null, text: 'a#b' });
+    const input = await open();
+    fireEvent.change(input, { target: { value: '>sett' } });
+    await screen.findByRole('option', { name: /nav.settings/ });
+    expect(options()).toEqual(['nav.settings']);
+
+    fireEvent.change(input, { target: { value: '@login' } });
+    await screen.findByRole('option', { name: /Login squad/ });
+    await screen.findByRole('option', { name: /Login Lee/ });
+    expect(options()).toEqual(['LLogin Lee', 'Login bot', 'Login squad']); // 成员行前的 L 是头像首字
+    expect(['search.groups.members', 'search.groups.employees', 'search.groups.squads'].every((g) => screen.getByText(g))).toBe(true);
+
+    fireEvent.change(input, { target: { value: '#login' } });
+    await screen.findByRole('option', { name: /the login page/ });
+    expect(options()).toEqual(['ACM-2login newthe login page', 'ACM-1login old', 'ACM-3login dup']);
+    expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/search?q=login');
+    expect(api.get).not.toHaveBeenCalledWith('/team/v1/spaces/s1/search?q=%40login');
+
+    fireEvent.change(input, { target: { value: '@' } });
+    await screen.findByText('search.typeToFindPeople');
+  });
+
+  it('底栏常驻按键提示，输入框右侧有 Esc 键帽', async () => {
+    await open();
+    for (const text of ['search.footer.navigate', 'search.footer.select', 'search.footer.openInWindow', 'search.footer.commands', 'search.footer.issues', 'search.footer.people'])
+      expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.getByText('Esc').tagName).toBe('KBD');
   });
 
   it('服务端结果回来前，先在任务目录和项目列表上按编号 / 标题秒出；回来后描述、评论命中接在下面', async () => {
@@ -208,7 +280,7 @@ describe('TeamSearch', () => {
   });
 
   it('在任务详情里命令面板有「复制任务链接」：复制的是任务提及，粘贴进评论会变成任务卡片', async () => {
-    rememberIssue('s1', { id: 'i9', identifier: 'ACM-9', title: 'Seen before', status_category: 'started' });
+    rememberRecent('s1', { type: 'issue', id: 'i9', identifier: 'ACM-9', title: 'Seen before', status_category: 'started' });
     const writeText = vi.fn(async () => {});
     Object.assign(navigator, { clipboard: { writeText } });
     render(<MemoryRouter initialEntries={['/team/s1/issues/i9']}><TeamSearch spaceId="s1" pages={PAGES} /></MemoryRouter>);

@@ -99,7 +99,7 @@ test(acc.case('D-242', 'Ctrl+K 搜索：项目、任务、已取消依次列出�
   await go(page, `#/team/${space.id}/issues`);
   await page.getByRole('button', { name: /^搜索/ }).waitFor();
   await page.keyboard.press('Control+K');
-  const input = page.getByRole('combobox', { name: '输入命令或关键词搜索…' });
+  const input = page.getByRole('combobox', { name: '搜索，或输入要做的事…' });
   await input.fill(word);
   const options = page.getByRole('option');
   await until(async () => (await options.count()) === 4, '搜索结果不是 1 个项目 + 3 个任务');
@@ -124,7 +124,7 @@ test(acc.case('D-250', 'Ctrl+K 命令面板：空查询列出新建任务和最�
   const title = page.getByRole('textbox', { name: '标题', exact: true });
   await until(async () => (await title.inputValue().catch(() => '')) === seen.title, '没打开刚建的任务');
   await page.keyboard.press('Control+K');
-  const input = page.getByRole('combobox', { name: '输入命令或关键词搜索…' });
+  const input = page.getByRole('combobox', { name: '搜索，或输入要做的事…' });
   await input.waitFor();
   const options = page.getByRole('option');
   await until(async () => (await options.count()) >= 2, '空查询时没有命令和最近看过的任务');
@@ -160,7 +160,7 @@ test(acc.case('D-1282', 'Ctrl+K 搜索：任务描述里命中的词在结果里
   await go(page, `#/team/${space.id}/issues`);
   await page.getByRole('button', { name: /^搜索/ }).waitFor();
   await page.keyboard.press('Control+K');
-  await page.getByRole('combobox', { name: '输入命令或关键词搜索…' }).fill(word);
+  await page.getByRole('combobox', { name: '搜索，或输入要做的事…' }).fill(word);
   const row = page.getByRole('option', { name: new RegExp(issue.identifier) });
   await row.waitFor();
   const marks = row.locator('mark');
@@ -181,7 +181,7 @@ test(acc.case('D-2006', 'Ctrl+K：项目行带项目图标，经接口改名后�
 
   await go(page, `#/team/${space.id}/issues`);
   await page.getByRole('button', { name: /^搜索/ }).waitFor();
-  const input = page.getByRole('combobox', { name: '输入命令或关键词搜索…' });
+  const input = page.getByRole('combobox', { name: '搜索，或输入要做的事…' });
   await page.keyboard.press('Control+K');
   await input.fill(word);
   await page.getByRole('option', { name: new RegExp(issue.identifier) }).waitFor();

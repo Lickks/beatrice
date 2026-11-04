@@ -80,11 +80,11 @@
   },
   "search": {
     "trigger": "検索",
-    "placeholder": "コマンドを入力するか検索…",
+    "placeholder": "検索、またはやりたいことを入力…",
     "empty": "結果がありません",
     "failed": "検索に失敗しました。しばらくしてからもう一度お試しください",
-    "typeToSearch": "タスクとプロジェクトを検索するには入力してください",
     "groups": {
+      "new": "新規",
       "pages": "ページ",
       "commands": "コマンド",
       "members": "メンバー",
@@ -92,7 +92,10 @@
       "projects": "プロジェクト",
       "issues": "タスク",
       "cancelled": "キャンセル済み",
-      "recent": "最近"
+      "recent": "最近",
+      "employees": "デジタル社員",
+      "squads": "スクワッド",
+      "autopilots": "自動化"
     },
     "commands": {
       "newIssue": "新しいタスク",
@@ -104,10 +107,27 @@
       "dark": "ダークテーマに切り替え",
       "system": "システムテーマを使用",
       "currentTheme": "現在のテーマ",
-      "copyLink": "Issue リンクをコピー"
+      "copyLink": "Issue リンクをコピー",
+      "chat": "デジタル社員と話す"
     },
     "copied": "{{identifier}} をコピーしました",
-    "linkCopied": "Issue リンクをコピーしました。コメントや説明に貼り付けると Issue カードになります。"
+    "linkCopied": "Issue リンクをコピーしました。コメントや説明に貼り付けると Issue カードになります。",
+    "typeToFindIssue": "キーワードを入力してタスクを検索",
+    "typeToFindPeople": "キーワードを入力してメンバーとデジタル社員を検索",
+    "types": {
+      "issue": "タスク",
+      "project": "プロジェクト",
+      "employee": "デジタル社員",
+      "autopilot": "自動化"
+    },
+    "footer": {
+      "navigate": "選択",
+      "select": "実行",
+      "openInWindow": "新しいウィンドウで開く",
+      "commands": "コマンド",
+      "issues": "タスク",
+      "people": "メンバーとデジタル社員"
+    }
   },
   "list": {
     "filter": "フィルター",

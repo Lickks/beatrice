@@ -16,7 +16,7 @@ import { teamApi } from '../../api';
 import { movePicker } from '../../components/pickerKeys';
 import type { CommentEditorHandle, ComposerTrigger } from '../../comments/CommentEditor';
 import { ProjectIcon } from '../../projects/pickers';
-import { recentIssues } from '../../search/recentIssues';
+import { recentIssues } from '../../search/recent';
 import { useIssueCatalog } from '../catalog';
 import { StatusIcon } from '../icons';
 import { mentionMarkdown, mentionText } from '../mentions';
@@ -52,7 +52,7 @@ export function useMentionPicker({ spaceId, issueId, placement = 'above' }: { sp
       return;
     }
     if (!mention.query) {
-      setIssueHits(recentIssues(spaceId) as TeamIssue[]);
+      setIssueHits(recentIssues(spaceId).map(({ type: _type, ...issue }) => issue) as TeamIssue[]);
       setHitsFor('');
       return;
     }

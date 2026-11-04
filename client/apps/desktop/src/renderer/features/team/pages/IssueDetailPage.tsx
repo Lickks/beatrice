@@ -75,7 +75,7 @@ import type { TeamComment, TeamIssue } from '../issues/types';
 import { promptsUnblock } from '../issues/unblock';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { QuickActionsSection } from '../quick-actions/QuickActionsSection';
-import { rememberIssue } from '../search/recentIssues';
+import { rememberRecent } from '../search/recent';
 import { PullRequestsSection } from '../vcs/PullRequestsSection';
 import { WakeupHeaderChip } from '../wakeups/WakeupHeaderChip';
 import { WAKEUPS_SECTION_ID, WakeupsSection } from '../wakeups/WakeupsSection';
@@ -342,7 +342,8 @@ export function IssueDetailBody({
   );
 
   useEffect(() => {
-    if (issue) rememberIssue(spaceId, issue);
+    if (issue)
+      rememberRecent(spaceId, { type: 'issue', id: issue.id, identifier: issue.identifier, title: issue.title, status_category: issue.status_category });
   }, [spaceId, issue?.id, issue?.title, issue?.status_category]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 任务还没取回来 / 不存在：只给「任务」一级，能点回列表

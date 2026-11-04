@@ -80,11 +80,11 @@
   },
   "search": {
     "trigger": "搜尋",
-    "placeholder": "輸入命令或關鍵字搜尋…",
+    "placeholder": "搜尋，或輸入要做的事…",
     "empty": "沒有找到結果",
     "failed": "搜尋失敗，請稍後再試",
-    "typeToSearch": "輸入關鍵字搜尋任務和專案",
     "groups": {
+      "new": "新建",
       "pages": "頁面",
       "commands": "命令",
       "members": "成員",
@@ -92,7 +92,10 @@
       "projects": "專案",
       "issues": "任務",
       "cancelled": "已取消",
-      "recent": "最近"
+      "recent": "最近",
+      "employees": "數位員工",
+      "squads": "小隊",
+      "autopilots": "自動化"
     },
     "commands": {
       "newIssue": "新增任務",
@@ -104,10 +107,27 @@
       "dark": "切換到深色主題",
       "system": "跟隨系統主題",
       "currentTheme": "目前主題",
-      "copyLink": "複製任務連結"
+      "copyLink": "複製任務連結",
+      "chat": "和數位員工對話"
     },
     "copied": "已複製 {{identifier}}",
-    "linkCopied": "已複製任務連結，貼到評論或描述裡會變成任務卡片"
+    "linkCopied": "已複製任務連結，貼到評論或描述裡會變成任務卡片",
+    "typeToFindIssue": "輸入關鍵字查找任務",
+    "typeToFindPeople": "輸入關鍵字查找成員和數位員工",
+    "types": {
+      "issue": "任務",
+      "project": "專案",
+      "employee": "數位員工",
+      "autopilot": "自動化"
+    },
+    "footer": {
+      "navigate": "選擇",
+      "select": "執行",
+      "openInWindow": "在新視窗開啟",
+      "commands": "命令",
+      "issues": "任務",
+      "people": "人和數位員工"
+    }
   },
   "list": {
     "filter": "篩選",

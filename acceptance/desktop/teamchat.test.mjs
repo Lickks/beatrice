@@ -15,6 +15,7 @@
 // D-1980 浮动面板 / 「问员工」头部的历史对话下拉（切换、记住、归档后切到相邻的）。
 // D-1520 搜索面板 ↑↓ 列表跟着滚；D-1521 对话行悬停置顶 / 归档图标；D-1522 归档当前对话后跳到相邻的；D-1523 点开场建议后聚焦输入框；D-1524 删除对话行内确认。
 // D-1998 新对话空白页员工头像外面没有框。
+// D-2011 命令面板的键帽、底栏、「新建」组、混排的「最近」、@ / # 前缀和「和数字员工对话」。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -873,7 +874,7 @@ test(acc.case('D-1520', '搜索面板：连按 ↓ / ↑，高亮的那一行始
   await go(page, `#/team/${space.id}/issues`);
   await page.getByRole('button', { name: /^搜索/ }).waitFor();
   await page.keyboard.press('Control+K');
-  const box = page.getByRole('combobox', { name: '输入命令或关键词搜索…' });
+  const box = page.getByRole('combobox', { name: '搜索，或输入要做的事…' });
   await box.fill(word);
   const options = page.getByRole('option');
   await until(async () => (await options.count()) >= 20, '搜索结果不够多，撑不满列表');
@@ -1116,4 +1117,46 @@ test(acc.case('D-1998', '新对话空白页：员工头像外面没有框'), asy
     return hit;
   });
   assert.deepEqual(framed, [], `员工头像外面还有框：${framed.join(' | ')}`);
+});
+
+test(acc.case('D-2011', '命令面板：Esc 键帽和底栏提示，空查询的「新建」组带快捷键、「最近」混排项目和数字员工并写类型，@ / # 前缀限定范围，「和数字员工对话」打开右下角对话'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj'), icon: '🚀' } });
+  await go(page, `#/team/${space.id}/employees/${emp.id}`);
+  await page.getByText(emp.name, { exact: true }).first().waitFor();
+  await go(page, `#/team/${space.id}/projects/${project.id}`);
+  await page.getByText(project.title, { exact: true }).first().waitFor();
+
+  await go(page, `#/team/${space.id}/issues`);
+  await page.getByRole('button', { name: /^搜索/ }).waitFor();
+  await page.keyboard.press('Control+K');
+  const dialog = page.getByRole('dialog');
+  const box = page.getByRole('combobox', { name: '搜索，或输入要做的事…' });
+  await box.waitFor();
+  assert.equal(await dialog.locator('kbd', { hasText: /^Esc$/ }).count(), 1, '输入框右侧没有 Esc 键帽');
+  for (const hint of ['选择', '执行', '在新窗口打开', '命令', '任务', '人和数字员工'])
+    assert.ok(await dialog.getByText(hint, { exact: true }).count(), `底栏没有「${hint}」`);
+
+  const options = page.getByRole('option');
+  await until(async () => (await options.count()) >= 4, '空查询时「新建」两行 + 「最近」两行没列全');
+  const texts = (await options.allInnerTexts()).map((x) => x.replace(/\s+/g, ''));
+  assert.ok(texts[0].startsWith('新建任务') && texts[0].endsWith('C'), `第一行不是带 C 的「新建任务」：${texts}`);
+  assert.ok(texts[1].startsWith('和数字员工对话') && texts[1].endsWith('CtrlJ'), `第二行不是带 Ctrl J 的「和数字员工对话」：${texts}`);
+  assert.ok(texts[2].includes(project.title) && texts[2].endsWith('项目'), `最近第一条不是刚看的项目：${texts}`);
+  assert.ok(texts[3].includes(emp.name) && texts[3].endsWith('数字员工'), `最近第二条不是刚看的数字员工：${texts}`);
+  await dialog.getByText('新建', { exact: true }).waitFor();
+
+  await box.fill(`@${emp.name}`);
+  await until(async () => (await options.count()) === 1 && (await options.first().innerText()).includes(emp.name), '@员工名 没有只剩这名员工');
+  await box.fill(`#${project.title}`);
+  await dialog.getByText('没有找到结果', { exact: true }).waitFor();
+  await box.fill(project.title);
+  await page.getByRole('option', { name: new RegExp(project.title) }).waitFor();
+
+  await box.fill('');
+  await press(page.getByRole('option', { name: /^和数字员工对话/ }));
+  await box.waitFor({ state: 'detached' });
+  await floatPanel().waitFor();
+  await page.keyboard.press('Control+J');
+  await floatPanel().waitFor({ state: 'detached' });
 });

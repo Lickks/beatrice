@@ -53,6 +53,7 @@ import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPick
 import { ProjectDescription } from '../projects/ProjectDescription';
 import { ProjectMenu } from '../projects/ProjectMenu';
 import { ResourcesSection } from '../projects/ResourcesSection';
+import { rememberRecent } from '../search/recent';
 import { ProjectWorkflowRow } from '../workflows/ProjectWorkflowRow';
 
 const NO_RESOURCES: TeamProjectResource[] = [];
@@ -218,6 +219,9 @@ export function ProjectDetailPage() {
   const failedRuns = useFailedRuns(spaceId);
   const detail = useQuery(projectDetailOptions(spaceId, projectId), teamQueryClient);
   const project = detail.data ?? null;
+  useEffect(() => {
+    if (project) rememberRecent(spaceId, { type: 'project', id: project.id, title: project.title, icon: project.icon });
+  }, [spaceId, project?.id, project?.title, project?.icon]); // eslint-disable-line react-hooks/exhaustive-deps
   const resources = useQuery(projectResourcesOptions(spaceId, projectId), teamQueryClient).data ?? NO_RESOURCES;
   const issues = useQuery(projectIssuesOptions(spaceId, projectId), teamQueryClient).data ?? NO_ISSUES;
   const failure = detail.error ? decodeTeamError(detail.error) : null;

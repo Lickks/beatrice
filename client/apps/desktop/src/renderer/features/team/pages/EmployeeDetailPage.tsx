@@ -47,6 +47,7 @@ import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { EmployeeMcpTab } from '../mcp/EmployeeMcpTab';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { rememberRecent } from '../search/recent';
 import { EmployeeSkillsTab } from '../skills/EmployeeSkillsTab';
 import { EmployeeUsageCard } from '../usage/EmployeeUsageCard';
 
@@ -121,6 +122,9 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const detail = useQuery(employeeDetailOptions(spaceId, employeeId), teamQueryClient);
   const runsQuery = useQuery(employeeRunsOptions(spaceId, employeeId), teamQueryClient);
   const employee = detail.data ?? null;
+  useEffect(() => {
+    if (employee) rememberRecent(spaceId, { type: 'employee', id: employee.id, name: employee.name, avatar: employee.avatar });
+  }, [spaceId, employee?.id, employee?.name, employee?.avatar]); // eslint-disable-line react-hooks/exhaustive-deps
   const runs = runsQuery.data ?? NO_RUNS;
   const runsLoaded = !runsQuery.isPending;
   // 已经有数据时（事件触发的重取失败）不换页，只在首次取不到时整页提示；404「不存在」、403「无权查看」

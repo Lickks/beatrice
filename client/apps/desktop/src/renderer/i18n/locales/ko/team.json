@@ -80,11 +80,11 @@
   },
   "search": {
     "trigger": "검색",
-    "placeholder": "명령을 입력하거나 검색…",
+    "placeholder": "검색하거나 할 일을 입력하세요…",
     "empty": "결과 없음",
     "failed": "검색에 실패했습니다. 잠시 후 다시 시도해 주세요",
-    "typeToSearch": "이슈와 프로젝트를 검색하려면 입력하세요",
     "groups": {
+      "new": "새로 만들기",
       "pages": "페이지",
       "commands": "명령",
       "members": "멤버",
@@ -92,7 +92,10 @@
       "projects": "프로젝트",
       "issues": "이슈",
       "cancelled": "취소됨",
-      "recent": "최근"
+      "recent": "최근",
+      "employees": "디지털 직원",
+      "squads": "스쿼드",
+      "autopilots": "자동화"
     },
     "commands": {
       "newIssue": "새 이슈",
@@ -104,10 +107,27 @@
       "dark": "다크 테마로 전환",
       "system": "시스템 테마 사용",
       "currentTheme": "현재 테마",
-      "copyLink": "이슈 링크 복사"
+      "copyLink": "이슈 링크 복사",
+      "chat": "디지털 직원과 대화"
     },
     "copied": "{{identifier}} 복사됨",
-    "linkCopied": "이슈 링크를 복사했습니다. 댓글이나 설명에 붙여넣으면 이슈 카드가 됩니다."
+    "linkCopied": "이슈 링크를 복사했습니다. 댓글이나 설명에 붙여넣으면 이슈 카드가 됩니다.",
+    "typeToFindIssue": "키워드를 입력해 이슈 찾기",
+    "typeToFindPeople": "키워드를 입력해 멤버와 디지털 직원 찾기",
+    "types": {
+      "issue": "이슈",
+      "project": "프로젝트",
+      "employee": "디지털 직원",
+      "autopilot": "자동화"
+    },
+    "footer": {
+      "navigate": "선택",
+      "select": "실행",
+      "openInWindow": "새 창에서 열기",
+      "commands": "명령",
+      "issues": "이슈",
+      "people": "멤버와 디지털 직원"
+    }
   },
   "list": {
     "filter": "필터",

@@ -80,11 +80,11 @@
   },
   "search": {
     "trigger": "搜索",
-    "placeholder": "输入命令或关键词搜索…",
+    "placeholder": "搜索，或输入要做的事…",
     "empty": "没有找到结果",
     "failed": "搜索失败，请稍后再试",
-    "typeToSearch": "输入关键词搜索任务和项目",
     "groups": {
+      "new": "新建",
       "pages": "页面",
       "commands": "命令",
       "members": "成员",
@@ -92,7 +92,10 @@
       "projects": "项目",
       "issues": "任务",
       "cancelled": "已取消",
-      "recent": "最近"
+      "recent": "最近",
+      "employees": "数字员工",
+      "squads": "小队",
+      "autopilots": "自动化"
     },
     "commands": {
       "newIssue": "新建任务",
@@ -104,10 +107,27 @@
       "dark": "切换到深色主题",
       "system": "跟随系统主题",
       "currentTheme": "当前主题",
-      "copyLink": "复制任务链接"
+      "copyLink": "复制任务链接",
+      "chat": "和数字员工对话"
     },
     "copied": "已复制 {{identifier}}",
-    "linkCopied": "已复制任务链接，粘贴到评论或描述里会变成任务卡片"
+    "linkCopied": "已复制任务链接，粘贴到评论或描述里会变成任务卡片",
+    "typeToFindIssue": "输入关键词查找任务",
+    "typeToFindPeople": "输入关键词查找成员和数字员工",
+    "types": {
+      "issue": "任务",
+      "project": "项目",
+      "employee": "数字员工",
+      "autopilot": "自动化"
+    },
+    "footer": {
+      "navigate": "选择",
+      "select": "执行",
+      "openInWindow": "在新窗口打开",
+      "commands": "命令",
+      "issues": "任务",
+      "people": "人和数字员工"
+    }
   },
   "list": {
     "filter": "筛选",

@@ -74,6 +74,7 @@ import type { SpaceMember } from '../employees/types';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import type { TeamRun } from '../issues/types';
 import { TeamMarkdown } from '../issues/mentions';
+import { rememberRecent } from '../search/recent';
 import { useSpace } from '../spaces/useSpace';
 import { useEmployees } from '../squads/squadData';
 import { useNarrowWindow } from '../useNarrowWindow';
@@ -212,6 +213,9 @@ export function AutopilotDetailPage() {
   const query = useQuery(autopilotDetailOptions(spaceId, autopilotId), teamQueryClient);
   const runsQuery = useQuery(autopilotRunsOptions(spaceId, autopilotId), teamQueryClient);
   const ap: Autopilot | null = query.data ?? null;
+  useEffect(() => {
+    if (ap) rememberRecent(spaceId, { type: 'autopilot', id: ap.id, title: ap.title });
+  }, [spaceId, ap?.id, ap?.title]); // eslint-disable-line react-hooks/exhaustive-deps
   const runs = runsQuery.data ?? NO_RUNS;
   const errorStatus = query.error ? decodeTeamError(query.error).status : 0;
   /** 404 / 403：没有这条自动化或没权限 */

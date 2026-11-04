@@ -235,7 +235,7 @@ test(acc.case('D-1764', 'acc- 任务评论框输入 @acc-emp 列出两个数字�
     await page.keyboard.press(key);
     assert.equal(await activeIndex(), want, `${key} 之后高亮不在第 ${want + 1} 项`);
   }
-  assert.equal(await page.getByRole('combobox', { name: '输入命令或关键词搜索…' }).count(), 0, '候选列表开着时 Ctrl+K 不该弹出命令面板');
+  assert.equal(await page.getByRole('combobox', { name: '搜索，或输入要做的事…' }).count(), 0, '候选列表开着时 Ctrl+K 不该弹出命令面板');
 
   await page.keyboard.press('Control+N');
   const picked = (await options.nth(1).innerText()).split('\n')[0].trim();
@@ -251,7 +251,7 @@ test(acc.case('D-1765', 'acc- 命令面板里搜 3 个同名前缀的任务：Ct
   await go(page, `#/team/${space.id}/issues`);
   await page.getByRole('button', { name: /^搜索/ }).waitFor();
   await page.keyboard.press('Control+K');
-  const box = page.getByRole('combobox', { name: '输入命令或关键词搜索…' });
+  const box = page.getByRole('combobox', { name: '搜索，或输入要做的事…' });
   await box.fill(word);
   const options = page.getByRole('option');
   await until(async () => (await options.count()) === 3, '搜索结果不是 3 个任务');
@@ -278,7 +278,7 @@ test(acc.case('D-1766', 'acc- 打开任务详情后 Ctrl+K，搜「复制」→ 
   const title = page.getByRole('textbox', { name: '标题', exact: true });
   await until(async () => (await title.inputValue().catch(() => '')) === target.title, '没打开目标任务');
   await page.keyboard.press('Control+K');
-  const box = page.getByRole('combobox', { name: '输入命令或关键词搜索…' });
+  const box = page.getByRole('combobox', { name: '搜索，或输入要做的事…' });
   await box.fill('复制');
   const command = page.getByRole('option', { name: '复制任务链接', exact: true });
   await seen(command, '命令面板里没有「复制任务链接」');
