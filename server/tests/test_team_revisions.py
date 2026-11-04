@@ -198,3 +198,46 @@ def test_permissions_and_paging() -> None:
     assert not rest["has_more"] and rest["next_cursor"] is None
     assert [r["new"] for r in page["revisions"] + rest["revisions"]] == ["space", "v4", "v3", "v2", "v1", "v0"]
     assert e.req("GET", f"{path}/revisions?before=nope", e.bob).status_code == 400
+
+
+def test_avatar_change_is_recorded_as_fingerprint_only() -> None:
+    e = Env()
+    path = f"/team/v1/employees/{e.emp}"
+    first, second = "data:image/png;base64," + "A" * 4000, "data:image/png;base64," + "B" * 4000
+    e.ok("PATCH", path, e.alice, {"avatar": first})
+    e.ok("PATCH", path, e.alice, {"avatar": first})  # 原样再存：不记
+    e.ok("PATCH", path, e.alice, {"avatar": second})
+    rows = [r for r in e.revs() if r["field"] == "avatar"]
+    assert len(rows) == 2, rows
+    assert rows[0]["old"] != rows[0]["new"] and rows[0]["old"] and rows[0]["new"]
+    blob = json.dumps(rows) + json.dumps([ev for ev in e.h.events_for(e.alice) if ev["type"] == "employee_revision:created"])
+    assert "AAAA" not in blob and "BBBB" not in blob and "base64" not in blob
+
+
+def test_library_mcp_changes_are_recorded_by_name_without_config() -> None:
+    e = Env()
+    emp = f"/team/v1/employees/{e.emp}"
+    srv = e.ok("POST", f"/team/v1/spaces/{e.space}/mcp-servers", e.alice,
+               {"name": "gitlab-mcp", "config": {"command": "x", "env": {"T": MCP_SECRET}}})
+    e.ok("POST", f"{emp}/mcp-servers", e.alice, {"server_id": srv["id"]})
+    e.ok("POST", f"{emp}/mcp-servers", e.alice, {"server_id": srv["id"]})  # 已挂着：不记
+    e.ok("PUT", f"{emp}/mcp-servers/{srv['id']}/enabled", e.alice, {"enabled": False})
+    e.ok("DELETE", f"{emp}/mcp-servers/{srv['id']}", e.alice)
+    rows = [r for r in e.revs() if r["field"] == "mcp_library"]
+    assert [r["new"] for r in rows] == [[], [{"name": "gitlab-mcp", "enabled": False}],
+                                        [{"name": "gitlab-mcp", "enabled": True}]], rows
+    assert all(r["actor_type"] == "member" and r["actor_id"] == e.alice["id"] for r in rows)
+    assert MCP_SECRET not in json.dumps(rows)
+
+
+def test_library_delete_records_every_holder() -> None:
+    e = Env()
+    other = e.employee("Frank")
+    srv = e.ok("POST", f"/team/v1/spaces/{e.space}/mcp-servers", e.alice,
+               {"name": "shared-mcp", "config": {"command": "x"}})
+    for emp in (e.emp, other):
+        e.ok("POST", f"/team/v1/employees/{emp}/mcp-servers", e.alice, {"server_id": srv["id"]})
+    e.ok("DELETE", f"/team/v1/spaces/{e.space}/mcp-servers/{srv['id']}", e.alice)
+    for emp in (e.emp, other):
+        last = [r for r in e.revs(emp) if r["field"] == "mcp_library"][0]
+        assert last["new"] == [] and last["old"] == [{"name": "shared-mcp", "enabled": True}], last

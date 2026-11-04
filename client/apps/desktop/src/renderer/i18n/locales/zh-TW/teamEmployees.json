@@ -355,6 +355,8 @@
       "allow_manage_employees": "允許管理員工",
       "max_concurrent": "並發上限",
       "mcp_config": "MCP",
+      "mcp_library": "MCP 庫",
+      "avatar": "頭像",
       "access": "誰能用",
       "access_members": "指定成員名單",
       "owner": "擁有者",

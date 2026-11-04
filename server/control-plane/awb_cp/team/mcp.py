@@ -29,7 +29,9 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
+from awb_cp.team import revisions
 from awb_cp.team.core import (
+    ACTOR_MEMBER,
     TeamConflict,
     TeamContext,
     TeamError,
@@ -226,8 +228,15 @@ def update_library(session: Session, space_id: str, user_id: str, server_ref: st
 def delete_library(session: Session, space_id: str, user_id: str, server_ref: str) -> dict[str, Any]:
     require_admin(session, space_id, user_id)
     row = resolve_server(session, space_id, server_ref)
+    holders = list(session.scalars(select(tm.TeamEmployeeMcpServer.employee_id)
+                                   .where(tm.TeamEmployeeMcpServer.server_id == row.id)))
+    befores = {eid: library_snapshot(session, eid) for eid in holders}
     session.execute(delete(tm.TeamEmployeeMcpServer).where(tm.TeamEmployeeMcpServer.server_id == row.id))
     session.delete(row)
+    session.flush()
+    for eid in holders:
+        if (emp := session.get(tm.TeamEmployee, eid)) is not None:
+            _record_library(session, emp, befores[eid], user_id)
     return {"deleted": True}
 
 
@@ -238,16 +247,33 @@ def list_assigned(session: Session, employee_id: str, user_id: str) -> list[dict
     return _assigned(session, employee_id)
 
 
+def library_snapshot(session: Session, employee_id: str) -> list[dict[str, Any]]:
+    """数字员工挂着的库条目（名称 + 启停），给改动记录用：只有名称，没有配置。"""
+    rows = session.execute(
+        select(tm.TeamMcpServer.name, tm.TeamEmployeeMcpServer.enabled)
+        .join(tm.TeamEmployeeMcpServer, tm.TeamEmployeeMcpServer.server_id == tm.TeamMcpServer.id)
+        .where(tm.TeamEmployeeMcpServer.employee_id == employee_id)).all()
+    return sorted(({"name": name, "enabled": bool(enabled)} for name, enabled in rows), key=lambda v: v["name"])
+
+
+def _record_library(session: Session, emp: tm.TeamEmployee, before: list[dict[str, Any]], user_id: str) -> None:
+    """改动记录 ``mcp_library``：挂载 / 启停 / 解除前后各一份，没变就不记（``revisions.record`` 自己判）。"""
+    revisions.record(session, emp, actor_type=ACTOR_MEMBER, actor_id=user_id,
+                     changes={"mcp_library": (before, library_snapshot(session, emp.user_id))})
+
+
 def assign(session: Session, employee_id: str, user_id: str, server_ref: str) -> list[dict[str, Any]]:
     from awb_cp.team.employees import _managed as managed_employee
 
     emp = managed_employee(session, employee_id, user_id)
     # 只认本空间的库条目，别的空间的 id 一律当不存在
     server = resolve_server(session, emp.space_id, server_ref)
+    before = library_snapshot(session, emp.user_id)
     if session.get(tm.TeamEmployeeMcpServer, (emp.user_id, server.id)) is None:
         session.add(tm.TeamEmployeeMcpServer(employee_id=emp.user_id, server_id=server.id, enabled=True,
                                               created_at=iso()))
         session.flush()
+    _record_library(session, emp, before, user_id)
     return _assigned(session, emp.user_id)
 
 
@@ -263,15 +289,25 @@ def _binding(session: Session, employee_id: str, server_ref: str, user_id: str) 
 
 def set_assignment_enabled(session: Session, employee_id: str, user_id: str, server_ref: str,
                            enabled: bool) -> list[dict[str, Any]]:
+    from awb_cp.team.employees import _managed as managed_employee
+
+    emp = managed_employee(session, employee_id, user_id)
+    before = library_snapshot(session, emp.user_id)
     link = _binding(session, employee_id, server_ref, user_id)
     link.enabled = enabled
     session.flush()
+    _record_library(session, emp, before, user_id)
     return _assigned(session, employee_id)
 
 
 def unassign(session: Session, employee_id: str, user_id: str, server_ref: str) -> list[dict[str, Any]]:
+    from awb_cp.team.employees import _managed as managed_employee
+
+    emp = managed_employee(session, employee_id, user_id)
+    before = library_snapshot(session, emp.user_id)
     session.delete(_binding(session, employee_id, server_ref, user_id))
     session.flush()
+    _record_library(session, emp, before, user_id)
     return _assigned(session, employee_id)
 
 

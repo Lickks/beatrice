@@ -3,9 +3,9 @@
 - ``GET /team/v1/employees/{id}/revisions?limit=&before=``  能看见该员工的成员可看；新→旧，
   ``{revisions, has_more, next_cursor}``（``before`` 传上一页的 ``next_cursor``）
 
-写入方（``employees.py``、``skills.py``、工具 ``employee_update``）调 :func:`record` / :func:`record_env_read`，
+写入方（``employees.py``、``skills.py``、``mcp.py``、工具 ``employee_update``）调 :func:`record` / :func:`record_env_read`，
 也经 ``ctx.services["revisions"]`` 暴露。值没变不记。环境变量和 MCP 配置只记键名和每个键加了 / 删了 / 改了，
-绝不落值（MCP 的 env / headers / args 都在值里）。
+绝不落值（MCP 的 env / headers / args 都在值里）。头像只记指纹（:func:`avatar_digest`），换没换看得出，图不落库。
 """
 
 from __future__ import annotations
@@ -27,10 +27,11 @@ from awb_cp.team.core import (
     new_id,
     ok,
     publish,
+    sha256_hex,
     user_dependency,
 )
 
-#: 配置字段 → team_employees 列（头像不记：可能是很大的 data URI，也不算行为配置）
+#: 配置字段 → team_employees 列。头像不在这里，见 :func:`snapshot`（只记指纹）
 COLUMNS = {
     "name": "name",
     "description": "description",
@@ -56,11 +57,17 @@ USER_FIELDS = frozenset({"owner", "access_members"})
 PAGE_DEFAULT, PAGE_MAX = 50, 200
 
 
+def avatar_digest(avatar: str | None) -> str | None:
+    """头像的指纹（前 12 位 sha256）：只用来判断换没换。头像常是很大的 data URI，图本身不进记录。"""
+    return sha256_hex(avatar)[:12] if avatar else None
+
+
 def snapshot(employee: tm.TeamEmployee) -> dict[str, Any]:
     """改之前拍一份，改完用 :func:`since` 和现状比。"""
     snap = {f: copy.deepcopy(getattr(employee, col)) for f, col in COLUMNS.items()}
     snap["access_members"] = sorted(snap["access_members"] or [])
     snap["runtime_skills"] = sorted(snap["runtime_skills"] or [])
+    snap["avatar"] = avatar_digest(employee.avatar)
     return snap
 
 

@@ -95,7 +95,9 @@ function RevisionRow({ rev, spaceId, onOpenRun }: { rev: EmployeeRevision; space
   const workspaceOpen = rev.action === 'workspace_open' || rev.action === 'workspace_dir' || rev.action === 'workspace_terminal';
   const byEmployee = rev.actor_type === 'employee';
   const keys = keyChanges(rev);
-  const long = !keys && !envRead && !workspaceOpen && isLongText(rev);
+  // 头像只记了指纹，新旧值对用户没有意义，只写「修改了头像」
+  const avatar = rev.field === 'avatar';
+  const long = !keys && !envRead && !workspaceOpen && !avatar && isLongText(rev);
   const when = new Date(rev.created_at).toLocaleString(i18n.language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const Icon = envRead ? KeyRound : workspaceOpen ? FolderOpen : byEmployee ? Bot : PencilLine;
   const issue = rev.run?.issue_id;
@@ -126,7 +128,7 @@ function RevisionRow({ rev, spaceId, onOpenRun }: { rev: EmployeeRevision; space
             <KeyList label={t('revisions.modified')} keys={keys.changed} />
           </div>
         )}
-        {!envRead && !workspaceOpen && !keys && !long && (
+        {!envRead && !workspaceOpen && !avatar && !keys && !long && (
           <p className="break-words text-[var(--text-primary)]">
             <span className="text-[var(--text-secondary)] line-through">{formatValue(rev, rev.old, label)}</span>
             <span className="mx-1.5 text-[var(--text-tertiary)]">→</span>

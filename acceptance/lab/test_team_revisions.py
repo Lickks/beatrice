@@ -1,4 +1,4 @@
-"""Team · 追加（ADR-0026）· 配置改动记录：W-120 ~ W-123。
+"""Team · 追加（ADR-0026）· 配置改动记录：W-120 ~ W-124。
 
 只经控制面 /team/v1 改配置、读改动记录；W-122 要数字员工在节点上真跑一次 employee_update（[双]）。
 """
@@ -112,3 +112,22 @@ def test_who_can_see_and_skill_owner_changes(cp: Cp, me: Node, tmp_account) -> N
         assert [[s["name"] for s in r["new"]] for r in rows[2:]] == [[], [skill["name"]]]
         assert rows[0]["users"][acct.user_id] and rows[0]["new"] == acct.user_id
         assert team("GET", path, outsider).status == 404
+
+
+@pytest.mark.case("W-124")
+def test_library_mcp_and_avatar_changes_are_recorded(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made)
+        srv = must(team("POST", f"/spaces/{sid}/mcp-servers", me,
+                        {"name": acc_name("mcp"), "config": {"command": "x", "env": {"T": "acc-secret"}}}), "建库条目")
+        path = f"/employees/{emp['id']}/mcp-servers"
+        must(team("POST", path, me, {"server_id": srv["id"]}), "挂到员工")
+        must(team("PUT", f"{path}/{srv['id']}/enabled", me, {"enabled": False}), "停用")
+        must(team("DELETE", f"{path}/{srv['id']}", me), "解除")
+        must(team("DELETE", f"/spaces/{sid}/mcp-servers/{srv['id']}", me), "删库条目")
+        must(team("PATCH", f"/employees/{emp['id']}", me, {"avatar": "data:image/png;base64,acc"}), "换头像")
+        rows = revisions(me, emp)
+        lib = [r for r in rows if r["field"] == "mcp_library"]
+        assert [r["new"] for r in lib] == [[], [{"name": srv["name"], "enabled": False}], [{"name": srv["name"], "enabled": True}]], lib
+        avatar = [r for r in rows if r["field"] == "avatar"]
+        assert len(avatar) == 1 and "acc-secret" not in json.dumps(rows) and "base64" not in json.dumps(rows)

@@ -355,6 +355,8 @@
       "allow_manage_employees": "Allow managing employees",
       "max_concurrent": "Concurrency limit",
       "mcp_config": "MCP",
+      "mcp_library": "MCP library",
+      "avatar": "Avatar",
       "access": "Who can use",
       "access_members": "Selected members",
       "owner": "Owner",

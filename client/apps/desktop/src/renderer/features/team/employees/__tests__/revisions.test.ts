@@ -52,6 +52,12 @@ describe('revisions', () => {
     expect(keyChanges(rev({}))).toBeNull();
   });
 
+  it('library MCP shows names and marks disabled ones', () => {
+    const mcp = rev({ field: 'mcp_library', old: [], new: [{ name: 'gitlab', enabled: true }, { name: 'jira', enabled: false }] });
+    expect(formatValue(mcp, mcp.new, label)).toBe('gitlab, jira <skillOff>');
+    expect(formatValue(mcp, [], label)).toBe('<unset>');
+  });
+
   it('long text gets a line diff', () => {
     expect(isLongText(rev({ field: 'instructions', old: 'a\nb', new: 'a\nc' }))).toBe(true);
     expect(isLongText(rev({ field: 'instructions', old: '', new: 'x'.repeat(200) }))).toBe(true);

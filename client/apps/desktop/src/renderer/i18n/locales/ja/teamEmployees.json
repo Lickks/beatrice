@@ -355,6 +355,8 @@
       "allow_manage_employees": "従業員の管理を許可",
       "max_concurrent": "同時実行の上限",
       "mcp_config": "MCP",
+      "mcp_library": "MCP ライブラリ",
+      "avatar": "アバター",
       "access": "利用できるユーザー",
       "access_members": "指定メンバー",
       "owner": "オーナー",

@@ -355,6 +355,8 @@
       "allow_manage_employees": "직원 관리 허용",
       "max_concurrent": "동시 실행 한도",
       "mcp_config": "MCP",
+      "mcp_library": "MCP 라이브러리",
+      "avatar": "아바타",
       "access": "사용 권한",
       "access_members": "지정된 멤버",
       "owner": "소유자",

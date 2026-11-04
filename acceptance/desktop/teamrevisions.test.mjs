@@ -1,5 +1,6 @@
 // Team · 追加（ADR-0026）· 配置改动记录：D-415 人改指令和模型；D-416 环境变量只见键名、读取单独一条；
-// D-417 数字员工经工具改的标出来并能回到那个任务 / 那次执行记录（周档，真跑一次）；D-418 页签开着时新改动实时出现。
+// D-417 数字员工经工具改的标出来并能回到那个任务 / 那次执行记录（周档，真跑一次）；D-418 页签开着时新改动实时出现；
+// D-419 换头像只写「修改了头像」，没有新旧值。
 // 团队空间、数字员工经控制面对外接口准备；收尾删空间，再删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -189,4 +190,21 @@ test(acc.case('D-418', '改动记录页签开着时经接口改并发上限 → 
   await seen(row('max_concurrent'), '新的改动没有实时出现', 15_000);
   const text = await row('max_concurrent').innerText();
   assert.ok(text.includes('修改了并发上限') && text.includes('6') && text.includes('2'), `并发上限那条不对: ${text}`);
+});
+
+test(acc.case('D-419', '换头像 → 改动记录里一条「修改了头像」，没有新旧值；原样再存不多一条'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const emp = await createEmployee(me.token, space.id);
+  await openHistory(space, emp);
+  await seen(page.getByText('还没有配置改动。', { exact: true }), '新员工的改动记录不是空的', 15_000);
+  const avatar = `data:image/png;base64,${'A'.repeat(64)}`;
+  await must('PATCH', `/team/v1/employees/${emp.id}`, { token: me.token, body: { avatar } });
+  await seen(row('avatar'), '头像改动没有实时出现', 15_000);
+  const text = await row('avatar').innerText();
+  assert.ok(text.includes('修改了头像'), `头像那条不对: ${text}`);
+  assert.ok(!text.includes('→') && !text.includes('AAAA'), `头像那条不该有新旧值: ${text}`);
+  await must('PATCH', `/team/v1/employees/${emp.id}`, { token: me.token, body: { avatar } });
+  await page.waitForTimeout(1500);
+  assert.equal(await page.locator('li[data-revision-field="avatar"]').count(), 1, '原样再存多记了一条');
 });

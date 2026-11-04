@@ -21,8 +21,8 @@ export interface EmployeeRevision {
   actor_name: string;
   run_id: string | null;
   run: RevisionRun | null;
-  /** update：改配置；env_read：读到了环境变量的值 */
-  action: 'update' | 'env_read';
+  /** update：改配置；env_read：读到了环境变量的值；workspace_*：工位里进了目录 / 开了终端（ADR-0028） */
+  action: 'update' | 'env_read' | 'workspace_open' | 'workspace_dir' | 'workspace_terminal';
   field: string;
   old: unknown;
   new: unknown;
@@ -99,9 +99,11 @@ export function formatValue(rev: EmployeeRevision, value: unknown, label: (key: 
       return label(`access.${String(value)}`);
     case 'effort':
       return label(`effort.${String(value)}`);
-    case 'skills': {
-      const skills = value as { name: string; enabled: boolean }[];
-      return skills.length ? skills.map((s) => (s.enabled ? s.name : `${s.name} ${label('skillOff')}`)).join(', ') : label('unset');
+    case 'skills':
+    case 'mcp_library': {
+      // Skill 与库里的 MCP 都是 {name, enabled}，停用的标出来
+      const items = value as { name: string; enabled: boolean }[];
+      return items.length ? items.map((s) => (s.enabled ? s.name : `${s.name} ${label('skillOff')}`)).join(', ') : label('unset');
     }
     case 'starters': {
       const starters = value as { label: string }[];
