@@ -239,7 +239,7 @@ test(acc.case('D-323', '在小队详情里新建数字员工，建好直接成�
   assert.ok((await hash()).endsWith(`/squads/${squad.id}`), '建完离开了小队详情');
 });
 
-test(acc.case('D-335', '小队详情页头和列表同款，归档收在页头「⋯」里，确认后回到列表'), async () => {
+test(acc.case('D-335', '小队详情标题行是「小队 › 小队名」面包屑，归档收在页头「⋯」里，确认后回到列表'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emps: [lead] } = await spaceWithEmployees(me.token, 1);
   const name = accName('squad');
