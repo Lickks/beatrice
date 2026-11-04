@@ -1,17 +1,16 @@
 /**
- * 小队详情（照 Multica squad-detail-page）：页头和小队列表同款（图标 + 大标题），标题是「小队 › 名称」，点「小队」回列表；
+ * 小队详情（照 Multica squad-detail-page）：标题行和其它详情页同一套面包屑「小队 › 名称」，点「小队」回列表；
  * 页头最右「⋯」菜单里是红字「归档小队」。
  * 左侧一张卡片：48px 头像（可换）、名称（点了就地改）、描述（点了就地改，Esc 放弃、点别处保存），分隔线下是队长 / 成员 / 创建者 / 时间；
  * 右侧一张卡片，页签「成员 | 指引」。宽度不够时两张卡片上下排。
  * 收到本小队的 `squad:*`、`run:*`、`employee:*` 或 `reset` 重取。
  */
-import { ChevronRight, MoreHorizontal, Users } from 'lucide-react';
+import { MoreHorizontal } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 
-import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -23,6 +22,7 @@ import { decodeTeamError, teamApi } from '../api';
 import { InstructionsEditor } from '../components/InstructionsEditor';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
+import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { teamPath, useTeamSpaceId } from '../nav';
@@ -120,16 +120,7 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
   /** 改完让这个小队的详情、成员、状态和列表一起重取 */
   const load = useCallback(() => void teamQueryClient.invalidateQueries({ queryKey: squadKeys.all(spaceId) }), [spaceId]);
 
-  const crumb = (leaf?: ReactNode) => (
-    <span className="flex min-w-0 items-center gap-1.5">
-      <button type="button" className="shrink-0 font-normal text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-        style={WINDOW_NO_DRAG_STYLE} onClick={() => navigate(teamPath(spaceId, 'squads'))}>
-        {t('page.title')}
-      </button>
-      {leaf && <ChevronRight size={16} className="shrink-0 text-[var(--text-tertiary)]" />}
-      {leaf}
-    </span>
-  );
+  const crumb = (leaf?: ReactNode) => <TeamBreadcrumb segments={[{ label: t('page.title'), to: teamPath(spaceId, 'squads') }]} leaf={leaf} />;
 
   if (missing || !squad) {
     const backToList = (
@@ -138,7 +129,7 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
       </Button>
     );
     return (
-      <TeamPage title={crumb()} icon={Users}>
+      <TeamPage title={crumb()}>
         {missing ? (
           <LoadFailed title={t('detail.notFoundTitle')} message={t('detail.notFound')}>
             {backToList}
@@ -208,7 +199,6 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
 
   return (
     <TeamPage
-      icon={Users}
       title={crumb(
         <>
           <span className="truncate" title={squad.name}>{squad.name}</span>

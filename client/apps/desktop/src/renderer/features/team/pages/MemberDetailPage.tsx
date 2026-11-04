@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils';
 
 import { Skeleton, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
+import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { Avatar } from '@/components/avatar/Avatar';
 import { ZoomableAvatar } from '@/components/avatar/ZoomableAvatar';
 import { EmptyState } from '../inbox/EmptyState';
@@ -48,22 +49,19 @@ function MemberDetail({ spaceId }: { spaceId: string }) {
   const name = member ? member.display_name || member.username : '';
 
   const title = (
-    <span className="flex min-w-0 items-center gap-2">
-      <button
-        type="button"
-        onClick={() => navigate(teamPath(spaceId, 'settings?tab=members'))}
-        className="shrink-0 font-normal text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-      >
-        {t('member.breadcrumb')}
-      </button>
-      <span className="shrink-0 text-[var(--text-tertiary)]" aria-hidden>
-        /
-      </span>
-      {member && <Avatar kind="member" avatar={member.avatar} name={name} size="sm" />}
-      <span className="truncate" title={name}>
-        {name || t('member.breadcrumb')}
-      </span>
-    </span>
+    <TeamBreadcrumb
+      segments={[{ label: t('member.breadcrumb'), to: teamPath(spaceId, 'settings?tab=members') }]}
+      leaf={
+        member && (
+          <>
+            <Avatar kind="member" avatar={member.avatar} name={name} size="sm" />
+            <span className="truncate" title={name}>
+              {name}
+            </span>
+          </>
+        )
+      }
+    />
   );
 
   if (!member) {

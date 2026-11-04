@@ -2,7 +2,7 @@
 // D-321 移出成员点了就移；D-322「已归档」筛选；D-323 在小队详情里新建数字员工并入队；
 // D-1670~1672 成员行悬停图标：设为队长 / 查看 / 移出；D-1673~1674 小队指引是富文本编辑器、没改不重写。
 // D-335 详情页头「⋯」里归档小队；D-336 成员名字进员工详情、描述 Esc 放弃 / 点别处保存；D-463 删除已归档的小队。
-// D-1997 成员列叠放头像不画框。
+// D-1997 成员列叠放头像不画框；D-2004 小队 / 数字员工详情和从小队新建数字员工的标题行是同一套面包屑。
 // 团队空间、数字员工经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -427,4 +427,46 @@ test(acc.case('D-1997', '小队成员列叠放头像不画框：悬停行上没�
   assert.equal(looks.items[3], 'none', '最上面的「+1」不该被挖');
   assert.equal(looks.images, 3, '数字员工头像应该都是图片');
   assert.equal(looks.padded, 0, '有图片的头像下面还垫着底色');
+});
+
+/** 详情页标题行（有 h1 的那个 header）：高度、标题字号、箭头分隔符个数、文字 */
+async function crumbLook(text) {
+  const header = page.locator('header').filter({ has: page.locator('h1') }).filter({ hasText: text });
+  await header.waitFor();
+  const look = await header.evaluate((h) => ({
+    height: h.getBoundingClientRect().height,
+    fontSize: getComputedStyle(h.querySelector('h1')).fontSize,
+    chevrons: h.querySelectorAll('h1 svg.lucide-chevron-right').length,
+    text: h.querySelector('h1').textContent,
+  }));
+  return { header, ...look };
+}
+
+test(acc.case('D-2004', '小队详情、数字员工详情、从小队新建数字员工的标题行是同一套面包屑'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emps: [lead] } = await spaceWithEmployees(me.token, 1);
+  const name = accName('squad');
+  const squad = await api('POST', `/team/v1/spaces/${space.id}/squads`, { token: me.token, body: { name, leader_id: lead.id } });
+
+  await go(page, `#/team/${space.id}/squads/${squad.id}`);
+  const squadCrumb = await crumbLook(name);
+  assert.ok(squadCrumb.height <= 47, `小队详情还是大页头，高 ${squadCrumb.height}px`);
+  assert.equal(squadCrumb.fontSize, '14px', '小队详情标题还是大字号');
+  assert.equal(squadCrumb.chevrons, 1, '小队详情应是「小队 › 小队名」');
+  await seen(squadCrumb.header.getByRole('button', { name: '小队', exact: true }), '小队详情面包屑没有「小队」');
+
+  await go(page, `#/team/${space.id}/employees/${lead.id}`);
+  const empCrumb = await crumbLook(lead.name);
+  assert.equal(empCrumb.fontSize, '14px', '数字员工详情标题字号和小队详情不一样');
+  assert.equal(empCrumb.chevrons, 1, '数字员工详情应是「数字员工 › 员工名」');
+  assert.ok(!empCrumb.text.includes('/'), `数字员工详情面包屑还用「/」分隔：${empCrumb.text}`);
+  await seen(empCrumb.header.getByRole('button', { name: '数字员工', exact: true }), '数字员工详情面包屑没有「数字员工」');
+
+  await go(page, `#/team/${space.id}/squads/${squad.id}`);
+  await page.getByRole('listitem', { name: lead.name }).waitFor();
+  await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
+  const createCrumb = await crumbLook('新建数字员工');
+  assert.equal(createCrumb.chevrons, 2, `从小队新建应是「小队 › 小队名 › 新建数字员工」：${createCrumb.text}`);
+  await press(createCrumb.header.getByRole('button', { name, exact: true }));
+  await until(async () => (await hash()).endsWith(`/squads/${squad.id}`), '点面包屑里的小队名没有回到小队详情');
 });

@@ -14,14 +14,13 @@
  * 手动填的表单随手存在本机（按团队空间 + 用户），离开再回来还是刚才填的，创建成功才清掉。
  * 等 AI 回话时可以点「停止」：客户端立刻放弃这一轮（话还回输入框），并告诉 Server 把这一轮作废；等待中显示已用秒数。
  */
-import { ArrowLeft } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -29,6 +28,7 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError, teamApi } from '../api';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
+import { TeamBreadcrumb, type Crumb } from '../components/TeamBreadcrumb';
 import { DraftChat } from '../employees/DraftChat';
 import { EmployeeForm, employeeError, isNameTaken, type EmployeeError } from '../employees/EmployeeForm';
 import {
@@ -46,6 +46,8 @@ import { clearManualDraft, loadManualDraft, saveManualDraft } from '../employees
 import { UnfinishedDrafts } from '../employees/UnfinishedDrafts';
 import { sameName, useNameTaken, useSpaceMembers } from '../employees/useEmployees';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { teamQueryClient } from '../query/client';
+import { squadDetailOptions } from '../query/pageQueries';
 
 /** 把还没落盘的表单草稿存到 Server；失败不打扰，下一次改动会再存 */
 function saveDraftNow(pending: MutableRefObject<{ id: string; draft: EmployeeDraft } | null>) {
@@ -78,6 +80,8 @@ export function CreateEmployeePage() {
   const draftParam = search.get('draft');
   // 从小队详情的「新建数字员工」进来时带 ?squad=：建好直接入队并回到小队（照 Multica Create Agent）
   const squadId = search.get('squad');
+  const { t: tSquads } = useTranslation('teamSquads');
+  const fromSquad = useQuery({ ...squadDetailOptions(spaceId, squadId ?? ''), enabled: Boolean(squadId) }, teamQueryClient).data;
   const [draft, setDraft] = useState<EmployeeDraft>(() => {
     // 手填的内容离开再回来还在；复制和接着做草稿时不用它
     const saved = duplicateId || draftParam ? null : loadManualDraft(spaceId, ownerId);
@@ -297,13 +301,18 @@ export function CreateEmployeePage() {
   const missingModel = !draft.model;
   const blocked = missingName || missingAvatar || nameTaken || missingModel;
 
+  // 从小队进来：小队 › 小队名 › 新建数字员工（小队名取小队详情的缓存，没取到先只给「小队」）
+  const crumbs: Crumb[] = squadId
+    ? [
+        { label: tSquads('page.title'), to: teamPath(spaceId, 'squads') },
+        ...(fromSquad ? [{ label: fromSquad.name, to: teamPath(spaceId, `squads/${squadId}`), truncate: fromSquad.name }] : []),
+      ]
+    : [{ label: t('title'), to: teamPath(spaceId, 'employees') }];
   const pageTitle = (
-    <span className="flex min-w-0 items-center gap-2">
-      <Button variant="secondary" tone="quiet" size="xs" aria-label={t('detail.back')} onClick={back} style={WINDOW_NO_DRAG_STYLE}>
-        <ArrowLeft size={14} />
-      </Button>
-      <span className="truncate">{duplicate.source ? t('create.duplicateTitle', { name: duplicate.source.name }) : t('create.title')}</span>
-    </span>
+    <TeamBreadcrumb
+      segments={crumbs}
+      leaf={<span className="truncate">{duplicate.source ? t('create.duplicateTitle', { name: duplicate.source.name }) : t('create.title')}</span>}
+    />
   );
 
   // 复制：原员工还没取回来 / 不存在 / 取失败，先不画表单

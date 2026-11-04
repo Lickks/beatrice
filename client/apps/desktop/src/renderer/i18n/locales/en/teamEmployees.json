@@ -188,7 +188,6 @@
     "work": "Work"
   },
   "detail": {
-    "back": "Back to digital employees",
     "notFound": "This digital employee doesn't exist or you can't see it.",
     "ownedBy": "Owner: {{name}}",
     "none": "None",

@@ -63,6 +63,7 @@ import { TriggersSection } from '../autopilots/TriggersSection';
 import { LoadFailed, Skeleton } from '../components/LoadStates';
 import { revealBottom } from '../components/scrollFollow';
 import { TeamPage } from '../components/TeamPage';
+import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { autopilotDetailOptions, autopilotKeys, autopilotRunsOptions } from '../query/pageQueries';
@@ -275,16 +276,7 @@ export function AutopilotDetailPage() {
   }, [focusHistory, loaded]);
 
   /** 标题行的「自动化 ›」面包屑，点它回列表 */
-  const crumb = (leaf?: ReactNode) => (
-    <span className="flex min-w-0 items-center gap-1">
-      <button type="button" style={WINDOW_NO_DRAG_STYLE} onClick={() => navigate(teamPath(spaceId, 'autopilots'))}
-        className="shrink-0 rounded px-1 font-normal text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]">
-        {t('page.title')}
-      </button>
-      {leaf && <ChevronRight size={13} className="shrink-0 text-[var(--text-tertiary)]" />}
-      {leaf}
-    </span>
-  );
+  const crumb = (leaf?: ReactNode) => <TeamBreadcrumb segments={[{ label: t('page.title'), to: teamPath(spaceId, 'autopilots') }]} leaf={leaf} />;
 
   if (missing) {
     return <TeamPage title={crumb()}><p className="p-6 text-13 text-muted-foreground">{t('detail.notFound')}</p></TeamPage>;

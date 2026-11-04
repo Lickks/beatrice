@@ -9,12 +9,11 @@
  * 项目数据没回来前画标题 + 正文 + 属性栏骨架；请求失败（不是 404）是红字 + 「重试」，404 才写「未找到该项目」。
  */
 import { useQuery } from '@tanstack/react-query';
-import { AlertCircle, ChevronRight, Pin } from 'lucide-react';
+import { AlertCircle, Pin } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
-import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -24,6 +23,7 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError, teamApi } from '../api';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
+import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { TeamTip } from '../components/TeamTip';
 import { ProjectGoals } from '../goals/ProjectGoals';
 import { IssueCatalogProvider } from '../issues/catalog';
@@ -310,21 +310,10 @@ export function ProjectDetailPage() {
   };
 
   const breadcrumb = (
-    <span className="flex min-w-0 items-center gap-1" style={WINDOW_NO_DRAG_STYLE}>
-      <button
-        type="button"
-        className="shrink-0 rounded px-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-        onClick={() => navigate(teamPath(spaceId, 'projects'))}
-      >
-        {t('page.title')}
-      </button>
-      {project && (
-        <>
-          <ChevronRight size={13} className="shrink-0 text-[var(--text-tertiary)]" />
-          <span className="truncate" title={project.title}>{project.title}</span>
-        </>
-      )}
-    </span>
+    <TeamBreadcrumb
+      segments={[{ label: t('page.title'), to: teamPath(spaceId, 'projects') }]}
+      leaf={project && <span className="truncate" title={project.title}>{project.title}</span>}
+    />
   );
 
   if (missing) {

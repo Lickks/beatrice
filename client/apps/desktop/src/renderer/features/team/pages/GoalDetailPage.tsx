@@ -5,14 +5,13 @@
  * 右栏：属性（状态、负责人、提出人、截止、上级目标、复盘、停滞阈值、自主程度）和已花额度。
  * 收到 `goal:*`、`goal_update:created`、`goal_kr:changed`、`goal_check:updated`、`issue:*` 或 reset 重取；本目标被删回列表。
  */
-import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Target } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronRight, Target } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
-import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Textarea } from '@/components/ui/input';
@@ -22,6 +21,7 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError, teamApi } from '../api';
 import { LoadFailed } from '../components/LoadStates';
 import { useBackLink, type BackLink } from '../components/backLink';
+import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { revealBottom } from '../components/scrollFollow';
 import { TeamPage } from '../components/TeamPage';
 import { ContractCard, useContractFieldList } from '../goals/ContractCard';
@@ -141,28 +141,11 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   };
 
   const crumb = (
-    <span className="flex min-w-0 items-center gap-1.5" style={WINDOW_NO_DRAG_STYLE}>
-      {backLink && (
-        <>
-          <button
-            type="button"
-            className="-ml-1 flex shrink-0 items-center gap-0.5 rounded-md px-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-            onClick={backLink.onClick}
-          >
-            <ChevronLeft className="h-3.5 w-3.5" />
-            {backLink.label}
-          </button>
-          <span className="text-[var(--text-tertiary)]">›</span>
-        </>
-      )}
-      <button
-        type="button"
-        className="shrink-0 rounded px-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-        onClick={() => navigate(teamPath(spaceId, 'goals'))}
-      >
-        {t('page.title')}
-      </button>
-    </span>
+    <TeamBreadcrumb
+      back={backLink}
+      segments={[{ label: t('page.title'), to: teamPath(spaceId, 'goals') }]}
+      leaf={goal && <span className="truncate" title={goal.title}>{goal.title}</span>}
+    />
   );
   if (missing) {
     return (

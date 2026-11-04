@@ -16,7 +16,6 @@ import { useTranslation } from 'react-i18next';
 import { useBlocker, useNavigate, useParams } from 'react-router-dom';
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
-import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { agentKindToVendor, VendorIcon } from '@/components/sidebar/VendorIcon';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
@@ -32,6 +31,7 @@ import { teamApi } from '../api';
 import { useContextMenu } from '../components/contextMenu';
 import { DashedEmpty, PropertyGrid, PropertyRow } from '../components/PropertyRow';
 import { TeamPage } from '../components/TeamPage';
+import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { Avatar } from '@/components/avatar/Avatar';
 import type { Engine } from '../employees/types';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
@@ -110,12 +110,12 @@ export function SkillDetailPage() {
 
   if (error) {
     return (
-      <TeamPage title={t('title')}>
+      <TeamPage title={<TeamBreadcrumb segments={[{ label: t('title'), to: teamPath(spaceId, 'skills') }]} />}>
         <p className="p-6 text-13 text-[var(--error-fg)]" role="alert">{skillErrorText(t, error)}</p>
       </TeamPage>
     );
   }
-  if (!skill) return <TeamPage title={t('title')} />;
+  if (!skill) return <TeamPage title={<TeamBreadcrumb segments={[{ label: t('title'), to: teamPath(spaceId, 'skills') }]} />} />;
   // 侧栏的创建者 / 使用者头像、描述从空间字典取
   return (
     <IssueCatalogProvider spaceId={spaceId}>
@@ -407,20 +407,7 @@ function SkillDetail({ skill, path, refresh, setData }: {
 
   return (
     <TeamPage
-      title={(
-        <span className="flex min-w-0 items-center gap-1">
-          <button
-            type="button"
-            style={WINDOW_NO_DRAG_STYLE}
-            className="shrink-0 rounded px-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-            onClick={() => navigate(teamPath(spaceId, 'skills'))}
-          >
-            {t('title')}
-          </button>
-          <ChevronRight size={13} className="shrink-0 text-[var(--text-tertiary)]" />
-          <span className="truncate">{skill.name}</span>
-        </span>
-      )}
+      title={<TeamBreadcrumb segments={[{ label: t('title'), to: teamPath(spaceId, 'skills') }]} leaf={<span className="truncate">{skill.name}</span>} />}
       asideOpenRequest={asideRequest}
       aside={(
         <SkillAside skill={skill} spaceId={spaceId} attachable={attachable} onAttach={(id) => void attach(id)}

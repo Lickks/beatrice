@@ -20,12 +20,11 @@
  *   小地图、滚动恢复和「问员工」，置顶 / 删除只在「…」里，头部左边是预览的上下切换、右边是「打开完整页面」和关闭
  */
 import { useQuery } from '@tanstack/react-query';
-import { AppWindow, Archive, Check, ChevronLeft, MessageCircle, MoreHorizontal, Pin, PinOff, Trash2 } from 'lucide-react';
+import { AppWindow, Archive, Check, MessageCircle, MoreHorizontal, Pin, PinOff, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
-import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 import { toast } from '@/lib/toast';
@@ -37,6 +36,7 @@ import { setAskDockOpen } from '../chat/floatingChatStore';
 import { DOCK_WIDTH, IssueChatDock } from '../chat/IssueChatDock';
 import { useComposerPrefs } from '../comments/composerPrefs';
 import { useBackLink, type BackLink } from '../components/backLink';
+import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { LoadFailed } from '../components/LoadStates';
 import { useScrollRestore } from '../components/scrollRestore';
 import { teamQueryClient } from '../query/client';
@@ -345,16 +345,18 @@ export function IssueDetailBody({
     if (issue) rememberIssue(spaceId, issue);
   }, [spaceId, issue?.id, issue?.title, issue?.status_category]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 任务还没取回来 / 不存在：只给「任务」一级，能点回列表
+  const listCrumb = <TeamBreadcrumb back={backLink} segments={[{ label: t('page.issues'), to: teamPath(spaceId, 'issues') }]} />;
   if (detail.notFound) {
     return (
-      <TeamPage title={t('page.issues')}>
+      <TeamPage title={listCrumb}>
         <p className="p-6 text-sm text-[var(--text-tertiary)]">{t('detail.notFound')}</p>
       </TeamPage>
     );
   }
   if (!issue) {
     return (
-      <TeamPage title={t('page.issues')} embedded={Boolean(peek)} aside={peek ? undefined : <IssueAsideSkeleton />}>
+      <TeamPage title={peek ? t('page.issues') : listCrumb} embedded={Boolean(peek)} aside={peek ? undefined : <IssueAsideSkeleton />}>
         {detail.loadFailed ? <LoadFailed onRetry={detail.loadIssue} /> : <IssueBodySkeleton />}
       </TeamPage>
     );
@@ -412,39 +414,13 @@ export function IssueDetailBody({
   const doneKey = catalog.statuses.find((s) => s.category === 'done')?.key;
 
   const breadcrumb = (
-    <span className="flex min-w-0 items-center gap-1">
-      {peek?.leading}
-      {backLink && (
-        <>
-          <button
-            type="button"
-            className="-ml-1 flex shrink-0 items-center gap-0.5 rounded-md px-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-            style={WINDOW_NO_DRAG_STYLE}
-            onClick={backLink.onClick}
-          >
-            <ChevronLeft className="h-3.5 w-3.5" />
-            {backLink.label}
-          </button>
-          <span className="text-[var(--text-tertiary)]">›</span>
-        </>
-      )}
-      {project && (
-        <>
-          <button
-            type="button"
-            // 窄了只截项目名，任务编号永远完整
-            className="min-w-0 truncate text-[var(--text-secondary)] hover:underline"
-            title={project.title}
-            style={WINDOW_NO_DRAG_STYLE}
-            onClick={() => navigate(teamPath(spaceId, `projects/${project.id}`))}
-          >
-            {project.title}
-          </button>
-          <span className="text-[var(--text-tertiary)]">›</span>
-        </>
-      )}
-      <span className="shrink-0 whitespace-nowrap">{issue.identifier}</span>
-    </span>
+    <TeamBreadcrumb
+      leading={peek?.leading}
+      back={backLink}
+      // 窄了只截项目名，任务编号永远完整
+      segments={project ? [{ label: project.title, to: teamPath(spaceId, `projects/${project.id}`), truncate: project.title }] : []}
+      leaf={<span className="shrink-0 whitespace-nowrap">{issue.identifier}</span>}
+    />
   );
 
   const pinAction = () => void togglePin().catch((e) => toast.error(decodeTeamError(e).message));

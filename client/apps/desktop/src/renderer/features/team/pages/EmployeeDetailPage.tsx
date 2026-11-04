@@ -27,6 +27,7 @@ import { decodeTeamError } from '../api';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { DashedEmpty, PropertyGrid, PropertyRow } from '../components/PropertyRow';
 import { TeamPage } from '../components/TeamPage';
+import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { ZoomableAvatar } from '@/components/avatar/ZoomableAvatar';
 import { AccessBadge, EmployeeMenu, WorkloadBadge, useEmployeeActions } from '../employees/EmployeeBits';
 import { RevisionsTab } from '../employees/EmployeeRevisions';
@@ -137,6 +138,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   useEffect(() => setTab(landingTab), [employeeId, landingTab]);
   const actions = useEmployeeActions(spaceId, load);
   const back = () => navigate(teamPath(spaceId, 'employees'));
+  const crumb = (leaf?: ReactNode) => <TeamBreadcrumb segments={[{ label: t('title'), to: teamPath(spaceId, 'employees') }]} leaf={leaf} />;
   const switchTab = (next: DetailTab) => {
     if (next === tab) return;
     const go = () => {
@@ -154,7 +156,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
       </Button>
     );
     return (
-      <TeamPage title={t('title')}>
+      <TeamPage title={crumb()}>
         {missing ? (
           <LoadFailed
             title={t(forbidden ? 'detail.noAccessTitle' : 'detail.notFoundTitle')}
@@ -187,19 +189,11 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
 
   return (
     <TeamPage
-      title={
-        <span className="flex min-w-0 items-center gap-2">
-          <button type="button" onClick={back} className="shrink-0 font-normal text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
-            {t('title')}
-          </button>
-          <span className="shrink-0 text-[var(--text-tertiary)]" aria-hidden>
-            /
-          </span>
-          <span className="truncate" title={employee.name}>
-            {employee.name}
-          </span>
-        </span>
-      }
+      title={crumb(
+        <span className="truncate" title={employee.name}>
+          {employee.name}
+        </span>,
+      )}
       aside={<Properties employee={employee} onOpenSkills={() => switchTab('skills')} />}
       asideCollapseKey="team.employeeDetail.asideHidden"
     >
