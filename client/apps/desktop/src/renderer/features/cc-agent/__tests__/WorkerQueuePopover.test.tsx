@@ -20,6 +20,8 @@ async function open(workerRef: string | undefined) {
   render(<WorkerQueuePopover leadSessionId="lead" workerRef={workerRef} />);
   fireEvent.click(screen.getByRole('button', { name: 'orca.queue.title' }));
   await screen.findByText('draft');
+  // 主进程 maker:worker:queue:* 只认 leadSessionId。
+  expect(mocks.list).toHaveBeenCalledWith({ leadSessionId: 'lead', ...(workerRef ? { workerRef } : {}) });
 }
 describe('WorkerQueuePopover', () => {
   it.each(['reject', 'result'] as const)('keeps the editable draft on %s failure and closes it only after successful retry', async (mode) => {
@@ -34,7 +36,7 @@ describe('WorkerQueuePopover', () => {
     expect((screen.getByRole('button', { name: 'common.save' }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
-    expect(mocks.update).toHaveBeenLastCalledWith({ callerLeadSessionId: 'lead', workerRef: 'worker', queuedMessageId: 'draft', message: 'keep this draft' });
+    expect(mocks.update).toHaveBeenLastCalledWith({ leadSessionId: 'lead', workerRef: 'worker', queuedMessageId: 'draft', message: 'keep this draft' });
   });
   it('offers controls only for lead messages that are neither consuming nor steering', async () => {
     mocks.list.mockResolvedValue({ ok: true, messages: [entry('draft'), entry('report', { source: 'worker_report' }), entry('consuming', { consuming: true }), entry('steering', { steering: true })] });

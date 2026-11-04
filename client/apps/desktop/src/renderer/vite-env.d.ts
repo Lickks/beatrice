@@ -4696,6 +4696,11 @@ interface ElectronAPI {
         expectedStatus?: 'done',
       ) => Promise<unknown>;
       archiveWorker: (leadSessionId: string, workerId: string) => Promise<unknown>;
+      listWorkerQueuedMessages: (input: { leadSessionId: string; workerRef?: string }) => Promise<unknown>;
+      updateWorkerQueuedMessage: (input: { leadSessionId: string; workerRef: string; queuedMessageId: string; message: string }) => Promise<unknown>;
+      cancelWorkerQueuedMessage: (input: { leadSessionId: string; workerRef: string; queuedMessageId: string }) => Promise<unknown>;
+      steerWorkerQueuedMessage: (input: { leadSessionId: string; workerRef?: string; queuedMessageId: string }) => Promise<unknown>;
+      moveWorkerQueuedMessage: (input: { leadSessionId: string; workerRef?: string; queuedMessageId: string; position: number }) => Promise<unknown>;
       endTeam: (leadSessionId: string) => Promise<unknown>;
       getCollaborationSettings: () => Promise<unknown>;
       setCollaborationSetting: (key: string, value: number) => Promise<unknown>;

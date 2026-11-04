@@ -31,7 +31,7 @@ export function WorkerQueuePopover({
 
   const load = useCallback(async () => {
     const result = await orcaWorkflowsFor(leadSessionId).listWorkerQueuedMessages({
-      callerLeadSessionId: leadSessionId,
+      leadSessionId,
       ...(workerRef ? { workerRef } : {}),
     }) as { ok?: boolean; messages?: QueueMessage[]; message?: string };
     if (!result?.ok) throw new Error(result?.message ?? '读取排队消息失败');
@@ -64,7 +64,7 @@ export function WorkerQueuePopover({
     const item = messages.find((message) => message.queuedMessageId === id);
     if (!workerRef || !item || item.source !== 'lead' || item.consuming || item.steering) return;
     void run(() => orcaWorkflowsFor(leadSessionId).updateWorkerQueuedMessage({
-      callerLeadSessionId: leadSessionId,
+      leadSessionId,
       workerRef,
       queuedMessageId: id,
       message: draft,
@@ -114,16 +114,16 @@ export function WorkerQueuePopover({
                           <button type="button" disabled={busy} onClick={() => { setEditing(item.queuedMessageId); setDraft(item.content); }} aria-label={t('orca.queue.edit')}><Edit3 size={12} /></button>
                         ) : null}
                         {canEdit && (
-                          <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).steerWorkerQueuedMessage({ callerLeadSessionId: leadSessionId, workerRef, queuedMessageId: item.queuedMessageId }))} aria-label={t('orca.queue.steer')}><Zap size={12} /></button>
+                          <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).steerWorkerQueuedMessage({ leadSessionId, workerRef, queuedMessageId: item.queuedMessageId }))} aria-label={t('orca.queue.steer')}><Zap size={12} /></button>
                         )}
                         {canEdit && (
-                          <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).cancelWorkerQueuedMessage({ callerLeadSessionId: leadSessionId, workerRef, queuedMessageId: item.queuedMessageId }))} aria-label={t('orca.queue.withdraw')}><Trash2 size={12} /></button>
+                          <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).cancelWorkerQueuedMessage({ leadSessionId, workerRef, queuedMessageId: item.queuedMessageId }))} aria-label={t('orca.queue.withdraw')}><Trash2 size={12} /></button>
                         )}
                         {canEdit && item.position > 0 && (
-                          <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).moveWorkerQueuedMessage({ callerLeadSessionId: leadSessionId, workerRef, queuedMessageId: item.queuedMessageId, position: item.position - 1 }))} aria-label={t('orca.queue.moveUp')}><ArrowUp size={12} /></button>
+                          <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).moveWorkerQueuedMessage({ leadSessionId, workerRef, queuedMessageId: item.queuedMessageId, position: item.position - 1 }))} aria-label={t('orca.queue.moveUp')}><ArrowUp size={12} /></button>
                         )}
                         {canEdit && item.position < messages.length - 1 && (
-                          <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).moveWorkerQueuedMessage({ callerLeadSessionId: leadSessionId, workerRef, queuedMessageId: item.queuedMessageId, position: item.position + 1 }))} aria-label={t('orca.queue.moveDown')}><ArrowDown size={12} /></button>
+                          <button type="button" disabled={busy} onClick={() => void run(() => orcaWorkflowsFor(leadSessionId).moveWorkerQueuedMessage({ leadSessionId, workerRef, queuedMessageId: item.queuedMessageId, position: item.position + 1 }))} aria-label={t('orca.queue.moveDown')}><ArrowDown size={12} /></button>
                         )}
                       </span>
                     </div>
