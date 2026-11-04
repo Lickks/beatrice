@@ -53,6 +53,7 @@
 - 改 `awb_cp/control_store.py` / `awb_common/store.py` 表结构，同步改 `deploy/production/sql/init-schema-*.sql` 和对应 ALTER
 - 动 `server/**` 目录结构后，在 `client/` 里 grep `awb_server`、`awb_cp`、`awb_node`、`awb_common`、`admin-ui`、`server/cli`、`python -m awb`（文档、注释、集成测试会引用，客户端测试发现不了）
 - Server 写入 `/data/operators/<user>/`、operator `HOME`、workspace、`state`、`~/.ssh` 时，显式设置 operator 的 UID/GID 和 mode；补一条「root 写入后 operator 可读写」测试，在容器里用 `stat` 验，Claude/cc-mgr 要读的文件从 operator 身份实际读一次
+- 改了用户能用的功能或它背后的接口，同步改两处：一是对应的 MCP 工具，包括工具名、参数 schema、描述，以及 `list_tools` 一并下发的规则；二是 `beatrice_helper` 给模型讲 Beatrice 有什么功能的能力清单 `client/packages/lizi-mcps/src/xdt-helper/capabilities.ts`。功能下线或在产品模式里被藏掉的，两处都删掉。数字员工的团队任务工具在 `server/control-plane/awb_cp/team/tools.py`，跟着团队接口一起改
 
 ## 行为验收用例
 
