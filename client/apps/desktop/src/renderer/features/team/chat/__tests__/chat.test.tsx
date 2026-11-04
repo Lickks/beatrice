@@ -689,7 +689,9 @@ describe('ChatPage', () => {
     expect(within(row('c2')).getByText('done')).toBeTruthy(); // 在跑时预览照旧留着，状态在时间的位置
     // 照 Solo：运行中的转圈盖住完成未读点
     expect(within(row('c2')).queryByLabelText('list.unread')).toBeNull();
-    expect(within(row('c3')).getByText('list.failed')).toBeTruthy();
+    // 失败只亮红点，预览照旧是最后一条消息（照 Solo：error 在状态位）
+    expect(within(row('c3')).getByLabelText('list.failed')).toBeTruthy();
+    expect(within(row('c3')).getByText('x')).toBeTruthy();
   });
 
   it('list rows show one unread dot with no count, and it clears the moment the chat is opened', async () => {

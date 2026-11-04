@@ -57,6 +57,7 @@ export function ChatHistoryMenu({
     const rowTitle = chat.title || t('untitled');
     const typing = running.has(chat.id);
     const unread = chat.has_unread && chat.id !== activeId;
+    const failed = Boolean(chat.last_message?.failure_reason);
     const stopping = typing && confirmStop === chat.id;
     return (
       <div
@@ -110,13 +111,17 @@ export function ChatHistoryMenu({
             </span>
             <span className="flex shrink-0 items-center gap-1 text-11 group-hover:invisible group-focus-within:invisible">
               {typing ? (
-                <span className="flex items-center gap-1 text-[var(--diff-add-fg)]" data-chat-typing>
+                <span className="flex items-center gap-1 text-[var(--text-tertiary)]" data-chat-typing>
                   <Spinner size={11} />
                   {t('list.typing')}
                 </span>
+              ) : failed ? (
+                <span className="inline-flex size-4 items-center justify-center" role="img" aria-label={t('list.failed')} data-chat-history-failed>
+                  <span className="size-2 rounded-full bg-[var(--card-status-error)]" aria-hidden />
+                </span>
               ) : unread ? (
-                <span className="text-[var(--accent-cta-bg-pure)]" data-chat-history-unread>
-                  {t('dock.newReply')}
+                <span className="inline-flex size-4 items-center justify-center" role="img" aria-label={t('list.unread')} data-chat-history-unread>
+                  <span className="size-2 rounded-full bg-[var(--card-status-done)]" aria-hidden />
                 </span>
               ) : (
                 <span className="text-[var(--text-tertiary)]">{formatChatTime(chat.last_message?.created_at ?? chat.updated_at, i18n.language)}</span>

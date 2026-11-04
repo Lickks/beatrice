@@ -359,9 +359,8 @@ export function ChatThreadList({
     const stopping = typing && confirmStop === chat.id;
     const deleteAsk = confirmDelete === chat.id;
     // 在跑时预览照旧留着最后一条消息，「回复中…」放在时间的位置（照 Multica 列表：预览和状态同时看得到）
-    const preview = last?.failure_reason && !typing ? (
-      <span className="block truncate text-[var(--error-fg)]">{t('list.failed')}</span>
-    ) : (
+    const failed = Boolean(last?.failure_reason);
+    const preview = (
       <span className={cn('block truncate', unread ? 'text-[var(--text-secondary)]' : 'text-[var(--text-tertiary)]')}>
         {last ? `${last.role === 'user' ? t('list.you') : ''}${toPreview(last.content)}` : t('list.noMessages')}
       </span>
@@ -409,11 +408,21 @@ export function ChatThreadList({
             {chat.pinned && !archived && <Pin size={11} className="shrink-0 text-[var(--text-tertiary)]" aria-label={t('list.pinned')} />}
             {typing ? (
               <span
-                className="flex shrink-0 items-center gap-1 text-11 text-[var(--diff-add-fg)]"
+                className="flex shrink-0 items-center gap-1 text-11 text-[var(--text-tertiary)]"
                 data-chat-typing
               >
                 <Spinner size={11} />
                 {t('list.typing')}
+              </span>
+            ) : failed ? (
+              <span
+                className="inline-flex size-4 shrink-0 items-center justify-center"
+                role="img"
+                aria-label={t('list.failed')}
+                title={t('list.failed')}
+                data-chat-failed
+              >
+                <span className="size-2 rounded-full bg-[var(--card-status-error)]" aria-hidden />
               </span>
             ) : unread ? (
               <span

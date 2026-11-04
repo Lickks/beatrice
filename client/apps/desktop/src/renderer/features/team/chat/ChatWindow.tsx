@@ -58,6 +58,7 @@ import type { TeamRun } from '../issues/types';
 import { EmployeeHoverCard } from '../members/MemberBits';
 import { teamPath } from '../nav';
 import { teamQueryClient } from '../query/client';
+import { chatListOptions } from '../query/queries';
 import { chatDetailKeys, chatMessagesOptions, chatPendingOptions, chatRestoresOptions, type ChatMessagesData } from '../query/chatDetail';
 import { appendMessage } from '../query/chatSync';
 import { ChatComposer } from './ChatComposer';
@@ -271,8 +272,13 @@ export function ChatWindow({
   }, [chatId, restores, restore]);
 
   useEffect(() => {
-    if (chatId && chat?.has_unread) void chatApi.read(chatId).catch(() => {});
-  }, [chatId, chat?.has_unread]);
+    if (!chatId || !chat?.has_unread) return;
+    // 看到了就清掉列表里的未读点（照 Solo 查看即清 attention），不等 read 回执和实时刷新；主列表、浮动窗口看的都走这里
+    teamQueryClient.setQueryData<TeamChat[]>(chatListOptions(spaceId).queryKey, (prev) =>
+      prev?.map((x) => (x.id === chatId ? { ...x, has_unread: false, unread_count: 0 } : x)),
+    );
+    void chatApi.read(chatId).catch(() => {});
+  }, [chatId, chat?.has_unread, spaceId]);
 
 
   // 翻附件的顺序：对话里每条消息的附件，按消息先后
