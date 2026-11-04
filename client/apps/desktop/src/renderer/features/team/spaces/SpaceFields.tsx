@@ -1,6 +1,7 @@
 /**
  * 新建团队空间的表单（照 Multica 新建工作区）：名称、URL slug（按名称生成、可改、建后不可改）、
- * 任务前缀（按 slug 推导、可改）。状态和提交在 `useSpaceDraft`，字段在 `SpaceFields`；新建团队空间页的两个页签共用。
+ * 任务前缀（按 slug 推导、可改）。状态和提交在 `useSpaceDraft`，字段在 `SpaceFields`。
+ * URL 和任务前缀平时收成名称下面一行小字，点「修改」、或它俩有报错 / URL 需要确认时才展开成输入框。
  */
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -76,9 +77,34 @@ export type SpaceDraft = ReturnType<typeof useSpaceDraft>;
 
 export function SpaceFields({ draft, disabled }: { draft: SpaceDraft; disabled?: boolean }) {
   const { t } = useTranslation('teamSpaces');
+  const [editing, setEditing] = useState(false);
+  // 展开过就不再收起：URL 需要确认时自动展开，用户一改提示就消失，不能在打字时把输入框收掉
+  const opened = useRef(false);
+  opened.current ||= editing || !!draft.slugError || !!draft.prefixError || draft.slugNeedsReview;
+  const open = opened.current;
   return (
     <>
-      <FormField label={t('create.name')}>
+      <FormField
+        label={t('create.name')}
+        hint={
+          open ? undefined : (
+            <span className="flex items-center gap-2">
+              <span className="min-w-0 truncate">
+                {draft.slug ? t('create.address', { slug: draft.slug, prefix: draft.prefix }) : t('create.addressAuto')}
+              </span>
+              {!disabled && (
+                <button
+                  type="button"
+                  className="shrink-0 font-medium text-[var(--text-primary)] hover:underline"
+                  onClick={() => setEditing(true)}
+                >
+                  {t('create.editAddress')}
+                </button>
+              )}
+            </span>
+          )
+        }
+      >
         {(control) => (
           <Input
             {...control}
@@ -91,50 +117,47 @@ export function SpaceFields({ draft, disabled }: { draft: SpaceDraft; disabled?:
           />
         )}
       </FormField>
-      <FormField
-        label={t('create.slug')}
-        hint={
-          draft.slugNeedsReview ? <span className="text-[var(--warning-fg)]">{t('create.slugNeedsReview')}</span> : t('create.slugHint')
-        }
-        error={draft.slugError || undefined}
-      >
-        {(control) => (
-          <div className="relative">
-            {/* 固定前缀提示这是地址的一段（照 Multica 的 host/ 前缀） */}
-            <span
-              aria-hidden
-              className="pointer-events-none absolute inset-y-0 left-[var(--space-input-lg)] z-[1] flex items-center text-14 text-[var(--text-tertiary)]"
-            >
-              team/
-            </span>
-            <Input
-              {...control}
-              inputClassName="pl-[calc(var(--space-input-lg)+5.5ch)]"
-              value={draft.slug}
-              maxLength={MAX_SLUG}
-              disabled={disabled}
-              placeholder="my-team"
-              onChange={draft.setSlug}
-            />
-          </div>
-        )}
-      </FormField>
-      <FormField
-        label={t('create.prefix')}
-        hint={draft.prefix ? t('create.prefixHint', { prefix: draft.prefix }) : t('create.prefixRule')}
-        error={draft.prefixError || undefined}
-      >
-        {(control) => (
-          <Input
-            {...control}
-            className="w-40"
-            value={draft.prefix}
-            disabled={disabled}
-            placeholder="ACME"
-            onChange={draft.setPrefix}
-          />
-        )}
-      </FormField>
+      {open && (
+        <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]">
+          <FormField
+            label={t('create.slug')}
+            hint={
+              draft.slugNeedsReview ? <span className="text-[var(--warning-fg)]">{t('create.slugNeedsReview')}</span> : t('create.slugHint')
+            }
+            error={draft.slugError || undefined}
+          >
+            {(control) => (
+              <div className="relative">
+                {/* 固定前缀提示这是地址的一段（照 Multica 的 host/ 前缀） */}
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute inset-y-0 left-[var(--space-input-lg)] z-[1] flex items-center text-14 text-[var(--text-tertiary)]"
+                >
+                  team/
+                </span>
+                <Input
+                  {...control}
+                  inputClassName="pl-[calc(var(--space-input-lg)+5.5ch)]"
+                  value={draft.slug}
+                  maxLength={MAX_SLUG}
+                  disabled={disabled}
+                  placeholder="my-team"
+                  onChange={draft.setSlug}
+                />
+              </div>
+            )}
+          </FormField>
+          <FormField
+            label={t('create.prefix')}
+            hint={draft.prefix ? t('create.prefixHint', { prefix: draft.prefix }) : t('create.prefixRule')}
+            error={draft.prefixError || undefined}
+          >
+            {(control) => (
+              <Input {...control} value={draft.prefix} disabled={disabled} placeholder="ACME" onChange={draft.setPrefix} />
+            )}
+          </FormField>
+        </div>
+      )}
     </>
   );
 }

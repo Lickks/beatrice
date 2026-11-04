@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../query/client';
@@ -104,7 +104,12 @@ describe('SpaceFields', () => {
     const onCreated = vi.fn();
     api.post.mockResolvedValue({ id: 'new', name: 'Acme Eng', slug: 'acme-eng', role: 'owner' });
     render(<SpaceForm onCreated={onCreated} />);
+    expect(screen.getByText('create.addressAuto')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'Acme Eng' } });
+    // URL 和前缀平时收成名称下面一行，点「修改」才展开
+    expect(screen.getByText('create.address')).toBeTruthy();
+    expect(screen.queryByLabelText('create.slug')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'create.editAddress' }));
     expect(screen.getByLabelText('create.slug')).toHaveProperty('value', 'acme-eng');
     expect(screen.getByLabelText('create.prefix')).toHaveProperty('value', 'ACME');
     fireEvent.change(screen.getByLabelText('create.prefix'), { target: { value: 'ae-1' } });
@@ -113,7 +118,7 @@ describe('SpaceFields', () => {
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces', { name: 'Acme Eng', slug: 'acme-eng', issue_prefix: 'AE1' });
   });
 
-  it('shows the slug error from the server next to the URL field', async () => {
+  it('opens the URL field to show the slug error from the server', async () => {
     api.post.mockRejectedValue(new TeamApiError('taken', 'team_slug_taken', 409));
     render(<SpaceForm />);
     fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'Acme' } });
@@ -126,18 +131,32 @@ describe('SpaceFields', () => {
     fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'Acme' } });
     expect(screen.queryByText('create.slugNeedsReview')).toBeNull();
     fireEvent.change(screen.getByLabelText('create.name'), { target: { value: '芯片 Space' } });
+    expect(screen.queryByLabelText('create.slug')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'create.editAddress' }));
     expect(screen.getByLabelText('create.slug')).toHaveProperty('value', 'xinpian-space');
     expect(screen.queryByText('create.slugNeedsReview')).toBeNull();
+    // 丢了字符：提醒确认 URL，改过之后提示消失、输入框留着
     fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'チーム Space' } });
     expect(screen.getByLabelText('create.slug')).toHaveProperty('value', 'space');
     expect(screen.getByText('create.slugNeedsReview')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('create.slug'), { target: { value: 'chip-space' } });
     expect(screen.queryByText('create.slugNeedsReview')).toBeNull();
+    expect(screen.getByLabelText('create.slug')).toHaveProperty('value', 'chip-space');
+  });
+
+  it('opens the URL field by itself when characters were dropped and keeps it open after editing', () => {
+    render(<SpaceForm />);
+    fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'チーム Space' } });
+    expect(screen.getByText('create.slugNeedsReview')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('create.slug'), { target: { value: 'chip-space' } });
+    expect(screen.queryByText('create.slugNeedsReview')).toBeNull();
+    expect(screen.getByLabelText('create.slug')).toHaveProperty('value', 'chip-space');
   });
 
   it('rejects a malformed slug before submitting', () => {
     render(<SpaceForm />);
     fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'Acme' } });
+    fireEvent.click(screen.getByRole('button', { name: 'create.editAddress' }));
     fireEvent.change(screen.getByLabelText('create.slug'), { target: { value: 'bad--slug' } });
     expect(screen.getByText('errors.team_slug_invalid')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'create' })).toHaveProperty('disabled', true);

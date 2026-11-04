@@ -15,7 +15,10 @@
     "slugNeedsReview": "Some characters in the name (emoji, kana …) can't go in a URL and were dropped. Check the URL before creating; it cannot be changed later.",
     "prefix": "Issue prefix",
     "prefixHint": "Issues will be numbered {{prefix}}-1, {{prefix}}-2, …",
-    "prefixRule": "Uppercase letters and numbers, up to 10 characters."
+    "prefixRule": "Uppercase letters and numbers, up to 10 characters.",
+    "address": "team/{{slug}} · issues numbered {{prefix}}-1",
+    "addressAuto": "URL and issue prefix are generated from the name",
+    "editAddress": "Edit"
   },
   "errors": {
     "generic": "Something went wrong. Please try again.",
@@ -263,15 +266,14 @@
   },
   "onboarding": {
     "label": "New team space",
+    "back": "Back",
     "title": "New team space",
     "lede": "A team space is where issues, digital employees and projects live. You can add members or create another team space later.",
-    "modes": "How to create it",
+    "startTitle": "Start from",
     "blank": "Blank space",
-    "fromTemplate": "From a template",
-    "templateTitle": "Choose a template",
-    "templateHint": "The template's digital employees, Skills and the rest are created in the new team space. You can adjust each one afterwards.",
-    "picked": "Selected",
-    "templateRuntimeTitle": "Digital employees from the template",
+    "blankHint": "Start empty and add digital employees later",
+    "employees": "Digital employees",
+    "templateRuntimeHint": "The template's digital employees use this engine and model too. You can change each one after installing.",
     "create": "Create",
     "retry": "Retry",
     "enterSpace": "Open team space",
@@ -280,9 +282,8 @@
     "failedHint": "Retry the unfinished part, or open the team space now: install templates from Settings · Team templates, and enable Amadeus from the chat in the bottom-right corner.",
     "amadeus": {
       "title": "Team assistant Amadeus",
-      "hint": "Tell Amadeus what you want done. It breaks the goal into issues, routes them to the right digital employee or member, and can set up specialist digital employees for you. It acts with your permissions; its usage is recorded under itself.",
-      "enable": "Enable Amadeus",
-      "enableHint": "You'll go straight into a chat with it. You can also turn this off and enable it later from the chat in the bottom-right corner."
+      "hint": "Tell it what you want done; it breaks the goal into issues for the right digital employee or member. You'll go straight into a chat with it.",
+      "enable": "Enable Amadeus"
     }
   }
 }

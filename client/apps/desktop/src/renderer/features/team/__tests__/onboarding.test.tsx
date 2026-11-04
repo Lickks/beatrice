@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,10 +17,8 @@ vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()),
 vi.mock('../useTeamMe', () => ({
   completeOnboarding: () => api.post('/team/v1/me/onboarding/complete', {}),
 }));
-// 引擎 / 模型 / 思考强度的控件另有单测；这里点一下就当选好了 Codex 的某个模型（页上可能有两组：模板员工、Amadeus）
+// 引擎 / 模型 / 思考强度的控件另有单测；这里点一下就当选好了 Codex 的某个模型（Amadeus 和模板员工共用这一组）
 vi.mock('../employees/EmployeeForm', () => ({
-  FormSection: ({ title, children }: { title: string; children: ReactNode }) => <section aria-label={title}>{children}</section>,
-  Field: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   EngineModelFields: ({ disabled, onChange }: { disabled?: boolean; onChange: (p: object) => void }) => (
     <button type="button" disabled={disabled} onClick={() => onChange({ engine: 'codex', model: 'm-codex', effort: 'high' })}>
       pick runtime
@@ -60,10 +57,10 @@ const where = () => screen.getByTestId('where').textContent;
 const fillName = () => fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'Acme' } });
 const createButton = () => screen.getByRole('button', { name: 'onboarding.create' });
 const create = () => fireEvent.click(createButton());
-const amadeusSection = () => within(screen.getByRole('region', { name: 'onboarding.amadeus.title' }));
-const pickAmadeus = () => fireEvent.click(amadeusSection().getByRole('button', { name: 'pick runtime' }));
-const pickTemplateRuntime = () =>
-  fireEvent.click(within(screen.getByRole('region', { name: 'onboarding.templateRuntimeTitle' })).getByRole('button', { name: 'pick runtime' }));
+const employeesSection = () => within(screen.getByRole('region', { name: 'onboarding.employees' }));
+const pickRuntime = () => fireEvent.click(employeesSection().getByRole('button', { name: 'pick runtime' }));
+const pickTemplate = async () => fireEvent.click(await screen.findByRole('radio', { name: 'Starter kit' }));
+const RUNTIME = { engine: 'codex', model: 'm-codex', effort: 'high' };
 const BEA = (sid: string) => `/team/v1/spaces/${sid}/employees/beatrice`;
 
 /** 建空间成功；`install` 决定装模板的结果 */
@@ -110,7 +107,7 @@ describe('TeamOnboarding', () => {
     // Amadeus 默认开着，模型没选好前不能创建
     expect(screen.getByRole('switch', { name: 'onboarding.amadeus.enable' }).getAttribute('aria-checked')).toBe('true');
     expect(createButton()).toHaveProperty('disabled', true);
-    pickAmadeus();
+    pickRuntime();
     create();
     await waitFor(() => expect(where()).toBe('/team/s9/chat?employee=b1'));
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces', { name: 'Acme', slug: 'acme', issue_prefix: 'ACME' });
@@ -124,7 +121,7 @@ describe('TeamOnboarding', () => {
     renderFlow();
     fillName();
     fireEvent.click(screen.getByRole('switch', { name: 'onboarding.amadeus.enable' }));
-    expect(amadeusSection().queryByRole('button', { name: 'pick runtime' })).toBeNull();
+    expect(employeesSection().queryByRole('button', { name: 'pick runtime' })).toBeNull();
     create();
     await waitFor(() => expect(where()).toBe('/team/s9/issues'));
     expect(api.post).not.toHaveBeenCalledWith(BEA('s9'), expect.anything());
@@ -140,27 +137,46 @@ describe('TeamOnboarding', () => {
     expect(api.post).not.toHaveBeenCalledWith('/team/v1/spaces', expect.anything());
   });
 
+  it('the back button also returns to where the user came from', async () => {
+    renderFlow('/team/s1/issues');
+    fireEvent.click(screen.getByRole('button', { name: 'onboarding.back' }));
+    await waitFor(() => expect(where()).toBe('/team/s1/issues'));
+  });
+
   it('cancel without a known origin goes to Solo', async () => {
     renderFlow();
     fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
     await waitFor(() => expect(where()).toBe('/cc-agent'));
   });
 
-  it('from a template: creates the space, installs the picked template, then enables Amadeus', async () => {
+  it('from a template: one engine and model for the template employees and Amadeus', async () => {
     renderFlow();
-    fireEvent.click(screen.getByRole('tab', { name: 'onboarding.fromTemplate' }));
     fillName();
-    pickAmadeus();
+    expect(screen.getByRole('radio', { name: 'onboarding.blank' }).getAttribute('aria-checked')).toBe('true');
+    await pickTemplate();
+    expect(screen.getByRole('radio', { name: 'Starter kit' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('radio', { name: 'onboarding.blank' }).getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByText('onboarding.templateRuntimeHint')).toBeTruthy();
     expect(createButton()).toHaveProperty('disabled', true);
-    fireEvent.click(await screen.findByRole('button', { name: 'install.pick' }));
-    expect(screen.getByRole('button', { name: 'onboarding.picked' }).getAttribute('aria-pressed')).toBe('true');
-    pickTemplateRuntime();
+    expect(employeesSection().getAllByRole('button', { name: 'pick runtime' })).toHaveLength(1);
+    pickRuntime();
     create();
     await waitFor(() => expect(where()).toBe('/team/s9/chat?employee=b1'));
-    expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/install', {
-      space_id: 's9', engine: 'codex', model: 'm-codex', effort: 'high', renames: {},
-    });
-    expect(api.post).toHaveBeenCalledWith(BEA('s9'), expect.anything());
+    expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/install', { space_id: 's9', ...RUNTIME, renames: {} });
+    expect(api.post).toHaveBeenCalledWith(BEA('s9'), { ...RUNTIME, language: 'zh' });
+  });
+
+  it('from a template with Amadeus off: still asks for the engine and model, installs, then opens issues', async () => {
+    renderFlow();
+    fillName();
+    await pickTemplate();
+    fireEvent.click(screen.getByRole('switch', { name: 'onboarding.amadeus.enable' }));
+    expect(createButton()).toHaveProperty('disabled', true);
+    pickRuntime();
+    create();
+    await waitFor(() => expect(where()).toBe('/team/s9/issues'));
+    expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/install', { space_id: 's9', ...RUNTIME, renames: {} });
+    expect(api.post).not.toHaveBeenCalledWith(BEA('s9'), expect.anything());
   });
 
   it('a failed template install keeps the created space, says so, and retry only does what is left', async () => {
@@ -170,16 +186,15 @@ describe('TeamOnboarding', () => {
       return { created: [] };
     });
     renderFlow();
-    fireEvent.click(screen.getByRole('tab', { name: 'onboarding.fromTemplate' }));
     fillName();
-    fireEvent.click(await screen.findByRole('button', { name: 'install.pick' }));
-    pickTemplateRuntime();
-    pickAmadeus();
+    await pickTemplate();
+    pickRuntime();
     create();
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('onboarding.installFailed(Acme|errors.template_not_found(errors.generic))');
     // 空间已建好：字段锁住、不能再取消，按钮变成重试；Amadeus 还没启用
     expect(screen.getByLabelText('create.name')).toHaveProperty('disabled', true);
+    expect(screen.getByRole('radio', { name: 'onboarding.blank' })).toHaveProperty('disabled', true);
     expect(screen.queryByRole('button', { name: 'common.cancel' })).toBeNull();
     expect(api.post).not.toHaveBeenCalledWith(BEA('s9'), expect.anything());
     expect(loadMode('u1')).toBe('team:s9');
@@ -202,7 +217,7 @@ describe('TeamOnboarding', () => {
     });
     renderFlow();
     fillName();
-    pickAmadeus();
+    pickRuntime();
     create();
     expect((await screen.findByRole('alert')).textContent).toContain('onboarding.amadeusFailed(Acme|');
     expect(screen.getByRole('button', { name: 'onboarding.enterSpace' })).toBeTruthy();
@@ -217,11 +232,9 @@ describe('TeamOnboarding', () => {
       throw new TeamApiError('boom', 'template_not_found', 404);
     });
     renderFlow();
-    fireEvent.click(screen.getByRole('tab', { name: 'onboarding.fromTemplate' }));
     fillName();
-    fireEvent.click(await screen.findByRole('button', { name: 'install.pick' }));
-    pickTemplateRuntime();
-    pickAmadeus();
+    await pickTemplate();
+    pickRuntime();
     create();
     fireEvent.click(await screen.findByRole('button', { name: 'onboarding.enterSpace' }));
     await waitFor(() => expect(where()).toBe('/team/s9/issues'));

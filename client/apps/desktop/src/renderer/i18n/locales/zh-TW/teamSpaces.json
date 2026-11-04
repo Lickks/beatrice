@@ -15,7 +15,10 @@
     "slugNeedsReview": "名稱裡轉不成拼音的字元（表情、日文假名等）放不進 URL，已被去掉。URL 需要手動確認，創建後不可修改。",
     "prefix": "任務前綴",
     "prefixHint": "任務編號將顯示為 {{prefix}}-1、{{prefix}}-2……",
-    "prefixRule": "大寫字母和數字，最多 10 位。"
+    "prefixRule": "大寫字母和數字，最多 10 位。",
+    "address": "team/{{slug}} · 任務編號 {{prefix}}-1",
+    "addressAuto": "URL 和任務前綴依名稱自動產生",
+    "editAddress": "修改"
   },
   "errors": {
     "generic": "操作失敗，請重試。",
@@ -259,15 +262,14 @@
   },
   "onboarding": {
     "label": "新建團隊空間",
+    "back": "返回",
     "title": "新建團隊空間",
     "lede": "團隊空間是任務、數位員工和專案所在的地方。之後可以加成員，或再建一個團隊空間。",
-    "modes": "建立方式",
+    "startTitle": "從哪開始",
     "blank": "空白空間",
-    "fromTemplate": "從範本建立",
-    "templateTitle": "選擇範本",
-    "templateHint": "範本裡的數位員工、Skills 等會一起建進新團隊空間，之後可以逐個修改。",
-    "picked": "已選",
-    "templateRuntimeTitle": "範本裡的數位員工",
+    "blankHint": "從零開始，之後再加數位員工",
+    "employees": "數位員工",
+    "templateRuntimeHint": "範本裡的數位員工也用這套引擎和模型，裝好後可以逐個修改。",
     "create": "建立",
     "retry": "重試",
     "enterSpace": "進入團隊空間",
@@ -276,9 +278,8 @@
     "failedHint": "可以重試未完成的部分，或先進入團隊空間：範本到設定·團隊範本裡安裝，Amadeus 在右下角的對話裡啟用。",
     "amadeus": {
       "title": "團隊助手 Amadeus",
-      "hint": "跟 Amadeus 說你想完成什麼，它會拆成任務、派給合適的數位員工或成員，還能幫你建立專職的數位員工。它用你的權限辦事，用量記在它自己名下。",
-      "enable": "啟用 Amadeus",
-      "enableHint": "建好後直接進入和它的對話。關掉也可以，之後能在右下角的對話裡啟用。"
+      "hint": "跟它說想完成什麼，它會拆成任務派給合適的數位員工或成員。建好後直接進入和它的對話。",
+      "enable": "啟用 Amadeus"
     }
   }
 }

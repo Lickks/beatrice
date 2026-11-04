@@ -8,14 +8,14 @@ import { cn } from '@/lib/utils';
 import { TEMPLATE_KINDS, type TeamTemplate } from './model';
 
 /** summary 里的计数：键可能是 `employees` 也可能是 `employee` */
-function counts(tpl: TeamTemplate) {
+export function templateCounts(tpl: TeamTemplate) {
   const s = tpl.summary ?? {};
   return TEMPLATE_KINDS.map((kind) => ({ kind, n: Number(s[`${kind}s`] ?? s[kind] ?? 0) || 0 })).filter((c) => c.n > 0);
 }
 
 export function TemplateCard({ template, actions }: { template: TeamTemplate; actions?: ReactNode }) {
   const { t } = useTranslation('teamTemplates');
-  const items = counts(template);
+  const items = templateCounts(template);
   return (
     <div data-testid="template-card" aria-label={template.name} role="group" className={cn(SETTINGS_CARD_CLASS, 'flex items-start gap-4 p-4')}>
       <div className="min-w-0 flex-1">
