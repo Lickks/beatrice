@@ -36,6 +36,8 @@ import { ChromeActions } from '@/components/layout/ChromeActions';
 import { CHROME_ACTIONS_GEOMETRY } from '@/components/layout/chromeActionsGeometry';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { SidebarQuotaEntry } from '@/components/sidebar/SidebarQuotaEntry';
+import { UpdateNoticeDialog } from '@/components/UpdateNoticeDialog';
+import { UpdateBanner } from '@/components/sidebar/UpdateBanner';
 import { UserInfoSection } from '@/components/sidebar/UserInfoSection';
 import { WindowControls } from '@/components/title-bar/WindowControls';
 import { SectionCollapse } from '@/features/cc-agent/sidebar/SectionCollapse';
@@ -43,6 +45,7 @@ import { SessionOrdinalBadgeKbd } from '@/features/cc-agent/sidebar/sessionOrdin
 import { useAuth } from '@/contexts/AuthContext';
 import { useAppShortcut, useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { useSidebarResize } from '@/hooks/useSidebarResize';
+import { useUpdateNotice } from '@/hooks/useUpdateNotice';
 import { readPanelCollapsed, writePanelCollapsed } from '@/layout/collapsePrefs';
 import { cn } from '@/lib/utils';
 
@@ -312,6 +315,17 @@ function TeamShell() {
   const width = narrow ? Math.min(savedWidth, NARROW_NAV_WIDTH) : savedWidth;
   const [closedGroups, toggleGroup] = useClosedGroups();
   const [creatingIssue, setCreatingIssue] = useState(false);
+  // 更新公告状态在 MainLayout（Solo）里，Team 外壳是另一棵路由树，要在这里自己挂一份
+  const {
+    open: noticeOpen,
+    mode: noticeMode,
+    releaseNotes,
+    allVersions: noticeAllVersions,
+    loadVersion: noticeLoadVersion,
+    dismiss: dismissNotice,
+    onOpen: openNotice,
+    onOpenVersion: openVersionNotice,
+  } = useUpdateNotice();
   const openCreateIssue = useCallback(() => setCreatingIssue(true), []);
   useTeamShortcut('team-new-issue', openCreateIssue);
   useTeamGlobalShortcuts(spaceId);
@@ -448,7 +462,8 @@ function TeamShell() {
           </aside>
           {/* 全局额度入口，与 Solo 侧栏同一个组件（Team 侧栏不走 Solo 的 Sidebar 外壳）。 */}
           <SidebarQuotaEntry />
-          <UserInfoSection isCollapsed={false} />
+          <UpdateBanner isCollapsed={false} onOpenVersionNotice={openVersionNotice} />
+          <UserInfoSection isCollapsed={false} onOpenUpdateNotice={openNotice} />
         </div>
         {/* 拖边框改宽度，双击还原（同 Solo） */}
         {!collapsed && !narrow && (
@@ -496,6 +511,16 @@ function TeamShell() {
       )}
 
       {creatingIssue && <NewIssueDialog spaceId={spaceId} onClose={() => setCreatingIssue(false)} />}
+      {releaseNotes && (
+        <UpdateNoticeDialog
+          open={noticeOpen}
+          mode={noticeMode}
+          releaseNotes={releaseNotes}
+          allVersions={noticeAllVersions}
+          loadVersion={noticeLoadVersion}
+          onDismiss={dismissNotice}
+        />
+      )}
     </div>
   );
 }

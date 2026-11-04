@@ -3,7 +3,7 @@
 // D-276 切模式回到各自上次的页面，记的任务被删了就回收件箱；D-287 切换按钮上的未读数，点有未读的空间进收件箱；D-2000 未读数到两位数照常显示；
 // D-288 导航收起后顶栏的头像切换按钮；D-290 收起的分组标题标出当前页；D-465 切换器是侧栏抬头；
 // D-466 两种模式侧栏前几行逐行对齐；D-467 个人模式的 C / Ctrl+K 快捷键；
-// D-1360 ~ D-1363 置顶区折叠 / 取消置顶、新建任务草稿小圆点、没填标题的创建按钮提示。
+// D-1360 ~ D-1363 置顶区折叠 / 取消置顶、新建任务草稿小圆点、没填标题的创建按钮提示；D-2016 账号栏火焰图标打开更新公告。
 // 团队空间、成员、任务都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -618,4 +618,29 @@ test(acc.case('D-1363', '新建任务窗口没填标题：鼠标移到「创建�
   await page.waitForTimeout(800);
   assert.equal(await hint.count(), 0, '填了标题还在提示「请输入标题后再创建」');
   await page.keyboard.press('Escape');
+});
+
+test(acc.case('D-2016', '团队空间左下角账号栏有火焰图标：点开弹出「更新公告」，关掉后还在团队页；个人模式下同一个图标也能打开'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  await freshSolo();
+  await enterSpace(space);
+
+  const flame = page.getByRole('button', { name: '查看版本日志', exact: true });
+  const dialog = page.getByRole('dialog', { name: '更新公告' });
+  await seen(flame, '团队空间左下角没有火焰图标');
+  await press(flame);
+  await seen(dialog, '点团队空间的火焰图标没有弹出「更新公告」');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  await teamNav().waitFor();
+
+  await openSwitcher();
+  await press(soloItem());
+  await waitHash((h) => h.startsWith('#/cc-agent'), '切回个人模式失败');
+  await seen(page.getByRole('button', { name: '查看版本日志', exact: true }), '个人模式左下角没有火焰图标');
+  await press(page.getByRole('button', { name: '查看版本日志', exact: true }));
+  await seen(dialog, '个人模式点火焰图标没有弹出「更新公告」');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
 });

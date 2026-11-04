@@ -4,13 +4,24 @@ import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-route
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../query/client';
-const { get, put, del, sortable, auth } = vi.hoisted(() => ({
+const { get, put, del, sortable, auth, notice } = vi.hoisted(() => ({
   get: vi.fn(),
   del: vi.fn(async () => ({})),
   put: vi.fn(async () => []),
   /** 侧栏置顶区的 SortableList：拖拽在 jsdom 里模拟不了，记下 onReorder 直接调（真组件另有 SortableList.test） */
   sortable: { onReorder: null as null | ((ids: string[]) => void) },
   auth: { dataOwnerId: 'u1', user: null as { name: string; avatar: string | null } | null },
+  /** 更新公告状态（MainLayout 与 TeamLayout 各挂一份，这里只看 TeamLayout 接没接上） */
+  notice: {
+    open: false,
+    mode: 'list',
+    releaseNotes: null as null | { version: string },
+    allVersions: [] as string[],
+    loadVersion: vi.fn(),
+    dismiss: vi.fn(),
+    onOpen: vi.fn(),
+    onOpenVersion: vi.fn(),
+  },
 }));
 
 vi.mock('react-i18next', () => ({
@@ -20,7 +31,18 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => auth }));
 vi.mock('@/components/title-bar/MenuButton', () => ({ MenuButton: () => null }));
 vi.mock('@/components/title-bar/WindowControls', () => ({ WindowControls: () => null }));
-vi.mock('@/components/sidebar/UserInfoSection', () => ({ UserInfoSection: () => <div data-testid="account-bar" /> }));
+vi.mock('@/components/sidebar/UserInfoSection', () => ({
+  UserInfoSection: ({ onOpenUpdateNotice }: { onOpenUpdateNotice?: () => void }) => (
+    <div data-testid="account-bar">
+      {onOpenUpdateNotice && <button type="button" aria-label="notice-entry" onClick={onOpenUpdateNotice} />}
+    </div>
+  ),
+}));
+vi.mock('@/components/sidebar/UpdateBanner', () => ({ UpdateBanner: () => <div data-testid="update-banner" /> }));
+vi.mock('@/components/UpdateNoticeDialog', () => ({
+  UpdateNoticeDialog: ({ open }: { open: boolean }) => <div data-testid="update-notice-dialog" data-open={String(open)} />,
+}));
+vi.mock('@/hooks/useUpdateNotice', () => ({ useUpdateNotice: () => notice }));
 vi.mock('@/components/sidebar/SidebarQuotaEntry', () => ({ SidebarQuotaEntry: () => <div data-testid="sidebar-quota-entry" /> }));
 vi.mock('../issues/catalog', () => ({ SpaceCatalogProvider: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock('../issues/CreateIssueDialog', () => ({
@@ -100,6 +122,9 @@ beforeEach(() => {
   get.mockReset();
   del.mockClear();
   auth.user = null;
+  notice.open = false;
+  notice.releaseNotes = null;
+  notice.onOpen.mockClear();
 });
 
 afterEach(() => {
@@ -517,6 +542,28 @@ describe('TeamLayout', () => {
     await act(async () => {});
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/inbox');
     expect(screen.queryByText('nav.groups.pinned')).toBeNull();
+  });
+
+  it('the account bar opens the update notice, and the update banner sits in the sidebar', async () => {
+    respond({ '/team/v1/spaces': SPACES });
+    renderAt('/team/s1/inbox');
+    await act(async () => {});
+    expect(screen.getByTestId('update-banner')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'notice-entry' }));
+    expect(notice.onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('mounts the update notice dialog once release notes are loaded, and shows it when open', async () => {
+    respond({ '/team/v1/spaces': SPACES });
+    renderAt('/team/s1/inbox');
+    await act(async () => {});
+    expect(screen.queryByTestId('update-notice-dialog')).toBeNull();
+    notice.releaseNotes = { version: '1.6.0' };
+    notice.open = true;
+    cleanup();
+    renderAt('/team/s1/inbox');
+    await act(async () => {});
+    expect(screen.getByTestId('update-notice-dialog').getAttribute('data-open')).toBe('true');
   });
 });
 
