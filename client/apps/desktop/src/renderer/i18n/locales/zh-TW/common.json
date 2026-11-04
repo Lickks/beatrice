@@ -7526,7 +7526,7 @@
       "hostRequirements": {
         "modelProvider": {
           "description": "使用插件宣告的圖片或影片能力前，需要先連線可用的模型服務",
-          "label": "机器人服務"
+          "label": "AI 模型服務"
         }
       },
       "pluginUnavailable": "目標插件已解除安裝或不可用",

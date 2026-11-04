@@ -5819,7 +5819,7 @@
       },
       "hostRequirements": {
         "modelProvider": {
-          "label": "机器人服务",
+          "label": "AI 模型服务",
           "description": "使用插件声明的图片或视频能力前，需要先连接可用的模型服务"
         }
       },
