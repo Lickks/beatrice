@@ -1,7 +1,6 @@
 /**
  * 团队模板的展示件，设置·团队模板和新建团队空间页共用，两边看到的同一个模板长得一样：
  * - `TemplateRow`：模板库列表里的一行
- * - `HeroCard`：页面顶部的身份卡（模板详情、新建页的空白空间共用）
  * - `TemplateDetail`：取详情接口的快照，上面是身份卡（名称、描述、发布信息和各类数量），
  *   下面按数字员工 / 小队 / Skill / 项目 / 自动化 / 目标逐类列出模板里的每一项
  */
@@ -87,8 +86,8 @@ export function TemplateRow({ template, className, ...rest }: { template: TeamTe
   );
 }
 
-/** 页面顶部的身份卡（和设置页顶部的用户卡同款）：图标、名称、说明、一行灰字 */
-export function HeroCard({ icon, title, description, meta }: { icon: ReactNode; title: string; description?: string; meta?: string }) {
+/** 模板的身份卡（和设置页顶部的用户卡同款）：图标、名称、说明、一行灰字 */
+function HeroCard({ icon, title, description, meta }: { icon: ReactNode; title: string; description?: string; meta?: string }) {
   return (
     <div className="flex w-full items-center gap-[14px] rounded-xl border border-[var(--settings-profile-card-border)] bg-[var(--settings-profile-card-bg)] p-5">
       {icon}

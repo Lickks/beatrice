@@ -266,8 +266,6 @@
     "title": "新建团队空间",
     "startTitle": "从哪开始",
     "libraryCount_other": "模板库 {{count}} 个",
-    "search": "搜模板、描述或发布人",
-    "noMatch": "没有匹配的模板",
     "blank": "空白空间",
     "blankDetail": "一个空的团队空间。之后随时可以加数字员工、Skill 和项目，也可以从模板库装模板。",
     "assistant": "团队助手",

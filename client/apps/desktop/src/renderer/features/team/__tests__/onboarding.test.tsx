@@ -24,6 +24,12 @@ vi.mock('../employees/EmployeeForm', () => ({
       pick runtime
     </button>
   ),
+  Field: ({ label, children }: { label: string; children: React.ReactNode }) => (
+    <div>
+      <span>{label}</span>
+      {children}
+    </div>
+  ),
 }));
 
 import { TeamApiError } from '../api';
@@ -73,8 +79,13 @@ const createButton = () => screen.getByRole('button', { name: 'onboarding.create
 const create = () => fireEvent.click(createButton());
 const assistant = () => within(screen.getByRole('region', { name: 'onboarding.assistant' }));
 const pickRuntime = () => fireEvent.click(assistant().getByRole('button', { name: 'pick runtime' }));
-const option = (name: string) => screen.getByRole('option', { name });
-const pickTemplate = async () => fireEvent.click(await screen.findByRole('option', { name: 'Starter kit' }));
+/** 「从哪开始」下拉：按钮上写着当前选的起点 */
+const startPicker = () => screen.getByRole('button', { name: 'onboarding.startTitle' });
+const pickStart = async (name: string) => {
+  fireEvent.click(startPicker());
+  fireEvent.click(await screen.findByRole('option', { name }));
+};
+const pickTemplate = () => pickStart('Starter kit');
 const RUNTIME = { engine: 'codex', model: 'm-codex', effort: 'high' };
 const BEA = (sid: string) => `/team/v1/spaces/${sid}/employees/beatrice`;
 
@@ -168,10 +179,10 @@ describe('TeamOnboarding', () => {
   it('from a template: one engine and model for the template employees and Amadeus', async () => {
     renderFlow();
     fillName();
-    expect(option('onboarding.blank').getAttribute('aria-selected')).toBe('true');
+    expect(startPicker().textContent).toBe('onboarding.blank');
     await pickTemplate();
-    expect(option('Starter kit').getAttribute('aria-selected')).toBe('true');
-    expect(option('onboarding.blank').getAttribute('aria-selected')).toBe('false');
+    expect(startPicker().textContent).toBe('Starter kit');
+    expect(screen.queryByRole('listbox')).toBeNull();
     expect(screen.getByText('onboarding.runtimeShared')).toBeTruthy();
     expect(createButton()).toHaveProperty('disabled', true);
     expect(screen.getAllByRole('button', { name: 'pick runtime' })).toHaveLength(1);
@@ -227,10 +238,11 @@ describe('TeamOnboarding', () => {
     const many = Array.from({ length: 6 }, (_, i) => ({ id: `t${i + 1}`, name: `Kit ${i + 1}`, summary: { employees: 1 } }));
     api.get.mockImplementation(async (path: string) => (path === '/team/v1/templates' ? many : []));
     renderFlow();
+    fireEvent.click(startPicker());
     await screen.findByRole('option', { name: 'Kit 6' });
-    fireEvent.change(screen.getByLabelText('onboarding.search'), { target: { value: 'kit 4' } });
+    fireEvent.change(screen.getByPlaceholderText('picker.search'), { target: { value: 'kit 4' } });
     const list = within(screen.getByRole('listbox', { name: 'onboarding.startTitle' }));
-    expect(list.getAllByRole('option').map((o) => o.getAttribute('aria-label'))).toEqual(['Kit 4']);
+    expect(list.getAllByRole('option').map((o) => o.textContent)).toEqual(['Kit 4']);
   });
 
   it('a failed template install keeps the created space, says so, and retry only does what is left', async () => {
@@ -248,7 +260,7 @@ describe('TeamOnboarding', () => {
     expect(alert.textContent).toContain('onboarding.installFailed(Acme|errors.template_not_found(errors.generic))');
     // 空间已建好：字段锁住、不能再取消，按钮变成重试；Amadeus 还没启用
     expect(screen.getByLabelText('create.name')).toHaveProperty('disabled', true);
-    expect(option('onboarding.blank')).toHaveProperty('disabled', true);
+    expect(startPicker()).toHaveProperty('disabled', true);
     expect(screen.queryByRole('button', { name: 'common.cancel' })).toBeNull();
     expect(api.post).not.toHaveBeenCalledWith(BEA('s9'), expect.anything());
     expect(loadMode('u1')).toBe('team:s9');

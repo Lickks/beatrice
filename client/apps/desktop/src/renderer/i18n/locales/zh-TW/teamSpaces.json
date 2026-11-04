@@ -266,8 +266,6 @@
     "title": "新建團隊空間",
     "startTitle": "從哪開始",
     "libraryCount_other": "範本庫 {{count}} 個",
-    "search": "搜尋範本、描述或發佈人",
-    "noMatch": "沒有符合的範本",
     "blank": "空白空間",
     "blankDetail": "一個空的團隊空間。之後隨時可以加數位員工、Skill 和專案，也可以從範本庫安裝範本。",
     "assistant": "團隊助手",

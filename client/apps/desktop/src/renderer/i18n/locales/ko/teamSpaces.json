@@ -266,8 +266,6 @@
     "title": "팀 스페이스 만들기",
     "startTitle": "시작 방식",
     "libraryCount_other": "템플릿 {{count}}개",
-    "search": "템플릿·설명·게시자 검색",
-    "noMatch": "일치하는 템플릿이 없습니다",
     "blank": "빈 스페이스",
     "blankDetail": "빈 팀 스페이스입니다. 디지털 직원, Skill, 프로젝트는 언제든 추가할 수 있고 나중에 템플릿을 설치할 수도 있습니다.",
     "assistant": "팀 어시스턴트",

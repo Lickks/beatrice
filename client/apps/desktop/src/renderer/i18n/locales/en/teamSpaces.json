@@ -271,8 +271,6 @@
     "startTitle": "Start from",
     "libraryCount_one": "{{count}} in the library",
     "libraryCount_other": "{{count}} in the library",
-    "search": "Search templates, descriptions or publishers",
-    "noMatch": "No matching templates",
     "blank": "Blank space",
     "blankDetail": "An empty team space. Add digital employees, Skills and projects any time, or install a template from the library later.",
     "assistant": "Team assistant",
