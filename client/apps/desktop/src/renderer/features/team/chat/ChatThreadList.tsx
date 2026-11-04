@@ -356,7 +356,8 @@ export function ChatThreadList({
   const row = (chat: TeamChat) => {
     const archived = chat.status === 'archived';
     const title = chat.title || t('untitled');
-    const unread = chat.has_unread && chat.id !== activeId;
+    // 归档的对话不计未读：侧栏「对话」徽标只数进行中的对话（服务端 unread-count 同口径）
+    const unread = !archived && chat.has_unread && chat.id !== activeId;
     const last = chat.last_message;
     const typing = running.has(chat.id);
     const waiting = awaiting.has(chat.id);

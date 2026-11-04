@@ -1092,7 +1092,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     @router.post("/v1/chats/{chat_id}/messages/{message_id}/dismiss-failure")
     def dismiss_failure(chat_id: str, message_id: str, user: dict = Depends(current_user)) -> Any:
-        """忽略一条失败回复：列表红点与失败卡片熄灭，消息保留。只对失败回复生效，重复忽略幂等。"""
+        """忽略一条失败回复：失败卡片与列表的失败态熄灭，消息保留。只对失败回复生效，重复忽略幂等。
+        这里不动已读状态；未读红点由打开对话时的标已读清掉（忽略只能在打开的对话里点，所以一般已读过了）。"""
         with ctx.session() as session:
             chat = own_chat(session, chat_id, user["id"])
             message = session.get(tm.TeamChatMessage, message_id)

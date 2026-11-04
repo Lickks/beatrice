@@ -103,6 +103,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
+  api.post.mockResolvedValue({}); // 打开对话会发已读回执，默认成功
   localStorage.clear();
   resetCommentDraftsForTest();
   resetFloatingChatForTest();

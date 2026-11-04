@@ -91,6 +91,9 @@ const msg = (id: string, role: 'user' | 'assistant', content: string, runId: str
   created_at: '2026-10-01T00:00:00Z', attachments: [], ...extra,
 });
 
+/** 打开对话会发已读回执（POST …/read），断言「没有别的写请求」时不把它算进去 */
+const nonReadPosts = () => api.post.mock.calls.filter(([p]) => !String(p).endsWith('/read'));
+
 let routes: Record<string, unknown>;
 function serve(extra: Record<string, unknown>) {
   routes = {
@@ -146,6 +149,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
+  api.post.mockResolvedValue({}); // 打开对话会发已读回执，默认成功
   confirm.mockClear();
   events.handlers.clear();
   toasts.error.mockClear();
@@ -712,6 +716,35 @@ describe('ChatPage', () => {
     expect(dot('c2')).toBeTruthy();
   });
 
+  it('opening an unread chat sends the read receipt, even though the click already cleared its dot locally', async () => {
+    serve({ '/team/v1/spaces/s1/chats?status=all': [chat('c1', { has_unread: true, unread_count: 1 })] });
+    const { container } = renderAt('/team/s1/chat');
+    await waitFor(() => expect(container.querySelector('[data-chat-id="c1"] [data-chat-unread]')).toBeTruthy());
+    fireEvent.click(container.querySelector('[data-chat-id="c1"]') as HTMLElement);
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/read'));
+  });
+
+  it('a failed read receipt is sent once and not retried in a loop', async () => {
+    serve({ '/team/v1/spaces/s1/chats?status=all': [chat('c1', { has_unread: true, unread_count: 1 })] });
+    api.post.mockRejectedValue(new Error('offline'));
+    const { container } = renderAt('/team/s1/chat');
+    await waitFor(() => expect(container.querySelector('[data-chat-id="c1"] [data-chat-unread]')).toBeTruthy());
+    fireEvent.click(container.querySelector('[data-chat-id="c1"]') as HTMLElement);
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/read'));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(api.post.mock.calls.filter(([p]) => p === '/team/v1/chats/c1/read')).toHaveLength(1);
+  });
+
+  it('an archived chat with an unread reply shows no unread dot in the archived list', async () => {
+    serve({ '/team/v1/spaces/s1/chats?status=all': [chat('c3', { status: 'archived', has_unread: true, unread_count: 2 })] });
+    const { container } = renderAt('/team/s1/chat');
+    fireEvent.click(await screen.findByRole('button', { name: /list.archived/ }));
+    await waitFor(() => expect(container.querySelector('[data-chat-id="c3"]')).toBeTruthy());
+    expect(container.querySelector('[data-chat-id="c3"] [data-chat-unread]')).toBeNull();
+  });
+
   it('list rows show a blue dot for a reply waiting for the user, ahead of the typing spinner', async () => {
     serve({
       '/team/v1/spaces/s1/chats?status=all': [chat('c1'), chat('c2')],
@@ -771,7 +804,7 @@ describe('ChatPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'queue.steer' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/runs/r1/cancel'));
     expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/queued/r2/prioritize');
-    expect(api.post.mock.calls.map((c) => c[0])).toEqual(['/team/v1/chats/c1/queued/r2/prioritize', '/team/v1/runs/r1/cancel']);
+    expect(nonReadPosts().map((c) => c[0])).toEqual(['/team/v1/chats/c1/queued/r2/prioritize', '/team/v1/runs/r1/cancel']);
   });
 
   it('"steer" waits until the current turn has started (it is disabled while the head is only queued)', async () => {
@@ -1342,7 +1375,7 @@ describe('chat next-prompt prediction & quick employee bar', () => {
     const box = screen.getByRole('textbox', { name: 'input.label' }) as Box;
     fireEvent.keyDown(box, { key: 'Tab' });
     expect(boxText(box)).toBe('把超时改成 60 秒');
-    expect(api.post).not.toHaveBeenCalled();
+    expect(nonReadPosts()).toEqual([]);
     expect(container.querySelector('[data-chat-prediction]')).toBeNull();
     // 清空后又出现；点右侧徽标同样填入
     typeIn(box, '');

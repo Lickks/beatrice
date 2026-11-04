@@ -59,7 +59,7 @@ import type { TeamRun } from '../issues/types';
 import { EmployeeHoverCard } from '../members/MemberBits';
 import { teamPath } from '../nav';
 import { teamQueryClient } from '../query/client';
-import { chatListOptions } from '../query/queries';
+import { chatListOptions, chatUnreadOptions } from '../query/queries';
 import { chatDetailKeys, chatMessagesOptions, chatPendingOptions, chatRestoresOptions, type ChatMessagesData } from '../query/chatDetail';
 import { appendMessage } from '../query/chatSync';
 import { ChatComposer } from './ChatComposer';
@@ -278,12 +278,21 @@ export function ChatWindow({
   }, [chatId, restores, restore]);
 
   useEffect(() => {
-    if (!chatId || !chat?.has_unread) return;
+    if (!chatId) return;
     // 看到了就清掉列表里的未读点（照 Solo 查看即清 attention），不等 read 回执和实时刷新；主列表、浮动窗口看的都走这里
-    teamQueryClient.setQueryData<TeamChat[]>(chatListOptions(spaceId).queryKey, (prev) =>
-      prev?.map((x) => (x.id === chatId ? { ...x, has_unread: false, unread_count: 0 } : x)),
-    );
-    void chatApi.read(chatId).catch(() => {});
+    if (chat?.has_unread) {
+      teamQueryClient.setQueryData<TeamChat[]>(chatListOptions(spaceId).queryKey, (prev) =>
+        prev?.map((x) => (x.id === chatId ? { ...x, has_unread: false, unread_count: 0 } : x)),
+      );
+    }
+    // 每次打开、或有新回复到达（has_unread 变化）都发已读，服务端幂等。不拿 has_unread 当门：上面本地清成 false 之后，
+    // 门一关服务端就永远收不到已读。结束后只刷新徽标；不整表重拉列表，否则服务端仍是未读的状态会再触发这个 effect，失败时循环。
+    void chatApi
+      .read(chatId)
+      .catch(() => {})
+      .finally(() => {
+        void teamQueryClient.invalidateQueries({ queryKey: chatUnreadOptions(spaceId).queryKey });
+      });
   }, [chatId, chat?.has_unread, spaceId]);
 
 
