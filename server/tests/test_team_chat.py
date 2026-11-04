@@ -664,3 +664,34 @@ def test_pin_employee_race_is_idempotent(monkeypatch) -> None:
     assert again == first
     monkeypatch.undo()
     assert [p["employee_id"] for p in api(h, "GET", base, x.alice)] == [x.emp]
+
+
+def test_pending_list_flags_a_run_waiting_for_an_answer() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x)
+    sent = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "帮我改一下"})
+    rows = lambda: {p["run_id"]: p["awaiting"] for p in api(h, "GET", "/v1/spaces/tsp/chats/pending", x.alice)}
+    assert rows() == {sent["run_id"]: False}
+    with h.ctx.session() as s:
+        generation = s.get(tm.TeamChat, chat["id"]).generation
+        s.add(tm.TeamChatInteraction(id="tci_wait", chat_id=chat["id"], run_id=sent["run_id"], generation=generation,
+                                     request_key="ask-1", request_id_json="ask-1", kind="ask_user", request_json={},
+                                     status="pending", created_at=iso()))
+    assert rows() == {sent["run_id"]: True}
+    with h.ctx.session() as s:
+        s.get(tm.TeamChatInteraction, "tci_wait").status = "replied"
+    assert rows() == {sent["run_id"]: False}
+
+
+def test_regenerate_title_returns_a_title_and_leaves_the_chat_alone() -> None:
+    h = TeamHarness(node_handler=lambda node_id, method, params: {"text": '标题："修复 登录 问题"。'})
+    x = setup(h)
+    chat = new_chat(h, x, title="旧标题")
+    api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "登录老是失败"})
+    got = api(h, "POST", f"/v1/chats/{chat['id']}/title/regenerate", x.alice)
+    assert got == {"title": "修复 登录 问题"}
+    assert api(h, "GET", f"/v1/chats/{chat['id']}", x.alice)["title"] == "旧标题"
+    prompts = [c[2]["prompt"] for c in h.node_calls if c[1] == "team_oneshot" and "most recent messages" in c[2]["prompt"]]
+    assert prompts and "User: 登录老是失败" in prompts[-1]
+    api(h, "POST", f"/v1/chats/{chat['id']}/title/regenerate", x.bob, status=403)
