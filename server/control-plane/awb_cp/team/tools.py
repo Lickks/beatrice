@@ -543,7 +543,8 @@ def issue_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict
 
 
 @_tool("issue_create", "issue", "Create an issue or sub-issue (multica issue create). status defaults to todo; "
-       "an issue assigned to a digital employee starts its run unless status is backlog or no_start is set.",
+       "an issue assigned to a digital employee starts its run unless status is backlog or no_start is set. "
+       "A local image in the description, `![name](path)` with a file in your working directory, is uploaded and shown as an attachment automatically.",
        dict(_ISSUE_WRITE_PROPS), required=("title",))
 def issue_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     outcomes: list[Any] = []
@@ -577,7 +578,8 @@ def issue_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
 
 
 @_tool("issue_update", "issue", "Update issue fields; only the given fields change (multica issue update). Setting "
-       "status blocked must also say who unblocks it and what they must do, or which issue it waits on.", {
+       "status blocked must also say who unblocks it and what they must do, or which issue it waits on. "
+       "A local image in the description, `![name](path)` with a file in your working directory, is uploaded and shown as an attachment automatically.", {
     "issue_id": _ISSUE_REF, **_ISSUE_WRITE_PROPS, "position": _p("number", "Board position"),
     "duplicate_of": _DUPLICATE_OF},
     required=("issue_id",))

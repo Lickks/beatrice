@@ -730,8 +730,10 @@ class ChatService:
             tm.TeamBlob.space_id == chat.space_id, tm.TeamBlob.created_by_type == "employee",
             tm.TeamBlob.created_by_id == run.employee_id, tm.TeamBlob.created_at >= since,
             tm.TeamBlob.id.not_in(attached)))
-        _bind_attachments(session, chat, reply, [b.id for b in blobs], uploader_type="employee",
-                          uploader_id=run.employee_id, run_id=run.id)
+        # 正文已用 ![..](attachment://id) 内联过的图不再挂卡片，同一张图不在正文和卡片里各出现一次
+        inlined = set(re.findall(r"!\[[^\]\n]*\]\(attachment://([0-9A-Za-z_-]+)\)", reply.content or ""))
+        _bind_attachments(session, chat, reply, [b.id for b in blobs if b.id not in inlined],
+                          uploader_type="employee", uploader_id=run.employee_id, run_id=run.id)
 
     # ---------------- 删除 / 取消排队 ----------------
 

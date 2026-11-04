@@ -41,3 +41,21 @@ def test_comment_local_image_becomes_attachment_reference(tmp_path: Path) -> Non
     assert uploads[0]["args"]["filename"] == "cat.png"
     assert uploads[0]["args"]["content_type"] == "image/png"
     assert base64.b64decode(uploads[0]["args"]["content_base64"]) == b"\x89PNG-cat"
+
+
+def test_task_description_local_image_becomes_attachment_reference(tmp_path: Path) -> None:
+    node = UploadNode()
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "cat.png").write_bytes(b"\x89PNG-cat")
+    messages = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+         "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        call(2, "issue_create", {"title": "截图", "description": "现象见 ![猫](out/cat.png)，原因待查"}),
+        call(3, "issue_update", {"issue_id": "S-1", "description": "又见 ![猫](out/cat.png)"}),
+    ]
+    out, _, _ = run_session(messages, {"BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": TOKEN}, tmp_path)
+
+    assert payload(out[2])["args"]["description"] == "现象见 ![猫](attachment://blob-cat)，原因待查"
+    assert payload(out[3])["args"]["description"] == "又见 ![猫](attachment://blob-cat)"
+    assert len([b for _, b in node.requests if b.get("name") == "attachment_upload"]) == 2

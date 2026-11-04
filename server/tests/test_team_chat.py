@@ -487,6 +487,27 @@ def test_chat_tools_only_read_current_chat() -> None:
     assert reply["role"] == "assistant" and [a["filename"] for a in reply["attachments"]] == ["r.txt"]
 
 
+def test_reply_image_shown_inline_is_not_attached_again() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x)
+    run_id = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "hello"})["run_id"]
+    token = poll(h)[0]["run"]["run_token"]
+
+    def tool(name, args):
+        return h.client.post("/team/node/v1/tool", json={"token": token, "name": name, "args": args},
+                             headers=h.default_node["headers"])
+
+    cat = tool("attachment_upload", {"content": "cat", "filename": "cat.png", "content_type": "image/png"}).json()["result"]["blob_id"]
+    notes = tool("attachment_upload", {"content": "note", "filename": "notes.txt"}).json()["result"]["blob_id"]
+    node(h, f"runs/{run_id}/start", {})
+    node(h, f"runs/{run_id}/complete", {"output": f"![猫](attachment://{cat})"})
+    reply = api(h, "GET", f"/v1/chats/{chat['id']}/messages", x.alice)["messages"][-1]
+    # 图已经内联在正文里，只剩没被引用的文件挂卡片
+    assert f"attachment://{cat}" in reply["content"]
+    assert [(a["filename"], a["blob_id"]) for a in reply["attachments"]] == [("notes.txt", notes)]
+
+
 def test_space_runs_include_only_own_chat_runs_when_asked() -> None:
     h = TeamHarness()
     x = setup(h)

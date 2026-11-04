@@ -168,7 +168,9 @@ def prepare_upload(args: dict) -> dict:
     return out
 
 
-#: 评论正文里的本地图（``![名](相对路径)``）：工作目录里能读到的先传成附件，换成 ``attachment://``；其余原样
+#: 正文里的本地图（``![名](相对路径)``）：工作目录里能读到的先传成附件，换成 ``attachment://``；其余原样
+#: 按工具名取要处理的正文字段
+BODY_FIELDS = {"issue_comment_add": "content", "issue_create": "description", "issue_update": "description"}
 LOCAL_IMAGE = re.compile(r"!\[([^\]\n]*)\]\(([^)\s]+)\)")
 SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
@@ -277,8 +279,9 @@ def call_tool(arguments: dict):
         args = prepare_upload(args)
         if name == "employee_avatar":
             args.pop("filename", None)  # 头像不收文件名
-    if name == "issue_comment_add" and isinstance(args.get("content"), str):
-        args = {**args, "content": inline_local_images(args["content"])}
+    body_field = BODY_FIELDS.get(name)
+    if body_field and isinstance(args.get(body_field), str):
+        args = {**args, body_field: inline_local_images(args[body_field])}
     result = post("tool", {"name": name, "args": args})
     if name == "attachment_download":
         result = save_download(args, result)

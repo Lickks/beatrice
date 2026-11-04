@@ -1,4 +1,4 @@
-"""Team · 员工正文里的本地图：W-1012（对话）、W-1013（任务评论）（[双]：Claude、Codex 各跑）。
+"""Team · 员工正文里的本地图：W-1012（对话）、W-1013（任务评论）、W-1014（对话里内联过的图不再挂卡片）、W-1015（任务描述）（[双]：Claude、Codex 各跑）。
 
 员工把图写进自己的工作区，正文里写本地路径：对话回复由节点收尾时换成团队附件，任务评论由员工的 MCP 工具发出时换成附件；
 换成功的图团队里能取到，取不到路径的原样留着。只经控制面 /team/v1 建团队空间、数字员工、对话、任务，等数字员工在节点上真跑完再读回结果。
@@ -63,3 +63,44 @@ def test_comment_local_image_becomes_attachment_and_missing_path_stays(cp: Cp, m
         assert match, f"评论里的本地图没有换成附件引用: {content!r:.300}"
         assert blob_size(me, match.group(1)) == len(code.encode()), "附件的字节和工作区里的文件不一致"
         assert "![缺](out/none.png)" in content, "取不到的路径应原样留着，不能被改写成别的东西"
+
+
+@pytest.mark.case("W-1014")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_inline_reply_image_is_not_repeated_as_card(cp: Cp, me: Node, engine: str) -> None:
+    code = acc_name("w1014")
+    with team_space(cp, me, engine) as (sid, emp):
+        cid = new_chat(me, sid, emp)["id"]
+        send(me, cid, f"在工作区建一个 out 目录，把 out/cat.png 写成只有这一行文字（不加换行）：{code}。"
+                      "再把 notes.txt 写成 hi，用 attachment_upload 上传 notes.txt。"
+                      "写完后只回复一行：![猫](out/cat.png)")
+        reply = wait_reply(me, cid, 1)
+        assert not reply["failure_reason"], reply
+        match = IMAGE_REF.search(reply["content"])
+        assert match, f"回复里的本地图没有换成附件引用: {reply['content']!r:.300}"
+        names = [a["filename"] for a in reply["attachments"]]
+        assert names == ["notes.txt"], f"正文里已经内联的图又作为卡片挂了一次: {names}"
+
+
+@pytest.mark.case("W-1015")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_task_description_local_image_becomes_attachment(cp: Cp, me: Node, engine: str) -> None:
+    code = acc_name("w1015")
+    with team_space(cp, me, engine) as (sid, emp):
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
+            f"Use the shell to create out/cat.png whose whole content is `{code}` (no trailing newline). "
+            "Then use the beatrice_team tools to create ONE sub-issue of this issue titled `acc-child`, "
+            "status backlog, whose description is exactly `![猫](out/cat.png)`. Do nothing else."))
+        run = wait_run(me, issue["id"])
+        assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
+        kids = must(team("GET", f"/issues/{issue['id']}/children", me), "列子任务")["issues"]
+        child = [k for k in kids if k["title"] == "acc-child"]
+        assert child, f"没有建出子任务: {kids!r:.400}"
+        description = must(team("GET", f"/issues/{child[0]['id']}", me), "读子任务")["description"]
+        match = IMAGE_REF.search(description)
+        assert match, f"子任务描述里的本地图没有换成附件引用: {description!r:.300}"
+        assert blob_size(me, match.group(1)) == len(code.encode()), "附件的字节和工作区里的文件不一致"
