@@ -211,7 +211,7 @@ describe('命令面板「成员」组', () => {
       fireEvent.keyDown(window, { key: 'k', code: 'KeyK', ctrlKey: true });
     });
     const input = await screen.findByRole('combobox');
-    expect(api.get).not.toHaveBeenCalled();
+    expect(api.get).not.toHaveBeenCalledWith('/team/v1/spaces/s1/members');
     fireEvent.change(input, { target: { value: 'bob' } });
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/members'));
     expect(await screen.findByText('search.groups.members')).toBeTruthy();

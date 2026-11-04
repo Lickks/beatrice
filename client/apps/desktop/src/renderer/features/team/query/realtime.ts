@@ -66,7 +66,7 @@ const pinnedChanged: KeysFor = (spaceId, event, qc) => {
 };
 
 export const REFRESH_MAP: Rule[] = [
-  { prefix: 'status:', keys: (s) => inSpace(s, issueStatusKeys.all, issueWorkflowKeys.all) },
+  { prefix: 'status:', keys: (s) => inSpace(s, issueStatusKeys.all, issueWorkflowKeys.all, issueKeys.searchCatalog) },
   { prefix: 'workflow:', keys: (s) => inSpace(s, issueStatusKeys.all, issueWorkflowKeys.all, projectKeys.all) },
   // 标签改名 / 改色 / 删除：任务列表、任务详情上的标签芯片都带着标签的名字和颜色，一起重取
   { prefix: 'label:', keys: (s) => (s ? [...inSpace(s, labelKeys.all, issueListKeys.all), ['issue-detail']] : []) },
@@ -85,13 +85,13 @@ export const REFRESH_MAP: Rule[] = [
   { prefix: 'project:', keys: (s, e, qc) => [...inSpace(s, projectKeys.all), ...pinnedChanged(s, e, qc)] },
   {
     prefix: 'space:',
-    keys: (s) => [workspaceKeys.list(), inboxKeys.unreadSummary(), ...inSpace(s, workspaceKeys.detail)],
+    keys: (s) => [workspaceKeys.list(), inboxKeys.unreadSummary(), ...inSpace(s, workspaceKeys.detail, issueKeys.searchCatalog)],
   },
   { prefix: 'pin:', keys: (s) => inSpace(s, pinKeys.all) },
   { prefix: 'issue_view:', keys: (s) => inSpace(s, pinKeys.all) },
   {
     prefix: 'issue:',
-    keys: (s, e, qc) => [...inSpace(s, issueKeys.projectMap, projectKeys.all, workspaceKeys.assigneeFrequency), ...pinnedChanged(s, e, qc)],
+    keys: (s, e, qc) => [...inSpace(s, issueKeys.projectMap, issueKeys.searchCatalog, projectKeys.all, workspaceKeys.assigneeFrequency), ...pinnedChanged(s, e, qc)],
   },
   { prefix: 'chat:', keys: (s) => inSpace(s, chatKeys.sessions, chatKeys.pending, chatKeys.unread) },
   { prefix: 'inbox:', keys: () => [inboxKeys.unreadSummary()] },

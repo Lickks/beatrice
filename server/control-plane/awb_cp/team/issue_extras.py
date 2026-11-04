@@ -3,6 +3,7 @@
 - ``GET    /team/v1/issues/{id}/duplicates``             → ``{duplicate_of, duplicates}``（照 Multica ListIssueDuplicates）
 - ``GET    /team/v1/issues/{id}/deliverables``           → ``{files:[{key, latest, versions}], branches:[...]}``
 - ``GET    /team/v1/spaces/{id}/search?q=&limit=``       → ``{issues, projects}``（见 :func:`search`）
+- ``GET    /team/v1/spaces/{id}/search/catalog``         → ``{issues}``（命令面板本地秒出用的任务目录，见 :func:`search_catalog`）
 - ``GET    /team/v1/me``                                 → ``{id, username, display_name, profile_description, timezone, onboarded_at, solo_team_tools, solo_quota_auto_resume, team_quota_auto_retry}``
 - ``PATCH  /team/v1/me``                                 ← ``{profile_description?, timezone?, solo_team_tools?, solo_quota_auto_resume?, team_quota_auto_retry?}``（个人资料，照 Multica PATCH /api/me；solo_team_tools 关掉会吊销本人全部 Solo 令牌，见 solo_tokens.py）
 - ``POST   /team/v1/me/onboarding/complete``             → 同 GET /me（走完 / 跳过 / 取消新建团队空间流程，照 Multica POST /api/me/onboarding/complete，可重入；建团队空间也会记上）
@@ -177,6 +178,20 @@ def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT) -
     return {"issues": issues, "projects": out_projects}
 
 
+def search_catalog(session: Session, space_id: str) -> dict[str, Any]:
+    """本空间全部任务的编号、标题、状态、负责人，按更新时间倒序。桌面命令面板拿它在内存里秒出编号 / 标题命中，
+    描述、评论命中仍走 :func:`search`（偏离 Multica 本地索引，见 ADR-0024 第 44 条）。"""
+    I = tm.TeamIssue
+    space = session.get(tm.TeamSpace, space_id)
+    prefix = space.issue_prefix if space else ""
+    statuses = status_map(session, space_id)
+    rows = session.execute(select(I.id, I.number, I.title, I.status, I.assignee_type, I.assignee_id)
+                           .where(I.space_id == space_id).order_by(I.updated_at.desc()))
+    return {"issues": [{"id": r.id, "identifier": f"{prefix}-{r.number}", "number": r.number, "title": r.title,
+                        "status_category": statuses[r.status].category if r.status in statuses else None,
+                        "assignee_type": r.assignee_type, "assignee_id": r.assignee_id} for r in rows]}
+
+
 # ---------------------------------------------------------------------------
 # 个人资料
 # ---------------------------------------------------------------------------
@@ -288,3 +303,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             except ValueError as error:
                 raise TeamError("limit must be an integer", "team_search_invalid") from error
             return ok(search(session, space_id, request.query_params.get("q") or "", limit))
+
+    @router.get("/v1/spaces/{space_id}/search/catalog")
+    def search_catalog_route(space_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(search_catalog(session, space_id))

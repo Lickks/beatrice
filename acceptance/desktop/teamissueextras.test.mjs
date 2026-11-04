@@ -1,9 +1,11 @@
-// Team · 任务重复与搜索：D-241 状态选择器「标为重复」与侧栏重复区；D-242 Ctrl+K 搜索结果；D-250 命令面板的命令、页面和最近；D-1282 搜索结果命中词高亮、片段图标和负责人头像。
+// Team · 任务重复与搜索：D-241 状态选择器「标为重复」与侧栏重复区；D-242 Ctrl+K 搜索结果；D-250 命令面板的命令、页面和最近；D-1282 搜索结果命中词高亮、片段图标和负责人头像；
+// D-2006 命令面板本地秒出跟得上改名、项目行带项目图标、Ctrl+点击任务开独立窗口。
 // 团队空间和任务经控制面对外接口准备，收尾经接口删空间。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
 
 let page;
+let browser;
 const cleanups = [];
 
 async function api(method, path, { token, body } = {}) {
@@ -30,7 +32,7 @@ async function newSpace(token) {
 }
 
 before(async () => {
-  ({ page } = await app());
+  ({ page, browser } = await app());
 });
 after(async () => {
   const errors = [];
@@ -168,4 +170,39 @@ test(acc.case('D-1282', 'Ctrl+K 搜索：任务描述里命中的词在结果里
   assert.equal(await row.locator('svg.lucide-message-square').count(), 1, '评论片段前没有评论图标');
   assert.equal(await row.locator('[data-avatar="member"]').count(), 1, '任务行尾没有负责人头像');
   assert.ok((await row.innerText()).replace(/\s+/g, '').includes(`${word}title`), '加了高亮后任务标题的文字被拆坏了');
+});
+
+test(acc.case('D-2006', 'Ctrl+K：项目行带项目图标，经接口改名后再搜是新标题，Ctrl+点击任务弹出独立窗口、主窗口不动'), async () => {
+  const token = await login();
+  const space = await newSpace(token);
+  const word = accName('cat');
+  await api('POST', `/team/v1/spaces/${space.id}/projects`, { token, body: { title: `${word} project`, icon: '🚀' } });
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token, body: { title: `${word} issue` } });
+
+  await go(page, `#/team/${space.id}/issues`);
+  await page.getByRole('button', { name: /^搜索/ }).waitFor();
+  const input = page.getByRole('combobox', { name: '输入命令或关键词搜索…' });
+  await page.keyboard.press('Control+K');
+  await input.fill(word);
+  await page.getByRole('option', { name: new RegExp(issue.identifier) }).waitFor();
+  assert.ok((await page.getByRole('option', { name: /project/ }).innerText()).includes('🚀'), '项目行前没有项目图标 🚀');
+  await page.keyboard.press('Escape');
+  await input.waitFor({ state: 'detached' });
+
+  const renamed = accName('renamed');
+  await api('PATCH', `/team/v1/issues/${issue.id}`, { token, body: { title: renamed } });
+  await page.keyboard.press('Control+K');
+  await input.fill(renamed);
+  const row = page.getByRole('option', { name: new RegExp(issue.identifier) });
+  await until(async () => (await row.innerText().catch(() => '')).includes(renamed), '改名后再搜，结果里不是新标题');
+
+  const popupsOf = () => browser.contexts().flatMap((c) => c.pages())
+    .filter((p) => !p.isClosed() && p.url().includes('teamIssueWindow=1') && p.url().includes(issue.id));
+  cleanups.push(async () => { for (const p of popupsOf()) await p.close(); });
+  await row.click({ modifiers: ['Control'] });
+  await until(async () => popupsOf().length === 1, 'Ctrl+点击任务后没有弹出独立窗口', 60_000);
+  const popup = popupsOf()[0];
+  await popup.getByRole('textbox', { name: '标题', exact: true }).waitFor({ timeout: 60_000 });
+  assert.equal(await popup.getByRole('textbox', { name: '标题', exact: true }).inputValue(), renamed, '弹出窗口里不是这条任务');
+  assert.equal(await page.evaluate(() => location.hash), `#/team/${space.id}/issues`, 'Ctrl+点击后主窗口跳走了');
 });

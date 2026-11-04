@@ -19,6 +19,7 @@ vi.mock('@/hooks/useTheme', () => ({ useTheme: () => theme }));
 
 import { Settings } from 'lucide-react';
 
+import { teamQueryClient } from '../query/client';
 import { rememberIssue } from '../search/recentIssues';
 import { matchesRow, partitionResults, splitHighlight, TeamSearch } from '../search/TeamSearch';
 import { useTeamMe } from '../useTeamMe';
@@ -30,8 +31,8 @@ const RESULT = {
     { id: 'i3', identifier: 'ACM-3', title: 'login dup', status_category: 'closed' },
   ],
   projects: [
-    { id: 'p1', title: 'Login revamp', status: 'planned' },
-    { id: 'p2', title: 'Login v0', status: 'cancelled' },
+    { id: 'p1', title: 'Login revamp', icon: '', status: 'planned' },
+    { id: 'p2', title: 'Login v0', icon: '', status: 'cancelled' },
   ],
 };
 const PAGES = [{ page: 'settings', label: 'settings', icon: Settings }];
@@ -41,6 +42,7 @@ beforeEach(() => {
   nav.mockReset();
   theme.setTheme.mockReset();
   localStorage.clear();
+  teamQueryClient.clear();
 });
 afterEach(cleanup);
 
@@ -125,7 +127,7 @@ describe('TeamSearch', () => {
     });
     const input = await open();
     fireEvent.change(input, { target: { value: 'login' } });
-    const row = await screen.findByRole('option', { name: /ACM-2/ });
+    const row = await screen.findByRole('option', { name: /a login comment/ });
     expect([...row.querySelectorAll('mark')].map((m) => m.textContent)).toEqual(['login', 'login', 'login']);
     expect(row.querySelectorAll('svg.lucide-file-text, svg.lucide-message-square')).toHaveLength(2);
     expect(row.querySelector('svg.lucide-bot')).toBeTruthy();
@@ -148,7 +150,61 @@ describe('TeamSearch', () => {
     expect(options()).toEqual(['search.commands.newIssue', 'ACM-9Seen before']);
     fireEvent.click(screen.getByText('Seen before'));
     expect(nav).toHaveBeenCalledWith('/team/s1/issues/i9');
-    expect(api.get).not.toHaveBeenCalled();
+    expect(api.get).not.toHaveBeenCalledWith(expect.stringContaining('/search?'));
+  });
+
+  it('服务端结果回来前，先在任务目录和项目列表上按编号 / 标题秒出；回来后描述、评论命中接在下面', async () => {
+    let answer: (v: unknown) => void = () => {};
+    api.get.mockImplementation((url: string) => {
+      if (url.endsWith('/search/catalog')) return Promise.resolve({ issues: [
+        { id: 'i1', identifier: 'ACM-1', number: 1, title: 'login old', status_category: 'done' },
+        { id: 'i2', identifier: 'ACM-2', number: 2, title: 'login new', status_category: 'started' },
+        { id: 'i4', identifier: 'ACM-4', number: 4, title: 'unrelated', status_category: 'started' },
+      ] });
+      if (url.endsWith('/projects')) return Promise.resolve([{ id: 'p1', title: 'Login revamp', icon: '🚀', status: 'planned' }]);
+      if (url.includes('/search?')) return new Promise((resolve) => (answer = resolve));
+      return Promise.resolve([]);
+    });
+    const input = await open();
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/projects'));
+    fireEvent.change(input, { target: { value: 'login' } });
+    await screen.findByRole('option', { name: /ACM-2/ });
+    expect(options()).toEqual(['🚀Login revampstatus.planned', 'ACM-2login new', 'ACM-1login old']);
+    expect(screen.getAllByRole('option')[0].getAttribute('aria-disabled')).toBeNull();
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/search?q=login'));
+    act(() => answer({
+      issues: [
+        { id: 'i2', identifier: 'ACM-2', title: 'login new', status_category: 'started' },
+        { id: 'i1', identifier: 'ACM-1', title: 'login old', status_category: 'done' },
+        { id: 'i4', identifier: 'ACM-4', title: 'unrelated', status_category: 'started', matched_comment_snippet: 'see login' },
+      ],
+      projects: [{ id: 'p1', title: 'Login revamp', icon: '🚀', status: 'planned' }],
+    }));
+    await screen.findByRole('option', { name: /see login/ });
+    expect(options()).toEqual(['🚀Login revampstatus.planned', 'ACM-2login new', 'ACM-1login old', 'ACM-4unrelatedsee login']);
+  });
+
+  it('Ctrl/Cmd + 点击或回车把任务开在独立窗口，不在当前页跳转', async () => {
+    const openIssueWindow = vi.fn(async () => true);
+    Object.assign(window, { electronAPI: { team: { openIssueWindow } } });
+    api.get.mockImplementation(async (url: string) => (url.includes('/search?') ? RESULT : []));
+    const input = await open();
+    fireEvent.change(input, { target: { value: 'login' } });
+    fireEvent.click(await screen.findByRole('option', { name: /the login page/ }), { ctrlKey: true });
+    expect(openIssueWindow).toHaveBeenCalledWith('s1', 'i2');
+    expect(nav).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: 'k', code: 'KeyK', ctrlKey: true });
+    const again = await screen.findByRole('combobox');
+    fireEvent.change(again, { target: { value: 'login' } });
+    await screen.findByRole('option', { name: /the login page/ });
+    fireEvent.keyDown(again, { key: 'ArrowDown' });
+    fireEvent.keyDown(again, { key: 'Enter', metaKey: true });
+    expect(openIssueWindow).toHaveBeenLastCalledWith('s1', 'i2');
+    // 项目没有独立窗口：Ctrl+点击照常跳转
+    fireEvent.keyDown(window, { key: 'k', code: 'KeyK', ctrlKey: true });
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'login' } });
+    fireEvent.click(await screen.findByRole('option', { name: /Login revamp/ }), { ctrlKey: true });
+    expect(nav).toHaveBeenCalledWith('/team/s1/projects/p1');
   });
 
   it('在任务详情里命令面板有「复制任务链接」：复制的是任务提及，粘贴进评论会变成任务卡片', async () => {

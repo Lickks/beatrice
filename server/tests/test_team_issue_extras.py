@@ -222,3 +222,19 @@ def test_search_issues_and_projects_ranked_like_multica() -> None:
     assert [i["identifier"] for i in e.ok("GET", f"/spaces/{e.space}/search?q=ACM-1")["issues"]][:1] == ["ACM-1"]
     assert e.ok("GET", f"/spaces/{e.space}/search?q=")["issues"] == []
     assert e.req("GET", f"/spaces/{e.space}/search?q=login", e.carol).status_code == 404
+
+
+def test_search_catalog_lists_every_issue_of_the_space() -> None:
+    e = Env()
+    first = e.issue(title="first")
+    second = e.issue(title="second", status="cancelled")
+    e.ok("PATCH", f"/issues/{first['id']}", json={"title": "first renamed"})
+    other = e.new_space("Other", "other", "OTH")
+    e.issue(space=other, title="elsewhere")
+
+    got = e.ok("GET", f"/spaces/{e.space}/search/catalog")
+    # 最近改的在前；只含本空间；带上命令面板排序要用的状态分类
+    assert [(i["identifier"], i["title"], i["status_category"]) for i in got["issues"]] == [
+        (first["identifier"], "first renamed", "unstarted"), (second["identifier"], "second", "closed")]
+    assert set(got["issues"][0]) == {"id", "identifier", "number", "title", "status_category", "assignee_type", "assignee_id"}
+    assert e.req("GET", f"/spaces/{e.space}/search/catalog", e.carol).status_code == 404

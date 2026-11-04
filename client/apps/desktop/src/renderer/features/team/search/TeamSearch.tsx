@@ -2,12 +2,14 @@
  * Team 布局的命令面板（照 Multica search-trigger / search-command）：侧栏顶部的入口按钮 + Cmd/Ctrl-K 弹层。
  * 组的顺序：页面、命令、成员、团队空间（切换）、项目、任务、已取消；空查询时只有「新建任务」和最近看过的任务。
  * 页面、命令、成员、团队空间在本地匹配（显示名包含，或别名前缀命中；成员照 Multica matchesMember，选中进成员详情）；
- * 项目和任务搜 `GET /team/v1/spaces/{id}/search?q=`。
+ * 项目和任务搜 `GET /team/v1/spaces/{id}/search?q=`；服务端结果回来前，先在内存里的任务目录、项目列表上按编号 / 标题秒出
+ * （`localSearch.ts`，偏离 Multica 的本地索引，见 ADR-0024 第 44 条）。
  * 结果里命中词标黄（照 Multica HighlightText）；任务行尾带负责人头像，命中描述 / 评论的片段前带文档 / 评论图标。
- * ↑↓ 选择、回车执行、Esc 关闭。
+ * ↑↓ 选择、回车执行、Esc 关闭；Ctrl/Cmd + 点击或回车把任务开在独立窗口（Multica 是开新标签页）。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { Bot, Check, ChevronsDownUp, ChevronsUpDown, Clock, Copy, FileText, FolderKanban, Link2, MessageSquare, Monitor, Moon, Plus, Search, Sun, Users, type LucideIcon } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { Bot, Check, ChevronsDownUp, ChevronsUpDown, Clock, Copy, FileText, Link2, MessageSquare, Monitor, Moon, Plus, Search, Sun, Users, type LucideIcon } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -20,7 +22,7 @@ import { useTheme, type Theme } from '@/hooks/useTheme';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-import { qs, teamApi } from '../api';
+import { decodeTeamError, qs, teamApi } from '../api';
 import { movePicker, pickerStep } from '../components/pickerKeys';
 import { matchesPinyin } from '../employees/activity';
 import { employeeApi, type SpaceMember } from '../employees/types';
@@ -35,8 +37,12 @@ import { teamPath } from '../nav';
 import { NAV_ROW_CLASS, UnreadBadge } from '../NavBits';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
 import { useSpaceActors } from '../projects/model';
+import { ProjectIcon } from '../projects/pickers';
+import { teamQueryClient } from '../query/client';
+import { projectListOptions, searchCatalogOptions } from '../query/queries';
 import { useTeamShortcut } from '../useTeamShortcut';
 import type { TeamSpace } from '../useTeamSpaces';
+import { searchLocalIssues, searchLocalProjects } from './localSearch';
 import { recentIssues, type RecentIssue } from './recentIssues';
 
 export interface SearchPage {
@@ -60,6 +66,7 @@ interface IssueHit {
 interface ProjectHit {
   id: string;
   title: string;
+  icon: string;
   status: string;
   matched_snippet?: string;
 }
@@ -81,6 +88,8 @@ interface Item {
   /** 上一次查询留下的结果：照画但不能选，免得回车跳到已经打过去的结果 */
   disabled?: boolean;
   run: () => void;
+  /** Ctrl/Cmd + 点击或回车：开在独立窗口（只有任务有） */
+  openWindow?: () => void;
 }
 
 /** 页面的别名（照 Multica PAGE_KEYWORDS），前缀匹配。 */
@@ -238,6 +247,10 @@ export function TeamSearch({
   const [members, setMembers] = useState<SpaceMember[]>([]);
 
   useTeamShortcut('team-search', () => setOpen((v) => !v));
+  // 进空间先把任务目录拉好，第一次打开面板就能秒出；之后任务的实时事件把它标过期，开着面板时才重取
+  useEffect(() => void teamQueryClient.prefetchQuery(searchCatalogOptions(spaceId)), [spaceId]);
+  const catalog = useQuery({ ...searchCatalogOptions(spaceId), enabled: open }, teamQueryClient).data;
+  const projectList = useQuery({ ...projectListOptions(spaceId), enabled: open }, teamQueryClient).data;
   const searchKey = useAppShortcutDisplay('team-search');
 
   useEffect(() => {
@@ -300,13 +313,19 @@ export function TeamSearch({
       trailing: <AssigneeFace type={(i as IssueHit).assignee_type} id={(i as IssueHit).assignee_id} members={members} />,
       disabled,
       run: go(`issues/${i.id}`),
+      openWindow: () =>
+        void window.electronAPI.team.openIssueWindow(spaceId, i.id).catch((e) => toast.error(decodeTeamError(e).message)),
     });
     const projectItem = (p: ProjectHit, group: string, disabled: boolean): Item => ({
       key: `${group}:project:${p.id}`,
       group,
       label: p.title,
       snippets: p.matched_snippet ? [{ kind: 'description' as const, text: p.matched_snippet }] : [],
-      icon: <FolderKanban className={ICON} />,
+      icon: (
+        <span className="flex h-4 w-4 shrink-0 items-center justify-center text-sm leading-none">
+          <ProjectIcon value={p.icon} size={16} />
+        </span>
+      ),
       trailing: <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{tp(`status.${p.status}`, { defaultValue: p.status })}</span>,
       disabled,
       run: go(`projects/${p.id}`),
@@ -360,8 +379,12 @@ export function TeamSearch({
         ...recent.map((i) => issueItem(i, 'recent')),
       ];
     }
-    const stale = results.query.toLowerCase() !== q;
-    const parts = partitionResults(results, results.query);
+    // 服务端结果还是上一次查询的：有任务目录就先用本地按编号 / 标题秒出的，没有才照画旧结果（不能选）
+    const fresh = results.query.toLowerCase() === q;
+    const stale = !fresh && !(catalog && projectList);
+    const parts = !fresh && catalog && projectList
+      ? partitionResults({ issues: searchLocalIssues(catalog, q), projects: searchLocalProjects(projectList, q) }, q)
+      : partitionResults(results, results.query);
     return [
       ...pages
         .filter((p) => matchesRow(t(`nav.${p.label}`), PAGE_KEYWORDS[p.page] ?? [], q))
@@ -384,14 +407,14 @@ export function TeamSearch({
       ...parts.cancelledProjects.map((p) => projectItem(p, 'cancelled', stale)),
       ...parts.cancelledIssues.map((i) => issueItem(i, 'cancelled', stale)),
     ];
-  }, [open, query, results, pages, members, spaces, unread, spaceId, pathname, theme, setTheme, navigate, t]);
+  }, [open, query, results, catalog, projectList, pages, members, spaces, unread, spaceId, pathname, theme, setTheme, navigate, t]);
 
   useEffect(() => setActive(0), [open, query, results]);
 
-  const run = (item: Item | undefined) => {
+  const run = (item: Item | undefined, newWindow = false) => {
     if (!item || item.disabled) return;
     close(false);
-    item.run();
+    (newWindow && item.openWindow ? item.openWindow : item.run)();
   };
   const onKeyDown = (e: React.KeyboardEvent) => {
     const next = movePicker(e, active, items.length);
@@ -404,7 +427,8 @@ export function TeamSearch({
       e.stopPropagation();
     } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      run(items[active]);
+      e.stopPropagation(); // Ctrl+回车别再漏给全局快捷键
+      run(items[active], e.ctrlKey || e.metaKey);
     }
   };
 
@@ -463,7 +487,7 @@ export function TeamSearch({
                       item.disabled && 'opacity-50',
                     )}
                     onMouseMove={() => setActive(index)}
-                    onClick={() => run(item)}
+                    onClick={(e) => run(item, e.ctrlKey || e.metaKey)}
                   >
                     <div className="flex min-w-0 items-center gap-2">
                       {item.icon}

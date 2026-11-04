@@ -1,4 +1,4 @@
-"""Team · 任务重复、交付物与搜索：W-78 ~ W-79。只经控制面 /team/v1 对外接口。"""
+"""Team · 任务重复、交付物与搜索：W-78 ~ W-79、W-1010。只经控制面 /team/v1 对外接口。"""
 
 from __future__ import annotations
 
@@ -64,3 +64,20 @@ def test_search_me_and_deliverables(me: Node, tmp_account) -> None:
         files = must(team("GET", f"/issues/{live['id']}/deliverables", me))["files"]
         assert len(files) == 1 and files[0]["latest"]["blob_id"] == v2
         assert [v["blob_id"] for v in files[0]["versions"]] == [v1, v2]
+
+
+@pytest.mark.case("W-1010")
+def test_search_catalog(me: Node, tmp_account) -> None:
+    other = tmp_account().login()
+    with new_space(me) as space, new_space(me) as elsewhere:
+        sid = space["id"]
+        first = new_issue(me, sid, title="acc-catalog first")
+        second = new_issue(me, sid, title="acc-catalog second", status="cancelled")
+        must(team("PATCH", f"/issues/{first['id']}", me, {"title": "acc-catalog renamed"}))
+        new_issue(me, elsewhere["id"], title="acc-catalog elsewhere")
+
+        got = must(team("GET", f"/spaces/{sid}/search/catalog", me))["issues"]
+        assert [(i["id"], i["title"]) for i in got] == [(first["id"], "acc-catalog renamed"), (second["id"], "acc-catalog second")]
+        assert got[0]["identifier"] == first["identifier"] and got[1]["status_category"] == "closed"
+        assert set(got[0]) == {"id", "identifier", "number", "title", "status_category", "assignee_type", "assignee_id"}
+        assert team("GET", f"/spaces/{sid}/search/catalog", other).status == 404

@@ -60,6 +60,8 @@ export const issueKeys = {
   all: (spaceId: string) => ['issues', spaceId] as const,
   /** 最近更新的 500 条任务各属于哪个项目（项目页的运行信号用） */
   projectMap: (spaceId: string) => ['issues', spaceId, 'project-map'] as const,
+  /** 全空间任务的编号、标题、状态、负责人（命令面板本地秒出用） */
+  searchCatalog: (spaceId: string) => ['issues', spaceId, 'search-catalog'] as const,
 };
 export const inboxKeys = {
   /** 跨团队空间的一份：每个空间的待处理数 */
@@ -231,6 +233,25 @@ export const projectMapOptions = (spaceId: string) =>
     enabled: !!spaceId,
   });
 
+/** 命令面板的任务目录一行（`GET /search/catalog`） */
+export interface SearchCatalogIssue {
+  id: string;
+  identifier: string;
+  number: number;
+  title: string;
+  status_category: string | null;
+  assignee_type: string | null;
+  assignee_id: string | null;
+}
+
+export const searchCatalogOptions = (spaceId: string) =>
+  queryOptions({
+    queryKey: issueKeys.searchCatalog(spaceId),
+    queryFn: async () => array((await teamApi.get<{ issues: SearchCatalogIssue[] }>(`${base(spaceId)}/search/catalog`))?.issues),
+    // 任务一有实时事件就失效；这里只防没事件时反复重取
+    staleTime: CATALOG_STALE_MS,
+    enabled: !!spaceId,
+  });
 
 /**
  * 任务列表 / 看板 / 泳道 / 表格 / 我的任务 / 筛选计数的 key（照 Multica issueKeys.list）。
