@@ -264,24 +264,35 @@
     "label": "チームスペースを作成",
     "back": "戻る",
     "title": "チームスペースを作成",
-    "lede": "チームスペースは、タスク・デジタル社員・プロジェクトが置かれる場所です。メンバーの追加や別のチームスペースの作成は後からできます。",
+    "lede": "タスク、デジタル社員、プロジェクトが集まる場所です。",
     "startTitle": "どこから始めるか",
+    "libraryCount_other": "テンプレート {{count}} 件",
+    "search": "テンプレート・説明・公開者で検索",
+    "noMatch": "一致するテンプレートはありません",
     "blank": "空のスペース",
     "blankHint": "空の状態から始める",
-    "allTemplates": "すべてのテンプレート（{{count}} 件）",
-    "fewerTemplates": "折りたたむ",
-    "employees": "デジタル社員",
-    "templateRuntimeHint": "テンプレートのデジタル社員もこのエンジンとモデルを使います。インストール後に個別に変更できます。",
+    "blankDetail": "空のチームスペースです。デジタル社員、Skill、プロジェクトはいつでも追加でき、あとからテンプレートも入れられます。",
+    "assistant": "チームアシスタント",
+    "amadeus": {
+      "hint": "やりたいことを伝えると、タスクに分けて適切なデジタル社員やメンバーに割り当てます。",
+      "enable": "Amadeus を有効にする"
+    },
+    "runtimeShared": "テンプレートのデジタル社員と Amadeus は同じエンジンとモデルを使います。インストール後に個別に変更できます。",
+    "runtimeTemplateOnly": "このエンジンとモデルはテンプレートのデジタル社員が使います。インストール後に個別に変更できます。",
+    "amadeusLater": "あとで右下のチャットから有効にすることもできます。",
+    "templateContents": "テンプレートの中身",
+    "templateContentsHint": "インストール後にすべて変更できます",
+    "unnamed": "名前のないチームスペース",
+    "summaryEmployees_other": "デジタル社員 {{count}} 名",
+    "summaryNoEmployees": "デジタル社員なし",
+    "summaryTemplate": "テンプレート「{{name}}」",
+    "destChat": "作成後 Amadeus とのチャットへ",
+    "destIssues": "作成後タスクページへ",
     "create": "作成",
     "retry": "再試行",
     "enterSpace": "チームスペースを開く",
     "installFailed": "チームスペース「{{name}}」は作成されましたが、テンプレートをインストールできませんでした：{{reason}}",
     "amadeusFailed": "チームスペース「{{name}}」は作成されましたが、Amadeus を有効にできませんでした：{{reason}}",
-    "failedHint": "未完了の部分を再試行するか、先にチームスペースを開いてください。テンプレートは設定・チームテンプレートから、Amadeus は右下のチャットから有効にできます。",
-    "amadeus": {
-      "title": "チームアシスタント Amadeus",
-      "hint": "やりたいことを伝えると、タスクに分けて適切なデジタル社員やメンバーに割り当てます。作成後そのままチャットに入ります。",
-      "enable": "Amadeus を有効にする"
-    }
+    "failedHint": "未完了の部分を再試行するか、先にチームスペースを開いてください。テンプレートは設定・チームテンプレートから、Amadeus は右下のチャットから有効にできます。"
   }
 }

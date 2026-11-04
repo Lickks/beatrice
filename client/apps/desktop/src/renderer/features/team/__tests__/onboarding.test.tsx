@@ -36,6 +36,20 @@ import { spaceListOptions } from '../query/queries';
 
 const SPACE = { id: 's9', name: 'Acme', slug: 'acme', role: 'owner' };
 const TEMPLATE = { id: 't1', name: 'Starter kit', summary: { employees: 1 } };
+/** 详情接口返回的快照：每一类都有一项，互相用 key 引用 */
+const DETAIL = {
+  ...TEMPLATE,
+  published_by_name: 'Bob',
+  content: {
+    employees: [{ key: 'e1', name: 'Ada', description: 'writes code', instructions: 'be careful', skill_keys: ['s1'], env_keys: ['GIT_TOKEN'] }],
+    skills: [{ key: 's1', name: 'lint rules', description: 'how to lint', files: [{ path: 'a.md' }] }],
+    squads: [{ key: 'q1', name: 'Core', leader_key: 'e1', members: [] }],
+    projects: [{ key: 'p1', title: 'Website', lead_key: 'e1', workflow_key: 'w1' }],
+    workflows: [{ key: 'w1', name: 'Delivery', steps: [{ status_key: 'todo' }, { status_key: 'qa', status: { name: 'QA' } }] }],
+    autopilots: [{ key: 'a1', title: 'Nightly', assignee: { type: 'employee', key: 'e1' }, triggers: [{ cron_expression: '0 2 * * *', timezone: 'UTC' }] }],
+    goals: [{ key: 'g1', title: 'Ship it', owner: { type: 'employee', key: 'e1' }, key_results: [{ name: 'Pass rate', comparator: 'gte', target_value: 98, unit: '%' }] }],
+  },
+};
 
 function Where() {
   const loc = useLocation();
@@ -57,15 +71,17 @@ const where = () => screen.getByTestId('where').textContent;
 const fillName = () => fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'Acme' } });
 const createButton = () => screen.getByRole('button', { name: 'onboarding.create' });
 const create = () => fireEvent.click(createButton());
-const employeesSection = () => within(screen.getByRole('region', { name: 'onboarding.employees' }));
-const pickRuntime = () => fireEvent.click(employeesSection().getByRole('button', { name: 'pick runtime' }));
-const pickTemplate = async () => fireEvent.click(await screen.findByRole('radio', { name: 'Starter kit' }));
+const assistant = () => within(screen.getByRole('region', { name: 'onboarding.assistant' }));
+const pickRuntime = () => fireEvent.click(assistant().getByRole('button', { name: 'pick runtime' }));
+const option = (name: string) => screen.getByRole('option', { name });
+const pickTemplate = async () => fireEvent.click(await screen.findByRole('option', { name: 'Starter kit' }));
 const RUNTIME = { engine: 'codex', model: 'm-codex', effort: 'high' };
 const BEA = (sid: string) => `/team/v1/spaces/${sid}/employees/beatrice`;
 
 /** 建空间成功；`install` 决定装模板的结果 */
 function serve(install: () => Promise<unknown> = async () => ({ created: [] })) {
-  api.get.mockImplementation(async (path: string) => (path === '/team/v1/templates' ? [TEMPLATE] : []));
+  api.get.mockImplementation(async (path: string) =>
+    path === '/team/v1/templates' ? [TEMPLATE] : path === '/team/v1/templates/t1' ? DETAIL : []);
   api.post.mockImplementation(async (path: string) => {
     if (path === '/team/v1/spaces') return SPACE;
     if (path === '/team/v1/templates/t1/install') return install();
@@ -121,7 +137,7 @@ describe('TeamOnboarding', () => {
     renderFlow();
     fillName();
     fireEvent.click(screen.getByRole('switch', { name: 'onboarding.amadeus.enable' }));
-    expect(employeesSection().queryByRole('button', { name: 'pick runtime' })).toBeNull();
+    expect(assistant().queryByRole('button', { name: 'pick runtime' })).toBeNull();
     create();
     await waitFor(() => expect(where()).toBe('/team/s9/issues'));
     expect(api.post).not.toHaveBeenCalledWith(BEA('s9'), expect.anything());
@@ -152,13 +168,13 @@ describe('TeamOnboarding', () => {
   it('from a template: one engine and model for the template employees and Amadeus', async () => {
     renderFlow();
     fillName();
-    expect(screen.getByRole('radio', { name: 'onboarding.blank' }).getAttribute('aria-checked')).toBe('true');
+    expect(option('onboarding.blank').getAttribute('aria-selected')).toBe('true');
     await pickTemplate();
-    expect(screen.getByRole('radio', { name: 'Starter kit' }).getAttribute('aria-checked')).toBe('true');
-    expect(screen.getByRole('radio', { name: 'onboarding.blank' }).getAttribute('aria-checked')).toBe('false');
-    expect(screen.getByText('onboarding.templateRuntimeHint')).toBeTruthy();
+    expect(option('Starter kit').getAttribute('aria-selected')).toBe('true');
+    expect(option('onboarding.blank').getAttribute('aria-selected')).toBe('false');
+    expect(screen.getByText('onboarding.runtimeShared')).toBeTruthy();
     expect(createButton()).toHaveProperty('disabled', true);
-    expect(employeesSection().getAllByRole('button', { name: 'pick runtime' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'pick runtime' })).toHaveLength(1);
     pickRuntime();
     create();
     await waitFor(() => expect(where()).toBe('/team/s9/chat?employee=b1'));
@@ -181,22 +197,40 @@ describe('TeamOnboarding', () => {
 
   it('shows Amadeus with its default avatar (Kurisu in the lab coat)', () => {
     renderFlow();
-    const face = screen.getByRole('region', { name: 'onboarding.employees' }).querySelector('[data-avatar-preset]');
+    const face = screen.getByRole('region', { name: 'onboarding.assistant' }).querySelector('[data-avatar-preset]');
     expect(face?.getAttribute('data-avatar-preset')).toBe('steins-gate/kurisu');
   });
 
-  it('with many templates shows three, folds the rest, and keeps the picked one visible after folding', async () => {
-    const many = Array.from({ length: 5 }, (_, i) => ({ id: `t${i + 1}`, name: `Kit ${i + 1}`, summary: { employees: 1 } }));
+  it('a picked template shows everything in it, not only the digital employees', async () => {
+    renderFlow();
+    await pickTemplate();
+    const section = async (kind: string) => within(await screen.findByRole('region', { name: `kinds.${kind}` }));
+    const emp = await section('employee');
+    expect(emp.getByText('Ada')).toBeTruthy();
+    expect(emp.getByText('lint rules')).toBeTruthy();
+    expect(emp.getByText('detail.fillEnv(GIT_TOKEN)')).toBeTruthy();
+    expect((await section('squad')).getByText('Core')).toBeTruthy();
+    expect((await section('skill')).getByText(/detail\.usedBy\(Ada\)/)).toBeTruthy();
+    const project = await section('project');
+    expect(project.getByText('Website')).toBeTruthy();
+    expect(project.getByText('QA')).toBeTruthy();
+    expect((await section('autopilot')).getByText('detail.paused')).toBeTruthy();
+    expect((await section('goal')).getByText('Pass rate ≥ 98 %')).toBeTruthy();
+    expect(api.get).toHaveBeenCalledWith('/team/v1/templates/t1');
+    // 摘要：名称还没填、Amadeus + 模板里的 1 名员工、建好去对话
+    expect(screen.getByTestId('onboarding-summary').textContent).toBe(
+      'onboarding.unnamed · onboarding.summaryEmployees(2) · onboarding.summaryTemplate(Starter kit) · onboarding.destChat',
+    );
+  });
+
+  it('searches the library once it has six or more templates', async () => {
+    const many = Array.from({ length: 6 }, (_, i) => ({ id: `t${i + 1}`, name: `Kit ${i + 1}`, summary: { employees: 1 } }));
     api.get.mockImplementation(async (path: string) => (path === '/team/v1/templates' ? many : []));
     renderFlow();
-    const group = within(screen.getByRole('radiogroup', { name: 'onboarding.startTitle' }));
-    await group.findByRole('radio', { name: 'Kit 1' });
-    expect(group.getAllByRole('radio').map((r) => r.getAttribute('aria-label'))).toEqual(['onboarding.blank', 'Kit 1', 'Kit 2', 'Kit 3']);
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.allTemplates(5)' }));
-    fireEvent.click(group.getByRole('radio', { name: 'Kit 5' }));
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.fewerTemplates' }));
-    expect(group.getAllByRole('radio').map((r) => r.getAttribute('aria-label'))).toEqual(['onboarding.blank', 'Kit 1', 'Kit 2', 'Kit 5']);
-    expect(group.getByRole('radio', { name: 'Kit 5' }).getAttribute('aria-checked')).toBe('true');
+    await screen.findByRole('option', { name: 'Kit 6' });
+    fireEvent.change(screen.getByLabelText('onboarding.search'), { target: { value: 'kit 4' } });
+    const list = within(screen.getByRole('listbox', { name: 'onboarding.startTitle' }));
+    expect(list.getAllByRole('option').map((o) => o.getAttribute('aria-label'))).toEqual(['Kit 4']);
   });
 
   it('a failed template install keeps the created space, says so, and retry only does what is left', async () => {
@@ -214,7 +248,7 @@ describe('TeamOnboarding', () => {
     expect(alert.textContent).toContain('onboarding.installFailed(Acme|errors.template_not_found(errors.generic))');
     // 空间已建好：字段锁住、不能再取消，按钮变成重试；Amadeus 还没启用
     expect(screen.getByLabelText('create.name')).toHaveProperty('disabled', true);
-    expect(screen.getByRole('radio', { name: 'onboarding.blank' })).toHaveProperty('disabled', true);
+    expect(option('onboarding.blank')).toHaveProperty('disabled', true);
     expect(screen.queryByRole('button', { name: 'common.cancel' })).toBeNull();
     expect(api.post).not.toHaveBeenCalledWith(BEA('s9'), expect.anything());
     expect(loadMode('u1')).toBe('team:s9');

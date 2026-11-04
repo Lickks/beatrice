@@ -75,7 +75,8 @@ export function useSpaceDraft() {
 
 export type SpaceDraft = ReturnType<typeof useSpaceDraft>;
 
-export function SpaceFields({ draft, disabled }: { draft: SpaceDraft; disabled?: boolean }) {
+/** `hideLabel`：外面已经有「名称」标题时，名称框的标签只留给读屏 */
+export function SpaceFields({ draft, disabled, hideLabel }: { draft: SpaceDraft; disabled?: boolean; hideLabel?: boolean }) {
   const { t } = useTranslation('teamSpaces');
   const [editing, setEditing] = useState(false);
   // 展开过就不再收起：URL 需要确认时自动展开，用户一改提示就消失，不能在打字时把输入框收掉
@@ -86,6 +87,7 @@ export function SpaceFields({ draft, disabled }: { draft: SpaceDraft; disabled?:
     <>
       <FormField
         label={t('create.name')}
+        hideLabel={hideLabel}
         hint={
           open ? undefined : (
             <span className="flex items-center gap-2">

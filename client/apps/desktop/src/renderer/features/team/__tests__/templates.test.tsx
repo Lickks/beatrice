@@ -142,41 +142,79 @@ describe('TemplatesSettings', () => {
     { id: 't1', name: 'Mine', published_by: 'u1', published_by_name: 'Me', source_space_name: 'Chip', summary: { employees: 2 }, install_count: 3 },
     { id: 't2', name: 'Theirs', published_by: 'u2', published_by_name: 'Bob' },
   ];
+  const detail = {
+    ...templates[0],
+    content: { employees: [{ key: 'e1', name: 'Ada' }, { key: 'e2', name: 'Grace' }], skills: [{ key: 's1', name: 'lint' }] },
+  };
+  const serveLibrary = (list: unknown[] = templates) =>
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/templates' ? list : path === '/team/v1/templates/t1' ? detail : {}));
   const renderPage = () =>
     render(<MemoryRouter initialEntries={['/team/s1/settings?tab=templates']}><TemplatesSettings /></MemoryRouter>);
+  const open = async (name: string) => {
+    fireEvent.click(await screen.findByRole('button', { name }));
+    return within(await screen.findByRole('dialog', { name }));
+  };
 
-  it('owner sees publish and install; withdraw only on own templates', async () => {
-    api.get.mockResolvedValue(templates);
+  it('lists the library and opens a template to see everything in it', async () => {
+    serveLibrary();
     renderPage();
-    const mine = await screen.findByRole('group', { name: 'Mine' });
-    expect(screen.getByRole('button', { name: 'publish.open' })).toBeTruthy();
-    expect(within(mine).getByRole('button', { name: 'library.withdraw' })).toBeTruthy();
-    expect(within(mine).getByRole('button', { name: 'library.install' })).toBeTruthy();
-    expect(within(mine).getByText('count.employee(2)')).toBeTruthy();
-    const theirs = screen.getByRole('group', { name: 'Theirs' });
-    expect(within(theirs).queryByRole('button', { name: 'library.withdraw' })).toBeNull();
-    expect(api.get).toHaveBeenCalledWith('/team/v1/templates');
+    const row = await screen.findByRole('button', { name: 'Mine' });
+    expect(row.textContent).toContain('count.employee(2)');
+    expect(row.textContent).toContain('card.from(Chip)');
+    const drawer = await open('Mine');
+    expect(await drawer.findByText('Ada')).toBeTruthy();
+    expect(drawer.getByText('Grace')).toBeTruthy();
+    expect(within(drawer.getByRole('region', { name: 'kinds.skill' })).getByText('lint')).toBeTruthy();
+    expect(api.get).toHaveBeenCalledWith('/team/v1/templates/t1');
+  });
+
+  it('owner installs from the drawer; withdraw only on own templates', async () => {
+    serveLibrary();
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'publish.open' })).toBeTruthy();
+    const mine = await open('Mine');
+    expect(mine.getByRole('button', { name: 'library.withdraw' })).toBeTruthy();
+    fireEvent.click(mine.getByRole('button', { name: 'library.install' }));
+    expect(await screen.findByRole('dialog', { name: 'install.title(Mine)' })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const theirs = await open('Theirs');
+    expect(theirs.queryByRole('button', { name: 'library.withdraw' })).toBeNull();
+    expect(theirs.getByRole('button', { name: 'library.install' })).toBeTruthy();
   });
 
   it('plain members only browse: no publish, no install, a hint why', async () => {
     space.role = 'member';
-    api.get.mockResolvedValue(templates);
+    serveLibrary();
     renderPage();
-    await screen.findByRole('group', { name: 'Mine' });
+    const drawer = await open('Mine');
     expect(screen.queryByRole('button', { name: 'publish.open' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'library.install' })).toBeNull();
+    expect(drawer.queryByRole('button', { name: 'library.install' })).toBeNull();
+    expect(drawer.getByText('detail.memberHint')).toBeTruthy();
   });
 
   it('withdraw asks first and only calls the API when confirmed', async () => {
-    api.get.mockResolvedValue(templates);
+    serveLibrary();
     renderPage();
-    const mine = await screen.findByRole('group', { name: 'Mine' });
+    const drawer = await open('Mine');
     confirm.mockResolvedValueOnce(false);
-    fireEvent.click(within(mine).getByRole('button', { name: 'library.withdraw' }));
+    fireEvent.click(drawer.getByRole('button', { name: 'library.withdraw' }));
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
     expect(api.post).not.toHaveBeenCalled();
-    fireEvent.click(within(mine).getByRole('button', { name: 'library.withdraw' }));
+    fireEvent.click(drawer.getByRole('button', { name: 'library.withdraw' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/withdraw', {}));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Mine' })).toBeNull());
+  });
+
+  it('searches the library once it has six or more templates', async () => {
+    serveLibrary(Array.from({ length: 6 }, (_, i) => ({ id: `x${i}`, name: `Kit ${i}`, description: i === 3 ? 'chip team' : '' })));
+    renderPage();
+    await screen.findByRole('button', { name: 'Kit 5' });
+    fireEvent.change(screen.getByLabelText('library.search'), { target: { value: 'CHIP' } });
+    expect(screen.getByRole('button', { name: 'Kit 3' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Kit 5' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('library.search'), { target: { value: 'nothing' } });
+    expect(screen.getByText('library.noMatch')).toBeTruthy();
   });
 });
 

@@ -60,12 +60,14 @@
   "library": {
     "title": "템플릿 라이브러리",
     "empty": "라이브러리에 아직 템플릿이 없습니다.",
-    "install": "설치",
+    "install": "이 스페이스에 설치",
     "withdraw": "철회",
     "withdrawTitle": "“{{name}}”을(를) 철회할까요?",
     "withdrawDesc": "철회하면 라이브러리에서 사라지며 더 이상 설치할 수 없습니다. 이미 설치된 항목에는 영향을 주지 않습니다.",
     "withdrawn": "“{{name}}” 철회 완료",
-    "description": "구성원이 게시한 템플릿. 소유자/관리자가 이 스페이스에 설치할 수 있습니다."
+    "description": "회사 전체에 게시된 템플릿입니다. 열어서 구성을 볼 수 있고, 소유자 / 관리자는 현재 팀 스페이스에 설치할 수 있습니다.",
+    "search": "템플릿·설명·게시자 검색",
+    "noMatch": "일치하는 템플릿이 없습니다"
   },
   "install": {
     "title": "“{{name}}” 설치",
@@ -97,5 +99,22 @@
   "errors": {
     "generic": "문제가 발생했습니다. 나중에 다시 시도하세요.",
     "template_incomplete": "템플릿에 다음도 포함해야 합니다: {{names}}. 체크해 두었으니 확인한 뒤 다시 게시하세요."
+  },
+  "detail": {
+    "close": "닫기",
+    "fillEnv": "{{names}} 입력 필요",
+    "showInstructions": "지시 보기",
+    "hideInstructions": "지시 접기",
+    "leader": "리더",
+    "members": "멤버 {{names}}",
+    "files_other": "첨부 파일 {{count}}개",
+    "usedBy": "{{names}} 사용",
+    "lead": "담당자",
+    "workflow": "워크플로 「{{name}}」",
+    "paused": "설치 후 일시 중지",
+    "assignee": "담당",
+    "owner": "담당자",
+    "installHint": "설치 전에 미리보기가 나오고, 이름이 겹치는 항목은 바꿀 수 있습니다.",
+    "memberHint": "소유자 / 관리자가 이 팀 스페이스에 설치할 수 있습니다."
   }
 }

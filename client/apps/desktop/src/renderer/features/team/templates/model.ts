@@ -3,7 +3,7 @@
  * 快照、预览、安装结果的字段以契约描述为准，读的时候一律容错：缺字段不崩、复数 / 单数的 kind 都认。
  */
 import { teamApi } from '../api';
-import { templateListOptions } from '../query/pageQueries';
+import { templateDetailOptions, templateListOptions } from '../query/pageQueries';
 import { useTeamQuery } from '../query/useTeamQuery';
 
 export const TEMPLATE_KINDS = ['employee', 'skill', 'squad', 'project', 'autopilot', 'goal'] as const;
@@ -37,6 +37,79 @@ export interface TeamTemplate {
   /** 服务端算好的「我能不能撤回」（发布人或来源团队空间 owner / admin）；没给就按「是不是我发布的」 */
   can_withdraw?: boolean;
   created_at?: string;
+  /** 详情接口才有：发布时的快照 */
+  content?: TemplateContent;
+}
+
+/** 快照里互相引用用 key（`e1`、`s2`…），不是团队空间里的 id */
+export interface TemplateEmployee {
+  key: string;
+  name: string;
+  avatar?: string | null;
+  description?: string;
+  instructions?: string;
+  skill_keys?: string[];
+  /** 只有变量名，值不进模板 */
+  env_keys?: string[];
+}
+export interface TemplateSkill {
+  key: string;
+  name: string;
+  description?: string;
+  files?: { path: string }[];
+}
+export interface TemplateSquad {
+  key: string;
+  name: string;
+  description?: string;
+  avatar?: string | null;
+  leader_key?: string | null;
+  members?: { employee_key: string | null }[];
+}
+export interface TemplateWorkflowStep {
+  status_key: string;
+  status?: { name: string };
+}
+export interface TemplateWorkflow {
+  key: string;
+  name: string;
+  steps?: TemplateWorkflowStep[];
+}
+export interface TemplateProject {
+  key: string;
+  title: string;
+  description?: string;
+  icon?: string;
+  lead_key?: string | null;
+  workflow_key?: string | null;
+}
+/** 自动化 / 目标的执行方：数字员工或小队 */
+export interface TemplateActorRef {
+  type: string;
+  key: string | null;
+}
+export interface TemplateAutopilot {
+  key: string;
+  title: string;
+  description?: string;
+  assignee?: TemplateActorRef;
+  triggers?: { label?: string; cron_expression?: string; timezone?: string }[];
+}
+export interface TemplateGoal {
+  key: string;
+  title: string;
+  description?: string;
+  owner?: TemplateActorRef;
+  key_results?: { name: string; comparator?: string; target_value?: number | string | null; unit?: string }[];
+}
+export interface TemplateContent {
+  employees?: TemplateEmployee[];
+  skills?: TemplateSkill[];
+  squads?: TemplateSquad[];
+  projects?: TemplateProject[];
+  autopilots?: TemplateAutopilot[];
+  goals?: TemplateGoal[];
+  workflows?: TemplateWorkflow[];
 }
 
 export interface PreviewItem {
@@ -68,6 +141,12 @@ export const templatesApi = {
 export function useTemplates() {
   const res = useTeamQuery<TeamTemplate[]>(templateListOptions(), []);
   return { ...res, templates: res.data };
+}
+
+/** 一个模板的详情（带快照）；`id` 为空串时不取 */
+export function useTemplateDetail(id: string) {
+  const res = useTeamQuery<TeamTemplate | null, TeamTemplate>(templateDetailOptions(id), null);
+  return { ...res, template: res.data };
 }
 
 /** `employees` / `Employee` → `employee`；认不出来的返回 null */

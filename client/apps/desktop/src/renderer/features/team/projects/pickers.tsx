@@ -1,7 +1,7 @@
 /**
  * 项目属性的选择器（和任务属性同一套「按钮 + 弹出列表」）：状态（带状态圈）、优先级、负责人、图标；项目图标本身（ProjectIcon）。
  */
-import { CircleUser, Folder } from 'lucide-react';
+import { CircleUser } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -12,6 +12,7 @@ import { TeamTip } from '../components/TeamTip';
 import { DeferredPopup } from '../components/DeferredPopup';
 import { PriorityIcon, StatusIcon } from '../issues/icons';
 import { ActorAvatar } from '../avatar/ActorAvatar';
+import { customIcon, ProjectIcon } from './ProjectIcon';
 import { OptionsPicker, type PickerOption, PropertyButton } from '../issues/pickers';
 import type { StatusCategory } from '../issues/types';
 import { type Actor, PROJECT_PRIORITIES, PROJECT_STATUSES, type ProjectPriority, type ProjectStatus } from './model';
@@ -113,12 +114,7 @@ export function LeadPicker({ actors, value, onChange, trigger }: { actors: Actor
 const PROJECT_ICONS = ['', '🚀', '🎯', '🧩', '🛠️', '🧪', '📦', '📝', '📊', '🔧', '💡', '🔬', '🖥️', '📱', '🌐', '🔒', '⚙️', '🎨', '📚', '🧠', '⚡', '🐞', '✅', '⭐'];
 
 /** 没选过图标（含早先默认写进去的 📁）就和 Solo 侧栏项目同款单色线框文件夹；选了 emoji 才显示 emoji。 */
-const customIcon = (value: string) => (value && value !== '📁' ? value : '');
-
-export function ProjectIcon({ value, size = 15 }: { value: string; size?: number }) {
-  const icon = customIcon(value);
-  return icon ? <>{icon}</> : <Folder size={size} strokeWidth={1.8} className="shrink-0 text-[var(--sidebar-list-muted)]" />;
-}
+export { ProjectIcon };
 
 /** 项目图标：图标按钮，点开选一个（照 Multica 的 emoji 选择；第一格是默认的线框文件夹）。 */
 export function ProjectIconPicker({ value, onChange, size = 'md' }: { value: string; onChange: (icon: string) => void; size?: 'md' | 'lg' }) {

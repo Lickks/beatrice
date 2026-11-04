@@ -268,24 +268,37 @@
     "label": "New team space",
     "back": "Back",
     "title": "New team space",
-    "lede": "A team space is where issues, digital employees and projects live. You can add members or create another team space later.",
+    "lede": "Where issues, digital employees and projects live.",
     "startTitle": "Start from",
+    "libraryCount_one": "{{count}} in the library",
+    "libraryCount_other": "{{count}} in the library",
+    "search": "Search templates, descriptions or publishers",
+    "noMatch": "No matching templates",
     "blank": "Blank space",
     "blankHint": "Start empty",
-    "allTemplates": "All {{count}} templates",
-    "fewerTemplates": "Show fewer",
-    "employees": "Digital employees",
-    "templateRuntimeHint": "The template's digital employees use this engine and model too. You can change each one after installing.",
+    "blankDetail": "An empty team space. Add digital employees, Skills and projects any time, or install a template from the library later.",
+    "assistant": "Team assistant",
+    "amadeus": {
+      "hint": "Tell it what you want done; it breaks the goal into issues for the right digital employee or member.",
+      "enable": "Enable Amadeus"
+    },
+    "runtimeShared": "The template's digital employees and Amadeus use the same engine and model. You can change each one after installing.",
+    "runtimeTemplateOnly": "This engine and model are for the template's digital employees. You can change each one after installing.",
+    "amadeusLater": "You can also enable it later from the chat in the bottom-right corner.",
+    "templateContents": "What's in the template",
+    "templateContentsHint": "Everything can be changed after installing",
+    "unnamed": "Untitled team space",
+    "summaryEmployees_one": "{{count}} digital employee",
+    "summaryEmployees_other": "{{count}} digital employees",
+    "summaryNoEmployees": "No digital employees",
+    "summaryTemplate": "template “{{name}}”",
+    "destChat": "opens a chat with Amadeus",
+    "destIssues": "opens the issues page",
     "create": "Create",
     "retry": "Retry",
     "enterSpace": "Open team space",
     "installFailed": "The team space “{{name}}” was created, but the template was not installed: {{reason}}",
     "amadeusFailed": "The team space “{{name}}” was created, but Amadeus was not enabled: {{reason}}",
-    "failedHint": "Retry the unfinished part, or open the team space now: install templates from Settings · Team templates, and enable Amadeus from the chat in the bottom-right corner.",
-    "amadeus": {
-      "title": "Team assistant Amadeus",
-      "hint": "Tell it what you want done; it breaks the goal into issues for the right digital employee or member. You'll go straight into a chat with it.",
-      "enable": "Enable Amadeus"
-    }
+    "failedHint": "Retry the unfinished part, or open the team space now: install templates from Settings · Team templates, and enable Amadeus from the chat in the bottom-right corner."
   }
 }

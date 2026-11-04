@@ -264,24 +264,35 @@
     "label": "新建團隊空間",
     "back": "返回",
     "title": "新建團隊空間",
-    "lede": "團隊空間是任務、數位員工和專案所在的地方。之後可以加成員，或再建一個團隊空間。",
+    "lede": "任務、數位員工和專案所在的地方。",
     "startTitle": "從哪開始",
+    "libraryCount_other": "範本庫 {{count}} 個",
+    "search": "搜尋範本、描述或發佈人",
+    "noMatch": "沒有符合的範本",
     "blank": "空白空間",
     "blankHint": "從零開始",
-    "allTemplates": "全部 {{count}} 個範本",
-    "fewerTemplates": "收合",
-    "employees": "數位員工",
-    "templateRuntimeHint": "範本裡的數位員工也用這套引擎和模型，裝好後可以逐個修改。",
+    "blankDetail": "一個空的團隊空間。之後隨時可以加數位員工、Skill 和專案，也可以從範本庫安裝範本。",
+    "assistant": "團隊助手",
+    "amadeus": {
+      "hint": "跟它說想完成什麼，它會拆成任務，派給合適的數位員工或成員。",
+      "enable": "啟用 Amadeus"
+    },
+    "runtimeShared": "範本裡的數位員工和 Amadeus 用同一套引擎和模型，裝好後可以逐個修改。",
+    "runtimeTemplateOnly": "這套引擎和模型給範本裡的數位員工用，裝好後可以逐個修改。",
+    "amadeusLater": "不啟用也可以，之後能在右下角的對話裡啟用。",
+    "templateContents": "範本裡有什麼",
+    "templateContentsHint": "裝好後都可以修改",
+    "unnamed": "未命名團隊空間",
+    "summaryEmployees_other": "{{count}} 名數位員工",
+    "summaryNoEmployees": "不建立數位員工",
+    "summaryTemplate": "範本「{{name}}」",
+    "destChat": "建立後進入和 Amadeus 的對話",
+    "destIssues": "建立後進入任務頁",
     "create": "建立",
     "retry": "重試",
     "enterSpace": "進入團隊空間",
     "installFailed": "團隊空間「{{name}}」已經建好，但範本沒裝上：{{reason}}",
     "amadeusFailed": "團隊空間「{{name}}」已經建好，但 Amadeus 沒啟用成功：{{reason}}",
-    "failedHint": "可以重試未完成的部分，或先進入團隊空間：範本到設定·團隊範本裡安裝，Amadeus 在右下角的對話裡啟用。",
-    "amadeus": {
-      "title": "團隊助手 Amadeus",
-      "hint": "跟它說想完成什麼，它會拆成任務派給合適的數位員工或成員。建好後直接進入和它的對話。",
-      "enable": "啟用 Amadeus"
-    }
+    "failedHint": "可以重試未完成的部分，或先進入團隊空間：範本到設定·團隊範本裡安裝，Amadeus 在右下角的對話裡啟用。"
   }
 }

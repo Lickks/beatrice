@@ -130,6 +130,7 @@ export const mcpLocalOptions = (spaceId: string, employeeId: string) =>
 export const templateKeys = {
   all: () => ['templates'] as const,
   list: () => ['templates', 'list'] as const,
+  detail: (id: string) => ['templates', 'detail', id] as const,
 };
 export const templateListOptions = () =>
   queryOptions({
@@ -137,6 +138,13 @@ export const templateListOptions = () =>
     queryFn: async () => array(await teamApi.get<TeamTemplate[]>('/team/v1/templates')),
     // 模板库是公司级的全局 key，事件只推给来源空间：每次打开都重取，别的空间改了才看得到
     staleTime: 0,
+  });
+/** 模板详情（带快照 content）；快照发布后不再变，撤回由列表那边失效 */
+export const templateDetailOptions = (id: string) =>
+  queryOptions({
+    queryKey: templateKeys.detail(id),
+    queryFn: () => teamApi.get<TeamTemplate>(`/team/v1/templates/${encodeURIComponent(id)}`),
+    enabled: !!id,
   });
 
 export interface LabelRow {

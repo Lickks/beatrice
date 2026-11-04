@@ -53,12 +53,14 @@
   "library": {
     "title": "模板庫",
     "empty": "模板庫裡還沒有模板。",
-    "install": "安裝",
+    "install": "安裝到本空間",
     "withdraw": "撤回",
     "withdrawTitle": "撤回「{{name}}」？",
     "withdrawDesc": "撤回後它從模板庫消失，別人不能再安裝；已經裝好的不受影響。",
     "withdrawn": "已撤回「{{name}}」",
-    "description": "成員發布的範本，擁有者 / 管理員可以安裝到目前團隊空間。"
+    "description": "全公司發佈的範本，點開看裡面有什麼。擁有者 / 管理員可以安裝到目前的團隊空間。",
+    "search": "搜尋範本、描述或發佈人",
+    "noMatch": "沒有符合的範本"
   },
   "install": {
     "title": "安裝「{{name}}」",
@@ -89,5 +91,22 @@
   "errors": {
     "generic": "操作失敗，請稍後再試",
     "template_incomplete": "範本還需要包含：{{names}}。已幫你勾選，確認後再發佈一次"
+  },
+  "detail": {
+    "close": "關閉",
+    "fillEnv": "需補填 {{names}}",
+    "showInstructions": "查看指令",
+    "hideInstructions": "收合指令",
+    "leader": "隊長",
+    "members": "成員 {{names}}",
+    "files_other": "{{count}} 個附帶檔案",
+    "usedBy": "掛在 {{names}} 身上",
+    "lead": "負責人",
+    "workflow": "工作流程「{{name}}」",
+    "paused": "裝好後先暫停",
+    "assignee": "交給",
+    "owner": "負責人",
+    "installHint": "安裝前會先預覽，撞名的可以改名。",
+    "memberHint": "擁有者 / 管理員可以把它安裝到本團隊空間。"
   }
 }

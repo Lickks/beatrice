@@ -53,12 +53,14 @@
   "library": {
     "title": "模板库",
     "empty": "模板库里还没有模板。",
-    "install": "安装",
+    "install": "装进本空间",
     "withdraw": "撤回",
     "withdrawTitle": "撤回「{{name}}」？",
     "withdrawDesc": "撤回后它从模板库消失，别人不能再安装；已经装好的不受影响。",
     "withdrawn": "已撤回「{{name}}」",
-    "description": "成员发布的模板，所有者 / 管理员可以安装到当前团队空间。"
+    "description": "全公司发布的模板，点开看里面有什么。所有者 / 管理员可以装进当前团队空间。",
+    "search": "搜模板、描述或发布人",
+    "noMatch": "没有匹配的模板"
   },
   "install": {
     "title": "安装「{{name}}」",
@@ -89,5 +91,22 @@
   "errors": {
     "generic": "操作失败，请稍后再试",
     "template_incomplete": "模板还需要包含：{{names}}。已帮你勾上，确认后再发布一次"
+  },
+  "detail": {
+    "close": "关闭",
+    "fillEnv": "需补填 {{names}}",
+    "showInstructions": "查看指令",
+    "hideInstructions": "收起指令",
+    "leader": "队长",
+    "members": "成员 {{names}}",
+    "files_other": "{{count}} 个附带文件",
+    "usedBy": "挂在 {{names}} 身上",
+    "lead": "负责人",
+    "workflow": "工作流「{{name}}」",
+    "paused": "装好后先暂停",
+    "assignee": "交给",
+    "owner": "负责人",
+    "installHint": "装的时候会先预览，撞名的可以改名。",
+    "memberHint": "所有者 / 管理员可以把它装进本团队空间。"
   }
 }

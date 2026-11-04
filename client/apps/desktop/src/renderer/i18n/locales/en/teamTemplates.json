@@ -60,12 +60,14 @@
   "library": {
     "title": "Template library",
     "empty": "No templates in the library yet.",
-    "install": "Install",
+    "install": "Install here",
     "withdraw": "Withdraw",
     "withdrawTitle": "Withdraw \"{{name}}\"?",
     "withdrawDesc": "It disappears from the library and can no longer be installed. Existing installs are not affected.",
     "withdrawn": "Withdrew \"{{name}}\"",
-    "description": "Templates published by members; owners/admins can install them into this space."
+    "description": "Templates published across the company. Open one to see what is inside; owners and admins can install it into this team space.",
+    "search": "Search templates, descriptions or publishers",
+    "noMatch": "No matching templates"
   },
   "install": {
     "title": "Install \"{{name}}\"",
@@ -97,5 +99,23 @@
   "errors": {
     "generic": "Something went wrong. Try again later.",
     "template_incomplete": "The template also needs: {{names}}. They are now ticked. Check them and publish again."
+  },
+  "detail": {
+    "close": "Close",
+    "fillEnv": "Needs {{names}}",
+    "showInstructions": "Show instructions",
+    "hideInstructions": "Hide instructions",
+    "leader": "Leader",
+    "members": "Members: {{names}}",
+    "files_one": "{{count}} attached file",
+    "files_other": "{{count}} attached files",
+    "usedBy": "used by {{names}}",
+    "lead": "Lead",
+    "workflow": "workflow “{{name}}”",
+    "paused": "Paused after install",
+    "assignee": "Assigned to",
+    "owner": "Owner",
+    "installHint": "You get a preview first and can rename anything that clashes.",
+    "memberHint": "Owners and admins can install it into this team space."
   }
 }

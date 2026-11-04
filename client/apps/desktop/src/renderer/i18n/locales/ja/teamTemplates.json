@@ -60,12 +60,14 @@
   "library": {
     "title": "テンプレートライブラリ",
     "empty": "ライブラリにはまだテンプレートがありません。",
-    "install": "インストール",
+    "install": "このスペースに入れる",
     "withdraw": "撤回",
     "withdrawTitle": "「{{name}}」を撤回しますか？",
     "withdrawDesc": "ライブラリから消え、インストールできなくなります。すでにインストール済みのものには影響しません。",
     "withdrawn": "「{{name}}」を撤回しました",
-    "description": "メンバーが公開したテンプレート。オーナー/管理者がこのスペースにインストールできます。"
+    "description": "社内で公開されたテンプレートです。開くと中身を確認できます。オーナー / 管理者は現在のチームスペースに入れられます。",
+    "search": "テンプレート・説明・公開者で検索",
+    "noMatch": "一致するテンプレートはありません"
   },
   "install": {
     "title": "「{{name}}」をインストール",
@@ -97,5 +99,22 @@
   "errors": {
     "generic": "エラーが発生しました。後でもう一度お試しください。",
     "template_incomplete": "テンプレートに次も含める必要があります: {{names}}。チェックを入れました。確認してもう一度公開してください。"
+  },
+  "detail": {
+    "close": "閉じる",
+    "fillEnv": "{{names}} の入力が必要",
+    "showInstructions": "指示を見る",
+    "hideInstructions": "指示を閉じる",
+    "leader": "リーダー",
+    "members": "メンバー {{names}}",
+    "files_other": "添付ファイル {{count}} 件",
+    "usedBy": "{{names}} が使用",
+    "lead": "責任者",
+    "workflow": "ワークフロー「{{name}}」",
+    "paused": "インストール後は一時停止",
+    "assignee": "担当",
+    "owner": "責任者",
+    "installHint": "入れる前にプレビューが表示され、名前が重なるものは変更できます。",
+    "memberHint": "オーナー / 管理者がこのチームスペースに入れられます。"
   }
 }

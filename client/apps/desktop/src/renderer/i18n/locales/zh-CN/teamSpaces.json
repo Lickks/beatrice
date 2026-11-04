@@ -264,24 +264,35 @@
     "label": "新建团队空间",
     "back": "返回",
     "title": "新建团队空间",
-    "lede": "团队空间是任务、数字员工和项目所在的地方。之后可以加成员，或再建一个团队空间。",
+    "lede": "任务、数字员工和项目所在的地方。",
     "startTitle": "从哪开始",
+    "libraryCount_other": "模板库 {{count}} 个",
+    "search": "搜模板、描述或发布人",
+    "noMatch": "没有匹配的模板",
     "blank": "空白空间",
     "blankHint": "从零开始",
-    "allTemplates": "全部 {{count}} 个模板",
-    "fewerTemplates": "收起",
-    "employees": "数字员工",
-    "templateRuntimeHint": "模板里的数字员工也用这套引擎和模型，装好后可以逐个改。",
+    "blankDetail": "一个空的团队空间。之后随时可以加数字员工、Skill 和项目，也可以从模板库装模板。",
+    "assistant": "团队助手",
+    "amadeus": {
+      "hint": "跟它说想做成什么，它会拆成任务，派给合适的数字员工或成员。",
+      "enable": "启用 Amadeus"
+    },
+    "runtimeShared": "模板里的数字员工和 Amadeus 用同一套引擎和模型，装好后可以逐个改。",
+    "runtimeTemplateOnly": "这套引擎和模型给模板里的数字员工用，装好后可以逐个改。",
+    "amadeusLater": "不启用也行，之后可以在右下角的对话里启用。",
+    "templateContents": "模板里有什么",
+    "templateContentsHint": "装好后都可以改",
+    "unnamed": "未命名团队空间",
+    "summaryEmployees_other": "{{count}} 名数字员工",
+    "summaryNoEmployees": "不建数字员工",
+    "summaryTemplate": "模板「{{name}}」",
+    "destChat": "创建后进入和 Amadeus 的对话",
+    "destIssues": "创建后进入任务页",
     "create": "创建",
     "retry": "重试",
     "enterSpace": "进入团队空间",
     "installFailed": "团队空间「{{name}}」已经建好，但模板没装上：{{reason}}",
     "amadeusFailed": "团队空间「{{name}}」已经建好，但 Amadeus 没启用上：{{reason}}",
-    "failedHint": "可以重试没做完的部分，或先进入团队空间：模板到设置·团队模板里装，Amadeus 在右下角的对话里启用。",
-    "amadeus": {
-      "title": "团队助手 Amadeus",
-      "hint": "跟它说想做成什么，它会拆成任务派给合适的数字员工或成员。建好后直接进入和它的对话。",
-      "enable": "启用 Amadeus"
-    }
+    "failedHint": "可以重试没做完的部分，或先进入团队空间：模板到设置·团队模板里装，Amadeus 在右下角的对话里启用。"
   }
 }

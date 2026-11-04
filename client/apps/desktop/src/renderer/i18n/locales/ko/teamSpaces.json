@@ -264,24 +264,35 @@
     "label": "팀 스페이스 만들기",
     "back": "뒤로",
     "title": "팀 스페이스 만들기",
-    "lede": "팀 스페이스는 작업, 디지털 직원, 프로젝트가 있는 곳입니다. 멤버 추가나 다른 팀 스페이스 생성은 나중에 할 수 있습니다.",
+    "lede": "작업, 디지털 직원, 프로젝트가 모이는 곳입니다.",
     "startTitle": "시작 방식",
+    "libraryCount_other": "템플릿 {{count}}개",
+    "search": "템플릿·설명·게시자 검색",
+    "noMatch": "일치하는 템플릿이 없습니다",
     "blank": "빈 스페이스",
     "blankHint": "빈 상태로 시작",
-    "allTemplates": "템플릿 전체 {{count}}개",
-    "fewerTemplates": "접기",
-    "employees": "디지털 직원",
-    "templateRuntimeHint": "템플릿의 디지털 직원도 이 엔진과 모델을 사용합니다. 설치 후 하나씩 바꿀 수 있습니다.",
+    "blankDetail": "빈 팀 스페이스입니다. 디지털 직원, Skill, 프로젝트는 언제든 추가할 수 있고 나중에 템플릿을 설치할 수도 있습니다.",
+    "assistant": "팀 어시스턴트",
+    "amadeus": {
+      "hint": "하고 싶은 일을 말하면 작업으로 나누어 알맞은 디지털 직원이나 멤버에게 배정합니다.",
+      "enable": "Amadeus 활성화"
+    },
+    "runtimeShared": "템플릿의 디지털 직원과 Amadeus가 같은 엔진과 모델을 사용합니다. 설치 후 하나씩 바꿀 수 있습니다.",
+    "runtimeTemplateOnly": "이 엔진과 모델은 템플릿의 디지털 직원이 사용합니다. 설치 후 하나씩 바꿀 수 있습니다.",
+    "amadeusLater": "나중에 오른쪽 아래 채팅에서 활성화할 수도 있습니다.",
+    "templateContents": "템플릿 구성",
+    "templateContentsHint": "설치 후 모두 바꿀 수 있습니다",
+    "unnamed": "이름 없는 팀 스페이스",
+    "summaryEmployees_other": "디지털 직원 {{count}}명",
+    "summaryNoEmployees": "디지털 직원 없음",
+    "summaryTemplate": "템플릿 「{{name}}」",
+    "destChat": "만든 뒤 Amadeus 채팅으로 이동",
+    "destIssues": "만든 뒤 작업 페이지로 이동",
     "create": "만들기",
     "retry": "다시 시도",
     "enterSpace": "팀 스페이스 열기",
     "installFailed": "팀 스페이스 「{{name}}」은(는) 만들어졌지만 템플릿을 설치하지 못했습니다: {{reason}}",
     "amadeusFailed": "팀 스페이스 「{{name}}」은(는) 만들어졌지만 Amadeus를 활성화하지 못했습니다: {{reason}}",
-    "failedHint": "끝나지 않은 부분을 다시 시도하거나 먼저 팀 스페이스를 여세요. 템플릿은 설정 · 팀 템플릿에서, Amadeus는 오른쪽 아래 채팅에서 활성화할 수 있습니다.",
-    "amadeus": {
-      "title": "팀 어시스턴트 Amadeus",
-      "hint": "하고 싶은 일을 말하면 작업으로 나누어 알맞은 디지털 직원이나 멤버에게 배정합니다. 만든 뒤 바로 채팅으로 들어갑니다.",
-      "enable": "Amadeus 활성화"
-    }
+    "failedHint": "끝나지 않은 부분을 다시 시도하거나 먼저 팀 스페이스를 여세요. 템플릿은 설정 · 팀 템플릿에서, Amadeus는 오른쪽 아래 채팅에서 활성화할 수 있습니다."
   }
 }
