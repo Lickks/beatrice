@@ -1,12 +1,10 @@
 {
   "title": "Skill",
   "new": "新建 Skill",
-  "intro": "給數字員工複用的工作方法：一個 SKILL.md，可以附帶腳本、模板和參考資料。同一個 Skill 可以掛給多名數字員工，只維護一份。",
   "search": "搜索 Skill",
   "noMatch": "沒有匹配的 Skill。",
   "empty": {
-    "title": "還沒有 Skill",
-    "body": "可以手動編寫，導入 .zip / .skill 包或 GitHub 鏈接，也可以從數字員工的工位複製。"
+    "title": "還沒有 Skill"
   },
   "table": {
     "name": "名稱",
@@ -44,8 +42,6 @@
     "back": "返回",
     "manual": {
       "title": "手動創建",
-      "hint": "從範本開始編寫 SKILL.md。",
-      "nameHint": "在本團隊空間內唯一。",
       "contentPlaceholder": "適用場景、開始前檢查什麼、執行步驟、結果怎麼提交……",
       "submit": "創建",
       "created": "已創建 Skill",
@@ -54,8 +50,6 @@
     },
     "local": {
       "title": "從本機導入",
-      "hint": "包含 SKILL.md 的資料夾，或 .skill / .zip 壓縮包。",
-      "body": "選擇包含 SKILL.md 的資料夾，或一個 .skill / .zip 壓縮包。以最淺一層 SKILL.md 所在的資料夾為 Skill，二進位資源會被跳過。",
       "chooseFolder": "選擇資料夾…",
       "choose": "選擇 .zip / .skill…",
       "uploading": "上傳中…",
@@ -64,31 +58,25 @@
     },
     "url": {
       "title": "從 URL 導入",
-      "hint": "從 GitHub、Skills.sh 或 ClawHub 導入已發佈的 Skill。",
       "label": "鏈接",
-      "supported": "支持 github.com（某個 Skill 資料夾）、skills.sh、clawhub.ai。需要控制面能訪問外網。",
+      "supported": "支持 github.com、skills.sh、clawhub.ai。",
       "submit": "導入",
       "importing": "導入中…"
     },
     "machine": {
       "title": "從本機複製",
-      "hint": "把這台電腦上已經裝好的 Skill 複製一份快照到團隊空間。",
-      "body": "列出這台電腦 ~/.claude/skills、~/.codex/skills、~/.agents/skills 下的 Skill。複製的是當時的快照，之後本機的修改不會同步。",
       "scanning": "正在掃描…",
       "empty": "這台電腦上沒有找到 Skill。",
       "submit": "複製"
     },
     "employee": {
       "title": "從數字員工工位複製",
-      "hint": "把數字員工工位裡已有的 Skill 複製一份快照到團隊空間。",
-      "body": "列出你名下數字員工 ~/.claude/skills、~/.codex/skills、~/.agents/skills 下的 Skill。複製的是當時的快照，之後工位裡的修改不會同步。",
       "employee": "數字員工",
       "pick": "選擇數字員工",
       "noneOwned": "只能從你名下的數字員工複製。",
       "empty": "這個工位裡沒有找到 Skill。",
       "submit": "複製"
     },
-    "subtitle": "選擇新增 Skill 的方式",
     "close": "關閉"
   },
   "import": {
@@ -136,7 +124,6 @@
     "noEmployees": "還沒有掛給任何數字員工。",
     "enabledFor": "為 {{name}} 啟用",
     "detach": "從 {{name}} 卸載",
-    "nextRun": "改動從下一次執行起生效。",
     "preview": "預覽",
     "raw": "原文",
     "viewMode": "檢視方式",
@@ -150,7 +137,6 @@
     "updatedAt": "更新於 {{when}}",
     "unsaved": "有未儲存的修改",
     "emptyPreview": "還沒有內容，切到「原文」開始寫。",
-    "newFileHint": "可以帶目錄，如 templates/report.md；Enter 建立。",
     "attachTo": "掛到數位員工",
     "addDescription": "新增描述",
     "enabled": "啟用",

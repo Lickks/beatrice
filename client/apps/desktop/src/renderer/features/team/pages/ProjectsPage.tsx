@@ -442,7 +442,6 @@ export function ProjectsPage() {
           <EmptyState
             icon={FolderKanban}
             title={t('page.empty')}
-            hint={t('page.emptyHint')}
             action={
               <Button variant="cta" size="sm" compact onClick={() => setCreating(true)}>
                 <Plus className="h-3.5 w-3.5" />

@@ -77,7 +77,7 @@ export function CreateSkillDialog({
         <Dialog.Content
           className="modal-panel fixed inset-0 z-[10000] m-auto h-fit max-h-[calc(100vh-64px)] w-[520px] max-w-[calc(100vw-32px)] overflow-auto p-5"
           style={WINDOW_NO_DRAG_STYLE}
-          {...(method === 'chooser' ? {} : { 'aria-describedby': undefined })}
+          aria-describedby={undefined}
         >
           <div className="flex items-start gap-2">
             <div className="min-w-0 flex-1">
@@ -90,11 +90,6 @@ export function CreateSkillDialog({
                 )}
                 {t(method === 'chooser' ? 'create.title' : `create.${method}.title`)}
               </Dialog.Title>
-              {method === 'chooser' && (
-                <Dialog.Description className="mt-1 text-14 text-[var(--text-secondary)]">
-                  {t('create.subtitle')}
-                </Dialog.Description>
-              )}
             </div>
             <Dialog.Close asChild>
               <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('create.close')}>
@@ -137,10 +132,7 @@ function Chooser({ onPick }: { onPick: (m: Method) => void }) {
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--settings-btn-secondary-bg)] text-[var(--text-secondary)]">
             {icon}
           </span>
-          <span className="flex min-w-0 flex-1 flex-col gap-1">
-            <span className="block text-15 font-medium leading-snug text-[var(--text-primary)]">{t(`create.${key}.title`)}</span>
-            <span className="block text-13 leading-snug text-[var(--text-secondary)]">{t(`create.${key}.hint`)}</span>
-          </span>
+          <span className="min-w-0 flex-1 text-15 font-medium leading-snug text-[var(--text-primary)]">{t(`create.${key}.title`)}</span>
           <ChevronRight size={16} className="shrink-0 text-[var(--text-tertiary)]" />
         </button>
       ))}
@@ -207,7 +199,7 @@ function ManualForm({ spaceId, onDone, onCancel }: FormProps) {
   return (
     <>
       <div className="flex flex-col gap-4">
-        <FormField label={t('fields.name')} hint={nameError ? undefined : t('create.manual.nameHint')} error={nameError}>
+        <FormField label={t('fields.name')} error={nameError}>
           {(control) => (
             <Input {...control} autoFocus value={name} maxLength={128} onChange={(v) => {
               setName(v);
@@ -319,7 +311,6 @@ function LocalForm({ spaceId, onDone, onCancel }: FormProps) {
 
   return (
     <>
-      <p className="text-13 text-muted-foreground">{t('create.local.body')}</p>
       <input ref={input} type="file" accept=".zip,.skill" className="hidden" data-testid="skill-archive-input"
         onChange={(e) => {
           const file = e.target.files?.[0];
@@ -552,7 +543,6 @@ function MachineForm({ spaceId, onDone, onCancel }: FormProps) {
 
   return (
     <>
-      <p className="text-13 text-muted-foreground">{t('create.machine.body')}</p>
       {items === null && !listError && <p className="mt-3 text-13 text-muted-foreground">{t('create.machine.scanning')}</p>}
       <BatchCopy items={items} listError={listError} empty={t('create.machine.empty')} submitLabel={t('create.machine.submit')}
         importOne={importOne} onDone={onDone} onCancel={onCancel} />
@@ -592,7 +582,6 @@ function EmployeeForm({ spaceId, onDone, onCancel }: FormProps) {
   const mine = employees.filter((e) => e.owner_id === myId);
   return (
     <>
-      <p className="text-13 text-muted-foreground">{t('create.employee.body')}</p>
       <FormField label={t('create.employee.employee')}>
         {(control) => (
           <SelectField

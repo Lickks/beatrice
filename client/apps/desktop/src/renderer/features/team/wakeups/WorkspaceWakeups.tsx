@@ -217,7 +217,6 @@ function WorkspaceWakeupCreate({ spaceId, onCreated }: { spaceId: string; onCrea
           ) : (
             <div className="flex flex-col gap-2">
               <p className="text-13 font-medium">{t('create.pick_issue')}</p>
-              <p className="text-12 text-[var(--text-tertiary)]">{t('create.pick_issue_hint')}</p>
               <IssueSearchList spaceId={spaceId} excludeIds={[]} onPick={setIssue} />
             </div>
           )}

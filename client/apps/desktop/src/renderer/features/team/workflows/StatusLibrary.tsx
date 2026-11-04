@@ -382,7 +382,6 @@ export function StatusLibrary({
           </Button>
         )}
       </div>
-      {canEdit && <p className="-mt-1 text-12 text-muted-foreground">{t('statuses.reorderHint')}</p>}
       {CATEGORIES.map((category) => {
         const rows = rowsByCategory.get(category)!;
         if (!rows.length) return null;

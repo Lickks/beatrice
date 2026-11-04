@@ -858,7 +858,6 @@ export function IssuesView({
               <EmptyState
                 icon={ListTodo}
                 title={t('list.empty')}
-                hint={t('my.emptyHint')}
                 action={
                   onCreate && (
                     <Button variant="cta" size="sm" compact onClick={() => onCreate({})}>

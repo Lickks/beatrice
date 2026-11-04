@@ -276,7 +276,7 @@ function UsageTab({ data, days, filtered, onShowAll }: {
       <div className="flex flex-col items-center rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] py-12 text-center">
         <BarChart3 size={22} className="text-[var(--text-tertiary)]" />
         <p className="mt-3 text-13 font-medium">{t(filtered ? 'empty.projectTitle' : 'empty.title')}</p>
-        <p className="mt-1 max-w-md text-12 text-[var(--text-tertiary)]">{t(filtered ? 'empty.projectBody' : 'empty.body')}</p>
+        {filtered && <p className="mt-1 max-w-md text-12 text-[var(--text-tertiary)]">{t('empty.projectBody')}</p>}
         {filtered && (
           <Button size="sm" variant="secondary" className="mt-4" onClick={onShowAll}>{t('empty.showAll')}</Button>
         )}
@@ -446,9 +446,6 @@ function Leaderboard({ rows, unpriced }: { rows: EmployeeUsage[]; unpriced: bool
         </table>
       </div>
       {sorted.length > 10 && <p className="mt-2 text-12 text-[var(--text-tertiary)]">{t('leaderboard.countHint', { visible: visible.length, total: sorted.length })}</p>}
-      {rows.some((r) => r.employee_id === RESTRICTED) && (
-        <p className="mt-2 text-12 text-[var(--text-tertiary)]">{t('leaderboard.restrictedHint')}</p>
-      )}
     </div>
   );
 }

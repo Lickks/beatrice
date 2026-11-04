@@ -105,7 +105,6 @@ export function WorkflowsSettings() {
     <SettingsTab>
       <SettingsSection
         title={t('settings.title')}
-        description={t('settings.description')}
         action={canEdit && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

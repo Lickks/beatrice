@@ -267,9 +267,9 @@ export function GeneralSettings() {
 
   return (
     <SettingsTab>
-      <SettingsSection title={t('general.details')} description={t('general.detailsDescription')}>
+      <SettingsSection title={t('general.details')}>
         <div className={SETTINGS_CARD_CLASS}>
-          <Row anchor="icon" label={t('general.icon')} hint={canManage ? t('general.iconHint') : undefined} align="end">
+          <Row anchor="icon" label={t('general.icon')} align="end">
             {() => (
               <AvatarControl kind="space" size="xl" name={draft.name || space.name} value={draft.icon} emojis={SPACE_ICONS}
                 disabled={!canManage} onChange={(icon) => void commit({ icon })} onReset={() => void commit({ icon: '' })} />
@@ -286,7 +286,7 @@ export function GeneralSettings() {
             )}
           </Row>
           <Divider />
-          <Row anchor="description" label={t('general.description')} hint={t('general.descriptionHint')}>
+          <Row anchor="description" label={t('general.description')}>
             {(control) => (
               <Textarea {...control} rows={2} value={draft.description} disabled={!canManage}
                 placeholder={t('general.descriptionPlaceholder')} onChange={(description) => set({ description })} onBlur={() => void commit({ description: draft.description })} />
@@ -300,7 +300,7 @@ export function GeneralSettings() {
             )}
           </Row>
           <Divider />
-          <Row anchor="slug" label={t('general.slug')} hint={t('general.slugHint')}>
+          <Row anchor="slug" label={t('general.slug')}>
             {(control) => (
               <div className="flex items-center gap-1">
                 <Input {...control} className="min-w-0 flex-1" mono value={space.slug} readOnly disabled onChange={() => {}} />
@@ -314,7 +314,7 @@ export function GeneralSettings() {
             )}
           </Row>
           <Divider />
-          <Row anchor="prefix" label={t('general.prefix')} align="end" hint={t('general.prefixHint', { prefix: space.issue_prefix })}>
+          <Row anchor="prefix" label={t('general.prefix')} align="end">
             {() => (
               <span className="flex items-center gap-3 sm:pt-1">
                 <code className="font-mono text-13 text-[var(--text-primary)]">
@@ -339,15 +339,12 @@ export function GeneralSettings() {
             {t('general.dangerZone')}
           </span>
         )}
-        description={t('general.dangerDescription')}
       >
         <div className={SETTINGS_CARD_CLASS}>
           <div className={SETTINGS_ROW_CLASS}>
             <div className="min-w-0 flex-1">
               <div className={SETTINGS_ROW_LABEL_CLASS}>{t('general.leaveTitle')}</div>
-              <p className={cn(SETTINGS_ROW_HINT_CLASS, 'mt-1')}>
-                {soleOwner ? t('general.leaveSoleOwner') : t('general.leaveDesc')}
-              </p>
+              {soleOwner && <p className={cn(SETTINGS_ROW_HINT_CLASS, 'mt-1')}>{t('general.leaveSoleOwner')}</p>}
             </div>
             {/* 照 Multica：离开是普通次级按钮；唯一所有者不能离开时整个变成灰底灰字（默认的半透明白底看着还能点），
                 悬停写原因（禁用的按钮收不到悬停，提示挂在外层） */}
@@ -367,7 +364,6 @@ export function GeneralSettings() {
               <div className={SETTINGS_ROW_CLASS}>
                 <div className="min-w-0 flex-1">
                   <div className="text-13 font-medium text-[var(--error-fg)]">{t('general.deleteTitle')}</div>
-                  <p className={cn(SETTINGS_ROW_HINT_CLASS, 'mt-1')}>{t('general.deleteDesc')}</p>
                 </div>
                 {/* 实心红底白字：浅粉底粉字对比度不够 */}
                 <Button variant="secondary" tone="danger-solid" disabled={busy !== null} loading={busy === 'delete'}

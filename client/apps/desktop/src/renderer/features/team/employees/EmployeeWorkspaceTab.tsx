@@ -155,8 +155,7 @@ export function EmployeeWorkspaceTab({ employee, runId }: { employee: TeamEmploy
 
   return (
     <div className="flex w-full flex-col gap-3" data-testid="employee-workspace">
-      <div className="flex items-start gap-3">
-        <p className={cn(SETTINGS_ROW_HINT_CLASS, 'min-w-0 flex-1')}>{t('workspace.hint')}</p>
+      <div className="flex items-start justify-end gap-3">
         <Button variant="secondary" size="sm" compact onClick={() => load(null)}>
           <RefreshCw size={13} />
           {t('workspace.refresh')}

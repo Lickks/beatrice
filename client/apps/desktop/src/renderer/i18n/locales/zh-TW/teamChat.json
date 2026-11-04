@@ -85,7 +85,6 @@
     "menu": "對話操作",
     "messages": "消息",
     "notFound": "這個對話不存在或不屬於你。",
-    "emptyHint": "私下對話，只有你能看到。",
     "noEmployees": "先建立一個數字員工，才能開始對話。",
     "loadingOlder": "正在載入更早的訊息…",
     "renameHint": "點擊重新命名"
@@ -161,12 +160,11 @@
     "unread": "{{count}} 則未讀，開啟對話",
     "running": "數字員工正在回覆，開啟對話",
     "setting": "顯示右下角對話按鈕",
-    "settingTitle": "對話",
-    "settingHint": "在團隊空間每個頁面的右下角顯示對話按鈕，隨時找數字員工對話。只存在這台電腦上。"
+    "settingTitle": "對話"
   },
   "beatrice": {
     "title": "啟用團隊助手 Amadeus",
-    "hint": "跟它說目標，它幫你拆成任務、派給合適的數字員工或成員。它用你的權限辦事，用量記在它自己名下。",
+    "hint": "跟它說目標，它幫你拆成任務、派給合適的人。",
     "engine": "Amadeus 使用的引擎",
     "enable": "啟用"
   }

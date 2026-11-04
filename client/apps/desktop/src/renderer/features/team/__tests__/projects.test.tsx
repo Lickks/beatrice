@@ -404,7 +404,6 @@ describe('ProjectDetailPage', () => {
     // 报错里是这个 Git 仓库的地址：只有它标红，写最近一次拉取失败
     expect(within(git).getByTestId('resource-failure').textContent).toContain('resource.lastFailure');
     expect(within(ssh).queryByTestId('resource-failure')).toBeNull();
-    expect(screen.getByText('detail.descriptionHint')).toBeTruthy();
     // 普通成员看不到删除
     expect(screen.queryByLabelText('action.deleteProject')).toBeNull();
 
@@ -498,7 +497,6 @@ describe('ProjectDetailPage', () => {
     const d2 = await screen.findByRole('dialog');
     expect(within(d2).getByLabelText('resource.dir').getAttribute('aria-invalid')).toBeNull();
     fireEvent.click(within(d2).getByRole('radio', { name: 'resource.choice.git' }));
-    expect(within(d2).getByText('resource.replaceHint')).toBeTruthy();
     fireEvent.change(within(d2).getByLabelText('resource.gitUrl'), { target: { value: 'https://gitlab.x/new.git' } });
     fireEvent.click(within(d2).getByText('action.save'));
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/project-resources/r2'));
@@ -733,11 +731,9 @@ describe('CreateProjectDialog', () => {
     fireEvent.change(url, { target: { value: 'gitlab.x/chip' } });
     expect(screen.getByText('resource.urlProblem.invalid')).toBeTruthy();
     expect(create.disabled).toBe(true);
-    expect(screen.queryByText('resource.pendingHint')).toBeNull();
 
     fireEvent.change(url, { target: { value: 'git@gitlab.x:acc/chip.git' } });
     expect(screen.queryByText('resource.urlProblem.invalid')).toBeNull();
-    expect(screen.getByText('resource.pendingHint')).toBeTruthy();
     fireEvent.click(create);
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith(
@@ -817,7 +813,6 @@ describe('ResourceDialog', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.ssh' }));
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/employees/e1/ssh-hosts'));
     expect(await screen.findByText('Eve · eve@10.0.0.5')).toBeTruthy();
-    expect(screen.getByText('resource.hostHint')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('resource.host'), { target: { value: 'eda1' } });
     fireEvent.change(screen.getByLabelText('resource.dir'), { target: { value: '/data/chip' } });
     fireEvent.click(screen.getByText('action.save'));

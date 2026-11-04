@@ -133,7 +133,7 @@ export function CreateSquadDialog({
           style={WINDOW_NO_DRAG_STYLE}
           aria-describedby={undefined}
         >
-          <DialogHeader title={t('create.title')} subtitle={t('create.description')} />
+          <DialogHeader title={t('create.title')} />
           <form className="flex min-h-0 flex-col" onSubmit={submit}>
             <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-6 pb-2 pt-2">
               <FormField label={t('create.name')}>
@@ -152,7 +152,7 @@ export function CreateSquadDialog({
                     placeholder={t('create.descriptionPlaceholder')} onChange={setDescription} />
                 )}
               </FormField>
-              <FormField label={t('create.leader')} hint={t('create.leaderHint')}>
+              <FormField label={t('create.leader')}>
                 {(control) => leaders.length === 0 ? (
                   <p id={control.id} className="rounded-lg border border-dashed border-[var(--border-default)] px-3 py-2 text-13 text-[var(--text-secondary)]">
                     {t('create.noEmployees')}
@@ -181,7 +181,7 @@ export function CreateSquadDialog({
                   />
                 )}
               </FormField>
-              <FormField label={t('create.members')} hint={t('create.membersHint')}>
+              <FormField label={t('create.members')}>
                 {(control) => (
                   <OptionsPicker
                     multiple

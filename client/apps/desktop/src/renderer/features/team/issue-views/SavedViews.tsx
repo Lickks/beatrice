@@ -253,7 +253,7 @@ export function SaveViewDialog({
     }
   };
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title={t('saveTitle')} subtitle={t('saveHint')}>
+    <Modal open={open} onOpenChange={onOpenChange} title={t('saveTitle')}>
       <input
         autoFocus
         aria-label={t('name')}

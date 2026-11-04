@@ -88,7 +88,6 @@
     "menu": "Chat actions",
     "messages": "Messages",
     "notFound": "This chat does not exist or is not yours.",
-    "emptyHint": "A private chat. Only you can see it.",
     "noEmployees": "Create a digital employee first to start chatting.",
     "loadingOlder": "Loading older messages…",
     "renameHint": "Click to rename"
@@ -164,12 +163,11 @@
     "unread": "{{count}} unread, open chat",
     "running": "An employee is replying, open chat",
     "setting": "Show the chat button in the bottom-right corner",
-    "settingTitle": "Chat",
-    "settingHint": "Show a chat button in the bottom-right corner of every team space page so you can talk to an employee anytime. Stored on this computer only."
+    "settingTitle": "Chat"
   },
   "beatrice": {
     "title": "Enable Amadeus, your team assistant",
-    "hint": "Tell it a goal and it breaks it into issues and routes them to the right digital employee or member. It acts with your permissions; its usage is recorded under itself.",
+    "hint": "Tell it a goal and it breaks it into issues and routes them to the right people.",
     "engine": "Engine for Amadeus",
     "enable": "Enable"
   }

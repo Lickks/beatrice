@@ -1,18 +1,15 @@
 /**
- * 「能力 → Skill / MCP」两页共用的外形（照 Solo 的 Skill、插件页：一页一个列表）：页标题 + 「改动从下一次运行生效」、
+ * 「能力 → Skill / MCP」两页共用的外形（照 Solo 的 Skill、插件页：一页一个列表）：页标题、
  * 右边放操作；下面一个带边框的列表，各来源合在一起，只在不是这名员工自己那份的行上标来源；全空时一个虚线框。
  */
 import type { ReactNode } from 'react';
 
 import { cn } from '@/lib/utils';
 
-export function CapabilityHeader({ title, hint, children }: { title: string; hint: string; children?: ReactNode }) {
+export function CapabilityHeader({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="flex items-center gap-3">
-      <div className="min-w-0 flex-1">
-        <h2 className="text-16 font-semibold text-[var(--settings-section-title)]">{title}</h2>
-        <p className="text-12 text-[var(--text-secondary)]">{hint}</p>
-      </div>
+      <h2 className="min-w-0 flex-1 text-16 font-semibold text-[var(--settings-section-title)]">{title}</h2>
       {children && <div className="flex shrink-0 items-center gap-1.5">{children}</div>}
     </div>
   );

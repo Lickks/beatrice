@@ -68,7 +68,7 @@ function AddMember({ spaceId, onAdded }: { spaceId: string; onAdded: () => void 
   };
 
   return (
-    <SettingsSection anchor="add" title={t('members.addTitle')} description={t('members.addDescription')}>
+    <SettingsSection anchor="add" title={t('members.addTitle')}>
       <div className={cn(SETTINGS_CARD_CLASS, 'gap-3 p-4')}>
         {/* 照 Multica 常驻邀请卡片：一行「搜索 + 角色 + 候选」；Beatrice 没有邮件邀请，候选直接列出来逐个添加 */}
         <div className="flex flex-wrap items-center gap-2">
@@ -224,11 +224,10 @@ export function MembersSettings() {
   };
 
   return (
-    <SettingsTab description={t('members.pageDescription')}>
+    <SettingsTab>
       {canManage && <AddMember spaceId={spaceId} onAdded={refresh} />}
       <SettingsSection
         title={t('members.title', { count: members.length })}
-        description={t('members.description')}
         action={(
           <div className="relative w-full sm:w-56">
             <Search size={14} className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-[var(--text-tertiary)]" />

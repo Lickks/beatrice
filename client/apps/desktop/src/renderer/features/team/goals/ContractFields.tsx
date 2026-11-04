@@ -122,7 +122,7 @@ export function ContractFields({
   const projectLabel = draft.scopeProjectIds.map((id) => catalog.projects.find((p) => p.id === id)?.title ?? id).join('、');
   return (
     <>
-      <Field label={t('contract.scope')} hint={t('contract.scopeHint')}>
+      <Field label={t('contract.scope')}>
         <Textarea value={draft.scope} onChange={(v) => onChange({ scope: v })} rows={2} aria-label={t('contract.scope')} />
       </Field>
       <div className="mb-3">
@@ -154,15 +154,12 @@ export function ContractFields({
           <Input value={draft.failLimit} onChange={(v) => onChange({ failLimit: v })} size="sm" type="number" min={1} ariaLabel={t('contract.failLimit')} />
         </Field>
       </div>
-      <Field label={t('contract.stopWhen')} hint={t('contract.stopWhenHint')}>
+      <Field label={t('contract.stopWhen')}>
         <Textarea value={draft.stopWhen} onChange={(v) => onChange({ stopWhen: v })} rows={2} aria-label={t('contract.stopWhen')} />
       </Field>
       <div className="mb-3">
         <div className="flex items-center justify-between gap-3">
-          <span>
-            <span className="block text-sm">{t('contract.limitSsh')}</span>
-            <span className="block text-xs text-muted-foreground">{t('contract.limitSshHint')}</span>
-          </span>
+          <span className="text-sm">{t('contract.limitSsh')}</span>
           <Switch checked={draft.limitSsh} onCheckedChange={(v) => onChange({ limitSsh: v })} aria-label={t('contract.limitSsh')} />
         </div>
         {draft.limitSsh && (

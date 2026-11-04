@@ -3,8 +3,7 @@
     "title": "目標",
     "new": "新增目標",
     "count_other": "{{count}} 個目標",
-    "empty": "還沒有目標",
-    "emptyHint": "目標是要長期推進的結果。寫好關鍵結果、交給負責人，負責人會起草計畫、拆任務、定期匯報，直到達成。"
+    "empty": "還沒有目標"
   },
   "status": {
     "planning": "規劃中",
@@ -43,20 +42,17 @@
   "create": {
     "title": "新增目標",
     "titlePlaceholder": "如：模組 A 驗證簽核",
-    "descriptionHint": "會進入這個目標下每次執行的執行上下文。",
     "addKr": "新增關鍵結果",
     "krRow": "關鍵結果 {{n}}",
     "krNamePlaceholder": "如：功能覆蓋率",
     "removeKr": "刪除關鍵結果",
-    "reviewHint": "任務結束或阻塞、有人留言時也會喚醒負責人。",
     "stallHint": "連續這麼多次複盤關鍵結果都沒變，就停下來等你。",
     "resultLabel": "要達成的結果",
-    "moreFields": "其餘幾欄（可不填，數位員工會先起草給你看）",
+    "moreFields": "其餘幾欄（可不填）",
     "addCheck": "新增檢查",
     "removeCheck": "刪除檢查",
     "doneRequired": "這個檔位至少要寫一條完成條件（關鍵結果或檢查）。",
-    "doneHintDraft": "可以先不寫，數位員工會起草完成條件，你確認計畫時一起看。",
-    "doneHintRequired": "至少要有一條：關鍵結果看數字，檢查由平台在專案裡跑指令或等人確認。"
+    "doneHintRequired": "至少要有一條。"
   },
   "kr": {
     "name": "名稱",
@@ -97,9 +93,8 @@
     "usage": "已花額度",
     "usageSummary": "{{runs}} 次執行 · {{tokens}} tokens",
     "noUsage": "還沒有花費",
-    "usageHint": "這個目標及其子目標下所有執行的合計。",
     "issues": "任務",
-    "noIssues": "還沒有任務。負責人為它建的任務和這些任務的子任務會出現在這裡。",
+    "noIssues": "還沒有任務。",
     "subGoals": "子目標",
     "addSubGoal": "新增子目標",
     "noSubGoals": "沒有子目標",
@@ -110,7 +105,6 @@
   "plan": {
     "title": "負責人起草的計畫",
     "drafting": "{{name}} 還在起草計畫。",
-    "confirmHint": "確認後負責人開始拆任務幹活。",
     "waitProposer": "等 {{name}} 確認計畫。"
   },
   "tree": {
@@ -122,7 +116,6 @@
     "title": "進展",
     "comment": "留言",
     "commentPlaceholder": "調方向、回覆待拍板的事…",
-    "commentHint": "留言會喚醒負責人，停滯時同時解除停滯。",
     "send": "留言",
     "system": "系統",
     "commented": "留言",
@@ -188,7 +181,6 @@
     "timeout": "逾時（秒）",
     "timeoutPlaceholder": "逾時（秒，預設）",
     "command": "指令",
-    "manualHint": "沒有指令，由你確認這一條是否達成。",
     "state": {
       "pending": "未檢查",
       "running": "檢查中",
@@ -219,21 +211,18 @@
     "save": "儲存",
     "created": "建立",
     "scope": "範圍",
-    "scopeHint": "這件事做到哪裡為止，哪些不碰。",
     "scopeProjects": "涉及的專案",
     "scopeProjectsNone": "不限定專案",
     "constraints": "限制",
     "constraintsHint": "只作提醒寫進數位員工的上下文，平台不強制。",
     "protectedPaths": "不許改的檔案",
-    "protectedPathsHint": "數位員工改到這些檔案，目標會暫停等你。按 Enter 加入一項。",
+    "protectedPathsHint": "改到這些檔案時暫停。",
     "tokenBudget": "額度上限（tokens）",
     "tokenBudgetHint": "用完就暫停；留空 = 不限。",
     "failLimit": "連續失敗上限",
     "failLimitHint": "連續失敗這麼多次就暫停；留空 = 不判斷。",
     "stopWhen": "數位員工自己判斷的停止條件",
-    "stopWhenHint": "由數位員工自己判斷，遇到就停下來問你。",
     "limitSsh": "限定可連的 SSH 主機",
-    "limitSshHint": "關閉 = 不限；開啟後只能連名單裡的主機。",
     "sshHosts": "SSH 主機名單",
     "sshHostPlaceholder": "輸入主機名後按 Enter",
     "sshNone": "名單為空：一台主機都不能連。",
@@ -242,7 +231,6 @@
     "addItemPlaceholder": "輸入後按 Enter",
     "removeItem": "移除 {{name}}",
     "mergeApproval": "合併要我批准",
-    "mergeApprovalHint": "關閉後數位員工的合併請求直接合併。",
     "mergeApprovalLocked": "「計畫要我確認」檔位下合併一定要你批准。",
     "enforced": "平台強制",
     "reminder": "僅提醒",

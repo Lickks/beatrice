@@ -237,12 +237,12 @@ test(acc.case('D-933', '设置·通用复制空间 URL；设置·成员名册按
   await mine.waitFor();
 });
 
-test(acc.case('D-2012', '团队设置·偏好设置底部「运行」分区显示中文：说明「数字员工运行失败后的自动处理方式。」，下面是「额度恢复后自动重试」开关；页上没有原始键名 settings.run.title / settings.run.description'), async () => {
+test(acc.case('D-2012', '团队设置·偏好设置底部「运行」分区显示中文标题「运行」，下面是「额度恢复后自动重试」开关，标题下没有说明小字；页上没有原始键名 settings.run.title'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   await go(page, `#/team/${space.id}/settings?tab=preferences`);
-  await seen(page.getByText('数字员工运行失败后的自动处理方式。', { exact: true }), '偏好设置「运行」分区说明没显示中文');
+  await seen(page.getByRole('heading', { name: '运行', exact: true }), '偏好设置「运行」分区标题没显示中文');
+  assert.equal(await page.getByText('数字员工运行失败后的自动处理方式。', { exact: true }).count(), 0, '「运行」分区标题下还有说明小字');
   await seen(page.getByRole('switch', { name: '额度恢复后自动重试', exact: true }), '「额度恢复后自动重试」开关没出现');
   assert.equal(await page.getByText('settings.run.title', { exact: true }).count(), 0, '分区标题仍是原始键名 settings.run.title');
-  assert.equal(await page.getByText('settings.run.description', { exact: true }).count(), 0, '分区说明仍是原始键名 settings.run.description');
 });

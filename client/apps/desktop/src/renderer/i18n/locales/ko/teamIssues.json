@@ -110,7 +110,6 @@
       "involved": "내 AI 직원과 팀이 맡은 작업이 아직 없습니다",
       "all": "아직 나와 관련된 이슈가 없습니다"
     },
-    "emptyHint": "작업을 만들어 자신이나 AI 직원에게 배정하세요.",
     "all": "전체"
   },
   "scope": {
@@ -127,8 +126,7 @@
     "total": "이슈 {{count}}개",
     "empty": "아직 이슈가 없습니다",
     "noMatch": "현재 필터에 맞는 이슈가 없습니다.",
-    "count": "총 {{count}}개",
-    "emptyHint": "멤버나 AI 직원에게 배정하고, 진행 상황은 여기서 확인하세요."
+    "count": "총 {{count}}개"
   },
   "sort": {
     "label": "정렬",
@@ -155,7 +153,6 @@
     "titlePlaceholder": "이슈 제목",
     "descriptionPlaceholder": "설명 추가(Markdown)…",
     "submit": "이슈 만들기",
-    "subtitle": "제목만 필수이며, 나머지는 나중에 입력할 수 있습니다.",
     "expand": "펼치기",
     "collapse": "접기",
     "another": "계속 만들기",
@@ -173,7 +170,6 @@
   },
   "quick": {
     "title": "디지털 직원으로 생성",
-    "subtitle": "할 일을 한 문장으로 설명하면 디지털 직원이 제목과 속성을 채웁니다.",
     "placeholder": "디지털 직원에게 할 일을 알려주세요. 예: \"Web 프로젝트의 받은편지함 로딩이 느린 문제를 고쳐줘\"",
     "actor": "생성 담당",
     "pickActor": "디지털 직원 선택",
@@ -386,7 +382,6 @@
     "willStartMany": "전송하면 디지털 직원 {{count}}명이 시작합니다",
     "noneStart": "시작하는 디지털 직원이 없습니다",
     "title": "전송 시 시작",
-    "hint": "체크 해제하면 이번에는 실행하지 않습니다",
     "blockedTitle": "시작하지 않음",
     "source": {
       "issue_assignee": "이슈 담당자",
@@ -434,7 +429,6 @@
     "search": "번호 또는 제목으로 이슈 검색",
     "duplicates": "중복",
     "markDuplicate": "중복으로 표시",
-    "markDuplicateHint": "원본을 선택하세요. 이 이슈는 취소되고 해당 이슈의 중복으로 기록됩니다.",
     "duplicateOf": "다음의 중복",
     "unmark": "중복 아님",
     "changeOriginal": "원본 변경"
@@ -519,7 +513,6 @@
     "onIssue": "{{identifier}} 대기 중",
     "notSet": "지정되지 않음",
     "dialogTitle": "{{id}}이(가) 차단되었습니다 — 누구의 조치가 필요한가요?",
-    "dialogHint": "조치해야 할 사람과 해야 할 일을 적으세요. 상대에게 알림이 전송됩니다(멤버는 받은편지함, 디지털 직원은 실행 시작). 선택 사항입니다.",
     "who": "대상",
     "whoPlaceholder": "멤버 또는 디지털 직원 선택",
     "ask": "요청 사항",
@@ -534,10 +527,8 @@
     "relations": "관계",
     "createSubIssue": "하위 작업 만들기",
     "setParent": "상위 작업 설정…",
-    "setParentHint": "상위 작업 선택: 이 작업이 그 아래로 이동합니다",
     "removeParent": "상위 작업 제거",
     "addSubIssue": "하위 작업 추가…",
-    "addSubIssueHint": "이 작업 아래로 옮길 작업 선택",
     "markDuplicate": "중복으로 표시…",
     "today": "오늘",
     "tomorrow": "내일",
@@ -605,10 +596,8 @@
     "runningReply": {
       "title": "실행 중인 디지털 직원에게 답글을 달 때",
       "steer": "현재 턴에 반영",
-      "after_run": "이번 턴이 끝난 후 시작",
-      "hint": "기본값만 설정합니다. 댓글마다 전송 전에 변경할 수 있습니다."
-    },
-    "description": "입력창 위치와 실행 중인 에이전트에 답할 때의 기본 방식. 이 기기에만 저장됩니다."
+      "after_run": "이번 턴이 끝난 후 시작"
+    }
   },
   "peek": {
     "panel": "이슈 미리보기",
@@ -617,13 +606,11 @@
     "openFullPage": "전체 페이지로 열기",
     "close": "미리보기 닫기",
     "openMode": "카드나 행을 클릭하면 열기",
-    "openModeHint": "Shift를 누른 채 클릭하면 다른 방식으로 엽니다. 이슈 위에서 스페이스를 눌러도 미리볼 수 있습니다.",
     "page": "상세 페이지",
     "peek": "사이드 미리보기"
   },
   "createFields": {
     "title": "이슈 만들 때 표시할 필드",
-    "hint": "체크한 필드는 새 이슈 도구 모음에 항상 표시됩니다. 체크하지 않은 필드는 \"…\" 메뉴에 있으며 값이 있으면 자동으로 표시됩니다.",
     "field": "필드",
     "manual": "직접 만들기",
     "quick": "디지털 직원으로 만들기",

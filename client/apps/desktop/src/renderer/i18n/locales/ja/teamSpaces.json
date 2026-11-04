@@ -48,17 +48,14 @@
   "general": {
     "title": "一般",
     "icon": "アイコン",
-    "iconHint": "アイコンをクリックして絵文字を選ぶ、1～2 文字を入力する、または画像をアップロードします。未設定なら名前の頭文字。左上のスペース切り替えに表示されます。",
     "name": "名前",
     "description": "説明",
     "descriptionPlaceholder": "このチームスペースの目的は？",
     "context": "コンテキスト",
-    "contextHint": "このチームスペースのすべてのデジタル社員に、実行のたびに渡されます。チームの背景、取り決め、長期的な要件をここに書き、単発の要件はイシューに書きます。",
+    "contextHint": "このチームスペースのデジタル社員に、実行のたびに渡されます。",
     "contextPlaceholder": "例：Python サービスを開発しています。作業を返す前に必ずテストを通してください。",
     "slug": "URL",
-    "slugHint": "チームスペース作成時に設定され、変更できません。",
     "prefix": "イシューのプレフィックス",
-    "prefixHint": "イシューは {{prefix}}-1、{{prefix}}-2… の連番で表示されます",
     "prefixChange": "プレフィックスを変更…",
     "prefixDialogTitle": "Issue プレフィックスを変更",
     "prefixDialogDesc": "完了済み・キャンセル済みを含むすべての Issue の番号が変わります。",
@@ -68,24 +65,19 @@
     "saved": "設定を保存しました",
     "dangerZone": "危険な操作",
     "leaveTitle": "チームスペースから退出",
-    "leaveDesc": "アクセスできなくなり、戻るには再度追加してもらう必要があります。所有する AI 社員はアーカイブされ、終わっていない実行はキャンセルされます。管理者が復元して他の人に引き継げます。",
     "leaveSoleOwner": "あなたが唯一のオーナーです。退出する前にほかのメンバーをオーナーにしてください。",
     "leaveButton": "退出",
     "leaveConfirmTitle": "このチームスペースから退出しますか？",
     "leaveConfirmDesc": "「{{name}}」にアクセスできなくなります。ここで所有しているデジタル社員は、チームスペースのオーナーまたは管理者が移譲するまで稼働を続けます。",
     "deleteTitle": "チームスペースを削除",
-    "deleteDesc": "このチームスペース内のすべてのイシュー、プロジェクト、デジタル社員の設定、実行履歴を完全に削除します。元に戻せません。一時的に離れるだけなら退出を選んでください。",
     "deleteButton": "削除",
     "deleteConfirmTitle": "このチームスペースを削除しますか？",
     "deleteConfirmDesc": "「{{name}}」内のすべてが、すべてのメンバーに対して完全に削除されます。",
     "deleteTypeLabel": "確認のため「{{name}}」と入力してください",
     "details": "スペース情報",
-    "descriptionHint": "メンバー向けの一行紹介で、ここにだけ表示され AI 社員には送られません。AI 社員に伝えたいことは下の「コンテキスト」に。",
     "copySlug": "URL をコピー",
     "slugCopied": "URL をコピーしました",
-    "copyFailed": "コピーできませんでした",
-    "detailsDescription": "スペースの名前、アイコン、説明、コンテキスト、タスクの接頭辞。",
-    "dangerDescription": "このスペースから退出または削除します。"
+    "copyFailed": "コピーできませんでした"
   },
   "members": {
     "title": "メンバー（{{count}}）",
@@ -111,21 +103,13 @@
       "admin": "メンバーと設定を管理",
       "member": "Issue を作成して対応"
     },
-    "addDescription": "既存の Beatrice ユーザーを検索してこのスペースに追加します。",
-    "description": "このスペースのメンバーとロール。",
-    "pageDescription": "このスペースに入れる人とそのロールを管理します。",
     "joined": "{{date}} に参加"
   },
   "labels": {
-    "intro": "イシューと Skill を分類するラベルです。2 つの一覧は別々に管理され、ラベルを削除すると使用中のすべての項目から外れます。",
     "scope": "ラベルの種類",
     "scopes": {
       "issue": "イシューのラベル",
       "skill": "Skill のラベル"
-    },
-    "scopeHint": {
-      "issue": "イシューのラベルです。イシューの「ラベル」で選択します。",
-      "skill": "Skill のラベルです。Skill の詳細ページで選択します。"
     },
     "search": "ラベルを検索",
     "new": "ラベルを作成",
@@ -139,7 +123,6 @@
       "issue": "イシューのラベルはまだありません",
       "skill": "Skill のラベルはまだありません"
     },
-    "emptyHint": "ここで作成するか、イシューや Skill のラベル選択からそのまま作成できます。",
     "noResults": "一致するラベルがありません",
     "createTitle": "ラベルを作成",
     "editTitle": "ラベルを編集",
@@ -167,7 +150,6 @@
     "colorHex": "16進カラーコード"
   },
   "properties": {
-    "intro": "イシューに独自の項目を追加できます（重要度や環境など）。イシュー詳細のサイドバーとフィルターに表示されます。",
     "adminHint": "プロパティ定義を管理できるのはオーナーと管理者だけです。",
     "search": "名前で絞り込み",
     "showArchived": "アーカイブ済みを表示",
@@ -181,7 +163,6 @@
     "archive": "アーカイブ",
     "restore": "復元",
     "empty": "プロパティはまだありません",
-    "emptyHint": "例：重要度、環境",
     "noResults": "一致するプロパティがありません",
     "limit": "有効 {{count}}/{{max}}",
     "createTitle": "プロパティを作成",
@@ -230,14 +211,11 @@
     "aboutPlaceholder": "例: Go と Postgres を使うバックエンドエンジニア。簡潔な PR と変更に合わせたテストを好みます。",
     "tooLong": "プロフィールが長すぎます（最大 {{max}} 文字、現在 {{count}} 文字）。",
     "timezone": "タイムゾーン",
-    "timezoneHint": "Team のウェイクアップ時刻と日別使用量、新しいオートパイロットとウェイクアップの既定タイムゾーンに使います。",
     "timezoneSystem": "システムに従う（{{city}}）",
     "failed": "保存できませんでした。もう一度お試しください。",
     "identity": "名前とアバター",
-    "identityHint": "チームスペースのメンバーに表示されます。「設定 → 一般」上部のプロフィールカードと同じものです。",
     "changeAvatar": "クリックしてアイコンを変更",
-    "section": "プロフィール",
-    "sectionHint": "名前、アイコン、自己紹介、タイムゾーン。変更は自動で保存されます。"
+    "section": "プロフィール"
   },
   "member": {
     "breadcrumb": "メンバー",
@@ -267,17 +245,11 @@
     "startTitle": "どこから始めるか",
     "libraryCount_other": "テンプレート {{count}} 件",
     "blank": "空のスペース",
-    "blankDetail": "空のチームスペースです。デジタル社員、Skill、プロジェクトはいつでも追加でき、あとからテンプレートも入れられます。",
     "assistant": "チームアシスタント",
     "amadeus": {
-      "hint": "やりたいことを伝えると、タスクに分けて適切なデジタル社員やメンバーに割り当てます。",
       "enable": "Amadeus を有効にする"
     },
-    "runtimeShared": "テンプレートのデジタル社員と Amadeus は同じエンジンとモデルを使います。インストール後に個別に変更できます。",
-    "runtimeTemplateOnly": "このエンジンとモデルはテンプレートのデジタル社員が使います。インストール後に個別に変更できます。",
-    "amadeusLater": "あとで右下のチャットから有効にすることもできます。",
     "templateContents": "テンプレートの中身",
-    "templateContentsHint": "チェックを外したものはインストールしません。インストール後にすべて変更できます",
     "unnamed": "名前のないチームスペース",
     "summaryEmployees_other": "デジタル社員 {{count}} 名",
     "summaryNoEmployees": "デジタル社員なし",

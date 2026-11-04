@@ -238,7 +238,6 @@
   "byEmployee": "按數字員工",
   "byModel": "按模型",
   "runList": "每次執行",
-  "noteEstimate": "費用是按模型價目表估算的。",
   "noteUnmapped": "{{models}} 未設定單價，費用按 0 計。",
   "inline": {
     "label": "{{name}} 的執行",

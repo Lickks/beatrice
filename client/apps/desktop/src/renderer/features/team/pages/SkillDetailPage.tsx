@@ -500,7 +500,6 @@ function SkillDetail({ skill, path, refresh, setData }: {
                     if (e.key === 'Enter') void addFile();
                     if (e.key === 'Escape') setNewPath(null);
                   }} />
-                <p className="mt-1 px-1 text-11 text-[var(--text-tertiary)]">{t('detail.newFileHint')}</p>
               </div>
             )}
             <FileTree files={files} current={current.path} dirty={dirty} onOpen={(p) => void openFile(p)}
@@ -966,7 +965,6 @@ function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, employees
                 );
               })}
             </ul>
-            <p className="text-xs text-[var(--text-secondary)]">{t('detail.nextRun')}</p>
           </div>
         )}
       </section>

@@ -136,7 +136,6 @@ test(acc.case('D-225', '小队详情：队长标记、添加成员带角色、�
   assert.equal(updated.leader_id, worker.id, '服务端队长没有换成新成员');
 
   await press(page.getByRole('tab', { name: '指引' }));
-  await seen(page.getByText('队长每次处理分配给此小队的任务时，都会读取这些指引。'), '指引页签缺少说明');
   await page.getByLabel('指引', { exact: true }).fill('acc：数据库相关派给后端');
   await press(page.getByRole('button', { name: '保存', exact: true }));
   await until(async () => (await api('GET', `/team/v1/squads/${squad.id}`, { token: me.token })).instructions

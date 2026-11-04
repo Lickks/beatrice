@@ -3,7 +3,6 @@
   "new": "디지털 직원 만들기",
   "search": "디지털 직원 검색",
   "archived": "보관됨",
-  "empty": "하나 만들면 업무를 할당하고, @멘션하거나, 바로 대화할 수 있습니다.",
   "noMatches": {
     "title": "일치하는 항목 없음",
     "archivedQuery": "\"{{query}}\"에 일치하는 보관된 디지털 직원이 없습니다.",
@@ -56,12 +55,8 @@
     "private": "나만",
     "members": "지정한 사람",
     "space": "팀 스페이스 전체",
-    "privateHint": "소유자만 일을 시킬 수 있습니다.",
-    "membersHint": "소유자와 선택한 멤버가 일을 시킬 수 있습니다.",
-    "spaceHint": "팀 스페이스의 모든 사람이 일을 시킬 수 있습니다.",
     "noMembers": "팀 스페이스에 아직 다른 멤버가 없습니다.",
-    "ownerOnly": "사용 권한은 소유자만 변경할 수 있습니다.",
-    "sectionHint": "누가 이 직원에게 일을 시키고 연결된 기능을 쓸 수 있는지 정합니다."
+    "ownerOnly": "사용 권한은 소유자만 변경할 수 있습니다."
   },
   "actions": {
     "more": "추가 작업",
@@ -144,10 +139,9 @@
     "description": "설명",
     "descriptionHint": "팀원에게만 표시되며 모델에는 전송되지 않습니다.",
     "instructions": "지시",
-    "instructionsHint": "실행할 때마다 전달됩니다. 담당 범위와 비담당 범위, 먼저 확인할 것, 변경해도 되는 것, 전달 방식, 확인이 필요한 시점을 적으세요.",
     "instructionsPlaceholder": "프런트엔드 병합 요청을 리뷰합니다…",
     "starters": "대화 시작 문구",
-    "startersHint": "최대 3개. 누군가 이 직원과 새 대화를 시작할 때 입력창 위에 표시됩니다. 선택해도 입력창에 채워질 뿐 전송되지는 않습니다.",
+    "startersHint": "최대 3개.",
     "starterLabel": "짧은 제목",
     "starterPrompt": "전체 프롬프트",
     "starterAdd": "시작 문구 추가",
@@ -160,20 +154,15 @@
     "concurrency": "최대 동시 실행 수",
     "descriptionPlaceholder": "무엇을 하나요?",
     "sectionIdentity": "아이덴티티",
-    "sectionIdentityHint": "알아보기 쉬운 이름과 한 줄짜리 역할을 정하세요.",
     "sectionBehavior": "동작 및 역량",
-    "sectionBehaviorHint": "어떻게 일하고, 다른 사람이 어디서 대화를 시작할지 정합니다.",
     "sectionRuntime": "실행 환경",
-    "modelHint": "Solo 새 작업과 같은 모델 카탈로그입니다.",
     "modelLoadFailed": "모델 카탈로그를 불러오지 못했습니다. 잠시 후 다시 시도하세요.",
     "skills": "Skills",
-    "skillsHint": "팀 스페이스에서 사용할 Skill을 고르세요. 만든 뒤에도 \"기능 → Skills\"에서 변경할 수 있습니다.",
     "skillsEmpty": "팀 스페이스에 아직 Skill이 없습니다. 만든 뒤 \"기능 → Skills\"에서 추가할 수 있습니다.",
     "skillSearch": "skill 검색…",
     "skillNoMatch": "일치하는 skill이 없습니다.",
     "nameTaken": "이 팀 스페이스에 이미 「{{name}}」(이)라는 디지털 직원이 있습니다. 다른 이름을 쓰세요.",
-    "startersPreview": "새 대화 미리보기",
-    "startersPreviewDefaults": "위는 기본 제공 문구입니다. 위에서 시작 문구를 추가하면 전체가 교체됩니다."
+    "startersPreview": "새 대화 미리보기"
   },
   "tabs": {
     "overview": "개요",
@@ -218,7 +207,7 @@
     "quick_create": "빠른 생성"
   },
   "env": {
-    "hint": "실행할 때 주입됩니다. 이 디지털 직원에게 발급된 자격 증명을 넣으세요. 이 직원이 자체 GitLab 계정으로 클론하고 브랜치를 푸시하며 병합 요청을 열게 하려면 GITLAB_TOKEN(해당 액세스 토큰)을 설정하세요. 토큰은 Git URL의 호스트가 이 팀 스페이스에 연결된 GitLab(또는 여기에 설정한 GITLAB_URL, 플랫폼 설정의 GitLab 주소)일 때만 전송됩니다. 소유자와 팀 스페이스 owner / admin만 조회하거나 변경할 수 있습니다.",
+    "hint": "실행할 때 주입됩니다. 소유자와 팀 스페이스 owner / admin만 보고 수정할 수 있습니다.",
     "key": "이름",
     "value": "값",
     "show": "값 보기",
@@ -228,12 +217,11 @@
     "empty": "아직 환경 변수가 없습니다."
   },
   "ssh": {
-    "hint": "SSH 프로젝트에서 접속할 수 있는 호스트입니다. 서버의 이 직원 전용 ~/.ssh에 저장됩니다. 계정은 해당 머신이 이 직원에게 발급한 것을 사용하고, 본인 계정은 쓰지 마세요."
+    "hint": "계정은 해당 머신이 이 직원에게 발급한 것을 쓰고, 본인 계정은 쓰지 마세요."
   },
   "settings": {
-    "memoryHint": "같은 프로젝트의 실행 간에 학습한 내용을 기억합니다.",
     "manageEmployees": "직원 관리 허용",
-    "manageEmployeesHint": "켜면 도구로 디지털 직원을 새로 만들고 복사할 수 있습니다(새 직원은 소유자 소속, 기본 비공개, 이 스위치는 꺼짐). 보관, 복원, 아바타 변경은 이 스위치와 무관합니다.",
+    "manageEmployeesHint": "디지털 직원을 새로 만들고 복사할 수 있게 합니다.",
     "manageEmployeesAdminOnly": "팀 스페이스의 owner / admin만 이 스위치를 바꿀 수 있습니다.",
     "concurrencyHint": "이 한도를 넘는 실행은 대기열에서 기다립니다(1–50).",
     "mcpRedacted": "구성됨(소유자와 팀 스페이스 owner / admin만 볼 수 있음).",
@@ -292,9 +280,6 @@
     "openChat": "대화 열기",
     "backToOverview": "개요로 돌아가기"
   },
-  "instructions": {
-    "markdownNote": "Markdown을 지원합니다."
-  },
   "usage": {
     "chartRuns": "일별 실행 수",
     "runsOnDay": "{{count}}회 실행"
@@ -328,7 +313,6 @@
     "team_admin_required": "팀 스페이스 owner / admin만 할 수 있습니다."
   },
   "revisions": {
-    "hint": "누가 언제 어떤 설정을 바꿨는지 최신순으로 보여줍니다. 환경 변수와 MCP 값은 표시되지 않고 이름만 표시됩니다.",
     "empty": "아직 구성 변경이 없습니다.",
     "loadMore": "더 보기",
     "system": "시스템",
@@ -424,7 +408,6 @@
     "editConfig": "구성 편집",
     "remove": "삭제",
     "disabled": "꺼짐",
-    "nextRun": "변경 사항은 다음 실행부터 적용됩니다.",
     "transport": {
       "stdio": "STDIO",
       "http": "Streamable HTTP",
@@ -450,8 +433,6 @@
     },
     "library": {
       "title": "공유 MCP 서버",
-      "intro": "팀 스페이스에서 공유하는 MCP입니다. 추가해도 어떤 디지털 직원에게도 자동 할당되지 않으며, 디지털 직원의 \"기능 → MCP\"에서 할당합니다.",
-      "writeOnly": "토큰 보호를 위해 저장된 구성은 다시 표시되지 않습니다. 변경하려면 전체 새 구성을 입력하세요. 이름만 바꾸면 구성과 할당에는 영향이 없습니다.",
       "empty": "아직 공유 MCP 서버가 없습니다.",
       "assignedCount": "디지털 직원 {{count}}명에게 할당됨",
       "unassigned": "어떤 디지털 직원에게도 할당되지 않음",
@@ -477,16 +458,12 @@
       "formTab": "폼",
       "jsonTab": "JSON",
       "transport": "연결 방식",
-      "stdioHint": "작업 공간에서 명령줄 프로세스를 시작합니다.",
-      "httpHint": "원격 HTTP 서비스에 연결합니다.",
       "command": "실행 명령",
       "commandRequired": "실행 명령을 입력하세요.",
       "args": "실행 인수",
-      "argsHint": "실행 시 명령 뒤에 순서대로 추가됩니다.",
       "addArg": "인수 추가",
       "removeArg": "인수 제거",
       "env": "환경 변수",
-      "envHint": "프로세스가 시작될 때 설정됩니다.",
       "envKey": "변수 이름",
       "value": "값",
       "addEnv": "환경 변수 추가",
@@ -494,12 +471,10 @@
       "url": "서비스 주소",
       "urlRequired": "서비스 주소를 입력하세요.",
       "headers": "HTTP 헤더",
-      "headersHint": "모든 HTTP 요청에 함께 전송됩니다.",
       "headerKey": "헤더 이름",
       "addHeader": "헤더 추가",
       "removeHeader": "헤더 제거",
       "json": "구성 JSON",
-      "jsonHint": "이 서버의 전체 구성을 JSON으로 편집합니다.",
       "jsonOnly": "이 연결 방식은 폼으로 표현할 수 없어 JSON으로 편집해야 합니다.",
       "json_object": "구성은 JSON 객체여야 합니다.",
       "json_target": "구성에 command 또는 url이 있어야 합니다.",
@@ -522,11 +497,10 @@
     "loadFailedDefault": "디지털 직원 목록을 가져오는 중 오류가 발생했습니다."
   },
   "workspace": {
-    "hint": "디지털 직원의 권한으로 작업 디렉터리를 보고 수정하며 터미널을 열 수 있습니다. 들어간 디렉터리와 연 터미널은 「변경 기록」에 남습니다. 이슈·목표가 닫히거나 대화가 보관된 지 하루가 지나면 디렉터리는 자동으로 정리됩니다.",
     "loading": "작업 공간을 여는 중…",
     "loadFailed": "작업 공간을 열지 못했습니다.",
     "refresh": "새로고침",
-    "empty": "아직 작업 디렉터리도 등록된 SSH 호스트도 없습니다. 작업을 할당하거나 대화하면 여기에 작업 디렉터리가 나타납니다.",
+    "empty": "아직 작업 디렉터리가 없습니다.",
     "listLabel": "작업 디렉터리",
     "running": "실행 중",
     "runningWarning": "지금 이 디렉터리에서 작업 중입니다. 변경 내용이 충돌할 수 있습니다.",

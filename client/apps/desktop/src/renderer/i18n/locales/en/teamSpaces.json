@@ -48,17 +48,14 @@
   "general": {
     "title": "General",
     "icon": "Icon",
-    "iconHint": "Click the icon to pick an emoji, type 1–2 characters, or upload an image; otherwise the first letter of the name is used. Shown in the workspace switcher.",
     "name": "Name",
     "description": "Description",
     "descriptionPlaceholder": "What is this team space for?",
     "context": "Context",
-    "contextHint": "Given to every digital employee in this team space on every run. Put team background, conventions and long-standing requirements here; one-off requirements belong in the issue.",
+    "contextHint": "Given to every digital employee in this team space on every run.",
     "contextPlaceholder": "e.g. We build a Python service; always run the tests before handing work back.",
     "slug": "URL",
-    "slugHint": "Set when the team space was created and cannot be changed.",
     "prefix": "Issue prefix",
-    "prefixHint": "Issues are numbered {{prefix}}-1, {{prefix}}-2, …",
     "prefixChange": "Change prefix…",
     "prefixDialogTitle": "Change issue prefix",
     "prefixDialogDesc": "Every issue is renumbered, including done and cancelled ones.",
@@ -68,24 +65,19 @@
     "saved": "Settings saved",
     "dangerZone": "Danger zone",
     "leaveTitle": "Leave team space",
-    "leaveDesc": "You lose access and need to be added again to come back. AI employees you own here are archived and their unfinished runs cancelled; an admin can restore them and transfer them to someone else.",
     "leaveSoleOwner": "You are the only owner. Make another member an owner before leaving.",
     "leaveButton": "Leave",
     "leaveConfirmTitle": "Leave this team space?",
     "leaveConfirmDesc": "You will lose access to “{{name}}”. Digital employees you own here keep running until a space owner or admin transfers them.",
     "deleteTitle": "Delete team space",
-    "deleteDesc": "Permanently deletes all issues, projects, digital employee settings and run history in this team space. This cannot be undone.",
     "deleteButton": "Delete",
     "deleteConfirmTitle": "Delete this team space?",
     "deleteConfirmDesc": "Everything in “{{name}}” will be permanently deleted for all members.",
     "deleteTypeLabel": "Type “{{name}}” to confirm",
     "details": "Space details",
-    "descriptionHint": "A one-line summary for members, shown only here and not sent to AI employees. Put what they should know in Context below.",
     "copySlug": "Copy URL",
     "slugCopied": "URL copied",
-    "copyFailed": "Copy failed",
-    "detailsDescription": "Space name, icon, description, context and issue prefix.",
-    "dangerDescription": "Leave or delete this space."
+    "copyFailed": "Copy failed"
   },
   "members": {
     "title": "Members ({{count}})",
@@ -111,21 +103,13 @@
       "admin": "Manage members and settings",
       "member": "Create and work on issues"
     },
-    "addDescription": "Search existing Beatrice users and add them to this space.",
-    "description": "Everyone in this space and their roles.",
-    "pageDescription": "Manage who can access this space and their roles.",
     "joined": "Joined {{date}}"
   },
   "labels": {
-    "intro": "Labels categorize issues and skills. The two lists are managed separately; deleting a label removes it from everything that uses it.",
     "scope": "Label type",
     "scopes": {
       "issue": "Issue labels",
       "skill": "Skill labels"
-    },
-    "scopeHint": {
-      "issue": "An issue label, picked from an issue's Labels.",
-      "skill": "A skill label, picked on a skill's detail page."
     },
     "search": "Search labels",
     "new": "New label",
@@ -139,7 +123,6 @@
       "issue": "No issue labels yet",
       "skill": "No skill labels yet"
     },
-    "emptyHint": "Create one here, or right from the label picker on an issue or skill.",
     "noResults": "No matching labels",
     "createTitle": "New label",
     "editTitle": "Edit label",
@@ -171,7 +154,6 @@
     "colorHex": "Hex color"
   },
   "properties": {
-    "intro": "Custom fields for issues, such as severity or environment. They show up in the issue sidebar and in filters.",
     "adminHint": "Only owners and admins can manage property definitions.",
     "search": "Filter by name",
     "showArchived": "Show archived",
@@ -185,7 +167,6 @@
     "archive": "Archive",
     "restore": "Restore",
     "empty": "No properties yet",
-    "emptyHint": "For example severity or environment.",
     "noResults": "No matching properties",
     "limit": "{{count}}/{{max}} active",
     "createTitle": "New property",
@@ -234,14 +215,11 @@
     "aboutPlaceholder": "e.g. Backend engineer (Go + Postgres). Prefer terse PRs and tests alongside the change.",
     "tooLong": "Profile is too long (max {{max}} characters; currently {{count}}).",
     "timezone": "Time zone",
-    "timezoneHint": "Used for wakeup times and daily usage in Team, and as the default time zone for new autopilots and wakeups.",
     "timezoneSystem": "System ({{city}})",
     "failed": "Failed to save. Please try again.",
     "identity": "Name and avatar",
-    "identityHint": "This is what people in your team spaces see. Same as the profile card at the top of App settings → General.",
     "changeAvatar": "Click to change avatar",
-    "section": "Profile",
-    "sectionHint": "Name, avatar, about you and timezone; changes save automatically."
+    "section": "Profile"
   },
   "member": {
     "breadcrumb": "Members",
@@ -272,17 +250,11 @@
     "libraryCount_one": "{{count}} in the library",
     "libraryCount_other": "{{count}} in the library",
     "blank": "Blank space",
-    "blankDetail": "An empty team space. Add digital employees, Skills and projects any time, or install a template from the library later.",
     "assistant": "Team assistant",
     "amadeus": {
-      "hint": "Tell it what you want done; it breaks the goal into issues for the right digital employee or member.",
       "enable": "Enable Amadeus"
     },
-    "runtimeShared": "The template's digital employees and Amadeus use the same engine and model. You can change each one after installing.",
-    "runtimeTemplateOnly": "This engine and model are for the template's digital employees. You can change each one after installing.",
-    "amadeusLater": "You can also enable it later from the chat in the bottom-right corner.",
     "templateContents": "What's in the template",
-    "templateContentsHint": "Untick anything you don't want; everything can be changed after installing",
     "unnamed": "Untitled team space",
     "summaryEmployees_one": "{{count}} digital employee",
     "summaryEmployees_other": "{{count}} digital employees",

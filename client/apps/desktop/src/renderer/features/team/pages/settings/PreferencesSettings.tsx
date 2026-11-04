@@ -34,7 +34,7 @@ function CreateFieldsMatrix() {
   const manual = t('createFields.manual');
   const quick = t('createFields.quick');
   return (
-    <SettingsSection title={t('createFields.title')} description={t('createFields.hint')}>
+    <SettingsSection title={t('createFields.title')}>
       <div className={SETTINGS_CARD_CLASS}>
         <table className="w-full text-13">
           <thead>
@@ -88,7 +88,7 @@ function FloatingChatSection() {
   const { t } = useTranslation('teamChat');
   const { enabled } = useFloatingChatState();
   return (
-    <SettingsSection title={t('floating.settingTitle')} description={t('floating.settingHint')}>
+    <SettingsSection title={t('floating.settingTitle')}>
       <div className={SETTINGS_CARD_CLASS}>
         <div className={SETTINGS_ROW_CLASS}>
           <div className="min-w-0 flex-1 text-13 font-medium">{t('floating.setting')}</div>
@@ -104,7 +104,7 @@ export function PreferencesSettings() {
   const mode = useIssueOpenMode();
   return (
     <SettingsTab>
-      <SettingsSection title={t('peek.openMode')} description={t('peek.openModeHint')}>
+      <SettingsSection title={t('peek.openMode')}>
         <div className={SETTINGS_CARD_CLASS}>
           <div className={SETTINGS_ROW_CLASS}>
             <SegmentedControl<IssueOpenMode>
@@ -121,7 +121,7 @@ export function PreferencesSettings() {
       </SettingsSection>
       <CreateFieldsMatrix />
       <FloatingChatSection />
-      <SettingsSection title={t('settings.run.title', { ns: 'team' })} description={t('settings.run.description', { ns: 'team' })}>
+      <SettingsSection title={t('settings.run.title', { ns: 'team' })}>
         <QuotaRetrySection mode="team" />
       </SettingsSection>
     </SettingsTab>

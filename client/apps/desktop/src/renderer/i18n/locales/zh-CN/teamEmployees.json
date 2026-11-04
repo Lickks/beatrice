@@ -3,7 +3,6 @@
   "new": "新建数字员工",
   "search": "搜索数字员工",
   "archived": "已归档",
-  "empty": "新建一个，就能给它分配任务、在评论里 @它，或直接和它对话。",
   "noMatches": {
     "title": "无匹配项",
     "archivedQuery": "没有已归档的数字员工匹配“{{query}}”。",
@@ -56,12 +55,8 @@
     "private": "仅自己",
     "members": "指定成员",
     "space": "整个团队空间",
-    "privateHint": "只有所有者能让它干活。",
-    "membersHint": "所有者和选中的成员能让它干活。",
-    "spaceHint": "团队空间里的人都能让它干活。",
     "noMembers": "团队空间里还没有其他成员。",
-    "ownerOnly": "只有所有者能改谁能用。",
-    "sectionHint": "决定谁能让它干活、用它连着的能力。"
+    "ownerOnly": "只有所有者能改谁能用。"
   },
   "actions": {
     "more": "更多操作",
@@ -144,10 +139,9 @@
     "description": "描述",
     "descriptionHint": "只给团队成员看，不会发给模型。",
     "instructions": "指令",
-    "instructionsHint": "每次执行都会带上：负责什么、不负责什么，收到工作先检查什么，允许改什么，怎么交付，什么时候找人确认。",
     "instructionsPlaceholder": "你负责审查前端合并请求……",
     "starters": "对话开场建议",
-    "startersHint": "最多 3 条，别人和它开始新对话时显示在输入框上方；点选只填入输入框，不会发送。",
+    "startersHint": "最多 3 条。",
     "starterLabel": "简短标题",
     "starterPrompt": "完整提示词",
     "starterAdd": "添加开场建议",
@@ -160,20 +154,15 @@
     "concurrency": "并发上限",
     "descriptionPlaceholder": "它负责什么？",
     "sectionIdentity": "身份",
-    "sectionIdentityHint": "起一个好认的名字，用一句话说清它做什么。",
     "sectionBehavior": "行为与能力",
-    "sectionBehaviorHint": "它怎么干活，别人和它对话时从哪里开始。",
     "sectionRuntime": "运行",
-    "modelHint": "和 Solo 新建会话同一份模型目录。",
     "modelLoadFailed": "模型目录读取失败，稍后再试。",
     "skills": "Skills",
-    "skillsHint": "从团队空间里挑它要用的 Skill，建好后也能在「能力 → Skill」里改。",
     "skillsEmpty": "团队空间里还没有 Skill，建好后可以在「能力 → Skill」里添加。",
     "skillSearch": "搜索 skill…",
     "skillNoMatch": "没有匹配的 skill。",
     "nameTaken": "这个团队空间里已经有叫「{{name}}」的数字员工了，换个名字吧。",
-    "startersPreview": "新对话预览",
-    "startersPreviewDefaults": "以上是内置的默认建议。在上方添加一条建议，就会整组换成你写的。"
+    "startersPreview": "新对话预览"
   },
   "tabs": {
     "overview": "概览",
@@ -218,7 +207,7 @@
     "quick_create": "快速创建"
   },
   "env": {
-    "hint": "它执行时注入。放发给这名数字员工自己的凭据。要让它用自己的 GitLab 账号克隆、推分支、开 MR，配 GITLAB_TOKEN（它的访问令牌）：克隆时只有 Git 地址的主机是团队空间连过的 GitLab（或这里的 GITLAB_URL、平台设置的 GitLab 地址）才会带上令牌。只有所有者和团队空间 owner / admin 能查看和修改。",
+    "hint": "执行时注入。只有所有者和 owner / admin 能看和改。",
     "key": "名称",
     "value": "值",
     "show": "显示值",
@@ -228,12 +217,11 @@
     "empty": "还没有环境变量。"
   },
   "ssh": {
-    "hint": "它做 SSH 项目时能连的主机，存在 Server 上它自己的 ~/.ssh 里。账号用那台机器给它开的，不要用你自己的。"
+    "hint": "账号用那台机器给它开的，别用你自己的。"
   },
   "settings": {
-    "memoryHint": "在同一项目的多次运行之间记住学到的东西。",
     "manageEmployees": "允许管理员工",
-    "manageEmployeesHint": "打开后，它可以用工具新建、复制数字员工（新员工归它所属的人、默认私有、开关关闭）。归档、恢复、改头像不受这个开关限制。",
+    "manageEmployeesHint": "允许它新建、复制数字员工。",
     "manageEmployeesAdminOnly": "只有团队空间的 owner / admin 能改这个开关。",
     "concurrencyHint": "超出上限的运行排队等待（1–50）。",
     "mcpRedacted": "已配置（仅所有者和团队空间 owner / admin 可见）。",
@@ -292,9 +280,6 @@
     "openChat": "打开对话",
     "backToOverview": "返回概览"
   },
-  "instructions": {
-    "markdownNote": "支持 Markdown。"
-  },
   "usage": {
     "chartRuns": "每日运行次数",
     "runsOnDay": "{{count}} 次运行"
@@ -328,7 +313,6 @@
     "team_admin_required": "只有团队空间 owner / admin 能做这件事。"
   },
   "revisions": {
-    "hint": "谁在什么时候改了哪项配置，新的在上。环境变量和 MCP 从不显示值，只显示名字。",
     "empty": "还没有配置改动。",
     "loadMore": "加载更多",
     "system": "系统",
@@ -423,7 +407,6 @@
     "editConfig": "编辑配置",
     "remove": "删除",
     "disabled": "已停用",
-    "nextRun": "改动从下一次运行生效。",
     "transport": {
       "stdio": "STDIO",
       "http": "Streamable HTTP",
@@ -449,8 +432,6 @@
     },
     "library": {
       "title": "共享 MCP Server",
-      "intro": "团队空间共享的 MCP。添加后不会给任何数字员工，要在数字员工的「能力 → MCP」里分配。",
-      "writeOnly": "为保护令牌，配置保存后不再显示。要调整就填一份完整的新配置；只改名称不影响配置和分配。",
       "empty": "还没有共享的 MCP Server",
       "assignedCount": "已分配给 {{count}} 名数字员工",
       "unassigned": "未分配给任何数字员工",
@@ -476,16 +457,12 @@
       "formTab": "可视化配置",
       "jsonTab": "JSON",
       "transport": "连接方式",
-      "stdioHint": "在工位里启动一个命令行进程",
-      "httpHint": "连接远程 HTTP 服务",
       "command": "启动命令",
       "commandRequired": "请输入启动命令。",
       "args": "启动参数",
-      "argsHint": "启动时按顺序追加到命令后。",
       "addArg": "添加参数",
       "removeArg": "移除参数",
       "env": "环境变量",
-      "envHint": "启动进程时注入这些环境变量。",
       "envKey": "变量名",
       "value": "值",
       "addEnv": "添加环境变量",
@@ -493,12 +470,10 @@
       "url": "服务地址",
       "urlRequired": "请输入服务地址。",
       "headers": "HTTP 请求头",
-      "headersHint": "每个 HTTP 请求都带上这些请求头。",
       "headerKey": "请求头名称",
       "addHeader": "添加请求头",
       "removeHeader": "移除请求头",
       "json": "配置 JSON",
-      "jsonHint": "以 JSON 编辑这一条的完整配置。",
       "jsonOnly": "这条的连接方式可视化表达不了，只能用 JSON 改。",
       "json_object": "配置必须是 JSON 对象。",
       "json_target": "配置里必须有 command 或 url。",
@@ -521,11 +496,10 @@
     "loadFailedDefault": "获取数字员工列表时出错。"
   },
   "workspace": {
-    "hint": "以数字员工的身份查看和修改它的工作目录、开终端。进了哪个目录、在哪开了终端都会记进「改动记录」。任务、目标关闭或对话归档一天后，对应目录会被自动清理。",
     "loading": "正在打开工位…",
     "loadFailed": "打不开工位",
     "refresh": "刷新",
-    "empty": "它还没有工作目录，也没有登记 SSH 主机。分配任务或和它对话后，这里会出现它干活的目录。",
+    "empty": "还没有工作目录。",
     "listLabel": "工作目录",
     "running": "运行中",
     "runningWarning": "它正在这个目录里干活，你的改动可能和它冲突。",

@@ -24,8 +24,6 @@ describe('PreferencesSettings run section i18n', () => {
     render(<PreferencesSettings />);
 
     expect(screen.getByText('运行')).toBeTruthy();
-    expect(screen.getByText('数字员工运行失败后的自动处理方式。')).toBeTruthy();
     expect(screen.queryByText('settings.run.title')).toBeNull();
-    expect(screen.queryByText('settings.run.description')).toBeNull();
   });
 });

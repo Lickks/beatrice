@@ -113,10 +113,7 @@ export function UnblockDialog({
           style={WINDOW_NO_DRAG_STYLE}
           aria-describedby={undefined}
         >
-          <div>
-            <Dialog.Title className="text-sm font-medium">{t('blocked.dialogTitle', { id: issue.identifier })}</Dialog.Title>
-            <p className="mt-0.5 text-xs text-[var(--text-tertiary)]">{t('blocked.dialogHint')}</p>
-          </div>
+          <Dialog.Title className="text-sm font-medium">{t('blocked.dialogTitle', { id: issue.identifier })}</Dialog.Title>
           <div className="flex items-center gap-2">
             <span className="w-20 shrink-0 text-xs text-[var(--text-secondary)]">{t('blocked.who')}</span>
             <AssigneePicker

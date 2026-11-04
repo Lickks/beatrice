@@ -21,17 +21,14 @@ export function CommentsSettings() {
   ];
   return (
     <SettingsTab>
-      <SettingsSection title={t('prefs.title')} description={t('prefs.description')}>
+      <SettingsSection title={t('prefs.title')}>
         <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
           <div className="flex items-center gap-4 px-4 py-3">
             <div className="min-w-0 flex-1 text-13 font-medium">{t('prefs.sticky')}</div>
             <Switch checked={prefs.sticky} aria-label={t('prefs.sticky')} onCheckedChange={(sticky) => setComposerPrefs({ sticky })} />
           </div>
           <div className="flex items-center gap-4 px-4 py-3">
-            <div className="min-w-0 flex-1">
-              <div className="text-13 font-medium">{t('prefs.runningReply.title')}</div>
-              <div className="mt-0.5 text-12 text-muted-foreground">{t('prefs.runningReply.hint')}</div>
-            </div>
+            <div className="min-w-0 flex-1 text-13 font-medium">{t('prefs.runningReply.title')}</div>
             <SelectField
               value={prefs.runningReply}
               options={options}

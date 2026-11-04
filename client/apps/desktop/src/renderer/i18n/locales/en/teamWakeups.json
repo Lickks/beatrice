@@ -114,8 +114,7 @@
   "paused": {
     "max_fires": "Triggered {{count}} times; paused at the limit",
     "loop": "Paused: waking other wakeups in a loop",
-    "rate": "Paused: more than 12 triggers in an hour",
-    "hint": "Turning it back on resumes it and resets the count."
+    "rate": "Paused: more than 12 triggers in an hour"
   },
   "detail": {
     "fires": "Triggered {{count}} times",
@@ -188,7 +187,6 @@
     "until_future": "The end date must be after today.",
     "shortcut": "Ctrl/⌘ + Enter to create",
     "pick_issue": "Pick the issue to add a wakeup to",
-    "pick_issue_hint": "A wakeup belongs to its issue and stops when the issue ends.",
     "group_linked": "Linked",
     "cond_field": "An issue field changes to a value",
     "cond_children": "Sub-issues finish",
@@ -221,7 +219,7 @@
     "other_in_review": "Enters review",
     "missing_value": "Choose a value.",
     "missing_issue": "Choose an issue.",
-    "assignee_comment_hint": "{{name}} is the assignee and already runs when a member comments. This rule folds into that run instead of running again; you only need it to add instructions."
+    "assignee_comment_hint": "{{name}} is the assignee and already runs on comments."
   },
   "system": {
     "badge": "System",
@@ -233,8 +231,8 @@
     "turned_off": "Turned off on this issue",
     "progress": "{{done}}/{{total}} ended",
     "source": "System rule · applies automatically when there are sub-issues",
-    "default_on": "On by default for this team space; change it under Settings → Wakeups.",
-    "default_off": "Off by default for this team space; change it under Settings → Wakeups.",
+    "default_on": "On by default for this team space",
+    "default_off": "Off by default for this team space",
     "instruction": "What to do when woken",
     "instruction_edit": "Edit instruction",
     "instruction_default": "Not set on this issue; the default is used:",
@@ -291,16 +289,14 @@
   },
   "settings": {
     "title": "Wakeups",
-    "description": "Defaults for the platform's wakeup rules. Issues that changed them keep their own setting.",
     "child_done": "Wake the assignee when sub-issues end",
-    "child_done_hint": "When a stage of sub-issues (or all of them) ends, the parent's digital employee assignee gets a run; a member assignee gets an inbox notification.",
     "instruction": "Default instruction",
     "instruction_placeholder": "Leave empty to use the built-in instruction",
     "save": "Save",
     "save_error": "Couldn't save the wakeup settings.",
     "cancel": "Cancel",
     "enabled": "Enabled",
-    "instruction_hint": "Default instruction sent when waking the owner; empty uses the built-in one. Per-issue overrides are unaffected."
+    "instruction_hint": "Leave empty to use the built-in instruction."
   },
   "wait": {
     "reply_from": "waiting for {{name}} to reply",

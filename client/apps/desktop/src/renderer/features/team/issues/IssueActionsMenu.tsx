@@ -175,7 +175,6 @@ export function IssueActionsMenu({
           open
           onOpenChange={(open) => !open && close()}
           title={t('menu.setParent')}
-          hint={t('menu.setParentHint')}
           onPick={(parent) => void change({ parent_id: parent.id })}
         />
       )}
@@ -185,7 +184,6 @@ export function IssueActionsMenu({
           open
           onOpenChange={(open) => !open && close()}
           title={t('menu.addSubIssue')}
-          hint={t('menu.addSubIssueHint')}
           onPick={(child) => void change({ parent_id: issue.id }, undefined, child)}
         />
       )}

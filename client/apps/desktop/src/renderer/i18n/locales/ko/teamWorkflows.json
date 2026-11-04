@@ -59,8 +59,7 @@
     "usedBy_other": "프로젝트 {{count}}개에서 사용: {{names}}",
     "usedByDefault_one": "프로젝트 {{count}}개에서 사용: {{names}}, 프로젝트 없는 이슈에서도 사용",
     "usedByDefault_other": "프로젝트 {{count}}개에서 사용: {{names}}, 프로젝트 없는 이슈에서도 사용",
-    "usedByDefaultNone": "프로젝트 없는 이슈에서 사용",
-    "description": "프로젝트 작업의 상태와 자동 인계를 정의합니다."
+    "usedByDefaultNone": "프로젝트 없는 이슈에서 사용"
   },
   "editor": {
     "createTitle": "새 워크플로",
@@ -75,25 +74,21 @@
     "create": "만들기",
     "saved": "워크플로가 저장되었습니다",
     "created": "워크플로가 생성되었습니다",
-    "usedByNote_one": "프로젝트 {{count}}개에서 사용: {{names}}. 저장한 변경 사항은 즉시 적용됩니다.",
-    "usedByNote_other": "프로젝트 {{count}}개에서 사용: {{names}}. 저장한 변경 사항은 즉시 적용됩니다.",
-    "unusedNote": "아직 사용하는 프로젝트가 없습니다. 프로젝트 속성에서 이 워크플로를 선택하세요.",
+    "usedByNote_one": "프로젝트 {{count}}개에서 사용: {{names}}",
+    "usedByNote_other": "프로젝트 {{count}}개에서 사용: {{names}}",
+    "unusedNote": "아직 사용하는 프로젝트가 없습니다.",
     "duplicate": "새 워크플로로 복제",
     "copyName": "{{name}} 사본",
-    "stepsHint": "가운데 열을 드래그해 순서를 바꾸세요. 백로그와 차단됨은 선택 사항입니다. 저장할 때 새 상태가 생성됩니다.",
     "reorder": "{{name}} 순서 변경",
     "cardHandTo": "전달 대상",
     "cardThen": "완료 후 → {{status}}",
-    "statusHint": "상태는 상태 라이브러리에서 가져옵니다. 이름과 색상은 라이브러리에서 변경하며, 변경 사항은 이 상태를 사용하는 모든 워크플로에 반영됩니다.",
-    "statusNewHint": "새 상태입니다. 저장할 때 상태 라이브러리에 추가됩니다.",
     "unsaved": "저장되지 않은 변경 사항",
     "notFound": "이 워크플로는 더 이상 존재하지 않습니다.",
-    "defaultNote": "기본은 워크플로를 선택하지 않은 모든 프로젝트와 프로젝트 없는 이슈가 사용하는 보드입니다.",
     "newBadge": "신규",
     "includeStatus": "{{status}} 포함",
     "stepOffShort": "꺼짐",
     "stepOff": "꺼짐: 이 워크플로는 이 상태를 사용하지 않습니다. 단계 목록에서 켜면 사용할 수 있습니다.",
-    "noHandoffStep": "이 단계는 전달하지 않습니다. 진입한 이슈는 담당자가 유지되고 실행도 시작되지 않습니다.",
+    "noHandoffStep": "이 단계는 전달하지 않습니다.",
     "newStepHandoff": "먼저 워크플로를 저장하세요. 저장한 후 새 상태에 전달을 설정할 수 있습니다.",
     "newStatus": "새 상태…",
     "newStatusPlaceholder": "상태 이름",
@@ -111,20 +106,16 @@
       "employee": "즉시 실행을 시작합니다",
       "member": "담당자만 변경되고 실행되지 않습니다"
     },
-    "projectLeadHint": "프로젝트 리드가 디지털 직원이면 실행이 시작됩니다.",
     "pickEmployee": "디지털 직원 선택",
     "pickMember": "멤버 선택",
     "instructions": "이 단계에서 하는 일",
     "instructionsPlaceholder": "이 단계에서 무엇을 해야 하나요?",
-    "instructionsHint": "이슈 설명, 댓글과 함께 이 실행의 컨텍스트로 처리자에게 전달됩니다.",
     "next": "완료 시 이동",
     "back": "수정이 필요하면 되돌릴 곳",
     "notSet": "지정 안 함",
     "nextDefault": "다음 열({{status}})",
-    "nextHint": "처리자의 브리프에 기록되어 다음 상태가 무엇인지 알 수 있게 합니다. 실행이 끝나도 시스템이 상태를 자동으로 진행시키지는 않습니다.",
     "previewBrief": "디지털 직원이 받는 브리프 미리보기",
     "previewTitle": "“{{status}}” 단계의 브리프",
-    "previewDescription": "이슈가 이 단계에 들어올 때 처리자의 실행이 받는 내용입니다. 미리보기에는 저장이 필요하지 않습니다.",
     "add": "전달…",
     "title": "이슈가 “{{status}}”에 들어올 때",
     "saved": "전달이 저장되었습니다",
@@ -217,8 +208,7 @@
     "unused": "· 어떤 워크플로도 사용하지 않음",
     "moveUp": "위로 이동",
     "moveDown": "아래로 이동",
-    "reorder": "{{name}} 순서 변경",
-    "reorderHint": "카테고리 안에서 드래그하면 보드, 목록, 메뉴의 순서가 바뀝니다."
+    "reorder": "{{name}} 순서 변경"
   },
   "templates": {
     "delivery": {
@@ -262,7 +252,6 @@
   },
   "detail": {
     "followsProject": "(프로젝트 따름)",
-    "cardTitle": "{{workflow}} · {{project}} 따름",
-    "cardHint": "이 열과 전달은 프로젝트의 워크플로로 결정됩니다."
+    "cardTitle": "{{workflow}} · {{project}} 따름"
   }
 }

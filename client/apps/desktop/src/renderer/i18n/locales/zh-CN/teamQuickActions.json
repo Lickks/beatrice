@@ -1,12 +1,10 @@
 {
   "page": {
     "title": "快捷操作",
-    "description": "把常提的请求（请谁来做、做什么）保存下来，在任务侧栏或评论框里输入 / 直接复用。",
     "search": "搜索快捷操作",
     "new": "新建快捷操作",
     "noResults": "没有匹配的快捷操作。",
-    "emptyTitle": "还没有快捷操作",
-    "emptyHint": "给经常提的请求建一个，比如代码审查、总结进展。"
+    "emptyTitle": "还没有快捷操作"
   },
   "table": {
     "name": "名称",
@@ -37,22 +35,19 @@
   "dialog": {
     "createTitle": "新建快捷操作",
     "editTitle": "编辑快捷操作",
-    "description": "提示词会原样作为评论发出。使用快捷操作不会改变任务的负责人或状态。",
     "name": "名称",
     "namePlaceholder": "例如：代码审查",
     "descriptionLabel": "描述（可选）",
     "descriptionPlaceholder": "这个操作用来做什么",
     "visibility": "可见范围",
-    "visibilityHint": "团队操作会出现在团队空间每个成员的任务侧栏里。",
     "visibilityMemberHint": "只有 owner 和 admin 能创建团队操作。",
     "executor": "执行者",
     "executorPublicHint": "团队操作必须选所有成员都能调用的数字员工（小队看队长）。",
     "target": "目标",
     "targetPlaceholder": "请选择…",
     "noTargets": "没有可选的目标",
-    "noneHint": "只发一条不 @ 任何人的评论，适合保存检查清单或常用回复。",
     "prompt": "提示词",
-    "promptHint": "原样发送。数字员工本来就能看到任务，不用再复制一遍任务内容。暂不支持变量和 @提及。",
+    "promptHint": "暂不支持变量和 @提及。",
     "promptPlaceholder": "请审查这个任务关联的修改，检查是否有错误或遗漏的测试，并把发现的问题回复在这里。",
     "templateToken": "请删除 {{token}}：暂不支持模板变量。",
     "create": "创建"

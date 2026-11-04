@@ -114,8 +114,7 @@
   "paused": {
     "max_fires": "已触发 {{count}} 次，达到上限后暂停",
     "loop": "已暂停：与其他唤醒规则互相触发",
-    "rate": "已暂停：1 小时内触发超过 12 次",
-    "hint": "重新开启后恢复，次数重新计算。"
+    "rate": "已暂停：1 小时内触发超过 12 次"
   },
   "detail": {
     "fires": "已触发 {{count}} 次",
@@ -188,7 +187,6 @@
     "until_future": "截止日需晚于今天。",
     "shortcut": "Ctrl/⌘ + Enter 创建",
     "pick_issue": "选择要添加唤醒的任务",
-    "pick_issue_hint": "唤醒属于该任务，并随任务结束而停止。",
     "group_linked": "关联",
     "cond_field": "任务字段变为某个值",
     "cond_children": "子任务完成",
@@ -221,7 +219,7 @@
     "other_in_review": "进入待验收",
     "missing_value": "请选择一个值。",
     "missing_issue": "请选择一个任务。",
-    "assignee_comment_hint": "{{name}} 是负责人，成员发评论时本来就会被触发。这条规则会并入那次运行，不会多跑一次；只有想追加指令时才需要它。"
+    "assignee_comment_hint": "{{name}} 是负责人，评论本来就会触发它。"
   },
   "system": {
     "badge": "系统",
@@ -233,8 +231,8 @@
     "turned_off": "已在此任务上关闭",
     "progress": "{{done}}/{{total}} 已结束",
     "source": "系统规则 · 有子任务时自动生效",
-    "default_on": "团队空间默认开启，可在「设置 → 唤醒」中修改默认值。",
-    "default_off": "团队空间默认关闭，可在「设置 → 唤醒」中修改默认值。",
+    "default_on": "空间默认开启",
+    "default_off": "空间默认关闭",
     "instruction": "唤醒后要做什么",
     "instruction_edit": "编辑指令",
     "instruction_default": "此任务未设置，使用默认指令：",
@@ -291,16 +289,14 @@
   },
   "settings": {
     "title": "唤醒",
-    "description": "平台唤醒规则的默认值。任务上单独改过的保留各自的设置。",
     "child_done": "子任务结束时唤醒负责人",
-    "child_done_hint": "某一阶段（或全部）子任务结束时，父任务的数字员工负责人会起一次运行；负责人是成员时收到收件箱通知。",
     "instruction": "默认指令",
     "instruction_placeholder": "留空则使用内置指令",
     "save": "保存",
     "save_error": "无法保存唤醒设置。",
     "cancel": "取消",
     "enabled": "启用",
-    "instruction_hint": "唤醒负责人时附带的默认指令；留空使用内置指令。任务上单独改过的不受影响。"
+    "instruction_hint": "留空使用内置指令。"
   },
   "wait": {
     "reply_from": "等 {{name}} 回复",

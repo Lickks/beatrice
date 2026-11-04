@@ -253,7 +253,6 @@ describe('CreateSkillDialog', () => {
     const onCreated = vi.fn();
     api.post.mockResolvedValue(DETAIL);
     render(<CreateSkillDialog open onOpenChange={() => {}} spaceId="s1" onCreated={onCreated} />);
-    expect(screen.getByText('create.subtitle')).toBeTruthy();
     fireEvent.click(screen.getByText('create.manual.title'));
     expect((screen.getByLabelText('fields.content') as HTMLTextAreaElement).value).toBe('create.manual.template');
     fireEvent.change(screen.getByLabelText('fields.name'), { target: { value: ' review ' } });

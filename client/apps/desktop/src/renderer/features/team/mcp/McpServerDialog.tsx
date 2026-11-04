@@ -200,7 +200,7 @@ export function McpServerDialog({
               ))}
             </div>
             {mode === 'json' ? (
-              <FormField label={t('mcp.dialog.json')} hint={formAvailable ? t('mcp.dialog.jsonHint') : t('mcp.dialog.jsonOnly')}
+              <FormField label={t('mcp.dialog.json')} hint={formAvailable ? undefined : t('mcp.dialog.jsonOnly')}
                 error={attempted ? jsonError : null}>
                 {(control) => (
                   <Textarea {...control} rows={12} value={json} onChange={setJson} className="font-mono text-12" spellCheck={false} />
@@ -216,7 +216,6 @@ export function McpServerDialog({
                         className={cn('rounded-lg border px-3 py-2 text-left',
                           form.transport === tr ? 'border-[var(--text-primary)] bg-[var(--surface-hover)]' : 'border-[var(--border-default)]')}>
                         <span className="block text-13 font-medium">{t(`mcp.transport.${tr}`)}</span>
-                        <span className="block text-12 text-[var(--text-secondary)]">{t(`mcp.dialog.${tr}Hint`)}</span>
                       </button>
                     ))}
                   </div>
@@ -226,7 +225,7 @@ export function McpServerDialog({
                     <FormField label={t('mcp.dialog.command')} error={attempted ? formError : null}>
                       {(control) => <Input {...control} mono value={form.command} placeholder="npx" onChange={(command) => set({ command })} />}
                     </FormField>
-                    <ListField label={t('mcp.dialog.args')} hint={t('mcp.dialog.argsHint')} addLabel={t('mcp.dialog.addArg')}
+                    <ListField label={t('mcp.dialog.args')} addLabel={t('mcp.dialog.addArg')}
                       onAdd={() => set({ args: [...form.args, ''] })}>
                       {form.args.map((arg, i) => (
                         <Row key={i} removeLabel={t('mcp.dialog.removeArg')} onRemove={() => set({ args: form.args.filter((_, j) => j !== i) })}>
@@ -235,7 +234,7 @@ export function McpServerDialog({
                         </Row>
                       ))}
                     </ListField>
-                    <PairsField label={t('mcp.dialog.env')} hint={t('mcp.dialog.envHint')} keyLabel={t('mcp.dialog.envKey')}
+                    <PairsField label={t('mcp.dialog.env')} keyLabel={t('mcp.dialog.envKey')}
                       addLabel={t('mcp.dialog.addEnv')} removeLabel={t('mcp.dialog.removeEnv')} value={form.env} onChange={(env) => set({ env })} />
                   </>
                 ) : (
@@ -245,7 +244,7 @@ export function McpServerDialog({
                         <Input {...control} mono value={form.url} placeholder="https://" onChange={(url) => set({ url })} />
                       )}
                     </FormField>
-                    <PairsField label={t('mcp.dialog.headers')} hint={t('mcp.dialog.headersHint')} keyLabel={t('mcp.dialog.headerKey')}
+                    <PairsField label={t('mcp.dialog.headers')} keyLabel={t('mcp.dialog.headerKey')}
                       addLabel={t('mcp.dialog.addHeader')} removeLabel={t('mcp.dialog.removeHeader')} value={form.headers}
                       onChange={(headers) => set({ headers })} />
                   </>
@@ -267,19 +266,15 @@ export function McpServerDialog({
   );
 }
 
-function ListField({ label, hint, addLabel, onAdd, children }: {
+function ListField({ label, addLabel, onAdd, children }: {
   label: string;
-  hint: string;
   addLabel: string;
   onAdd: () => void;
   children: ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-2">
-      <div>
-        <div className="text-13 font-medium text-[var(--settings-section-title)]">{label}</div>
-        <p className="text-12 text-[var(--text-secondary)]">{hint}</p>
-      </div>
+      <div className="text-13 font-medium text-[var(--settings-section-title)]">{label}</div>
       {children}
       <div>
         <Button type="button" size="xs" variant="secondary" compact onClick={onAdd}>
@@ -302,9 +297,8 @@ function Row({ removeLabel, onRemove, children }: { removeLabel: string; onRemov
   );
 }
 
-function PairsField({ label, hint, keyLabel, addLabel, removeLabel, value, onChange }: {
+function PairsField({ label, keyLabel, addLabel, removeLabel, value, onChange }: {
   label: string;
-  hint: string;
   keyLabel: string;
   addLabel: string;
   removeLabel: string;
@@ -314,7 +308,7 @@ function PairsField({ label, hint, keyLabel, addLabel, removeLabel, value, onCha
   const { t } = useTranslation('teamEmployees');
   const update = (i: number, patch: Partial<Pair>) => onChange(value.map((p, j) => (j === i ? { ...p, ...patch } : p)));
   return (
-    <ListField label={label} hint={hint} addLabel={addLabel} onAdd={() => onChange([...value, { key: '', value: '' }])}>
+    <ListField label={label} addLabel={addLabel} onAdd={() => onChange([...value, { key: '', value: '' }])}>
       {value.map((pair, i) => (
         <Row key={i} removeLabel={removeLabel} onRemove={() => onChange(value.filter((_, j) => j !== i))}>
           <Input mono className="min-w-0 flex-1" value={pair.key} ariaLabel={keyLabel} placeholder={keyLabel}

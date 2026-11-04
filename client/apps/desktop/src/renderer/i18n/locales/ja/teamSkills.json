@@ -1,12 +1,10 @@
 {
   "title": "Skill",
   "new": "新しい Skill",
-  "intro": "デジタル社員が再利用できる作業手順です。SKILL.md に加えて、スクリプト、テンプレート、参考資料を添付できます。同じ Skill を複数のデジタル社員に割り当て、1 か所で管理できます。",
   "search": "Skill を検索",
   "noMatch": "一致する Skill がありません。",
   "empty": {
-    "title": "Skill はまだありません",
-    "body": "手動で作成するか、.zip / .skill パッケージや GitHub リンクをインポートするか、デジタル社員のワークスペースからコピーできます。"
+    "title": "Skill はまだありません"
   },
   "table": {
     "name": "名前",
@@ -44,8 +42,6 @@
     "back": "戻る",
     "manual": {
       "title": "手動で作成",
-      "hint": "テンプレートから SKILL.md の作成を始めます。",
-      "nameHint": "このチームスペース内で一意にしてください。",
       "contentPlaceholder": "この Skill を使う場面、開始前の確認事項、手順、成果物の提出方法…",
       "submit": "作成",
       "created": "Skill を作成しました",
@@ -54,8 +50,6 @@
     },
     "local": {
       "title": "このコンピューターからインポート",
-      "hint": "SKILL.md を含むフォルダー、または .skill / .zip パッケージ。",
-      "body": "SKILL.md を含むフォルダー、または .skill / .zip パッケージを選択します。最も浅い階層の SKILL.md があるフォルダーが Skill になります。バイナリ資産はスキップされます。",
       "chooseFolder": "フォルダーを選択…",
       "choose": ".zip / .skill を選択…",
       "uploading": "アップロード中…",
@@ -64,31 +58,25 @@
     },
     "url": {
       "title": "URL からインポート",
-      "hint": "GitHub、Skills.sh、ClawHub で公開されている Skill。",
       "label": "URL",
-      "supported": "対応: github.com（Skill フォルダー）、skills.sh、clawhub.ai。コントロールプレーンがインターネットに接続できる必要があります。",
+      "supported": "対応: github.com、skills.sh、clawhub.ai。",
       "submit": "インポート",
       "importing": "インポート中…"
     },
     "machine": {
       "title": "このコンピューターからコピー",
-      "hint": "このコンピューターにインストール済みのスキルのスナップショットをチームスペースにコピーします。",
-      "body": "このコンピューターの ~/.claude/skills、~/.codex/skills、~/.agents/skills にあるスキルを一覧表示します。コピーされるのはその時点のスナップショットで、以後のローカルの変更は同期されません。",
       "scanning": "スキャン中…",
       "empty": "このコンピューターにスキルが見つかりません。",
       "submit": "コピー"
     },
     "employee": {
       "title": "デジタル社員からコピー",
-      "hint": "デジタル社員のワークスペースに既にある Skill のスナップショットを作成します。",
-      "body": "所有するデジタル社員の ~/.claude/skills、~/.codex/skills、~/.agents/skills にある Skill を一覧表示します。コピーはスナップショットで、以降のワークスペースの変更は同期されません。",
       "employee": "デジタル社員",
       "pick": "デジタル社員を選択",
       "noneOwned": "コピーできるのは所有するデジタル社員のみです。",
       "empty": "このワークスペースに Skill が見つかりません。",
       "submit": "コピー"
     },
-    "subtitle": "Skill の追加方法を選択",
     "close": "閉じる"
   },
   "import": {
@@ -136,7 +124,6 @@
     "noEmployees": "まだどのデジタル社員にも割り当てていません。",
     "enabledFor": "{{name}} に対して有効にする",
     "detach": "{{name}} から割り当てを解除",
-    "nextRun": "変更は次回の実行から反映されます。",
     "preview": "プレビュー",
     "raw": "プレーンテキスト",
     "viewMode": "表示",
@@ -150,7 +137,6 @@
     "updatedAt": "{{when}} に更新",
     "unsaved": "未保存の変更があります",
     "emptyPreview": "まだ内容がありません。「プレーンテキスト」に切り替えて書き始めてください。",
-    "newFileHint": "フォルダーも可（例: templates/report.md）。Enter で作成します。",
     "attachTo": "デジタル社員に割り当て",
     "addDescription": "説明を追加",
     "enabled": "オン",

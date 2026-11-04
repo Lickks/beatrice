@@ -69,7 +69,6 @@ export function IssueFlowCard({
             );
           })}
         </ol>
-        <p className="mt-2 text-12 text-muted-foreground">{t('detail.cardHint')}</p>
       </PopoverContent>
     </Popover>,
   )}</>;

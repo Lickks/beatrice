@@ -1,12 +1,10 @@
 {
   "title": "Skills",
   "new": "New skill",
-  "intro": "Reusable working methods for digital employees: a SKILL.md plus optional scripts, templates and references. Attach a skill to several digital employees and maintain it in one place.",
   "search": "Search skills",
   "noMatch": "No skills match your search.",
   "empty": {
-    "title": "No skills yet",
-    "body": "Write one by hand, import a .zip / .skill package or a GitHub link, or copy one from a digital employee's workspace."
+    "title": "No skills yet"
   },
   "table": {
     "name": "Name",
@@ -44,8 +42,6 @@
     "back": "Back",
     "manual": {
       "title": "Create manually",
-      "hint": "Start SKILL.md from a template.",
-      "nameHint": "Unique in this team space.",
       "contentPlaceholder": "When to use this skill, what to check first, the steps, how to deliver results…",
       "submit": "Create",
       "created": "Skill created",
@@ -54,8 +50,6 @@
     },
     "local": {
       "title": "Import from this computer",
-      "hint": "A folder with a SKILL.md, or a .skill / .zip package.",
-      "body": "Choose a folder that contains a SKILL.md, or a .skill / .zip package. The folder holding the shallowest SKILL.md becomes the skill; binary assets are skipped.",
       "chooseFolder": "Choose folder…",
       "choose": "Choose .zip / .skill…",
       "uploading": "Uploading…",
@@ -64,31 +58,25 @@
     },
     "url": {
       "title": "Import from URL",
-      "hint": "A skill published on GitHub, Skills.sh or ClawHub.",
       "label": "URL",
-      "supported": "Supported: github.com (a skill folder), skills.sh, clawhub.ai. The control plane needs internet access.",
+      "supported": "Supported: github.com, skills.sh, clawhub.ai.",
       "submit": "Import",
       "importing": "Importing…"
     },
     "machine": {
       "title": "Copy from this computer",
-      "hint": "Copy a snapshot of skills already installed on this computer into the team space.",
-      "body": "Lists skills under ~/.claude/skills, ~/.codex/skills and ~/.agents/skills on this computer. A snapshot is copied; later local edits won't sync.",
       "scanning": "Scanning…",
       "empty": "No skills found on this computer.",
       "submit": "Copy"
     },
     "employee": {
       "title": "Copy from a digital employee",
-      "hint": "Snapshot a skill that already exists in a digital employee's workspace.",
-      "body": "Lists the skills under ~/.claude/skills, ~/.codex/skills and ~/.agents/skills of a digital employee you own. The copy is a snapshot; later changes in the workspace are not synced.",
       "employee": "Digital employee",
       "pick": "Choose a digital employee",
       "noneOwned": "Only digital employees you own can be copied from.",
       "empty": "No skills found in this workspace.",
       "submit": "Copy"
     },
-    "subtitle": "Choose how to add a skill",
     "close": "Close"
   },
   "import": {
@@ -136,7 +124,6 @@
     "noEmployees": "Not attached to any digital employee yet.",
     "enabledFor": "Enabled for {{name}}",
     "detach": "Detach from {{name}}",
-    "nextRun": "Changes apply from the next run.",
     "preview": "Preview",
     "raw": "Plain text",
     "viewMode": "View",
@@ -150,7 +137,6 @@
     "updatedAt": "Updated {{when}}",
     "unsaved": "Unsaved changes",
     "emptyPreview": "Nothing here yet. Switch to Plain text to start writing.",
-    "newFileHint": "Folders are fine, e.g. templates/report.md. Press Enter to create.",
     "attachTo": "Add to digital employee",
     "addDescription": "Add description",
     "enabled": "On",

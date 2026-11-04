@@ -1,10 +1,10 @@
 /**
- * 新建 / 编辑自动化（照 Multica autopilot-dialog 的两栏）：顶部 ⚡「新建自动化 · 周期性的 AI 工作 › 空间」+ 新建时
+ * 新建 / 编辑自动化（照 Multica autopilot-dialog 的两栏）：顶部 ⚡「新建自动化 › 空间」+ 新建时
  * 「空白 / 模板」分段 + ×（「模板」页是两栏大卡片）；左栏大号名称 + 占满高度的 Runbook（和新建任务同一个 Markdown 编辑器）；
  * 右栏独立滚动、底部多留一截：执行者、关联项目（下拉和触发框同宽）、输出模式、任务标题模板、订阅者（创建任务模式），
  * 新建时再选触发方式（带图标的「时间表 / Webhook」）和时间表。
  * 右栏分组标题 13px 加粗、组内字段名 12px 灰字，控件满宽、14px 正文。
- * 底栏固定：「⚡ 保存后会自动运行，直到暂停」+ 取消 / 创建。改过表单后点「取消」、×、Esc、点遮罩都先问
+ * 底栏固定：取消 / 创建。改过表单后点「取消」、×、Esc、点遮罩都先问
  * （新建「放弃这条自动化？」、编辑「放弃未保存的修改？」，次按钮「继续编辑」）。
  * 编辑时传 focus='project'（详情页「去关联项目」）打开后直接展开「关联项目」下拉。
  * 从模板进入时，空间里只有一个能用的数字员工就直接选上。
@@ -386,7 +386,6 @@ export function AutopilotDialog({
             <Dialog.Title className="shrink-0 font-medium text-[var(--msg-assistant-text)]">
               {editing ? t('dialog.editTitle') : t('dialog.createTitle')}
             </Dialog.Title>
-            <span className="min-w-0 truncate text-[var(--cmd-palette-item-meta)]">· {t('dialog.subtitle')}</span>
             {data.spaceName && (
               <>
                 <ChevronRight size={13} className="shrink-0 text-[var(--text-tertiary)]" />
@@ -405,7 +404,6 @@ export function AutopilotDialog({
 
           {view === 'templates' ? (
             <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-              <p className="mb-3 text-13 text-muted-foreground">{t('dialog.templateHint')}</p>
               <TemplateGrid large onPick={pickTemplate} />
             </div>
           ) : (
@@ -421,7 +419,7 @@ export function AutopilotDialog({
                   )}
                 </div>
                 <div className="shrink-0 px-6">
-                  <GroupLabel hint={t('dialog.runbookHint')}>{t('dialog.runbook')}</GroupLabel>
+                  <GroupLabel>{t('dialog.runbook')}</GroupLabel>
                 </div>
                 <div className="relative flex min-h-[220px] flex-1 flex-col px-6 pb-6">
                   <div role="group" aria-label={t('dialog.runbook')}
@@ -467,7 +465,6 @@ export function AutopilotDialog({
                       { value: 'create_issue', label: t('mode.create_issue') },
                       { value: 'run_only', label: t('mode.run_only') },
                     ]} />
-                  <p className="mt-1.5 text-12 text-muted-foreground">{t(`dialog.modeHint.${form.mode}`)}</p>
                 </div>
 
                 {form.mode === 'create_issue' && (
@@ -478,7 +475,7 @@ export function AutopilotDialog({
                         placeholder={t('dialog.titleTemplatePlaceholder')} onChange={(v) => set('titleTemplate', v)} />
                     </div>
                     <div>
-                      <GroupLabel sticky hint={t('dialog.subscribersHint')}>{t('dialog.subscribers')}</GroupLabel>
+                      <GroupLabel sticky>{t('dialog.subscribers')}</GroupLabel>
                       <div className="flex flex-wrap items-center gap-1.5">
                         {subscribed.map((m) => (
                           <span key={m.user_id}
@@ -523,7 +520,7 @@ export function AutopilotDialog({
                         <GroupLabel sticky>{t('triggerKind.schedule')}</GroupLabel>
                         <ScheduleEditor spaceId={spaceId} value={form.schedule} onChange={(v) => set('schedule', v)} />
                       </div>
-                    ) : <p className="rounded-xl bg-[var(--surface-elevated)] px-3 py-2 text-13 text-muted-foreground">{t('dialog.webhookHint')}</p>}
+                    ) : null}
                   </div>
                 )}
 
@@ -555,14 +552,7 @@ export function AutopilotDialog({
           )}
 
           <footer className="flex shrink-0 items-center gap-2 border-t border-[var(--border-default)] px-5 py-3">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 text-12 text-muted-foreground">
-              {(editing ? editingSchedule && !scheduleLocked : form.kind === 'schedule') && (
-                <>
-                  <Zap size={13} className="shrink-0 text-[var(--warning-fg)]" />
-                  <span className="truncate">{t('dialog.autoRunHint')}</span>
-                </>
-              )}
-            </div>
+            <div className="flex-1" />
             {error && <span role="alert" className="min-w-0 truncate text-12 text-[var(--error-fg)]">{error}</span>}
             <Button type="button" variant="secondary" size="md" onClick={() => void close()}>{t('common.cancel')}</Button>
             <Button type="submit" form={formId} variant="cta" size="md" loading={busy} disabled={view === 'templates'}>

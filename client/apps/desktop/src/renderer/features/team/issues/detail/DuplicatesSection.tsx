@@ -100,7 +100,7 @@ export function MarkDuplicateDialog(props: {
   onPick: (original: TeamIssue) => void;
 }) {
   const { t } = useTranslation('teamIssues');
-  return <IssuePickDialog {...props} title={t('relations.markDuplicate')} hint={t('relations.markDuplicateHint')} />;
+  return <IssuePickDialog {...props} title={t('relations.markDuplicate')} />;
 }
 
 /** 选另一个任务的弹窗（标为重复、设置父任务、添加子任务共用）：按编号或标题搜本空间的任务，不列本任务。 */
@@ -110,14 +110,12 @@ export function IssuePickDialog({
   onOpenChange,
   onPick,
   title,
-  hint,
 }: {
   issue: TeamIssue;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPick: (picked: TeamIssue) => void;
   title: string;
-  hint: string;
 }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -126,9 +124,9 @@ export function IssuePickDialog({
         <Dialog.Content
           className="modal-panel fixed inset-x-0 top-[15vh] z-[10000] mx-auto h-fit w-[480px] max-w-[calc(100vw-32px)] p-3"
           style={WINDOW_NO_DRAG_STYLE}
+          aria-describedby={undefined}
         >
-          <Dialog.Title className="text-sm font-medium">{title}</Dialog.Title>
-          <Dialog.Description className="mb-2 text-xs text-[var(--text-tertiary)]">{hint}</Dialog.Description>
+          <Dialog.Title className="mb-2 text-sm font-medium">{title}</Dialog.Title>
           {open && (
             <IssueSearchList
               spaceId={issue.space_id}

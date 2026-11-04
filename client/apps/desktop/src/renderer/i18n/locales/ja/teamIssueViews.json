@@ -12,7 +12,6 @@
   "name": "ビュー名",
   "namePlaceholder": "例：緊急の不具合",
   "shareWithTeam": "チームと共有",
-  "saveHint": "現在のフィルター、並び替え、グループ化、レイアウト、表示設定を保存します。",
   "cancel": "キャンセル",
   "saveSubmit": "保存",
   "manageTitle": "ビューを管理",

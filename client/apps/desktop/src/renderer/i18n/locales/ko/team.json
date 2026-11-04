@@ -74,8 +74,7 @@
       "error": "저장 실패"
     },
     "run": {
-      "title": "실행",
-      "description": "디지털 직원 실행이 실패했을 때의 자동 처리 방식."
+      "title": "실행"
     }
   },
   "search": {

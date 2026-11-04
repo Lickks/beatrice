@@ -1,12 +1,10 @@
 {
   "page": {
     "title": "빠른 작업",
-    "description": "자주 쓰는 요청(누가, 무엇을)을 저장해 두고 작업 사이드바나 댓글창에서 / 를 입력해 바로 재사용하세요.",
     "search": "빠른 작업 검색",
     "new": "새 빠른 작업",
     "noResults": "일치하는 빠른 작업이 없습니다.",
-    "emptyTitle": "아직 빠른 작업이 없습니다",
-    "emptyHint": "자주 하는 요청(예: 코드 리뷰, 진행 상황 요약)에 대해 하나 만들어 보세요."
+    "emptyTitle": "아직 빠른 작업이 없습니다"
   },
   "table": {
     "name": "이름",
@@ -37,22 +35,19 @@
   "dialog": {
     "createTitle": "새 빠른 작업",
     "editTitle": "빠른 작업 편집",
-    "description": "프롬프트는 입력한 그대로 댓글로 게시됩니다. 빠른 작업을 사용해도 이슈의 담당자나 상태는 바뀌지 않습니다.",
     "name": "이름",
     "namePlaceholder": "예: 코드 리뷰",
     "descriptionLabel": "설명(선택)",
     "descriptionPlaceholder": "이 작업의 용도",
     "visibility": "공개 범위",
-    "visibilityHint": "팀 작업은 팀 공간의 모든 멤버에게 표시됩니다.",
     "visibilityMemberHint": "팀 작업은 소유자와 관리자만 만들 수 있습니다.",
     "executor": "실행자",
     "executorPublicHint": "팀 작업에는 모든 멤버가 호출할 수 있는 디지털 직원이 필요합니다(스쿼드는 리더 기준).",
     "target": "대상",
     "targetPlaceholder": "선택…",
     "noTargets": "선택할 수 있는 대상이 없습니다",
-    "noneHint": "누구도 멘션하지 않고 일반 댓글만 게시합니다. 체크리스트나 자주 쓰는 답변에 유용합니다.",
     "prompt": "프롬프트",
-    "promptHint": "그대로 전송됩니다. 디지털 직원은 이미 이슈를 볼 수 있으므로 이슈 내용을 다시 붙이지 않아도 됩니다. 변수와 @멘션은 지원하지 않습니다.",
+    "promptHint": "변수와 @멘션은 지원하지 않습니다.",
     "promptPlaceholder": "이 이슈의 변경 사항을 리뷰하고 버그나 누락된 테스트가 있는지 확인한 뒤, 발견한 내용을 여기에 답변해 주세요.",
     "templateToken": "{{token}} 삭제: 템플릿 변수는 지원하지 않습니다.",
     "create": "만들기"

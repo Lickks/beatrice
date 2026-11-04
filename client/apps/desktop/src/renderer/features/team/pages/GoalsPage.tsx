@@ -51,7 +51,7 @@ function Goals({ spaceId }: { spaceId: string }) {
       <div className="flex flex-col gap-5 px-6 py-4">
         {error && <p className="text-sm text-[var(--error-fg)]">{error}</p>}
         {!loaded && <SkeletonRows rows={6} className="p-0" />}
-        {empty && <EmptyState icon={Target} title={t('page.empty')} hint={t('page.emptyHint')} />}
+        {empty && <EmptyState icon={Target} title={t('page.empty')} />}
         {groups.map(({ status, goals: rows }) => (
           <section key={status} aria-label={t(`status.${status}`)}>
             <h2 className="mb-1.5 flex items-center gap-2 px-1 text-sm font-medium">

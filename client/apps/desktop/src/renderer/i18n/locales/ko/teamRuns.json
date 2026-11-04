@@ -238,7 +238,6 @@
   "byEmployee": "디지털 직원별",
   "byModel": "모델별",
   "runList": "실행 목록",
-  "noteEstimate": "비용은 모델 가격표로 추정한 값입니다.",
   "noteUnmapped": "{{models}}은(는) 단가가 설정되지 않아 비용을 0으로 계산합니다.",
   "inline": {
     "label": "{{name}}의 실행",

@@ -114,8 +114,7 @@
   "paused": {
     "max_fires": "已觸發 {{count}} 次，達到上限後暫停",
     "loop": "已暫停：與其他喚醒規則互相觸發",
-    "rate": "已暫停：1 小時內觸發超過 12 次",
-    "hint": "重新開啟後恢復，次數重新計算。"
+    "rate": "已暫停：1 小時內觸發超過 12 次"
   },
   "detail": {
     "fires": "已觸發 {{count}} 次",
@@ -188,7 +187,6 @@
     "until_future": "截止日需晚於今天。",
     "shortcut": "Ctrl/⌘ + Enter 建立",
     "pick_issue": "選擇要新增喚醒的任務",
-    "pick_issue_hint": "喚醒屬於該任務，並隨任務結束而停止。",
     "group_linked": "關聯",
     "cond_field": "任務欄位變為某個值",
     "cond_children": "子任務完成",
@@ -221,7 +219,7 @@
     "other_in_review": "進入待驗收",
     "missing_value": "請選擇一個值。",
     "missing_issue": "請選擇一個任務。",
-    "assignee_comment_hint": "{{name}} 是負責人，成員發留言時本來就會被觸發。這條規則會併入那次運行，不會多跑一次；只有想追加指令時才需要它。"
+    "assignee_comment_hint": "{{name}} 是負責人，留言本來就會觸發它。"
   },
   "system": {
     "badge": "系統",
@@ -233,8 +231,8 @@
     "turned_off": "已在此任務上關閉",
     "progress": "{{done}}/{{total}} 已結束",
     "source": "系統規則 · 有子任務時自動生效",
-    "default_on": "團隊空間預設開啟，可在「設定 → 喚醒」中修改預設值。",
-    "default_off": "團隊空間預設關閉，可在「設定 → 喚醒」中修改預設值。",
+    "default_on": "空間預設開啟",
+    "default_off": "空間預設關閉",
     "instruction": "喚醒後要做什麼",
     "instruction_edit": "編輯指令",
     "instruction_default": "此任務未設定，使用預設指令：",
@@ -291,16 +289,14 @@
   },
   "settings": {
     "title": "喚醒",
-    "description": "平台喚醒規則的預設值。任務上單獨改過的保留各自的設定。",
     "child_done": "子任務結束時喚醒負責人",
-    "child_done_hint": "某一階段（或全部）子任務結束時，父任務的數位員工負責人會起一次運行；負責人是成員時收到收件匣通知。",
     "instruction": "預設指令",
     "instruction_placeholder": "留空則使用內建指令",
     "save": "儲存",
     "save_error": "無法儲存喚醒設定。",
     "cancel": "取消",
     "enabled": "啟用",
-    "instruction_hint": "喚醒負責人時附帶的預設指令；留空使用內建指令。任務上單獨改過的不受影響。"
+    "instruction_hint": "留空使用內建指令。"
   },
   "wait": {
     "reply_from": "等 {{name}} 回覆",

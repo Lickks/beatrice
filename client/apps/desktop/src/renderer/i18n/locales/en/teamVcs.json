@@ -4,7 +4,6 @@
     "empty": "No merge requests linked yet.",
     "link": "Link merge request",
     "linkPlaceholder": "Paste a GitLab merge request URL",
-    "linkHint": "Merge requests whose title or branch contains {{identifier}} link automatically.",
     "linkSubmit": "Link",
     "linkNotFound": "Beatrice hasn't received this merge request yet. Make sure its project's webhook is set up as described in Settings · Code.",
     "linkFailed": "Failed to link the merge request.",
@@ -45,7 +44,6 @@
   },
   "code": {
     "hostingTitle": "Code hosting",
-    "hostingDesc": "Connect the company GitLab to mirror merge requests onto issues: merge requests whose title or branch contains an issue identifier, or whose description says \"Closes <identifier>\", link automatically; merging moves the issue, and pipeline results show on the card.",
     "connectedAs": "Connected as {{login}}",
     "copyUrl": "Copy webhook URL",
     "copied": "Copied to clipboard",
@@ -68,18 +66,14 @@
     "connectTitle": "Connect GitLab",
     "instanceUrl": "Instance URL",
     "token": "Access token",
-    "tokenHint": "A personal (or group / project) access token with the read_api scope. Beatrice checks it against GitLab before saving and never shows it again.",
+    "tokenHint": "Needs the read_api scope.",
     "connect": "Connect",
-    "agentCredentials": "Digital employees push branches and open merge requests with their own GitLab account: set GITLAB_TOKEN (its access token) under Environment variables on the digital employee; the token is only sent when cloning repositories on a GitLab connected here.",
     "linkingTitle": "Merge requests and issues",
     "autoLink": "Link merge requests automatically",
-    "autoLinkDesc": "Merge requests whose branch or title contains an issue identifier, or whose description names it after a closing keyword, link to that issue.",
     "prSidebar": "Merge request sidebar",
-    "prSidebarDesc": "Show linked merge requests in the issue detail sidebar. Turning it off only hides them; linking and the status change on merge keep working.",
     "coAuthor": "Co-authored-by",
-    "coAuthorDesc": "Append a Co-authored-by line for the member who triggered the run (for example Co-authored-by: Alice <alice@beatrice.invalid>) to commits made by digital employees. Runs with no member behind them, such as autopilots and system wake-ups, add none.",
+    "coAuthorDesc": "Add the triggering member's Co-authored-by line to digital employees' commits.",
     "mergeStatus": "When merge requests merge, move the issue to",
-    "mergeStatusDesc": "Applies once every linked merge request is merged, and only to merges from now on.",
     "mergeNone": "Don't change",
     "category": {
       "started": "Started",
@@ -100,7 +94,6 @@
       "invalidUrl": "Enter an address like https://gitlab.example.com.",
       "detail": "Details"
     },
-    "notConnected": "GitLab isn't connected; this takes effect once it is",
-    "linkingDesc": "Control how merge requests link to issues."
+    "notConnected": "GitLab isn't connected; this takes effect once it is"
   }
 }

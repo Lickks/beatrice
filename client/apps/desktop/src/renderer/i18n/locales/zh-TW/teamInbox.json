@@ -40,8 +40,6 @@
       "hours": "{{count}} 小時",
       "days": "{{count}} 天"
     },
-    "empty_hint": "有人分配任務、@ 你或訂閱的任務變化時會出現在這裡",
-    "archived_hint": "歸檔的通知會放在這裡，可以隨時移回收件箱。",
     "notification_settings": "通知設定",
     "failed_badge": "執行失敗",
     "unread": "未讀",
@@ -157,7 +155,6 @@
   },
   "settings": {
     "title": "收件箱通知",
-    "description": "關閉某類通知後，相關變化仍保存在任務中，只是不再進收件箱。",
     "failed": "更新通知設置失敗",
     "groups": {
       "assignments": {
@@ -187,7 +184,6 @@
     },
     "system": {
       "title": "系統通知",
-      "description": "Beatrice 在背景時顯示系統通知。",
       "label": "顯示系統通知"
     }
   },

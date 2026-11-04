@@ -12,7 +12,6 @@
   "name": "View name",
   "namePlaceholder": "e.g. Urgent bugs",
   "shareWithTeam": "Share with the team",
-  "saveHint": "Saves the current filters, sort, grouping, layout and display settings.",
   "cancel": "Cancel",
   "saveSubmit": "Save",
   "manageTitle": "Manage views",

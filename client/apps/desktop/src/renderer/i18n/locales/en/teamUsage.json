@@ -43,8 +43,8 @@
       "cancelled": "Stopped"
     },
     "empty": {
-      "cost": "No cost recorded in this period (models without a price count as 0)",
-      "tokens": "No tokens recorded in this period (failed runs record no tokens)",
+      "cost": "No cost recorded in this period",
+      "tokens": "No tokens recorded in this period",
       "time": "No run time recorded in this period",
       "runs": "No runs in this period"
     }
@@ -58,7 +58,6 @@
     "time": "Run time",
     "runs": "Runs",
     "restricted": "Restricted employees",
-    "restrictedHint": "Private employees you can't see are combined into one row so the totals still add up.",
     "deleted": "Deleted employee",
     "archived": "Archived",
     "failed": "Failed",
@@ -72,7 +71,6 @@
   },
   "empty": {
     "title": "No usage yet",
-    "body": "Cost, tokens and run time appear here once digital employees finish runs in this team space.",
     "projectTitle": "No runs in this project for the selected period",
     "projectBody": "Try another time range, or go back to All projects to see the whole workspace.",
     "showAll": "Show all projects"

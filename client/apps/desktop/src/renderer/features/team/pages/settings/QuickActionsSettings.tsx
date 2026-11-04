@@ -162,7 +162,7 @@ export function QuickActionsSettings() {
   };
 
   return (
-    <SettingsTab description={t('page.description')}>
+    <SettingsTab>
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-1">
           <Search size={14} className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-[var(--text-tertiary)]" />
@@ -237,7 +237,6 @@ export function QuickActionsSettings() {
           <div className="px-4 py-10 text-center">
             <Zap size={20} className="mx-auto text-muted-foreground" />
             <p className="mt-2 text-13 font-medium">{query ? t('page.noResults') : t('page.emptyTitle')}</p>
-            {!query && <p className="mx-auto mt-1 max-w-sm text-12 text-muted-foreground">{t('page.emptyHint')}</p>}
           </div>
         )}
       </div>

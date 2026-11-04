@@ -110,7 +110,6 @@
       "involved": "Your agents and squads have no issues yet",
       "all": "No issues involve you yet"
     },
-    "emptyHint": "Create an issue and assign it to yourself or an agent.",
     "all": "All"
   },
   "scope": {
@@ -127,8 +126,7 @@
     "total": "{{count}} issues",
     "empty": "No issues yet",
     "noMatch": "No issues match the current filters.",
-    "count": "{{count}} issues",
-    "emptyHint": "Assign them to members or agents and track progress here."
+    "count": "{{count}} issues"
   },
   "sort": {
     "label": "Sort",
@@ -155,7 +153,6 @@
     "titlePlaceholder": "Issue title",
     "descriptionPlaceholder": "Add a description (Markdown)…",
     "submit": "Create issue",
-    "subtitle": "Only the title is required; fill in the rest later.",
     "expand": "Expand",
     "collapse": "Collapse",
     "another": "Create another",
@@ -173,7 +170,6 @@
   },
   "quick": {
     "title": "Create with a digital employee",
-    "subtitle": "Describe what needs doing; the digital employee writes the title and fills in the fields.",
     "placeholder": "Tell the digital employee what to do, e.g. \"Have Bob fix the slow inbox loading in the Web project\"",
     "actor": "Created by",
     "pickActor": "Pick a digital employee",
@@ -390,7 +386,6 @@
     "willStartMany": "{{count}} employees will start when sent",
     "noneStart": "No employee will start",
     "title": "Will start when sent",
-    "hint": "Untick to skip this time",
     "blockedTitle": "Won't start",
     "source": {
       "issue_assignee": "Assignee",
@@ -438,7 +433,6 @@
     "search": "Search issues by number or title",
     "duplicates": "Duplicates",
     "markDuplicate": "Mark as duplicate",
-    "markDuplicateHint": "Pick the original: this issue is cancelled and recorded as its duplicate",
     "duplicateOf": "Duplicate of",
     "unmark": "Not a duplicate",
     "changeOriginal": "Change original"
@@ -524,7 +518,6 @@
     "onIssue": "Waiting on {{identifier}}",
     "notSet": "Not specified",
     "dialogTitle": "{{id}} is blocked — who needs to act?",
-    "dialogHint": "Name who must act and what they need to do. They'll be notified (members in the inbox, digital employees start a run). Optional.",
     "who": "Who",
     "whoPlaceholder": "Pick a member or digital employee",
     "ask": "What to do",
@@ -539,10 +532,8 @@
     "relations": "Relations",
     "createSubIssue": "Create sub-issue",
     "setParent": "Set parent issue…",
-    "setParentHint": "Pick the parent: this issue moves under it",
     "removeParent": "Remove parent issue",
     "addSubIssue": "Add sub-issue…",
-    "addSubIssueHint": "Pick an issue to move under this one",
     "markDuplicate": "Mark as duplicate…",
     "today": "Today",
     "tomorrow": "Tomorrow",
@@ -610,10 +601,8 @@
     "runningReply": {
       "title": "When replying to a running digital employee",
       "steer": "Weave into the current turn",
-      "after_run": "Start after this turn",
-      "hint": "Only sets the default; you can still change it for each comment before sending."
-    },
-    "description": "Composer position and the default way to reply to a running agent. Stored on this device only."
+      "after_run": "Start after this turn"
+    }
   },
   "peek": {
     "panel": "Issue preview",
@@ -622,13 +611,11 @@
     "openFullPage": "Open full page",
     "close": "Close preview",
     "openMode": "Clicking a card or row opens",
-    "openModeHint": "Shift-click opens the other one. Press Space over an issue to preview it.",
     "page": "Full page",
     "peek": "Side peek"
   },
   "createFields": {
     "title": "Fields shown when creating an issue",
-    "hint": "Checked fields stay on the New issue toolbar; unchecked ones live in the \"...\" menu and show up automatically once they hold a value.",
     "field": "Field",
     "manual": "Manual",
     "quick": "Digital employee",

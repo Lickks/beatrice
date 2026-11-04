@@ -184,7 +184,7 @@ export function EmployeeMcpTab({ employee, onSaved }: { employee: TeamEmployee; 
 
   return (
     <section className="flex flex-col gap-3" aria-label={t('tabs.mcp')}>
-      <CapabilityHeader title={t('tabs.mcp')} hint={t('mcp.nextRun')}>
+      <CapabilityHeader title={t('tabs.mcp')}>
         {editable && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

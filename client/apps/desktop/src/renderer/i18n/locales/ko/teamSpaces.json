@@ -48,17 +48,14 @@
   "general": {
     "title": "일반",
     "icon": "아이콘",
-    "iconHint": "아이콘을 클릭해 이모지를 고르거나 1~2자를 입력하거나 이미지를 업로드하세요. 없으면 이름 첫 글자를 씁니다. 왼쪽 위 공간 전환기에 표시됩니다.",
     "name": "이름",
     "description": "설명",
     "descriptionPlaceholder": "이 팀 스페이스는 무엇을 위한 곳인가요?",
     "context": "컨텍스트",
-    "contextHint": "이 팀 스페이스의 모든 디지털 직원에게 실행할 때마다 제공됩니다. 팀 배경, 규칙, 장기 요구 사항을 여기에 적고, 일회성 요구 사항은 이슈에 적으세요.",
+    "contextHint": "이 팀 스페이스의 디지털 직원에게 실행할 때마다 제공됩니다.",
     "contextPlaceholder": "예: Python 서비스를 개발하며, 작업을 넘기기 전에 항상 테스트를 실행합니다.",
     "slug": "URL",
-    "slugHint": "팀 스페이스를 만들 때 설정되며 변경할 수 없습니다.",
     "prefix": "이슈 접두사",
-    "prefixHint": "이슈 번호는 {{prefix}}-1, {{prefix}}-2, …로 표시됩니다.",
     "prefixChange": "접두사 변경…",
     "prefixDialogTitle": "Issue 접두사 변경",
     "prefixDialogDesc": "완료되거나 취소된 Issue를 포함해 모든 Issue의 번호가 바뀝니다.",
@@ -68,24 +65,19 @@
     "saved": "설정을 저장했습니다.",
     "dangerZone": "위험 구역",
     "leaveTitle": "팀 스페이스 나가기",
-    "leaveDesc": "접근 권한을 잃고, 돌아오려면 다시 추가되어야 합니다. 소유한 AI 직원은 보관되고 끝나지 않은 실행은 취소됩니다. 관리자가 복원한 뒤 다른 사람에게 넘길 수 있습니다.",
     "leaveSoleOwner": "유일한 소유자입니다. 나가기 전에 다른 멤버를 소유자로 지정하세요.",
     "leaveButton": "나가기",
     "leaveConfirmTitle": "이 팀 스페이스를 나갈까요?",
     "leaveConfirmDesc": "\"{{name}}\"에 대한 접근 권한을 잃게 됩니다. 여기서 소유한 디지털 직원은 팀 스페이스 owner 또는 admin이 이전할 때까지 계속 실행됩니다.",
     "deleteTitle": "팀 스페이스 삭제",
-    "deleteDesc": "이 팀 스페이스의 모든 이슈, 프로젝트, 디지털 직원 설정, 실행 기록이 영구 삭제됩니다. 되돌릴 수 없습니다. 잠시 참여하지 않으려면 나가기를 선택하세요.",
     "deleteButton": "삭제",
     "deleteConfirmTitle": "이 팀 스페이스를 삭제할까요?",
     "deleteConfirmDesc": "\"{{name}}\"의 모든 내용이 모든 멤버에게서 영구 삭제됩니다.",
     "deleteTypeLabel": "확인하려면 \"{{name}}\"을(를) 입력하세요",
     "details": "스페이스 정보",
-    "descriptionHint": "멤버를 위한 한 줄 소개로 여기에만 표시되고 AI 직원에게는 보내지지 않습니다. AI 직원이 알아야 할 내용은 아래 '컨텍스트'에 쓰세요.",
     "copySlug": "URL 복사",
     "slugCopied": "URL을 복사했습니다",
-    "copyFailed": "복사하지 못했습니다",
-    "detailsDescription": "스페이스 이름, 아이콘, 설명, 컨텍스트, 작업 접두사.",
-    "dangerDescription": "이 스페이스를 나가거나 삭제합니다."
+    "copyFailed": "복사하지 못했습니다"
   },
   "members": {
     "title": "멤버 ({{count}})",
@@ -111,21 +103,13 @@
       "admin": "멤버 및 설정 관리",
       "member": "Issue 생성 및 처리"
     },
-    "addDescription": "기존 Beatrice 사용자를 검색해 이 스페이스에 추가합니다.",
-    "description": "이 스페이스의 모든 구성원과 역할.",
-    "pageDescription": "이 스페이스에 접근할 수 있는 사람과 역할을 관리합니다.",
     "joined": "{{date}}에 참여"
   },
   "labels": {
-    "intro": "이슈와 Skill을 분류하는 라벨입니다. 두 목록은 따로 관리되며, 라벨을 삭제하면 이를 쓰는 모든 항목에서 제거됩니다.",
     "scope": "라벨 유형",
     "scopes": {
       "issue": "이슈 라벨",
       "skill": "Skill 라벨"
-    },
-    "scopeHint": {
-      "issue": "이슈 라벨로, 이슈의 \"라벨\"에서 선택합니다.",
-      "skill": "Skill 라벨로, Skill 상세 페이지에서 선택합니다."
     },
     "search": "라벨 검색",
     "new": "라벨 만들기",
@@ -139,7 +123,6 @@
       "issue": "아직 이슈 라벨이 없습니다.",
       "skill": "아직 Skill 라벨이 없습니다."
     },
-    "emptyHint": "여기서 만들거나, 이슈나 Skill에서 라벨을 고를 때 바로 만들 수 있습니다.",
     "noResults": "일치하는 라벨이 없습니다.",
     "createTitle": "라벨 만들기",
     "editTitle": "라벨 편집",
@@ -167,7 +150,6 @@
     "colorHex": "16진수 색상"
   },
   "properties": {
-    "intro": "이슈에 심각도, 환경 같은 사용자 지정 필드를 추가합니다. 이슈 사이드바와 필터에 표시됩니다.",
     "adminHint": "속성 정의는 소유자와 관리자만 관리할 수 있습니다.",
     "search": "이름으로 필터",
     "showArchived": "보관된 항목 표시",
@@ -181,7 +163,6 @@
     "archive": "보관",
     "restore": "복원",
     "empty": "아직 속성이 없습니다.",
-    "emptyHint": "예: 심각도, 환경.",
     "noResults": "일치하는 속성이 없습니다.",
     "limit": "활성 {{count}}/{{max}}",
     "createTitle": "속성 만들기",
@@ -230,14 +211,11 @@
     "aboutPlaceholder": "예: Go와 Postgres를 쓰는 백엔드 엔지니어. 간결한 PR과 변경사항에 맞춘 테스트를 선호합니다.",
     "tooLong": "프로필이 너무 깁니다(최대 {{max}}자, 현재 {{count}}자).",
     "timezone": "시간대",
-    "timezoneHint": "Team의 웨이크업 시간과 일별 사용량, 새 오토파일럿과 웨이크업의 기본 시간대에 사용됩니다.",
     "timezoneSystem": "시스템 따름({{city}})",
     "failed": "저장하지 못했습니다. 다시 시도하세요.",
     "identity": "이름과 아바타",
-    "identityHint": "팀 스페이스 사람들에게 보이는 정보입니다. 「설정 → 일반」 상단의 프로필 카드와 같습니다.",
     "changeAvatar": "클릭하여 아바타 변경",
-    "section": "프로필",
-    "sectionHint": "이름, 아바타, 소개, 시간대. 변경 사항은 자동으로 저장됩니다."
+    "section": "프로필"
   },
   "member": {
     "breadcrumb": "멤버",
@@ -267,17 +245,11 @@
     "startTitle": "시작 방식",
     "libraryCount_other": "템플릿 {{count}}개",
     "blank": "빈 스페이스",
-    "blankDetail": "빈 팀 스페이스입니다. 디지털 직원, Skill, 프로젝트는 언제든 추가할 수 있고 나중에 템플릿을 설치할 수도 있습니다.",
     "assistant": "팀 어시스턴트",
     "amadeus": {
-      "hint": "하고 싶은 일을 말하면 작업으로 나누어 알맞은 디지털 직원이나 멤버에게 배정합니다.",
       "enable": "Amadeus 활성화"
     },
-    "runtimeShared": "템플릿의 디지털 직원과 Amadeus가 같은 엔진과 모델을 사용합니다. 설치 후 하나씩 바꿀 수 있습니다.",
-    "runtimeTemplateOnly": "이 엔진과 모델은 템플릿의 디지털 직원이 사용합니다. 설치 후 하나씩 바꿀 수 있습니다.",
-    "amadeusLater": "나중에 오른쪽 아래 채팅에서 활성화할 수도 있습니다.",
     "templateContents": "템플릿 구성",
-    "templateContentsHint": "체크를 해제한 항목은 설치하지 않습니다. 설치 후 모두 바꿀 수 있습니다",
     "unnamed": "이름 없는 팀 스페이스",
     "summaryEmployees_other": "디지털 직원 {{count}}명",
     "summaryNoEmployees": "디지털 직원 없음",

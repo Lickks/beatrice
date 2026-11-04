@@ -55,8 +55,7 @@
     "handoffs_other": "{{count}} 步自動交接",
     "usedBy_other": "用於 {{count}} 個項目：{{names}}",
     "usedByDefault_other": "用於 {{count}} 個項目：{{names}}，以及沒有項目的任務",
-    "usedByDefaultNone": "用於沒有項目的任務",
-    "description": "定義專案任務的狀態與自動交接。"
+    "usedByDefaultNone": "用於沒有項目的任務"
   },
   "editor": {
     "createTitle": "新建工作流",
@@ -71,24 +70,20 @@
     "create": "創建",
     "saved": "工作流已保存",
     "created": "工作流已創建",
-    "usedByNote_other": "用於 {{count}} 個項目：{{names}}。修改保存後對這些項目立即生效。",
-    "unusedNote": "暫無項目使用。在項目屬性裡選擇它即可使用。",
+    "usedByNote_other": "用於 {{count}} 個項目：{{names}}",
+    "unusedNote": "暫無項目使用。",
     "duplicate": "複製為新工作流",
     "copyName": "{{name}} 副本",
-    "stepsHint": "拖動調整中間列的順序。「待規劃」和「受阻」可以關閉。新建的狀態會在保存時創建。",
     "reorder": "調整「{{name}}」的順序",
     "cardHandTo": "交給",
     "cardThen": "完成後 → {{status}}",
-    "statusHint": "狀態來自狀態庫。改名和顏色在狀態庫裡改，會同步到所有使用它的工作流。",
-    "statusNewHint": "新狀態，保存時加入狀態庫。",
     "unsaved": "有未保存的修改",
     "notFound": "這個工作流已不存在。",
-    "defaultNote": "Default 是所有未選擇工作流的項目、以及沒有項目的任務使用的看板。",
     "newBadge": "新建",
     "includeStatus": "包含「{{status}}」",
     "stepOffShort": "未啟用",
     "stepOff": "已關閉：這個工作流不使用這個狀態。在左側列表打開開關即可使用。",
-    "noHandoffStep": "這一步不交接：任務進入時負責人不變，也不會啟動運行。",
+    "noHandoffStep": "這一步不交接。",
     "newStepHandoff": "先保存工作流，新狀態保存後就可以設置交接。",
     "newStatus": "新建狀態…",
     "newStatusPlaceholder": "狀態名稱",
@@ -106,20 +101,16 @@
       "employee": "立即開始運行",
       "member": "只改負責人，不會自動運行"
     },
-    "projectLeadHint": "項目負責人是數字員工時，會開始運行。",
     "pickEmployee": "選擇數字員工",
     "pickMember": "選擇成員",
     "instructions": "這一步要做什麼",
     "instructionsPlaceholder": "這一步要做什麼？",
-    "instructionsHint": "作為這次運行的說明發給處理人，和任務描述、評論一起作為上下文。",
     "next": "完成後進入",
     "back": "需要修改時退回",
     "notSet": "不指定",
     "nextDefault": "下一列（{{status}}）",
-    "nextHint": "寫進處理人收到的說明裡，告訴它下一步該把狀態改成什麼。系統不會在運行結束後自動推進狀態。",
     "previewBrief": "預覽數字員工收到的說明",
     "previewTitle": "「{{status}}」這一步的說明",
-    "previewDescription": "任務進入這一步時，處理人的運行會收到這段說明。預覽不需要先保存。",
     "add": "交給…",
     "title": "任務進入「{{status}}」時",
     "saved": "交接已儲存",
@@ -202,8 +193,7 @@
     "unused": "· 未被工作流使用",
     "moveUp": "上移",
     "moveDown": "下移",
-    "reorder": "拖曳排序 {{name}}",
-    "reorderHint": "在分類內拖曳排序，同步用於看板、列表和選單。"
+    "reorder": "拖曳排序 {{name}}"
   },
   "templates": {
     "delivery": {
@@ -246,7 +236,6 @@
   },
   "detail": {
     "followsProject": "（跟隨項目）",
-    "cardTitle": "「{{workflow}}」· 跟隨項目「{{project}}」",
-    "cardHint": "這些欄和交接由項目的工作流程決定。"
+    "cardTitle": "「{{workflow}}」· 跟隨項目「{{project}}」"
   }
 }

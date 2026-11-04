@@ -314,7 +314,6 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
               />
             ) : (
               <div className="flex max-w-3xl flex-col gap-3">
-                <p className="text-13 text-[var(--text-secondary)]">{t('instructions.description')}</p>
                 <InstructionsEditor value={squad.instructions} readOnly={!canManage} resetKey={squad.id}
                   label={t('tabs.instructions')} placeholder={t('instructions.placeholder')}
                   className="min-h-[320px]" onChange={setInstructions} />

@@ -343,10 +343,9 @@ export function SkillsPage() {
         ) : error && skills.length === 0 ? (
           <LoadFailed title={t('loadFailedTitle')} message={skillErrorText(t, error)} onRetry={refresh} />
         ) : empty ? (
-          <EmptyState icon={BookOpenText} title={t('empty.title')} hint={t('empty.body')} action={createButton('sm')} />
+          <EmptyState icon={BookOpenText} title={t('empty.title')} action={createButton('sm')} />
         ) : (
           <>
-            <p className="mb-3 text-13 text-[var(--text-secondary)]">{t('intro')}</p>
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <div className="w-72 max-w-full">
                 <Input size="md" value={q} onChange={setQ} placeholder={t('search')} ariaLabel={t('search')}

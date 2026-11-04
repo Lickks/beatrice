@@ -353,9 +353,7 @@ function WakeupRow({
             </p>
           )}
           {paused && (
-            <p className="text-[var(--warning-fg)]">
-              {paused} · {t('paused.hint')}
-            </p>
+            <p className="text-[var(--warning-fg)]">{paused}</p>
           )}
           <InstructionEditor wakeup={wakeup} onSaved={onChanged} />
           {wakeup.kind === 'event' && !wakeup.condition && (

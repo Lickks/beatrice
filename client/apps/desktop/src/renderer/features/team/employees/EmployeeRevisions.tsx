@@ -56,7 +56,6 @@ export function RevisionsTab({ employeeId, spaceId }: { employeeId: string; spac
     <div className={TAB_BODY}>
       <section className={cn(SETTINGS_CARD_CLASS, 'px-4 py-3.5')} aria-label={t('tabs.history')}>
         <h2 className="text-14 font-medium text-[var(--settings-section-title)]">{t('tabs.history')}</h2>
-        <p className="mt-0.5 text-12 text-[var(--text-secondary)]">{t('revisions.hint')}</p>
         {error && <p className="mt-2 text-13 text-[var(--error-fg)]">{error}</p>}
         {rows === null ? (
           !error && <p className="mt-3 text-13 text-[var(--text-secondary)]">{t('common.loading')}</p>

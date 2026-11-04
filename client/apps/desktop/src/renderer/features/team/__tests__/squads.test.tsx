@@ -165,10 +165,10 @@ describe('SquadsPage', () => {
     expect(screen.queryByRole('columnheader', { name: 'table.creator' })).toBeNull();
   });
 
-  it('shows an explained empty state with a create button when there are no squads', async () => {
+  it('shows an empty state with a create button when there are no squads', async () => {
     serve('member', { '/team/v1/spaces/s1/squads?include_archived=true': [], '/team/v1/spaces/s1/employees?include_archived=true': [] });
     render(<MemoryRouter><SpaceCatalogProvider><SquadsPage /></SpaceCatalogProvider></MemoryRouter>);
-    expect(await screen.findByText('page.emptyHint')).toBeTruthy();
+    expect(await screen.findByText('page.empty')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'page.new' })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'page.new' }));
     expect(await screen.findByRole('dialog')).toBeTruthy();
@@ -185,7 +185,7 @@ describe('SquadsPage', () => {
     });
     render(<MemoryRouter><SpaceCatalogProvider><SquadsPage /></SpaceCatalogProvider></MemoryRouter>);
     expect(await screen.findByText('page.loadFailedTitle', {}, { timeout: 4000 })).toBeTruthy();
-    expect(screen.queryByText('page.emptyHint')).toBeNull();
+    expect(screen.queryByText('page.empty')).toBeNull();
     fail = false;
     fireEvent.click(screen.getByRole('button', { name: 'state.retry' }));
     expect(await screen.findByText('Core')).toBeTruthy();
@@ -331,7 +331,6 @@ describe('SquadDetailPage', () => {
     api.patch.mockResolvedValue({});
     renderIt();
     fireEvent.click(await screen.findByRole('tab', { name: 'tabs.instructions' }));
-    expect(screen.getByText('instructions.description')).toBeTruthy();
     const box = (await screen.findByLabelText('tabs.instructions')) as InstructionsEd;
     // 旧的纯文本指令打开就原样显示，没动过不算有改动，也不存
     await waitFor(() => expect(box.editor.getText()).toBe('old'));

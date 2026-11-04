@@ -71,7 +71,7 @@ export function EmployeeSkillsTab({ spaceId, employeeId, canManage }: {
 
   return (
     <section className="flex flex-col gap-3" aria-label={t('employeeTab.title')}>
-      <CapabilityHeader title={t('employeeTab.title')} hint={t('detail.nextRun')}>
+      <CapabilityHeader title={t('employeeTab.title')}>
         {canManage && (
           <Button size="sm" variant="secondary" compact onClick={() => setAdding(true)}>
             <Plus size={14} />

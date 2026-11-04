@@ -86,7 +86,7 @@ function ContractDialog({ goal, spaceId, onClose }: { goal: TeamGoal; spaceId: s
       <div className="mb-3 flex items-center justify-between gap-3">
         <span>
           <span className="block text-sm">{t('contract.mergeApproval')}</span>
-          <span className="block text-xs text-muted-foreground">{goal.require_plan_confirm ? t('contract.mergeApprovalLocked') : t('contract.mergeApprovalHint')}</span>
+          {goal.require_plan_confirm && <span className="block text-xs text-muted-foreground">{t('contract.mergeApprovalLocked')}</span>}
         </span>
         <Switch checked={mergeApproval} disabled={goal.require_plan_confirm} onCheckedChange={setMergeApproval} aria-label={t('contract.mergeApproval')} />
       </div>

@@ -110,7 +110,6 @@
       "involved": "你的數位員工和小隊還沒有負責的任務",
       "all": "還沒有和你相關的任務"
     },
-    "emptyHint": "新建一個任務，分配給自己或數位員工。",
     "all": "全部"
   },
   "scope": {
@@ -127,8 +126,7 @@
     "total": "共 {{count}} 個任務",
     "empty": "還沒有任務",
     "noMatch": "沒有符合篩選條件的任務。",
-    "count": "共 {{count}} 條",
-    "emptyHint": "分配給成員或數位員工，進展都記在這裡。"
+    "count": "共 {{count}} 條"
   },
   "sort": {
     "label": "排序",
@@ -155,7 +153,6 @@
     "titlePlaceholder": "任務標題",
     "descriptionPlaceholder": "添加描述（支持 Markdown）…",
     "submit": "創建任務",
-    "subtitle": "只有標題必填，其餘屬性可以之後再補。",
     "expand": "展開",
     "collapse": "收起",
     "another": "繼續建立",
@@ -173,7 +170,6 @@
   },
   "quick": {
     "title": "用數位員工建立",
-    "subtitle": "用一段話說清楚要做什麼，數位員工會替你起標題、填屬性。",
     "placeholder": "告訴數位員工要做什麼，例如：「讓小王修一下 Web 專案裡收件匣載入慢的問題」",
     "actor": "由誰建立",
     "pickActor": "選擇數位員工",
@@ -386,7 +382,6 @@
     "willStartMany": "送出後 {{count}} 個數位員工開始工作",
     "noneStart": "送出後不叫醒數位員工",
     "title": "送出後開始工作",
-    "hint": "取消勾選的這次不叫醒",
     "blockedTitle": "不會開始",
     "source": {
       "issue_assignee": "任務負責人",
@@ -434,7 +429,6 @@
     "search": "按編號或標題搜尋任務",
     "duplicates": "重複",
     "markDuplicate": "標為重複",
-    "markDuplicateHint": "選擇原任務：本任務會被取消並記為它的重複",
     "duplicateOf": "重複於",
     "unmark": "不是重複",
     "changeOriginal": "更改原任務"
@@ -519,7 +513,6 @@
     "onIssue": "等任務 {{identifier}}",
     "notSet": "未寫明",
     "dialogTitle": "{{id}} 受阻：在等誰？",
-    "dialogHint": "寫明等誰、要他做什麼，對方會收到通知（成員進收件匣，數位員工會起一次執行）。可不填。",
     "who": "等誰",
     "whoPlaceholder": "選擇成員或數位員工",
     "ask": "要他做什麼",
@@ -534,10 +527,8 @@
     "relations": "關係",
     "createSubIssue": "建立子任務",
     "setParent": "設定父任務…",
-    "setParentHint": "選擇父任務：本任務會移到它下面",
     "removeParent": "移除父任務",
     "addSubIssue": "新增子任務…",
-    "addSubIssueHint": "選擇一個任務，把它移到本任務下面",
     "markDuplicate": "標為重複…",
     "today": "今天",
     "tomorrow": "明天",
@@ -605,10 +596,8 @@
     "runningReply": {
       "title": "回覆正在執行的數位員工時",
       "steer": "織進當前這一輪",
-      "after_run": "這一輪結束後開始",
-      "hint": "只決定預設選項，每條評論發送前仍可單獨修改。"
-    },
-    "description": "評論欄位置，以及回覆正在執行的數位員工時的預設方式。只存在這台電腦上。"
+      "after_run": "這一輪結束後開始"
+    }
   },
   "peek": {
     "panel": "任務預覽",
@@ -617,13 +606,11 @@
     "openFullPage": "開啟完整頁面",
     "close": "關閉預覽",
     "openMode": "點擊卡片或列時開啟",
-    "openModeHint": "按住 Shift 點擊會開啟另一種。滑鼠停在任務上按空白鍵也能預覽。",
     "page": "詳情頁",
     "peek": "懸浮預覽"
   },
   "createFields": {
     "title": "建立任務時顯示的欄位",
-    "hint": "勾選的欄位常駐在新增任務對話框的工具列上；沒勾的收進「⋯」選單，已經有值時會自動顯示。",
     "field": "欄位",
     "manual": "手動建立",
     "quick": "數位員工建立",

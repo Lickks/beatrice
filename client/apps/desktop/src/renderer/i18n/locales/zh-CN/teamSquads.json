@@ -5,7 +5,6 @@
     "scope": "范围",
     "empty": "还没有小队",
     "rowMenu": "{{name}} 的操作",
-    "emptyHint": "小队由一名队长数字员工协调成员，任务分配给小队后由队长决定交给谁。",
     "count_one": "共 {{count}} 个",
     "count_other": "共 {{count}} 个",
     "archivedEmpty": "没有已归档的小队",
@@ -36,14 +35,12 @@
   },
   "create": {
     "title": "创建小队",
-    "description": "创建一个由队长数字员工协调团队的协作小队。",
     "avatar": "选择头像",
     "name": "名称",
     "namePlaceholder": "例如：前端团队",
     "descriptionLabel": "描述",
     "descriptionPlaceholder": "描述这个小队负责什么…",
     "leader": "队长",
-    "leaderHint": "队长接收分配给此小队的所有任务并协调团队。",
     "leaderPlaceholder": "选择一个队长数字员工",
     "noEmployees": "没有可用的数字员工。请先创建一个数字员工。",
     "myEmployees": "我的数字员工",
@@ -51,7 +48,6 @@
     "submit": "创建小队",
     "created": "小队已创建",
     "members": "成员（可选）",
-    "membersHint": "可以一次选多个，建好后也能在详情里增减。",
     "membersPlaceholder": "选择团队空间成员或数字员工",
     "memberFailed": "没能把 {{name}} 加进小队：{{error}}"
   },
@@ -61,7 +57,6 @@
   },
   "addMember": {
     "title": "添加成员",
-    "description": "可选择团队空间成员或数字员工。",
     "search": "搜索成员或数字员工…",
     "members": "成员",
     "employees": "数字员工",
@@ -124,7 +119,6 @@
     "instructions": "指引"
   },
   "instructions": {
-    "description": "队长每次处理分配给此小队的任务时，都会读取这些指引。",
     "placeholder": "例如：始终先编写失败测试。提交应保持小而独立。",
     "unsaved": "有未保存的修改"
   },

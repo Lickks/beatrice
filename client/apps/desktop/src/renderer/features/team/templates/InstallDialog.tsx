@@ -190,7 +190,6 @@ export function InstallDialog({
           ) : (
             <section aria-label={t('install.previewTitle')} className="flex flex-col gap-2">
               <h3 className="text-13 font-medium text-[var(--text-primary)]">{t('install.previewTitle')}</h3>
-              <p className="text-12 text-[var(--text-secondary)]">{t('install.previewHint')}</p>
               <ul className="flex flex-col divide-y divide-[var(--settings-theme-card-border)] rounded-lg border border-[var(--settings-theme-card-border)]">
                 {TEMPLATE_KINDS.flatMap((kind) => items.filter((i) => i.kind === kind)).map((item) => (
                   <ChoiceRow
@@ -218,7 +217,7 @@ export function InstallDialog({
             </section>
           )}
           {sharedUsed && (
-            <FormSection title={t('install.runtimeTitle')} hint={t('install.runtimeHint')}>
+            <FormSection title={t('install.runtimeTitle')}>
               <EngineModelFields
                 engine={shared.engine}
                 model={shared.model}

@@ -364,10 +364,7 @@ export function AutopilotsPage() {
           className="self-start"
         />
         {tab === 'wakeups' ? (
-          <>
-            <p className="text-12 text-muted-foreground">{t('page.wakeupsHint')}</p>
-            <WorkspaceWakeups onTotal={setWakeupCount} />
-          </>
+          <WorkspaceWakeups onTotal={setWakeupCount} />
         ) : loading ? (
           loadError
             ? <LoadFailed message={loadError} onRetry={() => void query.refetch()} />
@@ -376,8 +373,7 @@ export function AutopilotsPage() {
           <div className="flex flex-col items-center px-5 py-12">
             <Zap className="mb-3 h-10 w-10 text-muted-foreground" />
             <p className="text-14">{t('page.emptyTitle')}</p>
-            <p className="mb-6 mt-1 text-12 text-muted-foreground">{t('page.emptyHint')}</p>
-            <TemplateGrid className="max-w-3xl" onPick={(tpl) => setDialog({ template: tpl })} />
+            <TemplateGrid className="mt-6 max-w-3xl" onPick={(tpl) => setDialog({ template: tpl })} />
             <Button variant="cta" size="md" compact className="mt-4" onClick={() => setDialog({ template: null })}>
               <Plus className="h-3.5 w-3.5" />{t('page.startBlank')}
             </Button>

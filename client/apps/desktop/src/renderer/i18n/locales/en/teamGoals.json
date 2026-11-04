@@ -4,8 +4,7 @@
     "new": "New goal",
     "count_one": "{{count}} goal",
     "count_other": "{{count}} goals",
-    "empty": "No goals yet",
-    "emptyHint": "A goal is a result to push toward over time. Give it key results and an owner; the owner plans, splits work into issues and reports progress until it is achieved."
+    "empty": "No goals yet"
   },
   "status": {
     "planning": "Planning",
@@ -44,20 +43,17 @@
   "create": {
     "title": "New goal",
     "titlePlaceholder": "e.g. Module A verification sign-off",
-    "descriptionHint": "Goes into the context of every run under this goal.",
     "addKr": "Add key result",
     "krRow": "Key result {{n}}",
     "krNamePlaceholder": "e.g. Functional coverage",
     "removeKr": "Remove key result",
-    "reviewHint": "The owner is also woken when an issue finishes or gets blocked, and when someone comments.",
     "stallHint": "After this many reviews without key result changes the goal stalls and waits for you.",
     "resultLabel": "Result to achieve",
-    "moreFields": "Other fields (optional, the employee drafts them for you first)",
+    "moreFields": "Other fields (optional)",
     "addCheck": "Add check",
     "removeCheck": "Remove check",
     "doneRequired": "This level needs at least one done condition (a key result or a check).",
-    "doneHintDraft": "You can leave this empty. The employee drafts the done conditions and you review them with the plan.",
-    "doneHintRequired": "At least one: key results track numbers; checks run a command in a project or wait for a person to confirm."
+    "doneHintRequired": "At least one."
   },
   "kr": {
     "name": "Name",
@@ -98,9 +94,8 @@
     "usage": "Spent",
     "usageSummary": "{{runs}} runs · {{tokens}} tokens",
     "noUsage": "Nothing spent yet",
-    "usageHint": "All runs under this goal and its sub-goals.",
     "issues": "Issues",
-    "noIssues": "No issues under this goal yet. Issues the owner creates for it, and their sub-issues, show up here.",
+    "noIssues": "No issues under this goal yet.",
     "subGoals": "Sub-goals",
     "addSubGoal": "New sub-goal",
     "noSubGoals": "No sub-goals",
@@ -111,7 +106,6 @@
   "plan": {
     "title": "Plan drafted by the owner",
     "drafting": "{{name}} is still drafting the plan.",
-    "confirmHint": "After you confirm, the owner starts splitting work into issues.",
     "waitProposer": "Waiting for {{name}} to confirm the plan."
   },
   "tree": {
@@ -123,7 +117,6 @@
     "title": "Progress",
     "comment": "Comment",
     "commentPlaceholder": "Adjust the direction, answer a pending decision…",
-    "commentHint": "Commenting wakes the owner and lifts a stall.",
     "send": "Comment",
     "system": "System",
     "commented": "commented",
@@ -189,7 +182,6 @@
     "timeout": "Timeout (seconds)",
     "timeoutPlaceholder": "Timeout (seconds, default)",
     "command": "Command",
-    "manualHint": "No command. You confirm whether this one is met.",
     "state": {
       "pending": "Not checked",
       "running": "Checking",
@@ -220,21 +212,18 @@
     "save": "Save",
     "created": "Created",
     "scope": "Scope",
-    "scopeHint": "Where this work ends and what it must not touch.",
     "scopeProjects": "Projects involved",
     "scopeProjectsNone": "Any project",
     "constraints": "Constraints",
     "constraintsHint": "Reminder only: added to the employee's context, not enforced by the platform.",
     "protectedPaths": "Protected files",
-    "protectedPathsHint": "If the employee changes these files, the goal pauses and waits for you. Press Enter to add.",
+    "protectedPathsHint": "The goal pauses if these files change.",
     "tokenBudget": "Token budget",
     "tokenBudgetHint": "Pauses when used up; empty = unlimited.",
     "failLimit": "Consecutive failure limit",
     "failLimitHint": "Pauses after this many failures in a row; empty = not judged.",
     "stopWhen": "Stop conditions the employee judges",
-    "stopWhenHint": "The employee judges these itself and stops to ask you.",
     "limitSsh": "Limit SSH hosts",
-    "limitSshHint": "Off = unlimited; on = only the hosts on the list.",
     "sshHosts": "SSH host list",
     "sshHostPlaceholder": "Type a host and press Enter",
     "sshNone": "Empty list: no host can be reached.",
@@ -243,7 +232,6 @@
     "addItemPlaceholder": "Type and press Enter",
     "removeItem": "Remove {{name}}",
     "mergeApproval": "Merges need my approval",
-    "mergeApprovalHint": "When off, the employee's merge requests merge directly.",
     "mergeApprovalLocked": "With \"I confirm the plan\", merges always need your approval.",
     "enforced": "Enforced by the platform",
     "reminder": "Reminder only",

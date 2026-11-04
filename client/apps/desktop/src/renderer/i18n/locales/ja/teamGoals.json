@@ -3,8 +3,7 @@
     "title": "目標",
     "new": "新規目標",
     "count_other": "{{count}} 件の目標",
-    "empty": "目標はまだありません",
-    "emptyHint": "目標は長期的に推し進める成果です。主要な成果と担当者を決めると、担当者が計画を立て、タスクに分け、達成まで定期的に報告します。"
+    "empty": "目標はまだありません"
   },
   "status": {
     "planning": "計画中",
@@ -43,20 +42,17 @@
   "create": {
     "title": "新規目標",
     "titlePlaceholder": "例：モジュール A の検証サインオフ",
-    "descriptionHint": "この目標配下のすべての実行のコンテキストに入ります。",
     "addKr": "主要な成果を追加",
     "krRow": "主要な成果 {{n}}",
     "krNamePlaceholder": "例：機能カバレッジ",
     "removeKr": "主要な成果を削除",
-    "reviewHint": "タスクの完了・ブロック時やコメント時にも担当者が起こされます。",
     "stallHint": "この回数連続で主要な成果が変わらないと停滞し、あなたを待ちます。",
     "resultLabel": "達成したい成果",
-    "moreFields": "その他の項目（空でも可。AI 社員がまず下書きします）",
+    "moreFields": "その他の項目（空でも可）",
     "addCheck": "チェックを追加",
     "removeCheck": "チェックを削除",
     "doneRequired": "このレベルでは完了条件（主要な成果またはチェック）が 1 つ以上必要です。",
-    "doneHintDraft": "空のままでも構いません。AI 社員が完了条件を下書きし、計画と一緒に確認できます。",
-    "doneHintRequired": "1 つ以上必要です。主要な成果は数値で、チェックはプロジェクトでコマンドを実行するか人の確認を待ちます。"
+    "doneHintRequired": "1 つ以上必要です。"
   },
   "kr": {
     "name": "名前",
@@ -97,9 +93,8 @@
     "usage": "使用量",
     "usageSummary": "{{runs}} 回の実行 · {{tokens}} tokens",
     "noUsage": "まだ使用していません",
-    "usageHint": "この目標とサブ目標配下のすべての実行の合計です。",
     "issues": "タスク",
-    "noIssues": "まだタスクはありません。担当者がこの目標のために作成したタスクとそのサブタスクがここに表示されます。",
+    "noIssues": "まだタスクはありません。",
     "subGoals": "サブ目標",
     "addSubGoal": "サブ目標を追加",
     "noSubGoals": "サブ目標はありません",
@@ -110,7 +105,6 @@
   "plan": {
     "title": "担当者が作成した計画",
     "drafting": "{{name}} が計画を作成中です。",
-    "confirmHint": "確認すると担当者がタスクに分けて着手します。",
     "waitProposer": "{{name}} の計画確認待ちです。"
   },
   "tree": {
@@ -122,7 +116,6 @@
     "title": "進捗",
     "comment": "コメント",
     "commentPlaceholder": "方向の調整や判断待ちへの回答…",
-    "commentHint": "コメントすると担当者が起こされ、停滞も解除されます。",
     "send": "コメント",
     "system": "システム",
     "commented": "コメント",
@@ -188,7 +181,6 @@
     "timeout": "タイムアウト（秒）",
     "timeoutPlaceholder": "タイムアウト（秒、既定）",
     "command": "コマンド",
-    "manualHint": "コマンドはありません。達成したかどうかはあなたが確認します。",
     "state": {
       "pending": "未チェック",
       "running": "チェック中",
@@ -219,21 +211,18 @@
     "save": "保存",
     "created": "作成",
     "scope": "範囲",
-    "scopeHint": "どこまでやるか、何には触れないか。",
     "scopeProjects": "対象プロジェクト",
     "scopeProjectsNone": "プロジェクトを限定しない",
     "constraints": "制約",
     "constraintsHint": "リマインドのみ。AI 社員のコンテキストに入りますが、プラットフォームは強制しません。",
     "protectedPaths": "変更禁止ファイル",
-    "protectedPathsHint": "AI 社員がこれらを変更すると目標が一時停止し、あなたを待ちます。Enter で追加。",
+    "protectedPathsHint": "これらが変更されると目標が一時停止します。",
     "tokenBudget": "トークン上限",
     "tokenBudgetHint": "使い切ると一時停止。空 = 無制限。",
     "failLimit": "連続失敗の上限",
     "failLimitHint": "この回数連続で失敗すると一時停止。空 = 判定しない。",
     "stopWhen": "AI 社員が判断する停止条件",
-    "stopWhenHint": "AI 社員が自分で判断し、該当すれば止まってあなたに尋ねます。",
     "limitSsh": "接続できる SSH ホストを限定",
-    "limitSshHint": "オフ = 無制限。オンにするとリストのホストのみ接続できます。",
     "sshHosts": "SSH ホストリスト",
     "sshHostPlaceholder": "ホスト名を入力して Enter",
     "sshNone": "リストが空：どのホストにも接続できません。",
@@ -242,7 +231,6 @@
     "addItemPlaceholder": "入力して Enter",
     "removeItem": "{{name}} を削除",
     "mergeApproval": "マージは私の承認が必要",
-    "mergeApprovalHint": "オフにすると AI 社員のマージリクエストはそのままマージされます。",
     "mergeApprovalLocked": "「計画は私が確認」のレベルでは、マージは必ず承認が必要です。",
     "enforced": "プラットフォームが強制",
     "reminder": "リマインドのみ",

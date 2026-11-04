@@ -1,9 +1,6 @@
 {
   "loading": "載入中…",
   "cancel": "取消",
-  "settings": {
-    "description": "把本團隊空間調好的數位員工、Skill、小隊、專案、自動化和目標發布成模板，全公司的團隊空間都能裝上，裝的時候可以挑著裝、接上已有的。裝模板不會動來源團隊空間。"
-  },
   "kinds": {
     "employee": "數位員工",
     "skill": "Skill",
@@ -27,10 +24,8 @@
   },
   "publish": {
     "section": "發布模板",
-    "sectionHint": "選出本團隊空間裡要分享的東西，發布到全公司模板庫。發布的是此刻的快照，之後這裡再改不影響模板。",
     "open": "發布為模板",
     "title": "發布團隊模板",
-    "hint": "勾選要放進模板的東西，填好名稱和描述。",
     "name": "名稱",
     "namePlaceholder": "例如：晶片驗證小組",
     "description": "描述",
@@ -50,7 +45,7 @@
     "submit": "發布",
     "done": "已發布「{{name}}」",
     "versionTitle": "發布「{{name}}」的新版本",
-    "versionHint": "按本空間現在的樣子重新勾選，發布後版本號加 1。已經裝過的團隊空間不受影響，會看到「有新版本」。",
+    "versionHint": "發布後版本號加 1。",
     "versionSubmit": "發布新版本",
     "versionDone": "已發布「{{name}}」第 {{version}} 版"
   },
@@ -62,7 +57,6 @@
     "withdrawTitle": "撤回「{{name}}」？",
     "withdrawDesc": "撤回後它從模板庫消失，別人不能再安裝；已經裝好的不受影響。",
     "withdrawn": "已撤回「{{name}}」",
-    "description": "全公司發佈的範本，點開看裡面有什麼。擁有者 / 管理員可以安裝到目前的團隊空間。",
     "search": "搜尋範本、描述或發佈人",
     "noMatch": "沒有符合的範本",
     "newVersion": "發布新版本"
@@ -72,7 +66,6 @@
     "pickTitle": "從模板安裝",
     "pick": "選這個",
     "previewTitle": "要裝的東西",
-    "previewHint": "每一項可以新建、用本空間已有的，或者不裝。某項不裝時，離不開它的項會一起不裝。",
     "conflict": "已有同名",
     "renameLabel": "「{{name}}」改名為",
     "problem": {
@@ -81,7 +74,6 @@
       "duplicate": "和本次要建的另一項重名"
     },
     "runtimeTitle": "執行",
-    "runtimeHint": "新建的數位員工預設用這一套，個別員工可以單獨設置；裝好後也能逐個改。",
     "fixNames": "先把標紅的名稱改好",
     "back": "換一個模板",
     "submit": "安裝",
@@ -129,13 +121,11 @@
     "paused": "裝好後先暫停",
     "assignee": "交給",
     "owner": "負責人",
-    "installHint": "裝的時候可以逐項選新建、用已有的或不裝。",
     "memberHint": "擁有者 / 管理員可以把它安裝到本團隊空間。",
     "include": "裝「{{name}}」"
   },
   "installs": {
     "title": "本空間裝過的模板",
-    "description": "每次安裝一行，劃掉的是已經刪掉或歸檔的。撤銷只刪這次裝進來、還沒被用起來的東西。",
     "empty": "還沒有從模板裝過東西。",
     "version": "第 {{version}} 版",
     "undoneBadge": "已撤銷",

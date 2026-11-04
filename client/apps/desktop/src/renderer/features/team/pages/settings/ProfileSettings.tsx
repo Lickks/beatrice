@@ -86,12 +86,11 @@ export function ProfileSettings() {
   };
   return (
     <SettingsTab>
-      <SettingsSection title={t('profile.section')} description={t('profile.sectionHint')} action={<SettingsSaveState status={saving.status} />}>
+      <SettingsSection title={t('profile.section')} action={<SettingsSaveState status={saving.status} />}>
         <div className={SETTINGS_CARD_CLASS}>
           <div data-settings-anchor="identity" className="grid items-center gap-2 px-4 py-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-6">
             <div className="min-w-0">
               <div className={SETTINGS_ROW_LABEL_CLASS}>{t('profile.identity')}</div>
-              <p className={cn(SETTINGS_ROW_HINT_CLASS, 'mt-1')}>{t('profile.identityHint')}</p>
             </div>
             <div className="flex min-w-0 items-center gap-3">
               <AvatarControl kind="member" size="xl" value={user?.avatar ?? ''} name={name} ariaLabel={t('profile.changeAvatar')}
@@ -123,7 +122,6 @@ export function ProfileSettings() {
           <div data-settings-anchor="timezone" className="grid items-start gap-2 px-4 py-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-6">
             <div className="min-w-0 sm:pt-2">
               <div className={SETTINGS_ROW_LABEL_CLASS}>{t('profile.timezone')}</div>
-              <p className={cn(SETTINGS_ROW_HINT_CLASS, 'mt-1')}>{t('profile.timezoneHint')}</p>
             </div>
             <div className="min-w-0">
               <OptionsPicker ariaLabel={t('profile.timezone')} width="w-80" align="end" selected={[tz]}

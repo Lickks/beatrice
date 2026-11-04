@@ -88,11 +88,10 @@ export function TemplatesSettings() {
   };
 
   return (
-    <SettingsTab description={t('settings.description')}>
+    <SettingsTab>
       {canManage && (
         <SettingsSection
           title={t('publish.section')}
-          description={t('publish.sectionHint')}
           action={
             <Button size="sm" variant="cta" onClick={() => setPublishOpen(true)}>
               <Upload size={13} aria-hidden />
@@ -104,7 +103,6 @@ export function TemplatesSettings() {
 
       <SettingsSection
         title={t('library.title')}
-        description={t('library.description')}
         action={
           templates.length > 5 && (
             <div className="relative w-56">
@@ -143,7 +141,7 @@ export function TemplatesSettings() {
       <TemplateDrawer
         template={viewing}
         onClose={() => setViewing(null)}
-        hint={canManage ? t('detail.installHint') : t('detail.memberHint')}
+        hint={canManage ? undefined : t('detail.memberHint')}
         actions={
           viewing && (
             <>
@@ -241,7 +239,7 @@ function InstallsSection({ spaceId, canManage, onView }: { spaceId: string; canM
   };
 
   return (
-    <SettingsSection title={t('installs.title')} description={t('installs.description')}>
+    <SettingsSection title={t('installs.title')}>
       {loadError ? (
         <LoadFailed onRetry={refresh} />
       ) : loading ? (

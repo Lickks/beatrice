@@ -5,7 +5,6 @@
     "scope": "範囲",
     "empty": "スクワッドはまだありません",
     "rowMenu": "{{name}} の操作",
-    "emptyHint": "スクワッドにはメンバーをまとめるリーダーのデジタル社員がいます。タスクをスクワッドに割り当てると、リーダーが担当者を決めます。",
     "count_one": "{{count}} スクワッド",
     "count_other": "{{count}} スクワッド",
     "archivedEmpty": "アーカイブ済みのスクワッドはありません",
@@ -36,14 +35,12 @@
   },
   "create": {
     "title": "スクワッドを作成",
-    "description": "リーダーのデジタル社員がチームをまとめる協働スクワッドを作成します。",
     "avatar": "アバターを選択",
     "name": "名前",
     "namePlaceholder": "例: フロントエンドチーム",
     "descriptionLabel": "説明",
     "descriptionPlaceholder": "このスクワッドの役割を説明してください…",
     "leader": "リーダー",
-    "leaderHint": "リーダーはこのスクワッドに割り当てられたすべてのタスクを受け取り、チームをまとめます。",
     "leaderPlaceholder": "リーダーのデジタル社員を選択",
     "noEmployees": "利用できるデジタル社員がいません。先に作成してください。",
     "myEmployees": "自分のデジタル社員",
@@ -51,7 +48,6 @@
     "submit": "スクワッドを作成",
     "created": "スクワッドを作成しました",
     "members": "メンバー（任意）",
-    "membersHint": "複数まとめて選択できます。作成後も詳細ページで変更できます。",
     "membersPlaceholder": "チームスペースのメンバーまたはデジタル社員を選択",
     "memberFailed": "{{name}} をスクワッドに追加できませんでした: {{error}}"
   },
@@ -61,7 +57,6 @@
   },
   "addMember": {
     "title": "メンバーを追加",
-    "description": "チームスペースのメンバーまたはデジタル社員を選択してください。",
     "search": "メンバーまたはデジタル社員を検索…",
     "members": "メンバー",
     "employees": "デジタル社員",
@@ -124,7 +119,6 @@
     "instructions": "指示"
   },
   "instructions": {
-    "description": "リーダーは、このスクワッドに割り当てられたタスクを処理するたびに、この指示を読みます。",
     "placeholder": "例: 必ず失敗するテストを先に書く。コミットは小さく分割する。",
     "unsaved": "未保存の変更があります"
   },

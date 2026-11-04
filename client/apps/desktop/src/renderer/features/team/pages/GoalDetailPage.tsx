@@ -273,7 +273,6 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
         ) : (
           <p className="text-sm text-[var(--text-secondary)]">{t('detail.noUsage')}</p>
         )}
-        <p className="mt-1 text-xs text-[var(--text-tertiary)]">{t('detail.usageHint')}</p>
       </Card>
     </div>
   );
@@ -337,7 +336,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
                   {t('action.confirmPlan')}
                 </Button>
               )}
-              <span className="text-xs text-[var(--text-secondary)]">{can.confirmPlan ? t('plan.confirmHint') : t('plan.waitProposer', { name: goal.proposer_name })}</span>
+              {!can.confirmPlan && <span className="text-xs text-[var(--text-secondary)]">{t('plan.waitProposer', { name: goal.proposer_name })}</span>}
             </div>
           </Card>
         )}
@@ -413,8 +412,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
           </ol>
           <div ref={commentRef} className="mt-4">
             <Textarea value={comment} onChange={setComment} rows={3} aria-label={t('timeline.comment')} placeholder={t('timeline.commentPlaceholder')} />
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <span className="text-xs text-[var(--text-secondary)]">{t('timeline.commentHint')}</span>
+            <div className="mt-2 flex items-center justify-end gap-2">
               <Button
                 variant="primary"
                 size="sm"

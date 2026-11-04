@@ -112,7 +112,7 @@ export function PullRequestsSection({ issueId, identifier }: { issueId: string; 
         onToggle={() => setOpen((v) => !v)}
         actions={
           <>
-            <LinkPopover base={base} identifier={identifier} onLinked={setData} />
+            <LinkPopover base={base} onLinked={setData} />
             <SectionMenu autoComplete={data?.auto_complete} onToggle={setDisabled} />
           </>
         }
@@ -198,11 +198,9 @@ function PullRequestRow({
 
 function LinkPopover({
   base,
-  identifier,
   onLinked,
 }: {
   base: string;
-  identifier: string;
   onLinked: (data: IssuePullRequests) => void;
 }) {
   const { t } = useTranslation('teamVcs');
@@ -264,12 +262,10 @@ function LinkPopover({
             }}
             className="h-8 w-full rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 text-sm"
           />
-          {error ? (
+          {error && (
             <p role="alert" className="text-xs text-[var(--error-fg)]">
               {error}
             </p>
-          ) : (
-            <p className="text-xs text-[var(--text-tertiary)]">{t('pr.linkHint', { identifier })}</p>
           )}
           <div className="flex justify-end">
             <button

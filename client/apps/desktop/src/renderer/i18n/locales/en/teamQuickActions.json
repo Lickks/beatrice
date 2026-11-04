@@ -1,12 +1,10 @@
 {
   "page": {
     "title": "Quick actions",
-    "description": "Save a frequent request — who should do it and what to ask — and reuse it on any issue from the sidebar or with / in the comment box.",
     "search": "Search quick actions",
     "new": "New quick action",
     "noResults": "No matching quick actions.",
-    "emptyTitle": "No quick actions yet",
-    "emptyHint": "Create one for requests you make often, such as a code review or a progress summary."
+    "emptyTitle": "No quick actions yet"
   },
   "table": {
     "name": "Name",
@@ -37,22 +35,19 @@
   "dialog": {
     "createTitle": "New quick action",
     "editTitle": "Edit quick action",
-    "description": "The prompt is posted as a comment exactly as written. Using it never changes the issue's assignee or status.",
     "name": "Name",
     "namePlaceholder": "e.g. Code review",
     "descriptionLabel": "Description (optional)",
     "descriptionPlaceholder": "What this action is for",
     "visibility": "Visible to",
-    "visibilityHint": "Team actions appear for every member of the team space.",
     "visibilityMemberHint": "Only owners and admins can create team actions.",
     "executor": "Executor",
     "executorPublicHint": "Team actions need an employee every member can invoke (for a squad, its leader).",
     "target": "Target",
     "targetPlaceholder": "Choose…",
     "noTargets": "No eligible targets",
-    "noneHint": "Posts the prompt as a plain comment without mentioning anyone — handy for checklists and canned replies.",
     "prompt": "Prompt",
-    "promptHint": "Sent verbatim. The employee already sees the issue, so there's no need to repeat it. Variables and @mentions aren't supported.",
+    "promptHint": "Variables and @mentions aren't supported.",
     "promptPlaceholder": "Please review the changes on this issue, check for bugs or missing tests, and reply here with what you find.",
     "templateToken": "Remove {{token}} — template variables aren't supported.",
     "create": "Create"

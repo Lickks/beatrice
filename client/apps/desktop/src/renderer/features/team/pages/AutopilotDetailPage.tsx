@@ -678,7 +678,6 @@ export function AutopilotDetailPage() {
         )}
 
         <Section title={t('access.title')}>
-          <p className="text-13 text-muted-foreground">{t('access.description')}</p>
           {ap.collaborators.length === 0 && <p className="text-13 text-muted-foreground">{t('access.empty')}</p>}
           <ul className="flex flex-col gap-1">
             {ap.collaborators.map((c) => (
@@ -708,13 +707,11 @@ export function AutopilotDetailPage() {
                 </Button>
               } />
           )}
-          <p className="text-12 text-muted-foreground">{t('access.ownerNote')}</p>
         </Section>
 
         {canWrite && (
           <Section title={t('detail.danger')} danger>
-            <div className="flex items-center gap-3">
-              <p className="flex-1 text-13 text-muted-foreground">{t('detail.deleteHint')}</p>
+            <div>
               <Button size="sm" variant="secondary" tone="danger-surface" onClick={() => void remove()}>{t('detail.delete')}</Button>
             </div>
           </Section>

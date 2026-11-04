@@ -174,7 +174,6 @@ function TriggerPreview({
                 </label>
               );
             })}
-            <div className="px-2 pb-1 pt-1 text-xs text-[var(--text-tertiary)]">{t('preview.hint')}</div>
           </PopoverContent>
         </Popover>
       )}

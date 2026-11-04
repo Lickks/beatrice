@@ -98,7 +98,7 @@ export function AddSquadMemberDialog({
           style={WINDOW_NO_DRAG_STYLE}
           aria-describedby={undefined}
         >
-          <DialogHeader title={t('addMember.title')} subtitle={t('addMember.description')} />
+          <DialogHeader title={t('addMember.title')} />
           <div className="flex flex-col gap-3 px-6 pb-5 pt-2">
             <Input value={q} onChange={setQ} placeholder={t('addMember.search')} ariaLabel={t('addMember.search')} autoFocus />
             <div className="max-h-64 overflow-auto rounded-lg border border-[var(--border-default)] p-1">

@@ -114,8 +114,7 @@
   "paused": {
     "max_fires": "{{count}}회 트리거되어 한도에서 일시 중지되었습니다",
     "loop": "일시 중지됨: 다른 웨이크업과 반복적으로 서로를 깨웁니다",
-    "rate": "일시 중지됨: 1시간에 12회를 초과해 트리거되었습니다",
-    "hint": "다시 켜면 재개되고 횟수가 초기화됩니다."
+    "rate": "일시 중지됨: 1시간에 12회를 초과해 트리거되었습니다"
   },
   "detail": {
     "fires": "{{count}}회 트리거됨",
@@ -188,7 +187,6 @@
     "until_future": "종료일은 오늘 이후여야 합니다.",
     "shortcut": "Ctrl/⌘ + Enter로 생성",
     "pick_issue": "웨이크업을 추가할 이슈 선택",
-    "pick_issue_hint": "웨이크업은 해당 이슈에 속하며 이슈가 끝나면 중지됩니다.",
     "group_linked": "연결",
     "cond_field": "이슈 필드가 특정 값이 될 때",
     "cond_children": "하위 이슈 완료",
@@ -221,7 +219,7 @@
     "other_in_review": "검토 단계 진입",
     "missing_value": "값을 선택하세요.",
     "missing_issue": "이슈를 선택하세요.",
-    "assignee_comment_hint": "{{name}}은(는) 담당자이며 멤버가 댓글을 남기면 이미 실행됩니다. 이 규칙은 그 실행에 합쳐질 뿐 별도로 실행되지 않으며, 지시를 추가하려는 경우에만 필요합니다."
+    "assignee_comment_hint": "{{name}}은(는) 담당자라 댓글이 달리면 이미 실행됩니다."
   },
   "system": {
     "badge": "시스템",
@@ -233,8 +231,8 @@
     "turned_off": "이 이슈에서 꺼짐",
     "progress": "{{done}}/{{total}} 종료",
     "source": "시스템 규칙 · 하위 이슈가 있으면 자동 적용",
-    "default_on": "이 팀 스페이스에서 기본으로 켜져 있습니다. 설정 → 웨이크업에서 변경할 수 있습니다.",
-    "default_off": "이 팀 스페이스에서 기본으로 꺼져 있습니다. 설정 → 웨이크업에서 변경할 수 있습니다.",
+    "default_on": "이 팀 스페이스에서 기본으로 켜짐",
+    "default_off": "이 팀 스페이스에서 기본으로 꺼짐",
     "instruction": "깨워졌을 때 할 일",
     "instruction_edit": "지시 편집",
     "instruction_default": "이 이슈에는 설정되지 않았으며 기본 지시를 사용합니다:",
@@ -291,16 +289,14 @@
   },
   "settings": {
     "title": "웨이크업",
-    "description": "플랫폼 웨이크업 규칙의 기본값입니다. 개별 이슈에서 변경한 설정은 그대로 유지됩니다.",
     "child_done": "하위 이슈가 끝날 때 담당자 깨우기",
-    "child_done_hint": "하위 이슈의 한 단계(또는 전부)가 끝나면 상위 이슈의 디지털 직원 담당자에게 실행이 생성됩니다. 담당자가 멤버이면 받은편지함 알림이 전송됩니다.",
     "instruction": "기본 지시",
     "instruction_placeholder": "비워 두면 내장 지시를 사용합니다",
     "save": "저장",
     "save_error": "웨이크업 설정을 저장하지 못했습니다.",
     "cancel": "취소",
     "enabled": "사용",
-    "instruction_hint": "담당자를 깨울 때 함께 보내는 기본 지시. 비워 두면 내장 지시를 사용합니다. 작업별로 바꾼 값은 영향받지 않습니다."
+    "instruction_hint": "비워 두면 내장 지시를 사용합니다."
   },
   "wait": {
     "reply_from": "{{name}}의 답글 대기 중",

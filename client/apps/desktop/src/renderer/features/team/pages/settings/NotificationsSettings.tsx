@@ -60,7 +60,7 @@ export function NotificationsSettings() {
 
   return (
     <SettingsTab>
-      <SettingsSection title={t('settings.title')} description={t('settings.description')}>
+      <SettingsSection title={t('settings.title')}>
         {loadFailed && <LoadFailed className="p-4" message={query.error?.message} onRetry={load} />}
         <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
           {NOTIFICATION_GROUPS.map((key) => (
@@ -79,7 +79,7 @@ export function NotificationsSettings() {
           ))}
         </div>
       </SettingsSection>
-      <SettingsSection title={t('settings.system.title')} description={t('settings.system.description')}>
+      <SettingsSection title={t('settings.system.title')}>
         <div className={SETTINGS_CARD_CLASS}>
           <div className="flex items-center gap-4 px-4 py-3">
             <div className="min-w-0 flex-1 text-13 font-medium">{t('settings.system.label')}</div>

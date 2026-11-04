@@ -362,7 +362,6 @@ describe('EmployeeDetailPage · work tab and starters preview', () => {
     at('/team/s1/employees/e1?tab=settings&focus=starters');
     const preview = await screen.findByRole('group', { name: 'form.startersPreview' });
     expect(within(preview).getByText('starters.capabilities.label')).toBeTruthy();
-    expect(within(preview).getByText('form.startersPreviewDefaults')).toBeTruthy();
     // 预览只能看，不能点
     expect(within(preview).queryByRole('button')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /form.starterAdd/ }));
@@ -370,6 +369,5 @@ describe('EmployeeDetailPage · work tab and starters preview', () => {
     expect(within(preview).getByText('starters.capabilities.label')).toBeTruthy(); // 只写了标题还不算
     fireEvent.change(screen.getByLabelText('form.starterPrompt'), { target: { value: 'Review the open PR' } });
     expect(within(preview).getByText('Review PR')).toBeTruthy();
-    expect(within(preview).queryByText('form.startersPreviewDefaults')).toBeNull();
   });
 });

@@ -364,11 +364,13 @@ export function WorkflowEditor({
           <Input ariaLabel={t('editor.description')} value={draft.description} maxLength={256} disabled={!canEdit}
             size="md" placeholder={canEdit ? t('editor.descriptionPlaceholder') : ''}
             onChange={(description) => setDraft((d) => ({ ...d, description }))} />
-          <p className="text-12 text-muted-foreground">
-            {isDefault ? t('editor.defaultNote') : usedBy.length
-              ? t('editor.usedByNote', { count: usedBy.length, names: usedBy.map((p) => p.title).join(t('listSeparator')) })
-              : t('editor.unusedNote')}
-          </p>
+          {!isDefault && (
+            <p className="text-12 text-muted-foreground">
+              {usedBy.length
+                ? t('editor.usedByNote', { count: usedBy.length, names: usedBy.map((p) => p.title).join(t('listSeparator')) })
+                : t('editor.unusedNote')}
+            </p>
+          )}
         </div>
         {canEdit && (
           <div className="flex shrink-0 items-center gap-2">
@@ -444,7 +446,6 @@ export function WorkflowEditor({
               )}
             </div>
           )}
-          <p className="mt-2.5 text-12 text-muted-foreground">{t('editor.stepsHint')}</p>
         </div>
 
         <StepDetail
@@ -572,7 +573,6 @@ function StepDetail({
         )}
       </header>
       <div className="flex flex-col gap-5 p-5">
-        <p className="text-12 text-muted-foreground">{key ? t('editor.statusHint') : t('editor.statusNewHint')}</p>
         <div className="flex flex-col gap-2">
           <p className="text-12 font-medium">{t('editor.onEnter')}</p>
           {off ? (
@@ -655,9 +655,6 @@ export function HandoffFields({
                     onPatch({ handler: id ? { type: type as StepHandler['type'], id } : { type: type as StepHandler['type'] } });
                   }}
                 />
-                {h.handler.type === 'project_lead' && (
-                  <p className="mt-1.5 text-12 text-muted-foreground">{t('handoff.projectLeadHint')}</p>
-                )}
               </div>
             )}
           </div>
@@ -669,7 +666,6 @@ export function HandoffFields({
             <span className="text-12 font-medium">{t('handoff.instructions')}</span>
             <Textarea rows={4} maxLength={8000} disabled={!canEdit} value={h.instructions}
               placeholder={t('handoff.instructionsPlaceholder')} onChange={(instructions) => onPatch({ instructions })} />
-            <span className="text-12 text-muted-foreground">{t('handoff.instructionsHint')}</span>
           </label>
           <div className="grid gap-3 sm:grid-cols-2">
             {(['next', 'back'] as const).map((kind) => {
@@ -687,14 +683,13 @@ export function HandoffFields({
               );
             })}
           </div>
-          <p className="text-12 text-muted-foreground">
-            {t('handoff.nextHint')}
-            {onPreview && (
-              <button type="button" onClick={onPreview} className="ml-1 underline-offset-2 hover:underline">
+          {onPreview && (
+            <p className="text-12 text-muted-foreground">
+              <button type="button" onClick={onPreview} className="underline-offset-2 hover:underline">
                 {t('handoff.previewBrief')}
               </button>
-            )}
-          </p>
+            </p>
+          )}
         </>
       )}
     </>
@@ -741,8 +736,7 @@ export function BriefDialog({
   }, [workflowId, projectId, step, t]);
   return (
     <Modal open onOpenChange={(open) => !open && onClose()} width={640}
-      title={t('handoff.previewTitle', { status: nameOf(step.status_key) })}
-      description={t('handoff.previewDescription')}>
+      title={t('handoff.previewTitle', { status: nameOf(step.status_key) })}>
       <BriefBlock brief={brief} />
       <div className="flex justify-end">
         <Button variant="secondary" onClick={onClose}>{t('common.close')}</Button>

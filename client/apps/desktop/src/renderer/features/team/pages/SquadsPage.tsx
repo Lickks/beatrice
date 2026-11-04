@@ -183,7 +183,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
       actions={!none && newButton('md')}
     >
       {none ? (
-        <EmptyState icon={Users} title={t('page.empty')} hint={t('page.emptyHint')} action={newButton('sm')} />
+        <EmptyState icon={Users} title={t('page.empty')} action={newButton('sm')} />
       ) : (
         <div className="flex flex-col gap-3 px-6 py-4">
           <div className="flex flex-wrap items-center gap-2">

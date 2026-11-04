@@ -278,10 +278,9 @@ export function RunsDialog({
               </li>
             ))}
           </ol>
-          <p className="text-[11px] text-[var(--text-tertiary)]">
-            {t('noteEstimate')}
-            {unpriced.length > 0 && ` ${t('noteUnmapped', { models: unpriced.join(', ') })}`}
-          </p>
+          {unpriced.length > 0 && (
+            <p className="text-[11px] text-[var(--text-tertiary)]">{t('noteUnmapped', { models: unpriced.join(', ') })}</p>
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

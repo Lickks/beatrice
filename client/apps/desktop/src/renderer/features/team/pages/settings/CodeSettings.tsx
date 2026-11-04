@@ -194,7 +194,7 @@ export function CodeSettings() {
 
   return (
     <SettingsTab>
-      <SettingsSection title={t('code.hostingTitle')} description={t('code.hostingDesc')}>
+      <SettingsSection title={t('code.hostingTitle')}>
         {connections.length > 0 && (
           <ul className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
             {connections.map((conn) => (
@@ -270,16 +270,12 @@ export function CodeSettings() {
             </div>
           </div>
         )}
-        <p className="text-12 text-muted-foreground">{t('code.agentCredentials')}</p>
       </SettingsSection>
 
-      <SettingsSection title={t('code.linkingTitle')} description={t('code.linkingDesc')}>
+      <SettingsSection title={t('code.linkingTitle')}>
         <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
           <div className="flex items-center gap-4 px-4 py-3">
-            <div className="min-w-0 flex-1">
-              <div className="text-13 font-medium">{t('code.prSidebar')}</div>
-              <div className="mt-0.5 text-12 text-muted-foreground">{t('code.prSidebarDesc')}</div>
-            </div>
+            <div className="min-w-0 flex-1 text-13 font-medium">{t('code.prSidebar')}</div>
             <Switch
               checked={settings.vcs_pr_sidebar !== false}
               disabled={!canManage || busy !== null}
@@ -297,7 +293,6 @@ export function CodeSettings() {
                   </span>
                 )}
               </div>
-              <div className="mt-0.5 text-12 text-muted-foreground">{t('code.autoLinkDesc')}</div>
             </div>
             <Switch
               checked={settings.vcs_auto_link !== false}
@@ -319,10 +314,7 @@ export function CodeSettings() {
             />
           </div>
           <div className="flex items-center gap-4 px-4 py-3">
-            <div className="min-w-0 flex-1">
-              <div className="text-13 font-medium">{t('code.mergeStatus')}</div>
-              <div className="mt-0.5 text-12 text-muted-foreground">{t('code.mergeStatusDesc')}</div>
-            </div>
+            <div className="min-w-0 flex-1 text-13 font-medium">{t('code.mergeStatus')}</div>
             <SelectField
               className="w-44"
               ariaLabel={t('code.mergeStatus')}

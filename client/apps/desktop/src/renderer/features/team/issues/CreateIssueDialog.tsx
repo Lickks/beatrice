@@ -673,7 +673,6 @@ export function CreateIssueDialog({
           {drop.isDragOver && <FileDropOverlay />}
           <DialogHeader
             title={agent ? t('quick.title') : t('create.title')}
-            subtitle={agent ? t('quick.subtitle') : t('create.subtitle')}
             extra={
               <TeamTip text={expanded ? t('create.collapse') : t('create.expand')}>
                 <button

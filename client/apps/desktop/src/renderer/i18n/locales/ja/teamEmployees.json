@@ -3,7 +3,6 @@
   "new": "デジタル社員を作成",
   "search": "デジタル社員を検索",
   "archived": "アーカイブ済み",
-  "empty": "作成すると、タスクの割り当て、@メンション、チャットができるようになります。",
   "noMatches": {
     "title": "一致する項目はありません",
     "archivedQuery": "「{{query}}」に一致するアーカイブ済みデジタル社員はいません。",
@@ -56,12 +55,8 @@
     "private": "自分のみ",
     "members": "指定メンバー",
     "space": "チームスペース全体",
-    "privateHint": "オーナーだけが作業させられます。",
-    "membersHint": "オーナーと選んだメンバーが作業させられます。",
-    "spaceHint": "チームスペースの全員が作業させられます。",
     "noMembers": "このチームスペースにはまだ他のメンバーがいません。",
-    "ownerOnly": "アクセス権を変更できるのはオーナーだけです。",
-    "sectionHint": "誰がこの社員に作業させ、接続された機能を使えるかを決めます。"
+    "ownerOnly": "アクセス権を変更できるのはオーナーだけです。"
   },
   "actions": {
     "more": "その他の操作",
@@ -144,10 +139,9 @@
     "description": "説明",
     "descriptionHint": "チームメンバーにのみ表示され、モデルには送信されません。",
     "instructions": "指示",
-    "instructionsHint": "実行のたびに渡されます。担当すること・しないこと、作業を受けたら最初に確認すること、変更してよい範囲、納品方法、確認を求めるタイミングを書きます。",
     "instructionsPlaceholder": "フロントエンドのマージリクエストをレビューします…",
     "starters": "会話のきっかけ",
-    "startersHint": "最大 3 件。誰かがこの社員とチャットを始めるときに入力欄の上に表示されます。選んでも入力欄に反映されるだけで、送信はされません。",
+    "startersHint": "最大 3 件。",
     "starterLabel": "短いタイトル",
     "starterPrompt": "プロンプト全文",
     "starterAdd": "きっかけを追加",
@@ -160,20 +154,15 @@
     "concurrency": "同時実行の上限",
     "descriptionPlaceholder": "何を担当しますか？",
     "sectionIdentity": "基本情報",
-    "sectionIdentityHint": "わかりやすい名前と、一文でわかる役割を設定します。",
     "sectionBehavior": "動作と機能",
-    "sectionBehaviorHint": "どのように作業するか、ほかの人がどこから会話を始めるかを設定します。",
     "sectionRuntime": "実行環境",
-    "modelHint": "Solo の新規タスクと同じモデルカタログです。",
     "modelLoadFailed": "モデルカタログを読み込めませんでした。しばらくしてから再試行してください。",
     "skills": "Skill",
-    "skillsHint": "チームスペースの Skill から必要なものを選びます。作成後「機能 → Skills」で変更できます。",
     "skillsEmpty": "チームスペースにまだ Skill がありません。作成後「機能 → Skills」で追加できます。",
     "skillSearch": "skill を検索…",
     "skillNoMatch": "一致する skill はありません。",
     "nameTaken": "このチームスペースには「{{name}}」というデジタル社員がすでにいます。別の名前にしてください。",
-    "startersPreview": "新しいチャットのプレビュー",
-    "startersPreviewDefaults": "これは組み込みの初期候補です。上で 1 件追加すると、セット全体が作成した内容に置き換わります。"
+    "startersPreview": "新しいチャットのプレビュー"
   },
   "tabs": {
     "overview": "概要",
@@ -218,7 +207,7 @@
     "quick_create": "クイック作成"
   },
   "env": {
-    "hint": "実行時に注入されます。このデジタル社員に発行された認証情報をここに設定します。この社員自身の GitLab アカウントでクローン、ブランチのプッシュ、マージリクエストの作成を行えるようにするには、GITLAB_TOKEN（アクセストークン）を設定します。トークンは、Git URL のホストがこのチームスペースに接続済みの GitLab（またはここで設定した GITLAB_URL、プラットフォーム設定の GitLab アドレス）である場合にのみ送信されます。閲覧・変更できるのはオーナーとチームスペースのオーナー／管理者だけです。",
+    "hint": "実行時に注入されます。閲覧・変更できるのは所有者とチームスペースの owner / admin だけです。",
     "key": "名前",
     "value": "値",
     "show": "値を表示",
@@ -228,12 +217,11 @@
     "empty": "環境変数はまだありません。"
   },
   "ssh": {
-    "hint": "この社員が SSH プロジェクトで接続できるホストです。Server 上の社員専用の ~/.ssh に保存されます。アカウントは、そのマシンで社員用に作成したものを使用し、自分のアカウントは使わないでください。"
+    "hint": "アカウントはそのマシンで社員用に作成したものを使い、自分のものは使わないでください。"
   },
   "settings": {
-    "memoryHint": "同じプロジェクト内の実行をまたいで、学んだ内容を記憶します。",
     "manageEmployees": "従業員の管理を許可",
-    "manageEmployeesHint": "オンにすると、ツールでデジタル従業員を新規作成・複製できます（新しい従業員は所有者のもの、既定は非公開で、このスイッチはオフ）。アーカイブ・復元・アバター変更はこのスイッチの対象外です。",
+    "manageEmployeesHint": "デジタル従業員の新規作成・複製を許可します。",
     "manageEmployeesAdminOnly": "このスイッチを変更できるのはチームスペースの owner / admin のみです。",
     "concurrencyHint": "この上限を超えた実行はキューで待機します（1〜50）。",
     "mcpRedacted": "設定済み（オーナーとチームスペースのオーナー／管理者のみ表示）。",
@@ -292,9 +280,6 @@
     "openChat": "チャットを開く",
     "backToOverview": "概要に戻る"
   },
-  "instructions": {
-    "markdownNote": "Markdown に対応しています。"
-  },
   "usage": {
     "chartRuns": "1 日あたりの実行回数",
     "runsOnDay": "{{count}} 回の実行"
@@ -328,7 +313,6 @@
     "team_admin_required": "これができるのはチームスペースの owner / admin だけです。"
   },
   "revisions": {
-    "hint": "誰がいつどの設定を変更したか、新しい順に表示します。環境変数と MCP は名前のみ表示され、値は表示されません。",
     "empty": "設定の変更はまだありません。",
     "loadMore": "さらに読み込む",
     "system": "システム",
@@ -424,7 +408,6 @@
     "editConfig": "設定を編集",
     "remove": "削除",
     "disabled": "無効",
-    "nextRun": "変更は次回の実行から反映されます。",
     "transport": {
       "stdio": "STDIO",
       "http": "Streamable HTTP",
@@ -450,8 +433,6 @@
     },
     "library": {
       "title": "共有 MCP サーバー",
-      "intro": "チームスペースで共有する MCP サーバーです。追加してもどのデジタル社員にも割り当てられません。デジタル社員の「機能 → MCP」で割り当ててください。",
-      "writeOnly": "トークン保護のため、保存した設定は再表示されません。変更するには新しい設定を完全な形で入力してください。名前の変更は設定や割り当てに影響しません。",
       "empty": "共有 MCP サーバーはまだありません",
       "assignedCount": "{{count}} 名のデジタル社員に割り当て済み",
       "unassigned": "どのデジタル社員にも未割り当て",
@@ -477,16 +458,12 @@
       "formTab": "フォーム",
       "jsonTab": "JSON",
       "transport": "接続方式",
-      "stdioHint": "ワークスペース内でコマンドラインプロセスを起動します",
-      "httpHint": "リモートの HTTP サービスに接続します",
       "command": "起動コマンド",
       "commandRequired": "起動コマンドを入力してください。",
       "args": "起動引数",
-      "argsHint": "起動時に順番にコマンドへ追加されます。",
       "addArg": "引数を追加",
       "removeArg": "引数を削除",
       "env": "環境変数",
-      "envHint": "プロセス起動時に注入される環境変数です。",
       "envKey": "変数名",
       "value": "値",
       "addEnv": "環境変数を追加",
@@ -494,12 +471,10 @@
       "url": "URL",
       "urlRequired": "URL を入力してください。",
       "headers": "HTTP ヘッダー",
-      "headersHint": "すべての HTTP リクエストに付与されます。",
       "headerKey": "ヘッダー名",
       "addHeader": "ヘッダーを追加",
       "removeHeader": "ヘッダーを削除",
       "json": "設定 JSON",
-      "jsonHint": "このサーバーの設定全体を JSON で編集します。",
       "jsonOnly": "この接続方式はフォームでは表現できません。JSON で編集してください。",
       "json_object": "設定は JSON オブジェクトである必要があります。",
       "json_target": "設定には command または url が必要です。",
@@ -522,11 +497,10 @@
     "loadFailedDefault": "デジタル社員一覧の取得中にエラーが発生しました。"
   },
   "workspace": {
-    "hint": "デジタル社員の権限で作業ディレクトリを閲覧・編集し、ターミナルを開けます。入ったディレクトリと開いたターミナルは「変更履歴」に記録されます。課題・目標のクローズやチャットのアーカイブから 1 日後にディレクトリは自動で削除されます。",
     "loading": "ワークスペースを開いています…",
     "loadFailed": "ワークスペースを開けませんでした",
     "refresh": "更新",
-    "empty": "作業ディレクトリも SSH ホストもまだありません。タスクを割り当てるか会話すると、ここに作業ディレクトリが表示されます。",
+    "empty": "作業ディレクトリはまだありません。",
     "listLabel": "作業ディレクトリ",
     "running": "実行中",
     "runningWarning": "このディレクトリで作業中です。あなたの変更と競合する可能性があります。",

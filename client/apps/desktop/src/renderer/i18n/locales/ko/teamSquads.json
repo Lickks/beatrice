@@ -5,7 +5,6 @@
     "scope": "범위",
     "empty": "아직 스쿼드가 없습니다",
     "rowMenu": "{{name}} 작업",
-    "emptyHint": "스쿼드는 멤버를 조율하는 리더 디지털 직원이 있습니다. 이슈를 스쿼드에 배정하면 리더가 누가 맡을지 결정합니다.",
     "count_one": "스쿼드 {{count}}개",
     "count_other": "스쿼드 {{count}}개",
     "archivedEmpty": "보관된 스쿼드가 없습니다",
@@ -36,14 +35,12 @@
   },
   "create": {
     "title": "스쿼드 만들기",
-    "description": "멤버를 조율하는 리더 디지털 직원과 함께 협업 스쿼드를 만듭니다.",
     "avatar": "아바타 선택",
     "name": "이름",
     "namePlaceholder": "예: 프론트엔드 팀",
     "descriptionLabel": "설명",
     "descriptionPlaceholder": "이 스쿼드가 무엇을 담당하는지 설명하세요…",
     "leader": "리더",
-    "leaderHint": "리더는 이 스쿼드에 배정된 모든 이슈를 받아 팀을 조율합니다.",
     "leaderPlaceholder": "리더 디지털 직원 선택",
     "noEmployees": "사용 가능한 디지털 직원이 없습니다. 먼저 하나 만드세요.",
     "myEmployees": "내 디지털 직원",
@@ -51,7 +48,6 @@
     "submit": "스쿼드 만들기",
     "created": "스쿼드를 만들었습니다",
     "members": "멤버(선택)",
-    "membersHint": "한 번에 여러 개를 선택할 수 있으며, 만든 뒤 스쿼드 페이지에서 변경할 수 있습니다.",
     "membersPlaceholder": "팀 공간 멤버 또는 디지털 직원 선택",
     "memberFailed": "{{name}}을(를) 스쿼드에 추가하지 못했습니다: {{error}}"
   },
@@ -61,7 +57,6 @@
   },
   "addMember": {
     "title": "멤버 추가",
-    "description": "팀 공간 멤버 또는 디지털 직원을 선택하세요.",
     "search": "멤버 또는 디지털 직원 검색…",
     "members": "멤버",
     "employees": "디지털 직원",
@@ -124,7 +119,6 @@
     "instructions": "지침"
   },
   "instructions": {
-    "description": "리더는 이 스쿼드에 배정된 이슈를 처리할 때마다 이 지침을 읽습니다.",
     "placeholder": "예: 항상 실패하는 테스트를 먼저 작성합니다. 커밋은 작고 독립적으로 유지하세요.",
     "unsaved": "저장하지 않은 변경 사항"
   },

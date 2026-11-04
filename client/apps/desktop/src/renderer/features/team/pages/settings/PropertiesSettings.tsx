@@ -270,7 +270,7 @@ export function PropertiesSettings() {
   };
 
   return (
-    <SettingsTab description={t('properties.intro')}>
+    <SettingsTab>
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative min-w-0 flex-1">
           <Search size={14} className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-[var(--text-tertiary)]" />
@@ -348,7 +348,6 @@ export function PropertiesSettings() {
           <div className="px-4 py-10 text-center">
             <SlidersHorizontal size={20} className="mx-auto text-[var(--text-tertiary)]" />
             <p className="mt-2 text-13 font-medium">{query ? t('properties.noResults') : t('properties.empty')}</p>
-            {!query && <p className="mx-auto mt-1 max-w-sm text-12 text-[var(--text-tertiary)]">{t('properties.emptyHint')}</p>}
           </div>
         )}
       </div>

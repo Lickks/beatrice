@@ -5,7 +5,6 @@
     "scope": "Scope",
     "empty": "No squads yet",
     "rowMenu": "Actions for {{name}}",
-    "emptyHint": "A squad has a leader digital employee who coordinates its members. Assign an issue to the squad and the leader decides who takes it.",
     "count_one": "{{count}} squad",
     "count_other": "{{count}} squads",
     "archivedEmpty": "No archived squads",
@@ -36,14 +35,12 @@
   },
   "create": {
     "title": "Create Squad",
-    "description": "Create a collaborative squad with a leader digital employee who coordinates the team.",
     "avatar": "Choose avatar",
     "name": "Name",
     "namePlaceholder": "e.g. Frontend Team",
     "descriptionLabel": "Description",
     "descriptionPlaceholder": "Describe what this squad is responsible for…",
     "leader": "Leader",
-    "leaderHint": "The leader receives all issues assigned to this squad and coordinates the team.",
     "leaderPlaceholder": "Select a leader digital employee",
     "noEmployees": "No digital employees available. Create one first.",
     "myEmployees": "My digital employees",
@@ -51,7 +48,6 @@
     "submit": "Create Squad",
     "created": "Squad created",
     "members": "Members (optional)",
-    "membersHint": "Pick several at once; you can change them later on the squad page.",
     "membersPlaceholder": "Select team space members or digital employees",
     "memberFailed": "Couldn't add {{name}} to the squad: {{error}}"
   },
@@ -61,7 +57,6 @@
   },
   "addMember": {
     "title": "Add Member",
-    "description": "Choose team space members or digital employees.",
     "search": "Search members or digital employees…",
     "members": "Members",
     "employees": "Digital employees",
@@ -125,7 +120,6 @@
     "instructions": "Instructions"
   },
   "instructions": {
-    "description": "The leader reads these instructions whenever it works on an issue assigned to this squad.",
     "placeholder": "e.g. Always start by writing a failing test. Prefer small, atomic commits.",
     "unsaved": "Unsaved changes"
   },

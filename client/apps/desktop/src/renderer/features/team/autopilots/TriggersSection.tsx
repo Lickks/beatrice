@@ -170,7 +170,7 @@ function WebhookDialog({ open, onOpenChange, onSubmit }: {
         <Dialog.Content aria-describedby={undefined}
           className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[calc(100vh-48px)] w-[560px] max-w-[calc(100vw-32px)] flex-col overflow-hidden"
           style={WINDOW_NO_DRAG_STYLE}>
-          <DialogHeader title={t('triggers.addWebhook')} subtitle={t('webhook.dialogHint')} />
+          <DialogHeader title={t('triggers.addWebhook')} />
           <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-6 pb-2 pt-2">
             <div className="flex flex-col gap-1.5">
               <div className="text-12 font-medium text-muted-foreground">{t('webhook.filters')}</div>

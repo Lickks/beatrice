@@ -88,7 +88,6 @@
     "menu": "对话操作",
     "messages": "消息",
     "notFound": "这个对话不存在或不属于你。",
-    "emptyHint": "私下对话，只有你能看到。",
     "noEmployees": "先创建一个数字员工，才能开始对话。",
     "loadingOlder": "正在加载更早的消息…",
     "renameHint": "点击重命名"
@@ -164,12 +163,11 @@
     "unread": "{{count}} 条未读，打开对话",
     "running": "数字员工正在回复，打开对话",
     "setting": "显示右下角对话按钮",
-    "settingTitle": "对话",
-    "settingHint": "在团队空间每个页面的右下角显示对话按钮，随时找数字员工对话。只存在这台电脑上。"
+    "settingTitle": "对话"
   },
   "beatrice": {
     "title": "启用团队助手 Amadeus",
-    "hint": "跟它说目标，它帮你拆成任务、派给合适的数字员工或成员。它用你的权限办事，用量记在它自己名下。",
+    "hint": "跟它说目标，它帮你拆成任务、派给合适的人。",
     "engine": "Amadeus 用的引擎",
     "enable": "启用"
   }

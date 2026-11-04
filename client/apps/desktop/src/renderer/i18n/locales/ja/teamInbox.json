@@ -40,8 +40,6 @@
       "hours": "{{count}} 時間",
       "days": "{{count}} 日"
     },
-    "empty_hint": "割り当て、@メンション、購読中タスクの変更がここに届きます",
-    "archived_hint": "アーカイブした通知はここに残り、いつでも受信トレイに戻せます。",
     "notification_settings": "通知設定",
     "failed_badge": "実行失敗",
     "unread": "未読",
@@ -157,7 +155,6 @@
   },
   "settings": {
     "title": "受信トレイの通知",
-    "description": "オフにした種類の変化もタスクには記録されます。受信トレイに入らなくなるだけです。",
     "failed": "通知設定を更新できませんでした",
     "groups": {
       "assignments": {
@@ -187,7 +184,6 @@
     },
     "system": {
       "title": "システム通知",
-      "description": "Beatrice がバックグラウンドにあるときにシステム通知を表示します。",
       "label": "システム通知を表示"
     }
   },

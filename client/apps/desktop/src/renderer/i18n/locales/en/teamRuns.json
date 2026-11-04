@@ -238,7 +238,6 @@
   "byEmployee": "By employee",
   "byModel": "By model",
   "runList": "Runs",
-  "noteEstimate": "Costs are estimated from the model price list.",
   "noteUnmapped": "{{models}} has no price configured; its cost counts as 0.",
   "inline": {
     "label": "{{name}}'s run",

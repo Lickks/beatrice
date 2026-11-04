@@ -43,8 +43,8 @@ export function WakeupsSettings() {
   const dirty = draft.trim() !== saved.trim();
 
   return (
-    <SettingsTab description={t('settings.description')}>
-      <SettingsSection title={t('settings.child_done')} description={t('settings.child_done_hint')}>
+    <SettingsTab>
+      <SettingsSection title={t('settings.child_done')}>
         <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
           <div className="flex items-center gap-4 px-4 py-3">
             <div className="min-w-0 flex-1 text-13 font-medium">{t('settings.enabled')}</div>

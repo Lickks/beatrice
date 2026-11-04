@@ -12,7 +12,6 @@
   "name": "视图名称",
   "namePlaceholder": "例如：紧急缺陷",
   "shareWithTeam": "共享给团队",
-  "saveHint": "保存当前的筛选、排序、分组、视图模式和显示设置。",
   "cancel": "取消",
   "saveSubmit": "保存",
   "manageTitle": "管理视图",

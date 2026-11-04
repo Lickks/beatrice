@@ -4,7 +4,6 @@
     "empty": "還沒有關聯的合併請求。",
     "link": "關聯 MR",
     "linkPlaceholder": "貼上 GitLab MR 鏈接",
-    "linkHint": "標題或分支名含 {{identifier}} 的 MR 會自動關聯。",
     "linkSubmit": "關聯",
     "linkNotFound": "Beatrice 還沒有收到這個 MR。請確認它所在項目的 Webhook 已按「設置 · 代碼」配好。",
     "linkFailed": "關聯 MR 失敗。",
@@ -45,7 +44,6 @@
   },
   "code": {
     "hostingTitle": "代碼託管",
-    "hostingDesc": "連接公司 GitLab，把合併請求（MR）鏡像到任務上：標題或分支名帶任務編號、或描述裡寫了「Closes 編號」的 MR 自動關聯，MR 合併後改任務狀態，並顯示流水線結果。",
     "connectedAs": "已以 {{login}} 身份連接",
     "copyUrl": "復製 Webhook 地址",
     "copied": "已復製到剪貼板",
@@ -68,18 +66,14 @@
     "connectTitle": "連接 GitLab",
     "instanceUrl": "實例地址",
     "token": "訪問令牌",
-    "tokenHint": "需要 read_api 權限的個人（或群組 / 項目）訪問令牌。Beatrice 先用它訪問 GitLab 校驗，再保存，之後不再顯示。",
+    "tokenHint": "需要 read_api 權限。",
     "connect": "連接",
-    "agentCredentials": "數字員工推分支、開 MR 用它自己的 GitLab 帳號：在數字員工詳情的「環境變量」裡配 GITLAB_TOKEN（它的訪問令牌），克隆這裡連過的 GitLab 上的倉庫時才會帶上令牌。",
     "linkingTitle": "MR 與任務聯動",
     "autoLink": "自動關聯 MR",
-    "autoLinkDesc": "分支名或標題含任務編號、或描述裡關閉語句後寫了任務編號的 MR，會關聯到對應任務。",
     "prSidebar": "MR 側欄",
-    "prSidebarDesc": "在任務詳情側欄裡顯示關聯的 MR。關掉只是不顯示，關聯關係和合併後改狀態照常生效。",
     "coAuthor": "共同作者",
-    "coAuthorDesc": "數字員工提交的 commit 末尾加一行觸發這次運行的成員的 Co-authored-by（如 Co-authored-by: Alice <alice@beatrice.invalid>）。自動駕駛、系統喚醒這類沒有成員觸發的運行不加。",
+    "coAuthorDesc": "數字員工的 commit 末尾帶上觸發成員的 Co-authored-by。",
     "mergeStatus": "MR 合併後，任務狀態改為",
-    "mergeStatusDesc": "關聯的 MR 全部合併後生效，只影響之後合併的 MR。",
     "mergeNone": "不改變",
     "category": {
       "started": "已開始",
@@ -100,7 +94,6 @@
       "invalidUrl": "位址格式不對，填 https://gitlab.example.com 這樣的位址",
       "detail": "詳情"
     },
-    "notConnected": "未連接 GitLab，連上後生效",
-    "linkingDesc": "控制 MR 如何與任務連動。"
+    "notConnected": "未連接 GitLab，連上後生效"
   }
 }

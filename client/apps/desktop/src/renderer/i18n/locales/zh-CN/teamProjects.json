@@ -6,7 +6,6 @@
     "empty": "还没有项目",
     "noMatch": "没有匹配的项目",
     "rowMenu": "项目操作",
-    "emptyHint": "项目把相关任务组织在一个目标下，并告诉数字员工去哪个仓库或目录干活。",
     "count_one": "{{count}} 个项目",
     "count_other": "{{count}} 个项目",
     "failed_one": "运行失败 {{count}}",
@@ -65,7 +64,6 @@
   },
   "detail": {
     "properties": "属性",
-    "descriptionHint": "会作为项目上下文提供给数字员工，项目内的每次执行都会带上。",
     "descriptionPlaceholder": "写点项目背景、目标、约定……",
     "descriptionSaveFailed": "描述没存上：{{error}}",
     "descriptionRetry": "重试",
@@ -78,7 +76,7 @@
     "add": "添加资源",
     "edit": "编辑资源",
     "remove": "移除资源",
-    "none": "还没有资源。添加 Git 仓库、文件夹或 SSH 项目，数字员工才知道在哪干活。",
+    "none": "还没有资源。",
     "choice": {
       "git": "Git 仓库",
       "upload": "本机文件夹",
@@ -86,14 +84,10 @@
       "ssh": "SSH 项目"
     },
     "gitUrl": "Git 地址",
-    "gitHint": "clone 到数字员工自己的工位，用它自己的凭据（GITLAB_TOKEN 或 ~/.ssh）。不要把令牌写进地址。",
     "gitRef": "分支、tag 或 commit（可选）",
     "folder": "文件夹",
-    "uploadHint": "文件夹会打成 zip 上传（跳过 node_modules、构建产物等），每个数字员工拿到各自的一份。",
     "pickFolder": "选择文件夹…",
-    "emptyHint": "在数字员工工位里建一个空目录。",
     "host": "SSH 主机",
-    "hostHint": "主机按数字员工分别登记，到数字员工配置页登记 SSH 主机。",
     "dir": "目录",
     "dirHint": "远程机器上的绝对路径。",
     "label": "名称（可选）",
@@ -109,12 +103,10 @@
     "lastFailure": "最近一次拉取失败：{{reason}}",
     "discard": "移除此资源",
     "done": "完成",
-    "replaceHint": "换成这种类型后，保存会用新资源替换原来的资源。",
     "urlProblem": {
       "invalid": "Git 地址格式不对：要以 https://、ssh://、git:// 开头，或写成 git@主机:路径。",
       "token": "地址里不能带密码或令牌，数字员工拉取时用它自己的凭据。"
-    },
-    "pendingHint": "点「创建」时这个资源会一起添加，不用先点「完成」。"
+    }
   },
   "mode": {
     "worktree": "并行",

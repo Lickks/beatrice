@@ -183,10 +183,7 @@ export function InstructionsTab({
   return (
     <div className={TAB_BODY}>
       <section className={cn(SETTINGS_CARD_CLASS, 'gap-3 px-4 py-3.5')} aria-label={t('form.instructions')}>
-        <div>
-          <h2 className="text-14 font-medium text-[var(--settings-section-title)]">{t('form.instructions')}</h2>
-          <p className={SETTINGS_ROW_HINT_CLASS}>{t('form.instructionsHint')}</p>
-        </div>
+        <h2 className="text-14 font-medium text-[var(--settings-section-title)]">{t('form.instructions')}</h2>
         <Textarea
           value={text}
           onChange={setText}
@@ -195,7 +192,7 @@ export function InstructionsTab({
           placeholder={t('form.instructionsPlaceholder')}
           className={cn(FIELD_CLASS, 'min-h-[320px] resize-y text-15 leading-[1.6]')}
         />
-        <SaveBar dirty={dirty} busy={busy} saved={saved} error={error} note={t('instructions.markdownNote')} onSave={() => void save()} />
+        <SaveBar dirty={dirty} busy={busy} saved={saved} error={error} onSave={() => void save()} />
       </section>
     </div>
   );
@@ -483,7 +480,7 @@ export function SettingsTab({
           />
         </Field>
       </FormSection>
-      <FormSection title={t('form.access')} hint={employee.is_owner ? t('access.sectionHint') : t('access.ownerOnly')}>
+      <FormSection title={t('form.access')} hint={employee.is_owner ? undefined : t('access.ownerOnly')}>
         <AccessPicker
           access={draft.access}
           members={members}

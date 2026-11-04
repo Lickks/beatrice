@@ -205,7 +205,6 @@ test(acc.case('D-349', 'Skills 列表的「数字员工」列写挂载员工的�
 
   await press(page.getByRole('button', { name: '新建 Skill', exact: true }).first());
   const dialog = page.getByRole('dialog');
-  await seen(dialog.getByText('选择添加 Skill 的方式', { exact: true }), '新建弹窗标题下没有说明');
   await press(dialog.getByText('手动创建', { exact: true }));
   const content = dialog.getByLabel('SKILL.md', { exact: true });
   const template = await content.inputValue();

@@ -59,8 +59,7 @@
     "usedBy_other": "Used by {{count}} projects: {{names}}",
     "usedByDefault_one": "Used by {{count}} project: {{names}}, and issues without a project",
     "usedByDefault_other": "Used by {{count}} projects: {{names}}, and issues without a project",
-    "usedByDefaultNone": "Used by issues without a project",
-    "description": "Define task statuses and automatic handoffs for projects."
+    "usedByDefaultNone": "Used by issues without a project"
   },
   "editor": {
     "createTitle": "New workflow",
@@ -75,25 +74,21 @@
     "create": "Create",
     "saved": "Workflow saved",
     "created": "Workflow created",
-    "usedByNote_one": "Used by {{count}} project: {{names}}. Saved changes apply to it right away.",
-    "usedByNote_other": "Used by {{count}} projects: {{names}}. Saved changes apply to them right away.",
-    "unusedNote": "No project uses it yet. Pick it in a project's properties.",
+    "usedByNote_one": "Used by {{count}} project: {{names}}",
+    "usedByNote_other": "Used by {{count}} projects: {{names}}",
+    "unusedNote": "No project uses it yet.",
     "duplicate": "Duplicate as new workflow",
     "copyName": "{{name}} copy",
-    "stepsHint": "Drag to reorder the middle columns. Backlog and Blocked are optional. A new status is created when you save.",
     "reorder": "Reorder {{name}}",
     "cardHandTo": "Hand to",
     "cardThen": "then → {{status}}",
-    "statusHint": "Statuses come from the library. Rename or recolor them there; the change reaches every workflow that uses them.",
-    "statusNewHint": "A new status. It is added to the status library when you save.",
     "unsaved": "Unsaved changes",
     "notFound": "This workflow no longer exists.",
-    "defaultNote": "Default is the board of every project that doesn't pick a workflow, and of issues without a project.",
     "newBadge": "New",
     "includeStatus": "Include {{status}}",
     "stepOffShort": "Off",
     "stepOff": "Switched off: this workflow leaves the status out. Turn it on in the step list to use it.",
-    "noHandoffStep": "This step doesn't hand off: issues entering it keep their assignee and start no run.",
+    "noHandoffStep": "This step doesn't hand off.",
     "newStepHandoff": "Save the workflow first; the new status can hand off after that.",
     "newStatus": "New status…",
     "newStatusPlaceholder": "Status name",
@@ -111,20 +106,16 @@
       "employee": "Starts a run right away",
       "member": "Changes the assignee; nothing runs"
     },
-    "projectLeadHint": "If the project lead is a digital employee, it starts a run.",
     "pickEmployee": "Choose a digital employee",
     "pickMember": "Choose a member",
     "instructions": "What this step does",
     "instructionsPlaceholder": "What should happen in this step?",
-    "instructionsHint": "Sent to the handler with this run, alongside the issue description and comments.",
     "next": "When done, move to",
     "back": "When changes are needed, move back to",
     "notSet": "Not set",
     "nextDefault": "Next column ({{status}})",
-    "nextHint": "Written into the handler's brief so it knows which status comes next. The system never advances the status when a run ends.",
     "previewBrief": "Preview the digital employee's brief",
     "previewTitle": "Brief for the “{{status}}” step",
-    "previewDescription": "What the handler's run receives when an issue enters this step. Saved changes are not required to preview.",
     "add": "Hand to…",
     "title": "When an issue enters “{{status}}”",
     "saved": "Handoff saved",
@@ -217,8 +208,7 @@
     "unused": "· not used by any workflow",
     "moveUp": "Move up",
     "moveDown": "Move down",
-    "reorder": "Reorder {{name}}",
-    "reorderHint": "Drag within a category to reorder boards, lists, and menus."
+    "reorder": "Reorder {{name}}"
   },
   "templates": {
     "delivery": {
@@ -262,7 +252,6 @@
   },
   "detail": {
     "followsProject": "(from project)",
-    "cardTitle": "{{workflow}} · from {{project}}",
-    "cardHint": "The project’s workflow decides these columns and handoffs."
+    "cardTitle": "{{workflow}} · from {{project}}"
   }
 }

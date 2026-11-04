@@ -198,7 +198,6 @@ describe('TeamOnboarding', () => {
     await pickTemplateLoaded();
     expect(startPicker().textContent).toBe('Starter kit');
     expect(screen.queryByRole('listbox')).toBeNull();
-    expect(screen.getByText('onboarding.runtimeShared')).toBeTruthy();
     expect(createButton()).toHaveProperty('disabled', true);
     expect(screen.getAllByRole('button', { name: 'pick runtime' })).toHaveLength(1);
     pickRuntime();

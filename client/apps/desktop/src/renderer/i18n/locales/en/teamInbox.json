@@ -40,8 +40,6 @@
       "hours": "{{count}}h",
       "days": "{{count}}d"
     },
-    "empty_hint": "Assignments, @mentions and changes on subscribed issues show up here",
-    "archived_hint": "Archived notifications live here; you can move them back any time.",
     "notification_settings": "Notification settings",
     "failed_badge": "Failed",
     "unread": "Unread",
@@ -157,7 +155,6 @@
   },
   "settings": {
     "title": "Inbox notifications",
-    "description": "Muted events remain visible on the issue.",
     "failed": "Failed to update notification settings",
     "groups": {
       "assignments": {
@@ -187,7 +184,6 @@
     },
     "system": {
       "title": "System notifications",
-      "description": "Show system notifications when Beatrice is in the background.",
       "label": "Show system notifications"
     }
   },

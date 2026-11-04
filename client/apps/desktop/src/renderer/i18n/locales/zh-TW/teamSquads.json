@@ -5,7 +5,6 @@
     "scope": "範圍",
     "empty": "還沒有小隊",
     "rowMenu": "{{name}} 的操作",
-    "emptyHint": "小隊由一名隊長數字員工協調成員，任務分配給小隊後由隊長決定交給誰。",
     "count_one": "共 {{count}} 個",
     "count_other": "共 {{count}} 個",
     "archivedEmpty": "沒有已歸檔的小隊",
@@ -36,14 +35,12 @@
   },
   "create": {
     "title": "創建小隊",
-    "description": "創建一個由隊長數字員工協調團隊的協作小隊。",
     "avatar": "選擇頭像",
     "name": "名稱",
     "namePlaceholder": "例如：前端團隊",
     "descriptionLabel": "描述",
     "descriptionPlaceholder": "描述這個小隊負責什麼…",
     "leader": "隊長",
-    "leaderHint": "隊長接收分配給此小隊的所有任務并協調團隊。",
     "leaderPlaceholder": "選擇一個隊長數字員工",
     "noEmployees": "沒有可用的數字員工。請先創建一個數字員工。",
     "myEmployees": "我的數字員工",
@@ -51,7 +48,6 @@
     "submit": "創建小隊",
     "created": "小隊已創建",
     "members": "成員（可選）",
-    "membersHint": "可以一次選多個，建好後也能在詳情裡增減。",
     "membersPlaceholder": "選擇團隊空間成員或數字員工",
     "memberFailed": "沒能把 {{name}} 加進小隊：{{error}}"
   },
@@ -61,7 +57,6 @@
   },
   "addMember": {
     "title": "添加成員",
-    "description": "可選擇團隊空間成員或數字員工。",
     "search": "搜索成員或數字員工…",
     "members": "成員",
     "employees": "數字員工",
@@ -124,7 +119,6 @@
     "instructions": "指引"
   },
   "instructions": {
-    "description": "隊長每次處理分配給此小隊的任務時，都會讀取這些指引。",
     "placeholder": "例如：始终先編寫失敗测試。提交應保持小而獨立。",
     "unsaved": "有未保存的修改"
   },

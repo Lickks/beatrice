@@ -778,9 +778,8 @@ test(acc.case('D-2005', '详情顶部页签是概览 / 工作 / 能力 / 工位 
 
   await press(sub.getByRole('tab', { name: 'Skill', exact: true }));
   await seen(page.getByRole('region', { name: 'Skill', exact: true }), '没有「Skill」列表');
-  await seen(page.getByText('改动从下一次运行生效', { exact: false }).first(), 'Skill 页标题下没写「从下一次运行生效」');
   assert.equal(await page.getByRole('region', { name: /团队空间 Skill|工位自带/ }).count(), 0, 'Skill 页还分成了几块');
-  assert.equal(await page.getByText(/暂时不用可以停用|工位里本来就有的 Skill/).count(), 0, 'Skill 页上还有说明');
+  assert.equal(await page.getByText(/暂时不用可以停用|工位里本来就有的 Skill|改动从下一次运行生效/).count(), 0, 'Skill 页上还有说明');
 
   await press(sub.getByRole('tab', { name: 'MCP', exact: true }));
   await seen(page.getByRole('region', { name: 'MCP', exact: true }), '没有「MCP」列表');
@@ -990,7 +989,6 @@ test(acc.case('D-695', '开场建议在设置页能预览，对话空状态里�
   assert.equal(await page.getByRole('tab', { name: '设置', exact: true }).getAttribute('aria-selected'), 'true', '没有落在「设置」页签');
   const preview = page.getByRole('group', { name: '新对话预览' });
   for (const label of defaults) await seen(preview.getByText(label, { exact: true }), `预览里没有默认建议「${label}」`);
-  await seen(preview.getByText(/^以上是内置的默认建议/), '预览没说明这是默认建议');
 
   const label = accName('starter');
   await press(page.getByRole('button', { name: /添加开场建议/ }));
@@ -998,7 +996,6 @@ test(acc.case('D-695', '开场建议在设置页能预览，对话空状态里�
   assert.equal(await preview.getByText(label, { exact: true }).count(), 0, '只填了标题预览就换了');
   await page.getByLabel('完整提示词').fill('acc-开场建议提示词');
   await seen(preview.getByText(label, { exact: true }), '填完整后预览没换成这一条');
-  assert.equal(await preview.getByText(/^以上是内置的默认建议/).count(), 0, '填完整后默认说明还在');
   await waitFor(async () => (await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token })).starters?.length === 1, '开场建议没有自动存到服务端', 15_000);
 
   await startChat();

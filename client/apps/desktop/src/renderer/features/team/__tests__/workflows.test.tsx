@@ -478,6 +478,5 @@ describe('CreateHandoffHint and IssueFlowCard', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Delivery/ }));
     const current = await screen.findByRole('listitem', { current: 'step' });
     expect(current.textContent).toContain('Sentinel');
-    expect(screen.getByText('detail.cardHint')).toBeTruthy();
   });
 });

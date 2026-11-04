@@ -74,8 +74,7 @@
       "error": "儲存失敗"
     },
     "run": {
-      "title": "執行",
-      "description": "數字員工執行失敗後的自動處理方式。"
+      "title": "執行"
     }
   },
   "search": {

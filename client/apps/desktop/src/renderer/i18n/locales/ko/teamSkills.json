@@ -1,12 +1,10 @@
 {
   "title": "Skills",
   "new": "새 Skill",
-  "intro": "디지털 직원이 재사용하는 작업 방식입니다. SKILL.md 하나에 스크립트, 템플릿, 참고 자료를 함께 둘 수 있습니다. 같은 Skill을 여러 디지털 직원에게 연결하고 한 곳에서만 관리하세요.",
   "search": "Skill 검색",
   "noMatch": "일치하는 Skill이 없습니다.",
   "empty": {
-    "title": "아직 Skill이 없습니다",
-    "body": "직접 작성하거나 .zip / .skill 패키지, GitHub 링크로 가져오거나 디지털 직원의 작업 공간에서 복사할 수 있습니다."
+    "title": "아직 Skill이 없습니다"
   },
   "table": {
     "name": "이름",
@@ -44,8 +42,6 @@
     "back": "뒤로",
     "manual": {
       "title": "직접 만들기",
-      "hint": "템플릿으로 SKILL.md 작성을 시작합니다.",
-      "nameHint": "이 팀 공간에서 고유한 이름이어야 합니다.",
       "contentPlaceholder": "사용 시점, 시작 전 확인 사항, 실행 단계, 결과 전달 방식…",
       "submit": "만들기",
       "created": "Skill을 만들었습니다",
@@ -54,8 +50,6 @@
     },
     "local": {
       "title": "이 컴퓨터에서 가져오기",
-      "hint": "SKILL.md가 있는 폴더 또는 .skill / .zip 패키지.",
-      "body": "SKILL.md가 있는 폴더나 .skill / .zip 패키지를 선택하세요. 가장 상위 경로의 SKILL.md가 있는 폴더를 Skill로 삼고, 바이너리 리소스는 건너뜁니다.",
       "chooseFolder": "폴더 선택…",
       "choose": ".zip / .skill 선택…",
       "uploading": "업로드 중…",
@@ -64,31 +58,25 @@
     },
     "url": {
       "title": "URL에서 가져오기",
-      "hint": "GitHub, Skills.sh 또는 ClawHub에 게시된 Skill.",
       "label": "URL",
-      "supported": "지원: github.com(Skill 폴더), skills.sh, clawhub.ai. 컨트롤 플레인이 인터넷에 접속할 수 있어야 합니다.",
+      "supported": "지원: github.com, skills.sh, clawhub.ai.",
       "submit": "가져오기",
       "importing": "가져오는 중…"
     },
     "machine": {
       "title": "이 컴퓨터에서 복사",
-      "hint": "이 컴퓨터에 설치된 스킬의 스냅샷을 팀 스페이스로 복사합니다.",
-      "body": "이 컴퓨터의 ~/.claude/skills, ~/.codex/skills, ~/.agents/skills 아래 스킬을 나열합니다. 당시 스냅샷이 복사되며 이후 로컬 수정은 동기화되지 않습니다.",
       "scanning": "검색 중…",
       "empty": "이 컴퓨터에서 스킬을 찾지 못했습니다.",
       "submit": "복사"
     },
     "employee": {
       "title": "디지털 직원에서 복사",
-      "hint": "디지털 직원 작업 공간에 이미 있는 Skill을 스냅샷으로 복사합니다.",
-      "body": "소유한 디지털 직원의 ~/.claude/skills, ~/.codex/skills, ~/.agents/skills 아래 Skill을 나열합니다. 복사본은 그 시점의 스냅샷이며, 이후 작업 공간의 변경 사항은 동기화되지 않습니다.",
       "employee": "디지털 직원",
       "pick": "디지털 직원 선택",
       "noneOwned": "본인이 소유한 디지털 직원에서만 복사할 수 있습니다.",
       "empty": "이 작업 공간에서 Skill을 찾지 못했습니다.",
       "submit": "복사"
     },
-    "subtitle": "Skill 추가 방법 선택",
     "close": "닫기"
   },
   "import": {
@@ -136,7 +124,6 @@
     "noEmployees": "아직 어떤 디지털 직원에도 연결되지 않았습니다.",
     "enabledFor": "{{name}} 사용 설정",
     "detach": "{{name}}에서 연결 해제",
-    "nextRun": "변경 사항은 다음 실행부터 적용됩니다.",
     "preview": "미리보기",
     "raw": "일반 텍스트",
     "viewMode": "보기",
@@ -150,7 +137,6 @@
     "updatedAt": "{{when}} 업데이트",
     "unsaved": "저장하지 않은 변경 사항",
     "emptyPreview": "아직 내용이 없습니다. '일반 텍스트'로 전환해 작성을 시작하세요.",
-    "newFileHint": "폴더 경로도 됩니다. 예: templates/report.md. Enter 키로 만듭니다.",
     "attachTo": "디지털 직원에 추가",
     "addDescription": "설명 추가",
     "enabled": "사용",

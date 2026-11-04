@@ -1,12 +1,10 @@
 {
   "page": {
     "title": "快捷操作",
-    "description": "把常提的請求（請誰來做、做什麼）保存下來，在任務側欄或評論框裡輸入 / 直接復用。",
     "search": "搜索快捷操作",
     "new": "新建快捷操作",
     "noResults": "沒有匹配的快捷操作。",
-    "emptyTitle": "還沒有快捷操作",
-    "emptyHint": "給經常提的請求建一個，比如代碼審查、總結進展。"
+    "emptyTitle": "還沒有快捷操作"
   },
   "table": {
     "name": "名稱",
@@ -37,22 +35,19 @@
   "dialog": {
     "createTitle": "新建快捷操作",
     "editTitle": "編輯快捷操作",
-    "description": "提示詞會原樣作為評論發出。使用快捷操作不會改變任務的負責人或狀態。",
     "name": "名稱",
     "namePlaceholder": "例如：代碼審查",
     "descriptionLabel": "描述（可選）",
     "descriptionPlaceholder": "這個操作用來做什麼",
     "visibility": "可見範圍",
-    "visibilityHint": "團隊操作會出現在團隊空間每個成員的任務側欄裡。",
     "visibilityMemberHint": "只有 owner 和 admin 能創建團隊操作。",
     "executor": "執行者",
     "executorPublicHint": "團隊操作必須選所有成員都能調用的數字員工（小隊看隊長）。",
     "target": "目標",
     "targetPlaceholder": "請選擇…",
     "noTargets": "沒有可選的目標",
-    "noneHint": "只發一條不 @ 任何人的評論，適合保存檢查清單或常用回復。",
     "prompt": "提示詞",
-    "promptHint": "原樣發送。數字員工本來就能看到任務，不用再復制一遍任務內容。暫不支持變量和 @提及。",
+    "promptHint": "暫不支持變量和 @提及。",
     "promptPlaceholder": "請審查這個任務關聯的修改，檢查是否有錯誤或遺漏的測試，並把發現的問題回復在這裡。",
     "templateToken": "請刪除 {{token}}：暫不支持模板變量。",
     "create": "創建"

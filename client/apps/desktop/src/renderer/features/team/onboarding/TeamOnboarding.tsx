@@ -219,7 +219,7 @@ export function TeamOnboarding() {
       <Field
         label={t('onboarding.startTitle')}
         hint={
-          loadError ? undefined : loading ? tt('loading') : template ? t('onboarding.libraryCount', { count: templates.length }) : t('onboarding.blankDetail')
+          loadError ? undefined : loading ? tt('loading') : template ? t('onboarding.libraryCount', { count: templates.length }) : undefined
         }
       >
         <StartPicker templates={templates} value={templateId} disabled={locked} onChange={setTemplateId} />
@@ -247,10 +247,7 @@ export function TeamOnboarding() {
           <div className="flex items-center gap-3 px-4 py-3.5">
             {/* 和服务端启用时写入的默认头像（builtin/amadeus-avatar.webp）是同一张图 */}
             <Avatar kind="employee" name="Amadeus" avatar="preset:steins-gate/kurisu" size="md" />
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="text-14 font-medium text-[var(--text-primary)]">Amadeus</span>
-              <span className="text-12 leading-[1.4] text-[var(--text-secondary)]">{t('onboarding.amadeus.hint')}</span>
-            </div>
+            <span className="min-w-0 flex-1 text-14 font-medium text-[var(--text-primary)]">Amadeus</span>
             <Switch checked={amadeusOn} disabled={busy} aria-label={t('onboarding.amadeus.enable')} onCheckedChange={setAmadeusOn} />
           </div>
           {needsRuntime && (
@@ -263,13 +260,6 @@ export function TeamOnboarding() {
             />
           )}
         </div>
-        {(needsInstall || !amadeusOn) && (
-          <p className="text-12 text-[var(--text-tertiary)]">
-            {needsInstall
-              ? t(amadeusOn ? 'onboarding.runtimeShared' : 'onboarding.runtimeTemplateOnly')
-              : t('onboarding.amadeusLater')}
-          </p>
-        )}
       </SettingsSection>
     </>
   );
@@ -312,7 +302,6 @@ export function TeamOnboarding() {
               key={template.id}
               template={template}
               contentsTitle={t('onboarding.templateContents')}
-              contentsHint={t('onboarding.templateContentsHint')}
               selection={{ selected, onToggle: toggle, disabled: locked }}
             >
               {form}

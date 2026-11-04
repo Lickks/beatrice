@@ -4,7 +4,6 @@
     "empty": "まだ関連付けられたマージリクエストはありません。",
     "link": "マージリクエストを関連付け",
     "linkPlaceholder": "GitLab のマージリクエスト URL を貼り付け",
-    "linkHint": "タイトルまたはブランチ名に {{identifier}} を含むマージリクエストは自動で関連付けられます。",
     "linkSubmit": "関連付け",
     "linkNotFound": "Beatrice はまだこのマージリクエストを受信していません。プロジェクトの Webhook が「設定 · コード」の手順どおりに設定されているか確認してください。",
     "linkFailed": "マージリクエストの関連付けに失敗しました。",
@@ -45,7 +44,6 @@
   },
   "code": {
     "hostingTitle": "コードホスティング",
-    "hostingDesc": "会社の GitLab を接続すると、マージリクエストがタスクにミラーリングされます。タイトルまたはブランチ名にタスクの識別子を含むもの、または説明に「Closes 識別子」と書かれたものが自動で関連付けられ、マージするとタスクのステータスが変わり、パイプラインの結果がカードに表示されます。",
     "connectedAs": "{{login}} として接続済み",
     "copyUrl": "Webhook URL をコピー",
     "copied": "クリップボードにコピーしました",
@@ -68,18 +66,14 @@
     "connectTitle": "GitLab を接続",
     "instanceUrl": "インスタンス URL",
     "token": "アクセストークン",
-    "tokenHint": "read_api スコープを持つ個人用（またはグループ / プロジェクト）アクセストークンです。Beatrice は保存前に GitLab で検証し、その後は表示しません。",
+    "tokenHint": "read_api スコープが必要です。",
     "connect": "接続",
-    "agentCredentials": "デジタル社員は自分の GitLab アカウントでブランチを push し、マージリクエストを作成します。デジタル社員の「環境変数」に GITLAB_TOKEN（そのアクセストークン）を設定してください。トークンは、ここで接続した GitLab 上のリポジトリをクローンするときだけ付与されます。",
     "linkingTitle": "マージリクエストとタスクの連携",
     "autoLink": "マージリクエストを自動で関連付け",
-    "autoLinkDesc": "ブランチ名またはタイトルにタスクの識別子を含むもの、または説明のクローズキーワードの後に識別子が書かれたマージリクエストが、そのタスクに関連付けられます。",
     "prSidebar": "MR サイドバー",
-    "prSidebarDesc": "Issue 詳細のサイドバーに関連する MR を表示します。オフにしても非表示になるだけで、関連付けとマージ後のステータス変更は従来どおり動きます。",
     "coAuthor": "Co-authored-by",
-    "coAuthorDesc": "デジタル社員が作成する commit の末尾に、その実行を起こしたメンバーの Co-authored-by 行（例: Co-authored-by: Alice <alice@beatrice.invalid>）を追加します。オートパイロットやシステム起床のようにメンバーが起点でない実行には付きません。",
+    "coAuthorDesc": "デジタル社員の commit 末尾に、実行を起こしたメンバーの Co-authored-by を付けます。",
     "mergeStatus": "マージリクエストがマージされたら、タスクを移動する先",
-    "mergeStatusDesc": "関連付けられたマージリクエストがすべてマージされた時点で適用され、以降のマージにのみ影響します。",
     "mergeNone": "変更しない",
     "category": {
       "started": "開始済み",
@@ -100,7 +94,6 @@
       "invalidUrl": "https://gitlab.example.com のようなアドレスを入力してください",
       "detail": "詳細"
     },
-    "notConnected": "GitLab 未接続。接続後に有効になります",
-    "linkingDesc": "マージリクエストとタスクの連携方法を設定します。"
+    "notConnected": "GitLab 未接続。接続後に有効になります"
   }
 }

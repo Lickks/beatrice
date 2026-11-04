@@ -81,7 +81,6 @@ export function MyIssuesPage() {
               <EmptyState
                 icon={ListTodo}
                 title={t(`my.empty.${scope}`)}
-                hint={t('my.emptyHint')}
                 action={
                   <Button variant="primary" size="sm" compact onClick={() => setCreating(mine)}>
                     <Plus className="h-3.5 w-3.5" />

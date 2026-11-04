@@ -110,7 +110,6 @@
       "involved": "あなたの AI 社員とチームが担当するタスクはまだありません",
       "all": "あなたに関する Issue はまだありません"
     },
-    "emptyHint": "タスクを作成して、自分か AI 社員に割り当てましょう。",
     "all": "すべて"
   },
   "scope": {
@@ -127,8 +126,7 @@
     "total": "{{count}}件のイシュー",
     "empty": "イシューはまだありません",
     "noMatch": "現在のフィルターに一致するイシューはありません。",
-    "count": "{{count}}件",
-    "emptyHint": "メンバーや AI 社員に割り当てて、進捗はここで確認できます。"
+    "count": "{{count}}件"
   },
   "sort": {
     "label": "並び替え",
@@ -155,7 +153,6 @@
     "titlePlaceholder": "イシューのタイトル",
     "descriptionPlaceholder": "説明を追加（Markdown）…",
     "submit": "イシューを作成",
-    "subtitle": "タイトルのみ必須です。ほかの項目は後から入力できます。",
     "expand": "展開",
     "collapse": "折りたたむ",
     "another": "続けて作成",
@@ -173,7 +170,6 @@
   },
   "quick": {
     "title": "デジタル社員で作成",
-    "subtitle": "やりたいことを一文で伝えると、デジタル社員がタイトルと属性を埋めます。",
     "placeholder": "デジタル社員にやることを伝えてください。例：「Web プロジェクトの受信箱の読み込みが遅い問題を直して」",
     "actor": "作成者",
     "pickActor": "デジタル社員を選択",
@@ -386,7 +382,6 @@
     "willStartMany": "送信すると{{count}}人のデジタル社員が開始します",
     "noneStart": "開始するデジタル社員はいません",
     "title": "送信時に開始",
-    "hint": "チェックを外すと今回だけ起動しません",
     "blockedTitle": "開始しません",
     "source": {
       "issue_assignee": "イシューの担当者",
@@ -434,7 +429,6 @@
     "search": "番号またはタイトルでイシューを検索",
     "duplicates": "重複",
     "markDuplicate": "重複としてマーク",
-    "markDuplicateHint": "元のイシューを選択してください。このイシューはキャンセルされ、重複として記録されます",
     "duplicateOf": "重複元",
     "unmark": "重複ではない",
     "changeOriginal": "元のイシューを変更"
@@ -519,7 +513,6 @@
     "onIssue": "{{identifier}}の対応待ち",
     "notSet": "未設定",
     "dialogTitle": "{{id}}はブロック中です。誰の対応が必要ですか？",
-    "dialogHint": "対応が必要な相手と、その内容を記入してください。相手に通知されます（メンバーには受信トレイ、デジタル社員は実行を開始）。任意です。",
     "who": "対応者",
     "whoPlaceholder": "メンバーまたはデジタル社員を選択",
     "ask": "対応内容",
@@ -534,10 +527,8 @@
     "relations": "関係",
     "createSubIssue": "サブタスクを作成",
     "setParent": "親タスクを設定…",
-    "setParentHint": "親タスクを選択：このタスクがその下に移ります",
     "removeParent": "親タスクを外す",
     "addSubIssue": "サブタスクを追加…",
-    "addSubIssueHint": "このタスクの下に移すタスクを選択",
     "markDuplicate": "重複としてマーク…",
     "today": "今日",
     "tomorrow": "明日",
@@ -605,10 +596,8 @@
     "runningReply": {
       "title": "実行中のデジタル社員に返信するとき",
       "steer": "現在のターンに織り込む",
-      "after_run": "今回のターン終了後に開始",
-      "hint": "既定値のみを設定します。送信前にコメントごとに変更できます。"
-    },
-    "description": "入力欄の位置と、実行中のエージェントへの返信の既定動作。このデバイスにのみ保存されます。"
+      "after_run": "今回のターン終了後に開始"
+    }
   },
   "peek": {
     "panel": "Issue のプレビュー",
@@ -617,13 +606,11 @@
     "openFullPage": "全画面で開く",
     "close": "プレビューを閉じる",
     "openMode": "カードや行をクリックしたときに開く",
-    "openModeHint": "Shift を押しながらクリックするともう一方で開きます。Issue の上でスペースキーを押してもプレビューできます。",
     "page": "詳細ページ",
     "peek": "サイドプレビュー"
   },
   "createFields": {
     "title": "Issue 作成時に表示するフィールド",
-    "hint": "チェックしたフィールドは新規 Issue のツールバーに常に表示されます。チェックしていないものは「…」メニューにあり、値が入ると自動で表示されます。",
     "field": "フィールド",
     "manual": "手動作成",
     "quick": "デジタル社員で作成",

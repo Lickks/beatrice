@@ -44,7 +44,7 @@ export function IssuesPage() {
       onCreate={(defaults) => setCreating(defaults as Partial<IssueDraft>)}
       onTotal={onTotal}
       onRefreshing={setRefreshing}
-      empty={<EmptyState icon={ListTodo} title={t('list.empty')} hint={t('list.emptyHint')} />}
+      empty={<EmptyState icon={ListTodo} title={t('list.empty')} />}
       highlightId={created}
     />
   );

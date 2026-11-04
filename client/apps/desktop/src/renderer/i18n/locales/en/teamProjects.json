@@ -6,7 +6,6 @@
     "empty": "No projects yet",
     "noMatch": "No matching projects",
     "rowMenu": "Project actions",
-    "emptyHint": "Projects group related issues under one goal and tell digital employees which repo or directory to work in.",
     "count_one": "{{count}} project",
     "count_other": "{{count}} projects",
     "failed_one": "{{count}} failed",
@@ -65,7 +64,6 @@
   },
   "detail": {
     "properties": "Properties",
-    "descriptionHint": "Provided to digital employees as project context on every run in this project.",
     "descriptionPlaceholder": "Write the project background, goals and conventions…",
     "descriptionSaveFailed": "Description not saved: {{error}}",
     "descriptionRetry": "Retry",
@@ -78,7 +76,7 @@
     "add": "Add resource",
     "edit": "Edit resource",
     "remove": "Remove resource",
-    "none": "No resources. Add a Git repository, a folder or an SSH project so digital employees know where to work.",
+    "none": "No resources.",
     "choice": {
       "git": "Git repository",
       "upload": "Local folder",
@@ -86,14 +84,10 @@
       "ssh": "SSH project"
     },
     "gitUrl": "Git URL",
-    "gitHint": "Cloned into the digital employee's own workspace with its own credentials (GITLAB_TOKEN or ~/.ssh). Do not put tokens in the URL.",
     "gitRef": "Branch, tag or commit (optional)",
     "folder": "Folder",
-    "uploadHint": "The folder is zipped (node_modules, build output etc. skipped) and uploaded; each digital employee gets its own copy.",
     "pickFolder": "Choose folder…",
-    "emptyHint": "An empty folder in the digital employee's workspace.",
     "host": "SSH host",
-    "hostHint": "Hosts are registered per digital employee — register SSH hosts on the digital employee's settings page.",
     "dir": "Directory",
     "dirHint": "Absolute path on the remote machine.",
     "label": "Label (optional)",
@@ -109,12 +103,10 @@
     "lastFailure": "Last fetch failed: {{reason}}",
     "discard": "Remove this resource",
     "done": "Done",
-    "replaceHint": "Saving with this type replaces the original resource with a new one.",
     "urlProblem": {
       "invalid": "Not a valid Git URL: start with https://, ssh:// or git://, or use git@host:path.",
       "token": "Don't put a password or token in the URL; digital employees fetch with their own credentials."
-    },
-    "pendingHint": "This resource is added when you click Create — no need to click Done first."
+    }
   },
   "mode": {
     "worktree": "Parallel",

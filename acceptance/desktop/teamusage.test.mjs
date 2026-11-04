@@ -272,7 +272,7 @@ test(acc.case('D-388', '用量页：页签叫「概览 / 错误」；没有 Toke
   await seen(page.getByTestId('usage-bar-part').first(), '「运行」趋势没有按结果分段');
   await seen(page.getByText('已停止', { exact: true }).first(), '「运行」趋势没有「已停止」图例');
   await press(metric('Tokens'));
-  await seen(page.getByText('所选时间内没有 Tokens 记录（失败的运行不计 Tokens）', { exact: true }), 'Tokens 全是 0 时图里没有说明');
+  await seen(page.getByText('所选时间内没有 Tokens 记录', { exact: true }), 'Tokens 全是 0 时图里没有说明');
 });
 
 test(acc.case('D-755', '用量页错误页签：「按原因」顶上有失败构成条（工位准备失败归「运行时」），「按数字员工」能切按失败率排、样本不足的失败率灰显'), { skip: !WEEKLY && '每周档' }, async () => {

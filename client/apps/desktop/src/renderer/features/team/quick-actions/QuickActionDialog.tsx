@@ -129,9 +129,9 @@ export function QuickActionDialog({
         <Dialog.Content
           className="modal-panel fixed inset-0 z-[10000] m-auto h-fit max-h-[90vh] w-[520px] max-w-[calc(100vw-32px)] overflow-auto p-5"
           style={WINDOW_NO_DRAG_STYLE}
+          aria-describedby={undefined}
         >
           <Dialog.Title className="text-lg font-medium">{action ? t('dialog.editTitle') : t('dialog.createTitle')}</Dialog.Title>
-          <Dialog.Description className="mt-1 text-13 text-muted-foreground">{t('dialog.description')}</Dialog.Description>
           <form className="mt-4 flex flex-col gap-4" onSubmit={submit}>
             <FormField label={t('dialog.name')}>
               {(control) => (
@@ -145,7 +145,7 @@ export function QuickActionDialog({
                   placeholder={t('dialog.descriptionPlaceholder')} onChange={setDescription} />
               )}
             </FormField>
-            <FormField label={t('dialog.visibility')} hint={isAdmin ? t('dialog.visibilityHint') : t('dialog.visibilityMemberHint')}>
+            <FormField label={t('dialog.visibility')} hint={isAdmin ? undefined : t('dialog.visibilityMemberHint')}>
               {() => (
                 <SegmentedControl
                   aria-label={t('dialog.visibility')}
@@ -190,7 +190,6 @@ export function QuickActionDialog({
                       ]}
                     />
                   )}
-                  {executor === 'none' && <p className="text-12 text-muted-foreground">{t('dialog.noneHint')}</p>}
                 </div>
               )}
             </FormField>

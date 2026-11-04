@@ -131,7 +131,6 @@ test(acc.case('D-213', '挂 SSH 资源：显示「主机:目录」和「原地�
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   await openProject(project);
   await addResource('SSH 项目', async (d) => {
-    await d.getByText('主机按数字员工分别登记，到数字员工配置页登记 SSH 主机。').waitFor();
     await d.getByLabel('SSH 主机', { exact: true }).fill('acc-host');
     await d.getByLabel('目录', { exact: true }).fill('/data/acc-proj');
   });
@@ -480,7 +479,6 @@ test(acc.case('D-338', '新建项目：Git 地址格式不对时标红、「创�
 
   await field.fill(url);
   await res.getByText(/^Git 地址格式不对/).waitFor({ state: 'detached' });
-  await res.getByText('点「创建」时这个资源会一起添加，不用先点「完成」。', { exact: true }).waitFor();
   await press(createButton);
 
   await page.waitForFunction((t) => /#\/team\/[^/]+\/projects\/tpj_/.test(location.hash) && document.body.innerText.includes(t), title);

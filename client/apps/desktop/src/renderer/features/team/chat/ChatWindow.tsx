@@ -777,7 +777,6 @@ export function ChatWindow({
                 <div className="truncate text-xl font-semibold" title={name}>
                   {name}
                 </div>
-                <p className="text-sm text-[var(--text-secondary)]">{t('window.emptyHint')}</p>
               </div>
             </div>
             {composer}

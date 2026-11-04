@@ -110,7 +110,6 @@
       "involved": "你的数字员工和小队还没有负责的任务",
       "all": "还没有和你相关的任务"
     },
-    "emptyHint": "新建一个任务，分配给自己或数字员工。",
     "all": "全部"
   },
   "scope": {
@@ -127,8 +126,7 @@
     "total": "共 {{count}} 个任务",
     "empty": "还没有任务",
     "noMatch": "没有符合筛选条件的任务。",
-    "count": "共 {{count}} 条",
-    "emptyHint": "分配给成员或数字员工，进展都记在这里。"
+    "count": "共 {{count}} 条"
   },
   "sort": {
     "label": "排序",
@@ -155,7 +153,6 @@
     "titlePlaceholder": "任务标题",
     "descriptionPlaceholder": "添加描述（支持 Markdown）…",
     "submit": "创建任务",
-    "subtitle": "只有标题必填，其余属性可以之后再补。",
     "expand": "展开",
     "collapse": "收起",
     "another": "继续创建",
@@ -173,7 +170,6 @@
   },
   "quick": {
     "title": "用数字员工创建",
-    "subtitle": "用一段话说清要做什么，数字员工会替你起标题、填属性。",
     "placeholder": "告诉数字员工要做什么，例如：「让小王修一下 Web 项目里收件箱加载慢的问题」",
     "actor": "由谁创建",
     "pickActor": "选择数字员工",
@@ -386,7 +382,6 @@
     "willStartMany": "发送后 {{count}} 个数字员工开始工作",
     "noneStart": "发送后不叫醒数字员工",
     "title": "发送后开始工作",
-    "hint": "取消勾选的这次不叫醒",
     "blockedTitle": "不会开始",
     "source": {
       "issue_assignee": "任务负责人",
@@ -434,7 +429,6 @@
     "search": "按编号或标题搜索任务",
     "duplicates": "重复",
     "markDuplicate": "标为重复",
-    "markDuplicateHint": "选择原任务：本任务会被取消并记为它的重复",
     "duplicateOf": "重复于",
     "unmark": "不是重复",
     "changeOriginal": "更改原任务"
@@ -519,7 +513,6 @@
     "onIssue": "等任务 {{identifier}}",
     "notSet": "未写明",
     "dialogTitle": "{{id}} 受阻：在等谁？",
-    "dialogHint": "写明等谁、要他做什么，对方会收到通知（成员进收件箱，数字员工会起一次运行）。可不填。",
     "who": "等谁",
     "whoPlaceholder": "选择成员或数字员工",
     "ask": "要他做什么",
@@ -534,10 +527,8 @@
     "relations": "关系",
     "createSubIssue": "创建子任务",
     "setParent": "设置父任务…",
-    "setParentHint": "选择父任务：本任务会挪到它下面",
     "removeParent": "移除父任务",
     "addSubIssue": "添加子任务…",
-    "addSubIssueHint": "选择一个任务，把它挪到本任务下面",
     "markDuplicate": "标为重复…",
     "today": "今天",
     "tomorrow": "明天",
@@ -605,10 +596,8 @@
     "runningReply": {
       "title": "回复正在运行的数字员工时",
       "steer": "织进当前这一轮",
-      "after_run": "这一轮结束后开始",
-      "hint": "只决定默认选项，每条评论发送前仍可单独修改。"
-    },
-    "description": "评论栏位置，以及回复正在运行的数字员工时的默认方式。只存在这台电脑上。"
+      "after_run": "这一轮结束后开始"
+    }
   },
   "peek": {
     "panel": "任务预览",
@@ -617,13 +606,11 @@
     "openFullPage": "打开完整页面",
     "close": "关闭预览",
     "openMode": "点击卡片或行时打开",
-    "openModeHint": "按住 Shift 点击会打开另一种。鼠标停在任务上按空格也能预览。",
     "page": "详情页",
     "peek": "悬浮预览"
   },
   "createFields": {
     "title": "创建任务时显示的字段",
-    "hint": "勾上的字段常驻在新建任务对话框的工具栏上；没勾的收进「⋯」菜单，已经有值时会自动显示。",
     "field": "字段",
     "manual": "手动创建",
     "quick": "数字员工创建",

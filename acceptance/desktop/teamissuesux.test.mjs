@@ -628,7 +628,7 @@ test(acc.case('D-324', '任务页工具栏：视图是带文字的下拉（底�
   const space = await createSpace();
   await go(page, `#/team/${space.id}/issues`);
   const main = page.getByRole('main');
-  await main.getByText('分配给成员或数字员工，进展都记在这里。', { exact: true }).waitFor();
+  await main.getByText('还没有任务', { exact: true }).waitFor();
   assert.equal(await newIssueButton().count(), 1, '空空间的任务页「新建任务」不是只有页头一个');
 
   const issue = await createIssue(space, {});

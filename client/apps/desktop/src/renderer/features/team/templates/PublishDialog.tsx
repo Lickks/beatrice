@@ -204,7 +204,7 @@ export function PublishDialog({
       open={open}
       onOpenChange={close}
       title={template ? t('publish.versionTitle', { name: template.name }) : t('publish.title')}
-      description={template ? t('publish.versionHint') : t('publish.hint')}
+      description={template ? t('publish.versionHint') : undefined}
       width={640}
     >
       <FormField label={t('publish.name')}>

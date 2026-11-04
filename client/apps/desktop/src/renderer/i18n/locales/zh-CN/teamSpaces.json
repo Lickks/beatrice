@@ -48,17 +48,14 @@
   "general": {
     "title": "通用",
     "icon": "图标",
-    "iconHint": "点图标选一个表情、写 1～2 个字或上传图片；不设就用名称首字。显示在左上角的空间切换器里。",
     "name": "名称",
     "description": "描述",
     "descriptionPlaceholder": "这个团队空间是做什么的？",
     "context": "上下文",
-    "contextHint": "每次执行都会提供给这个团队空间里的每个数字员工。适合写团队背景、约定和长期有效的要求；一次性的要求写在任务里。",
+    "contextHint": "每次执行都会发给这个空间的数字员工。",
     "contextPlaceholder": "例如：我们开发 Python 服务，交付前务必跑通测试。",
     "slug": "URL",
-    "slugHint": "创建团队空间时设定，不可修改。",
     "prefix": "任务前缀",
-    "prefixHint": "任务编号显示为 {{prefix}}-1、{{prefix}}-2……",
     "prefixChange": "修改前缀…",
     "prefixDialogTitle": "修改任务前缀",
     "prefixDialogDesc": "所有任务都会重新编号，包括已完成和已取消的任务。",
@@ -68,24 +65,19 @@
     "saved": "设置已保存",
     "dangerZone": "危险区",
     "leaveTitle": "离开团队空间",
-    "leaveDesc": "离开后失去访问权限，要重新被添加才能回来；你在这里拥有的数字员工会被归档，没跑完的运行会被取消，管理员可以恢复后转交给别人。",
     "leaveSoleOwner": "你是唯一的所有者，请先把另一位成员设为所有者再离开。",
     "leaveButton": "离开",
     "leaveConfirmTitle": "确定离开这个团队空间？",
     "leaveConfirmDesc": "你将失去「{{name}}」的访问权限；你在这里拥有的数字员工照常工作，等团队空间的 owner 或 admin 转交。",
     "deleteTitle": "删除团队空间",
-    "deleteDesc": "永久删除这个团队空间里的全部任务、项目、数字员工配置和执行记录，无法恢复。暂时不参与请选择离开。",
     "deleteButton": "删除",
     "deleteConfirmTitle": "确定删除这个团队空间？",
     "deleteConfirmDesc": "「{{name}}」里的一切将对所有成员永久删除。",
     "deleteTypeLabel": "输入「{{name}}」以确认",
     "details": "空间信息",
-    "descriptionHint": "给成员看的一句话简介，只显示在这里，不会发给数字员工；要让数字员工知道的写进下面的「上下文」。",
     "copySlug": "复制 URL",
     "slugCopied": "已复制 URL",
-    "copyFailed": "复制失败",
-    "detailsDescription": "团队空间的名称、图标、描述、上下文和任务前缀。",
-    "dangerDescription": "离开或删除这个团队空间。"
+    "copyFailed": "复制失败"
   },
   "members": {
     "title": "成员（{{count}}）",
@@ -111,21 +103,13 @@
       "admin": "管理成员与设置",
       "member": "创建并处理任务"
     },
-    "addDescription": "从已有的 Beatrice 用户里搜索并添加到这个团队空间。",
-    "description": "空间里的所有成员及其角色。",
-    "pageDescription": "管理谁能进入这个团队空间，以及各自的角色。",
     "joined": "加入于 {{date}}"
   },
   "labels": {
-    "intro": "给任务和 Skill 分类用的标签。两套标签分开管理，删除后会从用到它的任务或 Skill 上摘掉。",
     "scope": "标签类型",
     "scopes": {
       "issue": "任务标签",
       "skill": "Skill 标签"
-    },
-    "scopeHint": {
-      "issue": "任务标签，在任务的「标签」里选用。",
-      "skill": "Skill 标签，在 Skill 详情里选用。"
     },
     "search": "搜索标签",
     "new": "新建标签",
@@ -139,7 +123,6 @@
       "issue": "还没有任务标签",
       "skill": "还没有 Skill 标签"
     },
-    "emptyHint": "点「新建标签」建一个，或者在任务、Skill 上选标签时直接新建。",
     "noResults": "没有匹配的标签",
     "createTitle": "新建标签",
     "editTitle": "编辑标签",
@@ -167,7 +150,6 @@
     "colorHex": "十六进制色值"
   },
   "properties": {
-    "intro": "给任务加自定义字段，例如严重程度、环境。任务详情的属性栏和筛选里都能用。",
     "adminHint": "只有所有者和管理员能管理属性定义。",
     "search": "按名称筛选",
     "showArchived": "显示已归档",
@@ -181,7 +163,6 @@
     "archive": "归档",
     "restore": "恢复",
     "empty": "还没有属性",
-    "emptyHint": "例如严重程度、环境。",
     "noResults": "没有匹配的属性",
     "limit": "启用中 {{count}}/{{max}} 个",
     "createTitle": "新建属性",
@@ -230,14 +211,11 @@
     "aboutPlaceholder": "例如：后端工程师（Go + Postgres）。喜欢简洁的 PR，改动同时附上测试。",
     "tooLong": "资料过长（最多 {{max}} 字符，当前 {{count}}）。",
     "timezone": "时区",
-    "timezoneHint": "用于 Team 里的唤醒时间、用量按天统计，以及新建自动化和唤醒的默认时区。",
     "timezoneSystem": "跟随系统（{{city}}）",
     "failed": "保存失败，请重试。",
     "identity": "名字和头像",
-    "identityHint": "团队空间里的人看到的就是这个，和「应用设置 → 通用」顶部的资料卡是同一份。",
     "changeAvatar": "点击更换头像",
-    "section": "资料",
-    "sectionHint": "名字、头像、关于你和时区，修改后自动保存。"
+    "section": "资料"
   },
   "member": {
     "breadcrumb": "成员",
@@ -267,17 +245,11 @@
     "startTitle": "从哪开始",
     "libraryCount_other": "模板库 {{count}} 个",
     "blank": "空白空间",
-    "blankDetail": "一个空的团队空间。之后随时可以加数字员工、Skill 和项目，也可以从模板库装模板。",
     "assistant": "团队助手",
     "amadeus": {
-      "hint": "跟它说想做成什么，它会拆成任务，派给合适的数字员工或成员。",
       "enable": "启用 Amadeus"
     },
-    "runtimeShared": "模板里的数字员工和 Amadeus 用同一套引擎和模型，装好后可以逐个改。",
-    "runtimeTemplateOnly": "这套引擎和模型给模板里的数字员工用，装好后可以逐个改。",
-    "amadeusLater": "不启用也行，之后可以在右下角的对话里启用。",
     "templateContents": "模板里有什么",
-    "templateContentsHint": "取消勾选的不装，装好后都可以改",
     "unnamed": "未命名团队空间",
     "summaryEmployees_other": "{{count}} 名数字员工",
     "summaryNoEmployees": "不建数字员工",

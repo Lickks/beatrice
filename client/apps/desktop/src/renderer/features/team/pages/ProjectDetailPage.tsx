@@ -374,7 +374,6 @@ export function ProjectDetailPage() {
       <ProjectGoals spaceId={spaceId} projectId={projectId} />
       <Section title={t('field.description')}>
         <ProjectDescription key={projectId} spaceId={spaceId} projectId={projectId} value={project.description ?? ''} onSaved={setProject} />
-        <p className="mt-2 text-xs text-[var(--text-secondary)]">{t('detail.descriptionHint')}</p>
       </Section>
       <Card>
         <ResourcesSection

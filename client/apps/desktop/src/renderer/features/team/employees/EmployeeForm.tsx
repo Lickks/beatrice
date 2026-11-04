@@ -159,7 +159,6 @@ export function StartersEditor({ value, onChange }: { value: Starter[]; onChange
         <div className="mt-1.5">
           <StarterList starters={preview.starters} />
         </div>
-        {preview.isFallback && <p className="mt-1.5 text-12 text-[var(--text-secondary)]">{t('form.startersPreviewDefaults')}</p>}
       </div>
     </div>
   );
@@ -252,7 +251,7 @@ function ModelEffortFields({
   }));
   return (
     <>
-      <Field label={t('form.model')} hint={catalog.error ? t('form.modelLoadFailed') : t('form.modelHint')}>
+      <Field label={t('form.model')} hint={catalog.error ? t('form.modelLoadFailed') : undefined}>
         <div
           className="max-w-[420px]"
           onPointerDownCapture={(e) => pickSide(e.currentTarget)}
@@ -331,7 +330,6 @@ export function AccessPicker({
               role="radio"
               aria-checked={on}
               aria-labelledby={`access-${a}-label`}
-              aria-describedby={`access-${a}-hint`}
               disabled={disabled}
               onClick={() => onChange({ access: a })}
               className="flex items-center gap-3 px-4 py-3 text-left enabled:hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-60"
@@ -349,13 +347,8 @@ export function AccessPicker({
               <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--text-secondary)]" aria-hidden>
                 <Icon size={15} strokeWidth={1.8} />
               </span>
-              <span className="flex min-w-0 flex-col">
-                <span id={`access-${a}-label`} className="text-14 font-medium text-[var(--text-primary)]">
-                  {t(`access.${a}`)}
-                </span>
-                <span id={`access-${a}-hint`} className="text-12 text-[var(--text-secondary)]">
-                  {t(`access.${a}Hint`)}
-                </span>
+              <span id={`access-${a}-label`} className="min-w-0 text-14 font-medium text-[var(--text-primary)]">
+                {t(`access.${a}`)}
               </span>
             </button>
           );
@@ -497,7 +490,7 @@ export function RuntimeFields({
       <Field label={t('form.concurrency')} hint={t('settings.concurrencyHint')}>
         <ConcurrencyInput value={value.max_concurrent} disabled={disabled} onChange={(max_concurrent) => onChange({ max_concurrent })} />
       </Field>
-      <Field label={t('form.memory')} hint={t('settings.memoryHint')}>
+      <Field label={t('form.memory')}>
         <Switch
           checked={value.memory_enabled}
           disabled={disabled}
@@ -579,15 +572,15 @@ export function EmployeeForm({
   const { t } = useTranslation('teamEmployees');
   return (
     <div className="flex flex-col gap-6">
-      <FormSection title={t('form.sectionIdentity')} hint={t('form.sectionIdentityHint')}>
+      <FormSection title={t('form.sectionIdentity')}>
         <IdentityFields value={value} nameTaken={nameTaken} nameRef={nameRef} pickAvatar={pickAvatar} onChange={onChange} />
       </FormSection>
-      <FormSection title={t('form.sectionBehavior')} hint={t('form.sectionBehaviorHint')}>
-        <Field label={t('form.instructions')} hint={t('form.instructionsHint')} stack>
+      <FormSection title={t('form.sectionBehavior')}>
+        <Field label={t('form.instructions')} stack>
           <InstructionsEditor value={value.instructions} onChange={(v) => onChange({ instructions: v })}
             label={t('form.instructions')} placeholder={t('form.instructionsPlaceholder')} className="min-h-[240px]" />
         </Field>
-        <Field label={t('form.skills')} hint={t('form.skillsHint')} stack>
+        <Field label={t('form.skills')} stack>
           <SkillChecklist spaceId={spaceId} selected={value.skill_ids ?? []} onChange={(skill_ids) => onChange({ skill_ids })} />
         </Field>
         <Field label={t('form.starters')} hint={t('form.startersHint')} stack>

@@ -291,7 +291,7 @@ function EmployeeList() {
     <TeamPage title={t('title')} icon={Bot} count={loaded ? t('count', { count: counts[scope] }) : undefined} actions={!empty && newButton}>
       <div ref={ref} className="relative flex h-full flex-col gap-3 px-6 py-4">
         {empty ? (
-          <EmptyState icon={Bot} title={t('emptyTitle')} hint={t('empty')} action={newButton} />
+          <EmptyState icon={Bot} title={t('emptyTitle')} action={newButton} />
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2">

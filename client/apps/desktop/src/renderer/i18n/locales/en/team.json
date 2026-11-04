@@ -74,8 +74,7 @@
       "error": "Save failed"
     },
     "run": {
-      "title": "Run",
-      "description": "How failed digital-employee runs are handled automatically."
+      "title": "Run"
     }
   },
   "search": {

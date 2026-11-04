@@ -189,8 +189,6 @@ export function ResourceForm({
   };
 
   const choices: Choice[] = ['git', 'upload', 'empty', 'ssh'];
-  // 编辑时在 AWB / SSH 之间换：保存会用新资源替换原来的
-  const replacing = !!initial && (choice === 'ssh') !== (initial.kind === 'ssh');
 
   return (
     <>
@@ -202,14 +200,12 @@ export function ResourceForm({
           fullWidth
           aria-label={t('resource.type')}
         />
-        {replacing && <p className="mt-1.5 text-xs text-[var(--text-secondary)]">{t('resource.replaceHint')}</p>}
       </div>
 
       {choice === 'git' && (
         <>
           <Field
             label={t('resource.gitUrl')}
-            hint={t('resource.gitHint')}
             error={urlProblem ? t(`resource.urlProblem.${urlProblem}`) : problem('gitUrl')}
           >
             <Input
@@ -238,15 +234,12 @@ export function ResourceForm({
             </Button>
             {blob && <span className="truncate text-sm">{blob.name || blob.id}</span>}
           </div>
-          <span className="mt-1 block text-xs text-muted-foreground">{t('resource.uploadHint')}</span>
         </div>
       )}
 
-      {choice === 'empty' && <p className="mb-3 text-sm text-muted-foreground">{t('resource.emptyHint')}</p>}
-
       {choice === 'ssh' && (
         <>
-          <Field label={t('resource.host')} hint={t('resource.hostHint')} error={problem('host')}>
+          <Field label={t('resource.host')} error={problem('host')}>
             <Input
               value={hostId}
               onChange={setHostId}

@@ -3,8 +3,7 @@
     "title": "目标",
     "new": "新建目标",
     "count_other": "{{count}} 个目标",
-    "empty": "还没有目标",
-    "emptyHint": "目标是要长期推进的结果。写好关键结果、交给负责人，负责人会起草计划、拆任务、定期汇报，直到达成。"
+    "empty": "还没有目标"
   },
   "status": {
     "planning": "规划中",
@@ -43,20 +42,17 @@
   "create": {
     "title": "新建目标",
     "titlePlaceholder": "如：模块 A 验证签核",
-    "descriptionHint": "会进入这个目标下每次运行的执行上下文。",
     "addKr": "添加关键结果",
     "krRow": "关键结果 {{n}}",
     "krNamePlaceholder": "如：功能覆盖率",
     "removeKr": "删除关键结果",
-    "reviewHint": "任务结束或阻塞、有人留言时也会唤醒负责人。",
     "stallHint": "连续这么多次复盘关键结果都没变，就停下来等你。",
     "resultLabel": "要达成的结果",
-    "moreFields": "其余几栏（可不填，数字员工会先起草给你看）",
+    "moreFields": "其余几栏（可不填）",
     "addCheck": "添加检查",
     "removeCheck": "删除检查",
     "doneRequired": "这个档位至少要写一条完成条件（关键结果或检查）。",
-    "doneHintDraft": "可以先不写，数字员工会起草完成条件，你确认计划时一起看。",
-    "doneHintRequired": "至少要有一条：关键结果看数字，检查由平台在项目里跑命令或等人确认。"
+    "doneHintRequired": "至少要有一条。"
   },
   "kr": {
     "name": "名称",
@@ -97,9 +93,8 @@
     "usage": "已花额度",
     "usageSummary": "{{runs}} 次运行 · {{tokens}} tokens",
     "noUsage": "还没有花费",
-    "usageHint": "这个目标及其子目标下所有运行的合计。",
     "issues": "任务",
-    "noIssues": "还没有任务。负责人为它建的任务和这些任务的子任务会出现在这里。",
+    "noIssues": "还没有任务。",
     "subGoals": "子目标",
     "addSubGoal": "新建子目标",
     "noSubGoals": "没有子目标",
@@ -110,7 +105,6 @@
   "plan": {
     "title": "负责人起草的计划",
     "drafting": "{{name}} 还在起草计划。",
-    "confirmHint": "确认后负责人开始拆任务干活。",
     "waitProposer": "等 {{name}} 确认计划。"
   },
   "tree": {
@@ -122,7 +116,6 @@
     "title": "进展",
     "comment": "留言",
     "commentPlaceholder": "调方向、回复待拍板的事…",
-    "commentHint": "留言会唤醒负责人，停滞时同时解除停滞。",
     "send": "留言",
     "system": "系统",
     "commented": "留言",
@@ -188,7 +181,6 @@
     "timeout": "超时（秒）",
     "timeoutPlaceholder": "超时（秒，默认）",
     "command": "命令",
-    "manualHint": "没有命令，由你确认这一条是否达成。",
     "state": {
       "pending": "未检查",
       "running": "检查中",
@@ -219,21 +211,18 @@
     "save": "保存",
     "created": "创建",
     "scope": "范围",
-    "scopeHint": "这件事做到哪里为止，哪些不碰。",
     "scopeProjects": "涉及的项目",
     "scopeProjectsNone": "不限定项目",
     "constraints": "约束",
     "constraintsHint": "只作提醒写进数字员工的上下文，平台不强制。",
     "protectedPaths": "不许改的文件",
-    "protectedPathsHint": "数字员工改到这些文件，目标会暂停等你。回车加入一项。",
+    "protectedPathsHint": "改到这些文件时暂停。",
     "tokenBudget": "额度上限（tokens）",
     "tokenBudgetHint": "用完就暂停；留空 = 不限。",
     "failLimit": "连续失败上限",
     "failLimitHint": "连续失败这么多次就暂停；留空 = 不判断。",
     "stopWhen": "数字员工自己判断的停止条件",
-    "stopWhenHint": "由数字员工自己判断，遇到就停下来问你。",
     "limitSsh": "限定可连的 SSH 主机",
-    "limitSshHint": "关闭 = 不限；打开后只能连名单里的主机。",
     "sshHosts": "SSH 主机名单",
     "sshHostPlaceholder": "输入主机名后回车",
     "sshNone": "名单为空：一台主机都不能连。",
@@ -242,7 +231,6 @@
     "addItemPlaceholder": "输入后回车",
     "removeItem": "移除 {{name}}",
     "mergeApproval": "合并要我批准",
-    "mergeApprovalHint": "关闭后数字员工的合并请求直接合并。",
     "mergeApprovalLocked": "「计划要我确认」档位下合并一定要你批。",
     "enforced": "平台强制",
     "reminder": "仅提醒",

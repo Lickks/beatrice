@@ -48,7 +48,6 @@ export function CheckDraftRow({ draft, onChange, lockKind = false }: { draft: Ch
           <Input value={draft.command} onChange={(command) => onChange({ command })} size="sm" mono ariaLabel={t('check.command')} placeholder="pytest tests/auth" />
         </>
       )}
-      {draft.kind === 'manual' && <p className="text-xs text-muted-foreground">{t('check.manualHint')}</p>}
     </div>
   );
 }

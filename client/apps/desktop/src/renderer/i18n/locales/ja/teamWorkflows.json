@@ -59,8 +59,7 @@
     "usedBy_other": "{{count}} 件のプロジェクトで使用：{{names}}",
     "usedByDefault_one": "{{count}} 件のプロジェクト（{{names}}）と、プロジェクト未設定のタスクで使用",
     "usedByDefault_other": "{{count}} 件のプロジェクト（{{names}}）と、プロジェクト未設定のタスクで使用",
-    "usedByDefaultNone": "プロジェクト未設定のタスクで使用",
-    "description": "プロジェクトのタスクのステータスと自動引き継ぎを定義します。"
+    "usedByDefaultNone": "プロジェクト未設定のタスクで使用"
   },
   "editor": {
     "createTitle": "新規ワークフロー",
@@ -75,25 +74,21 @@
     "create": "作成",
     "saved": "ワークフローを保存しました",
     "created": "ワークフローを作成しました",
-    "usedByNote_one": "{{count}} 件のプロジェクト（{{names}}）で使用中。保存した変更はすぐに反映されます。",
-    "usedByNote_other": "{{count}} 件のプロジェクト（{{names}}）で使用中。保存した変更はすぐに反映されます。",
-    "unusedNote": "まだどのプロジェクトも使用していません。プロジェクトのプロパティで選択してください。",
+    "usedByNote_one": "{{count}} 件のプロジェクト（{{names}}）で使用中",
+    "usedByNote_other": "{{count}} 件のプロジェクト（{{names}}）で使用中",
+    "unusedNote": "まだどのプロジェクトも使用していません。",
     "duplicate": "新しいワークフローとして複製",
     "copyName": "{{name}} のコピー",
-    "stepsHint": "中央の列はドラッグで並べ替えられます。「バックログ」と「ブロック」は任意です。新しいステータスは保存時に作成されます。",
     "reorder": "「{{name}}」の順序を変更",
     "cardHandTo": "引き継ぎ先",
     "cardThen": "その後 → {{status}}",
-    "statusHint": "ステータスはライブラリから取得します。名前や色はライブラリで変更すると、使用しているすべてのワークフローに反映されます。",
-    "statusNewHint": "新しいステータスです。保存するとステータスライブラリに追加されます。",
     "unsaved": "未保存の変更",
     "notFound": "このワークフローは存在しません。",
-    "defaultNote": "デフォルトは、ワークフローを選択していないすべてのプロジェクトと、プロジェクト未設定のタスクのボードです。",
     "newBadge": "新規",
     "includeStatus": "「{{status}}」を含める",
     "stepOffShort": "オフ",
     "stepOff": "オフ：このワークフローではこのステータスを使用しません。左のリストでオンにすると使用できます。",
-    "noHandoffStep": "このステップは引き継ぎません。タスクが移動しても担当者は変わらず、実行も開始されません。",
+    "noHandoffStep": "このステップは引き継ぎません。",
     "newStepHandoff": "先にワークフローを保存してください。保存後に新しいステータスの引き継ぎを設定できます。",
     "newStatus": "新しいステータス…",
     "newStatusPlaceholder": "ステータス名",
@@ -111,20 +106,16 @@
       "employee": "すぐに実行を開始します",
       "member": "担当者のみ変更し、実行はしません"
     },
-    "projectLeadHint": "プロジェクトリードがデジタル社員の場合、実行を開始します。",
     "pickEmployee": "デジタル社員を選択",
     "pickMember": "メンバーを選択",
     "instructions": "このステップの内容",
     "instructionsPlaceholder": "このステップで行うことを入力",
-    "instructionsHint": "タスクの説明やコメントとあわせて、この実行の担当者に送られます。",
     "next": "完了時に移動する先",
     "back": "修正が必要なときに戻す先",
     "notSet": "未設定",
     "nextDefault": "次の列（{{status}}）",
-    "nextHint": "担当者への指示に記載され、次にどのステータスへ進むかが伝わります。実行終了時にシステムがステータスを自動で進めることはありません。",
     "previewBrief": "デジタル社員への指示をプレビュー",
     "previewTitle": "「{{status}}」ステップの指示",
-    "previewDescription": "タスクがこのステップに移動したとき、担当者の実行が受け取る内容です。プレビューに保存は不要です。",
     "add": "引き継ぎ…",
     "title": "タスクが「{{status}}」に移動したとき",
     "saved": "引き継ぎを保存しました",
@@ -217,8 +208,7 @@
     "unused": "· どのワークフローでも使用されていません",
     "moveUp": "上に移動",
     "moveDown": "下に移動",
-    "reorder": "{{name}} を並べ替え",
-    "reorderHint": "カテゴリ内でドラッグすると、ボード・一覧・メニューの順序が変わります。"
+    "reorder": "{{name}} を並べ替え"
   },
   "templates": {
     "delivery": {
@@ -262,7 +252,6 @@
   },
   "detail": {
     "followsProject": "（プロジェクトに準拠）",
-    "cardTitle": "「{{workflow}}」· プロジェクト「{{project}}」に準拠",
-    "cardHint": "これらの列と引き継ぎはプロジェクトのワークフローで決まります。"
+    "cardTitle": "「{{workflow}}」· プロジェクト「{{project}}」に準拠"
   }
 }

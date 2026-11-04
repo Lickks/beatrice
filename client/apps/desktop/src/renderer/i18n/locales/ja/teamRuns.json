@@ -238,7 +238,6 @@
   "byEmployee": "デジタル社員別",
   "byModel": "モデル別",
   "runList": "実行一覧",
-  "noteEstimate": "費用はモデルの価格表からの概算です。",
   "noteUnmapped": "{{models}} は単価が未設定のため、費用は 0 として計算されます。",
   "inline": {
     "label": "{{name}} の実行",

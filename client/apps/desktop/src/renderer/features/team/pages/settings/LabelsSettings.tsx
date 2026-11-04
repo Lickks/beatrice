@@ -61,13 +61,11 @@ interface Draft {
 function LabelDialog({
   open,
   label,
-  scope,
   onOpenChange,
   onSubmit,
 }: {
   open: boolean;
   label: Label | null;
-  scope: Scope;
   onOpenChange: (open: boolean) => void;
   onSubmit: (draft: Draft) => Promise<boolean>;
 }) {
@@ -96,10 +94,7 @@ function LabelDialog({
           style={WINDOW_NO_DRAG_STYLE}
           aria-describedby={undefined}
         >
-          <DialogHeader
-            title={label ? t('labels.editTitle') : t('labels.createTitle')}
-            subtitle={t(`labels.scopeHint.${scope}`)}
-          />
+          <DialogHeader title={label ? t('labels.editTitle') : t('labels.createTitle')} />
           <form className="flex flex-col gap-4 px-6 pb-5 pt-2" onSubmit={(e) => void submit(e)}>
             <FormField label={t('labels.name')}>
               {(control) => (
@@ -217,7 +212,7 @@ export function LabelsSettings() {
   };
 
   return (
-    <SettingsTab description={t('labels.intro')}>
+    <SettingsTab>
       {/* 两套目录是两页内容，用和用量页「用量 / 错误」、员工详情同一种下划线页签 */}
       <div role="tablist" aria-label={t('labels.scope')} className="flex gap-1 border-b border-[var(--border-default)]">
         {(['issue', 'skill'] as const).map((s) => (
@@ -301,14 +296,12 @@ export function LabelsSettings() {
           <div className="px-4 py-10 text-center">
             <Tag size={20} className="mx-auto text-[var(--text-tertiary)]" />
             <p className="mt-2 text-13 font-medium">{query ? t('labels.noResults') : t(`labels.empty.${scope}`)}</p>
-            {!query && <p className="mx-auto mt-1 max-w-sm text-12 text-[var(--text-tertiary)]">{t('labels.emptyHint')}</p>}
           </div>
         )}
       </div>
       <LabelDialog
         open={dialog !== null}
         label={dialog?.label ?? null}
-        scope={scope}
         onOpenChange={(open) => !open && setDialog(null)}
         onSubmit={save}
       />

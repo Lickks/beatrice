@@ -3,7 +3,6 @@
   "new": "新建數字員工",
   "search": "搜索數字員工",
   "archived": "已歸檔",
-  "empty": "新建一個，就能給它分配任務、在評論裡 @它，或直接和它對話。",
   "noMatches": {
     "title": "無符合項目",
     "archivedQuery": "沒有已歸檔的數字員工符合「{{query}}」。",
@@ -56,12 +55,8 @@
     "private": "僅自己",
     "members": "指定成員",
     "space": "整個團隊空間",
-    "privateHint": "只有擁有者能讓它做事。",
-    "membersHint": "擁有者和選中的成員能讓它做事。",
-    "spaceHint": "團隊空間裡的人都能讓它做事。",
     "noMembers": "團隊空間里還沒有其他成員。",
-    "ownerOnly": "只有所有者能改誰能用。",
-    "sectionHint": "決定誰能讓它做事、使用它連著的能力。"
+    "ownerOnly": "只有所有者能改誰能用。"
   },
   "actions": {
     "more": "更多操作",
@@ -144,10 +139,9 @@
     "description": "描述",
     "descriptionHint": "只給團隊成員看，不会發給模型。",
     "instructions": "指令",
-    "instructionsHint": "每次執行都会带上：負责什麼、不負责什麼，收到工作先检查什麼，允许改什麼，怎麼交付，什麼時候找人确認。",
     "instructionsPlaceholder": "你負责審查前端合並请求……",
     "starters": "對話開场建议",
-    "startersHint": "最多 3 条，别人和它開始新對話時顯示在輸入框上方；點選只填入輸入框，不会發送。",
+    "startersHint": "最多 3 條。",
     "starterLabel": "簡短标題",
     "starterPrompt": "完整提示詞",
     "starterAdd": "添加開场建议",
@@ -160,20 +154,15 @@
     "concurrency": "並發上限",
     "descriptionPlaceholder": "它負責什麼？",
     "sectionIdentity": "身分",
-    "sectionIdentityHint": "起一個好認的名字，用一句話說清它做什麼。",
     "sectionBehavior": "行為與能力",
-    "sectionBehaviorHint": "它怎麼做事，別人和它對話時從哪裡開始。",
     "sectionRuntime": "執行",
-    "modelHint": "和 Solo 新建工作階段同一份模型目錄。",
     "modelLoadFailed": "模型目錄讀取失敗，稍後再試。",
     "skills": "Skill",
-    "skillsHint": "從團隊空間裡挑它要用的 Skill，建好後也能在「能力 → Skill」裡改。",
     "skillsEmpty": "團隊空間裡還沒有 Skill，建好後可以在「能力 → Skill」裡新增。",
     "skillSearch": "搜尋 skill…",
     "skillNoMatch": "沒有符合的 skill。",
     "nameTaken": "這個團隊空間裡已經有叫「{{name}}」的數位員工了，換個名字吧。",
-    "startersPreview": "新對話預覽",
-    "startersPreviewDefaults": "以上是內建的預設建議。在上方新增一條建議，就會整組換成你寫的。"
+    "startersPreview": "新對話預覽"
   },
   "tabs": {
     "overview": "概覽",
@@ -218,7 +207,7 @@
     "quick_create": "快速創建"
   },
   "env": {
-    "hint": "它執行時注入。放發給這名數字員工自己的憑據。要讓它用自己的 GitLab 帳號克隆、推分支、開 MR，配 GITLAB_TOKEN（它的訪問令牌）：克隆時只有 Git 地址的主機是團隊空間連過的 GitLab（或這裡的 GITLAB_URL、平台設置的 GitLab 地址）才會帶上令牌。只有所有者和團隊空間 owner / admin 能查看和修改。",
+    "hint": "執行時注入。只有所有者和 owner / admin 能看和改。",
     "key": "名稱",
     "value": "值",
     "show": "顯示值",
@@ -228,12 +217,11 @@
     "empty": "還沒有環境變數。"
   },
   "ssh": {
-    "hint": "它做 SSH 項目時能連的主機，存在 Server 上它自己的 ~/.ssh 里。帳號用那台機器給它開的，不要用你自己的。"
+    "hint": "帳號用那台機器給它開的，別用你自己的。"
   },
   "settings": {
-    "memoryHint": "在同一項目的多次運行之間記住學到的東西。",
     "manageEmployees": "允許管理員工",
-    "manageEmployeesHint": "開啟後，它可以用工具新建、複製數位員工（新員工歸它所屬的人、預設私有、開關關閉）。歸檔、恢復、改頭像不受這個開關限制。",
+    "manageEmployeesHint": "允許它新建、複製數位員工。",
     "manageEmployeesAdminOnly": "只有團隊空間的 owner / admin 能改這個開關。",
     "concurrencyHint": "超出上限的運行排隊等待（1–50）。",
     "mcpRedacted": "已配置（仅所有者和團隊空間 owner / admin 可见）。",
@@ -292,9 +280,6 @@
     "openChat": "打開對話",
     "backToOverview": "返回概覽"
   },
-  "instructions": {
-    "markdownNote": "支援 Markdown。"
-  },
   "usage": {
     "chartRuns": "每日執行次數",
     "runsOnDay": "{{count}} 次執行"
@@ -328,7 +313,6 @@
     "team_admin_required": "只有團隊空間 owner / admin 能做這件事。"
   },
   "revisions": {
-    "hint": "誰在什麼時候改了哪項設定，新的在上。環境變數和 MCP 從不顯示值，只顯示名字。",
     "empty": "還沒有設定改動。",
     "loadMore": "載入更多",
     "system": "系統",
@@ -423,7 +407,6 @@
     "editConfig": "編輯設定",
     "remove": "刪除",
     "disabled": "已停用",
-    "nextRun": "改動從下一次執行起生效。",
     "transport": {
       "stdio": "STDIO",
       "http": "可串流 HTTP",
@@ -449,8 +432,6 @@
     },
     "library": {
       "title": "共享 MCP Server",
-      "intro": "團隊空間共享的 MCP。新增後不會給任何數位員工，要在數位員工的「能力 → MCP」裡分配。",
-      "writeOnly": "為保護令牌，設定儲存後不再顯示。要調整就填一份完整的新設定；只改名稱不影響設定和分配。",
       "empty": "還沒有共享的 MCP Server",
       "assignedCount": "已分配給 {{count}} 名數位員工",
       "unassigned": "未分配給任何數位員工",
@@ -476,16 +457,12 @@
       "formTab": "視覺化設定",
       "jsonTab": "JSON",
       "transport": "連線方式",
-      "stdioHint": "在工位裡啟動一個命令列程序",
-      "httpHint": "連線遠端 HTTP 服務",
       "command": "啟動命令",
       "commandRequired": "請輸入啟動命令。",
       "args": "啟動參數",
-      "argsHint": "啟動時依序附加到命令後。",
       "addArg": "新增參數",
       "removeArg": "移除參數",
       "env": "環境變數",
-      "envHint": "啟動程序時注入這些環境變數。",
       "envKey": "變數名",
       "value": "值",
       "addEnv": "新增環境變數",
@@ -493,12 +470,10 @@
       "url": "服務位址",
       "urlRequired": "請輸入服務位址。",
       "headers": "HTTP 請求標頭",
-      "headersHint": "每個 HTTP 請求都帶上這些標頭。",
       "headerKey": "標頭名稱",
       "addHeader": "新增標頭",
       "removeHeader": "移除標頭",
       "json": "設定 JSON",
-      "jsonHint": "以 JSON 編輯這一條的完整設定。",
       "jsonOnly": "這條的連線方式視覺化表達不了，只能用 JSON 改。",
       "json_object": "設定必須是 JSON 物件。",
       "json_target": "設定裡必須有 command 或 url。",
@@ -521,11 +496,10 @@
     "loadFailedDefault": "取得數字員工列表時發生錯誤。"
   },
   "workspace": {
-    "hint": "以數位員工的身分查看和修改它的工作目錄、開終端機。進了哪個目錄、在哪開了終端機都會記進「改動記錄」。任務、目標關閉或對話封存一天後，對應目錄會被自動清理。",
     "loading": "正在開啟工位…",
     "loadFailed": "無法開啟工位",
     "refresh": "重新整理",
-    "empty": "它還沒有工作目錄，也沒有登記 SSH 主機。指派任務或和它對話後，這裡會出現它工作的目錄。",
+    "empty": "還沒有工作目錄。",
     "listLabel": "工作目錄",
     "running": "執行中",
     "runningWarning": "它正在這個目錄裡工作，你的改動可能和它衝突。",

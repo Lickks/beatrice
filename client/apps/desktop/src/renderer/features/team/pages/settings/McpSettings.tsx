@@ -76,9 +76,8 @@ export function McpSettings() {
   };
 
   return (
-    <SettingsTab description={t('mcp.library.intro')}>
-      <div className="flex items-start justify-between gap-3">
-        <p className="text-12 leading-[1.4] text-[var(--text-secondary)]">{t('mcp.library.writeOnly')}</p>
+    <SettingsTab>
+      <div className="flex items-start justify-end gap-3">
         {canManage && (
           <Button size="sm" variant="cta" className="shrink-0" onClick={() => { setRenaming(null); setDialog({ server: null }); }}>
             {t('mcp.add')}

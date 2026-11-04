@@ -1,9 +1,6 @@
 {
   "loading": "加载中…",
   "cancel": "取消",
-  "settings": {
-    "description": "把本团队空间调好的数字员工、Skill、小队、项目、自动化和目标发布成模板，全公司的团队空间都能装上，装的时候可以挑着装、接上已有的。装模板不会动来源团队空间。"
-  },
   "kinds": {
     "employee": "数字员工",
     "skill": "Skill",
@@ -27,10 +24,8 @@
   },
   "publish": {
     "section": "发布模板",
-    "sectionHint": "选出本团队空间里要分享的东西，发布到全公司模板库。发布的是此刻的快照，之后这里再改不影响模板。",
     "open": "发布为模板",
     "title": "发布团队模板",
-    "hint": "勾选要放进模板的东西，填好名称和描述。",
     "name": "名称",
     "namePlaceholder": "例如：芯片验证小组",
     "description": "描述",
@@ -50,7 +45,7 @@
     "submit": "发布",
     "done": "已发布「{{name}}」",
     "versionTitle": "发布「{{name}}」的新版本",
-    "versionHint": "按本空间现在的样子重新勾选，发布后版本号加 1。已经装过的团队空间不受影响，会看到「有新版本」。",
+    "versionHint": "发布后版本号加 1。",
     "versionSubmit": "发布新版本",
     "versionDone": "已发布「{{name}}」第 {{version}} 版"
   },
@@ -62,7 +57,6 @@
     "withdrawTitle": "撤回「{{name}}」？",
     "withdrawDesc": "撤回后它从模板库消失，别人不能再安装；已经装好的不受影响。",
     "withdrawn": "已撤回「{{name}}」",
-    "description": "全公司发布的模板，点开看里面有什么。所有者 / 管理员可以装进当前团队空间。",
     "search": "搜模板、描述或发布人",
     "noMatch": "没有匹配的模板",
     "newVersion": "发布新版本"
@@ -72,7 +66,6 @@
     "pickTitle": "从模板安装",
     "pick": "选这个",
     "previewTitle": "要装的东西",
-    "previewHint": "每一项可以新建、用本空间已有的，或者不装。某项不装时，离不开它的项会一起不装。",
     "conflict": "已有同名",
     "renameLabel": "「{{name}}」改名为",
     "problem": {
@@ -81,7 +74,6 @@
       "duplicate": "和本次要建的另一项重名"
     },
     "runtimeTitle": "运行",
-    "runtimeHint": "新建的数字员工默认用这一套，个别员工可以单独设置；装好后也能逐个改。",
     "fixNames": "先把标红的名称改好",
     "back": "换一个模板",
     "submit": "安装",
@@ -129,13 +121,11 @@
     "paused": "装好后先暂停",
     "assignee": "交给",
     "owner": "负责人",
-    "installHint": "装的时候可以逐项选新建、用已有的或不装。",
     "memberHint": "所有者 / 管理员可以把它装进本团队空间。",
     "include": "装「{{name}}」"
   },
   "installs": {
     "title": "本空间装过的模板",
-    "description": "每次安装一行，划掉的是已经删掉或归档的。撤销只删这次装进来、还没被用起来的东西。",
     "empty": "还没有从模板装过东西。",
     "version": "第 {{version}} 版",
     "undoneBadge": "已撤销",

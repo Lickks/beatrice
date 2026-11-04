@@ -1,9 +1,6 @@
 {
   "loading": "Loading…",
   "cancel": "Cancel",
-  "settings": {
-    "description": "Publish the employees, Skills, squads, projects, autopilots and goals tuned in this team space as a template that any team space in the company can install, picking items and reusing what it already has. Installing never touches the source space."
-  },
   "kinds": {
     "employee": "Employee",
     "skill": "Skill",
@@ -34,10 +31,8 @@
   },
   "publish": {
     "section": "Publish a template",
-    "sectionHint": "Pick what to share from this team space and publish it to the company template library. It is a snapshot: later edits here do not change the template.",
     "open": "Publish as template",
     "title": "Publish team template",
-    "hint": "Check what goes into the template, then give it a name and description.",
     "name": "Name",
     "namePlaceholder": "e.g. Chip verification crew",
     "description": "Description",
@@ -57,7 +52,7 @@
     "submit": "Publish",
     "done": "Published \"{{name}}\"",
     "versionTitle": "Publish a new version of \"{{name}}\"",
-    "versionHint": "Pick again from how this team space looks now. The version goes up by 1; team spaces that installed it are not changed and will see \"New version\".",
+    "versionHint": "Publishing bumps the version by 1.",
     "versionSubmit": "Publish new version",
     "versionDone": "Published \"{{name}}\" version {{version}}"
   },
@@ -69,7 +64,6 @@
     "withdrawTitle": "Withdraw \"{{name}}\"?",
     "withdrawDesc": "It disappears from the library and can no longer be installed. Existing installs are not affected.",
     "withdrawn": "Withdrew \"{{name}}\"",
-    "description": "Templates published across the company. Open one to see what is inside; owners and admins can install it into this team space.",
     "search": "Search templates, descriptions or publishers",
     "noMatch": "No matching templates",
     "newVersion": "Publish new version"
@@ -79,7 +73,6 @@
     "pickTitle": "Install from a template",
     "pick": "Choose",
     "previewTitle": "What to install",
-    "previewHint": "For each item, create a new one, use one already in this team space, or skip it. Skipping an item also skips anything that can't work without it.",
     "conflict": "Name taken",
     "renameLabel": "Rename \"{{name}}\" to",
     "problem": {
@@ -88,7 +81,6 @@
       "duplicate": "Clashes with another item in this install"
     },
     "runtimeTitle": "Runtime",
-    "runtimeHint": "New employees use this engine and model unless set individually; you can change each one afterwards.",
     "fixNames": "Fix the names marked in red first",
     "back": "Pick another template",
     "submit": "Install",
@@ -139,13 +131,11 @@
     "paused": "Paused after install",
     "assignee": "Assigned to",
     "owner": "Owner",
-    "installHint": "When installing you choose, item by item, to create, use an existing one, or skip.",
     "memberHint": "Owners and admins can install it into this team space.",
     "include": "Install \"{{name}}\""
   },
   "installs": {
     "title": "Installed in this team space",
-    "description": "One row per install; struck-through items have been deleted or archived. Undo only removes what this install created and nobody has used yet.",
     "empty": "Nothing has been installed from a template yet.",
     "version": "v{{version}}",
     "undoneBadge": "Undone",

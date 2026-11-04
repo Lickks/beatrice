@@ -113,7 +113,7 @@ export function CreateProjectDialog({
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit();
           }}
         >
-          <DialogHeader title={t('page.new')} subtitle={t('page.emptyHint')} />
+          <DialogHeader title={t('page.new')} />
           <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-6 pb-3">
             <div className="flex items-center gap-2">
               <ProjectIconPicker value={icon} onChange={setIcon} />
@@ -144,7 +144,6 @@ export function CreateProjectDialog({
                 resolveIssueRef={(ref) => resolveIssueRef(spaceId, ref)}
               />
             </Suspense>
-            <p className="text-xs text-[var(--text-secondary)]">{t('detail.descriptionHint')}</p>
 
             <div className="mt-2 flex items-center justify-between">
               <span className="text-xs font-medium text-[var(--text-secondary)]">{t('resource.title')}</span>
@@ -192,7 +191,6 @@ export function CreateProjectDialog({
                   submitLabel={t('resource.done')}
                   onDraft={(input, invalid) => setDraft({ input, invalid })}
                 />
-                {draft.input && <p className="mt-2 text-xs text-[var(--text-secondary)]">{t('resource.pendingHint')}</p>}
               </div>
             )}
           </div>

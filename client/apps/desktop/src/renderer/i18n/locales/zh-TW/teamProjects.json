@@ -6,7 +6,6 @@
     "empty": "還沒有專案",
     "noMatch": "沒有符合的專案",
     "rowMenu": "專案操作",
-    "emptyHint": "專案把相關任務組織在一個目標下，並告訴數位員工去哪個倉庫或目錄工作。",
     "count_one": "{{count}} 個專案",
     "count_other": "{{count}} 個專案",
     "failed_one": "執行失敗 {{count}}",
@@ -65,7 +64,6 @@
   },
   "detail": {
     "properties": "屬性",
-    "descriptionHint": "會作為專案上下文提供給數位員工，專案內的每次執行都會帶上。",
     "descriptionPlaceholder": "寫點專案背景、目標、約定……",
     "descriptionSaveFailed": "描述沒存上：{{error}}",
     "descriptionRetry": "重試",
@@ -78,7 +76,7 @@
     "add": "新增資源",
     "edit": "編輯資源",
     "remove": "移除資源",
-    "none": "還沒有資源。新增 Git 倉庫、資料夾或 SSH 專案，數位員工才知道在哪工作。",
+    "none": "還沒有資源。",
     "choice": {
       "git": "Git 倉庫",
       "upload": "本機資料夾",
@@ -86,14 +84,10 @@
       "ssh": "SSH 專案"
     },
     "gitUrl": "Git 位址",
-    "gitHint": "clone 到數位員工自己的工位，用它自己的憑證（GITLAB_TOKEN 或 ~/.ssh）。不要把權杖寫進位址。",
     "gitRef": "分支、tag 或 commit（選填）",
     "folder": "資料夾",
-    "uploadHint": "資料夾會打包成 zip 上傳（略過 node_modules、建置產物等），每個數位員工拿到各自的一份。",
     "pickFolder": "選擇資料夾…",
-    "emptyHint": "在數位員工工位裡建一個空目錄。",
     "host": "SSH 主機",
-    "hostHint": "主機按數位員工分別登記，到數位員工設定頁登記 SSH 主機。",
     "dir": "目錄",
     "dirHint": "遠端機器上的絕對路徑。",
     "label": "名稱（選填）",
@@ -109,12 +103,10 @@
     "lastFailure": "最近一次拉取失敗：{{reason}}",
     "discard": "移除此資源",
     "done": "完成",
-    "replaceHint": "換成這種類型後，儲存會用新資源取代原來的資源。",
     "urlProblem": {
       "invalid": "Git 位址格式不對：要以 https://、ssh://、git:// 開頭，或寫成 git@主機:路徑。",
       "token": "位址裡不能帶密碼或權杖，數位員工拉取時用它自己的憑證。"
-    },
-    "pendingHint": "點「建立」時這個資源會一起新增，不用先點「完成」。"
+    }
   },
   "mode": {
     "worktree": "並行",

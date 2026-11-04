@@ -778,12 +778,11 @@ function InboxBody() {
 
   const emptyState =
     view === 'archived' ? (
-      <EmptyState icon={Archive} title={t('list.archived_empty')} hint={t('list.archived_hint')} />
+      <EmptyState icon={Archive} title={t('list.archived_empty')} />
     ) : (
       <EmptyState
         icon={Inbox}
         title={t('list.empty')}
-        hint={t('list.empty_hint')}
         action={
           <>
             <Button variant="secondary" size="sm" compact onClick={() => navigate(teamPath(spaceId, 'settings?tab=notifications'))}>

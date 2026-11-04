@@ -238,7 +238,6 @@
   "byEmployee": "按数字员工",
   "byModel": "按模型",
   "runList": "每次运行",
-  "noteEstimate": "费用是按模型价目表估算的。",
   "noteUnmapped": "{{models}} 未配置单价，费用按 0 计。",
   "inline": {
     "label": "{{name}} 的运行",

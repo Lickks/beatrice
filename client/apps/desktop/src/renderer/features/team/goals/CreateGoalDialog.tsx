@@ -159,7 +159,7 @@ export function CreateGoalDialog({
       <Field label={t('create.resultLabel')}>
         <Input value={title} onChange={setTitle} size="sm" ariaLabel={t('field.title')} placeholder={t('create.titlePlaceholder')} autoFocus />
       </Field>
-      <Field label={t('field.description')} hint={t('create.descriptionHint')}>
+      <Field label={t('field.description')}>
         <Textarea value={description} onChange={setDescription} rows={3} aria-label={t('field.description')} />
       </Field>
 
@@ -197,7 +197,7 @@ export function CreateGoalDialog({
               ]} />
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label={t('field.reviewInterval')} hint={t('create.reviewHint')}>
+            <Field label={t('field.reviewInterval')}>
               <SelectField ariaLabel={t('field.reviewInterval')} className="w-full" value={String(interval)}
                 onValueChange={(v) => setInterval(v === 'null' ? null : Number(v))}
                 options={REVIEW_INTERVALS.map((s) => ({ value: String(s), label: t(`interval.${s ?? 'off'}`) }))} />
@@ -254,7 +254,7 @@ export function CreateGoalDialog({
                 ))}
               </ul>
             )}
-            <p className="mt-1 text-xs text-muted-foreground">{t(autonomy === 'confirm_plan' ? 'create.doneHintDraft' : 'create.doneHintRequired')}</p>
+            {autonomy !== 'confirm_plan' && <p className="mt-1 text-xs text-muted-foreground">{t('create.doneHintRequired')}</p>}
           </div>
         </div>
       )}
