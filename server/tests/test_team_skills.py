@@ -570,29 +570,6 @@ def test_every_save_is_a_version_and_restore_makes_a_new_one() -> None:
         assert session.query(tm.TeamSkillVersion).filter_by(skill_id=s["id"]).count() == 0
 
 
-def test_legacy_skill_backfills_v1_once() -> None:
-    e = Env()
-    with e.h.ctx.session() as s:  # 第 29 项之前建的 skill：version 列默认 1、没有版本行
-        s.add(tm.TeamSkill(id="tsk_old", space_id=e.space, name="old", description="d", content="old body",
-                           config_json={}, created_by=e.bob["id"], created_at="2026-01-01T00:00:00Z",
-                           updated_at="2026-01-02T00:00:00Z"))
-        s.add(tm.TeamSkillFile(id="tskf_old", skill_id="tsk_old", path="x.md", content="X", created_at=iso(),
-                               updated_at=iso()))
-    assert e.ok("GET", "/team/v1/skills/tsk_old", e.bob)["version"] == 1
-    first = _versions(e, "tsk_old", e.bob)
-    assert first == _versions(e, "tsk_old", e.bob)  # 幂等
-    assert [(v["version"], v["created_by_type"], v["created_at"]) for v in first] == [
-        (1, "system", "2026-01-02T00:00:00Z")]
-
-    # 没先读历史就直接保存：补的 v1 是改前的内容
-    with e.h.ctx.session() as s:
-        s.add(tm.TeamSkill(id="tsk_old2", space_id=e.space, name="old2", content="before", config_json={},
-                           created_by=e.bob["id"], created_at=iso(), updated_at=iso()))
-    e.ok("PUT", "/team/v1/skills/tsk_old2", e.bob, {"content": "after", "expected_version": 1})
-    assert e.ok("GET", "/team/v1/skills/tsk_old2/versions/1", e.bob)["content"] == "before"
-    assert e.ok("GET", "/team/v1/skills/tsk_old2/versions/2", e.bob)["content"] == "after"
-
-
 def test_tools_must_pass_expected_version() -> None:
     e = Env()
     emp = e.employee(e.bob, "Eve")

@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import json
 import logging
-import random
 import re
 import secrets
 import sys
@@ -812,47 +811,6 @@ def ensure_beatrice(ctx: TeamContext, space_id: str, user_id: str, body: dict[st
         return row.user_id, True
 
 
-BACKFILL_BATCH = 5
-
-
-def backfill_models(ctx: TeamContext) -> None:
-    """旧版本建的员工模型可能是空（当时叫「引擎默认」）：照 Solo 的口径补成它所有者目录里的第一个模型和这个模型的推荐档。
-    节点连不上就留到下一轮；每轮最多 5 个，免得挂着的节点把共用的任务线程拖住。"""
-    with ctx.session() as session:
-        todo = [(r.user_id, r.engine) for r in session.scalars(
-            select(tm.TeamEmployee).where(tm.TeamEmployee.deleted_at.is_(None), tm.TeamEmployee.model == ""))]
-    random.shuffle(todo)
-    for user_id, engine in todo[:BACKFILL_BATCH]:
-        try:
-            models = (_node(ctx, user_id, "team_models", {"engine": engine}, timeout=10) or {}).get("models") or []
-        except TeamError:
-            continue
-        if not models:
-            continue
-        with ctx.session() as session:
-            row = session.get(tm.TeamEmployee, user_id)
-            if row is None or row.model or row.engine != engine:
-                continue
-            row.model, row.effort = models[0]["id"], row.effort or models[0].get("default_effort") or ""
-            row.updated_at = iso()
-            _publish(session, "employee:updated", row, row.owner_id)
-
-
-def backfill_beatrice_starters(ctx: TeamContext) -> None:
-    """旧版本建的 Beatrice 开场建议是纯文本，客户端按 {label, prompt} 读会崩。这里把它补成 {label, prompt}，
-    已经是对象的行不动；每轮只扫内置助手这几行。"""
-    from awb_cp.team import beatrice
-
-    with ctx.session() as session:
-        for row in session.scalars(select(tm.TeamEmployee).where(
-                tm.TeamEmployee.system_key == beatrice.SYSTEM_KEY, tm.TeamEmployee.deleted_at.is_(None))):
-            if all(isinstance(s, dict) for s in row.starters_json or []):
-                continue
-            row.starters_json = [s if isinstance(s, dict) else {"label": s, "prompt": s} for s in row.starters_json]
-            row.updated_at = iso()
-            _publish(session, "employee:updated", row, row.owner_id)
-
-
 #: PATCH 能改的配置（Access 另行处理，只有所有者能改；环境变量走 /env）
 EDITABLE_FIELDS = ("name", "avatar", "description", "instructions", "starters", "engine", "model", "effort",
                    "memory_enabled", "max_concurrent", "allow_manage_employees", "mcp_config")
@@ -1093,8 +1051,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     current_user = user_dependency(ctx)
     # 跨项服务：update_employee、employee_view（第 7 项 MCP 工具用）
     ctx.services["employees"] = sys.modules[__name__]
-    ctx.jobs.add("team-employee-model-backfill", 60.0, lambda: backfill_models(ctx))
-    ctx.jobs.add("team-beatrice-starters-backfill", 60.0, lambda: backfill_beatrice_starters(ctx))
 
     # ------------------------------------------------------------------ 列表、新建
 

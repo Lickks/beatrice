@@ -621,32 +621,6 @@ def test_model_is_required_on_update_and_engine_switch() -> None:
     assert (after["engine"], after["model"], after["effort"]) == ("claude", "m2", "")
 
 
-def test_backfill_fills_empty_models_from_owner_catalog_and_retries_offline_nodes() -> None:
-    catalog = {"models": [{"id": "glm-x", "default_effort": "medium"}, {"id": "other", "default_effort": "high"}]}
-    state = {"online": False}
-
-    def handler(node_id: str, method: str, params: dict) -> Any:
-        if method == "team_models":
-            if not state["online"]:
-                raise RuntimeError("node offline")
-            return catalog
-        return {"ok": True}
-
-    h = TeamHarness(node_handler=handler)
-    alice = h.add_user("alice")
-    sid = _space(h, alice)
-    legacy, fresh = _emp(h, alice, sid, name="legacy"), _emp(h, alice, sid, name="fresh", model="keep")
-    with h.ctx.session() as session:
-        session.get(tm.TeamEmployee, legacy["id"]).model = ""
-    h.run_jobs()
-    assert _get(h, alice, legacy["id"])["model"] == ""
-    state["online"] = True
-    h.run_jobs()
-    row = _get(h, alice, legacy["id"])
-    assert (row["model"], row["effort"]) == ("glm-x", "medium")
-    assert _get(h, alice, fresh["id"])["model"] == "keep"
-
-
 def _get(h: TeamHarness, actor: dict, employee_id: str) -> dict:
     r = h.client.get(f"/team/v1/employees/{employee_id}", headers=actor["headers"])
     assert r.status_code == 200, r.text

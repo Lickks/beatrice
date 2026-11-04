@@ -231,7 +231,6 @@ describe('editing a comment', () => {
     expect(patch).toHaveBeenCalledWith('/team/v1/comments/c7', {
       content: 'old text more',
       expected_revision: 3,
-      attachment_ids: [],
       inline_attachment_ids: [],
       suppress_employee_ids: ['e1'],
     });

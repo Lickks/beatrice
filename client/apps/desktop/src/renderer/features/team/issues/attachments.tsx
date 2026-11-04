@@ -181,45 +181,6 @@ export function FileUploadButton({ onSelect, className, iconClass }: { onSelect:
   );
 }
 
-/** 旧版本存在草稿里、不是嵌在正文里的待提交附件：照旧列出来，能移除（新选的文件都嵌进正文，不再进这里） */
-export function LegacyDraftAttachments({ value, onChange }: { value: UploadedBlob[]; onChange: (v: UploadedBlob[]) => void }) {
-  if (!value.length) return null;
-  return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      {value.map((b) => (
-        <DraftItem key={b.id} blob={b} onRemove={() => onChange(value.filter((x) => x.id !== b.id))} />
-      ))}
-    </div>
-  );
-}
-
-function DraftItem({ blob, onRemove }: { blob: UploadedBlob; onRemove: () => void }) {
-  const { t } = useTranslation('teamIssues');
-  const file: PreviewFile = { blob_id: blob.id, filename: blob.filename, content_type: blob.content_type, size_bytes: blob.size_bytes };
-  const image = isThumbnailable(file);
-  const { ref, thumb } = useImageThumb(blob.id, blob.content_type, image);
-  const [open, setOpen] = useState(false);
-  const remove = (
-    <button type="button" aria-label={t('action.delete')} onClick={onRemove}>
-      <X className="h-3 w-3" />
-    </button>
-  );
-  if (image && thumb.state !== 'failed')
-    return (
-      <span className="group/draft relative inline-flex" data-draft-attachment={blob.filename}>
-        <ImageThumb file={file} thumb={thumb} innerRef={ref} variant="chip" onOpen={() => setOpen(true)} />
-        <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--surface-chip)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]">{remove}</span>
-        {open && <AttachmentPreviewLayer file={file} onClose={() => setOpen(false)} />}
-      </span>
-    );
-  return (
-    <span className="inline-flex items-center gap-1 rounded-md bg-[var(--surface-chip)] px-1.5 py-0.5 text-xs" data-draft-attachment={blob.filename}>
-      {blob.filename}
-      {remove}
-    </span>
-  );
-}
-
 /** 附件预览弹窗。弹窗是 portal，React 事件仍沿组件树冒泡到评论卡片（右键菜单等），在这里截住 */
 export function AttachmentPreviewLayer({ file, onClose, sequence }: { file: PreviewFile; onClose: () => void; sequence?: PreviewSequence }) {
   const stop = (e: SyntheticEvent) => e.stopPropagation();

@@ -30,7 +30,7 @@ const IssueDetailBody = lazy(() => import('../pages/IssueDetailPage').then((m) =
 
 export type IssueOpenMode = 'page' | 'peek';
 
-// 照 Multica issue-opening-store：这台电脑上的个人习惯，所有团队空间共用；没选过就是详情页（老用户不变）
+// 照 Multica issue-opening-store：这台电脑上的个人习惯，所有团队空间共用；没选过就是详情页
 const OPEN_MODE_KEY = 'team.issueOpenMode';
 const openModeListeners = new Set<() => void>();
 

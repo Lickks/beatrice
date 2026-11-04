@@ -704,26 +704,12 @@ def _snapshot(session: Session, row: tm.TeamSkill) -> dict[str, Any]:
             "config_json": row.config_json or {}}
 
 
-def ensure_history(session: Session, row: tm.TeamSkill) -> None:
-    """第 29 项之前建的 skill 没有版本行：把当前内容补成第 ``row.version`` 版（system，时间取最后修改），幂等。
-
-    必须在改内容之前调，补的才是改前的样子。
-    """
-    if _latest_version(session, row.id) is not None:
-        return
-    session.add(tm.TeamSkillVersion(id=new_id("tskv"), skill_id=row.id, space_id=row.space_id,
-                                    version=int(row.version or 1), **_snapshot(session, row),
-                                    created_by_type=ACTOR_SYSTEM, created_by_id="", created_at=row.updated_at))
-    session.flush()
-
-
 def begin_write(session: Session, row: tm.TeamSkill, expected: Any) -> None:
-    """改内容前调：对技能行加锁读（同一技能的保存排队，后到的读到先到的结果），补历史，再核对 ``expected_version``。
+    """改内容前调：对技能行加锁读（同一技能的保存排队，后到的读到先到的结果），再核对 ``expected_version``。
 
     带了 ``expected_version`` 就要等于当前版本：防两人（或人和数字员工）同时改、后存的盖掉先存的；
     没带的两次保存也按先后各出一个版本，不会撞版本号的唯一键。"""
     session.refresh(row, with_for_update=True)
-    ensure_history(session, row)
     if expected is None:
         return
     if not isinstance(expected, int) or isinstance(expected, bool):
@@ -772,7 +758,6 @@ def version_view(session: Session, v: tm.TeamSkillVersion, *, detail: bool = Fal
 
 
 def _version(session: Session, row: tm.TeamSkill, version: int) -> tm.TeamSkillVersion:
-    ensure_history(session, row)
     v = session.scalar(select(tm.TeamSkillVersion).where(tm.TeamSkillVersion.skill_id == row.id,
                                                          tm.TeamSkillVersion.version == version))
     if v is None:
@@ -1344,7 +1329,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def list_versions(skill_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _get(session, skill_id, user["id"])
-            ensure_history(session, row)
             rows = session.scalars(select(tm.TeamSkillVersion).where(tm.TeamSkillVersion.skill_id == row.id)
                                    .order_by(tm.TeamSkillVersion.version.desc()))
             return ok([version_view(session, v) for v in rows])

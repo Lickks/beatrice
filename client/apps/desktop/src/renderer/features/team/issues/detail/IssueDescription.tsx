@@ -9,7 +9,7 @@
  *   嵌入的附件不进下面的附件卡片行（正文里把图删了也不冒出来，记录留着，撤销能恢复）
  * - 下方一行：任务本身的表情回应、加表情、加附件（Multica ReactionBar + FileUploadButton）；点回形针、文件拖到描述区外圈，和粘贴 / 拖进编辑器一样：
  *   嵌在光标处（没聚焦过就接在末尾）并挂成嵌入附件（编辑器的 uploadFiles）；
- *   再下面是描述附件卡片（员工用工具传的、旧数据里非嵌入的才列在这里），上传者或 owner / admin 可删，点开应用内预览
+ *   再下面是描述附件卡片（员工用工具传的、非嵌入的才列在这里），上传者或 owner / admin 可删，点开应用内预览
  */
 import { SmilePlus } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -183,7 +183,7 @@ export function IssueDescription({
   const drop = useFileDropZone(attach);
 
   const reactions = issue.reactions ?? [];
-  // 嵌入的永远不列；其余（员工传的、旧数据等非嵌入的）正文里已经引用的也不重复
+  // 嵌入的永远不列；其余（员工传的等非嵌入的）正文里已经引用的也不重复
   const cards = useMemo(
     () => (issue.attachments ?? []).filter((a) => !a.embedded && !draft.includes(`attachment://${a.blob_id}`)),
     [issue.attachments, draft],

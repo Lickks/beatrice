@@ -7,7 +7,6 @@ from typing import Any
 from awb_cp.team import models as tm
 from awb_cp.team.beatrice import SYSTEM_KEY, compose_instructions
 from awb_cp.team.core import ACTOR_EMPLOYEE, RunIdentity
-from awb_cp.team.employees import backfill_beatrice_starters
 from awb_cp.team.tools import _owner_role
 from team_harness import TeamHarness
 
@@ -69,18 +68,12 @@ def test_enable_takes_the_chosen_model_and_effort_together() -> None:
     assert (emp["engine"], emp["model"], emp["effort"]) == ("codex", "m-other", "low")
 
 
-def test_starters_are_label_prompt_objects_and_legacy_string_rows_get_backfilled() -> None:
+def test_starters_are_label_prompt_objects() -> None:
     h = _harness()
     alice = h.add_user("alice")
     sid = _space(h, alice)
     emp = _enable(h, alice, sid).json()["result"]
     assert all(set(s) == {"label", "prompt"} for s in emp["starters"]), "客户端按 {label, prompt} 读，不能是纯文本"
-
-    with h.store._session() as session:  # noqa: SLF001
-        session.get(tm.TeamEmployee, emp["id"]).starters_json = ["旧版本的开场建议"]
-    backfill_beatrice_starters(h.ctx)
-    with h.store._session() as session:  # noqa: SLF001
-        assert session.get(tm.TeamEmployee, emp["id"]).starters_json == [{"label": "旧版本的开场建议", "prompt": "旧版本的开场建议"}]
 
 
 def test_product_prompt_uses_current_name_and_appends_space_notes() -> None:

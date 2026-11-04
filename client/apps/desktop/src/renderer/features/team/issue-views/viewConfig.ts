@@ -173,7 +173,7 @@ export function manualIgnored(c: Pick<ViewConfig, 'mode' | 'grouping' | 'sort'>)
   return c.sort === 'position' && c.grouping !== 'status' && (c.mode === 'list' || c.mode === 'board');
 }
 
-/** 存储 / 保存的视图里的配置可能缺字段或来自旧版本：逐项补默认值。 */
+/** 存储 / 保存的视图里的配置可能缺字段：逐项补默认值。 */
 export function normalizeConfig(raw: unknown): ViewConfig {
   const c = (raw && typeof raw === 'object' ? raw : {}) as Partial<ViewConfig>;
   const pick = <T>(v: T | undefined, ok: readonly T[], d: T) =>
@@ -308,8 +308,6 @@ export function loadConfig(key: string): ViewConfig {
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return DEFAULT_CONFIG;
-    // 旧版只存了 'list' / 'board'
-    if (raw === 'list' || raw === 'board') return { ...DEFAULT_CONFIG, mode: raw };
     return normalizeConfig(JSON.parse(raw));
   } catch {
     return DEFAULT_CONFIG;

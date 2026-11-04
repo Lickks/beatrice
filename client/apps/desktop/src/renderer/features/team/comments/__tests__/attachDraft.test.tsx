@@ -116,7 +116,7 @@ describe('comment draft attachments', () => {
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
         '/team/v1/issues/i1/comments',
-        expect.objectContaining({ content: expect.stringContaining('![shot.png](attachment://b9)'), attachment_ids: [], inline_attachment_ids: ['b9'] }),
+        expect.objectContaining({ content: expect.stringContaining('![shot.png](attachment://b9)'), inline_attachment_ids: ['b9'] }),
       ),
     );
     await waitFor(() => expect(commentDrafts.get(KEY).attachments).toEqual([]));

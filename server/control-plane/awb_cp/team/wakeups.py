@@ -107,7 +107,6 @@ TERMINAL_RUN = ("completed", "failed", "cancelled")
 
 OMITTED = ("Some trigger details were omitted to keep this prompt bounded. Read current issue comments, runs and "
            "state before deciding what to do.\n")
-LEGACY_HEADING = "Previous wakeup context (historical; follow the current instruction above):\n"
 CONDITION_PREFIX = "Condition pending: "
 PR_NOT_LINKED = ("No pull request is linked to this issue; link the PR to this issue (a parent issue's PR is not "
                  "included), or wait for the linking webhook")
@@ -1435,8 +1434,6 @@ class WakeupService:
         out = self.note_header(w, evidence.get("instruction") or None)
         if evidence.get("omitted"):
             out += OMITTED
-        if evidence.get("legacy"):
-            out += LEGACY_HEADING + evidence["legacy"]
         for fact in evidence.get("facts") or []:
             out += f"{fact['event_type']} {_jdump(fact['payload'])}\n"
         return out
@@ -1449,20 +1446,15 @@ class WakeupService:
             stored = (task.context_json or {}).get("wakeup_evidence") or {}
             if stored.get("version") == 1 and self.render(w, stored) == (task.handoff_note or ""):
                 evidence = {**stored, "facts": list(stored.get("facts") or [])}
-            elif task.handoff_note:
-                evidence = {"version": 1, "facts": [], "legacy": task.handoff_note}
         if w.kind != "event":
             evidence = {"version": 1, "facts": []}
-        budget = max(NOTE_LIMIT - len(self.note_header(w).encode()) - len(OMITTED) - len(LEGACY_HEADING), 0)
+        budget = max(NOTE_LIMIT - len(self.note_header(w).encode()) - len(OMITTED), 0)
 
         def size(fact: dict[str, Any]) -> int:
             return len(fact["event_type"]) + len(_jdump(fact["payload"]).encode()) + 2
 
         def trim() -> None:
-            total = len((evidence.get("legacy") or "").encode()) + sum(size(f) for f in evidence["facts"])
-            if total > budget and evidence.get("legacy"):
-                total -= len(evidence.pop("legacy").encode())
-                evidence["omitted"] = True
+            total = sum(size(f) for f in evidence["facts"])
             while total > budget and evidence["facts"]:
                 total -= size(evidence["facts"].pop(0))
                 evidence["omitted"] = True

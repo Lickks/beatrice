@@ -184,13 +184,6 @@ describe('TeamSearch', () => {
     expect(api.get).not.toHaveBeenCalledWith(expect.stringContaining('/search?'));
   });
 
-  it('只记任务时存下的最近记录第一次读到就搬过来', () => {
-    localStorage.setItem('team.recentIssues.s1', JSON.stringify([{ id: 'i9', identifier: 'ACM-9', title: 'Seen before' }]));
-    expect(recentItems('s1')).toEqual([{ type: 'issue', id: 'i9', identifier: 'ACM-9', title: 'Seen before' }]);
-    expect(localStorage.getItem('team.recentIssues.s1')).toBeNull();
-    expect(recentItems('s1')).toHaveLength(1);
-  });
-
   it('范围前缀：> 只列页面和命令，@ 只列成员、数字员工和小队，# 只搜任务；都不带前缀问服务端', async () => {
     api.get.mockImplementation(async (url: string) => {
       if (url.includes('/search?')) return RESULT;

@@ -12,23 +12,10 @@ export type RecentIssue = Extract<RecentItem, { type: 'issue' }>;
 
 const MAX = 20;
 const key = (spaceId: string) => `team.recent.${spaceId}`;
-/** 只记任务时的旧存储：第一次读到就搬进新的一份再删掉 */
-const legacyKey = (spaceId: string) => `team.recentIssues.${spaceId}`;
-
-function migrate(spaceId: string): RecentItem[] {
-  const old = localStorage.getItem(legacyKey(spaceId));
-  if (old === null) return [];
-  localStorage.removeItem(legacyKey(spaceId));
-  const list: unknown = JSON.parse(old);
-  const items = Array.isArray(list) ? list.map((i: Omit<RecentIssue, 'type'>) => ({ ...i, type: 'issue' as const })) : [];
-  localStorage.setItem(key(spaceId), JSON.stringify(items));
-  return items;
-}
-
 export function recentItems(spaceId: string): RecentItem[] {
   try {
     const raw = localStorage.getItem(key(spaceId));
-    if (raw === null) return migrate(spaceId);
+    if (raw === null) return [];
     const list: unknown = JSON.parse(raw);
     return Array.isArray(list) ? list : [];
   } catch {

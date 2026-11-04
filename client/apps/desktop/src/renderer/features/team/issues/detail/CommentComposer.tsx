@@ -17,7 +17,7 @@
  * 可取消勾选；能再加附件（已有附件在评论卡片上删）；不织进、不停止运行。按钮是「取消 / 保存」。
  */
 import { AlertTriangle, Check, ChevronDown, Zap } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { AvatarStack } from '@/components/avatar/AvatarStack';
@@ -40,7 +40,7 @@ import { commentDrafts, draftKeys, useCommentDraft } from '../../comments/drafts
 import { CommentEditor, EDITOR_DEBOUNCE_MS, type ComposerTrigger } from '../../comments/CommentEditor';
 import { ReplyAnnotations } from '../../comments/ReplyAnnotations';
 import { useQuickActionSlash } from '../../quick-actions/useQuickActionSlash';
-import { FileDropOverlay, FileUploadButton, LegacyDraftAttachments, uploadFiles, useFileDropZone } from '../attachments';
+import { FileDropOverlay, FileUploadButton, uploadFiles, useFileDropZone } from '../attachments';
 import { useIssueCatalog } from '../catalog';
 import { isNote, mentionMarkdown } from '../mentions';
 import { ActorAvatar } from '../../avatar/ActorAvatar';
@@ -251,9 +251,8 @@ export function CommentComposer({
   const annotations = draft.annotations;
   const replyParent = draft.replyTarget?.commentId ?? parentId;
   const targetGone = Boolean(draft.replyTarget && canReplyTo && !canReplyTo(draft.replyTarget.commentId));
-  /** 草稿里所有附件：从正文粘贴 / 拖入 / 回形针嵌进去的（embedded）+ 旧版本草稿里留下的非嵌入附件（files，照旧列出） */
+  /** 草稿里的附件：文件都嵌在正文里（粘贴 / 拖入 / 回形针），只认正文里还引用着的 */
   const draftFiles = draft.attachments;
-  const files = useMemo(() => draftFiles.filter((f) => !f.embedded), [draftFiles]);
   /** 正文里有还没传完（或传失败还没移除）的粘贴文件：挡住发送 */
   const [uploadingInline, setUploadingInline] = useState(false);
   /** 粘贴 / 拖进 / 回形针选的文件（回复框壳里先选的）：编辑器在光标处放占位上传 */
@@ -376,7 +375,7 @@ export function CommentComposer({
 
   /** 发出去的嵌入附件：正文里还引用着的（嵌入后又从正文删掉的不带） */
   const embeddedIds = draftFiles.filter((f) => f.embedded && markdown.includes(`attachment://${f.id}`)).map((f) => f.id);
-  const attachedCount = files.length + embeddedIds.length;
+  const attachedCount = embeddedIds.length;
   const triggered = (preview?.employees ?? []).filter((e) => !suppressed.has(e.id));
   const canSend = hasReplyIntent(markdown, annotations) && !busy && !uploadingInline && !targetGone;
   /** 这条评论会路由给、正在这个任务上跑（或刚领走）的运行；编辑不织进也不停止运行 */
@@ -387,7 +386,7 @@ export function CommentComposer({
   // 回复框照 Multica ReplyInput：空着时只有一行，回形针和发送贴在这一行右边；打了字再随内容长高、按钮落到下面一行
   const reply = Boolean(parentId) && !editing;
   const oneLine =
-    reply && !activeRun && !markdown.trim() && !annotations.length && !files.length && !uploadingInline && !targetGone && !error && !outcomes;
+    reply && !activeRun && !markdown.trim() && !annotations.length && !uploadingInline && !targetGone && !error && !outcomes;
   const steerHere = activeRun
     ? parentId
       ? Boolean(activeRun.trigger_comment_id && (activeRun.trigger_comment_id === parentId || canReplyTo?.(activeRun.trigger_comment_id)))
@@ -405,7 +404,7 @@ export function CommentComposer({
   const attachmentsBlockSteer = Boolean(attachedCount && steerByDefault && (choice ?? 'steer') === 'steer');
   const activeName = activeRun ? activeRun.employee_name || catalog.actorName('employee', activeRun.employee_id) : '';
 
-  const sendIds = () => ({ attachment_ids: files.map((f) => f.id), inline_attachment_ids: embeddedIds });
+  const sendIds = () => ({ inline_attachment_ids: embeddedIds });
   const send = async () => {
     if (!canSend) return;
     if (editor.current?.hasActiveUploads()) {
@@ -453,7 +452,7 @@ export function CommentComposer({
       } else {
         // 发送期间又敲了字：新内容留着，只摘掉已发出去的批注和附件
         for (const a of annotations) commentDrafts.removeAnnotation(draftKey, a.id);
-        for (const f of files) commentDrafts.removeAttachment(draftKey, f.id);
+        for (const id of embeddedIds) commentDrafts.removeAttachment(draftKey, id);
       }
       picker.setTrigger(null);
       setPreview(null);
@@ -587,10 +586,6 @@ export function CommentComposer({
       {attachmentsBlockSteer && <p className="px-3 pb-1 text-xs text-[var(--text-tertiary)]">{t('steer.attachmentNotice')}</p>}
       <div className={cn('flex items-center gap-2 pb-2', reply ? 'px-0' : 'px-2', oneLine && 'absolute bottom-0.5 right-0 pb-0')}>
         <FileUploadButton onSelect={attach} />
-        <LegacyDraftAttachments
-          value={files}
-          onChange={(next) => files.filter((f) => !next.includes(f)).forEach((f) => commentDrafts.removeAttachment(draftKey, f.id))}
-        />
         {isNote(markdown) && <span className="text-xs text-[var(--text-tertiary)]">{t('comment.noteHint')}</span>}
         <span className="flex-1" />
         {uploadingInline && <span className="text-xs text-[var(--text-tertiary)]">{t('upload.blocked')}</span>}

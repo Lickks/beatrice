@@ -408,7 +408,7 @@ describe('MyIssuesPage', () => {
   }
   it('keeps the tab in ?scope= and offers "new issue" when the list is empty', async () => {
     // 「我的任务」默认是看板(7b88e49459),看板不画空态;空态只在列表视图里出现,这里切到列表。
-    localStorage.setItem('team.issues.view.s1.my', 'list');
+    localStorage.setItem('team.issues.view.s1.my', JSON.stringify({ mode: 'list' }));
     render(
       <MemoryRouter initialEntries={['/team/s1/my-issues?scope=created']}>
         <Routes>

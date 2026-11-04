@@ -96,7 +96,7 @@ describe('new issue dialog: pasted files in the description', () => {
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
         '/team/v1/spaces/s1/issues',
-        expect.objectContaining({ description: '![shot.png](attachment://b1)', attachment_ids: [], inline_attachment_ids: ['b1'] }),
+        expect.objectContaining({ description: '![shot.png](attachment://b1)', inline_attachment_ids: ['b1'] }),
       ),
     );
   });
@@ -122,45 +122,11 @@ describe('new issue dialog: pasted files in the description', () => {
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
         '/team/v1/spaces/s1/issues',
-        expect.objectContaining({ description: '[a.zip](attachment://b2)', attachment_ids: [], inline_attachment_ids: ['b2'] }),
+        expect.objectContaining({ description: '[a.zip](attachment://b2)', inline_attachment_ids: ['b2'] }),
       ),
     );
   });
 
-  it('a draft restored with its attachments still binds the pasted image and the strip file to the new issue', async () => {
-    issueDrafts.save('s1', {
-      manual: {
-        title: 'T',
-        description: '![shot.png](attachment://b1)',
-        status: 'todo',
-        priority: 'none',
-        assignee_type: null,
-        assignee_id: null,
-        project_id: null,
-        parent_id: null,
-        stage: null,
-        start_date: null,
-        due_date: null,
-        label_ids: [],
-      },
-      files: [
-        { id: 'b1', filename: 'shot.png', size_bytes: 1, content_type: 'image/png', embedded: true },
-        { id: 'b3', filename: 'clip.txt', size_bytes: 1, content_type: 'text/plain' },
-      ],
-    });
-    render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
-    await screen.findByLabelText('create.descriptionPlaceholder');
-    await waitFor(() => expect(document.querySelector('[data-draft-attachment="clip.txt"]')).toBeTruthy());
-    expect(document.querySelector('[data-draft-attachment="shot.png"]')).toBeNull();
-    fireEvent.click(submit());
-    await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(
-        '/team/v1/spaces/s1/issues',
-        expect.objectContaining({ attachment_ids: ['b3'], inline_attachment_ids: ['b1'] }),
-      ),
-    );
-    issueDrafts.delete('s1');
-  });
 });
 
 describe('new issue dialog: paperclip and outer-ring drop embed like paste', () => {
@@ -177,7 +143,7 @@ describe('new issue dialog: paperclip and outer-ring drop embed like paste', () 
     expect(document.querySelector('[data-draft-attachment]')).toBeNull();
     fireEvent.click(submit());
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith('/team/v1/spaces/s1/issues', expect.objectContaining({ attachment_ids: [], inline_attachment_ids: ['c1'] })),
+      expect(post).toHaveBeenCalledWith('/team/v1/spaces/s1/issues', expect.objectContaining({ inline_attachment_ids: ['c1'] })),
     );
   });
 

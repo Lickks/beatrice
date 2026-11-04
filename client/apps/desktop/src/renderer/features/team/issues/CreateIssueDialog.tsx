@@ -40,7 +40,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { CreateHandoffHint } from '../workflows/CreateHandoffHint';
-import { FileDropOverlay, FileUploadButton, LegacyDraftAttachments, uploadFiles, useFileDropZone, type UploadedBlob } from './attachments';
+import { FileDropOverlay, FileUploadButton, uploadFiles, useFileDropZone, type UploadedBlob } from './attachments';
 import { resolveIssueRef } from './detail/CommentComposer';
 import { useMentionPicker } from './detail/useMentionPicker';
 import { SourceContextPreviewCard, useSourceContextFailure } from './detail/SourceContext';
@@ -283,10 +283,9 @@ export function CreateIssueDialog({
     setFiles((cur) => [...cur, { ...blob, embedded: true }]);
     return blob;
   };
-  /** 提交的附件：小条里的 + 正文（手动的描述、数字员工创建的那段话）里还引用着的嵌入图片 / 文件（嵌入后又从正文删掉的不带） */
+  /** 提交的附件：正文（手动的描述、数字员工创建的那段话）里还引用着的嵌入图片 / 文件（嵌入后又从正文删掉的不带） */
   const attachmentIds = (text: string) => ({
-    attachment_ids: files.filter((f) => !f.embedded).map((f) => f.id),
-    inline_attachment_ids: files.filter((f) => f.embedded && text.includes(`attachment://${f.id}`)).map((f) => f.id),
+    inline_attachment_ids: files.filter((f) => text.includes(`attachment://${f.id}`)).map((f) => f.id),
   });
   const drop = useFileDropZone(attach, open);
   const [busy, setBusy] = useState(false);
@@ -401,7 +400,7 @@ export function CreateIssueDialog({
       setDraft(saved ?? { ...EMPTY, ...defaults });
       setRestoredAt(restore ? restore.savedAt : null);
       setPendingAt(restore && elsewhere ? restore.savedAt : null);
-      setFilesState(restore?.files ?? []);
+      setFilesState((restore?.files ?? []).filter((f) => f.embedded));
       setError(null);
       setEditorKey((k) => k + 1);
       // 恢复了草稿就全选标题：直接打字是换掉它，不是接在后面
@@ -519,7 +518,6 @@ export function CreateIssueDialog({
         project_id: draft.project_id ?? undefined,
         priority: draft.priority !== 'none' ? draft.priority : undefined,
         due_date: draft.due_date ?? undefined,
-        attachment_ids: tray.attachment_ids.length ? tray.attachment_ids : undefined,
         inline_attachment_ids: tray.inline_attachment_ids.length ? tray.inline_attachment_ids : undefined,
       };
       if (anchorCommentId) {
@@ -839,11 +837,6 @@ export function CreateIssueDialog({
           )}
           <div className="flex shrink-0 items-center gap-2 px-5 pb-4 pt-2">
             <FileUploadButton onSelect={attach} />
-            {/* 旧版本草稿里留下的非嵌入附件照旧列出、能移除；新选的文件都嵌在描述里 */}
-            <LegacyDraftAttachments
-              value={files.filter((f) => !f.embedded)}
-              onChange={(kept) => setFiles((cur) => [...cur.filter((f) => f.embedded), ...kept])}
-            />
             <span className="flex-1" />
             {uploadingInline && <span className="text-xs text-[var(--text-tertiary)]">{t('upload.blocked')}</span>}
             {error && <span className="text-xs text-[var(--error-fg)]">{error}</span>}
