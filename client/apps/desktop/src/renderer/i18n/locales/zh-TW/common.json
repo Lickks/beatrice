@@ -7526,7 +7526,7 @@
       "hostRequirements": {
         "modelProvider": {
           "description": "使用插件宣告的圖片或影片能力前，需要先連線可用的模型服務",
-          "label": "AI 模型服務"
+          "label": "机器人服務"
         }
       },
       "pluginUnavailable": "目標插件已解除安裝或不可用",
@@ -10737,7 +10737,7 @@
     "view": "查看大圖",
     "notImage": "請選擇圖片檔案。",
     "series": {
-      "ai-models": "AI 模型",
+      "ai-models": "機器人",
       "steins-gate": "命運石之門",
       "umineko": "海貓鳴泣之時"
     },
