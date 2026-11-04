@@ -48,7 +48,8 @@
     "confirm": "삭제"
   },
   "failure": {
-    "generic": "이번 턴이 실패했습니다"
+    "generic": "이번 턴이 실패했습니다",
+    "dismiss": "무시"
   },
   "message": {
     "stopped": "중지되었습니다.",

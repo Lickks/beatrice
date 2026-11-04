@@ -48,7 +48,8 @@
     "confirm": "削除"
   },
   "failure": {
-    "generic": "このターンは失敗しました"
+    "generic": "このターンは失敗しました",
+    "dismiss": "無視"
   },
   "message": {
     "stopped": "停止しました。",

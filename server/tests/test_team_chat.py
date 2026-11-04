@@ -695,3 +695,39 @@ def test_regenerate_title_returns_a_title_and_leaves_the_chat_alone() -> None:
     prompts = [c[2]["prompt"] for c in h.node_calls if c[1] == "team_oneshot" and "most recent messages" in c[2]["prompt"]]
     assert prompts and "User: 登录老是失败" in prompts[-1]
     api(h, "POST", f"/v1/chats/{chat['id']}/title/regenerate", x.bob, status=403)
+
+
+def test_failed_reply_can_be_dismissed_and_the_list_dot_clears() -> None:
+    """W-1024：最后一轮失败时列表红点（last_message.failure_reason）由服务端派生；
+    忽略这条失败回复后红点熄灭、消息本身保留并标记已忽略，只有对话主人能忽略，只认失败回复。"""
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x)
+    cid = chat["id"]
+    run_id = api(h, "POST", f"/v1/chats/{cid}/messages", x.alice, {"content": "q"})["run_id"]
+    poll(h)
+    node(h, f"runs/{run_id}/start", {})
+    node(h, f"runs/{run_id}/fail", {"failure_reason": "timeout", "error": "slow"})
+    with h.ctx.session() as s:
+        retry = s.query(tm.TeamRun).filter(tm.TeamRun.retry_of_run_id == run_id).one().id
+    poll(h)
+    node(h, f"runs/{retry}/start", {})
+    node(h, f"runs/{retry}/fail", {"failure_reason": "timeout", "error": "slow again"})
+
+    assert api(h, "GET", f"/v1/chats/{cid}", x.alice)["last_message"]["failure_reason"] == "timeout"
+    msgs = api(h, "GET", f"/v1/chats/{cid}/messages", x.alice)["messages"]
+    failed = msgs[-1]
+    assert failed["failure_reason"] == "timeout" and failed["failure_dismissed"] is False
+
+    # 别人不能忽略，对话里的用户消息也不能忽略（只认失败回复）
+    api(h, "POST", f"/v1/chats/{cid}/messages/{failed['id']}/dismiss-failure", x.bob, status=403)
+    user_msg = next(m for m in msgs if m["role"] == "user")
+    api(h, "POST", f"/v1/chats/{cid}/messages/{user_msg['id']}/dismiss-failure", x.alice, status=400)
+
+    after = api(h, "POST", f"/v1/chats/{cid}/messages/{failed['id']}/dismiss-failure", x.alice)
+    assert after["last_message"]["failure_reason"] is None
+    assert api(h, "GET", f"/v1/chats/{cid}", x.alice)["last_message"]["failure_reason"] is None
+    msgs = api(h, "GET", f"/v1/chats/{cid}/messages", x.alice)["messages"]
+    assert msgs[-1]["content"] == "slow again" and msgs[-1]["failure_dismissed"] is True
+    # 幂等：再忽略一次照常成功
+    api(h, "POST", f"/v1/chats/{cid}/messages/{failed['id']}/dismiss-failure", x.alice)

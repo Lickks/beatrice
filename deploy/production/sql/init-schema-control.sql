@@ -342,6 +342,7 @@ CREATE TABLE IF NOT EXISTS team_chat_messages (
 	content TEXT NOT NULL, 
 	run_id VARCHAR(64), 
 	failure_reason VARCHAR(64), 
+	failure_dismissed_at VARCHAR(40), 
 	elapsed_ms BIGINT, 
 	quick_actions_json JSON, 
 	created_at VARCHAR(40) NOT NULL, 

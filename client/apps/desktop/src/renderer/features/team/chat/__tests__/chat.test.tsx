@@ -1157,6 +1157,40 @@ describe('ChatPage', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/runs/r1/retry'));
   });
 
+  it('a failed turn card has a dismiss action: it posts to dismiss-failure and the card goes away', async () => {
+    const failed = msg('m2', 'assistant', 'boom', 'r1', { failure_reason: 'agent_error.unknown' });
+    const messagesAt = (dismissed: boolean) => ({
+      messages: [msg('m1', 'user', 'hi', 'r1'), { ...failed, failure_dismissed: dismissed }],
+      has_more: false,
+      next_cursor: null,
+    });
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': messagesAt(false),
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    api.get.mockImplementation(async (path: string) => {
+      if (path in routes) return routes[path];
+      throw new Error(`unexpected ${path}`);
+    });
+    api.post.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/chats/c1/messages/m2/dismiss-failure') {
+        serve({
+          '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+          '/team/v1/chats/c1/messages?limit=50': messagesAt(true),
+          '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+        });
+        return { ...chat('c1'), last_message: { role: 'assistant', content: 'boom', failure_reason: null, created_at: '' } };
+      }
+      return { run_id: 'r2' };
+    });
+    renderAt('/team/s1/chat?session=c1');
+    const card = (await screen.findByRole('alert')) as HTMLElement;
+    fireEvent.click(within(card).getByRole('button', { name: 'failure.dismiss' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages/m2/dismiss-failure'));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
   const QUOTA_RAW = 'Failed to authenticate. API Error: 403 Insufficient account balance (request id: 20261026ab9d6wuRn81bF)';
   function serveQuota(employee: typeof emp & { can_manage?: boolean }) {
     serve({

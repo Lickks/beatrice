@@ -46,6 +46,8 @@ export interface ChatMessage {
   content: string;
   run_id: string | null;
   failure_reason: string | null;
+  /** 用户已在对话里忽略这条失败回复：失败卡片与列表红点都不再显示 */
+  failure_dismissed?: boolean;
   elapsed_ms: number | null;
   created_at: string;
   attachments: TeamAttachment[];
@@ -129,6 +131,9 @@ export const chatApi = {
   stop: (runId: string) => teamApi.post<TeamRun>(`/team/v1/runs/${runId}/cancel`),
   /** 重跑失败的一轮（同任务页的「重试」）：同一个员工、同一条消息 */
   retry: (runId: string) => teamApi.post(`/team/v1/runs/${runId}/retry`),
+  /** 忽略一条失败回复：返回更新后的对话（列表红点据此熄灭） */
+  dismissFailure: (chatId: string, messageId: string) =>
+    teamApi.post<TeamChat>(`/team/v1/chats/${chatId}/messages/${encodeURIComponent(messageId)}/dismiss-failure`),
   pinnedEmployees: (spaceId: string) => teamApi.get<ChatPinnedEmployee[]>(`/team/v1/spaces/${spaceId}/chat-pinned-employees`),
   pinEmployee: (spaceId: string, employeeId: string) =>
     teamApi.post<ChatPinnedEmployee>(`/team/v1/spaces/${spaceId}/chat-pinned-employees`, { employee_id: employeeId }),

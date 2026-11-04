@@ -48,7 +48,8 @@
     "confirm": "Delete"
   },
   "failure": {
-    "generic": "This turn failed"
+    "generic": "This turn failed",
+    "dismiss": "Ignore"
   },
   "message": {
     "stopped": "Stopped.",

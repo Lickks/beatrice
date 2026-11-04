@@ -964,6 +964,8 @@ class TeamChatMessage(ControlBase):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     run_id: Mapped[str | None] = _id(nullable=True)
     failure_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    #: 用户在对话里忽略了这条失败回复的时间：列表红点与失败卡片都不再显示，消息本身保留
+    failure_dismissed_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     elapsed_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     #: 回复下面的追问建议 ``[{label, prompt, primary}]``（照 Multica chat_message.quick_actions）；没有为空
     quick_actions_json: Mapped[Any] = mapped_column(JSON, nullable=True)

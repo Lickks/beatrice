@@ -45,7 +45,8 @@
     "confirm": "刪除"
   },
   "failure": {
-    "generic": "這一輪失敗了"
+    "generic": "這一輪失敗了",
+    "dismiss": "忽略"
   },
   "message": {
     "stopped": "已停止。",

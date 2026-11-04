@@ -419,6 +419,24 @@ export function ChatWindow({
     [loadPending],
   );
 
+  /** 忽略失败回复：列表红点据返回的对话熄灭，失败卡片随重取的消息消失 */
+  const dismissFailure = useCallback(
+    async (messageId: string) => {
+      if (!chatId) return;
+      setError(null);
+      try {
+        const updated = await chatApi.dismissFailure(chatId, messageId);
+        teamQueryClient.setQueryData<TeamChat[]>(chatListOptions(spaceId).queryKey, (prev) =>
+          prev?.map((x) => (x.id === chatId ? updated : x)),
+        );
+        void loadMessages();
+      } catch (e) {
+        setError(decodeTeamError(e).message);
+      }
+    },
+    [chatId, loadMessages, spaceId],
+  );
+
   const { enabled: predictionEnabled } = usePromptRecommendationPreference();
   const lastMessage = messages[messages.length - 1];
   const prediction =
@@ -548,7 +566,7 @@ export function ChatWindow({
     },
     renderFailure: (clientId) => {
       const metadata = metadataById.get(clientId);
-      return metadata ? <RunFailureNotice message={`${t('failure.generic')} · ${failure(metadata.failure_reason, metadata.content).label}`} reason={metadata.failure_reason} raw={metadata.content} runId={metadata.run_id} employee={{ id: empId ?? '', name }} canManage={Boolean(employee?.can_manage)} onRetry={metadata === lastMessage && canRetryLast && metadata.run_id ? () => void retry(metadata.run_id!) : undefined} /> : null;
+      return metadata ? <RunFailureNotice message={`${t('failure.generic')} · ${failure(metadata.failure_reason, metadata.content).label}`} reason={metadata.failure_reason} raw={metadata.content} runId={metadata.run_id} employee={{ id: empId ?? '', name }} canManage={Boolean(employee?.can_manage)} extraActions={<button type="button" className="px-1 text-12 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:underline" onClick={() => void dismissFailure(metadata.id)}>{t('failure.dismiss')}</button>} onRetry={metadata === lastMessage && canRetryLast && metadata.run_id ? () => void retry(metadata.run_id!) : undefined} /> : null;
     },
     turnChangeSets,
     turnChangeActions: {
@@ -572,7 +590,7 @@ export function ChatWindow({
       renderMedia: (url, kind, clientId) => <TeamConversationMedia chatId={chatId ?? ''} url={mediaUrl(url, clientId)} kind={kind} />,
       onOpenFile: (path, clientId) => { const url = mediaUrl(path, clientId); if (url) setFilePreview(url); },
     },
-  }), [shareScope, actions, setInput, streamMessages, metadataById, empId, name, employee?.can_manage, lastMessage, canRetryLast, retry, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun]);
+  }), [shareScope, actions, setInput, streamMessages, metadataById, empId, name, employee?.can_manage, lastMessage, canRetryLast, retry, dismissFailure, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun]);
 
   useEffect(() => {
     if (focusMessageClientId) void conversation.loadAround(focusMessageClientId).catch((error) => toast.error(decodeTeamError(error).message));

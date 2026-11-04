@@ -303,7 +303,8 @@ def message_views(session: Session, rows: list[tm.TeamChatMessage]) -> list[dict
     atts = _attachments(session, [r.id for r in rows])
     return [{
         "id": r.id, "chat_id": r.chat_id, "role": r.role, "content": r.content, "run_id": r.run_id,
-        "failure_reason": r.failure_reason, "elapsed_ms": r.elapsed_ms, "created_at": r.created_at,
+        "failure_reason": r.failure_reason, "failure_dismissed": r.failure_dismissed_at is not None,
+        "elapsed_ms": r.elapsed_ms, "created_at": r.created_at,
         "attachments": atts.get(r.id, []), "quick_actions": r.quick_actions_json or [],
         "file_snapshot": ((session.get(tm.TeamRun, r.run_id).context_json or {}).get("file_snapshot")
                           if r.run_id and session.get(tm.TeamRun, r.run_id) else None),
@@ -347,7 +348,8 @@ def chat_view(session: Session, chat: tm.TeamChat) -> dict[str, Any]:
         "pinned_at": chat.pinned_at,
         "has_unread": unread > 0,
         "unread_count": unread,
-        "last_message": {"role": last.role, "content": last.content[:200], "failure_reason": last.failure_reason,
+        "last_message": {"role": last.role, "content": last.content[:200],
+                         "failure_reason": None if last.failure_dismissed_at else last.failure_reason,
                          "created_at": last.created_at} if last else None,
         "last_read_at": chat.last_read_at,
         "created_at": chat.created_at,
@@ -1083,6 +1085,21 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             chat = own_chat(session, chat_id, user["id"])
             chat.last_read_at = iso()
             _publish_chat(session, chat, "chat:session_updated")
+            return ok(chat_view(session, chat))
+
+    @router.post("/v1/chats/{chat_id}/messages/{message_id}/dismiss-failure")
+    def dismiss_failure(chat_id: str, message_id: str, user: dict = Depends(current_user)) -> Any:
+        """忽略一条失败回复：列表红点与失败卡片熄灭，消息保留。只对失败回复生效，重复忽略幂等。"""
+        with ctx.session() as session:
+            chat = own_chat(session, chat_id, user["id"])
+            message = session.get(tm.TeamChatMessage, message_id)
+            if message is None or message.chat_id != chat.id:
+                raise TeamNotFound("message not found", "team_chat_message_not_found")
+            if not message.failure_reason:
+                raise TeamError("only a failed reply can be dismissed", "team_chat_not_failed")
+            if message.failure_dismissed_at is None:
+                message.failure_dismissed_at = iso()
+                _publish_chat(session, chat, "chat:session_updated")
             return ok(chat_view(session, chat))
 
     @router.post("/v1/chats/{chat_id}/title/regenerate")

@@ -103,6 +103,8 @@ export function conversationMessages(native: NativeConversation, metadata: ChatM
   const rows = raw.filter((message) => !(message.role === 'error' && failedRuns.has(native.messageRuns[message.clientId])));
   const visible = new Set([...native.visibleRunIds, ...pendingRunIds]);
   for (const message of metadata) {
+    // 已忽略的失败回复整条不显示；它的原始报错行已经由上面的 failedRuns 过滤掉
+    if (message.failure_dismissed) continue;
     if (native.loaded && native.visibilityAuthoritative && message.run_id && !visible.has(message.run_id) && !rawRuns.has(message.run_id)) continue;
     if (message.role === 'assistant' && !message.failure_reason && message.run_id && rawRuns.has(message.run_id)) {
       if (!raw.some((row) => isConversationMetadataReply(row) && native.messageRuns[row.clientId] === message.run_id)) rows.push({ clientId: message.id, role: 'assistant', content: message.content === 'Stopped.' ? message.content : '', createdAt: message.created_at });

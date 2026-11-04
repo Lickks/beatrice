@@ -14,6 +14,7 @@
 --     team_template_installs 新增 template_version  装的是第几版；存量记录为 1
 --     team_template_installs 新增 status / undone_at / undone_by  安装能撤销；存量记录为 installed
 --     team_template_installs 删掉 engine / model    改成每名数字员工各选引擎和模型，这两列不再写入
+--     team_chat_messages 新增 failure_dismissed_at  用户忽略这条失败回复的时间；存量为空（未忽略）
 --   加列带默认值或可空，不改存量数据；删掉的两列只记了当时安装用的引擎和模型，没有别处在读。
 --
 -- 说明
@@ -93,6 +94,14 @@ SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_template_installs' AND COLUMN_NAME = 'model') = 1,
     'ALTER TABLE team_template_installs DROP COLUMN model',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_chat_messages' AND COLUMN_NAME = 'failure_dismissed_at') = 0,
+    'ALTER TABLE team_chat_messages ADD COLUMN failure_dismissed_at VARCHAR(40) NULL AFTER failure_reason',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
