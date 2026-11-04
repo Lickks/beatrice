@@ -85,6 +85,18 @@ const mocks = vi.hoisted(() => ({
   }>,
   sidebarWindow: false,
   confirm: vi.fn(async () => true),
+  // AWB 产品模式:useAwbRemoteCatalog 按引擎返回 Server 目录(本机 useProviders 为空)。
+  awbProductMode: false,
+  awbCatalog: {
+    codex: { providers: [] as Array<Record<string, unknown>>, capabilities: null as Record<string, unknown> | null },
+    'claude-code': { providers: [] as Array<Record<string, unknown>>, capabilities: null as Record<string, unknown> | null },
+  },
+  // selectWorkerModels 的入参记录,断言列表数据源是 Server 目录还是本机目录。
+  selectArgs: [] as Array<{
+    agent: string;
+    providers: Array<{ id: string }>;
+    capabilities: { availableModels: Array<{ id: string }> } | null;
+  }>,
 }));
 
 function model(id: string, efforts = ['high'], defaultEffort = 'high') {
@@ -106,6 +118,21 @@ vi.mock('@/hooks/useAgentCapabilities', () => ({
     loading: mocks.capabilitiesLoading,
     error: null,
   }),
+}));
+
+// 与真 hook 同口径:remoteHostId 未传 = 看产品模式;显式 null = device-link 创建,不属于 AWB。
+vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
+  useAwbRemoteCatalog: (remoteHostId: string | null | undefined, agent: 'codex' | 'claude-code') => {
+    const active = remoteHostId !== null && mocks.awbProductMode;
+    return {
+      active,
+      providers: active ? mocks.awbCatalog[agent].providers : [],
+      capabilities: active ? mocks.awbCatalog[agent].capabilities : null,
+      startModel: null,
+      loading: false,
+      error: null,
+    };
+  },
 }));
 
 vi.mock('@/hooks/useProviders', () => ({
@@ -151,9 +178,17 @@ vi.mock('@/components/new-chat/ModelSelector', () => ({
     onFastModeChange?: (enabled: boolean) => void;
     onNavigateToProviders?: () => void;
     modelMemory?: unknown;
+    providersOverride?: Array<{ id: string }>;
+    capabilitiesOverride?: Record<string, { availableModels: Array<{ id: string }> } | null> | null;
   }) => (
     <div
       data-testid="model-selector"
+      data-providers-override={props.providersOverride?.map((p) => p.id).join(',') ?? 'none'}
+      data-caps-override={
+        props.capabilitiesOverride
+          ? Object.keys(props.capabilitiesOverride).join(',')
+          : 'none'
+      }
       // onProviderChange 是「供应商分段模式」的开关(面板内部 sourcesEnabled 判据),
       // fastMode/onFastModeChange 是行级配置列的 Fast 开关(替代外置 FastModeToggle)。
       data-sources-enabled={String(props.onProviderChange !== undefined)}
@@ -223,7 +258,10 @@ vi.mock('@/state/modelVisibilityPrefs', () => ({
 }));
 
 vi.mock('../workerModelAvailability', () => ({
-  selectWorkerModels: ({ agent }: { agent: 'codex' | 'claude-code' }) => mocks.modelsByAgent[agent],
+  selectWorkerModels: (args: (typeof mocks.selectArgs)[number]) => {
+    mocks.selectArgs.push(args);
+    return mocks.modelsByAgent[args.agent as 'codex' | 'claude-code'];
+  },
 }));
 
 describe('CreateWorkerPopover', () => {
@@ -243,6 +281,12 @@ describe('CreateWorkerPopover', () => {
     mocks.remoteProviders = [];
     mocks.hiddenModels = [];
     mocks.sidebarWindow = false;
+    mocks.awbProductMode = false;
+    mocks.awbCatalog = {
+      codex: { providers: [], capabilities: null },
+      'claude-code': { providers: [], capabilities: null },
+    };
+    mocks.selectArgs = [];
     mocks.confirm.mockReset();
     mocks.confirm.mockResolvedValue(true);
   });
@@ -277,6 +321,53 @@ describe('CreateWorkerPopover', () => {
     view.rerender(<CreateWorkerPopover {...props} />);
     await waitFor(() => expect(screen.getByTestId('model-selector').textContent).toContain('codex/gpt-5.5'));
     setDataOwnerGeneration(null);
+  });
+
+  describe('model source', () => {
+    const serverClaudeCatalog = () => ({
+      providers: [{
+        id: 'awb-server',
+        name: 'Server',
+        connected: true,
+        agents: ['claude-code'],
+        routing: { 'claude-code': {} },
+        models: {
+          'claude-code': [{ id: 'claude-sonnet-5-5', efforts: ['high'], defaultEffort: 'high', supportsFastMode: false }],
+        },
+      }],
+      capabilities: { availableModels: [{ id: 'claude-sonnet-5-5' }] },
+    });
+
+    it('reads the Server catalog for a local AWB worker form', () => {
+      window.localStorage.setItem('workerCreationPrefs', JSON.stringify({ lastAgent: 'claude-code' }));
+      mocks.awbProductMode = true;
+      mocks.awbCatalog['claude-code'] = serverClaudeCatalog();
+      render(<CreateWorkerPopover open onClose={vi.fn()} onCreate={vi.fn()} />);
+      expect(screen.getByTestId('model-selector').getAttribute('data-providers-override')).toBe('awb-server');
+      expect(screen.getByTestId('model-selector').getAttribute('data-caps-override')).toBe('claude-code,codex');
+      const last = mocks.selectArgs.at(-1);
+      expect(last?.agent).toBe('claude-code');
+      expect(last?.providers.map((provider) => provider.id)).toEqual(['awb-server']);
+      expect(last?.capabilities?.availableModels.map((item) => item.id)).toEqual(['claude-sonnet-5-5']);
+    });
+
+    it('keeps device-link worker forms on the controlled device list in AWB product mode', () => {
+      window.localStorage.setItem('workerCreationPrefs', JSON.stringify({ lastAgent: 'claude-code' }));
+      mocks.awbProductMode = true;
+      mocks.awbCatalog['claude-code'] = serverClaudeCatalog();
+      render(<CreateWorkerPopover open deviceId="device-a" onClose={vi.fn()} onCreate={vi.fn()} />);
+      expect(screen.getByTestId('model-selector').getAttribute('data-providers-override')).toBe('none');
+      expect(screen.getByTestId('model-selector').getAttribute('data-caps-override')).toBe('none');
+    });
+
+    it('leaves the local provider catalog in charge outside AWB product mode', () => {
+      window.localStorage.setItem('workerCreationPrefs', JSON.stringify({ lastAgent: 'claude-code' }));
+      mocks.awbCatalog['claude-code'] = serverClaudeCatalog();
+      render(<CreateWorkerPopover open onClose={vi.fn()} onCreate={vi.fn()} />);
+      expect(screen.getByTestId('model-selector').getAttribute('data-providers-override')).toBe('none');
+      expect(screen.getByTestId('model-selector').getAttribute('data-caps-override')).toBe('none');
+      expect(mocks.selectArgs.at(-1)?.providers).toEqual([]);
+    });
   });
 
   it('leaves project branch selection automatic and ignores the obsolete renderer branch memory', async () => {

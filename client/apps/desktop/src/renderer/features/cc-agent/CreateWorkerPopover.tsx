@@ -22,7 +22,8 @@ import { ModelSelector } from '@/components/new-chat/ModelSelector';
 import { PermissionSelector } from '@/components/new-chat/PermissionSelector';
 import { VendorSegmentedSwitcher } from '@/components/new-chat/VendorSegmentedSwitcher';
 import { agentKindToVendor } from '@/components/sidebar/VendorIcon';
-import { useAgentCapabilities } from '@/hooks/useAgentCapabilities';
+import { useAgentCapabilities, type AgentCapabilities } from '@/hooks/useAgentCapabilities';
+import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { useDeviceProviders } from '@/hooks/useDeviceProviders';
 import { useProviders } from '@/hooks/useProviders';
 import { filterChatBridgedCodexProviders } from '@/lib/providerModels';
@@ -146,11 +147,38 @@ export function CreateWorkerPopover({
   const codexCaps = useAgentCapabilities('codex', deviceId);
   const localProviders = useProviders();
   const remoteProviders = useDeviceProviders(deviceId);
-  const providers = deviceId ? remoteProviders.providers : localProviders.providers;
-  const providersLoading = deviceId ? remoteProviders.loading : localProviders.loading;
+  // AWB 产品模式下本机模型只来自 Server 目录(本机供应商目录为空),与 ChatInput 同口径注入。
+  // device-link 创建不走这里(传 null 让 hook 判为非 AWB)。
+  const awbCatalogCc = useAwbRemoteCatalog(deviceId ? null : undefined, 'claude-code');
+  const awbCatalogCodex = useAwbRemoteCatalog(deviceId ? null : undefined, 'codex');
+  const awbLocal = awbCatalogCc.active;
+  const awbProviders = useMemo(
+    () => [...awbCatalogCc.providers, ...awbCatalogCodex.providers],
+    [awbCatalogCc.providers, awbCatalogCodex.providers],
+  );
+  // 与 ChatInput 的 awbCapabilitiesByAgent 同口径:AWB 目录能力形状转成 AgentCapabilities 供下方统一读取。
+  const awbCapsByAgent = useMemo(
+    () => ({
+      'claude-code': awbCatalogCc.capabilities as AgentCapabilities | null,
+      codex: awbCatalogCodex.capabilities as AgentCapabilities | null,
+    }),
+    [awbCatalogCc.capabilities, awbCatalogCodex.capabilities],
+  );
+  const providers = deviceId ? remoteProviders.providers : awbLocal ? awbProviders : localProviders.providers;
+  const providersLoading = deviceId
+    ? remoteProviders.loading
+    : awbLocal
+      ? awbCatalogCc.loading || awbCatalogCodex.loading
+      : localProviders.loading;
   const providersError = deviceId ? remoteProviders.error : null;
   const visibilityVersion = useModelVisibilityVersion();
-  const activeCapabilitiesState = agent === 'codex' ? codexCaps : ccCaps;
+  const activeCapabilitiesState = awbLocal
+    ? {
+        capabilities: awbCapsByAgent[agent],
+        loading: agent === 'codex' ? awbCatalogCodex.loading : awbCatalogCc.loading,
+        error: agent === 'codex' ? awbCatalogCodex.error : awbCatalogCc.error,
+      }
+    : agent === 'codex' ? codexCaps : ccCaps;
   const activeCaps = activeCapabilitiesState.capabilities;
   const supportsWorkerPermissionModeSelection =
     !deviceId || activeCaps?.supportsOrcaWorkerPermissionMode === true;
@@ -834,6 +862,8 @@ export function CreateWorkerPopover({
                 onEffortChange={updateEffort}
                 vendorKey={vendorKey}
                 deviceId={deviceId}
+                providersOverride={awbLocal ? awbProviders : undefined}
+                capabilitiesOverride={awbLocal ? awbCapsByAgent : undefined}
                 // SSH 远程 Lead:与 ChatInput 同口径藏掉仅本地可桥接的模型/来源
                 // (订阅直连接本地 compat-proxy,openai-chat 桥接 Codex 接本地
                 // codex-proxy,远端都不经翻译)—— 否则提交才被 main 侧 guard 拒绝。
