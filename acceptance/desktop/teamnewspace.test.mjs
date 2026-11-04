@@ -1,0 +1,182 @@
+// Team · 新建团队空间（一页建空间 + 启用 Amadeus，照 Multica 新建工作区）：
+// D-2007 空白空间，Amadeus 选 Codex、换一档思考强度 → 创建后进 Amadeus 的对话；D-2008 从模板创建、关掉 Amadeus → 模板装上、进任务页、没有 Amadeus；
+// D-2009 取消 → 回到进来前的页面、什么都没建。
+// 用的是已有团队空间的 marcus。模板、来源空间经控制面 /team/v1 对外接口准备；流程里建的空间按 acc- 名称找回，
+// 收尾先记下空间里的数字员工（含 Amadeus 和模板装出来的），删空间，再删它们的 AI 账号和节点数据；模板撤回。
+import assert from 'node:assert/strict';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
+
+let page;
+let me;
+const cleanups = [];
+
+async function api(method, path, { token = me?.token, body } = {}) {
+  const res = await fetch(`${CP_URL}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.error) throw new Error(`${method} ${path} 失败: ${res.status} ${JSON.stringify(json).slice(0, 300)}`);
+  return json.result;
+}
+
+/** 收尾：先记下空间里的数字员工（含归档），删空间，再删它们的 AI 账号和节点数据。 */
+function cleanupSpace(spaceId) {
+  cleanups.push(async () => {
+    const emps = await api('GET', `/team/v1/spaces/${spaceId}/employees?include_archived=true`);
+    await api('DELETE', `/team/v1/spaces/${spaceId}`);
+    for (const e of emps) {
+      await admin('admin_operator_node_data_cleanup', { name: e.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+      await admin('admin_operator_delete', { name: e.username });
+    }
+  });
+}
+
+async function createSpace() {
+  const name = accName('team');
+  const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
+  cleanupSpace(space.id);
+  return space;
+}
+
+/** 流程里按名称建出来的空间：找到就登记收尾；`required` 时找不到判失败 */
+async function spaceNamed(name, required = true) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const space = (await api('GET', '/team/v1/spaces')).find((s) => s.name === name);
+    if (space) {
+      cleanupSpace(space.id);
+      return space;
+    }
+    if (!required) return null;
+    await page.waitForTimeout(300);
+  }
+  assert.fail(`团队空间「${name}」没建出来`);
+}
+
+before(async () => {
+  ({ page } = await app());
+  const r = await api('POST', '/auth/login', { token: null, body: { username: USER, password: PASSWORD } });
+  me = { token: String(r.node_token) };
+});
+after(async () => {
+  const errors = [];
+  for (const fn of cleanups.reverse()) {
+    try { await fn(); } catch (error) { errors.push(error); }
+  }
+  try {
+    if (page) await go(page, '#/cc-agent');
+  } finally {
+    await detach();
+  }
+  if (errors.length) throw new AggregateError(errors, '收尾失败');
+});
+
+const hash = () => page.evaluate(() => location.hash);
+const flow = () => page.getByRole('main', { name: '新建团队空间', exact: true });
+
+async function until(pred, label, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    last = await pred();
+    if (last) return last;
+    await page.waitForTimeout(200);
+  }
+  assert.fail(label);
+}
+
+const amadeus = () => flow().getByRole('region', { name: '团队助手 Amadeus', exact: true });
+const amadeusSwitch = () => amadeus().getByRole('switch', { name: '启用 Amadeus', exact: true });
+
+/** 从左上角切换器点「新建团队空间」，到整页的新建页：一页填完，不分步骤，Amadeus 默认开着 */
+async function openFlow(from) {
+  await go(page, from);
+  await press(page.getByRole('button', { name: '切换模式', exact: true }));
+  await press(page.getByRole('menuitem', { name: '新建团队空间', exact: true }));
+  await seen(flow().getByRole('heading', { name: '新建团队空间', exact: true }), '点「新建团队空间」没进整页的新建页');
+  assert.equal(await page.getByRole('dialog').count(), 0, '还在弹建空间的窗口');
+  assert.equal(await flow().getByText(/第 \d 步/).count(), 0, '新建页还分步骤');
+  assert.equal(await amadeusSwitch().getAttribute('aria-checked'), 'true', '「启用 Amadeus」默认没开');
+}
+
+test(acc.case('D-2007', '已有空间的账号新建空白团队空间，Amadeus 选 Codex、换一档思考强度 → 创建后进 Amadeus 的对话，服务端用的就是选的'), async () => {
+  const name = accName('team');
+  await openFlow('#/cc-agent');
+  assert.equal(await flow().getByRole('tab', { name: '空白空间', exact: true }).getAttribute('aria-selected'), 'true', '默认不是「空白空间」');
+  await flow().getByLabel('名称', { exact: true }).fill(name);
+
+  await press(amadeus().getByRole('radio', { name: 'Codex', exact: true }));
+  const model = amadeus().getByRole('button', { name: /^模型[:：]/ });
+  const effort = amadeus().getByRole('radiogroup', { name: '思考强度', exact: true });
+  await seen(effort, '换成 Codex 后没有思考强度（模型目录没取到）', 15_000);
+  assert.ok(await model.isEnabled(), '模型选择点不了');
+  const other = effort.locator('[role="radio"][aria-checked="false"]').first();
+  assert.ok(await other.count(), '这个模型只有一档思考强度，换不了');
+  await press(other);
+  await press(flow().getByRole('button', { name: '创建', exact: true }));
+  const space = await spaceNamed(name);
+
+  const chatHash = await until(async () => {
+    const h = await hash();
+    return h.startsWith(`#/team/${space.id}/chat?employee=`) && h;
+  }, '创建后没进新空间和 Amadeus 的对话页', 30_000);
+  const bea = await api('GET', `/team/v1/employees/${decodeURIComponent(new URLSearchParams(chatHash.split('?')[1]).get('employee') ?? '')}`);
+  assert.equal(bea.system_key, 'beatrice', '启用的不是内置助手');
+  assert.equal(bea.engine, 'codex', '没用选的引擎');
+  const catalog = await api('GET', `/team/v1/spaces/${space.id}/models?engine=codex`);
+  const picked = catalog.models.find((m) => m.id === bea.model);
+  assert.ok(picked, `Amadeus 的模型 ${bea.model} 不在 Codex 目录里`);
+  assert.ok(bea.effort && bea.effort !== picked.default_effort, `思考强度还是推荐档 ${picked.default_effort}，没用页面上换的那档`);
+  await until(
+    async () => (await page.locator('[data-chat-employee-pill] [data-chat-identity]').first().textContent())?.startsWith('Amadeus'),
+    '对话页输入框的员工不是 Amadeus',
+  );
+  assert.ok((await api('GET', '/team/v1/me')).onboarded_at, '走完流程服务端没记 onboarded_at');
+});
+
+test(acc.case('D-2008', '「从模板创建」页签选 acc- 模板、关掉「启用 Amadeus」建空间 → 模板里的员工装进新空间，进任务页，没有 Amadeus'), async () => {
+  const source = await createSpace();
+  const emp = await api('POST', `/team/v1/spaces/${source.id}/employees`, {
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
+  });
+  const tpl = await api('POST', `/team/v1/spaces/${source.id}/templates`, {
+    body: { name: accName('tpl'), description: 'acc：验收用例的模板', employee_ids: [emp.id], skill_ids: [], squad_ids: [], project_ids: [], autopilot_ids: [], goal_ids: [] },
+  });
+  cleanups.push(async () => {
+    const list = await api('GET', '/team/v1/templates');
+    if (list.some((t) => t.id === tpl.id)) await api('POST', `/team/v1/templates/${tpl.id}/withdraw`, { body: {} });
+  });
+  const name = accName('team');
+
+  await openFlow('#/cc-agent');
+  await press(flow().getByRole('tab', { name: '从模板创建', exact: true }));
+  await flow().getByLabel('名称', { exact: true }).fill(name);
+  const card = flow().getByRole('group', { name: tpl.name, exact: true });
+  await seen(card, '模板页签里没有这个模板', 15_000);
+  await press(card.getByRole('button', { name: '选这个', exact: true }));
+  await seen(card.getByRole('button', { name: '已选', exact: true }), '点「选这个」后没变成「已选」');
+  const templateRuntime = flow().getByRole('region', { name: '模板里的数字员工', exact: true });
+  await seen(templateRuntime.getByRole('radiogroup', { name: '思考强度', exact: true }), '模板员工的运行设置没取到模型', 15_000);
+  await press(amadeusSwitch());
+  assert.equal(await amadeusSwitch().getAttribute('aria-checked'), 'false', '「启用 Amadeus」没关掉');
+  await press(flow().getByRole('button', { name: '创建', exact: true }));
+  const space = await spaceNamed(name);
+  await until(async () => (await hash()) === `#/team/${space.id}/issues`, '关掉 Amadeus 创建后没进新空间的任务页', 30_000);
+
+  const emps = await api('GET', `/team/v1/spaces/${space.id}/employees`);
+  assert.ok(emps.some((e) => e.name === emp.name), '模板里的数字员工没装进新空间');
+  assert.ok(!emps.some((e) => e.system_key === 'beatrice'), '关掉了还建了 Amadeus');
+});
+
+test(acc.case('D-2009', '新建团队空间页点「取消」→ 回到进来前的页面，没有建出空间'), async () => {
+  const space = await createSpace();
+  const from = `#/team/${space.id}/projects`;
+  const name = accName('team');
+  await openFlow(from);
+  await flow().getByLabel('名称', { exact: true }).fill(name);
+  await press(flow().getByRole('button', { name: '取消', exact: true }));
+  await until(async () => (await hash()) === from, '取消后没回到进来前的页面');
+  assert.equal(await spaceNamed(name, false), null, '取消了还建出了团队空间');
+});

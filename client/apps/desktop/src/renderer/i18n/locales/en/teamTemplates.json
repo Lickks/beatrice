@@ -94,10 +94,6 @@
     "fillEnv": "Employees came with environment variable names only; fill in the values in each employee's settings.",
     "finish": "Done"
   },
-  "createSpace": {
-    "fromTemplate": "Install from a template after creating",
-    "fromTemplateHint": "Pick a set of employees, Skills and more from the template library for the new space"
-  },
   "errors": {
     "generic": "Something went wrong. Try again later.",
     "template_incomplete": "The template also needs: {{names}}. They are now ticked. Check them and publish again."

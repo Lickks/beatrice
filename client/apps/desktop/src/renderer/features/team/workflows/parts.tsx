@@ -96,7 +96,7 @@ export function Picker({
   );
 }
 
-/** 居中弹窗外壳（照 CreateSpaceDialog 的 modal-scrim / modal-panel）。 */
+/** 居中弹窗外壳（modal-scrim / modal-panel）。 */
 export function Modal({
   open,
   onOpenChange,

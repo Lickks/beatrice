@@ -8,7 +8,6 @@
     "member": "Member"
   },
   "create": {
-    "title": "New team space",
     "name": "Name",
     "namePlaceholder": "Acme Engineering",
     "slug": "URL",
@@ -16,8 +15,7 @@
     "slugNeedsReview": "Some characters in the name (emoji, kana …) can't go in a URL and were dropped. Check the URL before creating; it cannot be changed later.",
     "prefix": "Issue prefix",
     "prefixHint": "Issues will be numbered {{prefix}}-1, {{prefix}}-2, …",
-    "prefixRule": "Uppercase letters and numbers, up to 10 characters.",
-    "submit": "Create"
+    "prefixRule": "Uppercase letters and numbers, up to 10 characters."
   },
   "errors": {
     "generic": "Something went wrong. Please try again.",
@@ -264,64 +262,27 @@
     }
   },
   "onboarding": {
-    "label": "Team onboarding",
-    "progress": "Step {{n}} of {{total}} · {{name}}",
-    "steps": {
-      "about": "About you",
-      "space": "Team space",
-      "beatrice": "Beatrice"
-    },
-    "skipGuide": "Skip guide",
-    "skipStep": "Skip",
-    "back": "Back",
-    "continue": "Continue",
-    "welcome": {
-      "eyebrow": "Team mode",
-      "title": "Your digital employees, in one team space.",
-      "lede": "Hand them issues the way you would a teammate — they pick them up, update the status and leave a comment when done. Take a minute to set up a team space and your first digital employee.",
-      "start": "Get started",
-      "skip": "Skip, back to Solo"
-    },
-    "about": {
-      "title": "Tell us a bit about yourself.",
-      "hint": "Optional. Your answers go into Settings → Profile → About you, which the digital employees you own see when they work. You can change it any time.",
-      "roleQuestion": "Which best describes you?",
-      "useCaseQuestion": "What will you use Team mode for?"
-    },
-    "role": {
-      "engineer": "Engineer / developer",
-      "product": "Product manager",
-      "designer": "Designer",
-      "founder": "Founder / executive",
-      "marketing": "Marketing / growth",
-      "writer": "Writing / content",
-      "research": "Researcher / analyst",
-      "ops": "Operations / project management",
-      "student": "Student / personal use"
-    },
-    "useCase": {
-      "ship_code": "Have digital employees write code",
-      "manage_team": "Manage my team's work",
-      "personal_tasks": "Manage my own tasks",
-      "plan_research": "Plan, brainstorm and research",
-      "write_publish": "Write, edit and publish",
-      "automate_ops": "Automate routine operations",
-      "evaluate": "Just looking around"
-    },
-    "profileRole": "My role: {{role}}.",
-    "profileUseCases": "I plan to use Team mode to: {{items}}.",
-    "profileBoth": "My role: {{role}}. I plan to use Team mode to: {{items}}.",
-    "listSeparator": "; ",
-    "space": {
-      "title": "Create a team space.",
-      "lede": "A team space is where issues, digital employees and projects live. You can add members or create another team space later.",
-      "create": "New team space"
-    },
-    "beatrice": {
-      "title": "Enable Beatrice, your team assistant.",
-      "lede": "Tell Beatrice what you want done. It breaks the goal into issues, routes them to the right digital employee or member, and can set up specialist digital employees for you. It acts with your permissions; its usage is recorded under itself.",
-      "engine": "Engine for Beatrice",
-      "enable": "Enable and start chatting"
+    "label": "New team space",
+    "title": "New team space",
+    "lede": "A team space is where issues, digital employees and projects live. You can add members or create another team space later.",
+    "modes": "How to create it",
+    "blank": "Blank space",
+    "fromTemplate": "From a template",
+    "templateTitle": "Choose a template",
+    "templateHint": "The template's digital employees, Skills and the rest are created in the new team space. You can adjust each one afterwards.",
+    "picked": "Selected",
+    "templateRuntimeTitle": "Digital employees from the template",
+    "create": "Create",
+    "retry": "Retry",
+    "enterSpace": "Open team space",
+    "installFailed": "The team space “{{name}}” was created, but the template was not installed: {{reason}}",
+    "amadeusFailed": "The team space “{{name}}” was created, but Amadeus was not enabled: {{reason}}",
+    "failedHint": "Retry the unfinished part, or open the team space now: install templates from Settings · Team templates, and enable Amadeus from the chat in the bottom-right corner.",
+    "amadeus": {
+      "title": "Team assistant Amadeus",
+      "hint": "Tell Amadeus what you want done. It breaks the goal into issues, routes them to the right digital employee or member, and can set up specialist digital employees for you. It acts with your permissions; its usage is recorded under itself.",
+      "enable": "Enable Amadeus",
+      "enableHint": "You'll go straight into a chat with it. You can also turn this off and enable it later from the chat in the bottom-right corner."
     }
   }
 }

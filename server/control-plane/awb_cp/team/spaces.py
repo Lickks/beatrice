@@ -124,7 +124,7 @@ _CHILD_TABLES = (
 
 
 def mark_onboarded(session: Session, user_id: str, now: str) -> None:
-    """记下这个人进过 Team（照 Multica onboarded_at，可重入）：走完 / 跳过首次引导、或建了团队空间之后都不再出引导。"""
+    """记下这个人进过 Team（照 Multica onboarded_at，可重入）：走完 / 跳过 / 取消新建团队空间流程、或建了团队空间之后，所在空间没了时不再被带进流程。"""
     profile = session.get(tm.TeamUserProfile, user_id)
     if profile is None:
         session.add(tm.TeamUserProfile(user_id=user_id, profile_description="", timezone="", onboarded_at=now, updated_at=now))

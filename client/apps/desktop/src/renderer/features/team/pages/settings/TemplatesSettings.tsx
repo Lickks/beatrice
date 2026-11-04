@@ -1,7 +1,7 @@
 /**
  * 设置·团队模板：把本团队空间调好的数字员工、Skills、小队、项目、自动化、目标发布到全公司模板库（owner / admin），
  * 浏览模板库、把模板装进本团队空间（owner / admin），撤回自己发布的（二次确认）。
- * 从「新建团队空间 → 从模板安装」进来时带 `?install=pick`，直接打开安装（先挑模板）。
+ * 新建团队空间时模板没装上、点「去模板页继续」进来时带 `?install=pick`，直接打开安装（先挑模板）。
  * 模板库收到 `template:published|withdrawn` 时重取。
  */
 import { Upload } from 'lucide-react';

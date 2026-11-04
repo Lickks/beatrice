@@ -5,7 +5,7 @@
 - ``GET    /team/v1/spaces/{id}/search?q=&limit=``       → ``{issues, projects}``（见 :func:`search`）
 - ``GET    /team/v1/me``                                 → ``{id, username, display_name, profile_description, timezone, onboarded_at, solo_team_tools, solo_quota_auto_resume, team_quota_auto_retry}``
 - ``PATCH  /team/v1/me``                                 ← ``{profile_description?, timezone?, solo_team_tools?, solo_quota_auto_resume?, team_quota_auto_retry?}``（个人资料，照 Multica PATCH /api/me；solo_team_tools 关掉会吊销本人全部 Solo 令牌，见 solo_tokens.py）
-- ``POST   /team/v1/me/onboarding/complete``             → 同 GET /me（走完 / 跳过首次引导，照 Multica POST /api/me/onboarding/complete，可重入；建团队空间也会记上）
+- ``POST   /team/v1/me/onboarding/complete``             → 同 GET /me（走完 / 跳过 / 取消新建团队空间流程，照 Multica POST /api/me/onboarding/complete，可重入；建团队空间也会记上）
 """
 
 from __future__ import annotations

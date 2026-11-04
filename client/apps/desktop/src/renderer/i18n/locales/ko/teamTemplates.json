@@ -94,10 +94,6 @@
     "fillEnv": "디지털 직원은 환경 변수 이름만 함께 가져왔습니다. 각 디지털 직원 설정에서 값을 입력하세요.",
     "finish": "완료"
   },
-  "createSpace": {
-    "fromTemplate": "생성 후 템플릿에서 설치",
-    "fromTemplateHint": "템플릿 라이브러리에서 새 스페이스에 설치할 디지털 직원, Skill 등을 선택하세요"
-  },
   "errors": {
     "generic": "문제가 발생했습니다. 나중에 다시 시도하세요.",
     "template_incomplete": "템플릿에 다음도 포함해야 합니다: {{names}}. 체크해 두었으니 확인한 뒤 다시 게시하세요."

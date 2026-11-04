@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn() }));
-const me = vi.hoisted(() => ({ current: { id: 'u1', username: 'alice', display_name: 'alice', profile_description: '', onboarded_at: null as string | null } }));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -16,36 +16,38 @@ vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ dataOwnerId: 'u1', 
 vi.mock('@/components/title-bar/WindowControls', () => ({ WindowControls: () => null }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 vi.mock('../useTeamMe', () => ({
-  useTeamMe: () => me.current,
-  loadTeamMe: async () => me.current,
-  saveTeamMe: (patch: object) => api.patch('/team/v1/me', patch),
   completeOnboarding: () => api.post('/team/v1/me/onboarding/complete', {}),
 }));
-vi.mock('../pages/CreateSpaceDialog', () => ({
-  CreateSpaceDialog: ({ open, onCreated }: { open: boolean; onCreated: (s: { id: string }, tpl: boolean) => void }) =>
-    open ? (
-      <div role="dialog">
-        <button type="button" onClick={() => onCreated({ id: 's9' }, false)}>make space</button>
-        <button type="button" onClick={() => onCreated({ id: 's9' }, true)}>make from template</button>
-      </div>
-    ) : null,
+// 引擎 / 模型 / 思考强度的控件另有单测；这里点一下就当选好了 Codex 的某个模型（页上可能有两组：模板员工、Amadeus）
+vi.mock('../employees/EmployeeForm', () => ({
+  FormSection: ({ title, children }: { title: string; children: ReactNode }) => <section aria-label={title}>{children}</section>,
+  Field: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  EngineModelFields: ({ disabled, onChange }: { disabled?: boolean; onChange: (p: object) => void }) => (
+    <button type="button" disabled={disabled} onClick={() => onChange({ engine: 'codex', model: 'm-codex', effort: 'high' })}>
+      pick runtime
+    </button>
+  ),
 }));
 
-vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-
+import { TeamApiError } from '../api';
 import { loadMode } from '../modeStore';
 import { ModeSwitcher } from '../ModeSwitcher';
 import { needsOnboarding } from '../onboarding/onboardingCommon';
-import { aboutYouText, TeamOnboarding } from '../onboarding/TeamOnboarding';
+import { TeamOnboarding } from '../onboarding/TeamOnboarding';
+import { teamQueryClient } from '../query/client';
+import { spaceListOptions } from '../query/queries';
+
+const SPACE = { id: 's9', name: 'Acme', slug: 'acme', role: 'owner' };
+const TEMPLATE = { id: 't1', name: 'Starter kit', summary: { employees: 1 } };
 
 function Where() {
   const loc = useLocation();
   return <div data-testid="where">{loc.pathname + loc.search}</div>;
 }
 
-function renderFlow() {
+function renderFlow(back?: string) {
   return render(
-    <MemoryRouter initialEntries={['/team-onboarding']}>
+    <MemoryRouter initialEntries={[{ pathname: '/team-onboarding', state: back ? { back } : null }]}>
       <Routes>
         <Route path="/team-onboarding" element={<TeamOnboarding />} />
         <Route path="*" element={<Where />} />
@@ -55,12 +57,37 @@ function renderFlow() {
 }
 
 const where = () => screen.getByTestId('where').textContent;
+const fillName = () => fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'Acme' } });
+const createButton = () => screen.getByRole('button', { name: 'onboarding.create' });
+const create = () => fireEvent.click(createButton());
+const amadeusSection = () => within(screen.getByRole('region', { name: 'onboarding.amadeus.title' }));
+const pickAmadeus = () => fireEvent.click(amadeusSection().getByRole('button', { name: 'pick runtime' }));
+const pickTemplateRuntime = () =>
+  fireEvent.click(within(screen.getByRole('region', { name: 'onboarding.templateRuntimeTitle' })).getByRole('button', { name: 'pick runtime' }));
+const BEA = (sid: string) => `/team/v1/spaces/${sid}/employees/beatrice`;
+
+/** 建空间成功；`install` 决定装模板的结果 */
+function serve(install: () => Promise<unknown> = async () => ({ created: [] })) {
+  api.get.mockImplementation(async (path: string) => (path === '/team/v1/templates' ? [TEMPLATE] : []));
+  api.post.mockImplementation(async (path: string) => {
+    if (path === '/team/v1/spaces') return SPACE;
+    if (path === '/team/v1/templates/t1/install') return install();
+    if (path.endsWith('/employees/beatrice')) return { id: 'b1' };
+    return {};
+  });
+}
+
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
 
 beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+  teamQueryClient.clear();
   for (const fn of Object.values(api)) fn.mockReset();
-  api.post.mockResolvedValue({});
-  api.patch.mockResolvedValue({});
-  me.current = { ...me.current, profile_description: '', onboarded_at: null };
+  serve();
 });
 afterEach(() => {
   cleanup();
@@ -68,7 +95,7 @@ afterEach(() => {
 });
 
 describe('needsOnboarding', () => {
-  it('only for someone who never finished the guide and has no team space', () => {
+  it('only for someone who never entered Team and has no team space', () => {
     expect(needsOnboarding({ onboarded_at: null }, 0)).toBe(true);
     expect(needsOnboarding({ onboarded_at: '2026-10-27T00:00:00Z' }, 0)).toBe(false);
     expect(needsOnboarding({ onboarded_at: null }, 1)).toBe(false);
@@ -76,111 +103,153 @@ describe('needsOnboarding', () => {
   });
 });
 
-describe('aboutYouText', () => {
-  const t = (k: string, o?: Record<string, unknown>) => (o ? `${k}(${Object.values(o).join('|')})` : k);
-  it('writes the answered halves only', () => {
-    expect(aboutYouText(t, 'engineer', [])).toBe('onboarding.profileRole(onboarding.role.engineer)');
-    expect(aboutYouText(t, null, ['ship_code', 'evaluate'])).toBe(
-      'onboarding.profileUseCases(onboarding.useCase.ship_codeonboarding.listSeparatoronboarding.useCase.evaluate)',
-    );
-    expect(aboutYouText(t, null, [])).toBe('');
-  });
-});
-
 describe('TeamOnboarding', () => {
-  it('welcome → about you (saved into the profile) → space → enable Beatrice → her chat', async () => {
+  it('one page: blank space + Amadeus with the chosen engine, model and effort → Amadeus chat', async () => {
     renderFlow();
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.welcome.start' }));
-    expect(screen.getByRole('button', { name: 'onboarding.continue' })).toHaveProperty('disabled', true);
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.role.engineer' }));
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.useCase.ship_code' }));
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.continue' }));
-    await waitFor(() => expect(api.patch).toHaveBeenCalled());
-    expect(api.patch).toHaveBeenCalledWith('/team/v1/me', {
-      profile_description: 'onboarding.profileBoth(onboarding.role.engineer|onboarding.useCase.ship_code)',
-    });
-    // 建空间的窗口直接弹出来
-    fireEvent.click(await screen.findByRole('button', { name: 'make space' }));
-    expect(loadMode('u1')).toBe('team:s9');
-    // 第 3 步（共 3 步）：启用 Beatrice，选引擎
-    expect(await screen.findByText('onboarding.progress(3|3|onboarding.steps.beatrice)')).toBeTruthy();
-    expect(api.post).not.toHaveBeenCalled(); // 还没走完
-    api.post.mockImplementation(async (path: string) => (path.endsWith('/employees/beatrice') ? { id: 'b1' } : {}));
-    fireEvent.click(screen.getByRole('radio', { name: 'Codex' }));
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.beatrice.enable' }));
+    fillName();
+    // Amadeus 默认开着，模型没选好前不能创建
+    expect(screen.getByRole('switch', { name: 'onboarding.amadeus.enable' }).getAttribute('aria-checked')).toBe('true');
+    expect(createButton()).toHaveProperty('disabled', true);
+    pickAmadeus();
+    create();
     await waitFor(() => expect(where()).toBe('/team/s9/chat?employee=b1'));
-    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s9/employees/beatrice', { engine: 'codex', language: 'zh' });
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces', { name: 'Acme', slug: 'acme', issue_prefix: 'ACME' });
+    expect(api.post).toHaveBeenCalledWith(BEA('s9'), { engine: 'codex', model: 'm-codex', effort: 'high', language: 'zh' });
+    expect(loadMode('u1')).toBe('team:s9');
+    expect(teamQueryClient.getQueryData(spaceListOptions().queryKey)).toEqual([SPACE]);
     expect(api.post).toHaveBeenCalledWith('/team/v1/me/onboarding/complete', {});
   });
 
-  it('skipping the Beatrice step finishes the guide and opens the issues page', async () => {
+  it('with Amadeus turned off: creates only the space and opens the issues page', async () => {
     renderFlow();
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.welcome.start' }));
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.skipStep' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'make space' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'onboarding.skipGuide' }));
+    fillName();
+    fireEvent.click(screen.getByRole('switch', { name: 'onboarding.amadeus.enable' }));
+    expect(amadeusSection().queryByRole('button', { name: 'pick runtime' })).toBeNull();
+    create();
+    await waitFor(() => expect(where()).toBe('/team/s9/issues'));
+    expect(api.post).not.toHaveBeenCalledWith(BEA('s9'), expect.anything());
+    expect(api.post).toHaveBeenCalledWith('/team/v1/me/onboarding/complete', {});
+  });
+
+  it('cancel goes back to where the user came from without creating anything', async () => {
+    renderFlow('/team/s1/projects?tab=x');
+    fillName();
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => expect(where()).toBe('/team/s1/projects?tab=x'));
+    expect(api.post).toHaveBeenCalledWith('/team/v1/me/onboarding/complete', {});
+    expect(api.post).not.toHaveBeenCalledWith('/team/v1/spaces', expect.anything());
+  });
+
+  it('cancel without a known origin goes to Solo', async () => {
+    renderFlow();
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => expect(where()).toBe('/cc-agent'));
+  });
+
+  it('from a template: creates the space, installs the picked template, then enables Amadeus', async () => {
+    renderFlow();
+    fireEvent.click(screen.getByRole('tab', { name: 'onboarding.fromTemplate' }));
+    fillName();
+    pickAmadeus();
+    expect(createButton()).toHaveProperty('disabled', true);
+    fireEvent.click(await screen.findByRole('button', { name: 'install.pick' }));
+    expect(screen.getByRole('button', { name: 'onboarding.picked' }).getAttribute('aria-pressed')).toBe('true');
+    pickTemplateRuntime();
+    create();
+    await waitFor(() => expect(where()).toBe('/team/s9/chat?employee=b1'));
+    expect(api.post).toHaveBeenCalledWith('/team/v1/templates/t1/install', {
+      space_id: 's9', engine: 'codex', model: 'm-codex', effort: 'high', renames: {},
+    });
+    expect(api.post).toHaveBeenCalledWith(BEA('s9'), expect.anything());
+  });
+
+  it('a failed template install keeps the created space, says so, and retry only does what is left', async () => {
+    let fail = true;
+    serve(async () => {
+      if (fail) throw new TeamApiError('boom', 'template_not_found', 404);
+      return { created: [] };
+    });
+    renderFlow();
+    fireEvent.click(screen.getByRole('tab', { name: 'onboarding.fromTemplate' }));
+    fillName();
+    fireEvent.click(await screen.findByRole('button', { name: 'install.pick' }));
+    pickTemplateRuntime();
+    pickAmadeus();
+    create();
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('onboarding.installFailed(Acme|errors.template_not_found(errors.generic))');
+    // 空间已建好：字段锁住、不能再取消，按钮变成重试；Amadeus 还没启用
+    expect(screen.getByLabelText('create.name')).toHaveProperty('disabled', true);
+    expect(screen.queryByRole('button', { name: 'common.cancel' })).toBeNull();
+    expect(api.post).not.toHaveBeenCalledWith(BEA('s9'), expect.anything());
+    expect(loadMode('u1')).toBe('team:s9');
+
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'onboarding.retry' }));
+    await waitFor(() => expect(where()).toBe('/team/s9/chat?employee=b1'));
+    expect(api.post.mock.calls.filter(([p]) => p === '/team/v1/spaces')).toHaveLength(1);
+  });
+
+  it('a failed Amadeus enable keeps the space; the user can retry it or open the space', async () => {
+    let fail = true;
+    api.post.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces') return SPACE;
+      if (path === BEA('s9')) {
+        if (fail) throw new TeamApiError('no model', 'team_employee_no_model', 400);
+        return { id: 'b1' };
+      }
+      return {};
+    });
+    renderFlow();
+    fillName();
+    pickAmadeus();
+    create();
+    expect((await screen.findByRole('alert')).textContent).toContain('onboarding.amadeusFailed(Acme|');
+    expect(screen.getByRole('button', { name: 'onboarding.enterSpace' })).toBeTruthy();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'onboarding.retry' }));
+    await waitFor(() => expect(where()).toBe('/team/s9/chat?employee=b1'));
+    expect(api.post.mock.calls.filter(([p]) => p === '/team/v1/spaces')).toHaveLength(1);
+  });
+
+  it('after a failure the user can open the space instead', async () => {
+    serve(async () => {
+      throw new TeamApiError('boom', 'template_not_found', 404);
+    });
+    renderFlow();
+    fireEvent.click(screen.getByRole('tab', { name: 'onboarding.fromTemplate' }));
+    fillName();
+    fireEvent.click(await screen.findByRole('button', { name: 'install.pick' }));
+    pickTemplateRuntime();
+    pickAmadeus();
+    create();
+    fireEvent.click(await screen.findByRole('button', { name: 'onboarding.enterSpace' }));
     await waitFor(() => expect(where()).toBe('/team/s9/issues'));
     expect(api.post).toHaveBeenCalledWith('/team/v1/me/onboarding/complete', {});
-    expect(api.post).not.toHaveBeenCalledWith('/team/v1/spaces/s9/employees/beatrice', expect.anything());
-  });
-
-  it('does not overwrite an «about you» the user already wrote', async () => {
-    me.current = { ...me.current, profile_description: 'Ops lead' };
-    renderFlow();
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.welcome.start' }));
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.role.ops' }));
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.continue' }));
-    await screen.findByRole('button', { name: 'make space' });
-    expect(api.patch).not.toHaveBeenCalled();
-  });
-
-  it('skipping on the welcome page records the guide as done and goes back to Solo', async () => {
-    renderFlow();
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.welcome.skip' }));
-    await waitFor(() => expect(where()).toBe('/cc-agent'));
-    expect(api.post).toHaveBeenCalledWith('/team/v1/me/onboarding/complete', {});
-  });
-
-  it('a space made from a template ends the guide and opens the template install', async () => {
-    renderFlow();
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.welcome.start' }));
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.skipStep' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'make from template' }));
-    await waitFor(() => expect(where()).toBe('/team/s9/settings?tab=templates&install=pick'));
-    expect(api.post).toHaveBeenCalledWith('/team/v1/me/onboarding/complete', {});
   });
 });
 
-describe('entry points', () => {
+describe('entry point', () => {
   const state = (n: number) => ({
     spaces: Array.from({ length: n }, (_, i) => ({ id: `s${i}`, name: `S${i}`, icon: null })),
     unread: {}, loaded: true, refresh: () => {},
   }) as never;
-  const openCreate = async () => {
+
+  it.each([0, 2])('「新建团队空间」 opens the full-page flow and cancel returns to the page it came from (%i spaces)', async (n) => {
+    render(
+      <MemoryRouter initialEntries={['/cc-agent?x=1']}>
+        <ModeSwitcher current="solo" state={state(n)} />
+        <Routes>
+          <Route path="/team-onboarding" element={<TeamOnboarding />} />
+          <Route path="*" element={<Where />} />
+        </Routes>
+      </MemoryRouter>,
+    );
     const trigger = screen.getByRole('button', { name: 'switcher.label' });
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
     if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.keyDown(trigger, { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: 'switcher.createSpace' }));
-  };
-  const renderSwitcher = (n: number) =>
-    render(
-      <MemoryRouter initialEntries={['/cc-agent']}>
-        <ModeSwitcher current="solo" state={state(n)} />
-        <Where />
-      </MemoryRouter>,
-    );
-
-  it('「新建团队空间」 opens the guide the first time someone without a space enters Team', async () => {
-    renderSwitcher(0);
-    await openCreate();
-    await waitFor(() => expect(where()).toBe('/team-onboarding'));
-  });
-
-  it('otherwise it opens the create-space dialog as before', async () => {
-    me.current = { ...me.current, onboarded_at: '2026-10-27T00:00:00Z' };
-    renderSwitcher(0);
-    await openCreate();
-    expect(await screen.findByRole('button', { name: 'make space' })).toBeTruthy();
-    expect(where()).toBe('/cc-agent');
+    fireEvent.click(await screen.findByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => expect(where()).toBe('/cc-agent?x=1'));
   });
 });

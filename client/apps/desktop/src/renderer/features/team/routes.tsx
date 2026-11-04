@@ -73,7 +73,7 @@ export const teamRoute: RouteObject = {
   ],
 };
 
-/** Team 首次引导（还没有团队空间、不挂 TeamLayout）：`#/team-onboarding` */
+/** 新建团队空间流程（建空间 → 启用 Amadeus，整页、不挂 TeamLayout）：`#/team-onboarding` */
 export const teamOnboardingRoute: RouteObject = {
   path: ONBOARDING_PATH.slice(1),
   element: <TeamOnboarding />,

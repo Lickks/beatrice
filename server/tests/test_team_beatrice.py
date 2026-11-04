@@ -56,6 +56,19 @@ def test_enable_creates_one_per_space_owned_by_caller_and_cannot_be_deleted() ->
     assert _enable(h, alice, sid, language="fr").json()["code"] == "team_employee_language_invalid"
 
 
+def test_enable_takes_the_chosen_model_and_effort_together() -> None:
+    h = _harness()
+    alice = h.add_user("alice")
+    sid = _space(h, alice)
+
+    assert _enable(h, alice, sid, model="m-other").json()["code"] == "team_employee_invalid", "给了模型没给强度"
+    assert _enable(h, alice, sid, effort="low").json()["code"] == "team_employee_invalid", "给了强度没给模型"
+    r = _enable(h, alice, sid, model="m-other", effort="low")
+    assert r.status_code == 200, r.text
+    emp = r.json()["result"]
+    assert (emp["engine"], emp["model"], emp["effort"]) == ("codex", "m-other", "low")
+
+
 def test_starters_are_label_prompt_objects_and_legacy_string_rows_get_backfilled() -> None:
     h = _harness()
     alice = h.add_user("alice")

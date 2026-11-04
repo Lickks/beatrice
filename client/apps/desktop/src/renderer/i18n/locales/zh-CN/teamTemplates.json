@@ -86,10 +86,6 @@
     "fillEnv": "数字员工的环境变量只带来了变量名，需要你到数字员工设置里补填值。",
     "finish": "完成"
   },
-  "createSpace": {
-    "fromTemplate": "建好后从模板安装",
-    "fromTemplateHint": "直接从模板库挑一套数字员工、Skill 等装进新团队空间"
-  },
   "errors": {
     "generic": "操作失败，请稍后再试",
     "template_incomplete": "模板还需要包含：{{names}}。已帮你勾上，确认后再发布一次"

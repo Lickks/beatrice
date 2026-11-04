@@ -8,7 +8,6 @@
     "member": "成員"
   },
   "create": {
-    "title": "新建團隊空間",
     "name": "名稱",
     "namePlaceholder": "例如：晶片研發組",
     "slug": "URL",
@@ -16,8 +15,7 @@
     "slugNeedsReview": "名稱裡轉不成拼音的字元（表情、日文假名等）放不進 URL，已被去掉。URL 需要手動確認，創建後不可修改。",
     "prefix": "任務前綴",
     "prefixHint": "任務編號將顯示為 {{prefix}}-1、{{prefix}}-2……",
-    "prefixRule": "大寫字母和數字，最多 10 位。",
-    "submit": "創建"
+    "prefixRule": "大寫字母和數字，最多 10 位。"
   },
   "errors": {
     "generic": "操作失敗，請重試。",
@@ -260,64 +258,27 @@
     }
   },
   "onboarding": {
-    "label": "Team 首次引導",
-    "progress": "第 {{n}} 步，共 {{total}} 步 · {{name}}",
-    "steps": {
-      "about": "關於你",
-      "space": "團隊空間",
-      "beatrice": "Beatrice"
-    },
-    "skipGuide": "跳過引導",
-    "skipStep": "跳過",
-    "back": "返回",
-    "continue": "繼續",
-    "welcome": {
-      "eyebrow": "團隊模式",
-      "title": "你的數位員工，在同一個團隊空間。",
-      "lede": "像給同事派工一樣把任務交給它們——它們會接手、更新狀態，做完還會留下評論。花一分鐘建好團隊空間和第一個數位員工。",
-      "start": "開始",
-      "skip": "跳過，回到個人模式"
-    },
-    "about": {
-      "title": "簡單介紹一下你自己。",
-      "hint": "可跳過。答案寫進「設定 → 個人資料 → 關於你」，你名下的數位員工工作時會看到，之後隨時能改。",
-      "roleQuestion": "哪一項最符合你？",
-      "useCaseQuestion": "你打算用團隊模式做什麼？"
-    },
-    "role": {
-      "engineer": "工程師 / 開發者",
-      "product": "產品經理",
-      "designer": "設計師",
-      "founder": "創辦人 / 高階主管",
-      "marketing": "行銷 / 成長",
-      "writer": "寫作 / 內容",
-      "research": "研究員 / 分析師",
-      "ops": "營運 / 專案管理",
-      "student": "學生 / 個人使用"
-    },
-    "useCase": {
-      "ship_code": "讓數位員工幫我寫程式",
-      "manage_team": "替團隊做任務管理",
-      "personal_tasks": "管理我自己的任務",
-      "plan_research": "計畫、腦力激盪、研究",
-      "write_publish": "寫作、編輯、發布",
-      "automate_ops": "自動化日常營運",
-      "evaluate": "只是隨便看看"
-    },
-    "profileRole": "我的角色：{{role}}。",
-    "profileUseCases": "我打算用團隊模式：{{items}}。",
-    "profileBoth": "我的角色：{{role}}。我打算用團隊模式：{{items}}。",
-    "listSeparator": "、",
-    "space": {
-      "title": "建一個團隊空間。",
-      "lede": "團隊空間是任務、數位員工和專案所在的地方。之後可以加成員，或再建一個團隊空間。",
-      "create": "新建團隊空間"
-    },
-    "beatrice": {
-      "title": "啟用團隊助手 Beatrice。",
-      "lede": "跟 Beatrice 說你想完成什麼，它會拆成任務、派給合適的數字員工或成員，還能幫你建立專職的數字員工。它用你的權限辦事，用量記在它自己名下。",
-      "engine": "Beatrice 使用的引擎",
-      "enable": "啟用並開始對話"
+    "label": "新建團隊空間",
+    "title": "新建團隊空間",
+    "lede": "團隊空間是任務、數位員工和專案所在的地方。之後可以加成員，或再建一個團隊空間。",
+    "modes": "建立方式",
+    "blank": "空白空間",
+    "fromTemplate": "從範本建立",
+    "templateTitle": "選擇範本",
+    "templateHint": "範本裡的數位員工、Skills 等會一起建進新團隊空間，之後可以逐個修改。",
+    "picked": "已選",
+    "templateRuntimeTitle": "範本裡的數位員工",
+    "create": "建立",
+    "retry": "重試",
+    "enterSpace": "進入團隊空間",
+    "installFailed": "團隊空間「{{name}}」已經建好，但範本沒裝上：{{reason}}",
+    "amadeusFailed": "團隊空間「{{name}}」已經建好，但 Amadeus 沒啟用成功：{{reason}}",
+    "failedHint": "可以重試未完成的部分，或先進入團隊空間：範本到設定·團隊範本裡安裝，Amadeus 在右下角的對話裡啟用。",
+    "amadeus": {
+      "title": "團隊助手 Amadeus",
+      "hint": "跟 Amadeus 說你想完成什麼，它會拆成任務、派給合適的數位員工或成員，還能幫你建立專職的數位員工。它用你的權限辦事，用量記在它自己名下。",
+      "enable": "啟用 Amadeus",
+      "enableHint": "建好後直接進入和它的對話。關掉也可以，之後能在右下角的對話裡啟用。"
     }
   }
 }

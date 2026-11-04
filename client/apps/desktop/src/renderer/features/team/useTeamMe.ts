@@ -1,7 +1,7 @@
 /**
  * 当前登录用户在控制面的身份（`GET /team/v1/me`）。整个渲染进程共用一份，换了登录账号就重取；拿不到时为 null。
  * 带着个人资料（「设置 → 个人资料」：关于你、时区，照 Multica user.profile_description / timezone），改资料走 `saveTeamMe`；
- * `onboarded_at` 是走完 / 跳过 Team 首次引导的时间（照 Multica），走完调 `completeOnboarding`。
+ * `onboarded_at` 是第一次走完 / 跳过 / 取消新建团队空间流程（或建了团队空间）的时间（照 Multica），流程结束调 `completeOnboarding`。
  *
  *   const me = useTeamMe();
  *   const isSelf = member.user_id === me?.id;
@@ -21,7 +21,7 @@ export interface TeamMe {
   profile_description?: string;
   /** IANA 时区；空 = 跟随系统 */
   timezone?: string;
-  /** 走完 / 跳过 Team 首次引导的时间；没走过是 null */
+  /** 第一次走完 / 跳过新建团队空间流程（或建了团队空间）的时间；从没进过 Team 是 null */
   onboarded_at?: string | null;
   /** Solo 会话里的 AI 能否以你本人身份操作团队空间（默认开）；Server 上的用户设置 */
   solo_team_tools?: boolean;
@@ -57,7 +57,7 @@ export async function saveTeamMe(patch: Pick<TeamMe, 'profile_description' | 'ti
   return publish(await teamApi.patch<TeamMe>('/team/v1/me', patch));
 }
 
-/** 记下走完 / 跳过了首次引导（可重入） */
+/** 记下走完 / 跳过了新建团队空间流程（可重入） */
 export async function completeOnboarding(): Promise<TeamMe> {
   return publish(await teamApi.post<TeamMe>('/team/v1/me/onboarding/complete', {}));
 }

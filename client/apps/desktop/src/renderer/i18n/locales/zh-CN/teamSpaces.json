@@ -8,7 +8,6 @@
     "member": "成员"
   },
   "create": {
-    "title": "新建团队空间",
     "name": "名称",
     "namePlaceholder": "例如：芯片研发组",
     "slug": "URL",
@@ -16,8 +15,7 @@
     "slugNeedsReview": "名称里转不成拼音的字符（表情、日文假名等）放不进 URL，已被去掉。URL 需要手动确认，创建后不可修改。",
     "prefix": "任务前缀",
     "prefixHint": "任务编号将显示为 {{prefix}}-1、{{prefix}}-2……",
-    "prefixRule": "大写字母和数字，最多 10 位。",
-    "submit": "创建"
+    "prefixRule": "大写字母和数字，最多 10 位。"
   },
   "errors": {
     "generic": "操作失败，请重试。",
@@ -260,64 +258,27 @@
     }
   },
   "onboarding": {
-    "label": "Team 首次引导",
-    "progress": "第 {{n}} 步，共 {{total}} 步 · {{name}}",
-    "steps": {
-      "about": "关于你",
-      "space": "团队空间",
-      "beatrice": "Beatrice"
-    },
-    "skipGuide": "跳过引导",
-    "skipStep": "跳过",
-    "back": "返回",
-    "continue": "继续",
-    "welcome": {
-      "eyebrow": "团队模式",
-      "title": "你的数字员工，在同一个团队空间。",
-      "lede": "像给同事派活一样把任务交给它们——它们会接手、更新状态，做完还会留下评论。花一分钟建好团队空间和第一个数字员工。",
-      "start": "开始",
-      "skip": "跳过，回到个人模式"
-    },
-    "about": {
-      "title": "简单介绍一下你自己。",
-      "hint": "可跳过。答案写进「设置 → 个人资料 → 关于你」，你名下的数字员工干活时会看到，之后随时能改。",
-      "roleQuestion": "哪一项最符合你？",
-      "useCaseQuestion": "你打算用团队模式做什么？"
-    },
-    "role": {
-      "engineer": "工程师 / 开发者",
-      "product": "产品经理",
-      "designer": "设计师",
-      "founder": "创始人 / 高管",
-      "marketing": "市场 / 增长",
-      "writer": "写作 / 内容",
-      "research": "研究员 / 分析师",
-      "ops": "运营 / 项目管理",
-      "student": "学生 / 个人使用"
-    },
-    "useCase": {
-      "ship_code": "让数字员工帮我写代码",
-      "manage_team": "给团队做任务管理",
-      "personal_tasks": "管理我自己的任务",
-      "plan_research": "计划、头脑风暴、调研",
-      "write_publish": "写作、编辑、发布",
-      "automate_ops": "自动化日常运营",
-      "evaluate": "只是随便看看"
-    },
-    "profileRole": "我的角色：{{role}}。",
-    "profileUseCases": "我打算用团队模式：{{items}}。",
-    "profileBoth": "我的角色：{{role}}。我打算用团队模式：{{items}}。",
-    "listSeparator": "、",
-    "space": {
-      "title": "建一个团队空间。",
-      "lede": "团队空间是任务、数字员工和项目所在的地方。之后可以加成员，或再建一个团队空间。",
-      "create": "新建团队空间"
-    },
-    "beatrice": {
-      "title": "启用团队助手 Beatrice。",
-      "lede": "跟 Beatrice 说你想做成什么，它会拆成任务、派给合适的数字员工或成员，还能帮你建专职的数字员工。它用你的权限办事，用量记在它自己名下。",
-      "engine": "Beatrice 用的引擎",
-      "enable": "启用并开始对话"
+    "label": "新建团队空间",
+    "title": "新建团队空间",
+    "lede": "团队空间是任务、数字员工和项目所在的地方。之后可以加成员，或再建一个团队空间。",
+    "modes": "创建方式",
+    "blank": "空白空间",
+    "fromTemplate": "从模板创建",
+    "templateTitle": "选择模板",
+    "templateHint": "模板里的数字员工、Skills 等会一起建进新团队空间，之后可以逐个改。",
+    "picked": "已选",
+    "templateRuntimeTitle": "模板里的数字员工",
+    "create": "创建",
+    "retry": "重试",
+    "enterSpace": "进入团队空间",
+    "installFailed": "团队空间「{{name}}」已经建好，但模板没装上：{{reason}}",
+    "amadeusFailed": "团队空间「{{name}}」已经建好，但 Amadeus 没启用上：{{reason}}",
+    "failedHint": "可以重试没做完的部分，或先进入团队空间：模板到设置·团队模板里装，Amadeus 在右下角的对话里启用。",
+    "amadeus": {
+      "title": "团队助手 Amadeus",
+      "hint": "跟 Amadeus 说你想做成什么，它会拆成任务、派给合适的数字员工或成员，还能帮你建专职的数字员工。它用你的权限办事，用量记在它自己名下。",
+      "enable": "启用 Amadeus",
+      "enableHint": "建好后直接进入和它的对话。关掉也行，之后可以在右下角的对话里启用。"
     }
   }
 }

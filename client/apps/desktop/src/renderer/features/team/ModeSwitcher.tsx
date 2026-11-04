@@ -6,10 +6,10 @@
  * 按钮上的数字是「别处」团队空间的未读总数（Solo 里是全部团队空间，Team 里不算当前空间——它的数在收件箱那行），
  * 悬停逐个空间列出。菜单里当前空间只打对勾、不重复挂它的未读数。
  * 点有未读的空间直接进它的收件箱，没有未读才回上次所在的页面。
- * 还没走过 Team 首次引导、又没有团队空间的人点「新建团队空间」进首次引导（onboarding/TeamOnboarding），其余人直接弹建空间的窗口。
+ * 「新建团队空间」进整页的新建流程（onboarding/TeamOnboarding：建空间 → 启用 Amadeus），取消时回到点之前的页面。
  */
 import { Check, ChevronDown, Plus } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
@@ -27,13 +27,9 @@ import { Avatar } from '@/components/avatar/Avatar';
 
 import { TeamTip } from './components/TeamTip';
 import { modeSpaceId, resolveModePath, saveMode, saveRoute, teamMode, type AppMode } from './modeStore';
-import { needsOnboarding, ONBOARDING_PATH } from './onboarding/onboardingCommon';
+import { ONBOARDING_PATH } from './onboarding/onboardingCommon';
 import { teamPath } from './nav';
 import { UnreadBadge } from './NavBits';
-import { CreateSpaceDialog } from './pages/CreateSpaceDialog';
-import { loadTeamMe } from './useTeamMe';
-import { teamQueryClient } from './query/client';
-import { spaceListOptions } from './query/queries';
 import { TeamQueryProvider } from './query/TeamQueryProvider';
 import { useTeamSpaces, type TeamSpacesState } from './useTeamSpaces';
 
@@ -57,7 +53,6 @@ export function ModeSwitcher({
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const { dataOwnerId, user } = useAuth();
-  const [createOpen, setCreateOpen] = useState(false);
 
   useEffect(() => saveMode(dataOwnerId, current), [dataOwnerId, current]);
 
@@ -82,102 +77,86 @@ export function ModeSwitcher({
   };
 
   return (
-    <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <TeamTip
-            side="bottom"
-            align="start"
-            text={tipLines.length ? <div className="whitespace-pre-line break-normal">{tipLines.join('\n')}</div> : null}
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <TeamTip
+          side="bottom"
+          align="start"
+          text={tipLines.length ? <div className="whitespace-pre-line break-normal">{tipLines.join('\n')}</div> : null}
+        >
+          <button
+            type="button"
+            aria-label={t('switcher.label')}
+            className={cn(
+              'relative flex min-w-0 items-center rounded-md text-sm text-[var(--sidebar-nav-text)]',
+              'transition-colors focus-visible:outline-none',
+              compact
+                ? 'h-7 w-7 shrink-0 justify-center hover:bg-titlebar-button-hover data-[state=open]:bg-titlebar-button-hover'
+                : 'h-9 w-full gap-2 px-2 hover:bg-sidebar-item-hover data-[state=open]:bg-sidebar-item-hover',
+            )}
           >
-            <button
-              type="button"
-              aria-label={t('switcher.label')}
-              className={cn(
-                'relative flex min-w-0 items-center rounded-md text-sm text-[var(--sidebar-nav-text)]',
-                'transition-colors focus-visible:outline-none',
-                compact
-                  ? 'h-7 w-7 shrink-0 justify-center hover:bg-titlebar-button-hover data-[state=open]:bg-titlebar-button-hover'
-                  : 'h-9 w-full gap-2 px-2 hover:bg-sidebar-item-hover data-[state=open]:bg-sidebar-item-hover',
-              )}
-            >
-              {currentSpaceId ? (
-                <Avatar kind="space" name={currentSpace?.name ?? '?'} avatar={currentSpace?.icon} />
-              ) : (
-                soloAvatar
-              )}
-              {compact ? (
-                otherUnread > 0 && (
-                  <span className="absolute -right-1.5 -top-0.5 flex">
-                    <UnreadBadge count={otherUnread} className="h-[14px] min-w-[14px] px-1 text-10" />
-                  </span>
-                )
-              ) : (
-                <>
-                  <span className="min-w-0 flex-1 truncate text-left font-medium">{currentName}</span>
-                  <UnreadBadge count={otherUnread} />
-                  <ChevronDown size={13} className="shrink-0 text-muted-foreground" />
-                </>
-              )}
-            </button>
-          </TeamTip>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="min-w-56">
-          <DropdownMenuItem onSelect={() => go('solo')}>
-            {soloAvatar}
-            <span className="ml-2 flex-1 truncate">{soloName}</span>
-            {current === 'solo' && <Check size={14} className="ml-2 shrink-0" />}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuLabel>{t('switcher.spaces')}</DropdownMenuLabel>
-          {state.spaces.map((space) => (
-            <DropdownMenuItem
-              key={space.id}
-              onSelect={() =>
-                go(
-                  teamMode(space.id),
-                  currentSpaceId ? samePageIn(pathname, space.id) : undefined,
-                  (state.unread[space.id] ?? 0) > 0 ? teamPath(space.id, 'inbox') : undefined,
-                )
-              }
-            >
-              <Avatar kind="space" name={space.name} avatar={space.icon} />
-              <span className="ml-2 flex-1 truncate">{space.name}</span>
-              {space.id === currentSpaceId ? (
-                <Check size={14} className="ml-2 shrink-0" />
-              ) : (
-                <UnreadBadge count={state.unread[space.id] ?? 0} className="ml-2" />
-              )}
-            </DropdownMenuItem>
-          ))}
-          <DropdownMenuSeparator />
+            {currentSpaceId ? (
+              <Avatar kind="space" name={currentSpace?.name ?? '?'} avatar={currentSpace?.icon} />
+            ) : (
+              soloAvatar
+            )}
+            {compact ? (
+              otherUnread > 0 && (
+                <span className="absolute -right-1.5 -top-0.5 flex">
+                  <UnreadBadge count={otherUnread} className="h-[14px] min-w-[14px] px-1 text-10" />
+                </span>
+              )
+            ) : (
+              <>
+                <span className="min-w-0 flex-1 truncate text-left font-medium">{currentName}</span>
+                <UnreadBadge count={otherUnread} />
+                <ChevronDown size={13} className="shrink-0 text-muted-foreground" />
+              </>
+            )}
+          </button>
+        </TeamTip>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-56">
+        <DropdownMenuItem onSelect={() => go('solo')}>
+          {soloAvatar}
+          <span className="ml-2 flex-1 truncate">{soloName}</span>
+          {current === 'solo' && <Check size={14} className="ml-2 shrink-0" />}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>{t('switcher.spaces')}</DropdownMenuLabel>
+        {state.spaces.map((space) => (
           <DropdownMenuItem
-            onSelect={() => {
-              void loadTeamMe(user?.id ?? '', true).then((me) => {
-                if (!needsOnboarding(me, state.spaces.length)) return setCreateOpen(true);
-                saveRoute(dataOwnerId, current, `${pathname}${search}`);
-                navigate(ONBOARDING_PATH);
-              });
-            }}
+            key={space.id}
+            onSelect={() =>
+              go(
+                teamMode(space.id),
+                currentSpaceId ? samePageIn(pathname, space.id) : undefined,
+                (state.unread[space.id] ?? 0) > 0 ? teamPath(space.id, 'inbox') : undefined,
+              )
+            }
           >
-            <Plus size={15} strokeWidth={1.8} className="mr-2 shrink-0" />
-            {t('switcher.createSpace')}
+            <Avatar kind="space" name={space.name} avatar={space.icon} />
+            <span className="ml-2 flex-1 truncate">{space.name}</span>
+            {space.id === currentSpaceId ? (
+              <Check size={14} className="ml-2 shrink-0" />
+            ) : (
+              <UnreadBadge count={state.unread[space.id] ?? 0} className="ml-2" />
+            )}
           </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <CreateSpaceDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        onCreated={(space, fromTemplate) => {
-          // 先把新空间写进列表缓存：TeamLayout 发现当前空间不在列表里会把人弹回 Solo，等重取回来就晚了
-          teamQueryClient.setQueryData(spaceListOptions().queryKey, (prev) =>
-            prev?.some((s) => s.id === space.id) ? prev : [...(prev ?? []), space],
-          );
-          state.refresh();
-          go(teamMode(space.id), undefined, fromTemplate ? teamPath(space.id, 'settings?tab=templates&install=pick') : undefined);
-        }}
-      />
-    </>
+        ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          onSelect={() => {
+            const here = `${pathname}${search}`;
+            saveRoute(dataOwnerId, current, here);
+            navigate(ONBOARDING_PATH, { state: { back: here } });
+          }}
+        >
+          <Plus size={15} strokeWidth={1.8} className="mr-2 shrink-0" />
+          {t('switcher.createSpace')}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

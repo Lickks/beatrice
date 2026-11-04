@@ -323,7 +323,7 @@ function TeamShell() {
   // 记住在这个团队空间里看到哪了，切走再切回、重开桌面都回到这里
   useEffect(() => saveRoute(dataOwnerId, teamMode(spaceId), `${pathname}${search}`), [dataOwnerId, spaceId, pathname, search]);
 
-  // 已不在这个团队空间（被移出 / 空间删除）就回 Solo；一个空间都不剩、又没走过首次引导的进引导。取列表失败时不动。
+  // 已不在这个团队空间（被移出 / 空间删除）就回 Solo；一个空间都不剩、又从没进过 Team 的进新建团队空间流程。取列表失败时不动。
   useEffect(() => {
     if (!spaces.loaded || spaces.spaces.some((s) => s.id === spaceId)) return;
     let alive = true;

@@ -789,13 +789,16 @@ def ensure_beatrice(ctx: TeamContext, space_id: str, user_id: str, body: dict[st
     language = body.get("language")
     if language not in beatrice.DESCRIPTIONS:
         raise TeamError(f"language must be one of {sorted(beatrice.DESCRIPTIONS)}", "team_employee_language_invalid")
+    # 模型和思考强度一起给（照模板安装，强度可以是空：有的模型没有档位），或都不给、取启用人目录里的默认
     model = _text(body.get("model"), "model", 256)
+    if bool(model) != ("effort" in body):
+        raise TeamError("model and effort must be given together", "team_employee_invalid")
+    effort = _text(body.get("effort"), "effort", 32)
     with ctx.session() as session:
         require_member(session, space_id, user_id)
         existing = beatrice.find(session, space_id)
         if existing is not None:
             return existing.user_id, False
-    effort = ""
     if not model:
         model, effort = _default_model(ctx, user_id, engine)
     with ctx.session() as session:

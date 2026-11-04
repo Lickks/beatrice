@@ -1223,7 +1223,7 @@ class TeamUserProfile(ControlBase):
     profile_description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: IANA 时区；空 = 跟随系统
     timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="")
-    #: 走完（或跳过）Team 首次引导的时间（照 Multica user.onboarded_at）；空 = 还没走过
+    #: 第一次走完（或跳过、取消）新建团队空间流程、或建团队空间的时间（照 Multica user.onboarded_at）；空 = 还没走过
     onboarded_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     #: Solo 会话里的 AI 可以以本人身份操作团队空间（默认开）；关了就不签 Solo 令牌
     solo_team_tools: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("1"))

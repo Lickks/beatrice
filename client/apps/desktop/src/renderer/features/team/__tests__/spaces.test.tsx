@@ -19,11 +19,11 @@ vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1' }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
 import { TeamApiError } from '../api';
-import { CreateSpaceDialog } from '../pages/CreateSpaceDialog';
 import { GeneralSettings } from '../pages/settings/GeneralSettings';
 import { LabelsSettings } from '../pages/settings/LabelsSettings';
 import { MembersSettings } from '../pages/settings/MembersSettings';
 import { PropertiesSettings } from '../pages/settings/PropertiesSettings';
+import { SpaceFields, useSpaceDraft } from '../spaces/SpaceFields';
 import { nameToSlug, normalizePrefix, prefixFromSlug, slugDropsChars } from '../spaces/spaceForm';
 
 class ResizeObserverStub {
@@ -85,40 +85,44 @@ describe('space form rules', () => {
   });
 });
 
-describe('CreateSpaceDialog', () => {
+/** 新建团队空间页里的空间字段 + 一个「创建」按钮 */
+function SpaceForm({ onCreated = () => {} }: { onCreated?: (space: unknown) => void }) {
+  const draft = useSpaceDraft();
+  return (
+    <>
+      <SpaceFields draft={draft} />
+      {draft.formError && <p>{draft.formError}</p>}
+      <button type="button" disabled={!draft.valid} onClick={() => void draft.create().then((s) => s && onCreated(s))}>
+        create
+      </button>
+    </>
+  );
+}
+
+describe('SpaceFields', () => {
   it('fills slug and prefix from the name and creates the space', async () => {
     const onCreated = vi.fn();
     api.post.mockResolvedValue({ id: 'new', name: 'Acme Eng', slug: 'acme-eng', role: 'owner' });
-    render(<CreateSpaceDialog open onOpenChange={() => {}} onCreated={onCreated} />);
+    render(<SpaceForm onCreated={onCreated} />);
     fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'Acme Eng' } });
     expect(screen.getByLabelText('create.slug')).toHaveProperty('value', 'acme-eng');
     expect(screen.getByLabelText('create.prefix')).toHaveProperty('value', 'ACME');
     fireEvent.change(screen.getByLabelText('create.prefix'), { target: { value: 'ae-1' } });
-    fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
-    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'new' }), false));
+    fireEvent.click(screen.getByRole('button', { name: 'create' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'new' })));
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces', { name: 'Acme Eng', slug: 'acme-eng', issue_prefix: 'AE1' });
-  });
-
-  it('can hand the new space over to the template install flow', async () => {
-    const onCreated = vi.fn();
-    api.post.mockResolvedValue({ id: 'new', name: 'Acme', slug: 'acme', role: 'owner' });
-    render(<CreateSpaceDialog open onOpenChange={() => {}} onCreated={onCreated} />);
-    fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'Acme' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: /createSpace\.fromTemplate/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
-    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'new' }), true));
   });
 
   it('shows the slug error from the server next to the URL field', async () => {
     api.post.mockRejectedValue(new TeamApiError('taken', 'team_slug_taken', 409));
-    render(<CreateSpaceDialog open onOpenChange={() => {}} onCreated={() => {}} />);
+    render(<SpaceForm />);
     fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'Acme' } });
-    fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'create' }));
     expect(await screen.findByText('errors.team_slug_taken')).toBeTruthy();
   });
 
   it('turns a Chinese name into pinyin for the URL and only asks to check it when characters were dropped, until the URL is edited', () => {
-    render(<CreateSpaceDialog open onOpenChange={() => {}} onCreated={() => {}} />);
+    render(<SpaceForm />);
     fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'Acme' } });
     expect(screen.queryByText('create.slugNeedsReview')).toBeNull();
     fireEvent.change(screen.getByLabelText('create.name'), { target: { value: '芯片 Space' } });
@@ -132,11 +136,11 @@ describe('CreateSpaceDialog', () => {
   });
 
   it('rejects a malformed slug before submitting', () => {
-    render(<CreateSpaceDialog open onOpenChange={() => {}} onCreated={() => {}} />);
+    render(<SpaceForm />);
     fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'Acme' } });
     fireEvent.change(screen.getByLabelText('create.slug'), { target: { value: 'bad--slug' } });
     expect(screen.getByText('errors.team_slug_invalid')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'create.submit' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'create' })).toHaveProperty('disabled', true);
   });
 });
 

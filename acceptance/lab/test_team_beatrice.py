@@ -54,7 +54,7 @@ def test_member_asks_beatrice_to_create_an_issue(cp: Cp, me: Node, tmp_account, 
     title = acc_name("bea-issue")
     with space_with_employees(cp, me) as (sid, made):
         add_member(me, sid, acct.user_id)
-        bea = must(enable(me, sid, engine=engine, model=lab_model(me, sid, engine)), "启用 Amadeus")
+        bea = must(enable(me, sid, engine=engine, model=lab_model(me, sid, engine), effort=""), "启用 Amadeus")
         made.append(bea)
         cid = new_chat(member, sid, bea)["id"]
         send(member, cid, f"请在这个团队空间新建一个任务，标题就是「{title}」，不用分配给任何人。建好后只回复任务编号。")
