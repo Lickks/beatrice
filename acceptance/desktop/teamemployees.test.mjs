@@ -8,7 +8,7 @@
 // D-1525 手填的新建表单离开再回来还在；D-1526 头像上传先裁剪；D-1982 头像弹层悬停预览、点击选中、看大图；D-1983 头像形状与头像库只给数字员工；D-2001 头像按钮和头像一样大；D-1527 选 Skill 的两处列表可搜索；D-1528 运行列表行自带任务编号和标题、可键盘打开；
 // D-1529 执行记录搜索与类型过滤多选并记住；D-1530 设置页自动存。
 // D-1675 新建时「指令」是富文本编辑器、Markdown 原样存；D-1805 模型和思考强度一开始就是具体值，没有「引擎默认」；
-// D-2001 新建页返回箭头点得动、底栏按钮不被右下角浮动对话钮盖住。
+// D-2002 新建页返回箭头点得动、底栏按钮不被右下角浮动对话钮盖住。
 // 团队空间、临时账号经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
@@ -247,7 +247,7 @@ test(acc.case('D-1090', '起草后在对话栏继续和 AI 调整，手改的内
   assert.deepEqual(await must('GET', `/team/v1/spaces/${space.id}/employees/draft-sessions`, { token: me.token }), [], '建好后草稿还留着');
 });
 
-test(acc.case('D-2001', '新建页返回箭头点得动，底栏不被浮动对话钮盖住'), async () => {
+test(acc.case('D-2002', '新建页返回箭头点得动，底栏不被浮动对话钮盖住'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   await openEmployees(space);
