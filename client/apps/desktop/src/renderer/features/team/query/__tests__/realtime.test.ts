@@ -1,5 +1,5 @@
 /**
- * 实时事件 → 缓存失效：前缀映射、100ms 防抖、员工 / 运行状态 1s 合并、重连全量失效、run:message 不触发。
+ * 实时事件 → 缓存失效：前缀映射、100ms 防抖、员工 / 运行状态 1s 合并、重连全量失效、显示快照变化全量失效、run:message 不触发。
  */
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -165,6 +165,32 @@ describe('员工 / 运行状态 1s 合并', () => {
     sync.handle(ev('run:started', 'S', { chat_id: 'c1' }));
     await vi.advanceTimersByTimeAsync(1000);
     expect(invalidated()).toContain(JSON.stringify(['chat', 'S', 'pending']));
+  });
+});
+
+describe('显示快照变化', () => {
+  it('display:changed 1s 内合并成一次，失效除流式运行消息以外的全部缓存', async () => {
+    qc.setQueryData(['chat', 'S', 'sessions'], []);
+    qc.setQueryData(['goals', 'S', 'detail', 'g1'], {});
+    qc.setQueryData(['issue-detail', 'i1', 'detail'], {});
+    qc.setQueryData(['run-messages', 'r1'], []);
+    for (let i = 0; i < 5; i++) sync.handle(ev('display:changed', 'S', { kind: 'team_employees', id: 'e1' }));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(invalidate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    const stale = (key: unknown[]) => qc.getQueryState(key)?.isInvalidated;
+    expect(stale(['chat', 'S', 'sessions'])).toBe(true);
+    expect(stale(['goals', 'S', 'detail', 'g1'])).toBe(true);
+    expect(stale(['issue-detail', 'i1', 'detail'])).toBe(true);
+    expect(stale(['run-messages', 'r1'])).toBe(false);
+  });
+
+  it('dispose 后不再失效', () => {
+    sync.handle(ev('display:changed'));
+    sync.dispose();
+    vi.advanceTimersByTime(2000);
+    expect(invalidate).not.toHaveBeenCalled();
   });
 });
 

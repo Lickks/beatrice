@@ -7,6 +7,8 @@
  * - key 里的空间取事件自己的 `space_id`：别的空间的缓存只被标成过期（没人看就不请求），切回去时才重取
  * - 任务详情页的缓存（任务、时间线、运行等）由 `issueDetailSync.ts` 增量更新，对话窗的缓存（消息、在跑 / 排队、待恢复输入）由 `chatSync.ts` 增量更新
  * - `reset`（main 补不齐事件）等于重连：全部缓存失效，在看的立刻重取
+ * - `display:changed`（服务端在写库时发现某个对象的名字 / 标题 / 头像 / 图标改了）：接口里到处带着这些快照，
+ *   1s 内合并成一次，全部缓存失效（流式运行消息除外），在看的重取；按字段配规则迟早漏，这里不分是谁
  * - `run:message`（流式消息，极频繁）不触发失效：交给 `runMessages.ts` 的 sink 写进「已有条目」的运行消息缓存，100ms 一并写
  */
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
@@ -37,6 +39,7 @@ import { PAGE_RULES } from './pageRealtime';
 
 export const DEBOUNCE_MS = 100;
 export const STATE_DEBOUNCE_MS = 1000;
+export const DISPLAY_CHANGED = 'display:changed';
 
 export type KeysFor = (spaceId: string | null, event: TeamEvent, qc: QueryClient) => QueryKey[];
 
@@ -126,6 +129,16 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
   let disposed = false;
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const runMessages = createRunMessageSink(qc);
+  // 显示快照变了：窗口内第一条起 1s 后全部失效一次（运行消息缓存由 runMessages 自己管，不动）
+  let displayTimer: ReturnType<typeof setTimeout> | undefined;
+  const scheduleDisplay = () => {
+    if (displayTimer) return;
+    displayTimer = setTimeout(() => {
+      displayTimer = undefined;
+      if (disposed) return;
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'run-messages' });
+    }, STATE_DEBOUNCE_MS);
+  };
   const issueDetail = createIssueDetailSync(qc);
   const chatDetail = createChatSync(qc);
 
@@ -180,6 +193,7 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       }
       if (event.type === RUN_MESSAGE_EVENT) return runMessages.push(payloadOf(event) as unknown as TeamRunMessage);
       if (IGNORED.has(event.type)) return;
+      if (event.type === DISPLAY_CHANGED) return scheduleDisplay();
       issueDetail.handle(event);
       chatDetail.handle(event);
       const spaceId = event.space_id ?? (typeof payloadOf(event).space_id === 'string' ? (payloadOf(event).space_id as string) : null);
@@ -197,6 +211,7 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
     },
     dispose() {
       disposed = true;
+      if (displayTimer) clearTimeout(displayTimer);
       runMessages.dispose();
       issueDetail.dispose();
       chatDetail.dispose();

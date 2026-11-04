@@ -22,7 +22,7 @@ from typing import Any, Callable, Iterator
 
 from fastapi import Header, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import event, select
+from sqlalchemy import event, inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -555,6 +555,39 @@ def _drop_rolled_back(session: Session, previous_transaction: Any) -> None:
         root = previous_transaction.parent is None
         session.info[_PENDING] = [(e, chain) for e, chain in pending
                                   if not (previous_transaction in chain or (root and not chain))]
+
+
+#: 会被别的接口当快照带出去的显示列（``employee_name``、``issue_title``、``leader_name``……都取自它们）
+DISPLAY_COLUMNS = ("name", "title", "avatar", "icon", "display_name")
+DISPLAY_CHANGED = "display:changed"
+
+
+def _display_spaces(session: Session, obj: Any) -> list[str]:
+    if isinstance(obj, tm.TeamSpace):
+        return [obj.id]
+    if isinstance(obj, cm.User):
+        with session.no_autoflush:
+            return user_space_ids(session, obj.id)
+    space_id = getattr(obj, "space_id", None)
+    return [space_id] if isinstance(space_id, str) and space_id else []
+
+
+@event.listens_for(Session, "before_flush")
+def _publish_display_changes(session: Session, flush_context: Any, instances: Any) -> None:
+    """任何对象的名字 / 标题 / 头像 / 图标真的改了，就给它所在的团队空间发 ``display:changed``。
+
+    接口里到处带着别的对象的显示快照，逐个接口配失效规则迟早有漏的；在写库这一层统一发一条，前端收到后把
+    在看的数据全部重取（``query/realtime.ts``），新加的快照字段不用再登记。只管团队会话（``ctx.session()``）。
+    """
+    if _PENDING not in session.info:
+        return
+    for obj in list(session.dirty):
+        attrs = inspect(obj).attrs
+        if not any(col in attrs and attrs[col].history.has_changes() for col in DISPLAY_COLUMNS):
+            continue
+        payload = {"kind": inspect(obj).mapper.local_table.name, "id": str(inspect(obj).identity[0]) if inspect(obj).identity else ""}
+        for space_id in _display_spaces(session, obj):
+            publish(session, DISPLAY_CHANGED, payload, space_id=space_id)
 
 
 #: 广播前从 ``payload["prev"]`` 剔除的大字段（Multica internalOnlyPayloadKeys：prev_title / prev_description）；
