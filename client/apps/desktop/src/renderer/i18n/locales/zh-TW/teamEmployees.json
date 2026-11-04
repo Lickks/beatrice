@@ -100,6 +100,7 @@
   "create": {
     "squadJoinFailed": "數位員工已建立，但加入小隊失敗：{{error}}",
     "title": "新建數字員工",
+    "formTitle": "員工設定",
     "ai": "讓 AI 起草",
     "aiPlaceholder": "例如：審查前端合並请求，只看 React 正确性和可访问性，只在评論里給結論，不改代碼。",
     "submit": "創建",
@@ -114,7 +115,8 @@
       "thinking": "正在更新草稿…",
       "discard": "丟棄草稿",
       "discardTitle": "丟棄這份草稿？",
-      "discardBody": "對話和已填的內容都會刪掉，無法復原。"
+      "discardBody": "對話和已填的內容都會刪掉，無法復原。",
+      "emptyTitle": "說說它負責什麼"
     },
     "drafts": {
       "banner_one": "你有 1 份沒建完的 AI 草稿，點這裡接著做",

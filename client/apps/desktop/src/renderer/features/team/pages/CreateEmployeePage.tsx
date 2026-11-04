@@ -2,7 +2,7 @@
  * 新建数字员工（照 Multica create-agent 页）：不分「从空白开始」和「让 AI 起草」，一打开就是同一个页面：
  * 左边是 AI 起草的对话栏，右边是分区表单。对话栏还没开口时给没建完的草稿和三条示例，发出第一句就生成第一版草稿；
  * 表单随时可以手填，AI 每轮只改它认为该改的几项，表单里手改的内容下一句一起带给它。人改完再创建；
- * 底栏固定、垫卡片底色，主按钮实心在最右，按不了时旁边写还缺什么。
+ * 两栏各有一行同高的栏头；底栏只在表单栏下面、垫卡片底色，主按钮实心在最右，按不了时左边写还缺什么。
  * 名称重名（输入时比对，或服务端仍报重名）时名称框标红、按不了创建，服务端报重名还会滚回名称框并聚焦；
  * 底栏只放中文报错，服务端原文放在 title 里。
  * 一打开就随机定一个预设头像，表单里预览的就是建好后的头像。
@@ -318,18 +318,21 @@ export function CreateEmployeePage() {
 
   return (
     <TeamPage title={pageTitle}>
-      <div className="flex h-full flex-col">
-        <div className="flex min-h-0 flex-1">
-          <DraftChat
-            messages={messages}
-            sending={sending}
-            pending={pendingText}
-            error={chatError}
-            onSend={sendChat}
-            onStop={stopTurn}
-            onDiscard={sessionId ? () => void discard() : undefined}
-            prelude={<UnfinishedDrafts sessions={unfinished} onResume={setDraftParam} />}
-          />
+      <div className="flex h-full min-h-0">
+        <DraftChat
+          messages={messages}
+          sending={sending}
+          pending={pendingText}
+          error={chatError}
+          onSend={sendChat}
+          onStop={stopTurn}
+          onDiscard={sessionId ? () => void discard() : undefined}
+          prelude={<UnfinishedDrafts sessions={unfinished} onResume={setDraftParam} />}
+        />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex h-12 shrink-0 items-center border-b border-[var(--settings-theme-card-border)] px-6">
+            <h2 className="text-14 font-semibold text-[var(--settings-section-title)]">{t('create.formTitle')}</h2>
+          </div>
           <div className="min-h-0 flex-1 overflow-auto">
             <div className="mx-auto max-w-3xl px-6 py-6">
               {duplicating && (
@@ -340,24 +343,27 @@ export function CreateEmployeePage() {
               <EmployeeForm spaceId={spaceId} value={draft} members={members} nameTaken={nameTaken} nameRef={nameRef} onChange={patch} />
             </div>
           </div>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] px-6 py-3">
-          {error && (
-            <p role="alert" className="min-w-0 flex-1 truncate text-right text-sm text-[var(--error-fg)]" title={error.raw}>
-              {error.text}
-            </p>
-          )}
-          {!error && blocked && (
-            <span className={cn('text-12', nameTaken && !missingName ? 'text-[var(--error-fg)]' : 'text-[var(--text-secondary)]')}>
-              {missingName ? t('create.needName') : nameTaken ? t('create.nameTaken') : t('create.needModel')}
-            </span>
-          )}
-          <Button variant="secondary" size="md" compact onClick={back} disabled={busy}>
-            {t('common.cancel')}
-          </Button>
-          <Button variant="cta" size="md" compact onClick={() => void create()} disabled={blocked || busy} loading={busy}>
-            {t('create.submit')}
-          </Button>
+          <div className="flex shrink-0 items-center gap-2 border-t border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] px-6 py-3">
+            <div className="min-w-0 flex-1">
+              {error ? (
+                <p role="alert" className="truncate text-sm text-[var(--error-fg)]" title={error.raw}>
+                  {error.text}
+                </p>
+              ) : (
+                blocked && (
+                  <span className={cn('text-12', nameTaken && !missingName ? 'text-[var(--error-fg)]' : 'text-[var(--text-secondary)]')}>
+                    {missingName ? t('create.needName') : nameTaken ? t('create.nameTaken') : t('create.needModel')}
+                  </span>
+                )
+              )}
+            </div>
+            <Button variant="secondary" size="md" compact onClick={back} disabled={busy}>
+              {t('common.cancel')}
+            </Button>
+            <Button variant="cta" size="md" compact onClick={() => void create()} disabled={blocked || busy} loading={busy}>
+              {t('create.submit')}
+            </Button>
+          </div>
         </div>
       </div>
     </TeamPage>

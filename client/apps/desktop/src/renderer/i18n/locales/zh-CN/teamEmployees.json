@@ -100,6 +100,7 @@
   "create": {
     "squadJoinFailed": "数字员工已创建，但加入小队失败：{{error}}",
     "title": "新建数字员工",
+    "formTitle": "员工配置",
     "ai": "让 AI 起草",
     "aiPlaceholder": "例如：审查前端合并请求，只看 React 正确性和可访问性，只在评论里给结论，不改代码。",
     "submit": "创建",
@@ -114,7 +115,8 @@
       "thinking": "正在更新草稿…",
       "discard": "丢弃草稿",
       "discardTitle": "丢弃这份草稿？",
-      "discardBody": "对话和已填的内容都会删掉，不可恢复。"
+      "discardBody": "对话和已填的内容都会删掉，不可恢复。",
+      "emptyTitle": "说说它负责什么"
     },
     "drafts": {
       "banner_one": "你有 1 份没建完的 AI 草稿，点这里接着做",

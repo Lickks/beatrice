@@ -14,28 +14,28 @@ export function UnfinishedDrafts({ sessions, onResume }: { sessions: DraftSessio
   if (!sessions.length) return null;
   const only = sessions.length === 1 ? sessions[0] : null;
   return (
-    <div className="mx-auto mt-8 w-full max-w-3xl text-left">
+    <div className="w-full text-left">
       <button
         type="button"
         aria-expanded={only ? undefined : open}
         onClick={() => (only ? onResume(only.id) : setOpen((v) => !v))}
-        className="flex w-full items-center gap-3 rounded-lg border border-[var(--settings-theme-card-border)] bg-[var(--surface-hover)] px-4 py-3 text-left text-14 transition-colors hover:border-[var(--text-tertiary)]"
+        className="flex w-full items-center gap-2.5 rounded-[10px] border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] px-3 py-2.5 text-left text-13 transition-colors hover:border-[var(--text-tertiary)]"
       >
-        <MessageSquare size={16} className="shrink-0 text-[var(--text-secondary)]" />
+        <MessageSquare size={15} className="shrink-0 text-[var(--text-secondary)]" />
         <span className="min-w-0 flex-1">{t('create.drafts.banner', { count: sessions.length })}</span>
         <ChevronRight size={14} className={open ? 'rotate-90 transition-transform' : 'transition-transform'} />
       </button>
       {!only && open && (
-        <ul className="mt-2 space-y-2">
+        <ul className="mt-1.5 space-y-1.5">
           {sessions.map((s) => (
             <li key={s.id}>
               <button
                 type="button"
                 onClick={() => onResume(s.id)}
-                className="flex w-full flex-col gap-1 rounded-lg border border-[var(--settings-theme-card-border)] px-4 py-3 text-left transition-colors hover:border-[var(--text-tertiary)]"
+                className="flex w-full flex-col gap-1 rounded-[10px] border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] px-3 py-2.5 text-left transition-colors hover:border-[var(--text-tertiary)]"
               >
                 <span className="flex items-baseline gap-2">
-                  <span className="min-w-0 flex-1 truncate text-14 font-medium">{s.name || t('create.drafts.untitled')}</span>
+                  <span className="min-w-0 flex-1 truncate text-13 font-medium">{s.name || t('create.drafts.untitled')}</span>
                   <span className="shrink-0 text-12 text-[var(--text-secondary)]">{new Date(s.updated_at).toLocaleString()}</span>
                 </span>
                 <span className="line-clamp-2 text-12 text-[var(--text-secondary)]">{s.last_message}</span>
