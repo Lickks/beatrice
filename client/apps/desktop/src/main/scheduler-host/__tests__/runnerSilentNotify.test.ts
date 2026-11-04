@@ -674,8 +674,8 @@ describe('MakerScheduleRunner silent-run notification skip', () => {
     expect(sent.content).toContain('firedAtInScheduleTimezone: 2023-11-15T06:13:20[Asia/Shanghai]');
     expect(sent.content).toContain('schedule_notify_current_run');
     expect(sent.content).toContain('Successful runs do not notify by default');
-    expect(sent.content).toContain('call_tool');
-    expect(sent.content).toContain('args: {}');
+    expect(sent.content).toContain('with no arguments');
+    expect(sent.content).not.toContain('call_tool');
     expect(sent.content).not.toContain('run-1');
     const [, body] = mocks.createMessage.mock.calls[0];
     expect(body.content).toBe('check the PR status');

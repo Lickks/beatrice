@@ -15,8 +15,8 @@ describe('session_search 回连桌面', () => {
 
     await expect(search('bug', { limit: 3 })).resolves.toEqual([hit]);
     expect(forward).toHaveBeenCalledWith({
-      name: 'call_tool',
-      arguments: { name: 'session_search', args: { query: 'bug', limit: 3 } },
+      name: 'session_search',
+      arguments: { query: 'bug', limit: 3 },
     });
   });
 

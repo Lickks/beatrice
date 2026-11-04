@@ -31,7 +31,6 @@
  */
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { z } from 'zod';
 
 import { DocsToolRegistry } from './cindy_docsToolRegistry.js';
 import {
@@ -44,8 +43,8 @@ import {
 } from './cindy-docs/index.js';
 import type { DocsMcpDeps, DocsMcpSessionCtx } from './cindy-docs/types.js';
 import { resolveLiziMcpSessionContext } from './session-context.js';
+import { registerTopLevelTools } from './shared/registerTopLevelTools.js';
 import { logToolResultErrorCode } from './tool-error-telemetry.js';
-import type { LiziMcpLogger } from './types.js';
 
 /**
  * 每个工具描述末尾都带的共同约束。顶层暴露后没有 call_tool 那段总说明可挂,
@@ -138,45 +137,6 @@ const TOP_LEVEL_DESCRIPTIONS: Record<string, string> = {
     '只看文件大小判断不出来,blankPages / verdict 才是确定性证据。',
 };
 
-/**
- * 把 registry 里的工具逐个注册成顶层 MCP 工具。参数 schema 直接复用 registry
- * 的 inputShape(单一事实源),执行仍走 registry.call 以保留 strict 校验、
- * 统一错误码与 telemetry。
- */
-function registerTopLevelTools(
-  server: McpServer,
-  registry: DocsToolRegistry,
-  telemetry: { logger?: LiziMcpLogger; getSessionId: () => string | undefined },
-): void {
-  for (const summary of registry.list()) {
-    const def = registry.get(summary.name);
-    if (!def) continue;
-    const description = `${TOP_LEVEL_DESCRIPTIONS[def.name] ?? def.description}${D_COMMON_TAIL}`;
-    server.registerTool(
-      def.name,
-      {
-        description,
-        // **strict()**:拼错的字段必须报错,不能被静默剥掉。用 server.tool(rawShape)
-        // 时 SDK 会按非严格对象解析,`tittle` 这种笔误会被悄悄丢掉、生成一份没有
-        // 标题的文档 —— 用户要打开才发现。registerTool 收完整 schema,所以这里
-        // 显式收严,与 registry.call 内部的 strict 口径保持一致。
-        inputSchema: z.object(def.inputShape).strict(),
-      },
-      async (args: Record<string, unknown>) => {
-        const result = await registry.call(def.name, args);
-        logToolResultErrorCode({
-          logger: telemetry.logger,
-          server: 'beatrice_docs',
-          tool: def.name,
-          result,
-          sessionId: telemetry.getSessionId(),
-        });
-        return result;
-      },
-    );
-  }
-}
-
 export function createCindyDocsMcpServer(
   deps: DocsMcpDeps,
   sessionCtx: DocsMcpSessionCtx,
@@ -206,10 +166,17 @@ export function createCindyDocsMcpServer(
   }
 
   registerTopLevelTools(server, registry, {
-    ...(deps.logger ? { logger: deps.logger } : {}),
-    // per-call 解析:Codex / Pi 的 HTTP bridge 在 server factory 阶段 ctx 是空的,
-    // tool-call 阶段才由 AsyncLocalStorage 恢复。
-    getSessionId: () => resolveLiziMcpSessionContext(sessionCtx).sessionId,
+    describe: (def) => `${TOP_LEVEL_DESCRIPTIONS[def.name] ?? def.description}${D_COMMON_TAIL}`,
+    onResult: (tool, result) =>
+      logToolResultErrorCode({
+        logger: deps.logger,
+        server: 'beatrice_docs',
+        tool,
+        result,
+        // per-call 解析:Codex / Pi 的 HTTP bridge 在 server factory 阶段 ctx 是空的,
+        // tool-call 阶段才由 AsyncLocalStorage 恢复。
+        sessionId: resolveLiziMcpSessionContext(sessionCtx).sessionId,
+      }),
   });
 
   return server;

@@ -2,11 +2,11 @@
  * cindy_schedulerMcpServer.ts
  * ---------------------------------------------------------------------------
  * In-process MCP server exposing xdt-maker's local Scheduler to cc / codex
- * agents. Mirrors the shape of `cindy_feishuBotMcpServer.ts` /
- * `feishu/mcp/server.ts`：
+ * agents:
  *
- *  - server only exposes two entry tools: `list_tools` / `call_tool`
  *  - fine-grained tools live in scheduler/*.ts and register on a registry
+ *  - every registered tool is exposed top-level (no list_tools / call_tool
+ *    envelope; see shared/registerTopLevelTools.ts)
  *
  * Phase 5 hard rules satisfied here:
  *  - server name is **beatrice_scheduler**（独立，不复用 cindy_feishu_bot）
@@ -21,8 +21,6 @@
  */
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { z } from 'zod';
-import { jsonObjectArg } from './json-object-arg.js';
 
 import { SchedulerToolRegistry } from './cindy_schedulerToolRegistry.js';
 import {
@@ -40,6 +38,7 @@ import {
   registerScheduleUpdateTool,
 } from './scheduler/index.js';
 import { resolveLiziMcpSessionContext } from './session-context.js';
+import { registerTopLevelTools } from './shared/registerTopLevelTools.js';
 import type { LiziMcpSessionContext, SchedulerMcpDeps } from './types.js';
 
 /**
@@ -58,101 +57,13 @@ export interface SchedulerMcpSessionCtx {
   vendorOptions?: Record<string, unknown>;
 }
 
-// ── Entry-tool descriptions ─────────────────────────────────────────────────
-//
-// 内嵌 string，不走 prompts/*.md ?raw 模板：scheduler 工具家族短小，没有共享
-// rules 文档需要 bundle，inline 比额外建 prompts 目录更轻。cindy_feishu_bot 的
-// markdown 模板是为了未来扩 chat_meta / reaction 等家族留 slot，scheduler 暂
-// 不需要。
-
-const D_LIST_TOOLS =
-  '探索 beatrice_scheduler 可用工具（渐进式发现入口）。不传 category → 返回所有类目+每个类目工具数量。' +
-  '传 category=scheduler → 返回该类目下所有工具的名称和简介。' +
-  '获取工具名后用 call_tool({name, args}) 执行；参数错误会返回完整 JSON Schema。';
-
-const D_CALL_TOOL =
-  '调用 beatrice_scheduler 中的某个具体工具。先用 list_tools 拿工具名 + 简介，再用本工具执行。' +
-  '错误码：' +
+/** 每个工具描述末尾都带的错误码说明:顶层暴露后没有 call_tool 那段总说明可挂。 */
+const D_ERROR_TAIL =
+  ' 错误码：' +
   '`SCHEDULER_NOT_READY` = scheduler 未启动（用户登出或切账号窗口期），可重试或提示用户登录；' +
   '`NOT_FOUND` = 指定 schedule id 不存在；' +
   '`INVALID_PARAMS` = 参数格式错（cron / timezone / 字段缺失等），按 message 修正；' +
-  '`INVALID_ARGS` = zod schema 校验失败（返回 schema 自纠）；' +
   '`INTERNAL` = 其他底层错。';
-
-const CATEGORY_ENUM = ['scheduler'] as const;
-
-function registerListToolsEntry(
-  server: McpServer,
-  registry: SchedulerToolRegistry,
-): void {
-  server.tool(
-    'list_tools',
-    D_LIST_TOOLS,
-    {
-      category: z
-        .enum(CATEGORY_ENUM)
-        .optional()
-        .describe('工具类目。不传时返回所有类目概览。'),
-    },
-    async ({ category }) => {
-      if (category) {
-        const tools = registry.list(category);
-        return {
-          content: [
-            {
-              type: 'text' as const,
-              text: JSON.stringify({
-                ok: true,
-                category,
-                tools: tools.map((t) => ({
-                  name: t.name,
-                  description: t.description,
-                })),
-                hint: '调用具体工具用 call_tool({name, args})。',
-              }),
-            },
-          ],
-        };
-      }
-      const counts: Record<string, number> = {};
-      for (const t of registry.list()) {
-        counts[t.category] = (counts[t.category] ?? 0) + 1;
-      }
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text: JSON.stringify({
-              ok: true,
-              categories: registry.listCategories().map((c) => ({
-                name: c,
-                tool_count: counts[c] ?? 0,
-              })),
-              hint: '用 list_tools({category}) 查看某类目下的工具列表',
-            }),
-          },
-        ],
-      };
-    },
-  );
-}
-
-function registerCallToolEntry(
-  server: McpServer,
-  registry: SchedulerToolRegistry,
-): void {
-  server.tool(
-    'call_tool',
-    D_CALL_TOOL,
-    {
-      name: z
-        .string()
-        .describe('工具名，从 list_tools 获取（如 schedule_create / schedule_list）'),
-      args: jsonObjectArg('工具参数（JSON 对象）。不确定 schema 时可先传 {} 触发错误反馈。'),
-    },
-    async ({ name, args }) => registry.call(name, args),
-  );
-}
 
 // ── Factory ────────────────────────────────────────────────────────────────
 
@@ -177,7 +88,7 @@ export function createSchedulerMcpServer(
   const getSessionContext = (): LiziMcpSessionContext =>
     resolveLiziMcpSessionContext(fallbackCtx);
 
-  // 注册顺序 = list_tools 里的位次。读优先 → 写次之 → 危险写在最后。
+  // 注册顺序 = 工具列表里的位次。读优先 → 写次之 → 危险写在最后。
   registerScheduleListTool(registry, deps);
   registerScheduleGetTool(registry, deps);
   registerScheduleListRunsTool(registry, deps);
@@ -196,8 +107,9 @@ export function createSchedulerMcpServer(
   registerScheduleNotifyCurrentRunTool(registry, deps, getSessionContext);
   registerScheduleDeleteTool(registry, deps, getSessionContext);
 
-  registerListToolsEntry(server, registry);
-  registerCallToolEntry(server, registry);
+  registerTopLevelTools(server, registry, {
+    describe: (def) => `${def.description}${D_ERROR_TAIL}`,
+  });
 
   return server;
 }

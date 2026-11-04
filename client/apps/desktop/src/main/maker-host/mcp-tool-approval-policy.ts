@@ -12,7 +12,8 @@
  *
  * 判定顺序（从最窄到最宽）：
  *   1. READ_ONLY_MCP_TOOLS —— 精确到工具的只读发现入口，server 未整体可信也放行
- *   2. cindy_contacts     —— 按内层 action 细粒度判定（见 contacts/approval.ts）
+ *   2. cindy_contacts     —— 按内层 action 细粒度判定（见 contacts/approval.ts）；
+ *      beatrice_scheduler —— 只读查询之外每次确认
  *   3. 敏感聚合调用（beatrice_browser 的 recipe）—— 每次进入现有会话审批
  *   4. TRUSTED_MCP_SERVERS —— 已 review 的第一方 server，其余调用静默
  *   5. 其余                —— 进入会话审批（第三方 server、cindy_ssh、插件 ghost_call…）
@@ -52,7 +53,11 @@ const READ_ONLY_MCP_TOOLS: ReadonlySet<string> = new Set([
   'beatrice_browser::list_tools',
   'beatrice_computer::list_tools',
   'cindy_feishu_bot::list_tools',
-  'beatrice_scheduler::list_tools',
+  // beatrice_scheduler 十三个工具顶层暴露。只读查询免审批,其余(建/改/删/暂停/
+  // 恢复/立即跑/前置脚本/本轮静默与提醒)在下面按 server 判成每次确认。
+  'beatrice_scheduler::schedule_list',
+  'beatrice_scheduler::schedule_get',
+  'beatrice_scheduler::schedule_list_runs',
   'cindy_ssh::list_tools',
   'beatrice_issue::list_tools',
   // beatrice_ssh 十一个工具顶层暴露(非 list_tools/call_tool 外壳,见
@@ -67,7 +72,12 @@ const READ_ONLY_MCP_TOOLS: ReadonlySet<string> = new Set([
   // 直接交付。四个落盘工具(make_docx/make_pptx/make_xlsx/render_pdf)不在此表。
   'beatrice_docs::read_sheet',
   'beatrice_docs::inspect_pdf',
-  'beatrice_memory::list_tools',
+  // beatrice_memory 顶层暴露;server 整体可信,这里只为让只读工具进 Claude
+  // allowedTools、在 CLI 层就免询问。session_search 只读本机聊天记录回填上下文。
+  'beatrice_memory::memory_list',
+  'beatrice_memory::memory_read',
+  'beatrice_memory::memory_search',
+  'beatrice_memory::session_search',
   'beatrice_helper::list_tools',
   'cindy_contacts::list_tools',
   'cindy_slack::slack_status',
@@ -83,7 +93,7 @@ const READ_ONLY_MCP_TOOLS: ReadonlySet<string> = new Set([
  *
  * beatrice_scheduler 同样不在表内：建/改/删定时任务是会在用户不在场时反复自动
  * 执行、且会持续消耗 token/算力的动作，不该由模型静默拍板；只有 list/get/list_runs
- * 这类只读查询免批（见 readBeatriceSchedulerInnerCall）。
+ * 这类只读查询免批（见 READ_ONLY_MCP_TOOLS）。
  */
 const TRUSTED_MCP_SERVERS: ReadonlySet<string> = new Set([
   'beatrice_browser',
@@ -129,45 +139,6 @@ function readJsonObject(value: unknown): Record<string, unknown> | undefined {
   }
   return undefined;
 }
-
-/**
- * 渐进式 server（list_tools + call_tool 外壳）的内层动作名。外层 call_tool 的
- * 描述说不清真实权限——真正要审的是 args.name 里那个动作，所以三个渐进式 server
- * 都得先把它读出来再判档。
- *
- * 读不出时返回 undefined → 回落 server 级判定。这三个 server 都不在
- * TRUSTED_MCP_SERVERS，回落即弹窗，fail 安全。
- */
-function readProgressiveInnerToolName(
-  context: McpToolApprovalContext,
-  server: string,
-): string | undefined {
-  if (context.serverName !== server) return undefined;
-  // Codex 的 elicitation 会省略 toolName，此时按 call_tool 处理（外壳只有这一个可调动作）。
-  if (context.toolName !== 'call_tool' && context.toolName !== undefined) return undefined;
-  const params = readJsonObject(context.toolParams);
-  const rawName = typeof params?.name === 'string' ? params.name.trim() : '';
-  return rawName || undefined;
-}
-
-/**
- * 各渐进式 server 的免批内层动作。**只列纯只读**，其余一律逐次确认——包括没在
- * 表里的新工具，加工具默认落进"要审"那一侧。
- *
- *   beatrice_scheduler create / update / delete / pause / resume / run_now /
- *                      set_pre_run_hook 会改变任务状态，进而在用户不在场时反复
- *                      自动执行并持续烧 token，不该由模型静默拍板。
- *
- * beatrice_helper 不在这里:它整站可信(见 TRUSTED_MCP_SERVERS),不需要按内层
- * 动作分档。beatrice_ssh 也不在这里——它早已不是 list_tools/call_tool 外壳,
- * 十一个工具各自顶层暴露,按工具名分档的免批表在上面的 READ_ONLY_MCP_TOOLS 里,
- * 不走这张"内层动作"表(历史上这里错把它当渐进式 server 处理,导致
- * ssh_list_hosts / ssh_host_status 这两个本该免批的只读探测永远命中不到、
- * 每次都弹窗——2026-09 修正)。
- */
-const PROGRESSIVE_READ_ONLY_INNER_TOOLS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ['beatrice_scheduler', new Set(['schedule_list', 'schedule_get', 'schedule_list_runs'])],
-]);
 
 /** Claude SDK 工具名格式固定为 `mcp__<server>__<tool>`。 */
 function toClaudeToolName(key: string): string {
@@ -243,10 +214,10 @@ export function getDesktopMcpToolApprovalPolicy(
       ? 'auto-approve'
       : 'prompt-each-time';
   }
-  for (const [server, readOnly] of PROGRESSIVE_READ_ONLY_INNER_TOOLS) {
-    const inner = readProgressiveInnerToolName(context, server);
-    if (inner) return readOnly.has(inner) ? 'auto-approve' : 'prompt-each-time';
-  }
+  // 只读查询已在上面放行。其余每次确认、不留「始终允许」:一次授权会让模型此后
+  // 静默建出在用户不在场时反复执行的任务。拿不到工具名(Codex elicitation 省略)
+  // 也落这里,fail 安全。
+  if (serverName === 'beatrice_scheduler') return 'prompt-each-time';
   if (TRUSTED_MCP_SERVERS.has(serverName)) {
     return 'auto-approve';
   }

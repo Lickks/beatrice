@@ -19,8 +19,8 @@ export function createDesktopSessionSearch(
 ): SessionSearchFn {
   return async (query, opts) => {
     const res = await forward({
-      name: 'call_tool',
-      arguments: { name: 'session_search', args: { query, ...opts } },
+      name: 'session_search',
+      arguments: { query, ...opts },
     });
     if (!res.ok) {
       throw new Error(

@@ -52,14 +52,19 @@ describe('desktop Claude read-only allowlist', () => {
       'mcp__beatrice_browser__list_tools',
       'mcp__beatrice_computer__list_tools',
       'mcp__cindy_feishu_bot__list_tools',
-      'mcp__beatrice_scheduler__list_tools',
+      'mcp__beatrice_scheduler__schedule_list',
+      'mcp__beatrice_scheduler__schedule_get',
+      'mcp__beatrice_scheduler__schedule_list_runs',
       'mcp__cindy_ssh__list_tools',
       'mcp__beatrice_issue__list_tools',
       'mcp__beatrice_ssh__ssh_list_hosts',
       'mcp__beatrice_ssh__ssh_host_status',
       'mcp__beatrice_docs__read_sheet',
       'mcp__beatrice_docs__inspect_pdf',
-      'mcp__beatrice_memory__list_tools',
+      'mcp__beatrice_memory__memory_list',
+      'mcp__beatrice_memory__memory_read',
+      'mcp__beatrice_memory__memory_search',
+      'mcp__beatrice_memory__session_search',
       'mcp__beatrice_helper__list_tools',
       'mcp__cindy_contacts__list_tools',
       'mcp__cindy_slack__slack_status',
@@ -207,8 +212,10 @@ describe('desktop MCP approval policy', () => {
     }
 
     // beatrice_scheduler 建/改/删定时任务会在用户不在场时反复自动执行,不能整体
-    // 静默,已从这张表移出(见下面的 inner-call 用例)。
-    expect(getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_scheduler' })).toBe('prompt');
+    // 静默,已从这张表移出(见下面的 beatrice_scheduler 用例)。
+    expect(getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_scheduler' })).toBe(
+      'prompt-each-time',
+    );
 
     // gitlab_lizi 已于 2026-07-14 退役(迁入内置意识 cindy-gitlab):
     // `<平台>_lizi` 显式白名单清空后,该名字回落到默认 prompt,不再自动放行。
@@ -287,22 +294,15 @@ describe('desktop MCP approval policy', () => {
   });
 
   it('auto-approves beatrice_scheduler read-only queries but prompts before writes', () => {
-    expect(
-      getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_scheduler', toolName: 'list_tools' }),
-    ).toBe('auto-approve');
-    for (const name of ['schedule_list', 'schedule_get', 'schedule_list_runs']) {
+    for (const toolName of ['schedule_list', 'schedule_get', 'schedule_list_runs']) {
       expect(
-        getDesktopMcpToolApprovalPolicy({
-          serverName: 'beatrice_scheduler',
-          toolName: 'call_tool',
-          toolParams: { name, args: {} },
-        }),
-        `${name} should be auto-approved`,
+        getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_scheduler', toolName }),
+        `${toolName} should be auto-approved`,
       ).toBe('auto-approve');
     }
     // 建/改/删/启停/立即跑/挂前置钩子都会让任务在用户不在场时反复自动执行、烧
-    // token,必须逐次确认。
-    for (const name of [
+    // token,必须逐次确认,不留「始终允许」。
+    for (const toolName of [
       'schedule_create',
       'schedule_update',
       'schedule_delete',
@@ -310,20 +310,33 @@ describe('desktop MCP approval policy', () => {
       'schedule_resume',
       'schedule_run_now',
       'schedule_set_pre_run_hook',
+      'schedule_silence_current_run',
+      'schedule_notify_current_run',
     ]) {
       expect(
-        getDesktopMcpToolApprovalPolicy({
-          serverName: 'beatrice_scheduler',
-          toolName: 'call_tool',
-          toolParams: { name, args: {} },
-        }),
-        `${name} must not be auto-approved`,
+        getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_scheduler', toolName }),
+        `${toolName} must not be auto-approved`,
       ).toBe('prompt-each-time');
     }
-    // 内层名读不出来时回落 server 级判定（已不在 TRUSTED_MCP_SERVERS），逐次确认。
+    // 工具名藏在参数里的旧外壳形态不再被认作只读查询。
     expect(
-      getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_scheduler', toolName: 'call_tool' }),
-    ).toBe('prompt');
+      getDesktopMcpToolApprovalPolicy({
+        serverName: 'beatrice_scheduler',
+        toolName: undefined,
+        toolParams: { name: 'schedule_list', args: {} },
+      }),
+    ).toBe('prompt-each-time');
+  });
+
+  it('auto-approves every beatrice_memory tool, and lets Claude skip asking for the read-only ones', () => {
+    for (const toolName of ['memory_list', 'memory_write', 'memory_delete', 'session_search']) {
+      expect(getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_memory', toolName })).toBe(
+        'auto-approve',
+      );
+    }
+    expect(getDesktopClaudeReadOnlyAllowedTools()).not.toContain(
+      'mcp__beatrice_memory__memory_write',
+    );
   });
 
   /**

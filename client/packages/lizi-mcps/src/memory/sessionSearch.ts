@@ -26,7 +26,7 @@ export function registerSessionSearchTool(
   deps: MemoryMcpDeps,
 ): void {
   if (!deps.searchSessions) {
-    // host 没接 messages_fts → 不注册, list_tools 也看不到。
+    // host 没接 messages_fts → 不注册, 模型的工具列表里也看不到。
     return;
   }
   const searchFn = deps.searchSessions;

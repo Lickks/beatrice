@@ -418,10 +418,7 @@ describe('dynamic lizi MCP session context', () => {
       vendorOptions: {},
     }) as { type: 'sdk'; instance: unknown };
 
-    const result = await tools(cfg.instance).call_tool.handler({
-      name: 'memory_list',
-      args: {},
-    });
+    const result = await tools(cfg.instance).memory_list.handler({});
 
     expect(parse(result as never)).toMatchObject({ ok: true, data: [] });
     expect(getStore).toHaveBeenLastCalledWith('/claude-repo');
@@ -460,10 +457,7 @@ describe('dynamic lizi MCP session context', () => {
     }) as { type: 'sdk'; instance: unknown };
     const server = cfg.instance;
 
-    const withoutCtx = await tools(server).call_tool.handler({
-      name: 'memory_list',
-      args: {},
-    });
+    const withoutCtx = await tools(server).memory_list.handler({});
     expect(parse(withoutCtx as never)).toMatchObject({
       ok: false,
       code: 'INTERNAL',
@@ -478,10 +472,7 @@ describe('dynamic lizi MCP session context', () => {
         vendorOptions: {},
       },
       () =>
-        tools(server).call_tool.handler({
-          name: 'memory_list',
-          args: {},
-        }),
+        tools(server).memory_list.handler({}),
     );
 
     expect(parse(withCtx as never)).toMatchObject({
@@ -530,7 +521,7 @@ describe('dynamic lizi MCP session context', () => {
         sessionId: 'remote-session',
         vendorOptions: {},
       },
-      () => tools(server).call_tool.handler({ name: 'memory_list', args: {} }),
+      () => tools(server).memory_list.handler({}),
     );
     expect(parse(remote as never)).toMatchObject({ ok: true, data: [] });
     expect(getStore).toHaveBeenLastCalledWith('ssh:my-ssh-host:/home/me/proj');
@@ -543,7 +534,7 @@ describe('dynamic lizi MCP session context', () => {
         sessionId: 'local-session',
         vendorOptions: {},
       },
-      () => tools(server).call_tool.handler({ name: 'memory_list', args: {} }),
+      () => tools(server).memory_list.handler({}),
     );
     expect(parse(local as never)).toMatchObject({ ok: true, data: [] });
     expect(getStore).toHaveBeenLastCalledWith('/home/me/proj');
@@ -737,9 +728,8 @@ describe('dynamic lizi MCP session context', () => {
       vendorOptions: {},
       getSessionContext: () => undefined,
     }) as { type: 'sdk'; instance: unknown };
-    const result = await tools(cfg.instance).call_tool.handler({
-      name: 'schedule_silence_current_run',
-      args: { runId: 'explicit-run' },
+    const result = await tools(cfg.instance).schedule_silence_current_run.handler({
+      runId: 'explicit-run',
     });
 
     expect(parse(result as never)).toMatchObject({

@@ -4,8 +4,8 @@
  * 用 MCP SDK 真实 Client + InMemoryTransport pair（@modelcontextprotocol/sdk
  * 提供的 in-process transport）连真 `createSchedulerMcpServer`，端到端验证：
  *
- *   - list_tools 入口：无参数 → 返回 categories；传 category='scheduler' → 11 个 tool
- *   - call_tool 入口：透传到 SchedulerToolRegistry；正确分发 handler
+ *   - 工具全部顶层暴露：listTools 直接列出 11 个 schedule_* 工具，没有 list_tools / call_tool 外壳
+ *   - 调用透传到 SchedulerToolRegistry；正确分发 handler
  *   - 真 Scheduler（InMemoryStorage + mock runner）的 create / list / get /
  *     run_now / list_runs 行为透传给 MCP 调用方时形态正确
  *   - MCP 错误码翻译契约：
@@ -223,31 +223,9 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
     h = await makeHarness();
   });
 
-  it('list_tools without category returns the scheduler category', async () => {
-    const result = await h.client.callTool({ name: 'list_tools', arguments: {} });
-    const first = (result.content as Array<{ type: string; text: string }>)[0];
-    const payload = JSON.parse(first.text) as {
-      ok: boolean;
-      categories: { name: string; tool_count: number }[];
-    };
-    expect(payload.ok).toBe(true);
-    expect(payload.categories).toEqual([{ name: 'scheduler', tool_count: 11 }]);
-    await h.cleanup();
-  });
-
-  it('list_tools(category=scheduler) lists all 11 tools by name', async () => {
-    const result = await h.client.callTool({
-      name: 'list_tools',
-      arguments: { category: 'scheduler' },
-    });
-    const first = (result.content as Array<{ type: string; text: string }>)[0];
-    const payload = JSON.parse(first.text) as {
-      ok: boolean;
-      tools: { name: string }[];
-    };
-    expect(payload.ok).toBe(true);
-    const names = payload.tools.map((t) => t.name).sort();
-    expect(names).toEqual([
+  it('exposes all 11 scheduler tools top-level, each with a strict schema and the error-code tail', async () => {
+    const { tools } = await h.client.listTools();
+    expect(tools.map((t) => t.name).sort()).toEqual([
       'schedule_create',
       'schedule_delete',
       'schedule_get',
@@ -260,14 +238,18 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
       'schedule_silence_current_run',
       'schedule_update',
     ]);
+    for (const tool of tools) {
+      expect(tool.inputSchema.additionalProperties).toBe(false);
+      expect(tool.description).toContain('SCHEDULER_NOT_READY');
+    }
     await h.cleanup();
   });
 
-  it('call_tool(schedule_create) creates a schedule and call_tool(schedule_list) returns it (same payload as scheduler.list)', async () => {
+  it('schedule_create creates a schedule and schedule_list returns it (same payload as scheduler.list)', async () => {
     // schedule_create
     const created = await h.client.callTool({
-      name: 'call_tool',
-      arguments: { name: 'schedule_create', args: baseCreate as unknown as Record<string, unknown> },
+      name: 'schedule_create',
+      arguments: baseCreate as unknown as Record<string, unknown>,
     });
     const { envelope, isError } = parseToolResult(
       created as { content: unknown[]; isError?: boolean },
@@ -284,8 +266,8 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
 
     // schedule_list — verify the same payload shape as scheduler.list().
     const listed = await h.client.callTool({
-      name: 'call_tool',
-      arguments: { name: 'schedule_list', args: {} },
+      name: 'schedule_list',
+      arguments: {},
     });
     const listedEnv = parseToolResult(listed as { content: unknown[]; isError?: boolean }).envelope;
     if (!listedEnv.ok) throw new Error('unreachable');
@@ -298,13 +280,10 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
     await h.cleanup();
   });
 
-  it('call_tool(schedule_create) accepts agentKind: pi as a first-class scheduled agent', async () => {
+  it('schedule_create accepts agentKind: pi as a first-class scheduled agent', async () => {
     const created = await h.client.callTool({
-      name: 'call_tool',
-      arguments: {
-        name: 'schedule_create',
-        args: { ...baseCreate, name: 'pi-scheduled', agentKind: 'pi' } as unknown as Record<string, unknown>,
-      },
+      name: 'schedule_create',
+      arguments: { ...baseCreate, name: 'pi-scheduled', agentKind: 'pi' } as unknown as Record<string, unknown>,
     });
     const { envelope, isError } = parseToolResult(
       created as { content: unknown[]; isError?: boolean },
@@ -318,17 +297,14 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
     await h.cleanup();
   });
 
-  it('call_tool(schedule_create) accepts intervalMs and schedules first fire relative to creation time', async () => {
+  it('schedule_create accepts intervalMs and schedules first fire relative to creation time', async () => {
     const created = await h.client.callTool({
-      name: 'call_tool',
+      name: 'schedule_create',
       arguments: {
-        name: 'schedule_create',
-        args: {
-          ...baseCreate,
-          cronExpr: '*/10 * * * *',
-          intervalMs: 10 * 60_000,
-        } as unknown as Record<string, unknown>,
-      },
+        ...baseCreate,
+        cronExpr: '*/10 * * * *',
+        intervalMs: 10 * 60_000,
+      } as unknown as Record<string, unknown>,
     });
     const { envelope, isError } = parseToolResult(
       created as { content: unknown[]; isError?: boolean },
@@ -343,24 +319,21 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
     await h.cleanup();
   });
 
-  it('call_tool(schedule_update) accepts intervalMs and reschedules from now', async () => {
+  it('schedule_update accepts intervalMs and reschedules from now', async () => {
     const created = await h.client.callTool({
-      name: 'call_tool',
-      arguments: { name: 'schedule_create', args: baseCreate as unknown as Record<string, unknown> },
+      name: 'schedule_create',
+      arguments: baseCreate as unknown as Record<string, unknown>,
     });
     const createdData = (parseToolResult(
       created as { content: unknown[]; isError?: boolean },
     ).envelope as { ok: true; data: Schedule }).data;
 
     const updated = await h.client.callTool({
-      name: 'call_tool',
+      name: 'schedule_update',
       arguments: {
-        name: 'schedule_update',
-        args: {
-          id: createdData.id,
-          cronExpr: '*/10 * * * *',
-          intervalMs: 10 * 60_000,
-        },
+        id: createdData.id,
+        cronExpr: '*/10 * * * *',
+        intervalMs: 10 * 60_000,
       },
     });
     const { envelope, isError } = parseToolResult(
@@ -376,18 +349,15 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
     await h.cleanup();
   });
 
-  it('call_tool(schedule_create) with intervalMs rejects invalid cronExpr (INVALID_PARAMS)', async () => {
+  it('schedule_create with intervalMs rejects invalid cronExpr (INVALID_PARAMS)', async () => {
     // intervalMs 模式下引擎不解析 cronExpr,工具层必须补回校验,否则非法 cron 静默落库。
     const created = await h.client.callTool({
-      name: 'call_tool',
+      name: 'schedule_create',
       arguments: {
-        name: 'schedule_create',
-        args: {
-          ...baseCreate,
-          cronExpr: 'not a cron',
-          intervalMs: 10 * 60_000,
-        } as unknown as Record<string, unknown>,
-      },
+        ...baseCreate,
+        cronExpr: 'not a cron',
+        intervalMs: 10 * 60_000,
+      } as unknown as Record<string, unknown>,
     });
     const { envelope, isError } = parseToolResult(
       created as { content: unknown[]; isError?: boolean },
@@ -398,18 +368,15 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
     await h.cleanup();
   });
 
-  it('call_tool(schedule_create) with intervalMs rejects invalid timezone (INVALID_PARAMS)', async () => {
+  it('schedule_create with intervalMs rejects invalid timezone (INVALID_PARAMS)', async () => {
     const created = await h.client.callTool({
-      name: 'call_tool',
+      name: 'schedule_create',
       arguments: {
-        name: 'schedule_create',
-        args: {
-          ...baseCreate,
-          cronExpr: '*/10 * * * *',
-          timezone: 'Not/AZone',
-          intervalMs: 10 * 60_000,
-        } as unknown as Record<string, unknown>,
-      },
+        ...baseCreate,
+        cronExpr: '*/10 * * * *',
+        timezone: 'Not/AZone',
+        intervalMs: 10 * 60_000,
+      } as unknown as Record<string, unknown>,
     });
     const { envelope, isError } = parseToolResult(
       created as { content: unknown[]; isError?: boolean },
@@ -420,24 +387,21 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
     await h.cleanup();
   });
 
-  it('call_tool(schedule_update) with intervalMs rejects invalid cronExpr (INVALID_PARAMS)', async () => {
+  it('schedule_update with intervalMs rejects invalid cronExpr (INVALID_PARAMS)', async () => {
     const created = await h.client.callTool({
-      name: 'call_tool',
-      arguments: { name: 'schedule_create', args: baseCreate as unknown as Record<string, unknown> },
+      name: 'schedule_create',
+      arguments: baseCreate as unknown as Record<string, unknown>,
     });
     const createdData = (parseToolResult(
       created as { content: unknown[]; isError?: boolean },
     ).envelope as { ok: true; data: Schedule }).data;
 
     const updated = await h.client.callTool({
-      name: 'call_tool',
+      name: 'schedule_update',
       arguments: {
-        name: 'schedule_update',
-        args: {
-          id: createdData.id,
-          cronExpr: 'bogus */10',
-          intervalMs: 10 * 60_000,
-        },
+        id: createdData.id,
+        cronExpr: 'bogus */10',
+        intervalMs: 10 * 60_000,
       },
     });
     const { envelope, isError } = parseToolResult(
@@ -449,11 +413,11 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
     await h.cleanup();
   });
 
-  it('call_tool(schedule_run_now) returns runId, does not change nextFireAt, and list_runs sees the run', async () => {
+  it('schedule_run_now returns runId, does not change nextFireAt, and list_runs sees the run', async () => {
     // arrange: create
     const created = await h.client.callTool({
-      name: 'call_tool',
-      arguments: { name: 'schedule_create', args: baseCreate as unknown as Record<string, unknown> },
+      name: 'schedule_create',
+      arguments: baseCreate as unknown as Record<string, unknown>,
     });
     const createdData = (parseToolResult(
       created as { content: unknown[]; isError?: boolean },
@@ -462,8 +426,8 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
 
     // act: run_now
     const runResult = await h.client.callTool({
-      name: 'call_tool',
-      arguments: { name: 'schedule_run_now', args: { id: createdData.id } },
+      name: 'schedule_run_now',
+      arguments: { id: createdData.id },
     });
     const runEnv = parseToolResult(
       runResult as { content: unknown[]; isError?: boolean },
@@ -477,8 +441,8 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
 
     // assert: list_runs sees a success run
     const runs = await h.client.callTool({
-      name: 'call_tool',
-      arguments: { name: 'schedule_list_runs', args: { scheduleId: createdData.id } },
+      name: 'schedule_list_runs',
+      arguments: { scheduleId: createdData.id },
     });
     const runsEnv = parseToolResult(runs as { content: unknown[]; isError?: boolean }).envelope as {
       ok: true;
@@ -491,71 +455,59 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
     await h.cleanup();
   });
 
-  it('call_tool(unknown name) returns UNKNOWN_TOOL with the available list', async () => {
+  it('an unknown tool name is rejected as a tool error', async () => {
     const result = await h.client.callTool({
-      name: 'call_tool',
-      arguments: { name: 'schedule_does_not_exist', args: {} },
+      name: 'schedule_does_not_exist',
+      arguments: {},
     });
     const first = (result.content as Array<{ type: string; text: string }>)[0];
-    const payload = JSON.parse(first.text) as {
-      ok: false;
-      errorCode: string;
-      data: { available: string[] };
-    };
     expect(result.isError).toBe(true);
-    expect(payload.ok).toBe(false);
-    expect(payload.errorCode).toBe('UNKNOWN_TOOL');
-    expect(payload.data.available).toContain('schedule_create');
+    expect(first.text).toContain('schedule_does_not_exist not found');
     await h.cleanup();
   });
 
-  it('call_tool(schedule_create, missing required field) returns INVALID_ARGS with schema', async () => {
-    const result = await h.client.callTool({
-      name: 'call_tool',
-      arguments: { name: 'schedule_create', args: { name: 'x' } /* missing prompt/cron/etc */ },
-    });
-    const first = (result.content as Array<{ type: string; text: string }>)[0];
-    const payload = JSON.parse(first.text) as {
-      ok: false;
-      errorCode: string;
-      data: { schema: unknown; validation_errors: unknown[] };
-    };
-    expect(result.isError).toBe(true);
-    expect(payload.errorCode).toBe('INVALID_ARGS');
-    expect(payload.data.schema).toBeDefined();
-    expect(Array.isArray(payload.data.validation_errors)).toBe(true);
+  it('schedule_create (missing required field / misspelled field) is rejected before the handler runs', async () => {
+    for (const args of [{ name: 'x' }, { ...baseCreate, cronExprr: '0 9 * * *' }]) {
+      const result = await h.client.callTool({
+        name: 'schedule_create',
+        arguments: args as unknown as Record<string, unknown>,
+      });
+      const first = (result.content as Array<{ type: string; text: string }>)[0];
+      expect(result.isError).toBe(true);
+      expect(first.text).toContain('Input validation error');
+    }
+    expect(await h.scheduler.list()).toHaveLength(0);
     await h.cleanup();
   });
 
-  it('call_tool(schedule_create, invalid effort) — non-whitelist effort caught at zod (INVALID_ARGS)', async () => {
+  it('schedule_create (invalid effort) — non-whitelist effort caught at zod', async () => {
     const args = { ...baseCreate, effort: 'turbo' } as unknown as Record<string, unknown>;
     const result = await h.client.callTool({
-      name: 'call_tool',
-      arguments: { name: 'schedule_create', args },
+      name: 'schedule_create',
+      arguments: args,
     });
     const first = (result.content as Array<{ type: string; text: string }>)[0];
-    const payload = JSON.parse(first.text) as { ok: false; errorCode: string };
     expect(result.isError).toBe(true);
-    expect(payload.errorCode).toBe('INVALID_ARGS');
+    expect(first.text).toContain('Input validation error');
     await h.cleanup();
   });
 
-  it('call_tool(schedule_get, non-existent id) returns ok:true data:null (Scheduler.get is null-safe)', async () => {
+  it('schedule_get (non-existent id) returns ok:true data:null (Scheduler.get is null-safe)', async () => {
     // schedule_get returns null when not found per Scheduler API; we透传 null.
     // (compare: schedule_run_now / schedule_pause / etc throw 'not found'.)
     const result = await h.client.callTool({
-      name: 'call_tool',
-      arguments: { name: 'schedule_get', args: { id: 'does-not-exist' } },
+      name: 'schedule_get',
+      arguments: { id: 'does-not-exist' },
     });
     const env = parseToolResult(result as { content: unknown[]; isError?: boolean }).envelope;
     expect(env).toEqual({ ok: true, data: null });
     await h.cleanup();
   });
 
-  it('call_tool(schedule_run_now, non-existent id) returns NOT_FOUND', async () => {
+  it('schedule_run_now (non-existent id) returns NOT_FOUND', async () => {
     const result = await h.client.callTool({
-      name: 'call_tool',
-      arguments: { name: 'schedule_run_now', args: { id: 'does-not-exist' } },
+      name: 'schedule_run_now',
+      arguments: { id: 'does-not-exist' },
     });
     const env = parseToolResult(result as { content: unknown[]; isError?: boolean }).envelope;
     expect(env).toMatchObject({ ok: false, code: 'NOT_FOUND' });
@@ -578,10 +530,10 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
     scriptConfig: { command: 'python auto.py', capabilities: ['jira.read', 'sessions.dispatch'] },
   } as unknown as Record<string, unknown>;
 
-  it('call_tool(schedule_create, executionMode=script) creates a script schedule without prompt', async () => {
+  it('schedule_create (executionMode=script) creates a script schedule without prompt', async () => {
     const created = await h.client.callTool({
-      name: 'call_tool',
-      arguments: { name: 'schedule_create', args: scriptCreate },
+      name: 'schedule_create',
+      arguments: scriptCreate,
     });
     const { envelope, isError } = parseToolResult(
       created as { content: unknown[]; isError?: boolean },
@@ -598,11 +550,11 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
     await h.cleanup();
   });
 
-  it('call_tool(schedule_create, script without scriptConfig) returns INVALID_PARAMS', async () => {
+  it('schedule_create (script without scriptConfig) returns INVALID_PARAMS', async () => {
     const { scriptConfig: _omit, ...rest } = scriptCreate;
     const result = await h.client.callTool({
-      name: 'call_tool',
-      arguments: { name: 'schedule_create', args: rest },
+      name: 'schedule_create',
+      arguments: rest,
     });
     const env = parseToolResult(result as { content: unknown[]; isError?: boolean }).envelope;
     expect(env).toMatchObject({ ok: false, code: 'INVALID_PARAMS' });
@@ -611,14 +563,14 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
     await h.cleanup();
   });
 
-  it('call_tool(schedule_create, script + persistent-session/worktree combos) returns INVALID_PARAMS', async () => {
+  it('schedule_create (script + persistent-session/worktree combos) returns INVALID_PARAMS', async () => {
     for (const extra of [
       { persistentSession: true },
       { useWorktree: true },
     ]) {
       const result = await h.client.callTool({
-        name: 'call_tool',
-        arguments: { name: 'schedule_create', args: { ...scriptCreate, ...extra } },
+        name: 'schedule_create',
+        arguments: { ...scriptCreate, ...extra },
       });
       const env = parseToolResult(result as { content: unknown[]; isError?: boolean }).envelope;
       expect(env).toMatchObject({ ok: false, code: 'INVALID_PARAMS' });
@@ -626,11 +578,11 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
     await h.cleanup();
   });
 
-  it('call_tool(schedule_create, agent mode without prompt) returns INVALID_PARAMS', async () => {
+  it('schedule_create (agent mode without prompt) returns INVALID_PARAMS', async () => {
     const { prompt: _omit, ...rest } = baseCreate as unknown as Record<string, unknown>;
     const result = await h.client.callTool({
-      name: 'call_tool',
-      arguments: { name: 'schedule_create', args: rest },
+      name: 'schedule_create',
+      arguments: rest,
     });
     const env = parseToolResult(result as { content: unknown[]; isError?: boolean }).envelope;
     expect(env).toMatchObject({ ok: false, code: 'INVALID_PARAMS' });
@@ -639,10 +591,10 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
     await h.cleanup();
   });
 
-  it('call_tool(schedule_update) can switch an agent schedule to script mode and back', async () => {
+  it('schedule_update can switch an agent schedule to script mode and back', async () => {
     const created = await h.client.callTool({
-      name: 'call_tool',
-      arguments: { name: 'schedule_create', args: baseCreate as unknown as Record<string, unknown> },
+      name: 'schedule_create',
+      arguments: baseCreate as unknown as Record<string, unknown>,
     });
     const createdData = (parseToolResult(
       created as { content: unknown[]; isError?: boolean },
@@ -650,14 +602,11 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
 
     // agent → script(patch 同时带 scriptConfig)
     const toScript = await h.client.callTool({
-      name: 'call_tool',
+      name: 'schedule_update',
       arguments: {
-        name: 'schedule_update',
-        args: {
-          id: createdData.id,
-          executionMode: 'script',
-          scriptConfig: { command: 'node run.mjs', capabilities: [] },
-        },
+        id: createdData.id,
+        executionMode: 'script',
+        scriptConfig: { command: 'node run.mjs', capabilities: [] },
       },
     });
     const scriptEnv = parseToolResult(toScript as { content: unknown[]; isError?: boolean }).envelope;
@@ -667,11 +616,8 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
 
     // script 状态下清空 scriptConfig(不切回 agent)→ 引擎合并态校验拦下
     const badClear = await h.client.callTool({
-      name: 'call_tool',
-      arguments: {
-        name: 'schedule_update',
-        args: { id: createdData.id, scriptConfig: null },
-      },
+      name: 'schedule_update',
+      arguments: { id: createdData.id, scriptConfig: null },
     });
     const badEnv = parseToolResult(badClear as { content: unknown[]; isError?: boolean }).envelope;
     expect(badEnv).toMatchObject({ ok: false, code: 'INVALID_PARAMS' });
@@ -680,11 +626,8 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
 
     // script → agent(同时清 scriptConfig)
     const toAgent = await h.client.callTool({
-      name: 'call_tool',
-      arguments: {
-        name: 'schedule_update',
-        args: { id: createdData.id, executionMode: 'agent', scriptConfig: null },
-      },
+      name: 'schedule_update',
+      arguments: { id: createdData.id, executionMode: 'agent', scriptConfig: null },
     });
     const agentEnv = parseToolResult(toAgent as { content: unknown[]; isError?: boolean }).envelope;
     if (!agentEnv.ok) throw new Error(`unexpected: ${JSON.stringify(agentEnv)}`);
@@ -694,14 +637,11 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
     await h.cleanup();
   });
 
-  it('call_tool(schedule_update, targetSessionId=null) preserves a binding when switching to script, and explicitly unbinds with null', async () => {
+  it('schedule_update (targetSessionId=null) preserves a binding when switching to script, and explicitly unbinds with null', async () => {
     // Omitted target preserves the lifecycle owner; explicit null clears it.
     const created = await h.client.callTool({
-      name: 'call_tool',
-      arguments: {
-        name: 'schedule_create',
-        args: { ...baseCreate, targetSessionId: 'sess-bound-1' } as unknown as Record<string, unknown>,
-      },
+      name: 'schedule_create',
+      arguments: { ...baseCreate, targetSessionId: 'sess-bound-1' } as unknown as Record<string, unknown>,
     });
     const createdEnv = parseToolResult(created as { content: unknown[]; isError?: boolean }).envelope;
     if (!createdEnv.ok) throw new Error(`unexpected: ${JSON.stringify(createdEnv)}`);
@@ -710,14 +650,11 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
 
     // 切到 script 保留生命周期绑定；只有显式 null 才解绑。
     const stillBound = await h.client.callTool({
-      name: 'call_tool',
+      name: 'schedule_update',
       arguments: {
-        name: 'schedule_update',
-        args: {
-          id,
-          executionMode: 'script',
-          scriptConfig: { command: 'node run.mjs', capabilities: [] },
-        },
+        id,
+        executionMode: 'script',
+        scriptConfig: { command: 'node run.mjs', capabilities: [] },
       },
     });
     const stillBoundEnv = parseToolResult(stillBound as { content: unknown[]; isError?: boolean }).envelope;
@@ -725,15 +662,12 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
 
     // targetSessionId: null 解绑 + 切 script,一个 patch 完成
     const unboundToScript = await h.client.callTool({
-      name: 'call_tool',
+      name: 'schedule_update',
       arguments: {
-        name: 'schedule_update',
-        args: {
-          id,
-          targetSessionId: null,
-          executionMode: 'script',
-          scriptConfig: { command: 'node run.mjs', capabilities: [] },
-        },
+        id,
+        targetSessionId: null,
+        executionMode: 'script',
+        scriptConfig: { command: 'node run.mjs', capabilities: [] },
       },
     });
     const okEnv = parseToolResult(unboundToScript as { content: unknown[]; isError?: boolean }).envelope;
@@ -751,7 +685,7 @@ describe('schedule_create / schedule_update — 模型必须在该引擎的可�
     catalog[agentKind]?.includes(model) ? null : `模型 ${model} 不在 ${agentKind} 可用的模型里，可选：${catalog[agentKind]?.join(', ')}`;
 
   async function call(h: Harness, name: string, args: Record<string, unknown>) {
-    const result = await h.client.callTool({ name: 'call_tool', arguments: { name, args } });
+    const result = await h.client.callTool({ name, arguments: args });
     return parseToolResult(result as { content: unknown[]; isError?: boolean }).envelope;
   }
 
@@ -817,8 +751,8 @@ describe('beatrice_scheduler MCP server — SCHEDULER_NOT_READY', () => {
   it('returns SCHEDULER_NOT_READY when getScheduler() throws "scheduler not started"', async () => {
     const h = await makeHarness({ schedulerNotReady: true });
     const result = await h.client.callTool({
-      name: 'call_tool',
-      arguments: { name: 'schedule_list', args: {} },
+      name: 'schedule_list',
+      arguments: {},
     });
     const first = (result.content as Array<{ type: string; text: string }>)[0];
     const payload = JSON.parse(first.text) as { ok: false; code: string; message: string };

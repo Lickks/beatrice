@@ -407,7 +407,7 @@ export function createLiziMcpProviders(
     providers.push({
       name: 'beatrice_memory',
       // 跟 manager.isEnabled() 同步: Maker memory 关闭时 server 整个不注册,
-      // LLM 完全看不到 list_tools / call_tool, 不会主动探索 → 不浪费 token,
+      // LLM 完全看不到 memory_* 工具, 不会主动探索 → 不浪费 token,
       // 不让用户看到"明明关了为啥还有 mcp_beatrice_memory_* 调用记录"的困惑。
       //
       // Claude 端: 每次 startSession 时 buildMcpServers 调本函数, manager 状态即时反映。

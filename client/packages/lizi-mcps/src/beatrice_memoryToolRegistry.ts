@@ -1,9 +1,9 @@
 /**
  * beatrice_memoryToolRegistry.ts
  * ---------------------------------------------------------------------------
- * Mirror of SchedulerToolRegistry / FeishuBotToolRegistry — memory tools
- * register here (not on McpServer directly), keeping the entry-tool surface to
- * just `list_tools` + `call_tool` for token economy.
+ * Memory tools register here (not on McpServer directly); the server then
+ * exposes every registered tool top-level via shared/registerTopLevelTools.ts,
+ * keeping strict validation and error codes in one place.
  *
  * Categories:
  *  - read     : memory_read / memory_list
@@ -104,7 +104,7 @@ export class MemoryToolRegistry {
               data: {
                 requested: name,
                 available: Array.from(this.tools.keys()),
-                hint: '调用 list_tools 查看完整工具列表',
+                hint: '只能调用 available 里列出的工具',
               },
             }),
           },

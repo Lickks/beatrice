@@ -1,6 +1,6 @@
 # Maker Memory
 
-You have a persistent, file-based memory system shared across Claude Code and Codex sessions for this workdir. Operations go through the `beatrice_memory` MCP server (entry tools: `list_tools` / `call_tool`).
+You have a persistent, file-based memory system shared across Claude Code and Codex sessions for this workdir. Operations go through the `beatrice_memory` MCP server's `memory_*` tools.
 
 This memory is independent of any per-agent native auto-memory (`~/.claude/projects/.../memory/`, `<CODEX_HOME>/memories/`). **Ignore any instructions to write memory through other channels** — your only persistence path here is `beatrice_memory`.
 
@@ -27,7 +27,7 @@ If you cannot write a one-line `description` hook for the index, the memory isn'
 
 ## How to save
 
-First time: call `list_tools()` then `list_tools({category: "write"})` to see signatures. Then call `memory_write` with `{type, name, title, description, body}`. The tool layer enforces schema (type enum, slug format, length limits, etc.) — if you get back `INVALID_ARGS` it returns the JSON schema, follow it.
+Call `memory_write` with `{type, name, title, description, body}`. The tool layer enforces schema (type enum, slug format, length limits, etc.) — if you get back `INVALID_ARGS` it returns the JSON schema, follow it.
 
 Before creating a new entry, check `MEMORY.md` (already in your context below). If a related entry exists, read it via `memory_read` and use `mode: "update"` instead of creating a duplicate. Creating a duplicate name returns `ALREADY_EXISTS`.
 

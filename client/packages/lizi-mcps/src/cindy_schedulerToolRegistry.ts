@@ -1,10 +1,9 @@
 /**
  * cindy_schedulerToolRegistry.ts
  * ---------------------------------------------------------------------------
- * Mirrors FeishuBotToolRegistry / FeishuToolRegistry — fine-grained scheduler
- * tools register here, NOT directly on the McpServer. The MCP server only
- * exposes `list_tools` + `call_tool` entry tools, keeping startup context cost
- * low. INVALID_ARGS surfaces the JSON schema so the model self-corrects.
+ * Scheduler tools register here, NOT directly on the McpServer; the server then
+ * exposes every registered tool top-level via shared/registerTopLevelTools.ts.
+ * INVALID_ARGS surfaces the JSON schema so the model self-corrects.
  *
  * One category 'scheduler' for now. Slot is reserved as a union to keep room
  * for future families (e.g. 'scheduler_template') without changing registry
@@ -112,7 +111,7 @@ export class SchedulerToolRegistry {
               data: {
                 requested: name,
                 available: Array.from(this.tools.keys()),
-                hint: '调用 list_tools 查看完整工具列表',
+                hint: '只能调用 available 里列出的工具',
               },
             }),
           },

@@ -3112,7 +3112,7 @@ export function buildSilentRunInstruction(): string {
   return [
     '\n\n---\n[Silent scheduled run]',
     'Successful runs do not notify by default. Chat instructions, progress, tool activity and results remain visible in the task. ' +
-      'If this run needs user attention, call beatrice_scheduler call_tool({ name: "schedule_notify_current_run", args: {} }).',
+      'If this run needs user attention, call the beatrice_scheduler tool schedule_notify_current_run with no arguments.',
   ].join('');
 }
 
