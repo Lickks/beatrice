@@ -2,7 +2,8 @@
  * 新建数字员工（照 Multica create-agent 页）：不分「从空白开始」和「让 AI 起草」，一打开就是同一个页面：
  * 左边是 AI 起草的对话栏，右边是分区表单。对话栏还没开口时给没建完的草稿和三条示例，发出第一句就生成第一版草稿；
  * 表单随时可以手填，AI 每轮只改它认为该改的几项，表单里手改的内容下一句一起带给它。人改完再创建；
- * 两栏各有一行同高的栏头；底栏只在表单栏下面、垫卡片底色，主按钮实心在最右，按不了时左边写还缺什么。
+ * 两栏各有一行同高的栏头；底栏只在表单栏下面、垫卡片底色，主按钮实心在最右，按不了时左边写还缺什么；
+ * 右缘给右下角的浮动对话钮让位（照 Multica pe-chat-launcher）。标题行是窗口拖拽区，返回按钮要挖 no-drag 才点得动。
  * 名称重名（输入时比对，或服务端仍报重名）时名称框标红、按不了创建，服务端报重名还会滚回名称框并聚焦；
  * 底栏只放中文报错，服务端原文放在 title 里。
  * 一打开就随机定一个预设头像，表单里预览的就是建好后的头像。
@@ -20,6 +21,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -297,7 +299,7 @@ export function CreateEmployeePage() {
 
   const pageTitle = (
     <span className="flex min-w-0 items-center gap-2">
-      <Button variant="secondary" tone="quiet" size="xs" aria-label={t('detail.back')} onClick={back}>
+      <Button variant="secondary" tone="quiet" size="xs" aria-label={t('detail.back')} onClick={back} style={WINDOW_NO_DRAG_STYLE}>
         <ArrowLeft size={14} />
       </Button>
       <span className="truncate">{duplicate.source ? t('create.duplicateTitle', { name: duplicate.source.name }) : t('create.title')}</span>
@@ -355,7 +357,7 @@ export function CreateEmployeePage() {
               <EmployeeForm spaceId={spaceId} value={draft} members={members} nameTaken={nameTaken} nameRef={nameRef} pickAvatar onChange={patch} />
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2 border-t border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] px-6 py-3">
+          <div className="flex shrink-0 items-center gap-2 border-t border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] py-3 pl-6 pr-[calc(1.5rem+var(--chat-launcher-clearance,0px))]">
             <div className="min-w-0 flex-1">
               {error ? (
                 <p role="alert" className="truncate text-sm text-[var(--error-fg)]" title={error.raw}>

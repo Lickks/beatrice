@@ -7,7 +7,8 @@
 // D-693 批量归档 / 恢复；D-694 概览成功率、平均耗时；D-695 开场建议预览与对话里的「自定义开场建议」；D-600 停一次运行、停止全部运行。
 // D-1525 手填的新建表单离开再回来还在；D-1526 头像上传先裁剪；D-1982 头像弹层悬停预览、点击选中、看大图；D-1983 头像形状与头像库只给数字员工；D-2001 头像按钮和头像一样大；D-1527 选 Skill 的两处列表可搜索；D-1528 运行列表行自带任务编号和标题、可键盘打开；
 // D-1529 执行记录搜索与类型过滤多选并记住；D-1530 设置页自动存。
-// D-1675 新建时「指令」是富文本编辑器、Markdown 原样存；D-1805 模型和思考强度一开始就是具体值，没有「引擎默认」。
+// D-1675 新建时「指令」是富文本编辑器、Markdown 原样存；D-1805 模型和思考强度一开始就是具体值，没有「引擎默认」；
+// D-2001 新建页返回箭头点得动、底栏按钮不被右下角浮动对话钮盖住。
 // 团队空间、临时账号经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
@@ -244,6 +245,28 @@ test(acc.case('D-1090', '起草后在对话栏继续和 AI 调整，手改的内
   assert.equal(emp.name, name);
   await waitFor(async () => (await heading().innerText()).includes(name), '详情页没有显示改过的名称');
   assert.deepEqual(await must('GET', `/team/v1/spaces/${space.id}/employees/draft-sessions`, { token: me.token }), [], '建好后草稿还留着');
+});
+
+test(acc.case('D-2001', '新建页返回箭头点得动，底栏不被浮动对话钮盖住'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  await openEmployees(space);
+  await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
+  const create = page.getByRole('button', { name: '创建', exact: true });
+  const fab = page.locator('[data-floating-chat="fab"]');
+  await seen(fab, '新建页右下角没有浮动对话钮');
+  const [a, b] = [await create.boundingBox(), await fab.boundingBox()];
+  const overlap = a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  assert.ok(!overlap, `「创建」被浮动对话钮盖住：创建 ${JSON.stringify(a)}，浮钮 ${JSON.stringify(b)}`);
+  // 标题行是窗口拖拽区：返回按钮不挖 no-drag，真点下去会被当成拖窗口吞掉（CDP 点击绕过系统命中测试，只能看它的区域标记）
+  const back = page.getByRole('button', { name: '返回数字员工', exact: true });
+  const region = await back.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return cs.getPropertyValue('-webkit-app-region') || cs.getPropertyValue('app-region');
+  });
+  assert.equal(region, 'no-drag', '返回按钮落在窗口拖拽区里，点了没反应');
+  await press(back);
+  await waitFor(async () => (await hash()).endsWith(`/team/${space.id}/employees`), '点返回没回到数字员工列表');
 });
 
 test(acc.case('D-1091', '没建完的 AI 草稿能从入口接着做，也能丢弃'), async () => {
