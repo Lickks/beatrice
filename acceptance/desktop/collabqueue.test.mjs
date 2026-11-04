@@ -1,7 +1,7 @@
-// D-1991：协同 Worker 面板的「排队消息」能打开，不报 leadSessionId required。
-// D-1992：Claude 引擎选 Gemini 模型，加载 beatrice_docs 的 make_xlsx 后仍能正常回复（网关不再因 schema 里的 null 类型 400）。
-// D-1993：Codex Lead 在 AWB 项目里用 create_worker 建 Codex Worker → 创建成功，不报 BUSY（不再误判要切凭证）。
-// 三条都要真实模型一轮，周档：ACC_WEEKLY=1 ACC_CASE=D-1991 bash acceptance/ci/desktop_test.sh acceptance/desktop/collabqueue.test.mjs
+// D-1994：协同 Worker 面板的「排队消息」能打开，不报 leadSessionId required。
+// D-1995：Claude 引擎选 Gemini 模型，加载 beatrice_docs 的 make_xlsx 后仍能正常回复（网关不再因 schema 里的 null 类型 400）。
+// D-1996：Codex Lead 在 AWB 项目里用 create_worker 建 Codex Worker → 创建成功，不报 BUSY（不再误判要切凭证）。
+// 三条都要真实模型一轮，周档：ACC_WEEKLY=1 ACC_CASE=D-1994 bash acceptance/ci/desktop_test.sh acceptance/desktop/collabqueue.test.mjs
 import assert from 'node:assert/strict';
 import {
   WEEKLY, acc, after, app, before, chooseCodexGpt6Model, chooseEngine, chooseModel, choosePermission, deleteSession, detach,
@@ -34,7 +34,7 @@ async function startSession(model, text, engine = 'Claude') {
   return id;
 }
 
-test(acc.case('D-1991', '协同 Worker 面板打开「排队消息」→ 显示列表，不报 leadSessionId required'), weekly, async () => {
+test(acc.case('D-1994', '协同 Worker 面板打开「排队消息」→ 显示列表，不报 leadSessionId required'), weekly, async () => {
   let lead;
   try {
     lead = await startSession('glm-5.3-flash', 'acc 验收：只调用一次 cindy_orca 的 start_team，worker_permission_mode 填 auto。不创建 Worker、不改文件、不结束团队，只回复 acc-team-ready。');
@@ -52,7 +52,7 @@ test(acc.case('D-1991', '协同 Worker 面板打开「排队消息」→ 显示�
   }
 });
 
-test(acc.case('D-1992', 'Claude 引擎 + Gemini 模型加载 make_xlsx 后正常回复，不报 schema type 400'), weekly, async () => {
+test(acc.case('D-1995', 'Claude 引擎 + Gemini 模型加载 make_xlsx 后正常回复，不报 schema type 400'), weekly, async () => {
   let id;
   try {
     id = await startSession('gemini-3.8-flash', 'acc 验收：先用 ToolSearch 加载 mcp__beatrice_docs__make_xlsx（只加载，不调用，不写文件），然后只回复 acc-gemini-ok。');
@@ -72,7 +72,7 @@ async function workerSessionIds() {
   return [...new Set(texts.flatMap((t) => [...t.matchAll(/worker_session_id\\?"\s*:\s*\\?"([0-9a-f-]{36})/g)].map((m) => m[1])))];
 }
 
-test(acc.case('D-1993', 'Codex Lead 在 AWB 项目里 create_worker 建 Codex Worker → 创建成功，不报 BUSY'), weekly, async () => {
+test(acc.case('D-1996', 'Codex Lead 在 AWB 项目里 create_worker 建 Codex Worker → 创建成功，不报 BUSY'), weekly, async () => {
   let lead;
   let workers = [];
   try {
