@@ -45,8 +45,8 @@ import { sameName, useNameTaken } from './useEmployees';
 
 export type DetailTab = 'overview' | 'work' | 'runs' | 'instructions' | 'skills' | 'workspace' | 'env' | 'ssh' | 'settings' | 'history';
 
-/** 页签正文：各页签同一个最大宽度（详情页外层再套一次，「运行」「Skills」也一样宽） */
-export const TAB_BODY = 'flex w-full max-w-5xl flex-col gap-5';
+/** 页签正文：撑满详情页宽度，各页签同宽同卡片 */
+export const TAB_BODY = 'flex w-full flex-col gap-5';
 
 /** 存好后亮 2 秒「已保存」 */
 function useJustSaved(): [boolean, () => void] {

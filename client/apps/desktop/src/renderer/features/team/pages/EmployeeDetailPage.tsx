@@ -1,7 +1,7 @@
 /**
  * 数字员工详情（照 Multica agent-detail-page）：标题区左边头像、名字 + 带底色的工作状态（运行中 n / 并发上限）、描述、
  * 元信息一行（引擎 · 模型 · 谁能用 · 所有者 · 更新时间），右边「对话」+ 实心「分配任务」+「⋯」（编辑 / 复制 / 转交所有者 / 归档）；
- * 页签（概览、工作、运行、指令、Skills 与 MCP、环境变量、SSH 主机、设置、改动记录）同一个最大宽度；「工作」照 Multica ActorIssuesPanel：
+ * 页签（概览、工作、运行、指令、Skills 与 MCP、环境变量、SSH 主机、设置、改动记录）撑满详情页宽度；「工作」照 Multica ActorIssuesPanel：
  * 「已分配 / 已创建」两档，下面是任务页同一个列表（只有列表视图，按负责人 / 创建者定死这名员工）；右侧属性栏只放标题区没有的字段、可以收起，
  * 下面照 Multica Agent 卡列出挂了几个 Skill、叫什么，点了去「Skills 与 MCP」页签。
  * 已归档时标题区下面一条横幅说明归档意味着什么，右侧「恢复」。
@@ -280,7 +280,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
         </div>
       </header>
       {archived && (
-        <div className="mx-6 mt-4 flex max-w-5xl flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--surface-chip)] px-4 py-2.5 text-13 text-[var(--text-primary)]">
+        <div className="mx-6 mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--surface-chip)] px-4 py-2.5 text-13 text-[var(--text-primary)]">
           <Archive size={14} className="shrink-0 text-[var(--text-secondary)]" aria-hidden />
           <span className="min-w-0 flex-1">{t('detail.archivedBanner')}</span>
           {manage && (
@@ -308,8 +308,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
         ))}
       </nav>
       <div className="px-6 py-5">
-        {/* 工位是三栏的文件浏览，撑满详情页宽度 */}
-        <div className={cn(TAB_BODY, current === 'workspace' && 'max-w-none')}>
+        <div className={TAB_BODY}>
           {current === 'overview' && (
             <>
               <RunsOverview runs={runs} loaded={runsLoaded} spaceId={spaceId} onOpen={setTranscript} onShowAll={() => setTab('runs')} />
