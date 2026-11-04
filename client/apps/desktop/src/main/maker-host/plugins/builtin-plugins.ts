@@ -7,7 +7,7 @@
  *
  * 所有 ID 都使用短且一致的名字，不带 `cindy_` 前缀：
  *   browser | computer | feishu_bot | wechat |
- *   scheduler | ssh | memory | contacts | docs | xdt_helper | collab(→ cindy_orca) | lsp
+ *   scheduler | ssh | memory | contacts | docs | xdt_helper | collab(→ beatrice_orca) | lsp
  *
  * @cindy/mcps/providers.ts 里的现役 MCP provider `name` 使用 `cindy_` 前缀；
  * 用户配置仍使用稳定的短 plugin id。映射关系由 PROVIDER_NAME_TO_PLUGIN_ID 定义，
@@ -99,7 +99,7 @@ export type KnownProviderName =
   | 'cindy_contacts'
   | 'beatrice_helper'
   | 'beatrice_docs'
-  | 'cindy_orca'
+  | 'beatrice_orca'
   | 'cindy_lsp';
 
 /**
@@ -128,7 +128,7 @@ export const PROVIDER_NAME_TO_PLUGIN_ID: Record<KnownProviderName, PluginId> = {
   cindy_contacts: 'contacts',
   beatrice_helper: 'xdt_helper',
   beatrice_docs: 'docs',
-  cindy_orca: 'collab',
+  beatrice_orca: 'collab',
   cindy_lsp: 'lsp',
 };
 
@@ -184,7 +184,7 @@ const PLUGIN_ID_TO_MCP_ID: Record<PluginId, LiziMcpId | undefined> = {
   contacts: 'cindy_contacts',
   docs: 'beatrice_docs',
   xdt_helper: 'beatrice_helper',
-  collab: 'cindy_orca',
+  collab: 'beatrice_orca',
   lsp: 'cindy_lsp',
 };
 

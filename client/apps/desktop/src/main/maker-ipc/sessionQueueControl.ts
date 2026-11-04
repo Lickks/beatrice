@@ -220,7 +220,7 @@ export interface QueueReorderCoordinator {
 }
 
 /**
- * Host adapter shared by cindy_orca and beatrice_helper. Capability, remote-host and turn
+ * Host adapter shared by beatrice_orca and beatrice_helper. Capability, remote-host and turn
  * identity are decided here; queue guards, the pre-dispatch re-check and acceptance
  * bookkeeping stay in the coordinator.
  */

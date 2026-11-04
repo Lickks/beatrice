@@ -1,9 +1,10 @@
 // 跨引擎协同：D-1912 Lead 开协同、派一个另一引擎的 Worker 干活并回报 [双][A/S]。
+// D-1991 只用大白话说「用协同模式」、不点工具名，Lead 也要自己找到协同工具 [双][A/S]。
 // Worker 经 send_to_lead 回报一个只有它知道的口令；Lead 收到后用 list_workers 读出 Worker 的引擎，两行一起交回。
 import assert from 'node:assert/strict';
 import {
   WEEKLY, acc, accName, after, app, before, chooseCodexGpt6Model, chooseEngine, currentEngine, deleteSession, detach,
-  ensureFixtureProject, ensureFixtureSshProject, openNewDraftForProject, sendChatMessage, test, waitSessionIdle,
+  ensureFixtureProject, ensureFixtureSshProject, openNewDraftForProject, press, sendChatMessage, test, waitSessionIdle,
 } from './desktop.mjs';
 
 const weekly = { skip: !WEEKLY && '每周档' };
@@ -67,6 +68,64 @@ for (const project of ['AWB', 'SSH']) {
       await waitSessionIdle(page, id, 60_000);
       assert.match(finalReply, new RegExp(`AGENT=${worker}\\b`), `worker 应建成 ${worker}，实际：${finalReply.slice(0, 300)}`);
       assert.ok(finalReply.includes(token), `Lead 应收到 worker 回报的口令 ${token}，实际：${finalReply.slice(0, 300)}`);
+    });
+  }
+}
+
+function unpackJson(text) {
+  try {
+    const value = JSON.parse(text);
+    if (value && typeof value === 'object' && Array.isArray(value.content)) {
+      return value.content.flatMap((part) => part.type === 'text' ? unpackJson(part.text) : []);
+    }
+    return value && typeof value === 'object' && typeof value.ok === 'boolean' ? [value] : [];
+  } catch {
+    return [];
+  }
+}
+
+async function rawToolResults() {
+  for (const block of await stream().first().locator('[data-message-client-ids] > div > button[aria-expanded="false"]').all()) await press(block);
+  for (const row of await stream().first().locator('[data-message-client-id] > button[aria-expanded="false"]').all()) await press(row);
+  return (await stream().first().locator('[data-message-client-id] pre').allTextContents()).flatMap(unpackJson);
+}
+
+const PLAIN_LEADS = [
+  { lead: 'Claude', pick: async () => {} },
+  { lead: 'Codex', pick: (p) => chooseCodexGpt6Model(p) },
+];
+
+for (const project of ['AWB', 'SSH']) {
+  for (const { lead, pick } of PLAIN_LEADS) {
+    test(acc.case('D-1991', `${lead} 只听到「协同模式」也能自己开协同（${project} 项目）`), weekly, async () => {
+      const token = accName('plain').toUpperCase();
+      const ws = project === 'AWB' ? await ensureFixtureProject(page) : await ensureFixtureSshProject(page);
+      await openNewDraftForProject(page, ws, project === 'SSH' ? { worktree: null } : {});
+      await chooseEngine(page, lead);
+      await pick(page);
+      await sendChatMessage(page,
+        `用协同模式开一个 Worker，名字叫 acc-worker，让它什么都别做，只把口令 ${token} 回报给你。`
+        + '收到回报后结束协同，最后只回复 Worker 报回来的口令。');
+      await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+      const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+      created.push(id);
+
+      // 口令出现在用户消息里，只看最后一条消息，且要等它不再是用户消息本身。
+      const deadline = Date.now() + 480_000;
+      let finalReply = '';
+      for (;;) {
+        finalReply = (await stream().locator(':scope > *').last().innerText().catch(() => '')).trim();
+        if (finalReply.includes(token) && !finalReply.includes('用协同模式开一个 Worker')) break;
+        if (Date.now() > deadline) break;
+        await page.waitForTimeout(3_000);
+      }
+      await waitSessionIdle(page, id, 60_000);
+      assert.ok(finalReply.includes(token) && !finalReply.includes('用协同模式开一个 Worker'),
+        `Lead 应收到 Worker 回报的口令 ${token}，实际：${finalReply.slice(0, 300)}`);
+      // 口令模型自己也能复述，所以另读用户可展开的原始工具结果：开过协同、建过 Worker。
+      const results = await rawToolResults();
+      assert.ok(results.some((r) => r.ok && r.team_id), '没有成功的 start_team 结果');
+      assert.ok(results.some((r) => r.ok && r.worker_session_id), '没有成功的 create_worker 结果');
     });
   }
 }

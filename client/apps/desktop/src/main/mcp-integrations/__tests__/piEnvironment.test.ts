@@ -81,10 +81,10 @@ function createTestServer(name: string): McpServer {
 
 /**
  * 每次 toClaudeSdkConfig 返回全新 McpServer(McpServer 实例不可复用 connect)。
- * name 默认 'cindy_orca'(→ collab,首方内置且被策略 gate 覆盖);传非内置名(如
+ * name 默认 'beatrice_orca'(→ collab,首方内置且被策略 gate 覆盖);传非内置名(如
  * 'custom_probe')可绕过 gate,单测 ctx 流通本身不受策略阻断干扰。
  */
-function makeProvider(name = 'cindy_orca'): McpProvider {
+function makeProvider(name = 'beatrice_orca'): McpProvider {
   return {
     name,
     toClaudeSdkConfig: () => ({ type: 'sdk', instance: createTestServer(name) }),
@@ -552,7 +552,7 @@ describe('piEnvironment per-session identity', () => {
     // codex review:内置工具的项目级启停改由 bridge 按会话 workdir 冻结策略在 tools/call
     // 复核。匿名会话无 workdir 绑定,无法证明该内置工具在当前项目已启用 →
     // per-call gate fail-closed(missing_thread_context),不放行策略内置工具。
-    const config = await getPiExtraSpawnConfig([makeProvider('cindy_orca')], noopLogger());
+    const config = await getPiExtraSpawnConfig([makeProvider('beatrice_orca')], noopLogger());
     const server = config!.mcpBridge!.servers[0]!;
     const token = config!.mcpBridge!.token;
     const headers = {

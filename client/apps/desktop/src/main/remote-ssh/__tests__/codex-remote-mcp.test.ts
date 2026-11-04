@@ -27,7 +27,7 @@ vi.mock('../../mcp-integrations/remoteMcpBridgeToken.js', () => ({
 
 import { getRemoteMcpBridgeToken } from '../../mcp-integrations/remoteMcpBridgeToken.js';
 
-const SERVERS = ['cindy_orca', 'orca_worker_bridge'];
+const SERVERS = ['beatrice_orca', 'orca_worker_bridge'];
 
 // remote-mcp-forwards.json 在真实 userData stub 目录跨 vitest 运行残留
 // (appliedFingerprint 持久化后会影响 driftUnapplied 判定) — 每次运行起始
@@ -88,8 +88,8 @@ function prefsOf(hostId: string): { remotePort?: number; appliedFingerprint?: st
 describe('renderManagedMcpBlock', () => {
   it('renders one mcp_servers table per server with bridge url and bearer env var', () => {
     const block = renderManagedMcpBlock({ remotePort: 47921, serverNames: SERVERS, tokenFingerprint: 'fp-test' });
-    expect(block).toContain('[mcp_servers.cindy_orca]');
-    expect(block).toContain('url = "http://127.0.0.1:47921/mcp/cindy_orca"');
+    expect(block).toContain('[mcp_servers.beatrice_orca]');
+    expect(block).toContain('url = "http://127.0.0.1:47921/mcp/beatrice_orca"');
     expect(block).toContain('[mcp_servers.orca_worker_bridge]');
     expect(block).toContain('url = "http://127.0.0.1:47921/mcp/orca_worker_bridge"');
     expect(block.match(/bearer_token_env_var = "LIZI_MCP_TOKEN"/g)).toHaveLength(2);
@@ -150,7 +150,7 @@ describe('mergeManagedMcpBlock', () => {
     const fresh = renderManagedMcpBlock({ remotePort: 47930, serverNames: SERVERS, tokenFingerprint: 'fp-test' });
     const { next, changed } = mergeManagedMcpBlock(existing, fresh);
     expect(changed).toBe(true);
-    expect(next).toContain('url = "http://127.0.0.1:47930/mcp/cindy_orca"');
+    expect(next).toContain('url = "http://127.0.0.1:47930/mcp/beatrice_orca"');
     expect(next).not.toContain('47921');
     expect(next).toContain('model = "gpt-5.5"');
     expect(next).toContain('[history]');
@@ -161,10 +161,10 @@ describe('mergeManagedMcpBlock', () => {
   it('drops a server removed from the bridge list on next merge', () => {
     const twoServers = renderManagedMcpBlock({ remotePort: 47921, serverNames: SERVERS, tokenFingerprint: 'fp-test' });
     const existing = mergeManagedMcpBlock('', twoServers).next;
-    const oneServer = renderManagedMcpBlock({ remotePort: 47921, serverNames: ['cindy_orca'], tokenFingerprint: 'fp-test' });
+    const oneServer = renderManagedMcpBlock({ remotePort: 47921, serverNames: ['beatrice_orca'], tokenFingerprint: 'fp-test' });
     const { next, changed } = mergeManagedMcpBlock(existing, oneServer);
     expect(changed).toBe(true);
-    expect(next).toContain('[mcp_servers.cindy_orca]');
+    expect(next).toContain('[mcp_servers.beatrice_orca]');
     expect(next).not.toContain('orca_worker_bridge');
   });
 
@@ -187,11 +187,11 @@ describe('mergeManagedMcpBlock', () => {
     const existing = [
       'model = "gpt-5.5"',
       '',
-      '[mcp_servers.cindy_orca]',
-      'url = "http://127.0.0.1:11111/mcp/cindy_orca"',
+      '[mcp_servers.beatrice_orca]',
+      'url = "http://127.0.0.1:11111/mcp/beatrice_orca"',
       'startup_timeout_sec = 30',
       '',
-      '[mcp_servers.cindy_orca.advanced]',
+      '[mcp_servers.beatrice_orca.advanced]',
       'flag = true',
       '',
       '[history]',
@@ -202,15 +202,15 @@ describe('mergeManagedMcpBlock', () => {
       serverNames: SERVERS,
     });
     expect(changed).toBe(true);
-    expect(strippedUserServers).toEqual(['cindy_orca']);
+    expect(strippedUserServers).toEqual(['beatrice_orca']);
     expect(next).not.toContain('11111');
     // 用户段与其子表都被剥掉, 其他 table 保留。
-    expect(next).not.toContain('[mcp_servers.cindy_orca.advanced]');
+    expect(next).not.toContain('[mcp_servers.beatrice_orca.advanced]');
     expect(next).not.toContain('flag = true');
     expect(next).toContain('[history]');
     expect(next).toContain('model = "gpt-5.5"');
     // managed 段恰好一次。
-    expect(next.match(/\[mcp_servers\.cindy_orca\]/g)).toHaveLength(1);
+    expect(next.match(/\[mcp_servers\.beatrice_orca\]/g)).toHaveLength(1);
   });
 
   it('keeps user-defined blocks for unmanaged servers untouched', () => {
@@ -228,23 +228,23 @@ describe('mergeManagedMcpBlock', () => {
   });
 
   it('strips TOML-variant user headers (trailing comment / quoted key / array-of-tables)', () => {
-    // P1 回归:`[mcp_servers.cindy_orca] # note`、`[mcp_servers."cindy_orca"]`、
-    // `[[mcp_servers.cindy_orca]]` 都是 TOML 合法形态, 漏剥会跟 managed 段
+    // P1 回归:`[mcp_servers.beatrice_orca] # note`、`[mcp_servers."beatrice_orca"]`、
+    // `[[mcp_servers.beatrice_orca]]` 都是 TOML 合法形态, 漏剥会跟 managed 段
     // 形成重复定义, codex config 解析失败。
     const variants = [
-      '[mcp_servers.cindy_orca] # trailing note',
-      '[mcp_servers."cindy_orca"]',
-      "[[mcp_servers.cindy_orca]]",
+      '[mcp_servers.beatrice_orca] # trailing note',
+      '[mcp_servers."beatrice_orca"]',
+      "[[mcp_servers.beatrice_orca]]",
     ];
     for (const header of variants) {
       const existing = `${header}\nurl = "http://127.0.0.1:11111/mcp/x"\n`;
       const { next, strippedUserServers } = mergeManagedMcpBlock(existing, block, {
         serverNames: SERVERS,
       });
-      expect(strippedUserServers).toEqual(['cindy_orca']);
+      expect(strippedUserServers).toEqual(['beatrice_orca']);
       expect(next).not.toContain('11111');
       // managed 段的 table 恰好出现一次。
-      expect(next.match(/\[mcp_servers\.cindy_orca\]/g)).toHaveLength(1);
+      expect(next.match(/\[mcp_servers\.beatrice_orca\]/g)).toHaveLength(1);
     }
   });
 
@@ -252,7 +252,7 @@ describe('mergeManagedMcpBlock', () => {
     // P1 回归:边界判定必须按 header 形态, 用户 table 的多行字符串内容里
     // 以 `[` 开头但形态不符的行不得提前结束剥离。
     const existing = [
-      '[mcp_servers.cindy_orca]',
+      '[mcp_servers.beatrice_orca]',
       'instructions = """',
       '[not a header, no closing bracket',
       'still inside the string"',
@@ -265,7 +265,7 @@ describe('mergeManagedMcpBlock', () => {
     const { next, strippedUserServers } = mergeManagedMcpBlock(existing, block, {
       serverNames: SERVERS,
     });
-    expect(strippedUserServers).toEqual(['cindy_orca']);
+    expect(strippedUserServers).toEqual(['beatrice_orca']);
     // 字符串内容行与用户 key 都随 table 剥掉; [history] 保留。
     expect(next).not.toContain('not a header');
     expect(next).not.toContain('11111');
@@ -278,8 +278,8 @@ describe('mergeManagedMcpBlock', () => {
     // 残留形态行, 遇到用户内容即停。
     const existing = [
       '# >>> cindy-remote-mcp (managed, do not edit) >>>',
-      '[mcp_servers.cindy_orca]',
-      'url = "http://127.0.0.1:47921/mcp/cindy_orca"',
+      '[mcp_servers.beatrice_orca]',
+      'url = "http://127.0.0.1:47921/mcp/beatrice_orca"',
       '',
       '[history]',
       'persistence = "save-all"',
@@ -461,7 +461,7 @@ describe('ensureRemoteCodexMcpBridge live-turn defer', () => {
     expect(writeCmd!.match(/[A-Za-z0-9+/=]{40,}/g)).toBeNull();
     // payload 确实经 stdin 送达且内容正确。
     const written = decodeWrittenConfig(inputs);
-    expect(written).toContain('[mcp_servers.cindy_orca]');
+    expect(written).toContain('[mcp_servers.beatrice_orca]');
   });
 });
 
@@ -526,12 +526,12 @@ describe('ensureRemoteCodexMcpBridge server whitelist', () => {
   it('writes only collab whitelist servers into the remote managed block', async () => {
     // review P1 回归:bridge 上还挂着 beatrice_memory / cindy_ssh 等 in-process
     // provider — 全量写进远端 daemon config 会让远端 session 获得本机 MCP
-    // 能力, 越出协同边界。远端只注入 cindy_orca / orca_worker_bridge。
+    // 能力, 越出协同边界。远端只注入 beatrice_orca / orca_worker_bridge。
     const { host, execCmds, inputs } = fakeHost('host-whitelist', '');
     const result = await ensureRemoteCodexMcpBridge(host, {
       ensureBridgeStarted: async () => ({
         port: 38080,
-        serverNames: ['cindy_orca', 'beatrice_memory', 'orca_worker_bridge', 'cindy_ssh'],
+        serverNames: ['beatrice_orca', 'beatrice_memory', 'orca_worker_bridge', 'cindy_ssh'],
         bridgeInstanceId: 'bridge-1',
       }),
       hasLiveTurnOnHost: () => false,
@@ -539,7 +539,7 @@ describe('ensureRemoteCodexMcpBridge server whitelist', () => {
     expect(result.ok).toBe(true);
     const written = decodeWrittenConfig(inputs);
     expect(written).not.toBeNull();
-    expect(written).toContain('[mcp_servers.cindy_orca]');
+    expect(written).toContain('[mcp_servers.beatrice_orca]');
     expect(written).toContain('[mcp_servers.orca_worker_bridge]');
     expect(written).not.toContain('beatrice_memory');
     expect(written).not.toContain('cindy_ssh');
@@ -552,7 +552,7 @@ describe('ensureRemoteCodexMcpBridge server whitelist', () => {
     const result = await ensureRemoteCodexMcpBridge(host, {
       ensureBridgeStarted: async () => ({
         port: 38080,
-        serverNames: ['cindy_orca', 'beatrice_memory', 'orca_worker_bridge', 'cindy_ssh'],
+        serverNames: ['beatrice_orca', 'beatrice_memory', 'orca_worker_bridge', 'cindy_ssh'],
         bridgeInstanceId: 'bridge-1',
       }),
       hasLiveTurnOnHost: () => false,
@@ -561,7 +561,7 @@ describe('ensureRemoteCodexMcpBridge server whitelist', () => {
     expect(result.ok).toBe(true);
     const written = decodeWrittenConfig(inputs);
     expect(written).not.toBeNull();
-    expect(written).toContain('[mcp_servers.cindy_orca]');
+    expect(written).toContain('[mcp_servers.beatrice_orca]');
     expect(written).toContain('[mcp_servers.beatrice_memory]');
     expect(written).not.toContain('cindy_ssh');
   });
@@ -571,7 +571,7 @@ describe('ensureRemoteCodexMcpBridge server whitelist', () => {
     const result = await ensureRemoteCodexMcpBridge(host, {
       ensureBridgeStarted: async () => ({
         port: 38080,
-        serverNames: ['cindy_orca', 'beatrice_memory', 'orca_worker_bridge'],
+        serverNames: ['beatrice_orca', 'beatrice_memory', 'orca_worker_bridge'],
         bridgeInstanceId: 'bridge-1',
       }),
       hasLiveTurnOnHost: () => false,
@@ -582,12 +582,12 @@ describe('ensureRemoteCodexMcpBridge server whitelist', () => {
     const written = decodeWrittenConfig(inputs);
     expect(written).not.toBeNull();
     expect(written).toContain('[mcp_servers.beatrice_memory]');
-    expect(written).not.toContain('[mcp_servers.cindy_orca]');
+    expect(written).not.toContain('[mcp_servers.beatrice_orca]');
     expect(written).not.toContain('[mcp_servers.orca_worker_bridge]');
   });
 
   it('is a no-op success when the bridge exposes no whitelist server and nothing was ever injected', async () => {
-    // collab plugin 禁用 → bridge 上没有 cindy_orca;远端 config 本来就没
+    // collab plugin 禁用 → bridge 上没有 beatrice_orca;远端 config 本来就没
     // 注入过 → merge('') 无漂移:不写 config, 不重启 daemon。
     const { host, execCmds } = fakeHost('host-no-whitelist', '');
     const result = await ensureRemoteCodexMcpBridge(host, {
@@ -1019,7 +1019,7 @@ describe('codex-connector R20 regressions', () => {
   });
 
   it('strips the managed block and rebootstraps when collab is globally disabled (R20 P2)', async () => {
-    // provider 层为工具面稳定在 collab 禁用时仍注册 cindy_orca — bridge
+    // provider 层为工具面稳定在 collab 禁用时仍注册 beatrice_orca — bridge
     // 名单不反映开关, 远端注入必须以全局闸门为准: 禁用即清理。
     const stale = renderManagedMcpBlock({ remotePort: 47921, serverNames: SERVERS, tokenFingerprint: 'fp-old' });
     let configContent = `model = "gpt-5.5"\n\n${stale}\n`;

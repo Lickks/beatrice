@@ -1039,7 +1039,7 @@ describe('ClaudeCodeAgent plan mode', () => {
     const configDir = await makeTempDir();
     process.env.CLAUDE_CONFIG_DIR = configDir;
     const workingDir = await makeTempDir();
-    const fakeQuery = createFakeQuery(['cindy_orca']);
+    const fakeQuery = createFakeQuery(['beatrice_orca']);
     fakeQuery.setPermissionMode.mockRejectedValue(new Error('remote control RPC failed'));
     const oauthAuth: AuthAdapter = {
       async getState() { return { authenticated: true, authSource: 'oauth' }; },
@@ -1059,7 +1059,7 @@ describe('ClaudeCodeAgent plan mode', () => {
         proposedMode = args.startParams.permissionMode;
         args.startParams.permissionMode = 'default';
         args.startParams.mcpServers = {
-          cindy_orca: { type: 'http', url: 'http://127.0.0.1/mcp/cindy_orca' },
+          beatrice_orca: { type: 'http', url: 'http://127.0.0.1/mcp/beatrice_orca' },
         };
         return fakeQuery as never;
       },

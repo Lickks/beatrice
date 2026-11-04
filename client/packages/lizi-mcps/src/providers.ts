@@ -79,7 +79,7 @@ export interface CreateLiziMcpProvidersOptions {
    */
   xdtHelper?: XdtHelperMcpDeps;
   /**
-   * cindy_orca MCP server: 多 worker 协同(Orca team)控制工具集。
+   * beatrice_orca MCP server: 多 worker 协同(Orca team)控制工具集。
    * 对应"协同模式"可关插件。deps 注入即激活 9 个 team 工具。
    */
   orca?: OrcaMcpDeps;
@@ -322,7 +322,7 @@ export function createLiziMcpProviders(
     providers.push({
       name: 'cindy_ssh',
       // 无 isEnabled 门控:plugin 系统已在 host 层(mcp-providers.ts wrap)按
-      // plugin id 'ssh' 包了 isEnabled 检查,这里再加就是双重门(同 cindy_orca)。
+      // plugin id 'ssh' 包了 isEnabled 检查,这里再加就是双重门(同 beatrice_orca)。
       // 启用策略由 host 在 Agent runtime / Codex thread 创建时冻结；SSH server
       // 本身不读取 workingDir 或实时设置。
       toClaudeSdkConfig: () => ({
@@ -343,7 +343,7 @@ export function createLiziMcpProviders(
       // 对应的 session ctx;未绑定 session 的调用仍会按工具语义返 NO_SESSION_CONTEXT
       // 或 LEAD_NOT_SUPPORTED。
       // send_to_session 是 skill 的 session handoff 原语, 放 essential 常开;
-      // 协同 team 工具在独立的 cindy_orca server(可关插件)。
+      // 协同 team 工具在独立的 beatrice_orca server(可关插件)。
       toClaudeSdkConfig: (ctx) => ({
         type: 'sdk',
         name: 'beatrice_helper',
@@ -362,7 +362,7 @@ export function createLiziMcpProviders(
     providers.push({
       name: 'beatrice_docs',
       // 无 isEnabled 门控:plugin 系统已在 host 层(mcp-providers.ts wrap)按
-      // 宿主内置能力开关 id 'docs' 已包了 isEnabled 检查,这里再加就是双重门(同 cindy_ssh / cindy_orca)。
+      // 宿主内置能力开关 id 'docs' 已包了 isEnabled 检查,这里再加就是双重门(同 cindy_ssh / beatrice_orca)。
       // ctx 闭包绑定 workingDir/sessionId —— 所有文件路径都以它为根做边界钳制;
       // Codex / Pi 的 HTTP bridge 在 tool-call 阶段由 AsyncLocalStorage 恢复真实 ctx,
       // 恢复不出来时 _paths.resolveSessionRoot 会 fail closed 返 NO_SESSION_CONTEXT。
@@ -380,18 +380,18 @@ export function createLiziMcpProviders(
     });
   }
 
-  if (opts.orca && selected(enabled, 'cindy_orca')) {
+  if (opts.orca && selected(enabled, 'beatrice_orca')) {
     providers.push({
-      name: 'cindy_orca',
+      name: 'beatrice_orca',
       // 无 isEnabled 门控:plugin 系统已经在 host 那层 (mcp-providers.ts wrap)
       // 包了一层 isEnabled 检查 builtinTools.collab.enabled(plugin id 'collab'
-      // 重指向 provider 'cindy_orca'), 这里再加就是双重门。
+      // 重指向 provider 'beatrice_orca'), 这里再加就是双重门。
       // ctx 闭包绑定 sessionId/vendorOptions 让工具知道是哪个 session 在调。
       // Codex HTTP bridge 的 server factory 初始 ctx 是空的,但 tool handler 会
       // 通过 AsyncLocalStorage 在调用时解析真实 session ctx。
       toClaudeSdkConfig: (ctx) => ({
         type: 'sdk',
-        name: 'cindy_orca',
+        name: 'beatrice_orca',
         instance: createOrcaMcpServer(opts.orca!, {
           agentKind: ctx.agentKind === 'codex' ? 'codex' : ctx.agentKind === 'pi' ? 'pi' : 'claude-code',
           workingDir: ctx.workingDir,

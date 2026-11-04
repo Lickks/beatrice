@@ -50,7 +50,7 @@ describe('protocol constants', () => {
    * 改完记得把这里的期望值也跟上(0.0.23 那次就漏了,红了一段时间没人管)。
    */
   it('bumps the daemon bundle when the wire contract changes', () => {
-    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.33');
+    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.34');
   });
 
   /**
@@ -67,8 +67,8 @@ describe('protocol constants', () => {
       'beatrice_host',
       'beatrice_issue',
       'beatrice_mcp',
+      'beatrice_orca',
       'beatrice_scheduler',
-      'cindy_orca',
       'orca_worker_bridge',
     ]);
     // 记忆在节点上由 beatrice-memory bundle 直接读写, 不回连桌面

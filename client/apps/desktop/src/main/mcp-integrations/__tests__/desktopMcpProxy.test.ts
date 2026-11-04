@@ -91,7 +91,7 @@ beforeEach(() => {
   setDesktopMcpProxyCollabGate(() => false);
   orcaRole.current = {};
   for (const id of ['s-1', 's-2', 's-3', 's-long', 's-5', 's-hang', 's-6', 's-orca-role', 's-orca-caller']) {
-    setDesktopMcpProxySessionServers(id, ['beatrice_browser', 'beatrice_host', 'cindy_orca']);
+    setDesktopMcpProxySessionServers(id, ['beatrice_browser', 'beatrice_host', 'beatrice_orca']);
   }
 });
 
@@ -401,7 +401,7 @@ describe('AWB / SSH 会话的异步提问经透传落回桌面', () => {
 describe('isDesktopMcpProxyEnabled', () => {
   it.each(['claude-code', 'codex'].flatMap((agentKind) =>
     ['awb://demo', 'ssh://web-1/srv/app'].flatMap((workingDir) =>
-      ['beatrice_browser', 'beatrice_docs', 'beatrice_host', 'cindy_orca', 'orca_worker_bridge']
+      ['beatrice_browser', 'beatrice_docs', 'beatrice_host', 'beatrice_orca', 'orca_worker_bridge']
         .map((server) => ({ agentKind, workingDir, server })),
     ),
   ))('$agentKind $workingDir $server:供给冻结，关闭不影响旧会话，开启不改变未供给的会话', async ({ agentKind, workingDir, server }) => {
@@ -560,17 +560,17 @@ describe('记忆 scope key 与提示词侧同源', () => {
  * (start_team 之后同一会话会从无角色变成 Lead),根代理证明不跨调用者类别复用。
  */
 describe('协同 server 透传', () => {
-  /** 工具在调用时经 getSessionContext 读身份 —— 与真实 cindy_orca 的读法一致。 */
+  /** 工具在调用时经 getSessionContext 读身份 —— 与真实 beatrice_orca 的读法一致。 */
   function buildOrcaProvider() {
     let built = 0;
     return {
       builtCount: () => built,
       provider: {
-        name: 'cindy_orca',
+        name: 'beatrice_orca',
         isEnabled: () => true,
         toClaudeSdkConfig: (ctx: LiziMcpSessionContext) => {
           built += 1;
-          const server = new McpServer({ name: 'cindy_orca', version: '1.0.0' });
+          const server = new McpServer({ name: 'beatrice_orca', version: '1.0.0' });
           server.tool('whoami', 'who', {}, async () => {
             const live = ctx.getSessionContext?.() ?? ctx;
             return {
@@ -580,7 +580,7 @@ describe('协同 server 透传', () => {
               }],
             };
           });
-          return { type: 'sdk', name: 'cindy_orca', instance: server };
+          return { type: 'sdk', name: 'beatrice_orca', instance: server };
         },
       },
     };
@@ -588,7 +588,7 @@ describe('协同 server 透传', () => {
 
   async function whoami(sessionId: string, rootCallerAttested: boolean) {
     const result = await handleDesktopMcpProxy(
-      { sessionId, server: 'cindy_orca', op: 'callTool', params: { name: 'whoami', arguments: {} } },
+      { sessionId, server: 'beatrice_orca', op: 'callTool', params: { name: 'whoami', arguments: {} } },
       {
         workingDir: 'awb://demo',
         agentKind: 'codex',
@@ -606,15 +606,15 @@ describe('协同 server 透传', () => {
     setDesktopMcpProxyProviderResolver(() => provider as never);
     const args = { sessionId: 's-orca-gate', workingDir: 'ssh://web-1/srv/app', agentKind: 'claude-code', remoteHostId: 'awb' };
 
-    expect(isDesktopMcpProxyEnabled('cindy_orca', args)).toBe(false);
-    const denied = await handleDesktopMcpProxy({ sessionId: 's-orca-gate', server: 'cindy_orca', op: 'listTools' }, args);
+    expect(isDesktopMcpProxyEnabled('beatrice_orca', args)).toBe(false);
+    const denied = await handleDesktopMcpProxy({ sessionId: 's-orca-gate', server: 'beatrice_orca', op: 'listTools' }, args);
     expect(denied.ok).toBe(false);
     if (denied.ok) throw new Error('unreachable');
     expect(denied.errorCode).toBe('CAPABILITY_DISABLED');
     expect(denied.message).toContain('协同模式');
 
     setDesktopMcpProxyCollabGate(() => true);
-    expect(isDesktopMcpProxyEnabled('cindy_orca', args)).toBe(true);
+    expect(isDesktopMcpProxyEnabled('beatrice_orca', args)).toBe(true);
     expect(isDesktopMcpProxyEnabled('orca_worker_bridge', args)).toBe(true);
   });
 

@@ -59,8 +59,8 @@ describe('buildCcRemoteHttpMcpServers', () => {
     expect(() => cleanup()).not.toThrow();
   });
 
-  it('returns empty when collab is globally disabled even though the bridge still lists cindy_orca (R20 P2)', async () => {
-    // provider 层为工具面稳定在禁用时仍注册 cindy_orca — bridge 名单不
+  it('returns empty when collab is globally disabled even though the bridge still lists beatrice_orca (R20 P2)', async () => {
+    // provider 层为工具面稳定在禁用时仍注册 beatrice_orca — bridge 名单不
     // 反映开关, 远端 cc 注入以同一全局闸门为准: 禁用即整个不注入。
     const { bridge, registered } = fakeBridge();
     const { servers, cleanup } = await buildCcRemoteHttpMcpServers(
@@ -68,7 +68,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
       {
         ensureBridgeStarted: async () => ({
           port: 38080,
-          serverNames: ['cindy_orca', 'orca_worker_bridge'],
+          serverNames: ['beatrice_orca', 'orca_worker_bridge'],
           bridge,
         }),
         ensureForward: vi.fn(async () => 47921),
@@ -90,7 +90,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
       {
         ensureBridgeStarted: async () => ({
           port: 38080,
-          serverNames: ['cindy_orca', 'orca_worker_bridge'],
+          serverNames: ['beatrice_orca', 'orca_worker_bridge'],
           bridge,
         }),
         ensureForward: vi.fn(async () => 47921),
@@ -108,7 +108,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
       {
         ensureBridgeStarted: async () => ({
           port: 38080,
-          serverNames: ['cindy_orca', 'orca_worker_bridge'],
+          serverNames: ['beatrice_orca', 'orca_worker_bridge'],
           bridge,
         }),
         ensureForward: vi.fn(async () => 47921),
@@ -128,7 +128,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
       {
         ensureBridgeStarted: async () => ({
           port: 38080,
-          serverNames: ['cindy_orca', 'orca_worker_bridge'],
+          serverNames: ['beatrice_orca', 'orca_worker_bridge'],
           bridge,
         }),
         ensureForward: vi.fn(async () => 47921),
@@ -148,7 +148,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
       {
         ensureBridgeStarted: async () => ({
           port: 38080,
-          serverNames: ['cindy_orca', 'orca_worker_bridge'],
+          serverNames: ['beatrice_orca', 'orca_worker_bridge'],
           bridge,
         }),
         ensureForward: vi.fn(async () => 47921),
@@ -163,7 +163,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
       {
         ensureBridgeStarted: async () => ({
           port: 38080,
-          serverNames: ['cindy_orca', 'orca_worker_bridge'],
+          serverNames: ['beatrice_orca', 'orca_worker_bridge'],
           bridge,
         }),
         ensureForward: vi.fn(async () => 47921),
@@ -182,7 +182,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
       {
         ensureBridgeStarted: async () => ({
           port: 38080,
-          serverNames: ['cindy_orca', 'orca_worker_bridge'],
+          serverNames: ['beatrice_orca', 'orca_worker_bridge'],
           bridge,
         }),
         ensureForward: vi.fn(async () => 47921),
@@ -205,7 +205,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
       {
         ensureBridgeStarted: async () => ({
           port: 38080,
-          serverNames: ['cindy_orca', 'orca_worker_bridge', 'beatrice_memory', 'cindy_ssh'],
+          serverNames: ['beatrice_orca', 'orca_worker_bridge', 'beatrice_memory', 'cindy_ssh'],
           bridge,
         }),
         ensureForward: vi.fn(async () => 47921),
@@ -214,10 +214,10 @@ describe('buildCcRemoteHttpMcpServers', () => {
       },
     );
 
-    expect(Object.keys(servers).sort()).toEqual(['cindy_orca', 'orca_worker_bridge']);
-    expect(servers.cindy_orca).toEqual({
+    expect(Object.keys(servers).sort()).toEqual(['beatrice_orca', 'orca_worker_bridge']);
+    expect(servers.beatrice_orca).toEqual({
       type: 'http',
-      url: 'http://127.0.0.1:47921/mcp/cindy_orca?session=s1&instance=instance-1',
+      url: 'http://127.0.0.1:47921/mcp/beatrice_orca?session=s1&instance=instance-1',
       headers: { Authorization: 'Bearer persistent-test-token' },
     });
     // ctx 以 sessionId 为 key 注册,带 agentKind / vendorOptions。
@@ -236,7 +236,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
     const { cleanup } = await buildCcRemoteHttpMcpServers(
       { host: HOST, sessionId: 's1', workingDir: '/remote/repo' },
       {
-        ensureBridgeStarted: async () => ({ port: 38080, serverNames: ['cindy_orca'], bridge }),
+        ensureBridgeStarted: async () => ({ port: 38080, serverNames: ['beatrice_orca'], bridge }),
         ensureForward: vi.fn(async () => 47921),
         getBridgeToken: async () => 'tok',
         synthesizeVendorOptions: async () => ({}),
@@ -249,7 +249,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
   it('re-registering the same session overwrites instead of accumulating (resume/rebuild)', async () => {
     const { bridge, spies, registered } = fakeBridge();
     const deps = {
-      ensureBridgeStarted: async () => ({ port: 38080, serverNames: ['cindy_orca'], bridge }),
+      ensureBridgeStarted: async () => ({ port: 38080, serverNames: ['beatrice_orca'], bridge }),
       ensureForward: vi.fn(async () => 47921),
       getBridgeToken: async () => 'tok',
       synthesizeVendorOptions: async () => ({ orcaRole: 'lead' as const }),
@@ -267,7 +267,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
     // 不得误删 Q2 的 ctx (代际比较)。
     const { bridge, registered } = fakeBridge();
     const deps = {
-      ensureBridgeStarted: async () => ({ port: 38080, serverNames: ['cindy_orca'], bridge }),
+      ensureBridgeStarted: async () => ({ port: 38080, serverNames: ['beatrice_orca'], bridge }),
       ensureForward: vi.fn(async () => 47921),
       getBridgeToken: async () => 'tok',
       synthesizeVendorOptions: async () => ({}),
@@ -294,7 +294,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
     await buildCcRemoteHttpMcpServers(
       { host: HOST, sessionId: 's1', workingDir: '/remote/repo', vendorOptions: workerVendorOptions },
       {
-        ensureBridgeStarted: async () => ({ port: 38080, serverNames: ['cindy_orca'], bridge }),
+        ensureBridgeStarted: async () => ({ port: 38080, serverNames: ['beatrice_orca'], bridge }),
         ensureForward: vi.fn(async () => 47921),
         getBridgeToken: async () => 'tok',
         synthesizeVendorOptions: synthesize,
@@ -309,7 +309,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
     await buildCcRemoteHttpMcpServers(
       { host: HOST, sessionId: 's1', workingDir: '/remote/repo' },
       {
-        ensureBridgeStarted: async () => ({ port: 38080, serverNames: ['cindy_orca'], bridge }),
+        ensureBridgeStarted: async () => ({ port: 38080, serverNames: ['beatrice_orca'], bridge }),
         ensureForward: vi.fn(async () => 47921),
         getBridgeToken: async () => 'tok',
         synthesizeVendorOptions: async () => ({ orcaRole: 'lead', orcaLeadSessionId: 's1' }),
@@ -326,7 +326,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
     const { servers, cleanup } = await buildCcRemoteHttpMcpServers(
       { host: HOST, sessionId: 's1', workingDir: '/remote/repo' },
       {
-        ensureBridgeStarted: async () => ({ port: 38080, serverNames: ['cindy_orca'], bridge }),
+        ensureBridgeStarted: async () => ({ port: 38080, serverNames: ['beatrice_orca'], bridge }),
         ensureForward: vi.fn(async () => 47921),
         getBridgeToken: async () => null,
         synthesizeVendorOptions: async () => ({}),
@@ -345,7 +345,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
       buildCcRemoteHttpMcpServers(
         { host: HOST, sessionId: 's1', workingDir: '/remote/repo' },
         {
-          ensureBridgeStarted: async () => ({ port: 38080, serverNames: ['cindy_orca'], bridge }),
+          ensureBridgeStarted: async () => ({ port: 38080, serverNames: ['beatrice_orca'], bridge }),
           ensureForward: vi.fn(async () => 47921),
           getBridgeToken: async () => 'tok',
           synthesizeVendorOptions: async () => {
@@ -378,7 +378,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
       {
         ensureBridgeStarted: async () => ({
           port: 38080,
-          serverNames: ['cindy_orca', 'orca_worker_bridge', 'beatrice_memory', 'cindy_ssh'],
+          serverNames: ['beatrice_orca', 'orca_worker_bridge', 'beatrice_memory', 'cindy_ssh'],
           bridge,
         }),
         ensureForward: vi.fn(async () => 47921),
@@ -386,7 +386,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
         synthesizeVendorOptions: async () => ({}),
       },
     );
-    expect(Object.keys(servers).sort()).toEqual(['beatrice_memory', 'cindy_orca', 'orca_worker_bridge']);
+    expect(Object.keys(servers).sort()).toEqual(['beatrice_memory', 'beatrice_orca', 'orca_worker_bridge']);
     expect(servers.beatrice_memory).toEqual({
       type: 'http',
       url: 'http://127.0.0.1:47921/mcp/beatrice_memory?session=s1',
@@ -404,7 +404,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
       {
         ensureBridgeStarted: async () => ({
           port: 38080,
-          serverNames: ['cindy_orca', 'orca_worker_bridge', 'beatrice_memory'],
+          serverNames: ['beatrice_orca', 'orca_worker_bridge', 'beatrice_memory'],
           bridge,
         }),
         ensureForward: vi.fn(async () => 47921),
@@ -421,7 +421,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
     const deps = {
       ensureBridgeStarted: async () => ({
         port: 38080,
-        serverNames: ['cindy_orca', 'orca_worker_bridge', 'beatrice_memory'],
+        serverNames: ['beatrice_orca', 'orca_worker_bridge', 'beatrice_memory'],
         bridge,
       }),
       ensureForward: vi.fn(async () => 47921),
@@ -448,7 +448,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
     const deps = {
       ensureBridgeStarted: async () => ({
         port: 38080,
-        serverNames: ['cindy_orca'],
+        serverNames: ['beatrice_orca'],
         bridge,
       }),
       ensureForward: vi.fn(async () => 47921),

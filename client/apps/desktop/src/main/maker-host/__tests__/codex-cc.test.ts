@@ -63,7 +63,7 @@ vi.mock('../awb-cc.js', () => ({
     'beatrice_helper',
     'beatrice_docs',
     'beatrice_mcp',
-    'cindy_orca',
+    'beatrice_orca',
     'orca_worker_bridge',
   ],
   beatriceMemoryMcpArgs: (scopeKey: string) => [
@@ -184,7 +184,7 @@ describe('buildAwbCodexMcpServersConfig', () => {
 
   it.each(['awb://ws', 'ssh://box/srv/app'])('%s: 桌面能力关闭时不供给，重启读取新开关', async (workingDir) => {
     const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
-    const names = ['beatrice_browser', 'beatrice_docs', 'beatrice_host', 'cindy_orca', 'orca_worker_bridge'];
+    const names = ['beatrice_browser', 'beatrice_docs', 'beatrice_host', 'beatrice_orca', 'orca_worker_bridge'];
     isProxyEnabledMock.mockReturnValue(false);
     const disabled = buildAwbCodexMcpServersConfig({ ...base, workingDir, callbackEnv: CALLBACK_ENV });
     for (const name of names) {

@@ -7905,7 +7905,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     if (ensureAgentKind === 'pi') return;
     await ensureRemoteAgentInstalledOrInstall(remoteHostIdToEnsure, ensureAgentKind);
 
-    // codex 远端 daemon 的 MCP 注入 (cindy_orca / orca_worker_bridge 等经 SSH
+    // codex 远端 daemon 的 MCP 注入 (beatrice_orca / orca_worker_bridge 等经 SSH
     // remote-forward 直连本机 HTTP bridge):转发 / config.toml / daemon env
     // 就绪必须先于 transport 创建 (daemon discover/bootstrap)。best-effort —
     // 失败时 session 按"远端无 MCP"放行,与历史行为一致;协同类工具此时不可用。
@@ -8067,7 +8067,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   registerMakerSessionCreateHandler(makerSessionRegistry, {
     // CREATE_SESSION 同样先走 remote ensure:remote draft (尤其 collab
     // lead) 的 SSH 重连 / agent 安装 / codex daemon MCP 注入必须先于
-    // bootstrap, 否则 lead 首个 turn 没有 cindy_orca, 与 orca 架构文档的
+    // bootstrap, 否则 lead 首个 turn 没有 beatrice_orca, 与 orca 架构文档的
     // "session start/resume 前置" 契约不符。本地会话 ensure 内部直接返回。
     bootstrapSession: async (co) => {
       await ensureRemoteReadyForSessionStart({ createOpts: co });
@@ -9610,7 +9610,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         remoteHostId: lead?.remoteHostId ?? leadRow?.remoteHostId,
         agentKind: lead?.agentKind ?? leadRow?.agentKind ?? null,
       },
-      (pluginId, workingDir) => desktopMcpProxySessionHasServer(leadSessionId, 'cindy_orca')
+      (pluginId, workingDir) => desktopMcpProxySessionHasServer(leadSessionId, 'beatrice_orca')
         ?? getPluginRegistry().isEnabled(pluginId, workingDir),
       (workingDir) => matchDialogueWorkspacePath(workingDir, dialogueWorkspaceRootDir()) !== null,
     );
@@ -10864,7 +10864,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     inputCoordinator.enqueue(sessionId, { ...item, autoResume: true, autoResumeKind: 'awb-quota' });
   };
 
-  // Agent 选择的排队行插话 / 排序(cindy_orca 与 beatrice_helper 共用)。
+  // Agent 选择的排队行插话 / 排序(beatrice_orca 与 beatrice_helper 共用)。
   const { steerStoredControlMessage, moveStoredControlMessage } = createQueueReorderAdapter({
     getLiveSession: (sessionId) => maker.getSession(sessionId),
     hasSendToSessionLock: (sessionId) => sendToSessionLocks.has(sessionId),
@@ -11527,7 +11527,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     validateWorkerProject: createOrcaWorkerProjectAdmission({
       createAwbWorkspaceProbe,
       isPluginEnabled: (pluginId, workingDir) => getPluginRegistry().isEnabled(pluginId, workingDir),
-      isSessionCollabEnabled: (sessionId) => desktopMcpProxySessionHasServer(sessionId, 'cindy_orca'),
+      isSessionCollabEnabled: (sessionId) => desktopMcpProxySessionHasServer(sessionId, 'beatrice_orca'),
       isManagedDialogueWorkspace: (workingDir) =>
         matchDialogueWorkspacePath(workingDir, dialogueWorkspaceRootDir()) !== null,
     }),

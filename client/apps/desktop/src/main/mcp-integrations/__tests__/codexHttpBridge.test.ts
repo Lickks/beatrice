@@ -88,13 +88,13 @@ async function readAllRpcResponses(resp: Response): Promise<unknown[]> {
 describe('remote injection shared pure functions (R4 P3)', () => {
   // 这两个函数是 CC 注入 / Codex ensure / Codex drift 三条路径的唯一真源,
   // 间接测试出错时定位困难 — 这里直接锁 gate 组合与指纹敏感性。
-  const AVAILABLE = ['cindy_orca', 'orca_worker_bridge', 'beatrice_memory', 'beatrice_helper', 'cindy_ssh'];
+  const AVAILABLE = ['beatrice_orca', 'orca_worker_bridge', 'beatrice_memory', 'beatrice_helper', 'cindy_ssh'];
 
   it('selectRemoteInjectableServerNames: gate 组合与白名单过滤', () => {
     expect(selectRemoteInjectableServerNames(AVAILABLE, { collabEnabled: true, memoryEnabled: true }))
-      .toEqual(['cindy_orca', 'orca_worker_bridge', 'beatrice_memory', 'beatrice_helper']);
+      .toEqual(['beatrice_orca', 'orca_worker_bridge', 'beatrice_memory', 'beatrice_helper']);
     expect(selectRemoteInjectableServerNames(AVAILABLE, { collabEnabled: true, memoryEnabled: false }))
-      .toEqual(['cindy_orca', 'orca_worker_bridge', 'beatrice_helper']);
+      .toEqual(['beatrice_orca', 'orca_worker_bridge', 'beatrice_helper']);
     // collab 关 + memory 开 → memory + 常开 helper。
     expect(selectRemoteInjectableServerNames(AVAILABLE, { collabEnabled: false, memoryEnabled: true }))
       .toEqual(['beatrice_memory', 'beatrice_helper']);
@@ -111,39 +111,39 @@ describe('remote injection shared pure functions (R4 P3)', () => {
     }
     // memory 开但 bridge 没挂 beatrice_memory → 不凭空注入。
     expect(
-      selectRemoteInjectableServerNames(['cindy_orca'], { collabEnabled: true, memoryEnabled: true }),
-    ).toEqual(['cindy_orca']);
+      selectRemoteInjectableServerNames(['beatrice_orca'], { collabEnabled: true, memoryEnabled: true }),
+    ).toEqual(['beatrice_orca']);
   });
 
   it('computeRemoteMcpFingerprint: 对 serverNames 顺序不敏感, 对集合/成分敏感', () => {
     const base = { token: 'tok', bridgeInstanceId: 'b1', remotePort: 47921 };
-    const fp = computeRemoteMcpFingerprint({ ...base, serverNames: ['cindy_orca', 'beatrice_memory'] });
+    const fp = computeRemoteMcpFingerprint({ ...base, serverNames: ['beatrice_orca', 'beatrice_memory'] });
     expect(fp).toMatch(/^[0-9a-f]{12}$/);
     // 顺序不敏感 — 调用方无需预排序。
-    expect(computeRemoteMcpFingerprint({ ...base, serverNames: ['beatrice_memory', 'cindy_orca'] })).toBe(fp);
+    expect(computeRemoteMcpFingerprint({ ...base, serverNames: ['beatrice_memory', 'beatrice_orca'] })).toBe(fp);
     // 集合敏感 — memory 开关翻转必须构成新代际。
-    expect(computeRemoteMcpFingerprint({ ...base, serverNames: ['cindy_orca'] })).not.toBe(fp);
+    expect(computeRemoteMcpFingerprint({ ...base, serverNames: ['beatrice_orca'] })).not.toBe(fp);
     // 其余成分敏感 — token 轮换 / bridge 换代 / 端口重绑都构成新代际。
-    expect(computeRemoteMcpFingerprint({ ...base, token: 'tok2', serverNames: ['cindy_orca', 'beatrice_memory'] })).not.toBe(fp);
-    expect(computeRemoteMcpFingerprint({ ...base, bridgeInstanceId: 'b2', serverNames: ['cindy_orca', 'beatrice_memory'] })).not.toBe(fp);
-    expect(computeRemoteMcpFingerprint({ ...base, remotePort: 47922, serverNames: ['cindy_orca', 'beatrice_memory'] })).not.toBe(fp);
+    expect(computeRemoteMcpFingerprint({ ...base, token: 'tok2', serverNames: ['beatrice_orca', 'beatrice_memory'] })).not.toBe(fp);
+    expect(computeRemoteMcpFingerprint({ ...base, bridgeInstanceId: 'b2', serverNames: ['beatrice_orca', 'beatrice_memory'] })).not.toBe(fp);
+    expect(computeRemoteMcpFingerprint({ ...base, remotePort: 47922, serverNames: ['beatrice_orca', 'beatrice_memory'] })).not.toBe(fp);
     expect(computeRemoteMcpFingerprint({
       ...base,
-      serverNames: ['cindy_orca', 'beatrice_memory'],
+      serverNames: ['beatrice_orca', 'beatrice_memory'],
       sessionInstanceId: 'instance-1',
     })).not.toBe(computeRemoteMcpFingerprint({
       ...base,
-      serverNames: ['cindy_orca', 'beatrice_memory'],
+      serverNames: ['beatrice_orca', 'beatrice_memory'],
       sessionInstanceId: 'instance-2',
     }));
   });
 
   it('withMcpRouteIdentity preserves the base route and encodes opaque identity', () => {
-    const result = new URL(withMcpRouteIdentity('http://127.0.0.1:47921/mcp/cindy_orca', {
+    const result = new URL(withMcpRouteIdentity('http://127.0.0.1:47921/mcp/beatrice_orca', {
       sessionId: 'session / 1',
       sessionInstanceId: 'instance?1',
     }));
-    expect(result.pathname).toBe('/mcp/cindy_orca');
+    expect(result.pathname).toBe('/mcp/beatrice_orca');
     expect(result.searchParams.get('session')).toBe('session / 1');
     expect(result.searchParams.get('instance')).toBe('instance?1');
   });
@@ -173,7 +173,7 @@ describe('codexHttpBridge', () => {
   it('accepts an additional bearer token (remote daemon) and rejects unknown tokens', async () => {
     bridge = await startCodexHttpBridge({
       serverFactories: {
-        cindy_orca: createTestServer,
+        beatrice_orca: createTestServer,
         cindy_test: createTestServer,
         beatrice_memory: createTestServer,
       },
@@ -203,7 +203,7 @@ describe('codexHttpBridge', () => {
       });
 
     // 主 token (per-run, 本地 codex 子进程) 全通 — 白名单与非白名单都可用。
-    const mainResp = await postInit('cindy_orca', bridge.token);
+    const mainResp = await postInit('beatrice_orca', bridge.token);
     expect(mainResp.status).toBe(200);
     await mainResp.text();
     const mainNonCollab = await postInit('cindy_test', bridge.token);
@@ -213,7 +213,7 @@ describe('codexHttpBridge', () => {
     // additional token (远端常驻 daemon 的 persistent token) 仅限协同白名单:
     // 同一 remote-forward 能摸到完整 /mcp/<name> 路由, 拿到 token 的远端
     // 进程不得初始化本机非协同 server (codex-connector P1 回归)。
-    const remoteResp = await postInit('cindy_orca', 'remote-persistent-token');
+    const remoteResp = await postInit('beatrice_orca', 'remote-persistent-token');
     expect(remoteResp.status).toBe(200);
     await remoteResp.text();
     // beatrice_memory 属远端白名单 (Maker Memory 经 bridge 回本机 store) — scoped
@@ -226,7 +226,7 @@ describe('codexHttpBridge', () => {
     await remoteNonCollab.text();
 
     // 未知 token 一律 401 (防呆过滤)。
-    const badResp = await postInit('cindy_orca', 'not-a-real-token');
+    const badResp = await postInit('beatrice_orca', 'not-a-real-token');
     expect(badResp.status).toBe(401);
     await badResp.text();
   });
@@ -935,8 +935,8 @@ describe('codexHttpBridge', () => {
   it('keeps legacy ?session= routing compatible without exposing the Session instance', async () => {
     bridge = await startCodexHttpBridge({
       // remote cc 走 persistent token, 仅限协同白名单 — 用白名单内的
-      // cindy_orca 模拟真实 cc 流量 (scope 收窄后 cindy_test 会被 403)。
-      serverFactories: { cindy_orca: createTestServer },
+      // beatrice_orca 模拟真实 cc 流量 (scope 收窄后 cindy_test 会被 403)。
+      serverFactories: { beatrice_orca: createTestServer },
       additionalBearerTokens: () => ['remote-persistent-token'],
       logger: noopLogger(),
     });
@@ -953,7 +953,7 @@ describe('codexHttpBridge', () => {
       accept: 'application/json, text/event-stream',
       'content-type': 'application/json',
     };
-    const sessionUrl = `${bridge.url('cindy_orca')}?session=cc-session-1`;
+    const sessionUrl = `${bridge.url('beatrice_orca')}?session=cc-session-1`;
     const initBody = (id: number) =>
       JSON.stringify({
         jsonrpc: '2.0',
@@ -1019,7 +1019,7 @@ describe('codexHttpBridge', () => {
 
   it('requires remote Claude and Pi routes to match both session and instance', async () => {
     bridge = await startCodexHttpBridge({
-      serverFactories: { cindy_orca: createTestServer },
+      serverFactories: { beatrice_orca: createTestServer },
       additionalBearerTokens: () => ['remote-persistent-token'],
       logger: noopLogger(),
     });
@@ -1046,7 +1046,7 @@ describe('codexHttpBridge', () => {
         clientInfo: { name: 'test-client', version: '1.0.0' },
       },
     });
-    const activeUrl = withMcpRouteIdentity(bridge.url('cindy_orca'), {
+    const activeUrl = withMcpRouteIdentity(bridge.url('beatrice_orca'), {
       sessionId: 'remote-session',
       sessionInstanceId: 'remote-instance-current',
     });
@@ -1070,7 +1070,7 @@ describe('codexHttpBridge', () => {
       result: { content: [{ type: 'text', text: 'remote-instance-current' }] },
     });
 
-    const staleUrl = withMcpRouteIdentity(bridge.url('cindy_orca'), {
+    const staleUrl = withMcpRouteIdentity(bridge.url('beatrice_orca'), {
       sessionId: 'remote-session',
       sessionInstanceId: 'remote-instance-stale',
     });
@@ -1121,10 +1121,10 @@ describe('codexHttpBridge', () => {
 
   it('applies the frozen plugin policy to ?session= ctx tool calls (remote cc)', async () => {
     bridge = await startCodexHttpBridge({
-      // server 名用白名单内的 cindy_orca 模拟真实 remote cc 流量
+      // server 名用白名单内的 beatrice_orca 模拟真实 remote cc 流量
       // (persistent token scope 收窄后非白名单 server 会被 403)。
-      serverFactories: { cindy_orca: createTestServer },
-      pluginIdByServerName: { cindy_orca: 'ssh' },
+      serverFactories: { beatrice_orca: createTestServer },
+      pluginIdByServerName: { beatrice_orca: 'ssh' },
       additionalBearerTokens: () => ['remote-persistent-token'],
       logger: noopLogger(),
     });
@@ -1144,7 +1144,7 @@ describe('codexHttpBridge', () => {
       accept: 'application/json, text/event-stream',
       'content-type': 'application/json',
     };
-    const sessionUrl = `${bridge.url('cindy_orca')}?session=cc-disabled`;
+    const sessionUrl = `${bridge.url('beatrice_orca')}?session=cc-disabled`;
     const initResp = await fetch(sessionUrl, {
       method: 'POST',
       headers,
@@ -1184,10 +1184,10 @@ describe('codexHttpBridge', () => {
     // threadId 时, policy 判定不得按那个 thread ctx 放行 —— 执行态身份与
     // policy ctx 都必须是 ?session= 强优先。
     bridge = await startCodexHttpBridge({
-      // server 名用白名单内的 cindy_orca 模拟真实 remote cc 流量
+      // server 名用白名单内的 beatrice_orca 模拟真实 remote cc 流量
       // (persistent token scope 收窄后非白名单 server 会被 403)。
-      serverFactories: { cindy_orca: createTestServer },
-      pluginIdByServerName: { cindy_orca: 'ssh' },
+      serverFactories: { beatrice_orca: createTestServer },
+      pluginIdByServerName: { beatrice_orca: 'ssh' },
       additionalBearerTokens: () => ['remote-persistent-token'],
       logger: noopLogger(),
     });
@@ -1212,7 +1212,7 @@ describe('codexHttpBridge', () => {
       accept: 'application/json, text/event-stream',
       'content-type': 'application/json',
     };
-    const sessionUrl = `${bridge.url('cindy_orca')}?session=cc-disabled`;
+    const sessionUrl = `${bridge.url('beatrice_orca')}?session=cc-disabled`;
     const initResp = await fetch(sessionUrl, {
       method: 'POST',
       headers,

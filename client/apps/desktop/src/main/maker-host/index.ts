@@ -1201,7 +1201,7 @@ export function getMaker(): Maker {
         const claudeBinaryPath = await getRemoteClaudeBinaryPath(host);
 
         // 远端 cc 的协同 MCP 恢复通道:bridge + remote-forward + per-session
-        // token,把 cindy_orca / orca_worker_bridge 以 http 形态追加进
+        // token,把 beatrice_orca / orca_worker_bridge 以 http 形态追加进
         // startParams.mcpServers (cc remote 过滤器本来就放行 http transport)。
         // 注入失败降级为"远端无协同 MCP"(历史行为),不阻塞 session 建立。
         let mcpCleanup: () => void = () => {};

@@ -42,7 +42,7 @@ vi.mock('@cindy/mcps', () => ({
         toClaudeSdkConfig: () => null,
       },
       {
-        name: 'cindy_orca',
+        name: 'beatrice_orca',
         isEnabled: () => true,
         toClaudeSdkConfig: () => null,
       },
@@ -51,8 +51,8 @@ vi.mock('@cindy/mcps', () => ({
 }));
 
 vi.mock('../../maker-host/plugins/builtin-plugins.js', () => ({
-  BUILTIN_LIZI_MCP_IDS: ['cindy_orca', 'beatrice_helper'],
-  pluginIdForProviderName: (name: string) => (name === 'cindy_orca' ? 'collab' : name),
+  BUILTIN_LIZI_MCP_IDS: ['beatrice_orca', 'beatrice_helper'],
+  pluginIdForProviderName: (name: string) => (name === 'beatrice_orca' ? 'collab' : name),
 }));
 
 vi.mock('../../maker-host/index.js', () => ({
@@ -157,14 +157,14 @@ describe('collab send outcome semantics', () => {
     vi.clearAllMocks();
   });
 
-  it('keeps cindy_orca registered when project policy is disabled at session startup', () => {
+  it('keeps beatrice_orca registered when project policy is disabled at session startup', () => {
     const providers = createDesktopMcpProviders({
       getMakerMemoryManager: vi.fn(),
       lspPool: {} as never,
       pluginRegistry: { isEnabled: () => false } as never,
       invokeRemote: vi.fn(),
     });
-    const orcaProvider = providers.find((provider) => provider.name === 'cindy_orca');
+    const orcaProvider = providers.find((provider) => provider.name === 'beatrice_orca');
 
     expect(orcaProvider).toBeDefined();
     expect(
@@ -398,7 +398,7 @@ describe('collab send outcome semantics', () => {
     });
   });
 
-  it('exposes cindy_orca diagnostics through read-only collab provider callbacks', async () => {
+  it('exposes beatrice_orca diagnostics through read-only collab provider callbacks', async () => {
     mockState.collabService = createCollabService({
       getWorkspaceInfo: vi.fn().mockResolvedValue({
         ok: true,

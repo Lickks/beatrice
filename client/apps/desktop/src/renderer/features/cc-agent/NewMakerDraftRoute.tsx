@@ -3876,7 +3876,7 @@ export function NewMakerDraftRoute() {
             // 首条消息一起交接给 SessionView(见 pendingFirstMessage.PendingRemoteCollab)。
             //
             // 两条约束只能这样同时满足(greptile P1 + codex P1/P2 三轮收敛的结论):
-            //  · 首轮必须排在协同之后 —— 否则用户开了协同,首轮 Lead 却没有 cindy_orca 工具;
+            //  · 首轮必须排在协同之后 —— 否则用户开了协同,首轮 Lead 却没有 beatrice_orca 工具;
             //  · 提交点之后不得插入远程等待 —— 被控端起 Worker 是一次隧道往返,可能一路走到
             //    invoke 默认 30s 超时。挡在 navigate 前面,既让新建页凭空卡住半分钟,又把
             //    「对端会话已建好、用户输入还只在内存 pending Map 里」的窗口拉到同样长度,

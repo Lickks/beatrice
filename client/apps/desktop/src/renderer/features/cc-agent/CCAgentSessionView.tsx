@@ -3933,7 +3933,7 @@ export function CCAgentSessionView({
     pendingConsumedRef.current = true;
     void (async () => {
       // device-link 草稿开了协同:先把协同开起来,再发首轮 —— 否则 Lead 的第一个 turn
-      // 拿不到 cindy_orca 工具。等待放在这里而不是 draft route,是为了不让「对端会话已
+      // 拿不到 beatrice_orca 工具。等待放在这里而不是 draft route,是为了不让「对端会话已
       // 建好、用户输入还只在内存里」的窗口跟着一次可能 30s 的隧道往返一起变长(见
       // remoteCollabHandoff 文件头)。开不起来时如实提示并照单会话继续。
       // 副本已在草稿路由登记 pending 的同一刻落下(见那里的注释),这里不再重复落 ——

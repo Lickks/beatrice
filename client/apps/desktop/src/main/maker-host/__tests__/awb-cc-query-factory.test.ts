@@ -168,7 +168,7 @@ beforeEach(() => {
 
 describe('openAwbCcQueryFactory', () => {
   it.each(['awb://myws', 'ssh://web-1/srv/app'])('%s: 关闭的能力不供给，重新启动按最新开关供给', async (cwd) => {
-    const servers = ['beatrice_browser', 'beatrice_docs', 'beatrice_host', 'cindy_orca', 'orca_worker_bridge'];
+    const servers = ['beatrice_browser', 'beatrice_docs', 'beatrice_host', 'beatrice_orca', 'orca_worker_bridge'];
     const path = cwd.startsWith('ssh://')
       ? '/data/operators/marcus/workspaces/ssh-web-1-srv-app'
       : '/data/operators/marcus/workspaces/myws';
@@ -183,10 +183,10 @@ describe('openAwbCcQueryFactory', () => {
   });
 
   it('桌面重连旧 daemon 时恢复旧供给，不受最新开关影响', async () => {
-    appliedServers.set('sess-1', ['beatrice_docs', 'cindy_orca']);
+    appliedServers.set('sess-1', ['beatrice_docs', 'beatrice_orca']);
     await openSession('awb://myws', '/data/operators/marcus/workspaces/myws', 'awb', 'claude-opus-4-6', true);
-    expect(setSessionServers).toHaveBeenLastCalledWith('sess-1', ['beatrice_docs', 'cindy_orca']);
-    expect(appliedServers.get('sess-1')).toEqual(['beatrice_docs', 'cindy_orca']);
+    expect(setSessionServers).toHaveBeenLastCalledWith('sess-1', ['beatrice_docs', 'beatrice_orca']);
+    expect(appliedServers.get('sess-1')).toEqual(['beatrice_docs', 'beatrice_orca']);
   });
 
   it('缺少旧供给记录时先重启 daemon，使供给与代理一致', async () => {

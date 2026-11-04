@@ -39,7 +39,7 @@ export interface CcRemoteHttpMcpDeps {
   synthesizeVendorOptions?: (sessionId: string) => Promise<Record<string, unknown>>;
   /**
    * Collab 全局开关 (plugin registry Tier 4)。缺省视为开启。provider 层在
-   * 禁用时仍注册 cindy_orca (keepOrcaProviderStable 保工具面稳定), bridge
+   * 禁用时仍注册 beatrice_orca (keepOrcaProviderStable 保工具面稳定), bridge
    * 名单不反映开关 — 远端注入必须以本闸门为准, 禁用时整个不注入
    * (codex-connector R20 P2, 与 codex daemon 侧同一语义)。
    */

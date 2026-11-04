@@ -2721,7 +2721,7 @@ export class PiAgent extends BaseAgent {
         // Codex 同一份真源(`getDesktopMcpToolApprovalPolicy`)。
         //
         // 为什么不能交模型判:auto-review 是安全分类器,而"要不要开协同团队 / 该不该用
-        // 某个 MCP 工具"是做法选择,不是安全判断。实测把 `mcp__cindy_orca__start_team`
+        // 某个 MCP 工具"是做法选择,不是安全判断。实测把 `mcp__beatrice_orca__start_team`
         // 送去审阅时,模型会按 prompt 里"有更安全替代方案就 block"的字面判成"这点小事
         // 不必开团队"→ block 对用户静默 → 冒泡回 bridge 就是
         // "User denied this tool call via Cindy",团队永远建不起来且没有任何弹窗。

@@ -98,7 +98,7 @@ const TRUSTED_MCP_SERVERS: ReadonlySet<string> = new Set([
   // 的档位 —— 改名不该顺带改变本机会话的审批体验。AWB 会话只注册只读类目
   // (见 lizi_xdtHelperMcpServer 的 awbBacked 门禁),可信不会放大权限面。
   'beatrice_helper',
-  'cindy_orca',
+  'beatrice_orca',
   // worker → lead 回报通道。执行边界在工具内部 fail-closed
   // (resolveWorkerLink 按 session ctx 校验 worker link 归属), 逐次弹窗只会
   // 让远端 daemon 等审批超时、worker 回报断链。

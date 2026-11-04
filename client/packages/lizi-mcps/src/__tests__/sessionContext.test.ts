@@ -1192,7 +1192,7 @@ describe('dynamic lizi MCP session context', () => {
     });
   });
 
-  it('lets cindy_orca resolve a Codex session id from AsyncLocalStorage', async () => {
+  it('lets beatrice_orca resolve a Codex session id from AsyncLocalStorage', async () => {
     const startTeam = vi.fn(async () => ({
       ok: true as const,
       teamId: 'team-1',
@@ -1232,7 +1232,7 @@ describe('dynamic lizi MCP session context', () => {
     });
   });
 
-  it('requires cindy_orca external worker controls to resolve caller session context', async () => {
+  it('requires beatrice_orca external worker controls to resolve caller session context', async () => {
     const deps: OrcaMcpDeps = createOrcaDeps();
     const server = createOrcaMcpServer(deps, {
       agentKind: 'codex',
@@ -1320,7 +1320,7 @@ describe('dynamic lizi MCP session context', () => {
     });
   });
 
-  it('routes cindy_orca diagnostic tools through the current lead session context', async () => {
+  it('routes beatrice_orca diagnostic tools through the current lead session context', async () => {
     const deps = createOrcaDeps({
       getWorkspaceInfo: vi.fn(async () => ({
         ok: true as const,

@@ -83,7 +83,6 @@ describe('capabilities data source', () => {
   it('产品模式下藏掉的功能不出现在清单里', () => {
     const keys = CAPABILITIES.map((c) => c.key);
     for (const hidden of [
-      'collab-mode',
       'feishu-integration',
       'mobile-takeover',
       'jira',
@@ -94,6 +93,12 @@ describe('capabilities data source', () => {
     ]) {
       expect(keys).not.toContain(hidden);
     }
+  });
+
+  it('协同模式在清单里, 用户说"协同模式"时模型能查到 start_team', () => {
+    const entry = CAPABILITIES.find((c) => c.key === 'collab-mode');
+    expect(entry?.detail).toContain('start_team');
+    expect(entry?.detail).toContain('beatrice_orca');
   });
 
   it('Beatrice 独有的运行形态有独立 bucket', () => {

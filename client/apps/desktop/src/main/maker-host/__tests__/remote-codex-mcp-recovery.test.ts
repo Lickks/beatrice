@@ -29,7 +29,7 @@ function makeDeps(overrides?: Partial<Parameters<typeof refreshRemoteCodexMcpAft
   const deps = {
     listRemoteCodexHostIds: () => ['host-a', 'host-b'],
     getReadyHost: (id: string) => host(id),
-    ensureBridgeStarted: async () => ({ port: 38080, serverNames: ['cindy_orca'], bridgeInstanceId: 'bridge-2' }),
+    ensureBridgeStarted: async () => ({ port: 38080, serverNames: ['beatrice_orca'], bridgeInstanceId: 'bridge-2' }),
     getLiveTurnChecker: () => checker,
     isCollabEnabled: () => true,
     isMakerMemoryEnabled: () => false,

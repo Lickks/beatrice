@@ -519,14 +519,14 @@ export type LiziMcpId =
   | 'beatrice_memory'
   | 'cindy_contacts'
   | 'beatrice_helper'
-  | 'cindy_orca'
+  | 'beatrice_orca'
   | 'beatrice_docs'
   | 'cindy_lsp';
 
 // ── Host-callback Result pattern ────────────────────────────────────────────
 //
 // Several MCP tools delegate to host-side business code via injected callbacks
-// (e.g. beatrice_helper's sendToSession, cindy_orca's team tools, history
+// (e.g. beatrice_helper's sendToSession, beatrice_orca's team tools, history
 // readers). Those callbacks return a Result variant rather than throw — host
 // can use `HOST_NOT_READY` to express "service still bootstrapping" and the
 // tool handler maps it to a business errorCode + LLM hint, instead of bubbling

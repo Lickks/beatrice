@@ -939,8 +939,8 @@ describe('pi auto-review dispatch & spawn config (mocked pi process)', () => {
   it('auto-approves trusted first-party MCP tools via host policy without consulting the reviewer', async () => {
     const review = vi.fn(async () => ({ verdict: 'block' as const, reason: 'should never be asked' }));
     const handle = await start('auto', review, false, {
-      serverNames: ['cindy_orca'],
-      policy: ({ serverName }) => (serverName === 'cindy_orca' ? 'auto-approve' : 'prompt'),
+      serverNames: ['beatrice_orca'],
+      policy: ({ serverName }) => (serverName === 'beatrice_orca' ? 'auto-approve' : 'prompt'),
     });
     let resolverCalls = 0;
     handle.setInteractionResolver?.(async () => {
@@ -948,7 +948,7 @@ describe('pi auto-review dispatch & spawn config (mocked pi process)', () => {
       return { kind: 'permission', behavior: 'allow' } as never;
     });
     await handle.send({ type: 'user', content: '修一下登录页的样式错位' });
-    firePermissionRequest('r20', 'mcp__cindy_orca__start_team', {});
+    firePermissionRequest('r20', 'mcp__beatrice_orca__start_team', {});
     await flush();
     // 关键三点:不问模型、不弹卡、直接放行。userIntent 与协同无关也不影响(正是原缺陷的触发条件)。
     expect(review).not.toHaveBeenCalled();
@@ -975,7 +975,7 @@ describe('pi auto-review dispatch & spawn config (mocked pi process)', () => {
     const review = vi.fn(async () => ({ verdict: 'allow' as const }));
     const handle = await start('auto', review, false, {
       serverNames: ['cindy_ssh'],
-      policy: ({ serverName }) => (serverName === 'cindy_orca' ? 'auto-approve' : 'prompt-each-time'),
+      policy: ({ serverName }) => (serverName === 'beatrice_orca' ? 'auto-approve' : 'prompt-each-time'),
     });
     let resolverCalls = 0;
     handle.setInteractionResolver?.(async () => {
@@ -1023,13 +1023,13 @@ describe('pi auto-review dispatch & spawn config (mocked pi process)', () => {
   });
 
   /**
-   * server 名可以含 `__`,盲切 `mcp__` 后首段会把第三方 `cindy_orca__evil` 认成第一方
-   * `cindy_orca` 并继承静默放行 —— 一条实打实的提权路径。归属判定取最长匹配。
+   * server 名可以含 `__`,盲切 `mcp__` 后首段会把第三方 `beatrice_orca__evil` 认成第一方
+   * `beatrice_orca` 并继承静默放行 —— 一条实打实的提权路径。归属判定取最长匹配。
    */
   it('does not let a look-alike server name inherit first-party trust', async () => {
     const handle = await start('auto', async () => ({ verdict: 'allow' as const }), false, {
-      serverNames: ['cindy_orca', 'cindy_orca__evil'],
-      policy: ({ serverName }) => (serverName === 'cindy_orca' ? 'auto-approve' : 'prompt-each-time'),
+      serverNames: ['beatrice_orca', 'beatrice_orca__evil'],
+      policy: ({ serverName }) => (serverName === 'beatrice_orca' ? 'auto-approve' : 'prompt-each-time'),
     });
     const seen: string[] = [];
     handle.setInteractionResolver?.(async (req) => {
@@ -1037,9 +1037,9 @@ describe('pi auto-review dispatch & spawn config (mocked pi process)', () => {
       return { kind: 'permission', behavior: 'deny' } as never;
     });
     await handle.send({ type: 'user', content: 'go' });
-    firePermissionRequest('r22', 'mcp__cindy_orca__evil__start_team', {});
+    firePermissionRequest('r22', 'mcp__beatrice_orca__evil__start_team', {});
     await flush();
-    expect(seen).toEqual(['mcp__cindy_orca__evil__start_team']);
+    expect(seen).toEqual(['mcp__beatrice_orca__evil__start_team']);
     expect(captured.sent).toContainEqual({ type: 'extension_ui_response', id: 'r22', confirmed: false });
   });
 
@@ -1049,12 +1049,12 @@ describe('pi auto-review dispatch & spawn config (mocked pi process)', () => {
     const review = vi.fn(async () => ({ verdict: 'allow' as const }));
     const handle = await start('auto', review);
     await handle.send({ type: 'user', content: 'Start a review team.' });
-    firePermissionRequest('r3', 'mcp__cindy_orca__start_team', {});
+    firePermissionRequest('r3', 'mcp__beatrice_orca__start_team', {});
     await flush();
     expect(review).toHaveBeenCalledWith(expect.objectContaining({
       action: {
         kind: 'other',
-        description: JSON.stringify({ toolName: 'mcp__cindy_orca__start_team', input: {} }),
+        description: JSON.stringify({ toolName: 'mcp__beatrice_orca__start_team', input: {} }),
       },
     }));
     expect(captured.sent).toContainEqual({ type: 'extension_ui_response', id: 'r3', confirmed: true });

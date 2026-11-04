@@ -1383,7 +1383,7 @@ describe('remote sessions share the same permission semantics', () => {
   });
 
   it('attributes factory-injected http MCP servers to the MCP policy (collab bridge)', async () => {
-    // cc-2a 回归:maker-host remoteCcQueryFactory 会把 cindy_orca /
+    // cc-2a 回归:maker-host remoteCcQueryFactory 会把 beatrice_orca /
     // orca_worker_bridge 追加进 startParams.mcpServers (远端协同恢复通道)。
     // 审批归属快照必须在 factory 调用之后按最终清单定稿,否则注入 server 的
     // 工具调用 resolveMcpToolTarget 返回 null、绕过 MCP 策略走原权限链弹窗。
@@ -1405,7 +1405,7 @@ describe('remote sessions share the same permission semantics', () => {
       const params = args.startParams as { mcpServers?: Record<string, unknown> };
       params.mcpServers = {
         ...(params.mcpServers ?? {}),
-        cindy_orca: { type: 'http', url: 'http://127.0.0.1:47921/mcp/cindy_orca?session=s1' },
+        beatrice_orca: { type: 'http', url: 'http://127.0.0.1:47921/mcp/beatrice_orca?session=s1' },
       };
       onApprovalRequest = args.onApprovalRequest;
       return createFakeQuery() as never;
@@ -1425,13 +1425,13 @@ describe('remote sessions share the same permission semantics', () => {
     const result = await onApprovalRequest({
       requestId: 'r-injected',
       kind: 'permission',
-      toolName: 'mcp__cindy_orca__list_workers',
+      toolName: 'mcp__beatrice_orca__list_workers',
       input: {},
     });
 
     expect(result.behavior).toBe('allow');
-    // 关键:MCP 策略确实按 cindy_orca 归属被调用,而不是归属 miss 走原权限链。
-    expect(seenContexts.some((c) => c.serverName === 'cindy_orca')).toBe(true);
+    // 关键:MCP 策略确实按 beatrice_orca 归属被调用,而不是归属 miss 走原权限链。
+    expect(seenContexts.some((c) => c.serverName === 'beatrice_orca')).toBe(true);
     await handle.close();
   });
 

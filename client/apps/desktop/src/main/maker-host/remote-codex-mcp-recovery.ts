@@ -5,7 +5,7 @@
  * codexHttpBridge 并 lazy 重建 (新端口 / 新 instanceId)。remote codex
  * session 不经 local Codex restart 路径 soft-close,SSH forward 仍指旧
  * bridge 端口、daemon 仍持旧 MCP session — live SEND 路径又没有 remote
- * ensure, 协同 MCP (cindy_orca / orca_worker_bridge) 持续 404 /
+ * ensure, 协同 MCP (beatrice_orca / orca_worker_bridge) 持续 404 /
  * connection-refused 直到用户手动重启 session。
  *
  * 对策:bridge 重建 (ensureCodexMcpBridgeStartedForRemote 检测到实例换代)

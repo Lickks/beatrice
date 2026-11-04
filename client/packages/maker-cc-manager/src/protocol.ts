@@ -90,11 +90,14 @@
  * daemon 与节点空壳里生效,旧 daemon 仍是 180s,所以 bump 让桌面触发远端升级。
  * 不改线上格式,不 bump PROTOCOL_VERSION。
  *
- * 0.0.31: CALLBACK_MCP_SERVERS 增加协同的 cindy_orca / orca_worker_bridge ——
+ * 0.0.31: CALLBACK_MCP_SERVERS 增加协同的 beatrice_orca / orca_worker_bridge ——
  * AWB 会话开协同、派 Worker、Worker 回报 Lead 都透传回桌面执行。节点空壳只对
  * 名单里的名字做语义转发,名单外的一律当用户自定义本机 MCP 走字节隧道(桌面按
  * 自定义 MCP 找命令,找不到),所以旧空壳上协同工具面是空的,必须 bump。加法变更,
  * 不 bump PROTOCOL_VERSION。
+ *
+ * 0.0.34: 协同控制面 server 改名 beatrice_orca。旧空壳的 CALLBACK_MCP_SERVERS
+ * 不认新名字,会把它当自定义本机 MCP 走字节隧道,所以必须 bump。
  *
  * v6: 增加 subagent/model-access 反向请求(daemon 在 Agent/Task PreToolUse 时
  * 查询 desktop 当前账号与路由下的模型准入)。**这条本身是纯加法**:daemon 只有
@@ -132,7 +135,7 @@ export const MIN_COMPATIBLE_PROTOCOL_VERSION = 5 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.33' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.34' as const;
 
 /**
  * 桌面能力 MCP 回连超时。listTools 是每轮开始必做的握手,桌面一抖不能把
@@ -789,7 +792,7 @@ export const BEATRICE_DOCS_MCP_SERVER = 'beatrice_docs';
 export const BEATRICE_MCP_MANAGEMENT_MCP_SERVER = 'beatrice_mcp';
 
 /** 协同(Orca)的两个 server 名:Lead 控制面与 Worker 回报通道。 */
-export const ORCA_CONTROL_MCP_SERVER = 'cindy_orca';
+export const ORCA_CONTROL_MCP_SERVER = 'beatrice_orca';
 export const ORCA_WORKER_BRIDGE_MCP_SERVER = 'orca_worker_bridge';
 
 /**

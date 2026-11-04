@@ -266,8 +266,8 @@ describe('Auto-review wiring: native first, Cindy fallback', () => {
     const { handle, fakeQuery, queryPermissionMode } = await startSession('auto', {
       providerId: 'anthropic',
       authSource: 'oauth',
-      mcpProviderNames: ['cindy_orca'],
-      initMcpServerNames: ['cindy_orca', 'settings_prompt_mcp'],
+      mcpProviderNames: ['beatrice_orca'],
+      initMcpServerNames: ['beatrice_orca', 'settings_prompt_mcp'],
       blockMcpServerStatus: true,
       rejectPermissionModeChange: true,
     });
@@ -283,13 +283,13 @@ describe('Auto-review wiring: native first, Cindy fallback', () => {
     const { handle, canUseTool, queryPermissionMode, seen } = await startSession('auto', {
       providerId: 'anthropic',
       authSource: 'oauth',
-      mcpProviderNames: ['cindy_orca'],
+      mcpProviderNames: ['beatrice_orca'],
       mcpToolApprovalPolicy: () => 'auto-approve',
     });
     expect(queryPermissionMode).toBe('default');
 
     const result = await canUseTool(
-      'mcp__cindy_orca__create_workers',
+      'mcp__beatrice_orca__create_workers',
       { workers: [] },
       { toolUseID: 'oauth-orca-mcp' },
     );

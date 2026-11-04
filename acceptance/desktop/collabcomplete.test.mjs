@@ -86,7 +86,7 @@ async function call(ctx, name, params, match, session = ctx.lead) {
     const key = JSON.stringify(value);
     old.set(key, (old.get(key) ?? 0) + 1);
   }
-  await sendChatMessage(page, `acc 验收：只调用一次 ${name}，参数严格为 ${JSON.stringify(params)}。使用已有的真实工具（协同工具位于 cindy_orca；其他工具按既有包装发现）。不重试、不额外调用、不改参数、不改文件、不创建其他任务。完成后只回复 acc-done。`);
+  await sendChatMessage(page, `acc 验收：只调用一次 ${name}，参数严格为 ${JSON.stringify(params)}。使用已有的真实工具（协同工具位于 beatrice_orca；其他工具按既有包装发现）。不重试、不额外调用、不改参数、不改文件、不创建其他任务。完成后只回复 acc-done。`);
   const result = await until(async () => {
     const counts = new Map();
     const values = await results();
@@ -125,7 +125,7 @@ async function createLead(ctx, engine, projectKind) {
   if (engine.agent === 'codex') ctx.model = (await chooseCodexGpt6Model(page)).id;
   else { await chooseModel(page, engine.model); ctx.model = engine.model; }
   await choosePermission(page, '完全访问');
-  await sendChatMessage(page, 'acc 验收：只调用一次 cindy_orca 的 start_team，worker_permission_mode 填 auto。不创建 Worker、不改文件、不结束团队，只回复 acc-team-ready。');
+  await sendChatMessage(page, 'acc 验收：只调用一次 beatrice_orca 的 start_team，worker_permission_mode 填 auto。不创建 Worker、不改文件、不结束团队，只回复 acc-team-ready。');
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 60_000 });
   ctx.lead = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
   await until(async () => (await results()).find((v) => v.ok && v.team_id), 'start_team 未返回成功');

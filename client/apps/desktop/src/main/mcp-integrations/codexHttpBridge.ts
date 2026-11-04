@@ -40,7 +40,7 @@ const SHUTDOWN_TIMEOUT_MS = 5_000;
  * beatrice_memory 注入 (随 Maker Memory 开关走) 互相独立。
  */
 export const REMOTE_COLLAB_SERVER_NAMES: ReadonlySet<string> = new Set([
-  'cindy_orca',
+  'beatrice_orca',
   'orca_worker_bridge',
 ]);
 /**
@@ -53,7 +53,7 @@ export const REMOTE_HELPER_SERVER_NAME = 'beatrice_helper';
 /**
  * 远端 (SSH remote-forward) 允许暴露的 server 全集 — additionalBearerTokens
  * (persistent token) 认证的请求只能访问这些 server, 鉴权层按它 scope。
- * 只放协同 (cindy_orca / orca_worker_bridge) 与 Maker Memory (beatrice_memory,
+ * 只放协同 (beatrice_orca / orca_worker_bridge) 与 Maker Memory (beatrice_memory,
  * 2026-07 放行: 工具面固定、只触达本机 maker-memory 目录, 与协同同威胁模型);
  * 拿到 persistent token 的远端进程仍不得经 bridge 初始化 cindy_ssh 等其余
  * 本机 server。

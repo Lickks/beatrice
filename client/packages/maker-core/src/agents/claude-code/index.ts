@@ -3516,7 +3516,7 @@ export class ClaudeCodeAgent extends BaseAgent {
             : {}),
         });
         // factory 可能注入 host 侧 http server (远端 cc 协同恢复通道的
-        // cindy_orca / orca_worker_bridge, 见 maker-host remoteCcQueryFactory),
+        // beatrice_orca / orca_worker_bridge, 见 maker-host remoteCcQueryFactory),
         // 审批归属快照必须按注入后的最终清单定稿, 否则 canUseTool 的
         // resolveMcpToolTarget 认不出 orca server 名, 归属判定缺失。
         hostMcpServerNames = new Set(
