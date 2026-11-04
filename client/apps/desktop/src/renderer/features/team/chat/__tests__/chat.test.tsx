@@ -687,24 +687,26 @@ describe('ChatPage', () => {
     expect(within(row('c1')).getByText('list.youhello there')).toBeTruthy();
     expect(within(row('c2')).getByText('list.typing')).toBeTruthy();
     expect(within(row('c2')).getByText('done')).toBeTruthy(); // 在跑时预览照旧留着，状态在时间的位置
-    expect(within(row('c2')).getByLabelText('list.unread')).toBeTruthy();
+    // 照 Solo：运行中的转圈盖住完成未读点
+    expect(within(row('c2')).queryByLabelText('list.unread')).toBeNull();
     expect(within(row('c3')).getByText('list.failed')).toBeTruthy();
   });
 
-  it('list rows show the unread count as a badge (99+ capped), and a dot when the server gives no count', async () => {
+  it('list rows show one unread dot with no count, and it clears the moment the chat is opened', async () => {
     serve({
       '/team/v1/spaces/s1/chats?status=all': [
         chat('c1', { has_unread: true, unread_count: 3 }),
         chat('c2', { has_unread: true, unread_count: 120 }),
-        chat('c3', { has_unread: true, unread_count: 0 }),
       ],
     });
     const { container } = renderAt('/team/s1/chat');
-    const badge = (id: string) => container.querySelector(`[data-chat-id="${id}"] [aria-label="list.unread"]`) as HTMLElement;
-    await waitFor(() => expect(badge('c1')).toBeTruthy());
-    expect(badge('c1').textContent).toBe('3');
-    expect(badge('c2').textContent).toBe('99+');
-    expect(badge('c3').textContent).toBe('');
+    const dot = (id: string) => container.querySelector(`[data-chat-id="${id}"] [data-chat-unread]`);
+    await waitFor(() => expect(dot('c1')).toBeTruthy());
+    expect(dot('c2')).toBeTruthy();
+    expect(container.querySelector('[data-chat-unread-count]')).toBeNull();
+    fireEvent.click(container.querySelector('[data-chat-id="c1"]') as HTMLElement);
+    await waitFor(() => expect(dot('c1')).toBeNull());
+    expect(dot('c2')).toBeTruthy();
   });
 
   it('opening a chat paints a skeleton until its history arrives, not the empty starter page', async () => {

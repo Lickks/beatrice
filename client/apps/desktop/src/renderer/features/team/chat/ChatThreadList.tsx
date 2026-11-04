@@ -415,6 +415,16 @@ export function ChatThreadList({
                 <Spinner size={11} />
                 {t('list.typing')}
               </span>
+            ) : unread ? (
+              <span
+                className="inline-flex size-4 shrink-0 items-center justify-center"
+                role="img"
+                aria-label={t('list.unread')}
+                title={t('list.unread')}
+                data-chat-unread
+              >
+                <span className="size-2 rounded-full bg-[var(--card-status-done)]" aria-hidden />
+              </span>
             ) : (
               <span className="shrink-0 text-11 text-[var(--text-tertiary)]">
                 {formatChatTime(last?.created_at ?? chat.updated_at, i18n.language)}
@@ -443,20 +453,6 @@ export function ChatThreadList({
               />
             ) : (
               <div className="min-w-0 flex-1">{preview}</div>
-            )}
-            {unread && (
-              <span
-                className={cn(
-                  'inline-flex shrink-0 items-center justify-center rounded-full bg-[var(--accent-cta-bg)]',
-                  chat.unread_count > 0
-                    ? 'h-[18px] min-w-[18px] px-1 text-11 font-semibold text-[var(--accent-cta-text)]'
-                    : 'h-2 w-2',
-                )}
-                aria-label={t('list.unread')}
-                data-chat-unread-count={chat.unread_count > 0 ? chat.unread_count : undefined}
-              >
-                {chat.unread_count > 99 ? '99+' : chat.unread_count > 0 ? chat.unread_count : null}
-              </span>
             )}
           </div>
         </div>

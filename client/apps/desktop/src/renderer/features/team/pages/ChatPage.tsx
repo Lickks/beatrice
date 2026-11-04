@@ -108,7 +108,11 @@ export function ChatPage() {
           employees={employees}
           employeesLoaded={employeesLoaded}
           running={running}
-          onSelect={(c) => open({ session: c.id, employee: c.employee_id })}
+          onSelect={(c) => {
+            // 点进去即清未读点（照 Solo 点击会话即清 attention），不等服务端 read 回来
+            setChats((list) => list.map((x) => (x.id === c.id ? { ...x, has_unread: false, unread_count: 0 } : x)));
+            open({ session: c.id, employee: c.employee_id });
+          }}
           onNew={startNew}
           onArchived={onArchived}
           onCreateEmployee={createEmployee}
