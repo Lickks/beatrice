@@ -2,15 +2,14 @@
  * 数字员工详情「能力 → MCP」（照 Solo 的 Skill、插件页：一个列表），三个来源合在一起：
  *
  * - 它自己的：存在 `mcp_config` 里，界面上重命名 / 编辑配置（弹窗，可视化或 JSON）/ 删除，员工自己经 `my_mcp_set`
- *   装的也落在这里（ADR-0024 第 10 条）。可能含令牌，只有能管它的人看得到（别人看到「已配置」）；「⋯ → 以 JSON 编辑」
- *   打开整段 JSON（EmployeeTabs 的 McpJsonDialog）
+ *   装的也落在这里（ADR-0024 第 10 条）。可能含令牌，只有能管它的人看得到（别人看到「已配置」）
  * - 团队空间分配的：标「团队空间」，按它启停（停用保留分配）、移除；配置在空间设置里，这里看不到
  * - 它在工位里自己装的（`.claude.json` / Codex `config.toml`，经节点只读出名称）：标「它自己装的」，只读；
  *   和上面同名的标「已被覆盖」（派发时上面的同名条目替掉它）
  *
  * 「添加」下拉二选一：新建一条，或从团队空间库里挑没分配的。改动都立即保存，从下一次运行生效。
  */
-import { Braces, ChevronDown, MoreHorizontal, Pencil, Plus, Settings2, Trash2, X } from 'lucide-react';
+import { ChevronDown, Pencil, Plus, Settings2, Trash2, X } from 'lucide-react';
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -31,7 +30,6 @@ import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
 import { employeeError } from '../employees/EmployeeForm';
-import { McpJsonDialog } from '../employees/EmployeeTabs';
 import { employeeApi, type TeamEmployee } from '../employees/types';
 import { CAPABILITY_LIST_CLASS, CAPABILITY_ROW_CLASS, CapabilityEmpty, CapabilityHeader, Chip } from '../employees/CapabilityList';
 import { mcpAssignedOptions, mcpLibraryOptions, mcpLocalOptions } from '../query/pageQueries';
@@ -149,7 +147,6 @@ export function EmployeeMcpTab({ employee, onSaved }: { employee: TeamEmployee; 
   const [editing, setEditing] = useState<OwnMcpServer | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [jsonOpen, setJsonOpen] = useState(false);
 
   const save = async (doc: Record<string, unknown>, done: string) => {
     try {
@@ -188,21 +185,6 @@ export function EmployeeMcpTab({ employee, onSaved }: { employee: TeamEmployee; 
   return (
     <section className="flex flex-col gap-3" aria-label={t('tabs.mcp')}>
       <CapabilityHeader title={t('tabs.mcp')} hint={t('mcp.nextRun')}>
-        {!redacted && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="sm" variant="secondary" tone="quiet" compact aria-label={t('mcp.more')}>
-                <MoreHorizontal size={14} />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => setJsonOpen(true)}>
-                <Braces size={13} />
-                {t('settings.mcpEditJson')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
         {editable && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -297,7 +279,6 @@ export function EmployeeMcpTab({ employee, onSaved }: { employee: TeamEmployee; 
       <McpServerDialog open={dialogOpen} server={editing} existingNames={ownNames} hideNameWhenEditing onOpenChange={setDialogOpen}
         onSave={(name, config) => save(upsertOwnMcpServer(employee.mcp_config, editing, name, config),
           editing ? t('mcp.own.updated') : t('mcp.own.added'))} />
-      <McpJsonDialog employee={employee} open={jsonOpen} onOpenChange={setJsonOpen} onSaved={onSaved} />
     </section>
   );
 }

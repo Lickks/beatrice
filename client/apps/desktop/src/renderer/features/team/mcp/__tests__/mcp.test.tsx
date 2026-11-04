@@ -162,13 +162,20 @@ describe('EmployeeMcpTab', () => {
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/employees/e1/mcp-servers/m2'));
   });
 
-  it('opens the whole JSON from 「⋯」', async () => {
+  it('adds one server as JSON from 「添加 → 新建」; there is no whole-document JSON entry', async () => {
     base();
-    render(<EmployeeMcpTab employee={emp({ mcp_config: { own: { url: 'https://o' } } })} onSaved={vi.fn()} />);
-    openMenu(screen.getByRole('button', { name: 'mcp.more' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'settings.mcpEditJson' }));
+    api.patch.mockImplementation(async (_p: string, body: Partial<TeamEmployee>) => emp(body));
+    render(<EmployeeMcpTab employee={emp({ mcp_config: { mcpServers: { own: { url: 'https://o' } } } })} onSaved={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'mcp.more' })).toBeNull();
+    openMenu(screen.getByRole('button', { name: /mcp.addMenu/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'mcp.addNew' }));
     const dialog = await screen.findByRole('dialog');
-    expect((within(dialog).getByRole('textbox', { name: 'settings.mcp' }) as HTMLTextAreaElement).value).toContain('https://o');
+    fireEvent.change(within(dialog).getByLabelText('mcp.dialog.name'), { target: { value: 'echo' } });
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'mcp.dialog.jsonTab' }));
+    fireEvent.change(within(dialog).getByLabelText('mcp.dialog.json'), { target: { value: '{"command":"echo","args":["hi"]}' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'mcp.dialog.add' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/employees/e1', {
+      mcp_config: { mcpServers: { own: { url: 'https://o' }, echo: { command: 'echo', args: ['hi'] } } } }));
   });
 
   it('shows one dashed empty line when nothing is configured anywhere', async () => {
@@ -183,7 +190,6 @@ describe('EmployeeMcpTab', () => {
     render(<EmployeeMcpTab employee={emp({ mcp_config: null, mcp_config_redacted: true, can_manage: false })} onSaved={vi.fn()} />);
     expect(screen.getByText('settings.mcpRedacted')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /mcp.addMenu/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'mcp.more' })).toBeNull();
     const spaceRow = (await screen.findByText('mcp.fromSpace')).closest('li') as HTMLElement;
     expect(within(spaceRow).getByText('gitlab')).toBeTruthy();
     expect(within(spaceRow).getByText('mcp.disabled')).toBeTruthy();

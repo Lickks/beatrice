@@ -159,6 +159,9 @@ test(acc.case('D-871', '数字员工自己的 MCP 按条添加、编辑、重命
   await edit.waitFor();
   assert.equal(await edit.getByLabel('服务地址', { exact: true }).inputValue(), 'https://example.invalid/mcp', '编辑弹窗里地址不对');
   assert.equal(await edit.getByLabel('请求头名称', { exact: true }).inputValue(), 'X-Acc', '编辑弹窗里请求头不对');
+  await press(edit.getByRole('tab', { name: 'JSON', exact: true }));
+  const asJson = JSON.parse(await edit.getByLabel('配置 JSON', { exact: true }).inputValue());
+  assert.equal(asJson.url, 'https://example.invalid/mcp', '编辑弹窗的 JSON 页签里不是这一条的配置');
   await press(edit.getByRole('button', { name: '关闭', exact: true }));
 
   const renamed = accName('mcp');
@@ -170,11 +173,6 @@ test(acc.case('D-871', '数字员工自己的 MCP 按条添加、编辑、重命
   await press(card.getByRole('button', { name: `删除 ${renamed}`, exact: true }));
   await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
   await waitFor(async () => !(renamed in (await config())), '服务端还有这一条');
-  await press(card.getByRole('button', { name: '更多操作', exact: true }));
-  await press(page.getByRole('menuitem', { name: '以 JSON 编辑' }));
-  const json = page.getByRole('dialog', { name: 'MCP 配置' });
-  await seen(json.getByRole('textbox', { name: 'MCP 配置', exact: true }), '「编辑 JSON」没有打开整段 JSON 的「MCP 配置」');
-  await page.keyboard.press('Escape');
 });
 
 test(acc.case('D-872', '把空间库的 MCP 分配给数字员工、启停、移除；三个来源合在一个列表里'), async () => {

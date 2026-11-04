@@ -1,18 +1,16 @@
 /**
- * 数字员工详情页各页签：概览（开场建议）、指令、MCP 的整段 JSON 弹窗、环境变量、SSH 主机、设置（运行列表在 EmployeeRuns，Skill 在 skills/EmployeeSkillsTab）。
+ * 数字员工详情页各页签：概览（开场建议）、指令、环境变量、SSH 主机、设置（运行列表在 EmployeeRuns，Skill 在 skills/EmployeeSkillsTab）。
  * 都放在 Solo 设置页那种卡片里，卡片头放标题、说明和「添加」，「保存」在卡片底部右侧；没改动时按不了，存好后按钮旁写 2 秒「已保存」。
- * 设置页签没有保存按钮，改完自动存（见 SettingsTab）；「能力 → MCP」里按条管 MCP 的在 mcp/EmployeeMcpTab，McpJsonDialog 是它「编辑 JSON」按钮打开的整段 JSON。
+ * 设置页签没有保存按钮，改完自动存（见 SettingsTab）；「能力 → MCP」在 mcp/EmployeeMcpTab。
  * 报错只显示中文，服务端原文放 title。
  * 指令有没保存的修改，以及设置页签里存不了的修改，通过 `onDirtyChange` 告诉详情页，离开前由详情页问「放弃修改 / 继续编辑」。
  */
-import * as Dialog from '@radix-ui/react-dialog';
 import { Check, Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
-import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { AwbRemoteHostsSection } from '@/components/settings/AwbRemoteHostsSection';
 import { SETTINGS_CARD_CLASS, SETTINGS_ROW_HINT_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
@@ -20,7 +18,6 @@ import { Input, Textarea } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 
-import { DialogHeader } from '../issues/DialogHeader';
 import { CardHead } from '../skills/EmployeeSkillsTab';
 import {
   AccessPicker,
@@ -341,77 +338,6 @@ export function SshTab({ employee }: { employee: TeamEmployee }) {
       <p className={SETTINGS_ROW_HINT_CLASS}>{t('ssh.hint')}</p>
       <AwbRemoteHostsSection call={call} allowBrowse={false} />
     </div>
-  );
-}
-
-const mcpText = (e: TeamEmployee) => (e.mcp_config ? JSON.stringify(e.mcp_config, null, 2) : '{}');
-
-/** 整段 JSON 的 MCP 配置（「Skills 与 MCP」页签最下面，按条增删改的列表之外的高级入口）：一张卡片、底部一个「保存」。看不到的人只显示「已配置」。 */
-/** 「MCP」页「编辑 JSON」：它自己的 MCP 整段 JSON，和列表按条改的是同一份；打开时取最新的值，关掉即丢弃没存的修改 */
-export function McpJsonDialog({
-  employee,
-  open,
-  onOpenChange,
-  onSaved,
-}: {
-  employee: TeamEmployee;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onSaved: (e: TeamEmployee) => void;
-}) {
-  const { t } = useTranslation('teamEmployees');
-  const editable = Boolean(employee.can_manage) && !employee.archived_at;
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<EmployeeError | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    setText(mcpText(employee));
-    setError(null);
-  }, [open]); // 只在打开时同步，编辑中远端变了不覆盖
-  const save = async () => {
-    setError(null);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text || '{}');
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
-    } catch {
-      return setError({ text: t('settings.mcpInvalid'), raw: '' });
-    }
-    setBusy(true);
-    try {
-      onSaved(await employeeApi.update(employee.id, { mcp_config: parsed }));
-      onOpenChange(false);
-    } catch (e) {
-      setError(employeeError(t, e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Dialog.Root open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
-        <Dialog.Content
-          className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[88vh] w-[600px] max-w-[calc(100vw-32px)] flex-col"
-          style={WINDOW_NO_DRAG_STYLE}
-          aria-describedby={undefined}
-        >
-          <DialogHeader title={t('settings.mcp')} subtitle={t('settings.mcpHint')} />
-          <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-6 pb-5 pt-2">
-            <Textarea
-              value={text}
-              onChange={setText}
-              rows={14}
-              disabled={!editable}
-              className={cn(FIELD_CLASS, 'font-mono text-12')}
-              aria-label={t('settings.mcp')}
-            />
-            {editable && <SaveBar dirty={text !== mcpText(employee)} busy={busy} error={error} onSave={() => void save()} />}
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
   );
 }
 

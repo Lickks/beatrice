@@ -723,7 +723,7 @@ test(acc.case('D-345', '归档的数字员工：列表工作负载写「—」�
   assert.equal(await page.getByText('已归档：不能被分配或 @，历史记录保留。', { exact: true }).count(), 0, '恢复后横幅还在');
 });
 
-test(acc.case('D-344', '设置页签整页自动存，谁能用一起存；整段 MCP JSON 在「能力 → MCP」的「编辑 JSON」里'), async () => {
+test(acc.case('D-344', '设置页签整页自动存，谁能用一起存；MCP 在「能力 → MCP」按条用 JSON 添加'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const emp = await createEmployee(me.token, space.id);
@@ -746,17 +746,19 @@ test(acc.case('D-344', '设置页签整页自动存，谁能用一起存；整�
 
   await press(page.getByRole('tab', { name: '能力', exact: true }));
   await press(page.getByRole('tab', { name: 'MCP', exact: true }));
-  assert.equal(await page.getByRole('textbox', { name: 'MCP 配置', exact: true }).count(), 0, 'MCP 页上还直接摊着整段 JSON 输入框');
-  await press(page.getByRole('button', { name: '更多操作', exact: true }));
-  await press(page.getByRole('menuitem', { name: '以 JSON 编辑' }));
-  const mcp = page.getByRole('dialog', { name: 'MCP 配置' });
-  await mcp.getByRole('textbox', { name: 'MCP 配置', exact: true }).fill('{"mcpServers":{}}');
-  await press(mcp.getByRole('button', { name: '保存', exact: true }));
+  const mcpName = accName('mcp');
+  await press(page.getByRole('region', { name: 'MCP', exact: true }).getByRole('button', { name: '添加', exact: true }));
+  await press(page.getByRole('menuitem', { name: '新建 MCP Server' }));
+  const mcp = page.getByRole('dialog', { name: '添加 MCP Server' });
+  await mcp.getByLabel('名称', { exact: true }).fill(mcpName);
+  await press(mcp.getByRole('tab', { name: 'JSON', exact: true }));
+  await mcp.getByLabel('配置 JSON', { exact: true }).fill('{"command":"echo"}');
+  await press(mcp.getByRole('button', { name: '添加', exact: true }));
   await mcp.waitFor({ state: 'hidden' });
-  await waitFor(
-    async () => JSON.stringify((await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token })).mcp_config) === '{"mcpServers":{}}',
-    'MCP 配置没有保存到服务端',
-  );
+  await waitFor(async () => {
+    const doc = (await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token })).mcp_config ?? {};
+    return JSON.stringify(doc.mcpServers?.[mcpName] ?? doc[mcpName]) === '{"command":"echo"}';
+  }, '用 JSON 添加的 MCP 没有保存到服务端');
 });
 
 test(acc.case('D-2005', '详情顶部页签是概览 / 工作 / 能力 / 工位 / 设置，能力和设置各有左侧小导航，Skill / MCP 各是一个列表、不带说明'), async () => {
@@ -784,10 +786,8 @@ test(acc.case('D-2005', '详情顶部页签是概览 / 工作 / 能力 / 工位 
   await seen(page.getByRole('region', { name: 'MCP', exact: true }), '没有「MCP」列表');
   assert.equal(await page.getByRole('region', { name: /MCP Server|工位自带/ }).count(), 0, 'MCP 页还分成了几块');
   assert.equal(await page.getByText(/可能含令牌|分配给它后可以单独停用|只读；和上面同名/).count(), 0, 'MCP 页上还有说明');
-  assert.equal(await page.getByRole('textbox', { name: 'MCP 配置', exact: true }).count(), 0, 'MCP 页上还摊着整段 JSON 输入框');
-  await press(page.getByRole('button', { name: '更多操作', exact: true }));
-  await seen(page.getByRole('menuitem', { name: '以 JSON 编辑' }), '「⋯」里没有「以 JSON 编辑」');
-  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('region', { name: 'MCP', exact: true }).getByRole('button', { name: '更多操作', exact: true }).count(), 0,
+    'MCP 页上还有「⋯」整段 JSON 入口');
 
   await press(top.getByRole('tab', { name: '设置', exact: true }));
   assert.deepEqual(await names(sub), ['常规', '环境变量', 'SSH 主机', '改动记录'], '「设置」的小导航不对');

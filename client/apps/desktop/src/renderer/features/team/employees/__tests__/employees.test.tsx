@@ -547,7 +547,6 @@ describe('EmployeeDetailPage', () => {
     expect(screen.queryByRole('textbox', { name: 'form.instructions' })).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.mcp' }));
     expect(screen.getByText('settings.mcpRedacted')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'mcp.more' })).toBeNull();
   });
 
   it('env values are masked and saved as a map', async () => {
@@ -907,38 +906,6 @@ describe('EmployeeDetailPage · runs and actions', () => {
     fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Renamed' } });
     await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1), { timeout: 3000 });
     expect(api.patch.mock.calls[0][1]).not.toHaveProperty('allow_manage_employees');
-  });
-
-  it('the whole MCP JSON opens from 「能力 → MCP」 and saves on its own', async () => {
-    routes({
-      '/team/v1/employees/e1/skills': [],
-      '/team/v1/employees/e1/local-skills': [],
-      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
-      '/team/v1/employees/e1': emp({}),
-      '/team/v1/spaces/s1/runs': [],
-      '/team/v1/spaces/s1/members': MEMBERS,
-    });
-    api.patch.mockImplementation(async (_path: string, body: Partial<TeamEmployee>) => emp({ ...body }));
-    at('/team/s1/employees/e1');
-    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
-    expect(screen.queryByRole('textbox', { name: 'settings.mcp' })).toBeNull();
-    fireEvent.click(screen.getByRole('tab', { name: 'tabs.capabilities' }));
-    fireEvent.click(screen.getByRole('tab', { name: 'tabs.mcp' }));
-    expect(screen.queryByRole('textbox', { name: 'settings.mcp' })).toBeNull();
-    openMenu(screen.getByRole('button', { name: 'mcp.more' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'settings.mcpEditJson' }));
-    const card = await screen.findByRole('dialog');
-    const save = within(card).getByRole('button', { name: 'common.save' }) as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
-    const box = within(card).getByRole('textbox', { name: 'settings.mcp' });
-    fireEvent.change(box, { target: { value: '[1]' } });
-    fireEvent.click(save);
-    expect(await within(card).findByText('settings.mcpInvalid')).toBeTruthy();
-    expect(api.patch).not.toHaveBeenCalled();
-    fireEvent.change(box, { target: { value: '{"mcpServers":{}}' } });
-    fireEvent.click(save);
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/employees/e1', { mcp_config: { mcpServers: {} } }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('an archived employee says so under the header and restores from there', async () => {

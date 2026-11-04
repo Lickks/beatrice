@@ -236,14 +236,10 @@
     "manageEmployeesHint": "켜면 도구로 디지털 직원을 새로 만들고 복사할 수 있습니다(새 직원은 소유자 소속, 기본 비공개, 이 스위치는 꺼짐). 보관, 복원, 아바타 변경은 이 스위치와 무관합니다.",
     "manageEmployeesAdminOnly": "팀 스페이스의 owner / admin만 이 스위치를 바꿀 수 있습니다.",
     "concurrencyHint": "이 한도를 넘는 실행은 대기열에서 기다립니다(1–50).",
-    "mcp": "MCP 구성",
-    "mcpHint": "이 직원의 MCP 서버 전체를 JSON 문서 하나로 편집합니다(목록과 같은 데이터). 토큰이 포함될 수 있으며, 소유자와 팀 스페이스 owner / admin만 볼 수 있습니다.",
     "mcpRedacted": "구성됨(소유자와 팀 스페이스 owner / admin만 볼 수 있음).",
-    "mcpInvalid": "MCP 구성은 JSON 객체여야 합니다.",
     "nameTaken": "이름이 중복되었습니다. 바꾸면 자동 저장됩니다",
     "needName": "이름을 비울 수 없습니다. 입력하면 자동 저장됩니다",
-    "needModel": "모델을 선택하면 자동 저장됩니다",
-    "mcpEditJson": "JSON으로 편집"
+    "needModel": "모델을 선택하면 자동 저장됩니다"
   },
   "transfer": {
     "title": "{{name}} 소유권 이전",
@@ -515,7 +511,6 @@
     "fromSpace": "팀 스페이스",
     "selfInstalled": "직접 설치함",
     "overridden": "덮어씀",
-    "more": "더보기",
     "localFailed": "작업 공간에 직접 설치한 MCP를 읽지 못했습니다. 잠시 후 이 페이지를 다시 열어 주세요.",
     "localDisabled": "작업 공간에서 꺼짐",
     "addMenu": "추가"

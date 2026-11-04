@@ -236,14 +236,10 @@
     "manageEmployeesHint": "When on, it can create and copy digital employees with tools (the new employee belongs to its owner, starts private, and has this switch off). Archiving, restoring and changing avatars are not gated by this switch.",
     "manageEmployeesAdminOnly": "Only team space owners and admins can change this switch.",
     "concurrencyHint": "Runs beyond this limit wait in the queue (1–50).",
-    "mcp": "MCP configuration",
-    "mcpHint": "This employee’s own MCP servers as one JSON document (the same data as the list). May contain tokens; only the owner and team space owners/admins can see it.",
     "mcpRedacted": "Configured (visible to the owner and team space owners/admins only).",
-    "mcpInvalid": "MCP configuration must be a JSON object.",
     "nameTaken": "Name is taken; changes save once you pick another",
     "needName": "Name can't be empty; changes save automatically once it's filled in",
-    "needModel": "Pick a model; changes save automatically",
-    "mcpEditJson": "Edit as JSON"
+    "needModel": "Pick a model; changes save automatically"
   },
   "transfer": {
     "title": "Transfer {{name}}",
@@ -515,7 +511,6 @@
     "fromSpace": "Team space",
     "selfInstalled": "Installed by itself",
     "overridden": "Overridden",
-    "more": "More actions",
     "localFailed": "Couldn't read the MCP servers it installed in its workspace; open this page again later.",
     "localDisabled": "Turned off in its workspace",
     "addMenu": "Add"

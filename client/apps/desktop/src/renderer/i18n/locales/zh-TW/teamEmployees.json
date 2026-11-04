@@ -236,14 +236,10 @@
     "manageEmployeesHint": "開啟後，它可以用工具新建、複製數位員工（新員工歸它所屬的人、預設私有、開關關閉）。歸檔、恢復、改頭像不受這個開關限制。",
     "manageEmployeesAdminOnly": "只有團隊空間的 owner / admin 能改這個開關。",
     "concurrencyHint": "超出上限的運行排隊等待（1–50）。",
-    "mcp": "MCP 配置",
-    "mcpHint": "它自己的 MCP 的整段 JSON，和清單裡逐條改的是同一份。可能含令牌，只有擁有者和團隊空間 owner / admin 能看到。",
     "mcpRedacted": "已配置（仅所有者和團隊空間 owner / admin 可见）。",
-    "mcpInvalid": "MCP 配置必須是 JSON 對象。",
     "nameTaken": "名稱重複，改一下才會儲存",
     "needName": "名稱不能為空，填好後自動儲存",
-    "needModel": "選好模型後自動儲存",
-    "mcpEditJson": "以 JSON 編輯"
+    "needModel": "選好模型後自動儲存"
   },
   "transfer": {
     "title": "轉交 {{name}}",
@@ -514,7 +510,6 @@
     "fromSpace": "團隊空間",
     "selfInstalled": "它自己裝的",
     "overridden": "已被覆蓋",
-    "more": "更多操作",
     "localFailed": "沒讀到它在工位裡自己裝的 MCP，稍後再打開這一頁。",
     "localDisabled": "已在工位裡關閉",
     "addMenu": "新增"
