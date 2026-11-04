@@ -1,6 +1,7 @@
 // Team · 新建团队空间（一页建空间 + 启用 Amadeus，照 Multica 新建工作区）：
-// D-2007 空白空间，Amadeus 选 Codex、换一档思考强度 → 创建后进 Amadeus 的对话；D-2008 从模板创建、关掉 Amadeus → 模板装上、进任务页、没有 Amadeus；
-// D-2009 取消 → 回到进来前的页面、什么都没建。
+// D-2007 起点选空白空间，Amadeus 选 Codex、换一档思考强度 → 创建后进 Amadeus 的对话；
+// D-2008 起点选模板、关掉 Amadeus → 仍要选一套引擎模型，模板装上、进任务页、没有 Amadeus；
+// D-2009 取消、左上角返回 → 回到进来前的页面、什么都没建。
 // 用的是已有团队空间的 marcus。模板、来源空间经控制面 /team/v1 对外接口准备；流程里建的空间按 acc- 名称找回，
 // 收尾先记下空间里的数字员工（含 Amadeus 和模板装出来的），删空间，再删它们的 AI 账号和节点数据；模板撤回。
 import assert from 'node:assert/strict';
@@ -87,10 +88,13 @@ async function until(pred, label, timeoutMs = 15_000) {
   assert.fail(label);
 }
 
-const amadeus = () => flow().getByRole('region', { name: '团队助手 Amadeus', exact: true });
-const amadeusSwitch = () => amadeus().getByRole('switch', { name: '启用 Amadeus', exact: true });
+/** 「数字员工」区：Amadeus 开关 + Amadeus 和模板员工共用的一套引擎、模型、思考强度 */
+const employees = () => flow().getByRole('region', { name: '数字员工', exact: true });
+const amadeusSwitch = () => employees().getByRole('switch', { name: '启用 Amadeus', exact: true });
+const start = (name) => flow().getByRole('radiogroup', { name: '从哪开始', exact: true }).getByRole('radio', { name, exact: true });
+const createButton = () => flow().getByRole('button', { name: '创建', exact: true });
 
-/** 从左上角切换器点「新建团队空间」，到整页的新建页：一页填完，不分步骤，Amadeus 默认开着 */
+/** 从左上角切换器点「新建团队空间」，到整页的新建页：一页填完，不分步骤，Amadeus 默认开着，「创建」不用滚动就看得到 */
 async function openFlow(from) {
   await go(page, from);
   await press(page.getByRole('button', { name: '切换模式', exact: true }));
@@ -99,23 +103,27 @@ async function openFlow(from) {
   assert.equal(await page.getByRole('dialog').count(), 0, '还在弹建空间的窗口');
   assert.equal(await flow().getByText(/第 \d 步/).count(), 0, '新建页还分步骤');
   assert.equal(await amadeusSwitch().getAttribute('aria-checked'), 'true', '「启用 Amadeus」默认没开');
+  await seen(flow().getByRole('button', { name: '返回', exact: true }), '新建页左上角没有「返回」');
+  const box = await createButton().boundingBox();
+  const viewport = await page.evaluate(() => window.innerHeight);
+  assert.ok(box && box.y >= 0 && box.y + box.height <= viewport, '「创建」不在一屏里，要滚动才看得到');
 }
 
 test(acc.case('D-2007', '已有空间的账号新建空白团队空间，Amadeus 选 Codex、换一档思考强度 → 创建后进 Amadeus 的对话，服务端用的就是选的'), async () => {
   const name = accName('team');
   await openFlow('#/cc-agent');
-  assert.equal(await flow().getByRole('tab', { name: '空白空间', exact: true }).getAttribute('aria-selected'), 'true', '默认不是「空白空间」');
+  assert.equal(await start('空白空间').getAttribute('aria-checked'), 'true', '起点默认不是「空白空间」');
   await flow().getByLabel('名称', { exact: true }).fill(name);
 
-  await press(amadeus().getByRole('radio', { name: 'Codex', exact: true }));
-  const model = amadeus().getByRole('button', { name: /^模型[:：]/ });
-  const effort = amadeus().getByRole('radiogroup', { name: '思考强度', exact: true });
+  await press(employees().getByRole('radio', { name: 'Codex', exact: true }));
+  const model = employees().getByRole('button', { name: /^模型[:：]/ });
+  const effort = employees().getByRole('radiogroup', { name: '思考强度', exact: true });
   await seen(effort, '换成 Codex 后没有思考强度（模型目录没取到）', 15_000);
   assert.ok(await model.isEnabled(), '模型选择点不了');
   const other = effort.locator('[role="radio"][aria-checked="false"]').first();
   assert.ok(await other.count(), '这个模型只有一档思考强度，换不了');
   await press(other);
-  await press(flow().getByRole('button', { name: '创建', exact: true }));
+  await press(createButton());
   const space = await spaceNamed(name);
 
   const chatHash = await until(async () => {
@@ -136,7 +144,7 @@ test(acc.case('D-2007', '已有空间的账号新建空白团队空间，Amadeus
   assert.ok((await api('GET', '/team/v1/me')).onboarded_at, '走完流程服务端没记 onboarded_at');
 });
 
-test(acc.case('D-2008', '「从模板创建」页签选 acc- 模板、关掉「启用 Amadeus」建空间 → 模板里的员工装进新空间，进任务页，没有 Amadeus'), async () => {
+test(acc.case('D-2008', '起点选 acc- 模板、关掉「启用 Amadeus」建空间 → 仍要选一套引擎模型，模板里的员工装进新空间，进任务页，没有 Amadeus'), async () => {
   const source = await createSpace();
   const emp = await api('POST', `/team/v1/spaces/${source.id}/employees`, {
     body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
@@ -151,17 +159,19 @@ test(acc.case('D-2008', '「从模板创建」页签选 acc- 模板、关掉「�
   const name = accName('team');
 
   await openFlow('#/cc-agent');
-  await press(flow().getByRole('tab', { name: '从模板创建', exact: true }));
+  const card = start(tpl.name);
+  await seen(card, '「从哪开始」里没有这个模板', 15_000);
+  await press(card);
+  assert.equal(await card.getAttribute('aria-checked'), 'true', '点了模板卡片没选中');
+  assert.equal(await start('空白空间').getAttribute('aria-checked'), 'false', '选了模板，「空白空间」还选着');
   await flow().getByLabel('名称', { exact: true }).fill(name);
-  const card = flow().getByRole('group', { name: tpl.name, exact: true });
-  await seen(card, '模板页签里没有这个模板', 15_000);
-  await press(card.getByRole('button', { name: '选这个', exact: true }));
-  await seen(card.getByRole('button', { name: '已选', exact: true }), '点「选这个」后没变成「已选」');
-  const templateRuntime = flow().getByRole('region', { name: '模板里的数字员工', exact: true });
-  await seen(templateRuntime.getByRole('radiogroup', { name: '思考强度', exact: true }), '模板员工的运行设置没取到模型', 15_000);
   await press(amadeusSwitch());
   assert.equal(await amadeusSwitch().getAttribute('aria-checked'), 'false', '「启用 Amadeus」没关掉');
-  await press(flow().getByRole('button', { name: '创建', exact: true }));
+  // 关掉 Amadeus 后模板员工仍要一套引擎模型，页上只有这一套
+  const effort = employees().getByRole('radiogroup', { name: '思考强度', exact: true });
+  await seen(effort, '关掉 Amadeus 后没有给模板员工选的引擎模型（或模型目录没取到）', 15_000);
+  assert.equal(await flow().getByRole('radiogroup', { name: '思考强度', exact: true }).count(), 1, '页上不止一套引擎模型');
+  await press(createButton());
   const space = await spaceNamed(name);
   await until(async () => (await hash()) === `#/team/${space.id}/issues`, '关掉 Amadeus 创建后没进新空间的任务页', 30_000);
 
@@ -170,7 +180,7 @@ test(acc.case('D-2008', '「从模板创建」页签选 acc- 模板、关掉「�
   assert.ok(!emps.some((e) => e.system_key === 'beatrice'), '关掉了还建了 Amadeus');
 });
 
-test(acc.case('D-2009', '新建团队空间页点「取消」→ 回到进来前的页面，没有建出空间'), async () => {
+test(acc.case('D-2009', '新建团队空间页点「取消」或左上角「返回」→ 回到进来前的页面，没有建出空间'), async () => {
   const space = await createSpace();
   const from = `#/team/${space.id}/projects`;
   const name = accName('team');
@@ -178,5 +188,9 @@ test(acc.case('D-2009', '新建团队空间页点「取消」→ 回到进来前
   await flow().getByLabel('名称', { exact: true }).fill(name);
   await press(flow().getByRole('button', { name: '取消', exact: true }));
   await until(async () => (await hash()) === from, '取消后没回到进来前的页面');
+  await openFlow(from);
+  await flow().getByLabel('名称', { exact: true }).fill(name);
+  await press(flow().getByRole('button', { name: '返回', exact: true }));
+  await until(async () => (await hash()) === from, '点「返回」后没回到进来前的页面');
   assert.equal(await spaceNamed(name, false), null, '取消了还建出了团队空间');
 });
