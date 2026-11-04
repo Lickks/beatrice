@@ -2496,7 +2496,6 @@ function renderWorkGroupChild(
     /** 旧端缺省 owner 字段时才启用兼容兜底。 */
     continuationInFlightProjectionCapability: ContinuationInFlightProjectionCapability;
     conversation?: ConversationStreamContract;
-    conversationMessages?: readonly ChatMessage[];
     localFileRefs: readonly KnownLocalFileRef[];
     singleResultMap: Map<string, string>;
     assistantsWithFollowingUserBoundary: ReadonlySet<string>;
@@ -2584,7 +2583,6 @@ export const WorkGroupRenderItemView = memo(function WorkGroupRenderItemView({
 });
 
 export interface MessageStreamItemContext extends WorkGroupRenderContext {
-  conversationMessages?: readonly ChatMessage[];
   conversation?: ConversationStreamContract;
   shareSelectionActive?: boolean;
   highlightMessageClientId?: string | null;
@@ -2677,8 +2675,6 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
                     }
 
                     if (item.type === 'agent_task') {
-                      const owner = item.toolCall?.toolUseId ?? item.update?.parentToolUseId;
-                      const childMessages = owner ? context.conversationMessages?.filter((message) => message.parentToolUseId === owner) ?? [] : [];
                       return (
                         <AgentTaskCard
                           key={item.key}
@@ -2688,10 +2684,6 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
                           result={item.result}
                           persistedStatus={item.persistedStatus}
                           durableStatus={item.durableStatus}
-                          conversation={conversation || childMessages.length > 0 ? {
-                            hasDetails: childMessages.length > 0 || Boolean(item.result),
-                            children: <SubagentMessageBody messages={childMessages} result={item.result} context={context} />,
-                          } : undefined}
                           {...(!conversation && sessionId ? { sessionId } : {})}
                           subagentModel={
                             item.toolCall?.toolUseId
@@ -2848,27 +2840,6 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
                         />
                       </div>
                     );
-}
-
-function SubagentMessageBody({ messages, result, context }: { messages: ChatMessage[]; result?: string; context: MessageStreamItemContext }) {
-  const built = useMemo(() => buildRenderItems(messages.map((message) => ({ ...message, parentToolUseId: undefined }))), [messages]);
-  // Delivered child media belongs to the parent turn's single artifact region.
-  const items = useMemo(() => groupWorkRuns(built.items.filter((item) => item.type !== 'tool_media'), context.isSessionStreaming), [built, context.isSessionStreaming]);
-  const childContext: MessageStreamItemContext = {
-    ...context,
-    sessionId: undefined,
-    sessionTitle: undefined,
-    singleResultMap: built.singleResultMap,
-    firstUserMessageClientId: null,
-    lastUserMessageClientId: null,
-    lastUserInputClientId: null,
-    continuationTurnClientId: null,
-    turnFinalAssistantClientIds: new Set(),
-    assistantsWithFollowingUserBoundary: new Set(),
-    userTurnUsageDetailsByAssistantId: new Map(),
-    conversation: context.conversation,
-  };
-  return <>{items.map((item) => <MessageStreamItem key={item.key} item={item} context={childContext} />)}{result ? context.conversation?.toolPresentation.renderContent(result) ?? <div className="whitespace-pre-wrap text-13">{result}</div> : null}</>;
 }
 
 function deriveMessageStreamMetadata(messages: ChatMessage[], hasMoreMessages = false) {
@@ -6146,7 +6117,7 @@ function CompleteMessageStream({
                         style={{ height: messageViewport.placeholderHeight(item.key), flexShrink: 0 }} />;
                     }
                     return <MessageStreamItem key={item.key} item={item} context={{
-                      ...workGroupRenderContext, conversationMessages: messages, shareSelectionActive, highlightMessageClientId,
+                      ...workGroupRenderContext, shareSelectionActive, highlightMessageClientId,
                       lastMessageClientId, latestInlinePlanBelongsToActiveTurn, latestInlinePlanKey,
                       onOpenForkOrigin, ghostCardSnapshot,
                     }} />;

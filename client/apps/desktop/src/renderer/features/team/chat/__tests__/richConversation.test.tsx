@@ -115,13 +115,11 @@ describe('Team shared rich stream', () => {
     expect(read).toHaveBeenCalledWith({ chatId: 'chat', path: '/tmp/generated.png' });
   });
 
-  it('keeps subagent prose available under its native task card rather than dropping internal messages', () => {
+  it('does not expand the subagent card inline; child prose stays in the subagents panel', () => {
     const view = show([{ clientId: 'agent', role: 'tool_use', content: '', toolName: 'Agent', toolUseId: 'toolu_task', toolInput: { description: 'Inspect module' } }, { clientId: 'child', role: 'assistant', content: 'Detailed child finding', parentToolUseId: 'toolu_task' }]);
-    const summary = view.container.querySelector('summary');
-    expect(summary).toBeTruthy();
-    fireEvent.click(summary!);
-    expect(screen.getAllByText('Detailed child finding')).toHaveLength(1);
-    expect(summary!.parentElement?.textContent).toContain('Detailed child finding');
+    expect(view.container.querySelector('details')).toBeNull();
+    expect(view.container.querySelector('summary')).toBeNull();
+    expect(screen.queryByText('Detailed child finding')).toBeNull();
   });
 });
 
@@ -181,8 +179,8 @@ describe('production Solo and Team viewport parity', () => {
       expect(node.textContent).not.toContain('must not become prose');
       expect(node.textContent).toContain('src/parity.ts');
       expect(node.querySelectorAll('[data-agent-task-status]')).toHaveLength(1);
-      expect(node.querySelector('details')?.textContent).toContain('Detailed child finding');
-      expect([...node.querySelectorAll('[data-message-client-id]')].filter((entry) => entry.textContent === 'Detailed child finding')).toHaveLength(1);
+      expect(node.querySelector('details')).toBeNull();
+      expect(node.textContent).not.toContain('Detailed child finding');
       expect(node.querySelectorAll('section')).toHaveLength(1);
     }
     expect(io.solo).not.toHaveBeenCalled();
@@ -197,7 +195,7 @@ describe('production Solo and Team viewport parity', () => {
     expect(io.solo).not.toHaveBeenCalled();
   });
 
-  it('mounts Team work/tools/media, compact, task children and review actions without Solo IO', async () => {
+  it('mounts Team work/tools/media, compact and review actions without Solo IO; task children stay out of the card', async () => {
     const openReview = vi.fn();
     const messages: ChatMessage[] = [
       { clientId: 'user', role: 'user', content: 'Inspect source' },
@@ -213,29 +211,21 @@ describe('production Solo and Team viewport parity', () => {
       if (!closed) break;
       fireEvent.click(closed);
     }
-    const childDetails = view.container.querySelector('details');
-    const childSummary = childDetails?.querySelector('summary');
-    expect(childSummary).toBeTruthy();
-    fireEvent.click(childSummary!);
+    expect(view.container.querySelector('details')).toBeNull();
     const readButton = view.container.querySelector<HTMLButtonElement>('[data-message-client-id="read"] button');
     expect(readButton).toBeTruthy();
     fireEvent.click(readButton!);
     await waitFor(() => expect(io.read).toHaveBeenCalledWith({ chatId: 'chat', path: '/repo/step.png' }));
     expect(view.container.querySelector('img')?.getAttribute('src')).toContain('data:image/png;base64,');
     expect(view.container.textContent).not.toContain('not prose');
-    // The real streaming body splits words into spans; assert the complete readable paragraph once.
-    const childParagraphs = [...view.container.querySelectorAll('details [data-role="assistant"] p')]
-      .filter((paragraph) => paragraph.textContent === 'Detailed child finding');
-    expect(childParagraphs).toHaveLength(1);
-    expect(childParagraphs[0].querySelectorAll('.stream-word')).toHaveLength(3);
-    expect(childParagraphs[0].textContent).toBe('Detailed child finding');
+    expect(view.container.textContent).not.toContain('Detailed child finding');
     fireEvent.click(screen.getByRole('button', { name: 'chat.turnChanges.review' }));
     expect(openReview).toHaveBeenCalledWith(changeSet, undefined);
     fireEvent.contextMenu(screen.getByRole('button', { name: /src\/parity.ts/ }));
     expect(io.solo).not.toHaveBeenCalled();
   });
 
-  it.each(['cc', 'codex'] as const)('keeps child delivered media in the parent artifact region and child user actions read-only (%s)', async (agentKind) => {
+  it.each(['cc', 'codex'] as const)('keeps child delivered media in the parent artifact region and child messages out of the card (%s)', async (agentKind) => {
     const child = nativeTaskMessages(agentKind);
     const owner = agentKind === 'cc' ? 'toolu_task' : 'spawn';
     const url = teamProcessMediaUrl('chat', '/repo/child-generated.png');
@@ -256,20 +246,15 @@ describe('production Solo and Team viewport parity', () => {
       const teamDisplay = conversation ? { ...conversation, toolPresentation: { ...conversation.toolPresentation, renderMedia: (src: string) => <img src={src} alt="" /> } } : undefined;
       const html = renderToStaticMarkup(wrap(<MessageStream {...props} conversation={teamDisplay} />));
       const node = document.createElement('div'); node.innerHTML = html;
-      for (const details of node.querySelectorAll('details')) details.open = true;
       expect(node.querySelectorAll('img')).toHaveLength(1);
-      expect(node.querySelector('details img')).toBeNull();
-      expect(node.querySelector('details')?.textContent).toContain('Internal child instruction');
-      expect(node.querySelector('details [data-user-session]')).toBeNull();
+      expect(node.querySelector('details')).toBeNull();
+      expect(node.textContent).not.toContain('Internal child instruction');
       expect(io.solo).not.toHaveBeenCalled();
     }
     const view = render(<MessageStream {...props} conversation={display} />);
-    const details = view.container.querySelector('details')!;
-    expect(details).toBeTruthy();
-    fireEvent.click(details.querySelector('summary')!);
     await waitFor(() => expect(view.container.querySelectorAll('img')).toHaveLength(1));
-    expect(details.querySelector('img')).toBeNull();
-    expect(details.textContent).toContain('Internal child instruction');
+    expect(view.container.querySelector('details')).toBeNull();
+    expect(view.container.textContent).not.toContain('Internal child instruction');
     expect(io.solo).not.toHaveBeenCalled();
   });
 

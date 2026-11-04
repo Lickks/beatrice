@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
-import { type ReactNode, Fragment, useEffect, useMemo, useCallback, useState } from 'react';
+import { Fragment, useEffect, useMemo, useCallback, useState } from 'react';
 import {
   AlertCircle,
   Bot,
@@ -53,7 +53,6 @@ const EFFORT_BADGE_LEVELS = new Set<string>(['minimal', ...CODEX_SUBAGENT_EFFORT
 
 interface AgentTaskCardProps {
   renderItemKey?: string;
-  conversation?: { children: ReactNode; hasDetails: boolean };
   toolCall?: ChatMessage;
   update?: AgentTaskUpdate;
   result?: string;
@@ -156,7 +155,6 @@ export function AgentTaskCard({
   durableStatus,
   subagentModel,
   sessionId,
-  conversation,
 }: AgentTaskCardProps) {
   const { t } = useTranslation();
   // subagent-model-chip: 子代理模型 —— 实时态优先 update.model(progress 事件
@@ -311,8 +309,12 @@ export function AgentTaskCard({
       .finally(() => setStopping(false));
   }, [sessionId, update?.taskId]);
 
-  // 头部打开宿主提供的任务面板；原生回放子消息由共享消息流在卡内呈现。
-  // 内嵌宿主没有对应会话右栏时，头部保持纯展示。
+  // 整卡 = 右栏入口:workflow / 后台命令卡打开「后台任务」面板,子 Agent 卡打开子代理页,
+  // 都定位到本次运行。卡片本身不再就地展开 —— 详情只在右栏看。
+  //
+  // panelReachable:内嵌宿主(协同 worker 面板 / workdir-browse 窄 rail / Orca
+  // split)里右栏显示的是别的会话(或压根没在场),往本会话 bucket 写 tab 用户看
+  // 不到 —— 那里卡片只展示、不可点,不做「点了没反应」的假入口。
   const bashTaskId = update?.taskId ?? (isBash ? extractBashTaskLaunch(result).taskId : undefined);
   // 子 Agent 卡的 focusRunId 接受任一稳定别名:实时态用 taskId,历史重载回退
   // toolUseId(两者都在别名索引里)。
@@ -494,7 +496,6 @@ export function AgentTaskCard({
           </button>
         )}
         </div>
-        {conversation?.hasDetails && <details className="mt-2 pl-4"><summary className="cursor-pointer text-13 text-[var(--text-secondary)]">{update?.description ?? toolCall?.toolName}</summary><div className="flex flex-col gap-2 pt-2">{conversation.children}</div></details>}
       </div>
     </div>
   );
