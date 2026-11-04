@@ -123,13 +123,20 @@ export function TeamPage({
     ro.observe(el);
     return () => ro.disconnect();
   }, [aside]);
-  const [hidden, setHidden] = useState(() => {
+  const readHidden = (key: string | undefined) => {
     try {
-      return Boolean(asideCollapseKey) && localStorage.getItem(asideCollapseKey!) === '1';
+      return Boolean(key) && localStorage.getItem(key!) === '1';
     } catch {
       return false;
     }
-  });
+  };
+  const [hidden, setHidden] = useState(() => readHidden(asideCollapseKey));
+  // 页面先以加载态挂上（还没给 asideCollapseKey），数据到了才给 key：key 变了就重读一次存的开合
+  const [hiddenKey, setHiddenKey] = useState(asideCollapseKey);
+  if (hiddenKey !== asideCollapseKey) {
+    setHiddenKey(asideCollapseKey);
+    setHidden(readHidden(asideCollapseKey));
+  }
   const fits = Boolean(aside) && pageWidth >= asideMinPage;
   const docked = fits && !hidden;
   // 开合过渡：外层 transition-[width] 只在开关那一下的 320ms 内挂上（拖宽、改窗口大小要跟手，不能带过渡）；

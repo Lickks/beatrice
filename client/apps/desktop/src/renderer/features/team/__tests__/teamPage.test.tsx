@@ -88,6 +88,15 @@ describe('TeamPage 手动收起属性栏', () => {
     render(<TeamPage title="t" asideCollapseKey="acc.aside" aside={<div>props</div>}>body</TeamPage>);
     expect(screen.queryByText('props')).toBeNull();
   });
+
+  it('先以加载态挂上、数据到了才给 asideCollapseKey：照样按存的收起', () => {
+    observeWidth(1400);
+    localStorage.setItem('acc.aside', '1');
+    const { rerender } = render(<TeamPage title="t">loading</TeamPage>);
+    rerender(<TeamPage title="t" asideCollapseKey="acc.aside" aside={<div>props</div>}>body</TeamPage>);
+    expect(screen.queryByText('props')).toBeNull();
+    expect(screen.getByRole('button', { name: 'settings.properties' }).getAttribute('aria-pressed')).toBe('false');
+  });
 });
 
 describe('TeamPage 属性栏红点与打开请求', () => {
