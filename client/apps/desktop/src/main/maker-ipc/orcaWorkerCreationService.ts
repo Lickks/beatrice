@@ -7,6 +7,7 @@ import type { AuthStrategy } from '@cindy/model-providers';
 import { isCredentialModeSwitchBusyError } from '../maker-host/codex-credential-switch.js';
 import { isSubscriptionDirectModel } from '../../shared/subscriptionModels.js';
 import { isAwbBackedSession } from '../../shared/awbProfile.js';
+import { AWB_PROVIDER_ID } from '../../shared/awbRemoteCatalog.js';
 import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
 import type { DispatchWorkerTaskResult, OrcaWorkerEffort, OrcaWorkerStatus } from './orcaTeamService.js';
 import type { MakerSessionCreateOpts } from './sessionRequest.js';
@@ -1049,7 +1050,9 @@ export function createOrcaWorkerCreationService(deps: OrcaWorkerCreationDeps): O
       ok: true,
       config: {
         model,
-        providerId: null,
+        // 与 Lead 等所有 AWB 会话同一来源:null 会被 Codex 当成另一种凭证形态,
+        // 要求重启共享进程,而 Lead 正在跑 create_worker,于是必然 BUSY。
+        providerId: AWB_PROVIDER_ID,
         effort: params.effort ?? (sameAgent && model === lead.model ? lead.effort : null),
         fastMode: params.fast ?? (sameAgent ? lead.fastMode : false),
       },

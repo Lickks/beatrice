@@ -2553,14 +2553,14 @@ describe('AWB-backed lead in product mode', () => {
 
     const result = await service.createWorker({ leadSessionId: 'lead-1', role: 'developer', label: 'impl', agent: 'codex' });
 
-    expect(result).toMatchObject({ ok: true, resolved: { agent: 'codex', model: 'gpt-6-sol', providerId: null } });
+    expect(result).toMatchObject({ ok: true, resolved: { agent: 'codex', model: 'gpt-6-sol', providerId: 'awb-server' } });
     expect(deps.getProviderRoutingContext).not.toHaveBeenCalled();
     expect(deps.buildCreateOptsWithStderr).toHaveBeenCalledWith(expect.objectContaining({
       agentKind: 'codex',
       workingDir,
       remoteHostId: 'awb',
       model: 'gpt-6-sol',
-      providerId: null,
+      providerId: 'awb-server',
       orcaRole: 'worker',
     }));
   });
@@ -2578,7 +2578,7 @@ describe('AWB-backed lead in product mode', () => {
       getAwbCatalogModelIds: vi.fn(async () => [model]),
       getProviderRoutingContext: noLocalProviders(),
     });
-    expect(await service.createWorker({ leadSessionId: 'lead-1', role: 'reviewer', label: 'memory', useCreationPrefs: true })).toMatchObject({ ok: true, defaults: { source: 'memory' }, resolved: { agent, model, effort: 'low', fastMode: true, providerId: null } });
+    expect(await service.createWorker({ leadSessionId: 'lead-1', role: 'reviewer', label: 'memory', useCreationPrefs: true })).toMatchObject({ ok: true, defaults: { source: 'memory' }, resolved: { agent, model, effort: 'low', fastMode: true, providerId: 'awb-server' } });
     expect(deps.getProviderRoutingContext).not.toHaveBeenCalled();
   });
 
