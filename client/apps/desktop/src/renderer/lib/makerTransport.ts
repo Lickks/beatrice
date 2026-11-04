@@ -776,7 +776,9 @@ function remoteOrcaWorkflows(deviceId: string): RoutableOrcaWorkflows {
  * 作 ctx(reseed 后 worker sessionId 已注册到被控端 deviceId)。
  */
 export function orcaWorkflowsFor(contextSessionId: string): RoutableOrcaWorkflows {
-  const deviceId = getSessionDeviceId(contextSessionId);
+  // 与订阅、投影同用粘滞归属:relay 瞬断清空 remoteProjectsStore 时,远程 Lead 的
+  // 动作不能落到本机库(会误报 WORKER_NOT_FOUND)。
+  const deviceId = getStickySessionDeviceId(contextSessionId);
   return deviceId ? remoteOrcaWorkflows(deviceId) : window.electronAPI.localDb.orcaWorkflows;
 }
 

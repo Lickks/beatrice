@@ -103,6 +103,18 @@ describe('orcaWorkflowsFor 路由', () => {
     });
   });
 
+  it('relay 瞬断清空远程会话列表时，远程 Lead 的动作仍走原设备，不落本机库', async () => {
+    const { invoke, orcaSpies } = stubElectron();
+    const { orcaWorkflowsFor } = await import('@/lib/makerTransport');
+    const { remoteProjectsStore } = await import('@/features/device-link/remoteProjectsStore');
+    remoteProjectsStore.setDeviceSessions('dev-blip', 'Mac', [sess('blip-lead')]);
+    orcaWorkflowsFor('blip-lead');
+    remoteProjectsStore.setDeviceSessions('dev-blip', 'Mac', []);
+    await orcaWorkflowsFor('blip-lead').listWorkersByLead('blip-lead');
+    expect(invoke).toHaveBeenCalledWith('dev-blip', 'local-db:orca-workflows:list-workers-by-lead', ['blip-lead']);
+    expect(orcaSpies.listWorkersByLead).not.toHaveBeenCalled();
+  });
+
   it('getByWorkerSession 按 worker session 的 deviceId 路由', async () => {
     const { invoke } = stubElectron();
     const { orcaWorkflowsFor } = await import('@/lib/makerTransport');

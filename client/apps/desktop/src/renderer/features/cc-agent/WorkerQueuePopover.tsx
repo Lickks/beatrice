@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Edit3, ListOrdered, Trash2, Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@/lib/toast';
@@ -29,19 +29,30 @@ export function WorkerQueuePopover({
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // 切换 Worker 后晚到的旧响应不能覆盖新列表:只认最后一次请求。
+  const requestSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++requestSeq.current;
     const result = await orcaWorkflowsFor(leadSessionId).listWorkerQueuedMessages({
       leadSessionId,
       ...(workerRef ? { workerRef } : {}),
     }) as { ok?: boolean; messages?: QueueMessage[]; message?: string };
+    if (seq !== requestSeq.current) return;
     if (!result?.ok) throw new Error(result?.message ?? '读取排队消息失败');
     setMessages(result.messages ?? []);
   }, [leadSessionId, workerRef]);
+  const reload = useCallback(() => {
+    void load().catch((error) => toast.error(error instanceof Error ? error.message : String(error)));
+  }, [load]);
 
   useEffect(() => {
-    if (!open) return;
-    void load().catch((error) => toast.error(error instanceof Error ? error.message : String(error)));
-  }, [load, open]);
+    setMessages([]);
+    setEditing(null);
+  }, [leadSessionId, workerRef]);
+
+  useEffect(() => {
+    if (open) reload();
+  }, [reload, open]);
 
   const run = useCallback(async (action: () => Promise<unknown>) => {
     if (busy) return false;
@@ -86,7 +97,7 @@ export function WorkerQueuePopover({
         <div className="absolute right-0 top-7 z-50 w-[min(420px,calc(100vw-32px))] rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-2 shadow-[var(--shadow-menu)]">
           <div className="mb-1 flex items-center justify-between px-2 py-1 text-12 font-medium text-[var(--text-primary)]">
             <span>{t('orca.queue.title', { defaultValue: '排队消息' })}</span>
-            <button type="button" className="text-11 text-[var(--text-tertiary)]" onClick={() => void load()}>
+            <button type="button" className="text-11 text-[var(--text-tertiary)]" onClick={reload}>
               {t('common.refresh')}
             </button>
           </div>

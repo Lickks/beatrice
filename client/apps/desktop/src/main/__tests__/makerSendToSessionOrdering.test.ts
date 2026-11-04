@@ -634,6 +634,11 @@ describe('sendToSession ordering', () => {
     );
 
     expect(resumeBranch).toContain('const extraDirs = await readSessionExtraDirsFromDb(target.sessionId);');
+    // AWB / SSH Worker 冷恢复:来源补成 awb-server(与 Lead 同,Codex 不误判切凭证),
+    // resume id 回 Server 取(本地可能只有 awb: 绑定串)。
+    expect(resumeBranch).toContain('isAwbBackedSession(row.workingDir, row.remoteHostId) ? AWB_PROVIDER_ID : null');
+    expect(resumeBranch).toContain('resolveAwbCodexResumeId(target.sessionId, awbWorkdir, row.sdkSessionId)');
+    expect(resumeBranch).toContain('resolveAwbClaudeResumeId(target.sessionId, awbWorkdir, row.sdkSessionId)');
     expect(resumeBranch).toContain('permissionMode: permissionModeOrAsk(row.permissionMode),');
     expect(resumeBranch).toContain('...(extraDirs.length > 0 ? { extraDirs } : {}),');
     expectOrder(resumeBranch, 'const extraDirs = await readSessionExtraDirsFromDb(target.sessionId);', 'const opts = buildCreateOptsWithStderr({');

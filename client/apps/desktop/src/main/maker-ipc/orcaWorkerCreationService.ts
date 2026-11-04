@@ -324,6 +324,30 @@ const ORCA_WORKER_LABEL_MAX_LENGTH = 32;
 const ORCA_WORKER_LABEL_PATTERN = /^[a-z0-9_-]+$/i;
 
 /** worker label 是 switch_focus 的稳定定位键，所有创建入口都走同一组 slug 约束。 */
+/**
+ * maker:worker:update-identity 的 role / label 局部更新:编辑弹窗只发改动的字段(D-1946),
+ * 各自可省略、至少给一个;label 传 null 表示清除。
+ */
+export function parseWorkerIdentityPatch(
+  b: Record<string, unknown>,
+): { ok: true; patch: { role?: string; label?: string | null } } | { ok: false; message: string } {
+  if (b.role === undefined && b.label === undefined) return { ok: false, message: 'role or label required' };
+  const patch: { role?: string; label?: string | null } = {};
+  if (b.role !== undefined) {
+    const role = typeof b.role === 'string' ? b.role.trim() : '';
+    if (role.length < 1 || role.length > 32) return { ok: false, message: 'role must be 1-32 chars' };
+    patch.role = role;
+  }
+  if (b.label !== undefined) {
+    const label = b.label === null ? null : typeof b.label === 'string' ? b.label.trim().toLowerCase() : undefined;
+    if (label === undefined || (label !== null && !normalizeOrcaWorkerLabel(label).ok)) {
+      return { ok: false, message: 'label must be null or a valid worker label' };
+    }
+    patch.label = label;
+  }
+  return { ok: true, patch };
+}
+
 export function normalizeOrcaWorkerLabel(value: string): { ok: true; value: string } | { ok: false; message: string } {
   const label = normalizeRequiredText(value, 'label');
   if (!label.ok) return label;

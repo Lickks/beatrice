@@ -93,22 +93,8 @@ export interface OrcaMcpDeps {
       reused?: boolean;
     }, 'USER_CANCELLED' | 'CONFIRM_TIMEOUT'>
   >;
-  /** 在 workflow 内创建新 worker session。 */
-  createWorker: (params: {
-    leadSessionId: string;
-    role: string;
-    agent: ControlWorkerAgent;
-    model?: string;
-    effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
-    fast?: boolean;
-    label: string;
-    initialTask?: string;
-  }) => Promise<
-    ControlResult<
-      { workerId: string; workerSessionId: string; softLimitExceeded?: boolean; dispatched?: boolean; dispatchOutcome?: import('../lizi_xdtHelperMcpServer.js').ControlDispatchOutcome; queuedMessageId?: string },
-      'INVALID_PARAMS' | 'NOT_FOUND' | 'WORKER_LIMIT_HARD_EXCEEDED' | 'DUPLICATE_LABEL' | 'WORKER_CREATION_IN_PROGRESS' | 'BUDGET_MODEL_REQUIRES_API_MODE' | 'NO_PROVIDER_FOR_AGENT' | 'PROVIDER_ROUTE_UNAVAILABLE'
-    >
-  >;
+  /** 在 workflow 内创建新 worker session(agent 可省略,由创建服务按记忆/模型推断)。 */
+  createWorker: import('../xdt-helper/create_worker.js').CreateWorkerDeps['createWorker'];
   /** 列出当前 workflow 所有 worker。 */
   listWorkers: (params: { leadSessionId: string }) => Promise<
     ControlResult<{ workers: WorkerSummary[] }>

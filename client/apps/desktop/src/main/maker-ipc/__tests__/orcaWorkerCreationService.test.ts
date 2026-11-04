@@ -20,6 +20,7 @@ vi.mock('../../../shared/awbProductMode', async (importOriginal) => ({
 import {
   buildNoProviderMessage,
   createOrcaWorkerCreationService,
+  parseWorkerIdentityPatch,
   providerRouteRequiresExplicitSelection,
   type OrcaWorkerCreationDeps,
   type OrcaWorkerCreateParams,
@@ -2631,5 +2632,16 @@ describe('AWB-backed lead in product mode', () => {
 
     expect(result).toMatchObject({ ok: false, errorCode: 'INVALID_PARAMS' });
     expect(deps.bootstrapSession).not.toHaveBeenCalled();
+  });
+});
+
+describe('parseWorkerIdentityPatch', () => {
+  it('只改一个字段时只返回该字段，label 可清空，两项都缺则拒绝', () => {
+    expect(parseWorkerIdentityPatch({ role: ' 审查员 ' })).toEqual({ ok: true, patch: { role: '审查员' } });
+    expect(parseWorkerIdentityPatch({ label: 'Impl-2' })).toEqual({ ok: true, patch: { label: 'impl-2' } });
+    expect(parseWorkerIdentityPatch({ label: null })).toEqual({ ok: true, patch: { label: null } });
+    expect(parseWorkerIdentityPatch({})).toMatchObject({ ok: false, message: 'role or label required' });
+    expect(parseWorkerIdentityPatch({ role: '' })).toMatchObject({ ok: false, message: 'role must be 1-32 chars' });
+    expect(parseWorkerIdentityPatch({ label: 'bad label!' })).toMatchObject({ ok: false });
   });
 });

@@ -736,6 +736,7 @@ import { discardUnownedWorkerWorktree } from './orcaWorkerProject.js';
 import {
   createOrcaWorkerCreationService,
   normalizeOrcaWorkerLabel,
+  parseWorkerIdentityPatch,
 } from './orcaWorkerCreationService.js';
 import {
   resolveSendToSessionExecutionConfig,
@@ -7626,17 +7627,33 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     };
     const extraDirs = await readSessionExtraDirsFromDb(target.sessionId);
     await assertCurrent?.();
+    // AWB / SSH 项目的本地 sdk_session_id 可能是 `awb:<serverSessionId>` 绑定串,不能当
+    // resume id:与懒建同口径回 Server 取,否则 Worker 冷恢复会开一条白板对话、历史静默丢失。
+    const rowRemote = row.remoteHostId ?? null;
+    const awbBacked = isAwbBackedSession(row.workingDir, rowRemote);
+    const awbWorkdir = reconstructSshProjectWorkingDir(row.workingDir, rowRemote) ?? row.workingDir;
+    const resumeSessionId = awbBacked
+      ? await (async () => {
+          const { resolveAwbClaudeResumeId, resolveAwbCodexResumeId } = await import('../awb/chatTransport.js');
+          return row.agentKind === 'codex'
+            ? resolveAwbCodexResumeId(target.sessionId, awbWorkdir, row.sdkSessionId)
+            : resolveAwbClaudeResumeId(target.sessionId, awbWorkdir, row.sdkSessionId);
+        })()
+      : row.sdkSessionId ?? undefined;
+    await assertCurrent?.();
     const opts = buildCreateOptsWithStderr({
       id: row.id,
       agentKind: dbToMakerAgentKind(row.agentKind),
-      providerId: row.providerId,
+      // 早期版本建的 AWB / SSH Worker 落库来源为 null,与 Lead 的 awb-server 不一致时
+      // Codex 会要求重启共享进程、在 Lead 忙时报 BUSY;按 sessionRestore 同口径补齐。
+      providerId: row.providerId ?? (isAwbBackedSession(row.workingDir, row.remoteHostId) ? AWB_PROVIDER_ID : null),
       workingDir: row.workingDir ?? '',
       model: row.model,
       effort: row.effort as CreateOpts['effort'],
       fastMode: !!row.fastMode,
       permissionMode: permissionModeOrAsk(row.permissionMode),
       title: row.title,
-      resumeSessionId: row.sdkSessionId ?? undefined,
+      resumeSessionId,
       orcaRole: row.orcaRole as 'worker' | null,
       vendorOptions: workerVendorOptions,
       // 远端 worker 唤醒必须带上 remoteHostId 并走 ensure (SSH 重连 / agent
@@ -11167,17 +11184,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     if (!b || typeof b.leadSessionId !== 'string' || typeof b.workerId !== 'string') {
       throwIpcError('INVALID_PARAMS', 'leadSessionId and workerId required');
     }
-    if (typeof b.role !== 'string') throwIpcError('INVALID_PARAMS', 'role required');
-    const role = b.role.trim();
-    if (role.length < 1 || role.length > 32) throwIpcError('INVALID_PARAMS', 'role must be 1-32 chars');
-    const label = b.label === null ? null : typeof b.label === 'string' ? b.label.trim().toLowerCase() : undefined;
-    if (label === undefined || (label !== null && !normalizeOrcaWorkerLabel(label).ok)) {
-      throwIpcError('INVALID_PARAMS', 'label must be null or a valid worker label');
-    }
+    const parsed = parseWorkerIdentityPatch(b);
+    if (!parsed.ok) throwIpcError('INVALID_PARAMS', parsed.message);
     const workers = await listWorkersByLead(b.leadSessionId);
     const target = workers.find((worker) => worker.id === b.workerId);
     if (!target) throwIpcError('WORKER_NOT_FOUND', 'worker does not belong to lead');
-    const result = await updateWorkerIdentity({ workerId: target.id, role, label });
+    const result = await updateWorkerIdentity({ workerId: target.id, ...parsed.patch });
     if (!result.ok) throwIpcError(result.errorCode, result.message);
     broadcastToAllWindows(MAKER_PUSH.ORCA_WORKER_CHANGED, { leadSessionId: b.leadSessionId });
     return result;

@@ -56,6 +56,7 @@ import {
   projectIdentityKeyForSession,
 } from '../lib/projectGrouping';
 import { isOrcaLeadSession, isOrcaWorkerSession } from '@/lib/orcaSessionIdentity';
+import { orcaWorkflowsFor } from '@/lib/makerTransport';
 import { OrcaSplitView } from '../OrcaSplitView';
 import { useFileContent } from './hooks/useFileContent';
 import {
@@ -125,7 +126,8 @@ export function WorkdirBrowseRoute() {
   useEffect(() => {
     if (!currentSession || !isOrcaWorkerSession(currentSession)) return;
     let cancelled = false;
-    void window.electronAPI.localDb.orcaWorkflows
+    // 远程被控设备的 Worker 记录在对端库里,按会话归属路由。
+    void orcaWorkflowsFor(currentSession.id)
       .getByWorkerSession(currentSession.id)
       .then((workflow) => {
         if (cancelled || !workflow) return;
