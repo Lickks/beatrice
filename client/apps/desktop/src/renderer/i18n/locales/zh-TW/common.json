@@ -10737,6 +10737,7 @@
     "view": "查看大圖",
     "notImage": "請選擇圖片檔案。",
     "series": {
+      "ai-models": "AI 模型",
       "steins-gate": "命運石之門",
       "umineko": "海貓鳴泣之時"
     },

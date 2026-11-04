@@ -24,7 +24,8 @@ const face = (container: HTMLElement) => container.querySelector<HTMLElement>('[
 
 describe('头像库', () => {
   it('一个文件夹一个系列，按文件名序号排，存 preset:<系列>/<名字>', () => {
-    expect(AVATAR_SERIES).toEqual(['steins-gate', 'umineko']);
+    expect(AVATAR_SERIES).toEqual(['ai-models', 'steins-gate', 'umineko']);
+    expect(presetOf('preset:ai-models/DeepSeek')?.name).toBe('DeepSeek');
     expect(AVATAR_PRESETS.filter((p) => p.series === 'steins-gate').map((p) => p.name).slice(0, 2)).toEqual(['okabe', 'kurisu']);
     expect(AVATAR_PRESETS.filter((p) => p.series === 'umineko')).toHaveLength(11);
     expect(presetOf('preset:steins-gate/kurisu')?.name).toBe('kurisu');

@@ -1229,6 +1229,10 @@ test(acc.case('D-1982', '头像弹层：停在一张预设上先在顶部预览�
   // 先换到海猫的一张，保证接下来停在命运石之门的 Kurisu 上之前不是她
   await press(trigger);
   const pop = page.locator('[data-avatar-popover]');
+  const tabs = (await pop.getByRole('tab').allTextContents()).map((s) => s.trim());
+  assert.deepEqual(tabs.slice(0, 3), ['AI 模型', '命运石之门', '海猫鸣泣之时'], `系列页签顺序不对：${tabs.join(' / ')}`);
+  await press(pop.getByRole('tab', { name: 'AI 模型', exact: true }));
+  await seen(pop.getByRole('button', { name: 'DeepSeek', exact: true }), 'AI 模型页签里没有 DeepSeek');
   await press(pop.getByRole('tab', { name: '海猫鸣泣之时', exact: true }));
   await press(pop.getByRole('button', { name: 'Battler', exact: true }));
   await pop.waitFor({ state: 'detached' });

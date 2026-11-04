@@ -10731,6 +10731,7 @@
     "view": "拡大表示",
     "notImage": "画像ファイルを選択してください。",
     "series": {
+      "ai-models": "AIモデル",
       "steins-gate": "シュタインズ・ゲート",
       "umineko": "うみねこのなく頃に"
     },

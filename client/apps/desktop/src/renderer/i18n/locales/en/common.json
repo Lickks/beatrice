@@ -10748,6 +10748,7 @@
     "view": "View larger",
     "notImage": "Choose an image file.",
     "series": {
+      "ai-models": "AI Models",
       "steins-gate": "Steins;Gate",
       "umineko": "Umineko"
     },
