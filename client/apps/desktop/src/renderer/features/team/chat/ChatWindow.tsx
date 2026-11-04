@@ -736,10 +736,7 @@ export function ChatWindow({
         <div className="flex min-h-0 flex-1 flex-col overflow-auto px-4">
           <div className="m-auto flex w-full max-w-3xl flex-col py-8" aria-label={t('starters.title')}>
             <div className="mb-4 flex items-center gap-3">
-              {/* 头像垫一层实底，深色壁纸上也看得见 */}
-              <span className="shrink-0 rounded-[10px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] p-1">
-                <EmployeeHoverCard employeeId={empId}><Avatar kind="employee" avatar={avatar} name={name} size="xl" /></EmployeeHoverCard>
-              </span>
+              <EmployeeHoverCard employeeId={empId}><Avatar kind="employee" avatar={avatar} name={name} size="xl" /></EmployeeHoverCard>
               <div className="min-w-0">
                 <div className="truncate text-xl font-semibold" title={name}>
                   {name}

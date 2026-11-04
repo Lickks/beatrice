@@ -14,6 +14,7 @@
 // D-1921 右下角浮动对话（各页面共用、接着上次对话、对话页和「问员工」开着时让开、偏好设置可关）；D-1922 在浮动对话里启用团队助手 Amadeus；
 // D-1980 浮动面板 / 「问员工」头部的历史对话下拉（切换、记住、归档后切到相邻的）。
 // D-1520 搜索面板 ↑↓ 列表跟着滚；D-1521 对话行悬停置顶 / 归档图标；D-1522 归档当前对话后跳到相邻的；D-1523 点开场建议后聚焦输入框；D-1524 删除对话行内确认。
+// D-1998 新对话空白页员工头像外面没有框。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -1098,4 +1099,21 @@ test(acc.case('D-1922', '对话：空间还没有 Amadeus 时浮动对话顶部�
   await press(fab());
   await floatPanel().getByRole('textbox', { name: '消息', exact: true }).waitFor();
   assert.equal(await offer().count(), 0, '启用之后不该再出「启用」');
+});
+
+test(acc.case('D-1998', '新对话空白页：员工头像外面没有框'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  await startChat(space, emp);
+  const face = page.locator('[aria-label="对话开场建议"] [data-avatar="employee"]').first();
+  await seen(face, '新对话空白页没有员工头像');
+  const framed = await face.evaluate((el) => {
+    const hit = [];
+    // 头像本身往外一直到开场建议这一整块，任何一层带边框 / 阴影 / 底色都算框
+    for (let n = el; n && !n.matches('[aria-label="对话开场建议"]'); n = n.parentElement) {
+      const s = getComputedStyle(n);
+      if (parseFloat(s.borderTopWidth) > 0 || s.boxShadow !== 'none' || (n !== el && s.backgroundColor !== 'rgba(0, 0, 0, 0)')) hit.push(n.outerHTML.slice(0, 120));
+    }
+    return hit;
+  });
+  assert.deepEqual(framed, [], `员工头像外面还有框：${framed.join(' | ')}`);
 });
