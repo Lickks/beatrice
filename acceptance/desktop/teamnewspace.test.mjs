@@ -1,6 +1,6 @@
-// Team · 新建团队空间（一页建空间 + 启用 Amadeus，照 Multica 新建工作区）：
+// Team · 新建团队空间（一页建空间 + 启用 Amadeus，照 Multica 新建工作区；左侧栏选起点，右侧填写并看模板内容）：
 // D-2007 起点选空白空间，Amadeus 选 Codex、换一档思考强度 → 创建后进 Amadeus 的对话；
-// D-2008 起点选模板、关掉 Amadeus → 仍要选一套引擎模型，模板装上、进任务页、没有 Amadeus；
+// D-2008 侧栏选模板 → 右侧列出模板里的员工；关掉 Amadeus → 仍要选一套引擎模型，模板装上、进任务页、没有 Amadeus；
 // D-2009 取消、左上角返回 → 回到进来前的页面、什么都没建。
 // 用的是已有团队空间的 marcus。模板、来源空间经控制面 /team/v1 对外接口准备；流程里建的空间按 acc- 名称找回，
 // 收尾先记下空间里的数字员工（含 Amadeus 和模板装出来的），删空间，再删它们的 AI 账号和节点数据；模板撤回。
@@ -89,9 +89,11 @@ async function until(pred, label, timeoutMs = 15_000) {
 }
 
 /** 「数字员工」区：Amadeus 开关 + Amadeus 和模板员工共用的一套引擎、模型、思考强度 */
-const employees = () => flow().getByRole('region', { name: '数字员工', exact: true });
+/** 「团队助手」区：Amadeus 开关 + Amadeus 和模板员工共用的一套引擎、模型、思考强度 */
+const employees = () => flow().getByRole('region', { name: '团队助手', exact: true });
 const amadeusSwitch = () => employees().getByRole('switch', { name: '启用 Amadeus', exact: true });
-const start = (name) => flow().getByRole('radiogroup', { name: '从哪开始', exact: true }).getByRole('radio', { name, exact: true });
+/** 左侧栏「从哪开始」里的一项 */
+const start = (name) => flow().getByRole('listbox', { name: '从哪开始', exact: true }).getByRole('option', { name, exact: true });
 const createButton = () => flow().getByRole('button', { name: '创建', exact: true });
 
 /** 从左上角切换器点「新建团队空间」，到整页的新建页：一页填完，不分步骤，Amadeus 默认开着，「创建」不用滚动就看得到 */
@@ -112,7 +114,7 @@ async function openFlow(from) {
 test(acc.case('D-2007', '已有空间的账号新建空白团队空间，Amadeus 选 Codex、换一档思考强度 → 创建后进 Amadeus 的对话，服务端用的就是选的'), async () => {
   const name = accName('team');
   await openFlow('#/cc-agent');
-  assert.equal(await start('空白空间').getAttribute('aria-checked'), 'true', '起点默认不是「空白空间」');
+  assert.equal(await start('空白空间').getAttribute('aria-selected'), 'true', '起点默认不是「空白空间」');
   await flow().getByLabel('名称', { exact: true }).fill(name);
 
   await press(employees().getByRole('radio', { name: 'Codex', exact: true }));
@@ -160,14 +162,14 @@ test(acc.case('D-2008', '起点选 acc- 模板、关掉「启用 Amadeus」建�
 
   await openFlow('#/cc-agent');
   const card = start(tpl.name);
-  // 模板多于 3 个时其余收在「全部 N 个模板」里，没露出来就先展开
-  const showAll = flow().getByRole('button', { name: /^全部 \d+ 个模板$/ });
-  await seen(card.or(showAll).first(), '「从哪开始」里没有这个模板，也没有「全部 N 个模板」', 15_000);
-  if (!(await card.count())) await press(showAll);
   await seen(card, '「从哪开始」里没有这个模板', 15_000);
   await press(card);
-  assert.equal(await card.getAttribute('aria-checked'), 'true', '点了模板卡片没选中');
-  assert.equal(await start('空白空间').getAttribute('aria-checked'), 'false', '选了模板，「空白空间」还选着');
+  assert.equal(await card.getAttribute('aria-selected'), 'true', '点了模板没选中');
+  assert.equal(await start('空白空间').getAttribute('aria-selected'), 'false', '选了模板，「空白空间」还选着');
+  // 右侧列出模板里有什么（和设置·团队模板的详情同一份）
+  await seen(flow().getByRole('heading', { name: tpl.name, exact: true }), '右侧没显示选中模板的名称');
+  const inside = flow().getByRole('region', { name: '数字员工', exact: true });
+  await seen(inside.getByText(emp.name, { exact: true }), '右侧没列出模板里的数字员工', 15_000);
   await flow().getByLabel('名称', { exact: true }).fill(name);
   await press(amadeusSwitch());
   assert.equal(await amadeusSwitch().getAttribute('aria-checked'), 'false', '「启用 Amadeus」没关掉');

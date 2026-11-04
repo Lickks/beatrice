@@ -1,6 +1,6 @@
 // Team · 追加 · 团队模板：D-430 设置里发布模板（勾员工时提示挂的 Skill、写明不进模板的东西），库里出现；
-// D-431 从库里装进另一个团队空间：预览撞名改名 → 选引擎 → 安装 → 结果页跳到新员工；D-432 撤回（页内确认）后库里消失；
-// D-1806 安装弹窗里模型和思考强度是具体值。（新建团队空间时从模板创建见 teamnewspace 的 D-2008）
+// D-431 从库里点开模板、在详情里「装进本空间」：预览撞名改名 → 选引擎 → 安装 → 结果页跳到新员工；D-432 在详情里撤回（页内确认）后库里消失；
+// D-1806 安装弹窗里模型和思考强度是具体值；D-2011 点开模板，详情里逐类列出员工、Skill、自动化。（新建团队空间时从模板创建见 teamnewspace 的 D-2008）
 // 团队空间、数字员工、Skill、自动化、模板经控制面对外接口准备；收尾撤回模板、删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -86,7 +86,16 @@ async function until(pred, label, timeoutMs = 10_000) {
   assert.fail(label);
 }
 
-const card = (name) => page.getByRole('group', { name, exact: true });
+/** 模板库里的一行（点了从右侧滑出详情） */
+const card = (name) => page.getByRole('button', { name, exact: true });
+
+/** 点开模板库里的一行，返回右侧的详情抽屉 */
+async function openTemplate(name) {
+  await press(card(name));
+  const drawer = page.getByRole('dialog', { name, exact: true });
+  await seen(drawer, `点「${name}」没滑出模板详情`);
+  return drawer;
+}
 
 test(acc.case('D-430', 'owner 在设置·团队模板里发布模板：勾员工提示挂的 Skill、写明不进模板的东西，发布后库里出现'), async () => {
   const me = await login(USER, PASSWORD);
@@ -120,8 +129,8 @@ test(acc.case('D-430', 'owner 在设置·团队模板里发布模板：勾员工
   const row = card(name);
   await seen(row, '模板库里没出现刚发布的模板');
   const text = await row.innerText();
-  assert.ok(text.includes('1 名数字员工') && text.includes('1 个 Skill'), `卡片没写包含的数量：${text}`);
-  assert.ok(text.includes(`来自「${space.name}」`), `卡片没写来源团队空间：${text}`);
+  assert.ok(text.includes('1 名数字员工') && text.includes('1 个 Skill'), `模板行没写包含的数量：${text}`);
+  assert.ok(text.includes(`来自「${space.name}」`), `模板行没写来源团队空间：${text}`);
 });
 
 test(acc.case('D-431', '从模板库装进另一个团队空间：撞名改名、选 Codex、安装后结果页能跳到新员工，自动化是暂停的'), async () => {
@@ -141,7 +150,7 @@ test(acc.case('D-431', '从模板库装进另一个团队空间：撞名改名�
   const newName = accName('emp-new');
 
   await go(page, `#/team/${target.id}/settings?tab=templates`);
-  await press(card(tpl.name).getByRole('button', { name: '安装', exact: true }));
+  await press((await openTemplate(tpl.name)).getByRole('button', { name: '装进本空间', exact: true }));
   const dialog = page.getByRole('dialog', { name: `安装「${tpl.name}」` });
   const rename = dialog.getByLabel(`「${emp.name}」改名为`, { exact: true });
   await seen(rename, '撞名的数字员工没有改名框', 15_000);
@@ -192,16 +201,18 @@ test(acc.case('D-432', '撤回自己发布的模板：页内确认，取消不�
   await go(page, `#/team/${space.id}/settings?tab=templates`);
   const row = card(tpl.name);
   await seen(row, '模板库里没有这个模板');
-  await press(row.getByRole('button', { name: '撤回', exact: true }));
+  const drawer = await openTemplate(tpl.name);
+  await press(drawer.getByRole('button', { name: '撤回', exact: true }));
   const confirm = page.getByRole('alertdialog');
   await seen(confirm.getByText(`撤回「${tpl.name}」？`), '确认框没问撤回哪个模板');
   await press(confirm.getByRole('button', { name: '取消', exact: true }));
   await confirm.waitFor({ state: 'detached' });
-  assert.equal(await row.count(), 1, '点「取消」后卡片没了');
+  assert.equal(await row.count(), 1, '点「取消」后模板没了');
 
-  await press(row.getByRole('button', { name: '撤回', exact: true }));
+  await press(drawer.getByRole('button', { name: '撤回', exact: true }));
   await press(page.getByRole('alertdialog').getByRole('button', { name: '撤回', exact: true }));
-  await until(async () => (await row.count()) === 0, '撤回后卡片还在模板库里');
+  await drawer.waitFor({ state: 'detached' });
+  await until(async () => (await row.count()) === 0, '撤回后模板还在模板库里');
   const list = await api('GET', '/team/v1/templates', { token: me.token });
   assert.ok(!list.some((t) => t.id === tpl.id), '服务端模板库里还有撤回的模板');
 });
@@ -217,7 +228,7 @@ test(acc.case('D-1806', '装模板的弹窗里模型和思考强度已经是具�
   const newName = accName('emp-new');
 
   await go(page, `#/team/${target.id}/settings?tab=templates`);
-  await press(card(tpl.name).getByRole('button', { name: '安装', exact: true }));
+  await press((await openTemplate(tpl.name)).getByRole('button', { name: '装进本空间', exact: true }));
   const dialog = page.getByRole('dialog', { name: `安装「${tpl.name}」` });
   const rename = dialog.getByLabel(`「${emp.name}」改名为`, { exact: true });
   await seen(rename, '员工没有改名框', 15_000);
@@ -237,4 +248,32 @@ test(acc.case('D-1806', '装模板的弹窗里模型和思考强度已经是具�
   const created = await api('GET', `/team/v1/employees/${decodeURIComponent(hash.split('/')[4])}`, { token: me.token });
   assert.ok(created.model, '装出来的员工模型是空的');
   assert.ok(created.effort, '装出来的员工思考强度是空的');
+});
+
+test(acc.case('D-2011', '模板库里点开模板，详情逐类列出里面的数字员工（带挂的 Skill）、Skill 和自动化，自动化标明装好后先暂停'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const skill = await api('POST', `/team/v1/spaces/${space.id}/skills`, { token: me.token, body: { name: accName('skill'), description: 'acc：验收用例的 Skill', content: '# acc' } });
+  const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+    token: me.token, body: { name: accName('emp'), description: 'acc：验收用例的员工', engine: 'claude', model: TEAM_MODEL, access: 'space', skill_ids: [skill.id] },
+  });
+  const ap = await api('POST', `/team/v1/spaces/${space.id}/autopilots`, {
+    token: me.token,
+    body: { title: accName('ap'), description: 'acc：验收用例，什么都不用做。', assignee_type: 'employee', assignee_id: emp.id, execution_mode: 'run_only' },
+  });
+  const tpl = await publish(me.token, space.id, { employee_ids: [emp.id], skill_ids: [skill.id], autopilot_ids: [ap.id] });
+
+  await go(page, `#/team/${space.id}/settings?tab=templates`);
+  const drawer = await openTemplate(tpl.name);
+  await seen(drawer.getByRole('heading', { name: tpl.name, exact: true }), '详情顶部没有模板名');
+  const employees = drawer.getByRole('region', { name: '数字员工', exact: true });
+  await seen(employees.getByText(emp.name, { exact: true }), '详情里没列出模板里的数字员工', 15_000);
+  await seen(employees.getByText(skill.name, { exact: true }), '员工那一项没写它挂的 Skill');
+  const skills = drawer.getByRole('region', { name: 'Skill', exact: true });
+  await seen(skills.getByText(skill.name, { exact: true }), '详情里没列出 Skill');
+  const autopilots = drawer.getByRole('region', { name: '自动化', exact: true });
+  await seen(autopilots.getByText(ap.title, { exact: true }), '详情里没列出自动化');
+  await seen(autopilots.getByText('装好后先暂停', { exact: true }), '自动化没标明装好后先暂停');
+  await press(drawer.getByRole('button', { name: '关闭', exact: true }));
+  await drawer.waitFor({ state: 'detached' });
 });
