@@ -174,6 +174,20 @@ def test_completion_writes_reply_resume_and_unread() -> None:
     assert cmds[0]["run"]["run_id"] == second and cmds[0]["run"]["resume"] == {"session_id": "sdk-1", "work_dir": "/w"}
 
 
+def test_chat_events_carry_space_id_in_payload_but_stay_private() -> None:
+    """桌面对话列表只认载荷顶层的 space_id 才会失效重取；事件本身仍只发给主人，不广播给全空间。"""
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x)
+    run = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "q1"})["run_id"]
+    poll(h)
+    node(h, f"runs/{run}/start", {"work_dir": "/w"})
+    node(h, f"runs/{run}/complete", {"output": "ok", "session_id": "sdk-1", "work_dir": "/w"})
+    done = events(h, type_="chat:done")
+    assert done and all(p["space_id"] == "tsp" and p["chat_id"] == chat["id"] for _, _, p in done)
+    assert all(user == x.alice["id"] and space is None for user, space, _ in done)
+
+
 def test_failure_reply_only_after_retries_are_exhausted() -> None:
     h = TeamHarness()
     x = setup(h)

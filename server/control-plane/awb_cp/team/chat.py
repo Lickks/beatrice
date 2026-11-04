@@ -358,7 +358,10 @@ def chat_view(session: Session, chat: tm.TeamChat) -> dict[str, Any]:
 
 
 def _publish_chat(session: Session, chat: tm.TeamChat, event_type: str, payload: dict[str, Any] | None = None) -> None:
-    publish(session, event_type, payload if payload is not None else {"chat_id": chat.id, "chat": chat_view(session, chat)},
+    body = payload if payload is not None else {"chat_id": chat.id, "chat": chat_view(session, chat)}
+    # 对话事件只发给主人（user_id），事件本身不带 space_id；载荷顶层带上所属空间，
+    # 桌面端据此失效对话列表（features/team/query/realtime.ts 只认顶层 space_id）
+    publish(session, event_type, {**body, "space_id": chat.space_id},
             space_id=None, user_id=chat.user_id, actor_type=ACTOR_MEMBER, actor_id=chat.user_id)
 
 
