@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   get: vi.fn(),
   promoteSideChat: vi.fn(async () => undefined),
+  toastError: vi.fn(),
 }));
 
 vi.mock('react-i18next', () => ({
@@ -17,8 +18,9 @@ vi.mock('@/lib/sessionService', () => ({
 vi.mock('@/features/cc-agent/CCAgentSessionView', () => ({
   CCAgentSessionView: () => null,
 }));
-vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: { error: h.toastError } }));
 
+import { ApiError } from '@/lib/httpClient';
 import { SideChatTabBody } from '../index';
 import type { TabKindHostContext } from '../../../types';
 
@@ -53,5 +55,17 @@ describe('side chat: save to sidebar', () => {
 
     expect(await screen.findByText('rightSidebar.tabs.sideChat.saved')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'rightSidebar.tabs.sideChat.saveToSidebar' })).toBeNull();
+  });
+
+  it('asks for a first message when the side chat is still empty', async () => {
+    rows('side-chat');
+    h.promoteSideChat.mockRejectedValueOnce(new ApiError('PRECONDITION_FAILED', 0, 'empty'));
+    render(<SideChatTabBody state={{ sessionId: 'side-1' }} ctx={ctx} active />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'rightSidebar.tabs.sideChat.saveToSidebar' }));
+
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledWith('rightSidebar.tabs.sideChat.saveNeedsMessage'));
+    expect(screen.queryByText('rightSidebar.tabs.sideChat.saved')).toBeNull();
+    expect(screen.getByRole('button', { name: 'rightSidebar.tabs.sideChat.saveToSidebar' })).toBeTruthy();
   });
 });

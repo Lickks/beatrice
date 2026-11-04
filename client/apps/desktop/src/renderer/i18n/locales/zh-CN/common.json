@@ -4854,6 +4854,7 @@
         "saveToSidebar": "保存到左侧栏",
         "saved": "已保存到左侧栏",
         "saveFailed": "保存到左侧栏失败，请重试",
+        "saveNeedsMessage": "先在辅助对话里发一条消息，再保存到左侧栏",
         "commandDescription": "开一条辅助对话，主任务不受影响",
         "creating": "正在开启辅助对话…",
         "createFailed": "辅助对话开启失败，关掉这个标签页重开可以再试一次",

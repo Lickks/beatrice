@@ -6655,6 +6655,7 @@
         "saveToSidebar": "儲存到左側欄",
         "saved": "已儲存到左側欄",
         "saveFailed": "儲存到左側欄失敗，請重試",
+        "saveNeedsMessage": "先在輔助對話裡送出一則訊息，再儲存到左側欄",
         "createFailed": "輔助對話開啟失敗，關掉這個標籤頁重開可以再試一次",
         "commandDescription": "開一條輔助對話，主任務不受影響"
       },

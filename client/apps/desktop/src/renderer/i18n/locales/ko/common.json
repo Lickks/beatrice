@@ -4854,6 +4854,7 @@
         "saveToSidebar": "사이드바에 저장",
         "saved": "사이드바에 저장됨",
         "saveFailed": "사이드바에 저장하지 못했습니다. 다시 시도하세요",
+        "saveNeedsMessage": "사이드바에 저장하기 전에 이 사이드 대화에서 메시지를 보내세요",
         "commandDescription": "사이드 대화 열기 (메인 작업은 그대로)",
         "creating": "사이드 대화를 여는 중…",
         "createFailed": "사이드 대화를 열지 못했습니다. 탭을 닫았다 다시 열면 재시도합니다",

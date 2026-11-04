@@ -8,6 +8,7 @@
  * 后原位复活。宿主会话 id 就是"承接自"的来源,不另存一份。
  *
  * 默认不进左侧栏,关掉 tab 就找不回来;顶栏「保存到左侧栏」把它转成普通任务。
+ * 一条都没发过时 main 拒绝保存(见 sessions:promote-side-chat),这里提示先发消息。
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -19,6 +20,7 @@ import { Button } from '@/components/ui/button';
 import { CCAgentSessionView } from '@/features/cc-agent/CCAgentSessionView';
 import * as sessionService from '@/lib/sessionService';
 import { appendQuoteToDraft } from '@/lib/composerDraftStore';
+import { ApiError } from '@/lib/httpClient';
 import { createLogger } from '@/lib/logger';
 import { toast } from '@/lib/toast';
 import { useDocumentVisible, useWindowVisible } from '@/hooks/useWindowVisible';
@@ -142,6 +144,10 @@ function SideChatTabBody({
       await sessionService.promoteSideChat(sessionId);
       setSaved(true);
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'PRECONDITION_FAILED') {
+        toast.error(t('rightSidebar.tabs.sideChat.saveNeedsMessage'));
+        return;
+      }
       log.warn('promote side chat failed', err);
       toast.error(t('rightSidebar.tabs.sideChat.saveFailed'));
     } finally {

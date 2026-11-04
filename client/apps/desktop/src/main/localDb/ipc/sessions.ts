@@ -1869,17 +1869,38 @@ export function registerSessionIpc(
 
   // 辅助对话存进左侧栏:source 'side-chat' → 'desktop',成为一条普通任务,关掉右侧栏
   // tab 也找得回来。parent_session_id 原样保留作溯源。只翻 side-chat 行,幂等。
+  // 一条都没发过的拒掉(PRECONDITION_FAILED):首发时要靠 source='side-chat' 才从宿主
+  // 分叉上下文(shouldForkFromHostSession),空着就翻成 desktop,首条消息会从零起,
+  // 顶栏却还写着「承接自」。判据同侧栏草稿:userSendAt 或 messages 有行。
   // 广播走 sessions:created —— 右侧栏可能弹在独立窗口里,主窗口侧栏要靠它重拉。
   // 同 promote-warmup:sender guard + 不进 device-link allowlist。
   ipcMain.handle('local-db:sessions:promote-side-chat', async (event, id: unknown): Promise<void> => {
     assertTrustedAppRendererEvent(event);
     const sid = requireString(id, 'id');
-    const promoted = await getDbClient()
-      .drizzle.update(sessions)
+    const db = getDbClient().drizzle;
+    const promoted = await db
+      .update(sessions)
       .set({ source: 'desktop' })
-      .where(and(eq(sessions.id, sid), eq(sessions.source, 'side-chat')))
+      .where(
+        and(
+          eq(sessions.id, sid),
+          eq(sessions.source, 'side-chat'),
+          sql`(${sessions.userSendAt} IS NOT NULL OR EXISTS (SELECT 1 FROM ${messages} WHERE ${messages.sessionId} = ${sessions.id}))`,
+        ),
+      )
       .returning({ id: sessions.id });
-    if (promoted.length > 0) emitSessionCreated(sid);
+    if (promoted.length > 0) {
+      emitSessionCreated(sid);
+      return;
+    }
+    const [row] = await db
+      .select({ source: sessions.source })
+      .from(sessions)
+      .where(eq(sessions.id, sid))
+      .limit(1);
+    if (row?.source === 'side-chat') {
+      throwIpcError('PRECONDITION_FAILED', 'side chat has no messages yet');
+    }
   });
 
   ipcMain.handle(
