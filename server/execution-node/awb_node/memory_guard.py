@@ -5,7 +5,12 @@
 杀掉沙箱里占内存最多的工具进程。引擎本体和 daemon 不动，它们一死所有会话都断。
 
 判定条件同时满足才动手（见 :func:`under_pressure`）：可用内存低于总量的 15%，且
-最近一分钟内存 PSI full 不低于 20%。内核没有 PSI 时不动手。
+最近一分钟内存 PSI full 不低于 20%。内核没有 PSI 时不动手。容器设了内存上限
+（cgroup v2 ``memory.max``）时，总量、可用和 PSI 都按本容器的 cgroup 算：宿主
+``/proc/meminfo`` 看不到容器快撞上限，等它告急时容器里的 OOM 早就动手了。
+
+挑人按账号汇总：先找沙箱工具进程合计最大的账号，再杀它名下最大的那个进程。几十个
+用户各跑一个中等进程时，逐个进程看谁都不够大，按账号看才杀得动。
 
 采样放在独立线程：事件循环卡住时它正是最该工作的时候。每次采样后把最近几条写进
 状态文件，正常退出时删掉；启动时文件还在，说明上次没走完关停，把现场打到日志。
@@ -32,7 +37,7 @@ INTERVAL_S = 15.0
 COOLDOWN_S = 60.0
 AVAILABLE_RATIO = 0.15
 PSI_FULL_AVG60 = 20.0
-#: 比这小的进程杀了也救不回来，不值得让用户丢一条命令。
+#: 账号的工具进程合计比这小，杀了也救不回来，不值得让用户丢一条命令。
 MIN_VICTIM_BYTES = 1024**3
 KEPT_SAMPLES = 20
 #: 上次致命错误最多打这么多到日志。
@@ -60,6 +65,8 @@ class Victim:
     name: str
     rss: int
     swap: int
+    #: 这个账号所有工具进程合计（含换出）。
+    uid_total: int = 0
 
     @property
     def size(self) -> int:
@@ -89,7 +96,29 @@ def _oom_kill_count(raw: str | None) -> int | None:
     return None
 
 
-def read_sample(proc_root: Path = Path("/proc")) -> Sample | None:
+def _cgroup_memory(cgroup_dir: Path | None) -> tuple[int, int, float | None] | None:
+    """容器设了内存上限时返回 (上限, 可用, 内存 PSI full avg60)；没设上限或读不到返回 ``None``。
+
+    可用 = 上限 − (memory.current − inactive_file)：不活跃的文件缓存随时能回收，
+    跟 MemAvailable 同一个意思。
+    """
+    if cgroup_dir is None:
+        return None
+    limit_raw = (_read(cgroup_dir / "memory.max") or "").strip()
+    current_raw = (_read(cgroup_dir / "memory.current") or "").strip()
+    if not limit_raw.isdigit() or not current_raw.isdigit():
+        return None
+    inactive_file = 0
+    for line in (_read(cgroup_dir / "memory.stat") or "").splitlines():
+        key, _, value = line.partition(" ")
+        if key == "inactive_file":
+            inactive_file = int(value)
+    limit = int(limit_raw)
+    available = max(0, limit - (int(current_raw) - inactive_file))
+    return limit, available, _psi_full_avg60(_read(cgroup_dir / "memory.pressure"))
+
+
+def read_sample(proc_root: Path = Path("/proc"), cgroup_dir: Path | None = None) -> Sample | None:
     raw = _read(proc_root / "meminfo")
     if raw is None:
         return None
@@ -99,13 +128,18 @@ def read_sample(proc_root: Path = Path("/proc")) -> Sample | None:
         fields = value.split()
         if fields:
             mem[key] = int(fields[0]) * 1024
+    total, available = mem["MemTotal"], mem["MemAvailable"]
+    psi_memory = _psi_full_avg60(_read(proc_root / "pressure" / "memory"))
+    limited = _cgroup_memory(cgroup_dir)
+    if limited is not None:
+        total, available, psi_memory = limited
     return Sample(
         at=time.time(),
-        mem_total=mem["MemTotal"],
-        mem_available=mem["MemAvailable"],
+        mem_total=total,
+        mem_available=available,
         swap_total=mem.get("SwapTotal", 0),
         swap_free=mem.get("SwapFree", 0),
-        psi_memory_full_avg60=_psi_full_avg60(_read(proc_root / "pressure" / "memory")),
+        psi_memory_full_avg60=psi_memory,
         psi_io_full_avg60=_psi_full_avg60(_read(proc_root / "pressure" / "io")),
         oom_kill=_oom_kill_count(_read(proc_root / "vmstat")),
     )
@@ -137,8 +171,9 @@ def find_victim(
     uid_max: int,
     engine_paths: tuple[str, ...] = ENGINE_PATHS,
 ) -> Victim | None:
-    """沙箱账号名下占内存（含换出）最多的非引擎进程；都很小时返回 ``None``。"""
-    largest: Victim | None = None
+    """工具进程合计最大的沙箱账号名下最大的非引擎进程；合计都很小时返回 ``None``。"""
+    largest: dict[int, Victim] = {}
+    totals: dict[int, int] = {}
     for entry in proc_root.iterdir():
         if not entry.name.isdigit():
             continue
@@ -160,9 +195,16 @@ def find_victim(
         # 只留进程名和脚本名：命令行参数里可能有用户内容，不进日志。
         script = Path(argv[1]).name if len(argv) > 1 and argv[1] else ""
         victim = Victim(int(entry.name), uid, f"{fields.get('Name', '?')} {script}".strip(), rss, swap)
-        if victim.size >= MIN_VICTIM_BYTES and (largest is None or victim.size > largest.size):
-            largest = victim
-    return largest
+        totals[uid] = totals.get(uid, 0) + victim.size
+        if uid not in largest or victim.size > largest[uid].size:
+            largest[uid] = victim
+    if not totals:
+        return None
+    uid = max(totals, key=totals.__getitem__)
+    if totals[uid] < MIN_VICTIM_BYTES:
+        return None
+    largest[uid].uid_total = totals[uid]
+    return largest[uid]
 
 
 def _mb(value: int) -> int:
@@ -186,6 +228,7 @@ class MemoryGuard:
         enabled: bool,
         uid_min: int,
         uid_max: int,
+        cgroup_dir: Path | None = None,
         engine_paths: tuple[str, ...] = ENGINE_PATHS,
         proc_root: Path = Path("/proc"),
         kill: Callable[[int, int], None] = os.kill,
@@ -194,6 +237,7 @@ class MemoryGuard:
         self.uid_min = uid_min
         self.uid_max = uid_max
         self.engine_paths = engine_paths
+        self.cgroup_dir = cgroup_dir
         self.proc_root = proc_root
         self.kill = kill
         self.state_path = data_dir / "memory-guard-samples.json"
@@ -210,7 +254,7 @@ class MemoryGuard:
         if raw is None:
             return
         samples = json.loads(raw)["samples"]
-        current = read_sample(self.proc_root)
+        current = read_sample(self.proc_root, self.cgroup_dir)
         last = Sample(**samples[-1])
         log.warning(
             "node did not shut down cleanly: last sample %.0fs ago, oom_kill since then=%s, %s; samples=%s",
@@ -226,7 +270,7 @@ class MemoryGuard:
             log.error("node fatal error from previous run:\n%s", fatal[-FATAL_TAIL_BYTES:])
 
     def tick(self) -> None:
-        sample = read_sample(self.proc_root)
+        sample = read_sample(self.proc_root, self.cgroup_dir)
         if sample is None:
             return
         if under_pressure(sample) and time.time() >= self._next_action_at:
@@ -252,8 +296,9 @@ class MemoryGuard:
                 log.warning("memory guard: failed to kill pid=%d: %s", victim.pid, error)
                 return
         log.warning(
-            "memory guard: %s pid=%d uid=%d %s rss=%dMB swap=%dMB; %s",
-            action, victim.pid, victim.uid, victim.name, _mb(victim.rss), _mb(victim.swap), _describe(sample),
+            "memory guard: %s pid=%d uid=%d %s rss=%dMB swap=%dMB uid_total=%dMB; %s",
+            action, victim.pid, victim.uid, victim.name, _mb(victim.rss), _mb(victim.swap),
+            _mb(victim.uid_total), _describe(sample),
         )
 
     def _run(self) -> None:
@@ -270,7 +315,7 @@ class MemoryGuard:
             log.exception("memory guard: failed to read previous run state")
         self._fatal_file = self.fatal_path.open("w")
         faulthandler.enable(file=self._fatal_file, all_threads=True)
-        sample = read_sample(self.proc_root)
+        sample = read_sample(self.proc_root, self.cgroup_dir)
         if sample is None or sample.psi_memory_full_avg60 is None:
             log.warning("memory guard: kernel PSI unavailable, guard will not stop processes")
         self.tick()

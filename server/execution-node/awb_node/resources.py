@@ -71,7 +71,7 @@ def _proc_memory(proc_root: Path) -> tuple[int | None, int | None]:
     return total, (total - available if total is not None and available is not None else None)
 
 
-def _cgroup_v2_dir(proc_root: Path, cgroup_root: Path) -> Path | None:
+def cgroup_v2_dir(proc_root: Path, cgroup_root: Path) -> Path | None:
     if not (cgroup_root / "cgroup.controllers").exists():
         return None
     raw = _read_text(proc_root / "self" / "cgroup")
@@ -255,7 +255,7 @@ class ResourceSnapshotService:
             return result
 
     def _collect(self, now: float, *, probe_agent_sessions: bool = True) -> dict[str, Any]:
-        cgroup_dir = _cgroup_v2_dir(self.proc_root, self.cgroup_root)
+        cgroup_dir = cgroup_v2_dir(self.proc_root, self.cgroup_root)
         cpu_limit = _cpu_limit_cores(cgroup_dir)
         host_cpus = os.cpu_count() or 1
         cpu_capacity = cpu_limit or float(host_cpus)

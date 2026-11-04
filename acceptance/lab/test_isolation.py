@@ -1,4 +1,4 @@
-"""跨账号隔离:I-01 ~ I-06。"""
+"""跨账号隔离:I-01 ~ I-06;沙箱进程的 OOM 优先级:N-03。"""
 
 from __future__ import annotations
 
@@ -111,6 +111,16 @@ def test_terminal_whoami_is_own_user_and_cannot_read_other_home(cp: Cp, tmp_acco
         assert "END_0" not in leak, f"A 不应能读到 B 的 HOME: {leak!r:.500}"
     finally:
         sock.close()
+
+
+@pytest.mark.case("N-03")
+def test_sandbox_processes_are_killed_before_node_on_oom(me, workspace: str) -> None:
+    sock, _ready = _open_term(me, workspace)
+    try:
+        out = _run_shell(sock, "echo ADJ_$(cat /proc/self/oom_score_adj)_END")
+    finally:
+        sock.close()
+    assert "ADJ_800_END" in out, f"沙箱进程的 oom_score_adj 应为 800: {out!r:.300}"
 
 
 @pytest.mark.case("I-05")

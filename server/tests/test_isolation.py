@@ -1155,8 +1155,10 @@ def test_build_bwrap_command_shape() -> None:
         )
         assert argv[0] == "bwrap"
         assert "--" in argv
-        # After first --: setpriv drop, then real command.
+        # After first --: raise OOM score, setpriv drop, then real command.
         after = argv[argv.index("--") + 1 :]
+        assert after[:4] == ["choom", "-n", "800", "--"]
+        after = after[4:]
         assert after[0] == "setpriv"
         assert "--reuid=30001" in after
         assert "--regid=30001" in after

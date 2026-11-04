@@ -114,6 +114,77 @@ def test_small_processes_are_left_alone(proc):
     assert mg.find_victim(proc, uid_min=30003, uid_max=39999) is None
 
 
+def test_many_mid_size_processes_of_one_account_are_stoppable(proc):
+    # 每个都不到 1G，但同一个账号合计 3G：逐个看谁都不够大，按账号看要杀它最大的那个。
+    write_process(proc, 10, rss_kb=700 * 1024)
+    write_process(proc, 11, rss_kb=800 * 1024)
+    write_process(proc, 12, rss_kb=600 * 1024)
+    write_process(proc, 13, rss_kb=900 * 1024)
+    victim = mg.find_victim(proc, uid_min=30003, uid_max=39999)
+    assert victim.pid == 13
+    assert victim.uid_total == 3000 * 1024 * 1024
+
+
+def test_heaviest_account_is_chosen_over_single_largest_process(proc):
+    write_process(proc, 10, uid=30004, rss_kb=2 * GIB_KB)
+    for pid in (20, 21, 22):
+        write_process(proc, pid, uid=30005, rss_kb=GIB_KB)
+    assert mg.find_victim(proc, uid_min=30003, uid_max=39999).uid == 30005
+
+
+def test_engines_do_not_count_toward_account_total(proc):
+    write_process(proc, 10, rss_kb=8 * GIB_KB, argv=("codex", "app-server"))
+    write_process(proc, 11, rss_kb=100 * 1024)
+    assert mg.find_victim(proc, uid_min=30003, uid_max=39999) is None
+
+
+def write_cgroup(cg: Path, *, limit=8 * GIB_KB * 1024, current, inactive_file=0, psi_full=30.0) -> Path:
+    cg.mkdir(parents=True, exist_ok=True)
+    (cg / "memory.max").write_text(f"{limit}\n")
+    (cg / "memory.current").write_text(f"{current}\n")
+    (cg / "memory.stat").write_text(f"anon 1\ninactive_file {inactive_file}\nactive_file 1\n")
+    (cg / "memory.pressure").write_text(f"some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60={psi_full} avg300=0 total=0\n")
+    return cg
+
+
+def test_container_limit_is_judged_by_cgroup_not_host(tmp_path, proc):
+    # 宿主还剩一大半，但容器离 8G 上限只差 0.5G：要按容器判告急。
+    write_system(proc, available_kb=12 * GIB_KB, psi_full=0.0)
+    cg = write_cgroup(tmp_path / "cg", current=int(7.5 * 1024**3), psi_full=30.0)
+    sample = mg.read_sample(proc, cg)
+    assert sample.mem_total == 8 * 1024**3
+    assert sample.mem_available == 512 * 1024**2
+    assert mg.under_pressure(sample) is True
+
+
+def test_reclaimable_page_cache_counts_as_available(tmp_path, proc):
+    cg = write_cgroup(tmp_path / "cg", current=int(7.5 * 1024**3), inactive_file=4 * 1024**3)
+    assert mg.under_pressure(mg.read_sample(proc, cg)) is False
+
+
+def test_unlimited_container_falls_back_to_host(tmp_path, proc):
+    cg = write_cgroup(tmp_path / "cg", current=1)
+    (cg / "memory.max").write_text("max\n")
+    write_system(proc, available_kb=12 * GIB_KB, psi_full=30.0)
+    sample = mg.read_sample(proc, cg)
+    assert sample.mem_total == 16 * GIB_KB * 1024
+    assert mg.under_pressure(sample) is False
+
+
+def test_guard_with_cgroup_kills_under_container_pressure(tmp_path, proc, caplog):
+    write_system(proc, available_kb=12 * GIB_KB, psi_full=0.0)
+    cg = write_cgroup(tmp_path / "cg", current=int(7.5 * 1024**3))
+    write_process(proc, 10, rss_kb=3 * GIB_KB)
+    killed: list[tuple[int, int]] = []
+    guard = mg.MemoryGuard(
+        tmp_path, enabled=True, uid_min=30003, uid_max=39999, cgroup_dir=cg, proc_root=proc,
+        kill=lambda pid, sig: killed.append((pid, sig)),
+    )
+    guard.tick()
+    assert killed == [(10, signal.SIGKILL)]
+    assert "uid_total=3072MB" in caplog.text
+
+
 def test_engine_named_only_in_arguments_can_still_be_stopped(proc):
     write_process(proc, 10, rss_kb=8 * GIB_KB, argv=("node", "vitest", "run", "/opt/awb/cc-mgr/x.test.ts"))
     assert mg.find_victim(proc, uid_min=30003, uid_max=39999).pid == 10

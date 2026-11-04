@@ -43,7 +43,7 @@ from awb_node.node_credential import resolve_credential as resolve_node_credenti
 from awb_common.node_ops import NodeOperations, NodeOpsError, UserProjectionStore
 from awb_common.node_tokens import NodeTokenError, NodeTokenVerifier
 from awb_node.memory_guard import ENGINE_PATHS, MemoryGuard
-from awb_node.resources import ResourceSnapshotService
+from awb_node.resources import ResourceSnapshotService, cgroup_v2_dir
 from awb_node.rpc import RpcError, RpcRouter
 from awb_node.secret_filter import redact_text
 from awb_common.store.base import Store
@@ -476,6 +476,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         enabled=settings.node_memory_guard,
         uid_min=settings.isolation_uid_min if settings.isolation_uid_min is not None else DEFAULT_ISOLATION_UID_MIN,
         uid_max=settings.isolation_uid_max if settings.isolation_uid_max is not None else DEFAULT_ISOLATION_UID_MAX,
+        cgroup_dir=cgroup_v2_dir(Path("/proc"), Path("/sys/fs/cgroup")),
         engine_paths=(*ENGINE_PATHS, *filter(None, (os.environ.get("AWB_CLAUDE_BIN"), os.environ.get("AWB_CODEX_BIN")))),
     )
     term_host = TermHost(settings, store)

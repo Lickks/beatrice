@@ -142,7 +142,7 @@ AWB_CC_MGR_ENABLED=true
 
 管理后台「引擎更新」按节点上的安装类型更新 Claude Code：native 安装调用 Claude 官方 `claude --update`，npm / managed 安装才从 `registry.npmjs.org` 下载并安装 npm 包。Codex 仍从 npm 下载（一个包约 160MB，10 分钟没下完判失败）。npm / Codex 节点访问外网慢时，加一行 `AWB_ENGINE_NPM_REGISTRY=<内网 npm 镜像地址>` 指到内网镜像；配了就只用它。
 
-节点内存持续告急时（可用内存低于 15%，且最近一分钟内存 PSI full 不低于 20%），会杀掉沙箱账号下占内存最多的工具进程保住节点，每分钟最多一个，不动引擎和 daemon，日志关键字 `memory guard`。内核没有 PSI 时不生效。要只记录不杀，在 env 文件加 `AWB_NODE_MEMORY_GUARD=0`。
+节点内存持续告急时（可用内存低于 15%，且最近一分钟内存 PSI full 不低于 20%），会找出工具进程合计占内存最多的账号，杀掉它名下最大的那个工具进程保住节点，每分钟最多一个，不动引擎和 daemon，日志关键字 `memory guard`。容器按 [1.6](#16-起容器) 设了 `--memory` 时，按容器上限而不是整机内存判断。内核没有 PSI 时不生效。要只记录不杀，在 env 文件加 `AWB_NODE_MEMORY_GUARD=0`。
 
 节点会自动回收 Team 数字员工用完的工作目录：任务完成或取消满 24 小时删任务 worktree，运行结束满 12 小时删 `node_modules`、`.next`、`.turbo` 这类构建产物，没有记录的残留目录 72 小时后删；项目主检出和 SSH 项目目录不动。默认开启，一般不用配。要改用这些可选环境变量（时长写 `30s`、`2h`、`3d` 或秒数）：
 
@@ -165,6 +165,8 @@ docker run -d \
   --name beatrice-node-01 \
   --restart unless-stopped \
   --init \
+  --memory <内存上限> --memory-swap <同一个值> \
+  --pids-limit 32768 \
   --cap-add SYS_ADMIN \
   --security-opt seccomp=unconfined \
   --security-opt apparmor=unconfined \
@@ -184,6 +186,8 @@ docker run -d \
 | 参数 | 不加的后果 |
 |---|---|
 | `--init` | PID 1 用 tini 收割沙箱子进程。Python 当 PID 1 时，短命 `bwrap` 会变成僵尸并把节点打挂 |
+| `--memory` + `--memory-swap` 同值 | 不加时用户并发一高就吃光整机内存，宿主先换页卡死，SSH、Docker、Nginx 一起没响应，只能断电重启。加了之后内存耗尽只在容器里触发 OOM：被杀的是用户的工具或引擎进程（沙箱进程的 OOM 优先级调高过），最坏是节点进程被杀、容器按 `--restart` 自己拉起来，宿主始终能登录。上限取「整机内存 − 给宿主留的」，宿主只跑 Docker 和 Nginx 时留 2G，同机还有别的服务就再加上它们的占用，例如 32G 的机器写 `30g`。两个值相同等于关掉容器的 swap，不让它慢慢换页拖死 |
+| `--pids-limit` | 用户命令里一个 fork 炸弹就能耗尽整机进程号，宿主连 SSH 都开不了 |
 | `--cap-add SYS_ADMIN` + 两个 `unconfined` | 沙箱起不来，operator 降权报 EPERM |
 | `-p 127.0.0.1:8788:8788` | 必须只绑本机回环，由宿主 Nginx 对外。直接暴露到内网等于把节点裸奔 |
 | `--log-opt` | 默认 json-file 不限大小，长期跑会把宿主盘吃满 |

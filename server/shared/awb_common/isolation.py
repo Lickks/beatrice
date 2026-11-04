@@ -66,6 +66,9 @@ def is_posix() -> bool:
 
 
 HOST_SANDBOX_APPARMOR_CODE = "isolation_host_apparmor_bwrap"
+#: 沙箱里所有进程（工具、引擎、daemon）的 oom_score_adj。内存真耗尽时内核先杀它们，
+#: 节点主进程保持 0：断一个用户的进程，好过整个节点所有会话一起断。
+SANDBOX_OOM_SCORE_ADJ = 800
 _APPARMOR_PROFILES = Path("/sys/kernel/security/apparmor/profiles")
 
 
@@ -1170,9 +1173,15 @@ def build_bwrap_command(
                 args.extend(["--ro-bind", "/dev/null", str(resolved)])
 
     # Drop privileges inside the sandbox (keeps real host uids for DAC).
+    # choom first, still as root: the whole operator tree inherits a high OOM
+    # score, so a kernel OOM kills operator processes before the node itself.
     args.append("--")
     args.extend(
         [
+            "choom",
+            "-n",
+            str(SANDBOX_OOM_SCORE_ADJ),
+            "--",
             "setpriv",
             f"--reuid={uid}",
             f"--regid={gid}",
@@ -1315,6 +1324,11 @@ def spawn_as_operator(
             raise IsolationError(
                 "setpriv not found (util-linux required for bwrap uid drop)",
                 "isolation_sandbox_missing_setpriv",
+            )
+        if not shutil.which("choom"):
+            raise IsolationError(
+                "choom not found (util-linux required for sandbox OOM priority)",
+                "isolation_sandbox_missing_choom",
             )
         # No --setenv injection: the allowlisted env is applied via Popen env=
         # (bwrap inherits it into the child) so secrets never appear in the
