@@ -5,9 +5,11 @@
  */
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Sparkles } from 'lucide-react';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { Spinner } from '@/components/ui/spinner';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -126,13 +128,17 @@ export function RenameInput({
   initial,
   className,
   onDone,
+  onRegenerate,
 }: {
   initial: string;
   className?: string;
   onDone: (title: string | null) => void;
+  /** Magic 按钮：按对话内容重起标题；结果只填进输入框，Enter 确认才生效（照 Solo 的重命名框） */
+  onRegenerate?: () => Promise<string | null>;
 }) {
   const { t } = useTranslation('teamChat');
   const [value, setValue] = useState(initial);
+  const [generating, setGenerating] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
   const done = useRef(false);
   useEffect(() => {
@@ -145,21 +151,62 @@ export function RenameInput({
     const next = value.trim();
     onDone(save && next && next !== initial ? next : null);
   };
+  const regenerate = async () => {
+    if (!onRegenerate || generating) return;
+    setGenerating(true);
+    try {
+      const next = await onRegenerate();
+      if (done.current) return;
+      if (next) {
+        setValue(next);
+        requestAnimationFrame(() => {
+          ref.current?.focus();
+          ref.current?.select();
+        });
+      } else {
+        toast.warning(t('menu.aiRenameFailed'));
+      }
+    } catch (error) {
+      if (!done.current) toast.error(decodeTeamError(error).message);
+    } finally {
+      setGenerating(false);
+    }
+  };
   return (
-    <input
-      ref={ref}
-      aria-label={t('menu.rename')}
-      style={WINDOW_NO_DRAG_STYLE}
-      className={cn('min-w-0 rounded border border-[var(--border-default)] bg-transparent px-1 text-sm outline-none', className)}
-      value={value}
-      onChange={(e) => setValue(e.target.value)}
-      onClick={(e) => e.stopPropagation()}
-      onBlur={() => finish(true)}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === 'Enter') finish(true);
-        else if (e.key === 'Escape') finish(false);
-      }}
-    />
+    <div className={cn('relative flex min-w-0 items-center', className)}>
+      <input
+        ref={ref}
+        aria-label={t('menu.rename')}
+        style={WINDOW_NO_DRAG_STYLE}
+        className={cn('min-w-0 w-full rounded border border-[var(--border-default)] bg-transparent px-1 text-sm outline-none', onRegenerate && 'pr-6')}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onClick={(e) => e.stopPropagation()}
+        onBlur={() => finish(true)}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') finish(true);
+          else if (e.key === 'Escape') finish(false);
+        }}
+      />
+      {onRegenerate && (
+        <button
+          type="button"
+          aria-label={t('menu.aiRename')}
+          title={t('menu.aiRename')}
+          disabled={generating}
+          style={WINDOW_NO_DRAG_STYLE}
+          className="absolute right-0.5 flex h-5 w-5 items-center justify-center rounded text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-secondary)] disabled:opacity-60"
+          // 按下不抢焦点：焦点离开输入框会先触发保存
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => {
+            e.stopPropagation();
+            void regenerate();
+          }}
+        >
+          {generating ? <Spinner size={11} /> : <Sparkles size={12} />}
+        </button>
+      )}
+    </div>
   );
 }

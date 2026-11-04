@@ -73,6 +73,11 @@ export function useChatData(spaceId: string) {
 
   /** 有一轮没结束的对话 → 它头部那一轮的运行 id（行上的「停止」停它） */
   const running = useMemo(() => headRuns(pendingQuery.data ?? []), [pendingQuery.data]);
+  /** 有交互在等用户回答（ask-user / 审批 / 计划审阅）的对话 → 列表亮蓝点，照 Solo 的「等你处理」 */
+  const awaiting = useMemo(
+    () => new Set((pendingQuery.data ?? []).filter((r) => r.awaiting).map((r) => r.chat_id)),
+    [pendingQuery.data],
+  );
   /** 本地增删对话（新建 / 删除后立刻反映），之后实时同步会拿服务端的覆盖 */
   const setChats = useCallback(
     (fn: (list: TeamChat[]) => TeamChat[]) => {
@@ -90,6 +95,7 @@ export function useChatData(spaceId: string) {
     employees: employeesQuery.data ?? NO_EMPLOYEES,
     employeesLoaded: !employeesQuery.isPending,
     running,
+    awaiting,
     projects: (projectsQuery.data as ChatProject[] | undefined) ?? NO_PROJECTS,
     loaded: !chatsQuery.isPending,
     loadChats,

@@ -29,7 +29,8 @@
     "stopConfirm": "Stop run",
     "deleteTitle": "Delete chat",
     "deleteCancel": "Cancel",
-    "deleting": "Deleting…"
+    "deleting": "Deleting…",
+    "awaiting": "Waiting for you"
   },
   "menu": {
     "rename": "Rename",
@@ -37,7 +38,9 @@
     "unpin": "Unpin",
     "archive": "Archive",
     "unarchive": "Unarchive",
-    "delete": "Delete"
+    "delete": "Delete",
+    "aiRename": "Generate title with AI",
+    "aiRenameFailed": "Couldn't generate a title, rename it yourself"
   },
   "delete": {
     "title": "Delete this chat?",

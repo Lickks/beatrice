@@ -52,7 +52,7 @@ export function DockChatPanel({
   const { t } = useTranslation('teamChat');
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
-  const { chats, setChats, employees, employeesLoaded, running, projects, loaded, loadChats } = useChatData(spaceId);
+  const { chats, setChats, employees, employeesLoaded, running, awaiting, projects, loaded, loadChats } = useChatData(spaceId);
   /** undefined：对话列表还没回来，还不知道要不要接着上次的对话 */
   const [chatId, setChatId] = useState<string | null | undefined>(undefined);
   const [picked, setPicked] = useState<string | null>(null);
@@ -174,6 +174,7 @@ export function DockChatPanel({
           <ChatHistoryMenu
             chats={chats}
             running={running}
+            awaiting={awaiting}
             activeId={chat?.id ?? null}
             title={chat ? chat.title || t('untitled') : t('window.newChat')}
             onSelect={(c) => {

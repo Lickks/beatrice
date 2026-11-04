@@ -55,6 +55,7 @@ import { IssueChatDock } from '../IssueChatDock';
 import { parseRawError } from '../../issues/detail/RunFailureNotice';
 import { formatChatTime, groupChats, pickStage, splitIssueRef, toPreview, withIssueRef, type TeamChat } from '../model';
 import { __resetAppliedRestoresForTest } from '../ChatWindow';
+import { RenameInput } from '../ChatMenu';
 
 /** 对话输入框是富文本编辑器（contenteditable），Tiptap 把 editor 挂在 DOM 节点上：测试经它读写 */
 type Box = HTMLElement & { editor: { getText: () => string; commands: { clearContent: (emit?: boolean) => void; insertContent: (t: string) => void } } };
@@ -709,6 +710,30 @@ describe('ChatPage', () => {
     fireEvent.click(container.querySelector('[data-chat-id="c1"]') as HTMLElement);
     await waitFor(() => expect(dot('c1')).toBeNull());
     expect(dot('c2')).toBeTruthy();
+  });
+
+  it('list rows show a blue dot for a reply waiting for the user, ahead of the typing spinner', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1'), chat('c2')],
+      '/team/v1/spaces/s1/chats/pending': [{ run_id: 'r1', status: 'running', chat_id: 'c2', awaiting: true }],
+    });
+    const { container } = renderAt('/team/s1/chat');
+    const row = (id: string) => container.querySelector(`[data-chat-id="${id}"]`) as HTMLElement;
+    await waitFor(() => expect(row('c2').querySelector('[data-chat-awaiting]')).toBeTruthy());
+    expect(row('c2').querySelector('[data-chat-typing]')).toBeNull();
+    expect(row('c1').querySelector('[data-chat-awaiting]')).toBeNull();
+  });
+
+  it('the rename box regenerates a title into the box without saving it; Enter saves it', async () => {
+    const onDone = vi.fn();
+    const onRegenerate = vi.fn().mockResolvedValue('新标题');
+    testingRender(<RenameInput initial="旧标题" onDone={onDone} onRegenerate={onRegenerate} />);
+    fireEvent.click(screen.getByLabelText('menu.aiRename'));
+    await waitFor(() => expect((screen.getByLabelText('menu.rename') as HTMLInputElement).value).toBe('新标题'));
+    expect(onRegenerate).toHaveBeenCalledTimes(1);
+    expect(onDone).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByLabelText('menu.rename'), { key: 'Enter' });
+    expect(onDone).toHaveBeenCalledWith('新标题');
   });
 
   it('opening a chat paints a skeleton until its history arrives, not the empty starter page', async () => {

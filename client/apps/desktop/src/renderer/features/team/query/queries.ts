@@ -207,7 +207,7 @@ export const chatPendingOptions = (spaceId: string) =>
   queryOptions({
     queryKey: chatKeys.pending(spaceId),
     queryFn: async () =>
-      array(await teamApi.get<{ run_id: string; status: string; chat_id: string }[]>(`${base(spaceId)}/chats/pending`)),
+      array(await teamApi.get<{ run_id: string; status: string; chat_id: string; awaiting: boolean }[]>(`${base(spaceId)}/chats/pending`)),
     enabled: !!spaceId,
   });
 export const chatUnreadOptions = (spaceId: string) =>

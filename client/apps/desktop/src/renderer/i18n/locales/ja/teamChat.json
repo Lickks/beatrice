@@ -29,7 +29,8 @@
     "stopConfirm": "実行を停止",
     "deleteTitle": "チャットを削除",
     "deleteCancel": "キャンセル",
-    "deleting": "削除中…"
+    "deleting": "削除中…",
+    "awaiting": "あなたの対応待ち"
   },
   "menu": {
     "rename": "名前を変更",
@@ -37,7 +38,9 @@
     "unpin": "ピン留めを解除",
     "archive": "アーカイブ",
     "unarchive": "アーカイブを解除",
-    "delete": "削除"
+    "delete": "削除",
+    "aiRename": "AIでタイトルを生成",
+    "aiRenameFailed": "タイトルを生成できませんでした。手動で変更してください"
   },
   "delete": {
     "title": "この会話を削除しますか？",

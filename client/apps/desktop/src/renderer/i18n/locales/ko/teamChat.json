@@ -29,7 +29,8 @@
     "stopConfirm": "실행 중지",
     "deleteTitle": "대화 삭제",
     "deleteCancel": "취소",
-    "deleting": "삭제 중…"
+    "deleting": "삭제 중…",
+    "awaiting": "답변 대기 중"
   },
   "menu": {
     "rename": "이름 바꾸기",
@@ -37,7 +38,9 @@
     "unpin": "고정 해제",
     "archive": "보관",
     "unarchive": "보관 해제",
-    "delete": "삭제"
+    "delete": "삭제",
+    "aiRename": "AI로 제목 생성",
+    "aiRenameFailed": "제목을 만들지 못했어요. 직접 바꿔 주세요"
   },
   "delete": {
     "title": "이 대화를 삭제할까요?",

@@ -95,7 +95,7 @@ export const chatApi = {
   list: (spaceId: string) => teamApi.get<TeamChat[]>(`/team/v1/spaces/${spaceId}/chats?status=all`),
   /** 这个空间里我的对话中还没结束的运行（列表行上的「回复中…」） */
   pendingAll: (spaceId: string) =>
-    teamApi.get<{ run_id: string; status: string; chat_id: string }[]>(`/team/v1/spaces/${spaceId}/chats/pending`),
+    teamApi.get<{ run_id: string; status: string; chat_id: string; awaiting: boolean }[]>(`/team/v1/spaces/${spaceId}/chats/pending`),
   create: (spaceId: string, body: { employee_id: string; title?: string; project_id?: string | null }) =>
     teamApi.post<TeamChat>(`/team/v1/spaces/${spaceId}/chats`, body),
   get: (id: string) => teamApi.get<TeamChat>(`/team/v1/chats/${id}`),
@@ -112,6 +112,7 @@ export const chatApi = {
       attachment_ids: attachmentIds,
     }),
   read: (id: string) => teamApi.post<TeamChat>(`/team/v1/chats/${id}/read`),
+  regenerateTitle: (id: string) => teamApi.post<{ title: string | null }>(`/team/v1/chats/${id}/title/regenerate`),
   pending: (id: string) => teamApi.get<ChatPending>(`/team/v1/chats/${id}/pending`),
   cancelQueued: (id: string, runId?: string) =>
     teamApi.del<{ cancelled: { run_id: string; content: string; attachments: UploadedBlob[] }[] }>(

@@ -22,6 +22,7 @@ import { chatApi, formatChatTime, groupChats, type TeamChat } from './model';
 export function ChatHistoryMenu({
   chats,
   running,
+  awaiting,
   activeId,
   title,
   onSelect,
@@ -30,6 +31,7 @@ export function ChatHistoryMenu({
   chats: TeamChat[];
   /** 有一轮还没结束的对话 → 它头部那一轮的运行 id */
   running: ReadonlyMap<string, string>;
+  awaiting: ReadonlySet<string>;
   activeId: string | null;
   /** 触发器上的标题（新对话时是「新对话」） */
   title: string;
@@ -56,6 +58,7 @@ export function ChatHistoryMenu({
   const row = (chat: TeamChat) => {
     const rowTitle = chat.title || t('untitled');
     const typing = running.has(chat.id);
+    const waiting = awaiting.has(chat.id);
     const unread = chat.has_unread && chat.id !== activeId;
     const failed = Boolean(chat.last_message?.failure_reason);
     const stopping = typing && confirmStop === chat.id;
@@ -98,6 +101,7 @@ export function ChatHistoryMenu({
           <RenameInput
             className="flex-1"
             initial={chat.title}
+            onRegenerate={() => chatApi.regenerateTitle(chat.id).then((r) => r.title)}
             onDone={(next) => {
               setRenaming(null);
               if (next) void run(() => chatApi.update(chat.id, { title: next }));
@@ -110,7 +114,11 @@ export function ChatHistoryMenu({
               {rowTitle}
             </span>
             <span className="flex shrink-0 items-center gap-1 text-11 group-hover:invisible group-focus-within:invisible">
-              {typing ? (
+              {waiting ? (
+                <span className="inline-flex size-4 items-center justify-center" role="img" aria-label={t('list.awaiting')} data-chat-history-awaiting>
+                  <span className="size-2 rounded-full bg-[var(--card-status-awaiting)]" aria-hidden />
+                </span>
+              ) : typing ? (
                 <span className="flex items-center gap-1 text-[var(--text-tertiary)]" data-chat-typing>
                   <Spinner size={11} />
                   {t('list.typing')}

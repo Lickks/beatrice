@@ -649,6 +649,7 @@ export function ChatWindow({
                   <RenameInput
                     className="w-full"
                     initial={chat.title}
+                    onRegenerate={() => chatApi.regenerateTitle(chat.id).then((r) => r.title)}
                     onDone={(next) => {
                       setRenaming(false);
                       if (next) void act(() => chatApi.update(chat.id, { title: next }));

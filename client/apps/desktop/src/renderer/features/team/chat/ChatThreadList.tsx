@@ -286,6 +286,7 @@ export function ChatThreadList({
   employees,
   employeesLoaded,
   running,
+  awaiting,
   onSelect,
   onNew,
   onDeleted,
@@ -299,6 +300,8 @@ export function ChatThreadList({
   employeesLoaded: boolean;
   /** 有一轮还没结束的对话 → 它当前这一轮（头部那条）的运行 id */
   running: ReadonlyMap<string, string>;
+  /** 有交互在等用户回答的对话 */
+  awaiting: ReadonlySet<string>;
   onSelect: (chat: TeamChat) => void;
   onNew: (employeeId: string) => void;
   onDeleted: (chatId: string) => void;
@@ -356,6 +359,7 @@ export function ChatThreadList({
     const unread = chat.has_unread && chat.id !== activeId;
     const last = chat.last_message;
     const typing = running.has(chat.id);
+    const waiting = awaiting.has(chat.id);
     const stopping = typing && confirmStop === chat.id;
     const deleteAsk = confirmDelete === chat.id;
     // 在跑时预览照旧留着最后一条消息，「回复中…」放在时间的位置（照 Multica 列表：预览和状态同时看得到）
@@ -392,6 +396,7 @@ export function ChatThreadList({
               <RenameInput
                 className="flex-1"
                 initial={chat.title}
+                onRegenerate={() => chatApi.regenerateTitle(chat.id).then((r) => r.title)}
                 onDone={(next) => {
                   setRenaming(null);
                   if (next) void run(() => chatApi.update(chat.id, { title: next }));
@@ -406,7 +411,17 @@ export function ChatThreadList({
               </span>
             )}
             {chat.pinned && !archived && <Pin size={11} className="shrink-0 text-[var(--text-tertiary)]" aria-label={t('list.pinned')} />}
-            {typing ? (
+            {waiting ? (
+              <span
+                className="inline-flex size-4 shrink-0 items-center justify-center"
+                role="img"
+                aria-label={t('list.awaiting')}
+                title={t('list.awaiting')}
+                data-chat-awaiting
+              >
+                <span className="size-2 rounded-full bg-[var(--card-status-awaiting)]" aria-hidden />
+              </span>
+            ) : typing ? (
               <span
                 className="flex shrink-0 items-center gap-1 text-11 text-[var(--text-tertiary)]"
                 data-chat-typing

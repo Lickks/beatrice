@@ -33,7 +33,7 @@ export function ChatPage() {
   const [params, setParams] = useSearchParams();
   const sessionId = params.get('session');
   const employeeParam = params.get('employee');
-  const { chats, setChats, employees, employeesLoaded, running, projects, loaded, loadChats } = useChatData(spaceId);
+  const { chats, setChats, employees, employeesLoaded, running, awaiting, projects, loaded, loadChats } = useChatData(spaceId);
   const narrow = useNarrowWindow();
   const listResize = useHorizontalResize(LIST_WIDTH);
   // 新对话发出第一条后换成真对话时沿用新对话的 key，对话窗不重挂（不闪回开场页、乐观气泡留着）；
@@ -108,6 +108,7 @@ export function ChatPage() {
           employees={employees}
           employeesLoaded={employeesLoaded}
           running={running}
+          awaiting={awaiting}
           onSelect={(c) => {
             // 点进去即清未读点（照 Solo 点击会话即清 attention），不等服务端 read 回来
             setChats((list) => list.map((x) => (x.id === c.id ? { ...x, has_unread: false, unread_count: 0 } : x)));
