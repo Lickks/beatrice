@@ -585,6 +585,7 @@
     "linkCopied": "링크를 복사했습니다",
     "copyLinkFailed": "링크를 복사하지 못했습니다",
     "imageCopied": "이미지를 복사했습니다",
+    "unresolved": "이미지를 표시할 수 없음: {{name}}",
     "copyImageFailed": "이미지를 복사하지 못했습니다"
   },
   "hoverCard": {

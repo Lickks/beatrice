@@ -5,7 +5,9 @@
  * 对话输入框里 `/` 选的技能是 `[/名字](slash://skill/<id>)`（照 Multica slash-command-extension），不是提及，服务端不会据此触发任何人，
  * 只在编辑器里当一个 `skill` 种类的 chip、在消息气泡里画成 `/名字`。
  */
+import { ImageOff } from 'lucide-react';
 import { memo, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 
@@ -86,7 +88,20 @@ export function renderMentionLink(href: string, children: ReactNode): ReactNode 
 
 export function renderAttachmentImage(src: string, alt: string): ReactNode {
   const m = ATTACHMENT_HREF_RE.exec(src);
-  return m ? <AttachmentImage src={attachmentRef(m[1])} alt={alt} /> : null;
+  if (m) return <AttachmentImage src={attachmentRef(m[1])} alt={alt} />;
+  // 团队里只认附件和 http(s) 图；员工写的本地路径在这里解析不了，给一个说明，不留破图
+  return /^https?:\/\//i.test(src) ? null : <UnresolvedImage name={alt || src} />;
+}
+
+/** 正文里显示不了的图（本地路径等）：一行灰字说明，不是破图 */
+function UnresolvedImage({ name }: { name: string }) {
+  const { t } = useTranslation('teamIssues');
+  return (
+    <span data-unresolved-image="" className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-[var(--surface-chip)] px-2 py-1 text-xs text-[var(--text-tertiary)]">
+      <ImageOff className="h-3.5 w-3.5 shrink-0" />
+      <span className="truncate">{t('image.unresolved', { name })}</span>
+    </span>
+  );
 }
 
 /** 只读渲染里的附件文件链接：点开应用内预览 */

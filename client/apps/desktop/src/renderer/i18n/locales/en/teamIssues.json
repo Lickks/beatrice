@@ -590,6 +590,7 @@
     "linkCopied": "Link copied",
     "copyLinkFailed": "Failed to copy link",
     "imageCopied": "Image copied",
+    "unresolved": "Image unavailable: {{name}}",
     "copyImageFailed": "Could not copy image"
   },
   "hoverCard": {

@@ -585,6 +585,7 @@
     "linkCopied": "已複製連結",
     "copyLinkFailed": "複製連結失敗",
     "imageCopied": "已複製圖片",
+    "unresolved": "圖片無法顯示：{{name}}",
     "copyImageFailed": "無法複製圖片"
   },
   "hoverCard": {
