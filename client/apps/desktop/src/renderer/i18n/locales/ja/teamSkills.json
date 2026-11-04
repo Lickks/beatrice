@@ -171,13 +171,13 @@
     "noneLeft": "このチームスペースの Skill はすべて割り当て済みです。",
     "search": "skill を検索…",
     "noMatch": "一致する skill はありません。",
-    "empty": "割り当てられた Skill はありません。",
+    "empty": "Skill はまだありません。",
     "enabled": "{{name}} を有効にしました",
     "remove": "{{name}} の割り当てを解除",
-    "localTitle": "ワークスペース内の Skill",
-    "localEmpty": "ワークスペースに Skill はありません",
     "localEnabled": "{{name}} を有効にする",
-    "title": "チームスペースの Skill"
+    "title": "Skills",
+    "fromSpace": "チームスペース",
+    "selfInstalled": "自分でインストール"
   },
   "errors": {
     "generic": "問題が発生しました。もう一度お試しください。",

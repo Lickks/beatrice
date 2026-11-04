@@ -98,8 +98,11 @@ def test_issue_brief_sections_in_multica_order_and_status_rules() -> None:
         "\n" + brief, "# Beatrice Agent Runtime", "## Background Task Safety", "## Agent Identity", "## Workspace Context",
         "## Available Commands", "## Issue Body Formatting", "## Comment Formatting", "## Project Context",
         "## Instruction Precedence", "### Workflow", "## Sub-issue Creation", "## Skills", "## Mentions",
-        "## Attachments", "## Important: Always Use the `beatrice_team` MCP", "## Output",
+        "## Attachments", "## Important: Always Use the `beatrice_team` MCP", "## Installing MCP Servers and Skills",
+        "## Output",
     )
+    assert "save it with `my_mcp_set`" in brief and "never `claude mcp add`" in brief
+    assert "`~/.agents/skills/<name>/`" in brief
     assert f"**You are: Eve** (ID: `{x.emp}`)\n\nWrite tests first." in brief
     assert "## Workspace Context\n\nWe ship RTL." in brief
     assert "The active project for this task is **Chip**." in brief and "Tapeout in Q4." in brief

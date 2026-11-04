@@ -136,7 +136,7 @@
     "noEmployees": "Not attached to any digital employee yet.",
     "enabledFor": "Enabled for {{name}}",
     "detach": "Detach from {{name}}",
-    "nextRun": "Changes take effect from the next run.",
+    "nextRun": "Changes apply from the next run.",
     "preview": "Preview",
     "raw": "Plain text",
     "viewMode": "View",
@@ -171,13 +171,13 @@
     "noneLeft": "Every skill in this team space is already attached.",
     "search": "Search skills…",
     "noMatch": "No matching skills.",
-    "empty": "No skills attached.",
+    "empty": "No skills yet.",
     "enabled": "{{name}} enabled",
     "remove": "Detach {{name}}",
-    "localTitle": "Skills in its workspace",
-    "localEmpty": "No skills in its workspace",
     "localEnabled": "Enable {{name}}",
-    "title": "Team space skills"
+    "title": "Skills",
+    "fromSpace": "Team space",
+    "selfInstalled": "Installed by itself"
   },
   "errors": {
     "generic": "Something went wrong. Try again.",

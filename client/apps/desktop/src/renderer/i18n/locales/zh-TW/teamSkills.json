@@ -136,7 +136,7 @@
     "noEmployees": "還沒有掛給任何數字員工。",
     "enabledFor": "為 {{name}} 啟用",
     "detach": "從 {{name}} 卸載",
-    "nextRun": "修改從下一次運行開始生效。",
+    "nextRun": "改動從下一次執行起生效。",
     "preview": "預覽",
     "raw": "原文",
     "viewMode": "檢視方式",
@@ -171,13 +171,13 @@
     "noneLeft": "團隊空間裡的 Skill 都已經掛上了。",
     "search": "搜尋 skill…",
     "noMatch": "沒有符合的 skill。",
-    "empty": "還沒有掛載 Skill。",
+    "empty": "還沒有 Skill。",
     "enabled": "啟用 {{name}}",
     "remove": "卸載 {{name}}",
-    "localTitle": "工位內建的 Skill",
-    "localEmpty": "工位裡沒有內建的 Skill",
     "localEnabled": "啟用 {{name}}",
-    "title": "團隊空間 Skill"
+    "title": "Skill",
+    "fromSpace": "團隊空間",
+    "selfInstalled": "它自己裝的"
   },
   "errors": {
     "generic": "出了點問題，請重試。",

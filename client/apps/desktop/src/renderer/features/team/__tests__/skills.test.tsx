@@ -733,12 +733,18 @@ describe('Skill labels, bulk update and workspace skills', () => {
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/skills/sk1/labels/l1'));
   });
 
-  it('lists skills in the employee workspace and turns one off', async () => {
+  it('lists team-space and self-installed skills in one list; self-installed ones can only be turned off', async () => {
     api.get.mockImplementation(async (path: string) => (path.endsWith('/local-skills')
-      ? [{ name: 'notes', description: '', provider: 'claude', path: '.claude/skills/notes', disabled: false }] : []));
+      ? [{ name: 'notes', description: '', provider: 'claude', path: '.claude/skills/notes', disabled: false }]
+      : path.endsWith('/e1/skills') ? [{ id: 'sk1', name: 'review', description: '', enabled: true, origin: null }] : []));
     api.put.mockResolvedValue({ disabled_runtime_skills: ['notes'] });
     render(<MemoryRouter><EmployeeSkillsTab spaceId="s1" employeeId="e1" canManage /></MemoryRouter>);
-    expect(await screen.findByText('.claude/skills/notes')).toBeTruthy();
+    const local = (await screen.findByText('.claude/skills/notes')).closest('li') as HTMLElement;
+    const team = (await screen.findByText('review')).closest('li') as HTMLElement;
+    expect(local.parentElement).toBe(team.parentElement);
+    expect(within(team).getByText('employeeTab.fromSpace')).toBeTruthy();
+    expect(within(local).getByText('employeeTab.selfInstalled')).toBeTruthy();
+    expect(within(local).queryByRole('button', { name: /employeeTab.remove/ })).toBeNull();
     fireEvent.click(screen.getByRole('switch', { name: 'employeeTab.localEnabled' }));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/employees/e1/runtime-skills/enabled',
       { name: 'notes', enabled: false }));

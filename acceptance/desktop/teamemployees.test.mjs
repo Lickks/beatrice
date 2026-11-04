@@ -8,7 +8,7 @@
 // D-1525 手填的新建表单离开再回来还在；D-1526 头像上传先裁剪；D-1982 头像弹层悬停预览、点击选中、看大图；D-1983 头像形状与头像库只给数字员工；D-2001 头像按钮和头像一样大；D-1527 选 Skill 的两处列表可搜索；D-1528 运行列表行自带任务编号和标题、可键盘打开；
 // D-1529 执行记录搜索与类型过滤多选并记住；D-1530 设置页自动存。
 // D-1675 新建时「指令」是富文本编辑器、Markdown 原样存；D-1805 模型和思考强度一开始就是具体值，没有「引擎默认」；
-// D-2002 新建页面包屑「数字员工」点得动、底栏按钮不被右下角浮动对话钮盖住；D-2005 详情页签分「能力」「设置」两组、Skill / MCP 卡片不带说明。
+// D-2002 新建页面包屑「数字员工」点得动、底栏按钮不被右下角浮动对话钮盖住；D-2005 详情页签分「能力」「设置」两组、Skill / MCP 各是一个列表。
 // 团队空间、临时账号经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
@@ -604,7 +604,7 @@ test(acc.case('D-333', '新建时头像不预设：没选头像时创建按不�
 
   await press(page.getByRole('tab', { name: '能力', exact: true }));
   await press(page.getByRole('tab', { name: 'Skill', exact: true }));
-  await seen(page.getByRole('region', { name: '团队空间 Skill', exact: true }).getByText(skill.name, { exact: true }), '详情 Skills 页签没有这个 skill');
+  await seen(page.getByRole('region', { name: 'Skill', exact: true }).getByText(skill.name, { exact: true }), '详情 Skills 页签没有这个 skill');
 });
 
 test(acc.case('D-334', '详情标题区写状态、引擎和模型、谁能用、所有者，属性栏不重复'), async () => {
@@ -747,7 +747,8 @@ test(acc.case('D-344', '设置页签整页自动存，谁能用一起存；整�
   await press(page.getByRole('tab', { name: '能力', exact: true }));
   await press(page.getByRole('tab', { name: 'MCP', exact: true }));
   assert.equal(await page.getByRole('textbox', { name: 'MCP 配置', exact: true }).count(), 0, 'MCP 页上还直接摊着整段 JSON 输入框');
-  await press(page.getByRole('button', { name: '编辑 JSON', exact: true }));
+  await press(page.getByRole('button', { name: '更多操作', exact: true }));
+  await press(page.getByRole('menuitem', { name: '以 JSON 编辑' }));
   const mcp = page.getByRole('dialog', { name: 'MCP 配置' });
   await mcp.getByRole('textbox', { name: 'MCP 配置', exact: true }).fill('{"mcpServers":{}}');
   await press(mcp.getByRole('button', { name: '保存', exact: true }));
@@ -758,7 +759,7 @@ test(acc.case('D-344', '设置页签整页自动存，谁能用一起存；整�
   );
 });
 
-test(acc.case('D-2005', '详情顶部页签是概览 / 工作 / 能力 / 工位 / 设置，能力和设置各有左侧小导航，Skill / MCP 卡片不带说明'), async () => {
+test(acc.case('D-2005', '详情顶部页签是概览 / 工作 / 能力 / 工位 / 设置，能力和设置各有左侧小导航，Skill / MCP 各是一个列表、不带说明'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const emp = await createEmployee(me.token, space.id);
@@ -774,17 +775,19 @@ test(acc.case('D-2005', '详情顶部页签是概览 / 工作 / 能力 / 工位 
   assert.equal(await sub.getByRole('tab', { name: '指令', exact: true }).getAttribute('aria-selected'), 'true', '点「能力」没有停在「指令」');
 
   await press(sub.getByRole('tab', { name: 'Skill', exact: true }));
-  await seen(page.getByRole('region', { name: '团队空间 Skill', exact: true }), '没有「团队空间 Skill」卡片');
-  await seen(page.getByRole('region', { name: '工位自带的 Skill', exact: true }), '没有「工位自带的 Skill」卡片');
-  assert.equal(await page.getByText(/暂时不用可以停用|工位里本来就有的 Skill/).count(), 0, 'Skill 卡片上还有说明');
+  await seen(page.getByRole('region', { name: 'Skill', exact: true }), '没有「Skill」列表');
+  await seen(page.getByText('改动从下一次运行生效', { exact: false }).first(), 'Skill 页标题下没写「从下一次运行生效」');
+  assert.equal(await page.getByRole('region', { name: /团队空间 Skill|工位自带/ }).count(), 0, 'Skill 页还分成了几块');
+  assert.equal(await page.getByText(/暂时不用可以停用|工位里本来就有的 Skill/).count(), 0, 'Skill 页上还有说明');
 
   await press(sub.getByRole('tab', { name: 'MCP', exact: true }));
-  for (const card of ['MCP Server', '团队空间 MCP Server', '工位自带']) {
-    await seen(page.getByRole('region', { name: card, exact: true }), `没有「${card}」卡片`);
-  }
-  assert.equal(await page.getByText(/可能含令牌|分配给它后可以单独停用|只读；和上面同名/).count(), 0, 'MCP 卡片上还有说明');
+  await seen(page.getByRole('region', { name: 'MCP', exact: true }), '没有「MCP」列表');
+  assert.equal(await page.getByRole('region', { name: /MCP Server|工位自带/ }).count(), 0, 'MCP 页还分成了几块');
+  assert.equal(await page.getByText(/可能含令牌|分配给它后可以单独停用|只读；和上面同名/).count(), 0, 'MCP 页上还有说明');
   assert.equal(await page.getByRole('textbox', { name: 'MCP 配置', exact: true }).count(), 0, 'MCP 页上还摊着整段 JSON 输入框');
-  await seen(page.getByRole('button', { name: '编辑 JSON', exact: true }), 'MCP 页没有「编辑 JSON」');
+  await press(page.getByRole('button', { name: '更多操作', exact: true }));
+  await seen(page.getByRole('menuitem', { name: '以 JSON 编辑' }), '「⋯」里没有「以 JSON 编辑」');
+  await page.keyboard.press('Escape');
 
   await press(top.getByRole('tab', { name: '设置', exact: true }));
   assert.deepEqual(await names(sub), ['常规', '环境变量', 'SSH 主机', '改动记录'], '「设置」的小导航不对');

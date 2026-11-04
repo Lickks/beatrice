@@ -243,7 +243,7 @@
     "nameTaken": "Name is taken; changes save once you pick another",
     "needName": "Name can't be empty; changes save automatically once it's filled in",
     "needModel": "Pick a model; changes save automatically",
-    "mcpEditJson": "Edit JSON"
+    "mcpEditJson": "Edit as JSON"
   },
   "transfer": {
     "title": "Transfer {{name}}",
@@ -434,33 +434,21 @@
       "unknown": "Unknown"
     },
     "own": {
-      "title": "MCP servers",
-      "empty": "No MCP servers yet.",
       "added": "MCP server added",
       "updated": "MCP server updated",
       "renamed": "Renamed",
       "deleted": "MCP server deleted",
       "deleteTitle": "Delete MCP server “{{name}}”?",
-      "deleteDesc": "It is removed from this employee’s config. Team space servers and ones from its workspace aren’t affected."
+      "deleteDesc": "Removes it from this employee's own configuration; team space assignments are not affected."
     },
     "space": {
-      "title": "Team space MCP servers",
       "add": "Add from team space",
       "added": "Assigned to this digital employee",
       "removed": "Removed from this digital employee",
       "toggle": "Enable {{name}} for this digital employee",
       "remove": "Remove {{name}} from this digital employee",
-      "overridden": "Overridden",
       "libraryEmpty": "The team space has no MCP servers to assign yet. Add one in Settings → MCP servers first.",
-      "noneAssigned": "No team space MCP servers are assigned to it yet."
-    },
-    "local": {
-      "title": "From its workspace",
-      "refresh": "Refresh",
-      "failed": "Couldn’t read the MCP servers in its workspace. Refresh later.",
-      "empty": "No MCP servers in its workspace’s user config.",
-      "overridden": "Overridden",
-      "disabled": "Off in its workspace"
+      "noneLeft": "Every MCP server in the team space is already assigned to it."
     },
     "library": {
       "title": "Shared MCP servers",
@@ -521,7 +509,16 @@
       "add": "Add",
       "save": "Save",
       "replace": "Replace config"
-    }
+    },
+    "addNew": "New MCP server",
+    "empty": "No MCP servers yet.",
+    "fromSpace": "Team space",
+    "selfInstalled": "Installed by itself",
+    "overridden": "Overridden",
+    "more": "More actions",
+    "localFailed": "Couldn't read the MCP servers it installed in its workspace; open this page again later.",
+    "localDisabled": "Turned off in its workspace",
+    "addMenu": "Add"
   },
   "list": {
     "loadFailedTitle": "Couldn't load digital employees",

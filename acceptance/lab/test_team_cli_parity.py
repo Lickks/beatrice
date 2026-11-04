@@ -112,7 +112,7 @@ def test_solo_manages_mcp_library_and_assignments(cp: Cp, me: Node) -> None:
 @pytest.mark.weekly
 @pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
-def test_employee_space_writes_follow_owner_role_and_mcp_is_read_only(cp: Cp, me: Node, tmp_account, engine: str) -> None:
+def test_employee_space_writes_follow_owner_role_and_mcp_library_is_read_only(cp: Cp, me: Node, tmp_account, engine: str) -> None:
     need_docker()
     node_id = str(me.login["node"]["id"])
     bob_acct, friend = tmp_account(), tmp_account()
@@ -151,6 +151,17 @@ def test_employee_space_writes_follow_owner_role_and_mcp_is_read_only(cp: Cp, me
                                ("employee_mcp_add", {"employee": mine["id"], "server": "x"})):
                 status, body = tool(token, name, **args)
                 assert (status, code_of(body)) == (404, "UNKNOWN_TOOL"), f"{name}: {status} {body!r:.300}"
+        # 它自己那份 MCP：员工经 my_mcp_* 自己装、自己删，回显不带配置；所有者在详情里看到这一条（ADR-0024 第 10 条）
+        own = acc_name("mcp")
+        status, body = tool(owner_token, "my_mcp_set", name=own, config={"command": "echo", "env": {"ACC_T": "s3cret"}})
+        assert status == 200 and [s["name"] for s in body["result"]["servers"]] == [own], f"{status} {body!r:.300}"
+        assert "s3cret" not in repr(body)
+        detail = must(team("GET", f"/employees/{mine['id']}", me), "读员工详情")
+        assert own in (detail["mcp_config"] or {}).get("mcpServers", {}), f"{detail['mcp_config']!r:.300}"
+        status, body = tool(owner_token, "my_mcp_remove", name=own)
+        assert status == 200 and body["result"]["servers"] == [], f"{status} {body!r:.300}"
+        status, body = tool(owner_token, "my_mcp_remove", name=own)
+        assert (status, code_of(body)) == (404, "team_mcp_not_found"), f"{status} {body!r:.300}"
         members = {m["user_id"]: m["role"] for m in must(team("GET", f"/spaces/{sid}/members", me), "列成员")}
         assert members.get(friend.user_id) == "admin"
         wait_run(me, mine_issue["id"])

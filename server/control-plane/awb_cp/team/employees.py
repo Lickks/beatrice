@@ -935,6 +935,21 @@ def update_employee(
     return row
 
 
+def update_own_mcp(session: Session, ctx: TeamContext, employee_id: str, doc: dict[str, Any], *,
+                   run_id: str | None) -> tm.TeamEmployee:
+    """跨项服务：数字员工经 ``my_mcp_*`` 工具改它自己那份 MCP（ADR-0024 第 10 条），改动记录算在它和这次运行头上。"""
+    row = session.get(tm.TeamEmployee, employee_id)
+    if row is None or row.deleted_at:
+        raise TeamNotFound("digital employee not found", "team_employee_not_found")
+    before = revisions.snapshot(row)
+    row.mcp_config_json = _mcp(doc)
+    revisions.record(session, row, actor_type=ACTOR_EMPLOYEE, actor_id=employee_id, run_id=run_id,
+                     changes=revisions.since(before, row))
+    row.updated_at = iso()
+    _publish(session, "employee:updated", row, employee_id, ACTOR_EMPLOYEE)
+    return row
+
+
 DRAFT_PROMPT = """You are helping a team set up a "digital employee": an AI coding agent that teammates assign tasks to, \
 @mention in issue comments, or chat with. It runs {engine} on its own Linux account and reports back in the team space.
 

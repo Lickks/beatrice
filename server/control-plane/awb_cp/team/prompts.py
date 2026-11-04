@@ -587,6 +587,19 @@ def _always_use_mcp() -> str:
     )
 
 
+def _installing() -> str:
+    return (
+        "## Installing MCP Servers and Skills\n\n"
+        "- **MCP server:** save it with `my_mcp_set` through `beatrice_team` — never `claude mcp add` / "
+        "`codex mcp add`, and never edit `~/.claude.json` / `~/.codex/config.toml`. Only servers saved there show up "
+        "for your owner in Beatrice. It takes effect from your next run.\n"
+        "- **Skill:** install it once at user level. Write the real files under `~/.agents/skills/<name>/` (Codex "
+        "reads that directory), then create a directory symlink `~/.claude/skills/<name>` pointing back to it "
+        "(Claude only reads `.claude/skills`). Don't also copy it into the project. Skills named `team-*` are "
+        "delivered by the team space; never create or edit them.\n\n"
+    )
+
+
 _INLINE_BLOCKS = (
     "\n**Charts and diagrams:** put them in the text as a fenced `html` or `mermaid` code block — it renders in place "
     "(name it with `title=\"...\"` after the language). An attached file, HTML included, shows as a card instead.\n"
@@ -1214,9 +1227,9 @@ class PromptService:
         if kind == "goal":
             from awb_cp.team.goal_reviews import GOAL_OUTPUT
 
-            parts += [_always_use_mcp(), GOAL_OUTPUT]
+            parts += [_always_use_mcp(), _installing(), GOAL_OUTPUT]
         else:
-            parts += [_always_use_mcp(), _output(f)]
+            parts += [_always_use_mcp(), _installing(), _output(f)]
         return "".join(parts)
 
     def prompt(self, f: _Facts, resume: dict[str, Any] | None) -> str:

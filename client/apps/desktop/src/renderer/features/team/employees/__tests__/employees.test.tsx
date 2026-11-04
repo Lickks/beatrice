@@ -547,7 +547,7 @@ describe('EmployeeDetailPage', () => {
     expect(screen.queryByRole('textbox', { name: 'form.instructions' })).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.mcp' }));
     expect(screen.getByText('settings.mcpRedacted')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'settings.mcpEditJson' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'mcp.more' })).toBeNull();
   });
 
   it('env values are masked and saved as a map', async () => {
@@ -925,7 +925,8 @@ describe('EmployeeDetailPage · runs and actions', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.capabilities' }));
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.mcp' }));
     expect(screen.queryByRole('textbox', { name: 'settings.mcp' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'settings.mcpEditJson' }));
+    openMenu(screen.getByRole('button', { name: 'mcp.more' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'settings.mcpEditJson' }));
     const card = await screen.findByRole('dialog');
     const save = within(card).getByRole('button', { name: 'common.save' }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);

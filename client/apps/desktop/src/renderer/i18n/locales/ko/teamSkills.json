@@ -171,13 +171,13 @@
     "noneLeft": "이 팀 공간의 모든 Skill이 이미 연결되어 있습니다.",
     "search": "skill 검색…",
     "noMatch": "일치하는 skill이 없습니다.",
-    "empty": "연결된 Skill이 없습니다.",
+    "empty": "아직 Skill이 없습니다.",
     "enabled": "{{name}} 사용 설정",
     "remove": "{{name}} 연결 해제",
-    "localTitle": "작업 공간에 있는 Skill",
-    "localEmpty": "작업 공간에 원래 있던 Skill이 없습니다",
     "localEnabled": "{{name}} 사용 설정",
-    "title": "팀 공간 Skill"
+    "title": "Skills",
+    "fromSpace": "팀 스페이스",
+    "selfInstalled": "직접 설치함"
   },
   "errors": {
     "generic": "문제가 발생했습니다. 다시 시도하세요.",

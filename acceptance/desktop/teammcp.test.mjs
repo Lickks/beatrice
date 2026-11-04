@@ -1,5 +1,5 @@
 // Team · MCP：D-870 设置里的空间 MCP 库（添加、只写不回读的替换配置、重命名、删除）；D-871 数字员工自己的 MCP 按条增删改；
-// D-872 把空间库条目分配给数字员工、启停、移除，以及「工位自带」卡片。
+// D-872 把空间库条目分配给数字员工、启停、移除；三个来源在「能力 → MCP」里是一个列表。
 // 团队空间、数字员工经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -81,7 +81,7 @@ async function openMcpTab(space, emp) {
   await go(page, `#/team/${space.id}/employees/${emp.id}`);
   await press(page.getByRole('tab', { name: '能力', exact: true }));
   await press(page.getByRole('tab', { name: 'MCP', exact: true }));
-  await page.getByRole('region', { name: 'MCP Server', exact: true }).waitFor();
+  await page.getByRole('region', { name: 'MCP', exact: true }).waitFor();
 }
 
 test(acc.case('D-870', '设置里的空间 MCP 库：添加、替换配置从空白开始、重命名、删除'), async () => {
@@ -139,8 +139,9 @@ test(acc.case('D-871', '数字员工自己的 MCP 按条添加、编辑、重命
   const config = async () => (await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token })).mcp_config ?? {};
 
   await openMcpTab(space, emp);
-  const card = page.getByRole('region', { name: 'MCP Server', exact: true });
-  await press(card.getByRole('button', { name: '添加 MCP Server', exact: true }));
+  const card = page.getByRole('region', { name: 'MCP', exact: true });
+  await press(card.getByRole('button', { name: '添加', exact: true }));
+  await press(page.getByRole('menuitem', { name: '新建 MCP Server' }));
   const add = page.getByRole('dialog', { name: '添加 MCP Server' });
   await add.getByLabel('名称', { exact: true }).fill(name);
   await press(add.getByRole('button', { name: /^Streamable HTTP/ }));
@@ -149,7 +150,7 @@ test(acc.case('D-871', '数字员工自己的 MCP 按条添加、编辑、重命
   await add.getByLabel('请求头名称', { exact: true }).fill('X-Acc');
   await add.getByLabel('值', { exact: true }).fill('acc-value');
   await press(add.getByRole('button', { name: '添加', exact: true }));
-  await seen(card.getByText(name, { exact: true }), '卡片里没有新加的这一条');
+  await seen(card.getByText(name, { exact: true }), '列表里没有新加的这一条');
   await waitFor(async () => JSON.stringify((await config())[name]) ===
     JSON.stringify({ type: 'http', url: 'https://example.invalid/mcp', headers: { 'X-Acc': 'acc-value' } }), '服务端 MCP 配置里没有这一条');
 
@@ -169,13 +170,14 @@ test(acc.case('D-871', '数字员工自己的 MCP 按条添加、编辑、重命
   await press(card.getByRole('button', { name: `删除 ${renamed}`, exact: true }));
   await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
   await waitFor(async () => !(renamed in (await config())), '服务端还有这一条');
-  await press(card.getByRole('button', { name: '编辑 JSON', exact: true }));
+  await press(card.getByRole('button', { name: '更多操作', exact: true }));
+  await press(page.getByRole('menuitem', { name: '以 JSON 编辑' }));
   const json = page.getByRole('dialog', { name: 'MCP 配置' });
   await seen(json.getByRole('textbox', { name: 'MCP 配置', exact: true }), '「编辑 JSON」没有打开整段 JSON 的「MCP 配置」');
   await page.keyboard.press('Escape');
 });
 
-test(acc.case('D-872', '把空间库的 MCP 分配给数字员工、启停、移除；工位自带卡片'), async () => {
+test(acc.case('D-872', '把空间库的 MCP 分配给数字员工、启停、移除；三个来源合在一个列表里'), async () => {
   const me = await login();
   const space = await createSpace(me.token);
   const emp = await createEmployee(me.token, space.id);
@@ -185,10 +187,13 @@ test(acc.case('D-872', '把空间库的 MCP 分配给数字员工、启停、移
   const assigned = () => must('GET', `/team/v1/employees/${emp.id}/mcp-servers`, { token: me.token });
 
   await openMcpTab(space, emp);
-  const card = page.getByRole('region', { name: '团队空间 MCP Server', exact: true });
-  await seen(card.getByText('还没有给它分配团队空间的 MCP Server。', { exact: true }), '没写还没分配');
-  await press(card.getByRole('button', { name: '从团队空间添加', exact: true }));
+  const card = page.getByRole('region', { name: 'MCP', exact: true });
+  await seen(card.getByText('还没有 MCP Server。', { exact: true }), '三个来源都空时没写「还没有 MCP Server。」', 15_000);
+  assert.equal(await page.getByRole('region', { name: /团队空间 MCP Server|工位自带/ }).count(), 0, '还分成了几块');
+  await press(card.getByRole('button', { name: '添加', exact: true }));
   await press(page.getByRole('menuitem').filter({ hasText: server.name }));
+  const row = card.getByRole('listitem').filter({ hasText: server.name });
+  await seen(row.getByText('团队空间', { exact: true }), '分配来的这一行没标「团队空间」');
   const toggle = card.getByRole('switch', { name: `为这名数字员工启用 ${server.name}`, exact: true });
   await seen(toggle, '分配后没有这一行的开关');
   assert.equal(await toggle.getAttribute('aria-checked'), 'true', '分配后开关不是开的');
@@ -197,7 +202,5 @@ test(acc.case('D-872', '把空间库的 MCP 分配给数字员工、启停、移
   await waitFor(async () => (await assigned()).some((s) => s.id === server.id && s.enabled === false), '关掉后服务端还是启用');
   await press(card.getByRole('button', { name: `从这名数字员工移除 ${server.name}`, exact: true }));
   await waitFor(async () => (await assigned()).length === 0, '移除后服务端分配列表不空');
-  await seen(card.getByText('还没有给它分配团队空间的 MCP Server。', { exact: true }), '移除后这一行还在');
-  const local = page.getByRole('region', { name: '工位自带', exact: true });
-  await seen(local.getByText('工位的用户配置里没有 MCP Server。', { exact: true }), '「工位自带」没写没有 MCP Server', 15_000);
+  await seen(card.getByText('还没有 MCP Server。', { exact: true }), '移除后这一行还在');
 });

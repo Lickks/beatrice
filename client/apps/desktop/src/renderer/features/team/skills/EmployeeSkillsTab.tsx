@@ -1,10 +1,8 @@
 /**
- * 数字员工详情「能力 → Skill」（照 Multica agents/components/tabs/skills-tab + skill-add-dialog）：
- * 已挂的团队空间 skill 与启用开关、卸载；「添加 Skill」从团队空间里挑没挂的。
- * 下面是它工位里自带的 skill（~/.claude/skills、~/.codex/skills、~/.agents/skills），可以对这个数字员工停用。
- * 能不能改看 `canManage`（数字员工所有者、空间 owner/admin，即员工视图的 can_manage）；改动从下一次运行生效。
- * 两块各是一张 Solo 设置页那种卡片：只有标题，右边放「添加」，列表在卡片里；不写说明（照 Multica：没人读完一段话再去按按钮），
- * 「从下一次运行生效」在页面底部只写一次。
+ * 数字员工详情「能力 → Skill」（照 Solo 的 Skill 页：一个列表）：团队空间分配给它的 skill 和它工位里自己装的
+ * （~/.claude/skills、~/.codex/skills、~/.agents/skills，Server 扫出来，`team-*` 不算）合在一起。
+ * 团队空间来的标「团队空间」，可以停用、卸载、点进详情；它自己装的标「它自己装的」，只能停用（从下一次运行起对它隐藏）。
+ * 能不能改看 `canManage`（数字员工所有者、空间 owner/admin，即员工视图的 can_manage）。
  *
  *   <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} canManage={employee.can_manage} />
  */
@@ -16,7 +14,6 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
-import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -24,6 +21,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
+import { CAPABILITY_LIST_CLASS, CAPABILITY_ROW_CLASS, CapabilityEmpty, CapabilityHeader, Chip } from '../employees/CapabilityList';
 import { teamPath } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { employeeSkillsOptions, localSkillsOptions, skillListOptions } from '../query/pageQueries';
@@ -43,67 +41,92 @@ export function EmployeeSkillsTab({ spaceId, employeeId, canManage }: {
 }) {
   const { t } = useTranslation('teamSkills');
   const navigate = useNavigate();
-  const base = `/team/v1/employees/${encodeURIComponent(employeeId)}/skills`;
-  const { data, loadError: error, refresh, setData } = useTeamQuery<EmployeeSkill[]>(employeeSkillsOptions(spaceId, employeeId), []);
+  const id = encodeURIComponent(employeeId);
+  const base = `/team/v1/employees/${id}/skills`;
+  const assigned = useTeamQuery<EmployeeSkill[]>(employeeSkillsOptions(spaceId, employeeId), []);
+  const local = useTeamQuery<LocalSkill[]>(localSkillsOptions(spaceId, employeeId), []);
   const [adding, setAdding] = useState(false);
-  const skills = Array.isArray(data) ? data : [];
+  const skills = Array.isArray(assigned.data) ? assigned.data : [];
+  const locals = Array.isArray(local.data) ? local.data : [];
 
   const call = async (fn: () => Promise<EmployeeSkill[]>) => {
     try {
-      setData(await fn());
+      assigned.setData(await fn());
     } catch (e) {
       toast.error(skillErrorText(t, e));
-      refresh();
+      assigned.refresh();
     }
   };
+  const setLocalEnabled = async (skill: LocalSkill, enabled: boolean) => {
+    local.setData(locals.map((r) => (r.name === skill.name ? { ...r, disabled: !enabled } : r)));
+    try {
+      await teamApi.put(`/team/v1/employees/${id}/runtime-skills/enabled`, { name: skill.name, enabled });
+    } catch (e) {
+      toast.error(skillErrorText(t, e));
+      local.refresh();
+    }
+  };
+  const failure = assigned.loadError || local.loadError;
+  const loading = assigned.loading || local.loading;
 
   return (
-    <div className="flex flex-col gap-5">
-      <section className={SETTINGS_CARD_CLASS} aria-label={t('employeeTab.title')}>
-        <CardHead title={t('employeeTab.title')}>
-          {canManage && (
-            <Button size="sm" variant="secondary" compact onClick={() => setAdding(true)}>
-              <Plus size={14} />
-              {t('employeeTab.add')}
-            </Button>
-          )}
-        </CardHead>
-        {error ? <p className="px-4 pb-3.5 text-13 text-[var(--error-fg)]" role="alert">{skillErrorText(t, error)}</p> : null}
-        {!error && skills.length === 0 && <p className="px-4 pb-3.5 text-13 text-[var(--text-secondary)]">{t('employeeTab.empty')}</p>}
-        {skills.length > 0 && (
-          <ul className={LIST_CLASS}>
-            {skills.map((s) => (
-              <li key={s.id} className="flex items-center gap-3 px-4 py-2.5">
-                <button type="button" className="min-w-0 flex-1 text-left"
-                  onClick={() => navigate(teamPath(spaceId, `skills/${encodeURIComponent(s.id)}`))}>
-                  <div className="truncate text-13 font-medium text-[var(--text-primary)] hover:underline">{s.name}</div>
-                  <div className="truncate text-12 text-[var(--text-secondary)]">{s.description || t(originKey(s.origin))}</div>
-                </button>
-                <Switch checked={s.enabled} disabled={!canManage} aria-label={t('employeeTab.enabled', { name: s.name })}
-                  onCheckedChange={(enabled) => void call(() =>
-                    teamApi.put<EmployeeSkill[]>(`${base}/${encodeURIComponent(s.id)}/enabled`, { enabled }))} />
+    <section className="flex flex-col gap-3" aria-label={t('employeeTab.title')}>
+      <CapabilityHeader title={t('employeeTab.title')} hint={t('detail.nextRun')}>
+        {canManage && (
+          <Button size="sm" variant="secondary" compact onClick={() => setAdding(true)}>
+            <Plus size={14} />
+            {t('employeeTab.add')}
+          </Button>
+        )}
+      </CapabilityHeader>
+      {failure ? <CapabilityEmpty tone="error">{skillErrorText(t, failure)}</CapabilityEmpty> : null}
+      {!failure && !loading && skills.length + locals.length === 0 && <CapabilityEmpty>{t('employeeTab.empty')}</CapabilityEmpty>}
+      {skills.length + locals.length > 0 && (
+        <ul className={CAPABILITY_LIST_CLASS}>
+          {skills.map((s) => (
+            <li key={s.id} className={CAPABILITY_ROW_CLASS}>
+              <button type="button" className="min-w-0 flex-1 text-left"
+                onClick={() => navigate(teamPath(spaceId, `skills/${encodeURIComponent(s.id)}`))}>
+                <div className="truncate text-13 font-medium text-[var(--text-primary)] hover:underline">{s.name}</div>
+                <div className="truncate text-12 text-[var(--text-secondary)]">{s.description || t(originKey(s.origin))}</div>
+              </button>
+              <Chip>{t('employeeTab.fromSpace')}</Chip>
+              <Switch checked={s.enabled} disabled={!canManage} aria-label={t('employeeTab.enabled', { name: s.name })}
+                onCheckedChange={(enabled) => void call(() =>
+                  teamApi.put<EmployeeSkill[]>(`${base}/${encodeURIComponent(s.id)}/enabled`, { enabled }))} />
+              <span className="w-6 shrink-0">
                 {canManage && (
                   <Button size="xxs" variant="secondary" tone="quiet" compact aria-label={t('employeeTab.remove', { name: s.name })}
                     onClick={() => void call(() => teamApi.del<EmployeeSkill[]>(`${base}/${encodeURIComponent(s.id)}`))}>
                     <X size={13} />
                   </Button>
                 )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      <LocalSkills spaceId={spaceId} employeeId={employeeId} canManage={canManage} />
-      {canManage && <p className="text-12 text-[var(--text-secondary)]">{t('detail.nextRun')}</p>}
+              </span>
+            </li>
+          ))}
+          {locals.map((s) => (
+            <li key={s.path} className={CAPABILITY_ROW_CLASS}>
+              <div className="min-w-0 flex-1" title={s.path}>
+                <div className="truncate text-13 font-medium">{s.name}</div>
+                <div className={cn('truncate text-12 text-[var(--text-secondary)]', !s.description && 'font-mono text-11')}>
+                  {s.description || s.path}
+                </div>
+              </div>
+              <Chip>{t('employeeTab.selfInstalled')}</Chip>
+              <Switch checked={!s.disabled} disabled={!canManage} aria-label={t('employeeTab.localEnabled', { name: s.name })}
+                onCheckedChange={(enabled) => void setLocalEnabled(s, enabled)} />
+              <span className="w-6 shrink-0" />
+            </li>
+          ))}
+        </ul>
+      )}
       {adding && (
         <AddSkillsDialog spaceId={spaceId} attached={new Set(skills.map((s) => s.id))} onClose={() => setAdding(false)}
           onAdd={(ids) => call(() => teamApi.post<EmployeeSkill[]>(`${base}/add`, { skill_ids: ids }))} />
       )}
-    </div>
+    </section>
   );
 }
-
-const LIST_CLASS = 'divide-y divide-[var(--settings-theme-card-border)] border-t border-[var(--settings-theme-card-border)]';
 
 export function CardHead({ title, hint, children }: { title: string; hint?: string; children?: ReactNode }) {
   return (
@@ -114,46 +137,6 @@ export function CardHead({ title, hint, children }: { title: string; hint?: stri
       </div>
       {children}
     </div>
-  );
-}
-
-/** Multica agent skills-tab 的 runtime local skills：停用名单存在数字员工上，从下一次运行生效。 */
-function LocalSkills({ spaceId, employeeId, canManage }: { spaceId: string; employeeId: string; canManage: boolean }) {
-  const { t } = useTranslation('teamSkills');
-  const id = encodeURIComponent(employeeId);
-  const { data, loadError: error, loading, refresh, setData } = useTeamQuery<LocalSkill[]>(localSkillsOptions(spaceId, employeeId), []);
-  const rows = Array.isArray(data) ? data : [];
-  const setEnabled = async (skill: LocalSkill, enabled: boolean) => {
-    setData(rows.map((r) => (r.name === skill.name ? { ...r, disabled: !enabled } : r)));
-    try {
-      await teamApi.put(`/team/v1/employees/${id}/runtime-skills/enabled`, { name: skill.name, enabled });
-    } catch (e) {
-      toast.error(skillErrorText(t, e));
-      refresh();
-    }
-  };
-  return (
-    <section className={SETTINGS_CARD_CLASS} aria-label={t('employeeTab.localTitle')}>
-      <CardHead title={t('employeeTab.localTitle')} />
-      {error ? (
-        <p className="px-4 pb-3.5 text-12 text-[var(--error-fg)]" role="alert">{skillErrorText(t, error)}</p>
-      ) : !loading && rows.length === 0 ? (
-        <p className="px-4 pb-3.5 text-13 text-[var(--text-secondary)]">{t('employeeTab.localEmpty')}</p>
-      ) : (
-        <ul className={LIST_CLASS}>
-          {rows.map((s) => (
-            <li key={s.path} className="flex items-center gap-3 px-4 py-2.5">
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-13 font-medium">{s.name}</div>
-                <div className="truncate font-mono text-11 text-[var(--text-secondary)]">{s.path}</div>
-              </div>
-              <Switch checked={!s.disabled} disabled={!canManage} aria-label={t('employeeTab.localEnabled', { name: s.name })}
-                onCheckedChange={(enabled) => void setEnabled(s, enabled)} />
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
   );
 }
 

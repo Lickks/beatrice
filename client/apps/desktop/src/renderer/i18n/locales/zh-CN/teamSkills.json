@@ -136,7 +136,7 @@
     "noEmployees": "还没有挂给任何数字员工。",
     "enabledFor": "为 {{name}} 启用",
     "detach": "从 {{name}} 卸载",
-    "nextRun": "修改从下一次运行开始生效。",
+    "nextRun": "改动从下一次运行生效。",
     "preview": "预览",
     "raw": "原文",
     "viewMode": "查看方式",
@@ -171,13 +171,13 @@
     "noneLeft": "团队空间里的 Skill 都已经挂上了。",
     "search": "搜索 skill…",
     "noMatch": "没有匹配的 skill。",
-    "empty": "还没有挂载 Skill。",
+    "empty": "还没有 Skill。",
     "enabled": "启用 {{name}}",
     "remove": "卸载 {{name}}",
-    "localTitle": "工位自带的 Skill",
-    "localEmpty": "工位里没有自带的 Skill",
     "localEnabled": "启用 {{name}}",
-    "title": "团队空间 Skill"
+    "title": "Skill",
+    "fromSpace": "团队空间",
+    "selfInstalled": "它自己装的"
   },
   "errors": {
     "generic": "出了点问题，请重试。",

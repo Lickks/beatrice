@@ -73,6 +73,36 @@ def own_servers(doc: Any) -> dict[str, dict[str, Any]]:
     return flat
 
 
+def own_server_views(doc: Any) -> list[dict[str, Any]]:
+    """它自己那份 MCP 的名称、连接方式、是否启用，不带配置本身（里面常带令牌）。"""
+    servers = own_servers(doc)
+    return [{"name": name, "transport": transport_of(entry),
+             "enabled": entry.get("enabled") is not False and entry.get("disabled") is not True}
+            for name, entry in sorted(servers.items())]
+
+
+def _without(doc: Any, name: str) -> dict[str, Any]:
+    out = {k: v for k, v in doc.items() if k != name} if isinstance(doc, dict) else {}
+    if isinstance(out.get(CONTAINER), dict):
+        out[CONTAINER] = {k: v for k, v in out[CONTAINER].items() if k != name}
+    return out
+
+
+def with_own_server(doc: Any, name: Any, config: Any) -> dict[str, Any]:
+    """加一条或整条替换同名的那条，写进 ``mcpServers`` 容器；返回新的整份文档。"""
+    name, config = _name(name), _config(config)
+    out = _without(doc, name)
+    out[CONTAINER] = {**(out.get(CONTAINER) if isinstance(out.get(CONTAINER), dict) else {}), name: config}
+    return out
+
+
+def without_own_server(doc: Any, name: Any) -> dict[str, Any]:
+    name = _name(name)
+    if name not in own_servers(doc):
+        raise TeamNotFound(f"no MCP server named {name} in your configuration", "team_mcp_not_found")
+    return _without(doc, name)
+
+
 def employee_mcp_servers(session: Session, employee: tm.TeamEmployee) -> dict[str, dict[str, Any]]:
     """派发用（Multica ResolveAgentMcpConfig）：分配且启用的库条目 < 数字员工自己的配置。"""
     rows = session.execute(

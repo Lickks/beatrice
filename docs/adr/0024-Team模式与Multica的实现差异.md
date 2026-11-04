@@ -43,10 +43,15 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
    控制面配一把密钥，运维多管一份；用户拍板不加密。
 9. **数字员工环境变量拒绝保留名**（`PATH`、`HOME`、`ANTHROPIC_*`、`CLAUDE_*`、`OPENAI_*`、`CODEX_*`、
    `AWB_*`、`BEATRICE_*` 等）。Multica 不拦。原因：这些能把平台凭证或执行环境改走。
-10. **数字员工经工具改不了 MCP 配置**：空间 MCP 库和给员工的分配，员工只有读工具
+10. **数字员工能改它自己那份 MCP，改不了库和分配**：空间 MCP 库和给员工的分配，员工只有读工具
     （`space_mcp_list` / `employee_mcp_list`），写工具（添加 / 改 / 删 / 启停）只在用户身份（Solo）下出现，
-    员工的工具清单里没有，直接调返回 `UNKNOWN_TOOL`。Multica 的 `requireWorkspaceMcpWriter` / `requireAgentMcpWriter`
-    同样拒绝 agent 令牌，这一条与 Multica 一致。
+    员工的工具清单里没有，直接调返回 `UNKNOWN_TOOL`，这部分与 Multica 的 `requireWorkspaceMcpWriter` 一致。
+    员工自己那份（`mcp_config`）它可以经 `my_mcp_list` / `my_mcp_set` / `my_mcp_remove` 改，只能改自己、不带员工参数，
+    改动记录算在它和那次运行头上；提示词要求装 MCP 只走 `my_mcp_set`，不用 `claude mcp add` / `codex mcp add`、
+    不改 `~/.claude.json` / `~/.codex/config.toml`。Multica 的 `requireAgentMcpWriter` 拒绝 agent 令牌，这里不同。
+    原因：员工自己跑命令装的 MCP 落在工位配置文件里，界面上只能读、不能管，详情页因此要分「Beatrice 管的」和
+    「工位自带」两块，用户看不懂；让它装进自己那份，界面就是一个列表。它的 stdio 命令跑在 Server 上它自己的隔离
+    Linux 账号里，本来就能执行任意命令，这组工具不多给能力。
 11a. **数字员工没有「自定义参数」（custom_args）**。Multica 有一个页签给智能体加启动参数，执行时追加到
     CLI 命令行（`packages/views/agents/components/tabs/custom-args-tab.tsx`）。我们不做：启动参数能改
     Claude / Codex 的权限档、设置文件和 MCP，绕过第 9、10 条（保留环境变量、员工不能改 MCP）。
@@ -195,7 +200,7 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
     - **`user_profile_get` / `user_profile_update`**：员工读写的是它所有者的资料。显示名、个人说明、时区可改；头像和
       `solo_team_tools` 开关不开放（开关不让 AI 关自己的入口）。
     - **MCP 配置库**：`space_mcp_*`、`employee_mcp_*` 的写入口只在用户身份下、需要 owner / admin；条目只写不回读，
-      员工看不到写入口（第 10 条）。
+      员工看不到写入口。员工自己那份 MCP 走 `my_mcp_*`（第 10 条）。
     - **仓库**：Multica 的仓库挂在工作区上，Beatrice 的仓库是项目资源（kind=awb，ref 里记 git 地址和 ref），所以 `repo_add`
       要传 `project_id`，`repo_remove` 按 `resource_id` 或地址删掉所有匹配的项目资源，空间成员都能写，和界面上给项目加仓库同一口径（Multica 的项目资源也是成员都能写）。Solo 开放
       `repo_list` / `repo_add` / `repo_remove` / `repo_checkout`（第 39 条的「不开放」清单里不含仓库）。Solo 的 `repo_checkout` 由 `beatrice_team` 的 MCP 脚本在会话工作目录里

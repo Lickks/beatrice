@@ -1808,7 +1808,8 @@ def repo_checkout(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
 
 
 # ---------------------------------------------------------------------------
-# mcp（multica workspace mcp / agent mcp）：读两种身份都能用，写只给用户本人
+# mcp（multica workspace mcp / agent mcp）：库和分配读两种身份都能用，写只给用户本人；
+# 数字员工自己那份 MCP 由它经 my_mcp_* 自己改（ADR-0024 第 10 条）
 # ---------------------------------------------------------------------------
 
 
@@ -1906,6 +1907,48 @@ for _verb, _on, _what in (("enable", True, "Turn an assigned MCP server on"),
     _tool(f"employee_mcp_{_verb}", "mcp", f"{_what} for a digital employee (multica agent mcp {_verb}).",
           {**_MCP_EMPLOYEE_REF, "server": _MCP_SERVER_REF}, required=("employee", "server"),
           visible=_mcp_writer)(_mcp_switch(_on))
+
+
+def _self_only(_session: Session, ident: RunIdentity) -> bool:
+    return ident.actor_type == ACTOR_EMPLOYEE
+
+
+@_tool("my_mcp_list", "mcp", "Your own MCP servers (the ones you or your owner added to your configuration), "
+       "with transport and whether each is on. Connection details are never returned. Library servers assigned "
+       "to you are listed by employee_mcp_list.", visible=_self_only)
+def my_mcp_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.mcp import own_server_views
+
+    return {"servers": own_server_views(_employee(session, ident, ident.employee_id).mcp_config_json)}
+
+
+@_tool("my_mcp_set", "mcp", "Add an MCP server to your own configuration, or replace the one with the same name "
+       "as a whole. Always install MCP servers this way, never with `claude mcp add` / `codex mcp add` or by "
+       "editing ~/.claude.json / ~/.codex/config.toml: only servers saved here show up for your owner in Beatrice "
+       "and can be managed there. Takes effect from your next run.", {
+           "name": _p("string", "Letters, numbers, - and _"),
+           "config": _p("object", "stdio {command, args?, env?} or remote {url, headers?, type?}")},
+       required=("name", "config"), visible=_self_only)
+def my_mcp_set(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.mcp import own_server_views, with_own_server
+
+    me = _employee(session, ident, ident.employee_id)
+    row = _svc(ctx, "employees", "update_own_mcp")(session, ctx, me.user_id,
+                                                   with_own_server(me.mcp_config_json, args["name"], args["config"]),
+                                                   run_id=ident.run_id)
+    return {"servers": own_server_views(row.mcp_config_json)}
+
+
+@_tool("my_mcp_remove", "mcp", "Remove an MCP server from your own configuration. Takes effect from your next run.",
+       {"name": _p("string", "Name of the server")}, required=("name",), visible=_self_only)
+def my_mcp_remove(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.mcp import own_server_views, without_own_server
+
+    me = _employee(session, ident, ident.employee_id)
+    row = _svc(ctx, "employees", "update_own_mcp")(session, ctx, me.user_id,
+                                                   without_own_server(me.mcp_config_json, args["name"]),
+                                                   run_id=ident.run_id)
+    return {"servers": own_server_views(row.mcp_config_json)}
 
 
 @_tool("employee_mcp_remove", "mcp", "Take an MCP server away from a digital employee; the library entry stays "

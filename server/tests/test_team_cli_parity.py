@@ -182,8 +182,36 @@ def test_employee_reads_mcp_but_cannot_write() -> None:
         e.fail(token, name, args, 404, "UNKNOWN_TOOL")  # 员工的工具清单里就没有写入口
     names = {t["name"] for t in e.h.client.post("/team/node/v1/tools/list", json={"token": token, "category": "mcp"},
                                                 headers=e.h.default_node["headers"]).json()["result"]["tools"]}
-    assert names == {"space_mcp_list", "employee_mcp_list"}
+    assert names == {"space_mcp_list", "employee_mcp_list", "my_mcp_list", "my_mcp_set", "my_mcp_remove"}
     assert len(e.ok(owner, "space_mcp_list")["servers"]) == 1
+
+
+def test_employee_installs_its_own_mcp() -> None:
+    """ADR-0024 第 10 条：员工经 my_mcp_* 改它自己那份 MCP，碰不到库、分配和别的员工；派发时照常合进去。"""
+    from awb_cp.team.mcp import employee_mcp_servers
+
+    e = Env()
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamEmployee, e.emp).mcp_config_json = {"keep": {"url": "https://k.example"}}
+    token, run_id = e.token()
+    cfg = {"command": "npx", "args": ["-y", "pw"], "env": {"TOKEN": "secret"}}
+    servers = e.ok(token, "my_mcp_set", {"name": "pw", "config": cfg})["servers"]
+    assert servers == [{"name": "keep", "transport": "http", "enabled": True},
+                       {"name": "pw", "transport": "stdio", "enabled": True}]
+    assert "secret" not in str(e.ok(token, "my_mcp_list")) and "npx" not in str(e.ok(token, "my_mcp_list"))
+    e.ok(token, "my_mcp_set", {"name": "keep", "config": {"url": "https://new.example"}})  # 同名整条替换
+    with e.h.ctx.session() as s:
+        emp = s.get(tm.TeamEmployee, e.emp)
+        assert employee_mcp_servers(s, emp) == {"keep": {"url": "https://new.example"}, "pw": cfg}
+        rev = s.query(tm.TeamEmployeeRevision).filter_by(employee_id=e.emp, field="mcp_config").all()
+        assert rev and {(r.actor_type, r.actor_id, r.run_id) for r in rev} == {("employee", e.emp, run_id)}
+        assert s.get(tm.TeamEmployee, e.bob_emp).mcp_config_json in ({}, None)
+    e.fail(token, "my_mcp_set", {"name": "bad name", "config": {"command": "x"}}, 400, "team_mcp_invalid")
+    e.fail(token, "my_mcp_set", {"name": "x", "config": {}}, 400, "team_mcp_invalid")
+    assert [x["name"] for x in e.ok(token, "my_mcp_remove", {"name": "pw"})["servers"]] == ["keep"]
+    e.fail(token, "my_mcp_remove", {"name": "pw"}, 404, "team_mcp_not_found")
+    # 用户本人（Solo）没有这组工具：员工的 MCP 他在界面上改
+    e.fail(e.solo_token(), "my_mcp_set", {"name": "pw", "config": cfg}, 404, "UNKNOWN_TOOL")
 
 
 # ---------------------------------------------------------------------------

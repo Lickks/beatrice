@@ -243,7 +243,7 @@
     "nameTaken": "名称重复，改一下才会保存",
     "needName": "名称不能为空，填好后自动保存",
     "needModel": "选好模型后自动保存",
-    "mcpEditJson": "编辑 JSON"
+    "mcpEditJson": "以 JSON 编辑"
   },
   "transfer": {
     "title": "转交 {{name}}",
@@ -433,33 +433,21 @@
       "unknown": "未知"
     },
     "own": {
-      "title": "MCP Server",
-      "empty": "还没有 MCP Server。",
       "added": "已添加 MCP Server",
       "updated": "已更新 MCP Server",
       "renamed": "已重命名",
       "deleted": "已删除 MCP Server",
       "deleteTitle": "删除 MCP Server「{{name}}」？",
-      "deleteDesc": "从这名数字员工的配置里删掉；团队空间分配的和工位自带的不受影响。"
+      "deleteDesc": "从这名数字员工自己的配置里删掉，团队空间分配的不受影响。"
     },
     "space": {
-      "title": "团队空间 MCP Server",
       "add": "从团队空间添加",
       "added": "已分配给这名数字员工",
       "removed": "已从这名数字员工移除",
       "toggle": "为这名数字员工启用 {{name}}",
       "remove": "从这名数字员工移除 {{name}}",
-      "overridden": "已覆盖",
       "libraryEmpty": "团队空间里还没有可分配的 MCP Server，请先到「设置 → MCP 服务器」添加。",
-      "noneAssigned": "还没有给它分配团队空间的 MCP Server。"
-    },
-    "local": {
-      "title": "工位自带",
-      "refresh": "刷新",
-      "failed": "没读到工位里的 MCP，请稍后刷新。",
-      "empty": "工位的用户配置里没有 MCP Server。",
-      "overridden": "已覆盖",
-      "disabled": "已在工位里关闭"
+      "noneLeft": "团队空间里的 MCP Server 都已经分配给它了。"
     },
     "library": {
       "title": "共享 MCP Server",
@@ -520,7 +508,16 @@
       "add": "添加",
       "save": "保存",
       "replace": "替换配置"
-    }
+    },
+    "addNew": "新建 MCP Server",
+    "empty": "还没有 MCP Server。",
+    "fromSpace": "团队空间",
+    "selfInstalled": "它自己装的",
+    "overridden": "已被覆盖",
+    "more": "更多操作",
+    "localFailed": "没读到它在工位里自己装的 MCP，稍后再打开这一页。",
+    "localDisabled": "已在工位里关闭",
+    "addMenu": "添加"
   },
   "list": {
     "loadFailedTitle": "无法加载数字员工列表",

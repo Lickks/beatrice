@@ -243,7 +243,7 @@
     "nameTaken": "名前が重複しています。変更すると自動で保存されます",
     "needName": "名前は空にできません。入力すると自動で保存されます",
     "needModel": "モデルを選ぶと自動で保存されます",
-    "mcpEditJson": "JSON を編集"
+    "mcpEditJson": "JSON で編集"
   },
   "transfer": {
     "title": "{{name}} を移譲",
@@ -434,33 +434,21 @@
       "unknown": "不明"
     },
     "own": {
-      "title": "MCP サーバー",
-      "empty": "MCP サーバーはまだありません。",
       "added": "MCP サーバーを追加しました",
       "updated": "MCP サーバーを更新しました",
       "renamed": "名前を変更しました",
       "deleted": "MCP サーバーを削除しました",
       "deleteTitle": "MCP サーバー「{{name}}」を削除しますか？",
-      "deleteDesc": "この社員の設定から削除されます。チームスペースのサーバーやワークスペース由来のものには影響しません。"
+      "deleteDesc": "この社員自身の設定から削除します。チームスペースの割り当ては影響を受けません。"
     },
     "space": {
-      "title": "チームスペースの MCP サーバー",
       "add": "チームスペースから追加",
       "added": "このデジタル社員に割り当てました",
       "removed": "このデジタル社員から削除しました",
       "toggle": "このデジタル社員で {{name}} を有効にする",
       "remove": "このデジタル社員から {{name}} を削除",
-      "overridden": "上書き済み",
       "libraryEmpty": "チームスペースに割り当て可能な MCP サーバーがまだありません。先に「設定 → MCP サーバー」で追加してください。",
-      "noneAssigned": "チームスペースの MCP サーバーはまだ割り当てられていません。"
-    },
-    "local": {
-      "title": "ワークスペース由来",
-      "refresh": "更新",
-      "failed": "ワークスペース内の MCP を読み取れませんでした。後で更新してください。",
-      "empty": "ワークスペースのユーザー設定に MCP サーバーはありません。",
-      "overridden": "上書き済み",
-      "disabled": "ワークスペースで無効"
+      "noneLeft": "チームスペースの MCP サーバーはすべて割り当て済みです。"
     },
     "library": {
       "title": "共有 MCP サーバー",
@@ -521,7 +509,16 @@
       "add": "追加",
       "save": "保存",
       "replace": "設定を置き換える"
-    }
+    },
+    "addNew": "新しい MCP サーバー",
+    "empty": "MCP サーバーはまだありません。",
+    "fromSpace": "チームスペース",
+    "selfInstalled": "自分でインストール",
+    "overridden": "上書き済み",
+    "more": "その他の操作",
+    "localFailed": "ワークスペースで自分でインストールした MCP を読み込めませんでした。しばらくしてからこのページを開き直してください。",
+    "localDisabled": "ワークスペースでオフ",
+    "addMenu": "追加"
   },
   "list": {
     "loadFailedTitle": "デジタル社員一覧を読み込めません",
