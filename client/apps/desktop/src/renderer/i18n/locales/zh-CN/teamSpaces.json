@@ -267,7 +267,7 @@
     "lede": "团队空间是任务、数字员工和项目所在的地方。之后可以加成员，或再建一个团队空间。",
     "startTitle": "从哪开始",
     "blank": "空白空间",
-    "blankHint": "从零开始，之后再加数字员工",
+    "blankHint": "从零开始",
     "employees": "数字员工",
     "templateRuntimeHint": "模板里的数字员工也用这套引擎和模型，装好后可以逐个改。",
     "create": "创建",

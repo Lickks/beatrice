@@ -118,7 +118,7 @@ function StartPicker({
       <div
         role="radiogroup"
         aria-label={t('onboarding.startTitle')}
-        className="grid grid-cols-2 gap-2.5 sm:grid-cols-3"
+        className="grid grid-cols-2 gap-2.5"
       >
         <StartCard
           title={t('onboarding.blank')}

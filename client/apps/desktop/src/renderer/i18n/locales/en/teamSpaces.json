@@ -271,7 +271,7 @@
     "lede": "A team space is where issues, digital employees and projects live. You can add members or create another team space later.",
     "startTitle": "Start from",
     "blank": "Blank space",
-    "blankHint": "Start empty and add digital employees later",
+    "blankHint": "Start empty",
     "employees": "Digital employees",
     "templateRuntimeHint": "The template's digital employees use this engine and model too. You can change each one after installing.",
     "create": "Create",
