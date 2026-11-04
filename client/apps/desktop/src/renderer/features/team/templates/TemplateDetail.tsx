@@ -36,10 +36,10 @@ const SECTIONS: { kind: TemplateKind; field: keyof TemplateContent }[] = [
 ];
 const COMPARATOR: Record<string, string> = { gte: '≥', lte: '≤', eq: '=' };
 
-export function TemplateIcon({ size = 36 }: { size?: number }) {
+export function TemplateIcon({ size = 36, className }: { size?: number; className?: string }) {
   return (
     <span
-      className="flex shrink-0 items-center justify-center rounded-[10px] bg-[var(--surface-chip)] text-[var(--text-secondary)]"
+      className={cn('flex shrink-0 items-center justify-center rounded-[10px] bg-[var(--surface-chip)] text-[var(--text-secondary)]', className)}
       style={{ width: size, height: size }}
       aria-hidden
     >
@@ -57,9 +57,16 @@ export function useCountLine() {
       .join(' · ');
 }
 
+/** 侧栏选中：和主侧栏一样的反色胶囊。行里写死颜色的字要加 PICK_INHERIT，否则深色主题下是浅底浅字 */
+export const PICK_SELECTED =
+  'aria-selected:bg-sidebar-item-active aria-selected:text-[var(--sidebar-item-active-foreground)] aria-selected:opacity-100';
+export const PICK_INHERIT = 'group-aria-selected:text-inherit';
+export const PICK_INHERIT_DIM = 'group-aria-selected:text-inherit group-aria-selected:opacity-60';
+
 /**
  * 列表里的一行。`detail` 时（模板库）第二行写描述、右侧写数量和来源；否则（新建页侧栏）第二行只写数量。
- * 选中态由调用方给 `aria-selected` / `aria-current` 这类属性。
+ * 选中态由调用方给属性：`aria-selected`（新建页侧栏）是和主侧栏同款的反色胶囊，里面的字跟着反色；
+ * `aria-current`（模板库，正在看详情的那行）只加一层浅底。
  */
 export function TemplateRow({
   template,
@@ -74,17 +81,18 @@ export function TemplateRow({
       type="button"
       aria-label={template.name}
       className={cn(
-        'flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors',
-        'enabled:hover:bg-[var(--surface-hover)] disabled:cursor-default disabled:opacity-40',
-        'aria-selected:bg-[var(--surface-chip)] aria-[current=true]:bg-[var(--surface-chip)] aria-selected:opacity-100',
+        'group flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors',
+        'enabled:[&:not([aria-selected=true])]:hover:bg-[var(--surface-hover)] disabled:cursor-default disabled:opacity-40',
+        PICK_SELECTED,
+        'aria-[current=true]:bg-[var(--surface-chip)]',
         className,
       )}
       {...rest}
     >
-      <TemplateIcon />
+      <TemplateIcon className={PICK_INHERIT} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-13 font-medium text-[var(--text-primary)]">{template.name}</span>
-        <span className="block truncate text-12 text-[var(--text-tertiary)]">
+        <span className={cn('block truncate text-13 font-medium text-[var(--text-primary)]', PICK_INHERIT)}>{template.name}</span>
+        <span className={cn('block truncate text-12 text-[var(--text-tertiary)]', PICK_INHERIT_DIM)}>
           {detail ? template.description || countLine(template) : countLine(template)}
         </span>
       </span>

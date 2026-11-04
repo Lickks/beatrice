@@ -40,7 +40,7 @@ import { teamQueryClient } from '../query/client';
 import { spaceListOptions } from '../query/queries';
 import { SpaceFields, useSpaceDraft } from '../spaces/SpaceFields';
 import { templatesApi, useTemplates, type TeamTemplate } from '../templates/model';
-import { TemplateDetail, TemplateRow } from '../templates/TemplateDetail';
+import { PICK_INHERIT, PICK_INHERIT_DIM, PICK_SELECTED, TemplateDetail, TemplateRow } from '../templates/TemplateDetail';
 import type { TeamSpace } from '../useTeamSpaces';
 import { finish } from './onboardingCommon';
 
@@ -81,7 +81,8 @@ function StartList({
         : templates,
     [templates, q],
   );
-  const rowClass = 'enabled:hover:bg-sidebar-item-hover aria-selected:bg-sidebar-item-active';
+  // 选中的行不再叠 hover 底，否则悬停时反色胶囊会被盖掉
+  const rowClass = 'enabled:[&:not([aria-selected=true])]:hover:bg-sidebar-item-hover';
   return (
     <>
       {templates.length >= SEARCH_FROM && (
@@ -108,16 +109,17 @@ function StartList({
             disabled={disabled && value !== ''}
             onClick={() => onChange('')}
             className={cn(
-              'flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors disabled:cursor-default disabled:opacity-40 aria-selected:opacity-100',
+              'group flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors disabled:cursor-default disabled:opacity-40',
+              PICK_SELECTED,
               rowClass,
             )}
           >
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border-[1.5px] border-dashed border-[var(--border-default)] text-[var(--text-secondary)]">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border-[1.5px] border-dashed border-[var(--border-default)] text-[var(--text-secondary)] group-aria-selected:border-current group-aria-selected:text-inherit">
               <Plus size={16} aria-hidden />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-13 font-medium text-[var(--text-primary)]">{t('onboarding.blank')}</span>
-              <span className="block truncate text-12 text-[var(--text-tertiary)]">{t('onboarding.blankHint')}</span>
+              <span className={cn('block truncate text-13 font-medium text-[var(--text-primary)]', PICK_INHERIT)}>{t('onboarding.blank')}</span>
+              <span className={cn('block truncate text-12 text-[var(--text-tertiary)]', PICK_INHERIT_DIM)}>{t('onboarding.blankHint')}</span>
             </span>
           </button>
         )}
