@@ -70,6 +70,8 @@ def _candidates(event: Any) -> list[tuple[str, str | None]]:
         if not isinstance(value, dict):
             continue
         kind = value.get("type")
+        if not isinstance(kind, str):
+            kind = None  # 历史转录里 type 可能是列表等非字符串，按无类型处理，不能拿去做 set 成员判断
         if kind in {"tool_use", "toolUse", "function_call"}:
             continue
         output = output or kind in _IMAGE_TYPES or kind == "tool_result"

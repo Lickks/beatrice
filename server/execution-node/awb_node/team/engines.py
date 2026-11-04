@@ -806,11 +806,15 @@ class CodexTurn(NativeConversation):
                     if turn_id and turn_id not in self._completed_turns:
                         self._turn_id = turn_id
                         self._start_native_turn(turn_id)
-                self._raw(_conversation_frame(msg))
-            entry = self._pending.pop(msg.get("id"), None)
-            if entry is not None:
-                entry[1].update(msg)
-                entry[0].set()
+            try:
+                if called:
+                    self._raw(_conversation_frame(msg))
+            finally:
+                # 回包要先唤醒等它的 _call；转发给会话的旁路出错（只记日志）不能让请求白等到超时
+                entry = self._pending.pop(msg.get("id"), None)
+                if entry is not None:
+                    entry[1].update(msg)
+                    entry[0].set()
             return
         method = msg.get("method")
         params = msg.get("params") or {}

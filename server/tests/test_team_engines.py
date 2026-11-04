@@ -369,3 +369,45 @@ def test_claude_idle_watchdog_stops_a_silent_turn(monkeypatch) -> None:  # noqa:
     result = ClaudeTurn(ccmgr=fake, operator=SimpleNamespace(id="op"), req=req(), sink=Sink()).run()
     assert result.failure_reason == "idle_watchdog" and not result.interrupted
     assert any(m.get("method") == "query/interrupt" for m in fake.received)
+
+
+def test_codex_resume_reply_with_list_type_still_resolves() -> None:
+    """thread/resume 的回包里历史条目带列表型 ``type``：回包照常唤醒等待方，这一轮照常完成，不等满 120 秒超时。"""
+    from websockets.sync.server import unix_serve
+
+    path = os.path.join(tempfile.mkdtemp(), "codex.sock")
+
+    def handler(ws):  # noqa: ANN001
+        for raw in ws:
+            msg = json.loads(raw)
+            if "method" not in msg or "id" not in msg:
+                continue
+            method = msg["method"]
+            if method == "thread/resume":
+                result = {"thread": {"id": "th-old", "turns": [{"items": [{"type": ["agentMessage"], "text": "old"}]}]}}
+            elif method == "turn/start":
+                result = {"turn": {"id": "turn-1"}}
+            else:
+                result = {}
+            ws.send(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}))
+            if method == "turn/start":
+                ws.send(json.dumps({"method": "item/completed", "params": {"threadId": "th-old", "item": {
+                    "type": "agentMessage", "id": "m1", "text": "resumed"}}}))
+                ws.send(json.dumps({"method": "turn/completed", "params": {"threadId": "th-old",
+                                                                           "turn": {"id": "turn-1", "status": "completed"}}}))
+
+    server = unix_serve(handler, path, compression=None)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    codex = SimpleNamespace(ensure_daemon=lambda op: None, control_socket=lambda op_id: Path(path),
+                            _refreshed_tokens=lambda op_id: {"accessToken": "x"})
+    raw: list[dict] = []
+    sink = Sink()
+    sink.chat_temp_dir = tempfile.mkdtemp()
+    sink.raw_event = lambda event, direction="inbound": raw.append(event)  # noqa: ARG005
+    started = time.monotonic()
+    result = CodexTurn(codex=codex, operator=SimpleNamespace(id="op"), req=req(resume_id="th-old", chat_id="chat-1"),
+                       sink=sink, shell_env={}).run()
+    server.shutdown()
+    assert result.failure_reason is None and result.output == "resumed" and result.session_id == "th-old"
+    assert time.monotonic() - started < 60
+    assert any(e.get("id") == 2 and "result" in e for e in raw)  # thread/resume 的回包照常转发给会话

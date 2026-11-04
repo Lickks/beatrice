@@ -369,3 +369,10 @@ def test_fork_republishes_snapshot_not_mutated_lookup_and_preserves_original_sou
         source_chat_id=ctx["chat_id"], target_chat_id="fork-chat", source_mappings=[blob])
     assert result[0]["event"] == {"type": "team_media", **blob}
     assert len(opened) == 1
+
+
+def test_non_string_type_field_does_not_crash_media_scan(tmp_path):
+    """历史转录里 ``type`` 可能是列表：媒体扫描当普通值跳过，不能因为 set 成员判断抛 unhashable。"""
+    ctx = context(tmp_path)
+    assert media.publish_media({"type": ["text", "image"], "path": "draw.png"}, **ctx) == []
+    assert media.publish_media({"type": {"x": 1}, "item": {"type": ["tool_use"]}}, **ctx) == []
