@@ -41,6 +41,7 @@ import { ActorAvatar } from '../avatar/ActorAvatar';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { CreateSquadDialog } from '../squads/CreateSquadDialog';
 import { Avatar } from '@/components/avatar/Avatar';
+import { AvatarStack } from '@/components/avatar/AvatarStack';
 import {
   formatDate,
   squadErrorText,
@@ -351,23 +352,15 @@ function SquadsList({ spaceId }: { spaceId: string }) {
   );
 }
 
-/** 成员列：前三个头像叠放（垫卡片底色、2px 底色描边，半透明的头像底不会透出下面那个），人数超过三个再叠一个同形的「+N」标（照 Multica），后面写「N 人」；悬停看全部名字。 */
+/** 成员列：前三个头像叠放，人数超过三个再叠一个同形的「+N」标（照 Multica），后面写「N 人」；悬停看全部名字。 */
 function MemberStack({ squad, label }: { squad: Squad; label: string }) {
   return (
     <span className="flex items-center gap-2" title={squad.member_preview.map((m) => m.name).join('、')}>
-      <span className="flex items-center -space-x-1.5">
+      <AvatarStack size="md" more={squad.member_count - squad.member_preview.length}>
         {squad.member_preview.map((m) => (
-          <span key={`${m.member_type}:${m.member_id}`}
-            className="inline-flex rounded-[5px] bg-[var(--settings-theme-card-bg)] ring-2 ring-[var(--settings-theme-card-bg)]">
-            <ActorAvatar name={m.name} type={m.member_type} id={m.member_id} hoverCard size="md" />
-          </span>
+          <ActorAvatar key={`${m.member_type}:${m.member_id}`} name={m.name} type={m.member_type} id={m.member_id} hoverCard size="md" />
         ))}
-        {squad.member_count > squad.member_preview.length && (
-          <span className="inline-flex h-6 w-6 items-center justify-center rounded-[5px] bg-[var(--surface-chip)] text-10 font-medium text-[var(--text-secondary)] ring-2 ring-[var(--settings-theme-card-bg)]">
-            +{squad.member_count - squad.member_preview.length}
-          </span>
-        )}
-      </span>
+      </AvatarStack>
       <span className="text-12 text-[var(--text-secondary)]">{label}</span>
     </span>
   );

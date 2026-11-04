@@ -7,6 +7,7 @@
  */
 import { useTranslation } from 'react-i18next';
 
+import { AvatarStack } from '@/components/avatar/AvatarStack';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
@@ -89,11 +90,11 @@ export function AgentActivityChip({ runs }: { runs: readonly TeamRun[] }) {
         className="inline-flex h-7 min-w-0 max-w-72 items-center gap-1.5 rounded-full border border-[var(--border-default)] px-2.5 text-xs text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
         onClick={() => document.getElementById(EXECUTION_LOG_ID)?.scrollIntoView({ block: 'nearest' })}
       >
-        <span className="flex shrink-0 -space-x-1">
+        <AvatarStack size="xs">
           {people.slice(0, 3).map((p) => (
             <ActorAvatar key={p.id} name={p.name} type="employee" id={p.id} working={p.working} />
           ))}
-        </span>
+        </AvatarStack>
         <ShimmerText active={working} className="min-w-0 truncate">{label}</ShimmerText>
       </button>
     </HoverCard>

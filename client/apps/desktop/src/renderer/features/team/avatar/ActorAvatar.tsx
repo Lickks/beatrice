@@ -41,14 +41,7 @@ export function ActorAvatar({
         ? catalog.members?.find((m) => (id ? m.user_id === id : (m.display_name || m.username) === name))?.avatar
         : undefined);
   const face = (
-    <Avatar kind={kind} name={name} avatar={resolved} size={size} className={className}>
-      {working && (
-        <span
-          className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-[var(--surface-elevated)] bg-[var(--diff-add-fg)]"
-          data-working
-        />
-      )}
-    </Avatar>
+    <Avatar kind={kind} name={name} avatar={resolved} size={size} working={working} className={className} />
   );
   if (kind === 'employee' && id) {
     const linked = <EmployeeLink employeeId={id}>{face}</EmployeeLink>;

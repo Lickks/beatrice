@@ -47,6 +47,7 @@ import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { matchesPinyin } from '../employees/activity';
 import { Avatar } from '@/components/avatar/Avatar';
+import { AvatarStack } from '@/components/avatar/AvatarStack';
 import type { Engine } from '../employees/types';
 import { EmptyState } from '../inbox/EmptyState';
 import { LabelChips, OptionsPicker } from '../issues/pickers';
@@ -98,11 +99,11 @@ function UsedBy({ employees, count }: { employees: SkillEmployeeLite[]; count: n
   return (
     <span className="flex items-center" title={names}>
       <span className="sr-only">{names}</span>
-      {shown.map((e) => (
-        <span key={e.id} className="-ml-1.5 rounded-md ring-2 ring-[var(--settings-theme-card-bg)] first:ml-0">
-          <Avatar kind="employee" avatar={e.avatar} name={e.name} size="sm" />
-        </span>
-      ))}
+      <AvatarStack size="sm">
+        {shown.map((e) => (
+          <Avatar key={e.id} kind="employee" avatar={e.avatar} name={e.name} size="sm" />
+        ))}
+      </AvatarStack>
       {employees.length > shown.length && (
         <span className="ml-1.5 text-12 text-[var(--text-secondary)]">+{employees.length - shown.length}</span>
       )}

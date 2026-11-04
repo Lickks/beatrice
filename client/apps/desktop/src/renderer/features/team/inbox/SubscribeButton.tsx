@@ -11,6 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { AvatarStack } from '@/components/avatar/AvatarStack';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -199,7 +200,7 @@ export function SubscribeButton({
             className="flex items-center transition-opacity hover:opacity-80"
           >
             {subscribers && subscribers.length > 0 ? (
-              <span className="flex -space-x-1.5">
+              <AvatarStack size="md" more={subscribers.length - 4}>
                 {subscribers.slice(0, 4).map((s) => (
                   <ActorAvatar
                     key={s.user_id}
@@ -207,15 +208,10 @@ export function SubscribeButton({
                     id={s.user_id}
                     name={s.name}
                     working={working?.has(s.user_id)}
-                    size="md" className="ring-2 ring-[var(--surface-elevated,var(--background))]"
+                    size="md"
                   />
                 ))}
-                {subscribers.length > 4 && (
-                  <span className="flex size-6 items-center justify-center rounded-[5px] bg-sidebar-item-hover text-10 text-muted-foreground">
-                    +{subscribers.length - 4}
-                  </span>
-                )}
-              </span>
+              </AvatarStack>
             ) : (
               <span className="flex size-6 items-center justify-center rounded-[5px] border border-dashed border-muted-foreground/40 text-muted-foreground">
                 <Users size={12} />

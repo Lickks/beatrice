@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
+import { AvatarStack } from '@/components/avatar/AvatarStack';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 import { toast } from '@/lib/toast';
@@ -121,10 +122,12 @@ function WorkingChip({ employees }: { employees: { id: string; name: string }[] 
       title={employees.map((e) => e.name).join('、')}
       data-testid="sub-issues-working"
     >
-      <span className="flex -space-x-1" aria-hidden>
-        {employees.slice(0, 3).map((e) => (
-          <ActorAvatar key={e.id} name={e.name} type="employee" className="ring-1 ring-[var(--surface-elevated)]" />
-        ))}
+      <span className="flex" aria-hidden>
+        <AvatarStack size="xs">
+          {employees.slice(0, 3).map((e) => (
+            <ActorAvatar key={e.id} name={e.name} type="employee" />
+          ))}
+        </AvatarStack>
       </span>
       <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
       <ShimmerText>{t('filter.workingCount', { count: employees.length })}</ShimmerText>

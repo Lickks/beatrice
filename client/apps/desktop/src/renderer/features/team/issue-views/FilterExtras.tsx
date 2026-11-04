@@ -7,6 +7,7 @@ import { AlertTriangle, Bot, Check, ChevronRight, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { AvatarStack } from '@/components/avatar/AvatarStack';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
@@ -364,10 +365,12 @@ export function WorkingToggle({
           {busy ? (
             <>
               <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
-              <span className="flex -space-x-1" aria-hidden>
-                {employees.slice(0, 3).map((e) => (
-                  <ActorAvatar key={e.id} name={e.name} type="employee" className="ring-1 ring-[var(--surface-elevated)]" />
-                ))}
+              <span className="flex" aria-hidden>
+                <AvatarStack size="xs">
+                  {employees.slice(0, 3).map((e) => (
+                    <ActorAvatar key={e.id} name={e.name} type="employee" />
+                  ))}
+                </AvatarStack>
               </span>
             </>
           ) : (
@@ -452,15 +455,12 @@ export function RunsChip({
           <span className="inline-flex items-center gap-1 text-[var(--warning-accent)]">
             <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
             {!compact && (
-              <span className="flex items-center -space-x-1" aria-hidden data-testid="runs-avatars">
-                {employees.slice(0, 3).map((e) => (
-                  <ActorAvatar key={e.id} name={e.name} type="employee" id={e.id} className="ring-1 ring-[var(--surface-elevated)]" />
-                ))}
-                {employees.length > 3 && (
-                  <span className="relative inline-flex h-4 min-w-4 items-center justify-center rounded-md bg-[var(--surface-chip)] px-0.5 text-[10px] tabular-nums text-[var(--text-secondary)] ring-1 ring-[var(--surface-elevated)]">
-                    +{employees.length - 3}
-                  </span>
-                )}
+              <span className="flex items-center" aria-hidden data-testid="runs-avatars">
+                <AvatarStack size="xs" more={employees.length - 3}>
+                  {employees.slice(0, 3).map((e) => (
+                    <ActorAvatar key={e.id} name={e.name} type="employee" id={e.id} />
+                  ))}
+                </AvatarStack>
               </span>
             )}
             {parts[0]}
@@ -520,10 +520,12 @@ export function RunsChip({
             const time = elapsed(row.startedAt);
             return (
               <button key={row.issue.id} type="button" className={ROW} data-run-row="working" onClick={() => onOpenIssue(row.issue)}>
-                <span className="flex shrink-0 -space-x-1" aria-hidden>
-                  {row.employees.slice(0, 2).map((e) => (
-                    <ActorAvatar key={e.id} name={e.name} type="employee" id={e.id} size="sm" className="ring-1 ring-[var(--surface-elevated)]" />
-                  ))}
+                <span className="flex shrink-0" aria-hidden>
+                  <AvatarStack size="sm">
+                    {row.employees.slice(0, 2).map((e) => (
+                      <ActorAvatar key={e.id} name={e.name} type="employee" id={e.id} size="sm" />
+                    ))}
+                  </AvatarStack>
                 </span>
                 <span className="max-w-[8em] shrink-0 truncate text-xs font-medium">{row.employees.map((e) => e.name).join('、')}</span>
                 <span className="shrink-0 text-xs tabular-nums text-[var(--text-tertiary)]">{row.issue.identifier}</span>

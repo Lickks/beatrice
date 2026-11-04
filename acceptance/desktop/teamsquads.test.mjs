@@ -2,6 +2,7 @@
 // D-321 移出成员点了就移；D-322「已归档」筛选；D-323 在小队详情里新建数字员工并入队；
 // D-1670~1672 成员行悬停图标：设为队长 / 查看 / 移出；D-1673~1674 小队指引是富文本编辑器、没改不重写。
 // D-335 详情页头「⋯」里归档小队；D-336 成员名字进员工详情、描述 Esc 放弃 / 点别处保存；D-463 删除已归档的小队。
+// D-1997 成员列叠放头像不画框。
 // 团队空间、数字员工经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -393,4 +394,35 @@ test(acc.case('D-1674', '已有的纯文本指引打开不改，保存按钮是�
   await page.waitForTimeout(1_500);
   const now = await api('GET', `/team/v1/squads/${squad.id}`, { token: me.token });
   assert.equal(now.instructions, legacy, '没改动指引，服务端的字节却变了');
+});
+
+test(acc.case('D-1997', '小队成员列叠放头像不画框：悬停行上没有描边，头像之间是挖出来的透明缝，有图的头像不垫底色'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emps: [lead, ...workers] } = await spaceWithEmployees(me.token, 4);
+  const name = accName('squad');
+  const squad = await api('POST', `/team/v1/spaces/${space.id}/squads`, { token: me.token, body: { name, leader_id: lead.id } });
+  for (const w of workers) {
+    await api('POST', `/team/v1/squads/${squad.id}/members`, { token: me.token, body: { member_type: 'employee', member_id: w.id, role: '' } });
+  }
+  await go(page, `#/team/${space.id}/squads`);
+  const row = page.getByRole('row').filter({ hasText: name });
+  await row.waitFor();
+  const stack = row.locator('[data-avatar-stack]');
+  await seen(stack.locator('[data-avatar-more]').getByText('+1', { exact: true }), '成员列末尾没有「+1」');
+  await row.hover();
+  const looks = await stack.evaluate((el) => ({
+    items: [...el.children].map((c) => getComputedStyle(c).maskImage),
+    framed: [...el.querySelectorAll('*')].filter((n) => {
+      const s = getComputedStyle(n);
+      return s.boxShadow !== 'none' || parseFloat(s.borderTopWidth) > 0 || (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0);
+    }).length,
+    padded: [...el.querySelectorAll('img')].filter((img) => getComputedStyle(img.parentElement).backgroundColor !== 'rgba(0, 0, 0, 0)').length,
+    images: el.querySelectorAll('img').length,
+  }));
+  assert.equal(looks.items.length, 4, `成员列应是 3 个头像加「+1」，实际 ${looks.items.length} 项`);
+  assert.equal(looks.framed, 0, '成员列的头像还带描边 / 边框 / 阴影');
+  looks.items.slice(0, 3).forEach((m, i) => assert.ok(m.startsWith('url("data:image/svg+xml'), `第 ${i + 1} 个头像没有挖透明缝：${m}`));
+  assert.equal(looks.items[3], 'none', '最上面的「+1」不该被挖');
+  assert.equal(looks.images, 3, '数字员工头像应该都是图片');
+  assert.equal(looks.padded, 0, '有图片的头像下面还垫着底色');
 });

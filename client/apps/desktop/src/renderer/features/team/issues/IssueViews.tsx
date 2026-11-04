@@ -12,6 +12,7 @@ import { forwardRef, Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef
 import { useTranslation } from 'react-i18next';
 import { Virtuoso } from 'react-virtuoso';
 
+import { AvatarStack } from '@/components/avatar/AvatarStack';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Spinner } from '@/components/ui/spinner';
 import { formatAbsolute, formatRelative } from '@/hooks/useRelativeTime';
@@ -211,10 +212,12 @@ export function WorkingBadge({ names, runs }: { names?: string[]; runs?: Running
         aria-label={t(working ? 'working.who' : 'activity.queuedWho', { names: shown.join('、') })}
         data-testid={working ? 'working-badge' : 'queued-badge'}
       >
-        <span className="flex -space-x-1" aria-hidden>
-          {shown.slice(0, 3).map((n) => (
-            <ActorAvatar key={n} name={n} type="employee" className="ring-1 ring-[var(--surface-elevated)]" />
-          ))}
+        <span className="flex" aria-hidden>
+          <AvatarStack size="xs">
+            {shown.slice(0, 3).map((n) => (
+              <ActorAvatar key={n} name={n} type="employee" />
+            ))}
+          </AvatarStack>
         </span>
         {working && <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />}
         <ShimmerText active={working}>{label}</ShimmerText>

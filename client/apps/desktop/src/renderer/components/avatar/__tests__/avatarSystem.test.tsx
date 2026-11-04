@@ -9,6 +9,7 @@ vi.mock('react-i18next', () => ({
 
 import { Avatar } from '../Avatar';
 import { AvatarControl } from '../AvatarControl';
+import { AvatarStack, stackMask } from '../AvatarStack';
 import { AVATAR_PRESETS, AVATAR_SERIES, fallbackPreset, presetOf, presetValue } from '../library';
 import { ZoomableAvatar } from '../ZoomableAvatar';
 
@@ -81,6 +82,52 @@ describe('Avatar', () => {
     const member = render(<Avatar kind="member" name="bob" avatar="https://example.invalid/a.png" />);
     fireEvent.error(member.container.querySelector('img')!);
     expect(face(member.container).textContent).toBe('B');
+  });
+});
+
+describe('头像不画框', () => {
+  const inner = (container: HTMLElement) => face(container).firstElementChild as HTMLElement;
+
+  it('有图时不垫底色（任何写死的底色换个背景就成了一圈框），首字 / 图标兜底才垫', () => {
+    const image = render(<Avatar kind="employee" name="x" avatar="preset:steins-gate/kurisu" />);
+    expect(inner(image.container).className).not.toContain('surface-chip');
+    image.unmount();
+    const letter = render(<Avatar kind="member" name="alice" />);
+    expect(inner(letter.container).className).toContain('surface-chip');
+  });
+
+  it('工作中绿点不带描边（透明缝靠头像上的 radial-gradient 遮罩挖，jsdom 解析不了，不在这里断言）', () => {
+    const { container } = render(<Avatar kind="employee" name="x" working />);
+    expect(container.querySelector<HTMLElement>('[data-working]')!.className).not.toMatch(/(^|\s)(border|ring)(-|\s|$)/);
+  });
+
+  it('叠放：被压住的头像挖掉后一个外扩 2px 的形状，最上面那个不挖；人数多时末尾跟「+N」', () => {
+    const { container } = render(
+      <AvatarStack size="md" more={2}>
+        <Avatar key="a" kind="member" name="a" size="md" />
+        <Avatar key="b" kind="member" name="b" size="md" />
+      </AvatarStack>,
+    );
+    const items = [...container.querySelectorAll<HTMLElement>('[data-avatar-stack] > span')];
+    expect(items).toHaveLength(3);
+    expect(items.map((s) => Boolean(s.style.maskImage))).toEqual([true, true, false]);
+    expect(items.map((s) => s.style.marginLeft)).toEqual(['', '-6px', '-6px']);
+    expect(container.querySelector('[data-avatar-more]')!.textContent).toBe('+2');
+    expect([...container.querySelectorAll('*')].some((el) => /(^|\s)(border|ring)(-|\s|$)/.test(el.className))).toBe(false);
+    cleanup();
+    const none = render(
+      <AvatarStack size="xs" more={0}>
+        <Avatar key="a" kind="member" name="a" size="xs" />
+      </AvatarStack>,
+    );
+    expect(none.container.querySelector('[data-avatar-more]')).toBeNull();
+  });
+
+  it('挖的洞：24px、压 6px、缝 2px 时从 x=16 开始，圆角 5+2', () => {
+    const svg = decodeURIComponent(stackMask(24, 6, 2));
+    expect(svg).toContain("fill-rule='evenodd'");
+    expect(svg).toContain('M0 0H24V24H0ZM23 -2');
+    expect(svg).toContain('A7 7 0 0 1 16 19V5');
   });
 });
 

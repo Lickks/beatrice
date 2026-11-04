@@ -20,6 +20,7 @@ import { AlertTriangle, Check, ChevronDown, Zap } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { AvatarStack } from '@/components/avatar/AvatarStack';
 import { SendButton } from '@/components/new-chat/SendButton';
 import { Button } from '@/components/ui/button';
 import {
@@ -136,13 +137,11 @@ function TriggerPreview({
               className="flex h-6 max-w-full items-center gap-1.5 rounded-md px-1.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] aria-expanded:bg-[var(--surface-hover)]"
               data-trigger-preview={starting.length}
             >
-              <span className="flex shrink-0 -space-x-1">
+              <AvatarStack size="xs">
                 {(starting.length ? starting : preview.employees).slice(0, 4).map((e) => (
-                  <span key={e.id} className="rounded-md ring-1 ring-[var(--surface-elevated)]">
-                    {avatar(e.id, e.name)}
-                  </span>
+                  <ActorAvatar key={e.id} name={e.name} type="employee" id={e.id} />
                 ))}
-              </span>
+              </AvatarStack>
               <span className="truncate">{label}</span>
               <ChevronDown className="h-3 w-3 shrink-0" />
             </button>

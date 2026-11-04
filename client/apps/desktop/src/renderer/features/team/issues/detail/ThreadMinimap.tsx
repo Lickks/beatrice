@@ -9,6 +9,7 @@ import { CheckCircle2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { AvatarStack } from '@/components/avatar/AvatarStack';
 import { cn } from '@/lib/utils';
 
 import { useIssueCatalog } from '../catalog';
@@ -234,15 +235,12 @@ export function ThreadMinimap({ threads, scroller }: { threads: MinimapThread[];
                     <span className="truncate">{title(it.comment)}</span>
                     {it.thread.root.resolved_at && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--success-fg)]" aria-hidden />}
                   </span>
-                  <span className="flex shrink-0 -space-x-1.5" aria-hidden>
-                    {people.slice(0, 3).map((c) => (
-                      <ActorAvatar key={`${c.author_type}:${c.author_id}`} type={c.author_type} id={c.author_id} name={name(c)} size="sm" className="ring-2 ring-[hsl(var(--popover))]" />
-                    ))}
-                    {people.length > 3 && (
-                      <span className="flex h-5 min-w-5 items-center justify-center rounded-[4px] bg-[var(--surface-chip)] px-0.5 text-[10px] tabular-nums ring-2 ring-[hsl(var(--popover))]">
-                        +{people.length - 3}
-                      </span>
-                    )}
+                  <span className="flex shrink-0" aria-hidden>
+                    <AvatarStack size="sm" more={people.length - 3}>
+                      {people.slice(0, 3).map((c) => (
+                        <ActorAvatar key={`${c.author_type}:${c.author_id}`} type={c.author_type} id={c.author_id} name={name(c)} size="sm" />
+                      ))}
+                    </AvatarStack>
                   </span>
                 </button>
               </div>
