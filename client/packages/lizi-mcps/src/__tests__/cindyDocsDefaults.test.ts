@@ -368,7 +368,7 @@ describe('Word 封面 / 标题层级 / 表格', () => {
 
 describe('Excel 表头色带 / 斑马纹 / 数字格式', () => {
   it('在 ExcelJS 前限制工作簿总单元格和总文本量', () => {
-    const wideRow = Array.from({ length: 256 }, () => null);
+    const wideRow = Array.from({ length: 256 }, () => '');
     expect(() =>
       assertXlsxAggregateBounds([
         { name: 'Too many cells', rows: Array.from({ length: 391 }, () => wideRow) },

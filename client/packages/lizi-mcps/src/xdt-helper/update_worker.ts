@@ -56,7 +56,6 @@ export function registerUpdateWorkerTool(
         .string()
         .min(1)
         .max(32)
-        .nullable()
         .optional()
         .describe('新的 team 内唯一标识(slug: 字母/数字/连字符/下划线, 1-32 字符);省略表示不改'),
     },

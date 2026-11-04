@@ -87,12 +87,15 @@ const FormulaCellSchema = z.object({
 
 // 联合体整体判失败时 zod 只报一句 "Invalid input",看不出是公式格缺 result,
 // 所以在联合体上给一句说明,让模型一眼知道要补 result。
-const CellSchema = z.union(
-  [CellTextSchema, z.number(), z.boolean(), z.null(), FormulaCellSchema],
-  {
+// null 留空在运行期照收,但不写进对外 schema:网关转 Gemini 时遇到 {"type":"null"}
+// 会整条请求 400(schema didn't specify the schema type field)。null 先转成 '',
+// 落盘时 '' 与 null 一样写成空格。
+const CellSchema = z.preprocess(
+  (value) => (value === null ? '' : value),
+  z.union([CellTextSchema, z.number(), z.boolean(), FormulaCellSchema], {
     error:
       '单元格须是文本、数字、布尔、null，或 { formula, result } 公式格（result 必填）',
-  },
+  }),
 );
 
 const SheetSchema = z.object({
@@ -178,7 +181,7 @@ function toExcelValue(cell: unknown): unknown {
       result: cell.result,
     };
   }
-  return cell === null ? null : cell;
+  return cell === '' ? null : cell;
 }
 
 function cellText(value: unknown): string {

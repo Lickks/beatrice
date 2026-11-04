@@ -149,6 +149,18 @@ describe('beatrice_docs 入口工具', () => {
     expect(tools.map((t) => t.name)).not.toContain('call_tool');
   });
 
+  // 网关转 Gemini 时 schema 里只要出现 {"type":"null"} 整条请求就 400。
+  it('顶层 schema 不含 type null', async () => {
+    const client = await connect({
+      renderHtmlToPdf: async () => ({ buffer: Buffer.from('%PDF-'), fontsReady: true }),
+      inspectPdf: async () => ({ numPages: 1, pagesInspected: 0, pages: [] }),
+    });
+    const { tools } = await client.listTools();
+    for (const tool of tools) {
+      expect(JSON.stringify(tool.inputSchema), tool.name).not.toContain('"null"');
+    }
+  });
+
   it('顶层描述自解释:说清什么时候用,并带上路径与错误码约束', async () => {
     const client = await connect({
       renderHtmlToPdf: async () => ({
