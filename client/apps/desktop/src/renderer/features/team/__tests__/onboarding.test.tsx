@@ -179,6 +179,26 @@ describe('TeamOnboarding', () => {
     expect(api.post).not.toHaveBeenCalledWith(BEA('s9'), expect.anything());
   });
 
+  it('shows Amadeus with its default avatar (Kurisu in the lab coat)', () => {
+    renderFlow();
+    const face = screen.getByRole('region', { name: 'onboarding.employees' }).querySelector('[data-avatar-preset]');
+    expect(face?.getAttribute('data-avatar-preset')).toBe('steins-gate/kurisu');
+  });
+
+  it('with many templates shows three, folds the rest, and keeps the picked one visible after folding', async () => {
+    const many = Array.from({ length: 5 }, (_, i) => ({ id: `t${i + 1}`, name: `Kit ${i + 1}`, summary: { employees: 1 } }));
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/templates' ? many : []));
+    renderFlow();
+    const group = within(screen.getByRole('radiogroup', { name: 'onboarding.startTitle' }));
+    await group.findByRole('radio', { name: 'Kit 1' });
+    expect(group.getAllByRole('radio').map((r) => r.getAttribute('aria-label'))).toEqual(['onboarding.blank', 'Kit 1', 'Kit 2', 'Kit 3']);
+    fireEvent.click(screen.getByRole('button', { name: 'onboarding.allTemplates(5)' }));
+    fireEvent.click(group.getByRole('radio', { name: 'Kit 5' }));
+    fireEvent.click(screen.getByRole('button', { name: 'onboarding.fewerTemplates' }));
+    expect(group.getAllByRole('radio').map((r) => r.getAttribute('aria-label'))).toEqual(['onboarding.blank', 'Kit 1', 'Kit 2', 'Kit 5']);
+    expect(group.getByRole('radio', { name: 'Kit 5' }).getAttribute('aria-checked')).toBe('true');
+  });
+
   it('a failed template install keeps the created space, says so, and retry only does what is left', async () => {
     let fail = true;
     serve(async () => {

@@ -268,6 +268,8 @@
     "startTitle": "从哪开始",
     "blank": "空白空间",
     "blankHint": "从零开始",
+    "allTemplates": "全部 {{count}} 个模板",
+    "fewerTemplates": "收起",
     "employees": "数字员工",
     "templateRuntimeHint": "模板里的数字员工也用这套引擎和模型，装好后可以逐个改。",
     "create": "创建",

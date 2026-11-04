@@ -268,6 +268,8 @@
     "startTitle": "どこから始めるか",
     "blank": "空のスペース",
     "blankHint": "空の状態から始める",
+    "allTemplates": "すべてのテンプレート（{{count}} 件）",
+    "fewerTemplates": "折りたたむ",
     "employees": "デジタル社員",
     "templateRuntimeHint": "テンプレートのデジタル社員もこのエンジンとモデルを使います。インストール後に個別に変更できます。",
     "create": "作成",

@@ -272,6 +272,8 @@
     "startTitle": "Start from",
     "blank": "Blank space",
     "blankHint": "Start empty",
+    "allTemplates": "All {{count}} templates",
+    "fewerTemplates": "Show fewer",
     "employees": "Digital employees",
     "templateRuntimeHint": "The template's digital employees use this engine and model too. You can change each one after installing.",
     "create": "Create",

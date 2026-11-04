@@ -12,7 +12,7 @@
  * - 取消 / 左上角返回回到进来前的页面（入口用路由 state 的 `back` 带过来，没带就回 Solo）
  * - 创建完成、进入团队空间、取消都调 completeOnboarding 按人记在服务端（照 Multica onboarded_at）
  */
-import { ArrowLeft, Check } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -91,7 +91,13 @@ function StartCard({
   );
 }
 
-/** 起点：空白空间 + 模板库里的每个模板，排成一组单选卡片；`value` 为空串表示空白空间 */
+/** 收起时露出几个模板：加上「空白空间」正好两行 */
+const TEMPLATES_SHOWN = 3;
+
+/**
+ * 起点：空白空间 + 模板库里的模板，排成一组单选卡片；`value` 为空串表示空白空间。
+ * 模板多于 {@link TEMPLATES_SHOWN} 个时只露前几个（选中的那个总在里面），其余收进「全部 N 个模板」，展开后限高、在组内滚动。
+ */
 function StartPicker({
   value,
   disabled,
@@ -104,6 +110,14 @@ function StartPicker({
   const { t } = useTranslation('teamSpaces');
   const { t: tt } = useTranslation('teamTemplates');
   const { templates, loading, loadError, refresh } = useTemplates();
+  const [showAll, setShowAll] = useState(false);
+  const folds = templates.length > TEMPLATES_SHOWN;
+  let shown = templates;
+  if (folds && !showAll) {
+    shown = templates.slice(0, TEMPLATES_SHOWN);
+    const picked = templates.find((tpl) => tpl.id === value);
+    if (picked && !shown.includes(picked)) shown = [...shown.slice(0, -1), picked];
+  }
   const detail = (tpl: TeamTemplate) =>
     templateCounts(tpl)
       .map(({ kind, n }) => tt(`count.${kind}`, { count: n }))
@@ -118,7 +132,7 @@ function StartPicker({
       <div
         role="radiogroup"
         aria-label={t('onboarding.startTitle')}
-        className="grid grid-cols-2 gap-2.5"
+        className={cn('grid grid-cols-2 gap-2.5', showAll && folds && '-m-px max-h-[18rem] overflow-y-auto p-px')}
       >
         <StartCard
           title={t('onboarding.blank')}
@@ -127,7 +141,7 @@ function StartPicker({
           disabled={disabled && value !== ''}
           onSelect={() => onChange('')}
         />
-        {templates.map((tpl) => (
+        {shown.map((tpl) => (
           <StartCard
             key={tpl.id}
             title={tpl.name}
@@ -138,6 +152,17 @@ function StartPicker({
           />
         ))}
       </div>
+      {folds && (
+        <button
+          type="button"
+          aria-expanded={showAll}
+          className="flex items-center gap-1 self-start text-12 font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          onClick={() => setShowAll((v) => !v)}
+        >
+          {showAll ? t('onboarding.fewerTemplates') : t('onboarding.allTemplates', { count: templates.length })}
+          <ChevronDown size={13} aria-hidden className={cn('transition-transform', showAll && 'rotate-180')} />
+        </button>
+      )}
       {loadError ? (
         <LoadFailed onRetry={refresh} />
       ) : (
@@ -283,7 +308,8 @@ export function TeamOnboarding() {
                   )}
                 >
                   <div className="flex items-center gap-3 px-4 py-3.5">
-                    <Avatar kind="employee" name="Amadeus" size="md" />
+                    {/* 和服务端启用时写入的默认头像（builtin/amadeus-avatar.webp）是同一张图 */}
+                    <Avatar kind="employee" name="Amadeus" avatar="preset:steins-gate/kurisu" size="md" />
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="text-14 font-medium text-[var(--text-primary)]">
                         {t('onboarding.amadeus.title')}
