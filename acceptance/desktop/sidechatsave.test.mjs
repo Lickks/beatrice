@@ -1,6 +1,6 @@
 // 辅助对话保存到左侧栏：D-1999 辅助对话发过一条后点「保存到左侧栏」→ 关掉页签，
-// 左侧栏仍有这条任务，点开历史还在。D-2003 一条都没发就点保存 → 被拦下，之后首条
-// 消息仍承接主任务上下文，再保存才成功。
+// 左侧栏仍有这条任务，点开历史还在。D-2003 一条都没发时没有保存按钮，首条消息仍
+// 承接主任务上下文，发过之后按钮才出现、保存成功。
 //
 // 起因（2026-11-04 用户提）：辅助对话默认不进左侧栏，页签一关就再也找不到了。
 // 空着保存曾会让它变成普通任务，首条消息不再从主任务分叉，上下文丢失。
@@ -123,7 +123,7 @@ test(acc.case('D-1999', '辅助对话保存到左侧栏后关掉页签 → 左�
     .waitFor({ timeout: 30_000 });
 });
 
-test(acc.case('D-2003', '辅助对话一条没发就点保存 → 被拦下；首条消息仍承接主任务上下文，之后再保存成功'), async () => {
+test(acc.case('D-2003', '辅助对话一条没发时没有保存按钮；首条消息仍承接主任务上下文，发过后才能保存'), async () => {
   const secret = `ACC${1000 + Math.floor(Math.random() * 8000)}`;
   await openNewDraftForProject(page, WS);
   await chooseModel(page, FAST_MODEL);
@@ -137,10 +137,10 @@ test(acc.case('D-2003', '辅助对话一条没发就点保存 → 被拦下；�
   const sideId = await waitSideChatSessionId(hostId);
   sideChatIds.push(sideId);
 
-  // 空着保存：拦下并提示，不进左侧栏。
-  await press(rail().getByRole('button', { name: '保存到左侧栏', exact: true }));
-  await page.getByText('先在辅助对话里发一条消息，再保存到左侧栏').first().waitFor({ timeout: 10_000 });
-  assert.equal(await rail().getByText('已保存到左侧栏', { exact: true }).count(), 0, '空辅助对话不应显示已保存');
+  // 空的辅助对话：顶栏没有保存按钮，也不在左侧栏。
+  await rail().getByText(/^承接自/).first().waitFor({ timeout: 30_000 });
+  assert.equal(await rail().getByRole('button', { name: '保存到左侧栏', exact: true }).count(), 0,
+    '一条都没发的辅助对话不应显示保存按钮');
   assert.equal(await sessionRow(page, sideId).count(), 0, '空辅助对话不应进左侧栏');
 
   // 首条消息照常承接主任务：问主任务里的暗号，能答出来。

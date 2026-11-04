@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -21,6 +21,7 @@ vi.mock('@/features/cc-agent/CCAgentSessionView', () => ({
 vi.mock('@/lib/toast', () => ({ toast: { error: h.toastError } }));
 
 import { ApiError } from '@/lib/httpClient';
+import { emitPatch } from '@/lib/sessionsBus';
 import { SideChatTabBody } from '../index';
 import type { TabKindHostContext } from '../../../types';
 
@@ -31,9 +32,9 @@ afterEach(() => {
 
 const ctx = { sessionId: 'host-1', patchState: vi.fn() } as unknown as TabKindHostContext;
 
-function rows(sideChatSource: string) {
+function rows(sideChatSource: string, userSendAt: string | null = '2026-11-04T00:00:00.000Z') {
   h.get.mockImplementation(async (id: string) =>
-    id === 'side-1' ? { id, source: sideChatSource } : { id, title: 'Host' },
+    id === 'side-1' ? { id, source: sideChatSource, userSendAt } : { id, title: 'Host' },
   );
 }
 
@@ -57,7 +58,22 @@ describe('side chat: save to sidebar', () => {
     expect(screen.queryByRole('button', { name: 'rightSidebar.tabs.sideChat.saveToSidebar' })).toBeNull();
   });
 
-  it('asks for a first message when the side chat is still empty', async () => {
+  it('hides the save button until the side chat sends its first message', async () => {
+    rows('side-chat', null);
+    render(<SideChatTabBody state={{ sessionId: 'side-1' }} ctx={ctx} active />);
+
+    await waitFor(() => expect(h.get).toHaveBeenCalledWith('side-1'));
+    await act(async () => {});
+    expect(screen.queryByRole('button', { name: 'rightSidebar.tabs.sideChat.saveToSidebar' })).toBeNull();
+
+    act(() => emitPatch('other', { userSendAt: '2026-11-04T00:00:00.000Z' }));
+    expect(screen.queryByRole('button', { name: 'rightSidebar.tabs.sideChat.saveToSidebar' })).toBeNull();
+
+    act(() => emitPatch('side-1', { userSendAt: '2026-11-04T00:00:00.000Z' }));
+    expect(await screen.findByRole('button', { name: 'rightSidebar.tabs.sideChat.saveToSidebar' })).toBeTruthy();
+  });
+
+  it('asks for a first message when main still finds the side chat empty', async () => {
     rows('side-chat');
     h.promoteSideChat.mockRejectedValueOnce(new ApiError('PRECONDITION_FAILED', 0, 'empty'));
     render(<SideChatTabBody state={{ sessionId: 'side-1' }} ctx={ctx} active />);

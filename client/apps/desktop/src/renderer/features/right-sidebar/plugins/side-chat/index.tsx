@@ -8,7 +8,8 @@
  * 后原位复活。宿主会话 id 就是"承接自"的来源,不另存一份。
  *
  * 默认不进左侧栏,关掉 tab 就找不回来;顶栏「保存到左侧栏」把它转成普通任务。
- * 一条都没发过时 main 拒绝保存(见 sessions:promote-side-chat),这里提示先发消息。
+ * 按钮在发出第一条消息后才出现:空着转正会丢掉首发时从宿主分叉的上下文(main 侧
+ * sessions:promote-side-chat 同样拒绝空会话,这里只兜点击与落库之间的竞态)。
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -22,6 +23,7 @@ import * as sessionService from '@/lib/sessionService';
 import { appendQuoteToDraft } from '@/lib/composerDraftStore';
 import { ApiError } from '@/lib/httpClient';
 import { createLogger } from '@/lib/logger';
+import { onPatch } from '@/lib/sessionsBus';
 import { toast } from '@/lib/toast';
 import { useDocumentVisible, useWindowVisible } from '@/hooks/useWindowVisible';
 import { isProjectDraftRightSidebarSessionId } from '../../../../../shared/rightSidebarDraftSession';
@@ -63,6 +65,8 @@ function SideChatTabBody({
   const [hostTitle, setHostTitle] = useState<string | null>(null);
   // null = 还没读到会话行;true = 已转成普通任务(在左侧栏里)。
   const [saved, setSaved] = useState<boolean | null>(null);
+  // 发过消息才能保存。发送路径会经 sessionsBus 广播 userSendAt,这里跟着翻。
+  const [sent, setSent] = useState(false);
   const [saving, setSaving] = useState(false);
   // 新会话还没发消息：主任务还不存在，没有可承接的上下文。
   const hostIsDraft = isProjectDraftRightSidebarSessionId(ctx.sessionId);
@@ -124,16 +128,23 @@ function SideChatTabBody({
     if (!sessionId) return;
     let cancelled = false;
     setSaved(null);
+    setSent(false);
+    const off = onPatch((id, patch) => {
+      if (id === sessionId && patch.userSendAt) setSent(true);
+    });
     void sessionService
       .get(sessionId)
       .then((row) => {
-        if (!cancelled) setSaved(Boolean(row) && row?.source !== 'side-chat');
+        if (cancelled || !row) return;
+        setSaved(row.source !== 'side-chat');
+        if (row.userSendAt || (row._count?.messages ?? 0) > 0) setSent(true);
       })
       .catch(() => {
         // 读不到就不出按钮,不挡对话本身。
       });
     return () => {
       cancelled = true;
+      off();
     };
   }, [sessionId]);
 
@@ -189,7 +200,7 @@ function SideChatTabBody({
           {saved === true && (
             <span className="shrink-0">{t('rightSidebar.tabs.sideChat.saved')}</span>
           )}
-          {saved === false && (
+          {saved === false && sent && (
             <Button
               variant="secondary"
               size="xxs"
