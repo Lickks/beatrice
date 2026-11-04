@@ -1,0 +1,57 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const h = vi.hoisted(() => ({
+  get: vi.fn(),
+  promoteSideChat: vi.fn(async () => undefined),
+}));
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+vi.mock('@/lib/sessionService', () => ({
+  get: h.get,
+  promoteSideChat: h.promoteSideChat,
+}));
+vi.mock('@/features/cc-agent/CCAgentSessionView', () => ({
+  CCAgentSessionView: () => null,
+}));
+vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn() } }));
+
+import { SideChatTabBody } from '../index';
+import type { TabKindHostContext } from '../../../types';
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+const ctx = { sessionId: 'host-1', patchState: vi.fn() } as unknown as TabKindHostContext;
+
+function rows(sideChatSource: string) {
+  h.get.mockImplementation(async (id: string) =>
+    id === 'side-1' ? { id, source: sideChatSource } : { id, title: 'Host' },
+  );
+}
+
+describe('side chat: save to sidebar', () => {
+  it('promotes the side chat and switches to the saved label', async () => {
+    rows('side-chat');
+    render(<SideChatTabBody state={{ sessionId: 'side-1' }} ctx={ctx} active />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'rightSidebar.tabs.sideChat.saveToSidebar' }));
+
+    await waitFor(() => expect(h.promoteSideChat).toHaveBeenCalledWith('side-1'));
+    expect(await screen.findByText('rightSidebar.tabs.sideChat.saved')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'rightSidebar.tabs.sideChat.saveToSidebar' })).toBeNull();
+  });
+
+  it('shows the saved label for a side chat that was already promoted', async () => {
+    rows('desktop');
+    render(<SideChatTabBody state={{ sessionId: 'side-1' }} ctx={ctx} active />);
+
+    expect(await screen.findByText('rightSidebar.tabs.sideChat.saved')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'rightSidebar.tabs.sideChat.saveToSidebar' })).toBeNull();
+  });
+});

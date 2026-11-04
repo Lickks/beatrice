@@ -277,6 +277,11 @@ export async function promoteWarmup(id: string): Promise<void> {
   return wrap(window.electronAPI.localDb.sessions.promoteWarmup(id));
 }
 
+/** 辅助对话存进左侧栏：source 'side-chat' → 'desktop'，成为普通任务。幂等。 */
+export async function promoteSideChat(id: string): Promise<void> {
+  return wrap(window.electronAPI.localDb.sessions.promoteSideChat(id));
+}
+
 /**
  * fork-at-message：把 source session 在 messageClientId 处 fork 成新 session。
  * fork 点支持 user 消息（复制提问之前的内容）与 assistant 消息（复制含该回复

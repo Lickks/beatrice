@@ -6,6 +6,8 @@
  *
  * 会话在 TabBody 首次挂载时创建,id 存进 tab state(随 RSB 持久化),重开窗口
  * 后原位复活。宿主会话 id 就是"承接自"的来源,不另存一份。
+ *
+ * 默认不进左侧栏,关掉 tab 就找不回来;顶栏「保存到左侧栏」把它转成普通任务。
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -13,10 +15,12 @@ import { AlertCircle, LoaderCircle, MessagesSquare } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 
+import { Button } from '@/components/ui/button';
 import { CCAgentSessionView } from '@/features/cc-agent/CCAgentSessionView';
 import * as sessionService from '@/lib/sessionService';
 import { appendQuoteToDraft } from '@/lib/composerDraftStore';
 import { createLogger } from '@/lib/logger';
+import { toast } from '@/lib/toast';
 import { useDocumentVisible, useWindowVisible } from '@/hooks/useWindowVisible';
 import { isProjectDraftRightSidebarSessionId } from '../../../../../shared/rightSidebarDraftSession';
 import { CenteredState } from '../../CenteredState';
@@ -55,6 +59,9 @@ function SideChatTabBody({
   // 没有这道闸就会建出一串空任务。
   const creatingRef = useRef(false);
   const [hostTitle, setHostTitle] = useState<string | null>(null);
+  // null = 还没读到会话行;true = 已转成普通任务(在左侧栏里)。
+  const [saved, setSaved] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
   // 新会话还没发消息：主任务还不存在，没有可承接的上下文。
   const hostIsDraft = isProjectDraftRightSidebarSessionId(ctx.sessionId);
 
@@ -111,6 +118,37 @@ function SideChatTabBody({
     };
   }, [ctx.sessionId]);
 
+  useEffect(() => {
+    if (!sessionId) return;
+    let cancelled = false;
+    setSaved(null);
+    void sessionService
+      .get(sessionId)
+      .then((row) => {
+        if (!cancelled) setSaved(Boolean(row) && row?.source !== 'side-chat');
+      })
+      .catch(() => {
+        // 读不到就不出按钮,不挡对话本身。
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
+
+  const saveToSidebar = async () => {
+    if (!sessionId || saving) return;
+    setSaving(true);
+    try {
+      await sessionService.promoteSideChat(sessionId);
+      setSaved(true);
+    } catch (err) {
+      log.warn('promote side chat failed', err);
+      toast.error(t('rightSidebar.tabs.sideChat.saveFailed'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   if (hostIsDraft) {
     return (
       <CenteredState icon={MessagesSquare} label={t('rightSidebar.tabs.sideChat.needsHostMessage')} />
@@ -134,13 +172,29 @@ function SideChatTabBody({
     <SidebarHostSessionProvider sessionId={ctx.sessionId}>
       <div className="flex h-full min-h-0 w-full flex-col">
         <div
-          className="shrink-0 truncate border-b px-3 py-1.5 text-xs text-muted-foreground"
+          className="flex shrink-0 items-center gap-2 border-b px-3 py-1 text-xs text-muted-foreground"
           style={{ borderColor: 'var(--border-default)' }}
-          title={hostTitle ?? undefined}
         >
-          {hostTitle
-            ? t('rightSidebar.tabs.sideChat.derivedFrom', { title: hostTitle })
-            : t('rightSidebar.tabs.sideChat.derivedFromUnknown')}
+          <span className="min-w-0 flex-1 truncate" title={hostTitle ?? undefined}>
+            {hostTitle
+              ? t('rightSidebar.tabs.sideChat.derivedFrom', { title: hostTitle })
+              : t('rightSidebar.tabs.sideChat.derivedFromUnknown')}
+          </span>
+          {saved === true && (
+            <span className="shrink-0">{t('rightSidebar.tabs.sideChat.saved')}</span>
+          )}
+          {saved === false && (
+            <Button
+              variant="secondary"
+              size="xxs"
+              compact
+              type="button"
+              loading={saving}
+              onClick={() => void saveToSidebar()}
+            >
+              {t('rightSidebar.tabs.sideChat.saveToSidebar')}
+            </Button>
+          )}
         </div>
         <div className="chat-rail-compact min-h-0 flex-1">
           <CCAgentSessionView

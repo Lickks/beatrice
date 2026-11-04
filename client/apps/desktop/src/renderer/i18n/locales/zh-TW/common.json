@@ -6652,6 +6652,9 @@
         "needsHostMessage": "主任務送出第一則訊息後，才能開啟輔助對話",
         "derivedFrom": "承接自：{{title}}",
         "derivedFromUnknown": "承接自目前任務",
+        "saveToSidebar": "儲存到左側欄",
+        "saved": "已儲存到左側欄",
+        "saveFailed": "儲存到左側欄失敗，請重試",
         "createFailed": "輔助對話開啟失敗，關掉這個標籤頁重開可以再試一次",
         "commandDescription": "開一條輔助對話，主任務不受影響"
       },

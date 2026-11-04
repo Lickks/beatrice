@@ -74,6 +74,7 @@ import { removeTurnChangeSetsForSession } from '../../turn-change-set/store.js';
 import { quiesceSessionBeforeWorktreeRecycle } from './sessionRemovalOperations.js';
 import { withSessionRouteLock, withSessionRouteLocks } from '../sessionRouteLock.js';
 import { broadcastSubagentRunsInvalidated } from './subagentRuns.js';
+import { emitSessionCreated } from './sessionCreatedBroadcast';
 import { compactSessionToolResultsBestEffort } from '../toolResultCompaction.js';
 import { parseScheduledModelBaseline } from '../../../shared/scheduledModelBaseline.js';
 
@@ -1864,6 +1865,21 @@ export function registerSessionIpc(
       .drizzle.update(sessions)
       .set({ source: 'desktop' })
       .where(and(eq(sessions.id, sid), eq(sessions.source, 'warmup')));
+  });
+
+  // 辅助对话存进左侧栏:source 'side-chat' → 'desktop',成为一条普通任务,关掉右侧栏
+  // tab 也找得回来。parent_session_id 原样保留作溯源。只翻 side-chat 行,幂等。
+  // 广播走 sessions:created —— 右侧栏可能弹在独立窗口里,主窗口侧栏要靠它重拉。
+  // 同 promote-warmup:sender guard + 不进 device-link allowlist。
+  ipcMain.handle('local-db:sessions:promote-side-chat', async (event, id: unknown): Promise<void> => {
+    assertTrustedAppRendererEvent(event);
+    const sid = requireString(id, 'id');
+    const promoted = await getDbClient()
+      .drizzle.update(sessions)
+      .set({ source: 'desktop' })
+      .where(and(eq(sessions.id, sid), eq(sessions.source, 'side-chat')))
+      .returning({ id: sessions.id });
+    if (promoted.length > 0) emitSessionCreated(sid);
   });
 
   ipcMain.handle(

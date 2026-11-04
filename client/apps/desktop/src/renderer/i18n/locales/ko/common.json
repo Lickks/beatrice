@@ -4851,6 +4851,9 @@
       "sideChat": {
         "derivedFrom": "이어받은 작업: {{title}}",
         "derivedFromUnknown": "현재 작업에서 이어짐",
+        "saveToSidebar": "사이드바에 저장",
+        "saved": "사이드바에 저장됨",
+        "saveFailed": "사이드바에 저장하지 못했습니다. 다시 시도하세요",
         "commandDescription": "사이드 대화 열기 (메인 작업은 그대로)",
         "creating": "사이드 대화를 여는 중…",
         "createFailed": "사이드 대화를 열지 못했습니다. 탭을 닫았다 다시 열면 재시도합니다",

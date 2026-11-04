@@ -4851,6 +4851,9 @@
       "sideChat": {
         "derivedFrom": "元のタスク：{{title}}",
         "derivedFromUnknown": "現在のタスクから",
+        "saveToSidebar": "サイドバーに保存",
+        "saved": "サイドバーに保存済み",
+        "saveFailed": "サイドバーに保存できませんでした。もう一度お試しください",
         "commandDescription": "サイドチャットを開く（メインタスクはそのまま）",
         "creating": "サイドチャットを開いています…",
         "createFailed": "サイドチャットを開けませんでした。タブを閉じて開き直すと再試行できます",

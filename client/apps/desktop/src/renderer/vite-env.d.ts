@@ -4416,6 +4416,8 @@ interface ElectronAPI {
       setPinnedCardSummaries: (enabled: boolean) => Promise<void>;
       /** 预热会话转正:source 'warmup' → 'desktop',发送那一刻才让它对界面可见。 */
       promoteWarmup: (id: string) => Promise<void>;
+      /** 辅助对话存进左侧栏:source 'side-chat' → 'desktop'。 */
+      promoteSideChat: (id: string) => Promise<void>;
       /** interrupted-turn-resume:「疑似中断」(startedAt > endedAt)的 active 会话 id。 */
       interruptedPending: () => Promise<string[]>;
       /** 红点派生的周期性重算源:尾部停在未 dismissed 错误行的 active 会话 id。 */
