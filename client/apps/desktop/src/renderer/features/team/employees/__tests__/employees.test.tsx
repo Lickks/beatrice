@@ -56,7 +56,7 @@ vi.mock('../../issues/detail/ExecutionLog', () => ({
 }));
 
 import { EmployeeDetailPage } from '../../pages/EmployeeDetailPage';
-import { fallbackPreset, presetLabel, presetOf } from '@/components/avatar/library';
+import { fallbackPreset } from '@/components/avatar/library';
 import { plainSummary, splitRuns } from '../EmployeeRuns';
 import { EmployeesPage } from '../../pages/EmployeesPage';
 import { TeamApiError } from '../../api';
@@ -177,6 +177,17 @@ describe('employeeSshCall', () => {
   });
 });
 
+/** 新建时头像不预设：点开头像弹层，选弹层里第一张 */
+function pickAvatar() {
+  fireEvent.click(screen.getByRole('button', { name: 'avatar.change' }));
+  fireEvent.click(document.querySelector<HTMLElement>('[data-avatar-popover] [role="tabpanel"] button')!);
+}
+
+/** 头像位当前显示的预设（选好之前是 null） */
+function pickedAvatar() {
+  return screen.getByRole('button', { name: 'avatar.change' }).querySelector('[data-avatar]')?.getAttribute('data-avatar-preset') ?? null;
+}
+
 describe('EmployeesPage', () => {
   it('scopes to mine by default, shows workload, and lists others under all', async () => {
     routes({
@@ -254,6 +265,7 @@ describe('EmployeesPage', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'access.space' }));
     fireEvent.click(screen.getByRole('button', { name: 'form.model' }));
     fireEvent.click(screen.getByRole('radio', { name: 'effortLevels.high' }));
+    pickAvatar();
     fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/employees', expect.anything()));
     const body = api.post.mock.calls.find(([p]) => p === '/team/v1/spaces/s1/employees')![1];
@@ -345,7 +357,7 @@ describe('EmployeesPage', () => {
     expect(screen.getByText('好，已改指令')).toBeTruthy();
   });
 
-  it('manual create starts on Claude Code and only waits for a name', async () => {
+  it('manual create starts on Claude Code, waits for a name and an avatar', async () => {
     routes({
       '/team/v1/spaces/s1/employees': [],
       '/team/v1/spaces/s1/runs': [],
@@ -362,19 +374,22 @@ describe('EmployeesPage', () => {
     expect(screen.getByRole('button', { name: 'form.model' })).toBeTruthy();
     expect(submit.disabled).toBe(true);
     expect(screen.getByText('create.needName')).toBeTruthy();
-    // 一打开就从头像库随机定好一张（点开头像是选中态），建好后就是它
-    fireEvent.click(screen.getByRole('button', { name: 'avatar.change' }));
-    const picked = screen.getAllByRole('button', { pressed: true });
-    expect(picked).toHaveLength(1);
-    fireEvent.click(picked[0]);
-    fireEvent.click(await screen.findByRole('switch', { name: /review/ }));
+    // 头像不预设：填了名称也建不了，直到自己选好一张
+    expect(pickedAvatar()).toBeNull();
     fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Bot' } });
+    expect(submit.disabled).toBe(true);
+    expect(screen.getByText('create.needAvatar')).toBeTruthy();
+    pickAvatar();
+    const picked = pickedAvatar();
+    expect(picked).toBeTruthy();
+    fireEvent.click(await screen.findByRole('switch', { name: /review/ }));
     expect(submit.disabled).toBe(false);
     expect(screen.queryByText('create.needName')).toBeNull();
+    expect(screen.queryByText('create.needAvatar')).toBeNull();
     fireEvent.click(submit);
     await waitFor(() => expect(api.post).toHaveBeenCalled());
     const body = api.post.mock.calls[0][1];
-    expect(presetLabel(presetOf(body.avatar)!)).toBe(picked[0].getAttribute('aria-label'));
+    expect(body.avatar).toBe(`preset:${picked}`);
     expect(body.skill_ids).toEqual(['sk1']);
     // 模型、思考强度一开始就是目录第一个模型和它的推荐档，没有「默认」
     expect(body).toMatchObject({ engine: 'claude', model: 'claude-code-m', effort: 'medium' });
@@ -392,6 +407,7 @@ describe('EmployeesPage', () => {
     await screen.findByLabelText('form.name');
     const submit = screen.getByRole('button', { name: 'create.submit' }) as HTMLButtonElement;
     fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Bot' } });
+    pickAvatar();
     await waitFor(() => expect(screen.getByRole('button', { name: 'form.model' }).textContent).toBe('claude-code-m'));
     expect(screen.getByRole('radio', { name: 'effortLevels.medium' }).getAttribute('aria-checked')).toBe('true');
     expect(screen.queryByRole('radio', { name: 'form.effortDefault' })).toBeNull();
@@ -423,6 +439,7 @@ describe('EmployeesPage', () => {
     at('/team/s1/employees?new=1');
     expect(((await screen.findByLabelText('form.name')) as HTMLInputElement).value).toBe('Draftie');
     await expectInstructions('只审不改');
+    pickAvatar();
     fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
     await waitFor(() => expect(api.post).toHaveBeenCalled());
     expect(api.post.mock.calls[0][1].instructions).toBe('只审不改');
@@ -450,6 +467,7 @@ describe('EmployeesPage', () => {
     expect(submit.disabled).toBe(true);
     // 本地看不到的员工撞名：服务端报重名，同一句提示回到名称框，不露英文原文
     fireEvent.change(name, { target: { value: 'Hidden' } });
+    pickAvatar();
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
     expect(await screen.findByText('form.nameTaken')).toBeTruthy();
@@ -464,6 +482,7 @@ describe('EmployeesPage', () => {
     at('/team/s1/employees?new');
     await screen.findByLabelText('form.name');
     fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Bot' } });
+    pickAvatar();
     fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toBe('errors.team_no_home_node');

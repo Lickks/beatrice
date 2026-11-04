@@ -154,6 +154,23 @@ describe('AvatarControl', () => {
     expect(popover()).toBeNull();
   });
 
+  it('新建时没选头像（placeholder）：触发器和预览都是占位、不画兜底图；悬停预览、选中后才出现头像', () => {
+    const onChange = vi.fn();
+    const { container, rerender } = render(<AvatarControl kind="employee" library value="" name="Bot" placeholder onChange={onChange} />);
+    expect(container.querySelector('[data-avatar]')).toBeNull();
+    open();
+    fireEvent.click(within(popover()!).getByRole('tab', { name: 'avatar.series.steins-gate' }));
+    const previewFace = () => popover()!.querySelector<HTMLElement>('[data-avatar-preview]')!.parentElement!.querySelector('[data-avatar]');
+    expect(previewFace()).toBeNull();
+    expect(popover()!.querySelector('[data-avatar-preview]')!.textContent).toContain('avatar.unset');
+    fireEvent.mouseEnter(within(popover()!).getByRole('button', { name: 'Kurisu' }));
+    expect(previewFace()).not.toBeNull();
+    fireEvent.click(within(popover()!).getByRole('button', { name: 'Kurisu' }));
+    expect(onChange).toHaveBeenCalledWith('preset:steins-gate/kurisu');
+    rerender(<AvatarControl kind="employee" library value="preset:steins-gate/kurisu" name="Bot" placeholder onChange={onChange} />);
+    expect(face(container).dataset.avatarPreset).toBe('steins-gate/kurisu');
+  });
+
   it('人只有上传，没有页签；恢复默认只在有值时出现', () => {
     const onReset = vi.fn();
     const { rerender } = render(<AvatarControl kind="member" value="" name="a" onReset={onReset} />);

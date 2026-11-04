@@ -425,12 +425,15 @@ export function IdentityFields({
   disabled,
   nameTaken,
   nameRef,
+  pickAvatar,
   onChange,
 }: {
   value: Pick<EmployeeDraft, 'avatar' | 'name' | 'description'>;
   disabled?: boolean;
   nameTaken?: boolean;
   nameRef?: Ref<HTMLInputElement>;
+  /** 新建时用：不预设头像，没选就显示占位，提交前必须选 */
+  pickAvatar?: boolean;
   onChange: (patch: Partial<EmployeeDraft>) => void;
 }) {
   const { t } = useTranslation('teamEmployees');
@@ -438,7 +441,7 @@ export function IdentityFields({
   return (
     <>
       <Field label={t('form.avatar')}>
-        <AvatarControl kind="employee" library value={value.avatar} name={value.name} onChange={(avatar) => onChange({ avatar })} />
+        <AvatarControl kind="employee" library value={value.avatar} name={value.name} placeholder={pickAvatar} onChange={(avatar) => onChange({ avatar })} />
       </Field>
       <Field label={t('form.name')}>
         <Input
@@ -562,6 +565,7 @@ export function EmployeeForm({
   members,
   nameTaken,
   nameRef,
+  pickAvatar,
   onChange,
 }: {
   spaceId: string;
@@ -569,13 +573,14 @@ export function EmployeeForm({
   members: SpaceMember[];
   nameTaken?: boolean;
   nameRef?: Ref<HTMLInputElement>;
+  pickAvatar?: boolean;
   onChange: (patch: Partial<EmployeeDraft>) => void;
 }) {
   const { t } = useTranslation('teamEmployees');
   return (
     <div className="flex flex-col gap-6">
       <FormSection title={t('form.sectionIdentity')} hint={t('form.sectionIdentityHint')}>
-        <IdentityFields value={value} nameTaken={nameTaken} nameRef={nameRef} onChange={onChange} />
+        <IdentityFields value={value} nameTaken={nameTaken} nameRef={nameRef} pickAvatar={pickAvatar} onChange={onChange} />
       </FormSection>
       <FormSection title={t('form.sectionBehavior')} hint={t('form.sectionBehaviorHint')}>
         <Field label={t('form.instructions')} hint={t('form.instructionsHint')} stack>

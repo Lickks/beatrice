@@ -10725,6 +10725,7 @@
   "avatar": {
     "change": "更换头像",
     "current": "当前头像",
+    "unset": "还没选头像",
     "library": "头像库",
     "upload": "上传图片",
     "reset": "恢复默认",

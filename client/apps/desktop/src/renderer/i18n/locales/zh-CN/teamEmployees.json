@@ -105,6 +105,7 @@
     "aiPlaceholder": "例如：审查前端合并请求，只看 React 正确性和可访问性，只在评论里给结论，不改代码。",
     "submit": "创建",
     "needName": "填写名称后才能创建",
+    "needAvatar": "选好头像后才能创建",
     "needModel": "选好模型后才能创建",
     "nameTaken": "名称重复，改一下才能创建",
     "chat": {

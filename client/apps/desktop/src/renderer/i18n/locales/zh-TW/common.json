@@ -10731,6 +10731,7 @@
   "avatar": {
     "change": "更換頭像",
     "current": "目前頭像",
+    "unset": "還沒選頭像",
     "library": "頭像庫",
     "upload": "上傳圖片",
     "reset": "恢復預設",

@@ -1,7 +1,7 @@
 // Team · 数字员工：D-207 手动新建 + 登记 SSH 主机；D-208 AI 起草后修改保存；D-1090 起草后继续和 AI 对话改；D-1091 没建完的 AI 草稿接着做、丢弃；D-209 Access 指定成员；D-210 转交所有者；
 // D-307 顶栏「对话 / 分配任务 / ⋯」；D-308 概览「进行中 / 最近完成」与「运行」页签；D-314 新建直接是左栏对话与右栏表单、表单默认值；D-1984 新建页只有一个页面、不发话也能直接建；
 // D-315 指令页签直接改、保留换行；D-331「运行」页签的任务 / 对话链接；D-332 未保存提醒与「已保存」；
-// D-333 新建时定好头像、勾 Skills；D-334 详情标题区；D-340 名称重名（新建、改名）；D-344 设置页整页自动存、MCP 在「Skill 与 MCP」；
+// D-333 新建时头像不预设、选好才能建，勾 Skills；D-334 详情标题区；D-340 名称重名（新建、改名）；D-344 设置页整页自动存、MCP 在「Skill 与 MCP」；
 // D-345 归档横幅与「恢复」、已归档列表；D-346 重名不分大小写；D-347 未保存确认框 Ctrl+Enter 是继续编辑；
 // D-462 删除已归档的员工（确认框写释放多少磁盘）；D-690「工作」页签；D-691 列表统计列、排序、列显隐；D-692 拼音搜索、模型筛选；
 // D-693 批量归档 / 恢复；D-694 概览成功率、平均耗时；D-695 开场建议预览与对话里的「自定义开场建议」；D-600 停一次运行、停止全部运行。
@@ -16,6 +16,14 @@ import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, 
 let page;
 const cleanups = [];
 const aiUsers = [];
+
+// 新建时头像不预设：还没选才点弹层里的第一张
+async function ensureAvatar() {
+  const trigger = page.getByRole('button', { name: '更换头像', exact: true });
+  if (await trigger.locator('[data-avatar]').count()) return;
+  await press(trigger);
+  await press(page.locator('[data-avatar-popover] [role="tabpanel"] button').first());
+}
 
 const TARGET = { host: 'beatrice-sshd-lab', user: 'sshtest', password: 'sshtest123' };
 
@@ -142,6 +150,7 @@ test(acc.case('D-207', '手动新建数字员工，并在它的配置页登记 S
   await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
   await page.getByLabel('名称', { exact: true }).fill(name);
   await press(page.getByRole('radio', { name: 'Claude Code', exact: true }));
+  await ensureAvatar();
   await press(page.getByRole('button', { name: '创建', exact: true }));
   const id = await employeeIdFromHash(space);
   const emp = await must('GET', `/team/v1/employees/${id}`, { token: me.token });
@@ -189,6 +198,7 @@ test(acc.case('D-208', '让 AI 起草数字员工配置，改完再保存'), asy
   assert.ok((await page.getByLabel('描述', { exact: true }).inputValue()).trim(), 'AI 草稿没有填描述');
   assert.ok((await page.getByLabel('指令', { exact: true }).innerText()).trim(), 'AI 草稿没有填指令');
   await nameInput.fill(name);
+  await ensureAvatar();
   await press(page.getByRole('button', { name: '创建', exact: true }));
   const id = await employeeIdFromHash(space);
   const emp = await must('GET', `/team/v1/employees/${id}`, { token: me.token });
@@ -226,6 +236,7 @@ test(acc.case('D-1090', '起草后在对话栏继续和 AI 调整，手改的内
   assert.equal(await nameInput.inputValue(), name, 'AI 把我手改的名称覆盖了');
   assert.ok((await chat.innerText()).includes('每次评论都先写一句话总结'), '对话栏里没有我说的话');
 
+  await ensureAvatar();
   await press(page.getByRole('button', { name: '创建', exact: true }));
   const id = await employeeIdFromHash(space);
   const emp = await must('GET', `/team/v1/employees/${id}`, { token: me.token });
@@ -276,6 +287,7 @@ test(acc.case('D-1984', '新建数字员工只有一个页面：左栏对话、�
   const chat = page.getByRole('complementary', { name: '继续和 AI 调整' });
   await seen(chat.getByRole('group', { name: '试试这些示例', exact: true }), '左栏对话还没开口时没有三条示例');
   await page.getByLabel('名称', { exact: true }).fill(name);
+  await ensureAvatar();
   await press(page.getByRole('button', { name: '创建', exact: true }));
   const id = await employeeIdFromHash(space);
   const emp = await must('GET', `/team/v1/employees/${id}`, { token: me.token });
@@ -423,6 +435,7 @@ test(acc.case('D-314', '新建直接是左栏对话和右栏表单，表单默�
   assert.equal(await submit.isDisabled(), true, '没填名称也能点创建');
   await seen(page.getByText('填写名称后才能创建', { exact: true }), '创建按不了时没有写原因');
   await page.getByLabel('名称', { exact: true }).fill(name);
+  await ensureAvatar();
   assert.equal(await submit.isDisabled(), false, '填好名称后创建还是按不了');
   await press(submit);
   const id = await employeeIdFromHash(space);
@@ -531,7 +544,7 @@ test(acc.case('D-332', '指令改了没保存就离开会先问，保存后按�
   await waitFor(async () => (await page.getByRole('textbox', { name: '指令', exact: true }).inputValue()) === 'acc 改过', '放弃后指令不是保存过的内容');
 });
 
-test(acc.case('D-333', '新建时头像一开始就从头像库定好一张，Skills 能直接勾'), async () => {
+test(acc.case('D-333', '新建时头像不预设：没选头像时创建按不了并写明「选好头像后才能创建」；选一张后建出来的头像就是它，Skills 能直接勾'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const skill = await must('POST', `/team/v1/spaces/${space.id}/skills`, { token: me.token, body: { name: accName('skill'), content: '# acc' } });
@@ -541,20 +554,23 @@ test(acc.case('D-333', '新建时头像一开始就从头像库定好一张，Sk
   await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
   const trigger = page.getByRole('button', { name: '更换头像', exact: true });
   await trigger.waitFor();
-  const preset = await trigger.locator('[data-avatar-preset]').getAttribute('data-avatar-preset');
-  assert.ok(preset, '头像一开始没有定好头像库里的一张');
-  await press(trigger);
-  const picked = page.locator('[data-avatar-popover] button[aria-pressed="true"]');
-  await seen(picked, '头像弹层里没有选中的那张');
-  assert.equal(await picked.count(), 1, '头像弹层里选中的不止一个');
-  await page.keyboard.press('Escape');
-  await page.getByRole('group', { name: 'Skills', exact: true }).getByRole('switch', { name: new RegExp(skill.name) }).check();
+  assert.equal(await trigger.locator('[data-avatar]').count(), 0, '新建时头像已经预设好了');
   await page.getByLabel('名称', { exact: true }).fill(name);
+  await seen(page.getByText('选好头像后才能创建', { exact: true }), '没选头像时没有写原因');
+  assert.equal(await page.getByRole('button', { name: '创建', exact: true }).isDisabled(), true, '没选头像也能点创建');
+  await press(trigger);
+  const pop = page.locator('[data-avatar-popover]');
+  await seen(pop.locator('[data-avatar-preview]').getByText('还没选头像', { exact: true }), '头像弹层里没有写还没选');
+  await press(pop.locator('[role="tabpanel"] button').first());
+  const preset = await trigger.locator('[data-avatar-preset]').getAttribute('data-avatar-preset');
+  assert.ok(preset, '选了一张后头像没有换成它');
+  assert.equal(await page.getByRole('button', { name: '创建', exact: true }).isDisabled(), false, '选好头像后创建还是按不了');
+  await page.getByRole('group', { name: 'Skills', exact: true }).getByRole('switch', { name: new RegExp(skill.name) }).check();
   await press(page.getByRole('button', { name: '创建', exact: true }));
   const id = await employeeIdFromHash(space);
   const emp = await must('GET', `/team/v1/employees/${id}`, { token: me.token });
   aiUsers.push(emp.username);
-  assert.equal(emp.avatar, `preset:${preset}`, '建好后的头像不是表单里定好的那张');
+  assert.equal(emp.avatar, `preset:${preset}`, '建好后的头像不是选中的那张');
   assert.deepEqual(emp.skills.map((s) => s.id), [skill.id], '建好后没有挂上勾选的 skill');
 
   await press(page.getByRole('tab', { name: 'Skill 与 MCP', exact: true }));
@@ -1059,6 +1075,7 @@ test(acc.case('D-1301', '员工详情「⋯」里点「复制」，进到预填�
   assert.equal(await page.getByLabel('描述', { exact: true }).inputValue(), 'acc-复制描述', '描述没有带过来');
   assert.equal(await page.getByLabel('指令', { exact: true }).innerText(), 'acc-复制指令', '指令没有带过来');
 
+  await ensureAvatar();
   await press(page.getByRole('button', { name: '创建', exact: true }));
   const id = await employeeIdFromHash(space);
   const copy = await must('GET', `/team/v1/employees/${id}`, { token: me.token });
@@ -1144,6 +1161,7 @@ test(acc.case('D-1525', '手填的新建表单：取消后再进还是刚才填�
   await fresh();
   assert.equal(await page.getByLabel('名称', { exact: true }).inputValue(), name, '再进空白表单，名称没有恢复');
   assert.equal(await page.getByLabel('指令', { exact: true }).innerText(), 'acc 只审不改', '再进空白表单，指令没有恢复');
+  await ensureAvatar();
   await press(page.getByRole('button', { name: '创建', exact: true }));
   const id = await employeeIdFromHash(space);
   aiUsers.push((await must('GET', `/team/v1/employees/${id}`, { token: me.token })).username);
@@ -1192,6 +1210,7 @@ test(acc.case('D-1526', '头像上传先裁剪：关闭不改头像，保存后�
 
   await openEmployees(space);
   await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
+  await ensureAvatar();
   const face = page.getByRole('button', { name: '更换头像', exact: true }).locator('[data-avatar]');
   await face.waitFor();
   const before = await face.getAttribute('data-avatar-preset');
@@ -1527,6 +1546,7 @@ test(acc.case('D-1675', '新建数字员工的「指令」是富文本编辑器�
   await box.click();
   await page.keyboard.type('**acc 加粗**');
   await seen(box.locator('strong', { hasText: 'acc 加粗' }), '输入 **…** 后没有变成加粗字');
+  await ensureAvatar();
   await press(page.getByRole('button', { name: '创建', exact: true }));
   const id = await employeeIdFromHash(space);
   const emp = await must('GET', `/team/v1/employees/${id}`, { token: me.token });
@@ -1555,6 +1575,7 @@ test(acc.case('D-1805', '新建数字员工时模型和思考强度一开始就�
   await seen(effort, '换成 Codex 后思考强度没有出现');
   assert.equal(await effort.locator('[role="radio"][aria-checked="true"]').count(), 1, '换成 Codex 后思考强度没有选中推荐档');
   await page.getByLabel('名称', { exact: true }).fill(name);
+  await ensureAvatar();
   await press(page.getByRole('button', { name: '创建', exact: true }));
   const id = await employeeIdFromHash(space);
   const emp = await must('GET', `/team/v1/employees/${id}`, { token: me.token });

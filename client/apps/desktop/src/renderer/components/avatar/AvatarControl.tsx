@@ -24,6 +24,19 @@ const EMOJI_TAB = 'emoji';
 /** 表情 / 文字最多 2 个字（按字素算，emoji 不会被切开） */
 const shortText = (v: string) => Array.from(v.trim()).slice(0, 2).join('');
 
+/** 还没选头像：中性占位，只露一个图标，不画任何预设 */
+function PendingFace({ px }: { px: number }) {
+  return (
+    <span
+      aria-hidden
+      className="flex shrink-0 items-center justify-center bg-[var(--surface-chip)] text-[var(--text-placeholder)]"
+      style={{ width: px, height: px, borderRadius: avatarRadius(px) }}
+    >
+      <ImagePlus size={Math.round(px * 0.45)} strokeWidth={1.6} />
+    </span>
+  );
+}
+
 export function AvatarControl({
   kind,
   name,
@@ -35,6 +48,7 @@ export function AvatarControl({
   size = '2xl',
   disabled,
   ariaLabel,
+  placeholder,
 }: {
   kind: AvatarKind;
   name: string;
@@ -50,6 +64,8 @@ export function AvatarControl({
   size?: AvatarSize;
   disabled?: boolean;
   ariaLabel?: string;
+  /** 还没选头像时显示中性占位，不画兜底图（新建数字员工用） */
+  placeholder?: boolean;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -63,6 +79,8 @@ export function AvatarControl({
   const tabs = [...(library ? AVATAR_SERIES : []), ...(emojis ? [EMOJI_TAB] : [])];
   const shownValue = hover ?? value;
   const shownPreset = presetOf(shownValue);
+  const unset = !!placeholder && !value;
+  const shownUnset = !!placeholder && !shownValue;
   const radius = avatarRadius(AVATAR_SIZE_PX[size]);
   const cellRadius = avatarRadius(CELL_PX);
 
@@ -116,7 +134,7 @@ export function AvatarControl({
             className="group relative shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-primary)] disabled:cursor-default"
             style={{ borderRadius: radius }}
           >
-            <Avatar kind={kind} name={name} avatar={value} size={size} />
+            {unset ? <PendingFace px={AVATAR_SIZE_PX[size]} /> : <Avatar kind={kind} name={name} avatar={value} size={size} />}
             {!disabled && (
               <span
                 aria-hidden
@@ -130,10 +148,14 @@ export function AvatarControl({
         </PopoverTrigger>
         <PopoverContent align="start" className="z-[10001] w-[312px] p-0" data-avatar-popover>
           <div className="flex items-center gap-3 p-3">
-            <AvatarFace kind={kind} name={name} avatar={shownValue} px={PREVIEW_PX} />
+            {shownUnset ? (
+              <PendingFace px={PREVIEW_PX} />
+            ) : (
+              <AvatarFace kind={kind} name={name} avatar={shownValue} px={PREVIEW_PX} />
+            )}
             <div className="min-w-0" data-avatar-preview>
               <p className="truncate text-14 font-medium text-[var(--text-primary)]">
-                {shownPreset ? presetLabel(shownPreset) : t('avatar.current')}
+                {shownPreset ? presetLabel(shownPreset) : t(shownUnset ? 'avatar.unset' : 'avatar.current')}
               </p>
               {shownPreset && (
                 <p className="truncate text-12 text-[var(--text-tertiary)]">{t(`avatar.series.${shownPreset.series}`)}</p>

@@ -47,11 +47,6 @@ export function fallbackPreset(name: string): AvatarPreset {
   return AVATAR_PRESETS[h % AVATAR_PRESETS.length];
 }
 
-/** 新建数字员工时的默认头像：随机一张 */
-export function randomPresetValue(): string {
-  return presetValue(AVATAR_PRESETS[Math.floor(Math.random() * AVATAR_PRESETS.length)]);
-}
-
 /** 预览里显示的角色名：文件名首字母大写（专有名词，各语言一样） */
 export function presetLabel(preset: AvatarPreset): string {
   return preset.name.charAt(0).toUpperCase() + preset.name.slice(1);

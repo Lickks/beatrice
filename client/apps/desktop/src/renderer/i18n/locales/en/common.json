@@ -10742,6 +10742,7 @@
   "avatar": {
     "change": "Change avatar",
     "current": "Current avatar",
+    "unset": "No avatar chosen yet",
     "library": "Avatar library",
     "upload": "Upload image",
     "reset": "Reset to default",

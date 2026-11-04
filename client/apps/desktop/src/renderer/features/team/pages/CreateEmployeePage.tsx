@@ -28,7 +28,6 @@ import { decodeTeamError, teamApi } from '../api';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { DraftChat } from '../employees/DraftChat';
-import { randomPresetValue } from '@/components/avatar/library';
 import { EmployeeForm, employeeError, isNameTaken, type EmployeeError } from '../employees/EmployeeForm';
 import {
   EMPTY_DRAFT,
@@ -80,7 +79,7 @@ export function CreateEmployeePage() {
   const [draft, setDraft] = useState<EmployeeDraft>(() => {
     // 手填的内容离开再回来还在；复制和接着做草稿时不用它
     const saved = duplicateId || draftParam ? null : loadManualDraft(spaceId, ownerId);
-    return { ...(saved ?? EMPTY_DRAFT), avatar: saved?.avatar || randomPresetValue() };
+    return saved ?? EMPTY_DRAFT;
   });
   const [busy, setBusy] = useState(false);
   /** 正在起草的那段对话：第一句发出去时在 Server 建出来，之后每句、每次手改都落到它名下 */
@@ -280,8 +279,9 @@ export function CreateEmployeePage() {
 
   const duplicating = !!duplicateId;
   const missingName = !draft.name.trim();
+  const missingAvatar = !draft.avatar;
   const missingModel = !draft.model;
-  const blocked = missingName || nameTaken || missingModel;
+  const blocked = missingName || missingAvatar || nameTaken || missingModel;
 
   const pageTitle = (
     <span className="flex min-w-0 items-center gap-2">
@@ -340,7 +340,7 @@ export function CreateEmployeePage() {
                   {t('create.duplicateNotice')}
                 </p>
               )}
-              <EmployeeForm spaceId={spaceId} value={draft} members={members} nameTaken={nameTaken} nameRef={nameRef} onChange={patch} />
+              <EmployeeForm spaceId={spaceId} value={draft} members={members} nameTaken={nameTaken} nameRef={nameRef} pickAvatar onChange={patch} />
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2 border-t border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] px-6 py-3">
@@ -352,7 +352,13 @@ export function CreateEmployeePage() {
               ) : (
                 blocked && (
                   <span className={cn('text-12', nameTaken && !missingName ? 'text-[var(--error-fg)]' : 'text-[var(--text-secondary)]')}>
-                    {missingName ? t('create.needName') : nameTaken ? t('create.nameTaken') : t('create.needModel')}
+                    {missingName
+                      ? t('create.needName')
+                      : nameTaken
+                        ? t('create.nameTaken')
+                        : missingAvatar
+                          ? t('create.needAvatar')
+                          : t('create.needModel')}
                   </span>
                 )
               )}

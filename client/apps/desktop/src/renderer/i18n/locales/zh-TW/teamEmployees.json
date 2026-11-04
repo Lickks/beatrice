@@ -105,6 +105,7 @@
     "aiPlaceholder": "例如：審查前端合並请求，只看 React 正确性和可访问性，只在评論里給結論，不改代碼。",
     "submit": "創建",
     "needName": "填寫名稱後才能建立",
+    "needAvatar": "選好頭像後才能建立",
     "needModel": "選好模型後才能建立",
     "nameTaken": "名稱重複，改一下才能建立",
     "chat": {

@@ -227,6 +227,8 @@ test(acc.case('D-323', '在小队详情里新建数字员工，建好直接成�
   await press(page.getByText('从空白开始', { exact: true }));
   await page.getByLabel('名称', { exact: true }).fill(name);
   await press(page.getByRole('radio', { name: 'Claude Code', exact: true }));
+  await press(page.getByRole('button', { name: '更换头像', exact: true }));
+  await press(page.locator('[data-avatar-popover] [role="tabpanel"] button').first());
   await press(page.getByRole('button', { name: '创建', exact: true }));
   const created = await until(async () => (await api('GET', `/team/v1/spaces/${space.id}/employees`, { token: me.token }))
     .find((e) => e.name === name), '数字员工没有建出来');

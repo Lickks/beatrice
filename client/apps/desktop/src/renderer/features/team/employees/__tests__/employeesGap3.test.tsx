@@ -156,11 +156,17 @@ describe('复制数字员工：先进预填好的新建表单', () => {
     expect(screen.getByText('create.duplicateNotice')).toBeTruthy();
     // 复制也是同一个页面：左边对话栏照常在
     expect(screen.getByRole('complementary', { name: 'create.chat.title' })).toBeTruthy();
+    // 头像不沿用源员工，没选就建不了
+    expect(screen.getByRole('button', { name: 'create.submit' }).hasAttribute('disabled')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'avatar.change' }));
+    fireEvent.click(document.querySelector<HTMLElement>('[data-avatar-popover] [role="tabpanel"] button')!);
     fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
     const [path, body] = api.post.mock.calls[0];
     expect(path).toBe('/team/v1/spaces/s1/employees');
     expect(body).toMatchObject({ name: 'Reviewercreate.duplicateSuffix', engine: 'codex', model: 'codex-m', access: 'space', instructions: '只审不改', skill_ids: ['k1'] });
+    // 复制不沿用源员工的头像，头像要在这里自己选
+    expect(body.avatar).toMatch(/^preset:/);
     expect((body as Record<string, unknown>).allow_manage_employees).toBeUndefined();
     expect(body).not.toHaveProperty('custom_env');
     expect(body).not.toHaveProperty('mcp_config');
