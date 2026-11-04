@@ -2,7 +2,7 @@
   "loading": "Loading…",
   "cancel": "Cancel",
   "settings": {
-    "description": "Publish the employees, Skills, squads, projects, autopilots and goals tuned in this team space as a template that any team space in the company can install. Installing creates new copies and never touches the source space."
+    "description": "Publish the employees, Skills, squads, projects, autopilots and goals tuned in this team space as a template that any team space in the company can install, picking items and reusing what it already has. Installing never touches the source space."
   },
   "kinds": {
     "employee": "Employee",

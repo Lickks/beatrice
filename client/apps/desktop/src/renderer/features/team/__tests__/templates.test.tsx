@@ -266,7 +266,7 @@ describe('TemplatesSettings', () => {
     expect(rows).toHaveLength(2);
     const first = within(rows[0]);
     expect(first.getByText('installs.newer(2)')).toBeTruthy();
-    expect(first.getByText('Site').closest('span')?.className).toContain('line-through');
+    expect(first.getByText('Site').parentElement?.className).toContain('line-through');
     // 撤销过的那条：没有「撤销」、标着已撤销
     expect(within(rows[1]).getByText('installs.undoneBadge')).toBeTruthy();
     expect(within(rows[1]).queryByRole('button', { name: 'installs.undo' })).toBeNull();

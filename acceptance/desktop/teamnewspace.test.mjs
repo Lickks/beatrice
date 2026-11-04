@@ -1,7 +1,8 @@
 // Team · 新建团队空间（一页建空间 + 启用 Amadeus，照 Multica 新建工作区；单列，「从哪开始」下拉选起点，下面填写并看模板内容）：
 // D-2007 起点选空白空间，Amadeus 选 Codex、换一档思考强度 → 创建后进 Amadeus 的对话；
 // D-2008 下拉选模板 → 下面列出模板里的员工；关掉 Amadeus → 仍要选一套引擎模型，模板装上、进任务页、没有 Amadeus；
-// D-2009 取消、左上角返回 → 回到进来前的页面、什么都没建。
+// D-2009 取消、左上角返回 → 回到进来前的页面、什么都没建；
+// D-2021 选了模板后取消勾选一名员工 → 它当队长的小队一起取消，建好的空间里两样都没有、其余照装。
 // 用的是已有团队空间的 marcus。模板、来源空间经控制面 /team/v1 对外接口准备；流程里建的空间按 acc- 名称找回，
 // 收尾先记下空间里的数字员工（含 Amadeus 和模板装出来的），删空间，再删它们的 AI 账号和节点数据；模板撤回。
 import assert from 'node:assert/strict';
@@ -202,4 +203,40 @@ test(acc.case('D-2009', '新建团队空间页点「取消」或左上角「返�
   await press(flow().getByRole('button', { name: '返回', exact: true }));
   await until(async () => (await hash()) === from, '点「返回」后没回到进来前的页面');
   assert.equal(await spaceNamed(name, false), null, '取消了还建出了团队空间');
+});
+
+test(acc.case('D-2021', '选模板后取消勾选员工 → 它当队长的小队一起取消；建好后新空间里没有这两样，项目照装'), async () => {
+  const source = await createSpace();
+  const lead = await api('POST', `/team/v1/spaces/${source.id}/employees`, { body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' } });
+  const squad = await api('POST', `/team/v1/spaces/${source.id}/squads`, { body: { name: accName('squad'), leader_id: lead.id } });
+  const project = await api('POST', `/team/v1/spaces/${source.id}/projects`, { body: { title: accName('proj') } });
+  const tpl = await api('POST', `/team/v1/spaces/${source.id}/templates`, {
+    body: { name: accName('tpl'), description: 'acc：验收用例的模板', employee_ids: [lead.id], skill_ids: [], squad_ids: [squad.id], project_ids: [project.id], autopilot_ids: [], goal_ids: [] },
+  });
+  cleanups.push(async () => {
+    const list = await api('GET', '/team/v1/templates');
+    if (list.some((t) => t.id === tpl.id)) await api('POST', `/team/v1/templates/${tpl.id}/withdraw`, { body: {} });
+  });
+  const name = accName('team');
+
+  await openFlow('#/cc-agent');
+  await pickStart(tpl.name);
+  const tick = (n) => flow().getByRole('checkbox', { name: `装「${n}」`, exact: true });
+  await seen(tick(lead.name), '模板内容前面没有勾', 15_000);
+  for (const n of [lead.name, squad.name, project.title]) assert.ok(await tick(n).isChecked(), `「${n}」默认没勾上`);
+  await press(tick(lead.name));
+  await until(async () => !(await tick(squad.name).isChecked()), '取消员工后它当队长的小队没跟着取消');
+  assert.ok(await tick(project.title).isChecked(), '不相干的项目被一起取消了');
+  await flow().getByLabel('名称', { exact: true }).fill(name);
+  await press(amadeusSwitch());
+  await press(createButton());
+  const space = await spaceNamed(name);
+  await until(async () => (await hash()) === `#/team/${space.id}/issues`, '创建后没进新空间的任务页', 30_000);
+
+  const emps = await api('GET', `/team/v1/spaces/${space.id}/employees`);
+  assert.ok(!emps.some((e) => e.name === lead.name), '取消勾选的员工还是装进去了');
+  const squads = await api('GET', `/team/v1/spaces/${space.id}/squads`);
+  assert.ok(!squads.some((q) => q.name === squad.name), '跟着取消的小队还是装进去了');
+  const projects = await api('GET', `/team/v1/spaces/${space.id}/projects`);
+  assert.ok(projects.some((p) => p.title === project.title), '勾着的项目没装上');
 });

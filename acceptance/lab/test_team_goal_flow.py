@@ -14,6 +14,7 @@ import pytest
 
 from lab import Cp, Node, acc_name, delete_operator
 from test_team_employees import lab_model, new_employee, space_with_employees
+from test_team_templates import create_all
 from test_team_tools import ENGINES, comments, must, new_issue, runs, team
 
 TERMINAL = ("completed", "failed", "cancelled")
@@ -206,7 +207,7 @@ def test_goal_long_running_flow_then_publish_as_template(cp: Cp, me: Node, engin
             preview = must(team("POST", f"/templates/{template_id}/preview", me, {"space_id": sid2}), "预览")["items"]
             assert {i["kind"] for i in preview} >= {"employee", "squad", "goal"}
             result = must(team("POST", f"/templates/{template_id}/install", me, {
-                "space_id": sid2, "engine": engine, "model": lab_model(me, sid2, engine), "renames": {}}), "安装")
+                "space_id": sid2, "items": create_all(preview, engine, lab_model(me, sid2, engine))}), "安装")
             created = result["created"]
             installed = [e["id"] for e in created["employees"]]
             assert len(installed) == 3 and len(created["squads"]) == 1 and len(created["goals"]) == 2

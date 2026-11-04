@@ -282,7 +282,7 @@ function InstallsSection({ spaceId, canManage, onView }: { spaceId: string; canM
                           )}
                         >
                           <span className="text-[var(--text-tertiary)]">{t(`kinds.${item.kind}`)}</span>
-                          {item.name}
+                          <span>{item.name}</span>
                         </span>
                       ))}
                     </div>
