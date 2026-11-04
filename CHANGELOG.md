@@ -14,6 +14,52 @@
 
 不要贴完整 `git log`。纯内部文档提交可以不写。Cindy 上游 tag 不要当 Beatrice 版本。客户端和服务端版本号可以不同步。
 
+## 1.6.0
+
+发版分支 `release/1.6.0`（从 `Beatrice` 切出并合入最新 `Beatrice`，不合回主线）：比主线多一个提交 `7e97ec576f`，隐藏 Team 模式入口（侧栏不再显示模式切换器，启动一律回个人模式），其余与主线一致。Team 本版不对外。
+
+### 服务端 — 2026-11-04
+
+- 截止 commit：`80bb395ef0`（打包时的 HEAD；功能截止为 `9c3a6e6ae6`）。之后的 `cc3366ea0a` 只改客户端，服务端代码未变，服务端包不重打
+- 上一版：`1a6f4deeb6`（1.5.0 镜像与 SQL）
+- 产物：测试机 217 `~/beatrice-lab/release-1.6.0/release/1.6.0/server/beatrice-release-1.6.0.tar.gz`（756,674,386 字节）
+- SHA256：`e3e664a0a88ffcb41cf7d20913e4f9216e074ca1a80782ac4f6dff88462a971d`
+- 核对：包内 13 个文件，`sha256sum -c SHA256SUMS` 全部 OK；manifest commit `80bb395ef0`，`dirty: false`；镜像内 Claude Code 2.1.280、Codex 0.158.0 实装核对通过
+- 打包注意：217 无 GitLab 凭证，改用增量 bundle（`6cb0d3179e..release/1.6.0`）导入后在 `~/beatrice-lab/release-1.6.0` 检出；`export-release.sh` 在仓库里是 `100644`，需用 `bash` 调用，并把 `~/.bun/bin` 加入 PATH
+- 表结构：CP 库 schema 版本仍为 14（`alter-control-1.5.0-to-1.6.0.sql` 只改 Team 相关表，Team 入口本版隐藏，不影响用户）；Node 库 v8 → v9（`alter-node-1.5.0-to-1.6.0.sql`：新增 `usage_meter_applied`，去掉 `turns` 两条外键，`operators` 加 `kind`）。升级仅支持 1.5.0 → 1.6.0
+- 镜像 pin 不变：Claude Code `2.1.280`、Codex `0.158.0`
+- 部署注意：协同模式对 AWB / SSH 项目开放，执行节点需用本版镜像重建后才可用
+
+相对上一版：
+
+- 订阅账号池：节点挂多个订阅账号时，会话按 5 小时余量分配，号用满后自动挪号；挂池后 5 小时额度按滚动窗口计算
+- AWB 额度叫停：额度用完时叫停正在跑的 agent，额度恢复后按错开时刻自动续跑
+- 节点统一采集用量并按调用去重；尚未绑定的记录改为节点重启不丢
+- 模型目录快照：AWB 会话的模型、推理强度与上下文窗口以 Server 模型目录为准
+- Claude 图片生成：节点开着 Codex 订阅时，Claude 会话可文生图、改图
+- 协同模式对 AWB / SSH 项目开放，Lead 可派另一引擎的 Worker；新增协同控制工具与 Worker 管理能力
+- 个人 5 小时额度改为发送消息时开窗
+
+### 客户端 — 2026-11-04
+
+- 截止 commit：`543504014d`（打包时的 HEAD；功能截止为 `9c3a6e6ae6`，之后只加隐藏团队空间开关的 `cc3366ea0a` 与两条文档提交）
+- 上一版：`aeee46f650`（1.5.0 实际打包提交，位于 `release/1.5.0` 线，与 `Beatrice` 无祖先关系；对照用 `git cherry`，新增 764 个提交，其中 3 个与上一版等价已排除）
+- 产物：本机 `C:\bt-rel150\client\release\1.6.0\client\win32-x64\`
+  - `beatrice-1.6.0-Setup.exe`（首次安装，250,590,834 字节，未签名）SHA256：`985d5c05cf4f582cadc0c9578c95f7de3a946a52ad9c7d7373059d85cd5e07a1`
+  - `beatrice-1.6.0-hotfix.zip`（热更新，管理端上传；325,545,639 字节）SHA256：`271d9f307fcaceec827960bdf278bf54800615b77316a778df07c3d10238790a`
+  - `build-info.json`（打包提交 `543504014d`、Electron 42.11.12、本机库迁移到 0113）、`发版公告-1.6.0.json`
+- 重打：首次打包（`80bb395ef0`，SHA256 `41903b39…` / `6677dd4a…`）时设置里的团队空间开关仍露出，改在 `543504014d` 上重打；首次产物加 `-superseded-80bb395e` 后缀留在同目录，不交付
+- 验收：打包冒烟通过（`schema_version=113`）；安装包未实机安装过，发布前请在一台没有加密软件的机器上装一次看能否启动
+- 打包注意：本机可用内存紧，`electron-forge` 需 `NODE_OPTIONS=--max-old-space-size=6144`；打包前停掉了 `Beatrice-dev` 的开发进程树（未动用户安装的 `Beatrice.exe`），并在 `dev_lock.sh` 下执行
+- 公告：`docs/release/发版公告-1.6.0.json`（中英文各 48 条：新功能 7、改进 6、问题修复 35；协同模式合并为一条新功能）；需配合服务端 1.6.0 使用
+- Linux x64 包（按需补打，正式发版仍只发 Windows；无热更新，升级要手动换包）：本机 `C:\bt-rel150\client\release\1.6.0\client\linux-x64\`，打包提交 `8585d9fc41`（代码与 `543504014d` 相同，之后只改公告与记录）
+  - `beatrice-1.6.0-amd64.deb`（206,184,120 字节）SHA256：`8521a60103f6959f3b3bbcc038f088f50e365fe6b5b5839b3f695df86845b2e4`
+  - `beatrice-1.6.0-linux-x64.tar.gz`（261,209,577 字节）SHA256：`5d243c316c809bec1a15d03892509379d8e08e6a558032cab0107af8e1b5a9c1`
+  - 验收：未跑打包冒烟（开发工作区缺 libglib 等图形库，用 `--skip-smoke`），界面未在真机走查；安装前建议在 217 的 Debian 12 容器里跑一次 `apt install` 与 `--smoke-test`
+  - 打包注意：Electron 42.11.12 的 Linux 运行时经本地镜像（`ELECTRON_MIRROR=http://127.0.0.1:8790/`）获取并核对 SHASUMS256；`electron-forge` 需 `NODE_OPTIONS=--max-old-space-size=6144`，首次因堆内存不足失败
+- Team 入口本版隐藏
+- 设置 →「工具 → 内置工具」里的「团队空间」开关行本版已隐藏（`cc3366ea0a`，仅 `release/1.6.0`）；账号上的 `solo_team_tools` 默认仍为开启，Solo 会话照常挂载 Team 工具，未在公告中宣传
+
 ## 1.5.0
 
 发版分支 `release/1.5.0`（从 `Beatrice` 的 `56ed06c78e` 切出，不合回主线）：比主线多一个提交 `4de5a2801f`，隐藏尚未开放的模式入口，其余与主线一致。
