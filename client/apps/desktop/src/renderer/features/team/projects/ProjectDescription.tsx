@@ -3,31 +3,18 @@
  * 点哪里光标就落在哪里，没有「编辑 / 保存 / 取消」；停笔 1.5 秒自动保存，离开页面、关窗前补存。
  * 保存失败不关编辑器、不丢字：编辑器里的内容原样留着，下面写失败原因和「重试」，再改一笔也会重新保存。
  * 别人改了描述（项目事件刷新进来）时，自己没有未存的改动才换成新内容。
- * 和任务描述一样：打 `@` 选成员 / 数字员工 / 小队 / 项目 / 任务，打完任务编号变任务提及；粘贴 / 拖进编辑器的文件当场放上传占位
- * （占位不进 Markdown，自动保存不会把它存出去），传完原位换成图片 / 文件卡片（`attachment://<blob_id>`，文件本身存在团队空间的 blob，
- * 数字员工用 attachment_download 取）。项目没有附件记录，所以没有「从正文嵌入」之分；拖到编辑器外圈、点下面的回形针选的文件和粘贴一样，
- * 在光标处放占位、传完原位换成卡片（没聚焦过接在末尾）。
+ * 和任务描述一样：打 `@` 选成员 / 数字员工 / 小队 / 项目 / 任务，打完任务编号变任务提及。项目描述不收文件，只收文字和引用。
  */
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { decodeTeamError, teamApi } from '../api';
-import { FileDropOverlay, FileUploadButton, uploadFiles, useFileDropZone } from '../issues/attachments';
 import { resolveIssueRef } from '../issues/detail/CommentComposer';
 import { DESCRIPTION_AUTOSAVE_MS } from '../issues/detail/IssueDescription';
 import { useMentionPicker } from '../issues/detail/useMentionPicker';
 import type { TeamProject } from './model';
 
 const CommentEditor = lazy(() => import('../comments/CommentEditor').then((m) => ({ default: m.CommentEditor })));
-
-/** 粘贴 / 拖进编辑器的单个文件：传成团队空间的 blob，编辑器把占位原位换成图片 / 文件卡片（项目详情和新建项目的描述共用） */
-export async function embedProjectFile(spaceId: string, file: File) {
-  try {
-    return (await uploadFiles(spaceId, [file]))[0];
-  } catch (e) {
-    throw new Error(decodeTeamError(e).message);
-  }
-}
 
 export function ProjectDescription({
   spaceId,
@@ -100,13 +87,8 @@ export function ProjectDescription({
     st.timer = setTimeout(() => void save(), DESCRIPTION_AUTOSAVE_MS);
   };
 
-  /** 拖到编辑器外圈、回形针选的文件：和粘贴一样在光标处放占位上传 */
-  const attach = (files: File[]) => picker.editor.current?.uploadFiles(files);
-  const drop = useFileDropZone(attach);
-
   return (
-    <div className="relative" {...drop.dropZoneProps}>
-      {drop.isDragOver && <FileDropOverlay />}
+    <div className="relative">
       <Suspense fallback={<div className="min-h-[96px]" />}>
         <CommentEditor
           key={editorKey}
@@ -117,7 +99,6 @@ export function ProjectDescription({
           className="min-h-[96px] p-1 text-sm"
           onChange={onChange}
           onTrigger={picker.onTrigger}
-          onUploadFile={(file) => embedProjectFile(spaceId, file)}
           resolveIssueRef={(ref) => resolveIssueRef(spaceId, ref)}
           onKeyDown={(e) => {
             if (picker.onKeyDown(e)) return true;
@@ -130,9 +111,6 @@ export function ProjectDescription({
         />
       </Suspense>
       {picker.popup}
-      <div className="mt-1 flex items-center">
-        <FileUploadButton onSelect={attach} />
-      </div>
       {error && (
         <p role="alert" className="mt-1 flex items-center gap-2 text-xs text-[var(--error-fg)]">
           <span>{t('detail.descriptionSaveFailed', { error })}</span>

@@ -86,60 +86,6 @@ describe('ProjectDescription', () => {
     rerender(<Desc spaceId="s1" projectId="p1" value="three" onSaved={() => {}} />);
     expect(el.editor.getText()).toBe('two!');
   });
-  it('a pasted image, a dropped file and a paperclip-picked file go into the text as attachment references and are saved with it', async () => {
-    api.upload.mockResolvedValueOnce({ id: 'b1', filename: 'shot.png', size_bytes: 1, content_type: 'image/png' });
-    api.upload.mockResolvedValueOnce({ id: 'b2', filename: 'note.txt', size_bytes: 1, content_type: 'text/plain' });
-    api.upload.mockResolvedValueOnce({ id: 'b3', filename: 'clip.txt', size_bytes: 1, content_type: 'text/plain' });
-    api.patch.mockImplementation(async (_u: string, body: { description: string }) => ({ id: 'p1', description: body.description }));
-    render(<Desc spaceId="s1" projectId="p1" value="spec" onSaved={() => {}} />);
-    const el = (await screen.findByLabelText('detail.descriptionPlaceholder')) as Ed;
-    act(() => el.editor.commands.focus('end'));
-
-    const paste = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown };
-    paste.clipboardData = { files: [new File(['y'], 'shot.png', { type: 'image/png' })], types: ['Files'], getData: () => '' };
-    act(() => {
-      el.dispatchEvent(paste);
-    });
-    await waitFor(() => expect(api.upload).toHaveBeenCalledTimes(1));
-    expect(api.upload.mock.calls[0][0]).toBe('s1');
-
-    const zone = el.closest('.relative') as HTMLElement;
-    fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [new File(['x'], 'note.txt', { type: 'text/plain' })] } });
-    await waitFor(() => expect(api.upload).toHaveBeenCalledTimes(2));
-    fireEvent.change(screen.getByLabelText('attachment.add', { selector: 'input' }), { target: { files: [new File(['z'], 'clip.txt', { type: 'text/plain' })] } });
-    await waitFor(() => expect(api.upload).toHaveBeenCalledTimes(3));
-
-    await waitFor(
-      () => {
-        const last = api.patch.mock.calls.at(-1)?.[1] as { description: string } | undefined;
-        expect(last?.description).toContain('![shot.png](attachment://b1)');
-        expect(last?.description).toContain('[note.txt](attachment://b2)');
-        expect(last?.description).toContain('[clip.txt](attachment://b3)');
-      },
-      { timeout: 3500 },
-    );
-  });
-
-  it('while a pasted file is still uploading the autosave never stores the placeholder; once uploaded the reference is saved', async () => {
-    let finish: (b: unknown) => void = () => {};
-    api.upload.mockReturnValueOnce(new Promise((r) => (finish = r)));
-    api.patch.mockImplementation(async (_u: string, body: { description: string }) => ({ id: 'p1', description: body.description }));
-    render(<Desc spaceId="s1" projectId="p1" value="spec" onSaved={() => {}} />);
-    const el = (await screen.findByLabelText('detail.descriptionPlaceholder')) as Ed;
-    act(() => el.editor.commands.focus('end'));
-    const paste = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown };
-    paste.clipboardData = { files: [new File(['y'], 'big.bin', { type: 'application/octet-stream' })], types: ['Files'], getData: () => '' };
-    act(() => {
-      el.dispatchEvent(paste);
-    });
-    await waitFor(() => expect(document.querySelector('[data-upload-placeholder]')).toBeTruthy());
-    await new Promise((r) => setTimeout(r, 1800));
-    for (const call of api.patch.mock.calls) expect((call[1] as { description: string }).description).not.toMatch(/big\.bin|upload/);
-    await act(async () => finish({ id: 'b9', filename: 'big.bin', size_bytes: 1, content_type: 'application/octet-stream' }));
-    await waitFor(() => expect((api.patch.mock.calls.at(-1)?.[1] as { description: string }).description).toContain('[big.bin](attachment://b9)'), { timeout: 3500 });
-    expect(document.querySelector('[data-upload-placeholder]')).toBeNull();
-  });
-
   it('typing @ opens the mention candidates under the editor', async () => {
     api.get.mockResolvedValue({ issues: [] });
     render(<Desc spaceId="s1" projectId="p1" value="" onSaved={() => {}} />);

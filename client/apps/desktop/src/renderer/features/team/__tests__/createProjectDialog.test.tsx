@@ -59,22 +59,4 @@ describe('CreateProjectDialog description', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/projects', expect.objectContaining({ description: '- one\n- two' })));
   });
 
-  it('a pasted file shows an upload placeholder, blocks creating until it is uploaded, then lands in the description', async () => {
-    let finish: (b: unknown) => void = () => {};
-    api.upload.mockReturnValue(new Promise((r) => (finish = r)));
-    open();
-    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Chip' } });
-    const ed = (await screen.findByLabelText('field.description')) as Ed;
-    paste(ed, [new File(['x'], 'note.txt', { type: 'text/plain' })]);
-    await waitFor(() => expect(document.querySelector('[data-upload-placeholder]')).toBeTruthy());
-    await waitFor(() => expect(api.upload).toHaveBeenCalled());
-    expect(api.upload.mock.calls[0][0]).toBe('s1');
-    expect(create().disabled).toBe(true);
-    await act(async () => finish({ id: 'b1', filename: 'note.txt', size_bytes: 1, content_type: 'text/plain' }));
-    await waitFor(() => expect(create().disabled).toBe(false));
-    fireEvent.click(create());
-    await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/projects', expect.objectContaining({ description: '[note.txt](attachment://b1)' })),
-    );
-  });
 });

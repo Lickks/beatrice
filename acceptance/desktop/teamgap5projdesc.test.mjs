@@ -1,5 +1,5 @@
-// Team · 体验对齐 Multica 第五轮 · 项目描述的附件和 @ 候选（桌面）：D-1572 ~ D-1575。
-// D-1572 粘贴图片就地显示并随描述存下；D-1573 拖进文件成文件卡片；D-1574 描述里 @ 选任务；D-1575 打任务编号变提及。
+// Team · 体验对齐 Multica 第五轮 · 项目描述的 @ 候选（桌面）：D-1574 ~ D-1575。
+// D-1574 描述里 @ 选任务；D-1575 打任务编号变提及。项目描述不收文件（附件只在任务和评论里）。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -52,21 +52,6 @@ async function openProject(space, project) {
   await projectEditor().waitFor();
 }
 
-// 1×1 PNG
-const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-
-/** 往 locator 粘贴一张图片（页面里构造 ClipboardEvent） */
-const pasteImage = (locator, name) =>
-  locator.evaluate(
-    (el, { name, base64 }) => {
-      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-      const dt = new DataTransfer();
-      dt.items.add(new File([bytes], name, { type: 'image/png' }));
-      el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
-    },
-    { name, base64: PNG_BASE64 },
-  );
-
 /** 点进项目描述，光标放到末尾 */
 async function focusDescription() {
   await projectEditor().click();
@@ -92,36 +77,6 @@ after(async () => {
     await detach();
   }
   if (errors.length) throw new AggregateError(errors, '收尾失败');
-});
-
-test(acc.case('D-1572', '项目描述里粘贴图片：当场在光标处显示，停笔后服务端项目描述有图片引用；切走再回来图片还在'), async () => {
-  const space = await createSpace();
-  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj'), description: '看图' } });
-  await openProject(space, project);
-  await focusDescription();
-  await pasteImage(projectEditor(), 'acc-proj.png');
-  await projectEditor().locator('img').first().waitFor();
-  await until(async () => /!\[acc-proj\.png\]\(attachment:\/\/[^)]+\)/.test((await getProject(project)).description ?? ''), '服务端项目描述里没有图片引用', 8_000);
-  await go(page, `#/team/${space.id}/issues`);
-  await openProject(space, project);
-  await projectEditor().locator('img').first().waitFor();
-});
-
-test(acc.case('D-1573', '项目描述里拖进非图片文件成文件卡片：卡片在正文里，服务端有文件引用，点开是应用内预览'), async () => {
-  const space = await createSpace();
-  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj'), description: '看文件' } });
-  await openProject(space, project);
-  await focusDescription();
-  await projectEditor().evaluate((el) => {
-    const dt = new DataTransfer();
-    dt.items.add(new File(['acc 项目文件内容'], 'acc-proj-note.txt', { type: 'text/plain' }));
-    el.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-  });
-  const card = projectEditor().locator('[data-file-card]').filter({ hasText: 'acc-proj-note.txt' });
-  await card.waitFor();
-  await until(async () => /\n\n\[acc-proj-note\.txt\]\(attachment:\/\/[^)]+\)/.test((await getProject(project)).description ?? ''), '服务端项目描述里没有文件链接一段', 8_000);
-  await press(card);
-  await page.getByText('acc 项目文件内容').first().waitFor();
 });
 
 test(acc.case('D-1574', '项目描述里打 @：弹出提及候选（在编辑器下方），选一个任务 → 变成提及标签，存成 mention://issue/…'), async () => {

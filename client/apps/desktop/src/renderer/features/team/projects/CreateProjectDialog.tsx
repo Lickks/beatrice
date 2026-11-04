@@ -1,7 +1,6 @@
 /**
  * 新建项目（照 Multica 建项目对话框，遮罩、宽度、标题区、底栏和「新建任务」一致）：图标按钮 + 大号名称、描述，
- * 一行属性按钮（状态、优先级、负责人、起止日期），描述和项目详情的描述同一个所见即所得编辑器（`@`、任务编号、粘贴 / 拖入文件的上传占位都一样，
- * 还有没传完的占位时「创建」不可点），资源直接在对话框里添加（不再叠第二层弹窗；
+ * 一行属性按钮（状态、优先级、负责人、起止日期），描述和项目详情的描述同一个所见即所得编辑器（`@`、任务编号都一样），资源直接在对话框里添加（不再叠第二层弹窗；
  * 内嵌表单的按钮叫「移除此资源 / 完成」，和底部「取消 / 创建」分开）。表单里填好、没点「完成」的资源也随「创建」一起提交，
  * 表单下面写明这一点；Git 地址格式不对时「创建」不可点。Ctrl/⌘ + 回车创建。
  */
@@ -14,7 +13,6 @@ import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 
 import { teamApi } from '../api';
-import { FileDropOverlay, FileUploadButton, useFileDropZone } from '../issues/attachments';
 import { resolveIssueRef } from '../issues/detail/CommentComposer';
 import { useMentionPicker } from '../issues/detail/useMentionPicker';
 import { DialogHeader } from '../issues/DialogHeader';
@@ -22,7 +20,6 @@ import { DateChip } from '../issues/pickers';
 import { WrapPath } from './controls';
 import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from './pickers';
 import { type Actor, type ProjectPriority, type ProjectStatus, type ResourceInput, type TeamProject, parseLeadKey, resourceTitle } from './model';
-import { embedProjectFile } from './ProjectDescription';
 import { ModeBadge, ResourceForm, resourceSummary } from './ResourceDialog';
 
 const CommentEditor = lazy(() => import('../comments/CommentEditor').then((m) => ({ default: m.CommentEditor })));
@@ -48,11 +45,7 @@ export function CreateProjectDialog({
   const [description, setDescription] = useState('');
   /** 换一份描述（每次打开）时重建编辑器 */
   const [editorKey, setEditorKey] = useState(0);
-  const [uploading, setUploading] = useState(false);
   const picker = useMentionPicker({ spaceId, placement: 'below' });
-  /** 粘贴 / 拖入（弹窗任何位置）/ 回形针选的文件都在描述光标处放占位上传（没聚焦过接在末尾） */
-  const attach = (files: File[]) => picker.editor.current?.uploadFiles(files);
-  const drop = useFileDropZone(attach, open);
   const [status, setStatus] = useState<ProjectStatus>('planned');
   const [priority, setPriority] = useState<ProjectPriority>('none');
   const [lead, setLead] = useState('');
@@ -71,7 +64,6 @@ export function CreateProjectDialog({
     setIcon('');
     setDescription('');
     setEditorKey((k) => k + 1);
-    setUploading(false);
     setStatus('planned');
     setPriority('none');
     setLead('');
@@ -82,7 +74,7 @@ export function CreateProjectDialog({
     setError('');
   }, [open]);
   const pending = addingResource ? draft : { input: null, invalid: false };
-  const canCreate = !!title.trim() && !busy && !pending.invalid && !uploading;
+  const canCreate = !!title.trim() && !busy && !pending.invalid;
 
   const submit = async () => {
     if (!canCreate) return;
@@ -120,9 +112,7 @@ export function CreateProjectDialog({
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit();
           }}
-          {...drop.dropZoneProps}
         >
-          {drop.isDragOver && <FileDropOverlay />}
           <DialogHeader title={t('page.new')} subtitle={t('page.emptyHint')} />
           <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-6 pb-3">
             <div className="flex items-center gap-2">
@@ -151,8 +141,6 @@ export function CreateProjectDialog({
                 onChange={setDescription}
                 onTrigger={picker.onTrigger}
                 onKeyDown={(e) => picker.onKeyDown(e)}
-                onUploadFile={(file) => embedProjectFile(spaceId, file)}
-                onUploadingChange={setUploading}
                 resolveIssueRef={(ref) => resolveIssueRef(spaceId, ref)}
               />
             </Suspense>
@@ -217,7 +205,6 @@ export function CreateProjectDialog({
             <DateChip label={t('field.dueDate')} value={dueDate} onChange={setDueDate} />
           </div>
           <div className="flex shrink-0 items-center justify-end gap-2 px-5 pb-4 pt-2">
-            <FileUploadButton onSelect={attach} />
             {error ? <span className="mr-auto text-xs text-[var(--error-fg)]">{error}</span> : <span className="mr-auto" />}
             <Button variant="secondary" size="md" onClick={() => onOpenChange(false)}>
               {t('action.cancel')}
