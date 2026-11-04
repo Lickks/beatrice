@@ -34,6 +34,16 @@ async function editPlan(text = '# Edited plan\n\nKeep exact whitespace.  ') {
 }
 
 describe('Team production native interaction cards', () => {
+  it('shows the pinned plan slot only while no prompt card is pending', async () => {
+    const view = render(<Tooltip.Provider><TeamConversationInteractions chatId="chat" engine="claude" onChanged={() => {}}><span>pinned-plan</span></TeamConversationInteractions></Tooltip.Provider>);
+    await screen.findByRole('button', { name: 'newChat.planReview.approve' });
+    expect(screen.queryByText('pinned-plan')).toBeNull();
+    api.get.mockReset().mockResolvedValue(empty);
+    await act(async () => { api.emit({ type: 'chat:interaction', payload: { chat_id: 'chat' } }); });
+    await screen.findByText('pinned-plan');
+    view.unmount();
+  });
+
   it.each(['claude', 'codex'])('edits and approves using the native command including editedPlan (%s)', async (engine) => {
     show(engine);
     const editedPlan = await editPlan();

@@ -3,7 +3,7 @@ import { AskUserQuestionPrompt } from '@/components/new-chat/AskUserQuestionProm
 import { PlanActionCard } from '@/components/new-chat/PlanActionCard';
 import { PlanViewerCard } from '@/components/new-chat/PlanViewerCard';
 import type { PlanViewerState } from '@/lib/makerChatStore';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { teamApi, decodeTeamError } from '../api';
 import { useTeamEvents } from '../events';
 import { conversationCommand } from './conversationCommands';
@@ -19,7 +19,8 @@ interface Interaction {
 }
 interface Interactions { interactions: Interaction[]; generation: string; revision: number }
 
-export function TeamConversationInteractions({ chatId, engine, onChanged }: { chatId: string; engine?: string; onChanged: () => void }) {
+/** `children` (the pinned plan capsule) yields to a pending prompt card, as in Solo. */
+export function TeamConversationInteractions({ chatId, engine, onChanged, children }: { chatId: string; engine?: string; onChanged: () => void; children?: ReactNode }) {
   const [data, setData] = useState<(Interactions & { chatId: string }) | null>(null);
   const lifecycle = useRef({ chatId, sequence: 0, active: true, replying: false });
   if (lifecycle.current.chatId !== chatId) {
@@ -94,6 +95,7 @@ export function TeamConversationInteractions({ chatId, engine, onChanged }: { ch
       attempt={attempt}
       onReply={(response) => void reply(response)}
     />}
+    {!pending && children}
   </div>;
 }
 

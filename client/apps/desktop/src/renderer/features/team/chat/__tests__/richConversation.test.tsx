@@ -14,7 +14,8 @@ import { createTeamEngineAdapter } from '@cindy/maker-core';
 import { projectGeneratedImageDelivery } from '../../../../../main/cindy-media/generatedImageDelivery';
 import { TeamConversationReplayService } from '../../../../../main/team/teamConversation';
 import { createInitialState, reduceConversationEvent, type ChatMessage } from '@/lib/makerChatStore';
-import { buildRenderItems, MessageStream, type ConversationStreamContract } from '@/components/chat/MessageStream';
+import { buildRenderItems, MessageStream, type ConversationStreamContract, type InlinePlanVisibility } from '@/components/chat/MessageStream';
+import { PinnedPlanPanel } from '@/components/new-chat/PinnedPlanPanel';
 import { AgentActionRow } from '@/components/chat/AgentActionRow';
 import { TurnChangesCard } from '@/components/chat/TurnChangesCard';
 import { TeamConversationMedia } from '../TeamConversationMedia';
@@ -78,6 +79,29 @@ describe('Team shared rich stream', () => {
     fireEvent.click(toolButton!);
     expect(screen.getByTestId('diff').textContent).toContain('a.ts');
     expect(screen.getByTestId('diff').getAttribute('data-allow-reveal')).toBe('false');
+    adapter.dispose();
+  });
+
+  it.each(['claude', 'codex'] as const)('reports the Team inline plan card so the pinned capsule can take over once it scrolls away (%s)', (engine) => {
+    const adapter = createTeamEngineAdapter();
+    adapter.start({ run_id: 'r', generation: 'g', engine });
+    const raw = engine === 'codex'
+      ? { method: 'turn/plan/updated', params: { threadId: 'th', turnId: 'turn', plan: [{ step: 'Read source', status: 'completed' }, { step: 'Validate change', status: 'inProgress' }] } }
+      : { type: 'assistant', session_id: 's', message: { id: 'msg', role: 'assistant', content: [{ type: 'tool_use', id: 'todo', name: 'TodoWrite', input: { todos: [
+        { content: 'Read source', status: 'completed', activeForm: 'Reading source' },
+        { content: 'Validate change', status: 'in_progress', activeForm: 'Validating change' },
+      ] } }] } };
+    const events = adapter.accept({ run_id: 'r', generation: 'g', engine, direction: 'inbound', event: raw });
+    let state = createInitialState(engine === 'codex' ? 'codex' : 'cc');
+    events.forEach((event, eventIndex) => { state = reduceConversationEvent(state, { event, eventIndex, seq: eventIndex + 1, persistId: `m${eventIndex}`, runId: 'r', generation: 'g', engine, createdAt: 1700000000000 + eventIndex }); });
+    const reports: (InlinePlanVisibility | null)[] = [];
+    render(<MessageStream workingDir="" historyLoaded isSessionStreaming messages={state.messages} conversation={display} onInlinePlanVisibilityChange={(value) => reports.push(value)} />);
+    const key = reports.at(-1)?.key;
+    expect(key).toBeTruthy();
+    const pinned = (visible: boolean) => render(<PinnedPlanPanel sessionId="team:space:chat" messages={state.messages} animated streaming width={640} inlinePlanVisibility={{ key: key!, visible }} />).container;
+    expect(pinned(true).querySelector('[data-pinned-plan]')).toBeNull();
+    expect(pinned(false).querySelector('[data-pinned-plan]')).toBeTruthy();
+    expect(io.solo).not.toHaveBeenCalled();
     adapter.dispose();
   });
 

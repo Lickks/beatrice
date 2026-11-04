@@ -24,7 +24,8 @@ import { ArrowLeft, Bot, MoreHorizontal, Pencil, Settings2, X } from 'lucide-rea
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { DEFAULT_CONTENT_MAX_WIDTH, MessageStream, type ConversationStreamContract } from '@/components/chat/MessageStream';
+import { DEFAULT_CONTENT_MAX_WIDTH, MessageStream, type ConversationStreamContract, type InlinePlanVisibility } from '@/components/chat/MessageStream';
+import { PinnedPlanPanel } from '@/components/new-chat/PinnedPlanPanel';
 import { applyConversationRunMetadata, useConversationRunMetadata, conversationMessages, conversationTurnChangeSets, isConversationMetadataReply, useTeamConversation } from './useTeamConversation';
 import { TeamConversationInteractions } from './TeamConversationInteractions';
 import { useTeamConversationActions } from './TeamConversationActions';
@@ -471,6 +472,12 @@ export function ChatWindow({
   const runMetadata = useConversationRunMetadata([...native.visibleRunIds, ...messages.flatMap((message) => message.run_id ? [message.run_id] : [])], headRun);
   const projectedMessages = useMemo(() => conversationMessages(native, [...messages, ...(optimisticMessage ? [optimisticMessage] : [])], [headRun, ...(pending?.queued.map((entry) => entry.run_id) ?? [])].filter((id): id is string => Boolean(id))), [native.state, native.events, native.visibleRunIds, native.visibilityAuthoritative, native.loaded, messages, optimisticMessage, headRun, pending]);
   const streamMessages = applyConversationRunMetadata(projectedMessages, native, messages, runMetadata);
+  // Keyed by chat so a switched-in chat never reuses the previous chat's card visibility.
+  const [inlinePlan, setInlinePlan] = useState<{ chatId: string | null; value: InlinePlanVisibility | null }>({ chatId: null, value: null });
+  const inlinePlanVisibility = inlinePlan.chatId === (chatId ?? null) ? inlinePlan.value : null;
+  const onInlinePlanVisibilityChange = useCallback((value: InlinePlanVisibility | null) => {
+    setInlinePlan((current) => current.chatId === (chatId ?? null) && current.value?.key === value?.key && current.value?.visible === value?.visible ? current : { chatId: chatId ?? null, value });
+  }, [chatId]);
   const failure = useFailure();
   const canRetryLast = !headRun && !blocked;
   const mediaUrl = (url: string, clientId?: string) => {
@@ -819,6 +826,7 @@ export function ChatWindow({
                     focusMessageClientId={focusMessageClientId}
                     taskUpdates={native.state?.taskUpdates}
                     isSessionStreaming={Boolean(headRun)}
+                    onInlinePlanVisibilityChange={onInlinePlanVisibilityChange}
                     conversation={conversation}
                   />
                 )}
@@ -874,7 +882,22 @@ export function ChatWindow({
                 </div>
               )}
               {pending?.run_id && <LiveStatus pending={pending} runMessages={runMessages} name={name} employeeId={empId} />}
-              {chatId && <TeamConversationInteractions chatId={chatId} engine={employee?.engine} onChanged={native.refresh} />}
+              {chatId && (
+                <TeamConversationInteractions chatId={chatId} engine={employee?.engine} onChanged={native.refresh}>
+                  <div className="flex justify-center">
+                    <PinnedPlanPanel
+                      sessionId={streamId}
+                      messages={streamMessages}
+                      animated={Boolean(headRun)}
+                      streaming={Boolean(headRun)}
+                      width={dock ? 400 : DEFAULT_CONTENT_MAX_WIDTH}
+                      inlinePlanVisibility={inlinePlanVisibility}
+                      taskHistoryMayBeIncomplete={!native.loaded || Boolean(cursor)}
+                      className="mb-0"
+                    />
+                  </div>
+                </TeamConversationInteractions>
+              )}
               {sharing ? <ShareSelectionBar sessionId={shareScope} contentWidth={DEFAULT_CONTENT_MAX_WIDTH} barWidth={dock ? 400 : DEFAULT_CONTENT_MAX_WIDTH + 2 * COMPOSER_OUTSET} /> : composer}
             </div>
           </div>

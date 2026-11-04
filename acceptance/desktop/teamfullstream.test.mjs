@@ -1,4 +1,4 @@
-// 完整共享信息流 D-1958..D-1961。D-1962依清单用定向原生响应/Renderer测试，不能注入计划伪造E2E。
+// 完整共享信息流 D-1958..D-1961、D-2022（计划清单置顶胶囊）。D-1962依清单用定向原生响应/Renderer测试，不能注入计划伪造E2E。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, node, press, SSH_BASE, TEAM_MODEL, test, WEEKLY } from './desktop.mjs';
 
@@ -315,6 +315,32 @@ for (const engine of ['claude', 'codex']) for (const kind of ['awb', 'ssh']) {
       assert.ok(await input().isEditable());
       const view = await openFloating(ctx);
       assert.equal(await stream(view).getByRole('checkbox', { name: '选择这条消息', exact: true }).count(), 0, '分享状态泄漏到浮窗');
+    });
+  });
+
+  test(acc.case('D-2022', `计划清单滚出视野后输入框上方接力显示，跑完收起（Team ${engine}）`), weekly, async () => {
+    await fixture(engine, kind, async (ctx) => {
+      const steps = [1, 2, 3].map((index) => accName(`plan-step-${index}`));
+      const done = accName('plan-done');
+      const tool = engine === 'codex' ? 'update_plan' : 'TodoWrite';
+      await input().fill(`先用 ${tool} 工具建一个三步计划，三步依次叫 ${steps.join('、')}，把第一步标成进行中。` +
+        `然后直接输出 150 行编号清单（每行一个数字），不要调用其他工具。最后把三步都标成已完成，单独一段原样回复 ${done}。`);
+      await press(page.getByRole('button', { name: '发送', exact: true }));
+      const pinned = page.locator('[data-pinned-plan]');
+      // 流内计划卡被长清单顶出视野后，胶囊在输入框上方接力。
+      await pinned.waitFor({ timeout: 300_000 });
+      await pinned.locator('[data-plan-pill-anchor]').hover();
+      const flyout = page.locator('[data-plan-flyout-positioner]');
+      await flyout.getByText(steps[0]).waitFor();
+      assert.ok(await flyout.getByText(steps[2]).count(), '浮层缺少完整计划清单');
+      await page.mouse.move(1, 1);
+      await stream().getByText(done, { exact: true }).waitFor({ timeout: 300_000 });
+      await idle(ctx.chat);
+      await pinned.waitFor({ state: 'detached' });
+      assert.ok(await stream().locator('[data-inline-plan-card]').filter({ hasText: steps[0] }).count(), '计划卡没有留在对话里');
+      await page.reload();
+      await stream().getByText(done, { exact: true }).waitFor();
+      assert.equal(await pinned.count(), 0, '跑完的计划重载后又冒出胶囊');
     });
   });
 }
