@@ -1,13 +1,12 @@
-// Team · 任务侧边预览与首次引导（补齐 Multica）：D-990 Shift+点击浮出预览、上下切换、在预览里改属性和评论；
-// D-991 空格预览、看板左右换列、打开完整页面；D-997 预览打开时视图让到预览左边、不被盖住；D-992 偏好设置改成悬浮预览；D-993 首次引导走一遍（最后一步启用 Beatrice）；D-994 欢迎页跳过。
-// 团队空间、任务经控制面 /team/v1 对外接口准备，收尾删掉；引导里建出来的数字员工连 AI 账号一起删；改过的「关于你」、偏好放回原值。
+// Team · 任务侧边预览（补齐 Multica）：D-990 Shift+点击浮出预览、上下切换、在预览里改属性和评论；
+// D-991 空格预览、看板左右换列、打开完整页面；D-997 预览打开时视图让到预览左边、不被盖住；D-992 偏好设置改成悬浮预览。
+// 团队空间、任务经控制面 /team/v1 对外接口准备，收尾删掉；改过的偏好放回原值。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
+import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
 
 let page;
 let me;
 const cleanups = [];
-const aiUsers = [];
 
 async function api(method, path, { token = me?.token, body } = {}) {
   const res = await fetch(`${CP_URL}${path}`, {
@@ -38,12 +37,6 @@ after(async () => {
   const errors = [];
   for (const fn of cleanups.reverse()) {
     try { await fn(); } catch (error) { errors.push(error); }
-  }
-  for (const username of aiUsers) {
-    try {
-      await admin('admin_operator_node_data_cleanup', { name: username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
-      await admin('admin_operator_delete', { name: username });
-    } catch (error) { errors.push(error); }
   }
   try {
     if (page) await go(page, '#/cc-agent');
@@ -168,53 +161,6 @@ test(acc.case('D-992', '偏好设置选「悬浮预览」后普通点击是预�
   await openBoard(space, 2);
   await card(a).click();
   await until(async () => (await hash()) === `#/team/${space.id}/issues/${a.id}`, '选回详情页后普通点击没进详情页');
-});
-
-test(acc.case('D-993', '首次引导走一遍：关于你写进个人资料，建团队空间，启用 Beatrice 后进它的对话'), async () => {
-  const original = (await api('GET', '/team/v1/me')).profile_description ?? '';
-  await api('PATCH', '/team/v1/me', { body: { profile_description: '' } });
-  cleanups.push(() => api('PATCH', '/team/v1/me', { body: { profile_description: original } }));
-
-  await go(page, '#/team-onboarding');
-  await press(page.getByRole('button', { name: '开始', exact: true }));
-  await press(page.getByRole('button', { name: '工程师 / 开发者', exact: true }));
-  await press(page.getByRole('button', { name: '让数字员工帮我写代码', exact: true }));
-  await press(page.getByRole('button', { name: '继续', exact: true }));
-
-  const spaceName = accName('team');
-  const dialog = page.getByRole('dialog', { name: '新建团队空间' });
-  await dialog.getByLabel('名称', { exact: true }).fill(spaceName);
-  await press(dialog.getByRole('button', { name: '创建', exact: true }));
-  const space = await until(async () => (await api('GET', '/team/v1/spaces')).find((s) => s.name === spaceName), '团队空间没建出来');
-  cleanups.push(() => api('DELETE', `/team/v1/spaces/${space.id}`));
-  await seen(page.getByText('第 3 步，共 3 步 · Beatrice', { exact: false }), '建好团队空间后没到「启用 Beatrice」这一步');
-  assert.ok((await hash()).startsWith('#/team-onboarding'), '最后一步应留在引导页');
-
-  await press(page.getByRole('radio', { name: 'Claude Code', exact: true }));
-  await press(page.getByRole('button', { name: '启用并开始对话', exact: true }));
-  const chatHash = await until(async () => {
-    const h = await hash();
-    return h.startsWith(`#/team/${space.id}/chat?employee=`) && h;
-  }, '启用 Beatrice 后没进对话页');
-  const beaId = decodeURIComponent(new URLSearchParams(chatHash.split('?')[1]).get('employee') ?? '');
-  const bea = await api('GET', `/team/v1/employees/${beaId}`);
-  aiUsers.push(bea.username);
-  assert.equal(bea.system_key, 'beatrice', '启用的不是 Beatrice');
-  await until(
-    async () => (await page.locator('[data-chat-employee-pill] [data-chat-identity]').first().textContent())?.startsWith('Beatrice'),
-    '对话页输入框的员工不是 Beatrice',
-  );
-
-  const profile = await api('GET', '/team/v1/me');
-  assert.equal(profile.profile_description, '我的角色：工程师 / 开发者。我打算用团队模式：让数字员工帮我写代码。', '「关于你」没按问卷写上');
-  assert.ok(profile.onboarded_at, '走完引导服务端没记 onboarded_at');
-});
-
-test(acc.case('D-994', '首次引导欢迎页跳过：回到 Solo，记下走过了引导'), async () => {
-  await go(page, '#/team-onboarding');
-  await press(page.getByRole('button', { name: '跳过，回到个人模式', exact: true }));
-  await until(async () => (await hash()).startsWith('#/cc-agent'), '跳过后没回到 Solo 会话区');
-  assert.ok((await api('GET', '/team/v1/me')).onboarded_at, '跳过后服务端没记 onboarded_at');
 });
 
 test(acc.case('D-997', '预览打开时看板、列表、表格都能露出被预览盖住的内容：卡片滚到预览左边，行右端和最后一列不被盖'), async () => {

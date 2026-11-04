@@ -1,6 +1,6 @@
 // Team · 追加 · 团队模板：D-430 设置里发布模板（勾员工时提示挂的 Skill、写明不进模板的东西），库里出现；
 // D-431 从库里装进另一个团队空间：预览撞名改名 → 选引擎 → 安装 → 结果页跳到新员工；D-432 撤回（页内确认）后库里消失；
-// D-433 新建团队空间时勾「建好后从模板安装」直接进入安装流程；D-1806 安装弹窗里模型和思考强度是具体值。
+// D-1806 安装弹窗里模型和思考强度是具体值。（新建团队空间时从模板创建见 teamnewspace 的 D-2008）
 // 团队空间、数字员工、Skill、自动化、模板经控制面对外接口准备；收尾撤回模板、删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -204,36 +204,6 @@ test(acc.case('D-432', '撤回自己发布的模板：页内确认，取消不�
   await until(async () => (await row.count()) === 0, '撤回后卡片还在模板库里');
   const list = await api('GET', '/team/v1/templates', { token: me.token });
   assert.ok(!list.some((t) => t.id === tpl.id), '服务端模板库里还有撤回的模板');
-});
-
-test(acc.case('D-433', '新建团队空间时勾「建好后从模板安装」，建好直接进入安装流程'), async () => {
-  const me = await login(USER, PASSWORD);
-  const source = await createSpace(me.token);
-  const emp = await api('POST', `/team/v1/spaces/${source.id}/employees`, {
-    token: me.token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
-  });
-  const tpl = await publish(me.token, source.id, { employee_ids: [emp.id] });
-  const name = accName('team');
-
-  await go(page, '#/cc-agent');
-  await press(page.getByRole('button', { name: '切换模式', exact: true }));
-  await press(page.getByRole('menuitem', { name: '新建团队空间', exact: true }));
-  const create = page.getByRole('dialog', { name: '新建团队空间' });
-  await create.getByLabel('名称', { exact: true }).fill(name);
-  await press(create.getByRole('checkbox', { name: /建好后从模板安装/ }));
-  await press(create.getByRole('button', { name: '创建', exact: true }));
-
-  const hash = await until(async () => {
-    const h = await page.evaluate(() => location.hash);
-    return /^#\/team\/[^/]+\/settings\?.*tab=templates/.test(h) && h;
-  }, '建好后没进到新空间的设置·团队模板', 15_000);
-  cleanupSpace(me.token, decodeURIComponent(hash.split('/')[2]));
-  const pick = page.getByRole('dialog', { name: '从模板安装' });
-  await seen(pick, '没有直接弹出「从模板安装」');
-  await press(pick.getByRole('group', { name: tpl.name, exact: true }).getByRole('button', { name: '选这个', exact: true }));
-  const dialog = page.getByRole('dialog', { name: `安装「${tpl.name}」` });
-  await seen(dialog.getByText(emp.name, { exact: true }), '选了模板后预览里没有它的数字员工', 15_000);
-  await seen(dialog.getByRole('radio', { name: 'Codex', exact: true }), '安装弹窗里没有引擎选择');
 });
 
 test(acc.case('D-1806', '装模板的弹窗里模型和思考强度已经是具体值，装出来的员工用的就是它们'), async () => {

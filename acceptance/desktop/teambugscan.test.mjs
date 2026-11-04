@@ -1,7 +1,7 @@
 // Team · 全量扫描修复（桌面）：D-1902 ~ D-1909。
 // D-1902 项目描述切项目不串内容；D-1903 换空间后用量页筛选、收件箱选中项不带过去；D-1904 任务阶段回车 / 失焦才提交；
 // D-1905 已归档数字员工负责人仍显示名字；D-1906 自动化自定义 cron 逐字输入不丢框；D-1907 员工列表 / 收件箱行内按钮的回车不被整行吞掉；
-// D-1908 空间切换器新建团队空间直接进新空间；D-1909 员工「指令」未保存的字不被远端刷新覆盖。
+// D-1908 空间切换器新建团队空间（关掉 Amadeus）后进到新空间不被弹走；D-1909 员工「指令」未保存的字不被远端刷新覆盖。
 // 团队空间、任务、数字员工、自动化经控制面 /team/v1 对外接口准备；收件箱要别人触发的通知，用临时号（admin 建号）建空间拉我进去，收尾全删。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -324,20 +324,21 @@ async function tabToLabelled(start, label, hint) {
 
 // ---------------------------------------------------------------- D-1908
 
-test(acc.case('D-1908', '从空间切换器新建 acc- 团队空间 → 直接进到新空间，不被弹回 Solo 或引导页'), async () => {
+test(acc.case('D-1908', '从空间切换器新建 acc- 团队空间、关掉「启用 Amadeus」→ 进到新空间的任务页，不被弹回 Solo 或新建页'), async () => {
   const name = accName('team');
   await go(page, '#/cc-agent');
   await press(switcher()); // 先开一次，让空间列表缓存里是「建之前」的样子
   await page.getByRole('menuitem').first().waitFor();
   await press(page.getByRole('menuitem', { name: '新建团队空间', exact: true }));
-  const dialog = page.getByRole('dialog', { name: '新建团队空间' });
+  const flow = page.getByRole('main', { name: '新建团队空间', exact: true });
   try {
-    await dialog.getByLabel('名称', { exact: true }).fill(name);
-    await press(dialog.getByRole('button', { name: '创建', exact: true }));
+    await flow.getByLabel('名称', { exact: true }).fill(name);
+    await press(flow.getByRole('switch', { name: '启用 Amadeus', exact: true }));
+    await press(flow.getByRole('button', { name: '创建', exact: true }));
     const entered = await until(async () => {
       const h = await hash();
-      return /^#\/team\/[^/]+\//.test(h) && h;
-    }, '建好后没有切进新团队空间');
+      return /^#\/team\/[^/]+\/issues$/.test(h) && h;
+    }, '创建后没有进到新团队空间的任务页');
     // 以前列表重取回来之前布局会把人弹回 Solo：多等几秒，一直停在新空间里
     const prefix = entered.split('/').slice(0, 3).join('/');
     for (let i = 0; i < 8; i += 1) {
