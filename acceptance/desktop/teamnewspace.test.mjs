@@ -160,6 +160,10 @@ test(acc.case('D-2008', '起点选 acc- 模板、关掉「启用 Amadeus」建�
 
   await openFlow('#/cc-agent');
   const card = start(tpl.name);
+  // 模板多于 3 个时其余收在「全部 N 个模板」里，没露出来就先展开
+  const showAll = flow().getByRole('button', { name: /^全部 \d+ 个模板$/ });
+  await seen(card.or(showAll).first(), '「从哪开始」里没有这个模板，也没有「全部 N 个模板」', 15_000);
+  if (!(await card.count())) await press(showAll);
   await seen(card, '「从哪开始」里没有这个模板', 15_000);
   await press(card);
   assert.equal(await card.getAttribute('aria-checked'), 'true', '点了模板卡片没选中');
