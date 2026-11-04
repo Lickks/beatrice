@@ -15,7 +15,7 @@
 // D-1980 浮动面板 / 「问员工」头部的历史对话下拉（切换、记住、归档后切到相邻的）。
 // D-1520 搜索面板 ↑↓ 列表跟着滚；D-1521 对话行悬停置顶 / 归档图标；D-1522 归档当前对话后跳到相邻的；D-1523 点开场建议后聚焦输入框；D-1524 删除对话行内确认。
 // D-1998 新对话空白页员工头像外面没有框。
-// D-2011 命令面板的键帽、底栏、「新建」组、混排的「最近」、@ / # 前缀和「和数字员工对话」。
+// D-2013 命令面板的键帽、底栏、「新建」组、混排的「最近」、@ / # 前缀和「和数字员工对话」。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -1119,7 +1119,7 @@ test(acc.case('D-1998', '新对话空白页：员工头像外面没有框'), asy
   assert.deepEqual(framed, [], `员工头像外面还有框：${framed.join(' | ')}`);
 });
 
-test(acc.case('D-2011', '命令面板：Esc 键帽和底栏提示，空查询的「新建」组带快捷键、「最近」混排项目和数字员工并写类型，@ / # 前缀限定范围，「和数字员工对话」打开右下角对话'), async () => {
+test(acc.case('D-2013', '命令面板：Esc 键帽和底栏提示，空查询的「新建」组带快捷键、「最近」混排项目和数字员工并写类型，@ / # 前缀限定范围，「和数字员工对话」打开右下角对话'), async () => {
   const { space, emp } = await spaceWithEmployee();
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj'), icon: '🚀' } });
   await go(page, `#/team/${space.id}/employees/${emp.id}`);
