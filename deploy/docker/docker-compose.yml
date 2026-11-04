@@ -177,10 +177,6 @@ services:
     security_opt: [seccomp=unconfined, apparmor=unconfined]
     init: true
     # 内存硬上限、关掉容器 swap：lab 跟生产 Node 02 同机，压测把内存吃光也只在本容器里 OOM。
-    mem_limit: 2g
-    memswap_limit: 2g
-    pids_limit: 4096
-    # 内存硬上限、关掉容器 swap：lab 跟生产 Node 02 同机，压测把内存吃光也只在本容器里 OOM。
     mem_limit: 4g
     memswap_limit: 4g
     pids_limit: 4096
@@ -220,6 +216,10 @@ services:
     cap_add: [SYS_ADMIN, SYS_PTRACE]
     security_opt: [seccomp=unconfined, apparmor=unconfined]
     init: true
+    # 内存硬上限、关掉容器 swap：lab 跟生产 Node 02 同机，压测把内存吃光也只在本容器里 OOM。
+    mem_limit: 2g
+    memswap_limit: 2g
+    pids_limit: 4096
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8788/health"]
       interval: 5s
