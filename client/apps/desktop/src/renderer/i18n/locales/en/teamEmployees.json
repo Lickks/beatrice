@@ -117,7 +117,8 @@
       "discard": "Discard draft",
       "discardTitle": "Discard this draft?",
       "discardBody": "The conversation and everything filled in so far will be deleted.",
-      "emptyTitle": "Describe what it does"
+      "emptyTitle": "Describe what it does",
+      "needModel": "Pick a model first so AI can draft."
     },
     "drafts": {
       "banner_one": "You have 1 unfinished AI draft — click to pick it up",
@@ -313,6 +314,7 @@
     "team_employee_access_owner_only": "Only the owner can change who can use it.",
     "team_employee_manage_forbidden": "Only the owner and team space owners / admins can change this employee.",
     "team_employee_draft_invalid": "The AI draft could not be read. Try again or fill in the form yourself.",
+    "team_employee_model_invalid": "That model is not available right now. Pick another one and try again.",
     "team_employee_invalid": "One of the fields is not valid. Check it and try again.",
     "team_employee_engine_invalid": "The engine must be Claude Code or Codex.",
     "team_employee_env_invalid": "Variable names may only use letters, digits and underscores; values must be text.",

@@ -8,7 +8,7 @@
  * 一打开就随机定一个预设头像，表单里预览的就是建好后的头像。
  * 列表和详情里的「复制」带 `?duplicate=<id>` 进来：表单按原员工预填（名称加「（副本）」，指令、Skills、访问设置照抄，
  * 环境变量和 MCP 配置不抄），左边对话栏照常可用；原员工不存在时给 404 页。
- * AI 起草是多轮的（照 Multica Agent Builder）：第一句生成草稿后接着聊，AI 每轮只改它认为该改的几项；
+ * AI 起草是多轮的（照 Multica Agent Builder）：用表单里选的模型跑，第一句生成草稿后接着聊，AI 每轮只改它认为该改的几项（含模型、谁能用）；
  * 对话和草稿自动存在 Server（地址带 `?draft=`），没建完就离开，对话栏空着时会提示接着做。
  * 手动填的表单随手存在本机（按团队空间 + 用户），离开再回来还是刚才填的，创建成功才清掉。
  * 等 AI 回话时可以点「停止」：客户端立刻放弃这一轮（话还回输入框），并告诉 Server 把这一轮作废；等待中显示已用秒数。
@@ -203,12 +203,24 @@ export function CreateEmployeePage() {
 
   /** 发一句：没有对话时这句就是第一句，生成第一版草稿并开出这段对话；表单里已填的内容一起带给它 */
   const sendChat = async (message: string) => {
+    // 起草就用表单里选的模型跑；目录还没取回来时先不发
+    if (!draft.model) {
+      setChatError(t('create.chat.needModel'));
+      return false;
+    }
     setSending(true);
     setPendingText(message);
     setChatError('');
     try {
       const out = await runTurn((turn_id) =>
-        employeeApi.draft(spaceId, { message, engine: draft.engine, session_id: sessionId ?? undefined, draft, turn_id }),
+        employeeApi.draft(spaceId, {
+          message,
+          engine: draft.engine,
+          model: draft.model,
+          session_id: sessionId ?? undefined,
+          draft,
+          turn_id,
+        }),
       );
       if (!out) return false;
       if (!sessionId) {

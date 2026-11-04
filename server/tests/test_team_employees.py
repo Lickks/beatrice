@@ -33,6 +33,18 @@ def _emp(h: TeamHarness, actor: dict, space: str, **body: Any) -> dict:
     return r.json()["result"]
 
 
+#: 起草用的模型目录：m1 是表单里选的那个
+DRAFT_CATALOG = {"models": [{"id": "m1", "display_name": "Model 1", "default_effort": "high"},
+                            {"id": "m2", "display_name": "Model 2", "default_effort": "low"}], "default_model": "m1"}
+
+
+def _drafting(reply: Any) -> Any:
+    """节点桩：team_models 回 DRAFT_CATALOG，其余（team_draft）回 ``{"text": reply()}``。"""
+    def handler(node_id: str, method: str, params: dict) -> Any:
+        return DRAFT_CATALOG if method == "team_models" else {"text": reply(), "model": params.get("model")}
+    return handler
+
+
 def _events(h: TeamHarness, user: dict, kind: str) -> list[dict]:
     events = h.events_for(user)
     return [e for e in events if e["type"] == kind]
@@ -372,62 +384,93 @@ def test_env_read_write_only_for_owner_and_space_admins() -> None:
 def test_draft_goes_through_creators_node_oneshot() -> None:
     reply = 'Sure:\n```json\n{"reply": "先给你一版", "name": "PR 审查", "description": "审前端 PR", "instructions": "只审不改", ' \
             '"starters": [{"label": "审查", "prompt": "审一下"}, {"label": "", "prompt": "x"}]}\n```'
-    h = TeamHarness(node_handler=lambda node_id, method, params: {"text": reply, "model": "m"})
+    h = TeamHarness(node_handler=_drafting(lambda: reply))
     alice = h.add_user("alice")
     sid = _space(h, alice)
     url = f"/team/v1/spaces/{sid}/employees/draft"
-    r = h.client.post(url, json={"message": "帮我审 PR", "engine": "codex"}, headers=alice["headers"])
+    r = h.client.post(url, json={"message": "帮我审 PR", "engine": "codex", "model": "m1"}, headers=alice["headers"])
     assert r.status_code == 200, r.text
     out = r.json()["result"]
     assert out["reply"] == "先给你一版" and out["session_id"]
     assert out["patch"] == {"name": "PR 审查", "description": "审前端 PR", "instructions": "只审不改",
                             "starters": [{"label": "审查", "prompt": "审一下"}]}
     node_id, method, params = h.node_calls[-1]
-    assert (node_id, method, params["user_id"], params["engine"]) == \
-        (h.default_node["id"], "team_oneshot", alice["id"], "codex")
-    assert "帮我审 PR" in params["prompt"]
-    assert h.client.post(url, json={"message": "x"}, headers=alice["headers"]).status_code == 400
-
-    h.node_handler = lambda *_: {"text": "no json here"}
+    assert (node_id, method, params["user_id"], params["engine"], params["model"]) == \
+        (h.default_node["id"], "team_draft", alice["id"], "codex", "m1")
+    assert "帮我审 PR" in params["prompt"] and '"id": "m2"' in params["prompt"]
+    assert h.client.post(url, json={"message": "x", "model": "m1"}, headers=alice["headers"]).status_code == 400
+    # 模型必填，且只能是我目录里的
     r = h.client.post(url, json={"message": "x", "engine": "claude"}, headers=alice["headers"])
+    assert (r.status_code, r.json()["code"]) == (400, "team_employee_invalid")
+    r = h.client.post(url, json={"message": "x", "engine": "claude", "model": "nope"}, headers=alice["headers"])
+    assert (r.status_code, r.json()["code"]) == (400, "team_employee_model_invalid")
+
+    h.node_handler = _drafting(lambda: "no json here")
+    r = h.client.post(url, json={"message": "x", "engine": "claude", "model": "m1"}, headers=alice["headers"])
     assert (r.status_code, r.json()["code"]) == (502, "team_employee_draft_invalid")
 
     def boom(*_: Any) -> Any:
         raise RuntimeError("execution node returned HTTP 400: oneshot quota exceeded")
 
     h.node_handler = boom
-    r = h.client.post(url, json={"message": "x", "engine": "claude"}, headers=alice["headers"])
+    r = h.client.post(url, json={"message": "x", "engine": "claude", "model": "m1"}, headers=alice["headers"])
     assert r.status_code == 502 and "quota" in r.json()["error"]
     # 失败的那一句不留下空对话
     assert [r["id"] for r in h.client.get(f"{url}-sessions", headers=alice["headers"]).json()["result"]] == [out["session_id"]]
 
 
-def test_cancelled_draft_turn_is_dropped_without_touching_the_session() -> None:
-    h = TeamHarness(node_handler=lambda *_: {"text": '{"reply": "好", "name": "PR 审查"}'})
+def test_draft_can_pick_model_and_access_only_from_listed_choices() -> None:
+    replies = iter([])
+    h = TeamHarness(node_handler=_drafting(lambda: next(replies)))
     alice, bob = h.add_user("alice"), h.add_user("bob")
     sid = _space(h, alice)
     _add(h, alice, sid, bob)
     url = f"/team/v1/spaces/{sid}/employees/draft"
-    first = h.client.post(url, json={"message": "审 PR", "engine": "claude"}, headers=alice["headers"]).json()["result"]
+    replies = iter([
+        # 换模型：思考强度跟着换成那个模型的推荐档；指定成员只认空间里列出来的人（不列所有者自己）
+        '{"reply": "好", "model": "m2", "access": "members", "access_members": ["%s", "%s", "ghost"]}' % (bob["id"], alice["id"]),
+        # 目录外的模型、不认识的档位都丢掉；不是指定成员时清空成员
+        '{"reply": "好", "model": "nope", "access": "space", "access_members": ["%s"]}' % bob["id"],
+        '{"reply": "好", "access": "everyone"}',
+    ])
+    first = h.client.post(url, json={"message": "换 Model 2，只给 bob 用", "engine": "claude", "model": "m1"},
+                          headers=alice["headers"]).json()["result"]
+    assert first["patch"] == {"model": "m2", "effort": "low", "access": "members", "access_members": [bob["id"]]}
+    prompt = h.node_calls[-1][2]["prompt"]
+    assert '"name": "Bob"' in prompt and '"name": "Alice"' not in prompt
+    again = {"message": "大家都能用", "engine": "claude", "model": "m2", "session_id": first["session_id"]}
+    assert h.client.post(url, json=again, headers=alice["headers"]).json()["result"]["patch"] == {"access": "space", "access_members": []}
+    assert h.client.post(url, json=again, headers=alice["headers"]).json()["result"]["patch"] == {}
+    # 表单里选的模型就是这一轮跑的模型
+    assert h.node_calls[-1][2]["model"] == "m2"
+
+
+def test_cancelled_draft_turn_is_dropped_without_touching_the_session() -> None:
+    h = TeamHarness(node_handler=_drafting(lambda: '{"reply": "好", "name": "PR 审查"}'))
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    sid = _space(h, alice)
+    _add(h, alice, sid, bob)
+    url = f"/team/v1/spaces/{sid}/employees/draft"
+    first = h.client.post(url, json={"message": "审 PR", "engine": "claude", "model": "m1"}, headers=alice["headers"]).json()["result"]
 
     # 用户点了停止：这一轮跑完也作废，会话里不留这一轮
     cancel = h.client.post(f"{url}/cancel", json={"turn_id": "t-stop"}, headers=alice["headers"])
     assert cancel.status_code == 200 and cancel.json()["result"] == {"cancelled": True}
-    r = h.client.post(url, json={"message": "再加一条", "engine": "claude", "session_id": first["session_id"], "turn_id": "t-stop"},
+    r = h.client.post(url, json={"message": "再加一条", "engine": "claude", "model": "m1", "session_id": first["session_id"], "turn_id": "t-stop"},
                       headers=alice["headers"])
     assert (r.status_code, r.json()["code"]) == (409, "team_employee_draft_cancelled")
     got = h.client.get(f"/team/v1/employee-draft-sessions/{first['session_id']}", headers=alice["headers"]).json()["result"]
     assert len(got["messages"]) == 2
 
     # 首轮被取消：不建会话，草稿列表里还是只有前面那一段
-    r = h.client.post(url, json={"message": "x", "engine": "claude", "turn_id": "t-stop"}, headers=alice["headers"])
+    r = h.client.post(url, json={"message": "x", "engine": "claude", "model": "m1", "turn_id": "t-stop"}, headers=alice["headers"])
     assert r.status_code == 409
     assert [x["id"] for x in h.client.get(f"{url}-sessions", headers=alice["headers"]).json()["result"]] == [first["session_id"]]
 
     # 取消只对取消的人和那一轮生效：别人同名 turn_id、自己另一轮、不带 turn_id 都照常
-    assert h.client.post(url, json={"message": "x", "engine": "claude", "turn_id": "t-stop"}, headers=bob["headers"]).status_code == 200
-    assert h.client.post(url, json={"message": "x", "engine": "claude", "turn_id": "t-next"}, headers=alice["headers"]).status_code == 200
-    assert h.client.post(url, json={"message": "x", "engine": "claude"}, headers=alice["headers"]).status_code == 200
+    assert h.client.post(url, json={"message": "x", "engine": "claude", "model": "m1", "turn_id": "t-stop"}, headers=bob["headers"]).status_code == 200
+    assert h.client.post(url, json={"message": "x", "engine": "claude", "model": "m1", "turn_id": "t-next"}, headers=alice["headers"]).status_code == 200
+    assert h.client.post(url, json={"message": "x", "engine": "claude", "model": "m1"}, headers=alice["headers"]).status_code == 200
     # 不是成员、没带 turn_id 的取消都被拒
     carol = h.add_user("carol")
     assert h.client.post(f"{url}/cancel", json={"turn_id": "t"}, headers=carol["headers"]).status_code == 404
@@ -436,7 +479,7 @@ def test_cancelled_draft_turn_is_dropped_without_touching_the_session() -> None:
 
 def test_draft_is_multi_turn_resumable_and_private() -> None:
     replies = iter([])
-    h = TeamHarness(node_handler=lambda *_: {"text": next(replies)})
+    h = TeamHarness(node_handler=_drafting(lambda: next(replies)))
     alice, bob = h.add_user("alice"), h.add_user("bob")
     sid = _space(h, alice)
     _add(h, alice, sid, bob)
@@ -447,10 +490,10 @@ def test_draft_is_multi_turn_resumable_and_private() -> None:
         '{"reply": "好，加上 review 技能", "instructions": "只审不改", "skill_ids": ["nope", "%s"]}' % skill["id"],
     ])
     url = f"/team/v1/spaces/{sid}/employees/draft"
-    first = h.client.post(url, json={"message": "审 PR 的员工", "engine": "claude"}, headers=alice["headers"]).json()["result"]
+    first = h.client.post(url, json={"message": "审 PR 的员工", "engine": "claude", "model": "m1"}, headers=alice["headers"]).json()["result"]
     assert first["patch"] == {"name": "PR 审查", "instructions": "审 PR"}
     # 第二轮：带着用户手改过的草稿 + 历史；AI 只回它改的项，用户改的名字不被盖掉；不存在的 skill 被丢掉
-    second = h.client.post(url, json={"message": "只审不改，用上审代码的技能", "engine": "codex", "session_id": first["session_id"],
+    second = h.client.post(url, json={"message": "只审不改，用上审代码的技能", "engine": "codex", "model": "m1", "session_id": first["session_id"],
                                       "draft": {"name": "我改的名字", "instructions": "审 PR", "avatar": "x"}},
                            headers=alice["headers"]).json()["result"]
     assert second["patch"] == {"instructions": "只审不改", "skill_ids": [skill["id"]]}
@@ -476,7 +519,7 @@ def test_draft_is_multi_turn_resumable_and_private() -> None:
     other = f"/team/v1/employee-draft-sessions/{first['session_id']}"
     assert h.client.get(other, headers=bob["headers"]).status_code == 404
     assert h.client.put(f"{other}/draft", json={"draft": {}}, headers=bob["headers"]).status_code == 404
-    assert h.client.post(url, json={"message": "x", "engine": "claude", "session_id": first["session_id"]},
+    assert h.client.post(url, json={"message": "x", "engine": "claude", "model": "m1", "session_id": first["session_id"]},
                          headers=bob["headers"]).status_code == 404
     h.client.delete(other, headers=bob["headers"])
     assert h.client.get(other, headers=alice["headers"]).status_code == 200
@@ -652,7 +695,9 @@ def test_delete_clears_project_lead_and_update_rejects_deleted() -> None:
 
 def test_draft_turn_appends_to_latest_history() -> None:
     """模型回来前对话里已多出别的一轮：这一轮接在最新历史后面，不把它覆盖掉。"""
-    def handler(*_: Any) -> dict:
+    def handler(node_id: str, method: str, params: dict) -> dict:
+        if method == "team_models":
+            return DRAFT_CATALOG
         with h.ctx.session() as session:
             row = session.get(tm.TeamEmployeeDraftSession, sid_holder["id"])
             row.messages_json = [*row.messages_json, {"role": "user", "text": "并发的一轮", "at": "t"}]
@@ -668,6 +713,6 @@ def test_draft_turn_appends_to_latest_history() -> None:
                                                 messages_json=[{"role": "user", "text": "第一轮", "at": "t"}],
                                                 draft_json={}, created_at="t", updated_at="t"))
     sid_holder["id"] = "tds_1"
-    got = h.client.post(url, json={"message": "第二轮", "engine": "claude", "session_id": "tds_1"},
+    got = h.client.post(url, json={"message": "第二轮", "engine": "claude", "model": "m1", "session_id": "tds_1"},
                         headers=alice["headers"]).json()["result"]
     assert [m["text"] for m in got["messages"]] == ["第一轮", "并发的一轮", "第二轮", "好"]

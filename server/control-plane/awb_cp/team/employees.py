@@ -5,8 +5,8 @@ Linux 用户和工位）+ ``team_employees`` 档案。``id`` 就是它的 ``user
 
 - ``GET    /team/v1/spaces/{id}/employees?include_archived=``  我看得见的数字员工
 - ``POST   /team/v1/spaces/{id}/employees``                    新建（任何成员）
-- ``POST   /team/v1/spaces/{id}/employees/draft``              AI 多轮起草 ``{message, engine, session_id?, draft?}``：
-  一句话开头、之后每句都带着当前表单草稿；回 ``{session_id, reply, patch, messages}``
+- ``POST   /team/v1/spaces/{id}/employees/draft``              AI 多轮起草 ``{message, engine, model, session_id?, draft?}``：
+  一句话开头、之后每句都带着当前表单草稿；用表单里选的模型跑（``team_draft``）；回 ``{session_id, reply, patch, messages}``
 - ``GET    /team/v1/spaces/{id}/employees/draft-sessions``     我没建完的起草（新的在前）
 - ``GET|DELETE /team/v1/employee-draft-sessions/{id}``         接着起草 ``{engine, messages, draft}`` / 丢弃
 - ``PUT    /team/v1/employee-draft-sessions/{id}/draft``       自动保存表单里的整份草稿 ``{draft}``
@@ -935,9 +935,12 @@ def update_employee(
 DRAFT_PROMPT = """You are helping a team set up a "digital employee": an AI coding agent that teammates assign tasks to, \
 @mention in issue comments, or chat with. It runs {engine} on its own Linux account and reports back in the team space.
 
-You talk with a teammate over several turns and keep their draft up to date. Reply with ONLY one JSON object and nothing else:
+You talk with a teammate over several turns and keep their draft up to date. Your job is to propose and refine the \
+configuration, never to create anything yourself; the teammate reviews the draft and creates it in the UI.
+Reply with ONLY one JSON object and nothing else:
 {{"reply": "...", "name": "...", "description": "...", "instructions": "...", \
-"starters": [{{"label": "...", "prompt": "..."}}], "skill_ids": ["..."]}}
+"starters": [{{"label": "...", "prompt": "..."}}], "skill_ids": ["..."], "model": "...", \
+"access": "private", "access_members": ["..."]}}
 
 Rules:
 - Write every value in the same language as the teammate's messages.
@@ -947,10 +950,15 @@ change how the employee behaves; make a reasonable draft first rather than askin
 draft by hand, so keep what is already good unless asked to change it.
 - name: a short role name, at most 40 characters.
 - description: one sentence telling teammates what it is good at, at most 100 characters.
-- instructions: what it is responsible for and what not, what to check first when it gets work, what it may change, \
-how to deliver results, when to ask a teammate. At most 500 characters.
-- starters: up to 3 example requests a teammate could send it; label at most 30 characters, prompt one sentence.
+- instructions: a complete Markdown system prompt: its role, what it is responsible for and what not, what to check \
+first when it gets work, its workflow, what it may change, how to deliver results, and when to ask a teammate.
+- starters: up to 3 example requests a teammate could send it; label at most 30 characters, prompt one sentence. \
+Each should be a useful first task for this specific employee, never generic filler.
 - skill_ids: only ids listed under Available skills, and only skills that clearly fit.
+- model: only when the teammate asks for a different model, and exactly one id listed under Available models.
+- access: who may use it — "private" (only its owner), "space" (everyone in the team space) or "members" \
+(only access_members). Leave it out unless the teammate asks to share it.
+- access_members: only with access "members", and only ids listed under Team space members.
 - Never put secrets, tokens or passwords in the draft.
 
 Current draft:
@@ -959,22 +967,33 @@ Current draft:
 Available skills:
 {skills}
 
+Available models:
+{models}
+
+Team space members:
+{members}
+
 Conversation so far:
 {history}
 
 Teammate's new message:
 {message}"""
 
-#: 起草对话：一句话最长、对话最多留多少条、塞进提示词的历史最多多少字（节点提示词上限 24000）
+#: 起草对话：一句话最长、对话最多留多少条、塞进提示词的历史最多多少字
 MAX_DRAFT_MESSAGES = 60
 DRAFT_HISTORY_CHARS = 8000
+#: 节点 model_oneshot 的提示词上限；历史在其余内容放进去之后按剩下的字数装
+DRAFT_PROMPT_CHARS = 24_000
+#: 列给 AI 挑的成员最多几个
+DRAFT_MEMBERS = 100
 MAX_DRAFT_BYTES = 1024 * 1024
-#: 草稿里 AI 会改的几项，别的（头像、模型、Access……）它碰不到
-DRAFT_AI_FIELDS = ("name", "description", "instructions", "starters", "skill_ids")
+#: 草稿里 AI 会改的几项，别的（头像、引擎、思考强度、记忆、并发……）它碰不到；改模型时思考强度跟着换成那个模型的推荐档
+DRAFT_AI_FIELDS = ("name", "description", "instructions", "starters", "skill_ids", "model", "access", "access_members")
 
 
-def _parse_draft(text: str, valid_skills: set[str]) -> dict[str, Any]:
-    """读 AI 的回复：``reply`` 加上它这次给出的那几项（没给的不在 ``patch`` 里）。"""
+def _parse_draft(text: str, valid_skills: set[str], models: dict[str, str], valid_members: set[str]) -> dict[str, Any]:
+    """读 AI 的回复：``reply`` 加上它这次给出的那几项（没给的不在 ``patch`` 里）。
+    ``models`` 是模型 id → 推荐档：只认目录里的模型，改了模型就把思考强度一起换成它的推荐档。"""
     start, end = text.find("{"), text.rfind("}")
     try:
         data = json.loads(text[start:end + 1]) if 0 <= start < end else None
@@ -995,19 +1014,26 @@ def _parse_draft(text: str, valid_skills: set[str]) -> dict[str, Any]:
         ][:MAX_STARTERS]
     if isinstance(data.get("skill_ids"), list):
         patch["skill_ids"] = [s for s in dict.fromkeys(str(s) for s in data["skill_ids"]) if s in valid_skills]
+    model = str(data.get("model") or "").strip()
+    if model in models:
+        patch["model"], patch["effort"] = model, models[model]
+    if data.get("access") in ACCESS_LEVELS:
+        patch["access"] = data["access"]
+        members = data.get("access_members") if data["access"] == "members" else []
+        patch["access_members"] = [m for m in dict.fromkeys(str(m) for m in members or []) if m in valid_members]
     if not patch and not str(data.get("reply") or "").strip():
         raise TeamError("the AI draft could not be read; try again or fill in the form yourself",
                         "team_employee_draft_invalid", status=502)
     return {"reply": str(data.get("reply") or "").strip(), "patch": patch}
 
 
-def _draft_history(messages: list[dict[str, Any]]) -> str:
+def _draft_history(messages: list[dict[str, Any]], budget: int) -> str:
     """最近的几句，从后往前装到字数用完为止。"""
     lines: list[str] = []
     used = 0
     for m in reversed(messages):
         line = f"{'Teammate' if m['role'] == 'user' else 'You'}: {m['text']}"
-        if used + len(line) > DRAFT_HISTORY_CHARS:
+        if used + len(line) > budget:
             break
         lines.append(line)
         used += len(line)
@@ -1094,6 +1120,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                        user: dict = Depends(current_user)):
         message = _text(body.get("message"), "message", MAX_DRAFT_INPUT, required=True)
         engine = _engine(body.get("engine"))
+        model = _text(body.get("model"), "model", 256, required=True)
         session_id = _text(body.get("session_id"), "session_id", 64)
         turn_id = _text(body.get("turn_id"), "turn_id", 64)
         with ctx.session() as session:
@@ -1107,18 +1134,33 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             skills = [{"id": s.id, "name": s.name, "description": (s.description or "")[:100]}
                       for s in session.scalars(select(tm.TeamSkill).where(tm.TeamSkill.space_id == space_id)
                                                .order_by(tm.TeamSkill.name).limit(50))]
+            # 所有者本来就能用，不列给 AI 挑
+            members = [{"id": u.id, "name": u.display_name or u.username}
+                       for u in session.scalars(select(cm.User).join(tm.TeamMember, tm.TeamMember.user_id == cm.User.id)
+                                                .where(tm.TeamMember.space_id == space_id, cm.User.id != user["id"],
+                                                       cm.User.kind == USER_KIND_HUMAN)
+                                                .order_by(cm.User.username).limit(DRAFT_MEMBERS))]
+        catalog = (_node(ctx, user["id"], "team_models", {"engine": engine}, timeout=30) or {}).get("models") or []
+        models = {m["id"]: m.get("default_effort") or "" for m in catalog}
+        if model not in models:
+            raise TeamError(f"model is not available to you: {model}", "team_employee_model_invalid")
         draft = _draft_blob(body["draft"]) if isinstance(body.get("draft"), dict) else saved
-        shown = {k: draft.get(k) for k in DRAFT_AI_FIELDS if k != "skill_ids" and draft.get(k)}
+        shown = {k: draft.get(k) for k in DRAFT_AI_FIELDS if k not in ("skill_ids", "access_members") and draft.get(k)}
         shown["skill_ids"] = draft.get("skill_ids") or []
-        prompt = DRAFT_PROMPT.format(
-            engine=engine, draft=json.dumps(shown, ensure_ascii=False), skills=json.dumps(skills, ensure_ascii=False),
-            history=_draft_history(history), message=message)
-        # 以创建者身份跑一次辅助模型：用量记在他名下，按他的模型分组选模型
-        result = _node(ctx, user["id"], "team_oneshot", {"engine": engine, "prompt": prompt}, timeout=120)
+        shown["access_members"] = draft.get("access_members") or []
+        fill = {
+            "engine": engine, "draft": json.dumps(shown, ensure_ascii=False), "skills": json.dumps(skills, ensure_ascii=False),
+            "models": json.dumps([{"id": m["id"], "name": m.get("display_name") or m["id"]} for m in catalog], ensure_ascii=False),
+            "members": json.dumps(members, ensure_ascii=False), "message": message,
+        }
+        room = DRAFT_PROMPT_CHARS - len(DRAFT_PROMPT.format(**fill, history=""))
+        prompt = DRAFT_PROMPT.format(**fill, history=_draft_history(history, min(DRAFT_HISTORY_CHARS, max(0, room))))
+        # 以创建者身份、用他在表单里选的模型跑：用量记在他名下，按他的模型分组选模型
+        result = _node(ctx, user["id"], "team_draft", {"engine": engine, "model": model, "prompt": prompt}, timeout=180)
         # 用户在等待期间点了「停止」：这一轮作废，不写会话，免得对话里留下用户没看到的一轮
         if _draft_turn_cancelled(user["id"], turn_id):
             raise TeamError("draft turn cancelled", "team_employee_draft_cancelled", status=409)
-        out = _parse_draft(str((result or {}).get("text") or ""), {s["id"] for s in skills})
+        out = _parse_draft(str((result or {}).get("text") or ""), {s["id"] for s in skills}, models, {m["id"] for m in members})
         now = iso()
         turn = [{"role": "user", "text": message, "at": now}, {"role": "assistant", "text": out["reply"], "at": now}]
         with ctx.session() as session:

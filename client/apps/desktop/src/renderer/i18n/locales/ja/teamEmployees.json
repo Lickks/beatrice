@@ -117,7 +117,8 @@
       "discard": "下書きを破棄",
       "discardTitle": "この下書きを破棄しますか？",
       "discardBody": "会話とこれまでに入力した内容はすべて削除され、元に戻せません。",
-      "emptyTitle": "担当する仕事を教えてください"
+      "emptyTitle": "担当する仕事を教えてください",
+      "needModel": "AI が下書きするには、先にモデルを選んでください。"
     },
     "drafts": {
       "banner_one": "未完成の AI 下書きが 1 件あります。クリックして続きを行えます",
@@ -313,6 +314,7 @@
     "team_employee_access_owner_only": "利用できる人を変更できるのはオーナーだけです。",
     "team_employee_manage_forbidden": "この社員を変更できるのはオーナーとチームスペースの owner / admin だけです。",
     "team_employee_draft_invalid": "AI の下書きを読み取れませんでした。もう一度試すか、自分で入力してください。",
+    "team_employee_model_invalid": "選んだモデルは現在使えません。別のモデルを選んでもう一度お試しください。",
     "team_employee_invalid": "入力に誤りがあります。確認してもう一度お試しください。",
     "team_employee_engine_invalid": "エンジンは Claude Code か Codex を選んでください。",
     "team_employee_env_invalid": "変数名には英数字とアンダースコアだけ使えます。値はテキストにしてください。",

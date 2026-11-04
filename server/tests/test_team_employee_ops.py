@@ -40,7 +40,7 @@ def test_installed_into_node_admin_handlers(tmp_path: Path) -> None:
     assert "employee_ops" in ADMIN_MODULES
     node_ops, _, _ = _setup(tmp_path)
     install_admin_handlers(node_ops)
-    assert {"team_oneshot", "team_models", "team_quota", "team_ssh_host_list", "team_ssh_host_add", "team_ssh_host_update",
+    assert {"team_oneshot", "team_draft", "team_models", "team_quota", "team_ssh_host_list", "team_ssh_host_add", "team_ssh_host_update",
             "team_ssh_host_remove", "team_ssh_host_test"} <= set(node_ops.extra_handlers)
 
 
@@ -127,6 +127,13 @@ def test_oneshot_runs_as_that_user(tmp_path: Path, monkeypatch) -> None:
     assert err.value.code == "rate_limited"
     with pytest.raises(NodeOpsError) as err:
         h["team_oneshot"]({"user_id": "user_emp", "prompt": "x", "engine": "claude-code"})
+    assert err.value.code == "bad_params"
+
+    # 起草：用表单里选的模型、走 long_form；模型必填
+    assert h["team_draft"]({"user_id": "user_emp", "prompt": "draft", "engine": "claude", "model": "m1"})["text"] == "{}"
+    assert (calls[-1]["operator"], calls[-1]["model"], calls[-1]["max_tokens"], calls[-1]["long_form"]) == (op, "m1", 8192, True)
+    with pytest.raises(NodeOpsError) as err:
+        h["team_draft"]({"user_id": "user_emp", "prompt": "draft", "engine": "claude", "model": " "})
     assert err.value.code == "bad_params"
 
 

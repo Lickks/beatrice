@@ -117,7 +117,8 @@
       "discard": "丟棄草稿",
       "discardTitle": "丟棄這份草稿？",
       "discardBody": "對話和已填的內容都會刪掉，無法復原。",
-      "emptyTitle": "說說它負責什麼"
+      "emptyTitle": "說說它負責什麼",
+      "needModel": "先選好模型，AI 才能起草。"
     },
     "drafts": {
       "banner_one": "你有 1 份沒建完的 AI 草稿，點這裡接著做",
@@ -313,6 +314,7 @@
     "team_employee_access_owner_only": "只有擁有者能改誰能用。",
     "team_employee_manage_forbidden": "只有擁有者和團隊空間 owner / admin 能改這名數位員工。",
     "team_employee_draft_invalid": "AI 草稿沒讀出來，再試一次，或自己填寫。",
+    "team_employee_model_invalid": "選的模型現在用不了，換一個再試。",
     "team_employee_invalid": "有一項填得不對，檢查後再試。",
     "team_employee_engine_invalid": "引擎只能選 Claude Code 或 Codex。",
     "team_employee_env_invalid": "環境變數名稱只能用字母、數字和底線，值必須是文字。",

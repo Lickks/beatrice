@@ -208,7 +208,11 @@ describe('AI 起草：示例、停止、等待提示', () => {
     expect(['review', 'research', 'assistant'].map((k) => screen.getByRole('button', { name: `create.examples.${k}` }))).toHaveLength(3);
     fireEvent.click(screen.getByRole('button', { name: 'create.examples.review' }));
     expect(((await screen.findByLabelText('form.name')) as HTMLInputElement).value).toBe('PR 审查');
-    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/employees/draft', expect.objectContaining({ message: 'create.examples.review' }));
+    // 用表单里选的模型起草
+    expect(api.post).toHaveBeenCalledWith(
+      '/team/v1/spaces/s1/employees/draft',
+      expect.objectContaining({ message: 'create.examples.review', model: 'claude-code-m' }),
+    );
     // 有字之后示例消失
   });
 

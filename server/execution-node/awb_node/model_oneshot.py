@@ -10,6 +10,10 @@ off. Everything is capped (prompt size, max_tokens, output length, timeout) and
 rate limited on a bucket of its own so it can never become a general-purpose
 model proxy.
 
+``long_form`` raises those caps for one internal caller only — drafting a
+digital employee's configuration (``team_draft``), which has to return a whole
+set of instructions in one answer. The desktop RPC never passes it.
+
 **One dimension: the engine.** The request carries the engine of the session it
 serves (``claude-code`` | ``codex``), because the wire protocol follows it —
 Claude speaks the Anthropic Messages API, Codex speaks the Responses API, and
@@ -54,6 +58,10 @@ MAX_OUTPUT_CHARS = 4_000
 DEFAULT_MAX_TOKENS = 256
 MAX_MAX_TOKENS = 1_024
 TIMEOUT_SEC = 30.0
+#: long_form（起草数字员工配置）：一次回整份指令，输出和等待都要放宽
+LONG_MAX_OUTPUT_CHARS = 16_000
+LONG_MAX_TOKENS = 8_192
+LONG_TIMEOUT_SEC = 150.0
 MAX_RESPONSE_BYTES = 1_048_576
 
 #: 一次请求最多试几个模型。网关下掉某个模型、或某个模型本身就路由不通时,不能让全部
@@ -318,14 +326,16 @@ def _dispatch(
     max_tokens: Any,
     wire: str = WIRE_MESSAGES,
     reasoning_effort: str | None = None,
+    long_form: bool = False,
 ) -> Any:
     """一次补全调用,返回已解析的 payload。失败一律抛 OneShotError。"""
+    ceiling = LONG_MAX_TOKENS if long_form else MAX_MAX_TOKENS
     if wire == WIRE_RESPONSES:
         # 网关 Responses 接受 max_output_tokens(实测),预算语义与 Messages 的
         # max_tokens 一致:标题十几 token,固定预算只是防呆。
         body = {
             "model": request_model,
-            "max_output_tokens": _clamp_max_tokens(max_tokens),
+            "max_output_tokens": _clamp_max_tokens(max_tokens, ceiling),
             "input": [
                 {"type": "message", "role": "user", "content": [{"type": "input_text", "text": prompt}]}
             ],
@@ -350,7 +360,7 @@ def _dispatch(
     else:
         body = {
             "model": request_model,
-            "max_tokens": _clamp_max_tokens(max_tokens),
+            "max_tokens": _clamp_max_tokens(max_tokens, ceiling),
             "messages": [{"role": "user", "content": prompt}],
         }
         if wire == WIRE_MESSAGES:
@@ -361,7 +371,7 @@ def _dispatch(
     if "User-Agent" in headers:
         request.add_unredirected_header("User-Agent", headers["User-Agent"])
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SEC) as response:
+        with urllib.request.urlopen(request, timeout=LONG_TIMEOUT_SEC if long_form else TIMEOUT_SEC) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as exc:
         status = int(exc.code)
@@ -408,12 +418,12 @@ def _lowest_efforts(engine: str) -> dict[str, str]:
     return lowest
 
 
-def _clamp_max_tokens(value: Any) -> int:
+def _clamp_max_tokens(value: Any, ceiling: int = MAX_MAX_TOKENS) -> int:
     try:
         n = int(value)
     except (TypeError, ValueError):
         return DEFAULT_MAX_TOKENS
-    return max(1, min(MAX_MAX_TOKENS, n))
+    return max(1, min(ceiling, n))
 
 
 def _record_usage(
@@ -463,6 +473,7 @@ def run_oneshot(
     model: Any = None,
     max_tokens: Any = None,
     engine: str = DEFAULT_ENGINE,
+    long_form: bool = False,
 ) -> dict[str, Any]:
     """Single text completion. Raises OneShotError; never returns partial state."""
     if engine not in VALID_ENGINES:
@@ -485,7 +496,7 @@ def run_oneshot(
         try:
             effort = efforts.get(request_model)
             try:
-                payload = _dispatch(url, headers, request_model, prompt, max_tokens, wire, effort)
+                payload = _dispatch(url, headers, request_model, prompt, max_tokens, wire, effort, long_form)
             except OneShotError as exc:
                 if exc.code != "auth_invalid" or wire != WIRE_CHATGPT:
                     raise
@@ -497,7 +508,7 @@ def run_oneshot(
                 if renewed is None:
                     raise
                 url, headers, wire = _chatgpt_target(renewed)
-                payload = _dispatch(url, headers, request_model, prompt, max_tokens, wire, effort)
+                payload = _dispatch(url, headers, request_model, prompt, max_tokens, wire, effort, long_form)
             text = _extract_text(payload, wire)
             if not text:
                 raise OneShotError("model returned an empty response", "upstream_failed", 502)
@@ -523,7 +534,7 @@ def run_oneshot(
         )
         _record_usage(store, operator, request_model, payload, wire, engine)
         return {
-            "text": text[:MAX_OUTPUT_CHARS],
+            "text": text[:LONG_MAX_OUTPUT_CHARS if long_form else MAX_OUTPUT_CHARS],
             "model": request_model,
             "elapsedMs": elapsed_ms,
         }

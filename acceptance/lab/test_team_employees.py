@@ -327,7 +327,18 @@ def test_rerun_issue_with_current_assignee(cp: Cp, me: Node, tmp_account) -> Non
         assert (r.status, r.code) == (409, "team_rerun_no_employee"), f"{r.status} {r.body!r:.300}"
 
 
+def draft_models(owner: Node, sid: str, engine: str) -> dict[str, Any]:
+    """我在这个引擎下能选的模型目录（新建页右栏选模型用的同一份）。"""
+    catalog = must(team("GET", f"/spaces/{sid}/models?engine={engine}", owner), "模型目录")
+    assert catalog["models"], f"{engine} 没有可选模型: {catalog!r:.300}"
+    return catalog
+
+
 def draft_turn(owner: Node, sid: str, engine: str, message: str, **extra: Any) -> dict[str, Any]:
+    """起草一轮；没指定模型就用目录默认的那个（新建页打开时右栏自动选上的）。"""
+    if "model" not in extra:
+        catalog = draft_models(owner, sid, engine)
+        extra["model"] = catalog["default_model"] or catalog["models"][0]["id"]
     return must(team("POST", f"/spaces/{sid}/employees/draft", owner, {"message": message, "engine": engine, **extra}), "AI 起草")
 
 
@@ -396,7 +407,9 @@ def test_cancelled_draft_turn_is_dropped(cp: Cp, me: Node, tmp_account, engine: 
         assert r.status == 404, f"非成员标取消应 404: {r.status} {r.body!r:.200}"
 
         must(team("POST", f"/spaces/{sid}/employees/draft/cancel", me, {"turn_id": "acc-turn-1"}), "标取消")
-        r = team("POST", f"/spaces/{sid}/employees/draft", me, {"message": "整理每周站会纪要", "engine": engine, "turn_id": "acc-turn-1"})
+        catalog = draft_models(me, sid, engine)
+        r = team("POST", f"/spaces/{sid}/employees/draft", me, {"message": "整理每周站会纪要", "engine": engine,
+                                                              "model": catalog["models"][0]["id"], "turn_id": "acc-turn-1"})
         assert (r.status, r.code) == (409, "team_employee_draft_cancelled"), f"{r.status} {r.body!r:.300}"
         assert must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "被放弃的那一轮不该留下草稿") == []
 
@@ -404,6 +417,36 @@ def test_cancelled_draft_turn_is_dropped(cp: Cp, me: Node, tmp_account, engine: 
         ok = draft_turn(me, sid, engine, "整理每周站会纪要", turn_id="acc-turn-2")
         assert ok["session_id"] and ok["reply"].strip(), ok
         assert [d["id"] for d in must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "列草稿")] == [ok["session_id"]]
+
+
+@pytest.mark.case("W-1009")
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_draft_runs_on_the_picked_model_and_sets_model_and_access(cp: Cp, me: Node, engine: str) -> None:
+    with space_with_employees(cp, me) as (sid, _made):
+        catalog = draft_models(me, sid, engine)
+        url = f"/spaces/{sid}/employees/draft"
+        r = team("POST", url, me, {"message": "整理每周站会纪要", "engine": engine})
+        assert (r.status, r.code) == (400, "team_employee_invalid"), f"没带模型也起草了: {r.status} {r.body!r:.300}"
+        r = team("POST", url, me, {"message": "整理每周站会纪要", "engine": engine, "model": "acc-no-such-model"})
+        assert (r.status, r.code) == (400, "team_employee_model_invalid"), f"{r.status} {r.body!r:.300}"
+        assert must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "被拒的起草不该留下草稿") == []
+
+        picked = catalog["models"][0]
+        first = draft_turn(me, sid, engine, "写一个前端代码审查员，团队空间里所有人都能用。指令要非常详细：分职责、不负责的事、"
+                           "收到 MR 先查什么、审查流程、评论格式、什么时候找人确认六节，每节至少五条，整份指令不少于 1500 字。",
+                           model=picked["id"])
+        patch = first["patch"]
+        # 旧的一次性调用最多回 1024 tokens、提示词还限 500 字，写不出这么长的指令
+        assert len(patch.get("instructions") or "") >= 1200, f"指令只有 {len(patch.get('instructions') or '')} 字: {patch!r:.400}"
+        assert patch.get("access") == "space", f"没按要求设成团队空间所有人可用: {patch!r:.400}"
+
+        others = [m for m in catalog["models"] if m["id"] != picked["id"]]
+        if others:
+            target = others[0]
+            second = draft_turn(me, sid, engine, f"模型换成 {target['id']}", session_id=first["session_id"],
+                                draft={**patch}, model=picked["id"])
+            assert (second["patch"].get("model"), second["patch"].get("effort")) == (target["id"], target["default_effort"]), \
+                f"没换成指定模型或思考强度没跟着换: {second['patch']!r:.300}"
 
 
 @pytest.mark.case("W-711")

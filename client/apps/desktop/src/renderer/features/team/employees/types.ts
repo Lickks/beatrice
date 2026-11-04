@@ -173,7 +173,10 @@ export interface DraftMessage {
 export interface DraftTurn {
   session_id: string;
   reply: string;
-  patch: Partial<Pick<EmployeeDraft, 'name' | 'description' | 'instructions' | 'starters' | 'skill_ids'>>;
+  /** 改了模型时 effort 跟着是那个模型的推荐档 */
+  patch: Partial<
+    Pick<EmployeeDraft, 'name' | 'description' | 'instructions' | 'starters' | 'skill_ids' | 'model' | 'effort' | 'access' | 'access_members'>
+  >;
   messages: DraftMessage[];
 }
 
@@ -214,10 +217,10 @@ export const employeeApi = {
   cancelRun: (runId: string) => teamApi.post<EmployeeRun>(`/team/v1/runs/${runId}/cancel`),
   transfer: (id: string, ownerId: string) =>
     teamApi.post<TeamEmployee>(`/team/v1/employees/${id}/transfer`, { owner_id: ownerId }),
-  /** AI 多轮起草：一句话开头，之后带 session_id 和当前表单草稿继续；patch 只有 AI 这轮改了的项 */
+  /** AI 多轮起草：一句话开头，之后带 session_id 和当前表单草稿继续；用表单里选的模型跑；patch 只有 AI 这轮改了的项 */
   draft: (
     spaceId: string,
-    body: { message: string; engine: Engine; session_id?: string; draft?: Partial<EmployeeDraft>; turn_id?: string },
+    body: { message: string; engine: Engine; model: string; session_id?: string; draft?: Partial<EmployeeDraft>; turn_id?: string },
   ) => teamApi.post<DraftTurn>(`/team/v1/spaces/${spaceId}/employees/draft`, body),
   /** 点「停止」：让 Server 把这一轮作废（不写进对话）；模型那边照跑完，结果丢掉 */
   cancelDraft: (spaceId: string, turnId: string) =>

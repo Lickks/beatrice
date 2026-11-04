@@ -127,6 +127,34 @@ def test_max_tokens_is_clamped() -> None:
     assert model_oneshot._clamp_max_tokens("nope") == model_oneshot.DEFAULT_MAX_TOKENS
 
 
+def test_long_form_raises_the_caps_for_drafting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """起草数字员工配置（long_form）：输出 token、等待时间、回给调用方的字数都放宽；默认档不变。"""
+    _patch_target(monkeypatch)
+    seen: list[tuple[int, float]] = []
+    long_text = "x" * 12_000
+
+    class _Response:
+        def __enter__(self) -> "_Response":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self, _n: int) -> bytes:
+            return json.dumps({"content": [{"type": "text", "text": long_text}]}).encode()
+
+    def _urlopen(request: Any, timeout: float) -> _Response:
+        seen.append((json.loads(request.data)["max_tokens"], timeout))
+        return _Response()
+
+    monkeypatch.setattr(model_oneshot.urllib.request, "urlopen", _urlopen)
+    drafted = run_oneshot(_Store(), _operator(), prompt="draft", model="claude-haiku-4-5", max_tokens=10_000, long_form=True)
+    plain = run_oneshot(_Store(), _operator(), prompt="title", max_tokens=10_000)
+    assert seen == [(model_oneshot.LONG_MAX_TOKENS, model_oneshot.LONG_TIMEOUT_SEC),
+                    (model_oneshot.MAX_MAX_TOKENS, model_oneshot.TIMEOUT_SEC)]
+    assert len(drafted["text"]) == 12_000 and len(plain["text"]) == model_oneshot.MAX_OUTPUT_CHARS
+
+
 def test_every_gateway_request_disables_thinking(monkeypatch: pytest.MonkeyPatch) -> None:
     """推理模型默认先写 reasoning_content,预算被思考吃光后正文是空的 ——
     实测同一段标题素材过半概率空响应。网关上关思考必须固定带上,不能只在某个模型上补。"""

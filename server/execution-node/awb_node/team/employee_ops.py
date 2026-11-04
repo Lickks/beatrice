@@ -2,7 +2,8 @@
 
 参数里的 ``user_id`` 是控制面 ``users.id``，由控制面鉴权后传来（节点管理票）：
 
-- ``team_oneshot``：以这个用户的身份走 ``model_oneshot``（AI 起草数字员工配置，用量记在他名下）
+- ``team_oneshot``：以这个用户的身份走 ``model_oneshot`` 的辅助模型（对话起标题、快捷操作，用量记在他名下）
+- ``team_draft``：以这个用户的身份、用他在表单里选的模型走 ``model_oneshot`` 的 long_form（AI 起草数字员工配置）
 - ``team_models``：这个用户按模型分组能用的模型目录（新建 / 编辑数字员工时选模型）
 - ``team_quota``：这个用户本 5 小时窗口的 Beatrice 额度（只读，和 Solo 额度卡片同一个口径 ``token_quota.status``）
 - ``team_ssh_host_list|add|update|remove|test``：以数字员工自己的身份读写它 ``~/.ssh/`` 下的主机清单。
@@ -20,8 +21,10 @@ from awb_common.node_ops import NodeOpsError
 from awb_common.ownership import chown_path_to_operator
 from awb_common.store.types import AuthContext
 
-#: 起草要比提交信息之类长，给到 model_oneshot 的上限
+#: 起标题、快捷操作给到 model_oneshot 的上限
 ONESHOT_MAX_TOKENS = 1024
+#: 起草要一次回整份配置（指令可能上千字），走 long_form 的上限
+DRAFT_MAX_TOKENS = 8192
 
 _SSH_METHODS = ("list", "add", "update", "remove", "test")
 
@@ -61,6 +64,26 @@ def admin_handlers(node_ops: Any) -> dict[str, Callable[[dict[str, Any]], Any]]:
                 prompt=params.get("prompt"),
                 max_tokens=ONESHOT_MAX_TOKENS,
                 engine=engine_of(params),
+            )
+        except OneShotError as error:
+            raise NodeOpsError(error.message, error.code) from error
+
+    def team_draft(params: dict[str, Any]) -> Any:
+        from awb_node.model_oneshot import OneShotError, run_oneshot
+
+        model = str(params.get("model") or "").strip()
+        if not model:
+            raise NodeOpsError("model required", "bad_params")
+        op = operator(params)
+        try:
+            return run_oneshot(
+                node_ops.store,
+                op,
+                prompt=params.get("prompt"),
+                model=model,
+                max_tokens=DRAFT_MAX_TOKENS,
+                engine=engine_of(params),
+                long_form=True,
             )
         except OneShotError as error:
             raise NodeOpsError(error.message, error.code) from error
@@ -125,6 +148,7 @@ def admin_handlers(node_ops: Any) -> dict[str, Callable[[dict[str, Any]], Any]]:
 
     handlers: dict[str, Callable[[dict[str, Any]], Any]] = {
         "team_oneshot": team_oneshot,
+        "team_draft": team_draft,
         "team_models": team_models,
         "team_quota": team_quota,
     }
