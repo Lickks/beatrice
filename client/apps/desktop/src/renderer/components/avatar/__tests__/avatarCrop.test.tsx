@@ -57,6 +57,20 @@ describe('头像裁剪', () => {
     expect(frame.style.borderRadius).toBe('53px');
   });
 
+  it('保存输出 PNG（主进程 nativeImage 解不开 WebP）', () => {
+    const toDataURL = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AAAA');
+    const onConfirm = vi.fn();
+    render(<AvatarCropDialog file={new File(['x'], 'a.png', { type: 'image/png' })} onCancel={() => {}} onConfirm={onConfirm} />);
+    const img = document.body.querySelector('img')!;
+    Object.defineProperty(img, 'naturalWidth', { value: 400 });
+    Object.defineProperty(img, 'naturalHeight', { value: 400 });
+    fireEvent.load(img);
+    fireEvent.click(screen.getByText('avatar.crop.save'));
+    expect(toDataURL).toHaveBeenCalledWith('image/png');
+    expect(onConfirm).toHaveBeenCalledWith('data:image/png;base64,AAAA');
+    toDataURL.mockRestore();
+  });
+
   it('非图片文件直接提示，不弹裁剪框', () => {
     render(<AvatarControl kind="employee" library value="" name="a" onChange={() => {}} />);
     fireEvent.change(screen.getByTestId('avatar-file'), { target: { files: [new File(['x'], 'a.txt', { type: 'text/plain' })] } });

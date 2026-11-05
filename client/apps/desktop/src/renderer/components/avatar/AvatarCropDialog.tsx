@@ -89,7 +89,8 @@ export function AvatarCropDialog({
     canvas.width = OUTPUT;
     canvas.height = OUTPUT;
     canvas.getContext('2d')?.drawImage(img, sx, sy, side, side, 0, 0, OUTPUT, OUTPUT);
-    onConfirm(canvas.toDataURL('image/webp', 0.9));
+    // PNG：主进程 nativeImage 只保证解得开 PNG / JPEG，解不开 WebP 会导致保存失败
+    onConfirm(canvas.toDataURL('image/png'));
   };
 
   const scale = size ? (VIEW / Math.min(size.w, size.h)) * zoom : 1;
