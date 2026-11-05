@@ -90,7 +90,7 @@ describe('production Team replay IPC → runtime → actual adapter', () => {
     request.mockResolvedValueOnce(page([], 4));
     expect((await replay(4)).next_cursor).toBe(4);
     expect(request).toHaveBeenCalledTimes(2);
-    expect(request).toHaveBeenLastCalledWith('GET', '/team/v1/chats/stream-chat/events?after_seq=4&limit=200');
+    expect(request).toHaveBeenLastCalledWith('GET', '/team/v1/chats/stream-chat/events?after_seq=4&limit=2000');
     request.mockResolvedValueOnce(page(rows));
     const cold = await replay(0, true);
     expect(cold.events).toEqual([...initial.events, ...a.events]);
@@ -148,8 +148,8 @@ describe('production Team replay IPC → runtime → actual adapter', () => {
     const [first, second] = await Promise.all([a, b]);
     expect(second).toEqual(first);
     expect(request.mock.calls.slice(-2)).toEqual([
-      ['GET', '/team/v1/chats/stream-chat/events?after_seq=0&limit=200'],
-      ['GET', '/team/v1/chats/stream-chat/events?after_seq=2&limit=200'],
+      ['GET', '/team/v1/chats/stream-chat/events?after_seq=0&limit=2000'],
+      ['GET', '/team/v1/chats/stream-chat/events?after_seq=2&limit=2000'],
     ]);
   });
 
@@ -187,7 +187,7 @@ describe('production Team replay IPC → runtime → actual adapter', () => {
     const result = await handlers.get('team:replayConversation')!({ sender: {} }, { chatId: 'chat', reset: true }) as {
       events: Array<{ event: { type: string; data: { text?: string } } }>; reset: boolean;
     };
-    expect(request).toHaveBeenCalledWith('GET', '/team/v1/chats/chat/events?after_seq=0&limit=200');
+    expect(request).toHaveBeenCalledWith('GET', '/team/v1/chats/chat/events?after_seq=0&limit=2000');
     expect(result.events.find(row => row.event.type === 'text')?.event.data.text).toBe('native reply');
     expect(result.reset).toBe(true);
     expect(Maker).toBe(makerConstructor);

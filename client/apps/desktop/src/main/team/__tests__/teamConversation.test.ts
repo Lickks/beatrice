@@ -44,6 +44,17 @@ describe('Team replay boundary', () => {
     expect(result.events[0].createdAt).toBe(Date.parse(at));
   });
 
+  it('重新进页面不带reset时复用已有投影：只从游标往后补，返回完整快照，不重新转换旧事件', async () => {
+    const h = harness([page([raw(1), raw(2)]), page([raw(3)], 3)], () => [{ type: 'text', data: { text: 'hello', isFinal: true } }]);
+    await h.service.replay({ chatId: 'chat', reset: true });
+    const again = await h.service.replay({ chatId: 'chat', afterSeq: 0 });
+    expect(h.fetchPage.mock.calls).toEqual([['chat', 0], ['chat', 2]]);
+    expect(h.adapter.reset).toHaveBeenCalledTimes(1);
+    expect(h.adapter.accept).toHaveBeenCalledTimes(3);
+    expect(again).toMatchObject({ reset: true, next_cursor: 3, high_watermark: 3 });
+    expect(again.events.map(event => event.seq)).toEqual([1, 2, 3]);
+  });
+
   it('多窗口同时reset只转换一次，同seq多个UI事件完整返回', async () => {
     const h = harness([page([raw(1)]), { ...page([]), next_cursor: 1, high_watermark: 1 }],
       () => [{ type: 'text', data: { text: 'hello', isFinal: false } }, { type: 'text', data: { text: 'hello', isFinal: true } }]);

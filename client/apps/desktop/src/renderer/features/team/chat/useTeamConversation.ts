@@ -36,7 +36,8 @@ export function useTeamConversation(chatId: string | null) {
     let disposed = false;
     let busy = false;
     let requested = false;
-    let resetRequested = true;
+    // 进页面不要求主进程重建：它已有的投影直接给完整快照，再从游标往后补。
+    let resetRequested = false;
     let cursor = 0;
     let current = initial();
     const refresh = async (reset = false) => {
@@ -75,7 +76,7 @@ export function useTeamConversation(chatId: string | null) {
       } finally { busy = false; }
     };
     refreshRef.current = (reset) => { void refresh(reset); };
-    void refresh(true);
+    void refresh();
     const reconcile = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
       void refresh();

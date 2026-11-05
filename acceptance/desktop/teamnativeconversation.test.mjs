@@ -144,6 +144,23 @@ for (const engine of engines) {
   });
   }
 
+  test(acc.case('D-2091', `长对话离开再进来，之前的回复立刻在，不用等历史重新拉完（${engine}）`), weekly, async () => {
+    const { space, chat } = await fixture(engine);
+    const end = accName('reenter-end');
+    await open(space, chat);
+    await send(`不要调用工具。写一篇约 3000 字的中文短文，主题随意；正文写完后另起一行，只写 ${end}。`);
+    await stream().getByText(end).first().waitFor({ timeout: 600_000 });
+    await until(() => history(chat), (s) => s.events.some((e) => e.event.type === 'team_run_finished'), '长回复没有完成', 120_000);
+    await go(page, `#/team/${space.id}/inbox`);
+    await until(() => stream().count(), (n) => n === 0, '离开对话页后消息区还在');
+    const started = Date.now();
+    await open(space, chat);
+    await stream().getByText(end).first().waitFor({ timeout: 30_000 });
+    const elapsed = Date.now() - started;
+    // 旧实现每次进页面都把整段历史从 0 重新分页拉完才显示，长对话要等好几秒。
+    assert.ok(elapsed < 1500, `重新进入后 ${elapsed}ms 才显示之前的回复`);
+  });
+
   test(acc.case('D-1937', `任务引用与文本附件送入原生聊天，引擎读取两处暗号，重载后正文和附件可见（${engine}）`), weekly, async () => {
     const { space, employee } = await fixture(engine);
     const issueCode = accName('issue-secret');

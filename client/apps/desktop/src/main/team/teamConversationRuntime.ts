@@ -11,7 +11,7 @@ export const teamConversationReplay = new TeamConversationReplayService({
   resolveMedia: resolveTeamToolProcessMedia,
   clearMedia: clearTeamConversationMedia,
   fetchPage: (chatId, afterSeq) => teamRequest('GET',
-    `/team/v1/chats/${encodeURIComponent(chatId)}/events?after_seq=${afterSeq}&limit=200`),
+    `/team/v1/chats/${encodeURIComponent(chatId)}/events?after_seq=${afterSeq}&limit=2000`),
   getScope: () => {
     const credentials = readAwbSessionCredentials();
     return credentials ? JSON.stringify([resolveAwbControlPlaneUrl(credentials), credentials.operator, credentials.user, credentials.nodeId]) : '';
