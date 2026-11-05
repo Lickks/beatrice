@@ -19,6 +19,7 @@ vi.mock('@/hooks/useTheme', () => ({ useTheme: () => theme }));
 
 import { Settings } from 'lucide-react';
 
+import { commentDrafts, draftKeys } from '../comments/drafts';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { teamQueryClient } from '../query/client';
 import { recentItems, rememberRecent } from '../search/recent';
@@ -287,6 +288,28 @@ describe('TeamSearch', () => {
     fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'link' } });
     fireEvent.click(await screen.findByRole('option', { name: /search.commands.copyLink/ }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('[ACM-9](mention://issue/i9)'));
+  });
+
+  it('任务页的「问数字员工」：编号和标题写进新对话的草稿（没发出的字接在后面），回车进对话页；别的页输入它找不到', async () => {
+    rememberRecent('s1', { type: 'issue', id: 'i9', identifier: 'ACM-9', title: 'Seen before', status_category: 'started' });
+    commentDrafts.setContent(draftKeys.chat('s1', 'new'), 'half typed');
+    render(<MemoryRouter initialEntries={['/team/s1/issues/i9']}><TeamSearch spaceId="s1" pages={PAGES} /></MemoryRouter>);
+    act(() => {
+      fireEvent.keyDown(window, { key: 'k', code: 'KeyK', ctrlKey: true });
+    });
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'ask' } });
+    fireEvent.click(await screen.findByRole('option', { name: /search.commands.askEmployee/ }));
+    expect(nav).toHaveBeenCalledWith('/team/s1/chat');
+    expect(commentDrafts.get(draftKeys.chat('s1', 'new')).content).toBe('ACM-9 Seen before\n\nhalf typed');
+
+    cleanup();
+    render(<MemoryRouter initialEntries={['/team/s1/issues']}><TeamSearch spaceId="s1" pages={PAGES} /></MemoryRouter>);
+    act(() => {
+      fireEvent.keyDown(window, { key: 'k', code: 'KeyK', ctrlKey: true });
+    });
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'ask' } });
+    await screen.findByRole('option', { name: /search.commands.chat/ });
+    expect(screen.queryByRole('option', { name: /askEmployee/ })).toBeNull();
   });
 });
 

@@ -107,7 +107,8 @@
       "system": "跟隨系統主題",
       "currentTheme": "目前主題",
       "copyLink": "複製任務連結",
-      "chat": "和數位員工對話"
+      "chat": "和數位員工對話",
+      "askEmployee": "問數位員工"
     },
     "copied": "已複製 {{identifier}}",
     "linkCopied": "已複製任務連結，貼到評論或描述裡會變成任務卡片",

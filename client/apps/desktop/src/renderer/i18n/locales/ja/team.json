@@ -107,7 +107,8 @@
       "system": "システムテーマを使用",
       "currentTheme": "現在のテーマ",
       "copyLink": "Issue リンクをコピー",
-      "chat": "デジタル社員と話す"
+      "chat": "デジタル社員と話す",
+      "askEmployee": "デジタル社員に聞く"
     },
     "copied": "{{identifier}} をコピーしました",
     "linkCopied": "Issue リンクをコピーしました。コメントや説明に貼り付けると Issue カードになります。",

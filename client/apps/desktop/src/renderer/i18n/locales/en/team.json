@@ -107,7 +107,8 @@
       "system": "Use system theme",
       "currentTheme": "Current theme",
       "copyLink": "Copy issue link",
-      "chat": "Chat with a digital employee"
+      "chat": "Chat with a digital employee",
+      "askEmployee": "Ask a digital employee"
     },
     "copied": "Copied {{identifier}}",
     "linkCopied": "Issue link copied. Paste it into a comment or description to get an issue card.",

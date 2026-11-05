@@ -16,6 +16,7 @@
 // D-1520 搜索面板 ↑↓ 列表跟着滚；D-1521 对话行悬停置顶 / 归档图标；D-1522 归档当前对话后跳到相邻的；D-1523 点开场建议后聚焦输入框；D-1524 删除对话行内确认。
 // D-1998 新对话空白页员工头像外面没有框。
 // D-2013 命令面板的键帽、底栏、「新建」组、混排的「最近」、@ / # 前缀和「和数字员工对话」。
+// D-2044 命令面板「问数字员工」在任务页出现，进对话页后新对话输入框先写着编号和标题；D-2045 只在任务页出现。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -1165,4 +1166,38 @@ test(acc.case('D-2013', '命令面板：Esc 键帽和底栏提示，空查询的
   await floatPanel().waitFor();
   await page.keyboard.press('Control+J');
   await floatPanel().waitFor({ state: 'detached' });
+});
+
+test(acc.case('D-2044', '命令面板「问数字员工」：在任务页出现，回车进对话页，新对话输入框先写着任务的编号和标题，没有发出'), async () => {
+  const { space } = await spaceWithEmployee();
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('ask') } });
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  await until(async () => (await page.getByRole('textbox', { name: '标题', exact: true }).inputValue().catch(() => '')) === issue.title, '没打开刚建的任务');
+  await page.keyboard.press('Control+K');
+  const box = page.getByRole('combobox', { name: '搜索，或输入要做的事…' });
+  await box.fill('问数字员工');
+  await press(page.getByRole('option', { name: /问数字员工/ }));
+  await until(async () => page.url().endsWith(`/team/${space.id}/chat`), '回车后没进对话页');
+  await until(async () => (await input().textContent()).trim() === `${issue.identifier} ${issue.title}`, '新对话的输入框没有先写着编号和标题');
+  assert.deepEqual(await chatsOf(space), [], '预填之后不该建出对话，已经发出了');
+});
+
+test(acc.case('D-2045', '命令面板「问数字员工」只在任务页出现：任务列表、对话页、员工详情里输入它找不到'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('ask') } });
+  const combo = () => page.getByRole('combobox', { name: '搜索，或输入要做的事…' });
+  for (const path of [`issues`, `chat`, `employees/${emp.id}`]) {
+    await go(page, `#/team/${space.id}/${path}`);
+    await page.keyboard.press('Control+K');
+    await combo().fill('问数字员工');
+    await page.getByRole('dialog').getByText('没有找到结果', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('option', { name: /问数字员工/ }).count(), 0, `${path} 页的命令面板里出现了「问数字员工」`);
+    await page.keyboard.press('Escape');
+    await combo().waitFor({ state: 'detached' });
+  }
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  await until(async () => (await page.getByRole('textbox', { name: '标题', exact: true }).inputValue().catch(() => '')) === issue.title, '没打开刚建的任务');
+  await page.keyboard.press('Control+K');
+  await combo().fill('问数字员工');
+  await page.getByRole('option', { name: /问数字员工/ }).waitFor();
 });
