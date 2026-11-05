@@ -12,7 +12,6 @@ import { Button } from '@/components/ui/button';
 import { FormField } from '@/components/ui/form-field';
 import { Input, Textarea } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { SelectField } from '@/components/ui/select';
 
 import {
   findTemplateToken,
@@ -24,6 +23,7 @@ import {
   type QuickActionTargetType,
   type QuickActionVisibility,
 } from './model';
+import { ActorField, actorOption } from '../components/ActorField';
 
 export interface TargetEmployee {
   id: string;
@@ -178,16 +178,13 @@ export function QuickActionDialog({
                     ]}
                   />
                   {executor !== 'none' && (
-                    <SelectField
+                    <ActorField
                       id={control.id}
                       ariaLabel={t('dialog.target')}
-                      className="w-full"
                       value={targetId}
-                      onValueChange={setTargetId}
-                      options={[
-                        { value: '', label: options.length ? t('dialog.targetPlaceholder') : t('dialog.noTargets') },
-                        ...options.map((o) => ({ value: o.id, label: o.name })),
-                      ]}
+                      onChange={setTargetId}
+                      placeholder={options.length ? t('dialog.targetPlaceholder') : t('dialog.noTargets')}
+                      options={options.map((o) => actorOption(executor, o.id, o.name, o.id))}
                     />
                   )}
                 </div>

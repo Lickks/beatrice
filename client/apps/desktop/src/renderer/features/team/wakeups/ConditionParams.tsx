@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { SelectField } from '@/components/ui/select';
 
 import { teamApi } from '../api';
+import { ActorField, actorOption } from '../components/ActorField';
 import { useIssueCatalog } from '../issues/catalog';
 import { IssueSearchList } from '../issues/detail/IssueSearchList';
 import type { ChildrenResult } from '../issues/detail/useIssueDetail';
@@ -51,27 +52,23 @@ function FieldParams({ draft, set }: { draft: WakeupDraft; set: SetDraft }) {
     );
   } else if (draft.field === 'assignee') {
     value = (
-      <SelectField
+      <ActorField
         ariaLabel={t('create.choose_assignee')}
-        className="w-full"
         placeholder={t('create.choose_assignee')}
         value={assigneeValue}
-        onValueChange={(v) => {
+        onChange={(v) => {
           const [type, id] = v.split(':');
           set({ assignee: id ? { type: type as 'member' | 'employee' | 'squad', id } : null });
         }}
         options={[
-          ...catalog.members.map((m) => ({
-            value: `member:${m.user_id}`,
-            label: m.display_name || m.username,
-            group: t('create.members'),
-          })),
+          ...catalog.members.map((m) =>
+            actorOption('member', m.user_id, m.display_name || m.username, `member:${m.user_id}`, { group: t('create.members') })),
           ...catalog.employees
             .filter((e) => !e.archived_at)
-            .map((e) => ({ value: `employee:${e.id}`, label: e.name, group: t('create.agents') })),
+            .map((e) => actorOption('employee', e.id, e.name, `employee:${e.id}`, { group: t('create.agents') })),
           ...catalog.squads
             .filter((q) => !q.archived_at)
-            .map((q) => ({ value: `squad:${q.id}`, label: q.name, group: t('create.squads') })),
+            .map((q) => actorOption('squad', q.id, q.name, `squad:${q.id}`, { group: t('create.squads') })),
         ]}
       />
     );

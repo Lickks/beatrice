@@ -585,8 +585,11 @@ describe('EmployeeDetailPage', () => {
     openMenu(await screen.findByRole('button', { name: 'actions.more' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: /actions.transfer/ }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.keyDown(within(dialog).getByRole('combobox', { name: 'transfer.to' }), { key: 'ArrowDown', code: 'ArrowDown' });
-    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['transfer.pick', 'Bob']);
+    expect(within(dialog).getByRole('button', { name: 'transfer.to' }).textContent).toBe('transfer.pick');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'transfer.to' }));
+    const options = await screen.findAllByRole('option');
+    expect(options).toHaveLength(1);
+    expect(options[0].textContent).toContain('Bob');
     fireEvent.click(screen.getByRole('option', { name: 'Bob' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'transfer.confirm' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/employees/e1/transfer', { owner_id: 'u2' }));

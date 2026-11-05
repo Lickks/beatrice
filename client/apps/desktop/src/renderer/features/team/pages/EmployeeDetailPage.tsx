@@ -19,12 +19,12 @@ import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import { SelectField } from '@/components/ui/select';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { ActorField, actorOption } from '../components/ActorField';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { DashedEmpty, PropertyGrid, PropertyRow } from '../components/PropertyRow';
 import { TeamPage } from '../components/TeamPage';
@@ -562,14 +562,12 @@ export function TransferDialog({
         >
           <Dialog.Title className="text-base font-medium">{t('transfer.title', { name: employee.name })}</Dialog.Title>
           <Dialog.Description className="text-sm text-[var(--text-secondary)]">{t('transfer.body')}</Dialog.Description>
-          <SelectField
+          <ActorField
             ariaLabel={t('transfer.to')}
+            placeholder={t('transfer.pick')}
             value={target}
-            onValueChange={setTarget}
-            options={[
-              { value: '', label: t('transfer.pick') },
-              ...candidates.map((m) => ({ value: m.user_id, label: m.display_name || m.username })),
-            ]}
+            onChange={setTarget}
+            options={candidates.map((m) => actorOption('member', m.user_id, m.display_name || m.username, m.user_id))}
           />
           {error && <p className="text-sm text-[var(--error-fg)]">{error}</p>}
           <div className="flex justify-end gap-2">

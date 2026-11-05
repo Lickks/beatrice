@@ -12,6 +12,15 @@ import { cn } from '@/lib/utils';
 
 const EMPTY = '__empty__';
 
+/** 胶囊触发器的样式；别处自绘弹层、但要和 SelectField 并排看起来一样时（如选人框）也用它 */
+export const selectTriggerClass = (size: 'sm' | 'md' = 'md') =>
+  cn(
+    'flex max-w-full shrink-0 items-center justify-between gap-2 rounded-full border px-3 text-13 outline-none transition-colors',
+    size === 'sm' ? 'h-7' : 'h-9',
+    'border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] text-[var(--settings-input-text)]',
+    'data-[placeholder]:text-[var(--text-tertiary)] enabled:hover:bg-[var(--settings-menu-bg-hover)] focus:ring-2 focus:ring-[var(--focus-ring-soft)] disabled:opacity-60',
+  );
+
 export function SelectField<V extends string>({
   id,
   value,
@@ -74,13 +83,7 @@ export function SelectField<V extends string>({
         id={id}
         aria-label={ariaLabel}
         data-value={value}
-        className={cn(
-          'flex max-w-full shrink-0 items-center justify-between gap-2 rounded-full border px-3 text-13 outline-none transition-colors',
-          size === 'sm' ? 'h-7' : 'h-9',
-          'border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] text-[var(--settings-input-text)]',
-          'data-[placeholder]:text-[var(--text-tertiary)] enabled:hover:bg-[var(--settings-menu-bg-hover)] focus:ring-2 focus:ring-[var(--focus-ring-soft)] disabled:opacity-60',
-          className,
-        )}
+        className={cn(selectTriggerClass(size), className)}
       >
         <span className="min-w-0 flex-1 truncate text-left">
           <Select.Value placeholder={placeholder} />

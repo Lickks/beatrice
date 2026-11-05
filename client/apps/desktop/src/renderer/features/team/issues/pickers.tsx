@@ -308,6 +308,7 @@ export function OptionsPicker({
                   type="button"
                   role="option"
                   aria-selected={isOn}
+                  data-value={o.value}
                   disabled={o.disabled}
                   title={o.hint}
                   data-highlighted={lit ? '' : undefined}

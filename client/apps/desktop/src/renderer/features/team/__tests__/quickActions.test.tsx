@@ -16,6 +16,10 @@ vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:bo
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm }) }));
 vi.mock('@/lib/toast', () => ({ toast }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('../issues/catalog', async (orig) => ({
+  ...(await orig<typeof import('../issues/catalog')>()),
+  useIssueCatalog: () => ({ actorName: () => '', actorAvatar: () => undefined }),
+}));
 vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 vi.mock('../issues/mentions', () => ({ TeamMarkdown: ({ content }: { content: string }) => <div data-testid="md">{content}</div> }));
@@ -83,7 +87,7 @@ describe('QuickActionsSettings', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /page.new/ }));
     fireEvent.change(await screen.findByLabelText('dialog.name'), { target: { value: 'Mine' } });
-    fireEvent.keyDown(screen.getByRole('combobox', { name: 'dialog.target' }), { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.click(screen.getByRole('button', { name: 'dialog.target' }));
     fireEvent.click(await screen.findByRole('option', { name: 'Mine' }));
     fireEvent.change(screen.getByLabelText('dialog.prompt'), { target: { value: 'Use {{issue.title}}' } });
     expect(screen.getByText('dialog.templateToken')).toBeTruthy();

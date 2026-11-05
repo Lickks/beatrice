@@ -92,7 +92,7 @@ test(acc.case('D-228', '设置·快捷操作：新建团队操作出现在表格
   await dialog.getByLabel('名称', { exact: true }).fill(name);
   await press(dialog.getByRole('radio', { name: '团队', exact: true }));
   await press(dialog.getByRole('radio', { name: '数字员工', exact: true }));
-  await pickOption(dialog.getByLabel('目标', { exact: true }), { label: emp.name });
+  await pickOption(dialog.getByLabel('目标', { exact: true }), { value: emp.id });
   const prompt = dialog.getByLabel('提示词', { exact: true });
   await prompt.fill('总结 {{issue.title}}');
   await dialog.getByText('请删除 {{issue.title}}：暂不支持模板变量。').waitFor();

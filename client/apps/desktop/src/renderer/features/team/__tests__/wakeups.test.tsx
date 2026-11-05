@@ -41,6 +41,7 @@ vi.mock('../issues/catalog', () => ({
     ],
     status: () => undefined,
     actorName: () => '',
+    actorAvatar: () => undefined,
   }),
 }));
 
@@ -251,7 +252,7 @@ describe('WakeupsSection', () => {
     const dialog = await screen.findByRole('dialog');
     pick(within(dialog).getByRole('combobox', { name: 'create.when' }));
     fireEvent.click(await screen.findByRole('option', { name: 'create.cond_reply' }));
-    pick(within(dialog).getByRole('combobox', { name: 'create.from' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'create.from' }));
     fireEvent.click(await screen.findByRole('option', { name: 'Bob' }));
     expect(screen.getByRole('dialog')).toBeTruthy();
     fireEvent.change(within(dialog).getByLabelText('instruction_title'), { target: { value: 'answer Bob' } });

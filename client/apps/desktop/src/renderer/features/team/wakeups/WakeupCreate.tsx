@@ -14,6 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { SelectField } from '@/components/ui/select';
 import { toast } from '@/lib/toast';
 
+import { ActorField, actorOption } from '../components/ActorField';
 import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError, teamApi } from '../api';
 import { useIssueCatalog } from '../issues/catalog';
@@ -175,24 +176,20 @@ export function WakeupCreateForm({
 
         {draft.condition === 'reply' && (
           <Row label={t('create.from')}>
-            <SelectField
+            <ActorField
               ariaLabel={t('create.from')}
-              className="w-full"
               value={replyValue}
-              onValueChange={(v) => {
+              onChange={(v) => {
                 const [type, id] = v.split(':');
                 set({ replyActor: id ? { type: type as 'member' | 'employee', id } : null });
               }}
               options={[
-                { value: '', label: t('create.anyone') },
-                ...catalog.members.map((m) => ({
-                  value: `member:${m.user_id}`,
-                  label: m.display_name || m.username,
-                  group: t('create.members'),
-                })),
+                { value: '', label: t('create.anyone'), empty: true },
+                ...catalog.members.map((m) =>
+                  actorOption('member', m.user_id, m.display_name || m.username, `member:${m.user_id}`, { group: t('create.members') })),
                 ...catalog.employees
                   .filter((e) => !e.archived_at)
-                  .map((e) => ({ value: `employee:${e.id}`, label: e.name, group: t('create.agents') })),
+                  .map((e) => actorOption('employee', e.id, e.name, `employee:${e.id}`, { group: t('create.agents') })),
               ]}
             />
           </Row>
@@ -200,14 +197,13 @@ export function WakeupCreateForm({
 
         {draft.condition === 'run_end' && (
           <Row label={t('create.whose_run')}>
-            <SelectField
+            <ActorField
               ariaLabel={t('create.whose_run')}
-              className="w-full"
               value={draft.runEmployeeId}
-              onValueChange={(v) => set({ runEmployeeId: v })}
+              onChange={(v) => set({ runEmployeeId: v })}
               options={[
-                { value: '', label: t('create.any_agent') },
-                ...catalog.employees.filter((e) => !e.archived_at).map((e) => ({ value: e.id, label: e.name })),
+                { value: '', label: t('create.any_agent'), empty: true },
+                ...catalog.employees.filter((e) => !e.archived_at).map((e) => actorOption('employee', e.id, e.name, e.id)),
               ]}
             />
           </Row>
@@ -242,15 +238,12 @@ export function WakeupCreateForm({
         )}
 
         <Row label={t('create.wake')}>
-          <SelectField
+          <ActorField
             ariaLabel={t('create.wake')}
-            className="w-full"
+            placeholder={t('create.choose_agent')}
             value={draft.employeeId}
-            onValueChange={(v) => set({ employeeId: v })}
-            options={[
-              { value: '', label: t('create.choose_agent') },
-              ...employees.map((e) => ({ value: e.id, label: e.name })),
-            ]}
+            onChange={(v) => set({ employeeId: v })}
+            options={employees.map((e) => actorOption('employee', e.id, e.name, e.id))}
           />
         </Row>
 
