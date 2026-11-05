@@ -263,6 +263,16 @@ def test_price_lookup_tolerances_follow_multica() -> None:
         assert pricing.price(model) is None, model
 
 
+def test_price_table_follows_multica_2026_11() -> None:
+    """照 Multica pricing.go：GPT-5.6 Terra / Luna 改价，GPT-6.1 Terra 新增，DeepSeek Flash 系列及别名统一 0.30 / 1.20。"""
+    assert pricing.price("gpt-5.6-terra") == (2, 12, 0.20, 2.50)
+    assert pricing.price("gpt-5.6-luna") == (0.20, 1.20, 0.02, 0.25)
+    assert pricing.price("gpt-6.1-terra") == (1, 5, 0.05, 1.25)
+    for model in ("deepseek-v4.1-flash", "deepseek-v4-flash", "deepseek-chat", "deepseek-reasoner"):
+        assert pricing.price(model) == (0.30, 1.20, 0.006, 0.30), model
+    assert pricing.estimate_cost("deepseek-chat", 1_000_000, 1_000_000, 0, 0) == 1.5
+
+
 def test_employee_activity_and_run_counts_follow_multica() -> None:
     """照 Multica agent-activity-30d / agent-run-counts：按（员工, 天）汇总已结束的运行，平均耗时只除真跑过的；
     运行数按建出时间、含进行中的；看不见的员工两张表里都不出。"""

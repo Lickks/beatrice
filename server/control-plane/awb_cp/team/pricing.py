@@ -1,5 +1,5 @@
 """模型价目表与费用估算（照 Multica ``packages/views/runtimes/utils.ts`` 的 ``MODEL_PRICING`` / ``resolvePricing`` /
-``estimateCost``，表抄自 Multica e752b971b，去掉只给 Cursor 运行时用的 ``cursor/*`` 行）。
+``estimateCost``，表照 Multica ``server/internal/metrics/pricing.go`` 8a7f58330 同步，去掉只给 Cursor 运行时用的 ``cursor/*`` 行）。
 
 费用 = tokens × 每百万 token 单价（美元）。Claude Code、Codex 都不算「供应商自报价」，引擎回报的
 ``total_cost_usd`` 不用（Multica 只认 xAI 等少数 ACP 引擎的 ``cost_usd_ticks``，这两个引擎没有）。
@@ -42,8 +42,9 @@ MODEL_PRICING: dict[str, tuple[float, float, float, float]] = {
     "gpt-6-sol":                              (2, 10, 0.20, 2.50),
     "gpt-6-luna":                             (0.10, 0.50, 0.01, 0.125),
     "gpt-5.6-sol":                            (5, 30, 0.50, 6.25),
-    "gpt-5.6-terra":                          (2.50, 15, 0.25, 3.125),
-    "gpt-5.6-luna":                           (1, 6, 0.10, 1.25),
+    "gpt-5.6-terra":                          (2, 12, 0.20, 2.50),
+    "gpt-5.6-luna":                           (0.20, 1.20, 0.02, 0.25),
+    "gpt-6.1-terra":                          (1, 5, 0.05, 1.25),
     "gpt-5.5":                                (5, 30, 0.50, 5),
     "gpt-5.4-mini":                           (0.75, 4.50, 0.075, 0.75),
     "gpt-5.4":                                (2.50, 15, 0.25, 2.50),
@@ -82,10 +83,9 @@ MODEL_PRICING: dict[str, tuple[float, float, float, float]] = {
     "o4-mini":                                (1.10, 4.40, 0.275, 1.10),
     "gpt-4o-mini":                            (0.15, 0.60, 0.075, 0.15),
     "gpt-4o":                                 (2.50, 10, 1.25, 2.50),
-    "deepseek-v4-flash":                      (0.14, 0.28, 0.0028, 0.14),
     "deepseek-v4-pro":                        (1.74, 3.48, 0.0145, 1.74),
-    "deepseek-chat":                          (0.14, 0.28, 0.0028, 0.14),
-    "deepseek-reasoner":                      (0.14, 0.28, 0.0028, 0.14),
+    **dict.fromkeys(["deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp", "deepseek-v4.1-flash",
+                     "deepseek-v4.1-flash-1017", "deepseek-chat", "deepseek-reasoner"], (0.30, 1.20, 0.006, 0.30)),
     "kimi-k2.6":                              (0.95, 4.00, 0.16, 0.95),
     "kimi-k3":                                (3.0, 15.0, 0.30, 3.0),
     "kimi/k3":                                (3.0, 15.0, 0.30, 3.0),
