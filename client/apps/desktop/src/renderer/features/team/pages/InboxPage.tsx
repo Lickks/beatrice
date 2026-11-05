@@ -97,6 +97,7 @@ import {
   LIST_ROW_TIME,
   LIST_ROW_TITLE,
   LIST_ROW_TWO_LINE,
+  LIST_ROW_WORKING_RING_INLINE,
   listRowSecondaryColor,
   listRowState,
   listRowTitleWeight,
@@ -309,22 +310,6 @@ function InboxRow({
         <div className="flex items-center gap-1.5">
           <span className={cn('min-w-0 flex-1 truncate', LIST_ROW_TITLE, listRowTitleWeight(unread))}>{title}</span>
           <span className={cn('flex shrink-0 items-center gap-1.5', LIST_ROW_HOVER_HIDE)}>
-            {item.issue_status && (
-              <TeamTip text={statusName(item.issue_status)}>
-                <span className="flex shrink-0">
-                  <StatusIcon
-                    status={catalog.status(item.issue_status)}
-                    category={item.issue_status_category as StatusCategory | null}
-                    className={cn(!catalog.status(item.issue_status) && 'text-muted-foreground')}
-                  />
-                </span>
-              </TeamTip>
-            )}
-            {item.goal_status && (
-              <span className="flex shrink-0">
-                <GoalStatusIcon status={item.goal_status} />
-              </span>
-            )}
             {unread && (
               <TeamTip text={t('list.unread')}>
                 <span className={LIST_ROW_DOT_SLOT}>
@@ -345,6 +330,23 @@ function InboxRow({
             className={cn('flex min-w-0 flex-1 items-center', listRowSecondaryColor(unread))}
             title={item.failed ? item.failure_text || undefined : undefined}
           >
+            {/* 任务状态图标和编号放一起：描述的是任务；标题行右侧只留「要我处理」的点 */}
+            {item.issue_status && (
+              <TeamTip text={statusName(item.issue_status)}>
+                <span className="mr-1.5 flex shrink-0">
+                  <StatusIcon
+                    status={catalog.status(item.issue_status)}
+                    category={item.issue_status_category as StatusCategory | null}
+                    className={cn(!catalog.status(item.issue_status) && 'text-muted-foreground')}
+                  />
+                </span>
+              </TeamTip>
+            )}
+            {item.goal_status && (
+              <span className="mr-1.5 flex shrink-0">
+                <GoalStatusIcon status={item.goal_status} />
+              </span>
+            )}
             {item.failed && (
               <span
                 data-testid="inbox-failed-badge"
@@ -361,7 +363,7 @@ function InboxRow({
           <span className={cn('flex items-center gap-2', LIST_ROW_TIME)}>
             {activity && (
               <span data-testid="inbox-activity-badge" data-activity={activity} className="flex items-center gap-1">
-                {activity === 'running' && <span className="size-1.5 animate-pulse rounded-full bg-[var(--accent-cta-bg)]" aria-hidden />}
+                {activity === 'running' && <span className={LIST_ROW_WORKING_RING_INLINE} aria-hidden />}
                 {t(activity === 'running' ? 'list.activity_running' : 'list.activity_queued')}
               </span>
             )}

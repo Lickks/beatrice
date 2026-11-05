@@ -679,7 +679,7 @@ describe('ChatPage', () => {
     expect(location).toBe('/team/s1/chat?session=c1');
   });
 
-  it('list rows show the last message (kept while replying), a typing status in the time slot, and an unread dot', async () => {
+  it('list rows show the last message (kept while replying), a working ring on the avatar, and an unread dot', async () => {
     serve({
       '/team/v1/spaces/s1/chats?status=all': [
         chat('c1', { last_message: { role: 'user', content: '**hello**\nthere', failure_reason: null, created_at: '2026-10-01T00:00:00Z' } }),
@@ -692,10 +692,13 @@ describe('ChatPage', () => {
     const row = (id: string) => container.querySelector(`[data-chat-id="${id}"]`) as HTMLElement;
     await waitFor(() => expect(row('c2').querySelector('[data-chat-typing]')).toBeTruthy());
     expect(within(row('c1')).getByText('list.youhello there')).toBeTruthy();
-    expect(within(row('c2')).getByText('list.typing')).toBeTruthy();
-    expect(within(row('c2')).getByText('done')).toBeTruthy(); // 在跑时预览照旧留着，状态在时间的位置
-    // 照 Solo：运行中的转圈盖住完成未读点
-    expect(within(row('c2')).queryByLabelText('list.unread')).toBeNull();
+    // 在跑：头像外一圈转动细环（无障碍名「回复中…」），不再占标题行右侧的状态位
+    expect(within(row('c2')).getByLabelText('list.typing')).toBeTruthy();
+    expect(within(row('c2')).queryByText('list.typing')).toBeNull();
+    expect(row('c2').querySelector('[data-chat-typing]')?.parentElement?.className).toContain('size-8');
+    expect(within(row('c2')).getByText('done')).toBeTruthy(); // 在跑时预览照旧留着
+    // 环表示「在干活」、点表示「要我处理」，两者同时出现：在跑不再盖住未读点
+    expect(within(row('c2')).getByLabelText('list.unread')).toBeTruthy();
     // 失败只亮红点，预览照旧是最后一条消息（照 Solo：error 在状态位）
     expect(within(row('c3')).getByLabelText('list.failed')).toBeTruthy();
     expect(within(row('c3')).getByText('x')).toBeTruthy();

@@ -9,7 +9,6 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -18,7 +17,16 @@ import { ActorFace } from '../avatar/ActorAvatar';
 import { RenameInput } from './ChatMenu';
 import { ConfirmRow, RowIcon } from './ChatThreadList';
 import { chatApi, formatChatTime, groupChats, type TeamChat } from './model';
-import { LIST_ROW_AVATAR_SIZE, LIST_ROW_BASE, LIST_ROW_TITLE, LIST_ROW_TWO_LINE, listRowState } from '../components/listRow';
+import {
+  LIST_ROW_AVATAR_SIZE,
+  LIST_ROW_AVATAR_SLOT,
+  LIST_ROW_BASE,
+  LIST_ROW_TITLE,
+  LIST_ROW_TWO_LINE,
+  LIST_ROW_WORKING_RING,
+  LIST_ROW_WORKING_RING_INLINE,
+  listRowState,
+} from '../components/listRow';
 
 export function ChatHistoryMenu({
   chats,
@@ -81,7 +89,10 @@ export function ChatHistoryMenu({
           onSelect(chat);
         }}
       >
-        <ActorFace type="employee" id={chat.employee_id} name={chat.employee_name} size={LIST_ROW_AVATAR_SIZE} />
+        <span className={LIST_ROW_AVATAR_SLOT}>
+          <ActorFace type="employee" id={chat.employee_id} name={chat.employee_name} size={LIST_ROW_AVATAR_SIZE} />
+          {typing && !waiting && <span className={LIST_ROW_WORKING_RING} role="img" aria-label={t('list.typing')} data-chat-typing />}
+        </span>
         {stopping ? (
           <ConfirmRow
             data-chat-stop-confirm
@@ -115,11 +126,6 @@ export function ChatHistoryMenu({
               {waiting ? (
                 <span className="inline-flex size-4 items-center justify-center" role="img" aria-label={t('list.awaiting')} data-chat-history-awaiting>
                   <span className="size-2 rounded-full bg-[var(--card-status-awaiting)]" aria-hidden />
-                </span>
-              ) : typing ? (
-                <span className="flex items-center gap-1 text-[var(--text-tertiary)]" data-chat-typing>
-                  <Spinner size={11} />
-                  {t('list.typing')}
                 </span>
               ) : failed ? (
                 <span className="inline-flex size-4 items-center justify-center" role="img" aria-label={t('list.failed')} data-chat-history-failed>
@@ -177,7 +183,7 @@ export function ChatHistoryMenu({
             <span className="min-w-0 truncate" title={title} data-chat-title>
               {title}
             </span>
-            {activeId && running.has(activeId) && <Spinner size={11} />}
+            {activeId && running.has(activeId) && <span className={LIST_ROW_WORKING_RING_INLINE} aria-hidden />}
             <ChevronDown size={13} className="shrink-0 text-[var(--text-tertiary)]" />
           </button>
         </PopoverTrigger>
@@ -191,7 +197,7 @@ export function ChatHistoryMenu({
           title={t('dock.othersRunning', { count: othersRunning })}
           data-chat-history-others-running
         >
-          <Spinner size={10} />
+          <span className={LIST_ROW_WORKING_RING_INLINE} aria-hidden />
           {othersRunning}
         </span>
       )}
