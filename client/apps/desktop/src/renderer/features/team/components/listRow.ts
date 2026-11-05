@@ -18,6 +18,10 @@ export const LIST_ROW_TITLE = 'text-sm';
 /** 第二行、时间等次要文字字号 */
 export const LIST_ROW_META = 'text-12';
 
+/** 行尾「…」菜单按钮：24px 方块，平时透明，悬停或键盘聚焦或菜单打开时淡入 */
+export const LIST_ROW_MENU_TRIGGER =
+  'flex h-6 w-6 shrink-0 items-center justify-center self-start rounded text-muted-foreground opacity-0 hover:bg-[var(--surface-hover)] hover:text-foreground focus:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100';
+
 /** 行头像尺寸：两行式行统一用 lg */
 export const LIST_ROW_AVATAR_SIZE = 'lg' as const;
 

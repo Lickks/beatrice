@@ -3,7 +3,15 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { LIST_ROW_AVATAR_SIZE, LIST_ROW_BASE, LIST_ROW_META, LIST_ROW_TITLE, LIST_ROW_TWO_LINE, listRowState } from '../components/listRow';
+import {
+  LIST_ROW_AVATAR_SIZE,
+  LIST_ROW_BASE,
+  LIST_ROW_META,
+  LIST_ROW_MENU_TRIGGER,
+  LIST_ROW_TITLE,
+  LIST_ROW_TWO_LINE,
+  listRowState,
+} from '../components/listRow';
 
 const TEAM_DIR = fileURLToPath(new URL('..', import.meta.url));
 
@@ -40,6 +48,16 @@ describe('列表行规格', () => {
     const src = read(rel);
     expect(src).toContain("components/listRow'");
     expect(src).toContain('LIST_ROW_TWO_LINE');
+  });
+
+  it('行尾「…」按钮：24px 方块，平时透明，悬停时淡入', () => {
+    expect(LIST_ROW_MENU_TRIGGER).toContain('h-6 w-6');
+    expect(LIST_ROW_MENU_TRIGGER).toContain('opacity-0');
+    expect(LIST_ROW_MENU_TRIGGER).toContain('group-hover:opacity-100');
+  });
+
+  it.each(['pages/InboxPage.tsx', 'chat/ChatThreadList.tsx'])('%s 的行尾「…」按钮引用共享样式', (rel) => {
+    expect(read(rel)).toContain('LIST_ROW_MENU_TRIGGER');
   });
 
   it.each([...TWO_LINE_ROWS, ...SHELL_ROWS])('%s 引用共享规格，不手写行外壳', (rel) => {

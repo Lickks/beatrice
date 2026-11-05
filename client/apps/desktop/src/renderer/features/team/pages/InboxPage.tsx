@@ -82,7 +82,7 @@ import type { StatusCategory } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { useListColumnWidth } from '../useListColumnWidth';
 import { useTeamShortcut } from '../useTeamShortcut';
-import { LIST_ROW_AVATAR_SIZE, LIST_ROW_BASE, LIST_ROW_TITLE, LIST_ROW_TWO_LINE, listRowState } from '../components/listRow';
+import { LIST_ROW_AVATAR_SIZE, LIST_ROW_BASE, LIST_ROW_MENU_TRIGGER, LIST_ROW_TITLE, LIST_ROW_TWO_LINE, listRowState } from '../components/listRow';
 
 type T = (key: string, opts?: Record<string, unknown>) => string;
 /** 状态 key → 状态库里的显示名（和任务详情、我的任务同一个叫法） */
@@ -296,7 +296,7 @@ function InboxRow({
                   type="button"
                   aria-label={t('list.actions_aria')}
                   onClick={(e) => e.stopPropagation()}
-                  className="hidden rounded p-0.5 text-muted-foreground hover:bg-[var(--surface-hover)] hover:text-foreground group-focus-within:inline-flex group-hover:inline-flex data-[state=open]:inline-flex"
+                  className={LIST_ROW_MENU_TRIGGER}
                 >
                   <MoreHorizontal size={14} />
                 </button>

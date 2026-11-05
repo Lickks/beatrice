@@ -42,7 +42,7 @@ import { ChatActionsMenu, RenameInput } from './ChatMenu';
 import { chatApi, formatChatTime, groupChats, MAX_PINNED_EMPLOYEES, toPreview, type ChatPinnedEmployee, type TeamChat } from './model';
 import { usableEmployees } from './useChatData';
 import { TeamTip } from '../components/TeamTip';
-import { LIST_ROW_AVATAR_SIZE, LIST_ROW_BASE, LIST_ROW_TWO_LINE, listRowState } from '../components/listRow';
+import { LIST_ROW_AVATAR_SIZE, LIST_ROW_BASE, LIST_ROW_MENU_TRIGGER, LIST_ROW_TWO_LINE, listRowState } from '../components/listRow';
 
 /** 行内确认条（照 Multica ConfirmRow）：替换预览那一行，不遮挡别的行；停止和删除共用 */
 export function ConfirmRow({
@@ -505,7 +505,7 @@ export function ChatThreadList({
             <button
               type="button"
               aria-label={t('list.menu', { title })}
-              className="flex h-6 w-6 shrink-0 items-center justify-center self-start rounded opacity-0 hover:bg-[var(--surface-hover)] focus:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100"
+              className={LIST_ROW_MENU_TRIGGER}
               onClick={(e) => e.stopPropagation()}
             >
               <MoreHorizontal size={14} />
