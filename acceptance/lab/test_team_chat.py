@@ -336,3 +336,24 @@ def test_removed_member_gets_no_chat_events_of_that_space(cp: Cp, me: Node, tmp_
             late = [e["type"] for e in tap.settle(2.0)[before:] if e["type"].startswith("chat:")]
             assert not late, f"被移出空间后仍收到这个空间的对话事件: {late}"
         assert must(team("GET", f"/employees/{emp['id']}", me), "读员工")["archived_at"], "移出成员后他的员工没归档"
+
+
+@pytest.mark.case("W-1056")
+def test_renaming_a_chat_does_not_move_it_in_the_list(cp: Cp, me: Node) -> None:
+    """改名 / AI 起名不刷新对话的排序时间：列表按最近活动排，改名不能把它顶到最上面（照 Solo：标题是只改设置的字段）。"""
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space")
+        older = new_chat(me, sid, emp, title="acc-旧对话")
+        time.sleep(1.1)
+        newer = new_chat(me, sid, emp, title="acc-新对话")
+
+        def order() -> list[str]:
+            return [c["id"] for c in must(team("GET", f"/spaces/{sid}/chats", me), "列对话")]
+
+        assert order() == [newer["id"], older["id"]]
+        before = must(team("GET", f"/chats/{older['id']}", me), "读对话")["updated_at"]
+        time.sleep(1.1)
+        renamed = must(team("PATCH", f"/chats/{older['id']}", me, {"title": "acc-改名后"}), "改名")
+        assert renamed["title"] == "acc-改名后"
+        assert renamed["updated_at"] == before, "改名不该刷新排序时间"
+        assert order() == [newer["id"], older["id"]], "改名把对话顶到了列表最上面"

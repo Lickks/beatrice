@@ -528,8 +528,7 @@ class ChatService:
             chat = session.get(tm.TeamChat, chat_id)
             if chat is None or chat.title != expected_title:
                 return False
-            chat.title = title
-            _touch(chat)
+            chat.title = title  # 起名不刷新排序时间（照 Solo 的 bumpUpdatedAt: false）
             _publish_chat(session, chat, "chat:session_updated")
         return True
 
@@ -1024,11 +1023,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             raise TeamError("exactly one of title or project_id is required", "team_invalid")
         with ctx.session() as session:
             chat = own_chat(session, chat_id, user["id"])
+            # 改标题只改设置，不刷新排序时间（照 Solo：title 属于只改设置的字段，改名不把对话顶到最上面）；
+            # 移到别的项目算活动，照常刷新。
             if "title" in body:
                 chat.title = _str(body["title"], "title", TITLE_MAX, required=True)
             else:
                 chat.project_id = _project_id(session, chat.space_id, body["project_id"])
-            _touch(chat)
+                _touch(chat)
             _publish_chat(session, chat, "chat:session_updated")
             return ok(chat_view(session, chat))
 

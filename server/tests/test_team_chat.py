@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 
 from awb_cp.team import models as tm
@@ -838,3 +839,33 @@ def test_a_failed_first_title_keeps_the_placeholder_and_is_not_retried() -> None
     assert api(h, "GET", f"/v1/chats/{chat['id']}", x.alice)["title"] == "登录老是失败"
     prompts = [c[2]["prompt"] for c in h.node_calls if c[1] == "team_oneshot" and "conversation" not in c[2]["prompt"]]
     assert len(prompts) == 1
+
+
+def test_renaming_or_ai_titling_does_not_move_the_chat_in_the_list() -> None:
+    """列表按最近活动排（updated_at）：改名、AI 起名写回标题都不刷新排序时间，照 Solo（标题是只改设置的字段）。"""
+    h = TeamHarness(node_handler=lambda node_id, method, params: {"text": "修复 登录 问题"})
+    x = setup(h)
+    older = new_chat(h, x, title="旧对话")
+    time.sleep(0.01)
+    newer = new_chat(h, x, title="新对话")
+
+    def order() -> list[str]:
+        return [c["id"] for c in api(h, "GET", "/v1/spaces/tsp/chats", x.alice)]
+
+    assert order() == [newer["id"], older["id"]]
+    before = api(h, "GET", f"/v1/chats/{older['id']}", x.alice)["updated_at"]
+    time.sleep(0.01)
+    renamed = api(h, "PATCH", f"/v1/chats/{older['id']}", x.alice, {"title": "改名后"})
+    assert renamed["title"] == "改名后"
+    assert renamed["updated_at"] == before, "改名不该刷新排序时间"
+    assert order() == [newer["id"], older["id"]], "改名把对话顶到了列表最上面"
+
+    # AI 起名写回标题也不刷新：另开一条没改过名的对话发消息（发送本身算活动），等起名线程写完，排序时间仍是发送那一刻的
+    fresh = new_chat(h, x)
+    api(h, "POST", f"/v1/chats/{fresh['id']}/messages", x.alice, {"content": "登录老是失败"})
+    sent_at = api(h, "GET", f"/v1/chats/{fresh['id']}", x.alice)["updated_at"]
+    for t in __import__("threading").enumerate():
+        if t.name == "team-chat-title":
+            t.join(5)
+    assert api(h, "GET", f"/v1/chats/{fresh['id']}", x.alice)["title"] == "修复 登录 问题"
+    assert api(h, "GET", f"/v1/chats/{fresh['id']}", x.alice)["updated_at"] == sent_at, "AI 起名写回不该刷新排序时间"
