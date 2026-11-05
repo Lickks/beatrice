@@ -510,7 +510,8 @@ export function CommentComposer({
         onChange={(md) => {
           latestMd.current = md;
           setMarkdown(md);
-          setOutcomes(null);
+          // 发送后清空 / 失焦也会回调一次空内容，那时要留着刚发出去的触发结果；重新打字才收起
+          if (md) setOutcomes(null);
           // 卸载时补发的最后一次变更也要进草稿（上面的 effect 此时已不在了）
           commentDrafts.setContent(draftKey, editing && md === editing.content ? '' : md);
         }}
