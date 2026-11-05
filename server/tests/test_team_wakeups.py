@@ -658,3 +658,27 @@ def test_other_issue_blocked_condition_matches_only_blocked() -> None:
     e.tick()
     (run,) = e.runs(i, trigger_source="wakeup")
     assert '"status":"blocked"' in run.handoff_note
+
+
+def test_newly_met_counts_linked_pr_keys() -> None:
+    """照 Multica #9406：普通条件指纹变了才算新的；linked-PR 条件按 key 出现次数算，一个 PR 离开满足集合不算新的，
+    同编号不同仓库的 PR（merged 键只有编号）第二个满足时仍算新的。"""
+    from awb_cp.team.wakeups import _newly_met
+
+    assert _newly_met("", "status:done") and not _newly_met("status:done", "status:done")
+    assert _newly_met("", "pr:5") and not _newly_met("pr:5", "pr:5")
+    assert _newly_met("pr:5", "pr:5,5")  # 另一个仓库的同号 PR 也满足
+    assert not _newly_met("pr:5,5", "pr:5")  # 其中一个离开了
+    assert _newly_met("pr:tpr_a@h:conflicting", "pr:tpr_a@h:conflicting,tpr_b@h:conflicting")
+    assert not _newly_met("pr:tpr_a@h:conflicting,tpr_b@h:conflicting", "pr:tpr_b@h:conflicting")
+
+
+def test_until_pr_conflicts_tool_maps_to_condition() -> None:
+    e = Env()
+    i = e.issue()["id"]
+    token, _ = e.run_token(i)
+    r = e.tool(token, "issue_wakeup_create", {"issue_id": i, "until_pr": "conflicts", "instruction": "fix conflicts"})
+    assert r.status_code == 200, r.text
+    assert r.json()["result"]["condition"] == {"type": "pull_request", "event": "conflicts"}
+    assert e.tool(token, "issue_wakeup_create", {"issue_id": i, "until_pr": "stale", "instruction": "x"}).status_code == 400
+

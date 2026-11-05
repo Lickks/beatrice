@@ -5,6 +5,7 @@ webhook 请求体取自 GitLab 官方文档的 Merge request / Pipeline 事件�
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import pytest
@@ -12,7 +13,7 @@ from sqlalchemy import select
 
 from awb_cp.team import models as tm
 from awb_cp.team import vcs
-from awb_cp.team.core import RunIdentity
+from awb_cp.team.core import RunIdentity, iso
 from team_harness import TeamHarness
 
 
@@ -98,6 +99,11 @@ def env(monkeypatch: pytest.MonkeyPatch) -> Env:
     e = Env(monkeypatch)
     yield e
     e.h.close()
+
+
+@pytest.fixture
+def gitlab(monkeypatch: pytest.MonkeyPatch) -> "FakeGitLab":
+    return FakeGitLab(monkeypatch)
 
 
 def test_connection_create_list_rotate_delete(env: Env) -> None:
@@ -309,3 +315,213 @@ def test_auto_complete_failure_is_best_effort(env: Env, monkeypatch: pytest.Monk
     with env.h.ctx.session() as s:
         assert "pr_auto_completed" not in {a.action for a in s.scalars(
             select(tm.TeamActivity).where(tm.TeamActivity.issue_id == issue["id"]))}
+
+
+# ---------------------------------------------------------------------------
+# 合并冲突结论（唤醒条件 pull_request event=conflicts）
+# ---------------------------------------------------------------------------
+
+S1, S2 = "1" * 40, "2" * 40
+
+
+class FakeGitLab:
+    """假 GitLab 的 MR 详情：按 iid 应答（answers），记下查过哪些 MR；failing 里的 iid 应答 500。"""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.answers: dict[int, dict[str, Any]] = {}
+        self.failing: set[int] = set()
+        self.calls: list[int] = []
+        monkeypatch.setattr(vcs, "gitlab_request", self.request)
+        # 测试里后台线程改成同步跑，断言时不用等
+        monkeypatch.setattr(vcs, "run_in_background", lambda fn, *args: fn(*args))
+
+    def request(self, instance_url: str, token: str, method: str, path: str, body: Any = None) -> Any:
+        assert method == "GET" and "/merge_requests/" in path, path
+        iid = int(path.rsplit("/", 1)[1])
+        self.calls.append(iid)
+        if iid in self.failing:
+            raise vcs.GitLabHTTPError("GitLab returned HTTP 500", 500)
+        return self.answers[iid]
+
+
+def conflict_answer(sha: str, *, conflicts: bool = True, status: str = "") -> dict[str, Any]:
+    return {"iid": 0, "sha": sha, "has_conflicts": conflicts,
+            "detailed_merge_status": status or ("conflict" if conflicts else "mergeable")}
+
+
+def employee(env: Env) -> str:
+    ai = env.h.store.create_user(username=f"emp_{uuid.uuid4().hex[:8]}", password="x", kind="ai")
+    env.h.store.assign_user(ai["id"], env.h.default_node["id"])
+    with env.h.ctx.session() as s:
+        s.add(tm.TeamEmployee(model="m", user_id=ai["id"], space_id=env.space, owner_id=env.alice["id"], name="Bot",
+                              avatar="", engine="claude", access="space", access_members_json=[], starters_json=[],
+                              custom_env_json={}, mcp_config_json={}, created_at=iso(), updated_at=iso()))
+    return ai["id"]
+
+
+def watch(env: Env, issue_id: str, mode: str = "once") -> str:
+    """任务上登记一条「关联 PR 有合并冲突」唤醒（走真实的登记接口），返回唤醒 id。"""
+    wakeup = env.call("POST", f"/issues/{issue_id}/wakeups", json={
+        "employee_id": employee(env), "instruction": "fix the conflict", "mode": mode,
+        "condition": {"type": "pull_request", "event": "conflicts"}})
+    return wakeup["id"]
+
+
+def recheck(env: Env, iid: int) -> None:
+    """把这个 MR 立刻重查一次（webhook 刚查过的，定时扫描会跳过）。"""
+    vcs.refresh_conflict(env.h.ctx, pr_row(env, iid).id)
+
+
+def pr_row(env: Env, iid: int) -> tm.TeamPullRequest:
+    with env.h.ctx.session() as s:
+        row = s.scalar(select(tm.TeamPullRequest).where(tm.TeamPullRequest.number == iid))
+        s.expunge(row)
+        return row
+
+
+def poll(env: Env, wakeup_id: str) -> None:
+    """让条件规则到点，跑一轮调度（条件规则平时每 30 秒评估一次）。"""
+    with env.h.ctx.session() as s:
+        s.get(tm.TeamWakeup, wakeup_id).next_fire_at = iso()
+    env.h.ctx.services["wakeups"].tick()
+
+
+def wakeup_runs(env: Env, issue_id: str) -> list[tm.TeamRun]:
+    with env.h.ctx.session() as s:
+        rows = list(s.scalars(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue_id,
+                                                       tm.TeamRun.trigger_source == "wakeup")))
+        s.expunge_all()
+        return rows
+
+
+def test_conflict_verdict_comes_from_the_webhook_refresh_and_wakes_once(env: Env, gitlab: FakeGitLab) -> None:
+    issue = env.issue()
+    wakeup = watch(env, issue["id"])
+    gitlab.answers[21] = conflict_answer(S1)
+    env.mr(iid=21, title=f"ACM-{issue['number']} conflicting", sha=S1)
+    # 盯着的 MR 收到 webhook：提交后补查一次，结论写在查到的提交上
+    assert gitlab.calls == [21]
+    pr = pr_row(env, 21)
+    assert pr.conflicted and pr.conflict_sha == S1 and pr.conflict_checked_at
+    poll(env, wakeup)
+    (run,) = wakeup_runs(env, issue["id"])
+    assert run.trigger_source == "wakeup"
+    # 同一次冲突，之后的调度和 webhook 都不再唤醒
+    poll(env, wakeup)
+    env.mr(iid=21, title=f"ACM-{issue['number']} conflicting", sha=S1, updated_at="2026-01-01 10:05:00 UTC")
+    poll(env, wakeup)
+    assert len(wakeup_runs(env, issue["id"])) == 1
+
+
+def test_pending_gitlab_check_keeps_verdict_and_old_head_does_not_count(env: Env, gitlab: FakeGitLab) -> None:
+    issue = env.issue()
+    wakeup = watch(env, issue["id"])
+    gitlab.answers[22] = conflict_answer(S1)
+    env.mr(iid=22, title=f"ACM-{issue['number']} conflicting", sha=S1)
+    assert pr_row(env, 22).conflict_sha == S1
+    # 推了新提交，GitLab 还在算：沿用 S1 上的结论，但 S1 不是当前提交，不算
+    gitlab.answers[22] = conflict_answer(S2, conflicts=False, status="checking")
+    env.mr(iid=22, title=f"ACM-{issue['number']} conflicting", sha=S2, updated_at="2026-01-01 10:01:00 UTC")
+    pr = pr_row(env, 22)
+    assert pr.head_sha == S2 and pr.conflicted and pr.conflict_sha == S1
+    poll(env, wakeup)
+    assert wakeup_runs(env, issue["id"]) == []
+    with env.h.ctx.session() as s:
+        assert "Condition pending" in s.get(tm.TeamWakeup, wakeup).last_error
+    # 当前提交查出没有冲突：结论改写到 S2，不唤醒
+    gitlab.answers[22] = conflict_answer(S2, conflicts=False)
+    recheck(env, 22)
+    assert pr_row(env, 22).conflicted is False and pr_row(env, 22).conflict_sha == S2
+    poll(env, wakeup)
+    assert wakeup_runs(env, issue["id"]) == []
+    # 当前提交有冲突：唤醒
+    gitlab.answers[22] = conflict_answer(S2)
+    recheck(env, 22)
+    poll(env, wakeup)
+    assert len(wakeup_runs(env, issue["id"])) == 1
+
+
+def test_sweep_checks_only_watched_open_mrs_oldest_first(env: Env, gitlab: FakeGitLab, monkeypatch: pytest.MonkeyPatch) -> None:
+    watched, other = env.issue(), env.issue()
+    # 先建 MR（还没有规则盯着，webhook 不查）
+    for iid in (31, 34):
+        env.mr(iid=iid, title=f"ACM-{watched['number']} watched {iid}", sha=S1)
+    env.mr(iid=35, title=f"ACM-{other['number']} not watched", sha=S1)
+    env.mr(iid=36, title=f"ACM-{watched['number']} merged", sha=S1, state="merged")
+    watch(env, watched["id"])
+    monkeypatch.setattr(vcs, "CONFLICT_BATCH", 1)
+    gitlab.answers.update({iid: conflict_answer(S1) for iid in (31, 34, 35, 36)})
+    assert vcs.sweep_conflicts(env.h.ctx) == 1
+    assert vcs.sweep_conflicts(env.h.ctx) == 1
+    # 两个盯着的 MR 轮流查到，没有漏掉的；没盯着的、已合并的不查
+    assert sorted(gitlab.calls) == [31, 34]
+    # 刚查过的不再查
+    assert vcs.sweep_conflicts(env.h.ctx) == 0
+    # 超过 5 分钟没查的再查
+    with env.h.ctx.session() as s:
+        for row in s.scalars(select(tm.TeamPullRequest)):
+            row.conflict_checked_at = "2020-01-01T00:00:00Z"
+    gitlab.calls.clear()
+    monkeypatch.setattr(vcs, "CONFLICT_BATCH", 20)
+    assert vcs.sweep_conflicts(env.h.ctx) == 2
+    assert sorted(gitlab.calls) == [31, 34]
+
+
+def test_failed_check_only_moves_checked_at(env: Env, gitlab: FakeGitLab) -> None:
+    issue = env.issue()
+    env.mr(iid=41, title=f"ACM-{issue['number']} flaky", sha=S1)
+    watch(env, issue["id"])
+    gitlab.failing.add(41)
+    assert vcs.sweep_conflicts(env.h.ctx) == 1  # 失败不抛出，这一轮照常结束
+    pr = pr_row(env, 41)
+    assert pr.conflicted is False and pr.conflict_sha is None and pr.conflict_checked_at
+
+
+def test_webhook_refreshes_only_a_watched_open_mr(env: Env, gitlab: FakeGitLab) -> None:
+    issue = env.issue()
+    gitlab.answers[51] = conflict_answer(S1)
+    env.mr(iid=51, title=f"ACM-{issue['number']} not yet watched", sha=S1)
+    assert gitlab.calls == []
+    watch(env, issue["id"])
+    env.mr(iid=51, title=f"ACM-{issue['number']} watched", sha=S1, updated_at="2026-01-01 10:02:00 UTC")
+    assert gitlab.calls == [51]
+    # 已合并的不查：合并后的冲突没有意义
+    env.mr(iid=51, title=f"ACM-{issue['number']} merged", sha=S1, state="merged", updated_at="2026-01-01 10:03:00 UTC")
+    assert gitlab.calls == [51]
+
+
+def test_conflicts_event_is_accepted_and_others_rejected(env: Env) -> None:
+    issue = env.issue()
+    assert watch(env, issue["id"])
+    bad = env.raw("POST", f"/issues/{issue['id']}/wakeups", json={
+        "employee_id": employee(env), "instruction": "x", "condition": {"type": "pull_request", "event": "stale"}})
+    assert bad.status_code == 400 and bad.json()["code"] == "team_wakeup_invalid"
+
+
+def finish_runs(env: Env, issue_id: str) -> None:
+    with env.h.ctx.session() as s:
+        for run in wakeup_runs(env, issue_id):
+            s.get(tm.TeamRun, run.id).status = "completed"
+
+
+def test_linked_pr_keys_wake_once_per_new_conflict(env: Env, gitlab: FakeGitLab) -> None:
+    issue = env.issue()
+    wakeup = watch(env, issue["id"], mode="continuous")
+    gitlab.answers.update({61: conflict_answer(S1), 62: conflict_answer(S1)})
+    env.mr(iid=61, title=f"ACM-{issue['number']} first", sha=S1)
+    env.mr(iid=62, title=f"ACM-{issue['number']} second", sha=S1)
+    poll(env, wakeup)
+    assert len(wakeup_runs(env, issue["id"])) == 1
+    finish_runs(env, issue["id"])
+    poll(env, wakeup)
+    assert len(wakeup_runs(env, issue["id"])) == 1
+    # 62 解决了冲突，61 还在：离开满足集合不再为 61 唤醒（旧的指纹比较会在这里多起一次）
+    gitlab.answers[62] = conflict_answer(S1, conflicts=False)
+    recheck(env, 62)
+    poll(env, wakeup)
+    assert len(wakeup_runs(env, issue["id"])) == 1
+    # 62 又冲突了：是新的 key，唤醒
+    gitlab.answers[62] = conflict_answer(S1)
+    recheck(env, 62)
+    poll(env, wakeup)
+    assert len(wakeup_runs(env, issue["id"])) == 2

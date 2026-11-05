@@ -16,6 +16,8 @@ Webhook（公开入口，``X-Gitlab-Token`` 鉴权）：``POST /team/hooks/vcs/{
   close/fix/resolve 的编号自动关联（只认本空间前缀；移除过的不再关联；MR 合并 / 关闭后不再删自动关联）
   → 转为 merged 时对全部关联任务判一次「合并后改状态」
 - ``Pipeline Hook``：更新对应 MR 的 CI（success/skipped → passed，failed/canceled → failed，其余 pending）
+- 合并冲突：被「有合并冲突」唤醒规则盯着的开着的 MR 由后台每 10 分钟查一轮 GitLab（``merge_requests/<iid>``），
+  收到它的 MR webhook 时提交后补查一次；结论记在 ``conflicted`` / ``conflict_sha``（见下面「合并冲突结论」一节）
 
 任务（成员）：
 
@@ -36,15 +38,16 @@ import hmac
 import json
 import logging
 import re
+import threading
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
-from typing import Any
-from urllib.parse import urlparse
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
+from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import delete, select
+from sqlalchemy import delete, event, select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
@@ -60,6 +63,7 @@ from awb_cp.team.core import (
     iso,
     new_id,
     new_token,
+    now_dt,
     ok,
     publish,
     record_activity,
@@ -550,6 +554,8 @@ def mirror_merge_request(session: Session, ctx: TeamContext, conn: tm.TeamVcsCon
             tm.TeamIssuePullRequest.pull_request_id == pr.id, tm.TeamIssuePullRequest.excluded.is_(False)))}
     for issue_id in sorted(touched):
         maybe_auto_complete(session, ctx, issue_id)
+    if state in OPEN_STATES and watched_pull_requests(session, pr.id):
+        _refresh_after_commit(session, ctx, pr.id)
     publish(session, "pull_request:updated",
             {"pull_request": pr_view(pr), "linked_issue_ids": sorted(set(linked) | touched)}, space_id=conn.space_id)
 
@@ -611,6 +617,125 @@ def handle_webhook(ctx: TeamContext, connection_id: str, token: str, event: str,
         elif event == "Pipeline Hook":
             mirror_pipeline(session, conn, payload)
         # 其它事件照收，免得 GitLab 把 hook 标成失败
+
+
+# ---------------------------------------------------------------------------
+# 合并冲突结论（唤醒条件 pull_request event=conflicts 用）
+# ---------------------------------------------------------------------------
+# GitLab 合并 / 推送目标分支时不给 MR 发事件，所以冲突不靠 webhook 判断，而是定时查 MR 详情（照 Multica
+# ghsnapshot 的 conflict-watch 扫描）。只查被规则盯着的：关联的任务上有启用中的 pull_request + conflicts 规则。
+
+CONFLICT_SWEEP_SEC = 600.0
+#: 查过的结论超过这么久就再查（推了新提交、目标分支前进都会变）
+CONFLICT_STALE_SEC = 300
+#: 一轮最多查这么多个 MR（每个都是一次 GitLab 请求）
+CONFLICT_BATCH = 20
+#: GitLab 还在算合并状态：这时的 has_conflicts 不作数，沿用上次结论
+CONFLICT_CHECKING = ("checking", "unchecked", "preparing")
+_sweep_running = threading.Lock()
+
+
+def run_in_background(fn: Callable[..., None], *args: Any) -> None:
+    """另起线程跑（测试里替换成同步调用）。HTTP 不能在 webhook 事务或后台任务线程里做。"""
+    threading.Thread(target=fn, args=args, name="team-vcs-conflicts", daemon=True).start()
+
+
+def conflict_watching_issue_ids(session: Session) -> list[str]:
+    """盯着合并冲突的任务：上面有启用中的 pull_request + event=conflicts 唤醒规则。"""
+    # ponytail: 启用规则上万时改成在 JSON 列上建索引再查；现在每轮 / 每次 MR webhook 扫一遍（wakeups.tick 同样）
+    rows = session.execute(select(tm.TeamWakeup.issue_id, tm.TeamWakeup.condition_json).where(
+        tm.TeamWakeup.enabled.is_(True), tm.TeamWakeup.condition_json.is_not(None)))
+    return list({issue_id for issue_id, cond in rows
+                 if isinstance(cond, dict) and cond.get("type") == "pull_request" and cond.get("event") == "conflicts"})
+
+
+def watched_pull_requests(session: Session, pull_request_id: str | None = None) -> list[tm.TeamPullRequest]:
+    """被冲突规则盯着的开着的 MR；给了 pull_request_id 就只看这一个。"""
+    issues = conflict_watching_issue_ids(session)
+    if not issues:
+        return []
+    linked = select(tm.TeamIssuePullRequest.pull_request_id).where(
+        tm.TeamIssuePullRequest.issue_id.in_(issues), tm.TeamIssuePullRequest.excluded.is_(False))
+    query = select(tm.TeamPullRequest).where(tm.TeamPullRequest.id.in_(linked),
+                                             tm.TeamPullRequest.state.in_(OPEN_STATES))
+    if pull_request_id is not None:
+        query = query.where(tm.TeamPullRequest.id == pull_request_id)
+    return list(session.scalars(query))
+
+
+def conflict_verdict(data: Any) -> tuple[bool, str] | None:
+    """GitLab 的 MR 详情 → (有没有冲突, 查的是哪个提交)；还在算或数据不全给 None，沿用上次结论。"""
+    if not isinstance(data, dict) or str(data.get("detailed_merge_status") or "") in CONFLICT_CHECKING:
+        return None
+    sha = str(data.get("sha") or "")
+    if not sha:
+        return None
+    return bool(data.get("has_conflicts")), sha[:64]
+
+
+def refresh_conflict(ctx: TeamContext, pr_id: str) -> None:
+    """查一个 MR 的冲突结论。先读连接与 MR、关事务，再调 GitLab，最后开短事务写回。查失败只记日志，仍记查过的时间。"""
+    with ctx.session() as session:
+        pr = session.get(tm.TeamPullRequest, pr_id)
+        conn = session.get(tm.TeamVcsConnection, pr.connection_id) if pr is not None else None
+        if pr is None or conn is None:
+            return
+        instance, token, repo, number = conn.instance_url, conn.access_token, pr.repo, pr.number
+    data: Any = None
+    try:
+        data = gitlab_request(instance, token, "GET", f"/projects/{quote(repo, safe='')}/merge_requests/{number}")
+    except Exception:  # noqa: BLE001 - 一个 MR 查不到不能拖垮这一轮
+        log.warning("vcs: conflict check of !%s in %s failed", number, repo, exc_info=True)
+    verdict = conflict_verdict(data)
+    with ctx.session() as session:
+        pr = session.get(tm.TeamPullRequest, pr_id)
+        if pr is None:
+            return
+        pr.conflict_checked_at = iso()
+        if verdict is not None:
+            pr.conflicted, pr.conflict_sha = verdict
+
+
+def _refresh_guarded(ctx: TeamContext, pr_id: str) -> None:
+    try:
+        refresh_conflict(ctx, pr_id)
+    except Exception:  # noqa: BLE001
+        log.exception("vcs: conflict refresh of %s crashed", pr_id)
+
+
+def sweep_conflicts(ctx: TeamContext) -> int:
+    """扫一轮：被盯着、没查过或上次查超过 5 分钟的，没查过的先、再按上次查的时间从早到晚，最多 CONFLICT_BATCH 个。"""
+    stale = iso(now_dt() - timedelta(seconds=CONFLICT_STALE_SEC))
+    with ctx.session() as session:
+        due = [pr for pr in watched_pull_requests(session)
+               if not pr.conflict_checked_at or pr.conflict_checked_at < stale]
+        # ISO 文本同格式，字符串序就是时间序
+        due.sort(key=lambda pr: (pr.conflict_checked_at is not None, pr.conflict_checked_at or ""))
+        ids = [pr.id for pr in due[:CONFLICT_BATCH]]
+    for pr_id in ids:
+        refresh_conflict(ctx, pr_id)
+    return len(ids)
+
+
+def start_conflict_sweep(ctx: TeamContext) -> None:
+    """后台任务（每 10 分钟）：另起线程跑一轮，不占 team-jobs 线程；上一轮还没跑完就跳过这一次。"""
+    if not _sweep_running.acquire(blocking=False):
+        return
+
+    def run() -> None:
+        try:
+            sweep_conflicts(ctx)
+        except Exception:  # noqa: BLE001
+            log.exception("vcs: conflict sweep crashed")
+        finally:
+            _sweep_running.release()
+
+    run_in_background(run)
+
+
+def _refresh_after_commit(session: Session, ctx: TeamContext, pr_id: str) -> None:
+    """webhook 事务提交后补查这个 MR 一次（不在事务里做 HTTP）。"""
+    event.listen(session, "after_commit", lambda _s: run_in_background(_refresh_guarded, ctx, pr_id), once=True)
 
 
 # ---------------------------------------------------------------------------
@@ -684,6 +809,7 @@ def _drop_connection(session: Session, connection_id: str) -> None:
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
     current_user = user_dependency(ctx)
+    ctx.jobs.add("team-vcs-conflicts", CONFLICT_SWEEP_SEC, lambda: start_conflict_sweep(ctx))
 
     def base(request: Request) -> str:
         return str(request.base_url)

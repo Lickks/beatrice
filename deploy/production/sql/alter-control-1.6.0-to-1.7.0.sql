@@ -16,6 +16,7 @@
 --     team_template_installs 删掉 engine / model    改成每名数字员工各选引擎和模型，这两列不再写入
 --     team_chat_messages 新增 failure_dismissed_at  用户忽略这条失败回复的时间；存量为空（未忽略）
 --     team_workflows 新增 owner_id                   工作流的 owner（建它的成员）；存量命名工作流回填为所在空间最早的 owner / admin，Default 为空
+--     team_pull_requests 新增 conflicted / conflict_sha / conflict_checked_at  MR 合并冲突结论（唤醒条件「有合并冲突」用）；存量为未冲突、无结论，下一轮扫描补上
 --   加列带默认值或可空，不改存量数据；删掉的两列只记了当时安装用的引擎和模型，没有别处在读。
 --
 -- 说明
@@ -32,6 +33,9 @@
 --   SELECT COUNT(*) FROM information_schema.COLUMNS
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_template_installs'
 --      AND COLUMN_NAME IN ('engine', 'model');                                -- 应为 0
+--   SELECT COUNT(*) FROM information_schema.COLUMNS
+--    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_pull_requests'
+--      AND COLUMN_NAME IN ('conflicted', 'conflict_sha', 'conflict_checked_at'); -- 应为 3
 
 SET @db := DATABASE();
 
@@ -111,6 +115,30 @@ SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_workflows' AND COLUMN_NAME = 'owner_id') = 0,
     'ALTER TABLE team_workflows ADD COLUMN owner_id VARCHAR(64) NULL AFTER is_default',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = 'conflicted') = 0,
+    'ALTER TABLE team_pull_requests ADD COLUMN conflicted BOOL NOT NULL DEFAULT 0 AFTER ci_updated_at',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = 'conflict_sha') = 0,
+    'ALTER TABLE team_pull_requests ADD COLUMN conflict_sha VARCHAR(64) NULL AFTER conflicted',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = 'conflict_checked_at') = 0,
+    'ALTER TABLE team_pull_requests ADD COLUMN conflict_checked_at VARCHAR(40) NULL AFTER conflict_sha',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

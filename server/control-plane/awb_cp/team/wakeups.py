@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -63,6 +64,7 @@ from awb_cp.team.core import (
 )
 from awb_cp.team.statuses import BUILTIN_CATEGORY, effective_status
 from awb_cp.team.squads import leader_squad_for_issue
+from awb_cp.team.vcs import OPEN_STATES
 
 log = logging.getLogger("awb.cp.team.wakeups")
 
@@ -113,6 +115,21 @@ PR_NOT_LINKED = ("No pull request is linked to this issue; link the PR to this i
                  "included), or wait for the linking webhook")
 PR_SNAPSHOT_PENDING = ("PR check snapshot is not available yet; inspect this issue's pull requests and ask the server "
                        "administrator to check the GitLab integration if it persists")
+
+
+def _pr_key_counts(fingerprint: str) -> Counter[str]:
+    """linked-PR 指纹里每个 key 出现几次。checks / merged 的 key 只带 PR 编号，不同仓库的同号 PR 会撞 key，所以要计数。"""
+    rest = fingerprint[3:] if fingerprint.startswith("pr:") else ""
+    return Counter(key for key in rest.split(",") if key)
+
+
+def _newly_met(previous: str, current: str) -> bool:
+    """这次满足是不是新的。普通条件：指纹变了就是新的。linked-PR 条件：某个 key 出现的次数比规则见过的多才算，
+    一个 PR 离开满足集合（合并、关闭、解除关联）不会为其他还在的 PR 再唤醒一次。"""
+    if not current.startswith("pr:"):
+        return current != previous
+    seen = _pr_key_counts(previous)
+    return any(count > seen[key] for key, count in _pr_key_counts(current).items())
 
 
 def _bad(message: str, code: str = "team_wakeup_invalid") -> TeamError:
@@ -502,8 +519,8 @@ class WakeupService:
                 out["stage"] = stage
             return out, [CHILDREN_CHANGED]
         if ctype == "pull_request":
-            if raw.get("event") not in ("checks_finished", "merged"):
-                raise bad("event must be checks_finished or merged")
+            if raw.get("event") not in ("checks_finished", "merged", "conflicts"):
+                raise bad("event must be checks_finished, merged or conflicts")
             return {"type": ctype, "event": raw["event"]}, []
         if ctype == "other_issue":
             other = session.get(tm.TeamIssue, str(raw.get("issue_id") or "")) if raw.get("issue_id") else None
@@ -1048,16 +1065,25 @@ class WakeupService:
             ).scalars().all()
             if not prs:
                 return False, "", {}, PR_NOT_LINKED
-            keys, seen, missing = [], [], False
+            event = c.get("event")
+            keys, seen, missing, unverified = [], [], False, False
             for pr in prs:
                 missing = missing or not pr.head_sha
-                if c.get("event") == "merged" and pr.state == "merged":
+                if event == "merged" and pr.state == "merged":
                     keys.append(str(pr.number))
                     seen.append({"number": pr.number, "state": pr.state})
-                elif c.get("event") == "checks_finished" and pr.head_sha and pr.ci_state in ("passed", "failed"):
+                elif event == "checks_finished" and pr.head_sha and pr.ci_state in ("passed", "failed"):
                     keys.append(f"{pr.number}@{pr.head_sha}:{pr.ci_state}")
                     seen.append({"number": pr.number, "head_sha": pr.head_sha, "checks": pr.ci_state})
-            if c.get("event") == "checks_finished" and not keys and missing:
+                elif event == "conflicts" and pr.state in OPEN_STATES:
+                    # 结论必须查在当前提交上：推了新提交前的结论不算，查还没到当前提交的算「还在等快照」
+                    if not (pr.conflict_sha and pr.conflict_sha == pr.head_sha):
+                        unverified = True
+                    elif pr.conflicted:
+                        # 用 PR id：同编号的 fork PR 在同一个 head 上也要分开
+                        keys.append(f"{pr.id}@{pr.head_sha}:conflicting")
+                        seen.append({"number": pr.number, "head_sha": pr.head_sha, "mergeable": "conflicting"})
+            if not keys and ((event == "checks_finished" and missing) or (event == "conflicts" and unverified)):
                 return False, "", {}, PR_SNAPSHOT_PENDING
             return bool(keys), "pr:" + ",".join(sorted(keys)), {"pull_requests": seen}, None
         if ctype == "other_issue":
@@ -1102,16 +1128,17 @@ class WakeupService:
             return w.next_fire_at
         met, fingerprint, observed, diagnostic = self.evaluate(session, w)
         self._diagnose(w, diagnostic)
-        if met and fingerprint != w.condition_state:
-            facts: dict[str, Any] = {"condition": w.condition_json, "observed": observed, "observed_at": iso(now)}
-            if causes:
-                facts["source_run_ids"] = causes
-            session.add(tm.TeamWakeupReceipt(id=new_id("twr"), wakeup_id=w.id, revision=w.revision,
-                                             event_type=CONDITION_MET, coalesced_count=1, payload_json=facts,
-                                             created_at=iso()))
-            session.flush()
+        if met:
+            if _newly_met(w.condition_state or "", fingerprint):
+                facts: dict[str, Any] = {"condition": w.condition_json, "observed": observed, "observed_at": iso(now)}
+                if causes:
+                    facts["source_run_ids"] = causes
+                session.add(tm.TeamWakeupReceipt(id=new_id("twr"), wakeup_id=w.id, revision=w.revision,
+                                                 event_type=CONDITION_MET, coalesced_count=1, payload_json=facts,
+                                                 created_at=iso()))
+                session.flush()
             w.condition_state = fingerprint
-        elif not met:
+        else:
             w.condition_state = ""
         return iso(now + timedelta(seconds=POLL_SEC))
 
@@ -1757,9 +1784,9 @@ def _tool_body(session: Session, ctx: TeamContext, ident: RunIdentity, issue: tm
             cond["stage"] = args["stage"]
         conditions.append(cond)
     if args.get("until_pr"):
-        pr = {"checks": "checks_finished", "merged": "merged"}.get(str(args["until_pr"]))
+        pr = {"checks": "checks_finished", "merged": "merged", "conflicts": "conflicts"}.get(str(args["until_pr"]))
         if pr is None:
-            raise TeamError("until_pr takes checks or merged", "INVALID_ARGS")
+            raise TeamError("until_pr takes checks, merged or conflicts", "INVALID_ARGS")
         conditions.append({"type": "pull_request", "event": pr})
     if args.get("until_issue"):
         other = tl._issue(session, ctx, ident, args["until_issue"])  # noqa: SLF001
@@ -1807,8 +1834,9 @@ def _register_tools(ctx: TeamContext, service: WakeupService) -> None:
         "until_property": p("string", "Condition: property PROPERTY=VALUE (VALUE may be JSON)."),
         "until_children_done": p("boolean", "Condition: every sub-issue is closed (or those up to stage)."),
         "stage": p("integer", "With until_children_done: wait for this stage and earlier ones.", minimum=1),
-        "until_pr": p("string", "Condition: a linked PR's checks finish (checks) or it merges (merged).",
-                      enum=["checks", "merged"]),
+        "until_pr": p("string", "Condition: a linked PR's checks finish (checks), it merges (merged), or its current "
+                                "commit has merge conflicts (conflicts; GitLab is checked periodically, so it can lag "
+                                "a few minutes).", enum=["checks", "merged", "conflicts"]),
         "until_issue": p("string", "Condition: another issue in this team space reaches until_issue_state."),
         "until_issue_state": p("string", "With until_issue: done (default), ended, in_review or blocked.",
                                enum=["done", "ended", "in_review", "blocked"]),
@@ -1846,7 +1874,8 @@ def _register_tools(ctx: TeamContext, service: WakeupService) -> None:
                         "filter_actor_type + filter_actor_id (member or employee; change events only)"],
             "modes": ["once (default)", "continuous"],
             "conditions": ["until_status KEY", "until_assignee member|employee|squad:ID", "until_label LABEL",
-                           "until_property PROPERTY=VALUE", "until_children_done [stage N]", "until_pr checks|merged",
+                           "until_property PROPERTY=VALUE", "until_children_done [stage N]",
+                           "until_pr checks|merged|conflicts",
                            "until_issue ISSUE [until_issue_state done|ended|in_review|blocked]"],
             "loop_protection": "Events from the registering run and runs started by the same rule are excluded. "
                                "Repeating rules stop after max_fires runs (default 20 for continuous event rules). "

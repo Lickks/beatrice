@@ -1289,6 +1289,11 @@ class TeamPullRequest(ControlBase):
     #: ci_state 属于哪个 commit（只在等于 head_sha 时展示）与流水线时间（乱序保护）
     ci_sha: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     ci_updated_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    #: 合并冲突结论（GitLab MR 详情的 has_conflicts，定时 / webhook 后去查）：查的是 conflict_sha 这个提交，
+    #: 只在它等于 head_sha 时作数；conflict_checked_at 是上次去查的时间（不管有没有出结论）
+    conflicted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("0"))
+    conflict_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    conflict_checked_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     merged_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     pr_updated_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)

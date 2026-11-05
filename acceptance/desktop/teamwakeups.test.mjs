@@ -1,5 +1,6 @@
 // Team · 事件唤醒：D-236 任务侧栏「唤醒」区新建、关闭、历史；设置·唤醒的默认开关。D-258 标题旁 chip 显示子任务完成的系统规则。
 // D-1802 / D-1803 新建唤醒的条件：其他任务、子任务阶段、关联 PR、任务字段。
+// D-2047 / D-2048 关联 PR 的「有合并冲突」条件：下拉能选、侧栏和标题写出来。
 // 团队空间、数字员工、任务经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, pickOption, press, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -248,3 +249,42 @@ test(acc.case('D-1803', '新建唤醒的「子任务完成 / 关联 PR / 任务�
   assert.deepEqual({ field: conditions[1].field, value: conditions[1].value }, { field: 'status', value: 'in_review' });
   assert.equal(conditions[2].event, 'merged');
 });
+
+test(acc.case('D-2047', '新建唤醒的「关联 PR」条件下拉有「有合并冲突」：选它创建后侧栏写「等 PR 出现合并冲突」，服务端存的 event 是 conflicts'), async () => {
+  const { me, space, emp, issues } = await teamWithEmployee();
+  const issue = await api('POST', issues, { token: me.token, body: { title: accName('conflict-task') } });
+
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  const section = page.getByRole('region', { name: '唤醒', exact: true });
+  await section.waitFor();
+  const rows = section.getByTestId('wakeup-row');
+
+  const dialog = await openCreateWakeup(section, emp);
+  await pickOption(dialog.getByLabel('当', { exact: true }), { value: 'pull_request' });
+  await pickOption(dialog.getByLabel('关联 PR 的检查结束', { exact: true }), { value: 'conflicts' });
+  await submitWakeup(dialog);
+  await dialog.waitFor({ state: 'detached' });
+  await until(async () => (await rows.count()) === 1, '没出现「等 PR 出现合并冲突」这条');
+  const text = await rows.first().innerText();
+  assert.ok(text.includes('等 PR 出现合并冲突'), `侧栏没写「等 PR 出现合并冲突」：${text}`);
+  const saved = await api('GET', `/team/v1/issues/${issue.id}/wakeups`, { token: me.token });
+  assert.deepEqual(saved.map((w) => w.condition), [{ type: 'pull_request', event: 'conflicts' }]);
+});
+
+test(acc.case('D-2048', '已存的「关联 PR 有合并冲突」唤醒：侧栏行的标题写「当关联 PR 出现合并冲突时」'), async () => {
+  const { me, space, emp, issues } = await teamWithEmployee();
+  const issue = await api('POST', issues, { token: me.token, body: { title: accName('conflict-saved') } });
+  await api('POST', `/team/v1/issues/${issue.id}/wakeups`, {
+    token: me.token,
+    body: { employee_id: emp.id, instruction: 'acc-冲突时处理', condition: { type: 'pull_request', event: 'conflicts' } },
+  });
+
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  const section = page.getByRole('region', { name: '唤醒', exact: true });
+  await section.waitFor();
+  const rows = section.getByTestId('wakeup-row');
+  await until(async () => (await rows.count()) === 1, '侧栏没有这条唤醒');
+  const text = await rows.first().innerText();
+  assert.ok(text.includes('当关联 PR 出现合并冲突时'), `行标题没写出条件：${text}`);
+});
+

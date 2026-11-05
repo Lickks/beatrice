@@ -247,6 +247,7 @@ export function ConditionParams({ issueId, draft, set }: { issueId: string; draf
             options={[
               { value: 'checks_finished', label: t('create.pr_checks') },
               { value: 'merged', label: t('create.pr_merged') },
+              { value: 'conflicts', label: t('create.pr_conflicts') },
             ]}
           />
         </Row>

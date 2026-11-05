@@ -146,6 +146,9 @@ describe('wakeup model', () => {
     expect(cond({ condition: 'pull_request', prEvent: 'merged' })).toMatchObject({
       input: { condition: { type: 'pull_request', event: 'merged' } },
     });
+    expect(cond({ condition: 'pull_request', prEvent: 'conflicts' })).toMatchObject({
+      input: { condition: { type: 'pull_request', event: 'conflicts' } },
+    });
     expect(cond({ condition: 'other_issue' })).toEqual({ error: 'missing_issue' });
     expect(cond({ condition: 'other_issue', otherIssue: { id: 'i2', identifier: 'S-2' }, otherState: 'ended' })).toMatchObject({
       input: { condition: { type: 'other_issue', issue_id: 'i2', state: 'ended' } },
@@ -459,6 +462,8 @@ describe('wakeup visibility', () => {
     expect(waitingText(t, rule({ filter_actor_type: 'member', filter_actor_name: 'Bob' }))).toBe('wait.reply_from(Bob)');
     expect(waitingText(t, rule({ event_types: ['task.completed', 'task.failed', 'task.cancelled'] }))).toBe('wait.run_end_any');
     expect(waitingText(t, rule({ condition: { type: 'pull_request', event: 'merged' } }))).toBe('wait.pr_merged');
+    expect(waitingText(t, rule({ condition: { type: 'pull_request', event: 'conflicts' } }))).toBe('wait.pr_conflicts');
+    expect(describeTrigger(t, rule({ condition: { type: 'pull_request', event: 'conflicts' } }))).toBe('cond.pr_conflicts');
     expect(waitingText(t, rule({ event_types: ['comment.resolved'] }))).toBe('wait.event');
     expect(wakeupHeadline(t, rule())).toBe('wait.header(Emacs,wait.reply_any)');
   });

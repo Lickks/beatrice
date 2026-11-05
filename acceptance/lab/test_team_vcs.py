@@ -1,7 +1,7 @@
-"""Team · GitLab 集成：W-73 ~ W-75、W-622。只经控制面对外接口（/team/v1 与公开入口 /team/hooks/vcs）。
+"""Team · GitLab 集成：W-73 ~ W-75、W-622、W-1056 ~ W-1057。只经控制面对外接口（/team/v1 与公开入口 /team/hooks/vcs）。
 
-不依赖真实 GitLab：连接校验打的 ``/api/v4/user`` 由 SSH 靶机容器里临时起的一个 node 小服务应答
-（靶机与控制面在同一 docker 网络），MR / 流水线事件用 GitLab 官方 webhook 样例构造后直接投给公开入口。
+不依赖真实 GitLab：连接校验打的 ``/api/v4/user`` 和 MR 详情（``merge_requests/<iid>``，合并冲突查询）由 SSH 靶机容器里
+临时起的一个 node 小服务应答（靶机与控制面在同一 docker 网络），MR / 流水线事件用 GitLab 官方 webhook 样例构造后直接投给公开入口。
 """
 
 from __future__ import annotations
@@ -14,21 +14,27 @@ from typing import Any, Iterator
 import pytest
 
 from lab import CP_URL, SSHD_CONTAINER, Cp, Node, Resp, acc_name, http, target_sh
-from test_team_employees import must, space_with_employees, team
+from test_team_employees import must, new_employee, space_with_employees, team
 from test_team_triggers import new_issue, runs
+from test_team_wakeups import stop_all, until, wake, wakeup_runs
 
 FAKE_TOKEN = "acc-glpat-" + secrets.token_hex(4)
+#: 假 GitLab 应答的 MR 提交（与 mr() 构造的 webhook 里的 last_commit 一致）
+FAKE_SHA = "a" * 40
 
 
 @contextmanager
-def fake_gitlab() -> Iterator[str]:
-    """靶机里起一个只认 FAKE_TOKEN 的 /api/v4/user，返回实例地址；收尾停掉。"""
+def fake_gitlab(conflicts: bool = False) -> Iterator[str]:
+    """靶机里起一个只认 FAKE_TOKEN 的假 GitLab，返回实例地址；收尾停掉。
+    /api/v4/user 返回账号名；``merge_requests/<iid>`` 返回 has_conflicts=conflicts、提交为 FAKE_SHA。"""
     port = 18000 + secrets.randbelow(1000)
     js = ("require('http').createServer((q,s)=>{const ok=q.headers['private-token']===process.argv[1];"
+          "const mr=q.url.includes('/merge_requests/');"
+          "const body=mr?{has_conflicts:process.argv[3]==='1',detailed_merge_status:process.argv[3]==='1'?'conflict':'mergeable',sha:process.argv[4]}:{username:'acc-bot'};"
           "s.writeHead(ok?200:401,{'content-type':'application/json'});"
-          "s.end(ok?JSON.stringify({username:'acc-bot'}):'{}')}).listen(+process.argv[2])")
+          "s.end(ok?JSON.stringify(body):'{}')}).listen(+process.argv[2])")
     pidfile = f"/tmp/acc-fake-gitlab-{port}.pid"
-    rc, out = target_sh(f"setsid nohup node -e \"{js}\" {FAKE_TOKEN} {port} >/dev/null 2>&1 & echo $! > {pidfile}")
+    rc, out = target_sh(f"setsid nohup node -e \"{js}\" {FAKE_TOKEN} {port} {int(conflicts)} {FAKE_SHA} >/dev/null 2>&1 & echo $! > {pidfile}")
     assert rc == 0, f"起假 GitLab 失败: {out}"
     try:
         for _ in range(50):
@@ -188,3 +194,40 @@ def test_pr_sidebar_and_co_author_settings_round_trip(cp: Cp, me: Node) -> None:
         assert "vcs_pr_sidebar" not in back and "vcs_co_author" not in back
     finally:
         must(team("DELETE", f"/spaces/{sid}", me), "删团队空间")
+
+
+@pytest.mark.case("W-1056")
+def test_conflict_wakeup_starts_after_mr_webhook(cp: Cp, me: Node) -> None:
+    """照 Multica #9406：任务关联的 MR 有合并冲突，员工设的「有合并冲突」唤醒在 MR webhook 之后起一次唤醒运行。"""
+    with fake_gitlab(conflicts=True) as instance, space_with_employees(cp, me) as (sid, made):
+        prefix = must(team("GET", f"/spaces/{sid}", me), "读团队空间")["issue_prefix"]
+        conn = must(team("POST", f"/spaces/{sid}/vcs/connections", me,
+                         {"instance_url": instance, "access_token": FAKE_TOKEN}), "连 GitLab")
+        emp = new_employee(me, sid, made, access="space")["id"]
+        issue = new_issue(me, sid)
+        ident = f"{prefix}-{issue['number']}"
+        assert hook(conn["id"], "Merge Request Hook", mr(21, f"{ident} acc conflicting"), conn["webhook_secret"]).status == 202
+        cond = wake(me, issue["id"], emp, condition={"type": "pull_request", "event": "conflicts"})
+        assert cond["condition"] == {"type": "pull_request", "event": "conflicts"}
+        try:
+            # 规则是在 MR 关联之后才建的：再投一次同一 MR（更新时间变了、提交不变），盯着的 MR 收到 webhook 就补查一次
+            again = mr(21, f"{ident} acc conflicting", updated_at="2026-01-01 11:00:00 UTC")
+            assert hook(conn["id"], "Merge Request Hook", again, conn["webhook_secret"]).status == 202
+            (run,) = until(lambda: wakeup_runs(me, issue["id"]), "两分钟内没起唤醒运行")
+            history = must(team("GET", f"/issues/{issue['id']}/wakeups/{cond['id']}/runs", me), "触发记录")
+            assert history[0]["id"] == run["id"] and "condition.met" in history[0]["triggers"]
+        finally:
+            stop_all(me, issue["id"])
+
+
+@pytest.mark.case("W-1057")
+def test_conflicts_condition_is_accepted_and_bad_event_rejected(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space")["id"]
+        issue = new_issue(me, sid)["id"]
+        saved = wake(me, issue, emp, condition={"type": "pull_request", "event": "conflicts"})
+        assert saved["condition"] == {"type": "pull_request", "event": "conflicts"}
+        bad = team("POST", f"/issues/{issue}/wakeups", me,
+                   {"employee_id": emp, "instruction": "acc check", "condition": {"type": "pull_request", "event": "stale"}})
+        assert bad.status == 400, bad.body
+
