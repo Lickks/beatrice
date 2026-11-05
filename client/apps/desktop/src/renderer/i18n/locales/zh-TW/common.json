@@ -3879,6 +3879,7 @@
           "notChecked": "尚未檢查更新",
           "available": "發現新版本 v{{version}}，更新後如系統權限失效需重新授權。",
           "checkFailed": "檢查更新失敗",
+          "rateLimited": "GitHub 更新介面已限流，稍後再試",
           "upToDate": "已是最新版本",
           "readingVersion": "正在讀取版本…"
         },
