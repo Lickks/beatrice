@@ -172,7 +172,7 @@
     "team_skill_overwrite_forbidden": "Only the skill's creator can overwrite it by importing.",
     "team_skill_local_forbidden": "Only the digital employee's owner can copy skills from its workspace.",
     "team_skill_archive_invalid": "This is not a valid skill package: it needs a SKILL.md inside a .zip or .skill file.",
-    "team_skill_too_large": "The skill is too large (1 MiB per file, 8 MiB and 256 files in total).",
+    "team_skill_too_large": "The skill is too large (1 MiB per file, 8 MiB and 512 files in total).",
     "team_skill_import_unsupported": "Only github.com, skills.sh and clawhub.ai links are supported.",
     "team_skill_import_unavailable": "The control plane could not download this skill (it may have no internet access). Download it and import the .zip instead.",
     "team_skill_import_not_found": "Nothing was found at that link.",

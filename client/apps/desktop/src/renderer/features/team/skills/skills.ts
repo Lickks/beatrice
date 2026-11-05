@@ -201,7 +201,9 @@ export function originSourceUrl(origin: SkillOrigin | null | undefined): string 
 
 export function skillErrorText(t: TFunction, error: unknown): string {
   const e = decodeTeamError(error);
-  return t(`errors.${e.code}`, { defaultValue: e.message || t('errors.generic') });
+  const base = t(`errors.${e.code}`, { defaultValue: e.message || t('errors.generic') });
+  // 超限时服务端写清了是哪一条（超出的个数、上限），接在固定文案后面（照 Multica #9823）
+  return e.code === 'team_skill_too_large' && e.message ? `${base} ${e.message}` : base;
 }
 
 /** 导入撞名时服务端带回的已有 skill；不是撞名返回 null。 */

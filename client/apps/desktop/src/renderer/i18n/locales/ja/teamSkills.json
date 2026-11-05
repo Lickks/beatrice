@@ -172,7 +172,7 @@
     "team_skill_overwrite_forbidden": "インポートによる上書きは Skill の作成者本人のみ可能です。",
     "team_skill_local_forbidden": "デジタル社員の所有者のみ、そのワークスペースから Skill をコピーできます。",
     "team_skill_archive_invalid": "有効な Skill パッケージではありません。.zip または .skill の中に SKILL.md が必要です。",
-    "team_skill_too_large": "Skill が大きすぎます（1 ファイル 1 MiB、合計 8 MiB、最大 256 ファイル）。",
+    "team_skill_too_large": "Skill が大きすぎます（1 ファイル 1 MiB、合計 8 MiB、最大 512 ファイル）。",
     "team_skill_import_unsupported": "github.com、skills.sh、clawhub.ai のリンクのみ対応しています。",
     "team_skill_import_unavailable": "コントロールプレーンがこの Skill をダウンロードできませんでした（インターネットに接続できない可能性があります）。ダウンロードしてから .zip でインポートしてください。",
     "team_skill_import_not_found": "そのリンクには何も見つかりませんでした。",

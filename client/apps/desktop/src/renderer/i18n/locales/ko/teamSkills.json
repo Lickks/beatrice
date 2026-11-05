@@ -172,7 +172,7 @@
     "team_skill_overwrite_forbidden": "가져오기로 덮어쓰기는 해당 Skill을 만든 사람만 할 수 있습니다.",
     "team_skill_local_forbidden": "디지털 직원 소유자만 그 작업 공간에서 Skill을 복사할 수 있습니다.",
     "team_skill_archive_invalid": "유효한 Skill 패키지가 아닙니다. .zip 또는 .skill 파일 안에 SKILL.md가 있어야 합니다.",
-    "team_skill_too_large": "Skill이 너무 큽니다(파일당 1 MiB, 합계 8 MiB 및 최대 256개 파일).",
+    "team_skill_too_large": "Skill이 너무 큽니다(파일당 1 MiB, 합계 8 MiB 및 최대 512개 파일).",
     "team_skill_import_unsupported": "github.com, skills.sh, clawhub.ai 링크만 지원합니다.",
     "team_skill_import_unavailable": "컨트롤 플레인이 이 Skill을 내려받지 못했습니다(인터넷에 접속할 수 없을 수 있습니다). 직접 내려받아 .zip으로 가져오세요.",
     "team_skill_import_not_found": "해당 링크에서 내용을 찾지 못했습니다.",

@@ -79,10 +79,10 @@ from awb_cp.team.core import (
 RESERVED_PATH = "SKILL.md"
 MAX_NAME = 128
 MAX_PATH = 512
-#: 照 Multica：单文件 1 MiB、支持文件合计 8 MiB、最多 256 个；上传的压缩包 16 MiB
+#: 照 Multica：单文件 1 MiB、支持文件合计 8 MiB、最多 512 个；上传的压缩包 16 MiB
 MAX_FILE_BYTES = 1 << 20
 MAX_TOTAL_BYTES = 8 << 20
-MAX_FILES = 256
+MAX_FILES = 512
 MAX_ARCHIVE_BYTES = 16 << 20
 ON_CONFLICT = ("fail", "overwrite", "rename", "skip")
 MAX_RENAME = 50
@@ -137,20 +137,33 @@ def parse_frontmatter(content: str) -> tuple[str, str]:
 
 
 def ensure_frontmatter(content: str, name: str, description: str) -> str:
-    """缺 name / description 时补上（照 Multica ensureSkillFrontmatter）：Codex 加载 skill 要两者都在。
+    """补齐 Codex 加载 skill 要的 name / description（照 Multica normalizeUserCodexSkillContent）。
 
-    没有头或头不是合法 YAML → 合成一个头；已有的键原样保留，不重复写。
+    description 缺失、为空或不是字符串 → 补上（没有可用的描述时写 "Instructions for the <name> skill."）；
+    name 不是字符串 → 换成 name。只缺键时在头里插行、其余原样保留；已有的键不合法时重写整个头（语义保留）。
+    没有头或头不是合法 YAML → 合成一个头，正文保留。
     """
-    desc = " ".join((description or "").split())
+    import yaml  # uvicorn[standard] 自带
+
+    desc = " ".join((description or "").split()) or f"Instructions for the {name} skill."
     data, m = _frontmatter(content)
     if m is None or data is None:
         body = content[m.end():] if m is not None else content
-        head = f"name: {name}\n" + (f"description: {json.dumps(desc, ensure_ascii=False)}\n" if desc else "")
-        return f"---\n{head}---\n\n{body}"
+        return f"---\nname: {name}\ndescription: {json.dumps(desc, ensure_ascii=False)}\n---\n\n{body}"
+    desc_bad = "description" in data and not (isinstance(data["description"], str) and data["description"].strip())
+    name_bad = data.get("name") is not None and not isinstance(data["name"], str)  # 缺失或留空交给 Codex 用目录名
+    if desc_bad or name_bad:
+        fixed = dict(data)
+        if desc_bad:
+            fixed["description"] = desc
+        if name_bad:
+            fixed["name"] = name
+        head = yaml.safe_dump(fixed, allow_unicode=True, sort_keys=False)
+        return f"---\n{head}---\n{content[m.end():]}"
     extra = ""
     if "name" not in data:
         extra += f"name: {name}\n"
-    if "description" not in data and desc:
+    if "description" not in data:
         extra += f"description: {json.dumps(desc, ensure_ascii=False)}\n"
     if not extra:
         return content
@@ -200,7 +213,9 @@ class Bundle:
         if size > MAX_FILE_BYTES:
             raise TeamError(f"file {path} exceeds {MAX_FILE_BYTES} bytes", "team_skill_too_large", status=413)
         if len(self.files) >= MAX_FILES:
-            raise TeamError(f"a skill can have at most {MAX_FILES} files", "team_skill_too_large", status=413)
+            # 超限那一刻的个数（遇到第一个超限的文件就停，不预扫整包）
+            raise TeamError(f"import cap exceeded: import bundle would contain {len(self.files) + 1} files, "
+                            f"exceeding the {MAX_FILES} file limit", "team_skill_too_large", status=413)
         if self.total + size > MAX_TOTAL_BYTES:
             raise TeamError(f"skill files exceed {MAX_TOTAL_BYTES} bytes in total", "team_skill_too_large", status=413)
         self.files[path] = content

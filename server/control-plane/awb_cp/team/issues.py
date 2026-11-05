@@ -1839,8 +1839,8 @@ def _property_config(prop_type: str, config: Any) -> dict[str, Any]:
         if options:
             raise _bad(f"type {prop_type!r} does not accept options", "team_property_invalid")
         return {}
-    if not isinstance(options, list) or not options or len(options) > 50:
-        raise _bad("select properties need 1 to 50 options", "team_property_invalid")
+    if not isinstance(options, list) or not options or len(options) > 200:  # 照 Multica #9712
+        raise _bad("select properties need 1 to 200 options", "team_property_invalid")
     out, names, ids = [], set(), set()
     for opt in options:
         if not isinstance(opt, dict):

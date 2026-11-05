@@ -172,7 +172,7 @@
     "team_skill_overwrite_forbidden": "通過導入覆蓋僅限 Skill 的創建者本人。",
     "team_skill_local_forbidden": "只有數字員工的所有者能從它的工位複製 Skill。",
     "team_skill_archive_invalid": "不是有效的 Skill 壓縮包：.zip 或 .skill 裡需要有 SKILL.md。",
-    "team_skill_too_large": "Skill 太大了（單個檔案 1 MiB，合計 8 MiB、最多 256 個檔案）。",
+    "team_skill_too_large": "Skill 太大了（單個檔案 1 MiB，合計 8 MiB、最多 512 個檔案）。",
     "team_skill_import_unsupported": "只支持 github.com、skills.sh、clawhub.ai 的鏈接。",
     "team_skill_import_unavailable": "控制面下載不到這個 Skill（可能無法訪問外網）。可以先下載下來，再用 .zip 導入。",
     "team_skill_import_not_found": "這個鏈接下沒有找到內容。",

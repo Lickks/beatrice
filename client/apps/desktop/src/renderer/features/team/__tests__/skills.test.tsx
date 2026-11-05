@@ -40,7 +40,7 @@ import { SkillDetailPage } from '../pages/SkillDetailPage';
 import { SkillsPage } from '../pages/SkillsPage';
 import { CreateSkillDialog } from '../skills/CreateSkillDialog';
 import { EmployeeSkillsTab } from '../skills/EmployeeSkillsTab';
-import { originSourceUrl, placeholderKey, skillLinkTarget } from '../skills/skills';
+import { originSourceUrl, placeholderKey, skillErrorText, skillLinkTarget } from '../skills/skills';
 
 class ResizeObserverStub {
   observe() {}
@@ -748,5 +748,20 @@ describe('Skill labels, bulk update and workspace skills', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'employeeTab.localEnabled' }));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/employees/e1/runtime-skills/enabled',
       { name: 'notes', enabled: false }));
+  });
+});
+
+describe('skillErrorText', () => {
+  // 照 Multica #9823：超限的服务端原因（多少个、上限多少）要展示出来，不只剩固定文案
+  const failure = (message: string, code: string) => new Error(`{"team":true,"message":${JSON.stringify(message)},"code":"${code}","status":413}`);
+  const t = ((key: string) => key) as unknown as Parameters<typeof skillErrorText>[0];
+
+  it('appends the server reason to the file-count cap copy', () => {
+    const text = skillErrorText(t, failure('import cap exceeded: import bundle would contain 513 files, exceeding the 512 file limit', 'team_skill_too_large'));
+    expect(text).toBe('errors.team_skill_too_large import cap exceeded: import bundle would contain 513 files, exceeding the 512 file limit');
+  });
+
+  it('keeps the fixed copy when the server gives no reason', () => {
+    expect(skillErrorText(t, failure('', 'team_skill_name_taken'))).toBe('errors.team_skill_name_taken');
   });
 });

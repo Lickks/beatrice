@@ -683,3 +683,32 @@ def test_save_rereads_the_locked_row_so_a_stale_expected_version_conflicts() -> 
         # 没带 expected_version 的保存排在它后面，版本接着往后数
         sk.update_skill(session, row, {"content": "later"}, actor_type=ACTOR_MEMBER, actor_id=e.bob["id"])
         assert (row.version, row.content) == (3, "later")
+
+
+def test_bundle_file_cap_is_512_and_error_names_count_and_limit() -> None:
+    """照 Multica #9823：支持文件上限 512；超限的报错写清个数和上限。"""
+    from awb_cp.team.core import TeamError
+
+    bundle = sk.Bundle(name="x", description="", content="---\nname: x\ndescription: d\n---\n")
+    for i in range(sk.MAX_FILES):
+        bundle.add(f"refs/{i}.md", "x")
+    assert len(bundle.files) == 512
+    with pytest.raises(TeamError) as err:
+        bundle.add("refs/over.md", "x")
+    assert err.value.status == 413 and err.value.code == "team_skill_too_large"
+    assert err.value.message == ("import cap exceeded: import bundle would contain 513 files, "
+                                 "exceeding the 512 file limit")
+
+
+def test_ensure_frontmatter_fills_blank_or_non_string_description() -> None:
+    """照 Multica #9346：description 缺失、为空、不是字符串都补；name 不是字符串换成 name；名字和描述合法的原样不动。"""
+    assert sk.ensure_frontmatter("---\nname: a\ndescription: \"\"\n---\nbody", "team-x", "") == \
+        "---\nname: a\ndescription: Instructions for the team-x skill.\n---\nbody"
+    assert sk.parse_frontmatter(sk.ensure_frontmatter("---\nname: a\ndescription: 7\n---\nb", "team-x", "given")) == \
+        ("a", "given")
+    fixed = sk.ensure_frontmatter("---\nname: 42\ndescription: ok\nallowed-tools: Bash\n---\nbody", "team-x", "")
+    assert sk.parse_frontmatter(fixed) == ("team-x", "ok") and "allowed-tools: Bash" in fixed and fixed.endswith("body")
+    assert sk.parse_frontmatter(sk.ensure_frontmatter("---\nname: a\ndescription:\n---\nb", "team-x", "")) == \
+        ("a", "Instructions for the team-x skill.")
+    ok = "---\nname: mine\ndescription: d\n---\nbody"
+    assert sk.ensure_frontmatter(ok, "team-x", "other") == ok

@@ -146,6 +146,22 @@ def test_list_property_types(me: Node) -> None:
         assert found(f"property={links['id']}:__none__") == {b["id"]}
 
 
+@pytest.mark.case("W-1070")
+def test_select_property_takes_200_options(me: Node) -> None:
+    """照 Multica #9712：下拉选项上限 200；200 个能建，201 个报 400；单选和多选一样。"""
+    with new_space(me) as space:
+        sid = space["id"]
+        opts = [{"name": f"acc-{i}", "color": "#ff0000"} for i in range(200)]
+        for kind in ("select", "multi_select"):
+            prop = must(team("POST", f"/spaces/{sid}/properties", me, {"name": f"acc-{kind}", "type": kind,
+                                                                        "config": {"options": opts}}))
+            assert len(prop["config"]["options"]) == 200
+            over = team("POST", f"/spaces/{sid}/properties", me, {
+                "name": f"acc-over-{kind}", "type": kind,
+                "config": {"options": opts + [{"name": "acc-201", "color": "#00ff00"}]}})
+            assert over.status == 400, over.body
+
+
 @pytest.mark.case("W-700")
 def test_issue_facets_drop_own_dimension(me: Node, tmp_account) -> None:
     outsider = tmp_account().login()

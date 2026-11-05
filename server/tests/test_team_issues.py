@@ -483,3 +483,17 @@ def test_date_and_number_search_inputs_are_validated() -> None:
     assert e.patch(issue["id"], position="x").status_code == 400
     r = e.req("GET", f"/spaces/{e.space}/issues?q=ACM-99999999999999999999")
     assert r.status_code == 200 and r.json()["result"]["issues"] == []
+
+
+def test_select_property_takes_up_to_200_options() -> None:
+    """照 Multica #9712：下拉选项上限 200；201 个报 400，单选和多选都适用。"""
+    e = Env()
+    opts = [{"name": f"o{i}", "color": "#ff0000"} for i in range(200)]
+    for kind in ("select", "multi_select"):
+        prop = e.req("POST", f"/spaces/{e.space}/properties", json={"name": f"Big {kind}", "type": kind,
+                                                                    "config": {"options": opts}}).json()["result"]
+        assert len(prop["config"]["options"]) == 200
+        over = e.req("POST", f"/spaces/{e.space}/properties", json={
+            "name": f"Over {kind}", "type": kind,
+            "config": {"options": opts + [{"name": "one more", "color": "#00ff00"}]}})
+        assert over.status_code == 400 and "1 to 200 options" in over.text
