@@ -18,7 +18,8 @@ def new_chat(node: Node, sid: str, emp: dict[str, Any], **body: Any) -> dict[str
 
 
 def send(node: Node, chat_id: str, content: str) -> dict[str, Any]:
-    return must(team("POST", f"/chats/{chat_id}/messages", node, {"content": content}), "发消息")
+    # 起标题跟界面语言走，桌面每次发消息都带 locale
+    return must(team("POST", f"/chats/{chat_id}/messages", node, {"content": content, "locale": "zh-CN"}), "发消息")
 
 
 def messages(node: Node, chat_id: str) -> list[dict[str, Any]]:
