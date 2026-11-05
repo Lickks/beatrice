@@ -481,8 +481,8 @@ describe('InboxPage layout & recovery', () => {
     renderAt();
     const rows = await screen.findAllByTestId('inbox-row');
     fireEvent.click(rows[0]);
-    expect(rows[0].className).toContain('text-sidebar-item-active-foreground');
-    expect(rows[1].className).not.toContain('bg-sidebar-item-active');
+    expect(rows[0].className).toContain('bg-[var(--surface-chip)]');
+    expect(rows[1].className).not.toContain('bg-[var(--surface-chip)]');
     expect(within(rows[1]).getByTestId('inbox-failed-badge').textContent).toBe('list.failed_badge');
     expect(rows[1].textContent).toContain('failure.model_api');
     expect(rows[1].textContent).not.toContain('API Error');

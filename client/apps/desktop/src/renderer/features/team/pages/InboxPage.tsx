@@ -264,10 +264,6 @@ function InboxRow({
   const statusName = useStatusName();
   const unread = !item.read && view === 'inbox';
   const title = item.issue_title ?? item.goal_title ?? item.title;
-  const meta = selected ? 'text-sidebar-item-active-foreground/70' : 'text-muted-foreground';
-  const iconButton = selected
-    ? 'text-sidebar-item-active-foreground/70 hover:bg-[color-mix(in_srgb,var(--sidebar-item-active-foreground)_14%,transparent)] hover:text-sidebar-item-active-foreground'
-    : 'text-muted-foreground hover:bg-sidebar-item-hover hover:text-foreground';
   return (
     <div
       role="button"
@@ -285,18 +281,18 @@ function InboxRow({
       }}
       onContextMenu={onContextMenu}
       className={cn(
-        'group flex w-full cursor-default select-none items-center gap-3 rounded-md px-2 py-2.5 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring',
-        // 选中样式同 Solo 会话列表：反相胶囊 + 前景色跟着反相
+        // 行高固定 h-14、圆角和字号同对话列表（照 Multica）
+        'group flex h-14 w-full cursor-default select-none items-center gap-2.5 rounded-md px-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring',
         selected
-          ? 'bg-sidebar-item-active text-sidebar-item-active-foreground shadow-[inset_0_0_0_1px_var(--sidebar-item-active-border)]'
-          : 'hover:bg-sidebar-item-hover',
+          ? 'bg-[var(--surface-chip)] shadow-[inset_0_0_0_1px_var(--border-default)]'
+          : 'hover:bg-[var(--surface-hover)]',
       )}
     >
       <ActorAvatar type={item.actor_type} id={item.actor_id} name={item.actor_name} size="lg" hoverCard />
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className={cn('truncate text-13', unread ? 'font-medium' : !selected && 'text-muted-foreground')}>{title}</span>
+            <span className={cn('truncate text-sm', unread ? 'font-medium' : !selected && 'text-muted-foreground')}>{title}</span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <DropdownMenu>
@@ -305,10 +301,7 @@ function InboxRow({
                   type="button"
                   aria-label={t('list.actions_aria')}
                   onClick={(e) => e.stopPropagation()}
-                  className={cn(
-                    'hidden rounded p-0.5 group-focus-within:inline-flex group-hover:inline-flex data-[state=open]:inline-flex',
-                    iconButton,
-                  )}
+                  className="hidden rounded p-0.5 text-muted-foreground hover:bg-[var(--surface-hover)] hover:text-foreground group-focus-within:inline-flex group-hover:inline-flex data-[state=open]:inline-flex"
                 >
                   <MoreHorizontal size={14} />
                 </button>
@@ -337,7 +330,7 @@ function InboxRow({
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
           <p
-            className={cn('flex min-w-0 items-center text-12', meta)}
+            className="flex min-w-0 items-center text-12 text-muted-foreground"
             title={item.failed ? item.failure_text || undefined : undefined}
           >
             {item.failed && (
@@ -353,7 +346,7 @@ function InboxRow({
               {item.failed ? failureLabel(t, item.failure_text, lang) : detailLabel(t, item, statusName, lang)}
             </span>
           </p>
-          <div className={cn('flex shrink-0 items-center gap-2 text-12', meta)}>
+          <div className="flex shrink-0 items-center gap-2 text-12 text-muted-foreground">
             {activity && (
               <span data-testid="inbox-activity-badge" data-activity={activity} className="flex items-center gap-1">
                 {activity === 'running' && <span className="size-1.5 animate-pulse rounded-full bg-[var(--accent-cta-bg)]" aria-hidden />}
@@ -364,7 +357,7 @@ function InboxRow({
           </div>
         </div>
       </div>
-      {/* 未读：行尾状态点，同 Solo 会话列表（失败红、其余绿；选中行反白） */}
+      {/* 未读：行尾状态点（失败红、其余绿） */}
       <span className="flex size-4 shrink-0 items-center justify-center">
         {unread && (
           <TeamTip text={t('list.unread')}>
@@ -373,13 +366,7 @@ function InboxRow({
               role="img"
               aria-label={t('list.unread')}
               className="size-2 rounded-full"
-              style={{
-                backgroundColor: selected
-                  ? 'var(--sidebar-item-active-foreground)'
-                  : item.failed
-                    ? 'var(--card-status-error)'
-                    : 'var(--card-status-done)',
-              }}
+              style={{ backgroundColor: item.failed ? 'var(--card-status-error)' : 'var(--card-status-done)' }}
             />
           </TeamTip>
         )}

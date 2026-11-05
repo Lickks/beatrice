@@ -378,7 +378,8 @@ export function ChatThreadList({
         data-chat-id={chat.id}
         aria-current={chat.id === activeId ? 'true' : undefined}
         className={cn(
-          'group relative flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2',
+          // 行高固定 h-14，和收件箱行一致（照 Multica，防止悬停操作和确认条让列表跳动）
+          'group relative flex h-14 cursor-pointer items-center gap-2.5 rounded-md px-2',
           chat.id === activeId
             ? 'bg-[var(--surface-chip)] shadow-[inset_0_0_0_1px_var(--border-default)]'
             : 'hover:bg-[var(--surface-hover)] has-[[aria-expanded=true]]:bg-[var(--surface-hover)]',
