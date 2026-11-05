@@ -541,7 +541,10 @@
     "today": "Today",
     "tomorrow": "Tomorrow",
     "nextWeek": "Next week",
-    "clearDate": "Clear date"
+    "clearDate": "Clear date",
+    "copyIdentifier": "Copy identifier",
+    "identifierCopied": "Copied {{identifier}}",
+    "stopAgentRun": "Stop {{name}}’s run"
   },
   "revision": {
     "compareTitle": "The title was changed concurrently. Compare both versions.",

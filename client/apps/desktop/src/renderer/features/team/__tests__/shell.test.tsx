@@ -391,7 +391,8 @@ describe('TeamLayout', () => {
     expect(titles()).toEqual(['Pin 1', 'Pin 2', 'Pin 3', 'Pin 4', 'Pin 5']);
     // 图标按类型：任务 = 状态圈（done 是实心勾）、项目 = 项目 emoji、视图 = 图层，不再是同一个图钉
     const row = (name: string) => screen.getByText(name).closest('a')!;
-    expect(row('Pin 1').querySelector('svg circle[fill="#3b82f6"]')).not.toBeNull();
+    // 状态圈是行左边盖在链接上的按钮（点它改状态），和链接同在一个行容器里
+    expect(row('Pin 1').parentElement!.querySelector('svg circle[fill="#3b82f6"]')).not.toBeNull();
     expect(row('Pin 2').textContent).toContain('🚀');
     expect(row('Pin 3').querySelector('svg.lucide-layers')).not.toBeNull();
     const more = screen.getByRole('button', { name: 'nav.showMorePins' });

@@ -536,7 +536,10 @@
     "today": "今日",
     "tomorrow": "明日",
     "nextWeek": "来週",
-    "clearDate": "日付をクリア"
+    "clearDate": "日付をクリア",
+    "copyIdentifier": "識別子をコピー",
+    "identifierCopied": "{{identifier}} をコピーしました",
+    "stopAgentRun": "{{name}} の実行を停止"
   },
   "revision": {
     "compareTitle": "タイトルが同時に変更されました。両方の内容を比較してください。",

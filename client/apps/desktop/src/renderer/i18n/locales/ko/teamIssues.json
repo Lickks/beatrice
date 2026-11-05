@@ -536,7 +536,10 @@
     "today": "오늘",
     "tomorrow": "내일",
     "nextWeek": "다음 주",
-    "clearDate": "날짜 지우기"
+    "clearDate": "날짜 지우기",
+    "copyIdentifier": "식별자 복사",
+    "identifierCopied": "{{identifier}} 복사됨",
+    "stopAgentRun": "{{name}}의 실행 중지"
   },
   "revision": {
     "compareTitle": "제목이 동시에 변경되었습니다. 두 버전을 비교하세요.",

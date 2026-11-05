@@ -1,21 +1,32 @@
 /**
  * 侧栏「置顶」区（照 Multica app-sidebar PinRow）：图标按类型画（任务 = 状态圈、项目 = 项目图标、保存的视图 = 图层），
  * 悬停出 ✕ 取消置顶，超过 5 项只显示前 5 个、底部「再显示 N 项…」/「收起」。能拖着排序（和 Solo 侧栏同一个 SortableList）。
+ * 任务行：点状态圈就地改状态（同任务详情的状态选择器，参考 Multica #9756）；右键弹精简任务菜单（参考 Multica #9749，见 PinIssueMenu）。
  */
+import { useQuery } from '@tanstack/react-query';
 import { Layers, X } from 'lucide-react';
-import { useState } from 'react';
+import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NavLink } from 'react-router-dom';
 
 import { SortableList } from '@/components/sidebar/SortableList';
+import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { decodeTeamError } from './api';
 import { TeamTip } from './components/TeamTip';
+import { useContextMenu } from './components/contextMenu';
+import { useIssueWriter } from './issues/runConfirm';
 import { StatusIcon } from './issues/icons';
-import type { StatusCategory } from './issues/types';
+import { StatusPicker } from './issues/pickers';
+import type { StatusCategory, TeamIssue } from './issues/types';
 import { teamPath } from './nav';
+import { teamQueryClient } from './query/client';
+import { issueDetailOptions } from './query/issueDetail';
 import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS } from './NavBits';
 import { ProjectIcon } from './projects/pickers';
+
+const PinIssueMenu = lazy(() => import('./PinIssueMenu'));
 
 export interface TeamPinItem {
   id: string;
@@ -41,6 +52,7 @@ export function pinPath(pin: TeamPinItem): string {
 
 const pinId = (pin: TeamPinItem) => pin.id;
 
+/** 任务的状态圈在行左边，盖在链接上面（{@link PinStatus}）；这里只留它的位置 */
 function PinIcon({ pin }: { pin: TeamPinItem }) {
   if (pin.item_type === 'view') return <Layers size={15} strokeWidth={1.8} className="shrink-0" />;
   if (pin.item_type === 'project') {
@@ -50,25 +62,84 @@ function PinIcon({ pin }: { pin: TeamPinItem }) {
       </span>
     );
   }
-  return (
-    <span className="flex w-[15px] shrink-0 items-center justify-center">
+  return <span aria-hidden className="w-[15px] shrink-0" />;
+}
+
+/**
+ * 任务的状态圈：点了就地弹出状态选择器（同任务详情，列表跟着任务所在项目的工作流，交接先确认）。
+ * 项目 / 工作流要等任务详情取回来才知道，所以第一次点击才取详情；取回前圈不动，取回来后选择器原地打开。
+ */
+function PinStatus({ pin }: { pin: TeamPinItem }) {
+  const { t } = useTranslation('teamIssues');
+  const [asked, setAsked] = useState(false);
+  const detail = useQuery({ ...issueDetailOptions(pin.item_id), enabled: asked }, teamQueryClient);
+  const icon = (
+    <button
+      type="button"
+      data-no-drag
+      aria-label={t('field.status')}
+      // 行是可拖的，按住状态圈不能把它拖走
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={() => setAsked(true)}
+      className="absolute left-3 top-1/2 z-10 flex size-[15px] -translate-y-1/2 items-center justify-center rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-ring"
+    >
       <StatusIcon statusKey={pin.status} category={pin.status_category} color={pin.status_color || undefined} />
-    </span>
+    </button>
+  );
+  const issue = detail.data;
+  if (!issue) return icon;
+  return <PinStatusPicker issue={issue} trigger={icon} />;
+}
+
+/** 写状态要任务字典（useIssueCatalog），侧栏每行都渲染，所以只在选择器真的挂上时才用它 */
+function PinStatusPicker({ issue, trigger }: { issue: TeamIssue; trigger: ReactNode }) {
+  const write = useIssueWriter();
+  return (
+    <StatusPicker
+      value={issue.status}
+      projectId={issue.project_id}
+      issue={issue}
+      trigger={trigger}
+      defaultOpen
+      onChange={(status, handoff) => {
+        write(issue, { status }, handoff).catch((e) => toast.error(decodeTeamError(e).message));
+      }}
+    />
   );
 }
 
 function PinRow({ spaceId, pin, onUnpin }: { spaceId: string; pin: TeamPinItem; onUnpin: (id: string) => void }) {
   const { t } = useTranslation('team');
+  const ctx = useContextMenu();
+  // 菜单第一次打开才加载；之后留着，菜单关掉后还在跑的改负责人弹窗不会随之卸载
+  const [armed, setArmed] = useState(false);
+  const isIssue = pin.item_type === 'issue';
   return (
-    <div className="group/pin relative">
+    <div
+      className="group/pin relative"
+      onContextMenu={
+        isIssue
+          ? (e) => {
+              setArmed(true);
+              ctx.onContextMenu(e);
+            }
+          : undefined
+      }
+    >
+      {isIssue && <PinStatus pin={pin} />}
       <NavLink
         to={teamPath(spaceId, pinPath(pin))}
         draggable={false}
-        className={({ isActive }) => cn(NAV_ROW_CLASS, isActive && NAV_ROW_ACTIVE_CLASS)}
+        className={({ isActive }) => cn(NAV_ROW_CLASS, isActive && NAV_ROW_ACTIVE_CLASS, ctx.at && 'bg-sidebar-item-hover')}
       >
         <PinIcon pin={pin} />
         <span className="min-w-0 flex-1 truncate">{pin.title || pin.item_id}</span>
       </NavLink>
+      {armed && isIssue && (
+        <Suspense fallback={null}>
+          <PinIssueMenu issueId={pin.item_id} ctx={ctx} />
+        </Suspense>
+      )}
       {/* 放在链接外面，不进链接的可访问名；盖在行尾，data-no-drag 让它不起拖拽 */}
       <TeamTip text={t('nav.unpin')}>
         <button

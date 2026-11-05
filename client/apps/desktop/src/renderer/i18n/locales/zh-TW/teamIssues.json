@@ -536,7 +536,10 @@
     "today": "今天",
     "tomorrow": "明天",
     "nextWeek": "下週",
-    "clearDate": "清除日期"
+    "clearDate": "清除日期",
+    "copyIdentifier": "複製編號",
+    "identifierCopied": "已複製 {{identifier}}",
+    "stopAgentRun": "停止 {{name}} 的執行"
   },
   "revision": {
     "compareTitle": "標題存在並發修改，請比較兩個版本。",

@@ -5,9 +5,12 @@
  * Multica 的「在新标签页打开」「复制链接 / workdir 路径」、插件项我们没有对应能力，不放。
  * 改状态遇到工作流交接先弹交接确认（同看板拖拽）；派给数字员工照常问「确认指派 / 暂不开始」（useIssueWriter）。
  * 菜单关掉后才打开的东西（改名、负责人、选任务的弹窗）挂在这里，不随菜单卸载。
+ * `variant="sidebar"`：侧栏置顶任务的右键精简菜单（照 Multica sidebar variant，参考 #9749）：头部写编号和标题，
+ * 状态 / 优先级 / 负责人右边写当前值，只留打开 / 置顶 / 复制编号，运行中的每次运行一条「停止」（`onStopRun`，由调用方确认并停）。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowDown, ArrowUp, Calendar, CalendarClock, Check, CircleEqual, Network, Pencil, Pin, PinOff, Plus, Trash2, Unlink, UserRound } from 'lucide-react';
+import { ArrowDown, ArrowUp, Calendar, CalendarClock, Check, CircleEqual, Copy, ExternalLink, Network, Pencil, Pin, PinOff, Plus, Square, Trash2, Unlink, UserRound } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -28,6 +31,8 @@ import { MENU_ITEM_CLASS, MENU_ROW_CLASS } from '@/features/cc-agent/sidebar/men
 import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
+import { teamQueryClient } from '../query/client';
+import { issueRunsOptions } from '../query/issueDetail';
 import { type ContextMenuState } from '../components/contextMenu';
 import { patchPins, refreshPins, usePinList } from '../query/pins';
 import type { TeamPinItem } from '../PinnedNav';
@@ -41,7 +46,7 @@ import { canDeleteIssue } from './deletePermission';
 import { PriorityIcon, StatusIcon } from './icons';
 import { issueStatusChoices, matches, PRIORITIES, useAssigneeOptions, useStatusLabel, type HandoffChoice, type PickerOption } from './pickers';
 import { useIssueWriter } from './runConfirm';
-import type { TeamIssue } from './types';
+import type { TeamIssue, TeamRun } from './types';
 
 /**
  * 任务置顶（个人偏好）：和侧栏共用置顶缓存，别处置顶 / 取消时跟着变（pin:* 事件由实时同步失效）。
@@ -92,11 +97,15 @@ export function IssueActionsMenu({
   ctx,
   trigger,
   onDeleted,
+  variant = 'full',
+  onStopRun,
 }: {
   issue: TeamIssue;
   ctx?: ContextMenuState;
   trigger?: ReactNode;
   onDeleted?: () => void;
+  variant?: 'full' | 'sidebar';
+  onStopRun?: (run: TeamRun) => void;
 }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
@@ -114,20 +123,19 @@ export function IssueActionsMenu({
   /** 菜单关掉、焦点放下之后再打开下一步（不然弹窗刚出来就被菜单的收尾抢走焦点） */
   const later = (next: Pending) => setTimeout(() => setPending(next));
 
-  const items = (
-    <IssueMenuItems
-      issue={issue}
-      change={change}
-      open={(kind) => later({ kind })}
-      onStatus={(status) => later({ kind: 'handoff', status })}
-      onDeleted={onDeleted}
-    />
-  );
+  const open = (kind: 'rename' | 'parent' | 'child' | 'duplicate' | 'create') => later({ kind });
+  const onStatus = (status: string) => later({ kind: 'handoff', status });
+  const items =
+    variant === 'sidebar' ? (
+      <SidebarMenuItems issue={issue} change={change} onStatus={onStatus} onStopRun={onStopRun} />
+    ) : (
+      <IssueMenuItems issue={issue} change={change} open={open} onStatus={onStatus} onDeleted={onDeleted} />
+    );
 
   return (
     <>
       {ctx
-        ? ctx.menu(items, { className: 'min-w-48' })
+        ? ctx.menu(items, { className: variant === 'sidebar' ? 'w-60' : 'min-w-48' })
         : (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -380,9 +388,12 @@ function IssueMenuItems({
 function AssigneeSubMenu({
   issue,
   change,
+  current: currentLabel,
 }: {
   issue: TeamIssue;
   change: (patch: Record<string, unknown>) => Promise<void>;
+  /** 侧栏精简菜单在触发行右边写当前负责人 */
+  current?: string;
 }) {
   const { t } = useTranslation('teamIssues');
   const options = useAssigneeOptions();
@@ -402,7 +413,8 @@ function AssigneeSubMenu({
     <DropdownMenuSub onOpenChange={(open) => !open && setQuery('')}>
       <DropdownMenuSubTrigger className={MENU_ROW_CLASS}>
         <UserRound size={14} />
-        {t('field.assignee')}
+        <span className="flex-1">{t('field.assignee')}</span>
+        {currentLabel && <span className="max-w-28 truncate text-[var(--text-secondary)]">{currentLabel}</span>}
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent
         className="w-60"
@@ -442,6 +454,119 @@ function AssigneeSubMenu({
         })}
       </DropdownMenuSubContent>
     </DropdownMenuSub>
+  );
+}
+
+/** 侧栏置顶任务的右键菜单项（`variant="sidebar"`）：和完整菜单同一套状态、优先级、置顶、交接规则，只是项少、右边带当前值 */
+function SidebarMenuItems({
+  issue,
+  change,
+  onStatus,
+  onStopRun,
+}: {
+  issue: TeamIssue;
+  change: (patch: Record<string, unknown>) => Promise<void>;
+  onStatus: (status: string) => void;
+  onStopRun?: (run: TeamRun) => void;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const statusLabel = useStatusLabel();
+  const flow = useIssueStatuses(catalog.spaceId, issue.project_id);
+  const { pinned, loaded: pinsLoaded, toggle } = useIssuePin(issue.space_id, issue.id);
+  const statuses = issueStatusChoices(flow, issue.status, catalog.statuses);
+  const mark = (on: boolean) => on && <Check className="ml-auto h-3.5 w-3.5" />;
+  const setStatus = (key: string) => {
+    if (key === issue.status) return;
+    if (flow.handlerLabel(key)) return onStatus(key);
+    void change({ status: key });
+  };
+  const assignee = issue.assignee_type && issue.assignee_id ? catalog.actorName(issue.assignee_type, issue.assignee_id) : t('hoverCard.unassigned');
+  const openWindow = () =>
+    void window.electronAPI.team.openIssueWindow(issue.space_id, issue.id).catch((e) => toast.error(decodeTeamError(e).message));
+  const copyIdentifier = () =>
+    void navigator.clipboard
+      ?.writeText(issue.identifier)
+      .then(() => toast.success(t('menu.identifierCopied', { identifier: issue.identifier })))
+      .catch(() => {});
+  return (
+    <>
+      <div className="px-2 pt-1 pb-1.5">
+        <div className="text-caption text-muted-foreground">{issue.identifier}</div>
+        <div className="line-clamp-2 text-body font-medium break-words text-pretty">{issue.title}</div>
+      </div>
+      <DropdownMenuSeparator />
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger className={MENU_ROW_CLASS}>
+          <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
+          <span className="flex-1">{t('field.status')}</span>
+          <span className="max-w-28 truncate text-[var(--text-secondary)]">{statusLabel(catalog.status(issue.status), issue.status)}</span>
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="max-h-[60vh] min-w-44 overflow-y-auto">
+          {statuses.map((s) => (
+            <DropdownMenuItem key={s.key} className={MENU_ITEM_CLASS} onSelect={() => setStatus(s.key)}>
+              <StatusIcon status={s} />
+              {statusLabel(s)}
+              {mark(s.key === issue.status)}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger className={MENU_ROW_CLASS}>
+          <PriorityIcon priority={issue.priority} />
+          <span className="flex-1">{t('field.priority')}</span>
+          <span className="max-w-28 truncate text-[var(--text-secondary)]">{t(`priority.${issue.priority}`)}</span>
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="min-w-36">
+          {PRIORITIES.map((p) => (
+            <DropdownMenuItem key={p} className={MENU_ITEM_CLASS} onSelect={() => p !== issue.priority && void change({ priority: p })}>
+              <PriorityIcon priority={p} />
+              {t(`priority.${p}`)}
+              {mark(p === issue.priority)}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      <AssigneeSubMenu issue={issue} change={change} current={assignee} />
+      <DropdownMenuSeparator />
+      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={openWindow}>
+        <ExternalLink size={14} />
+        {t('detail.openInWindow')}
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        className={MENU_ITEM_CLASS}
+        disabled={!pinsLoaded}
+        onSelect={() => void toggle().catch((e) => toast.error(decodeTeamError(e).message))}
+      >
+        {pinned ? <PinOff size={14} /> : <Pin size={14} />}
+        {pinned ? t('detail.unpin') : t('detail.pin')}
+      </DropdownMenuItem>
+      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={copyIdentifier}>
+        <Copy size={14} />
+        {t('menu.copyIdentifier')}
+      </DropdownMenuItem>
+      {onStopRun && <SidebarStopRunItems issueId={issue.id} onStopRun={onStopRun} />}
+    </>
+  );
+}
+
+/** 运行中的每次运行一条「停止 X 的运行」（危险色）；多个 agent 同时跑就多条。只在侧栏菜单打开时取运行列表。 */
+function SidebarStopRunItems({ issueId, onStopRun }: { issueId: string; onStopRun: (run: TeamRun) => void }) {
+  const { t } = useTranslation('teamIssues');
+  const { data: runs = [] } = useQuery(issueRunsOptions(issueId), teamQueryClient);
+  const running = runs.filter((r) => r.status === 'running');
+  if (running.length === 0) return null;
+  return (
+    <>
+      <DropdownMenuSeparator />
+      {running.map((run) => (
+        <DropdownMenuItem key={run.id} className={MENU_ITEM_CLASS} variant="danger" onSelect={() => onStopRun(run)}>
+          <Square size={14} />
+          {t('menu.stopAgentRun', { name: run.employee_name })}
+        </DropdownMenuItem>
+      ))}
+    </>
   );
 }
 
