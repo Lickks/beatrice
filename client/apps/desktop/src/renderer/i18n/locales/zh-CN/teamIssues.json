@@ -271,6 +271,8 @@
     "openInWindow": "在新窗口打开",
     "markDone": "标记为已完成",
     "archiveNotification": "归档",
+    "restoreToInbox": "恢复到收件箱",
+    "restoredToInbox": "已恢复到收件箱",
     "selectAllSubIssues": "全选子任务"
   },
   "activity": {

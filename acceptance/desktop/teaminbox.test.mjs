@@ -1,6 +1,6 @@
 // Team · 收件箱与订阅：D-2033 普通成员的删除任务入口（任务详情「…」）、D-2035 从任务打开时的收件箱已读；D-232 收件箱列表、已读未读、归档与恢复；D-233 设置·通知关掉「评论」；
 // D-254 收件箱地址带 ?issue= 时选中那一行（系统通知横幅点开的目标）；D-255 离开团队空间清掉那里的评论草稿；
-// D-750 已归档分页加载、服务端筛选；D-1022 筛选「没有数字员工在工作」；D-1280 详情头「标记为已完成」；D-1281 行上「正在工作」徽标。
+// D-750 已归档分页加载、服务端筛选；D-1022 筛选「没有数字员工在工作」；D-1280 详情头「标记为已完成」；D-1281 行上「正在工作」徽标；D-2080 任务页恢复已归档的通知。
 // 临时号建团队空间、拉我进去、派任务和评论，都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, go, detach, PASSWORD, press, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -469,4 +469,18 @@ test(acc.case('D-2035', '从任务列表打开一条有未读通知的任务：�
   await until(async () => (await rows().first().getByTestId('inbox-unread-dot').count()) === 1, '标为未读没生效');
   await page.waitForTimeout(3000);
   assert.equal(await rows().first().getByTestId('inbox-unread-dot').count(), 1, '嵌在收件箱里的任务把它又标已读了');
+});
+
+test(acc.case('D-2080', '任务的通知已归档时，直接打开任务页，头部有「恢复到收件箱」，点了通知回到收件箱，按钮消失'), async () => {
+  const { me, space, issue } = await setup();
+  await api('POST', `/team/v1/spaces/${space.id}/inbox/archive-all`, { token: me.token });
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  const restore = page.getByRole('button', { name: '恢复到收件箱', exact: true });
+  await restore.waitFor();
+  await press(restore);
+  await until(async () => {
+    const list = await api('GET', `/team/v1/spaces/${space.id}/inbox`, { token: me.token });
+    return list.some((i) => i.issue_id === issue.id && !i.archived);
+  }, '点了以后通知没回到收件箱');
+  await restore.waitFor({ state: 'detached' });
 });

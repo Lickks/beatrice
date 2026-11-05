@@ -275,6 +275,8 @@
     "openInWindow": "Open in new window",
     "markDone": "Mark as done",
     "archiveNotification": "Archive",
+    "restoreToInbox": "Restore to inbox",
+    "restoredToInbox": "Restored to inbox",
     "selectAllSubIssues": "Select all sub-issues"
   },
   "activity": {

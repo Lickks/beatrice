@@ -271,6 +271,8 @@
     "openInWindow": "새 창에서 열기",
     "markDone": "완료로 표시",
     "archiveNotification": "보관",
+    "restoreToInbox": "받은편지함으로 복원",
+    "restoredToInbox": "받은편지함으로 복원했습니다",
     "selectAllSubIssues": "하위 작업 모두 선택"
   },
   "activity": {

@@ -271,6 +271,8 @@
     "openInWindow": "在新視窗開啟",
     "markDone": "標記為已完成",
     "archiveNotification": "歸檔",
+    "restoreToInbox": "恢復到收件箱",
+    "restoredToInbox": "已恢復到收件箱",
     "selectAllSubIssues": "全選子任務"
   },
   "activity": {
