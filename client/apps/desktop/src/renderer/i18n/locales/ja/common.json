@@ -5414,6 +5414,7 @@
       "loadMoreTranscript": "記録をさらに読み込む",
       "transcript": "記録",
       "noTranscript": "記録は報告されていません。",
+      "assignmentEncrypted": "このタスク内容は OpenAI によって暗号化されて届くため、Beatrice も Codex 公式アプリも本文を表示できません。",
       "transcriptUnavailable": "この Harness は完全な子タスク記録をまだ Beatrice に提供していません。返された結果とライフサイクルは保持されます。",
       "transcriptRoles": {
         "parent": "親タスク",

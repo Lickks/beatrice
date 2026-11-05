@@ -686,6 +686,50 @@ describe('SubagentsBody', () => {
     },
   );
 
+  it('explains an encrypted Codex assignment instead of leaving the section blank', async () => {
+    currentDetail = {
+      ...detail('encrypted codex'),
+      provider: 'codex',
+      status: 'completed',
+      assignmentEncrypted: true,
+    };
+    const { container } = render(
+      <SubagentsBody
+        state={{ selectedRunId: 'run-1', selectedProvider: 'codex' }}
+        ctx={{
+          tabId: 'tab-1', sessionId: 'session-1', workdir: '/workspace',
+          remoteHostId: null, deviceLinkDeviceId: null, patchState: vi.fn(),
+          onVisibilityChange: vi.fn(), setCloseInterceptor: vi.fn(() => () => undefined),
+        }}
+      />,
+    );
+    expect(await screen.findByText('rightSidebar.subagents.assignmentEncrypted')).toBeTruthy();
+    expect(screen.getByText('rightSidebar.subagents.assignment')).toBeTruthy();
+    expect(container.querySelector('[data-subagent-assignment="encrypted"]')).toBeTruthy();
+  });
+
+  it('shows readable task text and no encrypted note when the assignment is plaintext', async () => {
+    currentDetail = {
+      ...detail('gateway codex'),
+      provider: 'codex',
+      status: 'completed',
+      description: 'plaintext assignment',
+    };
+    const { container } = render(
+      <SubagentsBody
+        state={{ selectedRunId: 'run-1', selectedProvider: 'codex' }}
+        ctx={{
+          tabId: 'tab-1', sessionId: 'session-1', workdir: '/workspace',
+          remoteHostId: null, deviceLinkDeviceId: null, patchState: vi.fn(),
+          onVisibilityChange: vi.fn(), setCloseInterceptor: vi.fn(() => () => undefined),
+        }}
+      />,
+    );
+    expect(await screen.findByText('plaintext assignment')).toBeTruthy();
+    expect(screen.queryByText('rightSidebar.subagents.assignmentEncrypted')).toBeNull();
+    expect(container.querySelector('[data-subagent-assignment="encrypted"]')).toBeNull();
+  });
+
   it('presents parallel PI children as separately selectable task conversations', async () => {
     currentDetail = {
       ...detail('batch summary'),

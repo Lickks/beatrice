@@ -5414,6 +5414,7 @@
       "loadMoreTranscript": "加载更多记录",
       "transcript": "完整记录",
       "noTranscript": "Harness 暂未提供完整记录。",
+      "assignmentEncrypted": "任务内容由 OpenAI 加密后下发，Beatrice 和 Codex 官方客户端都无法显示原文。",
       "transcriptUnavailable": "该 Harness 尚未向 Beatrice 提供完整的子任务记录；已回传的结果和生命周期活动仍会保留。",
       "transcriptRoles": {
         "parent": "父任务",

@@ -7259,6 +7259,7 @@
       "failedNoReply": "Subagent 執行失敗，但沒有傳回可讀詳情。",
       "overview": "總覽",
       "toolUses_one": "{{count}} 次工具呼叫",
+      "assignmentEncrypted": "任務內容由 OpenAI 加密後下發，Beatrice 和 Codex 官方客戶端都無法顯示原文。",
       "transcriptUnavailable": "該 Harness 尚未向 Beatrice 提供完整的子任務記錄；已回傳的結果和生命週期活動仍會保留。",
       "loadMoreTranscript": "載入更多記錄",
       "unavailable": "Subagent 歷史暫時無法使用",

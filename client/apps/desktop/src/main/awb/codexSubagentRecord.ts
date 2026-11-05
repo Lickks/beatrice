@@ -51,6 +51,8 @@ export interface CodexSubagentRecord {
   assignment?: string;
   /** 子代理收口时给出的答复(详情页的「回传结果」)。 */
   returnedResult?: string;
+  /** 任务说明只以上游密文落盘,没有可读原文(详情页据此说明原因,而不是留白)。 */
+  assignmentEncrypted?: boolean;
 }
 
 interface CacheEntry {
@@ -167,6 +169,38 @@ export function extractAssignmentFromRollout(
   return fallback;
 }
 
+/**
+ * 任务说明是不是只以上游密文落盘。
+ *
+ * 直连 OpenAI 时,Codex 给多 Agent 工具的 `message` 参数打了 `encrypted: true`,服务端把模型
+ * 写的任务说明加密后才返回,Codex 和 Beatrice 都拿不到原文;走网关时没有这一步,是明文。
+ * 选哪条消息与 `extractAssignmentFromRollout` 同口径:优先发给这个 agent path 的,否则第一条。
+ */
+export function isAssignmentEncryptedInRollout(content: string, agentPath?: string): boolean {
+  const wanted = (agentPath ?? '').trim();
+  let fallback: boolean | undefined;
+  for (const line of jsonlLines(content)) {
+    const payload = responseItemPayload(line);
+    if (!payload || payload.type !== 'agent_message') continue;
+    const encrypted = Array.isArray(payload.content) && payload.content.some(
+      (part) =>
+        isRecord(part)
+        && part.type === 'encrypted_content'
+        && typeof part.encrypted_content === 'string'
+        && isEncryptedPayload(part.encrypted_content),
+    );
+    if (wanted && payload.recipient === wanted) return encrypted;
+    fallback ??= encrypted;
+  }
+  return fallback ?? false;
+}
+
+function assignmentFields(content: string, agentPath?: string): CodexSubagentRecord {
+  const assignment = extractAssignmentFromRollout(content, agentPath);
+  if (assignment) return { assignment };
+  return isAssignmentEncryptedInRollout(content, agentPath) ? { assignmentEncrypted: true } : {};
+}
+
 /** 子线程收口时给出的答复 = 文件里最后一条 assistant 正文。 */
 export function extractReturnedResultFromRollout(content: string): string | undefined {
   let result: string | undefined;
@@ -209,7 +243,7 @@ async function readRecord(
     const whole = await awbReadTranscriptChunk('codex', target.path, 0, HEAD_BYTES + TAIL_BYTES);
     if (!whole) return null;
     return {
-      assignment: extractAssignmentFromRollout(whole.content, agentPath),
+      ...assignmentFields(whole.content, agentPath),
       returnedResult: extractReturnedResultFromRollout(whole.content),
     };
   }
@@ -218,9 +252,7 @@ async function readRecord(
   if (!head) return null;
   const tailOffset = Math.max(HEAD_BYTES, target.sizeBytes - TAIL_BYTES);
   const tail = await awbReadTranscriptChunk('codex', target.path, tailOffset, TAIL_BYTES);
-  const record: CodexSubagentRecord = {
-    assignment: extractAssignmentFromRollout(head.content, agentPath),
-  };
+  const record: CodexSubagentRecord = assignmentFields(head.content, agentPath);
   if (tail) {
     const returned = extractReturnedResultFromRollout(tail.content);
     if (returned) record.returnedResult = returned;
@@ -245,8 +277,8 @@ export async function readCodexSubagentRecord(input: {
 
   const cached = cache.get(threadId);
   if (cached) {
-    // 两个字段都拿到了就是终态:rollout append-only,再读不会变。
-    if (cached.record?.assignment && cached.record.returnedResult) {
+    // 两个字段都定下来了就是终态:rollout append-only,再读不会变。密文任务也算定下来。
+    if ((cached.record?.assignment || cached.record?.assignmentEncrypted) && cached.record.returnedResult) {
       return cached.record;
     }
     if (Date.now() - cached.at < RETRY_TTL_MS) return cached.record;

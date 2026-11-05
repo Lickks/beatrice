@@ -177,6 +177,11 @@ export interface SubagentRunDetail extends SubagentRun {
   /** The result explicitly returned to the parent task, when available. */
   returnedResult?: string;
   returnedResultTruncated?: boolean;
+  /**
+   * The harness recorded the assignment only as provider-encrypted ciphertext (Codex talking to
+   * OpenAI directly marks multi-agent messages `encrypted`), so no readable text exists anywhere.
+   */
+  assignmentEncrypted?: boolean;
 }
 
 /** Provider-scoped lookup for a Beatrice run id or harness-native alias. */

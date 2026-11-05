@@ -140,6 +140,13 @@ function LegacyDetailView({
               {detail.description}
             </p>
           </section>
+        ) : detail.assignmentEncrypted ? (
+          <section className="mt-5" data-subagent-assignment="encrypted">
+            <SectionTitle>{t('rightSidebar.subagents.assignment')}</SectionTitle>
+            <p className="text-12 leading-5 text-[var(--text-tertiary)]">
+              {t('rightSidebar.subagents.assignmentEncrypted')}
+            </p>
+          </section>
         ) : null}
 
         {detail.capabilities.viewReturnedResult && detail.returnedResult ? (

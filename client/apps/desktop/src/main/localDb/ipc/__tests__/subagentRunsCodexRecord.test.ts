@@ -213,6 +213,7 @@ describe('codex subagent detail record fill', () => {
 
     const run = await invokeDetail();
     expect(run?.description).toBeUndefined();
+    expect(run?.assignmentEncrypted).toBe(true);
     expect(run?.returnedResult).toBe(ANSWER);
   });
 
@@ -224,5 +225,29 @@ describe('codex subagent detail record fill', () => {
 
     const run = await invokeDetail();
     expect(run?.description).toBe(TASK);
+    expect(run?.assignmentEncrypted).toBeUndefined();
+  });
+
+  it('marks the assignment encrypted when the server record only holds ciphertext', async () => {
+    h.getSubagentRunDetail.mockResolvedValue(codexRun());
+    registerSubagentRunsIpc({
+      readCodexSubagentRecord: vi.fn().mockResolvedValue({ assignmentEncrypted: true, returnedResult: ANSWER }),
+    });
+
+    const run = await invokeDetail();
+    expect(run?.description).toBeUndefined();
+    expect(run?.assignmentEncrypted).toBe(true);
+    expect(run?.returnedResult).toBe(ANSWER);
+  });
+
+  it('does not mark encrypted when the row already has a readable assignment', async () => {
+    h.getSubagentRunDetail.mockResolvedValue(codexRun({ description: TASK }));
+    registerSubagentRunsIpc({
+      readCodexSubagentRecord: vi.fn().mockResolvedValue({ assignmentEncrypted: true, returnedResult: ANSWER }),
+    });
+
+    const run = await invokeDetail();
+    expect(run?.description).toBe(TASK);
+    expect(run?.assignmentEncrypted).toBeUndefined();
   });
 });

@@ -149,6 +149,38 @@ describe('extractAssignmentFromRollout', () => {
   });
 });
 
+describe('isAssignmentEncryptedInRollout', () => {
+  function rolloutWith(encrypted: string, recipient = '/root/explore_test_report'): string {
+    return line({
+      timestamp: 't',
+      type: 'response_item',
+      payload: {
+        type: 'agent_message',
+        author: '/root',
+        recipient,
+        content: [
+          { type: 'input_text', text: 'Message Type: NEW_TASK\nPayload:\n' },
+          { type: 'encrypted_content', encrypted_content: encrypted },
+        ],
+      },
+    });
+  }
+
+  it('flags a spawn task that was only recorded as OpenAI ciphertext', () => {
+    expect(mod.isAssignmentEncryptedInRollout(rolloutWith('gAAAAABq6UKIObvCNavmagdnYG_YvbavYPkks9QkVPLmVfltUYUtoKPgUsJYF5FfmAuETtDY-gTbN-wA-T9cxPCzUSVrt2Ex2AC5pW4v3Kw-zbBPy0Xi_ePZmtUThkTY7TR7nLghGvWYqb8y4Xk8J8R1xV4zAxaErl5pqswf3AACAZ5AO33-ITSv3l0iK1Y2M_D9FndYzo3_jbnGhxMeZAGI7Xk2jDsDaS1YPhvXSCJT6btE8jm6e9vB6vsMAXNZ0fdYmBBIZDSX0zzQyvu4VdXV2Dgi811xeX9B7DEzEdbhrvyEZL7WQawnbR6_KYNDwKYUzc2XmpR-aMIgFtvSiRmMrZ89xjTgkA=='))).toBe(true);
+  });
+
+  it('does not flag a plaintext spawn task (gateway mode)', () => {
+    expect(mod.isAssignmentEncryptedInRollout(childRollout())).toBe(false);
+  });
+
+  it('judges the message addressed to this agent path, not an earlier one', () => {
+    const content = [rolloutWith(TASK, '/root/other'), rolloutWith('gAAAAABq6UKIObvCNavmagdnYG_YvbavYPkks9QkVPLmVfltUYUtoKPgUsJYF5FfmAuETtDY-gTbN-wA-T9cxPCzUSVrt2Ex2AC5pW4v3Kw-zbBPy0Xi_ePZmtUThkTY7TR7nLghGvWYqb8y4Xk8J8R1xV4zAxaErl5pqswf3AACAZ5AO33-ITSv3l0iK1Y2M_D9FndYzo3_jbnGhxMeZAGI7Xk2jDsDaS1YPhvXSCJT6btE8jm6e9vB6vsMAXNZ0fdYmBBIZDSX0zzQyvu4VdXV2Dgi811xeX9B7DEzEdbhrvyEZL7WQawnbR6_KYNDwKYUzc2XmpR-aMIgFtvSiRmMrZ89xjTgkA==')].join('\n');
+    expect(mod.isAssignmentEncryptedInRollout(content, '/root/explore_test_report')).toBe(true);
+    expect(mod.isAssignmentEncryptedInRollout(content, '/root/other')).toBe(false);
+  });
+});
+
 describe('extractReturnedResultFromRollout', () => {
   it('takes the last assistant reply', () => {
     expect(mod.extractReturnedResultFromRollout(childRollout())).toBe(ANSWER);
@@ -199,6 +231,15 @@ describe('readCodexSubagentRecord', () => {
     });
     expect(record).toEqual({ assignment: TASK, returnedResult: ANSWER });
     expect(listTranscripts).toHaveBeenCalledWith('codex');
+  });
+
+  it('reports an encrypted assignment instead of returning the ciphertext', async () => {
+    const encrypted = childRollout().replace(JSON.stringify(TASK), JSON.stringify('gAAAAABq6UKIObvCNavmagdnYG_YvbavYPkks9QkVPLmVfltUYUtoKPgUsJYF5FfmAuETtDY-gTbN-wA-T9cxPCzUSVrt2Ex2AC5pW4v3Kw-zbBPy0Xi_ePZmtUThkTY7TR7nLghGvWYqb8y4Xk8J8R1xV4zAxaErl5pqswf3AACAZ5AO33-ITSv3l0iK1Y2M_D9FndYzo3_jbnGhxMeZAGI7Xk2jDsDaS1YPhvXSCJT6btE8jm6e9vB6vsMAXNZ0fdYmBBIZDSX0zzQyvu4VdXV2Dgi811xeX9B7DEzEdbhrvyEZL7WQawnbR6_KYNDwKYUzc2XmpR-aMIgFtvSiRmMrZ89xjTgkA=='));
+    listTranscripts.mockResolvedValue({ files: [{ path: PATH, sizeBytes: encrypted.length, mtimeMs: 1 }], truncated: false });
+    readTranscriptChunk.mockResolvedValue({ path: PATH, sizeBytes: encrypted.length, mtimeMs: 1, offset: 0, nextOffset: encrypted.length, eof: true, reset: false, content: encrypted });
+
+    const record = await mod.readCodexSubagentRecord({ providerRunIds: [THREAD] });
+    expect(record).toEqual({ assignmentEncrypted: true, returnedResult: ANSWER });
   });
 
   it('returns null when no rollout matches the thread id', async () => {

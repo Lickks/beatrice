@@ -124,7 +124,7 @@ function maskUnavailableResume<T extends { status: SubagentRunStatus; capabiliti
 export type CodexSubagentRecordResolver = (input: {
   providerRunIds: readonly string[];
   agentPath?: string;
-}) => Promise<{ assignment?: string; returnedResult?: string } | null>;
+}) => Promise<{ assignment?: string; returnedResult?: string; assignmentEncrypted?: boolean } | null>;
 
 let resolveCodexSubagentRecord: CodexSubagentRecordResolver | null = null;
 
@@ -142,11 +142,17 @@ let resolveCodexSubagentRecord: CodexSubagentRecordResolver | null = null;
  * 只清 codex 行;claude-code 行不经过这条链路。
  */
 function withoutCiphertext(run: SubagentRunDetail): SubagentRunDetail {
-  const description = run.description && isEncryptedPayload(run.description) ? undefined : run.description;
+  const descriptionEncrypted = Boolean(run.description && isEncryptedPayload(run.description));
+  const description = descriptionEncrypted ? undefined : run.description;
   const returnedResult =
     run.returnedResult && isEncryptedPayload(run.returnedResult) ? undefined : run.returnedResult;
   if (description === run.description && returnedResult === run.returnedResult) return run;
-  return { ...run, description, returnedResult };
+  return {
+    ...run,
+    description,
+    returnedResult,
+    ...(descriptionEncrypted ? { assignmentEncrypted: true } : {}),
+  };
 }
 
 async function fillCodexRecord(
@@ -176,12 +182,23 @@ async function fillCodexRecord(
     // 答复只在子代理收口后才有;运行中读到的那条不算「回传结果」。
     const returnedResult =
       run.returnedResult ?? (run.status === 'running' ? undefined : record.returnedResult);
-    if (description === run.description && returnedResult === run.returnedResult) return run;
-    return {
+    const assignmentEncrypted = !description && (run.assignmentEncrypted || record.assignmentEncrypted);
+    if (
+      description === run.description
+      && returnedResult === run.returnedResult
+      && Boolean(assignmentEncrypted) === Boolean(run.assignmentEncrypted)
+    ) {
+      return run;
+    }
+    const next: SubagentRunDetail = {
       ...run,
       ...(description ? { description } : {}),
       ...(returnedResult ? { returnedResult } : {}),
     };
+    // 库里的密文被读到的原文替换后,「已加密」就不再成立。
+    if (assignmentEncrypted) next.assignmentEncrypted = true;
+    else delete next.assignmentEncrypted;
+    return next;
   } catch (error) {
     log.debug('codex subagent record fill failed', {
       sessionId,

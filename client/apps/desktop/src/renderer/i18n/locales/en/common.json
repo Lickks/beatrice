@@ -5416,6 +5416,7 @@
       "loadMoreTranscript": "Load more transcript",
       "transcript": "Transcript",
       "noTranscript": "No transcript entries were reported.",
+      "assignmentEncrypted": "OpenAI delivered this task encrypted, so neither Beatrice nor Codex's own apps can show its text.",
       "transcriptUnavailable": "This Harness has not exposed a full child transcript to Beatrice yet. Returned results and lifecycle activity remain available.",
       "transcriptRoles": {
         "parent": "Parent",
