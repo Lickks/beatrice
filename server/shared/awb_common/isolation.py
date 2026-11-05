@@ -26,6 +26,7 @@ import stat
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -1233,6 +1234,12 @@ def pty_ctty_preexec_fn(slave_fd: int) -> Callable[[], None]:
     return _preexec
 
 
+#: 沙箱进程一律从这条线程 fork。bwrap ``--die-with-parent`` 靠 ``PR_SET_PDEATHSIG``，内核认的「父」是 fork 它的
+#: 那条线程，不是整个进程：在 Team 运行自己的线程里拉起数字员工的 daemon，这条运行一结束 daemon 就被 SIGKILL，
+#: 同一员工其他在跑的运行一起断。线程池的工作线程不会空闲退出，活到节点进程退出为止，节点死时沙箱照样跟着死。
+_SPAWN_THREAD = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sandbox-spawn")
+
+
 def spawn_as_operator(
     settings: Settings,
     op: Operator,
@@ -1353,7 +1360,7 @@ def spawn_as_operator(
         )
         # bwrap runs as root to set up the mount namespace, then setpriv drops
         # to the operator uid inside. Do not preexec setuid the outer process.
-        return subprocess.Popen(
+        return _SPAWN_THREAD.submit(lambda: subprocess.Popen(
             final_cmd,
             cwd=str(cwd),
             env=env,
@@ -1362,7 +1369,7 @@ def spawn_as_operator(
             stderr=stderr,
             preexec_fn=preexec_fn,
             pass_fds=pass_fds,
-        )
+        )).result()
 
     raise IsolationError(
         f"unsupported sandbox backend: {sandbox}", "isolation_bad_backend"

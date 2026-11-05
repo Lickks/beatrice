@@ -2131,3 +2131,85 @@ def test_spawn_as_operator_interactive_shell_has_job_control(tmp_path: Path) -> 
     assert "cannot set terminal process group" not in out, out
     assert "no job control" not in out, out
     assert re.search(r"monitor\s+on", out), out
+
+
+def _spawn_from_short_thread(settings, op, cmd, cwd: Path, linger: float = 0.0):
+    """在一条随后就退出的线程里调 spawn_as_operator（Team 运行的线程就是这样），返回 Popen 和那条线程。"""
+    import threading
+    import time
+
+    out: dict[str, Any] = {}
+
+    def run() -> None:
+        out["proc"] = spawn_as_operator(settings, op, cmd, cwd=cwd, env={"PATH": "/usr/bin:/bin"},
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL, enforce_workspace_quota=False)
+        time.sleep(linger)
+
+    caller = threading.Thread(target=run, name="team-run-short")
+    caller.start()
+    caller.join()
+    return out["proc"], caller
+
+
+def test_sandbox_is_forked_from_the_long_lived_spawn_thread(tmp_path: Path, monkeypatch) -> None:
+    """bwrap --die-with-parent 绑的是 fork 它的线程：不能在调用方（会退出的 Team 运行线程）里 fork。"""
+    import threading
+
+    import awb_common.isolation as iso
+
+    class _Passwd:
+        pw_uid = 30001
+        pw_gid = 30001
+
+    forked_on: list[str] = []
+
+    class _Popen:
+        def __init__(self, *_a: Any, **_k: Any) -> None:
+            forked_on.append(threading.current_thread().name)
+
+    monkeypatch.setattr(iso, "pwd", type("Pwd", (), {"getpwnam": lambda _user: _Passwd()}), raising=False)
+    monkeypatch.setattr(iso, "_choose_spawn_backend", lambda _s: "setuid")
+    monkeypatch.setattr(iso, "_choose_sandbox_backend", lambda _s, required: "bwrap")
+    monkeypatch.setattr(iso.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(iso, "build_bwrap_command", lambda op, cmd, **_k: ["bwrap", *cmd])
+    monkeypatch.setattr(iso, "ensure_minimal_nss", lambda _s, _i: tmp_path)
+    monkeypatch.setattr(iso.subprocess, "Popen", _Popen)
+    op = make_operator(personal_root=str(tmp_path / "alice"), home_dir=str(tmp_path / "alice" / "home"))
+
+    proc, caller = _spawn_from_short_thread(make_settings(data_dir=tmp_path), op, ["sleep", "1"], tmp_path)
+    assert isinstance(proc, _Popen)
+    assert forked_on and forked_on[0].startswith("sandbox-spawn"), forked_on
+    assert forked_on[0] != caller.name
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() != 0 or shutil.which("bwrap") is None,
+    reason="requires real root + bwrap; run in the lab execution-node container",
+)
+def test_daemon_survives_the_thread_that_spawned_it(tmp_path: Path) -> None:
+    """真 bwrap：拉起进程的线程退出后，进程还活着（原来会被 PR_SET_PDEATHSIG 立刻 SIGKILL）。"""
+    import pwd as _pwd
+    import time
+
+    try:
+        entry = next(e for e in _pwd.getpwall() if e.pw_name.startswith("awb_") and e.pw_uid >= 30000)
+    except StopIteration:
+        pytest.skip("no provisioned operator unix user in this container")
+    personal = tmp_path / "op"
+    (personal / "home").mkdir(parents=True)
+    os.chmod(tmp_path, 0o711)
+    os.chmod(personal, 0o711)
+    from awb_common.store.types import Operator as _Operator
+
+    op = _Operator(id="op_spawn_thread", name="spawnthread", display_name="spawn thread",
+                   personal_root=str(personal), created_at="2026-11-05T00:00:00+08:00",
+                   unix_user=entry.pw_name, unix_uid=entry.pw_uid, unix_gid=entry.pw_gid,
+                   home_dir=str(personal / "home"))
+    proc, _ = _spawn_from_short_thread(load_settings(), op, ["/bin/sleep", "30"], personal, linger=1.0)
+    try:
+        time.sleep(1.0)
+        assert proc.poll() is None, f"拉起它的线程一退出就被杀了: returncode={proc.returncode}"
+    finally:
+        proc.kill()
+        proc.wait(timeout=5)
