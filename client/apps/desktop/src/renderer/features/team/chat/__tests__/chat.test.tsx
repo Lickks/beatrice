@@ -759,7 +759,7 @@ describe('ChatPage', () => {
 
   it('the rename box regenerates a title into the box without saving it; Enter saves it', async () => {
     const onDone = vi.fn();
-    const onRegenerate = vi.fn().mockResolvedValue('新标题');
+    const onRegenerate = vi.fn().mockResolvedValue({ title: '新标题', reason: null });
     testingRender(<RenameInput initial="旧标题" onDone={onDone} onRegenerate={onRegenerate} />);
     fireEvent.click(screen.getByLabelText('menu.aiRename'));
     await waitFor(() => expect((screen.getByLabelText('menu.rename') as HTMLInputElement).value).toBe('新标题'));
@@ -767,6 +767,23 @@ describe('ChatPage', () => {
     expect(onDone).not.toHaveBeenCalled();
     fireEvent.keyDown(screen.getByLabelText('menu.rename'), { key: 'Enter' });
     expect(onDone).toHaveBeenCalledWith('新标题');
+  });
+
+  it('the rename box can not regenerate yet when the chat has no messages (disabled, reason on hover)', () => {
+    testingRender(<RenameInput initial="新对话" onDone={vi.fn()} onRegenerate={vi.fn()} regenerateBlocked="menu.aiRenameNoMessages" />);
+    const magic = screen.getByLabelText('menu.aiRename') as HTMLButtonElement;
+    expect(magic.disabled).toBe(true);
+    expect(magic.getAttribute('title')).toBe('menu.aiRenameNoMessages');
+  });
+
+  it('an unchanged title is filled in and saved only on Enter, never silently', async () => {
+    const onDone = vi.fn();
+    const onRegenerate = vi.fn().mockResolvedValue({ title: '旧标题', reason: 'unchanged' });
+    testingRender(<RenameInput initial="旧标题" onDone={onDone} onRegenerate={onRegenerate} />);
+    fireEvent.click(screen.getByLabelText('menu.aiRename'));
+    await waitFor(() => expect(onRegenerate).toHaveBeenCalledTimes(1));
+    expect(onDone).not.toHaveBeenCalled();
+    expect((screen.getByLabelText('menu.rename') as HTMLInputElement).value).toBe('旧标题');
   });
 
   it('opening a chat paints a skeleton until its history arrives, not the empty starter page', async () => {

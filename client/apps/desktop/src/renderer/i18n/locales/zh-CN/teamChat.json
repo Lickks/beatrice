@@ -40,7 +40,10 @@
     "unarchive": "取消归档",
     "delete": "删除",
     "aiRename": "AI 生成标题",
-    "aiRenameFailed": "没能生成标题，请手动改"
+    "aiRenameFailed": "没能生成标题，请手动改",
+    "aiRenameNoMessages": "先发一条消息，再生成标题",
+    "aiRenameNoHomeNode": "这个数字员工还没有归属节点，没法生成标题",
+    "aiRenameUnchanged": "AI 认为当前标题已经合适"
   },
   "delete": {
     "title": "删除这个对话？",

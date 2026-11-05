@@ -114,7 +114,8 @@ export const chatApi = {
       attachment_ids: attachmentIds,
     }),
   read: (id: string) => teamApi.post<TeamChat>(`/team/v1/chats/${id}/read`),
-  regenerateTitle: (id: string) => teamApi.post<{ title: string | null }>(`/team/v1/chats/${id}/title/regenerate`),
+  regenerateTitle: (id: string) =>
+    teamApi.post<{ title: string | null; reason: string | null }>(`/team/v1/chats/${id}/title/regenerate`),
   pending: (id: string) => teamApi.get<ChatPending>(`/team/v1/chats/${id}/pending`),
   cancelQueued: (id: string, runId?: string) =>
     teamApi.del<{ cancelled: { run_id: string; content: string; attachments: UploadedBlob[] }[] }>(

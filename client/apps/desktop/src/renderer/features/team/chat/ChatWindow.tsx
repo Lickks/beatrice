@@ -688,7 +688,8 @@ export function ChatWindow({
                   <RenameInput
                     className="w-full"
                     initial={chat.title}
-                    onRegenerate={() => chatApi.regenerateTitle(chat.id).then((r) => r.title)}
+                    onRegenerate={() => chatApi.regenerateTitle(chat.id)}
+                    regenerateBlocked={chat.last_message ? undefined : t('menu.aiRenameNoMessages')}
                     onDone={(next) => {
                       setRenaming(false);
                       if (next) void act(() => chatApi.update(chat.id, { title: next }));

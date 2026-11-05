@@ -40,7 +40,10 @@
     "unarchive": "アーカイブを解除",
     "delete": "削除",
     "aiRename": "AIでタイトルを生成",
-    "aiRenameFailed": "タイトルを生成できませんでした。手動で変更してください"
+    "aiRenameFailed": "タイトルを生成できませんでした。手動で変更してください",
+    "aiRenameNoMessages": "先にメッセージを送ってからタイトルを生成してください",
+    "aiRenameNoHomeNode": "このデジタル社員には所属ノードがないため、タイトルを生成できません",
+    "aiRenameUnchanged": "AIは現在のタイトルで十分だと判断しました"
   },
   "delete": {
     "title": "この会話を削除しますか？",
