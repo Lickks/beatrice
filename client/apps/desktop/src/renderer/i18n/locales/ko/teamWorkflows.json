@@ -89,7 +89,6 @@
     "stepOffShort": "꺼짐",
     "stepOff": "꺼짐: 이 워크플로는 이 상태를 사용하지 않습니다. 단계 목록에서 켜면 사용할 수 있습니다.",
     "noHandoffStep": "이 단계는 전달하지 않습니다.",
-    "newStepHandoff": "먼저 워크플로를 저장하세요. 저장한 후 새 상태에 전달을 설정할 수 있습니다.",
     "newStatus": "새 상태…",
     "newStatusPlaceholder": "상태 이름",
     "statusNeedsAdmin": "템플릿에 필요한 상태가 이 공간에 아직 없습니다: {{names}}. 상태는 공간 관리자만 만들 수 있습니다. 해당 열을 삭제하거나 관리자에게 추가를 요청하세요.",

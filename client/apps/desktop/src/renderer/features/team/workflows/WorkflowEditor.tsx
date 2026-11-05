@@ -186,6 +186,15 @@ export function WorkflowEditor({
     setDraft(baseline);
   }
   const [selected, setSelected] = useState('todo');
+  /** 保存时选中的是新建状态：保存后草稿里它换成了真 key，按名字找回来接着选中 */
+  const [reselect, setReselect] = useState<string | null>(null);
+  if (reselect) {
+    const hit = draft.middle.find((c) => 'status_key' in c && statusOf.get(c.status_key)?.name.toLowerCase() === reselect.toLowerCase());
+    if (hit) {
+      setReselect(null);
+      setSelected(hit.id);
+    }
+  }
   const [newName, setNewName] = useState<string | null>(null);
   const [plan, setPlan] = useState<MappingPlan | null>(null);
   const [pending, setPending] = useState(false);
@@ -210,12 +219,19 @@ export function WorkflowEditor({
   const current = listed.find((c) => c.id === selected) ?? listed[1]!;
   const isOff = (c: Column) => 'status_key' in c && ((c.status_key === 'backlog' && !draft.backlog) ||
     (c.status_key === 'blocked' && !draft.blocked));
-  const flow = targetKeys.map((k) => ({ status_key: k, next_status_key: undefined as string | undefined }));
   const labelOf = (c: Column) => ('status_key' in c ? nameOf(c.status_key) : c.new_name);
+  /** 不指定「完成后进入」时的下一列：按整个草稿的顺序（含还没保存的新状态，和保存后服务端算的一致），跳过 blocked */
+  const defaultNextOf = (id: string) => {
+    const cols = columnsOf(draft);
+    const next = cols.slice(cols.findIndex((c) => c.id === id) + 1).find((c) => !('status_key' in c) || c.status_key !== 'blocked');
+    return next ? labelOf(next) : '';
+  };
   const patchHandoff = (id: string, patch: Partial<Handoff>) =>
     setDraft((d) => ({ ...d, handoffs: { ...d.handoffs, [id]: { ...(d.handoffs[id] ?? NO_HANDOFF), ...patch } } }));
 
   const save = async (mapping?: Record<string, string>) => {
+    const picked = draft.middle.find((c) => c.id === selected);
+    if (picked && 'new_name' in picked) setReselect(picked.new_name);
     const body = {
       ...(isDefault ? {} : { name: draft.name.trim() }),
       description: draft.description.trim(),
@@ -278,8 +294,10 @@ export function WorkflowEditor({
   const addNew = () => {
     const name = newName?.trim();
     if (!name) return;
-    setDraft((d) => ({ ...d, middle: [...d.middle, { id: `new:${name}:${Date.now()}`, new_name: name }] }));
+    const id = `new:${name}:${Date.now()}`;
+    setDraft((d) => ({ ...d, middle: [...d.middle, { id, new_name: name }] }));
     setNewName(null);
+    setSelected(id);
   };
 
   if (workflowId && data.loaded && !saved) {
@@ -291,12 +309,12 @@ export function WorkflowEditor({
     const key = 'status_key' in c ? c.status_key : null;
     const off = isOff(c);
     const h = off ? undefined : draft.handoffs[c.id];
-    const step = h && key ? { status_key: key, ...h } : undefined;
+    const step = h ? { status_key: key ?? c.id, ...h } : undefined;
     const draggable = canEdit && middleIds.has(c.id);
     const who = step && handsOff(step)
       ? (step.handler.type === 'project_lead' ? t('handler.projectLead') : data.actorName(step.handler.type, step.handler.id))
       : '';
-    const next = key && !off ? (h?.next_status_key ?? nextStatus(flow, key)) : '';
+    const next = off ? '' : h?.next_status_key ? nameOf(h.next_status_key) : defaultNextOf(c.id);
     return (
       <StepRow
         key={c.id}
@@ -334,7 +352,7 @@ export function WorkflowEditor({
                 <span className="shrink-0">{t('editor.cardHandTo')}</span>
                 <span className="min-w-0 truncate text-[var(--text-primary)]">{who}</span>
                 {step?.handler.type === 'employee' && next && (
-                  <span className="shrink-0 truncate">· {t('editor.cardThen', { status: nameOf(next) })}</span>
+                  <span className="shrink-0 truncate">· {t('editor.cardThen', { status: next })}</span>
                 )}
               </>
             ) : (
@@ -467,6 +485,7 @@ export function WorkflowEditor({
           off={isOff(current)}
           handoff={draft.handoffs[current.id]}
           targetKeys={targetKeys}
+          defaultNext={defaultNextOf(current.id)}
           data={data}
           canEdit={canEdit}
           onRemove={canEdit && middleIds.has(current.id) ? () => {
@@ -550,6 +569,7 @@ function StepDetail({
   off,
   handoff,
   targetKeys,
+  defaultNext,
   data,
   canEdit,
   onRemove,
@@ -560,6 +580,8 @@ function StepDetail({
   off: boolean;
   handoff: Handoff | undefined;
   targetKeys: string[];
+  /** 不指定「完成后进入」时会进的列名（按整个草稿算） */
+  defaultNext: string;
   data: WorkflowData;
   canEdit: boolean;
   onRemove?: () => void;
@@ -590,13 +612,12 @@ function StepDetail({
           <p className="text-12 font-medium">{t('editor.onEnter')}</p>
           {off ? (
             <p className="text-12 text-muted-foreground">{t('editor.stepOff')}</p>
-          ) : !key ? (
-            <p className="text-12 text-muted-foreground">{t('editor.newStepHandoff')}</p>
-          ) : NEVER_HANDS_OFF.includes(key) ? (
+          ) : key && NEVER_HANDS_OFF.includes(key) ? (
             <p className="text-12 text-muted-foreground">{t('editor.noHandoffStep')}</p>
           ) : (
-            <HandoffFields statusKey={key} handoff={handoff} targetKeys={targetKeys} data={data} canEdit={canEdit}
-              onPatch={onPatch} onPreview={onPreview} />
+            // 新建状态（还没保存）也能设交接，保存时随 new_status 一起提交；去向只能选已有的状态
+            <HandoffFields statusKey={key ?? column.id} handoff={handoff} targetKeys={targetKeys} defaultNext={defaultNext}
+              data={data} canEdit={canEdit} onPatch={onPatch} onPreview={onPreview} />
           )}
         </div>
       </div>
@@ -612,6 +633,7 @@ export function HandoffFields({
   statusKey: key,
   handoff,
   targetKeys,
+  defaultNext,
   data,
   canEdit,
   onPatch,
@@ -621,6 +643,8 @@ export function HandoffFields({
   handoff: Handoff | undefined;
   /** 工作流里所有列（完成后进入 / 退回从中选） */
   targetKeys: string[];
+  /** 不指定「完成后进入」时的下一列名；不给就按 targetKeys 的顺序算 */
+  defaultNext?: string;
   data: WorkflowData;
   canEdit: boolean;
   onPatch: (patch: Partial<Handoff>) => void;
@@ -632,7 +656,8 @@ export function HandoffFields({
   const h = handoff ?? NO_HANDOFF;
   const mode = modeOf(h.handler);
   const others = targetKeys.filter((k) => k !== key);
-  const nextDefault = nextStatus(targetKeys.map((k) => ({ status_key: k })), key);
+  const nextKey = nextStatus(targetKeys.map((k) => ({ status_key: k })), key);
+  const nextDefault = defaultNext ?? (nextKey ? nameOf(nextKey) : '');
   const choose = (m: Mode) => m !== mode && onPatch({ handler: m === 'none' ? { type: 'none' } : { type: m } });
   const statusOption = (k: string) => ({ value: k, label: <StatusLabel statusKey={k} statusOf={statusOf} /> });
 
@@ -684,7 +709,7 @@ export function HandoffFields({
             {(['next', 'back'] as const).map((kind) => {
               const field = kind === 'next' ? 'next_status_key' : 'back_status_key';
               const unset = kind === 'next' && nextDefault
-                ? t('handoff.nextDefault', { status: nameOf(nextDefault) })
+                ? t('handoff.nextDefault', { status: nextDefault })
                 : t('handoff.notSet');
               return (
                 <div key={kind} className="flex min-w-0 flex-col gap-1.5">

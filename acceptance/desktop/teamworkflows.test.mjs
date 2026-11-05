@@ -1,6 +1,7 @@
 // Team · 工作流与自定义状态：D-226 设置里新建状态、从模板建工作流；D-227 编辑器设交接、去掉在用的列时映射任务；
 // D-900 项目看板列头改交接、只用于本项目；D-901 完整流程面板与任务详情的流程卡；D-902 新建任务「创建后交给 X」。
 // D-2054 成员用模板建工作流、空间里缺模板要的状态：提示写出缺哪个、保存不可点；管理员补上后可以保存（照 Multica #9388）。
+// D-2081 编辑器里新建状态后不用先保存就能设交接（照 Multica #9385）。
 // 团队空间、项目、任务经控制面对外接口准备，团队空间收尾经接口删掉（连同其中的工作流、状态、任务）。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -153,6 +154,37 @@ test(acc.case('D-227', '工作流编辑器：设交接给项目负责人；去�
   assert.equal(saved.steps.find((s) => s.status_key === 'todo').handler.type, 'project_lead', 'todo 没有交给项目负责人');
   const moved = await api('GET', `/team/v1/issues/${issue.id}`, { token });
   assert.equal(moved.status, 'in_progress', '任务没有按映射移到 in_progress');
+});
+
+test(acc.case('D-2081', '工作流编辑器里新建状态：加完直接选中它，不用先保存就能设交接，保存一次就带上交接'), async () => {
+  const token = await login();
+  const space = await createSpace(token);
+  const flow = await api('POST', `/team/v1/spaces/${space.id}/workflows`, {
+    token, body: { name: accName('flow'), steps: [{ status_key: 'in_progress' }, { status_key: 'in_review' }] },
+  });
+  await openWorkflows(space, `&workflow=${flow.id}`);
+  const name = accName('打磨');
+  await press(page.getByRole('button', { name: '添加步骤', exact: true }));
+  await press(page.getByRole('menuitem', { name: '新建状态…', exact: true }));
+  await page.getByRole('textbox', { name: '状态名称', exact: true }).fill(name);
+  await press(page.getByRole('button', { name: '添加', exact: true }));
+  // 右栏直接是新状态，交接选项就在这里（以前要先保存）
+  await page.getByRole('heading', { name, exact: true }).waitFor();
+  assert.equal(await page.getByText('先保存工作流', { exact: false }).count(), 0, '还在提示先保存');
+  await press(page.getByRole('radio', { name: /交给成员/ }));
+  await press(page.getByRole('button', { name: '选择成员', exact: true }));
+  await press(page.getByRole('menuitem', { name: '项目负责人', exact: true }));
+  await press(page.getByRole('button', { name: '保存', exact: true }));
+  const saved = await until(async () => {
+    const w = await api('GET', `/team/v1/workflows/${flow.id}`, { token });
+    return w.steps.length > 4 ? w : null;
+  }, '保存后工作流里没有新状态');
+  const statuses = await api('GET', `/team/v1/spaces/${space.id}/statuses`, { token });
+  const created = statuses.find((x) => x.name === name);
+  assert.ok(created, '新状态没建出来');
+  assert.equal(saved.steps.find((x) => x.status_key === created.key)?.handler.type, 'project_lead', '新状态的交接没跟着保存');
+  // 保存后仍选中这一列（不跳回「待办」）
+  await page.getByRole('heading', { name, exact: true }).waitFor();
 });
 
 test(acc.case('D-900', '项目看板列头「交给…」：改共用工作流的一列时问用在哪，选只用于本项目 → 复制一份给本项目'), async () => {

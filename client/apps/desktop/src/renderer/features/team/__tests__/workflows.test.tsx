@@ -14,7 +14,8 @@ const dragEnds = vi.hoisted(() => new Map<string, (e: unknown) => void>());
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (k: string, o?: Record<string, unknown>) => (o && 'name' in o ? `${k}:${String(o.name)}` : k),
+    t: (k: string, o?: Record<string, unknown>) =>
+      (o && 'name' in o ? `${k}:${String(o.name)}` : k === 'editor.cardThen' && o ? `${k}:${String(o.status)}` : k),
     i18n: { language: 'zh-CN' },
   }),
 }));
@@ -195,6 +196,39 @@ describe('WorkflowsSettings', () => {
     api.get.mockImplementation((path: string) => (path === '/team/v1/spaces/s1/workflows' ? new Promise(() => {}) : Promise.resolve([])));
     fireEvent.click(screen.getByRole('button', { name: 'editor.create' }));
     await waitFor(() => expect((teamQueryClient.getQueryData(issueWorkflowKeys.list('s1')) as Workflow[]).some((w) => w.id === 'wf-new')).toBe(true));
+  });
+
+  it('a new status is selected right away and takes a handoff before saving (照 Multica #9385)', async () => {
+    api.patch.mockResolvedValue(DELIVERY);
+    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=wf-1']}><WorkflowsSettings /></MemoryRouter>);
+    await screen.findByRole('button', { name: /^statusName\.in_progress/ });
+    openMenu('editor.addStep');
+    fireEvent.click(await screen.findByText('editor.newStatus'));
+    fireEvent.change(screen.getByRole('textbox', { name: 'editor.newStatusPlaceholder' }), { target: { value: 'Polish' } });
+    fireEvent.click(screen.getByRole('button', { name: 'editor.add' }));
+    // 加完直接选中它，右栏就能设交接（不用先保存）
+    expect(screen.getByRole('heading', { name: 'Polish' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: /handoff.mode.employee/ }));
+    openMenu('handoff.pickEmployee');
+    // 左边 in_review 的卡片上也写着 Sentinel，菜单项是最后挂上的那个
+    fireEvent.click((await screen.findAllByText('Sentinel')).at(-1)!);
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalled());
+    const steps = api.patch.mock.calls[0]![1].steps as Record<string, unknown>[];
+    expect(steps.find((s) => (s.new_status as { name?: string } | undefined)?.name === 'Polish'))
+      .toMatchObject({ handler: { type: 'employee', id: 'e1' } });
+  });
+
+  it('the default next column counts an unsaved new status, like the server will after saving', async () => {
+    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=wf-1']}><WorkflowsSettings /></MemoryRouter>);
+    await screen.findByRole('button', { name: /^statusName\.in_progress/ });
+    openMenu('editor.addStep');
+    fireEvent.click(await screen.findByText('editor.newStatus'));
+    fireEvent.change(screen.getByRole('textbox', { name: 'editor.newStatusPlaceholder' }), { target: { value: 'Polish' } });
+    fireEvent.click(screen.getByRole('button', { name: 'editor.add' }));
+    // 新列加在 in_review 之后：in_review 交给员工、没指定去向时，卡片写「然后 Polish」，不是「然后 done」
+    expect(screen.getByText('· editor.cardThen:Polish')).toBeTruthy();
+    expect(screen.queryByText(/editor.cardThen:statusName\.done/)).toBeNull();
   });
 
   it('asks for a mapping when saving removes a status issues still use', async () => {

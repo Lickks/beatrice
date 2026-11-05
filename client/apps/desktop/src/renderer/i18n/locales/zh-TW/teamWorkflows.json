@@ -84,7 +84,6 @@
     "stepOffShort": "未啟用",
     "stepOff": "已關閉：這個工作流不使用這個狀態。在左側列表打開開關即可使用。",
     "noHandoffStep": "這一步不交接。",
-    "newStepHandoff": "先保存工作流，新狀態保存後就可以設置交接。",
     "newStatus": "新建狀態…",
     "newStatusPlaceholder": "狀態名稱",
     "statusNeedsAdmin": "範本需要的狀態「{{names}}」空間裡還沒有，只有空間管理員能新建。移除這些欄，或請管理員先新增。",
