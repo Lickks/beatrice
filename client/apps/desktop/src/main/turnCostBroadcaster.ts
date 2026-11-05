@@ -73,6 +73,7 @@ export interface TurnCostDeps {
     money: RegionalMoney | null;
     costUsd: number;
     hasEstimatedValue: boolean;
+    isFirstUserRound?: boolean;
   }>;
   enqueue<T>(label: string, fn: () => Promise<T> | T): Promise<T>;
   broadcast(payload: MessageTurnCostPayload): void;
@@ -158,6 +159,14 @@ async function patchAgentMetaPreservingTurnDuration(
     result: { previous: first.previous, next: second.next },
     turnUsageDetails: mergedUsage,
   };
+}
+
+/** 第一轮没有可复用的缓存；把这一事实随明细落库，供「缓存命中率偏低」建议排除。 */
+function withFirstUserRound(
+  details: TurnUsageDetails | null | undefined,
+  isFirstUserRound: boolean | undefined,
+): TurnUsageDetails | null | undefined {
+  return details && isFirstUserRound ? { ...details, firstUserRound: true } : details;
 }
 
 /**
@@ -317,6 +326,9 @@ export async function recordTurnUsageOnMessage(
       // 与 recordTurnCostOnMessage 同一条 durable FIFO,所以这里看得到本用户轮此前
       // 每个 segment 已落库的费用。
       const prior = await deps.readPriorUserRoundCost(sessionId, clientId);
+      const detailsWithAdditional = withFirstUserRound(prior.additionalCosts?.length
+        ? { ...turnUsageDetails, additionalCosts: prior.additionalCosts } : turnUsageDetails,
+      prior.isFirstUserRound) ?? turnUsageDetails;
       const userTurnMoney =
         prior.money && prior.money.amount > 0 ? prior.money : null;
       const patch: Record<string, unknown> = { turnUsageDetails };

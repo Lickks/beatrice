@@ -175,6 +175,7 @@ function referenceQuote(
     outputPerMtok: number;
     cacheReadPerMtok?: number;
     cacheCreatePerMtok?: number;
+    cacheCreate1hPerMtok?: number;
     inputTokenPriceBands?: ModelPriceQuote['inputTokenPriceBands'];
   },
 ): ModelPriceQuote {
@@ -236,6 +237,9 @@ export function providerReferencePriceQuote(
       ...(price.cacheWritePerMtok !== undefined
         ? { cacheCreatePerMtok: price.cacheWritePerMtok }
         : {}),
+      ...(price.cacheWrite1hPerMtok !== undefined
+        ? { cacheCreate1hPerMtok: price.cacheWrite1hPerMtok }
+        : {}),
     }))
     .sort((a, b) => a.minInputTokens - b.minInputTokens);
   return referenceQuote(providerId, modelId, {
@@ -247,6 +251,9 @@ export function providerReferencePriceQuote(
       : {}),
     ...(resolved.price.cacheWritePerMtok !== undefined
       ? { cacheCreatePerMtok: resolved.price.cacheWritePerMtok }
+      : {}),
+    ...(resolved.price.cacheWrite1hPerMtok !== undefined
+      ? { cacheCreate1hPerMtok: resolved.price.cacheWrite1hPerMtok }
       : {}),
     ...(inputTokenPriceBands && inputTokenPriceBands.length > 0
       ? { inputTokenPriceBands }
