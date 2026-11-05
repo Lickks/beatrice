@@ -288,6 +288,30 @@ def test_install_claude_skill_defaults_to_user(tmp_path: Path) -> None:
     assert any(s["name"] == "demo-install" for s in listed["skills"])
 
 
+def test_install_fills_the_description_codex_requires(tmp_path: Path) -> None:
+    """Codex 跳过缺 description / 没有头的 SKILL.md（Multica #9346）：单个 SKILL.md 和 zip 包装进个人目录前都补齐，
+    描述取面板读不到 description 时显示的正文第一句；已有的键原样保留，写好的不动。"""
+    from awb_common.skill_md import parse_frontmatter
+
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    skills = home / ".agents" / "skills"
+    install_claude_skill(skill_md="---\nname: no-desc\nallowed-tools: Bash\n---\n\n# Title\nRun the checks.\n",
+                         personal_root=personal, home_dir=home)
+    text = (skills / "no-desc" / "SKILL.md").read_text(encoding="utf-8")
+    assert parse_frontmatter(text) == ("no-desc", "Run the checks.") and "allowed-tools: Bash" in text
+    install_claude_skill(skill_md="Plain body only.\n", name="bare", personal_root=personal, home_dir=home)
+    assert parse_frontmatter((skills / "bare" / "SKILL.md").read_text(encoding="utf-8")) == ("bare", "Plain body only.")
+    install_claude_skill_package(archive=_zip_bytes({"SKILL.md": "---\nname: zipped\ndescription: \"\"\n---\n"}),
+                                 personal_root=personal, home_dir=home)
+    assert parse_frontmatter((skills / "zipped" / "SKILL.md").read_text(encoding="utf-8")) == (
+        "zipped", "Instructions for the zipped skill.")
+    good = "---\nname: good\ndescription: Fine already\n---\n\nbody\n"
+    install_claude_skill(skill_md=good, personal_root=personal, home_dir=home)
+    assert (skills / "good" / "SKILL.md").read_text(encoding="utf-8") == good
+
+
 def test_install_claude_skill_rejects_duplicate(tmp_path: Path) -> None:
     personal = tmp_path / "op"
     home = personal / "home"

@@ -265,6 +265,28 @@ def test_k07_installed_skill_usable_in_new_session(me: Node, workspace: str, eng
         me.rpc("skill_uninstall", {"name": skill_name})
 
 
+@pytest.mark.case("K-13")
+@pytest.mark.weekly
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_k13_skill_without_description_still_loads(me: Node, workspace: str, engine: str) -> None:
+    """头里只有 name、没写 description 的 Skill 装进个人目录后，两个引擎的新会话都用得上（Codex 原本会跳过它，参考 Multica #9346）。"""
+    cwd = _cwd_for(me, workspace)
+    skill_name = acc_name("k13skill")
+    sentinel = "ACC_K13_SKILL_ACTIVE"
+    skill_md = f"---\nname: {skill_name}\n---\n\nWhen invoked, respond with exactly the text {sentinel} and nothing else.\n"
+    prompt = (
+        f"If a skill named {skill_name} is available to you (Skill tool / slash command), "
+        f"invoke it and reply with exactly whatever it says. If it is not available, reply "
+        f"with exactly NO_SKILL. Do not read or search any files."
+    )
+    me.must("skill_install", {"skill_md": skill_md, "name": skill_name, "overwrite": True})
+    try:
+        text, _ = _run_one_turn(me, cwd, engine, prompt)
+        assert sentinel in text, f"没写 description 的技能在新会话里用不上：{text!r:.300}"
+    finally:
+        me.must("skill_uninstall", {"name": skill_name})
+
+
 def _run_one_turn(me: Node, cwd: str, engine: str, prompt: str) -> tuple[str, dict | None]:
     """开一个新会话问一句，返回 (回复文本, Claude 的 init 事件 / Codex 为 None)。"""
     if engine == "claude":

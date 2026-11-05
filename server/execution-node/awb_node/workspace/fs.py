@@ -29,6 +29,7 @@ from awb_common.ownership import (
     chown_tree_to_operator,
     repair_ssh_tree_to_operator,
 )
+from awb_common.skill_md import ensure_frontmatter
 from awb_node.git.git_probe import drop_privileges_preexec, run_git
 from awb_node.session.workflow_progress import REMOTE_CLAUDE_CONFIG_SEGMENTS
 
@@ -1113,6 +1114,12 @@ def _rg_match_to_payload(
     }
 
 
+def _codex_loadable(text: str, name: str) -> str:
+    """装进个人目录前补齐 SKILL.md 的头：Codex 跳过缺 description / 没有头的 skill（Claude 拿正文顶上），
+    面板读不到 description 时显示正文第一句，补进去的就是这一句，两边看到的一样。"""
+    return ensure_frontmatter(text, name, _read_frontmatter_description(text) or "")
+
+
 def _read_frontmatter_description(text: str, max_len: int = 200) -> str | None:
     """Best-effort YAML frontmatter / first-line description for skill/command md."""
     if not text:
@@ -1535,7 +1542,7 @@ def install_claude_skill(
     # Ensure parents under real_base are operator-owned when uid known.
     for p in (real_base.parent, real_base, dest_dir):
         chown_path_to_operator(p, uid=owner_uid, gid=owner_gid, mode=0o755)
-    dest_file.write_text(body, encoding="utf-8")
+    dest_file.write_text(_codex_loadable(body, skill_name), encoding="utf-8")
     chown_path_to_operator(dest_file, uid=owner_uid, gid=owner_gid, mode=0o644)
 
     _sync_skill_symlink(
@@ -1913,6 +1920,13 @@ def install_claude_skill_package(
         owner_uid=owner_uid,
         owner_gid=owner_gid,
     )
+    main = next((dest / n for n in ("SKILL.md", "skill.md") if (dest / n).is_file() and not (dest / n).is_symlink()), None)
+    if main is not None:
+        text = main.read_text(encoding="utf-8", errors="replace")
+        fixed = _codex_loadable(text, skill_name)
+        if fixed != text:
+            main.write_text(fixed, encoding="utf-8")
+            chown_path_to_operator(main, uid=owner_uid, gid=owner_gid, mode=0o644)
     _sync_skill_symlink(
         dest,
         home / ".claude" / "skills" / skill_name,
