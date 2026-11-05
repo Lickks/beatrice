@@ -290,21 +290,6 @@ function InboxRow({
             <span className={cn('truncate', LIST_ROW_TITLE, unread ? 'font-medium' : !selected && 'text-muted-foreground')}>{title}</span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  aria-label={t('list.actions_aria')}
-                  onClick={(e) => e.stopPropagation()}
-                  className={LIST_ROW_MENU_TRIGGER}
-                >
-                  <MoreHorizontal size={14} />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-                <RowMenuItems item={item} view={view} actions={actions} t={t} />
-              </DropdownMenuContent>
-            </DropdownMenu>
             {item.issue_status && (
               <TeamTip text={statusName(item.issue_status)}>
                 <span className="flex shrink-0">
@@ -352,6 +337,22 @@ function InboxRow({
           </div>
         </div>
       </div>
+      {/* 行尾「…」菜单：与对话列表行同一位置（行尾独立一列，顶端对齐），不挤标题行 */}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={t('list.actions_aria')}
+            onClick={(e) => e.stopPropagation()}
+            className={LIST_ROW_MENU_TRIGGER}
+          >
+            <MoreHorizontal size={14} />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+          <RowMenuItems item={item} view={view} actions={actions} t={t} />
+        </DropdownMenuContent>
+      </DropdownMenu>
       {/* 未读：行尾状态点（失败红、其余绿） */}
       <span className="flex size-4 shrink-0 items-center justify-center">
         {unread && (
