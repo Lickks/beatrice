@@ -6,6 +6,8 @@
  *   </TeamPage>
  *
  * `aside` 给了就在右侧放一个固定宽度、可滚动的属性面板（任务详情的属性栏就用它）。
+ * 属性栏右侧常驻 12px 滚动条槽（scrollbar-gutter: stable，与全局滚动条等宽）充当右内边距，`aside` 内容只给左内边距（pl-3）；
+ * 这样内容超出栏高、出现滚动条时内容宽度不变，展开 / 折叠分区不会让整栏内容左右挪动。
  * 列表页传 `icon`（和可选的 `count`）时页头照 Solo 自动化页：68px 高、图标 + 大标题 + 灰色计数。
  * 页面宽度不到 ASIDE_WIDE_PAGE 时属性栏收窄（默认 240px）；不到 ASIDE_MIN_PAGE 时收起，标题行右侧给一个「属性」开关，
  * 打开后浮在正文右侧，正文盖一层遮罩，点遮罩收回。收件箱这种「列表 + 详情」在常见窗口宽度下也能直接看到属性和执行日志。
@@ -280,7 +282,7 @@ export function TeamPage({
           />
         )}
         {aside && !fits && asideOpen && (
-          <aside className="absolute inset-y-0 right-0 z-20 flex w-[320px] flex-col overflow-auto border-l border-[var(--border-default)] bg-[var(--surface)] shadow-lg">
+          <aside className="absolute inset-y-0 right-0 z-20 flex w-[320px] flex-col overflow-auto border-l [scrollbar-gutter:stable] border-[var(--border-default)] bg-[var(--surface)] shadow-lg">
             {aside}
           </aside>
         )}
@@ -318,7 +320,7 @@ export function TeamPage({
                     <div className="h-full w-px bg-transparent transition-colors group-hover/handle:bg-[var(--settings-section-desc)]" />
                   </div>
                 )}
-                <aside className="flex flex-col overflow-auto border-l border-[var(--border-default)]" style={{ width: asideWidth }}>
+                <aside className="flex flex-col overflow-auto border-l [scrollbar-gutter:stable] border-[var(--border-default)]" style={{ width: asideWidth }}>
                   {aside}
                 </aside>
               </div>

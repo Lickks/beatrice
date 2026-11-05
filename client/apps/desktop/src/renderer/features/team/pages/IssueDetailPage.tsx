@@ -446,7 +446,7 @@ export function IssueDetailBody({
   };
 
   const aside = (
-    <div className="space-y-5 px-3 py-4">
+    <div className="space-y-5 py-4 pl-3">
       <IssueProperties
         issue={issue}
         runFailed={Boolean(latestFailedRun(detail.runs))}

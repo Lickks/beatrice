@@ -453,7 +453,7 @@ function Properties({ employee, onOpenSkills }: { employee: TeamEmployee; onOpen
   const [propsOpen, setPropsOpen] = useState(true);
   const [skillsOpen, setSkillsOpen] = useState(true);
   return (
-    <div className="flex flex-col gap-3 p-3">
+    <div className="flex flex-col gap-3 py-3 pl-3">
       <section aria-label={t('detail.properties')}>
         <SidebarSectionHeader title={t('detail.properties')} open={propsOpen} onToggle={() => setPropsOpen((v) => !v)} />
         {propsOpen && (

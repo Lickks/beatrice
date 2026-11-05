@@ -52,7 +52,7 @@ export function TimelineSkeleton({ className }: { className?: string }) {
 /** 右栏属性：一列「标签 + 值」 */
 export function IssueAsideSkeleton() {
   return (
-    <div aria-hidden className="flex flex-col gap-4 px-4 py-4">
+    <div aria-hidden className="flex flex-col gap-4 py-4 pl-4">
       {Array.from({ length: 7 }, (_, i) => (
         <div key={i} className="flex items-center gap-3">
           <Skeleton className="h-3.5 w-14 shrink-0" />

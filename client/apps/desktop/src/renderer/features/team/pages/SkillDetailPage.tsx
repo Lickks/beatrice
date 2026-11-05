@@ -884,7 +884,7 @@ function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, employees
   const creatorType = catalog.employees.some((e) => e.id === skill.created_by) ? 'employee' : 'member';
 
   return (
-    <div className="flex flex-col gap-3 p-3">
+    <div className="flex flex-col gap-3 py-3 pl-3">
       <section aria-label={t('detail.properties')}>
         <SidebarSectionHeader title={t('detail.properties')} open={propsOpen} onToggle={() => setPropsOpen((v) => !v)} />
         {propsOpen && (

@@ -231,7 +231,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   const tokens = usageTokens(usage);
   const parent = goal.parent_id ? { id: goal.parent_id } : null;
   const aside = (
-    <div className="space-y-3 p-3">
+    <div className="space-y-3 py-3 pl-3">
       <Card title={t('detail.properties')}>
         <PropRow label={t('field.status')}>
           <span className="flex items-center gap-1.5">

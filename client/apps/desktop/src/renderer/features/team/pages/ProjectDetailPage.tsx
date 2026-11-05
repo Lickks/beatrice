@@ -337,7 +337,7 @@ export function ProjectDetailPage() {
   const isPinned = pinned.has(project.id);
   const openIssue = (id: string) => navigate(teamPath(spaceId, `issues/${id}`));
   const aside = (
-    <div className="space-y-3 p-3">
+    <div className="space-y-3 py-3 pl-3">
       <Section title={t('detail.properties')}>
         <PropRow label={t('field.status')}>
           <ProjectStatusPicker value={project.status} onChange={(v) => void update({ status: v })} />

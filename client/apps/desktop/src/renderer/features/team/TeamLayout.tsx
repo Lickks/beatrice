@@ -431,7 +431,7 @@ function TeamShell() {
               />
             </div>
 
-            <nav ref={navRef} style={navFade} className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3 pb-2">
+            <nav ref={navRef} style={navFade} className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pb-2 pl-3 [scrollbar-gutter:stable]">
               {TEAM_NAV.map(({ group, items }, index) => (
                 <div key={group ?? 'personal'} className="flex flex-col gap-5">
                   {group ? (

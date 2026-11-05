@@ -1,6 +1,6 @@
 // Team · 附件与 HTML 渲染（桌面）：D-660 ```html 代码块就地渲染（沙箱、脚本能跑、切源码）；D-661 评论框粘贴截图嵌进评论正文、刷新不丢、随评论发出；
 // D-662 文件拖到评论框 / 任务描述上上传（评论框和描述里图片就地显示、其余是文件卡片）；D-663 新建任务弹窗拖进来、回形针选的、描述里粘贴的文件都成描述里的文件卡片（不进待提交附件条），都随任务提交；D-664 附件应用内预览（文本、HTML、图片、PDF、
-// 不支持的类型）和产物点开也是预览；D-665 对话输入框粘贴超过 4000 字变成 pasted-text.txt 附件。
+// 不支持的类型）和产物点开也是预览；D-665 对话输入框粘贴超过 4000 字变成 pasted-text.txt 附件；D-2030 产物多到右栏出滚动条时展开 / 折叠不让右栏内容左右挪动。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
 // 团队空间、任务、评论、附件、数字员工经控制面对外接口准备，收尾删空间（和数字员工的 AI 账号）。
 import assert from 'node:assert/strict';
@@ -309,6 +309,37 @@ test(acc.case('D-664', '附件应用内预览：文本、HTML、图片、PDF 在
   await press(deliverables.getByRole('button', { name: /acc-note\.txt/ }).first());
   await preview().locator('[data-preview-text]').getByText('acc-文本内容').waitFor();
   await closePreview();
+});
+
+test(acc.case('D-2030', '右栏「产物」多到出滚动条时展开 / 折叠：右栏内容区宽度、「属性」分区头的宽度和位置不变'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space, {});
+  const ids = [];
+  for (let i = 0; i < 40; i += 1) ids.push(await uploadBlob(space, `acc-out-${String(i).padStart(2, '0')}.txt`));
+  await api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content: 'acc 交付', attachment_ids: ids } });
+  await openIssue(space, issue);
+  const outputs = page.getByRole('region', { name: '产物', exact: true });
+  await outputs.getByRole('button', { name: /acc-out-39\.txt/ }).waitFor();
+  const aside = page.locator('[data-testid="aside-dock"] aside');
+  const toggle = outputs.locator('button[aria-expanded]').first();
+  // 右栏第一个分区头是「属性」，拿它的宽度和左右位置代表整栏内容有没有挪
+  const layout = () => aside.evaluate((el) => {
+    const head = el.querySelector('button[aria-expanded]').getBoundingClientRect();
+    return { overflow: el.scrollHeight > el.clientHeight, contentWidth: el.clientWidth, headLeft: Math.round(head.left), headRight: Math.round(head.right) };
+  });
+  const expanded = await layout();
+  assert.ok(expanded.overflow, '40 个产物没把右栏撑出滚动条，用例前提不成立');
+  const { overflow: _o1, ...open } = expanded;
+
+  await press(toggle);
+  await until(async () => (await toggle.getAttribute('aria-expanded')) === 'false', '「产物」区没折叠');
+  const { overflow: _o2, ...folded } = await layout();
+  assert.deepEqual(folded, open, '折叠「产物」后右栏内容左右挪了');
+
+  await press(toggle);
+  await until(async () => (await toggle.getAttribute('aria-expanded')) === 'true', '「产物」区没展开');
+  const { overflow: _o3, ...reopened } = await layout();
+  assert.deepEqual(reopened, open, '重新展开「产物」后右栏内容左右挪了');
 });
 
 test(acc.case('D-665', '对话输入框粘贴超过 4000 字：变成 pasted-text.txt 附件，输入框里没有这段字；短文本照常粘贴'), async () => {
