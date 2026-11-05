@@ -1,10 +1,10 @@
 /**
  * 项目看板列头的交接（照 Multica column-handoff / handoff-form）：这一列交给谁的小标（头像 + 名字），没设交接时
- * owner/admin 悬停列头才出「+ 交给…」。点开是这一列的交接表单；交接属于工作流，表单顶上写它属于哪个工作流、
+ * 能改这个工作流（owner/admin）的悬停列头才出「+ 交给…」。点开是这一列的交接表单；交接属于工作流，表单顶上写它属于哪个工作流、
  * 还有哪些项目在用。改了共用的命名工作流时先问「这次修改用在哪？」：用于全部项目，或只用于本项目（服务端复制
  * 一份「工作流 (项目)」给本项目用）。成员只能看。完整流程面板（ProjectWorkflowMenu）里每一列也是这张表单。
  *
- *   <ColumnHandoff data={data} workflow={workflow} project={project} status="in_review" isAdmin />
+ *   <ColumnHandoff data={data} workflow={workflow} project={project} status="in_review" canEdit canManageProject />
  */
 import { Plus, Workflow as WorkflowIcon } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -63,6 +63,7 @@ export function HandoffForm({
   statusKey,
   project,
   canEdit,
+  canManageProject,
   onSaved,
 }: {
   data: WorkflowData;
@@ -70,7 +71,10 @@ export function HandoffForm({
   statusKey: string;
   /** 从哪个项目打开（说明预览带上它，「只用于本项目」复制给它） */
   project?: TeamProjectLite | null;
+  /** 能改这个工作流（owner / admin） */
   canEdit: boolean;
+  /** 能为这个项目单独复制一份（owner/admin 或项目负责人）；不能时只改工作流本身 */
+  canManageProject: boolean;
   onSaved?: () => void;
 }) {
   const { t } = useTranslation('teamWorkflows');
@@ -87,7 +91,7 @@ export function HandoffForm({
   const h = draft.handler;
   const needsTarget = (h.type === 'employee' || h.type === 'member') && !h.id;
   const dirty = !sameStep(savedHandoff(draft), savedHandoff(saved));
-  const askScope = canEdit && dirty && !!project && !workflow.is_default && sharing.others.length > 0;
+  const askScope = canEdit && canManageProject && dirty && !!project && !workflow.is_default && sharing.others.length > 0;
   useEffect(() => {
     if (!dirty) setScope('all');
   }, [dirty]);
@@ -178,13 +182,15 @@ export function ColumnHandoff({
   workflow,
   project,
   status,
-  isAdmin,
+  canEdit,
+  canManageProject,
 }: {
   data: WorkflowData;
   workflow: Workflow;
   project: TeamProjectLite;
   status: string;
-  isAdmin: boolean;
+  canEdit: boolean;
+  canManageProject: boolean;
 }) {
   const { t } = useTranslation('teamWorkflows');
   const statusLabel = useStatusLabel();
@@ -194,7 +200,7 @@ export function ColumnHandoff({
   const step = workflow.steps.find((s) => s.status_key === status);
   if (!step || NEVER_HANDS_OFF.includes(status)) return null;
   const label = handlerName(step);
-  if (!label && !isAdmin) return null;
+  if (!label && !canEdit) return null;
   const actor = stepHandlerActor(step, project);
   const workflowName = workflow.is_default ? t('defaultName') : workflow.name;
 
@@ -234,8 +240,8 @@ export function ColumnHandoff({
             </span>
           </p>
         </div>
-        <HandoffForm data={data} workflow={workflow} statusKey={status} project={project} canEdit={isAdmin}
-          onSaved={() => setOpen(false)} />
+        <HandoffForm data={data} workflow={workflow} statusKey={status} project={project} canEdit={canEdit}
+          canManageProject={canManageProject} onSaved={() => setOpen(false)} />
       </PopoverContent>
     </Popover>
   );

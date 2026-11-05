@@ -3,12 +3,13 @@
 状态库（``team_statuses``；列表在 issues.py ``GET /team/v1/spaces/{id}/statuses``）：
 
 - ``POST   /team/v1/spaces/{id}/statuses``          新建（owner/admin）``{name, category, color, description?, icon?, key?}``；
-  不给 key 时按名称派生（:func:`derive_key`），分类建后不可改
+  不给 key 时按名称派生（:func:`derive_key`），分类建后不可改；新状态同时加进已存的 Default（工作流编辑器里建的不加）
 - ``PATCH  /team/v1/statuses/{id}``                  改名称 / 颜色 / 描述 / 图标（owner/admin；内置不可改）
 - ``PATCH  /team/v1/spaces/{id}/statuses/reorder``  ``{category, ids, include_system?}`` 分类内重排，必须给全
 - ``DELETE /team/v1/statuses/{id}``                  归档；有任务在用（含已完成）或有命名工作流列着时拒绝
 
-工作流（``team_workflows``；读任何成员，写 owner/admin）：
+工作流（``team_workflows``；读和建任何成员（建的人成为 owner），改 / 删 / 改交接限 owner 与空间 owner/admin，
+Default 没有 owner、只限 owner/admin；建状态只限 owner/admin，复用已有状态不限）：
 
 - ``GET    /team/v1/spaces/{id}/workflows``          ``{workflows, total}``，首次读取时把 Default 存成一行
 - ``POST   /team/v1/spaces/{id}/workflows``          ``{name, description?, steps:[{status_key | new_status{name,category?,color?},
@@ -16,7 +17,7 @@
 - ``GET|PATCH|DELETE /team/v1/workflows/{id}``       PATCH 多 ``status_mapping{被移除状态: 目标}``、``dry_run``；
   DELETE 要求没有项目在用
 - ``PUT    /team/v1/workflows/{id}/handoffs/{status}``  只改一列的交接（看板列头、完整流程面板用）；
-  ``copy_for_project_id`` 时改在给这个项目复制的副本上，项目随即改用副本
+  ``copy_for_project_id`` 时改在给这个项目复制的副本上（副本 owner 是操作者，且操作者要能管这个项目），项目随即改用副本
 - ``POST   /team/v1/workflows/{id}/brief``           预览某一步处理人收到的说明（步骤草稿 + ``project_id?``）
 - ``POST   /team/v1/projects/{id}/workflow``          项目切换工作流 ``{workflow_id|null, status_mapping?, dry_run?}``
   （owner/admin 或身为项目负责人的成员；管理操作，不交接、不起运行）
@@ -54,6 +55,7 @@ from awb_cp.team.core import (
     TeamNotFound,
     display_name,
     iso,
+    member_role,
     new_id,
     ok,
     publish,
@@ -292,6 +294,11 @@ class Flow:
     def keys(self) -> list[str]:
         return [s["status_key"] for s in self.steps]
 
+    @property
+    def limits(self) -> bool:
+        """命名工作流一律限制状态；Default 只在存过（有行）时限制，没存过的内置 Default 不限（照上游 Limits）。"""
+        return not self.is_default or self.id is not None
+
     def step(self, key: str) -> dict[str, Any] | None:
         return next((s for s in self.steps if s["status_key"] == key), None)
 
@@ -412,6 +419,19 @@ def ensure_default(session: Session, space_id: str) -> tm.TeamWorkflow:
     return row
 
 
+def add_to_default(session: Session, space_id: str, key: str) -> bool:
+    """设置里新建的状态加进已存的 Default（照上游 AddToDefault），让没项目的任务和用 Default 的项目能用它。
+    没存过 Default 的空间不动（那时还不限）。返回是否改动了 Default。"""
+    row = _default_row(session, space_id)
+    if row is None:
+        return False
+    steps = flow_of(row).steps
+    if any(s["status_key"] == key for s in steps):
+        return False
+    row.steps_json, row.updated_at = encode_steps(arrange(steps + [normalize_step({"status_key": key})])), iso()
+    return True
+
+
 def flow_for_project(session: Session, project: tm.TeamProject) -> Flow:
     """项目用的工作流；没选或指向已删的工作流时用 Default。"""
     if project.workflow_id:
@@ -453,12 +473,17 @@ def move_target(flow: Flow, key: str, category_of: Callable[[str], str | None]) 
     return next((k for k in flow.keys if category and category_of(k) == category), START_STATUS)
 
 
-def check_status(flow: Flow | None, key: str) -> None:
-    """命名工作流拒绝它没列的状态；Default 什么都收（已在旧状态上的任务照旧能用）。"""
-    if flow is None or flow.is_default or flow.has(key):
+def check_status(flow: Flow | None, key: str, *, outside: bool = False) -> None:
+    """工作流只收它列的状态（照上游 CheckStatus）。没存过的 Default 不限。
+
+    调用方负责只在状态真的要变（或移进来）时才查：保持当前状态的写入从不被拒，哪怕工作流已不列它。
+    ``outside`` 为真表示没项目的任务（只按 Default 收）。
+    """
+    if flow is None or not flow.limits or flow.has(key):
         return
+    where = "issues outside a project use" if outside else "this project's workflow"
     raise TeamError(
-        f"status {key!r} is not part of this project's workflow {flow.name!r}; use one of: {', '.join(flow.keys)}",
+        f"status {key!r} is not part of {where} {flow.name!r}; use one of: {', '.join(flow.keys)}",
         "status_not_in_workflow", data={"workflow_name": flow.name, "allowed_statuses": flow.keys},
     )
 
@@ -650,10 +675,16 @@ def prepare_issue_write(
     session: Session, issue: tm.TeamIssue, f: dict[str, Any], *, is_create: bool, actor_type: str, actor_id: str,
     run_id: str | None = None, stop_previous_assignee_runs: bool = False,
 ) -> None:
-    """Multica applyIssueWorkflow：写入前校验状态、可能改写 ``f`` 里的状态（移进项目）和负责人（交接）。"""
+    """Multica applyIssueWorkflow：写入前校验状态、可能改写 ``f`` 里的状态（移进项目）和负责人（交接）。
+
+    没项目的任务只按已存的 Default 校验状态，不交接、不移动（照上游 OutsideProject）。
+    """
     project_id = (f.get("project_id") or None) if "project_id" in f else issue.project_id
     project = session.get(tm.TeamProject, project_id) if project_id else None
-    if project is None or project.space_id != issue.space_id:
+    if project_id and (project is None or project.space_id != issue.space_id):
+        return
+    if project is None:
+        _check_outside_project(session, issue, f, is_create=is_create)
         return
     flow = flow_for_project(session, project)
     assignee_touched = "assignee_type" in f or "assignee_id" in f
@@ -671,7 +702,8 @@ def prepare_issue_write(
         f["status"] = move_target(flow, issue.status,
                                   lambda k: catalog[k].category if k in catalog else BUILTIN_CATEGORY.get(k))
     new_status = str(f.get("status") or "")
-    if new_status:
+    # 保持当前状态不算写入状态：工作流已不列它也照常保存；移进命名工作流的项目时才要求它列着
+    if new_status and (new_status != issue.status or (moving and not flow.is_default)):
         check_status(flow, new_status)
     run = session.get(tm.TeamRun, run_id) if run_id and actor_type == ACTOR_EMPLOYEE else None
     if (run is not None and run.issue_id == issue.id and run.workflow_step and run.workflow_step != issue.status
@@ -688,6 +720,18 @@ def prepare_issue_write(
     session.info.setdefault(STASH, {})[issue.id] = {
         "workflow": flow.name, "status": new_status, "stop_previous": bool(stop_previous_assignee_runs),
     }
+
+
+def _check_outside_project(session: Session, issue: tm.TeamIssue, f: dict[str, Any], *, is_create: bool) -> None:
+    """没项目的任务：建时状态、或改成别的状态时，只收已存的 Default 列着的状态。"""
+    if is_create:
+        status = str(f.get("status") or START_STATUS)
+    elif "status" in f and str(f.get("status") or "") != issue.status:
+        status = str(f.get("status") or "")
+    else:
+        return
+    if status:
+        check_status(default_for(session, issue.space_id), status, outside=True)
 
 
 def _trigger_hook(session: Session, change: Any) -> None:
@@ -780,7 +824,8 @@ def _projects_by_workflow(session: Session, space_id: str) -> dict[str, list[str
 def workflow_view(row: tm.TeamWorkflow, project_ids: list[str] | None = None) -> dict[str, Any]:
     return {
         "id": row.id, "space_id": row.space_id, "name": row.name, "description": row.description,
-        "is_default": bool(row.is_default), "steps": flow_of(row).steps, "project_ids": project_ids or [],
+        "is_default": bool(row.is_default), "owner_id": row.owner_id or None, "steps": flow_of(row).steps,
+        "project_ids": project_ids or [],
         "created_at": row.created_at, "updated_at": row.updated_at,
     }
 
@@ -863,8 +908,10 @@ def _dry_run(session: Session, result: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _resolve_inputs(session: Session, space_id: str, inputs: Any) -> tuple[list[dict[str, Any]], bool]:
-    """步骤输入 → 步骤；``new_status`` 按名称复用已有状态，没有就建（返回是否建过）。"""
+def _resolve_inputs(session: Session, space_id: str, inputs: Any, *,
+                    allow_create: bool) -> tuple[list[dict[str, Any]], bool]:
+    """步骤输入 → 步骤；``new_status`` 按名称复用已有状态，没有就建（返回是否建过）。
+    ``allow_create`` 为假（非 owner/admin 的成员）时，名字对不上已有状态的 ``new_status`` 直接 403。"""
     if not isinstance(inputs, list):
         raise _invalid("steps must be an array")
     steps, created = [], False
@@ -877,6 +924,9 @@ def _resolve_inputs(session: Session, space_id: str, inputs: Any) -> tuple[list[
             existing = next((s for s in status_map(session, space_id).values()
                              if not s.archived_at and s.name.lower() == name.lower()), None)
             if existing is None:
+                if not allow_create:
+                    raise TeamForbidden("only team space owners and admins can create statuses",
+                                        "status_create_forbidden")
                 category = new.get("category") if new.get("category") in CATEGORIES else "started"
                 existing = create_status(session, space_id, name=name, category=category, color=new.get("color") or "")
                 created = True
@@ -926,12 +976,33 @@ def copy_name(session: Session, source: tm.TeamWorkflow, project: str) -> str:
         n += 1
 
 
-def _load_workflow(session: Session, workflow_id: str, user_id: str, *, admin: bool = False) -> tm.TeamWorkflow:
+def _load_workflow(session: Session, workflow_id: str, user_id: str) -> tm.TeamWorkflow:
     row = session.get(tm.TeamWorkflow, workflow_id)
     if row is None:
         raise TeamNotFound("workflow not found", "team_workflow_not_found")
-    (require_admin if admin else require_member)(session, row.space_id, user_id)
+    require_member(session, row.space_id, user_id)
     return row
+
+
+def _load_editable(session: Session, workflow_id: str, user_id: str) -> tuple[tm.TeamWorkflow, str]:
+    """改 / 删 / 改交接的入口：Default 只限 owner/admin；命名工作流限它的 owner 和 owner/admin。返回 (行, 操作者角色)。"""
+    row = _load_workflow(session, workflow_id, user_id)
+    role = member_role(session, row.space_id, user_id) or ""
+    if role in (ROLE_OWNER, ROLE_ADMIN):
+        return row, role
+    if row.is_default:
+        raise TeamForbidden("owner or admin required", "team_admin_required")
+    if row.owner_id != user_id:
+        raise TeamForbidden("only the workflow owner and team space admins can change this workflow",
+                            "workflow_owner_required")
+    return row, role
+
+
+def _can_manage_project(session: Session, project: tm.TeamProject, user_id: str) -> bool:
+    """切换项目的工作流（含为它复制一份）：owner/admin 和身为项目负责人的成员。"""
+    role = member_role(session, project.space_id, user_id)
+    is_lead = project.lead_type == ACTOR_MEMBER and project.lead_id == user_id
+    return role in (ROLE_OWNER, ROLE_ADMIN) or is_lead
 
 
 def _load_status(session: Session, status_id: str, user_id: str) -> tm.TeamStatus:
@@ -968,6 +1039,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             row = create_status(session, space_id, name=body.get("name"), category=body.get("category"),
                                 color=body.get("color"), description=body.get("description") or "",
                                 icon=body.get("icon") or "", key=body.get("key") or None)
+            if add_to_default(session, space_id, row.key):
+                _workflow_changed(session, space_id, user["id"], "updated")
             _status_changed(session, space_id, user["id"], "created")
             return ok(status_view(row))
 
@@ -1069,9 +1142,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def create_workflow(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
                         user: dict = Depends(current_user)):
         with ctx.session() as session:
-            require_admin(session, space_id, user["id"])
+            role = require_member(session, space_id, user["id"])
             ensure_default(session, space_id)  # 先存 Default，这次新建的状态不进它
-            steps, created = _resolve_inputs(session, space_id, body.get("steps") or [])
+            steps, created = _resolve_inputs(session, space_id, body.get("steps") or [],
+                                             allow_create=role in (ROLE_OWNER, ROLE_ADMIN))
             name, description = str(body.get("name") or "").strip(), str(body.get("description") or "").strip()
             steps = arrange(steps)
             validate(name, description, steps, False, status_map(session, space_id))
@@ -1081,7 +1155,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             now = iso()
             row = tm.TeamWorkflow(id=new_id("twf"), space_id=space_id, name=name, description=description,
                                   initial_status_key=START_STATUS, steps_json=encode_steps(steps), is_default=False,
-                                  created_at=now, updated_at=now)
+                                  owner_id=user["id"], created_at=now, updated_at=now)
             session.add(row)
             session.flush()
             if created:
@@ -1098,20 +1172,21 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def update_workflow(workflow_id: str, body: dict[str, Any] = Body(default_factory=dict),
                         user: dict = Depends(current_user)):
         with ctx.session() as session:
-            row = _load_workflow(session, workflow_id, user["id"], admin=True)
+            row, role = _load_editable(session, workflow_id, user["id"])
             current = flow_of(row)
             name = row.name if row.is_default or "name" not in body else str(body.get("name") or "").strip()
             description = str(body["description"] or "").strip() if "description" in body else row.description
             steps, created = current.steps, False
             if "steps" in body:
-                steps, created = _resolve_inputs(session, row.space_id, body.get("steps") or [])
+                steps, created = _resolve_inputs(session, row.space_id, body.get("steps") or [],
+                                                 allow_create=role in (ROLE_OWNER, ROLE_ADMIN))
             steps = arrange(steps)
             catalog = status_map(session, row.space_id)
             validate(name, description, steps, bool(row.is_default), catalog)
             _check_handlers(session, row.space_id, steps, current.steps, user["id"])
             if not row.is_default and _name_taken(session, row.space_id, name, exclude=row.id):
                 raise TeamConflict("a workflow with this name already exists", "workflow_name_taken")
-            # Default 什么状态都收：改它不搬任务
+            # Default 改它不搬任务（它不做映射，只改交接和步骤）
             project_ids = [] if row.is_default else _projects_by_workflow(session, row.space_id).get(row.id, [])
             nxt = Flow(name, False, steps, row.id)
             plan = mapping_plan(
@@ -1131,7 +1206,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.delete("/v1/workflows/{workflow_id}")
     def delete_workflow(workflow_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
-            row = _load_workflow(session, workflow_id, user["id"], admin=True)
+            row, _ = _load_editable(session, workflow_id, user["id"])
             if row.is_default:
                 raise TeamError("the Default workflow cannot be deleted", "workflow_is_default")
             count = session.scalar(select(func.count()).select_from(tm.TeamProject).where(
@@ -1180,7 +1255,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         """Multica SetIssueWorkflowHandoff：只改一列的交接，对所有用它的项目生效；带 ``copy_for_project_id`` 时
         工作流不动，复制一份「名称 (项目)」改在副本上并让这个项目改用它（列一样，任务不搬）。"""
         with ctx.session() as session:
-            row = _load_workflow(session, workflow_id, user["id"], admin=True)
+            row, _ = _load_editable(session, workflow_id, user["id"])
             flow = flow_of(row)
             step = normalize_step({**body, "status_key": status_key})
             validate_handoff(step, flow)
@@ -1196,12 +1271,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             project = session.get(tm.TeamProject, copy_for)
             if project is None or project.space_id != row.space_id:
                 raise TeamNotFound("project not found", "team_project_not_found")
+            if not _can_manage_project(session, project, user["id"]):
+                raise TeamForbidden("only team space admins and the project lead can change this project's workflow",
+                                    "team_admin_required")
             if project.workflow_id != row.id:
                 raise TeamConflict("the project does not use this workflow", "invalid_handoff")
             now = iso()
             copy = tm.TeamWorkflow(id=new_id("twf"), space_id=row.space_id, name=copy_name(session, row, project.title),
                                    description=row.description, initial_status_key=START_STATUS, steps_json=steps,
-                                   is_default=False, created_at=now, updated_at=now)
+                                   is_default=False, owner_id=user["id"], created_at=now, updated_at=now)
             session.add(copy)
             project.workflow_id, project.updated_at = copy.id, now
             session.flush()
@@ -1217,9 +1295,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             project = session.get(tm.TeamProject, project_id)
             if project is None:
                 raise TeamNotFound("project not found", "team_project_not_found")
-            role = require_member(session, project.space_id, user["id"])
-            is_lead = project.lead_type == ACTOR_MEMBER and project.lead_id == user["id"]
-            if role not in (ROLE_OWNER, ROLE_ADMIN) and not is_lead:
+            require_member(session, project.space_id, user["id"])
+            if not _can_manage_project(session, project, user["id"]):
                 raise TeamForbidden("only team space admins and the project lead can change this project's workflow",
                                     "team_admin_required")
             target: Flow | None = None

@@ -130,6 +130,7 @@ export function WorkflowEditor({
   seed,
   template,
   canEdit,
+  canCreateStatus,
   onBack,
   onOpen,
 }: {
@@ -140,7 +141,10 @@ export function WorkflowEditor({
   /** 复制时的来源 */
   seed: Workflow | null;
   template: TemplateId | null;
+  /** 能改这份工作流（owner/admin 或它的 owner） */
   canEdit: boolean;
+  /** 能在编辑器里新建状态（只有空间 owner/admin；服务端对成员的新状态直接 403） */
+  canCreateStatus: boolean;
   onBack: () => void;
   onOpen: (target: { id: string } | { duplicateOf: string }) => void;
 }) {
@@ -425,14 +429,16 @@ export function WorkflowEditor({
                       <StatusLabel statusKey={k} statusOf={statusOf} />
                     </DropdownMenuItem>
                   ))}
-                  {addable.length > 0 && <DropdownMenuSeparator />}
-                  <DropdownMenuItem onSelect={() => setNewName('')}>
-                    <Plus size={14} className="mr-2" />
-                    {t('editor.newStatus')}
-                  </DropdownMenuItem>
+                  {canCreateStatus && addable.length > 0 && <DropdownMenuSeparator />}
+                  {canCreateStatus && (
+                    <DropdownMenuItem onSelect={() => setNewName('')}>
+                      <Plus size={14} className="mr-2" />
+                      {t('editor.newStatus')}
+                    </DropdownMenuItem>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
-              {newName !== null && (
+              {canCreateStatus && newName !== null && (
                 <div className="flex items-center gap-1.5">
                   <Input autoFocus size="sm" className="w-44" maxLength={64} value={newName}
                     ariaLabel={t('editor.newStatusPlaceholder')} placeholder={t('editor.newStatusPlaceholder')}

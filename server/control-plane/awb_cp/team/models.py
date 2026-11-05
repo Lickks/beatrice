@@ -843,6 +843,8 @@ class TeamWorkflow(ControlBase):
     #:   next_status_key?, back_status_key?}]
     steps_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
+    #: 建它的成员：编辑、删除、改交接限它和空间 owner / admin；Default 没有 owner（为空）
+    owner_id: Mapped[str | None] = _id(nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 

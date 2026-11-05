@@ -39,10 +39,22 @@ export interface Workflow {
   name: string;
   description: string;
   is_default: boolean;
+  /** 建它的成员；Default 没有 owner（null） */
+  owner_id?: string | null;
   steps: WorkflowStep[];
   project_ids: string[];
   created_at: string;
   updated_at: string;
+}
+
+/** 能改 / 删 / 改交接这个工作流：空间 owner / admin 都行；命名工作流的 owner 也行（照服务端 _load_editable）。 */
+export function canEditWorkflow(
+  workflow: Pick<Workflow, 'is_default' | 'owner_id'>,
+  role: string | null | undefined,
+  myId: string | null | undefined,
+): boolean {
+  if (role === 'owner' || role === 'admin') return true;
+  return !workflow.is_default && !!myId && workflow.owner_id === myId;
 }
 
 export interface MappingPlan {

@@ -22,7 +22,7 @@ import {
 import { useStatusLabel } from '../../issues/pickers';
 import { useTeamSpaceId } from '../../nav';
 import { useSpace } from '../../spaces/useSpace';
-import { WORKFLOW_TEMPLATES, handsOff, type TemplateId, type Workflow } from '../../workflows/model';
+import { canEditWorkflow, WORKFLOW_TEMPLATES, handsOff, type TemplateId, type Workflow } from '../../workflows/model';
 import { StatusDot } from '../../workflows/parts';
 import { StatusLibrary } from '../../workflows/StatusLibrary';
 import { useWorkflowData, type WorkflowData } from '../../workflows/useWorkflowData';
@@ -60,9 +60,10 @@ function StepChain({ workflow, data }: { workflow: Workflow; data: WorkflowData 
 export function WorkflowsSettings() {
   const { t } = useTranslation('teamWorkflows');
   const spaceId = useTeamSpaceId();
-  const { space } = useSpace(spaceId);
+  const { space, myId } = useSpace(spaceId);
   const data = useWorkflowData(spaceId);
   const [params, setParams] = useSearchParams();
+  // 状态库、新建状态只限空间 owner/admin；工作流本身 owner/admin 或它的 owner 能改（Default 只限 owner/admin）
   const canEdit = space?.role === 'owner' || space?.role === 'admin';
 
   const go = (patch: Record<string, string | null>) => {
@@ -77,6 +78,8 @@ export function WorkflowsSettings() {
   const from = params.get('from');
   const templateParam = params.get('template');
   const template = (WORKFLOW_TEMPLATES.find((x) => x.id === templateParam)?.id ?? null) as TemplateId | null;
+  const openWorkflow = open && open !== NEW ? data.workflows.find((w) => w.id === open) ?? null : null;
+  const canEditOpen = open === NEW || (!!openWorkflow && canEditWorkflow(openWorkflow, space?.role, myId));
 
   if (open) {
     // 数据到齐前不开编辑器，免得先编辑的草稿被随后到的数据覆盖
@@ -90,7 +93,8 @@ export function WorkflowsSettings() {
         workflowId={open === NEW ? null : open}
         seed={seed}
         template={open === NEW && !from ? template : null}
-        canEdit={canEdit}
+        canEdit={canEditOpen}
+        canCreateStatus={canEdit}
         onBack={() => go({ workflow: null, from: null, template: null })}
         onOpen={(target) => go('id' in target
           ? { workflow: target.id, from: null, template: null }
@@ -105,7 +109,7 @@ export function WorkflowsSettings() {
     <SettingsTab>
       <SettingsSection
         title={t('settings.title')}
-        action={canEdit && (
+        action={(
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button size="sm" variant="cta">

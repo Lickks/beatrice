@@ -2,7 +2,7 @@
 // D-900 项目看板列头改交接、只用于本项目；D-901 完整流程面板与任务详情的流程卡；D-902 新建任务「创建后交给 X」。
 // 团队空间、项目、任务经控制面对外接口准备，团队空间收尾经接口删掉（连同其中的工作流、状态、任务）。
 import assert from 'node:assert/strict';
-import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -21,6 +21,12 @@ async function api(method, path, { token, body } = {}) {
 async function login() {
   const r = await api('POST', '/auth/login', { body: { username: USER, password: PASSWORD } });
   return String(r.node_token);
+}
+
+/** 带用户 id 的登录（要把人加进空间、或用临时号时用） */
+async function loginAs(username = USER, password = PASSWORD) {
+  const r = await api('POST', '/auth/login', { body: { username, password } });
+  return { token: String(r.node_token), userId: String(r.user.id) };
 }
 
 /** 我在这个团队空间里的成员行：id 和显示名 */
@@ -243,4 +249,104 @@ test(acc.case('D-902', '新建任务：项目工作流的待办交给项目负�
   await until(async () => (await hint.count()) === 0, '状态改成进行中后还写着「创建后交给」');
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
+});
+
+test(acc.case('D-2040', '状态下拉：没项目的任务和用 Default 的项目只列 Default 的状态；任务当前在 Default 外的状态仍显示并勾选'), async () => {
+  const token = await login();
+  const space = await createSpace(token);
+  const ship = accName('ship');
+  const named = await api('POST', `/team/v1/spaces/${space.id}/workflows`, {
+    token, body: { name: accName('flow'), steps: [{ status_key: 'in_progress' }, { new_status: { name: ship } }] },
+  });
+  const shipKey = named.steps.find((s) => s.status_key.startsWith('acc_')).status_key;
+  const loose = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token, body: { title: accName('loose'), status: 'in_progress' } });
+  const kept = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token, body: { title: accName('kept') } });
+  await api('POST', `/team/v1/projects/${kept.id}/workflow`, { token, body: { workflow_id: named.id } });
+  const shipped = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    token, body: { title: accName('shipped'), project_id: kept.id, status: shipKey },
+  });
+  await api('PATCH', `/team/v1/issues/${shipped.id}`, { token, body: { project_id: null } });
+
+  await go(page, `#/team/${space.id}/issues/${loose.id}`);
+  await press(page.getByRole('button', { name: /^进行中/ }).first());
+  await page.getByRole('option', { name: /^进行中/ }).first().waitFor();
+  assert.equal(await page.getByRole('option', { name: new RegExp(ship) }).count(), 0, '没项目的任务下拉里还有命名工作流的状态');
+  await page.keyboard.press('Escape');
+
+  await go(page, `#/team/${space.id}/issues/${shipped.id}`);
+  await press(page.getByRole('button', { name: new RegExp(ship) }).first());
+  await page.getByRole('option', { name: new RegExp(ship) }).first().waitFor();
+  assert.equal(await page.getByRole('option', { name: /^进行中/ }).count(), 1, 'Default 的状态没列全');
+  await page.keyboard.press('Escape');
+});
+
+test(acc.case('D-2041', '工作流权限：成员只能改删自己建的工作流；别人的工作流和默认工作流只读'), async () => {
+  const me = await loginAs();
+  const username = accName('tmp').replace(/-/g, '_');
+  const created = await admin('admin_operator_create', { username, display_name: username, node_id: 'node_a' });
+  cleanups.push(async () => {
+    await admin('admin_operator_node_data_cleanup', { name: username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+    await admin('admin_operator_delete', { name: username });
+  });
+  const owner = await loginAs(username, String(created.initial_password));
+  const space = await createSpace(owner.token);
+  await api('POST', `/team/v1/spaces/${space.id}/members`, { token: owner.token, body: { user_id: me.userId, role: 'member' } });
+  const theirs = await api('POST', `/team/v1/spaces/${space.id}/workflows`, {
+    token: owner.token, body: { name: accName('theirs'), steps: [{ status_key: 'in_progress' }] },
+  });
+  const mine = await api('POST', `/team/v1/spaces/${space.id}/workflows`, {
+    token: me.token, body: { name: accName('mine'), steps: [{ status_key: 'in_progress' }] },
+  });
+
+  await go(page, `#/team/${space.id}/settings?tab=workflows&workflow=${theirs.id}`);
+  await page.getByRole('textbox', { name: '名称', exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: '删除', exact: true }).count(), 0, '成员能删别人的工作流');
+  assert.equal(await page.getByRole('button', { name: '保存', exact: true }).count(), 0, '成员能改别人的工作流');
+
+  await go(page, `#/team/${space.id}/settings?tab=workflows&workflow=${mine.id}`);
+  await page.getByRole('button', { name: '删除', exact: true }).waitFor();
+
+  await go(page, `#/team/${space.id}/settings?tab=workflows&workflow=${(await api('GET', `/team/v1/spaces/${space.id}/workflows`, { token: me.token })).workflows.find((w) => w.is_default).id}`);
+  await page.getByRole('textbox', { name: '名称', exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: '删除', exact: true }).count(), 0, '成员能删默认工作流');
+  assert.equal(await page.getByRole('button', { name: '保存', exact: true }).count(), 0, '成员能改默认工作流');
+});
+
+test(acc.case('D-2042', '看板列头「交给…」：成员改自己的工作流时，只有项目负责人才看到「只用于这个项目」'), async () => {
+  const me = await loginAs();
+  const username = accName('tmp').replace(/-/g, '_');
+  const created = await admin('admin_operator_create', { username, display_name: username, node_id: 'node_a' });
+  cleanups.push(async () => {
+    await admin('admin_operator_node_data_cleanup', { name: username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+    await admin('admin_operator_delete', { name: username });
+  });
+  const owner = await loginAs(username, String(created.initial_password));
+  const space = await createSpace(owner.token);
+  await api('POST', `/team/v1/spaces/${space.id}/members`, { token: owner.token, body: { user_id: me.userId, role: 'member' } });
+  const first = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token: owner.token, body: { title: accName('proj') } });
+  const second = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token: owner.token, body: { title: accName('proj') } });
+  const flow = await api('POST', `/team/v1/spaces/${space.id}/workflows`, {
+    token: me.token, body: { name: accName('flow'), steps: [{ status_key: 'in_progress' }, { status_key: 'in_review' }] },
+  });
+  for (const p of [first, second]) await api('POST', `/team/v1/projects/${p.id}/workflow`, { token: owner.token, body: { workflow_id: flow.id } });
+
+  await openProject(space, first);
+  const column = page.getByRole('region', { name: '进行中', exact: true });
+  await column.locator('header').hover();
+  await press(column.getByRole('button', { name: '交给…', exact: true }));
+  await press(page.getByRole('radio', { name: /^交给成员/ }));
+  await press(page.getByRole('button', { name: '选择成员', exact: true }));
+  await press(page.getByRole('menuitem', { name: '项目负责人', exact: true }));
+  await page.getByText('这次修改用在哪？', { exact: true }).count().then((n) => assert.equal(n, 0, '非负责人看到了「这次修改用在哪？」'));
+  await page.keyboard.press('Escape');
+
+  await api('PATCH', `/team/v1/projects/${first.id}`, { token: owner.token, body: { lead_type: 'member', lead_id: me.userId } });
+  await openProject(space, first);
+  await column.locator('header').hover();
+  await press(column.getByRole('button', { name: /^交给/ }).first());
+  await press(page.getByRole('radio', { name: /^交给成员/ }));
+  await press(page.getByRole('button', { name: '选择成员', exact: true }));
+  await press(page.getByRole('menuitem', { name: '项目负责人', exact: true }));
+  await page.getByText('这次修改用在哪？', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
 });

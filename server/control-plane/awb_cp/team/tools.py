@@ -304,7 +304,8 @@ _ISSUE_WRITE_PROPS = {
     "title": _p("string", "Issue title"),
     "description": _p("string", "Markdown description. Mentions are [@Name](mention://employee|member|squad/<id>)"),
     "status": _p("string", "Status key: backlog / todo / in_progress / in_review / blocked / done / cancelled, "
-                           "or a custom status key (see space_get). blocked requires unblock_owner_type + "
+                           "or a custom status key (see space_get). It must be a status the issue's project workflow lists "
+                           "(for an issue without a project, the Default workflow). blocked requires unblock_owner_type + "
                            "unblock_owner_id + unblock_ask, or waiting_issue_id"),
     "priority": _p("string", "Priority", enum=["urgent", "high", "medium", "low", "none"]),
     "assignee": _p("string", "Assignee name or id: a member, a digital employee or a squad. "

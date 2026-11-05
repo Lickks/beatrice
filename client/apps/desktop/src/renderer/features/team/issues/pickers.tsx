@@ -450,15 +450,20 @@ function StatusPickerImpl({
       </span>
     ) : undefined;
   };
+  // 只列工作流（没项目或用 Default 时就是 Default）的状态；任务当前在列表外的状态仍显示并勾选着（照上游）
+  const current = value && !flow.statuses.some((s) => s.key === value)
+    ? catalog.statuses.find((s) => s.key === value)
+    : undefined;
+  const listed = current ? [...flow.statuses, current] : flow.statuses;
   const options: PickerOption[] = named
-    ? flow.statuses.map((s) => ({
+    ? listed.map((s) => ({
         value: s.key,
         label: label(s),
         icon: <StatusIcon status={s} />,
         group: named.name,
         trailing: hint(s.key),
       }))
-    : groupStatuses(catalog.statuses).flatMap((g) =>
+    : groupStatuses(listed).flatMap((g) =>
         g.statuses.map((s) => ({
           value: s.key,
           label: label(s),

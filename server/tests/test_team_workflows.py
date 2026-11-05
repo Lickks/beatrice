@@ -161,8 +161,11 @@ def test_workflow_crud_and_default() -> None:
     for body, code in bad:
         r = e.call("POST", f"/spaces/{e.space}/workflows", json=body)
         assert r.json().get("code") == code, (body, r.text)
+    # 成员可以建工作流（自己成为 owner），但不能借工作流新建状态
     assert e.call("POST", f"/spaces/{e.space}/workflows", json={"name": "Y", "steps": []},
-                  user=e.bob).status_code == 403
+                  user=e.bob).status_code == 200
+    assert e.call("POST", f"/spaces/{e.space}/workflows", json={"name": "Z", "steps": [
+        {"new_status": {"name": "Member made"}}]}, user=e.bob).status_code == 403
     # 改名、删除；Default 不能删、不能改名
     upd = e.req("PATCH", f"/workflows/{again['id']}", json={"name": "Renamed"})
     assert upd["name"] == "Renamed"
@@ -508,3 +511,116 @@ def test_input_validation_and_archive_cleanup_and_remap_unblock() -> None:
     assert out["updated_issues"] == 1
     moved = e.req("GET", f"/issues/{issue['id']}")
     assert moved["status"] == "in_progress" and moved["unblock"] is None
+
+
+def _default_keys(e: Env) -> list[str]:
+    default = next(w for w in e.req("GET", f"/spaces/{e.space}/workflows")["workflows"] if w["is_default"])
+    return [s["status_key"] for s in default["steps"]]
+
+
+def test_status_from_settings_joins_default_but_workflow_editor_status_does_not() -> None:
+    """设置里新建的状态进已存的 Default；工作流编辑器里新建的不进（照上游 AddToDefault）。"""
+    e = Env()
+    e.req("GET", f"/spaces/{e.space}/workflows")  # 存下 Default
+    parked = e.req("POST", f"/spaces/{e.space}/statuses", json={"name": "Parked", "category": "unstarted",
+                                                                  "color": "#123456"})
+    assert parked["key"] in _default_keys(e)
+    assert e.issue(status=parked["key"])["status"] == parked["key"]  # 没项目的任务能用
+    e.workflow([{"new_status": {"name": "Only here"}}], name="Named")
+    assert "only_here" not in _default_keys(e)
+
+
+def test_default_limits_statuses_in_and_outside_projects_but_keeps_current_status() -> None:
+    e = Env()
+    e.req("GET", f"/spaces/{e.space}/workflows")
+    wf = e.workflow([{"status_key": "in_progress"}, {"new_status": {"name": "Shipping"}}], name="Ship")
+    shipping = next(s["status_key"] for s in wf["steps"] if s["status_key"] not in ("todo", "done", "cancelled", "in_progress"))
+    assert shipping not in _default_keys(e)
+    # 没项目的任务、用 Default 的项目都只收 Default 的状态
+    r = e.call("POST", f"/spaces/{e.space}/issues", json={"title": "T", "status": shipping})
+    assert r.status_code == 400 and r.json()["code"] == "status_not_in_workflow"
+    assert e.issue(status="in_progress")["status"] == "in_progress"
+    plain = e.project()
+    assert e.call("POST", f"/spaces/{e.space}/issues", json={"title": "T", "project_id": plain,
+                                                             "status": shipping}).status_code == 400
+    # 已在 Shipping 的任务移出命名工作流项目后，只改标题照常保存（保持当前状态不被拒）
+    ship_proj = e.project(title="Shipper")
+    e.use(ship_proj, wf["id"])
+    kept = e.issue(project_id=ship_proj, status=shipping)
+    moved = e.req("PATCH", f"/issues/{kept['id']}", json={"project_id": None})
+    assert moved["project_id"] is None and moved["status"] == shipping
+    e.patch(kept["id"], title="renamed", status=shipping)
+    assert e.call("PATCH", f"/issues/{kept['id']}", json={"status": "todo"}).status_code == 200
+    assert e.call("PATCH", f"/issues/{kept['id']}", json={"status": shipping}).status_code == 400
+
+
+def test_unstored_default_does_not_limit() -> None:
+    """没存过 Default 的空间（从没用过工作流）不限制状态。"""
+    e = Env()
+    created = e.req("POST", f"/spaces/{e.space}/statuses", json={"name": "Early", "category": "started",
+                                                                  "color": "#123456"})
+    with e.h.ctx.session() as s:
+        assert s.scalar(select(tm.TeamWorkflow).where(tm.TeamWorkflow.space_id == e.space)) is None
+    assert e.issue(status=created["key"])["status"] == created["key"]
+
+
+def test_workflow_owner_permissions() -> None:
+    e = Env()
+    e.req("GET", f"/spaces/{e.space}/workflows")
+    mine = e.req("POST", f"/spaces/{e.space}/workflows", user=e.bob,
+                 json={"name": "Bobs", "steps": [{"status_key": "in_progress"}]})
+    assert mine["owner_id"] == e.bob["id"]
+    wf = f"/workflows/{mine['id']}"
+    # 其他成员读得到、改不了、删不了、改不了交接
+    assert e.call("GET", wf, user=e.carol).status_code == 200
+    r = e.call("PATCH", wf, user=e.carol, json={"name": "Taken"})
+    assert r.status_code == 403 and r.json()["code"] == "workflow_owner_required"
+    assert e.call("PUT", f"{wf}/handoffs/in_progress", user=e.carol,
+                  json={"handler": {"type": "none"}}).status_code == 403
+    assert e.call("DELETE", wf, user=e.carol).status_code == 403
+    # owner 能改、能删；空间 owner 也能改别人的
+    assert e.call("PATCH", wf, user=e.bob, json={"name": "Bobs v2"}).status_code == 200
+    assert e.call("PUT", f"{wf}/handoffs/in_progress", user=e.bob,
+                  json={"handler": {"type": "none"}}).status_code == 200
+    assert e.call("PATCH", wf, json={"name": "Alice fixed"}).status_code == 200
+    assert e.call("DELETE", wf, user=e.bob).status_code == 200
+    # Default 没有 owner：成员不能改，owner/admin 能改
+    default = next(w for w in e.req("GET", f"/spaces/{e.space}/workflows")["workflows"] if w["is_default"])
+    assert default["owner_id"] is None
+    r = e.call("PATCH", f"/workflows/{default['id']}", user=e.bob, json={"description": "x"})
+    assert r.status_code == 403 and r.json()["code"] == "team_admin_required"
+    assert e.call("PATCH", f"/workflows/{default['id']}", json={"description": "x"}).status_code == 200
+
+
+def test_member_copy_for_project_needs_project_management() -> None:
+    e = Env()
+    e.req("GET", f"/spaces/{e.space}/workflows")
+    mine = e.req("POST", f"/spaces/{e.space}/workflows", user=e.bob,
+                 json={"name": "Bobs flow", "steps": [{"status_key": "in_progress"}]})
+    project = e.project(title="Bob's")
+    e.req("POST", f"/projects/{project}/workflow", user=e.alice, json={"workflow_id": mine["id"]})
+    body = {"handler": {"type": "none"}, "copy_for_project_id": project}
+    # bob 是 owner 但不是这个项目的负责人 → 不能为它复制
+    assert e.call("PUT", f"/workflows/{mine['id']}/handoffs/in_progress", user=e.bob,
+                  json=body).status_code == 403
+    with e.h.ctx.session() as s:
+        row = s.get(tm.TeamProject, project)
+        row.lead_type, row.lead_id = "member", e.bob["id"]
+    copy = e.req("PUT", f"/workflows/{mine['id']}/handoffs/in_progress", user=e.bob, json=body)
+    assert copy["owner_id"] == e.bob["id"] and copy["project_ids"] == [project]
+
+
+def test_owner_column_upgrade_backfills_earliest_admin() -> None:
+    """旧库没有 owner_id：补列后，存量命名工作流归到空间最早的 owner / admin；Default 为空。"""
+    from sqlalchemy import text
+
+    e = Env()
+    default_id = e.req("GET", f"/spaces/{e.space}/workflows")["workflows"][0]["id"]
+    wf = e.workflow([{"status_key": "in_progress"}], name="Old")
+    with e.h.store.engine.begin() as conn:
+        conn.execute(text("ALTER TABLE team_workflows DROP COLUMN owner_id"))
+    e.h.store._init_schema()
+    with e.h.store.engine.connect() as conn:
+        owners = dict(conn.execute(text("SELECT id, owner_id FROM team_workflows")).all())
+    assert owners[wf["id"]] == e.alice["id"]
+    assert owners[default_id] is None

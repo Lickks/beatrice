@@ -5,7 +5,7 @@
  *   statuses.map((s) => <Item key={s.key}>{s.name}{handlerLabel(s.key) && ` → ${handlerLabel(s.key)}`}</Item>)
  *
  * - `statuses`：看板列 / 状态菜单，按项目工作流的顺序（没项目或项目用 Default 时是 Default 的列）
- * - `isAllowed(key)`：命名工作流只收它列的状态；Default 什么都收（已在旧状态上的任务照旧）
+ * - `isAllowed(key)`：命名工作流和 Default 都只收它列的状态；任务已在别的状态上时照旧显示、保存当前状态不被拒
  * - `handlerLabel(key)` / `handlerActor(key)`：进入该状态会交给谁；没项目、不交接或项目负责人没设时为空
  * - `handlerLabelFor(projectId, key)`：同上，但给任意项目（跨项目的看板逐张卡用）
  * - `handoffFor(projectId, key)`：同上，另带「会不会开始运行」（处理人是数字员工）；拖着卡片经过交接列时的提示用，不交接为 null
@@ -25,6 +25,7 @@ export function useIssueStatuses(spaceId: string, projectId: string | null | und
   const workflow = projectWorkflow(data.workflows, project);
 
   const statuses = useMemo<TeamStatus[]>(() => {
+    // 没取到任何工作流（还没加载完，或空间从没存过 Default）时不限制，给全部状态
     if (!workflow) return data.statuses;
     return workflow.steps.flatMap((s) => {
       const row = data.statusOf.get(s.status_key);
@@ -37,7 +38,7 @@ export function useIssueStatuses(spaceId: string, projectId: string | null | und
     [workflow],
   );
   const isAllowed = useCallback(
-    (key: string) => !workflow || workflow.is_default ? data.statusOf.has(key) : !!stepFor(key),
+    (key: string) => (workflow ? !!stepFor(key) : data.statusOf.has(key)),
     [workflow, data.statusOf, stepFor],
   );
   const handlerActor = useCallback(

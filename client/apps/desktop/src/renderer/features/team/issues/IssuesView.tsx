@@ -64,6 +64,7 @@ import { ProjectStatusIcon } from '../projects/pickers';
 import { useTeamShortcut } from '../useTeamShortcut';
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { ColumnHandoff } from '../workflows/ColumnHandoff';
+import { canEditWorkflow } from '../workflows/model';
 import { ProjectWorkflowMenu } from '../workflows/ProjectWorkflowMenu';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { useIssueCatalog } from './catalog';
@@ -316,9 +317,11 @@ export function IssuesView({
   // 列跟随工作流：限定在一个项目时用它的工作流，否则 Default
   const flow = useIssueStatuses(spaceId, fixed?.project?.length === 1 ? fixed.project[0] : null);
   const ordered = flow.loaded && flow.statuses.length ? flow.statuses : undefined;
-  // 项目看板（照 Multica）：工具栏「工作流」菜单、状态列列头「交给谁」；改交接只有 owner/admin，切换工作流还有身为项目负责人的成员
+  // 项目看板（照 Multica）：工具栏「工作流」菜单、状态列列头「交给谁」；改交接限工作流的 owner 和 owner/admin，切换工作流还有身为项目负责人的成员
   const isAdmin = catalog.me?.role === 'owner' || catalog.me?.role === 'admin';
   const canManageProject = isAdmin || (flow.project?.lead_type === 'member' && !!catalog.me && flow.project.lead_id === catalog.me.user_id);
+  // 改这个工作流本身（交接、流程面板）：owner/admin 或它的 owner（Default 只限 owner/admin）
+  const canEditFlow = !!flow.workflow && canEditWorkflow(flow.workflow, catalog.me?.role, catalog.me?.user_id);
 
   // ---- 保存的视图 ----
   const [params, setParams] = useSearchParams();
@@ -542,7 +545,8 @@ export function IssuesView({
   const groupPaging = failedOn ? null : paging;
   const columnHandoff = flow.project && flow.workflow && groupBy === 'status'
     ? (status: string) => (
-        <ColumnHandoff data={flow.data} workflow={flow.workflow!} project={flow.project!} status={status} isAdmin={isAdmin} />
+        <ColumnHandoff data={flow.data} workflow={flow.workflow!} project={flow.project!} status={status}
+          canEdit={canEditFlow} canManageProject={canManageProject} />
       )
     : undefined;
   const manual = effectiveSort(config).sort === 'position';
@@ -791,7 +795,8 @@ export function IssuesView({
           {toolbarExtra}
           {flow.project && flow.workflow && (
             <ProjectWorkflowMenu spaceId={spaceId} data={flow.data} workflow={flow.workflow} project={flow.project}
-              isAdmin={isAdmin} canManage={canManageProject} compact={compact} />
+              isAdmin={isAdmin} canEditFlow={canEditFlow} canManageProject={canManageProject} canManage={canManageProject}
+              compact={compact} />
           )}
           <Popover open={filterOpen} onOpenChange={setFilterOpen}>
             <PopoverTrigger asChild>

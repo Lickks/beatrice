@@ -323,7 +323,13 @@ class ControlStore:
         if needs_drop_control_sessions:
             self._drop_control_sessions()
         self._upgrade_migration_progress(migration_columns)
+        # 工作流 owner（team_workflows.owner_id）：列是新加的才回填一次，之后不再碰
+        workflow_owner_missing = "team_workflows" in tables and "owner_id" not in {
+            col["name"] for col in inspect(self.engine).get_columns("team_workflows")
+        }
         self._add_missing_team_columns()
+        if workflow_owner_missing:
+            self._backfill_workflow_owners()
         if needs_user_kind_column:
             after = " AFTER lifecycle" if self.engine.dialect.name == "mysql" else ""
             with self._session() as session:
@@ -343,6 +349,17 @@ class ControlStore:
                 [{"component": "control-plane", "version": SCHEMA_VERSION, "updated_at": iso_utc()}],
                 ("version", "updated_at"),
             )
+
+    def _backfill_workflow_owners(self) -> None:
+        """存量的命名工作流归到它所在空间最早的 owner / admin 名下（加入时间 team_members.created_at 最早）。Default 不归任何人。"""
+        with self._session() as session:
+            session.execute(text(
+                "UPDATE team_workflows SET owner_id = ("
+                " SELECT m.user_id FROM team_members m"
+                " WHERE m.space_id = team_workflows.space_id AND m.role IN ('owner', 'admin')"
+                " ORDER BY m.created_at, m.user_id LIMIT 1)"
+                " WHERE is_default = 0 AND owner_id IS NULL"
+            ))
 
     def _add_missing_team_columns(self) -> None:
         """team_* 表在同一个 schema 版本里新增的列补到已建的库上（create_all 只建缺的表、不补列）。

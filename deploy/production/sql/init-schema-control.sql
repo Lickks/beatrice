@@ -1310,6 +1310,7 @@ CREATE TABLE IF NOT EXISTS team_workflows (
 	initial_status_key VARCHAR(32) NOT NULL, 
 	steps_json JSON NOT NULL, 
 	is_default BOOL NOT NULL DEFAULT 0, 
+	owner_id VARCHAR(64), 
 	created_at VARCHAR(40) NOT NULL, 
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 

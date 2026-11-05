@@ -1,9 +1,9 @@
 /**
  * 项目看板工具栏的「工作流」菜单（照 Multica project-workflow-menu）：「查看完整流程」打开右侧面板，列出每一列交给谁，
- * 点开一列就是和看板列头同一张交接表单（只有 owner/admin 能改）；owner/admin 和身为项目负责人的成员还有「切换工作流」，
+ * 点开一列就是和看板列头同一张交接表单（能改这个工作流的人才能改：owner/admin 和它的 owner）；owner/admin 和身为项目负责人的成员还有「切换工作流」，
  * owner/admin 再有「管理工作流…」。工作流本身在设置里建。
  *
- *   <ProjectWorkflowMenu spaceId={spaceId} data={data} workflow={workflow} project={project} isAdmin canManage />
+*   <ProjectWorkflowMenu spaceId={spaceId} data={data} workflow={workflow} project={project} isAdmin canEditFlow canManageProject canManage />
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { ChevronDown, ChevronRight, ListTree, Settings, Workflow as WorkflowIcon, X } from 'lucide-react';
@@ -40,6 +40,8 @@ export function ProjectWorkflowMenu({
   workflow,
   project,
   isAdmin,
+  canEditFlow,
+  canManageProject,
   canManage,
   compact,
 }: {
@@ -47,7 +49,12 @@ export function ProjectWorkflowMenu({
   data: WorkflowData;
   workflow: Workflow;
   project: TeamProjectLite;
+  /** 空间 owner / admin：能进「管理工作流」 */
   isAdmin: boolean;
+  /** 能改这个工作流（owner/admin 或它的 owner）：流程面板里的交接表单可改 */
+  canEditFlow: boolean;
+  /** 能为这个项目单独复制一份（owner/admin 或项目负责人） */
+  canManageProject: boolean;
   /** owner/admin 或身为项目负责人的成员：能切换工作流 */
   canManage: boolean;
   /** 工具栏放不下时只留图标 */
@@ -105,7 +112,7 @@ export function ProjectWorkflowMenu({
       </DropdownMenu>
       {dialog}
       <WorkflowFlowPanel open={flowOpen} onOpenChange={setFlowOpen} data={data} workflow={workflow} project={project}
-        canEdit={isAdmin} />
+        canEdit={canEditFlow} canManageProject={canManageProject} />
     </>
   );
 }
@@ -118,6 +125,7 @@ export function WorkflowFlowPanel({
   workflow,
   project,
   canEdit,
+  canManageProject,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -125,6 +133,7 @@ export function WorkflowFlowPanel({
   workflow: Workflow;
   project: TeamProjectLite;
   canEdit: boolean;
+  canManageProject: boolean;
 }) {
   const { t } = useTranslation('teamWorkflows');
   const handlerName = useHandlerName(data, project);
@@ -181,7 +190,8 @@ export function WorkflowFlowPanel({
                   </button>
                   {isOpen && (
                     <div className="border-t border-[var(--border-default)] px-3 py-3">
-                      <HandoffForm data={data} workflow={workflow} statusKey={key} project={project} canEdit={canEdit} />
+                      <HandoffForm data={data} workflow={workflow} statusKey={key} project={project} canEdit={canEdit}
+                        canManageProject={canManageProject} />
                     </div>
                   )}
                 </li>

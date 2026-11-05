@@ -1,4 +1,4 @@
-"""Team · 工作流与自定义状态：W-53 ~ W-55、W-500（看板列头改一列交接，可只用于一个项目）、W-752（状态库分类内拖动排序）。只经控制面 /team/v1 对外接口。
+"""Team · 工作流与自定义状态：W-53 ~ W-55、W-500（看板列头改一列交接，可只用于一个项目）、W-752（状态库分类内拖动排序）、W-1049 ~ W-1052（状态进 Default、Default 限制状态、工作流 owner 权限）。只经控制面 /team/v1 对外接口。
 
 交接出来的运行会被 lab 节点领走真跑；用例断言完立刻停掉。
 """
@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from lab import Cp, Node
-from test_team_employees import must, new_employee, space_with_employees, team
+from test_team_employees import add_member, must, new_employee, space_with_employees, team
 from test_team_triggers import UNFINISHED, new_issue, patch, runs, stop_all
 
 
@@ -169,3 +169,89 @@ def test_status_library_reorder(cp: Cp, me: Node) -> None:
         assert started() == want
         for s in (a, b):
             must(team("DELETE", f"/statuses/{s['id']}", me), "归档状态")
+
+
+def default_of(node: Node, sid: str) -> dict[str, Any]:
+    return next(w for w in must(team("GET", f"/spaces/{sid}/workflows", node), "列工作流")["workflows"] if w["is_default"])
+
+
+@pytest.mark.case("W-1049")
+def test_settings_status_joins_default(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, _made):
+        parked = must(team("POST", f"/spaces/{sid}/statuses", me, {"name": "acc-待查", "category": "unstarted"}),
+                      "建状态")
+        assert parked["key"] in [s["status_key"] for s in default_of(me, sid)["steps"]]
+        assert new_issue(me, sid, status=parked["key"])["status"] == parked["key"]
+        new_workflow(me, sid, "acc-only-here", [{"new_status": {"name": "acc-only-here-status"}}])
+        assert "acc_only_here_status" not in [s["status_key"] for s in default_of(me, sid)["steps"]]
+
+
+@pytest.mark.case("W-1050")
+def test_default_limits_outside_project(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, _made):
+        flow = new_workflow(me, sid, "acc-发布流", [{"status_key": "in_progress"},
+                                                  {"new_status": {"name": "acc-release"}}])
+        release = next(s["status_key"] for s in flow["steps"] if s["status_key"].startswith("acc_"))
+        r = team("POST", f"/spaces/{sid}/issues", me, {"title": "acc-issue", "status": release})
+        assert r.status == 400 and r.code == "status_not_in_workflow", r.body
+        assert new_issue(me, sid, status="in_progress")["status"] == "in_progress"
+        project = new_project(me, sid)
+        must(team("POST", f"/projects/{project}/workflow", me, {"workflow_id": flow["id"]}), "用工作流")
+        kept = new_issue(me, sid, project_id=project, status=release)
+        moved = patch(me, kept["id"], project_id=None)
+        assert moved["project_id"] is None and moved["status"] == release
+        assert patch(me, kept["id"], title="acc-改标题", status=release)["status"] == release
+        assert patch(me, kept["id"], status="todo")["status"] == "todo"
+        r = team("PATCH", f"/issues/{kept['id']}", me, {"status": release})
+        assert r.status == 400 and r.code == "status_not_in_workflow", r.body
+
+
+@pytest.mark.case("W-1051")
+def test_workflow_owner_edits_and_deletes(cp: Cp, me: Node, tmp_account) -> None:
+    a, b = tmp_account(), tmp_account()
+    a_node, b_node = a.login(), b.login()
+    with space_with_employees(cp, me) as (sid, _made):
+        add_member(me, sid, a.user_id)
+        add_member(me, sid, b.user_id)
+        mine = must(team("POST", f"/spaces/{sid}/workflows", a_node,
+                         {"name": "acc-A流", "steps": [{"status_key": "in_progress"}]}), "成员建工作流")
+        assert mine["owner_id"] == a.user_id
+        wf = f"/workflows/{mine['id']}"
+        r = team("PATCH", wf, b_node, {"name": "acc-B改"})
+        assert r.status == 403 and r.code == "workflow_owner_required", r.body
+        r = team("PUT", f"{wf}/handoffs/in_progress", b_node, {"handler": {"type": "none"}})
+        assert r.status == 403 and r.code == "workflow_owner_required", r.body
+        assert team("DELETE", wf, b_node).status == 403
+        assert must(team("PATCH", wf, a_node, {"name": "acc-A改"}), "owner 改名")["name"] == "acc-A改"
+        assert must(team("PATCH", wf, me, {"name": "acc-空间主改"}), "空间 owner 改")["name"] == "acc-空间主改"
+        default = default_of(me, sid)
+        r = team("PATCH", f"/workflows/{default['id']}", a_node, {"description": "acc"})
+        assert r.status == 403 and r.code == "team_admin_required", r.body
+        must(team("PATCH", f"/workflows/{default['id']}", me, {"description": "acc"}), "空间 owner 改 Default")
+        must(team("DELETE", wf, a_node), "owner 删工作流")
+
+
+@pytest.mark.case("W-1052")
+def test_member_cannot_add_statuses_or_hand_off_a_project_copy(cp: Cp, me: Node, tmp_account) -> None:
+    a = tmp_account()
+    a_node = a.login()
+    with space_with_employees(cp, me) as (sid, _made):
+        add_member(me, sid, a.user_id)
+        r = team("POST", f"/spaces/{sid}/workflows", a_node,
+                 {"name": "acc-新状态", "steps": [{"new_status": {"name": "acc-成员新建"}}]})
+        assert r.status == 403 and r.code == "status_create_forbidden", r.body
+        assert "acc-成员新建" not in [s["name"] for s in statuses(me, sid)]
+        must(team("POST", f"/spaces/{sid}/statuses", me, {"name": "acc-已有", "category": "started"}), "建已有状态")
+        reuse = must(team("POST", f"/spaces/{sid}/workflows", a_node,
+                          {"name": "acc-复用", "steps": [{"new_status": {"name": "ACC-已有"}}]}), "复用已有状态")
+        assert reuse["owner_id"] == a.user_id
+        flow = must(team("POST", f"/spaces/{sid}/workflows", a_node,
+                         {"name": "acc-复制源", "steps": [{"status_key": "in_progress"}]}), "成员建工作流")
+        project = new_project(me, sid, title="acc-项目甲")
+        must(team("POST", f"/projects/{project}/workflow", me, {"workflow_id": flow["id"]}), "用工作流")
+        body = {"handler": {"type": "none"}, "copy_for_project_id": project}
+        r = team("PUT", f"/workflows/{flow['id']}/handoffs/in_progress", a_node, body)
+        assert r.status == 403, r.body
+        must(team("PATCH", f"/projects/{project}", me, {"lead_type": "member", "lead_id": a.user_id}), "设负责人")
+        copy = must(team("PUT", f"/workflows/{flow['id']}/handoffs/in_progress", a_node, body), "为项目复制一列")
+        assert copy["owner_id"] == a.user_id and copy["project_ids"] == [project]

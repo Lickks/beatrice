@@ -200,12 +200,35 @@ describe('WorkflowsSettings', () => {
     expect(api.patch.mock.calls[1]![1].status_mapping).toEqual({ in_progress: 'todo' });
   });
 
-  it('is read-only for plain members', async () => {
+  it('lets plain members create a workflow, but not statuses', async () => {
     space.role = 'member';
     render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows']}><WorkflowsSettings /></MemoryRouter>);
     await screen.findByText('Delivery');
-    expect(screen.queryByRole('button', { name: /settings.new/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /settings.new/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'statuses.add' })).toBeNull();
+  });
+
+  it('lets a member edit and delete only the workflows they own (D-2041)', async () => {
+    space.role = 'member';
+    space.myId = 'u-bob';
+    const get = api.get.getMockImplementation()!;
+    const mine = { ...DELIVERY, owner_id: 'u-bob' };
+    const theirs = { ...DELIVERY, id: 'wf-9', name: 'Theirs', owner_id: 'u-alice', project_ids: [] };
+    api.get.mockImplementation(async (path: string) =>
+      (path === '/team/v1/spaces/s1/workflows' ? { workflows: [DEFAULT, mine, theirs], total: 3 } : get(path)));
+    const { unmount } = render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=wf-1']}><WorkflowsSettings /></MemoryRouter>);
+    expect(await screen.findByRole('button', { name: 'settings.delete' })).toBeTruthy();
+    unmount();
+    cleanup();
+    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=wf-9']}><WorkflowsSettings /></MemoryRouter>);
+    expect(await screen.findByDisplayValue('Theirs')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'settings.delete' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'editor.duplicate' })).toBeNull();
+    cleanup();
+    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=wf-default']}><WorkflowsSettings /></MemoryRouter>);
+    expect(await screen.findByDisplayValue('Default')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'settings.delete' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'editor.duplicate' })).toBeNull();
   });
 });
 
@@ -371,15 +394,16 @@ function Catalog({ children }: { children: ReactNode }) {
 }
 
 /** 项目看板的列头 / 工作流菜单：和 IssuesView 一样从 useIssueStatuses 拿数据 */
-function Board({ projectId, status, admin = true }: { projectId: string; status: string; admin?: boolean }) {
+function Board({ projectId, status, admin = true, manage = admin }: { projectId: string; status: string; admin?: boolean; manage?: boolean }) {
   const flow = useIssueStatuses('s1', projectId);
   if (!flow.workflow || !flow.project) return null;
   return (
     <Catalog>
       <MemoryRouter>
-        <ColumnHandoff data={flow.data} workflow={flow.workflow} project={flow.project} status={status} isAdmin={admin} />
+        <ColumnHandoff data={flow.data} workflow={flow.workflow} project={flow.project} status={status} canEdit={admin}
+          canManageProject={manage} />
         <ProjectWorkflowMenu spaceId="s1" data={flow.data} workflow={flow.workflow} project={flow.project} isAdmin={admin}
-          canManage={admin} />
+          canEditFlow={admin} canManageProject={manage} canManage={manage} />
       </MemoryRouter>
     </Catalog>
   );
@@ -442,6 +466,27 @@ describe('ColumnHandoff', () => {
   });
 });
 
+describe('ColumnHandoff copy scope (D-2042)', () => {
+  it('offers "only this project" only to admins and the project lead; a workflow owner who is neither saves the shared workflow', async () => {
+    const shared = { ...DELIVERY, project_ids: ['p1', 'p2'], owner_id: 'u-bob' };
+    const get = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (path: string) =>
+      (path === '/team/v1/spaces/s1/workflows' ? { workflows: [DEFAULT, shared], total: 2 } : get(path)));
+    api.put.mockResolvedValue(shared);
+    space.role = 'member';
+    space.myId = 'u-bob';
+    render(<Board projectId="p1" status="in_review" manage={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'handsOffTo:Sentinel' }));
+    fireEvent.click(screen.getByRole('radio', { name: /handoff.mode.member/ }));
+    openMenu('handoff.pickMember');
+    fireEvent.click(await screen.findByText('handler.projectLead'));
+    expect(screen.queryByText('handoff.scopeQuestion')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalled());
+    expect(api.put.mock.calls[0]![1]).not.toHaveProperty('copy_for_project_id');
+  });
+});
+
 describe('ProjectWorkflowMenu', () => {
   it('opens the full flow with who each column hands to', async () => {
     render(<Board projectId="p1" status="todo" />);
@@ -478,5 +523,34 @@ describe('CreateHandoffHint and IssueFlowCard', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Delivery/ }));
     const current = await screen.findByRole('listitem', { current: 'step' });
     expect(current.textContent).toContain('Sentinel');
+  });
+});
+
+describe('StatusPicker on the Default workflow (D-2040)', () => {
+  const pick = (value: string, projectId: string | null) =>
+    render(
+      <IssueCatalogProvider spaceId="s1">
+        <StatusPicker value={value} projectId={projectId} issue={{ id: 'i1', identifier: 'S-1' }} onChange={() => {}} />
+      </IssueCatalogProvider>,
+    );
+
+  it('offers only the Default columns for a project on Default and for an issue with no project', async () => {
+    const { unmount } = pick('in_progress', 'p2');
+    fireEvent.click(await screen.findByRole('button', { name: 'field.status' }));
+    await waitFor(() => expect(screen.getAllByRole('option').length).toBe(7));
+    expect(screen.queryByRole('option', { name: /QA/ })).toBeNull();
+    unmount();
+    cleanup();
+    pick('in_progress', null);
+    fireEvent.click(await screen.findByRole('button', { name: 'field.status' }));
+    await waitFor(() => expect(screen.getAllByRole('option').length).toBe(7));
+    expect(screen.queryByRole('option', { name: /QA/ })).toBeNull();
+  });
+
+  it('still shows the current status when Default does not list it, checked', async () => {
+    pick('qa', 'p2');
+    fireEvent.click(await screen.findByRole('button', { name: 'field.status' }));
+    await waitFor(() => expect(screen.getAllByRole('option').length).toBe(8));
+    expect(screen.getByRole('option', { name: /QA/ }).getAttribute('aria-selected')).toBe('true');
   });
 });
