@@ -139,6 +139,8 @@ export function useEmployeeActions(spaceId: string, onChanged?: () => void) {
   return {
     /** 照 Multica：不直接建，先进新建表单预填源员工的配置，确认后再创建 */
     copy: (emp: TeamEmployee) => navigate(`${teamPath(spaceId, 'employees')}?new=1&duplicate=${encodeURIComponent(emp.id)}`),
+    /** 进员工详情的「设置」页签（列表行菜单的「编辑」，照 Multica #9818） */
+    settings: (emp: TeamEmployee) => navigate(`${teamPath(spaceId, `employees/${encodeURIComponent(emp.id)}`)}?tab=settings`),
     archive: async (emp: TeamEmployee) => {
       const yes = confirm
         ? await confirm.confirm({
@@ -208,7 +210,7 @@ export function useEmployeeActions(spaceId: string, onChanged?: () => void) {
 }
 
 /**
- * 「⋯」菜单。列表行：复制、归档 / 恢复，行上右键弹出的也是它（传 `ctx`）；详情顶栏另有编辑、转交所有者（给了回调才出现）。
+ * 「⋯」菜单。编辑（进设置页签）、复制、归档 / 恢复，列表行上右键弹出的也是它（传 `ctx`）；详情顶栏另有转交所有者（给了回调才出现）。
  * 「停止全部运行」照 Multica：能管它、没归档、有进行中或排队中的运行（`workload`）时才出现。归档、删除放最后、红字。
  */
 export function EmployeeMenu({

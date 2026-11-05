@@ -188,7 +188,7 @@ test(acc.case('D-458', '对话、项目、数字员工列表右键弹的就是�
 
   await go(page, `#/team/${space.id}/employees`);
   menu = await rightClick(page.getByRole('row').filter({ hasText: emp.name }));
-  assert.deepEqual(await itemsOf(menu), ['复制', '归档', '删除'], '数字员工列表的右键菜单项不对');
+  assert.deepEqual(await itemsOf(menu), ['编辑', '复制', '归档', '删除'], '数字员工列表的右键菜单项不对');
   await closeMenu();
 });
 

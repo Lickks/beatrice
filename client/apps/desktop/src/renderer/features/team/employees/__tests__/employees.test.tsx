@@ -226,7 +226,7 @@ describe('EmployeesPage', () => {
     });
     at('/team/s1/employees');
     fireEvent.contextMenu(await screen.findByText('Mine'), { clientX: 5, clientY: 5 });
-    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['actions.copy', 'actions.archive', 'actions.delete']);
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['actions.edit', 'actions.copy', 'actions.archive', 'actions.delete']);
   });
 
   it('drafts with AI, lets the user edit, then creates with the edited values', async () => {
