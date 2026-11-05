@@ -56,6 +56,22 @@ describe('```html block in Team markdown', () => {
     expect(unmountHtml).toHaveBeenCalledWith(frame.getAttribute('src'));
   });
 
+  it('「重新加载」重新托管这段 HTML，换一个新的隔离页；看源码时不可点（照 Multica #9436）', async () => {
+    render(<IssueCatalogProvider spaceId="s1"><TeamMarkdown content={FENCE} /></IssueCatalogProvider>);
+    const block = document.querySelector('[data-html-block]') as HTMLElement;
+    const first = await waitFor(() => {
+      const f = block.querySelector('iframe');
+      expect(f).toBeTruthy();
+      return f!.getAttribute('src');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'htmlBlock.reload' }));
+    await waitFor(() => expect(block.querySelector('iframe')?.getAttribute('src')).not.toBe(first));
+    expect(mountHtml).toHaveBeenCalledTimes(2);
+    expect(unmountHtml).toHaveBeenCalledWith(first);
+    fireEvent.click(screen.getByRole('tab', { name: 'htmlBlock.source' }));
+    expect((screen.getByRole('button', { name: 'htmlBlock.reload' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('grows the frame to the height its own document reports, within bounds', async () => {
     render(<IssueCatalogProvider spaceId="s1"><TeamMarkdown content={FENCE} /></IssueCatalogProvider>);
     const frame = await waitFor(() => {

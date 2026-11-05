@@ -23,7 +23,7 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError, teamApi } from '../api';
 import { TeamTip } from '../components/TeamTip';
 import { TeamMarkdown } from './mentions';
-import { HtmlFrame, PreviewDialog } from './preview';
+import { HtmlFrame, PreviewDialog, ReloadButton } from './preview';
 import { PREVIEW_MAX_BYTES, previewKind, structuredKind, TEXT_PREVIEW_MAX_BYTES, type PreviewFile, type PreviewKind } from './previewKind';
 import { CsvTable, JsonTree } from './StructuredViews';
 
@@ -120,6 +120,7 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
   // 表格 / 树 ↔ 原文；html 的「源码」同一个开关
   const [source, setSource] = useState(false);
+  const [reloads, setReloads] = useState(0);
   const structured = structuredKind(file.filename, file.content_type);
   useSequenceKeys(sequence);
 
@@ -211,7 +212,7 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
         {t('attachment.previewLoading')}
       </div>
     );
-  else if (kind === 'html' && !source) body = <HtmlFrame html={text ?? ''} title={file.filename} />;
+  else if (kind === 'html' && !source) body = <HtmlFrame key={reloads} html={text ?? ''} title={file.filename} />;
   else if (structured && text !== null && !source) body = structured === 'json' ? <JsonTree text={text} /> : <CsvTable text={text} delimiter={structured === 'tsv' ? '\t' : ','} />;
   else if (kind === 'markdown')
     body = (
@@ -240,6 +241,7 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
       actions={
         <>
           {sequence && <SequenceNav sequence={sequence} />}
+          {kind === 'html' && bytes && !source && <ReloadButton className={BUTTON} onReload={() => setReloads((n) => n + 1)} />}
           {kind === 'html' && bytes && (
             <button type="button" className={cn(BUTTON, source && 'bg-[var(--surface-hover)] text-[var(--text-primary)]')} aria-pressed={source} onClick={() => setSource((v) => !v)}>
               {t('htmlBlock.source')}

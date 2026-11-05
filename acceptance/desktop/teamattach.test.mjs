@@ -1,4 +1,4 @@
-// Team · 附件与 HTML 渲染（桌面）：D-660 ```html 代码块就地渲染（沙箱、脚本能跑、切源码）；D-661 评论框粘贴截图嵌进评论正文、刷新不丢、随评论发出；
+// Team · 附件与 HTML 渲染（桌面）：D-660 ```html 代码块就地渲染（沙箱、脚本能跑、切源码）；D-2089 ```html 块「重新加载」；D-661 评论框粘贴截图嵌进评论正文、刷新不丢、随评论发出；
 // D-662 文件拖到评论框 / 任务描述上上传（评论框和描述里图片就地显示、其余是文件卡片）；D-663 新建任务弹窗拖进来、回形针选的、描述里粘贴的文件都成描述里的文件卡片（不进待提交附件条），都随任务提交；D-664 附件应用内预览（文本、HTML、图片、PDF、
 // 不支持的类型）和产物点开也是预览；D-665 对话输入框粘贴超过 4000 字变成 pasted-text.txt 附件；D-2030 产物多到右栏出滚动条时展开 / 折叠不让右栏内容左右挪动。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
@@ -186,6 +186,29 @@ test(acc.case('D-660', '```html 代码块：评论里就地渲染成带标题的
   await press(block.getByRole('tab', { name: '预览', exact: true }));
   await src.waitFor({ state: 'detached' });
   assert.ok(await frame.isVisible(), '切回预览后看不到渲染框');
+});
+
+test(acc.case('D-2089', '```html 代码块工具栏有「重新加载」：点了隔离页重新跑一遍（脚本重新执行）；切到源码时它不可点'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space, {});
+  const html = `<div id="out">acc-等脚本</div><script>document.getElementById('out').textContent = 'acc-第' + Date.now() + '次'</script>`;
+  await api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content: `\`\`\`html title="acc 重载"\n${html}\n\`\`\`` } });
+  await openIssue(space, issue);
+  const block = page.locator('[data-html-block]');
+  await block.waitFor();
+  const out = block.frameLocator('iframe').locator('#out');
+  await out.filter({ hasText: /^acc-第\d+次$/ }).waitFor({ timeout: 10_000 });
+  const before = await out.innerText();
+  const src = await block.locator('iframe').getAttribute('src');
+  await page.waitForTimeout(50);
+  await press(block.getByRole('button', { name: '重新加载', exact: true }));
+  await until(async () => (await block.locator('iframe').getAttribute('src').catch(() => src)) !== src, '点「重新加载」后隔离页没换');
+  await until(async () => {
+    const now = await out.innerText({ timeout: 2_000 }).catch(() => before);
+    return /^acc-第\d+次$/.test(now) && now !== before;
+  }, '点「重新加载」后脚本没有重新执行');
+  await press(block.getByRole('tab', { name: '源码', exact: true }));
+  assert.equal(await block.getByRole('button', { name: '重新加载', exact: true }).isDisabled(), true, '看源码时「重新加载」还能点');
 });
 
 test(acc.case('D-661', '评论框粘贴截图：当场在光标处嵌进评论正文，刷新后还在，发送时随评论发出、评论里直接显示这张图'), async () => {

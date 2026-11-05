@@ -29,7 +29,8 @@ import {
 } from '@/components/chat/chatChrome';
 import { cn } from '@/lib/utils';
 
-import { HtmlFrame, PreviewDialog } from '../issues/preview';
+import { DIALOG_ICON_BUTTON } from '../issues/DialogHeader';
+import { HtmlFrame, PreviewDialog, ReloadButton } from '../issues/preview';
 import { TeamTip } from '../components/TeamTip';
 
 // ---------------------------------------------------------------- 语法高亮
@@ -140,6 +141,8 @@ function CodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
   const listId = useId();
   const [copied, setCopied] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [reloads, setReloads] = useState(0);
+  const [fullReloads, setFullReloads] = useState(0);
   const language = String(node.attrs.language ?? '');
   const kind = ['mermaid', 'html'].find((k) => k === fenceLanguage(language)) ?? null;
   const code = node.textContent;
@@ -167,7 +170,7 @@ function CodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
           {kind === 'mermaid' ? (
             <MarkdownMermaidBlock raw={shown} />
           ) : (
-            <HtmlFrame html={shown} title="HTML" autoHeight />
+            <HtmlFrame key={reloads} html={shown} title="HTML" autoHeight />
           )}
         </div>
       )}
@@ -224,6 +227,7 @@ function CodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
               </button>
             </TeamTip>
           )}
+          {kind === 'html' && preview && <ReloadButton className={HEADER_BUTTON} onReload={() => setReloads((n) => n + 1)} />}
           {kind === 'html' && (
             <TeamTip text={t('htmlBlock.fullscreen')}>
               <button
@@ -266,8 +270,9 @@ function CodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
         </pre>
       </div>
       {fullscreen && (
-        <PreviewDialog title="HTML" onClose={() => setFullscreen(false)}>
-          <HtmlFrame html={code} title="HTML" />
+        <PreviewDialog title="HTML" onClose={() => setFullscreen(false)}
+          actions={<ReloadButton className={DIALOG_ICON_BUTTON} onReload={() => setFullReloads((n) => n + 1)} />}>
+          <HtmlFrame key={fullReloads} html={code} title="HTML" />
         </PreviewDialog>
       )}
     </NodeViewWrapper>

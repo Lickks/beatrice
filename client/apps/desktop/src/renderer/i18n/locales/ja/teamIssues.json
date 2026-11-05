@@ -560,6 +560,7 @@
     "useServer": "最新版を使用"
   },
   "htmlBlock": {
+    "reload": "再読み込み",
     "view": "表示",
     "preview": "プレビュー",
     "source": "ソース",

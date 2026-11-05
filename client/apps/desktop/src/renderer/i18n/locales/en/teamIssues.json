@@ -565,6 +565,7 @@
     "useServer": "Use the latest version"
   },
   "htmlBlock": {
+    "reload": "Reload",
     "view": "View",
     "preview": "Preview",
     "source": "Source",

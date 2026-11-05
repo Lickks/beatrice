@@ -560,6 +560,7 @@
     "useServer": "최신 버전 사용"
   },
   "htmlBlock": {
+    "reload": "다시 불러오기",
     "view": "보기",
     "preview": "미리보기",
     "source": "소스",

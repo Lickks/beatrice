@@ -560,6 +560,7 @@
     "useServer": "使用最新版本"
   },
   "htmlBlock": {
+    "reload": "重新載入",
     "view": "檢視方式",
     "preview": "預覽",
     "source": "原始碼",

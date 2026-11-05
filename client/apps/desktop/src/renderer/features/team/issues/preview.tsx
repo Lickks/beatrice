@@ -6,15 +6,18 @@
  *   主窗口 CSP 不许内联脚本，srcdoc iframe 会继承它，所以 HTML 交给 main 用 `cindy-mcp-app:` 协议托管、带它自己的 CSP
  *   （见 main/team/ipc.ts HTML_PREVIEW_CSP）。`autoHeight` 时在作者的 HTML 前插一小段脚本，把内容高度 postMessage 回来（照 Multica
  *   html-block-document 的高度桥），iframe 跟着内容长高。
+ * - `ReloadButton`：预览框和全屏标题栏上的「重新加载」（照 Multica #9436）。调用方给 `HtmlFrame` 换 `key` 让它重新挂载：
+ *   HTML 重新托管、高度重新量，脚本跑坏或切了深浅色之后点一下就重画。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { X } from 'lucide-react';
+import { RotateCw, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { cn } from '@/lib/utils';
 
+import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import { DIALOG_ICON_BUTTON } from './DialogHeader';
 
@@ -56,6 +59,17 @@ export function PreviewDialog({
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+export function ReloadButton({ onReload, className, disabled = false }: { onReload: () => void; className: string; disabled?: boolean }) {
+  const { t } = useTranslation('teamIssues');
+  return (
+    <TeamTip text={t('htmlBlock.reload')}>
+      <button type="button" className={className} aria-label={t('htmlBlock.reload')} disabled={disabled} onClick={onReload}>
+        <RotateCw className="h-3.5 w-3.5" />
+      </button>
+    </TeamTip>
   );
 }
 
