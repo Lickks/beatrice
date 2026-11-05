@@ -28,6 +28,8 @@ export interface RemoteScheduleWriteInput {
    * create 里省略 = 不设间隔(纯 cron 语义),update 里省略 = 不修改现有值。
    */
   intervalMs?: number | null;
+  /** Absolute Unix milliseconds; null clears, omission preserves on update. */
+  expireAt?: number | null;
   agentKind: RemoteScheduleAgentKind;
   model?: string;
   providerId?: string;

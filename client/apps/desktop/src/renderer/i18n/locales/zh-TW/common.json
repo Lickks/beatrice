@@ -8902,7 +8902,14 @@
         "loading": "載入任務中…",
         "selectPlaceholder": "— 選擇一個任務 —"
       },
-      "sshProjectUnsupported": "SSH 專案暫不支援指令碼模式、前置檢查與工作副本：程式碼在遠端機器上，這幾步沒有可執行的位置。"
+      "sshProjectUnsupported": "SSH 專案暫不支援指令碼模式、前置檢查與工作副本：程式碼在遠端機器上，這幾步沒有可執行的位置。",
+      "layout": {
+        "content": "執行內容",
+        "notifications": "通知與靜默",
+        "contentTab": "內容與觸發",
+        "optionsTab": "執行選項",
+        "sections": "自動化設定"
+      }
     },
     "chips": {
       "timingMode": {
@@ -9271,6 +9278,13 @@
       "totalCount": "共 {{count}} 條",
       "title": "自動化",
       "loadFailed": "載入失敗：{{error}}"
+    },
+    "deadline": {
+      "label": "截止時間",
+      "clear": "清除",
+      "hint": "留空不限制。時間按 {{timezone}} 顯示；到期後不再自動執行，已開始的執行會繼續完成。",
+      "invalid": "請輸入有效的日期和時間",
+      "expired": "已到期"
     }
   },
   "sidebar": {

@@ -372,6 +372,10 @@ export class Scheduler extends EventEmitter {
   private readonly schedulerInstanceId: string;
   private readonly processId?: number;
   private readonly inflightAttempts = new Map<string, InflightAttempt>();
+  // Keep deadline edits visible while an automatic run is preparing/queued,
+  // including edits that remove it from activeSchedules by expiring it.
+  private readonly automaticDispatchSchedules = new Map<string, Schedule>();
+  private readonly manualContinuations = new Set<string>();
   private readonly waitingSchedules = new Map<string, SchedulerWaitingSchedule>();
   private lastGateLogAt = 0;
   /**
@@ -472,6 +476,7 @@ export class Scheduler extends EventEmitter {
     const now = this.clock.now();
     this.lastTickAt = now;
     for (const sch of actives) {
+      if (await this.expireSchedule(sch, this.clock.now())) continue;
       // 注意：这里**不做** intervalMs 回填。曾有一段"老数据迁移"逻辑会把 interval
       // 形态 cron（`*/10 * * * *` 等）的任务在启动时打上 intervalMs——但它无法区分
       // 老数据和新建任务，MCP 创建的纯 cron 任务会被误转成 interval 语义并永久冻结
@@ -582,6 +587,7 @@ export class Scheduler extends EventEmitter {
     if (now - this.lastDbSyncAt >= DB_SYNC_INTERVAL_MS) {
       this.lastDbSyncAt = now;
       try {
+        const dispatchSnapshots = new Map(this.automaticDispatchSchedules);
         const actives = await this.storage.listActive();
         const previousSchedules = new Map(this.activeSchedules);
         this.activeSchedules.clear();
@@ -600,6 +606,18 @@ export class Scheduler extends EventEmitter {
           const current = this.keepInvalidScheduleQuarantined(sch, now, cadenceChanged);
           this.activeSchedules.set(current.id, current);
         }
+        // Other instances can edit the deadline while a claimed run waits in
+        // its runner. Include rows that have just left listActive after expiry.
+        const currentById = new Map(actives.map((sch) => [sch.id, sch]));
+        for (const [runId, previous] of dispatchSnapshots) {
+          const current = currentById.get(previous.id) ?? await this.storage.get(previous.id);
+          if (this.tickHandle !== tickHandle) return;
+          // An awaited read must not overwrite a newer local edit or reinsert
+          // a dispatch guard whose attempt has already finished.
+          if (current && this.automaticDispatchSchedules.get(runId) === previous) {
+            this.automaticDispatchSchedules.set(runId, current);
+          }
+        }
       } catch (err) {
         this.logger?.warn?.('scheduler: active-schedule DB sync failed', err);
       }
@@ -613,7 +631,9 @@ export class Scheduler extends EventEmitter {
     await this.retryPendingReplans(now);
     const due: Schedule[] = [];
     for (const sch of this.activeSchedules.values()) {
-      if (sch.nextFireAt !== undefined && sch.nextFireAt <= now) {
+      if (await this.expireSchedule(sch, this.clock.now())) continue;
+      if (this.tickHandle !== tickHandle) return;
+      if (sch.nextFireAt !== undefined && sch.nextFireAt <= now && !this.inflightByschedule.has(sch.id)) {
         due.push(sch);
       }
     }
@@ -661,6 +681,33 @@ export class Scheduler extends EventEmitter {
     await Promise.all(firePromises);
   }
 
+  /** Deadline expiry never aborts an already running turn. Match the persisted
+   * snapshot so another instance extending the deadline wins over this scan. */
+  private async expireSchedule(schedule: Schedule, now: number): Promise<boolean> {
+    if (!hasExpired(schedule, now)) return false;
+    try {
+      const updated = await this.storage.update(schedule.id, {
+        status: 'expired', nextFireAt: undefined,
+      }, schedule);
+      const current = updated ?? await this.storage.get(schedule.id);
+      if (current) this.refreshAutomaticDispatchSchedules(current);
+      if (current?.status === 'active') this.activeSchedules.set(current.id, current);
+      else this.activeSchedules.delete(schedule.id);
+      if (updated) this.emitEvent({ type: 'changed', scheduleId: schedule.id });
+    } catch (err) {
+      // Keep it available for persistence retry, but never dispatch past deadline.
+      this.activeSchedules.set(schedule.id, schedule);
+      this.logger?.warn?.('scheduler: could not persist deadline expiry', { scheduleId: schedule.id, error: String(err) });
+    }
+    return true;
+  }
+
+  private refreshAutomaticDispatchSchedules(schedule: Schedule): void {
+    for (const [runId, previous] of this.automaticDispatchSchedules) {
+      if (previous.id === schedule.id) this.automaticDispatchSchedules.set(runId, schedule);
+    }
+  }
+
   /** 并发登记包装:同步注册/释放让 tick 的槽位计算无超发窗口(见字段注释)。 */
   private async fireOne(schedule: Schedule): Promise<void> {
     const runId = this.generateId();
@@ -674,9 +721,12 @@ export class Scheduler extends EventEmitter {
       slotWaitMs: Math.max(0, now - (schedule.nextFireAt ?? now)),
       phase: 'claiming',
     });
+    // Track edits across claim/persistence awaits, before runner.fire exists.
+    this.automaticDispatchSchedules.set(runId, schedule);
     try {
       await this.fireOneInner(schedule, runId);
     } finally {
+      this.automaticDispatchSchedules.delete(runId);
       this.finishInflightAttempt(runId);
     }
   }
@@ -714,7 +764,11 @@ export class Scheduler extends EventEmitter {
         });
         return;
       }
+      if (this.automaticDispatchSchedules.get(runId) === schedule) {
+        this.automaticDispatchSchedules.set(runId, claimed);
+      }
       schedule = claimed;
+      if (await this.expireSchedule(schedule, this.clock.now())) return;
       // The CAS protects the fire time, not the rest of the row. Another
       // instance can therefore change cron metadata while retaining the same
       // nextFireAt and still return its new row here. Validate the claimed
@@ -792,6 +846,7 @@ export class Scheduler extends EventEmitter {
         runId,
         firedAt,
         signal: controller.signal,
+        canDispatch: () => !hasExpired(this.automaticDispatchSchedules.get(runId) ?? schedule, this.clock.now()),
         onSessionBound: this.buildOnSessionBound(schedule.id, runId),
         onPreRunHookCompleted: this.buildOnPreRunHookCompleted(runId),
         onTurnActive: this.buildOnTurnActive(runId),
@@ -846,10 +901,13 @@ export class Scheduler extends EventEmitter {
       }
       this.silencedRuns.delete(runId);
       const retryAt = finishedAt + (deferRetryMs ?? 60_000);
-      const updated = await this.storage.update(schedule.id, { nextFireAt: retryAt });
+      const updated = await this.updateSchedulingSnapshot(schedule.id, (current) => ({
+        nextFireAt: beforeDeadline(current, retryAt),
+        ...(current.status === 'active' && hasExpired(current, finishedAt) ? { status: 'expired' as const } : {}),
+      }));
       if (updated && updated.status === 'active') {
         this.activeSchedules.set(updated.id, updated);
-      }
+      } else this.activeSchedules.delete(schedule.id);
       // 'deferred' 配对先前的 'fired',让 UI 清掉 ephemeral running 态(不留可见 run);
       // 'changed' 让列表 revalidate 新的 nextFireAt。
       this.emitEvent({ type: 'deferred', scheduleId: schedule.id, runId });
@@ -968,50 +1026,62 @@ export class Scheduler extends EventEmitter {
       return;
     }
 
+    await this.finishRunSchedule(schedule, firedAt, finishedAt, 'automatic');
+    this.emitEvent({ type: 'changed', scheduleId: schedule.id });
+  }
+
+  /** A scheduling patch is derived from a row snapshot. Re-read and recompute
+   * after a concurrent claim/edit/completion instead of overwriting it. */
+  private async updateSchedulingSnapshot(
+    id: string,
+    buildPatch: (current: Schedule) => Partial<Schedule>,
+  ): Promise<Schedule | null> {
+    for (;;) {
+      const current = await this.storage.get(id);
+      if (!current) return null;
+      const updated = await this.storage.update(id, buildPatch(current), current);
+      if (updated) return updated;
+    }
+  }
+
+  private async finishRunSchedule(
+    schedule: Schedule,
+    firedAt: number,
+    finishedAt: number,
+    source: 'automatic' | 'run-now' | 'recovery',
+  ): Promise<void> {
     // Update the schedule row (schedules table — different from schedule_runs above).
     // lastFinishedAt 跟随终态写入：success/failed 都算"跑完了一次"，UI 列表
     // "Last X ago" 用本字段，避免显示出 fired vs finished 间的间隙感。
     //
     // 重排前必须重读 DB 行：run 进行中 schedule 可能已被 update()（典型：任务内
     // agent 调 schedule_update 自适应降档改 cron）。用 fire 时刻的快照重排会把
-    // 刚改好的新节奏覆盖回旧值。行已不存在时回退快照（storage.update 是 no-op）。
-    const current = (await this.storage.get(schedule.id)) ?? schedule;
-    if (current.recurring) {
-      // intervalMs 模式：finishedAt + N（时间已经走到 finishedAt，不需要再 max(now,...)）。
-      // cron 模式：保持原行为，从 finishedAt 找下一个壁钟槽位。
-      const next =
-        current.intervalMs !== undefined
-          ? finishedAt + current.intervalMs
-          : nextCronOrMonthlyFire(current.cronExpr, finishedAt, current.timezone);
-      const updated = await this.storage.update(schedule.id, {
-        lastFiredAt: firedAt,
-        lastFinishedAt: finishedAt,
-        nextFireAt: next,
-      });
-      if (updated && updated.status === 'active') {
-        this.activeSchedules.set(updated.id, updated);
+    // 刚改好的新节奏覆盖回旧值。快照冲突后重新判定归属及 Once 消费状态。
+    const updated = await this.updateSchedulingSnapshot(schedule.id, (current) => {
+      // runNow records its fire before dispatch; automatic fire records it on
+      // completion. Recovery must yield ownership to a recorded or newer fire.
+      const ownsSchedule = source === 'automatic' || (source === 'recovery' &&
+        !current.manual && (current.lastFiredAt === undefined || current.lastFiredAt < firedAt));
+      const patch: Partial<Schedule> = { lastFinishedAt: finishedAt };
+      if (ownsSchedule) {
+        patch.lastFiredAt = firedAt;
+        if (current.recurring) {
+          patch.nextFireAt = beforeDeadline(current, current.intervalMs !== undefined
+            ? finishedAt + current.intervalMs
+            : nextCronOrMonthlyFire(current.cronExpr, finishedAt, current.timezone));
+        } else if (current.status !== 'paused') {
+          patch.status = 'expired';
+          patch.nextFireAt = undefined;
+        }
       }
-    } else {
-      // 豁免调用方 run 自暂停场景：run 完成后重读行可能已是 'paused'（调用方在
-      // run 内调 schedule_pause 并豁免自身 → pause() 写 'paused' → run 自然结束）。
-      // 不覆盖 'paused'，只补 timing 字段；行已删（delete 豁免场景）storage.update
-      // 是 no-op，直接写 'expired' 也安全。
-      if (current.status === 'paused') {
-        await this.storage.update(schedule.id, {
-          lastFiredAt: firedAt,
-          lastFinishedAt: finishedAt,
-        });
-      } else {
-        await this.storage.update(schedule.id, {
-          lastFiredAt: firedAt,
-          lastFinishedAt: finishedAt,
-          status: 'expired',
-          nextFireAt: undefined,
-        });
+      if (current.status === 'expired' || (current.status === 'active' && hasExpired(current, finishedAt))) {
+        patch.status = 'expired';
+        patch.nextFireAt = undefined;
       }
-      // Do not re-add to activeSchedules.
-    }
-    this.emitEvent({ type: 'changed', scheduleId: schedule.id });
+      return patch;
+    });
+    if (updated?.status === 'active') this.activeSchedules.set(updated.id, updated);
+    else this.activeSchedules.delete(schedule.id);
   }
 
   // Force-fire a schedule now.
@@ -1147,13 +1217,14 @@ export class Scheduler extends EventEmitter {
       // schedule.lastFiredAt。否则:① 顺延却显示成"已触发",违背"顺延不留可见记录";
       // ② 对 recurring=false 的 Once 任务,lastFiredAt 一旦落地,重启时
       // computeNextFireAt 会因 lastFiredAt 已设而返回 undefined → 顺延的重试被吞掉。
-      const updated = await this.storage.update(schedule.id, {
-        nextFireAt: retryAt,
-        lastFiredAt: schedule.lastFiredAt,
-      });
+      const updated = await this.updateSchedulingSnapshot(schedule.id, (current) => ({
+        nextFireAt: beforeDeadline(current, options?.deferToCaller ? current.nextFireAt : retryAt),
+        ...(current.status === 'active' && hasExpired(current, finishedAt) ? { status: 'expired' as const } : {}),
+        ...(current.lastFiredAt === firedAt ? { lastFiredAt: schedule.lastFiredAt } : {}),
+      }));
       if (updated && updated.status === 'active') {
         this.activeSchedules.set(updated.id, updated);
-      }
+      } else this.activeSchedules.delete(schedule.id);
       // 'deferred' 配对先前的 'fired'(清 UI running 态、不留可见 run);'changed' revalidate。
       this.emitEvent({ type: 'deferred', scheduleId: schedule.id, runId });
       this.emitEvent({ type: 'changed', scheduleId: schedule.id });
@@ -1311,17 +1382,18 @@ export class Scheduler extends EventEmitter {
       manual,
       persistentSession: input.persistentSession ?? false,
       silentWhenIdle: input.silentWhenIdle ?? false,
-      status: 'active',
+      expireAt: normalizeExpireAt(input.expireAt),
+      status: hasExpired(input, now) ? 'expired' : 'active',
       createdAt: now,
       updatedAt: now,
-      nextFireAt: firstFireAt,
+      nextFireAt: hasExpired(input, now) ? undefined : beforeDeadline(input, firstFireAt),
     };
     validateScheduleExecutionShape(schedule);
     if (schedule.targetSessionId) {
       await this.validateTargetSession?.(schedule.targetSessionId, 'create', schedule);
     }
     const inserted = await this.storage.insert(schedule);
-    this.activeSchedules.set(id, inserted);
+    if (inserted.status === 'active') this.activeSchedules.set(id, inserted);
     this.emitEvent({ type: 'changed', scheduleId: id });
     return inserted;
   }
@@ -1349,6 +1421,8 @@ export class Scheduler extends EventEmitter {
     patch = this.normalizeManagedWorkingDir(patch);
     const now = this.clock.now();
     const updates = { ...patch, updatedAt: now } as Partial<Schedule>;
+    const expiryChanged = Object.prototype.hasOwnProperty.call(patch, 'expireAt');
+    if (expiryChanged) updates.expireAt = normalizeExpireAt(patch.expireAt);
     if (Object.prototype.hasOwnProperty.call(patch, 'scriptConfig')) {
       updates.scriptConfig = normalizeScriptConfig(patch.scriptConfig);
     }
@@ -1396,12 +1470,11 @@ export class Scheduler extends EventEmitter {
     if (candidate.targetSessionId) {
       await this.validateTargetSession?.(candidate.targetSessionId, 'update', candidate);
     }
-    // expired 是一次性任务已消费的终态。编辑后的配置若已经表达为“循环且非手动”，
-    // 继续保留 expired 会让持久化状态与排期语义冲突：即使算出了 nextFireAt，任务也
-    // 不会进入 activeSchedules，重启后 listActive() 同样加载不到。状态恢复集中在引擎
-    // 层处理，让 desktop、device-link 与其它调用方共享一致行为。
+    // 到期但尚未执行的 Once 可以通过修改截止时间恢复；已经消费的 Once 保持终态。
+    // 改成循环任务也可恢复。状态恢复集中在引擎层，让各调用方共享相同语义。
     const shouldReactivateExpired =
-      existing.status === 'expired' && candidate.recurring && !candidate.manual;
+      existing.status === 'expired' && !candidate.manual && !hasExpired(candidate, now) &&
+      (candidate.recurring || (expiryChanged && existing.expireAt !== undefined && existing.lastFiredAt === undefined));
     if (shouldReactivateExpired) {
       updates.status = 'active';
     }
@@ -1426,6 +1499,7 @@ export class Scheduler extends EventEmitter {
     // intervalMs 按「key 是否在场」判定而不是「值是否 undefined」：显式清空
     // （key 在、值 undefined）同样是触发字段变化，必须重算回 cron 槽位。
     const needsRecompute =
+      (expiryChanged && existing.nextFireAt === undefined && !this.inflightByschedule.has(id)) ||
       patch.cronExpr !== undefined ||
       patch.timezone !== undefined ||
       patch.manual !== undefined ||
@@ -1455,7 +1529,7 @@ export class Scheduler extends EventEmitter {
         patch.timezone !== undefined ||
         patch.manual === false ||
         intervalKeyPresent ||
-        shouldReactivateExpired
+        shouldReactivateExpired || expiryChanged
       ) {
         // intervalMs 模式：把"修改"视作冷启动，从 now 起新一轮 N 倒计时。
         // cron 模式：照旧从 now 找下一个壁钟槽位。
@@ -1466,8 +1540,19 @@ export class Scheduler extends EventEmitter {
       }
       recomputeFromTo = { from: existing.nextFireAt, to: updates.nextFireAt };
     }
-    const updated = await this.storage.update(id, updates);
-    if (!updated) throw new Error(`Schedule not found: ${id}`);
+    const nextSchedule = { ...existing, ...updates };
+    if (needsRecompute || expiryChanged) {
+      updates.nextFireAt = beforeDeadline(nextSchedule, nextSchedule.nextFireAt);
+    }
+    if (nextSchedule.status === 'expired' || hasExpired(nextSchedule, now)) {
+      updates.nextFireAt = undefined;
+      if (nextSchedule.status === 'active') updates.status = 'expired';
+    }
+    const updated = await this.storage.update(id, updates, existing);
+    // Do not reuse scheduling or validation decisions after a concurrent write.
+    // A deleted row or stale approval guard is rejected by the fresh read.
+    if (!updated) return this.updateUnlocked(id, patch, expected);
+    this.refreshAutomaticDispatchSchedules(updated);
     if (updated.status === 'active') {
       this.activeSchedules.set(id, this.keepInvalidScheduleQuarantined(updated, now));
     } else {
@@ -1530,13 +1615,14 @@ export class Scheduler extends EventEmitter {
         ? now + existing.intervalMs
         : nextCronOrMonthlyFire(existing.cronExpr, now, existing.timezone);
     const updated = await this.storage.update(id, {
-      status: 'active',
+      status: hasExpired(existing, now) ? 'expired' : 'active',
       updatedAt: now,
-      nextFireAt: next,
+      nextFireAt: hasExpired(existing, now) ? undefined : beforeDeadline(existing, next),
     });
     if (!updated) throw new Error(`Schedule not found: ${id}`);
     this.invalidScheduleIds.delete(id);
-    this.activeSchedules.set(id, updated);
+    if (updated.status === 'active') this.activeSchedules.set(id, updated);
+    else this.activeSchedules.delete(id);
     this.emitEvent({ type: 'changed', scheduleId: id });
     return updated;
   }
@@ -1765,6 +1851,7 @@ export class Scheduler extends EventEmitter {
     try {
       const schedule = await this.storage.get(scheduleId);
       if (!schedule || schedule.status !== 'active') return;
+      if (await this.expireSchedule(schedule, now)) return;
       // nextFireAt 仍在 = 悬置的不是认领(如 runNow 僵尸),排期没坏,不动。
       if (schedule.nextFireAt !== undefined) return;
       // 该 schedule 仍有 running 行(如清的是 runNow 僵尸、cron 认领正被另一活
@@ -2815,6 +2902,7 @@ export class Scheduler extends EventEmitter {
       const current = await this.storage.get(scheduleId);
       if (!current) return; // 行已删,无需补排
       if (current.status !== 'active') return; // paused / expired:resume 时自己会重算
+      if (await this.expireSchedule(current, now)) return;
       if (current.nextFireAt !== undefined) return; // 已有排期(别的路径已补),不覆盖
       // 一次性任务(Once)必须**过期**而不是重排。强制收口没走 fireOneInner 的正常终态段,
       // lastFiredAt 从未落定,computeNextFireAt 因此把它当成"还没跑过"又排一次 —— 一个
@@ -2915,6 +3003,7 @@ export class Scheduler extends EventEmitter {
 }
 
 function computeNextFireAt(schedule: Schedule, fromMs: number): number | undefined {
+  if (hasExpired(schedule, fromMs)) return undefined;
   // manual schedule 永远不参与自动触发，跳过 cron 计算（runNow 是单独路径）
   if (schedule.manual) return undefined;
   if (!schedule.recurring && schedule.lastFiredAt !== undefined) return undefined;
@@ -2925,13 +3014,29 @@ function computeNextFireAt(schedule: Schedule, fromMs: number): number | undefin
   if (schedule.intervalMs !== undefined) {
     // 冷启动：基线取 lastFinishedAt（跑过）或 createdAt（没跑过），再 max(base+N, now+N)
     // —— 漏掉的不补发，重新起 N 倒计时。
-    return nextIntervalFire(
+    return beforeDeadline(schedule, nextIntervalFire(
       schedule.lastFinishedAt ?? schedule.createdAt,
       schedule.intervalMs,
       fromMs,
-    );
+    ));
   }
-  return nextCronOrMonthlyFire(schedule.cronExpr, fromMs, schedule.timezone);
+  return beforeDeadline(schedule, nextCronOrMonthlyFire(schedule.cronExpr, fromMs, schedule.timezone));
+}
+
+function normalizeExpireAt(value: number | null | undefined): number | undefined {
+  if (value == null) return undefined;
+  if (!Number.isSafeInteger(value) || !Number.isFinite(new Date(value).getTime())) {
+    throw new Error('expireAt must be a valid Unix millisecond timestamp');
+  }
+  return value;
+}
+
+function hasExpired(schedule: { expireAt?: number | null }, now: number): boolean {
+  return schedule.expireAt != null && now >= schedule.expireAt;
+}
+
+function beforeDeadline(schedule: { expireAt?: number | null }, next: number | undefined): number | undefined {
+  return next !== undefined && schedule.expireAt != null && next >= schedule.expireAt ? undefined : next;
 }
 
 function defaultGenerateId(): string {
