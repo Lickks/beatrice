@@ -498,6 +498,17 @@ class TeamSubscriber(ControlBase):
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
+class TeamIssueUnread(ControlBase):
+    """任务对某个真人成员未读（照 Multica issue_unread，#9759）：有行即未读。数字员工跑完任务时给订阅者写，打开任务时删。"""
+
+    __tablename__ = "team_issue_unread"
+    __table_args__ = (Index("idx_team_issue_unread_issue", "issue_id"), {**_TABLE_ARGS})
+
+    user_id: Mapped[str] = _id(primary=True)
+    issue_id: Mapped[str] = _id(primary=True)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
 class TeamPin(ControlBase):
     __tablename__ = "team_pins"
     __table_args__ = (

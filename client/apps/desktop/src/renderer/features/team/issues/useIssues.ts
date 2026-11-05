@@ -45,6 +45,8 @@ export interface IssueFilters {
   working?: boolean;
   /** 只要我订阅了的（服务端按订阅表筛，退订的不算） */
   subscribed?: boolean;
+  /** 已读状态：`unread` 只要我有未读的，`read` 只要没有的；两个都选 = 不筛（服务端按未读表算） */
+  read_state?: string[];
   sort?: IssueSort;
   direction?: 'asc' | 'desc';
   limit?: number;
@@ -95,6 +97,7 @@ export function issueQuery(filters: IssueFilters, scope?: MyIssuesScope): string
     updated_to: filters.updated_to,
     working: filters.working || undefined,
     subscribed: filters.subscribed || undefined,
+    read_state: join(filters.read_state),
     sort: filters.sort,
     direction: filters.direction,
     limit: filters.limit ?? 500,

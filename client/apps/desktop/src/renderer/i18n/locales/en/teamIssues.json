@@ -19,6 +19,10 @@
     "done": "Completed",
     "closed": "Closed"
   },
+  "readState": {
+    "unread": "Unread",
+    "read": "Read"
+  },
   "field": {
     "status": "Status",
     "priority": "Priority",
@@ -26,6 +30,7 @@
     "labels": "Labels",
     "project": "Project",
     "projectStatus": "Project status",
+    "readState": "Read state",
     "stage": "Stage",
     "startDate": "Start date",
     "dueDate": "Due date",

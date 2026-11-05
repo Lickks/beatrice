@@ -53,6 +53,7 @@ import {
   sameConfig,
   saveConfig,
   toggleIn,
+  type ReadState,
   type ScopeTab,
   type ViewConfig,
   type ViewFilters,
@@ -711,6 +712,15 @@ export function IssuesView({
       <DateFilterMenu value={filters.date} onChange={(v) => setFilter('date', v)} />
       <PropertyFilterMenu value={filters.property} onChange={(v) => setFilter('property', v)} />
       <SubscribedFilterMenu value={!!filters.subscribed} onChange={(v) => setFilter('subscribed', v)} />
+      <MultiFilter
+        label={t('field.readState')}
+        value={filters.read_state ?? []}
+        onChange={(v) => setFilter('read_state', v as ReadState[])}
+        options={[
+          { value: 'unread', label: t('readState.unread') },
+          { value: 'read', label: t('readState.read') },
+        ]}
+      />
     </>
   );
 

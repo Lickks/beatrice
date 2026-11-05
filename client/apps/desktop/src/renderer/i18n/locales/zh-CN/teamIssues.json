@@ -19,6 +19,10 @@
     "done": "已完成",
     "closed": "已关闭"
   },
+  "readState": {
+    "unread": "未读",
+    "read": "已读"
+  },
   "field": {
     "status": "状态",
     "priority": "优先级",
@@ -26,6 +30,7 @@
     "labels": "标签",
     "project": "项目",
     "projectStatus": "项目状态",
+    "readState": "已读状态",
     "stage": "阶段",
     "startDate": "开始日期",
     "dueDate": "截止日期",

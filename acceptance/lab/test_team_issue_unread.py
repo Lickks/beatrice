@@ -1,0 +1,102 @@
+"""Team · 任务未读（#9759 置顶圆点 / #9842 已读状态筛选）：W-1073 ~ W-1075。
+
+只经控制面 /team/v1 对外接口：数字员工在节点上真跑完任务（周档），再读置顶、筛选和保存的视图。
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from lab import Cp, Node, acc_name
+from test_team_employees import add_member
+from test_team_tools import must, new_issue, team, team_space, wait_run
+
+
+def pins(node: Node, sid: str) -> list[dict]:
+    return must(team("GET", f"/spaces/{sid}/pins", node), "列置顶")
+
+
+def unread_of(node: Node, sid: str, issue_id: str) -> bool:
+    return next(p["unread"] for p in pins(node, sid) if p["item_type"] == "issue" and p["item_id"] == issue_id)
+
+
+def pin_issue(node: Node, sid: str, issue_id: str) -> None:
+    must(team("POST", f"/spaces/{sid}/pins", node, {"item_type": "issue", "item_id": issue_id}), "置顶")
+
+
+def subscribe(me: Node, issue_id: str, user_id: str) -> None:
+    must(team("POST", f"/issues/{issue_id}/subscribe", me, {"user_id": user_id}), "订阅")
+
+
+def list_ids(node: Node, sid: str, query: str) -> set[str]:
+    return {i["id"] for i in must(team("GET", f"/spaces/{sid}/issues?{query}", node), "列任务")["issues"]}
+
+
+@pytest.mark.case("W-1073")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+def test_finished_run_marks_subscribed_member_unread(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    b = acct.login()
+    with team_space(cp, me, "claude") as (sid, emp):
+        add_member(me, sid, acct.user_id)
+        x = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"])
+        y = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"])
+        subscribe(me, x["id"], acct.user_id)
+        pin_issue(b, sid, x["id"])
+        pin_issue(b, sid, y["id"])
+        assert unread_of(b, sid, x["id"]) is False
+        assert wait_run(me, x["id"])["status"] == "completed"
+        wait_run(me, y["id"])
+        assert unread_of(b, sid, x["id"]) is True  # 订阅了的成员：亮
+        assert unread_of(b, sid, y["id"]) is False  # 没订阅：不亮
+
+
+@pytest.mark.case("W-1074")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+def test_opening_clears_unread_and_next_run_marks_again(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    b = acct.login()
+    outsider = tmp_account().login()
+    with team_space(cp, me, "claude") as (sid, emp):
+        add_member(me, sid, acct.user_id)
+        x = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"])
+        subscribe(me, x["id"], acct.user_id)
+        pin_issue(b, sid, x["id"])
+        wait_run(me, x["id"])
+        assert unread_of(b, sid, x["id"]) is True
+        assert must(team("POST", f"/issues/{x['id']}/unread/read", b), "打开任务")["count"] == 1
+        assert unread_of(b, sid, x["id"]) is False
+        assert must(team("POST", f"/issues/{x['id']}/unread/read", b), "再打开一次")["count"] == 0
+        assert team("POST", f"/issues/{x['id']}/unread/read", outsider).status == 404
+        must(team("POST", f"/issues/{x['id']}/rerun", me), "重跑")
+        wait_run(me, x["id"], after=1)
+        assert unread_of(b, sid, x["id"]) is True
+
+
+@pytest.mark.case("W-1075")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+def test_read_state_filter_and_saved_view(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    b = acct.login()
+    other = tmp_account()
+    c = other.login()
+    with team_space(cp, me, "claude") as (sid, emp):
+        add_member(me, sid, acct.user_id)
+        add_member(me, sid, other.user_id)
+        x = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"])
+        y = new_issue(me, sid)
+        subscribe(me, x["id"], acct.user_id)
+        subscribe(me, y["id"], acct.user_id)
+        wait_run(me, x["id"])
+        assert list_ids(b, sid, "read_state=unread") == {x["id"]}
+        assert list_ids(b, sid, "read_state=read") == {y["id"]}
+        assert list_ids(b, sid, "read_state=unread,read") == {x["id"], y["id"]}
+        assert team("GET", f"/spaces/{sid}/issues?read_state=bogus", b).status == 400
+        assert list_ids(c, sid, "read_state=unread") == set()  # 别人的未读不算我的
+        view = must(team("POST", f"/spaces/{sid}/issue-views", b, {
+            "name": acc_name("unread-view"), "config": {"scope": "issues", "filters": {"read_state": ["unread"]}}}), "存视图")
+        listed = next(v for v in must(team("GET", f"/spaces/{sid}/issue-views", b), "列视图") if v["id"] == view["id"])
+        assert listed["config"]["filters"]["read_state"] == ["unread"]

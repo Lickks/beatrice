@@ -83,6 +83,7 @@ from awb_cp.team.statuses import (
     is_terminal,
 )
 from awb_cp.team.squads import leader_squad_for_issue
+from awb_cp.team.issue_unread import unread_issue_ids
 
 #: 写任务时能给的字段（``origin_*`` 只给内部调用方：自动化、快速创建）
 ISSUE_FIELDS = (
@@ -1343,6 +1344,18 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
     if str(params.get("subscribed") or "").lower() in ("1", "true"):  # 订阅的我：退订的墓碑不算（照 inbox._active_subscribers）
         conds.append(I.id.in_(select(tm.TeamSubscriber.issue_id).where(
             tm.TeamSubscriber.user_id == user_id, tm.TeamSubscriber.unsubscribed_at.is_(None))))
+    if read_states := set(_csv(params.get("read_state"))):
+        # 已读状态：未读 = 我这条任务上有未读行（issue_unread），已读 = 没有。两个都选 = 不筛
+        bad = read_states - {"unread", "read"}
+        if bad:
+            raise _bad("read_state must be unread or read")
+        if user_id is None:
+            raise _bad("read_state needs the viewer", "team_issue_invalid")
+        unread = I.id.in_(unread_issue_ids(user_id))
+        if read_states == {"unread"}:
+            conds.append(unread)
+        elif read_states == {"read"}:
+            conds.append(~unread)
     return conds
 
 
@@ -1365,6 +1378,7 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     - ``created_from`` / ``created_to`` / ``updated_from`` / ``updated_to``：``YYYY-MM-DD``（UTC 日期，含两端）
     - ``working=true``：只要有数字员工正在运行的（照 Multica：只算 running，排队 / 已派发不算）
     - ``subscribed=true``：只要我订阅了的（按订阅表，退订的不算；需要 ``user_id``）
+    - ``read_state``：逗号分隔的 ``unread`` / ``read``（我的未读，见 :mod:`awb_cp.team.issue_unread`；需要 ``user_id``）；两个都要 = 不筛
 
     排序 ``sort`` = position（默认，升序）| priority | created_at | updated_at | due_date | start_date | title | status
     | ``property:<属性 id>``（没填的排最后；select 按选项顺序），``direction`` = asc|desc；
@@ -1992,6 +2006,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             issue, _ = load_issue_for_user(session, issue_id, user["id"])
             view = issue_detail(session, issue)
+            view["unread"] = session.get(tm.TeamIssueUnread, (user["id"], issue.id)) is not None
             # 从评论创建的子任务：来源快照和捕获后的变化（Multica 只在详情里给）
             source_context = ctx.services["source_context"].detail(session, issue)
             if source_context:

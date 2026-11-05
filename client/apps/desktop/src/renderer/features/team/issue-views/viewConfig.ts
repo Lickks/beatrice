@@ -96,7 +96,11 @@ export interface ViewFilters {
   working?: boolean;
   /** 只看我订阅了的任务（照 Multica 关系筛选 subscribed） */
   subscribed?: boolean;
+  /** 已读状态：unread / read（照 Multica 的「已读状态 → 未读」，这里加「已读」；存进视图） */
+  read_state?: ReadState[];
 }
+
+export type ReadState = 'unread' | 'read';
 
 export interface ViewConfig {
   mode: ViewMode;
@@ -244,6 +248,7 @@ export function configToFilters(c: ViewConfig): IssueFilters {
     label: f.label,
     property: f.property,
     subscribed: f.subscribed || undefined,
+    read_state: f.read_state?.length ? f.read_state : undefined,
     ...(date?.from ? { [`${date.field}_from`]: date.from } : {}),
     ...(date?.to ? { [`${date.field}_to`]: date.to } : {}),
     assignee_types:
@@ -264,12 +269,13 @@ export type FilterDimension =
   | 'label'
   | 'date'
   | 'subscribed'
+  | 'read_state'
   | `property:${string}`;
 
 /** 有值的筛选维度（筛选条一维一个 chip）。 */
 export function activeDimensions(f: ViewFilters): FilterDimension[] {
   const out: FilterDimension[] = [];
-  for (const k of ['status', 'priority', 'assignee', 'creator', 'project', 'project_status', 'label'] as const) {
+  for (const k of ['status', 'priority', 'assignee', 'creator', 'project', 'project_status', 'label', 'read_state'] as const) {
     if (f[k]?.length) out.push(k);
   }
   for (const [id, values] of Object.entries(f.property ?? {}))

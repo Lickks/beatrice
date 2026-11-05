@@ -19,6 +19,10 @@
     "done": "완료됨",
     "closed": "종료됨"
   },
+  "readState": {
+    "unread": "읽지 않음",
+    "read": "읽음"
+  },
   "field": {
     "status": "상태",
     "priority": "우선순위",
@@ -26,6 +30,7 @@
     "labels": "레이블",
     "project": "프로젝트",
     "projectStatus": "프로젝트 상태",
+    "readState": "읽음 상태",
     "stage": "단계",
     "startDate": "시작일",
     "dueDate": "마감일",

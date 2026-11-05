@@ -22,6 +22,7 @@
     "usage": "Usage",
     "settings": "Settings",
     "unpin": "Unpin",
+    "unread": "Unread",
     "showMorePins": "Show {{count}} more…",
     "showFewerPins": "Show less",
     "groups": {

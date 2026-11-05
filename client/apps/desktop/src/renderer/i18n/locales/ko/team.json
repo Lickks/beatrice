@@ -22,6 +22,7 @@
     "usage": "사용량",
     "settings": "설정",
     "unpin": "고정 해제",
+    "unread": "읽지 않음",
     "showMorePins": "{{count}}개 더 보기…",
     "showFewerPins": "간략히 보기",
     "groups": {

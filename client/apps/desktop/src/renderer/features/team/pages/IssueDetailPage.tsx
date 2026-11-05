@@ -44,6 +44,7 @@ import { teamQueryClient } from '../query/client';
 import { issueDetailOptions } from '../query/issueDetail';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { useMarkIssueInboxReadWhileViewing } from '../inbox/useMarkIssueInboxReadWhileViewing';
+import { useMarkIssueReadWhileViewing } from '../issues/useMarkIssueReadWhileViewing';
 import { SubscribeButton } from '../inbox/SubscribeButton';
 import { PreviewSequenceProvider } from '../issues/attachments';
 import { useIssueCatalog } from '../issues/catalog';
@@ -289,6 +290,7 @@ export function IssueDetailBody({
   const navigate = useNavigate();
   const archiveKey = useAppShortcutDisplay('team-archive-inbox');
   useMarkIssueInboxReadWhileViewing(spaceId, issueId, readsInbox);
+  useMarkIssueReadWhileViewing(issueId);
   const backLink = useBackLink(peek ? undefined : back);
   const catalog = useIssueCatalog();
   const dialog = useOptionalConfirmDialog();

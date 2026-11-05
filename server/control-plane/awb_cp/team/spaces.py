@@ -101,6 +101,7 @@ RESERVED_SLUGS = frozenset(
 _CHILD_TABLES = (
     (tm.TeamIssueLabel, "issue_id", tm.TeamIssue, "id"),
     (tm.TeamSubscriber, "issue_id", tm.TeamIssue, "id"),
+    (tm.TeamIssueUnread, "issue_id", tm.TeamIssue, "id"),
     (tm.TeamRunMessage, "run_id", tm.TeamRun, "id"),
     (tm.TeamRunSupplement, "run_id", tm.TeamRun, "id"),
     (tm.TeamSkillFile, "skill_id", tm.TeamSkill, "id"),
@@ -271,7 +272,12 @@ def pin_views(session: Session, rows: list[tm.TeamPin]) -> list[dict[str, Any]]:
         titles.update(session.execute(
             select(tm.TeamIssueView.id, tm.TeamIssueView.name).where(tm.TeamIssueView.id.in_(view_ids))
         ).tuples().all())
-    return [{**_pin_view(r), "title": titles.get(r.item_id, ""), **extra.get(r.item_id, {})} for r in rows]
+    unread = set(session.execute(
+        select(tm.TeamIssueUnread.user_id, tm.TeamIssueUnread.issue_id)
+        .where(tm.TeamIssueUnread.user_id.in_({r.user_id for r in rows}), tm.TeamIssueUnread.issue_id.in_(issue_ids))
+    ).tuples().all()) if issue_ids else set()
+    return [{**_pin_view(r), "title": titles.get(r.item_id, ""), **extra.get(r.item_id, {}),
+             **({"unread": (r.user_id, r.item_id) in unread} if r.item_type == "issue" else {})} for r in rows]
 
 
 def _pin_view(row: tm.TeamPin) -> dict[str, Any]:

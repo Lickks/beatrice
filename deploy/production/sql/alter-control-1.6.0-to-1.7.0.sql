@@ -16,6 +16,7 @@
 --     team_template_installs 删掉 engine / model    改成每名数字员工各选引擎和模型，这两列不再写入
 --     team_chat_messages 新增 failure_dismissed_at  用户忽略这条失败回复的时间；存量为空（未忽略）
 --     team_workflows 新增 owner_id                   工作流的 owner（建它的成员）；存量命名工作流回填为所在空间最早的 owner / admin，Default 为空
+--     新表 team_issue_unread                          任务对成员未读（数字员工跑完的任务，侧栏圆点用）；存量为空，不会有任务亮起来
 --     team_pull_requests 新增 conflicted / conflict_sha / conflict_checked_at  MR 合并冲突结论（唤醒条件「有合并冲突」用）；存量为未冲突、无结论，下一轮扫描补上
 --   加列带默认值或可空，不改存量数据；删掉的两列只记了当时安装用的引擎和模型，没有别处在读。
 --
@@ -36,6 +37,8 @@
 --   SELECT COUNT(*) FROM information_schema.COLUMNS
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_pull_requests'
 --      AND COLUMN_NAME IN ('conflicted', 'conflict_sha', 'conflict_checked_at'); -- 应为 3
+--   SELECT COUNT(*) FROM information_schema.TABLES
+--    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_issue_unread'; -- 应为 1
 
 SET @db := DATABASE();
 
@@ -142,6 +145,14 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+CREATE TABLE IF NOT EXISTS team_issue_unread (
+    user_id VARCHAR(64) NOT NULL,
+    issue_id VARCHAR(64) NOT NULL,
+    created_at VARCHAR(40) NOT NULL,
+    PRIMARY KEY (user_id, issue_id),
+    KEY idx_team_issue_unread_issue (issue_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 存量命名工作流归到所在空间最早的 owner / admin（加入时间最早）；Default 不归任何人。只回填还没 owner 的行，可重入。
 UPDATE team_workflows SET owner_id = (

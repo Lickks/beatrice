@@ -99,6 +99,8 @@ export const REFRESH_MAP: Rule[] = [
   { prefix: 'chat:', keys: (s) => inSpace(s, chatKeys.sessions, chatKeys.pending, chatKeys.unread) },
   // 订阅变了：「订阅的我」筛选的结果跟着变，任务列表重取（筛选在服务端算，客户端没有本地判断）
   { prefix: 'subscriber:', keys: (s) => inSpace(s, issueListKeys.all) },
+  // 任务未读变了（运行结束记上、打开清掉）：置顶行的圆点、「已读状态」筛选的结果跟着变
+  { prefix: 'issue_unread:', keys: (s) => inSpace(s, pinKeys.all, issueListKeys.all) },
   { prefix: 'inbox:', keys: () => [inboxKeys.unreadSummary()] },
   // 收件箱列表：通知本身变了，任务 / 目标变了（行上的标题、状态、归纳都从它们来）都重取在看的那几份
   { prefix: 'inbox:', keys: (s) => inSpace(s, inboxListKeys.all) },

@@ -19,6 +19,10 @@
     "done": "完了",
     "closed": "クローズ"
   },
+  "readState": {
+    "unread": "未読",
+    "read": "既読"
+  },
   "field": {
     "status": "ステータス",
     "priority": "優先度",
@@ -26,6 +30,7 @@
     "labels": "ラベル",
     "project": "プロジェクト",
     "projectStatus": "プロジェクトのステータス",
+    "readState": "既読状態",
     "stage": "ステージ",
     "startDate": "開始日",
     "dueDate": "期限日",

@@ -33,6 +33,8 @@ export interface TeamPinItem {
   item_type: 'issue' | 'project' | 'view';
   item_id: string;
   title?: string;
+  /** 任务：我有未读（数字员工跑完、我还没打开），行右侧画圆点 */
+  unread?: boolean;
   /** 任务：状态 key / 分类 / 颜色 */
   status?: string;
   status_category?: StatusCategory | null;
@@ -134,6 +136,15 @@ function PinRow({ spaceId, pin, onUnpin }: { spaceId: string; pin: TeamPinItem; 
       >
         <PinIcon pin={pin} />
         <span className="min-w-0 flex-1 truncate">{pin.title || pin.item_id}</span>
+        {pin.unread && (
+          <span
+            data-testid="pin-unread-dot"
+            role="img"
+            aria-label={t('nav.unread')}
+            className="size-2 shrink-0 rounded-full"
+            style={{ backgroundColor: 'var(--card-status-done)' }}
+          />
+        )}
       </NavLink>
       {armed && isIssue && (
         <Suspense fallback={null}>

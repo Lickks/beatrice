@@ -1,0 +1,136 @@
+"""任务未读（#9759 / #9842）：运行结束写未读、打开清掉、置顶的 unread 字段、read_state 筛选、保存的视图翻译。"""
+
+from __future__ import annotations
+
+import uuid
+
+from sqlalchemy import select
+
+from awb_cp.team import issue_views
+from awb_cp.team import models as tm
+from awb_cp.team.core import iso
+from test_team_inbox import Env
+
+
+def run_of(e: Env, issue_id: str) -> tm.TeamRun:
+    with e.h.ctx.session() as s:
+        return s.scalar(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue_id))
+
+
+def finish(e: Env, issue_id: str, outcome: str) -> None:
+    """让这条任务上的运行结束：completed 直接落状态，failed 走失败路径（reason 不可重试，一次到底）。"""
+    runs = e.h.ctx.services["runs"]
+    with e.h.ctx.session() as s:
+        run = s.scalar(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue_id))
+        if outcome == "completed":
+            runs._set_status(s, run, "completed", result_output="", completed_at=iso())
+        else:
+            runs.fail(s, run, "agent_error.unknown", "boom")
+
+
+def unread_of(e: Env, user: dict) -> dict[str, bool]:
+    """我置顶的任务 → 是否未读。"""
+    return {p["item_id"]: p["unread"] for p in e.req("GET", f"/spaces/{e.space}/pins", user) if p["item_type"] == "issue"}
+
+
+def pin(e: Env, issue_id: str, user: dict) -> None:
+    e.req("POST", f"/spaces/{e.space}/pins", user, json={"item_type": "issue", "item_id": issue_id})
+
+
+def test_finished_run_marks_real_subscribers_only() -> None:
+    e = Env()
+    emp = e.employee()
+    issue = e.issue(assignee_type="employee", assignee_id=emp)
+    e.req("POST", f"/issues/{issue['id']}/subscribe", json={"user_id": e.bob["id"]})
+    delegated = e.issue(user=e.carol, title="D")
+    e.req("POST", f"/issues/{delegated['id']}/subscribe", json={"user_id": e.bob["id"]})  # 直接订阅（对照）
+    pin(e, issue["id"], e.alice)
+    pin(e, issue["id"], e.bob)
+    assert unread_of(e, e.alice) == {issue["id"]: False}
+    finish(e, issue["id"], "completed")
+    assert unread_of(e, e.alice) == {issue["id"]: True}
+    assert unread_of(e, e.bob) == {issue["id"]: True}
+    # 数字员工自己不是真人，不记；非成员不记
+    assert e.req("GET", f"/spaces/{e.space}/pins", e.carol) == []
+    assert any(ev["payload"] == {"issue_id": issue["id"], "unread": True} for ev in e.events(e.bob["id"], "issue_unread:"))
+
+
+def test_delegated_subscriber_is_not_marked() -> None:
+    e = Env()
+    emp = e.employee()
+    base = e.issue(assignee_type="employee", assignee_id=emp, user=e.bob)
+    runs = e.h.ctx.services["runs"]
+    issues = e.h.ctx.services["issues"]
+    with e.h.ctx.session() as s:
+        run_id = runs.enqueue(s, employee_id=emp, trigger_source="assign", issue_id=base["id"],
+                              originator_user_id=e.bob["id"])["run_id"]
+        made = issues.create_issue(s, e.h.ctx, space_id=e.space, actor_type="employee", actor_id=emp,
+                                   fields={"title": "sub", "parent_id": base["id"]}, run_id=run_id)
+        made_id = made.id
+    assert e.subs(made_id)[e.bob["id"]] == "delegated"
+    pin(e, made_id, e.bob)
+    with e.h.ctx.session() as s:  # 子任务上的一次运行结束
+        own = runs.enqueue(s, employee_id=emp, trigger_source="assign", issue_id=made_id)["run_id"]
+        run = s.get(tm.TeamRun, own)
+        runs._set_status(s, run, "completed", result_output="", completed_at=iso())
+    assert unread_of(e, e.bob) == {made_id: False}  # 代理人订阅不亮
+
+
+def test_retrying_failure_waits_for_final_result() -> None:
+    e = Env()
+    emp = e.employee()
+    issue = e.issue(assignee_type="employee", assignee_id=emp)
+    pin(e, issue["id"], e.alice)
+    runs = e.h.ctx.services["runs"]
+    with e.h.ctx.session() as s:
+        first = s.scalar(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue["id"]))
+        first_id = first.id
+        runs.fail(s, first, "timeout", "slow")  # 还会自动重试：不记
+    assert unread_of(e, e.alice) == {issue["id"]: False}
+    with e.h.ctx.session() as s:
+        retry = s.scalar(select(tm.TeamRun).where(tm.TeamRun.retry_of_run_id == first_id))
+        runs.fail(s, retry, "timeout", "slow again")  # 最终失败：记
+    assert unread_of(e, e.alice) == {issue["id"]: True}
+
+
+def test_mark_read_clears_and_reports_count() -> None:
+    e = Env()
+    emp = e.employee()
+    issue = e.issue(assignee_type="employee", assignee_id=emp)
+    finish(e, issue["id"], "completed")
+    assert e.req("POST", f"/issues/{issue['id']}/unread/read", e.alice) == {"count": 1}
+    assert e.req("POST", f"/issues/{issue['id']}/unread/read", e.alice) == {"count": 0}
+    assert e.req("GET", f"/issues/{issue['id']}", e.alice)["unread"] is False
+    cleared = [ev for ev in e.events(e.alice["id"], "issue_unread:") if ev["payload"]["unread"] is False]
+    assert len(cleared) == 1
+    outsider = e.h.add_user("zed")  # 不是团队空间成员
+    e.req("POST", f"/issues/{issue['id']}/unread/read", outsider, status=404)
+
+
+def test_read_state_filter_and_saved_view() -> None:
+    e = Env()
+    emp = e.employee()
+    done = e.issue(assignee_type="employee", assignee_id=emp, title="done")
+    other = e.issue(title="other")
+    finish(e, done["id"], "completed")
+
+    def ids(params: str, user: dict | None = None) -> set[str]:
+        rows = e.req("GET", f"/spaces/{e.space}/issues?{params}", user)["issues"]
+        return {i["id"] for i in rows}
+
+    assert ids("read_state=unread") == {done["id"]}
+    assert ids("read_state=read") == {other["id"]}
+    assert ids("read_state=unread,read") == {done["id"], other["id"]}
+    e.req("GET", f"/spaces/{e.space}/issues?read_state=bogus", status=400)
+    assert ids("read_state=unread", e.carol) == set()  # 每人各自的未读：临时号没有
+    e.req("POST", f"/issues/{done['id']}/unread/read", e.alice)
+    assert ids("read_state=unread") == set()
+
+    with e.h.ctx.session() as s:
+        params = issue_views.view_query_params(s, _view_row(e, {"filters": {"read_state": ["unread"]}}))
+    assert params["read_state"] == "unread"
+
+
+def _view_row(e: Env, config: dict) -> tm.TeamIssueView:
+    return tm.TeamIssueView(id=f"tiv-{uuid.uuid4().hex[:8]}", space_id=e.space, user_id=e.alice["id"], name="v",
+                            shared=False, config_json=config, position=0, revision=1, created_at=iso(), updated_at=iso())

@@ -660,6 +660,8 @@ export function FilterChipsBar({
         return [ti('field.creator'), (filters.creator ?? []).map(actor).join(', ')];
       case 'subscribed':
         return [t('filter.subscribed'), ''];
+      case 'read_state':
+        return [ti('field.readState'), (filters.read_state ?? []).map((v) => ti(`readState.${v}`)).join(', ')];
       case 'project':
         return [
           ti('field.project'),

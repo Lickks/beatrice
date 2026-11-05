@@ -122,6 +122,8 @@ def view_query_params(session: Session, row: tm.TeamIssueView) -> dict[str, Any]
         params["subscribed"] = "true"
     if f.get("working"):
         params["working"] = "true"
+    if f.get("read_state"):
+        params["read_state"] = ",".join(f["read_state"])
     date = f.get("date") or {}
     for bound in ("from", "to"):
         if date.get(bound):

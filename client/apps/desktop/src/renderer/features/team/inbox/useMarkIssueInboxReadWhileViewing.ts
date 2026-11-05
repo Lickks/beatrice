@@ -13,7 +13,7 @@ import { useTeamEvents } from '../events';
 import { teamQueryClient } from '../query/client';
 import { unreadSummaryOptions } from '../query/queries';
 
-function useAppVisible(): boolean {
+export function useAppVisible(): boolean {
   const [visible, setVisible] = useState(() => document.visibilityState === 'visible');
   useEffect(() => {
     const onChange = () => setVisible(document.visibilityState === 'visible');

@@ -693,6 +693,14 @@ CREATE TABLE IF NOT EXISTS team_issue_source_contexts (
 	KEY idx_team_isc_origin_run (origin_run_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_issue_unread (
+	user_id VARCHAR(64) NOT NULL, 
+	issue_id VARCHAR(64) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (user_id, issue_id), 
+	KEY idx_team_issue_unread_issue (issue_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_issue_views (
 	id VARCHAR(64) NOT NULL, 
 	space_id VARCHAR(64) NOT NULL, 
