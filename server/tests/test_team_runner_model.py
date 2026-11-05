@@ -13,7 +13,7 @@ CATALOG = {"models": [{"id": "glm-5.3-flash"}, {"id": "gpt-6-sol"}], "default": 
 
 
 def _runner() -> TeamRunner:
-    return TeamRunner(settings=SimpleNamespace(), store=None, ccmgr=None, codex=None, credential="")
+    return TeamRunner(resources=lambda: None, settings=SimpleNamespace(), store=None, ccmgr=None, codex=None, credential="")
 
 
 def test_resolve_model(monkeypatch: pytest.MonkeyPatch) -> None:

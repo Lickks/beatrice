@@ -741,6 +741,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 team_runner = TeamRunner(
                     settings=settings, store=store, ccmgr=ccmgr, codex=codex_host,
                     credential=await asyncio.to_thread(resolve_credential, settings),
+                    resources=memory_guard.latest,
                     provision=lambda user_id: node_ops.user_provision({"user_id": user_id}),
                 )
                 app.state.team_runner = team_runner

@@ -373,7 +373,7 @@ def test_files_scope_rejects_other_chat_and_traversal(tmp_path):
 
 
 def test_persistent_reply_ack_uses_engine_id_and_rejects_stale(tmp_path):
-    runner = TeamRunner(settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
     calls = []
     execution = SimpleNamespace(payload=payload(), turn=SimpleNamespace(
         reply=lambda native_id, response: calls.append((native_id, response)) or {'session_id': 'sdk'}),
@@ -384,7 +384,7 @@ def test_persistent_reply_ack_uses_engine_id_and_rejects_stale(tmp_path):
                                   'response': {'answers': {}}}}
     runner._chat_command(envelope)
     assert calls == [(17, {'answers': {}})]
-    restarted = TeamRunner(settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
+    restarted = TeamRunner(resources=lambda: None, settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
     assert restarted._command_results['command-1']['status'] == 'completed'
     runner._chat_command({**envelope, 'command_id': 'command-2', 'generation': 'old'})
     assert runner._command_results['command-2']['status'] == 'failed' and len(calls) == 1
@@ -594,7 +594,7 @@ def test_media_mapping_precedes_unmodified_native_frame(monkeypatch):
 def test_controls_stop_all_chat_runs_but_fork_keeps_source(monkeypatch, tmp_path, kind):
     from awb_node.team import runner as mod
 
-    runner = TeamRunner(settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
     actions = []
 
     class Execution:
@@ -671,7 +671,7 @@ def test_run_reports_actual_end_snapshot_or_failure(monkeypatch, engine, capture
 def test_after_rollback_restores_end_snapshot_for_both_engines(monkeypatch, tmp_path, engine):
     from awb_node.team import runner as mod
 
-    runner = TeamRunner(settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
     runner.operator_for = lambda _: SimpleNamespace(personal_root='/op')
     runner.prepare_workspace = lambda *a: {'cwd': '/w'}
     runner.build_turn_request = lambda *a, **kw: TurnRequest(session_key='run', cwd='/w', model='m',
@@ -703,7 +703,7 @@ def test_missing_git_snapshot_is_rejected_and_non_git_is_explicit(monkeypatch):
 def test_control_uses_current_cp_generation_for_retained_ancestor_run(monkeypatch, tmp_path):
     from awb_node.team import runner as mod
 
-    runner = TeamRunner(settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
     ancestor = SimpleNamespace(payload=payload(), sink=None, is_alive=lambda: False)
     runner.executions['run-1'] = ancestor
     runner.operator_for = lambda _: SimpleNamespace(personal_root='/op')
@@ -722,7 +722,7 @@ def test_control_uses_current_cp_generation_for_retained_ancestor_run(monkeypatc
 def test_explicit_claude_fork_keeps_resume_across_workspace_change(monkeypatch, tmp_path):
     from awb_node.session import operator_path
 
-    runner = TeamRunner(settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
     monkeypatch.setattr(operator_path, 'resolve_operator_path', lambda *a, **kw: '/bin')
     monkeypatch.setattr(runner, 'resolve_model', lambda *a: 'm')
     monkeypatch.setattr(runner, '_claude_options', lambda: {})

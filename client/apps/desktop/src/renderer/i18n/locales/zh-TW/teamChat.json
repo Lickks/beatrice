@@ -67,6 +67,7 @@
   "stage": {
     "retrying": "正在重試",
     "queued": "排隊中",
+    "nodeBusy": "節點繁忙，排隊中",
     "waiting": "等待工作目錄",
     "starting": "正在啟動",
     "thinking": "思考中",

@@ -68,6 +68,7 @@
   "stage": {
     "retrying": "再試行中",
     "queued": "キュー待ち",
+    "nodeBusy": "ノード混雑、待機中",
     "waiting": "作業ディレクトリを待機中",
     "starting": "起動中",
     "thinking": "思考中",

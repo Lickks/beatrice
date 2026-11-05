@@ -395,7 +395,7 @@ def test_registered_and_used_by_run_dispatch() -> None:
     x = setup(h)
     with h.ctx.session() as s:
         h.ctx.services["runs"].enqueue(s, employee_id=x.emp, trigger_source="assign", issue_id="tis")
-    r = h.client.post("/team/node/v1/poll", json={"runs": [], "wait_sec": 0}, headers=h.default_node["headers"])
+    r = h.client.post("/team/node/v1/poll", json={"resources": None, "runs": [], "wait_sec": 0}, headers=h.default_node["headers"])
     run = r.json()["result"]["commands"][0]["run"]
     assert run["brief"].startswith("# Beatrice Agent Runtime\n\n")
     assert "Your assigned issue ID is: S-1" in run["prompt"]

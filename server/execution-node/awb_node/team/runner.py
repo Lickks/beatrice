@@ -652,8 +652,10 @@ class _ControlSink:
 
 class TeamRunner:
     def __init__(self, *, settings: Any, store: Any, ccmgr: Any, codex: Any, credential: str,
-                 provision: Any = None) -> None:
+                 resources: Callable[[], dict[str, Any] | None], provision: Any = None) -> None:
         self.settings = settings
+        #: 最近一次内存采样（memory_guard.latest），每次长轮询报给控制面决定还能放几条新运行
+        self.resources = resources
         #: (user_id) -> 结果；数字员工刚建好、投影推送时的供给还没完成就被派了活时补一次
         self.provision = provision
         self.store = store
@@ -719,7 +721,8 @@ class TeamRunner:
                 with self._command_lock:
                     command_results = list(self._command_results.values())
                 result = self.cp.post("/node/v1/poll", {"runs": self._active(), "wait_sec": POLL_WAIT_SEC,
-                                                        "command_results": command_results},
+                                                        "command_results": command_results,
+                                                        "resources": self.resources()},
                                       timeout=POLL_WAIT_SEC + 15)
                 backoff = 1.0
                 for command in (result or {}).get("commands") or []:

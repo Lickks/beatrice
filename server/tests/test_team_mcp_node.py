@@ -84,7 +84,7 @@ def test_runner_passes_remote_servers_with_headers(monkeypatch: pytest.MonkeyPat
     from awb_node.session import operator_path
 
     monkeypatch.setattr(operator_path, "resolve_operator_path", lambda *a, **k: "/bin")
-    runner = TeamRunner(settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
     monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
     payload = {"run_id": "r1", "engine": "codex", "model": "m", "run_token": "t", "mcp_servers": {
         "remote": {"type": "http", "url": "https://mcp", "headers": {"Authorization": "Bearer x"}},
@@ -112,7 +112,7 @@ def test_runner_mounts_image_tool_for_claude_on_subscription(monkeypatch: pytest
     monkeypatch.setattr(image_tool, "available", lambda: available)
     written: list[Any] = []
     monkeypatch.setattr(image_tool, "write_access", lambda settings, op: written.append(op))
-    runner = TeamRunner(settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
     monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
     payload = {"run_id": "r1", "engine": engine, "model": "m", "run_token": "trt_1"}
     got = runner.build_turn_request(SimpleNamespace(), payload, cwd="/w", node_session_id="sess_1", ssh=None).mcp_servers
@@ -130,7 +130,7 @@ def test_runner_survives_image_tool_failure(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(operator_path, "resolve_operator_path", lambda *a, **k: "/bin")
     monkeypatch.setattr(image_tool, "available", lambda: True)
     monkeypatch.setattr(image_tool, "write_access", lambda settings, op: (_ for _ in ()).throw(OSError("disk")))
-    runner = TeamRunner(settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
     monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
     payload = {"run_id": "r1", "engine": "claude", "model": "m", "run_token": "t"}
     got = runner.build_turn_request(SimpleNamespace(), payload, cwd="/w", node_session_id="s", ssh=None).mcp_servers
@@ -161,7 +161,7 @@ def test_runner_env_carries_coauthor_trailer_only_from_payload(monkeypatch: pyte
     from awb_node.session import operator_path
 
     monkeypatch.setattr(operator_path, "resolve_operator_path", lambda *a, **k: "/bin")
-    runner = TeamRunner(settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
     monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
     forged = {"BEATRICE_COAUTHOR_TRAILER": "Co-authored-by: X <x@y>"}
     for engine in ("claude", "codex"):

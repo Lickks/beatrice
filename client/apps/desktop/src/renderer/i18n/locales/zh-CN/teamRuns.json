@@ -242,6 +242,7 @@
   "inline": {
     "label": "{{name}} 的运行",
     "queued": "等待可用的数字员工。",
+    "nodeBusy": "节点繁忙，排队中。",
     "starting": "正在准备数字员工会话。",
     "waitingDirectory": "等待工作区就绪。",
     "waitingResponse": "等待数字员工响应。",

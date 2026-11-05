@@ -15,7 +15,7 @@ import pytest
 import awb_node.team.runner as runner_mod
 from awb_node.team import repos
 from awb_node.team.engines import ClaudeTurn, TurnRequest, TurnResult
-from awb_node.team.runner import CPClient, CPError, RunExecution
+from awb_node.team.runner import CPClient, CPError, RunExecution, TeamRunner
 from awb_node.workspace import fs as fsmod
 
 
@@ -125,3 +125,20 @@ def test_extract_upload_does_not_follow_symlinked_tmp_dir(tmp_path: Path) -> Non
     repos._extract_upload(_upload_op(tmp_path), ws, _zip(tmp_path / "blob.zip"))  # type: ignore[arg-type]
     assert list(outside.iterdir()) == []
     assert (ws / "src" / "main.py").exists()
+
+
+def test_poll_reports_latest_memory_sample():
+    """长轮询带上最近一次内存采样：控制面按它决定还能放几条新运行。"""
+    sample = {"mem_total": 16, "mem_available": 9, "psi_memory_full_avg10": 0.0}
+    runner = TeamRunner(resources=lambda: sample, settings=SimpleNamespace(), store=None, ccmgr=None, codex=None,
+                        credential="")
+    sent = []
+
+    def post(path, body, timeout):
+        sent.append((path, body))
+        runner._stop.set()
+        return {}
+
+    runner.cp.post = post
+    runner._loop()
+    assert sent == [("/node/v1/poll", {"runs": [], "wait_sec": 25, "command_results": [], "resources": sample})]

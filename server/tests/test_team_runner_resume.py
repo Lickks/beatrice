@@ -12,7 +12,7 @@ from awb_node.team.runner import TeamRunner
 
 def _request(monkeypatch: pytest.MonkeyPatch, tmp_path, engine: str, resume: dict, cwd: str):  # noqa: ANN001, ANN202
     monkeypatch.setattr(operator_path, "resolve_operator_path", lambda *a, **k: "/bin")
-    runner = TeamRunner(settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
     monkeypatch.setattr(runner, "resolve_model", lambda op, eng, model: model)
     payload = {"run_id": "r1", "engine": engine, "model": "m", "run_token": "t", "prompt": "RESUMED",
                "fresh_prompt": "FRESH", "resume": resume}

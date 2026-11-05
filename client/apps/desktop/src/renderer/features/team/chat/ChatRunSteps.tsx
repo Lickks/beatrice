@@ -206,7 +206,9 @@ export function LiveStatus({
         <Spinner size={14} className="shrink-0 text-[var(--text-secondary)]" />
         <span data-stage={stage} className="shrink-0">
           <ShimmerText active={stage !== 'waiting'}>
-            {tc(`stage.${stage}`) + (tool ? ` · ${tc(`tool.${tool}`, { name: toolName })}` : '') + (stage === 'waiting' && pending.wait_reason ? ` · ${pending.wait_reason}` : '')}
+            {stage === 'queued' && pending.wait_reason === 'node_busy'
+              ? tc('stage.nodeBusy')
+              : tc(`stage.${stage}`) + (tool ? ` · ${tc(`tool.${tool}`, { name: toolName })}` : '') + (stage === 'waiting' && pending.wait_reason ? ` · ${pending.wait_reason}` : '')}
           </ShimmerText>
         </span>
         <span className="shrink-0 tabular-nums" data-waited>

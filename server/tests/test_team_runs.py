@@ -44,7 +44,7 @@ def enqueue(h, x, **kw):
 
 
 def poll(h, runs=(), wait=0):
-    r = h.client.post("/team/node/v1/poll", json={"runs": [{"run_id": i, "status": "running"} for i in runs], "wait_sec": wait},
+    r = h.client.post("/team/node/v1/poll", json={"resources": None, "runs": [{"run_id": i, "status": "running"} for i in runs], "wait_sec": wait},
                       headers=h.default_node["headers"])
     assert r.status_code == 200, r.text
     return r.json()["result"]["commands"]

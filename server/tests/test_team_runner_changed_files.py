@@ -141,7 +141,7 @@ def _runner_with_home(tmp_path: Path) -> tuple[TeamRunner, Operator]:
     (root / "home").mkdir(parents=True)
     op = Operator(id="op1", name="emp", display_name="Emp", personal_root=str(root), created_at="t",
                   unix_uid=os.getuid(), unix_gid=os.getgid(), home_dir=str(root / "home"))
-    return TeamRunner(settings=SimpleNamespace(), store=None, ccmgr=None, codex=None, credential=""), op
+    return TeamRunner(resources=lambda: None, settings=SimpleNamespace(), store=None, ccmgr=None, codex=None, credential=""), op
 
 
 def _target(op: Operator, sid: str) -> Path:

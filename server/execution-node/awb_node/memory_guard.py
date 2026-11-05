@@ -5,7 +5,9 @@
 杀掉沙箱里占内存最多的工具进程。引擎本体和 daemon 不动，它们一死所有会话都断。
 
 判定条件同时满足才动手（见 :func:`under_pressure`）：可用内存低于总量的 15%，且
-最近一分钟内存 PSI full 不低于 20%。内核没有 PSI 时不动手。容器设了内存上限
+最近 10 秒内存 PSI full 不低于 20%。用 10 秒均值不用 60 秒：60 秒均值涨得慢，等它
+过线时可用内存往往已经回升，整段卡顿一次都没出手。内核没有 PSI 时不动手（RHEL 系
+默认关着，要加内核参数 ``psi=1``）。容器设了内存上限
 （cgroup v2 ``memory.max``）时，总量、可用和 PSI 都按本容器的 cgroup 算：宿主
 ``/proc/meminfo`` 看不到容器快撞上限，等它告急时容器里的 OOM 早就动手了。
 
@@ -33,10 +35,10 @@ from typing import Any, Callable, TextIO
 log = logging.getLogger("awb.memory_guard")
 
 INTERVAL_S = 15.0
-#: PSI avg60 有滞后，动手后等它降下来再判，避免一次告急连杀几个进程。
-COOLDOWN_S = 60.0
+#: 杀掉的进程要过一会儿才把内存还回来、PSI 才降下来，动手后等这么久再判，避免一次告急连杀几个进程。
+COOLDOWN_S = 30.0
 AVAILABLE_RATIO = 0.15
-PSI_FULL_AVG60 = 20.0
+PSI_FULL_AVG10 = 20.0
 #: 账号的工具进程合计比这小，杀了也救不回来，不值得让用户丢一条命令。
 MIN_VICTIM_BYTES = 1024**3
 KEPT_SAMPLES = 20
@@ -56,6 +58,7 @@ class Sample:
     psi_memory_full_avg60: float | None
     psi_io_full_avg60: float | None
     oom_kill: int | None
+    psi_memory_full_avg10: float | None = None
 
 
 @dataclass
@@ -80,11 +83,11 @@ def _read(path: Path) -> str | None:
         return None
 
 
-def _psi_full_avg60(raw: str | None) -> float | None:
+def _psi_full(raw: str | None, key: str = "avg60") -> float | None:
     for line in (raw or "").splitlines():
         if line.startswith("full "):
             fields = dict(item.split("=", 1) for item in line.split()[1:])
-            return float(fields["avg60"])
+            return float(fields[key])
     return None
 
 
@@ -96,8 +99,8 @@ def _oom_kill_count(raw: str | None) -> int | None:
     return None
 
 
-def _cgroup_memory(cgroup_dir: Path | None) -> tuple[int, int, float | None] | None:
-    """容器设了内存上限时返回 (上限, 可用, 内存 PSI full avg60)；没设上限或读不到返回 ``None``。
+def _cgroup_memory(cgroup_dir: Path | None) -> tuple[int, int, str | None] | None:
+    """容器设了内存上限时返回 (上限, 可用, 内存 PSI 原文)；没设上限或读不到返回 ``None``。
 
     可用 = 上限 − (memory.current − inactive_file)：不活跃的文件缓存随时能回收，
     跟 MemAvailable 同一个意思。
@@ -115,7 +118,7 @@ def _cgroup_memory(cgroup_dir: Path | None) -> tuple[int, int, float | None] | N
             inactive_file = int(value)
     limit = int(limit_raw)
     available = max(0, limit - (int(current_raw) - inactive_file))
-    return limit, available, _psi_full_avg60(_read(cgroup_dir / "memory.pressure"))
+    return limit, available, _read(cgroup_dir / "memory.pressure")
 
 
 def read_sample(proc_root: Path = Path("/proc"), cgroup_dir: Path | None = None) -> Sample | None:
@@ -129,7 +132,7 @@ def read_sample(proc_root: Path = Path("/proc"), cgroup_dir: Path | None = None)
         if fields:
             mem[key] = int(fields[0]) * 1024
     total, available = mem["MemTotal"], mem["MemAvailable"]
-    psi_memory = _psi_full_avg60(_read(proc_root / "pressure" / "memory"))
+    psi_memory = _read(proc_root / "pressure" / "memory")
     limited = _cgroup_memory(cgroup_dir)
     if limited is not None:
         total, available, psi_memory = limited
@@ -139,18 +142,19 @@ def read_sample(proc_root: Path = Path("/proc"), cgroup_dir: Path | None = None)
         mem_available=available,
         swap_total=mem.get("SwapTotal", 0),
         swap_free=mem.get("SwapFree", 0),
-        psi_memory_full_avg60=psi_memory,
-        psi_io_full_avg60=_psi_full_avg60(_read(proc_root / "pressure" / "io")),
+        psi_memory_full_avg60=_psi_full(psi_memory),
+        psi_io_full_avg60=_psi_full(_read(proc_root / "pressure" / "io")),
         oom_kill=_oom_kill_count(_read(proc_root / "vmstat")),
+        psi_memory_full_avg10=_psi_full(psi_memory, "avg10"),
     )
 
 
 def under_pressure(sample: Sample) -> bool:
-    if sample.psi_memory_full_avg60 is None:
+    if sample.psi_memory_full_avg10 is None:
         return False
     return (
         sample.mem_available < sample.mem_total * AVAILABLE_RATIO
-        and sample.psi_memory_full_avg60 >= PSI_FULL_AVG60
+        and sample.psi_memory_full_avg10 >= PSI_FULL_AVG10
     )
 
 
@@ -215,7 +219,7 @@ def _describe(sample: Sample) -> str:
     return (
         f"available={_mb(sample.mem_available)}MB/{_mb(sample.mem_total)}MB "
         f"swap_free={_mb(sample.swap_free)}MB/{_mb(sample.swap_total)}MB "
-        f"psi_memory_full_avg60={sample.psi_memory_full_avg60} "
+        f"psi_memory_full_avg10={sample.psi_memory_full_avg10} psi_memory_full_avg60={sample.psi_memory_full_avg60} "
         f"psi_io_full_avg60={sample.psi_io_full_avg60} oom_kill={sample.oom_kill}"
     )
 
@@ -262,7 +266,7 @@ class MemoryGuard:
             current.oom_kill - last.oom_kill if current and current.oom_kill is not None and last.oom_kill is not None else "?",
             _describe(last),
             json.dumps(
-                [[round(s["at"]), _mb(s["mem_available"]), _mb(s["swap_free"]), s["psi_memory_full_avg60"]] for s in samples]
+                [[round(s["at"]), _mb(s["mem_available"]), _mb(s["swap_free"]), s.get("psi_memory_full_avg10")] for s in samples]
             ),
         )
         fatal = _read(self.fatal_path)
@@ -280,6 +284,11 @@ class MemoryGuard:
         tmp = self.state_path.with_suffix(".tmp")
         tmp.write_text(json.dumps({"samples": self._samples}))
         os.replace(tmp, self.state_path)
+
+    def latest(self) -> dict[str, Any] | None:
+        """最近一次采样，长轮询时报给控制面决定还能不能放新运行；还没采过或读不到 /proc 时为 ``None``。"""
+        samples = self._samples
+        return dict(samples[-1]) if samples else None
 
     def _relieve(self, sample: Sample) -> None:
         victim = find_victim(
@@ -316,7 +325,7 @@ class MemoryGuard:
         self._fatal_file = self.fatal_path.open("w")
         faulthandler.enable(file=self._fatal_file, all_threads=True)
         sample = read_sample(self.proc_root, self.cgroup_dir)
-        if sample is None or sample.psi_memory_full_avg60 is None:
+        if sample is None or sample.psi_memory_full_avg10 is None:
             log.warning("memory guard: kernel PSI unavailable, guard will not stop processes")
         self.tick()
         self._thread = threading.Thread(target=self._run, name="memory-guard", daemon=True)

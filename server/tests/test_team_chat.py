@@ -43,7 +43,7 @@ def new_chat(h, x, user=None, **body):
 
 
 def poll(h, runs=()):
-    r = h.client.post("/team/node/v1/poll", json={"runs": [{"run_id": i, "status": "running"} for i in runs]},
+    r = h.client.post("/team/node/v1/poll", json={"resources": None, "runs": [{"run_id": i, "status": "running"} for i in runs]},
                       headers=h.default_node["headers"])
     assert r.status_code == 200, r.text
     commands = r.json()["result"]["commands"]

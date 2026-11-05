@@ -38,7 +38,7 @@ class Env:
                                   headers=(user or self.alice)["headers"])
 
     def claim(self) -> dict:
-        r = self.h.client.post("/team/node/v1/poll", json={"runs": [], "wait_sec": 0},
+        r = self.h.client.post("/team/node/v1/poll", json={"resources": None, "runs": [], "wait_sec": 0},
                                headers=self.h.default_node["headers"])
         assert r.status_code == 200, r.text
         cmds = [c for c in r.json()["result"]["commands"] if c["type"] == "run"]

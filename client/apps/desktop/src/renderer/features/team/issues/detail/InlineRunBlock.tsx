@@ -89,7 +89,7 @@ export function InlineRunBlock({ run, onChanged }: { run: TeamRun; onChanged: ()
   const headline = failed
     ? t('inline.error')
     : run.status === 'queued'
-      ? t('inline.queued')
+      ? t(run.wait_reason === 'node_busy' ? 'inline.nodeBusy' : 'inline.queued')
       : run.status === 'dispatched'
         ? t('inline.starting')
         : run.status === 'waiting_local_directory'

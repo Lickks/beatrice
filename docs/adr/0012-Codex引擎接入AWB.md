@@ -220,8 +220,9 @@ codex unarchive ...`），必须先 `thread/unarchive`。而 0.145 的 `thread/u
   磁盘上没有 rollout 的空 thread，archive 报 `no rollout found`，回退 `thread/delete`
   （非空 thread 不走 delete，它会彻底删掉历史）
 
-Claude 一条 live 会话约 90 MB 私有内存（RSS 会重复计入每个进程里那份 ~99 MB 的 claude
-二进制页），空闲回收主要就是在收这部分内存。
+2026-11-05 在 8 核 16G 节点上实测：一条正在跑的运行，引擎连同 daemon、MCP 等辅助进程，按整机可用内存
+的减少量算约 0.3 GB（RSS 加起来约 0.5 GB，会重复计入共享的二进制页），Claude、Codex 差不多。空闲回收
+主要就是在收这部分内存。按内存放行新运行见 [ADR-0031](0031-Team运行按节点可用内存放行.md)。
 
 ### 桌面不需要单独的回收器
 

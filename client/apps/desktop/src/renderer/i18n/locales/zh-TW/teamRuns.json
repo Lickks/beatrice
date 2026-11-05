@@ -242,6 +242,7 @@
   "inline": {
     "label": "{{name}} 的執行",
     "queued": "等待可用的數位員工。",
+    "nodeBusy": "節點繁忙，排隊中。",
     "starting": "正在準備數位員工工作階段。",
     "waitingDirectory": "等待工作區就緒。",
     "waitingResponse": "等待數位員工回應。",

@@ -104,7 +104,7 @@ def test_member_final_failure_comments_and_wakes_leader_once() -> None:
     e = Env()
     worker_run = e.delegate()
     node = e.h.default_node["headers"]
-    polled = e.h.client.post("/team/node/v1/poll", json={"runs": [], "wait_sec": 0}, headers=node)
+    polled = e.h.client.post("/team/node/v1/poll", json={"resources": None, "runs": [], "wait_sec": 0}, headers=node)
     cmds = polled.json()["result"]["commands"]
     assert [c["run"]["run_id"] for c in cmds if c["type"] == "run"] == [worker_run]
     r = e.h.client.post(f"/team/node/v1/runs/{worker_run}/fail", headers=node, json={

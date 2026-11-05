@@ -28,7 +28,7 @@ class FakeExecution(threading.Thread):
 
 
 def test_stop_operator_cancels_and_waits_only_for_that_employee() -> None:
-    runner = TeamRunner(settings=SimpleNamespace(), store=None, ccmgr=None, codex=None, credential="")
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(), store=None, ccmgr=None, codex=None, credential="")
     mine, other = FakeExecution("user_emp"), FakeExecution("user_other")
     runner.executions = {"r1": mine, "r2": other}
     mine.start()

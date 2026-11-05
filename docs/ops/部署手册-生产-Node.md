@@ -32,6 +32,14 @@ systemctl status beatrice-apparmor-guard               # 应显示 sandbox-ok
 sysctl kernel.apparmor_restrict_unprivileged_userns    # 应为 0
 ```
 
+**RHEL / Rocky / CentOS 宿主还要打开内核 PSI。** 这些发行版默认关着它，节点启动日志会出现 `memory guard: kernel PSI unavailable`。这时内存保护不生效，Team 运行的放行闸也看不到内存卡顿（见 1.5 末尾）。Ubuntu / Debian 默认就开着，不用管。打开方法：
+
+```bash
+sudo grubby --update-kernel=ALL --args=psi=1
+sudo reboot
+cat /proc/pressure/memory    # 重启后能读到 some / full 两行即可
+```
+
 ### 1.2 物理机 Claude 登录
 
 **生产 Claude 使用 Claude 订阅模式**，这一步是必经的：先让物理机有一个已登录的 `~/.claude`，再把它整目录挂进容器。它不涉及 Codex 登录目录。
@@ -142,7 +150,9 @@ AWB_CC_MGR_ENABLED=true
 
 管理后台「引擎更新」按节点上的安装类型更新 Claude Code：native 安装调用 Claude 官方 `claude --update`，npm / managed 安装才从 `registry.npmjs.org` 下载并安装 npm 包。Codex 仍从 npm 下载（一个包约 160MB，10 分钟没下完判失败）。npm / Codex 节点访问外网慢时，加一行 `AWB_ENGINE_NPM_REGISTRY=<内网 npm 镜像地址>` 指到内网镜像；配了就只用它。
 
-节点内存持续告急时（可用内存低于 15%，且最近一分钟内存 PSI full 不低于 20%），会找出工具进程合计占内存最多的账号，杀掉它名下最大的那个工具进程保住节点，每分钟最多一个，不动引擎和 daemon，日志关键字 `memory guard`。容器按 [1.6](#16-起容器) 设了 `--memory` 时，按容器上限而不是整机内存判断。内核没有 PSI 时不生效。要只记录不杀，在 env 文件加 `AWB_NODE_MEMORY_GUARD=0`。
+节点内存持续告急时（可用内存低于 15%，且最近 10 秒内存 PSI full 不低于 20%），会找出工具进程合计占内存最多的账号，杀掉它名下最大的那个工具进程保住节点，每 30 秒最多一个，不动引擎和 daemon，日志关键字 `memory guard`。容器按 [1.6](#16-起容器) 设了 `--memory` 时，按容器上限而不是整机内存判断。内核没有 PSI 时不生效（RHEL 系的处理见 1.1 末尾）。要只记录不杀，在 env 文件加 `AWB_NODE_MEMORY_GUARD=0`。
+
+Team 数字员工的运行按节点的可用内存放行，不按条数，也不用配置。可用内存要留出总量的 20%，最近 45 秒刚开跑的运行每条再先预留总量的 10%，剩下的够几条就放几条；内存 PSI full 10 秒均值到 10 时一条都不放。节点上一条都没在跑时，至少放一条。放不下的运行留在排队里，用户看到「节点繁忙，排队中」，前面的运行让出内存后自动接着跑。在 8 核 16G 上，轻任务大约能同时跑 30 条，带 1G 构建或测试进程的重任务大约 8 条。用户经常排队，说明这台节点不够用了，要加内存或者加节点。
 
 节点会自动回收 Team 数字员工用完的工作目录：任务完成或取消满 24 小时删任务 worktree，运行结束满 12 小时删 `node_modules`、`.next`、`.turbo` 这类构建产物，没有记录的残留目录 72 小时后删；项目主检出和 SSH 项目目录不动。默认开启，一般不用配。要改用这些可选环境变量（时长写 `30s`、`2h`、`3d` 或秒数）：
 

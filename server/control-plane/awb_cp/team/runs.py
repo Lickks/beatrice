@@ -65,6 +65,19 @@ from awb_cp.team.statuses import PRIORITY_INT, effective_status
 
 log = logging.getLogger("awb.cp.team.runs")
 
+#: 节点放行闸：按节点实际可用内存放新运行，不按条数（轻任务和重任务占的内存差好几倍，条数说明不了负载）。
+#: 2026-11-05 在 8 核 16G 上压测：工具进程 1G 的重运行 8 条健康，16 条开始换页、吞吐掉 4–6 倍；轻运行 30 条只占 8G。
+#: 可用内存留给系统、各引擎 daemon 和 Solo 会话的底线
+ADMIT_FLOOR_RATIO = 0.20
+#: 刚开跑的运行内存还没涨上来，每条先按总内存的这么多预留（16G 机器约 1.6G，小容器跟着缩）
+ADMIT_RESERVE_RATIO = 0.10
+#: 预留多久：压测里重运行的工具进程在开跑后 20–45 秒把内存吃上去
+ADMIT_RESERVE_SEC = 45
+#: 内存 PSI full 10 秒均值到这个数就不再放：已经在等内存了，再放只会一起变慢
+ADMIT_PSI_FULL_AVG10 = 10.0
+#: 排队原因：节点内存不够，等前面的运行让出来
+WAIT_NODE_BUSY = "node_busy"
+
 PENDING = ("queued", "deferred")
 ACTIVE = ("dispatched", "running", "waiting_local_directory")
 TERMINAL = ("completed", "failed", "cancelled")
@@ -636,7 +649,49 @@ class RunService:
                 return "lock"
         return None
 
-    def claim_for_node(self, node_id: str) -> list[dict[str, Any]]:
+    def _admission_budget(self, session: Session, node_id: str, resources: dict[str, Any] | None) -> int | None:
+        """这一轮还能放几条新运行；``None`` 表示节点没报内存（读不到 /proc），不设闸。
+
+        余量 = 可用 − 底线 − 最近刚开跑的运行的预留，够几条预留就放几条。节点上一条都没在跑时至少放一条，
+        免得小机器（lab 的 2G 容器）永远起不来。
+        """
+        if resources is None:
+            return None
+        total, available = int(resources["mem_total"]), int(resources["mem_available"])
+        psi = resources["psi_memory_full_avg10"]
+        on_node = select(func.count()).select_from(tm.TeamRun).where(
+            tm.TeamRun.node_id == node_id, tm.TeamRun.status.in_(("dispatched", "running")))
+        active = int(session.scalar(on_node) or 0)
+        recent = int(session.scalar(on_node.where(tm.TeamRun.dispatched_at >= iso_after(-ADMIT_RESERVE_SEC))) or 0)
+        reserve = total * ADMIT_RESERVE_RATIO
+        if psi is not None and psi >= ADMIT_PSI_FULL_AVG10:
+            budget = 0
+        else:
+            budget = max(0, int((available - total * ADMIT_FLOOR_RATIO - recent * reserve) // reserve))
+        return budget if active else max(budget, 1)
+
+    def _space_ranked_candidates(self, session: Session, employees: list[str]) -> list[tm.TeamRun]:
+        """排队的运行按团队空间轮流：在跑的少的空间先领，同一空间里按优先级、先来后到。
+
+        节点放不下所有人时，不让一个空间一次派上百条就把别人挡在后面；节点有空时谁都能用满。
+        """
+        waiting = (tm.TeamRun.status.in_(("queued", "waiting_local_directory")), tm.TeamRun.employee_id.in_(employees))
+        rank = func.row_number().over(
+            partition_by=tm.TeamRun.space_id,
+            order_by=(tm.TeamRun.priority.desc(), tm.TeamRun.created_at, tm.TeamRun.id),
+        ).label("rank")
+        ranked = select(tm.TeamRun.id, tm.TeamRun.space_id, rank).where(*waiting).subquery()
+        rows = session.execute(select(ranked.c.id, ranked.c.space_id, ranked.c.rank)).all()
+        spaces = {r.space_id for r in rows}
+        running = dict(session.execute(
+            select(tm.TeamRun.space_id, func.count()).where(
+                tm.TeamRun.space_id.in_(spaces), tm.TeamRun.status.in_(("dispatched", "running"))
+            ).group_by(tm.TeamRun.space_id)).all()) if spaces else {}
+        picked = sorted(rows, key=lambda r: (running.get(r.space_id, 0) + r.rank, r.rank))[:50]
+        runs = {r.id: r for r in session.scalars(select(tm.TeamRun).where(tm.TeamRun.id.in_([p.id for p in picked])))}
+        return [runs[p.id] for p in picked if p.id in runs]
+
+    def claim_for_node(self, node_id: str, resources: dict[str, Any] | None) -> list[dict[str, Any]]:
         with self._claim_lock, self.ctx.session() as session:
             employees = self._node_employee_ids(session, node_id)
             if not employees:
@@ -652,15 +707,8 @@ class RunService:
             employees = [e for e in employees if busy.get(e, 0) < max(1, int(limits.get(e) or 1))]
             if not employees:
                 return []
-            candidates = list(
-                session.scalars(
-                    select(tm.TeamRun)
-                    .where(tm.TeamRun.status.in_(("queued", "waiting_local_directory")),
-                           tm.TeamRun.employee_id.in_(employees))
-                    .order_by(tm.TeamRun.priority.desc(), tm.TeamRun.created_at, tm.TeamRun.id)
-                    .limit(50)
-                )
-            )
+            candidates = self._space_ranked_candidates(session, employees)
+            budget = self._admission_budget(session, node_id, resources)
             claimed: list[dict[str, Any]] = []
             for run in candidates:
                 # 行锁后再看一眼状态：候选是事务开头读的，期间可能已被停止
@@ -682,6 +730,11 @@ class RunService:
                     continue
                 if not run.model:
                     self.fail(session, run, "model_missing", "digital employee has no model; pick one in its settings")
+                    continue
+                if budget is not None and len(claimed) >= budget:
+                    if run.status == "queued" and run.wait_reason != WAIT_NODE_BUSY:
+                        run.wait_reason = WAIT_NODE_BUSY
+                        _publish_run(session, "run:queued", run_view(session, run), run)
                     continue
                 payload = self._dispatch(session, run, node_id, spec)
                 claimed.append(payload)
@@ -1198,7 +1251,7 @@ class RunService:
     # 节点长轮询
     # ------------------------------------------------------------------
 
-    def _commands(self, node_id: str, reported: dict[str, str]) -> list[dict[str, Any]]:
+    def _commands(self, node_id: str, reported: dict[str, str], resources: dict[str, Any] | None) -> list[dict[str, Any]]:
         commands: list[dict[str, Any]] = []
         with self.ctx.session() as session:
             now = iso()
@@ -1238,7 +1291,7 @@ class RunService:
                     "text": format_supplement(sup.author_name, sup.content,
                                               by_employee=session.get(tm.TeamEmployee, sup.author_id) is not None),
                 })
-        for payload in self.claim_for_node(node_id):
+        for payload in self.claim_for_node(node_id, resources):
             commands.append({"type": "run", "run": payload})
         return commands
 
@@ -1248,12 +1301,15 @@ class RunService:
         if native:
             native.acknowledge(node_id, body.get("command_results", []))
         reported = {str(r.get("run_id")): str(r.get("status") or "") for r in body.get("runs") or [] if r.get("run_id")}
+        if "resources" not in body:
+            raise TeamError("poll must report node resources (null when unreadable)", "team_poll_resources_missing")
+        resources = body["resources"]
         wait = max(0.0, min(float(body.get("wait_sec") or 0), 30.0))
         deadline = time.monotonic() + wait
         version = self.ctx.hub.version
         while True:
             try:
-                commands = self._commands(node_id, reported)
+                commands = self._commands(node_id, reported, resources)
                 native = self.ctx.services.get("chat_native")
                 if native:
                     with self.ctx.session() as session:

@@ -68,6 +68,7 @@
   "stage": {
     "retrying": "Retrying",
     "queued": "Queued",
+    "nodeBusy": "Node busy, queued",
     "waiting": "Waiting for the working directory",
     "starting": "Starting up",
     "thinking": "Thinking",

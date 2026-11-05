@@ -66,7 +66,7 @@ def test_native_interaction_reply_uses_engine_request_id_and_durable_ack():
     cmd = next(c for c in poll(h, [rid]) if c["type"] == "chat_command")
     assert cmd["command"]["engine_request_id"] == 17
     assert cmd["command"]["request_id"] == "client-key" and cmd["command"]["run"] == dispatch
-    ack = {"command_results": [{"command_id": command["command_id"], "status": "completed", "result": {}}],
+    ack = {"resources": None, "command_results": [{"command_id": command["command_id"], "status": "completed", "result": {}}],
            "runs": [{"run_id": rid, "status": "running"}]}
     for _ in range(2):
         r = h.client.post("/team/node/v1/poll", json=ack, headers=h.default_node["headers"])
@@ -123,7 +123,7 @@ def test_rollback_ack_only_changes_generation_and_persists_branch_marker():
             "anchor": {"kind": "assistant", "user_uuid": "u1", "session_id": "sdk-real", "run_id": rid, "seq": seqs[0], "assistant_uuid": "a1"}}
     command = api(h, "POST", f"/v1/chats/{chat['id']}/commands", x.alice, body)
     assert command["generation"] == dispatch["generation"] and command["revision"] == 1
-    r = h.client.post("/team/node/v1/poll", json={"runs": [], "command_results": [
+    r = h.client.post("/team/node/v1/poll", json={"resources": None, "runs": [], "command_results": [
         {"command_id": command["command_id"], "status": "completed", "result": {"session_id": "sdk-real"}}]},
         headers=h.default_node["headers"])
     assert r.status_code == 200, r.text
@@ -155,7 +155,7 @@ def ack_command(h, command, result):
                   "chat_temp_dir": "/operators/employee/tmp/chats/" + target,
                   "workspace_spec": {"type": "scratch", "workspace": "team-chat-" + target[-12:]},
                   **result}
-    r = h.client.post("/team/node/v1/poll", json={"runs": [], "command_results": [
+    r = h.client.post("/team/node/v1/poll", json={"resources": None, "runs": [], "command_results": [
         {"command_id": command["command_id"], "status": "completed", "result": result}]},
         headers=h.default_node["headers"])
     assert r.status_code == 200, r.text
@@ -211,7 +211,7 @@ def test_deleted_command_ack_does_not_block_poll_and_other_node_cannot_ack_live_
         "type": "rollback", "request_id": "delete-ack", "expected_revision": 1,
         "anchor": {"kind": "assistant", "user_uuid": "u1", "session_id": "sdk", "run_id": rid, "seq": seqs[0], "assistant_uuid": "a1"}})
     other = h.add_node("other")
-    ack = {"command_results": [{"command_id": command["command_id"], "status": "completed", "result": {}}]}
+    ack = {"resources": None, "command_results": [{"command_id": command["command_id"], "status": "completed", "result": {}}]}
     assert h.client.post("/team/node/v1/poll", json=ack, headers=other["headers"]).status_code == 404
     api(h, "DELETE", f"/v1/chats/{chat['id']}", x.alice)
     for _ in range(2):

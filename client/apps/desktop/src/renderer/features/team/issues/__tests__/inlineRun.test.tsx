@@ -136,6 +136,11 @@ describe('InlineRunBlock', () => {
     expect(get).not.toHaveBeenCalled();
   });
 
+  it('says the node is busy when the run waits for node memory', () => {
+    render(<InlineRunBlock run={makeRun({ id: 'r1', status: 'queued', wait_reason: 'node_busy' })} onChanged={() => {}} />);
+    expect(screen.getByRole('status').textContent).toBe('inline.nodeBusy');
+  });
+
   it('follows the latest step from run:message, dedupes by seq, and expands the step list', async () => {
     get.mockResolvedValue([msg(1, { type: 'thinking', content: 'plan the work' })]);
     render(<InlineRunBlock run={makeRun({ id: 'r1', status: 'running', started_at: '2026-10-24T10:00:00Z' })} onChanged={() => {}} />);

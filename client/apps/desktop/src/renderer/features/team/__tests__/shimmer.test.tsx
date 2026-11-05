@@ -110,4 +110,13 @@ describe('Team 对话里的任务状态行', () => {
     expect(container.querySelector('[data-stage="waiting"]')).not.toBeNull();
     expect(shimmer(container.querySelector('[data-stage]'))).toBe(0);
   });
+
+  it('节点内存不够时说明是节点繁忙在排队', () => {
+    const { container } = render(
+      <LiveStatus pending={{ run_id: 'r1', status: 'queued', wait_reason: 'node_busy', queued: [] } as never} runMessages={[]} name="Eve" employeeId="e1" />,
+    );
+    const text = container.querySelector('[data-stage="queued"]')?.textContent ?? '';
+    expect(text).toContain('stage.nodeBusy');
+    expect(text).not.toContain('stage.queued');
+  });
 });

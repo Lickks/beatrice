@@ -104,7 +104,7 @@ class TurnPatchRecoveryTests(unittest.TestCase):
 
     def test_runner_trusted_command_applies_real_patch_and_replays_durable_ack(self):
         from awb_node.team.runner import TeamRunner
-        runner = TeamRunner(settings=SimpleNamespace(data_dir=self.base / "runner-node"),
+        runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(data_dir=self.base / "runner-node"),
                             store=None, ccmgr=None, codex=None, credential="")
         runner.operator_for = lambda payload: self.op
         prepared = []
@@ -126,7 +126,7 @@ class TurnPatchRecoveryTests(unittest.TestCase):
         self.assertEqual(ack["status"], "completed", ack)
         self.assertEqual(ack["result"]["workspace_state"], "undone")
         self.assertEqual(path.read_bytes(), b"old\n")
-        reopened = TeamRunner(settings=SimpleNamespace(data_dir=self.base / "runner-node"),
+        reopened = TeamRunner(resources=lambda: None, settings=SimpleNamespace(data_dir=self.base / "runner-node"),
                               store=None, ccmgr=None, codex=None, credential="")
         self.assertEqual(reopened._command_results["undo-command"], ack)
         self.assertEqual(prepared, ["chat"])

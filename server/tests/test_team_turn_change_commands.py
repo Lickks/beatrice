@@ -27,7 +27,7 @@ def test_turn_change_ack_updates_only_file_state_and_replays_after_reload(engine
     sent = next(row for row in poll(h) if row["type"] == "chat_command")
     assert sent["command"]["record"] == {"record_id": "a" * 64, "digest": "b" * 64, "native_turn_id": "native-turn"}
     result = {**state, "workspace_state": "undone", "command_id": command["command_id"]}
-    ack = {"runs": [], "command_results": [{"command_id": command["command_id"], "status": "completed", "result": result}]}
+    ack = {"resources": None, "runs": [], "command_results": [{"command_id": command["command_id"], "status": "completed", "result": result}]}
     for _ in range(2):
         response = h.client.post("/team/node/v1/poll", json=ack, headers=h.default_node["headers"])
         assert response.status_code == 200, response.text
@@ -74,7 +74,7 @@ def test_fork_carries_completed_turn_capability_and_target_dispatch_workspace(en
     workspace = {"type": "scratch", "workspace": "team-chat-" + target[-12:]}
     result = {"session_id": "sdk-fork", "target_chat_id": target, "work_dir": "/target",
               "workspace_spec": workspace, "patch_map": [{"source": sent["history_patches"][0], "event": target_state}]}
-    response = h.client.post("/team/node/v1/poll", json={"runs": [], "command_results": [
+    response = h.client.post("/team/node/v1/poll", json={"resources": None, "runs": [], "command_results": [
         {"command_id": command["command_id"], "status": "completed", "result": result}]}, headers=h.default_node["headers"])
     assert response.status_code == 200, response.text
     page = api(h, "GET", f"/v1/chats/{target}/events", x.alice)

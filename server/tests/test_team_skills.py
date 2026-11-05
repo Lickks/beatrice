@@ -604,7 +604,7 @@ def test_run_records_skill_versions_used() -> None:
     e.ok("POST", f"/team/v1/employees/{emp['id']}/skills/add", e.bob, {"skill_ids": [s["id"]]})
     issue = e.ok("POST", f"/team/v1/spaces/{e.space}/issues", e.bob,
                  {"title": "T", "assignee_type": "employee", "assignee_id": emp["id"]})
-    r = e.h.client.post("/team/node/v1/poll", json={"runs": [], "wait_sec": 0}, headers=e.h.default_node["headers"])
+    r = e.h.client.post("/team/node/v1/poll", json={"resources": None, "runs": [], "wait_sec": 0}, headers=e.h.default_node["headers"])
     runs = [c["run"] for c in r.json()["result"]["commands"] if c["type"] == "run"]
     assert len(runs) == 1 and runs[0]["issue_id"] == issue["id"]
     assert [(x["skill_id"], x["version"]) for x in runs[0]["skills"]] == [(s["id"], 2)]

@@ -17,7 +17,7 @@ RESETS_AT = 1_790_000_000  # epoch 秒
 
 
 def _runner() -> TeamRunner:
-    return TeamRunner(settings=SimpleNamespace(), store=object(), ccmgr=None, codex=None, credential="")
+    return TeamRunner(resources=lambda: None, settings=SimpleNamespace(), store=object(), ccmgr=None, codex=None, credential="")
 
 
 def test_window_exhausted_is_its_own_reason_with_resets_at(monkeypatch) -> None:

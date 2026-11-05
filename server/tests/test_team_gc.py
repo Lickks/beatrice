@@ -498,7 +498,7 @@ def test_runner_recreates_reclaimed_scratch_and_task_dir_matches_worktree_path(e
     path = env.root / "team-s-20"
     row = Workspace("ws_1", "op1", "team-s-20", str(path), "t")
     store = SimpleNamespace(get_workspace=lambda op, name: row, create_workspace=None)
-    runner = TeamRunner(settings=env.settings, store=store, ccmgr=None, codex=None, credential="")
+    runner = TeamRunner(resources=lambda: None, settings=env.settings, store=store, ccmgr=None, codex=None, credential="")
     runner.materialize_skills = runner.apply_disabled_skills = lambda *a: None
     out = runner.prepare_workspace(env.op, payload("team-s-20", issue_id="iss20"))
     assert out["cwd"] == str(path) and path.is_dir(), "回收后再跑同一任务要把目录建回来"
@@ -528,7 +528,7 @@ def test_root_created_trash_and_recreated_scratch_are_operator_owned(env: Simple
     assert (st.st_uid, st.st_gid, st.st_mode & 0o777) == (uid, gid, 0o700)
 
     row = Workspace("ws_1", "op1", "team-s-30", str(d), "t")
-    runner = TeamRunner(settings=env.settings, store=SimpleNamespace(get_workspace=lambda o, n: row), ccmgr=None,
+    runner = TeamRunner(resources=lambda: None, settings=env.settings, store=SimpleNamespace(get_workspace=lambda o, n: row), ccmgr=None,
                         codex=None, credential="")
     runner._workspace(op, "team-s-30")  # noqa: SLF001
     st = d.stat()

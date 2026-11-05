@@ -25,7 +25,7 @@ def write_system(proc: Path, *, total_kb=16 * GIB_KB, available_kb=GIB_KB, psi_f
     (proc / "meminfo").write_text(
         f"MemTotal: {total_kb} kB\nMemAvailable: {available_kb} kB\nSwapTotal: {4 * GIB_KB} kB\nSwapFree: {GIB_KB} kB\n"
     )
-    full = f"some avg10=1.00 avg60=1.00 avg300=1.00 total=1\nfull avg10=0.00 avg60={psi_full} avg300=0.00 total=1\n"
+    full = f"some avg10=1.00 avg60=1.00 avg300=1.00 total=1\nfull avg10={psi_full} avg60={psi_full} avg300=0.00 total=1\n"
     (proc / "pressure" / "memory").write_text(full)
     (proc / "pressure" / "io").write_text(full)
     (proc / "vmstat").write_text(f"pswpin 1\noom_kill {oom_kill}\n")
@@ -143,7 +143,7 @@ def write_cgroup(cg: Path, *, limit=8 * GIB_KB * 1024, current, inactive_file=0,
     (cg / "memory.max").write_text(f"{limit}\n")
     (cg / "memory.current").write_text(f"{current}\n")
     (cg / "memory.stat").write_text(f"anon 1\ninactive_file {inactive_file}\nactive_file 1\n")
-    (cg / "memory.pressure").write_text(f"some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60={psi_full} avg300=0 total=0\n")
+    (cg / "memory.pressure").write_text(f"some avg10=0 avg60=0 avg300=0 total=0\nfull avg10={psi_full} avg60={psi_full} avg300=0 total=0\n")
     return cg
 
 
@@ -284,3 +284,21 @@ def test_missing_psi_is_announced(tmp_path, proc, caplog):
     guard.start()
     guard.stop()
     assert "kernel PSI unavailable" in caplog.text
+
+
+def test_stall_counts_before_minute_average_catches_up(proc):
+    """卡顿刚开始：10 秒均值已经很高、60 秒均值还没涨上来，也要算告急（60 秒均值滞后，等它时可用内存早回升了）。"""
+    write_system(proc, available_kb=GIB_KB, psi_full=0)
+    (proc / "pressure" / "memory").write_text(
+        "some avg10=50.00 avg60=8.00 avg300=1.00 total=1\nfull avg10=40.00 avg60=6.00 avg300=1.00 total=1\n")
+    assert mg.under_pressure(mg.read_sample(proc)) is True
+
+
+def test_state_file_from_before_avg10_still_reports(tmp_path, proc, caplog):
+    """升级前留下的采样文件没有 10 秒均值：照样能读出来报现场。"""
+    write_system(proc, available_kb=GIB_KB, psi_full=0)
+    old = {"at": 1.0, "mem_total": 1, "mem_available": 1, "swap_total": 0, "swap_free": 0,
+           "psi_memory_full_avg60": 1.0, "psi_io_full_avg60": 0.0, "oom_kill": 0}
+    (tmp_path / "memory-guard-samples.json").write_text(json.dumps({"samples": [old]}))
+    mg.MemoryGuard(tmp_path, enabled=True, uid_min=30000, uid_max=39999, proc_root=proc).report_previous_run()
+    assert "did not shut down cleanly" in caplog.text
