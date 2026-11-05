@@ -321,7 +321,9 @@ def test_employee_run_step_moved_and_turn_block() -> None:
     with e.h.ctx.session() as s:
         prompt = e.h.ctx.services["prompts"].build(s, s.get(tm.TeamRun, run.id))["prompt"]
     assert "[Project workflow]\nThis project's workflow — Delivery (Proj)" in prompt
-    assert 'You are handling the "Todo" step' in prompt and "never `in_review`" not in prompt
+    # Multica #9546：Todo 没有处理人，负责人一直做到下一个交接步骤（In Progress，交给 Builder）
+    assert 'Its "Todo" step has no handler, so the work the issue asks for is yours until it reaches the "In Progress" step — hands off to Builder.' in prompt
+    assert "never `in_review`" not in prompt
     assert 'call_tool(name=\\"issue_status\\"' in prompt or 'call_tool(name="issue_status"' in prompt
     # 上游 MUL-8145：不再解释「这个工作流没有 blocked 状态」，直接说该按哪条动作走
     assert "Can't proceed  → comment why and leave the status as it is" in prompt
@@ -438,6 +440,30 @@ def test_brief_preview() -> None:
     assert text.startswith("This project's workflow — Flow (Proj)\n")
     assert "> Check\n> the tests\n" in text and "- `in_review` In Review — hands off to Sentinel   ← current" in text
     assert e.call("POST", f"/workflows/{wf['id']}/brief", json={"status_key": "qa"}).status_code == 400
+
+
+def test_handlerless_steps_brief_one_span_to_the_next_handoff() -> None:
+    """Multica #9546（MUL-8231）：连续没有处理人的步骤是负责人的一段工作，经过 in_progress、做到下一个交接步骤为止；
+    一路到交付态（in_review）时 done 留给人。预览接口和执行时的说明同一个函数。"""
+    e = Env()
+    emp = e.employee("Eve")
+    span = e.workflow([{"status_key": "in_progress"},
+                       {"status_key": "in_review", "handler": {"type": "employee", "id": emp}}], name="Span")
+
+    def preview(workflow: dict, key: str) -> str:
+        return e.req("POST", f"/workflows/{workflow['id']}/brief", json={"status_key": key})["brief"]
+
+    text = preview(span, "todo")
+    assert ('is yours until it reaches the "In Review" step — hands off to Eve.\n') in text
+    assert 'Starting work  → `call_tool(name="issue_status", args={' in text and '"status": "in_progress"})`\n' in text
+    assert '"status": "in_review"})` — hands off to Eve\n' in text
+    assert "Steps without a handler hand nothing off and start no run: finish all of the issue's work" in text
+    stop = e.workflow([{"status_key": "in_progress"}, {"status_key": "in_review"}], name="Stop")
+    text = preview(stop, "todo")
+    assert "to finish.\n" in text and '"status": "in_review"})`\n' in text and "hands off" not in text.split("Your moves")[1]
+    text = preview(stop, "in_review")
+    assert "to finish.\n" in text and "Starting work" not in text
+    assert "Step done      → leave the issue at `in_review`; `done` is set by a human\n" in text
 
 
 def test_column_handoff_saves_on_workflow_or_project_copy() -> None:

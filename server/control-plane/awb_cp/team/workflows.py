@@ -529,6 +529,38 @@ def _status_cmd(ident: str, status: str) -> str:
     return call("issue_status", issue_id=ident, status=status)
 
 
+def _handlerless_span(flow: Flow, key: str) -> dict[str, str] | None:
+    """从 ``key`` 起、连续没有处理人的步骤是同一个人的一段工作（Multica issueworkflow.handlerlessSpan）。
+
+    返回 ``start``（段里经过 in_progress 时是它，否则空）、``deliver``（做完交付到哪一步；空表示停在 ``key``，
+    done 留给人）、``until``（段尾：下一个交接步骤、done / cancelled，或空）。``key`` 本身有处理人、或是
+    blocked / done / cancelled 时返回 None。
+    """
+    if hands_off(flow.step(key)) or flow.step(key) is None or key in ("blocked", "done", "cancelled"):
+        return None
+    passed: list[str] = []
+    seen = {key}
+    at, until = key, ""
+    while nxt := flow.next_status(at):
+        if nxt in seen:
+            break
+        seen.add(nxt)
+        if hands_off(flow.step(nxt)) or nxt in ("done", "cancelled"):
+            until = nxt
+            break
+        passed.append(nxt)
+        at = nxt
+    start = "in_progress" if "in_progress" in passed else ""
+    if hands_off(flow.step(until)):
+        return {"start": start, "deliver": until, "until": until}
+    for k in reversed(passed):
+        if k != "in_progress":
+            return {"start": start, "deliver": k, "until": until}
+    # 前面只剩 done：从 backlog / todo / in_progress 出发，done 就是出路；从交付态（如 in_review）出发，done 留给人
+    deliver = until if key in ("backlog", "todo", "in_progress") else ""
+    return {"start": start, "deliver": deliver, "until": until}
+
+
 def brief(
     flow: Flow, *, project_name: str, status_key: str, ident: str, status_name: Callable[[str], str],
     handler_name: Callable[[dict[str, Any]], str] | None, observer: bool = False, assignee_name: str = "",
@@ -543,15 +575,33 @@ def brief(
     def name(key: str) -> str:
         return _brief_line(status_name(key)) or key
 
+    def hands_off_to(key: str) -> str:
+        """这条动作会把任务交给谁（Multica Brief 的 handsOffTo）。"""
+        target = flow.step(key)
+        if target is None or not hands_off(target) or handler_name is None:
+            return ""
+        who = _brief_line(handler_name(target))
+        return f" — hands off to {who}" if who else ""
+
     title = _brief_line(flow.name)
     if project := _brief_line(project_name):
         title = f"{title} ({project})"
     out = [f"This project's workflow — {title}\n"]
+    span = None if observer else _handlerless_span(flow, status_key)
+    until = span["until"] if span else ""
     if observer:
         who = _brief_line(assignee_name)
         out.append(f'{ident} is at the "{name(status_key)}" step and '
                    f"{'is assigned to ' + who if who else 'is unassigned'}. You are not its assignee: leave the status "
                    "to them unless you are explicitly asked to change it.\n")
+    elif span is not None:
+        # 没有处理人的步骤是进度标记，不是岗位：它的负责人一直做到交接步骤，而不是只做这一列（MUL-8231）
+        out.append(f'You are handling {ident}. Its "{name(status_key)}" step has no handler, so the work the issue '
+                   "asks for is yours ")
+        if hands_off(flow.step(until)):
+            out.append(f'until it reaches the "{name(until)}" step{hands_off_to(until)}.\n')
+        else:
+            out.append("to finish.\n")
     else:
         out.append(f'You are handling the "{name(status_key)}" step of {ident}.\n')
         if instructions := _brief_text(step["instructions"]):
@@ -571,17 +621,16 @@ def brief(
                    "their run.\n")
         return "".join(out)
 
-    def hands_off_to(key: str) -> str:
-        """这条动作会把任务交给谁（Multica Brief 的 handsOffTo）。"""
-        target = flow.step(key)
-        if target is None or not hands_off(target) or handler_name is None:
-            return ""
-        who = _brief_line(handler_name(target))
-        return f" — hands off to {who}" if who else ""
-
     # 每条动作自己带「交给谁」，所以不再需要一段讲交接的开场白
     out.append("\nYour moves:\n")
-    if nxt := flow.next_status(status_key):
+    if span is not None:
+        if span["start"]:
+            out.append(f"Starting work  → {_status_cmd(ident, span['start'])}\n")
+        if span["deliver"]:
+            out.append(f"Step done      → {_status_cmd(ident, span['deliver'])}{hands_off_to(span['deliver'])}\n")
+        else:
+            out.append(f"Step done      → leave the issue at `{status_key}`; `done` is set by a human\n")
+    elif nxt := flow.next_status(status_key):
         out.append(f"Step done      → {_status_cmd(ident, nxt)}{hands_off_to(nxt)}\n")
     if back := step.get("back_status_key"):
         out.append(f"Needs changes  → {_status_cmd(ident, back)}{hands_off_to(back)}\n")
@@ -592,6 +641,9 @@ def brief(
         out.append("Can't proceed  → comment why, then run Needs changes\n")
     else:
         out.append("Can't proceed  → comment why and leave the status as it is\n")
+    if span is not None:
+        out.append("Steps without a handler hand nothing off and start no run: finish all of the issue's work in this "
+                   "run before Step done.\n")
     out.append("The system does not advance the status when your run ends.\n")
     out.append("When the issue enters a step you handle, you get a run automatically — do not add a wakeup for that. "
                "Wakeups for anything else (a time, a PR, another issue, a step someone else handles) are fine.\n")

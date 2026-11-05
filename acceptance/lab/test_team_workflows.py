@@ -1,4 +1,4 @@
-"""Team · 工作流与自定义状态：W-53 ~ W-55、W-500（看板列头改一列交接，可只用于一个项目）、W-752（状态库分类内拖动排序）、W-1049 ~ W-1052（状态进 Default、Default 限制状态、工作流 owner 权限）。只经控制面 /team/v1 对外接口。
+"""Team · 工作流与自定义状态：W-53 ~ W-55、W-500（看板列头改一列交接，可只用于一个项目）、W-752（状态库分类内拖动排序）、W-1049 ~ W-1052（状态进 Default、Default 限制状态、工作流 owner 权限）、W-1063（没有处理人的步骤连成一段说明）。只经控制面 /team/v1 对外接口。
 
 交接出来的运行会被 lab 节点领走真跑；用例断言完立刻停掉。
 """
@@ -104,6 +104,30 @@ def test_handoff_assigns_and_starts_run(cp: Cp, me: Node) -> None:
             assert mine[reviewer]["trigger_source"] == "assign"
         finally:
             stop_all(me, issue["id"])
+
+
+@pytest.mark.case("W-1063")
+def test_handlerless_steps_read_as_one_span_in_preview(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        reviewer = new_employee(me, sid, made, access="space")["id"]
+        span = new_workflow(me, sid, "acc-空段", [
+            {"status_key": "in_progress"},
+            {"status_key": "in_review", "handler": {"type": "employee", "id": reviewer}}])
+        stop = new_workflow(me, sid, "acc-停在交付", [{"status_key": "in_progress"}, {"status_key": "in_review"}])
+
+        def preview(flow: dict[str, Any], key: str) -> str:
+            return must(team("POST", f"/workflows/{flow['id']}/brief", me, {"status_key": key}), "交接预览")["brief"]
+
+        text = preview(span, "todo")
+        assert 'has no handler, so the work the issue asks for is yours until it reaches the "In Review" step' in text
+        assert 'Starting work  → `call_tool(name="issue_status"' in text and '"status": "in_progress"})`' in text
+        assert '"status": "in_review"})` — hands off to ' in text
+        assert "Steps without a handler hand nothing off and start no run" in text
+        text = preview(stop, "todo")
+        assert "to finish." in text and '"status": "in_review"})`\n' in text
+        text = preview(stop, "in_review")
+        assert "Step done      → leave the issue at `in_review`; `done` is set by a human" in text
+        assert "Starting work" not in text
 
 
 def my_id(node: Node, sid: str) -> str:
