@@ -1,6 +1,6 @@
 // Team · 事件唤醒：D-236 任务侧栏「唤醒」区新建、关闭、历史；设置·唤醒的默认开关。D-258 标题旁 chip 显示子任务完成的系统规则。
 // D-1802 / D-1803 新建唤醒的条件：其他任务、子任务阶段、关联 PR、任务字段。
-// D-2047 / D-2048 关联 PR 的「有合并冲突」条件：下拉能选、侧栏和标题写出来。
+// D-2077 / D-2078 关联 PR 的「有合并冲突」条件：下拉能选、侧栏和标题写出来。
 // 团队空间、数字员工、任务经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, pickOption, press, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -250,7 +250,7 @@ test(acc.case('D-1803', '新建唤醒的「子任务完成 / 关联 PR / 任务�
   assert.equal(conditions[2].event, 'merged');
 });
 
-test(acc.case('D-2047', '新建唤醒的「关联 PR」条件下拉有「有合并冲突」：选它创建后侧栏写「等 PR 出现合并冲突」，服务端存的 event 是 conflicts'), async () => {
+test(acc.case('D-2077', '新建唤醒的「关联 PR」条件下拉有「有合并冲突」：选它创建后侧栏写「等 PR 出现合并冲突」，服务端存的 event 是 conflicts'), async () => {
   const { me, space, emp, issues } = await teamWithEmployee();
   const issue = await api('POST', issues, { token: me.token, body: { title: accName('conflict-task') } });
 
@@ -271,7 +271,7 @@ test(acc.case('D-2047', '新建唤醒的「关联 PR」条件下拉有「有合�
   assert.deepEqual(saved.map((w) => w.condition), [{ type: 'pull_request', event: 'conflicts' }]);
 });
 
-test(acc.case('D-2048', '已存的「关联 PR 有合并冲突」唤醒：侧栏行的标题写「当关联 PR 出现合并冲突时」'), async () => {
+test(acc.case('D-2078', '已存的「关联 PR 有合并冲突」唤醒：侧栏行的标题写「当关联 PR 出现合并冲突时」'), async () => {
   const { me, space, emp, issues } = await teamWithEmployee();
   const issue = await api('POST', issues, { token: me.token, body: { title: accName('conflict-saved') } });
   await api('POST', `/team/v1/issues/${issue.id}/wakeups`, {

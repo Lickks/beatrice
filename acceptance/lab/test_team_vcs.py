@@ -1,4 +1,4 @@
-"""Team · GitLab 集成：W-73 ~ W-75、W-622、W-1056 ~ W-1057。只经控制面对外接口（/team/v1 与公开入口 /team/hooks/vcs）。
+"""Team · GitLab 集成：W-73 ~ W-75、W-622、W-1057、W-1078。只经控制面对外接口（/team/v1 与公开入口 /team/hooks/vcs）。
 
 不依赖真实 GitLab：连接校验打的 ``/api/v4/user`` 和 MR 详情（``merge_requests/<iid>``，合并冲突查询）由 SSH 靶机容器里
 临时起的一个 node 小服务应答（靶机与控制面在同一 docker 网络），MR / 流水线事件用 GitLab 官方 webhook 样例构造后直接投给公开入口。
@@ -196,7 +196,7 @@ def test_pr_sidebar_and_co_author_settings_round_trip(cp: Cp, me: Node) -> None:
         must(team("DELETE", f"/spaces/{sid}", me), "删团队空间")
 
 
-@pytest.mark.case("W-1056")
+@pytest.mark.case("W-1078")
 def test_conflict_wakeup_starts_after_mr_webhook(cp: Cp, me: Node) -> None:
     """照 Multica #9406：任务关联的 MR 有合并冲突，员工设的「有合并冲突」唤醒在 MR webhook 之后起一次唤醒运行。"""
     with fake_gitlab(conflicts=True) as instance, space_with_employees(cp, me) as (sid, made):
