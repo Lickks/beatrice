@@ -97,8 +97,6 @@ export function ChatPage() {
             <div className="h-full w-px bg-transparent transition-colors group-hover/handle:bg-[var(--settings-section-desc)]" />
           </div>
         )}
-        {/* 导航收起时左上角按钮浮在这里，拖拽条加高到标题行高度让位 */}
-        <div className="h-[max(6px,min(46px,var(--team-chrome-inset,0px)))] shrink-0" style={WINDOW_DRAG_STYLE} />
         <ChatThreadList
           chats={chats}
           activeId={active?.id ?? null}

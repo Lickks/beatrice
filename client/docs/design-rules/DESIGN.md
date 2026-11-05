@@ -338,15 +338,19 @@ card/container
 
 ### Team 列表行
 
-Team 模式里「一行一个对象、可选中或可悬停」的列表行，外壳和字号统一取自 [listRow.ts](../../apps/desktop/src/renderer/features/team/components/listRow.ts)，照 Multica 的对话列表行。
+Team 模式里「一行一个对象、可选中或可悬停」的列表行，外壳、字号和行内部件统一取自 [listRow.ts](../../apps/desktop/src/renderer/features/team/components/listRow.ts)，照 Multica 的对话列表行。收件箱和对话列表并排出现，两者必须看起来是同一种行。
 
-- **两行式行**（标题加第二行：收件箱、对话列表、对话历史、员工工作区）固定 `h-14`（56px），圆角 `md`，横向内边距 `px-2`，行内间距 `gap-2.5`，头像 `lg`。
-- 标题 14px（`text-sm`，即 Multica 的 `text-body`），第二行 12px（`text-12`）。
+- **两行式行**（标题加第二行：收件箱、对话列表、对话历史、员工工作区）固定 `h-14`（56px），圆角 `md`，横向内边距 `px-2`，行内间距 `gap-2.5`。
+- 头像 `lg`（32px），放在固定 32px 的头像槽位里，悬停卡等外层包装不得改变它的位置。
+- 标题 14px（`text-sm`，即 Multica 的 `text-body`），正文色；未读 600，已读 500。
+- 第二行 12px（`text-12`）；未读用 `--text-secondary`，已读用 `--text-tertiary`。
+- 时间与时间旁的徽标（「回复中…」「正在工作」）11px、`--text-tertiary`。对话列表放在标题行右侧；收件箱放在第二行右侧（同 Multica 收件箱）。
+- 状态点（未读、失败、等我回答）：标题行右侧 16px 槽位里的 8px 圆点。行尾只放「…」菜单，不另开状态点列。
 - 选中：`--surface-chip` 底色加 1px `--border-default` 内描边；未选中：悬停时 `--surface-hover`。
-- 行尾「…」菜单按钮：`LIST_ROW_MENU_TRIGGER`，24px 方块，平时透明，悬停、键盘聚焦或菜单打开时淡入。收件箱行和对话列表行都用它，放在行尾独立一列、顶端对齐，不进标题行；收件箱里它在未读点左侧。
+- 列表栏标题行：46px，底部 1px 分隔线，左边距 16px（团队导航收起时加上左上角浮动按钮的让位）。
 - **多行或带进度条的行**（运行列表、拉取请求、Issue 弹层里的运行）只共用圆角、选中色和悬停色，高度和内边距按内容自定。
 - 侧栏导航（`NavBits.tsx`）是侧栏专属的反相胶囊，不属于列表行规格。
-- 改规格时两处一起改：`listRow.ts` 和本节。`__tests__/listRowContract.test.ts` 检查各行是否引用了共享规格。
+- 改规格时两处一起改：`listRow.ts` 和本节。`__tests__/listRowContract.test.ts` 检查各行是否引用了共享规格，收件箱与对话列表必须用同一组行内部件。
 
 ### Desktop settings rows
 

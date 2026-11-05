@@ -82,7 +82,23 @@ import type { StatusCategory } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { useListColumnWidth } from '../useListColumnWidth';
 import { useTeamShortcut } from '../useTeamShortcut';
-import { LIST_ROW_AVATAR_SIZE, LIST_ROW_BASE, LIST_ROW_MENU_TRIGGER, LIST_ROW_TITLE, LIST_ROW_TWO_LINE, listRowState } from '../components/listRow';
+import {
+  LIST_PANE_HEADER,
+  LIST_PANE_HEADER_STYLE,
+  LIST_ROW_AVATAR_SIZE,
+  LIST_ROW_AVATAR_SLOT,
+  LIST_ROW_BASE,
+  LIST_ROW_DOT,
+  LIST_ROW_DOT_SLOT,
+  LIST_ROW_MENU_TRIGGER,
+  LIST_ROW_META,
+  LIST_ROW_TIME,
+  LIST_ROW_TITLE,
+  LIST_ROW_TWO_LINE,
+  listRowSecondaryColor,
+  listRowState,
+  listRowTitleWeight,
+} from '../components/listRow';
 
 type T = (key: string, opts?: Record<string, unknown>) => string;
 /** 状态 key → 状态库里的显示名（和任务详情、我的任务同一个叫法） */
@@ -95,7 +111,7 @@ function useStatusName(): StatusName {
 }
 
 /** 列表一行的估高（py-2.5 + 两行文字）：Virtuoso 量到真实高度前用它估滚动条长度 */
-const INBOX_ROW_HEIGHT = 60;
+const INBOX_ROW_HEIGHT = 56;
 
 /** 页面比这窄就放不下「列表 360 + 正文 + 属性栏 320」：选中后只显示详情 */
 const NARROW_WIDTH = 1000;
@@ -283,34 +299,46 @@ function InboxRow({
       onContextMenu={onContextMenu}
       className={cn('group cursor-default select-none text-left', LIST_ROW_BASE, LIST_ROW_TWO_LINE, listRowState(selected))}
     >
-      <ActorAvatar type={item.actor_type} id={item.actor_id} name={item.actor_name} size={LIST_ROW_AVATAR_SIZE} hoverCard />
+      <span className={LIST_ROW_AVATAR_SLOT}>
+        <ActorAvatar type={item.actor_type} id={item.actor_id} name={item.actor_name} size={LIST_ROW_AVATAR_SIZE} hoverCard />
+      </span>
       <div className="min-w-0 flex-1">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className={cn('truncate', LIST_ROW_TITLE, unread ? 'font-medium' : !selected && 'text-muted-foreground')}>{title}</span>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {item.issue_status && (
-              <TeamTip text={statusName(item.issue_status)}>
-                <span className="flex shrink-0">
-                  <StatusIcon
-                    status={catalog.status(item.issue_status)}
-                    category={item.issue_status_category as StatusCategory | null}
-                    className={cn(!catalog.status(item.issue_status) && 'text-muted-foreground')}
-                  />
-                </span>
-              </TeamTip>
-            )}
-            {item.goal_status && (
+        {/* 标题行：标题 + 状态图标 + 未读点（和对话列表行的状态点同一位置） */}
+        <div className="flex items-center gap-1.5">
+          <span className={cn('min-w-0 flex-1 truncate', LIST_ROW_TITLE, listRowTitleWeight(unread))}>{title}</span>
+          {item.issue_status && (
+            <TeamTip text={statusName(item.issue_status)}>
               <span className="flex shrink-0">
-                <GoalStatusIcon status={item.goal_status} />
+                <StatusIcon
+                  status={catalog.status(item.issue_status)}
+                  category={item.issue_status_category as StatusCategory | null}
+                  className={cn(!catalog.status(item.issue_status) && 'text-muted-foreground')}
+                />
               </span>
-            )}
-          </div>
+            </TeamTip>
+          )}
+          {item.goal_status && (
+            <span className="flex shrink-0">
+              <GoalStatusIcon status={item.goal_status} />
+            </span>
+          )}
+          {unread && (
+            <TeamTip text={t('list.unread')}>
+              <span className={LIST_ROW_DOT_SLOT}>
+                <span
+                  data-testid="inbox-unread-dot"
+                  role="img"
+                  aria-label={t('list.unread')}
+                  className={cn(LIST_ROW_DOT, item.failed ? 'bg-[var(--card-status-error)]' : 'bg-[var(--card-status-done)]')}
+                />
+              </span>
+            </TeamTip>
+          )}
         </div>
-        <div className="mt-0.5 flex items-center justify-between gap-2">
+        {/* 第二行：说明 + 时间（「正在工作 / 排队中」徽标在时间旁） */}
+        <div className={cn('mt-0.5 flex items-center gap-1.5', LIST_ROW_META)}>
           <p
-            className="flex min-w-0 items-center text-12 text-muted-foreground"
+            className={cn('flex min-w-0 flex-1 items-center', listRowSecondaryColor(unread))}
             title={item.failed ? item.failure_text || undefined : undefined}
           >
             {item.failed && (
@@ -326,7 +354,7 @@ function InboxRow({
               {item.failed ? failureLabel(t, item.failure_text, lang) : detailLabel(t, item, statusName, lang)}
             </span>
           </p>
-          <div className="flex shrink-0 items-center gap-2 text-12 text-muted-foreground">
+          <span className={cn('flex items-center gap-2', LIST_ROW_TIME)}>
             {activity && (
               <span data-testid="inbox-activity-badge" data-activity={activity} className="flex items-center gap-1">
                 {activity === 'running' && <span className="size-1.5 animate-pulse rounded-full bg-[var(--accent-cta-bg)]" aria-hidden />}
@@ -334,7 +362,7 @@ function InboxRow({
               </span>
             )}
             <span>{timeAgo(item.created_at)}</span>
-          </div>
+          </span>
         </div>
       </div>
       {/* 行尾「…」菜单：与对话列表行同一位置（行尾独立一列，顶端对齐），不挤标题行 */}
@@ -353,20 +381,6 @@ function InboxRow({
           <RowMenuItems item={item} view={view} actions={actions} t={t} />
         </DropdownMenuContent>
       </DropdownMenu>
-      {/* 未读：行尾状态点（失败红、其余绿） */}
-      <span className="flex size-4 shrink-0 items-center justify-center">
-        {unread && (
-          <TeamTip text={t('list.unread')}>
-            <span
-              data-testid="inbox-unread-dot"
-              role="img"
-              aria-label={t('list.unread')}
-              className="size-2 rounded-full"
-              style={{ backgroundColor: item.failed ? 'var(--card-status-error)' : 'var(--card-status-done)' }}
-            />
-          </TeamTip>
-        )}
-      </span>
     </div>
   );
 }
@@ -800,9 +814,8 @@ function InboxBody() {
           <div className="h-full w-px bg-transparent transition-colors group-hover/handle:bg-[var(--settings-section-desc)]" />
         </div>
         <header
-          className="flex h-[46px] shrink-0 items-center gap-1 border-b border-[var(--border-default)] pr-2"
-          // 团队导航收起时左上角浮着侧栏 / 菜单按钮，标题给它们让位
-          style={{ ...WINDOW_DRAG_STYLE, paddingLeft: 'calc(1rem + var(--team-chrome-inset, 0px))' }}
+          className={LIST_PANE_HEADER}
+          style={{ ...WINDOW_DRAG_STYLE, ...LIST_PANE_HEADER_STYLE }}
         >
           {view === 'archived' ? (
             <button
@@ -856,8 +869,8 @@ function InboxBody() {
         {!loaded ? (
           <div role="status" aria-label={loadingLabel} className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
             {Array.from({ length: 5 }, (_, i) => (
-              <div key={i} className="flex items-center gap-3 px-2 py-2.5">
-                <Skeleton className="size-7 shrink-0 rounded-full" />
+              <div key={i} className={cn(LIST_ROW_BASE, LIST_ROW_TWO_LINE)}>
+                <Skeleton className="size-8 shrink-0 rounded-full" />
                 <div className="flex-1 space-y-2">
                   <Skeleton className="h-4 w-3/4" />
                   <Skeleton className="h-3 w-1/2" />

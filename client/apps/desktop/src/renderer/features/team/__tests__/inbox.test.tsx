@@ -521,12 +521,15 @@ describe('InboxPage layout & recovery', () => {
     expect(screen.getByText('list.archived_empty').closest('[data-testid="inbox-list-pane"]')).not.toBeNull();
   });
 
-  it('names statuses the way the status library does and puts the unread dot at the row end', async () => {
+  it('names statuses the way the status library does and puts the unread dot on the title line', async () => {
     api.get.mockResolvedValue([item({ id: 'n1', type: 'status_changed', details: { to: 'in_review' } })]);
     renderAt();
     const row = await screen.findByTestId('inbox-row');
     expect(row.textContent).toContain('labels.set_status_to 待验收');
-    expect(row.lastElementChild?.querySelector('[data-testid="inbox-unread-dot"]')).not.toBeNull();
+    // 未读点在标题行右侧（和对话列表行的状态点同一位置），行尾只有「…」
+    const titleLine = within(row).getByText('Fix it').parentElement!;
+    expect(titleLine.querySelector('[data-testid="inbox-unread-dot"]')).not.toBeNull();
+    expect(row.lastElementChild?.querySelector('[data-testid="inbox-unread-dot"]')).toBeNull();
   });
 
   it('on a narrow page the opened issue replaces the list and "back" returns to it', async () => {

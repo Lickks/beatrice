@@ -1114,9 +1114,11 @@ describe('ChatPage', () => {
       expect(screen.getByText('Chat c1')).toBeTruthy();
       // 列表单独占满：「新建对话 +」紧跟「对话」标题，标题行右侧给窗口控制区让位（不会压在关闭钮下）
       const plus = screen.getAllByRole('button', { name: 'list.new' })[0];
-      const head = plus.parentElement as HTMLElement;
+      const head = screen.getByText('list.title').parentElement as HTMLElement;
+      expect(head.contains(plus)).toBe(true);
       expect(head.className).toContain('pr-36');
-      expect(plus.previousElementSibling?.textContent).toBe('list.title');
+      // 「+」外面包了一层免拖拽（标题行本身可以拖动窗口），紧挨着「对话」标题
+      expect(plus.parentElement?.previousElementSibling?.textContent).toBe('list.title');
       expect(head.className).toContain('gap-2');
     } finally {
       mm.mockRestore();

@@ -2,11 +2,11 @@
  * 对话列表（照 Multica chat-thread-list + new-chat-button）：置顶 / 最近两组，已归档收在底部入口里单独一屏；
  * 每行两行：标题 + 时间（在跑时时间的位置换成转圈「回复中…」；在任务页「问员工」发起的对话标题前有任务小图标），
  * 最后一条消息预览（在跑时也留着），未读圆点；
- * 选中行和侧栏选中项一样加深底色，左边一条强调色竖条；
+ * 行的外壳、字号、状态点和时间和收件箱行同一套（components/listRow.ts）：选中行浅色底加描边；
  * 悬停「…」菜单（ChatActionsMenu）：置顶、重命名、归档 / 取消归档、删除；菜单开着时行保持悬停底色，只显示「…」不显示时间。
  * 悬停时只给正在运行的行提供「停止」图标（点了第二行换成「停止这次运行？ 继续运行 / 停止运行」的行内确认条；不弹窗、不进菜单；只停头部那一轮，排在后面的消息不动）。置顶 / 归档 / 恢复 / 删除统一从右侧「…」菜单进入；删除在列表行内确认「删除对话 取消 / 删除」，对话头部的「…」菜单仍弹窗。
  * 归档的是正在看的对话时（图标、「…」菜单、头部菜单都一样），右边切到列表里相邻的未归档对话，没有就回到新对话页（窄窗口回列表），不停在只读页上。
- * 列表头「对话」标题右边紧跟「新建对话 +」；列表单独占满窗口时标题行右侧给窗口控制区让位。
+ * 列表头和收件箱同一个 46px 标题行（底部分隔线）：「对话」标题右边紧跟「新建对话 +」；列表单独占满窗口时标题行右侧给窗口控制区让位。
  * 标题行下面一排「常用员工」头像（照 Multica quick-agent-bar，每人每个空间存在服务端，最多 5 个）：点头像开新对话、
  * 悬停看名字、右键「移出常用」，「+」从能对话的员工里加；空间里没有能对话的员工时整排不出现。
  * 列表空着只写一行灰字「还没有对话」（照 Multica no_previous，不管有没有员工）；空间里还没有能对话的数字员工时「+」置灰（tooltip「先创建数字员工」），点开写明原因并给「去创建数字员工」。
@@ -29,6 +29,7 @@ import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/lib/toast';
+import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
@@ -42,7 +43,23 @@ import { ChatActionsMenu, RenameInput } from './ChatMenu';
 import { chatApi, formatChatTime, groupChats, MAX_PINNED_EMPLOYEES, toPreview, type ChatPinnedEmployee, type TeamChat } from './model';
 import { usableEmployees } from './useChatData';
 import { TeamTip } from '../components/TeamTip';
-import { LIST_ROW_AVATAR_SIZE, LIST_ROW_BASE, LIST_ROW_MENU_TRIGGER, LIST_ROW_TWO_LINE, listRowState } from '../components/listRow';
+import {
+  LIST_PANE_HEADER,
+  LIST_PANE_HEADER_STYLE,
+  LIST_ROW_AVATAR_SIZE,
+  LIST_ROW_AVATAR_SLOT,
+  LIST_ROW_BASE,
+  LIST_ROW_DOT,
+  LIST_ROW_DOT_SLOT,
+  LIST_ROW_MENU_TRIGGER,
+  LIST_ROW_META,
+  LIST_ROW_TIME,
+  LIST_ROW_TITLE,
+  LIST_ROW_TWO_LINE,
+  listRowSecondaryColor,
+  listRowState,
+  listRowTitleWeight,
+} from '../components/listRow';
 
 /** 行内确认条（照 Multica ConfirmRow）：替换预览那一行，不遮挡别的行；停止和删除共用 */
 export function ConfirmRow({
@@ -228,7 +245,7 @@ export function QuickEmployeeBar({ employees, onStart }: { employees: TeamEmploy
   const canAdd = addable.length > 0 && shown.length < MAX_PINNED_EMPLOYEES;
   if (!usable.length || (!shown.length && !canAdd)) return null;
   return (
-    <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-3 pb-1.5" aria-label={t('list.quickBar')} data-chat-quick-bar>
+    <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-4 pb-1.5 pt-2" aria-label={t('list.quickBar')} data-chat-quick-bar>
       {shown.map((e) => (
         <TeamTip key={e.id} text={e.name}>
         <button
@@ -367,7 +384,7 @@ export function ChatThreadList({
     // 在跑时预览照旧留着最后一条消息，「回复中…」放在时间的位置（照 Multica 列表：预览和状态同时看得到）
     const failed = Boolean(last?.failure_reason);
     const preview = (
-      <span className={cn('block truncate', unread ? 'text-[var(--text-secondary)]' : 'text-[var(--text-tertiary)]')}>
+      <span className={cn('block truncate', listRowSecondaryColor(unread))}>
         {last ? `${last.role === 'user' ? t('list.you') : ''}${toPreview(last.content)}` : t('list.noMessages')}
       </span>
     );
@@ -393,7 +410,9 @@ export function ChatThreadList({
           ctx.onContextMenu(e);
         }}
       >
-        <EmployeeHoverCard employeeId={chat.employee_id}><ActorFace type="employee" id={chat.employee_id} name={chat.employee_name} size={LIST_ROW_AVATAR_SIZE} /></EmployeeHoverCard>
+        <span className={LIST_ROW_AVATAR_SLOT}>
+          <EmployeeHoverCard employeeId={chat.employee_id}><ActorFace type="employee" id={chat.employee_id} name={chat.employee_name} size={LIST_ROW_AVATAR_SIZE} /></EmployeeHoverCard>
+        </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             {renaming === chat.id ? (
@@ -407,7 +426,7 @@ export function ChatThreadList({
                 }}
               />
             ) : (
-              <span className={cn('flex min-w-0 flex-1 items-center gap-1 text-sm', unread ? 'font-semibold' : 'font-medium')} title={title}>
+              <span className={cn('flex min-w-0 flex-1 items-center gap-1', LIST_ROW_TITLE, listRowTitleWeight(unread))} title={title}>
                 {chat.issue_id && (
                   <ListTodo size={13} className="shrink-0 text-[var(--text-tertiary)]" aria-label={t('list.issueChat')} data-chat-issue />
                 )}
@@ -417,17 +436,17 @@ export function ChatThreadList({
             {chat.pinned && !archived && <Pin size={11} className="shrink-0 text-[var(--text-tertiary)]" aria-label={t('list.pinned')} />}
             {waiting ? (
               <span
-                className="inline-flex size-4 shrink-0 items-center justify-center"
+                className={LIST_ROW_DOT_SLOT}
                 role="img"
                 aria-label={t('list.awaiting')}
                 title={t('list.awaiting')}
                 data-chat-awaiting
               >
-                <span className="size-2 rounded-full bg-[var(--card-status-awaiting)]" aria-hidden />
+                <span className={cn(LIST_ROW_DOT, 'bg-[var(--card-status-awaiting)]')} aria-hidden />
               </span>
             ) : typing ? (
               <span
-                className="flex shrink-0 items-center gap-1 text-11 text-[var(--text-tertiary)]"
+                className={cn('flex items-center gap-1', LIST_ROW_TIME)}
                 data-chat-typing
               >
                 <Spinner size={11} />
@@ -435,31 +454,31 @@ export function ChatThreadList({
               </span>
             ) : failed ? (
               <span
-                className="inline-flex size-4 shrink-0 items-center justify-center"
+                className={LIST_ROW_DOT_SLOT}
                 role="img"
                 aria-label={t('list.failed')}
                 title={t('list.failed')}
                 data-chat-failed
               >
-                <span className="size-2 rounded-full bg-[var(--card-status-error)]" aria-hidden />
+                <span className={cn(LIST_ROW_DOT, 'bg-[var(--card-status-error)]')} aria-hidden />
               </span>
             ) : unread ? (
               <span
-                className="inline-flex size-4 shrink-0 items-center justify-center"
+                className={LIST_ROW_DOT_SLOT}
                 role="img"
                 aria-label={t('list.unread')}
                 title={t('list.unread')}
                 data-chat-unread
               >
-                <span className="size-2 rounded-full bg-[var(--card-status-done)]" aria-hidden />
+                <span className={cn(LIST_ROW_DOT, 'bg-[var(--card-status-done)]')} aria-hidden />
               </span>
             ) : (
-              <span className="shrink-0 text-11 text-[var(--text-tertiary)]">
+              <span className={LIST_ROW_TIME}>
                 {formatChatTime(last?.created_at ?? chat.updated_at, i18n.language)}
               </span>
             )}
           </div>
-          <div className="mt-0.5 flex items-center gap-1.5 text-xs">
+          <div className={cn('mt-0.5 flex items-center gap-1.5', LIST_ROW_META)}>
             {deleteAsk ? (
               <ConfirmRow
                 data-chat-delete-confirm
@@ -520,11 +539,12 @@ export function ChatThreadList({
 
   return (
     <div className="flex h-full min-h-0 flex-col" aria-label={t('list.title')}>
-      <div className={cn('flex h-10 shrink-0 items-center gap-2 px-3', windowInset && 'pr-36')}>
+      <div className={cn(LIST_PANE_HEADER, 'gap-2', windowInset && 'pr-36')} style={{ ...WINDOW_DRAG_STYLE, ...LIST_PANE_HEADER_STYLE }}>
         {view === 'archived' ? (
           <button
             type="button"
             className="flex min-w-0 flex-1 items-center gap-1 text-sm font-medium"
+            style={WINDOW_NO_DRAG_STYLE}
             onClick={() => setView('history')}
           >
             <ArrowLeft size={14} /> {t('list.archived')} <span className="text-[var(--text-tertiary)]">{groups.archived.length}</span>
@@ -532,7 +552,9 @@ export function ChatThreadList({
         ) : (
           <>
             <span className="min-w-0 truncate text-sm font-medium">{t('list.title')}</span>
-            <NewChatButton employees={employees} loaded={employeesLoaded} onPick={onNew} onCreateEmployee={onCreateEmployee} />
+            <span className="flex" style={WINDOW_NO_DRAG_STYLE}>
+              <NewChatButton employees={employees} loaded={employeesLoaded} onPick={onNew} onCreateEmployee={onCreateEmployee} />
+            </span>
           </>
         )}
       </div>

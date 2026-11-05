@@ -63,4 +63,22 @@ describe('列表行规格', () => {
   it.each([...TWO_LINE_ROWS, ...SHELL_ROWS])('%s 引用共享规格，不手写行外壳', (rel) => {
     expect(read(rel)).toContain("components/listRow'");
   });
+
+  /** 收件箱和对话列表并排出现，行里面也必须同一套：头像槽位、标题字重、第二行颜色、时间、状态点、列表栏标题行 */
+  const SHARED_PARTS = [
+    'LIST_ROW_AVATAR_SLOT',
+    'listRowTitleWeight',
+    'listRowSecondaryColor',
+    'LIST_ROW_META',
+    'LIST_ROW_TIME',
+    'LIST_ROW_DOT_SLOT',
+    'LIST_ROW_DOT,',
+    'LIST_PANE_HEADER',
+    'LIST_PANE_HEADER_STYLE',
+    'LIST_ROW_MENU_TRIGGER',
+  ];
+  it.each(['pages/InboxPage.tsx', 'chat/ChatThreadList.tsx'])('%s 的行内部和标题栏用同一组规格', (rel) => {
+    const src = read(rel);
+    for (const part of SHARED_PARTS) expect(src, `${rel} 没用 ${part}`).toContain(part);
+  });
 });

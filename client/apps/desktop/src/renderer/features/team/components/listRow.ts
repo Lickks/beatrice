@@ -25,6 +25,34 @@ export const LIST_ROW_MENU_TRIGGER =
 /** 行头像尺寸：两行式行统一用 lg */
 export const LIST_ROW_AVATAR_SIZE = 'lg' as const;
 
+/** 头像槽位：固定 32px 居中，悬停卡、链接这些外层包装不会把头像撑高或挤偏 */
+export const LIST_ROW_AVATAR_SLOT = 'flex size-8 shrink-0 items-center justify-center';
+
+/** 标题字重：未读 600，已读 500；颜色都用正文色 */
+export function listRowTitleWeight(unread: boolean): string {
+  return unread ? 'font-semibold' : 'font-medium';
+}
+
+/** 第二行文字颜色：未读深一档 */
+export function listRowSecondaryColor(unread: boolean): string {
+  return unread ? 'text-[var(--text-secondary)]' : 'text-[var(--text-tertiary)]';
+}
+
+/** 时间和时间旁的徽标（「回复中…」「正在工作」） */
+export const LIST_ROW_TIME = 'shrink-0 text-11 text-[var(--text-tertiary)]';
+
+/** 状态点槽位（未读 / 失败 / 等我回答）：16px 方块，放在标题行右侧 */
+export const LIST_ROW_DOT_SLOT = 'inline-flex size-4 shrink-0 items-center justify-center';
+
+/** 状态点本身：8px 圆点，颜色由调用处给 */
+export const LIST_ROW_DOT = 'size-2 rounded-full';
+
+/** 列表栏标题行：46px，底部分隔线；左边距见 LIST_PANE_HEADER_STYLE */
+export const LIST_PANE_HEADER = 'flex h-[46px] shrink-0 items-center gap-1 border-b border-[var(--border-default)] pr-2';
+
+/** 标题行左边距：团队导航收起时左上角浮着侧栏 / 菜单按钮，标题往右让位 */
+export const LIST_PANE_HEADER_STYLE = { paddingLeft: 'calc(1rem + var(--team-chrome-inset, 0px))' } as const;
+
 /** 选中：浅色底 + 内阴影描边；未选中：悬停时浅色底 */
 export function listRowState(selected: boolean): string {
   return selected ? 'bg-[var(--surface-chip)] shadow-[inset_0_0_0_1px_var(--border-default)]' : 'hover:bg-[var(--surface-hover)]';
