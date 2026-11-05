@@ -239,7 +239,7 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
 let shared: RealtimeSync | null = null;
 const sync = () => (shared ??= createRealtimeSync(teamQueryClient));
 
-/** 挂在外壳上，把 main 转来的实时事件接到缓存失效。每个窗口只挂一次。 */
+/** 把 main 转来的实时事件接到缓存失效。只在 `TeamRealtimeSync`（登录区的根）里调，每个窗口一次，见 `TeamQueryProvider.tsx`。 */
 export function useTeamRealtimeSync(): void {
   useTeamEvents((event) => sync().handle(event));
 }

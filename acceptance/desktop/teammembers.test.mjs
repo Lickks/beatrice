@@ -1,5 +1,6 @@
 // Team · 成员（补齐 Multica）：D-960 应用设置资料卡改名字，存到 Server、团队空间名册跟着变；
-// D-961 真人头像用 Server 上的头像，点头像进成员详情；D-962 评论作者头像悬停弹资料卡；D-963 命令面板搜成员。
+// D-961 真人头像用 Server 上的头像，点头像进成员详情；D-962 评论作者头像悬停弹资料卡；D-963 命令面板搜成员；
+// D-964 看板开过之后去应用设置改名，不刷新回到看板，卡片负责人已是新名字（应用设置页不挂团队外壳，期间的实时事件也要接住）。
 // 团队空间、数字员工、任务、评论经控制面 /team/v1 对外接口准备，收尾删掉；改过的名字、头像按原值放回。
 // 头像要从系统文件框选图，界面驱动不了：D-961 / D-962 经接口设头像，看 Team 里显示的是它；
 // 「本机没有头像而 Server 有就用 Server 的」由 main/awb/__tests__/awbProfile.test.ts 覆盖。
@@ -105,6 +106,29 @@ test(acc.case('D-960', '应用设置资料卡改名字：卡片和侧栏跟着�
     await seen(page.getByRole('link', { name: `应用设置，当前用户：${name}` }).first(), '侧栏头像卡没跟着改名');
     await go(page, `#/team/${space.id}/settings?tab=members`);
     await seen(page.getByRole('row').filter({ hasText: '（你）' }).filter({ hasText: name }), '成员名册里自己那行不是新名字');
+  } finally {
+    await renameInSettings(original);
+    await until(async () => (await api('GET', '/team/v1/me/profile')).display_name === original, '名字没放回原来的');
+  }
+});
+
+test(acc.case('D-964', '看板开过之后去应用设置改名，不刷新回到看板：卡片上负责人已是新名字'), async () => {
+  const space = await createSpace();
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    body: { title: accName('issue'), status: 'backlog', assignee_type: 'member', assignee_id: me.userId },
+  });
+  const original = (await api('GET', '/team/v1/me/profile')).display_name;
+  const name = accName('name');
+  const assignee = () => page.locator(`[data-issue-id="${issue.id}"]`).getByTestId('card-assignee');
+  await go(page, `#/team/${space.id}/issues`);
+  await page.getByRole('button', { name: /^视图：/ }).click(); // radix 菜单用真实点击打开
+  await press(page.getByRole('menuitemradio', { name: '看板', exact: true }));
+  await until(async () => (await assignee().getAttribute('title').catch(() => null)) === original, '看板卡片负责人一开始不是我现在的名字');
+  try {
+    // 只改 hash、不刷新：团队缓存还是进设置页之前那份，只能靠实时事件更新
+    await renameInSettings(name);
+    await go(page, `#/team/${space.id}/issues`);
+    await until(async () => (await assignee().getAttribute('title').catch(() => null)) === name, '回到看板后卡片负责人还是旧名字（设置页期间的实时事件丢了）');
   } finally {
     await renameInSettings(original);
     await until(async () => (await api('GET', '/team/v1/me/profile')).display_name === original, '名字没放回原来的');

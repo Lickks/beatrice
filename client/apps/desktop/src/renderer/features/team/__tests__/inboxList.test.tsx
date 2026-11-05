@@ -8,7 +8,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../query/client';
-import { TeamQueryProvider } from '../query/TeamQueryProvider';
+import { TeamQueryProvider, TeamRealtimeSync } from '../query/TeamQueryProvider';
 import { inboxListKeys } from '../query/queries';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
@@ -75,6 +75,7 @@ afterEach(() => {
 const renderPage = () =>
   render(
     <TeamQueryProvider>
+      <TeamRealtimeSync />
       <MemoryRouter initialEntries={['/team/s1/inbox']}>
         <Routes>
           <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />

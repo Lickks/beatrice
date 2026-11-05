@@ -162,7 +162,6 @@ export function ModeSwitcher({
 
 /** Solo 外壳里用：自己取团队空间列表。 */
 export function SoloModeSwitcher({ compact = false }: { compact?: boolean }) {
-  // Provider 同时把实时事件接到缓存失效，Solo 侧栏的团队未读数才会跟着变
   return (
     <TeamQueryProvider>
       <SoloModeSwitcherInner compact={compact} />

@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../query/client';
-import { TeamQueryProvider } from '../query/TeamQueryProvider';
+import { TeamQueryProvider, TeamRealtimeSync } from '../query/TeamQueryProvider';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 type TeamEvent = { type: string; space_id?: string; payload?: unknown };
 const events = vi.hoisted(() => {
@@ -205,10 +205,11 @@ describe('inbox model', () => {
 });
 
 describe('InboxPage', () => {
-  // 实时事件由外壳上的 TeamQueryProvider 接到缓存失效，页面自己不订阅
+  // 实时事件由登录区根上的 TeamRealtimeSync 接到缓存失效，页面自己不订阅
   const renderPage = () =>
     render(
       <TeamQueryProvider>
+        <TeamRealtimeSync />
         <MemoryRouter initialEntries={['/team/s1/inbox']}>
           <Routes>
             <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />
@@ -399,6 +400,7 @@ describe('InboxPage activity badge & detail done', () => {
   const renderAt = (url = '/team/s1/inbox') =>
     render(
       <TeamQueryProvider>
+        <TeamRealtimeSync />
         <MemoryRouter initialEntries={[url]}>
           <Routes>
             <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />

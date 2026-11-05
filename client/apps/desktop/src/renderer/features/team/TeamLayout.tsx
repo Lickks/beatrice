@@ -54,12 +54,10 @@ import { CHAT_LAUNCHER_CLEARANCE, FloatingChat } from './chat/FloatingChat';
 import { useFloatingChatVisible } from './chat/floatingChatStore';
 import { NavigationProgress } from './components/motion';
 import { useChatUnread } from './chat/useChatUnread';
-import { commentDrafts } from './comments/drafts';
-import { useTeamEvents } from './events';
 import { patchPins, refreshPins, usePinList } from './query/pins';
 import { TeamQueryProvider } from './query/TeamQueryProvider';
 import { useInboxBanner } from './inbox/useInboxBanner';
-import { issueDrafts, useHasIssueDraft } from './issues/draftStore';
+import { useHasIssueDraft } from './issues/draftStore';
 import { ModeSwitcher } from './ModeSwitcher';
 import { saveRoute, teamMode } from './modeStore';
 import { SpaceCatalogProvider } from './issues/catalog';
@@ -68,7 +66,7 @@ import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, UnreadBadge } from './NavBits';
 import { needsOnboarding, ONBOARDING_PATH } from './onboarding/onboardingCommon';
 import { pinPath, PinnedList, type TeamPinItem } from './PinnedNav';
 import { NewIssueDialog, TeamSearch } from './search/TeamSearch';
-import { loadTeamMe, useTeamMe } from './useTeamMe';
+import { loadTeamMe } from './useTeamMe';
 import { useTeamGlobalShortcuts, useTeamShortcut } from './useTeamShortcut';
 import { useTeamSpaces } from './useTeamSpaces';
 import { useNarrowWindow } from './useNarrowWindow';
@@ -274,20 +272,6 @@ function useTeamPins(spaceId: string): { pins: TeamPinItem[]; reorder: (ids: str
   return { pins, reorder, unpin };
 }
 
-/** 别处删了团队空间、把我移出时清掉那个空间的评论草稿（照 Multica use-realtime-sync）；自己删 / 离开在设置页里清。 */
-function useCommentDraftCleanup() {
-  const meId = useTeamMe()?.id;
-  useTeamEvents((e) => {
-    const p = (e.payload ?? {}) as { space_id?: string; user_id?: string };
-    const spaceId = p.space_id || e.space_id;
-    if (!spaceId) return;
-    if (e.type === 'space:deleted' || (e.type === 'member:removed' && meId && p.user_id === meId)) {
-      commentDrafts.clearSpace(spaceId);
-      issueDrafts.delete(spaceId);
-    }
-  });
-}
-
 export function TeamLayout() {
   return (
     <TeamQueryProvider>
@@ -332,7 +316,6 @@ function TeamShell() {
   const newIssueKey = useAppShortcutDisplay('team-new-issue');
   const hasIssueDraft = useHasIssueDraft(spaceId);
   useInboxBanner();
-  useCommentDraftCleanup();
   const isMac = window.electronAPI?.platform === 'darwin';
   // ChromeActions 钉在窗口左上角（mac 让红绿灯），切换器紧跟其后，与 Solo 侧栏顶行同一位置
   const chromeLeft = isMac ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft : CHROME_ACTIONS_GEOMETRY.defaultLeft;
