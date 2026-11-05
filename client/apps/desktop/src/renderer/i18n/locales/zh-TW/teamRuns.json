@@ -215,6 +215,8 @@
   "statElapsed": "經過時間",
   "statRuns": "執行次數",
   "latest": "最近",
+  "queuedCount_one": "{{count}} 個排隊中",
+  "queuedCount_other": "{{count}} 個排隊中",
   "openTimeline": "打開時間線",
   "moreRuns": "還有 {{count}} 次",
   "stripAria": "每次執行的費用——打開執行記錄",

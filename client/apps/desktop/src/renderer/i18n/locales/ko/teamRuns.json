@@ -215,6 +215,8 @@
   "statElapsed": "경과 시간",
   "statRuns": "실행 횟수",
   "latest": "최근",
+  "queuedCount_one": "{{count}}개 대기 중",
+  "queuedCount_other": "{{count}}개 대기 중",
   "openTimeline": "타임라인 열기",
   "moreRuns": "{{count}}회 더",
   "stripAria": "실행별 비용 — 실행 기록 열기",

@@ -215,6 +215,8 @@
   "statElapsed": "Elapsed",
   "statRuns": "Runs",
   "latest": "Latest",
+  "queuedCount_one": "{{count}} queued",
+  "queuedCount_other": "{{count}} queued",
   "openTimeline": "Open timeline",
   "moreRuns": "{{count}} more",
   "stripAria": "Cost of each run — open run history",

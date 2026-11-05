@@ -75,6 +75,14 @@ describe('TeamPage 属性栏', () => {
   });
 });
 
+describe('TeamPage 属性栏的定位（参考 Multica #9361）', () => {
+  it('常驻的右栏是自己的定位上下文：里面的绝对定位内容不会逃到右栏外面撑高整页', () => {
+    window.localStorage.removeItem('acc.aside');
+    render(<TeamPage title="t" aside={<div>props</div>}>body</TeamPage>);
+    expect(screen.getByText('props').closest('aside')?.className).toContain('relative');
+  });
+});
+
 describe('TeamPage 手动收起属性栏', () => {
   it('给了 asideCollapseKey 时宽窗口也有开关，收起后记在本机', () => {
     observeWidth(1400);

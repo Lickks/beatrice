@@ -320,7 +320,8 @@ export function TeamPage({
                     <div className="h-full w-px bg-transparent transition-colors group-hover/handle:bg-[var(--settings-section-desc)]" />
                   </div>
                 )}
-                <aside className="flex flex-col overflow-auto border-l [scrollbar-gutter:stable] border-[var(--border-default)]" style={{ width: asideWidth }}>
+                {/* relative：右栏自己做滚动区，里面的绝对定位内容（执行日志的状态标签等）以它为包含块，不溢出到外面撑高整页（参考 Multica #9361） */}
+                <aside className="relative flex flex-col overflow-auto border-l [scrollbar-gutter:stable] border-[var(--border-default)]" style={{ width: asideWidth }}>
                   {aside}
                 </aside>
               </div>

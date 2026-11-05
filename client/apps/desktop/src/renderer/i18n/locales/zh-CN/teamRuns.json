@@ -215,6 +215,8 @@
   "statElapsed": "经过时间",
   "statRuns": "运行次数",
   "latest": "最近",
+  "queuedCount_one": "{{count}} 个排队中",
+  "queuedCount_other": "{{count}} 个排队中",
   "openTimeline": "打开时间线",
   "moreRuns": "还有 {{count}} 次",
   "stripAria": "每次运行的费用——打开运行记录",

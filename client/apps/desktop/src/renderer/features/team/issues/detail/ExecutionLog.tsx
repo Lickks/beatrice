@@ -1,8 +1,8 @@
 /**
  * 执行日志（照 Multica execution-log-section + issue-runs-dialog）：
  * 头部是「执行日志」（点了收起）、进行中的运行数、「N 次运行 · $费用」（点了打开「运行记录」弹窗：RunsDialog）；
- * 正文先列进行中的运行（用时每秒走），再是已花费 / Token / 数字员工工作三项合计、每次运行的迷你费用柱（RunCostBars）、
- * 最近 3 次已结束的运行，更早的写「打开时间线 · 还有 N 次」。每行两行字，悬停时右侧换成 查看记录 / 停止 / 重试 三个图标。
+ * 正文先列进行中的运行（用时每秒走；排队中的两条以上折成一行「谁 · N 个排队中」，点开逐条列），再是已花费 / Token / 数字员工工作三项合计、每次运行的迷你费用柱（RunCostBars），
+ * 最近 3 次已结束的运行压成一行（员工 · 触发来源 + 费用，失败写原因，细节在悬停提示里），更早的写「打开时间线 · 还有 N 次」。进行中的运行每行两行字，悬停时右侧换成 查看记录 / 停止 / 重试 三个图标。
  * 停止任何成员都能按（ADR-0007，公开留痕），先二次确认；失败 / 已停止的可重试；「查看记录」打开执行记录弹窗。
  * 最近一次运行失败时，任务标题下方显示红色状态条（FailedRunBanner）。
  *
@@ -12,7 +12,7 @@
  * 文字走 TeamMarkdown。失败运行顶部只放一个错误块（原因、处理建议、重试），事件里同一段报错不再重复。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { AlertCircle, ArrowDownUp, Ban, Check, Clock, Copy, FolderOpen, ListFilter, Loader2, RotateCcw, ScrollText, Search, Square, X } from 'lucide-react';
+import { AlertCircle, ArrowDownUp, Ban, Check, ChevronRight, Clock, Copy, FolderOpen, ListFilter, Loader2, RotateCcw, ScrollText, Search, Square, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { forwardRef, memo, useCallback, useMemo, useRef, useState, type HTMLAttributes } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -152,7 +152,8 @@ function RunTimer({ run }: { run: TeamRun }) {
 }
 
 /** 一次运行一行（照 Multica 执行日志）：第一行 数字员工 · 触发来源 + 右侧状态（进行中的是跳动的用时，结束的是状态图标 + 费用），
- *  第二行微字 时间 · 用时 · tokens · 模型 / 失败原因。悬停（或键盘聚焦）时右侧换成 查看记录 / 停止 / 重试 三个图标。 */
+ *  第二行微字 时间 · 用时 · tokens · 模型 / 失败原因。悬停（或键盘聚焦）时右侧换成 查看记录 / 停止 / 重试 三个图标。
+ *  `compact`：已结束的运行压成一行（员工 · 触发来源 + 右侧费用，失败时右侧写原因），其余细节挂在悬停提示里（参考 Multica #9659）。 */
 function OpenWorkspaceButton({ run }: { run: TeamRun }) {
   const { t } = useTranslation('teamRuns');
   const navigate = useNavigate();
@@ -176,10 +177,12 @@ function RunRow({
   run,
   onTranscript,
   actions,
+  compact = false,
 }: {
   run: TeamRun;
   onTranscript: (run: TeamRun) => void;
   actions: ReturnType<typeof useRunActions>;
+  compact?: boolean;
 }) {
   const { t, i18n } = useTranslation('teamRuns');
   const { t: tc } = useTranslation();
@@ -199,9 +202,18 @@ function RunRow({
     shortModel(run.model),
   ].filter(Boolean);
   return (
-    <div className="group py-1.5" data-run-id={run.id} data-run-status={run.status}>
+    <div
+      className={cn('group', compact ? 'py-1' : 'py-1.5')}
+      data-run-id={run.id}
+      data-run-status={run.status}
+      title={compact ? detail.join(' · ') : undefined}
+    >
       <div className="flex items-center gap-2 text-xs">
-        <ActorAvatar name={run.employee_name} type="employee" id={run.employee_id} working={run.status === 'running'} hoverCard />
+        {compact ? (
+          <RunStatusIcon status={run.status} />
+        ) : (
+          <ActorAvatar name={run.employee_name} type="employee" id={run.employee_id} working={run.status === 'running'} hoverCard />
+        )}
         <span className="min-w-0 flex-1 truncate">
           <span className="font-medium">{run.employee_name}</span>
           <span className="text-[var(--text-secondary)]"> · {t(`trigger.${run.trigger_source}`, { defaultValue: run.trigger_source })}</span>
@@ -213,6 +225,12 @@ function RunRow({
                 <RunStatusIcon status={run.status} />
                 <RunTimer run={run} />
               </>
+            ) : compact ? (
+              failed ? (
+                <span className="max-w-28 truncate text-[var(--error-fg)]">{failed.label}</span>
+              ) : (
+                <span className="text-[var(--text-secondary)]">{priced ? fmtCost(run.usage!.cost_usd) : '—'}</span>
+              )
             ) : (
               <>
                 <RunStatusIcon status={run.status} />
@@ -253,11 +271,46 @@ function RunRow({
         </span>
       </div>
       {/* 第二行微字，一行放不下就截断，不在词中间折行 */}
-      <div className="truncate pl-6 text-[11px] text-[var(--text-tertiary)]" title={detail.join(' · ')}>
-        {failed && <span className="text-[var(--error-fg)]">{failed.label} · </span>}
-        {detail.join(' · ')}
-      </div>
+      {!compact && (
+        <div className="truncate pl-6 text-[11px] text-[var(--text-tertiary)]" title={detail.join(' · ')}>
+          {failed && <span className="text-[var(--error-fg)]">{failed.label} · </span>}
+          {detail.join(' · ')}
+        </div>
+      )}
     </div>
+  );
+}
+
+/** 排队中的运行两条以上折成一行：谁在排、几个，点开逐条列出（各带停止）。只有一条就照常一行。 */
+function QueuedRunsGroup({
+  runs,
+  onTranscript,
+  actions,
+}: {
+  runs: TeamRun[];
+  onTranscript: (run: TeamRun) => void;
+  actions: ReturnType<typeof useRunActions>;
+}) {
+  const { t } = useTranslation('teamRuns');
+  const [expanded, setExpanded] = useState(false);
+  const names = [...new Set(runs.map((r) => r.employee_name))];
+  return (
+    <>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+        className="flex w-full items-center gap-2 rounded px-1 py-1 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        <span className="min-w-0 flex-1 truncate">{names.join(', ')}</span>
+        <span className="flex shrink-0 items-center gap-1 tabular-nums">
+          {t('queuedCount', { count: runs.length })}
+          <ChevronRight aria-hidden className={cn('h-3 w-3 transition-transform motion-reduce:transition-none', expanded && 'rotate-90')} />
+        </span>
+      </button>
+      {expanded && runs.map((r) => <RunRow key={r.id} run={r} onTranscript={onTranscript} actions={actions} />)}
+    </>
   );
 }
 
@@ -265,6 +318,8 @@ export const newestFirstOrder = (a: TeamRun, b: TeamRun) => b.created_at.localeC
 
 /** 执行日志里直接列出的已结束运行条数，更早的进「运行记录」（照 Multica LATEST_PAST_RUNS） */
 export const LATEST_PAST_RUNS = 3;
+/** 排队的运行到这个数才折成一组（照 Multica MIN_QUEUED_GROUP） */
+const MIN_QUEUED_GROUP = 2;
 
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
@@ -288,6 +343,9 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
   const actions = useRunActions(onChanged);
   const active = runs.filter(isActiveRun).sort(newestFirstOrder);
+  // 排队中的单独折叠（照 Multica MIN_QUEUED_GROUP），其余在跑的运行照常一行一条
+  const queued = active.filter((r) => r.status === 'queued');
+  const started = active.filter((r) => r.status !== 'queued');
   const ended = runs.filter((r) => !isActiveRun(r)).sort(newestFirstOrder);
   // 日志里用到的合计、迷你柱都不随时间变（进行中的运行费用结束前是 0），不跟每秒的计时走
   const timeline = useMemo(() => buildRunTimeline(runs, Date.now()), [runs]);
@@ -325,9 +383,14 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
       />
       {!collapsed && (
         <div className="pl-2">
-          {active.map((r) => (
+          {started.map((r) => (
             <RunRow key={r.id} run={r} onTranscript={setTranscript} actions={actions} />
           ))}
+          {queued.length >= MIN_QUEUED_GROUP ? (
+            <QueuedRunsGroup runs={queued} onTranscript={setTranscript} actions={actions} />
+          ) : (
+            queued.map((r) => <RunRow key={r.id} run={r} onTranscript={setTranscript} actions={actions} />)
+          )}
           {active.length > 0 && ended.length > 0 && <hr className="my-1 border-[var(--border-default)]" />}
           {ended.length > 0 && (
             <>
@@ -339,7 +402,7 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
               <RunCostBars timeline={timeline} onOpen={() => setRunsOpen(true)} />
               <p className="mt-2 text-[10px] text-[var(--text-tertiary)]">{t('latest')}</p>
               {latest.map((r) => (
-                <RunRow key={r.id} run={r} onTranscript={setTranscript} actions={actions} />
+                <RunRow key={r.id} run={r} onTranscript={setTranscript} actions={actions} compact />
               ))}
               {more > 0 && (
                 <button

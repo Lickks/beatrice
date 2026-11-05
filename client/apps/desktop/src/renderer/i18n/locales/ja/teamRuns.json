@@ -215,6 +215,8 @@
   "statElapsed": "経過時間",
   "statRuns": "実行回数",
   "latest": "最近",
+  "queuedCount_one": "{{count}} 件待機中",
+  "queuedCount_other": "{{count}} 件待機中",
   "openTimeline": "タイムラインを開く",
   "moreRuns": "他 {{count}} 回",
   "stripAria": "各実行の費用 — 実行履歴を開く",
