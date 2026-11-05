@@ -5,7 +5,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from awb_cp.team import models as tm
-from awb_cp.team.chat import fallback_title, plain_mentions, sanitize_title
+from awb_cp.team.chat import fallback_title, plain_mentions
+from awb_cp.team.titles import build_regenerate_title_prompt, normalize_auto_title, validate_title_output
 from awb_cp.team.core import iso
 from team_harness import TeamHarness
 
@@ -28,6 +29,9 @@ def setup(h: TeamHarness, *, access: str = "space") -> SimpleNamespace:
 
 
 def api(h, method, path, user, body=None, status=200):
+    # 桌面每次发消息 / 重起标题都带界面语言（起标题跟界面走）；测试默认带 zh-CN，缺参数的用例直接打 client
+    if method == "POST" and (path.endswith("/messages") or path.endswith("/title/regenerate")):
+        body = {"locale": "zh-CN", **(body or {})}
     r = h.client.request(method, f"/team{path}", json=body, headers=user["headers"])
     assert r.status_code == status, r.text
     return r.json().get("result") if status == 200 else r.json()
@@ -419,7 +423,7 @@ def test_messages_pagination() -> None:
 
 
 def test_llm_title_replaces_fallback_unless_renamed() -> None:
-    h = TeamHarness(node_handler=lambda node_id, method, params: {"text": '标题："修复 登录 问题"。'})
+    h = TeamHarness(node_handler=lambda node_id, method, params: {"text": "修复 登录 问题"})
     x = setup(h)
     chat = new_chat(h, x)
     svc = h.ctx.services["chat"]
@@ -431,7 +435,7 @@ def test_llm_title_replaces_fallback_unless_renamed() -> None:
     calls = [c for c in h.node_calls if c[1] == "team_oneshot"]
     assert calls and calls[0][2]["user_id"] == x.emp and calls[0][2]["engine"] == "claude"
     # 期间被手动改名：不覆盖
-    assert svc.generate_title(chat["id"], x.emp, "claude", "旧标题", "x") is False
+    assert svc.generate_title(chat["id"], x.emp, "claude", "旧标题", "x", "zh-CN") is False
 
 
 def test_issue_reference_marks_chat_and_titles_it() -> None:
@@ -468,11 +472,22 @@ def test_selected_skill_stays_out_of_the_title() -> None:
     assert plain_mentions("[/lint](slash://skill/tsk) 和 [@Eve](mention://employee/e1)") == "/lint 和 Eve"
 
 
-def test_sanitize_title() -> None:
-    assert sanitize_title('"Title: Fix login".') == "Fix login"
-    assert sanitize_title("「标题：修复登录问题」。") == "修复登录问题"
-    assert sanitize_title("  a\n b  ") == "a b"
-    assert sanitize_title("。。") == ""
+def test_title_output_is_validated_like_solo() -> None:
+    # 与 Solo validateTitleOutput 同口径：去成对引号、拒元信息前缀 / 角色标签 / 多行 / 指令回声 / 超 40 字
+    assert validate_title_output('"修复登录问题"') == "修复登录问题"
+    assert validate_title_output("「修复登录问题」") == "修复登录问题"
+    assert validate_title_output("  Fix   login  ") == "Fix login"
+    assert validate_title_output("标题：修复登录问题") is None
+    assert validate_title_output("Here is the title: Fix login") is None
+    assert validate_title_output("User: 登录老是失败") is None
+    assert validate_title_output("修复\n登录") is None
+    assert validate_title_output("生成简洁中文标题。") is None
+    assert validate_title_output("Generate a concise title.") is None
+    assert validate_title_output("a" * 41) is None
+    assert validate_title_output("a" * 40) == "a" * 40
+    assert validate_title_output(None) is None
+    assert normalize_auto_title("  a\n b  ") == "a b"
+    assert normalize_auto_title("字" * 50) == "字" * 40
 
 
 def test_chat_tools_only_read_current_chat() -> None:
@@ -699,15 +714,15 @@ def test_pending_list_flags_a_run_waiting_for_an_answer() -> None:
 
 
 def test_regenerate_title_returns_a_title_and_leaves_the_chat_alone() -> None:
-    h = TeamHarness(node_handler=lambda node_id, method, params: {"text": '标题："修复 登录 问题"。'})
+    h = TeamHarness(node_handler=lambda node_id, method, params: {"text": "修复 登录 问题"})
     x = setup(h)
     chat = new_chat(h, x, title="旧标题")
     api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "登录老是失败"})
     got = api(h, "POST", f"/v1/chats/{chat['id']}/title/regenerate", x.alice)
     assert got == {"title": "修复 登录 问题", "reason": None}
     assert api(h, "GET", f"/v1/chats/{chat['id']}", x.alice)["title"] == "旧标题"
-    prompts = [c[2]["prompt"] for c in h.node_calls if c[1] == "team_oneshot" and "most recent messages" in c[2]["prompt"]]
-    assert prompts and "User: 登录老是失败" in prompts[-1]
+    prompts = [c[2]["prompt"] for c in h.node_calls if c[1] == "team_oneshot" and "conversation below" in c[2]["prompt"]]
+    assert prompts and "User: 登录老是失败" in prompts[-1] and "Write the title in Simplified Chinese." in prompts[-1]
     api(h, "POST", f"/v1/chats/{chat['id']}/title/regenerate", x.bob, status=403)
 
 
@@ -761,29 +776,44 @@ def test_regenerate_title_says_why_it_gave_no_title() -> None:
     assert api(h, "POST", f"/v1/chats/{chat['id']}/title/regenerate", x.alice) == {"title": None, "reason": "no_messages"}
     assert "team_oneshot" not in calls
     api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "登录老是失败"})
-    # 模型给回的正是当前标题：照给，但原因是 unchanged
-    assert api(h, "POST", f"/v1/chats/{chat['id']}/title/regenerate", x.alice) == {"title": "旧标题", "reason": "unchanged"}
+    # 模型给回的和当前标题一样也照给（和 Solo 一样，不做「未变化」特判）
+    assert api(h, "POST", f"/v1/chats/{chat['id']}/title/regenerate", x.alice) == {"title": "旧标题", "reason": None}
 
 
-def test_a_failed_first_title_is_retried_once_on_the_second_message() -> None:
-    answers = iter(["", "修复 登录 问题"])  # 第一次模型给空，第二次给出标题
-    def handler(node_id, method, params):
-        if method == "team_oneshot" and "opening message" in str(params.get("prompt")):
-            return {"text": next(answers, "")}
-        return {}
+def test_regenerate_title_needs_the_interface_locale() -> None:
+    h = TeamHarness(node_handler=lambda node_id, method, params: {"text": "修复 登录 问题"})
+    x = setup(h)
+    chat = new_chat(h, x)
+    api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "登录老是失败"})
+    r = h.client.post(f"/team/v1/chats/{chat['id']}/title/regenerate", json={}, headers=x.alice["headers"])
+    assert r.status_code == 400 and r.json()["code"] == "team_invalid"
+    r = h.client.post(f"/team/v1/chats/{chat['id']}/title/regenerate", json={"locale": "fr"}, headers=x.alice["headers"])
+    assert r.status_code == 400 and r.json()["code"] == "team_invalid"
 
-    h = TeamHarness(node_handler=handler)
+
+def test_regenerate_prompt_carries_the_opening_only_when_the_window_misses_it() -> None:
+    # 与 Solo buildRegenerateTitlePrompt 同一套口径：开场只在窗口没覆盖到时单独给出，素材按分隔符包住、转义
+    with_opening = build_regenerate_title_prompt("开场 <A & B>", "User: 后来的话", "en")
+    assert "Write the title in English." in with_opening
+    assert "<conversation_opening>\n开场 &lt;A &amp; B&gt;\n</conversation_opening>" in with_opening
+    assert "<recent_conversation>\nUser: 后来的话\n</recent_conversation>" in with_opening
+    without = build_regenerate_title_prompt(None, "User: 后来的话", "ja")
+    assert "Write the title in Japanese." in without and "conversation_opening" not in without
+
+
+def test_a_failed_first_title_keeps_the_placeholder_and_is_not_retried() -> None:
+    # 和 Solo 一样：AI 起名没成就留着用户原话占位，后面的消息不再重试
+    h = TeamHarness(node_handler=lambda node_id, method, params: {"text": ""})
     x = setup(h)
     chat = new_chat(h, x)
     api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "登录老是失败"})
     for t in __import__("threading").enumerate():
         if t.name == "team-chat-title":
             t.join(5)
-    assert api(h, "GET", f"/v1/chats/{chat['id']}", x.alice)["title"] == "登录老是失败"  # 第一次没成，留着截断的原话
     api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "顺便看看日志"})
     for t in __import__("threading").enumerate():
         if t.name == "team-chat-title":
             t.join(5)
-    assert api(h, "GET", f"/v1/chats/{chat['id']}", x.alice)["title"] == "修复 登录 问题"
-    prompts = [c[2]["prompt"] for c in h.node_calls if c[1] == "team_oneshot" and "opening message" in c[2]["prompt"]]
-    assert len(prompts) == 2 and "登录老是失败" in prompts[-1]
+    assert api(h, "GET", f"/v1/chats/{chat['id']}", x.alice)["title"] == "登录老是失败"
+    prompts = [c[2]["prompt"] for c in h.node_calls if c[1] == "team_oneshot" and "conversation" not in c[2]["prompt"]]
+    assert len(prompts) == 1

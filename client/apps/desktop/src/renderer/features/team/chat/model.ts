@@ -1,4 +1,5 @@
 /** 对话（第 17 项）的接口形状与纯逻辑。接口见 server/control-plane/awb_cp/team/chat.py。 */
+import i18n from '../../../i18n';
 import { qs, teamApi } from '../api';
 import { MENTION_RE, mentionMarkdown, SLASH_SKILL_RE } from '../issues/mentions';
 import type { StatusCategory, TeamAttachment, TeamRun, TeamRunMessage } from '../issues/types';
@@ -95,6 +96,9 @@ export interface MessagesPage {
   next_cursor: string | null;
 }
 
+/** 起标题用的界面语言（与 Solo 一样跟界面设置走）；服务端按它定 prompt 与标题语言 */
+const titleLocale = () => i18n.resolvedLanguage;
+
 export const chatApi = {
   list: (spaceId: string) => teamApi.get<TeamChat[]>(`/team/v1/spaces/${spaceId}/chats?status=all`),
   /** 这个空间里我的对话中还没结束的运行（列表行上的「回复中…」） */
@@ -114,10 +118,13 @@ export const chatApi = {
     teamApi.post<{ message: ChatMessage; run_id: string; queued: boolean }>(`/team/v1/chats/${id}/messages`, {
       content,
       attachment_ids: attachmentIds,
+      locale: titleLocale(),
     }),
   read: (id: string) => teamApi.post<TeamChat>(`/team/v1/chats/${id}/read`),
   regenerateTitle: (id: string) =>
-    teamApi.post<{ title: string | null; reason: string | null }>(`/team/v1/chats/${id}/title/regenerate`),
+    teamApi.post<{ title: string | null; reason: string | null }>(`/team/v1/chats/${id}/title/regenerate`, {
+      locale: titleLocale(),
+    }),
   pending: (id: string) => teamApi.get<ChatPending>(`/team/v1/chats/${id}/pending`),
   cancelQueued: (id: string, runId?: string) =>
     teamApi.del<{ cancelled: { run_id: string; content: string; attachments: UploadedBlob[] }[] }>(

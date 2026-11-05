@@ -38,12 +38,7 @@
     "unpin": "고정 해제",
     "archive": "보관",
     "unarchive": "보관 해제",
-    "delete": "삭제",
-    "aiRename": "AI로 제목 생성",
-    "aiRenameFailed": "제목을 만들지 못했어요. 직접 바꿔 주세요",
-    "aiRenameNoMessages": "메시지를 먼저 보내야 제목을 만들 수 있어요",
-    "aiRenameNoHomeNode": "이 디지털 직원은 소속 노드가 없어서 제목을 만들 수 없어요",
-    "aiRenameUnchanged": "AI가 현재 제목이 적절하다고 판단했어요"
+    "delete": "삭제"
   },
   "delete": {
     "title": "이 대화를 삭제할까요?",

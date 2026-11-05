@@ -398,7 +398,6 @@ export function ChatThreadList({
                 className="flex-1"
                 initial={chat.title}
                 onRegenerate={() => chatApi.regenerateTitle(chat.id)}
-                regenerateBlocked={chat.last_message ? undefined : t('menu.aiRenameNoMessages')}
                 onDone={(next) => {
                   setRenaming(null);
                   if (next) void run(() => chatApi.update(chat.id, { title: next }));

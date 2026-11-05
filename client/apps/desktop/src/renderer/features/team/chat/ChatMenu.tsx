@@ -123,28 +123,18 @@ export function ChatActionsMenu({
   );
 }
 
-/** 改名输入框：一出来就聚焦并全选；回车 / 失焦保存，Esc 取消。 */
-/** 重起标题失败的原因码 → 提示文案（unchanged 单独处理，不算失败） */
-const REGENERATE_FAILURE_KEY: Record<string, string> = {
-  no_messages: 'menu.aiRenameNoMessages',
-  no_home_node: 'menu.aiRenameNoHomeNode',
-  model_failed: 'menu.aiRenameFailed',
-};
-
+/** 改名输入框：一出来就聚焦并全选；回车 / 失焦保存，Esc 取消。文案与交互照 Solo 的 SessionRenameInput。 */
 export function RenameInput({
   initial,
   className,
   onDone,
   onRegenerate,
-  regenerateBlocked,
 }: {
   initial: string;
   className?: string;
   onDone: (title: string | null) => void;
   /** Magic 按钮：按对话内容重起标题；结果只填进输入框，Enter 确认才生效（照 Solo 的重命名框） */
   onRegenerate?: () => Promise<{ title: string | null; reason: string | null }>;
-  /** 现在还不能生成（比如还没有消息）：按钮禁用，悬停显示原因 */
-  regenerateBlocked?: string;
 }) {
   const { t } = useTranslation('teamChat');
   const [value, setValue] = useState(initial);
@@ -173,16 +163,13 @@ export function RenameInput({
           ref.current?.focus();
           ref.current?.select();
         });
+      } else if (reason === 'no_messages') {
+        toast.warning(t('aiRename:noMaterial'));
+      } else {
+        toast.warning(t('common:ccAgent.rename.aiRenameFailed'));
       }
-      if (reason === 'unchanged') {
-        toast.info(t('menu.aiRenameUnchanged'));
-      } else if (reason) {
-        toast.warning(t(REGENERATE_FAILURE_KEY[reason] ?? 'menu.aiRenameFailed'));
-      } else if (!next) {
-        toast.warning(t('menu.aiRenameFailed'));
-      }
-    } catch (error) {
-      if (!done.current) toast.error(decodeTeamError(error).message);
+    } catch {
+      if (!done.current) toast.warning(t('common:ccAgent.rename.aiRenameFailed'));
     } finally {
       setGenerating(false);
     }
@@ -207,11 +194,11 @@ export function RenameInput({
       {onRegenerate && (
         <button
           type="button"
-          aria-label={t('menu.aiRename')}
-          title={regenerateBlocked ?? t('menu.aiRename')}
-          disabled={generating || Boolean(regenerateBlocked)}
+          aria-label={t('common:ccAgent.rename.aiRename')}
+          title={t('common:ccAgent.rename.aiRename')}
+          aria-disabled={generating}
           style={WINDOW_NO_DRAG_STYLE}
-          className="absolute right-0.5 flex h-5 w-5 items-center justify-center rounded text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-secondary)] disabled:opacity-60"
+          className="absolute right-0.5 flex h-5 w-5 items-center justify-center rounded text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-secondary)] aria-disabled:opacity-60"
           // 按下不抢焦点：焦点离开输入框会先触发保存
           onMouseDown={(e) => e.preventDefault()}
           onClick={(e) => {

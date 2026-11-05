@@ -12,11 +12,12 @@ const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del
 const confirm = vi.hoisted(() => vi.fn(async () => true));
 /** 每次渲染注册的实时事件回调；emit 时都叫一遍（状态更新都是函数式的，旧回调也安全） */
 const events = vi.hoisted(() => ({ handlers: new Set<(e: { type: string; payload?: unknown }) => void>() }));
-const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
 /** Markdown 渲染次数：消息气泡重渲染就会涨 */
 const mdRenders = vi.hoisted(() => ({ n: 0 }));
 
 vi.mock('react-virtuoso', () => import('../../../../../test/vitest/react-virtuoso-stub'));
+vi.mock('../../../../i18n', () => ({ default: { resolvedLanguage: 'zh-CN' } }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
   initReactI18next: { type: '3rdParty', init: () => {} },
@@ -250,6 +251,7 @@ describe('ChatPage', () => {
       expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c9/messages', {
         content: 'starters.capabilities.prompt',
         attachment_ids: [],
+        locale: 'zh-CN',
       }),
     );
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/chats', { employee_id: 'e1', project_id: null });
@@ -303,7 +305,7 @@ describe('ChatPage', () => {
     await waitFor(() => expect((screen.getByRole('button', { name: 'input.send' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'input.send' }));
     await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c9/messages', { content: '[/review](slash://skill/k1)', attachment_ids: [] }),
+      expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c9/messages', { content: '[/review](slash://skill/k1)', attachment_ids: [], locale: 'zh-CN' }),
     );
   });
 
@@ -657,7 +659,7 @@ describe('ChatPage', () => {
     await waitFor(() => expect(screen.getByText('pasted-text.txt')).toBeTruthy());
     // 只有附件也能发（照 Solo 的判空）
     fireEvent.click(await screen.findByRole('button', { name: 'input.send' }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: '', attachment_ids: ['b1'] }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: '', attachment_ids: ['b1'], locale: 'zh-CN' }));
   });
 
   it('sends with Enter in an existing chat', async () => {
@@ -673,7 +675,7 @@ describe('ChatPage', () => {
     const input = screen.getByRole('textbox', { name: 'input.label' }) as Box;
     typeIn(input, 'hi');
     fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: 'hi', attachment_ids: [] }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: 'hi', attachment_ids: [], locale: 'zh-CN' }));
     expect(location).toBe('/team/s1/chat?session=c1');
   });
 
@@ -761,7 +763,7 @@ describe('ChatPage', () => {
     const onDone = vi.fn();
     const onRegenerate = vi.fn().mockResolvedValue({ title: '新标题', reason: null });
     testingRender(<RenameInput initial="旧标题" onDone={onDone} onRegenerate={onRegenerate} />);
-    fireEvent.click(screen.getByLabelText('menu.aiRename'));
+    fireEvent.click(screen.getByLabelText('common:ccAgent.rename.aiRename'));
     await waitFor(() => expect((screen.getByLabelText('menu.rename') as HTMLInputElement).value).toBe('新标题'));
     expect(onRegenerate).toHaveBeenCalledTimes(1);
     expect(onDone).not.toHaveBeenCalled();
@@ -769,21 +771,26 @@ describe('ChatPage', () => {
     expect(onDone).toHaveBeenCalledWith('新标题');
   });
 
-  it('the rename box can not regenerate yet when the chat has no messages (disabled, reason on hover)', () => {
-    testingRender(<RenameInput initial="新对话" onDone={vi.fn()} onRegenerate={vi.fn()} regenerateBlocked="menu.aiRenameNoMessages" />);
-    const magic = screen.getByLabelText('menu.aiRename') as HTMLButtonElement;
-    expect(magic.disabled).toBe(true);
-    expect(magic.getAttribute('title')).toBe('menu.aiRenameNoMessages');
+  it('the rename box says why it could not title a chat with no messages, and leaves the box alone', async () => {
+    toasts.warning.mockClear();
+    const onDone = vi.fn();
+    const onRegenerate = vi.fn().mockResolvedValue({ title: null, reason: 'no_messages' });
+    testingRender(<RenameInput initial="新对话" onDone={onDone} onRegenerate={onRegenerate} />);
+    fireEvent.click(screen.getByLabelText('common:ccAgent.rename.aiRename'));
+    await waitFor(() => expect(toasts.warning).toHaveBeenCalledWith('aiRename:noMaterial'));
+    expect((screen.getByLabelText('menu.rename') as HTMLInputElement).value).toBe('新对话');
+    expect(onDone).not.toHaveBeenCalled();
   });
 
-  it('an unchanged title is filled in and saved only on Enter, never silently', async () => {
+  it('a failed Magic shows the same failure toast as Solo, and never saves by itself', async () => {
+    toasts.warning.mockClear();
     const onDone = vi.fn();
-    const onRegenerate = vi.fn().mockResolvedValue({ title: '旧标题', reason: 'unchanged' });
+    const onRegenerate = vi.fn().mockResolvedValue({ title: null, reason: 'model_failed' });
     testingRender(<RenameInput initial="旧标题" onDone={onDone} onRegenerate={onRegenerate} />);
-    fireEvent.click(screen.getByLabelText('menu.aiRename'));
-    await waitFor(() => expect(onRegenerate).toHaveBeenCalledTimes(1));
-    expect(onDone).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText('common:ccAgent.rename.aiRename'));
+    await waitFor(() => expect(toasts.warning).toHaveBeenCalledWith('common:ccAgent.rename.aiRenameFailed'));
     expect((screen.getByLabelText('menu.rename') as HTMLInputElement).value).toBe('旧标题');
+    expect(onDone).not.toHaveBeenCalled();
   });
 
   it('opening a chat paints a skeleton until its history arrives, not the empty starter page', async () => {
@@ -861,7 +868,7 @@ describe('ChatPage', () => {
 
     api.post.mockResolvedValue({ message: msg('m3', 'user', 'half-written', 'r1'), run_id: 'r1', queued: false });
     fireEvent.keyDown(box(), { key: 'Enter' });
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: 'half-written', attachment_ids: [] }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: 'half-written', attachment_ids: [], locale: 'zh-CN' }));
     await waitFor(() => expect(commentDrafts.get(draftKeys.chat('s1', 'c1')).content).toBe(''));
   });
 
@@ -1487,6 +1494,7 @@ describe('IssueChatDock', () => {
       expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c9/messages', {
         content: '[UX-16 Demo](mention://issue/i16)\n\nsum it up',
         attachment_ids: [],
+        locale: 'zh-CN',
       }),
     );
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/chats', { employee_id: 'e2', project_id: null });
