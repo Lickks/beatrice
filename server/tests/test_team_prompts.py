@@ -446,3 +446,36 @@ def test_brief_tool_signatures_match_registered_schemas() -> None:
                 assert arg in spec.input_schema["properties"], f"{name} 的参数 {arg} 不在 schema 里"
                 checked += 1
     assert checked > 30
+
+
+def test_edited_trigger_on_resumed_session_is_flagged() -> None:
+    """#9526：续接的会话里，触发评论在上次开跑之前就有、之后被编辑过 → [EDITED COMMENT]，并说明以本轮引用的为准。"""
+    h = TeamHarness()
+    x = setup(h)
+    add_run(h, x, status="completed", session_id="s1", started_at=T0, completed_at=T1)
+    resume = {"session_id": "s1", "work_dir": "/w"}
+    trig = add_comment(h, x.alice["id"], "now with TLS", created_at="2026-09-30T00:00:00Z")
+    with h.ctx.session() as s:
+        comment = s.get(tm.TeamComment, trig)
+        comment.revision, comment.updated_at = 2, T1
+    prompt = build(h, x, add_run(h, x, trigger_source="mention", trigger_comment_id=trig), resume)["prompt"]
+    assert ("[EDITED COMMENT] A user edited a comment after your previous run in this session started. Focus on THIS "
+            "comment — do not confuse it with previous ones:\n\n> now with TLS\n\n") in prompt
+    assert f"This comment ({trig}, revision 2) was edited at {T1}." in prompt
+    assert "still happened and was not rolled back" in prompt
+    assert "[NEW COMMENT]" not in prompt
+
+    # 同样编辑过，但是冷启动（没有会话可续）→ 没有旧版本在历史里，照常 NEW
+    cold = build(h, x, add_run(h, x, trigger_source="mention", trigger_comment_id=trig))["prompt"]
+    assert "[EDITED COMMENT]" not in cold and "[NEW COMMENT] A user just left a new comment." in cold
+
+    # 没编辑过（revision 1）→ NEW
+    plain = add_comment(h, x.alice["id"], "unchanged", created_at=T0)
+    assert "[EDITED COMMENT]" not in build(h, x, add_run(h, x, trigger_source="mention", trigger_comment_id=plain), resume)["prompt"]
+
+    # 上次运行开始之后才建的评论，之后再编辑：上次运行没见过它，仍是 NEW
+    late = add_comment(h, x.alice["id"], "created after", created_at=T1)
+    with h.ctx.session() as s:
+        s.get(tm.TeamComment, late).revision = 2
+    late_prompt = build(h, x, add_run(h, x, trigger_source="mention", trigger_comment_id=late), resume)["prompt"]
+    assert "[EDITED COMMENT]" not in late_prompt and "[NEW COMMENT]" in late_prompt

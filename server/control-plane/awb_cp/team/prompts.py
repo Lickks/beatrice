@@ -800,21 +800,52 @@ def _multi_thread_reply_instructions(f: _Facts, targets: list[tuple[str, str]]) 
     )
 
 
-def _comment_prompt(f: _Facts, anchor: tm.TeamRun | None, resumed: bool) -> str:
+def _resumed_session_started(f: _Facts, resume: dict[str, Any] | None) -> str | None:
+    """续接的会话里最近一次开跑的时间。任何结束状态都算：它的历史里可能已经引用过触发评论的旧版本。"""
+    sid = (resume or {}).get("session_id")
+    if not sid or not f.run.issue_id:
+        return None
+    prior = f.session.scalars(
+        select(tm.TeamRun)
+        .where(tm.TeamRun.employee_id == f.run.employee_id, tm.TeamRun.issue_id == f.run.issue_id,
+               tm.TeamRun.session_id == sid, tm.TeamRun.id != f.run.id, tm.TeamRun.started_at.is_not(None))
+        .order_by(tm.TeamRun.started_at.desc())
+    ).first()
+    return prior.started_at if prior is not None else None
+
+
+def _edited_after_session_started(comment: tm.TeamComment, started: str | None) -> bool:
+    """评论在续接的那次开跑之前就有、之后又被编辑过：会话历史里是旧版本。
+    resolve 也会挪 updated_at（只是不加 revision），那种情况也算编辑，宁可多提示一次。"""
+    return started is not None and comment.revision > 1 and comment.created_at < started < comment.updated_at
+
+
+def _comment_prompt(f: _Facts, anchor: tm.TeamRun | None, resumed: bool, resume: dict[str, Any] | None) -> str:
     run = f.run
     out = AGENT_LEAD + f"Your assigned issue ID is: {f.ident}\n\n"
     trigger = _live_comment(f.session, run.trigger_comment_id)
     coalesced = [c for c in (_live_comment(f.session, i) for i in (run.coalesced_comment_ids_json or [])) if c]
     if trigger is not None or coalesced:
+        edited = trigger is not None and _edited_after_session_started(trigger, _resumed_session_started(f, resume))
         if trigger is not None:
             label = _author_label(f, trigger, use_member_name=False)
             body = trigger.content
         else:
             label, body = "A user", "The newest triggering comment is no longer available. Address every earlier comment included below."
-        out += (
-            f"[NEW COMMENT] {label} just left a new comment. Focus on THIS comment — do not confuse it with previous "
-            f"ones:\n\n{_quote(body)}\n\n"
-        )
+        if edited:
+            out += (
+                f"[EDITED COMMENT] {label} edited a comment after your previous run in this session started. Focus on "
+                f"THIS comment — do not confuse it with previous ones:\n\n{_quote(body)}\n\n"
+                f"This comment ({trigger.id}, revision {trigger.revision}) was edited at {trigger.updated_at}. Your session "
+                "history may still contain an earlier version of it. The text quoted above is the current version and the "
+                "only one to act on; treat any earlier wording, and plans that depended on it, as withdrawn. Work already "
+                "done in this session (file changes, commands, posted comments) still happened and was not rolled back.\n\n"
+            )
+        else:
+            out += (
+                f"[NEW COMMENT] {label} just left a new comment. Focus on THIS comment — do not confuse it with previous "
+                f"ones:\n\n{_quote(body)}\n\n"
+            )
         if coalesced:
             out += (
                 f"This run also covers {len(coalesced)} earlier comment(s) posted before it started — you must read and "
@@ -1245,7 +1276,7 @@ class PromptService:
 
             body = goal_prompt(f.session, run)
         elif run.trigger_comment_id and run.issue_id:
-            body = _comment_prompt(f, _resume_anchor(f, resume), resumed)
+            body = _comment_prompt(f, _resume_anchor(f, resume), resumed, resume)
         elif f.kind == "autopilot":
             body = _autopilot_prompt(f)
         elif f.kind == "quick_create":
