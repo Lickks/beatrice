@@ -22,7 +22,7 @@ import { commentDrafts, draftKeys } from '../comments/drafts';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { BeatriceOffer } from './BeatriceOffer';
 import { ChatHistoryMenu } from './ChatHistoryMenu';
-import { ChatWindow } from './ChatWindow';
+import { ChatMessageSkeleton, ChatWindow } from './ChatWindow';
 import { chatApi, groupChats, type TeamChat } from './model';
 import { defaultChatEmployee, rememberEmployee, usableEmployees, useChatData } from './useChatData';
 
@@ -101,7 +101,17 @@ export function DockChatPanel({
     </TeamTip>
   );
 
-  if (chatId === undefined || !employeesLoaded) return null;
+  // 对话列表 / 员工还没回来：头部和关闭钮先出来，消息区给骨架，不让整块面板空着等数据（参考 Multica #9737）
+  if (chatId === undefined || !employeesLoaded) {
+    return (
+      <>
+        <div className="flex h-12 shrink-0 items-center justify-end border-b border-[var(--border-default)] px-4">{close}</div>
+        <div className="min-h-0 flex-1 overflow-hidden px-4 pt-6">
+          <ChatMessageSkeleton />
+        </div>
+      </>
+    );
+  }
   const offer =
     offerBeatrice && !employees.some((e) => e.system_key === 'beatrice') ? (
       <BeatriceOffer

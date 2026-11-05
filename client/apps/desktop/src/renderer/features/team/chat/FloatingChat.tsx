@@ -9,6 +9,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { MessageCircle } from 'lucide-react';
+import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 
@@ -18,7 +19,7 @@ import { cn } from '@/lib/utils';
 import { TeamTip } from '../components/TeamTip';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
-import { chatPendingOptions } from '../query/queries';
+import { chatListOptions, chatPendingOptions, employeeListOptions } from '../query/queries';
 import { shortcutLayerOpen } from '../useTeamShortcut';
 import { useNarrowWindow } from '../useNarrowWindow';
 import { DockChatPanel } from './DockChatPanel';
@@ -108,6 +109,12 @@ export function FloatingChat() {
   const { pathname } = useLocation();
   const visible = useFloatingChatVisible(pathname, teamPath(spaceId, 'chat'));
   const { open } = useFloatingChatState();
+  // 浮钮出来就先取对话列表和员工，点开时面板直接有内容（冷开不用等两趟请求）
+  useEffect(() => {
+    if (!visible || !spaceId) return;
+    void teamQueryClient.prefetchQuery(chatListOptions(spaceId));
+    void teamQueryClient.prefetchQuery(employeeListOptions(spaceId));
+  }, [visible, spaceId]);
   if (!visible) return null;
   return open ? <FloatingPanel spaceId={spaceId} /> : <FloatingFab spaceId={spaceId} />;
 }

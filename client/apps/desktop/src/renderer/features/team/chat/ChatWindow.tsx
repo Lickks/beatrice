@@ -115,7 +115,7 @@ function DraftChatComposer({
 }
 
 /** 切到 / 打开一个对话、历史还没回来时的占位（照 Multica ChatMessageSkeleton：左边三行、右边一个气泡、再三行） */
-function ChatMessageSkeleton() {
+export function ChatMessageSkeleton() {
   const { t } = useTranslation('team');
   return (
     <div role="status" aria-label={t('state.loading')} data-chat-skeleton className="flex flex-col gap-5">

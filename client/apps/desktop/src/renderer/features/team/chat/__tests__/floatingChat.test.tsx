@@ -401,3 +401,31 @@ describe('defaultChatEmployee', () => {
     expect(defaultChatEmployee('s1', [{ ...emp, can_invoke: false }] as never[])).toBeNull();
   });
 });
+
+// 冷开（参考 Multica #9737）：列表和员工没回来时，头部和关闭钮先出来，消息区是骨架
+describe('floating chat cold open', () => {
+  it('浮钮出来就预取对话列表和员工，点开时已经在缓存里', async () => {
+    serve();
+    renderAt('/team/s1/issues');
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/chats?status=all'));
+    expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/employees?include_archived=true');
+  });
+
+  it('列表还没回来：头部和关闭钮立刻可见、消息区是骨架；回来后换成真的对话', async () => {
+    serve();
+    const base = api.get.getMockImplementation()!;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/employees?include_archived=true') || path.endsWith('/chats?status=all')) await gate;
+      return base(path);
+    });
+    renderAt('/team/s1/issues');
+    act(() => setFloatingChatOpen(true));
+    const shell = panel() as HTMLElement;
+    expect(within(shell).getByRole('button', { name: 'dock.close' })).toBeTruthy();
+    expect(shell.querySelector('[data-chat-skeleton]')).not.toBeNull();
+    await act(async () => release());
+    await waitFor(() => expect(shell.querySelector('[data-chat-skeleton]')).toBeNull());
+  });
+});
