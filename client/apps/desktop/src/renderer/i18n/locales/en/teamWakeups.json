@@ -109,6 +109,7 @@
     "other_done": "When {{issue}} is done",
     "other_ended": "When {{issue}} is done or cancelled",
     "other_in_review": "When {{issue}} enters review",
+    "other_blocked": "When {{issue}} becomes blocked",
     "another_issue": "another issue"
   },
   "paused": {
@@ -217,6 +218,7 @@
     "other_done": "Done",
     "other_ended": "Done or cancelled",
     "other_in_review": "Enters review",
+    "other_blocked": "Becomes blocked",
     "missing_value": "Choose a value.",
     "missing_issue": "Choose an issue.",
     "assignee_comment_hint": "{{name}} is the assignee and already runs on comments."
@@ -314,6 +316,7 @@
     "other_done": "waiting for {{issue}} to be done",
     "other_ended": "waiting for {{issue}} to end",
     "other_in_review": "waiting for {{issue}} to reach review",
+    "other_blocked": "waiting for {{issue}} to become blocked",
     "event": "waiting for an event",
     "time": "Wake {{agent}} at {{time}}",
     "header": "{{agent}} is {{what}}",

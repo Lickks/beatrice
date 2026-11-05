@@ -611,3 +611,50 @@ def test_tool_reply_says_wakeup_is_not_an_autopilot() -> None:
     assert every.json()["result"]["for_reply"]["when"] == "每小时"
     cond = e.tool(token, "issue_wakeup_create", {"issue_id": i, "until_status": "in_review", "instruction": "review"})
     assert cond.json()["result"]["for_reply"]["when"] == "条件满足时"
+
+
+def test_squad_leader_wakeup_run_carries_leader_identity() -> None:
+    """任务负责人是小队、唤醒的数字员工是小队 leader、小队未归档 → 运行带 is_leader / squad_id（照 issues.py 口径）。"""
+    e = Env()
+    other = e.employee()
+    sq = e.req("POST", f"/spaces/{e.space}/squads", json={"name": "Delivery", "leader_id": e.emp})["id"]
+    i = e.issue(assignee_type="squad", assignee_id=sq)["id"]
+    for r in e.runs(i):  # 分配给小队时已排了一次 leader 的运行，这里先结束它，避免唤醒并进它里面
+        e.set_run(r.id, status="completed")
+    lead = e.wake(i, kind="at", after_seconds=600)
+    follower = e.wake(i, kind="at", after_seconds=600, employee_id=other)
+    e.past(lead["id"])
+    e.past(follower["id"])
+    e.tick()
+    by_emp = {r.employee_id: r for r in e.runs(i, trigger_source="wakeup")}
+    assert (by_emp[e.emp].is_leader, by_emp[e.emp].squad_id) == (True, sq)
+    assert (by_emp[other].is_leader, by_emp[other].squad_id) == (False, None)
+    # 小队归档后，leader 的唤醒运行不再带 leader 身份
+    for r in e.runs(i):
+        e.set_run(r.id, status="completed")
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamSquad, sq).archived_at = iso()
+    again = e.wake(i, kind="at", after_seconds=600)
+    e.past(again["id"])
+    e.tick()
+    (run,) = [r for r in e.runs(i, trigger_source="wakeup") if r.comment_thread_id == again["id"]]
+    assert (run.is_leader, run.squad_id) == (False, None)
+
+
+def test_other_issue_blocked_condition_matches_only_blocked() -> None:
+    """唤醒条件 other_issue 的 state=blocked：只认 blocked，不认 in_review（照 Multica #9553）。"""
+    e = Env()
+    i, other = e.issue()["id"], e.issue()["id"]
+    w = e.wake(i, condition={"type": "other_issue", "issue_id": other, "state": "blocked"})
+    assert w["condition"]["state"] == "blocked"
+    assert e.call("POST", f"/issues/{i}/wakeups", json={"employee_id": e.emp, "instruction": "x", "condition": {
+        "type": "other_issue", "issue_id": other, "state": "in_progress"}}).status_code == 400
+    e.req("PATCH", f"/issues/{other}", json={"status": "in_review"})
+    e.past(w["id"])
+    e.tick()
+    assert e.runs(i, trigger_source="wakeup") == []
+    e.req("PATCH", f"/issues/{other}", json={"status": "blocked"})
+    e.past(w["id"])
+    e.tick()
+    (run,) = e.runs(i, trigger_source="wakeup")
+    assert '"status":"blocked"' in run.handoff_note

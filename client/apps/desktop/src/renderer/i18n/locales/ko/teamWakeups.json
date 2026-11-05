@@ -109,6 +109,7 @@
     "other_done": "{{issue}} 완료 시",
     "other_ended": "{{issue}} 완료 또는 취소 시",
     "other_in_review": "{{issue}} 검토 단계 진입 시",
+    "other_blocked": "{{issue}} 차단 시",
     "another_issue": "다른 이슈"
   },
   "paused": {
@@ -217,6 +218,7 @@
     "other_done": "완료",
     "other_ended": "완료 또는 취소",
     "other_in_review": "검토 단계 진입",
+    "other_blocked": "차단됨",
     "missing_value": "값을 선택하세요.",
     "missing_issue": "이슈를 선택하세요.",
     "assignee_comment_hint": "{{name}}은(는) 담당자라 댓글이 달리면 이미 실행됩니다."
@@ -314,6 +316,7 @@
     "other_done": "{{issue}} 완료 대기 중",
     "other_ended": "{{issue}} 종료 대기 중",
     "other_in_review": "{{issue}} 검토 단계 진입 대기 중",
+    "other_blocked": "{{issue}} 차단 대기 중",
     "event": "이벤트 발생 대기 중",
     "time": "{{time}}에 {{agent}} 깨우기",
     "header": "{{agent}} · {{what}}",

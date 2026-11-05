@@ -109,6 +109,7 @@
     "other_done": "當 {{issue}} 完成時",
     "other_ended": "當 {{issue}} 完成或取消時",
     "other_in_review": "當 {{issue}} 進入待驗收時",
+    "other_blocked": "當 {{issue}} 被阻塞時",
     "another_issue": "另一個任務"
   },
   "paused": {
@@ -217,6 +218,7 @@
     "other_done": "完成",
     "other_ended": "完成或取消",
     "other_in_review": "進入待驗收",
+    "other_blocked": "阻塞",
     "missing_value": "請選擇一個值。",
     "missing_issue": "請選擇一個任務。",
     "assignee_comment_hint": "{{name}} 是負責人，留言本來就會觸發它。"
@@ -314,6 +316,7 @@
     "other_done": "等 {{issue}} 完成",
     "other_ended": "等 {{issue}} 結束",
     "other_in_review": "等 {{issue}} 進入待驗收",
+    "other_blocked": "等 {{issue}} 被阻塞",
     "event": "等事件發生",
     "time": "{{time}} 喚醒 {{agent}}",
     "header": "{{agent}} 在{{what}}",

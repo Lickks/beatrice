@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from lab import Cp, Node
+from lab import Cp, Node, acc_name
 from test_team_employees import add_member, must, new_employee, space_with_employees, team
 
 UNFINISHED = ("deferred", "queued", "dispatched", "running", "waiting_local_directory")
@@ -181,5 +181,59 @@ def test_metadata_and_task_events_wake_like_multica(cp: Cp, me: Node) -> None:
             assert history and set(history[0]["triggers"]) <= set(ends), history
             must(team("DELETE", f"/issues/{iid}/metadata/acc_pr", me), "删 metadata")
             assert must(team("GET", f"/issues/{iid}/metadata", me), "读 metadata")["metadata"] == {}
+        finally:
+            stop_all(me, iid)
+
+@pytest.mark.case("W-1046")
+def test_squad_leader_wakeup_run_carries_leader_identity(cp: Cp, me: Node) -> None:
+    """照 Multica #9427：任务负责人是小队、唤醒的员工是 leader、小队未归档 → 运行带 leader 身份；归档后不带。"""
+    with space_with_employees(cp, me) as (sid, made):
+        leader = new_employee(me, sid, made, access="space")["id"]
+        member = new_employee(me, sid, made, access="space")["id"]
+        iid = new_issue(me, sid)["id"]
+        sq = must(team("POST", f"/spaces/{sid}/squads", me, {"name": acc_name("squad"), "leader_id": leader}),
+                  "建小队")["id"]
+        try:
+            wake(me, iid, leader, kind="at", after_seconds=60)
+            wake(me, iid, member, kind="at", after_seconds=60)
+            must(team("PATCH", f"/issues/{iid}", me, {"assignee_type": "squad", "assignee_id": sq}), "分给小队")
+            stop_all(me, iid)  # 分给小队会先排一次 leader 的运行，先停掉，免得唤醒并进它里面
+            by_emp = until(lambda: {r["employee_id"]: r for r in wakeup_runs(me, iid)}
+                           if len(wakeup_runs(me, iid)) >= 2 else None, "两条唤醒运行", timeout=240)
+            assert (by_emp[leader]["is_leader"], by_emp[leader]["squad_id"]) == (True, sq)
+            assert (by_emp[member]["is_leader"], by_emp[member]["squad_id"]) == (False, None)
+            stop_all(me, iid)
+            must(team("DELETE", f"/squads/{sq}", me), "归档小队")  # 归档后负责人回到队长本人
+            before = {r["id"] for r in wakeup_runs(me, iid)}
+            wake(me, iid, leader, kind="at", after_seconds=60)
+            (fresh,) = until(lambda: [r for r in wakeup_runs(me, iid) if r["id"] not in before] or None,
+                             "归档后的唤醒运行", timeout=240)
+            assert (fresh["is_leader"], fresh["squad_id"]) == (False, None)
+        finally:
+            stop_all(me, iid)
+
+
+@pytest.mark.case("W-1047")
+def test_other_issue_blocked_condition_fires_only_on_blocked(cp: Cp, me: Node) -> None:
+    """照 Multica #9553：「另一任务到 blocked」只认阻塞，待验收不触发；非法状态 400。"""
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space")["id"]
+        iid = new_issue(me, sid)["id"]
+        other = new_issue(me, sid)["id"]
+        try:
+            bad = team("POST", f"/issues/{iid}/wakeups", me, {"employee_id": emp, "instruction": "acc check",
+                                                              "condition": {"type": "other_issue", "issue_id": other,
+                                                                            "state": "in_progress"}})
+            assert bad.status == 400, bad.body
+            cond = wake(me, iid, emp, condition={"type": "other_issue", "issue_id": other, "state": "blocked"})
+            assert cond["condition"]["state"] == "blocked"
+            must(team("PATCH", f"/issues/{other}", me, {"status": "in_review"}), "改待验收")
+            time.sleep(70)  # 调度器约 30 秒一轮，等过一轮
+            assert wakeup_runs(me, iid) == [], "待验收不该唤醒"
+            must(team("PATCH", f"/issues/{other}", me, {"status": "blocked"}), "改阻塞")
+            (run,) = until(lambda: wakeup_runs(me, iid), "阻塞后起一次唤醒运行")
+            history = must(team("GET", f"/issues/{iid}/wakeups/{cond['id']}/runs", me), "触发记录")
+            assert history[0]["id"] == run["id"] and "condition.met" in history[0]["triggers"]
+            stop_all(me, iid)
         finally:
             stop_all(me, iid)

@@ -62,6 +62,7 @@ from awb_cp.team.core import (
     user_dependency,
 )
 from awb_cp.team.statuses import BUILTIN_CATEGORY, effective_status
+from awb_cp.team.squads import leader_squad_for_issue
 
 log = logging.getLogger("awb.cp.team.wakeups")
 
@@ -510,8 +511,8 @@ class WakeupService:
                 raise bad("unknown issue")
             if other.id == issue.id:
                 raise bad("watch another issue, not this one")
-            if raw.get("state") not in ("done", "ended", "in_review"):
-                raise bad("state must be done, ended or in_review")
+            if raw.get("state") not in ("done", "ended", "in_review", "blocked"):
+                raise bad("state must be done, ended, in_review or blocked")
             space = session.get(tm.TeamSpace, space_id)
             identifier = f"{space.issue_prefix}-{other.number}" if space else str(other.number)
             return {"type": ctype, "issue_id": other.id, "state": raw["state"], "identifier": identifier}, []
@@ -1065,7 +1066,7 @@ class WakeupService:
                 return False, "", {"deleted": True}, None
             eff = effective_status(session, other.space_id, other.status)
             met = {"done": eff == "done", "ended": eff in ("done", "cancelled"),
-                   "in_review": other.status == "in_review"}.get(c.get("state"), False)
+                   "in_review": other.status == "in_review", "blocked": other.status == "blocked"}.get(c.get("state"), False)
             return met, f"issue:{other.status}", {"issue_id": other.id, "status": other.status}, None
         raise ValueError(f"unknown condition type {ctype!r}")
 
@@ -1291,9 +1292,11 @@ class WakeupService:
         else:
             if runs is None:
                 return
+            squad = leader_squad_for_issue(session, issue, emp.user_id)
             result = runs.enqueue(
                 session, employee_id=emp.user_id, kind="issue", trigger_source="wakeup", issue_id=issue.id,
                 trigger_comment_id=w.parent_comment_id, handoff_note=note, originator_user_id=w.created_by,
+                is_leader=squad is not None, squad_id=squad.id if squad else None,
                 delegated_from_run_id=w.source_run_id,  # 第 27 项：Multica CreateWakeupTask 的 DelegatedFromTaskID
                 context={"wakeup_id": w.id, "wakeup_revision": int(w.revision), "wakeup_evidence": evidence,
                          "wakeup_chain": chain, "trigger_summary": "Wakeup: " + w.instruction[:160]},
@@ -1807,8 +1810,8 @@ def _register_tools(ctx: TeamContext, service: WakeupService) -> None:
         "until_pr": p("string", "Condition: a linked PR's checks finish (checks) or it merges (merged).",
                       enum=["checks", "merged"]),
         "until_issue": p("string", "Condition: another issue in this team space reaches until_issue_state."),
-        "until_issue_state": p("string", "With until_issue: done (default), ended or in_review.",
-                               enum=["done", "ended", "in_review"]),
+        "until_issue_state": p("string", "With until_issue: done (default), ended, in_review or blocked.",
+                               enum=["done", "ended", "in_review", "blocked"]),
         "max_fires": p("integer", "Repeating rules: stop after this many runs (1-1000; continuous event rules "
                                   "default to 20).", minimum=1),
     }
@@ -1844,7 +1847,7 @@ def _register_tools(ctx: TeamContext, service: WakeupService) -> None:
             "modes": ["once (default)", "continuous"],
             "conditions": ["until_status KEY", "until_assignee member|employee|squad:ID", "until_label LABEL",
                            "until_property PROPERTY=VALUE", "until_children_done [stage N]", "until_pr checks|merged",
-                           "until_issue ISSUE [until_issue_state done|ended|in_review]"],
+                           "until_issue ISSUE [until_issue_state done|ended|in_review|blocked]"],
             "loop_protection": "Events from the registering run and runs started by the same rule are excluded. "
                                "Repeating rules stop after max_fires runs (default 20 for continuous event rules). "
                                "A rule is paused when its trigger chain passes through it a third time without a "

@@ -220,6 +220,7 @@ function OtherIssueParams({ issueId, draft, set }: { issueId: string; draft: Wak
             { value: 'done', label: t('create.other_done') },
             { value: 'ended', label: t('create.other_ended') },
             { value: 'in_review', label: t('create.other_in_review') },
+            { value: 'blocked', label: t('create.other_blocked') },
           ]}
         />
       </Row>

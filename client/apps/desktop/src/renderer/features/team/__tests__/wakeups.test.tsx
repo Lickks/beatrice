@@ -150,6 +150,9 @@ describe('wakeup model', () => {
     expect(cond({ condition: 'other_issue', otherIssue: { id: 'i2', identifier: 'S-2' }, otherState: 'ended' })).toMatchObject({
       input: { condition: { type: 'other_issue', issue_id: 'i2', state: 'ended' } },
     });
+    expect(cond({ condition: 'other_issue', otherIssue: { id: 'i2', identifier: 'S-2' }, otherState: 'blocked' })).toMatchObject({
+      input: { condition: { type: 'other_issue', issue_id: 'i2', state: 'blocked' } },
+    });
     const withCondition = cond({ condition: 'children', mode: 'continuous', maxFires: 5 });
     expect(withCondition).toMatchObject({ input: { mode: 'continuous', max_fires: 5 } });
     expect('input' in withCondition && 'event_types' in withCondition.input).toBe(false);

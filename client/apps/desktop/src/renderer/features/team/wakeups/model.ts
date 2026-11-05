@@ -17,7 +17,7 @@ export type WakeupCondition =
   | { type: 'issue_field'; field: 'property'; property_id: string; value: unknown }
   | { type: 'children_done'; stage?: number; each_stage?: boolean }
   | { type: 'pull_request'; event: 'checks_finished' | 'merged' }
-  | { type: 'other_issue'; issue_id: string; state: 'done' | 'ended' | 'in_review'; identifier?: string };
+  | { type: 'other_issue'; issue_id: string; state: 'done' | 'ended' | 'in_review' | 'blocked'; identifier?: string };
 
 export interface Wakeup {
   id: string;
@@ -378,7 +378,7 @@ export type DraftCondition =
   | 'other_issue'
   | 'custom';
 export type DraftField = 'status' | 'assignee' | 'label' | 'property';
-export type OtherIssueState = 'done' | 'ended' | 'in_review';
+export type OtherIssueState = 'done' | 'ended' | 'in_review' | 'blocked';
 export const WAIT_DAYS = [1, 3, 7, 30] as const;
 export const MAX_FIRES = [5, 10, 20, 50] as const;
 /** 属性条件按值全等比较，只有存标量值的类型才可能命中 */

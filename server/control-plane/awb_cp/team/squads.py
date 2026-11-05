@@ -575,6 +575,17 @@ def leader_squad(session: Session, run: tm.TeamRun) -> tm.TeamSquad | None:
     return squad
 
 
+def leader_squad_for_issue(session: Session, issue: tm.TeamIssue, employee_id: str) -> tm.TeamSquad | None:
+    """任务负责人是小队、这个数字员工是它的 leader、小队未归档：这次运行以 leader 身份跑（照 issues.py 口径）。
+    唤醒和解除阻塞入队共用这一条判定。"""
+    if issue.assignee_type != ACTOR_SQUAD:
+        return None
+    squad = session.get(tm.TeamSquad, issue.assignee_id)
+    if squad is None or squad.archived_at or squad.leader_id != employee_id:
+        return None
+    return squad
+
+
 def brief_extension(session: Session, run: tm.TeamRun) -> str | None:
     squad = leader_squad(session, run)
     if squad is None:
