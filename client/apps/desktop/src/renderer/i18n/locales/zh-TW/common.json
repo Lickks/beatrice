@@ -5704,6 +5704,7 @@
       "selectionCount_one": "{{count}} 處引用",
       "selectionCount_other": "{{count}} 處引用",
       "addToChat": "新增到目前任務",
+      "addToConversation": "新增到目前對話",
       "askInSideChat": "在輔助對話中提問",
       "remove": "移除引用"
     },

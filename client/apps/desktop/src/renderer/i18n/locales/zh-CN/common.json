@@ -6778,6 +6778,7 @@
     },
     "quote": {
       "addToChat": "添加到当前任务",
+      "addToConversation": "添加到当前对话",
       "askInSideChat": "在辅助对话中提问",
       "remove": "移除引用",
       "selectionCount_one": "{{count}} 处引用",

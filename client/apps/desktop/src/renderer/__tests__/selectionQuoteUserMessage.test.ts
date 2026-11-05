@@ -44,7 +44,7 @@ describe('SelectionQuoteButton — user message floating action exclusion', () =
     const buttonSource = readTextLf(
       resolve(__dirname, '..', 'components', 'chat', 'SelectionQuoteButton.tsx'),
     );
-    expect(buttonSource).toContain("container.dataset.selectionQuoteContext = '';");
+    expect(buttonSource).toContain('container.dataset.selectionQuoteContext = quoteContext;');
     expect(buttonSource).toContain('readSelectionInStream(true)');
     expect(buttonSource).toContain(
       '!allowQuoteDisabled && selectionIntersectsFloatingQuoteDisabledArea',

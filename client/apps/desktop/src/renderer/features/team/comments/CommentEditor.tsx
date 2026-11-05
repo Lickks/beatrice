@@ -88,6 +88,8 @@ export interface CommentEditorHandle {
   setContent(markdown: string): void;
   /** 在光标处插入纯文字（不按 Markdown 解析） */
   insertText(text: string): void;
+  /** 插入一段 Markdown 并聚焦，光标落到它后面：`cursor` 放在上次的光标处（没聚焦过就接在末尾），`end` 接在末尾 */
+  insertMarkdown(markdown: string, at: 'cursor' | 'end'): void;
   focus(): void;
   /** 在光标处放上传好的文件：图片嵌进正文原位，其余文件是光标所在段落后面的一张文件卡片（见 richNodes） */
   insertAttachment(blob: { id: string; filename: string; content_type: string }): void;
@@ -228,6 +230,26 @@ function insertMarkdown(view: EditorView, from: number, to: number, md: string, 
   const tr = view.state.tr.replace(from, to, new Slice(content, open(content.firstChild), open(content.lastChild)));
   tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(to)));
   view.dispatch(tr.scrollIntoView());
+}
+
+/** 整块接在正文末尾（末尾的空段落让给它），后面补一个空段落放光标 */
+function appendMarkdown(view: EditorView, md: string, lists: boolean) {
+  const { state } = view;
+  const { content } = state.schema.nodeFromJSON(markdownToDoc(md, lists));
+  const last = state.doc.lastChild;
+  const from = last?.type.name === 'paragraph' && !last.content.size ? state.doc.content.size - last.nodeSize : state.doc.content.size;
+  const tr = state.tr.replaceWith(from, state.doc.content.size, content.addToEnd(state.schema.nodes.paragraph.create()));
+  tr.setSelection(TextSelection.create(tr.doc, tr.doc.content.size - 1));
+  view.dispatch(tr.scrollIntoView());
+}
+
+/** 光标挪到末尾；最后一块不是文字块（文件卡片、列表…）就补一个空段落放光标 */
+function selectEnd(view: EditorView) {
+  if (!view.state.doc.lastChild?.isTextblock) {
+    view.dispatch(view.state.tr.insert(view.state.doc.content.size, view.state.schema.nodes.paragraph.create()));
+  }
+  const { doc } = view.state;
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, doc.content.size - 1)));
 }
 
 // 列表项不进 block 组：否则 content 里的 `block*` 把 listItem 当成合法子块，Shift-Tab 退出嵌套列表时 liftTarget 会把子项直接放进上一项，而不是并入外层列表
@@ -505,16 +527,19 @@ export const CommentEditor = forwardRef<
           editor.chain().focus().insertContentAt($to.after($to.depth > 0 ? 1 : 0), { type: 'fileCard', attrs: { id: blob.id, name: blob.filename } }).run();
         }
       },
+      insertMarkdown(md, at) {
+        if (!editor) return;
+        if (at === 'end') appendMarkdown(editor.view, md, lists);
+        else {
+          if (!touched.current) selectEnd(editor.view);
+          const { from, to } = editor.state.selection;
+          insertMarkdown(editor.view, from, to, md, lists);
+        }
+        editor.view.focus();
+      },
       uploadFiles(files) {
         if (!editor || !files.length) return;
-        if (!touched.current) {
-          // 没聚焦过：光标挪到末尾；最后一块不是文字块（文件卡片、列表…）就补一个空段落放占位
-          if (!editor.state.doc.lastChild?.isTextblock) {
-            editor.view.dispatch(editor.state.tr.insert(editor.state.doc.content.size, editor.state.schema.nodes.paragraph.create()));
-          }
-          const { doc } = editor.state;
-          editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(doc, doc.content.size - 1)));
-        }
+        if (!touched.current) selectEnd(editor.view);
         startUploads(editor.view, files);
       },
     }),

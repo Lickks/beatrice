@@ -27,6 +27,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useConversationMessageBackend } from './ConversationMessageBackend';
 import {
   Check,
   Copy,
@@ -150,6 +151,7 @@ export function MessageActionBar({
   turnUsageDetails,
 }: MessageActionBarProps) {
   const { t } = useTranslation();
+  const conversationBackend = useConversationMessageBackend();
   const [copied, setCopied] = useState(false);
   const [forking, setForking] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -551,7 +553,7 @@ export function MessageActionBar({
             className={MENU_ITEM_CLASS}
           >
             <MessageSquarePlus size={14} strokeWidth={2} className="shrink-0" />
-            {t('chat.quote.addToChat')}
+            {t(conversationBackend ? 'chat.quote.addToConversation' : 'chat.quote.addToChat')}
           </DropdownMenuItem>
         )}
         {copyLinkText && (

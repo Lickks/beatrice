@@ -11,6 +11,7 @@ import { ChatImageView } from '../ChatImageView';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 import { ImageLightbox } from '../ImageLightbox';
 import { ChatSessionFileProvider } from '../ChatSessionFileContext';
+import { ConversationMessageBackendProvider } from '../ConversationMessageBackend';
 import { parseRemoteMediaUrl } from '../../../../shared/remoteMediaUrl';
 
 const PNG =
@@ -326,5 +327,36 @@ describe('shared production image interactions', () => {
     fireEvent.contextMenu(screen.getByAltText('preview'));
     expect(screen.queryByRole('menuitem')).toBeNull();
     expect(fileCopy).not.toHaveBeenCalled();
+  });
+
+  it('团队对话里「发送到对话」把图片交给对话输入框，不写 Solo 草稿库', async () => {
+    const attachImage = vi.fn();
+    const cacheMediaForSession = vi.fn();
+    vi.stubGlobal('electronAPI', { ...window.electronAPI, cacheMediaForSession });
+    render(
+      <ChatSessionFileProvider value={{ sessionId: 'team:s1:c1', workingDir: '', origin: { kind: 'local' } }}>
+        <ConversationMessageBackendProvider value={{ shareScope: 'team:s1:c1:v', actions: () => ({}), quote: vi.fn(), attachImage }}>
+          <ImageLightbox src={`data:image/png;base64,${PNG}`} onClose={vi.fn()} />
+        </ConversationMessageBackendProvider>
+      </ChatSessionFileProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: label('chat.media.sendToChat') }));
+    await waitFor(() => expect(attachImage).toHaveBeenCalledTimes(1));
+    const file = attachImage.mock.calls[0]![0] as File;
+    expect(file.type).toBe('image/png');
+    expect(file.name).toMatch(/^image-\d+\.png$/);
+    expect(cacheMediaForSession).not.toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith(label('chat.media.sentToChat'));
+  });
+
+  it('对话 backend 不给 attachImage 时不出「发送到对话」', () => {
+    render(
+      <ChatSessionFileProvider value={{ sessionId: 'team:s1:c1', workingDir: '', origin: { kind: 'local' } }}>
+        <ConversationMessageBackendProvider value={{ shareScope: 'team:s1:c1:v', actions: () => ({}), quote: vi.fn() }}>
+          <ImageLightbox src={`data:image/png;base64,${PNG}`} onClose={vi.fn()} />
+        </ConversationMessageBackendProvider>
+      </ChatSessionFileProvider>,
+    );
+    expect(screen.queryByRole('button', { name: label('chat.media.sendToChat') })).toBeNull();
   });
 });

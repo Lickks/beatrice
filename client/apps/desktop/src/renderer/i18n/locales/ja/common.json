@@ -6778,6 +6778,7 @@
     },
     "quote": {
       "addToChat": "現在のタスクに追加",
+      "addToConversation": "現在のチャットに追加",
       "askInSideChat": "サイドチャットで質問",
       "remove": "引用を削除",
       "selectionCount_one": "{{count}} 件の引用",

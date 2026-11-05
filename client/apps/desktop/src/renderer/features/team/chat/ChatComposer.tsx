@@ -103,6 +103,8 @@ function ComposerAttachment({ blob, onRemove }: { blob: UploadedBlob; onRemove: 
   );
 }
 
+export type ComposerInsert = { markdown: string; at: 'cursor' | 'end' } | { files: File[] };
+
 export function ChatComposer({
   spaceId,
   value,
@@ -131,6 +133,7 @@ export function ChatComposer({
   onStop,
   autoFocus,
   focusRequest = 0,
+  insertRequest,
 }: {
   spaceId: string;
   value: string;
@@ -169,6 +172,8 @@ export function ChatComposer({
   autoFocus?: boolean;
   /** 每加一次就聚焦输入框并把光标放到末尾（点开场建议填好内容后用，照 Multica requestInputFocus） */
   focusRequest?: number;
+  /** 消息流里「添加到当前对话」：每换一个对象就往输入框里放一次（Markdown 插进正文；文件和回形针一样挂成附件） */
+  insertRequest?: ComposerInsert | null;
 }) {
   const { t } = useTranslation('teamChat');
   const catalog = useIssueCatalog();
@@ -193,6 +198,13 @@ export function ChatComposer({
   useEffect(() => {
     if (focusRequest) editor.current?.focus();
   }, [focusRequest, editor]);
+
+  useEffect(() => {
+    if (!insertRequest) return;
+    if ('files' in insertRequest) void pickFiles(insertRequest.files).then(() => editor.current?.focus());
+    else editor.current?.insertMarkdown(insertRequest.markdown, insertRequest.at);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [insertRequest]);
 
   const project = projects.find((p) => p.id === projectId);
   const shortName = name.slice(0, NAME_MAX);

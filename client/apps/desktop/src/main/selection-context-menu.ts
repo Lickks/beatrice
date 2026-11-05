@@ -49,8 +49,12 @@ const QUOTE_CONTEXT_QUERY = `(() => {
   const elementFor = (node) => node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
   const anchorContext = elementFor(selection.anchorNode)?.closest('[data-selection-quote-context]');
   const focusContext = elementFor(selection.focusNode)?.closest('[data-selection-quote-context]');
-  return Boolean(anchorContext && anchorContext === focusContext);
+  if (!anchorContext || anchorContext !== focusContext) return false;
+  return anchorContext.dataset.selectionQuoteContext === 'conversation' ? 'conversation' : 'task';
 })()`;
+
+/** 选区能加进哪里：Solo 任务的输入框、团队对话的输入框，或都不能（false） */
+export type SelectionQuoteTarget = 'task' | 'conversation' | false;
 
 function compactSelectionLabel(text: string): string {
   const compact = text.replace(/\s+/g, ' ').trim();
@@ -65,12 +69,19 @@ function editableMenuLabels(locale: string): EditableContextMenuLabels {
 }
 
 function localizedActionLabel(
-  action: 'addToChat' | 'copy' | 'lookUp' | 'searchWeb',
+  action: 'addToChat' | 'addToConversation' | 'copy' | 'lookUp' | 'searchWeb',
   locale: string,
   selectionText: string,
 ): string {
   const preview = compactSelectionLabel(selectionText);
   const resolvedLocale = resolveSystemLocale(locale);
+  if (action === 'addToConversation') {
+    if (resolvedLocale === 'zh-CN') return '添加到当前对话';
+    if (resolvedLocale === 'zh-TW') return '新增到目前對話';
+    if (resolvedLocale === 'ja') return '現在のチャットに追加';
+    if (resolvedLocale === 'ko') return '현재 채팅에 추가';
+    return 'Add to current chat';
+  }
   if (action === 'addToChat') {
     if (resolvedLocale === 'zh-CN') return '添加到当前任务';
     if (resolvedLocale === 'zh-TW') return '新增到目前任務';
@@ -104,7 +115,7 @@ export function buildSelectionSearchUrl(selectionText: string): string {
 export function buildSelectionContextMenuTemplate(
   platform: SupportedPlatform,
   locale: string,
-  params: Pick<ContextMenuParams, 'editFlags' | 'selectionText'> & { canAddToChat: boolean },
+  params: Pick<ContextMenuParams, 'editFlags' | 'selectionText'> & { addTarget: SelectionQuoteTarget },
   actions: SelectionMenuActions,
 ): MenuItemConstructorOptions[] {
   const copy: MenuItemConstructorOptions = {
@@ -112,10 +123,14 @@ export function buildSelectionContextMenuTemplate(
     label: localizedActionLabel('copy', locale, params.selectionText),
     enabled: params.editFlags.canCopy,
   };
-  const productActions: MenuItemConstructorOptions[] = params.canAddToChat
+  const productActions: MenuItemConstructorOptions[] = params.addTarget
     ? [
         {
-          label: localizedActionLabel('addToChat', locale, params.selectionText),
+          label: localizedActionLabel(
+            params.addTarget === 'conversation' ? 'addToConversation' : 'addToChat',
+            locale,
+            params.selectionText,
+          ),
           click: actions.addToChat,
         },
       ]
@@ -209,13 +224,14 @@ function getSelectionContextMenuLocale(): SupportedLocale {
   return resolvePreferredSystemLocale(preferred.length > 0 ? preferred : [app.getLocale()]);
 }
 
-/** Ask the invoking renderer frame whether its selection belongs to chat/file quote UI. */
-export async function frameSelectionSupportsAddToChat(
+/** Ask the invoking renderer frame whether its selection belongs to chat/file quote UI, and which composer it feeds. */
+export async function frameSelectionQuoteTarget(
   frame: Pick<WebFrameMain, 'executeJavaScript' | 'isDestroyed'> | null,
-): Promise<boolean> {
+): Promise<SelectionQuoteTarget> {
   if (!frame || frame.isDestroyed()) return false;
   try {
-    return (await frame.executeJavaScript(QUOTE_CONTEXT_QUERY)) === true;
+    const target: unknown = await frame.executeJavaScript(QUOTE_CONTEXT_QUERY);
+    return target === 'task' || target === 'conversation' ? target : false;
   } catch {
     return false;
   }
@@ -241,14 +257,14 @@ async function showSelectionContextMenu(
   }
   const selectionText = params.selectionText.trim();
   if (!selectionText) return;
-  const canAddToChat = await frameSelectionSupportsAddToChat(params.frame);
+  const addTarget = await frameSelectionQuoteTarget(params.frame);
   if (win.isDestroyed()) return;
   const sourceFrame = params.frame;
 
   const template = buildSelectionContextMenuTemplate(
     process.platform,
     getSelectionContextMenuLocale(),
-    { canAddToChat, editFlags: params.editFlags, selectionText },
+    { addTarget, editFlags: params.editFlags, selectionText },
     {
       addToChat: () => {
         if (sourceFrame && !sourceFrame.isDestroyed()) {

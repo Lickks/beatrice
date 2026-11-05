@@ -16,6 +16,8 @@ export interface ConversationMessageBackend {
   shareScope: string;
   actions: (clientId: string) => ConversationMessageActions;
   quote: (quote: ChatQuote) => void;
+  /** 看图层「发送到对话」：图片作为附件放进这个对话的输入框 */
+  attachImage?: (file: File) => void;
   renderAssistantPrefix?: (clientId: string) => ReactNode;
   renderUserPrefix?: (clientId: string) => ReactNode;
   renderAttachments?: (clientId: string) => ReactNode;

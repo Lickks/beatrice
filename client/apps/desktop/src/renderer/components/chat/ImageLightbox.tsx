@@ -87,6 +87,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
 import { useChatSessionFile } from './ChatSessionFileContext';
+import { useConversationMessageBackend } from './ConversationMessageBackend';
 import {
   LIGHTBOX_MAX_SCALE,
   LIGHTBOX_WHEEL_IDLE_MS,
@@ -346,6 +347,7 @@ export function ImageLightbox({
   // 否则取聊天流 context;都没有则为 undefined → 不显示该动作。
   const { sessionId: contextSessionId, workingDir } = useChatSessionFile();
   const chatSessionId = sessionIdProp ?? contextSessionId;
+  const backend = useConversationMessageBackend();
   const sidebarTargetSessionId = useSidebarTargetSessionId(chatSessionId);
   const [isVisible, setIsVisible] = useState(false);
   // 会话内翻图列表 + 起始下标。只在挂载时算一次,翻页只在已知列表内移动下标。
@@ -808,7 +810,7 @@ export function ImageLightbox({
   // "当前所见"——烧录合成图;文件级动作(默认应用打开/定位目录)指向原图
   // 文件(合成图没有磁盘实体)。
   const { canCopy, canReveal, canOpenWith, canSaveAs, canSendToChat, canOpenInBrowser } =
-    mediaActionCapabilities(currentSrc, Boolean(chatSessionId));
+    mediaActionCapabilities(currentSrc, backend ? Boolean(backend.attachImage) : Boolean(chatSessionId));
   // 远程会话图:origUrl 是 workdir 内文件时,"打开所在目录"经侧边栏文件浏览器
   // 定位远端目录(被控端文件本机 Finder 无从 reveal;缓存图在 workdir 外,
   // 文件浏览器根覆盖不到,不提供)。
@@ -914,6 +916,21 @@ export function ImageLightbox({
    * 交还输入框,与手机版"回会话页聚焦 composer"一致)。成功后关闭 lightbox。
    */
   async function handleSendToChat(): Promise<void> {
+    if (backend) {
+      // 团队对话的输入框不走 Solo 草稿库：烧录好「当前所见」交给对话自己挂附件
+      if (!backend.attachImage) return;
+      setMenuPos(null);
+      try {
+        const { blob, mimeType } = await materializeAnnotatedImage();
+        const ext = mimeType === 'image/jpeg' ? '.jpg' : mimeType === 'image/png' ? '.png' : extractExt(currentSrc) || '.png';
+        backend.attachImage(new File([blob], `image-${Date.now()}${ext}`, { type: mimeType }));
+        toast.success(t('chat.media.sentToChat'));
+        handleClose();
+      } catch (err) {
+        toast.error(extractIpcError(err)?.message ?? t('chat.media.sendToChatFailed'));
+      }
+      return;
+    }
     if (!chatSessionId) return;
     setMenuPos(null);
     try {

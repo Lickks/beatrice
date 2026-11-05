@@ -267,7 +267,9 @@ export function SelectionQuoteButton({
       if (anchorRef.current) setAnchor(null);
     };
     const container = containerRef.current;
-    if (container) container.dataset.selectionQuoteContext = '';
+    // 值告诉右键菜单这是团队对话（叫「添加到当前对话」）还是 Solo 任务
+    const quoteContext = backend ? 'conversation' : 'task';
+    if (container) container.dataset.selectionQuoteContext = quoteContext;
     const unsubscribeAddToChat = window.electronAPI.onSelectionContextMenuAddToChat(() => {
       const currentSelection = readSelectionInStream(true);
       if (currentSelection) commitQuote(currentSelection);
@@ -283,11 +285,11 @@ export function SelectionQuoteButton({
       document.removeEventListener('scroll', onScrollOrResize, true);
       window.removeEventListener('resize', onScrollOrResize);
       unsubscribeAddToChat();
-      if (container?.dataset.selectionQuoteContext === '') {
+      if (container?.dataset.selectionQuoteContext === quoteContext) {
         delete container.dataset.selectionQuoteContext;
       }
     };
-  }, [commitQuote, containerRef, getQuoteText]);
+  }, [backend, commitQuote, containerRef, getQuoteText]);
 
   if (!anchor) return null;
 
@@ -319,7 +321,7 @@ export function SelectionQuoteButton({
     >
       <button type="button" className={buttonCls} onClick={() => commitQuote(anchor)}>
         <MessageSquarePlus className="h-3.5 w-3.5" />
-        {t('chat.quote.addToChat')}
+        {t(backend ? 'chat.quote.addToConversation' : 'chat.quote.addToChat')}
       </button>
       {canAskInSideChat ? (
         <button type="button" className={buttonCls} onClick={() => askInSideChat(anchor)}>

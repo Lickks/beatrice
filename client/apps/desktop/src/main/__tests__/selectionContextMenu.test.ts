@@ -4,11 +4,11 @@ import {
   buildEditableContextMenuTemplate,
   buildSelectionContextMenuTemplate,
   buildSelectionSearchUrl,
-  frameSelectionSupportsAddToChat,
+  frameSelectionQuoteTarget,
 } from '../selection-context-menu';
 
 const params = {
-  canAddToChat: true,
+  addTarget: 'task',
   editFlags: { canCopy: true },
   selectionText: 'selected words',
 } as Parameters<typeof buildSelectionContextMenuTemplate>[2];
@@ -82,7 +82,7 @@ describe('selection context menu platform shape', () => {
     const template = buildSelectionContextMenuTemplate(
       'darwin',
       'en-US',
-      { ...params, canAddToChat: false },
+      { ...params, addTarget: false },
       { addToChat: vi.fn(), lookUp: vi.fn(), searchWeb: vi.fn() },
     );
     expect(template.map((item) => item.role ?? item.label ?? item.type)).toEqual([
@@ -92,13 +92,29 @@ describe('selection context menu platform shape', () => {
     ]);
   });
 
+  it('labels team conversation selections as Add to current chat', () => {
+    const template = buildSelectionContextMenuTemplate(
+      'win32',
+      'zh-CN',
+      { ...params, addTarget: 'conversation' },
+      { addToChat: vi.fn(), lookUp: vi.fn(), searchWeb: vi.fn() },
+    );
+    expect(template[1]?.label).toBe('添加到当前对话');
+  });
+
   it('fails closed when the renderer frame cannot confirm quote context', async () => {
-    await expect(frameSelectionSupportsAddToChat(null)).resolves.toBe(false);
-    await expect(frameSelectionSupportsAddToChat({
+    await expect(frameSelectionQuoteTarget(null)).resolves.toBe(false);
+    for (const target of ['task', 'conversation', false] as const) {
+      await expect(frameSelectionQuoteTarget({
+        isDestroyed: () => false,
+        executeJavaScript: vi.fn(async () => target),
+      })).resolves.toBe(target);
+    }
+    await expect(frameSelectionQuoteTarget({
       isDestroyed: () => false,
       executeJavaScript: vi.fn(async () => true),
-    })).resolves.toBe(true);
-    await expect(frameSelectionSupportsAddToChat({
+    })).resolves.toBe(false);
+    await expect(frameSelectionQuoteTarget({
       isDestroyed: () => false,
       executeJavaScript: vi.fn(async () => Promise.reject(new Error('gone'))),
     })).resolves.toBe(false);

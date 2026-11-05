@@ -62,7 +62,7 @@ import { teamQueryClient } from '../query/client';
 import { chatListOptions, chatUnreadOptions } from '../query/queries';
 import { chatDetailKeys, chatMessagesOptions, chatPendingOptions, chatRestoresOptions, type ChatMessagesData } from '../query/chatDetail';
 import { appendMessage } from '../query/chatSync';
-import { ChatComposer } from './ChatComposer';
+import { ChatComposer, type ComposerInsert } from './ChatComposer';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
 import { ActorFace, useActorFace } from '../avatar/ActorAvatar';
 import { LiveStatus, ReplyMarkdown, ReplySteps } from './ChatRunSteps';
@@ -71,6 +71,7 @@ import {
   chatApi,
   splitIssueRef,
   toPreview,
+  messageLinkMarkdown,
   withIssueRef,
   type ChatMessage,
   type ChatPending,
@@ -218,6 +219,7 @@ export function ChatWindow({
   }, []);
   const [sending, setSending] = useState(false);
   const [focusRequest, setFocusRequest] = useState(0);
+  const [insertRequest, setInsertRequest] = useState<ComposerInsert | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** 第一条消息前建好、但这条没发出去的对话：重试复用它，不再建一个（对话窗换 key 就是新实例，自然清空） */
   const createdChat = useRef<TeamChat | null>(null);
@@ -522,10 +524,11 @@ export function ChatWindow({
     return [message.clientId, messages.find((row) => row.id === message.clientId) ?? (lastReply?.clientId === message.clientId ? messages.find((row) => row.role === 'assistant' && row.run_id === runId) : undefined)] as const;
   })), [streamMessages, messages, native.messageRuns, native.state]);
   const link = useCallback((clientId: string) => `beatrice://team/${encodeURIComponent(spaceId)}/chat/${encodeURIComponent(chatId ?? '')}?message=${encodeURIComponent(clientId)}`, [spaceId, chatId]);
+  // 「添加到当前对话」照 Solo：消息链接插在光标处
   const addToChat = useCallback((clientId: string) => {
-    setInput((previous) => `${previous}${previous ? '\n\n' : ''}${link(clientId)}`);
-    setFocusRequest((value) => value + 1);
-  }, [setInput, link]);
+    const content = streamMessages.find((message) => message.clientId === clientId)?.content ?? '';
+    setInsertRequest({ markdown: messageLinkMarkdown(content, clientId, link(clientId)), at: 'cursor' });
+  }, [streamMessages, link]);
   const onFork = useCallback((target: string) => navigate(`${teamPath(spaceId, 'chat')}?session=${encodeURIComponent(target)}`), [navigate, spaceId]);
   const actionAnchors = useMemo(() => [...native.anchors, ...messages.filter((message) => message.role === 'user').flatMap((message) => {
     const anchor = native.anchors.find((entry) => entry.kind === 'user' && entry.runId === message.run_id);
@@ -542,7 +545,9 @@ export function ChatWindow({
     transformMarkdown: (content) => attachmentLinks(chipMentions(content)),
     renderLink: renderMentionLink,
     renderImage: renderAttachmentImage,
-    quote: (quote) => { setInput((previous) => `${previous}${previous ? '\n\n' : ''}${quote.text.split('\n').map((line) => `> ${line}`).join('\n')}\n\n`); setFocusRequest((value) => value + 1); },
+    // 照 Solo appendQuoteToDraft：引用块接在正文末尾，光标放到它后面
+    quote: (quote) => setInsertRequest({ markdown: quote.text.split('\n').map((line) => `> ${line}`).join('\n'), at: 'end' }),
+    attachImage: (file) => setInsertRequest({ files: [file] }),
     loadAround: async (clientId) => {
       if (streamMessages.some((message) => message.clientId === clientId)) return true;
       if (!chatId) return false;
@@ -599,7 +604,7 @@ export function ChatWindow({
       renderMedia: (url, kind, clientId) => <TeamConversationMedia chatId={chatId ?? ''} url={mediaUrl(url, clientId)} kind={kind} />,
       onOpenFile: (path, clientId) => { const url = mediaUrl(path, clientId); if (url) setFilePreview(url); },
     },
-  }), [shareScope, actions, setInput, streamMessages, metadataById, empId, name, employee?.can_manage, lastMessage, canRetryLast, retry, dismissFailure, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun]);
+  }), [shareScope, actions, streamMessages, metadataById, empId, name, employee?.can_manage, lastMessage, canRetryLast, retry, dismissFailure, turnChangeSets, chatId, native.revision, native.refresh, native.media, headRun]);
 
   useEffect(() => {
     if (focusMessageClientId) void conversation.loadAround(focusMessageClientId).catch((error) => toast.error(decodeTeamError(error).message));
@@ -612,6 +617,7 @@ export function ChatWindow({
       spaceId={spaceId}
       onChange={setInput}
       focusRequest={focusRequest}
+      insertRequest={insertRequest}
       prediction={prediction}
       onAttachments={setAttachments}
       name={name}

@@ -6784,6 +6784,7 @@
     },
     "quote": {
       "addToChat": "Add to current task",
+      "addToConversation": "Add to current chat",
       "askInSideChat": "Ask in side chat",
       "remove": "Remove quote",
       "selectionCount_one": "{{count}} selection",

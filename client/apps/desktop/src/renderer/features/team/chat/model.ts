@@ -3,6 +3,8 @@ import { qs, teamApi } from '../api';
 import { MENTION_RE, mentionMarkdown, SLASH_SKILL_RE } from '../issues/mentions';
 import type { StatusCategory, TeamAttachment, TeamRun, TeamRunMessage } from '../issues/types';
 import type { UploadedBlob } from '../issues/attachments';
+import { sanitizeSessionChipTitle, summarizeSessionMessageChipLabel } from '@/components/new-chat/sessionLinkPaste';
+import { shortSessionId } from '@/lib/sessionId';
 
 export interface TeamChat {
   id: string;
@@ -173,6 +175,12 @@ const LEADING_ISSUE_RE = /^\[([^\]]+)\]\(mention:\/\/issue\/([0-9A-Za-z_-]+)\)\s
 export function splitIssueRef(content: string): { ref: { id: string; label: string } | null; text: string } {
   const m = LEADING_ISSUE_RE.exec(content);
   return m ? { ref: { id: m[2], label: m[1] }, text: content.slice(m[0].length) } : { ref: null, text: content };
+}
+
+/** 「添加到当前对话」放进输入框的消息链接：照 Solo 的消息胶囊，文字是消息摘要，没有文字的消息用短 id */
+export function messageLinkMarkdown(content: string, clientId: string, href: string): string {
+  const label = sanitizeSessionChipTitle(summarizeSessionMessageChipLabel(toPreview(content))) || shortSessionId(clientId);
+  return `[${label}](${href})`;
 }
 
 /** 列表行第二行的预览：提及换成名字，Markdown / 多行收成一行（照 Multica chat-thread-list toPreview）。 */
