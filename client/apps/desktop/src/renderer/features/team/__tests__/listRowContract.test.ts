@@ -77,6 +77,7 @@ describe('列表行规格', () => {
     'LIST_PANE_HEADER_STYLE',
     'LIST_ROW_MENU_TRIGGER',
     'LIST_ROW_HOVER_HIDE',
+    'LIST_PANE_SCROLL',
   ];
   it.each(['pages/InboxPage.tsx', 'chat/ChatThreadList.tsx'])('%s 的行内部和标题栏用同一组规格', (rel) => {
     const src = read(rel);

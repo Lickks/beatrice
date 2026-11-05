@@ -56,6 +56,12 @@ export const LIST_ROW_DOT = 'size-2 rounded-full';
 /** 列表栏标题行：46px，底部分隔线；左边距见 LIST_PANE_HEADER_STYLE */
 export const LIST_PANE_HEADER = 'flex h-[46px] shrink-0 items-center gap-1 border-b border-[var(--border-default)] pr-2';
 
+/**
+ * 列表滚动区：左内边距 8px，右侧常驻预留 8px 细滚动条位（team-list-scroll，globals.css），
+ * 列表溢出与否行宽都不变，内容离列表栏左右边框都是 16px。
+ */
+export const LIST_PANE_SCROLL = 'team-list-scroll min-h-0 flex-1 overflow-y-auto pl-2';
+
 /** 标题行左边距：团队导航收起时左上角浮着侧栏 / 菜单按钮，标题往右让位 */
 export const LIST_PANE_HEADER_STYLE = { paddingLeft: 'calc(1rem + var(--team-chrome-inset, 0px))' } as const;
 

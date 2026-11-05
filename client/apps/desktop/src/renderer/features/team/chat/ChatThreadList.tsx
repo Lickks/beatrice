@@ -46,6 +46,7 @@ import { TeamTip } from '../components/TeamTip';
 import {
   LIST_PANE_HEADER,
   LIST_PANE_HEADER_STYLE,
+  LIST_PANE_SCROLL,
   LIST_ROW_AVATAR_SIZE,
   LIST_ROW_AVATAR_SLOT,
   LIST_ROW_BASE,
@@ -562,7 +563,7 @@ export function ChatThreadList({
         )}
       </div>
       {view === 'history' && <QuickEmployeeBar employees={employees} onStart={onNew} />}
-      <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
+      <div className={cn(LIST_PANE_SCROLL, 'pb-2')}>
         {view === 'archived' ? (
           groups.archived.map(row)
         ) : (

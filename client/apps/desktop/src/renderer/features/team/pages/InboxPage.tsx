@@ -85,6 +85,7 @@ import { useTeamShortcut } from '../useTeamShortcut';
 import {
   LIST_PANE_HEADER,
   LIST_PANE_HEADER_STYLE,
+  LIST_PANE_SCROLL,
   LIST_ROW_AVATAR_SIZE,
   LIST_ROW_AVATAR_SLOT,
   LIST_ROW_BASE,
@@ -870,7 +871,7 @@ function InboxBody() {
         </header>
 
         {!loaded ? (
-          <div role="status" aria-label={loadingLabel} className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
+          <div role="status" aria-label={loadingLabel} className={cn(LIST_PANE_SCROLL, 'py-1')}>
             {Array.from({ length: 5 }, (_, i) => (
               <div key={i} className={cn(LIST_ROW_BASE, LIST_ROW_TWO_LINE)}>
                 <Skeleton className="size-8 shrink-0 rounded-full" />
@@ -884,7 +885,7 @@ function InboxBody() {
         ) : blank ? (
           <div className="min-h-0 flex-1 overflow-y-auto">{emptyState}</div>
         ) : (
-          <div ref={setListRef} tabIndex={-1} onKeyDown={onListKeyDown} className="min-h-0 flex-1 overflow-y-auto px-2 py-1 outline-none">
+          <div ref={setListRef} tabIndex={-1} onKeyDown={onListKeyDown} className={cn(LIST_PANE_SCROLL, 'py-1 outline-none')}>
             {listEl ? (
               <Virtuoso
                 ref={virtuosoRef}
