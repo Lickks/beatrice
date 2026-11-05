@@ -1,7 +1,8 @@
 {
   "picker": {
     "search": "搜索…",
-    "empty": "沒有匹配項"
+    "empty": "沒有匹配項",
+    "headerNoProject": "{{workflow}} 狀態 · 無項目"
   },
   "statusName": {
     "backlog": "待規劃",

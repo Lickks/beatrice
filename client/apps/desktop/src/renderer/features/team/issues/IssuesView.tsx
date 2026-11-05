@@ -195,6 +195,7 @@ function MultiFilter({
   value,
   onChange,
   counts,
+  wrapLabels,
 }: {
   label: string;
   options: PickerOption[];
@@ -202,12 +203,15 @@ function MultiFilter({
   onChange: (v: string[]) => void;
   /** 每个选项当前命中的任务数（服务端 issues/facets：其它条件生效、本维度除外）；没取到不显示 */
   counts?: Record<string, number> | null;
+  /** 项目筛选：名字在下拉里换行显示、不截断 */
+  wrapLabels?: boolean;
 }) {
   const tv = useTranslation('teamIssueViews').t;
   return (
     <OptionsPicker
       multiple
       side="right"
+      wrapLabels={wrapLabels}
       ariaLabel={label}
       options={counts ? options.map((o) => ({ ...o, trailing: <FacetCount n={counts[o.value] ?? 0} title={tv('filter.issueCount', { count: counts[o.value] ?? 0 })} /> })) : options}
       selected={value}
@@ -684,6 +688,7 @@ export function IssuesView({
           value={filters.project ?? []}
           onChange={(v) => setFilter('project', v)}
           counts={facets?.project}
+          wrapLabels
           options={[{ value: 'none', label: t('project.none') }, ...catalog.projects.map((p) => ({ value: p.id, label: p.title }))]}
         />
       )}

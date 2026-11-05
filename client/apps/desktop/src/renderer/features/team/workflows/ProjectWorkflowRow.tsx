@@ -91,6 +91,9 @@ export function useProjectWorkflowSwitch(project: TeamProjectLite, data: Workflo
 }
 
 /** 下拉里的工作流选项：名称（Default 带「默认」）、几个状态、哪些项目在用，当前的打勾。 */
+/** 工作流里交接的步数（照上游 handoffStepCount）；交接数不在触发器里抢宽，写在选项的第二行和悬停提示里（#9387） */
+const handoffCount = (w: Workflow) => w.steps.filter(handsOff).length;
+
 export function WorkflowChoiceItems({
   data,
   currentId,
@@ -116,7 +119,10 @@ export function WorkflowChoiceItems({
                   </span>
                 )}
               </span>
-              <span className="block text-12 text-muted-foreground">{t('settings.statuses', { count: w.steps.length })}</span>
+              <span className="block text-12 text-muted-foreground">
+                {t('settings.statuses', { count: w.steps.length })}
+                {handoffCount(w) > 0 && ` · ${t('settings.handoffs', { count: handoffCount(w) })}`}
+              </span>
               <span className="block truncate text-12 text-muted-foreground">
                 {usedBy ? t('project.usedByShort', { names: usedBy }) : t('project.usedByNobody')}
               </span>
@@ -140,25 +146,26 @@ export function ProjectWorkflowRow({ spaceId, project }: { spaceId: string; proj
   const canManage = isAdmin || (project.lead_type === 'member' && !!myId && project.lead_id === myId);
   const current = projectWorkflow(data.workflows, project);
   const name = current ? (current.is_default ? t('defaultName') : current.name) : t('defaultName');
-  const handoffs = current ? current.steps.filter(handsOff).length : 0;
+  const handoffs = current ? handoffCount(current) : 0;
+  // 触发器只留名字：名字窄了先截，「· N 步自动交接」和它抢宽不值；交接数放进悬停提示（照上游 #9387）
+  const fullName = handoffs > 0 ? `${name} · ${t('settings.handoffs', { count: handoffs })}` : name;
 
   const label = (
     <>
       <WorkflowIcon aria-hidden size={14} className="shrink-0 text-muted-foreground" />
-      <span className="truncate font-medium">{name}</span>
-      {handoffs > 0 && <span className="shrink-0 text-muted-foreground">· {t('settings.handoffs', { count: handoffs })}</span>}
+      <span className="min-w-0 truncate font-medium">{name}</span>
     </>
   );
 
   return (
     <PropRow label={t('project.label')}>
       {!canManage ? (
-        <span className="inline-flex min-w-0 items-center gap-1.5">{label}</span>
+        <span title={fullName} className="inline-flex min-w-0 items-center gap-1.5">{label}</span>
       ) : (
         <DropdownMenu>
           <DropdownMenuTrigger asChild disabled={busy}>
-            <button type="button" aria-label={t('project.pickerTitle')}
-              className="-ml-1 inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 transition-colors hover:bg-[var(--surface-hover)]">
+            <button type="button" aria-label={t('project.pickerTitle')} title={fullName}
+              className="-ml-1 inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md px-1 py-0.5 transition-colors hover:bg-[var(--surface-hover)]">
               {label}
               <ChevronDown aria-hidden size={12} className="shrink-0 text-muted-foreground" />
             </button>

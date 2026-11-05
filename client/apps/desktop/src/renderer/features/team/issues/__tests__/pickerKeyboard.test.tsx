@@ -11,7 +11,8 @@ vi.mock('../catalog', async (orig) => ({
   useIssueCatalog: () => ({ members: [], actorName: () => '' }),
 }));
 
-import { OptionsPicker, type PickerOption } from '../pickers';
+import { issueStatusChoices, OptionsPicker, truncTitle, type PickerOption } from '../pickers';
+import type { TeamStatus } from '../types';
 
 afterEach(cleanup);
 
@@ -90,5 +91,64 @@ describe('OptionsPicker keyboard and pinyin search', () => {
     expect(screen.queryByRole('option', { name: /张三/ })).not.toBeNull();
     fireEvent.change(input, { target: { value: 'wang' } });
     expect(screen.queryByRole('option', { name: /张三/ })).toBeNull();
+  });
+});
+
+describe('OptionsPicker header and wrapped labels (Multica #9389 #9591)', () => {
+  it('shows the header above the list and wraps long labels when asked', () => {
+    render(
+      <OptionsPicker
+        trigger={<button>pick</button>}
+        options={[{ value: 'p1', label: 'acc-一个很长很长的项目名称' }]}
+        selected={[]}
+        onSelect={() => {}}
+        ariaLabel="proj"
+        header="默认工作流 状态 · 无项目"
+        wrapLabels
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'proj' }));
+    expect(screen.getByText('默认工作流 状态 · 无项目')).toBeTruthy();
+    const label = screen.getByText('acc-一个很长很长的项目名称');
+    expect(label.className).toContain('break-words');
+    expect(label.className).not.toContain('truncate');
+  });
+});
+
+describe('truncTitle (Multica #9617)', () => {
+  it('sets the full name as the native title only while the label is clipped', () => {
+    const button = document.createElement('button');
+    const label = document.createElement('span');
+    label.className = 'min-w-0 truncate';
+    button.appendChild(label);
+    Object.defineProperty(label, 'scrollWidth', { value: 300, configurable: true });
+    Object.defineProperty(label, 'clientWidth', { value: 100, configurable: true });
+    truncTitle('acc-very-long-project').onMouseEnter({ currentTarget: button } as never);
+    expect(button.title).toBe('acc-very-long-project');
+    Object.defineProperty(label, 'scrollWidth', { value: 50, configurable: true });
+    truncTitle('acc-short').onMouseEnter({ currentTarget: button } as never);
+    expect(button.title).toBe('');
+  });
+});
+
+describe('issueStatusChoices (Multica #9389)', () => {
+  const st = (key: string, position: number, category: TeamStatus['category'] = 'unstarted'): TeamStatus => ({
+    id: key, key, name: key, description: '', category, color: '', icon: '', is_system: true, position, archived_at: null,
+  });
+  const catalog = [st('todo', 1), st('in_progress', 2, 'started'), st('qa', 3, 'started'), st('done', 4, 'done')];
+
+  it('lists the workflow steps in the workflow order, not the global status order', () => {
+    const flow = { workflow: { is_default: true } as never, statuses: [catalog[3]!, catalog[0]!, catalog[1]!] };
+    expect(issueStatusChoices(flow, 'todo', catalog).map((s) => s.key)).toEqual(['done', 'todo', 'in_progress']);
+  });
+
+  it('keeps the current status at the end when the workflow does not list it', () => {
+    const flow = { workflow: { is_default: true } as never, statuses: [catalog[0]!, catalog[1]!] };
+    expect(issueStatusChoices(flow, 'qa', catalog).map((s) => s.key)).toEqual(['todo', 'in_progress', 'qa']);
+  });
+
+  it('without a workflow lists every status grouped by category', () => {
+    const flow = { workflow: null, statuses: [] };
+    expect(issueStatusChoices(flow, 'todo', catalog).map((s) => s.key)).toEqual(['todo', 'in_progress', 'qa', 'done']);
   });
 });

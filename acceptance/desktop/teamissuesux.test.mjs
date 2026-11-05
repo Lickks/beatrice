@@ -1052,3 +1052,31 @@ test(acc.case('D-2046', '保存的视图带「在工作」：打开时工具栏�
     return saved && saved.config?.filters?.working === undefined;
   }, '服务端视图还带着「在工作」');
 });
+
+test(acc.case('D-2059', '从项目里任务的右键「创建子任务」连续创建：开「继续创建」建第一条后，预填的项目、状态「进行中」、父任务留着，标题清空；第二条同样挂在这些字段下'), async () => {
+  const space = await createSpace();
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  const parent = await createIssue(space, { status: 'todo', project_id: project.id });
+  const kidsOf = async () => (await api('GET', `/team/v1/spaces/${space.id}/issues?parent_id=${parent.id}`)).issues;
+  await go(page, `#/team/${space.id}/issues`);
+  await page.locator(`[data-issue-id="${parent.id}"]`).first().click({ button: 'right' });
+  await press(page.getByRole('menu').last().getByRole('menuitem', { name: '创建子任务', exact: true }));
+  const dialog = createDialog();
+  await dialog.waitFor();
+  await press(dialog.getByRole('button', { name: '待办', exact: true }));
+  await press(page.getByRole('option', { name: '进行中', exact: true }));
+  await press(dialog.getByRole('switch', { name: '继续创建' }));
+
+  const first = accName('first');
+  const second = accName('second');
+  await dialog.getByLabel('标题', { exact: true }).fill(first);
+  await press(dialog.getByRole('button', { name: '创建任务', exact: true }));
+  await until(async () => (await dialog.getByLabel('标题', { exact: true }).inputValue()) === '', '继续创建：建完标题没清空');
+  await dialog.getByLabel('标题', { exact: true }).fill(second);
+  await press(dialog.getByRole('button', { name: '创建任务', exact: true }));
+  await until(async () => (await kidsOf()).length === 2, '两条子任务没都建出来');
+  for (const child of await kidsOf()) {
+    assert.equal(child.project_id, project.id, `子任务 ${child.title} 没留住项目`);
+    assert.equal(child.status, 'in_progress', `子任务 ${child.title} 没留住状态`);
+  }
+});

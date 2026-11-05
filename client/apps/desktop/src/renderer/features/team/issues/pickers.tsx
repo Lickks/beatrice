@@ -15,7 +15,7 @@ import {
   Tag,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -28,6 +28,7 @@ import { DeferredPopup } from '../components/DeferredPopup';
 import { TeamTip } from '../components/TeamTip';
 import { movePicker } from '../components/pickerKeys';
 import { matchesPinyin } from '../employees/activity';
+import { type Workflow } from '../workflows/model';
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
@@ -78,7 +79,7 @@ export interface PickerOption {
 const composing = (e: React.KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
 
 /** 名字包含，或拼音（全拼、首字母、混拼）匹配，所以输入 zs / zhangsan 能找到「张三」 */
-const matches = (label: string, q: string) =>
+export const matches = (label: string, q: string) =>
   label.toLowerCase().includes(q) || matchesPinyin(label, q);
 
 /** 悬停多久才展开二级菜单：斜着划过上下相邻的行去够二级时，不会中途换成别的行的二级 */
@@ -173,6 +174,8 @@ export function OptionsPicker({
   open: openProp,
   onOpenChange,
   defaultOpen = false,
+  header,
+  wrapLabels = false,
 }: {
   trigger: ReactNode;
   options: PickerOption[];
@@ -196,6 +199,10 @@ export function OptionsPicker({
   onOpenChange?: (open: boolean) => void;
   /** 挂上时就打开（新建对话框从「⋯」菜单里露出一个字段时用） */
   defaultOpen?: boolean;
+  /** 列表顶上的说明（如「Default 状态 · 无项目」，告诉你列表被收窄了） */
+  header?: ReactNode;
+  /** 行文字换行显示、不截断（项目名这种要看全的列表用） */
+  wrapLabels?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const [innerOpen, setInnerOpen] = useState(defaultOpen);
@@ -277,6 +284,7 @@ export function OptionsPicker({
             }}
           />
         )}
+        {header && <div className="truncate px-2 pb-1 pt-1.5 text-xs text-[var(--text-tertiary)]">{header}</div>}
         <div
           ref={listRef}
           role="listbox"
@@ -314,7 +322,7 @@ export function OptionsPicker({
                   onClick={() => choose(o)}
                 >
                   {o.icon}
-                  <span className="min-w-0 flex-1 truncate">{o.label}</span>
+                  <span className={cn('min-w-0 flex-1', wrapLabels ? 'break-words' : 'truncate')}>{o.label}</span>
                   {o.hint && o.disabled && (
                     <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{o.hint}</span>
                   )}
@@ -390,8 +398,8 @@ export interface HandoffChoice {
 }
 
 /**
- * 状态菜单跟随任务所在项目的工作流（照 Multica status-picker）：命名工作流只列它的列、按工作流顺序，
- * 右侧写进入后交给谁；Default 照状态库分类。给了 `issue` 时，选中会交接的状态先弹交接确认，
+ * 状态菜单跟随任务所在项目的工作流（照 Multica status-picker）：工作流（Default 或命名）只列它的步骤、按步骤顺序，
+ * 右侧写进入后交给谁；没项目的任务只列 Default 的步骤，顶上写明列表被收窄了。给了 `issue` 时，选中会交接的状态先弹交接确认，
  * 确认后 onChange 带上 `handoff`（调用方据此带 stop_previous_assignee_runs、不再弹「确认指派 / 暂不开始」）。
  */
 interface StatusPickerProps {
@@ -422,6 +430,22 @@ export function StatusPicker(props: StatusPickerProps) {
   );
 }
 
+/**
+ * 任务能选的状态，状态下拉和右键 / ⋯ 的「状态」子菜单共用（照上游：工作流只列它的步骤）：
+ * 有工作流（Default 或命名）时只列它的步骤、按步骤顺序；任务当前状态不在里面时追加在末尾，仍显示并勾选。
+ * 没取到工作流时列全部状态，按分类排（和状态库一致）。
+ */
+export function issueStatusChoices(
+  flow: { workflow: Workflow | null; statuses: TeamStatus[] },
+  current: string,
+  catalogStatuses: TeamStatus[],
+): TeamStatus[] {
+  if (!flow.workflow) return groupStatuses(catalogStatuses).flatMap((g) => g.statuses);
+  const extra =
+    current && !flow.statuses.some((s) => s.key === current) ? catalogStatuses.find((s) => s.key === current) : undefined;
+  return extra ? [...flow.statuses, extra] : flow.statuses;
+}
+
 function StatusPickerImpl({
   value,
   onChange,
@@ -433,6 +457,7 @@ function StatusPickerImpl({
   defaultOpen,
 }: StatusPickerProps & { trigger: ReactNode }) {
   const { t } = useTranslation('teamIssues');
+  const { t: tw } = useTranslation('teamWorkflows');
   const catalog = useIssueCatalog();
   const label = useStatusLabel();
   const flow = useIssueStatuses(catalog.spaceId, projectId);
@@ -450,33 +475,24 @@ function StatusPickerImpl({
       </span>
     ) : undefined;
   };
-  // 只列工作流（没项目或用 Default 时就是 Default）的状态；任务当前在列表外的状态仍显示并勾选着（照上游）
-  const current = value && !flow.statuses.some((s) => s.key === value)
-    ? catalog.statuses.find((s) => s.key === value)
+  const options: PickerOption[] = issueStatusChoices(flow, value, catalog.statuses).map((s) => ({
+    value: s.key,
+    label: label(s),
+    icon: <StatusIcon status={s} />,
+    // 工作流按步骤顺序列，分组头随分类变（同一分类连着的步骤共用一个头）；命名工作流的头是它的名字
+    group: named ? named.name : t(`category.${s.category}`),
+    trailing: hint(s.key),
+  }));
+  // 没项目的任务（projectId 明确为 null；批量条传 undefined，不算）只列 Default 的步骤，列表顶上写明（照上游）
+  const header = projectId === null && flow.workflow?.is_default
+    ? t('picker.headerNoProject', { workflow: tw('defaultName') })
     : undefined;
-  const listed = current ? [...flow.statuses, current] : flow.statuses;
-  const options: PickerOption[] = named
-    ? listed.map((s) => ({
-        value: s.key,
-        label: label(s),
-        icon: <StatusIcon status={s} />,
-        group: named.name,
-        trailing: hint(s.key),
-      }))
-    : groupStatuses(listed).flatMap((g) =>
-        g.statuses.map((s) => ({
-          value: s.key,
-          label: label(s),
-          icon: <StatusIcon status={s} />,
-          group: t(`category.${g.category}`),
-          trailing: hint(s.key),
-        })),
-      );
   return (
     <>
       <OptionsPicker
         defaultOpen={defaultOpen}
         ariaLabel={t('field.status')}
+        header={header}
         options={options}
         selected={[value]}
         onSelect={(key) => {
@@ -603,18 +619,8 @@ export function AssigneePicker(props: AssigneePickerProps) {
   );
 }
 
-function AssigneePickerImpl({
-  type,
-  id,
-  onChange,
-  trigger,
-  allowNone = true,
-  squads = true,
-  ariaLabel,
-  open,
-  onOpenChange,
-  defaultOpen,
-}: AssigneePickerProps & { trigger: ReactNode }) {
+/** 负责人能选的成员、数字员工、小队（选择器和任务菜单的「负责人」子菜单共用）；各组内按派活次数排 */
+export function useAssigneeOptions({ allowNone = true, squads = true }: { allowNone?: boolean; squads?: boolean } = {}): PickerOption[] {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   // 照 Multica：成员、数字员工、小队各组内按我派活给它的次数排，常用的在前（次数相同保持原顺序）
@@ -663,6 +669,23 @@ function AssigneePickerImpl({
       hint: blocked ? t('assignee.noAccess') : undefined,
     });
   }
+  return options;
+}
+
+function AssigneePickerImpl({
+  type,
+  id,
+  onChange,
+  trigger,
+  allowNone = true,
+  squads = true,
+  ariaLabel,
+  open,
+  onOpenChange,
+  defaultOpen,
+}: AssigneePickerProps & { trigger: ReactNode }) {
+  const { t } = useTranslation('teamIssues');
+  const options = useAssigneeOptions({ allowNone, squads });
   return (
     <OptionsPicker
       defaultOpen={defaultOpen}
@@ -823,11 +846,25 @@ interface ProjectPickerProps {
 
 const projectIcon = <FolderKanban className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />;
 
+/**
+ * 长名字被截断时才给触发器挂全名的原生 title（Team 约定：被截断的文字用 title 看全文），没截断就不挂。
+ * 悬停时量一下，窗口宽度变了也对（照 Multica TruncatedTooltip 的「真截断才出」）。
+ */
+export const truncTitle = (full: string | undefined) => ({
+  onMouseEnter: (e: ReactMouseEvent<HTMLElement>) => {
+    const el = e.currentTarget;
+    const text = el.querySelector<HTMLElement>('.truncate') ?? el;
+    el.title = full && text.scrollWidth > text.clientWidth ? full : '';
+  },
+});
+
 export function ProjectPicker(props: ProjectPickerProps) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const current = catalog.projects.find((p) => p.id === props.value);
-  const trigger = props.trigger ?? <PropertyButton icon={projectIcon} label={current?.title} placeholder={t('project.none')} />;
+  const trigger = props.trigger ?? (
+    <PropertyButton icon={projectIcon} label={current?.title} placeholder={t('project.none')} {...truncTitle(current?.title)} />
+  );
   return (
     <DeferredPopup trigger={trigger} ariaLabel={t('field.project')} eager={!!props.defaultOpen}>
       {(open) => <ProjectPickerImpl {...props} trigger={trigger} defaultOpen={props.defaultOpen || open} />}
@@ -853,6 +890,8 @@ function ProjectPickerImpl({ value, onChange, trigger, defaultOpen }: ProjectPic
       ]}
       selected={[value ?? 'none']}
       onSelect={(v) => onChange(v === 'none' ? null : v)}
+      // 项目名下拉里完整显示、换行不截断（照上游 #9591）
+      wrapLabels
       trigger={trigger}
     />
   );

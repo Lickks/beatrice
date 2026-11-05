@@ -376,3 +376,50 @@ test(acc.case('D-2054', '成员用「研发交付」模板建工作流，空间�
   await until(async () => (await page.getByRole('alert').filter({ hasText: 'QA' }).count()) === 0, '补上 QA 后提示还在');
   await until(async () => await create.isEnabled(), '补上 QA 后创建按钮仍不可点');
 });
+
+test(acc.case('D-2055', '没项目的任务右键「状态」：子菜单顶上写「默认工作流 状态 · 无项目」，只列 Default 的步骤，不列命名工作流独有的状态；任务已在别的状态上时仍列出它并勾着'), async () => {
+  const token = await login();
+  const space = await createSpace(token);
+  const ship = accName('ship');
+  const named = await api('POST', `/team/v1/spaces/${space.id}/workflows`, {
+    token, body: { name: accName('flow'), steps: [{ status_key: 'in_progress' }, { new_status: { name: ship } }] },
+  });
+  const shipKey = named.steps.find((s) => s.status_key.startsWith('acc_')).status_key;
+  const loose = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token, body: { title: accName('loose'), status: 'in_progress' } });
+
+  await go(page, `#/team/${space.id}/issues`);
+  const row = page.locator(`[data-issue-id="${loose.id}"]`).first();
+  await row.click({ button: 'right' });
+  const menu = page.getByRole('menu').last();
+  await press(menu.getByRole('menuitem', { name: '状态', exact: true }));
+  await page.getByText('默认工作流 状态 · 无项目', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('menuitem', { name: new RegExp(ship) }).count(), 0, '没项目的任务右键「状态」里还有命名工作流的状态');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+
+  await api('PATCH', `/team/v1/issues/${loose.id}`, { token, body: { status: shipKey } });
+  await go(page, `#/team/${space.id}/issues`);
+  await page.locator(`[data-issue-id="${loose.id}"]`).first().click({ button: 'right' });
+  await press(page.getByRole('menu').last().getByRole('menuitem', { name: '状态', exact: true }));
+  const kept = page.getByRole('menuitem', { name: new RegExp(ship) });
+  await kept.waitFor();
+  assert.equal(await kept.locator('.lucide-check').count(), 1, '任务已在命名工作流的状态上，但下拉里没有勾着它');
+});
+
+test(acc.case('D-2060', '项目属性栏的工作流按钮只写名字，悬停提示是「名字 · N 步自动交接」；点开后工作流选项第二行写「N 个状态 · M 步自动交接」'), async () => {
+  const token = await login();
+  const space = await createSpace(token);
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token, body: { title: accName('proj') } });
+  const flow = await sharedFlow(token, space, [project], { in_review: { type: 'project_lead' } });
+  await openProject(space, project);
+
+  const trigger = page.getByRole('button', { name: '选择工作流', exact: true });
+  await trigger.waitFor();
+  assert.equal(await trigger.getAttribute('title'), `${flow.name} · 1 步自动交接`, '悬停提示没写交接数');
+  assert.ok(!(await trigger.innerText()).includes('自动交接'), '触发器里还写着交接数，会抢名字的宽度');
+  await press(trigger);
+  const item = page.getByRole('menuitem').filter({ hasText: flow.name }).first();
+  await item.waitFor();
+  assert.match(await item.innerText(), /2 个状态 · 1 步自动交接/, '工作流选项第二行没写交接数');
+  await page.keyboard.press('Escape');
+});

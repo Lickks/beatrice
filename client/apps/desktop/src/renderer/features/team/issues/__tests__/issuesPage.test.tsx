@@ -243,6 +243,23 @@ describe('CreateIssueDialog drafts', () => {
     await waitFor(() => expect((screen.getByLabelText('field.title') as HTMLInputElement).value).toBe(''));
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
   });
+
+  it('continue-create keeps project, status and parent for the next issue, and clears title, priority and dates (Multica #8783)', async () => {
+    post.mockReset();
+    post.mockResolvedValue(issue('n', 'in_progress', 0));
+    const { rerender } = render(<CreateIssueDialog spaceId="s-batch" open onOpenChange={() => {}} defaults={{ status: 'in_progress', project_id: 'p-keep', parent_id: 'par-keep' }} />);
+    fireEvent.click(screen.getByRole('switch', { name: 'create.another' }));
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'First' } });
+    fireEvent.click(screen.getByText('create.submit'));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect((screen.getByLabelText('field.title') as HTMLInputElement).value).toBe(''));
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Second' } });
+    fireEvent.click(screen.getByText('create.submit'));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    const body = post.mock.calls[1][1] as Record<string, unknown>;
+    expect(body).toMatchObject({ title: 'Second', status: 'in_progress', project_id: 'p-keep', parent_id: 'par-keep', priority: 'none', start_date: null, due_date: null, label_ids: [] });
+    rerender(<CreateIssueDialog spaceId="s-batch" open={false} onOpenChange={() => {}} />);
+  });
 });
 
 describe('CreateIssueDialog shared draft', () => {

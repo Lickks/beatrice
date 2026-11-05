@@ -18,7 +18,7 @@ import { groupStatuses, PriorityIcon, StatusIcon } from '../issues/icons';
 import { SELECTED, useScrollEdges } from '../issues/IssueViews';
 import { TABLE_VIRTUALIZE_THRESHOLD } from '../issues/virtual';
 import { ActorAvatar } from '../avatar/ActorAvatar';
-import { AssigneePicker, DateChip, LabelChips, LabelPicker, PriorityPicker, ProjectPicker, PropertyButton, PropertyEditor, StatusPicker, type HandoffChoice, useStatusLabel } from '../issues/pickers';
+import { AssigneePicker, DateChip, LabelChips, LabelPicker, PriorityPicker, ProjectPicker, PropertyButton, PropertyEditor, StatusPicker, truncTitle, type HandoffChoice, useStatusLabel } from '../issues/pickers';
 import type { ActorType, TeamIssue, TeamProperty, TeamStatus } from '../issues/types';
 import { ChildProgress } from './display';
 import { sortForColumn, type TableColumn, type TableGrouping, type ViewConfig } from './viewConfig';
@@ -520,7 +520,8 @@ export function IssueTableView({
             }
           />
         );
-      case 'project':
+      case 'project': {
+        const projectTitle = catalog.projects.find((p) => p.id === issue.project_id)?.title;
         return (
           <ProjectPicker
             value={issue.project_id}
@@ -528,12 +529,14 @@ export function IssueTableView({
             trigger={
               <PropertyButton
                 aria-label={columnLabel(col)}
-                label={catalog.projects.find((p) => p.id === issue.project_id)?.title}
+                label={projectTitle}
                 placeholder="—"
+                {...truncTitle(projectTitle)}
               />
             }
           />
         );
+      }
       case 'start_date':
       case 'due_date':
         return (

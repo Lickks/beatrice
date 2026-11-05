@@ -219,3 +219,19 @@ test(acc.case('D-1593', '描述里打 -> 变成 →、... 变成 …；代码块
   assert.ok(saved.includes('a → b … c'), `正文里的符号没换：${saved}`);
   assert.ok(/```[^\n]*\nx -> y\n```/.test(saved), `代码块里的 -> 被换了：${saved}`);
 });
+
+test(acc.case('D-2058', '子任务区勾两条 → 批量改状态「进行中」：两条都改了，批量条和勾选都消失。参考 Multica #9449（部分成功保留选中由 batchCommon / issueViews 单测覆盖）'), async () => {
+  const space = await createSpace();
+  const parent = await createIssue(space, { status: 'todo' });
+  const a = await createIssue(space, { status: 'todo', parent_id: parent.id });
+  const b = await createIssue(space, { status: 'todo', parent_id: parent.id });
+  await openIssue(space, parent);
+  for (const c of [a, b]) await press(page.getByRole('checkbox', { name: `选中 ${c.identifier}`, exact: true }));
+  const bar = page.getByRole('toolbar', { name: '批量操作', exact: true });
+  await bar.getByText('已选 2 条', { exact: true }).waitFor();
+  await press(bar.getByRole('button', { name: '状态', exact: true }));
+  await press(page.getByRole('option', { name: '进行中', exact: true }));
+  await until(async () => (await getIssue(a)).status === 'in_progress' && (await getIssue(b)).status === 'in_progress', '批量改状态后服务端两条没都变成进行中');
+  await bar.waitFor({ state: 'detached' });
+  assert.equal(await page.getByRole('checkbox', { name: `选中 ${a.identifier}`, exact: true }).isChecked(), false, '批量改完子任务还勾着');
+});

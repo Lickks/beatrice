@@ -1,7 +1,8 @@
 {
   "picker": {
     "search": "검색…",
-    "empty": "일치하는 항목 없음"
+    "empty": "일치하는 항목 없음",
+    "headerNoProject": "{{workflow}} 상태 · 프로젝트 없음"
   },
   "statusName": {
     "backlog": "백로그",

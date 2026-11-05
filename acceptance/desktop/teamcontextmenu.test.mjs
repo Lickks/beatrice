@@ -213,3 +213,38 @@ test(acc.case('D-459', '评论和设置里的标签行右键弹「…」那份�
   assert.deepEqual(await itemsOf(menu), ['编辑', '删除'], '标签行的右键菜单项不对');
   await closeMenu();
 });
+
+test(acc.case('D-2056', '任务右键菜单顶层有「创建子任务」，不在「关系」里；点它 → 新建任务弹窗打开，父任务是这条任务'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space, { status: 'todo' });
+  await go(page, `#/team/${space.id}/issues`);
+  const menu = await rightClick(page.locator(`[data-issue-id="${issue.id}"]`).first());
+  assert.ok(await menu.getByRole('menuitem', { name: '创建子任务', exact: true }).isVisible(), '菜单顶层没有「创建子任务」');
+  await press(menu.getByRole('menuitem', { name: '创建子任务', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '新建任务' });
+  await dialog.waitFor();
+  await dialog.getByRole('button', { name: new RegExp(issue.identifier) }).first().waitFor();
+});
+
+test(acc.case('D-2057', '任务右键菜单「负责人」悬停展开成子菜单：顶上有搜索框，搜 acc- 名字选中数字员工 → 确认指派 → 服务端负责人是它；再选「无负责人」→ 服务端负责人清空'), async () => {
+  const space = await createSpace();
+  const emp = await createEmployee(space);
+  const issue = await createIssue(space, { status: 'todo' });
+  await go(page, `#/team/${space.id}/issues`);
+  let menu = await rightClick(page.locator(`[data-issue-id="${issue.id}"]`).first());
+  await press(menu.getByRole('menuitem', { name: '负责人', exact: true }));
+  const search = page.getByPlaceholder('搜索…', { exact: true });
+  await search.waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0, '负责人弹出了对话框，没有收进子菜单');
+  await search.fill(emp.name);
+  await press(page.getByRole('menuitem').filter({ hasText: emp.name }).first());
+  const confirm = page.getByRole('dialog').filter({ hasText: '确认指派？' });
+  await confirm.waitFor();
+  await press(confirm.getByRole('button', { name: '确认指派', exact: true }));
+  await until(async () => (await getIssue(issue)).assignee_id === emp.id, '选了数字员工后服务端负责人没变');
+
+  menu = await rightClick(page.locator(`[data-issue-id="${issue.id}"]`).first());
+  await press(menu.getByRole('menuitem', { name: '负责人', exact: true }));
+  await press(page.getByRole('menuitem', { name: '无负责人', exact: true }));
+  await until(async () => !(await getIssue(issue)).assignee_id, '选「无负责人」后服务端负责人没清空');
+});

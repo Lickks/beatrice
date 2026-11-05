@@ -321,6 +321,17 @@ describe('ProjectWorkflowRow', () => {
     expect(api.post.mock.calls[1]![1]).toEqual({ workflow_id: null, status_mapping: { in_review: 'in_progress' } });
   });
 
+  it('keeps only the workflow name on the trigger; the handoff count is in its tooltip and the menu item (Multica #9387)', async () => {
+    space.role = 'owner';
+    render(<MemoryRouter><ProjectWorkflowRow spaceId="s1" project={PROJECTS[0]!} /></MemoryRouter>);
+    const trigger = await screen.findByRole('button', { name: 'project.pickerTitle' });
+    expect(trigger.getAttribute('title')).toBe('Delivery · settings.handoffs');
+    expect(trigger.textContent).not.toContain('settings.handoffs');
+    openMenu('project.pickerTitle');
+    const item = await screen.findByRole('menuitem', { name: /Delivery/ });
+    expect(item.textContent).toContain('settings.handoffs');
+  });
+
   it('is read-only for other members', async () => {
     space.role = 'member';
     space.myId = 'u-carol';

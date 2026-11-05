@@ -1213,6 +1213,32 @@ describe('BatchToolbar', () => {
     expect(onDone).toHaveBeenCalled();
   });
 
+  it('clears the selection after a full apply only when asked (sub-issues, Multica #9449)', async () => {
+    post.mockResolvedValue({ updated: 2 });
+    const onClear = vi.fn();
+    const { unmount } = render(<BatchToolbar spaceId="s1" selected={['a', 'b']} onClear={onClear} onDone={() => {}} />);
+    fireEvent.click(screen.getByText('batch.priority'));
+    fireEvent.click(await screen.findByText('priority.high'));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(onClear).not.toHaveBeenCalled();
+    unmount();
+
+    render(<BatchToolbar spaceId="s1" selected={['a', 'b']} clearSelectionOnApply onClear={onClear} onDone={() => {}} />);
+    fireEvent.click(screen.getByText('batch.priority'));
+    fireEvent.click(await screen.findByText('priority.high'));
+    await waitFor(() => expect(onClear).toHaveBeenCalledTimes(1));
+  });
+
+  it('keeps the selection when only part of the batch applied, so it can be retried', async () => {
+    post.mockResolvedValue({ updated: 1 });
+    const onClear = vi.fn();
+    render(<BatchToolbar spaceId="s1" selected={['a', 'b']} clearSelectionOnApply onClear={onClear} onDone={() => {}} />);
+    fireEvent.click(screen.getByText('batch.priority'));
+    fireEvent.click(await screen.findByText('priority.high'));
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith('batch.partial'));
+    expect(onClear).not.toHaveBeenCalled();
+  });
+
   it('offers only status / priority / assignee / delete (Multica)', () => {
     render(<BatchToolbar spaceId="s1" selected={['a']} onClear={() => {}} onDone={() => {}} />);
     const labels = [...screen.getByRole('toolbar').querySelectorAll('button')].map((b) => b.textContent);

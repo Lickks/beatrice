@@ -1,7 +1,8 @@
 {
   "picker": {
     "search": "Search…",
-    "empty": "No matches"
+    "empty": "No matches",
+    "headerNoProject": "{{workflow}} statuses · No project"
   },
   "statusName": {
     "backlog": "Backlog",

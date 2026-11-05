@@ -262,6 +262,7 @@ export function SubIssues({ issue, data, onChanged }: { issue: TeamIssue; data: 
           selected={picked}
           issues={issues}
           placement="inline"
+          clearSelectionOnApply
           className="mb-2"
           onClear={() => setSelected(new Set())}
           onDone={() => onChanged?.()}

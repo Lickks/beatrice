@@ -59,6 +59,7 @@ export function BatchToolbar({
   selected,
   issues,
   placement = 'floating',
+  clearSelectionOnApply = false,
   onClear,
   onDone,
   onLocal,
@@ -70,6 +71,8 @@ export function BatchToolbar({
   issues?: TeamIssue[];
   /** floating：浮在页面底部（列表 / 看板）；inline：嵌在所属区块里（子任务头部） */
   placement?: 'floating' | 'inline';
+  /** 状态 / 优先级 / 负责人整批都改成了就清掉选中（子任务区用：批量是一次性的，留着选中像没做完）；部分失败或失败则保留，方便重试（照上游 #9449） */
+  clearSelectionOnApply?: boolean;
   onClear: () => void;
   /** 写完（成功、部分成功或失败）后：重取列表，失败时借此退回先显示的新值 */
   onDone: () => void;
@@ -112,7 +115,10 @@ export function BatchToolbar({
         { issue_ids: selected, fields, ...(suppress ? { suppress_run: true } : {}) },
       );
       if (updated < count) toast.warning(t('batch.partial', { updated, count }));
-      else toast.success(t('batch.updated', { count }), { duration: 3000 });
+      else {
+        if (clearSelectionOnApply) onClear();
+        toast.success(t('batch.updated', { count }), { duration: 3000 });
+      }
       onDone();
     } catch (e) {
       toast.error(decodeTeamError(e).message);

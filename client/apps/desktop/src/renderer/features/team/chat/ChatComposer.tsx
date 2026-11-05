@@ -378,6 +378,7 @@ export function ChatComposer({
             <OptionsPicker
               ariaLabel={t('project.label')}
               side="right"
+              wrapLabels
               options={[{ value: 'none', label: t('project.none') }, ...projects.map((p) => ({ value: p.id, label: p.title }))]}
               selected={[projectId ?? 'none']}
               onSelect={(v) => {

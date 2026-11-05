@@ -205,3 +205,29 @@ test(acc.case('D-1243', '数字员工头像悬停约半秒弹资料卡：名字�
   await press(card.getByRole('button', { name: '详情 →', exact: true }));
   await until(async () => (await page.evaluate(() => location.hash)).endsWith(`/team/${space.id}/employees/${emp.id}`), '点「详情 →」没有进到数字员工详情');
 });
+
+test(acc.case('D-2061', '属性栏项目选择器：长项目名在下拉里完整换行显示；触发器上的名字被截断时悬停提示是全名，没截断的短名没有提示'), async () => {
+  const space = await createSpace();
+  const longName = `${accName('proj')}-${'很长的项目名字'.repeat(8)}`;
+  const shortName = accName('短');
+  const longProject = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: longName } });
+  const shortProject = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: shortName } });
+  const withLong = await createIssue(space, { project_id: longProject.id });
+  const withShort = await createIssue(space, { project_id: shortProject.id });
+
+  await openIssue(space, withLong);
+  const trigger = propsOf().getByRole('button', { name: longName, exact: true });
+  await trigger.hover();
+  await until(async () => (await trigger.getAttribute('title')) === longName, '截断的长项目名悬停没有全名提示');
+  await press(trigger);
+  const option = page.getByRole('option', { name: longName, exact: true });
+  await option.waitFor();
+  const wrapped = option.locator('.break-words');
+  assert.equal(await wrapped.evaluate((el) => el.scrollWidth <= el.clientWidth), true, '下拉里的长项目名被截断了，应该换行');
+  await page.keyboard.press('Escape');
+
+  await openIssue(space, withShort);
+  const short = propsOf().getByRole('button', { name: shortName, exact: true });
+  await short.hover();
+  assert.ok(!(await short.getAttribute('title')), '没截断的短项目名不该有悬停提示');
+});

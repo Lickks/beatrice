@@ -3,7 +3,15 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../../query/client';
-const { get, patch, del, confirm } = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), del: vi.fn(), confirm: vi.fn() }));
+const { get, patch, del, confirm, flow, cat } = vi.hoisted(() => ({
+  get: vi.fn(),
+  patch: vi.fn(),
+  del: vi.fn(),
+  confirm: vi.fn(),
+  // 测试里可以换成别的工作流（默认是没取到工作流）
+  flow: { current: null as null | Record<string, unknown> },
+  cat: { members: [] as unknown[], employees: [] as unknown[] },
+}));
 
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('react-i18next', () => ({
@@ -14,12 +22,14 @@ vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: 
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirm, confirmThree: vi.fn() }) }));
 vi.mock('../../workflows/useIssueStatuses', () => ({
-  useIssueStatuses: () => ({ loaded: true, statuses: [], workflow: null, handlerLabel: () => '', isAllowed: () => true }),
+  useIssueStatuses: () => flow.current ?? { loaded: true, statuses: [], workflow: null, handlerLabel: () => '', isAllowed: () => true },
 }));
 
 const STATUSES = [
   { id: '1', key: 'todo', name: 'Todo', category: 'unstarted', color: '#999', position: 1, is_system: true, archived_at: null },
   { id: '2', key: 'done', name: 'Done', category: 'done', color: '#0a0', position: 2, is_system: true, archived_at: null },
+  // 不在 Default 里的命名工作流状态
+  { id: '3', key: 'qa', name: 'QA', category: 'started', color: '#f90', position: 3, is_system: false, archived_at: null },
 ];
 vi.mock('../catalog', async (orig) => ({
   ...((await orig()) as object),
@@ -28,8 +38,8 @@ vi.mock('../catalog', async (orig) => ({
     statuses: STATUSES,
     labels: [],
     properties: [],
-    members: [],
-    employees: [],
+    members: cat.members,
+    employees: cat.employees,
     squads: [],
     projects: [],
     // 我是普通成员 u1，这里的任务是我建的，所以能删
@@ -38,6 +48,7 @@ vi.mock('../catalog', async (orig) => ({
     refresh: () => {},
     status: (k: string) => STATUSES.find((s) => s.key === k),
     actorName: () => '',
+    actorAvatar: () => '',
   }),
 }));
 
@@ -58,6 +69,9 @@ function issue(over: Partial<TeamIssue> = {}): TeamIssue {
 
 beforeEach(() => {
   teamQueryClient.clear();
+  flow.current = null;
+  cat.members = [];
+  cat.employees = [];
   get.mockReset().mockResolvedValue([]);
   patch.mockReset().mockResolvedValue({});
   del.mockReset().mockResolvedValue({});
@@ -115,6 +129,61 @@ describe('issue context menu', () => {
     rightClick(row);
     fireEvent.click(await screen.findByText('detail.delete'));
     await waitFor(() => expect(del).toHaveBeenCalledWith('/team/v1/issues/a'));
+  });
+});
+
+describe('issue menu: statuses, sub-issue and assignee (Multica #9389 #9450 #9752)', () => {
+  // Default 工作流只有 todo、done 两步，没有 qa
+  const defaultFlow = (over: Record<string, unknown> = {}) => ({
+    loaded: true,
+    workflow: { id: 'w0', name: 'Default', is_default: true, steps: [] },
+    project: null,
+    statuses: [STATUSES[0], STATUSES[1]],
+    handlerLabel: () => '',
+    isAllowed: () => true,
+    ...over,
+  });
+
+  it('a task outside any project lists only the Default steps, with the list narrowed in the header', async () => {
+    flow.current = defaultFlow();
+    render(<IssueRow issue={issue()} onOpen={() => {}} />);
+    rightClick(document.querySelector('[data-issue-id="a"]')!);
+    fireEvent.click(await screen.findByText('field.status'));
+    expect(await screen.findByText('picker.headerNoProject')).toBeTruthy();
+    expect(screen.getByText('statusName.todo')).toBeTruthy();
+    expect(screen.getByText('statusName.done')).toBeTruthy();
+    expect(screen.queryByText('QA')).toBeNull();
+  });
+
+  it('keeps the task current status listed and checked when Default leaves it out', async () => {
+    flow.current = defaultFlow();
+    render(<IssueRow issue={issue({ status: 'qa', status_name: 'QA', status_category: 'started' })} onOpen={() => {}} />);
+    rightClick(document.querySelector('[data-issue-id="a"]')!);
+    fireEvent.click(await screen.findByText('field.status'));
+    const qa = await screen.findByText('QA');
+    expect(qa.closest('[role="menuitem"]')?.querySelector('svg.lucide-check, .lucide-check')).not.toBeNull();
+  });
+
+  it('offers create sub-issue at the top level of the menu, not under Relations', async () => {
+    render(<IssueRow issue={issue()} onOpen={() => {}} />);
+    rightClick(document.querySelector('[data-issue-id="a"]')!);
+    expect(await screen.findByText('menu.createSubIssue')).toBeTruthy();
+    expect(screen.queryByText('menu.relations')).not.toBeNull();
+  });
+
+  it('opens Assignee as a submenu with a search box and changes the assignee on pick', async () => {
+    cat.members = [{ user_id: 'u2', display_name: 'Bob', username: 'bob', avatar: '' }];
+    cat.employees = [{ id: 'e1', name: 'acc-zhangsan', archived_at: null, can_invoke: true }];
+    render(<IssueRow issue={issue()} onOpen={() => {}} />);
+    rightClick(document.querySelector('[data-issue-id="a"]')!);
+    fireEvent.click(await screen.findByText('field.assignee'));
+    const search = await screen.findByPlaceholderText('picker.search');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText('acc-zhangsan')).toBeTruthy();
+    fireEvent.change(search, { target: { value: 'bob' } });
+    expect(screen.queryByText('acc-zhangsan')).toBeNull();
+    fireEvent.click(screen.getByText('Bob'));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/team/v1/issues/a', { assignee_type: 'member', assignee_id: 'u2' }));
   });
 });
 

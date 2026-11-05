@@ -1,7 +1,7 @@
 /**
  * 任务的操作菜单（照 Multica issue-actions-menu-items）：列表行、看板卡片、甘特图的行、子任务行右键，
  * 和任务详情头部的「…」是同一份。
- *   重命名｜状态 ▸、优先级 ▸、负责人、开始日期 ▸、截止日期 ▸｜置顶｜关系 ▸｜删除任务
+ *   重命名｜状态 ▸、优先级 ▸、负责人 ▸、开始日期 ▸、截止日期 ▸｜置顶｜新建子任务｜关系 ▸｜删除任务
  * Multica 的「在新标签页打开」「复制链接 / workdir 路径」、插件项我们没有对应能力，不放。
  * 改状态遇到工作流交接先弹交接确认（同看板拖拽）；派给数字员工照常问「确认指派 / 暂不开始」（useIssueWriter）。
  * 菜单关掉后才打开的东西（改名、负责人、选任务的弹窗）挂在这里，不随菜单卸载。
@@ -28,7 +28,7 @@ import { MENU_ITEM_CLASS, MENU_ROW_CLASS } from '@/features/cc-agent/sidebar/men
 import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
-import { PointAnchor, type ContextMenuState, type MenuPoint } from '../components/contextMenu';
+import { type ContextMenuState } from '../components/contextMenu';
 import { patchPins, refreshPins, usePinList } from '../query/pins';
 import type { TeamPinItem } from '../PinnedNav';
 import { localDate } from '../wakeups/model';
@@ -38,8 +38,8 @@ import { useIssueCatalog } from './catalog';
 import { CreateIssueDialog } from './CreateIssueDialog';
 import { IssuePickDialog, MarkDuplicateDialog } from './detail/DuplicatesSection';
 import { canDeleteIssue } from './deletePermission';
-import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
-import { AssigneePicker, PRIORITIES, useStatusLabel, type HandoffChoice } from './pickers';
+import { PriorityIcon, StatusIcon } from './icons';
+import { issueStatusChoices, matches, PRIORITIES, useAssigneeOptions, useStatusLabel, type HandoffChoice, type PickerOption } from './pickers';
 import { useIssueWriter } from './runConfirm';
 import type { TeamIssue } from './types';
 
@@ -81,7 +81,6 @@ const dayFromNow = (days: number) => {
 
 type Pending =
   | { kind: 'rename' | 'parent' | 'child' | 'duplicate' | 'create' }
-  | { kind: 'assignee'; at: MenuPoint }
   | { kind: 'handoff'; status: string };
 
 /**
@@ -103,7 +102,6 @@ export function IssueActionsMenu({
   const catalog = useIssueCatalog();
   const write = useIssueWriter();
   const [pending, setPending] = useState<Pending | null>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
   const close = () => setPending(null);
 
   const change = async (patch: Record<string, unknown>, handoff?: HandoffChoice, target: TeamIssue = issue) => {
@@ -115,17 +113,12 @@ export function IssueActionsMenu({
   };
   /** 菜单关掉、焦点放下之后再打开下一步（不然弹窗刚出来就被菜单的收尾抢走焦点） */
   const later = (next: Pending) => setTimeout(() => setPending(next));
-  const pointOf = (): MenuPoint => {
-    if (ctx?.at) return ctx.at;
-    const r = triggerRef.current?.getBoundingClientRect();
-    return r ? { x: r.left, y: r.bottom } : { x: 0, y: 0 };
-  };
 
   const items = (
     <IssueMenuItems
       issue={issue}
       change={change}
-      open={(kind) => (kind === 'assignee' ? later({ kind, at: pointOf() }) : later({ kind }))}
+      open={(kind) => later({ kind })}
       onStatus={(status) => later({ kind: 'handoff', status })}
       onDeleted={onDeleted}
     />
@@ -137,7 +130,7 @@ export function IssueActionsMenu({
         ? ctx.menu(items, { className: 'min-w-48' })
         : (
           <DropdownMenu>
-            <DropdownMenuTrigger asChild ref={triggerRef}>
+            <DropdownMenuTrigger asChild>
               {trigger}
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-48" onClick={(e) => e.stopPropagation()}>
@@ -147,16 +140,6 @@ export function IssueActionsMenu({
         )}
       {pending?.kind === 'rename' && (
         <RenameIssueDialog issue={issue} onClose={close} onSave={(title) => void change({ title, expected_revision: issue.revision })} />
-      )}
-      {pending?.kind === 'assignee' && (
-        <AssigneePicker
-          type={issue.assignee_type}
-          id={issue.assignee_id}
-          open
-          onOpenChange={(open) => !open && close()}
-          onChange={(type, id) => void change({ assignee_type: type, assignee_id: id })}
-          trigger={<PointAnchor at={pending.at} />}
-        />
       )}
       {pending?.kind === 'handoff' && (
         <WorkflowHandoffConfirm
@@ -218,19 +201,23 @@ function IssueMenuItems({
 }: {
   issue: TeamIssue;
   change: (patch: Record<string, unknown>) => Promise<void>;
-  open: (kind: 'rename' | 'assignee' | 'parent' | 'child' | 'duplicate' | 'create') => void;
+  open: (kind: 'rename' | 'parent' | 'child' | 'duplicate' | 'create') => void;
   /** 进入的状态会交接：先确认 */
   onStatus: (status: string) => void;
   onDeleted?: () => void;
 }) {
   const { t } = useTranslation('teamIssues');
+  const { t: tw } = useTranslation('teamWorkflows');
   const catalog = useIssueCatalog();
   const statusLabel = useStatusLabel();
   const dialog = useOptionalConfirmDialog();
   const flow = useIssueStatuses(catalog.spaceId, issue.project_id);
   const { pinned, loaded: pinsLoaded, toggle } = useIssuePin(issue.space_id, issue.id);
-  const named = flow.workflow && !flow.workflow.is_default;
-  const statuses = named ? flow.statuses : groupStatuses(catalog.statuses).flatMap((g) => g.statuses);
+  const statuses = issueStatusChoices(flow, issue.status, catalog.statuses);
+  // 没项目的任务只列 Default 的步骤，菜单顶上写明（和状态选择器一样）
+  const noProjectHeader = issue.project_id === null && flow.workflow?.is_default
+    ? t('picker.headerNoProject', { workflow: tw('defaultName') })
+    : null;
   const mark = (on: boolean) => on && <Check className="ml-auto h-3.5 w-3.5" />;
 
   const setStatus = (key: string) => {
@@ -293,6 +280,7 @@ function IssueMenuItems({
           {t('field.status')}
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent className="max-h-[60vh] min-w-44 overflow-y-auto">
+          {noProjectHeader && <div className="truncate px-2 pb-1 pt-1.5 text-xs text-[var(--text-tertiary)]">{noProjectHeader}</div>}
           {statuses.map((s) => (
             <DropdownMenuItem key={s.key} className={MENU_ITEM_CLASS} onSelect={() => setStatus(s.key)}>
               <StatusIcon status={s} />
@@ -317,10 +305,7 @@ function IssueMenuItems({
           ))}
         </DropdownMenuSubContent>
       </DropdownMenuSub>
-      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('assignee')}>
-        <UserRound size={14} />
-        {t('field.assignee')}
-      </DropdownMenuItem>
+      <AssigneeSubMenu issue={issue} change={change} />
       <DropdownMenuSub>
         <DropdownMenuSubTrigger className={MENU_ROW_CLASS}>
           <CalendarClock size={14} />
@@ -345,16 +330,17 @@ function IssueMenuItems({
         {pinned ? t('detail.unpin') : t('detail.pin')}
       </DropdownMenuItem>
       <DropdownMenuSeparator />
+      {/* 放在顶层而不是「关系」里：长任务上子任务区的「+」够不着，这份菜单固定在头部（照上游 #9450） */}
+      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('create')}>
+        <Plus size={14} />
+        {t('menu.createSubIssue')}
+      </DropdownMenuItem>
       <DropdownMenuSub>
         <DropdownMenuSubTrigger className={MENU_ROW_CLASS}>
           <Network size={14} />
           {t('menu.relations')}
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent className="min-w-40">
-          <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('create')}>
-            <Plus size={14} />
-            {t('menu.createSubIssue')}
-          </DropdownMenuItem>
           <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('parent')}>
             <ArrowUp size={14} />
             {t('menu.setParent')}
@@ -384,6 +370,78 @@ function IssueMenuItems({
         {t('detail.delete')}
       </DropdownMenuItem>
     </>
+  );
+}
+
+/**
+ * 「负责人」子菜单（照上游 #9752：悬停展开，和状态 / 优先级一样在菜单里展开）：顶上搜索，列出成员、数字员工、小队，
+ * 选中后整个菜单关掉。选项和属性栏的负责人选择器用同一份（useAssigneeOptions）。
+ */
+function AssigneeSubMenu({
+  issue,
+  change,
+}: {
+  issue: TeamIssue;
+  change: (patch: Record<string, unknown>) => Promise<void>;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const options = useAssigneeOptions();
+  const [query, setQuery] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+  const q = query.trim().toLowerCase();
+  const shown = q ? options.filter((o) => matches(o.label, q)) : options;
+  const current = issue.assignee_type && issue.assignee_id ? `${issue.assignee_type}:${issue.assignee_id}` : 'none';
+  const pick = (o: PickerOption) => {
+    if (o.disabled) return;
+    if (o.value === 'none') return void change({ assignee_type: null, assignee_id: null });
+    const [kind, ...rest] = o.value.split(':');
+    void change({ assignee_type: kind, assignee_id: rest.join(':') });
+  };
+  let lastGroup: string | undefined;
+  return (
+    <DropdownMenuSub onOpenChange={(open) => !open && setQuery('')}>
+      <DropdownMenuSubTrigger className={MENU_ROW_CLASS}>
+        <UserRound size={14} />
+        {t('field.assignee')}
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent
+        className="w-60"
+        // 打开时焦点落在搜索框，不被菜单默认的「第一项」抢走
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          inputRef.current?.focus();
+        }}
+      >
+        <input
+          ref={inputRef}
+          aria-label={t('picker.search')}
+          placeholder={t('picker.search')}
+          value={query}
+          className="mb-1 w-full rounded-md border border-[var(--border-default)] bg-transparent px-2 py-1 text-sm outline-none"
+          onChange={(e) => setQuery(e.target.value)}
+          // 字母、数字这些键归输入框：不让菜单的首字母跳转抢走（照上游）
+          onKeyDown={(e) => {
+            if (e.key.length === 1) e.stopPropagation();
+          }}
+        />
+        {shown.length === 0 && <div className="px-2 py-1.5 text-sm text-[var(--text-tertiary)]">{t('picker.empty')}</div>}
+        {shown.map((o) => {
+          const header = o.group && o.group !== lastGroup ? o.group : null;
+          lastGroup = o.group;
+          return (
+            <div key={o.value}>
+              {header && <div className="px-2 pb-0.5 pt-1.5 text-xs text-[var(--text-tertiary)]">{header}</div>}
+              <DropdownMenuItem className={MENU_ITEM_CLASS} disabled={o.disabled} title={o.hint} onSelect={() => pick(o)}>
+                {o.icon}
+                <span className="min-w-0 flex-1 truncate">{o.label}</span>
+                {o.hint && o.disabled && <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{o.hint}</span>}
+                {o.value === current && <Check className="h-3.5 w-3.5 shrink-0" />}
+              </DropdownMenuItem>
+            </div>
+          );
+        })}
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   );
 }
 

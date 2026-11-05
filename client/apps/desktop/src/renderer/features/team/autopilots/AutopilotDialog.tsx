@@ -451,7 +451,7 @@ export function AutopilotDialog({
 
                 <div>
                   <GroupLabel sticky>{t('dialog.project')}</GroupLabel>
-                  <OptionsPicker ariaLabel={t('dialog.project')} width={TRIGGER_WIDTH} selected={[form.projectId || 'none']}
+                  <OptionsPicker ariaLabel={t('dialog.project')} width={TRIGGER_WIDTH} wrapLabels selected={[form.projectId || 'none']}
                     options={[{ value: 'none', label: t('dialog.noProject') }, ...data.projects.map((p) => ({ value: p.id, label: p.title }))]}
                     onSelect={(v) => set('projectId', v === 'none' ? '' : v)}
                     trigger={<FieldButton ref={projectRef} placeholder={!project} icon={<FolderKanban size={14} />}

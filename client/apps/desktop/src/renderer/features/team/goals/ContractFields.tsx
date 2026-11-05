@@ -13,7 +13,7 @@ import { Switch } from '@/components/ui/switch';
 
 import { teamApi } from '../api';
 import { useIssueCatalog } from '../issues/catalog';
-import { OptionsPicker, PropertyButton, type PickerOption } from '../issues/pickers';
+import { OptionsPicker, PropertyButton, truncTitle, type PickerOption } from '../issues/pickers';
 import { teamQueryClient } from '../query/client';
 import { Field } from '../projects/controls';
 import type { ContractDraft } from './model';
@@ -130,10 +130,11 @@ export function ContractFields({
         <OptionsPicker
           ariaLabel={t('contract.scopeProjects')}
           multiple
+          wrapLabels
           options={projectOptions}
           selected={draft.scopeProjectIds}
           onSelect={toggleProject}
-          trigger={<PropertyButton aria-label={t('contract.scopeProjects')} label={projectLabel} placeholder={t('contract.scopeProjectsNone')} />}
+          trigger={<PropertyButton aria-label={t('contract.scopeProjects')} label={projectLabel} placeholder={t('contract.scopeProjectsNone')} {...truncTitle(projectLabel)} />}
         />
       </div>
       <Field label={t('contract.constraints')} hint={t('contract.constraintsHint')}>

@@ -14,7 +14,7 @@
  * 粘贴、拖入（拖到弹窗任何位置）、点底部回形针选的图片和文件三种方式一样：在光标处放上传占位、传完换成图片 / 文件卡片（嵌入附件，没聚焦过接在末尾，没传完不能创建），没有待提交附件条。
  * 草稿里没写字（标题、描述、那段话都空）就不恢复，重新从「待办」开始：只改过状态 / 负责人的空草稿不会悄悄带到下一次。
  * 建好后由调用方提示（`useIssueCreatedToast`：「已创建 UX-n · 查看」），留在当前页面。开「继续创建」时照 Multica resetForNextIssue：
- * 只留负责人（和打开时的预填），状态回到「待办」、其余属性清空。
+ * 留状态、父任务、阶段、负责人和打开时的预填（下一条接着用），项目、标题、描述、优先级、日期、标签、附件清空。
  *
  * 底部可切到「用数字员工创建」（Multica Create with agent）：一个大输入框写要做什么、选数字员工或小队，
  * 提交给 `issues/quick-create`，由它起标题、填属性；结果进收件箱。大输入框和描述一样能 @、打任务编号变提及、粘贴图片原位（数字员工建任务时才挂到新任务上）。默认手动，记住上次切到的模式；
@@ -576,8 +576,16 @@ export function CreateIssueDialog({
       setRestoredAt(null);
       setPendingAt(null);
       if (another) {
-        // 继续创建（照 Multica resetForNextIssue）：只留负责人和打开时的预填，状态回到待办、其余清空
-        setDraft({ ...EMPTY, ...defaults, assignee_type: draft.assignee_type, assignee_id: draft.assignee_id });
+        // 继续创建（照 Multica resetForNextIssue）：状态、父任务、阶段、负责人和打开时的预填留着，项目和其余清空
+        setDraft({
+          ...EMPTY,
+          ...defaults,
+          status: draft.status,
+          parent_id: draft.parent_id,
+          stage: draft.stage,
+          assignee_type: draft.assignee_type,
+          assignee_id: draft.assignee_id,
+        });
         setFilesState([]);
         setEditorKey((k) => k + 1);
         titleRef.current?.focus();
