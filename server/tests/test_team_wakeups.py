@@ -682,3 +682,29 @@ def test_until_pr_conflicts_tool_maps_to_condition() -> None:
     assert r.json()["result"]["condition"] == {"type": "pull_request", "event": "conflicts"}
     assert e.tool(token, "issue_wakeup_create", {"issue_id": i, "until_pr": "stale", "instruction": "x"}).status_code == 400
 
+
+
+def test_condition_check_clears_stale_error_keeps_disabled_note() -> None:
+    """照 Multica #9069：条件检查跑通就清掉上一次的错误（tick 异常、起运行失败、旧的条件诊断）；「规则已停用」仍有效，保留；
+    调度失败写的错误在检查给出诊断时不被覆盖。"""
+    from awb_cp.team.wakeups import CONDITION_PREFIX, DISABLED_ERROR, WakeupService
+
+    def rule(last_error: str | None) -> tm.TeamWakeup:
+        return tm.TeamWakeup(last_error=last_error)
+
+    for stale in ("Wakeup could not start a run: busy", "database is locked", CONDITION_PREFIX + "PR not linked"):
+        w = rule(stale)
+        WakeupService._diagnose(w, None)
+        assert w.last_error is None, stale
+    w = rule(DISABLED_ERROR)
+    WakeupService._diagnose(w, None)
+    assert w.last_error == DISABLED_ERROR
+    w = rule("Wakeup could not start a run: busy")
+    WakeupService._diagnose(w, "PR not linked")
+    assert w.last_error == "Wakeup could not start a run: busy"
+    w = rule(CONDITION_PREFIX + "old")
+    WakeupService._diagnose(w, "new")
+    assert w.last_error == CONDITION_PREFIX + "new"
+    w = rule(None)
+    WakeupService._diagnose(w, None)
+    assert w.last_error is None

@@ -289,6 +289,7 @@
     "prAutoCompleteOff": "{{who}}がマージリクエストのマージ時にステータスを変える機能をオフにしました",
     "prAutoCompleteOn": "{{who}}がマージリクエストのマージ時にステータスを変える機能をオンにしました",
     "wakeupCreated": "{{who}}がウェイクアップを設定しました：{{trigger}}",
+    "wakeupCreatedScheduled": "{{who}}が時刻を設定しました：{{trigger}}",
     "wakeupTriggered": "ウェイクアップが発火しました：{{trigger}}",
     "wakeupTimedOut": "ウェイクアップが期限に達しました：{{trigger}}",
     "wakeupPaused": {

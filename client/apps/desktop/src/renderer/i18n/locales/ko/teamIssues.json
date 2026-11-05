@@ -289,6 +289,7 @@
     "prAutoCompleteOff": "{{who}}이(가) 병합 요청 병합 시 상태 자동 변경을 해제했습니다",
     "prAutoCompleteOn": "{{who}}이(가) 병합 요청 병합 시 상태 자동 변경을 다시 켰습니다",
     "wakeupCreated": "{{who}}이(가) 웨이크업을 설정했습니다: {{trigger}}",
+    "wakeupCreatedScheduled": "{{who}}이(가) 시각을 지정했습니다: {{trigger}}",
     "wakeupTriggered": "웨이크업이 실행되었습니다: {{trigger}}",
     "wakeupTimedOut": "웨이크업이 마감 시간에 도달했습니다: {{trigger}}",
     "wakeupPaused": {

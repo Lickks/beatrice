@@ -201,8 +201,13 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
         return t('activity.prAutoCompleted', { prs: d.pull_requests || 'MR', to: status(d.to) });
       case 'pr_auto_complete_changed':
         return t(e.details.disabled ? 'activity.prAutoCompleteOff' : 'activity.prAutoCompleteOn', { who });
-      case 'wakeup_created':
-        return t('activity.wakeupCreated', { who, trigger: wakeup() });
+      case 'wakeup_created': {
+        // 定时 / 周期规则的说明自己已带「唤醒」（「14:00 唤醒」「每小时唤醒」），不再套「设置了唤醒：」（照 Multica #9497）
+        const w = e.details.wakeup as Wakeup | undefined;
+        return w && !w.condition && w.kind !== 'event'
+          ? t('activity.wakeupCreatedScheduled', { who, trigger: wakeup() })
+          : t('activity.wakeupCreated', { who, trigger: wakeup() });
+      }
       case 'wakeup_triggered':
         return t('activity.wakeupTriggered', { trigger: wakeup() });
       case 'wakeup_timed_out':

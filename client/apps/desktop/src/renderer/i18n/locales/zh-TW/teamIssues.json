@@ -289,6 +289,7 @@
     "prAutoCompleteOff": "{{who}} 關閉了此任務合併後自動改狀態",
     "prAutoCompleteOn": "{{who}} 恢復了此任務合併後自動改狀態",
     "wakeupCreated": "{{who}} 設定了喚醒：{{trigger}}",
+    "wakeupCreatedScheduled": "{{who}} 設定了定時：{{trigger}}",
     "wakeupTriggered": "喚醒已觸發：{{trigger}}",
     "wakeupTimedOut": "喚醒已到截止時間：{{trigger}}",
     "wakeupPaused": {

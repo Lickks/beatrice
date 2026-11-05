@@ -111,6 +111,7 @@ TERMINAL_RUN = ("completed", "failed", "cancelled")
 OMITTED = ("Some trigger details were omitted to keep this prompt bounded. Read current issue comments, runs and "
            "state before deciding what to do.\n")
 CONDITION_PREFIX = "Condition pending: "
+DISABLED_ERROR = "Wakeup disabled: issue closed or permission unavailable"
 PR_NOT_LINKED = ("No pull request is linked to this issue; link the PR to this issue (a parent issue's PR is not "
                  "included), or wait for the linking webhook")
 PR_SNAPSHOT_PENDING = ("PR check snapshot is not available yet; inspect this issue's pull requests and ask the server "
@@ -1098,12 +1099,13 @@ class WakeupService:
 
     @staticmethod
     def _diagnose(w: tm.TeamWakeup, diagnostic: str | None) -> None:
-        """条件诊断只管带前缀的 last_error，调度失败写的别的错误不覆盖。"""
+        """一次条件检查跑完就是它的结论（照 Multica #9069）：有诊断写带前缀的，调度失败写的别的错误不覆盖；
+        检查通过则清掉上一次留下的错误（条件诊断、tick 异常、起运行失败），「规则已停用」仍然有效，保留。"""
         owned = bool(w.last_error and w.last_error.startswith(CONDITION_PREFIX))
         if diagnostic:
             if not w.last_error or owned:
                 w.last_error = CONDITION_PREFIX + diagnostic
-        elif owned:
+        elif w.last_error and w.last_error != DISABLED_ERROR:
             w.last_error = None
 
     def _consume_hints(self, session: Session, w: tm.TeamWakeup) -> tuple[bool, list[str] | None]:
@@ -1205,7 +1207,7 @@ class WakeupService:
         emp = session.get(tm.TeamEmployee, w.employee_id) if w.employee_id else None
         if w.disabled_at or _closed(session, issue) or not self.authorized(session, w.space_id, w.created_by, emp):
             if not w.disabled_at:
-                w.last_error = "Wakeup disabled: issue closed or permission unavailable"
+                w.last_error = DISABLED_ERROR
             w.enabled, w.disabled_at = False, w.disabled_at or iso()
             self._discard(session, w.id)
             self._cancel_unstarted(session, w.id)

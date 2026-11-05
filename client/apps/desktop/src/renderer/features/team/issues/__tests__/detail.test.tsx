@@ -1019,3 +1019,23 @@ describe('SubIssues', () => {
     expect(JSON.parse(localStorage.getItem('team.subIssueDisplay')!).card.priority).toBe(false);
   });
 });
+
+describe('Timeline wakeup created wording', () => {
+  // 照 Multica #9497：定时规则的说明自己带「唤醒」，不再套「设置了唤醒：」；条件 / 事件规则的句子不变
+  const created = (id: string, wakeup: Record<string, unknown>): TimelineEntry => ({
+    type: 'activity', id, issue_id: 'i1', actor_type: 'member', actor_id: 'u1', action: 'wakeup_created',
+    details: { wakeup }, created_at: '2026-10-24T09:00:00Z',
+  });
+  const sentence = (prefix: string) =>
+    screen.getByText((_, el) => el?.parentElement?.hasAttribute('data-activity') === true && !!el.textContent?.startsWith(prefix));
+
+  it('timed rules say "scheduled" instead of "set a wakeup", condition rules keep the old sentence', () => {
+    render(<Timeline issue={ISSUE} runs={[]} supplements={{}} onChanged={() => {}} entries={[
+      created('timed', { id: 'w1', kind: 'at', condition: null, next_fire_at: '2026-10-24T06:00:00Z' }),
+      created('cond', { id: 'w2', kind: 'event', condition: { type: 'issue_field', field: 'status', value: 'in_review' } }),
+    ]} />);
+    expect(sentence('activity.wakeupCreatedScheduled|Alice|at_time|')).toBeTruthy();
+    expect(sentence('activity.wakeupCreated|Alice|cond.status|')).toBeTruthy();
+    expect(screen.queryByText((_, el) => !!el?.textContent?.startsWith('activity.wakeupCreated|Alice|at_time'))).toBeNull();
+  });
+});

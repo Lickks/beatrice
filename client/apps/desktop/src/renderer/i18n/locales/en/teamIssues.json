@@ -293,6 +293,7 @@
     "prAutoCompleteOff": "{{who}} turned off changing status when merge requests merge",
     "prAutoCompleteOn": "{{who}} turned on changing status when merge requests merge",
     "wakeupCreated": "{{who}} set a wakeup: {{trigger}}",
+    "wakeupCreatedScheduled": "{{who}} set a schedule: {{trigger}}",
     "wakeupTriggered": "Wakeup fired: {{trigger}}",
     "wakeupTimedOut": "Wakeup reached its deadline: {{trigger}}",
     "wakeupPaused": {
