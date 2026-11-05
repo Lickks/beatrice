@@ -96,7 +96,7 @@ export const RawInline = Node.create({
   atom: true,
   addAttributes: () => ({ raw: { default: '' } }),
   parseHTML: () => [{ tag: 'span[data-raw-inline]', getAttrs: (el) => ({ raw: (el as HTMLElement).textContent }) }],
-  renderHTML: ({ node }) => ['span', { 'data-raw-inline': '', class: cn(RAW_CLASS, 'rounded bg-[var(--msg-md-inline-code-bg)] px-1') }, node.attrs.raw],
+  renderHTML: ({ node }) => ['span', { 'data-raw-inline': '', class: cn(RAW_CLASS, 'rounded bg-[var(--msg-md-inline-code-bg)] px-1 [overflow-wrap:anywhere]') }, node.attrs.raw],
   renderText: ({ node }) => node.attrs.raw,
 });
 

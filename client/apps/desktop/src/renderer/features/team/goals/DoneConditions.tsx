@@ -98,7 +98,7 @@ function CheckRow({ check, spaceId, canManage, onEdit }: { check: GoalCheck; spa
           {!manual && (
             <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-[var(--text-secondary)]">
               {check.project_name && <span>{check.project_name}</span>}
-              <code className="font-mono">{check.command}</code>
+              <code className="font-mono [overflow-wrap:anywhere]">{check.command}</code>
               {check.checked_at && <span>{fmtTime(check.checked_at)}</span>}
               {check.ref && <span className="font-mono">{check.ref.slice(0, 8)}</span>}
             </div>

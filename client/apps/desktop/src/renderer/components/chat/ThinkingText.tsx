@@ -38,7 +38,7 @@ export const ThinkingText = memo(function ThinkingText({ content }: { content: s
             <code
               key={`code-${index}`}
               data-thinking-markup="code"
-              className="font-mono not-italic"
+              className="font-mono not-italic [overflow-wrap:anywhere]"
             >
               {token.value}
             </code>
