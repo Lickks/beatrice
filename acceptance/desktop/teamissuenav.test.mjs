@@ -1,4 +1,4 @@
-// Team · 任务详情里的导航（桌面）：D-840 任务内查找 Ctrl+F；D-841 讨论小地图；D-842 回到任务滚回原位置；D-843 任务列表返回原位置；
+// Team · 任务详情里的导航（桌面）：D-840 任务内查找 Ctrl+F；D-841 快捷跳转小地图；D-2090 小地图的概览与子任务；D-842 回到任务滚回原位置；D-843 任务列表返回原位置；
 // D-844 右栏拖宽并记住；D-845 子任务区「N 个数字员工在工作」；D-846 子任务行显示的属性可配。
 // 团队空间、数字员工、任务、评论经控制面对外接口准备，收尾删掉；改过的本机显示偏好（右栏宽度、子任务行属性）放回原值。
 import assert from 'node:assert/strict';
@@ -145,16 +145,16 @@ test(acc.case('D-840', '任务内查找：Ctrl+F 出查找条，标题 / 描述 
   await reply.waitFor({ state: 'detached' });
 });
 
-test(acc.case('D-841', '讨论小地图：正文栏右缘每条讨论一道刻度、每条回复一道短刻度；悬停出提纲，点一条跳到那条讨论'), async () => {
+test(acc.case('D-841', '快捷跳转小地图：正文栏右缘最上面一道「概览」，接着每条讨论一道刻度、每条回复一道短刻度；悬停出提纲，点一条跳到那条讨论'), async () => {
   const space = await createSpace();
   const { issue, roots } = await issueWithThreads(space, 15);
   await openIssue(space, issue);
   const ticks = page.locator('[data-thread-minimap] [data-tick]');
-  await until(async () => (await ticks.count()) === 17, `刻度数不是 17（15 条讨论 + 2 条回复）：${await ticks.count()}`);
-  assert.deepEqual(await ticks.evaluateAll((els) => els.slice(0, 4).map((e) => e.getAttribute('data-tick'))), ['thread', 'reply', 'reply', 'thread']);
+  await until(async () => (await ticks.count()) === 18, `刻度数不是 18（概览 + 15 条讨论 + 2 条回复）：${await ticks.count()}`);
+  assert.deepEqual(await ticks.evaluateAll((els) => els.slice(0, 5).map((e) => e.getAttribute('data-tick'))), ['overview', 'thread', 'reply', 'reply', 'thread']);
 
   await ticks.last().hover();
-  const outline = page.getByRole('list', { name: '讨论导航' });
+  const outline = page.getByRole('list', { name: '快捷跳转' });
   await outline.waitFor();
   await press(outline.getByRole('button', { name: 'acc 讨论 15', exact: true }));
   const last = page.locator(`[data-thread="${roots[14].id}"]`);
@@ -163,6 +163,41 @@ test(acc.case('D-841', '讨论小地图：正文栏右缘每条讨论一道刻�
     return b && t && t.y >= b.y - 1 && t.y < b.y + b.height;
   }, '点提纲最后一条没有跳到那条讨论');
   await until(async () => (await ticks.last().getAttribute('data-in-view')) !== null, '跳过去后最后一道刻度没变成「在屏幕上」');
+});
+
+test(acc.case('D-2090', '快捷跳转带子任务：只有一条讨论、有 3 个子任务（1 个已完成）的任务也有小地图；提纲里「概览」写任务标题、「子任务」写 1/3；收起子任务区后点「子任务」→ 展开并滚到子任务区；点「概览」→ 回到顶部'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space, { title: accName('父任务') });
+  const kids = [];
+  for (let i = 1; i <= 3; i += 1) kids.push(await createIssue(space, { title: accName(`子任务-${i}`), parent_id: issue.id }));
+  await api('PATCH', `/team/v1/issues/${kids[0].id}`, { body: { status: 'done' } });
+  const filler = Array.from({ length: 8 }, (_, n) => `第 ${n + 1} 段：${'很长的一段讨论内容，'.repeat(20)}`).join('\n\n');
+  await postComment(issue, `acc 唯一的讨论\n\n${filler}`);
+  await openIssue(space, issue);
+  const ticks = page.locator('[data-thread-minimap] [data-tick]');
+  await until(async () => (await ticks.count()) === 3, `刻度不是 概览 + 子任务 + 1 条讨论：${await ticks.count()}`);
+  assert.deepEqual(await ticks.evaluateAll((els) => els.map((e) => e.getAttribute('data-tick'))), ['overview', 'subIssues', 'thread']);
+
+  // 收起子任务区，滚到底，再从提纲点「子任务」
+  const section = page.locator('[data-outline="sub-issues"]');
+  await press(section.getByRole('button', { name: '子任务', exact: true }));
+  await body().evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await ticks.first().hover();
+  const outline = page.getByRole('list', { name: '快捷跳转' });
+  await outline.waitFor();
+  assert.equal((await outline.locator('[data-outline-row="overview"]').innerText()).trim(), issue.title, '提纲里「概览」不是任务标题');
+  assert.match(await outline.locator('[data-outline-row="subIssues"]').innerText(), /1\/3/, '提纲里「子任务」没有写 1/3');
+  await press(outline.locator('[data-outline-row="subIssues"]'));
+  await section.getByText(kids[1].title, { exact: true }).waitFor();
+  await until(async () => {
+    const [b, t] = await Promise.all([body().boundingBox(), section.boundingBox()]);
+    return b && t && t.y >= b.y - 1 && t.y < b.y + b.height;
+  }, '点「子任务」没有滚到子任务区');
+
+  await ticks.first().hover();
+  await outline.waitFor();
+  await press(outline.locator('[data-outline-row="overview"]'));
+  await until(async () => (await body().evaluate((el) => el.scrollTop)) === 0, '点「概览」没有回到顶部');
 });
 
 test(acc.case('D-842', '离开任务再回来：正文栏滚回上次的位置'), async () => {

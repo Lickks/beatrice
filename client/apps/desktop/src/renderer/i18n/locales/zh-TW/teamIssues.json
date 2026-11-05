@@ -580,7 +580,9 @@
     "empty": "空公式"
   },
   "threadNav": {
-    "label": "討論導覽",
+    "label": "快速跳轉",
+    "overview": "概覽",
+    "subIssuesProgress": "已完成 {{done}}/{{total}}",
     "replyLabel": "{{author}} 的回覆：{{title}}",
     "resolvedLabel": "已解決：{{title}}"
   },

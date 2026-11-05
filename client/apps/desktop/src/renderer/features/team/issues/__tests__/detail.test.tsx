@@ -981,7 +981,7 @@ describe('ThreadMinimap', () => {
     expect(commentTitle('```\ncode\n```\n\n- **Fix** the [login](http://x) bug\nmore')).toBe('Fix the login bug');
   });
 
-  it('draws a long tick per thread and a short one per reply; resolved threads keep only the root; under 2 threads nothing', () => {
+  it('opens with the overview tick, then a long tick per thread and a short one per reply; resolved threads keep only the root; nothing without threads or sub-issues', () => {
     const open = { root: c({ id: 'a', thread_root_id: 'a', content: 'first' }), replies: [c({ id: 'a1', thread_root_id: 'a', content: 'r1' })] };
     const resolved = {
       root: c({ id: 'b', thread_root_id: 'b', content: 'second', resolved_at: '2026-10-24T11:00:00Z' }),
@@ -989,11 +989,36 @@ describe('ThreadMinimap', () => {
     };
     expect(minimapItems([open, resolved]).map((i) => `${i.kind}:${i.comment.id}`)).toEqual(['thread:a', 'reply:a1', 'thread:b']);
     const scroller = document.createElement('div');
-    const { rerender } = render(<ThreadMinimap threads={[open]} scroller={scroller} />);
+    const { rerender } = render(<ThreadMinimap issueTitle="Fix it" threads={[]} scroller={scroller} />);
     expect(document.querySelector('[data-thread-minimap]')).toBeNull();
-    rerender(<ThreadMinimap threads={[open, resolved]} scroller={scroller} />);
-    expect([...document.querySelectorAll('[data-tick]')].map((e) => e.getAttribute('data-tick'))).toEqual(['thread', 'reply', 'thread']);
+    // 一条讨论也出（照 Multica #8135：概览总在最前）
+    rerender(<ThreadMinimap issueTitle="Fix it" threads={[open]} scroller={scroller} />);
+    expect([...document.querySelectorAll('[data-tick]')].map((e) => e.getAttribute('data-tick'))).toEqual(['overview', 'thread', 'reply']);
+    rerender(<ThreadMinimap issueTitle="Fix it" threads={[open, resolved]} scroller={scroller} />);
+    expect([...document.querySelectorAll('[data-tick]')].map((e) => e.getAttribute('data-tick'))).toEqual(['overview', 'thread', 'reply', 'thread']);
     expect(screen.getByRole('button', { name: 'threadNav.resolvedLabel|second' })).toBeTruthy();
+  });
+
+  it('with sub-issues the rail shows even without threads; the overview tick scrolls to the top, the sub-issues one calls onJump (照 Multica #8135)', () => {
+    vi.useFakeTimers();
+    try {
+      const scroller = document.createElement('div');
+      scroller.scrollTop = 300;
+      const onJump = vi.fn();
+      render(<ThreadMinimap issueTitle="Fix it" threads={[]} subIssues={{ done: 1, total: 3, onJump }} scroller={scroller} />);
+      expect([...document.querySelectorAll('[data-tick]')].map((e) => e.getAttribute('data-tick'))).toEqual(['overview', 'subIssues']);
+      fireEvent.click(screen.getByRole('button', { name: 'detail.subIssues' }));
+      expect(onJump).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('button', { name: 'threadNav.overview' }));
+      expect(scroller.scrollTop).toBe(0);
+      // 提纲里概览行写任务标题，子任务行带完成进度
+      fireEvent.pointerEnter(screen.getByRole('button', { name: 'threadNav.overview' }));
+      act(() => void vi.advanceTimersByTime(200));
+      expect(document.querySelector('[data-outline-row="overview"]')?.textContent).toBe('Fix it');
+      expect(document.querySelector('[data-outline-row="subIssues"]')?.textContent).toContain('1/3');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

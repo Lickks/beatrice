@@ -580,7 +580,9 @@
     "empty": "空の数式"
   },
   "threadNav": {
-    "label": "スレッドナビゲーション",
+    "label": "クイックジャンプ",
+    "overview": "概要",
+    "subIssuesProgress": "{{total}} 件中 {{done}} 件完了",
     "replyLabel": "{{author}} の返信：{{title}}",
     "resolvedLabel": "解決済み：{{title}}"
   },

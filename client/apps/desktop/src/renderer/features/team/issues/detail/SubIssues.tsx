@@ -37,6 +37,15 @@ import { SubIssueRow } from './SubIssueRow';
 
 /** 折叠了子任务区的任务（本次运行内记住，重开应用恢复展开，照 Multica 的组件内状态） */
 const collapsedIssues = new Set<string>();
+/** 挂着的子任务区按父任务登记「展开」：快捷跳转点「子任务」时先展开再滚过去 */
+const expanders = new Map<string, () => void>();
+
+/** 展开这个任务的子任务区（收起着的话）；返回子任务区元素是否挂着 */
+export function expandSubIssues(issueId: string): boolean {
+  const open = expanders.get(issueId);
+  open?.();
+  return Boolean(open);
+}
 
 const DISPLAY_KEY = 'team.subIssueDisplay';
 export const SUB_ISSUE_PROPS = ['priority', 'labels', 'childProgress', 'dueDate', 'assignee'] as const;
@@ -148,6 +157,16 @@ export function SubIssues({ issue, data, onChanged }: { issue: TeamIssue; data: 
   const working = useWorkingRuns(issue.space_id);
   useEffect(() => setLocal(new Map()), [data]);
   useEffect(() => setCollapsed(collapsedIssues.has(issue.id)), [issue.id]);
+  useEffect(() => {
+    const open = () => {
+      collapsedIssues.delete(issue.id);
+      setCollapsed(false);
+    };
+    expanders.set(issue.id, open);
+    return () => {
+      if (expanders.get(issue.id) === open) expanders.delete(issue.id);
+    };
+  }, [issue.id]);
   const issues = data.issues.map((i) => (local.has(i.id) ? { ...i, ...local.get(i.id) } : i));
   const byId = new Map(issues.map((i) => [i.id, i]));
   const picked = [...selected].filter((id) => byId.has(id));
@@ -213,7 +232,7 @@ export function SubIssues({ issue, data, onChanged }: { issue: TeamIssue; data: 
     );
   }
   return (
-    <section aria-label={t('detail.subIssues')} className="mt-6">
+    <section aria-label={t('detail.subIssues')} className="mt-6" data-outline="sub-issues">
       <header className="group/header flex items-center gap-2 pb-1">
         <h2 className="text-sm font-medium">
           <button

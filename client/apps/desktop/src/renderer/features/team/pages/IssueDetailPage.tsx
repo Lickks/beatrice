@@ -11,7 +11,7 @@
  * - 头部最右是「…」，和列表行右键同一份任务菜单（IssueActionsMenu）；放不下时（页面窄于 720）置顶 / 删除两个按钮只留在「…」里、
  *   订阅收成铃铛图标，任务编号和「问员工」一直看得见
  * - 「…」左边的「在新窗口打开」图标把这条任务弹成独立窗口（地址带 teamIssueWindow=1，TeamIssueWindowLayout 只留这一页）；预览和弹出窗口里不显示
- * - 照 Multica：Ctrl/Cmd+F 在正文栏里查找（issues/detail/IssueFind）；正文栏右缘讨论导航小地图（ThreadMinimap）；
+ * - 照 Multica：Ctrl/Cmd+F 在正文栏里查找（issues/detail/IssueFind）；正文栏右缘快捷跳转小地图（ThreadMinimap：概览、子任务、讨论）；
  *   离开再回到这个任务时滚回上次的位置（components/scrollRestore）；右栏左缘可拖宽，宽度记在本机
  * - 从评论创建的子任务：标题下一行来源条（issues/detail/SourceContext），点开看来源快照
  * - 定位评论：收件箱传 `highlightCommentId`，地址带 `?comment=<id>`（来源快照「跳转到来源评论」），时间线加载好后滚过去高亮
@@ -67,7 +67,7 @@ import { FindMirror, FindQueryProvider, IssueFindBar, useIssueFind } from '../is
 import { IssueProperties, ParentSection, PropertyStrip } from '../issues/detail/IssueProperties';
 import { RevisionConflictCompare, saveTextField } from '../issues/detail/RevisionConflict';
 import { SourceContextBadge } from '../issues/detail/SourceContext';
-import { SubIssues } from '../issues/detail/SubIssues';
+import { expandSubIssues, SubIssues } from '../issues/detail/SubIssues';
 import { ThreadMinimap, type MinimapThread } from '../issues/detail/ThreadMinimap';
 import { mergeRepeatedRunErrors, Timeline } from '../issues/detail/Timeline';
 import { useIssueDetail } from '../issues/detail/useIssueDetail';
@@ -479,6 +479,20 @@ export function IssueDetailBody({
     </div>
   );
 
+  // 快捷跳转里的「子任务」：先展开收起的子任务区，下一帧再滚过去（收起时下面可能不够长，滚不到）
+  const childTotal = detail.children.groups.reduce((n, g) => n + g.total, 0);
+  const outlineSubIssues = childTotal > 0 ? {
+    done: detail.children.groups.reduce((n, g) => n + g.closed, 0),
+    total: childTotal,
+    onJump: () => {
+      expandSubIssues(issue.id);
+      requestAnimationFrame(() => {
+        const el = scroller?.querySelector<HTMLElement>('[data-outline="sub-issues"]');
+        if (el && scroller) scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16;
+      });
+    },
+  } : undefined;
+
   const page = (
     <TeamPage
       title={breadcrumb}
@@ -493,7 +507,7 @@ export function IssueDetailBody({
       overlay={
         <>
           <IssueFindBar find={find} />
-          {!peek && <ThreadMinimap threads={threads} scroller={scroller} />}
+          {!peek && <ThreadMinimap issueTitle={issue.title} threads={threads} subIssues={outlineSubIssues} scroller={scroller} />}
         </>
       }
       actions={
@@ -613,7 +627,9 @@ export function IssueDetailBody({
       <FindQueryProvider find={find}>
         <div ref={setFindRoot} className="min-h-full">
           <div className="mx-auto max-w-3xl px-6 py-4">
-            <IssueTitleField issue={issue} onMerge={mergeIssue} />
+            <div data-outline="overview">
+              <IssueTitleField issue={issue} onMerge={mergeIssue} />
+            </div>
             {peek ? (
               <PropertyStrip issue={issue} runs={detail.runs} onChange={changeProps} onRunsChanged={detail.loadRuns} full />
             ) : (

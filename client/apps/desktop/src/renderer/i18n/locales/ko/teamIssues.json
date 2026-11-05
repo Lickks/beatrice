@@ -580,7 +580,9 @@
     "empty": "빈 수식"
   },
   "threadNav": {
-    "label": "토론 탐색",
+    "label": "빠른 이동",
+    "overview": "개요",
+    "subIssuesProgress": "{{total}}개 중 {{done}}개 완료",
     "replyLabel": "{{author}}의 답글: {{title}}",
     "resolvedLabel": "해결됨: {{title}}"
   },
