@@ -216,19 +216,19 @@ describe('ChatPage', () => {
     const pane = () => screen.getByTestId('chat-list-pane');
     renderAt('/team/s1/chat');
     await screen.findByRole('separator');
-    expect(pane().style.width).toBe('280px');
+    expect(pane().style.width).toBe('320px');
     fireEvent.pointerDown(screen.getByRole('separator'), { button: 0, clientX: 300, pointerId: 1 });
     fireEvent.pointerMove(document, { clientX: 380, pointerId: 1 });
     fireEvent.pointerUp(document, { pointerId: 1 });
-    expect(pane().style.width).toBe('360px');
-    expect(localStorage.getItem('team.chat.listWidth')).toBe('360');
+    expect(pane().style.width).toBe('400px');
+    expect(localStorage.getItem('team.listWidth')).toBe('400');
     cleanup();
     renderAt('/team/s1/chat');
     await screen.findByRole('separator');
-    expect(pane().style.width).toBe('360px');
+    expect(pane().style.width).toBe('400px');
     fireEvent.doubleClick(screen.getByRole('separator'));
-    expect(pane().style.width).toBe('280px');
-    expect(localStorage.getItem('team.chat.listWidth')).toBe('280');
+    expect(pane().style.width).toBe('320px');
+    expect(localStorage.getItem('team.listWidth')).toBe('320');
   });
 
   it('starts a new chat lazily: starters only fill the input, the first send creates the chat then sends', async () => {

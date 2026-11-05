@@ -9,7 +9,7 @@ let me;
 let other;
 const cleanups = [];
 /** 用例会拖宽的几个栏在本机存储里的键：开头清掉保证从默认宽度起步，收尾清掉不把拖过的宽度留给用户 */
-const WIDTH_KEYS = ['team.inbox.listWidth', 'team.chat.listWidth', 'team.projectAsideWidth'];
+const WIDTH_KEYS = ['team.listWidth', 'team.inbox.listWidth', 'team.chat.listWidth', 'team.projectAsideWidth'];
 const NOTICES = 30;
 
 async function api(method, path, { token = me?.token, body } = {}) {

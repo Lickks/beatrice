@@ -12,7 +12,6 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
-import { useHorizontalResize } from '@/hooks/useHorizontalResize';
 import { cn } from '@/lib/utils';
 
 import { commentDrafts, draftKeys } from '../comments/drafts';
@@ -21,10 +20,8 @@ import { ChatWindow } from '../chat/ChatWindow';
 import { chatApi, groupChats, type TeamChat } from '../chat/model';
 import { defaultChatEmployee, rememberEmployee, usableEmployees, useChatData } from '../chat/useChatData';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { useListColumnWidth } from '../useListColumnWidth';
 import { useNarrowWindow } from '../useNarrowWindow';
-
-/** 对话列表栏宽度：可拖，记在本机，双击拖柄还原（Multica 默认 260，240~480） */
-const LIST_WIDTH = { storageKey: 'team.chat.listWidth', defaultWidth: 280, minWidth: 240, maxWidth: 480 };
 
 export function ChatPage() {
   const { t } = useTranslation('teamChat');
@@ -35,7 +32,7 @@ export function ChatPage() {
   const employeeParam = params.get('employee');
   const { chats, setChats, employees, employeesLoaded, running, awaiting, projects, loaded, loadChats } = useChatData(spaceId);
   const narrow = useNarrowWindow();
-  const listResize = useHorizontalResize(LIST_WIDTH);
+  const listResize = useListColumnWidth();
   // 新对话发出第一条后换成真对话时沿用新对话的 key，对话窗不重挂（不闪回开场页、乐观气泡留着）；
   // 每次新开一个新对话换一代 key
   const [draftGen, setDraftGen] = useState(0);

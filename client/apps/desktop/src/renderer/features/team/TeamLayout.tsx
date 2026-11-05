@@ -377,7 +377,10 @@ function TeamShell() {
   const currentPin = pins.find((pin) => `${pathname}${search}` === teamPath(spaceId, pinPath(pin)));
 
   return (
-    <div className="relative flex h-screen bg-content-area text-foreground">
+    <div
+      className="relative flex h-screen bg-content-area text-foreground"
+      style={{ '--team-nav-width': `${width}px` } as CSSProperties}
+    >
       {/* aside.bg-sidebar：和 Solo 侧栏吃同一套背景规则（CINDY 主题半透明、开壁纸时透明，见 globals.css）。
           只为套样式用 aside，不当地标；地标是里面带名字的「团队导航」 */}
       <aside

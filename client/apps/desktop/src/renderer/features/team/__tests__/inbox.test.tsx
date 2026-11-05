@@ -570,7 +570,7 @@ describe('InboxPage layout & recovery', () => {
 });
 
 describe('InboxPage 列表栏宽度与滚动位置', () => {
-  const KEY = 'team.inbox.listWidth';
+  const KEY = 'team.listWidth';
   const renderAt = () =>
     render(
       <MemoryRouter initialEntries={['/team/s1/inbox']}>
@@ -592,21 +592,34 @@ describe('InboxPage 列表栏宽度与滚动位置', () => {
     api.get.mockResolvedValue([item({ id: 'n1' })]);
     renderAt();
     await screen.findByText('Fix it');
-    expect(pane().style.width).toBe('360px');
+    expect(pane().style.width).toBe('320px');
     drag(100);
-    expect(pane().style.width).toBe('460px');
-    expect(localStorage.getItem(KEY)).toBe('460');
+    expect(pane().style.width).toBe('420px');
+    expect(localStorage.getItem(KEY)).toBe('420');
     // 拖过头钳在上限
     drag(900);
-    expect(pane().style.width).toBe('520px');
+    expect(pane().style.width).toBe('480px');
     drag(-100);
     cleanup();
     renderAt();
     await screen.findByText('Fix it');
-    expect(pane().style.width).toBe('420px');
+    expect(pane().style.width).toBe('380px');
     fireEvent.doubleClick(screen.getByRole('separator'));
-    expect(pane().style.width).toBe('360px');
-    expect(localStorage.getItem(KEY)).toBe('360');
+    expect(pane().style.width).toBe('320px');
+    expect(localStorage.getItem(KEY)).toBe('320');
+  });
+
+  it('沿用旧版收件箱存档、删掉两个旧 key', async () => {
+    localStorage.setItem('team.inbox.listWidth', '400');
+    localStorage.setItem('team.chat.listWidth', '250');
+    api.get.mockResolvedValue([item({ id: 'n1' })]);
+    renderAt();
+    await screen.findByText('Fix it');
+    expect(pane().style.width).toBe('400px');
+    expect(localStorage.getItem(KEY)).toBe('400');
+    expect(localStorage.getItem('team.inbox.listWidth')).toBeNull();
+    expect(localStorage.getItem('team.chat.listWidth')).toBeNull();
+    localStorage.removeItem(KEY);
   });
 
   it('列表滚动位置：切走再回来（重新挂载）回到离开时的位置', async () => {

@@ -41,7 +41,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { useHorizontalResize } from '@/hooks/useHorizontalResize';
 import { getAppShortcutCombos } from '@/lib/appShortcutStore';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -81,6 +80,7 @@ import { EMPTY_VIRTUOSO_COMPONENTS, VIRTUOSO_SEED_COUNT, VirtuosoSeed } from '..
 import { useStatusLabel } from '../issues/pickers';
 import type { StatusCategory } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { useListColumnWidth } from '../useListColumnWidth';
 import { useTeamShortcut } from '../useTeamShortcut';
 
 type T = (key: string, opts?: Record<string, unknown>) => string;
@@ -100,7 +100,6 @@ const INBOX_ROW_HEIGHT = 60;
 const NARROW_WIDTH = 1000;
 
 /** 列表栏宽度：可拖，记在本机，双击拖柄还原（Multica 是 240~400；我们默认 360 比它宽，上下限同比放宽） */
-const LIST_WIDTH = { storageKey: 'team.inbox.listWidth', defaultWidth: 360, minWidth: 280, maxWidth: 520 };
 
 function priorityLabel(t: T, key: string): string {
   const label = t(`priorities.${key}`);
@@ -595,7 +594,7 @@ function InboxBody() {
     listRef.current = el;
     setListEl(el);
   };
-  const listResize = useHorizontalResize(LIST_WIDTH);
+  const listResize = useListColumnWidth();
   const [narrow, setNarrow] = useState(false);
   useEffect(() => {
     const el = rootRef.current;

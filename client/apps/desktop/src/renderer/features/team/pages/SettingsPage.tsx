@@ -230,7 +230,8 @@ export function SettingsPage() {
           </div>
         ) : (
           <nav ref={navRef} aria-label={t('nav.settings')}
-            className="w-52 shrink-0 overflow-y-auto border-r border-[var(--border-default)] p-2">
+            className="shrink-0 overflow-y-auto border-r border-[var(--border-default)] p-2"
+            style={{ width: 'var(--team-nav-width)' }}>
             <SettingsSearch tabIds={TAB_IDS} onSelect={selectResult}>
               {NAV_GROUPS.map((group) => (
                 <div key={group.id} role="group" aria-label={t(`settings.groups.${group.id}`)} className="mb-3 last:mb-0">
