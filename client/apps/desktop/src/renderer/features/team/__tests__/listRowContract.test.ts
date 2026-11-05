@@ -66,6 +66,7 @@ describe('列表行规格', () => {
 
   /** 收件箱和对话列表并排出现，行里面也必须同一套：头像槽位、标题字重、第二行颜色、时间、状态点、列表栏标题行 */
   const SHARED_PARTS = [
+    'ShimmerText', // 「员工在干活」统一用扫光文字
     'LIST_ROW_AVATAR_SLOT',
     'listRowTitleWeight',
     'listRowSecondaryColor',

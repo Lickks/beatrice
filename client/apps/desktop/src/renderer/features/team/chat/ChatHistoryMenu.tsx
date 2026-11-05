@@ -1,7 +1,7 @@
 /**
  * 浮动 / 停靠对话头部的「标题 ▾」历史对话下拉（照 Multica chat-window SessionDropdown）：
- * - 触发器是当前对话标题，当前对话在跑时标题旁转圈；触发器右边汇总别的对话：几个在回复、几个有新回复
- * - 列表是置顶 + 最近（不含归档），每行员工头像、标题（从任务发起的带任务小图标），右边「回复中… / 新回复 / 时间」
+ * - 触发器是当前对话标题，当前对话在跑时标题后跟扫光的「正在回复…」；触发器右边汇总别的对话：几个在回复、几个有新回复
+ * - 列表是置顶 + 最近（不含归档），每行员工头像、标题（从任务发起的带任务小图标），右边「正在回复… / 状态点 / 时间」
  * - 悬停：在跑的行只有「停止」（行内确认），其余行「重命名」「归档」；不给删除，删除只在对话页（照 Multica：浮窗不提供硬删）
  */
 import { Archive, ChevronDown, ListTodo, Pencil, Square } from 'lucide-react';
@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
 import { ActorFace } from '../avatar/ActorAvatar';
+import { ShimmerText } from '../components/motion';
 import { RenameInput } from './ChatMenu';
 import { ConfirmRow, RowIcon } from './ChatThreadList';
 import { chatApi, formatChatTime, groupChats, type TeamChat } from './model';
@@ -23,8 +24,6 @@ import {
   LIST_ROW_BASE,
   LIST_ROW_TITLE,
   LIST_ROW_TWO_LINE,
-  LIST_ROW_WORKING_RING,
-  LIST_ROW_WORKING_RING_INLINE,
   listRowState,
 } from '../components/listRow';
 
@@ -91,7 +90,6 @@ export function ChatHistoryMenu({
       >
         <span className={LIST_ROW_AVATAR_SLOT}>
           <ActorFace type="employee" id={chat.employee_id} name={chat.employee_name} size={LIST_ROW_AVATAR_SIZE} />
-          {typing && !waiting && <span className={LIST_ROW_WORKING_RING} role="img" aria-label={t('list.typing')} data-chat-typing />}
         </span>
         {stopping ? (
           <ConfirmRow
@@ -123,6 +121,12 @@ export function ChatHistoryMenu({
               {rowTitle}
             </span>
             <span className="flex shrink-0 items-center gap-1 text-11 group-hover:invisible group-focus-within:invisible">
+              {/* 在跑：扫光的「正在回复…」顶掉时间；「要我处理」的点（失败 / 未读）照样跟在后面，等我回答时让给蓝点 */}
+              {typing && !waiting && (
+                <ShimmerText className="text-[var(--text-secondary)]" data-chat-typing>
+                  {t('list.typing')}
+                </ShimmerText>
+              )}
               {waiting ? (
                 <span className="inline-flex size-4 items-center justify-center" role="img" aria-label={t('list.awaiting')} data-chat-history-awaiting>
                   <span className="size-2 rounded-full bg-[var(--card-status-awaiting)]" aria-hidden />
@@ -135,7 +139,7 @@ export function ChatHistoryMenu({
                 <span className="inline-flex size-4 items-center justify-center" role="img" aria-label={t('list.unread')} data-chat-history-unread>
                   <span className="size-2 rounded-full bg-[var(--card-status-done)]" aria-hidden />
                 </span>
-              ) : (
+              ) : typing ? null : (
                 <span className="text-[var(--text-tertiary)]">{formatChatTime(chat.last_message?.created_at ?? chat.updated_at, i18n.language)}</span>
               )}
             </span>
@@ -183,7 +187,11 @@ export function ChatHistoryMenu({
             <span className="min-w-0 truncate" title={title} data-chat-title>
               {title}
             </span>
-            {activeId && running.has(activeId) && <span className={LIST_ROW_WORKING_RING_INLINE} aria-hidden />}
+            {activeId && running.has(activeId) && (
+              <ShimmerText className="shrink-0 text-11 font-normal text-[var(--text-secondary)]" data-chat-title-typing>
+                {t('list.typing')}
+              </ShimmerText>
+            )}
             <ChevronDown size={13} className="shrink-0 text-[var(--text-tertiary)]" />
           </button>
         </PopoverTrigger>
@@ -193,12 +201,11 @@ export function ChatHistoryMenu({
       </Popover>
       {othersRunning > 0 && (
         <span
-          className="flex shrink-0 items-center gap-1 text-11 text-[var(--diff-add-fg)]"
+          className="shrink-0 text-11 text-[var(--text-secondary)]"
           title={t('dock.othersRunning', { count: othersRunning })}
-          data-chat-history-others-running
+          data-chat-history-others-running={othersRunning}
         >
-          <span className={LIST_ROW_WORKING_RING_INLINE} aria-hidden />
-          {othersRunning}
+          <ShimmerText>{t('dock.othersRunningShort', { count: othersRunning })}</ShimmerText>
         </span>
       )}
       {othersUnread > 0 && (

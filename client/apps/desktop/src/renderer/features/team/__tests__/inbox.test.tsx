@@ -416,8 +416,10 @@ describe('InboxPage activity badge & detail done', () => {
     renderAt();
     await screen.findByText('Busy');
     const badge = (title: string) => within(screen.getByText(title).closest('[data-testid="inbox-row"]') as HTMLElement).queryByTestId('inbox-activity-badge');
-    await waitFor(() => expect(badge('Busy')?.textContent).toBe('list.activity_running'));
+    // 在跑是扫光文字（ShimmerText 把字复制一份做高光，textContent 是两遍），排队是静态字
+    await waitFor(() => expect(badge('Busy')?.querySelector('.shimmer-text')?.firstChild?.textContent).toBe('list.activity_running'));
     expect(badge('Waiting')?.textContent).toBe('list.activity_queued');
+    expect(badge('Waiting')?.querySelector('.shimmer-text')).toBeNull();
     expect(badge('Quiet')).toBeNull();
     const calls = () => api.get.mock.calls.filter(([p]) => String(p).includes('/runs?status=active')).length;
     const before = calls();

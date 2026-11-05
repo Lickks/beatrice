@@ -156,6 +156,7 @@
     "history": "대화 기록",
     "newReply": "새 답장",
     "othersRunning": "다른 대화 {{count}}개 답장 중",
+    "othersRunningShort": "{{count}}개 답장 중",
     "othersUnread": "다른 대화 {{count}}개에 새 답장"
   },
   "floating": {

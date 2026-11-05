@@ -311,7 +311,8 @@ describe('floating chat panel', () => {
     renderAt('/team/s1/issues');
     fireEvent.click(fab()!);
     await waitFor(() => expect(title()).toBe('Chat c2'));
-    await waitFor(() => expect(document.querySelector('[data-chat-history-others-running]')?.textContent).toBe('1'));
+    await waitFor(() => expect(document.querySelector('[data-chat-history-others-running]')?.getAttribute('data-chat-history-others-running')).toBe('1'));
+    expect(document.querySelector('[data-chat-history-others-running] .shimmer-text')).toBeTruthy();
     expect(document.querySelector('[data-chat-history-others-unread]')?.textContent).toBe('1');
     fireEvent.click(screen.getByRole('button', { name: 'dock.history' }));
     const rows = [...document.querySelectorAll('[data-chat-history-row]')].map((r) => r.getAttribute('data-chat-history-row'));

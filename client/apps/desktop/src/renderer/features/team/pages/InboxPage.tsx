@@ -47,7 +47,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { Skeleton } from '../components/LoadStates';
-import { useReportNavigating } from '../components/motion';
+import { ShimmerText, useReportNavigating } from '../components/motion';
 import { useScrollRestore } from '../components/scrollRestore';
 import { TeamTip } from '../components/TeamTip';
 import { formatResetsAt, parseQuotaResetsAt } from '../employees/EmployeeQuota';
@@ -97,7 +97,6 @@ import {
   LIST_ROW_TIME,
   LIST_ROW_TITLE,
   LIST_ROW_TWO_LINE,
-  LIST_ROW_WORKING_RING_INLINE,
   listRowSecondaryColor,
   listRowState,
   listRowTitleWeight,
@@ -362,9 +361,12 @@ function InboxRow({
           </p>
           <span className={cn('flex items-center gap-2', LIST_ROW_TIME)}>
             {activity && (
-              <span data-testid="inbox-activity-badge" data-activity={activity} className="flex items-center gap-1">
-                {activity === 'running' && <span className={LIST_ROW_WORKING_RING_INLINE} aria-hidden />}
-                {t(activity === 'running' ? 'list.activity_running' : 'list.activity_queued')}
+              <span data-testid="inbox-activity-badge" data-activity={activity}>
+                {activity === 'running' ? (
+                  <ShimmerText className="text-[var(--text-secondary)]">{t('list.activity_running')}</ShimmerText>
+                ) : (
+                  t('list.activity_queued')
+                )}
               </span>
             )}
             <span>{timeAgo(item.created_at)}</span>

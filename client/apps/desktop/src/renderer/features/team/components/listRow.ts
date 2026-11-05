@@ -31,19 +31,8 @@ export const LIST_ROW_HOVER_HIDE = 'group-hover:invisible group-focus-within:inv
 /** 行头像尺寸：两行式行统一用 lg */
 export const LIST_ROW_AVATAR_SIZE = 'lg' as const;
 
-/** 头像槽位：固定 32px 居中，悬停卡、链接这些外层包装不会把头像撑高或挤偏；在干活的细环叠在这里 */
+/** 头像槽位：固定 32px 居中，悬停卡、链接这些外层包装不会把头像撑高或挤偏 */
 export const LIST_ROW_AVATAR_SLOT = 'relative flex size-8 shrink-0 items-center justify-center';
-
-/**
- * 「员工在干活」的记号：一段转动的细环。点表示「要我处理」，环表示「在干活」，两者形状不同不会混。
- * 叠在头像外一圈（对话列表、对话历史）；减弱动态时只停不转。
- */
-export const LIST_ROW_WORKING_RING =
-  'pointer-events-none absolute -inset-1 rounded-full border-2 border-transparent border-r-[var(--card-status-done)] border-t-[var(--card-status-done)] motion-safe:animate-[spin_1.4s_linear_infinite]';
-
-/** 同一个记号的行内小号（收件箱时间旁的「正在工作」） */
-export const LIST_ROW_WORKING_RING_INLINE =
-  'inline-block size-2.5 shrink-0 rounded-full border-2 border-transparent border-r-[var(--card-status-done)] border-t-[var(--card-status-done)] motion-safe:animate-[spin_1.4s_linear_infinite]';
 
 /** 标题字重：未读 600，已读 500；颜色都用正文色 */
 export function listRowTitleWeight(unread: boolean): string {
@@ -55,7 +44,7 @@ export function listRowSecondaryColor(unread: boolean): string {
   return unread ? 'text-[var(--text-secondary)]' : 'text-[var(--text-tertiary)]';
 }
 
-/** 时间和时间旁的徽标（收件箱的「正在工作」「排队中」） */
+/** 时间和时间旁的徽标（收件箱的「正在工作」「排队中」）。「员工在干活」一律用扫光文字 ShimmerText（components/motion），不另画图形 */
 export const LIST_ROW_TIME = 'shrink-0 text-11 text-[var(--text-tertiary)]';
 
 /** 状态点槽位（未读 / 失败 / 等我回答，即「要我处理」）：16px 方块，放在标题行右侧 */

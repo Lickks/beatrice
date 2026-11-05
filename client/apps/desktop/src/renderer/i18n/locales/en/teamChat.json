@@ -156,6 +156,7 @@
     "history": "Chat history",
     "newReply": "New reply",
     "othersRunning": "{{count}} other chats replying",
+    "othersRunningShort": "{{count}} replying",
     "othersUnread": "{{count}} other chats with new replies"
   },
   "floating": {

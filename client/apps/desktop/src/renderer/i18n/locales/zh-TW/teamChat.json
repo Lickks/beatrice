@@ -11,7 +11,7 @@
     "pinnedGroup": "置頂",
     "recent": "最近",
     "empty": "還沒有對話",
-    "typing": "回覆中…",
+    "typing": "正在回覆…",
     "you": "你：",
     "noMessages": "還沒有消息",
     "failed": "回覆失敗",
@@ -156,6 +156,7 @@
     "history": "歷史對話",
     "newReply": "新回覆",
     "othersRunning": "另有 {{count}} 個對話在回覆",
+    "othersRunningShort": "{{count}} 個在回覆",
     "othersUnread": "另有 {{count}} 個對話有新回覆"
   },
   "floating": {

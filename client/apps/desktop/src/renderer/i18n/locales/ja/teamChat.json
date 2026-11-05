@@ -156,6 +156,7 @@
     "history": "チャット履歴",
     "newReply": "新しい返信",
     "othersRunning": "ほかに {{count}} 件のチャットが返信中",
+    "othersRunningShort": "{{count}} 件返信中",
     "othersUnread": "ほかに {{count}} 件のチャットに新しい返信"
   },
   "floating": {

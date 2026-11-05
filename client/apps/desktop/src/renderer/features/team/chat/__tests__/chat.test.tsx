@@ -692,12 +692,13 @@ describe('ChatPage', () => {
     const row = (id: string) => container.querySelector(`[data-chat-id="${id}"]`) as HTMLElement;
     await waitFor(() => expect(row('c2').querySelector('[data-chat-typing]')).toBeTruthy());
     expect(within(row('c1')).getByText('list.youhello there')).toBeTruthy();
-    // 在跑：头像外一圈转动细环（无障碍名「回复中…」），不再占标题行右侧的状态位
-    expect(within(row('c2')).getByLabelText('list.typing')).toBeTruthy();
-    expect(within(row('c2')).queryByText('list.typing')).toBeNull();
-    expect(row('c2').querySelector('[data-chat-typing]')?.parentElement?.className).toContain('size-8');
-    expect(within(row('c2')).getByText('done')).toBeTruthy(); // 在跑时预览照旧留着
-    // 环表示「在干活」、点表示「要我处理」，两者同时出现：在跑不再盖住未读点
+    // 在跑：第二行换成扫光的「正在回复…」
+    const typing = row('c2').querySelector('[data-chat-typing]');
+    expect(typing?.className).toContain('shimmer-text');
+    expect(typing?.firstChild?.textContent).toBe('list.typing');
+    expect(within(row('c2')).queryByText('done')).toBeNull();
+    expect(row('c1').querySelector('[data-chat-typing]')).toBeNull();
+    // 扫光表示「在干活」、点表示「要我处理」，两者同时出现：在跑不盖住未读点
     expect(within(row('c2')).getByLabelText('list.unread')).toBeTruthy();
     // 失败只亮红点，预览照旧是最后一条消息（照 Solo：error 在状态位）
     expect(within(row('c3')).getByLabelText('list.failed')).toBeTruthy();

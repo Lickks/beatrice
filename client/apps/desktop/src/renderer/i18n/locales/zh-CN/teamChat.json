@@ -10,7 +10,7 @@
     "pinnedGroup": "置顶",
     "recent": "最近",
     "empty": "还没有对话",
-    "typing": "回复中…",
+    "typing": "正在回复…",
     "you": "你：",
     "noMessages": "还没有消息",
     "failed": "回复失败",
@@ -156,6 +156,7 @@
     "history": "历史对话",
     "newReply": "新回复",
     "othersRunning": "另有 {{count}} 个对话在回复",
+    "othersRunningShort": "{{count}} 个在回复",
     "othersUnread": "另有 {{count}} 个对话有新回复"
   },
   "floating": {

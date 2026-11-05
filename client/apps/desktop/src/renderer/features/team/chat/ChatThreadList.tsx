@@ -1,7 +1,7 @@
 /**
  * 对话列表（照 Multica chat-thread-list + new-chat-button）：置顶 / 最近两组，已归档收在底部入口里单独一屏；
  * 每行两行：标题 + 时间（在任务页「问员工」发起的对话标题前有任务小图标），最后一条消息预览；
- * 标题行右侧要我处理时换成点（蓝＝等我回答、红＝失败、绿＝未读）；员工在回复时头像外一圈转动细环，时间和预览照旧；
+ * 标题行右侧要我处理时换成点（蓝＝等我回答、红＝失败、绿＝未读）；员工在回复时第二行换成扫光的「正在回复…」，时间照旧；
  * 行的外壳、字号、状态点和时间和收件箱行同一套（components/listRow.ts）：选中行浅色底加描边；
  * 悬停「…」菜单（ChatActionsMenu）：置顶、重命名、归档 / 取消归档、删除；菜单开着时行保持悬停底色，只显示「…」不显示时间。
  * 悬停时只给正在运行的行提供「停止」图标（点了第二行换成「停止这次运行？ 继续运行 / 停止运行」的行内确认条；不弹窗、不进菜单；只停头部那一轮，排在后面的消息不动）。置顶 / 归档 / 恢复 / 删除统一从右侧「…」菜单进入；删除在列表行内确认「删除对话 取消 / 删除」，对话头部的「…」菜单仍弹窗。
@@ -42,6 +42,7 @@ import { ChatActionsMenu, RenameInput } from './ChatMenu';
 import { chatApi, formatChatTime, groupChats, MAX_PINNED_EMPLOYEES, toPreview, type ChatPinnedEmployee, type TeamChat } from './model';
 import { usableEmployees } from './useChatData';
 import { TeamTip } from '../components/TeamTip';
+import { ShimmerText } from '../components/motion';
 import {
   LIST_PANE_HEADER,
   LIST_PANE_HEADER_STYLE,
@@ -57,7 +58,6 @@ import {
   LIST_ROW_TIME,
   LIST_ROW_TITLE,
   LIST_ROW_TWO_LINE,
-  LIST_ROW_WORKING_RING,
   listRowSecondaryColor,
   listRowState,
   listRowTitleWeight,
@@ -383,9 +383,13 @@ export function ChatThreadList({
     const waiting = awaiting.has(chat.id);
     const stopping = typing && confirmStop === chat.id;
     const deleteAsk = confirmDelete === chat.id;
-    // 在跑时头像外一圈转动细环，时间和最后一条消息都留着；标题行右侧只放「要我处理」的点（等我回答 / 失败 / 未读）或时间
+    // 在跑时第二行换成扫光的「正在回复…」（在等我回答时让给右侧蓝点）；标题行右侧只放「要我处理」的点（等我回答 / 失败 / 未读）或时间
     const failed = Boolean(last?.failure_reason);
-    const preview = (
+    const preview = typing && !waiting ? (
+      <ShimmerText className="text-[var(--text-secondary)]" data-chat-typing>
+        {t('list.typing')}
+      </ShimmerText>
+    ) : (
       <span className={cn('block truncate', listRowSecondaryColor(unread))}>
         {last ? `${last.role === 'user' ? t('list.you') : ''}${toPreview(last.content)}` : t('list.noMessages')}
       </span>
@@ -414,8 +418,6 @@ export function ChatThreadList({
       >
         <span className={LIST_ROW_AVATAR_SLOT}>
           <EmployeeHoverCard employeeId={chat.employee_id}><ActorFace type="employee" id={chat.employee_id} name={chat.employee_name} size={LIST_ROW_AVATAR_SIZE} /></EmployeeHoverCard>
-          {/* 员工在回复：头像外一圈转动细环；在等我回答时让给右侧蓝点 */}
-          {typing && !waiting && <span className={LIST_ROW_WORKING_RING} role="img" aria-label={t('list.typing')} data-chat-typing />}
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">

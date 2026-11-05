@@ -1,11 +1,11 @@
 // Team · 对话：D-230 新建对话、开场建议、置顶 / 项目上下文 / 归档 / 删除；D-231 运行状态（跑完才有「查看详情」）、排队编辑、停止、回复；
-// D-358 空空间列表「还没有对话」、「+」去创建数字员工；D-359 输入框底栏（+ 菜单、项目 chip、员工 pill 只写名字）；D-360 列表头像外转动细环「回复中…」、回复上方「已工作」就地展开、回复用时与复制；
+// D-358 空空间列表「还没有对话」、「+」去创建数字员工；D-359 输入框底栏（+ 菜单、项目 chip、员工 pill 只写名字）；D-360 列表行第二行扫光「正在回复…」、回复上方「已工作」就地展开、回复用时与复制；
 // D-362 窄窗口列表头「新建对话 +」不被窗口关闭钮盖住；D-363 头部标题在上、员工名在下一行，对话菜单四项、重命名焦点、直接删除；D-364 归档写在输入框里、右下「取消归档」；
 // D-365 空空间主区只有「先创建一个数字员工」；D-366 发送即清空、运行状态贴在输入框上方。
 // D-372 任务页「问员工」停靠分栏、任务引用、列表任务图标；D-373 员工能读到引用任务的描述；D-374 员工按钮（左下紧跟「+」）换员工、运行行写员工名和秒数、已有对话里换员工开新对话。
 // D-381 「问员工」宽视口停靠两栏（属性栏收进「属性」）、窄视口浮成抽屉；D-382 从任务发起的对话标题不用任务名（同一任务下能分辨对话）；
 // D-383 对话页没选对话时直接是新对话页。
-// D-391 模型类失败的卡片主按钮「换模型分组」；D-392 回复中列表行头像外细环、保留时间和预览，运行行转圈计秒；D-393 「问员工」任务 chip 只写编号、停靠和抽屉同一种底色。
+// D-391 模型类失败的卡片主按钮「换模型分组」；D-392 回复中列表行第二行扫光「正在回复…」、保留时间，运行行转圈计秒；D-393 「问员工」任务 chip 只写编号、停靠和抽屉同一种底色。
 // D-1021 被取消的排队输入退回输入框（在别处取消、切走再回来也不丢）。
 // D-752 回复后输入框里的下一句预测灰字（Tab 填入、不自动发送）；D-753 对话列表顶部的常用员工（点头像开新对话、「+」添加、右键移出）。
 // D-1320 排队消息的「引导」；D-1321 每个对话各存一份输入框草稿；D-1322 点标题就地改名、第二行「员工名 · 简介」；
@@ -267,13 +267,14 @@ test(acc.case('D-359', '对话：输入框底栏是「+」菜单、项目 chip�
   await chip.waitFor({ state: 'detached' });
 });
 
-test(acc.case('D-360', '对话：列表行头像外转动细环「回复中…」、回复上方「已工作」就地展开步骤、回复下方用时与复制'), weekly, async () => {
+test(acc.case('D-360', '对话：列表行第二行扫光「正在回复…」、回复上方「已工作」就地展开步骤、回复下方用时与复制'), weekly, async () => {
   const { space, emp } = await spaceWithEmployee();
   await startChat(space, emp);
   await sendText('先用命令行运行 `echo acc-step`，然后只回复 acc-done');
   const chat = await until(async () => (await chatsOf(space))[0], '发送后服务端没有建出对话');
   const row = page.locator(`[data-chat-id="${chat.id}"]`);
-  await row.getByLabel('回复中…', { exact: true }).waitFor({ timeout: 60_000 });
+  const typing = row.locator('[data-chat-typing].shimmer-text', { hasText: '正在回复…' });
+  await typing.waitFor({ timeout: 60_000 });
 
   const reply = page.locator('[data-role="assistant"]').filter({ hasText: 'acc-done' });
   await reply.waitFor({ timeout: 300_000 });
@@ -289,7 +290,7 @@ test(acc.case('D-360', '对话：列表行头像外转动细环「回复中…�
   assert.equal(await page.getByRole('dialog').count(), 0, '展开步骤不该弹窗');
 
   await row.getByText('acc-done', { exact: true }).waitFor({ timeout: 30_000 }); // 自动起的标题里也可能带 acc-done
-  assert.equal(await row.getByLabel('回复中…', { exact: true }).count(), 0, '回复完列表行头像外还在转「回复中…」');
+  assert.equal(await typing.count(), 0, '回复完列表行第二行还在扫光「正在回复…」');
 });
 
 
@@ -601,14 +602,14 @@ test(acc.case('D-391', '对话：模型类失败的卡片主按钮是「换模�
   await until(async () => (await page.getByRole('tab', { name: '设置', exact: true }).getAttribute('aria-selected')) === 'true', '员工详情没有停在「设置」页签');
 });
 
-test(acc.case('D-392', '对话：回复中列表行头像外转动细环、时间和预览留着；运行行带转圈、秒数在涨'), weekly, async () => {
+test(acc.case('D-392', '对话：回复中列表行第二行扫光「正在回复…」、时间留着；运行行带转圈、秒数在涨'), weekly, async () => {
   const { space, emp } = await spaceWithEmployee();
   await startChat(space, emp);
   await sendText('先运行 `sleep 20` 再只回复 acc-done');
   const chat = await until(async () => (await chatsOf(space))[0], '发送后服务端没有建出对话');
   const row = page.locator(`[data-chat-id="${chat.id}"]`);
-  await row.locator('[data-chat-typing][aria-label="回复中…"]').waitFor({ timeout: 60_000 });
-  await row.getByText(/^你：先运行 sleep 20/).waitFor();
+  await row.locator('[data-chat-typing].shimmer-text', { hasText: '正在回复…' }).waitFor({ timeout: 60_000 });
+  assert.equal(await row.getByText(/^你：先运行 sleep 20/).count(), 0, '在跑时第二行还是消息预览，没换成「正在回复…」');
   await row.getByText(/^\d{1,2}:\d{2}$/).waitFor(); // 在跑时右侧时间照旧显示，不被状态替掉
 
   const status = page.getByRole('status', { name: '运行状态' });
