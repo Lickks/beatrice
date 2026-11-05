@@ -148,7 +148,10 @@ for (const engine of engines) {
     const { space, chat } = await fixture(engine);
     const end = accName('reenter-end');
     await open(space, chat);
-    await send(`不要调用工具。写一篇约 3000 字的中文短文，主题随意；正文写完后另起一行，只写 ${end}。`);
+    // 逐字键入：fill 一次性写入带数字的整段文字时，输入框不认这份草稿、发送按钮一直灰着
+    await input().click();
+    await page.keyboard.type(`不要调用工具。写一篇约 3000 字的中文短文，主题随意；正文写完后另起一行，只写 ${end}。`);
+    await press(page.getByRole('button', { name: '发送', exact: true }));
     await stream().getByText(end).first().waitFor({ timeout: 600_000 });
     await until(() => history(chat), (s) => s.events.some((e) => e.event.type === 'team_run_finished'), '长回复没有完成', 120_000);
     await go(page, `#/team/${space.id}/inbox`);
