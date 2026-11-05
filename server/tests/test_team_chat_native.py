@@ -642,3 +642,21 @@ def test_native_boundary_legacy_single_turn_fork_keeps_cp_owned_completion():
     sent = next(c for c in poll(h, [rid]) if c["type"] == "chat_command")["command"]
     assert sent["anchor"]["file_snapshot"]["session_id"] == "team-chat-" + target
     assert len(sent["history_snapshots"]) == 2
+
+
+def test_event_page_reads_only_its_page_without_locking_chat(monkeypatch):
+    """W-1080 的服务端部分：读一页不全量扫历史、不锁对话行，否则会挡住节点上报、流式输出一阵一阵。"""
+    from awb_cp.team import chat_native
+    h, x, chat, rid, dispatch = native_setup()
+    for seq in (1, 2, 3):
+        report(h, rid, "raw-events", {"raw_events": [envelope(chat, rid, dispatch, seq=seq)]})
+    api(h, "GET", f"/v1/chats/{chat['id']}/events", x.alice)  # 首读完成旧数据迁移
+    monkeypatch.setattr(chat_native, "all_events", lambda *a, **k: pytest.fail("读一页不该全量扫历史"))
+    monkeypatch.setattr(chat_native, "locked_chat", lambda *a, **k: pytest.fail("读一页不该锁对话行"))
+    reads = []
+    real = h.ctx.objects.get_bytes
+    monkeypatch.setattr(h.ctx.objects, "get_bytes", lambda key: reads.append(key) or real(key))
+    page = api(h, "GET", f"/v1/chats/{chat['id']}/events?after_seq=1&limit=1", x.alice)
+    assert [e["seq"] for e in page["events"]] == [2] and page["high_watermark"] == 3
+    assert "branch_visible_run_ids" not in page
+    assert len(reads) == 1, reads

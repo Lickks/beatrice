@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 import time
 from datetime import datetime
 from typing import Any, Callable
@@ -215,6 +216,61 @@ def test_raw_incremental_sse_full_tool_output_and_cold_seq_replay(cp: Cp, me: No
         assert later[:len(rows)] == rows
         fresh = [r for r in later if r["run_id"] == next_rid]
         assert fresh and fresh[0]["seq"] > rows[-1]["seq"] and fresh[0]["run_seq"] == 1
+
+
+@pytest.mark.case("W-1080")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_reading_history_does_not_stall_live_stream(cp: Cp, me: Node, engine: str) -> None:
+    """有人反复读历史时，流式事件仍按产生时间及时推到 SSE。
+
+    测试进程和执行节点在同一台 lab 宿主上，事件里节点写的 created_at 与本机收到时间可直接比。
+    旧实现读一页会锁住对话行并全量读历史，节点上报排队，事件最长晚到十秒。
+    """
+    prompt = "不要调用工具。写一篇约 3000 字的中文短文，主题随意，直接输出正文。"
+    with team_space(cp, me, engine) as (sid, emp):
+        cid = new_chat(me, sid, emp)["id"]
+        wait_finished(me, cid, send(me, cid, prompt)["run_id"])  # 先攒一段长历史
+        stop, errors = threading.Event(), []
+
+        def reader() -> None:
+            # 模拟多个窗口进页面、对账：反复从头读历史
+            while not stop.is_set():
+                try:
+                    page(me, cid, 0, 200)
+                except Exception as error:  # noqa: BLE001 — 线程里的失败带回主线程判红
+                    errors.append(error)
+                    return
+                time.sleep(0.2)
+
+        arrived: dict[int, float] = {}
+        with listen(me) as tap:
+            thread = threading.Thread(target=reader, daemon=True)
+            thread.start()
+            try:
+                rid = send(me, cid, prompt)["run_id"]
+                deadline, finished = time.monotonic() + RUN_TIMEOUT, False
+                while not finished:
+                    assert time.monotonic() < deadline, "第二轮长回复没有完成"
+                    now = time.time()
+                    for frame in tap.events():
+                        body = frame["payload"]
+                        if frame["type"] != "chat:engine_event" or body.get("run_id") != rid:
+                            continue
+                        arrived.setdefault(body["seq"], now)
+                        finished = finished or body["event"].get("type") == "team_run_finished"
+                    time.sleep(0.05)
+            finally:
+                stop.set()
+                thread.join(10)
+        assert not errors, errors
+        rows = [r for r in replay(me, cid, limit=2000)[0] if r["run_id"] == rid]
+        lags = sorted(arrived[r["seq"]] - datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")).timestamp()
+                      for r in rows if r["seq"] in arrived)
+        assert len(lags) >= 200, f"第二轮只收到 {len(lags)} 条原始事件，不够看节奏"
+        p99 = lags[int(len(lags) * 0.99)]
+        assert p99 < 2.0, f"有人读历史时流式事件晚到：p50 {lags[len(lags) // 2]:.2f}s，p99 {p99:.2f}s，最大 {lags[-1]:.2f}s"
 
 
 @pytest.mark.case("W-1001")

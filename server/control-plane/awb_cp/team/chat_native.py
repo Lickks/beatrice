@@ -173,9 +173,13 @@ def migrate_history(ctx, session, chat):
 
 
 def event_page(ctx, session, chat, after_seq=0, limit=200):
+    """只读这一页用到的批次对象；不全量扫历史。"""
     migrate_history(ctx, session, chat)
+    # 读接口不锁对话行，读到 chat 之后才提交的批次不能越过它的 high_watermark。
+    high = int(chat.high_watermark or 0)
     rows = session.scalars(select(tm.TeamChatEventBatch).where(
-        tm.TeamChatEventBatch.chat_id == chat.id, tm.TeamChatEventBatch.last_seq > after_seq)
+        tm.TeamChatEventBatch.chat_id == chat.id, tm.TeamChatEventBatch.last_seq > after_seq,
+        tm.TeamChatEventBatch.last_seq <= high)
         .order_by(tm.TeamChatEventBatch.first_seq).limit(limit))
     events = []
     for row in rows:
@@ -185,9 +189,8 @@ def event_page(ctx, session, chat, after_seq=0, limit=200):
             break
     events = events[:limit]
     return {"events": events, "next_cursor": events[-1]["seq"] if events else after_seq,
-            "high_watermark": int(chat.high_watermark or 0), "generation": chat.generation,
-            "revision": chat.revision, "branch_visible_run_ids": sorted({e["run_id"] for e in
-                branch_events(all_events(ctx, session, chat.id))}), "resume_anchor": chat.resume_anchor_json}
+            "high_watermark": high, "generation": chat.generation,
+            "revision": chat.revision, "resume_anchor": chat.resume_anchor_json}
 
 
 def all_events(ctx, session, chat_id):
@@ -909,7 +912,13 @@ def register(router: APIRouter, ctx: TeamContext):
     def events(chat_id: str, after_seq: int = Query(default=0, ge=0), limit: int = Query(default=200, ge=1, le=2000),
                user: dict = Depends(current_user)):
         with ctx.session() as session:
-            return ok(event_page(ctx, session, own(session, chat_id, user["id"]), after_seq, limit))
+            from awb_cp.team.chat import own_chat
+            chat = own_chat(session, chat_id, user["id"])
+            # 节点上报事件要锁同一行；只读一页时锁着会让正在流式输出的事件在节点上排队。
+            # 只有首次迁移旧数据、补 generation 这两种要写库的情况才加锁。
+            if not chat.raw_migrated or not chat.generation:
+                chat = locked_chat(session, chat_id)
+            return ok(event_page(ctx, session, chat, after_seq, limit))
 
     @router.get("/v1/chats/{chat_id}/interactions")
     def interactions(chat_id: str, user: dict = Depends(current_user)):
