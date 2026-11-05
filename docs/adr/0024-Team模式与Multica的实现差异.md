@@ -288,6 +288,13 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
     把它标过期，开着面板时重取。输入时先在它和项目列表上按编号、标题匹配（排序同服务端 `search`），描述、评论命中仍等
     `GET /search` 回来接在下面。不落盘是因为企业内网部署不宜把全部正文复制到每台终端；MySQL 也没有 `pg_snapshot`。
     Ctrl/Cmd + 点击或回车任务结果开独立窗口（Multica 开新标签页，桌面这里没有标签页）。用户 2026-11-04 拍板。
+45. **唤醒条件「关联的 MR 出现合并冲突」查 GitLab。** Multica #9406 只对 GitHub 生效，冲突结论放在 GitHub 快照表里，
+    自建 VCS 只记诊断。这里接 GitLab：结论记在 `team_pull_requests` 的 `conflicted` / `conflict_sha` /
+    `conflict_checked_at` 上，后台每 10 分钟查一轮被 conflicts 规则盯着的开着的 MR（结论超过 5 分钟才再查，一轮最多 20 个），
+    收到该 MR 的 webhook 后再补查一次；不做 Multica 合并后 30 秒、3 分钟对同仓库其他 PR 的补拉。用户 2026-11-05 拍板。
+46. **不关 Codex 原生子代理。** Multica #9719 对 catalog-v2 模型写 `agents.enabled=false`，防止自己给自己发消息空转到
+    看门狗超时；Multica 本来就在后台任务里关掉多代理。这里 Team 运行跟踪 Codex 子代理线程、Solo 有原生 Sol/Terra 调配，
+    关掉会废掉这项能力，所以不写；空转未在 lab 复现，记为已知风险。用户 2026-11-05 拍板。
 
 ### 五、额度
 
