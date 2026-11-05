@@ -42,12 +42,12 @@ import {
   type EmployeeDraft,
   type TeamEmployee,
 } from '../employees/types';
-import { clearManualDraft, loadManualDraft, saveManualDraft } from '../employees/manualDraft';
+import { clearManualDraft, dropMissingSkills, loadManualDraft, saveManualDraft } from '../employees/manualDraft';
 import { UnfinishedDrafts } from '../employees/UnfinishedDrafts';
 import { sameName, useNameTaken, useSpaceMembers } from '../employees/useEmployees';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
-import { squadDetailOptions } from '../query/pageQueries';
+import { skillListOptions, squadDetailOptions } from '../query/pageQueries';
 
 /** 把还没落盘的表单草稿存到 Server；失败不打扰，下一次改动会再存 */
 function saveDraftNow(pending: MutableRefObject<{ id: string; draft: EmployeeDraft } | null>) {
@@ -87,6 +87,13 @@ export function CreateEmployeePage() {
     const saved = duplicateId || draftParam ? null : loadManualDraft(spaceId, ownerId);
     return saved ?? EMPTY_DRAFT;
   });
+  // 草稿（手填或 AI 草稿恢复）里的 skill 可能已被删：skill 目录一加载就对账一次（照 Multica）
+  const skillsQ = useQuery(skillListOptions(spaceId), teamQueryClient);
+  useEffect(() => {
+    if (!skillsQ.data) return;
+    const live = skillsQ.data.map((s) => s.id);
+    setDraft((d) => dropMissingSkills(d, live));
+  }, [skillsQ.data, draft.skill_ids]);
   const [busy, setBusy] = useState(false);
   /** 正在起草的那段对话：第一句发出去时在 Server 建出来，之后每句、每次手改都落到它名下 */
   const [sessionId, setSessionId] = useState<string | null>(null);

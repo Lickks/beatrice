@@ -19,6 +19,14 @@ export function loadManualDraft(spaceId: string, ownerId: string): EmployeeDraft
   }
 }
 
+/** 去掉团队空间里已经不存在的 skill（草稿是之前存的，中间可能被删了）；没有要去掉的就原样返回。 */
+export function dropMissingSkills(draft: EmployeeDraft, liveSkillIds: readonly string[]): EmployeeDraft {
+  const ids = draft.skill_ids ?? [];
+  const live = new Set(liveSkillIds);
+  const kept = ids.filter((id) => live.has(id));
+  return kept.length === ids.length ? draft : { ...draft, skill_ids: kept };
+}
+
 /** 空白表单不存（顺手清掉旧的）；存不下就不存 */
 export function saveManualDraft(spaceId: string, ownerId: string, draft: EmployeeDraft): void {
   try {
