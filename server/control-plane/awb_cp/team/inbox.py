@@ -9,6 +9,7 @@
 - ``GET  /team/v1/inbox/unread-summary``                 ``{space_id: 未读任务组数}``（切换器、侧栏）
 - ``GET  /team/v1/spaces/{id}/inbox/unread-count``       ``{count}``
 - ``POST /team/v1/inbox/{id}/read|unread|archive|unarchive`` → 通知视图
+- ``POST /team/v1/issues/{id}/inbox/read`` → ``{count}``：在任务页打开任务时把我这条任务上未读的通知标已读（只动未归档的，见 :func:`mark_issue_read`）
 - ``POST /team/v1/spaces/{id}/inbox/mark-all-read|archive-all|archive-all-read|archive-completed`` → ``{count}``
 - ``GET  /team/v1/issues/{id}/subscribers``；``POST .../subscribe|unsubscribe|unsubscribe/subtree`` ``{user_id?}``
 - ``GET|PUT /team/v1/spaces/{id}/notification-preferences`` ``{preferences: {组 | system_notifications: all|muted}}``
@@ -748,6 +749,21 @@ def archived_facets(session: Session, user_id: str, space_id: str, query: dict[s
     return out
 
 
+def mark_issue_read(session: Session, issue: tm.TeamIssue, user_id: str) -> int:
+    """把我在这条任务上所有未读、未归档的通知标已读（照 Multica MarkInboxReadByIssue）。
+    组里每一条都标，不只最新那条：收件箱按组显示，组的最新一条读了整组就算读，旧的未读留着会让未读数对不上。
+    归档的不动。有改动才发 ``inbox:batch``，客户端据此刷新收件箱和未读数。"""
+    rows = list(session.scalars(select(tm.TeamInboxItem).where(
+        tm.TeamInboxItem.recipient_id == user_id, tm.TeamInboxItem.space_id == issue.space_id,
+        tm.TeamInboxItem.issue_id == issue.id, tm.TeamInboxItem.archived.is_(False), tm.TeamInboxItem.read.is_(False))))
+    for r in rows:
+        r.read = True
+    if rows:
+        publish(session, "inbox:batch", {"action": "read-issue", "count": len(rows), "issue_id": issue.id},
+                space_id=issue.space_id, user_id=user_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
+    return len(rows)
+
+
 def _bulk(session: Session, space_id: str, user_id: str, action: str) -> int:
     rows = _active_rows(session, user_id, [space_id])
     if action == "mark-all-read":
@@ -906,6 +922,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             publish(session, event, payload, space_id=row.space_id, user_id=user["id"], actor_type=ACTOR_MEMBER,
                     actor_id=user["id"])
             return ok(item_view(session, row))
+
+    @router.post("/v1/issues/{issue_id}/inbox/read")
+    def read_issue_inbox(issue_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            issue = _issue_for(session, issue_id, user["id"])
+            return ok({"count": mark_issue_read(session, issue, user["id"])})
 
     @router.post("/v1/spaces/{space_id}/inbox/{action}")
     def bulk_action(space_id: str, action: str, user: dict = Depends(current_user)):

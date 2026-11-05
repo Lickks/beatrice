@@ -179,3 +179,25 @@ def test_archived_pages_and_server_filters(me: Node, tmp_account) -> None:
         assert {i["issue_id"] for i in one["items"]} == {issues[1]["id"]}
         # 别人看不到我的归档
         assert must(team("GET", f"{base}/page", me), "我的归档")["items"] == []
+
+@pytest.mark.case("W-1045")
+def test_read_an_issues_notifications_when_opened_outside_inbox(me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    member = acct.login()
+    outsider = tmp_account().login()
+    with new_space(me) as space:
+        sid = space["id"]
+        add_member(me, sid, acct.user_id)
+        a = new_issue(me, sid, title="acc-a", assignee_type="member", assignee_id=acct.user_id)
+        comment(me, a["id"], "acc one")
+        comment(me, a["id"], "acc two")
+        b = new_issue(me, sid, title="acc-b", assignee_type="member", assignee_id=acct.user_id)
+        comment(me, b["id"], "acc other")
+        # 另一任务 B 的通知先归档：读 A 不动它
+        archive_b = next(i for i in inbox(member, sid) if i["issue_id"] == b["id"])
+        must(team("POST", f"/inbox/{archive_b['id']}/archive", member), "归档 B")
+        first = must(team("POST", f"/issues/{a['id']}/inbox/read", member), "在任务上标已读")
+        assert first["count"] >= 3, first  # 「已分配」加两条评论，都是未读
+        assert must(team("POST", f"/issues/{a['id']}/inbox/read", member), "再读一次")["count"] == 0
+        assert must(team("POST", f"/issues/{b['id']}/inbox/read", member), "已归档的任务")["count"] == 0
+        assert team("POST", f"/issues/{a['id']}/inbox/read", outsider).status == 404

@@ -1,4 +1,4 @@
-// Team · 收件箱与订阅：D-232 收件箱列表、已读未读、归档与恢复；D-233 设置·通知关掉「评论」；
+// Team · 收件箱与订阅：D-2033 普通成员的删除任务入口（任务详情「…」）、D-2035 从任务打开时的收件箱已读；D-232 收件箱列表、已读未读、归档与恢复；D-233 设置·通知关掉「评论」；
 // D-254 收件箱地址带 ?issue= 时选中那一行（系统通知横幅点开的目标）；D-255 离开团队空间清掉那里的评论草稿；
 // D-750 已归档分页加载、服务端筛选；D-1022 筛选「没有数字员工在工作」；D-1280 详情头「标记为已完成」；D-1281 行上「正在工作」徽标。
 // 临时号建团队空间、拉我进去、派任务和评论，都经控制面 /team/v1 对外接口准备，收尾删掉。
@@ -421,4 +421,52 @@ test(acc.case('D-1281', '收件箱里有数字员工在跑的任务，行右侧�
 
   await stopRuns();
   await until(async () => (await badge(busy.title).count()) === 0, '员工停了之后徽标没消失');
+});
+
+test(acc.case('D-2033', '普通成员打开 owner 建的任务：「…」里「删除任务」灰着点不了；打开自己建的任务：能删'), async () => {
+  const { me: mine, space, issue } = await setup();
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  await page.getByRole('textbox', { name: '标题', exact: true }).waitFor();
+  await press(page.getByRole('button', { name: '更多操作', exact: true }));
+  const del = page.getByRole('menuitem', { name: '删除任务', exact: true });
+  await del.waitFor();
+  assert.ok(
+    (await del.getAttribute('data-disabled')) !== null || (await del.getAttribute('aria-disabled')) === 'true',
+    '别人建的任务，「删除任务」没有灰掉',
+  );
+  await page.keyboard.press('Escape');
+
+  const own = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token: mine.token, body: { title: accName('mine') } });
+  await go(page, `#/team/${space.id}/issues/${own.id}`);
+  await page.getByRole('textbox', { name: '标题', exact: true }).waitFor();
+  await press(page.getByRole('button', { name: '更多操作', exact: true }));
+  await press(page.getByRole('menuitem', { name: '删除任务', exact: true }));
+  await press(page.getByRole('button', { name: '删除', exact: true }));
+  await until(async () => {
+    try {
+      await api('GET', `/team/v1/issues/${own.id}`, { token: mine.token });
+      return false;
+    } catch {
+      return true;
+    }
+  }, '删除自己建的任务没成功');
+});
+
+test(acc.case('D-2035', '从任务列表打开一条有未读通知的任务：收件箱未读数减掉；在收件箱里标为未读后，嵌在收件箱里的任务不会把它再标已读'), async () => {
+  const { other, space, issue } = await setup();
+  await commentAs(other, issue, 'acc-打开前的评论');
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  await page.getByRole('textbox', { name: '标题', exact: true }).waitFor();
+  await until(async () => (await inboxLink().innerText()).trim() === '收件箱', '打开任务后侧栏未读数没减掉');
+  await go(page, `#/team/${space.id}/inbox`);
+  await until(async () => (await rows().count()) === 1, '收件箱里没有这一行');
+  assert.equal(await rows().first().getByTestId('inbox-unread-dot').count(), 0, '收件箱里这一行还是未读');
+
+  await press(rows().first()); // 点开：收件箱自己标已读，右侧嵌入任务详情
+  await page.getByText(issue.title, { exact: true }).first().waitFor();
+  await rows().first().click({ button: 'right' });
+  await press(page.getByRole('menuitem', { name: '标为未读', exact: true }));
+  await until(async () => (await rows().first().getByTestId('inbox-unread-dot').count()) === 1, '标为未读没生效');
+  await page.waitForTimeout(3000);
+  assert.equal(await rows().first().getByTestId('inbox-unread-dot').count(), 1, '嵌在收件箱里的任务把它又标已读了');
 });

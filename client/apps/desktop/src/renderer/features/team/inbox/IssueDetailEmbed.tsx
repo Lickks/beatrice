@@ -42,7 +42,7 @@ function DetailEmbed({ kind, id, returnTo, onBack, onDone, commentId }: EmbedPro
     <div className="flex min-h-0 min-w-0 flex-1">
       <Routes location={`${base}/${encodeURIComponent(id)}`}>
         {kind === 'issue' ? (
-          <Route path=":issueId" element={<IssueDetailPage extraActions={open} onDone={onDone} back={back} highlightCommentId={commentId} />} />
+          <Route path=":issueId" element={<IssueDetailPage extraActions={open} onDone={onDone} back={back} highlightCommentId={commentId} readsInbox={false} />} />
         ) : (
           <Route path=":goalId" element={<GoalDetailPage extraActions={open} back={back} />} />
         )}

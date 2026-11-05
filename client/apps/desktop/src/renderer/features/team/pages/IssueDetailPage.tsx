@@ -42,6 +42,7 @@ import { useScrollRestore } from '../components/scrollRestore';
 import { teamQueryClient } from '../query/client';
 import { issueDetailOptions } from '../query/issueDetail';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
+import { useMarkIssueInboxReadWhileViewing } from '../inbox/useMarkIssueInboxReadWhileViewing';
 import { SubscribeButton } from '../inbox/SubscribeButton';
 import { PreviewSequenceProvider } from '../issues/attachments';
 import { useIssueCatalog } from '../issues/catalog';
@@ -270,6 +271,7 @@ export function IssueDetailBody({
   back,
   highlightCommentId,
   peek,
+  readsInbox = true,
 }: {
   issueId: string;
   extraActions?: ReactNode;
@@ -278,10 +280,13 @@ export function IssueDetailBody({
   back?: BackLink;
   highlightCommentId?: string;
   peek?: IssuePeekChrome;
+  /** 打开时把这条任务的收件箱通知标已读；收件箱里嵌的那份传 false（它自己读选中的那条） */
+  readsInbox?: boolean;
 }) {
   const { t, i18n } = useTranslation('teamIssues');
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
+  useMarkIssueInboxReadWhileViewing(spaceId, issueId, readsInbox);
   const backLink = useBackLink(peek ? undefined : back);
   const catalog = useIssueCatalog();
   const dialog = useOptionalConfirmDialog();
@@ -709,9 +714,16 @@ export function IssueDetailPage({
   onDone,
   back,
   highlightCommentId,
-}: { extraActions?: ReactNode; onDone?: () => void; back?: BackLink; highlightCommentId?: string } = {}) {
+  readsInbox,
+}: {
+  extraActions?: ReactNode;
+  onDone?: () => void;
+  back?: BackLink;
+  highlightCommentId?: string;
+  readsInbox?: boolean;
+} = {}) {
   const { issueId = '' } = useParams<{ issueId: string }>();
   return (
-    <IssueDetailBody key={issueId} issueId={issueId} extraActions={extraActions} onDone={onDone} back={back} highlightCommentId={highlightCommentId} />
+    <IssueDetailBody key={issueId} issueId={issueId} extraActions={extraActions} onDone={onDone} back={back} highlightCommentId={highlightCommentId} readsInbox={readsInbox} />
   );
 }

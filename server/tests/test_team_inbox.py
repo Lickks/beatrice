@@ -332,3 +332,34 @@ def test_archived_page_cursor_filters_and_facets() -> None:
     # 任务又来了新通知（未归档）→ 整组不在归档里
     e.comment(issues[0]["id"], "3")
     assert issues[0]["id"] not in {i["issue_id"] for i in e.req("GET", f"{base}/page", e.bob)["items"]}
+
+
+
+def test_issue_read_marks_every_unread_row_in_its_group_and_skips_archived() -> None:
+    """在任务页打开任务 → 我在这条任务上的未读通知全标已读（组里每条），已归档的不动；别的任务不动；
+    没有未读时计数 0；外人 404（照 Multica MarkInboxReadByIssue）。"""
+    e = Env()
+    a = e.issue(title="A")["id"]
+    b = e.issue(title="B")["id"]
+    for text in ("one", "two"):
+        e.comment(a, text, e.bob)
+    e.comment(b, "other", e.bob)
+    with e.h.ctx.session() as s:
+        rows = list(s.scalars(select(tm.TeamInboxItem).where(tm.TeamInboxItem.issue_id == a,
+                                                             tm.TeamInboxItem.recipient_id == e.alice["id"])))
+        assert len(rows) >= 2
+        rows[0].archived = True
+        archived_id = rows[0].id
+    unread_a = sum(1 for r in e.req("GET", f"/spaces/{e.space}/inbox", e.alice)
+                   if r["issue_id"] == a and not r["read"])
+    assert unread_a >= 1
+    assert e.req("POST", f"/issues/{a}/inbox/read", e.alice) == {"count": unread_a}
+    after = e.req("GET", f"/spaces/{e.space}/inbox", e.alice)
+    assert all(x["read"] for x in after if x["issue_id"] == a)
+    assert any(not x["read"] for x in after if x["issue_id"] == b)
+    with e.h.ctx.session() as s:
+        assert s.get(tm.TeamInboxItem, archived_id).read is False
+    assert any(ev["type"] == "inbox:batch" for ev in e.h.events_for(e.alice))
+    assert e.req("POST", f"/issues/{a}/inbox/read", e.alice) == {"count": 0}
+    outsider = e.h.add_user("dave")  # 没加进团队空间的人
+    assert e.h.client.post(f"/team/v1/issues/{a}/inbox/read", headers=outsider["headers"]).status_code == 404
