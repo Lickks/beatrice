@@ -83,6 +83,7 @@
     "tool": "使用 {{name}}"
   },
   "window": {
+    "employeeSettings": "数字员工设置",
     "newChat": "新对话",
     "menu": "对话操作",
     "messages": "消息",

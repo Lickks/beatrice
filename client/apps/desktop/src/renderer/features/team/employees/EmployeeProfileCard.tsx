@@ -1,11 +1,12 @@
 /**
  * 数字员工头像的悬停资料卡（照 Multica AgentProfileCard）：头像、名字、当前负载，描述，引擎 · 模型、Skills、所有者；
- * 右上角悬停才出现的「详情 →」进员工页。Multica 这里写「运行时 / 在线」，我们的员工没有运行时，换成引擎 · 模型和负载。
+ * 右上角悬停才出现的「详情 →」进员工页；能管它时底部有「设置」直达设置页签（照 Multica #9818）。Multica 这里写「运行时 / 在线」，我们的员工没有运行时，换成引擎 · 模型和负载。
  * 卡片自己不放头像链接（它就是悬停卡的内容）。数据在打开时才取，走团队共享缓存，随实时事件刷新。
  */
 import { useQuery } from '@tanstack/react-query';
 import { type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Settings2 } from 'lucide-react';
 import { useInRouterContext, useNavigate } from 'react-router-dom';
 
 import { ActorFace } from '../avatar/ActorAvatar';
@@ -63,6 +64,7 @@ export function EmployeeProfileCard({ employeeId }: { employeeId: string }) {
         {skills.length > 0 && <Meta label={t('profileCard.skills')}>{skills.join('、')}</Meta>}
         {emp.owner_name && <Meta label={t('profileCard.owner')}>{emp.owner_name}</Meta>}
       </div>
+      {!emp.archived_at && inRouter && emp.can_manage && <SettingsLink employee={emp} />}
     </div>
   );
 }
@@ -78,6 +80,21 @@ function Meta({ label, children }: { label: string; children: ReactNode }) {
         {children}
       </span>
     </div>
+  );
+}
+
+function SettingsLink({ employee }: { employee: TeamEmployee }) {
+  const { t } = useTranslation('teamEmployees');
+  const navigate = useNavigate();
+  return (
+    <button
+      type="button"
+      className="-mx-1 flex items-center gap-1.5 self-start rounded-md px-1 py-0.5 text-12 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+      onClick={() => navigate(`${teamPath(employee.space_id, `employees/${encodeURIComponent(employee.id)}`)}?tab=settings`)}
+    >
+      <Settings2 size={13} aria-hidden />
+      {t('profileCard.settings')}
+    </button>
   );
 }
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useId, type ReactNode } from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../query/client';
@@ -578,10 +578,27 @@ describe('CreateHandoffHint and IssueFlowCard', () => {
   });
 
   it('shows the read-only flow the issue follows, marking where it is', async () => {
-    render(<Catalog><IssueFlowCard spaceId="s1" projectId="p1" currentStatus="in_review" /></Catalog>);
+    render(<MemoryRouter><Catalog><IssueFlowCard spaceId="s1" projectId="p1" currentStatus="in_review" /></Catalog></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: /Delivery/ }));
     const current = await screen.findByRole('listitem', { current: 'step' });
     expect(current.textContent).toContain('Sentinel');
+  });
+
+  it('offers 「管理工作流…」 to whoever can edit the workflow, opening its editor (照 Multica #9352)', async () => {
+    const Where = () => <span data-testid="where">{useLocation().pathname + useLocation().search}</span>;
+    render(<MemoryRouter><Catalog><IssueFlowCard spaceId="s1" projectId="p1" currentStatus="in_review" /><Where /></Catalog></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: /Delivery/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'project.manage' }));
+    expect(screen.getByTestId('where').textContent).toBe('/team/s1/settings?tab=workflows&workflow=wf-1');
+  });
+
+  it('a plain member who does not own the workflow sees no manage entry', async () => {
+    space.role = 'member';
+    space.myId = 'u-bob';
+    render(<MemoryRouter><Catalog><IssueFlowCard spaceId="s1" projectId="p1" currentStatus="in_review" /></Catalog></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: /Delivery/ }));
+    await screen.findByRole('listitem', { current: 'step' });
+    expect(screen.queryByRole('button', { name: 'project.manage' })).toBeNull();
   });
 });
 

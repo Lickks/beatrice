@@ -1,19 +1,24 @@
 /**
  * 任务详情属性栏「工作流」一行（照 Multica issue-flow-card）：任务跟随项目的工作流，点开是只读的流程卡，
- * 每一列交给谁、任务当前在哪一列。要改去项目看板，这里不改。没有项目的任务不显示。
+ * 每一列交给谁、任务当前在哪一列。卡片里不改；能编辑这份工作流的人底部有「管理工作流…」，直接打开它的编辑器（照 Multica #9352），
+ * 任务独立窗口里不出（那里只能看任务）。没有项目的任务不显示。
  *
  *   <IssueFlowCard spaceId={spaceId} projectId={issue.project_id} currentStatus={issue.status} wrap={(card) => <Row>{card}</Row>} />
  */
-import { Workflow as WorkflowIcon } from 'lucide-react';
+import { Settings, Workflow as WorkflowIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 import { cn } from '@/lib/utils';
 
 import { ActorAvatar } from '../avatar/ActorAvatar';
+import { teamPath } from '../nav';
+import { useSpace } from '../spaces/useSpace';
 import { useHandlerName } from './ColumnHandoff';
-import { stepHandlerActor } from './model';
+import { canEditWorkflow, stepHandlerActor } from './model';
 import { StatusLabel } from './parts';
 import { useIssueStatuses } from './useIssueStatuses';
 
@@ -33,8 +38,11 @@ export function IssueFlowCard({
   const flow = useIssueStatuses(projectId ? spaceId : '', projectId);
   const { workflow, project, data } = flow;
   const handlerName = useHandlerName(data, project);
+  const navigate = useNavigate();
+  const { space, myId } = useSpace(spaceId);
   if (!workflow || !project) return null;
   const name = workflow.is_default ? t('defaultName') : workflow.name;
+  const manageable = !isTeamIssueWindow() && canEditWorkflow(workflow, space?.role, myId);
 
   return <>{wrap(
     <Popover>
@@ -69,6 +77,16 @@ export function IssueFlowCard({
             );
           })}
         </ol>
+        {manageable && (
+          <button
+            type="button"
+            className="mt-2 flex w-full items-center gap-2 rounded-md border-t border-[var(--border-default)] px-2 pt-2 text-12 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            onClick={() => navigate(`${teamPath(spaceId, 'settings')}?tab=workflows&workflow=${encodeURIComponent(workflow.id)}`)}
+          >
+            <Settings size={13} aria-hidden />
+            {t('project.manage')}
+          </button>
+        )}
       </PopoverContent>
     </Popover>,
   )}</>;

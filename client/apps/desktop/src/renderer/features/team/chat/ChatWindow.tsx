@@ -755,6 +755,19 @@ export function ChatWindow({
               </div>
               {chat && (
                 <div className="flex shrink-0 items-center gap-1" style={WINDOW_NO_DRAG_STYLE}>
+                  {/* 能管这位员工时直达它的设置页签（照 Multica #9818 的会话头「Agent settings」；我们放成独立按钮，「…」只管对话本身） */}
+                  {employee?.can_manage && empId && (
+                    <TeamTip text={t('window.employeeSettings')}>
+                      <button
+                        type="button"
+                        aria-label={t('window.employeeSettings')}
+                        className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+                        onClick={() => navigate(teamPath(spaceId, `employees/${encodeURIComponent(empId)}?tab=settings`))}
+                      >
+                        <Settings2 size={15} />
+                      </button>
+                    </TeamTip>
+                  )}
                   <ChatActionsMenu
                     chat={chat}
                     onRename={() => setRenaming(true)}

@@ -17,6 +17,7 @@
 // D-1998 新对话空白页员工头像外面没有框。
 // D-2013 命令面板的键帽、底栏、「新建」组、混排的「最近」、@ / # 前缀和「和数字员工对话」。
 // D-2044 命令面板「问数字员工」在任务页出现，进对话页后新对话输入框先写着编号和标题；D-2045 只在任务页出现。
+// D-2084 对话头部「数字员工设置」按钮直达员工的设置页签（「…」菜单不变）。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -1201,4 +1202,12 @@ test(acc.case('D-2045', '命令面板「问数字员工」只在任务页出现�
   await page.keyboard.press('Control+K');
   await combo().fill('问数字员工');
   await page.getByRole('option', { name: /问数字员工/ }).waitFor();
+});
+
+test(acc.case('D-2084', '对话头部「…」旁边有「数字员工设置」按钮，点了进这位员工详情的「设置」页签；「…」菜单仍是置顶 / 重命名 / 归档 / 删除'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  await openChat(space, emp, accName('设置入口'));
+  await press(page.getByRole('button', { name: '数字员工设置', exact: true }));
+  await until(async () => (await page.evaluate(() => location.hash)).includes(`/team/${space.id}/employees/${emp.id}`), '点「数字员工设置」没有进到员工详情');
+  await until(async () => (await page.getByRole('tab', { name: '设置', exact: true }).getAttribute('aria-selected')) === 'true', '进去后不是「设置」页签');
 });

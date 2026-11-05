@@ -1,5 +1,5 @@
 // Team · 补齐 Multica 第三轮 · 任务详情属性栏与员工资料卡（桌面）：D-1240 只摆有值的属性、其余收进「添加字段」；D-1241 选择器方向键 + 回车；
-// D-1242 选择器拼音搜索；D-1243 数字员工头像悬停资料卡、点「详情 →」进员工页。
+// D-1242 选择器拼音搜索；D-1243 数字员工头像悬停资料卡、点「详情 →」进员工页；D-2083 资料卡底部「设置」直达设置页签。
 // 团队空间、任务、数字员工经控制面 /team/v1 对外接口准备，收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -230,4 +230,19 @@ test(acc.case('D-2061', '属性栏项目选择器：长项目名在下拉里完�
   const short = propsOf().getByRole('button', { name: shortName, exact: true });
   await short.hover();
   assert.ok(!(await short.getAttribute('title')), '没截断的短项目名不该有悬停提示');
+});
+
+test(acc.case('D-2083', '我能管的数字员工，头像悬停资料卡底部有「设置」，点了进它详情的「设置」页签'), async () => {
+  const space = await createSpace();
+  const emp = await createEmployee(space);
+  const issue = await createIssue(space, { status: 'backlog', assignee_type: 'employee', assignee_id: emp.id });
+  await openIssue(space, issue);
+  const face = propsOf().locator(`[data-employee-link="${emp.id}"]`);
+  await face.waitFor();
+  await face.hover();
+  const card = page.locator('[data-hover-card="employee"]');
+  await seen(card, '头像上悬停后没有弹出员工资料卡', 3_000);
+  await press(card.getByRole('button', { name: '设置', exact: true }));
+  await until(async () => (await page.evaluate(() => location.hash)).includes(`/team/${space.id}/employees/${emp.id}`), '点「设置」没有进到数字员工详情');
+  await until(async () => (await page.getByRole('tab', { name: '设置', exact: true }).getAttribute('aria-selected')) === 'true', '进去后不是「设置」页签');
 });

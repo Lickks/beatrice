@@ -83,6 +83,7 @@
     "tool": "Using {{name}}"
   },
   "window": {
+    "employeeSettings": "Employee settings",
     "newChat": "New chat",
     "menu": "Chat actions",
     "messages": "Messages",

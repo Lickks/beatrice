@@ -83,6 +83,7 @@
     "tool": "{{name}} 사용"
   },
   "window": {
+    "employeeSettings": "디지털 직원 설정",
     "newChat": "새 대화",
     "menu": "대화 작업",
     "messages": "메시지",

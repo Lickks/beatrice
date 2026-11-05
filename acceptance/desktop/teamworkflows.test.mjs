@@ -1,7 +1,7 @@
 // Team · 工作流与自定义状态：D-226 设置里新建状态、从模板建工作流；D-227 编辑器设交接、去掉在用的列时映射任务；
 // D-900 项目看板列头改交接、只用于本项目；D-901 完整流程面板与任务详情的流程卡；D-902 新建任务「创建后交给 X」。
 // D-2054 成员用模板建工作流、空间里缺模板要的状态：提示写出缺哪个、保存不可点；管理员补上后可以保存（照 Multica #9388）。
-// D-2081 编辑器里新建状态后不用先保存就能设交接（照 Multica #9385）。
+// D-2081 编辑器里新建状态后不用先保存就能设交接（照 Multica #9385）；D-2085 流程卡「管理工作流…」（照 Multica #9352）。
 // 团队空间、项目、任务经控制面对外接口准备，团队空间收尾经接口删掉（连同其中的工作流、状态、任务）。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -254,6 +254,23 @@ test(acc.case('D-901', '项目看板「工作流 → 查看完整流程」列出
   await current.waitFor();
   assert.ok((await current.innerText()).includes(`${me.name}（项目负责人）`), `流程卡的当前行不对：${await current.innerText()}`);
   await page.keyboard.press('Escape');
+});
+
+test(acc.case('D-2085', '任务详情的流程卡底部有「管理工作流…」（我是空间所有者），点了打开这份工作流的编辑器'), async () => {
+  const token = await login();
+  const space = await createSpace(token);
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token, body: { title: accName('proj') } });
+  const flow = await sharedFlow(token, space, [project]);
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    token, body: { title: accName('issue'), project_id: project.id, status: 'in_progress' },
+  });
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  const card = page.getByRole('button', { name: new RegExp(`${flow.name}\\s*（跟随项目）`) });
+  await card.waitFor();
+  await press(card);
+  await press(page.getByRole('button', { name: '管理工作流…', exact: true }));
+  await until(async () => (await page.evaluate(() => location.hash)).includes(`settings?tab=workflows&workflow=${flow.id}`), '没有打开这份工作流的编辑器');
+  await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
 });
 
 test(acc.case('D-902', '新建任务：项目工作流的待办交给项目负责人时写「创建后交给 X」，选了负责人或换到不交接的状态就不写'), async () => {

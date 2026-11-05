@@ -83,6 +83,7 @@
     "tool": "{{name}} を使用中"
   },
   "window": {
+    "employeeSettings": "デジタル社員の設定",
     "newChat": "新しい会話",
     "menu": "会話の操作",
     "messages": "メッセージ",
