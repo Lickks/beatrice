@@ -15,7 +15,8 @@ import { avatarRadius } from './Avatar';
 
 /** 取景框边长（px）和输出边长（2xl 档在高分屏上看大图也够清楚） */
 const VIEW = 240;
-const OUTPUT = 256;
+// 输出边长：团队成员、员工、小队头像都在 56 px 以内展示，128 px 留足 2 倍屏清晰度，体积也远低于 256 KB 上限
+const OUTPUT = 128;
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 3;
 
@@ -89,7 +90,7 @@ export function AvatarCropDialog({
     canvas.width = OUTPUT;
     canvas.height = OUTPUT;
     canvas.getContext('2d')?.drawImage(img, sx, sy, side, side, 0, 0, OUTPUT, OUTPUT);
-    // PNG：主进程 nativeImage 只保证解得开 PNG / JPEG，解不开 WebP 会导致保存失败
+    // PNG 保留透明底；Server 收 png / jpeg / webp / gif 的图片 data URL
     onConfirm(canvas.toDataURL('image/png'));
   };
 

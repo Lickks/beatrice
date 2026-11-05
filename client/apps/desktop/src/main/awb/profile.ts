@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { app, nativeImage } from 'electron';
+import { app } from 'electron';
 
 import { createLogger } from '../logger.js';
 import { TeamHttpError, teamRequest } from '../team/teamHttp.js';
@@ -22,8 +22,6 @@ const log = createLogger('awb/profile');
 
 const FILE_NAME = 'awb-profile.json';
 const PROFILE_PATH = '/team/v1/me/profile';
-/** 头像缩成这个边长的正方形再存，团队空间成员名册里每人一份，不能大 */
-export const AVATAR_SIZE = 128;
 
 export interface AwbLocalProfile {
   /** 这份资料是哪个账号的（awb-session.json 的 user） */
@@ -150,24 +148,7 @@ export async function syncAwbProfile(): Promise<boolean> {
   }
 }
 
-/** 选好的图裁成居中的正方形、缩到 {@link AVATAR_SIZE}，JPEG 存 JPEG，其余存 PNG（保住透明底）。 */
-export function avatarDataUrl(buffer: Uint8Array, mimeType: string): string {
-  const image = nativeImage.createFromBuffer(Buffer.from(buffer));
-  if (image.isEmpty())
-    throw new TeamHttpError('avatar file is not an image', 'invalid_params', 400);
-  const { width, height } = image.getSize();
-  const side = Math.min(width, height);
-  const square = image.crop({
-    x: Math.floor((width - side) / 2),
-    y: Math.floor((height - side) / 2),
-    width: side,
-    height: side,
-  });
-  const small =
-    side > AVATAR_SIZE
-      ? square.resize({ width: AVATAR_SIZE, height: AVATAR_SIZE, quality: 'best' })
-      : square;
-  return mimeType === 'image/jpeg'
-    ? `data:image/jpeg;base64,${small.toJPEG(90).toString('base64')}`
-    : `data:image/png;base64,${small.toPNG().toString('base64')}`;
+/** 渲染进程已裁成 128 px 的正方形 PNG，这里只把字节拼成 data URL，不再解码或缩放。 */
+export function imageDataUrl(buffer: Uint8Array, mimeType: string): string {
+  return `data:${mimeType};base64,${Buffer.from(buffer).toString('base64')}`;
 }

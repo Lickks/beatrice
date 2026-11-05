@@ -19,7 +19,7 @@ vi.mock('../../team/teamHttp.js', async (importOriginal) => ({
 }));
 
 import { TeamHttpError } from '../../team/teamHttp.js';
-import { readAwbLocalProfile, saveAwbProfile, syncAwbProfile } from '../profile.js';
+import { imageDataUrl, readAwbLocalProfile, saveAwbProfile, syncAwbProfile } from '../profile.js';
 
 const PNG = 'data:image/png;base64,AAAA';
 
@@ -85,5 +85,11 @@ describe('syncAwbProfile', () => {
     request.mockResolvedValueOnce({ display_name: 'Alice', avatar: PNG });
     await syncAwbProfile();
     expect(readAwbLocalProfile('user-2')).toBeNull();
+  });
+});
+
+describe('imageDataUrl', () => {
+  it('原样拼成 data URL，不解码也不改字节', () => {
+    expect(imageDataUrl(new Uint8Array([1, 2, 3]), 'image/png')).toBe('data:image/png;base64,AQID');
   });
 });

@@ -57,8 +57,14 @@ describe('头像裁剪', () => {
     expect(frame.style.borderRadius).toBe('53px');
   });
 
-  it('保存输出 PNG（主进程 nativeImage 解不开 WebP）', () => {
-    const toDataURL = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AAAA');
+  it('保存输出 128 px 的 PNG', () => {
+    const sizes: number[] = [];
+    const toDataURL = vi
+      .spyOn(HTMLCanvasElement.prototype, 'toDataURL')
+      .mockImplementation(function (this: HTMLCanvasElement) {
+        sizes.push(this.width, this.height);
+        return 'data:image/png;base64,AAAA';
+      });
     const onConfirm = vi.fn();
     render(<AvatarCropDialog file={new File(['x'], 'a.png', { type: 'image/png' })} onCancel={() => {}} onConfirm={onConfirm} />);
     const img = document.body.querySelector('img')!;
@@ -67,6 +73,7 @@ describe('头像裁剪', () => {
     fireEvent.load(img);
     fireEvent.click(screen.getByText('avatar.crop.save'));
     expect(toDataURL).toHaveBeenCalledWith('image/png');
+    expect(sizes).toEqual([128, 128]);
     expect(onConfirm).toHaveBeenCalledWith('data:image/png;base64,AAAA');
     toDataURL.mockRestore();
   });

@@ -4608,12 +4608,12 @@ const registerIpcHandlers = () => {
   ipcMain.handle('profile:update', async (_event, params: unknown) => {
     requireCloudProfile();
     if (!isAwbIdentity()) return profileEdit.updateProfile(profileEditDeps, params);
-    const { avatarDataUrl, saveAwbProfile } = await import('./awb/profile.js');
+    const { imageDataUrl, saveAwbProfile } = await import('./awb/profile.js');
     let synced = true;
     await profileEdit.updateProfile(
       {
         ...profileEditDeps,
-        uploadAvatar: async ({ buffer, mimeType }) => ({ ok: true, publicUrl: avatarDataUrl(buffer, mimeType) }),
+        uploadAvatar: async ({ buffer, mimeType }) => ({ ok: true, publicUrl: imageDataUrl(buffer, mimeType) }),
         patchProfile: async ({ displayName, avatarUrl }) => {
           try {
             ({ synced } = await saveAwbProfile({ displayName, avatar: avatarUrl }));
