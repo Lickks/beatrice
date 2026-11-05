@@ -250,10 +250,11 @@ def format_supplement(author_name: str, content: str) -> str:
 
 
 def _publish_run(session: Session, event: str, payload: dict[str, Any], run: tm.TeamRun) -> None:
-    """运行事件：任务运行发给团队空间全体；对话运行只发给对话发起人（对话是私人的，管理员也看不见）。"""
+    """运行事件：任务运行发给团队空间全体；对话运行只发给对话发起人（对话是私人的，管理员也看不见），
+    且投递时他仍须在这个空间里。"""
     if run.chat_id:
         chat = session.get(tm.TeamChat, run.chat_id)
-        publish(session, event, payload, space_id=None, user_id=chat.user_id if chat else None)
+        publish(session, event, payload, space_id=chat.space_id if chat else None, user_id=chat.user_id if chat else None)
         return
     publish(session, event, payload, space_id=run.space_id)
 

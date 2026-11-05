@@ -317,17 +317,18 @@ def _keep_an_owner(session: Session, target: tm.TeamMember) -> None:
 
 def _remove_member(ctx: TeamContext, session: Session, target: tm.TeamMember, actor_id: str,
                    actor_type: str = ACTOR_MEMBER) -> None:
-    """移除 / 离开共用：删成员行，通知第 2 项收尾，告诉剩下的人和被移除的人。"""
+    """移除 / 离开共用：删成员行，告诉剩下的人和被移除的人，最后通知第 2 项收尾。收尾会取消他名下员工的运行、推出
+    chat:done 之类的事件，必须排在移出之后，否则投递时他还在房间里，会收到自己被移出那一刻的对话事件。"""
     space_id, user_id = target.space_id, target.user_id
     session.delete(target)
     session.flush()
-    ctx.bus.emit(session, "member.removed", space_id=space_id, user_id=user_id, actor_id=actor_id,
-                 actor_type=actor_type)
     payload = {"space_id": space_id, "user_id": user_id}
     publish(session, "member:removed", payload, space_id=space_id, actor_type=actor_type, actor_id=actor_id)
-    # 他已不是成员，收不到上面那条；单发一条让他的切换器去掉这个团队空间
+    # 他已不是成员，收不到上面那条；单发一条让他的切换器去掉这个团队空间，也让他离开空间房间
     publish(session, "member:removed", payload, space_id=space_id, user_id=user_id,
             actor_type=actor_type, actor_id=actor_id)
+    ctx.bus.emit(session, "member.removed", space_id=space_id, user_id=user_id, actor_id=actor_id,
+                 actor_type=actor_type)
 
 
 def update_profile_row(session: Session, user_id: str, body: dict[str, Any]) -> dict[str, Any]:

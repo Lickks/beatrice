@@ -197,6 +197,7 @@ SUBSCRIBER_QUEUE = 256
 #: 发给本人、会改变「我属于哪些团队空间」的事件：加入 / 离开对应的空间房间
 _JOIN_EVENTS = frozenset({"space:created", "member:added"})
 _LEAVE_EVENTS = frozenset({"space:deleted", "member:removed"})
+_MEMBERSHIP_EVENTS = _JOIN_EVENTS | _LEAVE_EVENTS
 
 
 class Subscriber:
@@ -276,12 +277,17 @@ class EventHub:
     # -- 投递 --
 
     def deliver(self, events: list[dict[str, Any]]) -> None:
-        """事务提交之后调用，一条一条按序投递；``user_id`` 有值只给那个人，否则给空间全体。"""
+        """事务提交之后调用，一条一条按序投递；``user_id`` 有值只给那个人，否则给空间全体。
+        既带 ``user_id`` 又带 ``space_id`` 的私人事件（如对话）只给仍在那个空间房间里的人：被移出的人已离开房间，收不到。
+        成员变动事件照常按人投递，它们本身就是改房间的。"""
         targets: dict[Subscriber, list[dict[str, Any]]] = {}
         with self._lock:
             for event in events:
                 user_id, space_id = event.get("user_id"), event.get("space_id")
-                subs = list(self._rooms.get(("user", user_id) if user_id else ("space", space_id), ()))
+                if user_id and space_id and event["type"] not in _MEMBERSHIP_EVENTS:
+                    subs = [s for s in self._rooms.get(("user", user_id), ()) if ("space", space_id) in s.rooms]
+                else:
+                    subs = list(self._rooms.get(("user", user_id) if user_id else ("space", space_id), ()))
                 for sub in subs:
                     targets.setdefault(sub, []).append(event)
                 if user_id and space_id:

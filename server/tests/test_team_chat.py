@@ -91,7 +91,7 @@ def test_chat_is_private_to_creator_even_for_admins() -> None:
     api(h, "DELETE", f"/v1/chats/{chat['id']}", x.carol, status=403)
     api(h, "GET", f"/v1/chats/{chat['id']}", h.add_user("zed"), status=404)  # 空间外的人 404
     # 事件只推给发起人
-    assert all(uid == x.bob["id"] and sid is None for uid, sid, _ in events(h, type_="chat:session_created"))
+    assert all(uid == x.bob["id"] and sid == "tsp" for uid, sid, _ in events(h, type_="chat:session_created"))
 
 
 def test_create_requires_invoke_access_and_valid_project() -> None:
@@ -189,7 +189,27 @@ def test_chat_events_carry_space_id_in_payload_but_stay_private() -> None:
     node(h, f"runs/{run}/complete", {"output": "ok", "session_id": "sdk-1", "work_dir": "/w"})
     done = events(h, type_="chat:done")
     assert done and all(p["space_id"] == "tsp" and p["chat_id"] == chat["id"] for _, _, p in done)
-    assert all(user == x.alice["id"] and space is None for user, space, _ in done)
+    assert all(user == x.alice["id"] and space == "tsp" for user, space, _ in done)
+
+
+def test_removed_member_gets_no_chat_events_of_the_space() -> None:
+    """移出空间时他名下员工归档、运行随之取消，取消推出的 chat:done 要排在他的 member:removed 之后：投递时他已离开空间房间。"""
+    h = TeamHarness()
+    x = setup(h)
+    emp_user = h.store.create_user(username="emp-b", password="x", kind="ai")
+    h.store.assign_user(emp_user["id"], h.default_node["id"])
+    with h.ctx.session() as s:
+        s.add(tm.TeamEmployee(user_id=emp_user["id"], space_id="tsp", owner_id=x.bob["id"], name="Bea", engine="claude",
+                              model="m", access="space", starters_json=[], access_members_json=[], custom_env_json={},
+                              mcp_config_json={}, created_at=iso(), updated_at=iso()))
+    chat = new_chat(h, x, x.bob, employee_id=emp_user["id"])
+    api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.bob, {"content": "q"})
+    before = len(h.delivered)
+    api(h, "DELETE", f"/v1/spaces/tsp/members/{x.bob['id']}", x.alice)
+    seen = [(e["type"], e["user_id"]) for e in h.delivered[before:]]
+    removed = seen.index(("member:removed", x.bob["id"]))
+    assert ("chat:done", x.bob["id"]) in seen, seen  # 移出时他的运行被取消，确实推了 chat:done
+    assert seen.index(("chat:done", x.bob["id"])) > removed, seen
 
 
 def test_failure_reply_only_after_retries_are_exhausted() -> None:

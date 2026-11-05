@@ -336,10 +336,9 @@ def chat_view(session: Session, chat: tm.TeamChat) -> dict[str, Any]:
 
 def _publish_chat(session: Session, chat: tm.TeamChat, event_type: str, payload: dict[str, Any] | None = None) -> None:
     body = payload if payload is not None else {"chat_id": chat.id, "chat": chat_view(session, chat)}
-    # 对话事件只发给主人（user_id），事件本身不带 space_id；载荷顶层带上所属空间，
-    # 桌面端据此失效对话列表（features/team/query/realtime.ts 只认顶层 space_id）
+    # 对话事件只发给主人，且投递时要求他仍在这个空间里（core.EventHub.deliver）；事件和载荷顶层都带所属空间
     publish(session, event_type, {**body, "space_id": chat.space_id},
-            space_id=None, user_id=chat.user_id, actor_type=ACTOR_MEMBER, actor_id=chat.user_id)
+            space_id=chat.space_id, user_id=chat.user_id, actor_type=ACTOR_MEMBER, actor_id=chat.user_id)
 
 
 def _touch(chat: tm.TeamChat) -> None:
@@ -834,13 +833,13 @@ class ChatService:
                 session.delete(att)
             for msg in session.scalars(select(tm.TeamChatMessage).where(tm.TeamChatMessage.chat_id == chat.id)):
                 session.delete(msg)
-        chat_id = chat.id
+        chat_id, space_id = chat.id, chat.space_id
         session.delete(chat)
         session.flush()  # 先删对话：取消运行时的回调找不到对话就不再写回复
         for run in alive:
             if runs is not None:
                 runs.cancel(session, run.id, actor_type=ACTOR_MEMBER, actor_id=user_id)
-        publish(session, "chat:session_deleted", {"chat_id": chat_id}, space_id=None, user_id=user,
+        publish(session, "chat:session_deleted", {"chat_id": chat_id}, space_id=space_id, user_id=user,
                 actor_type=ACTOR_MEMBER, actor_id=user_id)
 
 

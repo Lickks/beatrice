@@ -80,10 +80,12 @@ def test_hub_delivers_by_room_and_membership_events_move_rooms() -> None:
         loop = asyncio.get_running_loop()
         a = hub.subscribe("ua", loop, {"s1"})
         b = hub.subscribe("ub", loop, {"s2"})
-        hub.deliver([_ev("issue:created", "s1"), _ev("inbox:new", "s1", "ub"), _ev("issue:created", "s2")])
+        # 个人事件要求人还在该空间里：ub 不在 s1，它的 s1 事件不投
+        hub.deliver([_ev("issue:created", "s1"), _ev("inbox:new", "s2", "ub"), _ev("issue:created", "s2"),
+                     _ev("inbox:new", "s1", "ub")])
         await asyncio.sleep(0)
         assert [e["type"] for e in _drain(a)] == ["issue:created"]
-        assert [(e["type"], e["space_id"]) for e in _drain(b)] == [("inbox:new", "s1"), ("issue:created", "s2")]
+        assert [(e["type"], e["space_id"]) for e in _drain(b)] == [("inbox:new", "s2"), ("issue:created", "s2")]
         # 个人事件让 ub 进 s1 的房间；之后 s1 的全体事件 ub 也收得到，离开后收不到
         hub.deliver([_ev("member:added", "s1", "ub")])
         hub.deliver([_ev("issue:updated", "s1")])
@@ -103,6 +105,23 @@ def test_hub_delivers_by_room_and_membership_events_move_rooms() -> None:
         hub.deliver([_ev("issue:updated", "s3")])
         await asyncio.sleep(0)
         assert _drain(a) == []
+
+    asyncio.run(main())
+
+
+def test_private_event_needs_the_user_still_in_the_space() -> None:
+    async def main() -> None:
+        hub = EventHub()
+        loop = asyncio.get_running_loop()
+        b = hub.subscribe("ub", loop, {"s1"})
+        hub.deliver([_ev("chat:message", "s1", "ub")])
+        await asyncio.sleep(0)
+        assert [e["type"] for e in _drain(b)] == ["chat:message"]
+        # 被移出：member:removed 投给他、他离开房间，之后这个空间的私人事件一条都收不到
+        hub.deliver([_ev("member:removed", "s1", "ub")])
+        hub.deliver([_ev("chat:done", "s1", "ub")])
+        await asyncio.sleep(0)
+        assert [e["type"] for e in _drain(b)] == ["member:removed"]
 
     asyncio.run(main())
 

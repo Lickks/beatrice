@@ -1,4 +1,4 @@
-"""Team · 对话：W-58 ~ W-60、W-401、W-402、W-601、W-720、W-731、W-886、W-887。只经控制面 /team/v1 对外接口；W-60、W-401 等数字员工在节点上真跑完（[双]）。"""
+"""Team · 对话：W-58 ~ W-60、W-401、W-402、W-601、W-720、W-731、W-886、W-887、W-1032。只经控制面 /team/v1 对外接口；W-60、W-401 等数字员工在节点上真跑完（[双]）。"""
 
 from __future__ import annotations
 
@@ -316,3 +316,23 @@ def test_picked_skill_is_named_to_the_employee_for_both_engines(cp: Cp, me: Node
         reply = wait_reply(me, cid, 1)
         assert not reply["failure_reason"], reply
         assert code in reply["content"], reply["content"]
+
+
+@pytest.mark.case("W-1032")
+def test_removed_member_gets_no_chat_events_of_that_space(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    bob = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, acct.user_id)
+        emp = new_employee(bob, sid, made, access="space")
+        with listen(bob) as tap:
+            cid = new_chat(bob, sid, emp)["id"]
+            tap.wait(lambda e: e["type"] == "chat:session_created" and e["payload"].get("chat_id") == cid, "建对话的事件")
+            send(bob, cid, "acc 先运行 `sleep 60`，结束后只回复 OK")
+            before = len(tap.events())
+            # 移出时他名下的员工归档、没结束的运行随之取消，取消会推 chat:done；他已不是成员，一条都不该收到
+            must(team("DELETE", f"/spaces/{sid}/members/{acct.user_id}", me), "移出临时号")
+            tap.wait(lambda e: e["type"] == "member:removed" and e["payload"].get("user_id") == acct.user_id, "被移出的通知")
+            late = [e["type"] for e in tap.settle(2.0)[before:] if e["type"].startswith("chat:")]
+            assert not late, f"被移出空间后仍收到这个空间的对话事件: {late}"
+        assert must(team("GET", f"/employees/{emp['id']}", me), "读员工")["archived_at"], "移出成员后他的员工没归档"
