@@ -140,7 +140,7 @@ export const chatApi = {
     teamApi.del(`/team/v1/chats/${id}/draft-restores/${encodeURIComponent(restoreId)}`),
   stop: (runId: string) => teamApi.post<TeamRun>(`/team/v1/runs/${runId}/cancel`),
   /** 重跑失败的一轮（同任务页的「重试」）：同一个员工、同一条消息 */
-  retry: (runId: string) => teamApi.post(`/team/v1/runs/${runId}/retry`),
+  retry: (runId: string, fresh: boolean) => teamApi.post(`/team/v1/runs/${runId}/retry`, { fresh }),
   /** 忽略一条失败回复：返回更新后的对话（列表红点据此熄灭） */
   dismissFailure: (chatId: string, messageId: string) =>
     teamApi.post<TeamChat>(`/team/v1/chats/${chatId}/messages/${encodeURIComponent(messageId)}/dismiss-failure`),

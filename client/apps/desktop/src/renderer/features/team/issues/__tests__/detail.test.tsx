@@ -433,7 +433,7 @@ describe('ExecutionLog', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'retry' }));
     });
-    expect(post).toHaveBeenCalledWith('/team/v1/runs/old/retry');
+    expect(post).toHaveBeenCalledWith('/team/v1/runs/old/retry', { fresh: false });
     expect(onChanged).toHaveBeenCalledTimes(2);
   });
 });
@@ -748,7 +748,7 @@ describe('label activity, run chip and system comments', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /retry/ }));
     });
-    expect(post).toHaveBeenCalledWith('/team/v1/runs/r2/retry');
+    expect(post).toHaveBeenCalledWith('/team/v1/runs/r2/retry', { fresh: false });
   });
 
   it('the compact property strip shows status, priority, the assignee with a running dot, and the latest run', () => {
@@ -783,7 +783,7 @@ describe('label activity, run chip and system comments', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'comment.retryRun' }));
     });
-    expect(post).toHaveBeenCalledWith('/team/v1/runs/r9/retry');
+    expect(post).toHaveBeenCalledWith('/team/v1/runs/r9/retry', { fresh: false });
   });
 
   it('releases the retry button once the request returns, so the failed card does not spin forever', async () => {

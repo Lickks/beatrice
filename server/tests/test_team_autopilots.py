@@ -325,7 +325,7 @@ def test_create_issue_run_settles_from_its_dispatch_task() -> None:
     assert (view["last_run_status"], view["last_run_failure_code"], view["last_run_issue_id"]) == (
         "failed", "agent_error.unknown", third["issue_id"])
     # 重试后这次运行回到「已创建任务」，重试也失败才再判失败
-    e.call("POST", f"/runs/{retry_id}/retry")
+    e.call("POST", f"/runs/{retry_id}/retry", json={"fresh": False})
     reopened = e.runs(ap["id"])[0]
     assert (reopened["status"], reopened["failure_reason"], reopened["retry_run_id"]) == ("issue_created", None, None)
     assert e.call("GET", f"/autopilots/{ap['id']}")["last_run_status"] == "issue_created"
@@ -389,7 +389,7 @@ def test_retry_comes_back_to_run_history_and_list() -> None:
     assert (row["status"], row["active"], row["last_attempt_at"]) == ("failed", False, old)
     assert [a["status"] for a in row["attempts"]] == ["failed"]
 
-    e.call("POST", f"/runs/{first['run_id']}/retry")
+    e.call("POST", f"/runs/{first['run_id']}/retry", json={"fresh": False})
     row = e.runs(ap["id"])[0]
     assert (row["status"], row["active"], len(row["attempts"])) == ("issue_created", True, 2)
     assert row["last_attempt_at"] == row["attempts"][1]["at"] > old

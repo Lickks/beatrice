@@ -5,6 +5,7 @@
   "stopTitle": "이 실행을 중지할까요?",
   "stopDescription": "{{name}} 실행이 즉시 중지됩니다. 팀 스페이스의 모든 멤버가 누가 중지했는지 볼 수 있습니다.",
   "retry": "다시 시도",
+  "retryFresh": "새 세션으로 다시 시도",
   "retryFailed": "실행 재시도에 실패했습니다",
   "stopFailed": "실행 취소에 실패했습니다",
   "transcript": "기록 보기",

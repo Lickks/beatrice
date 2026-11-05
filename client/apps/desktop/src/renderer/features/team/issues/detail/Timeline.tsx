@@ -858,7 +858,7 @@ const CommentCard = memo(function CommentCard({
                       type="button"
                       className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-60"
                       disabled={runAction.pending(retryPath({ id: comment.source_run_id }))}
-                      onClick={() => void runAction.call(retryPath({ id: comment.source_run_id! }))}
+                      onClick={() => void runAction.call(retryPath({ id: comment.source_run_id! }), undefined, { fresh: false })}
                     >
                       {runAction.pending(retryPath({ id: comment.source_run_id })) ? <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" /> : <RotateCcw className="h-3 w-3" />}
                       {t('comment.retryRun')}

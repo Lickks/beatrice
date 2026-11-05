@@ -345,7 +345,7 @@ export function AutopilotDetailPage() {
   const retry = async (r: AutopilotRun) => {
     setRetrying((m) => ({ ...m, [r.id]: { at: new Date().toISOString(), attempts: r.attempts.length } }));
     try {
-      await teamApi.post(`/team/v1/runs/${encodeURIComponent(r.retry_run_id!)}/retry`);
+      await teamApi.post(`/team/v1/runs/${encodeURIComponent(r.retry_run_id!)}/retry`, { fresh: false });
       toast.success(t('detail.retried'));
     } catch (error) {
       setRetrying(({ [r.id]: _, ...rest }) => rest);

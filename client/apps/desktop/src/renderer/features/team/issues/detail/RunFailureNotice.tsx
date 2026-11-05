@@ -68,7 +68,8 @@ type Props = Omit<ComponentPropsWithoutRef<'div'>, 'children'> & {
   extraActions?: ReactNode;
   /** 重试已发出、还没结果：按钮禁用并转圈 */
   retrying?: boolean;
-  onRetry?: () => void;
+  /** 重试：`fresh` 为假接着原会话，为真开全新会话（Multica rerun-task --fresh） */
+  onRetry?: (fresh: boolean) => void;
 };
 
 export function RunFailureNotice({ reason, raw, runId, employee, canManage, message, description, extraActions, retrying, onRetry, ...rest }: Props) {
@@ -135,20 +136,33 @@ export function RunFailureNotice({ reason, raw, runId, employee, canManage, mess
           {onRetry &&
             (needsSettings ? (
               // 重试多半还是同样失败：降成次要文字按钮
-              <button type="button" className="px-1 text-12 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:underline disabled:no-underline disabled:opacity-60" disabled={retrying} onClick={onRetry}>
-                {t('retry')}
-              </button>
+              <>
+                <button type="button" className={RETRY_LINK} disabled={retrying} onClick={() => onRetry(false)}>
+                  {t('retry')}
+                </button>
+                <button type="button" className={RETRY_LINK} disabled={retrying} onClick={() => onRetry(true)}>
+                  {t('retryFresh')}
+                </button>
+              </>
             ) : (
-              <Button size="sm" compact tone="quiet" disabled={retrying} onClick={onRetry}>
-                {retrying ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <RotateCcw size={12} />}
-                {t('retry')}
-              </Button>
+              <>
+                <Button size="sm" compact tone="quiet" disabled={retrying} onClick={() => onRetry(false)}>
+                  {retrying ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <RotateCcw size={12} />}
+                  {t('retry')}
+                </Button>
+                <Button size="sm" compact tone="quiet" disabled={retrying} onClick={() => onRetry(true)}>
+                  {t('retryFresh')}
+                </Button>
+              </>
             ))}
         </>
       }
     />
   );
 }
+
+/** 次要文字按钮（重试多半还是同样失败时用） */
+const RETRY_LINK = 'px-1 text-12 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:underline disabled:no-underline disabled:opacity-60';
 
 /** 「换模型分组」：打开这个员工的设置页签（引擎 / 模型在那里改） */
 function OpenSettingsButton({ employeeId }: { employeeId: string }) {

@@ -488,7 +488,7 @@ describe('AutopilotDetailPage run history', () => {
 
     api.post.mockResolvedValueOnce({ status: 'queued', run_id: 'run10' });
     fireEvent.click(within(row).getByRole('button', { name: /retry/ }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/runs/run9/retry'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/runs/run9/retry', { fresh: false }));
     fireEvent.click(within(row).getByRole('button', { name: 'runs.viewIssue' }));
     expect(navigate).toHaveBeenCalledWith('/team/s1/issues/i1');
   });

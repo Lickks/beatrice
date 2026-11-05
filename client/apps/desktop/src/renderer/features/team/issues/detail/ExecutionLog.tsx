@@ -75,13 +75,13 @@ export function useRunAction(onChanged: () => void) {
   const sent = useRef(new Set<string>());
   const [, rerender] = useState(0);
   const [failures, setFailures] = useState(0);
-  const call = async (path: string, run?: { trigger_comment_id?: string | null }) => {
+  const call = async (path: string, run?: { trigger_comment_id?: string | null }, body?: { fresh: boolean }) => {
     if (sent.current.has(path)) return false;
     sent.current.add(path);
     rerender((n) => n + 1);
     const isRetry = path.endsWith('/retry');
     try {
-      await teamApi.post(path);
+      await (body ? teamApi.post(path, body) : teamApi.post(path));
       if (isRetry) {
         sent.current.delete(path);
         rerender((n) => n + 1);
@@ -121,7 +121,7 @@ export function useRunActions(onChanged: () => void) {
     if (ok) void call(`/team/v1/runs/${run.id}/cancel`);
     return ok;
   };
-  const retry = (run: TeamRun) => void call(retryPath(run), run);
+  const retry = (run: TeamRun, fresh: boolean) => void call(retryPath(run), run, { fresh });
   return { failures, stop, retry, retrying: (run: TeamRun) => pending(retryPath(run)) };
 }
 
@@ -242,7 +242,7 @@ function RunRow({
                     aria-label={t('retry')}
                     className={cn(ICON_BUTTON, 'disabled:opacity-60')}
                     disabled={actions.retrying(run)}
-                    onClick={() => actions.retry(run)}
+                    onClick={() => actions.retry(run, false)}
                   >
                     {actions.retrying(run) ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" /> : <RotateCcw className="h-3.5 w-3.5" />}
                   </button>
@@ -390,7 +390,7 @@ export function FailedRunBanner({ runs, onChanged }: { runs: TeamRun[]; onChange
           </Button>
         }
         retrying={pending(retryPath(run))}
-        onRetry={() => void call(retryPath(run), run)}
+        onRetry={(fresh) => void call(retryPath(run), run, { fresh })}
       />
       <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} onChanged={onChanged} />
     </>
@@ -443,7 +443,7 @@ export function LatestRunChip({ runs, onChanged }: { runs: TeamRun[]; onChanged:
           type="button"
           className="flex shrink-0 items-center gap-0.5 rounded-full px-1 hover:underline disabled:no-underline disabled:opacity-60"
           disabled={pending(retryPath(run))}
-          onClick={() => void call(retryPath(run), run)}
+          onClick={() => void call(retryPath(run), run, { fresh: false })}
         >
           · {t('retry')}
         </button>
@@ -982,18 +982,31 @@ export function RunTranscriptDialog({
               message={failed.label}
               description={failed.hint || undefined}
               actions={
-                <Button
-                  size="sm"
-                  compact
-                  tone="quiet"
-                  disabled={pending(retryPath(view))}
-                  onClick={async () => {
-                    if (await call(retryPath(view), view)) onClose();
-                  }}
-                >
-                  {pending(retryPath(view)) ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <RotateCcw size={12} />}
-                  {t('retry')}
-                </Button>
+                <>
+                  <Button
+                    size="sm"
+                    compact
+                    tone="quiet"
+                    disabled={pending(retryPath(view))}
+                    onClick={async () => {
+                      if (await call(retryPath(view), view, { fresh: false })) onClose();
+                    }}
+                  >
+                    {pending(retryPath(view)) ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <RotateCcw size={12} />}
+                    {t('retry')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    compact
+                    tone="quiet"
+                    disabled={pending(retryPath(view))}
+                    onClick={async () => {
+                      if (await call(retryPath(view), view, { fresh: true })) onClose();
+                    }}
+                  >
+                    {t('retryFresh')}
+                  </Button>
+                </>
               }
             >
               {view.error && (

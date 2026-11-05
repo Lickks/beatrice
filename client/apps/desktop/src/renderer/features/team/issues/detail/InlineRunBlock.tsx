@@ -152,7 +152,7 @@ export function InlineRunBlock({ run, onChanged }: { run: TeamRun; onChanged: ()
           runId={run.id}
           employee={{ id: run.employee_id, name: run.employee_name }}
           retrying={actions.retrying(run)}
-          onRetry={() => actions.retry(run)}
+          onRetry={(fresh) => actions.retry(run, fresh)}
         />
       )}
       <button

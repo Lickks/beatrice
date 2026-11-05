@@ -347,14 +347,38 @@ def test_retry_same_run_twice_returns_the_first_retry_until_it_finishes() -> Non
     first = enqueue(h, x)["run_id"]
     h.client.post(f"/team/v1/runs/{first}/cancel", headers=x.alice["headers"])
     path = f"/team/v1/runs/{first}/retry"
-    one = h.client.post(path, headers=x.alice["headers"]).json()["result"]
-    two = h.client.post(path, headers=x.bob["headers"]).json()["result"]
+    one = h.client.post(path, json={"fresh": False}, headers=x.alice["headers"]).json()["result"]
+    two = h.client.post(path, json={"fresh": False}, headers=x.bob["headers"]).json()["result"]
     assert one["status"] == "queued" and two["run_id"] == one["run_id"] and two["reason"] == "already_retried"
     with h.ctx.session() as s:
         assert s.query(tm.TeamRun).filter(tm.TeamRun.rerun_of_run_id == first).count() == 1
         s.get(tm.TeamRun, one["run_id"]).status = "failed"  # 这次重试也失败了：可以再重试一次
-    three = h.client.post(path, headers=x.alice["headers"]).json()["result"]
+    three = h.client.post(path, json={"fresh": False}, headers=x.alice["headers"]).json()["result"]
     assert three["run_id"] != one["run_id"] and three["status"] == "queued"
+
+
+def test_retry_fresh_flag_and_fresh_retry_drops_the_session() -> None:
+    """Multica #9592：重试可带 fresh（默认 false）。为假时照常续接原会话和工作目录；为真时这次不续接、也不用原目录，
+    并仍记在原运行的重试链上。"""
+    h = TeamHarness()
+    x = setup(h)
+    first = enqueue(h, x)["run_id"]
+    poll(h)
+    node(h, f"runs/{first}/start", {"work_dir": "/w"})
+    node(h, f"runs/{first}/fail", {"failure_reason": "agent_error.unknown", "error": "boom", "session_id": "sdk-1"})
+    path = f"/team/v1/runs/{first}/retry"
+    assert h.client.post(path, json={"fresh": "yes"}, headers=x.alice["headers"]).status_code == 400
+    kept = h.client.post(path, json={"fresh": False}, headers=x.alice["headers"]).json()["result"]
+    cmd = poll(h)[0]["run"]
+    assert cmd["run_id"] == kept["run_id"] and cmd["resume"] == {"session_id": "sdk-1", "work_dir": "/w"}
+    node(h, f"runs/{kept['run_id']}/start", {"work_dir": "/w"})
+    node(h, f"runs/{kept['run_id']}/fail", {"failure_reason": "agent_error.unknown", "error": "boom", "session_id": "sdk-2"})
+    fresh = h.client.post(f"/team/v1/runs/{kept['run_id']}/retry", json={"fresh": True},
+                          headers=x.alice["headers"]).json()["result"]
+    cmd = poll(h)[0]["run"]
+    assert cmd["run_id"] == fresh["run_id"] and cmd["resume"] is None
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, fresh["run_id"]).rerun_of_run_id == kept["run_id"]
 
 
 def switch_engine(h: TeamHarness, x: SimpleNamespace, engine: str) -> None:
@@ -407,7 +431,7 @@ def test_retrying_a_failed_run_does_not_resume_another_engines_session() -> None
     node(h, f"runs/{first}/start", {"work_dir": "/w"})
     node(h, f"runs/{first}/fail", {"failure_reason": "agent_error.unknown", "error": "boom", "session_id": "sdk-claude"})
     switch_engine(h, x, "codex")
-    again = h.client.post(f"/team/v1/runs/{first}/retry", headers=x.alice["headers"]).json()["result"]
+    again = h.client.post(f"/team/v1/runs/{first}/retry", json={"fresh": False}, headers=x.alice["headers"]).json()["result"]
     cmd = poll(h)[0]["run"]
     assert cmd["run_id"] == again["run_id"] and cmd["engine"] == "codex"
     assert cmd["resume"] == {"session_id": None, "work_dir": "/w"}
@@ -524,7 +548,7 @@ def test_manual_retry_keeps_goal_and_delegation_links() -> None:
         run = s.get(tm.TeamRun, first)
         run.goal_id, run.delegated_from_run_id, run.handoff_source_run_id = "tgl_1", "trn_src", "trn_hand"
         run.status = "failed"
-    got = h.client.post(f"/team/v1/runs/{first}/retry", headers=x.alice["headers"]).json()["result"]
+    got = h.client.post(f"/team/v1/runs/{first}/retry", json={"fresh": False}, headers=x.alice["headers"]).json()["result"]
     with h.ctx.session() as s:
         retry = s.get(tm.TeamRun, got["run_id"])
         assert (retry.goal_id, retry.delegated_from_run_id, retry.handoff_source_run_id) == ("tgl_1", "trn_src", "trn_hand")

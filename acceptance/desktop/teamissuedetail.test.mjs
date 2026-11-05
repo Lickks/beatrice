@@ -1,7 +1,7 @@
 // Team · 任务详情（桌面）：D-272 运行失败上浮（标题下红条只写中文原因、执行日志展开、执行记录只一个错误块、失败运行不算产物）；
 // D-273 执行记录弹窗（状态胶囊、事件数、团队工具人话、只看工具）；D-274 长标题 / 多标签 / 长评论 / 评论框吸底；D-1807 数字员工评论头部的运行日志入口；
 // D-275 @ 紧跟中文标点也弹候选、空 @ 列出最近看过的任务；D-294 标签增删记进动态；D-295 运行报错评论标成「运行报错」可重试；
-// D-1547 现建标签回车就建、连按只建一个；D-397 同样的运行报错只留一条、标 ×N，原文收在「查看日志」里。
+// D-1547 现建标签回车就建、连按只建一个；D-397 同样的运行报错只留一条、标 ×N，原文收在「查看日志」里；D-2050 失败卡片的全新会话重试。
 // 团队空间、数字员工、项目、任务、评论经控制面对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -426,6 +426,24 @@ test(acc.case('D-397', '同一个运行报错重试几次只留一条、标 ×N�
   assert.ok(!(await card.innerText()).includes(firstLine), '没点「查看日志」就露出了报错原文');
   await press(card.getByRole('button', { name: '查看日志', exact: true }));
   await card.getByText(firstLine, { exact: false }).first().waitFor();
+});
+
+test(acc.case('D-2050', '运行失败卡片的「重试」旁边有「全新会话重试」，点它起的新运行挂在原运行的重试链上'), weekly, async () => {
+  const space = await createSpace();
+  const emp = await createEmployee(space);
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  await api('POST', `/team/v1/projects/${project.id}/resources`, {
+    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
+  });
+  const issue = await createIssue(space, { status: 'todo', project_id: project.id, assignee_type: 'employee', assignee_id: emp.id });
+  const run = await finishedRun(issue);
+  assert.equal(run.status, 'failed', `仓库拉不下来，运行却是 ${run.status}`);
+  await openIssue(space, issue);
+  const card = page.locator(`[data-failed-run="${run.id}"]`);
+  await card.waitFor();
+  await card.getByRole('button', { name: '重试', exact: true }).waitFor();
+  await press(card.getByRole('button', { name: '全新会话重试', exact: true }));
+  await until(async () => (await runsOf(issue)).find((r) => r.rerun_of_run_id === run.id), '点了全新会话重试没有新运行', 60_000);
 });
 
 test(acc.case('D-1807', '数字员工的评论头部有运行日志按钮，点开是这次运行的执行记录'), weekly, async () => {

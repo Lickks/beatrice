@@ -5,6 +5,7 @@
   "stopTitle": "この実行を停止しますか？",
   "stopDescription": "{{name}} はすぐに停止します。誰が停止したかはチームスペースの全員に表示されます。",
   "retry": "再試行",
+  "retryFresh": "新しいセッションで再試行",
   "retryFailed": "実行の再試行に失敗しました",
   "stopFailed": "実行のキャンセルに失敗しました",
   "transcript": "ログを表示",

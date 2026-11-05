@@ -188,6 +188,49 @@ def test_project_without_resources_and_custom_status_catalog_and_leader() -> Non
 # ---------------------------------------------------------------------------
 
 
+def test_sub_issue_runs_point_at_their_parent_every_turn() -> None:
+    """Multica #9844（MUL-8441）：子任务每一轮都带 [Parent issue]；续接会话只留一句但仍写出读取命令；聊天不带；
+    父任务读不到就只丢掉这一段。拆分规则在 brief 的 Sub-issue Creation 段，读父任务是第 1 步的一部分。"""
+    h = TeamHarness()
+    x = setup(h)
+    with h.ctx.session() as s:
+        s.add(tm.TeamIssue(id="tpar", space_id="tsp", number=9, title="Parent work", status="in_progress",
+                           priority="high", creator_type="member", creator_id=x.alice["id"], properties_json={},
+                           last_activity_at=iso(), created_at=iso(), updated_at=iso()))
+        s.get(tm.TeamIssue, "tis").parent_id = "tpar"
+    run = add_run(h, x)
+    built = build(h, x, run)
+    assert '[Parent issue]\nThis issue is a sub-issue of S-9 "Parent work" (status: in_progress).' in built["prompt"]
+    assert "The discussion that produced this sub-issue" in built["prompt"]
+    assert '`call_tool(name="issue_get", args={"issue_id": "tpar"})`' in built["prompt"]
+    assert '`call_tool(name="issue_children", args={"issue_id": "tpar"})`' in built["prompt"]
+    assert "Default to one issue, one PR. Split only when each piece can be merged and verified on its own" in built["brief"]
+    assert "When the per-turn user message carries a `[Parent issue]` block" in built["brief"]
+    resumed = build(h, x, run, {"session_id": "s1", "work_dir": "/w"})["prompt"]
+    assert "[Parent issue]" in resumed and "If you have not read the parent in this session" in resumed
+    assert "The discussion that produced this sub-issue" not in resumed
+    chat = build(h, x, add_run(h, x, kind="chat", issue_id="tis", chat_id="tch", trigger_source="chat"))["prompt"]
+    assert "[Parent issue]" not in chat
+    with h.ctx.session() as s:
+        s.get(tm.TeamIssue, "tis").parent_id = "tgone"  # 父任务读不到：只丢掉这一段，运行照常
+    gone = build(h, x, run)["prompt"]
+    assert "[Parent issue]" not in gone and "## Session Continuity Notice" not in gone
+    with h.ctx.session() as s:
+        s.get(tm.TeamIssue, "tis").parent_id = None
+    assert "[Parent issue]" not in build(h, x, run)["prompt"]
+
+
+def test_fresh_retry_does_not_claim_its_session_was_lost() -> None:
+    """Multica #9592：用户选「全新会话」重试是自己断开续接，不该说「会话没能恢复」；没选的重试还是照说。"""
+    h = TeamHarness()
+    x = setup(h)
+    failed = add_run(h, x, status="failed", started_at=T0, completed_at=T1)
+    fresh = build(h, x, add_run(h, x, rerun_of_run_id=failed, force_fresh_session=True))["prompt"]
+    assert "## Session Continuity Notice" not in fresh
+    kept = build(h, x, add_run(h, x, rerun_of_run_id=failed))["prompt"]
+    assert "## Session Continuity Notice" in kept
+
+
 def test_assignment_prompt() -> None:
     h = TeamHarness()
     x = setup(h)

@@ -418,10 +418,10 @@ export function ChatWindow({
   };
 
   const retry = useCallback(
-    async (runId: string) => {
+    async (runId: string, fresh: boolean) => {
       setError(null);
         try {
-        await chatApi.retry(runId);
+        await chatApi.retry(runId, fresh);
         loadPending();
       } catch (e) {
         setError(decodeTeamError(e).message);
@@ -580,7 +580,7 @@ export function ChatWindow({
     },
     renderFailure: (clientId) => {
       const metadata = metadataById.get(clientId);
-      return metadata ? <RunFailureNotice message={`${t('failure.generic')} · ${failure(metadata.failure_reason, metadata.content).label}`} reason={metadata.failure_reason} raw={metadata.content} runId={metadata.run_id} employee={{ id: empId ?? '', name }} canManage={Boolean(employee?.can_manage)} extraActions={<button type="button" className="px-1 text-12 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:underline" onClick={() => void dismissFailure(metadata.id)}>{t('failure.dismiss')}</button>} onRetry={metadata === lastMessage && canRetryLast && metadata.run_id ? () => void retry(metadata.run_id!) : undefined} /> : null;
+      return metadata ? <RunFailureNotice message={`${t('failure.generic')} · ${failure(metadata.failure_reason, metadata.content).label}`} reason={metadata.failure_reason} raw={metadata.content} runId={metadata.run_id} employee={{ id: empId ?? '', name }} canManage={Boolean(employee?.can_manage)} extraActions={<button type="button" className="px-1 text-12 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:underline" onClick={() => void dismissFailure(metadata.id)}>{t('failure.dismiss')}</button>} onRetry={metadata === lastMessage && canRetryLast && metadata.run_id ? (fresh) => void retry(metadata.run_id!, fresh) : undefined} /> : null;
     },
     turnChangeSets,
     turnChangeActions: {

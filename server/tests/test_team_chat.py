@@ -233,7 +233,7 @@ def test_failure_reply_only_after_retries_are_exhausted() -> None:
     assert msgs[-1]["content"] == "slow again"
 
     # 失败卡片上的「重试」：重跑这一轮，回复接在后面
-    rerun = api(h, "POST", f"/v1/runs/{retry}/retry", x.alice)["run_id"]
+    rerun = api(h, "POST", f"/v1/runs/{retry}/retry", x.alice, {"fresh": False})["run_id"]
     assert api(h, "GET", f"/v1/chats/{chat['id']}/pending", x.alice)["run_id"] == rerun
     poll(h)
     node(h, f"runs/{rerun}/start", {})

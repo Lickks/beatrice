@@ -110,7 +110,14 @@ describe('Timeline inline run block', () => {
     const runs = [makeRun({ id: 'rf', status: 'failed', trigger_comment_id: 'root', failure_reason: 'agent_error', error: 'boom' })];
     render(<Timeline issue={ISSUE} entries={entries} runs={runs} supplements={{}} onChanged={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: 'retry' }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith('/team/v1/runs/rf/retry'));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/team/v1/runs/rf/retry', { fresh: false }));
+  });
+
+  it('offers a retry in a new session next to the plain retry, and sends fresh only for that one', async () => {
+    const runs = [makeRun({ id: 'rf', status: 'failed', trigger_comment_id: 'root', failure_reason: 'agent_error', error: 'boom' })];
+    render(<Timeline issue={ISSUE} entries={entries} runs={runs} supplements={{}} onChanged={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'retryFresh' }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/team/v1/runs/rf/retry', { fresh: true }));
   });
 
   it('locks the retry button as soon as it is clicked and releases it only if the call fails', async () => {

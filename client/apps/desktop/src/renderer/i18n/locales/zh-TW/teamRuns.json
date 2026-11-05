@@ -5,6 +5,7 @@
   "stopTitle": "停止這次運行？",
   "stopDescription": "{{name}} 會立即停下，團隊空間裡所有人都能看到是誰停止的。",
   "retry": "重試",
+  "retryFresh": "全新會話重試",
   "retryFailed": "重試運行失敗",
   "stopFailed": "取消運行失敗",
   "transcript": "查看記錄",

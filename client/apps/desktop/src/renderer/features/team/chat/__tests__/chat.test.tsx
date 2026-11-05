@@ -1213,7 +1213,7 @@ describe('ChatPage', () => {
     expect(await within(reply).findByText('steps.details')).toBeTruthy(); // 跑完了才有「查看详情」
     expect(reply.textContent).not.toContain('upstream overloaded'); // 展开区只列步骤，报错不重复
     fireEvent.click(within(card).getByRole('button', { name: 'retry' }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/runs/r1/retry'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/runs/r1/retry', { fresh: false }));
   });
 
   it('a failed turn card has a dismiss action: it posts to dismiss-failure and the card goes away', async () => {
