@@ -452,9 +452,7 @@
   },
   "deliverables": {
     "title": "Outputs",
-    "version": "v{{n}}",
-    "copyBranch": "Click to copy the branch name",
-    "branchCopied": "Branch name copied"
+    "version": "v{{n}}"
   },
   "sourceContext": {
     "createAction": "Create sub-issue from comment",

@@ -141,7 +141,8 @@ describe('createIssueDetailSync', () => {
     sync.handle(ev('run:completed', run('r1', { status: 'completed' })));
     expect(qc.getQueryData<TeamRun[]>(issueDetailKeys.runs('i1'))?.[0].status).toBe('completed');
     vi.advanceTimersByTime(100);
-    expect(invalidated()).toEqual(expect.arrayContaining([JSON.stringify(runDetailKey('r1')), JSON.stringify(issueDetailKeys.deliverables('i1'))]));
+    expect(invalidated()).toContain(JSON.stringify(runDetailKey('r1')));
+    expect(invalidated()).not.toContain(JSON.stringify(issueDetailKeys.deliverables('i1')));
   });
 
   it('puts a supplement receipt onto the cached run of any issue', () => {

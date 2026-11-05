@@ -448,9 +448,7 @@
   },
   "deliverables": {
     "title": "产物",
-    "version": "第 {{n}} 版",
-    "copyBranch": "點擊複製分支名",
-    "branchCopied": "已複製分支名"
+    "version": "第 {{n}} 版"
   },
   "sourceContext": {
     "createAction": "從這條評論建立子任務",

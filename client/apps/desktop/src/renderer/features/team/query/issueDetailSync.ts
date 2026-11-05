@@ -149,7 +149,7 @@ export function createIssueDetailSync(qc: QueryClient): IssueDetailSync {
       if (next !== cached) qc.setQueryData<TimelineEntry[]>(key, next);
       void qc.invalidateQueries({ queryKey: key, refetchType: 'none' });
     } else soon(key);
-    // 评论 / 运行变了，产物跟着变
+    // 评论变了，产物跟着变
     if (type.startsWith('comment:')) soon(issueDetailKeys.deliverables(id));
   };
 
@@ -158,7 +158,6 @@ export function createIssueDetailSync(qc: QueryClient): IssueDetailSync {
     if (run.id) soon(runDetailKey(run.id));
     const issueId = run.issue_id;
     if (!issueId) return;
-    soon(issueDetailKeys.deliverables(issueId));
     const key = issueDetailKeys.runs(issueId);
     const cached = qc.getQueryData<TeamRun[]>(key);
     if (cached && run.id && run.status && qc.isFetching({ queryKey: key }) === 0) qc.setQueryData<TeamRun[]>(key, upsertRun(cached, run));

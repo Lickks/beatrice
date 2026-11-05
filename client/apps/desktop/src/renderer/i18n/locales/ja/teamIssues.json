@@ -448,9 +448,7 @@
   },
   "deliverables": {
     "title": "成果物",
-    "version": "第{{n}}版",
-    "copyBranch": "クリックしてブランチ名をコピー",
-    "branchCopied": "ブランチ名をコピーしました"
+    "version": "第{{n}}版"
   },
   "sourceContext": {
     "createAction": "このコメントからサブ Issue を作成",

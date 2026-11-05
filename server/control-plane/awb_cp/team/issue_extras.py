@@ -1,7 +1,7 @@
 """任务重复关系、交付物、全局搜索、当前用户。
 
 - ``GET    /team/v1/issues/{id}/duplicates``             → ``{duplicate_of, duplicates}``（照 Multica ListIssueDuplicates）
-- ``GET    /team/v1/issues/{id}/deliverables``           → ``{files:[{key, latest, versions}], branches:[...]}``
+- ``GET    /team/v1/issues/{id}/deliverables``           → ``{files:[{key, latest, versions}]}``
 - ``GET    /team/v1/spaces/{id}/search?q=&limit=``       → ``{issues, projects}``（见 :func:`search`）
 - ``GET    /team/v1/spaces/{id}/search/catalog``         → ``{issues}``（命令面板本地秒出用的任务目录，见 :func:`search_catalog`）
 - ``GET    /team/v1/me``                                 → ``{id, username, display_name, profile_description, timezone, onboarded_at, solo_team_tools, solo_quota_auto_resume, team_quota_auto_retry}``
@@ -53,7 +53,7 @@ def duplicates(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
 
 def deliverables(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
     """照 Multica collectDeliverableFiles：评论（type=comment、没删）里上传的文件，同名同类型算同一文件的多个版本，
-    按最新版本倒序。另加本任务运行推出的分支（每个分支取最近一次运行）。"""
+    按最新版本倒序。运行分支不算产物（Multica 只在运行详情里显示）。"""
     rows = session.scalars(
         select(tm.TeamAttachment).join(tm.TeamComment, tm.TeamComment.id == tm.TeamAttachment.comment_id)
         .where(tm.TeamAttachment.issue_id == issue.id, tm.TeamComment.type == "comment",
@@ -64,17 +64,7 @@ def deliverables(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
         groups[f"{a.content_type.split(';')[0].strip().lower()}\u0000{a.filename.strip()}"].append(attachment_view(a))
     files = sorted(({"key": k, "versions": v, "latest": v[-1]} for k, v in groups.items()),
                    key=lambda f: f["latest"]["created_at"], reverse=True)
-    branches: dict[str, dict[str, Any]] = {}
-    for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue.id,
-                                                        tm.TeamRun.branch_name.is_not(None),
-                                                        tm.TeamRun.branch_name != "")
-                               .order_by(tm.TeamRun.created_at.desc())):
-        if run.branch_name not in branches:
-            emp = session.get(tm.TeamEmployee, run.employee_id)
-            branches[run.branch_name] = {"branch_name": run.branch_name, "run_id": run.id, "status": run.status,
-                                         "employee_id": run.employee_id, "employee_name": emp.name if emp else "",
-                                         "at": run.completed_at or run.started_at or run.created_at}
-    return {"files": files, "branches": list(branches.values())}
+    return {"files": files}
 
 
 # ---------------------------------------------------------------------------

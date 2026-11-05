@@ -75,8 +75,7 @@ export const issueDeliverablesOptions = (issueId: string) =>
     queryKey: issueDetailKeys.deliverables(issueId),
     queryFn: async (): Promise<Deliverables> => {
       const d = await teamApi.get<Deliverables>(`${issuePath(issueId)}/deliverables`);
-      // 失败 / 停止的运行没交付出东西，它占的分支名不算产物
-      return { files: d?.files ?? [], branches: (d?.branches ?? []).filter((b) => b.status !== 'failed' && b.status !== 'cancelled') };
+      return { files: d?.files ?? [] };
     },
     enabled: !!issueId,
   });

@@ -448,9 +448,7 @@
   },
   "deliverables": {
     "title": "产物",
-    "version": "第 {{n}} 版",
-    "copyBranch": "点击复制分支名",
-    "branchCopied": "已复制分支名"
+    "version": "第 {{n}} 版"
   },
   "sourceContext": {
     "createAction": "从这条评论创建子任务",

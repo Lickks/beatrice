@@ -448,9 +448,7 @@
   },
   "deliverables": {
     "title": "산출물",
-    "version": "v{{n}}",
-    "copyBranch": "클릭하여 브랜치 이름 복사",
-    "branchCopied": "브랜치 이름을 복사했습니다"
+    "version": "v{{n}}"
   },
   "sourceContext": {
     "createAction": "이 댓글로 하위 작업 만들기",

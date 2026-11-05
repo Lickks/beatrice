@@ -166,7 +166,7 @@ def test_issue_status_tool_duplicate_of() -> None:
     assert r.json()["result"]["duplicate_of"]["id"] == orig["id"]
 
 
-def test_deliverables_files_versions_and_branches() -> None:
+def test_deliverables_are_comment_files_only() -> None:
     e = Env()
     emp = e.employee()
     issue = e.issue()
@@ -189,8 +189,7 @@ def test_deliverables_files_versions_and_branches() -> None:
     got = e.ok("GET", f"/issues/{issue['id']}/deliverables")
     assert [f["latest"]["filename"] for f in got["files"]] == ["report.md", "log.txt"]
     assert [v["blob_id"] for v in got["files"][0]["versions"]] == [v1, v2]
-    assert got["branches"] == [{"branch_name": "agent/eve/ACM-1", "run_id": "trun_1", "status": "completed",
-                                "employee_id": emp, "employee_name": "Eve", "at": "2026-01-02T00:00:00Z"}]
+    assert set(got) == {"files"}  # 照 Multica：运行分支不算产物
     assert e.req("GET", f"/issues/{issue['id']}/deliverables", e.carol).status_code == 404
 
 

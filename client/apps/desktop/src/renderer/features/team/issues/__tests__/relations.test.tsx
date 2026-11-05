@@ -100,17 +100,16 @@ describe('MarkDuplicateDialog', () => {
 
 describe('DeliverablesSection', () => {
   it('renders nothing when there are no deliverables', async () => {
-    api.get.mockResolvedValue({ files: [], branches: [] });
+    api.get.mockResolvedValue({ files: [] });
     const { container } = wrap(<DeliverablesSection issueId="i1" />);
     await waitFor(() => expect(api.get).toHaveBeenCalled());
     expect(container.querySelector('section')).toBeNull();
   });
 
-  it('lists the latest version of each file and the run branches', async () => {
+  it('lists the latest version of each file', async () => {
     const att = (id: string, name: string) => ({ id, blob_id: `b-${id}`, filename: name, size_bytes: 2048, content_type: 'text/plain', created_at: '' });
     api.get.mockResolvedValue({
       files: [{ key: 'k1', latest: att('a2', 'report.md'), versions: [att('a1', 'report.md'), att('a2', 'report.md')] }],
-      branches: [{ branch_name: 'agent/eve/ACM-1', run_id: 'r1', status: 'completed', employee_id: 'e1', employee_name: 'Eve', at: '' }],
     });
     api.openBlob.mockResolvedValue(undefined);
     api.readBlob.mockResolvedValue(new TextEncoder().encode('# acc'));
@@ -123,13 +122,11 @@ describe('DeliverablesSection', () => {
     expect(api.openBlob).toHaveBeenCalledWith('b-a2', 'report.md');
     fireEvent.click(screen.getByRole('button', { name: 'action.close' }));
     expect(screen.getByText('deliverables.version|2')).toBeTruthy();
-    expect(screen.getByText('agent/eve/ACM-1')).toBeTruthy();
-    expect(screen.getByText('Eve')).toBeTruthy();
   });
 
   it('folds from its header', async () => {
     const att = { id: 'a1', blob_id: 'b-a1', filename: 'a.zip', size_bytes: 10, content_type: 'application/zip', created_at: '' };
-    api.get.mockResolvedValue({ files: [{ key: 'k', latest: att, versions: [att] }], branches: [] });
+    api.get.mockResolvedValue({ files: [{ key: 'k', latest: att, versions: [att] }] });
     wrap(<DeliverablesSection issueId="i1" />);
     expect(await screen.findByText('a.zip')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /deliverables.title/ }));

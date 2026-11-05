@@ -61,7 +61,9 @@ def test_search_me_and_deliverables(me: Node, tmp_account) -> None:
         v1, v2 = upload(b"v1"), upload(b"v2")
         comment(me, live["id"], content="acc v1", attachment_ids=[v1])
         comment(me, live["id"], content="acc v2", attachment_ids=[v2])
-        files = must(team("GET", f"/issues/{live['id']}/deliverables", me))["files"]
+        got = must(team("GET", f"/issues/{live['id']}/deliverables", me))
+        assert set(got) == {"files"}
+        files = got["files"]
         assert len(files) == 1 and files[0]["latest"]["blob_id"] == v2
         assert [v["blob_id"] for v in files[0]["versions"]] == [v1, v2]
 
