@@ -1,7 +1,7 @@
 // Team · 工作流与自定义状态：D-226 设置里新建状态、从模板建工作流；D-227 编辑器设交接、去掉在用的列时映射任务；
 // D-900 项目看板列头改交接、只用于本项目；D-901 完整流程面板与任务详情的流程卡；D-902 新建任务「创建后交给 X」。
 // D-2054 成员用模板建工作流、空间里缺模板要的状态：提示写出缺哪个、保存不可点；管理员补上后可以保存（照 Multica #9388）。
-// D-2081 编辑器里新建状态后不用先保存就能设交接（照 Multica #9385）；D-2085 流程卡「管理工作流…」（照 Multica #9352）。
+// D-2081 编辑器里新建状态后不用先保存就能设交接（照 Multica #9385）；D-2085 流程卡「管理工作流…」（照 Multica #9352）；D-2088 交接去向的文案（照 Multica #9414）。
 // 团队空间、项目、任务经控制面对外接口准备，团队空间收尾经接口删掉（连同其中的工作流、状态、任务）。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -185,6 +185,21 @@ test(acc.case('D-2081', '工作流编辑器里新建状态：加完直接选中�
   assert.equal(saved.steps.find((x) => x.status_key === created.key)?.handler.type, 'project_lead', '新状态的交接没跟着保存');
   // 保存后仍选中这一列（不跳回「待办」）
   await page.getByRole('heading', { name, exact: true }).waitFor();
+});
+
+test(acc.case('D-2088', '工作流编辑器给一列选「交给数字员工」→ 去向写「完成后进入」「打回时退回到」，下面一行说明两项都写进说明、受阻用「受阻」不用退回'), async () => {
+  const token = await login();
+  const space = await createSpace(token);
+  const flow = await api('POST', `/team/v1/spaces/${space.id}/workflows`, {
+    token, body: { name: accName('flow'), steps: [{ status_key: 'in_progress' }, { status_key: 'in_review' }] },
+  });
+  await openWorkflows(space, `&workflow=${flow.id}`);
+  await press(page.getByRole('button', { name: /^进行中/ }));
+  await press(page.getByRole('radio', { name: /交给数字员工/ }));
+  await page.getByText('完成后进入', { exact: true }).waitFor();
+  await page.getByText('打回时退回到', { exact: true }).waitFor();
+  assert.equal(await page.getByText('需要修改时退回', { exact: true }).count(), 0, '还是旧的「需要修改时退回」');
+  await page.getByText(/两项都会写进处理人收到的说明里.*受阻用「受阻」/).waitFor();
 });
 
 test(acc.case('D-900', '项目看板列头「交给…」：改共用工作流的一列时问用在哪，选只用于本项目 → 复制一份给本项目'), async () => {

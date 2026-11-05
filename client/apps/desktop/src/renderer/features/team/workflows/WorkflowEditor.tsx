@@ -1,7 +1,7 @@
 /**
  * 工作流编辑器（照 Multica workflow-editor-page + handoff-form）：名称、描述；左边步骤列表——todo、done、cancelled
  * 固定，backlog、blocked 可关，中间列拖拽排序、可加库里的状态或新建状态（保存时建）；右边选中列的交接：
- * 不交接 / 交给数字员工（步骤说明、完成后进入、需要修改时退回、预览说明）/ 交给成员（含项目负责人）。
+ * 不交接 / 交给数字员工（步骤说明、完成后进入、打回时退回到、预览说明）/ 交给成员（含项目负责人）。
  * 保存时去掉了在用的状态，服务端给出映射计划，弹映射对话框。
  */
 import {
@@ -626,7 +626,7 @@ function StepDetail({
 }
 
 /**
- * 一列的交接（照 Multica HandoffFields）：不交接 / 交给数字员工（步骤说明、完成后进入、需要修改时退回、预览说明）/
+ * 一列的交接（照 Multica HandoffFields）：不交接 / 交给数字员工（步骤说明、完成后进入、打回时退回到、预览说明）/
  * 交给成员（含项目负责人）。编辑器右栏、看板列头、完整流程面板共用；保存归调用方。
  */
 export function HandoffFields({
@@ -721,6 +721,7 @@ export function HandoffFields({
               );
             })}
           </div>
+          <p className="text-12 text-muted-foreground">{t('handoff.nextHint')}</p>
           {onPreview && (
             <p className="text-12 text-muted-foreground">
               <button type="button" onClick={onPreview} className="underline-offset-2 hover:underline">
