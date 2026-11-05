@@ -1,5 +1,5 @@
 // Team · 任务页的运行显示（桌面）：D-1220 评论串末尾的实时运行块（没有触发评论的运行）；D-1221 被评论叫起来的运行块落在那一串里；
-// D-1222 头部「N 个数字员工工作中」徽标；D-1223 执行日志标题的运行合计和「运行记录」弹窗；D-2079 平台发的系统回复不标「运行报错」。
+// D-1222 头部「N 个数字员工工作中」徽标；D-1223 执行日志标题的运行合计和「运行记录」弹窗；D-2079 平台发的系统回复不标「运行报错」；D-2082 点头部徽标跳到运行块。
 // 团队空间、数字员工、任务、评论经控制面对外接口准备，运行要跑得够久才能看到进行中的样子，收尾停掉运行并删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -217,4 +217,31 @@ test(acc.case('D-2079', '成员 @ 一个不存在的数字员工，评论下的�
   const card = page.locator('[data-comment-header]').filter({ has: page.getByText('系统', { exact: true }) });
   assert.equal(await card.locator('[data-system-comment]').count(), 0, '平台提示被标成了运行报错');
   assert.equal(await body.getByRole('button', { name: '查看日志', exact: true }).count(), 0);
+});
+
+test(acc.case('D-2082', '任务评论很多、运行块在视野外时，点头部「<名字> 在工作」→ 时间线滚到这次运行的块，块进入视野'), weekly, async () => {
+  const space = await createSpace();
+  const emp = await createEmployee(space, '按任务描述做。');
+  const issue = await createIssue(space, { status: 'backlog', assignee_type: 'employee', assignee_id: emp.id, description: SLEEP });
+  try {
+    const filler = Array.from({ length: 12 }, (_, n) => `第 ${n + 1} 段：${'很长的一段讨论内容，'.repeat(20)}`).join('\n\n');
+    for (let n = 0; n < 15; n += 1) await api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content: `${n}\n\n${filler}` } });
+    await openIssue(space, issue);
+    await api('PATCH', `/team/v1/issues/${issue.id}`, { body: { status: 'todo' } });
+    const chip = page.getByTestId('agent-activity-chip');
+    await chip.waitFor({ timeout: 120_000 });
+    const run = await until(async () => (await runsOf(issue)).find((r) => ['queued', 'dispatched', 'running'].includes(r.status)), '没有进行中的运行');
+    const block = page.locator(`[data-inline-run="${run.id}"]`);
+    const inView = async () => {
+      const box = await block.boundingBox().catch(() => null);
+      const height = page.viewportSize()?.height ?? (await page.evaluate(() => window.innerHeight));
+      return Boolean(box && box.y >= 0 && box.y + Math.min(box.height, 40) <= height);
+    };
+    await page.getByRole('textbox', { name: '标题', exact: true }).scrollIntoViewIfNeeded();
+    assert.equal(await inView(), false, '运行块一开始就在视野里，用例没造出要跳的场景');
+    await press(chip);
+    await until(inView, '点了头部徽标，运行块没有进入视野', 10_000);
+  } finally {
+    await stopRuns(issue);
+  }
 });

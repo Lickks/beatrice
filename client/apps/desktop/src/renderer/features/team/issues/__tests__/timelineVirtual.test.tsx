@@ -91,7 +91,7 @@ describe('Timeline render modes', () => {
 describe('timelineNav', () => {
   it('routes a minimap jump to the Timeline registered for that issue, and drops it on cleanup', () => {
     const jump = vi.fn();
-    const off = registerTimelineNav('i1', jump);
+    const off = registerTimelineNav('i1', { comment: jump, run: () => false });
     jumpToTimelineComment('i1', 'c');
     jumpToTimelineComment('other', 'c');
     expect(jump).toHaveBeenCalledTimes(1);

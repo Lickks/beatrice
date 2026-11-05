@@ -640,7 +640,8 @@
     "queuedMany": "{{count}} 人のデジタル社員が待機中",
     "running": "作業中",
     "queued": "待機中",
-    "open": "実行ログを開く"
+    "open": "この実行へ移動",
+    "jump": "{{name}} の実行へ移動"
   },
   "emoji": {
     "more": "その他の絵文字…",

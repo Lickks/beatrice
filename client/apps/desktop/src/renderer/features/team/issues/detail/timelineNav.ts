@@ -1,14 +1,39 @@
 /**
- * 时间线虚拟化后，小地图要跳的评论可能没挂在 DOM 里：Timeline 挂上时按任务登记一个「跳到这条评论」，
- * 小地图在 DOM 里找不到锚点时调它（照 Multica：按索引 scrollToIndex，让 Virtuoso 把那一段画出来）。
+ * 时间线虚拟化后，要跳的评论 / 运行块可能没挂在 DOM 里：Timeline 挂上时按任务登记跳转，
+ * 小地图、头部「N 个数字员工工作中」在 DOM 里找不到锚点时调它（照 Multica：按索引 scrollToIndex，让 Virtuoso 把那一段画出来）。
  */
-const navs = new Map<string, (commentId: string) => void>();
+interface TimelineNav {
+  comment: (commentId: string) => void;
+  /** 跳到这次运行在时间线里的运行块；时间线里没有它（已成功结束的运行不出块）时回 false */
+  run: (runId: string) => boolean;
+}
 
-export function registerTimelineNav(issueId: string, jump: (commentId: string) => void): () => void {
-  navs.set(issueId, jump);
+const navs = new Map<string, TimelineNav>();
+
+export function registerTimelineNav(issueId: string, nav: TimelineNav): () => void {
+  navs.set(issueId, nav);
   return () => {
-    if (navs.get(issueId) === jump) navs.delete(issueId);
+    if (navs.get(issueId) === nav) navs.delete(issueId);
   };
 }
 
-export const jumpToTimelineComment = (issueId: string, commentId: string) => navs.get(issueId)?.(commentId);
+export const jumpToTimelineComment = (issueId: string, commentId: string) => navs.get(issueId)?.comment(commentId);
+
+export const jumpToTimelineRun = (issueId: string, runId: string): boolean => navs.get(issueId)?.run(runId) ?? false;
+
+/** 落到一个运行块：滚到视口中间，描边闪一下（照 Multica jumpToRun 的高亮） */
+export function landOnRun(el: HTMLElement): void {
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  el.animate?.([{ boxShadow: '0 0 0 2px var(--accent-cta-bg)' }, { boxShadow: '0 0 0 2px transparent' }],
+    { duration: 1600, easing: 'ease-out' });
+}
+
+/** 头部「N 个数字员工工作中」点到某次运行：已挂在 DOM 里就直接落过去，否则让时间线滚过去画出来；时间线里没有它时回 false */
+export function jumpToRun(issueId: string, runId: string): boolean {
+  const el = [...document.querySelectorAll<HTMLElement>('[data-inline-run]')].find((x) => x.dataset.inlineRun === runId);
+  if (el) {
+    landOnRun(el);
+    return true;
+  }
+  return jumpToTimelineRun(issueId, runId);
+}

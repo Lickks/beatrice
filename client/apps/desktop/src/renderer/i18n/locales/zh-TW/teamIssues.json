@@ -640,7 +640,8 @@
     "queuedMany": "{{count}} 個數字員工排隊中",
     "running": "正在工作",
     "queued": "排隊中",
-    "open": "查看執行日誌"
+    "open": "跳到這次運行",
+    "jump": "跳到 {{name}} 的運行"
   },
   "emoji": {
     "more": "更多表情…",

@@ -640,7 +640,8 @@
     "queuedMany": "디지털 직원 {{count}}명 대기 중",
     "running": "작업 중",
     "queued": "대기 중",
-    "open": "실행 로그 열기"
+    "open": "이 실행으로 이동",
+    "jump": "{{name}}의 실행으로 이동"
   },
   "emoji": {
     "more": "이모지 더 보기…",

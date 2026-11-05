@@ -71,12 +71,12 @@ describe('任务卡片 / 列表行上的「工作中」', () => {
 
 describe('详情头部「N 个数字员工工作中」', () => {
   it('有人在跑时扫光', () => {
-    const { getByTestId } = render(<AgentActivityChip runs={[makeRun({ id: 'a' })]} />);
+    const { getByTestId } = render(<AgentActivityChip issueId="i1" runs={[makeRun({ id: 'a' })]} />);
     expect(shimmer(getByTestId('agent-activity-chip'))).toBe(1);
   });
 
   it('只有排队时不扫光', () => {
-    const { getByTestId } = render(<AgentActivityChip runs={[makeRun({ id: 'a', status: 'queued' })]} />);
+    const { getByTestId } = render(<AgentActivityChip issueId="i1" runs={[makeRun({ id: 'a', status: 'queued' })]} />);
     expect(shimmer(getByTestId('agent-activity-chip'))).toBe(0);
   });
 });

@@ -645,7 +645,8 @@
     "queuedMany": "{{count}} employees queued",
     "running": "Working",
     "queued": "Queued",
-    "open": "Open execution log"
+    "open": "Jump to the run",
+    "jump": "Jump to {{name}}'s run"
   },
   "emoji": {
     "more": "More emojis…",

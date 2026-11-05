@@ -516,7 +516,7 @@ export function IssueDetailBody({
             </button>
           </TeamTip>
           )}
-          <AgentActivityChip runs={detail.runs} />
+          <AgentActivityChip issueId={issue.id} runs={detail.runs} />
           <WakeupHeaderChip
             issueId={issue.id}
             onOpen={() => document.getElementById(WAKEUPS_SECTION_ID)?.scrollIntoView({ block: 'nearest' })}

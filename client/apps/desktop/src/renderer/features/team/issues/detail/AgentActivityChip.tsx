@@ -1,9 +1,10 @@
 /**
  * 任务头部「N 个数字员工工作中」（照 Multica issue-agent-header-chip）：头像叠在一起 + 一句话；
  * 一个人写「<名字> 在工作」，多个人写「N 个数字员工工作中」，只有排队没有人在跑时写「排队中」。悬停看每个人的状态和已经干了多久，
- * 点击滚到右栏执行日志。没有进行中的运行时不出。
+ * 点悬停卡里的某个人跳到时间线里他这次运行的块，点胶囊本身跳到第一个人的（照 Multica #9451 jumpToRun）；时间线里找不到块时滚到右栏执行日志。
+ * 没有进行中的运行时不出。
  *
- *   <AgentActivityChip runs={detail.runs} />
+ *   <AgentActivityChip issueId={issue.id} runs={detail.runs} />
  */
 import { useTranslation } from 'react-i18next';
 
@@ -16,6 +17,7 @@ import { ShimmerText } from '../../components/motion';
 import { ActorAvatar } from '../../avatar/ActorAvatar';
 import { isActiveRun, type TeamRun } from '../types';
 import { EXECUTION_LOG_ID, runElapsedMs, useNow } from './runTime';
+import { jumpToRun } from './timelineNav';
 
 export interface ActiveEmployee {
   id: string;
@@ -39,7 +41,12 @@ export function activeEmployees(runs: readonly TeamRun[]): ActiveEmployee[] {
   return [...byId.values()].sort((a, b) => Number(b.working) - Number(a.working));
 }
 
-function ActivityRows({ people, now }: { people: ActiveEmployee[]; now: number }) {
+/** 跳到这次运行的块，时间线里没有就滚到右栏执行日志 */
+function openRun(issueId: string, run: TeamRun) {
+  if (!jumpToRun(issueId, run.id)) document.getElementById(EXECUTION_LOG_ID)?.scrollIntoView({ block: 'nearest' });
+}
+
+function ActivityRows({ issueId, people, now }: { issueId: string; people: ActiveEmployee[]; now: number }) {
   const { t } = useTranslation('teamIssues');
   const { t: tc } = useTranslation();
   return (
@@ -47,13 +54,17 @@ function ActivityRows({ people, now }: { people: ActiveEmployee[]; now: number }
       {people.map((p) => {
         const took = runElapsedMs(p.run, now);
         return (
-          <li key={p.id} className="flex items-center gap-2" data-activity-row={p.id}>
+          <li key={p.id}>
+            <button type="button" data-activity-row={p.id} aria-label={t('agentActivity.jump', { name: p.name })}
+              className="-mx-1 flex w-[calc(100%+0.5rem)] items-center gap-2 rounded-md px-1 py-0.5 text-left hover:bg-[var(--surface-hover)]"
+              onClick={() => openRun(issueId, p.run)}>
             <ActorAvatar name={p.name} type="employee" id={p.id} working={p.working} />
             <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
             <span className={cn('shrink-0', p.working ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>
               {t(p.working ? 'agentActivity.running' : 'agentActivity.queued')}
             </span>
             {took != null && <span className="w-14 shrink-0 text-right tabular-nums text-[var(--text-tertiary)]">{formatSessionDuration(took, tc)}</span>}
+            </button>
           </li>
         );
       })}
@@ -61,7 +72,7 @@ function ActivityRows({ people, now }: { people: ActiveEmployee[]; now: number }
   );
 }
 
-export function AgentActivityChip({ runs }: { runs: readonly TeamRun[] }) {
+export function AgentActivityChip({ issueId, runs }: { issueId: string; runs: readonly TeamRun[] }) {
   const { t } = useTranslation('teamIssues');
   const people = activeEmployees(runs);
   const now = useNow(people.length > 0);
@@ -78,7 +89,7 @@ export function AgentActivityChip({ runs }: { runs: readonly TeamRun[] }) {
       card={
         <div className="space-y-2">
           <p className="font-medium">{header}</p>
-          <ActivityRows people={people} now={now} />
+          <ActivityRows issueId={issueId} people={people} now={now} />
         </div>
       }
     >
@@ -88,7 +99,7 @@ export function AgentActivityChip({ runs }: { runs: readonly TeamRun[] }) {
         data-working={working || undefined}
         aria-label={`${label} · ${t('agentActivity.open')}`}
         className="inline-flex h-7 min-w-0 max-w-72 items-center gap-1.5 rounded-full border border-[var(--border-default)] px-2.5 text-xs text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-        onClick={() => document.getElementById(EXECUTION_LOG_ID)?.scrollIntoView({ block: 'nearest' })}
+        onClick={() => openRun(issueId, people[0]!.run)}
       >
         <AvatarStack size="xs">
           {people.slice(0, 3).map((p) => (

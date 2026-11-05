@@ -65,7 +65,7 @@ import type { ActivityEntry, TeamComment, TeamIssue, TeamRun, TeamSupplement, Ti
 import { CommentComposer } from './CommentComposer';
 import { LazyReplyComposer } from './LazyReplyComposer';
 import { revealThread } from './reveal';
-import { registerTimelineNav } from './timelineNav';
+import { landOnRun, registerTimelineNav } from './timelineNav';
 import { TimelineSkeleton } from './IssueDetailSkeleton';
 import { useCommentFocus } from './commentFocus';
 import { useFindHit } from './IssueFind';
@@ -1294,21 +1294,41 @@ export const Timeline = memo(function Timeline({
     if (!virtual || !scroller) return;
     const rootOf = new Map<string, string>();
     for (const e of entries) if (e.type === 'comment') rootOf.set(e.id, e.thread_root_id);
-    return registerTimelineNav(issue.id, (commentId) => {
-      const rootId = rootOf.get(commentId) ?? commentId;
-      const index = items.findIndex((it) => it.kind === 'thread' && it.root.id === rootId);
-      if (index < 0) return;
+    /** 让 Virtuoso 先把第 index 项画出来，再等 DOM 里出现 selector 对应的元素后对齐 / 高亮它 */
+    const reveal = (index: number, find: () => HTMLElement | undefined, land: (el: HTMLElement) => void) => {
       virtuoso.current?.scrollToIndex({ index, align: 'start', offset: -16 });
-      if (commentId === rootId) return;
       let frames = 0;
       const settle = () => {
-        const el = [...scroller.querySelectorAll<HTMLElement>('[data-comment-id]')].find((x) => x.dataset.commentId === commentId);
-        if (el) scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16;
+        const el = find();
+        if (el) land(el);
         else if (++frames < 30) requestAnimationFrame(settle);
       };
       requestAnimationFrame(settle);
+    };
+    return registerTimelineNav(issue.id, {
+      comment: (commentId) => {
+        const rootId = rootOf.get(commentId) ?? commentId;
+        const index = items.findIndex((it) => it.kind === 'thread' && it.root.id === rootId);
+        if (index < 0) return;
+        if (commentId === rootId) {
+          virtuoso.current?.scrollToIndex({ index, align: 'start', offset: -16 });
+          return;
+        }
+        reveal(index, () => [...scroller.querySelectorAll<HTMLElement>('[data-comment-id]')].find((x) => x.dataset.commentId === commentId),
+          (el) => { scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16; });
+      },
+      run: (runId) => {
+        const rootId = [...byThread].find(([, rs]) => rs.some((r) => r.id === runId))?.[0];
+        const index = rootId
+          ? items.findIndex((it) => it.kind === 'thread' && it.root.id === rootId)
+          : loose.some((r) => r.id === runId) ? items.findIndex((it) => it.kind === 'loose') : -1;
+        if (index < 0) return false;
+        reveal(index, () => [...scroller.querySelectorAll<HTMLElement>('[data-inline-run]')].find((x) => x.dataset.inlineRun === runId),
+          landOnRun);
+        return true;
+      },
     });
-  }, [virtual, scroller, entries, items, issue.id]);
+  }, [virtual, scroller, entries, items, issue.id, byThread, loose]);
   return (
     <TimelineEditsContext.Provider value={edits}>
       <NewRunIdsContext.Provider value={newRunIds}>
