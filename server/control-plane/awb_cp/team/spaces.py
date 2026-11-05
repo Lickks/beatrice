@@ -43,6 +43,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_image_data_url, is_image_data_url
 from awb_cp import models as cm
 from awb_cp.control_store import iso_utc
 from awb_cp.team import models as tm
@@ -81,9 +82,6 @@ MAX_ICON = 256
 MAX_TEXT = 20000
 CANDIDATE_LIMIT = 20
 MAX_DISPLAY_NAME = 100
-#: 头像解码后的上限，和数字员工头像的上传上限一样（256 KB）
-MAX_AVATAR_BYTES = 256 * 1024
-AVATAR_RE = re.compile(r"^data:image/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$")
 PIN_TYPES = ("issue", "project", "view")
 
 #: Multica server/internal/handler/reserved_slugs.json，品牌名换成 beatrice
@@ -166,12 +164,13 @@ def _icon(raw: Any) -> str:
     """空间图标：表情 / 短文字，或上传的图片 data URL（入库时转存对象存储）。
     不收外链地址：客户端会把 http(s) 开头的值当图片加载，进别人的 <img>。"""
     icon = str(raw or "")
-    if icon.startswith("data:"):
-        if not AVATAR_RE.match(icon):
-            raise TeamError("icon must be an image data URL", "team_icon_invalid")
-        if (len(icon) - icon.find(",") - 1) * 3 // 4 > MAX_AVATAR_BYTES:
-            raise TeamError("icon exceeds 256 KB", "team_icon_too_large")
-        return icon
+    if is_image_data_url(icon):
+        try:
+            return check_image_data_url(icon)
+        except AvatarTooLarge as error:
+            raise TeamError(str(error), "team_icon_too_large") from error
+        except AvatarInvalid as error:
+            raise TeamError("icon must be an image data URL", "team_icon_invalid") from error
     if len(icon) > MAX_ICON or re.match(r"^https?:", icon, re.I):
         raise TeamError(f"icon must be an image or at most {MAX_ICON} characters of text", "team_icon_invalid")
     return icon
@@ -226,10 +225,15 @@ def _profile_patch(body: dict[str, Any]) -> dict[str, Any]:
     if "avatar" in body:
         avatar = str(body.get("avatar") or "").strip()
         # 只收图片 data URL：不让 javascript: 或外链地址进别人的 <img>
-        if avatar and not AVATAR_RE.match(avatar):
-            raise TeamError("avatar must be an image data URL", "team_avatar_invalid")
-        if (len(avatar) - avatar.find(",") - 1) * 3 // 4 > MAX_AVATAR_BYTES:
-            raise TeamError("avatar exceeds 256 KB", "team_avatar_too_large")
+        if avatar:
+            try:
+                if not is_image_data_url(avatar):
+                    raise AvatarInvalid("avatar is not a data URL")
+                check_image_data_url(avatar)
+            except AvatarTooLarge as error:
+                raise TeamError(str(error), "team_avatar_too_large") from error
+            except AvatarInvalid as error:
+                raise TeamError("avatar must be an image data URL", "team_avatar_invalid") from error
         patch["avatar"] = avatar or None
     return patch
 

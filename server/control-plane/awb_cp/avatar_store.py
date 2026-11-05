@@ -9,7 +9,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import logging
-import re
 from functools import lru_cache
 from typing import Any
 
@@ -17,10 +16,11 @@ from sqlalchemy import String, Text, TypeDecorator, type_coerce, update
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
 
 from awb_common import objectstore
+from awb_common.avatar import AVATAR_DATA_URL_RE
 
 logger = logging.getLogger(__name__)
 
-_DATA_URL_RE = re.compile(r"^data:image/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$")
+_DATA_URL_RE = AVATAR_DATA_URL_RE
 _REF_PREFIX = "avatar:"
 
 

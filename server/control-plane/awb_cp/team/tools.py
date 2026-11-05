@@ -22,6 +22,7 @@ from fastapi import APIRouter
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from awb_common.avatar import AvatarTooLarge, check_image_data_url
 from awb_cp import models as cm
 from awb_cp.team import models as tm
 from awb_cp.team.beatrice import is_beatrice
@@ -1528,8 +1529,7 @@ def employee_restore(session: Session, ctx: TeamContext, ident: RunIdentity, arg
     return employee_view(session, target, _viewer(ident))
 
 
-#: 头像上限（和桌面上传一致）与认得的图片格式（按文件头判，不信文件名）
-MAX_AVATAR_BYTES = 256 * 1024
+#: 认得的图片格式（按文件头判，不信文件名）；大小和格式校验用 awb_common.avatar
 _IMAGE_MAGIC = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF8", "image/gif"))
 
 
@@ -1557,14 +1557,17 @@ def employee_avatar(session: Session, ctx: TeamContext, ident: RunIdentity, args
         data = base64.b64decode(args["content_base64"], validate=True)
     except (binascii.Error, ValueError) as error:
         raise _bad("content_base64 is not valid base64") from error
-    if len(data) > MAX_AVATAR_BYTES:
-        raise TeamError(f"avatar is larger than {MAX_AVATAR_BYTES // 1024} KiB; shrink the image first", "TOO_LARGE")
     mime = _image_type(data)
     if mime is None:
         raise _bad("avatar must be a PNG, JPEG, GIF or WebP image")
+    avatar = f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
+    try:
+        check_image_data_url(avatar)
+    except AvatarTooLarge as error:
+        raise TeamError("avatar is larger than 256 KiB; shrink the image first", "TOO_LARGE") from error
     row = _svc(ctx, "employees", "update_employee")(
         session, ctx, target.user_id, actor_user_id=owner, **_actor(ident),
-        run_id=ident.run_id, fields={"avatar": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"})
+        run_id=ident.run_id, fields={"avatar": avatar})
     return employee_view(session, row, _viewer(ident))
 
 

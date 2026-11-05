@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import uuid
 from typing import Any
 
@@ -500,3 +501,18 @@ def test_squad_prompts_leader_delivers_members_leave_status() -> None:
             "issue status. Do not call `issue_status` on this issue" in prompt
         assert "[Squad delivery]" not in prompt
         assert "[Squad" not in build(s, s.get(tm.TeamRun, plain_run))["prompt"]
+
+
+def test_squad_avatar_emoji_and_preset_pass_but_images_and_links_are_checked() -> None:
+    e = Env()
+    open_ = e.employee(name="Lead")
+    assert e.squad(open_, e.bob, avatar="🚀")["avatar"] == "🚀"
+    assert e.squad(open_, e.bob, name="Preset", avatar="preset:steins-gate/08-moeka")["avatar"] == "preset:steins-gate/08-moeka"
+    png = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"x" * 32).decode()
+    assert e.squad(open_, e.bob, name="Pic", avatar=png)["avatar"] == png
+    too_big = "data:image/png;base64," + "A" * (256 * 1024 * 4 // 3 + 8)
+    for bad, code in (("https://evil.example/a.png", "team_avatar_invalid"),
+                      ("data:image/svg+xml;base64,PHN2Zz4=", "team_avatar_invalid"),
+                      (too_big, "team_avatar_too_large")):
+        r = e.raw("POST", f"/spaces/{e.space}/squads", e.bob, json={"name": "Bad", "leader_id": open_, "avatar": bad})
+        assert (r.status_code, r.json().get("code")) == (400, code), bad[:40]

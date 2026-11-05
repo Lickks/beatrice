@@ -43,6 +43,7 @@ from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
+from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_avatar_value
 from awb_common.credentials import hash_password
 from awb_cp import models as cm
 from awb_cp.control_store import iso_utc, new_id as cp_new_id
@@ -113,6 +114,16 @@ def _text(raw: Any, field: str, limit: int | None = None, *, required: bool = Fa
     if limit is not None and len(value) > limit:
         raise TeamError(f"{field} must be {limit} characters or fewer", "team_employee_invalid")
     return value
+
+
+def _avatar(raw: Any) -> str:
+    """员工头像：表情 / 文字 / ``preset:`` 预设原样存；图片 data URL 按统一规则校验格式和大小。"""
+    try:
+        return check_avatar_value(_text(raw, "avatar"))
+    except AvatarTooLarge as error:
+        raise TeamError(str(error), "team_avatar_too_large") from error
+    except AvatarInvalid as error:
+        raise TeamError(str(error), "team_avatar_invalid") from error
 
 
 def _engine(raw: Any) -> str:
@@ -634,7 +645,7 @@ def create_from_body(ctx: TeamContext, session: Session, *, space_id: str, owner
     access = _access(body.get("access", "private"))
     fields = {
         "name": _text(body.get("name"), "name", MAX_NAME, required=True),
-        "avatar": _text(body.get("avatar"), "avatar"),
+        "avatar": _avatar(body.get("avatar")),
         "description": _text(body.get("description"), "description", MAX_DESCRIPTION),
         "instructions": _text(body.get("instructions"), "instructions"),
         "starters_json": _starters(body.get("starters")),
@@ -839,7 +850,7 @@ def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]
                 raise TeamError("model is required when the engine changes", "team_employee_invalid")
             row.engine, row.effort = engine, ""
     parsers = {
-        "avatar": lambda v: _text(v, "avatar"),
+        "avatar": _avatar,
         "description": lambda v: _text(v, "description", MAX_DESCRIPTION),
         "instructions": lambda v: _text(v, "instructions"),
         "starters": _starters,

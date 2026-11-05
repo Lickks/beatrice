@@ -17,6 +17,7 @@ from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_avatar_value
 from awb_cp.team import models as tm
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
@@ -129,6 +130,16 @@ def _text(value: Any, field: str, limit: int | None = None) -> str:
     return value
 
 
+def _avatar(value: Any) -> str:
+    """小队头像：表情 / 文字 / 预设原样存；图片 data URL 按统一规则校验格式和大小。"""
+    try:
+        return check_avatar_value(_text(value, "avatar"))
+    except AvatarTooLarge as error:
+        raise TeamError(str(error), "team_avatar_too_large") from error
+    except AvatarInvalid as error:
+        raise TeamError(str(error), "team_avatar_invalid") from error
+
+
 def get_squad(session: Session, squad_id: str, space_id: str | None = None) -> tm.TeamSquad:
     squad = session.get(tm.TeamSquad, squad_id) if squad_id else None
     if squad is None or (space_id is not None and squad.space_id != space_id):
@@ -184,7 +195,7 @@ def create_squad(session: Session, space_id: str, user_id: str, body: dict[str, 
     squad = tm.TeamSquad(id=new_id("tsq"), space_id=space_id, name=name,
                          description=_text(body.get("description"), "description"),
                          instructions=_text(body.get("instructions"), "instructions"),
-                         avatar=_text(body.get("avatar"), "avatar"), leader_id=leader.user_id, creator_id=user_id,
+                         avatar=_avatar(body.get("avatar")), leader_id=leader.user_id, creator_id=user_id,
                          created_at=now, updated_at=now)
     session.add(squad)
     session.add(tm.TeamSquadMember(squad_id=squad.id, member_type=ACTOR_EMPLOYEE, member_id=leader.user_id,
@@ -199,9 +210,11 @@ def update_squad(session: Session, squad: tm.TeamSquad, user_id: str, body: dict
         if not name:
             raise TeamError("name is required", "team_squad_name_required")
         squad.name = name
-    for field in ("description", "instructions", "avatar"):
+    for field in ("description", "instructions"):
         if field in body:
             setattr(squad, field, _text(body[field], field))
+    if "avatar" in body:
+        squad.avatar = _avatar(body["avatar"])
     if body.get("leader_id") and body["leader_id"] != squad.leader_id:
         leader = _wireable_employee(session, squad.space_id, body["leader_id"], user_id, "leader")
         if session.get(tm.TeamSquadMember, (squad.id, ACTOR_EMPLOYEE, leader.user_id)) is None:
