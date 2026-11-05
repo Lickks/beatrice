@@ -1,7 +1,7 @@
 /**
  * 任务视图的显示配置（照 Multica view-store）：视图模式、范围页签、筛选、排序、看板分组、泳道分组、
  * 表格的列 / 列宽 / 分组 / 层级、卡片属性、子任务开关、隐藏的状态列、甘特缩放。整份存进 localStorage，也整份存成「保存的视图」的 config。
- * 「有数字员工在工作」和搜索词是临时的，不在这里（Multica 同样不持久化 agentRunningFilter）。
+ * 搜索词是临时的，不在这里。
  */
 import type { BoardGrouping } from '../issues/IssueViews';
 import type { IssueFilters, IssueSort, PropertyFilterValue } from '../issues/useIssues';
@@ -92,6 +92,8 @@ export interface ViewFilters {
   label?: string[];
   property?: Record<string, PropertyFilterValue[]>;
   date?: DateFilter | null;
+  /** 「在工作」：只看有数字员工正在跑的任务（照 Multica agentRunningFilter，存进视图） */
+  working?: boolean;
 }
 
 export interface ViewConfig {
@@ -226,7 +228,7 @@ export function normalizeConfig(raw: unknown): ViewConfig {
   };
 }
 
-/** 配置 → 列表接口参数（搜索词、在工作另给）。 */
+/** 配置 → 列表接口参数（搜索词另给）。 */
 export function configToFilters(c: ViewConfig): IssueFilters {
   const f = c.filters;
   const date = f.date;
@@ -243,6 +245,7 @@ export function configToFilters(c: ViewConfig): IssueFilters {
     ...(date?.to ? { [`${date.field}_to`]: date.to } : {}),
     assignee_types:
       c.tab === 'members' ? ['member'] : c.tab === 'employees' ? ['employee', 'squad'] : undefined,
+    working: f.working || undefined,
     parent_id: c.show_sub_issues ? undefined : 'none',
     ...effectiveSort(c),
   };

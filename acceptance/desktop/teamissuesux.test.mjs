@@ -1,6 +1,7 @@
 // Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-454（任务页默认看板）、D-455（我的任务换页签保持视图）、D-277 ~ D-293、D-309 ~ D-313、D-324、D-337。
 // 以及 D-341（看板两边的滚动按钮，一次一列）、D-342（新建任务两种模式共用一份草稿）、D-351（另一种模式写的草稿先问再恢复）。
 // D-355（运行状态胶囊点开列出谁在做哪条、哪条失败，计数跟着筛选走）、D-356（删个人视图的确认文案）、D-357（Esc 关新建任务提示已存草稿）。
+// D-2043（「在工作」从运行胶囊打开、存进视图，切走再回来还在）、D-2046（保存的视图带「在工作」：打开是按下的，关掉存回去就没了）。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -982,4 +983,72 @@ test(acc.case('D-357', 'Esc 关掉写了字的新建任务提示「已存为草�
   await createDialog().waitFor({ state: 'detached' });
   await page.waitForTimeout(500);
   assert.equal(await saved.count(), 0, '丢弃草稿后关掉还提示已存为草稿');
+});
+
+test(acc.case('D-2043', '「在工作」存进视图：运行胶囊里点「只看这些」筛出在跑的任务，存成视图后切走再回来还在，服务端 config 里有 working'), weekly, async () => {
+  const space = await createSpace();
+  const worker = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '收到任何任务都先用 Bash 执行 `sleep 120`，结束后只回复 OK，不做别的。' },
+  });
+  cleanups.unshift(async () => {
+    await admin('admin_operator_node_data_cleanup', { name: worker.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+    await admin('admin_operator_delete', { name: worker.username });
+  });
+  cleanups.unshift(() => stopActiveRuns(space));
+  const idle = await createIssue(space, { status: 'todo' });
+  const busy = await createIssue(space, { status: 'todo', assignee_type: 'employee', assignee_id: worker.id });
+  await until(async () => (await latestRun(busy))?.status === 'running', '数字员工没开始运行', 300_000);
+
+  await go(page, `#/team/${space.id}/issues`);
+  const main = page.getByRole('main');
+  await press(main.getByRole('button', { name: /1 工作中/ }));
+  const popover = page.getByRole('dialog', { name: '运行状态' });
+  await press(popover.locator('section[aria-label="工作中"]').getByRole('button', { name: '只看这些', exact: true }));
+  await page.keyboard.press('Escape');
+  await page.locator(`[data-issue-id="${busy.id}"]`).waitFor();
+  await page.locator(`[data-issue-id="${idle.id}"]`).waitFor({ state: 'detached' });
+  await page.locator('[data-filter-chip="working"]').waitFor();
+
+  const name = accName('view');
+  await press(page.getByRole('button', { name: /^视图：/ }));
+  await press(page.getByRole('menuitem', { name: '保存当前视图…', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '保存视图' });
+  await dialog.getByRole('textbox', { name: '视图名称' }).fill(name);
+  await press(dialog.getByRole('button', { name: '保存', exact: true }));
+  await until(async () => page.url().includes('view='), '保存后地址没带上视图');
+
+  await press(page.getByRole('button', { name: /^视图：/ }));
+  await press(page.getByRole('menuitemradio', { name: '全部任务', exact: true }));
+  await page.locator('[data-filter-chip="working"]').waitFor({ state: 'detached' });
+  await page.locator(`[data-issue-id="${idle.id}"]`).waitFor();
+
+  await press(page.getByRole('button', { name: /^视图：/ }));
+  await press(page.getByRole('menuitemradio', { name, exact: true }));
+  await page.locator('[data-filter-chip="working"]').waitFor();
+  await page.locator(`[data-issue-id="${idle.id}"]`).waitFor({ state: 'detached' });
+  await page.locator(`[data-issue-id="${busy.id}"]`).waitFor();
+
+  const views = await api('GET', `/team/v1/spaces/${space.id}/issue-views`);
+  const saved = views.find((v) => v.name === name);
+  assert.equal(saved?.config?.filters?.working, true, `服务端视图没存「在工作」：${JSON.stringify(saved?.config)}`);
+});
+
+test(acc.case('D-2046', '保存的视图带「在工作」：打开时工具栏的「数字员工工作中」是按下的，关掉存回去后服务端没有这个筛选'), async () => {
+  const space = await createSpace();
+  const view = await api('POST', `/team/v1/spaces/${space.id}/issue-views`, {
+    body: { name: accName('view'), config: { scope: 'issues', mode: 'list', filters: { working: true } } },
+  });
+  await go(page, `#/team/${space.id}/issues?view=${view.id}`);
+  const toggle = page.getByRole('button', { name: /数字员工工作中 0/ });
+  await toggle.waitFor();
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'true', '打开保存的视图后「在工作」没按下');
+  await page.locator('[data-filter-chip="working"]').waitFor();
+
+  await press(toggle);
+  await until(async () => (await toggle.getAttribute('aria-pressed')) === 'false', '点了「在工作」没关掉');
+  await press(page.getByRole('button', { name: '保存', exact: true }));
+  await until(async () => {
+    const saved = (await api('GET', `/team/v1/spaces/${space.id}/issue-views`)).find((v) => v.id === view.id);
+    return saved && saved.config?.filters?.working === undefined;
+  }, '服务端视图还带着「在工作」');
 });

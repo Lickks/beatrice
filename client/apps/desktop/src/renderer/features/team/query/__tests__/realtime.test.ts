@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TeamEvent } from '../../events';
 import { createTeamQueryClient } from '../client';
 import { createRealtimeSync, type RealtimeSync } from '../realtime';
+import { issueListKeys } from '../queries';
 
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 
@@ -123,6 +124,17 @@ describe('员工 / 运行状态 1s 合并', () => {
     expect(invalidated()).toEqual(
       expect.arrayContaining([JSON.stringify(['workspaces', 'S', 'employees']), JSON.stringify(['runs', 'S']), JSON.stringify(['chat', 'S', 'sessions'])]),
     );
+  });
+
+  it('运行开始 / 结束只刷开着「在工作」的任务列表，别的列表不动', async () => {
+    const working = issueListKeys.list('S', '/team/v1/spaces/S/issues?working=true&limit=500');
+    const plain = issueListKeys.list('S', '/team/v1/spaces/S/issues?limit=500');
+    qc.setQueryData(working, {});
+    qc.setQueryData(plain, {});
+    sync.handle(ev('run:running'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(invalidated()).toContain(JSON.stringify(working));
+    expect(invalidated()).not.toContain(JSON.stringify(plain));
   });
 
   it('1s 内一堆事件只刷一次', async () => {

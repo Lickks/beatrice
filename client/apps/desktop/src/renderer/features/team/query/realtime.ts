@@ -110,6 +110,13 @@ export const REFRESH_MAP: Rule[] = [
     keys: (s, e) =>
       inSpace(s, workspaceKeys.employees, runKeys.all, ...(payloadOf(e).chat_id ? [chatKeys.pending] : [])),
   },
+  // 「在工作」开着的任务列表（列表 key 的 shape 带 working=true）：运行状态一变（开始、等待、结束）就重取，跑完的任务要从列表里出去
+  {
+    prefix: 'run:',
+    state: true,
+    keys: (s, _e, qc) =>
+      s ? qc.getQueryCache().findAll({ queryKey: issueListKeys.all(s), predicate: (q) => String(q.queryKey[3]).includes('working=true') }).map((q) => q.queryKey) : [],
+  },
 ];
 
 /** 外壳的规则 + 各页面自己的规则（`pageRealtime.ts`） */

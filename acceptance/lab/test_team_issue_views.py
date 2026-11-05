@@ -1,4 +1,4 @@
-"""Team · 任务视图：W-76 ~ W-77、W-85 ~ W-86、W-501（按组分页）、W-502（负责人常用度）、W-750（任务拖到别处的位置）、W-751（管理视图拖动排序）、W-890（泳道顺序存在视图配置里）。只经控制面 /team/v1 对外接口。"""
+"""Team · 任务视图：W-76 ~ W-77、W-85 ~ W-86、W-1055（保存的视图带「在工作」筛选）、W-501（按组分页）、W-502（负责人常用度）、W-750（任务拖到别处的位置）、W-751（管理视图拖动排序）、W-890（泳道顺序存在视图配置里）。只经控制面 /team/v1 对外接口。"""
 
 from __future__ import annotations
 
@@ -132,6 +132,27 @@ def test_saved_view_revision_conflict(me: Node) -> None:
             assert stale.status == 409
             listed = must(team("GET", f"/spaces/{sid}/issue-views", me))
             assert [(v["name"], v["revision"]) for v in listed if v["id"] == view["id"]] == [("acc-rev2", 2)]
+        finally:
+            must(team("DELETE", f"/issue-views/{view['id']}", me))
+
+
+@pytest.mark.case("W-1055")
+def test_saved_view_keeps_working_filter(me: Node) -> None:
+    with new_space(me) as space:
+        sid = space["id"]
+        base = f"/spaces/{sid}/issue-views"
+        view = must(team("POST", base, me, {"name": "acc-working", "config": {
+            "scope": "issues", "mode": "list", "filters": {"working": True}}}))
+        try:
+            assert view["config"]["filters"]["working"] is True
+            renamed = must(team("PATCH", f"/issue-views/{view['id']}", me, {"name": "acc-working2", "expected_revision": 1}))
+            assert renamed["revision"] == 2
+            listed = next(v for v in must(team("GET", base, me)) if v["id"] == view["id"])
+            assert listed["config"]["filters"]["working"] is True
+            must(team("PATCH", f"/issue-views/{view['id']}", me, {"expected_revision": 2, "config": {
+                "scope": "issues", "mode": "list", "filters": {}}}))
+            listed = next(v for v in must(team("GET", base, me)) if v["id"] == view["id"])
+            assert "working" not in listed["config"]["filters"]
         finally:
             must(team("DELETE", f"/issue-views/{view['id']}", me))
 

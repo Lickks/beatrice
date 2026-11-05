@@ -127,6 +127,7 @@ import {
   DEFAULT_CONFIG,
   manualIgnored,
   normalizeConfig,
+  sameConfig,
   sortForColumn,
 } from '../viewConfig';
 
@@ -198,6 +199,14 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('viewConfig', () => {
+  it('「在工作」是视图里的一项筛选：查询带 working=true，配置照存照读', () => {
+    const c = normalizeConfig({ filters: { working: true } });
+    expect(configToFilters(c).working).toBe(true);
+    expect(configToFilters(normalizeConfig({})).working).toBeUndefined();
+    expect(sameConfig(c, normalizeConfig({ filters: { working: true } }))).toBe(true);
+    expect(sameConfig(c, normalizeConfig({}))).toBe(false);
+  });
+
   it('normalizes legacy and partial configs', () => {
     expect(normalizeConfig({ mode: 'bogus', columns: ['status', 'title'] }).mode).toBe('list');
     expect(normalizeConfig({ columns: ['status', 'title'] }).columns).toEqual(['title', 'status']);
@@ -1282,6 +1291,47 @@ describe('IssuesView with saved views', () => {
       filters: { priority: ['high'] },
     });
     expect(patch.mock.calls[0][1].expected_revision).toBe(3);
+  });
+});
+
+describe('IssuesView 在工作 in views', () => {
+  it('a saved view opens with 「在工作」on, and turning it off then saving drops it from the view', async () => {
+    get.mockImplementation(async (path: string) => {
+      if (path.includes('/issue-views'))
+        return [{ id: 'v1', space_id: 's1', user_id: 'u1', name: 'Busy', shared: false, position: 1, revision: 1,
+          config: { scope: 'issues', mode: 'list', filters: { working: true } } }];
+      if (path.includes('/pins')) return [];
+      if (path.includes('/runs')) return [];
+      return { issues: [issue('a')], total: 1 };
+    });
+    render(
+      <MemoryRouter initialEntries={['/team/s1/issues?view=v1']}>
+        <IssuesView spaceId="s1" savedViews />
+      </MemoryRouter>,
+    );
+    const toggle = await screen.findByRole('button', { name: /filter\.workingIdle/ });
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    await waitFor(() => expect(get.mock.calls.some(([p]) => String(p).includes('working=true'))).toBe(true));
+    fireEvent.click(toggle);
+    // 人都没在跑时，关掉「在工作」后这个按钮就收掉了（RunsChip 只在开着时才留着它）
+    await waitFor(() => expect(screen.queryByRole('button', { name: /filter\.workingIdle/ })).toBeNull());
+    patch.mockResolvedValue({ id: 'v1', space_id: 's1', user_id: 'u1', name: 'Busy', shared: false, position: 1, revision: 2, config: {} });
+    fireEvent.click(await screen.findByText('save'));
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    expect(patch.mock.calls[0][1].config.filters.working).toBeUndefined();
+  });
+
+  it('the filter is kept in the page config, so it comes back on the next visit', async () => {
+    localStorage.setItem('team.issues.view.s-working', JSON.stringify({ mode: 'list', filters: { working: true } }));
+    get.mockImplementation(async (path: string) => (path.includes('/runs') ? [] : { issues: [issue('a')], total: 1 }));
+    render(
+      <MemoryRouter>
+        <IssuesView spaceId="s-working" />
+      </MemoryRouter>,
+    );
+    const toggle = await screen.findByRole('button', { name: /filter\.workingIdle/ });
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(get.mock.calls.some(([p]) => String(p).includes('working=true'))).toBe(true);
   });
 });
 

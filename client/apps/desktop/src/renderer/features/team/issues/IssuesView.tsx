@@ -306,7 +306,8 @@ export function IssuesView({
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const compact = useCompactToolbar(toolbarRef);
   const [q, setQ] = useState('');
-  const [working, setWorking] = useState(false);
+  // 「在工作」存在视图配置的筛选里（随视图保存、切回来还在）
+  const working = !!config.filters.working;
   /** 「运行失败 N」快捷筛选：只看最近一次运行失败的任务（在本地筛） */
   const [failedOnly, setFailedOnly] = useState(false);
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
@@ -369,8 +370,8 @@ export function IssuesView({
   }, [config, viewKey, activeId]);
 
   const effective = useMemo<IssueFilters>(
-    () => ({ ...configToFilters(config), q, working: working || undefined, ...fixed }),
-    [config, q, working, fixed],
+    () => ({ ...configToFilters(config), q, ...fixed }),
+    [config, q, fixed],
   );
   const filters = config.filters;
   // 按状态筛选时只列筛中的状态（照 Multica：显式筛选优先于隐藏的列），不留一串 0 条的空分组
@@ -426,6 +427,7 @@ export function IssuesView({
   const setFilters = (f: ViewFilters) => setConfig((c) => ({ ...c, filters: f }));
   const setFilter = <K extends keyof ViewFilters>(key: K, value: ViewFilters[K]) =>
     setConfig((c) => ({ ...c, filters: { ...c.filters, [key]: value } }));
+  const setWorking = (v: boolean) => setFilter('working', v || undefined);
   // 带上来处：任务详情面包屑前出「我的任务」可点回（地址里带着页签）；该开预览时交给预览
   const open = useStable((issue: TeamIssue, e?: MouseEvent) =>
     peekClick(issue.id, e) || navigate(teamPath(spaceId, `issues/${issue.id}`), { state: { from: location.pathname + location.search } }));
@@ -567,7 +569,6 @@ export function IssuesView({
   const hideStatus = (key: string) => patch({ hidden_statuses: toggleIn(config.hidden_statuses, key) });
   const clearFilters = () => {
     setSearch('');
-    setWorking(false);
     setFailedOnly(false);
     setFilters({});
   };
