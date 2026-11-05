@@ -2,9 +2,10 @@
   "title": "Skill",
   "new": "新しい Skill",
   "search": "Skill を検索",
-  "noMatch": "一致する Skill がありません。",
+  "noMatch": "一致する Skill がありません",
   "empty": {
-    "title": "Skill はまだありません"
+    "title": "Skill はまだありません",
+    "description": "Skill は、デジタル社員が繰り返し使える作業の型です。新規作成するか、このパソコンや URL から取り込めます。"
   },
   "table": {
     "name": "名前",

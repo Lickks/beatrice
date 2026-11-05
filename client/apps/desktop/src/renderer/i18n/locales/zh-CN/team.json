@@ -147,7 +147,9 @@
     "resultTitle": "当前结果 / 全部",
     "view": "视图",
     "viewTable": "表格",
-    "viewCards": "卡片"
+    "viewCards": "卡片",
+    "clearSearch": "清除搜索",
+    "clearFiltersAndSearch": "清除筛选和搜索"
   },
   "state": {
     "loading": "加载中",

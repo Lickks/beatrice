@@ -147,7 +147,9 @@
     "resultTitle": "현재 결과 / 전체",
     "view": "보기",
     "viewTable": "표",
-    "viewCards": "카드"
+    "viewCards": "카드",
+    "clearSearch": "검색 지우기",
+    "clearFiltersAndSearch": "필터와 검색 지우기"
   },
   "state": {
     "loading": "불러오는 중",

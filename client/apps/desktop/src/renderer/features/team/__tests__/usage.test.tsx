@@ -246,7 +246,7 @@ describe('UsagePage project filter', () => {
     fireEvent.keyDown(screen.getByRole('combobox', { name: 'page.project' }), { key: 'ArrowDown', code: 'ArrowDown' });
     fireEvent.click(await screen.findByRole('option', { name: 'Quiet' }));
     expect(await screen.findByText('empty.projectTitle')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'empty.showAll' }));
+    fireEvent.click(screen.getByRole('button', { name: 'list.clearFilters' }));
     expect(await screen.findByText('kpi.unpriced')).toBeTruthy();
   });
 

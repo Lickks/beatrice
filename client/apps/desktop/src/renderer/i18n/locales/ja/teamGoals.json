@@ -3,7 +3,8 @@
     "title": "目標",
     "new": "新規目標",
     "count_other": "{{count}} 件の目標",
-    "empty": "目標はまだありません"
+    "empty": "目標はまだありません",
+    "emptyDescription": "目標は達成したい成果です。そのためのタスクと進捗がここに並びます。"
   },
   "status": {
     "planning": "計画中",

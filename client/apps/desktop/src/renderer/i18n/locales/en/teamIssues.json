@@ -126,8 +126,9 @@
     "loadFailed": "Couldn't load issues",
     "total": "{{count}} issues",
     "empty": "No issues yet",
-    "noMatch": "No issues match the current filters.",
-    "count": "{{count}} issues"
+    "noMatch": "No issues match the current filters",
+    "count": "{{count}} issues",
+    "emptyDescription": "A task is one concrete piece of work for a member or a digital employee. Assign it to a digital employee and it starts working on it."
   },
   "sort": {
     "label": "Sort",

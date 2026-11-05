@@ -143,7 +143,8 @@
     "removeProject": "移除項目上下文",
     "removeAttachment": "移除 {{name}}",
     "switchEmployee": "切換數位員工",
-    "removeIssueRef": "移除任務引用"
+    "removeIssueRef": "移除任務引用",
+    "sendWaitUpload": "附件上傳完才能發送"
   },
   "dock": {
     "title": "問員工",

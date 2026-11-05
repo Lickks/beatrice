@@ -35,7 +35,7 @@ import {
 import { TeamPage } from '../components/TeamPage';
 import { teamQueryClient } from '../query/client';
 import { squadKeys, squadWithArchivedOptions } from '../query/pageQueries';
-import { EmptyState } from '../inbox/EmptyState';
+import { EmptyState, NoMatches } from '../inbox/EmptyState';
 import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { CreateSquadDialog } from '../squads/CreateSquadDialog';
@@ -183,7 +183,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
       actions={!none && newButton('md')}
     >
       {none ? (
-        <EmptyState icon={Users} title={t('page.empty')} action={newButton('sm')} />
+        <EmptyState icon={Users} title={t('page.empty')} hint={t('page.emptyDescription')} action={newButton('sm')} />
       ) : (
         <div className="flex flex-col gap-3 px-6 py-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -224,11 +224,11 @@ function SquadsList({ spaceId }: { spaceId: string }) {
           <div ref={boxRef} className={`${SQUAD_CARD} overflow-hidden`}>
             {squads !== null && rows.length === 0 ? (
               filtered && scopeRows.length > 0 ? (
-                <p className="px-4 py-10 text-center text-13 text-[var(--text-secondary)]">{t('page.noMatch')}</p>
+                <NoMatches title={t('page.noMatch')} hasFilters={filtered} onReset={list.clearFilters} />
               ) : scope === 'archived' ? (
-                <EmptyState icon={Archive} title={t('page.archivedEmpty')} />
+                <EmptyState icon={Archive} title={t('page.archivedEmpty')} compact />
               ) : (
-                <p className="px-4 py-10 text-center text-13 text-[var(--text-secondary)]">{t('page.mineEmpty')}</p>
+                <EmptyState icon={Users} title={t('page.mineEmpty')} compact />
               )
             ) : (
               <div className="overflow-x-auto">

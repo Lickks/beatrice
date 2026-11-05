@@ -213,6 +213,8 @@ export function ChatComposer({
   const empty = !value.trim() && attachments.length === 0;
   // 运行中输入框空着 = 停止；有字或附件 = 发出去排队（照 Multica SubmitButton）
   const stopMode = running && empty;
+  // 发送钮禁用时说明原因：只读（归档、没权限）用占位那句，附件上传中等传完；空输入是常态的灰，不说
+  const sendBlockedReason = stopMode || sending ? undefined : disabled ? (disabledText ?? t('input.disabled')) : uploading ? t('input.sendWaitUpload') : undefined;
   const shownPrediction = prediction && !value && !disabled ? prediction : null;
   const acceptPrediction = () => {
     if (!shownPrediction) return;
@@ -447,20 +449,25 @@ export function ChatComposer({
         {disabled && action ? (
           action
         ) : (
-          <SendButton
-            isStreaming={stopMode}
-            ariaLabel={stopMode ? t('input.stop') : t('input.send')}
-            disabled={stopMode ? false : empty || sending || uploading || disabled}
-            onClick={
-              stopMode
-                ? onStop
-                : () => {
-                    // 停笔不到 100ms 就点发送：先把编辑器里还没回调的内容补发进草稿，发出去的是最新内容
-                    editor.current?.flush();
-                    onSend();
-                  }
-            }
-          />
+          // SendButton 不转发悬停事件，外包一层 span 当提示的触发点
+          <TeamTip text={null} disabledReason={sendBlockedReason}>
+            <span className="flex shrink-0">
+              <SendButton
+                isStreaming={stopMode}
+                ariaLabel={stopMode ? t('input.stop') : t('input.send')}
+                disabled={stopMode ? false : empty || sending || uploading || disabled}
+                onClick={
+                  stopMode
+                    ? onStop
+                    : () => {
+                        // 停笔不到 100ms 就点发送：先把编辑器里还没回调的内容补发进草稿，发出去的是最新内容
+                        editor.current?.flush();
+                        onSend();
+                      }
+                }
+              />
+            </span>
+          </TeamTip>
         )}
       </div>
     </div>

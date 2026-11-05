@@ -2,9 +2,10 @@
   "title": "Skills",
   "new": "New skill",
   "search": "Search skills",
-  "noMatch": "No skills match your search.",
+  "noMatch": "No skills match your search",
   "empty": {
-    "title": "No skills yet"
+    "title": "No skills yet",
+    "description": "A skill is a reusable way of working for your digital employees. Create one, or import it from this computer or a URL."
   },
   "table": {
     "name": "Name",

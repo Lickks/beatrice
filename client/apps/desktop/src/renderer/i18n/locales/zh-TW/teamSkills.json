@@ -2,9 +2,10 @@
   "title": "Skill",
   "new": "新建 Skill",
   "search": "搜索 Skill",
-  "noMatch": "沒有匹配的 Skill。",
+  "noMatch": "沒有匹配的 Skill",
   "empty": {
-    "title": "還沒有 Skill"
+    "title": "還沒有 Skill",
+    "description": "Skill 是數位員工可以重複使用的一套工作方法。新建一個，或從本機、URL 匯入。"
   },
   "table": {
     "name": "名稱",

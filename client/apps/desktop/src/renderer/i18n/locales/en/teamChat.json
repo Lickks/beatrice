@@ -143,7 +143,8 @@
     "removeProject": "Remove project context",
     "removeAttachment": "Remove {{name}}",
     "switchEmployee": "Switch digital employee",
-    "removeIssueRef": "Remove issue reference"
+    "removeIssueRef": "Remove issue reference",
+    "sendWaitUpload": "Send once the attachment finishes uploading"
   },
   "dock": {
     "title": "Ask an employee",

@@ -41,7 +41,7 @@ import { TeamPage } from '../components/TeamPage';
 import { matchesPinyin } from '../employees/activity';
 import { teamQueryClient } from '../query/client';
 import { projectKeys, projectListOptions } from '../query/queries';
-import { EmptyState } from '../inbox/EmptyState';
+import { EmptyState, NoMatches } from '../inbox/EmptyState';
 import { PriorityIcon } from '../issues/icons';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { OptionsPicker, PropertyButton } from '../issues/pickers';
@@ -442,6 +442,7 @@ export function ProjectsPage() {
           <EmptyState
             icon={FolderKanban}
             title={t('page.empty')}
+            hint={t('page.emptyDescription')}
             action={
               <Button variant="cta" size="sm" compact onClick={() => setCreating(true)}>
                 <Plus className="h-3.5 w-3.5" />
@@ -506,7 +507,15 @@ export function ProjectsPage() {
             {!loaded ? (
               <ProjectsSkeleton cards={cards} />
             ) : rows.length === 0 ? (
-              <p className="py-12 text-center text-sm text-[var(--text-secondary)]">{t('page.noMatch')}</p>
+              <NoMatches
+                title={t('page.noMatch')}
+                hasFilters={filtered}
+                hasSearch={!!query.trim()}
+                onReset={() => {
+                  setQuery('');
+                  list.clearFilters();
+                }}
+              />
             ) : cards ? (
               <div className="grid min-h-0 grid-cols-[repeat(auto-fill,minmax(240px,1fr))] content-start gap-3 overflow-auto pb-4">
                 {rows.map((p) => {

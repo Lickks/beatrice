@@ -19,6 +19,7 @@
  */
 
 import * as React from 'react';
+import type { ReactNode } from 'react';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 
 import { cn } from '@/lib/utils';
@@ -97,6 +98,9 @@ export const Tooltip = {
 //   <Tip text={maybeNull}>...</Tip>                          // text 为空时直接渲染 children,不挂 tooltip
 //   <Tip text="..." forceOpen>...</Tip>                       // 由调用方强制展示
 //   <Tip text="..." controlledOpen={false}>...</Tip>          // 由调用方强制关闭
+//   <Tip text="新建" shortcut={<kbd>C</kbd>}>...</Tip>        // 文字后面跟快捷键（键帽由调用方传）
+//   <Tip text="发送" disabledReason={disabled ? '附件上传中' : undefined}>...</Tip>
+//                                                             // 控件禁用时，提示换成原因（只在禁用时传）
 //
 // children 必须是单个能接受 ref + onMouseEnter/Leave 等事件的元素(button / a / div / span / 自定义 forwardRef 组件)。
 // 普通文本节点请先包一层 <span>。
@@ -128,6 +132,13 @@ export interface TipProps {
   controlledOpen?: boolean;
   /** 自定义 Content 样式(覆盖默认宽度等) */
   contentClassName?: string;
+  /** 快捷键提示，跟在文字后面（调用方自己传键帽）；没有文字或有 disabledReason 时不显示 */
+  shortcut?: ReactNode;
+  /**
+   * 控件禁用时的原因：传了就代替 text 显示。调用方只在禁用时传（如 `disabled ? reason : undefined`）。
+   * 禁用的原生按钮照常收到指针悬停（Chromium 对 disabled 表单控件派发 pointer 事件），所以不必改成 aria-disabled。
+   */
+  disabledReason?: ReactNode;
 }
 
 // 注意:不写出 React.HTMLAttributes 的具体类型,因为外层 Trigger(Popover/Dropdown 等)
@@ -145,15 +156,19 @@ export const Tip = React.forwardRef<unknown, TipProps>(function Tip(
     forceOpen,
     controlledOpen,
     contentClassName,
+    shortcut,
+    disabledReason,
     ...rest
   },
   forwardedRef,
 ) {
+  const reason = disabledReason === null || disabledReason === undefined || disabledReason === false || disabledReason === '' ? null : disabledReason;
+  const label = reason ?? text;
   const isEmpty =
     disabled ||
-    text === null ||
-    text === undefined ||
-    (typeof text === 'string' && text.length === 0);
+    label === null ||
+    label === undefined ||
+    (typeof label === 'string' && label.length === 0);
 
   // 没有 tooltip 内容时,Tip 仍要保持"透明传递":把外层 props/ref 直接合并到 children,
   // 避免在复合 trigger 里成为 ref/事件断点。React 18 的 cloneElement 类型签名不接受 ref
@@ -181,7 +196,14 @@ export const Tip = React.forwardRef<unknown, TipProps>(function Tip(
           variant={mono ? 'mono' : 'sans'}
           className={contentClassName}
         >
-          {text}
+          {shortcut && !reason ? (
+            <span className="flex items-center gap-2">
+              {label}
+              {shortcut}
+            </span>
+          ) : (
+            label
+          )}
         </TooltipContent>
       </TooltipRoot>
     </TooltipProvider>

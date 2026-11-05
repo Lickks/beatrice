@@ -26,6 +26,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -286,6 +287,7 @@ export function IssueDetailBody({
   const { t, i18n } = useTranslation('teamIssues');
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
+  const archiveKey = useAppShortcutDisplay('team-archive-inbox');
   useMarkIssueInboxReadWhileViewing(spaceId, issueId, readsInbox);
   const backLink = useBackLink(peek ? undefined : back);
   const catalog = useIssueCatalog();
@@ -573,7 +575,7 @@ export function IssueDetailBody({
           />
           {onDone &&
             (category === 'done' || category === 'closed' ? (
-              <TeamTip text={t('detail.archiveNotification')}>
+              <TeamTip text={t('detail.archiveNotification')} keys={archiveKey}>
                 <button
                   type="button"
                   aria-label={t('detail.archiveNotification')}

@@ -72,8 +72,7 @@
   "empty": {
     "title": "还没有用量",
     "projectTitle": "这个项目在所选时间内没有运行",
-    "projectBody": "换个时间范围，或回到「全部项目」看整个团队空间的用量。",
-    "showAll": "看全部项目"
+    "projectBody": "换个时间范围，或回到「全部项目」看整个团队空间的用量。"
   },
   "errors": {
     "failed": "失败运行 · {{count}} 天",

@@ -149,7 +149,9 @@
     "resultTitle": "Results / total",
     "view": "View",
     "viewTable": "Table",
-    "viewCards": "Cards"
+    "viewCards": "Cards",
+    "clearSearch": "Clear search",
+    "clearFiltersAndSearch": "Clear filters and search"
   },
   "state": {
     "loading": "Loading",

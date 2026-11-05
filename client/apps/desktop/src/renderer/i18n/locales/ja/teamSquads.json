@@ -8,9 +8,10 @@
     "count_one": "{{count}} スクワッド",
     "count_other": "{{count}} スクワッド",
     "archivedEmpty": "アーカイブ済みのスクワッドはありません",
-    "mineEmpty": "まだスクワッドを作成していません。",
+    "mineEmpty": "まだスクワッドを作成していません",
     "noMatch": "一致するスクワッドはありません",
-    "loadFailedTitle": "スクワッド一覧を読み込めません"
+    "loadFailedTitle": "スクワッド一覧を読み込めません",
+    "emptyDescription": "デジタル社員とメンバーをスクワッドにまとめると、タスクをチーム全体に割り当てられます。"
   },
   "scope": {
     "mine": "自分の",

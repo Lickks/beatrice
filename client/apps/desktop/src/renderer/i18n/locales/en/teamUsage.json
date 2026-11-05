@@ -72,8 +72,7 @@
   "empty": {
     "title": "No usage yet",
     "projectTitle": "No runs in this project for the selected period",
-    "projectBody": "Try another time range, or go back to All projects to see the whole workspace.",
-    "showAll": "Show all projects"
+    "projectBody": "Try another time range, or go back to All projects to see the whole workspace."
   },
   "errors": {
     "failed": "Failed runs · {{count}}d",

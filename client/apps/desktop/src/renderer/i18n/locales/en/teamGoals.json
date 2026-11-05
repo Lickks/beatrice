@@ -4,7 +4,8 @@
     "new": "New goal",
     "count_one": "{{count}} goal",
     "count_other": "{{count}} goals",
-    "empty": "No goals yet"
+    "empty": "No goals yet",
+    "emptyDescription": "A goal is the outcome you're working toward. Its tasks and progress show up under it."
   },
   "status": {
     "planning": "Planning",

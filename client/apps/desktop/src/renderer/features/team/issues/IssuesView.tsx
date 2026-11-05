@@ -12,7 +12,7 @@
  * 进任务详情再返回时滚回原来的位置（照 Multica list-view，按视图和显示方式分别记；看板各列自己的竖向滚动不记）。
  * Shift+点击任务或在任务上按空格：右侧浮出任务预览（issues/peek，照 Multica side peek）；设置里选了「悬浮预览」时普通点击也是预览。
  */
-import { ChartGantt, ChevronDown, Filter, KanbanSquare, List, ListTodo, Plus, Rows3, Search, SearchX, Table2 } from 'lucide-react';
+import { ChartGantt, ChevronDown, Filter, KanbanSquare, List, ListTodo, Plus, Rows3, Search, Table2 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -35,7 +35,7 @@ import { decodeTeamError } from '../api';
 import { LoadFailed, Skeleton } from '../components/LoadStates';
 import { useScrollRestore } from '../components/scrollRestore';
 import { TeamTip } from '../components/TeamTip';
-import { EmptyState } from '../inbox/EmptyState';
+import { EmptyState, NoMatches } from '../inbox/EmptyState';
 import { BatchToolbar } from '../issue-views/BatchToolbar';
 import { DisplayMenu } from '../issue-views/DisplayMenu';
 import { DateFilterMenu, FilterButton, FilterChipsBar, PropertyFilterMenu, RunsChip, SubscribedFilterMenu } from '../issue-views/FilterExtras';
@@ -856,20 +856,18 @@ export function IssuesView({
           <LoadFailed message={t('list.loadFailed')} onRetry={refresh} />
         ) : showEmpty ? (
           hasFilters ? (
-            <EmptyState
-              icon={SearchX}
+            <NoMatches
               title={t('list.noMatch')}
-              action={
-                <Button variant="secondary" size="sm" compact onClick={clearFilters}>
-                  {t('filter.reset')}
-                </Button>
-              }
+              hasFilters={activeDimensions(filters).length > 0 || working || failedOn}
+              hasSearch={!!q}
+              onReset={clearFilters}
             />
           ) : (
             (empty ?? (
               <EmptyState
                 icon={ListTodo}
                 title={t('list.empty')}
+                hint={t('list.emptyDescription')}
                 action={
                   onCreate && (
                     <Button variant="cta" size="sm" compact onClick={() => onCreate({})}>

@@ -43,7 +43,7 @@ import {
 import { EmployeeBatchBar, ListDisplayMenu, MultiFilterMenu, Sparkline } from '../employees/EmployeeListControls';
 import { ENGINE_LABEL, ENGINES, workloadOf, type Access, type Engine, type TeamEmployee } from '../employees/types';
 import { useEmployees } from '../employees/useEmployees';
-import { EmptyState } from '../inbox/EmptyState';
+import { EmptyState, NoMatches } from '../inbox/EmptyState';
 import { EmployeeHoverCard } from '../members/MemberBits';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { InstallFromTemplateButton } from '../templates/InstallFromTemplate';
@@ -291,7 +291,7 @@ function EmployeeList() {
     <TeamPage title={t('title')} icon={Bot} count={loaded ? t('count', { count: counts[scope] }) : undefined} actions={!empty && newButton}>
       <div ref={ref} className="relative flex h-full flex-col gap-3 px-6 py-4">
         {empty ? (
-          <EmptyState icon={Bot} title={t('emptyTitle')} action={newButton} />
+          <EmptyState icon={Bot} title={t('emptyTitle')} hint={t('emptyDescription')} action={newButton} />
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2">
@@ -454,10 +454,16 @@ function EmployeeList() {
               })}
               {padBottom > 0 && <div aria-hidden style={{ height: padBottom }} />}
               {loaded && !failed && rows.length === 0 && (
-                <div className="flex flex-col items-center gap-1 px-4 py-10 text-center text-sm text-[var(--text-secondary)]">
-                  <span className="font-medium text-[var(--text-primary)]">{t('noMatches.title')}</span>
-                  <span>{noMatchText}</span>
-                </div>
+                <NoMatches
+                  title={t('noMatches.title')}
+                  hint={noMatchText}
+                  hasFilters={hasFilters}
+                  hasSearch={query !== ''}
+                  onReset={() => {
+                    setSearch('');
+                    setFilters(EMPTY_FILTERS);
+                  }}
+                />
               )}
             </div>
             {(() => {

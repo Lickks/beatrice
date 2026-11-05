@@ -126,8 +126,9 @@
     "loadFailed": "加载任务失败",
     "total": "共 {{count}} 个任务",
     "empty": "还没有任务",
-    "noMatch": "没有符合筛选条件的任务。",
-    "count": "共 {{count}} 条"
+    "noMatch": "没有符合筛选条件的任务",
+    "count": "共 {{count}} 条",
+    "emptyDescription": "任务是交给成员或数字员工的一件具体工作。派给数字员工，它就会开始处理。"
   },
   "sort": {
     "label": "排序",

@@ -3,7 +3,8 @@
     "title": "목표",
     "new": "새 목표",
     "count_other": "목표 {{count}}개",
-    "empty": "아직 목표가 없습니다"
+    "empty": "아직 목표가 없습니다",
+    "emptyDescription": "목표는 달성하려는 결과입니다. 목표에 딸린 작업과 진행 상황이 여기에 표시됩니다."
   },
   "status": {
     "planning": "계획 중",

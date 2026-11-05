@@ -59,6 +59,7 @@ import {
   type ListView,
 } from '../components/ListToolbar';
 import { useContextMenu } from '../components/contextMenu';
+import { NoMatches } from '../inbox/EmptyState';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { ActorAvatar } from '../avatar/ActorAvatar';
@@ -409,7 +410,11 @@ export function AutopilotsPage() {
               </div>
             </div>
             {shown.length === 0 ? (
-              <p className="py-12 text-center text-13 text-muted-foreground">{t('page.noMatch')}</p>
+              <NoMatches
+                title={t('page.noMatch')}
+                hasFilters={filtered || view.scope !== 'all'}
+                onReset={() => list.update((v) => ({ ...v, scope: 'all', filters: {} }))}
+              />
             ) : (
               <div ref={scrollRef} className={cn(SETTINGS_CARD_CLASS, 'min-h-0 overflow-auto')}>
                 <table className="w-full table-fixed" style={{ minWidth }}>

@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
+import { NoMatches } from '../inbox/EmptyState';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { SelectField } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
@@ -272,14 +273,18 @@ function UsageTab({ data, days, filtered, onShowAll }: {
   const byDate = useMemo(() => new Map(data.daily.map((d) => [d.date, d])), [data.daily]);
 
   if (data.daily.length === 0 && data.byEmployee.length === 0) {
+    // 按项目筛选后没有数据：筛选把它藏起来了，只给清掉筛选的按钮
+    if (filtered) {
+      return (
+        <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)]">
+          <NoMatches title={t('empty.projectTitle')} hint={t('empty.projectBody')} hasFilters onReset={onShowAll} />
+        </div>
+      );
+    }
     return (
       <div className="flex flex-col items-center rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] py-12 text-center">
         <BarChart3 size={22} className="text-[var(--text-tertiary)]" />
-        <p className="mt-3 text-13 font-medium">{t(filtered ? 'empty.projectTitle' : 'empty.title')}</p>
-        {filtered && <p className="mt-1 max-w-md text-12 text-[var(--text-tertiary)]">{t('empty.projectBody')}</p>}
-        {filtered && (
-          <Button size="sm" variant="secondary" className="mt-4" onClick={onShowAll}>{t('empty.showAll')}</Button>
-        )}
+        <p className="mt-3 text-13 font-medium">{t('empty.title')}</p>
       </div>
     );
   }

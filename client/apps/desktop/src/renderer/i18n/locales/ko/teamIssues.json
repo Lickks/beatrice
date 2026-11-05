@@ -126,8 +126,9 @@
     "loadFailed": "작업을 불러오지 못했습니다",
     "total": "이슈 {{count}}개",
     "empty": "아직 이슈가 없습니다",
-    "noMatch": "현재 필터에 맞는 이슈가 없습니다.",
-    "count": "총 {{count}}개"
+    "noMatch": "현재 필터에 맞는 이슈가 없습니다",
+    "count": "총 {{count}}개",
+    "emptyDescription": "작업은 멤버나 디지털 직원에게 맡기는 구체적인 일입니다. 디지털 직원에게 배정하면 바로 진행합니다."
   },
   "sort": {
     "label": "정렬",

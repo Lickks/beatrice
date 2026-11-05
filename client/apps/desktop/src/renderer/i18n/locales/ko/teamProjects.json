@@ -14,7 +14,8 @@
     "failedHint_other": "작업 {{count}}개의 최근 실행이 실패함",
     "working_one": "{{count}}명 작업 중",
     "working_other": "{{count}}명 작업 중",
-    "workingHint": "{{names}} 작업 중"
+    "workingHint": "{{names}} 작업 중",
+    "emptyDescription": "관련 작업을 프로젝트로 묶어 진행 상황과 담당자를 추적하세요."
   },
   "field": {
     "title": "이름",

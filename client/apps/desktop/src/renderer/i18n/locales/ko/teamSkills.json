@@ -2,9 +2,10 @@
   "title": "Skills",
   "new": "새 Skill",
   "search": "Skill 검색",
-  "noMatch": "일치하는 Skill이 없습니다.",
+  "noMatch": "일치하는 Skill이 없습니다",
   "empty": {
-    "title": "아직 Skill이 없습니다"
+    "title": "아직 Skill이 없습니다",
+    "description": "Skill은 디지털 직원이 재사용할 수 있는 작업 방식입니다. 새로 만들거나 이 컴퓨터 또는 URL에서 가져오세요."
   },
   "table": {
     "name": "이름",

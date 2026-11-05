@@ -72,8 +72,7 @@
   "empty": {
     "title": "還沒有用量",
     "projectTitle": "這個專案在所選時間內沒有執行",
-    "projectBody": "換個時間範圍，或回到「全部專案」看整個團隊空間的用量。",
-    "showAll": "看全部專案"
+    "projectBody": "換個時間範圍，或回到「全部專案」看整個團隊空間的用量。"
   },
   "errors": {
     "failed": "失敗運行 · {{count}} 天",

@@ -1,0 +1,142 @@
+// Team · 空状态统一（桌面）：D-2068 首次空的标题不带句号、标题下一句说明；D-2069 筛选 / 搜索无结果只给清除按钮、不给新建。
+// 团队空间、任务、项目、数字员工、Skill 经控制面 /team/v1 对外接口准备，收尾删团队空间，数字员工的 AI 账号一并清掉。
+import assert from 'node:assert/strict';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
+
+let page;
+let me;
+const cleanups = [];
+const aiUsers = [];
+
+async function api(method, path, { token = me?.token, body } = {}) {
+  const res = await fetch(`${CP_URL}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.error) throw new Error(`${method} ${path} 失败: ${res.status} ${JSON.stringify(json).slice(0, 300)}`);
+  return json.result;
+}
+
+async function login(username, password) {
+  const r = await api('POST', '/auth/login', { token: null, body: { username, password } });
+  return { token: String(r.node_token), userId: String(r.user.id) };
+}
+
+async function createSpace() {
+  const name = accName('team');
+  const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
+  cleanups.push(() => api('DELETE', `/team/v1/spaces/${space.id}`));
+  return space;
+}
+
+async function createEmployee(space) {
+  const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL },
+  });
+  aiUsers.push(emp.username);
+  return emp;
+}
+
+const chooseMode = async (name) => {
+  await page.getByRole('button', { name: /^视图：/ }).click(); // radix 菜单用真实点击打开
+  await press(page.getByRole('menuitemradio', { name, exact: true }));
+};
+
+/** 空状态那块（标题所在的容器）里不能有「新建」「创建」按钮 */
+async function noCreateIn(title, what) {
+  const box = page.getByRole('heading', { name: title, exact: true }).locator('xpath=..');
+  assert.equal(await box.getByRole('button', { name: /新建|创建/ }).count(), 0, `${what}：筛选无结果的空状态里不该有创建按钮`);
+}
+
+before(async () => {
+  ({ page } = await app());
+  me = await login(USER, PASSWORD);
+});
+after(async () => {
+  const errors = [];
+  for (const fn of cleanups.reverse()) {
+    try {
+      await fn();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  for (const username of aiUsers) {
+    try {
+      await admin('admin_operator_node_data_cleanup', { name: username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+      await admin('admin_operator_delete', { name: username });
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  try {
+    if (page) await go(page, '#/cc-agent');
+  } finally {
+    await detach();
+  }
+  if (errors.length) throw new AggregateError(errors, '收尾失败');
+});
+
+test(acc.case('D-2068', '空团队空间：任务（列表）、项目、小队、数字员工、Skills、目标的空状态标题依次是「还没有任务」「还没有项目」「还没有小队」「还没有数字员工」「还没有 Skill」「还没有目标」，都不带句号，标题下各有一句说明'), async () => {
+  const space = await createSpace();
+  const pages = [
+    ['issues', '还没有任务', '任务是交给成员或数字员工的一件具体工作', '列表'],
+    ['projects', '还没有项目', '把相关的任务归到一个项目里'],
+    ['squads', '还没有小队', '把数字员工和成员编成小队'],
+    ['employees', '还没有数字员工', '数字员工会接手派给它的任务'],
+    ['skills', '还没有 Skill', 'Skill 是数字员工可以复用的一套工作方法'],
+    ['goals', '还没有目标', '目标是这一段要达到的结果'],
+  ];
+  for (const [path, title, desc, view] of pages) {
+    await go(page, `#/team/${space.id}/${path}`);
+    if (view) await chooseMode(view); // 任务页默认是看板，空看板不出空状态
+    await seen(page.getByRole('heading', { name: title, exact: true }), `${path} 空状态标题不是「${title}」（不带句号）`);
+    await seen(page.getByText(desc, { exact: false }), `${path} 空状态标题下没有一句说明`);
+  }
+});
+
+test(acc.case('D-2069', '任务、项目、数字员工、Skills 的列表里输入搜不到的词 → 空区写「没有符合筛选条件的任务」「没有匹配的项目」「无匹配项」「没有匹配的 Skill」（不带句号），只有「清除搜索」按钮、没有新建；点它列表恢复、搜索框清空'), async () => {
+  const space = await createSpace();
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('issue') } });
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  await createEmployee(space);
+  const skill = await api('POST', `/team/v1/spaces/${space.id}/skills`, { body: { name: accName('skill'), content: '# acc' } });
+  const q = 'acc-不存在的东西';
+
+  // 任务列表
+  await go(page, `#/team/${space.id}/issues`);
+  await chooseMode('列表');
+  const openSearch = page.getByRole('button', { name: '搜索标题或编号', exact: true });
+  if (await openSearch.count()) await press(openSearch);
+  await page.getByRole('textbox', { name: '搜索标题或编号', exact: true }).fill(q);
+  await seen(page.getByRole('heading', { name: '没有符合筛选条件的任务', exact: true }), '任务搜不到时没有「没有符合筛选条件的任务」');
+  await noCreateIn('没有符合筛选条件的任务', '任务');
+  await press(page.getByRole('button', { name: '清除搜索', exact: true }));
+  await page.locator(`[data-issue-id="${issue.id}"]`).waitFor();
+
+  // 项目
+  await go(page, `#/team/${space.id}/projects`);
+  await page.getByPlaceholder('搜索项目', { exact: true }).fill(q);
+  await seen(page.getByRole('heading', { name: '没有匹配的项目', exact: true }), '项目搜不到时没有「没有匹配的项目」');
+  await noCreateIn('没有匹配的项目', '项目');
+  await press(page.getByRole('button', { name: '清除搜索', exact: true }));
+  await seen(page.getByText(project.title, { exact: true }), '清除搜索后项目没回来');
+
+  // 数字员工
+  await go(page, `#/team/${space.id}/employees`);
+  await page.getByLabel('搜索数字员工', { exact: true }).fill(q);
+  await seen(page.getByRole('heading', { name: '无匹配项', exact: true }), '数字员工搜不到时没有「无匹配项」');
+  await noCreateIn('无匹配项', '数字员工');
+  await press(page.getByRole('button', { name: '清除搜索', exact: true }));
+  assert.equal(await page.getByLabel('搜索数字员工', { exact: true }).inputValue(), '', '清除搜索后搜索框没清空');
+
+  // Skills
+  await go(page, `#/team/${space.id}/skills`);
+  await page.getByPlaceholder('搜索…', { exact: true }).fill(q);
+  await seen(page.getByRole('heading', { name: '没有匹配的 Skill', exact: true }), 'Skills 搜不到时没有「没有匹配的 Skill」');
+  await noCreateIn('没有匹配的 Skill', 'Skills');
+  await press(page.getByRole('button', { name: '清除搜索', exact: true }));
+  await seen(page.getByText(skill.name, { exact: false }), '清除搜索后 Skill 没回来');
+});

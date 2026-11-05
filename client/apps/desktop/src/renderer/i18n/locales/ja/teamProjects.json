@@ -14,7 +14,8 @@
     "failedHint_other": "{{count}} 件のタスクで直近の実行が失敗",
     "working_one": "{{count}} 人が作業中",
     "working_other": "{{count}} 人が作業中",
-    "workingHint": "{{names}} が作業中"
+    "workingHint": "{{names}} が作業中",
+    "emptyDescription": "関連するタスクをプロジェクトにまとめ、進捗と担当者を追跡します。"
   },
   "field": {
     "title": "名前",

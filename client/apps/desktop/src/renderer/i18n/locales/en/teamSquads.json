@@ -8,9 +8,10 @@
     "count_one": "{{count}} squad",
     "count_other": "{{count}} squads",
     "archivedEmpty": "No archived squads",
-    "mineEmpty": "You haven't created a squad yet.",
+    "mineEmpty": "You haven't created a squad yet",
     "noMatch": "No matching squads",
-    "loadFailedTitle": "Couldn't load squads"
+    "loadFailedTitle": "Couldn't load squads",
+    "emptyDescription": "Group digital employees and members into a squad so a task can go to the whole squad."
   },
   "scope": {
     "mine": "Mine",

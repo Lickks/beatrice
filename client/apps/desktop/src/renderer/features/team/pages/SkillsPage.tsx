@@ -49,7 +49,7 @@ import { matchesPinyin } from '../employees/activity';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { AvatarStack } from '@/components/avatar/AvatarStack';
 import type { Engine } from '../employees/types';
-import { EmptyState } from '../inbox/EmptyState';
+import { EmptyState, NoMatches } from '../inbox/EmptyState';
 import { LabelChips, OptionsPicker } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { skillKeys, skillListOptions } from '../query/pageQueries';
@@ -343,7 +343,7 @@ export function SkillsPage() {
         ) : error && skills.length === 0 ? (
           <LoadFailed title={t('loadFailedTitle')} message={skillErrorText(t, error)} onRetry={refresh} />
         ) : empty ? (
-          <EmptyState icon={BookOpenText} title={t('empty.title')} action={createButton('sm')} />
+          <EmptyState icon={BookOpenText} title={t('empty.title')} hint={t('empty.description')} action={createButton('sm')} />
         ) : (
           <>
             <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -371,7 +371,15 @@ export function SkillsPage() {
               </div>
             </div>
             {rows.length === 0 ? (
-              <p className="py-12 text-center text-sm text-[var(--text-secondary)]">{t('noMatch')}</p>
+              <NoMatches
+                title={t('noMatch')}
+                hasFilters={filtered}
+                hasSearch={!!q.trim()}
+                onReset={() => {
+                  setQ('');
+                  list.clearFilters();
+                }}
+              />
             ) : (
               <div ref={scrollRef} className="min-h-0 overflow-auto rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
                 <table className="w-full text-left text-sm">

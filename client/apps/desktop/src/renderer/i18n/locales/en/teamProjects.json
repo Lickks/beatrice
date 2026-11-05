@@ -14,7 +14,8 @@
     "failedHint_other": "{{count}} issues failed on their latest run",
     "working_one": "{{count}} working",
     "working_other": "{{count}} working",
-    "workingHint": "{{names}} working"
+    "workingHint": "{{names}} working",
+    "emptyDescription": "Group related tasks into a project to track progress and owners."
   },
   "field": {
     "title": "Name",

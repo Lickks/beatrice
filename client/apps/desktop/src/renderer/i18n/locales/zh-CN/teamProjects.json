@@ -14,7 +14,8 @@
     "failedHint_other": "{{count}} 条任务最近一次运行失败",
     "working_one": "{{count}} 个在工作",
     "working_other": "{{count}} 个在工作",
-    "workingHint": "{{names}} 正在工作"
+    "workingHint": "{{names}} 正在工作",
+    "emptyDescription": "把相关的任务归到一个项目里，跟踪进度和负责人。"
   },
   "field": {
     "title": "名称",
