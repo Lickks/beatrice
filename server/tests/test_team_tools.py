@@ -383,6 +383,11 @@ def test_saved_view_tools_follow_the_view_and_the_caller_sees_only_their_views()
     assert [v["name"] for v in e.ok(token, "view_list")] == ["Open"]  # bob 的个人视图看不见
     listed = e.ok(token, "view_issues", {"view": "open"})  # 按名字，不分大小写
     assert [i["id"] for i in listed["issues"]] == [a["id"], b["id"]]  # 隐藏的 cancelled 不在，按保存的排序
+    assert listed["next_offset"] is None
+    first = e.ok(token, "view_issues", {"view": "open", "limit": 1})  # 没取完给下一页的 offset，取完为空
+    assert [i["id"] for i in first["issues"]] == [a["id"]] and first["total"] == 2 and first["next_offset"] == 1
+    rest = e.ok(token, "view_issues", {"view": "open", "limit": 1, "offset": first["next_offset"]})
+    assert [i["id"] for i in rest["issues"]] == [b["id"]] and rest["next_offset"] is None
     assert gone["id"] not in [i["id"] for i in listed["issues"]]
     assert e.call(token, "view_get", {"view": bob_view["id"]}).status_code == 404
     assert e.ok(token, "view_get", {"view": open_view["id"]})["config"]["sort"] == "created_at"

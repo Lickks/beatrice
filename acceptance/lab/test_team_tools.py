@@ -407,3 +407,26 @@ def test_employee_reads_saved_views_and_subscribed_filter(cp: Cp, me: Node, engi
         assert visible["identifier"] in body and hidden["identifier"] not in body.split("\n")[0]
         assert theirs["name"] not in body, "别人的个人视图列出来了：" + body
         assert open_name in body
+
+
+@pytest.mark.case("W-1079")
+@pytest.mark.parametrize("engine", ENGINES)
+def test_employee_pages_through_a_saved_view(cp: Cp, me: Node, engine: str) -> None:
+    """视图里的任务一页拿不完时，view_issues 给 next_offset，员工照着翻页能拿到全部（参考 Multica #9855 的分页）。"""
+    with team_space(cp, me, engine) as (sid, emp):
+        view_name = acc_name("paged-view")
+        must(team("POST", f"/spaces/{sid}/issue-views", me, {"name": view_name, "config": {
+            "scope": "issues", "tab": "all", "mode": "list", "sort": "created_at", "direction": "asc",
+            "filters": {"status": ["todo"]}}}), "建视图")
+        listed = [new_issue(me, sid, title=acc_name(f"paged-{n}"), status="todo") for n in range(3)]
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], status="in_progress", description=(
+            f"Use the beatrice_team tool view_issues with view `{view_name}` and limit 1. Keep calling it with "
+            f"offset set to the returned next_offset until next_offset is null. Then add one comment on this issue "
+            f"whose text is the identifiers of every issue you got, one per line. Do nothing else."))
+        run = wait_run(me, issue["id"])
+        assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
+        body = "\n".join(c["content"] for c in must(team("GET", f"/issues/{issue['id']}/comments", me), "读评论")
+                          if c["author_type"] == "employee")
+        missing = [i["identifier"] for i in listed if i["identifier"] not in body]
+        assert not missing, f"翻页没拿全，缺 {missing}：{body!r:.400}"
+

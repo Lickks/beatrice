@@ -482,19 +482,22 @@ def view_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[
 
 @_tool("view_issues", "view", "List the issues a saved issue view shows, in its saved order, with every filter the "
        "view saves applied by the server (multica view issues). Descriptions are omitted, use issue_get for the full "
-       "issue. Inside an employee run the view and any 'subscribed' condition are the owner's.", {
+       "issue. Inside an employee run the view and any 'subscribed' condition are the owner's. One call returns at "
+       "most 100 issues: while next_offset is not null, call again with offset=next_offset to get the rest.", {
            "view": _p("string", "View id or exact name"),
            "limit": _p("integer", "Page size (default 100, max 100)", minimum=1),
            "offset": _p("integer", "Offset", minimum=0),
        }, required=("view",))
 def view_issues(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     row = _saved_view(session, ident, args["view"])
+    offset = args.get("offset") or 0
     params: dict[str, Any] = {**view_query_params(session, row), "limit": min(args.get("limit") or 100, 100),
-                              "offset": args.get("offset") or 0}
+                              "offset": offset}
     result = _svc(ctx, "issues", "query_issues")(session, ident.space_id, params, user_id=_owner(session, ident))
+    end = offset + len(result["issues"])
     return {"view": {"id": row.id, "name": row.name},
             "issues": [{k: v for k, v in i.items() if k != "description"} for i in result["issues"]],
-            "total": result["total"]}
+            "total": result["total"], "next_offset": end if result["issues"] and end < result["total"] else None}
 
 
 @_tool("issue_reorder", "issue", "Move an issue inside its current status column (multica issue reorder): give "
