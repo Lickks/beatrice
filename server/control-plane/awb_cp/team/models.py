@@ -561,6 +561,10 @@ class TeamRun(ControlBase):
     trigger_comment_id: Mapped[str | None] = _id(nullable=True)
     coalesced_comment_ids_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
     delivered_comment_ids_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+
+    def covers_comment(self, comment_id: str) -> bool:
+        """这次运行是否以该评论为触发，或把它合并进来了（Multica taskCoversReplyParent）。"""
+        return self.trigger_comment_id == comment_id or comment_id in (self.coalesced_comment_ids_json or [])
     #: 线程根（同一任务同一数字员工同一线程只允许一个 queued/dispatched）；赋值类为 ''
     comment_thread_id: Mapped[str] = mapped_column(ID, nullable=False, default="")
     trigger_summary: Mapped[str] = mapped_column(String(512), nullable=False, default="")

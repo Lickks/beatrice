@@ -618,10 +618,6 @@ def turn_extension(session: Session, run: tm.TeamRun) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-def _covers(run: tm.TeamRun, comment_id: str) -> bool:
-    return run.trigger_comment_id == comment_id or comment_id in (run.coalesced_comment_ids_json or [])
-
-
 def _suppress_leader_self(session: Session, issue_id: str, leader_id: str, squad_id: str) -> bool:
     """shouldSuppressSquadLeaderSelfTrigger：leader 自己的评论只有出自同小队的 worker 运行才唤醒自己。"""
     latest = session.scalar(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue_id,
@@ -645,7 +641,7 @@ def make_leader_route(ctx: TeamContext) -> Any:
             worker = session.get(tm.TeamRun, run_id)
             leader_run = session.get(tm.TeamRun, parent.source_run_id) if parent.source_run_id else None
             if (worker is not None and not worker.is_leader and worker.employee_id == author_id
-                    and worker.issue_id == issue.id and _covers(worker, parent.id)
+                    and worker.issue_id == issue.id and worker.covers_comment(parent.id)
                     and leader_run is not None and leader_run.is_leader and leader_run.squad_id
                     and leader_run.employee_id == parent.author_id
                     and not (issue.assignee_type == ACTOR_SQUAD and issue.assignee_id == leader_run.squad_id)):

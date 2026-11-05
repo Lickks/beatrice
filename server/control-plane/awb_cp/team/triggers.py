@@ -49,6 +49,9 @@ TERMINAL_RUN = ("completed", "failed", "cancelled")
 PENDING_RUN = ("queued", "dispatched")
 UNFINISHED_RUN = ("deferred", "queued", "dispatched", "running", "waiting_local_directory")
 MAX_PREVIEW_ISSUES = 500
+#: 员工 @ 员工插话的上限（Multica：每轮 10 条，每个员工每轮 3 条）；超了不插话，照常排一次后续运行
+STEER_TURN_CAP = 10
+STEER_EMPLOYEE_TURN_CAP = 3
 
 REASONS = {
     "issue_assignee": "Current issue assignment will trigger this employee.",
@@ -448,17 +451,21 @@ class TriggerService:
 
     @staticmethod
     def _root_owners(session: Session, issue_id: str, root_id: str) -> list[tuple[str, str | None]]:
-        """曾以该根为触发跑过的员工（含插话已送达），每人取最近一次、优先带小队的（ListConversationRootOwners）。"""
+        """曾以该根为触发跑过的员工（含插话已送达、含根被合并进排队运行的），每人取最近一次、优先带小队的（ListConversationRootOwners）。"""
         steered = select(tm.TeamRunSupplement.run_id).where(
             tm.TeamRunSupplement.comment_id == root_id, tm.TeamRunSupplement.status == "delivered")
+        steered_ids = set(session.scalars(steered))
+        # coalesced_comment_ids_json 是 JSON 列，按 Python 判断，不依赖各数据库的 JSON 包含语法
         rows = session.execute(
-            select(tm.TeamRun.employee_id, tm.TeamRun.squad_id)
-            .where(tm.TeamRun.issue_id == issue_id,
-                   (tm.TeamRun.trigger_comment_id == root_id) | tm.TeamRun.id.in_(steered))
+            select(tm.TeamRun)
+            .where(tm.TeamRun.issue_id == issue_id)
             .order_by(tm.TeamRun.created_at.desc())
-        ).all()
+        ).scalars().all()
         owners: dict[str, str | None] = {}
-        for emp_id, squad_id in rows:
+        for run in rows:
+            if run.id not in steered_ids and not run.covers_comment(root_id):
+                continue
+            emp_id, squad_id = run.employee_id, run.squad_id
             if emp_id not in owners or (owners[emp_id] is None and squad_id):
                 owners[emp_id] = owners.get(emp_id) or squad_id
         return list(owners.items())
@@ -472,8 +479,9 @@ class TriggerService:
     def on_comment_created(
         self, session: Session, comment: tm.TeamComment, issue: tm.TeamIssue, actor_type: str, actor_id: str,
         suppress_employee_ids: list[str] | None = None, steer_run_ids: list[str] | None = None,
-        run_id: str | None = None, outcomes: list[Any] | None = None, **_: Any,
+        run_id: str | None = None, outcomes: list[Any] | None = None, steer_allowed: bool = True, **_: Any,
     ) -> None:
+        """``steer_allowed=False``（带附件）时任何人的评论都不插话，只排运行。"""
         if self.platform_comment(comment):
             return
         parent = session.get(tm.TeamComment, comment.parent_id) if comment.parent_id else None
@@ -482,7 +490,8 @@ class TriggerService:
                                                 comment_id=comment.id, run_id=run_id)
         steer = list(steer_run_ids or []) if actor_type == ACTOR_MEMBER else []
         self._fire(session, issue, comment, targets, blocked, actor_type, actor_id, run_id,
-                   set(suppress_employee_ids or []), steer, outcomes if outcomes is not None else [])
+                   set(suppress_employee_ids or []), steer, outcomes if outcomes is not None else [],
+                   steer_by_employee=steer_allowed and actor_type == ACTOR_EMPLOYEE)
 
     def on_comment_updated(
         self, session: Session, comment: tm.TeamComment, issue: tm.TeamIssue, prev_content: str,
@@ -497,12 +506,48 @@ class TriggerService:
         self._fire(session, issue, comment, targets, blocked, actor_type, actor_id, run_id,
                    set(comment.suppressed_employee_ids_json or []), [], outcomes if outcomes is not None else [])
 
+    @staticmethod
+    def _steerable_run(session: Session, issue: tm.TeamIssue, target: Target, actor_id: str) -> tm.TeamRun | None:
+        """员工 @ 员工时，被 @ 的那个员工正在这个任务上跑的一轮；没有就返回 None（走排队）。
+        只给被显式 @ 的员工插（不给隐式路由的负责人），不插给自己；这一轮总共收过 10 条、这个员工在这一轮已经插过 3 条，就不插。"""
+        if target.source not in ("mention", "mention_squad_leader") or target.employee.user_id == actor_id:
+            return None
+        # ponytail: 没加行锁，两个员工同一瞬间插同一轮可能多插一条；超限到这种程度再加 SELECT FOR UPDATE。
+        run = session.scalars(
+            select(tm.TeamRun).where(tm.TeamRun.issue_id == issue.id, tm.TeamRun.employee_id == target.employee.user_id,
+                                      tm.TeamRun.status == "running")
+            .order_by(tm.TeamRun.created_at.desc())
+        ).first()
+        if run is None:
+            return None
+        received = session.scalars(select(tm.TeamRunSupplement).where(tm.TeamRunSupplement.run_id == run.id)).all()
+        if len(received) >= STEER_TURN_CAP or sum(1 for s in received if s.author_id == actor_id) >= STEER_EMPLOYEE_TURN_CAP:
+            return None
+        return run
+
+    def _notice_denied(self, session: Session, issue: tm.TeamIssue, comment: tm.TeamComment,
+                       blocked: list[dict[str, str]]) -> None:
+        """显式 @ 因没有权限（或对方不存在）被挡：在这条评论下留一条系统回复，串里有记录（Multica noteCommentInvocationDenied）。
+        只算 invocation_not_allowed（员工归档、自己 @ 自己不算）。系统回复是平台写的，不会再触发（platform_comment）。"""
+        denied = [b for b in blocked if b["reason_code"] == "invocation_not_allowed"]
+        comments = self.ctx.services.get("comments")
+        if not denied or comments is None:
+            return
+        # 名字只取作者写的标签，不去查对方的名字（那样会泄露对方的信息）
+        labels = {(m.type, m.id): m.label for m in parse_mentions(comment.content)}
+        lines = "".join(f"\n- **{labels.get((b['target_type'], b['target_id']), b['target_id'])}**"
+                        for b in denied)
+        comments.create_comment(
+            session, self.ctx, issue_id=issue.id, actor_type=ACTOR_SYSTEM, actor_id="", type="system",
+            parent_id=comment.id, content=f"以下 @ 没有触发，目标不存在或没有权限：{lines}")
+
     def _fire(
         self, session: Session, issue: tm.TeamIssue, comment: tm.TeamComment, targets: list[Target],
         blocked: list[dict[str, str]], actor_type: str, actor_id: str, run_id: str | None,
-        suppressed: set[str], steer_run_ids: list[str], outcomes: list[Any],
+        suppressed: set[str], steer_run_ids: list[str], outcomes: list[Any], steer_by_employee: bool = False,
     ) -> None:
         outcomes.extend(blocked)
+        self._notice_denied(session, issue, comment, blocked)
         runs = self.ctx.services.get("runs")
         if runs is None:
             return
@@ -518,6 +563,10 @@ class TriggerService:
                         and run.status == "running" and runs.steer(session, run, comment, actor_id) is not None:
                     result = {"status": "steered", "reason": "steered"}
                     break
+            if result is None and steer_by_employee:
+                run = self._steerable_run(session, issue, target, actor_id)
+                if run is not None and runs.steer(session, run, comment, actor_id) is not None:
+                    result = {"status": "steered", "reason": "steered"}
             if result is None:
                 result = runs.enqueue(
                     session, employee_id=emp_id, kind="issue", trigger_source=target.source, issue_id=issue.id,

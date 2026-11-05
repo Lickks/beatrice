@@ -254,7 +254,7 @@ def create_comment(
                      actor_id=actor_id, run_id=run_id)
     ctx.bus.emit(session, "comment.created", comment=comment, issue=issue, actor_type=actor_type, actor_id=actor_id,
                  suppress_employee_ids=list(suppress_employee_ids or []),
-                 steer_run_ids=[] if linked else list(steer_run_ids or []), run_id=run_id,
+                 steer_run_ids=[] if linked else list(steer_run_ids or []), steer_allowed=not linked, run_id=run_id,
                  outcomes=outcomes if outcomes is not None else [])
     return comment
 

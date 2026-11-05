@@ -560,3 +560,39 @@ def test_retry_decision_is_one_rule_for_will_retry_and_fail() -> None:
     assert will_retry(tm.TeamRun(kind="issue", issue_id="tis", **base))
     assert not will_retry(tm.TeamRun(kind="issue", **base))  # 没有任务 / 对话：无处可回，fail() 不会重试
     assert not will_retry(tm.TeamRun(kind="autopilot", issue_id="tis", **base))
+
+
+def test_deleting_a_coalesced_comment_cancels_the_queued_run() -> None:
+    """MUL-8416 同族：被合并进排队运行的评论删了，整次排队运行取消（CancelAgentTasksByTriggerComment）；别的运行不动。"""
+    h = TeamHarness()
+    x = setup(h)
+    root = add_comment(h, x.alice["id"], "first")
+    reply = add_comment(h, x.alice["id"], "merged reply", root=root)
+    other = add_comment(h, x.alice["id"], "another thread")
+    merged = enqueue(h, x, trigger_source="mention", trigger_comment_id=root)["run_id"]
+    assert enqueue(h, x, trigger_source="mention", trigger_comment_id=reply)["status"] == "coalesced"
+    unrelated = enqueue(h, x, trigger_source="mention", trigger_comment_id=other)["run_id"]
+    with h.ctx.session() as s:
+        run = s.get(tm.TeamRun, merged)
+        assert run.trigger_comment_id == reply and run.coalesced_comment_ids_json == [root]
+    r = h.client.delete(f"/team/v1/comments/{root}", headers=x.alice["headers"])
+    assert r.status_code == 200, r.text
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, merged).status == "cancelled"
+        assert s.get(tm.TeamRun, unrelated).status == "queued"
+
+
+def test_employee_steer_is_framed_as_peer_input() -> None:
+    """#9630：数字员工插进来的话按同行输入交给引擎，不说成人的指示（人的仍是 ADDITIONAL GUIDANCE）。"""
+    h = TeamHarness()
+    x = setup(h)
+    run_id = enqueue(h, x)["run_id"]
+    poll(h)
+    node(h, f"runs/{run_id}/start", {})
+    cid = add_comment(h, x.emp, "please also run the linter")
+    with h.ctx.session() as s:
+        x.runs.steer(s, s.get(tm.TeamRun, run_id), s.get(tm.TeamComment, cid), x.emp)
+    cmds = poll(h, runs=[run_id])
+    assert cmds[0]["type"] == "steer"
+    assert "[ADDITIONAL INPUT] Another agent, \"Eve\"" in cmds[0]["text"] and "Agent message:\nplease also run" in cmds[0]["text"]
+    assert "[ADDITIONAL GUIDANCE]" not in cmds[0]["text"] and "Human" not in cmds[0]["text"]

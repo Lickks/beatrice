@@ -352,3 +352,18 @@ def test_update_comment_expected_revision_checked() -> None:
     assert patch(expected_revision="x").status_code == 400
     assert patch(expected_revision=c["revision"] + 5).status_code == 409
     assert patch(expected_revision=c["revision"]).status_code == 200
+
+
+def test_mentions_in_code_are_examples_not_mentions() -> None:
+    """MUL-6546 / #7397：围栏代码块（长围栏包短围栏、~~~、没闭合）和行内代码里的提及不算，引用块里的照算。"""
+    tick = "`"
+    mention = "[@a](mention://employee/e1)"
+    assert [m.id for m in parse_mentions(mention)] == ["e1"]
+    assert parse_mentions(f"{tick}{mention}{tick}") == []
+    assert parse_mentions(f"{tick * 3}\n{mention}\n{tick * 3}") == []
+    assert parse_mentions(f"~~~\n{mention}\n~~~") == []
+    assert parse_mentions(f"{tick * 3}\n{mention}") == []  # 没闭合：管到结尾
+    assert [m.id for m in parse_mentions(f"{tick * 4}md\n{tick * 3}\n{mention}\n{tick * 3}\n{tick * 4}\n{mention}")] == ["e1"]
+    assert parse_mentions(f"{tick * 2}x{tick * 2} {mention}") != []
+    assert parse_mentions(f"{tick * 2}{mention}{tick * 2}") == []
+    assert [m.id for m in parse_mentions(f"> {mention}")] == ["e1"]

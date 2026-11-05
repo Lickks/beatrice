@@ -537,3 +537,123 @@ def test_previews_match_real_paths() -> None:
     r = e.h.client.post(f"/team/v1/issues/{issue['id']}/comments/trigger-preview", json={"content": "x"},
                         headers=outsider["headers"])
     assert r.status_code == 404
+
+
+def replies(e: Env, parent_id: str) -> list[tm.TeamComment]:
+    with e.h.ctx.session() as s:
+        rows = list(s.scalars(select(tm.TeamComment).where(tm.TeamComment.parent_id == parent_id)))
+        s.expunge_all()
+        return rows
+
+
+def test_root_folded_into_queued_run_keeps_thread_owner() -> None:
+    """MUL-8416：根评论被合并进排队运行后，只在合并列表里，线程归属仍在（ListConversationRootOwners）。"""
+    e = Env()
+    emp, other = e.employee(), e.employee()
+    issue = e.issue(assignee_type="employee", assignee_id=emp)
+    e.cancel_all(issue["id"])  # 分配时那次运行先撤掉，只看评论触发的
+    root = e.comment(issue["id"], "root without a mention", e.bob)
+    follow = e.comment(issue["id"], "follow-up merged into the root's run", e.bob, parent_id=root["id"])
+    (run,) = e.queued(issue["id"])
+    assert run.trigger_comment_id == follow["id"] and run.coalesced_comment_ids_json == [root["id"]]
+    # 负责人换成真人后，根下不 @ 的回复只能靠线程归属交给 emp
+    e.patch(issue["id"], assignee_type="member", assignee_id=e.alice["id"], suppress_run=True)
+    later = e.comment(issue["id"], "later reply in the same thread", e.bob, parent_id=root["id"])
+    assert [(o["target_id"], o["status"]) for o in later["trigger_outcomes"]] == [(emp, "coalesced")]
+    (run,) = e.queued(issue["id"])
+    assert run.employee_id == emp and run.trigger_comment_id == later["id"]
+
+
+def test_denied_mention_leaves_a_system_reply_under_the_comment() -> None:
+    """MUL-8203 / #9624：显式 @ 因没有权限或对方不存在被挡 → 这条评论下留一条系统回复，只写作者写的名字。"""
+    e = Env()
+    private, open_ = e.employee(access="private"), e.employee()
+    issue = e.issue()
+    posted = e.comment(issue["id"], f"{m('employee', private, 'Secret')} {m('employee', open_, 'Open')} "
+                                    f"{m('employee', 'nobody', 'Ghost')}", e.bob)
+    notes = replies(e, posted["id"])
+    assert [(n.author_type, n.type) for n in notes] == [("system", "system")]
+    text = notes[0].content
+    assert "Secret" in text and "Ghost" in text and "Open" not in text and "mention://" not in text
+    assert "目标不存在或没有权限" in text
+    assert [r.employee_id for r in e.runs_of(issue["id"])] == [open_]
+    # /note 不起运行，也不算被挡
+    quiet = e.comment(issue["id"], f"/note {m('employee', private, 'Secret')}", e.bob)
+    assert replies(e, quiet["id"]) == []
+    # 数字员工发的 @ 同样留
+    e.cancel_all(issue["id"])
+    e.emp_comment(issue["id"], open_, m("employee", private, "Priv"))
+    with e.h.ctx.session() as s:
+        emp_comment = s.scalars(select(tm.TeamComment).where(tm.TeamComment.author_type == "employee",
+                                                             tm.TeamComment.author_id == open_)
+                                .order_by(tm.TeamComment.created_at.desc())).first()
+        emp_id = emp_comment.id
+    (note,) = replies(e, emp_id)
+    assert note.author_type == "system" and "Priv" in note.content
+
+
+def test_mention_inside_code_is_not_a_trigger() -> None:
+    """MUL-6546 / #7397：代码块、行内代码里的 @ 只是举例，不唤醒员工。"""
+    e = Env()
+    a = e.employee()
+    issue = e.issue()
+    mention = m("employee", a, "a")
+    out = e.comment(issue["id"], f"```\n{mention}\n```\nand `{mention}` inline")
+    assert out["trigger_outcomes"] == [] and e.runs_of(issue["id"]) == []
+    assert [o["target_id"] for o in e.comment(issue["id"], f"outside {mention}")["trigger_outcomes"]] == [a]
+
+
+def test_employee_mention_steers_running_turn_of_the_mentioned_employee() -> None:
+    """MUL-8285 / #9630：员工 @ 员工，被 @ 的那个员工正在这个任务上跑 → 插进这一轮，不另起运行。"""
+    e = Env()
+    a, b = e.employee(), e.employee()
+    issue = e.issue()
+    e.comment(issue["id"], m("employee", a, "a") + " start")
+    (run,) = e.queued(issue["id"])
+    e.set_run(run.id, status="running")
+    out = e.emp_comment(issue["id"], b, m("employee", a, "a") + " also check the tests")
+    assert out == [{"target_type": "employee", "target_id": a, "status": "steered", "reason_code": "steered"}]
+    assert len(e.runs_of(issue["id"])) == 1
+    with e.h.ctx.session() as s:
+        sup = s.scalars(select(tm.TeamRunSupplement)).one()
+        assert (sup.run_id, sup.author_id, sup.status) == (run.id, b, "pending")
+    # 不插给自己
+    assert e.emp_comment(issue["id"], a, m("employee", a, "a") + " self")[0]["status"] != "steered"
+
+
+def test_employee_steer_caps_and_replay_on_turn_end() -> None:
+    """#9630 上限：一轮总共 10 条、同一员工一轮 3 条，超了照常排队；插话没送达就结束 → 按 @ 补排（取消不补）。"""
+    e = Env()
+    a = e.employee()
+    issue = e.issue()
+    e.comment(issue["id"], m("employee", a, "a") + " start")
+    (run,) = e.queued(issue["id"])
+    e.set_run(run.id, status="running")
+    steerers = [e.employee() for _ in range(4)]
+    mention = m("employee", a, "a")
+    statuses = []
+    for i in range(3):
+        statuses += [o["status"] for o in e.emp_comment(issue["id"], steerers[0], f"{mention} note {i}")]
+    assert statuses == ["steered"] * 3
+    # 同一员工第 4 条：不插话，照常排队（同一任务上已有运行在跑，会是 deferred）
+    assert [o["status"] for o in e.emp_comment(issue["id"], steerers[0], f"{mention} note 3")] in (["queued"], ["deferred"])
+    for n in range(7):
+        statuses = [o["status"] for o in e.emp_comment(issue["id"], steerers[1 + n // 3], f"{mention} more {n}")]
+        assert statuses == ["steered"], (n, statuses)
+    assert [o["status"] for o in e.emp_comment(issue["id"], steerers[3], f"{mention} over the turn cap")] != ["steered"]
+    with e.h.ctx.session() as s:
+        steer_comments = {sup.comment_id for sup in s.scalars(
+            select(tm.TeamRunSupplement).where(tm.TeamRunSupplement.run_id == run.id))}
+    assert len(steer_comments) == 10
+    with e.h.ctx.session() as s:
+        e.runs.fail(s, s.get(tm.TeamRun, run.id), "model_missing", "no model")
+    replayed = [r for r in e.runs_of(issue["id"], status="queued") if r.trigger_comment_id in steer_comments]
+    assert len(replayed) == 10 and {r.trigger_source for r in replayed} == {"mention"}
+    # 人停掉的那一轮不补
+    e.cancel_all(issue["id"])
+    e.comment(issue["id"], f"{mention} again")
+    (run2,) = [r for r in e.queued(issue["id"]) if r.employee_id == a][-1:]
+    e.set_run(run2.id, status="running")
+    assert e.emp_comment(issue["id"], steerers[0], f"{mention} during")[0]["status"] == "steered"
+    e.req("POST", f"/runs/{run2.id}/cancel", e.alice)
+    assert [r for r in e.queued(issue["id"]) if r.employee_id == a] == []

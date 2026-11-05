@@ -245,3 +245,85 @@ def test_steer_comment_into_running_turn(cp: Cp, me: Node, engine: str) -> None:
             assert [r["id"] for r in runs(me, iid)] == [run_id]
         finally:
             stop_all(me, iid)
+
+
+def comments_of(node: Node, issue_id: str) -> list[dict[str, Any]]:
+    return must(team("GET", f"/issues/{issue_id}/comments", node), "列评论")
+
+
+@pytest.mark.case("W-1036")
+def test_denied_mention_leaves_a_system_reply_under_the_comment(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    member = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, acct.user_id)
+        private = new_employee(me, sid, made, access="private")["id"]
+        open_ = new_employee(me, sid, made, access="space")["id"]
+        iid = new_issue(me, sid)["id"]
+        try:
+            content = (f"[@Hidden](mention://employee/{private}) [@Open](mention://employee/{open_}) "
+                       "[@Ghost](mention://employee/acc-nobody)")
+            posted = comment(member, iid, content)
+            assert [t for t in targets(posted["trigger_outcomes"]) if t[1] != "blocked"] == [(open_, "queued")], posted
+            replies = [c for c in comments_of(me, iid) if c.get("parent_id") == posted["id"]]
+            assert [(c["author_type"], c["type"]) for c in replies] == [("system", "system")], replies
+            text = replies[0]["content"]
+            assert "目标不存在或没有权限" in text and "Hidden" in text and "Ghost" in text and "Open" not in text, text
+            assert "mention://" not in text, text
+            assert private not in text and open_ not in text, "系统回复里泄露了 id"
+            # /note 不算被挡，不留回复
+            quiet = comment(member, iid, f"/note {m('employee', private)}")
+            assert [c for c in comments_of(me, iid) if c.get("parent_id") == quiet["id"]] == []
+        finally:
+            stop_all(me, iid)
+
+
+@pytest.mark.case("W-1037")
+def test_mentions_in_code_do_not_trigger_employees(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space")["id"]
+        iid = new_issue(me, sid)["id"]
+        mention = m("employee", emp)
+        fence = "`" * 3
+        try:
+            out = comment(me, iid, f"{fence}\n{mention}\n{fence}\nand inline `{mention}` too")["trigger_outcomes"]
+            assert out == [] and runs(me, iid) == [], out
+            # 把提及挪到代码外面才触发
+            assert targets(comment(me, iid, f"now for real {mention}")["trigger_outcomes"]) == [(emp, "queued")]
+        finally:
+            stop_all(me, iid)
+
+
+@pytest.mark.case("W-1039")
+@pytest.mark.weekly
+@pytest.mark.slow(1500)
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_employee_mention_steers_running_turn_of_the_mentioned_employee(cp: Cp, me: Node, engine: str) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        a = new_employee(me, sid, made, access="space", engine=engine)["id"]
+        b = new_employee(me, sid, made, access="space", engine=engine)["id"]
+        issue = new_issue(me, sid, title="acc-steer-by-employee",
+                          description="Run the shell command `sleep 900`, then post a short comment saying done.",
+                          assignee_type="employee", assignee_id=a)
+        iid = issue["id"]
+        try:
+            run_a = runs(me, iid)[0]["id"]
+            deadline = time.time() + 600
+            while must(team("GET", f"/runs/{run_a}", me), "读运行")["status"] != "running":
+                assert time.time() < deadline, "10 分钟内 A 的运行没进入 running"
+                time.sleep(3)
+            # B 被成员叫起来，在评论里 @ 正在跑的 A
+            comment(me, iid, f"{m('employee', b)} Post exactly one comment on this issue, as a reply to this message, "
+                             f"that starts with {m('employee', a)} and says: acc steer from B. Do nothing else.")
+            deadline = time.time() + 900
+            from_b: list[dict[str, Any]] = []
+            while not from_b and time.time() < deadline:
+                from_b = [c for c in comments_of(me, iid) if c["author_type"] == "employee" and c["author_id"] == b]
+                time.sleep(5)
+            assert from_b, "15 分钟内 B 没有发出评论"
+            run = must(team("GET", f"/runs/{run_a}", me), "读运行")
+            assert {c["id"] for c in from_b} & {s["comment_id"] for s in run.get("supplements", [])}, \
+                f"B 的 @ 没有插进 A 的这一轮: {run.get('supplements')!r:.300}"
+            assert [r["id"] for r in runs(me, iid) if r["employee_id"] == a] == [run_a], "A 另起了运行"
+        finally:
+            stop_all(me, iid)
