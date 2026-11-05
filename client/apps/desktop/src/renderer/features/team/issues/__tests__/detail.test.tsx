@@ -786,6 +786,21 @@ describe('label activity, run chip and system comments', () => {
     expect(post).toHaveBeenCalledWith('/team/v1/runs/r9/retry', { fresh: false });
   });
 
+  it('shows a notice the platform posted (author is system) as a plain comment, not a run error', () => {
+    render(
+      <Timeline
+        issue={ISSUE}
+        entries={[comment({ id: 'k3', thread_root_id: 'k3', author_type: 'system', author_id: '', type: 'system', content: '以下 @ 没有触发' })]}
+        runs={[]}
+        supplements={{}}
+        onChanged={() => {}}
+      />,
+    );
+    expect(document.querySelector('[data-system-comment]')).toBeNull();
+    expect(document.querySelector('[data-comment-content="k3"]')?.textContent).toContain('以下 @ 没有触发');
+    expect(screen.queryByRole('button', { name: 'comment.showLog' })).toBeNull();
+  });
+
   it('releases the retry button once the request returns, so the failed card does not spin forever', async () => {
     post.mockClear();
     post.mockResolvedValue({});

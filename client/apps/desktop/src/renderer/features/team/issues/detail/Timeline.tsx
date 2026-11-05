@@ -119,7 +119,8 @@ export function mergeHandoffs(entries: TimelineEntry[]): TimelineEntry[] {
 export function mergeRepeatedRunErrors(entries: TimelineEntry[]): { entries: TimelineEntry[]; repeats: Map<string, number> } {
   const replied = new Set(entries.filter((e) => e.type === 'comment' && e.id !== e.thread_root_id).map((e) => (e as CommentEntry).thread_root_id));
   const isRunError = (e: TimelineEntry): e is CommentEntry =>
-    e.type === 'comment' && e.comment_type === 'system' && e.id === e.thread_root_id && !e.deleted_at && !replied.has(e.id);
+    e.type === 'comment' && e.comment_type === 'system' && e.author_type !== 'system' && e.id === e.thread_root_id &&
+    !e.deleted_at && !replied.has(e.id);
   const latest = new Map<string, CommentEntry>();
   const count = new Map<string, number>();
   for (const e of entries) {
@@ -578,8 +579,9 @@ const CommentCard = memo(function CommentCard({
   const canDelete = isMine || isAdmin;
   const isRoot = comment.id === root.id;
   const isConclusion = root.conclusion_comment_id === comment.id;
-  /** 运行失败时系统替数字员工记下的报错（照 Multica system comment）：标成「运行报错」、原文用等宽小字，带重试 */
-  const system = kind === 'system';
+  /** 运行失败时系统替数字员工记下的报错（照 Multica system comment）：标成「运行报错」、原文用等宽小字，带重试。
+   *  平台自己发的提示（作者是系统：@ 没触发、卡住待人处理）不是报错，照普通评论显示 */
+  const runError = kind === 'system' && comment.author_type !== 'system';
   const name = comment.author_type === 'system' ? t('activity.system') : catalog.actorName(comment.author_type, comment.author_id);
 
   const act = async (fn: () => Promise<unknown>) => {
@@ -729,12 +731,12 @@ const CommentCard = memo(function CommentCard({
         {kind === 'progress_update' && (
           <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1 text-[var(--text-secondary)]">{t('comment.progress')}</span>
         )}
-        {system && (
+        {runError && (
           <span className="shrink-0 rounded bg-[var(--error-bg)] px-1 text-[var(--error-fg)]" data-system-comment>
             {t('comment.systemTag')}
           </span>
         )}
-        {system && repeat && repeat > 1 && (
+        {runError && repeat && repeat > 1 && (
           <TeamTip text={t('comment.repeated', { count: repeat })}>
             <span className="shrink-0 font-medium text-[var(--error-fg)]" data-repeat={repeat}>×{repeat}</span>
           </TeamTip>
@@ -845,7 +847,7 @@ const CommentCard = memo(function CommentCard({
           </div>
         ) : (
           <>
-            {system ? (
+            {runError ? (
               <div data-comment-content={comment.id}>
                 {/* 原因和建议在标题下的失败卡片里，这里的报错原文（多是 git 输出）默认收起 */}
                 <div className="-ml-1.5 mt-0.5 flex flex-wrap items-center gap-1">

@@ -1,5 +1,5 @@
 // Team · 任务页的运行显示（桌面）：D-1220 评论串末尾的实时运行块（没有触发评论的运行）；D-1221 被评论叫起来的运行块落在那一串里；
-// D-1222 头部「N 个数字员工工作中」徽标；D-1223 执行日志标题的运行合计和「运行记录」弹窗。
+// D-1222 头部「N 个数字员工工作中」徽标；D-1223 执行日志标题的运行合计和「运行记录」弹窗；D-2079 平台发的系统回复不标「运行报错」。
 // 团队空间、数字员工、任务、评论经控制面对外接口准备，运行要跑得够久才能看到进行中的样子，收尾停掉运行并删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -200,4 +200,21 @@ test(acc.case('D-1223', '执行日志标题写「N 次运行」，点它打开�
   } finally {
     await stopRuns(issue);
   }
+});
+
+test(acc.case('D-2079', '成员 @ 一个不存在的数字员工，评论下的系统回复「以下 @ 没有触发」照普通评论显示：不标「运行报错」，正文直接看得到'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space, {});
+  const posted = await api('POST', `/team/v1/issues/${issue.id}/comments`, {
+    body: { content: `[@${accName('ghost')}](mention://employee/acc-nobody) 看一下` },
+  });
+  const reply = (await api('GET', `/team/v1/issues/${issue.id}/comments`)).find((c) => c.parent_id === posted.id);
+  assert.ok(reply && reply.author_type === 'system', `没有系统回复: ${JSON.stringify(reply)}`);
+  await openIssue(space, issue);
+  const body = page.locator(`[data-comment-content="${reply.id}"]`);
+  await body.waitFor();
+  assert.match(await body.innerText(), /以下 @ 没有触发/);
+  const card = page.locator('[data-comment-header]').filter({ has: page.getByText('系统', { exact: true }) });
+  assert.equal(await card.locator('[data-system-comment]').count(), 0, '平台提示被标成了运行报错');
+  assert.equal(await body.getByRole('button', { name: '查看日志', exact: true }).count(), 0);
 });
