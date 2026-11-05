@@ -500,8 +500,9 @@ class ChatService:
         if runs is None:
             raise TeamError("runs are not available", "team_runs_unavailable", status=503)
         queued = bool(chat_runs(session, chat.id, PENDING + ACTIVE))
-        had_user_message = bool(session.scalar(select(func.count()).select_from(tm.TeamChatMessage).where(
-            tm.TeamChatMessage.chat_id == chat.id, tm.TeamChatMessage.role == "user")))
+        prior_user = int(session.scalar(select(func.count()).select_from(tm.TeamChatMessage).where(
+            tm.TeamChatMessage.chat_id == chat.id, tm.TeamChatMessage.role == "user")) or 0)
+        had_user_message = prior_user > 0
         message = tm.TeamChatMessage(id=new_id("tcmsg"), chat_id=chat.id, role="user", content=content, created_at=iso())
         session.add(message)
         _bind_attachments(session, chat, message, attachment_ids, uploader_type=ACTOR_MEMBER, uploader_id=user_id)
@@ -518,12 +519,21 @@ class ChatService:
             ref = leading_issue_ref(content)
             chat.title = ref[1][:TITLE_MAX] if ref else fallback_title(content)
             title_seed = None if ref else chat.title
+        seed_text = content
+        if prior_user == 1 and chat.title:
+            # 首条消息的起名没成（节点抖动、超时、没有归属节点）：第二条消息只再试一次，用首条消息的原文
+            first = session.scalar(select(tm.TeamChatMessage).where(
+                tm.TeamChatMessage.chat_id == chat.id, tm.TeamChatMessage.role == "user")
+                .order_by(tm.TeamChatMessage.created_at, tm.TeamChatMessage.id).limit(1))
+            if first is not None and chat.title == fallback_title(first.content):
+                title_seed = chat.title
+                seed_text = first.content
         _touch(chat)
         view = message_views(session, [message])[0]
         _publish_chat(session, chat, "chat:message", {"chat_id": chat.id, "message": view})
         _publish_chat(session, chat, "chat:session_updated")
         return {"message": view, "run_id": result["run_id"], "queued": queued,
-                "title_seed": (title_seed, employee.user_id, employee.engine) if title_seed else None}
+                "title_seed": (title_seed, employee.user_id, employee.engine, seed_text) if title_seed else None}
 
     # ---------------- 标题 ----------------
 
@@ -531,16 +541,18 @@ class ChatService:
         """用平台辅助模型起标题（数字员工归属节点的 team_oneshot）；失败保留前 30 字。CAS：期间被改名就不覆盖。"""
         assignment = self.ctx.store.get_user_assignment(employee_id)
         if assignment is None:
+            log.warning("chat title skipped for %s: employee has no home execution node", chat_id)
             return False
         try:
             result = self.ctx.node_call(str(assignment["node_id"]), "team_oneshot",
                                         {"engine": engine, "prompt": TITLE_PROMPT + text[:4000], "user_id": employee_id},
                                         timeout=60)
-        except Exception as error:  # noqa: BLE001 - 起标题是锦上添花，失败就留原标题
-            log.info("chat title generation failed for %s: %s", chat_id, error)
+        except Exception as error:  # noqa: BLE001 - 起标题是锦上添花，失败就留原标题（但要留下原因）
+            log.warning("chat title generation failed for %s: %s", chat_id, error)
             return False
         title = sanitize_title(str((result or {}).get("text") or ""))
         if not title:
+            log.warning("chat title generation returned no usable title for %s", chat_id)
             return False
         with self.ctx.session() as session:
             chat = session.get(tm.TeamChat, chat_id)
@@ -558,13 +570,19 @@ class ChatService:
         thread.start()
         return thread
 
-    def regenerate_title(self, chat_id: str) -> str | None:
-        """重命名框 Magic 按钮：按最近几条消息重起一个标题。只返回、不落库（用户 Enter 确认才 PATCH）；失败返回 None。"""
+    def regenerate_title(self, chat_id: str) -> dict[str, Any]:
+        """重命名框 Magic 按钮：按最近几条消息重起一个标题。只返回、不落库（用户 Enter 确认才 PATCH）。
+
+        返回 ``{"title", "reason"}``：reason 为 None 表示拿到了一个新标题；否则是 ``no_messages`` /
+        ``no_home_node`` / ``model_failed`` / ``unchanged``（与当前标题相同，title 仍给出）。
+        """
         with self.ctx.session() as session:
             chat = session.get(tm.TeamChat, chat_id)
             employee = session.get(tm.TeamEmployee, chat.employee_id) if chat else None
             if chat is None or employee is None:
-                return None
+                log.warning("chat title regenerate skipped for %s: chat or employee missing", chat_id)
+                return {"title": None, "reason": "no_home_node"}
+            current_title = chat.title
             rows = list(session.scalars(
                 select(tm.TeamChatMessage)
                 .where(tm.TeamChatMessage.chat_id == chat_id, tm.TeamChatMessage.role.in_(("user", "assistant")))
@@ -577,17 +595,27 @@ class ChatService:
                 slice_ = REGENERATE_USER_SLICE if m.role == "user" else REGENERATE_ASSISTANT_SLICE
                 lines.append(f"{'User' if m.role == 'user' else 'Assistant'}: {content[:slice_]}")
             user_id, engine = employee.user_id, employee.engine
+        if not lines:
+            log.info("chat title regenerate skipped for %s: no messages yet", chat_id)
+            return {"title": None, "reason": "no_messages"}
         assignment = self.ctx.store.get_user_assignment(user_id)
-        if not lines or assignment is None:
-            return None
+        if assignment is None:
+            log.warning("chat title regenerate skipped for %s: employee has no home execution node", chat_id)
+            return {"title": None, "reason": "no_home_node"}
         try:
             result = self.ctx.node_call(str(assignment["node_id"]), "team_oneshot",
                                         {"engine": engine, "prompt": REGENERATE_PROMPT + "\n\n".join(lines), "user_id": user_id},
                                         timeout=60)
-        except Exception as error:  # noqa: BLE001 - Magic 失败就让用户手填
-            log.info("chat title regenerate failed for %s: %s", chat_id, error)
-            return None
-        return sanitize_title(str((result or {}).get("text") or "")) or None
+        except Exception as error:  # noqa: BLE001 - Magic 失败就让用户手填，原因写日志
+            log.warning("chat title regenerate failed for %s: %s", chat_id, error)
+            return {"title": None, "reason": "model_failed"}
+        title = sanitize_title(str((result or {}).get("text") or ""))
+        if not title:
+            log.warning("chat title regenerate returned no usable title for %s", chat_id)
+            return {"title": None, "reason": "model_failed"}
+        if title == current_title:
+            return {"title": title, "reason": "unchanged"}
+        return {"title": title, "reason": None}
 
     # ---------------- 下一句预测 ----------------
 
@@ -1071,8 +1099,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             result = service.send(session, chat, user["id"], content, attachment_ids)
         seed = result.pop("title_seed")
         if seed:
-            title, employee_id, engine = seed
-            service.generate_title_async(chat_id, employee_id, engine, title, plain_mentions(content))
+            title, employee_id, engine, text = seed
+            service.generate_title_async(chat_id, employee_id, engine, title, plain_mentions(text))
         return ok(result)
 
     @router.get("/v1/chats/{chat_id}/messages")
@@ -1110,7 +1138,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def regenerate_title(chat_id: str, user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
             own_chat(session, chat_id, user["id"])
-        return ok({"title": service.regenerate_title(chat_id)})
+        return ok(service.regenerate_title(chat_id))
 
     @router.get("/v1/spaces/{space_id}/chat-pinned-employees")
     def list_pinned_employees(space_id: str, user: dict = Depends(current_user)) -> Any:

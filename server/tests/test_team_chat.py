@@ -704,7 +704,7 @@ def test_regenerate_title_returns_a_title_and_leaves_the_chat_alone() -> None:
     chat = new_chat(h, x, title="旧标题")
     api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "登录老是失败"})
     got = api(h, "POST", f"/v1/chats/{chat['id']}/title/regenerate", x.alice)
-    assert got == {"title": "修复 登录 问题"}
+    assert got == {"title": "修复 登录 问题", "reason": None}
     assert api(h, "GET", f"/v1/chats/{chat['id']}", x.alice)["title"] == "旧标题"
     prompts = [c[2]["prompt"] for c in h.node_calls if c[1] == "team_oneshot" and "most recent messages" in c[2]["prompt"]]
     assert prompts and "User: 登录老是失败" in prompts[-1]
@@ -745,3 +745,45 @@ def test_failed_reply_can_be_dismissed_and_the_list_dot_clears() -> None:
     assert msgs[-1]["content"] == "slow again" and msgs[-1]["failure_dismissed"] is True
     # 幂等：再忽略一次照常成功
     api(h, "POST", f"/v1/chats/{cid}/messages/{failed['id']}/dismiss-failure", x.alice)
+
+
+def test_regenerate_title_says_why_it_gave_no_title() -> None:
+    calls = []
+
+    def handler(node_id, method, params):
+        calls.append(method)
+        return {"text": "旧标题"}
+
+    h = TeamHarness(node_handler=handler)
+    x = setup(h)
+    chat = new_chat(h, x, title="旧标题")
+    # 还没有消息：不叫模型，直接说原因
+    assert api(h, "POST", f"/v1/chats/{chat['id']}/title/regenerate", x.alice) == {"title": None, "reason": "no_messages"}
+    assert "team_oneshot" not in calls
+    api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "登录老是失败"})
+    # 模型给回的正是当前标题：照给，但原因是 unchanged
+    assert api(h, "POST", f"/v1/chats/{chat['id']}/title/regenerate", x.alice) == {"title": "旧标题", "reason": "unchanged"}
+
+
+def test_a_failed_first_title_is_retried_once_on_the_second_message() -> None:
+    answers = iter(["", "修复 登录 问题"])  # 第一次模型给空，第二次给出标题
+    def handler(node_id, method, params):
+        if method == "team_oneshot" and "opening message" in str(params.get("prompt")):
+            return {"text": next(answers, "")}
+        return {}
+
+    h = TeamHarness(node_handler=handler)
+    x = setup(h)
+    chat = new_chat(h, x)
+    api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "登录老是失败"})
+    for t in __import__("threading").enumerate():
+        if t.name == "team-chat-title":
+            t.join(5)
+    assert api(h, "GET", f"/v1/chats/{chat['id']}", x.alice)["title"] == "登录老是失败"  # 第一次没成，留着截断的原话
+    api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "顺便看看日志"})
+    for t in __import__("threading").enumerate():
+        if t.name == "team-chat-title":
+            t.join(5)
+    assert api(h, "GET", f"/v1/chats/{chat['id']}", x.alice)["title"] == "修复 登录 问题"
+    prompts = [c[2]["prompt"] for c in h.node_calls if c[1] == "team_oneshot" and "opening message" in c[2]["prompt"]]
+    assert len(prompts) == 2 and "登录老是失败" in prompts[-1]
