@@ -291,6 +291,14 @@ describe('InboxPage', () => {
     await waitFor(() => expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i2'));
   });
 
+  it('row「…」button sits in the trailing column, a direct child of the row, not in the title line', async () => {
+    api.get.mockResolvedValue([item({ id: 'n1', read: true })]);
+    renderPage();
+    const row = await screen.findByTestId('inbox-row');
+    const trigger = within(row).getByRole('button', { name: 'list.actions_aria' });
+    expect(trigger.parentElement).toBe(row);
+  });
+
   it('right-click menu marks unread and archives; header menu runs bulk actions', async () => {
     api.get.mockResolvedValue([item({ id: 'n1', read: true })]);
     renderPage();
