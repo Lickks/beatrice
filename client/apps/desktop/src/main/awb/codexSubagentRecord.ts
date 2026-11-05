@@ -7,8 +7,8 @@
  *
  * 但那条任务说明在本地记录里是**明文**,子线程 rollout 的第一条 `agent_message` 就是它:
  * spawn 侧经 `InterAgentCommunication::new_encrypted(author, recipient, [], message, true)`
- * 落盘,原文写在 `content[].encrypted_content` 里。字段名虽然叫 encrypted,写进去的却是
- * 工具参数原文(实测 rust-v0.145.0);真正的加解密路径是另一条(`encrypted_function_args`)。
+ * 落盘,原文写在 `content[].encrypted_content` 里。有些版本(实测 rust-v0.145.0 起)这里
+ * 装的是上游加密后的 `gAAAAA…` 密文,本地解不开,读到就当读不出来、不展示。
  * 子线程自己的答复则是同一文件里最后一条 `message role=assistant`。
  *
  * 所以这里只复用**已有**的 transcript RPC(skill 用量统计那条链路),按 threadId 找到子
@@ -20,6 +20,7 @@
 import path from 'node:path';
 
 import { awbListTranscripts, awbReadTranscriptChunk } from './fsBridge.js';
+import { isEncryptedPayload } from '../../shared/encryptedPayload.js';
 import { createLogger } from '../logger.js';
 
 const log = createLogger('awb/codex-subagent-record');
@@ -72,6 +73,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * 这段文本像不像「人写的正文」。
  *
  * 记录文件按 utf-8 + errors=replace 解码,所以真被加密的内容会变成大片 U+FFFD;
+ * 上游下发的 `gAAAAA…` 密文是 ASCII,不靠替换字符判断,由 `isEncryptedPayload` 单独拦。
  * 与其把一串乱码当任务内容摆进详情页(比留空更糟:用户会以为子代理收到的就是它),
  * 不如判成「读不出来」并放弃。
  */
@@ -79,6 +81,7 @@ function looksLikeText(value: string): boolean {
   const text = value.trim();
   if (!text) return false;
   if (text.includes('\u0000')) return false;
+  if (isEncryptedPayload(text)) return false;
   let replacements = 0;
   for (const ch of text) {
     if (ch === '\uFFFD') replacements += 1;

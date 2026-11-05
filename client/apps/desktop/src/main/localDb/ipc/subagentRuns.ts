@@ -15,6 +15,7 @@ import {
 
 import { getActiveDataOwnerPushStamp } from '../../appSessionState.js';
 import { isAwbBackedSession } from '../../../shared/awbProfile.js';
+import { isEncryptedPayload } from '../../../shared/encryptedPayload.js';
 import { isDeviceLinkInvoke } from '../../device-link/invoke-context.js';
 import {
   isDataOwnerBroadcastScopeCurrent,
@@ -136,11 +137,24 @@ let resolveCodexSubagentRecord: CodexSubagentRecordResolver | null = null;
  *
  * 读失败一律保持原样:详情页是每秒轮询的读路径,一次取数失败不能把整个详情读判错。
  */
+/**
+ * 库里已经存着的上游密文不能当正文返回:清掉它,让下面的回填(或留空)接手。
+ * 只清 codex 行;claude-code 行不经过这条链路。
+ */
+function withoutCiphertext(run: SubagentRunDetail): SubagentRunDetail {
+  const description = run.description && isEncryptedPayload(run.description) ? undefined : run.description;
+  const returnedResult =
+    run.returnedResult && isEncryptedPayload(run.returnedResult) ? undefined : run.returnedResult;
+  if (description === run.description && returnedResult === run.returnedResult) return run;
+  return { ...run, description, returnedResult };
+}
+
 async function fillCodexRecord(
-  run: SubagentRunDetail,
+  input: SubagentRunDetail,
   sessionId: string,
 ): Promise<SubagentRunDetail> {
-  if (run.provider !== 'codex') return run;
+  if (input.provider !== 'codex') return input;
+  const run = withoutCiphertext(input);
   if (run.description && run.returnedResult) return run;
   const resolver = resolveCodexSubagentRecord;
   if (!resolver) return run;

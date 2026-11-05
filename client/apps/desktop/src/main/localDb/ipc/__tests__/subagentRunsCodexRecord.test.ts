@@ -205,4 +205,24 @@ describe('codex subagent detail record fill', () => {
     expect(run?.description).toBeUndefined();
     expect(h.getSubagentRunSessionTransport).not.toHaveBeenCalled();
   });
+  it('does not present ciphertext already stored on the row, and drops it when nothing replaces it', async () => {
+    h.getSubagentRunDetail.mockResolvedValue(
+      codexRun({ description: 'gAAAAABq6UKIObvCNavmagdnYG_YvbavYPkks9QkVPLmVfltUYUtoKPgUsJYF5FfmAuETtDY-gTbN-wA-T9cxPCzUSVrt2Ex2AC5pW4v3Kw-zbBPy0Xi_ePZmtUThkTY7TR7nLghGvWYqb8y4Xk8J8R1xV4zAxaErl5pqswf3AACAZ5AO33-ITSv3l0iK1Y2M_D9FndYzo3_jbnGhxMeZAGI7Xk2jDsDaS1YPhvXSCJT6btE8jm6e9vB6vsMAXNZ0fdYmBBIZDSX0zzQyvu4VdXV2Dgi811xeX9B7DEzEdbhrvyEZL7WQawnbR6_KYNDwKYUzc2XmpR-aMIgFtvSiRmMrZ89xjTgkA==', returnedResult: ANSWER }),
+    );
+    registerSubagentRunsIpc({ readCodexSubagentRecord: vi.fn().mockResolvedValue(null) });
+
+    const run = await invokeDetail();
+    expect(run?.description).toBeUndefined();
+    expect(run?.returnedResult).toBe(ANSWER);
+  });
+
+  it('replaces stored ciphertext with the readable record when one exists', async () => {
+    h.getSubagentRunDetail.mockResolvedValue(codexRun({ description: 'gAAAAABq6UKIObvCNavmagdnYG_YvbavYPkks9QkVPLmVfltUYUtoKPgUsJYF5FfmAuETtDY-gTbN-wA-T9cxPCzUSVrt2Ex2AC5pW4v3Kw-zbBPy0Xi_ePZmtUThkTY7TR7nLghGvWYqb8y4Xk8J8R1xV4zAxaErl5pqswf3AACAZ5AO33-ITSv3l0iK1Y2M_D9FndYzo3_jbnGhxMeZAGI7Xk2jDsDaS1YPhvXSCJT6btE8jm6e9vB6vsMAXNZ0fdYmBBIZDSX0zzQyvu4VdXV2Dgi811xeX9B7DEzEdbhrvyEZL7WQawnbR6_KYNDwKYUzc2XmpR-aMIgFtvSiRmMrZ89xjTgkA==' }));
+    registerSubagentRunsIpc({
+      readCodexSubagentRecord: vi.fn().mockResolvedValue({ assignment: TASK }),
+    });
+
+    const run = await invokeDetail();
+    expect(run?.description).toBe(TASK);
+  });
 });

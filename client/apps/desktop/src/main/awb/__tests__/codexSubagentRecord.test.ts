@@ -104,6 +104,16 @@ describe('agentMessageBody', () => {
     ).toBeUndefined();
   });
 
+  it('rejects an OpenAI ciphertext payload instead of showing it as the task', () => {
+    // 上游下发的 gAAAAA 密文本地解不开,展示出来会让用户以为子代理收到的就是它。
+    expect(
+      mod.agentMessageBody([
+        { type: 'input_text', text: 'Message Type: NEW_TASK\nPayload:\n' },
+        { type: 'encrypted_content', encrypted_content: 'gAAAAABq6UKIObvCNavmagdnYG_YvbavYPkks9QkVPLmVfltUYUtoKPgUsJYF5FfmAuETtDY-gTbN-wA-T9cxPCzUSVrt2Ex2AC5pW4v3Kw-zbBPy0Xi_ePZmtUThkTY7TR7nLghGvWYqb8y4Xk8J8R1xV4zAxaErl5pqswf3AACAZ5AO33-ITSv3l0iK1Y2M_D9FndYzo3_jbnGhxMeZAGI7Xk2jDsDaS1YPhvXSCJT6btE8jm6e9vB6vsMAXNZ0fdYmBBIZDSX0zzQyvu4VdXV2Dgi811xeX9B7DEzEdbhrvyEZL7WQawnbR6_KYNDwKYUzc2XmpR-aMIgFtvSiRmMrZ89xjTgkA==' },
+      ]),
+    ).toBeUndefined();
+  });
+
   it('rejects content that decoded into replacement characters', () => {
     expect(
       mod.agentMessageBody([{ type: 'encrypted_content', encrypted_content: '\uFFFD'.repeat(40) }]),
