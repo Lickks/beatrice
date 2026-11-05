@@ -46,7 +46,7 @@ describe('前缀映射', () => {
     ['goal:updated', [['inbox', 'S'], ['workspaces', 'S', 'goals']]],
     ['chat:message', [['chat', 'S', 'sessions'], ['chat', 'S', 'pending'], ['chat', 'S', 'unread']]],
     // 事件不带任务内容，任务列表拿不准，整体失效；筛选计数跟着标过期（带内容时的原位更新见 issueRealtime.test.ts）
-    ['issue:updated', [['issues', 'S', 'list'], ['issues', 'S', 'facets'], ['issues', 'S', 'project-map'], ['issues', 'S', 'search-catalog'], ['projects', 'S'], ['workspaces', 'S', 'assignee-frequency'], ['inbox', 'S'], ['workspaces', 'S', 'goals', 'detail']]],
+    ['issue:updated', [['issues', 'S', 'list'], ['issues', 'S', 'facets'], ['issues', 'S', 'project-map'], ['issues', 'S', 'search-catalog'], ['projects', 'S'], ['workspaces', 'S', 'assignee-frequency'], ['inbox', 'S'], ['workspaces', 'S', 'squads', 'work'], ['workspaces', 'S', 'goals', 'detail']]],
   ])('%s 失效对应的 key', (type, keys) => {
     sync.handle(ev(type));
     vi.advanceTimersByTime(100);

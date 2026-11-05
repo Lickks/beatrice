@@ -114,13 +114,17 @@
     "loadFailedTitle": "无法加载该小队",
     "backToList": "返回小队列表"
   },
-  "tabs": {
-    "members": "成员",
-    "instructions": "指引"
-  },
   "instructions": {
     "placeholder": "例如：始终先编写失败测试。提交应保持小而独立。",
-    "unsaved": "有未保存的修改"
+    "unsaved": "有未保存的修改",
+    "title": "指引",
+    "edit": "编辑",
+    "expand": "展开全部",
+    "collapse": "收起",
+    "hint": "队长拆任务、分派时会照这里的规则来。",
+    "write": "写指引",
+    "none": "暂无指引",
+    "dialogTitle": "编辑指引"
   },
   "toasts": {
     "memberAdded": "已添加成员",
@@ -131,7 +135,7 @@
   },
   "discard": {
     "title": "放弃未保存的修改？",
-    "description": "当前标签页有未保存的修改，切换标签会丢弃这些修改。",
+    "description": "关掉后，这次对指引的修改不会保存。",
     "confirm": "放弃",
     "keep": "继续编辑"
   },
@@ -154,5 +158,12 @@
     "description": "“{{name}}” 将被永久删除，「已归档」里也不再显示。没归档的会先把承接的任务转交给队长。此操作无法撤销。",
     "confirm": "删除",
     "success": "已删除小队"
+  },
+  "work": {
+    "title": "最近工作",
+    "viewAll": "查看全部",
+    "collapse": "收起",
+    "empty": "还没有派给这个小队的任务",
+    "create": "新建任务"
   }
 }

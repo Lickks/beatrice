@@ -1,6 +1,7 @@
 // Team · 小队：D-224 小队列表新建与归档；D-225 小队详情的成员与指引；D-320 新建时多选成员；
 // D-321 移出成员点了就移；D-322「已归档」筛选；D-323 在小队详情里新建数字员工并入队；
-// D-1670~1672 成员行悬停图标：设为队长 / 查看 / 移出；D-1673~1674 小队指引是富文本编辑器、没改不重写。
+// D-1670~1672 成员行悬停图标：设为队长 / 查看 / 移出；D-1673~1674 小队指引是富文本编辑器、没改不重写；
+// D-2047 详情页不分页签、指引在左栏弹窗里改；D-2048 右栏「最近工作」。
 // D-335 详情页头「⋯」里归档小队；D-336 成员名字进员工详情、描述 Esc 放弃 / 点别处保存；D-463 删除已归档的小队。
 // D-1997 成员列叠放头像不画框；D-2004 小队 / 数字员工详情和从小队新建数字员工的标题行是同一套面包屑。
 // 团队空间、数字员工经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
@@ -135,9 +136,10 @@ test(acc.case('D-225', '小队详情：队长标记、添加成员带角色、�
   const updated = await api('GET', `/team/v1/squads/${squad.id}`, { token: me.token });
   assert.equal(updated.leader_id, worker.id, '服务端队长没有换成新成员');
 
-  await press(page.getByRole('tab', { name: '指引' }));
-  await page.getByLabel('指引', { exact: true }).fill('acc：数据库相关派给后端');
-  await press(page.getByRole('button', { name: '保存', exact: true }));
+  await press(page.getByRole('region', { name: '指引' }).getByRole('button', { name: '写指引' }));
+  const editor = page.getByRole('dialog', { name: '编辑指引' });
+  await editor.getByLabel('指引', { exact: true }).fill('acc：数据库相关派给后端');
+  await press(editor.getByRole('button', { name: '保存', exact: true }));
   await until(async () => (await api('GET', `/team/v1/squads/${squad.id}`, { token: me.token })).instructions
     === 'acc：数据库相关派给后端', '指引没有保存到服务端');
 });
@@ -278,7 +280,7 @@ test(acc.case('D-336', '小队成员名字点了进数字员工详情；描述�
 
   await press(page.getByRole('button', { name: '描述', exact: true }));
   await box.fill('acc-新描述');
-  await press(page.getByRole('tab', { name: '成员', exact: true }));
+  await page.getByRole('heading', { name: '最近工作', exact: true }).click();
   await box.waitFor({ state: 'detached' });
   await until(async () => (await description()) === 'acc-新描述', '点别处后描述没有保存到服务端');
 
@@ -369,12 +371,13 @@ test(acc.case('D-1672', '悬停图标「移出」点了就移，没有确认框'
 test(acc.case('D-1673', '小队指引是富文本编辑器，Markdown 原样存'), async () => {
   const { me, space, squad } = await squadWithWorker(false);
   await go(page, `#/team/${space.id}/squads/${squad.id}`);
-  await press(page.getByRole('tab', { name: '指引' }));
-  const box = page.getByLabel('指引', { exact: true });
+  await press(page.getByRole('region', { name: '指引' }).getByRole('button', { name: '写指引' }));
+  const editor = page.getByRole('dialog', { name: '编辑指引' });
+  const box = editor.getByLabel('指引', { exact: true });
   await box.click();
   await page.keyboard.type('**acc 加粗**');
   await seen(box.locator('strong', { hasText: 'acc 加粗' }), '输入 **…** 后没有变成加粗字');
-  await press(page.getByRole('button', { name: '保存', exact: true }));
+  await press(editor.getByRole('button', { name: '保存', exact: true }));
   await until(async () => (await api('GET', `/team/v1/squads/${squad.id}`, { token: me.token })).instructions
     === '**acc 加粗**', '指引没有按 Markdown 原样存到服务端');
 });
@@ -384,17 +387,69 @@ test(acc.case('D-1674', '已有的纯文本指引打开不改，保存按钮是�
   const legacy = 'acc 旧指引第一行\n1) acc 第二行\n\n\nacc 隔了两个空行';
   await api('PATCH', `/team/v1/squads/${squad.id}`, { token: me.token, body: { instructions: legacy } });
   await go(page, `#/team/${space.id}/squads/${squad.id}`);
-  await press(page.getByRole('tab', { name: '指引' }));
-  const box = page.getByLabel('指引', { exact: true });
-  await seen(box.getByText('acc 旧指引第一行'), '指引页签没有显示已有指引');
-  assert.ok(await page.getByRole('button', { name: '保存', exact: true }).isDisabled(), '没改就能点「保存」');
+  const section = page.getByRole('region', { name: '指引' });
+  await seen(section.getByText('acc 旧指引第一行'), '左栏没有显示已有指引');
+  await press(section.getByRole('button', { name: '编辑' }));
+  const editor = page.getByRole('dialog', { name: '编辑指引' });
+  const box = editor.getByLabel('指引', { exact: true });
+  await seen(box.getByText('acc 旧指引第一行'), '编辑弹窗里没有显示已有指引');
+  assert.ok(await editor.getByRole('button', { name: '保存', exact: true }).isDisabled(), '没改就能点「保存」');
   await box.click();
-  await press(page.getByRole('tab', { name: '成员', exact: true }));
-  await press(page.getByRole('tab', { name: '指引' }));
-  await seen(page.getByLabel('指引', { exact: true }), '回到指引页签后编辑器没了');
+  await press(editor.getByRole('button', { name: '取消', exact: true }));
+  await editor.waitFor({ state: 'detached' });
+  assert.equal(await page.getByRole('alertdialog').count(), 0, '没改动，关弹窗却问要不要放弃');
+  await press(section.getByRole('button', { name: '编辑' }));
+  await seen(editor.getByLabel('指引', { exact: true }), '再次打开编辑弹窗后编辑器没了');
   await page.waitForTimeout(1_500);
   const now = await api('GET', `/team/v1/squads/${squad.id}`, { token: me.token });
   assert.equal(now.instructions, legacy, '没改动指引，服务端的字节却变了');
+});
+
+test(acc.case('D-2047', '小队详情不分页签：指引在左栏，弹窗里改，改了没保存关窗先问'), async () => {
+  const { me, space, squad, worker } = await squadWithWorker(true);
+  await api('PATCH', `/team/v1/squads/${squad.id}`, { token: me.token, body: { instructions: 'acc 旧规则' } });
+  await go(page, `#/team/${space.id}/squads/${squad.id}`);
+  await page.getByRole('listitem', { name: worker.name }).waitFor();
+  assert.equal(await page.getByRole('tab').count(), 0, '小队详情还有页签');
+  await seen(page.getByRole('heading', { name: '最近工作', exact: true }), '成员下面没有「最近工作」');
+  const section = page.getByRole('region', { name: '指引' });
+  await seen(section.getByText('acc 旧规则'), '左栏没有按正文显示指引');
+
+  await press(section.getByRole('button', { name: '编辑' }));
+  const editor = page.getByRole('dialog', { name: '编辑指引' });
+  const box = editor.getByLabel('指引', { exact: true });
+  await box.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('，acc 新规则');
+  await press(editor.getByRole('button', { name: '取消', exact: true }));
+  const ask = page.getByRole('alertdialog');
+  await seen(ask.getByText('放弃未保存的修改？'), '改了没保存关弹窗没有先问');
+  await press(ask.getByRole('button', { name: '继续编辑' }));
+  await ask.waitFor({ state: 'detached' });
+  await seen(editor, '选「继续编辑」后弹窗被关掉了');
+  await press(editor.getByRole('button', { name: '保存', exact: true }));
+  await editor.waitFor({ state: 'detached' });
+  await until(async () => (await api('GET', `/team/v1/squads/${squad.id}`, { token: me.token })).instructions
+    === 'acc 旧规则，acc 新规则', '指引没有保存到服务端');
+  await seen(section.getByText('acc 旧规则，acc 新规则'), '保存后左栏没有显示新指引');
+});
+
+test(acc.case('D-2048', '小队详情「最近工作」列出派给小队的任务，点一行进任务；没有任务时能新建'), async () => {
+  const { me, space, squad } = await squadWithWorker(false);
+  await go(page, `#/team/${space.id}/squads/${squad.id}`);
+  const work = page.getByRole('region', { name: '最近工作' });
+  await seen(work.getByText('还没有派给这个小队的任务'), '没有任务时没有说明');
+  await seen(work.getByRole('button', { name: '新建任务' }), '没有任务时没有「新建任务」');
+
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    token: me.token,
+    body: { title: accName('squad-work'), status: 'backlog', assignee_type: 'squad', assignee_id: squad.id, suppress_run: true },
+  });
+  const row = work.getByRole('button', { name: new RegExp(issue.identifier) });
+  await seen(row, '派给小队的任务没有出现在「最近工作」里', 10_000);
+  await seen(row.getByText(issue.title), '「最近工作」那行没有任务标题');
+  await press(row);
+  await until(async () => (await hash()).endsWith(`/issues/${issue.id}`), '点「最近工作」那行没有进入任务详情');
 });
 
 test(acc.case('D-1997', '小队成员列叠放头像不画框：悬停行上没有描边，头像之间是挖出来的透明缝，有图的头像不垫底色'), async () => {

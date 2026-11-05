@@ -23,6 +23,7 @@ vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
+vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 
 import { TeamApiError } from '../api';
 import { IssueCatalogProvider, SpaceCatalogProvider } from '../issues/catalog';
@@ -228,7 +229,9 @@ describe('CreateSquadDialog', () => {
 });
 
 describe('SquadDetailPage', () => {
+  const WORK = '/team/v1/spaces/s1/issues?assignee=squad%3Aq1&sort=updated_at&direction=desc&limit=9';
   const routes = (extra: Record<string, unknown> = {}) => ({
+    [WORK]: { issues: [], total: 0 },
     '/team/v1/squads/q1': squad('q1', 'Core', 'u-bob', { can_manage: true, instructions: 'old', member_count: 2 }),
     '/team/v1/squads/q1/members': [sm('employee', 'e-lead', 'Lead', 'leader'), sm('employee', 'e-w', 'Worker', 'fe')],
     '/team/v1/squads/q1/members/status': [
@@ -326,34 +329,69 @@ describe('SquadDetailPage', () => {
       { member_type: 'employee', member_id: 'e-new', role: 'qa' }));
   });
 
-  it('saves instructions and guards unsaved changes when switching tabs', async () => {
+  it('没有页签：左栏按正文显示指引，点「编辑」在弹窗里改，改了没保存关窗先问', async () => {
     serve('member', routes());
     api.patch.mockResolvedValue({});
     renderIt();
-    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.instructions' }));
-    const box = (await screen.findByLabelText('tabs.instructions')) as InstructionsEd;
+    expect(await screen.findByRole('listitem', { name: 'Lead' })).toBeTruthy();
+    expect(screen.queryByRole('tab')).toBeNull();
+    const section = screen.getByRole('region', { name: 'instructions.title' });
+    expect(within(section).getByText('old')).toBeTruthy();
+    fireEvent.click(within(section).getByRole('button', { name: 'instructions.edit' }));
+    const dialog = await screen.findByRole('dialog');
+    const box = (await within(dialog).findByLabelText('instructions.title')) as InstructionsEd;
     // 旧的纯文本指令打开就原样显示，没动过不算有改动，也不存
     await waitFor(() => expect(box.editor.getText()).toBe('old'));
-    expect(screen.getByRole('button', { name: 'common.save' }).hasAttribute('disabled')).toBe(true);
+    expect(within(dialog).getByRole('button', { name: 'common.save' }).hasAttribute('disabled')).toBe(true);
     act(() => {
       box.editor.commands.focus('end');
       box.editor.commands.insertContent(' → Worker');
     });
     confirm.mockResolvedValueOnce(false);
-    fireEvent.click(screen.getByRole('tab', { name: 'tabs.members' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
     await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'discard.title' })));
-    expect(screen.getByLabelText('tabs.instructions')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/squads/q1', { instructions: 'old → Worker' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  it('只读的小队（不能管理）指令框整块不可操作，也没有保存按钮', async () => {
+  it('不能管理的小队：指引只读显示，没有编辑；没写过指引时能管理的人看到「写指引」', async () => {
     serve('member', routes({ '/team/v1/squads/q1': squad('q1', 'Core', 'u-alice', { can_manage: false, instructions: 'old' }) }));
     renderIt();
-    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.instructions' }));
-    const box = await screen.findByLabelText('tabs.instructions');
-    expect(box.closest('[inert]')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'common.save' })).toBeNull();
+    const section = await screen.findByRole('region', { name: 'instructions.title' });
+    expect(within(section).getByText('old')).toBeTruthy();
+    expect(within(section).queryByRole('button', { name: 'instructions.edit' })).toBeNull();
+    cleanup();
+    teamQueryClient.clear();
+    serve('member', routes({ '/team/v1/squads/q1': squad('q1', 'Core', 'u-bob', { can_manage: true, instructions: '' }) }));
+    renderIt();
+    const empty = await screen.findByRole('region', { name: 'instructions.title' });
+    expect(within(empty).getByText('instructions.hint')).toBeTruthy();
+    fireEvent.click(within(empty).getByRole('button', { name: 'instructions.write' }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+
+  it('最近工作列出派给小队的任务，点一行进任务；没有任务时可新建', async () => {
+    const issue = (id: string, n: number, title: string) => ({
+      id, identifier: `CHIP-${n}`, title, status: 'todo', status_category: 'unstarted',
+      updated_at: new Date(Date.now() - n * 60_000).toISOString(),
+    });
+    serve('member', routes({ [WORK]: { issues: [issue('i7', 7, 'Nav'), issue('i5', 5, 'Form')], total: 2 } }));
+    renderIt();
+    const work = await screen.findByRole('region', { name: 'work.title' });
+    fireEvent.click(await within(work).findByRole('button', { name: /CHIP-7/ }));
+    expect(navigate).toHaveBeenCalledWith('/team/s1/issues/i7');
+    expect(within(work).getByRole('button', { name: /Form/ })).toBeTruthy();
+    expect(within(work).getByRole('button', { name: 'work.viewAll' })).toBeTruthy();
+    cleanup();
+    teamQueryClient.clear();
+    serve('member', routes());
+    renderIt();
+    const none = await screen.findByRole('region', { name: 'work.title' });
+    expect(await within(none).findByText('work.empty')).toBeTruthy();
+    expect(within(none).getByRole('button', { name: 'work.create' })).toBeTruthy();
+    expect(within(none).queryByRole('button', { name: 'work.viewAll' })).toBeNull();
   });
 
   it('archives from the header menu, edits the description inline and links members', async () => {

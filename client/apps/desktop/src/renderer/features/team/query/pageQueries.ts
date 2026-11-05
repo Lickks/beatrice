@@ -283,6 +283,9 @@ export const squadKeys = {
   /** 成员此刻忙不忙：跟着 run / employee 事件变 */
   status: (spaceId: string, id: string) => ['workspaces', spaceId, 'squads', 'status', id] as const,
   statusAll: (spaceId: string) => ['workspaces', spaceId, 'squads', 'status'] as const,
+  /** 「最近工作」：派给小队的任务，跟着 issue 事件变 */
+  work: (spaceId: string, id: string) => ['workspaces', spaceId, 'squads', 'work', id] as const,
+  workAll: (spaceId: string) => ['workspaces', spaceId, 'squads', 'work'] as const,
 };
 export const squadWithArchivedOptions = (spaceId: string) =>
   queryOptions({
@@ -301,6 +304,18 @@ export const squadMembersOptions = (spaceId: string, id: string) =>
   queryOptions({
     queryKey: squadKeys.members(spaceId, id),
     queryFn: async () => array(await teamApi.get<SquadMember[]>(`/team/v1/squads/${encodeURIComponent(id)}/members`)),
+    enabled: !!spaceId && !!id,
+  });
+/** 详情页「最近工作」只列这么多条，更多的点「查看全部」 */
+export const SQUAD_RECENT_WORK = 8;
+export const squadWorkOptions = (spaceId: string, id: string) =>
+  queryOptions({
+    queryKey: squadKeys.work(spaceId, id),
+    queryFn: async () => {
+      const q = qs({ assignee: `squad:${id}`, sort: 'updated_at', direction: 'desc', limit: SQUAD_RECENT_WORK + 1 });
+      const page = await teamApi.get<{ issues: TeamIssue[] }>(`${base(spaceId)}/issues${q}`);
+      return array(page?.issues);
+    },
     enabled: !!spaceId && !!id,
   });
 export const squadStatusOptions = (spaceId: string, id: string) =>

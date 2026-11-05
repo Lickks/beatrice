@@ -29,6 +29,8 @@ export const PAGE_RULES: Rule[] = [
   // 小队成员忙不忙：运行和员工状态变了就重取（run:message 在总入口已忽略）
   { prefix: 'run:', state: true, keys: (s) => inSpace(s, squadKeys.statusAll) },
   { prefix: 'employee:', state: true, keys: (s) => inSpace(s, squadKeys.statusAll) },
+  // 小队详情的「最近工作」：任务新建、改状态、换负责人都要重取
+  { prefix: 'issue:', keys: (s) => inSpace(s, squadKeys.workAll) },
   { prefix: 'goal:', keys: (s) => inSpace(s, goalKeys.all) },
   { prefix: 'goal_update:', keys: (s) => inSpace(s, goalKeys.all) },
   { prefix: 'goal_kr:', keys: (s) => inSpace(s, goalKeys.all) },

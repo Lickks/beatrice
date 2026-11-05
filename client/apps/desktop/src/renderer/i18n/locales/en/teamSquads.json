@@ -115,13 +115,17 @@
     "loadFailedTitle": "Couldn't load this squad",
     "backToList": "Back to squads"
   },
-  "tabs": {
-    "members": "Members",
-    "instructions": "Instructions"
-  },
   "instructions": {
     "placeholder": "e.g. Always start by writing a failing test. Prefer small, atomic commits.",
-    "unsaved": "Unsaved changes"
+    "unsaved": "Unsaved changes",
+    "title": "Instructions",
+    "edit": "Edit",
+    "expand": "Show all",
+    "collapse": "Show less",
+    "hint": "The leader follows these rules when breaking down and assigning work.",
+    "write": "Write instructions",
+    "none": "No instructions yet",
+    "dialogTitle": "Edit instructions"
   },
   "toasts": {
     "memberAdded": "Member added",
@@ -132,7 +136,7 @@
   },
   "discard": {
     "title": "Discard unsaved changes?",
-    "description": "You have unsaved changes on this tab. Switching tabs will discard them.",
+    "description": "If you close now, your changes to the instructions will be lost.",
     "confirm": "Discard",
     "keep": "Keep editing"
   },
@@ -155,5 +159,12 @@
     "description": "\"{{name}}\" will be permanently deleted and no longer shown under Archived. If it isn't archived yet, its issues are handed to the leader first. This can't be undone.",
     "confirm": "Delete",
     "success": "Squad deleted"
+  },
+  "work": {
+    "title": "Recent work",
+    "viewAll": "View all",
+    "collapse": "Show less",
+    "empty": "No issues assigned to this squad yet",
+    "create": "New issue"
   }
 }

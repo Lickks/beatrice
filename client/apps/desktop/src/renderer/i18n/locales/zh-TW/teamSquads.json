@@ -114,13 +114,17 @@
     "loadFailedTitle": "無法載入該小隊",
     "backToList": "返回小隊列表"
   },
-  "tabs": {
-    "members": "成員",
-    "instructions": "指引"
-  },
   "instructions": {
     "placeholder": "例如：始终先編寫失敗测試。提交應保持小而獨立。",
-    "unsaved": "有未保存的修改"
+    "unsaved": "有未保存的修改",
+    "title": "指引",
+    "edit": "編輯",
+    "expand": "展開全部",
+    "collapse": "收起",
+    "hint": "隊長拆任務、分派時會照這裡的規則來。",
+    "write": "寫指引",
+    "none": "暫無指引",
+    "dialogTitle": "編輯指引"
   },
   "toasts": {
     "memberAdded": "已添加成員",
@@ -131,7 +135,7 @@
   },
   "discard": {
     "title": "放棄未保存的修改？",
-    "description": "當前標籤頁有未保存的修改，切换標籤會丟棄這些修改。",
+    "description": "關掉後，這次對指引的修改不會保存。",
     "confirm": "放棄",
     "keep": "继續編輯"
   },
@@ -154,5 +158,12 @@
     "description": "「{{name}}」將被永久刪除，「已歸檔」中也不再顯示。尚未歸檔的會先把承接的任務轉交給隊長。此操作無法復原。",
     "confirm": "刪除",
     "success": "已刪除小隊"
+  },
+  "work": {
+    "title": "最近工作",
+    "viewAll": "查看全部",
+    "collapse": "收起",
+    "empty": "還沒有派給這個小隊的任務",
+    "create": "新建任務"
   }
 }

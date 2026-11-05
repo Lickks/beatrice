@@ -110,7 +110,7 @@ function SaveBar({
 }
 
 /** 单个换行也换行显示（Markdown 默认会把它当空格） */
-const keepLineBreaks = (text: string) => text.replace(/([^\n])\n(?=[^\n])/g, '$1  \n');
+export const keepLineBreaks = (text: string) => text.replace(/([^\n])\n(?=[^\n])/g, '$1  \n');
 
 export function StartersCard({ employee }: { employee: TeamEmployee }) {
   const { t } = useTranslation('teamEmployees');
