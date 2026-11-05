@@ -434,7 +434,7 @@
     "changeOriginal": "更改原任务"
   },
   "deliverables": {
-    "title": "交付物",
+    "title": "产物",
     "version": "第 {{n}} 版",
     "copyBranch": "点击复制分支名",
     "branchCopied": "已复制分支名"

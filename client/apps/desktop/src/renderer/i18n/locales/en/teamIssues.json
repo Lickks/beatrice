@@ -438,7 +438,7 @@
     "changeOriginal": "Change original"
   },
   "deliverables": {
-    "title": "Deliverables",
+    "title": "Outputs",
     "version": "v{{n}}",
     "copyBranch": "Click to copy the branch name",
     "branchCopied": "Branch name copied"

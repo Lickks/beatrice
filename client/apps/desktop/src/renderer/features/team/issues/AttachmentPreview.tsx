@@ -1,5 +1,5 @@
 /**
- * 附件应用内预览（照 Multica attachment-preview-modal + utils/preview）：点附件卡片 / 交付物打开。
+ * 附件应用内预览（照 Multica attachment-preview-modal + utils/preview）：点附件卡片 / 产物打开。
  *
  * - 图片：Solo 同一个看图层（ImageLightbox，可缩放）
  * - PDF：pdf.js（Solo 文件预览的 PdfPreview）。Multica 用 Chromium 自带的 PDF 查看器（iframe 指向文件地址），

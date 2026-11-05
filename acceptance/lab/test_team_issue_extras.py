@@ -1,4 +1,4 @@
-"""Team · 任务重复、交付物与搜索：W-78 ~ W-79、W-1010。只经控制面 /team/v1 对外接口。"""
+"""Team · 任务重复、产物与搜索：W-78 ~ W-79、W-1010。只经控制面 /team/v1 对外接口。"""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-// Team · 任务详情（桌面）：D-272 运行失败上浮（标题下红条只写中文原因、执行日志展开、执行记录只一个错误块、失败运行不算交付物）；
+// Team · 任务详情（桌面）：D-272 运行失败上浮（标题下红条只写中文原因、执行日志展开、执行记录只一个错误块、失败运行不算产物）；
 // D-273 执行记录弹窗（状态胶囊、事件数、团队工具人话、只看工具）；D-274 长标题 / 多标签 / 长评论 / 评论框吸底；D-1807 数字员工评论头部的运行日志入口；
 // D-275 @ 紧跟中文标点也弹候选、空 @ 列出最近看过的任务；D-294 标签增删记进动态；D-295 运行报错评论标成「运行报错」可重试；
 // D-1547 现建标签回车就建、连按只建一个；D-397 同样的运行报错只留一条、标 ×N，原文收在「查看日志」里。
@@ -101,7 +101,7 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-test(acc.case('D-272', '运行失败上浮：标题下红条、执行日志默认展开、执行记录只一个错误块、失败运行不算交付物'), weekly, async () => {
+test(acc.case('D-272', '运行失败上浮：标题下红条、执行日志默认展开、执行记录只一个错误块、失败运行不算产物'), weekly, async () => {
   const space = await createSpace();
   const emp = await createEmployee(space);
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
@@ -120,7 +120,7 @@ test(acc.case('D-272', '运行失败上浮：标题下红条、执行日志默�
   assert.equal(await banner.locator(`[title*="${code}"]`).count(), 0, `红条悬停提示里还露着内部原因码 ${code}`);
   const log = page.getByRole('region', { name: '执行日志' });
   await log.locator(`[data-run-id="${run.id}"][data-run-status="failed"]`).waitFor();
-  assert.equal(await page.getByRole('region', { name: '交付物' }).count(), 0, '失败的运行被列成了交付物');
+  assert.equal(await page.getByRole('region', { name: '产物' }).count(), 0, '失败的运行被列成了产物');
 
   await press(banner.getByRole('button', { name: '查看记录', exact: true }));
   const dialog = page.getByRole('dialog', { name: new RegExp(`${emp.name} · 执行记录`) });

@@ -6,7 +6,7 @@
  * - 评论 / 动态 / 回应：按事件载荷增量写进时间线缓存，再用 `refetchType: 'none'` 标成过期（下次挂载才重取）；
  *   缓存里没有这条时间线、载荷对不上、或这条缓存正在重取，就失效重取
  * - 运行事件载荷是整条运行：并进运行列表（运行列表正在重取时改为失效重取）；插话回执 `supplement:updated` 补进对应运行
- * - 子任务 / 重复 / 合并请求 / 订阅者 / 交付物：失效重取，同一个 key 100ms 内合并成一次
+ * - 子任务 / 重复 / 合并请求 / 订阅者 / 产物：失效重取，同一个 key 100ms 内合并成一次
  */
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 
@@ -149,7 +149,7 @@ export function createIssueDetailSync(qc: QueryClient): IssueDetailSync {
       if (next !== cached) qc.setQueryData<TimelineEntry[]>(key, next);
       void qc.invalidateQueries({ queryKey: key, refetchType: 'none' });
     } else soon(key);
-    // 评论 / 运行变了，交付物跟着变
+    // 评论 / 运行变了，产物跟着变
     if (type.startsWith('comment:')) soon(issueDetailKeys.deliverables(id));
   };
 

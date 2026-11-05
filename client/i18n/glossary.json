@@ -1389,6 +1389,19 @@
       "note": "Orca Worker 创建卡上的命名字段。它只是派活用的名字，不改变 Agent、模型、权限或能力。先登记为 proposed，避免「角色 / 名称 / Role」多套说法并存。"
     },
     {
+      "id": "outputs",
+      "status": "proposed",
+      "en": "Outputs",
+      "translations": {
+        "zh-CN": "产物",
+        "zh-TW": "產物",
+        "ja": "成果物",
+        "ko": "산출물"
+      },
+      "checkCase": false,
+      "note": "团队任务右栏里列出任务评论交付的文件和运行推出的分支的那一区（原名「交付物」）。它只是这一区的标题，不等于 Agent 产出的文件本身，也不是 Reviewer 的「成果快照」。先登记为 proposed，待用户确认后再裁决并把 forbidden 设为「交付物」。"
+    },
+    {
       "id": "working-directory",
       "status": "decided",
       "en": "Working directory",

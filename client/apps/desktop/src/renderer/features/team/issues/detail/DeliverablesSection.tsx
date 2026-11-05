@@ -1,5 +1,5 @@
 /**
- * 任务侧栏「交付物」区（照 Multica DeliverablesSection）：这个任务的评论里交付的文件（描述附件是输入，不算），
+ * 任务侧栏「产物」区（照 Multica DeliverablesSection）：这个任务的评论里交付的文件（描述附件是输入，不算），
  * 同名同类型的重复上传算同一文件的新版本，只列最新版并标版本号；另列本任务运行推出的分支（失败 / 停止的运行不算）。
  * MR 在上面的合并请求区，不在这里重复。都没有时不显示。点文件是应用内预览（AttachmentPreview），右上角可以改用系统程序打开。
  * 数据在 `issueDetailKeys.deliverables` 缓存里，本任务的评论 / 运行事件和 `reset` 由实时层失效重取。
@@ -74,7 +74,7 @@ function fileIcon(a: TeamAttachment): LucideIcon {
   }
 }
 
-/** 图片交付物的缩略图（3 列网格里的一格）；进视口才读，读不到 / 太大时退回文件行 */
+/** 图片产物的缩略图（3 列网格里的一格）；进视口才读，读不到 / 太大时退回文件行 */
 function ImageCell({ file, onOpen }: { file: DeliverableFile; onOpen: () => void }) {
   const a = file.latest;
   const { ref, thumb } = useImageThumb(a.blob_id, a.content_type);
