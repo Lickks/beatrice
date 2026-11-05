@@ -308,7 +308,7 @@ const MARKDOWN_LINK_CLASS = 'underline underline-offset-2 cursor-pointer [overfl
  * 移动端**刻意不同形态**(零底色 + 文字压暗):那边聊天流是 RN 嵌套 Text,不认
  * borderRadius,淡底只能是直角方块。这里是 CSS,按 GitHub 原样实现。
  */
-const INLINE_CODE_CLASS = 'font-mono text-14 rounded-[6px] px-[0.4em] py-[0.2em] bg-[var(--msg-md-inline-code-bg)]';
+const INLINE_CODE_CLASS = 'font-mono text-14 rounded-[6px] px-[0.4em] py-[0.2em] bg-[var(--msg-md-inline-code-bg)] [overflow-wrap:anywhere]';
 
 const WINDOWS_ABSOLUTE_HREF_RE = /^[A-Za-z]:[\\/]/;
 
