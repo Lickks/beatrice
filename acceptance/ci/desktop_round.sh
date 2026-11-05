@@ -30,6 +30,9 @@ fi
 git fetch -q origin Beatrice
 git merge --ff-only -q FETCH_HEAD
 sha=$(git rev-parse HEAD)
+if [ -z "${ACC_ROUND_STATE:-}" ]; then
+  state="$(git rev-parse --git-common-dir)/beatrice-acceptance-round.last"
+fi
 base=$(cat "$state" 2>/dev/null || true)
 [ -n "$base" ] || { echo "没有上一轮的桌面测绿记录（$state），算不出本轮范围" >&2; exit 1; }
 echo "本轮范围 $(git rev-parse --short "$base")..$(git rev-parse --short "$sha")"
