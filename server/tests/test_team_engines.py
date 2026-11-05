@@ -228,6 +228,35 @@ def test_codex_turn_drives_app_server() -> None:
     assert [m["type"] for m in sink.messages] == ["tool_use", "tool_result", "text"]
 
 
+def test_codex_empty_final_answer_is_not_commentary() -> None:
+    """照 Multica #9521：最终回答为空、中途只有 phase 为 commentary 的解说时，交付物给空，解说照常进对话；
+    没有 phase 的旧协议仍取最后一条正文。"""
+    def run(*items: dict) -> tuple[str, list[str]]:
+        sink = Sink()
+        turn = CodexTurn(codex=SimpleNamespace(), operator=SimpleNamespace(id="op"), req=req(), sink=sink, shell_env={})
+        for item in items:
+            turn._handle_item(item)
+        turn._finish()
+        return turn._result.output, [m["content"] for m in sink.messages if m["type"] == "text"]
+
+    progress = {"type": "agentMessage", "id": "c1", "text": "Working on it", "phase": "commentary"}
+    assert run(progress) == ("", ["Working on it"])
+    assert run(progress, {"type": "agentMessage", "id": "f1", "text": "  ", "phase": "final_answer"})[0] == ""
+    assert run(progress, {"type": "agentMessage", "id": "f1", "text": "Done.", "phase": "final_answer"}) == (
+        "Done.", ["Working on it", "Done."])
+    assert run({"type": "agentMessage", "id": "m1", "text": "legacy answer"}) == ("legacy answer", ["legacy answer"])
+    # 计划审批后同一个 turn 对象会再开一轮：上一轮的 final_answer 不能带进这一轮的结果
+    turn = CodexTurn(codex=SimpleNamespace(), operator=SimpleNamespace(id="op"), req=req(), sink=Sink(), shell_env={})
+    turn._thread_id = "th"
+    turn._call = lambda *a, **k: None  # type: ignore[method-assign]
+    turn._prepare_native_turn = lambda: None  # type: ignore[method-assign]
+    turn._handle_item({"type": "agentMessage", "id": "f0", "text": "Plan.", "phase": "final_answer"})
+    turn._start_turn("implement it")
+    turn._handle_item(progress)
+    turn._finish()
+    assert turn._result.output == ""
+
+
 def test_claude_resume_miss_is_resume_invalid() -> None:
     """续接号在 Claude 那边不存在：报 resume_invalid，让控制面作废它、用完整提示词重来；会话号里带 403 之类数字也不能被当成认证失败。"""
     fake = FakeCcMgr(resume_error=True)
@@ -271,6 +300,13 @@ def test_classify_error() -> None:
     assert classify_error("403 余额不足") == "agent_error.provider_quota_limit"
     assert classify_error("API Error: 403 forbidden") == "agent_error.provider_auth_or_access"
     assert classify_error("401 invalid x-api-key") == "agent_error.provider_auth_or_access"
+    # hex 路径（工作区 / 任务 id）里的状态码数字不算（照 Multica #9150）；前后是空格、标点的真状态码照常认
+    for hexy in ("refusing to write /users/u/ws-0000c429f4b/worktree", "artifact stored at /tmp/run-00be401d7c/output.log",
+                 "cache dir /var/cache/ws-0000d402aa9f removed", "log at /ws/branch-c503ba4e/worktree",
+                 "artifact model-pack qwen3-500b saved"):
+        assert classify_error(hexy) == "agent_error.unknown", hexy
+    assert classify_error("commit e8574f2b retry failed: HTTP 429 too many requests") == "agent_error.provider_capacity_or_rate_limit"
+    assert classify_error("model qwen3-500b request died with HTTP 503") == "agent_error.provider_server_error"
 
 
 def _codex_server(after_turn_start):  # noqa: ANN001, ANN202

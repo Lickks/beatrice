@@ -100,6 +100,11 @@ def window_exhausted_error(message: str, resets_at: int | None) -> str:
     return f"{message} [{tail}]"
 
 
+def _has_code(low: str, *codes: str) -> bool:
+    """状态码前后都不能紧邻字母或数字：hex 路径里的 …c429f4b… 不算 429（照 Multica #9150）。"""
+    return re.search(rf"(?<![0-9a-z])(?:{'|'.join(codes)})(?![0-9a-z])", low) is not None
+
+
 def classify_error(text: str) -> str:
     """把引擎报错归到 Multica 的 agent_error.* 原因码（决定能不能自动重试）。"""
     low = (text or "").lower()
@@ -107,13 +112,14 @@ def classify_error(text: str) -> str:
     if "no conversation found" in low:
         return "resume_invalid"
     # 余额 / 额度不足常带着 403 回来（「403 Insufficient account balance」），先认额度，免得让人去查凭证
-    if any(k in low for k in ("quota", "402", "account balance", "insufficient balance", "credit balance", "余额", "额度")):
+    if any(k in low for k in ("quota", "account balance", "insufficient balance", "credit balance", "余额", "额度")) \
+            or _has_code(low, "402"):
         return "agent_error.provider_quota_limit"
-    if any(k in low for k in ("401", "403", "authentication", "unauthorized", "forbidden", "oauth")):
+    if _has_code(low, "401", "403") or any(k in low for k in ("authentication", "unauthorized", "forbidden", "oauth")):
         return "agent_error.provider_auth_or_access"
     if "insufficient" in low:
         return "agent_error.provider_quota_limit"
-    if any(k in low for k in ("429", "529", "overloaded", "rate limit", "rate_limit", "capacity")):
+    if _has_code(low, "429", "529") or any(k in low for k in ("overloaded", "rate limit", "rate_limit", "capacity")):
         return "agent_error.provider_capacity_or_rate_limit"
     if any(k in low for k in ("context window", "context_length", "prompt is too long", "context length")):
         return "agent_error.context_overflow"
@@ -121,7 +127,7 @@ def classify_error(text: str) -> str:
         return "agent_error.model_not_found_or_unavailable"
     if any(k in low for k in ("econnreset", "etimedout", "network", "socket hang up", "connection reset", "fetch failed")):
         return "agent_error.provider_network"
-    if any(k in low for k in ("500", "502", "503", "internal server error", "bad gateway")):
+    if _has_code(low, "500", "502", "503") or any(k in low for k in ("internal server error", "bad gateway")):
         return "agent_error.provider_server_error"
     return "agent_error.unknown"
 
@@ -733,6 +739,11 @@ class CodexTurn(NativeConversation):
         self._native_server_requests: set[Any] = set()
         self._turn_id: str | None = None
         self._last_text = ""
+        #: 交付物候选（照 Multica codexOutputSelection）：phase 为 final_answer 的最后一条非空正文，
+        #: 是否见过 final_answer（哪怕是空的），最后一条正文的 phase（旧协议不带 phase 为空串）
+        self._final_text = ""
+        self._final_observed = False
+        self._last_phase = ""
         self._usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
                        "cache_creation_tokens": 0, "cost_usd": 0.0}
         #: 语义停滞判定（Multica codex.go semanticActivityCh）：最近一次有效输出的时刻和内容
@@ -969,8 +980,13 @@ class CodexTurn(NativeConversation):
         call_id = str(item.get("id") or "")
         if itype == "agentMessage":
             text = str(item.get("text") or "")
+            phase = str(item.get("phase") or "")
+            if phase == "final_answer":
+                self._final_observed = True
+                if text.strip():
+                    self._final_text = text
             if text:
-                self._last_text = text
+                self._last_text, self._last_phase = text, phase
                 self.sink.message("text", content=text)
         elif itype == "reasoning":
             summary = item.get("summary") or item.get("content") or []
@@ -1039,10 +1055,19 @@ class CodexTurn(NativeConversation):
         self._send({"id": req_id,
                     "error": {"code": -32601, "message": f"{method} unsupported in unattended run"}})
 
+    def _deliverable(self) -> str:
+        """Result.Output 只取交付物（照 Multica codexDeliverableOutput）：有 final_answer 就用它；否则只有没带 phase 的
+        旧协议才回落到最后一条正文。final_answer 为空、或最后一条正文带了别的 phase（commentary 之类）时是解说，给空。"""
+        if self._final_text:
+            return self._final_text
+        if self._final_observed or self._last_phase:
+            return ""
+        return self._last_text
+
     def _finish(self) -> None:
         if self._done.is_set():
             return
-        self._result.output = self._last_text
+        self._result.output = self._deliverable()
         self._result.usage = dict(self._usage)
         self._done.set()
         self._plan_wake.set()
@@ -1191,6 +1216,7 @@ class CodexTurn(NativeConversation):
         self._turn_id = None
         self._proposed_plan = None
         self._last_text = ""
+        self._final_text, self._final_observed, self._last_phase = "", False, ""
         self._turn_started_at = None
         self._progress_seen = False
         self._last_activity = time.monotonic()
