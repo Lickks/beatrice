@@ -401,8 +401,24 @@ function toMyQuotaChipWindow(
 }
 
 /**
+ * 引擎窗口是不是 5 小时窗口。窗口长度(windowMinutes)优先:只带周限的账号 app-server
+ * 会把 10080 分钟的周限放在 primary 槽位里,不能再按槽位当成 5 小时。分钟数缺失时
+ * 沿用槽位口径(primary 是 5 小时)。
+ */
+function isCodexFiveHourWindow(
+  slot: 'primary' | 'secondary',
+  window: RateLimitSnapshot['primary'],
+): boolean {
+  if (!window) return false;
+  if (typeof window.windowMinutes === 'number') {
+    return window.windowMinutes === FIVE_HOUR_WINDOW_MINUTES;
+  }
+  return slot === 'primary';
+}
+
+/**
  * chip 段素材 (Codex 订阅): label 是距 reset 的倒计时(最后一分钟逐秒走动)。
- * 有个人额度时 5h 段换成它,周限段仍是引擎的。
+ * 有个人额度时 5h 段换成它,引擎里的 5 小时窗口被它替代,其余窗口(周限)照常显示。
  */
 function getCodexChipWindows(
   snapshot: RateLimitSnapshot | null,
@@ -411,11 +427,30 @@ function getCodexChipWindows(
   nowMs: number,
 ): ChipWindowSegment[] {
   if (!snapshot && !myQuota) return [];
-  const fiveHour = myQuota
-    ? toMyQuotaChipWindow(myQuota, t, nowMs)
-    : toCodexChipWindow('primary', snapshot?.primary, t, nowMs);
-  return [fiveHour, toCodexChipWindow('secondary', snapshot?.secondary, t, nowMs)]
+  const engineWindows = myQuota
+    ? [
+        toCodexChipWindow(
+          'primary',
+          isCodexFiveHourWindow('primary', snapshot?.primary) ? null : snapshot?.primary,
+          t,
+          nowMs,
+        ),
+        toCodexChipWindow(
+          'secondary',
+          isCodexFiveHourWindow('secondary', snapshot?.secondary) ? null : snapshot?.secondary,
+          t,
+          nowMs,
+        ),
+      ]
+    : [
+        toCodexChipWindow('primary', snapshot?.primary, t, nowMs),
+        toCodexChipWindow('secondary', snapshot?.secondary, t, nowMs),
+      ];
+  const fiveHour = myQuota ? toMyQuotaChipWindow(myQuota, t, nowMs) : engineWindows[0];
+  // chip 只有两个段位(滚动动画的 slot),个人额度占一个,引擎窗口最多留一个。
+  return [fiveHour, ...(myQuota ? engineWindows : engineWindows.slice(1))]
     .filter((v): v is ChipWindowSegment => Boolean(v))
+    .slice(0, 2)
     .map((window) => ({
       ...window,
       // 相同长度的窗口也可能属于不同账号、数据源或模型桶,不能跨额度比较。

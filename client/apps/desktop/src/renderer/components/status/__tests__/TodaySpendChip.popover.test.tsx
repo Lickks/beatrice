@@ -1142,6 +1142,21 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     expect(container.textContent).toContain('剩余 66%');
   });
 
+  it('订阅模式：只带周限窗口的账号（周限放在 primary 槽位）有个人额度时，周限段仍显示', () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    mocks.awbCodexAuthMode = 'claude_subscription';
+    mocks.codexSnapshot = {
+      planType: 'prolite',
+      primary: { usedPercent: 0, windowMinutes: 10_080, resetsAt: nowSec + 5 * 86400 },
+      secondary: null,
+    };
+    mocks.codexMyQuota = { utilization: 40, resetsAt: nowSec + 3 * 3600, used: 4000, limit: 10000 };
+    const { container } = renderAwbCodexChip();
+    // 5 小时段是个人额度(剩余 60%),周限段是 primary 槽位里的 10080 窗口(剩余 100%)。
+    expect(container.textContent).toContain('剩余 60%');
+    expect(container.textContent).toContain('剩余 100%');
+  });
+
   it('AWB Claude 订阅：有个人额度时 chip 的 5h 段显示个人额度，周限段仍是引擎窗口', () => {
     const nowSec = Math.floor(Date.now() / 1000);
     mocks.awbClaudeAvailable = true;
