@@ -90,6 +90,7 @@ import {
   LIST_ROW_BASE,
   LIST_ROW_DOT,
   LIST_ROW_DOT_SLOT,
+  LIST_ROW_HOVER_HIDE,
   LIST_ROW_MENU_TRIGGER,
   LIST_ROW_META,
   LIST_ROW_TIME,
@@ -297,7 +298,7 @@ function InboxRow({
         }
       }}
       onContextMenu={onContextMenu}
-      className={cn('group cursor-default select-none text-left', LIST_ROW_BASE, LIST_ROW_TWO_LINE, listRowState(selected))}
+      className={cn('group relative cursor-default select-none text-left', LIST_ROW_BASE, LIST_ROW_TWO_LINE, listRowState(selected))}
     >
       <span className={LIST_ROW_AVATAR_SLOT}>
         <ActorAvatar type={item.actor_type} id={item.actor_id} name={item.actor_name} size={LIST_ROW_AVATAR_SIZE} hoverCard />
@@ -306,34 +307,36 @@ function InboxRow({
         {/* 标题行：标题 + 状态图标 + 未读点（和对话列表行的状态点同一位置） */}
         <div className="flex items-center gap-1.5">
           <span className={cn('min-w-0 flex-1 truncate', LIST_ROW_TITLE, listRowTitleWeight(unread))}>{title}</span>
-          {item.issue_status && (
-            <TeamTip text={statusName(item.issue_status)}>
+          <span className={cn('flex shrink-0 items-center gap-1.5', LIST_ROW_HOVER_HIDE)}>
+            {item.issue_status && (
+              <TeamTip text={statusName(item.issue_status)}>
+                <span className="flex shrink-0">
+                  <StatusIcon
+                    status={catalog.status(item.issue_status)}
+                    category={item.issue_status_category as StatusCategory | null}
+                    className={cn(!catalog.status(item.issue_status) && 'text-muted-foreground')}
+                  />
+                </span>
+              </TeamTip>
+            )}
+            {item.goal_status && (
               <span className="flex shrink-0">
-                <StatusIcon
-                  status={catalog.status(item.issue_status)}
-                  category={item.issue_status_category as StatusCategory | null}
-                  className={cn(!catalog.status(item.issue_status) && 'text-muted-foreground')}
-                />
+                <GoalStatusIcon status={item.goal_status} />
               </span>
-            </TeamTip>
-          )}
-          {item.goal_status && (
-            <span className="flex shrink-0">
-              <GoalStatusIcon status={item.goal_status} />
-            </span>
-          )}
-          {unread && (
-            <TeamTip text={t('list.unread')}>
-              <span className={LIST_ROW_DOT_SLOT}>
-                <span
-                  data-testid="inbox-unread-dot"
-                  role="img"
-                  aria-label={t('list.unread')}
-                  className={cn(LIST_ROW_DOT, item.failed ? 'bg-[var(--card-status-error)]' : 'bg-[var(--card-status-done)]')}
-                />
-              </span>
-            </TeamTip>
-          )}
+            )}
+            {unread && (
+              <TeamTip text={t('list.unread')}>
+                <span className={LIST_ROW_DOT_SLOT}>
+                  <span
+                    data-testid="inbox-unread-dot"
+                    role="img"
+                    aria-label={t('list.unread')}
+                    className={cn(LIST_ROW_DOT, item.failed ? 'bg-[var(--card-status-error)]' : 'bg-[var(--card-status-done)]')}
+                  />
+                </span>
+              </TeamTip>
+            )}
+          </span>
         </div>
         {/* 第二行：说明 + 时间（「正在工作 / 排队中」徽标在时间旁） */}
         <div className={cn('mt-0.5 flex items-center gap-1.5', LIST_ROW_META)}>

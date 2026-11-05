@@ -51,6 +51,7 @@ import {
   LIST_ROW_BASE,
   LIST_ROW_DOT,
   LIST_ROW_DOT_SLOT,
+  LIST_ROW_HOVER_HIDE,
   LIST_ROW_MENU_TRIGGER,
   LIST_ROW_META,
   LIST_ROW_TIME,
@@ -433,50 +434,52 @@ export function ChatThreadList({
                 <span className="min-w-0 truncate">{title}</span>
               </span>
             )}
-            {chat.pinned && !archived && <Pin size={11} className="shrink-0 text-[var(--text-tertiary)]" aria-label={t('list.pinned')} />}
-            {waiting ? (
-              <span
-                className={LIST_ROW_DOT_SLOT}
-                role="img"
-                aria-label={t('list.awaiting')}
-                title={t('list.awaiting')}
-                data-chat-awaiting
-              >
-                <span className={cn(LIST_ROW_DOT, 'bg-[var(--card-status-awaiting)]')} aria-hidden />
-              </span>
-            ) : typing ? (
-              <span
-                className={cn('flex items-center gap-1', LIST_ROW_TIME)}
-                data-chat-typing
-              >
-                <Spinner size={11} />
-                {t('list.typing')}
-              </span>
-            ) : failed ? (
-              <span
-                className={LIST_ROW_DOT_SLOT}
-                role="img"
-                aria-label={t('list.failed')}
-                title={t('list.failed')}
-                data-chat-failed
-              >
-                <span className={cn(LIST_ROW_DOT, 'bg-[var(--card-status-error)]')} aria-hidden />
-              </span>
-            ) : unread ? (
-              <span
-                className={LIST_ROW_DOT_SLOT}
-                role="img"
-                aria-label={t('list.unread')}
-                title={t('list.unread')}
-                data-chat-unread
-              >
-                <span className={cn(LIST_ROW_DOT, 'bg-[var(--card-status-done)]')} aria-hidden />
-              </span>
-            ) : (
-              <span className={LIST_ROW_TIME}>
-                {formatChatTime(last?.created_at ?? chat.updated_at, i18n.language)}
-              </span>
-            )}
+            <span className={cn('flex shrink-0 items-center gap-1.5', LIST_ROW_HOVER_HIDE)}>
+              {chat.pinned && !archived && <Pin size={11} className="shrink-0 text-[var(--text-tertiary)]" aria-label={t('list.pinned')} />}
+              {waiting ? (
+                <span
+                  className={LIST_ROW_DOT_SLOT}
+                  role="img"
+                  aria-label={t('list.awaiting')}
+                  title={t('list.awaiting')}
+                  data-chat-awaiting
+                >
+                  <span className={cn(LIST_ROW_DOT, 'bg-[var(--card-status-awaiting)]')} aria-hidden />
+                </span>
+              ) : typing ? (
+                <span
+                  className={cn('flex items-center gap-1', LIST_ROW_TIME)}
+                  data-chat-typing
+                >
+                  <Spinner size={11} />
+                  {t('list.typing')}
+                </span>
+              ) : failed ? (
+                <span
+                  className={LIST_ROW_DOT_SLOT}
+                  role="img"
+                  aria-label={t('list.failed')}
+                  title={t('list.failed')}
+                  data-chat-failed
+                >
+                  <span className={cn(LIST_ROW_DOT, 'bg-[var(--card-status-error)]')} aria-hidden />
+                </span>
+              ) : unread ? (
+                <span
+                  className={LIST_ROW_DOT_SLOT}
+                  role="img"
+                  aria-label={t('list.unread')}
+                  title={t('list.unread')}
+                  data-chat-unread
+                >
+                  <span className={cn(LIST_ROW_DOT, 'bg-[var(--card-status-done)]')} aria-hidden />
+                </span>
+              ) : (
+                <span className={LIST_ROW_TIME}>
+                  {formatChatTime(last?.created_at ?? chat.updated_at, i18n.language)}
+                </span>
+              )}
+            </span>
           </div>
           <div className={cn('mt-0.5 flex items-center gap-1.5', LIST_ROW_META)}>
             {deleteAsk ? (
@@ -504,7 +507,7 @@ export function ChatThreadList({
           </div>
         </div>
         {!stopping && !deleteAsk && typing && (
-          <div className="absolute bottom-1 right-9 flex items-center rounded bg-inherit pl-1 opacity-0 focus-within:opacity-100 group-hover:opacity-100">
+          <div className="absolute bottom-1 right-2 flex items-center rounded bg-inherit pl-1 opacity-0 focus-within:opacity-100 group-hover:opacity-100">
             <RowIcon
               label={t('list.stopAria')}
               data-chat-stop

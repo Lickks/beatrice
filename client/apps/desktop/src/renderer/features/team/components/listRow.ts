@@ -18,9 +18,15 @@ export const LIST_ROW_TITLE = 'text-sm';
 /** 第二行、时间等次要文字字号 */
 export const LIST_ROW_META = 'text-12';
 
-/** 行尾「…」菜单按钮：24px 方块，平时透明，悬停或键盘聚焦或菜单打开时淡入 */
+/**
+ * 「…」菜单按钮：不占行宽（照 Multica），悬停、键盘聚焦或菜单打开时浮在标题行右端；
+ * 行要带 relative，标题行右侧的时间 / 状态点 / 图标包在 LIST_ROW_HOVER_HIDE 里给它让位。
+ */
 export const LIST_ROW_MENU_TRIGGER =
-  'flex h-6 w-6 shrink-0 items-center justify-center self-start rounded text-muted-foreground opacity-0 hover:bg-[var(--surface-hover)] hover:text-foreground focus:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100';
+  'absolute right-2 top-1.5 flex h-6 w-6 items-center justify-center rounded text-muted-foreground opacity-0 hover:bg-[var(--surface-hover)] hover:text-foreground focus:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100';
+
+/** 标题行右侧的时间 / 状态点 / 图标：「…」浮出来时让位 */
+export const LIST_ROW_HOVER_HIDE = 'group-hover:invisible group-focus-within:invisible group-has-[[aria-expanded=true]]:invisible';
 
 /** 行头像尺寸：两行式行统一用 lg */
 export const LIST_ROW_AVATAR_SIZE = 'lg' as const;
