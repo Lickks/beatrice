@@ -14,7 +14,7 @@ import pytest
 
 from bridge import ClaudeBridge, CodexBridge, pick_cheap_model
 from lab import Node, acc_name
-from test_server_metering import _claude_engine_session_id
+from metering import _claude_engine_session_id
 
 CLAUDE_BIN = "/usr/local/bin/claude"
 LIMIT = 1_000
