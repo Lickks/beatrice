@@ -100,6 +100,14 @@ const send = async (text) => {
 };
 const state = (chat) => api('GET', `/team/v1/chats/${chat.id}/pending`);
 const history = (chat) => api('GET', `/team/v1/chats/${chat.id}/events?after_seq=0&limit=2000`);
+async function finished(chat) {
+  for (let after = 0; ;) {
+    const page = await api('GET', `/team/v1/chats/${chat.id}/events?after_seq=${after}&limit=2000`);
+    if (page.events.some((e) => e.event.type === 'team_run_finished')) return true;
+    if (page.next_cursor >= page.high_watermark) return false;
+    after = page.next_cursor;
+  }
+}
 
 async function pasteTextFile(name, text) {
   await input().evaluate((element, file) => {
@@ -153,7 +161,8 @@ for (const engine of engines) {
     await page.keyboard.type(`不要调用工具。写一篇约 3000 字的中文短文，主题随意；正文写完后另起一行，只写 ${end}。`);
     await press(page.getByRole('button', { name: '发送', exact: true }));
     await stream().getByText(end).first().waitFor({ timeout: 600_000 });
-    await until(() => history(chat), (s) => s.events.some((e) => e.event.type === 'team_run_finished'), '长回复没有完成', 120_000);
+    // 长回复的原始事件超过一页，要翻到 high_watermark 才看得到 team_run_finished
+    await until(() => finished(chat), Boolean, '长回复没有完成', 120_000);
     await go(page, `#/team/${space.id}/inbox`);
     await until(() => stream().count(), (n) => n === 0, '离开对话页后消息区还在');
     const started = Date.now();
