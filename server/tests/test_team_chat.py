@@ -451,9 +451,10 @@ def test_issue_reference_marks_chat_and_titles_it() -> None:
     view = api(h, "GET", f"/v1/chats/{chat['id']}", x.alice)
     assert view["issue_id"] == "tis16"
     assert [c["issue_id"] for c in api(h, "GET", "/v1/spaces/tsp/chats", x.alice)] == ["tis16"]
-    # 标题就是任务引用的文字，不拼消息开头、不交给模型改写
-    assert view["title"] == "S-16 示例运行"
-    assert not [c for c in h.node_calls if c[1] == "team_oneshot"]
+    # 标题照常按用户原话起（AI 起名的结果），不用任务名：同一任务下的多段对话要能分辨
+    assert view["title"] == "总结任务"
+    prompts = [c[2]["prompt"] for c in h.node_calls if c[1] == "team_oneshot"]
+    assert prompts and "S-16 示例运行" in prompts[-1] and "总结这个任务" in prompts[-1]
     # 普通消息里的提及：起标题看到的是名字，不是 mention:// 链接
     assert fallback_title("看看 [S-1](mention://issue/x1) 吧") == "看看 S-1 吧"
     # 引用不在开头 / 不是任务：不算

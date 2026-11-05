@@ -33,8 +33,8 @@
 没来得及放（切走了对话、离线、从别处取消）就留着，下次打开这段对话再还（Multica draft restore）。已经产出过内容的写一条「Stopped.」回复。
 
 在任务页「问员工」发起的对话，第一条消息开头是任务引用 ``[UX-16 标题](mention://issue/<id>)``，
-对话视图据此给出 ``issue_id``（桌面列表标任务图标、任务页接着这段对话），标题直接用引用文字「UX-16 标题」；
-员工读到引用自己用 issue_get 取任务。
+对话视图据此给出 ``issue_id``（桌面列表标任务图标、任务页接着这段对话）。标题和普通对话一样按用户原话起，
+不用任务名当标题：同一个任务下可能有好几段对话，标题要能分辨它们问的是什么。员工读到引用自己用 issue_get 取任务。
 """
 
 from __future__ import annotations
@@ -492,11 +492,10 @@ class ChatService:
         message.run_id = result["run_id"]
         title_seed = None
         if not had_user_message and not chat.title:
-            # 从任务发起的对话直接用任务引用的文字（「UX-16 标题」）当标题，不再拼消息开头、也不交给模型改写
-            ref = leading_issue_ref(content)
-            chat.title = ref[1][:TITLE_MAX] if ref else fallback_title(content)
-            # 占位标题是 CAS 的期望值；AI 起名只在它仍是占位时覆盖（和 Solo 一样，失败就留占位，不再重试）
-            title_seed = None if ref else (chat.title, employee.user_id, employee.engine, content)
+            # 占位标题是 CAS 的期望值；AI 起名只在它仍是占位时覆盖（和 Solo 一样，失败就留占位，不再重试）。
+            # 任务引用只决定 issue_id，不参与标题。
+            chat.title = fallback_title(content)
+            title_seed = (chat.title, employee.user_id, employee.engine, content)
         _touch(chat)
         view = message_views(session, [message])[0]
         _publish_chat(session, chat, "chat:message", {"chat_id": chat.id, "message": view})

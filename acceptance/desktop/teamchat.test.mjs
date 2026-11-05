@@ -3,7 +3,7 @@
 // D-362 窄窗口列表头「新建对话 +」不被窗口关闭钮盖住；D-363 头部标题在上、员工名在下一行，对话菜单四项、重命名焦点、直接删除；D-364 归档写在输入框里、右下「取消归档」；
 // D-365 空空间主区只有「先创建一个数字员工」；D-366 发送即清空、运行状态贴在输入框上方。
 // D-372 任务页「问员工」停靠分栏、任务引用、列表任务图标；D-373 员工能读到引用任务的描述；D-374 员工按钮（左下紧跟「+」）换员工、运行行写员工名和秒数、已有对话里换员工开新对话。
-// D-381 「问员工」宽视口停靠两栏（属性栏收进「属性」）、窄视口浮成抽屉；D-382 从任务发起的对话标题是「编号 任务标题」；
+// D-381 「问员工」宽视口停靠两栏（属性栏收进「属性」）、窄视口浮成抽屉；D-382 从任务发起的对话标题不用任务名（同一任务下能分辨对话）；
 // D-383 对话页没选对话时直接是新对话页。
 // D-391 模型类失败的卡片主按钮「换模型分组」；D-392 回复中列表行保留预览、运行行转圈计秒；D-393 「问员工」任务 chip 只写编号、停靠和抽屉同一种底色。
 // D-1021 被取消的排队输入退回输入框（在别处取消、切走再回来也不丢）。
@@ -534,21 +534,27 @@ test(acc.case('D-381', '对话：「问员工」宽视口和任务详情并排�
   });
 });
 
-test(acc.case('D-382', '对话：从任务发起的对话，标题就是「任务编号 任务标题」'), async () => {
+test(acc.case('D-382', '对话：从任务发起的对话，标题按用户原话起，不用任务名'), async () => {
   const { space, emp } = await spaceWithEmployee();
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
     body: { title: accName('title'), status: 'backlog', assignee_type: 'employee', assignee_id: emp.id, suppress_run: true },
   });
-  const expected = `${issue.identifier} ${issue.title}`;
   await go(page, `#/team/${space.id}/issues/${issue.id}`);
   await press(askButton());
   await dock().getByRole('textbox', { name: '消息', exact: true }).fill('acc-标题看任务');
   await press(dock().getByRole('button', { name: '发送', exact: true }));
   const chat = await until(async () => (await chatsOf(space)).find((c) => c.issue_id === issue.id), '服务端对话没有记下任务');
-  assert.equal(chat.title, expected, '服务端对话标题不是「任务编号 任务标题」');
-  await until(async () => (await dock().locator('header [data-chat-title]').textContent()).trim() === expected, '分栏头部标题不是任务标题');
+  // 标题可能是用户原话的占位，也可能是 AI 起的名字；两种都不能是任务名（同一任务下多段对话要分得清）
+  const titleOf = async () => (await chatsOf(space)).find((c) => c.id === chat.id).title;
+  await until(async () => {
+    const title = await titleOf();
+    return Boolean(title) && !title.includes(issue.title);
+  }, '服务端对话标题一直是任务名');
+  const title = await titleOf();
+  assert.ok(!title.includes(issue.title), '对话标题不该用任务名');
+  await until(async () => (await dock().locator('header [data-chat-title]').textContent()).trim() === (await titleOf()), '分栏头部标题不是对话标题');
   await go(page, `#/team/${space.id}/chat`);
-  await page.locator(`[data-chat-id="${chat.id}"]`).getByText(expected, { exact: true }).waitFor();
+  await page.locator(`[data-chat-id="${chat.id}"]`).getByText(await titleOf(), { exact: true }).waitFor();
 });
 
 test(acc.case('D-383', '对话：没选对话时主区直接是新对话页，不再放「在左边选一个对话」卡片'), async () => {
