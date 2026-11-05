@@ -71,7 +71,8 @@ log = logging.getLogger("awb.cp.team.runs")
 ADMIT_FLOOR_RATIO = 0.20
 #: 刚开跑的运行内存还没涨上来，每条先按总内存的这么多预留（16G 机器约 1.6G，小容器跟着缩）
 ADMIT_RESERVE_RATIO = 0.10
-#: 预留多久：压测里重运行的工具进程在开跑后 20–45 秒把内存吃上去
+#: 预留多久：压测里重运行的工具进程在开跑后 20–45 秒把内存吃上去。从采样那一刻往前算——长轮询最长挂 25 秒、
+#: 采样 15 秒一次，按收到时刻算会拿半分钟前的可用内存再放一批
 ADMIT_RESERVE_SEC = 45
 #: 内存 PSI full 10 秒均值到这个数就不再放：已经在等内存了，再放只会一起变慢
 ADMIT_PSI_FULL_AVG10 = 10.0
@@ -652,7 +653,7 @@ class RunService:
     def _admission_budget(self, session: Session, node_id: str, resources: dict[str, Any] | None) -> int | None:
         """这一轮还能放几条新运行；``None`` 表示节点没报内存（读不到 /proc），不设闸。
 
-        余量 = 可用 − 底线 − 最近刚开跑的运行的预留，够几条预留就放几条。节点上一条都没在跑时至少放一条，
+        余量 = 可用 − 底线 − 采样前 45 秒以来开跑的运行的预留，够几条预留就放几条。节点上一条都没在跑时至少放一条，
         免得小机器（lab 的 2G 容器）永远起不来。
         """
         if resources is None:
@@ -662,7 +663,8 @@ class RunService:
         on_node = select(func.count()).select_from(tm.TeamRun).where(
             tm.TeamRun.node_id == node_id, tm.TeamRun.status.in_(("dispatched", "running")))
         active = int(session.scalar(on_node) or 0)
-        recent = int(session.scalar(on_node.where(tm.TeamRun.dispatched_at >= iso_after(-ADMIT_RESERVE_SEC))) or 0)
+        since = time.time() - float(resources["sampled_at"]) + ADMIT_RESERVE_SEC
+        recent = int(session.scalar(on_node.where(tm.TeamRun.dispatched_at >= iso_after(-since))) or 0)
         reserve = total * ADMIT_RESERVE_RATIO
         if psi is not None and psi >= ADMIT_PSI_FULL_AVG10:
             budget = 0
@@ -1303,7 +1305,9 @@ class RunService:
         reported = {str(r.get("run_id")): str(r.get("status") or "") for r in body.get("runs") or [] if r.get("run_id")}
         if "resources" not in body:
             raise TeamError("poll must report node resources (null when unreadable)", "team_poll_resources_missing")
-        resources = body["resources"]
+        # 采样时刻换成控制面的时钟：节点只报「多少秒前采的」，两边时钟差多少都不影响
+        resources = None if body["resources"] is None else {
+            **body["resources"], "sampled_at": time.time() - float(body["resources"]["age_sec"])}
         wait = max(0.0, min(float(body.get("wait_sec") or 0), 30.0))
         deadline = time.monotonic() + wait
         version = self.ctx.hub.version

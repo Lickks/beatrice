@@ -4,6 +4,7 @@ turn 建好前到的插话等这一轮开始再投；上传解压被打断后能
 from __future__ import annotations
 
 import os
+import time
 import urllib.error
 import zipfile
 from pathlib import Path
@@ -129,7 +130,7 @@ def test_extract_upload_does_not_follow_symlinked_tmp_dir(tmp_path: Path) -> Non
 
 def test_poll_reports_latest_memory_sample():
     """长轮询带上最近一次内存采样：控制面按它决定还能放几条新运行。"""
-    sample = {"mem_total": 16, "mem_available": 9, "psi_memory_full_avg10": 0.0}
+    sample = {"at": time.time() - 5, "mem_total": 16, "mem_available": 9, "psi_memory_full_avg10": 0.0}
     runner = TeamRunner(resources=lambda: sample, settings=SimpleNamespace(), store=None, ccmgr=None, codex=None,
                         credential="")
     sent = []
@@ -141,4 +142,7 @@ def test_poll_reports_latest_memory_sample():
 
     runner.cp.post = post
     runner._loop()
-    assert sent == [("/node/v1/poll", {"runs": [], "wait_sec": 25, "command_results": [], "resources": sample})]
+    (path, body), = sent
+    assert path == "/node/v1/poll" and body["runs"] == [] and body["command_results"] == []
+    assert {k: v for k, v in body["resources"].items() if k != "age_sec"} == sample
+    assert 4 <= body["resources"]["age_sec"] < 30

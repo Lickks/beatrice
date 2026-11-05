@@ -10,8 +10,9 @@ from test_team_runs import setup
 GIB = 1024**3
 
 
-def resources(available_gib: float, *, total_gib: float = 16, psi: float | None = 0.0) -> dict:
-    return {"mem_total": int(total_gib * GIB), "mem_available": int(available_gib * GIB), "psi_memory_full_avg10": psi}
+def resources(available_gib: float, *, total_gib: float = 16, psi: float | None = 0.0, age: float = 0.0) -> dict:
+    return {"mem_total": int(total_gib * GIB), "mem_available": int(available_gib * GIB), "psi_memory_full_avg10": psi,
+            "age_sec": age}
 
 
 def poll(h: TeamHarness, res: dict | None, running: list[str] = ()) -> list[str]:
@@ -80,6 +81,19 @@ def test_just_started_runs_hold_their_reservation_until_memory_shows_up() -> Non
     second = poll(h, resources(10), running=first)
     assert len(second) == 4 and set(second) == set(ids) - set(first)
     assert statuses(h, second) == [("dispatched", None)] * 4
+
+
+def test_runs_started_after_a_stale_sample_stay_reserved() -> None:
+    h, x = harness()
+    queue(h, x, 8)
+    first = poll(h, resources(10))
+    with h.ctx.session() as s:
+        for i in first:
+            s.get(tm.TeamRun, i).dispatched_at = iso_after(-50)
+    # 节点报的还是 70 秒前采的数：那 4 条是采样之后才开跑的，内存没算进去，照样占着预留
+    assert poll(h, resources(10, age=70), running=first) == []
+    # 新采的数已经算上了它们
+    assert len(poll(h, resources(10, age=0), running=first)) == 4
 
 
 def test_memory_stall_stops_admission_but_an_idle_node_still_gets_one() -> None:

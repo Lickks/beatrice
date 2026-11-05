@@ -679,6 +679,13 @@ class TeamRunner:
 
     # -- 轮询 --
 
+    def _resources(self) -> dict[str, Any] | None:
+        """最近一次内存采样，带上它距今几秒：采样之后才开跑的运行还没反映在这份数据里，控制面要替它们留着预留。"""
+        sample = self.resources()
+        if sample is None:
+            return None
+        return {**sample, "age_sec": max(0.0, time.time() - float(sample["at"]))}
+
     def start(self) -> None:
         if self._thread is not None or not self.cp.base or not self.cp.node_id:
             return
@@ -722,7 +729,7 @@ class TeamRunner:
                     command_results = list(self._command_results.values())
                 result = self.cp.post("/node/v1/poll", {"runs": self._active(), "wait_sec": POLL_WAIT_SEC,
                                                         "command_results": command_results,
-                                                        "resources": self.resources()},
+                                                        "resources": self._resources()},
                                       timeout=POLL_WAIT_SEC + 15)
                 backoff = 1.0
                 for command in (result or {}).get("commands") or []:
