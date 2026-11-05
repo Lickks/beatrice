@@ -141,7 +141,7 @@ export function SubscribeButton({
         <span
           className={cn(
             'flex size-4 shrink-0 items-center justify-center rounded border border-[var(--border-default)]',
-            on && 'border-primary bg-primary text-primary-foreground',
+            on && 'border-transparent bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)]',
           )}
         >
           {on && <Check size={11} strokeWidth={3} />}
