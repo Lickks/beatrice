@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { PluginUsageTransaction, PluginUsageHandle } from '../../../../shared/pluginUsage';
 
 vi.mock('electron', () => ({
   app: {
@@ -58,6 +59,14 @@ CREATE TABLE session_task_tags (
   session_id TEXT NOT NULL,
   tag_id TEXT NOT NULL,
   PRIMARY KEY (session_id, tag_id)
+);
+CREATE TABLE sessions (
+  id TEXT PRIMARY KEY,
+  status TEXT,
+  working_dir TEXT,
+  worktree_path TEXT,
+  source TEXT NOT NULL DEFAULT 'desktop',
+  remote_host_id TEXT
 );
 `;
 
@@ -116,6 +125,31 @@ describe('DbClient in-proc fallback', () => {
         [1],
       ),
     ).resolves.toEqual({ id: 1, name: 'alice' });
+
+    await client.exec(
+      'INSERT INTO sessions (id, status, working_dir, worktree_path) VALUES (?, ?, ?, ?)',
+      ['inproc-session', 'active', userDataDir, path.join(userDataDir, 'worktree')],
+    );
+    await expect(client.readLocalWorktreeReferences?.()).resolves.toEqual([
+      expect.objectContaining({
+        id: 'inproc-session',
+        status: 'active',
+        currentDatabase: true,
+      }),
+    ]);
+
+    for (const fileName of ['0128_demonic_odin.sql', '0132_abnormal_dazzler.sql']) {
+      const usageMigration = fs.readFileSync(new URL(`../../../../../drizzle/${fileName}`, import.meta.url), 'utf8');
+      for (const statement of usageMigration.split('--> statement-breakpoint').filter(s => s.trim())) await client.exec(statement);
+    }
+    const identity = { ghostId: 'inproc-plugin', displayName: 'Test', revision: 'revision', sourceKind: 'manual' as const,
+      stableKey: null, pluginId: null, organizationId: null, sourceKey: null, serverRoot: null, version: '1.0', releaseId: null };
+    const bindUsage = { action: 'bind', identity, newId: 'inproc-subject', now: 1 } satisfies PluginUsageTransaction;
+    const handle = await client.tx<PluginUsageHandle | null>('pluginUsage.execute', bindUsage);
+    await client.tx('pluginUsage.execute', { action: 'accept', handle: handle!, callId: 'inproc-call', toolName: 'tool', sessionId: null, occurredAt: 2 });
+    await client.tx('pluginUsage.execute', { action: 'clear', subjectId: handle!.subjectId, now: 3 });
+    await client.tx('pluginUsage.execute', { action: 'settle', handle: handle!, callId: 'inproc-call', outcome: 'failed' });
+    expect(await client.queryOne('SELECT COUNT(*) AS n FROM plugin_usage_events')).toEqual({ n: 0 });
 
     const sourceId = `inproc-source-${Date.now()}`;
     await expect(
