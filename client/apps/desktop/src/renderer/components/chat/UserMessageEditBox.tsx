@@ -4,11 +4,9 @@
  * edit-last-message: 最后一条 user 消息的 inline 编辑态(Codex 同款交互)。
  *
  * UserMessage 点铅笔后原地把文本气泡替换成本组件:textarea 预填原文 +
- * 右下 [取消][发送]。运行中点铅笔时 UserMessage 已立即中断当前 turn(产品
- * 决策,对齐 Codex 调研:点编辑的意图就是"停下来我要改";取消编辑 AI 不会
- * 继续工作——interrupt 终止性、无恢复原语,Codex 同语义)。rewind + 重发只在
- * 点「发送」时执行,取消对**对话历史**零副作用(原样恢复),比 Codex 的
- * "确认瞬间就裁历史"更安全。
+ * 右下 [取消][发送]。运行中点铅笔不中断当前 turn(interrupt 终止性、无恢复
+ * 原语):中断、rewind 与重发都只在点「发送」时执行,取消对运行中的 turn 与
+ * 对话历史都零副作用(原样恢复)。
  *
  * 发送时序:点发送直接提交,停止由 main 侧编排负责——rewindCommit(stopIfRunning)
  * 在一次 IPC 里做完"停止 → 等到权威 idle → 回滚",全程持有 input lock。

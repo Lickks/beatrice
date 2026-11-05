@@ -1320,24 +1320,12 @@ export function UserMessage({
     ? Boolean(sessionId && messageClientId)
     : canRewind && Boolean(isLastUserMessage);
 
-  // 中断运行中的 turn——Stop 语义与输入框的 Stop 按钮完全一致
-  // (useCCAgentChat.stopSession):有排队消息时 keepQueue+pauseQueue(停当前 +
-  // 暂停整个队列,防止 stop 落地后队列头在 rewind 之前抢跑新 turn),否则普通 stop。
-  const stopForEdit = useCallback(() => {
-    if (!sessionId) return;
-    const snap = makerChatStore.getSnapshot(sessionId);
-    if (snap.pendingQueue.length > 0) {
-      makerChatStore.stopSession(sessionId, { keepQueue: true, pauseQueue: true });
-    } else {
-      makerChatStore.stopSession(sessionId);
-    }
-  }, [sessionId]);
 
-  // 点编辑 = 立即中断运行中的 turn(产品决策,对齐 2026-07 的 Codex 调研:
-  // 用户点编辑的意图就是"停下来我要改",且 interrupt 终止性、无恢复原语,
-  // 取消编辑后 AI **不会**继续工作——Codex 同语义,用户已知悉接受)。
-  // 这里的 stop 只为"点编辑就停下来"这个即时反馈,发送侧不依赖它完成:
-  // rewindCommit(stopIfRunning) 会在 main 侧自己停稳再回滚,两端解耦。
+  // 点编辑不中断运行中的 turn(2026-11 产品决策):interrupt 终止性、无恢复
+  // 原语,点编辑就停会让「误点 / 改主意取消」白白丢掉这轮工作。中断与 rewind
+  // 推迟到编辑框点「发送」时由 rewindCommit(stopIfRunning) 在 main 侧编排;
+  // 取消编辑对运行中的 turn 零影响。
+  // 运行中编辑按钮不外显、收进 More 菜单(editInMenu),停下后回到操作行。
   //
   // 队列门槛:有排队中的消息时拒绝进入编辑(toast 说明)。排队消息是针对
   // rewind 前的旧上下文写的,而编辑重发只会追加到 paused 队列尾部——Continue
@@ -1350,9 +1338,8 @@ export function UserMessage({
       toast.error(t('chat.userMessage.editQueueNotEmpty'));
       return;
     }
-    if (sessionRunning) stopForEdit();
     setEditing(true);
-  }, [backend, backendActions, sessionId, sessionRunning, stopForEdit, t]);
+  }, [backend, backendActions, sessionId, t]);
 
   // 稳定引用:内联箭头会让 EditBox 的 doCommit(依赖 onSent)每次父组件
   // 重渲都重建,连带"等待停止接力" effect 无谓重跑(bot review 指出)。
@@ -1812,6 +1799,7 @@ export function UserMessage({
                   onShareAsImage={handleShareAsImage}
                   onDelete={backend ? backendActions?.delete : !isBlocked && sessionId && messageClientId ? handleDelete : undefined}
                   onEdit={canEdit ? handleEdit : undefined}
+                  editInMenu={sessionRunning === true}
                   onRewind={!isBlocked && canRewind ? backend ? () => void backendActions?.rewind?.() : handleRewind : undefined}
                   rewindInFlight={rewindOpen}
                 />
