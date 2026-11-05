@@ -79,7 +79,7 @@ async function closeMenu() {
   await page.getByRole('menu').waitFor({ state: 'detached' });
 }
 
-const ISSUE_MENU = ['重命名任务', '状态', '优先级', '负责人', '开始日期', '截止日期', '置顶', '关系', '删除任务'];
+const ISSUE_MENU = ['重命名任务', '状态', '优先级', '负责人', '开始日期', '截止日期', '置顶', '创建子任务', '关系', '删除任务'];
 
 before(async () => {
   ({ page } = await app());

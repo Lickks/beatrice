@@ -58,13 +58,13 @@
 
 ## 行为验收用例
 
-[`acceptance/用例清单.md`](acceptance/用例清单.md) 是用户拍板的行为验收标准。干活的会话只写代码、跑单测、写用例、push，不碰 lab 和 `Beatrice-dev`。真环境里的验证集中在验收轮：仓库 skill [`beatrice-acceptance-round`](.agents/skills/beatrice-acceptance-round/SKILL.md) 把 lab 和本机 dev 更新到最新的 `Beatrice`，只跑上一轮测绿之后新增 / 改动的 lab 和桌面用例，再按这批提交给用户一张验收清单。验收轮每天 02:30 定时跑，用户说「验收」时随时跑。push 只跑几秒的清单门禁；整套 lab 快档每晚 01:00 定时跑，全量每周日 22:00 和发版前跑。写用例的要求见[测试规范第 3.1 节](docs/guides/测试规范.md#31-验收用例的三条要求)。
+[`acceptance/用例清单.md`](acceptance/用例清单.md) 是行为验收标准。干活的会话只写代码、跑单测、写用例、push，不碰 lab 和 `Beatrice-dev`。真环境里的验证集中在验收轮：仓库 skill [`beatrice-acceptance-round`](.agents/skills/beatrice-acceptance-round/SKILL.md) 把 lab 和本机 dev 更新到最新的 `Beatrice`，只跑上一轮测绿之后新增 / 改动的 lab 和桌面用例，再按这批提交给用户一张验收清单。验收轮每天 02:30 定时跑，用户说「验收」时随时跑。push 只跑几秒的清单门禁；整套 lab 快档每晚 01:00 定时跑，全量每周日 22:00 和发版前跑。写用例的要求见[测试规范第 3.1 节](docs/guides/测试规范.md#31-验收用例的三条要求)。
 
 - 完成标准：相关单测通过、本次新增 / 改动的用例已写好入库、已 push。收尾汇报写清这些用例编号，以及用户在验收轮之后去哪儿验、该看到什么
 - 调试非得在真环境里反复跑时才自己动手，跑完就放：lab 用 `ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh <用例文件或 文件::用例名>`（重建到最新的 `Beatrice` 再只跑这些）；桌面按下文「手动重启」重启 dev，再 `ACC_CASE=<编号> bash acceptance/ci/desktop_test.sh acceptance/desktop/<文件>`（周档用例加 `ACC_WEEKLY=1`）。桌面用例连着 lab 的 CP，有人在跑桌面用例时别重建 lab
 - 改到 `server/**`（含 admin-ui、`libexec` 脚本）：push 后 lab 不会自动更新，客户端新、节点旧时功能可能静默不出现。收尾汇报第一句写清这个功能现在在 lab 上能不能用；用户要马上测，就用下文的 `lab_deploy.sh` 重建，确认节点已是新代码、功能的前置配置满足后，再让用户测
-- 新功能、修 bug：先在清单加行并经用户拍板，再写用例、再改代码。能走端到端的都写成用例入库，走不了的在清单那一行写明原因
-- 已入库用例不 skip、不放宽
+- 新功能、修 bug：先在清单加行（不用等用户拍板），再写用例、再改代码。能走端到端的都写成用例入库，走不了的在清单那一行写明原因
+- 已入库用例随行为变更直接改期望和步骤，不用等用户确认，收尾汇报写明改了哪些；不为凑绿 skip、删掉或放宽断言
 - `Beatrice-dev` 和 lab 各有一把锁，会话和定时任务都抢它：`desktop_test.sh`、lab 用例（`conftest.py`）、`lab_deploy.sh` 自带，重启 dev 按下文「手动重启」的命令套 `dev_lock.sh`。lab 一直停在最新的 `Beatrice`；要在 lab 上验别的分支，整段持有锁切过去，验完切回，别长时间占着。手动跑时带上 `ACC_LOCK_OWNER=<会话标题>`，排队的会话就能看到是谁占着。排队是正常状态；exit 75 表示「没跑」，不是失败，不要删别人的锁。只有验收轮会强制收回占用超过 3 小时的锁（`ACC_LOCK_PREEMPT_AFTER`），其他场景不要手动杀持有者
 - 用例编号以 rebase 到最新 `Beatrice` 之后为准，撞号就顺延到下一个空号；`check_cases` 会拦清单里的重复编号
 - 用例只经对外 HTTP / WS / 界面驱动，不 import 产品代码；公用账号 `marcus`，标 [临时号] 的才临时建号
